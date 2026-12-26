@@ -16,7 +16,7 @@ refs:
 Manifest::resolve took the first mob and the first doll with the model's id, and doll_files and the fixtures' reference, handed a doll, took the first part model and every motions file of its asset pack; which entry was drawn could depend on the manifest's order.
 
 ## Decision
-A configured model is the one mob or doll of the release with its asset pack and id, and a doll's part model and each of its rig's motions ids are the one entry of the doll's asset pack with that id; more than one candidate is the manifest's fault and is refused.
+A configured model is the one mob, doll or figure of the placed manifest (D-KRHM3ETE3FE6CWUA) with its asset pack and id, and a doll's part model and each of its rig's motions ids are the one entry of the doll's asset pack with that id; more than one candidate is the manifest's fault and is refused.
 
 ## Why
 Every configured model already names its pack, so pack and id is the identity the rest of the code uses; resolving by it makes the manifest's order irrelevant, as D-KRHM3ETE3FE6CWUA requires of an ambiguous model.

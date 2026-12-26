@@ -27,7 +27,6 @@ Out: goals at towns and farms (they come with the new map), anything that draws 
 
 ## Context & constraints
 - The slice's DESIGN.md decides: "How it moves", "The same every time".
-- Built on task/horde-fold (d44069a83), which is not compiled yet; what its first build changes is merged in later.
 - The save's format stays: a trip's goal and rest follow from the secret seed, the horde's number and the trip's.
 - A live zombie walks 0.9 m/s with pauses, about 0.56 m/s over legs of 6 m, against the horde's 0.5. The margin is small, so the bounds on how far it may fall behind are written before the first run.
 

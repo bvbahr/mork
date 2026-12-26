@@ -13,6 +13,7 @@ pub mod arena;
 pub mod assemble;
 pub mod compose;
 pub mod doll;
+pub mod figure;
 pub mod files;
 pub mod glb;
 pub mod layers;

@@ -1,0 +1,397 @@
+# first-game: slices
+
+The order in which the engine gets what the first game needs. DESIGN.md has the shapes these slices build. The game
+itself, and which of its steps needs which slice, is in the private plan. Brackets name the milestone's criteria: 1 the
+owner has played it, 2 mechanisms under neutral names with public test content, 3 the standing budgets.
+
+**When.** No slice compiles before milestone/horde is finished (the owner, 2026-12-26). Until then each may be designed
+and reviewed, and its test content written.
+
+**Order.** The largest risk goes first: that a person is still the same one after nobody has looked. Then what gives
+persons a reason to act, then what a player can do with them. What rests on the new ground comes when that ground has
+cleared its own list of faults.
+
+| # | Slice | Slot | After | Criteria | Needs from others |
+|---|---|---|---|---|---|
+| 1 | one-day | frontier | horde finished | 2 | task/leave-and-rejoin, which rewrites the joins and leavings that this slice then moves |
+| 2 | goods | depth | 1 | 2 | none |
+| 3 | rules | depth | horde finished | 2; moddable's 2 | none |
+| 4 | reasons | frontier | 2, 3 | 2 | none |
+| 5 | word-of-mouth | frontier | 4 | 2 | none |
+| 6 | use-and-ask | frontier | 5 | 2 | none |
+| 7 | spots | depth | 1 | 2 | slice/buildings: the format, real buildings, the way from a road to a door; the new ground on main; task/map-squares: roads as lines, and the pin on a square's list |
+| 8 | first-step | frontier | 6, 7 | 1, 3 | the buildings' new look, approved by the owner; clothed persons, which no unit makes yet (milestone/own-art) |
+| 9 | trade-and-jobs | frontier | 6 | 2 | none |
+| 10 | away | depth | 9 | 2 | slice/doors |
+| 11 | second-step | frontier | 8, 10 | 1, 3 | none |
+| 12 | harm | frontier | 10 | 1, 2 | shares its rule of death with milestone/survival-loop |
+| 13 | wheels | frontier | 11 | 1, 2, 3 | milestone/vehicles: the engine decision, a car that drives |
+| 14 | sides | frontier | 12, 13 | 1, 2 | none |
+| 15 | making | depth | 14 | 1, 2 | none |
+| 16 | whole-version | frontier | 15 | 1, 2, 3 | none |
+
+A slice's "Done when" asks for nothing that a slice outside its "After" builds. Each slice is opened as a unit when its
+turn comes, with its own design where it says so. Ones without a line between them may be built side by side, two at a
+time (the host's `parallel`).
+
+**Ladder.** What the owner can see, in order.
+
+| Rung | Slices | State (2026-12-26) |
+|---|---|---|
+| 1. A few persons go about a day on a small course; one leaves, comes back, and the day went on | 1 | not begun |
+| 2. A load doesn't arrive, somebody's day changes, and somebody can say why | 2 to 6 | not begun |
+| 3. The same at full size, on the new ground: **the owner plays the game's first step** | 7, 8 | waits for the new ground and its houses |
+| 4. A job taken before somebody else takes it, paid, and money spent, on the small course | 9 | not begun |
+| 5. **The owner plays the second step** | 10, 11 | not begun |
+| 6. A car found, loaded and driven: **the third step** | 13 | waits for milestone/vehicles |
+| 7. Blows and robbery, sides, making: **the owner plays the fourth step, the fifth and the sixth** | 12, 14, 15 | not begun |
+| 8. **The first version as a whole** | 16 | not begun |
+
+Slices 9 and 10 don't wait for the new ground. If it is late, rung 4 comes before rung 3. If wheels are late, harm goes
+before them, and what sides and making need no vehicle for is built meanwhile. They stay open until they are played.
+Rungs 1, 2 and 4 are shown to the owner on a demo server as they come. They are no substitute for playing.
+
+## How it is judged
+
+These hold for every slice from the one that first makes them possible.
+
+- **Public test content.** A pack `mork.test.society` has a handful of persons, three goods and a course, with words of
+  no game. Every test and demo here runs on it, and CI never needs the private content.
+- **The long run.** The persons' step runs without a world, on game time (DESIGN.md, "What a person does"). Thirty days
+  of the test content take at most a minute on the reference machine. It runs outside the suite and daily, since the
+  suite has only some 22 of its 158 seconds free. Slice 4 brings it.
+- **The run's own log.** A test that asks where something came from reads a log that the run writes as it goes, and not
+  the tables, which forget. The log is the test's and never the server's.
+- **Pairs.** Where a slice claims that something *causes* something, two runs with one seed differ in that thing alone,
+  and the outcome differs.
+- **Seen and unseen.** What a slice settles for persons out of sight is also played with a body, many times, and the
+  outcomes agree within bounds that the slice writes down before the first run.
+- **A fault planted.** Each check on the save or the book is shown to fail on a save or a run with one fault put in.
+- **What a cut costs.** Each slice that adds a table measures what the cut takes on the sim thread at the first game's
+  capacities, on the reference machine.
+- **The tick.** Each slice that adds work to a tick reports it on the reference machine beside the horde's loads.
+
+## 1. one-day: persons with a day of their own, seen or not [2]
+
+Goal: three persons go through a day on a hand-built course. A player follows one, leaves, comes back later, and finds
+them where the day has taken them.
+
+Done when:
+- One day is run twice, once with a player beside each person and once with nobody near. At every full hour each person
+  is at the same spot doing the same step, and no arrival differs by more than 5 s.
+- Over 1,000 times out and back no person ever has two bodies, and no body is without a row.
+- A player who joins, after a restart too, at 2, 10 and 60 m from a person is told of that person before or with the
+  ground they stand on. The same with a block built where the person stands: they stand beside it.
+- A trip nobody sees, with the server stopped and started in the middle, gives the same rows, bit for bit, and the same
+  arrival.
+- A trip somebody sees is held up by a wall. Meanwhile the player goes away and comes back, and the server is stopped
+  and started. The person is on the near side of the wall each time. When it is taken down they arrive once, and later
+  by what they were held up. Left standing, they give up "no way through" after content's time, counted from when they
+  were first held up, and go on with the day's next step.
+- On the course every trip of a person who is watched from 10 to 90 m away arrives, around a corner and through a
+  doorway. If the straight walk doesn't do it, the slice's design weighs ways drawn with the course against routes, and
+  says what it measured.
+- With every seat taken and every body out beside a horde, it comes out and folds as it does without them, every seated
+  player is seen by hunters, and a client is told of its hunters as often as without them.
+- With as many bodies out as there may be, and others folding on every tick, whoever must come out finds a slot on that
+  tick. No join is declined for it. The same while a full horde folds and another that waited for room comes out on the
+  ticks after.
+- The developer's desk shows any person's row: where, doing what, until when.
+- 64 persons with bodies in one player's interest keep the tick within the standing 8 ms on the reference machine. What
+  a cut takes is measured for the persons' table and for a block of 1 MB that stands for the tables to come.
+- The owner has seen it on the demo server.
+
+Steps: a design of its own for coming out, folding and walking to a spot, reviewed. A player is found by their seat in
+the three places DESIGN.md names, which changes tests of the hordes too: shown to the horde's lead before it is built.
+The shares of the actors' table, live and held slots counted together, settled against the hold of
+task/leave-and-rejoin. This changes the hordes' code and is shown to their lead with the change to seats. The persons'
+table with place, facing, kit and hand of characters moved into it, its save and its content. The step by game time.
+Bodies. The desk's window. The demo.
+
+## 2. goods: amounts, holders and the two ways to move them [2]
+
+Goal: goods and money have one place each and can't be lost or doubled.
+
+Done when:
+- 100,000 drawn exchanges and settlements between persons, chests and spots, with refusals, full tables and persons who
+  end among them, leave the book balanced after each one, and every holder with what a second, simple account says.
+- An exchange that is refused at any of its legs leaves every row as it was.
+- With the stacks' table full for the exchange, and every holder at their limit, a person ends in each of the two ways
+  DESIGN.md has for goods. As many newcomers as there are seats still get their starting goods. The next is declined
+  with that reason, and nothing has changed.
+- Each of these planted faults is caught: a leg skipped, an amount raised by one in the save, a row there twice, a
+  holder that isn't there, a settlement to the wrong holder.
+- The kit's slot empties with the last of its good. Today's kit tests hold, except that the one that counts a kit's
+  bytes by character (`server/src/block.rs`) counts them by person.
+
+Steps: stacks of a holder's own goods, things as holders, ways and the book, with content and save. The exchange, the
+settlement, and the end's part for goods. The kit's tie. The other marks come with what makes them: *taken* in slice 5,
+*entrusted* in slice 9.
+
+## 3. rules: content's CEL, typed and without heap [2; moddable's criterion 2]
+
+Goal: a rule in content decides, and a wrong rule can't get past the load.
+
+Done when:
+- Every rule of the test content gives the same answer as a published CEL implementation, over a table of cases with
+  the edges in it: whole numbers against fractions, overflow, division by zero, and `&&` and `||` where one side fails.
+- **An event in a running server asks a rule of the test content.** With the rule turned round in the content, and
+  nothing else changed, the world goes another way.
+- A rule with a wrong type, an unknown name or a construct outside the strict part is refused at load, and the message
+  names file, key and place.
+- Running rules allocates nothing, by the test that already watches the sim thread's heap.
+- A rule that fails as it runs gives its envelope's stated answer and is counted.
+- 1,000 rules of the length the first game uses take a share of the tick, on the reference machine, that the slice's
+  design sets before measuring.
+
+Steps: read the language's current specification. A design of its own that weighs an existing crate against a small one
+of ours, and picks the event among those the server has today, reviewed. The checker and the flat form. Envelopes. Its
+server half serves milestone/moddable's criterion 2, and that milestone is told.
+
+## 4. reasons: a plan that breaks for a cause [2]
+
+Goal: a person changes their day because of something, and the row says what.
+
+Done when:
+- In a pair of runs a load arrives in one and doesn't in the other. Who waited for it does something else that day in
+  the second and only there, and the why names the deed.
+- Every choice in thirty days of the long run has a reason from content and, where the reason has a cause, a deed that
+  the run's log holds too.
+- With everybody due at once nobody waits longer than `choices_per_tick` allows by count.
+- Thirty days take at most a minute on the reference machine, and two runs with one seed are alike, bit for bit.
+
+Steps: deeds. Reasons to break a plan, weighed by rules. Errands: fetch, bring, go to, wait. The long run and its log.
+
+## 5. word-of-mouth: who saw it, who heard it [2]
+
+Goal: what happens is known by those who saw it, and travels by meeting.
+
+Done when:
+- Goods taken with nobody by are known as taken by nobody but the taker after thirty days, in every seed run.
+- Every word that anybody ever had leads back, telling by telling in the run's log, to somebody who was there and could
+  see it by the server's own rules of sight. The witness it names is that one.
+- A witness who didn't know the doer has the looks, and no rule that reads their word can get the name. The doer changes
+  their looks: the word still has the old ones, and the witness doesn't recognize them.
+- Two persons, one with a word of the taking and one without, judge the same thing in the taker's hands differently.
+  With another look given to the thing neither knows it.
+- With one person's memory full, the least weighty word goes. With the deeds' table full, what goes is what DESIGN.md
+  says, no word names a deed that isn't there, and whoever lost their story still gives their reason.
+- Goods taken from one holder a hundred times take one row, keep saying whose they are when they are swapped for other
+  goods, in a chest, over a save and an end, and stop at content's time after the last. Two lots of them put together in
+  either order stop at the same time. Taken from two holders they take two rows. Back with whose they are, they are just
+  theirs.
+- A deed seen by a body and the same deed settled out of sight reach the same number of persons, within the slice's
+  bounds.
+
+Steps: taking, and the mark on what was taken. Witnessing: by the mobs' rules of sight for bodies, and by place for
+persons out of sight. Those rules judge players only today, each on every fourth tick, and each costs the light on a
+body. So sight is asked for the deed: once, for its doer, by the bodies near. Telling. Forgetting. Regards. Whose a
+thing seems to be.
+
+## 6. use-and-ask: point at somebody and hear why [2]
+
+Goal: a player asks a person what is the matter and gets the true reason.
+
+Done when:
+- A player points at a person and at a chest, and each opens its screen. Out of reach or out of sight it doesn't.
+- After slice 4's failed load the person says why their day went otherwise, and a second person who heard of it says so
+  too. The test reads both from the client's side.
+- A client that has opened nothing has received nothing about anybody's goods, words or regards. The test looks at what
+  was sent, not at what is shown.
+- Each refusal reaches the screen as a reason.
+- The owner has seen rung 2 on the demo server.
+
+Steps: aim at persons and things. A holder's and a person's part of the read-only view model, and their intents. The
+screens, in the base game's Luau (D-XWZZ4ZLC54CTEBWR). A player's name, asked once.
+
+## 7. spots: places in buildings that rules can name [2]
+
+Goal: a building's plan says where the bed, the counter and the board are, and which cells are a room.
+
+Done when:
+- Every spot of every plan can be reached on foot from outside, both ways, by the check that already walks the plans.
+- A spot's name is the same after a restart, on every platform, and whichever square is asked for first. A generator
+  that lists a square's buildings in another order fails the test that pins its version.
+- A plan with two spots on one cell, a spot nobody can stand at or a room with a gap is refused at load by name.
+- A save made before a hand-placed spot was moved, renamed or taken away is refused, and one made before its hours were
+  changed isn't.
+- The way from any place to any other that content's days can ask for is there as one line with its length, also over
+  several roads and up to a door. A person walks it, and one out of sight takes as long for it, within the slice's
+  bounds. The trips out of sight ask for no square of the map.
+
+Steps: agreed with the lead of slice/buildings first: spots and rooms in the plans' format, which needs the format and
+not the new look. The roads as lines come from the ground's map and the way to a door from slice/buildings (agreed with
+mork-core-2 on 2026-12-26 for the roads). The map gives one road's course, heights and length, and the way over several
+is this slice's. A design of its own for the ways: how many pairs, what they cost at load, and what it weighs against.
+It is measured once the roads have their bends and wider spacing. For the reckoning: a square built to the map's caps
+took up to 48.8 ms on the reference machine (task/map-squares).
+
+## 8. first-step: the first version's size on the new ground [1, 3]
+
+Goal: the game's first step is played where it is meant to be.
+
+Done when:
+- The private content for this step loads at its full size and runs a day without a full table.
+- With every person it has, eight players and the horde's 128 hunters in one place, the tick, the downlink and the frame
+  hold their standing budgets on the reference machine. The numbers of this load are fixed before the first run. A
+  client draws at most 256 actors (D-PAK4L33SHA4XJCYR), so 120 are left for persons and absent characters, their reserve
+  included, and the hordes' reserve if they get one.
+- The long run of the private content holds those of its limits that concern what is built so far. Which these are is
+  written down before the run.
+- **The owner has played the first step,** and what they say is worked in or laid down as work.
+
+## 9. trade-and-jobs: stock, debts, and work taken by one [2]
+
+Goal: a lack makes a job, somebody takes it, and it is paid once.
+
+Done when:
+- Two persons who take one job in the same tick: one has it, and the other is told that somebody was faster.
+- With a rejoin and with a restart put in at every stage of a job, the fee is paid exactly once or given back exactly
+  once.
+- Each ending in DESIGN.md's table is reached with the stacks' table full and giver, taker and destination at their
+  limit. Fee and goods are where the table says, and the taker is told which ending it was.
+- A job to collect a debt pays its taker when the debt is paid to them, and has nothing left to do when it is paid
+  otherwise or sold. The same pair for a job about a person, for one about a thing, and with both on one tick.
+- One taker has two jobs for the same goods from one giver, one done and one lapsed, with part of the goods stolen from
+  them. Each settlement touches its own goods, and the stolen ones are the giver's wherever they turn up.
+- A fee and an amount are changed in the content while a job is open: the save loads, and the job pays what
+  was agreed.
+- In a pair of runs a shelf is emptied. A job for it appears in that one, and the shelf is full again within the time
+  the test content allows.
+- An allowance shared by two holders stops at content's limit, whoever sells and whichever of the two buys, starts anew
+  after content's time, and is neither forgotten nor renewed by a restart.
+- A debt that can't be paid changes what the debtor does. One that is sold at other terms is owed to the buyer at those
+  terms, once.
+- A scripted player gets from nothing to a set sum through a client's own intents, with a rejoin and a restart on the
+  way, on the real server with the test content.
+- A board opens as a chest does, and a client that hasn't opened one has received nothing about jobs, prices or debts.
+- The owner has seen rung 4.
+
+Steps: stock in steps and prices. Allowances. Debts. Jobs with their fee set aside, and the mark on what is entrusted.
+The trade, board and debt screens.
+
+## 10. away: the character stays when its player leaves [2]
+
+Goal: what the owner answered on 2026-12-26, and nothing beyond it.
+
+Done when:
+- A table of cases comes out as the owner's answer says, where it says something. It is written from the answer's
+  words, before the code, by somebody other than who builds it: in a locked room of one's own, one lying elsewhere with
+  a locked room, a room left open, no room, a thing left outside. In each a person run by rules takes, and a player
+  does.
+- The cases the answer leaves open come out as DESIGN.md has them and are named to the owner as ours: a guest in
+  somebody's locked room, others' goods in one's own, and somebody else inside it, who isn't protected.
+- A player who leaves and rejoins at every step of a tick, onto the old seat, another seat, and beside another player,
+  has one body, and the same one if it was out.
+- After a restart the character is where it was, with what it had, before anybody has joined.
+- A player builds at, over and around one who lies there, away and with nobody near in between: it doesn't move. The
+  same with as many bodies out as there may be, so that it has none.
+- With a job, a debt and a claim running out meanwhile, nothing leaves the locked room or the character. Goods for a job
+  that its taker left in the room of somebody who is away can't be handed over while they lie there, and lie there still
+  when the job has lapsed.
+- At the return the player is told what was taken off the character, up to the bound, and how much more there was. They
+  are not told who it was, nor of anything that happened elsewhere.
+- With every seat taken, absent characters take none, and neither the actors' table nor a tick pays for one nobody is
+  near. No horde comes out or stays out for one. Others walk through one that lies in a doorway.
+- Hunters beside a wooden wall with an absent character behind it leave it and the wall alone. With its player back they
+  go for both.
+- A door that is locked keeps persons and players without the right outside, and opens for who has it.
+
+Steps: claims, locks and rooms placed by hand. The one question whether something is left alone, asked by the exchange.
+The body that stays, and is taken over again. The telling at the return. Hunters leave every absent character alone
+here, since without health a hunt would never end. From slice 12 on blows and hunters ask the same question as the
+exchange, and hunt one that isn't left alone until it is at its lowest health.
+
+## 11. second-step: trade and work at full size [1, 3]
+
+Goal: the game's second step is played, over days, with the server running on between.
+
+Done when:
+- What slice 8 asks of load, long run and budgets holds with the content of this step.
+- The scripted player of slice 9 gets to its sum with the private content, on the new ground.
+- **The owner has played the second step,** and what they say is worked in or laid down as work.
+
+## 12. harm: health, giving up, death and what is left [1, 2]
+
+Goal: a blow has a consequence for whoever it hits, player or not.
+
+Done when:
+- A person and a player with the same health and the same wound go the same way under the same blows.
+- An end does all that DESIGN.md's table says in one tick, for a giver, a taker, a debtor, a creditor and somebody a job
+  is about, with every table full that there is by then, and the book balances after it.
+- A body holds what the dead had, and each good can be taken from it once. While a player holds its chunk it stays,
+  however long and however many others there are. After the last one leaves it stays for content's time and then goes,
+  with a restart in the middle of that time too.
+- With as many bodies as rows, nobody new comes, a player who died is told to wait and gets in when a body goes.
+- **No character ends while its player is away,** over thirty days of the long run, for each cause there is: a blow, a
+  wound got before the leaving, hunger, a fall. Each is also timed to end it on the tick before the leaving, on that
+  tick and on the one after: only the first does. A server with the check taken out fails it.
+- A player who leaves while hunted comes back alive, at the lowest health if it came to that. One whose link moves to a
+  new session within the hold is still hunted.
+- The same fight, seen and unseen, ends alike within bounds set before.
+- A person gives up, runs or fights by content's rule, and says why.
+- **The owner has played the fourth step.**
+
+Steps: a design of its own, together with milestone/survival-loop's needs (B-W4TQ5CVEYA62KRNH). It decides what aiming
+at a moving body over a bad link needs, which no decision covers yet.
+
+## 13. wheels: a vehicle that is owned, loaded and driven by others too [1, 2, 3]
+
+Goal: what milestone/vehicles makes drive becomes a thing with an owner, a load, fuel and faults.
+
+Done when:
+- A vehicle that is loaded, driven, left, stolen and found keeps its load, fuel, faults and owner, over a restart too.
+- Somebody who knows the owner takes it for the owner's, somebody who heard of the theft knows better, and with another
+  look neither knows it.
+- A person drives a road seen and unseen, and arrives at the same time within the slice's bounds.
+- A car nobody saw comes into sight on its road, at speed, with its load.
+- As many vehicles as the first version has, with their collisions, keep the tick within 8 ms on the reference machine.
+- **The owner has played the third step.**
+
+Steps: begun when milestone/vehicles has decided the physics engine and tried two cars over a bad link.
+
+## 14. sides: what a group holds against somebody [1, 2]
+
+Goal: groups, what they hold against somebody, and pursuit of who was named and no other.
+
+Done when:
+- A deed with a witness brings pursuit and the same deed without one doesn't, in a pair of runs.
+- What a group imposes takes what content says, leaves the rest as a debt, and does so once. With the debts' table full
+  it takes nothing, and the matter stands until there is room.
+- A job about a person, wanted dead or alive as content says, is paid once, whoever fulfils it.
+- **The owner has played the fifth step.**
+
+## 15. making: a bench, a recipe and time [1, 2]
+
+Goal: goods are turned into others by hand, at a spot, for a time.
+
+Done when:
+- What goes in and comes out is in the book by content's ways.
+- A work meets a leaving, a restart and a death, each at its start, in the middle and when it is done. Each time its
+  goods are where DESIGN.md says, once, and the time left is what it was. It can be broken off at its start and in the
+  middle, and what went in comes back. Once done it can only be emptied, and gives what was made.
+- A finished work with the stacks' table full, and one whose maker is at their limit, waits and is emptied later. One
+  whose maker is dead is emptied by somebody else, and its spot can be used again.
+- A scripted player earns a set sum with it on the real server.
+- **The owner has played the sixth step.**
+
+## 16. whole-version: every step, together [1, 2, 3]
+
+Goal: the first version that the private plan describes, as a whole.
+
+Done when:
+- The standings show persons by the sum content names, with the ended beside them, and agree with the tables after each
+  exchange of a long run. In a run where a rival earns more than the scripted player they pass them.
+- For each way to earn that the private content has, a scripted player gets from nothing to a set sum on the real
+  server, with a rejoin and a restart on the way.
+- The long run of the whole private content holds all limits written for it, or the owner has let one go by name.
+- The standing budgets hold with everything the version has, on the reference machine.
+- **The owner has played every step,** and says that the first version is one.
+
+## What is not here
+
+- What the persons look like and wear is milestone/own-art's.
+- How a vehicle moves, and predicting it, is milestone/vehicles'.
+- Loot in buildings nobody has entered is milestone/survival-loop's (B-EBVNDH3P7QDR55NL).
+- Typed patches and mods of other people are milestone/moddable's.
+- Sound, and people who hire others.

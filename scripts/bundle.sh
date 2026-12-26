@@ -57,8 +57,19 @@ cp "$(server_binary linux)" "$(server_identity linux)" "$bundle/out/cargo/releas
 # looks, and the chosen set where the binaries look by default. Its report goes to stderr, since
 # this script's output is the bundle's folder.
 "$here/scripts/content.sh" >&2
+# Never ship a private or outside content folder through a path escape or symlink.
+set_dir=$(content_dir "$content_set")
+real_content_root=$(realpath -e -- "$content_root")
+real_set_dir=$(realpath -e -- "$set_dir")
+case "$real_set_dir" in
+    "$real_content_root"/*) ;;
+    *)
+        echo "bundle: content set '$content_set' resolves outside $content_root" >&2
+        exit 2
+        ;;
+esac
 cp -R "$content_root" "$bundle/out/content"
-cp -R "$(content_dir "$content_set")" "$bundle/content"
+cp -R "$real_set_dir" "$bundle/content"
 # Unpacked here, as the target has no toolchain to unpack them with; its report goes to stderr too.
 assets_unpack >&2
 cp -R "$assets_dir" "$bundle/out/assets"

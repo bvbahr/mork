@@ -1,6 +1,6 @@
 # Zombies bash what blocks them
 
-Right after slice/tiers. It stands on that slice's straight walk (its DESIGN-straight.md): section 5 there has the states, the sample and the obstruction this uses. The owner answered its questions on 2026-12-23 (sheet drive-calls/2026-12-23-walk-and-bash; the end of this file). Nothing was built or run for it. "Estimate" marks a figure nobody has measured. Sizes are in slice/tiers' unit.
+Right after slice/tiers. It stands on that slice's straight walk, whose states, sample and obstruction it uses (`server/src/sim/states.rs`; the design behind them is in history, `dp dig U-QQ76ELLU6Y3NYRXD`). The owner answered its questions on 2026-12-23 (sheet drive-calls/2026-12-23-walk-and-bash; the end of this file). Nothing was built or run for it. "Estimate" marks a figure nobody has measured. Sizes are in slice/tiers' unit.
 
 **What the first playable is:** a wall between you and the horde breaks block by block, and they come through.
 

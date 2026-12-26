@@ -19,6 +19,7 @@ use mork_core::protocol::{ActorsHeader, Departure, Part, ToldFlags, actors_in, e
 use mork_core::world::coords::VOXEL_METRES;
 
 mod cost;
+mod feet;
 mod walk;
 
 const OWN: u16 = 99;
@@ -653,8 +654,12 @@ fn a_told_mob_kind_is_spawned_as_a_mob_figure_and_walks_while_moving() {
             .iter()
             .position(|kind| matches!(kind.figure, Figure::Mob { .. }))
             .expect("base content has a mob kind");
+        let Figure::Mob { humanoid, stride_metres, gait_period, .. } = &rigs.kinds[mob_kind].figure else {
+            unreachable!();
+        };
+        let blend_speed = humanoid.walk.idle_blend_speed.expect("idleBlendSpeed");
         let kind = u8::try_from(mob_kind).expect("wire kind");
-        let mut remotes = eased(TICK_HZ);
+        let mut remotes = eased_with(SHIPPED_EASING, SHIPPED_TICK_HZ);
         let standing = ActorState { position: CAMERA, grounded: true, ..ActorState::default() };
         let moving = ActorState {
             position: CAMERA.moved([0.0, 0.0, 0.15]).expect("near"),
@@ -682,7 +687,120 @@ fn a_told_mob_kind_is_spawned_as_a_mob_figure_and_walks_while_moving() {
             matches!(walk_input.figure, FigureInput::Mob(ref mob) if mob.gait_phase > 0.0 && !mob.chasing),
             "moving mob advances its walk gait: {walk_input:?}"
         );
+
+        // Along-travel teleport snap (+20 m along +Z while facing +Z) uses `place_at_once`: zero extra gait advance.
+        let FigureInput::Mob(before_snap) = table.input_of(rigs, handle).expect("before snap").figure else {
+            unreachable!();
+        };
+        let snapped_pos = table.position_of(handle).expect("pos").moved([0.0, 0.0, 20.0]).expect("snap");
+        let snapped = ActorWire {
+            state: ActorState {
+                position: snapped_pos,
+                velocity: [0.0, 0.0, 0.0],
+                grounded: true,
+                ..ActorState::default()
+            },
+            ..idle
+        };
+        receive(&mut remotes, rigs, table, &snapshot(3, &[snapped]));
+        advance(&mut remotes, rigs, table, 1.0 / 60.0);
+        let FigureInput::Mob(after_snap) = table.input_of(rigs, handle).expect("after snap").figure else {
+            unreachable!();
+        };
+        assert!(
+            (after_snap.gait_phase - before_snap.gait_phase).abs() < 1e-9,
+            "along-travel teleport must not jump gait: before={} after={}",
+            before_snap.gait_phase,
+            after_snap.gait_phase
+        );
+
+        // A 35 ms late floor word past the 0.5 s carry limit stalls drawn position: intermediate stalled frames
+        // advance gait by 0 while holding full walk weight (w = 1), and catch-up matches drawn distance.
+        check_mob_carry_stall_and_catchup(
+            &mut remotes,
+            rigs,
+            table,
+            handle,
+            idle,
+            snapped_pos,
+            (blend_speed, *stride_metres, *gait_period),
+        );
     });
+}
+
+fn check_mob_carry_stall_and_catchup(
+    remotes: &mut Remotes<'_>,
+    rigs: &Rigs<'_>,
+    table: &mut Table<'_>,
+    handle: MorkActorHandle,
+    idle: ActorWire,
+    from: MorkPosition,
+    walk: (f64, f64, f64),
+) {
+    let (blend_speed, stride_metres, gait_period) = walk;
+    let dt = 1.0 / 60.0_f32;
+    let speed = remotes.habitus.of(idle.kind).expect("mob habitus").walk_speed;
+    let start_pos = from.moved([0.0, 0.0, 10.0]).expect("fresh start");
+    let word_at = |tick: u64, dz: f32| {
+        let state = ActorState {
+            position: start_pos.moved([0.0, 0.0, dz]).expect("walk"),
+            velocity: [0.0, 0.0, speed],
+            grounded: true,
+            ..ActorState::default()
+        };
+        snapshot(tick, &[ActorWire { state, ..idle }])
+    };
+    receive(remotes, rigs, table, &word_at(20, 0.0));
+    // Walk steadily through 0.5 s carry (30 frames at 60 fps = 0.50 s), then 2 more stalled frames (~33.3 ms).
+    let base_pos = table.position_of(handle).expect("base pos");
+    let FigureInput::Mob(start_mob) = table.input_of(rigs, handle).expect("start").figure else {
+        unreachable!();
+    };
+    let mut prev_pos = base_pos;
+    let mut prev_phase = start_mob.gait_phase;
+    let mut total_drawn_z = 0.0_f64;
+    let mut stalled_frames = 0_u32;
+    for frame in 0..32_u32 {
+        advance(remotes, rigs, table, dt);
+        let pos = table.position_of(handle).expect("pos");
+        let dz = f64::from(prev_pos.to(&pos)[2]);
+        total_drawn_z += dz.max(0.0);
+        let input = table.input_of(rigs, handle).expect("input");
+        let FigureInput::Mob(mob) = &input.figure else { unreachable!() };
+        let dphase = (mob.gait_phase - prev_phase).rem_euclid(gait_period);
+        if frame >= 30 && dz.abs() < 1e-6 {
+            stalled_frames += 1;
+            assert!(dphase < 1e-12, "stalled frame {frame} advanced gait by {dphase} rad");
+            assert!(
+                input.common.speed >= blend_speed,
+                "stalled frame {frame} dipped walk weight below 1: speed {} < {blend_speed}",
+                input.common.speed
+            );
+        }
+        prev_pos = pos;
+        prev_phase = mob.gait_phase;
+    }
+    assert!(stalled_frames >= 2, "expected >= 2 stalled frames past 0.5 s carry, saw {stalled_frames}");
+    // Late word arrives 16 ticks on (~33.3 ms past the 0.5 s carry horizon); ease forward across the gap to catch up.
+    receive(remotes, rigs, table, &word_at(36, speed * (16.0 / 30.0)));
+    for _ in 0..30 {
+        advance(remotes, rigs, table, dt);
+        let pos = table.position_of(handle).expect("pos");
+        total_drawn_z += f64::from(prev_pos.to(&pos)[2]).max(0.0);
+        prev_pos = pos;
+    }
+    let FigureInput::Mob(end_mob) = table.input_of(rigs, handle).expect("end").figure else {
+        unreachable!();
+    };
+    let expected_phase =
+        (start_mob.gait_phase + total_drawn_z / stride_metres * std::f64::consts::TAU).rem_euclid(gait_period);
+    let diff = (end_mob.gait_phase - expected_phase).rem_euclid(gait_period);
+    let wrap_err = diff.min(gait_period - diff);
+    assert!(
+        wrap_err < 1e-4,
+        "catch-up gait phase drifted from drawn distance: err={wrap_err:.6} rad (got {}, want {expected_phase})",
+        end_mob.gait_phase
+    );
 }
 
 /// The number of the base content's zombie, which bashes, and the wind-up it states.

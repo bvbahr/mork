@@ -3,9 +3,12 @@
 use std::f64::consts::PI;
 
 use super::arena::{Arena, Full};
-use super::math::{IDENTITY, Mat3, Vec3, clamp, euler_to_mat, mul_mm, rot_axis, rot_x, rot_y, rot_z, transpose};
+use super::math::{
+    IDENTITY, IDENTITY_Q, Mat3, Vec3, clamp, euler_to_mat, mat_to_quat, mul_mm, quat_to_mat, rot_axis, rot_x, rot_y,
+    rot_z, slerp, transpose,
+};
 use super::pose::{BoneXform, forward_kinematics};
-use super::rig::{Body, Joint, Oscillator, OverlayClip, Pose};
+use super::rig::{Body, Joint, Oscillator, OverlayClip, OverlayFrames, Pose};
 
 /// How far the ground fit's smooth minimum may undershoot: metres, times ln of the near-tied corners.
 pub const GROUND_SMOOTHING: f64 = 0.006;
@@ -87,6 +90,8 @@ pub fn ground_offset(body: &Body<'_>, rot: &[Mat3], smoothing: f64, scratch: &mu
 }
 
 /// The walk's own rotation scaled toward the identity by `weight`: the same axis, a smaller angle.
+/// Keeps skelly's off-diagonal axis formula wherever `sin(angle)` is large enough to divide by, and takes the
+/// quaternion's axis otherwise so a half turn does not divide zero by zero.
 fn blend_arm_base(base: &Mat3, weight: f64) -> Mat3 {
     if weight >= 1.0 {
         return *base;
@@ -96,14 +101,28 @@ fn blend_arm_base(base: &Mat3, weight: f64) -> Mat3 {
         return IDENTITY;
     }
     let sin = angle.sin();
-    let axis =
-        [(base[7] - base[5]) / (2.0 * sin), (base[2] - base[6]) / (2.0 * sin), (base[3] - base[1]) / (2.0 * sin)];
+    let axis = if sin > 1e-6 || angle < 1.0 {
+        [(base[7] - base[5]) / (2.0 * sin), (base[2] - base[6]) / (2.0 * sin), (base[3] - base[1]) / (2.0 * sin)]
+    } else {
+        let [qx, qy, qz, qw] = mat_to_quat(base);
+        if qw < 0.0 { [-qx, -qy, -qz] } else { [qx, qy, qz] }
+    };
     rot_axis(axis, angle * 180.0 * weight / PI)
 }
 
+/// The walk's own rotation scaled toward the identity by `weight` via quaternion slerp, for glTF figures.
+fn blend_arm_base_quat(base: &Mat3, weight: f64) -> Mat3 {
+    if weight >= 1.0 {
+        return *base;
+    }
+    if weight <= 0.0 {
+        return IDENTITY;
+    }
+    quat_to_mat(&slerp(&IDENTITY_Q, &mat_to_quat(base), weight))
+}
+
 /// Composes the overlay at `time` onto `pose`, then re-grounds the root and lowers it by the frame's drop.
-/// Values are linear between frames, a stored frame exactly at one.
-#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)] // u is a small frame place
+/// Euler overlays are linear between frames and quaternion overlays slerp between frames; a stored frame is exact.
 pub fn apply_overlay(
     body: &Body<'_>,
     clip: &OverlayClip<'_>,
@@ -112,28 +131,67 @@ pub fn apply_overlay(
     side: f64,
     scratch: &mut FitScratch<'_>,
 ) {
-    let u = clamp(time / clip.duration, 0.0, 1.0) * (clip.frames.len() - 1) as f64;
-    let i = u.floor() as usize;
-    let w = u - i as f64;
-    let a = &clip.frames[i];
-    let b = (w != 0.0).then(|| &clip.frames[i + 1]);
-    let lerp = |x: f64, y: f64| x + (y - x) * w;
-    let walk_weight = b.map_or(a.walk_blend_weight, |b| lerp(a.walk_blend_weight, b.walk_blend_weight));
-    let drop = b.map_or(a.drop_metres, |b| lerp(a.drop_metres, b.drop_metres));
-    let z_scale = if clip.side_scales_z { side } else { 1.0 };
-    for bone in 0..pose.rot.len() {
-        if !(a.present[bone] || b.is_some_and(|b| b.present[bone])) {
-            continue;
-        }
-        let from = a.angles[bone];
-        let [x, y, z] = b.map_or(from, |b| {
-            let to = b.angles[bone];
-            [lerp(from[0], to[0]), lerp(from[1], to[1]), lerp(from[2], to[2])]
-        });
-        let base = if clip.walk_blend[bone] { blend_arm_base(&pose.rot[bone], walk_weight) } else { pose.rot[bone] };
-        pose.rot[bone] = mul_mm(&base, &euler_to_mat(x, y, z * z_scale));
-    }
+    let drop = apply_overlay_rotations(clip, pose, time, side);
     pose.root[1] = ground_offset(body, pose.rot, GROUND_SMOOTHING, scratch) - drop;
+}
+
+/// Applies the overlay's bone rotations at `time` onto `pose` and returns the frame's vertical drop (m),
+/// without re-grounding the root.
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)] // u is a small frame place
+pub(super) fn apply_overlay_rotations(clip: &OverlayClip<'_>, pose: &mut Pose<'_>, time: f64, side: f64) -> f64 {
+    match clip.frames {
+        OverlayFrames::Euler(frames) => {
+            let u = clamp(time / clip.duration, 0.0, 1.0) * (frames.len() - 1) as f64;
+            let i = u.floor() as usize;
+            let w = u - i as f64;
+            let a = &frames[i];
+            let b = (w != 0.0).then(|| &frames[i + 1]);
+            let lerp = |x: f64, y: f64| x + (y - x) * w;
+            let walk_weight = b.map_or(a.walk_blend_weight, |b| lerp(a.walk_blend_weight, b.walk_blend_weight));
+            let drop = b.map_or(a.drop_metres, |b| lerp(a.drop_metres, b.drop_metres));
+            let z_scale = if clip.side_scales_z { side } else { 1.0 };
+            for bone in 0..pose.rot.len() {
+                if !(a.present[bone] || b.is_some_and(|b| b.present[bone])) {
+                    continue;
+                }
+                let from = a.angles[bone];
+                let [x, y, z] = b.map_or(from, |b| {
+                    let to = b.angles[bone];
+                    [lerp(from[0], to[0]), lerp(from[1], to[1]), lerp(from[2], to[2])]
+                });
+                let base =
+                    if clip.walk_blend[bone] { blend_arm_base(&pose.rot[bone], walk_weight) } else { pose.rot[bone] };
+                pose.rot[bone] = mul_mm(&base, &euler_to_mat(x, y, z * z_scale));
+            }
+            drop
+        }
+        OverlayFrames::Quat(frames) => {
+            let u = clamp(time / clip.duration, 0.0, 1.0) * (frames.len() - 1) as f64;
+            let i = u.floor() as usize;
+            let w = u - i as f64;
+            let a = &frames[i];
+            let b = (w != 0.0).then(|| &frames[i + 1]);
+            let lerp = |x: f64, y: f64| x + (y - x) * w;
+            let walk_weight = b.map_or(a.walk_blend_weight, |b| lerp(a.walk_blend_weight, b.walk_blend_weight));
+            let drop = b.map_or(a.drop_metres, |b| lerp(a.drop_metres, b.drop_metres));
+            for bone in 0..pose.rot.len() {
+                if !(a.present[bone] || b.is_some_and(|b| b.present[bone])) {
+                    continue;
+                }
+                let rot = match b {
+                    None => a.rotations[bone],
+                    Some(b) => slerp(&a.rotations[bone], &b.rotations[bone], w),
+                };
+                let base = if clip.walk_blend[bone] {
+                    blend_arm_base_quat(&pose.rot[bone], walk_weight)
+                } else {
+                    pose.rot[bone]
+                };
+                pose.rot[bone] = mul_mm(&base, &quat_to_mat(&rot));
+            }
+            drop
+        }
+    }
 }
 
 /// A joint's turns in degrees (flex, twist, abduct) from a rotation, read in the joint's frame and its own order

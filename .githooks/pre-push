@@ -1,0 +1,604 @@
+#!/usr/bin/env bash
+# Pre-push leak guard for private content.
+# Install via the clone's shared .git/hooks/pre-push setting MORK_PRE_PUSH_REQUIRED=1
+# and invoking the main checkout's .githooks/pre-push by full path, not core.hooksPath
+# (which also turns on pre-commit and leaves branches older than this hook unguarded).
+# Re-execs through `mise x` so host-local MORK_PRIVATE_CONTENT_* settings load even
+# from shells without mise activated; unconfigured hosts exit 0, configured hosts fail
+# closed in one line without printing matched terms, lines, paths, ref names, or URLs.
+# Catches accidental slips only: a term broken over two lines, a plural or other
+# inflection, and compressed or encrypted content still get past it.
+set -euo pipefail
+shopt -s inherit_errexit
+
+if [ "${MORK_PRE_PUSH_IN_MISE:-0}" != 1 ] && command -v mise >/dev/null 2>&1; then
+    if ! outer_tmp=$(mktemp -d 2>/dev/null); then
+        echo "pre-push: refused: failed to create temporary directory" >&2
+        exit 1
+    fi
+    chmod 700 "$outer_tmp"
+    # shellcheck disable=SC2329 # invoked via EXIT trap
+    outer_cleanup() {
+        rm -rf -- "$outer_tmp"
+    }
+    trap outer_cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    mise_out=$outer_tmp/mise.out
+    mise_err=$outer_tmp/mise.err
+    hook_err=$outer_tmp/hook.err
+    entered=$outer_tmp/entered
+    rc=0
+    MORK_PRE_PUSH_IN_MISE=1 \
+    MORK_PRE_PUSH_ENTERED=$entered \
+    MORK_PRE_PUSH_ERR=$hook_err \
+    MISE_AUTO_INSTALL=0 \
+    MISE_EXEC_AUTO_INSTALL=0 \
+    mise x -q -- "$0" "$@" >"$mise_out" 2>"$mise_err" || rc=$?
+
+    if [ -e "$entered" ]; then
+        if [ -s "$hook_err" ]; then
+            cat "$hook_err" >&2
+        elif [ "$rc" -ne 0 ]; then
+            echo "pre-push: refused: unexpected hook error" >&2
+        fi
+        exit "$rc"
+    fi
+
+    # Never echo raw mise output on failure: parse errors can quote private config values.
+    if grep -Eiq 'not trusted|untrusted|mise trust' "$mise_err" "$mise_out" 2>/dev/null; then
+        echo "pre-push: refused: mise config in this checkout is not trusted; run 'mise trust' and retry" >&2
+    else
+        echo "pre-push: refused: mise failed to load environment; check mise config with 'mise doctor' or 'mise trust' and retry" >&2
+    fi
+    exit 1
+fi
+
+if [ -n "${MORK_PRE_PUSH_ENTERED:-}" ]; then
+    : > "$MORK_PRE_PUSH_ENTERED"
+    unset MORK_PRE_PUSH_ENTERED
+fi
+if [ -n "${MORK_PRE_PUSH_ERR:-}" ]; then
+    exec 2>"$MORK_PRE_PUSH_ERR"
+    unset MORK_PRE_PUSH_ERR
+fi
+
+die() {
+    echo "pre-push: refused: $*" >&2
+    exit 1
+}
+
+# Unconfigured host: exit 0 unless the installed hook wrapper requires guarding.
+if [ -z "${MORK_PRIVATE_CONTENT_URL:-}" ] && [ -z "${MORK_PRIVATE_CONTENT_DIR:-}" ]; then
+    if [ "${MORK_PRE_PUSH_REQUIRED:-0}" = 1 ]; then
+        if [ "${MORK_PRE_PUSH_IN_MISE:-0}" != 1 ] && ! command -v mise >/dev/null 2>&1; then
+            die "MORK_PRIVATE_CONTENT_URL and MORK_PRIVATE_CONTENT_DIR are unset and mise is not on PATH; add mise to PATH or export them"
+        fi
+        die "MORK_PRIVATE_CONTENT_URL and MORK_PRIVATE_CONTENT_DIR are unset; set them in global mise config (~/.config/mise/config.toml) or the environment"
+    fi
+    exit 0
+fi
+
+[ "$#" -ge 2 ] || die "git error (expected remote name and URL arguments)"
+
+tmp_dir=""
+# shellcheck disable=SC2329 # invoked via EXIT trap
+cleanup() {
+    [ -z "$tmp_dir" ] || rm -rf -- "$tmp_dir"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if ! repo_root=$(git rev-parse --show-toplevel 2>/dev/null); then
+    die "git error (failed to locate repository)"
+fi
+
+# Locate the private content root (.mork-deny source) without ever printing private paths.
+deny_source=""
+if [ -n "${MORK_PRIVATE_CONTENT_DIR:-}" ]; then
+    if [ ! -d "$MORK_PRIVATE_CONTENT_DIR" ]; then
+        die "no private clone or cache to read .mork-deny from (MORK_PRIVATE_CONTENT_DIR is not a directory)"
+    fi
+    deny_source=$MORK_PRIVATE_CONTENT_DIR
+else
+    hook_root=$(cd "$(dirname "$0")/.." 2>/dev/null && pwd -P || true)
+    if [ -n "${MORK_PRIVATE_CONTENT_PIN:-}" ]; then
+        pin_file=$MORK_PRIVATE_CONTENT_PIN
+        pin_repo_root=$repo_root
+    elif [ -f "$repo_root/content/private.pin" ]; then
+        pin_file=$repo_root/content/private.pin
+        pin_repo_root=$repo_root
+    elif [ -n "$hook_root" ] && [ -f "$hook_root/content/private.pin" ]; then
+        # Linked worktrees on older commits may lack content/private.pin; fall back to
+        # the main checkout holding this hook so cache-only hosts stay guarded there too.
+        pin_file=$hook_root/content/private.pin
+        pin_repo_root=$hook_root
+    else
+        pin_file=$repo_root/content/private.pin
+        pin_repo_root=$repo_root
+    fi
+    if [ ! -f "$pin_file" ] || [ ! -r "$pin_file" ]; then
+        die "no private clone or cache to read .mork-deny from (missing private.pin)"
+    fi
+    pin_raw=$(cat "$pin_file" 2>/dev/null || true)
+    pin_lines=$(awk 'END { print NR }' "$pin_file" 2>/dev/null || echo 0)
+    if [ "$pin_lines" -ne 1 ] || [[ ! $pin_raw =~ ^[0-9a-f]{40}$ ]]; then
+        die "no private clone or cache to read .mork-deny from (malformed private.pin)"
+    fi
+    build_root=${MORK_BUILD:-$pin_repo_root/build}
+    cache_dir=$build_root/private-content/$pin_raw
+    if [ ! -d "$cache_dir" ]; then
+        die "no private clone or cache to read .mork-deny from (run 'mise run private-content fetch' or set MORK_PRIVATE_CONTENT_DIR)"
+    fi
+    deny_source=$cache_dir
+fi
+
+deny_file=$deny_source/.mork-deny
+if [ ! -f "$deny_file" ] || [ ! -r "$deny_file" ]; then
+    die "unreadable .mork-deny list"
+fi
+
+if ! tmp_dir=$(mktemp -d 2>/dev/null); then
+    die "failed to create temporary directory"
+fi
+chmod 700 "$tmp_dir"
+patfile=$tmp_dir/patterns
+awk_prog=$tmp_dir/scan.awk
+meta_stream=$tmp_dir/meta.stream
+rev_input=$tmp_dir/revs.in
+: > "$patfile"
+: > "$meta_stream"
+: > "$rev_input"
+
+# Parse .mork-deny: one term per line; skip blank lines and lines starting with '#'.
+if ! awk '
+    {
+        sub(/\r$/, "")
+        if ($0 ~ /^[ \t]*#/ || $0 ~ /^[ \t]*$/) next
+        sub(/^[ \t]+/, "")
+        sub(/[ \t]+$/, "")
+        if ($0 != "") print $0
+    }
+' "$deny_file" >> "$patfile" 2>/dev/null; then
+    die "unreadable .mork-deny list"
+fi
+
+if [ ! -s "$patfile" ]; then
+    die "unreadable .mork-deny list (no terms configured)"
+fi
+
+# Adds URL variants and the repository own name (never a bare hostname) to the pattern list.
+add_url_terms() {
+    local raw=$1 u u_nogit host_path no_port slash_path repo_name
+    [ -n "$raw" ] || return 0
+    printf '%s\n' "$raw" >> "$patfile"
+    u=${raw%%[?#]*}
+    while [[ $u == */ ]]; do
+        u=${u%/}
+    done
+    [ -n "$u" ] || return 0
+    printf '%s\n' "$u" >> "$patfile"
+    u_nogit=$u
+    if [[ ${u_nogit,,} == *.git ]]; then
+        u_nogit=${u_nogit:0:${#u_nogit}-4}
+    fi
+    [ -n "$u_nogit" ] || return 0
+    printf '%s\n' "$u_nogit" >> "$patfile"
+
+    if [[ $u_nogit == file://* ]]; then
+        printf '%s\n' "${u_nogit#file://}" >> "$patfile"
+    elif [[ $u_nogit == *://* ]]; then
+        host_path=${u_nogit#*://}
+        host_path=${host_path#*@}
+        if [[ $host_path == */* ]]; then
+            printf '%s\n' "$host_path" >> "$patfile"
+            no_port=$(printf '%s\n' "$host_path" | sed 's|^\([^/:]*\):[0-9]*/|\1/|')
+            printf '%s\n' "$no_port" >> "$patfile"
+        fi
+    elif [[ $u_nogit == *:* ]] && [[ $u_nogit != /* ]]; then
+        host_path=${u_nogit#*@}
+        printf '%s\n' "$host_path" >> "$patfile"
+        slash_path=${host_path/:/\/}
+        printf '%s\n' "$slash_path" >> "$patfile"
+    fi
+
+    repo_name=${u_nogit##*/}
+    repo_name=${repo_name##*:}
+    if [ -n "$repo_name" ]; then
+        printf '%s\n' "$repo_name" >> "$patfile"
+    fi
+}
+
+if [ -n "${MORK_PRIVATE_CONTENT_URL:-}" ]; then
+    add_url_terms "$MORK_PRIVATE_CONTENT_URL"
+elif [ -n "${MORK_PRIVATE_CONTENT_DIR:-}" ]; then
+    # When only a local clone is configured, recover the repository URL from its origin remote
+    # (isolating from outer git hook environment variables per L-ZMRLZ626O77GTHVD).
+    clone_origin=$(
+        # shellcheck disable=SC2046 # git's variable names are whitespace-separated words
+        unset $(git rev-parse --local-env-vars 2>/dev/null)
+        git -C "$MORK_PRIVATE_CONTENT_DIR" remote get-url origin 2>/dev/null || true
+    )
+    add_url_terms "$clone_origin"
+fi
+
+# Per-run random framing sentinel so commit messages or diffs can never forge record headers.
+sep="__MORK_GUARD_$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')__"
+
+cat > "$awk_prog" <<'AWK'
+function escape_re(s, space_re,    out, i, c) {
+    out = ""
+    for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c == " ") {
+            out = out space_re
+        } else if (index("\\.^$*+?()[]{}|/", c) > 0) {
+            if (c == "{" || c == "}") out = out "[" c "]"
+            else out = out "\\" c
+        } else {
+            out = out c
+        }
+    }
+    return out
+}
+
+function camel_split(s,    out) {
+    out = ""
+    while (match(s, /[a-z0-9][A-Z]|[A-Z][A-Z][a-z]/)) {
+        out = out substr(s, 1, RSTART) " "
+        s = substr(s, RSTART + 1)
+    }
+    return out s
+}
+
+function add_term(term,    esc, pre_esc, l_alnum, r_alnum) {
+    gsub(/[ \t]+/, " ", term)
+    sub(/^ /, "", term)
+    sub(/ $/, "", term)
+    if (term == "") return
+    term = tolower(term)
+    if (term in seen_term) return
+    seen_term[term] = 1
+    total_terms++
+    if (length(term) > max_term_len) max_term_len = length(term)
+
+    esc = escape_re(term, "[ \t._/-]+")
+    pre_esc = escape_re(term, "[ \t._/-]*")
+    pre_raw[++pre_raw_n] = pre_esc
+
+    l_alnum = (substr(term, 1, 1) ~ /^[a-z0-9]$/)
+    r_alnum = (substr(term, length(term), 1) ~ /^[a-z0-9]$/)
+    if (l_alnum && r_alnum) { b11[++b11_n] = esc }
+    else if (l_alnum)       { b10[++b10_n] = esc }
+    else if (r_alnum)       { b01[++b01_n] = esc }
+    else                    { b00[++b00_n] = esc }
+}
+
+function flush_bucket(dst_arr, dst_key, prefix, arr, count, suffix,    i, chunk, n_in_chunk, k) {
+    chunk = ""
+    n_in_chunk = 0
+    k = dst_key + 0
+    for (i = 1; i <= count; i++) {
+        chunk = (n_in_chunk == 0) ? arr[i] : (chunk "|" arr[i])
+        n_in_chunk++
+        if (n_in_chunk >= 50 || length(chunk) >= 2000) {
+            k++
+            dst_arr[k] = prefix "(" chunk ")" suffix
+            chunk = ""
+            n_in_chunk = 0
+        }
+    }
+    if (n_in_chunk > 0) {
+        k++
+        dst_arr[k] = prefix "(" chunk ")" suffix
+    }
+    return k
+}
+
+function record(subj, cat,    key) {
+    key = subj SUBSEP cat
+    if (!(key in reported)) {
+        reported[key] = 1
+        found = 1
+        print "pre-push: refused: " subj ": " cat
+    }
+}
+
+function match_prefilter(low,    i) {
+    for (i = 1; i <= pre_count; i++) {
+        if (low ~ pre_list[i]) return 1
+    }
+    return 0
+}
+
+function match_strict(low,    i) {
+    for (i = 1; i <= re_count; i++) {
+        if (low ~ re_list[i]) return 1
+    }
+    return 0
+}
+
+function check_camel(subj, cat, text,    n, chunk_sz, step, pos, seg, sp_low) {
+    n = length(text)
+    chunk_sz = 8192
+    if (chunk_sz < max_term_len * 2 + 64) chunk_sz = max_term_len * 2 + 64
+    if (n <= chunk_sz) {
+        sp_low = tolower(camel_split(text))
+        if (match_strict(sp_low)) record(subj, cat)
+        return
+    }
+    # Chunk long single-line binaries with overlap so camel_split stays linear-time.
+    step = chunk_sz - max_term_len - 16
+    for (pos = 1; pos <= n; pos += step) {
+        seg = substr(text, pos, chunk_sz)
+        if (seg ~ /[a-z0-9][A-Z]|[A-Z][A-Z][a-z]/ && match_prefilter(tolower(seg))) {
+            sp_low = tolower(camel_split(seg))
+            if (pos > 1 && substr(text, pos - 1, 1) ~ /[A-Za-z0-9]/) sp_low = "x" sp_low
+            if (pos + chunk_sz <= n && substr(text, pos + chunk_sz, 1) ~ /[A-Za-z0-9]/) sp_low = sp_low "x"
+            if (match_strict(sp_low)) {
+                record(subj, cat)
+                return
+            }
+        }
+        if (pos + chunk_sz > n) break
+    }
+}
+
+function check(subj, cat, text,    low) {
+    if (text == "" || ((subj SUBSEP cat) in reported)) return
+    low = tolower(text)
+    if (!match_prefilter(low)) return
+    if (match_strict(low)) {
+        record(subj, cat)
+        return
+    }
+    if (text ~ /[a-z0-9][A-Z]|[A-Z][A-Z][a-z]/) {
+        check_camel(subj, cat, text)
+    }
+}
+
+function count_at(line,    n) {
+    n = 0
+    while (substr(line, n + 1, 1) == "@") n++
+    return n
+}
+
+BEGIN {
+    sep_len = length(sep)
+    re_count = 0
+    pre_count = 0
+    found = 0
+    fatal = 0
+    state = "idle"
+    cols = 1
+    b11_n = 0; b10_n = 0; b01_n = 0; b00_n = 0
+    pre_raw_n = 0
+    total_terms = 0
+    max_term_len = 0
+
+    while ((rc = (getline raw_term < patfile)) > 0) {
+        sub(/\r$/, "", raw_term)
+        sub(/^[ \t]+/, "", raw_term)
+        sub(/[ \t]+$/, "", raw_term)
+        if (raw_term == "") continue
+        add_term(raw_term)
+        if (raw_term ~ /[a-z0-9][A-Z]|[A-Z][A-Z][a-z]/) {
+            add_term(camel_split(raw_term))
+        }
+    }
+    close(patfile)
+    if (rc < 0 || total_terms == 0) {
+        fatal = 2
+        exit 2
+    }
+
+    re_count = flush_bucket(re_list, re_count, "(^|[^a-z0-9])", b11, b11_n, "($|[^a-z0-9])")
+    re_count = flush_bucket(re_list, re_count, "(^|[^a-z0-9])", b10, b10_n, "")
+    re_count = flush_bucket(re_list, re_count, "", b01, b01_n, "($|[^a-z0-9])")
+    re_count = flush_bucket(re_list, re_count, "", b00, b00_n, "")
+    pre_count = flush_bucket(pre_list, pre_count, "", pre_raw, pre_raw_n, "")
+}
+
+{
+    if (substr($0, 1, sep_len) == sep) {
+        rest = substr($0, sep_len + 1)
+        if (substr(rest, 1, 4) == "REF ") {
+            check("ref", "ref name", substr(rest, 5))
+            state = "idle"
+        } else if (substr(rest, 1, 4) == "TAG ") {
+            cur = substr(rest, 5)
+            state = "tag_hdr"
+        } else if (rest == "TAG_END") {
+            state = "idle"
+        } else if (substr(rest, 1, 7) == "COMMIT ") {
+            cur = substr(rest, 8)
+            state = "commit_hdr"
+        } else if (substr(rest, 1, 7) == "AUTHOR ") {
+            check(cur, "author", substr(rest, 8))
+        } else if (substr(rest, 1, 10) == "COMMITTER ") {
+            check(cur, "committer", substr(rest, 11))
+        } else if (rest == "MSG") {
+            state = "msg"
+        } else if (rest == "BODY_END") {
+            state = "diff_raw"
+        }
+        next
+    }
+
+    if (state == "tag_hdr") {
+        if ($0 == "") {
+            state = "tag_msg"
+        } else if ($0 ~ /^(tag |tagger )/) {
+            check(cur, "tag metadata", $0)
+        }
+    } else if (state == "tag_msg") {
+        check(cur, "tag message", $0)
+    } else if (state == "msg") {
+        check(cur, "commit message", $0)
+    } else if (state == "diff_raw") {
+        if ($0 ~ /^:+[0-7][0-7][0-7][0-7][0-7][0-7] /) {
+            tab = index($0, "\t")
+            if (tab > 0) check(cur, "changed path", substr($0, tab + 1))
+        } else if ($0 ~ /^diff --(git|cc|combined) /) {
+            state = "diff_hdr"
+        }
+    } else if (state == "diff_hdr") {
+        if ($0 ~ /^@@+ /) {
+            cols = count_at($0) - 1
+            state = "hunk"
+        }
+    } else if (state == "hunk") {
+        if ($0 ~ /^diff --(git|cc|combined) /) {
+            state = "diff_hdr"
+        } else if ($0 ~ /^@@+ /) {
+            cols = count_at($0) - 1
+        } else if ($0 ~ /^\\ No newline/) {
+            next
+        } else if (cols == 1) {
+            if (substr($0, 1, 1) == "+") check(cur, "added line", substr($0, 2))
+        } else if (cols > 1) {
+            pfx = substr($0, 1, cols)
+            if (pfx ~ /^[+ ]+$/ && index(pfx, "+") > 0) check(cur, "added line", substr($0, cols + 1))
+        }
+    }
+}
+
+END {
+    if (fatal) exit fatal
+    if (found) exit 3
+    exit 0
+}
+AWK
+
+declare -A seen_include=()
+declare -A seen_exclude=()
+has_includes=0
+
+# Reads git's pre-push stdin (<local_ref> <local_oid> <remote_ref> <remote_oid>), records ref names
+# and annotated tag objects, and collects outgoing commit roots; excludes only remote_oid from stdin
+# because local tracking refs cannot prove what the destination repository actually holds.
+while IFS=' ' read -r local_ref local_oid remote_ref remote_oid extra; do
+    [ -n "${local_ref:-}" ] || continue
+    if [ -z "${local_oid:-}" ] || [ -z "${remote_ref:-}" ] || [ -z "${remote_oid:-}" ] || [ -n "${extra:-}" ]; then
+        die "git error (malformed pre-push stdin)"
+    fi
+    if [[ ! $local_oid =~ ^[0-9a-f]{40,64}$ ]] || [[ ! $remote_oid =~ ^[0-9a-f]{40,64}$ ]]; then
+        die "git error (malformed object id on stdin)"
+    fi
+
+    # Deletion sends no objects.
+    if [[ $local_oid =~ ^0+$ ]]; then
+        continue
+    fi
+
+    printf '%sREF %s\n' "$sep" "$remote_ref" >> "$meta_stream"
+
+    if [[ ! $remote_oid =~ ^0+$ ]]; then
+        if git cat-file -e "${remote_oid}^{commit}" 2>/dev/null; then
+            if [ -z "${seen_exclude["$remote_oid"]:-}" ]; then
+                seen_exclude["$remote_oid"]=1
+                printf '^%s^{commit}\n' "$remote_oid" >> "$rev_input"
+            fi
+        fi
+    fi
+
+    cur_oid=$local_oid
+    while true; do
+        if ! obj_type=$(git cat-file -t "$cur_oid" 2>/dev/null); then
+            die "git error (failed to inspect pushed object)"
+        fi
+        case "$obj_type" in
+            tag)
+                if ! tag_short=$(git rev-parse --short "$cur_oid" 2>/dev/null); then
+                    die "git error (failed to resolve tag SHA)"
+                fi
+                if ! git cat-file tag "$cur_oid" > "$tmp_dir/tag.obj" 2>/dev/null; then
+                    die "git error (failed to read tag object)"
+                fi
+                printf '%sTAG %s\n' "$sep" "$tag_short" >> "$meta_stream"
+                cat "$tmp_dir/tag.obj" >> "$meta_stream"
+                printf '\n%sTAG_END\n' "$sep" >> "$meta_stream"
+                next_oid=$(awk '$1 == "object" { print $2; exit } $0 == "" { exit }' "$tmp_dir/tag.obj")
+                if [ -z "$next_oid" ]; then
+                    die "git error (malformed tag object)"
+                fi
+                cur_oid=$next_oid
+                ;;
+            commit)
+                if [ -z "${seen_include["$cur_oid"]:-}" ]; then
+                    seen_include["$cur_oid"]=1
+                    printf '%s\n' "$cur_oid" >> "$rev_input"
+                    has_includes=1
+                fi
+                break
+                ;;
+            blob|tree)
+                die "ref pushes a raw $obj_type object (only commits and tags are allowed)"
+                ;;
+            *)
+                die "git error (unsupported object type)"
+                ;;
+        esac
+    done
+done
+
+found_match=0
+
+if [ -s "$meta_stream" ]; then
+    set +e
+    LC_ALL=C tr '\0' ' ' < "$meta_stream" 2>/dev/null \
+        | LC_ALL=C awk -v sep="$sep" -v patfile="$patfile" -f "$awk_prog" >&2 2>/dev/null
+    meta_statuses=("${PIPESTATUS[@]}")
+    set -e
+    if [ "${meta_statuses[0]}" -ne 0 ]; then
+        die "scanner error"
+    fi
+    if [ "${meta_statuses[1]}" -eq 3 ]; then
+        found_match=1
+    elif [ "${meta_statuses[1]}" -ne 0 ]; then
+        die "scanner error"
+    fi
+fi
+
+if [ "$has_includes" -eq 1 ]; then
+    set +e
+    git --no-pager -c core.quotepath=false log \
+        --stdin \
+        --no-color \
+        --color-moved=no \
+        --text \
+        --no-relative \
+        --no-show-signature \
+        --root \
+        -c \
+        --no-renames \
+        --no-ext-diff \
+        --no-textconv \
+        --raw \
+        -p \
+        -U0 \
+        --format="${sep}COMMIT %h%n${sep}AUTHOR %an <%ae>%n${sep}COMMITTER %cn <%ce>%n${sep}MSG%n%B%n${sep}BODY_END" \
+        < "$rev_input" 2>/dev/null \
+        | LC_ALL=C tr '\0' ' ' 2>/dev/null \
+        | LC_ALL=C awk -v sep="$sep" -v patfile="$patfile" -f "$awk_prog" >&2 2>/dev/null
+    pipe_statuses=("${PIPESTATUS[@]}")
+    set -e
+    if [ "${pipe_statuses[0]}" -ne 0 ]; then
+        die "git error (failed to inspect outgoing commits)"
+    fi
+    if [ "${pipe_statuses[1]}" -ne 0 ]; then
+        die "scanner error"
+    fi
+    if [ "${pipe_statuses[2]}" -eq 3 ]; then
+        found_match=1
+    elif [ "${pipe_statuses[2]}" -ne 0 ]; then
+        die "scanner error"
+    fi
+fi
+
+if [ "$found_match" -ne 0 ]; then
+    exit 1
+fi
+exit 0

@@ -51,6 +51,7 @@ check_js() {
     fi
     tsc -p tools/content --typeRoots "$types_root"
     tsc -p tools/fixtures --typeRoots "$types_root"
+    tsc -p tools/figures --typeRoots "$types_root"
 }
 
 # Shared package/target/feature selections for cargo check (in prepare when cold) and cargo clippy,
@@ -103,6 +104,7 @@ step "rust clippy" cargo clippy "${rust_ws_selection[@]}" --quiet -- -D warnings
 step "actionlint" jactionlint
 step "wall check" scripts/wall-check.sh
 step "content typecheck" tsc -p content
+step "art typecheck" tsc -p art
 step "impure content refused" check_impure_content
 step "javascript typecheck" check_js
 step "c rules" scripts/lint-c.sh rules

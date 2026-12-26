@@ -111,7 +111,7 @@ What these figures do not cover:
 ### Legal ground
 The generator says at which heights ground may bear something at a spot. There the server asks the check a far zombie's own ground gets (`server/src/sim/reduced.rs`): nothing in the body, something under it. It reads the world as it is, edits included, and needs no loaded chunk.
 
-- **Cost:** a zombie's body fills 16 to 36 voxels. With what bears it and a second height, 20 to 60 reads are likely *est.* One that needs over 128 is refused.
+- **Cost:** a zombie's body fills 16 to 36 voxels. With what bears it and a second height, 20 to 60 reads are likely *est.* One that needs over 128 is refused. On ground of slanted faces the count stands for what has to be built, 16 a chunk and 4 a column of plants: at most 144 for a zombie, known beforehand, and a tick with fewer left keeps the spot for the next.
 - **Something under it** means that it touches ground. One may come out on an edge.
 - **Not the topmost block of a column,** which may be a roof. By the land's height they stand on the ground and on ground floors, in houses too. Under an overhang the height may be wrong, and then the spot is refused.
 - **Changed ground.** A spot is refused if a chunk within 16 m of it was changed by anybody. That covers most bases, but not the untouched middle of a very wide yard.
@@ -222,8 +222,8 @@ In the world scenario, end to end:
 - **no legal ground,** the third phase above: nothing comes out, and nobody is lost
 - **two players from opposite sides** of one horde
 - **the live table full**, then a slot freed
-- **a kill in the second phase,** and a start: live and folded add up to the last save's count
-- **crossing the edge on foot,** on a clean link and through 100 ms with 2 % lost. It would disprove the figures above if one were first drawn nearer than 91 m, other than one whose first word was lost twice in a row, about 1 in 2,500 *est.*
+- **a kill in the second phase,** and a start: live and folded add up to the last save's count. For the kill stands a copy of the save the server wrote while hordes came out and folded: a new server starts from it as it would after one. It does not show a server broken off while it writes
+- **crossing the edge at walking pace,** on a clean link and through 100 ms with 2 % lost. The player flies, since the base land is too uneven to walk 320 m straight on, so the walk itself is not tested here. It would disprove the figures above if one were first drawn nearer than 91 m, other than one whose first word was lost twice in a row, about 1 in 2,500 *est.*
 - **joining beside live zombies.** They are drawn wherever they stand. What is judged is that none of them came out within the reach of the one who joined
 
 ## What is most likely wrong

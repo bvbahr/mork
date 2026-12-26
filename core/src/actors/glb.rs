@@ -31,10 +31,10 @@ pub struct Mesh<'a> {
 
 /// Where a file's vertex data lies in its binary chunk.
 #[derive(Deserialize)]
-struct Store {
-    accessors: Vec<Accessor>,
+pub(super) struct Store {
+    pub(super) accessors: Vec<Accessor>,
     #[serde(rename = "bufferViews")]
-    buffer_views: Vec<BufferView>,
+    pub(super) buffer_views: Vec<BufferView>,
 }
 
 #[derive(Deserialize)]
@@ -58,7 +58,7 @@ struct Primitive {
     mode: u32,
 }
 
-const TRIANGLES: u32 = 4;
+pub(super) const TRIANGLES: u32 = 4;
 
 fn triangles() -> u32 {
     TRIANGLES
@@ -88,60 +88,89 @@ struct Extras {
 }
 
 #[derive(Deserialize)]
-struct Accessor {
+pub(super) struct Accessor {
     #[serde(rename = "bufferView")]
-    buffer_view: usize,
+    pub(super) buffer_view: usize,
     #[serde(default, rename = "byteOffset")]
-    byte_offset: usize,
+    pub(super) byte_offset: usize,
     #[serde(rename = "componentType")]
-    component_type: u32,
-    count: usize,
+    pub(super) component_type: u32,
+    pub(super) count: usize,
     #[serde(rename = "type")]
-    kind: String,
+    pub(super) kind: String,
+    #[serde(default)]
+    pub(super) normalized: bool,
+    pub(super) sparse: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
-struct BufferView {
+pub(super) struct BufferView {
+    #[serde(default)]
+    pub(super) buffer: usize,
     #[serde(default, rename = "byteOffset")]
-    offset: usize,
+    pub(super) offset: usize,
     #[serde(rename = "byteLength")]
-    length: usize,
+    pub(super) length: usize,
     #[serde(rename = "byteStride")]
-    stride: Option<usize>,
+    pub(super) stride: Option<usize>,
 }
 
-const FLOAT: u32 = 5126;
-const UNSIGNED_SHORT: u32 = 5123;
-const UNSIGNED_INT: u32 = 5125;
+pub(super) const UNSIGNED_BYTE: u32 = 5121;
+pub(super) const UNSIGNED_SHORT: u32 = 5123;
+pub(super) const UNSIGNED_INT: u32 = 5125;
+pub(super) const FLOAT: u32 = 5126;
 
 fn fail<T>(message: impl Into<String>) -> Result<T, LoadError> {
     Err(LoadError::Broken(format!("glb: {}", message.into())))
 }
 
 fn le_u32(bytes: &[u8], at: usize) -> Result<u32, LoadError> {
-    match bytes.get(at..at + 4) {
+    match at.checked_add(4).and_then(|end| bytes.get(at..end)) {
         Some(word) => Ok(u32::from_le_bytes(word.try_into().expect("four bytes"))),
         None => fail("truncated"),
     }
 }
 
 /// The JSON and binary chunks of a GLB container.
-fn chunks(bytes: &[u8]) -> Result<(&[u8], &[u8]), LoadError> {
+pub(super) fn chunks(bytes: &[u8]) -> Result<(&[u8], &[u8]), LoadError> {
     if bytes.get(0..4) != Some(b"glTF") || le_u32(bytes, 4)? != 2 {
         return fail("not a glTF 2 binary");
+    }
+    let total_length = le_u32(bytes, 8)? as usize;
+    if total_length != bytes.len() {
+        return fail(format!("header length {total_length} does not match file length {}", bytes.len()));
     }
     let mut at = 12;
     let mut found: [Option<&[u8]>; 2] = [None, None];
     while at < bytes.len() {
         let length = le_u32(bytes, at)? as usize;
+        if !length.is_multiple_of(4) {
+            return fail(format!("chunk at offset {at} has unaligned length {length}"));
+        }
         let kind = le_u32(bytes, at + 4)?;
-        let Some(data) = bytes.get(at + 8..at + 8 + length) else { return fail("a chunk runs past the end") };
+        let Some(end) = at.checked_add(8).and_then(|start| start.checked_add(length)) else {
+            return fail("a chunk runs past the end");
+        };
+        let Some(data) = bytes.get(at + 8..end) else { return fail("a chunk runs past the end") };
         match &kind.to_le_bytes() {
-            b"JSON" => found[0] = Some(data),
-            b"BIN\0" => found[1] = Some(data),
+            b"JSON" => {
+                if found[0].is_some() {
+                    return fail("duplicate JSON chunk");
+                }
+                if data.contains(&0) {
+                    return fail("JSON chunk contains zero byte padding; expected ASCII spaces");
+                }
+                found[0] = Some(data);
+            }
+            b"BIN\0" => {
+                if found[1].is_some() {
+                    return fail("duplicate BIN chunk");
+                }
+                found[1] = Some(data);
+            }
             _ => {}
         }
-        at += 8 + length;
+        at = end;
     }
     match found {
         [Some(json), Some(bin)] => Ok((json, bin)),
@@ -150,7 +179,7 @@ fn chunks(bytes: &[u8]) -> Result<(&[u8], &[u8]), LoadError> {
 }
 
 /// An accessor's components, each element `width` components wide, as f32 or u32 read through `read`.
-fn elements<T>(
+pub(super) fn elements<T>(
     store: &Store,
     bin: &[u8],
     index: usize,
@@ -159,6 +188,12 @@ fn elements<T>(
     read: impl Fn(&[u8]) -> T,
 ) -> Result<Vec<T>, LoadError> {
     let Some(accessor) = store.accessors.get(index) else { return fail(format!("no accessor {index}")) };
+    if accessor.normalized {
+        return fail(format!("accessor {index} is normalized, which is not supported"));
+    }
+    if accessor.sparse.is_some() {
+        return fail(format!("accessor {index} uses sparse storage, which is not supported"));
+    }
     if accessor.kind != kind || accessor.component_type != component_type {
         return fail(format!(
             "accessor {index} is {} of {}, not {kind} of {component_type}",
@@ -168,12 +203,21 @@ fn elements<T>(
     let Some(view) = store.buffer_views.get(accessor.buffer_view) else {
         return fail(format!("no buffer view for accessor {index}"));
     };
-    let component = if component_type == UNSIGNED_SHORT { 2 } else { 4 };
+    if view.buffer != 0 {
+        return fail(format!("accessor {index}'s buffer view references buffer {}, expected 0", view.buffer));
+    }
+    let component = match component_type {
+        UNSIGNED_BYTE => 1,
+        UNSIGNED_SHORT => 2,
+        UNSIGNED_INT | FLOAT => 4,
+        other => return fail(format!("accessor {index} component type {other} is not supported")),
+    };
     let width = match kind {
         "SCALAR" => 1,
         "VEC2" => 2,
         "VEC3" => 3,
         "VEC4" => 4,
+        "MAT4" => 16,
         _ => return fail(format!("accessor type {kind}")),
     };
     let element = component * width;
@@ -191,7 +235,7 @@ fn elements<T>(
     let (Some(start), Some(view_end), Some(end)) = (start, view_end, end) else {
         return fail(format!("accessor {index} runs past its buffer view"));
     };
-    if end > view_end || end > bin.len() {
+    if view_end > bin.len() || start > view_end || end > view_end {
         return fail(format!("accessor {index} runs past its buffer view"));
     }
     let mut out = Vec::with_capacity(accessor.count * width);
@@ -204,8 +248,223 @@ fn elements<T>(
     Ok(out)
 }
 
-fn f32_of(bytes: &[u8]) -> f32 {
+pub(super) fn f32_of(bytes: &[u8]) -> f32 {
     f32::from_le_bytes(bytes.try_into().expect("four bytes"))
+}
+
+/// Skinned glTF mesh description read by `figure`.
+#[derive(Deserialize)]
+pub(super) struct SkinnedGltfMesh {
+    pub(super) primitives: Vec<SkinnedPrimitive>,
+    #[serde(default)]
+    pub(super) weights: Vec<f64>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct SkinnedPrimitive {
+    pub(super) attributes: SkinnedAttributes,
+    pub(super) indices: Option<usize>,
+    #[serde(default = "triangles")]
+    pub(super) mode: u32,
+    #[serde(default)]
+    pub(super) targets: Vec<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct SkinnedAttributes {
+    #[serde(rename = "POSITION")]
+    pub(super) position: Option<usize>,
+    #[serde(rename = "NORMAL")]
+    pub(super) normal: Option<usize>,
+    #[serde(rename = "COLOR_0")]
+    pub(super) color: Option<usize>,
+    #[serde(rename = "JOINTS_0")]
+    pub(super) joints: Option<usize>,
+    #[serde(rename = "WEIGHTS_0")]
+    pub(super) weights: Option<usize>,
+}
+
+/// Numeric limits supplied by `figure`'s single limit table when reading a rigid skinned mesh.
+pub(super) struct MeshLimits {
+    pub(super) max_coord: f64,
+    pub(super) color_range: (f64, f64),
+    pub(super) tol: f64,
+}
+
+/// Reads a single skinned mesh whose vertices each belong wholly to one joint (single weight of 1.0 within
+/// `limits.tol`, others 0.0) and whose triangles each belong to one joint, remapping skin joint indices through
+/// `joint_remap`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn read_skinned_rigid_mesh<'a>(
+    arena: &Arena<'a>,
+    file: &str,
+    store: &Store,
+    bin: &[u8],
+    meshes: &[SkinnedGltfMesh],
+    joint_remap: &[usize],
+    bone_names: &'a [&'a str],
+    limits: &MeshLimits,
+) -> Result<Mesh<'a>, LoadError> {
+    let broken = |msg: String| Err(LoadError::Broken(format!("{file}: {msg}")));
+    let [mesh] = meshes else { return broken(format!("needs exactly 1 mesh, found {}", meshes.len())) };
+    if !mesh.weights.is_empty() {
+        return broken(format!("mesh 0 has {} morph weights, which are not supported", mesh.weights.len()));
+    }
+    let [primitive] = &mesh.primitives[..] else {
+        return broken(format!("mesh 0 needs exactly 1 primitive, found {}", mesh.primitives.len()));
+    };
+    if !primitive.targets.is_empty() {
+        return broken(format!(
+            "mesh 0 primitive 0 has {} morph targets, which are not supported",
+            primitive.targets.len()
+        ));
+    }
+    if primitive.mode != TRIANGLES {
+        return broken(format!("mesh 0 primitive 0 has mode {}, expected {TRIANGLES} (TRIANGLES)", primitive.mode));
+    }
+    let Some(indices_acc) = primitive.indices else { return broken("mesh 0 primitive 0 has no indices".into()) };
+    let req = |opt: Option<usize>, name: &str| {
+        opt.ok_or_else(|| LoadError::Broken(format!("{file}: mesh 0 primitive 0 misses attribute {name}")))
+    };
+    let a = &primitive.attributes;
+    let pos_acc = req(a.position, "POSITION")?;
+    let norm_acc = req(a.normal, "NORMAL")?;
+    let col_acc = req(a.color, "COLOR_0")?;
+    let joints_acc = req(a.joints, "JOINTS_0")?;
+    let weights_acc = req(a.weights, "WEIGHTS_0")?;
+
+    let prefix = |what: &str, err: LoadError| err.prefixed(format_args!("{file}: mesh 0 primitive 0 {what}"));
+    let position = elements(store, bin, pos_acc, "VEC3", FLOAT, f32_of).map_err(|e| prefix("POSITION", e))?;
+    let normal = elements(store, bin, norm_acc, "VEC3", FLOAT, f32_of).map_err(|e| prefix("NORMAL", e))?;
+    let color = elements(store, bin, col_acc, "VEC4", FLOAT, f32_of).map_err(|e| prefix("COLOR_0", e))?;
+    let weights = elements(store, bin, weights_acc, "VEC4", FLOAT, f32_of).map_err(|e| prefix("WEIGHTS_0", e))?;
+    let joints = read_joint_indices(file, store, bin, joints_acc)?;
+
+    let count = position.len() / 3;
+    if count == 0 || u32::try_from(count).is_err() {
+        return broken(format!("mesh 0 primitive 0 has invalid vertex count {count}"));
+    }
+    if normal.len() != count * 3 || color.len() != count * 4 || joints.len() != count * 4 || weights.len() != count * 4
+    {
+        return broken("mesh 0 primitive 0 vertex attributes differ in count".into());
+    }
+    let indices = read_skinned_indices(file, store, bin, indices_acc, count)?;
+
+    let (col_lo, col_hi) = limits.color_range;
+    let vertices = arena.collect(0..count, |v| {
+        let pos = [position[v * 3], position[v * 3 + 1], position[v * 3 + 2]];
+        if !pos.iter().all(|c| c.is_finite()) {
+            return Err(LoadError::Broken(format!("{file}: mesh 0 primitive 0 vertex {v} has non-finite POSITION")));
+        }
+        if let Some(&bad) = pos.iter().find(|&&c| f64::from(c).abs() > limits.max_coord) {
+            return Err(LoadError::Broken(format!(
+                "{file}: mesh 0 primitive 0 vertex {v} POSITION coordinate {bad} is outside -{}..={}",
+                limits.max_coord, limits.max_coord
+            )));
+        }
+        let norm = [normal[v * 3], normal[v * 3 + 1], normal[v * 3 + 2]];
+        let norm_len = (f64::from(norm[0]).powi(2) + f64::from(norm[1]).powi(2) + f64::from(norm[2]).powi(2)).sqrt();
+        if !norm.iter().all(|c| c.is_finite()) || !norm_len.is_finite() || (norm_len - 1.0).abs() > limits.tol {
+            return Err(LoadError::Broken(format!("{file}: mesh 0 primitive 0 vertex {v} has invalid NORMAL")));
+        }
+        let col = [color[v * 4], color[v * 4 + 1], color[v * 4 + 2], color[v * 4 + 3]];
+        if !col.iter().all(|c| c.is_finite()) {
+            return Err(LoadError::Broken(format!("{file}: mesh 0 primitive 0 vertex {v} has non-finite COLOR_0")));
+        }
+        if let Some(&bad) = col.iter().find(|&&c| !(col_lo..=col_hi).contains(&f64::from(c))) {
+            return Err(LoadError::Broken(format!(
+                "{file}: mesh 0 primitive 0 vertex {v} COLOR_0 component {bad} is outside {col_lo}..={col_hi}"
+            )));
+        }
+        let bone =
+            rigid_vertex_bone(file, v, &joints[v * 4..v * 4 + 4], &weights[v * 4..v * 4 + 4], joint_remap, limits.tol)?;
+        Ok(MorkActorVertex { position: pos, normal: norm, color: col, bone })
+    })?;
+    for (tri, face) in indices.as_chunks::<3>().0.iter().enumerate() {
+        let [b0, b1, b2] =
+            [vertices[face[0] as usize].bone, vertices[face[1] as usize].bone, vertices[face[2] as usize].bone];
+        if b0 != b1 || b0 != b2 {
+            return broken(format!("mesh 0 primitive 0 triangle {tri} spans multiple joints ({b0}, {b1}, {b2})"));
+        }
+    }
+    Ok(Mesh { vertices, indices: arena.collect(indices.into_iter(), Ok::<_, LoadError>)?, bones: bone_names })
+}
+
+fn read_joint_indices(file: &str, store: &Store, bin: &[u8], acc: usize) -> Result<Vec<u32>, LoadError> {
+    let prefix = |err: LoadError| err.prefixed(format_args!("{file}: mesh 0 primitive 0 JOINTS_0"));
+    let Some(accessor) = store.accessors.get(acc) else {
+        return Err(LoadError::Broken(format!("{file}: mesh 0 primitive 0 JOINTS_0: no accessor {acc}")));
+    };
+    match accessor.component_type {
+        UNSIGNED_BYTE => elements(store, bin, acc, "VEC4", UNSIGNED_BYTE, |b| u32::from(b[0])).map_err(prefix),
+        UNSIGNED_SHORT => {
+            elements(store, bin, acc, "VEC4", UNSIGNED_SHORT, |b| u32::from(u16::from_le_bytes([b[0], b[1]])))
+                .map_err(prefix)
+        }
+        other => Err(LoadError::Broken(format!(
+            "{file}: mesh 0 primitive 0 JOINTS_0 accessor {acc} has componentType {other}, expected {UNSIGNED_BYTE} or {UNSIGNED_SHORT}"
+        ))),
+    }
+}
+
+fn read_skinned_indices(
+    file: &str,
+    store: &Store,
+    bin: &[u8],
+    acc: usize,
+    vertex_count: usize,
+) -> Result<Vec<u32>, LoadError> {
+    let indices = triangle_indices(store, bin, acc, vertex_count)
+        .map_err(|err| err.prefixed(format_args!("{file}: mesh 0 primitive 0 INDICES")))?;
+    if indices.is_empty() {
+        return Err(LoadError::Broken(format!("{file}: mesh 0 primitive 0 INDICES accessor {acc} has no indices")));
+    }
+    Ok(indices)
+}
+
+fn rigid_vertex_bone(
+    file: &str,
+    vertex: usize,
+    joints: &[u32],
+    weights: &[f32],
+    joint_remap: &[usize],
+    tol: f64,
+) -> Result<u32, LoadError> {
+    let mut chosen: Option<(usize, f32)> = None;
+    for slot in 0..4 {
+        let w = weights[slot];
+        if !w.is_finite() {
+            return Err(LoadError::Broken(format!(
+                "{file}: mesh 0 primitive 0 vertex {vertex} has non-finite WEIGHTS_0"
+            )));
+        }
+        if joints[slot] as usize >= joint_remap.len() {
+            return Err(LoadError::Broken(format!(
+                "{file}: mesh 0 primitive 0 vertex {vertex} joint index {} is out of range for {} skin joints",
+                joints[slot],
+                joint_remap.len()
+            )));
+        }
+        if w != 0.0 {
+            if chosen.is_some() {
+                return Err(LoadError::Broken(format!(
+                    "{file}: mesh 0 primitive 0 vertex {vertex} has weights on more than one joint"
+                )));
+            }
+            chosen = Some((slot, w));
+        }
+    }
+    let Some((slot, weight)) = chosen else {
+        return Err(LoadError::Broken(format!(
+            "{file}: mesh 0 primitive 0 vertex {vertex} has no non-zero joint weight"
+        )));
+    };
+    if (f64::from(weight) - 1.0).abs() > tol {
+        return Err(LoadError::Broken(format!(
+            "{file}: mesh 0 primitive 0 vertex {vertex} has joint weight {weight}, expected 1.0 within {tol:e}"
+        )));
+    }
+    Ok(u32::try_from(joint_remap[joints[slot] as usize]).expect("bone count fits u32"))
 }
 
 /// The indices of accessor `index`, as u16 or u32, checked to be whole triangles over `count` vertices.
@@ -216,7 +475,7 @@ fn triangle_indices(store: &Store, bin: &[u8], index: usize, count: usize) -> Re
     } else {
         elements(store, bin, index, "SCALAR", UNSIGNED_INT, |b| u32::from_le_bytes(b.try_into().expect("four bytes")))?
     };
-    if indices.len() % 3 != 0 || indices.iter().any(|&i| i as usize >= count) {
+    if !indices.len().is_multiple_of(3) || indices.iter().any(|&i| i as usize >= count) {
         return fail("indices are not whole triangles over the vertices");
     }
     Ok(indices)

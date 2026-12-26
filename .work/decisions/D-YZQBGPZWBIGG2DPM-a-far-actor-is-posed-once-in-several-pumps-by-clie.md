@@ -18,7 +18,7 @@ refs:
 The actors pump is the client's largest main-thread system with 256 actors in view, and most of its work is composing poses.
 
 ## Decision
-Beyond a distance the client's content sets, an actor is posed once in several pumps, each on a phase it keeps while it is far. Placement, level of detail and light still follow every pump. The server and the sim know nothing of it. The owner judged the held poses fine at 35 m, every second pump (2026-12-17, drive-calls/2026-12-17-demo-looks).
+Beyond a distance the client's content sets, an actor is posed once in several pumps, each on a phase it keeps while it is far. Placement, level of detail and light still follow every pump, but for the yaw of a mob that can turn its legs: that is held with the pose, since the pose's turned legs are right only for the yaw it was made for and would swing over the ground with any other. The server and the sim know nothing of it. The owner judged the held poses fine at 35 m, every second pump (2026-12-17, drive-calls/2026-12-17-demo-looks).
 
 ## Why
 - A far actor's pose is the smallest thing on screen, so the saving is taken where it shows least.

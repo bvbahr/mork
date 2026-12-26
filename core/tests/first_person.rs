@@ -33,14 +33,14 @@ fn files() -> (Vec<KindFiles>, f64) {
         .into_iter()
         .map(|files| match files {
             KindFiles::Mob(mob) => KindFiles::Mob(MobFiles::flat(&fixtures::mobs(), &mob.name)),
-            doll @ KindFiles::Doll { .. } => doll,
+            other @ (KindFiles::Figure(_) | KindFiles::Doll { .. }) => other,
         })
         .collect();
     let eye_height = files
         .iter()
         .find_map(|files| match files {
             KindFiles::Doll { eye_height, .. } => Some(*eye_height),
-            KindFiles::Mob(_) => None,
+            KindFiles::Mob(_) | KindFiles::Figure(_) => None,
         })
         .expect("the player doll");
     (files, eye_height)

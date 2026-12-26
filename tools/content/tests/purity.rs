@@ -230,18 +230,32 @@ fn a_library_that_cannot_be_loaded_fails_the_sets_importing_it_and_no_others() {
     assert_eq!(lines[2]["ok"], true, "the set that does not import it is evaluated, though a link in content/ dangles");
 }
 
-/// One evaluator run over the repository at `root`: the result line of each `(name, source)` set,
-/// in order.
-fn evaluate_in(root: &Path, sets: &[(&str, &str)]) -> Vec<serde_json::Value> {
+/// One evaluator run over the repository at `root` (and optional `--private-root`): the result
+/// line of each `(name, source)` given set, in order.
+fn evaluate_in_with_private(root: &Path, private_root: Option<&Path>, sets: &[(&str, &str)]) -> Vec<serde_json::Value> {
     let requests: Vec<serde_json::Value> = sets
         .iter()
         .map(|(name, source)| serde_json::json!({ "kind": "given", "name": name, "source": source }))
         .collect();
-    let output = Command::new("node")
-        .arg("--disallow-code-generation-from-strings")
+    evaluate_requests(root, private_root, requests)
+}
+
+/// One evaluator run over the repository at `root` (and optional `--private-root`) for raw JSON
+/// requests.
+fn evaluate_requests(
+    root: &Path,
+    private_root: Option<&Path>,
+    requests: Vec<serde_json::Value>,
+) -> Vec<serde_json::Value> {
+    let mut cmd = Command::new("node");
+    cmd.arg("--disallow-code-generation-from-strings")
         .arg("--disable-warning=ExperimentalWarning")
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("evaluate.mjs"))
-        .arg(root)
+        .arg(root);
+    if let Some(private) = private_root {
+        cmd.arg("--private-root").arg(private);
+    }
+    let output = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -263,6 +277,12 @@ fn evaluate_in(root: &Path, sets: &[(&str, &str)]) -> Vec<serde_json::Value> {
         .lines()
         .map(|line| serde_json::from_str(line).expect("JSON"))
         .collect()
+}
+
+/// One evaluator run over the repository at `root`: the result line of each `(name, source)` set,
+/// in order.
+fn evaluate_in(root: &Path, sets: &[(&str, &str)]) -> Vec<serde_json::Value> {
+    evaluate_in_with_private(root, None, sets)
 }
 
 /// A UI script checked out with CRLF compiles to the bytes of the same script checked out with LF
@@ -340,5 +360,194 @@ impl Drop for Reaped {
             self.0.kill().expect("the hung evaluator is killed");
         }
         self.0.wait().expect("the evaluator is reaped");
+    }
+}
+
+/// `(name, source, expected error substring or None for success)` under `--private-root alpha`.
+const PRIVATE_CASES: &[(&str, &str, Option<&str>)] = &[
+    (
+        "valid_fallback",
+        "import { change } from '../lib/overlay.ts'; \
+         import body from '../packs/mork.body.ts'; \
+         import common from './common.ts'; \
+         import plain from '../packs/alpha.plain.ts'; \
+         export default { 'ok.json': typeof change === 'function' && Boolean(body) && Boolean(common['server.json']) && plain.ok };",
+        None,
+    ),
+    ("purity_date", "export default { 'f.json': Date.now() };", Some("Date.now is denied")),
+    ("purity_process", "export default { 'f.json': process.version };", Some("process is denied")),
+    (
+        "purity_builtin",
+        "import fs from 'node:fs'; export default { 'f.json': !!fs };",
+        Some("import refused (must be relative)"),
+    ),
+    (
+        "escape_sibling_game",
+        "import b from '../../beta/packs/beta.pack.ts'; export default { 'f.json': b };",
+        Some("import refused (escapes private root)"),
+    ),
+    (
+        "non_content_notes_ok",
+        "import { note } from '../notes/ok.ts'; export default { 'f.json': note };",
+        Some("import refused (.ts in private root outside packs/, sets/, lib/)"),
+    ),
+    (
+        "non_content_tools",
+        "import t from '../tools/throwaway.ts'; export default { 'f.json': !!t };",
+        Some("import refused (.ts in private root outside packs/, sets/, lib/)"),
+    ),
+    (
+        "non_content_root_ts",
+        "import { top } from '../scratch.ts'; export default { 'f.json': top };",
+        Some("import refused (.ts in private root outside packs/, sets/, lib/)"),
+    ),
+    (
+        "non_content_notes_luau",
+        "import x from '../notes/extra.luau'; export default { 'f.json': x };",
+        Some("import refused (.luau in private root outside ui/)"),
+    ),
+    (
+        "shadow_public_pack",
+        "import p from '../packs/mork.natural-world.ts'; export default { 'f.json': p };",
+        Some("import refused (shadows public module content/packs/mork.natural-world.ts)"),
+    ),
+    (
+        "shadow_public_lib",
+        "import { keyed } from '../lib/pack.ts'; export default { 'f.json': keyed };",
+        Some("import refused (shadows public module content/lib/pack.ts)"),
+    ),
+    (
+        "shadow_public_set_import",
+        "import b from './base.content.ts'; export default { 'f.json': b };",
+        Some("import refused (shadows public module content/sets/base.content.ts)"),
+    ),
+    (
+        "shadow_public_ui",
+        "import u from '../ui/base.luau'; export default { 'f.json': u };",
+        Some("import refused (shadows public module content/ui/base.luau)"),
+    ),
+];
+
+/// Populates sibling `alpha` and `beta` game folders under `root` for private-root purity tests.
+fn setup_private_games(root: &Path) -> std::path::PathBuf {
+    let alpha = root.join("alpha");
+    let beta = root.join("beta");
+    for dir in [
+        alpha.join("packs"),
+        alpha.join("sets"),
+        alpha.join("lib"),
+        alpha.join("ui"),
+        alpha.join("notes"),
+        alpha.join("tools"),
+        beta.join("packs"),
+    ] {
+        std::fs::create_dir_all(&dir).expect("create game subdir");
+    }
+
+    std::fs::write(
+        alpha.join("lib/helper.ts"),
+        "import { keyed } from '../lib/pack.ts';\nexport const tagged = (k: string) => keyed('alpha', { [k]: 1 });\n",
+    )
+    .expect("write alpha/lib/helper.ts");
+    std::fs::write(
+        alpha.join("packs/alpha.pack.ts"),
+        "import { tagged } from '../lib/helper.ts';\nexport default tagged('stone');\n",
+    )
+    .expect("write alpha/packs/alpha.pack.ts");
+    std::fs::write(alpha.join("packs/alpha.plain.ts"), "export default { ok: true };\n")
+        .expect("write alpha/packs/alpha.plain.ts");
+    std::fs::write(alpha.join("ui/custom.luau"), "return 'alpha-ui'\r\n").expect("write alpha/ui/custom.luau");
+    // Entrypoint reusing a public set name (`base.content.ts`).
+    std::fs::write(
+        alpha.join("sets/base.content.ts"),
+        "import pack from '../packs/alpha.pack.ts';\n\
+         import ui from '../ui/custom.luau';\n\
+         import baseUi from '../ui/base.luau';\n\
+         export default { 'pack.json': pack, 'ui.luau': ui, 'has_base_ui.json': baseUi.length > 0 };\n",
+    )
+    .expect("write alpha/sets/base.content.ts");
+
+    // Non-content files beside packs/sets/lib/ui: throw-away TS (including unstrippable enum) and
+    // notes that must never be stripped or importable.
+    std::fs::write(alpha.join("notes/ok.ts"), "export const note = 'secret-note';\n").expect("write notes/ok.ts");
+    std::fs::write(alpha.join("notes/broken.ts"), "export enum Unstrippable { A }\n").expect("write notes/broken.ts");
+    std::fs::write(alpha.join("tools/throwaway.ts"), "import fs from 'node:fs'; export default fs;\n")
+        .expect("write tools/throwaway.ts");
+    std::fs::write(alpha.join("scratch.ts"), "export const top = 1;\n").expect("write scratch.ts");
+    std::fs::write(alpha.join("notes/extra.luau"), "return 'no'\n").expect("write notes/extra.luau");
+    std::fs::write(beta.join("packs/beta.pack.ts"), "export default { beta: true };\n").expect("write beta pack");
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(beta.join("packs/beta.pack.ts"), alpha.join("packs/link-beta.ts"))
+            .expect("symlink to sibling game");
+        std::os::unix::fs::symlink(alpha.join("notes/ok.ts"), alpha.join("packs/link-notes.ts"))
+            .expect("symlink to notes");
+        std::os::unix::fs::symlink(beta.join("packs/missing.ts"), alpha.join("packs/link-dangling-escape.ts"))
+            .expect("dangling symlink outside game dir");
+    }
+    alpha
+}
+
+/// Private content roots resolve private `{packs,sets,lib,ui}` and fall back to public `content/`
+/// while keeping purity denials, refusing cross-game escapes and symlinks, refusing imports of
+/// non-content files inside the game folder (which also stay unstripped), and refusing imported
+/// shadowing while letting entrypoints reuse public set names.
+#[test]
+fn private_root_imports_purity_isolation_shadowing_and_non_content_refusal() {
+    let scratch = Scratch::new("content-purity-private");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let alpha = setup_private_games(scratch.path());
+
+    // 1. Entrypoint reusing public name `base.content.ts` succeeds, importing private + public
+    //    modules and ignoring unstrippable TS in `notes/` and `tools/`.
+    let entry_lines = evaluate_requests(
+        &repo,
+        Some(&alpha),
+        vec![serde_json::json!({ "kind": "file", "path": "sets/base.content.ts" })],
+    );
+    assert_eq!(entry_lines.len(), 1);
+    assert_eq!(entry_lines[0]["ok"], true, "private base entrypoint succeeds: {}", entry_lines[0]);
+    assert_eq!(entry_lines[0]["value"]["pack.json"], serde_json::json!({ "alpha:stone": 1 }));
+    assert_eq!(entry_lines[0]["value"]["ui.luau"], "return 'alpha-ui'\n");
+    assert_eq!(entry_lines[0]["value"]["has_base_ui.json"], true);
+
+    // Shadowing modules added for step 2 (must be refused when imported).
+    std::fs::write(alpha.join("packs/mork.natural-world.ts"), "export default {};\n").expect("write shadowing pack");
+    std::fs::write(alpha.join("lib/pack.ts"), "export const keyed = () => ({});\n").expect("write shadowing lib");
+    std::fs::write(alpha.join("ui/base.luau"), "return 'shadow'\n").expect("write shadowing ui");
+
+    let mut cases: Vec<(&str, &str, Option<&str>)> = PRIVATE_CASES.to_vec();
+    #[cfg(unix)]
+    {
+        cases.push((
+            "symlink_sibling_game",
+            "import b from '../packs/link-beta.ts'; export default { 'f.json': b };",
+            Some("import refused (escapes private root)"),
+        ));
+        cases.push((
+            "symlink_notes",
+            "import { note } from '../packs/link-notes.ts'; export default { 'f.json': note };",
+            Some("import refused (.ts in private root outside packs/, sets/, lib/)"),
+        ));
+        cases.push((
+            "symlink_dangling_escape",
+            "import b from '../packs/link-dangling-escape.ts'; export default { 'f.json': b };",
+            Some("import refused (escapes private root)"),
+        ));
+    }
+
+    let sets: Vec<(&str, &str)> = cases.iter().map(|(n, s, _)| (*n, *s)).collect();
+    let lines = evaluate_in_with_private(&repo, Some(&alpha), &sets);
+    assert_eq!(lines.len(), cases.len());
+    for (index, (name, _, expected_err)) in cases.iter().enumerate() {
+        match expected_err {
+            None => assert_eq!(lines[index]["ok"], true, "case `{name}` failed: {}", lines[index]),
+            Some(substr) => {
+                assert_eq!(lines[index]["ok"], false, "case `{name}` unexpectedly passed: {}", lines[index]);
+                let err = lines[index]["error"].as_str().expect("error string");
+                assert!(err.contains(substr), "case `{name}` expected `{substr}`, got: {err}");
+            }
+        }
     }
 }

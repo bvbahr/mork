@@ -37,7 +37,7 @@ Out:
 - The horde's lead changes the server's tick, the far tier and the joins' neighbours on main meanwhile (milestone/horde). What this unit needs changed there is shown to them before it is built.
 
 ## Next
-A planner designs it on branch task/square-table, from task/map-squares.
+A planner designs it on branch task/square-table, from task/map-squares. The design also covers the table of built squares itself: at d029ae732 `MapSquares` (core/src/world/ground.rs, on the new ground's branch) keeps its built, asked-for and building squares in maps and a queue that start empty and grow as long as the world runs, and `with_square` asks for one on the server's tick. D-PSG42SGCEEZ762OS wants them sized at load.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

@@ -30,6 +30,18 @@ Out:
 - It gets a compiling place once milestone/horde is finished. Until then it does what compiles nothing.
 - It may begin a step before the owner has played the one before. Not having heard from the owner is never approval, and a step isn't closed until it is played.
 - The order of milestone/own-art's work stays as it is. What this milestone can't go on without is brought to the owner by itself.
+- The owner answered the private plan's second sheet on 2026-12-26. What binds the engine:
+  - The first version keeps its full size from the start, and the owner plays it after each of its first three steps.
+  - Game time stays as D-ACRGUUGY43XFEXGW has it: nobody pauses, skips or hastens it. A game may set a `game_time_factor` of its own, so no mechanism may lean on one length of day.
+  - On a running server a character stays in the world while its player is away. In a room that is locked, it and what is in the room are left alone. Elsewhere it can be robbed, and what it left outside can be taken. It is never killed while its player is away. This is more than task/leave-and-rejoin (U-UGJG5DT4R5HDMPDT) covers, which takes a leaving player out of the world cleanly, and it is designed together with the save's shapes for property.
+
+## Next
+PLAN.md (the order of work) and DESIGN.md (what the save remembers of persons, goods and work) are written and reviewed
+three times, and the two other leads agree to the order (2026-12-26). What came after the last review was not looked at
+again: its own five findings, and what the horde's lead found in the code (who counts as a player, the bodies' slots).
+Slices 1 and 3 get their own designs next, with a review each. Slice 3 needs nothing of the engine's present state;
+slice 1 is built on task/leave-and-rejoin. Nothing compiles before milestone/horde is finished: what is left there is in
+slice/horde-night's PLAN.md, and the owner's answers on slice/bashing and slice/hordes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

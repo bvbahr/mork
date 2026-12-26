@@ -1,0 +1,16 @@
+{
+  "repository": "bvbahr/mork",
+  "tag": "ual-source-1",
+  "files": {
+    "ual1": {
+      "file": "UAL1_Standard.glb",
+      "sha256": "69591853d817488edaa8fd9bf8fc1d821eaeaf789f8627b3cd23b41c4ed67997",
+      "bytes": 7618436
+    },
+    "ual2": {
+      "file": "UAL2_Standard.glb",
+      "sha256": "8cee20ab1bc55130092447e810e26df22dd2803eccc54f52137a7d54d7ab88a8",
+      "bytes": 8091444
+    }
+  }
+}
