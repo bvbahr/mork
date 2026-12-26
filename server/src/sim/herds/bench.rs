@@ -109,10 +109,10 @@ impl HerdBench {
                 actor.state.position.chunk[2] += delta_chunks;
             }
         }
-        let delta_um = i64::from(delta_m) * HERD_UNITS_PER_METRE;
+        let shift_um = i64::from(delta_m) * HERD_UNITS_PER_METRE;
         if let Some(herds) = self.block.sim.herds.as_mut() {
             for herd in &mut herds.rows {
-                herd.place.z += delta_um;
+                herd.place.z += shift_um;
                 herd.folded = folded;
                 herd.wait_ticks = 0;
                 herd.quiet_ticks = 0;
@@ -143,6 +143,12 @@ impl HerdBench {
     }
 }
 
+/// Distant player positions and natural cave-mouth herd centers found for the blocked-ground case.
+pub struct BlockedHerds {
+    pub players: Vec<(i32, i32)>,
+    pub herds: Vec<(i32, i32)>,
+}
+
 /// Finds `players` distant player coordinates (10 km+ apart) and `players * herds_per_player`
 /// natural open-land cave-mouth herd centers (interleaved by player) on `content_dir`'s unmodified
 /// worldgen where every spiral spot within `near_radius_m` fails `check_standing` with `NoGround`
@@ -155,7 +161,7 @@ pub fn find_blocked_herds(
     near_radius_m: u32,
     min_dist_m: i32,
     max_dist_m: i32,
-) -> (Vec<(i32, i32)>, Vec<(i32, i32)>) {
+) -> BlockedHerds {
     let shared = SharedContent::load(content_dir).expect("content shared loads");
     let ServerLocal { server, .. } = ServerLocal::load(content_dir, &shared).expect("content server loads");
     let worldgen = shared.worldgen();
@@ -181,8 +187,8 @@ pub fn find_blocked_herds(
         if player_places.len() == players {
             break;
         }
-        let px_m = region * 10_000;
-        let pz_m = 0;
+        let player_east = region * 10_000;
+        let player_south = 0;
         let mut found: Vec<(i32, i32)> = Vec::with_capacity(herds_per_player);
         'scan: for dz_m in (-max_dist_m..=max_dist_m).step_by(2) {
             for dx_m in (-max_dist_m..=max_dist_m).step_by(2) {
@@ -190,13 +196,13 @@ pub fn find_blocked_herds(
                 if dist < min_dist_m || dist > max_dist_m {
                     continue;
                 }
-                let hx_m = px_m + dx_m;
-                let hz_m = pz_m + dz_m;
-                if found.iter().any(|&(ox, oz)| (hx_m - ox).abs().max((hz_m - oz).abs()) < 6) {
+                let herd_east = player_east + dx_m;
+                let herd_south = player_south + dz_m;
+                if found.iter().any(|&(ox, oz)| (herd_east - ox).abs().max((herd_south - oz).abs()) < 6) {
                     continue;
                 }
-                if is_all_air_patch(&mut reader, &blocks, hx_m, hz_m, pad_vox, body_vox) {
-                    found.push((hx_m, hz_m));
+                if is_all_air_patch(&mut reader, &blocks, herd_east, herd_south, pad_vox, body_vox) {
+                    found.push((herd_east, herd_south));
                     if found.len() == herds_per_player {
                         break 'scan;
                     }
@@ -204,7 +210,7 @@ pub fn find_blocked_herds(
             }
         }
         if found.len() == herds_per_player {
-            player_places.push((px_m, pz_m));
+            player_places.push((player_east, player_south));
             by_player.push(found);
         }
     }
@@ -222,19 +228,19 @@ pub fn find_blocked_herds(
             herds.push(group[slot]);
         }
     }
-    (player_places, herds)
+    BlockedHerds { players: player_places, herds }
 }
 
 fn is_all_air_patch(
     reader: &mut PointReader,
     blocks: &mork_core::world::block::MorkBlockTable,
-    hx_m: i32,
-    hz_m: i32,
+    east_m: i32,
+    south_m: i32,
     pad_vox: i32,
     body_vox: i32,
 ) -> bool {
-    let vx0 = hx_m * 2;
-    let vz0 = hz_m * 2;
+    let vx0 = east_m * 2;
+    let vz0 = south_m * 2;
     let h0 = reader.ground_height(vx0, vz0);
     if blocks.solid(reader.block(VoxelPos::new(vx0, h0, vz0))) {
         return false;

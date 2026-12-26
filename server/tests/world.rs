@@ -4540,7 +4540,9 @@ mod herd_unfold {
     };
     use mork_core::thread_cpu;
     use mork_core::world::ChunkPos;
-    use mork_server::herd_bench::{HerdBench, MAX_READS_PER_TICK, MAX_TRIES_PER_TICK, find_blocked_herds};
+    use mork_server::herd_bench::{
+        BlockedHerds, HerdBench, MAX_READS_PER_TICK, MAX_TRIES_PER_TICK, find_blocked_herds,
+    };
     use mork_server::stats::HerdRefusals;
     use mork_test_support::thread_allocations;
     use mork_test_support::wall::percentile;
@@ -4657,8 +4659,8 @@ mod herd_unfold {
     }
 
     fn run_quiet(base: &std::path::Path, kind: u8) {
-        let places: Vec<(i32, i32)> = (0..HERDS).map(|i| (i32::try_from(i).expect("fits") * 200, 2_000)).collect();
-        let seeds = fixed_seeds(kind, 32, &places);
+        let coords: Vec<(i32, i32)> = (0..HERDS).map(|i| (i32::try_from(i).expect("fits") * 200, 2_000)).collect();
+        let seeds = fixed_seeds(kind, 32, &coords);
         let mut bench = HerdBench::new(base, configure_base, &seeds, 11);
         for p in 0..PLAYERS {
             bench.spawn_player(i32::try_from(p).expect("fits") * 200, 0);
@@ -4696,15 +4698,15 @@ mod herd_unfold {
     }
 
     fn run_cold_ground(base: &std::path::Path, kind: u8) {
-        let mut places = Vec::with_capacity(HERDS);
+        let mut coords = Vec::with_capacity(HERDS);
         // Interleave by player (10 km apart) so consecutive round-robin tries cross every noise cell.
         for &(dx, dz) in &RING_OFFSETS {
             for p in 0..PLAYERS {
                 let px = i32::try_from(p).expect("fits") * 10_000;
-                places.push((px + dx, dz));
+                coords.push((px + dx, dz));
             }
         }
-        let seeds = fixed_seeds(kind, 32, &places);
+        let seeds = fixed_seeds(kind, 32, &coords);
         let mut bench = HerdBench::new(base, configure_base, &seeds, 22);
         for p in 0..PLAYERS {
             bench.spawn_player(i32::try_from(p).expect("fits") * 10_000, 0);
@@ -4758,7 +4760,7 @@ mod herd_unfold {
         // Every herd sits on a verified natural open-land cave-mouth patch of unmodified base
         // worldgen so every spot runs full body + footing 3D noise reads and returns NoGround.
         const BLOCKED_NEAR_RADIUS_M: u32 = 1;
-        let (players, herds) =
+        let BlockedHerds { players, herds } =
             find_blocked_herds(base, kind, PLAYERS, HERDS_PER_PLAYER, BLOCKED_NEAR_RADIUS_M, 110, 150);
         let seeds = fixed_seeds(kind, 32, &herds);
         let mut bench = HerdBench::new(
@@ -4818,21 +4820,21 @@ mod herd_unfold {
     }
 
     fn run_pre_read_refused(base: &std::path::Path, kind: u8) {
-        let mut places = Vec::with_capacity(HERDS);
+        let mut coords = Vec::with_capacity(HERDS);
         for &(dx, dz) in &RING_OFFSETS {
             for p in 0..PLAYERS {
                 let px = i32::try_from(p).expect("fits") * 2_000;
-                places.push((px + dx, dz));
+                coords.push((px + dx, dz));
             }
         }
-        let seeds = fixed_seeds(kind, 32, &places);
+        let seeds = fixed_seeds(kind, 32, &coords);
         let mut bench = HerdBench::new(base, configure_base, &seeds, 44);
         for p in 0..PLAYERS {
             bench.spawn_player(i32::try_from(p).expect("fits") * 2_000, 0);
         }
         // Populate 504 total live bodies (8 players + 496 mobs) while keeping 8 mob slots free.
         let mut mobs_spawned = 0usize;
-        'park: for &(hx, hz) in &places {
+        'park: for &(hx, hz) in &coords {
             for &(ox, oz) in &PARK_OFFSETS {
                 if PLAYERS + mobs_spawned == PRE_READ_BODIES {
                     break 'park;
@@ -4843,11 +4845,11 @@ mod herd_unfold {
         }
         // Four edited chunks around each chunk-centred herd cover its full 32 m wide disk under
         // edited_margin_m = 16; pad with distinct distant columns to reach 1,024 edited chunks.
-        for &(hx, hz) in &places {
+        for &(hx, hz) in &coords {
             let cx = hx.div_euclid(8);
             let cz = hz.div_euclid(8);
-            for (dcx, dcz) in [(-2, -2), (2, -2), (-2, 2), (2, 2)] {
-                assert!(bench.ensure_edited_chunk(ChunkPos::new(cx + dcx, 0, cz + dcz)));
+            for (step_east, step_south) in [(-2, -2), (2, -2), (-2, 2), (2, 2)] {
+                assert!(bench.ensure_edited_chunk(ChunkPos::new(cx + step_east, 0, cz + step_south)));
             }
         }
         let extra = PRE_READ_EDITED_CHUNKS - bench.edited_chunks();

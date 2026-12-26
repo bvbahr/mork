@@ -314,24 +314,25 @@ impl ChunkStore {
         let edge = CHUNK_EDGE_METRES;
         #[allow(clippy::cast_possible_wrap, reason = "margin_m / 8 fits i32")]
         let whole_chunks = (margin_m / edge) as i32;
-        #[allow(clippy::cast_precision_loss, reason = "remainder < 8 is exact in f32")]
-        let rem_m = (margin_m % edge) as f32;
-        #[allow(clippy::cast_precision_loss, reason = "chunk edge in metres is exact in f32")]
-        let edge_m = edge as f32;
+        let rem = margin_m % edge;
+        #[allow(clippy::cast_precision_loss, reason = "remainder in 0..8 is exact in f32")]
+        let low_cut = rem as f32;
+        #[allow(clippy::cast_precision_loss, reason = "edge - remainder in 1..=8 is exact in f32")]
+        let high_cut = (edge - rem) as f32;
         let axis_bounds = |chunk: i32, offset: f32| {
-            // Distance to chunk `c < chunk` is `(chunk - c - 1) * edge + offset <= whole_chunks * edge + rem_m`.
-            let min = if offset <= rem_m { chunk - whole_chunks - 1 } else { chunk - whole_chunks };
-            // Distance to chunk `c > chunk`: `(c - chunk - 1) * edge + (edge - offset) <= margin_m`.
-            let max = if rem_m + offset < edge_m { chunk + whole_chunks } else { chunk + whole_chunks + 1 };
+            // Distance to chunk `c < chunk` is `(chunk - c - 1) * edge + offset <= whole_chunks * edge + rem`.
+            let min = if offset <= low_cut { chunk - whole_chunks - 1 } else { chunk - whole_chunks };
+            // Distance to chunk `c > chunk`: `(c - chunk - 1) * edge + (edge - offset) <= whole_chunks * edge + rem`.
+            let max = if offset < high_cut { chunk + whole_chunks } else { chunk + whole_chunks + 1 };
             (min, max)
         };
-        let (cx_min, cx_max) = axis_bounds(position.chunk[0], position.offset[0]);
-        let (cz_min, cz_max) = axis_bounds(position.chunk[2], position.offset[2]);
-        let span_x = usize::try_from(i64::from(cx_max) - i64::from(cx_min) + 1).unwrap_or(usize::MAX);
-        let span_z = usize::try_from(i64::from(cz_max) - i64::from(cz_min) + 1).unwrap_or(usize::MAX);
+        let (west, east) = axis_bounds(position.chunk[0], position.offset[0]);
+        let (north, south) = axis_bounds(position.chunk[2], position.offset[2]);
+        let span_x = usize::try_from(i64::from(east) - i64::from(west) + 1).unwrap_or(usize::MAX);
+        let span_z = usize::try_from(i64::from(south) - i64::from(north) + 1).unwrap_or(usize::MAX);
         if span_x.saturating_mul(span_z) <= self.used {
-            for cz in cz_min..=cz_max {
-                for cx in cx_min..=cx_max {
+            for cz in north..=south {
+                for cx in west..=east {
                     if self.columns.get(ColumnPos::new(cx, cz).key()).is_some() {
                         return true;
                     }
@@ -341,7 +342,7 @@ impl ChunkStore {
         } else {
             self.chunks[..self.used]
                 .iter()
-                .any(|chunk| (cx_min..=cx_max).contains(&chunk.pos.x) && (cz_min..=cz_max).contains(&chunk.pos.z))
+                .any(|chunk| (west..=east).contains(&chunk.pos.x) && (north..=south).contains(&chunk.pos.z))
         }
     }
 

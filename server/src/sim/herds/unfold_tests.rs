@@ -236,21 +236,47 @@ fn edit_voxel(block: &mut Block, at: VoxelPos, id: mork_core::world::block::Mork
 
 fn fill_flat_column_box(
     block: &mut Block,
-    centre_x_m: i32,
-    centre_z_m: i32,
+    east_m: i32,
+    south_m: i32,
     half_m: i32,
     y_vox: i32,
     id: mork_core::world::block::MorkBlockId,
 ) {
-    let vx0 = (centre_x_m - half_m) * 2;
-    let vx1 = (centre_x_m + half_m) * 2;
-    let vz0 = (centre_z_m - half_m) * 2;
-    let vz1 = (centre_z_m + half_m) * 2;
+    let vx0 = (east_m - half_m) * 2;
+    let vx1 = (east_m + half_m) * 2;
+    let vz0 = (south_m - half_m) * 2;
+    let vz1 = (south_m + half_m) * 2;
     for vz in vz0..=vz1 {
         for vx in vx0..=vx1 {
             edit_voxel(block, VoxelPos::new(vx, y_vox, vz), id);
         }
     }
+}
+
+fn search_after_blocked_ticks(widen_at: u32, near_spots: u32, wide_spots: u32) -> SearchProgress {
+    let mut spot = 0u32;
+    let mut turn = 0u32;
+    for wait in 0..=widen_at {
+        let max_s = if wait >= widen_at { wide_spots } else { near_spots };
+        for _ in 0..MAX_TRIES_PER_TICK {
+            if spot >= max_s {
+                spot = 0;
+                turn = turn.wrapping_add(1);
+            }
+            spot += 1;
+        }
+    }
+    if spot >= wide_spots {
+        spot = 0;
+        turn = turn.wrapping_add(1);
+    }
+    SearchProgress { spot, turn }
+}
+
+fn horizontal_voxel(pos: &MorkPosition) -> (i32, i32) {
+    #[allow(clippy::cast_possible_truncation, reason = "chunk-local offset is in [0, 8) m")]
+    let local = |off: f32| (off / VOXEL_METRES).floor() as i32;
+    ((pos.chunk[0] << SHIFT) + local(pos.offset[0]), (pos.chunk[2] << SHIFT) + local(pos.offset[2]))
 }
 
 fn live_herded_snapshot(block: &Block) -> Vec<(u32, MorkPosition, u16)> {
@@ -362,33 +388,16 @@ fn save_and_fresh_start_mid_unfold_before_widen_and_before_only_legal_spot() {
     // Probe where the search cursor lands right after tick 20 (the first widened tick) when every
     // spot is blocked, so we can carve the ONLY legal spot right at the next try (tick 21, try 0).
     let herd_place = HerdPos::from_metres(125, 0);
-    let mut probe_spot = 0u32;
-    let mut probe_turn = 0u32;
-    for wait in 0..=20u32 {
-        let max_s = if wait >= 20 { wide_spots } else { near_spots };
-        for _ in 0..MAX_TRIES_PER_TICK {
-            if probe_spot >= max_s {
-                probe_spot = 0;
-                probe_turn = probe_turn.wrapping_add(1);
-            }
-            probe_spot += 1;
-        }
-    }
-    if probe_spot >= wide_spots {
-        probe_spot = 0;
-        probe_turn = probe_turn.wrapping_add(1);
-    }
-    let only_spot = SearchProgress { spot: probe_spot, turn: probe_turn };
-    let (only_dx, only_dz) = spiral_offset(only_spot, &limits);
-    let only_pos = herd_place.to_position().moved([only_dx, 0.0, only_dz]).expect("spot in world");
-    let only_vx = (only_pos.chunk[0] << SHIFT) + (only_pos.offset[0] / VOXEL_METRES).floor() as i32;
-    let only_vz = (only_pos.chunk[2] << SHIFT) + (only_pos.offset[2] / VOXEL_METRES).floor() as i32;
+    let only_spot = search_after_blocked_ticks(20, near_spots, wide_spots);
+    let (offset_east, offset_south) = spiral_offset(only_spot, &limits);
+    let only_pos = herd_place.to_position().moved([offset_east, 0.0, offset_south]).expect("spot in world");
+    let (carve_x, carve_z) = horizontal_voxel(&only_pos);
 
     let setup_block_ground = |block: &mut Block| {
         fill_flat_column_box(block, 125, 0, 22, FLAT_STAND_Y, stone);
         for dz in -2..=2 {
             for dx in -2..=2 {
-                edit_voxel(block, VoxelPos::new(only_vx + dx, FLAT_STAND_Y, only_vz + dz), AIR);
+                edit_voxel(block, VoxelPos::new(carve_x + dx, FLAT_STAND_Y, carve_z + dz), AIR);
             }
         }
     };
@@ -838,37 +847,24 @@ fn blocked_herd_does_not_starve_open_herd_beside_it() {
     assert!(block.sim.herds.as_ref().expect("herds").rows[0].wait_ticks >= 1);
 }
 
-#[test]
-fn house_ground_floor_overhang_and_edited_chunk_margins() {
-    let flat_shared = flat_herding_shared();
-    let real_shared = herding_test_shared();
-    let hunter_real = hunter_kind(real_shared);
-    let hunter_flat = hunter_kind(flat_shared);
-    let stone_flat = stone_block(flat_shared);
+struct HouseProbe {
+    floor_m: (i32, i32),
+    expected_floor_y: i32,
+    roof_y: i32,
+    wall_m: (i32, i32),
+}
 
-    // 1. Over a multi-storey house on real worldgen: lands on the ground floor, never the roof;
-    // a spot centred on the house's wall is refused (`in_block`), not placed on the roof.
-    let house_opts = build_options(real_shared, |content| {
-        let herds = content.world.herds.as_mut().expect("herds");
-        herds.near_radius_m = 1;
-        herds.wide_radius_m = 1;
-        herds.body_area_m2 = 8.0; // spot 0 is exact centre (0, 0)
-        herds.edited_margin_m = 0;
-    });
-    let worldgen: MorkWorldgen = house_opts.worldgen;
-    let seed = house_opts.content.world.terrain_seed;
-    let blocks = &house_opts.blocks;
-    let is_solid = |vx, vy, vz| blocks.solid(block_at(&worldgen, seed, VoxelPos::new(vx, vy, vz)));
-
-    // Find a multi-storey building with an open 3x3 voxel interior on its ground floor (`base + 1`)
-    // and an even-voxel interior centre so `HerdPos::from_metres` lands right on it.
+fn find_house_floor_and_wall(
+    worldgen: &MorkWorldgen,
+    seed: u64,
+    blocks: &mork_core::world::block::MorkBlockTable,
+) -> HouseProbe {
+    let is_solid = |vx, vy, vz| blocks.solid(block_at(worldgen, seed, VoxelPos::new(vx, vy, vz)));
     let mut house_spot: Option<(i32, i32, i32, i32)> = None;
     let mut wall_spot: Option<(i32, i32)> = None;
     'search_house: for pz in -8..=8 {
         for px in -8..=8 {
-            let x0 = px * 128 + 64;
-            let z0 = pz * 128 + 64;
-            let Some(b) = building_at(&worldgen, seed, x0, z0) else { continue };
+            let Some(b) = building_at(worldgen, seed, px * 128 + 64, pz * 128 + 64) else { continue };
             if b.storeys < 2 {
                 continue;
             }
@@ -889,7 +885,6 @@ fn house_ground_floor_overhang_and_edited_chunk_margins() {
                     }
                 }
             }
-            // Wall perimeter column (even voxels so whole metres hit it squarely).
             let wx = if b.min_x % 2 == 0 { b.min_x } else { b.min_x + 1 };
             let wz = if b.min_z % 2 == 0 { b.min_z } else { b.min_z + 1 };
             if is_solid(wx, b.base + 2, wz) && wall_spot.is_none() {
@@ -900,40 +895,20 @@ fn house_ground_floor_overhang_and_edited_chunk_margins() {
             }
         }
     }
-    let (hx_m, hz_m, expected_floor_y, roof_y) = house_spot.expect("multi-storey house with open ground floor");
-    assert!(roof_y > expected_floor_y + 4, "multi-storey roof is well above ground floor");
+    let (east, south, expected_floor_y, roof_y) = house_spot.expect("multi-storey house with open ground floor");
+    HouseProbe { floor_m: (east, south), expected_floor_y, roof_y, wall_m: wall_spot.expect("house wall column") }
+}
 
-    let mut house_block = new_block(real_shared, &house_opts, &[place_seed(hunter_real, 1, hx_m, hz_m)]);
-    #[allow(clippy::cast_precision_loss, reason = "house coordinate fits f32")]
-    let player_hx = (hx_m - 120) as f32;
-    #[allow(clippy::cast_precision_loss, reason = "house coordinate fits f32")]
-    let player_hz = hz_m as f32;
-    spawn_player_at(&mut house_block, pos_metres(player_hx, 0.0, player_hz));
-    let out_house = house_block.sim.step_herds(&house_block.shared);
-    assert_eq!(out_house.placed, 1, "should place on ground floor inside house");
-    let (_, mob_actor) =
-        house_block.sim.actors.iter().find(|(h, _)| house_block.sim.mobs.is_mob(h.id)).expect("placed mob");
-    let placed_y = mob_actor.state.position.voxel()[1];
-    assert_eq!(placed_y, expected_floor_y, "must land on ground floor ({expected_floor_y}), not roof ({roof_y})");
-
-    let (wx_m, wz_m) = wall_spot.expect("house wall column");
-    let mut wall_block = new_block(real_shared, &house_opts, &[place_seed(hunter_real, 1, wx_m, wz_m)]);
-    #[allow(clippy::cast_precision_loss, reason = "wall coordinate fits f32")]
-    let player_wx = (wx_m - 120) as f32;
-    #[allow(clippy::cast_precision_loss, reason = "wall coordinate fits f32")]
-    let player_wz = wz_m as f32;
-    spawn_player_at(&mut wall_block, pos_metres(player_wx, 0.0, player_wz));
-    let out_wall = wall_block.sim.step_herds(&wall_block.shared);
-    assert_eq!(out_wall.placed, 0, "wall column must be refused, never placed on roof");
-    assert!(herd_stats(&wall_block).refused.in_block > 0);
-
-    // 2. Under an overhang: refused with `in_block` (both on a natural worldgen overhang and under
-    // an edited ceiling over flat ground), never placed on top of the overhang.
-    let mut reader = PointReader::new(worldgen, seed);
-    let mut nat_overhang: Option<(i32, i32)> = None;
-    'search_overhang: for vz in (-1000..=1000).step_by(2) {
+fn find_natural_overhang(
+    worldgen: &MorkWorldgen,
+    seed: u64,
+    blocks: &mork_core::world::block::MorkBlockTable,
+) -> (i32, i32) {
+    let is_solid = |vx, vy, vz| blocks.solid(block_at(worldgen, seed, VoxelPos::new(vx, vy, vz)));
+    let mut reader = PointReader::new(*worldgen, seed);
+    for vz in (-1000..=1000).step_by(2) {
         for vx in (-1000..=1000).step_by(2) {
-            if building_at(&worldgen, seed, vx, vz).is_some() {
+            if building_at(worldgen, seed, vx, vz).is_some() {
                 continue;
             }
             let mut h_max = i32::MIN;
@@ -943,16 +918,66 @@ fn house_ground_floor_overhang_and_edited_chunk_margins() {
                 }
             }
             if is_solid(vx, h_max + 2, vz) || is_solid(vx, h_max + 3, vz) {
-                nat_overhang = Some((vx / 2, vz / 2));
-                break 'search_overhang;
+                return (vx / 2, vz / 2);
             }
         }
     }
-    let (ox_m, oz_m) = nat_overhang.expect("natural terrain overhang exists on test seed");
-    let mut nat_block = new_block(real_shared, &house_opts, &[place_seed(hunter_real, 1, ox_m, oz_m)]);
+    panic!("natural terrain overhang exists on test seed")
+}
+
+#[test]
+fn house_ground_floor_overhang_and_edited_chunk_margins() {
+    let flat_shared = flat_herding_shared();
+    let real_shared = herding_test_shared();
+    let hunter_real = hunter_kind(real_shared);
+    let hunter_flat = hunter_kind(flat_shared);
+    let stone_flat = stone_block(flat_shared);
+
+    // 1. Over a multi-storey house on real worldgen: lands on the ground floor, never the roof;
+    // a spot centred on the house's wall is refused (`in_block`), not placed on the roof.
+    let house_opts = build_options(real_shared, |content| {
+        let herds = content.world.herds.as_mut().expect("herds");
+        herds.near_radius_m = 1;
+        herds.wide_radius_m = 1;
+        herds.body_area_m2 = 8.0; // spot 0 is exact centre (0, 0)
+        herds.edited_margin_m = 0;
+    });
+    let worldgen: MorkWorldgen = house_opts.worldgen;
+    let seed = house_opts.content.world.terrain_seed;
+    let probe = find_house_floor_and_wall(&worldgen, seed, &house_opts.blocks);
+    assert!(probe.roof_y > probe.expected_floor_y + 4, "multi-storey roof is well above ground floor");
+
+    let (floor_east, floor_south) = probe.floor_m;
+    let mut house_block = new_block(real_shared, &house_opts, &[place_seed(hunter_real, 1, floor_east, floor_south)]);
+    #[allow(clippy::cast_precision_loss, reason = "house coordinate fits f32")]
+    spawn_player_at(&mut house_block, pos_metres((floor_east - 120) as f32, 0.0, floor_south as f32));
+    let out_house = house_block.sim.step_herds(&house_block.shared);
+    assert_eq!(out_house.placed, 1, "should place on ground floor inside house");
+    let (_, mob_actor) =
+        house_block.sim.actors.iter().find(|(h, _)| house_block.sim.mobs.is_mob(h.id)).expect("placed mob");
+    assert_eq!(
+        mob_actor.state.position.voxel()[1],
+        probe.expected_floor_y,
+        "must land on ground floor ({}), not roof ({})",
+        probe.expected_floor_y,
+        probe.roof_y
+    );
+
+    let (wall_east, wall_south) = probe.wall_m;
+    let mut wall_block = new_block(real_shared, &house_opts, &[place_seed(hunter_real, 1, wall_east, wall_south)]);
+    #[allow(clippy::cast_precision_loss, reason = "wall coordinate fits f32")]
+    spawn_player_at(&mut wall_block, pos_metres((wall_east - 120) as f32, 0.0, wall_south as f32));
+    let out_wall = wall_block.sim.step_herds(&wall_block.shared);
+    assert_eq!(out_wall.placed, 0, "wall column must be refused, never placed on roof");
+    assert!(herd_stats(&wall_block).refused.in_block > 0);
+
+    // 2. Under an overhang: refused with `in_block` (both on a natural worldgen overhang and under
+    // an edited ceiling over flat ground), never placed on top of the overhang.
+    let (overhang_east, overhang_south) = find_natural_overhang(&worldgen, seed, &house_opts.blocks);
+    let mut nat_block =
+        new_block(real_shared, &house_opts, &[place_seed(hunter_real, 1, overhang_east, overhang_south)]);
     #[allow(clippy::cast_precision_loss, reason = "overhang coordinate fits f32")]
-    let (pox, poz) = ((ox_m - 120) as f32, oz_m as f32);
-    spawn_player_at(&mut nat_block, pos_metres(pox, 0.0, poz));
+    spawn_player_at(&mut nat_block, pos_metres((overhang_east - 120) as f32, 0.0, overhang_south as f32));
     assert_eq!(nat_block.sim.step_herds(&nat_block.shared).placed, 0, "natural overhang must be refused");
     assert!(herd_stats(&nat_block).refused.in_block > 0);
 

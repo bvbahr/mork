@@ -40,6 +40,7 @@ const TURN_STEP_U32: u32 = 164_053_153;
 /// Number of `u64` words needed to track one active bit per herd up to `MAX_HERDS`.
 const ACTIVE_WORDS: usize = (MAX_HERDS as usize).div_ceil(64);
 
+#[allow(clippy::cast_precision_loss, reason = "chunk edge in metres is exact in f32")]
 const _: () = assert!(
     MAX_BODY_METRES <= CHUNK_EDGE_METRES as f32,
     "overlapping bodies lie at most one chunk apart on each horizontal axis"
@@ -102,24 +103,78 @@ fn player_within_horizontal(player: &MorkPosition, target: &MorkPosition, reach:
     dx.abs() <= reach && dz.abs() <= reach
 }
 
-fn any_player_within(
-    players: &[MorkPosition],
+/// Snapshot of live player positions on this tick, held on the stack for up to `MAX_PLAYERS`
+/// players with an overflow fallback scanning `ActorTable`.
+struct PlayerPositions {
+    positions: [MorkPosition; MAX_PLAYERS as usize],
+    len: usize,
     overflow: bool,
-    actors: &ActorTable,
-    player_kind: u8,
-    target: &MorkPosition,
-    reach: f32,
-) -> bool {
-    if players.iter().any(|player| player_within_horizontal(player, target, reach)) {
-        return true;
+    kind: u8,
+}
+
+impl PlayerPositions {
+    fn gather(actors: &ActorTable, kind: u8) -> Self {
+        let mut out =
+            Self { positions: [MorkPosition::default(); MAX_PLAYERS as usize], len: 0, overflow: false, kind };
+        for (_, actor) in actors.iter() {
+            if actor.kind != kind {
+                continue;
+            }
+            if out.len < out.positions.len() {
+                out.positions[out.len] = actor.state.position;
+                out.len += 1;
+            } else {
+                out.overflow = true;
+            }
+        }
+        out
     }
-    if !overflow {
-        return false;
+
+    fn any_within(&self, actors: &ActorTable, target: &MorkPosition, reach: f32) -> bool {
+        if self.len == 0 {
+            return false;
+        }
+        if self.positions[..self.len].iter().any(|player| player_within_horizontal(player, target, reach)) {
+            return true;
+        }
+        if !self.overflow {
+            return false;
+        }
+        actors
+            .iter()
+            .filter(|(_, actor)| actor.kind == self.kind)
+            .any(|(_, actor)| player_within_horizontal(&actor.state.position, target, reach))
     }
-    actors
-        .iter()
-        .filter(|(_, actor)| actor.kind == player_kind)
-        .any(|(_, actor)| player_within_horizontal(&actor.state.position, target, reach))
+}
+
+/// Tick-invariant parameters computed once at the start of `Sim::step_herds`.
+#[derive(Clone, Copy)]
+struct UnfoldParams {
+    interest_h: f32,
+    unfold_reach: f32,
+    widen_after_ticks: u64,
+    fold_after_ticks: u64,
+    near_spots: u32,
+    wide_spots: u32,
+}
+
+impl UnfoldParams {
+    fn new(shared: &Shared, limits: &ServerHerdsContent) -> Self {
+        let horizontal_m = shared.options.content.world.interest.horizontal_m;
+        let tick_hz = shared.options.content.tick_hz;
+        #[allow(clippy::cast_precision_loss, reason = "interest and unfold margin are whole metres in the hundreds")]
+        let interest_h = horizontal_m as f32;
+        #[allow(clippy::cast_precision_loss, reason = "interest + unfold_margin_m fits exact f32")]
+        let unfold_reach = (horizontal_m + limits.unfold_margin_m) as f32;
+        Self {
+            interest_h,
+            unfold_reach,
+            widen_after_ticks: u64::from(limits.widen_after_s) * u64::from(tick_hz),
+            fold_after_ticks: u64::from(limits.fold_after_s) * u64::from(tick_hz),
+            near_spots: spiral_spots(limits.near_radius_m, limits.body_area_m2),
+            wide_spots: spiral_spots(limits.wide_radius_m, limits.body_area_m2),
+        }
+    }
 }
 
 fn gather_bodies(actors: &ActorTable, habitus_table: &MorkHabitusTable, out: &mut Vec<BodyFootprint>) {
@@ -195,85 +250,55 @@ impl Sim {
         self.mobs.has_room() && self.actors.vacancy().is_ok()
     }
 
+    /// Marks active herds (folded > 0 with a player within `unfold_reach`) and updates quiet
+    /// timers on inactive herds; returns the active bitset and count.
+    fn classify_herds(&mut self, players: &PlayerPositions, params: UnfoldParams) -> ([u64; ACTIVE_WORDS], usize) {
+        let mut active_bits = [0_u64; ACTIVE_WORDS];
+        let mut active_count = 0usize;
+        let herds = self.herds.as_mut().expect("herds present");
+        let actors = &self.actors;
+        for (idx, herd) in herds.rows.iter_mut().enumerate() {
+            if herd.folded == 0 {
+                herd.wait_ticks = 0;
+                herd.search = SearchProgress::ZERO;
+                herd.quiet_ticks = 0;
+                continue;
+            }
+            let place = herd.place.to_position();
+            if players.any_within(actors, &place, params.unfold_reach) {
+                herd.quiet_ticks = 0;
+                active_bits[idx / 64] |= 1_u64 << (idx % 64);
+                active_count += 1;
+                herds.longest_wait_ticks = herds.longest_wait_ticks.max(u64::from(herd.wait_ticks));
+            } else if herd.wait_ticks > 0 || herd.search != SearchProgress::ZERO {
+                herd.quiet_ticks = herd.quiet_ticks.saturating_add(1);
+                if u64::from(herd.quiet_ticks) >= params.fold_after_ticks {
+                    herd.wait_ticks = 0;
+                    herd.search = SearchProgress::ZERO;
+                    herd.quiet_ticks = 0;
+                }
+            } else {
+                herd.quiet_ticks = 0;
+            }
+        }
+        (active_bits, active_count)
+    }
+
     /// Runs the tick's herd unfolding pass: updates wait/quiet timers, serves active herds
     /// round-robin within the tick's try and read limits, and publishes updated herd stats.
     pub(crate) fn step_herds(&mut self, shared: &Shared) -> UnfoldTick {
         let Some(limits) = self.herds.as_ref().map(|herds| herds.limits) else {
             return UnfoldTick::default();
         };
-        let player_kind = shared.options.habitus_table.player_kind();
-        let mut players = [MorkPosition::default(); MAX_PLAYERS as usize];
-        let mut player_len = 0usize;
-        let mut player_overflow = false;
-        for (_, actor) in self.actors.iter() {
-            if actor.kind != player_kind {
-                continue;
-            }
-            if player_len < players.len() {
-                players[player_len] = actor.state.position;
-                player_len += 1;
-            } else {
-                player_overflow = true;
-            }
-        }
-
-        #[allow(clippy::cast_precision_loss, reason = "interest and unfold margin are whole metres in the hundreds")]
-        let interest_h = shared.options.content.world.interest.horizontal_m as f32;
-        #[allow(clippy::cast_precision_loss, reason = "interest + unfold_margin_m fits exact f32")]
-        let unfold_reach = (shared.options.content.world.interest.horizontal_m + limits.unfold_margin_m) as f32;
-        let tick_hz = shared.options.content.tick_hz;
-        let widen_after_ticks = u64::from(limits.widen_after_s) * u64::from(tick_hz);
-        let fold_after_ticks = u64::from(limits.fold_after_s) * u64::from(tick_hz);
-        let near_spots = spiral_spots(limits.near_radius_m, limits.body_area_m2);
-        let wide_spots = spiral_spots(limits.wide_radius_m, limits.body_area_m2);
-
-        let mut active_bits = [0_u64; ACTIVE_WORDS];
-        let mut active_count = 0usize;
-        {
-            let herds = self.herds.as_mut().expect("herds present");
-            let actors = &self.actors;
-            for (idx, herd) in herds.rows.iter_mut().enumerate() {
-                if herd.folded == 0 {
-                    herd.wait_ticks = 0;
-                    herd.search = SearchProgress::ZERO;
-                    herd.quiet_ticks = 0;
-                    continue;
-                }
-                let near_player = player_len > 0 && {
-                    let place = herd.place.to_position();
-                    any_player_within(
-                        &players[..player_len],
-                        player_overflow,
-                        actors,
-                        player_kind,
-                        &place,
-                        unfold_reach,
-                    )
-                };
-                if near_player {
-                    herd.quiet_ticks = 0;
-                    active_bits[idx / 64] |= 1_u64 << (idx % 64);
-                    active_count += 1;
-                    herds.longest_wait_ticks = herds.longest_wait_ticks.max(u64::from(herd.wait_ticks));
-                } else if herd.wait_ticks > 0 || herd.search != SearchProgress::ZERO {
-                    herd.quiet_ticks = herd.quiet_ticks.saturating_add(1);
-                    if u64::from(herd.quiet_ticks) >= fold_after_ticks {
-                        herd.wait_ticks = 0;
-                        herd.search = SearchProgress::ZERO;
-                        herd.quiet_ticks = 0;
-                    }
-                } else {
-                    herd.quiet_ticks = 0;
-                }
-            }
-        }
+        let players = PlayerPositions::gather(&self.actors, shared.options.habitus_table.player_kind());
+        let params = UnfoldParams::new(shared, &limits);
+        let (mut active_bits, mut remaining_active) = self.classify_herds(&players, params);
 
         let mut tick_out = UnfoldTick::default();
         let mut bodies_ready = false;
-        if active_count > 0 {
+        if remaining_active > 0 {
             let row_count = self.herds.as_ref().expect("herds present").rows.len();
             let mut cursor = self.herds.as_ref().expect("herds present").start_index();
-            let mut remaining_active = active_count;
 
             while remaining_active > 0 && tick_out.tries < MAX_TRIES_PER_TICK && tick_out.reads < MAX_READS_PER_TICK {
                 if !self.has_free_mob_slot() {
@@ -283,19 +308,7 @@ impl Sim {
                 let idx = find_next_active(&active_bits, row_count, cursor).expect("remaining_active > 0");
                 cursor = (idx + 1) % row_count;
                 let remaining_reads = MAX_READS_PER_TICK - tick_out.reads;
-                match self.try_unfold_one(
-                    shared,
-                    idx,
-                    &players[..player_len],
-                    player_overflow,
-                    player_kind,
-                    interest_h,
-                    widen_after_ticks,
-                    near_spots,
-                    wide_spots,
-                    remaining_reads,
-                    &mut bodies_ready,
-                ) {
+                match self.try_unfold_one(shared, idx, &players, params, remaining_reads, &mut bodies_ready) {
                     TryOutcome::Placed { reads, wide } => {
                         tick_out.tries += 1;
                         tick_out.reads += reads;
@@ -328,39 +341,48 @@ impl Sim {
             }
         }
 
-        let mut waiting = 0_u32;
-        let mut waiting_herds = 0_u32;
-        {
-            let herds = self.herds.as_mut().expect("herds present");
-            for (idx, herd) in herds.rows.iter_mut().enumerate() {
-                if (active_bits[idx / 64] & (1_u64 << (idx % 64))) != 0 && herd.folded > 0 {
-                    herd.wait_ticks = herd.wait_ticks.saturating_add(1);
-                    herds.longest_wait_ticks = herds.longest_wait_ticks.max(u64::from(herd.wait_ticks));
-                    waiting += u32::from(herd.folded);
-                    waiting_herds += 1;
-                }
-            }
-            herds.waiting = waiting;
-            herds.waiting_herds = waiting_herds;
-        }
+        self.advance_wait_timers(&active_bits);
         self.publish_herds(shared);
         tick_out
     }
 
+    fn advance_wait_timers(&mut self, active_bits: &[u64; ACTIVE_WORDS]) {
+        let mut waiting = 0_u32;
+        let mut waiting_lines = 0_u32;
+        let herds = self.herds.as_mut().expect("herds present");
+        for (idx, herd) in herds.rows.iter_mut().enumerate() {
+            if (active_bits[idx / 64] & (1_u64 << (idx % 64))) != 0 && herd.folded > 0 {
+                herd.wait_ticks = herd.wait_ticks.saturating_add(1);
+                herds.longest_wait_ticks = herds.longest_wait_ticks.max(u64::from(herd.wait_ticks));
+                waiting += u32::from(herd.folded);
+                waiting_lines += 1;
+            }
+        }
+        herds.waiting = waiting;
+        herds.waiting_lines = waiting_lines;
+    }
+
+    fn refuse_spot(
+        &mut self,
+        idx: usize,
+        spot: u32,
+        reads: u32,
+        count: impl FnOnce(&mut crate::stats::HerdRefusals),
+    ) -> TryOutcome {
+        let herds = self.herds.as_mut().expect("herds present");
+        herds.rows[idx].search.spot = spot + 1;
+        count(&mut herds.refused);
+        TryOutcome::Refused { reads }
+    }
+
     /// Tries the next spiral spot of herd `idx`, advancing its search cursor unless the tick ran
     /// out of its remaining read budget mid-check.
-    #[allow(clippy::too_many_arguments)]
     fn try_unfold_one(
         &mut self,
         shared: &Shared,
         idx: usize,
-        players: &[MorkPosition],
-        player_overflow: bool,
-        player_kind: u8,
-        interest_h: f32,
-        widen_after_ticks: u64,
-        near_spots: u32,
-        wide_spots: u32,
+        players: &PlayerPositions,
+        params: UnfoldParams,
         remaining_reads: u32,
         bodies_ready: &mut bool,
     ) -> TryOutcome {
@@ -368,8 +390,8 @@ impl Sim {
             let herds = self.herds.as_mut().expect("herds present");
             let limits = herds.limits;
             let herd = &mut herds.rows[idx];
-            let widened = u64::from(herd.wait_ticks) >= widen_after_ticks;
-            let max_spots = if widened { wide_spots } else { near_spots };
+            let widened = u64::from(herd.wait_ticks) >= params.widen_after_ticks;
+            let max_spots = if widened { params.wide_spots } else { params.near_spots };
             if herd.search.spot >= max_spots {
                 herd.search.spot = 0;
                 herd.search.turn = herd.search.turn.wrapping_add(1);
@@ -378,18 +400,12 @@ impl Sim {
         };
         let (dx, dz) = spiral_offset(spot_search, &limits);
         let Some(spot_xz) = herd_place.to_position().moved([dx, 0.0, dz]) else {
-            let herds = self.herds.as_mut().expect("herds present");
-            herds.rows[idx].search.spot = spot_search.spot + 1;
-            herds.refused.no_ground += 1;
-            return TryOutcome::Refused { reads: 0 };
+            return self.refuse_spot(idx, spot_search.spot, 0, |r| r.no_ground += 1);
         };
 
         // 1. Strictly farther sideways than `world.interest.horizontal_m` from every player.
-        if any_player_within(players, player_overflow, &self.actors, player_kind, &spot_xz, interest_h) {
-            let herds = self.herds.as_mut().expect("herds present");
-            herds.rows[idx].search.spot = spot_search.spot + 1;
-            herds.refused.player += 1;
-            return TryOutcome::Refused { reads: 0 };
+        if players.any_within(&self.actors, &spot_xz, params.interest_h) {
+            return self.refuse_spot(idx, spot_search.spot, 0, |r| r.player += 1);
         }
 
         // 2. Clear of every other body horizontally.
@@ -400,26 +416,17 @@ impl Sim {
             *bodies_ready = true;
         }
         if overlaps_any_body(&self.herds.as_ref().expect("herds present").bodies, &spot_xz, habitus.radius) {
-            let herds = self.herds.as_mut().expect("herds present");
-            herds.rows[idx].search.spot = spot_search.spot + 1;
-            herds.refused.body += 1;
-            return TryOutcome::Refused { reads: 0 };
+            return self.refuse_spot(idx, spot_search.spot, 0, |r| r.body += 1);
         }
 
         // 3. More than `edited_margin_m` from every chunk that has an edit (0 disables).
         if self.store.has_edited_chunk_within(&spot_xz, limits.edited_margin_m) {
-            let herds = self.herds.as_mut().expect("herds present");
-            herds.rows[idx].search.spot = spot_search.spot + 1;
-            herds.refused.changed_ground += 1;
-            return TryOutcome::Refused { reads: 0 };
+            return self.refuse_spot(idx, spot_search.spot, 0, |r| r.changed_ground += 1);
         }
 
         // 4. Real ground: highest generator ground across covered columns, checked through reduced.
         let Some(y_vox) = self.unfold_ground_y(&spot_xz, habitus) else {
-            let herds = self.herds.as_mut().expect("herds present");
-            herds.rows[idx].search.spot = spot_search.spot + 1;
-            herds.refused.no_ground += 1;
-            return TryOutcome::Refused { reads: 0 };
+            return self.refuse_spot(idx, spot_search.spot, 0, |r| r.no_ground += 1);
         };
         let yaw = HerdStream::unfold_yaw(shared.options.secret_seed, herd_id, herd_trips, spot_search);
         let position = position_at_ground(&spot_xz, y_vox);
@@ -442,23 +449,10 @@ impl Sim {
                 if allowed < MAX_READS_PER_SPOT {
                     return TryOutcome::TickReadsExhausted { reads };
                 }
-                let herds = self.herds.as_mut().expect("herds present");
-                herds.rows[idx].search.spot = spot_search.spot + 1;
-                herds.refused.reads += 1;
-                return TryOutcome::Refused { reads };
+                return self.refuse_spot(idx, spot_search.spot, reads, |r| r.reads += 1);
             }
-            GroundCheck::InBlock => {
-                let herds = self.herds.as_mut().expect("herds present");
-                herds.rows[idx].search.spot = spot_search.spot + 1;
-                herds.refused.in_block += 1;
-                return TryOutcome::Refused { reads };
-            }
-            GroundCheck::NoGround => {
-                let herds = self.herds.as_mut().expect("herds present");
-                herds.rows[idx].search.spot = spot_search.spot + 1;
-                herds.refused.no_ground += 1;
-                return TryOutcome::Refused { reads };
-            }
+            GroundCheck::InBlock => return self.refuse_spot(idx, spot_search.spot, reads, |r| r.in_block += 1),
+            GroundCheck::NoGround => return self.refuse_spot(idx, spot_search.spot, reads, |r| r.no_ground += 1),
             GroundCheck::Clear => {}
         }
 
@@ -476,12 +470,9 @@ impl Sim {
                     radius: habitus.radius,
                 });
             }
-            TryOutcome::Placed { reads, wide: spot_search.spot >= near_spots }
+            TryOutcome::Placed { reads, wide: spot_search.spot >= params.near_spots }
         } else {
-            let herds = self.herds.as_mut().expect("herds present");
-            herds.rows[idx].search.spot = spot_search.spot + 1;
-            herds.refused.no_slot += 1;
-            TryOutcome::Refused { reads }
+            self.refuse_spot(idx, spot_search.spot, reads, |r| r.no_slot += 1)
         }
     }
 

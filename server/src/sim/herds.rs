@@ -30,8 +30,6 @@ pub mod bench;
 mod unfold;
 #[cfg(test)]
 mod unfold_tests;
-#[cfg(test)]
-pub(crate) use unfold::UnfoldTick;
 
 /// Whole-number horizontal coordinate units per metre (micrometres).
 pub(crate) const HERD_UNITS_PER_METRE: i64 = 1_000_000;
@@ -318,7 +316,7 @@ pub(crate) struct Herds {
     /// Reusable horizontal footprints of live actors, sized once to `capacity.actors`.
     bodies: Vec<BodyFootprint>,
     waiting: u32,
-    waiting_herds: u32,
+    waiting_lines: u32,
     longest_wait_ticks: u64,
     unfolded: u64,
     unfolded_wide: u64,
@@ -351,7 +349,7 @@ impl Herds {
             last_served: None,
             bodies: Vec::with_capacity(actors),
             waiting: 0,
-            waiting_herds: 0,
+            waiting_lines: 0,
             longest_wait_ticks: 0,
             unfolded: 0,
             unfolded_wide: 0,
@@ -372,7 +370,7 @@ impl Herds {
             folded: self.folded_total(),
             live,
             waiting: self.waiting,
-            waiting_herds: self.waiting_herds,
+            waiting_herds: self.waiting_lines,
             longest_wait_ticks: self.longest_wait_ticks,
             unfolded: self.unfolded,
             unfolded_wide: self.unfolded_wide,
