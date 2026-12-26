@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -57,6 +57,7 @@ Out, each because the approved plan does not ask for it here:
 - Step 4 (318951ee5, closed): `dp dig U-X47IRIN7LWA45W7D` holds its proof. On the reference machine the tick's CPU p99 is 2.08 of 8 ms with 504 live, eight players and 2,048 folded, 2.00 on 1,120 ticks that brought zombies out, 1.82 on 1,200 that refused every spot. Over a real link nobody who flies at walking pace first sees a zombie nearer than 92.7 m, and a server started from the save another wrote in the midst of it has as many as that save. These active workloads run by themselves (`MORK_WORLD_ALONE=hordes`) and are no part of the whole scenario.
 - For the owner to judge: the first and third criterion, and whether the turning up at 96 m is right.
 - The whole load scenario on main with the hordes in it, 2026-12-26 (20261226T121408Z-scenario-world, main's 318951ee5 on the reference machine, governor performance, others 0.0 %; gpc21:/scratch/agent1/mork-lead-1/alone/rob1-whole-318951ee5.log): no failed check, no missed tick. L512 carries 16 hordes of 128 folded beside its 512 live actors: tick CPU p99 1,999 us of 8,000, the hordes' part 59 us at the 99th.
+- The owner, 2026-12-26 (sheet drive-calls/2026-12-26-open-questions on the shelf): a horde that comes, passes and is gone feels right, and seems the same one on return (feels-right); how zombies turn up at 96 m does not bother (no). So the first and third criterion hold, and with them all eight.
 
 ## Harvest
 - [x] decision: what a horde is (D-VBGHA6VMZZCGBCYK)
@@ -67,7 +68,7 @@ Out, each because the approved plan does not ask for it here:
 - [x] learning: a round bounded by its reads (L-46ZV54AJHLADVFCU)
 - [x] learning: lines of sight are no proof (L-LIXZRQ5MVKT7PT43)
 - [x] backlog: hordes in the base game, land beyond the seeded area, pits and pens (B-IH23URLKV364VHOD)
-- [ ] backlog: a zombie fades in over the last metres before the edge of what is told, if the owner dislikes how they turn up in step 1's demo. How it is drawn and what it costs the horde night's frame are not known
+- [x] dropped, as the owner is not bothered by how they turn up (2026-12-26): a zombie fades in over the last metres before the edge of what is told, if the owner dislikes how they turn up in step 1's demo. How it is drawn and what it costs the horde night's frame are not known
 - [x] backlog: a noise, a light or a siege sets where a horde goes (noted in B-P4QVZO3FSG7XQSKZ)
 - [x] perf, on the reference machine, p99, each beside the limit written before its run: the hordes' part of a tick 0.055 of 0.1 ms with 504 live and 2,048 folded that wait, 0.137 of 0.5 where zombies come out, 0.335 of 0.5 where every spot is read and refused. The whole tick 2.1 of 8 ms at most in all three. In the save a horde takes 79 bytes, so the 64 of a full table some 5 kB
 - [x] learning: nobody walks far on the base land (L-CWE57WA43TW3LTLT)

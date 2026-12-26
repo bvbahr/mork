@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -60,6 +60,8 @@ Out: zombies hurting players, noise from bashing (only players make noise, D-TDB
 - The two tests that a busy host failed (B-7YR3YQS5MOCVVG4Q, B-25EIVKTKTAOUSNYC), 2026-12-25, task/busy-host-tests 84e95e1a4: a clean link's build is judged exactly when the told set was whole at the send, the contested one waits for that, and the stamping test's frames come where any lead lets an input go. 20 of 20 runs under load; reviewed (shelf briefs/busy-host-tests-review-result.md). Its one medium point, that both sides of the check read the client's own word for a whole set, is taken as low: that word has its own tests in capi/src/state.rs, and the told windows of the horde tests count it.
 - The owner, 2026-12-25 (drive-calls/2026-12-25-horde-open on the shelf): the swing stays as it is (`swings` = `seen`). On how long a wall holds (`wall-time`, no choice): "brick walls damage resistance should be high enough that ordinary zombies can't break it. Wooden walls should have just low enough for ordinary zombies to break it".
 - The whole load scenario on main with bashing in it, 2026-12-26 (20261226T121408Z-scenario-world, main's 318951ee5 on the reference machine, governor performance, others 0.0 %; gpc21:/scratch/agent1/mork-lead-1/alone/rob1-whole-318951ee5.log): no failed check, no missed tick; P256, whose hunters bash the walls the burst lays, takes 4,351 us of 8,000 at p99. The besieged groups run only alone and are not in it; their figures above stand.
+- The owner, 2026-12-26 (sheet drive-calls/2026-12-26-open-questions on the shelf, walls = all-right): on the stage the wood breaks and the brick holds, and the other materials are right. So the first criterion holds.
+- The last two criteria: `a_restart_keeps_a_block_hits_broke_and_no_damage` (server/src/sim/restart.rs) for breaks across a restart, with no break refused for want of room in any siege above, and `the_same_inputs_give_the_same_actor_states_whatever_the_generation_threads_do` (server/src/sim.rs), which compares the walls' blocks, their damage and the cracks told tick for tick.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -70,3 +72,4 @@ Out: zombies hurting players, noise from bashing (only players make noise, D-TDB
 -->
 - [x] backlog: the runs and the owner's look again once the new, shorter zombie's entry lands (B-5WSM3P42TZWRMOOM)
 - [x] backlog: a player on a ladder's top over an open hatch is out of reach from below (B-75QK3F4DMGJOBXGW)
+- [x] perf: the siege of 256 takes 5.63 of 8 ms at p99 and the besieged download 429 of 500 kbit/s, a wall of 64 cracks 3.68 of 7 ms of the terrain's GPU time, all on the reference machine; no gap left on this ground, and the new ground's figures are slice/faceted-ground's, PLAN.md, point 5
