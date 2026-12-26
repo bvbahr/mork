@@ -39,7 +39,7 @@ DESIGN.md holds the second round's lists, the owner's answers (section 7), the m
 
 **The check of the third round did not close** (`woods-and-rocks/round-3-check.md`). It agrees with the rule. What it found open is in the trial's counting tool, and two gates that section 8 had lost, which are back. There is no further round on the trial: what the tool leaves unproven is a test of the generator's own code in section 8, step 2, with the same marks.
 
-1. The obstacles' design as work of its own (section 8, item 1), breaking by zombies and players included, shown to the horde's lead before any code once `task/facet-body`'s step is whole.
+1. Review `DESIGN-obstacles.md` (two-part build plan, H1/H3–H9/Breaking/M6 resolved, horde-lead interface section) with the horde's lead and confirm the two small owner calls (small-body radius cap clamp vs widen; loose-rock breakability vs brick) before coding begins.
 2. The owner has the third round's pictures beside the second's (`woods-and-rocks/round-3/`). Unless they object, `MORK_LOOK_WOOD=round3` becomes the trial's default with the next change to it.
 
 ## Evidence
