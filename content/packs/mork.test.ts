@@ -78,7 +78,7 @@ const navigation = {
 const spacing = {
   separation_m: 0.5,
   separation_weight: 4.0,
-  separation_candidates: 8,
+  separation_candidates: 24,
   door_reach_m: 1.0,
   door_again_m: 2.0,
 };

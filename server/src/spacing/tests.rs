@@ -13,7 +13,7 @@ use mork_core::movement::{
 use mork_core::world::block::Facing;
 use mork_core::world::coords::{EDGE, VOXEL_METRES};
 
-use super::{Bound, Crowd, DoorStep, Spacing, SpacingTable, joined, joined_in_lane, moved, to_a_door};
+use super::{Bound, Crowd, DoorStep, Push, Spacing, SpacingTable, joined, joined_in_lane, moved, to_a_door};
 use crate::block::test_shared;
 use crate::mobs::{Across, Sample, yaw_from_radians};
 
@@ -23,17 +23,39 @@ const DISTANCE_M: f32 = 0.75;
 const CANDIDATES: u64 = 8;
 
 fn door_spacing(door_reach_m: f32, door_again_m: f32) -> Spacing {
-    Spacing::of(&SpacingContent {
-        separation_m: MINIMUM_M,
-        separation_weight: 1.0,
-        separation_candidates: 8, // CANDIDATES
-        door_reach_m,
-        door_again_m,
-    })
+    Spacing::of(
+        &SpacingContent {
+            separation_m: MINIMUM_M,
+            separation_weight: 1.0,
+            separation_candidates: 8, // CANDIDATES
+            door_reach_m,
+            door_again_m,
+        },
+        &body(),
+        step_seconds(30),
+    )
 }
 
 fn spacing() -> Spacing {
     door_spacing(1.0, 2.0)
+}
+
+fn spacing_with(weight: f32) -> Spacing {
+    Spacing::of(
+        &SpacingContent {
+            separation_m: MINIMUM_M,
+            separation_weight: weight,
+            separation_candidates: 8, // CANDIDATES
+            door_reach_m: 1.0,
+            door_again_m: 2.0,
+        },
+        &body(),
+        step_seconds(30),
+    )
+}
+
+fn bare(raw: [f32; 2]) -> Push {
+    Push { raw, stiffness: [0.0; 3] }
 }
 
 fn at(x: f32, z: f32) -> MorkPosition {
@@ -68,7 +90,7 @@ fn a_pack_smaller_than_its_candidates_reads_each_of_the_others_once() {
     }
     // Apart by more than a cell: nothing pushes (a bucket another cell hashes to may be read, and is a read).
     for id in 0..5 {
-        assert_eq!(crowd.push(id, &at(0.0, f32::from(id) * 3.0), &spacing()), [0.0, 0.0]);
+        assert_eq!(crowd.push(id, &at(0.0, f32::from(id) * 3.0), &spacing()), Push::default());
     }
     crowd.clear();
     let before = crowd.reads();
@@ -81,6 +103,74 @@ fn a_pack_smaller_than_its_candidates_reads_each_of_the_others_once() {
     assert_eq!(crowd.reads() - before, 5 * 4, "each of five reads the other four, the cap of eight not reached");
 }
 
+/// A pile of `PILE` on one point after three seconds of each going by its push alone, a tenth of a metre a tick.
+fn scattered() -> Vec<MorkPosition> {
+    const PILE: u16 = 40;
+    let mut crowd = Crowd::new(64, DISTANCE_M);
+    let mut places = vec![at(0.1, 0.1); usize::from(PILE)];
+    for _ in 0..90 {
+        crowd.clear();
+        for (id, place) in (0..PILE).zip(&places) {
+            crowd.join(id, *place);
+        }
+        for (id, place) in (0..PILE).zip(&mut places) {
+            let [east, south] = crowd.push(id, place, &spacing()).raw;
+            *place = place.moved([0.1 * east, 0.0, 0.1 * south]).expect("in the world");
+        }
+    }
+    places
+}
+
+#[test]
+fn a_pile_of_more_than_the_candidates_comes_apart_and_the_same_way_every_time() {
+    let places = scattered();
+    let most = places
+        .iter()
+        .map(|here| places.iter().filter(|there| here.to(there).iter().map(|d| d * d).sum::<f32>() < 0.0625).count())
+        .max()
+        .expect("a pile");
+    // Those that all read the same others are pushed as one and stay as one.
+    assert_eq!(most, 1, "{most} within 0.25 m of one");
+    assert_eq!(scattered(), places, "the same on every run");
+}
+
+#[test]
+fn a_pursuer_reads_its_own_bucket_before_its_neighbours() {
+    let one = Spacing::of(
+        &SpacingContent {
+            separation_m: MINIMUM_M,
+            separation_weight: 1.0,
+            separation_candidates: 1,
+            door_reach_m: 1.0,
+            door_again_m: 2.0,
+        },
+        &body(),
+        step_seconds(30),
+    );
+    let mut crowd = Crowd::new(16, DISTANCE_M);
+    crowd.clear();
+    // The one to the west is in the cell beside, which the fixed order comes to before the pursuer's own.
+    let here = at(0.1, 0.1);
+    crowd.join(0, here);
+    crowd.join(1, at(0.2, 0.1));
+    crowd.join(2, at(-0.5, 0.1));
+    let push = crowd.push(0, &here, &one).raw;
+    assert!(push[0] < 0.0, "pushed west, by the one in its own cell: {push:?}");
+}
+
+#[test]
+fn one_that_did_not_join_follows_no_link_of_an_earlier_tick() {
+    let mut crowd = Crowd::new(16, DISTANCE_M);
+    crowd.clear();
+    crowd.join(1, at(0.2, 0.1));
+    crowd.join(0, at(0.1, 0.1));
+    crowd.clear();
+    crowd.join(1, at(0.2, 0.1));
+    let before = crowd.reads();
+    crowd.push(0, &at(0.1, 0.1), &spacing());
+    assert_eq!(crowd.reads() - before, 1, "the one other, once");
+}
+
 #[test]
 fn a_push_is_away_by_the_share_of_the_distance_left_and_nothing_from_beyond_it() {
     let mut crowd = Crowd::new(16, DISTANCE_M);
@@ -88,11 +178,11 @@ fn a_push_is_away_by_the_share_of_the_distance_left_and_nothing_from_beyond_it()
     crowd.join(0, at(0.0, 0.0));
     crowd.join(1, at(0.25, 0.0));
     crowd.join(2, at(0.0, 0.8));
-    let push = crowd.push(0, &at(0.0, 0.0), &spacing());
+    let push = crowd.push(0, &at(0.0, 0.0), &spacing()).raw;
     // Two thirds of the distance from 1 is left, to the west; 2 is beyond the distance.
     let share = 1.0 - 0.25 / DISTANCE_M;
     assert!((push[0] + share).abs() < 1e-3 && push[1].abs() < 1e-3, "pushed west by {share}: {push:?}");
-    let back = crowd.push(1, &at(0.25, 0.0), &spacing());
+    let back = crowd.push(1, &at(0.25, 0.0), &spacing()).raw;
     assert!((back[0] - share).abs() < 1e-3 && back[1].abs() < 1e-3, "and the other east: {back:?}");
 }
 
@@ -106,8 +196,11 @@ fn two_on_one_point_are_pushed_opposite_ways_and_the_same_ways_every_time() {
         (crowd.push(3, &at(1.0, 1.0), &spacing()), crowd.push(9, &at(1.0, 1.0), &spacing()))
     };
     let (low, high) = run();
-    assert!((low[0] + high[0]).abs() < 1e-6 && (low[1] + high[1]).abs() < 1e-6, "{low:?} against {high:?}");
-    assert!(low[0].hypot(low[1]) > 0.99, "a whole push at none apart: {low:?}");
+    assert!(
+        (low.raw[0] + high.raw[0]).abs() < 1e-6 && (low.raw[1] + high.raw[1]).abs() < 1e-6,
+        "{low:?} against {high:?}"
+    );
+    assert!(low.raw[0].hypot(low.raw[1]) > 0.99, "a whole push at none apart: {low:?}");
     assert_eq!(run(), (low, high), "the same on every run");
 }
 
@@ -120,99 +213,112 @@ fn a_push_is_the_same_across_a_chunk_boundary_and_never_past_a_whole_wish() {
     assert_ne!(west.chunk, east.chunk, "one is in the chunk beside the other");
     crowd.join(0, west);
     crowd.join(1, east);
-    let push = crowd.push(0, &west, &spacing());
+    let push = crowd.push(0, &west, &spacing()).raw;
     assert!(push[0] < 0.0 && push[1].abs() < 1e-3, "pushed away across the chunk's edge: {push:?}");
     // A crowd of many on all sides is a whole push at most.
     for id in 2..10 {
         crowd.join(id, at(0.01 * f32::from(id), 0.0));
     }
-    let crowded = crowd.push(0, &west, &spacing());
+    let crowded = crowd.push(0, &west, &spacing()).raw;
     assert!(crowded[0].hypot(crowded[1]) <= 1.0 + 1e-6, "{crowded:?}");
 }
 
 #[test]
 fn the_nearest_spacing_content_may_ask_grids_the_farthest_chunk_of_the_world_without_overflow() {
-    let spacing = Spacing::of(&SpacingContent {
-        separation_m: MIN_SEPARATION_M,
-        separation_weight: 1.0,
-        separation_candidates: 8,
-        door_reach_m: 1.0,
-        door_again_m: 2.0,
-    });
+    let spacing = Spacing::of(
+        &SpacingContent {
+            separation_m: MIN_SEPARATION_M,
+            separation_weight: 1.0,
+            separation_candidates: 8,
+            door_reach_m: 1.0,
+            door_again_m: 2.0,
+        },
+        &body(),
+        step_seconds(30),
+    );
     let mut crowd = Crowd::new(4, spacing.distance_m);
     crowd.clear();
     let far = |offset: f32| MorkPosition { chunk: [i32::MAX, 0, i32::MIN], offset: [offset, 1.0, 1.0] };
     let (here, near) = (far(1.0), far(1.0 + MIN_SEPARATION_M / 2.0));
     crowd.join(0, here);
     crowd.join(1, near);
-    let push = crowd.push(0, &here, &spacing);
+    let push = crowd.push(0, &here, &spacing).raw;
     assert!(push[0] < 0.0 && push[1].abs() < 1e-3, "pushed away from the one beside it: {push:?}");
 }
 
 #[test]
 fn a_push_is_joined_to_a_wish_in_the_frame_of_the_facing_and_never_turns_it() {
     let full = f32::from(FULL_INPUT);
+    let (one, four, zero, half_weight) = (spacing_with(1.0), spacing_with(4.0), spacing_with(0.0), spacing_with(0.5));
     // Facing south (yaw 0), at full speed ahead.
     let wish = MoveInput { forward: FULL_INPUT, yaw: 0, ..MoveInput::default() };
-    let slowed = joined(wish, [0.0, -0.4], 1.0);
+    let slowed = joined(wish, [0.0, 0.0], bare([0.0, -0.4]), &one);
     assert_eq!((slowed.yaw, slowed.strafe), (0, 0), "the yaw is kept");
     assert!((f32::from(slowed.forward) / full - 0.6).abs() < 0.01, "slowed by what pushes back: {slowed:?}");
-    // A push to the east is a strafe to the left of a facing south.
-    let aside = joined(wish, [0.5, 0.0], 1.0);
-    assert!((f32::from(aside.strafe) / full - 0.5).abs() < 0.01, "{aside:?}");
-    assert_eq!(aside.forward, FULL_INPUT);
+    // A push to the east is a strafe to the left of a facing south; radial clamping keeps the 2:1 direction at unit
+    // length.
+    let aside = joined(wish, [0.0, 0.0], bare([0.5, 0.0]), &one);
+    let norm = 1.0_f32.hypot(0.5);
+    assert!((f32::from(aside.strafe) / full - 0.5 / norm).abs() < 0.01, "{aside:?}");
+    assert!((f32::from(aside.forward) / full - 1.0 / norm).abs() < 0.01, "{aside:?}");
     // A wish ahead is slowed to a stand by a push, and never sent back; a standing wish is pushed back.
-    let stopped = joined(wish, [0.0, -1.0], 4.0);
+    let stopped = joined(wish, [0.0, 0.0], bare([0.0, -1.0]), &four);
     assert_eq!(stopped.forward, 0, "{stopped:?}");
     let standing = MoveInput { yaw: 0, ..MoveInput::default() };
-    assert!(joined(standing, [0.0, -0.5], 1.0).forward < 0);
+    assert!(joined(standing, [0.0, 0.0], bare([0.0, -0.5]), &one).forward < 0);
     // No push or no weight changes nothing.
-    assert_eq!(joined(standing, [0.0, 0.0], 1.0), standing);
-    assert_eq!(joined(wish, [0.3, 0.3], 0.0), wish);
+    assert_eq!(joined(standing, [0.0, 0.0], Push::default(), &one), standing);
+    assert_eq!(joined(wish, [0.0, 0.0], bare([0.3, 0.3]), &zero), wish);
     // Half the weight, half the push.
-    let half = joined(wish, [0.0, -0.4], 0.5);
+    let half = joined(wish, [0.0, 0.0], bare([0.0, -0.4]), &half_weight);
     assert!((f32::from(half.forward) / full - 0.8).abs() < 0.01, "{half:?}");
 }
 
 #[test]
 fn moved_joins_pushes_outside_and_in_the_lane_and_spares_only_before_the_lane() {
     let wish = MoveInput { forward: FULL_INPUT, yaw: 16384, ..MoveInput::default() };
-    let push = [-0.5, 0.25];
+    let raw = [-0.5, 0.25];
+    let push = bare(raw);
     let by = MoveInput { forward: 0, strafe: FULL_INPUT, ..wish };
+    let four = spacing_with(4.0);
 
     // 1. Not bound: push joined to wish, not spared.
-    let pushed_wish = joined(wish, push, 4.0);
+    let pushed_wish = joined(wish, [0.0, 0.0], push, &four);
     assert_ne!(pushed_wish, wish, "the push changes the wish");
-    assert_eq!(moved(wish, push, 4.0, None), (pushed_wish, false), "not bound and pushed: wish joined");
-    assert_eq!(moved(wish, [0.0, 0.0], 4.0, None), (wish, false), "not bound and unpushed: wish");
+    assert_eq!(moved(wish, [0.0, 0.0], push, &four, None), (pushed_wish, false), "not bound and pushed: wish joined");
+    assert_eq!(moved(wish, [0.0, 0.0], Push::default(), &four, None), (wish, false), "not bound and unpushed: wish");
 
     // 2. Bound and not in the lane: bound move unpushed, spared only when push is non-zero.
     let at_mouth = Bound { input: by, lane: None };
-    assert_eq!(moved(wish, push, 4.0, Some(at_mouth)), (by, true), "bound before lane and pushed: unpushed and spared");
     assert_eq!(
-        moved(wish, [0.0, 0.0], 4.0, Some(at_mouth)),
+        moved(wish, [0.0, 0.0], push, &four, Some(at_mouth)),
+        (by, true),
+        "bound before lane and pushed: unpushed and spared"
+    );
+    assert_eq!(
+        moved(wish, [0.0, 0.0], Push::default(), &four, Some(at_mouth)),
         (by, false),
         "bound before lane with no one in reach: unpushed and not spared"
     );
     assert_eq!(
-        moved(wish, [0.0, 0.0], 4.0, Some(Bound { input: wish, lane: None })),
+        moved(wish, [0.0, 0.0], Push::default(), &four, Some(Bound { input: wish, lane: None })),
         (wish, false),
         "routed bound with no one in reach: its wish, and not spared"
     );
 
-    // 3. Bound and in the lane: push joined along the lane (not wish), and not spared.
+    // 3. Bound and in the lane: plain push joined along the lane (not wish), and not spared.
     let lane = [1.0, 0.0];
     let in_lane = Bound { input: by, lane: Some(lane) };
-    let pushed_bound = joined_in_lane(by, push, 4.0, lane);
+    let pushed_bound = joined_in_lane(by, raw, 4.0, lane);
     assert_ne!(pushed_bound, by, "the push changes the bound move");
     assert_ne!(pushed_bound, pushed_wish, "the push joins the bound move, not the wish");
     assert_eq!(
-        moved(wish, push, 4.0, Some(in_lane)),
+        moved(wish, [0.0, 0.0], push, &four, Some(in_lane)),
         (pushed_bound, false),
         "bound in lane and pushed: bound move joined along lane, not spared"
     );
     assert_eq!(
-        moved(wish, [0.0, 0.0], 4.0, Some(in_lane)),
+        moved(wish, [0.0, 0.0], Push::default(), &four, Some(in_lane)),
         (by, false),
         "bound in lane with no one in reach: bound move, not spared"
     );
@@ -223,8 +329,235 @@ fn a_push_is_joined_in_the_frame_movement_turns_a_yaw_into_so_that_a_cardinal_fa
     // Facing yaw 32768, a push of an eighth each way at weight 4 is half of each input, exactly: the host's own sine
     // of pi would round the strafe one to 63.
     let wish = MoveInput { yaw: 32768, ..MoveInput::default() };
-    let pushed = joined(wish, [-0.125, -0.125], 4.0);
+    let pushed = joined(wish, [0.0, 0.0], bare([-0.125, -0.125]), &spacing_with(4.0));
     assert_eq!((pushed.forward, pushed.strafe), (64, 64), "{pushed:?}");
+}
+
+fn hunter_body() -> MorkHabitus {
+    MorkHabitus { walk_speed: 3.0, ground_acceleration: 30.0, reach: 1.5, ..body() }
+}
+
+fn hunter_spacing() -> Spacing {
+    Spacing::of(
+        &SpacingContent {
+            separation_m: MINIMUM_M,
+            separation_weight: 4.0,
+            separation_candidates: 24,
+            door_reach_m: 1.0,
+            door_again_m: 2.0,
+        },
+        &hunter_body(),
+        step_seconds(30),
+    )
+}
+
+#[test]
+fn hunters_moving_together_are_not_slowed_by_each_other() {
+    let habitus = hunter_body();
+    let spacing = hunter_spacing();
+    let mut crowd = Crowd::new(8, spacing.distance_m);
+    crowd.clear();
+    // Flanked ahead and behind at equal distance: the raw pushes cancel while stiffness along z is 2.
+    let here = at(0.0, 0.0);
+    crowd.join(0, here);
+    crowd.join(1, at(0.0, 0.5));
+    crowd.join(2, at(0.0, -0.5));
+    let push = crowd.push(0, &here, &spacing);
+    assert!(push.raw[0].abs() < 1e-6 && push.raw[1].abs() < 1e-6, "balanced push: {push:?}");
+    assert!((push.stiffness[2] - 2.0).abs() < 1e-5, "stiffness along the line: {push:?}");
+
+    let wish = MoveInput { forward: FULL_INPUT, yaw: 0, ..MoveInput::default() };
+    let moving = joined(wish, [0.0, habitus.walk_speed], push, &spacing);
+    assert_eq!((moving.forward, moving.strafe), (FULL_INPUT, 0), "moving together feels no drag: {moving:?}");
+
+    // Moving together at the exact pushed pace behind a single fellow ahead also feels no extra drag.
+    crowd.clear();
+    crowd.join(0, here);
+    crowd.join(1, at(0.0, 0.65));
+    let trailing = crowd.push(0, &here, &spacing);
+    let target = 1.0 + spacing.weight * trailing.raw[1];
+    let kept = joined(wish, [0.0, habitus.walk_speed * target], trailing, &spacing);
+    #[allow(clippy::cast_possible_truncation)] // in [0, FULL_INPUT]
+    let expected = (target * f32::from(FULL_INPUT)).round() as i8;
+    assert_eq!((kept.forward, kept.strafe), (expected, 0), "matched pace is kept: {kept:?}");
+}
+
+#[test]
+fn a_hunter_sliding_past_another_across_the_line_between_them_is_not_slowed() {
+    let spacing = hunter_spacing();
+    let mut crowd = Crowd::new(8, spacing.distance_m);
+    let here = at(0.0, 0.0);
+
+    // Neighbours directly east and west: stiffness is purely along x, so moving south from rest is undamped.
+    crowd.clear();
+    crowd.join(0, here);
+    crowd.join(1, at(0.5, 0.0));
+    crowd.join(2, at(-0.5, 0.0));
+    let push = crowd.push(0, &here, &spacing);
+    let south = MoveInput { forward: FULL_INPUT, yaw: 0, ..MoveInput::default() };
+    let across = joined(south, [0.0, 0.0], push, &spacing);
+    assert_eq!((across.forward, across.strafe), (FULL_INPUT, 0), "undamped across cardinal line: {across:?}");
+
+    // Neighbours along the diagonal (1, 1): stiffness has equal xx, xz, zz, so moving perpendicular (-1, 1) is
+    // undamped.
+    crowd.clear();
+    crowd.join(0, here);
+    crowd.join(1, at(0.35, 0.35));
+    crowd.join(2, at(-0.35, -0.35));
+    let diag = crowd.push(0, &here, &spacing);
+    assert!(diag.stiffness[1] > 0.9, "off-diagonal stiffness is populated: {diag:?}");
+    let perpendicular =
+        MoveInput { forward: FULL_INPUT, yaw: yaw_from_radians((-1.0_f32).atan2(1.0)), ..MoveInput::default() };
+    let slide = joined(perpendicular, [0.0, 0.0], diag, &spacing);
+    assert_eq!((slide.forward, slide.strafe), (FULL_INPUT, 0), "undamped across diagonal line: {slide:?}");
+}
+
+#[test]
+fn a_pair_pushed_apart_is_damped_on_its_first_step_and_settles_to_rest() {
+    let habitus = hunter_body();
+    let dt = step_seconds(30);
+    let spacing = hunter_spacing();
+    let floor = Ground(|voxel: [i32; 3]| voxel[1] <= 0);
+    let mut crowd = Crowd::new(4, spacing.distance_m);
+
+    // Two standing hunters 0.70 m apart (0.05 m inside push reach): starting from rest, the damped first step
+    // separates them without jumping past 0.75 m in one tick.
+    let mut states = [-0.35_f32, 0.35].map(|x| ActorState {
+        position: MorkPosition::at_metres([f64::from(x), f64::from(VOXEL_METRES), 0.0]).expect("in the world"),
+        grounded: true,
+        ..ActorState::default()
+    });
+    crowd.clear();
+    for (id, state) in states.iter().enumerate() {
+        crowd.join(u16::try_from(id).expect("a pair"), state.position);
+    }
+    let stand = MoveInput::default();
+    for (id, state) in states.iter_mut().enumerate() {
+        let push = crowd.push(u16::try_from(id).expect("a pair"), &state.position, &spacing);
+        let input = joined(stand, [state.velocity[0], state.velocity[2]], push, &spacing);
+        *state = step(&habitus, dt, state, input, &floor);
+    }
+    let apart = states[0].position.to(&states[1].position)[0].abs();
+    assert!(
+        apart > 0.70 && apart <= spacing.distance_m,
+        "first damped step separated to {apart:.4} m, expected within {}",
+        spacing.distance_m
+    );
+
+    // Two hunters pressed closer than their spring equilibrium settle to rest instead of oscillating.
+    let mut states = [-0.275_f32, 0.275].map(|x| ActorState {
+        position: MorkPosition::at_metres([f64::from(x), f64::from(VOXEL_METRES), 0.0]).expect("in the world"),
+        grounded: true,
+        ..ActorState::default()
+    });
+    let wishes = [
+        MoveInput { forward: 32, yaw: 16384, ..MoveInput::default() },
+        MoveInput { forward: 32, yaw: 49152, ..MoveInput::default() },
+    ];
+    let mut late_speed = 0.0_f32;
+    for tick in 0..60 {
+        crowd.clear();
+        for (id, state) in states.iter().enumerate() {
+            crowd.join(u16::try_from(id).expect("a pair"), state.position);
+        }
+        let pushes = [0_u16, 1].map(|id| crowd.push(id, &states[usize::from(id)].position, &spacing));
+        for id in 0..2 {
+            let input = joined(wishes[id], [states[id].velocity[0], states[id].velocity[2]], pushes[id], &spacing);
+            states[id] = step(&habitus, dt, &states[id], input, &floor);
+            if tick >= 40 {
+                late_speed = late_speed.max(states[id].velocity[0].hypot(states[id].velocity[2]));
+            }
+        }
+    }
+    assert!(late_speed < 0.03, "the pair settled instead of oscillating: peak speed {late_speed:.4} m/s");
+}
+
+#[test]
+fn a_saturated_push_scales_its_stiffness_by_the_same_factor() {
+    let spacing = hunter_spacing();
+    let mut crowd = Crowd::new(16, spacing.distance_m);
+    let here = at(0.0, 0.0);
+    // Single neighbour at 0.25 m (share = 2/3 <= 1): stiffness stays unscaled at 1.0 along x.
+    crowd.clear();
+    crowd.join(0, here);
+    crowd.join(1, at(0.25, 0.0));
+    let single = crowd.push(0, &here, &spacing);
+    assert!((single.stiffness[0] - 1.0).abs() < 1e-5, "unsaturated stiffness stays 1.0: {single:?}");
+
+    // Four neighbours at 0.15 m east (each share = 0.8, raw length = 3.2 > 1.0): raw clamps to 1.0 and stiffness
+    // scales by 1.0 / 3.2 so dense scrums are not overdamped against a capped push.
+    crowd.clear();
+    crowd.join(0, here);
+    for id in 1..=4 {
+        crowd.join(id, at(0.15, 0.0));
+    }
+    let crowded = crowd.push(0, &here, &spacing);
+    let expected_stiffness = 4.0 / (4.0 * (1.0 - 0.15 / spacing.distance_m));
+    assert!((crowded.raw[0] + 1.0).abs() < 1e-5 && crowded.raw[1].abs() < 1e-5, "clamped push: {crowded:?}");
+    assert!(
+        (crowded.stiffness[0] - expected_stiffness).abs() < 1e-4,
+        "stiffness scaled with push saturation: got {}, want {expected_stiffness}",
+        crowded.stiffness[0]
+    );
+}
+
+#[test]
+fn excess_forward_push_along_a_wall_does_not_crush_the_sideways_step() {
+    // Hunter pressed against a south wall wishing WSW (10° south of west) while pushed west by neighbours on the same
+    // wall line: radial clamping of `wish + 4 * raw` would stay south (+z, into the wall), while axis-then-unit
+    // clamping caps excess forward speed to 1.0 and lets the sideways step turn north (-z) away from the wall.
+    let spacing = hunter_spacing();
+    let angle = (-0.985_f32).atan2(0.174);
+    let wish = MoveInput { yaw: yaw_from_radians(angle), forward: FULL_INPUT, ..MoveInput::default() };
+    let out = joined(wish, [0.0, 0.0], bare([-1.0, 0.0]), &spacing);
+    let dir = wish_direction(out);
+    assert!(dir[1] < -0.3, "expected northward escape off the south wall, got {dir:?} ({out:?})");
+}
+
+#[test]
+fn a_blocked_hunter_carries_its_commanded_move_across_ticks_and_resets_when_skipped() {
+    let actors = test_shared().actors();
+    let hunt = actors.hunt_table();
+    let habitus = actors.habitus_table();
+    let kind = (0..=u8::MAX).find(|&k| hunt.spacing(k).is_some()).expect("a spaced kind");
+    let mut table = SpacingTable::of(&hunt, &habitus, step_seconds(30), 8).expect("spaced table");
+
+    // Hunter 0 at (0, 0) pushed west by three fellows at 0.55 m (unsaturated `|raw| = 0.80 <= 1.0`, `J_xx = 3.0`),
+    // wishing SW into a south wall, with post-collision velocity zeroed every tick as a wall does.
+    let here = at(0.0, 0.0);
+    let fellows = [at(0.55, 0.0), at(0.55, 0.0), at(0.55, 0.0)];
+    let state = ActorState { position: here, grounded: true, ..ActorState::default() };
+    let wish =
+        MoveInput { yaw: yaw_from_radians((-0.807_f32).atan2(0.591)), forward: FULL_INPUT, ..MoveInput::default() };
+    let step_blocked = |table: &mut SpacingTable| {
+        table.gather();
+        table.join(kind, 0, &here);
+        for (i, place) in fellows.iter().enumerate() {
+            table.join(kind, u16::try_from(i + 1).expect("few"), place);
+        }
+        table.separated(kind, 0, &state, wish, |_| None)
+    };
+
+    let first = step_blocked(&mut table);
+    assert!(
+        wish_direction(first)[1] > 0.0,
+        "tick 1 from zero velocity starts damped toward the wall: {:?}",
+        wish_direction(first)
+    );
+    let mut latest = first;
+    for _ in 0..4 {
+        latest = step_blocked(&mut table);
+    }
+    assert!(
+        wish_direction(latest)[1] < 0.0,
+        "carrying last commanded move clears the wall even with zero post-step velocity: {:?}",
+        wish_direction(latest)
+    );
+
+    // Skipping a gather resets carried state back to post-step velocity (`state.velocity = [0, 0]`).
+    table.gather();
+    let after_skip = step_blocked(&mut table);
+    assert_eq!(after_skip, first, "skipping a tick resets carried move to state.velocity");
 }
 
 /// The offset to a goal well past a wall east of the walker.
@@ -1005,7 +1338,8 @@ fn two_kinds_with_different_door_reach_m_differ_at_the_same_wall() {
         .door_reach_m = 0.5;
     actors.kinds.get_mut("mork.test:navigator").expect("navigator").spacing.as_mut().expect("spaced").door_reach_m =
         1.0;
-    let mut table = SpacingTable::of(&actors.hunt_table(), 16).expect("spaced kinds");
+    let mut table =
+        SpacingTable::of(&actors.hunt_table(), &actors.habitus_table(), step_seconds(30), 16).expect("spaced kinds");
     table.gather();
 
     let solid = |[x, y, z]: [i32; 3]| y <= 0 || x == WALL && !(4..6).contains(&z);
@@ -1016,7 +1350,7 @@ fn two_kinds_with_different_door_reach_m_differ_at_the_same_wall() {
     let (habitus, dt) = (body(), step_seconds(30));
 
     let mut short_step = None;
-    let short_move = table.separated(short_kind, 0, &state.position, wish, |kind_spacing| {
+    let short_move = table.separated(short_kind, 0, &state, wish, |kind_spacing| {
         short_step =
             to_a_door(&habitus, kind_spacing, dt, &state, (wish, &goal), &mut DoorStep::default(), &Ground(solid));
         short_step
@@ -1025,7 +1359,7 @@ fn two_kinds_with_different_door_reach_m_differ_at_the_same_wall() {
     assert_eq!(short_move, wish);
 
     let mut long_step = None;
-    let long_move = table.separated(long_kind, 1, &state.position, wish, |kind_spacing| {
+    let long_move = table.separated(long_kind, 1, &state, wish, |kind_spacing| {
         long_step =
             to_a_door(&habitus, kind_spacing, dt, &state, (wish, &goal), &mut DoorStep::default(), &Ground(solid));
         long_step
@@ -1051,7 +1385,8 @@ fn a_goal_moved_between_two_kinds_door_again_m_lets_only_one_step_again() {
         .door_again_m = 1.0;
     actors.kinds.get_mut("mork.test:navigator").expect("navigator").spacing.as_mut().expect("spaced").door_again_m =
         2.0;
-    let mut table = SpacingTable::of(&actors.hunt_table(), 16).expect("spaced kinds");
+    let mut table =
+        SpacingTable::of(&actors.hunt_table(), &actors.habitus_table(), step_seconds(30), 16).expect("spaced kinds");
     table.gather();
 
     let solid = |[x, y, z]: [i32; 3]| y <= 0 || x == WALL && !(4..6).contains(&z);
@@ -1066,7 +1401,7 @@ fn a_goal_moved_between_two_kinds_door_again_m_lets_only_one_step_again() {
     let ask =
         |table: &mut SpacingTable, kind: u8, id: u16, state: &ActorState, goal: &MorkPosition, mem: &mut DoorStep| {
             let mut out = None;
-            table.separated(kind, id, &state.position, wish, |kind_spacing| {
+            table.separated(kind, id, state, wish, |kind_spacing| {
                 out = to_a_door(&habitus, kind_spacing, dt, state, (wish, goal), mem, &Ground(solid));
                 out
             });
@@ -1312,14 +1647,15 @@ fn a_hunter_in_the_lane_facing_57_to_83_degrees_off_it_keeps_at_least_044_walk_a
             }
 
             // No push returns the bound move bit for bit and is not spared.
-            assert_eq!(moved(wish, [0.0, 0.0], 4.0, Some(bound)), (bound.input, false));
+            let four = spacing_with(4.0);
+            assert_eq!(moved(wish, [0.0, 0.0], Push::default(), &four, Some(bound)), (bound.input, false));
 
             for step_deg in 0..24_i32 {
                 let p_rad = (step_deg as f32 * 15.0).to_radians();
                 for mag in [0.25_f32, 0.5, 1.0] {
-                    let push = [mag * p_rad.cos(), mag * p_rad.sin()];
+                    let push = bare([mag * p_rad.cos(), mag * p_rad.sin()]);
                     for weight in [1.0_f32, 4.0, 8.0] {
-                        let (out, spared) = moved(wish, push, weight, Some(bound));
+                        let (out, spared) = moved(wish, [0.0, 0.0], push, &spacing_with(weight), Some(bound));
                         assert!(!spared, "side {side:+.0}, {degrees} deg: push spared in lane");
                         let out_dir = wish_direction(out);
                         assert!(
@@ -1342,24 +1678,169 @@ fn a_hunter_in_the_lane_facing_57_to_83_degrees_off_it_keeps_at_least_044_walk_a
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // push angles and bounded quantised floor
 fn joined_in_lane_matches_joined_above_half_pace_and_holds_the_floor_when_facing_straight_down_the_lane() {
     let floor = (super::LEAST_LANE_PACE * f32::from(FULL_INPUT)).round() as i8;
+    let four = spacing_with(4.0);
+    let zero = spacing_with(0.0);
     for (lane, yaw) in [([1.0_f32, 0.0], 16384_u16), ([-1.0, 0.0], 49152), ([0.0, 1.0], 0), ([0.0, -1.0], 32768)] {
         let input = MoveInput { yaw, forward: FULL_INPUT, ..MoveInput::default() };
-        assert_eq!(joined_in_lane(input, [0.0, 0.0], 4.0, lane), joined(input, [0.0, 0.0], 4.0));
-        assert_eq!(joined_in_lane(input, [1.0, 0.0], 0.0, lane), joined(input, [1.0, 0.0], 0.0));
+        assert_eq!(joined_in_lane(input, [0.0, 0.0], 4.0, lane), joined(input, [0.0, 0.0], Push::default(), &four));
+        assert_eq!(joined_in_lane(input, [1.0, 0.0], 0.0, lane), joined(input, [0.0, 0.0], bare([1.0, 0.0]), &zero));
 
         for push_step in 0..24_i32 {
             let rad = (push_step as f32 * 15.0).to_radians();
             let push = [rad.cos(), rad.sin()];
             for weight in [0.25_f32, 0.5, 1.0, 4.0, 8.0, 32.0, 64.0] {
                 let in_lane = joined_in_lane(input, push, weight, lane);
-                let plain = joined(input, push, weight);
+                let plain = joined(input, [0.0, 0.0], bare(push), &spacing_with(weight));
                 assert_eq!(in_lane.yaw, plain.yaw);
-                let expected_forward = plain.forward.max(floor);
-                assert!(
-                    in_lane.forward.abs_diff(expected_forward) <= 1 && in_lane.strafe.abs_diff(plain.strafe) <= 1,
-                    "lane={lane:?}, yaw={yaw}, push={push:?}, w={weight}: in_lane={in_lane:?} vs joined={plain:?}"
-                );
+                let along = 1.0 + weight * (push[0] * lane[0] + push[1] * lane[1]);
+                if along >= super::LEAST_LANE_PACE {
+                    // Above half pace, `joined` scales `(ahead, aside)` to the unit disc while `joined_in_lane` keeps
+                    // square components, so both ask `movement::step` for the same `wish_direction`.
+                    let lane_dir = wish_direction(in_lane);
+                    let plain_dir = wish_direction(plain);
+                    assert!(
+                        (lane_dir[0] - plain_dir[0]).abs() <= 0.02 && (lane_dir[1] - plain_dir[1]).abs() <= 0.02,
+                        "lane={lane:?}, yaw={yaw}, push={push:?}, w={weight}: lane_dir={lane_dir:?} vs plain_dir={plain_dir:?} (in_lane={in_lane:?}, plain={plain:?})"
+                    );
+                } else {
+                    assert_eq!(
+                        in_lane.forward, floor,
+                        "lane={lane:?}, yaw={yaw}, push={push:?}, w={weight}: expected floor {floor}, got {in_lane:?}"
+                    );
+                }
             }
         }
     }
+}
+
+#[test]
+fn bound_in_lane_move_uses_clamped_plain_push_and_ignores_stiffness_and_carried_velocity() {
+    let sp = hunter_spacing();
+    let here = at(0.0, 0.0);
+    let lane = [1.0_f32, 0.0];
+    let wish = MoveInput { yaw: 16384, forward: FULL_INPUT, ..MoveInput::default() };
+    let bound = Bound { input: wish, lane: Some(lane) };
+
+    // Unsaturated, balanced, and densely saturated neighbour layouts: in a lane, `moved` uses the plain clamped sum
+    // (`Push.raw`, clamped to `MOST_PUSH = 1.0`) with no stiffness damping and no carried-velocity blend.
+    let layouts: [&[MorkPosition]; 3] = [
+        &[at(0.35, 0.15)],
+        &[at(0.30, 0.0), at(-0.30, 0.0)],
+        &[at(0.15, 0.05), at(0.18, -0.04), at(0.20, 0.08), at(0.12, 0.02)],
+    ];
+    for (idx, fellows) in layouts.into_iter().enumerate() {
+        let mut crowd = Crowd::new(16, sp.distance_m);
+        crowd.clear();
+        crowd.join(0, here);
+        for (i, &there) in fellows.iter().enumerate() {
+            crowd.join(u16::try_from(i + 1).expect("few"), there);
+        }
+        let push = crowd.push(0, &here, &sp);
+
+        // Main's reference push: sum of `(away * share)` clamped to `MOST_PUSH`.
+        let mut main_push = [0.0_f32; 2];
+        for (i, &there) in fellows.iter().enumerate() {
+            let [dx, dy, dz] = here.to(&there);
+            let apart = (dx * dx + dy * dy + dz * dz).sqrt();
+            if apart < sp.distance_m {
+                let share = 1.0 - apart / sp.distance_m;
+                let across = dx.hypot(dz);
+                let dir = if across > 1e-4 {
+                    [-dx / across, -dz / across]
+                } else {
+                    let turn = 0.618_034 * f32::from(u16::try_from(i + 1).expect("few"));
+                    [turn.cos(), turn.sin()]
+                };
+                main_push[0] += dir[0] * share;
+                main_push[1] += dir[1] * share;
+            }
+        }
+        let length = main_push[0].hypot(main_push[1]);
+        if length > super::MOST_PUSH {
+            main_push = [main_push[0] / length * super::MOST_PUSH, main_push[1] / length * super::MOST_PUSH];
+        }
+        let expected = joined_in_lane(wish, main_push, sp.weight, lane);
+
+        // Must match main bit for bit regardless of prior carried velocity.
+        for velocity in [[0.0, 0.0], [3.0, 0.0], [-3.0, 2.5]] {
+            let (out, spared) = moved(wish, velocity, push, &sp, Some(bound));
+            assert!(!spared, "layout {idx}: in-lane push is not spared");
+            assert_eq!(out, expected, "layout {idx}, velocity {velocity:?}: {out:?} vs main {expected:?}");
+        }
+    }
+}
+
+#[test]
+fn bound_ticks_remember_what_they_moved_by_and_hand_off_smoothly_at_lane_end() {
+    let actors = test_shared().actors();
+    let hunt = actors.hunt_table();
+    let habitus = actors.habitus_table();
+    let kind = actors.kind_number("mork.test:spaced_steerer").expect("spaced steerer");
+    let walk_speed = habitus.of(kind).expect("habitus").walk_speed;
+    let mut table = SpacingTable::of(&hunt, &habitus, step_seconds(30), 8).expect("spaced table");
+
+    let here = at(0.0, 0.0);
+    let state = ActorState { position: here, grounded: true, ..ActorState::default() };
+    let wish = MoveInput { yaw: 16384, forward: FULL_INPUT, ..MoveInput::default() };
+    let lane = [1.0_f32, 0.0];
+
+    // 1. Bound before the lane (`lane: None`): `remember` records the bound move (what it moved by).
+    let slide = MoveInput { yaw: 16384, forward: 0, strafe: FULL_INPUT, ..MoveInput::default() };
+    table.gather();
+    table.join(kind, 0, &here);
+    let out = table.separated(kind, 0, &state, wish, |_| Some(Bound { input: slide, lane: None }));
+    assert_eq!(out, slide);
+    table.gather();
+    let carried = table.carried(0, walk_speed, [0.0, 0.0]);
+    let slide_dir = wish_direction(slide);
+    assert!(
+        (carried[0] - slide_dir[0] * walk_speed).abs() < 1e-4 && (carried[1] - slide_dir[1] * walk_speed).abs() < 1e-4,
+        "carried after bound-before-lane tick: {carried:?}, expected {:?}",
+        [slide_dir[0] * walk_speed, slide_dir[1] * walk_speed]
+    );
+
+    // 2. Bound in the lane (`lane: Some`) with diagonal output: `remember` records unit-normalised `wish_direction`
+    //    even when `joined_in_lane` produces full components on both axes (`forward=127, strafe=127`), and `forget`
+    //    clears it.
+    table.join(kind, 0, &here);
+    table.join(kind, 1, &at(0.0, 0.25)); // pushes north (-z -> strafe +127 when facing east)
+    let in_lane_diag = table.separated(kind, 0, &state, wish, |_| Some(Bound { input: wish, lane: Some(lane) }));
+    assert_eq!((in_lane_diag.forward, in_lane_diag.strafe), (FULL_INPUT, FULL_INPUT));
+    table.gather();
+    let carried_diag = table.carried(0, walk_speed, [0.0, 0.0]);
+    assert!(
+        (carried_diag[0].hypot(carried_diag[1]) - walk_speed).abs() < 1e-4,
+        "carried diagonal move is normalised to walk_speed: {carried_diag:?}"
+    );
+    table.forget(0);
+    assert_eq!(table.carried(0, walk_speed, [0.25, -0.5]), [0.25, -0.5], "forget drops carried move");
+
+    // 3. Lane-end handoff under moderate opposing push: `joined_in_lane` held `0.5` walk along `+x`; on the first
+    //    unbounded tick with the same neighbour ahead (`0.55 m`, target `-0.067` walk), carrying `0.5` damps the step
+    //    down smoothly instead of snapping immediately to zero.
+    let ahead_fellow = at(0.55, 0.0);
+    table.gather();
+    table.join(kind, 0, &here);
+    table.join(kind, 1, &ahead_fellow);
+    let last_in_lane = table.separated(kind, 0, &state, wish, |_| Some(Bound { input: wish, lane: Some(lane) }));
+    assert_eq!(last_in_lane.forward, 64, "held at LEAST_LANE_PACE in lane: {last_in_lane:?}");
+    table.gather();
+    table.join(kind, 0, &here);
+    table.join(kind, 1, &ahead_fellow);
+    let first_after_lane = table.separated(kind, 0, &state, wish, |_| None);
+    assert!(
+        first_after_lane.forward > 0 && first_after_lane.forward < last_in_lane.forward,
+        "lane exit damps smoothly from LEAST_LANE_PACE instead of snapping to zero: {first_after_lane:?}"
+    );
+
+    // 4. Lane-end handoff with jamb-zeroed cross velocity: with no fellow pushing across on exit (`J_zz = 0`), a
+    //    remembered cross move leaves no stale lateral drag on exit.
+    table.gather();
+    table.join(kind, 0, &here);
+    table.join(kind, 1, &at(0.0, 0.25));
+    let _ = table.separated(kind, 0, &state, wish, |_| Some(Bound { input: wish, lane: Some(lane) }));
+    table.gather();
+    table.join(kind, 0, &here);
+    let clean_exit = table.separated(kind, 0, &state, wish, |_| None);
+    assert_eq!(clean_exit, wish, "no stale lateral drag once cross-pushing fellow is gone: {clean_exit:?}");
 }

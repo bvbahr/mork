@@ -589,8 +589,6 @@ pub const MS_PER_SECOND: u32 = 1000;
 
 /// The fastest the players' actors may be eased: past it a frame closes the whole gap.
 const MAX_REMOTE_BLEND_PER_S: u32 = 1000;
-/// The longest a silent actor may be carried on, in milliseconds.
-const MAX_REMOTE_CARRY_MS: u32 = 5000;
 /// The longest the own actor may take to rise up a step, in milliseconds: past it the view lags a walk up stairs by
 /// more than a step.
 const MAX_STEP_EASE_MS: u32 = 1000;
@@ -607,12 +605,9 @@ const MAX_REMOTE_SNAP_M: u32 = 1000;
 pub struct MorkRemoteEasing {
     /// How fast the actors close on where the server has them, as the whole number of times a
     /// second would close the gap if it were alone: higher follows the server more closely and
-    /// shows its steps more, lower is smoother and lags more.
+    /// shows its steps more, lower is smoother and lags more. Another actor told in turn, less often than every half
+    /// floor interval, closes on it over the time to its next word instead.
     pub blend_per_s: u32,
-    /// How long, in milliseconds, an actor the server has gone quiet on is carried on at the
-    /// velocity it was last told, before it is held where it is: past it the server is gone, or
-    /// the actor, and walking on would only walk it through walls.
-    pub carry_ms: u32,
     /// How long, in milliseconds, the player's own actor seen from its eyes, and the eye with it,
     /// take to rise up a step the sim lifted it up at once (D-4DJW22T654YXHX4K): quick at first,
     /// settling at the end. The others are eased by `blend_per_s` already.
@@ -630,7 +625,6 @@ impl MorkRemoteEasing {
     /// a client hands it to the same bounds as the content it came from.
     pub fn validate(&self) -> Result<(), String> {
         within("blend_per_s", self.blend_per_s, MAX_REMOTE_BLEND_PER_S)?;
-        within("carry_ms", self.carry_ms, MAX_REMOTE_CARRY_MS)?;
         within("step_ms", self.step_ms, MAX_STEP_EASE_MS)?;
         within("snap_m", self.snap_m, MAX_REMOTE_SNAP_M)
     }
@@ -1209,7 +1203,7 @@ mod tests {
                            "actor_lod": [], "actor_pose": {{"far_from_m": 35, "every": 2}}, "spare_slots": {spare}, "actors": 0, "actor_kind": null, "actor_counts": {{}},
                            "crowd_bands": {{"percent": [], "nearest_m": 2, "depth_m": 15, "front_percent": 80, "front_degrees": 90}},
                            "remote_actors": 0,
-                           "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200, "snap_m": 3}},
+                           "remote_easing": {{"blend_per_s": 12, "step_ms": 200, "snap_m": 3}},
                            "mesh_pages_per_column": [4, 2, 1], "predicted_builds": 8, "predicted_slots": 0}},
                 "input_lead_margin_ticks": 0,
                 "controls": {{"full_turn_ms": 2850, "hold_ms": 500, "place_block": "t:brick", "kit_slot_keys": ["1", "2"],

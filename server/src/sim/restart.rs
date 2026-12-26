@@ -44,7 +44,7 @@ fn open(folder: &Path) -> (WorldFile, Block) {
 fn open_with(folder: &Path, change: impl FnOnce(&mut ServerOptions)) -> (WorldFile, Block) {
     let mut options = test_options(|content| content.world.max_edited_chunks = 2);
     change(&mut options);
-    let capacity = Room::new(&options.content, options.spawn_kit.slots());
+    let capacity = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
     let (file, store) = WorldFile::open(folder, test_shared(), capacity, || Seeds {
         terrain: options.content.world.terrain_seed,
         secret: options.secret_seed,
@@ -52,7 +52,7 @@ fn open_with(folder: &Path, change: impl FnOnce(&mut ServerOptions)) -> (WorldFi
     .expect("open");
     restoring(&file, &mut options, folder);
     let block =
-        Block::from_world(&options, test_shared().payload(), &[], store, (!file.created).then_some(&file.image))
+        Block::from_world(&options, test_shared().payload(), &[], &[], store, (!file.created).then_some(&file.image))
             .expect("block");
     (file, block)
 }

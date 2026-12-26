@@ -1389,7 +1389,7 @@ pub fn level_deep(server: &Server, columns: &[(i32, i32)], floor: i32, depth: i3
 /// each voxel goes back to what `level_deep` left there. It asks for every voxel, those that stand as they were
 /// among them, which change nothing.
 pub fn relevel(server: &Server, columns: &[(i32, i32)], floor: i32, depth: i32, headroom: i32) {
-    let (shared, seed) = (shared(), server_content().world.terrain_seed);
+    let (shared, seed) = (shared(), server.terrain_seed());
     let (worldgen, table) = (shared.worldgen(), shared.table());
     let rock = rock();
     let edits: Vec<(VoxelPos, MorkBlockId)> = columns
@@ -1413,7 +1413,7 @@ fn level_columns_with(
     headroom: i32,
     callers: u32,
 ) {
-    let (shared, seed) = (shared(), server_content().world.terrain_seed);
+    let (shared, seed) = (shared(), server.terrain_seed());
     let (worldgen, table) = (shared.worldgen(), shared.table());
     let solid = |at: VoxelPos| table.solid(block_at(&worldgen, seed, at));
     let rock = rock();
@@ -1787,6 +1787,7 @@ pub fn tick_budget_broken(stats: &ServerStats, tick_hz: u32) -> Vec<String> {
 /// Keep the isolated world alive through the writer join, including tests that drop the server.
 pub struct Server {
     live: Option<mork_server::Server>,
+    terrain_seed: u64,
     _data: Arc<Scratch>,
 }
 
@@ -1798,6 +1799,11 @@ impl std::ops::Deref for Server {
 }
 
 impl Server {
+    /// The terrain seed this server's world runs on.
+    pub fn terrain_seed(&self) -> u64 {
+        self.terrain_seed
+    }
+
     pub fn stop(mut self) -> ServerStats {
         self.live.take().expect("running").stop().expect("final checkpoint")
     }
@@ -2099,8 +2105,8 @@ fn serve_under(
 ) -> Server {
     ledger::hold_the_running_test();
     content.validate().expect("a scenario runs on content a server would load");
-    content.validate_against_actors(served.actors()).expect("a scenario runs on content a server would load");
-    let spawns = content.resolve_mob_spawns(served.actors()).expect("mob spawns resolve");
+    let (spawns, herd_seeds) =
+        content.resolve_against_actors(served.actors()).expect("a scenario runs on content a server would load");
     let options = ServerOptions {
         listen,
         content: content.config(),
@@ -2112,6 +2118,7 @@ fn serve_under(
         hunt_table: served.actors().hunt_table(),
         wander_table: served.actors().wander_table(),
         hearing_table: served.actors().hearing_table(),
+        herd_table: served.actors().herd_table(),
         game_time_at_start_ms: u64::from(day.start_ms()),
         day,
         item_lights: served.items().wielded_lights(),
@@ -2124,8 +2131,9 @@ fn serve_under(
         announcement: *announcement,
         log: keep_server_log_line,
     };
-    let live = mork_server::Server::start(options, served, &spawns, key, data.path()).expect("the server starts");
-    Server { live: Some(live), _data: data }
+    let live =
+        mork_server::Server::start(options, served, &spawns, &herd_seeds, key, data.path()).expect("the server starts");
+    Server { live: Some(live), terrain_seed: content.world.terrain_seed, _data: data }
 }
 
 /// Every line the process's servers wrote to their log, in order. Each scenario finds its own by

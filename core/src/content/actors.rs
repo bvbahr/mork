@@ -63,6 +63,29 @@ pub struct KindContent {
     /// that leaves blocks alone.
     #[serde(default)]
     pub bash: Option<BashContent>,
+    /// How the kind travels and rests when folded into a herd; requires `wander`, `None` for a kind that stays a
+    /// live body forever.
+    #[serde(default)]
+    pub herd: Option<HerdContent>,
+}
+
+/// A kind's herd: the pace its folded herds walk at, how long they rest between trips, and how far from home a trip
+/// may go. Requires `wander`, so live members can keep to their herd.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HerdContent {
+    /// Walking speed of a folded herd across the world, in metres a second, in
+    /// `[MIN_HERD_PACE_M_PER_S, habitus.walk_speed]`. Bounds the per-tick straight-line travel step.
+    pub pace_m_per_s: f32,
+    /// Shortest rest at a trip's goal before the next is drawn, in seconds, in `(0, MAX_HERD_REST_S]` and at least
+    /// one server tick. Bounds the lower end of each drawn rest, including a new world's initial rest.
+    pub rest_min_s: f32,
+    /// Longest rest at a trip's goal before the next is drawn, in seconds, in `[rest_min_s, MAX_HERD_REST_S]`.
+    /// Bounds the upper end of each drawn rest, including a new world's initial rest.
+    pub rest_max_s: f32,
+    /// Farthest from home a trip's goal may be drawn, in metres, in `(0, MAX_HERD_ROAM_RADIUS_M]`. Bounds how far
+    /// from its home a herd's travels may reach.
+    pub roam_radius_m: f32,
 }
 
 /// A kind's bashing: what each of its hits takes off a block, how often it can hit and how long it winds up.
@@ -147,7 +170,8 @@ pub struct SpacingContent {
     /// farther for more.
     pub separation_weight: f32,
     /// The most other pursuers one reads to be pushed by, in `1..=MAX_SEPARATION_CANDIDATES`: what bounds a pack
-    /// in one bucket to pursuers × candidates reads a tick.
+    /// in one bucket to pursuers × candidates reads a tick. Under the number that stands about one at
+    /// `separation_m`, in the nine cells it reads, a crowd does not keep that distance.
     pub separation_candidates: u16,
     /// How far along the wall that stops it a hunter without a route steps to a door, in metres, in
     /// `[0, MAX_DOOR_REACH_M]`, measured from the opening's edges to the hunter's centre. Zero still steps into an
@@ -223,8 +247,19 @@ impl Structural for ActorsContent {
         // (D-JVZKFAZKHJMQBQBJ). Its model, habitus and mechanism values are tuning (D-X2RP3UPR2HQ62XAI).
         into.u32(u32::try_from(kinds.len()).expect("a content list is short"));
         for (key, kind) in kinds {
-            let KindContent { model: _, habitus: _, sight, hunt, spacing, navigation, hearing, noise, wander, bash } =
-                kind;
+            let KindContent {
+                model: _,
+                habitus: _,
+                sight,
+                hunt,
+                spacing,
+                navigation,
+                hearing,
+                noise,
+                wander,
+                bash,
+                herd,
+            } = kind;
             into.text(key);
             into.u32(u32::from(sight.is_some()));
             into.u32(u32::from(hunt.is_some()));
@@ -234,6 +269,7 @@ impl Structural for ActorsContent {
             into.u32(u32::from(noise.is_some()));
             into.u32(u32::from(wander.is_some()));
             into.u32(u32::from(bash.is_some()));
+            into.u32(u32::from(herd.is_some()));
         }
     }
 }
@@ -256,6 +292,7 @@ impl Identified for ActorsContent {
                 noise,
                 wander,
                 bash,
+                herd,
             } = kind;
             into.text(asset_pack);
             into.text(name);
@@ -317,6 +354,11 @@ impl Identified for ActorsContent {
                 into.u32(*strength);
                 into.f32(*interval_s);
                 into.f32(*windup_s);
+            }
+            if let Some(HerdContent { pace_m_per_s, rest_min_s, rest_max_s, roam_radius_m }) = herd {
+                for value in [pace_m_per_s, rest_min_s, rest_max_s, roam_radius_m] {
+                    into.f32(*value);
+                }
             }
         }
     }
