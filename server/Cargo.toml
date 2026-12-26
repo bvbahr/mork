@@ -7,12 +7,18 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Direct sim harnesses for integration benchmarks, left out of shipped mork-server builds.
+test-hooks = []
+
 [dependencies]
 mork-core = { path = "../core" }
 bytes = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros", "signal"] }
 
 [dev-dependencies]
+# Expose the unfolding pass harness to integration benchmarks without shipping it in mork-server.
+mork-server = { path = ".", features = ["test-hooks"] }
 # Exercise arrival deadlines under a paused clock, without waiting out a content patience.
 tokio = { version = "1", features = ["test-util"] }
 # The clients that misbehave, which the scenarios hold the server against.

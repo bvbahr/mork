@@ -382,6 +382,7 @@ mod tests {
             },
         ];
         file.image.herds.next_id = NonZeroU32::new(77).expect("non-zero");
+        file.image.herds.last_served = Some(id1);
         file.image.herds.rows.extend_from_slice(&expected_herds);
         let expected_mobs = vec![
             SavedMob { kind: hunter, state: state(10), herd: Some(id1) },
@@ -398,6 +399,7 @@ mod tests {
         assert_eq!(reopened.image.characters.rows.len(), 1);
         assert_eq!(reopened.image.characters.rows[0].player, player(2));
         assert_eq!(reopened.image.herds.next_id.get(), 77);
+        assert_eq!(reopened.image.herds.last_served, Some(id1));
         assert_eq!(reopened.image.herds.rows, expected_herds);
         assert_eq!(reopened.image.mobs, expected_mobs);
     }
