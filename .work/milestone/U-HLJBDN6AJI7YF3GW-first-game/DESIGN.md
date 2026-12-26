@@ -35,13 +35,13 @@ numbers. Each table is a fixed array, and `world.society` in the server's conten
 
 | Table | A row holds | Named by |
 |---|---|---|
-| **persons** | who runs it (rules, or a character's player), alive or dead since when, kind, name, role, group, home, work, its place or its trip, what it is doing and why, health, look, `numbers`, its kit and the slot in hand | `PersonId` |
+| **persons** | who runs it (rules, or a character's player), alive or dead, and since when no player holds the chunk a dead one lies in, kind, name, role, group, home, work, its place or its trip, what it is doing and why, health, look, `numbers`, its kit and the slot in hand | `PersonId` |
 | **stacks** | item, amount, holder, and its mark: the holder's own, entrusted, or taken | holder, item and mark |
 | **things** | kind, place, owner, whose it is known as, look, condition, `numbers` | `ThingId` |
 | **debts** | debtor, creditor, amount, instalment, when next due, kind, the deed it came from | `DebtId` |
 | **claims** | room, who has it, whether it is locked, until when it is paid | the room |
-| **jobs** | kind, giver, where it is posted, from, to, what it is about (item and amount, a person, a thing or a debt), taker, how far it is, when it lapses, the deed it came from | `JobId` |
-| **works** | recipe, who began it, at which spot, when it is done | the spot |
+| **jobs** | kind, giver, the fee as agreed, where it is posted, from, to, what it is about (item and amount, a person, a thing or a debt), taker, how far it is and how much was fetched, when it lapses, the deed it came from | `JobId` |
+| **works** | recipe, whose it is, at which spot, how much time is left, and since when it runs if it does | the spot |
 | **deeds** | kind, who did it, to whom or what, where, when, the deed it came from | `DeedId` |
 | **words** | who knows, which deed, from whom they have it, who saw it, whether that one knew the doer, the looks they saw, when | knower and deed |
 | **regards** | who, about whom, how much, by which deed, whether they know them by sight | the pair |
@@ -82,18 +82,21 @@ trip**, with where it began, where it goes, when it left, when it arrives, and i
 the actor's position counts, and the row keeps the errand and the trip's end:
 - *When it folds, and at every cut of the save,* a trip is written anew from where the body is: it begins there and
   now, and arrives after the way that is left. So nobody jumps back, arrives twice, or gets past what held them up.
-- *A body that gets no nearer* for content's time breaks its trip off, for the reason "no way through". That is a
-  reason to choose anew like any other.
-- *Out of sight nothing holds a trip up* but a locked room, which it can't end in. That players' walls don't stop
-  somebody nobody sees is a limit of this version, and is written down as one.
+- *A body that gets no nearer* is held up, and the row keeps since when. It stays held up when the body folds and over a
+  restart: out of sight it doesn't go on either. After content's time the trip is broken off where the person is, with
+  "no way through" for the row to say. The day goes on with its next step, and once there are reasons to choose anew,
+  this is one.
+- *A trip that wasn't held up as it was last seen* meets nothing out of sight, but a locked room, which it can't end in.
+  That players' walls don't stop somebody nobody has seen at them is a limit of this version.
 
 **Coming out follows a rule of its own, not the hordes'.** A horde looks for a spot that no player can see, away from
 ground anybody changed (`server/src/sim/herds/unfold.rs`). A person has one place and must be there:
 - It comes out before a player is near enough to be told of it, and folds only farther out than that.
 - Somebody who joins, or comes back, may land right beside it. Then it comes out on the tick of the join, ahead of
   the first thing that client is told of its surroundings.
-- It stands on the ground as it is now. If a block or a body is in its place, it takes the nearest free one, as a
-  character does whose place was built over.
+- It stands on the ground as it is now. If a block or a body is in its place, it takes the nearest free one that can be
+  walked to from there, so never one behind a wall. An absent player's character is not moved at all (see "While a
+  player is away").
 - Content declares how many may have a body at once. When more are near, the nearest have one, and that is counted.
 
 **One person, one body.** A player who leaves gives up the seat and not the body: the actor goes on as the person's.
@@ -118,12 +121,19 @@ written down.
 
 **A stack's mark** says whose it is:
 - *own*: the holder's
-- *entrusted*, for which job: it is the giver's. This never wears off. It ends with the job
-- *taken*, from whom, since when and by which deed. After content's time it wears off, and the goods are the holder's
+- *entrusted for one job*: it is the giver's. This never wears off. It ends with the job
+- *taken from one person*, since when and by which deed. After content's time it wears off, and the goods are the holder's
 
-A holder has at most one stack of an item under each mark. Whatever is taken from the same person later is added to
-the first and carries the later time and deed. So a hundred small thefts take one row, and each is still a deed of its
-own. Where goods are asked for, the mark is named with them: nobody sells another's goods by mistake.
+The job and the person belong to the mark. So what is fetched for two jobs is two rows, and so is what was taken from
+two persons. Under one mark a holder has at most one stack of an item: what is taken from the same person later is
+added to the first and carries the later time and deed. A hundred small thefts take one row, and each is still a deed
+of its own. Where goods are asked for, the mark is named with them: nobody sells another's goods by mistake.
+
+What becomes of a mark when goods change hands is one rule for theft, sale and gift:
+- *Entrusted* goods stay so while they are on the taker, or in a thing or at a spot where the taker put them. With
+  anybody else they are taken from the giver.
+- *Taken* goods stay taken from the same person, with their time and deed, whoever gets them.
+- With the person whose they are they are that person's own again.
 
 **The exchange** is how goods change hands when somebody wants them to. It takes up to eight legs (item, mark, amount,
 from, to), checks all of them, and then does all or none, within a tick:
@@ -156,9 +166,10 @@ What isn't alike and countable is a thing: a chest somebody placed, a vehicle. I
 and, if content says so, holds goods. How a vehicle moves, and what of that is saved, is milestone/vehicles' to add.
 
 **Whose people think it is** depends on who is asked, and is worked out from what that person knows: the last word they
-have of it changing hands; without one, whomever it is *known as* belonging to, if they know that person by sight;
-else nobody. Giving a thing another look takes away whom it is known as. That it seems to be somebody else's accuses
-nobody. A rule that accuses asks for a word of the taking.
+have of it changing hands, if the look in that word is the look it has now; without one, whomever it is *known as*
+belonging to, if they know that person by sight; else nobody. With another look a thing is known as nobody's, and no
+older word fits it. That it seems to be somebody else's accuses nobody. A rule that accuses asks for a word of the
+taking.
 
 ### Places, spots and rooms
 
@@ -203,19 +214,26 @@ Only persons run by rules hold words. A player remembers for themself.
 
   | Ending | Fee | Goods on the way |
   |---|---|---|
-  | done | to the taker | to where they were wanted, whether there is room or not |
+  | done, by its taker | to the taker | to where they were wanted, whether there is room or not |
   | too late, or given up | back to the giver | *taken* from the giver, from now on |
   | goods gone: at one of these two, less is left than was fetched | back to the giver | what is left, as above |
   | giver gone | stays with the giver's goods | the holder's own |
   | nothing left to do: what it is about is gone | back to the giver | as with "too late" |
 
-  What a job is about can go: a debt that is paid or sold, a thing that is no more, a person whose row is gone. The
-  function that takes such a row away ends the jobs about it. Whether a job still stands when its person is dead but
-  the body is there, content says for each kind of job.
-- **A work** is something being made: it holds what goes in, and says when it is done. Until then it can be broken off,
-  and what went in is handed to the spot. After that it waits to be emptied: one exchange, which takes out what went in
-  and brings what was made. If that is refused the work stays as it is. So neither a restart nor a full table makes
-  anything twice, or loses it.
+  The settlement finds what was entrusted by the job's number, wherever it lies.
+- **What a job is about can go:** a debt that is paid or sold, a thing that is no more, a person who dies or whose body
+  goes. *Doing the job comes first.* Content says for each kind what counts as doing it. The function that takes the
+  target away asks of each job about it whether this very thing, done by its taker, was the job. If so it is done, and
+  only else is there nothing left to do. Whether a job outlasts its person's death as long as the body is there, content
+  says too.
+- **The fee is the one agreed.** The job's row has it, so another fee in the content is one for new jobs.
+- **A work** is something being made: it holds what goes in, and runs down its time. Content says for each recipe whether
+  it runs by itself or only while whose it is stays at the spot. If they walk off, or their player leaves, it stands
+  still and keeps the time that is left. Until it is done it can be broken off, and what went in is handed to the spot.
+  After that it waits to be emptied: one exchange, which takes out what went in and brings what was made. If that is
+  refused the work stays as it is. So neither a restart nor a full table makes anything twice, or loses it.
+- **Whose a work is** ends with the person, and then it is nobody's: whoever empties it or breaks it off has the goods as
+  their own. If somebody else does so while it is still a person's, the goods are taken from that person.
 - **An allowance** is a bound on trade that content names: which goods or how much money, in how long a time, and which
   holders share it. So one can stand for a shop's day and another for the common purse of several.
 - **Prices are worked out**, from the stock and content's steps, and never saved.
@@ -234,28 +252,31 @@ one tick, by settlements only:
 | Debts both ways | end, so what was handed in for keeping stays with its holder | the same |
 | Jobs they gave | end with "giver gone" | the same |
 | Jobs they had taken | open again if nothing was fetched, else end with "goods gone" | the same |
-| Works they began | broken off, or left to be emptied | the same |
+| Works of theirs | nobody's, for whoever finds them | the same |
 | Words they had, and regards both ways | gone | the same |
 | Deeds | stay, and still name them | the same |
 | The ended | a row, and the oldest one goes when the table is full | the same, if content wants it |
 
 **The body** is the person's row and goes when D-HQ4LCC5R2F3YULII says so: it stays while a player holds its chunk, and
-content's time after that, in game time. Then what is left on it goes by a named way, and so does the row. No other
-body ever pushes it out.
+content's time after that, in game time. The row keeps since when nobody has held the chunk, so a restart neither ends
+that time nor begins it anew. Then what is left on it goes by a named way, and so does the row. No other body ever pushes
+it out.
 
 So a death changes the number of rows not at all, and **room is asked for when somebody comes, never when somebody
 goes**:
 - Somebody new who is run by rules comes only while more rows are free than there are seats.
 - A player's new character needs a row, and rows for its starting goods. Both are looked for before anything is
   changed. As many stacks as the newcomers of all seats begin with are kept back from the exchange for them.
-- If there is still no room, the join is declined as at any full table today. That passes as bodies go.
+- Newcomers can use that up, one after the other. Then, or without a free row, the join is declined as at any full table
+  today, and nothing is changed. It passes as bodies go and stacks are used up.
 
 **Replacement at a full table** stays as it is (D-U5OHKI2VEOLJ6MUD) and goes through the same function, without a body.
 It meets only characters who have hardly played.
 
 A pointer is one of two kinds. One **must hold**, and whatever takes its target away has to deal with it: a stack's
 holder, the job of an entrusted stack, a job's giver, taker and target, a debt's two sides, a claim's person, a word's
-knower and deed, both sides of a regard, the thing somebody travels in. The other **may name what is gone**: a deed's
+knower and deed, both sides of a regard, the thing somebody travels in, and whose a work is, where it is
+somebody's. The other **may name what is gone**: a deed's
 doer, from whom something was taken, who saw it, and every "deed it came from". The loader refuses a broken one of the
 first kind and leaves the second alone.
 
@@ -284,7 +305,13 @@ knowing yet is still a player who is there. That task takes the actor out. This 
   counts it, as no path should lead there. Nothing hunts it at its lowest health. Otherwise a crowd would stand round
   it for days.
 - *Leaving in a fight* needs no rule of its own: who pulls the plug can be struck down and robbed, and keeps their life.
-- *It bars no way.* Others pass through the body, as nobody can move or kill it.
+- *It stays exactly where it is.* Others pass through the body, so it bars no way. Nobody can build into its place, which
+  today they could: whoever is near enough to build is near enough for the body to be out. And coming out never moves
+  it. So nothing can shift it out of its room.
+- *What ends by itself still ends.* The exchange asks whether something is left alone, a settlement doesn't: that is
+  about being taken from, not about a debt or a job of one's own. No settlement takes anything out of a protected room
+  or off an absent character. When a job lapses, its goods stay where they are under another mark. The one exception is
+  replacement at a full table, which ends the whole character by the owner's earlier rule (D-U5OHKI2VEOLJ6MUD).
 - *Debts and rent run on,* and are owed at the return. A claim doesn't lapse while its player is away: the answer sets
   no limit in time. Content bounds how many rooms one character may have, so an absent one can't hold more.
 - *What was done to it* is told at the return: what was taken off it, and blows. The characters' row keeps the newest
@@ -326,7 +353,8 @@ the first table, for its own rows and for a block of 1 MB, and again with each t
 - persons: nobody new comes (see "An end")
 - stacks: the exchange is refused, with that reason
 - jobs and works: none is begun, and the lack goes on
-- debts: no credit is given and nothing taken in for keeping. A debt that is imposed isn't written
+- debts: no credit is given and nothing taken in for keeping. What is imposed on somebody is one step with the debt for
+  the rest: if that can't be written nothing is taken, and what was held against them stands
 - things: nothing is placed
 - words: the person forgets their least weighty one, by content's weight
 - regards: the weakest goes, but never one content keeps; if all are kept, the new one isn't written
@@ -342,8 +370,8 @@ A save is refused, with the table, the row and the content field to raise, when:
 - a kind, role, group, reason, way, recipe, allowance or text is beyond what content has
 - an amount is zero, or a kit names an item its person has none of
 - two characters play one person, a character plays one run by rules, or a dead one
-- a dead person has a claim, a debt, a job or a word
-- a trip arrives before it leaves, or a job's fee isn't what its kind asks for
+- a dead person has a claim, a debt, a job, a work or a word
+- a trip arrives before it leaves, or a job doesn't hold the fee in its row
 - for any item the book doesn't balance
 
 **Identity** (D-2SMYAVH65PNJUJ37). Structural: the names of kinds of things, jobs, debts and deeds, of roles, groups,

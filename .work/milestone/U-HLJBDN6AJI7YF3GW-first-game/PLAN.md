@@ -22,13 +22,13 @@ cleared its own list of faults.
 | 7 | spots | depth | 1 | 2 | slice/buildings; the new ground on main, with roads the server can ask for |
 | 8 | first-step | frontier | 6, 7 | 1, 3 | clothed persons (milestone/own-art) |
 | 9 | trade-and-jobs | frontier | 6 | 2 | none |
-| 10 | away | depth | 5 | 2 | task/leave-and-rejoin; slice/doors |
+| 10 | away | depth | 6 | 2 | task/leave-and-rejoin; slice/doors |
 | 11 | second-step | frontier | 8, 9, 10 | 1, 3 | none |
 | 12 | harm | frontier | 9, 10 | 1, 2 | shares its rule of death with milestone/survival-loop |
 | 13 | wheels | frontier | 11 | 1, 2, 3 | milestone/vehicles: the engine decision, a car that drives |
-| 14 | sides | frontier | 12 | 1, 2 | none |
-| 15 | making | depth | 9 | 1, 2 | none |
-| 16 | whole-version | frontier | 13, 14, 15 | 1, 2, 3 | none |
+| 14 | sides | frontier | 12, 13 | 1, 2 | none |
+| 15 | making | depth | 10, 14 | 1, 2 | none |
+| 16 | whole-version | frontier | 15 | 1, 2, 3 | none |
 
 A slice's "Done when" asks for nothing that a slice outside its "After" builds. Each slice is opened as a unit when its
 turn comes, with its own design where it says so. Ones without a line between them may be built side by side, two at a
@@ -44,11 +44,11 @@ time (the host's `parallel`).
 | 4. A job taken before somebody else takes it, paid, and money spent, on the small course | 9 | not begun |
 | 5. **The owner plays the second step** | 10, 11 | not begun |
 | 6. A car found, loaded and driven: **the third step** | 13 | waits for milestone/vehicles |
-| 7. Blows and robbery, sides, making: **the owner plays each step they make possible** | 12, 14, 15 | not begun |
+| 7. Blows and robbery, sides, making: **the owner plays the fourth step, the fifth and the sixth** | 12, 14, 15 | not begun |
 | 8. **The first version as a whole** | 16 | not begun |
 
 Slices 9 and 10 don't wait for the new ground. If it is late, rung 4 comes before rung 3. If wheels are late, harm goes
-before them. Rungs 1, 2 and 4 are shown to the owner on a demo server as they come. They are no substitute for playing.
+before them, and what sides and making need no vehicle for is built meanwhile. They stay open until they are played. Rungs 1, 2 and 4 are shown to the owner on a demo server as they come. They are no substitute for playing.
 
 ## How it is judged
 
@@ -57,7 +57,7 @@ These hold for every slice from the one that first makes them possible.
 - **Public test content.** A pack `mork.test.society` has a handful of persons, three goods and a course, with words of
   no game. Every test and demo here runs on it, and CI never needs the private content.
 - **The long run.** The persons' step runs without a world, on game time (DESIGN.md, "What a person does"). Thirty days
-  of the test content take at most a minute on the measuring host. It runs outside the suite and daily, since the suite
+  of the test content take at most a minute on the reference machine. It runs outside the suite and daily, since the suite
   has only some 22 of its 158 seconds free. Slice 4 brings it.
 - **The run's own log.** A test that asks where something came from reads a log that the run writes as it goes, and not
   the tables, which forget. The log is the test's and never the server's.
@@ -83,9 +83,10 @@ Done when:
   ground they stand on. The same with a block built where the person stands: they stand beside it.
 - A trip nobody sees, with the server stopped and started in the middle, gives the same rows, bit for bit, and the same
   arrival.
-- A trip somebody sees is held up by a wall for ten minutes, and the server is stopped and started meanwhile. The person
-  is on the near side of the wall afterwards, arrives once, and later by what they were held up. With the wall left
-  standing they give up for the reason "no way through".
+- A trip somebody sees is held up by a wall. Meanwhile the player goes away and comes back, and the server is stopped and
+  started. The person is on the near side of the wall each time. When it is taken down they arrive once, and later by
+  what they were held up. Left standing, they give up "no way through" after content's time, counted from when they were
+  first held up, and go on with the day's next step.
 - On the course every trip of a person who is watched from 10 to 90 m away arrives, around a corner and through a
   doorway. If the straight walk doesn't do it, the slice's design weighs ways drawn with the course against routes, and
   says what it measured.
@@ -106,8 +107,9 @@ Done when:
 - 100,000 drawn exchanges and settlements between persons, chests and spots, with refusals, full tables and persons who
   end among them, leave the book balanced after each one, and every holder with what a second, simple account says.
 - An exchange that is refused at any of its legs leaves every row as it was.
-- With the stacks' table full, and every holder at their limit, a person ends in each of the two ways DESIGN.md has for
-  goods, and a newcomer still gets their starting goods.
+- With the stacks' table full for the exchange, and every holder at their limit, a person ends in each of the two ways
+  DESIGN.md has for goods. As many newcomers as there are seats still get their starting goods. The next is declined
+  with that reason, and nothing has changed.
 - Each of these planted faults is caught: a leg skipped, an amount raised by one in the save, a row there twice, a
   holder that isn't there, a settlement to the wrong holder.
 - The kit's slot empties with the last of its good. Today's kit tests hold, except that the one that counts a kit's
@@ -147,7 +149,7 @@ Done when:
 - Every choice in thirty days of the long run has a reason from content and, where the reason has a cause, a deed that
   the run's log holds too.
 - With everybody due at once nobody waits longer than `choices_per_tick` allows by count.
-- Thirty days take at most a minute on the measuring host, and two runs with one seed are alike, bit for bit.
+- Thirty days take at most a minute on the reference machine, and two runs with one seed are alike, bit for bit.
 
 Steps: deeds. Reasons to break a plan, weighed by rules. Errands: fetch, bring, go to, wait. The long run and its log.
 
@@ -161,11 +163,13 @@ Done when:
   see it by the server's own rules of sight. The witness it names is that one.
 - A witness who didn't know the doer has the looks, and no rule that reads their word can get the name. The doer changes
   their looks: the word still has the old ones, and the witness doesn't recognize them.
-- Two persons, one with a word of the taking and one without, judge the same thing in the taker's hands differently.
+- Two persons, one with a word of the taking and one without, judge the same thing in the taker's hands differently. With
+  another look given to the thing neither knows it.
 - With one person's memory full, the least weighty word goes. With the deeds' table full, what goes is what DESIGN.md
   says, no word names a deed that isn't there, and whoever lost their story still gives their reason.
-- Goods taken from one holder a hundred times take one row, keep saying whose they are through a sale, a chest, a save
-  and an end, and stop at content's time after the last.
+- Goods taken from one holder a hundred times take one row, keep saying whose they are when they are swapped for
+  other goods, in a chest, over a save and an end, and stop at content's time after the last. Taken from two holders they
+  take two rows. Back with whose they are, they are just theirs.
 - A deed seen by a body and the same deed settled out of sight reach the same number of persons, within the slice's
   bounds.
 
@@ -225,7 +229,12 @@ Done when:
   once.
 - Each ending in DESIGN.md's table is reached with the stacks' table full and giver, taker and destination at their
   limit. Fee and goods are where the table says, and the taker is told which ending it was.
-- A job about a debt ends when that debt is paid, and when it is sold. One about a person ends when their row goes.
+- A job to collect a debt pays its taker when the debt is paid to them, and has nothing left to do when it is paid
+  otherwise or sold. The same pair for a job about a person, for one about a thing, and with both on one tick.
+- One taker has two jobs for the same goods from one giver, one done and one lapsed, with part of the goods stolen from
+  them. Each settlement touches its own goods, and the stolen ones are the giver's wherever they turn up.
+- A fee, a recipe and an amount are changed in the content while a job is open: the save loads, and the job pays what was
+  agreed.
 - In a pair of runs a shelf is emptied. A job for it appears in that one, and the shelf is full again within the time
   the test content allows.
 - An allowance shared by two holders stops at content's limit, whoever sells and whichever of the two buys, starts anew
@@ -254,6 +263,8 @@ Done when:
 - A player who leaves and rejoins at every step of a tick, onto the old seat, another seat, and beside another player,
   has one body, and the same one if it was out.
 - After a restart the character is where it was, with what it had, before anybody has joined.
+- A player builds at, over and around one who lies there, away and with nobody near in between: it doesn't move. With a
+  job, a debt and a claim running out meanwhile, nothing leaves the locked room or the character.
 - At the return the player is told what was taken off the character, up to the bound, and how much more there was. They
   are not told who it was, nor of anything that happened elsewhere.
 - With every seat taken, absent characters take none, and neither the actors' table nor a tick pays for one nobody is
@@ -280,9 +291,10 @@ Goal: a blow has a consequence for whoever it hits, player or not.
 Done when:
 - A person and a player with the same health and the same wound go the same way under the same blows.
 - An end does all that DESIGN.md's table says in one tick, for a giver, a taker, a debtor, a creditor and somebody a job
-  is about, with every table full, and the book balances after it.
+  is about, with every table full that there is by then, and the book balances after it.
 - A body holds what the dead had, and each good can be taken from it once. While a player holds its chunk it stays,
-  however long and however many others there are. After the last one leaves it stays for content's time and then goes.
+  however long and however many others there are. After the last one leaves it stays for content's time and then goes, with a
+  restart in the middle of that time too.
 - With as many bodies as rows, nobody new comes, a player who died is told to wait and gets in when a body goes.
 - **No character ends while its player is away,** over thirty days of the long run, for each cause there is: a blow, a
   wound got before the leaving, hunger, a fall. Each is also timed to end it on the tick before the leaving, on that
@@ -291,7 +303,7 @@ Done when:
   new session within the hold is still hunted.
 - The same fight, seen and unseen, ends alike within bounds set before.
 - A person gives up, runs or fights by content's rule, and says why.
-- The owner has played the step it makes possible.
+- **The owner has played the fourth step.**
 
 Steps: a design of its own, together with milestone/survival-loop's needs (B-W4TQ5CVEYA62KRNH). It decides what aiming
 at a moving body over a bad link needs, which no decision covers yet.
@@ -317,9 +329,10 @@ Goal: groups, what they hold against somebody, and pursuit of who was named and 
 
 Done when:
 - A deed with a witness brings pursuit and the same deed without one doesn't, in a pair of runs.
-- What a group imposes takes what content says, leaves the rest as a debt, and does so once.
+- What a group imposes takes what content says, leaves the rest as a debt, and does so once. With the debts' table full it
+  takes nothing, and the matter stands until there is room.
 - A job about a person, wanted dead or alive as content says, is paid once, whoever fulfils it.
-- The owner has played the step it makes possible.
+- **The owner has played the fifth step.**
 
 ## 15. making: a bench, a recipe and time [1, 2]
 
@@ -327,11 +340,12 @@ Goal: goods are turned into others by hand, at a spot, for a time.
 
 Done when:
 - What goes in and comes out is in the book by content's ways.
-- A work meets a leaving, a restart and an end, each at its start, in the middle and when it is done. Each time its
-  goods are where DESIGN.md says, once.
-- A finished work with the stacks' table full, and one whose maker is at their limit, waits and is emptied later.
+- A work meets a leaving, a restart, a breaking off and a death, each at its start, in the middle and when it is done.
+  Each time its goods are where DESIGN.md says, once, and the time left is what it was.
+- A finished work with the stacks' table full, and one whose maker is at their limit, waits and is emptied later. One
+  whose maker is dead is emptied by somebody else, and its spot can be used again.
 - A scripted player earns a set sum with it on the real server.
-- The owner has played the step it makes possible.
+- **The owner has played the sixth step.**
 
 ## 16. whole-version: every step, together [1, 2, 3]
 

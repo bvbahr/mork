@@ -39,14 +39,14 @@ Out:
 - The owner named UAL's own zombie walk for this zombie (2026-12-24).
 - No code merges to main while the suite has no room: what the tests here cost is said before they are written.
 - Drawing holds to today's instanced rigid bones and derived levels (D-R37EWRSJYI4E3JIJ).
-
+- The owner has met it in play beside the shambler, 2026-12-26 (sheet new-looks, drive-calls/2026-12-26-new-looks on the shelf): yes, at least as good. "but it's still a demo dummy - we need to design the actual model". So the way models are built and UAL's skeleton have passed (D-7DNZCEYDB75XLWS6); this figure is not the game's zombie, whose model is still to be designed.
 
 ## Next
 Steps 3a, 3a2, 3b part 1 and 3c are on `main` (50124f98f), where `mise run play-zombie` shows the new zombie beside today's. Every other set keeps the shambler; tell the horde's session before that changes (its strike lands at `0.45 s`, `zombie_own`'s at `0.40 s`).
 
 1. **Findings 2 and 3 of overarching review 98:** the gait's response goes into each kind's content, and the feet's check becomes one command that exports and replays in the same build. Brief: `gpc21:/opt/coding/share/mork/briefs/looks-review-98-fixes.md`.
 2. **Step 3b part 2:** independent second reading (`tools/figures/poses.mjs`, `scripts/fixtures.sh`, `actor_conformance::figure_zombie_matches_second_reading`, `PLAN.md` commit 4) and the consolidated `actor_table`/`actor_lod` tests (`PLAN.md` commit 6).
-3. **Step 6 — the owner meets it in play (`mise run play-zombie`):** owner judges `mork.figures/zombie_1` beside the shambler in play, covering what stays open for step 6 (alongside step 5 reference-machine crowd and measured suite runs): Piece 1 & Piece 2 listed Before-main items in `PLAN.md`; up-to-`1.21 m` late-start strike pop; head clipping into a 3-block (`1.50 m`) lintel (`0.17 m` box / `0.035 m` mannequin); finished faceted sole margins (`+0.95 mm` on `ball_r` mid-swing at `+34 mm`); hands and face closer than `4 m`; joint gaps and posed-shape hand-in-body (`<= 10 mm`); far LOD outlines; live doorway turn-in; and GPU chase smoothness.
+3. **Step 6 — met in play and passed, 2026-12-26; the design of the actual model comes next, as a unit of its own.** What was judged: the owner judges `mork.figures/zombie_1` beside the shambler in play, covering what stays open for step 6 (alongside step 5 reference-machine crowd and measured suite runs): Piece 1 & Piece 2 listed Before-main items in `PLAN.md`; up-to-`1.21 m` late-start strike pop; head clipping into a 3-block (`1.50 m`) lintel (`0.17 m` box / `0.035 m` mannequin); finished faceted sole margins (`+0.95 mm` on `ball_r` mid-swing at `+34 mm`); hands and face closer than `4 m`; joint gaps and posed-shape hand-in-body (`<= 10 mm`); far LOD outlines; live doorway turn-in; and GPU chase smoothness.
 
 Any step that reads `forward`, `reach`, or pack shoves bases on `d6ff26ae4` (`task/crowd-at-rest`), and nothing earlier.
 
