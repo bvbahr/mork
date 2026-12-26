@@ -34,10 +34,12 @@ Where the 416 test-seconds go:
 What waits for the room besides this milestone's own steps: task/map-squares, 2 to 3 s of the run; task/moving-zombie, little; task/facet-body, not counted yet. So 15 s is the least.
 
 ## Next
-A coder on the shelf's `briefs/suite-room.md`, on the branch task/suite-room from 298d1ee0a, as soon as a slot is free. It goes before what brings tests.
+The review (briefs/suite-room-review-result.md on the shelf) is open on three tests that no longer show their fault; the fix round (briefs/suite-room-fixes.md) runs. Then its verification, the named suite (sky.rs is light), the full gate, and the merge, first of all that wait.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- The counted run of 51cb36505 on the measuring host (governor performance, 2.3 % other load): 136 s of 158 s, where 298d1ee0a took 157 s; the Rust tests 68 s where they took 84 s.
+- The coarse meshes of 298d1ee0a and 51cb36505 are the same bit for bit for bogling, gorehorn, shambler and player at twelve shares (a throwaway test with the old derivation beside the new one).
 
 ## Harvest
 <!-- Candidates found along the way. -->
