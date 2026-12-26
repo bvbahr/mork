@@ -824,3 +824,4 @@ own-art from 2026-12-21, the owner's change of look, which stands on that terrai
 - 2026-12-26 drive: U-GDEXE25B2UO4OCDZ merged 8b04dbba, CI 51921807566; merge 1 of 3 since the review at 2a5f722e
 - 2026-12-26 drive: U-TCRLC7PRXUCKQGYJ merged be2c73e3, CI 51935873666 (review-fix 97:1, not counted)
 - 2026-12-26 drive: U-X47IRIN7LWA45W7D merged 318951ee, CI 51942068460; merge 2 of 3 since the review at 2a5f722e
+- 2026-12-26 drive: task/moving-zombie merged 50124f98, CI 51962784455, gate: run 51960109915 of the branch, tree 464d03cbab73; merge 3 of 3 since the review at 2a5f722e
