@@ -140,9 +140,14 @@ enum Value<'a> { Bool(bool), Int(i64), Double(f64), Text(&'a str), Failed(Failur
 - **All rules of a server lie in one `Rules`:** one array of steps, one of texts, and for each rule its place in both. A
   table such as `HearingTable` holds only a rule's number, `RuleId<Waking>`, which is `Copy`. So `ServerOptions` stays
   `Copy`, as `Shared::new` needs it, and nothing in it hides heap.
-- **Memory** is taken once, at the start. `Rules` is handed to `Shared::new` beside the payload and the mobs of a new
-  world, and `Shared::bytes` and `server.rs#block_bytes` count it, so the tests of the block's exact size hold
-  (D-PSG42SGCEEZ762OS). At most 4 KiB of steps for one rule, about 1 KiB for one of a dozen names.
+- **Ids and rules can't be mixed up.** Both come from one content: `Rules` and each table that holds ids carry the
+  digest of that content's rule texts. The server's start refuses a table whose digest isn't its `Rules`', in tests too,
+  where `sim.rs#customize_kinds` and `sim/passive.rs` build tables from changed kinds. They hand over the rules of the
+  same kinds. After the start neither changes, so nothing is checked as a rule runs.
+- **Memory** is taken once, at the start. `Shared::new` gets `&Rules` beside the payload and the mobs of a new world,
+  and copies its arrays into the block, as it copies the payload. So `Shared::bytes` and `server.rs#block_bytes` count
+  them, and the tests that weigh what `Block::allocate` adds see them too (D-PSG42SGCEEZ762OS). The loader's own copy
+  goes when the server has started. At most 4 KiB of steps for one rule, about 1 KiB for one of a dozen names.
 - **Facts lend their texts,** so a value borrows and nothing is copied.
 - **The checks at load carry the run**: types, targets inside the list, the deepest stack. The runner still indexes
   safely, without `unsafe`, which the workspace denies (`Cargo.toml`).
@@ -347,7 +352,7 @@ held exactly in `server/src/sim/hearing.rs`, where a tick has a known number of 
 - two places in an envelope swapped; the radius filled in as the distance
 - the rule asked of the nearest noise alone; the stated answer turned round; a failure not counted
 - the check of a closed word left out; `validate` without `compile`
-- a heap copy of a text in `Push`; an absorbed failure counted
+- a heap copy of a text in `Push`; an absorbed failure counted; a table given to the server with another content's rules
 - a line of the reference program changed without running it
 
 **Cost to the suite** (supposed): the core's tests well under a second, the refusals no new Node start, the allocation
