@@ -86,6 +86,11 @@ pub enum RunGates {
     BuildsAsked,
     /// The client drew this many actors in its last upload: all the server told.
     Drawn(u64),
+    /// `Drawn(expected)`, and in every frame of the window a beam lit at least `least_beamed` nearest-level actors.
+    DrawnLit {
+        expected: u64,
+        least_beamed: u64,
+    },
     /// In every frame of the measured window the client drew the levels, and posed the share, that its content frames
     /// its crowd to.
     Framed,
@@ -614,6 +619,16 @@ pub const CROWD_D256_NIGHT_NEAR_LIT: FrameRun =
 pub const CROWD_D128_TOLD: FrameRun =
     FrameRun { set: "trial-told-d128", seats: &[IDLE], gates: RunGates::Drawn(128), ..CROWD_D128 };
 
+/// A night horde told by the server on the faceted ground (`content/sets/trial-new-ground-d256-night-lit.content.ts`):
+/// 248 zombies and the bench's own player holding the flashlight, facing the horde on a slope, gated on all 249 drawn
+/// and at least 32 zombies beamed in every frame of the window with none beamed left out.
+pub const NEW_GROUND_D256_NIGHT_LIT: FrameRun = FrameRun {
+    set: "trial-new-ground-d256-night-lit",
+    client_args: HAND_1,
+    gates: RunGates::DrawnLit { expected: 249, least_beamed: 32 },
+    ..CROWD_D256
+};
+
 /// The eight players' frame seen from the one viewpoint that frames all eight dolls. It does not
 /// judge the join, as frame-unsynced does: the windowed client joins as the seven seats load the same
 /// world on the same machine, so its join measures their load as much as its own.
@@ -1042,6 +1057,7 @@ fn run_gates(def: &FrameRun, visit: &Visit, layout: &Layout, client_log: &Path, 
         RunGates::Uncracked => frame_gates::uncracked(&report),
         RunGates::Cracked { chunks } => frame_gates::cracked(&report, chunks),
         RunGates::Drawn(expected) => frame_gates::drawn(&report, expected),
+        RunGates::DrawnLit { expected, least_beamed } => frame_gates::drawn_lit(&report, expected, least_beamed),
         RunGates::Framed | RunGates::Lit => {
             let client = read_client(&layout.content_dir(&visit.set)?)?;
             // Each of the run's players is drawn as a doll: its seats' and the bench's own.
@@ -1586,6 +1602,14 @@ mod tests {
             (
                 "crowd-d128-told",
                 Spelled { seats: vec![String::new()], gates: RunGates::Drawn(128), ..workload("trial-told-d128", &[]) },
+            ),
+            (
+                "new-ground-d256-night-lit",
+                Spelled {
+                    client_args: "--hand 1".into(),
+                    gates: RunGates::DrawnLit { expected: 249, least_beamed: 32 },
+                    ..workload("trial-new-ground-d256-night-lit", &[])
+                },
             ),
             (
                 "dig",

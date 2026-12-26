@@ -76,6 +76,10 @@ pub const REPORTED_TIMINGS: &[&str] = &[
 /// worker jobs and UI script loading), while a measured window held on a still view may not.
 pub const REPORTED_ON_WORK_TIMINGS: &[&str] = &["mesh-job", "worker-job", "ui-script"];
 
+/// Timings echoed in the run summary whenever the client logged them, without requiring them on
+/// runs that do no work of that kind (such as daytime runs with no flashlight beam box).
+pub const REPORTED_OPTIONAL_TIMINGS: &[&str] = &["cone-job"];
+
 /// Beam exposure lines required of a run whose definition asks for them (`beam_exposure`).
 pub const REPORTED_EXPOSURE: &[&str] = &["beam-exposure all", "beam-exposure gpu-terrain", "beam-exposure gpu p99"];
 
@@ -233,6 +237,7 @@ fn is_reported_line(line: &str, on_work_timings: &[&str]) -> bool {
     {
         return REPORTED_TIMINGS.contains(&name)
             || REPORTED_ON_WORK_TIMINGS.contains(&name)
+            || REPORTED_OPTIONAL_TIMINGS.contains(&name)
             || on_work_timings.contains(&name);
     }
     false
@@ -901,5 +906,36 @@ check: viewpoint b, 100 samples, 90 judged, 40 lit, 0 carried, 12 beamed, 0 acto
         let over_counted = frames_log(Some("window: 1200 frames over 20000 ms, 60 fps"), 95, mem, shot);
         let err = gates(&options, &over_counted, "", &|_| None, &mut Vec::new()).unwrap_err();
         assert_eq!(err, "the GPU timed 10 frames and left 95 untimed, of only 100");
+    }
+
+    #[test]
+    fn optional_timings_are_echoed_when_present_and_not_required_when_absent() {
+        let cone =
+            "timing cone-job [thread cpu]: p50 400..420 p95 400..420 p99 400..420 max 410 mean 410 us, 1 counted";
+        let mem = Some("memory at exit: resident 123 bytes; gpu memory unknown");
+        let shot = "shot: viewpoint near, 10 runs of 64 quads drawn, session held\n";
+        let with_cone =
+            frames_log(Some("window: 1200 frames over 20000 ms, 60 fps"), 2, mem, &format!("{cone}\n{shot}"));
+        let without_cone = frames_log(Some("window: 1200 frames over 20000 ms, 60 fps"), 2, mem, shot);
+        let mut echoed = Vec::new();
+        write_summary_lines(&with_cone, &[], &mut echoed).unwrap();
+        assert!(String::from_utf8(echoed).unwrap().lines().any(|line| line == cone));
+        let options = JudgeOptions {
+            name: "frame",
+            stamp: Path::new("unused"),
+            client_status: 0,
+            client_log: Path::new("unused"),
+            server_log: Path::new("unused"),
+            mode: Mode::Window,
+            sync: Sync::Unsynced,
+            render_path: "",
+            eyes: false,
+            check: false,
+            check_needs: &[],
+            on_work_timings: &[],
+            beam_exposure: false,
+        };
+        gates(&options, &with_cone, "", &|_| None, &mut Vec::new()).unwrap();
+        gates(&options, &without_cone, "", &|_| None, &mut Vec::new()).unwrap();
     }
 }
