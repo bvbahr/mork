@@ -248,7 +248,9 @@ fn roam(ground: &Store, body: BodyBox, low: [i32; 3], high: [i32; 3], chains: i3
                     Face::Cube(_) => tried.cube += 1,
                     Face::Cut => tried.cut += 1,
                     Face::Facet(_) => tried.facet += 1,
-                    Face::PlantSide(_, _) | Face::PlantTop => panic!("unexpected plant face on bare ground, {}", said()),
+                    Face::PlantSide(_, _) | Face::PlantTop => {
+                        panic!("unexpected plant face on bare ground, {}", said())
+                    }
                     Face::Unread => panic!("read past what was gathered, {}", said()),
                 }
                 let further = next.moved(axis, by.signum());

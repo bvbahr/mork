@@ -1272,7 +1272,7 @@ fn full_section_8_proof_and_timing() {
             }
         }
     }
-    let elapsed_ns = crate::clock::now_ns().saturating_sub(start_ns);
+    let elapsed_ns = crate::clock::now_ns().saturating_sub(start_ns); // wall: measure
     let total_ms = elapsed_ns as f64 / 1e6;
     let us_per_col = (elapsed_ns as f64 / 1e3) / total_cols as f64;
     println!("\n=== ColumnPlants::of warm timing ===");

@@ -23,8 +23,8 @@ const CELL_SPAN: i32 = CELL / VOXEL;
 const CHUNK_SPAN: i32 = CHUNK_CELLS as i32;
 #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "a chunk is 16 voxels")]
 const CHUNK_UNITS: i32 = EDGE as i32 * VOXEL;
-/// Maximum standing plants gathered inline for one [`Cells::gather`] box (covers up to 4x4 columns).
-pub(super) const MOST_PLANTS: usize = 64;
+/// Maximum standing plants gathered inline for one [`Cells::gather`] box (covers up to a 16 m × 16 m box).
+pub(super) const MOST_PLANTS: usize = 32;
 /// Maximum cold or unheld plant columns tracked inline for one [`Cells::gather`] box.
 pub(super) const MOST_UNREAD_PLANT_COLS: usize = 16;
 
@@ -260,20 +260,14 @@ impl Cells {
     /// Gathers standing plants (and cold/unheld plant column slabs) for every chunk column within
     /// `bounds` widened horizontally by [`R_PLANT_MAX`]. Returns `false` if any in-world column
     /// was unheld.
-    fn gather_plants(
-        &mut self,
-        ground: &impl Ground,
-        rules: &PlantRules,
-        origin: ChunkPos,
-        bounds: &Aabb,
-    ) -> bool {
+    fn gather_plants(&mut self, ground: &impl Ground, rules: &PlantRules, origin: ChunkPos, bounds: &Aabb) -> bool {
         if (0..3).any(|i| bounds.high[i] <= bounds.low[i]) {
             return true;
         }
-        let low_cx = bounds.low[0].saturating_sub(R_PLANT_MAX).div_euclid(CHUNK_UNITS);
-        let high_cx = (bounds.high[0].saturating_add(R_PLANT_MAX) - 1).div_euclid(CHUNK_UNITS);
-        let low_cz = bounds.low[2].saturating_sub(R_PLANT_MAX).div_euclid(CHUNK_UNITS);
-        let high_cz = (bounds.high[2].saturating_add(R_PLANT_MAX) - 1).div_euclid(CHUNK_UNITS);
+        let x_first = bounds.low[0].saturating_sub(R_PLANT_MAX).div_euclid(CHUNK_UNITS);
+        let x_last = (bounds.high[0].saturating_add(R_PLANT_MAX) - 1).div_euclid(CHUNK_UNITS);
+        let z_first = bounds.low[2].saturating_sub(R_PLANT_MAX).div_euclid(CHUNK_UNITS);
+        let z_last = (bounds.high[2].saturating_add(R_PLANT_MAX) - 1).div_euclid(CHUNK_UNITS);
         let chunk_u = i64::from(CHUNK_UNITS);
         let ox = i64::from(origin.x) * chunk_u;
         let oy = i64::from(origin.y) * chunk_u;
@@ -281,8 +275,8 @@ impl Cells {
         let bound_low = bounds.low.map(i64::from);
         let bound_high = bounds.high.map(i64::from);
         let mut whole = true;
-        for cz in low_cz..=high_cz {
-            for cx in low_cx..=high_cx {
+        for cz in z_first..=z_last {
+            for cx in x_first..=x_last {
                 let (Some(wx), Some(wz)) = (origin.x.checked_add(cx), origin.z.checked_add(cz)) else {
                     whole = false;
                     self.plants_overflow = true;

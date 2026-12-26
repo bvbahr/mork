@@ -251,9 +251,11 @@ impl StepBox {
         let [x, _, z] = position.offset;
         let low_side = self.sideways_m + SKIN + extra;
         let high_side = self.sideways_m + extra;
-        let col =
-            |axis: usize, edge_m: f32| position.chunk[axis] + (edge_m / CHUNK_EDGE_METRES as f32).floor() as i32;
-        (ColumnPos::new(col(0, x - low_side), col(2, z - low_side)), ColumnPos::new(col(0, x + high_side), col(2, z + high_side)))
+        let col = |axis: usize, edge_m: f32| position.chunk[axis] + (edge_m / CHUNK_EDGE_METRES as f32).floor() as i32;
+        (
+            ColumnPos::new(col(0, x - low_side), col(2, z - low_side)),
+            ColumnPos::new(col(0, x + high_side), col(2, z + high_side)),
+        )
     }
 }
 

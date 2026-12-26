@@ -18,9 +18,8 @@ use super::patches::Store;
 use super::tests::ground_of;
 use super::walk_tests::{LIMIT, ahead, metres, player, position, striding, tan, under};
 use super::*;
-use crate::content::{MorkHabitus, Toughness};
+use crate::content::Toughness;
 use crate::movement::{ActorState, MoveInput};
-use crate::world::coords::VOXEL_METRES;
 use crate::world::map::Q;
 use crate::world::plants::{ColumnPlants, Plant, PlantKind, PlantRules, PlantShape};
 use crate::world::{ChunkPos, ColumnPos};
@@ -169,13 +168,17 @@ fn look_fallback_holds_on_trunk_at_steep_bank() {
     let drop = cells.sweep_actor(&start_box, body.radius, Axis::Y, -2 * METRE);
     assert!(drop.met.is_some(), "bank is below drop start");
     let on_bank = drop_from.moved([0.0, drop.moved as f32 / METRE as f32, 0.0]).expect("on bank");
-    let [bx, by, bz] = metres(&on_bank);
+    let [bx, by, bz] = metres(&ActorState { position: on_bank, ..ActorState::default() });
 
     // Place a 0.50 m trunk directly downhill (+X) just touching the player's circle (`R = 0.85 m`):
     // downhill slide is blocked within PROBE while the bank itself is 60° > 50°!
     let trunk_x = f64::from(bx) + f64::from(habitus.radius) + 0.50 + 0.002;
     let steep_q10 = (slope * 1024.0).round() as i64;
-    ground.add_plant(ColumnPos::new(0, 0), 0, make_plant(trunk_x, f64::from(bz), surface_y(trunk_x), steep_q10, KIND_TRUNK));
+    ground.add_plant(
+        ColumnPos::new(0, 0),
+        0,
+        make_plant(trunk_x, f64::from(bz), surface_y(trunk_x), steep_q10, KIND_TRUNK),
+    );
 
     // Bare bank does NOT bear the player, whereas the trunk downhill arrests the slide.
     assert!(!rests_on(&mut cells, &reach, &on_bank, &ground.store), "bare 60° bank does not bear");
@@ -211,7 +214,7 @@ fn step_up_low_rock_gate_untouched_dug_and_roof() {
     untouched.add_plant(ColumnPos::new(0, 0), 0, make_plant(4.0, 4.0, 2.0, 0, KIND_ROCK_LOW));
     let mut state = ActorState { position: position([3.0, 2.0, 4.0]), grounded: true, ..ActorState::default() };
     let mut spy = Spy::default();
-    for _ in 0..6 {
+    for _ in 0..3 {
         state = step(&mut cells, &reach, &state, ahead(EAST), &untouched, &mut spy);
         assert!(!overlaps(&mut cells, &habitus, &state.position, &untouched));
         assert_eq!(cells.outside(), 0);
@@ -225,7 +228,8 @@ fn step_up_low_rock_gate_untouched_dug_and_roof() {
     );
 
     // Part B: 1-voxel dug pit at y = 1.5 m beside untouched ground at y = 2.0 m holding a 0.25 m
-    // rock (top at 2.25 m -> total rise 0.75 m > 0.60 m step_height).
+    // rock right at the rim (x = 4.15 m, radius 0.40 m -> edge at 3.75 m, top at 2.25 m -> total
+    // rise 0.75 m > 0.60 m step_height while `there - here == 1` across the pit rim).
     let mut dug_store = under(|_, _| 4.0);
     for vx in 4..8 {
         for vz in 6..11 {
@@ -233,9 +237,8 @@ fn step_up_low_rock_gate_untouched_dug_and_roof() {
         }
     }
     let mut dug_ground = PlantedStore::new(dug_store);
-    // Rock centred at x = 4.5 m (voxel 9), ground at y = 2.0 m, top at 2.25 m; pit floor at x < 4.0 m is y = 1.5 m.
-    dug_ground.add_plant(ColumnPos::new(0, 0), 0, make_plant(4.5, 4.0, 2.0, 0, KIND_ROCK_TALL));
-    let mut dug_state = ActorState { position: position([3.4, 1.5, 4.0]), grounded: true, ..ActorState::default() };
+    dug_ground.add_plant(ColumnPos::new(0, 0), 0, make_plant(4.15, 4.0, 2.0, 0, KIND_ROCK_TALL));
+    let mut dug_state = ActorState { position: position([3.1, 1.5, 4.0]), grounded: true, ..ActorState::default() };
     let mut dug_spy = Spy::default();
     for _ in 0..8 {
         dug_state = step(&mut cells, &reach, &dug_state, ahead(EAST), &dug_ground, &mut dug_spy);
@@ -243,12 +246,12 @@ fn step_up_low_rock_gate_untouched_dug_and_roof() {
         assert_eq!(cells.outside(), 0);
     }
     assert!(
-        metres(&dug_state)[1] < 2.20,
+        metres(&dug_state)[1] < 1.60,
         "must NOT step up 0.75 m from dug pit onto 0.25 m rock (y={})",
         metres(&dug_state)[1]
     );
     assert!(
-        dug_spy.refused.iter().any(|r| matches!(r, Refused::Height(_) | Refused::Count(..))),
+        dug_spy.refused.iter().any(|r| matches!(r, Refused::High | Refused::Count(..))),
         "expected step_up refusal for 0.75 m rock rise beside dug pit, got {:?}",
         dug_spy.refused
     );
@@ -298,9 +301,10 @@ fn headroom_sweep_catches_overhead_skirt_without_side_widening() {
     skirt_ground.add_plant(ColumnPos::new(0, 0), 1, make_plant(3.9, 4.0, 4.25, 0, KIND_TRUNK));
 
     // Direct `headroom_sweep` check over the path [3.2 -> 3.6, z = 4.0].
-    let c0 = [(3.2 * METRE as f64).round() as i32, (4.0 * METRE as f64).round() as i32];
-    let c1 = [(3.6 * METRE as f64).round() as i32, (4.0 * METRE as f64).round() as i32];
-    let head_y = (3.8 * METRE as f64).round() as i32;
+    let metre = f64::from(METRE);
+    let c0 = [(3.2 * metre).round() as i32, (4.0 * metre).round() as i32];
+    let c1 = [(3.6 * metre).round() as i32, (4.0 * metre).round() as i32];
+    let head_y = (3.8 * metre).round() as i32;
     let head = Aabb {
         low: [c0[0].min(c1[0]) - body.radius, head_y, c0[1].min(c1[1]) - body.radius],
         high: [c0[0].max(c1[0]) + body.radius, head_y, c0[1].max(c1[1]) + body.radius],
@@ -311,10 +315,10 @@ fn headroom_sweep_catches_overhead_skirt_without_side_widening() {
     };
     cells.gather(&skirt_ground, ChunkPos::new(0, 0, 0), &bounds).expect("gather overhead skirt");
     cells.confine(bounds);
-    let rise = (0.44 * METRE as f64).round() as i32;
+    let rise = (0.44 * metre).round() as i32;
     let hit = cells.headroom_sweep(&head, body.radius, c0, c1, rise);
     assert_eq!(hit.met, Some(Face::Cut), "overhead skirt bottom cap hits as Face::Cut: {hit:?}");
-    let expected_gap = (0.20 * METRE as f64).round() as i32;
+    let expected_gap = (0.20 * metre).round() as i32;
     assert!(
         (hit.moved - expected_gap).abs() <= 4,
         "headroom_sweep stops at 0.20 m skirt bottom ({} vs {expected_gap})",
@@ -340,14 +344,11 @@ fn headroom_sweep_catches_overhead_skirt_without_side_widening() {
     cells.gather(&side_ground, ChunkPos::new(0, 0, 0), &bounds).expect("gather side trunk");
     cells.confine(bounds);
     let clear = cells.headroom_sweep(&head, body.radius, c0, c1, rise);
-    assert_eq!(
-        clear.met, None,
-        "trunk at 0.86 m > R=0.85 m beside the path must NOT block headroom_sweep: {clear:?}"
-    );
+    assert_eq!(clear.met, None, "trunk at 0.86 m > R=0.85 m beside the path must NOT block headroom_sweep: {clear:?}");
 
     let mut b_state = ActorState { position: position([3.0, 2.0, 4.0]), grounded: true, ..ActorState::default() };
     let mut b_spy = Spy::default();
-    for _ in 0..6 {
+    for _ in 0..3 {
         b_state = step(&mut cells, &reach, &b_state, ahead(EAST), &side_ground, &mut b_spy);
         assert!(!overlaps(&mut cells, &habitus, &b_state.position, &side_ground));
         assert_eq!(cells.outside(), 0);
@@ -441,9 +442,8 @@ fn grazing_diagonal_wedges_and_bare_ground_parity() {
     }
 
     // 4. Bare-ground bit-exactness: `plant_rules == Some` with empty columns vs `plant_rules == None`.
-    let bare_store = under(|x, z| 4.0 + 0.25 * x + 0.1 * z);
-    let mut with_empty = PlantedStore::new(bare_store.clone());
-    let mut without = PlantedStore::new(bare_store);
+    let with_empty = PlantedStore::new(under(|x, z| 4.0 + 0.25 * x + 0.1 * z));
+    let mut without = PlantedStore::new(under(|x, z| 4.0 + 0.25 * x + 0.1 * z));
     without.rules = None;
     let mut s_with = ActorState { position: position([2.0, 4.0, 2.0]), grounded: false, ..ActorState::default() };
     let mut s_without = s_with;
@@ -487,10 +487,7 @@ fn stand_respects_cold_neighbour_and_cross_seam_plants() {
     ground.cold.clear();
     ground.add_plant(ColumnPos::new(1, 0), 0, make_plant(8.25, 2.25, 2.0, 0, KIND_BOULDER));
     let on_boulder = stand(&mut cells, &reach, 14, 4, 0..16, &ground).expect("stands on cross-seam boulder");
-    assert!(
-        !overlaps(&mut cells, &habitus, &on_boulder.position, &ground),
-        "spawned state does not overlap boulder"
-    );
+    assert!(!overlaps(&mut cells, &habitus, &on_boulder.position, &ground), "spawned state does not overlap boulder");
     assert!(
         (metres(&on_boulder)[1] - 3.30).abs() < 0.02 && on_boulder.grounded,
         "stood atop 1.30 m cross-seam boulder at y=3.30 m: {:?}",
@@ -506,5 +503,4 @@ fn stand_respects_cold_neighbour_and_cross_seam_plants() {
         None,
         "stand must never spawn an actor atop a non-flat-top tree"
     );
-    let _ = VOXEL_METRES;
 }

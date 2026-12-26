@@ -398,7 +398,12 @@ function rockFacet(name, size, blocks) {
     const c = linear(ny > 0.55 ? 0x8b8a80 : ny < 0.1 ? 0x67655f : 0x78766e);
     return scale(at[1] < size * 0.16 && random() < 0.5 ? blend(c, linear(0x4f4a3e), 0.6) : c, 0.88 + 0.24 * random());
   };
-  for (const { planes, by = [0, 0, 0], turn = [0, 0, 0], chips = 4 } of blocks) {
+  for (const {
+    planes,
+    by = /** @type {Vec3} */ ([0, 0, 0]),
+    turn = /** @type {Vec3} */ ([0, 0, 0]),
+    chips = 4,
+  } of blocks) {
     /** @type {Plane[]} */
     const cuts = planes.some(([n]) => n[1] < -0.8) ? [...planes] : [...planes, [[0, -1, 0], 0.25]];
     for (let i = 0; i < chips; i++) {

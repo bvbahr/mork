@@ -1715,7 +1715,7 @@ mod tests {
         let squares = MapSquares::new(Arc::clone(&map), 7);
         let pool = Pool::new();
         let inbox = Inbox::new();
-        let scratch_block = OwnedBlock::new(scratch_bytes());
+        let mut scratch_block = OwnedBlock::new(scratch_bytes());
         let scratch = Scratch::made_in(&scratch_block.arena()).expect("measured");
         pool.attach_map(squares.clone());
         let sq = [1, -1];

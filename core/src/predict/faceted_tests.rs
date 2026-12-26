@@ -22,13 +22,13 @@ use crate::movement::facets::{
 };
 use crate::movement::{ActorState, MoveInput};
 use crate::protocol::{BUILD_OUTCOME_REPEATS, BuildOutcome, told_position};
+use crate::world::ColumnPos;
 use crate::world::block::{AIR, Facing, MorkBlockId, MorkBlockTable};
 use crate::world::chunk::Blocks;
 use crate::world::coords::{CHUNK_EDGE_METRES, EDGE, VOXEL_METRES, local_xyz};
 use crate::world::ground;
 use crate::world::plants::{ColumnPlants, Plant, PlantKind, PlantRules, PlantShape};
 use crate::world::voxel::{PLAYER_WORK, Voxel};
-use crate::world::ColumnPos;
 
 const TICK_HZ: u32 = 30;
 const DT: f32 = 1.0 / TICK_HZ as f32;
@@ -1188,7 +1188,7 @@ fn multi_chunk_shown_slots_count_distinct_chunks_together_across_same_replay() {
 fn cold_neighbour_plant_column_triggers_note_gap_and_warm_rock_predicts_cleanly() {
     let habitus = player_habitus();
     let r = rules(&habitus);
-    let mut scene = FacetScene::from_height([-1, 0, -1], [2, 1, 1], |_, _| 4.0);
+    let mut scene = FacetScene::from_height([-1, -1, -1], [2, 1, 1], |_, _| 8.0);
     let t = crate::content::Toughness { threshold: 8, durability: 100 };
     scene.plant_rules = Some(PlantRules {
         kinds: vec![PlantKind {
@@ -1202,11 +1202,18 @@ fn cold_neighbour_plant_column_triggers_note_gap_and_warm_rock_predicts_cleanly(
     });
     // Cross-seam boulder owned by column (1, 0) at x = 8.5 m, z = 4.0 m (reaches to x = 7.0 m).
     let mut col1 = ColumnPlants::EMPTY;
-    col1.plants[0] = Some(Plant { at: [8_500 * 512 / 1_000, 4_000 * 512 / 1_000], height: 2_000 * 512 / 1_000, steep: 0, kind: 0, large: true, look: 0 });
+    col1.plants[0] = Some(Plant {
+        at: [8_500 * 512 / 1_000, 4_000 * 512 / 1_000],
+        height: 4_000 * 512 / 1_000,
+        steep: 0,
+        kind: 0,
+        large: true,
+        look: 0,
+    });
     scene.plant_columns.insert(ColumnPos::new(1, 0), col1);
 
     // Stand near column 0's eastern edge (x = 6.2 m, z = 4.0 m -> within R_PLANT_MAX + step reach of col 1).
-    let start = scene.stand_at(&habitus, [6.2, 5.0, 4.0]);
+    let start = scene.stand_at(&habitus, [6.2, 6.0, 4.0]);
     let base =
         Base { tick: START_TICK, state: start, held: Held::default(), applied_seq: 0, refused_seq: 0, stalled_seq: 0 };
 
@@ -1217,10 +1224,15 @@ fn cold_neighbour_plant_column_triggers_note_gap_and_warm_rock_predicts_cleanly(
     let builds = Builds::new();
     let patched = PatchedGrounds::new();
     scene.clear_gap();
-    let view = FacetedOverlaid { overlaid: Overlaid { terrain: &scene, builds: &builds }, patched: &patched, strict_ground: true };
+    let view = FacetedOverlaid {
+        overlaid: Overlaid { terrain: &scene, builds: &builds },
+        patched: &patched,
+        strict_ground: true,
+    };
     let reach = Reach::of(&habitus, TICK_HZ, Limit::walk());
     let mut cells = Cells::new(Limit::walk());
-    let _ = step_actor(&mut cells, &reach, &start, MoveInput { forward: 127, yaw: EAST, ..MoveInput::neutral() }, &view);
+    let _ =
+        step_actor(&mut cells, &reach, &start, MoveInput { forward: 127, yaw: EAST, ..MoveInput::neutral() }, &view);
     assert!(scene.gap(), "FacetedOverlaid::plant_column must call note_gap on cold neighbour column");
 
     // A2: `Predictor::rebase` triggers `note_gap` and falls back to `Authority(Why::Missing)`.
@@ -1252,8 +1264,10 @@ fn cold_neighbour_plant_column_triggers_note_gap_and_warm_rock_predicts_cleanly(
     assert_eq!(counts.corrections, 0, "expected zero prediction corrections against cross-seam boulder: {counts:?}");
     assert_eq!(counts.stalls, 0, "expected zero prediction stalls once column is warm: {counts:?}");
     let end_x = MorkPosition::default().to(&harness.server_state.position)[0];
+    let max_x = 8.5 - 1.5 - habitus.radius + 0.01;
     assert!(
-        end_x <= 6.66,
-        "player stopped outside cross-seam boulder (centre 8.5 m, R = 1.85 m -> max x 6.65 m), got {end_x}"
+        end_x <= max_x,
+        "player stopped outside cross-seam boulder (centre 8.5 m, R = {} m -> max x {max_x:.2} m), got {end_x}",
+        1.5 + habitus.radius
     );
 }

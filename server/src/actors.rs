@@ -474,9 +474,7 @@ impl facets::Ground for StoreFacetGround<'_> {
         };
         let mask = self.removals.map_or(0, |r| r.mask(at));
         let sq = MapSquares::square_of(at.key());
-        squares.with_square(sq, |built| {
-            ColumnPlants::of(squares.map(), rules, &built.list, squares.seed(), at, mask)
-        })
+        squares.with_square(sq, |built| ColumnPlants::of(squares.map(), rules, &built.list, squares.seed(), at, mask))
     }
 }
 
@@ -530,7 +528,8 @@ pub(crate) fn spawn_state_at_faceted(
     let body_voxels = (habitus.height / VOXEL_METRES).ceil() as i32 + 2;
     let plant_head_voxels = plants.map_or(0, |rules| {
         let max_mm = rules.kinds.iter().filter(|k| k.flat_top()).map(|k| k.height_mm).max().unwrap_or(0);
-        max_mm.max(0).div_ceil(500)
+        let voxels = u32::try_from(max_mm.max(0)).unwrap_or(0).div_ceil(500);
+        i32::try_from(voxels).unwrap_or(0)
     });
     let solid = |block| table.solid(block);
     let mut cells = facets::Cells::new(reach.limit());
@@ -637,9 +636,9 @@ pub(crate) fn rejoin_state_faceted(
         return ActorState { grounded: facets::rests(&mut cells, reach, &left.position, &store_ground), ..left };
     }
     let [x, _, z] = left.position.voxel();
-    spawn_state_at_faceted(x, z, 0, Ground::Whole, reach, world, table, plants, removals).0.map_or(left, |stood| {
-        ActorState { yaw: left.yaw, pitch: left.pitch, ..stood }
-    })
+    spawn_state_at_faceted(x, z, 0, Ground::Whole, reach, world, table, plants, removals)
+        .0
+        .map_or(left, |stood| ActorState { yaw: left.yaw, pitch: left.pitch, ..stood })
 }
 
 fn search_columns_faceted(spacing_voxels: i32, habitus: &MorkHabitus) -> i32 {
@@ -1640,7 +1639,7 @@ mod tests {
         let ServerLocal { server: content, .. } = ServerLocal::load(&folder, &shared).expect("new-ground server loads");
         let table = shared.table();
         let worldgen = shared.worldgen();
-        let map = shared.map().expect("new-ground has a map");
+        let map = std::sync::Arc::new(shared.map().expect("new-ground has a map"));
         let rules = shared.plants().expect("new-ground has plant rules");
         let habitus_table = shared.actors().habitus_table();
         let player_habitus = habitus_table.player();
@@ -1659,9 +1658,7 @@ mod tests {
                     probe_squares.warm(sq);
                 }
                 let plants = probe_squares
-                    .with_square(sq, |built| {
-                        ColumnPlants::of(probe_squares.map(), &rules, &built.list, seed, col, 0)
-                    })
+                    .with_square(sq, |built| ColumnPlants::of(probe_squares.map(), &rules, &built.list, seed, col, 0))
                     .expect("warmed");
                 for (_, p) in plants.iter(col) {
                     if rules.kind(p.kind).tree {

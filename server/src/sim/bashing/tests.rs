@@ -1829,6 +1829,15 @@ fn faceted_multi_voxel_dig_and_bash_clear_owned_slivers_atomically() {
     assert_eq!(arena.sim.store.voxel(owner).block(), AIR, "primary voxel unchanged when plan rejected");
 
     // Part D: `rejoin_state_faceted` rescues a character trapped inside a placed block onto solid ground.
+    assert_rejoin_rescues_placed_block(&mut arena, &options, owner, solid_voxel);
+}
+
+fn assert_rejoin_rescues_placed_block(
+    arena: &mut Arena,
+    options: &crate::ServerOptions,
+    owner: VoxelPos,
+    solid_voxel: Voxel,
+) {
     let mut placed_plan = mork_core::build::EditPlan::default();
     let above = VoxelPos::new(owner.x, owner.y + 1, owner.z);
     placed_plan.edits[0] = Some(mork_core::build::VoxelEdit { at: owner, voxel: solid_voxel });
