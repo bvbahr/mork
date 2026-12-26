@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-HLJBDN6AJI7YF3GW
 owner:
   - BR
@@ -44,7 +44,7 @@ The workflow is already GitHub Actions syntax. CI moved to GitHub on 2026-12-04 
 
 
 ## Next
-The design (DESIGN.md) is written and reviewed. Then it is built, once a compiling place is free.
+Build what DESIGN.md says, once a compiling place of the build host is free or lent. The design was reviewed once (verdict: build after changes) and all five findings are worked in. The build itself is reviewed before it merges, the guard above all: what it lets through can't be taken back.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
