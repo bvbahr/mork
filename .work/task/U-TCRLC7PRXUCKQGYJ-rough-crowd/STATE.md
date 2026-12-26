@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -37,7 +37,7 @@ perf. Measure a rough-ground variant first. Levers not used: the crowd's overdra
 
 
 ## Next
-On main (2a5f722e8), CI green, reviewed (overarching review 97). The mends of its two findings in the code go on main from task/review-97-fixes (25675b5ea); then it closes. The owner judged the look from the clips and stills of the shadows sheet (`shadow-way`: limb-by-limb).
+Closes: every criterion is met by its evidence, the owner judged the look (`shadow-way`: limb-by-limb), and nothing is left to harvest.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -51,6 +51,7 @@ On main (2a5f722e8), CI green, reviewed (overarching review 97). The mends of it
 - The review of way C, 2026-12-26 (limb-shadows-review-result.md, limb-shadows-verify-result.md among the shelf's briefs; read, not run): five findings, all mended at de96bc234 and confirmed. The verification adds one it calls high and one medium. The lead checked both against the code and rules them below medium, since neither has a cost today: the pool's shade entry is public, but only the core calls it (main's own submit is as open), and a light check beside shading on workers, which the launcher refuses. Both possibilities are taken out with the first build.
 - Limb by limb on workers, 2026-12-26, task/limb-shadows 6c59b1c3d on rob1, five runs each on the stepped bench (gpc21:/scratch/agent1/mork-lead-1/limb/runs/, one-1 to -5 and eight-1 to -5), p99, medians. One flashlight: the actors' share 3.07 ms of 4 (2.88 drawing, 0.19 upload), ActorsUpload 0.31 ms of 3, whole GPU 10.9 of 14, terrain 6.6 of 7. Eight: 3.68 ms (3.68 to 3.78) and ActorsUpload 0.45. The bounds, written before the runs, hold. Eight flashlights on the ground itself take 18 to 21 ms for the terrain, which this leaves as it was.
 - The gate of the merge, 2026-12-26, on task/limb-shadows a17fe1c0f with main's code of 205da0fe3 joined in: check 14 s, analysis 22 s, the named suite 3 of 3 on the build host, and the counted suite run 140 s of 158 on the measuring host, performance, other processes 2.9 %.
+- Review 97's two findings in the code are mended on main (be2c73e30). Tests on 25675b5ea, the same code: check, analysis, suite-named, the counted suite at 138 s of 158. A shader that reads the neighbouring limb fails glow-beam in three runs of three (714 to 725 darker pixels in `across`), and the three glow-beam sets pass with none; pictures judged by eye: the hidden half of the body stays dark.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
