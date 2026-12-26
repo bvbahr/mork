@@ -19,6 +19,7 @@ constexpr float STEPS = 1000.0f;
 static struct {
     int calls;
     bool nothing;
+    bool plant;
     MorkResult result;
 } aims;
 
@@ -35,12 +36,21 @@ static MorkAim aim_along(const float direction[3])
     return aim;
 }
 
+static MorkAim plant_aim_along(const float direction[3])
+{
+    MorkAim aim = { .hits_plant = 1, .plant_col = { -3, 7 }, .plant_cell = 2 };
+    for (int axis = 0; axis < 3; axis++) {
+        aim.look[axis] = (int16_t)lrintf(direction[axis] * STEPS);
+    }
+    return aim;
+}
+
 MorkResult mork_core_aim(struct MorkCore *core, const float *direction, struct MorkAim *out)
 {
     (void)core;
     aims.calls++;
     if (aims.result == MorkResult_Ok) {
-        *out = aims.nothing ? (MorkAim){} : aim_along(direction);
+        *out = aims.nothing ? (MorkAim){} : (aims.plant ? plant_aim_along(direction) : aim_along(direction));
     }
     return aims.result;
 }
@@ -179,6 +189,27 @@ static void check_refused(void)
     check(!step(&player, (Turn){}) && !player.dig.aim.hits, "a core that gives an error for the aim fails the step");
 }
 
+static void check_strike_plant(void)
+{
+    Player player = shown_player();
+    aims.plant = true;
+    check(step(&player, (Turn){}) && !player.dig.aim.hits && player.dig.aim.hits_plant,
+          "aiming at a standing plant reports hits_plant without hits");
+    MorkAim shown = player.dig.aim;
+
+    dig_want(&player.dig, DIG_PLACE);
+    check(step(&player, (Turn){}) && !sent.build, "right-click on a standing plant sends no build");
+
+    dig_want(&player.dig, DIG_BREAK);
+    check(step(&player, (Turn){}) && sent.build && player.dig.asked == 1,
+          "left-click on a standing plant sends a strike build");
+    check(sent.built.place == 2 && sent.built.at[0] == shown.plant_col[0] && sent.built.at[1] == shown.plant_cell
+              && sent.built.at[2] == shown.plant_col[1]
+              && memcmp(sent.built.look, shown.look, sizeof shown.look) == 0,
+          "plant strike encodes place=2, [col.x, cell, col.z] and the shown look");
+    check(step(&player, (Turn){}) && !sent.build && player.dig.asked == 1, "plant strike is sent once");
+}
+
 void dig_checks(void)
 {
     check_facing_heard();
@@ -190,4 +221,5 @@ void dig_checks(void)
     check_rests();
     check_script();
     check_refused();
+    check_strike_plant();
 }

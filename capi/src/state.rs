@@ -63,7 +63,7 @@ use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE, WORLD_HEIGHT_METRES};
 use mork_core::world::ground::MapSquares;
 use mork_core::world::map::{Q, SQUARE};
 use mork_core::world::mesh::Quad;
-use mork_core::world::plants::{CELLS_PER_COLUMN, ColumnPlants, PlantShape};
+use mork_core::world::plants::{CELLS_PER_COLUMN, ColumnPlants, PLANTS_PER_COLUMN, PlantId, PlantShape};
 use mork_core::world::sky::ColumnState;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_core::{clock, thread_cpu};
@@ -663,21 +663,23 @@ impl MorkWalked {
     }
 }
 
-/// A block the player breaks or places: the voxel, in world voxel coordinates, and the look it was
+/// A block the player breaks or places, or a standing plant struck unarmed: the voxel (or packed
+/// `(column.x, cell, column.z)` for a plant strike), in world coordinates, and the look it was
 /// aimed along, as `MorkAim::look` gives it.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MorkBuild {
     pub at: [i32; 3],
-    /// The block to place, a solid one the world has; unread when breaking.
+    /// The block to place, a solid one the world has; unread when breaking or striking a plant.
     pub block: MorkBlockId,
-    /// 1 to place `block` in the voxel, 0 to break what is there.
+    /// 0 to break what is there, 1 to place `block` in the voxel, 2 to strike a standing plant
+    /// unarmed (`at = [column.x, cell, column.z]`).
     pub place: u8,
     pub look: [i16; 3],
 }
 
 impl MorkBuild {
-    /// The build, when it says which of the two it is and looks somewhere; whether its block can
+    /// The build, when it says which of the kinds it is and looks somewhere; whether its block can
     /// be placed is the world's to say (`CoreApi::send_input`).
     pub fn checked(&self) -> Option<Build> {
         let [x, y, z] = self.at;
@@ -685,6 +687,10 @@ impl MorkBuild {
         match self.place {
             0 => Some(Build::Break { at, look }),
             1 => Some(Build::Place { at, block: self.block, look }),
+            2 => {
+                let cell = u8::try_from(y).ok().filter(|&c| usize::from(c) < PLANTS_PER_COLUMN)?;
+                Some(Build::StrikePlant { plant: PlantId { column: ColumnPos::new(x, z), cell }, look })
+            }
             _ => None,
         }
     }
@@ -717,14 +723,29 @@ pub struct MorkAim {
     /// 1 when the aim outline also draws through intervening ground so a slope does not hide it,
     /// 0 for a plain depth-tested single-block box.
     pub mark_over: u8,
+    /// 1 when a standing plant is aimed at ahead of any block, else 0 (`hits` and `places` are 0).
+    pub hits_plant: u8,
+    /// The chunk column `[cx, cz]` of the aimed plant when `hits_plant == 1`.
+    pub plant_col: [i32; 2],
+    /// The cell index (`0..4`) of the aimed plant in `plant_col` when `hits_plant == 1`.
+    pub plant_cell: u8,
 }
 
 impl From<Option<Aim>> for MorkAim {
     fn from(aim: Option<Aim>) -> Self {
         let voxel = |at: VoxelPos| [at.x, at.y, at.z];
-        let Some(Aim { hit, before, side, look, mark_low, mark_high, mark_over }) = aim else {
+        let Some(Aim { hit, before, side, look, mark_low, mark_high, mark_over, plant }) = aim else {
             return Self::default();
         };
+        if let Some(plant) = plant {
+            return Self {
+                look: look.parts(),
+                hits_plant: 1,
+                plant_col: [plant.column.x, plant.column.z],
+                plant_cell: plant.cell,
+                ..Self::default()
+            };
+        }
         Self {
             hits: 1,
             hit: voxel(hit),
@@ -735,6 +756,9 @@ impl From<Option<Aim>> for MorkAim {
             mark_low,
             mark_high,
             mark_over: u8::from(mark_over),
+            hits_plant: 0,
+            plant_col: [0; 2],
+            plant_cell: 0,
         }
     }
 }
@@ -974,6 +998,113 @@ fn drawn_world<'a>(replica: Option<&'a Replica>, content: Option<&'static MorkCo
     Some(DrawnTerrain(ReplicaTerrain::new(replica, &content.blocks, &Nobody), replica))
 }
 
+/// Fixed-capacity client record of own in-flight plant strikes and server-confirmed damage stages
+/// (`DESIGN-obstacles.md` §3). Zero heap allocation; decays after 60 s matching the server LRU.
+const IN_FLIGHT_PLANT_STRIKES: usize = 32;
+const OWN_STRUCK_PLANTS: usize = 64;
+const PLANT_DAMAGE_DECAY_S: u64 = 60;
+
+#[derive(Clone, Copy)]
+struct StruckPlant {
+    id: PlantId,
+    stage: u8,
+    tick: u64,
+}
+
+struct StruckPlants {
+    in_flight: [Option<(u32, PlantId)>; IN_FLIGHT_PLANT_STRIKES],
+    in_flight_next: usize,
+    stages: [Option<StruckPlant>; OWN_STRUCK_PLANTS],
+}
+
+impl StruckPlants {
+    const fn new() -> Self {
+        Self { in_flight: [None; IN_FLIGHT_PLANT_STRIKES], in_flight_next: 0, stages: [None; OWN_STRUCK_PLANTS] }
+    }
+
+    fn clear(&mut self) {
+        self.in_flight.fill(None);
+        self.in_flight_next = 0;
+        self.stages.fill(None);
+    }
+
+    fn record_sent(&mut self, seq: u32, id: PlantId) {
+        self.in_flight[self.in_flight_next] = Some((seq, id));
+        self.in_flight_next = (self.in_flight_next + 1) % IN_FLIGHT_PLANT_STRIKES;
+    }
+
+    fn take_in_flight(&mut self, seq: u32) -> Option<PlantId> {
+        for slot in &mut self.in_flight {
+            if let Some((s, id)) = *slot
+                && s == seq
+            {
+                *slot = None;
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    fn drop_in_flight_range(&mut self, first: u32, last: u32) {
+        for slot in &mut self.in_flight {
+            if let Some((s, _)) = *slot
+                && (first..=last).contains(&s)
+            {
+                *slot = None;
+            }
+        }
+    }
+
+    fn note_struck(&mut self, id: PlantId, stage: u8, tick: u64) {
+        if let Some(existing) = self.stages.iter_mut().flatten().find(|entry| entry.id == id) {
+            existing.stage = stage;
+            existing.tick = tick;
+            return;
+        }
+        if let Some(empty) = self.stages.iter_mut().find(|slot| slot.is_none()) {
+            *empty = Some(StruckPlant { id, stage, tick });
+            return;
+        }
+        if let Some(oldest) = self
+            .stages
+            .iter_mut()
+            .min_by_key(|slot| slot.map_or(0, |entry| entry.tick))
+        {
+            *oldest = Some(StruckPlant { id, stage, tick });
+        }
+    }
+
+    fn clear_plant(&mut self, id: PlantId) {
+        for slot in &mut self.stages {
+            if slot.is_some_and(|entry| entry.id == id) {
+                *slot = None;
+            }
+        }
+    }
+
+    fn stage(&self, id: PlantId, now: u64, decay_ticks: u64) -> u8 {
+        self.stages
+            .iter()
+            .flatten()
+            .find(|entry| entry.id == id && decay_ticks > 0 && now.saturating_sub(entry.tick) < decay_ticks)
+            .map_or(0, |entry| entry.stage)
+    }
+
+    fn expire(&mut self, now: u64, decay_ticks: u64, replica: &mut Replica) {
+        for slot in &mut self.stages {
+            let Some(entry) = *slot else { continue };
+            let expired = decay_ticks == 0 || now.saturating_sub(entry.tick) >= decay_ticks;
+            let removed = replica
+                .column_plant_mask(entry.id.column)
+                .is_some_and(|mask| (mask & (1u8 << entry.id.cell)) != 0);
+            if expired || removed {
+                *slot = None;
+                replica.note_plant_column_dirty(entry.id.column);
+            }
+        }
+    }
+}
+
 /// The API thread's side of the core.
 pub struct CoreApi {
     shared: &'static Shared,
@@ -1053,6 +1184,10 @@ pub struct CoreApi {
     /// Camera origin of the last successful `pump_actors`, used if a deferred pose snapshot is
     /// refreshed from `pump_untimed` once a pinned snapshot frees up.
     last_actor_camera: MorkPosition,
+    /// Standing plant currently under the player's crosshair, highlighted in `column_plants`.
+    aimed_plant: Option<PlantId>,
+    /// Own in-flight plant strikes and server-confirmed damage darken stages.
+    struck_plants: StruckPlants,
 }
 
 /// The never-darker check's storage, laid in the process block at init, and the exponent of the
@@ -1266,6 +1401,8 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             check,
             shade_in_step: config.shade_in_step != 0,
             last_actor_camera: MorkPosition::default(),
+            aimed_plant: None,
+            struck_plants: StruckPlants::new(),
         };
         addr_of_mut!((*at).api).write(api);
         (*addr_of_mut!((*at).api)).show_view();
@@ -1645,6 +1782,8 @@ impl CoreApi {
         self.restart_told();
         self.lit_times = None;
         self.drawn_times = None;
+        self.aimed_plant = None;
+        self.struck_plants.clear();
         self.walking.begin_world(spec.predicted_builds);
         self.view.session = MorkSessionState::Open;
         MorkResult::Ok
@@ -1658,6 +1797,8 @@ impl CoreApi {
         self.actors.end_session();
         self.squares = None;
         self.last_actor_camera = MorkPosition::default();
+        self.aimed_plant = None;
+        self.struck_plants.clear();
         self.told = None;
         self.walking.end_world();
         self.own_word = None;
@@ -1891,6 +2032,9 @@ impl CoreApi {
             return Err(MorkResult::QueueFull);
         }
         self.input_seq = seq;
+        if let Some(Build::StrikePlant { plant, .. }) = build {
+            self.struck_plants.record_sent(seq, plant);
+        }
         // Only a held world is predicted over, and only a heard word rebased over it retires an input: with none, the
         // ring would fill and fence for nothing. A world held later starts its ring at its first input.
         if self.replica.as_ref().is_some_and(|replica| !replica.is_ending()) {
@@ -1909,18 +2053,51 @@ impl CoreApi {
     /// stands while that is what is shown), in the chunks held as the edits heard make them and the
     /// builds not yet settled make them: what it would break, and where it would place a block against
     /// it.
-    pub fn aim(&self, direction: [f32; 3]) -> Result<Option<Aim>, MorkResult> {
+    pub fn aim(&mut self, direction: [f32; 3]) -> Result<Option<Aim>, MorkResult> {
         let look = Look::along(direction).ok_or(MorkResult::BadArgument)?;
-        let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
-        // Nowhere the server has said, or where it has since put the player somewhere else.
-        if self.view.player.tick == 0 || self.own.barred() {
+        if self.replica.as_ref().is_none_or(Replica::is_ending) {
             return Err(MorkResult::BadState);
         }
-        // A session's replica needs the content held, and the content cannot be released under it.
-        let content = self.actors.content().expect("a session holds its content");
-        let bystanders = Bystanders::of(self.told.as_ref(), &content.habitus, self.view.player_actor);
-        let terrain = ReplicaTerrain::new(replica, &content.blocks, &bystanders);
-        Ok(self.walking.aim(&content.habitus, look, &self.view.player.told_position, &terrain))
+        // Nowhere the server has said, or where it has since put the player somewhere else.
+        if self.view.player.tick == 0 || self.own.barred() {
+            if let Some(prev) = self.aimed_plant.take()
+                && let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending())
+            {
+                replica.note_plant_column_dirty(prev.column);
+            }
+            return Err(MorkResult::BadState);
+        }
+        let aimed = {
+            let replica = self.replica.as_ref().expect("checked above");
+            // A session's replica needs the content held, and the content cannot be released under it.
+            let content = self.actors.content().expect("a session holds its content");
+            let bystanders = Bystanders::of(self.told.as_ref(), &content.habitus, self.view.player_actor);
+            let terrain = ReplicaTerrain::with_plants(
+                replica,
+                &content.blocks,
+                &bystanders,
+                self.squares.as_ref(),
+                self.actors.plants().map(Arc::as_ref),
+            );
+            self.walking.aim(&content.habitus, look, &self.view.player.told_position, &terrain)
+        };
+        if self.squares.as_ref().is_some_and(MapSquares::has_queued) {
+            self.pool.wake_squares();
+        }
+        let next_plant = aimed.and_then(|hit| hit.plant);
+        if next_plant != self.aimed_plant {
+            let prev = self.aimed_plant;
+            self.aimed_plant = next_plant;
+            if let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) {
+                if let Some(prev) = prev {
+                    replica.note_plant_column_dirty(prev.column);
+                }
+                if let Some(next) = next_plant {
+                    replica.note_plant_column_dirty(next.column);
+                }
+            }
+        }
+        Ok(aimed)
     }
 
     /// The mesh pages to copy and the live ones by sector, until the next pump.
@@ -2189,6 +2366,7 @@ impl CoreApi {
             return Ok((0, false));
         };
         let mut count = 0usize;
+        let decay = PLANT_DAMAGE_DECAY_S * u64::from(self.view.server_tick_hz.max(1));
         for (id, plant) in col.iter(column) {
             let kind = rules.kind(plant.kind);
             out[count] = MorkPlantInstance {
@@ -2199,8 +2377,8 @@ impl CoreApi {
                 shape: kind.shape.index(),
                 cell: id.cell,
                 large: u8::from(plant.large),
-                damage_stage: 0,
-                highlighted: 0,
+                damage_stage: self.struck_plants.stage(id, self.view.clock_tick, decay),
+                highlighted: u8::from(self.aimed_plant == Some(id)),
                 pad: 0,
             };
             count += 1;
@@ -2888,10 +3066,33 @@ impl CoreApi {
         }
         match outcome {
             BuildOutcome::Landed { seq, .. } => self.actors.keep_own_action(seq),
+            BuildOutcome::Struck { seq, stage } => {
+                self.actors.keep_own_action(seq);
+                if let Some(plant) = self.struck_plants.take_in_flight(seq) {
+                    self.struck_plants.note_struck(plant, stage, self.view.clock_tick);
+                    if let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) {
+                        replica.note_plant_column_dirty(plant.column);
+                    }
+                }
+            }
+            BuildOutcome::Felled { seq, .. } => {
+                self.actors.keep_own_action(seq);
+                if let Some(plant) = self.struck_plants.take_in_flight(seq) {
+                    self.struck_plants.clear_plant(plant);
+                    if self.aimed_plant == Some(plant) {
+                        self.aimed_plant = None;
+                    }
+                    if let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) {
+                        replica.note_plant_column_dirty(plant.column);
+                    }
+                }
+            }
             BuildOutcome::Denied { seq, .. } | BuildOutcome::Unstored { seq } => {
+                self.struck_plants.take_in_flight(seq);
                 self.actors.cut_own_action(seq, seq);
             }
             BuildOutcome::Dropped { first, last } | BuildOutcome::Refused { first, last } => {
+                self.struck_plants.drop_in_flight_range(first, last);
                 self.actors.cut_own_action(first, last);
             }
         }
@@ -2931,10 +3132,18 @@ impl CoreApi {
         }
     }
 
-    /// Syncs the replica's shown slots with the predictor's currently writing build entries.
+    /// Syncs the replica's shown slots with the predictor's currently writing build entries,
+    /// expires own struck-plant darken tints, and drops plant highlight while barred.
     fn sync_overlays(&mut self) {
         if let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) {
             self.walking.sync_overlays(replica);
+            let decay = PLANT_DAMAGE_DECAY_S * u64::from(self.view.server_tick_hz.max(1));
+            self.struck_plants.expire(self.view.clock_tick, decay, replica);
+            if self.own.barred()
+                && let Some(prev) = self.aimed_plant.take()
+            {
+                replica.note_plant_column_dirty(prev.column);
+            }
         }
     }
 
@@ -3009,6 +3218,7 @@ mod tests {
             mark_low: [0; 3],
             mark_high: [0; 3],
             mark_over: false,
+            plant: None,
         };
         let under = MorkAim { hits: 1, hit: [-17, 3, 40], side: [0, 1, 0], look: look.parts(), ..MorkAim::default() };
         assert_eq!(MorkAim::from(Some(ground)), under);
@@ -3020,6 +3230,26 @@ mod tests {
             MorkAim::from(Some(slope)),
             MorkAim { mark_low: [0, -1, 0], mark_high: [1, 0, 0], mark_over: 1, ..under }
         );
+        let plant_id = PlantId { column: ColumnPos::new(-4, 7), cell: 2 };
+        let plant_aim = Aim {
+            hit: VoxelPos::new(-4, 2, 7),
+            before: None,
+            side: None,
+            look,
+            mark_low: [1; 3],
+            mark_high: [0; 3],
+            mark_over: false,
+            plant: Some(plant_id),
+        };
+        assert_eq!(
+            MorkAim::from(Some(plant_aim)),
+            MorkAim { look: look.parts(), hits_plant: 1, plant_col: [-4, 7], plant_cell: 2, ..MorkAim::default() }
+        );
+        assert_eq!(
+            MorkBuild { at: [-4, 2, 7], block: 0, place: 2, look: look.parts() }.checked(),
+            Some(Build::StrikePlant { plant: plant_id, look })
+        );
+        assert_eq!(MorkBuild { at: [-4, 4, 7], block: 0, place: 2, look: look.parts() }.checked(), None);
         assert_eq!(MorkAim::from(None), MorkAim::default());
     }
 

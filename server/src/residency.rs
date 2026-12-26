@@ -369,6 +369,8 @@ pub(crate) struct Residency {
     /// Counts every change to what `chunk`, `column_tops` and the sky edits laid over them make of
     /// the world, so that what was worked out from them is known to be current while it is the same.
     revision: u64,
+    #[cfg(test)]
+    test_plants: Option<std::collections::BTreeMap<ColumnPos, ColumnPlants>>,
 }
 
 /// The chunks that are `ring` chunks from `centre` in the box that reaches `reach`.
@@ -495,6 +497,8 @@ impl Residency {
             plant_cursor: 0,
             table: *table,
             revision: 0,
+            #[cfg(test)]
+            test_plants: None,
         }
     }
 
@@ -826,6 +830,11 @@ impl Residency {
         if !self.faceted || !col.in_chunk_world() {
             return;
         }
+        #[cfg(test)]
+        if self.test_plants.is_some() {
+            self.revision += 1;
+            return;
+        }
         let Some(at) = self.plant_index.as_ref().and_then(|idx| idx.get(col.key())) else { return };
         let (Some(rules), Some(squares)) = (plants, store.squares()) else { return };
         let version = removals.version(col);
@@ -1057,6 +1066,26 @@ impl Residency {
         self.places[at].blocks = blocks;
         self.grounds[at] = ground;
         self.revision += 1;
+    }
+
+    /// Overrides resident standing plants with a deterministic synthetic map (removal masks still apply).
+    #[cfg(test)]
+    pub(crate) fn set_test_plants(&mut self, map: std::collections::BTreeMap<ColumnPos, ColumnPlants>) {
+        self.test_plants = Some(map);
+        self.revision += 1;
+    }
+
+    /// Synthetic standing plants for `col` with `mask` applied when `set_test_plants` is active.
+    #[cfg(test)]
+    pub(crate) fn test_plants_column(&self, col: ColumnPos, mask: u8) -> Option<ColumnPlants> {
+        let map = self.test_plants.as_ref()?;
+        let mut plants = map.get(&col).copied().unwrap_or(ColumnPlants::EMPTY);
+        for (cell, slot) in plants.plants.iter_mut().enumerate() {
+            if (mask & (1u8 << cell)) != 0 {
+                *slot = None;
+            }
+        }
+        Some(plants)
     }
 }
 

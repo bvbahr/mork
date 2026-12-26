@@ -183,6 +183,27 @@ impl Cells {
         false
     }
 
+    /// Calls `each` with every gathered standing plant cylinder whose solid body overlaps an actor
+    /// cylinder of radius `radius` centred horizontally in `body` over `[body.low[1], body.high[1])`.
+    pub fn overlapping_plants(&self, body: &Aabb, radius: i32, mut each: impl FnMut(crate::world::plants::PlantId)) {
+        if self.plant_len == 0 {
+            return;
+        }
+        let bx = i32::midpoint(body.low[0], body.high[0]);
+        let bz = i32::midpoint(body.low[2], body.high[2]);
+        for plant in &self.plants[..self.plant_len] {
+            if body.low[1] >= plant.top_y || body.high[1] <= plant.base_y {
+                continue;
+            }
+            let dx = i128::from(bx) - i128::from(plant.cx);
+            let dz = i128::from(bz) - i128::from(plant.cz);
+            let sum = i128::from(radius) + i128::from(plant.radius);
+            if dx * dx + dz * dz < sum * sum {
+                each(plant.id);
+            }
+        }
+    }
+
     /// Whether the rectangular region `region` shares volume with solid ground, any gathered plant
     /// cylinder (exact box-vs-cylinder `i128` distance), or any cold/unheld plant column. Used by
     /// `DoorProbe::column_free` / `rect_free` where the query is an arbitrary doorway box rather

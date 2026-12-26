@@ -11,7 +11,22 @@
 
 use mork_core::content::Toughness;
 use mork_core::world::VoxelPos;
-use mork_core::world::table::VoxelTable;
+use mork_core::world::coords::ColumnPos;
+use mork_core::world::plants::PlantId;
+use mork_core::world::table::{Entry, PosTable, Position};
+
+/// Position keys supported by [`DamageTable`].
+pub(crate) trait DamageKey: Position {
+    const EMPTY: Self;
+}
+
+impl DamageKey for VoxelPos {
+    const EMPTY: Self = VoxelPos { x: 0, y: 0, z: 0 };
+}
+
+impl DamageKey for PlantId {
+    const EMPTY: Self = PlantId { column: ColumnPos::new(0, 0), cell: 0 };
+}
 
 /// No node: the end of a list.
 const NONE: u32 = u32::MAX;
@@ -25,12 +40,12 @@ fn stage_of(taken: u32, durability: u32) -> u8 {
     u8::try_from(1 + through).expect("a standing block has taken less than its durability")
 }
 
-/// A damaged block, or a free place in the table.
+/// A damaged block or standing plant, or a free place in the table.
 #[derive(Clone, Copy)]
-struct Node {
-    at: VoxelPos,
+struct Node<K> {
+    at: K,
     taken: u32,
-    /// How far it is cracked, from 1 to `STAGES`.
+    /// How far it is damaged, from 1 to `STAGES`.
     stage: u8,
     /// The tick of the last hit that did damage.
     last: u64,
@@ -43,33 +58,40 @@ struct Node {
 /// What came of a hit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Hit {
-    /// The hit was too weak for the block, or nothing damages the block.
+    /// The hit was too weak for the target, or nothing damages it.
     Nothing,
     Damaged,
-    /// The damage has reached the block's durability; the table has forgotten it.
+    /// The damage has reached the target's durability; the table has forgotten it.
     Broken,
 }
 
-pub(crate) struct Damage {
-    nodes: Box<[Node]>,
-    index: VoxelTable<u32>,
+pub(crate) struct DamageTable<K: DamageKey> {
+    nodes: Box<[Node<K>]>,
+    index: PosTable<u32, Box<[Entry<u32, K>]>, K>,
     oldest: u32,
     newest: u32,
     free: u32,
-    /// How many ticks after its last hit a block is whole again.
+    /// How many ticks after its last hit an entry is whole again.
     lasts: u64,
-    /// The blocks forgotten before their time to make room for another.
+    /// The entries forgotten before their time to make room for another.
     dropped: u64,
 }
 
-impl Damage {
-    /// A table of `capacity` damaged blocks, allocated now.
+/// Unsaved LRU damage table for blocks.
+pub(crate) type Damage = DamageTable<VoxelPos>;
+
+/// Unsaved LRU damage table for standing plants, separate from block damage so chopping never
+/// evicts siege wall damage (`DESIGN-obstacles.md` §3).
+pub(crate) type PlantDamage = DamageTable<PlantId>;
+
+impl<K: DamageKey> DamageTable<K> {
+    /// A table of `capacity` damaged entries, allocated now.
     pub(crate) fn new(capacity: usize, lasts: u64) -> Self {
         let capacity_u32 = u32::try_from(capacity).ok().filter(|&places| places > 0 && places < NONE);
-        let places = capacity_u32.expect("a damage table holds from 1 block to under u32::MAX");
+        let places = capacity_u32.expect("a damage table holds from 1 entry to under u32::MAX");
         let nodes = (1..=places)
             .map(|next| Node {
-                at: VoxelPos { x: 0, y: 0, z: 0 },
+                at: K::EMPTY,
                 taken: 0,
                 stage: 0,
                 last: 0,
@@ -77,16 +99,16 @@ impl Damage {
                 newer: if next < places { next } else { NONE },
             })
             .collect();
-        Self { nodes, index: VoxelTable::new(capacity), oldest: NONE, newest: NONE, free: 0, lasts, dropped: 0 }
+        Self { nodes, index: PosTable::new(capacity), oldest: NONE, newest: NONE, free: 0, lasts, dropped: 0 }
     }
 
-    /// The bytes a table of `capacity` damaged blocks allocates.
+    /// The bytes a table of `capacity` damaged entries allocates.
     pub(crate) const fn bytes(capacity: usize) -> usize {
-        capacity * size_of::<Node>() + VoxelTable::<u32>::bytes(capacity)
+        capacity * size_of::<Node<K>>() + PosTable::<u32, Box<[Entry<u32, K>]>, K>::bytes(capacity)
     }
 
-    /// Deals a hit of `strength` to the block at `at`, of `toughness`, in `tick`. Ticks never go back.
-    pub(crate) fn hit(&mut self, at: VoxelPos, strength: u32, toughness: Option<Toughness>, tick: u64) -> Hit {
+    /// Deals a hit of `strength` to `at`, of `toughness`, in `tick`. Ticks never go back.
+    pub(crate) fn hit(&mut self, at: K, strength: u32, toughness: Option<Toughness>, tick: u64) -> Hit {
         let Some(Toughness { threshold, durability }) = toughness else {
             return Hit::Nothing;
         };
@@ -110,39 +132,28 @@ impl Damage {
         Hit::Damaged
     }
 
-    /// The damage the block at `at` has in `tick`, 0 for a whole one.
-    pub(crate) fn taken(&self, at: VoxelPos, tick: u64) -> u32 {
+    /// The damage `at` has in `tick`, 0 for a whole one.
+    pub(crate) fn taken(&self, at: K, tick: u64) -> u32 {
         self.held(at, tick).map_or(0, |node| node.taken)
     }
 
-    /// The stage the block at `at` shows in `tick`; `None` for a whole one.
-    pub(crate) fn stage(&self, at: VoxelPos, tick: u64) -> Option<u8> {
+    /// The stage `at` shows in `tick`; `None` for a whole one.
+    pub(crate) fn stage(&self, at: K, tick: u64) -> Option<u8> {
         self.held(at, tick).map(|node| node.stage)
     }
 
-    /// The blocks that have damage in `tick`, in the order of their last hit.
-    pub(crate) fn damaged(&self, tick: u64) -> impl Iterator<Item = VoxelPos> {
+    /// The keys that have damage in `tick`, in the order of their last hit.
+    pub(crate) fn damaged(&self, tick: u64) -> impl Iterator<Item = K> {
         self.live(tick).map(|node| node.at)
     }
 
-    /// The damage the blocks from `low` to `high`, both among them, have between them in `tick`.
-    pub(crate) fn taken_within(&self, low: VoxelPos, high: VoxelPos, tick: u64) -> u64 {
-        self.live(tick)
-            .filter(|node| {
-                let VoxelPos { x, y, z } = node.at;
-                (low.x..=high.x).contains(&x) && (low.y..=high.y).contains(&y) && (low.z..=high.z).contains(&z)
-            })
-            .map(|node| u64::from(node.taken))
-            .sum()
-    }
-
-    /// The node of the block at `at`, where its damage has not worn off by `tick`.
-    fn held(&self, at: VoxelPos, tick: u64) -> Option<Node> {
+    /// The node of `at`, where its damage has not worn off by `tick`.
+    fn held(&self, at: K, tick: u64) -> Option<Node<K>> {
         self.index.get(at).map(|node| self.nodes[node as usize]).filter(|node| !self.worn_off(node.last, tick))
     }
 
     /// The nodes whose damage has not worn off by `tick`, oldest hit first.
-    fn live(&self, tick: u64) -> impl Iterator<Item = Node> {
+    fn live(&self, tick: u64) -> impl Iterator<Item = Node<K>> {
         let first = (self.oldest != NONE).then_some(self.oldest);
         std::iter::successors(first, |&node| {
             let newer = self.nodes[node as usize].newer;
@@ -152,15 +163,15 @@ impl Damage {
         .filter(move |node| !self.worn_off(node.last, tick))
     }
 
-    /// Forgets the damage at `at`, whose voxel is no longer the block that took it.
-    pub(crate) fn clear(&mut self, at: VoxelPos) {
+    /// Forgets the damage at `at`.
+    pub(crate) fn clear(&mut self, at: K) {
         if let Some(node) = self.index.get(at) {
             self.unlink(node);
             self.release(node);
         }
     }
 
-    /// The blocks forgotten before their time because the table was full.
+    /// The entries forgotten before their time because the table was full.
     pub(crate) fn dropped(&self) -> u64 {
         self.dropped
     }
@@ -177,8 +188,8 @@ impl Damage {
         }
     }
 
-    /// A node for the block at `at`, which has none: a free one, else that of the block hit longest ago.
-    fn take(&mut self, at: VoxelPos) -> u32 {
+    /// A node for `at`, which has none: a free one, else that hit longest ago.
+    fn take(&mut self, at: K) -> u32 {
         if self.free == NONE {
             let node = self.oldest;
             self.unlink(node);
@@ -221,6 +232,19 @@ impl Damage {
             _ => self.nodes[older as usize].newer = node,
         }
         self.newest = node;
+    }
+}
+
+impl DamageTable<VoxelPos> {
+    /// The damage the blocks from `low` to `high`, both among them, have between them in `tick`.
+    pub(crate) fn taken_within(&self, low: VoxelPos, high: VoxelPos, tick: u64) -> u64 {
+        self.live(tick)
+            .filter(|node| {
+                let VoxelPos { x, y, z } = node.at;
+                (low.x..=high.x).contains(&x) && (low.y..=high.y).contains(&y) && (low.z..=high.z).contains(&z)
+            })
+            .map(|node| u64::from(node.taken))
+            .sum()
     }
 }
 

@@ -3365,7 +3365,7 @@ mod dig {
             "every clean-link build is either judged, crowded or sent on an incomplete told set: {moved:?}"
         );
         match build {
-            Build::Break { .. } => {
+            Build::Break { .. } | Build::StrikePlant { .. } => {
                 assert_eq!(
                     (moved.unjudged_full_frame, moved.unjudged_crowded),
                     (0, 0),

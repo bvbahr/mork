@@ -318,7 +318,7 @@ pub enum State {
 /// The default primary voxel written by `build` (`AIR` for break, `block` for place).
 fn default_voxel(build: Build) -> Voxel {
     let block = match build {
-        Build::Break { .. } => AIR,
+        Build::Break { .. } | Build::StrikePlant { .. } => AIR,
         Build::Place { block, .. } => block,
     };
     // An entry writes only for a build the judge or the server allowed.

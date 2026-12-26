@@ -1104,22 +1104,28 @@ impl Predictor {
         self.last_seq = sent.seq;
         self.last_stamp = Some(sent.stamp);
         if let Some(build) = sent.build {
-            self.build_counts.sent = self.build_counts.sent.saturating_add(1);
-            // Judged where the replay takes it, which a build with no live unfenced replay to go on from, or one
-            // that is lost to it, is not.
-            let replayed = self.live() && !hole;
-            let initial = (!replayed).then_some(Judgement::Unjudged(Cause::Fallback));
-            if self.builds.insert_with_gap(sent.seq, build, initial, after_stamp_gap) {
-                let len = u32::try_from(self.builds.len()).expect("table length fits u32");
-                self.build_counts.entries_high_water = self.build_counts.entries_high_water.max(len);
-                if initial.is_some() {
-                    self.build_counts.unjudged_fallback = self.build_counts.unjudged_fallback.saturating_add(1);
+            if matches!(build, Build::StrikePlant { .. }) {
+                // Plant strikes are server-authoritative only: no HP or felling prediction,
+                // no voxel overlay, no speculative plant removal; play the break swing only.
+                self.offer_strike(sent.seq, build.kind());
+            } else {
+                self.build_counts.sent = self.build_counts.sent.saturating_add(1);
+                // Judged where the replay takes it, which a build with no live unfenced replay to go on from, or one
+                // that is lost to it, is not.
+                let replayed = self.live() && !hole;
+                let initial = (!replayed).then_some(Judgement::Unjudged(Cause::Fallback));
+                if self.builds.insert_with_gap(sent.seq, build, initial, after_stamp_gap) {
+                    let len = u32::try_from(self.builds.len()).expect("table length fits u32");
+                    self.build_counts.entries_high_water = self.build_counts.entries_high_water.max(len);
+                    if initial.is_some() {
+                        self.build_counts.unjudged_fallback = self.build_counts.unjudged_fallback.saturating_add(1);
+                        self.offer_strike(sent.seq, build.kind());
+                    }
+                } else {
+                    self.build_counts.unjudged_table_full = self.build_counts.unjudged_table_full.saturating_add(1);
+                    // Untracked: its strike plays on as before this slice.
                     self.offer_strike(sent.seq, build.kind());
                 }
-            } else {
-                self.build_counts.unjudged_table_full = self.build_counts.unjudged_table_full.saturating_add(1);
-                // Untracked: its strike plays on as before this slice.
-                self.offer_strike(sent.seq, build.kind());
             }
         }
         if hole {
@@ -1208,6 +1214,7 @@ impl Predictor {
             }
             BuildOutcome::Dropped { first, last } => self.on_build_span(first, last, false),
             BuildOutcome::Refused { first, last } => self.on_build_span(first, last, true),
+            BuildOutcome::Struck { .. } | BuildOutcome::Felled { .. } => false,
         }
     }
 
@@ -1769,6 +1776,9 @@ impl Predictor {
         rules: &Rules<'_>,
         terrain: &T,
     ) -> bool {
+        if matches!(build, Build::StrikePlant { .. }) {
+            return true;
+        }
         let Some(entry @ Entry { state: State::Pending, judgement, .. }) = self.builds.get(seq) else { return true };
         if matches!(judgement, Some(Judgement::Unjudged(_))) {
             return true;
@@ -1858,6 +1868,9 @@ impl Predictor {
         rules: &Rules<'_>,
         terrain: &T,
     ) {
+        if matches!(build, Build::StrikePlant { .. }) {
+            return;
+        }
         let Some(Entry { state: State::Pending, judgement, .. }) = self.builds.get(seq) else { return };
         if matches!(judgement, Some(Judgement::Unjudged(_))) {
             return;

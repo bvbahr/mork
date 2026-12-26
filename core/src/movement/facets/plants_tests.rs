@@ -751,9 +751,8 @@ fn box_with_plants_and_cast_plants() {
         ray::PlantCast::Miss,
         "ray 0.65 m offset from 0.50 m trunk misses"
     );
-    assert_eq!(
-        ray::cast_plants(&offset_from, [i16::MAX, 0, 0], 8.0, &ground),
-        ray::PlantCast::Unheld,
+    assert!(
+        matches!(ray::cast_plants(&offset_from, [i16::MAX, 0, 0], 8.0, &ground), ray::PlantCast::Unheld(_)),
         "ray reaching cold column (1, 0) returns Unheld"
     );
 }

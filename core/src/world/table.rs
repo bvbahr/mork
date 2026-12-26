@@ -11,6 +11,7 @@ use std::marker::PhantomData;
 use std::ops::DerefMut;
 
 use super::coords::{ChunkPos, ColumnPos, VoxelPos};
+use super::plants::PlantId;
 use crate::actors::arena::{Arena, Full};
 
 /// The table is full: at its capacity it rejects, never grows.
@@ -40,6 +41,12 @@ impl Position for ColumnPos {
     }
 }
 
+impl Position for PlantId {
+    fn axes(self) -> [i32; 3] {
+        [self.column.x, i32::from(self.cell), self.column.z]
+    }
+}
+
 pub type Entry<V, K = ChunkPos> = Option<(K, V)>;
 
 /// `S` is where the entries are: a box of the table's own, unless it says otherwise. `K` is the
@@ -56,6 +63,9 @@ pub struct PosTable<V: Copy, S = Box<[Entry<V>]>, K = ChunkPos> {
 
 /// A table of the server's own memory, looked up by voxel.
 pub type VoxelTable<V> = PosTable<V, Box<[Entry<V, VoxelPos>]>, VoxelPos>;
+
+/// A table of the server's own memory, looked up by standing plant.
+pub type PlantTable<V> = PosTable<V, Box<[Entry<V, PlantId>]>, PlantId>;
 
 /// The slot count that keeps a table of `capacity` entries at most half full.
 const fn slots_for(capacity: usize) -> usize {

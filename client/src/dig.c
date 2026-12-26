@@ -39,13 +39,20 @@ static void build_wanted(Dig *dig, Walk *walk, uint64_t tick, const MorkContent 
     dig->scripted_to = tick;
 
     bool breaks = dig->wanted == DIG_BREAK && dig->aim.hits;
+    bool strikes_plant = dig->wanted == DIG_BREAK && !breaks && dig->aim.hits_plant;
     bool places = dig->wanted == DIG_PLACE && dig->aim.places;
-    if (!breaks && !places) {
+    if (!breaks && !strikes_plant && !places) {
         return;
     }
     /* The look the core aimed along, which the server walks again to judge the build. */
-    MorkBuild build = { .block = content->place_block, .place = places ? 1 : 0 };
-    memcpy(build.at, places ? dig->aim.before : dig->aim.hit, sizeof build.at);
+    MorkBuild build = { .block = content->place_block, .place = places ? 1 : (strikes_plant ? 2 : 0) };
+    if (strikes_plant) {
+        build.at[0] = dig->aim.plant_col[0];
+        build.at[1] = (int32_t)dig->aim.plant_cell;
+        build.at[2] = dig->aim.plant_col[1];
+    } else {
+        memcpy(build.at, places ? dig->aim.before : dig->aim.hit, sizeof build.at);
+    }
     memcpy(build.look, dig->aim.look, sizeof build.look);
     walk_build(walk, &build);
     dig->asked++;

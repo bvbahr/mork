@@ -17,33 +17,37 @@
     reason = "small test coordinates and synthetic obstacle layouts"
 )]
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::build::{Build, Look, expand_dig_faceted};
+use mork_core::build::{Build, Denied, Look, expand_dig_faceted, judge_strike_plant};
 use mork_core::content::{BashContent, ServerLocal, SharedContent};
-use mork_core::movement::facets;
+use mork_core::movement::facets::{self, CELL_VOXELS, ChunkGround, NODES, NODES_A_SIDE};
 use mork_core::movement::{ActorState, MoveInput};
 use mork_core::net::server::Input;
-use mork_core::protocol::{EditsRecord, edits_in, fold_check};
+use mork_core::protocol::{BuildOutcome, EditsRecord, Tag, builds_in, edits_in, fold_check};
 use mork_core::world::block::{AIR, MorkBlockId};
 use mork_core::world::chunk::air;
-use mork_core::world::coords::{EDGE, local_xyz};
+use mork_core::world::coords::{EDGE, local_index, local_xyz};
 use mork_core::world::ground::{MapSquares, SliverOwner, chunk_ground_from, chunk_nodes, generate_map_chunk, sliver_owner};
+use mork_core::world::map::Q;
 use mork_core::world::plants::{ColumnPlants, Plant, PlantId, Pool};
 use mork_core::world::sky::{AREA, SEEDED, column_hash, decode_column_payload};
 use mork_core::world::store::{ChunkState, EditError};
 use mork_core::world::voxel::{RampMode, Voxel};
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
-use crate::actors::Actor;
+use crate::actors::{Actor, ActorHandle};
 use crate::block::Block;
-use crate::lane::{AnswerKind, Phase};
-use crate::stats::EditCause;
+use crate::lane::{AnswerKind, Lane, Phase};
+use crate::mobs::{Mob, Target};
+use crate::stats::{EditCause, MobState};
 use crate::storage::{Cut, Room, Seeds, WorldFile};
 
+use super::bashing::BashTarget;
 use super::tests::Arena;
 use super::{FacetGround, PlanError, send_edits};
 
@@ -482,7 +486,7 @@ fn standing_on_dug_away_rock_cannot_jump_next_tick_same_tick_seam_and_break_due(
         .actors
         .spawn(Actor::new(player_kind, ActorState { position: due_pos, grounded: true, ..ActorState::default() }))
         .expect("spawn due actor");
-    arena.sim.bashing.as_mut().expect("bashing").due.push(due_rock.support_voxel());
+    arena.sim.bashing.as_mut().expect("bashing").due.push(BashTarget::Block(due_rock.support_voxel()));
     arena.sim.break_due(&arena.shared);
     assert_ne!(arena.sim.plant_removals.mask(due_id.column) & (1 << due_id.cell), 0, "break_due removed rock");
     let after_due = arena.sim.actors.get(due_actor).expect("due actor").state;
@@ -646,4 +650,687 @@ fn reconnecting_client_after_save_and_second_client_see_felled_masks() {
 
     check_answer(&mut reloaded, 0, col_p, expected_p, 1 << id_p.cell, true);
     check_answer(&mut reloaded, 1, col_both, expected_both, 1 << id_both.cell, true);
+}
+
+// ---- Commit 4c: zombie bashing & player unarmed strikes on standing plants ----
+
+fn m_to_q(m: f64) -> i64 {
+    (m * f64::from(2 * Q as i32)).round() as i64
+}
+
+fn synthetic_plant(x_m: f64, z_m: f64, ground_m: f64, kind: u8) -> Plant {
+    Plant { at: [m_to_q(x_m), m_to_q(z_m)], height: m_to_q(ground_m), steep: 0, kind, large: false, look: 0 }
+}
+
+fn ng_block(name: &str) -> MorkBlockId {
+    new_ground_shared().0.blocks().id(name).expect("new-ground block exists")
+}
+
+fn zombie_kind() -> u8 {
+    new_ground_shared().0.actors().kind_number("mork.bestiary:zombie_1").expect("new-ground has zombie_1")
+}
+
+/// Options on `new-ground` with configurable zombie bash strength, `breaks_per_tick`, and `arrive_m`.
+fn bash_options(strength: u32, interval_s: f32, breaks_per_tick: u32, arrive_m: Option<f32>) -> crate::ServerOptions {
+    let mut opt = new_ground_options(32, 32);
+    let mut actors = new_ground_shared().0.actors().clone();
+    if let Some(z) = actors.kinds.get_mut("mork.bestiary:zombie_1") {
+        z.bash = Some(BashContent { strength, interval_s, windup_s: (interval_s * 0.5).min(0.1) });
+        if let Some(arrive) = arrive_m
+            && let Some(hunt) = z.hunt.as_mut()
+        {
+            hunt.arrive_m = arrive;
+        }
+    }
+    opt.hunt_table = actors.hunt_table();
+    if let Some(bash) = opt.content.world.bash.as_mut() {
+        bash.breaks_per_tick = breaks_per_tick;
+    }
+    opt
+}
+
+/// Replaces chunks `[-1..=1; 3]` with a flat stone floor whose top sits at `y = 4` voxels (`2.0 m`)
+/// with zero slivers (`depth(wy) = 256 * (4 - wy)`).
+fn install_flat_floor(arena: &mut Arena) {
+    let stone = ng_block("mork.natural-world:stone");
+    for cy in -1..=1 {
+        for cz in -1..=1 {
+            for cx in -1..=1 {
+                let pos = ChunkPos::new(cx, cy, cz);
+                let low = pos.voxel(0);
+                let mut nodes = [0i16; NODES];
+                for iy in 0..NODES_A_SIDE {
+                    for iz in 0..NODES_A_SIDE {
+                        for ix in 0..NODES_A_SIDE {
+                            let wy = low.y + i32::try_from(iy * CELL_VOXELS).expect("small");
+                            let d = (256 * (4 - wy)).clamp(i32::from(i16::MIN), i32::from(i16::MAX));
+                            nodes[ix + NODES_A_SIDE * (iz + NODES_A_SIDE * iy)] = d as i16;
+                        }
+                    }
+                }
+                let ground = ChunkGround::new(nodes);
+                let mut blocks = air();
+                for ly in 0..16usize {
+                    for lz in 0..16usize {
+                        for lx in 0..16usize {
+                            if ground.filled([lx, ly, lz]) {
+                                blocks[local_index(lx, ly, lz)] = Voxel::bare(stone).expect("stone fits");
+                            }
+                        }
+                    }
+                }
+                arena.sim.residency.replace_test_chunk(pos, blocks, ground);
+            }
+        }
+    }
+}
+
+/// Builds a settled flat-floor faceted arena at `centre = (8, 8), floor_y = 3` (floor top = `2.0 m`),
+/// with the player standing at `(px_m, py_m, pz_m)` and synthetic plants installed on `residency`.
+fn flat_plant_arena(
+    opt: &crate::ServerOptions,
+    player_m: [f32; 3],
+    plants: &[(PlantId, Plant)],
+) -> (Arena, ActorHandle) {
+    let mut arena = Arena::on(opt, Block::allocate(opt, &[], &[]));
+    arena.centre = (8, 8);
+    arena.floor_y = 3;
+    let player = arena.add_player(0, 0.0, 0.0);
+    arena.settle();
+    install_flat_floor(&mut arena);
+    let mut map: BTreeMap<ColumnPos, ColumnPlants> = BTreeMap::new();
+    for &(id, plant) in plants {
+        let entry = map.entry(id.column).or_insert(ColumnPlants::EMPTY);
+        entry.plants[usize::from(id.cell)] = Some(plant);
+    }
+    arena.sim.residency.set_test_plants(map);
+    let p_state = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: player_m },
+        grounded: true,
+        ..ActorState::default()
+    };
+    arena.sim.actors.get_mut(player).expect("player").state = p_state;
+    (arena, player)
+}
+
+fn spawn_zombie_hunting(arena: &mut Arena, at_m: [f32; 3], player: ActorHandle) -> ActorHandle {
+    let kind = zombie_kind();
+    let sight = arena.shared.options.sight_table.spec(kind).copied();
+    let hunt = arena.shared.options.hunt_table.of(kind);
+    let state = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: at_m },
+        grounded: true,
+        ..ActorState::default()
+    };
+    let handle = arena.sim.actors.spawn(Actor::new(kind, state)).expect("zombie room");
+    let mut mob = Mob::new(sight, hunt, arena.shared.options.content.tick_hz, None, None, arena.sim.ran);
+    let place = arena.sim.actors.get(player).expect("player").state.position;
+    mob.hunt.as_mut().expect("zombie hunts").target = Some(Target { handle: player, last_seen: place, ticks_unseen: 0 });
+    arena.sim.mobs.insert(handle, mob);
+    handle
+}
+
+fn pick_plant_kind(arena: &Arena, pred: impl Fn(&mork_core::world::plants::PlantKind) -> bool) -> u8 {
+    let rules = arena.sim.plants.as_deref().expect("faceted plants rules");
+    let idx = rules.kinds.iter().position(pred).expect("matching plant kind exists in new-ground");
+    idx as u8
+}
+
+fn drain_builds(lane: &Lane) -> Vec<BuildOutcome> {
+    let mut out = Vec::new();
+    while let Some(dg) = lane.outbox.pop() {
+        let bytes = dg.as_slice();
+        if bytes.first().copied().and_then(Tag::from_byte) == Some(Tag::Builds) {
+            out.extend(builds_in(bytes).expect("valid Builds datagram"));
+        }
+    }
+    out
+}
+
+/// Must fail without rule (`DESIGN-obstacles.md` §4, commit 4c item 1): golden bare-wall bashing
+/// replay with plants active (cleared around the wall) matches a plants-disabled arena bit-for-bit
+/// in actor trajectories, states, wall damage, breaks, hits, and deeds.
+#[test]
+fn golden_bare_wall_bashing_replay_matches_bit_for_bit() {
+    let opt = bash_options(10, 0.2, 4, None);
+    let wood = ng_block("mork.building-blocks:wood");
+    let player_m = [6.0, 2.001, 4.25];
+    let (mut off, p_off) = flat_plant_arena(&opt, player_m, &[]);
+    let (mut on, p_on) = flat_plant_arena(&opt, player_m, &[]);
+    // Disable plant system completely in `off`; keep it active (empty around wall) in `on`.
+    off.sim.plants = None;
+    off.sim.plant_damage = None;
+
+    let mut wall_voxels = Vec::new();
+    for dz in 4..=12 {
+        for dy in 4..=8 {
+            let v = VoxelPos::new(10, dy, dz);
+            wall_voxels.push(v);
+            off.sim.edit(v, wood, &off.shared).expect("wall off").expect("laid");
+            on.sim.edit(v, wood, &on.shared).expect("wall on").expect("laid");
+        }
+    }
+
+    let z_off = [spawn_zombie_hunting(&mut off, [4.2, 2.001, 4.0], p_off), spawn_zombie_hunting(&mut off, [4.2, 2.001, 4.5], p_off)];
+    let z_on = [spawn_zombie_hunting(&mut on, [4.2, 2.001, 4.0], p_on), spawn_zombie_hunting(&mut on, [4.2, 2.001, 4.5], p_on)];
+
+    for step in 0..80 {
+        off.step_tick();
+        on.step_tick();
+        for i in 0..2 {
+            let a = off.sim.actors.get(z_off[i]).expect("off");
+            let b = on.sim.actors.get(z_on[i]).expect("on");
+            assert_eq!(a.state.position.chunk, b.state.position.chunk, "step {step} mob {i} chunk");
+            assert_eq!(
+                a.state.position.offset.map(f32::to_bits),
+                b.state.position.offset.map(f32::to_bits),
+                "step {step} mob {i} position offset bits"
+            );
+            assert_eq!(
+                a.state.velocity.map(f32::to_bits),
+                b.state.velocity.map(f32::to_bits),
+                "step {step} mob {i} velocity bits"
+            );
+            assert_eq!(a.state.yaw, b.state.yaw, "step {step} mob {i} yaw");
+            assert_eq!(a.state.grounded, b.state.grounded, "step {step} mob {i} grounded");
+            assert_eq!(
+                a.last_deed.map(|d| (d.deed, d.tick)),
+                b.last_deed.map(|d| (d.deed, d.tick)),
+                "step {step} mob {i} deed"
+            );
+        }
+        assert_eq!(off.stats().bash_hits, on.stats().bash_hits, "step {step} bash_hits");
+        assert_eq!(off.stats().bash_breaks, on.stats().bash_breaks, "step {step} bash_breaks");
+        for state in MobState::ALL {
+            assert_eq!(
+                off.stats().mob_states.of(state),
+                on.stats().mob_states.of(state),
+                "step {step} mob state {state:?}"
+            );
+        }
+    }
+
+    assert!(off.stats().bash_hits > 0 && off.stats().bash_breaks > 0, "hunters actually bashed and broke the wall");
+    let dmg_off = &off.sim.bashing.as_ref().expect("bashing").damage;
+    let dmg_on = &on.sim.bashing.as_ref().expect("bashing").damage;
+    for v in wall_voxels {
+        assert_eq!(off.sim.store.voxel(v), on.sim.store.voxel(v), "wall voxel {v:?}");
+        assert_eq!(dmg_off.taken(v, off.sim.ran), dmg_on.taken(v, on.sim.ran), "wall damage {v:?}");
+    }
+}
+
+/// Must fail without rule (`DESIGN-obstacles.md` §4, commit 4c item 2): stalled hunters swing at
+/// and fell both a blocking tree trunk and a blocking boulder, and block + plant breaks share the
+/// single `breaks_per_tick` cap.
+#[test]
+fn stalled_hunters_swing_at_and_fell_blocking_trunk_and_boulder_and_share_breaks_per_tick() {
+    let opt = bash_options(25, 0.2, 4, None);
+    let col = ColumnPos::new(0, 0);
+
+    // Part A: blocking row of 3 tree trunks across the hunter's path -> hunter fells one.
+    let (probe_arena, _) = flat_plant_arena(&opt, [6.5, 2.001, 4.25], &[]);
+    let trunk_kind = pick_plant_kind(&probe_arena, |k| k.tree && k.height_mm >= 4_000 && k.toughness.threshold < 25);
+    let boulder_kind =
+        pick_plant_kind(&probe_arena, |k| !k.tree && k.flat_top() && k.height_mm >= 700 && k.toughness.threshold < 25);
+    drop(probe_arena);
+
+    let trunks = [
+        (PlantId::new(col, 0), synthetic_plant(4.5, 3.35, 2.0, trunk_kind)),
+        (PlantId::new(col, 1), synthetic_plant(4.5, 4.25, 2.0, trunk_kind)),
+        (PlantId::new(col, 2), synthetic_plant(4.5, 5.15, 2.0, trunk_kind)),
+    ];
+    let (mut arena, player) = flat_plant_arena(&opt, [6.5, 2.001, 4.25], &trunks);
+    let _z = spawn_zombie_hunting(&mut arena, [3.1, 2.001, 4.25], player);
+    for _ in 0..240 {
+        arena.step_tick();
+        if arena.sim.plant_removals.mask(col) != 0 {
+            break;
+        }
+    }
+    assert_ne!(arena.sim.plant_removals.mask(col), 0, "stalled hunter must fell blocking trunk");
+    assert!(arena.stats().bash_hits > 0 && arena.stats().bash_breaks > 0);
+
+    // Part B: blocking row of boulders across the hunter's path -> hunter fells one.
+    let boulders = [
+        (PlantId::new(col, 0), synthetic_plant(4.5, 2.8, 2.0, boulder_kind)),
+        (PlantId::new(col, 1), synthetic_plant(4.5, 4.25, 2.0, boulder_kind)),
+        (PlantId::new(col, 2), synthetic_plant(4.5, 5.7, 2.0, boulder_kind)),
+    ];
+    let (mut arena_b, player_b) = flat_plant_arena(&opt, [7.2, 2.001, 4.25], &boulders);
+    let _zb = spawn_zombie_hunting(&mut arena_b, [2.2, 2.001, 4.25], player_b);
+    for _ in 0..260 {
+        arena_b.step_tick();
+        if arena_b.sim.plant_removals.mask(col) != 0 {
+            break;
+        }
+    }
+    assert_ne!(arena_b.sim.plant_removals.mask(col), 0, "stalled hunter must fell blocking boulder");
+
+    // Part C: shared `breaks_per_tick = 1` cap between a block and a plant (tested in both orders).
+    let cap_opt = bash_options(500, 0.2, 1, None);
+    let wood = ng_block("mork.building-blocks:wood");
+    let trunk_id = PlantId::new(col, 0);
+    let (mut cap_arena, cap_player) =
+        flat_plant_arena(&cap_opt, [6.5, 2.001, 4.25], &[(trunk_id, synthetic_plant(4.5, 4.25, 2.0, trunk_kind))]);
+    let z1 = spawn_zombie_hunting(&mut cap_arena, [3.0, 2.001, 4.25], cap_player);
+    let wall_a = VoxelPos::new(10, 4, 8);
+    let wall_b = VoxelPos::new(10, 5, 8);
+    cap_arena.sim.edit(wall_a, wood, &cap_arena.shared).expect("wall_a").expect("laid");
+    cap_arena.sim.edit(wall_b, wood, &cap_arena.shared).expect("wall_b").expect("laid");
+
+    // Order 1: block break fills the 1-per-tick cap -> plant break on same tick is refused (`false`).
+    assert!(cap_arena.sim.hit(&cap_arena.shared, z1, BashTarget::Block(wall_a), 500), "first break fits cap");
+    assert!(!cap_arena.sim.hit(&cap_arena.shared, z1, BashTarget::Plant(trunk_id), 500), "second break hits shared cap");
+    assert_eq!(cap_arena.sim.bashing.as_ref().expect("bashing").due.len(), 1);
+    cap_arena.sim.break_due(&cap_arena.shared);
+    assert_eq!(cap_arena.sim.store.voxel(wall_a).block(), AIR, "queued block broke");
+    assert_eq!(cap_arena.sim.plant_removals.mask(col), 0, "deferred plant stays standing");
+
+    // Order 2: plant break fills the 1-per-tick cap -> block break on same tick is refused (`false`).
+    assert!(cap_arena.sim.hit(&cap_arena.shared, z1, BashTarget::Plant(trunk_id), 500), "plant break fits cap");
+    assert!(!cap_arena.sim.hit(&cap_arena.shared, z1, BashTarget::Block(wall_b), 500), "block break hits shared cap");
+    assert_eq!(cap_arena.sim.bashing.as_ref().expect("bashing").due.len(), 1);
+    cap_arena.sim.break_due(&cap_arena.shared);
+    assert_ne!(cap_arena.sim.plant_removals.mask(col) & (1 << trunk_id.cell), 0, "queued plant broke");
+    assert_eq!(cap_arena.sim.store.voxel(wall_b).block(), wood, "deferred block stays standing");
+}
+
+/// Must fail without rule (`DESIGN-obstacles.md` §4, commit 4c item 3): a hunter already within
+/// `arrive_m` of its target with a trunk standing on the line between them enters `Blocked` after
+/// `stuck_s` (instead of staying in `AtPlayer` forever) and fells the trunk.
+#[test]
+fn at_reach_hunter_touching_trunk_on_line_enters_blocked_after_stuck_s_and_fells_it() {
+    let opt = bash_options(25, 0.2, 4, Some(2.2));
+    let col = ColumnPos::new(0, 0);
+    let (probe, _) = flat_plant_arena(&opt, [5.0, 2.001, 4.25], &[]);
+    let trunk_kind = pick_plant_kind(&probe, |k| k.tree && k.height_mm >= 4_000 && k.toughness.threshold < 25);
+    drop(probe);
+
+    let trunk_id = PlantId::new(col, 0);
+    let (mut arena, player) =
+        flat_plant_arena(&opt, [5.0, 2.001, 4.25], &[(trunk_id, synthetic_plant(4.25, 4.25, 2.0, trunk_kind))]);
+    // Distance from zombie (3.55) to player (5.0) is 1.45 m <= arrive_m (2.2 m), trunk right between them.
+    let _z = spawn_zombie_hunting(&mut arena, [3.55, 2.001, 4.25], player);
+
+    let mut saw_blocked = false;
+    for _ in 0..240 {
+        let before_blocked = arena.stats().mob_states.of(MobState::Blocked);
+        arena.step_tick();
+        if arena.stats().mob_states.of(MobState::Blocked) > before_blocked {
+            saw_blocked = true;
+        }
+        if (arena.sim.plant_removals.mask(col) & (1 << trunk_id.cell)) != 0 {
+            break;
+        }
+    }
+    assert!(saw_blocked, "at-reach hunter blocked by trunk on line must enter MobState::Blocked");
+    assert_ne!(
+        arena.sim.plant_removals.mask(col) & (1 << trunk_id.cell),
+        0,
+        "at-reach hunter must fell the trunk on the line to its target"
+    );
+}
+
+/// Must fail without rule (`DESIGN-obstacles.md` §4, commit 4c item 4): eight hunters packed against
+/// a brick wall with a tree trunk off to their side never swing at the side trunk despite sideways
+/// pack push.
+#[test]
+fn eight_hunters_at_brick_wall_with_side_trunk_never_swing_at_trunk() {
+    let opt = bash_options(20, 0.2, 4, None);
+    let brick = ng_block("mork.building-blocks:brick");
+    let col = ColumnPos::new(0, 0);
+    let (probe, _) = flat_plant_arena(&opt, [6.5, 2.001, 4.25], &[]);
+    let trunk_kind = pick_plant_kind(&probe, |k| k.tree && k.height_mm >= 4_000 && k.toughness.threshold < 20);
+    drop(probe);
+
+    // Side trunk at (4.35, 5.55) sits sideways (~90 deg off the +X heading to the player at (6.5, 4.25)).
+    let side_trunk = PlantId::new(col, 0);
+    let (mut arena, player) =
+        flat_plant_arena(&opt, [6.5, 2.001, 4.25], &[(side_trunk, synthetic_plant(4.35, 5.55, 2.0, trunk_kind))]);
+    for dz in 2..=14 {
+        for dy in 4..=8 {
+            arena.sim.edit(VoxelPos::new(10, dy, dz), brick, &arena.shared).expect("brick").expect("laid");
+        }
+    }
+    let starts = [
+        [4.35, 2.001, 3.65],
+        [4.35, 2.001, 4.05],
+        [4.35, 2.001, 4.45],
+        [4.35, 2.001, 4.85],
+        [3.75, 2.001, 3.65],
+        [3.75, 2.001, 4.05],
+        [3.75, 2.001, 4.45],
+        [3.75, 2.001, 4.85],
+    ];
+    for pos in starts {
+        spawn_zombie_hunting(&mut arena, pos, player);
+    }
+
+    for _ in 0..160 {
+        arena.step_tick();
+    }
+    assert!(arena.stats().bash_hits > 0, "packed hunters actually bashed the brick wall");
+    assert_eq!(
+        arena.sim.plant_damage.as_ref().expect("plant_damage").taken(side_trunk, arena.sim.ran),
+        0,
+        "side trunk beside brick wall must take zero damage despite 8-zombie pack push"
+    );
+    assert_eq!(arena.sim.plant_removals.mask(col), 0, "side trunk must stay standing");
+}
+
+/// Must fail without rule (`DESIGN-obstacles.md` §4, commit 4c item 5): eight hunters packed against
+/// trunks directly in their way still swing at and fell them despite pack push breaking contact.
+#[test]
+fn eight_hunters_at_trunk_in_their_way_fell_it_despite_pack_push() {
+    let opt = bash_options(25, 0.2, 4, None);
+    let col = ColumnPos::new(0, 0);
+    let (probe, _) = flat_plant_arena(&opt, [6.8, 2.001, 4.25], &[]);
+    let trunk_kind = pick_plant_kind(&probe, |k| k.tree && k.height_mm >= 4_000 && k.toughness.threshold < 25);
+    drop(probe);
+
+    let trunks = [
+        (PlantId::new(col, 0), synthetic_plant(4.6, 3.35, 2.0, trunk_kind)),
+        (PlantId::new(col, 1), synthetic_plant(4.6, 4.25, 2.0, trunk_kind)),
+        (PlantId::new(col, 2), synthetic_plant(4.6, 5.15, 2.0, trunk_kind)),
+    ];
+    let (mut arena, player) = flat_plant_arena(&opt, [6.8, 2.001, 4.25], &trunks);
+    let starts = [
+        [3.9, 2.001, 3.65],
+        [3.9, 2.001, 4.05],
+        [3.9, 2.001, 4.45],
+        [3.9, 2.001, 4.85],
+        [3.2, 2.001, 3.65],
+        [3.2, 2.001, 4.05],
+        [3.2, 2.001, 4.45],
+        [3.2, 2.001, 4.85],
+    ];
+    for pos in starts {
+        spawn_zombie_hunting(&mut arena, pos, player);
+    }
+
+    for _ in 0..240 {
+        arena.step_tick();
+        if arena.sim.plant_removals.mask(col) != 0 {
+            break;
+        }
+    }
+    assert_ne!(arena.sim.plant_removals.mask(col), 0, "8 packed hunters must fell a trunk standing in their way");
+}
+
+/// Must fail without rule (`DESIGN-obstacles.md` §4, commit 4c item 6): a hunter in `UnderOrOver`
+/// targets and fells BOTH a flat-top rock perch (B2) and a tree perch (H5) standing under the
+/// target's feet.
+#[test]
+fn under_or_over_targets_both_rock_and_tree_perches_under_target_feet() {
+    let opt = bash_options(25, 0.2, 4, None);
+    let brick = ng_block("mork.building-blocks:brick");
+    let col = ColumnPos::new(0, 0);
+    let (probe, _) = flat_plant_arena(&opt, [4.25, 2.001, 4.25], &[]);
+    let boulder_kind =
+        pick_plant_kind(&probe, |k| !k.tree && k.flat_top() && k.height_mm >= 900 && k.toughness.threshold < 25);
+    let boulder_h_m = f32::from(probe.sim.plants.as_deref().unwrap().kind(boulder_kind).height_mm) / 1000.0;
+    let tree_kind = pick_plant_kind(&probe, |k| k.tree && k.height_mm >= 2_000 && k.toughness.threshold < 25);
+    drop(probe);
+
+    // Part A (B2): player perched on top of a flat-top boulder; hunter at ground level beside it.
+    let rock_id = PlantId::new(col, 0);
+    let (mut arena_r, player_r) = flat_plant_arena(
+        &opt,
+        [4.25, 2.0 + boulder_h_m + 0.002, 4.25],
+        &[(rock_id, synthetic_plant(4.25, 4.25, 2.0, boulder_kind))],
+    );
+    let _zr = spawn_zombie_hunting(&mut arena_r, [2.75, 2.001, 4.25], player_r);
+    let mut saw_under_rock = false;
+    for _ in 0..260 {
+        let before = arena_r.stats().mob_states.of(MobState::UnderOrOver);
+        arena_r.step_tick();
+        if arena_r.stats().mob_states.of(MobState::UnderOrOver) > before {
+            saw_under_rock = true;
+        }
+        if (arena_r.sim.plant_removals.mask(col) & (1 << rock_id.cell)) != 0 {
+            break;
+        }
+    }
+    assert!(saw_under_rock, "hunter below player on boulder must enter UnderOrOver");
+    assert_ne!(arena_r.sim.plant_removals.mask(col) & (1 << rock_id.cell), 0, "hunter must fell rock perch (B2)");
+
+    // Part B (H5): player perched on a brick block at y = 5.0 m directly over a tree trunk spanning
+    // y = 2.0..>=4.0 m; brick platform is above zombie reach while the tree trunk is in reach.
+    let tree_id = PlantId::new(col, 1);
+    let (mut arena_t, player_t) = flat_plant_arena(
+        &opt,
+        [4.25, 5.002, 4.25],
+        &[(tree_id, synthetic_plant(4.25, 4.25, 2.0, tree_kind))],
+    );
+    arena_t.sim.edit(VoxelPos::new(8, 9, 8), brick, &arena_t.shared).expect("perch").expect("laid");
+    let _zt = spawn_zombie_hunting(&mut arena_t, [3.45, 2.001, 4.25], player_t);
+    let mut saw_under_tree = false;
+    for _ in 0..260 {
+        let before = arena_t.stats().mob_states.of(MobState::UnderOrOver);
+        arena_t.step_tick();
+        if arena_t.stats().mob_states.of(MobState::UnderOrOver) > before {
+            saw_under_tree = true;
+        }
+        if (arena_t.sim.plant_removals.mask(col) & (1 << tree_id.cell)) != 0 {
+            break;
+        }
+    }
+    assert!(saw_under_tree, "hunter below player over tree trunk must enter UnderOrOver");
+    assert_ne!(arena_t.sim.plant_removals.mask(col) & (1 << tree_id.cell), 0, "hunter must fell tree perch (H5)");
+}
+
+/// Must fail without rule (`DESIGN-obstacles.md` §4, commit 4c item 7): player unarmed plant strike
+/// returns `BuildOutcome::Struck { stage }` (1..=3, no chunk version, no predicted removal), obeys
+/// the 0.5 s cooldown (`Denied::Taken`), fells into `FellingPool` (`BuildOutcome::Felled`), returns
+/// `BuildOutcome::Unstored` without dropping accumulated damage when `FellingPool` is full, and
+/// evicting 513 damaged plants never evicts `bashing.damage`.
+#[test]
+fn player_unarmed_strike_returns_struck_obeys_cooldown_and_fells_to_felling_pool() {
+    let opt = new_ground_options(32, 32);
+    let mut arena = Arena::on(&opt, Block::allocate(&opt, &[], &[]));
+    let rules = arena.sim.plants.as_deref().expect("plants rules").clone();
+    let player_kind = arena.shared.options.habitus_table.player_kind();
+    let hab = *arena.shared.options.habitus_table.of(player_kind).expect("player habitus");
+    let tick_hz = arena.shared.options.content.tick_hz;
+    let cooldown_ticks = (0.5_f32 * f32::from(tick_hz)).ceil() as u64;
+
+    // Helper: find a real standing plant in `new-ground` whose durability takes >= 3 player strikes
+    // (strength 10) and a clear spot to stand and strike it from.
+    let find_strikeable = |arena: &mut Arena, skip_col: Option<ColumnPos>| -> (PlantId, Plant, MorkPosition, Look) {
+        let mut chosen = None;
+        let (id, plant) = find_plant(arena, 20, |arena, id, plant| {
+            if Some(id.column) == skip_col {
+                return false;
+            }
+            let kind = rules.kind(plant.kind);
+            if !kind.tree || kind.toughness.threshold >= 10 || kind.toughness.durability < 30 {
+                return false;
+            }
+            let centre = plant.centre_units();
+            let base_y = plant.base_y_units(kind);
+            let r_p = i64::from(kind.radius_units());
+            let stand_dist = r_p + i64::from(facets::METRE); // 1 m outside trunk radius
+            let stand_pos = pos_from_units(centre[0] - stand_dist, base_y + i64::from(facets::METRE) / 4, centre[1]);
+            let support = plant.support_voxel();
+            load_real_chunks(arena, support.chunk(), 1);
+            load_real_chunks(arena, ChunkPos::new(stand_pos.chunk[0], stand_pos.chunk[1], stand_pos.chunk[2]), 1);
+            let st = ActorState { position: stand_pos, grounded: true, ..ActorState::default() };
+            let aim_y = base_y + (i64::from(kind.height_mm) * i64::from(facets::METRE) / 1000).min(i64::from(facets::METRE) * 2) / 2;
+            let target_pos = pos_from_units(centre[0], aim_y, centre[1]);
+            let eye = MorkPosition::default().to(&stand_pos);
+            let eye_y = eye[1] + hab.eye_height;
+            let tgt = MorkPosition::default().to(&target_pos);
+            let Some(look) = Look::along([tgt[0] - eye[0], tgt[1] - eye_y, tgt[2] - eye[2]]) else {
+                return false;
+            };
+            let ground = FacetGround::new(&arena.sim.residency, &arena.sim.store, Some(&rules), &arena.sim.plant_removals);
+            if judge_strike_plant(&hab, &arena.shared.options.blocks, id, look, &st, &ground, |p| {
+                arena.sim.residency.voxel(p)
+            })
+            .is_ok()
+            {
+                chosen = Some((stand_pos, look));
+                true
+            } else {
+                false
+            }
+        });
+        let (pos, look) = chosen.expect("chosen");
+        (id, plant, pos, look)
+    };
+
+    let (id, plant, stand_pos, look) = find_strikeable(&mut arena, None);
+    let kind = *rules.kind(plant.kind);
+    let player = arena
+        .sim
+        .actors
+        .spawn(Actor::new(player_kind, ActorState { position: stand_pos, grounded: true, ..ActorState::default() }))
+        .expect("spawn player");
+    arena.sim.clients[0].seat = super::Seat::Occupied;
+    arena.sim.clients[0].actor = Some(player);
+
+    let mut seq = 0u32;
+    let mut send_strike = |arena: &mut Arena, id: PlantId, look: Look, advance_ticks: u64| -> Vec<BuildOutcome> {
+        for _ in 1..advance_ticks {
+            arena.tick += 1;
+            arena.sim.run_tick(&arena.shared, arena.tick);
+            let _ = drain_builds(&arena.shared.lanes[0]);
+            // Keep player anchored at the strike spot so gravity doesn't drift them off the slope.
+            arena.sim.actors.get_mut(player).expect("player").state =
+                ActorState { position: stand_pos, grounded: true, ..ActorState::default() };
+        }
+        seq += 1;
+        arena.tick += 1;
+        let input = Input {
+            seq,
+            placement: 0,
+            tick: arena.tick,
+            input: MoveInput::neutral(),
+            build: Some(Build::StrikePlant { plant: id, look }),
+            mode: None,
+            hand: None,
+        };
+        let _ = arena.sim.clients[0].pilot.receive(input, arena.tick, arena.shared.options.content.players.input_lead_ticks);
+        arena.sim.run_tick(&arena.shared, arena.tick);
+        arena.sim.actors.get_mut(player).expect("player").state =
+            ActorState { position: stand_pos, grounded: true, ..ActorState::default() };
+        drain_builds(&arena.shared.lanes[0])
+    };
+
+    // First strike -> Struck with stage in 1..=3, plant still standing, zero chunk edits.
+    let out1 = send_strike(&mut arena, id, look, 1);
+    let first_stage = match out1.as_slice() {
+        [BuildOutcome::Struck { seq: s, stage }] if *s == seq => *stage,
+        other => panic!("expected Struck on first blow, got {other:?}"),
+    };
+    assert!((1..=3).contains(&first_stage), "stage in 1..=3 (got {first_stage})");
+    assert_eq!(arena.sim.plant_removals.mask(id.column), 0, "Struck must not remove plant");
+    assert_eq!(arena.sim.store.edited_chunks(), 0, "Struck must not touch chunk store");
+
+    // Immediate next-tick strike within 0.5 s cooldown -> Denied::Taken, damage unchanged.
+    let dmg_after_1 = arena.sim.plant_damage.as_ref().expect("plant_damage").taken(id, arena.sim.ran);
+    let out_cool = send_strike(&mut arena, id, look, 1);
+    assert_eq!(out_cool, vec![BuildOutcome::Denied { seq, reason: Denied::Taken }], "cooldown refuses rapid strike");
+    assert_eq!(
+        arena.sim.plant_damage.as_ref().expect("plant_damage").taken(id, arena.sim.ran),
+        dmg_after_1,
+        "denied cooldown strike deals no damage"
+    );
+
+    // Continue striking every `cooldown_ticks` until felled; stages advance monotonically, final blow is Felled.
+    let mut max_stage = first_stage;
+    let mut felled_ver = None;
+    let strikes_needed = kind.toughness.durability.div_ceil(10);
+    for _ in 0..(strikes_needed + 2) {
+        let out = send_strike(&mut arena, id, look, cooldown_ticks);
+        match out.as_slice() {
+            [BuildOutcome::Struck { stage, .. }] => {
+                assert!(*stage >= max_stage && *stage <= 3, "stages progress monotonically: {max_stage} -> {stage}");
+                max_stage = *stage;
+            }
+            [BuildOutcome::Felled { column_version, .. }] => {
+                felled_ver = Some(*column_version);
+                break;
+            }
+            other => panic!("unexpected strike outcome: {other:?}"),
+        }
+    }
+    let ver = felled_ver.expect("tree must fell within durability/10 strikes");
+    assert_eq!(ver, arena.sim.column_state(id.column).version, "Felled carries live unified column version");
+    assert_ne!(arena.sim.plant_removals.mask(id.column) & (1 << id.cell), 0, "plant marked removed");
+    assert_eq!(arena.sim.plant_removals.entry(id.column).expect("entry").pool, Pool::FellingPool);
+    assert_eq!(arena.sim.plant_damage.as_ref().expect("plant_damage").taken(id, arena.sim.ran), 0, "damage cleared on fell");
+
+    // Part B: when `FellingPool` is full, the felling blow returns `BuildOutcome::Unstored` while
+    // preserving accumulated damage and keeping the plant standing.
+    let full_opt = new_ground_options(32, 2);
+    let mut full_arena = Arena::on(&full_opt, Block::allocate(&full_opt, &[], &[]));
+    let (u_id, u_plant, u_pos, u_look) = find_strikeable(&mut full_arena, None);
+    let u_kind = *rules.kind(u_plant.kind);
+    for i in 0..full_arena.sim.plant_removals.felling_cap() {
+        let other = ColumnPos::new(u_id.column.x + 200 + i as i32, u_id.column.z);
+        full_arena.sim.plant_removals.remove(PlantId::new(other, 0), Pool::FellingPool).expect("fill felling pool");
+    }
+    let u_player = full_arena
+        .sim
+        .actors
+        .spawn(Actor::new(player_kind, ActorState { position: u_pos, grounded: true, ..ActorState::default() }))
+        .expect("spawn u_player");
+    full_arena.sim.clients[0].seat = super::Seat::Occupied;
+    full_arena.sim.clients[0].actor = Some(u_player);
+    // Pre-damage to one blow short of felling.
+    let pre = u_kind.toughness.durability.saturating_sub(10).max(u_kind.toughness.threshold + 1);
+    let _ = full_arena
+        .sim
+        .plant_damage
+        .as_mut()
+        .expect("plant_damage")
+        .hit(u_id, pre, Some(u_kind.toughness), full_arena.sim.ran);
+    let before_taken = full_arena.sim.plant_damage.as_ref().expect("plant_damage").taken(u_id, full_arena.sim.ran);
+    assert!(before_taken > 0);
+    full_arena.tick += 1;
+    let _ = full_arena.sim.clients[0].pilot.receive(
+        Input {
+            seq: 1,
+            placement: 0,
+            tick: full_arena.tick,
+            input: MoveInput::neutral(),
+            build: Some(Build::StrikePlant { plant: u_id, look: u_look }),
+            mode: None,
+            hand: None,
+        },
+        full_arena.tick,
+        full_arena.shared.options.content.players.input_lead_ticks,
+    );
+    full_arena.sim.run_tick(&full_arena.shared, full_arena.tick);
+    assert_eq!(
+        drain_builds(&full_arena.shared.lanes[0]),
+        vec![BuildOutcome::Unstored { seq: 1 }],
+        "full FellingPool must return BuildOutcome::Unstored"
+    );
+    assert_eq!(full_arena.sim.plant_removals.mask(u_id.column), 0, "Unstored leaves plant standing");
+    assert_eq!(
+        full_arena.sim.plant_damage.as_ref().expect("plant_damage").taken(u_id, full_arena.sim.ran),
+        before_taken,
+        "Unstored preserves accumulated plant damage"
+    );
+
+    // Part C: evicting 513 damaged plants in `plant_damage` (capacity 512) never evicts `bashing.damage`.
+    let wall_vox = VoxelPos::new(10, 5, 10);
+    let tough = mork_core::content::Toughness { threshold: 5, durability: 100 };
+    let ran = arena.sim.ran;
+    let _ = arena.sim.bashing.as_mut().expect("bashing").damage.hit(wall_vox, 20, Some(tough), ran);
+    assert_eq!(arena.sim.bashing.as_ref().expect("bashing").damage.taken(wall_vox, ran), 20);
+    let pd = arena.sim.plant_damage.as_mut().expect("plant_damage");
+    for i in 0..513_i32 {
+        let pid = PlantId::new(ColumnPos::new(1000 + i, 0), 0);
+        let _ = pd.hit(pid, 10, Some(tough), ran);
+    }
+    assert_eq!(pd.taken(PlantId::new(ColumnPos::new(1000, 0), 0), ran), 0, "513th plant evicts oldest plant entry");
+    assert_eq!(pd.taken(PlantId::new(ColumnPos::new(1512, 0), 0), ran), 10, "newest plant retained");
+    assert_eq!(
+        arena.sim.bashing.as_ref().expect("bashing").damage.taken(wall_vox, ran),
+        20,
+        "evicting 513 plants must never evict bashing.damage"
+    );
 }

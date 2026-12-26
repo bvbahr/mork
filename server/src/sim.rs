@@ -16,15 +16,15 @@ use std::time::Duration;
 use std::time::Instant;
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::build::{Build, Denied, EditPlan, MAX_EDIT_VOXELS, judge, plan_faceted};
+use mork_core::build::{Build, Denied, EditPlan, MAX_EDIT_VOXELS, judge, judge_strike_plant, plan_faceted};
 use mork_core::content::{
     HerdSeed, HerdTable, HuntTable, KindSight, LightContent, LightShape, MAX_PLAYERS, MAX_PREDICTED_BUILDS,
     MORK_MAX_ACTOR_KINDS, MorkHabitus, MorkHabitusTable, ServerConfig,
 };
 use mork_core::movement::facets;
 use mork_core::movement::{
-    ActorState, Ladders, MorkModeAdmission, MorkMovementMode, MoveInput, held_to_speeds, jump_clears_step,
-    overlaps_solid, step, step_seconds, stepping_mode, walking,
+    ActorState, Ladders, MorkModeAdmission, MorkMovementMode, MoveInput, duration_ticks, held_to_speeds,
+    jump_clears_step, overlaps_solid, step, step_seconds, stepping_mode, walking,
 };
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
@@ -44,7 +44,7 @@ use mork_core::world::hash::fnv1a_step;
 use mork_core::world::light::{ActorBox, Body, SkyLevels};
 use mork_core::world::perception::{BodyLight, Verdict, Viewer};
 use mork_core::world::plants::{
-    CELLS_PER_COLUMN, ColumnPlants, Plant, PlantId, PlantRemovalError, PlantRemovalStore, PlantRules, Pool,
+    CELLS_PER_COLUMN, ColumnPlants, Plant, PlantId, PlantKind, PlantRemovalError, PlantRemovalStore, PlantRules, Pool,
 };
 use mork_core::world::sky::{
     ColumnEdit, MAX_COLUMN_PAYLOAD_BYTES, SEEDED_HEIGHTS_HASH, SkyStore, UNTOUCHED, encode_column_payload,
@@ -85,6 +85,13 @@ use crate::told::{Outbox, Sender};
 
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
 const STOP_POLL: Duration = Duration::from_millis(50);
+
+/// Separate unsaved LRU capacity and decay for standing-plant damage (`DESIGN-obstacles.md` §3).
+const PLANT_DAMAGE_CAPACITY: usize = 512;
+const PLANT_DAMAGE_DECAY_S: u64 = 60;
+/// Unarmed player plant strike strength and per-actor cooldown (`DESIGN-obstacles.md` §3).
+const PLANT_STRIKE_STRENGTH: u32 = 10;
+const PLANT_STRIKE_COOLDOWN_S: f32 = 0.5;
 
 /// The desk can count ticks over a recent interval without confusing skipped periods with lost
 /// datagrams. Keep the last completed numbers and the exclusive lower bound they still cover.
@@ -218,6 +225,8 @@ struct Client {
     sender: Sender,
     /// The damaged blocks the client is told of.
     cracks: CrackSet,
+    /// `Sim::ran` tick of the client's last accepted unarmed plant strike (for the 0.5 s cooldown).
+    last_plant_strike: Option<u64>,
 }
 
 /// How many chunks and columns one client may follow at most.
@@ -263,6 +272,7 @@ impl Client {
             pilot: Pilot::new(input_room),
             sender: Sender::new(most.told, most.expiry_ticks, most.close_turn_ticks, most.actors),
             cracks: CrackSet::new(),
+            last_plant_strike: None,
             subscriptions: vec![Subscription { pos: ChunkPos::new(0, 0, 0), base_hash: None }; most.chunks]
                 .into_boxed_slice(),
             len: 0,
@@ -297,6 +307,7 @@ impl Client {
         self.actor = None;
         self.sender.reset();
         self.cracks.clear();
+        self.last_plant_strike = None;
         self.character = None;
         self.pilot.reset();
         self.len = 0;
@@ -583,6 +594,10 @@ impl facets::Ground for FacetGround<'_> {
         if let Some(test) = self.test_plants {
             return Some(if at == test.col { test.plants } else { ColumnPlants::EMPTY });
         }
+        #[cfg(test)]
+        if let Some(col) = self.residency.test_plants_column(at, self.removals.map_or(0, |r| r.mask(at))) {
+            return Some(col);
+        }
         let (Some(squares), Some(rules)) = (self.squares, self.rules) else {
             return Some(ColumnPlants::EMPTY);
         };
@@ -615,6 +630,9 @@ pub(crate) struct Sim {
     edits: TickEdits,
     /// The damage blocks have taken and what hits are dealt by, where a kind bashes.
     bashing: Option<Bashing>,
+    /// Separate unsaved LRU of standing-plant damage (512 entries, 60 s decay) on faceted worlds
+    /// with plants; `None` (0 bytes) on non-faceted worlds.
+    plant_damage: Option<damage::PlantDamage>,
     /// Fixed table of herds, where a kind takes part in herds.
     herds: Option<herds::Herds>,
     /// What a tick's digests are written into.
@@ -739,6 +757,8 @@ impl Sim {
         Self {
             reduced: Reduced::new(&store, edits),
             bashing: Bashing::of(content, &options.hunt_table, &options.toughness),
+            plant_damage: (faceted && options.plants.is_some())
+                .then(|| damage::PlantDamage::new(PLANT_DAMAGE_CAPACITY, PLANT_DAMAGE_DECAY_S * u64::from(content.tick_hz))),
             herds: herds::Herds::of(content, &options.herd_table),
             store,
             plant_removals,
@@ -825,6 +845,7 @@ impl Sim {
             + Generator::heap_bytes()
             + TickEdits::bytes(tick_edits(content, hunt, false))
             + Bashing::bytes(content, hunt)
+            + if has_plants { damage::PlantDamage::bytes(PLANT_DAMAGE_CAPACITY) } else { 0 }
             + herds::Herds::bytes(content, herd)
             + ActorTable::bytes(content.capacity.actors as usize)
             + Interest::bytes(content.capacity.actors as usize)
@@ -2025,9 +2046,19 @@ impl Sim {
         col.iter(column).find(|(_, plant)| plant.support_voxel() == at)
     }
 
-    /// Marks `id` removed in `pool`, records the live `PlantEdit` for clients, wakes reduced-tier
-    /// mobs whose box overlapped the plant, and rechecks grounding on every overlapping actor so an
-    /// actor standing on a removed rock cannot jump on the next tick (`DESIGN-obstacles.md` §4).
+    /// Looks up a standing plant and its kind in the current resident ground.
+    pub(super) fn standing_plant(&self, id: PlantId) -> Option<(Plant, PlantKind)> {
+        let rules = self.plants.as_deref()?;
+        let ground = FacetGround::new(&self.residency, &self.store, Some(rules), &self.plant_removals);
+        let col = facets::Ground::plant_column(&ground, id.column)?;
+        let (_, plant) = col.iter(id.column).find(|&(found, _)| found == id)?;
+        Some((plant, *rules.kind(plant.kind)))
+    }
+
+    /// Marks `id` removed in `pool`, clears its damage entry, records the live `PlantEdit` for
+    /// clients, wakes reduced-tier mobs whose box overlapped the plant, and rechecks grounding on
+    /// every overlapping actor so an actor standing on a removed rock cannot jump on the next tick
+    /// (`DESIGN-obstacles.md` §4).
     pub(super) fn remove_plant(
         &mut self,
         id: PlantId,
@@ -2038,6 +2069,9 @@ impl Sim {
         let Some(event) = self.plant_removals.remove(id, pool)? else {
             return Ok(None);
         };
+        if let Some(damage) = self.plant_damage.as_mut() {
+            damage.clear(id);
+        }
         self.residency.refresh_column_plants(id.column, &self.store, self.plants.as_deref(), &self.plant_removals);
         let sky_state = self.sky.state(id.column);
         let version = sky_state.version.checked_add(event.version).ok_or(PlantRemovalError::VersionExhausted)?;
@@ -2617,9 +2651,13 @@ impl Sim {
         // elsewhere.
         let built = due.build.and_then(|(seq, build)| {
             let told = ActorState { position: told_position(&state.position), ..state };
-            let outcome = self.build(habitus, &told, seq, build, shared);
+            let outcome = self.build(seat, habitus, &told, seq, build, shared);
             self.clients[seat].pilot.record_outcome(tick, outcome);
-            matches!(outcome, BuildOutcome::Landed { .. }).then_some(build)
+            matches!(
+                outcome,
+                BuildOutcome::Landed { .. } | BuildOutcome::Struck { .. } | BuildOutcome::Felled { .. }
+            )
+            .then_some(build)
         });
         // Refresh state after `self.build`: removing a plant the player stands on clears
         // `grounded` immediately so they cannot jump on the same tick (`DESIGN-obstacles.md` §4).
@@ -2664,6 +2702,7 @@ impl Sim {
     /// by its reason.
     fn build(
         &mut self,
+        seat: usize,
         habitus: &MorkHabitus,
         actor: &ActorState,
         seq: u32,
@@ -2671,6 +2710,58 @@ impl Sim {
         shared: &Shared,
     ) -> BuildOutcome {
         let options = &shared.options;
+        if let Build::StrikePlant { plant: id, look } = build {
+            if !self.store.worldgen().is_faceted() || self.plants.is_none() {
+                shared.stats.build_denied(Denied::Empty);
+                return BuildOutcome::Denied { seq, reason: Denied::Empty };
+            }
+            let cooldown = duration_ticks(PLANT_STRIKE_COOLDOWN_S, options.content.tick_hz);
+            let ran = self.ran;
+            if self.clients[seat].last_plant_strike.is_some_and(|last| ran.saturating_sub(last) < cooldown) {
+                shared.stats.build_denied(Denied::Taken);
+                return BuildOutcome::Denied { seq, reason: Denied::Taken };
+            }
+            let ground = FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+            let plant = match judge_strike_plant(habitus, &options.blocks, id, look, actor, &ground, |at| {
+                self.residency.voxel(at)
+            }) {
+                Ok(plant) => plant,
+                Err(denied) => {
+                    shared.stats.build_denied(denied);
+                    return BuildOutcome::Denied { seq, reason: denied };
+                }
+            };
+            let toughness = self.plants.as_deref().expect("checked").kind(plant.kind).toughness;
+            if PLANT_STRIKE_STRENGTH <= toughness.threshold {
+                shared.stats.build_denied(Denied::Empty);
+                return BuildOutcome::Denied { seq, reason: Denied::Empty };
+            }
+            let taken_before = self.plant_damage.as_ref().map_or(0, |damage| damage.taken(id, ran));
+            if taken_before.saturating_add(PLANT_STRIKE_STRENGTH) >= toughness.durability {
+                return match self.remove_plant(id, plant, Pool::FellingPool, shared) {
+                    Ok(Some(edit)) => {
+                        self.clients[seat].last_plant_strike = Some(ran);
+                        shared.stats.build_applied(build);
+                        BuildOutcome::Felled { seq, column_version: edit.version }
+                    }
+                    Ok(None) => {
+                        shared.stats.build_denied(Denied::Empty);
+                        BuildOutcome::Denied { seq, reason: Denied::Empty }
+                    }
+                    Err(PlantRemovalError::StoreFull | PlantRemovalError::VersionExhausted) => {
+                        shared.stats.build_unstored();
+                        BuildOutcome::Unstored { seq }
+                    }
+                };
+            }
+            let damage = self.plant_damage.as_mut().expect("faceted plants carry plant_damage");
+            let hit = damage.hit(id, PLANT_STRIKE_STRENGTH, Some(toughness), ran);
+            debug_assert_eq!(hit, damage::Hit::Damaged);
+            let stage = damage.stage(id, ran).expect("damaged plant carries a stage in 1..=3");
+            self.clients[seat].last_plant_strike = Some(ran);
+            shared.stats.build_applied(build);
+            return BuildOutcome::Struck { seq, stage };
+        }
         let standing = self.actors.iter().map(|(_, other)| {
             let habitus =
                 options.habitus_table.of(other.kind).expect("an actor is only spawned of a kind the content has");
@@ -2679,7 +2770,8 @@ impl Sim {
         let residency = &self.residency;
         if self.store.worldgen().is_faceted() {
             let read = |at| residency.voxel(at);
-            let planned = plan_faceted(habitus, &options.blocks, build, actor, residency, read, standing);
+            let ground = FacetGround::new(residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+            let planned = plan_faceted(habitus, &options.blocks, build, actor, &ground, read, standing);
             return match planned {
                 Err(denied) => {
                     shared.stats.build_denied(denied);

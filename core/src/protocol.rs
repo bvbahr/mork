@@ -541,6 +541,11 @@ pub enum BuildOutcome {
     /// Every build of seq `first..=last` that the pilot held was refused on receipt and is not
     /// built.
     Refused { first: u32, last: u32 },
+    /// An unarmed strike damaged a standing plant without felling it (`stage` is 1..=3). Carries
+    /// no chunk version and no predicted removal.
+    Struck { seq: u32, stage: u8 },
+    /// An unarmed strike felled a standing plant; its column is at `column_version` after it.
+    Felled { seq: u32, column_version: u32 },
 }
 
 /// One actor as the server tells it.
@@ -1090,6 +1095,13 @@ impl<'a> Reader<'a> {
         match kind {
             BREAK if block == 0 => Some(Some(Build::Break { at, look })),
             PLACE => Some(Some(Build::Place { at, block, look })),
+            STRIKE_PLANT if block == 0 => {
+                let cell = u8::try_from(at.y)
+                    .ok()
+                    .filter(|&c| usize::from(c) < crate::world::plants::PLANTS_PER_COLUMN)?;
+                let plant = crate::world::plants::PlantId { column: ColumnPos::new(at.x, at.z), cell };
+                Some(Some(Build::StrikePlant { plant, look }))
+            }
             _ => None,
         }
     }
@@ -1281,6 +1293,10 @@ impl<'a> Reader<'a> {
             OUTCOME_UNSTORED => (value == 0).then_some(BuildOutcome::Unstored { seq }),
             OUTCOME_DROPPED => (value >= seq).then_some(BuildOutcome::Dropped { first: seq, last: value }),
             OUTCOME_REFUSED => (value >= seq).then_some(BuildOutcome::Refused { first: seq, last: value }),
+            OUTCOME_STRUCK => (1..=3)
+                .contains(&value)
+                .then(|| BuildOutcome::Struck { seq, stage: u8::try_from(value).expect("1..=3 fits u8") }),
+            OUTCOME_FELLED => (value != 0).then_some(BuildOutcome::Felled { seq, column_version: value }),
             other => {
                 let reason = denied_of_code(other)?;
                 (value == 0).then_some(BuildOutcome::Denied { seq, reason })
@@ -1361,6 +1377,8 @@ const BREAK: u8 = 1;
 const PLACE: u8 = 2;
 /// A swing at a block, which an actor's last deed alone may be: an input asks for builds only.
 const BASH: u8 = 3;
+/// An unarmed strike against a standing plant in `Input::build`; broadcast as `BREAK` on `ActorWire`.
+const STRIKE_PLANT: u8 = 4;
 /// The top bit of an actor's last deed kind byte: the actor is chasing (D-WVI7RZ4E2DOVIKAN). Its other five idle
 /// bits stay zero.
 const CHASE_FLAG: u8 = 1 << 7;
@@ -1412,6 +1430,9 @@ fn put_build(out: &mut impl BufMut, build: Option<Build>) {
         None => (NO_BUILD, VoxelPos::new(0, 0, 0), 0, [0; 3]),
         Some(Build::Break { at, look }) => (BREAK, at, 0, look.parts()),
         Some(Build::Place { at, block, look }) => (PLACE, at, block, look.parts()),
+        Some(Build::StrikePlant { plant, look }) => {
+            (STRIKE_PLANT, VoxelPos::new(plant.column.x, i32::from(plant.cell), plant.column.z), 0, look.parts())
+        }
     };
     out.put_u8(kind);
     for axis in [at.x, at.y, at.z] {
@@ -1677,6 +1698,8 @@ const OUTCOME_DENIED_TAKEN: u8 = 9;
 const OUTCOME_DENIED_OCCUPIED: u8 = 10;
 const OUTCOME_DENIED_FLOATING: u8 = 11;
 const OUTCOME_DENIED_UNSEEN: u8 = 12;
+const OUTCOME_STRUCK: u8 = 13;
+const OUTCOME_FELLED: u8 = 14;
 
 const fn denied_code(reason: Denied) -> u8 {
     match reason {
@@ -1712,6 +1735,8 @@ fn put_build_outcome(out: &mut impl BufMut, outcome: BuildOutcome) {
         BuildOutcome::Unstored { seq } => (seq, OUTCOME_UNSTORED, 0),
         BuildOutcome::Dropped { first, last } => (first, OUTCOME_DROPPED, last),
         BuildOutcome::Refused { first, last } => (first, OUTCOME_REFUSED, last),
+        BuildOutcome::Struck { seq, stage } => (seq, OUTCOME_STRUCK, u32::from(stage)),
+        BuildOutcome::Felled { seq, column_version } => (seq, OUTCOME_FELLED, column_version),
     };
     out.put_u32_le(seq);
     out.put_u8(code);
@@ -2244,6 +2269,18 @@ mod tests {
                 }),
                 mode: Some(MorkMovementMode::Walk),
             },
+            Message::Input {
+                seq: 4,
+                placement: 5,
+                tick: 5,
+                input: MoveInput::default(),
+                hand: Some(0),
+                build: Some(Build::StrikePlant {
+                    plant: crate::world::plants::PlantId::new(ColumnPos::new(-3, 7), 2),
+                    look: Look::new([1, 0, 0]).expect("a look"),
+                }),
+                mode: None,
+            },
             actors_of(actors_header(), vec![actor(1); MAX_ACTORS]),
             actors_of(ActorsHeader::default(), Vec::new()),
             Message::Actors {
@@ -2295,9 +2332,11 @@ mod tests {
             BuildOutcome::Unstored { seq: 2 },
             BuildOutcome::Dropped { first: 3, last: 5 },
             BuildOutcome::Refused { first: 6, last: u32::MAX },
+            BuildOutcome::Struck { seq: 7, stage: 2 },
+            BuildOutcome::Felled { seq: 8, column_version: 9 },
         ];
         for (at, reason) in Denied::all().into_iter().enumerate() {
-            let seq = u32::try_from(at).expect("few reasons") + 7;
+            let seq = u32::try_from(at).expect("few reasons") + 9;
             outcomes.push(BuildOutcome::Denied { seq, reason });
         }
         outcomes
@@ -2745,16 +2784,31 @@ mod tests {
         assert!(builds_in(&over_full).is_none());
         assert_eq!(Message::decode(&over_full), None);
 
-        // Every unknown outcome code (0 and 13..=255) is refused.
-        let valid_codes = OUTCOME_LANDED..=OUTCOME_DENIED_UNSEEN;
+        // Every unknown outcome code (0 and 15..=255) is refused.
+        let valid_codes = OUTCOME_LANDED..=OUTCOME_FELLED;
         for byte in 0..=u8::MAX {
-            let value = u32::from(matches!(byte, OUTCOME_LANDED | OUTCOME_DROPPED | OUTCOME_REFUSED));
+            let value = u32::from(matches!(
+                byte,
+                OUTCOME_LANDED | OUTCOME_DROPPED | OUTCOME_REFUSED | OUTCOME_STRUCK | OUTCOME_FELLED
+            ));
             let mut raw = vec![24, 1];
             raw.extend_from_slice(&1u32.to_le_bytes());
             raw.push(byte);
             raw.extend_from_slice(&value.to_le_bytes());
             assert_eq!(builds_in(&raw).is_some(), valid_codes.contains(&byte), "outcome code {byte}");
         }
+
+        // Struck with stage outside 1..=3 is refused; Felled with column_version 0 is refused.
+        for bad_stage in [0u32, 4] {
+            let mut raw = vec![24, 1];
+            raw.extend_from_slice(&1u32.to_le_bytes());
+            raw.push(OUTCOME_STRUCK);
+            raw.extend_from_slice(&bad_stage.to_le_bytes());
+            assert!(builds_in(&raw).is_none(), "struck stage {bad_stage} is refused");
+        }
+        let mut zero_felled = Message::Builds(vec![BuildOutcome::Felled { seq: 1, column_version: 1 }]).encode();
+        zero_felled[7..11].fill(0);
+        assert!(builds_in(&zero_felled).is_none(), "felled column_version 0 is refused");
 
         // seq == 0 is refused.
         let mut zero_seq = Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 1 }]).encode();
@@ -3254,6 +3308,10 @@ mod tests {
             Message::Input { seq: 1, placement: 0, tick: 1, input, hand: None, build, mode: None }.encode()
         };
         let breaking = Some(Build::Break { at: VoxelPos::new(0, 0, 0), look: Look::new([0, 0, 1]).expect("a look") });
+        let striking = Some(Build::StrikePlant {
+            plant: crate::world::plants::PlantId::new(ColumnPos::new(0, 0), 3),
+            look: Look::new([0, 0, 1]).expect("a look"),
+        });
         // The last six bytes are the look, the two before them the block, and the four before
         // those the voxel's z.
         for (what, mut bytes, from_end) in [
@@ -3261,10 +3319,18 @@ mod tests {
             ("a block without a build", input(None), 7),
             ("a look without a build", input(None), 1),
             ("a block that a break places", input(breaking), 7),
+            ("a block that a plant strike places", input(striking), 7),
         ] {
             let at = bytes.len() - from_end;
             bytes[at] = 1;
             assert_eq!(Message::decode(&bytes), None, "{what}");
+        }
+        // Cell coordinate (`at.y`, bytes `end - 16..end - 12`) must be in `0..PLANTS_PER_COLUMN`.
+        for (what, cell_bytes) in [("cell >= 4", [4, 0, 0, 4]), ("negative cell", [0xFF; 4])] {
+            let mut bad_cell = input(striking);
+            let end = bad_cell.len();
+            bad_cell[end - 16..end - 12].copy_from_slice(&cell_bytes);
+            assert_eq!(Message::decode(&bad_cell), None, "plant strike with {what}");
         }
         let mut nowhere = input(breaking);
         let end = nowhere.len();

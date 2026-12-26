@@ -393,7 +393,10 @@ fn pushed_target_with(
         held: false,
         blocked_plant: None,
     };
-    arena.sim.bash_target(&stepped, Blocked, 10)
+    match arena.sim.bash_target(&stepped, Blocked, 10) {
+        Some(super::BashTarget::Block(at)) => Some(at),
+        _ => None,
+    }
 }
 
 /// A hunter on the arena's centre beside a wall of wood a voxel to its side, along the x axis.
@@ -1773,7 +1776,7 @@ fn faceted_multi_voxel_dig_and_bash_clear_owned_slivers_atomically() {
 
     // Part A: With store capacity = 1, breaking `owner` + `sliver` across 2 unedited chunks MUST fail
     // atomically without mutating either chunk.
-    arena.sim.bashing.as_mut().expect("new-ground zombies bash").due.push(owner);
+    arena.sim.bashing.as_mut().expect("new-ground zombies bash").due.push(super::BashTarget::Block(owner));
     arena.sim.break_due(&arena.shared);
     assert_eq!(arena.sim.store.edited_chunks(), 0, "StoreFull must reject cross-border break atomically");
     assert_eq!(arena.sim.store.voxel(owner), owner_before, "owner unchanged on atomic StoreFull");
@@ -1802,7 +1805,7 @@ fn faceted_multi_voxel_dig_and_bash_clear_owned_slivers_atomically() {
         .collect();
     assert!(expected_slivers.contains(&sliver));
 
-    arena.sim.bashing.as_mut().expect("new-ground zombies bash").due.push(owner);
+    arena.sim.bashing.as_mut().expect("new-ground zombies bash").due.push(super::BashTarget::Block(owner));
     arena.sim.break_due(&arena.shared);
     assert_eq!(arena.sim.store.voxel(owner).block(), AIR, "owner cleared to AIR");
     for s in expected_slivers {
@@ -2140,13 +2143,13 @@ fn check_faceted_sliver_toughness(
         held: false,
         blocked_plant: None,
     };
-    assert_eq!(arena.sim.bash_target(&stepped_cliff, Blocked, 10), Some(owner));
+    assert_eq!(arena.sim.bash_target(&stepped_cliff, Blocked, 10), Some(super::BashTarget::Block(owner)));
     let in_sight_cliff = Stepped {
         place: MorkPosition { chunk: [0, 0, 0], offset: [4.65, 4.0, 4.25] },
         in_sight: true,
         ..stepped_cliff
     };
-    assert_eq!(arena.sim.bash_target(&in_sight_cliff, Blocked, 10), Some(owner));
+    assert_eq!(arena.sim.bash_target(&in_sight_cliff, Blocked, 10), Some(super::BashTarget::Block(owner)));
 
     let wood_owner = VoxelPos::new(9, 10, 8);
     install_faceted_field(arena, &[-1..=1, -1..=1, -1..=1], cliff_depth, |wx, wy, wz| {
@@ -2154,7 +2157,7 @@ fn check_faceted_sliver_toughness(
     });
     assert_eq!(
         arena.sim.bash_target(&stepped_cliff, Blocked, 10),
-        Some(wood_owner),
+        Some(super::BashTarget::Block(wood_owner)),
         "hopeless brick sliver must rank last behind breakable wood sliver owner {wood_owner:?}"
     );
 }
@@ -2316,7 +2319,7 @@ fn faceted_bash_dig_uses_shared_expansion_and_refuses_missing_neighbour_chunk() 
 
     let before_voxel = arena.sim.residency.voxel(edge_voxel).expect("edge voxel resident");
     let before_refused = arena.stats().bash_breaks_refused;
-    arena.sim.bashing.as_mut().expect("new-ground zombies bash").due.push(edge_voxel);
+    arena.sim.bashing.as_mut().expect("new-ground zombies bash").due.push(super::BashTarget::Block(edge_voxel));
     arena.sim.break_due(&arena.shared);
     assert_eq!(arena.sim.store.edited_chunks(), 0, "missing neighbour chunk must refuse entire bash dig");
     assert_eq!(arena.sim.residency.voxel(edge_voxel), Some(before_voxel), "edge voxel must stay untouched");
@@ -2326,7 +2329,7 @@ fn faceted_bash_dig_uses_shared_expansion_and_refuses_missing_neighbour_chunk() 
     // rule, clearing both the sliver and its solid owner atomically.
     assert_eq!(sliver_owner(&arena.sim.residency, sliver), SliverOwner::Owned(owner));
     assert_ne!(arena.sim.store.voxel(owner).block(), AIR);
-    arena.sim.bashing.as_mut().expect("bashing").due.push(sliver);
+    arena.sim.bashing.as_mut().expect("bashing").due.push(super::BashTarget::Block(sliver));
     arena.sim.break_due(&arena.shared);
     assert_eq!(arena.sim.store.voxel(owner).block(), AIR, "breaking a sliver must clear its solid owner");
     let (slx, sly, slz) = local_xyz(sliver.index());

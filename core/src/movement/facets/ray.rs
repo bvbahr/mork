@@ -68,7 +68,24 @@ pub struct PlantHit {
 pub enum PlantCast {
     Hit(PlantHit),
     Miss,
-    Unheld,
+    /// The ray entered an unheld plant column at the given distance in metres before any nearer
+    /// plant hit.
+    Unheld(f32),
+}
+
+/// Combined outcome of casting one ray against both faceted ground/blocks and standing plants.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CombinedCast {
+    /// Hit solid ground or a whole cube ahead of any standing plant.
+    Voxel(Hit),
+    /// Hit a standing plant cylinder strictly ahead of any solid voxel.
+    Plant(PlantHit),
+    /// Hit neither within reach, and every visited chunk and plant column was held.
+    Miss,
+    /// Entered an unheld voxel before hitting anything nearer.
+    Unheld(VoxelPos),
+    /// Entered an unheld plant column before hitting anything nearer.
+    UnheldPlant,
 }
 
 /// Returns the entry parameter `t_enter` in `[0.0, reach_m]` where the 2D ray
@@ -221,8 +238,97 @@ pub fn cast_plants(from: &MorkPosition, direction: [i16; 3], reach: f32, ground:
     match (best, earliest_unheld) {
         (Some((t, id)), Some(tu)) if t <= tu => PlantCast::Hit(PlantHit { id, distance: t as f32 }),
         (Some((t, id)), None) => PlantCast::Hit(PlantHit { id, distance: t as f32 }),
-        (_, Some(_)) => PlantCast::Unheld,
+        (_, Some(tu)) => PlantCast::Unheld(tu as f32),
         (None, None) => PlantCast::Miss,
+    }
+}
+
+/// Entry distance in metres along the ray `from + t * dir` into voxel `at`'s AABB, or `None` if
+/// the ray does not meet `at` within `[0, reach]`.
+#[allow(clippy::cast_precision_loss, reason = "chunk-local voxel offsets fit cleanly in f64")]
+fn ray_enters_voxel_m(from: &MorkPosition, direction: [i16; 3], reach: f32, at: VoxelPos) -> Option<f64> {
+    let raw = direction.map(f64::from);
+    let length = (raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2]).sqrt();
+    if !(length.is_finite() && length > 0.0) {
+        return None;
+    }
+    let dir = raw.map(|part| part / length);
+    let p0 = from.offset.map(f64::from);
+    let voxel_m = f64::from(VOXEL_METRES);
+    let origin_v = from.chunk.map(|c| i64::from(c) * i64::from(CHUNK_VOXELS));
+    let low = [
+        (i64::from(at.x) - origin_v[0]) as f64 * voxel_m,
+        (i64::from(at.y) - origin_v[1]) as f64 * voxel_m,
+        (i64::from(at.z) - origin_v[2]) as f64 * voxel_m,
+    ];
+    let high = low.map(|c| c + voxel_m);
+    let mut t0 = 0.0_f64;
+    let mut t1 = f64::from(reach);
+    for axis in 0..3 {
+        if dir[axis] == 0.0 {
+            if p0[axis] < low[axis] || p0[axis] > high[axis] {
+                return None;
+            }
+        } else {
+            let a = (low[axis] - p0[axis]) / dir[axis];
+            let b = (high[axis] - p0[axis]) / dir[axis];
+            t0 = t0.max(a.min(b));
+            t1 = t1.min(a.max(b));
+            if t0 > t1 {
+                return None;
+            }
+        }
+    }
+    Some(t0)
+}
+
+/// Casts a ray against both faceted ground/blocks (via `mark`) and standing plants in `ground`,
+/// returning whichever solid surface is met first. When `ground.plant_rules()` is `None`,
+/// performs no plant work beyond checking that option.
+#[must_use]
+pub fn cast_with_plants(
+    from: &MorkPosition,
+    direction: [i16; 3],
+    reach: f32,
+    ground: &impl Ground,
+    mark: impl Fn(VoxelPos) -> Option<Option<Mark>>,
+) -> CombinedCast {
+    let voxel = cast_with_marks(from, direction, reach, ground, mark);
+    let plant = cast_plants(from, direction, reach, ground);
+    match (voxel, plant) {
+        (Cast::Hit(vh), PlantCast::Hit(ph)) => {
+            if ph.distance < vh.distance {
+                CombinedCast::Plant(ph)
+            } else {
+                CombinedCast::Voxel(vh)
+            }
+        }
+        (Cast::Hit(vh), PlantCast::Unheld(tu)) => {
+            if tu <= vh.distance {
+                CombinedCast::UnheldPlant
+            } else {
+                CombinedCast::Voxel(vh)
+            }
+        }
+        (Cast::Hit(vh), PlantCast::Miss) => CombinedCast::Voxel(vh),
+        (Cast::Miss, PlantCast::Hit(ph)) => CombinedCast::Plant(ph),
+        (Cast::Miss, PlantCast::Unheld(_)) => CombinedCast::UnheldPlant,
+        (Cast::Miss, PlantCast::Miss) => CombinedCast::Miss,
+        (Cast::Unheld(at), PlantCast::Hit(ph)) => {
+            if ray_enters_voxel_m(from, direction, reach, at).is_none_or(|tv| f64::from(ph.distance) < tv) {
+                CombinedCast::Plant(ph)
+            } else {
+                CombinedCast::Unheld(at)
+            }
+        }
+        (Cast::Unheld(at), PlantCast::Unheld(tu)) => {
+            if ray_enters_voxel_m(from, direction, reach, at).is_some_and(|tv| tv <= f64::from(tu)) {
+                CombinedCast::Unheld(at)
+            } else {
+                CombinedCast::UnheldPlant
+            }
+        }
+        (Cast::Unheld(at), PlantCast::Miss) => CombinedCast::Unheld(at),
     }
 }
 
