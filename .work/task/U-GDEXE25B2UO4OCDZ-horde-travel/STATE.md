@@ -37,6 +37,7 @@ Merge after overarching review 97, then demo-hordes on the demo server with a ne
 - At a8a6f266a (2552 tests, check, analysis): trips are straight, on schedule and about the home; an hour without players moves the hordes as an hour with one far off does; saved and restarted in mid-trip and in mid-rest they go on the same, and a stopped server's clock moves nobody. Each of the ten tests was seen to fail with its rule taken out.
 - Live zombies on open ground, near and far tier, at the base game's numbers: at most 16.1 m behind on a 140 m trip (64 allowed), all within 7.2 m after the shortest rest (13.96 allowed). The same with a trip of 340 m before the test was shortened: 6.2 m after the rest.
 - Reference machine, a8a6f266a, 64 hordes on the way and 504 live zombies looked at: 0.053 ms at the 99th percentile of 0.1 (0.039 before they travelled); no case over its limit, no allocation (deploy U-GDEXE25B2UO4OCDZ-travel, herd_unfold::bench).
+- The gate of the merge, 2026-12-26, at a8a6f266a, main's code of 2a5f722e8 joined in: check 13 s, analysis 20 s, and the counted suite run 138 s of 158 on the measuring host.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

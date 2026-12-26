@@ -28,7 +28,7 @@ Out: hordes that walk (step 3); a count of looks that outlives a restart.
 - The pass runs on the simulation's thread and allocates nothing (D-PSG42SGCEEZ762OS).
 
 ## Next
-The owner tries it on the demo server: leave a horde, wait a minute, come back to as many as they left. Then finalize and close.
+On main (ce67c916c), CI green. The owner tries it on the demo server at port 7777: leave a horde, wait a minute, come back to as many as they left. Then finalize and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

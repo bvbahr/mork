@@ -37,7 +37,7 @@ perf. Measure a rough-ground variant first. Levers not used: the crowd's overdra
 
 
 ## Next
-Its CI on main and the overarching review after it, as the third counted merge. Then the harvest and the close: the owner judged the look from the clips and stills of the shadows sheet (`shadow-way`: limb-by-limb).
+On main (2a5f722e8), CI green, reviewed (overarching review 97). Its two findings in the code are being mended on task/review-97-fixes: a refused call for the shadow records writes part of them, and the light check leaves flashlights out of what it asks of an actor's pixels. Then the harvest and the close: the owner judged the look from the clips and stills of the shadows sheet (`shadow-way`: limb-by-limb).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

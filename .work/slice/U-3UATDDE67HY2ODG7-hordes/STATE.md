@@ -52,6 +52,8 @@ Out, each because the approved plan does not ask for it here:
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Step 1a (48567f3ce, closed): `dp dig U-TCRCVR6GRVWY3DEU` holds its proof: hordes stand in a new world from content and are saved with it.
+- Steps 1b, 2 and 3: the Evidence of their tasks (U-LBVJNB4KJ6E7O6NP, U-M2PIULBUS7FBKHEV, U-GDEXE25B2UO4OCDZ), with the passes measured alone on the reference machine: with nobody near 0.006 ms at the 99th percentile, looking at 504 live zombies while 64 hordes travel 0.053 of 0.1, on ticks on which zombies come out or are refused at most 0.13 of 0.5, on ticks on which the most fold at most 0.053 of 0.2. The whole tick beside 2,048 folded is step 4's.
 
 ## Harvest
 - [ ] decision: a horde is a kind, a count and a place, with no record of any one member; its line lives as long as any of its zombies, folded or out (structural; DESIGN.md, "What a horde is")
