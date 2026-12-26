@@ -34,7 +34,7 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 ## Next
 agent2's session has ended and its branches are on the remotes; mork-lead-1 leads from here (the owner, 2026-12-23). Every step of PLAN.md is on main, the last gates with becfb54cc. What is left before the slice closes, in this order:
 1. The whole load scenario once on the reference machine, on main with task/crowd-spacing and task/crowd-at-rest in it, since both change where hunters stand. A merge before that runs only the groups it can move (the owner, 2026-12-26).
-2. Harvest: each open item recorded or dropped.
+2. Harvest: the performance line, from that run; everything else in it is settled.
 Tick times are judged on the performance governor (hunt-gates, U-QXXWBQOAMUIVSB2O).
 
 ## Evidence
@@ -204,24 +204,24 @@ Relief is much of the long spells and little of the rest: the first cold heading
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
-- [ ] learning: a cache of read voxels narrower than the widest box counts voxels twice, and can refuse a fall that is within the allowance (step 8a)
-- [ ] backlog: a mob on a ladder that is dug out, or one that flies, never comes down with nobody near (step 8a)
-- [ ] backlog: a large crowd falls in slow motion, some 41 served a tick and 12 times slower at 512 (step 8a)
-- [ ] decision: what bears a climber and a flier when the full tier takes a mob back (step 8b)
+- [x] dropped, the cache's own comment says it: a cache of read voxels narrower than the widest box counts voxels twice, and can refuse a fall that is within the allowance (step 8a)
+- [x] dropped, no kind climbs or flies, and nobody is near to see it: a mob on a ladder that is dug out, or one that flies, never comes down with nobody near (step 8a)
+- [x] dropped, nobody is near to see it: a large crowd falls in slow motion, some 41 served a tick and 12 times slower at 512 (step 8a)
+- [x] dropped, `bears` in `server/src/sim/reduced.rs` says it: what bears a climber and a flier when the full tier takes a mob back (step 8b)
 - [x] backlog: a hunter far above or below its player leaves the sim's reach and holds its target unstepped → gone with 8c: the reduced tier walks it on and lets a target go unseen for too long
-- [ ] learning: a test arena's ground laid voxel by voxel costs 2 s a test, which no gate of a unit shows and the measured suite does
-- [ ] backlog: no test fails when a far mob's way is not asked for support where a piece of it crosses a chunk's edge (`rests_on` in `server/src/sim/reduced/walk.rs`; found while task/walk-test-ground put faults in)
+- [x] dropped, the arenas are laid whole since task/walk-test-ground: a test arena's ground laid voxel by voxel costs 2 s a test, which no gate of a unit shows and the measured suite does
+- [x] backlog (B-NKV72PIWGGOKY3CR): no test fails when a far mob's way is not asked for support where a piece of it crosses a chunk's edge (`rests_on` in `server/src/sim/reduced/walk.rs`; found while task/walk-test-ground put faults in)
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: two phases' CPU times do not compare on the reference machine, since a mostly idle thread runs at a quarter of its loaded clock; time a fixed spin beside them. It explains why 32 and 128 hunters both read 16 ms.
-- [ ] learning: a graph step was priced four times over a field's unit, so a budget in units bounded no time; and graphs starve the routes in a pursuit, 98 % of the units and nine fields in 1,000 ticks.
-- [ ] learning: a harness that asks the desk from one thread an edit takes 3 ms from the sim's tick without a single edit; and a stage timed by the wall clock reads up to 1.8 times its CPU while those threads preempt the sim.
+- [x] dropped, tick times are judged on the performance governor now: two phases' CPU times do not compare on the reference machine, since a mostly idle thread runs at a quarter of its loaded clock; time a fixed spin beside them. It explains why 32 and 128 hunters both read 16 ms.
+- [x] dropped, no kind uses routes: a graph step was priced four times over a field's unit, so a budget in units bounded no time; and graphs starve the routes in a pursuit, 98 % of the units and nine fields in 1,000 ticks.
+- [x] learning (L-QWT5FWIRK7S36KYT): a harness that asks the desk from one thread an edit takes 3 ms from the sim's tick without a single edit; and a stage timed by the wall clock reads up to 1.8 times its CPU while those threads preempt the sim.
 - [x] learning: a phase that runs first leaves its graphs to the next, so a comparison of route budgets needs a fresh server for each variant.
-- [ ] learning: raw ticks are kept until the review of what they back is closed; counts deleted at cleanup left a claim with no outcome.
+- [x] dropped, a habit of working and no fact of the code: raw ticks are kept until the review of what they back is closed; counts deleted at cleanup left a claim with no outcome.
 - [x] decision: light is flooded only as far as the seen threshold reaches, unless a phase's sky floor reaches it (with step 2).
 - [x] decision: one lookup, inside the field's box, gives a follower's cell, and what it finds unbuilt is ground its build must have; the next goal is the one whose hunters have together waited longest for a route to it, a wait that ends however the route came (with step 3).
 - [x] decision: a field stops at its followers and answers only below the key it stopped at; a build looks for its followers as it goes, and an uncovered one marks its own goal's slot, never the build (with step 3b).
@@ -229,25 +229,25 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - [x] decision: mobs look at a player every fourth tick by the player's actor id, and act on a sight only while its handle and look are the last; amends D-4OTYUR435IV4DNRU, D-3YO6ARPK7A6DEFIM, D-REOPG6HUGDUPRJMU and D-V7BDVW6K5X63QNOG (with step 4).
 - [x] decision: a graph is built by the column where a field asks (with step 5).
 - [x] decision: a mob is wanted in the full tier by position, and stepped once the box its step can read is held: D-7ZSMOGYIDFXYGOEJ (with step 6).
-- [ ] backlog: when ramps open, count the slope reads in a mob's box and test a mob at the edge of held ground beside a slope (with slice/ramps' step 6).
+- [x] dropped, slopes come as facets, whose far mobs have their own check: when ramps open, count the slope reads in a mob's box and test a mob at the edge of held ground beside a slope (with slice/ramps' step 6).
 - [x] backlog: B-YHZKS4NJBEIHOW4T is answered by the short flood and the staggered looks, on main since 61a20025, and dropped.
 - [x] backlog: B-IZCKTFB64LTVZQRD is met and dropped (Evidence).
-- [ ] backlog: regions and the build's region prepass with their two open findings, if the owner moves them out once they are priced.
-- [ ] learning: a scripted horde's own players drift apart as they pace, so a placement that asks for all of them near finds nowhere; ask for some player (with step 6).
+- [x] dropped (the owner, 2026-12-25, `regions-again` = `leave-out`): regions and the build's region prepass with their two open findings, if the owner moves them out once they are priced.
+- [x] learning (L-TU5OKS64B22WNBTY): a scripted horde's own players drift apart as they pace, so a placement that asks for all of them near finds nowhere; ask for some player (with step 6).
 - [ ] perf: done, the tick attributed and the cuts priced on the reference machine: R128 concentrated 16.1 ms raw p99 today and 5.8 with the prototypes, P256 with its burst 19.5 and 6.1 to 8.0, L512 16.7 and 5.9. Not done, any of it in the product. Gaps: 504 mobs close (9.1 to 10.6) and a pursuit edited in every tick (9.9 to 11.3) are over the budget; R256's downlink and the reduced tier's real price are unmeasured.
 - [x] learning: when hunters first get a route, and the share of steps without one, swing widely between runs of the same code on a loaded host (hunt32's median first route 76 ticks and 334, its share 59 to 79 %), because a server's ticks follow the wall clock. Compare such counts on hunts driven by ticks alone, and by headings missed, not by slots held, since a slot's field need not cover its hunter (with step 3)
-- [ ] learning: what is staggered by the tick's number starves some ids for good when the sim skips periods, since a skipped period keeps its number: on a server that misses every other tick, half the phases never come. Stagger by a count of the ticks that ran
-- [ ] decision: a hunt's stage figures are kept tick by tick only while someone has asked for them, and reading them never makes the sim wait (with step 1)
-- [ ] decision: a goal's cell is kept until ground it could have come from changes, and is looked up again after a build that failed (with step 1)
-- [ ] learning: a course that stages sight waits for the player's first look and tells a fresh sight by the look's tick, and a staged occlusion leaves room for up to three ticks of walking (step 4)
+- [x] learning (with L-4TI7ELQCHX47ST43): what is staggered by the tick's number starves some ids for good when the sim skips periods, since a skipped period keeps its number: on a server that misses every other tick, half the phases never come. Stagger by a count of the ticks that ran
+- [x] dropped, `Laps` and `keep_stages` say it: a hunt's stage figures are kept tick by tick only while someone has asked for them, and reading them never makes the sim wait (with step 1)
+- [x] dropped, no kind uses routes: a goal's cell is kept until ground it could have come from changes, and is looked up again after a build that failed (with step 1)
+- [x] dropped, it follows from the look every fourth tick, which is a decision: a course that stages sight waits for the player's first look and tells a fresh sight by the look's tick, and a staged occlusion leaves room for up to three ticks of walking (step 4)
 - [x] backlog: the `allocation` binary without `mise run assets` aborts with "is not unpacked", where it should say what to run
-- [ ] learning: most time hunters lose above their player starts more than 7.5 m up, half of it where they are not stepped; and a route that drops mostly replaces a fall, since a mob without a route walks off the cliff anyway (step 4b)
-- [ ] backlog: for the owner in play, step 4: a mob may notice or lose a player up to three ticks later, stand a moment where its prey left, go for whoever was nearer a moment ago, and miss a glimpse under four ticks
+- [x] dropped, no kind uses routes: most time hunters lose above their player starts more than 7.5 m up, half of it where they are not stepped; and a route that drops mostly replaces a fall, since a mob without a route walks off the cliff anyway (step 4b)
+- [x] dropped, the owner has played with it since and named none of it: a mob may notice or lose a player up to three ticks later, stand a moment where its prey left, go for whoever was nearer a moment ago, and miss a glimpse under four ticks
 - [x] decision: a pack stopped beside a door steps to it, the one exception to walking straight → D-DWQJH3EAM7R2VTTS
-- [ ] learning: a demo for the owner is watched playing (places over time, and a picture from the real client) before the link is given; a client that joined proves only that it joins. The first door demo had a pit before its door
-- [ ] learning: no seed of some two billion gives level ground before a generated building's door, so a place to judge walking in is laid by edits into a saved world, and glass is drawn solid, so what one must see goes behind a low wall
-- [ ] backlog: the tracked demos demo-pack and demo-doorway have that pit before their door, and README sends people there
-- [ ] backlog: a content entry refused for a missing field names the field and not the entry (`core/src/content/named.rs` passes serde's error on as it is), so whoever writes a pack with many kinds has to look for it (the review of review 92's fixes, low)
-- [ ] learning: a load scenario stands on its world's seed: the base set's own seed puts L512's four sites up to 135 m above and 62 m below each other, and a seed good for one phase's bounds can break another's placement; the test helpers read a default seed of their own, not the server's (step 9)
-- [ ] learning: raising some 250 to 500 hunters runs at one spawn a tick, and the players, who jump meanwhile, drift tens of metres downhill, so a placement is judged at the spot it was made for (step 9)
-- [ ] learning: the core's panic hook aborts before `catch_unwind` sees a panic, so a phase that is recorded and judges nothing needs a way past the hook on its own thread, as the close groups' phase has in `server/tests/world.rs` (step 9)
+- [x] learning (with L-CWE57WA43TW3LTLT): a demo for the owner is watched playing (places over time, and a picture from the real client) before the link is given; a client that joined proves only that it joins. The first door demo had a pit before its door
+- [x] learning (with L-CWE57WA43TW3LTLT): no seed of some two billion gives level ground before a generated building's door, so a place to judge walking in is laid by edits into a saved world, and glass is drawn solid, so what one must see goes behind a low wall
+- [x] backlog (B-B5ZEXVWFV2NOFQQK): the tracked demos demo-pack and demo-doorway have that pit before their door, and README sends people there
+- [x] backlog (B-2BODJPXVB2L2VHUD): a content entry refused for a missing field names the field and not the entry (`core/src/content/named.rs` passes serde's error on as it is), so whoever writes a pack with many kinds has to look for it (the review of review 92's fixes, low)
+- [x] learning (L-TU5OKS64B22WNBTY): a load scenario stands on its world's seed: the base set's own seed puts L512's four sites up to 135 m above and 62 m below each other, and a seed good for one phase's bounds can break another's placement; the test helpers read a default seed of their own, not the server's (step 9)
+- [x] learning (L-TU5OKS64B22WNBTY): raising some 250 to 500 hunters runs at one spawn a tick, and the players, who jump meanwhile, drift tens of metres downhill, so a placement is judged at the spot it was made for (step 9)
+- [x] dropped, the note at `catch_l512_close` says it: the core's panic hook aborts before `catch_unwind` sees a panic, so a phase that is recorded and judges nothing needs a way past the hook on its own thread, as the close groups' phase has in `server/tests/world.rs` (step 9)

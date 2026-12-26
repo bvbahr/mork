@@ -37,9 +37,13 @@ use mork_server::{ActorHandle, SpawnMobError};
 use mork_test_support::wall::{HangGuard, Kbit, Laps, Spread, Stopwatch, Wall, report};
 
 pub mod besieged;
+pub mod hordes;
 pub mod pursuit;
 
-use super::{FloorWindows, PeakRate, ScriptedClient, busiest, report_uplink, start_server_staged, wait_for};
+use super::{
+    FloorWindows, PeakRate, ScriptedClient, StagedOverrides, busiest, report_uplink, start_server_staged_custom,
+    wait_for,
+};
 
 pub const TICK_HZ: u32 = 30;
 /// The players a server is sized for (D-CBCY4M2MH23FPM7A).
@@ -362,7 +366,17 @@ pub fn start_world_server_over(
     stage_ticks: u32,
     change: impl FnOnce(ServerContent) -> ServerContent,
 ) -> Server {
-    start_server_staged(TICK_HZ, None, stage_ticks, |mut content| {
+    start_world_server_custom(mobs, stage_ticks, StagedOverrides::default(), change)
+}
+
+/// `start_world_server_over`, with custom server overrides (link, data directory, herd table).
+pub(crate) fn start_world_server_custom(
+    mobs: usize,
+    stage_ticks: u32,
+    overrides: StagedOverrides,
+    change: impl FnOnce(ServerContent) -> ServerContent,
+) -> Server {
+    start_server_staged_custom(TICK_HZ, stage_ticks, overrides, |mut content| {
         content.players.spawn_spacing_voxels = SPAWN_SPACING_VOXELS;
         let headroom = if mobs == 0 { 0 } else { HORDE_HEADROOM };
         let room = content.capacity.players + u32::try_from(mobs + headroom).expect("a few mobs");
@@ -374,7 +388,7 @@ pub fn start_world_server_over(
 /// A view a client opens: its session's spec, where it looks from first, and how far.
 pub type View = (MorkSessionSpec, ChunkPos, MorkViewDistance);
 
-fn crowd_view() -> View {
+pub(crate) fn crowd_view() -> View {
     super::client_view_distance_with(|client| {
         // Coarse where the client's own view is, in metres.
         let coarse_beyond = client.world.view_distance.default_view().coarse_beyond;
@@ -542,13 +556,13 @@ pub fn join_and_open(
 
 /// How long the players took from asking to join until the last of them was welcomed by the server,
 /// and until the last was stepping, which waits for the ground around it to be held.
-struct Joined {
-    welcomed: Wall,
-    stepping: Wall,
+pub(crate) struct Joined {
+    pub(crate) welcomed: Wall,
+    pub(crate) stepping: Wall,
 }
 
 /// The players join at once, and trust a server new to them as soon as they are asked.
-fn join_together(server: &Server, players: &mut [ScriptedClient]) -> Joined {
+pub(crate) fn join_together(server: &Server, players: &mut [ScriptedClient]) -> Joined {
     let started = Stopwatch::start();
     for player in players.iter_mut() {
         player.connect(server.local_addr());
@@ -721,7 +735,7 @@ pub fn pump_current(server: &Server, players: &mut [ScriptedClient]) {
 /// Pumps the players, each doing `each` once a round of 2 ms, until the server has ticked `ticks`
 /// more times: a span of the sim's time, which a slow host stretches and does not shorten. The peak
 /// rate any one connection was sent at over the span.
-fn for_ticks(
+pub(crate) fn for_ticks(
     server: &Server,
     ticks: u64,
     players: &mut [ScriptedClient],
@@ -2801,7 +2815,7 @@ pub struct Horde {
 /// ticks at or over the p99 stands beside that stage's own p99, as the slowest ticks are not each stage's slowest.
 /// The spin tells the processor's speed beside each tick: a tail that takes more of its own spins than the mean tick
 /// did more work, and one that takes the same ran on a slower clock. No ticks, no figures.
-fn report_tail(name: &str, ticks: &[&TickStages]) {
+pub(crate) fn report_tail(name: &str, ticks: &[&TickStages]) {
     if ticks.is_empty() {
         return;
     }

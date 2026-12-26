@@ -1795,7 +1795,7 @@ fn the_check_takes_a_pictures_pixels_through_the_c_api_within_its_bounds() {
     let (result, core) = process_block.init_as(&player);
     assert_eq!(result, MorkResult::Ok);
     let _content = hold_content(core);
-    let pixel = MorkLightSample { brightness: 1.0, seen: [0.0, 0.0, 1.0] };
+    let pixel = MorkLightSample { brightness: 1.0, seen: [0.0, 0.0, 1.0], ..MorkLightSample::default() };
     let pixels = [pixel; CHECK_PIXELS as usize + 1];
     let frame = MorkLightFrame::default();
     assert_eq!(check_light(null_mut(), Some(&frame), pixels.as_ptr(), 1), Err(MorkResult::BadArgument), "no core");
@@ -2257,8 +2257,11 @@ fn the_footprint_counts_the_checks_storage_in_the_process_block() {
     let full_picture = 1280 * 720;
     let checked = footprint(&MorkConfig { check_pixels: full_picture, ..config() }).expect("the config is accepted");
     assert_eq!(checked.bytes, unchecked.bytes + LightCheck::bytes(full_picture));
-    let samples = full_picture as usize * size_of::<MorkLightSample>();
-    assert!(LightCheck::bytes(full_picture) > samples, "the samples' order and the oracle besides");
+    assert!(LightCheck::bytes(0) > 0, "the oracle itself");
+    assert!(
+        LightCheck::bytes(full_picture) - LightCheck::bytes(0) >= full_picture as usize * 16,
+        "per-pixel check state on top of the oracle"
+    );
 }
 
 #[test]

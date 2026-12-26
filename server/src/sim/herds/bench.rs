@@ -13,7 +13,7 @@ use mork_core::world::store::ChunkStore;
 use mork_core::world::worldgen::PointReader;
 use mork_core::world::{ChunkPos, VoxelPos};
 
-pub use super::unfold::{MAX_READS_PER_TICK, MAX_TRIES_PER_TICK, UnfoldTick};
+pub use super::unfold::{MAX_READS_PER_SPOT, MAX_READS_PER_TICK, MAX_TRIES_PER_TICK, UnfoldTick};
 use super::{HERD_UNITS_PER_METRE, HerdPos};
 use crate::actors::{Actor, ActorHandle};
 use crate::block::{Block, options_of};
@@ -103,6 +103,43 @@ impl HerdBench {
     /// Resets the folding look phase back to slot 0 between timed ticks.
     pub fn reset_look_phase(&mut self) {
         self.block.sim.herds.as_mut().expect("herds present").look_phase = 0;
+    }
+
+    /// Starts every herd on a drawn trip whose goal lies at least `min_distance_m` from its
+    /// current place, so travel measurements step all herds throughout the timed window.
+    pub fn start_all_travelling(&mut self, min_distance_m: i32) {
+        let secret_seed = self.block.shared.options.secret_seed;
+        let tick_hz = self.block.shared.options.content.tick_hz;
+        let herd_table = &self.block.shared.options.herd_table;
+        let min_um = i128::from(min_distance_m) * i128::from(HERD_UNITS_PER_METRE);
+        let min_sq = min_um * min_um;
+        let herds = self.block.sim.herds.as_mut().expect("herds present");
+        for herd in &mut herds.rows {
+            let kind_herd = herd_table.of(herd.kind).expect("herd kind has herd");
+            assert!(
+                min_distance_m >= 0 && f64::from(min_distance_m) < f64::from(kind_herd.roam_radius_m),
+                "min_distance_m ({min_distance_m}) must lie inside roam_radius_m ({})",
+                kind_herd.roam_radius_m
+            );
+            loop {
+                herd.trips = herd.trips.checked_add(1).unwrap_or(1);
+                let (goal, _) =
+                    super::travel::draw_trip(secret_seed, herd.id, herd.trips, herd.home, kind_herd, tick_hz);
+                let dx = i128::from(goal.x) - i128::from(herd.place.x);
+                let dz = i128::from(goal.z) - i128::from(herd.place.z);
+                if dx * dx + dz * dz >= min_sq {
+                    herd.goal = goal;
+                    herd.rest_ticks = 0;
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Current horizontal coordinates `(x_um, z_um)` of the herd at `herd_index`, in micrometres.
+    pub fn herd_place(&self, herd_index: usize) -> (i64, i64) {
+        let place = self.block.sim.herds.as_ref().expect("herds present").rows[herd_index].place;
+        (place.x, place.z)
     }
 
     /// Edits one voxel of `chunk` to a block distinct from what it holds, ensuring `chunk` enters
@@ -202,6 +239,45 @@ pub fn find_blocked_herds(
     min_dist_m: i32,
     max_dist_m: i32,
 ) -> BlockedHerds {
+    let candidates = (0..2_000_i32).map(|region| (region * 10_000, 0));
+    scan_blocked_candidates(
+        content_dir,
+        kind,
+        players,
+        herds_per_player,
+        near_radius_m,
+        min_dist_m..=max_dist_m,
+        candidates,
+    )
+}
+
+/// Like [`find_blocked_herds`], searching a 1 km 2D grid inside `0..=max_coord_m` on both axes so
+/// every player and nearby site fits within validated server spawn bounds (`MAX_SPAWN_VOXELS`).
+pub fn find_blocked_herds_within(
+    content_dir: &Path,
+    kind: u8,
+    players: usize,
+    herds_per_player: usize,
+    near_radius_m: u32,
+    dist_m: std::ops::RangeInclusive<i32>,
+    max_coord_m: i32,
+) -> BlockedHerds {
+    const STEP_M: i32 = 1_000;
+    let cols = (max_coord_m / STEP_M).max(0);
+    let candidates = (0..=cols).flat_map(move |rz| (0..=cols).map(move |rx| (rx * STEP_M, rz * STEP_M)));
+    scan_blocked_candidates(content_dir, kind, players, herds_per_player, near_radius_m, dist_m, candidates)
+}
+
+fn scan_blocked_candidates(
+    content_dir: &Path,
+    kind: u8,
+    players: usize,
+    herds_per_player: usize,
+    near_radius_m: u32,
+    dist_m: std::ops::RangeInclusive<i32>,
+    candidates: impl IntoIterator<Item = (i32, i32)>,
+) -> BlockedHerds {
+    let (min_dist_m, max_dist_m) = (*dist_m.start(), *dist_m.end());
     let shared = SharedContent::load(content_dir).expect("content shared loads");
     let ServerLocal { server, .. } = ServerLocal::load(content_dir, &shared).expect("content server loads");
     let worldgen = shared.worldgen();
@@ -222,13 +298,10 @@ pub fn find_blocked_herds(
     let mut player_places = Vec::with_capacity(players);
     let mut by_player: Vec<Vec<(i32, i32)>> = Vec::with_capacity(players);
 
-    // Bounded search over 10 km-spaced candidate regions so every player sits in distant noise cells.
-    for region in 0..2_000_i32 {
+    for (player_east, player_south) in candidates {
         if player_places.len() == players {
             break;
         }
-        let player_east = region * 10_000;
-        let player_south = 0;
         let mut found: Vec<(i32, i32)> = Vec::with_capacity(herds_per_player);
         'scan: for dz_m in (-max_dist_m..=max_dist_m).step_by(2) {
             for dx_m in (-max_dist_m..=max_dist_m).step_by(2) {
@@ -261,7 +334,7 @@ pub fn find_blocked_herds(
         player_places.len()
     );
 
-    // Interleave by player so consecutive round-robin tries jump >= 10 km across noise cells.
+    // Interleave by player so consecutive round-robin tries jump across candidate cells.
     let mut herds = Vec::with_capacity(players * herds_per_player);
     for slot in 0..herds_per_player {
         for group in &by_player {

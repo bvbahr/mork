@@ -20,7 +20,7 @@ use crate::world::cone::{
     BEAM_BOX_WORDS, Beam, MorkBounds, OpacityBox, ShadeActorPose, proof_from, shade_beam_snapshot,
     shade_snapshots_match,
 };
-use crate::world::coords::{SHIFT, VOXELS_PER_METRE};
+use crate::world::coords::VOXELS_PER_METRE;
 
 use super::Replica;
 use super::check::MorkLightCheck;
@@ -52,6 +52,16 @@ struct LiveBeam<'a> {
     beam: Beam,
     from: Option<[f32; 3]>,
     data: Option<(&'a [u32], &'a [u32])>,
+}
+
+impl<'a> LiveBeam<'a> {
+    /// The published bone bit-record for `handle`, if this beam holds an age-valid one for it.
+    fn record_for(&self, handle: MorkActorHandle, max_actors: usize, wpr: usize) -> Option<&'a [u32]> {
+        let (gens, rec_words) = self.data?;
+        let actor_slot = handle.slot as usize;
+        (handle.generation != 0 && actor_slot < max_actors && gens[actor_slot] == handle.generation)
+            .then(|| &rec_words[actor_slot * wpr..(actor_slot + 1) * wpr])
+    }
 }
 
 /// Inputs to `Replica::pack_shades`: the drawn rows of the frame being uploaded.
@@ -565,44 +575,52 @@ impl Replica {
             return Ok((0, 0));
         }
 
+        // Size and bound the whole output before writing any word so a refusal leaves `words`
+        // untouched; both passes share `LiveBeam::record_for` so their counts cannot drift.
+        let mut needed = header_words;
+        for (row, &handle) in input.handles.iter().enumerate() {
+            if input.submitted[row] == 0 {
+                continue;
+            }
+            if needed >= (1 << 24) {
+                return Err(ShadeBufferTooSmall);
+            }
+            for entry in live[..live_count].iter().flatten() {
+                if entry.record_for(handle, max_actors, wpr).is_some() {
+                    needed = needed.checked_add(wpr).ok_or(ShadeBufferTooSmall)?;
+                }
+            }
+        }
+        let needed_u32 = u32::try_from(needed).map_err(|_| ShadeBufferTooSmall)?;
+        if needed > words.len() {
+            return Err(ShadeBufferTooSmall);
+        }
+
         let voxels = VOXELS_PER_METRE as f32;
         let mut cursor = header_words;
         let mut walked = 0_u32;
-        for row in 0..rows {
+        for (row, &handle) in input.handles.iter().enumerate() {
             if input.submitted[row] == 0 {
                 words[2 * row] = 0;
                 words[2 * row + 1] = 0;
                 continue;
             }
-            let handle = input.handles[row];
-            let actor_slot = handle.slot as usize;
             let bounds = &input.bounds[row];
             let first_word = cursor;
-            if first_word >= (1 << 24) {
-                return Err(ShadeBufferTooSmall);
-            }
             let mut shaded_mask = 0_u32;
             let mut missing_in_beam = false;
             for entry in live[..live_count].iter().flatten() {
-                let LiveBeam { slot, beam, from, data } = *entry;
-                if let Some((gens, rec_words)) = data
-                    && handle.generation != 0
-                    && actor_slot < max_actors
-                    && gens[actor_slot] == handle.generation
-                {
-                    let end = cursor.checked_add(wpr).ok_or(ShadeBufferTooSmall)?;
-                    if end > words.len() {
-                        return Err(ShadeBufferTooSmall);
-                    }
-                    words[cursor..end].copy_from_slice(&rec_words[actor_slot * wpr..(actor_slot + 1) * wpr]);
+                if let Some(record) = entry.record_for(handle, max_actors, wpr) {
+                    let end = cursor + wpr;
+                    words[cursor..end].copy_from_slice(record);
                     cursor = end;
-                    shaded_mask |= 1 << slot;
-                } else if !missing_in_beam && let Some(from) = from {
+                    shaded_mask |= 1 << entry.slot;
+                } else if !missing_in_beam && let Some(from) = entry.from {
                     let low_y = input.placements.map_or(bounds.low[1], |p| p[row].offset[1]);
                     let low =
                         [from[0] + bounds.low[0] * voxels, from[1] + low_y * voxels, from[2] + bounds.low[2] * voxels];
                     let high: [f32; 3] = std::array::from_fn(|axis| from[axis] + bounds.high[axis] * voxels);
-                    if (0..3).all(|axis| low[axis] <= high[axis]) && beam.looks_into_widened(low, high) {
+                    if (0..3).all(|axis| low[axis] <= high[axis]) && entry.beam.looks_into_widened(low, high) {
                         missing_in_beam = true;
                     }
                 }
@@ -613,13 +631,15 @@ impl Replica {
                 walked += 1;
             }
         }
-        Ok((cursor as u32, walked))
+        debug_assert_eq!(cursor, needed);
+        Ok((needed_u32, walked))
     }
 
     /// Holds published shade records for light slot `at` against a fresh walk through `held` (built
     /// from the chunks currently held in `check_light`): any vertex-bearing bone whose record bit is
-    /// 0 where the straight walk from the lamp to the bone's middle is clear fails the never-darker
-    /// check, whatever the cone, range or brightness say at that middle.
+    /// 0 where the straight walk from the lamp to the bone's middle is clear is counted in
+    /// `out.bad_records`, apart from pixel counts, whatever the cone, range or brightness say at
+    /// that middle.
     #[allow(unsafe_code, clippy::cast_possible_truncation, clippy::cast_precision_loss)] // API thread reads published output not written by any in-flight job
     pub(super) fn check_shade_records_for_beam(
         &self,
@@ -658,16 +678,7 @@ impl Replica {
                 }
                 let point: [f32; 3] = std::array::from_fn(|axis| from[axis] + middle[axis] * voxels);
                 if held.sees(beam, point) {
-                    out.darker += 1;
-                    let shortfall = beam.reach(point).map_or(1.0, |level| level.floor().max(1.0));
-                    if shortfall > out.worst {
-                        out.worst = shortfall;
-                        out.worst_voxel = [
-                            (beam.frame.x << SHIFT) + point[0].floor() as i32,
-                            (beam.frame.y << SHIFT) + point[1].floor() as i32,
-                            (beam.frame.z << SHIFT) + point[2].floor() as i32,
-                        ];
-                    }
+                    out.bad_records += 1;
                 }
             }
         }

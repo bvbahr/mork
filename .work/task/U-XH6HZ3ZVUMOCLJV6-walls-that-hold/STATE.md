@@ -10,6 +10,8 @@ success_criteria:
   - A pack at a closed wooden wall comes through to the player behind it; at the same wall of brick no block is damaged, and those that no longer see or hear the player give up after their kind's give_up_s
   - B256 and the besieged R256 keep walls that give way, of the same hits as before, and hold their limits
   - The owner sees wood give way and brick hold on a stage
+awaiting: owner
+awaiting_since: 2026-12-26
 ---
 
 # task/walls-that-hold
@@ -29,6 +31,8 @@ Out: how buildings are laid out and what they are built of (slice/buildings), ho
 - The rule and its reasons are D-SZX7757CNX3HFAQY, in place of the one by which every actor broke everything.
 
 ## Next
+Hold: The owner looks at the walls and the other materials (shelf sheet drive-calls/2026-12-26-open-questions/open-questions.ask.json, question walls)
+
 On main as ed42605da. The owner looks at the stage (gpc21, port 7797) and says whether concrete and stone hold too and whether players place wood. Then it closes, and slice/bashing with it.
 
 ## Evidence

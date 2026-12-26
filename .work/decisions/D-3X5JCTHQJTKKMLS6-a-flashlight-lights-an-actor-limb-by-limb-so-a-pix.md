@@ -27,4 +27,4 @@ D-DN5S2O3ILYK6OQWP says a picture may show a point brighter than the sim, never 
 
 ## Consequences
 - The check has to know a pixel's part, or it would report every half-lit limb as a fault.
-- Records older than two frames count as missing and the pixels walk for themselves, so a stalled worker costs time on the GPU, never a wrong picture for long.
+- A record holds for as long as nothing it was made from has changed. Once something has, it is used for two more frames at most and then counts as missing, and the pixels walk for themselves. So a stalled worker costs time on the GPU, never a wrong picture for long.

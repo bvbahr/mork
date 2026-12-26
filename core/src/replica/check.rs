@@ -1,9 +1,11 @@
-//! The never-darker check on the GPU (D-YFHP4XFISQ2KNXGW, D-DN5S2O3ILYK6OQWP): a check
-//! run's picture, read back pixel by pixel as the light each pixel's colour is built from and the
-//! point it shows, judged against the sim's light there. The sim's light is found afresh from the
-//! replica, never from what the picture drew: each chunk's neighbourhood flooded again, each
-//! carried light's grid flooded again from its carrier, so a picture darkened however its inputs
-//! were made fails. The replica must be what the frame drew, so only a settled frame is judged.
+//! The never-darker check on the GPU (D-YFHP4XFISQ2KNXGW, D-DN5S2O3ILYK6OQWP,
+//! D-3X5JCTHQJTKKMLS6): a check run's picture, read back pixel by pixel as the light each pixel's
+//! colour is built from, the point it shows, and on an actor the drawn row and bone, judged
+//! against the sim's light found afresh from the replica, never from what the picture drew. Each
+//! chunk's neighbourhood, carried light's grid and flashlight's opacity box are rebuilt afresh;
+//! under a flashlight an actor's pixel is held where the walk to its part's middle is clear, and
+//! published limb-shade records are checked apart. Only a settled frame is judged, so the replica
+//! is what it drew.
 
 // Voxel coordinates of points a view distance from the eye are a few thousand, and a grid's side a
 // few dozen: every cast between them, floats and indices is exact, and an index is checked
@@ -19,7 +21,7 @@ use crate::actors::arena::{Arena, Full};
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::session::{BLOCK_ALIGNMENT, LIGHT_SLOTS, NO_SLOT, OPEN_TOPS};
 use crate::world::chunk;
-use crate::world::cone::{BEAM_BOX_CHUNKS, BEAM_BOX_WORDS, BeamChunk, OpacityBox, OpacityBoxWriter};
+use crate::world::cone::{BEAM_BOX_CHUNKS, BEAM_BOX_WORDS, BeamChunk, OpacityBox, OpacityBoxWriter, proof_from};
 use crate::world::coords::{EDGE, VOXELS_PER_METRE};
 use crate::world::light::{
     ActorBox, CARRIED_GRID_SIDE, CARRIED_GRID_VOXELS, ColumnTops, LightVolume, MAX_LIGHT, SkyLevels, Store,
@@ -38,8 +40,9 @@ pub const LEVEL_TOLERANCE: f32 = 0.02;
 pub const EDGE_MARGIN: f64 = 0.01;
 
 /// What an actor's fragment stage adds to its brightness, which marks the pixel a surface inside a
-/// voxel: the actor shader walks to the point it shows as it is, never nudged off a side as terrain's
-/// is, so the check judges it at that point.
+/// voxel: unlike terrain's faces it is not nudged off a voxel's side, so the check judges it at its
+/// own point, and under a flashlight where the walk to its part's middle is clear
+/// (D-3X5JCTHQJTKKMLS6).
 pub const ACTOR_SAMPLE: f32 = 2.0;
 
 /// What terrain's fragment stage adds to its brightness where the face is meshed coarse: a coarse
@@ -71,12 +74,15 @@ enum Surface {
 /// One pixel of a check run's picture: the brightest channel of the light its colour is built
 /// from, before the shading by facing, linear, under the frame's light curve, `ACTOR_SAMPLE` more
 /// for an actor's surface, `COARSE_SAMPLE` more for a coarse face and `SLOPE_SAMPLE` more for a
-/// slope inside its voxel; and the point it shows, in metres from the eye.
+/// slope inside its voxel; the point it shows, in metres from the eye; and, when it shows an
+/// actor's surface, the drawn row and bone it came from.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MorkLightSample {
     pub brightness: f32,
     pub seen: [f32; 3],
+    pub actor_row: u32,
+    pub actor_bone: u32,
 }
 
 impl MorkLightSample {
@@ -152,6 +158,8 @@ pub struct MorkLightCheck {
     pub outside: u32,
     /// Pixels drawn darker than the sim by more than `LEVEL_TOLERANCE`.
     pub darker: u32,
+    /// Published limb-shade bits found 0 where a fresh walk to the bone's middle is clear.
+    pub bad_records: u32,
     /// The most levels a pixel was drawn below the sim, and the voxel it showed.
     pub worst: f32,
     pub worst_voxel: [i32; 3],
@@ -322,8 +330,9 @@ impl Replica {
     /// Judges `samples`, a picture drawn from `frame`, under the sky the sim perceives by at its
     /// tick, `sky`, and the light curve of the core's content, `exponent`: never the picture's word
     /// for either, as a curve said steeper would hide a darker picture. A frame is judged only while
-    /// the replica is settled at the epoch it was drawn at: every change to what a frame draws moves
-    /// the epoch, so the replica is then what it drew.
+    /// the replica is settled at the epoch it was drawn at, which covers the world and its lights
+    /// but not actor poses: actor parts are judged by the newest pumped poses, so a picture must be
+    /// judged before actors are pumped again, as the window client does.
     pub fn check_light(
         &self,
         check: &mut LightCheck,
@@ -371,6 +380,7 @@ impl Replica {
     fn within_view(&self, eye: &MorkPosition, sample: &MorkLightSample) -> bool {
         if !(0.0..=1.0).contains(&sample.light())
             || !sample.seen.iter().all(|d| d.is_finite() && d.abs() <= MAX_MOVE_METRES)
+            || (sample.is_actor() && (sample.actor_row == u32::MAX || sample.actor_bone == u32::MAX))
         {
             return false;
         }
@@ -404,13 +414,15 @@ impl Replica {
         true
     }
 
-    /// Finds the level the beams give each terrain sample of `samples`, seen from `eye`, afresh:
-    /// each published beam walked from its pose through a box built again from the chunks and tops
-    /// held, never the box the picture read. Actor samples have no bone id in `MorkLightSample`, so
-    /// their pixels are held to sky, blocks and carried torches alone while the published limb shade
-    /// records themselves are held to a fresh walk through the same rebuilt box. False when a beam's
-    /// box is not all held; `BadSamples` when a sample's side point, nudged off its plane, lies
-    /// where the eye's position cannot move to.
+    /// Finds the level the beams give each sample of `samples`, seen from `eye`, afresh: each
+    /// published beam walked from its pose through a box built again from the chunks and tops held,
+    /// never the box or the published shade record the picture read. For an actor sample, a beam
+    /// asks for the sim's light at the pixel's point whenever the fresh walk to its part's middle
+    /// (from the poses the picture was drawn from, D-3X5JCTHQJTKKMLS6) is clear or no snapshot
+    /// holds that actor (drawn by per-pixel walk), and asks nothing where that walk is blocked;
+    /// published limb-shade records are checked apart into `out.bad_records`. False when a beam's
+    /// box is not all held; `BadSamples` when a sample's point cannot be moved to from `eye` or an
+    /// actor sample names a row or bone not in the frame's poses.
     fn light_beams(
         &self,
         check: &mut LightCheck,
@@ -421,6 +433,9 @@ impl Replica {
         let table = self.api.table();
         let levels = &mut check.beamed[..samples.len()];
         levels.fill([0; 2]);
+        let snapshot = (self.api.has_shade() && self.shade.has_poses && !self.shade.snap_dirty)
+            .then(|| self.api.shade_pose_snapshot(self.shade.active_snap));
+        let voxels = VOXELS_PER_METRE as f32;
         for view in self.beams() {
             let Some((sources, columns)) = self.cone_sources_for(view.held.centre) else { return Ok(false) };
             let tops = columns.map(|column| if column == NO_SLOT { &OPEN_TOPS } else { self.settled_tops(column) });
@@ -435,8 +450,34 @@ impl Replica {
             OpacityBoxWriter::build(check.box_words, view.held.centre, tops, &chunks, faceted, table);
             let held = OpacityBox { words: check.box_words, centre: view.held.centre };
             let beam = view.pose.beam;
+            let snap_from = snapshot.and_then(|snap| proof_from(beam.frame, &snap.origin));
             for (levels, sample) in levels.iter_mut().zip(samples) {
                 if sample.is_actor() {
+                    let at = eye.moved(sample.seen).ok_or(BadSamples)?;
+                    let required = if let Some(snap) = snapshot {
+                        let row = sample.actor_row as usize;
+                        let bone = sample.actor_bone as usize;
+                        let actor = snap.actors.get(row).ok_or(BadSamples)?;
+                        if bone >= actor.bones as usize {
+                            return Err(BadSamples);
+                        }
+                        let middle = snap.middles[row * snap.max_bones + bone];
+                        if !middle[1].is_finite() {
+                            return Err(BadSamples);
+                        }
+                        if actor.handle.generation == 0 {
+                            held.light_at(&beam, beam.point(&at))
+                        } else if let Some(from) = snap_from {
+                            let part_mid: [f32; 3] = std::array::from_fn(|axis| from[axis] + middle[axis] * voxels);
+                            if held.sees(&beam, part_mid) { held.light_at(&beam, beam.point(&at)) } else { 0 }
+                        } else {
+                            held.light_at(&beam, beam.point(&at))
+                        }
+                    } else {
+                        held.light_at(&beam, beam.point(&at))
+                    };
+                    levels[0] = levels[0].max(required);
+                    levels[1] = levels[1].max(required);
                     continue;
                 }
                 for (level, side) in levels.iter_mut().zip([Side::Front, Side::Behind]) {
@@ -598,7 +639,7 @@ mod tests {
             #[allow(clippy::cast_possible_truncation)] // near the eye
             let metres = |voxels: f64| (voxels / f64::from(VOXELS_PER_METRE)) as f32;
             let seen = [metres(point_x - (f64::from(eye_x) + 0.5)), 0.0, metres(along_z)];
-            front_chunk(&eye, &MorkLightSample { brightness: 0.5, seen })[0]
+            front_chunk(&eye, &MorkLightSample { brightness: 0.5, seen, ..MorkLightSample::default() })[0]
         };
         assert_eq!(seen_from(10, face + 0.004, 0.0), 0, "seen from below, past the face");
         assert_eq!(seen_from(10, face - 0.004, 0.0), 0);
@@ -645,7 +686,7 @@ mod tests {
                 ((point - voxel_point(&eye, [0.0; 3])[k]) / f64::from(VOXELS_PER_METRE)) as f32
             });
             let light = (f32::from(drawn) / f32::from(MAX_LIGHT)).powf(CURVE);
-            MorkLightSample { brightness: light + SLOPE_SAMPLE, seen }
+            MorkLightSample { brightness: light + SLOPE_SAMPLE, seen, ..MorkLightSample::default() }
         };
         let judged = |part: [f64; 3], drawn: u8| {
             let mut out = MorkLightCheck::default();

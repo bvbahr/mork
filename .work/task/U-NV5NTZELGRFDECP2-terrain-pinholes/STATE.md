@@ -10,6 +10,8 @@ success_criteria:
   - No new fringes, flicker, light leaks or lost openings against a conforming reference; the owner judges the look
   - The suite, dispatched CI and the existing light checks (enclosed-sky, glow-cave, glow-cave-day, glow-beam, glow-beam-coarse, darkened-terrain) pass, unrelaxed
   - A measured scenarios run on the reference machine against main shows terrain GPU p99 and the frame budgets held
+awaiting: owner
+awaiting_since: 2026-12-26
 ---
 
 # task/terrain-pinholes
@@ -29,6 +31,8 @@ measured baseline. Merging is a mesher choice no content can name, so no switch:
 is warranted, and none is, since a switch would keep the defect reachable.
 
 ## Next
+Hold: The owner says whether it may close with three clears left (shelf sheet drive-calls/2026-12-26-open-questions/open-questions.ask.json, question three-specks)
+
 Merged at 3185b51c, CI 49916947796 green; the owner judged the look clean (drive-calls/2026-12-17-demo-looks, gone-clean). Left: the first criterion, as three interior ridge clears are not merging's; it stays open until they are explained (the coarse-to-fine backlog item) or the owner revises it.
 
 ## Evidence

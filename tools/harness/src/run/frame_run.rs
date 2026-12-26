@@ -837,6 +837,13 @@ fn map_darkened(
     if !has_darker {
         return fail("no viewpoint reported a darker pixel");
     }
+    let has_bad_records = report.checks.iter().any(|check| match check {
+        CheckViewpoint::Judged { counts, .. } => counts.get("bad-records").copied().unwrap_or(0) > 0,
+        CheckViewpoint::Unjudged { .. } => false,
+    });
+    if has_bad_records {
+        return fail("a viewpoint reported a wrong shade record");
+    }
     let other_failure = client_text.lines().any(|line| {
         line.starts_with("check: viewpoint ")
             && line.contains(": fails, ")
@@ -1823,6 +1830,30 @@ mod tests {
     }
 
     #[test]
+    fn darkened_mapping_refuses_a_wrong_shade_record_beside_darker_pixels() {
+        let options = darkened_options();
+        let refresh = |_: &str| Some("60".to_owned());
+
+        // The count alone is enough: a verdict that names only the darker pixels does not hide it.
+        for verdict in [
+            "fails, a pixel drawn darker than the sim and a shade record wrong",
+            "fails, a pixel drawn darker than the sim",
+        ] {
+            let log = valid_darkened_log(&format!(
+                "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
+                 check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, 1 bad-records, worst -0.2: {verdict}\n",
+            ));
+            let mut out = Vec::new();
+            let err =
+                map_darkened("actors", Err(Exit::status(1)), Cause::Client, &options, &log, "", &refresh, &mut out)
+                    .unwrap_err();
+            assert_eq!(err.status, 1);
+            let said = err.said.unwrap();
+            assert!(said.contains("a viewpoint reported a wrong shade record"), "{verdict}: {said}");
+        }
+    }
+
+    #[test]
     fn darkened_mapping_accepts_only_clean_darker_pixel_failures() {
         let options = darkened_options();
         let refresh = |_: &str| Some("60".to_owned());
@@ -1836,7 +1867,7 @@ mod tests {
         // Status 1 with 0 darker fails.
         let zero_darker = valid_darkened_log(
             "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
-             check: viewpoint a, 100 samples, 100 judged, 0 skipped, 0 darker, worst 0.0\n",
+             check: viewpoint a, 100 samples, 100 judged, 0 skipped, 0 darker, 0 bad-records, worst 0.0\n",
         );
         let mut out = Vec::new();
         let err =
@@ -1845,10 +1876,10 @@ mod tests {
         assert_eq!(err.status, 1);
         assert!(err.said.unwrap().contains("not for a darker pixel alone"));
 
-        // Status 1 with 3 darker, gates passing, visit-result OK, cause Client -> Ok.
+        // Status 1 with 3 darker, 0 bad-records, gates passing, visit-result OK, cause Client -> Ok.
         let good = valid_darkened_log(
             "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
-             check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, worst -0.2: fails, a pixel drawn darker than the sim\n",
+             check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, 0 bad-records, worst -0.2: fails, a pixel drawn darker than the sim\n",
         );
         let mut out = Vec::new();
         map_darkened("actors", Err(Exit::status(1)), Cause::Client, &options, &good, "", &refresh, &mut out).unwrap();
@@ -1862,8 +1893,8 @@ mod tests {
         let other_reason = valid_darkened_log(
             "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
              shot: viewpoint b, 10 runs of 64 quads drawn, session held\n\
-             check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, worst -0.2: fails, a pixel drawn darker than the sim\n\
-             check: viewpoint b, 100 samples, 0 judged, 100 skipped, 0 darker, worst 0.0: fails, no pixel judged\n",
+             check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, 0 bad-records, worst -0.2: fails, a pixel drawn darker than the sim\n\
+             check: viewpoint b, 100 samples, 0 judged, 100 skipped, 0 darker, 0 bad-records, worst 0.0: fails, no pixel judged\n",
         );
         let mut out = Vec::new();
         let err = map_darkened(

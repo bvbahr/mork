@@ -216,7 +216,7 @@ impl Sim {
             bashing.due.push(at);
         }
         shared.stats.bash_hit();
-        self.laps.bashes.hits += 1;
+        self.laps.note_bash_hit();
         // Hits that get somewhere keep its target; the place it remembers stays.
         let target = self.mobs.get_mut(handle).and_then(|mob| mob.hunt.as_mut()?.target.as_mut());
         if let Some(target) = target.filter(|_| hit != Hit::Nothing) {
@@ -240,7 +240,7 @@ impl Sim {
                 self.set_voxel(at, AIR, PLAYER_WORK, EditCause::Bash, shared).is_ok()
             };
             if ok {
-                self.laps.bashes.breaks += 1;
+                self.laps.note_bash_break();
             } else {
                 shared.stats.bash_break_refused();
             }

@@ -22,6 +22,7 @@ use mork_core::content::{
 use mork_core::movement::duration_ticks;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, MAX_CHUNK_XZ, VOXELS_PER_METRE};
 
+use crate::mobs::HerdAnchor;
 use crate::stats::{HerdFolds, HerdRefusals, HerdStats, HerdStayedLive};
 use crate::storage::SavedHerds;
 
@@ -30,11 +31,15 @@ pub mod bench;
 mod fold;
 #[cfg(test)]
 mod fold_tests;
+mod travel;
+#[cfg(test)]
+mod travel_tests;
 mod unfold;
 #[cfg(test)]
 mod unfold_tests;
 
 pub(crate) use fold::within_join_radius;
+pub(crate) use unfold::MAX_TRIES_PER_TICK;
 
 /// Whole-number horizontal coordinate units per metre (micrometres).
 pub(crate) const HERD_UNITS_PER_METRE: i64 = 1_000_000;
@@ -191,7 +196,8 @@ pub(crate) struct Herd {
     pub(crate) goal: HerdPos,
     /// Unique, never-reused herd number.
     pub(crate) id: HerdId,
-    /// Completed trips; indexes the deterministic stream drawn for each trip.
+    /// Trip number (`0` during the initial rest, incremented as each trip begins); indexes the
+    /// deterministic stream drawn for each trip.
     pub(crate) trips: u32,
     /// Ticks still remaining in the current rest before drawing the next trip (`0` while moving).
     pub(crate) rest_ticks: u32,
@@ -353,6 +359,7 @@ pub(crate) struct Herds {
     unfolded_wide: u64,
     refused: HerdRefusals,
     folds: HerdFolds,
+    trips_completed: u64,
 }
 
 impl Herds {
@@ -388,6 +395,7 @@ impl Herds {
             unfolded_wide: 0,
             refused: HerdRefusals::default(),
             folds: HerdFolds::default(),
+            trips_completed: 0,
         }
     }
 
@@ -397,14 +405,23 @@ impl Herds {
         self.last_served.and_then(|last| self.rows.iter().position(|herd| herd.id > last)).unwrap_or(0)
     }
 
-    /// Snapshot of table gauges and cumulative unfolding/folding counters, combined with live
-    /// gauges from `Mobs`.
+    /// Cumulative unfolding spot refusals by reason since the server started.
+    pub(crate) fn refused(&self) -> HerdRefusals {
+        self.refused
+    }
+
+    /// Snapshot of table gauges and cumulative travel, unfolding and folding counters, combined
+    /// with live gauges from `Mobs`.
     pub(crate) fn stats(&self, live: u32, far_from_herd: u32, stayed_live: HerdStayedLive) -> HerdStats {
+        let travelling =
+            u32::try_from(self.rows.iter().filter(|herd| herd.rest_ticks == 0).count()).expect("herd count fits u32");
         HerdStats {
             herds: u32::try_from(self.rows.len()).expect("herd count fits u32"),
             folded: self.folded_total(),
             live,
             far_from_herd,
+            travelling,
+            trips_completed: self.trips_completed,
             waiting: self.waiting,
             waiting_herds: self.waiting_lines,
             longest_wait_ticks: self.longest_wait_ticks,
@@ -414,6 +431,15 @@ impl Herds {
             folds: self.folds,
             stayed_live,
         }
+    }
+
+    /// Place and milling radius of herd `id`, looked up only when a live member begins a wander
+    /// leg.
+    pub(crate) fn anchor_of(&self, id: HerdId) -> Option<HerdAnchor> {
+        let herd = self.get(id)?;
+        #[allow(clippy::cast_precision_loss, reason = "near_radius_m is a small whole-metre count")]
+        let near_radius_m = self.limits.near_radius_m as f32;
+        Some(HerdAnchor { place: herd.place.to_position(), near_radius_m })
     }
 
     #[cfg(test)]
