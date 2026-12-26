@@ -907,7 +907,15 @@ fn zombie_1_breaks_soft_and_wooden_blocks_and_tougher_walls_hold() {
         "mork.structures:ladder_pz",
         "mork.structures:lamp",
     ];
-    let holds = ["mork.building-blocks:brick", "mork.manufactured-blocks:concrete", "mork.natural-world:stone"];
+    let holds = [
+        "mork.building-blocks:brick",
+        "mork.building-blocks:plaster",
+        "mork.building-blocks:soiled_plaster",
+        "mork.building-blocks:soiled_stone",
+        "mork.building-blocks:wall_stone",
+        "mork.manufactured-blocks:concrete",
+        "mork.natural-world:stone",
+    ];
     let mut seen = std::collections::BTreeSet::new();
     for (name, block) in set.blocks().in_id_order() {
         let toughness = block.block.toughness.unwrap_or_else(|| panic!("{name} has no toughness"));
