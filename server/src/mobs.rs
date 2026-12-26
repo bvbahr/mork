@@ -268,7 +268,7 @@ pub(crate) enum Allowance {
     Held,
 }
 
-/// The ticks to come a reduced turn clears a way for, and the most from one turn of a mob to its next.
+/// The ticks to come a reduced turn clears a way for (the round may serve the next turn later).
 pub(crate) const WAY_TICKS: usize = 15;
 
 /// What follows the last place of a way.

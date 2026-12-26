@@ -52,8 +52,8 @@ pub(crate) const TICK_READS: u32 = 500;
 /// The most one mob's turn reads, a tick of its fall or a check, and what must be left of the tick's for a mob to
 /// be served.
 pub(crate) const SERVE_READS: u32 = 128;
-/// The most ticks the sim runs from one turn of a standing mob to the next, a check it failed among them: those a
-/// way lasts.
+/// Ticks until a standing mob's next turn is due, a check it failed among them: those a way lasts (the round may
+/// serve it later).
 pub(crate) const ASK_AGAIN_TICKS: u64 = WAY_TICKS as u64;
 
 /// The voxels a turn remembers having read are told apart by their place in a span of this many voxels, across and

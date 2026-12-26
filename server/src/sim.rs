@@ -558,13 +558,13 @@ pub(crate) struct Sim {
     reduced: Reduced,
 }
 
-/// How many inputs a player's queue holds: what a client can owe at once, when a link that held its inputs lets
-/// them all through. Overdue, an input that carries a build keeps its place (`Pilot::receive`), and there is room
-/// for the `MAX_PREDICTED_BUILDS` a client can predict at once. The walks between two of them fold into the later
-/// one, and those after the last into one place. An input stamped ahead waits in its own, one for each tick from
-/// now to the end of the lead window. The queue then applies a build a tick while about an input a tick comes, so
-/// it grows no further. A ladder action keeps its place too and shares the room. One that finds the queue full is
-/// refused.
+/// How many inputs a player's queue holds: every build a client can predict at once (`MAX_PREDICTED_BUILDS`),
+/// plus the walks between them and the lead window ahead, when a link that held its inputs lets them all through.
+/// Overdue, an input that carries a build keeps its place (`Pilot::receive`), the walks between two fold into the
+/// later one, and those after the last into one place. An input stamped ahead waits in its own, one for each tick
+/// from now to the end of the lead window. The queue then applies a build a tick while about an input a tick comes,
+/// so it grows no further. A ladder action keeps its place too and shares the room. One that finds the queue full
+/// is refused.
 pub(crate) fn input_room(lead_ticks: u32) -> usize {
     MAX_PREDICTED_BUILDS as usize + lead_ticks as usize + 2
 }
@@ -980,8 +980,9 @@ impl Sim {
         shared.stats.publish_pursuit(nav, spacing, self.states);
     }
 
-    /// Perceives, thinks and steps every mob in ascending actor-id order, after players have
-    /// stepped. Publishes `hunt_ticks` and `perception_lights` together in one atomic word when at
+    /// Steps the mobs after players, tiering and navigation: takes looks, gathers the pack, walks
+    /// the reduced tier, steps the full tier in ascending actor-id order, and applies due bash
+    /// breaks. Publishes `hunt_ticks` and `perception_lights` together in one atomic word when at
     /// least one mob in the table has sight.
     fn step_mobs(&mut self, shared: &Shared, tick: u64) {
         self.take_looks(shared, tick);
@@ -1028,8 +1029,9 @@ impl Sim {
         self.laps.lap(Stage::Reduced);
     }
 
-    /// Says whose each mob's tick is, and then has the reduced tier's round, so that one it passes is stepped on
-    /// this tick, and so that routing and the pack leave out the ones it keeps.
+    /// Says whose each mob's tick is, and then runs the reduced tier's round of falls and checks
+    /// from the first actor that was not served, so that one it promotes participates in routing,
+    /// the pack and stepping on this tick, and those it keeps are left out.
     fn tier_mobs(&mut self, shared: &Shared) {
         self.touch_reduced(shared);
         self.laps.lap(Stage::Reduced);

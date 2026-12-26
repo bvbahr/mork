@@ -9,8 +9,8 @@
 //! even the slowest permitted pace (`MIN_HERD_PACE_M_PER_S = 0.01 m/s`) advances by 10 µm/tick.
 //!
 //! All durations on a line (`rest_ticks`, `wait_ticks`, `quiet_ticks`) are stored as remaining or
-//! elapsed tick counts rather than absolute tick numbers so a fresh server start, whose ticks
-//! begin anew, leaves them unchanged.
+//! elapsed tick counts rather than absolute tick numbers so a fresh server start at the same tick
+//! rate leaves them unchanged (at another rate the save reader rescales them).
 
 use std::num::NonZeroU32;
 
@@ -291,7 +291,8 @@ impl HerdStream {
 }
 
 /// Draws a uniform point in `origin ± area_side_m/2`, strictly outside Chebyshev radius
-/// `clear_radius_m` when `clear_radius_m > 0`, in O(1) draws with no rejection loop.
+/// `clear_radius_m` when `clear_radius_m > 0`, without rejecting drawn points (`below` still
+/// uses rejection for its bounded integers).
 fn draw_in_area(stream: &mut HerdStream, origin: HerdPos, area: HerdSeedArea) -> HerdPos {
     let half = i64::from(area.area_side_m) * (HERD_UNITS_PER_METRE / 2);
     let clear = i64::from(area.clear_radius_m) * HERD_UNITS_PER_METRE;

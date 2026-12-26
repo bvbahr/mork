@@ -12,7 +12,7 @@ use super::super::states::{Stepped, between};
 use super::super::tests::*;
 use super::super::*;
 use crate::block::{test_block as block, test_shared};
-use crate::stats::MobState::{AtPlayer, Blocked, Far, HeldByPack, InAir, OnItsWay, UnderOrOver, WithoutTarget};
+use crate::stats::MobState::{AtPlayer, Blocked, Far, InAir, OnItsWay, StuckUnobstructed, UnderOrOver, WithoutTarget};
 
 const HUNTER: &str = "mork.test:hunter";
 
@@ -1217,10 +1217,10 @@ fn a_stuck_hunter_is_over_or_under_its_place_only_within_reach_past_its_step_and
     let mob = arena.add_mob(SPACED, 0.0, 0.0);
     for (place, in_sight, held, state) in [
         ([1.0, 2.5, 0.0], false, false, UnderOrOver),
-        ([1.6, 2.5, 0.0], false, false, HeldByPack),
+        ([1.6, 2.5, 0.0], false, false, StuckUnobstructed),
         // Within its step of the place, over the floor, and under a place short of the floor overhead.
-        ([1.0, -0.5, 0.0], false, false, HeldByPack),
-        ([1.0, 1.9, 0.0], false, false, HeldByPack),
+        ([1.0, -0.5, 0.0], false, false, StuckUnobstructed),
+        ([1.0, 1.9, 0.0], false, false, StuckUnobstructed),
         ([1.0, 2.5, 0.0], false, true, Blocked),
         // At its place under a player in reach and in the open, unless a block in its body holds it.
         ([0.0, 1.0, 0.0], true, false, AtPlayer),
@@ -1232,10 +1232,10 @@ fn a_stuck_hunter_is_over_or_under_its_place_only_within_reach_past_its_step_and
     for (dx, dz) in (1..=3).flat_map(|dx| (-1..=1).map(move |dz| (dx, dz))) {
         let _ = arena.sim.edit(VoxelPos::new(cx + dx, arena.floor_y + 5, cz + dz), AIR, &arena.shared);
     }
-    assert_eq!(stuck_states(&mut arena, mob, [1.0, 2.5, 0.0], false, false)[1], HeldByPack);
+    assert_eq!(stuck_states(&mut arena, mob, [1.0, 2.5, 0.0], false, false)[1], StuckUnobstructed);
     // Over an open way down it has not arrived, and a block in its body is hit with no wait.
     layer(&mut arena, 0, 8, AIR);
-    for (held, states) in [(false, [OnItsWay, HeldByPack]), (true, [Blocked, Blocked])] {
+    for (held, states) in [(false, [OnItsWay, StuckUnobstructed]), (true, [Blocked, Blocked])] {
         assert_eq!(stuck_states(&mut arena, mob, [0.2, -2.5, 0.0], false, held), states, "{held}");
     }
 }

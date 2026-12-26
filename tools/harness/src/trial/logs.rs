@@ -34,7 +34,7 @@ pub struct Scenario {
     pub tick_p99: u64,
     /// What the busiest player was sent over the window, in kbit/s.
     pub steady_kbit: u64,
-    /// What the server received from the busiest player over it, in kbit/s.
+    /// The busiest player's uplink over the window, raised to one input a tick, in kbit/s.
     pub uplink_kbit: u64,
     pub missed_ticks: u64,
     pub load_overruns: u64,

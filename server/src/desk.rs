@@ -147,8 +147,8 @@ pub(crate) enum Reply {
 
 struct Inner {
     requests: VecDeque<(u64, Request)>,
-    /// Replies the callers have not taken yet. A caller holds at most one place, from its request
-    /// to its reply, so a free one always exists for the sim's reply.
+    /// Replies not yet taken. Each request holds one place until its reply is taken, so a free one
+    /// always exists for the sim's reply.
     replies: Vec<Option<(u64, Reply)>>,
     next: u64,
     /// Requests made and not yet answered to their caller.
@@ -307,7 +307,7 @@ impl Desk {
     /// `budget`, and replies to each with what `answer` makes of it. The first request that does
     /// not fit ends the tick's take and waits for the next, so none is passed over. The desk is
     /// held from the first to the last, so a tick takes the requests made before it began, and a
-    /// caller its reply wakes queues its next for the next tick. When a caller holds the desk at
+    /// caller waiting for each reply gets at most one answer a tick. When a caller holds the desk at
     /// that moment the tick takes none, and they are taken at the next, since the sim does not
     /// wait. A request that outweighs the whole budget would never be taken: content validation
     /// keeps `Weights::spawn` within it.
@@ -325,8 +325,7 @@ impl Desk {
             return;
         }
         for (id, request) in inner.requests.drain(..taken) {
-            let place =
-                inner.replies.iter_mut().find(|place| place.is_none()).expect("a caller holds at most one place");
+            let place = inner.replies.iter_mut().find(|place| place.is_none()).expect("each request holds one place");
             *place = Some((id, answer(request)));
         }
         drop(guard);
@@ -506,7 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn a_callers_next_request_goes_to_the_next_tick() {
+    fn a_waiting_callers_next_request_goes_to_the_next_tick() {
         let desk = Desk::new(8);
         std::thread::scope(|scope| {
             for x in 0..2 {
@@ -519,7 +518,7 @@ mod tests {
             }
             let _drain = DrainOnPanic(&desk);
             wait_until_queued(&desk, 2);
-            assert_eq!(tick(&desk, 8), 2, "a tick answers each caller once, though its cap has room for more");
+            assert_eq!(tick(&desk, 8), 2, "a tick answers each waiting caller once, though its cap has room for more");
             wait_until_queued(&desk, 2);
             assert_eq!(tick(&desk, 8), 2);
         });

@@ -272,8 +272,8 @@ pub enum MobState {
     AtEmptyPlace,
     /// Getting nowhere, with an obstruction.
     Blocked,
-    /// Getting nowhere, with none.
-    HeldByPack,
+    /// Getting nowhere, with no block in its way.
+    StuckUnobstructed,
     OnItsWay,
     /// A hunter of the reduced tier.
     Far,
@@ -287,7 +287,7 @@ impl MobState {
         Self::AtPlayer,
         Self::AtEmptyPlace,
         Self::Blocked,
-        Self::HeldByPack,
+        Self::StuckUnobstructed,
         Self::OnItsWay,
         Self::Far,
         Self::WithoutTarget,
@@ -300,7 +300,7 @@ impl MobState {
             Self::AtPlayer => "at_player",
             Self::AtEmptyPlace => "at_empty_place",
             Self::Blocked => "blocked",
-            Self::HeldByPack => "held_by_pack",
+            Self::StuckUnobstructed => "stuck_unobstructed",
             Self::OnItsWay => "on_its_way",
             Self::Far => "far",
             Self::WithoutTarget => "without_target",
@@ -445,20 +445,21 @@ pub struct ServerStats {
     pub inputs_late: u64,
     /// Ticks a player stood still for want of the chunks around it: its residency was behind.
     pub steps_stalled: u64,
-    /// Ticks a mob within the sim's reach of the players stood still because the ground its step reads
-    /// was not held yet, counted apart from players' stalls.
+    /// Ticks a mob within the sim's reach of the players lacked a full step because the ground its step reads
+    /// was not held yet (it may still have walked on the reduced tier), counted apart from players' stalls.
     pub mobs_waiting: u64,
-    /// Ticks a mob stood still because what its step reads was not all within the sim's reach of a
-    /// player, so nothing was to be done on it.
+    /// Ticks a mob lacked a full step because what its step reads was not all within the sim's reach of a
+    /// player (it may still have walked on the reduced tier).
     pub mobs_unwanted: u64,
     /// The most ticks in a row any mob has waited for its ground.
     pub mob_wait_longest_ticks: u64,
     /// Ticks a mob held a target, seen or walked to where it was last seen, counted over the mobs.
     pub mobs_hunting: u64,
-    /// Voxels the reduced tier read, counted against its allowance, and the most it read in a tick.
+    /// Voxels the reduced tier read against its allowance, and the most charged to it in a tick
+    /// (leaving out reads over held ground).
     pub reduced_reads: u64,
     pub reduced_reads_most: u64,
-    /// Voxels it read of held chunks for falls past a tick's allowance, which no allowance counts.
+    /// Voxels it read of held chunks for falls and checks past a tick's allowance, which no allowance counts.
     pub reduced_held_reads: u64,
     /// Turns the reduced tier served, and the millimetres its mobs walked.
     pub reduced_turns: u64,
@@ -469,10 +470,13 @@ pub struct ServerStats {
     /// Checks of a reduced mob's place that gave it back to the full tier, and those that did not.
     pub mob_promotions: u64,
     pub mob_promotions_held_back: u64,
-    /// The longest a mob has waited for a check it was due, in ticks.
+    /// The longest a standing mob has waited for a due turn's reads in the reduced round, in ticks
+    /// (most turns only clear a way; standing mobs waiting for ground to be held, and falls, are not
+    /// counted).
     pub mob_check_wait_longest_ticks: u64,
-    /// Each tick's longest such wait, a tick as a microsecond: the `max` of what came between two readings is that
-    /// span's longest, exact below 64 ticks.
+    /// Each tick's longest wait of a standing mob for a due turn's reads in the reduced round (not
+    /// waits for ground to be held, nor falls), a tick as a microsecond: the `max` of what came
+    /// between two readings is that span's longest, exact below 64 ticks.
     pub mob_check_waits: Distribution,
     /// Completed ticks with at least one mob that has sight in the table, and successful target light
     /// evaluations, read from one atomic word. A mob without sight takes no look, so it moves neither.
@@ -596,15 +600,15 @@ impl ServerStats {
         )?;
         writeln!(
             f,
-            "reduced: {} voxels read, {} most in a tick, {} over held ground, {} fall mob-ticks, {} waited",
+            "reduced: {} voxels read against allowance ({} most in a tick), {} over held ground, {} fall mob-ticks, {} waited",
             self.reduced_reads, self.reduced_reads_most, self.reduced_held_reads, self.mob_falls, self.mob_fall_waits,
         )?;
-        writeln!(f, "reduced: {} turns, {} mm walked", self.reduced_turns, self.reduced_walked_mm)?;
         writeln!(
             f,
-            "promotions: {} moved, {} held back, longest wait {} ticks",
-            self.mob_promotions, self.mob_promotions_held_back, self.mob_check_wait_longest_ticks,
+            "reduced: {} turns, {} mm walked, longest wait for a turn's reads {} ticks",
+            self.reduced_turns, self.reduced_walked_mm, self.mob_check_wait_longest_ticks,
         )?;
+        writeln!(f, "promotions: {} moved, {} held back", self.mob_promotions, self.mob_promotions_held_back)?;
         writeln!(
             f,
             "hearing: noises made {} heard {} (targets re-acquired {}, mobs woken {})",
@@ -1018,7 +1022,8 @@ impl Counters {
     }
 
     /// The checks of the reduced tier's round of a tick: the mobs it gave back to the full tier, those it did not,
-    /// and the longest any candidate of the round has waited.
+    /// and the longest a standing mob waited for a due turn's reads in the round (excluding waits for ground to be
+    /// held).
     pub(crate) fn reduced_checked(&self, moved: u64, held_back: u64, longest_wait: u64) {
         self.mob_promotions.fetch_add(moved, Relaxed);
         self.mob_promotions_held_back.fetch_add(held_back, Relaxed);

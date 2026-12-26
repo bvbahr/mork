@@ -78,7 +78,8 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   so they do not hold one another in balance outside it: a zombie that a wall stops within a metre beside the door
   steps sideways to it at full pace, still facing you, and goes through, pushed by others or alone, while one that the
   wall stops farther from the door stays there and hits the wall, and none steps to a door twice while you stay about
-  where you are. Once in the door's lane the pack pushes them apart again, so they come out apart. Judge it by eye:
+  where you are. Once a zombie that stepped to the door is in its lane the pack pushes it apart again without stopping
+  it, so they come out apart. Judge it by eye:
   stand in the room on the door's line and let them come in. Like the horde, it is placed only when the server makes a
   new world.
 - **The hordes.** A server of the `demo-hordes` set (`content/sets/demo-hordes.content.ts`) starts a new world in the

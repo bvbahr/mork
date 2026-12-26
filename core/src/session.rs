@@ -268,9 +268,9 @@ impl JobKind {
     }
 }
 
-/// The most edits one `JobKind::Edit` job builds: a tick's worth of the heaviest building the rules
-/// allow, which is the server desk's edits and one of each player's, so a chunk that took them all
-/// is brought up to date by one job.
+/// The most edits one `JobKind::Edit` job builds (matching `MAX_SECTION_EDITS`). How many edits a
+/// tick can make to a chunk follows from the content's desk, its player count and what hunters may
+/// break in a tick, so one tick can fill more than one job.
 pub const MAX_RUN_EDITS: usize = 32;
 /// The edit jobs out at once, each with an `EditRecord` of its own; a chunk whose run finds none free
 /// waits, as one that finds no free slot does.

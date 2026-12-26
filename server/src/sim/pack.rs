@@ -35,8 +35,9 @@
 //! reach. The same pack goes at an unbroken wall, where every push stays. Hunters that slide along a wall to a player
 //! who stands by it past its door are not turned back to the door, in a pack or alone. A pair or one alone beside a
 //! door goes through it to a player who stands beyond the wall and aside, and none turns back from the door. Hunters
-//! going opposite ways through one door, each held there after a player beyond the other, pass one another within the
-//! owner's seconds (`MOST_SECONDS_AT_A_DOOR`) and leave none in the lane.
+//! held by a wall that step to one door from opposite sides, each after a player beyond the other, pass one another
+//! within the owner's seconds (`MOST_SECONDS_AT_A_DOOR`) and leave none in the lane (two walking straight in on the
+//! door's line do not pass).
 //!
 //! The crowd (`crowd`) is what a pack of eight cannot show, since each of eight reads all the others: thirty-two
 //! straight hunters round one standing player in the open, held to the pack's share (`MOST_CLOSE`) for every pair and
@@ -1825,7 +1826,7 @@ fn a_hunter_that_stood_at_an_unbroken_wall_is_not_stuck_when_a_door_opens_beside
     for tick in 1..=180 {
         let was_holding = arena.sim.mobs.door_mut(mob).is_holding();
         let blocked_before = arena.stats().mob_states.of(MobState::Blocked);
-        let held_before = arena.stats().mob_states.of(MobState::HeldByPack);
+        let stuck_before = arena.stats().mob_states.of(MobState::StuckUnobstructed);
         arena.step_tick();
         let holding = arena.sim.mobs.door_mut(mob).is_holding();
         if was_holding || holding {
@@ -1836,9 +1837,9 @@ fn a_hunter_that_stood_at_an_unbroken_wall_is_not_stuck_when_a_door_opens_beside
                 "blocked on tick {tick} of its step"
             );
             assert_eq!(
-                arena.stats().mob_states.of(MobState::HeldByPack),
-                held_before,
-                "held-by-pack on tick {tick} of its step"
+                arena.stats().mob_states.of(MobState::StuckUnobstructed),
+                stuck_before,
+                "stuck unobstructed on tick {tick} of its step"
             );
         }
         let pos = arena.sim.actors.get(mob).expect("mob").state.position;
@@ -1921,7 +1922,7 @@ fn door_memory_is_cleared_on_new_target_no_target_tier_change_and_slot_reuse() {
 }
 
 #[test]
-fn hunters_going_opposite_ways_through_one_door_pass_one_another_within_the_owners_seconds() {
+fn hunters_stepping_to_one_door_from_opposite_sides_pass_one_another_within_the_owners_seconds() {
     let kind_num = test_shared().actors().kind_number(SPACED_STEERER).expect("spaced steerer");
     let habitus = *test_shared().actors().habitus_table().of(kind_num).expect("habitus");
     let half = VOXEL_METRES / 2.0;

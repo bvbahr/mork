@@ -1463,7 +1463,8 @@ mod scenario {
     /// The data limit of 256 actors (D-CBCY4M2MH23FPM7A), on servers of their own as the roof's worlds are: the crowd
     /// standing at the full view among 248 mobs that hunt it, placed where the sim steps them as `r128.concentrated`'s
     /// are. `r256` runs the content's told wire, and its busiest connection is held to the steady downlink's limit;
-    /// `r256.without` runs it with no player or close hunter ranked or repeated, and its figure stands beside it;
+    /// `r256.without` drops the near players' rank and the close repeats (keeping hunters' rank), and its figure
+    /// stands beside it;
     /// `r256.spread` runs 248 mobs placed evenly cell by cell through player A's interest on its own server and is
     /// held to the same steady downlink limit. No tick figure is taken: the tick's budget is set for 128.
     fn data_limit(checks: &mut Checks) {
@@ -1539,7 +1540,8 @@ mod scenario {
     const APART_SETTLE_TICKS: u64 = 150;
 
     /// Runs `run` with the data limit's crowd gathered and empty handed, on a server of its own with room for the
-    /// limit's mobs; without `changed` the told wire ranks no player or close hunter.
+    /// limit's mobs; without `changed` the told wire drops the near players' rank and the close repeats (hunters
+    /// keep their rank).
     fn with_gathered_crowd(changed: bool, run: impl FnOnce(&mut Crowd<'_>)) {
         let server = world::start_world_server_over(R256_MOBS, STAGE_TICKS, |mut content| {
             if !changed {
@@ -2562,8 +2564,8 @@ mod scenario {
         assert_eq!((out.holding_one(), out.empty(), out.overfull(), out.outside), (2, 1, 0, 1));
     }
 
-    /// The figures of the run's server that only its whole life gives: what its cuts cost, and the longest any mob
-    /// waited for a check, a maximum that no phase has a share of.
+    /// The figures of the run's server that only its whole life gives: what its cuts cost, and the longest a
+    /// standing mob waited for a due turn's reads in the reduced round, a maximum that no phase has a share of.
     fn lifetime(stats: &ServerStats) {
         cuts("run.checkpoint", stats);
         report("run.mobs.check_wait_longest", stats.mob_check_wait_longest_ticks, "ticks");
@@ -2810,7 +2812,8 @@ mod predicted_walk;
 /// still, so that its stream adds nothing the count does not. The window opens once that view is
 /// drawn again and the ground around every player held, and is read as the difference of the
 /// server's counters around it and judged by the budgets the measured run judges (trials.json):
-/// the sim thread's CPU on a tick and the steady send rate to the busiest player. The wall-time
+/// the sim thread's CPU on a tick, the steady send rate to the busiest player, and the busiest
+/// uplink raised to one input a tick. The wall-time
 /// counters, ticks missed and loads waited for, are what a loaded host breaks (D-XZPKTZAKR3B25SHE),
 /// so a rung that breaks on them alone is host-bound. The verdict is the run's to print, not the
 /// test's to fail: a rung that breaks is a figure, and the test fails only on what makes the

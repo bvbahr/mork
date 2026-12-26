@@ -111,13 +111,13 @@ pub fn cracked(report: &ClientReport, chunks: u64) -> Result<(), String> {
     Ok(())
 }
 
-/// That in no frame of its measured window the client left an actor on the picture out of what it submitted: the
-/// gates that count the actors before the renderer culls would pass a cheaper frame for it.
+/// That in no frame of its measured window the client left any counted actor out of what it submitted: the gates
+/// that count actors before the renderer culls would pass a cheaper frame for it.
 fn none_left_out(report: &ClientReport, prefix: &str, whose: &str) -> Result<(), String> {
     let (_, most, _) =
         spread(report, prefix)?.ok_or_else(|| format!("the client reported no `{}` line", prefix.trim_end()))?;
     if most > 0 {
-        return Err(format!("the client submitted {most} {whose} too few in a frame: they stand on the picture"));
+        return Err(format!("the client submitted {most} {whose}"));
     }
     Ok(())
 }
@@ -166,7 +166,7 @@ pub fn drawn(report: &ClientReport, expected: u64) -> Result<(), String> {
     if last != expected {
         return Err(format!("the client drew {last} actors in its last upload, not the {expected} the server told"));
     }
-    none_left_out(report, "actors: window left out ", "actors")
+    none_left_out(report, "actors: window left out ", "actors too few in a frame: they stand on the picture")
 }
 
 /// What `world.crowd_bands` frames a run's crowd to, read off its content: how many of the crowd are drawn at each
@@ -266,7 +266,7 @@ const LIT_PART: u64 = 4;
 
 /// What a run of a lit crowd must show besides `framed`: that in every frame of the window a beam lit at least a
 /// quarter of the framing's nearest band, as the client counted from the actors it drew and the beam's drawn box, and
-/// that of those lit it submitted every one on the picture.
+/// that it submitted every one of those lit.
 pub fn lit(report: &ClientReport, framing: &Framing) -> Result<(), String> {
     let (fewest, most, _) =
         spread(report, "actors: window beamed ")?.ok_or("the client reported no `actors: window beamed` line")?;
@@ -278,7 +278,11 @@ pub fn lit(report: &ClientReport, framing: &Framing) -> Result<(), String> {
              band's {near}"
         ));
     }
-    none_left_out(report, "actors: window beamed-left-out ", "lit actors")
+    none_left_out(
+        report,
+        "actors: window beamed-left-out ",
+        "lit actors too few in a frame: a beam lights their middle in the nearest band",
+    )
 }
 
 /// What a run of a framed crowd must show: that the client counted its actors in every frame of its measured window,
@@ -320,7 +324,7 @@ pub fn framed(report: &ClientReport, framing: &Framing) -> Result<(), String> {
              {near} posed every frame and {far} once in {every}"
         ));
     }
-    none_left_out(report, "actors: window left out ", "actors")?;
+    none_left_out(report, "actors: window left out ", "actors too few in a frame: they stand on the picture")?;
     let (fewest, most, _) =
         spread(report, "actors: window submitted ")?.ok_or("the client reported no `actors: window submitted` line")?;
     let in_view = framing.in_view;
@@ -583,7 +587,8 @@ mod tests {
                 ]),
                 &framing
             ),
-            Err("the client submitted 1 lit actors too few in a frame: they stand on the picture".to_owned())
+            Err("the client submitted 1 lit actors too few in a frame: a beam lights their middle in the nearest band"
+                .to_owned())
         );
         assert_eq!(
             lit(&lines(&["actors: window beamed 32 to 60"]), &framing),

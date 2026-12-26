@@ -1,6 +1,7 @@
 //! The players as the client draws them, its own among them: the server's last word on each, and
-//! the actor in the table that shows it. The server tells of an actor at tick rate; between its
-//! words the actor carries on at the velocity it was last told until the next turn of the floor is due, and
+//! the actor in the table that shows it. The server sends of actors every tick (not of every actor
+//! every tick); between its words an actor carries on at the velocity it was last told until the
+//! next turn of the floor is due, and
 //! through the frame that begins before then, as that word comes no sooner than a frame does; there it stops.
 //! What a word corrects is closed on the way, over that time for an actor told in turn, so that a step of the
 //! server is never seen as a jump. Its last build is anchored alike: each word says how many ticks ago it took
@@ -24,7 +25,7 @@
 //! rise to it over the content's time (`StepLag`). The others' easing smooths their steps already.
 //!
 //! Another is not eased where easing would show a move nobody made: one that was put somewhere (`teleported`), and
-//! one that missed a turn of the server's and is drawn far from where the word that ends the silence puts it, which
+//! one whose words lie two floor intervals or more apart and is drawn far from where the new word puts it, which
 //! would slide it across what it did unheard (`MorkRemoteEasing::snap_m`). Only that word is judged: a move it does
 //! not yet show is eased, as after a late word followed at once by the punctual one.
 //!
@@ -64,8 +65,11 @@ mod tests;
 /// How the drawn actors follow the server's words, from the client's content.
 #[derive(Clone, Copy)]
 pub struct Easing {
-    /// How quickly they close on where the server has them, in a second's fraction.
+    /// How quickly actors told often (and walkers in the air) close on where the server has them, in a second's
+    /// fraction.
     blend_per_second: f32,
+    /// What share of its gap another actor told in turn still has left when its next word is due.
+    turn_left: f32,
     /// How long the own actor seen from its eyes takes to rise up a step.
     step_seconds: f32,
     /// How far from its next word a silent actor may be drawn and still be eased there.
@@ -74,11 +78,12 @@ pub struct Easing {
 
 impl Easing {
     pub fn new(easing: MorkRemoteEasing) -> Self {
-        let MorkRemoteEasing { blend_per_s, step_ms, snap_m } = easing;
+        let MorkRemoteEasing { blend_per_s, turn_left_percent, step_ms, snap_m } = easing;
         // Small whole numbers of content, exact in an f32.
         #[allow(clippy::cast_precision_loss)]
         Self {
             blend_per_second: blend_per_s as f32,
+            turn_left: turn_left_percent as f32 / 100.0,
             step_seconds: step_ms as f32 / MS_PER_SECOND as f32,
             snap_metres: snap_m as f32,
         }
@@ -191,10 +196,6 @@ const STRIDES: usize = 15;
 
 /// One part more than the carry's time has: a frame that begins before its end is carried whole.
 const PARTS: usize = STRIDES + 1;
-
-/// What is left, after a floor interval, of the gap a word opens to an actor told in turn: a correction is spread
-/// over the time to the next word rather than made at once.
-const LEFT_AFTER_A_TURN: f32 = 0.05;
 
 /// How far into a part the carry comes before the part is walked: what the frames' times are out by in adding up, so
 /// that one that ends on a part's end asks for no more than it.
@@ -575,7 +576,7 @@ pub struct Remotes<'a> {
     floor_ticks: u64,
     /// Actors of the frame being read that are yet to arrive.
     expecting: u8,
-    /// Header of the frame being read (`tick` dates remote actors' build actions).
+    /// Header of the frame being read (`tick` dates the player's own actor in `on_actor`).
     heard: ActorsHeader,
     /// Sequence number of the own build currently swinging while awaiting its server outcome.
     own_build: Option<u32>,
@@ -904,11 +905,10 @@ impl<'a> Remotes<'a> {
             (Some(habitus), true) => remote.hear_step(habitus, &from, &wire.state, seconds, step_seconds),
             (Some(habitus), false) => {
                 remote.step = StepLag::default();
-                // A turn of the floor's missed leaves two intervals between the words on either side of it. Words
-                // carry the number of their period, and the server numbers a period it skips: punctual turns lie that
-                // much farther apart, which passes for a missed one only when a whole interval is skipped. An actor
-                // just moved to the floor may have its first turn sooner, and missing that one is not told apart.
-                // Only the word that ends the gap is judged: after a late word, the punctual one is eased.
+                // Judged by the ticks between two words, not whether a turn was lost: two intervals apart is a
+                // silence (a server that skips a period still numbers it, so punctual turns pass for one only when a
+                // whole interval is skipped, and an actor newly on the floor can lose a sooner turn without hitting
+                // this). Only the word that ends the gap is judged: after a late word, the punctual one is eased.
                 let missed = elapsed >= 2 * self.floor_ticks;
                 let far = missed
                     && table
@@ -1008,7 +1008,7 @@ impl<'a> Remotes<'a> {
         let ease = 1.0 - (-self.easing.blend_per_second * dt).exp();
         let carry_seconds = self.carry_seconds();
         let tick = self.tick_length();
-        let turn = 1.0 - LEFT_AFTER_A_TURN.powf(dt / carry_seconds);
+        let turn = 1.0 - self.easing.turn_left.powf(dt / carry_seconds);
         let fast_left = (-self.easing.blend_per_second * carry_seconds).exp();
         for remote in self.entries[..self.reach].iter_mut().flatten() {
             // A frame that begins before the carry's end is carried whole, by a part of the way at most; a beginning
@@ -1039,7 +1039,7 @@ impl<'a> Remotes<'a> {
                 && let Some(ground) = ground
                 && let Ok(body) = table.position_of(remote.handle)
             {
-                let left = if remote.in_turn && !remote.own { LEFT_AFTER_A_TURN } else { fast_left };
+                let left = if remote.in_turn && !remote.own { self.easing.turn_left } else { fast_left };
                 remote.carry.go_back(
                     ground,
                     &remote.told,
