@@ -39,8 +39,9 @@
 //! owner's seconds (`MOST_SECONDS_AT_A_DOOR`) and leave none in the lane.
 //!
 //! The crowd (`crowd`) is what a pack of eight cannot show, since each of eight reads all the others: thirty-two
-//! straight hunters round one standing player in the open, held to the pack's share for every pair; and then to come
-//! to rest, as a pack of eight does, so that none of them is seen to walk on the spot.
+//! straight hunters round one standing player in the open, held to the pack's share (`MOST_CLOSE`) for every pair and
+//! then to come to rest so that none of them is seen to walk on the spot; and the same thirty-two round a player who
+//! walks a five-metre leg to and fro by their inputs, held to the owner's walking share (`MOST_CLOSE_WALKING`).
 use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::content::{HearingContent, KindContent};
 use mork_core::movement::{FULL_INPUT, duration_ticks};
@@ -80,8 +81,11 @@ const MOST_SECONDS_AT_A_DOOR: u64 = 8;
 /// Seven starting places across the door's line, in metres: our sweep across the lane, including the shifts where an
 /// unpushed lane left pairs close.
 const SHIFTS_M: [f32; 7] = [-0.4, -0.32, -0.2, -0.18, 0.0, 0.2, 0.4];
-/// The owner's bound on the share of a pair's ticks it may be nearer than the minimum.
+/// The owner's bound on the share of a pair's ticks it may be nearer than the minimum for a standing crowd or a pack.
 const MOST_CLOSE: f32 = 0.10;
+/// The owner's bound on the share of a pair's ticks it may be nearer than the minimum for a horde on the move, stated
+/// apart from `MOST_CLOSE`.
+const MOST_CLOSE_WALKING: f32 = 0.25;
 /// The fewest ticks a pair is counted on before either member first enters the door zone: a metre's walk.
 const LEAST_APPROACH: u32 = 10;
 /// The squeeze's reach per axis at the sweep's widest `squeeze_cells`, 3: (3 + 1) × 0.5 m. The zone is this far
@@ -918,6 +922,11 @@ fn a_straight_pack_at_an_unbroken_wall_keeps_apart_and_no_push_is_dropped() {
 const CROWD: usize = 32;
 const CROWD_TURNS: [f32; 5] = [0.0, 0.15, 0.3, 0.5, 0.825];
 const RING_M: f32 = 6.0;
+/// The leg the walking player goes to and fro along, about where the ring was drawn: the pursuit's players'.
+const LEG_M: f32 = 5.0;
+/// The facings along the leg, in the steps of a `MoveInput`'s yaw.
+const EAST: u16 = 1 << 14;
+const WEST: u16 = 3 << 14;
 /// How long a crowd that has arrived is graded.
 const GRADED_S: u64 = 10;
 /// What two of a pile stand within.
@@ -1020,13 +1029,15 @@ struct Crowding {
     watched: Watched,
 }
 
-/// `CROWD` straight hunters round one player who stands, starting rotated by `turn` of a member's step round the
-/// ring. Each is to arrive by the tick a pack's course would bound one of them to: 1.5 × L / `walk_speed` + 2 s, L
-/// the ring's radius less the reach. To arrive is to have been within the reach of the player, plus a tolerance: the
-/// radius of a disc with the area the crowd takes at its minimum in the closest packing. All of it is fixed by where
-/// they start, and they are graded from that tick for `GRADED_S`, and watched at rest for `WATCHED_S` from `SETTLE_S`
-/// after it.
-fn crowd(turn: f32) -> Crowding {
+/// `CROWD` straight hunters round one player who stands, or walks to and fro along a `LEG_M` leg by their inputs and
+/// turns back at each end, starting rotated by `turn` of a member's step round the ring. Each is to arrive by the tick
+/// a pack's course would bound one of them to: 1.5 × L / `walk_speed` + 2 s, L the ring's radius less the reach. To
+/// arrive is to have been within `near_m` (`reach + crowd_disc`) of the middle of the leg — a place the player's walk
+/// does not move, so a hunter stalled outside the crowd cannot count as arrived when the player walks up to it. That
+/// radius is a chosen tolerance, not a geometric proof of how near the last hunter can stand. All of it is fixed by
+/// where they start: both courses grade pairwise spacing from `deadline` for `GRADED_S`, and the standing course then
+/// watches the crowd at rest for `WATCHED_S` from `SETTLE_S` after `deadline`.
+fn crowd(turn: f32, walking: bool) -> Crowding {
     let mut arena = Arena::open_with(|options| {
         // The set's players and the crowd.
         options.content.capacity.actors = options.content.capacity.players + u32::try_from(CROWD).expect("a few");
@@ -1060,15 +1071,24 @@ fn crowd(turn: f32) -> Crowding {
     let mut reads = arena.stats().spacing.candidates;
     let graded = deadline..=deadline + GRADED_S * u64::from(tick_hz);
     let settled = deadline + SETTLE_S * u64::from(tick_hz);
+    let last_tick = if walking { *graded.end() } else { settled + WATCHED_S * u64::from(tick_hz) };
     let middle = arena.standing_at(0.0, 0.0).position;
-    for tick in 1..=settled + WATCHED_S * u64::from(tick_hz) {
+    let (mut yaw, mut ends) = (EAST, [0.0_f32; 2]);
+    for tick in 1..=last_tick {
+        if walking {
+            let x = middle.to(&arena.sim.actors.get(player).expect("the player").state.position)[0];
+            ends = [ends[0].min(x), ends[1].max(x)];
+            if x.abs() >= LEG_M / 2.0 {
+                yaw = if x > 0.0 { WEST } else { EAST };
+            }
+            drive(&arena, 0, yaw, FULL_INPUT, None);
+        }
         arena.step_tick();
         let now = arena.stats().spacing.candidates;
         if tick <= deadline {
-            let prey = arena.sim.actors.get(player).expect("the player").state.position;
-            record_arrivals(&arena, &mobs, &prey, near_m, &mut arrived);
+            record_arrivals(&arena, &mobs, &middle, near_m, &mut arrived);
         }
-        if tick > settled {
+        if !walking && tick > settled {
             outcome.watched.0.push(snapshot_told(&arena, &mobs, &middle));
         }
         if graded.contains(&tick) {
@@ -1083,12 +1103,13 @@ fn crowd(turn: f32) -> Crowding {
         reads = now;
     }
     outcome.late = (0..CROWD).filter(|&member| !arrived[member]).collect();
+    assert!(!walking || ends[0] <= -LEG_M / 2.0 && ends[1] >= LEG_M / 2.0, "the player walked the whole leg: {ends:?}");
     outcome
 }
 
 #[test]
 fn a_crowd_of_thirty_two_round_a_standing_player_keeps_the_packs_spacing_and_comes_to_rest() {
-    let outcomes = CROWD_TURNS.map(|turn| (turn, crowd(turn)));
+    let outcomes = CROWD_TURNS.map(|turn| (turn, crowd(turn, false)));
     // A walk a tenth as fast as the one that shows fully shows by a tenth.
     let shows_mps = idle_blend_speed();
     for (turn, outcome) in &outcomes {
@@ -1124,7 +1145,32 @@ fn a_crowd_of_thirty_two_round_a_standing_player_keeps_the_packs_spacing_and_com
             "turn {turn}: member {member} went faster than a tenth of its walk's blend speed on {restless:.3} of its ticks"
         );
     }
-    assert_eq!(crowd(CROWD_TURNS[0]), outcomes[0].1, "the same ticks and places on a second run");
+    assert_eq!(crowd(CROWD_TURNS[0], false), outcomes[0].1, "the same ticks and places on a second run");
+}
+
+#[test]
+fn a_crowd_of_thirty_two_round_a_walking_player_keeps_the_packs_spacing() {
+    let outcomes = CROWD_TURNS.map(|turn| (turn, crowd(turn, true)));
+    for (turn, outcome) in &outcomes {
+        let (share, pair) = outcome.pairs.worst();
+        let over = Pairs::<CROWD>::pairs().filter(|&pair| outcome.pairs.share(pair) > MOST_CLOSE_WALKING).count();
+        println!(
+            "crowd round a walking player (turn {turn}): worst pair {pair:?} nearer than the minimum on {share:.3} \
+             of {} ticks (at most {MOST_CLOSE_WALKING}), {over} pairs over it; largest pile {}; most reads in a tick {}",
+            outcome.pairs.fewest(),
+            outcome.pile,
+            outcome.most_reads
+        );
+    }
+    for (turn, outcome) in &outcomes {
+        let (share, pair) = outcome.pairs.worst();
+        assert!(outcome.late.is_empty(), "turn {turn}: the members {:?} had not arrived", outcome.late);
+        assert!(
+            share <= MOST_CLOSE_WALKING,
+            "turn {turn}: the pair {pair:?} was nearer than the minimum on {share:.3} of its ticks"
+        );
+    }
+    assert_eq!(crowd(CROWD_TURNS[0], true), outcomes[0].1, "the same ticks and places on a second run");
 }
 
 /// How many ticks a crowd starting `from_m` away has to reach `habitus.reach`: 1.5 × (from - reach) / `walk_speed` +
@@ -1175,7 +1221,6 @@ fn snapshot_told<const N: usize>(arena: &Arena, mobs: &[ActorHandle], middle: &M
 
 #[test]
 fn a_crowd_whose_player_walks_off_follows_keeps_its_spacing_and_comes_to_rest_again() {
-    const EAST: u16 = 1 << 14;
     const START_RING_M: f32 = 4.5;
     let shows_mps = idle_blend_speed();
     let mut arena = Arena::open_with(|options| {
