@@ -5,8 +5,8 @@
 // and the first horde and covering the start, the 250 m south way, the horde's 16 m circle and at least 40 m beyond it
 // on every side) gives a walkable approach while sitting as low as the base land and buildings beneath allow. Spawn
 // spacing is narrowed so every seat starts on that way. The remaining nineteen herds of 8 to 96 stand on the land over
-// the 4 km square, none nearer than 300 m. The 256 actor slots hold 8 players and up to 248 live zombies at once. The
-// base game places no herds.
+// the 4 km square, none nearer than 400 m, which is past the stepped ground's far corners. The 256 actor slots hold 8
+// players and up to 248 live zombies at once. The base game places no herds.
 import { added, change } from '../lib/overlay.ts';
 import { ids } from '../packs.ts';
 import base from './base.content.ts';
@@ -45,7 +45,7 @@ export default change(base, {
           kind: ZOMBIE,
           min_count: 8,
           max_count: 96,
-          placement: { area: { count: 19, area_side_m: 4000, clear_radius_m: 300 } },
+          placement: { area: { count: 19, area_side_m: 4000, clear_radius_m: 400 } },
         }),
       },
     },

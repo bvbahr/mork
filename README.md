@@ -84,7 +84,7 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
 - **The hordes.** A server of the `demo-hordes` set (`content/sets/demo-hordes.content.ts`) starts a new world in the
   morning with room for 256 actors (8 players and up to 248 live zombies) and twenty zombie herds in its table: one of
   48 at a fixed place 250 m due south (`+z`, straight ahead as you join), and nineteen more of 8 to 96 scattered over a
-  4 km square about the start, none nearer than 300 m. This first horde stands on laid ground, and the others on the
+  4 km square about the start, none nearer than 400 m. This first horde stands on laid ground, and the others on the
   land. Walk straight south for 250 m to meet the first horde: once you come within 160 m, its zombies come out on
   ground beyond 96 m (outside the reach at which your client is told of others), so they are already standing there
   when you get close, and stay out once unfolded until folding is built. Herds are seeded only when the server creates
