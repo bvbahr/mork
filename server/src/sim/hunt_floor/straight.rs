@@ -1,5 +1,5 @@
 //! The hunt of the base set, whose zombie walks straight, over the worlds and places of the routing one: where its
-//! hunters stand (DESIGN-straight section 5), and how often a world stops one for good.
+//! hunters stand, and how often a world stops one for good.
 
 use super::*;
 use crate::stages::OBSTRUCTIONS_EVERY;

@@ -264,12 +264,11 @@ pub struct ScriptedClient {
     applied_after: Vec<Wall>,
 }
 
-/// One client frame: predicted player state, clock and newest whole `Actors` tick,
-/// and every drawn row of the requested actor kind as `((slot, generation), offset_m)`.
+/// One client frame: predicted player state, clock, and every drawn row of the requested actor
+/// kind as `((slot, generation), offset_m)`.
 pub struct DrawnFrame {
     pub player: MorkPlayer,
     pub clock_tick: u64,
-    pub newest_tick: u64,
     pub drawn: Vec<((u32, u32), [f32; 3])>,
 }
 
@@ -686,12 +685,11 @@ impl ScriptedClient {
         (tick, told.iter().map(|told| (tick - told.silent, told.wire)).collect())
     }
 
-    /// Pumps one actor frame of `dt_s` seconds and returns the player state, clocks, and every drawn row
+    /// Pumps one actor frame of `dt_s` seconds and returns the player state, clock, and every drawn row
     /// of actor `kind` (excluding the client's own actor).
     pub fn drawn_zombies_frame(&mut self, dt_s: f32, kind: u8) -> DrawnFrame {
         let view = self.view();
         let (player, clock_tick) = (view.player, view.clock_tick);
-        let (newest_tick, _) = self.core().told_actors();
         assert_eq!(self.core().pump_actors(dt_s, player.position, None), MorkResult::Ok);
         let actors = self.core().actors().expect("the core runs");
         let av = actors.view().expect("a session holds actors");
@@ -719,7 +717,7 @@ impl ScriptedClient {
                 }
             }
         }
-        DrawnFrame { player, clock_tick, newest_tick, drawn }
+        DrawnFrame { player, clock_tick, drawn }
     }
 
     /// The wire record of actor `id` in the told set (after pumping), with the tick of the word it is from.
