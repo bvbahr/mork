@@ -2156,3 +2156,290 @@ fn climbing_remote_on_faceted_terrain_faces_its_ladder() {
         assert_eq!(entry(&remotes, 1).ladder, Some(facing), "faceted climber faces its ladder");
     });
 }
+
+/// Exact drawn ground height (in metres relative to `CAMERA.chunk`) directly under `at`'s
+/// horizontal footprint (`habitus.radius`), swept downward from open air above on `ground`.
+fn drawn_ground_height(ground: &FacetGround, habitus: &MorkHabitus, at: MorkPosition) -> f32 {
+    let mut cells = facets::Cells::new(facets::Limit::walk());
+    let feet = facets::feet_of(&at);
+    let body = facets::BodyBox::new(habitus.radius, habitus.height);
+    let top_y = feet[1] + 6 * facets::VOXEL;
+    let bot_y = feet[1] - 6 * facets::VOXEL;
+    let bounds = facets::Aabb {
+        low: [feet[0] - body.radius, bot_y, feet[2] - body.radius],
+        high: [feet[0] + body.radius, top_y + body.height, feet[2] + body.radius],
+    };
+    let origin = ChunkPos::new(at.chunk[0], at.chunk[1], at.chunk[2]);
+    cells.gather(ground, origin, &bounds).expect("slope probe fits in cells");
+    let start = body.at([feet[0], top_y, feet[2]]);
+    assert!(!cells.overlaps(&start), "probe start above slope must be clear");
+    let drop = cells.sweep(&start, facets::Axis::Y, bot_y - top_y);
+    assert!(drop.met.is_some(), "slope probe must hit ground under {at:?}");
+    let hit = facets::position_of(at.chunk, [feet[0], top_y + drop.moved, feet[2]]);
+    height(hit)
+}
+
+/// Disproval bound (brief): a walking zombie's drawn feet stay within 5 cm (`0.05 m`) of the drawn
+/// ground at every 60 Hz frame on a 30-degree slope at 3 m/s with 2 words/s (every 15 ticks at
+/// 30 Hz), both uphill and downhill, with horizontal carry bit-for-bit untouched and zero
+/// per-frame heap allocations.
+#[test]
+fn walking_zombie_feet_stay_within_5cm_of_30_degree_slope_at_3_mps_and_2_words_per_s() {
+    use mork_core::movement::{FULL_INPUT, MoveInput};
+    use mork_test_support::{thread_allocations, thread_live_bytes};
+
+    const LIMIT_M: f32 = 0.05;
+    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("base content");
+    let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("zombie");
+    let base_habitus = *shared.actors().habitus_table().of(kind).expect("zombie habitus");
+    let walk_habitus = MorkHabitus { walk_speed: 3.0, ..base_habitus };
+    let reach = facets::Reach::of(&walk_habitus, SHIPPED_TICK_HZ, facets::Limit::walk());
+    let tan30 = 30.0_f64.to_radians().tan();
+    let hz = SHIPPED_TICK_HZ;
+    let fps = 60_u16;
+    let dt = 1.0 / f32::from(fps);
+    let word_gap_ticks = hz / 2; // 2 words/s = every 15 ticks at 30 Hz
+    let total_ticks = 90_u32; // 3.0 s = 9 m along the 30-degree slope
+
+    with_tables(|rigs, table, free_table, _| {
+        let mut worst_overall = 0.0_f32;
+        for (label, sign, base_vox_y) in [("uphill", 1.0_f64, 2.0_f64), ("downhill", -1.0_f64, 14.0_f64)] {
+            let ground = FacetGround::around_camera(|vx, _| base_vox_y + sign * (vx - 2.0) * tan30);
+            let mut sim_cells = facets::Cells::new(facets::Limit::walk());
+            let start_x = 1.0_f32;
+            #[allow(clippy::cast_possible_truncation)]
+            let approx_y = (base_vox_y as f32) * VOXEL_METRES;
+            let start_probe = MorkPosition { chunk: CAMERA.chunk, offset: [start_x, approx_y, 4.0] };
+            let start_y = drawn_ground_height(&ground, &walk_habitus, start_probe);
+            let mut state = ActorState {
+                position: MorkPosition { chunk: CAMERA.chunk, offset: [start_x, start_y, 4.0] },
+                velocity: [3.0, 0.0, 0.0],
+                grounded: true,
+                ..ActorState::default()
+            };
+            let input = MoveInput { forward: FULL_INPUT, yaw: 16384, ..MoveInput::neutral() };
+            let mut ticks = Vec::with_capacity(total_ticks as usize + 1);
+            ticks.push(state);
+            for _ in 0..total_ticks {
+                state = facets::step(&mut sim_cells, &reach, &state, input, &ground, &mut ());
+                assert!(state.grounded, "{label}: sim zombie must stay grounded on 30-degree slope");
+                ticks.push(state);
+            }
+
+            let mut remotes = eased_with(SHIPPED_EASING, hz);
+            remotes.set_faceted(true);
+            // Reference straight-carry remotes with no terrain to verify horizontal X/Z stays bit-for-bit identical.
+            let mut straight = eased_with(SHIPPED_EASING, hz);
+            straight.set_faceted(true);
+
+            let first = ActorWire { id: 1, incarnation: 1, kind, state: ticks[0], ..ActorWire::default() };
+            remotes.follow(rigs, table, &[ToldActor { wire: first, silent: 0 }], 1, OWN, Some(&ground));
+            straight.follow(rigs, free_table, &[ToldActor { wire: first, silent: 0 }], 1, OWN, None::<&FacetGround>);
+
+            let (allocs_before, live_before) = (thread_allocations(), thread_live_bytes());
+            let mut worst_m = 0.0_f32;
+            let mut last_tick_heard = 0_u32;
+            for frame in 1..=(total_ticks * u32::from(fps) / hz) {
+                let tick = frame * hz / u32::from(fps);
+                if tick > last_tick_heard && tick.is_multiple_of(word_gap_ticks) {
+                    last_tick_heard = tick;
+                    let wire =
+                        ActorWire { id: 1, incarnation: 1, kind, state: ticks[tick as usize], ..ActorWire::default() };
+                    let told = [ToldActor { wire, silent: 0 }];
+                    remotes.follow(rigs, table, &told, u64::from(tick) + 1, OWN, Some(&ground));
+                    straight.follow(rigs, free_table, &told, u64::from(tick) + 1, OWN, None::<&FacetGround>);
+                }
+                advance_over(&mut remotes, rigs, table, dt, &ground);
+                advance(&mut straight, rigs, free_table, dt);
+
+                let drawn = table.position_of(entry(&remotes, 1).handle).expect("drawn");
+                let baseline = free_table.position_of(entry(&straight, 1).handle).expect("straight");
+                assert_eq!(
+                    (drawn.chunk[0], drawn.offset[0].to_bits(), drawn.chunk[2], drawn.offset[2].to_bits()),
+                    (baseline.chunk[0], baseline.offset[0].to_bits(), baseline.chunk[2], baseline.offset[2].to_bits()),
+                    "{label} frame {frame}: horizontal carry X/Z must stay bit-for-bit untouched",
+                );
+
+                let drawn_y = height(drawn);
+                let ground_y = drawn_ground_height(&ground, &walk_habitus, drawn);
+                let off_m = (drawn_y - ground_y).abs();
+                worst_m = worst_m.max(off_m);
+            }
+            assert_eq!(thread_allocations(), allocs_before, "{label}: faceted walk allocates nothing per frame");
+            assert_eq!(thread_live_bytes(), live_before, "{label}: faceted walk grows no heap");
+            eprintln!("{label} 30deg @ 3 m/s, 2 words/s: worst feet distance = {:.2} cm", worst_m * 100.0);
+            worst_overall = worst_overall.max(worst_m);
+
+            // Clean both tables before next direction.
+            remotes.follow(rigs, table, &[], u64::from(total_ticks) + 2, OWN, Some(&ground));
+            straight.follow(rigs, free_table, &[], u64::from(total_ticks) + 2, OWN, None::<&FacetGround>);
+        }
+        assert!(
+            worst_overall <= LIMIT_M,
+            "walking zombie feet were {:.2} cm off the 30-degree slope (limit {:.1} cm)",
+            worst_overall * 100.0,
+            LIMIT_M * 100.0,
+        );
+    });
+}
+
+/// Walking remotes on faceted ground drop onto a floor dug a moment ago and stay below a tunnel
+/// roof on a slope.
+#[test]
+fn walking_zombie_on_faceted_ground_follows_dug_floor_and_stays_below_tunnel_roof() {
+    use mork_core::movement::facets::Mark;
+    use mork_test_support::{thread_allocations, thread_live_bytes};
+
+    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("base content");
+    let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("zombie");
+    let habitus = *shared.actors().habitus_table().of(kind).expect("zombie habitus");
+    let dt = 1.0 / 60.0;
+
+    with_tables(|rigs, table, _, _| {
+        // 1. Floor dug a moment ago under a walking zombie: feet immediately stand on the new pit floor.
+        let mut ground = FacetGround::around_camera(|_, _| 6.0); // flat floor at y = 3.0 m (voxel y = 5)
+        let mut remotes = eased_with(SHIPPED_EASING, SHIPPED_TICK_HZ);
+        remotes.set_faceted(true);
+        let mut walker = standing(kind, 4.0, 3.0);
+        walker.state.velocity = [1.0, 0.0, 0.0];
+        let told = [ToldActor { wire: walker, silent: 0 }];
+        remotes.follow(rigs, table, &told, 1, OWN, Some(&ground));
+        advance_over(&mut remotes, rigs, table, dt, &ground);
+        let before_dig = height(table.position_of(entry(&remotes, 1).handle).expect("drawn"));
+        assert!((before_dig - 3.0).abs() < 0.01, "standing on floor before dig: {before_dig}");
+
+        // Dig a patch at voxel y = 5 around x = 4.0 m -> pit floor at y = 2.5 m.
+        let base_chunk = ChunkPos::new(CAMERA.chunk[0], CAMERA.chunk[1], CAMERA.chunk[2]);
+        let cg = ground.chunks.get_mut(&base_chunk).expect("base chunk");
+        for vx in 6..=10 {
+            for vz in 6..=10 {
+                cg.set_mark([vx, 5, vz], Some(Mark::Nothing));
+            }
+        }
+        let (allocs_before, live_before) = (thread_allocations(), thread_live_bytes());
+        advance_over(&mut remotes, rigs, table, dt, &ground);
+        assert_eq!(thread_allocations(), allocs_before, "dug floor snap allocates nothing");
+        assert_eq!(thread_live_bytes(), live_before, "dug floor snap grows no heap");
+        let after_dig = height(table.position_of(entry(&remotes, 1).handle).expect("drawn"));
+        assert!((after_dig - 2.5).abs() < 0.01, "feet drop onto freshly dug floor 2.5 m, got {after_dig}");
+
+        // 2. Low tunnel roof (2.5 m above floor) on a 30-deg slope:
+        //    feet follow the slope floor and never jump onto the roof above.
+        let tan30 = 30.0_f64.to_radians().tan();
+        let mut tunnel = FacetGround::around_camera(|vx, _| 2.0 + (vx - 2.0) * tan30);
+        let t_start =
+            drawn_ground_height(&tunnel, &habitus, MorkPosition { chunk: CAMERA.chunk, offset: [1.5, 1.0, 4.0] });
+        let tcg = tunnel.chunks.get_mut(&base_chunk).expect("base chunk");
+        for vx in 0..16 {
+            for vz in 0..16 {
+                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                let floor_vy = (2.0 + (f64::from(u32::try_from(vx).expect("vx")) - 2.0) * tan30).ceil() as usize;
+                for dy in 5..=6 {
+                    if floor_vy + dy < 16 {
+                        tcg.set_mark([vx, floor_vy + dy, vz], Some(Mark::Whole));
+                    }
+                }
+            }
+        }
+        let mut t_walker = standing(kind, 1.5, t_start);
+        t_walker.state.velocity = [3.0, 0.0, 0.0];
+        remotes.follow(rigs, table, &[ToldActor { wire: t_walker, silent: 0 }], 2, OWN, Some(&tunnel));
+        for frame in 1..=20 {
+            advance_over(&mut remotes, rigs, table, dt, &tunnel);
+            let drawn = table.position_of(entry(&remotes, 1).handle).expect("drawn");
+            let drawn_y = height(drawn);
+            assert!(
+                drawn_y < t_start + 1.5,
+                "tunnel frame {frame}: walker must not jump onto roof (y = {drawn_y}, start = {t_start})",
+            );
+            let mut probe_cells = facets::Cells::new(facets::Limit::walk());
+            let feet = facets::feet_of(&drawn);
+            let body = facets::BodyBox::new(habitus.radius, habitus.height);
+            let bounds = facets::Aabb {
+                low: [feet[0] - body.radius, feet[1] - 2 * facets::VOXEL, feet[2] - body.radius],
+                high: [feet[0] + body.radius, feet[1] + body.height + 2 * facets::VOXEL, feet[2] + body.radius],
+            };
+            probe_cells
+                .gather(&tunnel, ChunkPos::new(drawn.chunk[0], drawn.chunk[1], drawn.chunk[2]), &bounds)
+                .expect("tunnel probe fits");
+            let slab = facets::Aabb {
+                low: [feet[0] - body.radius, feet[1] + facets::VOXEL, feet[2] - body.radius],
+                high: [feet[0] + body.radius, feet[1] + facets::VOXEL + 1, feet[2] + body.radius],
+            };
+            assert!(!probe_cells.overlaps(&slab), "tunnel bore open above feet");
+            let down = probe_cells.sweep(&slab, facets::Axis::Y, -3 * facets::VOXEL);
+            let floor_y =
+                height(facets::position_of(drawn.chunk, [feet[0], feet[1] + facets::VOXEL + down.moved, feet[2]]));
+            assert!(
+                (drawn_y - floor_y).abs() <= 0.05,
+                "tunnel frame {frame}: feet {drawn_y} vs floor {floor_y} (> 5 cm)",
+            );
+        }
+    });
+}
+
+/// Walking remotes on faceted ground never climb onto a 2 m wall or a cold chunk boundary, and
+/// leave airborne and climbing actors bit-for-bit untouched.
+#[test]
+fn walking_zombie_on_faceted_ground_ignores_walls_cold_chunks_and_airborne() {
+    use mork_core::movement::facets::Mark;
+
+    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("base content");
+    let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("zombie");
+    let dt = 1.0 / 60.0;
+    let base_chunk = ChunkPos::new(CAMERA.chunk[0], CAMERA.chunk[1], CAMERA.chunk[2]);
+
+    with_tables(|rigs, table, free_table, _| {
+        let mut remotes = eased_with(SHIPPED_EASING, SHIPPED_TICK_HZ);
+        remotes.set_faceted(true);
+
+        // 1. Solid 2 m wall directly ahead (x = 5.0..5.5 m, y = 2.0..4.0 m): straight carry pushing
+        //    into the wall must NOT lift the zombie onto the top of the wall.
+        let mut walled = FacetGround::around_camera(|_, _| 4.0);
+        let wcg = walled.chunks.get_mut(&base_chunk).expect("base chunk");
+        for vy in 4..8 {
+            for vz in 0..16 {
+                wcg.set_mark([10, vy, vz], Some(Mark::Whole));
+            }
+        }
+        let mut wall_walker = standing(kind, 4.6, 2.0);
+        wall_walker.state.velocity = [3.0, 0.0, 0.0];
+        remotes.follow(rigs, table, &[ToldActor { wire: wall_walker, silent: 0 }], 1, OWN, Some(&walled));
+        for _ in 0..15 {
+            advance_over(&mut remotes, rigs, table, dt, &walled);
+            let y = height(table.position_of(entry(&remotes, 1).handle).expect("drawn"));
+            assert!(y < 2.2, "walker hitting 2 m wall must not teleport onto top of wall, got y = {y}");
+        }
+
+        // 2. Cold chunk ahead: missing ChunkGround leaves walker height untouched rather than snapping.
+        let mut cold = FacetGround::around_camera(|_, _| 4.0);
+        cold.chunks.remove(&base_chunk);
+        let mut cold_walker = standing(kind, 4.0, 2.0);
+        cold_walker.state.velocity = [2.0, 0.0, 0.0];
+        remotes.follow(rigs, table, &[ToldActor { wire: cold_walker, silent: 0 }], 2, OWN, Some(&cold));
+        for _ in 0..10 {
+            advance_over(&mut remotes, rigs, table, dt, &cold);
+            let y = height(table.position_of(entry(&remotes, 1).handle).expect("drawn"));
+            assert!((y - 2.0).abs() < 0.01, "cold chunk must not displace walker height, got y = {y}");
+        }
+
+        // 3. Jumping (grounded == false, vy > 0) and climbing (mode == Climb) stay untouched vs straight carry.
+        let flat = FacetGround::around_camera(|_, _| 4.0);
+        remotes.follow(rigs, table, &[], 3, OWN, Some(&flat));
+        let mut straight = eased_with(SHIPPED_EASING, SHIPPED_TICK_HZ);
+        straight.set_faceted(true);
+        let mut climber = standing(kind, 4.0, 2.5);
+        climber.state.mode = MorkMovementMode::Climb;
+        climber.state.grounded = false;
+        climber.state.velocity = [0.0, 2.0, 0.0];
+        remotes.follow(rigs, table, &[ToldActor { wire: climber, silent: 0 }], 4, OWN, Some(&flat));
+        straight.follow(rigs, free_table, &[ToldActor { wire: climber, silent: 0 }], 4, OWN, None::<&FacetGround>);
+        for _ in 0..15 {
+            advance_over(&mut remotes, rigs, table, dt, &flat);
+            advance(&mut straight, rigs, free_table, dt);
+            let a = table.position_of(entry(&remotes, 1).handle).expect("a");
+            let b = free_table.position_of(entry(&straight, 1).handle).expect("b");
+            assert_eq!(a, b, "climber on faceted ground must be bit-for-bit untouched");
+        }
+    });
+}

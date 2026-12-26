@@ -28,8 +28,10 @@ use mork_core::content::{ExtentContent, MorkExtent, MorkViewOffers};
 use mork_core::crack_grids::MorkCrackGrids;
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
+use mork_core::movement::facets;
 use mork_core::movement::{
-    ActorState, MAX_PITCH, MODE_ADMISSIONS, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, YAW_STEPS,
+    ActorState, Ladders, MAX_PITCH, MODE_ADMISSIONS, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput,
+    Solids, YAW_STEPS,
 };
 use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{
@@ -53,7 +55,7 @@ use mork_core::session::{
 use mork_core::shared::{Command, DeclineDetails, Event, Shared};
 use mork_core::view_choice::{KeptView, MorkViewSetting, ViewSaid};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
-use mork_core::world::block::MorkBlockId;
+use mork_core::world::block::{Facing, MorkBlockId};
 use mork_core::world::cone::MorkBounds;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE, WORLD_HEIGHT_METRES};
 use mork_core::world::ground::MapSquares;
@@ -872,14 +874,40 @@ impl Crowd for Nobody {
     }
 }
 
-/// The world held around the others, while one is: what a climber's ladder is read from and a falling body is drawn
-/// against (`Actors::follow`, `Actors::pump`).
-fn drawn_world<'a>(
-    replica: Option<&'a Replica>,
-    content: Option<&'static MorkContent>,
-) -> Option<ReplicaTerrain<'a, Nobody>> {
+/// The world as currently drawn around remote actors: identical to [`ReplicaTerrain`] on cube
+/// worlds, and reading [`Replica::drawn_chunk_ground`] on faceted worlds so predicted shown
+/// overlays (such as a floor dug a moment ago) appear at once under drawn feet.
+struct DrawnTerrain<'a>(ReplicaTerrain<'a, Nobody>, &'a Replica);
+
+impl Solids for DrawnTerrain<'_> {
+    fn solid(&self, voxel: [i32; 3]) -> bool {
+        self.0.solid(voxel)
+    }
+}
+
+impl Ladders for DrawnTerrain<'_> {
+    fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
+        self.0.ladder(voxel)
+    }
+}
+
+impl facets::Ground for DrawnTerrain<'_> {
+    fn chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
+        self.1.drawn_chunk_ground(at)
+    }
+}
+
+impl crate::remotes::RemoteTerrain for DrawnTerrain<'_> {
+    fn is_faceted(&self) -> bool {
+        self.1.is_faceted()
+    }
+}
+
+/// The world held around the others, while one is: what a climber's ladder is read from and
+/// falling or walking remote bodies are drawn against (`Actors::follow`, `Actors::pump`).
+fn drawn_world<'a>(replica: Option<&'a Replica>, content: Option<&'static MorkContent>) -> Option<DrawnTerrain<'a>> {
     let (replica, content) = replica.filter(|replica| !replica.is_ending()).zip(content)?;
-    Some(ReplicaTerrain::new(replica, &content.blocks, &Nobody))
+    Some(DrawnTerrain(ReplicaTerrain::new(replica, &content.blocks, &Nobody), replica))
 }
 
 /// The API thread's side of the core.

@@ -1524,6 +1524,27 @@ impl Replica {
         Some(self.api.ground(resident.slot))
     }
 
+    /// The faceted ground matching what is currently drawn for chunk `at`: the ready shown
+    /// overlay slot once a mesh built from it has been drawn (so predicted digs and placements
+    /// take effect at once under drawn actors), else the authoritative resident slot. `None` when
+    /// not held, ending, or on non-faceted worlds.
+    pub fn drawn_chunk_ground(&self, at: ChunkPos) -> Option<&crate::movement::facets::ChunkGround> {
+        if self.ending || !self.api.worldgen().is_faceted() {
+            return None;
+        }
+        let entry = &self.tables.entries[self.entry_of(at)?];
+        if entry.shown != shown::NO_SHOWN {
+            let state = &self.tables.shown_states[entry.shown as usize];
+            if state.drawn
+                && let Some(slot) = state.current
+            {
+                return Some(self.api.ground(slot));
+            }
+        }
+        let resident = entry.resident?;
+        Some(self.api.ground(resident.slot))
+    }
+
     /// The voxel at `at` in the world as the server last said, which what the player aims at reads,
     /// as the server judges by it: the newest edit heard of the voxel ahead of the chunk held, which
     /// has it only once a job builds it in. `None` where the client holds no chunk.
@@ -9295,7 +9316,120 @@ pub(crate) mod tests {
 
         replica.begin_end();
         assert!(replica.chunk_ground(ORIGIN).is_none(), "ending replica returns None");
+        assert!(replica.drawn_chunk_ground(ORIGIN).is_none(), "ending replica drawn_chunk_ground returns None");
         pool.stop();
         worker.join().expect("faceted worker stops");
+    }
+
+    /// `Replica::drawn_chunk_ground` serves the ready shown overlay slot's `ChunkGround` once its
+    /// mesh is drawn (so a predicted floor dug a moment ago takes effect immediately under remote
+    /// actors' drawn feet), while `chunk_ground` keeps the authoritative resident slot, and reverts
+    /// once the overlay is released.
+    #[allow(unsafe_code)]
+    #[test]
+    fn replica_drawn_chunk_ground_reflects_drawn_shown_overlay_and_reverts() {
+        use crate::movement::facets::Mark;
+        use crate::session::OverlayVoxel;
+        use crate::world::ground::MapSquares;
+        use std::sync::Arc;
+
+        clock::start();
+        let spec = MorkSessionSpec {
+            resident_chunks: 2,
+            spare_slots: 2,
+            actors: 0,
+            remote_actors: 0,
+            columns: 9,
+            mesh_pages: 64,
+            predicted_builds: 2,
+            predicted_slots: 2,
+        };
+        let world = crate::content::tests_support::base_shared();
+        let table = world.table();
+        let mut wg = world.worldgen();
+        wg.faceted = 1;
+        let map = Arc::new(world.map().expect("base map"));
+        let size = footprint(&spec).expect("accepted");
+        let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("layout");
+        // SAFETY: Non-zero aligned layout; leaked intentionally for the duration of the unit test
+        // alongside the static-lifetime `Shared`/`Pool` handles, matching sibling replica tests.
+        let block = unsafe { alloc_zeroed(memory) };
+        // SAFETY: `block` holds `size` zeroed bytes aligned to `BLOCK_ALIGNMENT`.
+        let session = unsafe { Session::init(block, size, &spec, &table, &wg) }.expect("fits");
+        // SAFETY: `session` was initialised above and lives for the duration of the test.
+        let api = unsafe { ApiSide::new(session) };
+        let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
+        // SAFETY: `session` is initialised and remains pinned at `block` while `pool` is attached.
+        pool.attach(unsafe { session.as_ref() });
+        pool.attach_map(MapSquares::new(map, 1));
+        let edits_shown = Box::leak(Box::new(Histogram::default()));
+        let welcomed = Welcomed { terrain_seed: 1, ramp_cap: 0 };
+        let mut replica = Replica::new(shared, pool, api, welcomed, &spec, base_pump(), edits_shown);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+
+        let mut blocks = crate::world::chunk::air();
+        let floor_pos = VoxelPos::new(4, 4, 4);
+        blocks[floor_pos.index()] = Voxel::new(wg.slab, crate::world::voxel::RampMode::Off).expect("fits");
+        let mut encoded = Vec::new();
+        crate::world::codec::encode(&blocks, &mut encoded);
+        let parcel = replica.shared.inbox.put(&encoded).expect("parcel");
+        let state = ChunkState { version: 1, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+        replica.want(ORIGIN).expect("fits");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                let col = ColumnPos::new(cx, cz);
+                if replica.column_index(col).is_some() {
+                    let heights = [SEEDED; AREA];
+                    let mut bytes = Vec::new();
+                    encode_heights(&heights, &mut bytes);
+                    let p = replica.shared.inbox.put(&bytes).expect("column buffer");
+                    replica.on_event(Event::ColumnState {
+                        column: col,
+                        state: ColumnState { version: 0, hash: heights_hash(&heights) },
+                        parcel: Some(p),
+                    });
+                }
+            }
+        }
+        advance_until(&mut replica, "resident meshed", |r| r.mesh_version(ORIGIN) == Some(1));
+        assert_eq!(replica.chunk_ground(ORIGIN).expect("resident").mark([4, 4, 4]), Some(Mark::Whole));
+        assert_eq!(replica.drawn_chunk_ground(ORIGIN).expect("drawn").mark([4, 4, 4]), Some(Mark::Whole));
+
+        // Predict digging the floor voxel: once the shown mesh is drawn, `drawn_chunk_ground`
+        // reflects `Mark::Nothing` while authoritative `chunk_ground` stays `Mark::Whole`.
+        let dug = OverlayVoxel {
+            index: u16::try_from(floor_pos.index()).expect("index"),
+            voxel: Voxel::new(AIR, crate::world::voxel::RampMode::Off).expect("dug air"),
+        };
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[dug], 0);
+        replica.finish_overlay_sync();
+        advance_until(&mut replica, "shown mesh drawn", |r| r.drawn_checks().shown_meshes_drawn >= 1);
+
+        assert_eq!(
+            replica.chunk_ground(ORIGIN).expect("resident").mark([4, 4, 4]),
+            Some(Mark::Whole),
+            "authoritative resident ground stays untouched",
+        );
+        assert_eq!(
+            replica.drawn_chunk_ground(ORIGIN).expect("drawn").mark([4, 4, 4]),
+            Some(Mark::Nothing),
+            "drawn_chunk_ground reflects the predicted dug floor at once",
+        );
+
+        // Clearing the overlay reverts `drawn_chunk_ground` once the resident mesh is redrawn.
+        replica.begin_overlay_sync();
+        replica.clear_unwritten_overlays(|_, _| false);
+        replica.finish_overlay_sync();
+        advance_until(&mut replica, "shown slot released", |r| r.shown_slots_in_use() == 0);
+        assert_eq!(
+            replica.drawn_chunk_ground(ORIGIN).expect("reverted").mark([4, 4, 4]),
+            Some(Mark::Whole),
+            "drawn_chunk_ground reverts to resident once shown slot releases",
+        );
+
+        pool.stop();
+        worker.join().expect("worker stops");
     }
 }

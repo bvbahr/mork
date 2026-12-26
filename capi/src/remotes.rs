@@ -225,6 +225,95 @@ fn carry_fallen_faceted<S: RemoteTerrain>(
     remote.fallen = facets::position_of(from.chunk, feet);
 }
 
+/// Finds the exact drawn faceted ground height directly under `reference`'s horizontal footprint
+/// (`habitus.radius`) near `reference.y`, without touching X or Z. Used so walking remote actors
+/// stand on slanted facets and freshly dug floors instead of floating or sinking along straight
+/// inter-word carries.
+///
+/// Returns `None` if the footprint hits an unheld (`Unread`) chunk, falls off a sheer drop deeper
+/// than `MAX_DROP`, walks into a wall taller than `MAX_RISE`, or cannot fit its full body height
+/// without overlapping a ceiling. Allocates nothing.
+fn place_on_faceted_ground<S: RemoteTerrain>(
+    cells: &mut facets::Cells,
+    habitus: &MorkHabitus,
+    terrain: &S,
+    reference: MorkPosition,
+) -> Option<MorkPosition> {
+    const MAX_RISE: i32 = 2 * facets::VOXEL;
+    const MAX_DROP: i32 = 3 * facets::VOXEL;
+    const RISE_STEP: i32 = facets::VOXEL / 4;
+
+    if !reference.is_valid() {
+        return None;
+    }
+    let feet = facets::feet_of(&reference);
+    let body = facets::BodyBox::new(habitus.radius, habitus.height);
+    let probe_box = body.at(feet);
+    let bounds = facets::Aabb {
+        low: [probe_box.low[0], probe_box.low[1].saturating_sub(MAX_DROP), probe_box.low[2]],
+        high: [probe_box.high[0], probe_box.high[1].saturating_add(MAX_RISE), probe_box.high[2]],
+    };
+    let origin = ChunkPos::new(reference.chunk[0], reference.chunk[1], reference.chunk[2]);
+    if cells.gather(terrain, origin, &bounds).is_err() {
+        return None;
+    }
+
+    let ground_y = if cells.overlaps(&probe_box) {
+        // Feet (or head) overlap at `feet[1]`: scan upward for the lowest open footprint slab
+        // above the rising slope (so we never jump onto a tunnel roof above a ceiling), then
+        // sweep that slab down to the exact surface and verify the full body fits there.
+        let mut found = None;
+        let mut step_y = 0;
+        while step_y <= MAX_RISE {
+            let y_air = feet[1] + step_y;
+            let slab = facets::Aabb {
+                low: [feet[0] - body.radius, y_air, feet[2] - body.radius],
+                high: [feet[0] + body.radius, y_air + 1, feet[2] + body.radius],
+            };
+            if !cells.overlaps(&slab) {
+                let drop = if step_y == 0 { MAX_DROP } else { step_y };
+                let down = cells.sweep(&slab, facets::Axis::Y, -drop);
+                if let Some(face) = down.met
+                    && face != facets::Face::Unread
+                {
+                    let surface = y_air + down.moved;
+                    if surface <= feet[1] + MAX_RISE && !cells.overlaps(&body.at([feet[0], surface, feet[2]])) {
+                        found = Some(surface);
+                    }
+                }
+                break;
+            }
+            step_y += RISE_STEP;
+        }
+        found?
+    } else {
+        let down = cells.sweep(&probe_box, facets::Axis::Y, -MAX_DROP);
+        match down.met {
+            Some(face) if face != facets::Face::Unread => feet[1] + down.moved,
+            _ => return None,
+        }
+    };
+
+    Some(facets::position_of(reference.chunk, [feet[0], ground_y, feet[2]]))
+}
+
+/// Keeps a walking actor's rendered feet on drawn faceted ground while leaving X and Z untouched.
+fn ground_faceted_walker<S: RemoteTerrain>(
+    cells: &mut Option<Box<facets::Cells>>,
+    habitus: &MorkHabitus,
+    terrain: &S,
+    here: MorkPosition,
+    next: MorkPosition,
+    ahead: [f32; 3],
+) -> MorkPosition {
+    let Some(shown) = next.moved(ahead) else {
+        return next;
+    };
+    let probe = at_height(shown, here, 0.0);
+    let cells = cells.get_or_insert_with(|| Box::new(facets::Cells::new(facets::Limit::walk())));
+    place_on_faceted_ground(cells, habitus, terrain, probe).map_or(next, |placed| at_height(next, placed, -ahead[1]))
+}
+
 /// `body`, at `above` metres over the height of `of`: its place across is kept to the bit.
 fn at_height(body: MorkPosition, of: MorkPosition, above: f32) -> MorkPosition {
     let Some(MorkPosition { chunk: [_, chunk, _], offset: [_, offset, _] }) = of.moved([0.0, above, 0.0]) else {
@@ -832,8 +921,20 @@ impl<'a> Remotes<'a> {
                     }
                     fallen = Some(remote.fallen);
                 }
-                if let Some((handle, goal)) = put {
-                    let goal = fallen.map_or(goal, |fallen| at_height(goal, fallen, 0.0));
+                if let Some((handle, mut goal)) = put {
+                    if let Some(fallen) = fallen {
+                        goal = at_height(goal, fallen, 0.0);
+                    } else if faceted
+                        && wire.state.mode == MorkMovementMode::Walk
+                        && wire.state.grounded
+                        && let Some((terrain, habitus)) = seen
+                    {
+                        let cells =
+                            self.cells.get_or_insert_with(|| Box::new(facets::Cells::new(facets::Limit::walk())));
+                        if let Some(placed) = place_on_faceted_ground(cells, habitus, terrain, goal) {
+                            goal = at_height(goal, placed, 0.0);
+                        }
+                    }
                     // The handle is the table's own, and the position comes of the wire's finite numbers.
                     let _ = table.place(handle, goal);
                 }
@@ -1231,11 +1332,15 @@ impl<'a> Remotes<'a> {
                 }
                 _ => next,
             };
-            if from.is_some()
-                && remote.told.mode == MorkMovementMode::Walk
-                && let Some((terrain, habitus)) = cube_ground
-            {
-                next = come_down(habitus, terrain, [here, next, goal], ahead);
+            if from.is_some() && remote.told.mode == MorkMovementMode::Walk {
+                if let Some((terrain, habitus)) = cube_ground {
+                    next = come_down(habitus, terrain, [here, next, goal], ahead);
+                } else if faceted
+                    && remote.told.grounded
+                    && let Some((terrain, habitus)) = ground
+                {
+                    next = ground_faceted_walker(&mut self.cells, habitus, terrain, here, next, ahead);
+                }
             }
             let _ = table.place(remote.handle, next);
         }
