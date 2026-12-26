@@ -35,10 +35,17 @@ Out:
 - The finish cost 0.02 to 0.04 ms of terrain in the trial, by a run that judges nothing.
 
 ## Next
-`PLAN.md` is mended after review and ready to build against `task/new-ground-draw` (`bda08c8ff`, 4-word `Quad`, leaving `w3[0..30]` and `v_block[22..24]` free for pitched roofs). No owner sheet blocks the build: Commit 1 immediately measures the wider shader on the reference machine (`crowd-d256-night-near-lit` and today's cracked walls, judged against what is left of terrain's 7 ms p99); Commit 3 adds `Finisher<S>` (pinning and painting ground-cut built facets too), measures mesh-job cost on both slope and faceted wall-heavy chunks with proof of finished output, and enables brick/concrete finishes (today's colours kept until `task/air-and-sun`) so box buildings show to the owner at once; Commit 4 adds `soiled_plaster` and only the other farmhouse blocks (`plaster`, `wall_stone`, `soiled_stone`), shows the saved-world farmhouse without waiting for permission, and proves multi-chunk crack equality and 7 cm aimed breaks; Commit 5 adds the dense-settlement `walls:` gate and repeats the GPU suite. Criterion 2 still waits to close until re-measured with `task/air-and-sun` in the same build.
+Commits 1 to 4 of `PLAN.md` are built, on `task/building-plans`, where all further work on the finish happens.
+
+1. The owner judges the finish on the generator's houses (criterion 4), on the same walk as for `task/building-plans`.
+2. Commit 5: the gate that says the walls were drawn, and the reference machine's runs over a dense settlement.
+3. Room in terrain's 7 ms before `task/air-and-sun` adds its light: with the finish the lit night crowd stands at 6.91. Criterion 2 closes only with both in one build.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Reference machine at `00c587133`, 2026-12-26 (`gpc21:/opt/coding/share/mork/wall-finish/rob1-frames.md`), terrain's p99 against 7 ms: lit night crowd 6.91, bare wall 3.52, cracked wall 4.00, scattered cracks 4.45; the whole frame at most 11.26 of 14. The finish costs 0.1 to 0.4 ms of terrain.
+- Same commit (`rob1-world.md`): an edit is drawn after 2 frames of at most 4, a join takes 2.81 s of 5, though a wall-heavy mesh job takes 35 to 37 % longer at the median; a warning, since both limits hold.
+- Broken in play at `954f6280a`: a plastered wall cracks and breaks, and the faces beside the hole keep tone, dirt and borders.
 - 2026-12-25, the owner on the sheet `building-blocks`: farmhouse, garage, placed, brick and inside all `yes`, no comment.
 
 ## Harvest

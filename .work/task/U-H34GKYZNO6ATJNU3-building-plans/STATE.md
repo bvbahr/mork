@@ -33,7 +33,13 @@ Out:
 - Full faceted-ground stooping-zombie traversal awaits `task/moving-zombie` and exterior entrance steps (`slice/buildings` §3); basic exterior entrance reachability from natural ground is tested in Commit 5.
 
 ## Next
-Fix round complete on branch `task/building-plans`, addressing all 11 findings from `/opt/coding/share/mork/building-plans/review.md`. Ready for fix-only review, then coder kickoff on Commits 1–4 (and Commit 5 once `task/playable-ground` Line A A1–A4 lands); 1 owner question remains open in `DESIGN.md` §9 (tall-block roof refuge, built with stairs to last inhabited floor + wood roof deck until ruled).
+The five plans stand in the new world with the walls' finish and can be walked (`mise run play-new-ground --fresh`: the village lies about 150 m ahead along the road, the town about 1.2 km).
+
+1. The owner walks through village and town. One fix round on what that shows.
+2. After that, one sheet with what is expensive to reverse: the roofs' form (`task/roof-shape`) and the way to a tall block's roof (`DESIGN.md` §9; until then stairs to the last inhabited floor and a wooden deck).
+3. Before main, from `PLAN.md`: the first pass over limits with a review of its own, then the frame, chunk and load times with the finish on.
+
+Known and left for later: from about 85 m the pale windows of a plastered house nearly blend into its wall; on level ground the slab's grey edge shows between grass and wall; the foot shows inside too, since an outer wall is one block thick; `finish` keeps corners of unevenly lit faces straight, so a seam beside a window can be straight while its neighbours slant.
 
 ## Evidence
 - Shelf deliverables (`gpc21:/opt/coding/share/mork/building-plans`, http://10.11.1.21:8765/_/s/gnpcercsjq): `types.ts` (`MAX_STRETCH_BANDS_PER_AXIS = 2`), `buildings.ts`, `buildings.json` (**35,114 B** pretty as `tools/content` writes it; 16,042 B compact-equiv *counted*; full 8-file base payload **44,266 B** on this branch / **49,340 B** with `worldgen.map` < 65,536 B quarter-cap), **8** to-scale architectural SVGs + PNGs (`hut`, `house-loft`, `house-two-storey`, `barn`, `shop`, `block-3-storey`, `block-4-storey`, `block-5-storey`), `counts-report.txt`, and `report.md`.
