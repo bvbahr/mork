@@ -162,6 +162,12 @@ struct Subscription {
 enum Seat {
     Vacant,
     Occupied,
+    /// The player left while knocking to come back, so seat and character are theirs until they are let in, or a
+    /// tick goes by without their knock.
+    Held {
+        player: Fingerprint,
+        since: u64,
+    },
 }
 
 /// What came of taking a client's wants in a tick.
@@ -280,8 +286,9 @@ impl Client {
             + Sender::bytes(&most.told, most.actors)
     }
 
-    fn vacate(&mut self) {
-        self.seat = Seat::Vacant;
+    /// Empties the seat of all its client was, and leaves it as `then`: free or held.
+    fn vacate(&mut self, then: Seat) {
+        self.seat = then;
         self.actor = None;
         self.sender.reset();
         self.cracks.clear();
@@ -897,6 +904,7 @@ impl Sim {
         self.laps.start(shared.stats.recording_stages());
         self.actors.begin_tick(tick);
         self.take_knocks(shared, tick);
+        self.end_holds(shared);
         self.take_operator_requests(shared);
         self.depart(shared, tick);
         self.admit_joins(shared, tick);
@@ -1510,6 +1518,27 @@ impl Sim {
         }
     }
 
+    /// The desk's spawn. While a seat is held nobody else is given an actor's slot, so it is answered as while every
+    /// free slot is held back.
+    fn spawn_for_desk(
+        &mut self,
+        shared: &Shared,
+        kind: u8,
+        x: i32,
+        z: i32,
+        heading_deg: f32,
+    ) -> Result<SpawnedMob, SpawnMobError> {
+        if !self.clients.iter().any(|client| matches!(client.seat, Seat::Held { .. })) {
+            return self.spawn_mob(shared, kind, x, z, heading_deg);
+        }
+        shared.options.mob_habitus(kind)?;
+        if !self.mobs.has_room() {
+            return Err(SpawnMobError::NoRoom);
+        }
+        shared.stats.spawn_held();
+        Err(SpawnMobError::Held)
+    }
+
     fn take_operator_requests(&mut self, shared: &Shared) {
         let world = &shared.options.content.world;
         let weights = Weights { spawn: world.desk_spawn_weight };
@@ -1519,7 +1548,7 @@ impl Sim {
             Request::EditedState { pos } => Reply::EditedState(self.store.edited_state(pos)),
             Request::ColumnState { column } => Reply::ColumnState(self.sky.state(column)),
             Request::SpawnMob { kind, x, z, heading_deg } => {
-                Reply::SpawnMob(self.spawn_mob(shared, kind, x, z, heading_deg))
+                Reply::SpawnMob(self.spawn_for_desk(shared, kind, x, z, heading_deg))
             }
             Request::DespawnMob { handle } => {
                 let result = self.despawn_mob(handle);
@@ -1791,7 +1820,21 @@ impl Sim {
         }
     }
 
-    /// Frees the seat of every client that is gone, on the tick that sees it gone.
+    /// Frees every seat held for a player who does not knock on this tick.
+    fn end_holds(&mut self, shared: &Shared) {
+        for client in &mut self.clients {
+            let Seat::Held { player, .. } = client.seat else { continue };
+            if self.knocks.iter().any(|&(_, knocking)| knocking == player) {
+                continue;
+            }
+            self.characters.end_hold(self.characters.find(player).expect("a held character stays in the table"));
+            client.seat = Seat::Vacant;
+            shared.stats.seat_freed();
+        }
+    }
+
+    /// Frees the seat of every client that is gone, on the tick that sees it gone, or holds it for the player, when
+    /// they knock on this tick.
     fn depart(&mut self, shared: &Shared, tick: u64) {
         for (seat, lane) in shared.lanes.iter().enumerate() {
             if self.clients[seat].seat == Seat::Occupied && lane.has_left() {
@@ -1801,7 +1844,7 @@ impl Sim {
     }
 
     /// Keeps the character's place, takes its actor out, lets the character go as of this tick and empties the
-    /// seat and its queues. Nothing waits for a generation thread, whose timing must not decide what happens: an
+    /// seat and its queues, which leaves the seat free or held. Nothing waits for a generation thread, whose timing must not decide what happens: an
     /// answer it still holds is marked dropped, so it is passed on unbuilt or unsent, and `reclaim` takes slot and
     /// buffer back without learning from it.
     fn vacate_seat(&mut self, seat: usize, lane: &Lane, shared: &Shared, tick: u64) {
@@ -1823,15 +1866,46 @@ impl Sim {
         while lane.wants.pop().is_some() {}
         while lane.inputs.pop().is_some() {}
         lane.forget_leaving();
+        let mut then = Seat::Vacant;
         if let Some(character) = client.character {
             self.characters.let_go(character, tick);
+            let player = self.characters.get(character).player;
+            if self.knocks.iter().any(|&(_, knocking)| knocking == player) {
+                self.characters.hold(character);
+                then = Seat::Held { player, since: tick };
+            }
         }
-        client.vacate();
-        shared.stats.seat_freed();
+        client.vacate(then);
+        if then == Seat::Vacant {
+            shared.stats.seat_freed();
+        }
     }
 
-    /// Answers every join read at the gates this tick.
+    /// The seat held for `player`, while one is.
+    fn held_seat(&self, player: Fingerprint) -> Option<usize> {
+        self.clients.iter().position(|client| matches!(client.seat, Seat::Held { player: held, .. } if held == player))
+    }
+
+    /// Where `player`'s join stands in the order of answering: the tick a seat has been held for them since, and
+    /// after all those where none is.
+    fn held_since(&self, player: Fingerprint) -> u64 {
+        match self.held_seat(player).map(|seat| self.clients[seat].seat) {
+            Some(Seat::Held { since, .. }) => since,
+            _ => u64::MAX,
+        }
+    }
+
+    /// Answers every join read at the gates this tick: those a seat is held for first, the longest held before the
+    /// others, then the rest, each lot in the order the gates were asked.
     fn admit_joins(&mut self, shared: &Shared, tick: u64) {
+        // By insertion, which keeps the gates' order among equals and allocates nothing.
+        for next in 1..self.knocks.len() {
+            let mut at = next;
+            while at > 0 && self.held_since(self.knocks[at].1) < self.held_since(self.knocks[at - 1].1) {
+                self.knocks.swap(at, at - 1);
+                at -= 1;
+            }
+        }
         for knock in 0..self.knocks.len() {
             let (gate, player) = self.knocks[knock];
             self.admit(&shared.gates[gate], player, shared, tick);
@@ -1852,8 +1926,10 @@ impl Sim {
             shared.lanes[playing].supersede();
             return gate.put_back();
         }
+        // A player a seat is held for has that one, and everybody else a vacant one.
+        let held = self.held_seat(player);
         let mut vacant = self.clients.iter().enumerate().filter(|(_, client)| client.seat == Seat::Vacant);
-        let Some((first, _)) = vacant.next() else {
+        let Some(first) = held.or_else(|| vacant.next().map(|(seat, _)| seat)) else {
             return gate.decline(Full::Seats);
         };
         // A character stands where it was left, in whichever seat; a new one in the first vacant
@@ -1878,7 +1954,7 @@ impl Sim {
         // that fails on the character never spends a slot's hold on an actor nobody was told of.
         match self.actors.vacancy() {
             Ok(_) => {}
-            // The join waits for the slot's hold to end.
+            // The join waits for the slot's hold to end, and a seat held for it stays held.
             Err(NoSlot::Held) => return gate.put_back(),
             Err(NoSlot::Full) => return gate.decline(Full::Actors),
         }
@@ -1905,7 +1981,10 @@ impl Sim {
         client.actor = Some(actor);
         client.character = Some(character);
         client.pilot.seat(state.yaw, state.pitch, state.mode);
-        shared.stats.seat_taken();
+        // A held seat has stayed counted as taken.
+        if held.is_none() {
+            shared.stats.seat_taken();
+        }
         gate.admit(seat, tick - 1, actor.id);
     }
 
@@ -1959,7 +2038,7 @@ impl Sim {
         let lane = &shared.lanes[seat];
         let none = Starts { started: 0, wanting: false };
         match self.clients[seat].seat {
-            Seat::Vacant => none,
+            Seat::Vacant | Seat::Held { .. } => none,
             Seat::Occupied => {
                 self.reclaim(seat, lane);
                 let started = self.apply_wants(seat, lane, shared, part);

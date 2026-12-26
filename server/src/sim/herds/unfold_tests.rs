@@ -29,7 +29,8 @@ use super::{HerdPos, SearchProgress};
 use crate::ServerOptions;
 use crate::actors::{Actor, ActorHandle, Interest, Reach, Stance};
 use crate::block::{Block, herding_test_shared, options_of};
-use crate::gate::{Gate, Outcome};
+use crate::characters::SavedCharacters;
+use crate::gate::{Full, Gate, Outcome};
 use crate::generation::Job;
 use crate::stages::Stage;
 use crate::stats::{HerdRefusals, HerdStats};
@@ -935,6 +936,82 @@ fn waiting_player_join_takes_first_free_slot_ahead_of_unfolding_herds() {
     // Next tick (`freed_mob + hold + 1`): the mob's slot clears its hold and the herd unfolds 1.
     step_run_tick(&mut block, freed_mob + hold + 1);
     assert_eq!(block.sim.herds.as_ref().expect("herds").rows[0].folded, 9);
+}
+
+/// A player who left while knocking to come back has the first slot free of its hold, ahead of a newcomer asked
+/// before them and of a horde that would come out: seat and character are theirs through the wait, and no time of
+/// play runs (`.work`, task/leave-and-rejoin).
+#[test]
+fn a_player_coming_back_has_the_first_free_slot_ahead_of_a_newcomer_and_a_horde() {
+    const NEWCOMER_GATE: usize = 0;
+    const AGAIN_GATE: usize = 1;
+    let [watcher, leaver, newcomer] = [1, 2, 3].map(|byte| Fingerprint([byte; 32]));
+    let shared = flat_herding_shared();
+    let hunter = hunter_kind(shared);
+    let options = build_options(shared, |content| {
+        content.capacity.players = 2;
+        content.capacity.actors = 3; // 2 player slots + 1 mob slot
+        content.capacity.characters = 2;
+        content.capacity.pending_joins = 3;
+        content.players.spawn_x = 0;
+        content.players.spawn_z = 0;
+        content.players.spawn_spacing_voxels = 0;
+    });
+    let hold = u64::from(options.content.expiry_ticks());
+    assert!(hold >= 3, "test relies on a multi-tick despawn hold");
+    let mut block = new_block(shared, &options, &[place_seed(hunter, 10, 120, 0)]);
+    let folded = |block: &Block| block.sim.herds.as_ref().expect("herds").rows[0].folded;
+    let saved = |block: &Block, tick| {
+        let mut saved = SavedCharacters::new(2, options.spawn_kit.slots());
+        block.sim.characters.capture(&mut saved, tick, |_| None);
+        saved.rows.iter().find(|row| row.player == leaver).expect("the leaver's character").played
+    };
+
+    let filler = block.sim.spawn_mob(&block.shared, hunter, 40, 0, 0.0).expect("filler").handle;
+    for (tick, player) in [(1, watcher), (2, leaver)] {
+        assert!(block.shared.gates[NEWCOMER_GATE].claim(player));
+        step_run_tick(&mut block, tick);
+        assert!(matches!(poll_gate(&block.shared.gates[NEWCOMER_GATE]), Poll::Ready(Outcome::Admitted { .. })));
+    }
+    // The newcomer is asked first on the tick the leaver's slot comes free.
+    let mut departure = 3;
+    while (departure + hold + 1) % 3 != 0 {
+        departure += 1;
+    }
+    for tick in 3..departure {
+        step_run_tick(&mut block, tick);
+    }
+    assert!(block.shared.gates[AGAIN_GATE].claim(leaver));
+    assert!(block.shared.gates[NEWCOMER_GATE].claim(newcomer));
+    block.shared.lanes[1].leave();
+
+    let free = departure + hold + 1;
+    let no_slot = |block: &Block| block.sim.herds.as_ref().expect("herds").refused().no_slot;
+    let (mut refused_before, mut played) = (0, None);
+    for tick in departure..free {
+        step_run_tick(&mut block, tick);
+        if tick == departure {
+            // The mob's room opens the tick after, so its slot comes free the tick after the leaver's.
+            block.sim.actors.begin_tick(departure + 1);
+            block.sim.despawn_mob(filler).expect("despawn filler");
+            (refused_before, played) = (no_slot(&block), Some(saved(&block, tick)));
+        }
+        assert_eq!(poll_gate(&block.shared.gates[AGAIN_GATE]), Poll::Pending, "waits at tick {tick}");
+        assert_eq!(poll_gate(&block.shared.gates[NEWCOMER_GATE]), Poll::Ready(Outcome::Full(Full::Seats)));
+        assert!(block.shared.gates[NEWCOMER_GATE].claim(newcomer), "and knocks again");
+        assert_eq!(Some(saved(&block, tick)), played, "no time of play runs at tick {tick}");
+        assert_eq!(folded(&block), 10);
+    }
+    assert!(no_slot(&block) > refused_before, "the horde would come out, and finds no slot");
+
+    step_run_tick(&mut block, free);
+    assert!(matches!(poll_gate(&block.shared.gates[AGAIN_GATE]), Poll::Ready(Outcome::Admitted { seat: 1, .. })));
+    assert_eq!(poll_gate(&block.shared.gates[NEWCOMER_GATE]), Poll::Ready(Outcome::Full(Full::Seats)));
+    assert!(block.sim.characters.find(leaver).is_some() && block.sim.characters.find(newcomer).is_none());
+    assert_eq!(folded(&block), 10, "the horde does not take the slot");
+
+    step_run_tick(&mut block, free + 1);
+    assert_eq!(folded(&block), 9, "and it has a place to come out at, with the next slot free");
 }
 
 #[test]
