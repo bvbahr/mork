@@ -28,7 +28,9 @@ Out: how long CI takes; two code merges under way at once.
 - Support work: it takes the lead's one compiling place only between two steps of the horde.
 
 ## Next
-Being written on task/main-free-during-ci, uncompiled until the compiling place is free; then its tests, a review and the merge.
+Written on task/main-free-during-ci (954cec821) and not yet compiled. It is being reviewed as it stands; then the fixes, its tests when the compiling place is free, one verification, and the merge.
+
+The first criterion is met in part only: records can be committed during the wait, the next squash cannot. The log record goes on top of main and is pushed there, so a squash below it would be pushed without its turn. It is prepared on a branch and committed once `integrate` has ended. The owner is asked whether that will do; until then the criterion stands as written.
 
 ## Evidence
 
