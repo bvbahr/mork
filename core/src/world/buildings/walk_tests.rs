@@ -608,7 +608,7 @@ fn base_five_plans_validate_and_match_compiled_sampler() {
     let expected: BTreeMap<String, usize> = [
         ("mork.deadvox:barn".into(), 8),
         ("mork.deadvox:block".into(), 48),
-        ("mork.deadvox:house".into(), 96),
+        ("mork.deadvox:house".into(), 144),
         ("mork.deadvox:hut".into(), 8),
         ("mork.deadvox:shop".into(), 16),
     ]
@@ -616,7 +616,7 @@ fn base_five_plans_validate_and_match_compiled_sampler() {
     .collect();
     assert_eq!(counts, expected);
     let total_variants: usize = counts.values().sum();
-    assert_eq!(total_variants, 176);
+    assert_eq!(total_variants, 224);
 
     let lib = CompiledLibrary::compile(buildings, blocks);
     assert_eq!(lib.plan_count(), 5);
