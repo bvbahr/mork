@@ -12,16 +12,18 @@
 
 use std::cell::Cell;
 
-use super::builds::{Builds, Cause};
+use super::builds::{Builds, Cause, State};
 use super::{Crowd, Other, Rules, Terrain};
 use crate::actors::position::MorkPosition;
-use crate::build::{self, Aim, Build, Denied, Look, MAX_EDIT_CHUNKS};
+use crate::build::{self, Aim, Build, Denied, EditPlan, Look, MAX_EDIT_CHUNKS};
 use crate::content::{MAX_PREDICTED_BUILDS, MorkHabitus};
-use crate::movement::facets::ChunkGround;
+use crate::movement::facets::{self, ChunkGround};
 use crate::movement::{ActorState, Ladders, Solids};
 use crate::protocol::told_position;
 use crate::replica::Collision;
 use crate::world::block::{Facing, MorkBlockId};
+use crate::world::coords::local_xyz;
+use crate::world::ground;
 use crate::world::voxel::Voxel;
 use crate::world::{ChunkPos, VoxelPos};
 
@@ -137,6 +139,192 @@ impl<T: Terrain> Ladders for Overlaid<'_, T> {
             Collision::Unready => self.terrain.ladder(voxel),
         }
     }
+}
+
+/// Faceted world view pairing [`Overlaid`] with owned patched copies of resident [`ChunkGround`]s
+/// so `facets::Ground::chunk` lends `&ChunkGround` with predicted marks applied.
+pub(super) struct FacetedOverlaid<'a, T> {
+    pub overlaid: Overlaid<'a, T>,
+    pub patched: &'a PatchedGrounds,
+    /// True for replay and judging (any unready or missing in-world chunk notes a gap);
+    /// false for aiming (reads resident chunks directly without requiring `is_current`).
+    pub strict_ground: bool,
+}
+
+impl<T: Terrain> Solids for FacetedOverlaid<'_, T> {
+    fn solid(&self, voxel: [i32; 3]) -> bool {
+        self.overlaid.solid(voxel)
+    }
+}
+
+impl<T: Terrain> Ladders for FacetedOverlaid<'_, T> {
+    fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
+        self.overlaid.ladder(voxel)
+    }
+}
+
+impl<T: Terrain> facets::Ground for FacetedOverlaid<'_, T> {
+    fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
+        if !at.in_world() {
+            return None;
+        }
+        if self.strict_ground && !matches!(self.overlaid.terrain.collision(at.voxel(0)), Collision::Voxel(_)) {
+            self.overlaid.terrain.note_gap();
+            return None;
+        }
+        let found = self.patched.get(at).or_else(|| self.overlaid.terrain.chunk_ground(at));
+        if found.is_none() && self.strict_ground {
+            self.overlaid.terrain.note_gap();
+        }
+        found
+    }
+}
+
+/// Rebuilds `patched` from the active writing or landed entries in `overlaid.builds`, copying each
+/// touched resident [`ChunkGround`] and applying the marks of the voxels seen through `overlaid`.
+/// Returns `false` if `patched` ran out of reserved capacity.
+pub(super) fn sync_patched<T: Terrain>(
+    overlaid: &Overlaid<'_, T>,
+    patched: &mut PatchedGrounds,
+    strict_ground: bool,
+) -> bool {
+    patched.clear();
+    if overlaid.builds.is_empty() {
+        return true;
+    }
+    let table = overlaid.terrain.table();
+    for entry in overlaid.builds.iter() {
+        if !entry.writes() && !matches!(entry.state, State::Landed { .. }) {
+            continue;
+        }
+        let at = entry.build.at();
+        let voxel = if strict_ground {
+            match overlaid.collision(at) {
+                Collision::Voxel(v) => Some(v),
+                Collision::Outside | Collision::Unready => None,
+            }
+        } else {
+            overlaid.voxel(at)
+        };
+        let Some(voxel) = voxel else { continue };
+        let chunk = at.chunk();
+        let Some(base) = overlaid.terrain.chunk_ground(chunk) else { continue };
+        let Some(ground) = patched.entry_or_clone(chunk, base) else { return false };
+        let (lx, ly, lz) = local_xyz(at.index());
+        ground.set_mark([lx, ly, lz], ground::voxel_mark(voxel, table));
+    }
+    true
+}
+
+/// Applies one newly landed predicted edit onto `patched` mid-replay without rebuilding the table.
+pub(super) fn patch_edit<T: Terrain>(terrain: &T, patched: &mut PatchedGrounds, at: VoxelPos, voxel: Voxel) -> bool {
+    let chunk = at.chunk();
+    let Some(base) = terrain.chunk_ground(chunk) else { return true };
+    let Some(ground) = patched.entry_or_clone(chunk, base) else { return false };
+    let (lx, ly, lz) = local_xyz(at.index());
+    ground.set_mark([lx, ly, lz], ground::voxel_mark(voxel, terrain.table()));
+    true
+}
+
+/// What the client's judge made of a faceted build.
+pub(super) struct FacetedVerdict {
+    pub result: Result<EditPlan, Denied>,
+    pub cause: Option<Cause>,
+}
+
+/// Judges `build` on faceted ground by [`build::plan_faceted`], as the server will when the
+/// player's state at the start of its step is `own`, `stale_ticks` after the newest frame.
+pub(super) fn judge_faceted<T: Terrain + Crowd>(
+    view: &FacetedOverlaid<'_, T>,
+    rules: &Rules<'_>,
+    build: Build,
+    own: &ActorState,
+    stale_ticks: u64,
+) -> FacetedVerdict {
+    let terrain = view.overlaid.terrain;
+    terrain.clear_gap();
+    let unready = Cell::new(false);
+    let read = |at: VoxelPos| match view.overlaid.collision(at) {
+        Collision::Voxel(voxel) => Some(voxel),
+        Collision::Outside => None,
+        Collision::Unready => {
+            unready.set(true);
+            None
+        }
+    };
+    let told = ActorState { position: told_position(&own.position), ..*own };
+    let standing =
+        std::iter::once((rules.habitus, own)).chain(terrain.others().map(|other| (other.habitus, other.state)));
+    let result = build::plan_faceted(rules.habitus, terrain.table(), build, &told, view, read, standing);
+    let cause = if unready.get() || terrain.gap() {
+        Some(Cause::Unready)
+    } else if let Some(crowd) = crowded_faceted(terrain, rules, build, &result, stale_ticks) {
+        Some(crowd)
+    } else if let Ok(plan) = &result {
+        let mut chunks = [ChunkPos::new(0, 0, 0); MAX_EDIT_CHUNKS];
+        let mut count = 0usize;
+        for edit in plan.iter() {
+            let chunk = edit.at.chunk();
+            if !chunks[..count].contains(&chunk) && count < MAX_EDIT_CHUNKS {
+                chunks[count] = chunk;
+                count += 1;
+            }
+        }
+        (!terrain.has_shown_slots(&chunks[..count])).then_some(Cause::NoSlot)
+    } else {
+        None
+    };
+    FacetedVerdict { result, cause }
+}
+
+/// Cardinal neighbour offsets for conservative bystander crowding checks when a faceted place was
+/// denied as `Occupied` on a made-whole neighbouring ground voxel.
+const CROWD_SIDES: [[i32; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+
+fn crowded_faceted<T: Terrain + Crowd>(
+    terrain: &T,
+    rules: &Rules<'_>,
+    build: Build,
+    result: &Result<EditPlan, Denied>,
+    stale_ticks: u64,
+) -> Option<Cause> {
+    let Build::Place { at, .. } = build else { return None };
+    if terrain.told_incomplete() {
+        return Some(Cause::FullFrame);
+    }
+    let near = |other: Other<'_>| {
+        #[allow(clippy::cast_precision_loss)]
+        let seconds =
+            stale_ticks.saturating_add(other.silent_ticks).min(u64::from(u16::MAX)) as f32 * rules.step_seconds;
+        // On facets a fall can slide sideways at up to half terminal_speed (DESIGN.md section 10).
+        let speed = other.habitus.highest_speed().max(other.habitus.terminal_speed / 2.0);
+        let margin = speed * seconds;
+        match result {
+            Ok(plan) => plan
+                .iter()
+                .any(|edit| build::stands_within_faceted(other.habitus, &other.state.position, edit.at, margin)),
+            Err(Denied::Occupied) => {
+                build::stands_within_faceted(other.habitus, &other.state.position, at, margin)
+                    || CROWD_SIDES.iter().any(|&[dx, dy, dz]| {
+                        let n = VoxelPos::new(at.x.wrapping_add(dx), at.y.wrapping_add(dy), at.z.wrapping_add(dz));
+                        build::stands_within_faceted(other.habitus, &other.state.position, n, margin)
+                    })
+            }
+            Err(_) => build::stands_within_faceted(other.habitus, &other.state.position, at, margin),
+        }
+    };
+    terrain.others().any(near).then_some(Cause::Crowded)
+}
+
+/// What a player looking along `look` from the eyes of an actor of `habitus` whose feet are at
+/// `feet` aims at on faceted ground in `view`.
+pub(super) fn aim_faceted<T: Terrain>(
+    view: &FacetedOverlaid<'_, T>,
+    habitus: &MorkHabitus,
+    look: Look,
+    feet: &MorkPosition,
+) -> Option<Aim> {
+    build::aim_faceted(habitus, view.overlaid.terrain.table(), feet, look, view, |at| view.overlaid.voxel(at))
 }
 
 /// What the client's judge made of a build.

@@ -341,7 +341,7 @@ impl Entry {
     }
 
     /// The voxel a build that landed leaves where it was aimed.
-    fn voxel(&self) -> Voxel {
+    pub(super) fn voxel(&self) -> Voxel {
         let block = match self.build {
             Build::Break { .. } => AIR,
             Build::Place { block, .. } => block,

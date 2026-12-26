@@ -98,6 +98,8 @@ pub struct Reach {
     /// The cells along x, y and z that a walking tick can take, a falling one and a rising one.
     pub cells: [[i32; 3]; 3],
     pub ray: Option<Ray>,
+    /// How far ladder rung queries read past a climber's box, or `None` for a kind that does not climb.
+    pub rungs: Option<Room>,
 }
 
 impl Reach {
@@ -110,7 +112,8 @@ impl Reach {
         #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "capped within a few chunks")]
         let apex = (jump_apex_y(0.0, MAX_JUMP_NEIGHBOURHOOD_M, habitus, dt).0 * METRE as f32) as i32;
         let unbounded = Room { side: [i32::MAX; 2], below: i32::MAX, above: i32::MAX };
-        let mut out = Self { habitus: *habitus, dt, limit, apex, most: unbounded, cells: [[0; 3]; 3], ray: None };
+        let mut out =
+            Self { habitus: *habitus, dt, limit, apex, most: unbounded, cells: [[0; 3]; 3], ray: None, rungs: None };
         let walk = [speed(habitus.walk_speed); 2];
         let level = [speed(level_speed(habitus)); 2];
         // The fastest down and up of any mode: a fall or a mode's descent, a jump or a mode's climb.
@@ -140,6 +143,15 @@ impl Reach {
             let eye = eye_units(habitus);
             let reach_u = reach_units(habitus.reach);
             Ray { sideways: reach_u, below: (reach_u - eye).max(0), above: (eye + reach_u - body.height).max(0) }
+        });
+        out.rungs = habitus.climbing().map(|part| {
+            let reach_u = reach_units(part.reach);
+            let rows = rows_read(part, dt);
+            Room {
+                side: [reach_u; 2],
+                below: reach_u.max((rows + 1) * VOXEL + super::step::ROUNDING),
+                above: reach_u.max((rows + 1) * VOXEL - body.height),
+            }
         });
         out
     }
@@ -241,7 +253,8 @@ impl Reach {
 
     /// The box of voxels the ladder ray from a body with box `body` may read, or `None` for a kind that does not
     /// climb.
-    pub(super) fn ray_bounds(&self, body: &Aabb) -> Option<Aabb> {
+    #[must_use]
+    pub fn ray_bounds(&self, body: &Aabb) -> Option<Aabb> {
         let ray = self.ray?;
         let feet_x = i32::midpoint(body.low[0], body.high[0]);
         let feet_z = i32::midpoint(body.low[2], body.high[2]);
@@ -253,15 +266,12 @@ impl Reach {
 
     /// The box of voxels ladder rung queries for a body with box `body` may read, or `None` for a kind that does not
     /// climb.
-    pub(super) fn rung_bounds(&self, body: &Aabb) -> Option<Aabb> {
-        let part = self.habitus.climbing()?;
-        let reach_u = reach_units(part.reach);
-        let rows = rows_read(part, self.dt);
-        let below = reach_u.max((rows + 1) * VOXEL + super::step::ROUNDING);
-        let above = reach_u.max((rows + 1) * VOXEL - (body.high[1] - body.low[1]));
+    #[must_use]
+    pub fn rung_bounds(&self, body: &Aabb) -> Option<Aabb> {
+        let rungs = self.rungs?;
         Some(Aabb {
-            low: [body.low[0] - reach_u, body.low[1] - below, body.low[2] - reach_u],
-            high: [body.high[0] + reach_u, body.high[1] + above, body.high[2] + reach_u],
+            low: [body.low[0] - rungs.side[0], body.low[1] - rungs.below, body.low[2] - rungs.side[1]],
+            high: [body.high[0] + rungs.side[0], body.high[1] + rungs.above, body.high[2] + rungs.side[1]],
         })
     }
 
@@ -362,12 +372,9 @@ pub fn walks_on_facets(kind: &str, habitus: &MorkHabitus, tick_hz: u32, limit: L
             ));
         }
     }
-    if let Some(part) = habitus.climbing() {
-        let reach_u = reach_units(part.reach);
-        let rows = rows_read(part, dt);
-        let rung_past = (body.radius + reach_u)
-            .max(reach_u.max((rows + 1) * VOXEL + super::step::ROUNDING))
-            .max((body.height + reach_u).max((rows + 1) * VOXEL));
+    if let Some(rungs) = reach.rungs {
+        let rung_past =
+            (body.radius + rungs.side[0].max(rungs.side[1])).max(rungs.below).max(body.height + rungs.above);
         if rung_past > held {
             return Err(format!(
                 "{kind}: its ladder reach reads {} m from its feet, past the {} m of chunk held around it",

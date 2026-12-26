@@ -97,13 +97,16 @@ pub enum Purpose {
 }
 
 /// The feet of a body at `position`, in units from its chunk's low corner. A position is put on the grid here.
+#[must_use]
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "a chunk is 2^23 units")]
-pub(super) fn feet_of(position: &MorkPosition) -> [i32; 3] {
+pub fn feet_of(position: &MorkPosition) -> [i32; 3] {
     position.offset.map(|metres| (metres * METRE as f32).round() as i32)
 }
 
+/// Converts grid-unit `feet` relative to `chunk` back into a normalized [`MorkPosition`].
+#[must_use]
 #[allow(clippy::cast_precision_loss, reason = "within a chunk, so exact in f32")]
-pub(super) fn position_of(chunk: [i32; 3], feet: [i32; 3]) -> MorkPosition {
+pub fn position_of(chunk: [i32; 3], feet: [i32; 3]) -> MorkPosition {
     MorkPosition {
         chunk: std::array::from_fn(|i| chunk[i].wrapping_add(feet[i].div_euclid(CHUNK))),
         offset: feet.map(|c| c.rem_euclid(CHUNK) as f32 / METRE as f32),
@@ -1490,6 +1493,64 @@ pub fn step_actor(
     step_motion_actor(cells, reach, &current, input, ground)
 }
 
+/// Budgets a whole replay across individual [`step_actor`] calls under [`REPLAY_SWEEPS`] total
+/// sweeps while the caller handles build judgements and missing chunks between ticks. Dropping it
+/// clears the replay cap on the underlying [`Cells`] and stores the accumulated sweep total in
+/// [`Cells::sweeps`].
+pub struct Replay<'a> {
+    cells: &'a mut Cells,
+    total: u32,
+}
+
+impl<'a> Replay<'a> {
+    /// Starts a replay budgeted to [`REPLAY_SWEEPS`] sweeps total across all ticks stepped through
+    /// this guard.
+    #[must_use]
+    pub fn new(cells: &'a mut Cells) -> Self {
+        cells.replay_left.set(REPLAY_SWEEPS);
+        cells.replay_exhausted.set(false);
+        Self { cells, total: 0 }
+    }
+
+    /// Steps one tick through [`step_actor`] against the shared replay sweep budget. Returns
+    /// `None` once the replay asks for a sweep past [`REPLAY_SWEEPS`].
+    #[must_use]
+    pub fn step_actor(
+        &mut self,
+        reach: &Reach,
+        state: &ActorState,
+        input: MoveInput,
+        ground: &(impl Ground + Ladders),
+    ) -> Option<ActorState> {
+        if self.cells.replay_exhausted() {
+            return None;
+        }
+        let next = step_actor(self.cells, reach, state, input, ground);
+        self.total = self.total.saturating_add(self.cells.sweeps.get());
+        (!self.cells.replay_exhausted()).then_some(next)
+    }
+
+    /// Whether the replay budget has been exhausted.
+    #[must_use]
+    pub fn exhausted(&self) -> bool {
+        self.cells.replay_exhausted()
+    }
+
+    /// Total sweeps consumed across all ticks stepped through this guard so far.
+    #[must_use]
+    pub const fn sweeps(&self) -> u32 {
+        self.total
+    }
+}
+
+impl Drop for Replay<'_> {
+    fn drop(&mut self) {
+        self.cells.replay_left.set(u32::MAX);
+        self.cells.replay_exhausted.set(false);
+        self.cells.sweeps.set(self.total);
+    }
+}
+
 /// Replays `inputs` from `state` through [`step_actor`] under `REPLAY_SWEEPS` total sweeps, a look counted as one.
 /// Returns `None` and throws the replay away whole when `inputs` ask for more than `REPLAY_SWEEPS` sweeps;
 /// `cells.sweeps()` holds the total sweeps made across the replay.
@@ -1501,31 +1562,12 @@ pub fn replay_actor(
     inputs: impl IntoIterator<Item = MoveInput>,
     ground: &(impl Ground + Ladders),
 ) -> Option<ActorState> {
-    struct Guard<'a>(&'a mut Cells);
-    impl Drop for Guard<'_> {
-        fn drop(&mut self) {
-            self.0.replay_left.set(u32::MAX);
-            self.0.replay_exhausted.set(false);
-        }
-    }
-    cells.replay_left.set(REPLAY_SWEEPS);
-    cells.replay_exhausted.set(false);
+    let mut replay = Replay::new(cells);
     let mut current = *state;
-    let mut total = 0_u32;
-    let exhausted = {
-        let guard = Guard(cells);
-        for input in inputs {
-            let next = step_actor(guard.0, reach, &current, input, ground);
-            total = total.saturating_add(guard.0.sweeps.get());
-            if guard.0.replay_exhausted() {
-                break;
-            }
-            current = next;
-        }
-        guard.0.replay_exhausted()
-    };
-    cells.sweeps.set(total);
-    (!exhausted).then_some(current)
+    for input in inputs {
+        current = replay.step_actor(reach, &current, input, ground)?;
+    }
+    Some(current)
 }
 
 /// [`step_actor`] for a walker that jumps where a jump gets it past what stops its walk, answering the jump out of the
@@ -1590,5 +1632,68 @@ mod tests {
         let climbed = walker.climb(Axis::X, PART, Face::Facet([1024, -256, 0]), &mut 1);
         assert_eq!(climbed.along, 0);
         assert!(walker.rests && walker.body == body);
+    }
+
+    /// `Replay` enforces `REPLAY_SWEEPS` across tick-by-tick `step_actor` calls and resets the
+    /// replay cap on drop so subsequent `step_actor` calls proceed normally.
+    #[test]
+    fn replay_guard_budgets_tick_by_tick_steps_and_clears_on_drop() {
+        use super::super::patches::Store;
+        use super::super::tests::ground_of;
+        use super::super::walk_tests::{LIMIT, kind, position};
+        use crate::movement::Ladders;
+        use crate::world::block::Facing;
+
+        struct Bare<'a>(&'a Store);
+        impl Ground for Bare<'_> {
+            fn chunk(&self, at: ChunkPos) -> Option<&super::super::ChunkGround> {
+                self.0.chunk(at)
+            }
+        }
+        impl Ladders for Bare<'_> {
+            fn ladder(&self, _: [i32; 3]) -> Option<Facing> {
+                None
+            }
+        }
+
+        let ground = ground_of([0, -1, -1], [1, 2, 1], |[x, y, z]| (x + (z - 4.0).abs() - y).max(y - (x + 8.0)));
+        let base = kind("zombie_1");
+        #[allow(clippy::cast_precision_loss)]
+        let habitus = crate::content::MorkHabitus {
+            radius: 0.25,
+            height: 3.25 - 1573.0 / METRE as f32,
+            terminal_speed: 30.0,
+            ..base
+        };
+        let reach = Reach::of(&habitus, 30, LIMIT);
+        let mut cells = Cells::new(LIMIT);
+        let start = ActorState { position: position([1.0, 1.500_01, 2.0]), grounded: true, ..ActorState::default() };
+        let input = MoveInput { forward: 127, yaw: 12_000, ..MoveInput::neutral() };
+        let world = Bare(&ground);
+
+        let total = {
+            let mut replay = Replay::new(&mut cells);
+            let mut cur = start;
+            let mut exhausted_at = None;
+            for tick in 0..30 {
+                if let Some(next) = replay.step_actor(&reach, &cur, input, &world) {
+                    cur = next;
+                } else {
+                    exhausted_at = Some(tick);
+                    break;
+                }
+            }
+            assert!(exhausted_at.is_some(), "expected Replay to exhaust REPLAY_SWEEPS within 30 ticks");
+            assert!(replay.exhausted());
+            assert_eq!(replay.sweeps(), REPLAY_SWEEPS);
+            // Calling step_actor again while already exhausted keeps returning None.
+            assert!(replay.step_actor(&reach, &cur, input, &world).is_none());
+            replay.sweeps()
+        };
+        assert_eq!(cells.sweeps(), total, "Drop records accumulated replay sweeps on Cells");
+        assert!(!cells.replay_exhausted(), "Drop resets replay_exhausted");
+        let after = step_actor(&mut cells, &reach, &start, input, &world);
+        assert!(cells.sweeps() > 0 && !cells.replay_exhausted(), "standalone step_actor works after Drop");
+        assert_ne!(after.position, start.position);
     }
 }
