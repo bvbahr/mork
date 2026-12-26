@@ -26,7 +26,7 @@ Out: how buildings are laid out and what they are built of (slice/buildings), ho
 - **Two readings of the lead's, for the owner to confirm on the stage.** Concrete and stone are harder than brick today and stay so, hence they hold too. What a player places is wood and no longer brick: there is one such block, and of brick anybody could wall themselves in for good.
 - What follows from it: an upper floor of concrete can no longer be broken from under a player, as every building has today. Floors of wood are slice/buildings' to lay.
 - The numbers are tunable and refuse no save; the new block does, once.
-- D-T5XZ24HUDQ6WR2KP says that every actor breaks everything. By the owner's word that is no longer so: it is replaced when this merges.
+- The rule and its reasons are D-SZX7757CNX3HFAQY, in place of the one by which every actor broke everything.
 
 ## Next
 The gates run once more on 301034046, which mends the review's two findings, and the besieged clients' load runs on the reference machine. It merges after the crowd. Then a stage of wood beside brick for the owner.
@@ -35,4 +35,4 @@ The gates run once more on 301034046, which mends the review's two findings, and
 - 963864170, 2026-12-26: the counted suite run takes 140 s of 158, check and analysis pass. The siege of 256 at walls of wood on the reference machine: tick p99 5,631 µs of 8,000, no missed tick, no check failed (5,440 at brick before). The review ended in MERGE with two low findings, both mended (the shelf's briefs/walls-that-hold-review-result.md).
 
 ## Harvest
-- [ ] decision: replaces D-T5XZ24HUDQ6WR2KP: a block gives way to whoever is strong enough for it, and an ordinary zombie is not strong enough for brick
+- [x] decision: a block gives way to whoever is strong enough for it, and an ordinary zombie is not strong enough for brick (D-SZX7757CNX3HFAQY)
