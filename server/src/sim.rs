@@ -757,7 +757,7 @@ impl Sim {
         Self {
             reduced: Reduced::new(&store, edits),
             bashing: Bashing::of(content, &options.hunt_table, &options.toughness),
-            plant_damage: (faceted && options.plants.is_some())
+            plant_damage: faceted
                 .then(|| damage::PlantDamage::new(PLANT_DAMAGE_CAPACITY, PLANT_DAMAGE_DECAY_S * u64::from(content.tick_hz))),
             herds: herds::Herds::of(content, &options.herd_table),
             store,
@@ -834,18 +834,19 @@ impl Sim {
         hunt: &HuntTable,
         herd: &HerdTable,
         navigation: Option<&Plan>,
-        has_plants: bool,
+        faceted: bool,
     ) -> usize {
-        let plant_room = crate::storage::PlantRoom::of(content, has_plants);
+        let plant_room = crate::storage::PlantRoom::of(content, faceted);
+        let edits = tick_edits(content, hunt, faceted);
         content.capacity.players as usize
             * Client::bytes(Follows::of(content), input_room(content.players.input_lead_ticks))
             + ChunkStore::bytes(content.world.max_edited_chunks as usize)
             + PlantRemovalStore::bytes(plant_room.dig, plant_room.fell)
             + SkyStore::bytes(content.world.max_edited_chunks as usize)
             + Generator::heap_bytes()
-            + TickEdits::bytes(tick_edits(content, hunt, false))
+            + TickEdits::bytes(edits, faceted)
             + Bashing::bytes(content, hunt)
-            + if has_plants { damage::PlantDamage::bytes(PLANT_DAMAGE_CAPACITY) } else { 0 }
+            + if faceted { damage::PlantDamage::bytes(PLANT_DAMAGE_CAPACITY) } else { 0 }
             + herds::Herds::bytes(content, herd)
             + ActorTable::bytes(content.capacity.actors as usize)
             + Interest::bytes(content.capacity.actors as usize)
@@ -854,7 +855,7 @@ impl Sim {
             + LightCache::bytes(content.capacity.actors as usize)
             + Verdicts::bytes(content.capacity.actors as usize)
             + Looks::bytes(content.capacity.players as usize)
-            + Reduced::bytes(tick_edits(content, hunt, false))
+            + Reduced::bytes(edits, faceted)
             + PerceptionScratch::heap_bytes(content.capacity.actors as usize)
             + Noises::bytes(content.capacity.players as usize)
             + Characters::bytes(content.capacity.characters as usize, kit_slots)
@@ -864,9 +865,24 @@ impl Sim {
                 content.capacity.players as usize,
                 content.capacity.loads_in_flight as usize,
             )
-            + if has_plants { Residency::plant_bytes(resident_column_places(content)) } else { 0 }
+            + if faceted { Residency::plant_bytes(resident_column_places(content)) } else { 0 }
             + navigation.map_or(0, |plan| plan.bytes(content.capacity.actors as usize))
             + SpacingTable::bytes(hunt, content.capacity.actors as usize)
+    }
+
+    /// Breakdown of the extra sim heap bytes declared when `faceted` is enabled, for memory-accounting tests.
+    #[cfg(test)]
+    pub(crate) fn faceted_extra_parts(content: &ServerConfig, hunt: &HuntTable) -> (usize, usize, usize, usize, usize) {
+        let plant_room = crate::storage::PlantRoom::of(content, true);
+        let plain_edits = tick_edits(content, hunt, false);
+        let faceted_edits = tick_edits(content, hunt, true);
+        (
+            PlantRemovalStore::bytes(plant_room.dig, plant_room.fell),
+            Residency::plant_bytes(resident_column_places(content)),
+            Reduced::bytes(faceted_edits, true) - Reduced::bytes(plain_edits, false),
+            TickEdits::bytes(faceted_edits, true) - TickEdits::bytes(plain_edits, false),
+            damage::PlantDamage::bytes(PLANT_DAMAGE_CAPACITY),
+        )
     }
 
     pub(crate) fn restore(&mut self, shared: &Shared, image: &crate::storage::Image) -> std::io::Result<()> {
@@ -2120,21 +2136,19 @@ impl Sim {
                 if dx > reach_r || dz > reach_r || dx * dx + dz * dz > reach_r * reach_r {
                     continue;
                 }
-                let still_borne =
-                    if self.residency.holds_around(ChunkPos::new(pos.chunk[0], pos.chunk[1], pos.chunk[2])) {
-                        let reach = self.facet_reaches[usize::from(actor_kind)].expect("faceted actor has reach");
-                        let ground = FacetGround::new(
-                            &self.residency,
-                            &self.store,
-                            self.plants.as_deref(),
-                            &self.plant_removals,
-                        );
-                        facets::bears(&mut self.facet_cells, &reach, &state, &ground)
-                    } else {
-                        let ay = pos_u(pos.chunk[1], pos.offset[1]);
-                        !(ay >= base_y - voxel_u && ay <= top_y + voxel_u)
-                    };
-                if !still_borne && let Some(actor) = self.actors.get_mut(handle) {
+                if !self.residency.holds_around(ChunkPos::new(pos.chunk[0], pos.chunk[1], pos.chunk[2])) {
+                    continue;
+                }
+                let reach = self.facet_reaches[usize::from(actor_kind)].expect("faceted actor has reach");
+                let ground = FacetGround::new(
+                    &self.residency,
+                    &self.store,
+                    self.plants.as_deref(),
+                    &self.plant_removals,
+                );
+                if !facets::bears(&mut self.facet_cells, &reach, &state, &ground)
+                    && let Some(actor) = self.actors.get_mut(handle)
+                {
                     actor.state.grounded = false;
                 }
             }
@@ -3294,8 +3308,8 @@ impl TickEdits {
         }
     }
 
-    const fn bytes(most: usize) -> usize {
-        most * (size_of::<EditEvent>() + size_of::<ColumnEdit>())
+    const fn bytes(most: usize, faceted: bool) -> usize {
+        most * (size_of::<EditEvent>() + size_of::<ColumnEdit>() + if faceted { size_of::<PlantEdit>() } else { 0 })
     }
 
     /// False where `list` has no room, which only edits made outside a tick's requests can find.

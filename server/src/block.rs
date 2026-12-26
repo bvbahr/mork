@@ -654,7 +654,9 @@ mod tests {
             )
         );
 
-        // When faceted, `block_bytes` includes both `PlantRemovalStore` and the `Image` mirror.
+        // When faceted, `block_bytes` includes `PlantRemovalStore`, its `Image` mirror, held-column
+        // plant cache, `ReducedFaceted` plant ring and removal boxes, `TickEdits` plant edits (at
+        // the faceted edit bound), and `PlantDamage`.
         let dig = plain.content.world.max_edited_chunks as usize;
         let fell = plain.content.world.max_felled_columns as usize;
         let plain_total = crate::block_bytes(
@@ -677,9 +679,24 @@ mod tests {
             plain.stage_ticks,
             true,
         );
+        let (removals, held_plants, reduced_extra, tick_edits_extra, plant_damage) =
+            Sim::faceted_extra_parts(&plain.content, &plain.hunt_table);
+        assert_eq!(removals, PlantRemovalStore::bytes(dig, fell));
+        assert!(held_plants > 0, "held-column plant cache is counted");
+        assert!(reduced_extra > 0, "reduced plant ring, boxes, and faceted edit bound are counted");
+        assert!(tick_edits_extra > 0, "plant edits and faceted edit bound are counted");
+        assert!(plant_damage > 0, "plant damage table is counted");
         assert_eq!(
             faceted_total - plain_total,
-            PlantRemovalStore::bytes(dig, fell) + (dig + fell) * size_of::<SavedPlantRemoval>()
+            removals + held_plants + reduced_extra + tick_edits_extra + plant_damage
+                + (dig + fell) * size_of::<SavedPlantRemoval>()
         );
+
+        // Increasing players raises the faceted edit bound by `MAX_EDIT_VOXELS` per player, not 1.
+        let more_players = options(|content| content.capacity.players += 1);
+        let (_, _, reduced_more, tick_more, _) =
+            Sim::faceted_extra_parts(&more_players.content, &more_players.hunt_table);
+        assert!(reduced_more > reduced_extra, "faceted Reduced edit bound scales with players");
+        assert!(tick_more > tick_edits_extra, "faceted TickEdits edit bound scales with players");
     }
 }

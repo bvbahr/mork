@@ -1428,21 +1428,22 @@ impl Predictor {
         let saved = self.builds.start_replay(untaken);
         self.patched_plants.start_replay(untaken);
         let steps = if terrain.is_faceted() {
-            if let Some(reach) = self.start_faceted_replay(rules, terrain) {
-                let mut cells =
-                    self.cells.take().unwrap_or_else(|| Box::new(facets::Cells::new(facets::Limit::walk())));
-                let out = {
-                    let mut replay = facets::Replay::new(&mut cells);
-                    self.advance_faceted(&mut replay, &reach, &mut cursor, target, rules, terrain)
-                };
-                self.cells = Some(cells);
-                if out.is_some() {
-                    self.record_plant_snaps(&reach, &mut cursor, terrain);
+            let mut cells =
+                self.cells.take().unwrap_or_else(|| Box::new(facets::Cells::new(facets::Limit::walk())));
+            let (reach, out) = {
+                let mut replay = facets::Replay::new(&mut cells);
+                if let Some(reach) = self.start_faceted_replay(rules, terrain, &mut cursor, &mut replay) {
+                    let out = self.advance_faceted(&mut replay, &reach, &mut cursor, target, rules, terrain);
+                    (Some(reach), out)
+                } else {
+                    (None, None)
                 }
-                out
-            } else {
-                None
+            };
+            self.cells = Some(cells);
+            if let (Some(reach), Some(_)) = (reach, out) {
+                self.record_plant_snaps(&reach, &mut cursor, terrain);
             }
+            out
         } else {
             self.advance(&mut cursor, target, rules, terrain)
         };
@@ -1551,10 +1552,17 @@ impl Predictor {
     }
 
     /// Prepares faceted replay caches (dropping any cached plant columns so live removals arriving
-    /// since the previous replay take effect, and syncing patched chunks) and returns the actor's
-    /// reach, or `None` if patched storage is full. Shared by [`Self::rebase_faceted`] and
-    /// [`Self::extend`].
-    fn start_faceted_replay<T: Terrain + Crowd>(&mut self, rules: &Rules<'_>, terrain: &T) -> Option<facets::Reach> {
+    /// since the previous replay take effect, syncing patched chunks, and rechecking `grounded`
+    /// via `facets::bears` once before stepping so a player never jumps off a rock that was
+    /// removed) and returns the actor's reach, or `None` if patched storage is full or replay
+    /// sweeps run out. Shared by [`Self::rebase_faceted`] and [`Self::extend`].
+    fn start_faceted_replay<T: Terrain + Crowd>(
+        &mut self,
+        rules: &Rules<'_>,
+        terrain: &T,
+        cursor: &mut Cursor,
+        replay: &mut facets::Replay<'_>,
+    ) -> Option<facets::Reach> {
         let reach = facets::Reach::of(rules.habitus, tick_hz_of(rules.step_seconds), facets::Limit::walk());
         self.replay_plants.borrow_mut().clear();
         let synced = {
@@ -1562,7 +1570,29 @@ impl Predictor {
             let mut patched = self.patched.borrow_mut();
             view::sync_patched(&overlaid, &mut patched, true)
         };
-        synced.then_some(reach)
+        if !synced {
+            return None;
+        }
+        if cursor.state.grounded && terrain.plant_rules().is_some() {
+            terrain.clear_gap();
+            if holds_faceted_box(&reach, &cursor.state, terrain, &self.replay_plants) {
+                let patched = self.patched.borrow();
+                let world = FacetedOverlaid {
+                    overlaid: Overlaid { terrain, builds: &self.builds },
+                    patched: &patched,
+                    patched_plants: &self.patched_plants,
+                    plants: Some(&self.replay_plants),
+                    strict_ground: true,
+                };
+                let borne = replay.bears(&reach, &cursor.state, &world);
+                drop(patched);
+                let borne = borne?;
+                if !terrain.gap() {
+                    cursor.state.grounded = borne;
+                }
+            }
+        }
+        Some(reach)
     }
 
     /// Runs the faceted replay legs for [`Self::rebase`] under one shared [`facets::Replay`]
@@ -1577,12 +1607,13 @@ impl Predictor {
         rules: &Rules<'_>,
         terrain: &T,
     ) -> Result<RebaseOutcome, u32> {
-        let Some(reach) = self.start_faceted_replay(rules, terrain) else {
-            return Err(0);
-        };
         let mut cells = self.cells.take().unwrap_or_else(|| Box::new(facets::Cells::new(facets::Limit::walk())));
-        let outcome = {
+        let (reach, outcome) = {
             let mut replay = facets::Replay::new(&mut cells);
+            let Some(reach) = self.start_faceted_replay(rules, terrain, cursor, &mut replay) else {
+                self.cells = Some(cells);
+                return Err(0);
+            };
             let mut stepped = 0u32;
             let matched = match shown {
                 Some(shown) if shown.tick >= cursor.tick => {
@@ -1605,13 +1636,14 @@ impl Predictor {
                     Ok(None)
                 }
             };
-            match matched {
+            let outcome = match matched {
                 Ok(matched) => match self.advance_faceted(&mut replay, &reach, cursor, target, rules, terrain) {
                     Some(more) => Ok(RebaseOutcome { matched, stepped, more }),
                     None => Err(stepped),
                 },
                 Err(done) => Err(done),
-            }
+            };
+            (reach, outcome)
         };
         self.cells = Some(cells);
         if outcome.is_ok() {

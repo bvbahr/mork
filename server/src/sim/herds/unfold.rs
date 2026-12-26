@@ -432,6 +432,25 @@ impl Sim {
             let (low, high) = step_box.chunks(&state.position);
             let plant_cols = step_box.plant_columns(&state.position);
             let plants = self.plants.as_deref();
+            let max_chunks = u32::try_from(
+                i64::from(high.x - low.x + 1).max(0)
+                    * i64::from(high.y - low.y + 1).max(0)
+                    * i64::from(high.z - low.z + 1).max(0),
+            )
+            .unwrap_or(u32::MAX);
+            let max_plants = if plants.is_some() {
+                u32::try_from(
+                    i64::from(plant_cols.1.x - plant_cols.0.x + 1).max(0)
+                        * i64::from(plant_cols.1.z - plant_cols.0.z + 1).max(0),
+                )
+                .unwrap_or(u32::MAX)
+            } else {
+                0
+            };
+            let max_cost = max_chunks.saturating_mul(16).saturating_add(max_plants.saturating_mul(4)).max(1);
+            if remaining_reads < max_cost {
+                return TryOutcome::TickReadsExhausted { reads: 0 };
+            }
             let faceted = self.reduced.faceted_mut().expect("faceted world carries ReducedFaceted");
             match faceted.prepare(
                 low,
@@ -446,12 +465,12 @@ impl Sim {
             ) {
                 Prepared::Cold { chunks_built, plants_built } => {
                     shared.jobs.wake_one();
-                    (GroundCheck::NoGround, (chunks_built * 16 + plants_built * 4).clamp(1, MAX_READS_PER_SPOT))
+                    (GroundCheck::NoGround, (chunks_built * 16 + plants_built * 4).max(1))
                 }
                 Prepared::Ready { chunks_built, plants_built } => {
                     let view = faceted.view(&self.residency, &self.store, &shared.options.blocks, plants, false);
                     let verdict = reduced::check_standing_faceted(&mut self.facet_cells, &reach, &state, &view);
-                    (verdict, (chunks_built * 16 + plants_built * 4).clamp(1, MAX_READS_PER_SPOT))
+                    (verdict, (chunks_built * 16 + plants_built * 4).max(1))
                 }
             }
         } else {

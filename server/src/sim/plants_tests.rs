@@ -1398,3 +1398,109 @@ fn cold_faceted_fall_and_turn_charge_built_reads() {
         assert!(reads >= 16, "cold turn_mob_faceted must charge warm chunks/columns built before cold (got {reads})");
     }
 }
+
+/// Regression (`looks-woods-4a-mends.md` #4): faceted herd unfolding begins a spot only when
+/// `remaining_reads` covers the most the spot can cost, and charges what it actually cost without
+/// exceeding `MAX_READS_PER_TICK` (`500`).
+#[test]
+fn faceted_herd_unfold_respects_remaining_reads_and_charges_actual_cost() {
+    const MAX_READS_PER_TICK: u32 = 500;
+    const MAX_TRIES_PER_TICK: u32 = 64;
+
+    let (shared, base_cfg, ramp_cap) = new_ground_shared();
+    let z_kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("zombie_1");
+    let mut cfg = *base_cfg;
+    cfg.capacity.players = 1;
+    cfg.capacity.actors = 128;
+    cfg.capacity.characters = 4;
+    cfg.world.max_edited_chunks = 16;
+    cfg.world.max_felled_columns = 16;
+    cfg.world.generation_threads = 1;
+    cfg.world.interest.horizontal_m = 24;
+    cfg.world.herds = Some(ServerHerdsContent {
+        unfold_margin_m: 120,
+        near_radius_m: 32,
+        wide_radius_m: 48,
+        body_area_m2: 64.0,
+        ..test_herd_limits()
+    });
+    let opt = crate::block::options_of(shared, &cfg, *ramp_cap);
+
+    // Four widely spaced herds outside player interest (24 m) and inside unfold reach (144 m) so
+    // each spot builds fresh chunks and plant columns and rapidly exercises the 500-read ceiling.
+    let seeds = [
+        HerdSeed {
+            kind: z_kind,
+            min_count: 16,
+            max_count: 16,
+            placement: HerdSeedPlacement::Place(HerdSeedPlace { x_m: 64, z_m: 0 }),
+        },
+        HerdSeed {
+            kind: z_kind,
+            min_count: 16,
+            max_count: 16,
+            placement: HerdSeedPlacement::Place(HerdSeedPlace { x_m: -64, z_m: 0 }),
+        },
+        HerdSeed {
+            kind: z_kind,
+            min_count: 16,
+            max_count: 16,
+            placement: HerdSeedPlacement::Place(HerdSeedPlace { x_m: 0, z_m: 64 }),
+        },
+        HerdSeed {
+            kind: z_kind,
+            min_count: 16,
+            max_count: 16,
+            placement: HerdSeedPlacement::Place(HerdSeedPlace { x_m: 0, z_m: -64 }),
+        },
+    ];
+    let store = ChunkStore::new(opt.content.world.terrain_seed, opt.worldgen, opt.blocks.kinds, 16);
+    let pr = crate::storage::PlantRoom::of(&opt.content, true);
+    let mut block = Block::from_world(
+        &opt,
+        shared.payload(),
+        &[],
+        &seeds,
+        store,
+        PlantRemovalStore::new(pr.dig, pr.fell),
+        None,
+    )
+    .expect("herds block");
+    let squares = block.shared.squares.as_ref().expect("squares").clone();
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            squares.warm([dx, dz]);
+        }
+    }
+    let player_kind = opt.habitus_table.player_kind();
+    let _player = block
+        .sim
+        .actors
+        .spawn(crate::actors::Actor::new(
+            player_kind,
+            ActorState {
+                position: MorkPosition::at_metres([0.0, 20.0, 0.0]).expect("origin"),
+                grounded: true,
+                ..ActorState::default()
+            },
+        ))
+        .expect("spawn player");
+
+    let mut hit_read_cap = false;
+    let mut total_placed = 0u32;
+    for _ in 0..40 {
+        let out = block.sim.step_herds(&block.shared);
+        assert!(
+            out.reads <= MAX_READS_PER_TICK,
+            "faceted unfold exceeded MAX_READS_PER_TICK: reads={} tries={}",
+            out.reads,
+            out.tries
+        );
+        if out.tries > 0 && out.tries < MAX_TRIES_PER_TICK && out.reads > 0 {
+            hit_read_cap = true;
+        }
+        total_placed += out.placed;
+    }
+    assert!(hit_read_cap, "test must actually hit the per-tick read ceiling before MAX_TRIES_PER_TICK");
+    assert!(total_placed > 0, "herds still unfold cleanly across ticks once reads replenish");
+}

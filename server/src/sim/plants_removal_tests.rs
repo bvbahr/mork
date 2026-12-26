@@ -1334,3 +1334,239 @@ fn player_unarmed_strike_returns_struck_obeys_cooldown_and_fells_to_felling_pool
         "evicting 513 plants must never evict bashing.damage"
     );
 }
+
+/// Regression (`looks-woods-4a-mends.md` #3): outside full residency, `remove_plant` must not drop
+/// `grounded` via a bounding box; `note_plant` wakes far zombies so one beside a felled trunk on
+/// whole earth stays grounded while one standing on a felled rock falls.
+#[test]
+fn far_zombie_beside_felled_trunk_stays_grounded_while_one_on_felled_rock_falls() {
+    use crate::mobs::{Allowance, Tier};
+
+    let opt = new_ground_options(32, 32);
+    let mut arena = Arena::on(&opt, Block::allocate(&opt, &[], &[]));
+    let rules = arena.sim.plants.as_deref().expect("plants rules").clone();
+    let z_kind = zombie_kind();
+    let hab = *arena.shared.options.habitus_table.of(z_kind).expect("zombie habitus");
+    let reach = arena.sim.facet_reaches[usize::from(z_kind)].expect("zombie reach");
+    let step_box = arena.sim.step_boxes[usize::from(z_kind)].expect("zombie step box");
+    let z_r = (f64::from(hab.radius) * f64::from(facets::METRE)).ceil() as i64;
+
+    // Settle a player at origin so residency holds chunks around `(0, 0, 0)` only.
+    arena.centre = (8, 8);
+    arena.floor_y = 3;
+    let _player = arena.add_player(0, 0.0, 0.0);
+    arena.settle();
+
+    // Helper: warm squares around `pos` and run reduced `check_standing_faceted` on a far spot.
+    let far_check = |arena: &mut Arena, pos: MorkPosition| -> super::reduced::GroundCheck {
+        let (low, high) = step_box.chunks(&pos);
+        let pcols = step_box.plant_columns(&pos);
+        let squares = arena.shared.squares.as_ref().expect("squares").clone();
+        for cz in pcols.0.z..=pcols.1.z {
+            for cx in pcols.0.x..=pcols.1.x {
+                squares.build_square(MapSquares::square_of(ColumnPos::new(cx, cz).key()));
+            }
+        }
+        let st = ActorState { position: pos, grounded: true, ..ActorState::default() };
+        let faceted = arena.sim.reduced.faceted_mut().expect("faceted");
+        let prep = faceted.prepare(
+            low,
+            high,
+            pcols,
+            &arena.sim.residency,
+            &arena.sim.store,
+            &arena.shared.options.blocks,
+            arena.sim.plants.as_deref(),
+            &arena.sim.plant_removals,
+            false,
+        );
+        assert!(matches!(prep, super::reduced::Prepared::Ready { .. }));
+        let view = faceted.view(
+            &arena.sim.residency,
+            &arena.sim.store,
+            &arena.shared.options.blocks,
+            arena.sim.plants.as_deref(),
+            false,
+        );
+        super::reduced::check_standing_faceted(&mut arena.sim.facet_cells, &reach, &st, &view)
+    };
+
+    // 1. Find a far tree trunk outside full residency with a clear grounded spot right beside it
+    //    (within `reach_r` of the trunk's removal loop, standing on intact earth).
+    let mut beside_pos = MorkPosition::default();
+    let (trunk_id, trunk) = find_plant(&mut arena, 24, |arena, id, plant| {
+        if id.column.x.abs() < 6 && id.column.z.abs() < 6 {
+            return false;
+        }
+        let kind = rules.kind(plant.kind);
+        if !kind.tree || plant.steep > 96 {
+            return false;
+        }
+        let c = plant.centre_units();
+        let rp = i64::from(kind.radius_units());
+        let base_y = plant.base_y_units(kind);
+        let spot_x = c[0] + rp + z_r + 16_384; // clear of trunk, within reach_r (+1 voxel)
+        let base_ground_u = plant.height * (i64::from(facets::VOXEL) / i64::from(Q));
+        for dy in [0_i64, 4_096, -4_096, 8_192, -8_192, 16_384, -16_384] {
+            let y_u = base_ground_u + dy;
+            if y_u < base_y - i64::from(facets::VOXEL) || y_u > plant.top_y_units(kind) + i64::from(facets::VOXEL) {
+                continue;
+            }
+            let pos = pos_from_units(spot_x, y_u, c[1]);
+            if arena.sim.residency.holds_around(ChunkPos::new(pos.chunk[0], pos.chunk[1], pos.chunk[2])) {
+                continue;
+            }
+            if far_check(arena, pos) == super::reduced::GroundCheck::Clear {
+                beside_pos = pos;
+                return true;
+            }
+        }
+        false
+    });
+
+    // 2. Find a far flat-top rock outside full residency tall enough that removing it leaves a
+    //    zombie standing on its top airborne.
+    let mut on_rock_pos = MorkPosition::default();
+    let (rock_id, rock) = find_plant(&mut arena, 24, |arena, id, plant| {
+        if id.column == trunk_id.column || (id.column.x.abs() < 6 && id.column.z.abs() < 6) {
+            return false;
+        }
+        let kind = rules.kind(plant.kind);
+        if !kind.flat_top() || kind.height_mm < 700 {
+            return false;
+        }
+        let c = plant.centre_units();
+        let pos = pos_from_units(c[0], plant.top_y_units(kind), c[1]);
+        if arena.sim.residency.holds_around(ChunkPos::new(pos.chunk[0], pos.chunk[1], pos.chunk[2])) {
+            return false;
+        }
+        if far_check(arena, pos) != super::reduced::GroundCheck::Clear {
+            return false;
+        }
+        // Verify removing the rock would return `NoGround` for a zombie on its top.
+        let mut test_rem = mork_core::world::plants::PlantRemovalStore::new(1, 1);
+        if test_rem.remove(id, Pool::FellingPool).is_err() {
+            return false;
+        }
+        let (low, high) = step_box.chunks(&pos);
+        let pcols = step_box.plant_columns(&pos);
+        let st = ActorState { position: pos, grounded: true, ..ActorState::default() };
+        let faceted = arena.sim.reduced.faceted_mut().expect("faceted");
+        let _ = faceted.prepare(
+            low,
+            high,
+            pcols,
+            &arena.sim.residency,
+            &arena.sim.store,
+            &arena.shared.options.blocks,
+            arena.sim.plants.as_deref(),
+            &test_rem,
+            false,
+        );
+        let view = faceted.view(
+            &arena.sim.residency,
+            &arena.sim.store,
+            &arena.shared.options.blocks,
+            arena.sim.plants.as_deref(),
+            false,
+        );
+        if super::reduced::check_standing_faceted(&mut arena.sim.facet_cells, &reach, &st, &view)
+            == super::reduced::GroundCheck::NoGround
+        {
+            on_rock_pos = pos;
+            true
+        } else {
+            false
+        }
+    });
+
+    // Spawn both far zombies in `Tier::Standing` with bounded ways.
+    let spawn_far = |arena: &mut Arena, pos: MorkPosition| -> ActorHandle {
+        let st = ActorState { position: pos, grounded: true, ..ActorState::default() };
+        let h = arena.sim.actors.spawn(Actor::new(z_kind, st)).expect("spawn far zombie");
+        let mut mob = Mob::new(None, None, arena.shared.options.content.tick_hz, None, None, arena.sim.ran);
+        mob.tier = Tier::Standing { ask_at: arena.sim.ran + 100, allowance: Allowance::Turn };
+        arena.sim.mobs.insert(h, mob);
+        let (_, way) = arena.sim.mobs.with_way(h).expect("mob");
+        way.checked = true;
+        way.bound(pos, hab.radius, hab.height, hab.step_height + mork_core::world::coords::VOXEL_METRES);
+        h
+    };
+    let z_beside = spawn_far(&mut arena, beside_pos);
+    let z_on_rock = spawn_far(&mut arena, on_rock_pos);
+
+    // Fell both plants.
+    arena.sim.remove_plant(trunk_id, trunk, Pool::FellingPool, &arena.shared).expect("fell far trunk");
+    arena.sim.remove_plant(rock_id, rock, Pool::FellingPool, &arena.shared).expect("fell far rock");
+
+    // Immediately after removal, the far zombie beside the trunk on whole earth must stay grounded.
+    assert!(
+        arena.sim.actors.get(z_beside).expect("z_beside").state.grounded,
+        "far zombie beside felled trunk must stay grounded"
+    );
+
+    // Step ticks so `touch_reduced` wakes both and `serve_reduced` checks them.
+    for _ in 0..8 {
+        arena.step_tick();
+    }
+    let beside_actor = arena.sim.actors.get(z_beside).expect("z_beside");
+    let beside_tier = arena.sim.mobs.get(z_beside).expect("z_beside mob").tier;
+    assert!(beside_actor.state.grounded, "far zombie beside felled trunk stays grounded after reduced turn");
+    assert!(matches!(beside_tier, Tier::Standing { .. }), "far zombie beside felled trunk stays Standing");
+
+    let rock_actor = arena.sim.actors.get(z_on_rock).expect("z_on_rock");
+    let rock_tier = arena.sim.mobs.get(z_on_rock).expect("z_on_rock mob").tier;
+    assert!(
+        !rock_actor.state.grounded || matches!(rock_tier, Tier::Falling(_)) || rock_actor.state.position.offset[1] < on_rock_pos.offset[1] - 0.05,
+        "far zombie on felled rock must wake and fall (grounded={}, tier={rock_tier:?}, y={:?} vs {:?})",
+        rock_actor.state.grounded,
+        rock_actor.state.position,
+        on_rock_pos
+    );
+}
+
+/// Regression (`looks-woods-4a-mends.md`, "For 4c"): a zombie whose body overlaps a standing trunk
+/// (e.g. a saved zombie `restore_mob_state_faceted` found no free spot for) is held in place,
+/// swings at the overlapping trunk via `held`, fells its way out, and then walks on.
+#[test]
+fn zombie_overlapping_trunk_is_held_and_fells_its_way_out() {
+    let opt = bash_options(25, 0.2, 4, None);
+    let col = ColumnPos::new(0, 0);
+    let (probe, _) = flat_plant_arena(&opt, [6.5, 2.001, 4.25], &[]);
+    let trunk_kind = pick_plant_kind(&probe, |k| k.tree && k.height_mm >= 4_000 && k.toughness.threshold < 25);
+    drop(probe);
+
+    let trunk_id = PlantId::new(col, 0);
+    let (mut arena, player) =
+        flat_plant_arena(&opt, [6.5, 2.001, 4.25], &[(trunk_id, synthetic_plant(4.25, 4.25, 2.0, trunk_kind))]);
+    // Spawn zombie right inside the trunk's centre.
+    let z = spawn_zombie_hunting(&mut arena, [4.25, 2.001, 4.25], player);
+
+    // Step 1: held in place inside the trunk.
+    arena.step_tick();
+    let after_one = arena.sim.actors.get(z).expect("z").state.position;
+    assert!(
+        (after_one.offset[0] - 4.25).abs() < 1e-4 && (after_one.offset[2] - 4.25).abs() < 1e-4,
+        "zombie overlapping trunk must be held in place (got {after_one:?})"
+    );
+
+    // Run until it fells the overlapping trunk and moves out toward the player.
+    let mut felled_tick = None;
+    for t in 0..240 {
+        arena.step_tick();
+        if (arena.sim.plant_removals.mask(col) & (1 << trunk_id.cell)) != 0 {
+            felled_tick = Some(t);
+            break;
+        }
+    }
+    assert!(felled_tick.is_some(), "held zombie must strike and fell the trunk overlapping its body");
+    for _ in 0..20 {
+        arena.step_tick();
+    }
+    let escaped = arena.sim.actors.get(z).expect("z").state.position;
+    assert!(
+        escaped.offset[0] > 4.5,
+        "after felling its way out, zombie must move toward the player (x={})",
+        escaped.offset[0]
+    );
+}

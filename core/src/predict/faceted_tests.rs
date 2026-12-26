@@ -1817,7 +1817,20 @@ fn patched_plants_client_grounding_recheck_prevents_midair_jump_on_dug_rock() {
         );
     }
 
-    // Part B: live removal arrives between `rebase` and `extend`, player jumps in `extend` -> must fall!
+    // Server reference: after the rock is removed, the server rechecks `facets::bears` before
+    // stepping the same jump input on tick `START_TICK + 1`.
+    let server_after = {
+        let mut live_scene = scene.clone();
+        live_scene.plant_columns.remove(&ColumnPos::new(1, 0));
+        let reach = facets::Reach::of(&habitus, HZ, facets::Limit::walk());
+        let mut cells = facets::Cells::new(facets::Limit::walk());
+        let mut s = start;
+        s.grounded = facets::bears(&mut cells, &reach, &s, &live_scene);
+        facets::step_actor(&mut cells, &reach, &s, MoveInput { jump: true, ..MoveInput::neutral() }, &live_scene).state
+    };
+    assert!(!server_after.grounded && server_after.velocity[1] < 0.0, "server drops standing player when rock goes");
+
+    // Part B: live removal arrives between `rebase` and `extend`, player jumps in `extend` -> matches server!
     {
         let mut live_scene = scene.clone();
         let mut p = Predictor::new();
@@ -1833,9 +1846,32 @@ fn patched_plants_client_grounding_recheck_prevents_midair_jump_on_dug_rock() {
         let Some(Shown::Predicted(after)) = p.extend(START_TICK + 1, &r, &live_scene) else {
             panic!("expected predicted pose on extend after live cross-seam rock removal");
         };
-        assert!(
-            after.velocity[1] < 0.0 && !after.grounded,
-            "pre-step grounding recheck must prevent mid-air jump on extend after live removal: {after:?}"
+        assert_eq!(
+            after, server_after,
+            "extend after live rock removal must clear grounded in start_faceted_replay and match server"
+        );
+    }
+
+    // Part C: fresh `rebase` with no prior plant snapshot when the rock is already gone in live
+    // terrain while `base.state.grounded` was still `true` -> `start_faceted_replay` clears
+    // `grounded` via `facets::bears` so client and server agree on the jump tick.
+    {
+        let mut live_scene = scene.clone();
+        live_scene.plant_columns.remove(&ColumnPos::new(1, 0));
+        let mut p = Predictor::new();
+        p.begin_world(16);
+        p.record(Sent {
+            seq: 1,
+            stamp: START_TICK + 1,
+            input: MoveInput { jump: true, ..MoveInput::neutral() },
+            build: None,
+        });
+        let Shown::Predicted(after) = p.rebase(&base, START_TICK + 1, &r, &live_scene) else {
+            panic!("expected predicted pose on rebase after live cross-seam rock removal");
+        };
+        assert_eq!(
+            after, server_after,
+            "rebase after live rock removal must clear grounded in start_faceted_replay and match server"
         );
     }
 }

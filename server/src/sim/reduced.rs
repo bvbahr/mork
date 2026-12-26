@@ -125,6 +125,10 @@ impl ReducedFaceted {
         }
     }
 
+    const fn plant_bytes() -> usize {
+        FACET_PLANT_CACHE_CAP * size_of::<CachedPlants>()
+    }
+
     /// Ensures every in-world chunk in `low..=high` (unless `held_only`) and every in-world plant
     /// column in `plant_cols.0..=plant_cols.1` (when `plants` is `Some`) is resident or cached from
     /// a warm square without ever blocking. Returns [`Prepared::Cold`] if any needed square is cold
@@ -403,8 +407,15 @@ impl Reduced {
         }
     }
 
-    pub(super) const fn bytes(edits: usize) -> usize {
-        REMEMBERED * size_of::<Option<Read>>() + edits * size_of::<VoxelPos>()
+    pub(super) const fn bytes(edits: usize, faceted: bool) -> usize {
+        let boxes = if edits > 16 { edits } else { 16 };
+        REMEMBERED * size_of::<Option<Read>>()
+            + edits * size_of::<VoxelPos>()
+            + if faceted {
+                ReducedFaceted::plant_bytes() + boxes * size_of::<([i32; 3], [i32; 3])>()
+            } else {
+                0
+            }
     }
 
     /// The metres its mobs walked since this was last asked, in whole millimetres, the rest kept for the next time.

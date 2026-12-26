@@ -2328,9 +2328,9 @@ impl CoreApi {
 
     /// Standing trees and loose rocks in faceted chunk column `column`: writes up to
     /// `MORK_COLUMN_PLANTS` entries into `out` and returns `(count, ready)`. On non-faceted worlds
-    /// returns `(0, true)`. When the column is followed by the replica and its initial state has
-    /// not yet arrived, or when the owning map square is cold (queued on the worker pool without
-    /// blocking), returns `(0, false)`. Zero allocation on warm squares.
+    /// returns `(0, true)`. When the column is not yet followed by the replica or its initial state
+    /// has not yet arrived, or when the owning map square is cold (queued on the worker pool
+    /// without blocking), returns `(0, false)`. Zero allocation on warm squares.
     pub fn column_plants(
         &self,
         column: ColumnPos,
@@ -2346,13 +2346,8 @@ impl CoreApi {
         let (Some(squares), Some(rules)) = (self.squares.as_ref(), self.actors.plants()) else {
             return Ok((0, true));
         };
-        let replica_mask = if replica.column_is_followed(column) {
-            let Some(mask) = replica.column_plant_mask(column) else {
-                return Ok((0, false));
-            };
-            mask
-        } else {
-            0
+        let Some(replica_mask) = replica.column_plant_mask(column) else {
+            return Ok((0, false));
         };
         let mask = replica_mask | self.walking.predicted_plant_mask(column);
         let edge = i64::try_from(EDGE).expect("chunk edge fits i64");
@@ -3522,6 +3517,20 @@ mod tests {
         }
 
         fn start_with_mode(predicted_builds: u32, predicted_slots: u32, with_actors: bool) -> Self {
+            Self::start_with_set("base", predicted_builds, predicted_slots, with_actors, true)
+        }
+
+        fn start_faceted() -> Self {
+            Self::start_with_set("new-ground", 4, 4, false, false)
+        }
+
+        fn start_with_set(
+            set: &str,
+            predicted_builds: u32,
+            predicted_slots: u32,
+            with_actors: bool,
+            install: bool,
+        ) -> Self {
             use std::alloc::{Layout, alloc_zeroed};
             use std::ffi::CString;
             use std::ptr::null;
@@ -3536,7 +3545,7 @@ mod tests {
                 // SAFETY: non-zero layout.
                 (unsafe { alloc_zeroed(layout) }, layout)
             };
-            let content_dir = mork_test_support::content::compiled("base");
+            let content_dir = mork_test_support::content::compiled(set);
             let assets_dir = with_actors.then(|| mork_test_support::assets::unpacked(STAMP_FILE));
             let assets_path = assets_dir.as_deref();
             let shared = SharedContent::load(&content_dir).expect("the base content loads");
@@ -3609,7 +3618,8 @@ mod tests {
             let (sess_mem, sess_layout) = alloc(&sess_fp);
             // SAFETY: `sess_mem` outlives the session, which is ended in `Drop`.
             assert_eq!(unsafe { api.begin_session(sess_mem, sess_fp.bytes, &spec) }, MorkResult::Ok);
-            let (surface_y, standing) = Self::install_ground(api, &shared);
+            let (surface_y, standing) =
+                if install { Self::install_ground(api, &shared) } else { (0, MorkPosition::default()) };
             Self {
                 core,
                 core_mem,
@@ -5529,6 +5539,65 @@ mod tests {
             api.actor_shades(&stage, &boxes, &submitted, &mut words[..1]),
             Err(MorkResult::NoRoom),
             "undersized output buffer refused"
+        );
+    }
+
+    #[test]
+    fn column_plants_unfollowed_column_is_not_ready_until_followed_and_answered() {
+        use mork_core::world::ground::MapSquares;
+        use mork_core::world::plants::ColumnPlants;
+        use mork_core::world::sky::{AREA, ColumnState, SEEDED, column_hash};
+
+        let mut fx = StateFixture::start_faceted();
+        let api = fx.api();
+        let squares = api.squares.as_ref().expect("faceted core carries squares").clone();
+        let rules = api.actors.plants().expect("new-ground carries plant rules").clone();
+
+        // Find a column in `new-ground` with at least one standing plant and warm its square.
+        let (col, felled_cell, full_count) = (-8..=8)
+            .flat_map(|cz| (-8..=8).map(move |cx| ColumnPos::new(cx, cz)))
+            .find_map(|col| {
+                let sq = MapSquares::square_of(col.key());
+                squares.build_square(sq);
+                let cp = squares
+                    .with_square(sq, |built| ColumnPlants::of(squares.map(), &rules, &built.list, squares.seed(), col, 0))
+                    .expect("square built");
+                let mut iter = cp.iter(col);
+                let (first, _) = iter.next()?;
+                let count = 1 + iter.count();
+                Some((col, first.cell, u32::try_from(count).expect("<= 4")))
+            })
+            .expect("new-ground has a standing plant");
+
+        // 1. Before `replica` follows `col`, `column_plants` must answer "not ready" (never mask 0).
+        let mut out = [MorkPlantInstance::default(); MORK_COLUMN_PLANTS];
+        assert_eq!(
+            api.column_plants(col, &mut out),
+            Ok((0, false)),
+            "unfollowed column must return ready=false rather than drawing mask 0"
+        );
+
+        // 2. Following a chunk in `col` starts following `col`; before its answer arrives it is still not ready.
+        assert_eq!(api.want_chunk(col.key()), MorkResult::Ok);
+        assert!(api.replica.as_ref().expect("replica").column_is_followed(col));
+        assert_eq!(
+            api.column_plants(col, &mut out),
+            Ok((0, false)),
+            "followed but unanswered column must stay ready=false"
+        );
+
+        // 3. Delivering `ColumnState` with a felled mask makes `column_plants` ready with the felled cell absent.
+        let felled_mask = 1u8 << felled_cell;
+        let parcel = api.shared.inbox.put(&[felled_mask]).expect("free inbox buffer");
+        let state = ColumnState { version: 1, hash: column_hash(&[SEEDED; AREA], felled_mask) };
+        api.apply(Event::ColumnState { column: col, state, parcel: Some(parcel) });
+
+        let (count, ready) = api.column_plants(col, &mut out).expect("column_plants ok");
+        assert!(ready, "answered followed column is ready");
+        assert_eq!(count, full_count - 1, "felled plant is omitted on first draw");
+        assert!(
+            out[..count as usize].iter().all(|p| p.cell != felled_cell),
+            "felled cell {felled_cell} must never appear"
         );
     }
 }
