@@ -1164,25 +1164,24 @@ fn hunted_past_join_radius_folds_into_new_line_roaming_about_old_home() {
 
 #[test]
 fn demo_hordes_layout_covers_roam_and_followers_and_excludes_scattered_trips() {
-    let folder = mork_test_support::content::compiled("demo-hordes");
-    let shared = SharedContent::load(&folder).expect("demo-hordes shared");
-    let local = ServerLocal::load(&folder, &shared).expect("demo-hordes server");
-    let config = local.server.config();
-    let herds_cfg = config.world.herds.expect("demo-hordes herds config");
-    let stepped = shared.worldgen().stepped;
+    assert_demo_layout("demo-hordes", (30.0, 60.0), 150.0, 1);
+}
 
-    let first = local
-        .herd_seeds
-        .iter()
-        .find(|s| matches!(s.placement, HerdSeedPlacement::Place(_)))
-        .expect("demo-hordes fixed first horde");
-    let HerdSeedPlacement::Place(HerdSeedPlace { x_m, z_m }) = first.placement else {
-        unreachable!("matched fixed-place seed above");
-    };
-    let kind_herd = shared.actors().herd_table().of(first.kind).expect("zombie herd");
-    assert_eq!(kind_herd.rest_min_s, 30.0);
-    assert_eq!(kind_herd.rest_max_s, 60.0);
-    assert_eq!(kind_herd.roam_radius_m, 150.0);
+#[test]
+fn demo_horde_night_layout_covers_roam_and_followers_and_excludes_scattered_trips() {
+    assert_demo_layout("demo-horde-night", (10.0, 25.0), 115.0, 4);
+}
+
+/// Holds `set` to the rests and roam it is to have, to its count of fixed-place hordes, to laid ground
+/// that covers each of those hordes' trips and followers, to scattered hordes whose trips never reach
+/// that ground, and to a stepped floor that nothing underneath sticks out of.
+fn assert_demo_layout(set: &str, (rest_min_s, rest_max_s): (f32, f32), roam_radius_m: f32, place_seeds: usize) {
+    let folder = mork_test_support::content::compiled(set);
+    let shared = SharedContent::load(&folder).unwrap_or_else(|e| panic!("{set} shared: {e}"));
+    let local = ServerLocal::load(&folder, &shared).unwrap_or_else(|e| panic!("{set} server: {e}"));
+    let config = local.server.config();
+    let herds_cfg = config.world.herds.unwrap_or_else(|| panic!("{set} has no herds config"));
+    let stepped = shared.worldgen().stepped;
 
     // Laid ground covers [centre - (reach - 1), centre + (reach - 1)] in voxels (0.5 m per voxel).
     let half_span_m = f64::from(stepped.reach - 1) * f64::from(VOXEL_METRES);
@@ -1195,13 +1194,37 @@ fn demo_hordes_layout_covers_roam_and_followers_and_excludes_scattered_trips() {
 
     let start_east_m = (f64::from(config.players.spawn_x) + 0.5) * f64::from(VOXEL_METRES);
     let start_south_m = (f64::from(config.players.spawn_z) + 0.5) * f64::from(VOXEL_METRES);
-    assert!((west_m..=east_m).contains(&start_east_m) && (north_m..=south_m).contains(&start_south_m));
+    assert!(
+        (west_m..=east_m).contains(&start_east_m) && (north_m..=south_m).contains(&start_south_m),
+        "{set}: the start is off the laid ground"
+    );
 
-    let needed = f64::from(kind_herd.roam_radius_m) + f64::from(herds_cfg.join_radius_m);
-    assert!(f64::from(x_m) - west_m >= needed, "west margin below roam + follow");
-    assert!(east_m - f64::from(x_m) >= needed, "east margin below roam + follow");
-    assert!(f64::from(z_m) - north_m >= needed, "north margin below roam + follow");
-    assert!(south_m - f64::from(z_m) >= needed, "south margin below roam + follow");
+    let mut judged = 0;
+    for seed in &local.herd_seeds {
+        let HerdSeedPlacement::Place(HerdSeedPlace { x_m, z_m }) = seed.placement else {
+            continue;
+        };
+        judged += 1;
+        let kind_herd = shared.actors().herd_table().of(seed.kind).expect("zombie herd");
+        assert_eq!(
+            (kind_herd.rest_min_s, kind_herd.rest_max_s, kind_herd.roam_radius_m),
+            (rest_min_s, rest_max_s, roam_radius_m),
+            "{set} seed at ({x_m}, {z_m}): rests and roam"
+        );
+        let needed = f64::from(kind_herd.roam_radius_m) + f64::from(herds_cfg.join_radius_m);
+        for (side, margin) in [
+            ("west", f64::from(x_m) - west_m),
+            ("east", east_m - f64::from(x_m)),
+            ("north", f64::from(z_m) - north_m),
+            ("south", south_m - f64::from(z_m)),
+        ] {
+            assert!(
+                margin >= needed,
+                "{set} seed at ({x_m}, {z_m}): {side} margin {margin} m below roam + follow {needed} m"
+            );
+        }
+    }
+    assert_eq!(judged, place_seeds, "{set}: fixed-place hordes");
 
     // Scattered herds keep far enough from spawn that no point in their convex roam disk reaches
     // the laid ground.
@@ -1214,15 +1237,16 @@ fn demo_hordes_layout_covers_roam_and_followers_and_excludes_scattered_trips() {
         .herd_seeds
         .iter()
         .find(|s| matches!(s.placement, HerdSeedPlacement::Area(_)))
-        .expect("demo-hordes scattered herds");
+        .unwrap_or_else(|| panic!("{set} has no scattered hordes"));
     let HerdSeedPlacement::Area(area) = scattered.placement else {
         unreachable!("matched area seed above");
     };
+    let scattered_roam_m = shared.actors().herd_table().of(scattered.kind).expect("zombie herd").roam_radius_m;
     assert!(
-        f64::from(area.clear_radius_m) - f64::from(kind_herd.roam_radius_m) > laid_cheb_from_start,
-        "scattered clear_radius_m ({}) minus roam ({}) must exceed laid ground reach ({laid_cheb_from_start:.1})",
+        f64::from(area.clear_radius_m) - f64::from(scattered_roam_m) > laid_cheb_from_start,
+        "{set}: scattered clear_radius_m ({}) minus roam ({scattered_roam_m}) must exceed laid ground reach \
+         ({laid_cheb_from_start:.1})",
         area.clear_radius_m,
-        kind_herd.roam_radius_m
     );
 
     // Check the entire `reach`-voxel stepped square against underlying buildings and terrain so
@@ -1231,14 +1255,14 @@ fn demo_hordes_layout_covers_roam_and_followers_and_excludes_scattered_trips() {
         measure_stepped_clearance(shared.worldgen(), &shared.table(), config.world.terrain_seed);
     let lowest_floor = building_needed.max(solid_needed);
     println!(
-        "demo-hordes stepped ({}, {}) reach {}: max_building_top={max_building_top} (needs {building_needed}), \
+        "{set} stepped ({}, {}) reach {}: max_building_top={max_building_top} (needs {building_needed}), \
          max_solid_y={max_solid_y} at {solid_at:?} (needs {solid_needed}), lowest_floor={lowest_floor}, \
          current_floor={}",
         stepped.x, stepped.z, stepped.reach, stepped.floor
     );
     assert!(
         stepped.floor >= lowest_floor,
-        "demo-hordes stepped.floor ({}) is below what land and buildings need ({lowest_floor}: \
+        "{set}: stepped.floor ({}) is below what land and buildings need ({lowest_floor}: \
          building needs {building_needed}, terrain/solid needs {solid_needed})",
         stepped.floor
     );
