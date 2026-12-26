@@ -77,7 +77,7 @@ use crate::world::block::{Facing, MORK_SHAPE_LADDER_LAST};
 use crate::world::codec::MAX_ENCODED_BYTES;
 use crate::world::coords::{ChunkPos, ColumnPos, VoxelPos};
 use crate::world::hash::source_digest;
-use crate::world::sky::{ColumnState, MAX_HEIGHTS_BYTES};
+use crate::world::sky::{ColumnState, MAX_COLUMN_PAYLOAD_BYTES};
 use crate::world::slope::MAX_RUN;
 use crate::world::store::ChunkState;
 
@@ -89,7 +89,7 @@ pub use cracks::{
 };
 pub use edits::{
     ChunkEntry, ChunkSection, ColumnEntry, ColumnSection, EditsEncoder, EditsRecord, MAX_SECTION_EDITS,
-    chunk_section_bytes, column_section_bytes, edits_in, fold_check,
+    PLANT_SECTION_BYTES, PlantSection, chunk_section_bytes, column_section_bytes, edits_in, fold_check,
 };
 
 /// Which protocol this core speaks: a digest of the source that lays its messages out, derived by
@@ -175,7 +175,7 @@ const DIGEST_BYTES: usize = CHUNK_POS_BYTES + STATE_BYTES;
 const COLUMN_DIGEST_BYTES: usize = COLUMN_POS_BYTES + STATE_BYTES;
 /// A column state's payload length: the heights are far fewer bytes than a chunk, so sixteen bits.
 const HEIGHTS_LEN_BYTES: usize = 2;
-const _: () = assert!(MAX_HEIGHTS_BYTES <= u16::MAX as usize);
+const _: () = assert!(MAX_COLUMN_PAYLOAD_BYTES <= u16::MAX as usize);
 
 /// The most digests one `Digests` carries: what fits a datagram. A `ColumnDigests` carries as many,
 /// its digests being no larger.
@@ -972,7 +972,7 @@ impl Tag {
             Self::ColumnState => {
                 let at = Self::ColumnState.fixed_body_len() - HEIGHTS_LEN_BYTES;
                 let len = usize::from(u16::from_le_bytes(body.get(at..at + HEIGHTS_LEN_BYTES)?.try_into().ok()?));
-                (len <= MAX_HEIGHTS_BYTES).then_some(len)
+                (len <= MAX_COLUMN_PAYLOAD_BYTES).then_some(len)
             }
             Self::Digests => {
                 let count = usize::from(*body.first()?);
@@ -1467,7 +1467,7 @@ pub fn column_answer_in(bytes: &[u8]) -> Option<ColumnAnswer<'_>> {
     (Tag::from_byte(reader.u8()?)? == Tag::ColumnState).then_some(())?;
     let (column, state) = (reader.column()?, reader.state()?);
     let len = usize::from(reader.u16()?);
-    (len <= MAX_HEIGHTS_BYTES).then_some(())?;
+    (len <= MAX_COLUMN_PAYLOAD_BYTES).then_some(())?;
     let payload = reader.take(len)?;
     reader.0.is_empty().then_some(ColumnAnswer { column, state, payload })
 }
@@ -2277,7 +2277,7 @@ mod tests {
             Message::WantColumn { column: column() },
             Message::Unwant { pos: pos() },
             Message::UnwantColumn { column: column() },
-            Message::ColumnState { column: column(), state, payload: vec![0; MAX_HEIGHTS_BYTES] },
+            Message::ColumnState { column: column(), state, payload: vec![0; MAX_COLUMN_PAYLOAD_BYTES] },
             Message::ColumnState { column: column(), state, payload: Vec::new() },
             Message::ColumnRefused { column: column(), reason: Refusal::TooManyFollowed },
             Message::ColumnDigests(vec![ColumnDigest { column: column(), state }; MAX_DIGESTS]),

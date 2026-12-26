@@ -50,7 +50,7 @@ pub(super) struct Bashing {
     breaks_per_tick: u32,
     /// The blocks this tick's hits have broken, in the order they did, to become air once the mobs have stepped;
     /// its room is taken whole at freeze.
-    due: Vec<VoxelPos>,
+    pub(super) due: Vec<VoxelPos>,
 }
 
 impl Bashing {

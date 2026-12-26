@@ -347,13 +347,16 @@ pub(super) struct Reduced {
     /// The voxels edited since the last pass over them: one a desk request and a player, which is what a tick has
     /// before its mobs step.
     notes: Vec<VoxelPos>,
+    /// Inclusive voxel boxes of plants removed since the last pass (`0` capacity on non-faceted worlds).
+    plant_boxes: Vec<([i32; 3], [i32; 3])>,
     /// Whether an edit found the list full, so that every mob is to be taken as touched.
     dropped: bool,
 }
 
 impl Reduced {
     pub(super) fn new(store: &ChunkStore, edits: usize) -> Self {
-        let faceted = store.worldgen().is_faceted().then(|| {
+        let faceted_on = store.worldgen().is_faceted();
+        let faceted = faceted_on.then(|| {
             let squares = store.squares().expect("faceted ChunkStore carries MapSquares").clone();
             ReducedFaceted::new(squares, *store.worldgen())
         });
@@ -369,6 +372,7 @@ impl Reduced {
             faceted,
             walked_m: 0.0,
             notes: Vec::with_capacity(edits),
+            plant_boxes: Vec::with_capacity(if faceted_on { edits.max(16) } else { 0 }),
             dropped: false,
         }
     }
@@ -391,6 +395,15 @@ impl Reduced {
     pub(super) fn note(&mut self, at: VoxelPos) {
         if self.notes.len() < self.notes.capacity() {
             self.notes.push(at);
+        } else {
+            self.dropped = true;
+        }
+    }
+
+    /// Notes that a standing plant occupying the inclusive voxel box `[low, high]` was removed.
+    pub(super) fn note_plant(&mut self, low: [i32; 3], high: [i32; 3]) {
+        if self.plant_boxes.len() < self.plant_boxes.capacity() {
+            self.plant_boxes.push((low, high));
         } else {
             self.dropped = true;
         }
@@ -575,7 +588,7 @@ impl Sim {
     /// on its next tick of fall whether it is in it, and so does a walker of the full tier in the air, which may be a
     /// faller before this tick ends.
     pub(super) fn touch_reduced(&mut self, shared: &Shared) {
-        if self.reduced.notes.is_empty() && !self.reduced.dropped {
+        if self.reduced.notes.is_empty() && self.reduced.plant_boxes.is_empty() && !self.reduced.dropped {
             return;
         }
         for id in 0..self.actors.capacity() {
@@ -583,7 +596,9 @@ impl Sim {
             let Some((handle, actor)) = self.actors.occupant(id) else { continue };
             let Some((mob, way)) = self.mobs.with_way(handle) else { continue };
             let touched = |about: &Way| {
-                self.reduced.dropped || self.reduced.notes.iter().any(|at| about.bounds([at.x, at.y, at.z]))
+                self.reduced.dropped
+                    || self.reduced.notes.iter().any(|at| about.bounds([at.x, at.y, at.z]))
+                    || self.reduced.plant_boxes.iter().any(|&(low, high)| about.overlaps(low, high))
             };
             match mob.tier {
                 Tier::Full if actor.state.mode != MorkMovementMode::Walk || actor.state.grounded => {}
@@ -603,6 +618,7 @@ impl Sim {
             }
         }
         self.reduced.notes.clear();
+        self.reduced.plant_boxes.clear();
         self.reduced.dropped = false;
     }
 

@@ -175,6 +175,17 @@ impl Replica {
         }
     }
 
+    /// Standing plants in `pos` changed: every beam whose cone box crosses `pos` is due.
+    pub(super) fn beam_plant_column_changed(&mut self, pos: ColumnPos) {
+        for slot in self.tables.lights.iter_mut() {
+            let Some(wielded) = slot.actor.and_then(|actor| actor.beam) else { continue };
+            let (first, last) = box_chunks(wielded.beam.eye_voxel());
+            if (first.x..=last.x).contains(&pos.x) && (first.z..=last.z).contains(&pos.z) {
+                slot.beam.due = true;
+            }
+        }
+    }
+
     /// Asks for the boxes due, own first then nearest the held volume's centre, as many as
     /// cone jobs may be out; a beam whose box cannot be built yet waits for what it lacks.
     pub(super) fn beam_due(&mut self) {

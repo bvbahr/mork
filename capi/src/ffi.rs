@@ -67,7 +67,8 @@ use crate::settings::{
 };
 use crate::state::{
     self, Controls, CoreApi, MORK_ACTION_GRAB, MORK_ACTION_LET_GO, MORK_ACTION_NONE, MORK_COLUMN_PLANTS, MorkAim,
-    MorkBuild, MorkChunk, MorkConfig, MorkCore, MorkDecline, MorkFootprint, MorkPlantInstance, MorkResult, MorkTerrain,
+    MorkBuild, MorkChunk, MorkColumnPos, MorkConfig, MorkCore, MorkDecline, MorkFootprint, MorkPlantInstance,
+    MorkResult, MorkTerrain,
     MorkView, MorkWalked,
 };
 use crate::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap};
@@ -1682,6 +1683,42 @@ pub unsafe extern "C" fn mork_core_column_plants(
                     std::ptr::copy_nonoverlapping(plants.as_ptr(), out, count as usize);
                     out_count.write(count);
                     out_ready.write(u8::from(ready));
+                    MorkResult::Ok
+                }
+                Err(error) => error,
+            }
+        })
+    }
+}
+
+/// Drains chunk columns whose standing-plant removal mask changed since the last call into `out`
+/// (up to `cap` entries), writing the number written to `out_count` and setting `*out_overflow`
+/// to 1 when the dirty list overflowed so the caller should reset its plant cache.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` valid for writes of `cap` entries
+/// when `cap > 0`; `out_count` and `out_overflow` non-null and valid for writes.
+#[must_use = "an error means `out`, `out_count` and `out_overflow` were not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_drain_dirty_plant_columns(
+    core: *mut MorkCore,
+    out: *mut MorkColumnPos,
+    cap: u32,
+    out_count: *mut u32,
+    out_overflow: *mut u8,
+) -> MorkResult {
+    if out_count.is_null() || out_overflow.is_null() || (cap > 0 && out.is_null()) {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, and that `out` (`cap` entries), `out_count`, and
+    // `out_overflow` are valid for writes.
+    unsafe {
+        enter(core, |api| {
+            let slice = if cap == 0 { &mut [] } else { std::slice::from_raw_parts_mut(out, cap as usize) };
+            match api.drain_dirty_plant_columns(slice) {
+                Ok((count, overflow)) => {
+                    out_count.write(count);
+                    out_overflow.write(u8::from(overflow));
                     MorkResult::Ok
                 }
                 Err(error) => error,

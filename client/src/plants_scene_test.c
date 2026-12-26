@@ -26,6 +26,9 @@ static struct {
     int32_t target_cx;
     int32_t target_cz;
     MorkResult force_error;
+    MorkColumnPos dirty[64];
+    uint32_t dirty_len;
+    uint8_t dirty_overflow;
 } mock;
 
 static void mock_reset(void)
@@ -74,6 +77,24 @@ MorkResult mork_core_column_plants(MorkCore *core, int32_t cx, int32_t cz, MorkP
     }
     *out_count = 0u;
     *out_ready = 1u;
+    return MorkResult_Ok;
+}
+
+MorkResult mork_core_drain_dirty_plant_columns(MorkCore *core, MorkColumnPos *out, uint32_t cap, uint32_t *out_count,
+                                               uint8_t *out_overflow)
+{
+    (void)core;
+    if (mock.force_error != MorkResult_Ok) {
+        return mock.force_error;
+    }
+    uint32_t n = mock.dirty_len < cap ? mock.dirty_len : cap;
+    if (n > 0u) {
+        memcpy(out, mock.dirty, (size_t)n * sizeof *out);
+    }
+    *out_count = n;
+    *out_overflow = (mock.dirty_overflow != 0u || mock.dirty_len > cap) ? 1u : 0u;
+    mock.dirty_len = 0u;
+    mock.dirty_overflow = 0u;
     return MorkResult_Ok;
 }
 
@@ -347,6 +368,52 @@ static void check_far_view_reach_covers_content_limit(const PlantMeshTable *tabl
     plants_scene_shutdown(&scene);
 }
 
+/* Dirty plant columns drained from core evict only the named column while preserving neighbour
+   slots and their LOD hysteresis; an overflow resets the entire cache. */
+static void check_dirty_column_invalidation_and_overflow(const PlantMeshTable *table)
+{
+    mock_reset();
+    MockColumn *c0 = mock_add_column(0, 3, 0);
+    MockColumn *c1 = mock_add_column(1, 3, 0);
+    if (c0 == nullptr || c1 == nullptr) {
+        return;
+    }
+    c0->count = 1;
+    c0->plants[0] = make_plant_m(4.0f, 0.0f, 24.0f, 0, 0, 0, 0);
+    c1->count = 1;
+    c1->plants[0] = make_plant_m(12.0f, 0.0f, 24.0f, 0, 0, 0, 0);
+
+    PlantScene scene = {};
+    MorkCore *fake_core = (MorkCore *)&mock;
+
+    /* Populate both columns at dist > 26 m so both latch into far_mask. */
+    Camera far_cam = make_camera(0, 0, -1, 8.0f, 0.0f, 4.0f, 0.0f, 0.0f, 1.0f, 44.0f);
+    check(plants_scene_prepare(&scene, fake_core, table, &far_cam, 16.0f / 9.0f, true, true), "seed both far");
+    check(scene.frame_instances == 2u && scene.ranges[1].count == 2u, "both columns start in far form");
+
+    /* Step into hysteresis band (dist ~ 24 m) with a strictly narrower frustum so no unseen
+       columns enter, remove plant in (0, 3), and mark only (0, 3) dirty. */
+    c0->count = 0;
+    mock.dirty[0] = (MorkColumnPos){ .cx = 0, .cz = 3 };
+    mock.dirty_len = 1u;
+    mock.calls = 0u;
+    Camera mid_cam = make_camera(0, 0, 0, 8.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 30.0f);
+    check(plants_scene_prepare(&scene, fake_core, table, &mid_cam, 16.0f / 9.0f, true, true), "dirty column refresh");
+    check(mock.calls == 1u, "only the invalidated column is re-fetched from core");
+    check(scene.frame_instances == 1u && scene.ranges[1].count == 1u,
+          "felled column vanishes while neighbour keeps its far-form hysteresis");
+
+    /* Overflow resets the whole cache so even (1, 3) is re-fetched cleanly. */
+    c1->count = 0;
+    mock.dirty_overflow = 1u;
+    mock.calls = 0u;
+    check(plants_scene_prepare(&scene, fake_core, table, &mid_cam, 16.0f / 9.0f, true, true), "overflow reset");
+    check(mock.calls >= 2u, "overflow resets cache and re-fetches visible columns");
+    check(scene.frame_instances == 0u, "removed neighbour vanishes after overflow reset");
+
+    plants_scene_shutdown(&scene);
+}
+
 void plants_scene_checks(void)
 {
     PlantMeshTable table = {};
@@ -360,5 +427,6 @@ void plants_scene_checks(void)
     check_hysteresis_and_frustum_cull(&table);
     check_damage_darken_and_aim_highlight(&table);
     check_far_view_reach_covers_content_limit(&table);
+    check_dirty_column_invalidation_and_overflow(&table);
     plants_mesh_table_free(&table, &verts);
 }

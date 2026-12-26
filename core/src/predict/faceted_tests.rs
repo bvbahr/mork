@@ -1308,10 +1308,9 @@ fn faceted_replay_caches_plant_columns_and_sees_between_replay_removals() {
         at: [(8.3 * 2.0 * Q as f64).round() as i64, (8.3 * 2.0 * Q as f64).round() as i64],
         height: (2.0 * 2.0 * Q as f64).round() as i64,
         steep: 0,
-        yaw: 0,
-        scale: 1_000,
         kind: 0,
         large: false,
+        look: 0,
     });
     scene.plant_columns.insert(ColumnPos::new(1, 1), col11);
 
@@ -1361,5 +1360,82 @@ fn faceted_replay_caches_plant_columns_and_sees_between_replay_removals() {
     assert!(
         clear_pos[0] > blocked_pos[0] + 0.3 && clear_pos[2] > blocked_pos[2] + 0.3,
         "removal between replays must be seen: blocked at {blocked_pos:?}, after removal at {clear_pos:?}"
+    );
+}
+
+/// Must fail without clearing `replay_plants` on `Predictor::extend` (`part1-verify.md` Finding 1):
+/// rebase against a standing trunk, remove the trunk from terrain without another rebase, then
+/// `extend` — the player must walk straight through where the trunk stood instead of staying
+/// blocked by the cached pre-removal column.
+#[test]
+fn faceted_extend_drops_cached_plants_after_removal_between_rebase_and_extend() {
+    use crate::content::Toughness;
+    use crate::world::map::Q;
+
+    let habitus = player_habitus();
+    let r = rules(&habitus);
+    let mut scene = FacetScene::from_height([-1, -1, -1], [2, 2, 2], |_, _| 4.0);
+    let t = Toughness { threshold: 6, durability: 80 };
+    scene.plant_rules = Some(PlantRules {
+        kinds: vec![PlantKind {
+            shape: PlantShape::PineLow,
+            radius_mm: 500,
+            height_mm: 6_000,
+            tree: true,
+            toughness: t,
+        }],
+        countries: Vec::new(),
+    });
+    let mut col11 = ColumnPlants::EMPTY;
+    col11.plants[0] = Some(Plant {
+        at: [(8.3 * 2.0 * Q as f64).round() as i64, (8.3 * 2.0 * Q as f64).round() as i64],
+        height: (2.0 * 2.0 * Q as f64).round() as i64,
+        steep: 0,
+        kind: 0,
+        large: false,
+        look: 0,
+    });
+    scene.plant_columns.insert(ColumnPos::new(1, 1), col11);
+
+    let start = scene.stand_at(&habitus, [7.5, 6.0, 7.5]);
+    let base =
+        Base { tick: START_TICK, state: start, held: Held::default(), applied_seq: 0, refused_seq: 0, stalled_seq: 0 };
+
+    let mut predictor = Predictor::new();
+    predictor.begin_world(8);
+    assert_eq!(predictor.rebase(&base, START_TICK, &r, &scene), Shown::Predicted(start));
+
+    let walk = MoveInput { forward: 127, yaw: SOUTH_EAST, ..MoveInput::neutral() };
+    for step in 1..=6_u32 {
+        predictor.record(Sent { seq: step, stamp: START_TICK + u64::from(step), input: walk, build: None });
+    }
+    // Rebase populates `replay_plants` with the standing trunk in column (1, 1).
+    let Shown::Predicted(at_trunk) = predictor.rebase(&base, START_TICK + 6, &r, &scene) else {
+        panic!("expected predicted pose on rebase");
+    };
+    let mut control = Predictor::new();
+    control.begin_world(8);
+    assert_eq!(control.rebase(&base, START_TICK, &r, &scene), Shown::Predicted(start));
+    for step in 1..=18_u32 {
+        control.record(Sent { seq: step, stamp: START_TICK + u64::from(step), input: walk, build: None });
+    }
+    let Shown::Predicted(still_blocked) = control.rebase(&base, START_TICK + 18, &r, &scene) else {
+        panic!("expected predicted pose for control");
+    };
+    let blocked_pos = MorkPosition::default().to(&still_blocked.position);
+
+    // Live plant removal arrives between rebase and extend (no new rebase).
+    scene.plant_columns.remove(&ColumnPos::new(1, 1));
+    for step in 7..=18_u32 {
+        predictor.record(Sent { seq: step, stamp: START_TICK + u64::from(step), input: walk, build: None });
+    }
+    let Some(Shown::Predicted(after_extend)) = predictor.extend(START_TICK + 18, &r, &scene) else {
+        panic!("expected predicted pose on extend after removal");
+    };
+    let at_trunk_pos = MorkPosition::default().to(&at_trunk.position);
+    let extended_pos = MorkPosition::default().to(&after_extend.position);
+    assert!(
+        extended_pos[0] > blocked_pos[0] + 0.4 && extended_pos[2] > blocked_pos[2] + 0.4,
+        "extend must drop stale cached plants after removal: rebase={at_trunk_pos:?}, control_blocked={blocked_pos:?}, extended={extended_pos:?}"
     );
 }

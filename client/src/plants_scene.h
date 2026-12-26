@@ -127,6 +127,9 @@ float plants_darken_factor(uint8_t damage_stage);
 /* Applies the exact linear damage-darken and aim-highlight tint used by the plant fragment shader. */
 void plants_shade_albedo(const float albedo[static 3], float darken, float highlight, float out[static 3]);
 
+/* Invalidates a single cached column if present without disturbing neighbours or their LOD hysteresis. */
+void plants_scene_invalidate(PlantScene *scene, int32_t cx, int32_t cz);
+
 /* Invalidates all cached columns (e.g. on content reload or rejoin) without releasing `store`. */
 void plants_scene_reset(PlantScene *scene);
 

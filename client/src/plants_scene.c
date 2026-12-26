@@ -126,6 +126,21 @@ void plants_shade_albedo(const float albedo[static 3], float darken, float highl
     }
 }
 
+void plants_scene_invalidate(PlantScene *scene, int32_t cx, int32_t cz)
+{
+    if (scene->store == nullptr) {
+        return;
+    }
+    uint32_t sx = (uint32_t)cx & (PLANTS_SIDE - 1u);
+    uint32_t sz = (uint32_t)cz & (PLANTS_SIDE - 1u);
+    PlantColumnSlot *slot = &scene->store->cache[(size_t)sz * PLANTS_SIDE + sx];
+    if (slot->valid != 0u && slot->cx == cx && slot->cz == cz) {
+        slot->valid = 0u;
+        slot->count = 0u;
+        slot->far_mask = 0u;
+    }
+}
+
 void plants_scene_reset(PlantScene *scene)
 {
     if (scene->store != nullptr) {
@@ -174,6 +189,25 @@ bool plants_scene_prepare(PlantScene *scene, MorkCore *core, const PlantMeshTabl
         if (scene->store == nullptr) {
             fprintf(stderr, "plants: out of memory allocating scene store\n");
             return false;
+        }
+    }
+
+    if (fetch_from_core && core != nullptr) {
+        MorkColumnPos dirty[64] = {};
+        uint32_t dirty_count = 0;
+        uint8_t overflow = 0;
+        MorkResult dres = mork_core_drain_dirty_plant_columns(core, dirty, 64u, &dirty_count, &overflow);
+        if (dres != MorkResult_Ok) {
+            fprintf(stderr, "plants: the core gave an error draining dirty plant columns (result %u)\n",
+                    (unsigned)dres);
+            return false;
+        }
+        if (overflow != 0u) {
+            plants_scene_reset(scene);
+        } else {
+            for (uint32_t i = 0; i < dirty_count && i < 64u; i++) {
+                plants_scene_invalidate(scene, dirty[i].cx, dirty[i].cz);
+            }
         }
     }
 

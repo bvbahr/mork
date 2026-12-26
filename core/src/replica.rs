@@ -63,7 +63,8 @@ use crate::metrics::Histogram;
 use crate::pages::{PageList, PagesView};
 use crate::predict::Builds;
 use crate::protocol::{
-    ChunkEntry, ChunkSection, ColumnSection, CrackWord, EditsRecord, MAX_SECTION_EDITS, Refusal, fold_check,
+    ChunkEntry, ChunkSection, ColumnSection, CrackWord, EditsRecord, MAX_SECTION_EDITS, PlantSection, Refusal,
+    fold_check,
 };
 use crate::session::{
     ApiSide, ColumnJob, ColumnMode, EDIT_RECORDS, Job, JobKind, LIGHT_SLOTS, MAX_RUN_EDITS, MeshJob, MorkSessionSpec,
@@ -78,13 +79,14 @@ use crate::world::light::{
     MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour, neighbour_column_offset, neighbour_offset,
 };
 use crate::world::mesh::{COARSE_LEVELS, Quad};
-use crate::world::sky::{ColumnState, Heights, SEEDED, decode_heights, heights_hash};
+use crate::world::sky::{ColumnState, Heights, SEEDED, column_hash, decode_column_payload, heights_hash};
 use crate::world::store::ChunkState;
 use crate::world::table::{self, PosTable};
 use crate::world::voxel::Voxel;
 use crate::world::{ChunkPos, ColumnPos, VoxelPos};
 
 const NO_ENTRY: u32 = u32::MAX;
+const DIRTY_PLANT_COLUMNS: usize = 64;
 const _: () = assert!(MAX_SECTION_EDITS <= MAX_RUN_EDITS, "one job builds a whole section");
 
 /// The server's word on a chunk or a column, as the replica keeps it: the version, and the hash
@@ -294,8 +296,10 @@ struct Column {
     lit: (i32, i32),
     /// The newest state the server has told this client of.
     server: Option<Word>,
-    /// The state of the heights the client holds; `None` until the server's answer is taken.
+    /// The state of the heights and plant removals the client holds; `None` until the server's answer is taken.
     held: Option<ColumnState>,
+    /// 4-bit mask of removed standing plants in this column (`0` on non-faceted worlds).
+    plant_mask: u8,
     fetch: Fetch,
     /// The heights are not what the tops show, and how the tops are found anew.
     pending: Option<ColumnMode>,
@@ -319,6 +323,7 @@ impl Column {
             lit: (y, y),
             server: None,
             held: None,
+            plant_mask: 0,
             fetch: Fetch::Idle,
             pending: None,
             inflight: false,
@@ -935,6 +940,10 @@ pub struct Replica {
     edits_shown: &'static Histogram,
     /// The cracks in damaged blocks the server has told of.
     cracks: CrackTable,
+    /// Columns whose standing-plant removal mask changed since the client renderer last drained them.
+    dirty_plant_columns: [ColumnPos; DIRTY_PLANT_COLUMNS],
+    dirty_plant_len: usize,
+    dirty_plant_overflow: bool,
 }
 
 /// Why a chunk is not meshed now.
@@ -1003,6 +1012,9 @@ impl Replica {
             staged: Staged::Nothing,
             edits_shown,
             cracks: CrackTable::new(),
+            dirty_plant_columns: [ColumnPos::new(0, 0); DIRTY_PLANT_COLUMNS],
+            dirty_plant_len: 0,
+            dirty_plant_overflow: false,
         }
     }
 
@@ -1425,9 +1437,47 @@ impl Replica {
         }
     }
 
-    /// The state of the column's heights as held, once the server's answer for them is taken.
+    /// The state of the column's heights and plants as held, once the server's answer for them is taken.
     pub fn column_state(&self, pos: ColumnPos) -> Option<ColumnState> {
         self.tables.columns[self.column_index(pos)?].held
+    }
+
+    /// Whether `pos` is currently followed by this replica.
+    pub fn column_is_followed(&self, pos: ColumnPos) -> bool {
+        self.column_index(pos).is_some()
+    }
+
+    /// The held 4-bit standing-plant removal mask of `pos`, or `None` if `pos` is not followed or
+    /// its initial `ColumnState` answer has not arrived yet.
+    pub fn column_plant_mask(&self, pos: ColumnPos) -> Option<u8> {
+        let column = &self.tables.columns[self.column_index(pos)?];
+        column.held.map(|_| column.plant_mask)
+    }
+
+    /// Drains columns whose standing-plant removal mask changed since the last drain.
+    /// Returns `(written, overflow)` where `overflow` means the caller should reset its whole
+    /// plant column cache.
+    pub fn drain_dirty_plant_columns(&mut self, out: &mut [ColumnPos]) -> (usize, bool) {
+        let len = self.dirty_plant_len;
+        let overflow = self.dirty_plant_overflow || len > out.len();
+        let written = len.min(out.len());
+        out[..written].copy_from_slice(&self.dirty_plant_columns[..written]);
+        self.dirty_plant_len = 0;
+        self.dirty_plant_overflow = false;
+        (written, overflow)
+    }
+
+    fn note_plant_column_dirty(&mut self, pos: ColumnPos) {
+        if !self.dirty_plant_columns[..self.dirty_plant_len].contains(&pos) {
+            if self.dirty_plant_len < DIRTY_PLANT_COLUMNS {
+                self.dirty_plant_columns[self.dirty_plant_len] = pos;
+                self.dirty_plant_len += 1;
+            } else {
+                self.dirty_plant_overflow = true;
+            }
+        }
+        self.light_plant_column_changed(pos);
+        self.unsettle();
     }
 
     /// The version of the chunk the resident mesh drawn of it is of, if one is (a mesh built from
@@ -1656,28 +1706,44 @@ impl Replica {
         }
     }
 
-    /// Takes the server's answer: the heights it sent, which replace what is held unless that is
-    /// newer, and which must be the state it said they are.
+    /// Takes the server's answer: the heights and plant removal mask it sent, which replace what
+    /// is held unless that is newer, and which must be the state it said they are.
     fn on_column_state(&mut self, pos: ColumnPos, state: ColumnState, parcel: Option<Parcel>) {
         let mut sent = [SEEDED; AREA];
-        let decoded =
-            parcel.map_or(Ok(()), |parcel| self.shared.inbox.consume(parcel, |bytes| decode_heights(bytes, &mut sent)));
+        let decoded = parcel.map_or(Ok(0_u8), |parcel| {
+            self.shared.inbox.consume(parcel, |bytes| decode_column_payload(bytes, &mut sent))
+        });
         let Some(index) = self.column_index(pos) else { return };
         let column = &mut self.tables.columns[index];
-        let genuine = decoded.is_ok() && (state.version == 0 || heights_hash(&sent) == state.hash);
+        let genuine = matches!(
+            decoded,
+            Ok(plant_mask) if (state.version == 0 && plant_mask == 0) || column_hash(&sent, plant_mask) == state.hash
+        );
         column.fetch = if genuine { Fetch::Idle } else { Fetch::Failed };
         if genuine && column.server.is_none_or(|known| state.version >= known.version) {
             column.server = Some(Word::of(state.version, state.hash));
         }
-        // An answer older than what is held would take the heights back in time; one of the same
+        // An answer older than what is held would take the column back in time; one of the same
         // version with another hash is the server's word against ours.
+        let mut plant_dirty = false;
         if genuine && column.held.is_none_or(|held| state.version >= held.version && state != held) {
-            if column.held.replace(state).is_none() {
+            let new_mask = decoded.expect("genuine answer decoded");
+            let was_none = column.held.replace(state).is_none();
+            if was_none {
                 self.stats.columns_held += 1;
             }
-            self.tables.heights[index] = sent;
-            self.heights_changed(index, ColumnMode::Reseed);
-            self.retop(index);
+            let heights_changed = was_none || self.tables.heights[index] != sent;
+            let mask_changed = column.plant_mask != new_mask;
+            column.plant_mask = new_mask;
+            if heights_changed {
+                self.tables.heights[index] = sent;
+                self.heights_changed(index, ColumnMode::Reseed);
+                self.retop(index);
+            }
+            plant_dirty = mask_changed;
+        }
+        if plant_dirty {
+            self.note_plant_column_dirty(pos);
         }
         self.reconcile_column(index);
     }
@@ -1760,6 +1826,9 @@ impl Replica {
                     self.on_column_section(section, &entries[..len]);
                 }
             }
+            EditsRecord::Plant(section) => {
+                self.on_plant_section(section);
+            }
         }
     }
 
@@ -1782,7 +1851,7 @@ impl Replica {
             for &(at, top) in &changes[had..] {
                 heights[usize::from(at)] = top;
             }
-            let hash = heights_hash(heights);
+            let hash = column_hash(heights, column.plant_mask);
             if fold_check(hash) == section.check {
                 column.held = Some(ColumnState { version: section.last, hash });
                 self.heights_changed(index, ColumnMode::Edit);
@@ -1791,6 +1860,35 @@ impl Replica {
             } else {
                 *heights = before;
             }
+        }
+        self.reconcile_column(index);
+    }
+
+    /// Applies one live standing-plant removal run (`DESIGN-obstacles.md` §4) when it follows the
+    /// unified column version held and matches `section.check`. Any gap or hash mismatch turns
+    /// into a `WantColumn` refetch via `reconcile_column`. Skylight and terrain meshes are never
+    /// dirtied (`D-DN5S2O3ILYK6OQWP`).
+    fn on_plant_section(&mut self, section: PlantSection) {
+        let Some(index) = self.column_index(section.column) else { return };
+        let column = &mut self.tables.columns[index];
+        if column.server.is_none_or(|known| section.last > known.version) {
+            column.server = Some(Word { version: section.last, check: section.check });
+        }
+        let first = section.last - (u32::from(section.count) - 1);
+        let follows = |held: &ColumnState| held.version < section.last && held.version >= first - 1;
+        let mut plant_dirty = false;
+        if let Some(held) = column.held.filter(follows) {
+            let new_mask = column.plant_mask | section.mask;
+            let hash = column_hash(&self.tables.heights[index], new_mask);
+            if fold_check(hash) == section.check {
+                plant_dirty = column.plant_mask != new_mask;
+                column.plant_mask = new_mask;
+                column.held = Some(ColumnState { version: section.last, hash });
+                self.stats.column_edits_applied += u64::from(section.last - held.version);
+            }
+        }
+        if plant_dirty {
+            self.note_plant_column_dirty(section.column);
         }
         self.reconcile_column(index);
     }
@@ -5080,6 +5178,94 @@ pub(crate) mod tests {
         let index = replica.column_index(HOME).expect("wanted");
         assert_eq!(replica.tables.heights[index], other);
         assert_eq!((replica.stats().column_edits_applied, replica.stats().column_refetches), (0, 1));
+    }
+
+    /// Must fail without unified column version+hash and `PlantSection` handling (`DESIGN-obstacles.md`
+    /// §4, commit 4a): `ColumnAnswer` carries `[mask]` and `[mask, heights]`, interleaved
+    /// `ColumnSection` + `PlantSection` stay in step with zero refetches, a gap/mismatch triggers
+    /// refetch, and dirty plant columns drain cleanly.
+    #[test]
+    fn plant_column_answers_and_interleaved_sections_stay_in_step() {
+        use crate::protocol::{EditsEncoder, PlantSection, fold_check};
+        use crate::world::sky::{SEEDED, column_hash, encode_column_payload};
+
+        let send_answer = |replica: &mut Replica, version: u32, heights: Option<&Heights>, mask: u8| {
+            let mut bytes = Vec::new();
+            encode_column_payload(heights, mask, &mut bytes);
+            let h = heights.copied().unwrap_or([SEEDED; crate::world::sky::AREA]);
+            let state = ColumnState { version, hash: column_hash(&h, mask) };
+            let parcel = (!bytes.is_empty()).then(|| replica.shared.inbox.put(&bytes).expect("free buffer"));
+            replica.on_event(Event::ColumnState { column: HOME, state, parcel });
+        };
+
+        // 1. Plants-only ColumnAnswer (`[mask]`) sets plant mask and marks column dirty.
+        let mut replica = wanting();
+        assert!(replica.column_is_followed(HOME));
+        assert_eq!(replica.column_plant_mask(HOME), None, "unanswered followed column is cold");
+        send_answer(&mut replica, 1, None, 0b0001);
+        assert_eq!(replica.column_plant_mask(HOME), Some(0b0001));
+        let mut dirty = [ColumnPos::new(0, 0); 8];
+        let (n, overflow) = replica.drain_dirty_plant_columns(&mut dirty);
+        assert_eq!((n, overflow, dirty[0]), (1, false, HOME));
+
+        // 2. Interleaved sky + plant edits in one datagram (`ColumnSection` v=2 then `PlantSection` v=3).
+        let mut h2 = [SEEDED; crate::world::sky::AREA];
+        h2[5] = 40;
+        let hash2 = column_hash(&h2, 0b0001);
+        let hash3 = column_hash(&h2, 0b0101);
+        let mut enc = EditsEncoder::new();
+        assert!(enc.column_run(&[ColumnEdit { column: HOME, version: 2, index: 5, top: 40, hash: hash2 }]));
+        assert!(enc.plant(PlantSection {
+            column: HOME,
+            count: 1,
+            last: 3,
+            check: fold_check(hash3),
+            mask: 0b0101,
+        }));
+        replica.hear_datagram(&mut enc);
+        assert_eq!(replica.column_state(HOME), Some(ColumnState { version: 3, hash: hash3 }));
+        assert_eq!(replica.column_plant_mask(HOME), Some(0b0101));
+        assert_eq!(replica.stats().column_refetches, 0);
+        let (n, overflow) = replica.drain_dirty_plant_columns(&mut dirty);
+        assert_eq!((n, overflow, dirty[0]), (1, false, HOME));
+
+        // 3. Reverse order across two datagrams (`PlantSection` v=4, then `ColumnSection` v=5).
+        let hash4 = column_hash(&h2, 0b1101);
+        let mut enc_p = EditsEncoder::new();
+        assert!(enc_p.plant(PlantSection {
+            column: HOME,
+            count: 1,
+            last: 4,
+            check: fold_check(hash4),
+            mask: 0b1101,
+        }));
+        replica.hear_datagram(&mut enc_p);
+        let mut h5 = h2;
+        h5[6] = 25;
+        let hash5 = column_hash(&h5, 0b1101);
+        let mut enc_c = EditsEncoder::new();
+        assert!(enc_c.column_run(&[ColumnEdit { column: HOME, version: 5, index: 6, top: 25, hash: hash5 }]));
+        replica.hear_datagram(&mut enc_c);
+        assert_eq!(replica.column_state(HOME), Some(ColumnState { version: 5, hash: hash5 }));
+        assert_eq!(replica.column_plant_mask(HOME), Some(0b1101));
+        assert_eq!(replica.stats().column_refetches, 0);
+
+        // 4. Gap in PlantSection triggers WantColumn refetch and combined `[mask, heights]` repairs it.
+        let hash7 = column_hash(&h5, 0b1111);
+        let mut enc_gap = EditsEncoder::new();
+        assert!(enc_gap.plant(PlantSection {
+            column: HOME,
+            count: 1,
+            last: 7,
+            check: fold_check(hash7),
+            mask: 0b1111,
+        }));
+        replica.hear_datagram(&mut enc_gap);
+        assert_eq!(replica.stats().column_refetches, 1, "version gap triggers refetch");
+        assert_eq!(replica.column_plant_mask(HOME), Some(0b1101), "gap did not partially apply");
+        send_answer(&mut replica, 7, Some(&h5), 0b1111);
+        assert_eq!(replica.column_state(HOME), Some(ColumnState { version: 7, hash: hash7 }));
+        assert_eq!(replica.column_plant_mask(HOME), Some(0b1111));
     }
 
     /// Edits that pile up while a chunk has no slot to be built in are built by one job, as many as

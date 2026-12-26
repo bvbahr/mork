@@ -29,8 +29,8 @@ use mork_core::movement::{
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
     ActorsHeader, BUILD_OUTCOME_RING, BuildOutcome, ChunkDigest, ColumnDigest, Deed, EditsEncoder, ExactBody,
-    MAX_DIGESTS, MAX_SECTION_EDITS, Message, Part, Refusal, ToldFlags, chunk_section_bytes, column_section_bytes,
-    digests_given_way, told_position,
+    MAX_DIGESTS, MAX_SECTION_EDITS, Message, PLANT_SECTION_BYTES, Part, PlantSection, Refusal, ToldFlags,
+    chunk_section_bytes, column_section_bytes, digests_given_way, fold_check, told_position,
 };
 use mork_core::thread_cpu;
 use mork_core::told::budget::Budget;
@@ -38,11 +38,17 @@ use mork_core::world::block::MorkBlockId;
 use mork_core::world::chunk::Blocks;
 use mork_core::world::codec::MAX_ENCODED_BYTES;
 use mork_core::world::cone::Beam;
-use mork_core::world::ground::MapSquares;
+use mork_core::world::coords::{EDGE, local_xyz};
+use mork_core::world::ground::{MapSquares, Mark, voxel_mark};
+use mork_core::world::hash::fnv1a_step;
 use mork_core::world::light::{ActorBox, Body, SkyLevels};
 use mork_core::world::perception::{BodyLight, Verdict, Viewer};
-use mork_core::world::plants::{ColumnPlants, PlantRemovalStore, PlantRules};
-use mork_core::world::sky::{ColumnEdit, MAX_HEIGHTS_BYTES, SkyStore, UNTOUCHED, encode_heights};
+use mork_core::world::plants::{
+    CELLS_PER_COLUMN, ColumnPlants, Plant, PlantId, PlantRemovalError, PlantRemovalStore, PlantRules, Pool,
+};
+use mork_core::world::sky::{
+    ColumnEdit, MAX_COLUMN_PAYLOAD_BYTES, SEEDED_HEIGHTS_HASH, SkyStore, UNTOUCHED, encode_column_payload,
+};
 use mork_core::world::slope::reach::StepBox;
 use mork_core::world::store::{Captured, ChunkState, ChunkStore, EditError, EditEvent};
 use mork_core::world::table::PosTable;
@@ -359,11 +365,17 @@ impl Client {
     }
 
     /// Writes the digests due this tick, at most `count`, into `out`, and returns how many: of the
-    /// columns this client follows, those an edit changed the heights of, each in its turn. The
-    /// walk is over the client's own columns, which the content bounds, and never over every
-    /// column the edits have changed.
-    fn next_column_digests(&mut self, count: usize, sky: &SkyStore, out: &mut [ColumnDigest]) -> usize {
-        if sky.is_empty() {
+    /// columns this client follows, those whose sky heights or standing plants an edit changed,
+    /// each in its turn. The walk is over the client's own columns, which the content bounds, and
+    /// never over every column the edits have changed.
+    fn next_column_digests(
+        &mut self,
+        count: usize,
+        sky: &SkyStore,
+        plants: &PlantRemovalStore,
+        out: &mut [ColumnDigest],
+    ) -> usize {
+        if sky.is_empty() && plants.used() == 0 {
             return 0;
         }
         let mut written = 0;
@@ -373,7 +385,7 @@ impl Client {
             }
             let column = self.columns[self.column_cursor];
             self.column_cursor = (self.column_cursor + 1) % self.column_len;
-            let state = sky.state(column);
+            let state = column_state_of(sky, plants, column);
             if state != UNTOUCHED {
                 out[written] = ColumnDigest { column, state };
                 written += 1;
@@ -662,7 +674,24 @@ pub(crate) fn input_room(lead_ticks: u32) -> usize {
     MAX_PREDICTED_BUILDS as usize + lead_ticks as usize + 2
 }
 
-const _: () = assert!(MAX_HEIGHTS_BYTES <= MAX_ENCODED_BYTES, "an answer slot's buffer holds a column's heights");
+/// Unified column state combining sky heights and standing-plant removals (`DESIGN-obstacles.md`
+/// §4). Returns `sky.state(column)` unchanged when no plants have been removed in `column` so
+/// non-faceted worlds keep the exact same version and hash to the bit.
+fn column_state_of(sky: &SkyStore, plants: &PlantRemovalStore, column: ColumnPos) -> ChunkState {
+    let sky_state = sky.state(column);
+    let plant_ver = plants.version(column);
+    if plant_ver == 0 {
+        return sky_state;
+    }
+    let base_hash = if sky_state.version == 0 { SEEDED_HEIGHTS_HASH } else { sky_state.hash };
+    ChunkState {
+        version: sky_state.version.checked_add(plant_ver).expect("unified column version fits u32"),
+        hash: fnv1a_step(base_hash, plants.mask(column)),
+    }
+}
+
+const _: () =
+    assert!(MAX_COLUMN_PAYLOAD_BYTES <= MAX_ENCODED_BYTES, "an answer slot's buffer holds a column's payload");
 
 impl Sim {
     /// The navigation `content` asks for over the places residency holds, or `None` where no kind navigates.
@@ -713,7 +742,7 @@ impl Sim {
             sky: SkyStore::new(world.terrain_seed, worldgen, *blocks, edited),
             generator: Generator::new(),
             clients: (0..content.capacity.players).map(|_| Client::new(most, input_room)).collect(),
-            edits: TickEdits::new(edits),
+            edits: TickEdits::new(edits, faceted),
             digests: [ChunkDigest { pos: ChunkPos::new(0, 0, 0), state: ChunkState { version: 0, hash: 0 } };
                 MAX_DIGESTS],
             column_digests: [ColumnDigest { column: ColumnPos::new(0, 0), state: UNTOUCHED }; MAX_DIGESTS],
@@ -1695,7 +1724,7 @@ impl Sim {
             Request::Ticks { after, through } => Reply::Ticks(self.completed.count(after, through)),
             Request::Edit { at, block, mode } => Reply::Edit(self.desk_edit(at, block, mode, shared)),
             Request::EditedState { pos } => Reply::EditedState(self.store.edited_state(pos)),
-            Request::ColumnState { column } => Reply::ColumnState(self.sky.state(column)),
+            Request::ColumnState { column } => Reply::ColumnState(self.column_state(column)),
             Request::SpawnMob { kind, x, z, heading_deg } => {
                 Reply::SpawnMob(self.spawn_mob(shared, kind, x, z, heading_deg))
             }
@@ -1929,11 +1958,202 @@ impl Sim {
         self.set_voxel(at, block, PLAYER_WORK, EditCause::Player, shared)
     }
 
+    /// Unified state of `column`, combining sky heights and standing-plant removals.
+    fn column_state(&self, column: ColumnPos) -> ChunkState {
+        column_state_of(&self.sky, &self.plant_removals, column)
+    }
+
+    /// Whether replacing `current` with `next` at `at` clears solid ground or a natural sliver that
+    /// may support a standing plant (`DESIGN-obstacles.md` §4).
+    fn clears_plant_support(&self, at: VoxelPos, current: Voxel, next: Voxel, shared: &Shared) -> bool {
+        if current == next {
+            return false;
+        }
+        let table = &shared.options.blocks;
+        if voxel_mark(next, table) != Some(Mark::Nothing) {
+            return false;
+        }
+        if table.solid(current.block()) {
+            return true;
+        }
+        if voxel_mark(current, table).is_some() {
+            return false;
+        }
+        let (lx, ly, lz) = local_xyz(at.index());
+        if let Some(cg) = self.residency.chunk_ground(at.chunk()) {
+            return cg.sliver([lx, ly, lz]);
+        }
+        let Some(squares) = shared.squares.as_ref() else {
+            return false;
+        };
+        let sq = MapSquares::square_of(at.chunk());
+        let check = |built: &mork_core::world::ground::BuiltSquare| {
+            let nodes = mork_core::world::ground::chunk_nodes(squares.map(), built, squares.seed(), at.chunk());
+            facets::ChunkGround::new(nodes).sliver([lx, ly, lz])
+        };
+        squares.with_square(sq, check).unwrap_or_else(|| {
+            squares.build_square(sq);
+            squares.with_square(sq, check).unwrap_or(false)
+        })
+    }
+
+    /// Returns the standing plant whose support voxel is `at`, if any (at most one since plant
+    /// cells partition each column into disjoint 8×8 quadrants).
+    fn supported_plant_at(&self, at: VoxelPos, shared: &Shared) -> Option<(PlantId, Plant)> {
+        let rules = self.plants.as_deref()?;
+        let squares = shared.squares.as_ref()?;
+        let column = at.column();
+        let sq = MapSquares::square_of(column.key());
+        let mask = self.plant_removals.mask(column);
+        let derive = |built: &mork_core::world::ground::BuiltSquare| {
+            ColumnPlants::of(squares.map(), rules, &built.list, squares.seed(), column, mask)
+        };
+        let col = squares.with_square(sq, derive).or_else(|| {
+            squares.build_square(sq);
+            squares.with_square(sq, derive)
+        })?;
+        col.iter(column).find(|(_, plant)| plant.support_voxel() == at)
+    }
+
+    /// Marks `id` removed in `pool`, records the live `PlantEdit` for clients, wakes reduced-tier
+    /// mobs whose box overlapped the plant, and rechecks grounding on every overlapping actor so an
+    /// actor standing on a removed rock cannot jump on the next tick (`DESIGN-obstacles.md` §4).
+    pub(super) fn remove_plant(
+        &mut self,
+        id: PlantId,
+        plant: Plant,
+        pool: Pool,
+        shared: &Shared,
+    ) -> Result<Option<PlantEdit>, PlantRemovalError> {
+        let Some(event) = self.plant_removals.remove(id, pool)? else {
+            return Ok(None);
+        };
+        let sky_state = self.sky.state(id.column);
+        let version = sky_state.version.checked_add(event.version).ok_or(PlantRemovalError::VersionExhausted)?;
+        let base_hash = if sky_state.version == 0 { SEEDED_HEIGHTS_HASH } else { sky_state.hash };
+        let hash = fnv1a_step(base_hash, event.mask);
+        let edit = PlantEdit { column: id.column, version, mask: event.mask, hash };
+        if !TickEdits::keep(&mut self.edits.plants, edit) {
+            shared.stats.outbox_dropped();
+        }
+        if let Some(rules) = self.plants.as_deref() {
+            let kind = rules.kind(plant.kind);
+            let centre = plant.centre_units();
+            let radius = i64::from(kind.radius_units());
+            let voxel_u = i64::from(facets::VOXEL);
+            let base_y = plant.base_y_units(kind);
+            let top_y = plant.top_y_units(kind);
+            let to_vox = |u: i64| i32::try_from(u.div_euclid(voxel_u)).expect("plant voxel coordinate fits i32");
+            let low = [to_vox(centre[0] - radius), to_vox(base_y), to_vox(centre[1] - radius)];
+            let high = [to_vox(centre[0] + radius), to_vox(top_y), to_vox(centre[1] + radius)];
+            self.reduced.note_plant(low, high);
+            self.reduced.note(plant.support_voxel());
+            let chunk_u = i64::try_from(EDGE).expect("EDGE fits i64") * voxel_u;
+            let metre_u = f64::from(facets::METRE);
+            #[allow(clippy::cast_possible_truncation, reason = "chunk-local metre offset fits i64")]
+            let pos_u = |chunk: i32, off: f32| i64::from(chunk) * chunk_u + (f64::from(off) * metre_u).round() as i64;
+            for slot_id in 0..self.actors.capacity() {
+                let slot_id = u16::try_from(slot_id).expect("actor id fits");
+                let Some((handle, &Actor { kind: actor_kind, state, .. })) = self.actors.occupant(slot_id) else {
+                    continue;
+                };
+                if !state.grounded {
+                    continue;
+                }
+                let habitus = shared
+                    .options
+                    .habitus_table
+                    .of(actor_kind)
+                    .expect("an actor is only spawned of a kind the content has");
+                let pos = state.position;
+                let ax = pos_u(pos.chunk[0], pos.offset[0]);
+                let az = pos_u(pos.chunk[2], pos.offset[2]);
+                #[allow(clippy::cast_possible_truncation, reason = "actor radius fits i64")]
+                let reach_r = radius + (f64::from(habitus.radius) * metre_u).ceil() as i64 + voxel_u;
+                let dx = (ax - centre[0]).abs();
+                let dz = (az - centre[1]).abs();
+                if dx > reach_r || dz > reach_r || dx * dx + dz * dz > reach_r * reach_r {
+                    continue;
+                }
+                let still_borne =
+                    if self.residency.holds_around(ChunkPos::new(pos.chunk[0], pos.chunk[1], pos.chunk[2])) {
+                        let reach = self.facet_reaches[usize::from(actor_kind)].expect("faceted actor has reach");
+                        let ground = FacetGround::new(
+                            &self.residency,
+                            &self.store,
+                            self.plants.as_deref(),
+                            &self.plant_removals,
+                        );
+                        facets::bears(&mut self.facet_cells, &reach, &state, &ground)
+                    } else {
+                        let ay = pos_u(pos.chunk[1], pos.offset[1]);
+                        !(ay >= base_y - voxel_u && ay <= top_y + voxel_u)
+                    };
+                if !still_borne && let Some(actor) = self.actors.get_mut(handle) {
+                    actor.state.grounded = false;
+                }
+            }
+        }
+        Ok(Some(edit))
+    }
+
     /// Sets the voxel, and keeps what changed of the chunk and of the heights of its column for
-    /// the tick to tell. The first edit of a chunk the sim holds copies it rather than
-    /// generate it, so that only the desk's edits, which it caps, generate on the tick
-    /// (D-6SOY4R5SXJMLFWWL): a player builds only in a held chunk.
+    /// the tick to tell, also removing any faceted-ground plant whose support voxel this edit
+    /// clears. The first edit of a chunk the sim holds copies it rather than generate it, so that
+    /// only the desk's edits, which it caps, generate on the tick (D-6SOY4R5SXJMLFWWL): a player
+    /// builds only in a held chunk.
     fn set_voxel(
+        &mut self,
+        at: VoxelPos,
+        block: MorkBlockId,
+        mode: RampMode,
+        cause: EditCause,
+        shared: &Shared,
+    ) -> Result<Option<EditEvent>, EditError> {
+        let supported = if self.store.worldgen().is_faceted()
+            && self.plants.is_some()
+            && at.chunk().in_world()
+            && u32::from(block) < self.store.kinds()
+        {
+            if self.residency.chunk(at.chunk()).is_none()
+                && let Some(squares) = shared.squares.as_ref()
+            {
+                squares.build_square(MapSquares::square_of(at.chunk()));
+            }
+            let current = self.residency.voxel(at).unwrap_or_else(|| self.store.voxel(at));
+            let next = Voxel::new(block, mode).ok_or(EditError::UnknownBlock)?;
+            if self.clears_plant_support(at, current, next, shared) {
+                let found = self.supported_plant_at(at, shared);
+                if let Some((id, _)) = found {
+                    if !self.plant_removals.can_remove(id.column, Pool::DigReserve) {
+                        return Err(EditError::StoreFull);
+                    }
+                    let sky_v = self.sky.state(id.column).version;
+                    let plant_v = self.plant_removals.version(id.column);
+                    if sky_v.checked_add(1).and_then(|v| v.checked_add(plant_v)).and_then(|v| v.checked_add(1)).is_none()
+                    {
+                        return Err(EditError::VersionExhausted);
+                    }
+                }
+                found
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let event = self.set_voxel_raw(at, block, mode, cause, shared)?;
+        if event.is_some()
+            && let Some((id, plant)) = supported
+        {
+            let _ = self.remove_plant(id, plant, Pool::DigReserve, shared);
+        }
+        Ok(event)
+    }
+
+    /// Applies one voxel write and updates residency, sky heights, reduced-tier notes, and chunk/sky
+    /// tick edits without checking plant support (callers handle plant removal atomically).
+    fn set_voxel_raw(
         &mut self,
         at: VoxelPos,
         block: MorkBlockId,
@@ -1949,7 +2169,7 @@ impl Sim {
             && self.residency.chunk(at.chunk()).is_none()
             && let Some(squares) = shared.squares.as_ref()
         {
-            squares.build_square(mork_core::world::ground::MapSquares::square_of(at.chunk()));
+            squares.build_square(MapSquares::square_of(at.chunk()));
         }
         // What the voxel was is the block table's to compare, and only a voxel of the world has one.
         let before =
@@ -1959,7 +2179,7 @@ impl Sim {
             if !residency.copy(at.chunk(), blocks) {
                 if worldgen.is_faceted() {
                     let squares = shared.squares.as_ref().expect("faceted world carries MapSquares");
-                    let sq = mork_core::world::ground::MapSquares::square_of(at.chunk());
+                    let sq = MapSquares::square_of(at.chunk());
                     squares.build_square(sq);
                     squares
                         .with_square(sq, |built| {
@@ -1994,8 +2214,13 @@ impl Sim {
             if !TickEdits::keep(&mut self.edits.chunks, event) {
                 shared.stats.outbox_dropped();
             }
-            if let Some(change) = self.sky.edit(at, before, block, &self.store) {
+            if let Some(mut change) = self.sky.edit(at, before, block, &self.store) {
                 self.residency.tops_edited();
+                let plant_ver = self.plant_removals.version(change.column);
+                if plant_ver > 0 {
+                    change.version = change.version.checked_add(plant_ver).expect("unified column version fits u32");
+                    change.hash = fnv1a_step(change.hash, self.plant_removals.mask(change.column));
+                }
                 if !TickEdits::keep(&mut self.edits.columns, change) {
                     shared.stats.outbox_dropped();
                 }
@@ -2005,9 +2230,10 @@ impl Sim {
     }
 
     /// Applies every voxel write in `plan` atomically within one tick: pre-checks bounds, palette,
-    /// residency, chunk store room, and version room before mutating any voxel. Returns the final
-    /// [`EditEvent`] of the primary chunk (`plan.edits[0]`) — or the first changing edit's event
-    /// if the primary chunk had no change — or `Ok(None)` if every write is a no-op.
+    /// residency, chunk store room, plant `DigReserve` room, and version room before mutating any
+    /// voxel, then removes any standing plants whose support voxel the plan cleared. Returns the
+    /// final [`EditEvent`] of the primary chunk (`plan.edits[0]`) — or the first changing edit's
+    /// event if the primary chunk had no change — or `Ok(None)` if every write is a no-op.
     pub(super) fn apply_edit_plan(
         &mut self,
         plan: &EditPlan,
@@ -2017,6 +2243,12 @@ impl Sim {
         let mut touched = [(ChunkPos::new(0, 0, 0), 0u32); MAX_EDIT_VOXELS];
         let mut touched_len = 0usize;
         let mut new_chunks = 0usize;
+        let mut plant_removals: [Option<(PlantId, Plant)>; MAX_EDIT_VOXELS] = [None; MAX_EDIT_VOXELS];
+        let mut plant_removals_len = 0usize;
+        let mut plant_cols = [(ColumnPos::new(0, 0), 0u32); MAX_EDIT_VOXELS];
+        let mut plant_cols_len = 0usize;
+        let mut new_dig_cols = 0usize;
+        let faceted_plants = self.store.worldgen().is_faceted() && self.plants.is_some();
         let kinds = self.store.kinds();
         for edit in plan.iter() {
             let pos = edit.at.chunk();
@@ -2041,13 +2273,41 @@ impl Sim {
                 touched[touched_len] = (pos, 1);
                 touched_len += 1;
             }
+            if faceted_plants
+                && self.clears_plant_support(edit.at, current, edit.voxel, shared)
+                && let Some((id, plant)) = self.supported_plant_at(edit.at, shared)
+                && !plant_removals[..plant_removals_len].iter().any(|entry| entry.is_some_and(|(e, _)| e == id))
+            {
+                plant_removals[plant_removals_len] = Some((id, plant));
+                plant_removals_len += 1;
+                if let Some((_, bumps)) = plant_cols[..plant_cols_len].iter_mut().find(|(c, _)| *c == id.column) {
+                    *bumps += 1;
+                } else {
+                    if self.plant_removals.entry(id.column).is_none() {
+                        new_dig_cols += 1;
+                    }
+                    plant_cols[plant_cols_len] = (id.column, 1);
+                    plant_cols_len += 1;
+                }
+            }
         }
         if self.store.edited_chunks() + new_chunks > self.store.capacity() {
+            return Err(PlanError::Store(EditError::StoreFull));
+        }
+        if self.plant_removals.dig_used() + new_dig_cols > self.plant_removals.dig_cap() {
             return Err(PlanError::Store(EditError::StoreFull));
         }
         for &(pos, bumps) in &touched[..touched_len] {
             let base_version = self.store.edited_state(pos).map_or(0, |s| s.version);
             if base_version.checked_add(bumps).is_none() {
+                return Err(PlanError::Store(EditError::VersionExhausted));
+            }
+            let col = pos.column();
+            let plant_v = self.plant_removals.version(col);
+            let extra_plants = plant_cols[..plant_cols_len].iter().find(|(c, _)| *c == col).map_or(0, |(_, b)| *b);
+            let sky_v = self.sky.state(col).version;
+            if sky_v.checked_add(bumps).and_then(|v| v.checked_add(plant_v)).and_then(|v| v.checked_add(extra_plants)).is_none()
+            {
                 return Err(PlanError::Store(EditError::VersionExhausted));
             }
         }
@@ -2056,7 +2316,7 @@ impl Sim {
         let mut fallback: Option<EditEvent> = None;
         for edit in plan.iter() {
             let event = self
-                .set_voxel(edit.at, edit.voxel.block(), edit.voxel.mode(), cause, shared)
+                .set_voxel_raw(edit.at, edit.voxel.block(), edit.voxel.mode(), cause, shared)
                 .map_err(PlanError::Store)?;
             if let Some(ev) = event {
                 if Some(ev.pos) == primary_chunk {
@@ -2065,6 +2325,9 @@ impl Sim {
                     fallback = Some(ev);
                 }
             }
+        }
+        for &(id, plant) in plant_removals[..plant_removals_len].iter().flatten() {
+            let _ = self.remove_plant(id, plant, Pool::DigReserve, shared);
         }
         Ok(primary.or(fallback))
     }
@@ -2340,6 +2603,9 @@ impl Sim {
             self.clients[seat].pilot.record_outcome(tick, outcome);
             matches!(outcome, BuildOutcome::Landed { .. }).then_some(build)
         });
+        // Refresh state after `self.build`: removing a plant the player stands on clears
+        // `grounded` immediately so they cannot jump on the same tick (`DESIGN-obstacles.md` §4).
+        let state = self.actors.get(id).map_or(state, |actor| actor.state);
         if let Some(mode) = due.mode {
             match admission(shared.options.content.devtools.grant, habitus, mode) {
                 MorkModeAdmission::Admitted => self.clients[seat].pilot.ask(mode),
@@ -2591,10 +2857,8 @@ impl Sim {
                 answer.kind = AnswerKind::ColumnRefused(reason);
             } else {
                 answer.kind = AnswerKind::Column;
-                answer.state = self.sky.state(column);
-                if let Some(heights) = self.sky.heights(column) {
-                    encode_heights(heights, &mut answer.heights);
-                }
+                answer.state = self.column_state(column);
+                encode_column_payload(self.sky.heights(column), self.plant_removals.mask(column), &mut answer.heights);
             }
         }
         slot.pass_to(Phase::Deliver);
@@ -2731,7 +2995,7 @@ impl Sim {
             queued |= send(lane, shared, &Datagram::of_digests(&self.digests[..count]));
         }
         let per_tick = shared.options.content.world.column_digests_per_tick as usize;
-        let count = client.next_column_digests(per_tick, &self.sky, &mut self.column_digests);
+        let count = client.next_column_digests(per_tick, &self.sky, &self.plant_removals, &mut self.column_digests);
         if count > 0 {
             queued |= send(lane, shared, &Datagram::of_column_digests(&self.column_digests[..count]));
         }
@@ -2894,15 +3158,30 @@ fn tick_edits(content: &ServerConfig, hunt: &HuntTable, faceted: bool) -> usize 
         + (content.capacity.players as usize + Bashing::breaks(content, hunt)) * mult
 }
 
-/// The changes of one tick, the chunks' and the columns' of heights, in room taken once.
+/// One standing plant removal recorded during a tick, carrying its unified column version and hash.
+#[derive(Clone, Copy)]
+pub(super) struct PlantEdit {
+    pub(super) column: ColumnPos,
+    pub(super) version: u32,
+    pub(super) mask: u8,
+    pub(super) hash: u64,
+}
+
+/// The changes of one tick, the chunks', the columns' of heights, and standing-plant removals,
+/// in room taken once.
 struct TickEdits {
     chunks: Vec<EditEvent>,
     columns: Vec<ColumnEdit>,
+    plants: Vec<PlantEdit>,
 }
 
 impl TickEdits {
-    fn new(most: usize) -> Self {
-        Self { chunks: Vec::with_capacity(most), columns: Vec::with_capacity(most) }
+    fn new(most: usize, faceted: bool) -> Self {
+        Self {
+            chunks: Vec::with_capacity(most),
+            columns: Vec::with_capacity(most),
+            plants: Vec::with_capacity(if faceted { most } else { 0 }),
+        }
     }
 
     const fn bytes(most: usize) -> usize {
@@ -2923,11 +3202,13 @@ impl TickEdits {
     fn group(&mut self) {
         self.chunks.sort_unstable_by_key(|edit| (edit.pos.x, edit.pos.z, edit.pos.y, edit.version));
         self.columns.sort_unstable_by_key(|change| (change.column.x, change.column.z, change.version));
+        self.plants.sort_unstable_by_key(|edit| (edit.column.x, edit.column.z, edit.version));
     }
 
     fn clear(&mut self) {
         self.chunks.clear();
         self.columns.clear();
+        self.plants.clear();
     }
 }
 
@@ -2938,25 +3219,39 @@ fn send_edits(edits: &TickEdits, client: &Client, lane: &Lane, shared: &Shared) 
     let mut encoder = EditsEncoder::new();
     let mut queued = false;
     let mut flush = |encoder: &mut EditsEncoder| queued |= send(lane, shared, &Datagram::of_edits(encoder));
-    let (mut chunks, mut columns) = (&edits.chunks[..], &edits.columns[..]);
+    let (mut chunks, mut columns, mut plants) = (&edits.chunks[..], &edits.columns[..], &edits.plants[..]);
     loop {
         let next_chunk = chunks.first().map(|edit| edit.pos.column());
         let next_column = columns.first().map(|change| change.column);
-        let Some(column) = next_chunk.into_iter().chain(next_column).min_by_key(|column| (column.x, column.z)) else {
+        let next_plant = plants.first().map(|edit| edit.column);
+        let Some(column) = next_chunk
+            .into_iter()
+            .chain(next_column)
+            .chain(next_plant)
+            .min_by_key(|column| (column.x, column.z))
+        else {
             break;
         };
         let (voxels, rest) = chunks.split_at(chunks.iter().take_while(|edit| edit.pos.column() == column).count());
         chunks = rest;
         let (tops, rest) = columns.split_at(columns.iter().take_while(|change| change.column == column).count());
         columns = rest;
+        let (plant_edits, rest) = plants.split_at(plants.iter().take_while(|edit| edit.column == column).count());
+        plants = rest;
         let voxels = voxels
             .chunk_by(|one, next| one.pos == next.pos)
             .filter(|run| client.index.get(run[0].pos).is_some())
             .flat_map(|run| run.chunks(MAX_SECTION_EDITS));
         let followed = client.column_index.get(column.key()).is_some();
-        let tops = if followed { tops } else { &[] }.chunks(MAX_SECTION_EDITS);
-        let bytes = voxels.clone().map(|run| chunk_section_bytes(run.len())).sum::<usize>()
-            + tops.clone().map(|run| column_section_bytes(run.len())).sum::<usize>();
+        let mut col_tops = if followed { tops } else { &[] };
+        let mut col_plants = if followed { plant_edits } else { &[] };
+        let top_bytes = col_tops.chunks(MAX_SECTION_EDITS).map(|run| column_section_bytes(run.len())).sum::<usize>();
+        let plant_bytes = if col_plants.is_empty() {
+            0
+        } else {
+            col_plants.len() * PLANT_SECTION_BYTES + encoder.plant_header_overhead()
+        };
+        let bytes = voxels.clone().map(|run| chunk_section_bytes(run.len())).sum::<usize>() + top_bytes + plant_bytes;
         if !encoder.is_empty() && !encoder.holds(column, bytes) {
             flush(&mut encoder);
         }
@@ -2966,10 +3261,59 @@ fn send_edits(edits: &TickEdits, client: &Client, lane: &Lane, shared: &Shared) 
                 assert!(encoder.chunk_run(run), "an empty datagram holds a section");
             }
         }
-        for run in tops {
-            if !encoder.column_run(run) {
-                flush(&mut encoder);
-                assert!(encoder.column_run(run), "an empty datagram holds a section");
+        // Emit sky-height runs and plant-removal runs in strict ascending unified version order.
+        // Because one `Edits` datagram decodes every `ColumnSection` before every `PlantSection`,
+        // flush before emitting a `ColumnSection` if a `PlantSection` for `column` is already staged.
+        let mut col_has_plant = false;
+        while !col_tops.is_empty() || !col_plants.is_empty() {
+            let take_top = match (col_tops.first(), col_plants.first()) {
+                (Some(t), Some(p)) => t.version < p.version,
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (None, None) => unreachable!(),
+            };
+            if take_top {
+                let mut len = 1usize;
+                while len < col_tops.len()
+                    && len < MAX_SECTION_EDITS
+                    && col_tops[len].version == col_tops[len - 1].version + 1
+                {
+                    len += 1;
+                }
+                let (run, rest) = col_tops.split_at(len);
+                col_tops = rest;
+                if col_has_plant {
+                    flush(&mut encoder);
+                    col_has_plant = false;
+                }
+                if !encoder.column_run(run) {
+                    flush(&mut encoder);
+                    col_has_plant = false;
+                    assert!(encoder.column_run(run), "an empty datagram holds a section");
+                }
+            } else {
+                let mut len = 1usize;
+                while len < col_plants.len()
+                    && len < CELLS_PER_COLUMN
+                    && col_plants[len].version == col_plants[len - 1].version + 1
+                {
+                    len += 1;
+                }
+                let (run, rest) = col_plants.split_at(len);
+                col_plants = rest;
+                let last = run[run.len() - 1];
+                let section = PlantSection {
+                    column,
+                    count: u8::try_from(run.len()).expect("plant run fits u8"),
+                    last: last.version,
+                    check: fold_check(last.hash),
+                    mask: last.mask,
+                };
+                if !encoder.plant(section) {
+                    flush(&mut encoder);
+                    assert!(encoder.plant(section), "an empty datagram holds a section");
+                }
+                col_has_plant = true;
             }
         }
     }
@@ -3070,6 +3414,8 @@ mod pack;
 #[cfg(test)]
 mod passive;
 
+#[cfg(test)]
+mod plants_removal_tests;
 #[cfg(test)]
 mod plants_tests;
 

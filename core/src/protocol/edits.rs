@@ -28,10 +28,16 @@ const CHUNK_ENTRY_BYTES: usize = 2 + 2;
 const COLUMN_SECTION_BYTES: usize = 2 + 1 + 4 + 4;
 /// A voxel column's index in its chunk column and its new top.
 const COLUMN_ENTRY_BYTES: usize = 1 + 2;
+/// One column's plant removal run in an `Edits` datagram: `dx, dz, count, last, check, mask` (12 B).
+pub const PLANT_SECTION_BYTES: usize = 2 + 1 + 4 + 4 + 1;
+/// High bit of the `columns` section count byte, signalling a trailing `[plant_count][PlantSection...]`
+/// tail. Left 0 whenever there are no plant sections so non-faceted datagrams stay bit-identical.
+const COLUMNS_HAS_PLANTS: u8 = 0x80;
 /// The room sections have in one datagram.
 const SECTIONS_ROOM: usize = MAX_DATAGRAM_BYTES - HEADER_BYTES;
 const _: () = assert!(SECTIONS_ROOM / (CHUNK_SECTION_BYTES + CHUNK_ENTRY_BYTES) <= u8::MAX as usize);
-const _: () = assert!(SECTIONS_ROOM / (COLUMN_SECTION_BYTES + COLUMN_ENTRY_BYTES) <= u8::MAX as usize);
+const _: () = assert!(SECTIONS_ROOM / (COLUMN_SECTION_BYTES + COLUMN_ENTRY_BYTES) < COLUMNS_HAS_PLANTS as usize);
+const _: () = assert!((SECTIONS_ROOM - 1) / PLANT_SECTION_BYTES <= u8::MAX as usize);
 
 /// The bytes a chunk section of `edits` takes.
 pub const fn chunk_section_bytes(edits: usize) -> usize {
@@ -87,22 +93,36 @@ pub struct ColumnEntry {
     pub top: i32,
 }
 
+/// One column's plant removal run (`DESIGN-obstacles.md` §4, 12 B on the wire): `count` plants
+/// (`1..=4`) fell in `column`, advancing the unified column version to `last` with folded unified
+/// hash `check` and cumulative 4-bit removal mask `mask`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlantSection {
+    pub column: ColumnPos,
+    pub count: u8,
+    pub last: u32,
+    pub check: u32,
+    pub mask: u8,
+}
+
 /// What an `Edits` says, in its order: each section's head and then its entries, the chunk
-/// sections first.
+/// sections first, then column height sections, then plant removal sections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditsRecord {
     Chunk(ChunkSection),
     Voxel(ChunkEntry),
     Column(ColumnSection),
     Top(ColumnEntry),
+    Plant(PlantSection),
 }
 
-/// An `Edits` datagram being laid. Chunk and column sections are taken in either order and kept
-/// apart until it is finished, their places told from the chunk of the first one taken.
+/// An `Edits` datagram being laid. Chunk, column and plant sections are taken in any order and
+/// kept apart until it is finished, their places told from the chunk of the first one taken.
 pub struct EditsEncoder {
     origin: ChunkPos,
     chunks: Sections,
     columns: Sections,
+    plants: Sections,
 }
 
 struct Sections {
@@ -130,11 +150,26 @@ impl Default for EditsEncoder {
 
 impl EditsEncoder {
     pub const fn new() -> Self {
-        Self { origin: ChunkPos::new(0, 0, 0), chunks: Sections::EMPTY, columns: Sections::EMPTY }
+        Self {
+            origin: ChunkPos::new(0, 0, 0),
+            chunks: Sections::EMPTY,
+            columns: Sections::EMPTY,
+            plants: Sections::EMPTY,
+        }
     }
 
     pub const fn is_empty(&self) -> bool {
-        self.chunks.count == 0 && self.columns.count == 0
+        self.chunks.count == 0 && self.columns.count == 0 && self.plants.count == 0
+    }
+
+    /// Whether at least one plant section has already been staged into this datagram.
+    pub const fn has_plants(&self) -> bool {
+        self.plants.count > 0
+    }
+
+    /// Extra byte needed for the trailing `plant_count` byte if a first plant section is added.
+    pub const fn plant_header_overhead(&self) -> usize {
+        if self.plants.count == 0 { 1 } else { 0 }
     }
 
     /// Whether sections of `bytes` at the chunk column `column` can all be taken into this
@@ -142,7 +177,8 @@ impl EditsEncoder {
     pub fn holds(&self, column: ColumnPos, bytes: usize) -> bool {
         let near =
             self.is_empty() || (offset(self.origin.x, column.x).is_some() && offset(self.origin.z, column.z).is_some());
-        near && self.chunks.len + self.columns.len + bytes <= SECTIONS_ROOM
+        let plants_hdr = usize::from(self.plants.count > 0);
+        near && self.chunks.len + self.columns.len + self.plants.len + plants_hdr + bytes <= SECTIONS_ROOM
     }
 
     /// The offsets of `pos` from the origin, which `pos` becomes when nothing has been taken; `None`
@@ -218,15 +254,42 @@ impl EditsEncoder {
         self.column(section, run.iter().map(|change| (change.index, change.top)))
     }
 
+    /// Takes one column's plant removal run (`12 B`); false where it does not fit.
+    pub fn plant(&mut self, section: PlantSection) -> bool {
+        debug_assert!((1..=4).contains(&section.count), "a plant section removes 1..=4 plants");
+        debug_assert!(section.mask != 0 && (section.mask & !0x0f) == 0, "plant mask uses bits 0..4");
+        debug_assert!(u32::from(section.count) <= section.mask.count_ones());
+        let height = if self.is_empty() { 0 } else { self.origin.y };
+        let at = ChunkPos::new(section.column.x, height, section.column.z);
+        let need = PLANT_SECTION_BYTES + self.plant_header_overhead();
+        let Some([x, _, z]) = self.place(at, need) else { return false };
+        self.plants.append(|out| {
+            out.put_i8(x);
+            out.put_i8(z);
+            out.put_u8(section.count);
+            out.put_u32_le(section.last);
+            out.put_u32_le(section.check);
+            out.put_u8(section.mask);
+        });
+        true
+    }
+
     /// Writes the datagram of the sections taken, and starts the next one empty.
     pub fn finish(&mut self, out: &mut impl BufMut) {
         out.put_u8(Tag::Edits as u8);
         put_pos(out, self.origin);
         out.put_u8(self.chunks.count);
-        out.put_u8(self.columns.count);
+        let col_byte = self.columns.count | if self.plants.count > 0 { COLUMNS_HAS_PLANTS } else { 0 };
+        out.put_u8(col_byte);
         out.put_slice(&self.chunks.bytes[..self.chunks.len]);
         out.put_slice(&self.columns.bytes[..self.columns.len]);
-        (self.chunks.count, self.chunks.len, self.columns.count, self.columns.len) = (0, 0, 0, 0);
+        if self.plants.count > 0 {
+            out.put_u8(self.plants.count);
+            out.put_slice(&self.plants.bytes[..self.plants.len]);
+        }
+        (self.chunks.count, self.chunks.len) = (0, 0);
+        (self.columns.count, self.columns.len) = (0, 0);
+        (self.plants.count, self.plants.len) = (0, 0);
     }
 }
 
@@ -263,6 +326,10 @@ pub(super) fn encode_records(out: &mut impl BufMut, records: &[EditsRecord]) {
                     }),
                 )
             }
+            EditsRecord::Plant(section) => {
+                rest = after;
+                encoder.plant(section)
+            }
             EditsRecord::Voxel(_) | EditsRecord::Top(_) => unreachable!("an entry follows its section"),
         };
         assert!(taken, "the sections of one datagram");
@@ -275,8 +342,10 @@ pub(super) fn encode_records(out: &mut impl BufMut, records: &[EditsRecord]) {
 struct Records<'a> {
     reader: Reader<'a>,
     origin: ChunkPos,
-    /// The chunk sections and the column sections not yet read.
-    sections: [u8; 2],
+    /// The chunk sections, column sections, and plant sections not yet read.
+    sections: [u8; 3],
+    /// Whether a trailing `plant_count` byte still needs to be read once chunks and columns finish.
+    plants_pending: bool,
     open: Open,
 }
 
@@ -338,7 +407,36 @@ impl Records<'_> {
             self.open = Open::Column { section, read: 0 };
             Ok(Some(EditsRecord::Column(section)))
         } else {
-            Ok(None)
+            if self.plants_pending {
+                self.plants_pending = false;
+                let count = self.reader.u8().ok_or(Malformed)?;
+                if count == 0 {
+                    return Err(Malformed);
+                }
+                self.sections[2] = count;
+            }
+            if self.sections[2] > 0 {
+                self.sections[2] -= 1;
+                let reader = &mut self.reader;
+                let column = ColumnPos::new(along(reader, origin.x)?, along(reader, origin.z)?);
+                let count = reader.u8().ok_or(Malformed)?;
+                let last = reader.u32().ok_or(Malformed)?;
+                let check = reader.u32().ok_or(Malformed)?;
+                let mask = reader.u8().ok_or(Malformed)?;
+                let valid = column.in_chunk_world()
+                    && (1..=4).contains(&count)
+                    && last >= u32::from(count)
+                    && mask != 0
+                    && (mask & !0x0f) == 0
+                    && u32::from(count) <= mask.count_ones();
+                if !valid {
+                    return Err(Malformed);
+                }
+                self.open = Open::None;
+                Ok(Some(EditsRecord::Plant(PlantSection { column, count, last, check, mask })))
+            } else {
+                Ok(None)
+            }
         }
     }
 }
@@ -357,9 +455,12 @@ pub fn edits_in(bytes: &[u8]) -> Option<impl Iterator<Item = EditsRecord> + '_> 
     let mut reader = Reader(bytes);
     (Tag::from_byte(reader.u8()?)? == Tag::Edits && bytes.len() <= MAX_DATAGRAM_BYTES).then_some(())?;
     let origin = reader.pos()?;
-    let sections = [reader.u8()?, reader.u8()?];
-    (sections != [0, 0]).then_some(())?;
-    let records = Records { reader, origin, sections, open: Open::None };
+    let chunk_sections = reader.u8()?;
+    let col_byte = reader.u8()?;
+    let plants_pending = (col_byte & COLUMNS_HAS_PLANTS) != 0;
+    let col_sections = col_byte & !COLUMNS_HAS_PLANTS;
+    (chunk_sections != 0 || col_sections != 0 || plants_pending).then_some(())?;
+    let records = Records { reader, origin, sections: [chunk_sections, col_sections, 0], plants_pending, open: Open::None };
     let mut check = records;
     while check.read().ok()?.is_some() {}
     check.reader.0.is_empty().then_some(())?;
@@ -543,5 +644,48 @@ mod tests {
         bytes[HEADER_BYTES + 4..HEADER_BYTES + 8].copy_from_slice(&33_u32.to_le_bytes());
         bytes.extend_from_slice(&[0; CHUNK_ENTRY_BYTES]);
         assert!(read(&bytes).is_none());
+    }
+
+    #[test]
+    fn plant_sections_round_trip_and_reject_malformed_bytes() {
+        let mut encoder = EditsEncoder::new();
+        let plant = PlantSection { column: HERE.column(), count: 2, last: 5, check: 0x1234_5678, mask: 0b0101 };
+        assert!(encoder.column_run(&[change(HERE.column(), 3, 7)]));
+        assert!(encoder.plant(plant));
+        let good = finished(&mut encoder);
+        let expected_len = HEADER_BYTES + column_section_bytes(1) + 1 + PLANT_SECTION_BYTES;
+        assert_eq!(good.len(), expected_len);
+        let decoded = read(&good).expect("mixed column + plant datagram decodes");
+        assert_eq!(decoded.last(), Some(&EditsRecord::Plant(plant)));
+        assert_eq!(Message::Edits(decoded).encode(), good);
+
+        // Standalone plant-only datagram (no chunk or column sections).
+        let mut solo = EditsEncoder::new();
+        assert!(solo.plant(plant));
+        let solo_bytes = finished(&mut solo);
+        assert_eq!(solo_bytes.len(), HEADER_BYTES + 1 + PLANT_SECTION_BYTES);
+        assert_eq!(read(&solo_bytes), Some(vec![EditsRecord::Plant(plant)]));
+
+        // Malformed mutations on the standalone plant datagram.
+        let p_at = HEADER_BYTES + 1;
+        let with = |at: usize, bytes: &[u8]| {
+            let mut copy = solo_bytes.clone();
+            copy[at..at + bytes.len()].copy_from_slice(bytes);
+            copy
+        };
+        let bad_cases = [
+            ("zero plant count", with(HEADER_BYTES, &[0])),
+            ("count == 0", with(p_at + 2, &[0])),
+            ("count == 5", with(p_at + 2, &[5])),
+            ("count > mask popcount", with(p_at + 11, &[0b0001])),
+            ("mask == 0", with(p_at + 11, &[0])),
+            ("mask upper bits set", with(p_at + 11, &[0x15])),
+            ("last < count", with(p_at + 3, &1_u32.to_le_bytes())),
+            ("truncated plant", solo_bytes[..solo_bytes.len() - 1].to_vec()),
+        ];
+        for (name, bytes) in bad_cases {
+            assert!(read(&bytes).is_none(), "{name}");
+            assert_eq!(Message::decode(&bytes), None, "{name}");
+        }
     }
 }

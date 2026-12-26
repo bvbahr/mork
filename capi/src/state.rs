@@ -283,6 +283,14 @@ const _: () = {
     assert!(MORK_PLANT_Q == Q);
 };
 
+/// One chunk-column coordinate `(cx, cz)`, used for dirty plant column invalidation.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkColumnPos {
+    pub cx: i32,
+    pub cz: i32,
+}
+
 /// One standing tree or loose rock in a faceted chunk column, for instanced client drawing.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2143,16 +2151,15 @@ impl CoreApi {
 
     /// Standing trees and loose rocks in faceted chunk column `column`: writes up to
     /// `MORK_COLUMN_PLANTS` entries into `out` and returns `(count, ready)`. On non-faceted worlds
-    /// returns `(0, true)`. When the owning map square is cold, queues it on the worker pool without
-    /// blocking and returns `(0, false)`. Zero allocation on warm squares.
+    /// returns `(0, true)`. When the column is followed by the replica and its initial state has
+    /// not yet arrived, or when the owning map square is cold (queued on the worker pool without
+    /// blocking), returns `(0, false)`. Zero allocation on warm squares.
     pub fn column_plants(
         &self,
         column: ColumnPos,
         out: &mut [MorkPlantInstance; MORK_COLUMN_PLANTS],
     ) -> Result<(u32, bool), MorkResult> {
-        if self.replica.as_ref().is_none_or(Replica::is_ending) {
-            return Err(MorkResult::BadState);
-        }
+        let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
         let Some(content) = self.actors.content() else {
             return Err(MorkResult::BadState);
         };
@@ -2162,10 +2169,18 @@ impl CoreApi {
         let (Some(squares), Some(rules)) = (self.squares.as_ref(), self.actors.plants()) else {
             return Ok((0, true));
         };
+        let mask = if replica.column_is_followed(column) {
+            let Some(mask) = replica.column_plant_mask(column) else {
+                return Ok((0, false));
+            };
+            mask
+        } else {
+            0
+        };
         let edge = i64::try_from(EDGE).expect("chunk edge fits i64");
         let sq = [(i64::from(column.x) * edge).div_euclid(SQUARE), (i64::from(column.z) * edge).div_euclid(SQUARE)];
         let Some(col) = squares
-            .with_square(sq, |built| ColumnPlants::of(squares.map(), rules, &built.list, squares.seed(), column, 0))
+            .with_square(sq, |built| ColumnPlants::of(squares.map(), rules, &built.list, squares.seed(), column, mask))
         else {
             if squares.has_queued() {
                 self.pool.wake_squares();
@@ -2190,6 +2205,27 @@ impl CoreApi {
             count += 1;
         }
         Ok((u32::try_from(count).expect("at most MORK_COLUMN_PLANTS"), true))
+    }
+
+    /// Drains chunk columns whose standing-plant removal mask changed since the last call into
+    /// `out`, returning `(written, overflow)`. When `overflow` is true, the caller should reset its
+    /// plant column cache rather than invalidating individual slots. On non-faceted worlds returns
+    /// `(0, false)`.
+    pub fn drain_dirty_plant_columns(&mut self, out: &mut [MorkColumnPos]) -> Result<(u32, bool), MorkResult> {
+        let replica = self.replica.as_mut().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
+        let Some(content) = self.actors.content() else {
+            return Err(MorkResult::BadState);
+        };
+        if !content.worldgen.is_faceted() {
+            return Ok((0, false));
+        }
+        let mut raw = [ColumnPos::new(0, 0); 64];
+        let cap = out.len().min(raw.len());
+        let (written, overflow) = replica.drain_dirty_plant_columns(&mut raw[..cap]);
+        for (dst, src) in out[..written].iter_mut().zip(&raw[..written]) {
+            *dst = MorkColumnPos { cx: src.x, cz: src.z };
+        }
+        Ok((u32::try_from(written).expect("fits u32"), overflow))
     }
 
     /// How long the workers' jobs ran, and how long each took from its request to its completion.

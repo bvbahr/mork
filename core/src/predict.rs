@@ -382,8 +382,9 @@ impl<C: Crowd> Terrain for ReplicaTerrain<'_, C> {
         let (Some(squares), Some(rules)) = (self.squares, self.plant_rules()) else {
             return Some(ColumnPlants::EMPTY);
         };
+        let mask = if self.replica.column_is_followed(at) { self.replica.column_plant_mask(at)? } else { 0 };
         let sq = MapSquares::square_of(at.key());
-        squares.with_square(sq, |built| ColumnPlants::of(squares.map(), rules, &built.list, squares.seed(), at, 0))
+        squares.with_square(sq, |built| ColumnPlants::of(squares.map(), rules, &built.list, squares.seed(), at, mask))
     }
 
     fn for_each_queued_edit(&self, include_loose: bool, visit: &mut dyn FnMut(VoxelPos)) {
@@ -1278,13 +1279,7 @@ impl Predictor {
         }
         let saved = self.builds.start_replay(self.untaken_seq(cursor.taken));
         let steps = if terrain.is_faceted() {
-            let reach = facets::Reach::of(rules.habitus, tick_hz_of(rules.step_seconds), facets::Limit::walk());
-            let synced = {
-                let overlaid = Overlaid { terrain, builds: &self.builds };
-                let mut patched = self.patched.borrow_mut();
-                view::sync_patched(&overlaid, &mut patched, true)
-            };
-            if synced {
+            if let Some(reach) = self.start_faceted_replay(rules, terrain) {
                 let mut cells =
                     self.cells.take().unwrap_or_else(|| Box::new(facets::Cells::new(facets::Limit::walk())));
                 let out = {
@@ -1358,6 +1353,21 @@ impl Predictor {
         Some(steps)
     }
 
+    /// Prepares faceted replay caches (dropping any cached plant columns so live removals arriving
+    /// since the previous replay take effect, and syncing patched chunks) and returns the actor's
+    /// reach, or `None` if patched storage is full. Shared by [`Self::rebase_faceted`] and
+    /// [`Self::extend`].
+    fn start_faceted_replay<T: Terrain + Crowd>(&mut self, rules: &Rules<'_>, terrain: &T) -> Option<facets::Reach> {
+        let reach = facets::Reach::of(rules.habitus, tick_hz_of(rules.step_seconds), facets::Limit::walk());
+        self.replay_plants.borrow_mut().clear();
+        let synced = {
+            let overlaid = Overlaid { terrain, builds: &self.builds };
+            let mut patched = self.patched.borrow_mut();
+            view::sync_patched(&overlaid, &mut patched, true)
+        };
+        synced.then_some(reach)
+    }
+
     /// Runs the faceted replay legs for [`Self::rebase`] under one shared [`facets::Replay`]
     /// sweep budget. Returns `Err(steps_done)` if a chunk is missing, patched ground storage is
     /// full, or the replay exhausts `REPLAY_SWEEPS`.
@@ -1370,16 +1380,9 @@ impl Predictor {
         rules: &Rules<'_>,
         terrain: &T,
     ) -> Result<RebaseOutcome, u32> {
-        let reach = facets::Reach::of(rules.habitus, tick_hz_of(rules.step_seconds), facets::Limit::walk());
-        self.replay_plants.borrow_mut().clear();
-        let synced = {
-            let overlaid = Overlaid { terrain, builds: &self.builds };
-            let mut patched = self.patched.borrow_mut();
-            view::sync_patched(&overlaid, &mut patched, true)
-        };
-        if !synced {
+        let Some(reach) = self.start_faceted_replay(rules, terrain) else {
             return Err(0);
-        }
+        };
         let mut cells = self.cells.take().unwrap_or_else(|| Box::new(facets::Cells::new(facets::Limit::walk())));
         let outcome = {
             let mut replay = facets::Replay::new(&mut cells);

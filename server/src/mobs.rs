@@ -362,6 +362,11 @@ impl Way {
     pub(crate) fn bounds(&self, at: [i32; 3]) -> bool {
         (0..3).all(|axis| (self.low[axis]..=self.high[axis]).contains(&at[axis]))
     }
+
+    /// Whether the inclusive voxel box `[low, high]` overlaps this way's box (empty box never overlaps).
+    pub(crate) fn overlaps(&self, low: [i32; 3], high: [i32; 3]) -> bool {
+        (0..3).all(|axis| self.low[axis] <= self.high[axis] && self.low[axis] <= high[axis] && low[axis] <= self.high[axis])
+    }
 }
 
 /// Which tier has a mob's tick: one at a time.

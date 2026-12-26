@@ -20,7 +20,7 @@ use mork_core::protocol::{
 use mork_core::ring::Spsc;
 use mork_core::world::chunk::{Blocks, air};
 use mork_core::world::codec::MAX_ENCODED_BYTES;
-use mork_core::world::sky::MAX_HEIGHTS_BYTES;
+use mork_core::world::sky::MAX_COLUMN_PAYLOAD_BYTES;
 use mork_core::world::store::ChunkState;
 use mork_core::world::{ChunkPos, ColumnPos};
 use tokio::sync::Notify;
@@ -217,14 +217,14 @@ impl AnswerSlot {
                 pos: ChunkPos::new(0, 0, 0),
                 kind: AnswerKind::Edited,
                 state: ChunkState { version: 0, hash: 0 },
-                heights: Vec::with_capacity(MAX_HEIGHTS_BYTES),
+                heights: Vec::with_capacity(MAX_COLUMN_PAYLOAD_BYTES),
                 chunk: None,
             }),
         }
     }
 
     const fn bytes() -> usize {
-        size_of::<Self>() + MAX_HEIGHTS_BYTES
+        size_of::<Self>() + MAX_COLUMN_PAYLOAD_BYTES
     }
 
     pub(crate) fn phase(&self) -> Phase {
