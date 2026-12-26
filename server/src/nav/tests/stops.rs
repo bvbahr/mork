@@ -71,8 +71,9 @@ fn stopped_field(class: &BodyClass, pool: &mut GraphPool, goal: CellRef, stood: 
     let area = Grid::field_box(EXTENT);
     build.start(area, goal).expect("the goal is in the box");
     build.draw(Near::of(area, stood.iter().copied()));
+    let ground = scene();
     loop {
-        match build.advance(pool, &grid, &scene(), &mut u32::MAX.clone()) {
+        match build.advance(pool, &grid, &ground, &mut u32::MAX.clone()) {
             Progress::Look => {
                 let stop = build.now() >= past;
                 build.looked(stop);

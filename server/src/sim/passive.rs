@@ -8,7 +8,7 @@ use mork_test_support::Scratch;
 
 use super::tests::*;
 use super::*;
-use crate::block::{Block, test_options, test_shared};
+use crate::block::{Block, test_shared};
 use crate::mobs::{Mob, WanderPhase};
 use crate::storage::{Cut, Room, Seeds, WorldFile};
 
@@ -152,9 +152,7 @@ fn only_mob(arena: &Arena) -> ActorHandle {
 }
 
 fn options_with(customize: impl FnOnce(&mut crate::ServerOptions)) -> crate::ServerOptions {
-    let mut options = test_options(|content| content.players.spawn_spacing_voxels = 0);
-    customize(&mut options);
-    options
+    Arena::options(customize)
 }
 
 #[test]
@@ -266,6 +264,8 @@ impl Has {
 /// chases where it hunts, and moves where it chases or wanders.
 #[test]
 fn every_combination_content_accepts_is_placed_stepped_and_saved() {
+    let folder = mork_test_support::content::compiled("test");
+    let base_server = ServerLocal::load(&folder, test_shared()).expect("the test content loads").server;
     let mut accepted = 0;
     for has in Has::every() {
         let mut actors = test_shared().actors().clone();
@@ -283,8 +283,7 @@ fn every_combination_content_accepts_is_placed_stepped_and_saved() {
         let options = options_with(|options| {
             customize_kinds(options, [(CRAWLER, |kind: &mut KindContent| has.of(kind))]);
         });
-        let folder = mork_test_support::content::compiled("test");
-        let mut server = ServerLocal::load(&folder, test_shared()).expect("the test content loads").server;
+        let mut server = base_server.clone();
         let (x, z) = (options.content.players.spawn_x + 6, options.content.players.spawn_z);
         let placed = MobSpawnContent { kind: CRAWLER.to_owned(), x, z, heading_deg: 0.0 };
         server.world.mobs = [("mork.test:placed".to_owned(), placed)].into();

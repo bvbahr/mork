@@ -217,7 +217,7 @@ Done when:
 ### Dropped: regions in the graph and a build's region prepass
 Dropped on 2026-12-23 with the routes they were for (D-4CAVBY52XNUR55NB), after a prototype priced them as not worth building (slice/tiers, step 5b). What follows binds nobody; it is the starting design should a kind that routes ever need them.
 
-Open with the owner: their answer on the regions sheet itself is `build` ("Build them now anyway"; drive-calls/2026-12-23-regions, 12:57:28Z). It came six minutes after they ruled that the horde does not route and five after the sheet was closed on that ruling, and was first seen on 2026-12-24. The sheet they answered next (straight-zombies, 13:41:23Z) said that regions were dropped, and they kept the route finding switched off, so nothing on the ladder would use regions. They stay dropped unless the owner says that `build` still stands.
+Left out for good by the owner's word of 2026-12-25 (`regions-again` = `leave-out`, drive-calls/2026-12-25-horde-open). It settles the `build` they had answered on the regions sheet itself (drive-calls/2026-12-23-regions), minutes after ruling that the horde does not route.
 
 Flow planned these as its steps 4a-ii and 4a-iii; the owner moved them here (drive-calls/2026-12-17-flow-regions,
 slice-5), so that they ship with their first consumer and are designed for its shape. The text below is flow's plan

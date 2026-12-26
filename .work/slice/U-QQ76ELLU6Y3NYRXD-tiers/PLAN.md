@@ -100,14 +100,14 @@ Steps 1 to 7 are on main, with 8a to 8d of the reduced tier that step 8 designed
   - The milestone's stress, four close groups, is run at the final budget and recorded, not judged, unless the owner makes it a gate.
 
 ## Runs on the reference machine
-`scenario-world` after steps 2 and 5, and for steps 7 and 9. After 2 and 5 it shows what the prototypes said, by R128 alone; a step that pays less than half of what DESIGN.md's figures promise stops the plan for a look, not a retuning.
+`scenario-world` after steps 2 and 5, for step 7, and once more when the slice closes. Step 9 changes the runs alone and not the game, so its L512 and R256 ran by themselves; a whole run beside every merge takes too long (the owner, 2026-12-25). After 2 and 5 it shows what the prototypes said, by R128 alone; a step that pays less than half of what DESIGN.md's figures promise stops the plan for a look, not a retuning.
 
 ## Children
 None planned.
 
 ## Verification
 A gate on the tick's CPU is the standing histogram's p99, which reads the upper bound of its bucket, over 1,000 ticks or more, beside the scenario's standing gates on missed ticks and loads that overrun. The downlink's gate is the one the scenario has: the busiest client's bytes over the phase's wall time, once it has settled.
-- **Criterion 1, the tick:** step 7's run for R128 concentrated and P256 with its burst, step 12's for P256 with zombies that walk straight and where they stand, step 9's for L512 and all again.
+- **Criterion 1, the tick:** step 7's run for R128 concentrated and P256 with its burst, step 12's for P256 with zombies that walk straight and where they stand, step 9's for L512, and all again when the slice closes.
 - **Criterion 2, the reduced tier:** open until 8a to 8c are built; then 8b's tests for the three grounds, 8c's for walking and the changes of tier, and step 9's counts.
 - **Criterion 3, position, tick and id only:** the tests of steps 4 and 6, and later step 8's; `server/src/sim.rs#the_same_inputs_give_the_same_actor_states_whatever_the_generation_threads_do`, extended in step 6 with a mob that waits for its ground and one that crosses; `server/tests/allocation.rs#steady_ticks_allocate_nothing_on_the_sim_and_generation_threads`. When a wanted mob's ground arrives is the residency's, as today, and replays with it.
 - **Criterion 4, the downlink:** step 9's run, R256 both ways, the busiest client at 500 kbit/s or less.
