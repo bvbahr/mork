@@ -914,9 +914,9 @@ fn strike_is_players_alone_bounded_and_tunable() {
             .to_string(),
         )
     };
-    let fine = serde_json::json!({ "strength": 10, "interval_s": 0.5 });
+    let fine = serde_json::json!({ "strength": 10, "interval_s": 0.5, "after_break_s": 0.5 });
     let loaded = parse(Some(fine.clone()), None).expect("player strike loads without hunt or windup");
-    assert_eq!(loaded.player_strike(), Some(StrikeContent { strength: 10, interval_s: 0.5 }));
+    assert_eq!(loaded.player_strike(), Some(StrikeContent { strength: 10, interval_s: 0.5, after_break_s: 0.5 }));
     assert!(!loaded.bashes(), "player strike must not mark any kind as bashing");
     assert!(!loaded.hunt_table().bashes(), "player strike must not allocate mob bashing table");
 
@@ -925,7 +925,7 @@ fn strike_is_players_alone_bounded_and_tunable() {
             .is_err_and(|why| why.contains("t:mob") && why.contains("strike is the player kind's alone")),
         "strike is refused on non-player kinds"
     );
-    for name in ["strength", "interval_s"] {
+    for name in ["strength", "interval_s", "after_break_s"] {
         let mut missing = fine.clone();
         missing.as_object_mut().expect("an object").remove(name);
         assert!(parse(Some(missing), None).is_err_and(|why| why.contains(name)), "{name} stated");
@@ -935,13 +935,19 @@ fn strike_is_players_alone_bounded_and_tunable() {
         ("strength", serde_json::json!(MAX_TOUGHNESS + 1)),
         ("interval_s", serde_json::json!(0.0)),
         ("interval_s", serde_json::json!(MAX_BASH_INTERVAL_S + 1.0)),
+        ("after_break_s", serde_json::json!(-0.1)),
+        ("after_break_s", serde_json::json!(MAX_BASH_INTERVAL_S + 1.0)),
         ("windup_s", serde_json::json!(0.2)),
     ] {
         let mut changed = fine.clone();
         changed[name] = value.clone();
         assert!(parse(Some(changed), None).is_err(), "{name} {value}");
     }
-    let short = parse(Some(serde_json::json!({ "strength": 10, "interval_s": 0.01 })), None).expect("positive");
+    let no_pause = parse(Some(serde_json::json!({ "strength": 10, "interval_s": 0.5, "after_break_s": 0.0 })), None)
+        .expect("zero after_break_s disables the pause");
+    assert_eq!(no_pause.player_strike(), Some(StrikeContent { strength: 10, interval_s: 0.5, after_break_s: 0.0 }));
+    let short = parse(Some(serde_json::json!({ "strength": 10, "interval_s": 0.01, "after_break_s": 0.5 })), None)
+        .expect("positive");
     assert!(short.validate_against_tick(30).is_err_and(|why| why.contains("strike.interval_s")));
     assert_eq!(short.validate_against_tick(100), Ok(()));
 
@@ -956,17 +962,21 @@ fn strike_is_players_alone_bounded_and_tunable() {
         actors.kinds.get_mut("t:player").expect("player").strike = strike;
         identity(&actors)
     };
-    let base_strike = StrikeContent { strength: 10, interval_s: 0.5 };
+    let base_strike = StrikeContent { strength: 10, interval_s: 0.5, after_break_s: 0.5 };
     let on = with_strike(Some(base_strike));
     assert_ne!(with_strike(None).0, on.0, "presence of strike is structural");
-    for retuned in [StrikeContent { strength: 12, ..base_strike }, StrikeContent { interval_s: 0.25, ..base_strike }] {
+    for retuned in [
+        StrikeContent { strength: 12, ..base_strike },
+        StrikeContent { interval_s: 0.25, ..base_strike },
+        StrikeContent { after_break_s: 0.25, ..base_strike },
+    ] {
         let retuned = with_strike(Some(retuned));
         assert_eq!(retuned.0, on.0, "retuning strike keeps structural identity");
         assert_ne!(retuned.1, on.1, "retuning strike changes tunable identity");
     }
     assert_eq!(
         base_shared().actors().player_strike(),
-        Some(StrikeContent { strength: 10, interval_s: 0.5 }),
+        Some(StrikeContent { strength: 10, interval_s: 0.5, after_break_s: 0.5 }),
         "base player kind declares its bare-handed strike in content"
     );
 }

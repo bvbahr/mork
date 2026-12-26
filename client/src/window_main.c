@@ -632,6 +632,7 @@ static void free_pointer(void)
 {
     sapp_lock_mouse(false);
     app.pointer.asked = false;
+    dig_break_press(&app.dig, false);
 }
 
 /* The pointer in a run for play. A click takes it for the world, and does nothing else, so that the
@@ -745,13 +746,17 @@ static void hand_event(const sapp_event *event)
    once the world holds the pointer (pointer_event). */
 static void dig_event(const sapp_event *event)
 {
-    if (event->type != SAPP_EVENTTYPE_MOUSE_DOWN || !for_play()) {
+    if (!for_play()) {
         return;
     }
-    if (event->mouse_button == SAPP_MOUSEBUTTON_LEFT) {
-        dig_want(&app.dig, DIG_BREAK);
-    } else if (event->mouse_button == SAPP_MOUSEBUTTON_RIGHT) {
-        dig_want(&app.dig, DIG_PLACE);
+    if (event->type == SAPP_EVENTTYPE_MOUSE_DOWN) {
+        if (event->mouse_button == SAPP_MOUSEBUTTON_LEFT) {
+            dig_break_press(&app.dig, true);
+        } else if (event->mouse_button == SAPP_MOUSEBUTTON_RIGHT) {
+            dig_want(&app.dig, DIG_PLACE);
+        }
+    } else if (event->type == SAPP_EVENTTYPE_MOUSE_UP && event->mouse_button == SAPP_MOUSEBUTTON_LEFT) {
+        dig_break_press(&app.dig, false);
     }
 }
 
@@ -1211,6 +1216,7 @@ static void event(const sapp_event *event)
         /* No key-up comes for a key held through the loss, whatever the screen up: the walk lets go
            of the keyboard's keys, in every run, before the pointer's own part of it. */
         walk_release_keys(&app.walk);
+        dig_break_press(&app.dig, false);
     }
     /* The debug text's key and the profile key are theirs alone: neither the UI nor the walk sees
        them go down or up. A client whose core did not start has no frames to write. */
@@ -1239,6 +1245,8 @@ static void event(const sapp_event *event)
         }
         if (event->type == SAPP_EVENTTYPE_KEY_UP) {
             walk_event(event);
+        } else if (event->type == SAPP_EVENTTYPE_MOUSE_UP && event->mouse_button == SAPP_MOUSEBUTTON_LEFT) {
+            dig_break_press(&app.dig, false);
         }
         return;
     }

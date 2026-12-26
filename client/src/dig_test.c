@@ -55,7 +55,12 @@ MorkResult mork_core_aim(struct MorkCore *core, const float *direction, struct M
     return aims.result;
 }
 
-static const MorkContent CONTENT = { .kit_slots = 9, .place_block = 5 };
+static const MorkContent CONTENT = {
+    .kit_slots = 9,
+    .place_block = 5,
+    .strike_interval_ms = 500,
+    .strike_after_break_ms = 500,
+};
 
 typedef struct Player {
     Dig dig;
@@ -76,10 +81,15 @@ static Player shown_player(void)
     return player;
 }
 
-static bool step(Player *player, Turn asked)
+static bool step_at(Player *player, Turn asked, uint64_t now_ms)
 {
     player->view.clock_tick++;
-    return dig_step(&player->dig, &player->walk, nullptr, &player->view, &CONTENT, asked, 0.0f, 0);
+    return dig_step(&player->dig, &player->walk, nullptr, &player->view, &CONTENT, asked, 0.0f, now_ms);
+}
+
+static bool step(Player *player, Turn asked)
+{
+    return step_at(player, asked, 0);
 }
 
 /* What the walk's facing now, which the frame's camera takes, aims at. */
@@ -210,6 +220,58 @@ static void check_strike_plant(void)
     check(step(&player, (Turn){}) && !sent.build && player.dig.asked == 1, "plant strike is sent once");
 }
 
+static void check_held_break_pauses_after_plant_breaks(void)
+{
+    Player player = shown_player();
+    aims.plant = true;
+    check(step_at(&player, (Turn){}, 900) && player.dig.aim.hits_plant, "aiming at a standing plant");
+
+    dig_break_press(&player.dig, true);
+    check(step_at(&player, (Turn){}, 1000) && sent.build && sent.built.place == 2 && player.dig.asked == 1,
+          "initial press strikes the plant at once");
+    check(step_at(&player, (Turn){}, 1499) && !sent.build, "held press waits for strike_interval_ms");
+    check(step_at(&player, (Turn){}, 1500) && sent.build && sent.built.place == 2 && player.dig.asked == 2,
+          "held press repeats on the plant at strike_interval_ms");
+
+    /* Server confirms the plant broke; the ground behind comes into aim while the same press stays held. */
+    player.view.player.plants_felled = 1;
+    aims.plant = false;
+    check(step_at(&player, (Turn){}, 1600) && !sent.build && player.dig.aim.hits,
+          "no build when the plant breaks under a held press");
+    check(step_at(&player, (Turn){}, 2000) && !sent.build,
+          "held press strikes nothing once strike_interval_ms elapses inside strike_after_break_ms");
+    check(step_at(&player, (Turn){}, 2099) && !sent.build,
+          "held press still strikes nothing 1 ms before strike_after_break_ms ends");
+    check(step_at(&player, (Turn){}, 2100) && sent.build && sent.built.place == 0 && player.dig.asked == 3,
+          "held press resumes onto the ground behind once strike_after_break_ms has elapsed");
+
+    dig_break_press(&player.dig, false);
+    check(step_at(&player, (Turn){}, 2700) && !sent.build, "releasing stops held repeats");
+}
+
+static void check_new_press_strikes_at_once_after_plant_breaks(void)
+{
+    Player player = shown_player();
+    aims.plant = true;
+    check(step_at(&player, (Turn){}, 900) && player.dig.aim.hits_plant, "aiming at a standing plant");
+
+    dig_break_press(&player.dig, true);
+    check(step_at(&player, (Turn){}, 1000) && sent.build && sent.built.place == 2 && player.dig.asked == 1,
+          "initial press strikes the plant");
+
+    /* Plant breaks under the held press, starting the 500 ms hold pause. */
+    player.view.player.plants_felled = 1;
+    aims.plant = false;
+    check(step_at(&player, (Turn){}, 1100) && !sent.build && player.dig.aim.hits,
+          "held press pauses as the plant breaks");
+
+    /* Releasing and pressing again well inside strike_after_break_ms strikes the ground behind at once. */
+    dig_break_press(&player.dig, false);
+    dig_break_press(&player.dig, true);
+    check(step_at(&player, (Turn){}, 1120) && sent.build && sent.built.place == 0 && player.dig.asked == 2,
+          "a new press strikes the ground behind at once without waiting out the post-break pause");
+}
+
 void dig_checks(void)
 {
     check_facing_heard();
@@ -222,4 +284,6 @@ void dig_checks(void)
     check_script();
     check_refused();
     check_strike_plant();
+    check_held_break_pauses_after_plant_breaks();
+    check_new_press_strikes_at_once_after_plant_breaks();
 }

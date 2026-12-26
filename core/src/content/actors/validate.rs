@@ -285,6 +285,9 @@ impl StrikeContent {
         if !(self.interval_s > 0.0 && self.interval_s <= MAX_BASH_INTERVAL_S) {
             return Err(format!("interval_s {} is outside (0, {MAX_BASH_INTERVAL_S}]", self.interval_s));
         }
+        if !(self.after_break_s >= 0.0 && self.after_break_s <= MAX_BASH_INTERVAL_S) {
+            return Err(format!("after_break_s {} is outside [0, {MAX_BASH_INTERVAL_S}]", self.after_break_s));
+        }
         Ok(())
     }
 

@@ -1765,7 +1765,7 @@ fn plant_damage_and_player_strike_read_their_limits_from_content() {
     let bash = opt.content.world.bash.as_mut().expect("new-ground declares world.bash");
     bash.damaged_blocks = 2;
     bash.damage_lasts_s = 1;
-    opt.player_strike = Some(StrikeContent { strength: 20, interval_s: 0.2 });
+    opt.player_strike = Some(StrikeContent { strength: 20, interval_s: 0.2, after_break_s: 0.5 });
 
     let col = ColumnPos::new(0, 0);
     let (probe, _) = flat_plant_arena(&opt, [3.0, 2.001, 4.25], &[]);

@@ -1569,7 +1569,7 @@ mod tests {
         let none_bashes = bashing.clone();
         let mut striking = bashing.clone();
         striking.kinds.get_mut(&striking.player.clone()).expect("player kind").strike =
-            Some(crate::content::StrikeContent { strength: 10, interval_s: 0.5 });
+            Some(crate::content::StrikeContent { strength: 10, interval_s: 0.5, after_break_s: 0.5 });
         bashing.kinds.get_mut("mork.test:hunter").expect("a test kind").bash =
             Some(crate::content::BashContent { strength: 1, interval_s: 1.0, windup_s: 1.0 });
 

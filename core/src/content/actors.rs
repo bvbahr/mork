@@ -106,7 +106,8 @@ pub struct BashContent {
     pub windup_s: f32,
 }
 
-/// A player's bare-handed strike on a standing plant: what each strike takes off and how often it may land.
+/// A player's bare-handed strike on a standing plant: what each strike takes off, how often it may land, and how long
+/// a held break pauses on the client once a plant breaks.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StrikeContent {
@@ -115,6 +116,9 @@ pub struct StrikeContent {
     pub strength: u32,
     /// The least seconds between one player's strikes, in `(0, MAX_BASH_INTERVAL_S]` and at least one server tick.
     pub interval_s: f32,
+    /// How many seconds a held break pauses on the client after a plant breaks so the same press does not run on into
+    /// the ground behind; `0..=MAX_BASH_INTERVAL_S`, where `0` disables the pause.
+    pub after_break_s: f32,
 }
 
 /// A kind's hearing: how far a hearer takes a noise, as a share of the noise's own radius.
@@ -363,9 +367,10 @@ impl Identified for ActorsContent {
                     into.f32(*value);
                 }
             }
-            if let Some(StrikeContent { strength, interval_s }) = strike {
+            if let Some(StrikeContent { strength, interval_s, after_break_s }) = strike {
                 into.u32(*strength);
                 into.f32(*interval_s);
+                into.f32(*after_break_s);
             }
             if let Some(WanderContent { pace_m_per_s, pause_min_s, pause_max_s, radius_m }) = wander {
                 into.f32(*pace_m_per_s);

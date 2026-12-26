@@ -811,6 +811,9 @@ pub struct MorkPlayer {
     /// How the player moves, as the server last said: a mode asked for shows here once the server
     /// has granted it, and never when it denied it.
     pub mode: MorkMovementMode,
+    /// Standing plants this player has felled in this session, incremented once per confirmed
+    /// `BuildOutcome::Felled`; resets to 0 on a new session.
+    pub plants_felled: u64,
 }
 
 /// Read-only view of the core, borrowed: valid until the next pump.
@@ -3071,6 +3074,7 @@ impl CoreApi {
             BuildOutcome::Felled { seq, .. } => {
                 self.actors.keep_own_action(seq);
                 if let Some(plant) = self.struck_plants.take_in_flight(seq) {
+                    self.view.player.plants_felled = self.view.player.plants_felled.wrapping_add(1);
                     self.struck_plants.clear_plant(plant);
                     if self.aimed_plant == Some(plant) {
                         self.aimed_plant = None;
