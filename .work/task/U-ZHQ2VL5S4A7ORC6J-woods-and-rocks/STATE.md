@@ -37,7 +37,11 @@ Out:
 ## Next
 Piece 1 of `DESIGN-obstacles.md` stands on this branch and can be played: `mise run play-new-ground --fresh wood`, or `--fresh crags`. Trees and boulders stop players and zombies, near and far, are struck and felled by both, and stay felled. A struck one shows it by a patch of bare wood or fresh stone that grows with the damage.
 
-1. The owner walks in it and strikes something. One fix round on what that shows. Open questions for them: is it right that an ordinary zombie breaks a boulder but no brick wall, and that only a player's own blows mark a plant.
+1. The owner walks in it and strikes something. One fix round on what that shows. Open questions for them: is it right that an ordinary zombie breaks a boulder but no brick wall, and that only a player's own blows mark a plant. The same round takes the review of the first mends (`gpc21:/opt/coding/share/mork/woods-and-rocks/first-mends-review.md`; 2 medium, 3 low), then one check of only those repairs:
+   - medium: a held button counts its next blow from the wish and not from the input that was sent, so a blow held back by a full queue brings the next one too early and the server refuses it; the client also has to round the interval to whole ticks as the server does (`duration_ticks`);
+   - medium: a screen or panel that takes the input lets go of the held button one frame late, so one more blow can fall;
+   - low: wood or stone is told from the plant's own kind instead of from its shape's number, or a tree added later gets a stone patch;
+   - low: a column built anew keeps which of its plants were drawn in the far form, or a struck plant at 22 to 26 m jumps.
 2. `task/horde-on-facets` builds on this branch's tip (hordes that come out in a house, a tunnel or a wood); its diff comes into this branch once reviewed. It wants one more test here: a horde over a wood, no member overlapping a plant.
 3. `task/building-plans` takes this branch in, so that trees and houses stand in one world.
 4. The list below, then piece 2 of `DESIGN-obstacles.md`, before main.
@@ -48,6 +52,7 @@ Piece 1 of `DESIGN-obstacles.md` stands on this branch and can be played: `mise 
 - P8: the damage/highlight tint is tested on a copy of its formula rather than the fragment shader.
 - Siege on facets with trees near timed on the reference machine (needs a set of its own and `MORK_WORLD_ALONE` passed on by `scripts/deploy.sh`).
 - Flashlight on trees costs 1.6 ms (2.55 ms vs 0.97 ms day), worked out for every pixel; first try what the actors do, one walk from the lamp to each part.
+- A held break button lives on over a player put elsewhere by the server. Nothing does that to a living player yet; whoever adds a respawn or a teleport lets go of the button there.
 
 ## Evidence
 - The trial: `trial/woods` at `6fff852e9` (mended round 3 under `MORK_LOOK_WOOD=round3`, un-offset control under `MORK_LOOK_WOOD=round3-hard`; round 2 stays the default of `play.sh woods` from `0435ea392`, never merged). `client/look/play.sh woods list` names its places. Round-2 pictures and films: `woods-and-rocks/`; mended round-3 warm-day comparisons (7 PNGs): `woods-and-rocks/round-3/`; exact rule: `woods-and-rocks/rule.rs.txt`.
