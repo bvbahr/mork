@@ -36,10 +36,10 @@ Out:
   - On a running server a character stays in the world while its player is away. In a room that is locked, it and what is in the room are left alone. Elsewhere it can be robbed, and what it left outside can be taken. It is never killed while its player is away. This is more than task/leave-and-rejoin (U-UGJG5DT4R5HDMPDT) covers, which takes a leaving player out of the world cleanly, and it is designed together with the save's shapes for property.
 
 ## Next
-PLAN.md (the order of work) and DESIGN.md (what the save remembers of persons, goods and work) are written, and the
-findings of their first review are worked in; a second look at the changes is under way. After it: the order is agreed
-with the two other leads, slice/buildings' lead is asked for spots and rooms in the plans' format, and slices 1 and 3 get
-their own designs. Nothing compiles before milestone/horde is finished.
+PLAN.md (the order of work) and DESIGN.md (what the save remembers of persons, goods and work) are written and reviewed
+three times; the last five findings are worked in and were not looked at again. The two other leads have the order and
+are asked whether they agree. Then slices 1 and 3 get their own designs, and slice/buildings' lead is asked for spots and
+rooms in the plans' format. Nothing compiles before milestone/horde is finished.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

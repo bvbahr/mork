@@ -20,14 +20,14 @@ cleared its own list of faults.
 | 5 | word-of-mouth | frontier | 4 | 2 | none |
 | 6 | use-and-ask | frontier | 5 | 2 | none |
 | 7 | spots | depth | 1 | 2 | slice/buildings; the new ground on main, with roads the server can ask for |
-| 8 | first-step | frontier | 6, 7 | 1, 3 | clothed persons (milestone/own-art) |
+| 8 | first-step | frontier | 6, 7 | 1, 3 | the buildings' new look, approved by the owner; clothed persons, which no unit makes yet (milestone/own-art) |
 | 9 | trade-and-jobs | frontier | 6 | 2 | none |
-| 10 | away | depth | 6 | 2 | task/leave-and-rejoin; slice/doors |
-| 11 | second-step | frontier | 8, 9, 10 | 1, 3 | none |
-| 12 | harm | frontier | 9, 10 | 1, 2 | shares its rule of death with milestone/survival-loop |
+| 10 | away | depth | 9 | 2 | task/leave-and-rejoin; slice/doors |
+| 11 | second-step | frontier | 8, 10 | 1, 3 | none |
+| 12 | harm | frontier | 10 | 1, 2 | shares its rule of death with milestone/survival-loop |
 | 13 | wheels | frontier | 11 | 1, 2, 3 | milestone/vehicles: the engine decision, a car that drives |
 | 14 | sides | frontier | 12, 13 | 1, 2 | none |
-| 15 | making | depth | 10, 14 | 1, 2 | none |
+| 15 | making | depth | 14 | 1, 2 | none |
 | 16 | whole-version | frontier | 15 | 1, 2, 3 | none |
 
 A slice's "Done when" asks for nothing that a slice outside its "After" builds. Each slice is opened as a unit when its
@@ -40,7 +40,7 @@ time (the host's `parallel`).
 |---|---|---|
 | 1. A few persons go about a day on a small course; one leaves, comes back, and the day went on | 1 | not begun |
 | 2. A load doesn't arrive, somebody's day changes, and somebody can say why | 2 to 6 | not begun |
-| 3. The same at full size, on the new ground: **the owner plays the game's first step** | 7, 8 | waits for the new ground |
+| 3. The same at full size, on the new ground: **the owner plays the game's first step** | 7, 8 | waits for the new ground and its houses |
 | 4. A job taken before somebody else takes it, paid, and money spent, on the small course | 9 | not begun |
 | 5. **The owner plays the second step** | 10, 11 | not begun |
 | 6. A car found, loaded and driven: **the third step** | 13 | waits for milestone/vehicles |
@@ -169,8 +169,9 @@ Done when:
 - With one person's memory full, the least weighty word goes. With the deeds' table full, what goes is what DESIGN.md
   says, no word names a deed that isn't there, and whoever lost their story still gives their reason.
 - Goods taken from one holder a hundred times take one row, keep saying whose they are when they are swapped for other
-  goods, in a chest, over a save and an end, and stop at content's time after the last. Taken from two holders they take
-  two rows. Back with whose they are, they are just theirs.
+  goods, in a chest, over a save and an end, and stop at content's time after the last. Two lots of them put together in
+  either order stop at the same time. Taken from two holders they take two rows. Back with whose they are, they are just
+  theirs.
 - A deed seen by a body and the same deed settled out of sight reach the same number of persons, within the slice's
   bounds.
 
@@ -199,14 +200,15 @@ Goal: a building's plan says where the bed, the counter and the board are, and w
 
 Done when:
 - Every spot of every plan can be reached on foot from outside, both ways, by the check that already walks the plans.
-- A spot's name is the same after a restart, on every platform, and whichever square is asked for first.
+- A spot's name is the same after a restart, on every platform, and whichever square is asked for first. A generator that
+  lists a square's buildings in another order fails the test that pins its version.
 - A plan with two spots on one cell, a spot nobody can stand at or a room with a gap is refused at load by name.
 - A save made before a hand-placed spot was moved, renamed or taken away is refused, and one made before its hours were
   changed isn't.
 - The road from a place to the next, and from the road to a door, can be asked for as a line, and a person walks it.
 
-Steps: agreed with the lead of slice/buildings first: spots and rooms in the plans' format, and who builds the server's
-way to ask for roads.
+Steps: agreed with the lead of slice/buildings first: spots and rooms in the plans' format, which needs the format and
+not the new look. Who builds the server's way to ask for roads is settled with the lead of the ground's map.
 
 ## 8. first-step: the first version's size on the new ground [1, 3]
 
@@ -234,7 +236,7 @@ Done when:
   otherwise or sold. The same pair for a job about a person, for one about a thing, and with both on one tick.
 - One taker has two jobs for the same goods from one giver, one done and one lapsed, with part of the goods stolen from
   them. Each settlement touches its own goods, and the stolen ones are the giver's wherever they turn up.
-- A fee, a recipe and an amount are changed in the content while a job is open: the save loads, and the job pays what
+- A fee and an amount are changed in the content while a job is open: the save loads, and the job pays what
   was agreed.
 - In a pair of runs a shelf is emptied. A job for it appears in that one, and the shelf is full again within the time
   the test content allows.
@@ -264,8 +266,11 @@ Done when:
 - A player who leaves and rejoins at every step of a tick, onto the old seat, another seat, and beside another player,
   has one body, and the same one if it was out.
 - After a restart the character is where it was, with what it had, before anybody has joined.
-- A player builds at, over and around one who lies there, away and with nobody near in between: it doesn't move. With a
-  job, a debt and a claim running out meanwhile, nothing leaves the locked room or the character.
+- A player builds at, over and around one who lies there, away and with nobody near in between: it doesn't move. The
+  same with as many bodies out as there may be, so that it has none.
+- With a job, a debt and a claim running out meanwhile, nothing leaves the locked room or the character. Goods for a job
+  that its taker left in the room of somebody who is away can't be handed over while they lie there, and lie there still
+  when the job has lapsed.
 - At the return the player is told what was taken off the character, up to the bound, and how much more there was. They
   are not told who it was, nor of anything that happened elsewhere.
 - With every seat taken, absent characters take none, and neither the actors' table nor a tick pays for one nobody is
@@ -341,8 +346,9 @@ Goal: goods are turned into others by hand, at a spot, for a time.
 
 Done when:
 - What goes in and comes out is in the book by content's ways.
-- A work meets a leaving, a restart, a breaking off and a death, each at its start, in the middle and when it is done.
-  Each time its goods are where DESIGN.md says, once, and the time left is what it was.
+- A work meets a leaving, a restart and a death, each at its start, in the middle and when it is done. Each time its
+  goods are where DESIGN.md says, once, and the time left is what it was. It can be broken off at its start and in the
+  middle, and what went in comes back. Once done it can only be emptied, and gives what was made.
 - A finished work with the stacks' table full, and one whose maker is at their limit, waits and is emptied later. One
   whose maker is dead is emptied by somebody else, and its spot can be used again.
 - A scripted player earns a set sum with it on the real server.

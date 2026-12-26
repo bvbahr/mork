@@ -126,9 +126,10 @@ written down.
   holder's
 
 The job and the person belong to the mark. So what is fetched for two jobs is two rows, and so is what was taken from
-two persons. Under one mark a holder has at most one stack of an item: what is taken from the same person later is
-added to the first and carries the later time and deed. A hundred small thefts take one row, and each is still a deed
-of its own. Where goods are asked for, the mark is named with them: nobody sells another's goods by mistake.
+two persons. Under one mark a holder has at most one stack of an item: what is taken from the same person later is added
+to the first. Wherever two such stacks meet, in whichever order, the later of the two times counts, with its deed. A
+hundred small thefts take one row, and each is still a deed of its own. Where goods are asked for, the mark is named
+with them: nobody sells another's goods by mistake.
 
 What becomes of a mark when goods change hands is one rule for theft, sale and gift:
 - *Entrusted* goods stay so while they are on the taker, or in a thing or at a spot where the taker put them. With
@@ -179,7 +180,9 @@ taking.
 - A **room** is what a door can lock. A plan says which cells are one, or content does for a hand-built course.
 - **Their names.** In a plan: the map's square, the building in it, and the spot or room in its plan. A place's square
   never moves, and what a square holds follows from the seed and the content (D-TE7AWNQDQ62GY3AB). A save brings its
-  own seeds, and is refused under another generator or another structure. By hand: content's key. Key and place are
+  own seeds, and is refused under another generator or another structure. So the building may be named by its place in
+  the square's list, as long as the golden test that pins `WORLDGEN_VERSION` covers those lists. Spot and room are
+  given in the plan's own cells, before it is turned, mirrored or stretched. By hand: content's key. Key and place are
   structure then, as goods and claims hang on them.
 
 On main there are no plans yet, so the first slices use only spots and rooms placed by hand. The type has both forms
@@ -221,7 +224,9 @@ Only persons run by rules hold words. A player remembers for themself.
   | giver gone | stays with the giver's goods | the holder's own |
   | nothing left to do: what it is about is gone | back to the giver | as with "too late" |
 
-  The settlement finds what was entrusted by the job's number, wherever it lies.
+  A job is *done* only by its taker at the place where it is to be done, with all its goods at hand: on them, or in the
+  thing they came with. So this ending moves nothing that lies elsewhere. The other endings find the goods by the job's
+  number wherever they lie, and change only the mark.
 - **What a job is about can go:** a debt that is paid or sold, a thing that is no more, a person who dies or whose body
   goes. *Doing the job comes first.* Content says for each kind what counts as doing it. The function that takes the
   target away asks of each job about it whether this very thing, done by its taker, was the job. If so it is done, and
@@ -306,12 +311,13 @@ knowing yet is still a player who is there. That task takes the actor out. This 
   it for days.
 - *Leaving in a fight* needs no rule of its own: who pulls the plug can be struck down and robbed, and keeps their life.
 - *It stays exactly where it is.* Others pass through the body, so it bars no way. Nobody can build into its place,
-  which today they could: whoever is near enough to build is near enough for the body to be out. And coming out never
-  moves it. So nothing can shift it out of its room.
+  which today they could. An edit asks the rows for that and not the bodies, as there may be more characters near than
+  may have one. And coming out never moves it. So nothing can shift it out of its room.
 - *What ends by itself still ends.* The exchange asks whether something is left alone, a settlement doesn't: that is
   about being taken from, not about a debt or a job of one's own. No settlement takes anything out of a protected room
-  or off an absent character. When a job lapses, its goods stay where they are under another mark. The one exception is
-  replacement at a full table, which ends the whole character by the owner's earlier rule (D-U5OHKI2VEOLJ6MUD).
+  or off an absent character. A job is done only with goods its taker has at hand, and any other ending leaves them
+  where they lie, under another mark. The one exception is replacement at a full table, which ends the whole character
+  by the owner's earlier rule (D-U5OHKI2VEOLJ6MUD).
 - *Debts and rent run on,* and are owed at the return. A claim doesn't lapse while its player is away: the answer sets
   no limit in time. Content bounds how many rooms one character may have, so an absent one can't hold more.
 - *What was done to it* is told at the return: what was taken off it, and blows. The characters' row keeps the newest
