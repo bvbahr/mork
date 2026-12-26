@@ -518,6 +518,10 @@ fn save_and_fresh_start_mid_unfold_before_widen_and_before_only_legal_spot() {
     let after = block2.sim.herds.as_ref().expect("herds").rows[0].search;
     assert!(after.turn > before.turn, "saved cursor past shrunk radius wraps and turns the spiral");
 
+    assert_last_served_round_trips_across_save(shared, hunter);
+}
+
+fn assert_last_served_round_trips_across_save(shared: &SharedContent, hunter: u8) {
     // Round-robin turn order (`last_served`) survives a save and fresh start: with two active
     // herds and one free mob slot, herd 1 takes the slot before the save and herd 2 takes the
     // next slot freed after reopening.
@@ -1407,7 +1411,7 @@ fn demo_hordes_first_way_is_walkable_from_every_seat_and_unfolds_on_laid_ground(
     let worldgen = shared.worldgen();
     let blocks = shared.table();
     let seed = config.world.terrain_seed;
-    let seats = i32::try_from(config.capacity.players).expect("small player count");
+    let player_count = i32::try_from(config.capacity.players).expect("small player count");
     let first = local
         .herd_seeds
         .iter()
@@ -1419,7 +1423,7 @@ fn demo_hordes_first_way_is_walkable_from_every_seat_and_unfolds_on_laid_ground(
     let horde_vox = (x_m * 2, z_m * 2);
     let player_half_w = shared.actors().habitus_table().player().radius;
 
-    assert_way_and_circle_walkable(worldgen, &blocks, seed, &config.players, seats, horde_vox, player_half_w);
+    assert_way_and_circle_walkable(worldgen, &blocks, seed, &config.players, player_count, horde_vox, player_half_w);
 
     // Every zombie of the first horde unfolds on the laid ground at `PointReader::ground_height`.
     let mut options = build_options(&shared, |content| {
@@ -1433,12 +1437,12 @@ fn demo_hordes_first_way_is_walkable_from_every_seat_and_unfolds_on_laid_ground(
     let first_seed = place_seed(first.kind, first.min_count, x_m, z_m);
     let mut block = new_block(&shared, &options, &[first_seed]);
     let mut reader = PointReader::new(worldgen, seed);
-    let p_x = (f64::from(config.players.spawn_x) + 0.5) * f64::from(VOXEL_METRES);
+    let player_x = (f64::from(config.players.spawn_x) + 0.5) * f64::from(VOXEL_METRES);
     // Stand 150 m north of the horde: inside unfold reach (160 m) and past interest reach (96 m).
-    let p_z = f64::from(z_m) - 150.0;
-    let p_vz = (z_m - 150) * 2;
-    let p_y = f64::from(reader.ground_height(config.players.spawn_x, p_vz) + 1) * f64::from(VOXEL_METRES);
-    spawn_player_at(&mut block, MorkPosition::at_metres([p_x, p_y, p_z]).expect("in world"));
+    let player_z = f64::from(z_m) - 150.0;
+    let north_z_vox = (z_m - 150) * 2;
+    let player_y = f64::from(reader.ground_height(config.players.spawn_x, north_z_vox) + 1) * f64::from(VOXEL_METRES);
+    spawn_player_at(&mut block, MorkPosition::at_metres([player_x, player_y, player_z]).expect("in world"));
 
     for _ in 0..80 {
         block.sim.step_herds(&block.shared);
