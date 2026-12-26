@@ -19,6 +19,7 @@ While CI runs on a merge, 14 to 23 minutes, `integrate` holds the main checkout:
 
 ## Scope
 In: the wait and the log record in `integrate`; what counts as the same code for a reused gate; a counted run on the measuring host in place of the local `mise run test`.
+Also in, from B-Y6HVTY7KHMN6UZE2, dropped into this unit: a project log without its last newline is refused before the push; AGENTS.md says who writes a review's record; `integrate` pushes to `github` itself (that item said one push to origin reaches both, but in this clone origin is gitea alone).
 Out: how long CI takes; pruning a branch whose records differ from main's. It stays kept and reported, as before: whether main holds all of a branch's records was got wrong twice (a renamed file), and a wrong answer deletes them.
 
 ## Context & constraints
@@ -28,9 +29,7 @@ Out: how long CI takes; pruning a branch whose records differ from main's. It st
 - Support work: it takes the lead's one compiling place only between two steps of the horde.
 
 ## Next
-Designed anew and simpler, then reviewed once, since the owner chose the wider goal on 2026-12-26 (shelf sheet drive-calls/2026-12-26-open-questions, main-during-ci = original-goal): "look; this is pre-pre-alpha level project. Things are allowed to break - it's even expected". The lead reads that as leave for main to be red for a while, so nothing waits for a run to end, and most of what the first attempt had to guard falls away: it kept the checkout free while it went on holding the merge open.
-
-The way to try first: push the merge, find its run, write the log record with that run's number at once and push it. The outcome is asked for later, by the next `integrate` and by `integrate cadence`, which name a run that ended red until a record answers it. The branch goes as soon as its tip is proved to be in main, whatever CI says later.
+DESIGN.md is written (2026-12-26). Next is its one review, by the reviewer role, when one of the lead's two places is free; then step 1 is built between two steps of the horde.
 
 The first attempt (e2e10e12f) was never compiled or pushed and is with the account that wrote it. Its reviews, main-free-*.md among the shelf's briefs, say what such a change gets wrong: a merge counted twice, a test that does not break off the run it means to.
 
