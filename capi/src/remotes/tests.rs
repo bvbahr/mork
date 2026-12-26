@@ -2179,112 +2179,663 @@ fn drawn_ground_height(ground: &FacetGround, habitus: &MorkHabitus, at: MorkPosi
     height(hit)
 }
 
-/// Disproval bound (brief): a walking zombie's drawn feet stay within 5 cm (`0.05 m`) of the drawn
-/// ground at every 60 Hz frame on a 30-degree slope at 3 m/s with 2 words/s (every 15 ticks at
-/// 30 Hz), both uphill and downhill, with horizontal carry bit-for-bit untouched and zero
-/// per-frame heap allocations.
-#[test]
-fn walking_zombie_feet_stay_within_5cm_of_30_degree_slope_at_3_mps_and_2_words_per_s() {
+/// Rendered position of `handle` from `table`'s last pumped `placements()` row.
+fn rendered_position(table: &Table<'_>, handle: MorkActorHandle) -> MorkPosition {
+    let row = table.row_handles().iter().position(|&h| h == handle).expect("actor has a pumped placement row");
+    CAMERA.moved(table.placements()[row].offset).expect("rendered position valid")
+}
+
+struct SlopeWalkCase {
+    label: &'static str,
+    start_xz: [f32; 2],
+    yaw: u16,
+    vel_xz: [f32; 2],
+    base_vox_y: f64,
+    grad_xz: [f64; 2],
+}
+
+fn run_slope_walk_case(
+    case: &SlopeWalkCase,
+    kind: u8,
+    walk_habitus: &MorkHabitus,
+    rigs: &Rigs<'_>,
+    table: &mut Table<'_>,
+    free_table: &mut Table<'_>,
+) -> f32 {
     use mork_core::movement::{FULL_INPUT, MoveInput};
     use mork_test_support::{thread_allocations, thread_live_bytes};
 
-    const LIMIT_M: f32 = 0.05;
-    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("base content");
-    let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("zombie");
-    let base_habitus = *shared.actors().habitus_table().of(kind).expect("zombie habitus");
-    let walk_habitus = MorkHabitus { walk_speed: 3.0, ..base_habitus };
-    let reach = facets::Reach::of(&walk_habitus, SHIPPED_TICK_HZ, facets::Limit::walk());
-    let tan30 = 30.0_f64.to_radians().tan();
     let hz = SHIPPED_TICK_HZ;
     let fps = 60_u16;
     let dt = 1.0 / f32::from(fps);
     let word_gap_ticks = hz / 2; // 2 words/s = every 15 ticks at 30 Hz
     let total_ticks = 90_u32; // 3.0 s = 9 m along the 30-degree slope
+    let reach = facets::Reach::of(walk_habitus, hz, facets::Limit::walk());
+
+    let [start_x, start_z] = case.start_xz;
+    let [vx0, vz0] = case.vel_xz;
+    let [gx, gz] = case.grad_xz;
+    let ox = f64::from(start_x / VOXEL_METRES);
+    let oz = f64::from(start_z / VOXEL_METRES);
+    let base_vox_y = case.base_vox_y;
+    let height_vox = move |vx: f64, vz: f64| base_vox_y + gx * (vx - ox) + gz * (vz - oz);
+    let ground = FacetGround::around_camera(height_vox);
+    let mut sim_cells = facets::Cells::new(facets::Limit::walk());
+    #[allow(clippy::cast_possible_truncation)]
+    let approx_y = (base_vox_y as f32) * VOXEL_METRES;
+    let start_probe = MorkPosition { chunk: CAMERA.chunk, offset: [start_x, approx_y, start_z] };
+    let start_y = drawn_ground_height(&ground, walk_habitus, start_probe);
+    let mut state = ActorState {
+        position: MorkPosition { chunk: CAMERA.chunk, offset: [start_x, start_y, start_z] },
+        velocity: [vx0, 0.0, vz0],
+        grounded: true,
+        ..ActorState::default()
+    };
+    let input = MoveInput { forward: FULL_INPUT, yaw: case.yaw, ..MoveInput::neutral() };
+    let mut ticks = Vec::with_capacity(total_ticks as usize + 1);
+    ticks.push(state);
+    for _ in 0..total_ticks {
+        state = facets::step(&mut sim_cells, &reach, &state, input, &ground, &mut ());
+        assert!(state.grounded, "{}: sim zombie must stay grounded on 30-degree slope", case.label);
+        ticks.push(state);
+    }
+
+    let mut remotes = eased_with(SHIPPED_EASING, hz);
+    remotes.set_faceted(true);
+    let mut straight = eased_with(SHIPPED_EASING, hz);
+    straight.set_faceted(true);
+
+    let first = ActorWire { id: 1, incarnation: 1, kind, state: ticks[0], ..ActorWire::default() };
+    remotes.follow(rigs, table, &[ToldActor { wire: first, silent: 0 }], 1, OWN, Some(&ground));
+    straight.follow(rigs, free_table, &[ToldActor { wire: first, silent: 0 }], 1, OWN, None::<&FacetGround>);
+
+    let (allocs_before, live_before) = (thread_allocations(), thread_live_bytes());
+    let mut worst_m = 0.0_f32;
+    let mut last_tick_heard = 0_u32;
+    for frame in 1..=(total_ticks * u32::from(fps) / hz) {
+        let tick = frame * hz / u32::from(fps);
+        if tick > last_tick_heard && tick.is_multiple_of(word_gap_ticks) {
+            last_tick_heard = tick;
+            let wire = ActorWire { id: 1, incarnation: 1, kind, state: ticks[tick as usize], ..ActorWire::default() };
+            let told = [ToldActor { wire, silent: 0 }];
+            remotes.follow(rigs, table, &told, u64::from(tick) + 1, OWN, Some(&ground));
+            straight.follow(rigs, free_table, &told, u64::from(tick) + 1, OWN, None::<&FacetGround>);
+        }
+        advance_over(&mut remotes, rigs, table, dt, &ground);
+        advance(&mut straight, rigs, free_table, dt);
+
+        let handle = entry(&remotes, 1).handle;
+        let carried = table.position_of(handle).expect("carried");
+        let baseline = free_table.position_of(entry(&straight, 1).handle).expect("straight");
+        assert_eq!(carried, baseline, "{} frame {frame}: carried body position must stay un-mutated", case.label);
+
+        let rendered = rendered_position(table, handle);
+        let [rel_x, _, rel_z] = MorkPosition { chunk: CAMERA.chunk, offset: [0.0; 3] }.to(&rendered);
+        #[allow(clippy::cast_possible_truncation)]
+        let plane_y = (height_vox(f64::from(rel_x / VOXEL_METRES), f64::from(rel_z / VOXEL_METRES))
+            * f64::from(VOXEL_METRES)) as f32;
+        worst_m = worst_m.max((height(rendered) - plane_y).abs());
+    }
+    assert_eq!(thread_allocations(), allocs_before, "{}: faceted walk allocates nothing per frame", case.label);
+    assert_eq!(thread_live_bytes(), live_before, "{}: faceted walk grows no heap", case.label);
+    eprintln!("{} 30deg @ 3 m/s, 2 words/s: worst middle-to-plane distance = {:.2} cm", case.label, worst_m * 100.0);
+
+    remotes.follow(rigs, table, &[], u64::from(total_ticks) + 2, OWN, Some(&ground));
+    straight.follow(rigs, free_table, &[], u64::from(total_ticks) + 2, OWN, None::<&FacetGround>);
+    worst_m
+}
+
+/// Disproval bound (brief): a walking zombie's rendered middle stays within 5 cm (`0.05 m`) of the
+/// laid-out analytical 30-degree slope plane at every 60 Hz frame at 3 m/s with 2 words/s (every
+/// 15 ticks at 30 Hz), straight uphill, straight downhill, and at a 45-degree slant, while
+/// horizontal carry stays bit-for-bit untouched, the carried body position stays un-lowered, and
+/// zero heap allocations happen per frame.
+#[test]
+fn walking_zombie_feet_stay_within_5cm_of_30_degree_slope_at_3_mps_and_2_words_per_s() {
+    const LIMIT_M: f32 = 0.05;
+    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("base content");
+    let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("zombie");
+    let base_habitus = *shared.actors().habitus_table().of(kind).expect("zombie habitus");
+    let walk_habitus = MorkHabitus { walk_speed: 3.0, ..base_habitus };
+    let tan30 = 30.0_f64.to_radians().tan();
+    let inv_sqrt2 = std::f64::consts::FRAC_1_SQRT_2;
+
+    let cases = [
+        SlopeWalkCase {
+            label: "uphill",
+            start_xz: [1.0, 4.0],
+            yaw: 16384,
+            vel_xz: [3.0, 0.0],
+            base_vox_y: 2.0,
+            grad_xz: [tan30, 0.0],
+        },
+        SlopeWalkCase {
+            label: "downhill",
+            start_xz: [1.0, 4.0],
+            yaw: 16384,
+            vel_xz: [3.0, 0.0],
+            base_vox_y: 14.0,
+            grad_xz: [-tan30, 0.0],
+        },
+        SlopeWalkCase {
+            label: "diagonal uphill 45",
+            start_xz: [1.0, 1.0],
+            yaw: 8192,
+            vel_xz: [2.121_320_3, 2.121_320_3],
+            base_vox_y: 2.0,
+            grad_xz: [tan30 * inv_sqrt2, tan30 * inv_sqrt2],
+        },
+        SlopeWalkCase {
+            label: "diagonal downhill 45",
+            start_xz: [1.0, 1.0],
+            yaw: 8192,
+            vel_xz: [2.121_320_3, 2.121_320_3],
+            base_vox_y: 14.0,
+            grad_xz: [-tan30 * inv_sqrt2, -tan30 * inv_sqrt2],
+        },
+        SlopeWalkCase {
+            label: "slant 45 across",
+            start_xz: [1.0, 1.0],
+            yaw: 8192,
+            vel_xz: [2.121_320_3, 2.121_320_3],
+            base_vox_y: 2.0,
+            grad_xz: [tan30, 0.0],
+        },
+    ];
 
     with_tables(|rigs, table, free_table, _| {
         let mut worst_overall = 0.0_f32;
-        for (label, sign, base_vox_y) in [("uphill", 1.0_f64, 2.0_f64), ("downhill", -1.0_f64, 14.0_f64)] {
-            let ground = FacetGround::around_camera(|vx, _| base_vox_y + sign * (vx - 2.0) * tan30);
-            let mut sim_cells = facets::Cells::new(facets::Limit::walk());
-            let start_x = 1.0_f32;
-            #[allow(clippy::cast_possible_truncation)]
-            let approx_y = (base_vox_y as f32) * VOXEL_METRES;
-            let start_probe = MorkPosition { chunk: CAMERA.chunk, offset: [start_x, approx_y, 4.0] };
-            let start_y = drawn_ground_height(&ground, &walk_habitus, start_probe);
-            let mut state = ActorState {
-                position: MorkPosition { chunk: CAMERA.chunk, offset: [start_x, start_y, 4.0] },
-                velocity: [3.0, 0.0, 0.0],
-                grounded: true,
-                ..ActorState::default()
-            };
-            let input = MoveInput { forward: FULL_INPUT, yaw: 16384, ..MoveInput::neutral() };
-            let mut ticks = Vec::with_capacity(total_ticks as usize + 1);
-            ticks.push(state);
-            for _ in 0..total_ticks {
-                state = facets::step(&mut sim_cells, &reach, &state, input, &ground, &mut ());
-                assert!(state.grounded, "{label}: sim zombie must stay grounded on 30-degree slope");
-                ticks.push(state);
-            }
-
-            let mut remotes = eased_with(SHIPPED_EASING, hz);
-            remotes.set_faceted(true);
-            // Reference straight-carry remotes with no terrain to verify horizontal X/Z stays bit-for-bit identical.
-            let mut straight = eased_with(SHIPPED_EASING, hz);
-            straight.set_faceted(true);
-
-            let first = ActorWire { id: 1, incarnation: 1, kind, state: ticks[0], ..ActorWire::default() };
-            remotes.follow(rigs, table, &[ToldActor { wire: first, silent: 0 }], 1, OWN, Some(&ground));
-            straight.follow(rigs, free_table, &[ToldActor { wire: first, silent: 0 }], 1, OWN, None::<&FacetGround>);
-
-            let (allocs_before, live_before) = (thread_allocations(), thread_live_bytes());
-            let mut worst_m = 0.0_f32;
-            let mut last_tick_heard = 0_u32;
-            for frame in 1..=(total_ticks * u32::from(fps) / hz) {
-                let tick = frame * hz / u32::from(fps);
-                if tick > last_tick_heard && tick.is_multiple_of(word_gap_ticks) {
-                    last_tick_heard = tick;
-                    let wire =
-                        ActorWire { id: 1, incarnation: 1, kind, state: ticks[tick as usize], ..ActorWire::default() };
-                    let told = [ToldActor { wire, silent: 0 }];
-                    remotes.follow(rigs, table, &told, u64::from(tick) + 1, OWN, Some(&ground));
-                    straight.follow(rigs, free_table, &told, u64::from(tick) + 1, OWN, None::<&FacetGround>);
-                }
-                advance_over(&mut remotes, rigs, table, dt, &ground);
-                advance(&mut straight, rigs, free_table, dt);
-
-                let drawn = table.position_of(entry(&remotes, 1).handle).expect("drawn");
-                let baseline = free_table.position_of(entry(&straight, 1).handle).expect("straight");
-                assert_eq!(
-                    (drawn.chunk[0], drawn.offset[0].to_bits(), drawn.chunk[2], drawn.offset[2].to_bits()),
-                    (baseline.chunk[0], baseline.offset[0].to_bits(), baseline.chunk[2], baseline.offset[2].to_bits()),
-                    "{label} frame {frame}: horizontal carry X/Z must stay bit-for-bit untouched",
-                );
-
-                let drawn_y = height(drawn);
-                let ground_y = drawn_ground_height(&ground, &walk_habitus, drawn);
-                let off_m = (drawn_y - ground_y).abs();
-                worst_m = worst_m.max(off_m);
-            }
-            assert_eq!(thread_allocations(), allocs_before, "{label}: faceted walk allocates nothing per frame");
-            assert_eq!(thread_live_bytes(), live_before, "{label}: faceted walk grows no heap");
-            eprintln!("{label} 30deg @ 3 m/s, 2 words/s: worst feet distance = {:.2} cm", worst_m * 100.0);
+        for case in &cases {
+            let worst_m = run_slope_walk_case(case, kind, &walk_habitus, rigs, table, free_table);
             worst_overall = worst_overall.max(worst_m);
-
-            // Clean both tables before next direction.
-            remotes.follow(rigs, table, &[], u64::from(total_ticks) + 2, OWN, Some(&ground));
-            straight.follow(rigs, free_table, &[], u64::from(total_ticks) + 2, OWN, None::<&FacetGround>);
         }
         assert!(
             worst_overall <= LIMIT_M,
-            "walking zombie feet were {:.2} cm off the 30-degree slope (limit {:.1} cm)",
+            "walking zombie rendered middle was {:.2} cm off the 30-degree slope plane (limit {:.1} cm)",
             worst_overall * 100.0,
             LIMIT_M * 100.0,
         );
     });
 }
 
-/// Walking remotes on faceted ground drop onto a floor dug a moment ago and stay below a tunnel
-/// roof on a slope.
+/// Centre-of-body lowering applies only on continuous walkable slanted natural facets: standing on
+/// a roof (`Face::Cube`) or a dug pit rim (`Face::Cut`) leaves the figure un-lowered.
+#[test]
+fn faceted_slope_lowering_spares_roofs_and_pit_rims() {
+    use mork_core::movement::facets::Mark;
+
+    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("base content");
+    let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("zombie");
+    let habitus = *shared.actors().habitus_table().of(kind).expect("zombie habitus");
+    let dt = 1.0 / 60.0;
+    let base_chunk = ChunkPos::new(CAMERA.chunk[0], CAMERA.chunk[1], CAMERA.chunk[2]);
+    let tan30 = 30.0_f64.to_radians().tan();
+
+    with_tables(|rigs, table, _, _| {
+        // 1. Roof (`Mark::Whole`) above a 30-degree slope: standing on the roof does NOT sink into the slope.
+        let mut roof_ground = FacetGround::around_camera(|vx, _| 4.0 + (vx - 6.0) * tan30);
+        let rcg = roof_ground.chunks.get_mut(&base_chunk).expect("base chunk");
+        for vx in 6..=10 {
+            for vz in 6..=10 {
+                rcg.set_mark([vx, 6, vz], Some(Mark::Whole)); // top at y = 3.5 m
+            }
+        }
+        let mut remotes = eased_with(SHIPPED_EASING, SHIPPED_TICK_HZ);
+        remotes.set_faceted(true);
+        let on_roof = standing(kind, 4.0, 3.5);
+        remotes.follow(rigs, table, &[ToldActor { wire: on_roof, silent: 0 }], 1, OWN, Some(&roof_ground));
+        for _ in 0..15 {
+            advance_over(&mut remotes, rigs, table, dt, &roof_ground);
+        }
+        let roof_y = height(rendered_position(table, entry(&remotes, 1).handle));
+        assert!((roof_y - 3.5).abs() < 0.005, "actor on roof must stay at 3.5 m, got {roof_y}");
+
+        // 2. Dug pit rim on a 30-degree slope: uphill edge on natural slope, centre over dug pit -> no lowering.
+        let mut rim_ground = FacetGround::around_camera(|vx, _| 6.0 + (vx - 8.0) * tan30);
+        let pcg = rim_ground.chunks.get_mut(&base_chunk).expect("base chunk");
+        for vx in 5..=7 {
+            for vz in 5..=10 {
+                pcg.set_mark([vx, 5, vz], Some(Mark::Nothing));
+                pcg.set_mark([vx, 6, vz], Some(Mark::Nothing));
+            }
+        }
+        let rim_x = 3.85_f32;
+        let rim_box_y =
+            drawn_ground_height(&rim_ground, &habitus, MorkPosition { chunk: CAMERA.chunk, offset: [rim_x, 3.0, 4.0] });
+        let on_rim = standing(kind, rim_x, rim_box_y);
+        remotes.follow(rigs, table, &[], 2, OWN, Some(&rim_ground));
+        remotes.follow(rigs, table, &[ToldActor { wire: on_rim, silent: 0 }], 3, OWN, Some(&rim_ground));
+        for _ in 0..15 {
+            advance_over(&mut remotes, rigs, table, dt, &rim_ground);
+        }
+        let rim_rendered_y = height(rendered_position(table, entry(&remotes, 1).handle));
+        assert!(
+            (rim_rendered_y - rim_box_y).abs() < 0.005,
+            "actor on pit rim must stay at box height {rim_box_y}, got {rim_rendered_y}",
+        );
+    });
+}
+
+/// Landing on and jumping off a 30-degree slope eases centre lowering over ~0.1 s without jerking,
+/// and the own first-person camera/row stays bit-for-bit untouched.
+#[test]
+fn faceted_slope_lowering_eases_landing_takeoff_and_spares_first_person() {
+    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("base content");
+    let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("zombie");
+    let habitus = *shared.actors().habitus_table().of(kind).expect("zombie habitus");
+    let dt = 1.0 / 60.0;
+    let tan30 = 30.0_f64.to_radians().tan();
+
+    with_tables(|rigs, table, free_table, doll_kind| {
+        let slope = FacetGround::around_camera(|vx, _| 6.0 + (vx - 8.0) * tan30);
+        let box_y =
+            drawn_ground_height(&slope, &habitus, MorkPosition { chunk: CAMERA.chunk, offset: [4.0, 3.0, 4.0] });
+        let plane_y = 3.0_f32;
+        let mut remotes = eased_with(SHIPPED_EASING, SHIPPED_TICK_HZ);
+        remotes.set_faceted(true);
+
+        // Spawn airborne just above the slope so it lands via `carry_fallen_faceted` with slope_drop == 0.
+        let air = falling(kind, 4.0, box_y + 0.02, [0.0, -1.0, 0.0]);
+        remotes.follow(rigs, table, &[ToldActor { wire: air, silent: 0 }], 1, OWN, Some(&slope));
+        for _ in 0..4 {
+            advance_over(&mut remotes, rigs, table, dt, &slope);
+        }
+        let before_land = height(rendered_position(table, entry(&remotes, 1).handle));
+        assert!((before_land - box_y).abs() < 0.02, "airborne landing stops at box_y {box_y}, got {before_land}");
+
+        // Server now tells grounded on the 30-degree slope -> lowering eases in gradually, not in one frame.
+        let landed = standing(kind, 4.0, box_y);
+        remotes.follow(rigs, table, &[ToldActor { wire: landed, silent: 0 }], 2, OWN, Some(&slope));
+        advance_over(&mut remotes, rigs, table, dt, &slope);
+        let drop_f1 = box_y - height(rendered_position(table, entry(&remotes, 1).handle));
+        assert!(
+            drop_f1 > 0.01 && drop_f1 < 0.06,
+            "landing frame 1 eases in smoothly (1..6 cm), dropped {:.2} cm",
+            drop_f1 * 100.0,
+        );
+        for _ in 1..6 {
+            advance_over(&mut remotes, rigs, table, dt, &slope);
+        }
+        let drop_100ms = box_y - height(rendered_position(table, entry(&remotes, 1).handle));
+        assert!(
+            drop_100ms > 0.10 && drop_100ms < 0.17,
+            "landing at 0.10 s is partway through ~20 cm drop, got {:.2} cm",
+            drop_100ms * 100.0,
+        );
+        for _ in 6..30 {
+            advance_over(&mut remotes, rigs, table, dt, &slope);
+        }
+        let settled = height(rendered_position(table, entry(&remotes, 1).handle));
+        assert!((settled - plane_y).abs() < 0.02, "settled after landing onto slope plane {plane_y}, got {settled}");
+
+        // Jump off the 30-degree slope (`grounded = false`, vy = 0): lowering eases out smoothly, no jump.
+        let takeoff = falling(kind, 4.0, box_y, [0.0, 0.0, 0.0]);
+        remotes.follow(rigs, table, &[ToldActor { wire: takeoff, silent: 0 }], 3, OWN, Some(&slope));
+        let mut prev_y = settled;
+        let mut max_jump_step = 0.0_f32;
+        for _ in 0..12 {
+            advance_over(&mut remotes, rigs, table, dt, &slope);
+            let cur_y = height(rendered_position(table, entry(&remotes, 1).handle));
+            max_jump_step = max_jump_step.max((cur_y - prev_y).abs());
+            prev_y = cur_y;
+        }
+        assert!(
+            max_jump_step < 0.06,
+            "takeoff eases slope drop out smoothly without jerk, max step = {:.2} cm",
+            max_jump_step * 100.0,
+        );
+        assert!(
+            entry(&remotes, 1).slope_drop < 0.04,
+            "slope drop eases out after takeoff (0.20 s), left = {:.2} cm",
+            entry(&remotes, 1).slope_drop * 100.0,
+        );
+
+        // Own first-person camera/row on a 30-degree slope stays untouched compared to non-faceted.
+        remotes.follow(rigs, table, &[], 4, OWN, Some(&slope));
+        let mut plain = eased_with(SHIPPED_EASING, SHIPPED_TICK_HZ);
+        let mut own_wire = standing(doll_kind, 4.0, box_y);
+        own_wire.id = OWN;
+        let bytes = snapshot(5, &[own_wire]);
+        receive_in(&mut remotes, rigs, table, &bytes, Some(&slope));
+        receive_in(&mut plain, rigs, free_table, &bytes, None::<&FacetGround>);
+        let eye_pos = own_wire.state.position.moved([0.0, habitus.eye_height, 0.0]).expect("eye");
+        let fp_eye = MorkFirstPersonEye { position: eye_pos, yaw: 0.0, pitch: 0.0 };
+        let own_a = remotes.own().expect("own a");
+        let own_b = plain.own().expect("own b");
+        remotes.advance(table, dt, true, Some(&slope));
+        table.pump(rigs, dt, CAMERA, Some(FirstPerson { actor: own_a, eye: fp_eye })).expect("pump a");
+        plain.advance(free_table, dt, true, None::<&FacetGround>);
+        free_table.pump(rigs, dt, CAMERA, Some(FirstPerson { actor: own_b, eye: fp_eye })).expect("pump b");
+        assert_eq!(
+            table.placements()[0].offset,
+            free_table.placements()[0].offset,
+            "own first-person placement must stay bit-for-bit untouched on faceted slopes",
+        );
+    });
+}
+
+type NoLeapsHook<'a> = &'a mut dyn FnMut(u32, &mut FacetGround, f32, bool);
+
+struct NoLeapsRun<'a> {
+    label: &'static str,
+    kind: u8,
+    words: &'a [(u32, ActorState)],
+    total_frames: u32,
+}
+
+fn run_no_leaps_course(
+    run: &NoLeapsRun<'_>,
+    rigs: &Rigs<'_>,
+    table: &mut Table<'_>,
+    ground: &mut FacetGround,
+    mut on_frame: Option<NoLeapsHook<'_>>,
+) -> f32 {
+    let dt = 1.0 / 60.0;
+    let mut remotes = eased_with(SHIPPED_EASING, SHIPPED_TICK_HZ);
+    remotes.set_faceted(true);
+    let mut next_word = 0_usize;
+    let first = ActorWire { id: 1, incarnation: 1, kind: run.kind, state: run.words[0].1, ..ActorWire::default() };
+    remotes.follow(rigs, table, &[ToldActor { wire: first, silent: 0 }], 1, OWN, Some(&*ground));
+    next_word += 1;
+    advance_over(&mut remotes, rigs, table, dt, &*ground);
+    let mut prev_y = height(rendered_position(table, entry(&remotes, 1).handle));
+    let mut worst_here = 0.0_f32;
+    for frame in 1..=run.total_frames {
+        while next_word < run.words.len() && run.words[next_word].0 == frame {
+            let wire = ActorWire {
+                id: 1,
+                incarnation: 1,
+                kind: run.kind,
+                state: run.words[next_word].1,
+                ..ActorWire::default()
+            };
+            let tick = u64::from(frame / 2) + 2;
+            remotes.follow(rigs, table, &[ToldActor { wire, silent: 0 }], tick, OWN, Some(&*ground));
+            next_word += 1;
+        }
+        advance_over(&mut remotes, rigs, table, dt, &*ground);
+        let cur_y = height(rendered_position(table, entry(&remotes, 1).handle));
+        let is_told_fall = airborne(&entry(&remotes, 1).told);
+        if !is_told_fall {
+            worst_here = worst_here.max((cur_y - prev_y).abs());
+        }
+        if let Some(cb) = on_frame.as_mut() {
+            cb(frame, ground, cur_y, is_told_fall);
+        }
+        prev_y = cur_y;
+    }
+    eprintln!("no-leaps course [{}]: worst single-frame grounded move = {:.2} cm", run.label, worst_here * 100.0);
+    remotes.follow(rigs, table, &[], u64::from(run.total_frames) + 10, OWN, Some(&*ground));
+    worst_here
+}
+
+fn doorstep_worst(kind: u8, rigs: &Rigs<'_>, table: &mut Table<'_>) -> f32 {
+    use mork_core::movement::facets::Mark;
+
+    let base_chunk = ChunkPos::new(CAMERA.chunk[0], CAMERA.chunk[1], CAMERA.chunk[2]);
+    let mut doorstep = FacetGround::around_camera(|_, _| 5.0);
+    let dcg = doorstep.chunks.get_mut(&base_chunk).expect("base chunk");
+    for vx in 7..=12 {
+        for vz in 5..=11 {
+            dcg.set_mark([vx, 5, vz], Some(Mark::Whole));
+        }
+    }
+    let walk = |x: f32, y: f32| ActorState {
+        position: MorkPosition { chunk: CAMERA.chunk, offset: [x, y, 4.0] },
+        velocity: [3.0, 0.0, 0.0],
+        grounded: true,
+        ..ActorState::default()
+    };
+    let words = [(0, walk(2.8, 2.5)), (16, walk(3.6, 3.0)), (46, walk(5.1, 3.0))];
+    run_no_leaps_course(
+        &NoLeapsRun { label: "doorstep", kind, words: &words, total_frames: 60 },
+        rigs,
+        table,
+        &mut doorstep,
+        None,
+    )
+}
+
+fn cliff_edge_worst(kind: u8, habitus: &MorkHabitus, rigs: &Rigs<'_>, table: &mut Table<'_>) -> f32 {
+    use mork_core::movement::facets::Mark;
+
+    let base_chunk = ChunkPos::new(CAMERA.chunk[0], CAMERA.chunk[1], CAMERA.chunk[2]);
+    let tan30 = 30.0_f64.to_radians().tan();
+    let mut cliff =
+        FacetGround::around_camera(|vx, _| if vx <= 8.0 { 8.0 + (vx - 8.0) * tan30 } else { 4.0 + (vx - 12.0) * 0.25 });
+    let ccg = cliff.chunks.get_mut(&base_chunk).expect("base chunk");
+    for vx in 8..=15 {
+        for vy in 5..=10 {
+            for vz in 0..16 {
+                ccg.set_mark([vx, vy, vz], Some(Mark::Nothing));
+            }
+        }
+    }
+    let start_y = drawn_ground_height(&cliff, habitus, MorkPosition { chunk: CAMERA.chunk, offset: [3.0, 3.5, 4.0] });
+    let lower_y = drawn_ground_height(&cliff, habitus, MorkPosition { chunk: CAMERA.chunk, offset: [6.0, 2.0, 4.0] });
+    let words = [
+        (
+            0,
+            ActorState {
+                position: MorkPosition { chunk: CAMERA.chunk, offset: [3.0, start_y, 4.0] },
+                velocity: [3.0, 0.0, 0.0],
+                grounded: true,
+                ..ActorState::default()
+            },
+        ),
+        (
+            35,
+            ActorState {
+                position: MorkPosition { chunk: CAMERA.chunk, offset: [4.75, 3.8, 4.0] },
+                velocity: [3.0, -2.5, 0.0],
+                grounded: false,
+                ..ActorState::default()
+            },
+        ),
+        (
+            65,
+            ActorState {
+                position: MorkPosition { chunk: CAMERA.chunk, offset: [6.0, lower_y, 4.0] },
+                velocity: [3.0, 0.0, 0.0],
+                grounded: true,
+                ..ActorState::default()
+            },
+        ),
+    ];
+    let mut cliff_check = |frame: u32, _: &mut FacetGround, y: f32, is_fall: bool| {
+        if frame < 35 {
+            assert!(!is_fall);
+            assert!(y >= 3.2, "cliff frame {frame}: must stay on upper cliff while grounded, got {y}");
+        }
+    };
+    run_no_leaps_course(
+        &NoLeapsRun { label: "cliff-edge", kind, words: &words, total_frames: 85 },
+        rigs,
+        table,
+        &mut cliff,
+        Some(&mut cliff_check),
+    )
+}
+
+fn low_roof_worst(kind: u8, habitus: &MorkHabitus, rigs: &Rigs<'_>, table: &mut Table<'_>) -> f32 {
+    use mork_core::movement::facets::Mark;
+
+    let base_chunk = ChunkPos::new(CAMERA.chunk[0], CAMERA.chunk[1], CAMERA.chunk[2]);
+    let tan30 = 30.0_f64.to_radians().tan();
+    let mut low_roof = FacetGround::around_camera(|vx, _| 3.0 + (vx - 2.0) * tan30);
+    let lcg = low_roof.chunks.get_mut(&base_chunk).expect("base chunk");
+    for vx in 6..=10 {
+        for vz in 5..=11 {
+            lcg.set_mark([vx, 7, vz], Some(Mark::Whole));
+        }
+    }
+    let start_y =
+        drawn_ground_height(&low_roof, habitus, MorkPosition { chunk: CAMERA.chunk, offset: [1.5, 1.5, 4.0] });
+    let end_y = drawn_ground_height(&low_roof, habitus, MorkPosition { chunk: CAMERA.chunk, offset: [4.5, 3.0, 4.0] });
+    let walk = |x: f32, y: f32| ActorState {
+        position: MorkPosition { chunk: CAMERA.chunk, offset: [x, y, 4.0] },
+        velocity: [3.0, 0.0, 0.0],
+        grounded: true,
+        ..ActorState::default()
+    };
+    let words = [(0, walk(1.5, start_y)), (30, walk(3.0, start_y + 0.85)), (60, walk(4.5, end_y))];
+    let mut roof_check = |frame: u32, _: &mut FacetGround, y: f32, _: bool| {
+        assert!(y < 3.9, "low-roof frame {frame}: must never snap onto roof top (4.0 m), got {y}");
+    };
+    run_no_leaps_course(
+        &NoLeapsRun { label: "low-roof", kind, words: &words, total_frames: 75 },
+        rigs,
+        table,
+        &mut low_roof,
+        Some(&mut roof_check),
+    )
+}
+
+fn cold_border_worst(kind: u8, habitus: &MorkHabitus, rigs: &Rigs<'_>, table: &mut Table<'_>) -> f32 {
+    let next_chunk = ChunkPos::new(CAMERA.chunk[0] + 1, CAMERA.chunk[1], CAMERA.chunk[2]);
+    let tan30 = 30.0_f64.to_radians().tan();
+    #[allow(clippy::cast_possible_truncation)]
+    let tan30_f32 = tan30 as f32;
+
+    let mut cold_border = FacetGround::around_camera(|vx, _| 12.0 - (vx - 12.0) * tan30);
+    let saved_next = cold_border.chunks.remove(&next_chunk).expect("next chunk");
+    let start_y =
+        drawn_ground_height(&cold_border, habitus, MorkPosition { chunk: CAMERA.chunk, offset: [6.4, 6.0, 4.0] });
+    let at = |dx: f32| ActorState {
+        position: MorkPosition { chunk: CAMERA.chunk, offset: [6.4, start_y - dx * tan30_f32, 4.0] }
+            .moved([dx, 0.0, 0.0])
+            .expect("along border"),
+        velocity: [3.0, 0.0, 0.0],
+        grounded: true,
+        ..ActorState::default()
+    };
+    let words = [(0, at(0.0)), (30, at(1.5)), (60, at(3.0))];
+    let mut restored = Some(saved_next);
+    let mut cold_cb = |frame: u32, g: &mut FacetGround, _: f32, _: bool| {
+        if frame == 45
+            && let Some(chunk) = restored.take()
+        {
+            g.chunks.insert(next_chunk, chunk);
+        }
+    };
+    run_no_leaps_course(
+        &NoLeapsRun { label: "cold-chunk-border", kind, words: &words, total_frames: 75 },
+        rigs,
+        table,
+        &mut cold_border,
+        Some(&mut cold_cb),
+    )
+}
+
+/// Disproval bound (brief, point 2): over a course with a doorstep (`Face::Cube`), a sheer cliff's
+/// edge (1.5 m drop onto a walkable lower slope), a low roof, and the border of a cold (unheld)
+/// chunk, a grounded walker's drawn height moves by at most 12 cm (`0.12 m`) in any single frame at
+/// 60 fps, except for a fall the server has told (`airborne(&told)`).
+#[test]
+fn faceted_walker_drawn_height_never_leaps_past_12cm_across_obstacles_and_cold_chunk() {
+    const MAX_FRAME_MOVE_M: f32 = 0.12;
+    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("base content");
+    let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("zombie");
+    let habitus = *shared.actors().habitus_table().of(kind).expect("zombie habitus");
+
+    with_tables(|rigs, table, _, _| {
+        let worst_delta_m = doorstep_worst(kind, rigs, table)
+            .max(cliff_edge_worst(kind, &habitus, rigs, table))
+            .max(low_roof_worst(kind, &habitus, rigs, table))
+            .max(cold_border_worst(kind, &habitus, rigs, table));
+        assert!(
+            worst_delta_m <= MAX_FRAME_MOVE_M,
+            "worst single-frame grounded height move was {:.2} cm (limit {:.1} cm)",
+            worst_delta_m * 100.0,
+            MAX_FRAME_MOVE_M * 100.0,
+        );
+    });
+}
+
+/// Only grounded walker placement reads drawn ground (`RemoteTerrain::drawn_chunk`); airborne falls
+/// read authoritative `facets::Ground` (`ReplicaTerrain`), keeping falls unchanged by predicted
+/// shown overlays.
+#[test]
+fn falling_remote_reads_auth_ground_while_grounded_walker_reads_drawn_ground() {
+    struct SplitFacetGround {
+        auth: FacetGround,
+        drawn: FacetGround,
+    }
+    impl Solids for SplitFacetGround {
+        fn solid(&self, v: [i32; 3]) -> bool {
+            self.auth.solid(v)
+        }
+    }
+    impl Ladders for SplitFacetGround {
+        fn ladder(&self, v: [i32; 3]) -> Option<Facing> {
+            self.auth.ladder(v)
+        }
+    }
+    impl facets::Ground for SplitFacetGround {
+        fn chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
+            facets::Ground::chunk(&self.auth, at)
+        }
+    }
+    impl RemoteTerrain for SplitFacetGround {
+        fn is_faceted(&self) -> bool {
+            true
+        }
+
+        fn drawn_chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
+            facets::Ground::chunk(&self.drawn, at)
+        }
+    }
+
+    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("base content");
+    let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("zombie");
+    let dt = 1.0 / 60.0;
+    let tan30 = 30.0_f64.to_radians().tan();
+
+    with_tables(|rigs, table, _, _| {
+        // Authoritative ground has a flat floor at y = 4.0 m; drawn ground has a flat floor at 2.5 m
+        // in test 1 (simulating a predicted dig that has not yet been confirmed on auth).
+        let split_fall = SplitFacetGround {
+            auth: FacetGround::around_camera(|_, _| 8.0),
+            drawn: FacetGround::around_camera(|_, _| 5.0),
+        };
+        let mut remotes = eased_with(SHIPPED_EASING, SHIPPED_TICK_HZ);
+        remotes.set_faceted(true);
+        let dropper = falling(kind, 4.0, 4.35, [0.0, -6.0, 0.0]);
+        remotes.follow(rigs, table, &[ToldActor { wire: dropper, silent: 0 }], 1, OWN, Some(&split_fall));
+        for _ in 0..30 {
+            advance_over(&mut remotes, rigs, table, dt, &split_fall);
+        }
+        let landed = height(entry(&remotes, 1).fallen);
+        assert!(
+            (landed - 4.0).abs() < 0.01,
+            "airborne fall must land on auth ground (4.0 m), not drawn ground (2.5 m); got {landed}",
+        );
+
+        // Grounded walker on a drawn 30-degree slope (plane at y = 3.0 m at x = 4.0 m, box at 3.20 m)
+        // while auth is flat at 3.20 m: walker placement reads `drawn_chunk` and lowers to 3.0 m!
+        let habitus = *shared.actors().habitus_table().of(kind).expect("zombie habitus");
+        let drawn_slope = FacetGround::around_camera(|vx, _| 6.0 + (vx - 8.0) * tan30);
+        let box_y =
+            drawn_ground_height(&drawn_slope, &habitus, MorkPosition { chunk: CAMERA.chunk, offset: [4.0, 3.0, 4.0] });
+        let split_walk = SplitFacetGround {
+            auth: FacetGround::around_camera(|_, _| f64::from(box_y / VOXEL_METRES)),
+            drawn: drawn_slope,
+        };
+        remotes.follow(rigs, table, &[], 2, OWN, Some(&split_walk));
+        let walker = standing(kind, 4.0, box_y);
+        remotes.follow(rigs, table, &[ToldActor { wire: walker, silent: 0 }], 3, OWN, Some(&split_walk));
+        advance_over(&mut remotes, rigs, table, dt, &split_walk);
+        let drawn_y = height(rendered_position(table, entry(&remotes, 1).handle));
+        assert!(
+            (drawn_y - 3.0).abs() < 0.02,
+            "grounded walker must read drawn slope (3.0 m), not flat auth ({box_y} m); got {drawn_y}",
+        );
+    });
+}
+
+/// Walking remotes on faceted ground wait for the server's word before dropping into a freshly dug
+/// pit (no 50 cm single-frame leap) and follow a sloped floor beneath a low tunnel roof without
+/// jumping onto the roof above.
 #[test]
 fn walking_zombie_on_faceted_ground_follows_dug_floor_and_stays_below_tunnel_roof() {
     use mork_core::movement::facets::Mark;
@@ -2296,7 +2847,8 @@ fn walking_zombie_on_faceted_ground_follows_dug_floor_and_stays_below_tunnel_roo
     let dt = 1.0 / 60.0;
 
     with_tables(|rigs, table, _, _| {
-        // 1. Floor dug a moment ago under a walking zombie: feet immediately stand on the new pit floor.
+        // 1. Floor dug a moment ago under a grounded zombie: does NOT snap 50 cm in one frame before
+        //    the server tells the fall; once the server tells the lower floor, it eases smoothly down.
         let mut ground = FacetGround::around_camera(|_, _| 6.0); // flat floor at y = 3.0 m (voxel y = 5)
         let mut remotes = eased_with(SHIPPED_EASING, SHIPPED_TICK_HZ);
         remotes.set_faceted(true);
@@ -2305,10 +2857,10 @@ fn walking_zombie_on_faceted_ground_follows_dug_floor_and_stays_below_tunnel_roo
         let told = [ToldActor { wire: walker, silent: 0 }];
         remotes.follow(rigs, table, &told, 1, OWN, Some(&ground));
         advance_over(&mut remotes, rigs, table, dt, &ground);
-        let before_dig = height(table.position_of(entry(&remotes, 1).handle).expect("drawn"));
+        let before_dig = height(rendered_position(table, entry(&remotes, 1).handle));
         assert!((before_dig - 3.0).abs() < 0.01, "standing on floor before dig: {before_dig}");
 
-        // Dig a patch at voxel y = 5 around x = 4.0 m -> pit floor at y = 2.5 m.
+        // Dig a patch at voxel y = 5 around x = 4.0 m -> pit floor at y = 2.5 m (`Face::Cut`).
         let base_chunk = ChunkPos::new(CAMERA.chunk[0], CAMERA.chunk[1], CAMERA.chunk[2]);
         let cg = ground.chunks.get_mut(&base_chunk).expect("base chunk");
         for vx in 6..=10 {
@@ -2318,13 +2870,29 @@ fn walking_zombie_on_faceted_ground_follows_dug_floor_and_stays_below_tunnel_roo
         }
         let (allocs_before, live_before) = (thread_allocations(), thread_live_bytes());
         advance_over(&mut remotes, rigs, table, dt, &ground);
-        assert_eq!(thread_allocations(), allocs_before, "dug floor snap allocates nothing");
-        assert_eq!(thread_live_bytes(), live_before, "dug floor snap grows no heap");
-        let after_dig = height(table.position_of(entry(&remotes, 1).handle).expect("drawn"));
-        assert!((after_dig - 2.5).abs() < 0.01, "feet drop onto freshly dug floor 2.5 m, got {after_dig}");
+        assert_eq!(thread_allocations(), allocs_before, "dug floor check allocates nothing");
+        assert_eq!(thread_live_bytes(), live_before, "dug floor check grows no heap");
+        let after_dig = height(rendered_position(table, entry(&remotes, 1).handle));
+        assert!(
+            (after_dig - 3.0).abs() < 0.01,
+            "grounded walker waits for server word instead of leaping into dug pit, got {after_dig}",
+        );
+
+        // Once the server confirms the walker is on the dug floor (2.5 m), it eases smoothly down.
+        let mut on_pit = standing(kind, 4.0, 2.5);
+        on_pit.state.velocity = [1.0, 0.0, 0.0];
+        remotes.follow(rigs, table, &[ToldActor { wire: on_pit, silent: 0 }], 2, OWN, Some(&ground));
+        let mut prev_y = after_dig;
+        for _ in 0..30 {
+            advance_over(&mut remotes, rigs, table, dt, &ground);
+            let cur_y = height(rendered_position(table, entry(&remotes, 1).handle));
+            assert!((cur_y - prev_y).abs() <= 0.12, "descent into dug pit must not leap: {prev_y} -> {cur_y}");
+            prev_y = cur_y;
+        }
+        assert!((prev_y - 2.5).abs() < 0.05, "reaches dug floor 2.5 m smoothly, got {prev_y}");
 
         // 2. Low tunnel roof (2.5 m above floor) on a 30-deg slope:
-        //    feet follow the slope floor and never jump onto the roof above.
+        //    rendered middle follows the slope plane and never jumps onto the roof above.
         let tan30 = 30.0_f64.to_radians().tan();
         let mut tunnel = FacetGround::around_camera(|vx, _| 2.0 + (vx - 2.0) * tan30);
         let t_start =
@@ -2343,36 +2911,22 @@ fn walking_zombie_on_faceted_ground_follows_dug_floor_and_stays_below_tunnel_roo
         }
         let mut t_walker = standing(kind, 1.5, t_start);
         t_walker.state.velocity = [3.0, 0.0, 0.0];
-        remotes.follow(rigs, table, &[ToldActor { wire: t_walker, silent: 0 }], 2, OWN, Some(&tunnel));
+        remotes.follow(rigs, table, &[], 3, OWN, Some(&tunnel));
+        remotes.follow(rigs, table, &[ToldActor { wire: t_walker, silent: 0 }], 4, OWN, Some(&tunnel));
         for frame in 1..=20 {
             advance_over(&mut remotes, rigs, table, dt, &tunnel);
-            let drawn = table.position_of(entry(&remotes, 1).handle).expect("drawn");
-            let drawn_y = height(drawn);
+            let rendered = rendered_position(table, entry(&remotes, 1).handle);
+            let drawn_y = height(rendered);
             assert!(
                 drawn_y < t_start + 1.5,
                 "tunnel frame {frame}: walker must not jump onto roof (y = {drawn_y}, start = {t_start})",
             );
-            let mut probe_cells = facets::Cells::new(facets::Limit::walk());
-            let feet = facets::feet_of(&drawn);
-            let body = facets::BodyBox::new(habitus.radius, habitus.height);
-            let bounds = facets::Aabb {
-                low: [feet[0] - body.radius, feet[1] - 2 * facets::VOXEL, feet[2] - body.radius],
-                high: [feet[0] + body.radius, feet[1] + body.height + 2 * facets::VOXEL, feet[2] + body.radius],
-            };
-            probe_cells
-                .gather(&tunnel, ChunkPos::new(drawn.chunk[0], drawn.chunk[1], drawn.chunk[2]), &bounds)
-                .expect("tunnel probe fits");
-            let slab = facets::Aabb {
-                low: [feet[0] - body.radius, feet[1] + facets::VOXEL, feet[2] - body.radius],
-                high: [feet[0] + body.radius, feet[1] + facets::VOXEL + 1, feet[2] + body.radius],
-            };
-            assert!(!probe_cells.overlaps(&slab), "tunnel bore open above feet");
-            let down = probe_cells.sweep(&slab, facets::Axis::Y, -3 * facets::VOXEL);
-            let floor_y =
-                height(facets::position_of(drawn.chunk, [feet[0], feet[1] + facets::VOXEL + down.moved, feet[2]]));
+            let [rel_x, _, _] = MorkPosition { chunk: CAMERA.chunk, offset: [0.0; 3] }.to(&rendered);
+            #[allow(clippy::cast_possible_truncation)]
+            let plane_y = ((2.0 + (f64::from(rel_x / VOXEL_METRES) - 2.0) * tan30) * f64::from(VOXEL_METRES)) as f32;
             assert!(
-                (drawn_y - floor_y).abs() <= 0.05,
-                "tunnel frame {frame}: feet {drawn_y} vs floor {floor_y} (> 5 cm)",
+                (drawn_y - plane_y).abs() <= 0.05,
+                "tunnel frame {frame}: rendered middle {drawn_y} vs slope plane {plane_y} (> 5 cm)",
             );
         }
     });

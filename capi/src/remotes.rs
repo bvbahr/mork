@@ -64,11 +64,28 @@ use crate::told::ToldActor;
 #[cfg(test)]
 mod tests;
 
-/// World terrain read by [`Remotes`] for climbing ladders and falling remote actors.
+/// World terrain read by [`Remotes`] for climbing ladders, falling remote actors, and grounded
+/// faceted walker placement.
 pub trait RemoteTerrain: Solids + Ladders + facets::Ground {
     /// Whether this world uses faceted ground (`MorkWorldgen::is_faceted`).
     fn is_faceted(&self) -> bool {
         false
+    }
+
+    /// Drawn faceted ground read exclusively by grounded walker placement; airborne falls and
+    /// ladders read [`facets::Ground::chunk`] directly (`ReplicaTerrain`).
+    fn drawn_chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
+        facets::Ground::chunk(self, at)
+    }
+}
+
+/// Exposes only [`RemoteTerrain::drawn_chunk`] as [`facets::Ground`] so grounded walker placement
+/// reads drawn ground while falls and ladders stay on `ReplicaTerrain`.
+struct DrawnOnly<'a, S: ?Sized>(&'a S);
+
+impl<S: RemoteTerrain + ?Sized> facets::Ground for DrawnOnly<'_, S> {
+    fn chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
+        self.0.drawn_chunk(at)
     }
 }
 
@@ -225,93 +242,261 @@ fn carry_fallen_faceted<S: RemoteTerrain>(
     remote.fallen = facets::position_of(from.chunk, feet);
 }
 
-/// Finds the exact drawn faceted ground height directly under `reference`'s horizontal footprint
-/// (`habitus.radius`) near `reference.y`, without touching X or Z. Used so walking remote actors
-/// stand on slanted facets and freshly dug floors instead of floating or sinking along straight
-/// inter-word carries.
-///
-/// Returns `None` if the footprint hits an unheld (`Unread`) chunk, falls off a sheer drop deeper
-/// than `MAX_DROP`, walks into a wall taller than `MAX_RISE`, or cannot fit its full body height
-/// without overlapping a ceiling. Allocates nothing.
-fn place_on_faceted_ground<S: RemoteTerrain>(
+/// Steepest walkable slope tangent from `Limit::walk()` (`tan²(50°) = 93_080 / 65_536`).
+const WALK_SLOPE_TAN: f32 = 1.191_758_5;
+/// Vertical slack added to `horiz * WALK_SLOPE_TAN` when anchoring slope probes to `told.position.y`.
+const TOLD_ANCHOR_SLACK_M: f32 = 0.15;
+/// Maximum vertical offset from `told.position.y` that a continuous-slope probe may chase.
+const MAX_TOLD_ANCHOR_M: f32 = 2.0;
+/// Vertical slack added to `step_xz * WALK_SLOPE_TAN` when checking frame-to-frame slope continuity.
+const STEP_CONTINUITY_SLACK_M: f32 = 0.15;
+/// Maximum rate (m/s) at which rendered box height tracks or relaxes (`7.0 cm/frame` at 60 fps,
+/// exceeding 50-degree slopes at 3.5 m/s so continuous slopes track with zero lag).
+const MAX_GROUND_SPEED: f32 = 4.2;
+/// Decay rate (1/s) pulling `ground_correction` back toward zero when no walkable slope supports
+/// the actor (doorstep, cliff rim, low roof, cold chunk).
+const GROUND_CORR_DECAY_PER_S: f32 = 4.0;
+/// Exponential time constant (seconds) for easing the centre-of-body slope lowering in and out
+/// on landing, takeoff, and slope transitions.
+const SLOPE_DROP_TAU: f32 = 0.10;
+/// Maximum rate (m/s) at which `slope_drop` changes (`4.0 cm/frame` at 60 fps); combined with
+/// `MAX_GROUND_SPEED` (`7.0 cm/frame`), every grounded 60 Hz frame moves at most `11.0 cm < 12 cm`.
+const MAX_DROP_SPEED: f32 = 2.4;
+/// Slack (in movement units, ~3.1 cm) allowed above the single-plane drop estimate for slight
+/// tetrahedron curvature on a continuous slope, still far below any voxel ledge or pit.
+const CONTINUOUS_DROP_SLACK_U: i32 = facets::METRE / 32;
+
+/// Maximum centre-of-body lowering under a walkable faceted slope: `√2 × radius × tan(50°)`.
+fn max_centre_drop_units(radius: i32) -> i32 {
+    let tan_walk = (93_080.0_f64 / 65_536.0).sqrt();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "bounded non-negative drop <= 1 m")]
+    let cap = (f64::from(radius) * std::f64::consts::SQRT_2 * tan_walk).floor() as i32;
+    cap.max(0)
+}
+
+/// Drop from the uphill corner of a square footprint of half-width `radius` to its centre on a
+/// single plane with depth gradient `[gx, gy, gz]` (`gy < 0`).
+fn plane_drop_units([gx, gy, gz]: [i32; 3], radius: i32) -> i32 {
+    if gy >= 0 {
+        return 0;
+    }
+    let num = (i64::from(gx).abs() + i64::from(gz).abs()) * i64::from(radius);
+    let den = i64::from(gy).abs();
+    i32::try_from((num + den - 1) / den).unwrap_or(i32::MAX)
+}
+
+/// Eases `current` toward `target` over `dt` with exponential time constant `SLOPE_DROP_TAU`,
+/// capped at `MAX_DROP_SPEED * dt`.
+fn ease_slope_drop(current: f32, target: f32, dt: f32) -> f32 {
+    if dt <= 0.0 {
+        return current;
+    }
+    let alpha = 1.0 - (-dt / SLOPE_DROP_TAU).exp();
+    let step = ((target - current) * alpha).clamp(-MAX_DROP_SPEED * dt, MAX_DROP_SPEED * dt);
+    (current + step).max(0.0)
+}
+
+/// Continuous walkable natural slope support under a grounded walker: the box's uphill support
+/// position (same X/Z as the walker) and how far to lower the rendered row so its middle rests on
+/// the natural slanted facet below (`0.0` on flat ground, roofs, ledges, or pit rims).
+struct FacetSupport {
+    support: MorkPosition,
+    target_drop: f32,
+}
+
+/// Probes drawn faceted ground (`DrawnOnly(terrain)`) for continuous walkable natural slope
+/// support under `probe`'s X/Z near `probe.y`, anchored to `told_pos` and bounded by `max_step`
+/// from `prev_box` (when `Some`). Reuses one `Cells::gather` for both the box support and the thin
+/// centre sweep. Returns `None` on cubes (doorsteps, roofs), cuts (dug pits, ledges), steep
+/// slopes, unheld chunks, ceilings that cannot fit the body, or height discontinuities. Allocates
+/// nothing.
+fn probe_faceted_walker<S: RemoteTerrain>(
     cells: &mut facets::Cells,
     habitus: &MorkHabitus,
     terrain: &S,
-    reference: MorkPosition,
-) -> Option<MorkPosition> {
-    const MAX_RISE: i32 = 2 * facets::VOXEL;
-    const MAX_DROP: i32 = 3 * facets::VOXEL;
-    const RISE_STEP: i32 = facets::VOXEL / 4;
-
-    if !reference.is_valid() {
+    probe: MorkPosition,
+    told_pos: MorkPosition,
+    max_told_delta: f32,
+    prev_box_and_step: Option<(MorkPosition, f32)>,
+) -> Option<FacetSupport> {
+    if !probe.is_valid() {
         return None;
     }
-    let feet = facets::feet_of(&reference);
+    let limit = facets::Limit::walk();
+    let feet = facets::feet_of(&probe);
     let body = facets::BodyBox::new(habitus.radius, habitus.height);
-    let probe_box = body.at(feet);
+    let max_drop_u = max_centre_drop_units(body.radius);
+    #[allow(clippy::cast_possible_truncation, reason = "bounded search window <= 2 voxels")]
+    let search_u = prev_box_and_step.map_or(facets::VOXEL, |(_, max_step)| {
+        ((f64::from(max_step) * f64::from(facets::METRE)).ceil() as i32).clamp(facets::VOXEL / 2, 2 * facets::VOXEL)
+    });
     let bounds = facets::Aabb {
-        low: [probe_box.low[0], probe_box.low[1].saturating_sub(MAX_DROP), probe_box.low[2]],
-        high: [probe_box.high[0], probe_box.high[1].saturating_add(MAX_RISE), probe_box.high[2]],
+        low: [
+            feet[0] - body.radius,
+            feet[1].saturating_sub(search_u).saturating_sub(max_drop_u),
+            feet[2] - body.radius,
+        ],
+        high: [
+            feet[0] + body.radius,
+            feet[1].saturating_add(search_u).saturating_add(body.height),
+            feet[2] + body.radius,
+        ],
     };
-    let origin = ChunkPos::new(reference.chunk[0], reference.chunk[1], reference.chunk[2]);
-    if cells.gather(terrain, origin, &bounds).is_err() {
+    let origin = ChunkPos::new(probe.chunk[0], probe.chunk[1], probe.chunk[2]);
+    let drawn = DrawnOnly(terrain);
+    if cells.gather(&drawn, origin, &bounds).is_err() {
         return None;
     }
 
-    let ground_y = if cells.overlaps(&probe_box) {
-        // Feet (or head) overlap at `feet[1]`: scan upward for the lowest open footprint slab
-        // above the rising slope (so we never jump onto a tunnel roof above a ceiling), then
-        // sweep that slab down to the exact surface and verify the full body fits there.
+    let slab_at = |y: i32| facets::Aabb {
+        low: [feet[0] - body.radius, y, feet[2] - body.radius],
+        high: [feet[0] + body.radius, y + 1, feet[2] + body.radius],
+    };
+
+    let (support_y, box_face) = if cells.overlaps(&slab_at(feet[1])) {
+        // Rising slope: find the lowest open footprint slab above `feet[1]` within `search_u`,
+        // never jumping past a ceiling onto a roof, then sweep down onto the slope surface.
+        const STEPS: [i32; 6] = [
+            facets::VOXEL / 8,
+            facets::VOXEL / 4,
+            facets::VOXEL / 2,
+            facets::VOXEL,
+            facets::VOXEL + facets::VOXEL / 2,
+            2 * facets::VOXEL,
+        ];
         let mut found = None;
-        let mut step_y = 0;
-        while step_y <= MAX_RISE {
-            let y_air = feet[1] + step_y;
-            let slab = facets::Aabb {
-                low: [feet[0] - body.radius, y_air, feet[2] - body.radius],
-                high: [feet[0] + body.radius, y_air + 1, feet[2] + body.radius],
-            };
+        for step_y in STEPS {
+            let step = step_y.min(search_u);
+            let y_air = feet[1] + step;
+            let slab = slab_at(y_air);
             if !cells.overlaps(&slab) {
-                let drop = if step_y == 0 { MAX_DROP } else { step_y };
-                let down = cells.sweep(&slab, facets::Axis::Y, -drop);
-                if let Some(face) = down.met
-                    && face != facets::Face::Unread
-                {
-                    let surface = y_air + down.moved;
-                    if surface <= feet[1] + MAX_RISE && !cells.overlaps(&body.at([feet[0], surface, feet[2]])) {
-                        found = Some(surface);
-                    }
+                let down = cells.sweep(&slab, facets::Axis::Y, -step);
+                if let Some(face) = down.met {
+                    found = Some((y_air + down.moved, face));
                 }
                 break;
             }
-            step_y += RISE_STEP;
+            if step >= search_u {
+                break;
+            }
         }
         found?
     } else {
-        let down = cells.sweep(&probe_box, facets::Axis::Y, -MAX_DROP);
-        match down.met {
-            Some(face) if face != facets::Face::Unread => feet[1] + down.moved,
-            _ => return None,
-        }
+        let down = cells.sweep(&slab_at(feet[1]), facets::Axis::Y, -search_u);
+        (feet[1] + down.moved, down.met?)
     };
 
-    Some(facets::position_of(reference.chunk, [feet[0], ground_y, feet[2]]))
+    // Only walkable natural facets carry continuous slope placement; cubes (doorsteps, roofs),
+    // cuts (dug pits, ledges), steep slopes, and unheld chunks wait for the server's word.
+    let facets::Face::Facet(box_g) = box_face else {
+        return None;
+    };
+    if !limit.holds(box_g) {
+        return None;
+    }
+
+    let support = facets::position_of(probe.chunk, [feet[0], support_y, feet[2]]);
+    if told_pos.to(&support)[1].abs() > max_told_delta {
+        return None;
+    }
+    if let Some((prev_box, max_step)) = prev_box_and_step
+        && prev_box.to(&support)[1].abs() > max_step
+    {
+        return None;
+    }
+    if cells.overlaps(&body.at([feet[0], support_y, feet[2]])) {
+        return None;
+    }
+
+    let target_drop = centre_slope_drop(cells, feet, support_y, box_g, body.radius, max_drop_u);
+    Some(FacetSupport { support, target_drop })
 }
 
-/// Keeps a walking actor's rendered feet on drawn faceted ground while leaving X and Z untouched.
-fn ground_faceted_walker<S: RemoteTerrain>(
+/// Thin sweep under the body's centre on the already-gathered cells, lowering the rendered row
+/// only when both footprint support and centre contact are walkable inclined natural facets on
+/// the same continuous stretch of ground.
+fn centre_slope_drop(
+    cells: &facets::Cells,
+    feet: [i32; 3],
+    support_y: i32,
+    box_g: [i32; 3],
+    radius: i32,
+    max_drop_u: i32,
+) -> f32 {
+    if box_g[0] == 0 && box_g[2] == 0 {
+        return 0.0;
+    }
+    let limit = facets::Limit::walk();
+    let centre_slab =
+        facets::Aabb { low: [feet[0] - 1, support_y, feet[2] - 1], high: [feet[0] + 1, support_y + 1, feet[2] + 1] };
+    let mid = cells.sweep(&centre_slab, facets::Axis::Y, -max_drop_u);
+    let drop_u = match mid.met {
+        Some(facets::Face::Facet(mid_g)) if limit.holds(mid_g) && (mid_g[0] != 0 || mid_g[2] != 0) => {
+            let drop_u = -mid.moved;
+            let expected = plane_drop_units(box_g, radius)
+                .max(plane_drop_units(mid_g, radius))
+                .saturating_add(CONTINUOUS_DROP_SLACK_U);
+            if drop_u <= expected { drop_u.min(max_drop_u) } else { 0 }
+        }
+        _ => 0,
+    };
+    #[allow(clippy::cast_precision_loss, reason = "drop <= 0.6 m, exact to sub-micrometre in f32")]
+    let target_drop = drop_u as f32 / facets::METRE as f32;
+    target_drop
+}
+
+/// Decays a remote's `ground_correction` smoothly toward zero without leaping, keeping the
+/// rendered box height within `MAX_GROUND_SPEED * dt` of `prev_box`.
+fn decay_ground_correction(remote: &mut Remote, prev_box: MorkPosition, shown: MorkPosition, dt: f32) {
+    let decay = 1.0 - (-GROUND_CORR_DECAY_PER_S * dt).exp();
+    let desired_box = shown.moved([0.0, remote.ground_correction * (1.0 - decay), 0.0]).unwrap_or(shown);
+    let box_step = prev_box.to(&desired_box)[1].clamp(-MAX_GROUND_SPEED * dt, MAX_GROUND_SPEED * dt);
+    let new_box = prev_box.moved([0.0, box_step, 0.0]).unwrap_or(desired_box);
+    remote.ground_correction = shown.to(&new_box)[1];
+}
+
+/// Updates `remote`'s separate eased faceted height correction and centre-of-body slope lowering
+/// without altering the carried body-box position `next`.
+#[allow(clippy::too_many_arguments)]
+fn update_faceted_walker<S: RemoteTerrain>(
     cells: &mut Option<Box<facets::Cells>>,
+    remote: &mut Remote,
     habitus: &MorkHabitus,
     terrain: &S,
     here: MorkPosition,
     next: MorkPosition,
     ahead: [f32; 3],
-) -> MorkPosition {
-    let Some(shown) = next.moved(ahead) else {
-        return next;
-    };
-    let probe = at_height(shown, here, 0.0);
+    dt: f32,
+) {
+    let shown = next.moved(ahead).unwrap_or(next);
+    let prev_box = here.moved([0.0, remote.ground_correction, 0.0]).unwrap_or(here);
+    let told_delta = remote.told.position.to(&shown);
+    let max_told_delta =
+        (told_delta[0].hypot(told_delta[2]) * WALK_SLOPE_TAN + TOLD_ANCHOR_SLACK_M).min(MAX_TOLD_ANCHOR_M);
+    let step_delta = here.to(&shown);
+    let max_step =
+        (step_delta[0].hypot(step_delta[2]) * WALK_SLOPE_TAN + STEP_CONTINUITY_SLACK_M).min(2.0 * VOXEL_METRES);
+    let anchored_y = remote.told.position.to(&prev_box)[1].clamp(-max_told_delta, max_told_delta);
+    let probe_y = remote.told.position.moved([0.0, anchored_y, 0.0]).unwrap_or(prev_box);
+    let probe = at_height(shown, probe_y, 0.0);
     let cells = cells.get_or_insert_with(|| Box::new(facets::Cells::new(facets::Limit::walk())));
-    place_on_faceted_ground(cells, habitus, terrain, probe).map_or(next, |placed| at_height(next, placed, -ahead[1]))
+    if let Some(found) = probe_faceted_walker(
+        cells,
+        habitus,
+        terrain,
+        probe,
+        remote.told.position,
+        max_told_delta,
+        Some((prev_box, max_step)),
+    ) {
+        let box_step = prev_box.to(&found.support)[1].clamp(-MAX_GROUND_SPEED * dt, MAX_GROUND_SPEED * dt);
+        let new_box = prev_box.moved([0.0, box_step, 0.0]).unwrap_or(found.support);
+        remote.ground_correction = shown.to(&new_box)[1];
+        remote.slope_drop = ease_slope_drop(remote.slope_drop, found.target_drop, dt);
+    } else {
+        decay_ground_correction(remote, prev_box, shown, dt);
+        remote.slope_drop = ease_slope_drop(remote.slope_drop, 0.0, dt);
+    }
 }
 
 /// `body`, at `above` metres over the height of `of`: its place across is kept to the bit.
@@ -685,6 +870,13 @@ struct Remote {
     /// The ladder its body faces while it climbs: the player's own, the one it is shown holding; another's, the one
     /// read around it when it was last told. `None` faces the body the way it looks.
     ladder: Option<Facing>,
+    /// Separate eased vertical correction (metres) from carried body-box height to continuous
+    /// drawn faceted slope support, kept apart from the carried position so non-slope drops and
+    /// rises wait for the server's word without snapping.
+    ground_correction: f32,
+    /// Rendered lowering (metres, >= 0) from the body box's uphill slope support down to the
+    /// natural walkable slope plane under the figure's middle, eased in and out over ~0.1 s.
+    slope_drop: f32,
 }
 
 /// Whose word `Remotes::tell` hears.
@@ -883,7 +1075,8 @@ impl<'a> Remotes<'a> {
             let tick = newest - actor.silent;
             // Borrowed, as every told actor's is looked at every frame and an entry holds its whole way.
             let held = self.entries.get(usize::from(wire.id)).and_then(Option::as_ref);
-            let newer = held.is_none_or(|held| !held.is_the_actor_of(wire) || tick > held.told_tick);
+            let is_new = held.is_none_or(|held| !held.is_the_actor_of(wire));
+            let newer = is_new || held.is_some_and(|held| tick > held.told_tick);
             if newer {
                 // Ticks silent, a few dozen at most.
                 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
@@ -924,19 +1117,37 @@ impl<'a> Remotes<'a> {
                 if let Some((handle, mut goal)) = put {
                     if let Some(fallen) = fallen {
                         goal = at_height(goal, fallen, 0.0);
-                    } else if faceted
+                    }
+                    // The handle is the table's own, and the position comes of the wire's finite numbers.
+                    let _ = table.place(handle, goal);
+                }
+                if (is_new || put.is_some())
+                    && let Some(Some(remote)) = self.entries.get_mut(usize::from(wire.id))
+                {
+                    remote.ground_correction = 0.0;
+                    remote.slope_drop = 0.0;
+                    if faceted
+                        && fallen.is_none()
                         && wire.state.mode == MorkMovementMode::Walk
                         && wire.state.grounded
                         && let Some((terrain, habitus)) = seen
                     {
+                        let anchor = put.map_or(wire.state.position, |(_, goal)| goal);
                         let cells =
                             self.cells.get_or_insert_with(|| Box::new(facets::Cells::new(facets::Limit::walk())));
-                        if let Some(placed) = place_on_faceted_ground(cells, habitus, terrain, goal) {
-                            goal = at_height(goal, placed, 0.0);
+                        if let Some(found) = probe_faceted_walker(
+                            cells,
+                            habitus,
+                            terrain,
+                            anchor,
+                            wire.state.position,
+                            TOLD_ANCHOR_SLACK_M,
+                            None,
+                        ) {
+                            remote.slope_drop = found.target_drop;
                         }
                     }
-                    // The handle is the table's own, and the position comes of the wire's finite numbers.
-                    let _ = table.place(handle, goal);
+                    let _ = table.set_render_y_offset(remote.handle, -remote.slope_drop);
                 }
             }
             if let Some(Some(remote)) = self.entries.get_mut(usize::from(wire.id)) {
@@ -1091,6 +1302,8 @@ impl<'a> Remotes<'a> {
             swung: None,
             chasing,
             ladder,
+            ground_correction: 0.0,
+            slope_drop: 0.0,
         });
         self.reach = self.reach.max(at + 1);
         Some(at)
@@ -1257,11 +1470,7 @@ impl<'a> Remotes<'a> {
                 remote.age = (remote.age + dt).min(carry_seconds * longest);
             }
             if remote.own && from_its_eyes {
-                // A lag that would take it out of the world's numbers, which a few steps' never does, is not drawn.
-                let pose = remote.shown.unwrap_or(remote.told).position;
-                let lagging = pose.moved([0.0, -remote.step.metres, 0.0]);
-                let _ = table.place(remote.handle, lagging.unwrap_or(pose));
-                remote.step.advance(dt);
+                advance_own_first_person(table, remote, dt);
                 continue;
             }
             remote.step.advance(dt);
@@ -1313,36 +1522,125 @@ impl<'a> Remotes<'a> {
                 next = remote.carry.held(cube_ground, &remote.told, carry_seconds, [here, next], ahead);
             }
             let mut next = match ground {
-                Some((terrain, habitus)) if !remote.own && airborne(&remote.told) => {
-                    let (before, gap) = (remote.fallen, remote.fallen.to(&here)[1]);
-                    if faceted {
-                        let cells =
-                            self.cells.get_or_insert_with(|| Box::new(facets::Cells::new(facets::Limit::walk())));
-                        carry_fallen_faceted(cells, remote, habitus, dt, [carry_seconds, tick], terrain);
-                    } else {
-                        carry_fallen(remote, habitus, dt, [carry_seconds, tick], terrain);
-                    }
-                    let mut over = gap * (1.0 - ease);
-                    if gap < 0.0 {
-                        // Under `fallen` it never goes down, or what is left of the gap takes it through the floor.
-                        over = over.max((gap - before.to(&remote.fallen)[1]).min(0.0));
-                    }
-                    // The table's pump carries the body on by its velocity after this, so it is put that far short.
-                    at_height(next, remote.fallen, over - remote.told.velocity[1] * dt)
-                }
+                Some((terrain, habitus)) if !remote.own && airborne(&remote.told) => advance_airborne_remote(
+                    &mut self.cells,
+                    remote,
+                    habitus,
+                    terrain,
+                    faceted,
+                    [here, next],
+                    [dt, ease, carry_seconds, tick],
+                ),
                 _ => next,
             };
-            if from.is_some() && remote.told.mode == MorkMovementMode::Walk {
-                if let Some((terrain, habitus)) = cube_ground {
-                    next = come_down(habitus, terrain, [here, next, goal], ahead);
-                } else if faceted
-                    && remote.told.grounded
-                    && let Some((terrain, habitus)) = ground
-                {
-                    next = ground_faceted_walker(&mut self.cells, habitus, terrain, here, next, ahead);
-                }
+            if from.is_some()
+                && remote.told.mode == MorkMovementMode::Walk
+                && let Some((terrain, habitus)) = cube_ground
+            {
+                next = come_down(habitus, terrain, [here, next, goal], ahead);
             }
             let _ = table.place(remote.handle, next);
+            if faceted {
+                update_faceted_render_offset(
+                    &mut self.cells,
+                    remote,
+                    ground,
+                    from.is_some(),
+                    [here, next, goal],
+                    ahead,
+                    dt,
+                );
+                let _ = table.set_render_y_offset(remote.handle, remote.ground_correction - remote.slope_drop);
+            }
         }
+    }
+}
+
+/// Places the own actor from its first-person eyes with any slope render offset cleared.
+fn advance_own_first_person(table: &mut Table<'_>, remote: &mut Remote, dt: f32) {
+    // A lag that would take it out of the world's numbers, which a few steps' never does, is not drawn.
+    let pose = remote.shown.unwrap_or(remote.told).position;
+    let lagging = pose.moved([0.0, -remote.step.metres, 0.0]);
+    let _ = table.place(remote.handle, lagging.unwrap_or(pose));
+    remote.ground_correction = 0.0;
+    remote.slope_drop = 0.0;
+    let _ = table.set_render_y_offset(remote.handle, 0.0);
+    remote.step.advance(dt);
+}
+
+/// Carries an airborne remote's fall against authoritative ground (`ReplicaTerrain`) and eases
+/// any prior faceted height correction and slope drop out without jumping.
+fn advance_airborne_remote<S: RemoteTerrain>(
+    cells: &mut Option<Box<facets::Cells>>,
+    remote: &mut Remote,
+    habitus: &MorkHabitus,
+    terrain: &S,
+    faceted: bool,
+    [here, next]: [MorkPosition; 2],
+    [dt, ease, carry_seconds, tick]: [f32; 4],
+) -> MorkPosition {
+    let (before, gap) = (remote.fallen, remote.fallen.to(&here)[1]);
+    let gap_visual = gap + remote.ground_correction;
+    if faceted {
+        let cells = cells.get_or_insert_with(|| Box::new(facets::Cells::new(facets::Limit::walk())));
+        carry_fallen_faceted(cells, remote, habitus, dt, [carry_seconds, tick], terrain);
+    } else {
+        carry_fallen(remote, habitus, dt, [carry_seconds, tick], terrain);
+    }
+    let fell_y = before.to(&remote.fallen)[1];
+    let mut over = gap * (1.0 - ease);
+    if gap < 0.0 {
+        // Under `fallen` it never goes down, or what is left of the gap takes it through the floor.
+        over = over.max((gap - fell_y).min(0.0));
+    }
+    if faceted {
+        let mut over_visual = gap_visual * (1.0 - ease);
+        if gap_visual < 0.0 {
+            over_visual = over_visual.max((gap_visual - fell_y).min(0.0));
+        }
+        remote.ground_correction = over_visual - over;
+        remote.slope_drop = ease_slope_drop(remote.slope_drop, 0.0, dt);
+    }
+    // The table's pump carries the body on by its velocity after this, so it is put that far short.
+    at_height(next, remote.fallen, over - remote.told.velocity[1] * dt)
+}
+
+/// Updates `remote`'s separate faceted height correction and slope-lowering render offset for one
+/// frame, sparing airborne remotes (already updated in the falling branch) and keeping carried
+/// body boxes unchanged.
+fn update_faceted_render_offset<S: RemoteTerrain>(
+    cells: &mut Option<Box<facets::Cells>>,
+    remote: &mut Remote,
+    ground: Option<(&S, &MorkHabitus)>,
+    walking_carry: bool,
+    [here, next, goal]: [MorkPosition; 3],
+    ahead: [f32; 3],
+    dt: f32,
+) {
+    if walking_carry
+        && remote.told.mode == MorkMovementMode::Walk
+        && remote.told.grounded
+        && let Some((terrain, habitus)) = ground
+    {
+        update_faceted_walker(cells, remote, habitus, terrain, here, next, ahead, dt);
+    } else if remote.own {
+        remote.ground_correction = 0.0;
+        let own_state = remote.shown.unwrap_or(remote.told);
+        let target_drop = if own_state.mode == MorkMovementMode::Walk
+            && own_state.grounded
+            && let Some((terrain, habitus)) = ground
+        {
+            let cells = cells.get_or_insert_with(|| Box::new(facets::Cells::new(facets::Limit::walk())));
+            probe_faceted_walker(cells, habitus, terrain, goal, goal, TOLD_ANCHOR_SLACK_M, None)
+                .map_or(0.0, |found| found.target_drop)
+        } else {
+            0.0
+        };
+        remote.slope_drop = ease_slope_drop(remote.slope_drop, target_drop, dt);
+    } else if !airborne(&remote.told) && (remote.ground_correction != 0.0 || remote.slope_drop != 0.0) {
+        let shown = next.moved(ahead).unwrap_or(next);
+        let prev_box = here.moved([0.0, remote.ground_correction, 0.0]).unwrap_or(here);
+        decay_ground_correction(remote, prev_box, shown, dt);
+        remote.slope_drop = ease_slope_drop(remote.slope_drop, 0.0, dt);
     }
 }

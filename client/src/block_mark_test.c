@@ -230,11 +230,27 @@ static void check_absent(void)
 {
     Camera camera = camera_at(&(MorkPosition){});
     MorkAim aim = { .hits = 1, .hit = { 0, 0, 4 }, .side = { 0, 0, -1 } }, none = {};
+    MorkAim refused = {
+        .hits = 1,
+        .hit = { 0, 0, 4 },
+        .side = { 0, 0, -1 },
+        .mark_low = { 1, 1, 1 },
+        .mark_high = { 0, 0, 0 },
+    };
+    MorkAim one_axis_empty = {
+        .hits = 1,
+        .hit = { 0, 0, 4 },
+        .side = { 0, 0, -1 },
+        .mark_low = { 0, 1, 0 },
+        .mark_high = { 0, 0, 0 },
+    };
     MorkCrosshair off = SHOWN, unmarked = SHOWN;
     off.shown = 0;
     unmarked.block_mark.shown = 0;
     BlockMark mark;
     check(!block_mark_of(&SHOWN, &none, &camera, 1.5f, &mark), "an aim that holds nothing has no mark");
+    check(!block_mark_of(&SHOWN, &refused, &camera, 1.5f, &mark), "a refused dig has no mark");
+    check(!block_mark_of(&SHOWN, &one_axis_empty, &camera, 1.5f, &mark), "an empty mark range on any axis draws nothing");
     check(!block_mark_of(&off, &aim, &camera, 1.5f, &mark), "a crosshair that is not shown has no mark");
     check(!block_mark_of(&unmarked, &aim, &camera, 1.5f, &mark), "a mark the look turns off is not drawn");
 }

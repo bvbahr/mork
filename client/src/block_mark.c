@@ -28,6 +28,11 @@ bool block_mark_of(const MorkCrosshair *crosshair, const MorkAim *aim, const Cam
     if (!aim->hits || !crosshair->shown || !look->shown) {
         return false;
     }
+    for (int axis = 0; axis < 3; axis++) {
+        if (aim->mark_high[axis] < aim->mark_low[axis]) {
+            return false;
+        }
+    }
     *out = (BlockMark){};
     camera_view_projection(camera, aspect, out->placement.view_proj);
     const MorkPosition *eye = &camera->eye;
@@ -37,9 +42,6 @@ bool block_mark_of(const MorkCrosshair *crosshair, const MorkAim *aim, const Cam
         int64_t low = (int64_t)aim->hit[axis] + (int64_t)aim->mark_low[axis]
                     - (int64_t)eye->chunk[axis] * MORK_CHUNK_EDGE_VOXELS;
         int64_t span = (int64_t)aim->mark_high[axis] - (int64_t)aim->mark_low[axis] + 1;
-        if (span < 1) {
-            span = 1;
-        }
         out->placement.corner[axis] = ((float)low * VOXEL_METRES - eye->offset[axis]) * NEARER;
         out->placement.extent[axis] = (float)span * VOXEL_METRES * NEARER;
         out->shade.side[axis] = (float)aim->side[axis];

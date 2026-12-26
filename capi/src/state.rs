@@ -649,10 +649,11 @@ pub struct MorkAim {
     /// carries it, for the server to walk the same.
     pub look: [i16; 3],
     /// Inclusive low voxel offset from `hit` of what breaking `hit` takes away (`expand_dig_faceted`),
-    /// `[0; 3]` for a single voxel.
+    /// `[0; 3]` for a single voxel, or greater than `mark_high` on any axis when digging `hit` is
+    /// refused and no outline should be drawn.
     pub mark_low: [i8; 3],
     /// Inclusive high voxel offset from `hit` of what breaking `hit` takes away (`expand_dig_faceted`),
-    /// `[0; 3]` for a single voxel.
+    /// `[0; 3]` for a single voxel, or less than `mark_low` on any axis when digging `hit` is refused.
     pub mark_high: [i8; 3],
     /// 1 when the aim outline also draws through intervening ground so a slope does not hide it,
     /// 0 for a plain depth-tested single-block box.
@@ -874,9 +875,9 @@ impl Crowd for Nobody {
     }
 }
 
-/// The world as currently drawn around remote actors: identical to [`ReplicaTerrain`] on cube
-/// worlds, and reading [`Replica::drawn_chunk_ground`] on faceted worlds so predicted shown
-/// overlays (such as a floor dug a moment ago) appear at once under drawn feet.
+/// World terrain around remote actors: ladders and airborne falls read [`ReplicaTerrain`] as
+/// before, while grounded faceted walker placement alone reads [`Replica::drawn_chunk_ground`] so
+/// predicted shown overlays stay under drawn feet without altering falls.
 struct DrawnTerrain<'a>(ReplicaTerrain<'a, Nobody>, &'a Replica);
 
 impl Solids for DrawnTerrain<'_> {
@@ -893,13 +894,17 @@ impl Ladders for DrawnTerrain<'_> {
 
 impl facets::Ground for DrawnTerrain<'_> {
     fn chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
-        self.1.drawn_chunk_ground(at)
+        self.0.chunk(at)
     }
 }
 
 impl crate::remotes::RemoteTerrain for DrawnTerrain<'_> {
     fn is_faceted(&self) -> bool {
         self.1.is_faceted()
+    }
+
+    fn drawn_chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
+        self.1.drawn_chunk_ground(at)
     }
 }
 

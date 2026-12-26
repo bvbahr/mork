@@ -250,10 +250,11 @@ pub struct Aim {
     /// The look the line was walked along, which a build aimed by it carries.
     pub look: Look,
     /// Inclusive low voxel offset from `hit` of what breaking `hit` takes away (`expand_dig_faceted`),
-    /// `[0; 3]` for a single voxel.
+    /// `[0; 3]` for a single voxel, or greater than `mark_high` on any axis when digging `hit` is
+    /// refused and no outline should be drawn.
     pub mark_low: [i8; 3],
     /// Inclusive high voxel offset from `hit` of what breaking `hit` takes away (`expand_dig_faceted`),
-    /// `[0; 3]` for a single voxel.
+    /// `[0; 3]` for a single voxel, or less than `mark_low` on any axis when digging `hit` is refused.
     pub mark_high: [i8; 3],
     /// Whether the aim outline should also draw through intervening ground so a slope does not hide it.
     pub mark_over: bool,
@@ -543,7 +544,8 @@ pub fn aim_faceted(
             }
             (low, high, matches!(hit.kind, HitKind::Facet(_)) || plan.len > 1)
         }
-        Err(_) => ([0; 3], [0; 3], matches!(hit.kind, HitKind::Facet(_))),
+        // Refused dig (e.g. an unheld neighbour chunk): empty range suppresses the dig outline.
+        Err(_) => ([1; 3], [0; 3], false),
     };
     Some(Aim { hit: hit.voxel, before, side, look, mark_low, mark_high, mark_over })
 }
@@ -1558,6 +1560,29 @@ mod tests {
             assert_eq!(owner_cut.mark_low, [0, 0, 0]);
             assert_eq!(owner_cut.mark_high, [0, 1, 0], "cut face owning a sliver includes that sliver");
             assert!(owner_cut.mark_over, "expanded cut draws over ground so sliver isn't hidden");
+
+            // 5. Refused dig (neighbour chunk (1, 0, 0) is unheld while aiming at filled border voxel
+            //    [15, 2, 4]): `expand_dig_faceted` returns `Err(NotHeld)` and `aim_faceted` emits an
+            //    empty mark range (`mark_high < mark_low`, `!mark_over`) so nothing is outlined.
+            world.set_voxel(VoxelPos::new(14, 2, 4), Voxel::new(AIR, PLAYER_WORK).unwrap());
+            let border = VoxelPos::new(15, 2, 4);
+            assert_eq!(
+                expand_dig_faceted(border, &tbl, &world, |p| world.voxel(p)),
+                Err(Denied::NotHeld),
+                "digging a filled border voxel without its neighbour chunk is refused",
+            );
+            let border_eye_feet = MorkPosition::of_voxel_centre([14, 2, 4]).moved([0.0, -h.eye_height, 0.0]).unwrap();
+            let refused_aim =
+                aim_faceted(&h, &tbl, &border_eye_feet, look([1.0, 0.0, 0.0]), &world, |p| world.voxel(p))
+                    .expect("still hits border voxel");
+            assert_eq!(refused_aim.hit, border);
+            assert!(
+                (0..3).all(|axis| refused_aim.mark_high[axis] < refused_aim.mark_low[axis]),
+                "refused dig emits an empty mark range: low={:?} high={:?}",
+                refused_aim.mark_low,
+                refused_aim.mark_high,
+            );
+            assert!(!refused_aim.mark_over, "refused dig does not draw over ground");
         }
     }
 }
