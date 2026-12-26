@@ -1103,3 +1103,298 @@ fn fresh_and_restored_mob_inside_trunk() {
         "mob saved at an already-removed plant must keep its exact saved position"
     );
 }
+
+/// Must fail without `Residency` held-column plant caching (`looks-woods-3b-mends.md` Mend 1):
+/// (a) over a tick of a standing crowd of near hunters in a held wood, `ColumnPlants::of` runs
+/// zero times when no column's removal version changed; (b) felling a trunk beside a hunter updates
+/// the held column cache so on the very next ticks the hunter walks straight through without
+/// re-deriving held columns again.
+#[test]
+fn held_wood_crowd_tick_derives_zero_plant_columns_and_felling_updates_cache() {
+    use mork_core::world::plants::column_derivations;
+    use mork_core::world::worldgen::Generator;
+
+    use crate::generation::Job;
+
+    let (shared_content, _, _) = new_ground_shared();
+    let z_kind = shared_content.actors().kind_number("mork.bestiary:zombie_1").expect("zombie_1");
+    let mut opt = new_ground_options(32, 32, true, 10);
+    opt.content.world.sim_reach.horizontal_m = 24;
+    opt.content.world.sim_reach.vertical_m = 16;
+    opt.content.world.loads_per_tick = 64;
+    opt.content.world.load_ticks = 1;
+    opt.content.capacity.loads_in_flight = 64;
+    let mut arena = Arena::on(&opt, Block::allocate(&opt, &[], &[]));
+
+    let rules = arena.sim.plants.as_deref().expect("plants rules").clone();
+    let squares = arena.shared.squares.as_ref().expect("squares").clone();
+    let wg = *arena.sim.store.worldgen();
+    let seed = arena.sim.store.terrain_seed();
+
+    // Find a standing tree in new-ground where a hunter can stand 1 m west of it and walk east
+    // straight into the trunk on walkable ground.
+    let mut found = None;
+    'find_tree: for cz in -12..=12 {
+        for cx in -12..=12 {
+            let col = ColumnPos::new(cx, cz);
+            let sq = MapSquares::square_of(col.key());
+            squares.build_square(sq);
+            let plants = squares
+                .with_square(sq, |built| ColumnPlants::of(squares.map(), &rules, &built.list, seed, col, 0))
+                .expect("warm");
+            for (id, plant) in plants.iter(col) {
+                let kind = rules.kind(plant.kind);
+                if kind.tree && plant.steep < 200 {
+                    found = Some((id, plant));
+                    break 'find_tree;
+                }
+            }
+        }
+    }
+    let (trunk_id, trunk) = found.expect("new-ground has a standing tree on gentle slope");
+    let centre = trunk.support_voxel().chunk();
+    // Warm map squares covering the 7×7 held columns around `centre`, then settle `Residency`
+    // through its real `keep_with_plants` + `Loads::build_with_squares` pipeline.
+    for dz in -3..=3 {
+        for dx in -3..=3 {
+            squares.build_square(MapSquares::square_of(ChunkPos::new(centre.x + dx, centre.y, centre.z + dz)));
+        }
+    }
+    arena.sim.residency.centre(0, Some(centre));
+    let mut generator = Generator::new();
+    for tick in 1..=64u64 {
+        let _ = arena.sim.residency.keep_with_plants(
+            tick,
+            &arena.sim.store,
+            &arena.shared.loads,
+            &arena.shared.jobs,
+            Some(&rules),
+            Some(&arena.sim.plant_removals),
+        );
+        while let Some(Job::Load { slot }) = arena.shared.jobs.take() {
+            arena.shared.loads.build_with_squares(
+                slot as usize,
+                &mut generator,
+                &wg,
+                seed,
+                &arena.shared.options.blocks,
+                Some(&squares),
+            );
+        }
+        if arena.sim.residency.is_settled() {
+            break;
+        }
+    }
+    assert!(arena.sim.residency.is_settled(), "residency settled around wood column");
+    assert!(arena.sim.residency.holds_around(centre), "residency holds chunks around trunk");
+    assert!(
+        arena.sim.residency.column_plants(trunk_id.column, 0).is_some(),
+        "held column plants must be cached on load"
+    );
+
+    let reach = arena.sim.facet_reaches[usize::from(z_kind)].expect("zombie reach");
+    let mut cells = Cells::new(Limit::walk());
+    let trunk_x_m = (trunk.at[0] as f64) / (2.0 * Q as f64);
+    let trunk_z_m = (trunk.at[1] as f64) / (2.0 * Q as f64);
+    let trunk_vx = trunk.support_voxel().x;
+    let trunk_vz = trunk.support_voxel().z;
+    let trunk_vy = trunk.support_voxel().y;
+    let y_range = (trunk_vy - 4)..(trunk_vy + 7);
+    let start_x =
+        trunk_x_m - (rules.kind(trunk.kind).radius_mm as f64 / 1000.0) - f64::from(reach.habitus().radius) - 0.15;
+    let start_vx = (start_x * 2.0).floor() as i32;
+
+    // Sample all standing poses while `ground` borrows `arena.sim` immutably, then drop `ground`.
+    let (target_state, crowd_states, walker_start, east_target_state) = {
+        let ground = FacetGround::new(&arena.sim.residency, &arena.sim.store, Some(&rules), &arena.sim.plant_removals);
+        let target_state =
+            facets::stand(&mut cells, &reach, trunk_vx + 6, trunk_vz, y_range.clone(), &ground)
+                .expect("stand target east of trunk");
+        let mut crowd_states = Vec::new();
+        for dz in [-3, -1, 1, 3] {
+            for dx in [-4, -2] {
+                if let Some(st) =
+                    facets::stand(&mut cells, &reach, trunk_vx + dx, trunk_vz + dz, y_range.clone(), &ground)
+                {
+                    crowd_states.push(st);
+                }
+            }
+        }
+        let walker_start = facets::stand(&mut cells, &reach, start_vx, trunk_vz, y_range.clone(), &ground)
+            .expect("stand walker west of trunk");
+        let target_world_y = MorkPosition::default().to(&target_state.position)[1];
+        let far_east = MorkPosition::default()
+            .moved([(trunk_x_m + 6.0) as f32, target_world_y, trunk_z_m as f32])
+            .expect("east");
+        let east_target_state =
+            facets::stand(&mut cells, &reach, trunk_vx + 10, trunk_vz, (trunk_vy - 6)..(trunk_vy + 7), &ground)
+                .unwrap_or(ActorState { position: far_east, ..target_state });
+        (target_state, crowd_states, walker_start, east_target_state)
+    };
+    assert!(crowd_states.len() >= 4, "sampled standing crowd in wood (got {})", crowd_states.len());
+
+    let player_kind = arena.shared.options.habitus_table.player_kind();
+    let player = arena.sim.actors.spawn(Actor::new(player_kind, target_state)).expect("spawn player");
+    let mut crowd = Vec::with_capacity(crowd_states.len());
+    for st in crowd_states {
+        let h = spawn_mob_at(&mut arena, z_kind, st);
+        arena.sim.mobs.get_mut(h).expect("mob").tier = Tier::Full;
+        arena.sim.mobs.get_mut(h).expect("mob").hunt.as_mut().expect("hunt").target =
+            Some(Target { handle: player, last_seen: target_state.position, ticks_unseen: 0 });
+        crowd.push(h);
+    }
+
+    // (a) Step the entire standing crowd for a tick: ZERO `ColumnPlants::of` derivations allowed!
+    let derivations_before = column_derivations();
+    for &h in &crowd {
+        let _ = arena.sim.step_mob(h, &arena.shared, 100);
+    }
+    assert_eq!(
+        column_derivations(),
+        derivations_before,
+        "steady-state tick of near hunters on held columns must never call ColumnPlants::of"
+    );
+
+    // (b) Place one hunter directly west of the trunk walking straight east into it; confirm
+    // blocked while standing, then fell the trunk and verify it walks through immediately.
+    let walker = spawn_mob_at(&mut arena, z_kind, ActorState { yaw: EAST, ..walker_start });
+    arena.sim.mobs.get_mut(walker).expect("mob").tier = Tier::Full;
+    let east_player = arena.sim.actors.spawn(Actor::new(player_kind, east_target_state)).expect("east player");
+    arena.sim.mobs.get_mut(walker).expect("mob").hunt.as_mut().expect("hunt").target =
+        Some(Target { handle: east_player, last_seen: east_target_state.position, ticks_unseen: 0 });
+
+    let derivations_before_block = column_derivations();
+    for t in 101..=112u64 {
+        let _ = arena.sim.step_mob(walker, &arena.shared, t);
+    }
+    assert_eq!(column_derivations(), derivations_before_block, "walking against held trunk derives zero columns");
+    let blocked_x = MorkPosition::default().to(&arena.sim.actors.get(walker).expect("walker").state.position)[0] as f64;
+    assert!(blocked_x < trunk_x_m, "standing trunk blocks hunter from crossing x={trunk_x_m:.2} (at {blocked_x:.2})");
+
+    // Fell the trunk: updates held Residency column cache once; next ticks walk through with 0 derivations.
+    arena.sim.remove_plant(trunk_id, trunk, Pool::FellingPool, &arena.shared).expect("fell trunk");
+    let derivations_after_fell = column_derivations();
+    for t in 113..=145u64 {
+        let _ = arena.sim.step_mob(walker, &arena.shared, t);
+    }
+    assert_eq!(
+        column_derivations(),
+        derivations_after_fell,
+        "post-felling ticks read refreshed cached column without calling ColumnPlants::of"
+    );
+    let passed_x = MorkPosition::default().to(&arena.sim.actors.get(walker).expect("walker").state.position)[0] as f64;
+    assert!(
+        passed_x > trunk_x_m + 0.3,
+        "hunter must walk straight through felled trunk on next ticks (trunk_x={trunk_x_m:.2}, passed_x={passed_x:.2})"
+    );
+}
+
+/// Must fail without eviction protection in `ReducedFaceted::prepare` (`looks-woods-3b-mends.md`
+/// Mend 2): at a full chunk ring AND at a full plant column ring with the eviction cursor aimed at
+/// the first entry of the current call's range, `prepare` must never overwrite an entry belonging
+/// to the same call.
+#[test]
+fn reduced_prepare_full_rings_never_evict_current_calls_entries() {
+    use mork_core::movement::facets::Ground;
+
+    use super::reduced::{FACET_CACHE_CAP, FACET_PLANT_CACHE_CAP};
+
+    let opt = new_ground_options(8, 16, true, 10);
+    let mut arena = Arena::on(&opt, Block::allocate(&opt, &[], &[]));
+    let rules = arena.sim.plants.as_deref().expect("plants rules").clone();
+    let squares = arena.shared.squares.as_ref().expect("squares").clone();
+    // Warm enough squares along +x for 64 distinct columns (`cx = 10..74` spans squares [0,0]..=[2,0]).
+    for sx in 0..=2 {
+        squares.build_square([sx, 0]);
+    }
+
+    let faceted = arena.sim.reduced.faceted_mut().expect("faceted");
+    // Fill both rings to exact capacity with entries at `cx = 10..10+64`, `cz = 0`, `cy = 0` so
+    // slot 0 holds chunk `(10, 0, 0)` and column `(10, 0)`.
+    for i in 0..FACET_CACHE_CAP.max(FACET_PLANT_CACHE_CAP) as i32 {
+        let pos = ChunkPos::new(10 + i, 0, 0);
+        let col = ColumnPos::new(10 + i, 0);
+        let prep = faceted.prepare(
+            pos,
+            pos,
+            (col, col),
+            &arena.sim.residency,
+            &arena.sim.store,
+            &arena.shared.options.blocks,
+            Some(&rules),
+            &arena.sim.plant_removals,
+            false,
+        );
+        assert!(matches!(prep, Prepared::Ready { .. }), "fill entry {i} ready");
+    }
+
+    // Point BOTH eviction cursors directly at slot 0 (`(10, 0, 0)` / `(10, 0)`), then prepare a
+    // 2×1×2 range `(10..=11, 0, 0..=1)` whose first entry is slot 0 and remaining 3 entries miss.
+    faceted.set_cursors_for_test(0, 0);
+    let low = ChunkPos::new(10, 0, 0);
+    let high = ChunkPos::new(11, 0, 1);
+    let pcols = (ColumnPos::new(10, 0), ColumnPos::new(11, 1));
+    let prep = faceted.prepare(
+        low,
+        high,
+        pcols,
+        &arena.sim.residency,
+        &arena.sim.store,
+        &arena.shared.options.blocks,
+        Some(&rules),
+        &arena.sim.plant_removals,
+        false,
+    );
+    assert!(matches!(prep, Prepared::Ready { .. }), "multi-entry prepare ready");
+    let view = faceted.view(&arena.sim.residency, &arena.sim.store, &arena.shared.options.blocks, Some(&rules), false);
+    for cz in 0..=1 {
+        for cx in 10..=11 {
+            let pos = ChunkPos::new(cx, 0, cz);
+            let col = ColumnPos::new(cx, cz);
+            assert!(view.chunk(pos).is_some(), "full chunk ring evicted current call's chunk {pos:?}");
+            assert!(view.plant_column(col).is_some(), "full plant ring evicted current call's column {col:?}");
+        }
+    }
+}
+
+/// Must fail without charging cold builds in `fall_mob_faceted` and `turn_mob_faceted`
+/// (`looks-woods-3b-mends.md` Mend 3): when a far mob straddles a warm square and a cold square,
+/// `Prepared::Cold` must still charge the chunks and plant columns built before hitting cold.
+#[test]
+fn cold_faceted_fall_and_turn_charge_built_reads() {
+    use super::reduced::Served;
+
+    let (shared_content, _, _) = new_ground_shared();
+    let z_kind = shared_content.actors().kind_number("mork.bestiary:zombie_1").expect("zombie_1");
+    let opt = new_ground_options(8, 16, true, 10);
+
+    // Place a far mob on the boundary between square `[10, 0]` (`cx = 351`) and square `[11, 0]`
+    // (`cx = 352`): warm `[10, 0]` only and leave `[11, 0]` cold so `prepare` builds entries in
+    // `[10, 0]` before hitting cold `[11, 0]`.
+    let seam_pos = MorkPosition { chunk: [351, 2, 16], offset: [7.9, 1.0, 4.0] };
+
+    // Part A: `fall_mob_faceted` charges built reads on `Prepared::Cold`.
+    {
+        let mut arena = Arena::on(&opt, Block::allocate(&opt, &[], &[]));
+        arena.shared.squares.as_ref().expect("squares").build_square([10, 0]);
+        let st = ActorState { position: seam_pos, grounded: false, ..ActorState::default() };
+        let h = spawn_mob_at(&mut arena, z_kind, st);
+        let actor = *arena.sim.actors.get(h).expect("actor");
+        let mut served = Served::default();
+        let reads = arena.sim.fall_mob_faceted(&arena.shared, h, &actor, crate::mobs::Allowance::Turn, &mut served);
+        assert!(reads >= 16, "cold fall_mob_faceted must charge warm chunks/columns built before cold (got {reads})");
+    }
+
+    // Part B: `turn_mob_faceted` charges built reads on `Prepared::Cold`.
+    {
+        let mut arena = Arena::on(&opt, Block::allocate(&opt, &[], &[]));
+        arena.shared.squares.as_ref().expect("squares").build_square([10, 0]);
+        let st = ActorState { position: seam_pos, grounded: true, ..ActorState::default() };
+        let h = spawn_mob_at(&mut arena, z_kind, st);
+        let actor = *arena.sim.actors.get(h).expect("actor");
+        let mut served = Served::default();
+        let reads =
+            arena.sim.turn_mob_faceted(&arena.shared, h, &actor, 0, crate::mobs::Allowance::Turn, &mut served);
+        assert!(reads >= 16, "cold turn_mob_faceted must charge warm chunks/columns built before cold (got {reads})");
+    }
+}

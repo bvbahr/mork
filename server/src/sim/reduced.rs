@@ -77,9 +77,9 @@ struct Read {
 }
 
 /// Maximum non-resident `ChunkGround` entries kept by the reduced tier on faceted worlds.
-const FACET_CACHE_CAP: usize = 64;
+pub(super) const FACET_CACHE_CAP: usize = 64;
 /// Maximum `ColumnPlants` entries kept by the reduced tier on faceted worlds (`DESIGN-obstacles.md` §2).
-const FACET_PLANT_CACHE_CAP: usize = 64;
+pub(super) const FACET_PLANT_CACHE_CAP: usize = 64;
 
 struct CachedGround {
     pos: ChunkPos,
@@ -195,8 +195,17 @@ impl ReducedFaceted {
                         } else if self.cache.len() < FACET_CACHE_CAP {
                             self.cache.push(entry);
                         } else {
-                            self.cache[self.cursor] = entry;
-                            self.cursor = (self.cursor + 1) % FACET_CACHE_CAP;
+                            let in_call = |p: ChunkPos| {
+                                (low.x..=high.x).contains(&p.x)
+                                    && (low.y..=high.y).contains(&p.y)
+                                    && (low.z..=high.z).contains(&p.z)
+                            };
+                            let victim = (0..FACET_CACHE_CAP)
+                                .map(|step| (self.cursor + step) % FACET_CACHE_CAP)
+                                .find(|&idx| !in_call(self.cache[idx].pos))
+                                .unwrap_or(self.cursor);
+                            self.cache[victim] = entry;
+                            self.cursor = (victim + 1) % FACET_CACHE_CAP;
                         }
                         built_count += 1;
                     }
@@ -219,14 +228,19 @@ impl ReducedFaceted {
                     {
                         continue;
                     }
-                    let sq = MapSquares::square_of(col.key());
-                    let mask = removals.mask(col);
-                    let built = self.squares.with_square(sq, |built| {
-                        ColumnPlants::of(self.squares.map(), rules, &built.list, self.squares.seed(), col, mask)
-                    });
-                    let Some(col_plants) = built else {
-                        cold = true;
-                        continue;
+                    let col_plants = if let Some(held) = residency.column_plants(col, plant_version) {
+                        held
+                    } else {
+                        let sq = MapSquares::square_of(col.key());
+                        let mask = removals.mask(col);
+                        let Some(built) = self.squares.with_square(sq, |built| {
+                            ColumnPlants::of(self.squares.map(), rules, &built.list, self.squares.seed(), col, mask)
+                        }) else {
+                            cold = true;
+                            continue;
+                        };
+                        plants_built += 1;
+                        built
                     };
                     let entry = CachedPlants { col, plant_version, plants: col_plants };
                     if let Some(slot) = self.plant_cache.iter_mut().find(|existing| existing.col == col) {
@@ -234,10 +248,16 @@ impl ReducedFaceted {
                     } else if self.plant_cache.len() < FACET_PLANT_CACHE_CAP {
                         self.plant_cache.push(entry);
                     } else {
-                        self.plant_cache[self.plant_cursor] = entry;
-                        self.plant_cursor = (self.plant_cursor + 1) % FACET_PLANT_CACHE_CAP;
+                        let in_call = |c: ColumnPos| {
+                            (p_low.x..=p_high.x).contains(&c.x) && (p_low.z..=p_high.z).contains(&c.z)
+                        };
+                        let victim = (0..FACET_PLANT_CACHE_CAP)
+                            .map(|step| (self.plant_cursor + step) % FACET_PLANT_CACHE_CAP)
+                            .find(|&idx| !in_call(self.plant_cache[idx].col))
+                            .unwrap_or(self.plant_cursor);
+                        self.plant_cache[victim] = entry;
+                        self.plant_cursor = (victim + 1) % FACET_PLANT_CACHE_CAP;
                     }
-                    plants_built += 1;
                 }
             }
         }
@@ -246,6 +266,12 @@ impl ReducedFaceted {
         } else {
             Prepared::Ready { chunks_built: built_count, plants_built }
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_cursors_for_test(&mut self, chunk: usize, plant: usize) {
+        self.cursor = chunk % FACET_CACHE_CAP;
+        self.plant_cursor = plant % FACET_PLANT_CACHE_CAP;
     }
 
     pub(super) fn view<'a>(
@@ -571,7 +597,7 @@ impl Ladders for Ground<'_> {
 
 /// What the round's mobs did in a tick.
 #[derive(Default)]
-struct Served {
+pub(super) struct Served {
     reads: u32,
     held_reads: u32,
     falls: u64,
@@ -820,7 +846,7 @@ impl Sim {
 
     /// Faceted-ground [`Self::fall_mob`]: prepares `ChunkGround` nonblockingly, holding the mob in
     /// place and waking a worker when any required map square is cold.
-    fn fall_mob_faceted(
+    pub(super) fn fall_mob_faceted(
         &mut self,
         shared: &Shared,
         handle: ActorHandle,
@@ -847,9 +873,9 @@ impl Sim {
             &self.plant_removals,
             held_only,
         ) {
-            Prepared::Cold { .. } => {
+            Prepared::Cold { chunks_built, plants_built } => {
                 shared.jobs.wake_one();
-                return 0;
+                return (chunks_built * 16 + plants_built * 4).clamp(1, SERVE_READS);
             }
             Prepared::Ready { chunks_built, plants_built } => (chunks_built, plants_built),
         };
@@ -885,7 +911,7 @@ impl Sim {
     /// Faceted-ground [`Self::turn_mob`]: verifies bearing/overlap against `ChunkGround` (promoting
     /// cleanly when `mob.ready` holds) and clears reduced walk waypoints via `facets::step_actor`,
     /// staying put and waking a worker whenever any needed map square is cold.
-    fn turn_mob_faceted(
+    pub(super) fn turn_mob_faceted(
         &mut self,
         shared: &Shared,
         handle: ActorHandle,
@@ -914,12 +940,12 @@ impl Sim {
             &self.plant_removals,
             held_only,
         ) {
-            Prepared::Cold { .. } => {
+            Prepared::Cold { chunks_built, plants_built } => {
                 shared.jobs.wake_one();
                 if let Some((mob, _)) = self.mobs.with_way(handle) {
                     mob.tier = Tier::Standing { ask_at: ran + 1, allowance };
                 }
-                return 0;
+                return (chunks_built * 16 + plants_built * 4).clamp(1, SERVE_READS);
             }
             Prepared::Ready { chunks_built, plants_built } => (chunks_built, plants_built),
         };

@@ -586,6 +586,10 @@ impl facets::Ground for FacetGround<'_> {
         let (Some(squares), Some(rules)) = (self.squares, self.rules) else {
             return Some(ColumnPlants::EMPTY);
         };
+        let ver = self.removals.map_or(0, |removals| removals.version(at));
+        if let Some(cached) = self.residency.column_plants(at, ver) {
+            return Some(cached);
+        }
         let mask = self.removals.map_or(0, |removals| removals.mask(at));
         let sq = MapSquares::square_of(at.key());
         squares.with_square(sq, |built| ColumnPlants::of(squares.map(), rules, &built.list, squares.seed(), at, mask))
@@ -839,6 +843,7 @@ impl Sim {
                 content.capacity.players as usize,
                 content.capacity.loads_in_flight as usize,
             )
+            + if has_plants { Residency::plant_bytes(resident_column_places(content)) } else { 0 }
             + navigation.map_or(0, |plan| plan.bytes(content.capacity.actors as usize))
             + SpacingTable::bytes(hunt, content.capacity.actors as usize)
     }
@@ -2001,17 +2006,22 @@ impl Sim {
     /// cells partition each column into disjoint 8×8 quadrants).
     fn supported_plant_at(&self, at: VoxelPos, shared: &Shared) -> Option<(PlantId, Plant)> {
         let rules = self.plants.as_deref()?;
-        let squares = shared.squares.as_ref()?;
         let column = at.column();
-        let sq = MapSquares::square_of(column.key());
-        let mask = self.plant_removals.mask(column);
-        let derive = |built: &mork_core::world::ground::BuiltSquare| {
-            ColumnPlants::of(squares.map(), rules, &built.list, squares.seed(), column, mask)
+        let ver = self.plant_removals.version(column);
+        let col = if let Some(cached) = self.residency.column_plants(column, ver) {
+            cached
+        } else {
+            let squares = shared.squares.as_ref()?;
+            let sq = MapSquares::square_of(column.key());
+            let mask = self.plant_removals.mask(column);
+            let derive = |built: &mork_core::world::ground::BuiltSquare| {
+                ColumnPlants::of(squares.map(), rules, &built.list, squares.seed(), column, mask)
+            };
+            squares.with_square(sq, derive).or_else(|| {
+                squares.build_square(sq);
+                squares.with_square(sq, derive)
+            })?
         };
-        let col = squares.with_square(sq, derive).or_else(|| {
-            squares.build_square(sq);
-            squares.with_square(sq, derive)
-        })?;
         col.iter(column).find(|(_, plant)| plant.support_voxel() == at)
     }
 
@@ -2028,6 +2038,7 @@ impl Sim {
         let Some(event) = self.plant_removals.remove(id, pool)? else {
             return Ok(None);
         };
+        self.residency.refresh_column_plants(id.column, &self.store, self.plants.as_deref(), &self.plant_removals);
         let sky_state = self.sky.state(id.column);
         let version = sky_state.version.checked_add(event.version).ok_or(PlantRemovalError::VersionExhausted)?;
         let base_hash = if sky_state.version == 0 { SEEDED_HEIGHTS_HASH } else { sky_state.hash };
@@ -2542,7 +2553,14 @@ impl Sim {
             });
             self.residency.centre(seat, centre);
         }
-        let overruns = self.residency.keep(tick, &self.store, &shared.loads, &shared.jobs);
+        let overruns = self.residency.keep_with_plants(
+            tick,
+            &self.store,
+            &shared.loads,
+            &shared.jobs,
+            self.plants.as_deref(),
+            Some(&self.plant_removals),
+        );
         shared.stats.load_overruns(overruns);
         shared.stats.residency_settled(self.residency.is_settled());
         let followed = |of: fn(&Client) -> usize| self.clients.iter().map(of).sum::<usize>() as u64;

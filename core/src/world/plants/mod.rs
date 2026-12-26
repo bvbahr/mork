@@ -53,6 +53,16 @@ pub const PLANT_SALT_WOOD: [u64; 2] = [902, 903];
 const UNITS_PER_Q: i64 = (facets::VOXEL as i64) / Q;
 const _: () = assert!((facets::VOXEL as i64) % Q == 0 && UNITS_PER_Q == 2_048);
 
+std::thread_local! {
+    static COLUMN_DERIVATIONS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times [`ColumnPlants::of`] has run on this thread (used by regression tests checking
+/// that steady-state ticks look up cached held columns rather than re-deriving them).
+pub fn column_derivations() -> u64 {
+    COLUMN_DERIVATIONS.with(std::cell::Cell::get)
+}
+
 /// The 16 procedural plant mesh shapes produced by the repository's model pipeline.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -299,6 +309,7 @@ impl ColumnPlants {
         column: ColumnPos,
         removed_mask: u8,
     ) -> Self {
+        COLUMN_DERIVATIONS.with(|count| count.set(count.get().wrapping_add(1)));
         column_plants(map, rules, list, seed, column, removed_mask)
     }
 
