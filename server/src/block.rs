@@ -10,6 +10,7 @@ use bytes::Bytes;
 use std::sync::atomic::Ordering::{Acquire, Release};
 
 use mork_core::content::{HuntTable, MobSpawn, MorkHabitusTable, ServerConfig, ServerWorldConfig, SpawnKit};
+use mork_core::world::ground::MapSquares;
 use mork_core::world::perception::sight_reach;
 use tokio::sync::{Notify, Semaphore};
 
@@ -74,6 +75,9 @@ pub(crate) struct Shared {
     pub(crate) jobs: Jobs,
     /// The slots the sim's pool of chunks is generated in.
     pub(crate) loads: Loads,
+    /// Map squares shared between the store, sim, and generation workers on faceted worlds (`None`
+    /// on non-faceted worlds, adding zero heap bytes).
+    pub(crate) squares: Option<MapSquares>,
     pub(crate) stats: Counters,
     pub(crate) saves: crate::storage::writer::Exchange,
     stopping: AtomicBool,
@@ -81,11 +85,16 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    fn new(options: &ServerOptions, payload: &[u8], spawns: &[MobSpawn]) -> Self {
+    fn new(options: &ServerOptions, payload: &[u8], spawns: &[MobSpawn], squares: Option<MapSquares>) -> Self {
         let capacity = &options.content.capacity;
         let answers = capacity.players as usize * capacity.answers_in_flight as usize;
         // Made shared now, so that the clone of each answer allocates nothing.
         let payload = Bytes::from_owner(Box::<[u8]>::from(payload));
+        let loads = if options.worldgen.is_faceted() {
+            Loads::new_faceted(capacity.loads_in_flight as usize)
+        } else {
+            Loads::new(capacity.loads_in_flight as usize)
+        };
         Self {
             options: options.clone(),
             lanes: (0..capacity.players).map(|_| Lane::new(capacity)).collect(),
@@ -97,7 +106,8 @@ impl Shared {
             mob_spawns: MobSpawns::new(capacity.mob_room(), spawns),
             desk: Desk::new(capacity.operator_requests as usize),
             jobs: Jobs::new(answers + capacity.loads_in_flight as usize),
-            loads: Loads::new(capacity.loads_in_flight as usize),
+            loads,
+            squares,
             stats: Counters::with_stage_room(
                 StageLog::new(options.stage_ticks as usize, capacity.actors as usize)
                     .telling(options.stage_ticks as usize, capacity.players as usize),
@@ -186,11 +196,22 @@ impl Block {
         options: &ServerOptions,
         payload: &[u8],
         spawns: &[MobSpawn],
-        store: mork_core::world::store::ChunkStore,
+        mut store: mork_core::world::store::ChunkStore,
         saved: Option<&crate::storage::Image>,
     ) -> std::io::Result<Self> {
         let content = &options.content;
-        let shared = Arc::new(Shared::new(options, payload, spawns));
+        let squares = if options.worldgen.is_faceted() {
+            let map = options.map.clone().ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "worldgen: faceted is set without map")
+            })?;
+            let squares = MapSquares::new(map, store.terrain_seed());
+            warm_startup_squares(&squares, options, spawns, saved);
+            store.attach_squares(squares.clone());
+            Some(squares)
+        } else {
+            None
+        };
+        let shared = Arc::new(Shared::new(options, payload, spawns, squares));
         let navigation = Sim::nav_plan(content, &options.habitus_table, &options.hunt_table)
             .map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("navigation: {why:?}")))?;
         let reach = sight_reach(&options.day, options.sight_table.seen_from_level());
@@ -219,6 +240,47 @@ impl Block {
         Shared::bytes(content, payload_bytes, stage_ticks)
             + Sim::heap_bytes(content, spawn_kit.slots(), hunt, navigation.as_ref())
             + workshops_bytes(&content.world)
+    }
+}
+
+fn warm_around(squares: &MapSquares, x: i32, z: i32) {
+    const MARGIN: i32 = 32;
+    for dx in [-MARGIN, MARGIN] {
+        for dz in [-MARGIN, MARGIN] {
+            squares.warm(MapSquares::square_of_voxel(x.saturating_add(dx), z.saturating_add(dz)));
+        }
+    }
+}
+
+/// Warms every map square needed before tick 0 (player spawn seats, content mob spawns, and on
+/// restore every edited chunk, character, and mob) so startup never hits a cold square.
+fn warm_startup_squares(
+    squares: &MapSquares,
+    options: &ServerOptions,
+    spawns: &[MobSpawn],
+    saved: Option<&crate::storage::Image>,
+) {
+    let players = &options.content.players;
+    for seat in 0..i32::try_from(options.content.capacity.players).unwrap_or(i32::MAX) {
+        let x = players.spawn_x.saturating_add(seat.saturating_mul(players.spawn_spacing_voxels));
+        warm_around(squares, x, players.spawn_z);
+    }
+    if let Some(image) = saved {
+        for chunk in image.edited() {
+            squares.warm(MapSquares::square_of(chunk.pos));
+        }
+        for ch in &image.characters.rows {
+            let v = ch.position.voxel();
+            warm_around(squares, v[0], v[2]);
+        }
+        for mob in &image.mobs {
+            let v = mob.state.position.voxel();
+            warm_around(squares, v[0], v[2]);
+        }
+    } else {
+        for spawn in spawns {
+            warm_around(squares, spawn.x, spawn.z);
+        }
     }
 }
 

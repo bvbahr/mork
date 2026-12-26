@@ -182,6 +182,12 @@ impl ChunkStore {
         self.squares.as_ref()
     }
 
+    /// Attaches `squares` to an existing store (used when a saved world's `ChunkStore` is opened
+    /// before `Shared` constructs the shared `MapSquares`).
+    pub fn attach_squares(&mut self, squares: MapSquares) {
+        self.squares = Some(squares);
+    }
+
     /// The bytes a store of `capacity` edited chunks allocates.
     pub const fn bytes(capacity: usize) -> usize {
         PosTable::<u32>::bytes(capacity) + capacity * (size_of::<Edited>() + size_of::<Blocks>())

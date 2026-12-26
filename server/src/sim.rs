@@ -629,16 +629,29 @@ impl Sim {
                 content.tick_hz,
                 spawn_kit,
             ),
-            residency: Residency::new(
-                resident_places(content),
-                resident_column_places(content),
-                content.capacity.players as usize,
-                content.capacity.loads_in_flight as usize,
-                content.world.sim_reach_chunks(),
-                content.world.chunk_loads_per_tick as usize,
-                u64::from(content.world.load_ticks),
-                blocks,
-            ),
+            residency: if worldgen.is_faceted() {
+                Residency::new_faceted(
+                    resident_places(content),
+                    resident_column_places(content),
+                    content.capacity.players as usize,
+                    content.capacity.loads_in_flight as usize,
+                    content.world.sim_reach_chunks(),
+                    content.world.chunk_loads_per_tick as usize,
+                    u64::from(content.world.load_ticks),
+                    blocks,
+                )
+            } else {
+                Residency::new(
+                    resident_places(content),
+                    resident_column_places(content),
+                    content.capacity.players as usize,
+                    content.capacity.loads_in_flight as usize,
+                    content.world.sim_reach_chunks(),
+                    content.world.chunk_loads_per_tick as usize,
+                    u64::from(content.world.load_ticks),
+                    blocks,
+                )
+            },
             step_boxes,
             navigation: navigation.as_ref().map(|plan| Routes::new(plan, content.capacity.actors as usize)),
             spacing: SpacingTable::of(&options.hunt_table, content.capacity.actors as usize),
@@ -1597,13 +1610,42 @@ impl Sim {
         cause: EditCause,
         shared: &Shared,
     ) -> Result<Option<EditEvent>, EditError> {
-        // What the voxel was is the block table's to compare, and only a voxel of the world has one.
-        let before = at.chunk().in_world().then(|| self.store.voxel(at).block());
-        let (residency, generator, seed) = (&self.residency, &mut self.generator, self.store.terrain_seed());
         let worldgen = *self.store.worldgen();
+        // Desk edits on a non-resident chunk of a faceted world may touch a cold square; warm it
+        // once so `before`, `unedited`, and `sky.edit` see the real terrain.
+        if worldgen.is_faceted()
+            && at.chunk().in_world()
+            && self.residency.chunk(at.chunk()).is_none()
+            && let Some(squares) = shared.squares.as_ref()
+        {
+            squares.build_square(mork_core::world::ground::MapSquares::square_of(at.chunk()));
+        }
+        // What the voxel was is the block table's to compare, and only a voxel of the world has one.
+        let before =
+            at.chunk().in_world().then(|| self.residency.voxel(at).unwrap_or_else(|| self.store.voxel(at)).block());
+        let (residency, generator, seed) = (&self.residency, &mut self.generator, self.store.terrain_seed());
         let unedited = |blocks: &mut Blocks| {
             if !residency.copy(at.chunk(), blocks) {
-                generator.generate_chunk(&worldgen, seed, at.chunk(), blocks);
+                if worldgen.is_faceted() {
+                    let squares = shared.squares.as_ref().expect("faceted world carries MapSquares");
+                    let sq = mork_core::world::ground::MapSquares::square_of(at.chunk());
+                    squares.build_square(sq);
+                    squares
+                        .with_square(sq, |built| {
+                            let _ = mork_core::world::ground::generate_map_chunk(
+                                &worldgen,
+                                &shared.options.blocks,
+                                squares.map(),
+                                built,
+                                squares.seed(),
+                                at.chunk(),
+                                blocks,
+                            );
+                        })
+                        .expect("square was just built");
+                } else {
+                    generator.generate_chunk(&worldgen, seed, at.chunk(), blocks);
+                }
                 shared.stats.sim_generated();
             }
         };
