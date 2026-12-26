@@ -15,7 +15,7 @@ use std::time::Duration;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
     HearingTable, HerdSeed, HerdTable, HuntTable, MobSpawn, MorkHabitus, MorkHabitusTable, ServerConfig, SightTable,
-    SpawnKit, ToughnessTable, WanderTable, WieldedLights,
+    SpawnKit, StrikeContent, ToughnessTable, WanderTable, WieldedLights,
 };
 use mork_core::net::server::Listener;
 use mork_core::net::trust::{Credential, Fingerprint};
@@ -23,6 +23,7 @@ use mork_core::net::{LinkConditions, LinkCounters};
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::day::Day;
 use mork_core::world::map::Map;
+use mork_core::world::plants::PlantRules;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::{ChunkState, EditError, EditEvent, generated_state};
 use mork_core::world::voxel::{PLAYER_WORK, RampMode};
@@ -61,6 +62,9 @@ pub struct ServerOptions {
     /// The resolved map from shared content, kept in an `Arc` so cloning `ServerOptions` into
     /// `Shared` allocates nothing. Required when `worldgen.is_faceted()` is true.
     pub map: Option<Arc<Map>>,
+    /// The resolved plant rules from shared content, kept in an `Arc` alongside `map`. Inactive
+    /// unless `worldgen.is_faceted()` is true.
+    pub plants: Option<Arc<PlantRules>>,
     /// Each actor kind's habitus, by which its actors move and build, and the kind every player is;
     /// the clients that predict and aim for their own player share the player's.
     pub habitus_table: MorkHabitusTable,
@@ -75,6 +79,9 @@ pub struct ServerOptions {
     pub hearing_table: HearingTable,
     /// Each actor kind's herd parameters, where the kind takes part in herds.
     pub herd_table: HerdTable,
+    /// What a player's bare-handed strike on a standing plant deals and how often it may land;
+    /// `None` when the player's kind cannot strike plants.
+    pub player_strike: Option<StrikeContent>,
     /// The game time at the sim's tick 0, in game milliseconds since the world began, which every
     /// welcome tells (`Message::Welcome`): the saved time, or the content's day start on creation.
     pub game_time_at_start_ms: u64,
@@ -111,6 +118,7 @@ pub struct ServerOptions {
 /// The bytes the server allocates at start for `content`, kits of `spawn_kit`'s slots and a shared
 /// content's payload of `payload_bytes` and room for the stages of `stage_ticks` ticks, which the capacities, the
 /// payload's length and that room alone decide. The network runtime's and the transport's heap, and the threads' stacks, are not in it.
+#[allow(clippy::too_many_arguments)]
 pub fn block_bytes(
     content: &ServerConfig,
     habitus: &MorkHabitusTable,
@@ -119,9 +127,10 @@ pub fn block_bytes(
     spawn_kit: &SpawnKit,
     payload_bytes: usize,
     stage_ticks: u32,
+    has_plants: bool,
 ) -> usize {
-    Block::bytes(content, habitus, hunt, herd, spawn_kit, payload_bytes, stage_ticks)
-        + Room::new(content, spawn_kit.slots(), herd.any()).bytes()
+    Block::bytes(content, habitus, hunt, herd, spawn_kit, payload_bytes, stage_ticks, has_plants)
+        + Room::new(content, spawn_kit.slots(), herd.any(), has_plants).bytes()
 }
 
 pub struct Server {
@@ -222,8 +231,13 @@ impl Server {
         options.habitus_table.validate_against_tick(options.content.tick_hz).map_err(refused)?;
         options.check_mob_spawns(spawns).map_err(refused)?;
         options.check_herd_seeds(herd_seeds).map_err(refused)?;
-        let capacity = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
-        let (mut file, store) = WorldFile::open(data, content, capacity, || Seeds {
+        let capacity = Room::new(
+            &options.content,
+            options.spawn_kit.slots(),
+            options.herd_table.any(),
+            options.worldgen.is_faceted(),
+        );
+        let (mut file, store, plants) = WorldFile::open(data, content, capacity, || Seeds {
             terrain: options.content.world.terrain_seed,
             secret: options.secret_seed,
         })?;
@@ -235,6 +249,7 @@ impl Server {
             spawns,
             herd_seeds,
             store,
+            plants,
             (!file.created).then_some(&file.image),
         )?;
         if file.created {

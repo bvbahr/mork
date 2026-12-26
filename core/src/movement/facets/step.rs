@@ -14,6 +14,15 @@ use crate::content::MorkHabitus;
 use crate::movement::{ActorState, Ladders, MorkMovementMode, MoveInput, walking};
 use crate::world::ChunkPos;
 use crate::world::coords::EDGE;
+use crate::world::plants::PlantId;
+
+/// Result of one actor tick on faceted ground: the post-step state and, when a horizontal walk leg
+/// ended short against a standing plant cylinder, that plant's identity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StepResult {
+    pub state: ActorState,
+    pub blocked_plant: Option<PlantId>,
+}
 
 /// The most parts a leg is walked in: past them it ends where it is.
 pub(super) const PARTS: usize = 64;
@@ -250,6 +259,9 @@ pub(super) struct Walker<'a, W, T = NoTops> {
     cells: &'a Cells,
     watch: &'a mut W,
     body: Aabb,
+    /// Explicit horizontal actor radius in grid units, kept fixed even when `body` is vertically
+    /// clipped or widened for ground sweeps.
+    radius: i32,
     tops: T,
     /// The box lies against a face under it that bears it by itself, so no sweep has to ask.
     rests: bool,
@@ -284,6 +296,7 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
             cells,
             watch,
             body,
+            radius: (body.high[0] - body.low[0]) / 2,
             tops,
             rests: false,
             asked: None,
@@ -315,9 +328,15 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
         self.body.low
     }
 
-    /// The rise and the two legs of a tick. Says whether the body came off what bears it, and along which axes the
-    /// walk as it was asked for was stopped.
-    fn advance(&mut self, way: [i32; 2], rise: i32, walks: bool, velocity: &mut [f32; 3]) -> (bool, [bool; 2]) {
+    /// The rise and the two legs of a tick. Says whether the body came off what bears it, along which axes the walk as
+    /// it was asked for was stopped, and any standing plant whose side stopped a horizontal walk leg short.
+    fn advance(
+        &mut self,
+        way: [i32; 2],
+        rise: i32,
+        walks: bool,
+        velocity: &mut [f32; 3],
+    ) -> (bool, [bool; 2], Option<PlantId>) {
         self.why = Purpose::Walk;
         // A body that rises does so first, or the slope it jumps from would stop it going along.
         if velocity[1] > 0.0 && self.go(Axis::Y, rise).met.is_some() {
@@ -334,9 +353,9 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
     /// that goes `loose` skips the leading `borne` (`<= 277` settling, `<= 383 + 70 + 277 = 730` total); an airborne
     /// fall that crosses the cap inside `fall` already sank, so the fallback cannot run (`<= 383 + 7 + 68 = 458`).
     /// Only a tick that began `grounded` over unborne ground can take both (`<= 383 + 71 + 345 = 799`).
-    fn tick(&mut self, aim: Aim, state: &ActorState, input: MoveInput) -> (ActorState, [bool; 2]) {
+    fn tick(&mut self, aim: Aim, state: &ActorState, input: MoveInput) -> (StepResult, [bool; 2]) {
         let (mut velocity, walks) = (aim.velocity, aim.walks(state));
-        let (loose, blocked) = self.advance(aim.way, aim.rise, walks, &mut velocity);
+        let (loose, blocked, blocked_plant) = self.advance(aim.way, aim.rise, walks, &mut velocity);
         let grounded = velocity[1] <= 0.0 && {
             (walks && !loose && self.borne()) || {
                 let far = aim.rise.min(0).saturating_neg();
@@ -369,7 +388,8 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
             velocity[1] = 0.0;
         }
         let position = position_of(state.position.chunk, self.feet());
-        (ActorState { position, velocity, grounded, yaw: input.yaw, pitch: input.pitch, ..*state }, blocked)
+        let state = ActorState { position, velocity, grounded, yaw: input.yaw, pitch: input.pitch, ..*state };
+        (StepResult { state, blocked_plant }, blocked)
     }
 
     /// Whether a body at `from` whose walk was stopped along `blocked` gets further along one of those axes from
@@ -420,7 +440,7 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
             self.rests = true;
             return Sweep { moved: 0, met: Some(Face::Unread) };
         }
-        let mut found = self.cells.sweep(&self.body, axis, by);
+        let mut found = self.cells.sweep_actor(&self.body, self.radius, axis, by);
         if with_tops
             && T::ACTIVE
             && axis == Axis::Y
@@ -484,8 +504,9 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
     /// Whether a face under a body bears it, whatever else is about.
     fn bears(&self, face: Face) -> bool {
         match face {
-            Face::Cube(_) | Face::Cut | Face::Unread => true,
+            Face::Cube(_) | Face::Cut | Face::PlantTop | Face::Unread => true,
             Face::Facet(grows) => self.cells.limit.holds(grows),
+            Face::PlantSide(_, _) => false,
         }
     }
 
@@ -795,6 +816,9 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
         let first = self.body.moved(Axis::X, x);
         let end = first.moved(Axis::Z, z);
         let into = [ahead(self.body, Axis::X, x), ahead(first, Axis::Z, z), ahead(end, Axis::Y, -drop)];
+        if self.cells.has_plant_in_footprint(&self.body, self.radius, across, [end.low[1] - drop, self.body.high[1]]) {
+            return None;
+        }
         if !self.cells.spend() {
             return Some(true);
         }
@@ -977,14 +1001,31 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
 
     /// How far up to `need` the head of `body` gets along the way from `over.0` to `over.1` on `axis`.
     fn headroom(&mut self, body: Aabb, axis: Axis, over: (i32, i32), need: i32) -> Sweep {
+        if need == 0 {
+            return Sweep { moved: 0, met: None };
+        }
+        if !self.cells.spend() {
+            self.rests = true;
+            return Sweep { moved: 0, met: Some(Face::Unread) };
+        }
         let a = axis as usize;
         // The head's own layer: what is under it the way along has passed.
         let mut head = body;
         head.low[1] = head.high[1] - 1;
         head.low[a] += over.0.min(over.1);
         head.high[a] += over.0.max(over.1);
-        self.body = head;
-        self.go(Axis::Y, need)
+        let cx = i32::midpoint(body.low[0], body.high[0]);
+        let cz = i32::midpoint(body.low[2], body.high[2]);
+        let mut c0 = [cx, cz];
+        let mut c1 = [cx, cz];
+        let horiz = usize::from(axis == Axis::Z);
+        c0[horiz] += over.0;
+        c1[horiz] += over.1;
+        let found = self.cells.headroom_sweep(&head, self.radius, c0, c1, need);
+        self.watch.swept(self.why, &head, Axis::Y, need, found);
+        self.body = head.moved(Axis::Y, found.moved);
+        self.rests &= found.moved == 0;
+        found
     }
 
     /// Tries to step up over what blocked the walk along `axis`, at most once a tick. Returns how far along `axis` the
@@ -1006,8 +1047,11 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
         near.high[a] += stride.max(0);
         near.low[1] = from.low[1] - VOXEL;
         near.high[1] = from.low[1] + most.max(VOXEL) + 1;
-        // Natural ground has no step: where no nearby cell is marked, make neither sweeps nor level reads.
-        if !self.cells.marked(&near) {
+        // Natural ground has no step: where no nearby cell is marked and no flat-top rock lies
+        // within `step`, make neither sweeps nor level reads.
+        if !self.cells.marked(&near)
+            && !self.cells.has_plant_top(&from, self.radius, axis, stride, from.low[1], from.low[1] + step)
+        {
             return None;
         }
         let no = |walker: &mut Self, why: Refused| {
@@ -1045,11 +1089,15 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
         let Some((_, there)) = self.cells.levels(&over, || self.watch.asked()) else {
             return no(self, Refused::Unknown);
         };
-        let by_count = self.counts && there - here == 1 && (-1..=1).contains(&here) && rise < 2 * VOXEL;
+        let by_count = !matches!(on, Face::PlantTop)
+            && self.counts
+            && there - here == 1
+            && (-1..=1).contains(&here)
+            && rise < 2 * VOXEL;
         let by_height = if by_count {
             false
         } else {
-            let flat = |face: Face| matches!(face, Face::Cube(_) | Face::Cut);
+            let flat = |face: Face| matches!(face, Face::Cube(_) | Face::Cut | Face::PlantTop);
             rise <= step
                 && !(here <= 0 && there == 2)
                 && (flat(on)
@@ -1157,14 +1205,20 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
     /// level line. `velocity` loses what was stopped, but not what was turned: each axis gains speed by itself, so a
     /// speed cut to the line would never gain the walk's share of it. Says whether the body came off what bears it,
     /// and along which axes the first walk was stopped.
-    fn legs(&mut self, mut way: [i32; 2], mut walks: bool, velocity: &mut [f32; 3]) -> (bool, [bool; 2]) {
+    fn legs(
+        &mut self,
+        mut way: [i32; 2],
+        mut walks: bool,
+        velocity: &mut [f32; 3],
+    ) -> (bool, [bool; 2], Option<PlantId>) {
         let walking = walks;
         let mut loose = false;
         let mut blocked = [false; 2];
+        let mut blocked_plant: Option<PlantId> = None;
         let mut order = [0, 1];
         for round in 0..2 {
             let mut left = [0; 2];
-            let mut wall = None;
+            let mut wall: Option<[i32; 2]> = None;
             for i in order {
                 if walking && self.over() {
                     break;
@@ -1184,26 +1238,38 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
                 blocked[i] |= round == 0 && rest != 0 && met.is_some();
                 if rest != 0 {
                     match met {
-                        Some(Face::Facet(grows)) if grows[0] != 0 && grows[2] != 0 && walks => wall = Some(grows),
+                        Some(Face::Facet(grows)) if grows[0] != 0 && grows[2] != 0 && walks => {
+                            wall = Some([grows[0], grows[2]]);
+                        }
+                        Some(Face::PlantSide(id, [nx, nz])) => {
+                            if walking {
+                                blocked_plant = Some(id);
+                            }
+                            if nx != 0 && nz != 0 && walks {
+                                wall = Some([nx, nz]);
+                            } else {
+                                velocity[2 * i] = 0.0;
+                            }
+                        }
                         None if self.over() => {}
                         _ => velocity[2 * i] = 0.0,
                     }
                 }
             }
-            let Some(grows) = wall else { break };
-            let (x, z) = (i64::from(grows[0]), i64::from(grows[2]));
+            let Some([wx, wz]) = wall else { break };
+            let (x, z) = (i128::from(wx), i128::from(wz));
             if round == 1 || self.over() {
                 break;
             }
-            let along = i64::from(left[1]) * x - i64::from(left[0]) * z;
+            let along = i128::from(left[1]) * x - i128::from(left[0]) * z;
             let square = x * x + z * z;
             way = [-z * along / square, x * along / square]
                 .map(|c| i32::try_from(c).expect("no more than the two that were left"));
-            // The axis that leads away from the facet goes first: the other is blocked until it has.
-            order = if i64::from(way[0]) * x < 0 { [0, 1] } else { [1, 0] };
+            // The axis that leads away from the face goes first: the other is blocked until it has.
+            order = if i128::from(way[0]) * x < 0 { [0, 1] } else { [1, 0] };
             walks = !loose;
         }
-        (loose, blocked)
+        (loose, blocked, blocked_plant)
     }
 }
 
@@ -1213,6 +1279,12 @@ fn normal(face: Face, axis: Axis, up: bool) -> Normal {
         && grows != [0; 3]
     {
         return grows.map(|c| -c);
+    }
+    if let Face::PlantSide(_, [nx, nz]) = face
+        && (nx != 0 || nz != 0)
+        && axis != Axis::Y
+    {
+        return [-nx, 0, -nz];
     }
     let mut out = [0; 3];
     out[axis as usize] = if up { -1 } else { 1 };
@@ -1271,7 +1343,7 @@ pub fn step(
     if !gather(cells, ground, state.position.chunk, reach.bounds(&aim.body, aim.tick(state.grounded, 0))) {
         return stays(state, input);
     }
-    Walker::steps(cells, watch, aim.body, reach).tick(aim, state, input).0
+    Walker::steps(cells, watch, aim.body, reach).tick(aim, state, input).0.state
 }
 
 /// Replays `inputs` from `state` under `REPLAY_SWEEPS` total sweeps, a look counted as one. Returns `None` and throws
@@ -1335,7 +1407,7 @@ pub fn jump_clears(
         return false;
     }
     let mut walker = Walker::steps(cells, watch, aim.body, reach);
-    let (_, blocked) = walker.advance(aim.way, aim.rise, aim.walks(state), &mut { aim.velocity });
+    let (_, blocked, _) = walker.advance(aim.way, aim.rise, aim.walks(state), &mut { aim.velocity });
     walker.clears(aim.body, aim.way, reach.apex, blocked)
 }
 
@@ -1366,14 +1438,14 @@ pub fn step_jumping(
     let mut walker = Walker::steps(cells, watch, aim.body, reach);
     let (afoot, blocked) = walker.tick(aim, state, input);
     if !walker.clears(aim.body, aim.way, reach.apex, blocked) {
-        return afoot;
+        return afoot.state;
     }
     let jumps = MoveInput { jump: true, ..input };
     walker.back(At { body: aim.body, rests: false });
     walker.asked = None;
     walker.on = None;
     walker.stepped = false;
-    walker.tick(Aim::of(reach, state, jumps), state, jumps).0
+    walker.tick(Aim::of(reach, state, jumps), state, jumps).0.state
 }
 
 /// Whether a jump is a thing to ask about: on the ground, of a kind that has one and can steer it, on the way
@@ -1442,10 +1514,12 @@ pub(super) fn rests_with_ladders(
         && Walker::with_tops(cells, &mut (), body, RunTops::new(position.chunk, ground)).borne()
 }
 
-/// Whether the box of an actor of `habitus` at `position` overlaps the ground, or ground that is not held.
+/// Whether the box of an actor of `habitus` at `position` overlaps solid ground, a standing plant,
+/// or ground or a plant column that is not held.
 pub fn overlaps(cells: &mut Cells, habitus: &MorkHabitus, position: &MorkPosition, ground: &impl Ground) -> bool {
-    let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(position));
-    !gather(cells, ground, position.chunk, body) || cells.overlaps(&body)
+    let body_box = BodyBox::new(habitus.radius, habitus.height);
+    let body = body_box.at(feet_of(position));
+    !gather(cells, ground, position.chunk, body) || cells.overlaps_actor(&body, body_box.radius)
 }
 
 /// Steps one non-climbing tick (fly-through, flight, or walk with ladder tops). Does not reset `cells.sweeps`.
@@ -1455,16 +1529,16 @@ fn step_motion_actor(
     state: &ActorState,
     input: MoveInput,
     ground: &(impl Ground + Ladders),
-) -> ActorState {
+) -> StepResult {
     if let Some(part) = reach.habitus.fly_through().filter(|_| state.mode == MorkMovementMode::FlyThrough) {
-        return flight::fly_through(reach, part, state, input);
+        return StepResult { state: flight::fly_through(reach, part, state, input), blocked_plant: None };
     }
     if let Some(part) = reach.habitus.flight().filter(|_| state.mode == MorkMovementMode::Fly) {
-        return flight::fly(cells, reach, part, state, input, ground);
+        return StepResult { state: flight::fly(cells, reach, part, state, input, ground), blocked_plant: None };
     }
     let aim = Aim::of(reach, state, input);
     if !gather(cells, ground, state.position.chunk, reach.bounds(&aim.body, aim.tick(state.grounded, 0))) {
-        return stays(state, input);
+        return StepResult { state: stays(state, input), blocked_plant: None };
     }
     let tops = RunTops::new(state.position.chunk, ground);
     Walker::steps_with_tops(cells, &mut (), aim.body, reach, tops).tick(aim, state, input).0
@@ -1479,14 +1553,14 @@ pub fn step_actor(
     state: &ActorState,
     input: MoveInput,
     ground: &(impl Ground + Ladders),
-) -> ActorState {
+) -> StepResult {
     debug_assert_eq!(cells.limit, reach.limit);
     cells.sweeps.set(0);
     let entered = climb::enter(cells, reach, state, input, ground);
     let mut current = entered.state;
     if current.mode == MorkMovementMode::Climb {
         match climb::hold(cells, reach, &entered, input, ground) {
-            climb::Outcome::Climbing(next) => return next,
+            climb::Outcome::Climbing(next) => return StepResult { state: next, blocked_plant: None },
             climb::Outcome::Released(next) => current = next,
         }
     }
@@ -1525,9 +1599,21 @@ impl<'a> Replay<'a> {
         if self.cells.replay_exhausted() {
             return None;
         }
-        let next = step_actor(self.cells, reach, state, input, ground);
+        let next = step_actor(self.cells, reach, state, input, ground).state;
         self.total = self.total.saturating_add(self.cells.sweeps.get());
         (!self.cells.replay_exhausted()).then_some(next)
+    }
+
+    /// Whether the standing actor at `state` is borne by `ground`, charged against the shared
+    /// replay sweep budget. Returns `None` once the replay asks for a sweep past [`REPLAY_SWEEPS`].
+    #[must_use]
+    pub fn bears(&mut self, reach: &Reach, state: &ActorState, ground: &(impl Ground + Ladders)) -> Option<bool> {
+        if self.cells.replay_exhausted() {
+            return None;
+        }
+        let borne = super::bears(self.cells, reach, state, ground);
+        self.total = self.total.saturating_add(self.cells.sweeps.get());
+        (!self.cells.replay_exhausted()).then_some(borne)
     }
 
     /// Whether the replay budget has been exhausted.
@@ -1571,7 +1657,8 @@ pub fn replay_actor(
 }
 
 /// [`step_actor`] for a walker that jumps where a jump gets it past what stops its walk, answering the jump out of the
-/// step's own walk when walking grounded.
+/// step's own walk when walking grounded. Only the step that is kept reports a plant contact; jump probes and thrown-away
+/// walks report none.
 #[must_use]
 pub fn step_jumping_actor(
     cells: &mut Cells,
@@ -1579,14 +1666,14 @@ pub fn step_jumping_actor(
     state: &ActorState,
     input: MoveInput,
     ground: &(impl Ground + Ladders),
-) -> ActorState {
+) -> StepResult {
     debug_assert_eq!(cells.limit, reach.limit);
     cells.sweeps.set(0);
     let entered = climb::enter(cells, reach, state, input, ground);
     let mut current = entered.state;
     if current.mode == MorkMovementMode::Climb {
         match climb::hold(cells, reach, &entered, input, ground) {
-            climb::Outcome::Climbing(next) => return next,
+            climb::Outcome::Climbing(next) => return StepResult { state: next, blocked_plant: None },
             climb::Outcome::Released(next) => current = next,
         }
     }
@@ -1598,7 +1685,7 @@ pub fn step_jumping_actor(
         return step_motion_actor(cells, reach, &current, input, ground);
     }
     if !gather(cells, ground, current.position.chunk, reach.bounds(&aim.body, aim.tick(true, reach.apex))) {
-        return stays(&current, input);
+        return StepResult { state: stays(&current, input), blocked_plant: None };
     }
     let tops = RunTops::new(current.position.chunk, ground);
     let mut watch = ();
@@ -1692,7 +1779,7 @@ mod tests {
         };
         assert_eq!(cells.sweeps(), total, "Drop records accumulated replay sweeps on Cells");
         assert!(!cells.replay_exhausted(), "Drop resets replay_exhausted");
-        let after = step_actor(&mut cells, &reach, &start, input, &world);
+        let after = step_actor(&mut cells, &reach, &start, input, &world).state;
         assert!(cells.sweeps() > 0 && !cells.replay_exhausted(), "standalone step_actor works after Drop");
         assert_ne!(after.position, start.position);
     }

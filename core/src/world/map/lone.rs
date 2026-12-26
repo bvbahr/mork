@@ -13,7 +13,7 @@ const PLOTS: i64 = SQUARE / PLOT;
 pub const MAX_LONE: usize = (PLOTS * PLOTS) as usize;
 /// The most kinds of them.
 pub const MAX_LONE_KINDS: usize = 16;
-/// The least and the most a side of one measures, 1 m and 48 m. At 48 m its plot still has 11 even
+/// The least and the most a side of one measures, 1 m and 48 m. At 48 m its plot still has 5 even
 /// places to draw from along a side.
 pub const MIN_LONE_SIDE: i64 = 2;
 pub const MAX_LONE_SIDE: i64 = 96;
@@ -25,7 +25,7 @@ const PLOT_SQUARE_METRES: i64 = 4096;
 /// The spots drawn for a plot's building.
 pub(crate) const LONE_SPOTS: u64 = 4;
 /// How far a building keeps from its plot's edge.
-pub(super) const PLOT_MARGIN: i64 = 4;
+pub(super) const PLOT_MARGIN: i64 = 12;
 /// How far before the middle of its side the door's ground is read.
 pub(super) const DOOR: i64 = 2;
 /// What a building keeps between itself, taken as far as its longer side from its middle, and a road's

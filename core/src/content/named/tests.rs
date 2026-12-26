@@ -116,6 +116,7 @@ fn every_struct_of_the_map_is_refused_as_a_list() {
     let text = std::fs::read_to_string(base().join(WorldgenContent::FILE)).expect("the base set's worldgen");
     let mut file: Value = serde_json::from_str(&text).expect("the file is JSON");
     file["map"] = Value::Null;
+    file["plants"] = Value::Null;
     let without_map = refuses_structs_listed(&file, "worldgen", parse_alone::<WorldgenContent>);
     file["map"] = crate::content::worldgen::tests::map();
     let loaded = parse_alone::<WorldgenContent>(&file.to_string()).expect("the worldgen with a full map loads");

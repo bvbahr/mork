@@ -600,6 +600,7 @@ fn connected(welcome: &Message, slots: u32) -> Option<Event> {
         stale_after_ticks,
         expiry_ticks,
         game_time_at_start_ms,
+        damage_lasts_s,
         admissions,
     } = welcome
     else {
@@ -615,6 +616,7 @@ fn connected(welcome: &Message, slots: u32) -> Option<Event> {
         stale_after_ticks,
         expiry_ticks,
         game_time_at_start_ms,
+        damage_lasts_s,
         admissions,
     })
 }
@@ -1400,6 +1402,7 @@ mod tests {
             stale_after_ticks: 8,
             expiry_ticks: 48,
             game_time_at_start_ms: 0,
+            damage_lasts_s: 60,
             admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
         };
         let last = u16::try_from(SLOTS - 1).expect("a slot");
@@ -1597,6 +1600,7 @@ mod tests {
                         stale_after_ticks: 8,
                         expiry_ticks: 48,
                         game_time_at_start_ms: 0,
+                        damage_lasts_s: 60,
                         admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
                     })
                     .await
@@ -1853,6 +1857,7 @@ mod tests {
                             stale_after_ticks: 8,
                             expiry_ticks: 48,
                             game_time_at_start_ms: 0,
+                            damage_lasts_s: 60,
                             admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
                         })
                         .await
@@ -2137,6 +2142,7 @@ mod tests {
             stale_after_ticks: 8,
             expiry_ticks: 48,
             game_time_at_start_ms: 0,
+            damage_lasts_s: 60,
             admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
         }
     }

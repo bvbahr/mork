@@ -328,3 +328,215 @@ fn a_map_says_no_more_and_no_less_than_it_can_be_worked_out_from() {
             .expect_err("place exceeding MAX_PLACE_PLOTS must be refused");
     assert!(too_many_plots.contains("plots"), "unexpected plot bound refusal: {too_many_plots}");
 }
+
+/// Minimal valid `plants` matching `map()`'s two countries (`a:east`, `a:west`).
+fn plants() -> Value {
+    let kind = |shape: &str, radius_mm: i32, height_mm: i32, tree: bool| {
+        json!({
+            "shape": shape,
+            "radius_mm": radius_mm,
+            "height_mm": height_mm,
+            "tree": tree,
+            "toughness": {"threshold": 6, "durability": 80}
+        })
+    };
+    let country = || {
+        json!({
+            "edge": 120,
+            "thick": 200,
+            "lone": 4,
+            "rock": 10,
+            "steep": 40,
+            "dead": 32,
+            "treeline": {"from": 170, "to": 230},
+            "small_trees": [{"kind": "a:pine", "weight": 256}],
+            "large_trees": [{"kind": "a:pine", "weight": 256}],
+            "dead_tree": "a:dead",
+            "small_rocks": [{"kind": "a:stone", "weight": 256}],
+            "large_rocks": [{"kind": "a:boulder", "weight": 256}]
+        })
+    };
+    json!({
+        "kinds": {
+            "a:pine": kind("pine_mid", 400, 9000, true),
+            "a:dead": kind("dead", 450, 7000, true),
+            "a:stone": kind("stone_low", 500, 500, false),
+            "a:boulder": kind("boulder", 1500, 2000, false)
+        },
+        "countries": {
+            "a:east": country(),
+            "a:west": country()
+        }
+    })
+}
+
+fn plants_changed(changes: &[(&str, Value)]) -> Result<PlantsContent, serde_json::Error> {
+    let mut p = plants();
+    for (path, value) in changes {
+        let (of, key) = path.rsplit_once('/').expect("a path of keys");
+        p.pointer_mut(of).expect("plants has it")[key] = value.clone();
+    }
+    serde_json::from_value(p)
+}
+
+#[test]
+fn plants_load_checks_enforce_bounds_radii_weights_and_country_match() {
+    let m: MapContent = serde_json::from_value(map()).expect("valid map");
+    let refusal = |changes: &[(&str, Value)]| plants_changed(changes).expect("parses").validate(&m).err();
+    assert_eq!(refusal(&[]), None);
+
+    let many_kinds: serde_json::Map<String, Value> =
+        (0..17).map(|i| (format!("a:k{i}"), plants()["kinds"]["a:pine"].clone())).collect();
+    let refused: Vec<(&str, Value, &str)> = vec![
+        ("/kinds", json!({}), "kinds 0 is outside 1..=16"),
+        ("/kinds", many_kinds.into(), "kinds 17 is outside 1..=16"),
+        ("/kinds/a:pine/radius_mm", json!(0), "kinds.a:pine.radius_mm 0 is outside 1..=1500"),
+        ("/kinds/a:pine/radius_mm", json!(1501), "kinds.a:pine.radius_mm 1501 is outside 1..=1500"),
+        (
+            "/kinds/a:pine/radius_mm",
+            json!(501),
+            "countries.a:east.small_trees[0] names a:pine whose radius_mm 501 exceeds 500",
+        ),
+        (
+            "/kinds/a:dead/radius_mm",
+            json!(501),
+            "countries.a:east.dead_tree names a:dead whose radius_mm 501 exceeds 500",
+        ),
+        (
+            "/kinds/a:stone/radius_mm",
+            json!(501),
+            "countries.a:east.small_rocks[0] names a:stone whose radius_mm 501 exceeds 500",
+        ),
+        ("/kinds/a:pine/height_mm", json!(0), "kinds.a:pine.height_mm 0 is outside 1..=32000"),
+        ("/kinds/a:pine/height_mm", json!(32001), "kinds.a:pine.height_mm 32001 is outside 1..=32000"),
+        ("/countries/a:east/edge", json!(257), "countries.a:east.edge 257 is outside 0..=256"),
+        ("/countries/a:east/rock", json!(200), "countries.a:east.rock + steep (240) exceeds"),
+        ("/countries/a:east/steep", json!(247), "countries.a:east.rock + steep (257) exceeds 256"),
+        (
+            "/countries/a:east/treeline",
+            json!({"from": 200, "to": 200}),
+            "countries.a:east.treeline.from (200) must be below to (200)",
+        ),
+        ("/countries/a:east/small_trees", json!([]), "countries.a:east.small_trees must not be empty"),
+        (
+            "/countries/a:east/large_trees",
+            json!([{"kind": "a:pine", "weight": 255}]),
+            "countries.a:east.large_trees weights sum to 255, expected 256",
+        ),
+        (
+            "/countries/a:east/small_trees",
+            json!([{"kind": "a:stone", "weight": 256}]),
+            "countries.a:east.small_trees[0] names a:stone, which is not a tree",
+        ),
+        (
+            "/countries/a:east/small_rocks",
+            json!([{"kind": "a:pine", "weight": 256}]),
+            "countries.a:east.small_rocks[0] names a:pine, which is not a rock",
+        ),
+        (
+            "/countries/a:east/small_rocks",
+            json!([{"kind": "a:none", "weight": 256}]),
+            "countries.a:east.small_rocks[0] names a:none, which is no plant kind",
+        ),
+        ("/countries/a:east/dead_tree", Value::Null, "countries.a:east.dead_tree is required when dead chance > 0"),
+        (
+            "/countries/a:east/dead_tree",
+            json!("a:stone"),
+            "countries.a:east.dead_tree names a:stone, which is not a tree",
+        ),
+    ];
+    for (path, value, why) in refused {
+        if path == "/countries/a:east/rock" {
+            // 200 + 40 = 240 is valid; test 220 + 40 = 260 instead.
+            let said = refusal(&[(path, json!(220))]);
+            assert!(
+                said.as_deref().is_some_and(|s| s.starts_with("countries.a:east.rock + steep (260) exceeds 256")),
+                "{said:?}"
+            );
+            continue;
+        }
+        let said = refusal(&[(path, value)]);
+        assert!(said.as_deref().is_some_and(|s| s.starts_with(why)), "{path}: {said:?}, expected {why:?}");
+    }
+
+    // Because wood cover blends across borders, a country with thick=0, lone=0 still needs live
+    // tree lists whenever another country has trees.
+    let blended_empty = refusal(&[
+        ("/countries/a:east/thick", json!(0)),
+        ("/countries/a:east/lone", json!(0)),
+        ("/countries/a:east/small_trees", json!([])),
+    ]);
+    assert!(
+        blended_empty.as_deref().is_some_and(|s| s.starts_with("countries.a:east.small_trees must not be empty")),
+        "{blended_empty:?}"
+    );
+
+    // Extra or missing country is refused.
+    let mut missing = plants();
+    missing["countries"].as_object_mut().expect("obj").remove("a:west");
+    let err = serde_json::from_value::<PlantsContent>(missing).expect("parses").validate(&m).unwrap_err();
+    assert_eq!(err, "countries misses map country a:west");
+
+    let mut extra = plants();
+    extra["countries"]["a:north"] = plants()["countries"]["a:east"].clone();
+    let err = serde_json::from_value::<PlantsContent>(extra).expect("parses").validate(&m).unwrap_err();
+    assert_eq!(err, "countries.a:north names no map country");
+
+    // Plants without map are refused by WorldgenContent::validate.
+    let base = base_shared().worldgen.clone();
+    let p: PlantsContent = serde_json::from_value(plants()).expect("valid plants");
+    let no_map = WorldgenContent { faceted: false, map: None, plants: Some(p), ..base };
+    assert_eq!(no_map.validate(), Err("plants is set without map".to_owned()));
+}
+
+#[test]
+fn plants_affect_structural_and_tunable_digests_only_when_faceted() {
+    let structural = |wg: &WorldgenContent| {
+        let mut h = crate::identity::IdentityHasher::new();
+        wg.feed_structural(&mut h);
+        h.finish()
+    };
+    let tunable = |wg: &WorldgenContent| {
+        let mut h = crate::identity::IdentityHasher::new();
+        wg.feed_tunable(&mut h);
+        h.finish()
+    };
+
+    let base = base_shared();
+    assert!(!base.worldgen.faceted);
+    assert!(base.plants().is_none(), "non-faceted world exposes no PlantRules");
+
+    // Changing plant rules on a non-faceted world changes neither structural nor tunable digest.
+    let mut changed_struct = base.worldgen.clone();
+    let some_kind = changed_struct
+        .plants
+        .as_mut()
+        .expect("base carries site-generation plants")
+        .kinds
+        .values_mut()
+        .next()
+        .expect("kind");
+    some_kind.radius_mm -= 10;
+    some_kind.toughness.durability += 5;
+    assert_eq!(structural(&base.worldgen), structural(&changed_struct));
+    assert_eq!(tunable(&base.worldgen), tunable(&changed_struct));
+
+    // On a faceted world, structural fields change structural digest while toughness changes only tunable.
+    let faceted = WorldgenContent { faceted: true, ..base.worldgen.clone() };
+    let mut faceted_radius = faceted.clone();
+    faceted_radius.plants.as_mut().expect("plants").kinds.values_mut().next().expect("kind").radius_mm -= 10;
+    assert_ne!(structural(&faceted), structural(&faceted_radius));
+    assert_eq!(tunable(&faceted), tunable(&faceted_radius));
+
+    let mut faceted_tough = faceted.clone();
+    faceted_tough.plants.as_mut().expect("plants").kinds.values_mut().next().expect("kind").toughness.durability += 5;
+    assert_eq!(structural(&faceted), structural(&faceted_tough));
+    assert_ne!(tunable(&faceted), tunable(&faceted_tough));
+
+    // Real new-ground pack loads cleanly and resolves PlantRules with all 16 kinds and 5 countries.
+    let ng = crate::content::SharedContent::load(&mork_test_support::content::compiled("new-ground"))
+        .expect("new-ground loads");
+    let rules = ng.plants().expect("new-ground resolves plants");
+    assert_eq!(rules.kinds.len(), 16);
+    assert_eq!(rules.countries.len(), 5);
+}

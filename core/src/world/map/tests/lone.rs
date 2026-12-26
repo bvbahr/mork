@@ -149,8 +149,8 @@ fn a_lone_building_keeps_off_what_others_have_and_stands_on_its_ground() {
             assert!(
                 (0..2).all(|i| {
                     let plot_lo = [px, pz][i] * 128;
-                    low[i] - pad_lo[i] >= plot_lo + 4
-                        && high[i] + pad_hi[i] <= plot_lo + 124
+                    low[i] - pad_lo[i] >= plot_lo + 12
+                        && high[i] + pad_hi[i] <= plot_lo + 116
                         && high[i] + pad_hi[i] <= SQUARE
                 }),
                 "out of its plot: seed {seed} {square:?} {building:?}"

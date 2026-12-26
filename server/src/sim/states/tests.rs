@@ -491,6 +491,7 @@ fn a_hunter_uses_its_kinds_arrive_m_to_stop_and_judge_under_or_over() {
         in_sight: false,
         reset_sample: false,
         held: false,
+        blocked_plant: None,
     };
     assert_eq!(super::state_of(&stepped(same_level, custom), false, &ground), AtEmptyPlace);
     assert_eq!(super::state_of(&stepped(same_level, 0.25), false, &ground), OnItsWay);

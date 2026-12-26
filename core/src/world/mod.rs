@@ -29,6 +29,8 @@ pub mod light;
 pub mod map;
 pub mod mesh;
 pub mod perception;
+/// cbindgen:ignore
+pub mod plants;
 pub mod sky;
 pub mod slope;
 pub mod store;

@@ -23,6 +23,17 @@ typedef struct Dig {
     bool aimed;
     /* What the player asked for since the last step. */
     DigAct wanted;
+    /* Whether the player's break button is currently held down. */
+    bool break_held;
+    /* Whether the held press is paused after a plant broke, and until when (`now_ms`). */
+    bool hold_paused;
+    uint64_t hold_pause_until_ms;
+    /* Whether the held press has already struck, and when (`now_ms`) its next repeat falls due. */
+    bool has_hold_repeat;
+    uint64_t next_hold_ms;
+    /* Last `view->player.plants_felled` observed by `dig_step`, once initialized. */
+    bool seen_felled_init;
+    uint64_t seen_plants_felled;
     /* Server ticks between the breaks and between the placings a scripted player makes; 0 for none. */
     uint32_t break_every;
     uint32_t place_every;
@@ -38,6 +49,10 @@ void dig_script(Dig *dig, Walk *walk, uint32_t break_every, uint32_t place_every
 
 /* The player asks to break or place at what it was last shown to look at; the next step takes it up. */
 void dig_want(Dig *dig, DigAct act);
+
+/* The player's break button goes down or up. A fresh press strikes at once (clearing any post-break hold
+   pause) and repeats while held; releasing ends the held press without dropping an unspent click. */
+void dig_break_press(Dig *dig, bool down);
 
 /* The walk's step of a player that builds (walk_step, whose arguments follow). The build asked for goes first, at
    what the last step's aim allows and along that aim's look, placing the content's block, so that this step's

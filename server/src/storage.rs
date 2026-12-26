@@ -12,6 +12,7 @@ use crate::sim::herds::{Herd, HerdId};
 use mork_core::content::{ServerConfig, SharedContent};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::movement::ActorState;
+use mork_core::world::plants::{PlantRemovalStore, SavedPlantRemoval};
 use mork_core::world::store::{Captured, ChunkStore, SavedChunk};
 
 mod codec;
@@ -52,6 +53,33 @@ impl HerdRoom {
     }
 }
 
+/// Plant removal capacities (`DigReserve` + `FellingPool`) a save image is sized and validated
+/// against. Both are zero on non-faceted worlds, allocating zero bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PlantRoom {
+    pub(crate) dig: usize,
+    pub(crate) fell: usize,
+}
+
+impl PlantRoom {
+    pub(crate) const NONE: Self = Self { dig: 0, fell: 0 };
+
+    pub(crate) fn of(content: &ServerConfig, has_plants: bool) -> Self {
+        if !has_plants {
+            return Self::NONE;
+        }
+        Self { dig: content.world.max_edited_chunks as usize, fell: content.world.max_felled_columns as usize }
+    }
+
+    pub(crate) const fn total(self) -> usize {
+        self.dig + self.fell
+    }
+
+    pub(crate) const fn bytes(self) -> usize {
+        self.total() * size_of::<SavedPlantRemoval>()
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Room {
     chunks: u32,
@@ -59,17 +87,19 @@ pub(crate) struct Room {
     slots: usize,
     mobs: usize,
     herds: HerdRoom,
+    plants: PlantRoom,
     tick_hz: u32,
 }
 
 impl Room {
-    pub(crate) fn new(content: &ServerConfig, slots: usize, has_herds: bool) -> Self {
+    pub(crate) fn new(content: &ServerConfig, slots: usize, has_herds: bool, has_plants: bool) -> Self {
         Self {
             chunks: content.world.max_edited_chunks,
             characters: content.capacity.characters as usize,
             slots,
             mobs: content.capacity.mob_room(),
             herds: HerdRoom::of(content, has_herds),
+            plants: PlantRoom::of(content, has_plants),
             tick_hz: content.tick_hz,
         }
     }
@@ -79,6 +109,7 @@ impl Room {
             + SavedCharacters::bytes(self.characters, self.slots)
             + self.mobs * size_of::<SavedMob>()
             + self.herds.herds * size_of::<Herd>()
+            + self.plants.bytes()
     }
 }
 
@@ -107,6 +138,8 @@ pub(crate) struct Image {
     pub(crate) characters: SavedCharacters,
     pub(crate) mobs: Vec<SavedMob>,
     pub(crate) herds: SavedHerds,
+    pub(crate) plant_removals: Box<[SavedPlantRemoval]>,
+    pub(crate) plant_removals_used: usize,
     tick_hz: u32,
     structural: u64,
     seeds: Seeds,
@@ -120,11 +153,22 @@ impl Image {
         &self.chunks[..self.used]
     }
 
+    pub(crate) fn removed_plants(&self) -> &[SavedPlantRemoval] {
+        &self.plant_removals[..self.plant_removals_used]
+    }
+
     fn new(structural: u64, seeds: Seeds, room: Room) -> Self {
+        let plant_removals = if room.plants.total() == 0 {
+            Box::from([])
+        } else {
+            vec![SavedPlantRemoval::EMPTY; room.plants.total()].into_boxed_slice()
+        };
         Self {
             characters: SavedCharacters::new(room.characters, room.slots),
             mobs: Vec::with_capacity(room.mobs),
             herds: SavedHerds::new(room.herds.herds),
+            plant_removals,
+            plant_removals_used: 0,
             tick_hz: room.tick_hz,
             structural,
             seeds,
@@ -173,14 +217,14 @@ impl WorldFile {
         }
     }
 
-    /// Only absence calls `create`. The returned store and image must stay paired: unchanged
+    /// Only absence calls `create`. The returned stores and image must stay paired: unchanged
     /// slots are already present in both and will not be copied at the next cut.
     pub fn open(
         folder: &Path,
         shared: &SharedContent,
         room: Room,
         create: impl FnOnce() -> Seeds,
-    ) -> io::Result<(Self, ChunkStore)> {
+    ) -> io::Result<(Self, ChunkStore, PlantRemovalStore)> {
         Self::open_with(folder, shared, room, create, |path| File::open(path))
     }
 
@@ -190,7 +234,7 @@ impl WorldFile {
         room: Room,
         create: impl FnOnce() -> Seeds,
         reader: impl FnOnce(&Path) -> io::Result<File>,
-    ) -> io::Result<(Self, ChunkStore)> {
+    ) -> io::Result<(Self, ChunkStore, PlantRemovalStore)> {
         // Resolve once, including the verbatim prefix for long Windows paths.
         let folder = fs::canonicalize(folder)?;
         let lock =
@@ -206,13 +250,14 @@ impl WorldFile {
         let committed = folder.join(COMMITTED);
         let structural = MorkContentIdentity::of(shared).structural;
         let created;
-        let (image, store) = match fs::symlink_metadata(&committed) {
+        let (image, store, plants) = match fs::symlink_metadata(&committed) {
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 created = true;
                 let seeds = create();
                 let store =
                     ChunkStore::new(seeds.terrain, shared.worldgen(), shared.table().kinds, room.chunks as usize);
-                (Image::new(structural, seeds, room), store)
+                let plants = PlantRemovalStore::new(room.plants.dig, room.plants.fell);
+                (Image::new(structural, seeds, room), store, plants)
             }
             Err(error) => return Err(error),
             Ok(metadata) => {
@@ -241,7 +286,7 @@ impl WorldFile {
             #[cfg(test)]
             at: |_| Ok(()),
         };
-        Ok((world, store))
+        Ok((world, store, plants))
     }
 
     pub(crate) fn take_log_path(&mut self) -> Box<Path> {
@@ -262,9 +307,11 @@ impl WorldFile {
 
     /// Sim boundary only. No disk access, encoding or allocation. Says how many chunk slots it
     /// copied: those edited since the cut before.
-    pub fn capture(&mut self, store: &mut ChunkStore, cut: Cut) -> Captured {
+    pub fn capture(&mut self, store: &mut ChunkStore, plants: &mut PlantRemovalStore, cut: Cut) -> Captured {
         let captured = store.capture(&mut self.image.chunks);
         self.image.used = captured.used;
+        let captured_plants = plants.capture(&mut self.image.plant_removals);
+        self.image.plant_removals_used = captured_plants.used;
         self.image.cut = cut;
         captured
     }
@@ -289,7 +336,11 @@ impl WorldFile {
 
     /// Read the committed save without taking the world lock, for verifying disk state mid-run.
     #[cfg(test)]
-    pub(crate) fn inspect(folder: &Path, shared: &SharedContent, room: Room) -> io::Result<(Image, ChunkStore)> {
+    pub(crate) fn inspect(
+        folder: &Path,
+        shared: &SharedContent,
+        room: Room,
+    ) -> io::Result<(Image, ChunkStore, PlantRemovalStore)> {
         let structural = MorkContentIdentity::of(shared).structural;
         codec::read(File::open(folder.join(COMMITTED))?, shared, structural, room)
     }

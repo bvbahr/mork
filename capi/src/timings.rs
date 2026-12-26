@@ -24,7 +24,7 @@ use mork_heap::HeapCounts;
 /// How many timing codes there are: a client reads every timing by asking for codes 0 up to it.
 /// Named as a literal because the header takes constants as literals; `MorkTiming::ALL`'s type
 /// holds it to the list.
-pub const MORK_TIMINGS: usize = 24;
+pub const MORK_TIMINGS: usize = 25;
 
 /// What the GPU's timings count by, as a report names it: the GPU's own timer queries.
 const GPU_TIMER: &str = "gpu timer";
@@ -116,6 +116,8 @@ pub enum MorkTiming {
     ActorsUpload = 22,
     /// The worker thread's CPU on a cone job, from its start to its end: a flashlight beam's opacity box built.
     ConeJob = 23,
+    /// The GPU's time on a frame's trees and rocks, from timer queries.
+    GpuPlants = 24,
 }
 
 impl MorkTiming {
@@ -145,6 +147,7 @@ impl MorkTiming {
         Self::TerrainCull,
         Self::ActorsUpload,
         Self::ConeJob,
+        Self::GpuPlants,
     ];
 
     /// The timing a code from C names; `None` for a code that names none.
@@ -179,6 +182,7 @@ impl MorkTiming {
             Self::TerrainCull => "terrain-cull",
             Self::ActorsUpload => "actors-upload",
             Self::ConeJob => "cone-job",
+            Self::GpuPlants => "gpu-plants",
         }
     }
 
@@ -204,7 +208,7 @@ impl MorkTiming {
             | Self::ColumnJob
             | Self::LightJob
             | Self::ConeJob => thread_cpu::CLOCK,
-            Self::Gpu | Self::GpuActors | Self::GpuUpload | Self::GpuTerrain => GPU_TIMER,
+            Self::Gpu | Self::GpuActors | Self::GpuUpload | Self::GpuTerrain | Self::GpuPlants => GPU_TIMER,
         }
     }
 }
@@ -586,6 +590,7 @@ pub struct Timings {
     gpu_actors: Histogram,
     gpu_upload: Histogram,
     gpu_terrain: Histogram,
+    gpu_plants: Histogram,
     terrain_upload: Histogram,
     terrain_pages: Histogram,
     terrain_cull: Histogram,
@@ -727,6 +732,7 @@ impl Timings {
             MorkTiming::GpuActors => &self.gpu_actors,
             MorkTiming::GpuUpload => &self.gpu_upload,
             MorkTiming::GpuTerrain => &self.gpu_terrain,
+            MorkTiming::GpuPlants => &self.gpu_plants,
             MorkTiming::TerrainUpload => &self.terrain_upload,
             MorkTiming::TerrainPages => &self.terrain_pages,
             MorkTiming::TerrainCull => &self.terrain_cull,
@@ -794,6 +800,7 @@ impl Timings {
             MorkTiming::GpuActors => Place::Own(&self.gpu_actors),
             MorkTiming::GpuUpload => Place::Own(&self.gpu_upload),
             MorkTiming::GpuTerrain => Place::Own(&self.gpu_terrain),
+            MorkTiming::GpuPlants => Place::Own(&self.gpu_plants),
             MorkTiming::TerrainUpload => Place::Own(&self.terrain_upload),
             MorkTiming::TerrainPages => Place::Own(&self.terrain_pages),
             MorkTiming::TerrainCull => Place::Own(&self.terrain_cull),
@@ -1060,7 +1067,7 @@ mod tests {
     #[test]
     fn a_row_keeps_what_the_recent_figures_walk_at_its_start() {
         // The process block's rows are this size each (`state::footprint`).
-        assert_eq!(size_of::<FrameRow>(), 240);
+        assert_eq!(size_of::<FrameRow>(), 248);
         assert_eq!(std::mem::offset_of!(FrameRow, capture), 8);
         assert!(std::mem::offset_of!(FrameRow, allocations) > std::mem::offset_of!(FrameRow, counts));
     }

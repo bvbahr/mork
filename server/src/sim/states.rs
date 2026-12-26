@@ -2,11 +2,15 @@
 //! on. An obstruction is read on the tick that asks (unloaded ground reads as solid and can be one), and the line it
 //! is looked for on runs to the remembered place, so that a hunter knows no more than it saw.
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::cell::RefCell;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{HuntContent, MorkHabitus};
-use mork_core::movement::facets::{self, Aabb, Axis, BodyBox, Face, METRE, Mark, VOXEL};
+use mork_core::movement::facets::{
+    self, Aabb, Axis, BodyBox, Face, Ground as FacetGroundTrait, METRE, Mark, R_PLANT_MAX, VOXEL,
+};
 use mork_core::movement::{
     ActorState, FULL_INPUT, Ladders, MoveInput, SKIN, Solids, bearing_voxels, duration_ticks, overhead_voxels,
     overlaps_solid, wish_direction,
@@ -15,7 +19,8 @@ use mork_core::world::block::Facing;
 use mork_core::world::cone::line_of_sight_clear;
 use mork_core::world::coords::{EDGE, VOXEL_METRES, VOXELS_PER_METRE, local_xyz};
 use mork_core::world::ground::{SliverOwner, sliver_owner};
-use mork_core::world::{ChunkPos, VoxelPos};
+use mork_core::world::plants::PlantId;
+use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use crate::actors::ActorHandle;
 use crate::block::Shared;
@@ -24,7 +29,36 @@ use crate::residency::Residency;
 use crate::stages::{OBSTRUCTIONS_EVERY, Obstruction};
 use crate::stats::MobState;
 
-use super::Sim;
+use super::{FacetGround, Sim};
+
+/// Faceted-world query context combining reusable sweep scratch with standing-plant lookup.
+pub(super) struct FacetQuery<'a> {
+    pub(super) cells: &'a mut facets::Cells,
+    pub(super) ground: FacetGround<'a>,
+}
+
+/// Memoised result of `plant_ahead_toward_place` across a single hunter's state classification and
+/// bash-target lookup in the same tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PlantAhead {
+    Unchecked,
+    Known(Option<PlantId>),
+}
+
+#[cfg(test)]
+thread_local! {
+    static PLANT_AHEAD_PROBES: Cell<u64> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn reset_plant_ahead_probes() {
+    PLANT_AHEAD_PROBES.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+pub(super) fn plant_ahead_probes() -> u64 {
+    PLANT_AHEAD_PROBES.with(Cell::get)
+}
 
 #[cfg(test)]
 mod tests;
@@ -45,7 +79,7 @@ const WALL_SLAB_DEPTH: i32 = VOXEL / 8;
 #[derive(Clone, Copy)]
 pub(super) enum WallProbe {
     Clear,
-    Blocked { origin: [i32; 3], at: Aabb, ceiling: bool },
+    Blocked { origin: [i32; 3], at: Aabb, ceiling: bool, plant: Option<PlantId> },
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
@@ -68,8 +102,9 @@ fn limit_holds([x, y, z]: [i32; 3]) -> bool {
 
 fn face_bears(face: Face) -> bool {
     match face {
-        Face::Cube(_) | Face::Cut | Face::Unread => true,
+        Face::Cube(_) | Face::Cut | Face::PlantTop | Face::Unread => true,
         Face::Facet(grows) => limit_holds(grows),
+        Face::PlantSide(_, _) => false,
     }
 }
 
@@ -139,7 +174,7 @@ fn each_overlapping_faceted(
                         region.high[2].min((vz + 1) * VOXEL),
                     ],
                 };
-                if cells.overlaps(&clip) {
+                if cells.overlaps_ground(&clip) {
                     each(resolve_facet_voxel(ground, world_v));
                 }
             }
@@ -149,17 +184,18 @@ fn each_overlapping_faceted(
 
 /// Probes whether a body of `habitus` at `position` can advance `by` units along `axis` on faceted
 /// ground, climbing walkable natural slopes (`<= Limit::walk()`). Returns `WallProbe::Blocked` at
-/// the position where a wall, steep cliff, ceiling, or unheld chunk stops it.
+/// the position where a wall, steep cliff, ceiling, standing plant, or unheld chunk stops it.
 pub(super) fn probe_ahead_faceted(
-    cells: &mut facets::Cells,
+    facet: &mut FacetQuery<'_>,
     habitus: &MorkHabitus,
     position: &MorkPosition,
     axis: usize,
     by: i32,
-    ground: &Residency,
 ) -> WallProbe {
     let origin = position.chunk;
-    let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(position));
+    let body_box = BodyBox::new(habitus.radius, habitus.height);
+    let radius = body_box.radius;
+    let body = body_box.at(feet_of(position));
     if by == 0 {
         return WallProbe::Clear;
     }
@@ -174,8 +210,20 @@ pub(super) fn probe_ahead_faceted(
     }
     bounds.low[1] -= VOXEL / 4;
     bounds.high[1] += max_lift + VOXEL / 4;
-    if cells.gather(ground, ChunkPos::new(origin[0], origin[1], origin[2]), &bounds).is_err() || cells.overlaps(&body) {
-        return WallProbe::Blocked { origin, at: body, ceiling: false };
+    if facet.cells.gather(&facet.ground, ChunkPos::new(origin[0], origin[1], origin[2]), &bounds).is_err() {
+        return WallProbe::Blocked { origin, at: body, ceiling: false, plant: None };
+    }
+    if facet.cells.overlaps_actor(&body, radius) {
+        let plant = if facet.cells.overlaps_ground(&body) {
+            None
+        } else {
+            let mut hit = None;
+            facet.cells.overlapping_plants(&body, radius, |id| {
+                hit = Some(hit.map_or(id, |cur: PlantId| cur.min(id)));
+            });
+            hit
+        };
+        return WallProbe::Blocked { origin, at: body, ceiling: false, plant };
     }
 
     let mut cur = body;
@@ -185,38 +233,49 @@ pub(super) fn probe_ahead_faceted(
         if rem == 0 {
             return WallProbe::Clear;
         }
-        let hit = cells.sweep(&cur, axis_enum, rem * sign);
+        let hit = facet.cells.sweep_actor(&cur, radius, axis_enum, rem * sign);
         cur = cur.moved(axis_enum, hit.moved);
         rem -= hit.moved.abs();
         if rem == 0 {
             return WallProbe::Clear;
         }
         let Some(Face::Facet(grows)) = hit.met else {
-            return WallProbe::Blocked { origin, at: cur, ceiling: false };
+            let plant = match hit.met {
+                Some(Face::PlantSide(id, _)) => Some(id),
+                _ => None,
+            };
+            return WallProbe::Blocked { origin, at: cur, ceiling: false, plant };
         };
         if !limit_holds(grows) {
-            return WallProbe::Blocked { origin, at: cur, ceiling: false };
+            return WallProbe::Blocked { origin, at: cur, ceiling: false, plant: None };
         }
         // Climb a walkable natural slope step by step, matching `facets::step`'s climb rule.
         let step = rem.min(step_cap);
         let lift = slope_rise(step);
-        let up = cells.sweep(&cur, Axis::Y, lift);
+        let up = facet.cells.sweep_actor(&cur, radius, Axis::Y, lift);
         if up.moved == 0 {
-            return WallProbe::Blocked { origin, at: cur, ceiling: true };
+            return WallProbe::Blocked { origin, at: cur, ceiling: true, plant: None };
         }
         #[allow(clippy::cast_possible_truncation)]
         let max_step = if up.moved < lift { ((i64::from(up.moved) << 16) / WALK_TANGENT) as i32 } else { step };
         if max_step == 0 {
-            return WallProbe::Blocked { origin, at: cur, ceiling: true };
+            return WallProbe::Blocked { origin, at: cur, ceiling: true, plant: None };
         }
         let lifted = cur.moved(Axis::Y, up.moved);
-        let along = cells.sweep(&lifted, axis_enum, max_step * sign);
+        let along = facet.cells.sweep_actor(&lifted, radius, axis_enum, max_step * sign);
         if along.moved == 0 {
             let ceiling = up.moved < lift && matches!(along.met, Some(Face::Facet(g)) if limit_holds(g));
-            return WallProbe::Blocked { origin, at: cur, ceiling };
+            let plant = if ceiling {
+                None
+            } else if let Some(Face::PlantSide(id, _)) = along.met {
+                Some(id)
+            } else {
+                None
+            };
+            return WallProbe::Blocked { origin, at: cur, ceiling, plant };
         }
         let moved_box = lifted.moved(axis_enum, along.moved);
-        let down = cells.sweep(&moved_box, Axis::Y, -(up.moved + 2));
+        let down = facet.cells.sweep_actor(&moved_box, radius, Axis::Y, -(up.moved + 2));
         let landed = moved_box.moved(Axis::Y, down.moved);
         let rose = landed.low[1] - cur.low[1];
         if rose <= slope_rise(along.moved) && down.met.is_none_or(face_bears) {
@@ -226,10 +285,14 @@ pub(super) fn probe_ahead_faceted(
         } else if step_cap > VOXEL / 32 {
             step_cap /= 2;
         } else {
-            return WallProbe::Blocked { origin, at: cur, ceiling: false };
+            let plant = match down.met {
+                Some(Face::PlantSide(id, _)) => Some(id),
+                _ => None,
+            };
+            return WallProbe::Blocked { origin, at: cur, ceiling: false, plant };
         }
     }
-    WallProbe::Blocked { origin, at: cur, ceiling: false }
+    WallProbe::Blocked { origin, at: cur, ceiling: false, plant: None }
 }
 
 /// Calls `each` with the wall (or ceiling) blocks that stopped `probe` along `axis` in direction
@@ -243,9 +306,12 @@ pub(super) fn wall_solids_from_probe(
     ground: &Residency,
     mut each: impl FnMut(VoxelPos),
 ) {
-    let WallProbe::Blocked { origin, at: cur, ceiling } = probe else {
+    let WallProbe::Blocked { origin, at: cur, ceiling, plant } = probe else {
         return;
     };
+    if plant.is_some() {
+        return;
+    }
     let world_feet_y = i64::from(origin[1]) * i64::from(CHUNK_UNITS) + i64::from(cur.low[1]);
     if ceiling {
         let region = Aabb {
@@ -307,6 +373,8 @@ pub(super) struct Stepped<'a> {
     pub(super) reset_sample: bool,
     /// Whether a block in its body held it where it was.
     pub(super) held: bool,
+    /// Standing plant whose cylindrical side stopped a horizontal walk leg short on this tick.
+    pub(super) blocked_plant: Option<PlantId>,
 }
 
 impl Sim {
@@ -314,15 +382,22 @@ impl Sim {
     /// trying to get on, so that it is stuck no sooner than `stuck_s` after it set off. One under or over its place
     /// but not at it is still trying, and is so only for as long as it is stuck. The sample also starts anew with a
     /// new target, when a step to a door begins, and on a change of tier (`walk_reduced_mobs`).
-    pub(super) fn hunter_state(&mut self, handle: ActorHandle, stepped: &Stepped<'_>, tick_hz: u32) -> MobState {
+    pub(super) fn hunter_state(
+        &mut self,
+        handle: ActorHandle,
+        stepped: &Stepped<'_>,
+        tick_hz: u32,
+    ) -> (MobState, PlantAhead) {
         let sample = self.mobs.sample_mut(handle);
         if stepped.reset_sample {
             *sample = Sample::NONE;
         }
         let stood = sample.stood_for(&stepped.after.position, self.ran, stepped.hunt.stuck_m);
         let stuck = stood >= duration_ticks(stepped.hunt.stuck_s, tick_hz);
-        let facet_cells = self.store.worldgen().is_faceted().then_some(&mut self.facet_cells);
-        let state = state_of_with(stepped, stuck, &self.residency, facet_cells);
+        let ground = FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+        let mut facet = FacetQuery { cells: &mut self.facet_cells, ground };
+        let facet = self.store.worldgen().is_faceted().then_some(&mut facet);
+        let (state, plant_ahead) = state_of_with(stepped, stuck, &self.residency, facet);
         let trying = match state {
             MobState::Blocked | MobState::StuckUnobstructed | MobState::OnItsWay => true,
             MobState::UnderOrOver => !across(&stepped.after.position, &stepped.place, stepped.hunt.arrive_m),
@@ -331,7 +406,7 @@ impl Sim {
         if !trying {
             *sample = Sample::NONE;
         }
-        state
+        (state, plant_ahead)
     }
 
     /// Keeps what stands in the way of the hunter `handle`, where it is blocked and the tick is one on which the
@@ -349,8 +424,10 @@ impl Sim {
             && let Some(recording) = self.laps.recording()
         {
             let body = stepped.after.position;
-            let facet_cells = self.store.worldgen().is_faceted().then_some(&mut self.facet_cells);
-            obstructions(stepped, &self.residency, facet_cells, |voxel| {
+            let ground = FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+            let mut facet = FacetQuery { cells: &mut self.facet_cells, ground };
+            let facet = self.store.worldgen().is_faceted().then_some(&mut facet);
+            obstructions(stepped, &self.residency, facet, |voxel| {
                 shared.stats.keep_obstruction(recording, Obstruction { tick, mob: handle, voxel, body });
             });
         }
@@ -375,54 +452,67 @@ impl Sim {
 /// The first of the states that fits.
 #[cfg(test)]
 fn state_of(stepped: &Stepped<'_>, stuck: bool, ground: &Residency) -> MobState {
-    state_of_with(stepped, stuck, ground, None)
+    state_of_with(stepped, stuck, ground, None).0
 }
 
-fn state_of_with(
+pub(super) fn state_of_with(
     stepped: &Stepped<'_>,
     stuck: bool,
     ground: &Residency,
-    mut facet_cells: Option<&mut facets::Cells>,
-) -> MobState {
-    let Stepped { habitus, hunt, after, place, in_sight, held, .. } = *stepped;
+    mut facet: Option<&mut FacetQuery<'_>>,
+) -> (MobState, PlantAhead) {
+    let Stepped { habitus, hunt, after, place, in_sight, held, blocked_plant, .. } = *stepped;
     if !after.grounded {
-        return MobState::InAir;
+        return (MobState::InAir, PlantAhead::Unchecked);
     }
-    let faceted = facet_cells.is_some();
+    let faceted = facet.is_some();
     let obstructed_at_reach = at_reach(stepped).then(|| {
-        in_line(habitus, &after, &place, ground, faceted).is_some()
-            || ahead(stepped, ground, facet_cells.as_deref_mut())
+        blocked_plant
+            .is_some_and(|id| facet.as_deref().is_some_and(|f| plant_lies_toward_place(id, stepped, &f.ground)))
+            || in_line(habitus, &after, &place, ground, faceted).is_some()
+            || facet.as_deref().is_some_and(|f| in_line_plant(habitus, &after, &place, &f.ground))
+            || ahead(stepped, ground, facet.as_deref_mut())
     });
     // Over an open way down it has not arrived: the question its walk asks.
-    let open =
-        over_an_open_way_down(habitus, hunt.arrive_m, &after.position, &place, ground, facet_cells.as_deref_mut());
+    let open = over_an_open_way_down(habitus, hunt.arrive_m, &after.position, &place, ground, facet.as_deref_mut());
     // One a block in its body holds cannot move at all, and hits that block with no wait.
     if !open
         && at_under_or_over(habitus, hunt.arrive_m, &after.position, &place)
         && (held || obstructed_at_reach != Some(false))
     {
-        return MobState::UnderOrOver;
+        return (MobState::UnderOrOver, PlantAhead::Unchecked);
     }
     if open && held {
-        return MobState::Blocked;
+        return (MobState::Blocked, PlantAhead::Unchecked);
     }
     if obstructed_at_reach == Some(false) {
-        return MobState::AtPlayer;
+        return (MobState::AtPlayer, PlantAhead::Unchecked);
     }
     if !open && !in_sight && across(&after.position, &place, hunt.arrive_m) {
-        return MobState::AtEmptyPlace;
+        return (MobState::AtEmptyPlace, PlantAhead::Unchecked);
     }
-    if !stuck {
+    let mut plant_ahead = PlantAhead::Unchecked;
+    let state = if !stuck {
         MobState::OnItsWay
-    } else if held || obstructed_at_reach.unwrap_or_else(|| ahead(stepped, ground, facet_cells.as_deref_mut())) {
+    } else if held
+        || blocked_plant.is_some()
+        || obstructed_at_reach.unwrap_or_else(|| {
+            ahead(stepped, ground, facet.as_deref_mut()) || {
+                let found = facet.as_deref_mut().and_then(|f| plant_ahead_toward_place(f, stepped));
+                plant_ahead = PlantAhead::Known(found);
+                found.is_some()
+            }
+        })
+    {
         MobState::Blocked
     } else if near_under_or_over(habitus, &after.position, &place)
-        && lies_between(habitus, &after.position, &place, ground, facet_cells)
+        && lies_between(habitus, &after.position, &place, ground, facet)
     {
         MobState::UnderOrOver
     } else {
         MobState::StuckUnobstructed
-    }
+    };
+    (state, plant_ahead)
 }
 
 /// Calls `each` with what lies between a body of `habitus` at `at` and `place`: the blocks that body, set at the
@@ -435,13 +525,13 @@ pub(super) fn between(
     at: &MorkPosition,
     place: &MorkPosition,
     ground: &Residency,
-    facet_cells: Option<&mut facets::Cells>,
+    facet: Option<&mut FacetQuery<'_>>,
     mut each: impl FnMut([i32; 3]),
 ) {
     let [dx, dy, dz] = at.to(place);
     let Some(there) = at.moved([dx, 0.0, dz]) else { return };
-    if let Some(cells) = facet_cells {
-        between_faceted(cells, habitus, at, &there, dy, ground, each);
+    if let Some(facet) = facet {
+        between_faceted(facet.cells, habitus, at, &there, dy, ground, each);
         return;
     }
     let held = Held(ground);
@@ -563,7 +653,7 @@ fn between_faceted_above(
                         search.high[2].min((vz + 1) * VOXEL),
                     ],
                 };
-                if !cells.overlaps(&clip) {
+                if !cells.overlaps_ground(&clip) {
                     continue;
                 }
                 found_layer = true;
@@ -609,17 +699,144 @@ fn between_faceted(
     }
 }
 
-/// Whether anything lies `between`.
+#[allow(clippy::cast_possible_truncation, reason = "chunk-local metre offsets fit i64")]
+fn world_pos_units(position: &MorkPosition) -> [i64; 3] {
+    let chunk_u = i64::from(CHUNK_UNITS);
+    let metre_u = f64::from(METRE);
+    [
+        i64::from(position.chunk[0]) * chunk_u + (f64::from(position.offset[0]) * metre_u).round() as i64,
+        i64::from(position.chunk[1]) * chunk_u + (f64::from(position.offset[1]) * metre_u).round() as i64,
+        i64::from(position.chunk[2]) * chunk_u + (f64::from(position.offset[2]) * metre_u).round() as i64,
+    ]
+}
+
+/// Calls `each` with every standing plant that lies under the hunter's feet (`dy <= 0`), overhead
+/// within reach (`dy > 0`), or under the target's feet (rock or tree, within the hunter's reach,
+/// defeating boulder and tree perches, `DESIGN-obstacles.md` H5/B2).
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, reason = "plant distances fit f64 and i32")]
+pub(super) fn plants_between_faceted(
+    facet: &mut FacetQuery<'_>,
+    habitus: &MorkHabitus,
+    at: &MorkPosition,
+    place: &MorkPosition,
+    mut each: impl FnMut(PlantId),
+) {
+    let Some(rules) = facet.ground.rules else {
+        return;
+    };
+    let [dx, dy, dz] = at.to(place);
+    let body_box = BodyBox::new(habitus.radius, habitus.height);
+    if dy <= 0.0 {
+        let Some(there) = at.moved([dx, 0.0, dz]) else { return };
+        let origin = ChunkPos::new(there.chunk[0], there.chunk[1], there.chunk[2]);
+        let body = body_box.at(feet_of(&there));
+        let slab = Aabb {
+            low: [body.low[0], body.low[1] - BEARING_PROBE, body.low[2]],
+            high: [body.high[0], body.low[1], body.high[2]],
+        };
+        if facet.cells.gather(&facet.ground, origin, &slab).is_ok() {
+            facet.cells.overlapping_plants(&slab, body_box.radius, each);
+        }
+        return;
+    }
+
+    // Target is above the hunter: check overhead plants in reach...
+    if let Some(there) = at.moved([dx, 0.0, dz]) {
+        let rise = habitus.reach.min(dy - habitus.height);
+        if rise > 0.0 {
+            let rise_u = (rise * METRE as f32).round() as i32;
+            if rise_u > 0 {
+                let origin = ChunkPos::new(there.chunk[0], there.chunk[1], there.chunk[2]);
+                let body = body_box.at(feet_of(&there));
+                let slab = Aabb {
+                    low: [body.low[0], body.high[1], body.low[2]],
+                    high: [body.high[0], body.high[1] + rise_u, body.high[2]],
+                };
+                if facet.cells.gather(&facet.ground, origin, &slab).is_ok() {
+                    facet.cells.overlapping_plants(&slab, body_box.radius, &mut each);
+                }
+            }
+        }
+    }
+
+    // ...and any plant supporting the target's feet (rock or tree) that the hunter can reach.
+    let [at_x, at_y, at_z] = world_pos_units(at);
+    let [place_x, place_y, place_z] = world_pos_units(place);
+    let chunk_u = i64::from(CHUNK_UNITS);
+    let search_r = i64::from(body_box.radius) + i64::from(R_PLANT_MAX);
+    let cx0 = (place_x - search_r).div_euclid(chunk_u) as i32;
+    let cx1 = (place_x + search_r).div_euclid(chunk_u) as i32;
+    let cz0 = (place_z - search_r).div_euclid(chunk_u) as i32;
+    let cz1 = (place_z + search_r).div_euclid(chunk_u) as i32;
+    let inv_m = 1.0_f64 / f64::from(METRE);
+    let reach = f64::from(habitus.reach);
+    let head_y = at_y + i64::from(body_box.height);
+    for cz in cz0..=cz1 {
+        for cx in cx0..=cx1 {
+            let col = ColumnPos::new(cx, cz);
+            if !col.in_chunk_world() {
+                continue;
+            }
+            let Some(col_plants) = FacetGroundTrait::plant_column(&facet.ground, col) else {
+                continue;
+            };
+            for (id, plant) in col_plants.iter(col) {
+                let kind = rules.kind(plant.kind);
+                let centre = plant.centre_units();
+                let radius = i64::from(kind.radius_units());
+                let base_y = plant.base_y_units(kind);
+                let top_y = plant.top_y_units(kind);
+                if top_y < place_y - i64::from(BEARING_PROBE) || base_y > place_y {
+                    continue;
+                }
+                let pdx = i128::from(place_x - centre[0]);
+                let pdz = i128::from(place_z - centre[1]);
+                let sum = i128::from(radius + i64::from(body_box.radius));
+                if pdx * pdx + pdz * pdz > sum * sum {
+                    continue;
+                }
+                let hdx = (at_x - centre[0]) as f64 * inv_m;
+                let hdz = (at_z - centre[1]) as f64 * inv_m;
+                let horiz = (hdx.hypot(hdz) - radius as f64 * inv_m).max(0.0);
+                let vert = if top_y < at_y {
+                    (at_y - top_y) as f64 * inv_m
+                } else if base_y > head_y {
+                    (base_y - head_y) as f64 * inv_m
+                } else {
+                    0.0
+                };
+                if horiz * horiz + vert * vert <= reach * reach {
+                    each(id);
+                }
+            }
+        }
+    }
+}
+
+/// Whether a standing plant lies below the feet, overhead within reach, or supporting an elevated
+/// target's feet between `at` and `place` on faceted ground.
+fn plant_between_faceted(
+    facet: &mut FacetQuery<'_>,
+    habitus: &MorkHabitus,
+    at: &MorkPosition,
+    place: &MorkPosition,
+) -> bool {
+    let mut any = false;
+    plants_between_faceted(facet, habitus, at, place, |_| any = true);
+    any
+}
+
+/// Whether anything (block or standing plant) lies `between`.
 fn lies_between(
     habitus: &MorkHabitus,
     at: &MorkPosition,
     place: &MorkPosition,
     ground: &Residency,
-    facet_cells: Option<&mut facets::Cells>,
+    mut facet: Option<&mut FacetQuery<'_>>,
 ) -> bool {
     let mut any = false;
-    between(habitus, at, place, ground, facet_cells, |_| any = true);
-    any
+    between(habitus, at, place, ground, facet.as_deref_mut(), |_| any = true);
+    any || facet.is_some_and(|f| plant_between_faceted(f, habitus, at, place))
 }
 
 /// The held ground alone: what is not held stops an actor, and is no floor or ceiling to dig through.
@@ -666,11 +883,11 @@ fn over_an_open_way_down(
     at: &MorkPosition,
     place: &MorkPosition,
     ground: &Residency,
-    facet_cells: Option<&mut facets::Cells>,
+    facet: Option<&mut FacetQuery<'_>>,
 ) -> bool {
     at_under_or_over(habitus, arrive_m, at, place)
         && at.to(place)[1] < 0.0
-        && !lies_between(habitus, at, place, ground, facet_cells)
+        && !lies_between(habitus, at, place, ground, facet)
 }
 
 /// Width of the braking band centred on `reach`: the greater of kinematic stopping distance `v² / (2a)` and one
@@ -719,13 +936,13 @@ pub(super) fn straight_to_seen(
     state: &ActorState,
     place: &MorkPosition,
     ground: &Residency,
-    facet_cells: Option<&mut facets::Cells>,
+    facet: Option<&mut FacetQuery<'_>>,
 ) -> MoveInput {
     let at = &state.position;
     let [dx, dy, dz] = at.to(place);
     let horiz_sq = dx * dx + dz * dz;
     let yaw = if horiz_sq > 1e-8 { yaw_from_radians(dx.atan2(dz)) } else { state.yaw };
-    let open = over_an_open_way_down(habitus, arrive_m, at, place, ground, facet_cells);
+    let open = over_an_open_way_down(habitus, arrive_m, at, place, ground, facet);
     let forward = if at_under_or_over(habitus, arrive_m, at, place) && !open {
         0
     } else {
@@ -749,7 +966,7 @@ pub(super) fn steer_seen(
     state: &ActorState,
     place: &MorkPosition,
     ground: &Residency,
-    facet_cells: Option<&mut facets::Cells>,
+    facet: Option<&mut FacetQuery<'_>>,
     route: impl FnOnce() -> Option<MoveInput>,
 ) -> MoveInput {
     let [dx, dy, dz] = state.position.to(place);
@@ -760,7 +977,7 @@ pub(super) fn steer_seen(
         let cap = braking_forward(dist_sq.sqrt(), None, habitus, dt);
         return MoveInput { forward: via.forward.min(cap), ..via };
     }
-    straight_to_seen(habitus, arrive_m, dt, state, place, ground, facet_cells)
+    straight_to_seen(habitus, arrive_m, dt, state, place, ground, facet)
 }
 
 /// The straight walk of a hunter in `state` to the `place` it remembers, where it arrives within `arrive_m`. Over an
@@ -771,13 +988,10 @@ pub(super) fn straight_to_remembered(
     state: &ActorState,
     place: &MorkPosition,
     ground: &Residency,
-    facet_cells: Option<&mut facets::Cells>,
+    facet: Option<&mut FacetQuery<'_>>,
 ) -> MoveInput {
-    let stop = if over_an_open_way_down(habitus, arrive_m, &state.position, place, ground, facet_cells) {
-        0.0
-    } else {
-        arrive_m
-    };
+    let stop =
+        if over_an_open_way_down(habitus, arrive_m, &state.position, place, ground, facet) { 0.0 } else { arrive_m };
     steer_towards(&state.position, place, stop, state.yaw)
 }
 
@@ -785,6 +999,28 @@ pub(super) fn straight_to_remembered(
 pub(super) fn at_reach(stepped: &Stepped<'_>) -> bool {
     let [dx, dy, dz] = stepped.after.position.to(&stepped.place);
     stepped.in_sight && dx * dx + dy * dy + dz * dz <= stepped.habitus.reach * stepped.habitus.reach
+}
+
+/// Ray from the middle of the body in `state` to the same height over `place`, in `facets::ray`
+/// direction units and metres.
+fn body_line_ray(
+    habitus: &MorkHabitus,
+    state: &ActorState,
+    place: &MorkPosition,
+) -> Option<(MorkPosition, [i16; 3], f32)> {
+    let from = state.position.moved([0.0, habitus.height / 2.0, 0.0])?;
+    let by = state.position.to(place);
+    let dist = (by[0] * by[0] + by[1] * by[1] + by[2] * by[2]).sqrt();
+    let (dir, reach) = if dist > 0.0 && dist.is_finite() {
+        let max_abs = by[0].abs().max(by[1].abs()).max(by[2].abs());
+        let scale = f32::from(i16::MAX) / max_abs;
+        #[allow(clippy::cast_possible_truncation)]
+        let dir = by.map(|c| (c * scale).round() as i16);
+        (dir, dist)
+    } else {
+        ([1, 0, 0], 0.0)
+    };
+    Some((from, dir, reach))
 }
 
 /// The first solid block on the line from the middle of the body in `state` to the same height over `place`.
@@ -795,22 +1031,23 @@ pub(super) fn in_line(
     ground: &Residency,
     faceted: bool,
 ) -> Option<VoxelPos> {
+    in_line_with_distance(habitus, state, place, ground, faceted).map(|(voxel, _)| voxel)
+}
+
+/// First solid block on the line from the middle of the body in `state` to the same height over
+/// `place`, together with its distance along the line on faceted ground (`0.0` on plain voxels).
+pub(super) fn in_line_with_distance(
+    habitus: &MorkHabitus,
+    state: &ActorState,
+    place: &MorkPosition,
+    ground: &Residency,
+    faceted: bool,
+) -> Option<(VoxelPos, f32)> {
     if faceted {
-        let from = state.position.moved([0.0, habitus.height / 2.0, 0.0])?;
-        let by = state.position.to(place);
-        let dist = (by[0] * by[0] + by[1] * by[1] + by[2] * by[2]).sqrt();
-        let (dir, reach) = if dist > 0.0 && dist.is_finite() {
-            let max_abs = by[0].abs().max(by[1].abs()).max(by[2].abs());
-            let scale = f32::from(i16::MAX) / max_abs;
-            #[allow(clippy::cast_possible_truncation)]
-            let dir = by.map(|c| (c * scale).round() as i16);
-            (dir, dist)
-        } else {
-            ([1, 0, 0], 0.0)
-        };
+        let (from, dir, reach) = body_line_ray(habitus, state, place)?;
         return match facets::ray::cast(&from, dir, reach, ground) {
-            facets::ray::Cast::Hit(hit) => Some(resolve_facet_voxel(ground, hit.voxel)),
-            facets::ray::Cast::Unheld(at) => Some(at),
+            facets::ray::Cast::Hit(hit) => Some((resolve_facet_voxel(ground, hit.voxel), hit.distance)),
+            facets::ray::Cast::Unheld(at) => Some((at, reach)),
             facets::ray::Cast::Miss => None,
         };
     }
@@ -829,7 +1066,218 @@ pub(super) fn in_line(
         }
         solid
     });
-    first
+    first.map(|voxel| (voxel, 0.0))
+}
+
+/// First standing plant hit on the line from the middle of the body in `state` to the same height
+/// over `place`, with its distance along the line.
+pub(super) fn in_line_plant_hit(
+    habitus: &MorkHabitus,
+    state: &ActorState,
+    place: &MorkPosition,
+    ground: &FacetGround<'_>,
+) -> Option<(PlantId, f32)> {
+    ground.rules?;
+    let (from, dir, reach) = body_line_ray(habitus, state, place)?;
+    match facets::ray::cast_plants(&from, dir, reach, ground) {
+        facets::ray::PlantCast::Hit(hit) => Some((hit.id, hit.distance)),
+        facets::ray::PlantCast::Miss | facets::ray::PlantCast::Unheld(_) => None,
+    }
+}
+
+/// Whether a standing plant lies on the line from the middle of the body in `state` to the same
+/// height over `place`.
+pub(super) fn in_line_plant(
+    habitus: &MorkHabitus,
+    state: &ActorState,
+    place: &MorkPosition,
+    ground: &FacetGround<'_>,
+) -> bool {
+    in_line_plant_hit(habitus, state, place, ground).is_some()
+}
+
+/// Whether standing plant `id` is still present, within the hunter's reach, and lies in the
+/// horizontal cone with cosine at least `min_cos` toward `stepped.place` (`dot > 0`).
+#[allow(clippy::cast_precision_loss, reason = "chunk-local distances fit f64 cleanly")]
+fn plant_toward_place(id: PlantId, stepped: &Stepped<'_>, ground: &FacetGround<'_>, min_cos: f64) -> bool {
+    let Some(rules) = ground.rules else {
+        return false;
+    };
+    let Some(col) = FacetGroundTrait::plant_column(ground, id.column) else {
+        return false;
+    };
+    let Some((_, plant)) = col.iter(id.column).find(|&(found, _)| found == id) else {
+        return false;
+    };
+    let kind = rules.kind(plant.kind);
+    let [at_x, at_y, at_z] = world_pos_units(&stepped.after.position);
+    let body_box = BodyBox::new(stepped.habitus.radius, stepped.habitus.height);
+    let head_y = at_y + i64::from(body_box.height);
+    let centre = plant.centre_units();
+    let radius = i64::from(kind.radius_units());
+    let base_y = plant.base_y_units(kind);
+    let top_y = plant.top_y_units(kind);
+    let inv_m = 1.0_f64 / f64::from(METRE);
+    let px = (centre[0] - at_x) as f64 * inv_m;
+    let pz = (centre[1] - at_z) as f64 * inv_m;
+    let d_plant = px.hypot(pz);
+    let horiz = (d_plant - radius as f64 * inv_m).max(0.0);
+    let vert = if top_y < at_y {
+        (at_y - top_y) as f64 * inv_m
+    } else if base_y > head_y {
+        (base_y - head_y) as f64 * inv_m
+    } else {
+        0.0
+    };
+    let reach = f64::from(stepped.habitus.reach);
+    if horiz * horiz + vert * vert > reach * reach {
+        return false;
+    }
+    let toward = stepped.after.position.to(&stepped.place);
+    let (tx, tz) = (f64::from(toward[0]), f64::from(toward[2]));
+    let d_place = tx.hypot(tz);
+    if d_place <= 0.0 {
+        return false;
+    }
+    if d_plant == 0.0 {
+        return true;
+    }
+    let dot = px * tx + pz * tz;
+    dot > 0.0 && dot >= min_cos * d_plant * d_place
+}
+
+/// Whether standing plant `id` is still present, within the hunter's reach, and lies within 60 deg
+/// of the way toward `stepped.place` across (`DESIGN-obstacles.md`).
+pub(super) fn plant_lies_toward_place(id: PlantId, stepped: &Stepped<'_>, ground: &FacetGround<'_>) -> bool {
+    plant_toward_place(id, stepped, ground, 0.5)
+}
+
+/// Whether standing plant `id` is still present, within the hunter's reach, and lies forward of
+/// `stepped.after` toward `stepped.place` at all (`dot > 0`): fallback when no block or 60 deg
+/// plant target was found (e.g. a boulder beside a wall's end with a narrow gap).
+pub(super) fn plant_lies_forward(id: PlantId, stepped: &Stepped<'_>, ground: &FacetGround<'_>) -> bool {
+    plant_toward_place(id, stepped, ground, 0.0)
+}
+
+/// Checks the cached plant columns overlapping a 1-voxel horizontal probe box around the hunter
+/// without deriving cold squares. Returns `false` only when every overlapping in-world column is
+/// cached and holds no standing plant intersecting the probe box, preserving the exact answer.
+fn any_plant_near_probe(stepped: &Stepped<'_>, ground: &FacetGround<'_>) -> bool {
+    let Some(rules) = ground.rules else {
+        return false;
+    };
+    let origin = stepped.after.position.chunk;
+    let body = BodyBox::new(stepped.habitus.radius, stepped.habitus.height).at(feet_of(&stepped.after.position));
+    let horiz_pad = VOXEL + WALL_SLAB_DEPTH;
+    let max_lift = slope_rise(VOXEL) + VOXEL / 4;
+    let bound_low = [
+        i64::from(body.low[0]) - i64::from(horiz_pad),
+        i64::from(body.low[1]) - i64::from(VOXEL / 4),
+        i64::from(body.low[2]) - i64::from(horiz_pad),
+    ];
+    let bound_high = [
+        i64::from(body.high[0]) + i64::from(horiz_pad),
+        i64::from(body.high[1]) + i64::from(max_lift) + i64::from(VOXEL / 4),
+        i64::from(body.high[2]) + i64::from(horiz_pad),
+    ];
+    let chunk_u = i64::from(CHUNK_UNITS);
+    let r_max = i64::from(R_PLANT_MAX);
+    let x_first = (bound_low[0] - r_max).div_euclid(chunk_u);
+    let x_last = (bound_high[0] + r_max - 1).div_euclid(chunk_u);
+    let z_first = (bound_low[2] - r_max).div_euclid(chunk_u);
+    let z_last = (bound_high[2] + r_max - 1).div_euclid(chunk_u);
+    let ox = i64::from(origin[0]) * chunk_u;
+    let oy = i64::from(origin[1]) * chunk_u;
+    let oz = i64::from(origin[2]) * chunk_u;
+    for cz in z_first..=z_last {
+        for cx in x_first..=x_last {
+            let (Ok(x), Ok(z)) = (i32::try_from(cx), i32::try_from(cz)) else {
+                return true;
+            };
+            let (Some(wx), Some(wz)) = (origin[0].checked_add(x), origin[2].checked_add(z)) else {
+                return true;
+            };
+            let col = ColumnPos::new(wx, wz);
+            if !col.in_chunk_world() {
+                continue;
+            }
+            let Some(col_plants) = ground.cached_plant_column(col) else {
+                return true;
+            };
+            for (_, plant) in col_plants.iter(col) {
+                let kind = rules.kind(plant.kind);
+                let radius64 = i64::from(kind.radius_units());
+                let [px, pz] = plant.centre_units();
+                let rx = px - ox;
+                let rz = pz - oz;
+                if rx + radius64 <= bound_low[0]
+                    || rx - radius64 >= bound_high[0]
+                    || rz + radius64 <= bound_low[2]
+                    || rz - radius64 >= bound_high[2]
+                {
+                    continue;
+                }
+                let base_y64 = plant.base_y_units(kind) - oy;
+                let top_y64 = plant.top_y_units(kind) - oy;
+                if top_y64 > bound_low[1] && base_y64 < bound_high[1] {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Probes up to one voxel toward `stepped.place` along its dominant horizontal axis (and secondary
+/// axis when diagonal) for a standing plant in the hunter's way, so pack push that momentarily
+/// breaks contact with a trunk ahead does not prevent landing a swing on it.
+pub(super) fn plant_ahead_toward_place(facet: &mut FacetQuery<'_>, stepped: &Stepped<'_>) -> Option<PlantId> {
+    if !any_plant_near_probe(stepped, &facet.ground) {
+        return None;
+    }
+    let toward = stepped.after.position.to(&stepped.place);
+    let (tx, tz) = (toward[0], toward[2]);
+    let d_place = tx.hypot(tz);
+    if d_place <= 0.0 {
+        return None;
+    }
+    let primary = if tx.abs() >= tz.abs() { 0 } else { 2 };
+    let secondary = 2 - primary;
+    let axes = [primary, secondary];
+    for (idx, axis) in axes.into_iter().enumerate() {
+        if idx == 1 && toward[axis].abs() < 0.5 * d_place {
+            continue;
+        }
+        let sign = if toward[axis] >= 0.0 { 1 } else { -1 };
+        #[cfg(test)]
+        PLANT_AHEAD_PROBES.with(|count| count.set(count.get() + 1));
+        if let WallProbe::Blocked { plant: Some(id), .. } =
+            probe_ahead_faceted(facet, stepped.habitus, &stepped.after.position, axis, sign * VOXEL)
+            && plant_lies_toward_place(id, stepped, &facet.ground)
+        {
+            return Some(id);
+        }
+    }
+    None
+}
+
+/// Calls `each` with every standing plant whose solid cylinder overlaps a body of `habitus` at
+/// `there` on faceted ground.
+pub(super) fn plants_in(
+    habitus: &MorkHabitus,
+    there: &MorkPosition,
+    facet: &mut FacetQuery<'_>,
+    each: impl FnMut(PlantId),
+) {
+    if facet.ground.rules.is_none() {
+        return;
+    }
+    let body_box = BodyBox::new(habitus.radius, habitus.height);
+    let body = body_box.at(feet_of(there));
+    let origin = ChunkPos::new(there.chunk[0], there.chunk[1], there.chunk[2]);
+    if facet.cells.gather(&facet.ground, origin, &body).is_ok() {
+        facet.cells.overlapping_plants(&body, body_box.radius, each);
+    }
 }
 
 /// Each axis the step was stopped on, and where the body would be a voxel on along it: one where the speed it tried
@@ -846,13 +1294,14 @@ pub(super) fn stopped_towards(stepped: &Stepped<'_>) -> impl Iterator<Item = (us
     })
 }
 
-/// Whether the body would enter a solid block within a voxel along an axis the step was stopped on.
-fn ahead(stepped: &Stepped<'_>, ground: &Residency, mut facet_cells: Option<&mut facets::Cells>) -> bool {
-    stopped_towards(stepped).any(|(axis, there)| match facet_cells.as_deref_mut() {
-        Some(cells) => {
+/// Whether the body would enter a solid block or standing plant within a voxel along an axis the
+/// step was stopped on.
+fn ahead(stepped: &Stepped<'_>, ground: &Residency, mut facet: Option<&mut FacetQuery<'_>>) -> bool {
+    stopped_towards(stepped).any(|(axis, there)| match facet.as_deref_mut() {
+        Some(facet) => {
             let sign = if stepped.after.position.to(&there)[axis] >= 0.0 { 1 } else { -1 };
             matches!(
-                probe_ahead_faceted(cells, stepped.habitus, &stepped.after.position, axis, sign * VOXEL, ground),
+                probe_ahead_faceted(facet, stepped.habitus, &stepped.after.position, axis, sign * VOXEL),
                 WallProbe::Blocked { .. }
             )
         }
@@ -872,12 +1321,12 @@ pub(super) fn solids_in(
     habitus: &MorkHabitus,
     there: &MorkPosition,
     ground: &Residency,
-    facet_cells: Option<&mut facets::Cells>,
+    facet: Option<&mut FacetQuery<'_>>,
     each: impl FnMut(VoxelPos),
 ) {
-    if let Some(cells) = facet_cells {
+    if let Some(facet) = facet {
         let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(there));
-        each_overlapping_faceted(cells, there.chunk, body, ground, false, each);
+        each_overlapping_faceted(facet.cells, there.chunk, body, ground, false, each);
         return;
     }
     overlaps_solid(habitus, there, &Noting { ground, each: RefCell::new(each) });
@@ -897,19 +1346,18 @@ impl<F: FnMut(VoxelPos)> Solids for Noting<'_, F> {
 fn obstructions(
     stepped: &Stepped<'_>,
     ground: &Residency,
-    mut facet_cells: Option<&mut facets::Cells>,
+    mut facet: Option<&mut FacetQuery<'_>>,
     mut each: impl FnMut(VoxelPos),
 ) {
-    let faceted = facet_cells.is_some();
+    let faceted = facet.is_some();
     if stepped.held {
-        solids_in(stepped.habitus, &stepped.after.position, ground, facet_cells.as_deref_mut(), &mut each);
+        solids_in(stepped.habitus, &stepped.after.position, ground, facet.as_deref_mut(), &mut each);
     }
     for (axis, there) in stopped_towards(stepped) {
-        if let Some(cells) = facet_cells.as_deref_mut() {
+        if let Some(facet) = facet.as_deref_mut() {
             let sign = if stepped.after.position.to(&there)[axis] >= 0.0 { 1 } else { -1 };
-            let probe =
-                probe_ahead_faceted(cells, stepped.habitus, &stepped.after.position, axis, sign * VOXEL, ground);
-            wall_solids_from_probe(cells, probe, axis, sign, ground, &mut each);
+            let probe = probe_ahead_faceted(facet, stepped.habitus, &stepped.after.position, axis, sign * VOXEL);
+            wall_solids_from_probe(facet.cells, probe, axis, sign, ground, &mut each);
         } else {
             solids_in(stepped.habitus, &there, ground, None, &mut each);
         }

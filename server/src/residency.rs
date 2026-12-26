@@ -27,6 +27,7 @@ use mork_core::world::ground::{
     MapSquares, chunk_ground_from, chunk_nodes, generate_map_chunk, map_column_top, voxel_mark,
 };
 use mork_core::world::light::{ColumnTops, NO_TOP};
+use mork_core::world::plants::{ColumnPlants, PlantRemovalStore, PlantRules};
 use mork_core::world::sky::{SEEDED, SkyStore};
 use mork_core::world::store::ChunkStore;
 use mork_core::world::table::PosTable;
@@ -318,10 +319,27 @@ impl Loads {
     }
 }
 
+/// Standing plants of one held faceted column, cached on load and refreshed on removal-version
+/// change so steady-state ticks look them up in O(1) without re-running `ColumnPlants::of`.
+struct ResidentPlants {
+    pos: Option<ColumnPos>,
+    wanted: u64,
+    version: u32,
+    plants: ColumnPlants,
+}
+
+impl ResidentPlants {
+    const EMPTY: Self = Self { pos: None, wanted: 0, version: 0, plants: ColumnPlants::EMPTY };
+}
+
 pub(crate) struct Residency {
     places: Box<[Resident]>,
     /// Faceted ground parallel to `places` (empty slice on non-faceted worlds, zero heap cost).
     grounds: Box<[ChunkGround]>,
+    /// Cached standing plants of held columns on faceted worlds (empty on non-faceted worlds).
+    plant_places: Box<[ResidentPlants]>,
+    /// Where each held column's cached plants live in `plant_places` (`None` on non-faceted worlds).
+    plant_index: Option<PosTable<u32>>,
     faceted: bool,
     /// Where each held chunk is in `places`.
     index: PosTable<u32>,
@@ -345,11 +363,14 @@ pub(crate) struct Residency {
     /// Where the search for a place to give went on from, so that it is not made from the start each time.
     cursor: usize,
     column_cursor: usize,
+    plant_cursor: usize,
     /// Which blocks stop an actor or light.
     table: MorkBlockTable,
     /// Counts every change to what `chunk`, `column_tops` and the sky edits laid over them make of
     /// the world, so that what was worked out from them is known to be current while it is the same.
     revision: u64,
+    #[cfg(test)]
+    test_plants: Option<std::collections::BTreeMap<ColumnPos, ColumnPlants>>,
 }
 
 /// The chunks that are `ring` chunks from `centre` in the box that reaches `reach`.
@@ -450,9 +471,17 @@ impl Residency {
     ) -> Self {
         let grounds: Box<[ChunkGround]> =
             if faceted { (0..places).map(|_| ChunkGround::new([0; facets::NODES])).collect() } else { Box::new([]) };
+        let plant_places: Box<[ResidentPlants]> = if faceted && column_places > 0 {
+            (0..column_places).map(|_| ResidentPlants::EMPTY).collect()
+        } else {
+            Box::new([])
+        };
+        let plant_index = (faceted && column_places > 0).then(|| PosTable::new(column_places));
         Self {
             places: (0..places).map(|_| Resident { pos: None, wanted: 0, blocks: air() }).collect(),
             grounds,
+            plant_places,
+            plant_index,
             faceted,
             index: PosTable::new(places),
             column_places: (0..column_places)
@@ -468,8 +497,11 @@ impl Residency {
             settled: false,
             cursor: 0,
             column_cursor: 0,
+            plant_cursor: 0,
             table: *table,
             revision: 0,
+            #[cfg(test)]
+            test_plants: None,
         }
     }
 
@@ -482,6 +514,14 @@ impl Residency {
             + PosTable::<u32>::bytes(column_places)
             + seats * size_of::<Option<ChunkPos>>()
             + slots * size_of::<Option<Pending>>()
+    }
+
+    /// Additional bytes allocated for cached held-column plants on faceted worlds (`D-PSG42SGCEEZ762OS`).
+    pub(crate) const fn plant_bytes(column_places: usize) -> usize {
+        if column_places == 0 {
+            return 0;
+        }
+        column_places * size_of::<ResidentPlants>() + PosTable::<u32>::bytes(column_places)
     }
 
     /// Tells where the player of `seat` is, or that it has none.
@@ -506,7 +546,22 @@ impl Residency {
     /// whose turn it is, so that a step's own chunks are held before any player's far ones. A
     /// place no player wants is given up when another is needed. Returns how many chunks the
     /// threads had not finished at the tick they were due, which were waited for.
+    #[cfg(test)]
     pub(crate) fn keep(&mut self, tick: u64, store: &ChunkStore, loads: &Loads, jobs: &Jobs) -> usize {
+        self.keep_with_plants(tick, store, loads, jobs, None, None)
+    }
+
+    /// Like [`Self::keep`], and on faceted worlds derives and caches each held column's standing
+    /// plants once when its chunk or column loads so steady-state ticks read them in O(1).
+    pub(crate) fn keep_with_plants(
+        &mut self,
+        tick: u64,
+        store: &ChunkStore,
+        loads: &Loads,
+        jobs: &Jobs,
+        plants: Option<&PlantRules>,
+        removals: Option<&PlantRemovalStore>,
+    ) -> usize {
         if self.settled && !self.moved {
             return 0;
         }
@@ -522,9 +577,12 @@ impl Residency {
                 if let Some(at) = self.column_index.get(col.key()) {
                     self.column_places[at as usize].wanted = tick;
                 }
+                if let Some(at) = self.plant_index.as_ref().and_then(|idx| idx.get(col.key())) {
+                    self.plant_places[at as usize].wanted = tick;
+                }
             }
         }
-        let overruns = self.take_in(tick, store, loads);
+        let overruns = self.take_in(tick, store, loads, plants, removals);
         let seats = self.centres.len();
         let mut starts = self.loads_per_tick;
         let mut complete = true;
@@ -540,7 +598,7 @@ impl Residency {
                         continue;
                     }
                     let near = ring <= STEP_REACH;
-                    if starts == 0 || !self.start(pos, near, tick, store, loads, jobs) {
+                    if starts == 0 || !self.start(pos, near, tick, store, loads, jobs, plants, removals) {
                         break 'rings;
                     }
                     starts -= 1;
@@ -572,7 +630,18 @@ impl Residency {
 
     /// Makes `pos` held, or sends it to be generated; false when there is no place or slot for it.
     /// A chunk that is not `near`, one no step reads yet, leaves the last slot to ones that are.
-    fn start(&mut self, pos: ChunkPos, near: bool, tick: u64, store: &ChunkStore, loads: &Loads, jobs: &Jobs) -> bool {
+    #[allow(clippy::too_many_arguments)]
+    fn start(
+        &mut self,
+        pos: ChunkPos,
+        near: bool,
+        tick: u64,
+        store: &ChunkStore,
+        loads: &Loads,
+        jobs: &Jobs,
+        plants: Option<&PlantRules>,
+        removals: Option<&PlantRemovalStore>,
+    ) -> bool {
         let Some(at) = self.free_place(tick) else { return false };
         if store.edited_state(pos).is_some() {
             if self.faceted {
@@ -585,6 +654,7 @@ impl Residency {
                     debug_assert!(copied.is_some());
                     self.grounds[at] = chunk_ground_from(nodes, &self.places[at].blocks, &self.table);
                     self.hold(at, pos, tick);
+                    self.ensure_column_plants(pos.column(), tick, store, plants, removals);
                     return true;
                 }
                 // Cold square: leave `self.places[at]` untouched and dispatch through a worker.
@@ -630,7 +700,14 @@ impl Residency {
     /// Takes the chunks and columns that are due into the pool, as they are in the store now:
     /// sent `load_ticks` ago, and no sooner, though the thread finished long before. One the
     /// thread has not finished is waited for, and counted; the count is returned.
-    fn take_in(&mut self, tick: u64, store: &ChunkStore, loads: &Loads) -> usize {
+    fn take_in(
+        &mut self,
+        tick: u64,
+        store: &ChunkStore,
+        loads: &Loads,
+        plants: Option<&PlantRules>,
+        removals: Option<&PlantRemovalStore>,
+    ) -> usize {
         let mut overruns = 0;
         for slot in 0..self.pending.len() {
             let Some(Pending { target, due }) = self.pending[slot] else { continue };
@@ -663,6 +740,9 @@ impl Residency {
                         }
                         drop(load);
                         self.hold(at, pos, tick);
+                        if self.faceted {
+                            self.ensure_column_plants(pos.column(), tick, store, plants, removals);
+                        }
                     }
                 }
                 LoadTarget::Column(col) => {
@@ -671,6 +751,9 @@ impl Residency {
                     if let Some(at) = self.free_column_place(tick).filter(|_| wanted) {
                         *self.column_places[at].tops = *loads.load(slot).tops;
                         self.hold_column(at, col, tick);
+                        if self.faceted {
+                            self.ensure_column_plants(col, tick, store, plants, removals);
+                        }
                     }
                 }
             }
@@ -678,6 +761,107 @@ impl Residency {
             loads.slots[slot].handoff.pass_to(Phase::Free);
         }
         overruns
+    }
+
+    fn free_plant_place(&mut self, tick: u64) -> Option<usize> {
+        let places = self.plant_places.len();
+        if places == 0 {
+            return None;
+        }
+        let at = (0..places).map(|n| (self.plant_cursor + n) % places).find(|&at| {
+            let place = &self.plant_places[at];
+            place.pos.is_none() || place.wanted < tick
+        })?;
+        self.plant_cursor = at;
+        Some(at)
+    }
+
+    fn ensure_column_plants(
+        &mut self,
+        col: ColumnPos,
+        tick: u64,
+        store: &ChunkStore,
+        plants: Option<&PlantRules>,
+        removals: Option<&PlantRemovalStore>,
+    ) {
+        let (Some(rules), Some(squares)) = (plants, store.squares()) else { return };
+        if !self.faceted || !col.in_chunk_world() || self.plant_places.is_empty() {
+            return;
+        }
+        let (version, mask) = removals.map_or((0, 0), |r| (r.version(col), r.mask(col)));
+        if let Some(at) = self.plant_index.as_ref().and_then(|idx| idx.get(col.key())) {
+            let slot = &mut self.plant_places[at as usize];
+            slot.wanted = slot.wanted.max(tick);
+            if slot.version == version {
+                return;
+            }
+            let sq = MapSquares::square_of(col.key());
+            if let Some(derived) = squares
+                .with_square(sq, |built| ColumnPlants::of(squares.map(), rules, built, squares.seed(), col, mask))
+            {
+                slot.plants = derived;
+                slot.version = version;
+            }
+            return;
+        }
+        let Some(at) = self.free_plant_place(tick) else { return };
+        let sq = MapSquares::square_of(col.key());
+        let Some(derived) =
+            squares.with_square(sq, |built| ColumnPlants::of(squares.map(), rules, built, squares.seed(), col, mask))
+        else {
+            return;
+        };
+        let index = self.plant_index.as_mut().expect("faceted residency allocates plant_index");
+        let place = &mut self.plant_places[at];
+        if let Some(gone) = place.pos.replace(col) {
+            index.remove(gone.key());
+        }
+        place.wanted = tick;
+        place.version = version;
+        place.plants = derived;
+        let slot_id = u32::try_from(at).expect("plant pool fits u32");
+        index.insert(col.key(), slot_id).expect("plant_index holds a column for every plant place");
+    }
+
+    /// Re-derives a held column's cached standing plants after its removal version changed.
+    pub(crate) fn refresh_column_plants(
+        &mut self,
+        col: ColumnPos,
+        store: &ChunkStore,
+        plants: Option<&PlantRules>,
+        removals: &PlantRemovalStore,
+    ) {
+        if !self.faceted || !col.in_chunk_world() {
+            return;
+        }
+        #[cfg(test)]
+        if self.test_plants.is_some() {
+            self.revision += 1;
+            return;
+        }
+        let Some(at) = self.plant_index.as_ref().and_then(|idx| idx.get(col.key())) else { return };
+        let (Some(rules), Some(squares)) = (plants, store.squares()) else { return };
+        let version = removals.version(col);
+        let mask = removals.mask(col);
+        let sq = MapSquares::square_of(col.key());
+        if let Some(derived) =
+            squares.with_square(sq, |built| ColumnPlants::of(squares.map(), rules, built, squares.seed(), col, mask))
+        {
+            let slot = &mut self.plant_places[at as usize];
+            slot.plants = derived;
+            slot.version = version;
+            self.revision += 1;
+        }
+    }
+
+    /// Cached standing plants for held column `col` when present at `version`, or `None`.
+    pub(crate) fn column_plants(&self, col: ColumnPos, version: u32) -> Option<ColumnPlants> {
+        if !self.faceted || !col.in_chunk_world() {
+            return None;
+        }
+        let at = self.plant_index.as_ref()?.get(col.key())? as usize;
+        let slot = &self.plant_places[at];
+        (slot.version == version).then_some(slot.plants)
     }
 
     /// A column place that is free or that no one wants this tick, searching on from where the last
@@ -878,14 +1062,46 @@ impl Residency {
         Some(&self.grounds[held as usize])
     }
 
-    /// Replaces a resident chunk's sampled blocks and [`ChunkGround`] for synthetic faceted tests.
+    /// Replaces a resident chunk's sampled blocks and [`ChunkGround`] for synthetic faceted tests,
+    /// claiming a residency slot if `pos` is not yet held.
     #[cfg(test)]
     pub(crate) fn replace_test_chunk(&mut self, pos: ChunkPos, blocks: Box<Blocks>, ground: ChunkGround) {
         assert!(self.faceted, "replace_test_chunk requires faceted residency");
-        let at = self.index.get(pos).expect("test chunk must be resident") as usize;
+        let at = if let Some(at) = self.index.get(pos) {
+            at as usize
+        } else {
+            let at = self
+                .places
+                .iter()
+                .position(|place| place.pos.is_none())
+                .or_else(|| self.free_place(u64::MAX))
+                .expect("residency pool has room for test chunk");
+            self.hold(at, pos, 0);
+            at
+        };
         self.places[at].blocks = blocks;
         self.grounds[at] = ground;
         self.revision += 1;
+    }
+
+    /// Overrides resident standing plants with a deterministic synthetic map (removal masks still apply).
+    #[cfg(test)]
+    pub(crate) fn set_test_plants(&mut self, map: std::collections::BTreeMap<ColumnPos, ColumnPlants>) {
+        self.test_plants = Some(map);
+        self.revision += 1;
+    }
+
+    /// Synthetic standing plants for `col` with `mask` applied when `set_test_plants` is active.
+    #[cfg(test)]
+    pub(crate) fn test_plants_column(&self, col: ColumnPos, mask: u8) -> Option<ColumnPlants> {
+        let map = self.test_plants.as_ref()?;
+        let mut plants = map.get(&col).copied().unwrap_or(ColumnPlants::EMPTY);
+        for (cell, slot) in plants.plants.iter_mut().enumerate() {
+            if (mask & (1u8 << cell)) != 0 {
+                *slot = None;
+            }
+        }
+        Some(plants)
     }
 }
 

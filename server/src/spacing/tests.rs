@@ -2074,3 +2074,103 @@ fn faceted_door_takes_flat_threshold_and_refuses_block_high_sill() {
         "a sill a block high must stay refused on facets, as on main"
     );
 }
+
+#[test]
+fn faceted_door_ignores_plant_blocked_gap() {
+    use mork_core::content::Toughness;
+    use mork_core::movement::facets::{Cells, ChunkGround, Ground, Limit, Mark};
+    use mork_core::world::map::Q;
+    use mork_core::world::plants::{ColumnPlants, Plant, PlantKind, PlantRules, PlantShape};
+    use mork_core::world::{ChunkPos, ColumnPos};
+
+    struct PlantedGrid {
+        grid: FacetGrid,
+        rules: PlantRules,
+        plants: ColumnPlants,
+    }
+
+    impl Ground for PlantedGrid {
+        fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
+            self.grid.chunk(at)
+        }
+
+        fn plant_rules(&self) -> Option<&PlantRules> {
+            Some(&self.rules)
+        }
+
+        fn plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+            if at == ColumnPos::new(0, 0) { Some(self.plants) } else { Some(ColumnPlants::EMPTY) }
+        }
+    }
+
+    let (habitus, dt, sp) = (body(), step_seconds(30), spacing());
+    let wish = MoveInput { yaw: 16384, forward: FULL_INPUT, ..MoveInput::default() };
+    let mut cells = Cells::new(Limit::walk());
+
+    // Flat floor at y = 4.0 m (wy = 7) with a solid wall at vx = 8 and a 2-voxel doorway at vz = 9..=10.
+    let mut grid = FacetGrid::from_depth(|_, _, _| -1024);
+    for vx in 4..=12 {
+        for vz in 4..=15 {
+            grid.set_mark(vx, 7, vz, Some(Mark::Whole));
+        }
+    }
+    for vz in (4..=15).filter(|vz| !(9..=10).contains(vz)) {
+        for vy in 8..=13 {
+            grid.set_mark(8, vy, vz, Some(Mark::Whole));
+        }
+    }
+
+    let rules = PlantRules {
+        kinds: vec![PlantKind {
+            shape: PlantShape::PineLow,
+            radius_mm: 500,
+            height_mm: 6_000,
+            tree: true,
+            toughness: Toughness { threshold: 6, durability: 80 },
+        }],
+        countries: Vec::new(),
+    };
+    let mut trunk_col = ColumnPlants::EMPTY;
+    // Trunk centred right in the doorway gap (vx = 8 -> x = 4.25 m, vz = 9..=10 -> z = 5.0 m).
+    trunk_col.plants[0] =
+        Some(Plant { at: [17 * Q / 2, 10 * Q], height: 8 * Q, steep: 0, kind: 0, large: false, look: 0 });
+
+    let state = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [4.0 - habitus.radius, 4.0, 4.0] },
+        grounded: true,
+        ..ActorState::default()
+    };
+    let goal = MorkPosition { chunk: [0, 0, 0], offset: [7.0, 4.0, 4.0] };
+
+    // Control: open doorway without a trunk is taken.
+    let open = PlantedGrid { grid: FacetGrid(grid.0.clone()), rules: rules.clone(), plants: ColumnPlants::EMPTY };
+    let taken =
+        to_a_door_faceted(&habitus, &sp, dt, &state, (wish, &goal), &mut DoorStep::default(), (&mut cells, &open))
+            .expect("open doorway without trunk must be taken");
+    assert!(wish_direction(taken.input)[1] > 0.5, "open doorway sidesteps toward +z: {taken:?}");
+
+    // With a standing trunk in the doorway, DoorProbe must refuse the plant-blocked gap.
+    let blocked = PlantedGrid { grid, rules: rules.clone(), plants: trunk_col };
+    assert_eq!(
+        to_a_door_faceted(&habitus, &sp, dt, &state, (wish, &goal), &mut DoorStep::default(), (&mut cells, &blocked)),
+        None,
+        "DoorProbe must ignore a doorway gap blocked by a standing trunk"
+    );
+
+    // Add a second clear doorway on the opposite side (vz = 5..=6): DoorProbe skips the trunk-blocked
+    // gap at vz = 9..=10 and steps toward the clear doorway at -z instead.
+    let mut two_doors = blocked.grid;
+    for vz in 5..=6 {
+        for vy in 8..=13 {
+            two_doors.set_mark(8, vy, vz, Some(Mark::Nothing));
+        }
+    }
+    let mixed = PlantedGrid { grid: two_doors, rules, plants: trunk_col };
+    let detoured =
+        to_a_door_faceted(&habitus, &sp, dt, &state, (wish, &goal), &mut DoorStep::default(), (&mut cells, &mixed))
+            .expect("clear second doorway must be chosen when nearer gap is blocked by a trunk");
+    assert!(
+        wish_direction(detoured.input)[1] < -0.5,
+        "must sidestep toward -z clear doorway, not the +z trunk-blocked gap: {detoured:?}"
+    );
+}

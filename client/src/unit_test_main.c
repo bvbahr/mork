@@ -30,5 +30,6 @@ int main(void)
     gpu_errors_checks();
     visit_checks();
     crack_pattern_checks();
+    plants_scene_checks();
     return check_summary("unit-test", "");
 }

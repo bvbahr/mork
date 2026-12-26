@@ -1300,7 +1300,7 @@ impl Counters {
 
     pub(crate) fn build_applied(&self, build: Build) {
         let applied = match build {
-            Build::Break { .. } => &self.breaks_applied,
+            Build::Break { .. } | Build::StrikePlant { .. } => &self.breaks_applied,
             Build::Place { .. } => &self.placings_applied,
         };
         applied.fetch_add(1, Relaxed);

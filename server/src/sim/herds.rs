@@ -40,6 +40,8 @@ mod unfold_tests;
 
 pub(crate) use fold::within_join_radius;
 pub(crate) use unfold::MAX_TRIES_PER_TICK;
+#[cfg(test)]
+pub(super) use unfold::{MAX_READS_PER_TICK, worst_faceted_spot_cost};
 
 /// Whole-number horizontal coordinate units per metre (micrometres).
 pub(crate) const HERD_UNITS_PER_METRE: i64 = 1_000_000;
@@ -591,8 +593,13 @@ mod tests {
         herd_seeds: &[HerdSeed],
     ) -> (WorldFile, Block) {
         let shared_content = herding_test_shared();
-        let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
-        let (file, store) = WorldFile::open(folder, shared_content, room, || Seeds {
+        let room = Room::new(
+            &options.content,
+            options.spawn_kit.slots(),
+            options.herd_table.any(),
+            options.worldgen.is_faceted(),
+        );
+        let (file, store, plants) = WorldFile::open(folder, shared_content, room, || Seeds {
             terrain: options.content.world.terrain_seed,
             secret: options.secret_seed,
         })
@@ -603,6 +610,7 @@ mod tests {
             spawns,
             herd_seeds,
             store,
+            plants,
             (!file.created).then_some(&file.image),
         )
         .expect("from_world");

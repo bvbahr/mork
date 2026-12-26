@@ -161,7 +161,9 @@ pub(super) fn new_block(shared: &SharedContent, options: &ServerOptions, seeds: 
     let world = &options.content.world;
     let store =
         ChunkStore::new(world.terrain_seed, options.worldgen, options.blocks.kinds, world.max_edited_chunks as usize);
-    Block::from_world(options, shared.payload(), &[], seeds, store, None).expect("new block")
+    let plant_room = crate::storage::PlantRoom::of(&options.content, options.worldgen.is_faceted());
+    let plants = mork_core::world::plants::PlantRemovalStore::new(plant_room.dig, plant_room.fell);
+    Block::from_world(options, shared.payload(), &[], seeds, store, plants, None).expect("new block")
 }
 
 pub(super) fn open_saved(
@@ -170,14 +172,16 @@ pub(super) fn open_saved(
     options: &ServerOptions,
     seeds: &[HerdSeed],
 ) -> (WorldFile, Block) {
-    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
-    let (file, store) = WorldFile::open(folder, shared, room, || Seeds {
+    let room =
+        Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any(), options.worldgen.is_faceted());
+    let (file, store, plants) = WorldFile::open(folder, shared, room, || Seeds {
         terrain: options.content.world.terrain_seed,
         secret: options.secret_seed,
     })
     .expect("open world");
-    let block = Block::from_world(options, shared.payload(), &[], seeds, store, (!file.created).then_some(&file.image))
-        .expect("from_world");
+    let block =
+        Block::from_world(options, shared.payload(), &[], seeds, store, plants, (!file.created).then_some(&file.image))
+            .expect("from_world");
     (file, block)
 }
 
@@ -1482,6 +1486,7 @@ fn demo_hordes_first_way_is_walkable_from_every_seat_and_unfolds_on_laid_ground(
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end cold/warm faceted slope unfold verification")]
 fn faceted_unfold_uses_faceted_standing_check() {
     use mork_core::movement::MoveInput;
     use mork_core::movement::facets::{self, Limit, Reach};
@@ -1511,8 +1516,11 @@ fn faceted_unfold_uses_faceted_standing_check() {
     let (vx, vz) = (-446, 4218);
     let (x_m, z_m) = (vx / 2, vz / 2);
     let store = ChunkStore::new(seed, wg, options.blocks.kinds, options.content.world.max_edited_chunks as usize);
-    let mut block = Block::from_world(&options, shared.payload(), &[], &[place_seed(zombie, 4, x_m, z_m)], store, None)
-        .expect("faceted block");
+    let plant_room = crate::storage::PlantRoom::of(&options.content, options.worldgen.is_faceted());
+    let plants = mork_core::world::plants::PlantRemovalStore::new(plant_room.dig, plant_room.fell);
+    let mut block =
+        Block::from_world(&options, shared.payload(), &[], &[place_seed(zombie, 4, x_m, z_m)], store, plants, None)
+            .expect("faceted block");
 
     // 1. Cold square: `try_unfold_one` refuses nonblockingly and queues the square instead of
     // blocking or placing against legacy voxel ground.
@@ -1551,13 +1559,25 @@ fn faceted_unfold_uses_faceted_standing_check() {
     let mut cells = facets::Cells::new(Limit::walk());
     for _ in 0..40 {
         let (low, high) = step_box.chunks(&state.position);
+        let plant_cols = step_box.plant_columns(&state.position);
         let faceted = block.sim.reduced.faceted_mut().expect("faceted");
         assert!(matches!(
-            faceted.prepare(low, high, &block.sim.residency, &block.sim.store, &options.blocks, false),
+            faceted.prepare(
+                low,
+                high,
+                plant_cols,
+                &block.sim.residency,
+                &block.sim.store,
+                &options.blocks,
+                options.plants.as_deref(),
+                &block.sim.plant_removals,
+                false,
+            ),
             crate::sim::reduced::Prepared::Ready { .. }
         ));
-        let view = faceted.view(&block.sim.residency, &block.sim.store, &options.blocks, false);
-        state = facets::step_actor(&mut cells, &reach, &state, MoveInput::default(), &view);
+        let view =
+            faceted.view(&block.sim.residency, &block.sim.store, &options.blocks, options.plants.as_deref(), false);
+        state = facets::step_actor(&mut cells, &reach, &state, MoveInput::default(), &view).state;
         if state.grounded {
             break;
         }
@@ -1565,9 +1585,20 @@ fn faceted_unfold_uses_faceted_standing_check() {
     assert!(state.grounded, "zombie settles onto the ~28° faceted slope");
 
     let (low, high) = step_box.chunks(&state.position);
+    let plant_cols = step_box.plant_columns(&state.position);
     let faceted = block.sim.reduced.faceted_mut().expect("faceted");
-    let _ = faceted.prepare(low, high, &block.sim.residency, &block.sim.store, &options.blocks, false);
-    let view = faceted.view(&block.sim.residency, &block.sim.store, &options.blocks, false);
+    let _ = faceted.prepare(
+        low,
+        high,
+        plant_cols,
+        &block.sim.residency,
+        &block.sim.store,
+        &options.blocks,
+        options.plants.as_deref(),
+        &block.sim.plant_removals,
+        false,
+    );
+    let view = faceted.view(&block.sim.residency, &block.sim.store, &options.blocks, options.plants.as_deref(), false);
     let mut check = |dy: f32| {
         let moved = ActorState { position: state.position.moved([0.0, dy, 0.0]).expect("in world"), ..state };
         crate::sim::reduced::check_standing_faceted(&mut cells, &reach, &moved, &view)
@@ -1576,10 +1607,43 @@ fn faceted_unfold_uses_faceted_standing_check() {
     assert_eq!(check(-0.15), crate::sim::reduced::GroundCheck::InBlock, "buried zombie refused");
     assert_eq!(check(0.10), crate::sim::reduced::GroundCheck::NoGround, "floating zombie refused");
 
-    // 3. With warm square, `step_herds` refuses wrong-height candidates (until `PointReader::ground_height`
-    // reads facets) and never spawns a zombie inside ground or unsupported in air.
-    let before = herd_stats(&block).refused;
-    assert_eq!(block.sim.step_herds(&block.shared).placed, 0, "wrong-height legacy ground_height must not place");
-    let after = herd_stats(&block).refused;
-    assert!(after.no_ground + after.in_block > before.no_ground + before.in_block, "warm refusals recorded");
+    // 3. With warm square, `step_herds` unfolds onto the ~28° faceted slope using `seed_top` +
+    // `stand_faceted`, and every placed zombie stands clear on the slope (never buried or airborne).
+    assert_eq!(block.sim.step_herds(&block.shared).placed, 4, "warm faceted square unfolds herd onto the ~28° slope");
+    let mut placed_mobs = 0usize;
+    for (handle, actor) in block.sim.actors.iter() {
+        if !block.sim.mobs.is_mob(handle.id) {
+            continue;
+        }
+        placed_mobs += 1;
+        let (low, high) = step_box.chunks(&actor.state.position);
+        let plant_cols = step_box.plant_columns(&actor.state.position);
+        let faceted = block.sim.reduced.faceted_mut().expect("faceted");
+        assert!(matches!(
+            faceted.prepare(
+                low,
+                high,
+                plant_cols,
+                &block.sim.residency,
+                &block.sim.store,
+                &options.blocks,
+                options.plants.as_deref(),
+                &block.sim.plant_removals,
+                false,
+            ),
+            crate::sim::reduced::Prepared::Ready { .. }
+        ));
+        let view =
+            faceted.view(&block.sim.residency, &block.sim.store, &options.blocks, options.plants.as_deref(), false);
+        assert_eq!(
+            crate::sim::reduced::check_standing_faceted(&mut cells, &reach, &actor.state, &view),
+            crate::sim::reduced::GroundCheck::Clear,
+            "unfolded zombie must stand clear on the faceted slope"
+        );
+        assert!(
+            !facets::overlaps_solid(&mut cells, habitus, &actor.state.position, &view),
+            "unfolded zombie must not overlap terrain or plants"
+        );
+    }
+    assert_eq!(placed_mobs, 4, "all four herd zombies unfolded");
 }

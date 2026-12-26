@@ -10,8 +10,9 @@
 //! Lengths and places are in units of 2^-20 m, measured from the low corner of a chunk that the caller names, the
 //! body's own. Depths are in 256ths of a voxel.
 
-use crate::world::ChunkPos;
 use crate::world::coords::{EDGE, VOXELS_PER_METRE};
+use crate::world::plants::{ColumnPlants, PlantRules};
+use crate::world::{ChunkPos, ColumnPos};
 
 #[cfg(test)]
 mod cap_tests;
@@ -30,6 +31,8 @@ mod flight_tests;
 mod pairs;
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod patches;
+#[cfg(test)]
+mod plants_tests;
 mod questions;
 #[cfg(test)]
 mod questions_tests;
@@ -60,8 +63,8 @@ pub use questions::{
 };
 pub use reach::{Ray, Reach, Room, least_speed, walks_on_facets};
 pub use step::{
-    Purpose, Refused, Replay, Watch, feet_of, jump_clears, overlaps, position_of, replay, replay_actor, rests_on, step,
-    step_actor, step_jumping, step_jumping_actor,
+    Purpose, Refused, Replay, StepResult, Watch, feet_of, jump_clears, overlaps, position_of, replay, replay_actor,
+    rests_on, step, step_actor, step_jumping, step_jumping_actor,
 };
 pub use sweep::{Face, Limit, Sweep};
 #[cfg(test)]
@@ -72,6 +75,9 @@ pub const METRE: i32 = 1 << 20;
 /// A voxel's edge.
 #[allow(clippy::cast_possible_wrap, reason = "two voxels to a metre")]
 pub const VOXEL: i32 = METRE / VOXELS_PER_METRE as i32;
+/// Greatest radius of a standing plant (`1.50 m = 3` voxels, `DESIGN-obstacles.md` §1): sweep and
+/// preparation queries widen horizontal column lookups by this much.
+pub const R_PLANT_MAX: i32 = 3 * VOXEL;
 /// The voxels along the edge of a cell of the ground's depths.
 pub const CELL_VOXELS: usize = 4;
 /// A cell's edge.
@@ -86,6 +92,18 @@ const _: () = assert!(EDGE.is_multiple_of(CELL_VOXELS), "a cell lies within one 
 pub trait Ground {
     /// The chunk's ground, or none where it is not held.
     fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround>;
+
+    /// Resolved plant rules for this world, or `None` when plants are inactive (non-faceted
+    /// worlds, bare-ground tests, or callers not colliding with plants).
+    fn plant_rules(&self) -> Option<&PlantRules> {
+        None
+    }
+
+    /// Standing plants owned by chunk column `at`, or `None` when the column's map square is cold
+    /// or unheld. Only called when [`Self::plant_rules`] returns `Some`.
+    fn plant_column(&self, _at: ColumnPos) -> Option<ColumnPlants> {
+        Some(ColumnPlants::EMPTY)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

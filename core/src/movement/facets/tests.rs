@@ -248,6 +248,9 @@ fn roam(ground: &Store, body: BodyBox, low: [i32; 3], high: [i32; 3], chains: i3
                     Face::Cube(_) => tried.cube += 1,
                     Face::Cut => tried.cut += 1,
                     Face::Facet(_) => tried.facet += 1,
+                    Face::PlantSide(_, _) | Face::PlantTop => {
+                        panic!("unexpected plant face on bare ground, {}", said())
+                    }
                     Face::Unread => panic!("read past what was gathered, {}", said()),
                 }
                 let further = next.moved(axis, by.signum());
@@ -399,7 +402,7 @@ mod plain {
     fn rank(face: Face) -> u8 {
         match face {
             Face::Cube(_) => 5,
-            Face::Cut => 4,
+            Face::Cut | Face::PlantTop => 4,
             Face::Facet([x, y, z]) => {
                 let square = |c: i32| i64::from(c) * i64::from(c);
                 if y < 0 && (square(x) + square(z)) * 65536 <= i64::from(SQUARED_TANGENT) * square(y) {
@@ -410,6 +413,7 @@ mod plain {
                     1
                 }
             }
+            Face::PlantSide(_, _) => 1,
             Face::Unread => 0,
         }
     }

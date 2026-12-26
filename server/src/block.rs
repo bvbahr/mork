@@ -14,6 +14,7 @@ use mork_core::content::{
 };
 use mork_core::world::ground::MapSquares;
 use mork_core::world::perception::sight_reach;
+use mork_core::world::plants::PlantRemovalStore;
 use tokio::sync::{Notify, Semaphore};
 
 use crate::desk::Desk;
@@ -191,7 +192,9 @@ impl Block {
             options.blocks.kinds,
             world.max_edited_chunks as usize,
         );
-        Self::from_world(options, payload, spawns, &[], store, None).expect("new world")
+        let plant_room = crate::storage::PlantRoom::of(&options.content, options.worldgen.is_faceted());
+        let plants = PlantRemovalStore::new(plant_room.dig, plant_room.fell);
+        Self::from_world(options, payload, spawns, &[], store, plants, None).expect("new world")
     }
 
     pub(crate) fn from_world(
@@ -200,6 +203,7 @@ impl Block {
         spawns: &[MobSpawn],
         herd_seeds: &[HerdSeed],
         mut store: mork_core::world::store::ChunkStore,
+        plants: PlantRemovalStore,
         saved: Option<&crate::storage::Image>,
     ) -> std::io::Result<Self> {
         let content = &options.content;
@@ -218,7 +222,7 @@ impl Block {
         let navigation = Sim::nav_plan(content, &options.habitus_table, &options.hunt_table)
             .map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("navigation: {why:?}")))?;
         let reach = sight_reach(&options.day, options.sight_table.seen_from_level());
-        let mut sim = Sim::new(options, store, navigation.as_ref(), reach);
+        let mut sim = Sim::new(options, store, plants, navigation.as_ref(), reach);
         if let Some(image) = saved {
             sim.restore(&shared, image)?;
         } else {
@@ -233,6 +237,7 @@ impl Block {
     /// `payload_bytes` and room for `stage_ticks` ticks' stages: a function of their capacities, the payload's
     /// length and that room alone.
     /// A navigation the content cannot size has no block to count: it is 0 here, and the server refuses it.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn bytes(
         content: &ServerConfig,
         habitus: &MorkHabitusTable,
@@ -241,10 +246,11 @@ impl Block {
         spawn_kit: &SpawnKit,
         payload_bytes: usize,
         stage_ticks: u32,
+        has_plants: bool,
     ) -> usize {
         let navigation = Sim::nav_plan(content, habitus, hunt).ok().flatten();
         Shared::bytes(content, payload_bytes, stage_ticks)
-            + Sim::heap_bytes(content, spawn_kit.slots(), hunt, herd, navigation.as_ref())
+            + Sim::heap_bytes(content, spawn_kit.slots(), hunt, herd, navigation.as_ref(), has_plants)
             + workshops_bytes(&content.world)
     }
 }
@@ -406,12 +412,14 @@ pub(crate) fn options_of(
         toughness: shared.toughness(),
         worldgen: shared.worldgen(),
         map: shared.map().map(Arc::new),
+        plants: shared.plants().map(Arc::new),
         habitus_table: shared.actors().habitus_table(),
         sight_table: shared.actors().sight_table(),
         hunt_table: shared.actors().hunt_table(),
         wander_table: shared.actors().wander_table(),
         hearing_table: shared.actors().hearing_table(),
         herd_table: shared.actors().herd_table(),
+        player_strike: shared.actors().player_strike(),
         game_time_at_start_ms: u64::from(shared.time().day().start_ms()),
         day: shared.time().day(),
         item_lights: shared.items().wielded_lights(),
@@ -458,6 +466,7 @@ mod tests {
             &options.spawn_kit,
             payload_bytes,
             options.stage_ticks,
+            options.worldgen.is_faceted(),
         )
     }
 
@@ -598,6 +607,7 @@ mod tests {
             &herding.spawn_kit,
             h_payload.len(),
             herding.stage_ticks,
+            herding.worldgen.is_faceted(),
         );
         let full_after = crate::block_bytes(
             &herding_more.content,
@@ -607,7 +617,91 @@ mod tests {
             &herding_more.spawn_kit,
             h_payload.len(),
             herding_more.stage_ticks,
+            herding_more.worldgen.is_faceted(),
         );
         assert_eq!(full_after - full_before, 10 * 2 * size_of::<Herd>());
+    }
+
+    #[test]
+    fn plant_removal_store_sizes_the_block_only_when_faceted() {
+        use mork_core::world::plants::{PlantRemovalStore, SavedPlantRemoval};
+
+        // Non-faceted world: changing `max_felled_columns` adds 0 bytes to block and image.
+        let plain = options(|_| {});
+        let more_felled = options(|content| content.world.max_felled_columns += 128);
+        let payload = test_shared().payload();
+        assert_eq!(declared_by(&more_felled, payload.len()), declared_by(&plain, payload.len()));
+        assert_eq!(allocated(&more_felled, &[]), declared_by(&plain, payload.len()));
+        assert_eq!(
+            crate::block_bytes(
+                &more_felled.content,
+                &more_felled.habitus_table,
+                &more_felled.hunt_table,
+                &more_felled.herd_table,
+                &more_felled.spawn_kit,
+                payload.len(),
+                more_felled.stage_ticks,
+                false,
+            ),
+            crate::block_bytes(
+                &plain.content,
+                &plain.habitus_table,
+                &plain.hunt_table,
+                &plain.herd_table,
+                &plain.spawn_kit,
+                payload.len(),
+                plain.stage_ticks,
+                false,
+            )
+        );
+
+        // When faceted, `block_bytes` includes `PlantRemovalStore`, its `Image` mirror, held-column
+        // plant cache, `ReducedFaceted` plant ring and removal boxes, `TickEdits` plant edits (at
+        // the faceted edit bound), and `PlantDamage`.
+        let dig = plain.content.world.max_edited_chunks as usize;
+        let fell = plain.content.world.max_felled_columns as usize;
+        let plain_total = crate::block_bytes(
+            &plain.content,
+            &plain.habitus_table,
+            &plain.hunt_table,
+            &plain.herd_table,
+            &plain.spawn_kit,
+            payload.len(),
+            plain.stage_ticks,
+            false,
+        );
+        let faceted_total = crate::block_bytes(
+            &plain.content,
+            &plain.habitus_table,
+            &plain.hunt_table,
+            &plain.herd_table,
+            &plain.spawn_kit,
+            payload.len(),
+            plain.stage_ticks,
+            true,
+        );
+        let (removals, held_plants, reduced_extra, tick_edits_extra, plant_damage) =
+            Sim::faceted_extra_parts(&plain.content, &plain.hunt_table);
+        assert_eq!(removals, PlantRemovalStore::bytes(dig, fell));
+        assert!(held_plants > 0, "held-column plant cache is counted");
+        assert!(reduced_extra > 0, "reduced plant ring, boxes, and faceted edit bound are counted");
+        assert!(tick_edits_extra > 0, "plant edits and faceted edit bound are counted");
+        assert!(plant_damage > 0, "plant damage table is counted");
+        assert_eq!(
+            faceted_total - plain_total,
+            removals
+                + held_plants
+                + reduced_extra
+                + tick_edits_extra
+                + plant_damage
+                + (dig + fell) * size_of::<SavedPlantRemoval>()
+        );
+
+        // Increasing players raises the faceted edit bound by `MAX_EDIT_VOXELS` per player, not 1.
+        let more_players = options(|content| content.capacity.players += 1);
+        let (_, _, reduced_more, tick_more, _) =
+            Sim::faceted_extra_parts(&more_players.content, &more_players.hunt_table);
+        assert!(reduced_more > reduced_extra, "faceted Reduced edit bound scales with players");
+        assert!(tick_more > tick_edits_extra, "faceted TickEdits edit bound scales with players");
     }
 }

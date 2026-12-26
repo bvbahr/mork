@@ -18,6 +18,15 @@ impl Content for WorldgenContent {
         if self.faceted && self.map.is_none() {
             return Err("faceted is set without map".to_owned());
         }
-        self.map.as_ref().map_or(Ok(()), |map| map.validate().map_err(|why| format!("map {why}")))
+        if let Some(map) = &self.map {
+            map.validate().map_err(|why| format!("map {why}"))?;
+        }
+        if let Some(plants) = &self.plants {
+            let Some(map) = &self.map else {
+                return Err("plants is set without map".to_owned());
+            };
+            plants.validate(map).map_err(|why| format!("plants {why}"))?;
+        }
+        Ok(())
     }
 }

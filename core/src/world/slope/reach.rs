@@ -34,8 +34,8 @@ use crate::movement::facets::{self, BodyBox, Room};
 use crate::movement::{
     MAX_JUMP_NEIGHBOURHOOD_M, SKIN, fastest_across, fastest_down, fastest_up, jump_apex_y, rows_read, step_seconds,
 };
-use crate::world::ChunkPos;
 use crate::world::coords::{CHUNK_EDGE_METRES, EDGE, VOXEL_METRES, VOXELS_PER_METRE};
+use crate::world::{ChunkPos, ColumnPos};
 
 /// A chunk's edge in voxels.
 const CHUNK: u32 = EDGE as u32;
@@ -239,6 +239,23 @@ impl StepBox {
             ChunkPos::new(x, y, z)
         };
         (chunk(low), chunk(high))
+    }
+
+    /// The lowest and highest chunk columns, each inclusive, whose standing plants may reach a
+    /// body stepping at `position`: `sideways_m` widened by `facets::R_PLANT_MAX` (`1.5 m`) on x
+    /// and z without widening [`Self::chunks`].
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, reason = "a few columns either way of the body's own")]
+    pub fn plant_columns(&self, position: &MorkPosition) -> (ColumnPos, ColumnPos) {
+        let extra = facets::R_PLANT_MAX as f32 / facets::METRE as f32;
+        let [x, _, z] = position.offset;
+        let low_side = self.sideways_m + SKIN + extra;
+        let high_side = self.sideways_m + extra;
+        let col = |axis: usize, edge_m: f32| position.chunk[axis] + (edge_m / CHUNK_EDGE_METRES as f32).floor() as i32;
+        (
+            ColumnPos::new(col(0, x - low_side), col(2, z - low_side)),
+            ColumnPos::new(col(0, x + high_side), col(2, z + high_side)),
+        )
     }
 }
 

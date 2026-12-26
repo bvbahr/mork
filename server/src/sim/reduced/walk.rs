@@ -14,6 +14,7 @@ use mork_core::content::{HuntContent, MorkHabitus, WANDER_ARRIVAL_M};
 use mork_core::movement::facets;
 use mork_core::movement::{ActorState, Collider, FULL_INPUT, Ladders, SKIN, Solids, overlaps_solid, rests_on};
 use mork_core::world::block::MorkBlockTable;
+use mork_core::world::plants::{PlantRemovalStore, PlantRules};
 use mork_core::world::slope::reach::StepBox;
 use mork_core::world::store::ChunkStore;
 
@@ -182,8 +183,9 @@ pub(super) fn clear(
     ASK_AGAIN_TICKS
 }
 
-/// Faceted-ground [`clear`]: steps pieces via `facets::step_actor` over warm `ChunkGround`s so
-/// every waypoint lies on the exact facet surface. Returns `(next_turn_ticks, chunks_built, hit_cold)`.
+/// Faceted-ground [`clear`]: steps pieces via `facets::step_actor` over warm `ChunkGround`s and
+/// cached `ColumnPlants` so every waypoint lies on the exact facet surface and never enters a
+/// trunk. Returns `(next_turn_ticks, chunks_built, plants_built, hit_cold)`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn clear_faceted(
     mob: &mut Mob,
@@ -200,17 +202,20 @@ pub(super) fn clear_faceted(
     residency: &Residency,
     store: &ChunkStore,
     table: &MorkBlockTable,
-) -> (u64, u32, bool) {
+    plants: Option<&PlantRules>,
+    removals: &PlantRemovalStore,
+) -> (u64, u32, u32, bool) {
     let Some(heading) = heading(mob, reach.habitus(), hunt, herds, &state.position, dt, tick_hz) else {
         let ticks = match mob.wander.map(|wander| wander.phase) {
             Some(WanderPhase::Paused { ticks_left }) if mob.target().is_none() => ticks_left.clamp(1, ASK_AGAIN_TICKS),
             _ => ASK_AGAIN_TICKS,
         };
-        return (ticks, 0, false);
+        return (ticks, 0, 0, false);
     };
     let pace_forward = if heading.leg { mob.wander.map_or(FULL_INPUT, |w| w.params.forward) } else { FULL_INPUT };
     let mut cur = ActorState { grounded: true, ..*state };
     let mut chunks_built = 0u32;
+    let mut plants_built = 0u32;
     let mut hit_cold = false;
     for _ in 0..heading.ticks.min(WAY_TICKS) {
         let [dx, _, dz] = cur.position.to(&heading.goal);
@@ -218,16 +223,22 @@ pub(super) fn clear_faceted(
             break;
         }
         let (low, high) = step_box.chunks(&cur.position);
-        match faceted.prepare(low, high, residency, store, table, false) {
-            Prepared::Cold => {
+        let plant_cols = step_box.plant_columns(&cur.position);
+        match faceted.prepare(low, high, plant_cols, residency, store, table, plants, removals, false) {
+            Prepared::Cold { chunks_built: built, plants_built: p_built } => {
+                chunks_built += built;
+                plants_built += p_built;
                 hit_cold = true;
                 break;
             }
-            Prepared::Ready { chunks_built: built } => chunks_built += built,
+            Prepared::Ready { chunks_built: built, plants_built: p_built } => {
+                chunks_built += built;
+                plants_built += p_built;
+            }
         }
         let input = steer_towards_at_pace(&cur.position, &heading.goal, heading.arrives, cur.yaw, pace_forward);
-        let view = faceted.view(residency, store, table, false);
-        let next = facets::step_actor(cells, reach, &cur, input, &view);
+        let view = faceted.view(residency, store, table, plants, false);
+        let next = facets::step_actor(cells, reach, &cur, input, &view).state;
         let [mx, _, mz] = cur.position.to(&next.position);
         if !next.grounded {
             way.push(next.position);
@@ -253,10 +264,10 @@ pub(super) fn clear_faceted(
         if let Some(wander) = mob.wander.as_mut() {
             wander.end_leg();
             let WanderPhase::Paused { ticks_left } = wander.phase else { unreachable!("it has just paused") };
-            return (ticks_left.clamp(1, ASK_AGAIN_TICKS), chunks_built, hit_cold);
+            return (ticks_left.clamp(1, ASK_AGAIN_TICKS), chunks_built, plants_built, hit_cold);
         }
     }
-    (ASK_AGAIN_TICKS, chunks_built, hit_cold)
+    (ASK_AGAIN_TICKS, chunks_built, plants_built, hit_cold)
 }
 
 impl Sim {

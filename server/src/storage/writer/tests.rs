@@ -29,13 +29,13 @@ fn only_an_in_time_success_extends_admission_and_only_from_capture() {
 
 fn world(dir: &Scratch) -> (WorldFile, Block, Room) {
     let options = test_options(|content| content.world.max_edited_chunks = 1);
-    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
-    let (file, store) = WorldFile::open(dir.path(), test_shared(), room, || Seeds {
+    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any(), false);
+    let (file, store, plants) = WorldFile::open(dir.path(), test_shared(), room, || Seeds {
         terrain: options.content.world.terrain_seed,
         secret: options.secret_seed,
     })
     .expect("open");
-    let block = Block::from_world(&options, &[], &[], &[], store, None).expect("new");
+    let block = Block::from_world(&options, &[], &[], &[], store, plants, None).expect("new");
     (file, block, room)
 }
 
@@ -82,7 +82,7 @@ fn an_outstanding_success_after_play_expiry_only_counts_during_a_timely_drain() 
             }
         });
         assert!(shared.saves.finish(|| {}));
-        let (file, _) = WorldFile::open(dir.path(), test_shared(), room, || unreachable!()).expect("reopen");
+        let (file, _, _) = WorldFile::open(dir.path(), test_shared(), room, || unreachable!()).expect("reopen");
         assert_eq!(file.cut().stopped_at.is_some(), stopping);
     }
 }
@@ -129,16 +129,16 @@ fn the_playable_block_and_repeated_full_cuts_stay_frozen() {
     let folder = dir.path().join("w".repeat(200)).join("x".repeat(200));
     std::fs::create_dir_all(&folder).expect("nested world");
     let options = test_options(|content| content.world.max_edited_chunks = 2);
-    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
+    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any(), false);
     let content = test_shared();
     let before = thread_live_bytes();
-    let (file, store) = WorldFile::open(&folder, content, room, || Seeds {
+    let (file, store, plants) = WorldFile::open(&folder, content, room, || Seeds {
         terrain: options.content.world.terrain_seed,
         secret: options.secret_seed,
     })
     .expect("open");
     let Block { shared, mut sim, workshops } =
-        Block::from_world(&options, content.payload(), &[], &[], store, None).expect("new");
+        Block::from_world(&options, content.payload(), &[], &[], store, plants, None).expect("new");
     let bytes = crate::block_bytes(
         &options.content,
         &options.habitus_table,
@@ -147,6 +147,7 @@ fn the_playable_block_and_repeated_full_cuts_stay_frozen() {
         &options.spawn_kit,
         content.payload().len(),
         options.stage_ticks,
+        false,
     ) + file.path_bytes();
     assert_eq!(usize::try_from(thread_live_bytes() - before).expect("live"), bytes);
     drop(workshops);
@@ -184,7 +185,7 @@ fn the_playable_block_and_repeated_full_cuts_stay_frozen() {
     assert!(shared.saves.finish(|| {}));
     let cuts = u64::from(CUTS) + 1;
     assert_eq!(shared.stats.refreshed(), places.len() as u64 * cuts, "every cut copied every slot");
-    let (_, store) = WorldFile::open(&folder, content, room, || unreachable!()).expect("reopen");
+    let (_, store, _) = WorldFile::open(&folder, content, room, || unreachable!()).expect("reopen");
     assert_eq!(store.edited_chunks(), places.len());
     for at in places {
         assert_eq!(store.voxel(at).block(), solid, "the final cut has the last edit");
@@ -227,7 +228,7 @@ fn a_periodic_error_retries_once_but_final_publication_is_required() {
             }
         });
         assert!(shared.saves.finish(|| {}));
-        let (file, _) = WorldFile::open(dir.path(), test_shared(), room, || unreachable!()).expect("reopen");
+        let (file, _, _) = WorldFile::open(dir.path(), test_shared(), room, || unreachable!()).expect("reopen");
         assert_eq!(file.cut().stopped_at.is_some(), repair && !fail_stop);
         let tick = if fail_stop { 2 } else { 3 };
         let expected = options.day.game_ms(options.game_time_at_start_ms, options.content.tick_hz, tick);
@@ -383,13 +384,13 @@ fn serve_gated<'scope, 'env>(
 
 fn world_with(dir: &Scratch, change: impl FnOnce(&mut mork_core::content::ServerConfig)) -> (WorldFile, Block, Room) {
     let options = test_options(change);
-    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
-    let (file, store) = WorldFile::open(dir.path(), test_shared(), room, || Seeds {
+    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any(), false);
+    let (file, store, plants) = WorldFile::open(dir.path(), test_shared(), room, || Seeds {
         terrain: options.content.world.terrain_seed,
         secret: options.secret_seed,
     })
     .expect("open");
-    let block = Block::from_world(&options, &[], &[], &[], store, None).expect("new");
+    let block = Block::from_world(&options, &[], &[], &[], store, plants, None).expect("new");
     (file, block, room)
 }
 
@@ -479,7 +480,7 @@ fn period_extremes_skipped_periods_and_busy_coalescing() {
             assert!(saves.stop(&mut sim, 510));
         });
         assert!(shared.saves.finish(|| {}));
-        let (reopened, _) = WorldFile::open(dir.path(), test_shared(), room, || unreachable!()).expect("reopen");
+        let (reopened, _, _) = WorldFile::open(dir.path(), test_shared(), room, || unreachable!()).expect("reopen");
         assert!(reopened.cut().stopped_at.is_some());
     }
 
@@ -487,13 +488,13 @@ fn period_extremes_skipped_periods_and_busy_coalescing() {
     let dir = Scratch::new("writer-game-ms-overflow");
     let mut options = test_options(|content| content.world.max_edited_chunks = 1);
     options.game_time_at_start_ms = u64::MAX;
-    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
-    let (file, store) = WorldFile::open(dir.path(), test_shared(), room, || Seeds {
+    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any(), false);
+    let (file, store, plants) = WorldFile::open(dir.path(), test_shared(), room, || Seeds {
         terrain: options.content.world.terrain_seed,
         secret: options.secret_seed,
     })
     .expect("open");
-    let Block { shared, mut sim, .. } = Block::from_world(&options, &[], &[], &[], store, None).expect("new");
+    let Block { shared, mut sim, .. } = Block::from_world(&options, &[], &[], &[], store, plants, None).expect("new");
     let start = Instant::now(); // wall: synthetic
     let mut saves = Saves::launch(&shared, file, start);
     let at = start + saves.schedule.period;
@@ -538,7 +539,7 @@ fn edits_during_write_travel_in_the_next_cut_or_retry() {
         assert!(saves.collect(None));
 
         // Committed cut 1 holds ONLY A v1, never B or A v2.
-        let (_, store1) = WorldFile::inspect(dir.path(), test_shared(), room).expect("inspect cut 1");
+        let (_, store1, _) = WorldFile::inspect(dir.path(), test_shared(), room).expect("inspect cut 1");
         assert_eq!(store1.voxel(a).block(), stone);
         assert_eq!(store1.edited_state(a.chunk()).expect("A").version, 1);
         assert_eq!(store1.edited_state(b.chunk()), None);
@@ -549,7 +550,7 @@ fn edits_during_write_travel_in_the_next_cut_or_retry() {
         assert!(saves.boundary(&mut sim, 2, t2));
         saves.await_result();
         assert!(saves.collect(None));
-        let (_, store2) = WorldFile::inspect(dir.path(), test_shared(), room).expect("inspect cut 2");
+        let (_, store2, _) = WorldFile::inspect(dir.path(), test_shared(), room).expect("inspect cut 2");
         assert_eq!(store2.voxel(a).block(), AIR);
         assert_eq!(store2.edited_state(a.chunk()).expect("A").version, 2);
         assert_eq!(store2.voxel(b).block(), stone);
@@ -569,7 +570,7 @@ fn edits_during_write_travel_in_the_next_cut_or_retry() {
         assert!(saves.collect(None));
         assert!(saves.schedule.retry);
         // Disk still holds cut 2 (neither C nor D).
-        let (_, store_after_fail) = WorldFile::inspect(dir.path(), test_shared(), room).expect("inspect failed");
+        let (_, store_after_fail, _) = WorldFile::inspect(dir.path(), test_shared(), room).expect("inspect failed");
         assert_eq!(store_after_fail.edited_state(c.chunk()), None);
         assert_eq!(store_after_fail.edited_state(d.chunk()), None);
 
@@ -581,7 +582,7 @@ fn edits_during_write_travel_in_the_next_cut_or_retry() {
         saves.await_result();
         assert!(saves.collect(None));
         assert!(!saves.schedule.retry);
-        let (_, store_retried) = WorldFile::inspect(dir.path(), test_shared(), room).expect("inspect retried");
+        let (_, store_retried, _) = WorldFile::inspect(dir.path(), test_shared(), room).expect("inspect retried");
         assert_eq!(store_retried.voxel(c).block(), stone);
         assert_eq!(store_retried.voxel(d).block(), stone);
     });
@@ -656,7 +657,7 @@ fn failures_before_and_after_replacement_respect_retry_limits_and_never_claim_un
             assert_eq!(shared.stats.confirmed_game_ms(), confirmed_after_w1);
         });
         assert!(shared.saves.finish(|| {}));
-        let (_, reread) = WorldFile::open(dir.path(), test_shared(), room, || unreachable!()).expect("reopen");
+        let (_, reread, _) = WorldFile::open(dir.path(), test_shared(), room, || unreachable!()).expect("reopen");
         assert_eq!(reread.voxel(a).block(), stone);
         assert_eq!(reread.edited_state(b.chunk()), None);
     }
@@ -692,7 +693,8 @@ fn failures_before_and_after_replacement_respect_retry_limits_and_never_claim_un
         });
         assert!(shared.saves.finish(|| {}));
         // Atomic replacement succeeded before the post-replace error, so restart sees one complete cut.
-        let (reopened, reread) = WorldFile::open(dir.path(), test_shared(), room, || unreachable!()).expect("reopen");
+        let (reopened, reread, _) =
+            WorldFile::open(dir.path(), test_shared(), room, || unreachable!()).expect("reopen");
         assert_eq!(reread.voxel(a).block(), stone);
         assert_eq!(reread.voxel(b).block(), stone);
         assert!(reopened.cut().stopped_at.is_some());
@@ -866,7 +868,7 @@ fn stop_handles_every_writer_phase_within_bounds() {
         });
         assert!(shared.saves.finish(|| {}));
         // Restart always sees one complete publication matching the committed disk state.
-        let (reopened, _) = WorldFile::open(dir.path(), test_shared(), room, || unreachable!()).expect("reopen");
+        let (reopened, _, _) = WorldFile::open(dir.path(), test_shared(), room, || unreachable!()).expect("reopen");
         match case {
             Case::IdleSuccess
             | Case::BusyOrdinaryFailBeforeDeadlineRetryOk
@@ -917,6 +919,6 @@ fn a_final_publication_that_lands_after_the_supervisor_gave_up_is_not_a_clean_st
     assert_eq!(shared.stats.confirmed_game_ms(), 0);
     assert!(!shared.saves.finish(|| {}));
     // The write itself completed: restart sees the whole final cut, which only is not claimed.
-    let (reopened, _) = WorldFile::open(dir.path(), test_shared(), room, || unreachable!()).expect("reopen");
+    let (reopened, _, _) = WorldFile::open(dir.path(), test_shared(), room, || unreachable!()).expect("reopen");
     assert!(reopened.cut().stopped_at.is_some());
 }

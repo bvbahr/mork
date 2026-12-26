@@ -56,6 +56,10 @@ pub struct KindContent {
     /// What the noises of an actor of the kind are; the player kind's alone, `None` for a kind that is silent.
     #[serde(default)]
     pub noise: Option<NoiseContent>,
+    /// What a player's bare-handed strike on a standing plant deals and how often it may land; the player kind's
+    /// alone, `None` for a kind that cannot strike plants.
+    #[serde(default)]
+    pub strike: Option<StrikeContent>,
     /// How an idle mob wanders around its home; `None` for a kind that stands still when idle.
     #[serde(default)]
     pub wander: Option<WanderContent>,
@@ -100,6 +104,21 @@ pub struct BashContent {
     /// The seconds from a swing's start, which its age is told from, to the hit it deals, in `(0, interval_s]` and
     /// at most `MORK_MAX_WINDUP_SECONDS`: the time a player told of it at once has to see it coming.
     pub windup_s: f32,
+}
+
+/// A player's bare-handed strike on a standing plant: what each strike takes off, how often it may land, and how long
+/// a held break pauses on the client once a plant breaks.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct StrikeContent {
+    /// The damage of one strike, which does nothing to a plant whose `toughness.threshold` it is not over;
+    /// `1..=MAX_TOUGHNESS`.
+    pub strength: u32,
+    /// The least seconds between one player's strikes, in `(0, MAX_BASH_INTERVAL_S]` and at least one server tick.
+    pub interval_s: f32,
+    /// How many seconds a held break pauses on the client after a plant breaks so the same press does not run on into
+    /// the ground behind; `0..=MAX_BASH_INTERVAL_S`, where `0` disables the pause.
+    pub after_break_s: f32,
 }
 
 /// A kind's hearing: how far a hearer takes a noise, as a share of the noise's own radius.
@@ -257,6 +276,7 @@ impl Structural for ActorsContent {
                 navigation,
                 hearing,
                 noise,
+                strike,
                 wander,
                 bash,
                 herd,
@@ -268,6 +288,7 @@ impl Structural for ActorsContent {
             into.u32(u32::from(navigation.is_some()));
             into.u32(u32::from(hearing.is_some()));
             into.u32(u32::from(noise.is_some()));
+            into.u32(u32::from(strike.is_some()));
             into.u32(u32::from(wander.is_some()));
             into.u32(u32::from(bash.is_some()));
             into.u32(u32::from(herd.is_some()));
@@ -291,6 +312,7 @@ impl Identified for ActorsContent {
                 navigation,
                 hearing,
                 noise,
+                strike,
                 wander,
                 bash,
                 herd,
@@ -344,6 +366,11 @@ impl Identified for ActorsContent {
                 for value in [step_min_speed_m_per_s, step_radius_m, land_radius_m, build_radius_m] {
                     into.f32(*value);
                 }
+            }
+            if let Some(StrikeContent { strength, interval_s, after_break_s }) = strike {
+                into.u32(*strength);
+                into.f32(*interval_s);
+                into.f32(*after_break_s);
             }
             if let Some(WanderContent { pace_m_per_s, pause_min_s, pause_max_s, radius_m }) = wander {
                 into.f32(*pace_m_per_s);

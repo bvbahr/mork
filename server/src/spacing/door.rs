@@ -217,7 +217,7 @@ impl<G: facets::Ground> FacetDoorProbe<'_, G> {
             return false;
         }
         let box_at = |y: i32| Aabb { low: [low_x, y, low_z], high: [high_x, y + tall, high_z] };
-        if !self.cells.overlaps(&box_at(feet_y)) {
+        if !self.cells.overlaps_box_with_plants(&box_at(feet_y)) {
             return true;
         }
 
@@ -225,21 +225,23 @@ impl<G: facets::Ground> FacetDoorProbe<'_, G> {
         let slab_at = |y: i32| Aabb { low: [low_x, y, low_z], high: [high_x, y + 1, high_z] };
         let try_from = |cells: &facets::Cells, probe_y: i32, allow_above_feet: bool| -> bool {
             let slab = slab_at(probe_y);
-            if cells.overlaps(&slab) {
+            if cells.overlaps_box_with_plants(&slab) {
                 return false;
             }
             let drop = (probe_y - (feet_y - max_drop)).max(1);
-            let down = cells.sweep(&slab, Axis::Y, -drop);
+            let down = cells.sweep_down_box_with_plants(&slab, drop);
             let Some(face) = down.met else {
                 return false;
             };
             let floor_y = probe_y + down.moved;
             let walkable = match face {
                 Face::Facet(grows) => limit_holds(grows) && (allow_above_feet || floor_y <= feet_y),
-                Face::Cube(_) | Face::Cut => floor_y <= feet_y + if allow_above_feet { step_cap } else { 0 },
-                Face::Unread => false,
+                Face::Cube(_) | Face::Cut | Face::PlantTop => {
+                    floor_y <= feet_y + if allow_above_feet { step_cap } else { 0 }
+                }
+                Face::PlantSide(_, _) | Face::Unread => false,
             };
-            walkable && !cells.overlaps(&box_at(floor_y))
+            walkable && !cells.overlaps_box_with_plants(&box_at(floor_y))
         };
 
         // Try descending from the uphill walkable envelope first, then below a low lintel if the
@@ -257,7 +259,9 @@ impl<G: facets::Ground> DoorProbe for FacetDoorProbe<'_, G> {
         let sign = if by_m >= 0.0 { 1 } else { -1 };
         let by = ((by_m.abs() * METRE as f32).round() as i32).max(1) * sign;
         let origin = state.position.chunk;
-        let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(&state.position));
+        let body_box = BodyBox::new(habitus.radius, habitus.height);
+        let radius = body_box.radius;
+        let body = body_box.at(feet_of(&state.position));
         let lift = slope_rise(by);
         let mut bounds = body;
         if by > 0 {
@@ -268,12 +272,12 @@ impl<G: facets::Ground> DoorProbe for FacetDoorProbe<'_, G> {
         bounds.low[1] -= VOXEL / 4;
         bounds.high[1] += lift + VOXEL / 4;
         if self.cells.gather(self.ground, ChunkPos::new(origin[0], origin[1], origin[2]), &bounds).is_err()
-            || self.cells.overlaps(&body)
+            || self.cells.overlaps_actor(&body, radius)
         {
             return true;
         }
         let axis_enum = if axis == 0 { Axis::X } else { Axis::Z };
-        let hit = self.cells.sweep(&body, axis_enum, by);
+        let hit = self.cells.sweep_actor(&body, radius, axis_enum, by);
         if hit.moved == by {
             return false;
         }
@@ -287,21 +291,22 @@ impl<G: facets::Ground> DoorProbe for FacetDoorProbe<'_, G> {
         let cur = body.moved(axis_enum, hit.moved);
         let rem = by - hit.moved;
         let need = slope_rise(rem);
-        let up = self.cells.sweep(&cur, Axis::Y, need);
+        let up = self.cells.sweep_actor(&cur, radius, Axis::Y, need);
         if up.moved < need {
             return true;
         }
         let lifted = cur.moved(Axis::Y, need);
-        let along = self.cells.sweep(&lifted, axis_enum, rem);
+        let along = self.cells.sweep_actor(&lifted, radius, axis_enum, rem);
         if along.moved != rem {
             return true;
         }
         let moved_box = lifted.moved(axis_enum, rem);
-        let down = self.cells.sweep(&moved_box, Axis::Y, -(need + 2));
+        let down = self.cells.sweep_actor(&moved_box, radius, Axis::Y, -(need + 2));
         let rose = moved_box.low[1] + down.moved - cur.low[1];
         let bears = down.met.is_none_or(|face| match face {
-            Face::Cube(_) | Face::Cut | Face::Unread => true,
+            Face::Cube(_) | Face::Cut | Face::PlantTop | Face::Unread => true,
             Face::Facet(g) => limit_holds(g),
+            Face::PlantSide(_, _) => false,
         });
         !(rose <= need && bears)
     }

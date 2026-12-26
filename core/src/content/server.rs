@@ -56,6 +56,14 @@ pub const CHECKPOINT_SECONDS: std::ops::RangeInclusive<u32> = 10..=30;
 /// The most chunks a store pools: each is a whole chunk, so this bounds the server's memory.
 pub const MAX_EDITED_CHUNKS: u32 = 1 << 16;
 
+/// Default and maximum columns held by the felling pool of `PlantRemovalStore` (`DESIGN-obstacles.md` §4).
+pub const DEFAULT_MAX_FELLED_COLUMNS: u32 = 1 << 16;
+pub const MAX_FELLED_COLUMNS: u32 = 1 << 18;
+
+fn default_max_felled_columns() -> u32 {
+    DEFAULT_MAX_FELLED_COLUMNS
+}
+
 /// The most chunks one client may follow; it bounds that client's subscription list.
 pub const MAX_SUBSCRIPTIONS: u32 = 1 << 16;
 
@@ -494,6 +502,7 @@ pub struct ServerWorldConfig {
     pub checkpoint_s: u32,
     pub terrain_seed: u64,
     pub max_edited_chunks: u32,
+    pub max_felled_columns: u32,
     pub view_distance: ExtentContent,
     pub generation_threads: u32,
     pub digests_per_tick: u32,
@@ -554,6 +563,9 @@ pub struct ServerWorldContent {
     pub terrain_seed: u64,
     /// How many chunks may be edited at once.
     pub max_edited_chunks: u32,
+    /// How many columns may hold felled plants in the felling pool on faceted worlds.
+    #[serde(default = "default_max_felled_columns")]
+    pub max_felled_columns: u32,
     /// How far the server lets a client see, which it announces (the base set states the client's offers in
     /// `content/local/view_distance.ts`, and this is the largest). Each client may follow every chunk within it,
     /// and one that asks for more is refused the extra ones and stays connected.
@@ -642,6 +654,7 @@ impl ServerWorldContent {
             checkpoint_s: self.checkpoint_s,
             terrain_seed: self.terrain_seed,
             max_edited_chunks: self.max_edited_chunks,
+            max_felled_columns: self.max_felled_columns,
             view_distance: self.view_distance,
             generation_threads: self.generation_threads,
             digests_per_tick: self.digests_per_tick,
@@ -1005,32 +1018,48 @@ impl ServerContent {
     }
 
     /// Validates `self` against `actors` and resolves its mob spawns and herd seeds once, in
-    /// sorted-key order: checks mob spawns, look cadence, navigation sizing, bashing sizing, and
+    /// sorted-key order: checks mob spawns, look cadence, navigation sizing, bashing sizing (also
+    /// requiring `world.bash` where `has_plants` and the player kind declares `strike`), and
     /// herd settings and seeds.
-    pub fn resolve_against_actors(&self, actors: &ActorsContent) -> Result<(Vec<MobSpawn>, Vec<HerdSeed>), String> {
+    pub fn resolve_against_actors(
+        &self,
+        actors: &ActorsContent,
+        has_plants: bool,
+    ) -> Result<(Vec<MobSpawn>, Vec<HerdSeed>), String> {
         let mob_spawns = self.resolve_mob_spawns(actors)?;
         self.validate_looks(actors)?;
         self.validate_navigation(actors)?;
-        self.validate_bashing(actors)?;
+        self.validate_bashing(actors, has_plants)?;
         let herd_seeds = self.resolve_herd_seeds(actors)?;
         Ok((mob_spawns, herd_seeds))
     }
 
     /// Fails with the reason when `self` does not fit `actors` (`resolve_against_actors`).
-    pub fn validate_against_actors(&self, actors: &ActorsContent) -> Result<(), String> {
-        self.resolve_against_actors(actors).map(drop)
+    pub fn validate_against_actors(&self, actors: &ActorsContent, has_plants: bool) -> Result<(), String> {
+        self.resolve_against_actors(actors, has_plants).map(drop)
     }
 
-    /// Fails with the reason when a kind of `actors` bashes and `world.bash` is not stated, `capacity.outbox`
-    /// does not hold the edits of the blocks a tick's hits may break, or a tick has fewer digests than the cracks
+    /// Fails with the reason when a kind of `actors` bashes and `world.bash` is not stated, when a
+    /// world with plants lets the player strike them (`has_plants && actors.player_strike().is_some()`)
+    /// and `world.bash` is not stated, or when a kind bashes and `capacity.outbox` does not hold
+    /// the edits of the blocks a tick's hits may break or a tick has fewer digests than the cracks
     /// of damaged blocks take the room of.
-    pub fn validate_bashing(&self, actors: &ActorsContent) -> Result<(), String> {
-        if !actors.bashes() {
+    pub fn validate_bashing(&self, actors: &ActorsContent, has_plants: bool) -> Result<(), String> {
+        let mob_bashes = actors.bashes();
+        let player_strikes_plants = has_plants && actors.player_strike().is_some();
+        if !mob_bashes && !player_strikes_plants {
             return Ok(());
         }
         let Some(bash) = self.world.bash else {
-            return Err("world.bash is required where an actor kind bashes".to_owned());
+            return Err(if mob_bashes {
+                "world.bash is required where an actor kind bashes".to_owned()
+            } else {
+                "world.bash is required where a player can strike plants".to_owned()
+            });
         };
+        if !mob_bashes {
+            return Ok(());
+        }
         between(
             "capacity.outbox",
             self.capacity.outbox,
@@ -1111,6 +1140,22 @@ impl ServerContent {
         .find_map(|(name, absent)| absent.then_some(name));
         missing.map_or(Ok(()), |name| Err(format!("{name} is required where an actor kind navigates")))
     }
+
+    fn validate_players(&self) -> Result<(), String> {
+        let players = &self.players;
+        within("players.input_lead_ticks", players.input_lead_ticks, MAX_INPUT_LEAD_TICKS)?;
+        within("players.stale_after_ticks", players.stale_after_ticks, MAX_STALE_AFTER_TICKS)?;
+        between("players.keep_character_after_s", players.keep_character_after_s, 0, MAX_KEEP_CHARACTER_AFTER_S)?;
+        let last_x =
+            i64::from(players.spawn_x) + i64::from(self.capacity.players - 1) * i64::from(players.spawn_spacing_voxels);
+        let columns = [
+            ("spawn_x", players.spawn_x.into()),
+            ("spawn_x of the last seat", last_x),
+            ("spawn_z", players.spawn_z.into()),
+        ];
+        let most = i64::from(MAX_SPAWN_VOXELS);
+        columns.into_iter().try_for_each(|(name, voxel)| between(&format!("players.{name}"), voxel, -most, most))
+    }
 }
 
 impl Content for ServerContent {
@@ -1156,6 +1201,7 @@ impl Content for ServerContent {
         let world = &self.world;
         at_least("world.look_every_ticks", world.look_every_ticks, 1)?;
         within("world.max_edited_chunks", world.max_edited_chunks, MAX_EDITED_CHUNKS)?;
+        within("world.max_felled_columns", world.max_felled_columns, MAX_FELLED_COLUMNS)?;
         world.view_distance.validate().map_err(|why| format!("world.view_distance.{why}"))?;
         within("the view distance's chunks", world.max_subscriptions(), MAX_SUBSCRIPTIONS)?;
         within("world.generation_threads", world.generation_threads, MAX_GENERATION_THREADS)?;
@@ -1210,19 +1256,7 @@ impl Content for ServerContent {
             between(&format!("world.mobs.{key}.z"), spawn.z, -MAX_SPAWN_VOXELS, MAX_SPAWN_VOXELS)?;
             between(&format!("world.mobs.{key}.heading_deg"), spawn.heading_deg, -360.0, 360.0)?;
         }
-        let players = &self.players;
-        within("players.input_lead_ticks", players.input_lead_ticks, MAX_INPUT_LEAD_TICKS)?;
-        within("players.stale_after_ticks", players.stale_after_ticks, MAX_STALE_AFTER_TICKS)?;
-        between("players.keep_character_after_s", players.keep_character_after_s, 0, MAX_KEEP_CHARACTER_AFTER_S)?;
-        let last_x =
-            i64::from(players.spawn_x) + i64::from(capacity.players - 1) * i64::from(players.spawn_spacing_voxels);
-        let columns = [
-            ("spawn_x", players.spawn_x.into()),
-            ("spawn_x of the last seat", last_x),
-            ("spawn_z", players.spawn_z.into()),
-        ];
-        let most = i64::from(MAX_SPAWN_VOXELS);
-        columns.into_iter().try_for_each(|(name, voxel)| between(&format!("players.{name}"), voxel, -most, most))
+        self.validate_players()
     }
 }
 
@@ -1533,12 +1567,19 @@ mod tests {
         };
         let mut bashing = test_shared().actors().clone();
         let none_bashes = bashing.clone();
+        let mut striking = bashing.clone();
+        striking.kinds.get_mut(&striking.player.clone()).expect("player kind").strike =
+            Some(crate::content::StrikeContent { strength: 10, interval_s: 0.5, after_break_s: 0.5 });
         bashing.kinds.get_mut("mork.test:hunter").expect("a test kind").bash =
             Some(crate::content::BashContent { strength: 1, interval_s: 1.0, windup_s: 1.0 });
 
         let without = server(30, 5000, &world(1, 1, 1, 1)).expect("content with no bashing");
-        assert_eq!(without.validate_bashing(&none_bashes), Ok(()));
-        let refused = without.validate_bashing(&bashing).expect_err("a kind bashes");
+        assert_eq!(without.validate_bashing(&none_bashes, false), Ok(()));
+        assert_eq!(without.validate_bashing(&none_bashes, true), Ok(()), "plants without player strike need no bash");
+        assert_eq!(without.validate_bashing(&striking, false), Ok(()), "player strike without plants needs no bash");
+        let refused = without.validate_bashing(&striking, true).expect_err("player can strike plants");
+        assert!(refused.contains("world.bash is required"), "{refused}");
+        let refused = without.validate_bashing(&bashing, false).expect_err("a kind bashes");
         assert!(refused.contains("world.bash is required"), "{refused}");
 
         for (name, most) in [
@@ -1558,18 +1599,28 @@ mod tests {
         // The floor for this content is 13 datagrams, and 4 more for the edits of the blocks a tick's hits break.
         let mut content = load(stated).expect("bashing stated");
         content.capacity.outbox = 17;
-        assert_eq!(content.validate_bashing(&bashing), Ok(()));
+        assert_eq!(content.validate_bashing(&bashing, false), Ok(()));
         content.capacity.outbox = 16;
-        let refused = content.validate_bashing(&bashing).expect_err("no room for the breaks");
+        let refused = content.validate_bashing(&bashing, false).expect_err("no room for the breaks");
         assert!(refused.contains("capacity.outbox"), "{refused}");
-        assert_eq!(content.validate_bashing(&none_bashes), Ok(()), "where none bashes, none is needed");
+        assert_eq!(content.validate_bashing(&none_bashes, false), Ok(()), "where none bashes, none is needed");
+        assert_eq!(
+            content.validate_bashing(&striking, true),
+            Ok(()),
+            "player plant strike needs world.bash without mob break outbox headroom"
+        );
 
         // A tick's cracks take the room of four digests, so there are four for them to take.
         content.capacity.outbox = 17;
         content.world.digests_per_tick = 3;
-        let refused = content.validate_bashing(&bashing).expect_err("fewer digests than cracks take");
+        let refused = content.validate_bashing(&bashing, false).expect_err("fewer digests than cracks take");
         assert!(refused.contains("world.digests_per_tick"), "{refused}");
-        assert_eq!(content.validate_bashing(&none_bashes), Ok(()), "where none bashes, there are no cracks");
+        assert_eq!(content.validate_bashing(&none_bashes, false), Ok(()), "where none bashes, there are no cracks");
+        assert_eq!(
+            content.validate_bashing(&striking, true),
+            Ok(()),
+            "player plant strike emits no wall Cracks datagrams"
+        );
     }
 
     #[test]
@@ -1673,7 +1724,7 @@ mod tests {
         .expect("two mobs fit the room");
         let keys: Vec<_> = two.world.mob_spawns().map(|(key, _)| key).collect();
         assert_eq!(keys, ["t:first", "t:second"], "spawns are read in sorted-key order");
-        assert_eq!(two.validate_against_actors(test_shared().actors()), Ok(()));
+        assert_eq!(two.validate_against_actors(test_shared().actors(), false), Ok(()));
 
         // Exceeding mobs' room (3 > 4 - 2).
         let three = with_mobs(
@@ -1688,17 +1739,19 @@ mod tests {
             .expect("syntactically valid");
         assert!(
             unknown
-                .validate_against_actors(test_shared().actors())
+                .validate_against_actors(test_shared().actors(), false)
                 .is_err_and(|why| why.contains("is not one of the kinds"))
         );
         let player = with_mobs(r#"{"t:a": {"kind": "mork.test:player", "x": 0, "z": 0, "heading_deg": 0.0}}"#)
             .expect("syntactically valid");
         assert!(
-            player.validate_against_actors(test_shared().actors()).is_err_and(|why| why.contains("is the players'"))
+            player
+                .validate_against_actors(test_shared().actors(), false)
+                .is_err_and(|why| why.contains("is the players'"))
         );
         let passive = with_mobs(r#"{"t:a": {"kind": "mork.test:crawler", "x": 0, "z": 0, "heading_deg": 0.0}}"#)
             .expect("syntactically valid");
-        assert_eq!(passive.validate_against_actors(test_shared().actors()), Ok(()));
+        assert_eq!(passive.validate_against_actors(test_shared().actors(), false), Ok(()));
 
         // Single-entry valid control, then each field's specific diagnostic.
         let one = |key: &str, x: i32, z: i32, heading_deg: f32| {
@@ -1755,7 +1808,7 @@ mod tests {
         let server = every(remembered + 1).expect("whole on its own");
         let refused = server.validate_looks(actors).expect_err("forgets before it looks");
         assert!(refused.contains("world.look_every_ticks") && refused.contains("hunt.give_up_s"), "{refused}");
-        assert_eq!(server.validate_against_actors(actors), Err(refused));
+        assert_eq!(server.validate_against_actors(actors, false), Err(refused));
     }
 
     #[test]
@@ -1788,7 +1841,7 @@ mod tests {
             (&no_work, "world.nav_work_per_tick"),
         ] {
             assert_eq!(server.config().navigation(), None);
-            assert_eq!(server.validate_against_actors(&steering), Ok(()), "no kind navigates");
+            assert_eq!(server.validate_against_actors(&steering, false), Ok(()), "no kind navigates");
             assert!(
                 server.validate_navigation(navigating).is_err_and(|why| why.contains(name)),
                 "{name} is required where a kind navigates"
@@ -1874,16 +1927,16 @@ mod tests {
         let without_herds = server_with_herd_parts(None, None).expect("valid without world.herds");
         let test_actors = test_shared().actors();
         assert!(!test_actors.herds());
-        assert_eq!(without_herds.resolve_against_actors(test_actors), Ok((vec![], vec![])));
+        assert_eq!(without_herds.resolve_against_actors(test_actors, false), Ok((vec![], vec![])));
 
         let base_shared = super::super::SharedContent::load(&base()).expect("base shared");
         assert!(base_shared.actors().herds());
-        let err = without_herds.resolve_against_actors(base_shared.actors()).expect_err("world.herds required");
+        let err = without_herds.resolve_against_actors(base_shared.actors(), false).expect_err("world.herds required");
         assert!(err.contains("world.herds"), "{err}");
 
         let with_herds = server_with_herds(HERDS).expect("valid with world.herds");
-        assert_eq!(with_herds.resolve_against_actors(base_shared.actors()), Ok((vec![], vec![])));
-        assert_eq!(with_herds.resolve_against_actors(test_actors), Ok((vec![], vec![])));
+        assert_eq!(with_herds.resolve_against_actors(base_shared.actors(), false), Ok((vec![], vec![])));
+        assert_eq!(with_herds.resolve_against_actors(test_actors, false), Ok((vec![], vec![])));
     }
 
     #[test]
@@ -2036,7 +2089,7 @@ mod tests {
         }))
         .expect("64 herds and 64*32 = 2048 members fit exactly");
         let base_shared = super::super::SharedContent::load(&base()).expect("base shared");
-        let (spawns, resolved) = exact.resolve_against_actors(base_shared.actors()).expect("resolves once");
+        let (spawns, resolved) = exact.resolve_against_actors(base_shared.actors(), false).expect("resolves once");
         assert_eq!(spawns, []);
         assert_eq!(resolved.len(), 2);
         assert!(matches!(resolved[0].placement, HerdSeedPlacement::Area(_)), "t:first sorts before t:second");
@@ -2090,11 +2143,11 @@ mod tests {
         // Kind without herd (bogling) and unknown kind are refused against actors.
         let no_herd =
             with_seeds(serde_json::json!({ "t:bad": place_of("mork.bestiary:bogling", 1, 4, 0, 0) })).expect("valid");
-        let err = no_herd.validate_against_actors(base_shared.actors()).expect_err("bogling has no herd");
+        let err = no_herd.validate_against_actors(base_shared.actors(), false).expect_err("bogling has no herd");
         has(&err, &["world.herd_seeds.t:bad", "mork.bestiary:bogling", "no herd"]);
         let unknown =
             with_seeds(serde_json::json!({ "t:ghost": place_of("mork.bestiary:ghost", 1, 4, 0, 0) })).expect("valid");
-        let err = unknown.validate_against_actors(base_shared.actors()).expect_err("unknown kind");
+        let err = unknown.validate_against_actors(base_shared.actors(), false).expect_err("unknown kind");
         has(&err, &["world.herd_seeds.t:ghost", "mork.bestiary:ghost"]);
     }
 }

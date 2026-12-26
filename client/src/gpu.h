@@ -43,6 +43,7 @@ typedef enum {
     GPU_SPAN_UPLOAD,
     GPU_SPAN_ACTORS,
     GPU_SPAN_TERRAIN,
+    GPU_SPAN_PLANTS,
     GPU_SPANS
 } GpuSpan;
 

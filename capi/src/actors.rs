@@ -38,6 +38,7 @@ use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::day::Day;
 use mork_core::world::light::ActorLight;
 use mork_core::world::map::Map;
+use mork_core::world::plants::PlantRules;
 use mork_core::world::worldgen::{MorkSteppedGround, MorkWorldgen};
 
 use crate::crowd::{Crowd, CrowdError};
@@ -94,6 +95,16 @@ pub struct MorkContent {
     /// How many of the client's own actors are of each kind, by kind number, when the content states the mix by kind;
     /// all zero otherwise.
     pub actor_counts: [u32; MORK_MAX_ACTOR_KINDS],
+    /// Milliseconds between a player's repeated strikes while holding break; 0 when content declares no player strike.
+    pub strike_interval_ms: u32,
+    /// Milliseconds a held break pauses on the client after a plant breaks; 0 when no pause is configured.
+    pub strike_after_break_ms: u32,
+}
+
+/// Converts a validated non-negative duration in seconds (`<= MAX_BASH_INTERVAL_S`) to milliseconds.
+#[allow(clippy::float_arithmetic, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn seconds_to_ms(seconds: f32) -> u32 {
+    (seconds * 1000.0).round() as u32
 }
 
 impl MorkContent {
@@ -104,6 +115,7 @@ impl MorkContent {
             let [r, g, b] = srgb(block.block.colour);
             *colour = [r, g, b, 1.0];
         }
+        let strike = shared.actors().player_strike();
         Self {
             identity: MorkContentIdentity::of(shared),
             load,
@@ -115,6 +127,8 @@ impl MorkContent {
             kit_slots: shared.items().kit_slots,
             actor_kind: references.actor_kind.map_or(MORK_ACTOR_KIND_MIXED, u32::from),
             actor_counts: references.actor_counts,
+            strike_interval_ms: strike.map_or(0, |s| seconds_to_ms(s.interval_s)),
+            strike_after_break_ms: strike.map_or(0, |s| seconds_to_ms(s.after_break_s)),
         }
     }
 }
@@ -237,7 +251,8 @@ impl ContentFiles {
             .map(|kinds| Rigs::load(arena, kinds, &self.lods).map(|rigs| rigs.with_far_pose(self.pose)))
             .transpose()?;
         let map = self.shared.map().map(Arc::new);
-        Ok(Held { content, day, lights, hunt, rigs, map, origin: self.origin, framing: self.framing })
+        let plants = self.shared.plants().map(Arc::new);
+        Ok(Held { content, day, lights, hunt, rigs, map, plants, origin: self.origin, framing: self.framing })
     }
 }
 
@@ -309,6 +324,8 @@ struct Held<'a> {
     /// The resolved map from shared content, kept outside the content arena so it drops cleanly
     /// on `release_content` and is handed to `MapSquares` when a faceted session opens.
     map: Option<Arc<Map>>,
+    /// The resolved plant rules from shared content for faceted worlds, dropped on `release_content`.
+    plants: Option<Arc<PlantRules>>,
     /// The cache entry it was loaded from, `install` or a server's: held content serves a join
     /// only when it is `install` or the announcing server's (DESIGN part 4, "Each server's content
     /// is kept apart").
@@ -450,6 +467,11 @@ impl Actors {
     /// The held content's resolved map, if the content defines one.
     pub fn map(&self) -> Option<&Arc<Map>> {
         self.content.as_ref().and_then(|held| held.map.as_ref())
+    }
+
+    /// The held content's resolved plant rules, if the content defines faceted plants.
+    pub fn plants(&self) -> Option<&Arc<PlantRules>> {
+        self.content.as_ref().and_then(|held| held.plants.as_ref())
     }
 
     /// The held content's identity, and the cache entry it was loaded from.

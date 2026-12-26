@@ -51,6 +51,7 @@ check_js() {
     fi
     tsc -p tools/content --typeRoots "$types_root"
     tsc -p tools/fixtures --typeRoots "$types_root"
+    tsc -p tools/plants --typeRoots "$types_root"
 }
 
 # Shared package/target/feature selections for cargo check (in prepare when cold) and cargo clippy,

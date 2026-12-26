@@ -128,12 +128,14 @@ fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpaw
         toughness: shared.toughness(),
         worldgen: shared.worldgen(),
         map: shared.map().map(Arc::new),
+        plants: shared.plants().map(Arc::new),
         habitus_table: shared.actors().habitus_table(),
         sight_table: shared.actors().sight_table(),
         hunt_table: shared.actors().hunt_table(),
         wander_table: shared.actors().wander_table(),
         hearing_table: shared.actors().hearing_table(),
         herd_table: shared.actors().herd_table(),
+        player_strike: shared.actors().player_strike(),
         game_time_at_start_ms: u64::from(shared.time().day().start_ms()),
         day: shared.time().day(),
         item_lights: shared.items().wielded_lights(),
@@ -251,7 +253,8 @@ fn main() -> ExitCode {
             &options.herd_table,
             &options.spawn_kit,
             shared.payload().len(),
-            options.stage_ticks
+            options.stage_ticks,
+            options.worldgen.is_faceted(),
         )
     );
     let listen = options.listen;

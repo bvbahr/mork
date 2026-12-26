@@ -141,7 +141,7 @@ fn spawn_herded_mob_at(block: &mut Block, kind: u8, herd_id: HerdId, pos: MorkPo
         grab_pending: false,
         ladder: None,
     };
-    block.sim.register_mob(&block.shared, kind, Some(herd_id), |_, _| Ok(state)).expect("herded mob slot")
+    block.sim.register_mob(&block.shared, kind, Some(herd_id), |_, _, _| Ok(state)).expect("herded mob slot")
 }
 
 fn check_straight_leg(
@@ -983,9 +983,9 @@ fn check_unherded_parity(shared_h: &SharedContent, shared_no_herd: &SharedConten
         grab_pending: false,
         ladder: None,
     };
-    let mob_a = with_herds.sim.register_mob(&with_herds.shared, hunter_h, None, |_, _| Ok(state0)).expect("mob a");
+    let mob_a = with_herds.sim.register_mob(&with_herds.shared, hunter_h, None, |_, _, _| Ok(state0)).expect("mob a");
     let mob_b =
-        without_herds.sim.register_mob(&without_herds.shared, hunter_plain, None, |_, _| Ok(state0)).expect("mob b");
+        without_herds.sim.register_mob(&without_herds.shared, hunter_plain, None, |_, _, _| Ok(state0)).expect("mob b");
     assert_eq!(mob_a, mob_b, "matching handles give identical WanderStream seeds");
 
     let mut moved = false;

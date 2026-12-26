@@ -35,12 +35,19 @@ Out:
 - A zombie walks straight at what has its attention and finds no way round (D-4CAVBY52XNUR55NB).
 
 ## Next
-DESIGN.md holds the second round's lists, the owner's answers (section 7), the mended round-3 rule (steep-ground crag rocks, unblended rocks/dead/treeline with a ±15 m cell-local border offset, independent `dead` bits matching round-2 interior shares, unlifted slope crowns, fixed salts `900–903`), fresh 8-seed counts across all three rounds, the exact rule on the shelf (`woods-and-rocks/rule.rs.txt`), and the 5-step build order and persistent world contract (section 8).
+Piece 1 of `DESIGN-obstacles.md` stands on this branch and can be played: `mise run play-new-ground --fresh wood`, or `--fresh crags`. Trees and boulders stop players and zombies, near and far, are struck and felled by both, and stay felled. A struck one shows it by a patch of bare wood or fresh stone that grows with the damage.
 
-**The check of the third round did not close** (`woods-and-rocks/round-3-check.md`). It agrees with the rule. What it found open is in the trial's counting tool, and two gates that section 8 had lost, which are back. There is no further round on the trial: what the tool leaves unproven is a test of the generator's own code in section 8, step 2, with the same marks.
+1. The owner walks in it and strikes something. One fix round on what that shows. Open questions for them: is it right that an ordinary zombie breaks a boulder but no brick wall, and that only a player's own blows mark a plant.
+2. `task/horde-on-facets` builds on this branch's tip (hordes that come out in a house, a tunnel or a wood); its diff comes into this branch once reviewed. It wants one more test here: a horde over a wood, no member overlapping a plant.
+3. `task/building-plans` takes this branch in, so that trees and houses stand in one world.
+4. The list below, then piece 2 of `DESIGN-obstacles.md`, before main.
 
-1. The obstacles' design as work of its own (section 8, item 1), breaking by zombies and players included, shown to the horde's lead before any code once `task/facet-body`'s step is whole.
-2. The owner has the third round's pictures beside the second's (`woods-and-rocks/round-3/`). Unless they object, `MORK_LOOK_WOOD=round3` becomes the trial's default with the next change to it.
+## Before main
+- B5: the seam test picks any tree instead of specifically testing a tree astride a chunk/column seam.
+- P7: the light check takes plants for actors, so a broken flashlight shader on trees slips through.
+- P8: the damage/highlight tint is tested on a copy of its formula rather than the fragment shader.
+- Siege on facets with trees near timed on the reference machine (needs a set of its own and `MORK_WORLD_ALONE` passed on by `scripts/deploy.sh`).
+- Flashlight on trees costs 1.6 ms (2.55 ms vs 0.97 ms day), worked out for every pixel; first try what the actors do, one walk from the lamp to each part.
 
 ## Evidence
 - The trial: `trial/woods` at `6fff852e9` (mended round 3 under `MORK_LOOK_WOOD=round3`, un-offset control under `MORK_LOOK_WOOD=round3-hard`; round 2 stays the default of `play.sh woods` from `0435ea392`, never merged). `client/look/play.sh woods list` names its places. Round-2 pictures and films: `woods-and-rocks/`; mended round-3 warm-day comparisons (7 PNGs): `woods-and-rocks/round-3/`; exact rule: `woods-and-rocks/rule.rs.txt`.
@@ -53,6 +60,12 @@ DESIGN.md holds the second round's lists, the owner's answers (section 7), the m
   - Slope crowns unlifted: round-2 lifting reduced people hidden by boughs at 25 m by 17 % (mark: half) and is removed.
 - Visual checks at full size (`woods-and-rocks/round-3/`, warm day): `crags-warm-day.png` shows barer flat floors and richly studded steep flanks with matching foreground pines; `hills-beside-crags-warm-day.png` clears spilled crag boulders from the hills clearing; `mountains-warm-day.png` keeps the foreground ridge spire live and preserves the valley's live/dead mix (slightly fewer flat-ridge rocks; per-cell kind shuffle from independent `dead` bits); `gullies-warm-day.png` is noticeably barer of rocks than round 2 (which held spilled boulders) with the same sparse dead-heavy trees; `hill-wood-slope-warm-day.png` and `slope-people-uphill-warm-day.png` keep slopes open and both staged people at 15 and 40 m visible while near crowns sit ~0.8–1 m lower (at `(3592, -8696)` near the hills/mountains border, the `±15 m` offset swaps one foreground crooked pine to a hill pine); `steep-crossing-warm-day.png` replaces the hard rock cut-off on the steep border flank with a feathered transition.
 - Not measured: GPU/CPU timings on the reference machine. Section 4 thickest 102° 3-form views (actual kinds from `plants.bin`, per-kind `mid = full/2`, cameras saved in `DESIGN.md`): at 128 m, 36,900 tris in wooded hills (`s7 (9220, 9732) 120°`) and 31,100 in farmland; at 184 m, 54,400 in farmland (`s10 (-8572, -10236) 180°`, `leaf` far form is 47 tris) and 50,300 in hills (`s7 (9220, 9732) 90°`). Trial 360° 2-form bound (`FAR_BEYOND = 26 m`): 114,800 farmland, 107,600 hills.
+- Reference-machine `frame-unsynced` runs at `45e275f1a` (2026-12-26, AMD VERDE / radeonsi, `governor performance`, 0.5–0.8 % other CPU, 0 untimed GPU frames):
+  - `trial-new-ground-wood` (day, 3,767 frames, 572 instances / 20,964 tris / 11 draws): `gpu` p99 `4.80–4.83 ms`, `gpu-terrain` p99 `2.46–2.49 ms`, `gpu-plants` p99 `0.96–0.97 ms` (max `0.973 ms`), `frame` CPU p99 `0.87–0.88 ms`, wall p99 `5.70–5.76 ms`.
+  - `trial-new-ground-wood-night-lit` (night, flashlight `1/1` beam on all 2,416 frames, 572 instances / 20,964 tris / 11 draws): `gpu` p99 `7.81–7.87 ms`, `gpu-terrain` p99 `3.94–3.97 ms`, `gpu-plants` p99 `2.53–2.55 ms` (max `2.552 ms`), `frame` CPU p99 `0.90 ms`, wall p99 `8.58–8.70 ms`.
+  - `trial-new-ground-eyes` (day road, 4,698 frames, 3 instances / 110 tris / 2 draws): `gpu` p99 `3.74–3.78 ms`, `gpu-terrain` p99 `2.11–2.13 ms`, `gpu-plants` p99 `0.053 ms`, `frame` CPU p99 `0.74–0.75 ms`, wall p99 `4.74–4.80 ms`.
+- Reference-machine `frame-unsynced` post-wound check at `02adaecdb` (2026-12-26, `governor performance`, 0.4 % other CPU, 0 untimed GPU frames):
+  - `trial-new-ground-wood` (day, 3,766 frames, 572 instances / 20,964 tris / 11 draws): `gpu` p99 `4.80–4.86 ms` (mean `4.794 ms`), `gpu-terrain` p99 `2.46–2.47 ms`, `gpu-plants` p99 `0.976–0.983 ms` (max `0.984 ms`, mean `0.966 ms`; `+0.01 ms`, within `<= 1.02 ms` budget), `frame` CPU p99 `0.85–0.86 ms`, wall p99 `5.70–5.76 ms`.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

@@ -7,9 +7,10 @@
 //! the bit from any place in the world (`D-6YBFH3WEBI7SLHEA`, `D-NSOU4ADVCOQXUYOB`).
 
 use super::depth::{self, TETRAHEDRA};
-use super::{CELL_VOXELS, CHUNK_CELLS, ChunkGround, Ground, Mark};
+use super::{CELL_VOXELS, CHUNK_CELLS, ChunkGround, Ground, METRE, Mark, R_PLANT_MAX, VOXEL};
 use crate::actors::position::MorkPosition;
-use crate::world::coords::{ChunkPos, EDGE, SHIFT, VOXEL_METRES, VoxelPos};
+use crate::world::coords::{ChunkPos, ColumnPos, EDGE, SHIFT, VOXEL_METRES, VoxelPos};
+use crate::world::plants::PlantId;
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "chunk edge is 16 voxels")]
 const CHUNK_VOXELS: i32 = EDGE as i32;
@@ -52,6 +53,274 @@ pub enum Cast {
     Miss,
     /// The ray entered a voxel whose chunk or voxel state was not held before hitting anything.
     Unheld(VoxelPos),
+}
+
+/// The first standing plant cylinder met by a ray.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlantHit {
+    pub id: PlantId,
+    /// Distance along the ray in metres (`<= reach`).
+    pub distance: f32,
+}
+
+/// Outcome of casting a ray against standing plant cylinders on faceted ground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PlantCast {
+    Hit(PlantHit),
+    Miss,
+    /// The ray entered an unheld plant column at the given distance in metres before any nearer
+    /// plant hit.
+    Unheld(f32),
+}
+
+/// Combined outcome of casting one ray against both faceted ground/blocks and standing plants.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CombinedCast {
+    /// Hit solid ground or a whole cube ahead of any standing plant.
+    Voxel(Hit),
+    /// Hit a standing plant cylinder strictly ahead of any solid voxel.
+    Plant(PlantHit),
+    /// Hit neither within reach, and every visited chunk and plant column was held.
+    Miss,
+    /// Entered an unheld voxel before hitting anything nearer.
+    Unheld(VoxelPos),
+    /// Entered an unheld plant column before hitting anything nearer.
+    UnheldPlant,
+}
+
+/// Returns the entry parameter `t_enter` in `[0.0, reach_m]` where the 2D ray
+/// `p0 + t * dir` intersects `[low_x, high_x] x [low_z, high_z]`, or `None` if it misses.
+fn ray_enters_xz_slab(p0: [f64; 3], dir: [f64; 3], reach_m: f64, low: [f64; 2], high: [f64; 2]) -> Option<f64> {
+    let mut t0 = 0.0_f64;
+    let mut t1 = reach_m;
+    for (axis, slab_idx) in [(0usize, 0usize), (2usize, 1usize)] {
+        if dir[axis] == 0.0 {
+            if p0[axis] < low[slab_idx] || p0[axis] > high[slab_idx] {
+                return None;
+            }
+        } else {
+            let a = (low[slab_idx] - p0[axis]) / dir[axis];
+            let b = (high[slab_idx] - p0[axis]) / dir[axis];
+            t0 = t0.max(a.min(b));
+            t1 = t1.min(a.max(b));
+            if t0 > t1 {
+                return None;
+            }
+        }
+    }
+    Some(t0)
+}
+
+/// Exact `f64` ray-vs-finite-vertical-cylinder intersection distance in `[0.0, reach_m]`.
+#[allow(clippy::cast_precision_loss, reason = "chunk-local facet offsets and power-of-two scale fit cleanly in f64")]
+fn plant_cylinder_hit(
+    p0: [f64; 3],
+    dir: [f64; 3],
+    reach_m: f64,
+    origin_u: [i64; 3],
+    plant: crate::world::plants::Plant,
+    kind: &crate::world::plants::PlantKind,
+) -> Option<f64> {
+    let inv_metre = 1.0_f64 / f64::from(METRE);
+    let [plant_x, plant_z] = plant.centre_units();
+    let pcx = (plant_x - origin_u[0]) as f64 * inv_metre;
+    let pcz = (plant_z - origin_u[2]) as f64 * inv_metre;
+    let base_y = (plant.base_y_units(kind) - origin_u[1]) as f64 * inv_metre;
+    let top_y = (plant.top_y_units(kind) - origin_u[1]) as f64 * inv_metre;
+    let radius = f64::from(kind.radius_units()) * inv_metre;
+
+    let (ty0, ty1) = if dir[1] == 0.0 {
+        if p0[1] < base_y || p0[1] >= top_y {
+            return None;
+        }
+        (0.0, reach_m)
+    } else {
+        let ta = (base_y - p0[1]) / dir[1];
+        let tb = (top_y - p0[1]) / dir[1];
+        let lo = ta.min(tb).max(0.0);
+        let hi = ta.max(tb).min(reach_m);
+        if lo > hi {
+            return None;
+        }
+        (lo, hi)
+    };
+
+    let dx = p0[0] - pcx;
+    let dz = p0[2] - pcz;
+    let a = dir[0] * dir[0] + dir[2] * dir[2];
+    let b = dx * dir[0] + dz * dir[2];
+    let c = dx * dx + dz * dz - radius * radius;
+    if a == 0.0 {
+        return (c < 0.0).then_some(ty0);
+    }
+    let disc = b * b - a * c;
+    if disc <= 0.0 {
+        return None;
+    }
+    let sq = disc.sqrt();
+    let t0 = ty0.max((-b - sq) / a);
+    let t1 = ty1.min((-b + sq) / a);
+    (t0 <= t1).then_some(t0)
+}
+
+/// Casts a ray from `from` along `direction` up to `reach` metres against standing plant cylinders
+/// in `ground`, anchored in `from.chunk` with IEEE-754 `f64` arithmetic and zero allocation.
+#[must_use]
+#[allow(clippy::cast_possible_truncation, reason = "chunk-local ray extents and metres fit i32 and f32 cleanly")]
+pub fn cast_plants(from: &MorkPosition, direction: [i16; 3], reach: f32, ground: &impl Ground) -> PlantCast {
+    let Some(rules) = ground.plant_rules() else {
+        return PlantCast::Miss;
+    };
+    if !reach.is_finite() || reach < 0.0 || !from.is_valid() || direction == [0; 3] {
+        return PlantCast::Miss;
+    }
+    let raw = direction.map(f64::from);
+    let length = (raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2]).sqrt();
+    if !(length.is_finite() && length > 0.0) {
+        return PlantCast::Miss;
+    }
+    let dir = raw.map(|part| part / length);
+    let p0 = from.offset.map(f64::from);
+    let reach_m = f64::from(reach);
+    let r_max_m = f64::from(R_PLANT_MAX) / f64::from(METRE);
+    let chunk_m = f64::from(CHUNK_VOXELS) * f64::from(VOXEL_METRES);
+    let chunk_u = i64::from(CHUNK_VOXELS) * i64::from(VOXEL);
+    let origin_u = from.chunk.map(|c| i64::from(c) * chunk_u);
+
+    let end_x = p0[0] + dir[0] * reach_m;
+    let end_z = p0[2] + dir[2] * reach_m;
+    let cx0 = ((p0[0].min(end_x) - r_max_m) / chunk_m).floor() as i32;
+    let cx1 = ((p0[0].max(end_x) + r_max_m) / chunk_m).floor() as i32;
+    let cz0 = ((p0[2].min(end_z) - r_max_m) / chunk_m).floor() as i32;
+    let cz1 = ((p0[2].max(end_z) + r_max_m) / chunk_m).floor() as i32;
+
+    let mut best: Option<(f64, PlantId)> = None;
+    let mut earliest_unheld: Option<f64> = None;
+
+    for cz in cz0..=cz1 {
+        for cx in cx0..=cx1 {
+            let (Some(wx), Some(wz)) = (from.chunk[0].checked_add(cx), from.chunk[2].checked_add(cz)) else {
+                continue;
+            };
+            let col = ColumnPos::new(wx, wz);
+            if !col.in_chunk_world() {
+                continue;
+            }
+            let slab_low = [f64::from(cx) * chunk_m - r_max_m, f64::from(cz) * chunk_m - r_max_m];
+            let slab_high = [f64::from(cx + 1) * chunk_m + r_max_m, f64::from(cz + 1) * chunk_m + r_max_m];
+            let Some(slab_enter) = ray_enters_xz_slab(p0, dir, reach_m, slab_low, slab_high) else {
+                continue;
+            };
+            let Some(col_plants) = ground.plant_column(col) else {
+                earliest_unheld = Some(earliest_unheld.map_or(slab_enter, |cur| cur.min(slab_enter)));
+                continue;
+            };
+            for (id, plant) in col_plants.iter(col) {
+                let Some(t_hit) = plant_cylinder_hit(p0, dir, reach_m, origin_u, plant, rules.kind(plant.kind)) else {
+                    continue;
+                };
+                if best.is_none_or(|(bt, bid)| t_hit < bt || (t_hit.to_bits() == bt.to_bits() && id < bid)) {
+                    best = Some((t_hit, id));
+                }
+            }
+        }
+    }
+
+    match (best, earliest_unheld) {
+        (Some((t, id)), Some(tu)) if t <= tu => PlantCast::Hit(PlantHit { id, distance: t as f32 }),
+        (Some((t, id)), None) => PlantCast::Hit(PlantHit { id, distance: t as f32 }),
+        (_, Some(tu)) => PlantCast::Unheld(tu as f32),
+        (None, None) => PlantCast::Miss,
+    }
+}
+
+/// Entry distance in metres along the ray `from + t * dir` into voxel `at`'s AABB, or `None` if
+/// the ray does not meet `at` within `[0, reach]`.
+#[allow(clippy::cast_precision_loss, reason = "chunk-local voxel offsets fit cleanly in f64")]
+fn ray_enters_voxel_m(from: &MorkPosition, direction: [i16; 3], reach: f32, at: VoxelPos) -> Option<f64> {
+    let raw = direction.map(f64::from);
+    let length = (raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2]).sqrt();
+    if !(length.is_finite() && length > 0.0) {
+        return None;
+    }
+    let dir = raw.map(|part| part / length);
+    let p0 = from.offset.map(f64::from);
+    let voxel_m = f64::from(VOXEL_METRES);
+    let origin_v = from.chunk.map(|c| i64::from(c) * i64::from(CHUNK_VOXELS));
+    let low = [
+        (i64::from(at.x) - origin_v[0]) as f64 * voxel_m,
+        (i64::from(at.y) - origin_v[1]) as f64 * voxel_m,
+        (i64::from(at.z) - origin_v[2]) as f64 * voxel_m,
+    ];
+    let high = low.map(|c| c + voxel_m);
+    let mut t0 = 0.0_f64;
+    let mut t1 = f64::from(reach);
+    for axis in 0..3 {
+        if dir[axis] == 0.0 {
+            if p0[axis] < low[axis] || p0[axis] > high[axis] {
+                return None;
+            }
+        } else {
+            let a = (low[axis] - p0[axis]) / dir[axis];
+            let b = (high[axis] - p0[axis]) / dir[axis];
+            t0 = t0.max(a.min(b));
+            t1 = t1.min(a.max(b));
+            if t0 > t1 {
+                return None;
+            }
+        }
+    }
+    Some(t0)
+}
+
+/// Casts a ray against both faceted ground/blocks (via `mark`) and standing plants in `ground`,
+/// returning whichever solid surface is met first. When `ground.plant_rules()` is `None`,
+/// performs no plant work beyond checking that option.
+#[must_use]
+pub fn cast_with_plants(
+    from: &MorkPosition,
+    direction: [i16; 3],
+    reach: f32,
+    ground: &impl Ground,
+    mark: impl Fn(VoxelPos) -> Option<Option<Mark>>,
+) -> CombinedCast {
+    let voxel = cast_with_marks(from, direction, reach, ground, mark);
+    let plant = cast_plants(from, direction, reach, ground);
+    match (voxel, plant) {
+        (Cast::Hit(vh), PlantCast::Hit(ph)) => {
+            if ph.distance < vh.distance {
+                CombinedCast::Plant(ph)
+            } else {
+                CombinedCast::Voxel(vh)
+            }
+        }
+        (Cast::Hit(vh), PlantCast::Unheld(tu)) => {
+            if tu <= vh.distance {
+                CombinedCast::UnheldPlant
+            } else {
+                CombinedCast::Voxel(vh)
+            }
+        }
+        (Cast::Hit(vh), PlantCast::Miss) => CombinedCast::Voxel(vh),
+        (Cast::Miss, PlantCast::Hit(ph)) => CombinedCast::Plant(ph),
+        (Cast::Miss, PlantCast::Unheld(_)) => CombinedCast::UnheldPlant,
+        (Cast::Miss, PlantCast::Miss) => CombinedCast::Miss,
+        (Cast::Unheld(at), PlantCast::Hit(ph)) => {
+            if ray_enters_voxel_m(from, direction, reach, at).is_none_or(|tv| f64::from(ph.distance) < tv) {
+                CombinedCast::Plant(ph)
+            } else {
+                CombinedCast::Unheld(at)
+            }
+        }
+        (Cast::Unheld(at), PlantCast::Unheld(tu)) => {
+            if ray_enters_voxel_m(from, direction, reach, at).is_some_and(|tv| tv <= f64::from(tu)) {
+                CombinedCast::Unheld(at)
+            } else {
+                CombinedCast::UnheldPlant
+            }
+        }
+        (Cast::Unheld(at), PlantCast::Miss) => CombinedCast::Unheld(at),
+    }
 }
 
 /// The voxel face that a tetrahedron's outward plane normal (`-gradient`) faces most, breaking

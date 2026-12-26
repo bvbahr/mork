@@ -16,21 +16,21 @@ use std::time::Duration;
 use std::time::Instant;
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::build::{Build, Denied, EditPlan, MAX_EDIT_VOXELS, judge, plan_faceted};
+use mork_core::build::{Build, Denied, EditPlan, MAX_EDIT_VOXELS, judge, judge_strike_plant, plan_faceted};
 use mork_core::content::{
     HerdSeed, HerdTable, HuntTable, KindSight, LightContent, LightShape, MAX_PLAYERS, MAX_PREDICTED_BUILDS,
     MORK_MAX_ACTOR_KINDS, MorkHabitus, MorkHabitusTable, ServerConfig,
 };
 use mork_core::movement::facets;
 use mork_core::movement::{
-    ActorState, MorkModeAdmission, MorkMovementMode, MoveInput, held_to_speeds, jump_clears_step, overlaps_solid, step,
-    step_seconds, stepping_mode, walking,
+    ActorState, Ladders, MorkModeAdmission, MorkMovementMode, MoveInput, duration_ticks, held_to_speeds,
+    jump_clears_step, overlaps_solid, step, step_seconds, stepping_mode, walking,
 };
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
     ActorsHeader, BUILD_OUTCOME_RING, BuildOutcome, ChunkDigest, ColumnDigest, Deed, EditsEncoder, ExactBody,
-    MAX_DIGESTS, MAX_SECTION_EDITS, Message, Part, Refusal, ToldFlags, chunk_section_bytes, column_section_bytes,
-    digests_given_way, told_position,
+    MAX_DIGESTS, MAX_SECTION_EDITS, Message, PLANT_SECTION_BYTES, Part, PlantSection, Refusal, ToldFlags,
+    chunk_section_bytes, column_section_bytes, digests_given_way, fold_check, told_position,
 };
 use mork_core::thread_cpu;
 use mork_core::told::budget::Budget;
@@ -38,9 +38,17 @@ use mork_core::world::block::MorkBlockId;
 use mork_core::world::chunk::Blocks;
 use mork_core::world::codec::MAX_ENCODED_BYTES;
 use mork_core::world::cone::Beam;
+use mork_core::world::coords::{EDGE, local_xyz};
+use mork_core::world::ground::{MapSquares, voxel_mark};
+use mork_core::world::hash::fnv1a_step;
 use mork_core::world::light::{ActorBox, Body, SkyLevels};
 use mork_core::world::perception::{BodyLight, Verdict, Viewer};
-use mork_core::world::sky::{ColumnEdit, MAX_HEIGHTS_BYTES, SkyStore, UNTOUCHED, encode_heights};
+use mork_core::world::plants::{
+    CELLS_PER_COLUMN, ColumnPlants, Plant, PlantId, PlantKind, PlantRemovalError, PlantRemovalStore, PlantRules, Pool,
+};
+use mork_core::world::sky::{
+    ColumnEdit, MAX_COLUMN_PAYLOAD_BYTES, SEEDED_HEIGHTS_HASH, SkyStore, UNTOUCHED, encode_column_payload,
+};
 use mork_core::world::slope::reach::StepBox;
 use mork_core::world::store::{Captured, ChunkState, ChunkStore, EditError, EditEvent};
 use mork_core::world::table::PosTable;
@@ -51,7 +59,7 @@ use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use crate::ServerOptions;
 use crate::actors::{
     Actor, ActorHandle, ActorTable, Done, Interest, NoSlot, Reach, Stance, rejoin_state, rejoin_state_faceted,
-    spawn_mob_state, spawn_mob_state_faceted, spawn_state, spawn_state_faceted,
+    restore_mob_state_faceted, spawn_mob_state, spawn_mob_state_faceted, spawn_state, spawn_state_faceted,
 };
 use crate::block::Shared;
 use crate::characters::{CharacterId, Characters, Placed};
@@ -210,6 +218,8 @@ struct Client {
     sender: Sender,
     /// The damaged blocks the client is told of.
     cracks: CrackSet,
+    /// `Sim::ran` tick of the client's last accepted unarmed plant strike (for the 0.5 s cooldown).
+    last_plant_strike: Option<u64>,
 }
 
 /// How many chunks and columns one client may follow at most.
@@ -255,6 +265,7 @@ impl Client {
             pilot: Pilot::new(input_room),
             sender: Sender::new(most.told, most.expiry_ticks, most.close_turn_ticks, most.actors),
             cracks: CrackSet::new(),
+            last_plant_strike: None,
             subscriptions: vec![Subscription { pos: ChunkPos::new(0, 0, 0), base_hash: None }; most.chunks]
                 .into_boxed_slice(),
             len: 0,
@@ -289,6 +300,7 @@ impl Client {
         self.actor = None;
         self.sender.reset();
         self.cracks.clear();
+        self.last_plant_strike = None;
         self.character = None;
         self.pilot.reset();
         self.len = 0;
@@ -357,11 +369,17 @@ impl Client {
     }
 
     /// Writes the digests due this tick, at most `count`, into `out`, and returns how many: of the
-    /// columns this client follows, those an edit changed the heights of, each in its turn. The
-    /// walk is over the client's own columns, which the content bounds, and never over every
-    /// column the edits have changed.
-    fn next_column_digests(&mut self, count: usize, sky: &SkyStore, out: &mut [ColumnDigest]) -> usize {
-        if sky.is_empty() {
+    /// columns this client follows, those whose sky heights or standing plants an edit changed,
+    /// each in its turn. The walk is over the client's own columns, which the content bounds, and
+    /// never over every column the edits have changed.
+    fn next_column_digests(
+        &mut self,
+        count: usize,
+        sky: &SkyStore,
+        plants: &PlantRemovalStore,
+        out: &mut [ColumnDigest],
+    ) -> usize {
+        if sky.is_empty() && plants.used() == 0 {
             return 0;
         }
         let mut written = 0;
@@ -371,7 +389,7 @@ impl Client {
             }
             let column = self.columns[self.column_cursor];
             self.column_cursor = (self.column_cursor + 1) % self.column_len;
-            let state = sky.state(column);
+            let state = column_state_of(sky, plants, column);
             if state != UNTOUCHED {
                 out[written] = ColumnDigest { column, state };
                 written += 1;
@@ -503,6 +521,116 @@ impl Sim {
     }
 }
 
+/// Synthetic standing-plant override used only by server unit tests to build exact flat-ground
+/// obstacle geometry (`DESIGN-obstacles.md` §2 case 2) without slope noise.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(crate) struct TestPlants<'a> {
+    pub(crate) rules: &'a PlantRules,
+    pub(crate) col: ColumnPos,
+    pub(crate) plants: ColumnPlants,
+}
+
+/// Zero-allocation faceted ground + standing plants view for player and mob stepping and queries
+/// on resident chunks.
+pub(crate) struct FacetGround<'a> {
+    residency: &'a Residency,
+    squares: Option<&'a MapSquares>,
+    pub(crate) rules: Option<&'a PlantRules>,
+    removals: Option<&'a PlantRemovalStore>,
+    #[cfg(test)]
+    test_plants: Option<TestPlants<'a>>,
+}
+
+impl<'a> FacetGround<'a> {
+    pub(crate) fn new(
+        residency: &'a Residency,
+        store: &'a ChunkStore,
+        rules: Option<&'a PlantRules>,
+        removals: &'a PlantRemovalStore,
+    ) -> Self {
+        Self {
+            residency,
+            squares: store.squares(),
+            rules,
+            removals: Some(removals),
+            #[cfg(test)]
+            test_plants: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bare(residency: &'a Residency) -> Self {
+        Self { residency, squares: None, rules: None, removals: None, test_plants: None }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_test_plants(residency: &'a Residency, test: TestPlants<'a>) -> Self {
+        Self { residency, squares: None, rules: Some(test.rules), removals: None, test_plants: Some(test) }
+    }
+
+    /// Cached standing plants for `at` without deriving from cold map squares; `None` only when
+    /// the column is in-world and not held in residency's plant cache.
+    pub(crate) fn cached_plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+        if !at.in_chunk_world() {
+            return Some(ColumnPlants::EMPTY);
+        }
+        #[cfg(test)]
+        if let Some(test) = self.test_plants {
+            return Some(if at == test.col { test.plants } else { ColumnPlants::EMPTY });
+        }
+        #[cfg(test)]
+        if let Some(col) = self.residency.test_plants_column(at, self.removals.map_or(0, |r| r.mask(at))) {
+            return Some(col);
+        }
+        if self.squares.is_none() || self.rules.is_none() {
+            return Some(ColumnPlants::EMPTY);
+        }
+        let ver = self.removals.map_or(0, |removals| removals.version(at));
+        self.residency.column_plants(at, ver)
+    }
+}
+
+impl facets::Ground for FacetGround<'_> {
+    fn chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
+        self.residency.chunk_ground(at)
+    }
+
+    fn plant_rules(&self) -> Option<&PlantRules> {
+        self.rules
+    }
+
+    fn plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+        if !at.in_chunk_world() {
+            return Some(ColumnPlants::EMPTY);
+        }
+        #[cfg(test)]
+        if let Some(test) = self.test_plants {
+            return Some(if at == test.col { test.plants } else { ColumnPlants::EMPTY });
+        }
+        #[cfg(test)]
+        if let Some(col) = self.residency.test_plants_column(at, self.removals.map_or(0, |r| r.mask(at))) {
+            return Some(col);
+        }
+        let (Some(squares), Some(rules)) = (self.squares, self.rules) else {
+            return Some(ColumnPlants::EMPTY);
+        };
+        let ver = self.removals.map_or(0, |removals| removals.version(at));
+        if let Some(cached) = self.residency.column_plants(at, ver) {
+            return Some(cached);
+        }
+        let mask = self.removals.map_or(0, |removals| removals.mask(at));
+        let sq = MapSquares::square_of(at.key());
+        squares.with_square(sq, |built| ColumnPlants::of(squares.map(), rules, built, squares.seed(), at, mask))
+    }
+}
+
+impl Ladders for FacetGround<'_> {
+    fn ladder(&self, voxel: [i32; 3]) -> Option<mork_core::world::block::Facing> {
+        self.residency.ladder(voxel)
+    }
+}
+
 pub(crate) struct Sim {
     /// What a watched mob's senses gave, and the senses a control is told in their place.
     #[cfg(test)]
@@ -516,11 +644,18 @@ pub(crate) struct Sim {
     edits: TickEdits,
     /// The damage blocks have taken and what hits are dealt by, where a kind bashes.
     bashing: Option<Bashing>,
+    /// Separate unsaved LRU of standing-plant damage (512 entries, 60 s decay) on faceted worlds
+    /// with plants; `None` (0 bytes) on non-faceted worlds.
+    plant_damage: Option<damage::PlantDamage>,
     /// Fixed table of herds, where a kind takes part in herds.
     herds: Option<herds::Herds>,
     /// What a tick's digests are written into.
     digests: [ChunkDigest; MAX_DIGESTS],
     column_digests: [ColumnDigest; MAX_DIGESTS],
+    /// Preallocated, persisted record of removed plants on faceted worlds (0 bytes when non-faceted).
+    plant_removals: PlantRemovalStore,
+    /// Shared standing-plant rules when faceted worldgen carries plants (`None` otherwise).
+    plants: Option<Arc<PlantRules>>,
     /// How many answers have been dispatched, which is the order they go out in.
     dispatched: u64,
     actors: ActorTable,
@@ -575,7 +710,24 @@ pub(crate) fn input_room(lead_ticks: u32) -> usize {
     MAX_PREDICTED_BUILDS as usize + lead_ticks as usize + 2
 }
 
-const _: () = assert!(MAX_HEIGHTS_BYTES <= MAX_ENCODED_BYTES, "an answer slot's buffer holds a column's heights");
+/// Unified column state combining sky heights and standing-plant removals (`DESIGN-obstacles.md`
+/// §4). Returns `sky.state(column)` unchanged when no plants have been removed in `column` so
+/// non-faceted worlds keep the exact same version and hash to the bit.
+fn column_state_of(sky: &SkyStore, plants: &PlantRemovalStore, column: ColumnPos) -> ChunkState {
+    let sky_state = sky.state(column);
+    let plant_ver = plants.version(column);
+    if plant_ver == 0 {
+        return sky_state;
+    }
+    let base_hash = if sky_state.version == 0 { SEEDED_HEIGHTS_HASH } else { sky_state.hash };
+    ChunkState {
+        version: sky_state.version.checked_add(plant_ver).expect("unified column version fits u32"),
+        hash: fnv1a_step(base_hash, plants.mask(column)),
+    }
+}
+
+const _: () =
+    assert!(MAX_COLUMN_PAYLOAD_BYTES <= MAX_ENCODED_BYTES, "an answer slot's buffer holds a column's payload");
 
 impl Sim {
     /// The navigation `content` asks for over the places residency holds, or `None` where no kind navigates.
@@ -590,6 +742,7 @@ impl Sim {
     pub(crate) fn new(
         options: &ServerOptions,
         store: ChunkStore,
+        plant_removals: PlantRemovalStore,
         navigation: Option<&Plan>,
         sight_reach_voxels: usize,
     ) -> Self {
@@ -618,12 +771,20 @@ impl Sim {
         Self {
             reduced: Reduced::new(&store, edits),
             bashing: Bashing::of(content, &options.hunt_table, &options.toughness),
+            plant_damage: faceted.then_some(content.world.bash).flatten().map(|limits| {
+                damage::PlantDamage::new(
+                    limits.damaged_blocks as usize,
+                    u64::from(limits.damage_lasts_s) * u64::from(content.tick_hz),
+                )
+            }),
             herds: herds::Herds::of(content, &options.herd_table),
             store,
+            plant_removals,
+            plants: options.plants.clone(),
             sky: SkyStore::new(world.terrain_seed, worldgen, *blocks, edited),
             generator: Generator::new(),
             clients: (0..content.capacity.players).map(|_| Client::new(most, input_room)).collect(),
-            edits: TickEdits::new(edits),
+            edits: TickEdits::new(edits, faceted),
             digests: [ChunkDigest { pos: ChunkPos::new(0, 0, 0), state: ChunkState { version: 0, hash: 0 } };
                 MAX_DIGESTS],
             column_digests: [ColumnDigest { column: ColumnPos::new(0, 0), state: UNTOUCHED }; MAX_DIGESTS],
@@ -691,14 +852,23 @@ impl Sim {
         hunt: &HuntTable,
         herd: &HerdTable,
         navigation: Option<&Plan>,
+        faceted: bool,
     ) -> usize {
+        let plant_room = crate::storage::PlantRoom::of(content, faceted);
+        let edits = tick_edits(content, hunt, faceted);
         content.capacity.players as usize
             * Client::bytes(Follows::of(content), input_room(content.players.input_lead_ticks))
             + ChunkStore::bytes(content.world.max_edited_chunks as usize)
+            + PlantRemovalStore::bytes(plant_room.dig, plant_room.fell)
             + SkyStore::bytes(content.world.max_edited_chunks as usize)
             + Generator::heap_bytes()
-            + TickEdits::bytes(tick_edits(content, hunt, false))
+            + TickEdits::bytes(edits, faceted)
             + Bashing::bytes(content, hunt)
+            + if faceted {
+                content.world.bash.map_or(0, |limits| damage::PlantDamage::bytes(limits.damaged_blocks as usize))
+            } else {
+                0
+            }
             + herds::Herds::bytes(content, herd)
             + ActorTable::bytes(content.capacity.actors as usize)
             + Interest::bytes(content.capacity.actors as usize)
@@ -707,7 +877,7 @@ impl Sim {
             + LightCache::bytes(content.capacity.actors as usize)
             + Verdicts::bytes(content.capacity.actors as usize)
             + Looks::bytes(content.capacity.players as usize)
-            + Reduced::bytes(tick_edits(content, hunt, false))
+            + Reduced::bytes(edits, faceted)
             + PerceptionScratch::heap_bytes(content.capacity.actors as usize)
             + Noises::bytes(content.capacity.players as usize)
             + Characters::bytes(content.capacity.characters as usize, kit_slots)
@@ -717,8 +887,24 @@ impl Sim {
                 content.capacity.players as usize,
                 content.capacity.loads_in_flight as usize,
             )
+            + if faceted { Residency::plant_bytes(resident_column_places(content)) } else { 0 }
             + navigation.map_or(0, |plan| plan.bytes(content.capacity.actors as usize))
             + SpacingTable::bytes(hunt, content.capacity.actors as usize)
+    }
+
+    /// Breakdown of the extra sim heap bytes declared when `faceted` is enabled, for memory-accounting tests.
+    #[cfg(test)]
+    pub(crate) fn faceted_extra_parts(content: &ServerConfig, hunt: &HuntTable) -> (usize, usize, usize, usize, usize) {
+        let plant_room = crate::storage::PlantRoom::of(content, true);
+        let plain_edits = tick_edits(content, hunt, false);
+        let faceted_edits = tick_edits(content, hunt, true);
+        (
+            PlantRemovalStore::bytes(plant_room.dig, plant_room.fell),
+            Residency::plant_bytes(resident_column_places(content)),
+            Reduced::bytes(faceted_edits, true) - Reduced::bytes(plain_edits, false),
+            TickEdits::bytes(faceted_edits, true) - TickEdits::bytes(plain_edits, false),
+            content.world.bash.map_or(0, |limits| damage::PlantDamage::bytes(limits.damaged_blocks as usize)),
+        )
     }
 
     pub(crate) fn restore(&mut self, shared: &Shared, image: &crate::storage::Image) -> std::io::Result<()> {
@@ -732,13 +918,22 @@ impl Sim {
             herds.restore(&image.herds);
         }
         for mob in &image.mobs {
-            let restored = |habitus: &MorkHabitus, _: &ChunkStore| {
-                let velocity = if faceted {
-                    facets::held_to_speeds(habitus, mob.state.velocity)
+            let reach = self.facet_reaches.get(usize::from(mob.kind)).copied().flatten();
+            let restored = |habitus: &MorkHabitus, store: &ChunkStore, removals: &PlantRemovalStore| {
+                if faceted {
+                    let reach = reach.expect("validated mob kind has facet reach");
+                    Ok(restore_mob_state_faceted(
+                        mob.state,
+                        &reach,
+                        store,
+                        &shared.options.blocks,
+                        shared.options.plants.as_deref(),
+                        Some(removals),
+                    ))
                 } else {
-                    held_to_speeds(habitus, mob.state.velocity)
-                };
-                Ok(ActorState { velocity, ..mob.state })
+                    let velocity = held_to_speeds(habitus, mob.state.velocity);
+                    Ok(ActorState { velocity, ..mob.state })
+                }
             };
             self.register_mob(shared, mob.kind, mob.herd, restored).map_err(|why| {
                 std::io::Error::new(
@@ -818,7 +1013,7 @@ impl Sim {
         tick: u64,
         cut: crate::storage::Cut,
     ) -> Captured {
-        let captured = file.capture(&mut self.store, cut);
+        let captured = file.capture(&mut self.store, &mut self.plant_removals, cut);
         self.characters.capture(&mut file.image.characters, tick, |seat| {
             self.actors.get(self.clients[seat].actor?).map(|actor| actor.state)
         });
@@ -1224,12 +1419,13 @@ impl Sim {
     ) -> bool {
         let flies_through = habitus.fly_through().is_some() && state.mode == MorkMovementMode::FlyThrough;
         if self.store.worldgen().is_faceted() {
-            let inside = !flies_through
-                && facets::overlaps_solid(&mut self.facet_cells, habitus, &state.position, &self.residency);
+            let ground = FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+            let inside =
+                !flies_through && facets::overlaps_solid(&mut self.facet_cells, habitus, &state.position, &ground);
             let was = std::mem::replace(&mut self.mobs.with_way(handle).expect("mob exists").1.look, inside);
             if was && !inside {
                 let reach = self.facet_reaches[usize::from(kind)].expect("mob kind has facet reach");
-                if !facets::bears(&mut self.facet_cells, &reach, state, &self.residency) {
+                if !facets::bears(&mut self.facet_cells, &reach, state, &ground) {
                     state.grounded = false;
                 }
             }
@@ -1266,19 +1462,23 @@ impl Sim {
             shared.stats.mob_hunting();
             reset_sample |= self.pursuing(handle, kind, habitus, &state, &mut intent, target.last_seen);
         }
-        let (stepped, tried) = if self.store.worldgen().is_faceted() {
+        let (stepped, blocked_plant, tried) = if self.store.worldgen().is_faceted() {
             let reach = self.facet_reaches[usize::from(kind)].expect("mob kind has facet reach");
-            let next = if held {
-                ActorState { yaw: intent.yaw, pitch: intent.pitch, ..reduced::in_a_block(&state) }
+            let ground = FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+            let (next, blocked_plant) = if held {
+                (ActorState { yaw: intent.yaw, pitch: intent.pitch, ..reduced::in_a_block(&state) }, None)
             } else if target.is_some() && intent.forward > 0 {
-                facets::step_jumping_actor(&mut self.facet_cells, &reach, &state, intent, &self.residency)
+                let res = facets::step_jumping_actor(&mut self.facet_cells, &reach, &state, intent, &ground);
+                (res.state, res.blocked_plant)
             } else {
-                facets::step_actor(&mut self.facet_cells, &reach, &state, intent, &self.residency)
+                let res = facets::step_actor(&mut self.facet_cells, &reach, &state, intent, &ground);
+                (res.state, res.blocked_plant)
             };
-            (next, facets::tried(&reach, &state, intent))
+            (next, blocked_plant, facets::tried(&reach, &state, intent))
         } else {
             (
                 stepped_or_held(held, habitus, self.step_seconds, &state, intent, &self.residency),
+                None,
                 walking(habitus, self.step_seconds, &state, intent),
             )
         };
@@ -1295,10 +1495,11 @@ impl Sim {
             in_sight: senses.seen.is_some(),
             reset_sample,
             held,
+            blocked_plant,
         };
-        let mob_state = self.hunter_state(handle, &stepped, shared.options.content.tick_hz);
+        let (mob_state, plant_ahead) = self.hunter_state(handle, &stepped, shared.options.content.tick_hz);
         self.note_obstructions(shared, tick, handle, mob_state, &stepped);
-        self.bash(shared, handle, kind, &stepped, mob_state, tick);
+        self.bash(shared, handle, kind, &stepped, mob_state, plant_ahead, tick);
         Some(mob_state)
     }
 
@@ -1338,17 +1539,12 @@ impl Sim {
             // A target within reach is stood before, whatever route there is; beyond reach, cap a routed step by the
             // distance-only braking wish so a navigator neither snaps back to full speed near reach nor stalls beneath
             // an overhead target.
-            let facet_cells = self.store.worldgen().is_faceted().then_some(&mut self.facet_cells);
-            states::steer_seen(
-                habitus,
-                arrive_m(),
-                self.step_seconds,
-                state,
-                &place,
-                &self.residency,
-                facet_cells,
-                || (!turned).then(|| routed(&mut self.navigation, &self.residency, kind, handle.id, state)).flatten(),
-            )
+            let ground = FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+            let mut facet_query = states::FacetQuery { cells: &mut self.facet_cells, ground };
+            let facet = self.store.worldgen().is_faceted().then_some(&mut facet_query);
+            states::steer_seen(habitus, arrive_m(), self.step_seconds, state, &place, &self.residency, facet, || {
+                (!turned).then(|| routed(&mut self.navigation, &self.residency, kind, handle.id, state)).flatten()
+            })
         } else if let Some(hunt) = hunt.as_mut()
             && let Some(ref mut target) = hunt.target
         {
@@ -1375,9 +1571,12 @@ impl Sim {
                     MoveInput { yaw: state.yaw, ..MoveInput::default() }
                 } else {
                     let goal = target.last_seen;
-                    let facet_cells = self.store.worldgen().is_faceted().then_some(&mut self.facet_cells);
+                    let ground =
+                        FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+                    let mut facet_query = states::FacetQuery { cells: &mut self.facet_cells, ground };
+                    let facet = self.store.worldgen().is_faceted().then_some(&mut facet_query);
                     let straight =
-                        states::straight_to_remembered(habitus, arrive_m(), state, &goal, &self.residency, facet_cells);
+                        states::straight_to_remembered(habitus, arrive_m(), state, &goal, &self.residency, facet);
                     routed(&mut self.navigation, &self.residency, kind, handle.id, state).unwrap_or(straight)
                 }
             }
@@ -1421,6 +1620,8 @@ impl Sim {
             let routes = self.navigation.as_ref().filter(|routes| routes.navigates(kind));
             let door = self.mobs.door_mut(handle);
             let was_holding = door.is_holding();
+            let facet_ground =
+                FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
             *intent = spacing.separated(kind, handle.id, state, wish, |kind_spacing| {
                 routes.map_or_else(
                     || {
@@ -1432,7 +1633,7 @@ impl Sim {
                                 state,
                                 (wish, &place),
                                 door,
-                                (&mut self.facet_cells, &self.residency),
+                                (&mut self.facet_cells, &facet_ground),
                             )
                         } else {
                             to_a_door(
@@ -1607,7 +1808,7 @@ impl Sim {
             Request::Ticks { after, through } => Reply::Ticks(self.completed.count(after, through)),
             Request::Edit { at, block, mode } => Reply::Edit(self.desk_edit(at, block, mode, shared)),
             Request::EditedState { pos } => Reply::EditedState(self.store.edited_state(pos)),
-            Request::ColumnState { column } => Reply::ColumnState(self.sky.state(column)),
+            Request::ColumnState { column } => Reply::ColumnState(self.column_state(column)),
             Request::SpawnMob { kind, x, z, heading_deg } => {
                 Reply::SpawnMob(self.spawn_mob(shared, kind, x, z, heading_deg))
             }
@@ -1661,10 +1862,19 @@ impl Sim {
         let mut position = MorkPosition::default();
         let faceted = self.store.worldgen().is_faceted();
         let reach = self.facet_reaches.get(usize::from(kind)).copied().flatten();
-        let handle = self.register_mob(shared, kind, None, |habitus, store| {
+        let handle = self.register_mob(shared, kind, None, |habitus, store, removals| {
             let (state, work) = if faceted {
                 let reach = reach.expect("validated mob kind has facet reach");
-                spawn_mob_state_faceted(x, z, heading_deg, &reach, store, &shared.options.blocks)
+                spawn_mob_state_faceted(
+                    x,
+                    z,
+                    heading_deg,
+                    &reach,
+                    store,
+                    &shared.options.blocks,
+                    shared.options.plants.as_deref(),
+                    Some(removals),
+                )
             } else {
                 spawn_mob_state(x, z, heading_deg, habitus, store, &shared.options.blocks)
             };
@@ -1681,7 +1891,7 @@ impl Sim {
         shared: &Shared,
         kind: u8,
         herd: Option<herds::HerdId>,
-        place: impl FnOnce(&MorkHabitus, &ChunkStore) -> Result<ActorState, SpawnMobError>,
+        place: impl FnOnce(&MorkHabitus, &ChunkStore, &PlantRemovalStore) -> Result<ActorState, SpawnMobError>,
     ) -> Result<ActorHandle, SpawnMobError> {
         let options = &shared.options;
         let habitus = options.mob_habitus(kind)?;
@@ -1698,7 +1908,7 @@ impl Sim {
                 }
             });
         }
-        let state = place(habitus, &self.store)?;
+        let state = place(habitus, &self.store, &self.plant_removals)?;
         let handle = self.actors.spawn(Actor::new(kind, state)).expect("the slot found before the place is still free");
         let wander = options.wander_table.of(kind).map(|wander| {
             let params = WanderParams::new(wander, habitus, options.content.tick_hz);
@@ -1828,11 +2038,224 @@ impl Sim {
         self.set_voxel(at, block, PLAYER_WORK, EditCause::Player, shared)
     }
 
+    /// Unified state of `column`, combining sky heights and standing-plant removals.
+    fn column_state(&self, column: ColumnPos) -> ChunkState {
+        column_state_of(&self.sky, &self.plant_removals, column)
+    }
+
+    /// Whether replacing `current` with `next` at `at` clears solid ground or a natural sliver that
+    /// may support a standing plant (`DESIGN-obstacles.md` §4).
+    fn clears_plant_support(&self, at: VoxelPos, current: Voxel, next: Voxel, shared: &Shared) -> bool {
+        if current == next {
+            return false;
+        }
+        let table = &shared.options.blocks;
+        if voxel_mark(next, table) != Some(facets::Mark::Nothing) {
+            return false;
+        }
+        if table.solid(current.block()) {
+            return true;
+        }
+        if voxel_mark(current, table).is_some() {
+            return false;
+        }
+        let (lx, ly, lz) = local_xyz(at.index());
+        if let Some(cg) = self.residency.chunk_ground(at.chunk()) {
+            return cg.filled([lx, ly, lz]) || cg.sliver([lx, ly, lz]);
+        }
+        let Some(squares) = shared.squares.as_ref() else {
+            return false;
+        };
+        let sq = MapSquares::square_of(at.chunk());
+        let check = |built: &mork_core::world::ground::BuiltSquare| {
+            let nodes = mork_core::world::ground::chunk_nodes(squares.map(), built, squares.seed(), at.chunk());
+            let cg = facets::ChunkGround::new(nodes);
+            cg.filled([lx, ly, lz]) || cg.sliver([lx, ly, lz])
+        };
+        squares.with_square(sq, check).unwrap_or_else(|| {
+            squares.build_square(sq);
+            squares.with_square(sq, check).unwrap_or(false)
+        })
+    }
+
+    /// Returns the standing plant whose support voxel is `at`, if any (at most one since plant
+    /// cells partition each column into disjoint 8×8 quadrants).
+    fn supported_plant_at(&self, at: VoxelPos, shared: &Shared) -> Option<(PlantId, Plant)> {
+        let rules = self.plants.as_deref()?;
+        let column = at.chunk().column();
+        let ver = self.plant_removals.version(column);
+        #[cfg(test)]
+        if let Some(test_col) = self.residency.test_plants_column(column, self.plant_removals.mask(column)) {
+            return test_col.iter(column).find(|(_, plant)| plant.support_voxel() == at);
+        }
+        let col = if let Some(cached) = self.residency.column_plants(column, ver) {
+            cached
+        } else {
+            let squares = shared.squares.as_ref()?;
+            let sq = MapSquares::square_of(column.key());
+            let mask = self.plant_removals.mask(column);
+            let derive = |built: &mork_core::world::ground::BuiltSquare| {
+                ColumnPlants::of(squares.map(), rules, built, squares.seed(), column, mask)
+            };
+            squares.with_square(sq, derive).or_else(|| {
+                squares.build_square(sq);
+                squares.with_square(sq, derive)
+            })?
+        };
+        col.iter(column).find(|(_, plant)| plant.support_voxel() == at)
+    }
+
+    /// Looks up a standing plant and its kind in the current resident ground.
+    pub(super) fn standing_plant(&self, id: PlantId) -> Option<(Plant, PlantKind)> {
+        let rules = self.plants.as_deref()?;
+        let ground = FacetGround::new(&self.residency, &self.store, Some(rules), &self.plant_removals);
+        let col = facets::Ground::plant_column(&ground, id.column)?;
+        let (_, plant) = col.iter(id.column).find(|&(found, _)| found == id)?;
+        Some((plant, *rules.kind(plant.kind)))
+    }
+
+    /// Marks `id` removed in `pool`, clears its damage entry, records the live `PlantEdit` for
+    /// clients, wakes reduced-tier mobs whose box overlapped the plant, and rechecks grounding on
+    /// every overlapping actor so an actor standing on a removed rock cannot jump on the next tick
+    /// (`DESIGN-obstacles.md` §4).
+    pub(super) fn remove_plant(
+        &mut self,
+        id: PlantId,
+        plant: Plant,
+        pool: Pool,
+        shared: &Shared,
+    ) -> Result<Option<PlantEdit>, PlantRemovalError> {
+        let Some(event) = self.plant_removals.remove(id, pool)? else {
+            return Ok(None);
+        };
+        if let Some(damage) = self.plant_damage.as_mut() {
+            damage.clear(id);
+        }
+        self.residency.refresh_column_plants(id.column, &self.store, self.plants.as_deref(), &self.plant_removals);
+        let sky_state = self.sky.state(id.column);
+        let version = sky_state.version.checked_add(event.version).ok_or(PlantRemovalError::VersionExhausted)?;
+        let base_hash = if sky_state.version == 0 { SEEDED_HEIGHTS_HASH } else { sky_state.hash };
+        let hash = fnv1a_step(base_hash, event.mask);
+        let edit = PlantEdit { column: id.column, version, mask: event.mask, hash };
+        if !TickEdits::keep(&mut self.edits.plants, edit) {
+            shared.stats.outbox_dropped();
+        }
+        if let Some(rules) = self.plants.as_deref() {
+            let kind = rules.kind(plant.kind);
+            let centre = plant.centre_units();
+            let radius = i64::from(kind.radius_units());
+            let voxel_u = i64::from(facets::VOXEL);
+            let base_y = plant.base_y_units(kind);
+            let top_y = plant.top_y_units(kind);
+            let to_vox = |u: i64| i32::try_from(u.div_euclid(voxel_u)).expect("plant voxel coordinate fits i32");
+            let low = [to_vox(centre[0] - radius), to_vox(base_y), to_vox(centre[1] - radius)];
+            let high = [to_vox(centre[0] + radius), to_vox(top_y), to_vox(centre[1] + radius)];
+            self.reduced.note_plant(low, high);
+            self.reduced.note(plant.support_voxel());
+            let chunk_u = i64::try_from(EDGE).expect("EDGE fits i64") * voxel_u;
+            let metre_u = f64::from(facets::METRE);
+            #[allow(clippy::cast_possible_truncation, reason = "chunk-local metre offset fits i64")]
+            let pos_u = |chunk: i32, off: f32| i64::from(chunk) * chunk_u + (f64::from(off) * metre_u).round() as i64;
+            for slot_id in 0..self.actors.capacity() {
+                let slot_id = u16::try_from(slot_id).expect("actor id fits");
+                let Some((handle, &Actor { kind: actor_kind, state, .. })) = self.actors.occupant(slot_id) else {
+                    continue;
+                };
+                if !state.grounded {
+                    continue;
+                }
+                let habitus = shared
+                    .options
+                    .habitus_table
+                    .of(actor_kind)
+                    .expect("an actor is only spawned of a kind the content has");
+                let pos = state.position;
+                let ax = pos_u(pos.chunk[0], pos.offset[0]);
+                let az = pos_u(pos.chunk[2], pos.offset[2]);
+                #[allow(clippy::cast_possible_truncation, reason = "actor radius fits i64")]
+                let reach_r = radius + (f64::from(habitus.radius) * metre_u).ceil() as i64 + voxel_u;
+                let dx = (ax - centre[0]).abs();
+                let dz = (az - centre[1]).abs();
+                if dx > reach_r || dz > reach_r || dx * dx + dz * dz > reach_r * reach_r {
+                    continue;
+                }
+                if !self.residency.holds_around(ChunkPos::new(pos.chunk[0], pos.chunk[1], pos.chunk[2])) {
+                    continue;
+                }
+                let reach = self.facet_reaches[usize::from(actor_kind)].expect("faceted actor has reach");
+                let ground =
+                    FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+                if !facets::bears(&mut self.facet_cells, &reach, &state, &ground)
+                    && let Some(actor) = self.actors.get_mut(handle)
+                {
+                    actor.state.grounded = false;
+                }
+            }
+        }
+        Ok(Some(edit))
+    }
+
     /// Sets the voxel, and keeps what changed of the chunk and of the heights of its column for
-    /// the tick to tell. The first edit of a chunk the sim holds copies it rather than
-    /// generate it, so that only the desk's edits, which it caps, generate on the tick
-    /// (D-6SOY4R5SXJMLFWWL): a player builds only in a held chunk.
+    /// the tick to tell, also removing any faceted-ground plant whose support voxel this edit
+    /// clears. The first edit of a chunk the sim holds copies it rather than generate it, so that
+    /// only the desk's edits, which it caps, generate on the tick (D-6SOY4R5SXJMLFWWL): a player
+    /// builds only in a held chunk.
     fn set_voxel(
+        &mut self,
+        at: VoxelPos,
+        block: MorkBlockId,
+        mode: RampMode,
+        cause: EditCause,
+        shared: &Shared,
+    ) -> Result<Option<EditEvent>, EditError> {
+        let supported = if self.store.worldgen().is_faceted()
+            && self.plants.is_some()
+            && at.chunk().in_world()
+            && u32::from(block) < self.store.kinds()
+        {
+            if self.residency.chunk(at.chunk()).is_none()
+                && let Some(squares) = shared.squares.as_ref()
+            {
+                squares.build_square(MapSquares::square_of(at.chunk()));
+            }
+            let current = self.residency.voxel(at).unwrap_or_else(|| self.store.voxel(at));
+            let next = Voxel::new(block, mode).ok_or(EditError::UnknownBlock)?;
+            if self.clears_plant_support(at, current, next, shared) {
+                let found = self.supported_plant_at(at, shared);
+                if let Some((id, _)) = found {
+                    if !self.plant_removals.can_remove(id.column, Pool::DigReserve) {
+                        return Err(EditError::StoreFull);
+                    }
+                    let sky_v = self.sky.state(id.column).version;
+                    let plant_v = self.plant_removals.version(id.column);
+                    if sky_v
+                        .checked_add(1)
+                        .and_then(|v| v.checked_add(plant_v))
+                        .and_then(|v| v.checked_add(1))
+                        .is_none()
+                    {
+                        return Err(EditError::VersionExhausted);
+                    }
+                }
+                found
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let event = self.set_voxel_raw(at, block, mode, cause, shared)?;
+        if event.is_some()
+            && let Some((id, plant)) = supported
+        {
+            let _ = self.remove_plant(id, plant, Pool::DigReserve, shared);
+        }
+        Ok(event)
+    }
+
+    /// Applies one voxel write and updates residency, sky heights, reduced-tier notes, and chunk/sky
+    /// tick edits without checking plant support (callers handle plant removal atomically).
+    fn set_voxel_raw(
         &mut self,
         at: VoxelPos,
         block: MorkBlockId,
@@ -1848,7 +2271,7 @@ impl Sim {
             && self.residency.chunk(at.chunk()).is_none()
             && let Some(squares) = shared.squares.as_ref()
         {
-            squares.build_square(mork_core::world::ground::MapSquares::square_of(at.chunk()));
+            squares.build_square(MapSquares::square_of(at.chunk()));
         }
         // What the voxel was is the block table's to compare, and only a voxel of the world has one.
         let before =
@@ -1858,7 +2281,7 @@ impl Sim {
             if !residency.copy(at.chunk(), blocks) {
                 if worldgen.is_faceted() {
                     let squares = shared.squares.as_ref().expect("faceted world carries MapSquares");
-                    let sq = mork_core::world::ground::MapSquares::square_of(at.chunk());
+                    let sq = MapSquares::square_of(at.chunk());
                     squares.build_square(sq);
                     squares
                         .with_square(sq, |built| {
@@ -1893,8 +2316,13 @@ impl Sim {
             if !TickEdits::keep(&mut self.edits.chunks, event) {
                 shared.stats.outbox_dropped();
             }
-            if let Some(change) = self.sky.edit(at, before, block, &self.store) {
+            if let Some(mut change) = self.sky.edit(at, before, block, &self.store) {
                 self.residency.tops_edited();
+                let plant_ver = self.plant_removals.version(change.column);
+                if plant_ver > 0 {
+                    change.version = change.version.checked_add(plant_ver).expect("unified column version fits u32");
+                    change.hash = fnv1a_step(change.hash, self.plant_removals.mask(change.column));
+                }
                 if !TickEdits::keep(&mut self.edits.columns, change) {
                     shared.stats.outbox_dropped();
                 }
@@ -1904,9 +2332,10 @@ impl Sim {
     }
 
     /// Applies every voxel write in `plan` atomically within one tick: pre-checks bounds, palette,
-    /// residency, chunk store room, and version room before mutating any voxel. Returns the final
-    /// [`EditEvent`] of the primary chunk (`plan.edits[0]`) — or the first changing edit's event
-    /// if the primary chunk had no change — or `Ok(None)` if every write is a no-op.
+    /// residency, chunk store room, plant `DigReserve` room, and version room before mutating any
+    /// voxel, then removes any standing plants whose support voxel the plan cleared. Returns the
+    /// final [`EditEvent`] of the primary chunk (`plan.edits[0]`) — or the first changing edit's
+    /// event if the primary chunk had no change — or `Ok(None)` if every write is a no-op.
     pub(super) fn apply_edit_plan(
         &mut self,
         plan: &EditPlan,
@@ -1916,6 +2345,12 @@ impl Sim {
         let mut touched = [(ChunkPos::new(0, 0, 0), 0u32); MAX_EDIT_VOXELS];
         let mut touched_len = 0usize;
         let mut new_chunks = 0usize;
+        let mut plant_removals: [Option<(PlantId, Plant)>; MAX_EDIT_VOXELS] = [None; MAX_EDIT_VOXELS];
+        let mut plant_removals_len = 0usize;
+        let mut plant_cols = [(ColumnPos::new(0, 0), 0u32); MAX_EDIT_VOXELS];
+        let mut plant_cols_len = 0usize;
+        let mut new_dig_cols = 0usize;
+        let faceted_plants = self.store.worldgen().is_faceted() && self.plants.is_some();
         let kinds = self.store.kinds();
         for edit in plan.iter() {
             let pos = edit.at.chunk();
@@ -1940,13 +2375,45 @@ impl Sim {
                 touched[touched_len] = (pos, 1);
                 touched_len += 1;
             }
+            if faceted_plants
+                && self.clears_plant_support(edit.at, current, edit.voxel, shared)
+                && let Some((id, plant)) = self.supported_plant_at(edit.at, shared)
+                && !plant_removals[..plant_removals_len].iter().any(|entry| entry.is_some_and(|(e, _)| e == id))
+            {
+                plant_removals[plant_removals_len] = Some((id, plant));
+                plant_removals_len += 1;
+                if let Some((_, bumps)) = plant_cols[..plant_cols_len].iter_mut().find(|(c, _)| *c == id.column) {
+                    *bumps += 1;
+                } else {
+                    if self.plant_removals.entry(id.column).is_none() {
+                        new_dig_cols += 1;
+                    }
+                    plant_cols[plant_cols_len] = (id.column, 1);
+                    plant_cols_len += 1;
+                }
+            }
         }
         if self.store.edited_chunks() + new_chunks > self.store.capacity() {
+            return Err(PlanError::Store(EditError::StoreFull));
+        }
+        if self.plant_removals.dig_used() + new_dig_cols > self.plant_removals.dig_cap() {
             return Err(PlanError::Store(EditError::StoreFull));
         }
         for &(pos, bumps) in &touched[..touched_len] {
             let base_version = self.store.edited_state(pos).map_or(0, |s| s.version);
             if base_version.checked_add(bumps).is_none() {
+                return Err(PlanError::Store(EditError::VersionExhausted));
+            }
+            let col = pos.column();
+            let plant_v = self.plant_removals.version(col);
+            let extra_plants = plant_cols[..plant_cols_len].iter().find(|(c, _)| *c == col).map_or(0, |(_, b)| *b);
+            let sky_v = self.sky.state(col).version;
+            if sky_v
+                .checked_add(bumps)
+                .and_then(|v| v.checked_add(plant_v))
+                .and_then(|v| v.checked_add(extra_plants))
+                .is_none()
+            {
                 return Err(PlanError::Store(EditError::VersionExhausted));
             }
         }
@@ -1955,7 +2422,7 @@ impl Sim {
         let mut fallback: Option<EditEvent> = None;
         for edit in plan.iter() {
             let event = self
-                .set_voxel(edit.at, edit.voxel.block(), edit.voxel.mode(), cause, shared)
+                .set_voxel_raw(edit.at, edit.voxel.block(), edit.voxel.mode(), cause, shared)
                 .map_err(PlanError::Store)?;
             if let Some(ev) = event {
                 if Some(ev.pos) == primary_chunk {
@@ -1964,6 +2431,9 @@ impl Sim {
                     fallback = Some(ev);
                 }
             }
+        }
+        for &(id, plant) in plant_removals[..plant_removals_len].iter().flatten() {
+            let _ = self.remove_plant(id, plant, Pool::DigReserve, shared);
         }
         Ok(primary.or(fallback))
     }
@@ -2024,6 +2494,8 @@ impl Sim {
                         &player_reach.expect("player has facet reach"),
                         &self.store,
                         &options.blocks,
+                        options.plants.as_deref(),
+                        Some(&self.plant_removals),
                     )
                 } else {
                     rejoin_state(left, options.habitus_table.player(), &self.store, &options.blocks)
@@ -2039,6 +2511,8 @@ impl Sim {
                         seat,
                         &self.store,
                         &options.blocks,
+                        options.plants.as_deref(),
+                        Some(&self.plant_removals),
                     )
                 } else {
                     spawn_state(players, options.habitus_table.player(), seat, &self.store, &options.blocks)
@@ -2174,7 +2648,14 @@ impl Sim {
             });
             self.residency.centre(seat, centre);
         }
-        let overruns = self.residency.keep(tick, &self.store, &shared.loads, &shared.jobs);
+        let overruns = self.residency.keep_with_plants(
+            tick,
+            &self.store,
+            &shared.loads,
+            &shared.jobs,
+            self.plants.as_deref(),
+            Some(&self.plant_removals),
+        );
         shared.stats.load_overruns(overruns);
         shared.stats.residency_settled(self.residency.is_settled());
         let followed = |of: fn(&Client) -> usize| self.clients.iter().map(of).sum::<usize>() as u64;
@@ -2231,10 +2712,14 @@ impl Sim {
         // elsewhere.
         let built = due.build.and_then(|(seq, build)| {
             let told = ActorState { position: told_position(&state.position), ..state };
-            let outcome = self.build(habitus, &told, seq, build, shared);
+            let outcome = self.build(seat, habitus, &told, seq, build, shared);
             self.clients[seat].pilot.record_outcome(tick, outcome);
-            matches!(outcome, BuildOutcome::Landed { .. }).then_some(build)
+            matches!(outcome, BuildOutcome::Landed { .. } | BuildOutcome::Struck { .. } | BuildOutcome::Felled { .. })
+                .then_some(build)
         });
+        // Refresh state after `self.build`: removing a plant the player stands on clears
+        // `grounded` immediately so they cannot jump on the same tick (`DESIGN-obstacles.md` §4).
+        let state = self.actors.get(id).map_or(state, |actor| actor.state);
         if let Some(mode) = due.mode {
             match admission(shared.options.content.devtools.grant, habitus, mode) {
                 MorkModeAdmission::Admitted => self.clients[seat].pilot.ask(mode),
@@ -2246,14 +2731,9 @@ impl Sim {
         let asked = self.clients[seat].pilot.asked();
         let stepped = if self.store.worldgen().is_faceted() {
             let reach = self.facet_reaches[usize::from(kind)].expect("player kind has facet reach");
-            let mode = facets::stepping_mode(&mut self.facet_cells, habitus, &state, asked, &self.residency);
-            facets::step_actor(
-                &mut self.facet_cells,
-                &reach,
-                &ActorState { mode, ..state },
-                due.intent,
-                &self.residency,
-            )
+            let ground = FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+            let mode = facets::stepping_mode(&mut self.facet_cells, habitus, &state, asked, &ground);
+            facets::step_actor(&mut self.facet_cells, &reach, &ActorState { mode, ..state }, due.intent, &ground).state
         } else {
             let mode = stepping_mode(habitus, &state, asked, &self.residency);
             step(habitus, self.step_seconds, &ActorState { mode, ..state }, due.intent, &self.residency)
@@ -2275,11 +2755,83 @@ impl Sim {
         }
     }
 
+    /// Resolves a player's unarmed strike against standing plant `id`, applying damage or felling
+    /// into [`Pool::FellingPool`].
+    #[allow(clippy::too_many_arguments, reason = "disjoint strike inputs and shared server context")]
+    fn build_strike_plant(
+        &mut self,
+        seat: usize,
+        habitus: &MorkHabitus,
+        actor: &ActorState,
+        seq: u32,
+        build: Build,
+        id: PlantId,
+        look: mork_core::build::Look,
+        shared: &Shared,
+    ) -> BuildOutcome {
+        let options = &shared.options;
+        let Some(strike) = options.player_strike else {
+            shared.stats.build_denied(Denied::Empty);
+            return BuildOutcome::Denied { seq, reason: Denied::Empty };
+        };
+        if !self.store.worldgen().is_faceted() || self.plants.is_none() || self.plant_damage.is_none() {
+            shared.stats.build_denied(Denied::Empty);
+            return BuildOutcome::Denied { seq, reason: Denied::Empty };
+        }
+        let cooldown = duration_ticks(strike.interval_s, options.content.tick_hz);
+        let ran = self.ran;
+        if self.clients[seat].last_plant_strike.is_some_and(|last| ran.saturating_sub(last) < cooldown) {
+            shared.stats.build_denied(Denied::Taken);
+            return BuildOutcome::Denied { seq, reason: Denied::Taken };
+        }
+        let ground = FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+        let plant =
+            match judge_strike_plant(habitus, &options.blocks, id, look, actor, &ground, |at| self.residency.voxel(at))
+            {
+                Ok(plant) => plant,
+                Err(denied) => {
+                    shared.stats.build_denied(denied);
+                    return BuildOutcome::Denied { seq, reason: denied };
+                }
+            };
+        let toughness = self.plants.as_deref().expect("checked").kind(plant.kind).toughness;
+        if strike.strength <= toughness.threshold {
+            shared.stats.build_denied(Denied::Empty);
+            return BuildOutcome::Denied { seq, reason: Denied::Empty };
+        }
+        let taken_before = self.plant_damage.as_ref().map_or(0, |damage| damage.taken(id, ran));
+        if taken_before.saturating_add(strike.strength) >= toughness.durability {
+            return match self.remove_plant(id, plant, Pool::FellingPool, shared) {
+                Ok(Some(edit)) => {
+                    self.clients[seat].last_plant_strike = Some(ran);
+                    shared.stats.build_applied(build);
+                    BuildOutcome::Felled { seq, column_version: edit.version }
+                }
+                Ok(None) | Err(PlantRemovalError::OutOfWorld | PlantRemovalError::InvalidCell) => {
+                    shared.stats.build_denied(Denied::Empty);
+                    BuildOutcome::Denied { seq, reason: Denied::Empty }
+                }
+                Err(PlantRemovalError::StoreFull | PlantRemovalError::VersionExhausted) => {
+                    shared.stats.build_unstored();
+                    BuildOutcome::Unstored { seq }
+                }
+            };
+        }
+        let damage = self.plant_damage.as_mut().expect("checked");
+        let hit = damage.hit(id, strike.strength, Some(toughness), ran);
+        debug_assert_eq!(hit, damage::Hit::Damaged);
+        let stage = damage.stage(id, ran).expect("damaged plant carries a stage in 1..=3");
+        self.clients[seat].last_plant_strike = Some(ran);
+        shared.stats.build_applied(build);
+        BuildOutcome::Struck { seq, stage }
+    }
+
     /// Makes of the world what `actor`, of `habitus`, builds, where the rules every actor builds by
     /// allow it and the store has room, and returns its outcome; what changes nothing is counted,
     /// by its reason.
     fn build(
         &mut self,
+        seat: usize,
         habitus: &MorkHabitus,
         actor: &ActorState,
         seq: u32,
@@ -2287,6 +2839,9 @@ impl Sim {
         shared: &Shared,
     ) -> BuildOutcome {
         let options = &shared.options;
+        if let Build::StrikePlant { plant: id, look } = build {
+            return self.build_strike_plant(seat, habitus, actor, seq, build, id, look, shared);
+        }
         let standing = self.actors.iter().map(|(_, other)| {
             let habitus =
                 options.habitus_table.of(other.kind).expect("an actor is only spawned of a kind the content has");
@@ -2295,7 +2850,8 @@ impl Sim {
         let residency = &self.residency;
         if self.store.worldgen().is_faceted() {
             let read = |at| residency.voxel(at);
-            let planned = plan_faceted(habitus, &options.blocks, build, actor, residency, read, standing);
+            let ground = FacetGround::new(residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+            let planned = plan_faceted(habitus, &options.blocks, build, actor, &ground, read, standing);
             return match planned {
                 Err(denied) => {
                     shared.stats.build_denied(denied);
@@ -2491,10 +3047,8 @@ impl Sim {
                 answer.kind = AnswerKind::ColumnRefused(reason);
             } else {
                 answer.kind = AnswerKind::Column;
-                answer.state = self.sky.state(column);
-                if let Some(heights) = self.sky.heights(column) {
-                    encode_heights(heights, &mut answer.heights);
-                }
+                answer.state = self.column_state(column);
+                encode_column_payload(self.sky.heights(column), self.plant_removals.mask(column), &mut answer.heights);
             }
         }
         slot.pass_to(Phase::Deliver);
@@ -2631,7 +3185,7 @@ impl Sim {
             queued |= send(lane, shared, &Datagram::of_digests(&self.digests[..count]));
         }
         let per_tick = shared.options.content.world.column_digests_per_tick as usize;
-        let count = client.next_column_digests(per_tick, &self.sky, &mut self.column_digests);
+        let count = client.next_column_digests(per_tick, &self.sky, &self.plant_removals, &mut self.column_digests);
         if count > 0 {
             queued |= send(lane, shared, &Datagram::of_column_digests(&self.column_digests[..count]));
         }
@@ -2794,19 +3348,34 @@ fn tick_edits(content: &ServerConfig, hunt: &HuntTable, faceted: bool) -> usize 
         + (content.capacity.players as usize + Bashing::breaks(content, hunt)) * mult
 }
 
-/// The changes of one tick, the chunks' and the columns' of heights, in room taken once.
+/// One standing plant removal recorded during a tick, carrying its unified column version and hash.
+#[derive(Clone, Copy)]
+pub(super) struct PlantEdit {
+    pub(super) column: ColumnPos,
+    pub(super) version: u32,
+    pub(super) mask: u8,
+    pub(super) hash: u64,
+}
+
+/// The changes of one tick, the chunks', the columns' of heights, and standing-plant removals,
+/// in room taken once.
 struct TickEdits {
     chunks: Vec<EditEvent>,
     columns: Vec<ColumnEdit>,
+    plants: Vec<PlantEdit>,
 }
 
 impl TickEdits {
-    fn new(most: usize) -> Self {
-        Self { chunks: Vec::with_capacity(most), columns: Vec::with_capacity(most) }
+    fn new(most: usize, faceted: bool) -> Self {
+        Self {
+            chunks: Vec::with_capacity(most),
+            columns: Vec::with_capacity(most),
+            plants: Vec::with_capacity(if faceted { most } else { 0 }),
+        }
     }
 
-    const fn bytes(most: usize) -> usize {
-        most * (size_of::<EditEvent>() + size_of::<ColumnEdit>())
+    const fn bytes(most: usize, faceted: bool) -> usize {
+        most * (size_of::<EditEvent>() + size_of::<ColumnEdit>() + if faceted { size_of::<PlantEdit>() } else { 0 })
     }
 
     /// False where `list` has no room, which only edits made outside a tick's requests can find.
@@ -2823,11 +3392,13 @@ impl TickEdits {
     fn group(&mut self) {
         self.chunks.sort_unstable_by_key(|edit| (edit.pos.x, edit.pos.z, edit.pos.y, edit.version));
         self.columns.sort_unstable_by_key(|change| (change.column.x, change.column.z, change.version));
+        self.plants.sort_unstable_by_key(|edit| (edit.column.x, edit.column.z, edit.version));
     }
 
     fn clear(&mut self) {
         self.chunks.clear();
         self.columns.clear();
+        self.plants.clear();
     }
 }
 
@@ -2838,25 +3409,36 @@ fn send_edits(edits: &TickEdits, client: &Client, lane: &Lane, shared: &Shared) 
     let mut encoder = EditsEncoder::new();
     let mut queued = false;
     let mut flush = |encoder: &mut EditsEncoder| queued |= send(lane, shared, &Datagram::of_edits(encoder));
-    let (mut chunks, mut columns) = (&edits.chunks[..], &edits.columns[..]);
+    let (mut chunks, mut columns, mut plants) = (&edits.chunks[..], &edits.columns[..], &edits.plants[..]);
     loop {
         let next_chunk = chunks.first().map(|edit| edit.pos.column());
         let next_column = columns.first().map(|change| change.column);
-        let Some(column) = next_chunk.into_iter().chain(next_column).min_by_key(|column| (column.x, column.z)) else {
+        let next_plant = plants.first().map(|edit| edit.column);
+        let Some(column) =
+            next_chunk.into_iter().chain(next_column).chain(next_plant).min_by_key(|column| (column.x, column.z))
+        else {
             break;
         };
         let (voxels, rest) = chunks.split_at(chunks.iter().take_while(|edit| edit.pos.column() == column).count());
         chunks = rest;
         let (tops, rest) = columns.split_at(columns.iter().take_while(|change| change.column == column).count());
         columns = rest;
+        let (plant_edits, rest) = plants.split_at(plants.iter().take_while(|edit| edit.column == column).count());
+        plants = rest;
         let voxels = voxels
             .chunk_by(|one, next| one.pos == next.pos)
             .filter(|run| client.index.get(run[0].pos).is_some())
             .flat_map(|run| run.chunks(MAX_SECTION_EDITS));
         let followed = client.column_index.get(column.key()).is_some();
-        let tops = if followed { tops } else { &[] }.chunks(MAX_SECTION_EDITS);
-        let bytes = voxels.clone().map(|run| chunk_section_bytes(run.len())).sum::<usize>()
-            + tops.clone().map(|run| column_section_bytes(run.len())).sum::<usize>();
+        let mut col_tops = if followed { tops } else { &[] };
+        let mut col_plants = if followed { plant_edits } else { &[] };
+        let top_bytes = col_tops.chunks(MAX_SECTION_EDITS).map(|run| column_section_bytes(run.len())).sum::<usize>();
+        let plant_bytes = if col_plants.is_empty() {
+            0
+        } else {
+            col_plants.len() * PLANT_SECTION_BYTES + encoder.plant_header_overhead()
+        };
+        let bytes = voxels.clone().map(|run| chunk_section_bytes(run.len())).sum::<usize>() + top_bytes + plant_bytes;
         if !encoder.is_empty() && !encoder.holds(column, bytes) {
             flush(&mut encoder);
         }
@@ -2866,10 +3448,59 @@ fn send_edits(edits: &TickEdits, client: &Client, lane: &Lane, shared: &Shared) 
                 assert!(encoder.chunk_run(run), "an empty datagram holds a section");
             }
         }
-        for run in tops {
-            if !encoder.column_run(run) {
-                flush(&mut encoder);
-                assert!(encoder.column_run(run), "an empty datagram holds a section");
+        // Emit sky-height runs and plant-removal runs in strict ascending unified version order.
+        // Because one `Edits` datagram decodes every `ColumnSection` before every `PlantSection`,
+        // flush before emitting a `ColumnSection` if a `PlantSection` for `column` is already staged.
+        let mut col_has_plant = false;
+        while !col_tops.is_empty() || !col_plants.is_empty() {
+            let take_top = match (col_tops.first(), col_plants.first()) {
+                (Some(t), Some(p)) => t.version < p.version,
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (None, None) => unreachable!(),
+            };
+            if take_top {
+                let mut len = 1usize;
+                while len < col_tops.len()
+                    && len < MAX_SECTION_EDITS
+                    && col_tops[len].version == col_tops[len - 1].version + 1
+                {
+                    len += 1;
+                }
+                let (run, rest) = col_tops.split_at(len);
+                col_tops = rest;
+                if col_has_plant {
+                    flush(&mut encoder);
+                    col_has_plant = false;
+                }
+                if !encoder.column_run(run) {
+                    flush(&mut encoder);
+                    col_has_plant = false;
+                    assert!(encoder.column_run(run), "an empty datagram holds a section");
+                }
+            } else {
+                let mut len = 1usize;
+                while len < col_plants.len()
+                    && len < CELLS_PER_COLUMN
+                    && col_plants[len].version == col_plants[len - 1].version + 1
+                {
+                    len += 1;
+                }
+                let (run, rest) = col_plants.split_at(len);
+                col_plants = rest;
+                let last = run[run.len() - 1];
+                let section = PlantSection {
+                    column,
+                    count: u8::try_from(run.len()).expect("plant run fits u8"),
+                    last: last.version,
+                    check: fold_check(last.hash),
+                    mask: last.mask,
+                };
+                if !encoder.plant(section) {
+                    flush(&mut encoder);
+                    assert!(encoder.plant(section), "an empty datagram holds a section");
+                }
+                col_has_plant = true;
             }
         }
     }
@@ -2969,6 +3600,11 @@ mod pack;
 
 #[cfg(test)]
 mod passive;
+
+#[cfg(test)]
+mod plants_removal_tests;
+#[cfg(test)]
+mod plants_tests;
 
 #[cfg(test)]
 mod pursuit;
@@ -5136,14 +5772,20 @@ mod tests {
         let first = mork_core::content::MobSpawn { kind, x, z, heading_deg: 90.0 };
         let spawns = [first, mork_core::content::MobSpawn { x: x + 4, ..first }];
         let open = || {
-            let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
-            let (file, store) = WorldFile::open(folder.path(), test_shared(), room, || Seeds {
+            let room = Room::new(
+                &options.content,
+                options.spawn_kit.slots(),
+                options.herd_table.any(),
+                options.worldgen.is_faceted(),
+            );
+            let (file, store, plants) = WorldFile::open(folder.path(), test_shared(), room, || Seeds {
                 terrain: options.content.world.terrain_seed,
                 secret: options.secret_seed,
             })
             .expect("open");
-            let block = Block::from_world(&options, &[], &spawns, &[], store, (!file.created).then_some(&file.image))
-                .expect("restore");
+            let block =
+                Block::from_world(&options, &[], &spawns, &[], store, plants, (!file.created).then_some(&file.image))
+                    .expect("restore");
             (file, block)
         };
         let (mut file, Block { shared, mut sim, .. }) = open();
@@ -5187,14 +5829,20 @@ mod tests {
         let (x, z) = (options.content.players.spawn_x, options.content.players.spawn_z);
         let spawns = [0, 4, 8].map(|east| mork_core::content::MobSpawn { kind, x: x + east, z, heading_deg: 90.0 });
         let open = |options: &crate::ServerOptions| {
-            let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
-            let (file, store) = WorldFile::open(folder.path(), test_shared(), room, || Seeds {
+            let room = Room::new(
+                &options.content,
+                options.spawn_kit.slots(),
+                options.herd_table.any(),
+                options.worldgen.is_faceted(),
+            );
+            let (file, store, plants) = WorldFile::open(folder.path(), test_shared(), room, || Seeds {
                 terrain: options.content.world.terrain_seed,
                 secret: options.secret_seed,
             })
             .expect("open");
-            let block = Block::from_world(options, &[], &spawns, &[], store, (!file.created).then_some(&file.image))
-                .expect("restore");
+            let block =
+                Block::from_world(options, &[], &spawns, &[], store, plants, (!file.created).then_some(&file.image))
+                    .expect("restore");
             (file, block)
         };
         let (mut file, Block { mut sim, .. }) = open(&options);

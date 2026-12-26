@@ -47,7 +47,10 @@ impl HerdBench {
             options.blocks.kinds,
             world.max_edited_chunks as usize,
         );
-        let block = Block::from_world(&options, shared.payload(), &[], seeds, store, None).expect("bench world");
+        let plant_room = crate::storage::PlantRoom::of(&options.content, options.worldgen.is_faceted());
+        let plants = mork_core::world::plants::PlantRemovalStore::new(plant_room.dig, plant_room.fell);
+        let block =
+            Block::from_world(&options, shared.payload(), &[], seeds, store, plants, None).expect("bench world");
         Self { block, actor_tick: 0 }
     }
 
@@ -61,14 +64,17 @@ impl HerdBench {
     /// Spawns a live mob of `kind` (without a herd owner) at `(x_m, z_m)`.
     pub fn spawn_mob(&mut self, kind: u8, x_m: i32, z_m: i32) -> ActorHandle {
         let state = standing_state(HerdPos::from_metres(x_m, z_m).to_position());
-        self.block.sim.register_mob(&self.block.shared, kind, None, |_, _| Ok(state)).expect("mob slot free")
+        self.block.sim.register_mob(&self.block.shared, kind, None, |_, _, _| Ok(state)).expect("mob slot free")
     }
 
     /// Spawns a live mob of `kind` belonging to the herd at `herd_index` at `(x_m, z_m)`.
     pub fn spawn_herded_mob(&mut self, kind: u8, herd_index: usize, x_m: i32, z_m: i32) -> ActorHandle {
         let herd_id = self.block.sim.herds.as_ref().expect("herds present").rows[herd_index].id;
         let state = standing_state(HerdPos::from_metres(x_m, z_m).to_position());
-        self.block.sim.register_mob(&self.block.shared, kind, Some(herd_id), |_, _| Ok(state)).expect("mob slot free")
+        self.block
+            .sim
+            .register_mob(&self.block.shared, kind, Some(herd_id), |_, _, _| Ok(state))
+            .expect("mob slot free")
     }
 
     /// Sets `away_looks` on the live mob `handle` to prepare a folding tick without running a full

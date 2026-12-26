@@ -5,8 +5,10 @@
 use super::chunk::{ChunkGround, Mark};
 use super::depth::{self, Shape, filled, meeting};
 use super::sweep::{Face, Limit};
-use super::{Aabb, CELL, CHUNK_CELLS, Ground, VOXEL};
-use crate::world::ChunkPos;
+use super::{Aabb, CELL, CHUNK_CELLS, Ground, R_PLANT_MAX, VOXEL};
+use crate::world::coords::EDGE;
+use crate::world::plants::{PlantId, PlantRules};
+use crate::world::{ChunkPos, ColumnPos};
 
 /// The most cells a box may take. A walking body's reach of 3 by 5 by 3 fits.
 pub const MOST_CELLS: usize = 64;
@@ -19,6 +21,48 @@ pub(super) const CAP: u32 = 384;
 const CELL_SPAN: i32 = CELL / VOXEL;
 #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "a handful of cells")]
 const CHUNK_SPAN: i32 = CHUNK_CELLS as i32;
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "a chunk is 16 voxels")]
+const CHUNK_UNITS: i32 = EDGE as i32 * VOXEL;
+/// Maximum standing plants gathered inline for one [`Cells::gather`] box (covers up to a 16 m × 16 m box).
+pub(super) const MOST_PLANTS: usize = 32;
+/// Maximum cold or unheld plant columns tracked inline for one [`Cells::gather`] box.
+pub(super) const MOST_UNREAD_PLANT_COLS: usize = 16;
+
+/// One standing plant cylinder gathered into origin-relative facet units.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GatheredPlant {
+    pub(super) id: PlantId,
+    pub(super) cx: i32,
+    pub(super) cz: i32,
+    pub(super) radius: i32,
+    pub(super) base_y: i32,
+    pub(super) top_y: i32,
+    pub(super) flat_top: bool,
+}
+
+impl GatheredPlant {
+    const EMPTY: Self = Self {
+        id: PlantId::new(ColumnPos::new(0, 0), 0),
+        cx: 0,
+        cz: 0,
+        radius: 0,
+        base_y: 0,
+        top_y: 0,
+        flat_top: false,
+    };
+}
+
+/// Origin-relative horizontal slab `[low[0], high[0]) x [low[1], high[1])` of a cold or unheld
+/// plant column widened by [`R_PLANT_MAX`].
+#[derive(Clone, Copy, Debug)]
+pub(super) struct UnreadPlantCol {
+    pub(super) low: [i32; 2],
+    pub(super) high: [i32; 2],
+}
+
+impl UnreadPlantCol {
+    const EMPTY: Self = Self { low: [0; 2], high: [0; 2] };
+}
 
 /// The bits of a cell's voxels from `first` to `last` along every axis, numbered as `dug` and `whole` have them.
 #[inline]
@@ -86,6 +130,14 @@ pub struct Cells {
     pub(super) replay_exhausted: core::cell::Cell<bool>,
     /// The cap on a tick's sweeps; tests may lift it to ask what happens without it.
     pub(super) cap: u32,
+    /// Standing plants gathered for the current box (inline, zero allocation).
+    pub(super) plants: [GatheredPlant; MOST_PLANTS],
+    pub(super) plant_len: usize,
+    /// Cold or unheld plant columns gathered for the current box (inline, zero allocation).
+    pub(super) unread_plant_cols: [UnreadPlantCol; MOST_UNREAD_PLANT_COLS],
+    pub(super) unread_plant_len: usize,
+    /// Conservative overflow guard if a box spans more plants or unread columns than inline room.
+    pub(super) plants_overflow: bool,
 }
 
 impl Cells {
@@ -106,6 +158,11 @@ impl Cells {
             replay_left: core::cell::Cell::new(u32::MAX),
             replay_exhausted: core::cell::Cell::new(false),
             cap: CAP,
+            plants: [GatheredPlant::EMPTY; MOST_PLANTS],
+            plant_len: 0,
+            unread_plant_cols: [UnreadPlantCol::EMPTY; MOST_UNREAD_PLANT_COLS],
+            unread_plant_len: 0,
+            plants_overflow: false,
         }
     }
 
@@ -162,6 +219,9 @@ impl Cells {
     pub fn gather(&mut self, ground: &impl Ground, origin: ChunkPos, bounds: &Aabb) -> Result<Gathered, TooLarge> {
         self.size = [0; 3];
         self.within = Aabb { low: [0; 3], high: [0; 3] };
+        self.plant_len = 0;
+        self.unread_plant_len = 0;
+        self.plants_overflow = false;
         let low = bounds.low.map(|c| c.div_euclid(CELL));
         let high = bounds.high.map(|c| (c - 1).div_euclid(CELL));
         let mut size = [0; 3];
@@ -189,7 +249,104 @@ impl Cells {
                 }
             }
         }
+        if let Some(rules) = ground.plant_rules()
+            && !self.gather_plants(ground, rules, origin, bounds)
+        {
+            whole = Gathered::Partly;
+        }
         Ok(whole)
+    }
+
+    /// Gathers standing plants (and cold/unheld plant column slabs) for every chunk column within
+    /// `bounds` widened horizontally by [`R_PLANT_MAX`]. Returns `false` if any in-world column
+    /// was unheld.
+    fn gather_plants(&mut self, ground: &impl Ground, rules: &PlantRules, origin: ChunkPos, bounds: &Aabb) -> bool {
+        if (0..3).any(|i| bounds.high[i] <= bounds.low[i]) {
+            return true;
+        }
+        let x_first = bounds.low[0].saturating_sub(R_PLANT_MAX).div_euclid(CHUNK_UNITS);
+        let x_last = (bounds.high[0].saturating_add(R_PLANT_MAX) - 1).div_euclid(CHUNK_UNITS);
+        let z_first = bounds.low[2].saturating_sub(R_PLANT_MAX).div_euclid(CHUNK_UNITS);
+        let z_last = (bounds.high[2].saturating_add(R_PLANT_MAX) - 1).div_euclid(CHUNK_UNITS);
+        let chunk_u = i64::from(CHUNK_UNITS);
+        let ox = i64::from(origin.x) * chunk_u;
+        let oy = i64::from(origin.y) * chunk_u;
+        let oz = i64::from(origin.z) * chunk_u;
+        let bound_low = bounds.low.map(i64::from);
+        let bound_high = bounds.high.map(i64::from);
+        let mut whole = true;
+        for cz in z_first..=z_last {
+            for cx in x_first..=x_last {
+                let (Some(wx), Some(wz)) = (origin.x.checked_add(cx), origin.z.checked_add(cz)) else {
+                    whole = false;
+                    self.plants_overflow = true;
+                    continue;
+                };
+                let col = ColumnPos::new(wx, wz);
+                if !col.in_chunk_world() {
+                    continue;
+                }
+                let Some(col_plants) = ground.plant_column(col) else {
+                    whole = false;
+                    let slab = UnreadPlantCol {
+                        low: [
+                            cx.saturating_mul(CHUNK_UNITS).saturating_sub(R_PLANT_MAX),
+                            cz.saturating_mul(CHUNK_UNITS).saturating_sub(R_PLANT_MAX),
+                        ],
+                        high: [
+                            cx.saturating_add(1).saturating_mul(CHUNK_UNITS).saturating_add(R_PLANT_MAX),
+                            cz.saturating_add(1).saturating_mul(CHUNK_UNITS).saturating_add(R_PLANT_MAX),
+                        ],
+                    };
+                    if self.unread_plant_len < MOST_UNREAD_PLANT_COLS {
+                        self.unread_plant_cols[self.unread_plant_len] = slab;
+                        self.unread_plant_len += 1;
+                    } else {
+                        self.plants_overflow = true;
+                    }
+                    continue;
+                };
+                for (id, plant) in col_plants.iter(col) {
+                    let kind = rules.kind(plant.kind);
+                    let radius = kind.radius_units();
+                    let radius64 = i64::from(radius);
+                    let [px, pz] = plant.centre_units();
+                    let rx = px - ox;
+                    let rz = pz - oz;
+                    if rx + radius64 <= bound_low[0]
+                        || rx - radius64 >= bound_high[0]
+                        || rz + radius64 <= bound_low[2]
+                        || rz - radius64 >= bound_high[2]
+                    {
+                        continue;
+                    }
+                    let base_y64 = plant.base_y_units(kind) - oy;
+                    let top_y64 = plant.top_y_units(kind) - oy;
+                    if top_y64 <= bound_low[1] || base_y64 >= bound_high[1] {
+                        continue;
+                    }
+                    let clamp_i32 = |v: i64| -> i32 {
+                        i32::try_from(v.clamp(i64::from(i32::MIN + 1), i64::from(i32::MAX - 1)))
+                            .expect("clamped to i32")
+                    };
+                    if self.plant_len < MOST_PLANTS {
+                        self.plants[self.plant_len] = GatheredPlant {
+                            id,
+                            cx: clamp_i32(rx),
+                            cz: clamp_i32(rz),
+                            radius,
+                            base_y: clamp_i32(base_y64),
+                            top_y: clamp_i32(top_y64),
+                            flat_top: kind.flat_top(),
+                        };
+                        self.plant_len += 1;
+                    } else {
+                        self.plants_overflow = true;
+                    }
+                }
+            }
+        }
+        whole
     }
 
     /// Takes over the gathered cells of the chunk whose first cell is `first`.
@@ -344,7 +501,7 @@ impl Cells {
                         (under.low[i], under.high[i]) =
                             (under.low[i].max(body.low[i]), under.high[i].min(body.high[i]));
                     }
-                    if !self.overlaps(&under) {
+                    if !self.overlaps_ground(&under) {
                         continue;
                     }
                 }

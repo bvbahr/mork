@@ -388,9 +388,9 @@ mod tests {
         use crate::block::{test_options, test_shared};
         use crate::storage::{Cut, Room, Seeds, WorldFile};
         let options = test_options(|content| content.capacity.characters = 1);
-        let room = Room::new(&options.content, spawn_kit().slots(), false);
+        let room = Room::new(&options.content, spawn_kit().slots(), false, false);
         let folder = mork_test_support::Scratch::new("character-cut");
-        let (mut file, mut store) =
+        let (mut file, mut store, mut plants) =
             WorldFile::open(folder.path(), test_shared(), room, || Seeds { terrain: 1, secret: 2 }).expect("create");
         let mut table = Characters::new(1, KEEP_AFTER, 30, spawn_kit());
         let id = added(table.create(player(1), &at(1)));
@@ -400,11 +400,11 @@ mod tests {
         assert_ne!(table.kit(id).items, spawn_kit().items());
         for tick in [8, 24, 36] {
             table.capture(&mut file.image.characters, tick, |_| Some(at(3)));
-            file.capture(&mut store, Cut::default());
+            file.capture(&mut store, &mut plants, Cut::default());
             file.publish().expect("save");
         }
         drop(file);
-        let (file, _) = WorldFile::open(folder.path(), test_shared(), room, || unreachable!()).expect("reload");
+        let (file, _, _) = WorldFile::open(folder.path(), test_shared(), room, || unreachable!()).expect("reload");
         let mut loaded = Characters::new(1, KEEP_AFTER, 20, spawn_kit());
         loaded.restore(&file.image.characters);
         assert_eq!(loaded.seat(id), None);
@@ -547,8 +547,8 @@ mod tests {
         use crate::block::{test_options, test_shared};
         use crate::storage::{Cut, Room, Seeds, WorldFile};
         let options = test_options(|content| content.capacity.characters = 1);
-        let room = Room::new(&options.content, spawn_kit().slots(), false);
-        let (mut file, mut store) =
+        let room = Room::new(&options.content, spawn_kit().slots(), false, false);
+        let (mut file, mut store, mut plants) =
             WorldFile::open(folder, test_shared(), room, || Seeds { terrain: 1, secret: 2 }).expect("open");
         let mut table = Characters::new(1, KEEP_AFTER, hz, spawn_kit());
         if file.image.characters.rows.is_empty() {
@@ -558,7 +558,7 @@ mod tests {
         }
         table.take_up(0, 0, 0);
         table.capture(&mut file.image.characters, ticks, |_| None);
-        file.capture(&mut store, Cut::default());
+        file.capture(&mut store, &mut plants, Cut::default());
         file.publish().expect("save");
         file.image.characters.rows[0].played
     }
@@ -667,18 +667,18 @@ mod tests {
         assert!(strangers().all(|stranger| table.find(stranger).is_some()), "every newcomer is found");
 
         let options = test_options(|content| content.capacity.characters = MAX_CHARACTERS);
-        let room = Room::new(&options.content, spawn_kit().slots(), false);
+        let room = Room::new(&options.content, spawn_kit().slots(), false, false);
         let folder = mork_test_support::Scratch::new("index-reload");
-        let (mut file, mut store) =
+        let (mut file, mut store, mut plants) =
             WorldFile::open(folder.path(), test_shared(), room, || Seeds { terrain: 1, secret: 2 }).expect("create");
         table.capture(&mut file.image.characters, 7, |_| None);
         let played = |id: CharacterId| file.image.characters.rows[id].played;
         assert_eq!(played(seats[0]), Play::ZERO.plus(7, 20), "five ticks let go and two since, each counted once");
         assert_eq!(played(seats[1]), Play::ZERO.plus(7, 20), "seven ticks seated throughout");
-        file.capture(&mut store, Cut::default());
+        file.capture(&mut store, &mut plants, Cut::default());
         file.publish().expect("save");
         drop(file);
-        let (file, _) = WorldFile::open(folder.path(), test_shared(), room, || unreachable!()).expect("reload");
+        let (file, _, _) = WorldFile::open(folder.path(), test_shared(), room, || unreachable!()).expect("reload");
         let mut loaded = Characters::new(capacity, KEEP_AFTER, 20, spawn_kit());
         loaded.restore(&file.image.characters);
         assert_agrees_with_a_scan(&loaded, strangers(), most);
@@ -715,9 +715,9 @@ mod tests {
         drop(saved);
 
         let options = test_options(|content| content.capacity.characters = u32::try_from(CAPACITY).expect("few"));
-        let room = Room::new(&options.content, slots, false);
+        let room = Room::new(&options.content, slots, false, false);
         let folder = Scratch::new("character-churn");
-        let (mut file, mut store) =
+        let (mut file, mut store, mut plants) =
             WorldFile::open(folder.path(), test_shared(), room, || Seeds { terrain: 1, secret: 2 }).expect("create");
         for n in 0..CAPACITY {
             let id = added(table.create(scattered(u32::try_from(n).expect("few")), &at(0)));
@@ -740,7 +740,7 @@ mod tests {
             }
             tick += 40;
             table.capture(&mut file.image.characters, tick, |_| Some(at(2)));
-            file.capture(&mut store, Cut { game_ms: tick, stopped_at: None });
+            file.capture(&mut store, &mut plants, Cut { game_ms: tick, stopped_at: None });
             file.publish().expect("save");
         }
         for id in seated.drain(..) {
@@ -750,10 +750,10 @@ mod tests {
         assert_eq!(thread_live_bytes(), live);
         assert_agrees_with_a_scan(&table, (0..300).map(|n| scattered(10_000 + n)), most);
         table.capture(&mut file.image.characters, tick, |_| None);
-        file.capture(&mut store, Cut::default());
+        file.capture(&mut store, &mut plants, Cut::default());
         file.publish().expect("last save");
         drop(file);
-        let (file, _) = WorldFile::open(folder.path(), test_shared(), room, || unreachable!()).expect("reload");
+        let (file, _, _) = WorldFile::open(folder.path(), test_shared(), room, || unreachable!()).expect("reload");
         let mut loaded = Characters::new(CAPACITY, KEEP_AFTER, 20, kit);
         loaded.restore(&file.image.characters);
         assert_eq!(loaded.kept, table.kept, "every row, in order, as it was");

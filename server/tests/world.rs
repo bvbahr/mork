@@ -3517,6 +3517,7 @@ mod scenario {
             support::shared().payload().len(),
             // A released server's, which keeps no stages.
             0,
+            support::shared().worldgen().is_faceted(),
         )
     }
 }
@@ -4086,7 +4087,7 @@ mod dig {
             "every clean-link build is either judged, crowded or sent on an incomplete told set: {moved:?}"
         );
         match build {
-            Build::Break { .. } => {
+            Build::Break { .. } | Build::StrikePlant { .. } => {
                 assert_eq!(
                     (moved.unjudged_full_frame, moved.unjudged_crowded),
                     (0, 0),

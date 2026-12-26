@@ -111,6 +111,8 @@ pub enum Event {
         expiry_ticks: u8,
         /// The game time at the sim's tick 0 (`Message::Welcome`).
         game_time_at_start_ms: u64,
+        /// Seconds after the last strike until plant damage wears off (`Message::Welcome`); 0 where none.
+        damage_lasts_s: u32,
         /// Whether the server admits each movement mode for the player (`Message::Welcome`).
         admissions: [MorkModeAdmission; MOVEMENT_MODES],
     },

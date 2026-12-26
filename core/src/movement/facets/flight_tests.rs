@@ -97,7 +97,7 @@ fn flier_against_steep_facet_and_under_roof_never_overlaps_and_falls_on_loss() {
     let forward_up = MoveInput { forward: 127, yaw: 16_384, jump: true, ..MoveInput::neutral() };
     for _ in 0..45 {
         script.push(forward_up);
-        state = step_actor(&mut cells, &reach, &state, forward_up, &world);
+        state = step_actor(&mut cells, &reach, &state, forward_up, &world).state;
         assert_eq!(cells.outside(), 0);
         assert!(!state.grounded, "flier must never be grounded: {state:?}");
         assert!(!overlaps_solid(&mut cells, &habitus, &state.position, &world), "flier overlapped: {state:?}");
@@ -108,7 +108,7 @@ fn flier_against_steep_facet_and_under_roof_never_overlaps_and_falls_on_loss() {
     let back_down = MoveInput { forward: 127, yaw: 49_152, descend: true, ..MoveInput::neutral() };
     for _ in 0..30 {
         script.push(back_down);
-        state = step_actor(&mut cells, &reach, &state, back_down, &world);
+        state = step_actor(&mut cells, &reach, &state, back_down, &world).state;
         assert!(!state.grounded && !overlaps_solid(&mut cells, &habitus, &state.position, &world));
     }
 
@@ -121,7 +121,7 @@ fn flier_against_steep_facet_and_under_roof_never_overlaps_and_falls_on_loss() {
         ActorState { position: position([0.25, 3.0, 2.25]), mode: MorkMovementMode::Fly, ..ActorState::default() };
     let sink = MoveInput { descend: true, ..MoveInput::neutral() };
     for _ in 0..30 {
-        over_top = step_actor(&mut cells, &reach, &over_top, sink, &world);
+        over_top = step_actor(&mut cells, &reach, &over_top, sink, &world).state;
         assert!(!over_top.grounded);
     }
     assert!((metres(&over_top)[1] - 2.5).abs() < 1e-4, "flier stopped on ladder top at 2.5 m: {over_top:?}");
@@ -134,7 +134,7 @@ fn flier_against_steep_facet_and_under_roof_never_overlaps_and_falls_on_loss() {
         ..ActorState::default()
     };
     for _ in 0..40 {
-        falling = step_actor(&mut cells, &reach, &falling, MoveInput::neutral(), &world);
+        falling = step_actor(&mut cells, &reach, &falling, MoveInput::neutral(), &world).state;
         assert!(!overlaps_solid(&mut cells, &habitus, &falling.position, &world));
     }
     assert!(falling.grounded && metres(&falling)[1].abs() < 1e-3, "lost flight fell to ground: {falling:?}");
@@ -145,7 +145,8 @@ fn flier_against_steep_facet_and_under_roof_never_overlaps_and_falls_on_loss() {
     let mut z_state =
         ActorState { position: position([0.5, 2.5, 0.5]), mode: MorkMovementMode::Fly, ..ActorState::default() };
     for _ in 0..40 {
-        z_state = step_actor(&mut cells, &z_reach, &z_state, MoveInput { jump: true, ..MoveInput::neutral() }, &world);
+        z_state =
+            step_actor(&mut cells, &z_reach, &z_state, MoveInput { jump: true, ..MoveInput::neutral() }, &world).state;
         if z_state.grounded {
             break;
         }
@@ -170,7 +171,7 @@ fn noclip_passes_through_facets_reads_no_cells_and_clamps_world_height() {
         ActorState { position: position([1.0, 1.0, 1.0]), mode: MorkMovementMode::FlyThrough, ..ActorState::default() };
     let forward = MoveInput { forward: 127, yaw: 16_384, ..MoveInput::neutral() };
     for _ in 0..10 {
-        state = step_actor(&mut cells, &reach, &state, forward, &rec);
+        state = step_actor(&mut cells, &reach, &state, forward, &rec).state;
         assert!(!state.grounded);
     }
     assert!(metres(&state)[0] > 2.0, "passed straight through solid ground: {state:?}");
@@ -184,7 +185,8 @@ fn noclip_passes_through_facets_reads_no_cells_and_clamps_world_height() {
         mode: MorkMovementMode::FlyThrough,
         ..ActorState::default()
     };
-    let at_top = step_actor(&mut cells, &reach, &near_top, MoveInput { jump: true, ..MoveInput::neutral() }, &rec);
+    let at_top =
+        step_actor(&mut cells, &reach, &near_top, MoveInput { jump: true, ..MoveInput::neutral() }, &rec).state;
     assert_eq!(at_top.velocity[1], 0.0, "zeroed vy at MAX_Y: {at_top:?}");
     let clamped_top = MorkPosition::default().to(&at_top.position)[1];
     assert!((f64::from(clamped_top) - top_y).abs() < 1e-4, "clamped to MAX_Y - height: {clamped_top} vs {top_y}");
@@ -198,7 +200,7 @@ fn noclip_passes_through_facets_reads_no_cells_and_clamps_world_height() {
         ..ActorState::default()
     };
     let at_bottom =
-        step_actor(&mut cells, &reach, &near_bottom, MoveInput { descend: true, ..MoveInput::neutral() }, &rec);
+        step_actor(&mut cells, &reach, &near_bottom, MoveInput { descend: true, ..MoveInput::neutral() }, &rec).state;
     assert_eq!(at_bottom.velocity[1], 0.0, "zeroed vy at MIN_Y: {at_bottom:?}");
     let clamped_bottom = MorkPosition::default().to(&at_bottom.position)[1];
     assert!((f64::from(clamped_bottom) - bottom_y).abs() < 1e-4, "clamped to MIN_Y: {clamped_bottom} vs {bottom_y}");
@@ -211,7 +213,7 @@ fn noclip_passes_through_facets_reads_no_cells_and_clamps_world_height() {
     let mut z =
         ActorState { position: position([1.0, 2.0, 1.0]), mode: MorkMovementMode::FlyThrough, ..ActorState::default() };
     for _ in 0..35 {
-        z = step_actor(&mut cells, &z_reach, &z, MoveInput::neutral(), &open);
+        z = step_actor(&mut cells, &z_reach, &z, MoveInput::neutral(), &open).state;
     }
     assert!(z.grounded && metres(&z)[1].abs() < 1e-3, "non-noclip kind falls to ground: {z:?}");
 }
@@ -258,7 +260,8 @@ fn reach_over_mode_changes_and_least_flight_speeds() {
                     &state,
                     MoveInput { forward: 127, jump: true, ..MoveInput::neutral() },
                     &rec,
-                );
+                )
+                .state;
                 let switched = ActorState {
                     mode: to_mode,
                     ladder: (to_mode == MorkMovementMode::Climb).then(|| facing(0)),
@@ -313,7 +316,7 @@ fn reach_over_mode_changes_and_least_flight_speeds() {
         let diag_up = MoveInput { forward: 127, yaw: 8_192, jump: true, ..MoveInput::neutral() };
         let start_m = metres(&s);
         for _ in 0..10 {
-            s = step_actor(&mut cells, &slow_reach, &s, diag_up, &open);
+            s = step_actor(&mut cells, &slow_reach, &s, diag_up, &open).state;
         }
         let end_m = metres(&s);
         assert!(end_m[0] > start_m[0] && end_m[2] > start_m[2], "{mode:?} diagonal stalled: {start_m:?} -> {end_m:?}");

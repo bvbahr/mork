@@ -404,6 +404,13 @@ impl Pool {
         self.latency.record(latency);
     }
 
+    /// Wakes a worker thread so a newly requested map square is built off the calling thread.
+    pub fn wake_squares(&self) {
+        let _jobs = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned");
+        self.wake.notify_one();
+    }
+
+    #[cfg(test)]
     fn next_job(&self) -> Option<Task> {
         let mut jobs = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned");
         loop {
@@ -416,6 +423,32 @@ impl Pool {
             jobs = self.wake.wait(jobs).expect("a panic aborts, so the lock is never poisoned");
         }
     }
+
+    fn next_work(&self) -> Option<WorkItem> {
+        let mut jobs = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned");
+        loop {
+            if let Some(task) = jobs.pop() {
+                return Some(WorkItem::Task(Task::decode(task)));
+            }
+            if !self.stop.load(Relaxed)
+                && let Some(squares) = self.squares()
+                && let Some(sq) = squares.take_requested()
+            {
+                self.in_flight.fetch_add(1, Relaxed);
+                return Some(WorkItem::Square(squares, sq));
+            }
+            if self.stop.load(Relaxed) {
+                return None;
+            }
+            jobs = self.wake.wait(jobs).expect("a panic aborts, so the lock is never poisoned");
+        }
+    }
+}
+
+/// One piece of work pulled by a worker thread: a session task (higher priority) or a cold map square.
+enum WorkItem {
+    Task(Task),
+    Square(MapSquares, Square),
 }
 
 /// What a worker keeps between jobs, laid in the process block before it starts, so that neither
@@ -469,7 +502,16 @@ enum Work {
 
 /// A worker thread's whole life.
 fn work(pool: &Pool, inbox: &Inbox, mut scratch: Scratch<'_>) {
-    while let Some(task) = pool.next_job() {
+    while let Some(item) = pool.next_work() {
+        let task = match item {
+            WorkItem::Task(task) => task,
+            WorkItem::Square(squares, sq) => {
+                squares.build_square(sq);
+                drop(squares);
+                pool.in_flight.fetch_sub(1, Release);
+                continue;
+            }
+        };
         // SAFETY: a job exists only while `in_flight` counts it, and the client gets the session
         // block back only after that count reaches zero, so the pointer is live.
         let session = unsafe { &*pool.session.load(Acquire) };
@@ -1707,6 +1749,35 @@ mod tests {
         assert_eq!(Arc::strong_count(&map), 1, "Pool::detach dropped MapSquares cleanly");
         // SAFETY: All workers have stopped and `pool` has detached from `session`.
         unsafe { dealloc(block, memory) };
+    }
+
+    #[test]
+    fn wake_squares_builds_requested_square_on_worker_without_chunk_jobs() {
+        use std::sync::Arc;
+
+        let content = crate::content::SharedContent::load(&mork_test_support::content::compiled("new-ground"))
+            .expect("new-ground content");
+        let map = Arc::new(content.map().expect("faceted content has map"));
+        let squares = MapSquares::new(Arc::clone(&map), 7);
+        let pool = Pool::new();
+        let inbox = Inbox::new();
+        let mut scratch_block = OwnedBlock::new(scratch_bytes());
+        let scratch = Scratch::made_in(&scratch_block.arena()).expect("measured");
+        pool.attach_map(squares.clone());
+        let sq = [1, -1];
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| work(&pool, &inbox, scratch));
+            assert!(squares.with_square(sq, |_| ()).is_none(), "cold square returns None and queues request");
+            pool.wake_squares();
+            while squares.with_square(sq, |_| ()).is_none() {
+                std::thread::yield_now();
+            }
+            pool.stop();
+            worker.join().expect("worker joins");
+        });
+        pool.detach();
+        drop(squares);
+        assert_eq!(Arc::strong_count(&map), 1, "Pool::detach dropped MapSquares cleanly");
     }
 
     struct SlopeShadeCase<'a> {

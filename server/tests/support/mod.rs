@@ -2214,8 +2214,9 @@ fn serve_under(
 ) -> Server {
     ledger::hold_the_running_test();
     content.validate().expect("a scenario runs on content a server would load");
-    let (spawns, herd_seeds) =
-        content.resolve_against_actors(served.actors()).expect("a scenario runs on content a server would load");
+    let (spawns, herd_seeds) = content
+        .resolve_against_actors(served.actors(), served.has_plants())
+        .expect("a scenario runs on content a server would load");
     let options = ServerOptions {
         listen,
         content: content.config(),
@@ -2223,12 +2224,14 @@ fn serve_under(
         toughness: served.toughness(),
         worldgen: served.worldgen(),
         map: served.map().map(Arc::new),
+        plants: served.plants().map(Arc::new),
         habitus_table: served.actors().habitus_table(),
         sight_table: served.actors().sight_table(),
         hunt_table: served.actors().hunt_table(),
         wander_table: served.actors().wander_table(),
         hearing_table: served.actors().hearing_table(),
         herd_table: *herd_table,
+        player_strike: served.actors().player_strike(),
         game_time_at_start_ms: u64::from(day.start_ms()),
         day,
         item_lights: served.items().wielded_lights(),

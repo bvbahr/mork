@@ -318,7 +318,7 @@ pub enum State {
 /// The default primary voxel written by `build` (`AIR` for break, `block` for place).
 fn default_voxel(build: Build) -> Voxel {
     let block = match build {
-        Build::Break { .. } => AIR,
+        Build::Break { .. } | Build::StrikePlant { .. } => AIR,
         Build::Place { block, .. } => block,
     };
     // An entry writes only for a build the judge or the server allowed.
@@ -846,13 +846,15 @@ impl Builds {
 
     /// Marks every unresolved entry covered by this frame (`applied_seq >= seq || refused_seq == seq`)
     /// with `frame_tick` as its cover tick if not yet set, and drops any unresolved entry whose outcome
-    /// was missed (`frame_tick > cover_tick + BUILD_OUTCOME_REPEATS`).
+    /// was missed (`frame_tick > cover_tick + BUILD_OUTCOME_REPEATS`), calling `on_expired` with each
+    /// dropped sequence number.
     pub(super) fn cover_and_expire(
         &mut self,
         frame_tick: u64,
         applied_seq: u32,
         refused_seq: u32,
         counts: &mut MorkBuildCounts,
+        mut on_expired: impl FnMut(u32),
     ) {
         let repeats = u64::from(BUILD_OUTCOME_REPEATS);
         for at in 0..self.len {
@@ -871,6 +873,7 @@ impl Builds {
                 if entry.judgement.is_none() {
                     counts.unjudged_fallback = counts.unjudged_fallback.saturating_add(1);
                 }
+                on_expired(entry.seq);
             }
             !missed
         });

@@ -80,7 +80,7 @@ fn step_n(
     ticks: u32,
 ) -> ActorState {
     for _ in 0..ticks {
-        state = step_actor(cells, reach, &state, input, world);
+        state = step_actor(cells, reach, &state, input, world).state;
         assert_eq!(cells.outside(), 0, "read outside reach at {state:?}");
         assert!(!overlaps_solid(cells, reach.habitus(), &state.position, world), "overlapped ground at {state:?}");
     }
@@ -118,7 +118,7 @@ fn climb_over_facet_to_cube_seam_and_out_at_top() {
     let g = grab(0, 0);
     inputs.push(g);
     let start = state;
-    state = step_actor(&mut cells, &reach, &state, g, &world);
+    state = step_actor(&mut cells, &reach, &state, g, &world).state;
     assert_eq!(state.mode, MorkMovementMode::Climb, "took hold across facet seam: {state:?}");
     assert_eq!(state.ladder, Some(facing(0)));
 
@@ -127,7 +127,7 @@ fn climb_over_facet_to_cube_seam_and_out_at_top() {
     let mut climbed_ticks = 0;
     while state.mode == MorkMovementMode::Climb {
         inputs.push(up);
-        state = step_actor(&mut cells, &reach, &state, up, &world);
+        state = step_actor(&mut cells, &reach, &state, up, &world).state;
         assert_eq!(cells.outside(), 0);
         assert!(!overlaps_solid(&mut cells, &habitus, &state.position, &world));
         climbed_ticks += 1;
@@ -153,7 +153,7 @@ fn climb_over_facet_to_cube_seam_and_out_at_top() {
     };
     let down = climb_input(-127, 0);
     for _ in 0..120 {
-        desc = step_actor(&mut cells, &reach, &desc, down, &world);
+        desc = step_actor(&mut cells, &reach, &desc, down, &world).state;
         assert!(!overlaps_solid(&mut cells, &habitus, &desc.position, &world));
         if desc.mode == MorkMovementMode::Walk {
             break;
@@ -168,7 +168,7 @@ fn climb_over_facet_to_cube_seam_and_out_at_top() {
     let mut blocked_world = WorldWithLadders::new(blocker);
     blocked_world.add_run(8, 9, 3..=9, facing(0));
     let before = ActorState { position: position([4.25, 1.5, 3.9]), grounded: true, ..ActorState::default() };
-    let tried = step_actor(&mut cells, &reach, &before, grab(0, 0), &blocked_world);
+    let tried = step_actor(&mut cells, &reach, &before, grab(0, 0), &blocked_world).state;
     assert_eq!(tried.mode, MorkMovementMode::Walk, "protruding facet blocks ladder grab ray: {tried:?}");
     assert!(tried.grab_pending);
 
@@ -219,16 +219,16 @@ fn ladder_in_two_voxel_shaft_with_hatch_and_all_exits() {
     // A non-climbing kind (zombie_1) never takes hold.
     let zombie = kind("zombie_1");
     let z_reach = walks_on_facets("zombie_1", &zombie, 30, LIMIT).expect("zombie");
-    let z_tried = step_actor(&mut cells, &z_reach, &floor_start, grab(0, 0), &world);
+    let z_tried = step_actor(&mut cells, &z_reach, &floor_start, grab(0, 0), &world).state;
     assert_eq!(z_tried.mode, MorkMovementMode::Walk);
     assert!(z_tried.ladder.is_none() && !z_tried.grab_pending);
 
     // Player grabs inside the 2-wide shaft and climbs up through the hatch onto the roof.
-    let mut state = step_actor(&mut cells, &reach, &floor_start, grab(0, 0), &world);
+    let mut state = step_actor(&mut cells, &reach, &floor_start, grab(0, 0), &world).state;
     assert_eq!(state.mode, MorkMovementMode::Climb, "grabbed in 2-voxel shaft");
     let up = climb_input(127, 0);
     for _ in 0..160 {
-        state = step_actor(&mut cells, &reach, &state, up, &world);
+        state = step_actor(&mut cells, &reach, &state, up, &world).state;
         assert_eq!(cells.outside(), 0);
         assert!(!overlaps_solid(&mut cells, &habitus, &state.position, &world));
         if state.mode == MorkMovementMode::Walk {
@@ -239,7 +239,7 @@ fn ladder_in_two_voxel_shaft_with_hatch_and_all_exits() {
     assert!((metres(&state)[1] - 6.0).abs() < 1e-4, "at roof height 6.0 m: {:?}", metres(&state));
     // Standing on the run's top over the open shaft: `rests` agrees and a neutral tick keeps it there!
     assert!(rests(&mut cells, &reach, &state.position, &world), "run top bears the body");
-    let stayed = step_actor(&mut cells, &reach, &state, MoveInput::neutral(), &world);
+    let stayed = step_actor(&mut cells, &reach, &state, MoveInput::neutral(), &world).state;
     assert_eq!(stayed.position, state.position, "stands still on run top over shaft");
     assert!(stayed.grounded);
 
@@ -250,12 +250,12 @@ fn ladder_in_two_voxel_shaft_with_hatch_and_all_exits() {
     // Back on the run top over the open hatch: look down into the shaft, grab, and descend back to the floor.
     let on_top = ActorState { position: position([4.5, 6.0, 4.65]), grounded: true, ..ActorState::default() };
     assert!(rests(&mut cells, &reach, &on_top.position, &world));
-    let held_top = step_actor(&mut cells, &reach, &on_top, grab(0, -14_500), &world);
+    let held_top = step_actor(&mut cells, &reach, &on_top, grab(0, -14_500), &world).state;
     assert_eq!(held_top.mode, MorkMovementMode::Climb, "grabbed from hatch top looking down: {held_top:?}");
     let down = climb_input(-127, 0);
     let mut descended = held_top;
     for _ in 0..160 {
-        descended = step_actor(&mut cells, &reach, &descended, down, &world);
+        descended = step_actor(&mut cells, &reach, &descended, down, &world).state;
         assert!(!overlaps_solid(&mut cells, &habitus, &descended.position, &world));
         if descended.mode == MorkMovementMode::Walk {
             break;
@@ -271,13 +271,13 @@ fn ladder_in_two_voxel_shaft_with_hatch_and_all_exits() {
         ladder: Some(facing(0)),
         ..ActorState::default()
     };
-    let hopped = step_actor(&mut cells, &reach, &mid, MoveInput { jump: true, ..MoveInput::neutral() }, &world);
+    let hopped = step_actor(&mut cells, &reach, &mid, MoveInput { jump: true, ..MoveInput::neutral() }, &world).state;
     assert_eq!(hopped.mode, MorkMovementMode::Walk);
     assert!(hopped.velocity[1] > 0.0 && hopped.velocity[2] < 0.0, "pushed up and away from +z wall: {hopped:?}");
     assert!(!overlaps_solid(&mut cells, &habitus, &hopped.position, &world));
 
     let released =
-        step_actor(&mut cells, &reach, &mid, MoveInput { action: Action::LetGo, ..MoveInput::neutral() }, &world);
+        step_actor(&mut cells, &reach, &mid, MoveInput { action: Action::LetGo, ..MoveInput::neutral() }, &world).state;
     assert_eq!(released.mode, MorkMovementMode::Walk);
     assert!(released.ladder.is_none() && !released.grounded);
     let landed = step_n(&mut cells, &reach, released, MoveInput::neutral(), &world, 45);
@@ -436,11 +436,11 @@ fn climbing_moves_at_least_speed() {
     // Stand slightly off the hold line in x and z, grab, and verify both pull and upward climb advance.
     let start =
         ActorState { position: position([4.25 - 0.01, 2.5, 5.0 - habitus.radius - 0.01]), ..ActorState::default() };
-    let mut state = step_actor(&mut cells, &reach, &start, grab(0, 0), &world);
+    let mut state = step_actor(&mut cells, &reach, &start, grab(0, 0), &world).state;
     assert_eq!(state.mode, MorkMovementMode::Climb);
     let before = metres(&state);
     for _ in 0..20 {
-        state = step_actor(&mut cells, &reach, &state, climb_input(127, 0), &world);
+        state = step_actor(&mut cells, &reach, &state, climb_input(127, 0), &world).state;
         assert_eq!(state.mode, MorkMovementMode::Climb);
     }
     let after = metres(&state);
@@ -449,7 +449,7 @@ fn climbing_moves_at_least_speed() {
     assert!(after[1] > before[1], "climbed upward at least_speed: {before:?} -> {after:?}");
     let high = after[1];
     for _ in 0..20 {
-        state = step_actor(&mut cells, &reach, &state, climb_input(-127, 0), &world);
+        state = step_actor(&mut cells, &reach, &state, climb_input(-127, 0), &world).state;
         assert_eq!(state.mode, MorkMovementMode::Climb);
     }
     assert!(metres(&state)[1] < high, "climbed downward at least_speed: {high} -> {}", metres(&state)[1]);

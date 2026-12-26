@@ -72,6 +72,9 @@ export default {
       // What a zombie hears of a player: a walk, a landing and a build, each from as far as a hearing zombie
       // takes it. Starting values, tuned in play; the walk is heard from a pace a creeping player stays under.
       noise: { step_min_speed_m_per_s: 2.0, step_radius_m: 6.0, land_radius_m: 10.0, build_radius_m: 14.0 },
+      // What a player's bare-handed strike on a standing plant deals, how often it may land, and how long a held
+      // break pauses after a plant breaks so the same press does not run on into the ground behind.
+      strike: { strength: 10, interval_s: 0.5, after_break_s: 0.5 },
     },
   },
 };

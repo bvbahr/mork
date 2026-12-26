@@ -5,12 +5,13 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::num::NonZeroU32;
 
 use mork_core::content::{HerdTable, MAX_TICK_HZ, SharedContent};
-use mork_core::world::ChunkPos;
 use mork_core::world::chunk::Blocks;
 use mork_core::world::hash::{OFFSET_BASIS, fnv1a_step};
+use mork_core::world::plants::{PlantRemovalStore, PlantRestoreError, Pool, SavedPlantRemoval};
 use mork_core::world::store::ChunkStore;
 use mork_core::world::voxel::Voxel;
 use mork_core::world::worldgen::WORLDGEN_VERSION;
+use mork_core::world::{ChunkPos, ColumnPos};
 
 use super::{Cut, Image, Room, SavedMob, Seeds};
 use crate::characters::{Character, Play};
@@ -20,8 +21,8 @@ use mork_core::movement::{ActorState, MorkMovementMode, pitch_is_valid};
 use mork_core::net::trust::Fingerprint;
 
 const MAGIC: &[u8; 8] = b"MORKSAVE";
-// 5: the save adds the last herd id served by unfolding so turn order carries across restarts.
-const FORMAT: u32 = 5;
+// 6: the save adds removed plant columns (13 B/record) with per-column pool provenance.
+const FORMAT: u32 = 6;
 // One chunk's worth of voxels on the codec's stack regardless of the store capacity.
 type Scratch = [u8; size_of::<Blocks>()];
 
@@ -104,6 +105,7 @@ pub(super) fn write(file: impl Write, image: &Image, partial: impl FnOnce() -> i
     out.put(&image.herds.next_id.get().to_le_bytes())?;
     out.put(&HerdId::raw(image.herds.last_served).to_le_bytes())?;
     out.put(&image.tick_hz.to_le_bytes())?;
+    out.put(&u32::try_from(image.plant_removals_used).expect("bounded plant removals").to_le_bytes())?;
     partial()?;
     let mut scratch: Scratch = [0; size_of::<Blocks>()];
     for chunk in &image.chunks[..image.used] {
@@ -156,6 +158,14 @@ pub(super) fn write(file: impl Write, image: &Image, partial: impl FnOnce() -> i
         out.put(&herd.quiet_ticks.to_le_bytes())?;
         debug_assert_eq!(out.bytes - before, Herd::ENCODED_BYTES as u64);
     }
+    for entry in image.removed_plants() {
+        let before = out.bytes;
+        out.put(&entry.column.x.to_le_bytes())?;
+        out.put(&entry.column.z.to_le_bytes())?;
+        out.put(&entry.version.to_le_bytes())?;
+        out.put(&[entry.packed_mask_and_pool()])?;
+        debug_assert_eq!(out.bytes - before, SavedPlantRemoval::ENCODED_BYTES as u64);
+    }
     let trailer = out.checksum.to_le_bytes();
     out.file.write_all(&trailer)?;
     Ok(out.bytes + trailer.len() as u64)
@@ -182,7 +192,7 @@ pub(super) fn read(
     shared: &SharedContent,
     structural: u64,
     room: Room,
-) -> io::Result<(Image, ChunkStore)> {
+) -> io::Result<(Image, ChunkStore, PlantRemovalStore)> {
     let mut input = Stream { file, checksum: OFFSET_BASIS, bytes: 0 };
     if &input.take()? != MAGIC {
         return Err(invalid("not a world save"));
@@ -226,6 +236,7 @@ pub(super) fn read(
             format!("invalid saved tick_hz {saved_tick_hz}: must be in 1..={MAX_TICK_HZ}"),
         ));
     }
+    let plant_removals = u32::from_le_bytes(input.take()?) as usize;
     if rows > room.characters || mobs > room.mobs {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
@@ -241,14 +252,51 @@ pub(super) fn read(
             format!("Save needs {herds} herds; capacity is {}. Increase world.herds.max_herds.", room.herds.herds),
         ));
     }
+    if plant_removals > room.plants.total() {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!(
+                "Save needs {plant_removals} removed-plant columns; capacity is {} (dig {} + fell {}). Increase max_edited_chunks or max_felled_columns.",
+                room.plants.total(),
+                room.plants.dig,
+                room.plants.fell
+            ),
+        ));
+    }
     let mut image = Image::new(structural, seeds, room);
     image.cut = Cut { game_ms, stopped_at };
     image.used = count as usize;
     image.herds.next_id = next_herd_id;
     image.herds.last_served = last_served_herd;
+    image.plant_removals_used = plant_removals;
     let mut store = ChunkStore::new(seeds.terrain, shared.worldgen(), shared.table().kinds, capacity as usize);
+    let mut plants = PlantRemovalStore::new(room.plants.dig, room.plants.fell);
+    read_chunks(&mut input, &mut image.chunks[..image.used], &mut store)?;
+    read_characters(&mut input, &mut image.characters, rows, shared)?;
+    let herd_table = shared.actors().herd_table();
+    for _ in 0..mobs {
+        image.mobs.push(read_mob(&mut input, shared, &herd_table)?);
+    }
+    read_herds(&mut input, &mut image, herds, saved_tick_hz, shared, &herd_table, room)?;
+    read_plant_removals(&mut input, &mut image, &store, &mut plants, plant_removals)?;
+    let mut trailer = [0; size_of::<u64>()];
+    input.file.read_exact(&mut trailer)?;
+    if u64::from_le_bytes(trailer) != input.checksum {
+        return Err(invalid("world checksum mismatch"));
+    }
+    if input.file.read(&mut [0])? != 0 {
+        return Err(invalid("unexpected data after world checksum"));
+    }
+    Ok((image, store, plants))
+}
+
+fn read_chunks(
+    input: &mut Stream<impl Read>,
+    chunks: &mut [mork_core::world::store::SavedChunk],
+    store: &mut ChunkStore,
+) -> io::Result<()> {
     let mut scratch: Scratch = [0; size_of::<Blocks>()];
-    for chunk in &mut image.chunks[..image.used] {
+    for chunk in chunks {
         chunk.pos = ChunkPos::new(
             i32::from_le_bytes(input.take()?),
             i32::from_le_bytes(input.take()?),
@@ -267,21 +315,46 @@ pub(super) fn read(
             .restore(chunk)
             .map_err(|why| io::Error::new(ErrorKind::InvalidData, format!("invalid chunk {:?}: {why:?}", chunk.pos)))?;
     }
-    read_characters(&mut input, &mut image.characters, rows, shared)?;
-    let herd_table = shared.actors().herd_table();
-    for _ in 0..mobs {
-        image.mobs.push(read_mob(&mut input, shared, &herd_table)?);
+    Ok(())
+}
+
+fn read_plant_removals(
+    input: &mut Stream<impl Read>,
+    image: &mut Image,
+    store: &ChunkStore,
+    plants: &mut PlantRemovalStore,
+    count: usize,
+) -> io::Result<()> {
+    for slot in &mut image.plant_removals[..count] {
+        let column = ColumnPos::new(i32::from_le_bytes(input.take()?), i32::from_le_bytes(input.take()?));
+        let version = u32::from_le_bytes(input.take()?);
+        let [mask_and_pool] = input.take()?;
+        let (mask, pool) = Pool::from_packed(mask_and_pool).ok_or_else(|| {
+            io::Error::new(
+                ErrorKind::InvalidData,
+                format!("invalid plant removal column {column:?}: bad mask/pool byte {mask_and_pool:#04x}"),
+            )
+        })?;
+        // DigReserve entries are only written when an edited chunk clears a support voxel inside
+        // that same column, and edited chunks are never removed from `ChunkStore`.
+        if pool == Pool::DigReserve && !store.has_edited_column(column) {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                format!("invalid plant removal column {column:?}: DigReserve without an edited chunk in that column"),
+            ));
+        }
+        let saved = SavedPlantRemoval { column, version, mask, pool };
+        plants.restore(saved).map_err(|why| {
+            let extra = match why {
+                PlantRestoreError::DigPoolFull => " (Increase max_edited_chunks)",
+                PlantRestoreError::FellingPoolFull => " (Increase max_felled_columns)",
+                _ => "",
+            };
+            io::Error::new(ErrorKind::InvalidData, format!("invalid plant removal column {column:?}: {why:?}{extra}"))
+        })?;
+        *slot = saved;
     }
-    read_herds(&mut input, &mut image, herds, saved_tick_hz, shared, &herd_table, room)?;
-    let mut trailer = [0; size_of::<u64>()];
-    input.file.read_exact(&mut trailer)?;
-    if u64::from_le_bytes(trailer) != input.checksum {
-        return Err(invalid("world checksum mismatch"));
-    }
-    if input.file.read(&mut [0])? != 0 {
-        return Err(invalid("unexpected data after world checksum"));
-    }
-    Ok((image, store))
+    Ok(())
 }
 
 fn read_characters(

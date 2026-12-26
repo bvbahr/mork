@@ -5,10 +5,12 @@ use crate::identity::IdentityHasher;
 use crate::world::worldgen::{MorkShape, MorkSteppedGround};
 
 mod map;
+mod plants;
 mod resolve;
 mod validate;
 
 pub use map::*;
+pub use plants::*;
 
 /// `worldgen.json`: which block fills each of worldgen's roles, the numbers its shapes are
 /// sized by (D-4E4CXEBLW34HYYGO), and the map. Peer-shared and wholly structural: a client generates
@@ -25,6 +27,9 @@ pub struct WorldgenContent {
     #[serde(default)]
     pub faceted: bool,
     pub map: Option<MapContent>,
+    /// Trees and rocks placed on faceted map ground; optional and inactive unless `faceted` is set.
+    #[serde(default)]
+    pub plants: Option<PlantsContent>,
 }
 
 /// Each role names a block by its key; one block may fill several.
@@ -52,7 +57,7 @@ impl RolesContent {
 
 impl Structural for WorldgenContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
-        let Self { roles, shape, stepped, faceted, map } = self;
+        let Self { roles, shape, stepped, faceted, map, plants } = self;
         let MorkSteppedGround { x, z, reach, floor, tile, flat_x, flat_z, flat_reach } = *stepped;
         for number in [x, z, reach, floor, tile, flat_x, flat_z, flat_reach] {
             into.u32(number.cast_unsigned());
@@ -84,12 +89,22 @@ impl Structural for WorldgenContent {
         if *faceted {
             into.u32(soil_angle.cast_unsigned());
             into.u32(rock_angle.cast_unsigned());
+            into.u32(u32::from(plants.is_some()));
+            if let Some(plants) = plants {
+                plants.feed_structural(into);
+            }
         }
     }
 }
 
 impl Identified for WorldgenContent {
-    fn feed_tunable(&self, _: &mut IdentityHasher) {}
+    fn feed_tunable(&self, into: &mut IdentityHasher) {
+        if self.faceted
+            && let Some(plants) = &self.plants
+        {
+            plants.feed_tunable(into);
+        }
+    }
 }
 
 #[cfg(test)]

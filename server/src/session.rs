@@ -245,6 +245,7 @@ pub(crate) fn welcome_to(options: &ServerOptions, tick: u64, actor: u16) -> Welc
         stale_after_ticks: content.players.stale_after_ticks,
         expiry_ticks: content.expiry_ticks(),
         game_time_at_start_ms: options.game_time_at_start_ms,
+        damage_lasts_s: content.world.bash.map_or(0, |bash| bash.damage_lasts_s),
         admissions: admissions(content.devtools.grant, options.habitus_table.player()),
     }
 }

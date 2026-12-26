@@ -53,8 +53,8 @@ use mork_core::movement::{Action, MorkMovementMode, MoveInput, pitch_is_valid};
 use mork_core::panic_hook;
 use mork_core::replica::{MorkLightCheck, MorkLightFrame, MorkLightSample};
 use mork_core::view_choice::{MorkViewSetting, ViewSaid};
-use mork_core::world::ChunkPos;
 use mork_core::world::cone::MorkBounds;
+use mork_core::world::{ChunkPos, ColumnPos};
 
 use crate::actors::{Actors, ContentFailure, MorkContent};
 use crate::beams::MorkBeams;
@@ -66,8 +66,9 @@ use crate::settings::{
     MORK_BUILD_ID_BYTES, MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings,
 };
 use crate::state::{
-    self, Controls, CoreApi, MORK_ACTION_GRAB, MORK_ACTION_LET_GO, MORK_ACTION_NONE, MorkAim, MorkBuild, MorkChunk,
-    MorkConfig, MorkCore, MorkDecline, MorkFootprint, MorkResult, MorkTerrain, MorkView, MorkWalked,
+    self, Controls, CoreApi, MORK_ACTION_GRAB, MORK_ACTION_LET_GO, MORK_ACTION_NONE, MORK_COLUMN_PLANTS, MorkAim,
+    MorkBuild, MorkChunk, MorkColumnPos, MorkConfig, MorkCore, MorkDecline, MorkFootprint, MorkPlantInstance,
+    MorkResult, MorkTerrain, MorkView, MorkWalked,
 };
 use crate::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap};
 use crate::walk_report::{MORK_BUILDS_REPORT_BYTES, MORK_WALK_REPORT_BYTES};
@@ -1645,6 +1646,82 @@ pub unsafe extern "C" fn mork_core_show_cracks(
                 return MorkResult::BadArgument;
             }
             api.show_cracks(std::slice::from_raw_parts(cracks, count as usize))
+        })
+    }
+}
+
+/// Standing trees and loose rocks in faceted chunk column `(cx, cz)`, stored in
+/// `out[0..*out_count]` (at most `MORK_COLUMN_PLANTS` entries), with `*out_ready = 1` when the
+/// owning map square is built and `0` when it was queued for a worker thread and the caller should
+/// ask again on a later frame. On non-faceted worlds writes `*out_count = 0` and `*out_ready = 1`.
+/// Zero allocation on warm squares. `MorkResult_BadArgument` when any out-pointer is null;
+/// `MorkResult_BadState` while no session's world is held.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for writes of
+/// `MORK_COLUMN_PLANTS` entries; `out_count` and `out_ready` null or valid for a write.
+#[must_use = "an error means `out`, `out_count` and `out_ready` were not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_column_plants(
+    core: *mut MorkCore,
+    cx: i32,
+    cz: i32,
+    out: *mut MorkPlantInstance,
+    out_count: *mut u32,
+    out_ready: *mut u8,
+) -> MorkResult {
+    if out.is_null() || out_count.is_null() || out_ready.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, and that `out`, `out_count` and `out_ready` are valid for writes.
+    unsafe {
+        enter(core, |api| {
+            let mut plants = [MorkPlantInstance::default(); MORK_COLUMN_PLANTS];
+            match api.column_plants(ColumnPos::new(cx, cz), &mut plants) {
+                Ok((count, ready)) => {
+                    std::ptr::copy_nonoverlapping(plants.as_ptr(), out, count as usize);
+                    out_count.write(count);
+                    out_ready.write(u8::from(ready));
+                    MorkResult::Ok
+                }
+                Err(error) => error,
+            }
+        })
+    }
+}
+
+/// Drains chunk columns whose standing-plant removal mask changed since the last call into `out`
+/// (up to `cap` entries), writing the number written to `out_count` and setting `*out_overflow`
+/// to 1 when the dirty list overflowed so the caller should reset its plant cache.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` valid for writes of `cap` entries
+/// when `cap > 0`; `out_count` and `out_overflow` non-null and valid for writes.
+#[must_use = "an error means `out`, `out_count` and `out_overflow` were not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_drain_dirty_plant_columns(
+    core: *mut MorkCore,
+    out: *mut MorkColumnPos,
+    cap: u32,
+    out_count: *mut u32,
+    out_overflow: *mut u8,
+) -> MorkResult {
+    if out_count.is_null() || out_overflow.is_null() || (cap > 0 && out.is_null()) {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, and that `out` (`cap` entries), `out_count`, and
+    // `out_overflow` are valid for writes.
+    unsafe {
+        enter(core, |api| {
+            let slice = if cap == 0 { &mut [] } else { std::slice::from_raw_parts_mut(out, cap as usize) };
+            match api.drain_dirty_plant_columns(slice) {
+                Ok((count, overflow)) => {
+                    out_count.write(count);
+                    out_overflow.write(u8::from(overflow));
+                    MorkResult::Ok
+                }
+                Err(error) => error,
+            }
         })
     }
 }

@@ -7,11 +7,12 @@
 
 use crate::actors::position::MorkPosition;
 use crate::content::MorkHabitus;
-use crate::movement::facets::ray::{self, Cast, HitKind};
+use crate::movement::facets::ray::{self, CombinedCast, HitKind};
 use crate::movement::{ActorState, facets};
 use crate::world::block::{AIR, MorkBlockId, MorkBlockTable};
-use crate::world::coords::{ChunkPos, VOXEL_METRES, VoxelPos, local_xyz};
+use crate::world::coords::{CHUNK_EDGE_METRES, ChunkPos, ColumnPos, EDGE, VOXEL_METRES, VoxelPos, local_xyz};
 use crate::world::ground::{self, SLIVER_SIDES, SliverOwner};
+use crate::world::plants::{Plant, PlantId, PlantKind, PlantRules};
 use crate::world::voxel::{PLAYER_WORK, Voxel};
 
 const HALF_VOXEL: f32 = VOXEL_METRES / 2.0;
@@ -64,6 +65,8 @@ pub enum Build {
     Break { at: VoxelPos, look: Look },
     /// Puts `block` at `at`, where there is none.
     Place { at: VoxelPos, block: MorkBlockId, look: Look },
+    /// Strikes a standing plant unarmed on faceted ground.
+    StrikePlant { plant: PlantId, look: Look },
 }
 
 /// What a build does, without where: what an actor's last build is told to others as (`protocol::ActorWire`),
@@ -78,22 +81,31 @@ impl Build {
     /// What it does.
     pub const fn kind(&self) -> BuildKind {
         match self {
-            Self::Break { .. } => BuildKind::Break,
+            Self::Break { .. } | Self::StrikePlant { .. } => BuildKind::Break,
             Self::Place { .. } => BuildKind::Place,
         }
     }
 
-    /// The voxel it changes.
+    /// The voxel it changes (for `StrikePlant`, packs `(column.x, cell, column.z)`).
     pub const fn at(&self) -> VoxelPos {
         match *self {
             Self::Break { at, .. } | Self::Place { at, .. } => at,
+            Self::StrikePlant { plant, .. } => VoxelPos::new(plant.column.x, plant.cell as i32, plant.column.z),
+        }
+    }
+
+    /// The standing plant it strikes, if any.
+    pub const fn plant(&self) -> Option<PlantId> {
+        match *self {
+            Self::StrikePlant { plant, .. } => Some(plant),
+            Self::Break { .. } | Self::Place { .. } => None,
         }
     }
 
     /// The look it was aimed along.
     pub const fn look(&self) -> Look {
         match *self {
-            Self::Break { look, .. } | Self::Place { look, .. } => look,
+            Self::Break { look, .. } | Self::Place { look, .. } | Self::StrikePlant { look, .. } => look,
         }
     }
 }
@@ -205,6 +217,9 @@ pub fn judge<'a>(
     block: impl Fn(VoxelPos) -> Option<MorkBlockId>,
     mut actors: impl Iterator<Item = (&'a MorkHabitus, &'a ActorState)>,
 ) -> Result<MorkBlockId, Denied> {
+    if matches!(build, Build::StrikePlant { .. }) {
+        return Err(Denied::Empty);
+    }
     let at = build.at();
     // A voxel past the actor's reach is out of it, whatever else would be said of it.
     let unless_too_far = |reason| if reaches(habitus, actor, at) { reason } else { Denied::OutOfReach };
@@ -227,7 +242,7 @@ pub fn judge<'a>(
             Err(Denied::Floating)
         }
         Build::Place { block, .. } if aimed().is_some_and(|aim| aim.before == Some(at)) => Ok(block),
-        Build::Break { .. } | Build::Place { .. } => Err(unless_too_far(Denied::Unseen)),
+        Build::Break { .. } | Build::Place { .. } | Build::StrikePlant { .. } => Err(unless_too_far(Denied::Unseen)),
     }
 }
 
@@ -258,12 +273,18 @@ pub struct Aim {
     pub mark_high: [i8; 3],
     /// Whether the aim outline should also draw through intervening ground so a slope does not hide it.
     pub mark_over: bool,
+    /// When `Some`, the ray hit a standing plant strictly ahead of any block; `breaking()` yields
+    /// `Build::StrikePlant`, and voxel break/place is suppressed.
+    pub plant: Option<PlantId>,
 }
 
 impl Aim {
-    /// The build that breaks what is aimed at.
+    /// The build that breaks or strikes what is aimed at.
     pub const fn breaking(&self) -> Build {
-        Build::Break { at: self.hit, look: self.look }
+        match self.plant {
+            Some(plant) => Build::StrikePlant { plant, look: self.look },
+            None => Build::Break { at: self.hit, look: self.look },
+        }
     }
 
     /// The build that places `block` against what is aimed at, where there is room for it.
@@ -304,7 +325,16 @@ pub fn aim(
     loop {
         let at = VoxelPos::new(voxel[0], voxel[1], voxel[2]);
         if table.solid(block(at)?) {
-            return Some(Aim { hit: at, before, side, look, mark_low: [0; 3], mark_high: [0; 3], mark_over: false });
+            return Some(Aim {
+                hit: at,
+                before,
+                side,
+                look,
+                mark_low: [0; 3],
+                mark_high: [0; 3],
+                mark_over: false,
+                plant: None,
+            });
         }
         let axis = (0..3).min_by(|&a, &b| next[a].total_cmp(&next[b])).expect("three axes");
         if next[axis] > reach {
@@ -496,10 +526,23 @@ pub fn aim_faceted(
     voxel: impl Fn(VoxelPos) -> Option<Voxel>,
 ) -> Option<Aim> {
     let eye = eyes(habitus, feet)?;
-    let Cast::Hit(hit) = ray::cast_with_marks(&eye, look.parts(), habitus.reach, ground, |at| {
+    let hit = match ray::cast_with_plants(&eye, look.parts(), habitus.reach, ground, |at| {
         voxel(at).map(|v| ground::voxel_mark(v, table))
-    }) else {
-        return None;
+    }) {
+        CombinedCast::Plant(ph) => {
+            return Some(Aim {
+                hit: VoxelPos::new(ph.id.column.x, i32::from(ph.id.cell), ph.id.column.z),
+                before: None,
+                side: None,
+                look,
+                mark_low: [1; 3],
+                mark_high: [0; 3],
+                mark_over: false,
+                plant: Some(ph.id),
+            });
+        }
+        CombinedCast::Voxel(hit) => hit,
+        CombinedCast::Miss | CombinedCast::Unheld(_) | CombinedCast::UnheldPlant => return None,
     };
     let is_sliver = unmarked_sliver(hit.voxel, table, ground, &voxel)?;
     let (raw_before, side, aimed_ground) = if let Ok(target) = target_from_hit(hit, is_sliver, ground) {
@@ -547,7 +590,7 @@ pub fn aim_faceted(
         // Refused dig (e.g. an unheld neighbour chunk): empty range suppresses the dig outline.
         Err(_) => ([1; 3], [0; 3], false),
     };
-    Some(Aim { hit: hit.voxel, before, side, look, mark_low, mark_high, mark_over })
+    Some(Aim { hit: hit.voxel, before, side, look, mark_low, mark_high, mark_over, plant: None })
 }
 
 impl EditPlan {
@@ -576,6 +619,9 @@ pub fn plan_faceted<'a>(
     voxel: impl Fn(VoxelPos) -> Option<Voxel>,
     actors: impl Iterator<Item = (&'a MorkHabitus, &'a ActorState)>,
 ) -> Result<EditPlan, Denied> {
+    if matches!(build, Build::StrikePlant { .. }) {
+        return Err(Denied::Unseen);
+    }
     let at = build.at();
     let unless_too_far = |reason| if reaches(habitus, actor, at) { reason } else { Denied::OutOfReach };
 
@@ -594,9 +640,9 @@ pub fn plan_faceted<'a>(
 
     let cast = || {
         let Some(eye) = eyes(habitus, &actor.position) else {
-            return Cast::Miss;
+            return CombinedCast::Miss;
         };
-        ray::cast_with_marks(&eye, build.look().parts(), habitus.reach, ground, |p| {
+        ray::cast_with_plants(&eye, build.look().parts(), habitus.reach, ground, |p| {
             voxel(p).map(|v| ground::voxel_mark(v, table))
         })
     };
@@ -608,6 +654,105 @@ pub fn plan_faceted<'a>(
         Build::Place { block, .. } => {
             plan_place_faceted(at, block, at_solid, table, ground, &voxel, cast, &unless_too_far, actors)
         }
+        Build::StrikePlant { .. } => Err(Denied::Unseen),
+    }
+}
+
+/// Whether `plant`'s solid cylinder has any point within `habitus.reach` metres of `eye`.
+#[allow(clippy::cast_precision_loss, reason = "chunk-local facet offsets fit cleanly in f64")]
+fn reaches_plant(habitus: &MorkHabitus, eye: &MorkPosition, plant: Plant, kind: &PlantKind) -> bool {
+    let inv_metre = 1.0_f64 / f64::from(facets::METRE);
+    let chunk_u = i64::try_from(EDGE).expect("EDGE fits i64") * i64::from(facets::VOXEL);
+    let origin_u = eye.chunk.map(|c| i64::from(c) * chunk_u);
+    let [plant_x, plant_z] = plant.centre_units();
+    let pcx = (plant_x - origin_u[0]) as f64 * inv_metre;
+    let pcz = (plant_z - origin_u[2]) as f64 * inv_metre;
+    let base_y = (plant.base_y_units(kind) - origin_u[1]) as f64 * inv_metre;
+    let top_y = (plant.top_y_units(kind) - origin_u[1]) as f64 * inv_metre;
+    let radius = f64::from(kind.radius_units()) * inv_metre;
+    let dx = f64::from(eye.offset[0]) - pcx;
+    let dz = f64::from(eye.offset[2]) - pcz;
+    let horiz = (dx.hypot(dz) - radius).max(0.0);
+    let ey = f64::from(eye.offset[1]);
+    let vert = if ey < base_y {
+        base_y - ey
+    } else if ey > top_y {
+        ey - top_y
+    } else {
+        0.0
+    };
+    let reach = f64::from(habitus.reach);
+    horiz * horiz + vert * vert <= reach * reach
+}
+
+/// Whether any plant standing in `column` could lie within `habitus.reach` metres of `eye` on the
+/// level plane, using the largest cylinder radius among `rules.kinds`. Checked before looking up
+/// `column` so a distant `StrikePlant` cannot queue map squares for arbitrary columns.
+#[allow(clippy::cast_precision_loss, reason = "chunk-local column deltas fit cleanly in f64")]
+fn reaches_plant_column(habitus: &MorkHabitus, eye: &MorkPosition, column: ColumnPos, rules: &PlantRules) -> bool {
+    let max_radius = rules.kinds.iter().map(|kind| kind.radius_units()).max().unwrap_or(0);
+    let limit = f64::from(habitus.reach) + f64::from(max_radius) / f64::from(facets::METRE);
+    if !(limit.is_finite() && limit >= 0.0) {
+        return false;
+    }
+    let edge = f64::from(CHUNK_EDGE_METRES);
+    let min_x = (i64::from(column.x) - i64::from(eye.chunk[0])) as f64 * edge;
+    let max_x = min_x + edge;
+    let min_z = (i64::from(column.z) - i64::from(eye.chunk[2])) as f64 * edge;
+    let max_z = min_z + edge;
+    let ex = f64::from(eye.offset[0]);
+    let ez = f64::from(eye.offset[2]);
+    let dx = if ex < min_x {
+        min_x - ex
+    } else if ex > max_x {
+        ex - max_x
+    } else {
+        0.0
+    };
+    let dz = if ez < min_z {
+        min_z - ez
+    } else if ez > max_z {
+        ez - max_z
+    } else {
+        0.0
+    };
+    dx <= limit && dz <= limit && dx * dx + dz * dz <= limit * limit
+}
+
+/// Validates an unarmed strike against standing plant `plant` along `look` on faceted ground,
+/// returning the standing [`Plant`] when the ray meets it first within `habitus.reach`.
+pub fn judge_strike_plant(
+    habitus: &MorkHabitus,
+    table: &MorkBlockTable,
+    plant: PlantId,
+    look: Look,
+    actor: &ActorState,
+    ground: &impl facets::Ground,
+    voxel: impl Fn(VoxelPos) -> Option<Voxel>,
+) -> Result<Plant, Denied> {
+    let Some(rules) = ground.plant_rules() else {
+        return Err(Denied::Empty);
+    };
+    let Some(eye) = eyes(habitus, &actor.position) else {
+        return Err(Denied::OutOfReach);
+    };
+    if !reaches_plant_column(habitus, &eye, plant.column, rules) {
+        return Err(Denied::OutOfReach);
+    }
+    let Some(col) = ground.plant_column(plant.column) else {
+        return Err(Denied::NotHeld);
+    };
+    let Some((_, found)) = col.iter(plant.column).find(|&(id, _)| id == plant) else {
+        return Err(Denied::Empty);
+    };
+    let kind = rules.kind(found.kind);
+    let unless_too_far = |reason| if reaches_plant(habitus, &eye, found, kind) { reason } else { Denied::OutOfReach };
+    match ray::cast_with_plants(&eye, look.parts(), habitus.reach, ground, |p| {
+        voxel(p).map(|v| ground::voxel_mark(v, table))
+    }) {
+        CombinedCast::Plant(hit) if hit.id == plant => Ok(found),
+        CombinedCast::Unheld(_) | CombinedCast::UnheldPlant => Err(unless_too_far(Denied::NotHeld)),
+        CombinedCast::Voxel(_) | CombinedCast::Plant(_) | CombinedCast::Miss => Err(unless_too_far(Denied::Unseen)),
     }
 }
 
@@ -679,16 +824,18 @@ fn plan_break_faceted(
     table: &MorkBlockTable,
     ground: &impl facets::Ground,
     voxel: &impl Fn(VoxelPos) -> Option<Voxel>,
-    cast: impl FnOnce() -> Cast,
+    cast: impl FnOnce() -> CombinedCast,
     unless_too_far: &impl Fn(Denied) -> Denied,
 ) -> Result<EditPlan, Denied> {
     if !at_solid && !at_sliver {
         return Err(Denied::Empty);
     }
     match cast() {
-        Cast::Unheld(_) => return Err(unless_too_far(Denied::NotHeld)),
-        Cast::Hit(hit) if hit.voxel == at => {}
-        Cast::Miss | Cast::Hit(_) => return Err(unless_too_far(Denied::Unseen)),
+        CombinedCast::Unheld(_) | CombinedCast::UnheldPlant => return Err(unless_too_far(Denied::NotHeld)),
+        CombinedCast::Voxel(hit) if hit.voxel == at => {}
+        CombinedCast::Miss | CombinedCast::Voxel(_) | CombinedCast::Plant(_) => {
+            return Err(unless_too_far(Denied::Unseen));
+        }
     }
     expand_dig_faceted(at, table, ground, voxel)
 }
@@ -701,7 +848,7 @@ fn plan_place_faceted<'a>(
     table: &MorkBlockTable,
     ground: &impl facets::Ground,
     voxel: &impl Fn(VoxelPos) -> Option<Voxel>,
-    cast: impl FnOnce() -> Cast,
+    cast: impl FnOnce() -> CombinedCast,
     unless_too_far: &impl Fn(Denied) -> Denied,
     mut actors: impl Iterator<Item = (&'a MorkHabitus, &'a ActorState)>,
 ) -> Result<EditPlan, Denied> {
@@ -726,9 +873,9 @@ fn plan_place_faceted<'a>(
     }
 
     let hit = match cast() {
-        Cast::Unheld(_) => return Err(unless_too_far(Denied::NotHeld)),
-        Cast::Miss => return Err(unless_too_far(Denied::Unseen)),
-        Cast::Hit(hit) => hit,
+        CombinedCast::Unheld(_) | CombinedCast::UnheldPlant => return Err(unless_too_far(Denied::NotHeld)),
+        CombinedCast::Miss | CombinedCast::Plant(_) => return Err(unless_too_far(Denied::Unseen)),
+        CombinedCast::Voxel(hit) => hit,
     };
     let hit_sliver = unmarked_sliver(hit.voxel, table, ground, voxel).ok_or(Denied::NotHeld)?;
     let target = target_from_hit(hit, hit_sliver, ground)?;
@@ -1054,6 +1201,7 @@ mod tests {
                 mark_low: [0; 3],
                 mark_high: [0; 3],
                 mark_over: false,
+                plant: None,
             }
         );
         let down = aim(&eye, look([0.0, -2.0, 0.0]), 4.0, &table(), world(&[[0, -1, 0]])).expect("the ground");
@@ -1128,6 +1276,7 @@ mod tests {
                 mark_low: [0; 3],
                 mark_high: [0; 3],
                 mark_over: false,
+                plant: None,
             }
         );
     }
@@ -1137,16 +1286,26 @@ mod tests {
 
         use super::*;
         use crate::movement::facets::{CELL_VOXELS, ChunkGround, NODES, NODES_A_SIDE};
+        use crate::world::ColumnPos;
         use crate::world::chunk::{Blocks, air};
 
         struct TestGround {
             chunks: BTreeMap<ChunkPos, (ChunkGround, Box<Blocks>)>,
             table: MorkBlockTable,
+            rules: Option<crate::world::plants::PlantRules>,
+            plants: BTreeMap<ColumnPos, crate::world::plants::ColumnPlants>,
+            cold_plants: std::collections::BTreeSet<ColumnPos>,
         }
 
         impl TestGround {
             fn new(table: &MorkBlockTable) -> Self {
-                Self { chunks: BTreeMap::new(), table: *table }
+                Self {
+                    chunks: BTreeMap::new(),
+                    table: *table,
+                    rules: None,
+                    plants: BTreeMap::new(),
+                    cold_plants: std::collections::BTreeSet::new(),
+                }
             }
 
             fn add_chunk(&mut self, pos: ChunkPos, ground_block: MorkBlockId, depth_fn: impl Fn(i32, i32, i32) -> i32) {
@@ -1196,6 +1355,17 @@ mod tests {
         impl facets::Ground for TestGround {
             fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
                 self.chunks.get(&at).map(|(cg, _)| cg)
+            }
+
+            fn plant_rules(&self) -> Option<&crate::world::plants::PlantRules> {
+                self.rules.as_ref()
+            }
+
+            fn plant_column(&self, at: ColumnPos) -> Option<crate::world::plants::ColumnPlants> {
+                if self.cold_plants.contains(&at) {
+                    return None;
+                }
+                Some(self.plants.get(&at).copied().unwrap_or(crate::world::plants::ColumnPlants::EMPTY))
             }
         }
 
@@ -1583,6 +1753,123 @@ mod tests {
                 refused_aim.mark_high,
             );
             assert!(!refused_aim.mark_over, "refused dig does not draw over ground");
+        }
+
+        #[test]
+        fn nearer_trunk_blocks_voxel_aim_and_plan_and_judge_strike_plant() {
+            use crate::content::Toughness;
+            use crate::world::map::Q;
+            use crate::world::plants::{ColumnPlants, Plant, PlantId, PlantKind, PlantRules, PlantShape};
+
+            let tbl = table();
+            let mut world = TestGround::new(&tbl);
+            let c0 = ChunkPos::new(0, 0, 0);
+            // Flat floor at y = 2 voxels (1.0 m): y <= 1 filled, y >= 2 air.
+            world.add_chunk(c0, stone(), |_x, y, _z| 256 * (2 - y));
+            world.rules = Some(PlantRules {
+                kinds: vec![PlantKind {
+                    shape: PlantShape::PineLow,
+                    radius_mm: 300,
+                    height_mm: 6_000,
+                    tree: true,
+                    toughness: Toughness { threshold: 6, durability: 80 },
+                }],
+                countries: Vec::new(),
+            });
+
+            let h = habitus();
+            let actor = standing_at([2, 2, 4]); // feet at x = 1.25 m, y = 1.0 m, z = 2.25 m
+            let eye = eyes(&h, &actor.position).unwrap();
+            #[allow(clippy::cast_possible_truncation, reason = "small test coordinates")]
+            let eye_y_vox = (eye.offset[1] / 0.5).floor() as i32;
+            let wall = VoxelPos::new(7, eye_y_vox, 4); // x = 3.5..4.0 m (2.25 m ahead of eye)
+            world.set_voxel(wall, Voxel::new(brick(), PLAYER_WORK).unwrap());
+
+            #[allow(clippy::cast_possible_truncation, reason = "small test coordinates")]
+            let m_to_q = |m: f64| (m * f64::from(2 * i32::from(Q as u16))).round() as i64;
+            let trunk_col = ColumnPos::new(0, 0);
+            let trunk_id = PlantId::new(trunk_col, 1);
+            let trunk = Plant {
+                at: [m_to_q(2.3), m_to_q(2.25)], // front face at x = 2.0 m (0.75 m ahead of eye)
+                height: m_to_q(1.0),
+                steep: 0,
+                kind: 0,
+                large: false,
+                look: 0,
+            };
+            let mut col_plants = ColumnPlants::EMPTY;
+            col_plants.plants[usize::from(trunk_id.cell)] = Some(trunk);
+            world.plants.insert(trunk_col, col_plants);
+
+            let dir = look([1.0, 0.0, 0.0]);
+
+            // 1. Aiming at the wall behind the trunk hits the trunk instead, with no voxel outline.
+            let aimed =
+                aim_faceted(&h, &tbl, &actor.position, dir, &world, |p| world.voxel(p)).expect("aims at nearer trunk");
+            assert_eq!(aimed.plant, Some(trunk_id));
+            assert_eq!(aimed.before, None);
+            assert_eq!(aimed.side, None);
+            assert!(
+                (0..3).all(|axis| aimed.mark_high[axis] < aimed.mark_low[axis]),
+                "plant aim emits an empty voxel outline"
+            );
+            assert_eq!(aimed.breaking(), Build::StrikePlant { plant: trunk_id, look: aimed.look });
+
+            // 2. Nearer trunk blocks breaking and placing against the wall behind it.
+            let break_behind = Build::Break { at: wall, look: dir };
+            assert_eq!(
+                plan_faceted(&h, &tbl, break_behind, &actor, &world, |p| world.voxel(p), std::iter::once((&h, &actor))),
+                Err(Denied::Unseen),
+                "nearer trunk must block voxel break behind it"
+            );
+            let place_behind = Build::Place { at: VoxelPos::new(6, eye_y_vox, 4), block: brick(), look: dir };
+            assert_eq!(
+                plan_faceted(&h, &tbl, place_behind, &actor, &world, |p| world.voxel(p), std::iter::once((&h, &actor))),
+                Err(Denied::Unseen),
+                "nearer trunk must block voxel place behind it"
+            );
+
+            // 3. `judge_strike_plant` admits clear strike, rejects nearer voxel, out-of-reach, removed, and cold column.
+            assert_eq!(
+                judge_strike_plant(&h, &tbl, trunk_id, dir, &actor, &world, |p| world.voxel(p)),
+                Ok(trunk),
+                "clear strike on standing trunk succeeds"
+            );
+
+            // Nearer voxel at x = 1.5..2.0 m (in front of trunk at x = 2.0 m) blocks the strike.
+            let front = VoxelPos::new(3, eye_y_vox, 4);
+            world.set_voxel(front, Voxel::new(brick(), PLAYER_WORK).unwrap());
+            assert_eq!(
+                judge_strike_plant(&h, &tbl, trunk_id, dir, &actor, &world, |p| world.voxel(p)),
+                Err(Denied::Unseen),
+                "nearer voxel must block plant strike"
+            );
+            world.set_voxel(front, Voxel::new(AIR, PLAYER_WORK).unwrap());
+
+            // Actor far away cannot reach the trunk.
+            let far = standing_at([14, 2, 14]);
+            assert_eq!(
+                judge_strike_plant(&h, &tbl, trunk_id, look([-1.0, 0.0, -1.0]), &far, &world, |p| world.voxel(p)),
+                Err(Denied::OutOfReach),
+                "distant trunk is out of reach"
+            );
+
+            // Cold plant column returns NotHeld.
+            world.cold_plants.insert(trunk_col);
+            assert_eq!(
+                judge_strike_plant(&h, &tbl, trunk_id, dir, &actor, &world, |p| world.voxel(p)),
+                Err(Denied::NotHeld),
+                "unheld plant column returns NotHeld"
+            );
+            world.cold_plants.remove(&trunk_col);
+
+            // Removed plant returns Empty.
+            world.plants.insert(trunk_col, ColumnPlants::EMPTY);
+            assert_eq!(
+                judge_strike_plant(&h, &tbl, trunk_id, dir, &actor, &world, |p| world.voxel(p)),
+                Err(Denied::Empty),
+                "removed plant returns Empty"
+            );
         }
     }
 }

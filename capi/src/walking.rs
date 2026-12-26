@@ -237,6 +237,11 @@ impl Walking {
         self.predictor.entry(seq).map(|entry| entry.build.at().chunk())
     }
 
+    /// Active 4-bit speculative plant removal mask for `column` (`Predictor::predicted_plant_mask`).
+    pub fn predicted_plant_mask(&self, column: mork_core::world::ColumnPos) -> u8 {
+        self.predictor.predicted_plant_mask(column)
+    }
+
     /// Syncs the replica's shown slots with the entries currently writing the view, and updates the
     /// shown-slot high-water mark, wait counts/durations, and overlay/remesh job counts in
     /// `MorkBuildCounts`.

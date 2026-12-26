@@ -391,8 +391,12 @@ fn pushed_target_with(
         in_sight,
         reset_sample: false,
         held: false,
+        blocked_plant: None,
     };
-    arena.sim.bash_target(&stepped, Blocked, 10)
+    match arena.sim.bash_target(&stepped, Blocked, super::PlantAhead::Unchecked, 10) {
+        Some(super::BashTarget::Block(at)) => Some(at),
+        _ => None,
+    }
 }
 
 /// A hunter on the arena's centre beside a wall of wood a voxel to its side, along the x axis.
@@ -1201,8 +1205,9 @@ fn stuck_states(arena: &mut Arena, mob: ActorHandle, place: [f32; 3], in_sight: 
             in_sight,
             reset_sample,
             held,
+            blocked_plant: None,
         };
-        arena.sim.hunter_state(mob, &stepped, 30)
+        arena.sim.hunter_state(mob, &stepped, 30).0
     })
 }
 
@@ -1771,7 +1776,7 @@ fn faceted_multi_voxel_dig_and_bash_clear_owned_slivers_atomically() {
 
     // Part A: With store capacity = 1, breaking `owner` + `sliver` across 2 unedited chunks MUST fail
     // atomically without mutating either chunk.
-    arena.sim.bashing.as_mut().expect("new-ground zombies bash").due.push(owner);
+    arena.sim.bashing.as_mut().expect("new-ground zombies bash").due.push(super::BashTarget::Block(owner));
     arena.sim.break_due(&arena.shared);
     assert_eq!(arena.sim.store.edited_chunks(), 0, "StoreFull must reject cross-border break atomically");
     assert_eq!(arena.sim.store.voxel(owner), owner_before, "owner unchanged on atomic StoreFull");
@@ -1800,7 +1805,7 @@ fn faceted_multi_voxel_dig_and_bash_clear_owned_slivers_atomically() {
         .collect();
     assert!(expected_slivers.contains(&sliver));
 
-    arena.sim.bashing.as_mut().expect("new-ground zombies bash").due.push(owner);
+    arena.sim.bashing.as_mut().expect("new-ground zombies bash").due.push(super::BashTarget::Block(owner));
     arena.sim.break_due(&arena.shared);
     assert_eq!(arena.sim.store.voxel(owner).block(), AIR, "owner cleared to AIR");
     for s in expected_slivers {
@@ -1829,6 +1834,15 @@ fn faceted_multi_voxel_dig_and_bash_clear_owned_slivers_atomically() {
     assert_eq!(arena.sim.store.voxel(owner).block(), AIR, "primary voxel unchanged when plan rejected");
 
     // Part D: `rejoin_state_faceted` rescues a character trapped inside a placed block onto solid ground.
+    assert_rejoin_rescues_placed_block(&mut arena, &options, owner, solid_voxel);
+}
+
+fn assert_rejoin_rescues_placed_block(
+    arena: &mut Arena,
+    options: &crate::ServerOptions,
+    owner: VoxelPos,
+    solid_voxel: Voxel,
+) {
     let mut placed_plan = mork_core::build::EditPlan::default();
     let above = VoxelPos::new(owner.x, owner.y + 1, owner.z);
     placed_plan.edits[0] = Some(mork_core::build::VoxelEdit { at: owner, voxel: solid_voxel });
@@ -1850,7 +1864,14 @@ fn faceted_multi_voxel_dig_and_bash_clear_owned_slivers_atomically() {
         grounded: true,
         ..ActorState::default()
     };
-    let rescued = crate::actors::rejoin_state_faceted(trapped, &player_reach, &arena.sim.store, &options.blocks);
+    let rescued = crate::actors::rejoin_state_faceted(
+        trapped,
+        &player_reach,
+        &arena.sim.store,
+        &options.blocks,
+        options.plants.as_deref(),
+        Some(&arena.sim.plant_removals),
+    );
     let mut cells = mork_core::movement::facets::Cells::new(player_reach.limit());
     assert!(
         !mork_core::movement::facets::overlaps_solid(
@@ -2120,22 +2141,29 @@ fn check_faceted_sliver_toughness(
         in_sight: false,
         reset_sample: false,
         held: false,
+        blocked_plant: None,
     };
-    assert_eq!(arena.sim.bash_target(&stepped_cliff, Blocked, 10), Some(owner));
+    assert_eq!(
+        arena.sim.bash_target(&stepped_cliff, Blocked, super::PlantAhead::Unchecked, 10),
+        Some(super::BashTarget::Block(owner))
+    );
     let in_sight_cliff = Stepped {
         place: MorkPosition { chunk: [0, 0, 0], offset: [4.65, 4.0, 4.25] },
         in_sight: true,
         ..stepped_cliff
     };
-    assert_eq!(arena.sim.bash_target(&in_sight_cliff, Blocked, 10), Some(owner));
+    assert_eq!(
+        arena.sim.bash_target(&in_sight_cliff, Blocked, super::PlantAhead::Unchecked, 10),
+        Some(super::BashTarget::Block(owner))
+    );
 
     let wood_owner = VoxelPos::new(9, 10, 8);
     install_faceted_field(arena, &[-1..=1, -1..=1, -1..=1], cliff_depth, |wx, wy, wz| {
         if (wx, wy, wz) == (9, 10, 8) { wood } else { brick }
     });
     assert_eq!(
-        arena.sim.bash_target(&stepped_cliff, Blocked, 10),
-        Some(wood_owner),
+        arena.sim.bash_target(&stepped_cliff, Blocked, super::PlantAhead::Unchecked, 10),
+        Some(super::BashTarget::Block(wood_owner)),
         "hopeless brick sliver must rank last behind breakable wood sliver owner {wood_owner:?}"
     );
 }
@@ -2155,7 +2183,11 @@ fn check_faceted_way_down(arena: &mut Arena, z_kind: u8, dirt: MorkBlockId) {
     assert!(frac_y > 0.05 && frac_y < 0.95, "fixture stands mid-voxel on slope (frac_y={frac_y})");
     let buried_below = mid_actor.position.moved([0.0, -2.0, 0.0]).expect("in world");
     let mut found_closed = Vec::new();
-    between(&z_habitus, &mid_actor.position, &buried_below, &arena.sim.residency, Some(&mut cells), |v| {
+    let mut facet = super::super::states::FacetQuery {
+        cells: &mut cells,
+        ground: crate::sim::FacetGround::bare(&arena.sim.residency),
+    };
+    between(&z_habitus, &mid_actor.position, &buried_below, &arena.sim.residency, Some(&mut facet), |v| {
         found_closed.push(v);
     });
     assert!(!found_closed.is_empty(), "closed faceted slope at mid-voxel height must report bearing voxels");
@@ -2166,7 +2198,7 @@ fn check_faceted_way_down(arena: &mut Arena, z_kind: u8, dirt: MorkBlockId) {
             &mid_actor,
             &buried_below,
             &arena.sim.residency,
-            Some(&mut cells),
+            Some(&mut facet),
         )
         .forward,
         0,
@@ -2180,7 +2212,7 @@ fn check_faceted_way_down(arena: &mut Arena, z_kind: u8, dirt: MorkBlockId) {
             &mid_actor,
             &buried_below,
             &arena.sim.residency,
-            Some(&mut cells),
+            Some(&mut facet),
         )
         .forward,
         0,
@@ -2201,6 +2233,10 @@ fn check_faceted_way_down(arena: &mut Arena, z_kind: u8, dirt: MorkBlockId) {
         ..ActorState::default()
     };
     let pit_place = MorkPosition { chunk: [0, 0, 0], offset: [3.05, 2.5, 4.25] };
+    let mut facet = super::super::states::FacetQuery {
+        cells: &mut cells,
+        ground: crate::sim::FacetGround::bare(&arena.sim.residency),
+    };
     assert_ne!(
         super::super::states::straight_to_remembered(
             &z_habitus,
@@ -2208,7 +2244,7 @@ fn check_faceted_way_down(arena: &mut Arena, z_kind: u8, dirt: MorkBlockId) {
             &rim_actor,
             &pit_place,
             &arena.sim.residency,
-            Some(&mut cells),
+            Some(&mut facet),
         )
         .forward,
         0,
@@ -2222,7 +2258,7 @@ fn check_faceted_way_down(arena: &mut Arena, z_kind: u8, dirt: MorkBlockId) {
             &rim_actor,
             &pit_place,
             &arena.sim.residency,
-            Some(&mut cells),
+            Some(&mut facet),
         )
         .forward,
         0,
@@ -2289,7 +2325,7 @@ fn faceted_bash_dig_uses_shared_expansion_and_refuses_missing_neighbour_chunk() 
 
     let before_voxel = arena.sim.residency.voxel(edge_voxel).expect("edge voxel resident");
     let before_refused = arena.stats().bash_breaks_refused;
-    arena.sim.bashing.as_mut().expect("new-ground zombies bash").due.push(edge_voxel);
+    arena.sim.bashing.as_mut().expect("new-ground zombies bash").due.push(super::BashTarget::Block(edge_voxel));
     arena.sim.break_due(&arena.shared);
     assert_eq!(arena.sim.store.edited_chunks(), 0, "missing neighbour chunk must refuse entire bash dig");
     assert_eq!(arena.sim.residency.voxel(edge_voxel), Some(before_voxel), "edge voxel must stay untouched");
@@ -2299,7 +2335,7 @@ fn faceted_bash_dig_uses_shared_expansion_and_refuses_missing_neighbour_chunk() 
     // rule, clearing both the sliver and its solid owner atomically.
     assert_eq!(sliver_owner(&arena.sim.residency, sliver), SliverOwner::Owned(owner));
     assert_ne!(arena.sim.store.voxel(owner).block(), AIR);
-    arena.sim.bashing.as_mut().expect("bashing").due.push(sliver);
+    arena.sim.bashing.as_mut().expect("bashing").due.push(super::BashTarget::Block(sliver));
     arena.sim.break_due(&arena.shared);
     assert_eq!(arena.sim.store.voxel(owner).block(), AIR, "breaking a sliver must clear its solid owner");
     let (slx, sly, slz) = local_xyz(sliver.index());

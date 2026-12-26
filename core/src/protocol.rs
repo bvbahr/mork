@@ -67,7 +67,9 @@ use bytes::BufMut;
 use crate::actors::position::MorkPosition;
 use crate::announcement::MorkAnnouncement;
 use crate::build::{Build, BuildKind, Denied, Look};
-use crate::content::{MAX_SERVER_ACTORS, MAX_SHARED_CONTENT_BYTES, MAX_STALE_AFTER_TICKS, MAX_TICK_HZ};
+use crate::content::{
+    MAX_DAMAGE_LASTS_S, MAX_SERVER_ACTORS, MAX_SHARED_CONTENT_BYTES, MAX_STALE_AFTER_TICKS, MAX_TICK_HZ,
+};
 use crate::identity::{MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::movement::{
     Action, ActorState, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, pitch_is_valid,
@@ -77,7 +79,7 @@ use crate::world::block::{Facing, MORK_SHAPE_LADDER_LAST};
 use crate::world::codec::MAX_ENCODED_BYTES;
 use crate::world::coords::{ChunkPos, ColumnPos, VoxelPos};
 use crate::world::hash::source_digest;
-use crate::world::sky::{ColumnState, MAX_HEIGHTS_BYTES};
+use crate::world::sky::{ColumnState, MAX_COLUMN_PAYLOAD_BYTES};
 use crate::world::slope::MAX_RUN;
 use crate::world::store::ChunkState;
 
@@ -89,7 +91,7 @@ pub use cracks::{
 };
 pub use edits::{
     ChunkEntry, ChunkSection, ColumnEntry, ColumnSection, EditsEncoder, EditsRecord, MAX_SECTION_EDITS,
-    chunk_section_bytes, column_section_bytes, edits_in, fold_check,
+    PLANT_SECTION_BYTES, PlantSection, chunk_section_bytes, column_section_bytes, edits_in, fold_check,
 };
 
 /// Which protocol this core speaks: a digest of the source that lays its messages out, derived by
@@ -176,7 +178,7 @@ const DIGEST_BYTES: usize = CHUNK_POS_BYTES + STATE_BYTES;
 const COLUMN_DIGEST_BYTES: usize = COLUMN_POS_BYTES + STATE_BYTES;
 /// A column state's payload length: the heights are far fewer bytes than a chunk, so sixteen bits.
 const HEIGHTS_LEN_BYTES: usize = 2;
-const _: () = assert!(MAX_HEIGHTS_BYTES <= u16::MAX as usize);
+const _: () = assert!(MAX_COLUMN_PAYLOAD_BYTES <= u16::MAX as usize);
 
 /// The most digests one `Digests` carries: what fits a datagram. A `ColumnDigests` carries as many,
 /// its digests being no larger.
@@ -542,6 +544,11 @@ pub enum BuildOutcome {
     /// Every build of seq `first..=last` that the pilot held was refused on receipt and is not
     /// built.
     Refused { first: u32, last: u32 },
+    /// An unarmed strike damaged a standing plant without felling it (`stage` is 1..=3). Carries
+    /// no chunk version and no predicted removal.
+    Struck { seq: u32, stage: u8 },
+    /// An unarmed strike felled a standing plant; its column is at `column_version` after it.
+    Felled { seq: u32, column_version: u32 },
 }
 
 /// One actor as the server tells it.
@@ -754,6 +761,9 @@ pub enum Message {
         /// The game time at the sim's tick 0, in game milliseconds since the world began: with the
         /// shared content's day (`world::day`), the time and the sky of every tick.
         game_time_at_start_ms: u64,
+        /// Seconds after the last hit until plant damage wears off (`world.bash.damage_lasts_s`), at most
+        /// `MAX_DAMAGE_LASTS_S`, or `0` where the server declares no `world.bash`.
+        damage_lasts_s: u32,
         /// Whether the server admits each movement mode for the player, by the mode's value, and why
         /// not when it does not: the client offers what it may ask for, so it need not ask to learn.
         admissions: [MorkModeAdmission; MOVEMENT_MODES],
@@ -949,7 +959,7 @@ impl Tag {
             Self::WantColumn | Self::UnwantColumn => COLUMN_POS_BYTES,
             Self::ColumnRefused => COLUMN_POS_BYTES + 1,
             Self::ColumnState => COLUMN_POS_BYTES + STATE_BYTES + HEIGHTS_LEN_BYTES,
-            Self::Welcome => 4 + 1 + 8 + 8 + 2 + 4 + 4 + 1 + 8 + MOVEMENT_MODES,
+            Self::Welcome => 4 + 1 + 8 + 8 + 2 + 4 + 4 + 1 + 8 + 4 + MOVEMENT_MODES,
             Self::Input => 4 + PLACEMENT_BYTES + 8 + 1 + 1 + 2 + 2 + KEYS_BYTES + MODE_BYTES + HAND_BYTES + BUILD_BYTES,
             Self::Actors => ACTORS_HEADER_BYTES - 1,
             Self::ActorsPart => ACTORS_PART_HEADER_BYTES - 1,
@@ -973,7 +983,7 @@ impl Tag {
             Self::ColumnState => {
                 let at = Self::ColumnState.fixed_body_len() - HEIGHTS_LEN_BYTES;
                 let len = usize::from(u16::from_le_bytes(body.get(at..at + HEIGHTS_LEN_BYTES)?.try_into().ok()?));
-                (len <= MAX_HEIGHTS_BYTES).then_some(len)
+                (len <= MAX_COLUMN_PAYLOAD_BYTES).then_some(len)
             }
             Self::Digests => {
                 let count = usize::from(*body.first()?);
@@ -1091,6 +1101,12 @@ impl<'a> Reader<'a> {
         match kind {
             BREAK if block == 0 => Some(Some(Build::Break { at, look })),
             PLACE => Some(Some(Build::Place { at, block, look })),
+            STRIKE_PLANT if block == 0 => {
+                let cell =
+                    u8::try_from(at.y).ok().filter(|&c| usize::from(c) < crate::world::plants::CELLS_PER_COLUMN)?;
+                let plant = crate::world::plants::PlantId { column: ColumnPos::new(at.x, at.z), cell };
+                Some(Some(Build::StrikePlant { plant, look }))
+            }
             _ => None,
         }
     }
@@ -1282,6 +1298,10 @@ impl<'a> Reader<'a> {
             OUTCOME_UNSTORED => (value == 0).then_some(BuildOutcome::Unstored { seq }),
             OUTCOME_DROPPED => (value >= seq).then_some(BuildOutcome::Dropped { first: seq, last: value }),
             OUTCOME_REFUSED => (value >= seq).then_some(BuildOutcome::Refused { first: seq, last: value }),
+            OUTCOME_STRUCK => (1..=3)
+                .contains(&value)
+                .then(|| BuildOutcome::Struck { seq, stage: u8::try_from(value).expect("1..=3 fits u8") }),
+            OUTCOME_FELLED => (value != 0).then_some(BuildOutcome::Felled { seq, column_version: value }),
             other => {
                 let reason = denied_of_code(other)?;
                 (value == 0).then_some(BuildOutcome::Denied { seq, reason })
@@ -1362,6 +1382,8 @@ const BREAK: u8 = 1;
 const PLACE: u8 = 2;
 /// A swing at a block, which an actor's last deed alone may be: an input asks for builds only.
 const BASH: u8 = 3;
+/// An unarmed strike against a standing plant in `Input::build`; broadcast as `BREAK` on `ActorWire`.
+const STRIKE_PLANT: u8 = 4;
 /// The top bit of an actor's last deed kind byte: the actor is chasing (D-WVI7RZ4E2DOVIKAN). Its other five idle
 /// bits stay zero.
 const CHASE_FLAG: u8 = 1 << 7;
@@ -1413,6 +1435,9 @@ fn put_build(out: &mut impl BufMut, build: Option<Build>) {
         None => (NO_BUILD, VoxelPos::new(0, 0, 0), 0, [0; 3]),
         Some(Build::Break { at, look }) => (BREAK, at, 0, look.parts()),
         Some(Build::Place { at, block, look }) => (PLACE, at, block, look.parts()),
+        Some(Build::StrikePlant { plant, look }) => {
+            (STRIKE_PLANT, VoxelPos::new(plant.column.x, i32::from(plant.cell), plant.column.z), 0, look.parts())
+        }
     };
     out.put_u8(kind);
     for axis in [at.x, at.y, at.z] {
@@ -1468,7 +1493,7 @@ pub fn column_answer_in(bytes: &[u8]) -> Option<ColumnAnswer<'_>> {
     (Tag::from_byte(reader.u8()?)? == Tag::ColumnState).then_some(())?;
     let (column, state) = (reader.column()?, reader.state()?);
     let len = usize::from(reader.u16()?);
-    (len <= MAX_HEIGHTS_BYTES).then_some(())?;
+    (len <= MAX_COLUMN_PAYLOAD_BYTES).then_some(())?;
     let payload = reader.take(len)?;
     reader.0.is_empty().then_some(ColumnAnswer { column, state, payload })
 }
@@ -1678,6 +1703,8 @@ const OUTCOME_DENIED_TAKEN: u8 = 9;
 const OUTCOME_DENIED_OCCUPIED: u8 = 10;
 const OUTCOME_DENIED_FLOATING: u8 = 11;
 const OUTCOME_DENIED_UNSEEN: u8 = 12;
+const OUTCOME_STRUCK: u8 = 13;
+const OUTCOME_FELLED: u8 = 14;
 
 const fn denied_code(reason: Denied) -> u8 {
     match reason {
@@ -1713,6 +1740,8 @@ fn put_build_outcome(out: &mut impl BufMut, outcome: BuildOutcome) {
         BuildOutcome::Unstored { seq } => (seq, OUTCOME_UNSTORED, 0),
         BuildOutcome::Dropped { first, last } => (first, OUTCOME_DROPPED, last),
         BuildOutcome::Refused { first, last } => (first, OUTCOME_REFUSED, last),
+        BuildOutcome::Struck { seq, stage } => (seq, OUTCOME_STRUCK, u32::from(stage)),
+        BuildOutcome::Felled { seq, column_version } => (seq, OUTCOME_FELLED, column_version),
     };
     out.put_u32_le(seq);
     out.put_u8(code);
@@ -1874,6 +1903,7 @@ impl Message {
                 stale_after_ticks,
                 expiry_ticks,
                 game_time_at_start_ms,
+                damage_lasts_s,
                 admissions,
             } => {
                 out.put_u32_le(*tick_hz);
@@ -1885,6 +1915,7 @@ impl Message {
                 out.put_u32_le(*stale_after_ticks);
                 out.put_u8(*expiry_ticks);
                 out.put_u64_le(*game_time_at_start_ms);
+                out.put_u32_le(*damage_lasts_s);
                 for admission in admissions {
                     out.put_u8(u8::try_from(*admission as u32).expect("an admission's value is a byte"));
                 }
@@ -1941,6 +1972,7 @@ impl Message {
                     stale_after_ticks: Some(reader.u32()?).filter(|ticks| *ticks <= MAX_STALE_AFTER_TICKS)?,
                     expiry_ticks: Some(reader.u8()?).filter(|ticks| told::check(tick_hz, *ticks).is_ok())?,
                     game_time_at_start_ms: reader.u64()?,
+                    damage_lasts_s: Some(reader.u32()?).filter(|s| *s <= MAX_DAMAGE_LASTS_S)?,
                     admissions: reader.admissions()?,
                 }
             }
@@ -2186,6 +2218,7 @@ mod tests {
                 stale_after_ticks: MAX_STALE_AFTER_TICKS,
                 expiry_ticks: 48,
                 game_time_at_start_ms: u64::MAX,
+                damage_lasts_s: MAX_DAMAGE_LASTS_S,
                 admissions: [
                     MorkModeAdmission::Admitted,
                     MorkModeAdmission::KindCannot,
@@ -2245,6 +2278,18 @@ mod tests {
                 }),
                 mode: Some(MorkMovementMode::Walk),
             },
+            Message::Input {
+                seq: 4,
+                placement: 5,
+                tick: 5,
+                input: MoveInput::default(),
+                hand: Some(0),
+                build: Some(Build::StrikePlant {
+                    plant: crate::world::plants::PlantId::new(ColumnPos::new(-3, 7), 2),
+                    look: Look::new([1, 0, 0]).expect("a look"),
+                }),
+                mode: None,
+            },
             actors_of(actors_header(), vec![actor(1); MAX_ACTORS]),
             actors_of(ActorsHeader::default(), Vec::new()),
             Message::Actors {
@@ -2278,7 +2323,7 @@ mod tests {
             Message::WantColumn { column: column() },
             Message::Unwant { pos: pos() },
             Message::UnwantColumn { column: column() },
-            Message::ColumnState { column: column(), state, payload: vec![0; MAX_HEIGHTS_BYTES] },
+            Message::ColumnState { column: column(), state, payload: vec![0; MAX_COLUMN_PAYLOAD_BYTES] },
             Message::ColumnState { column: column(), state, payload: Vec::new() },
             Message::ColumnRefused { column: column(), reason: Refusal::TooManyFollowed },
             Message::ColumnDigests(vec![ColumnDigest { column: column(), state }; MAX_DIGESTS]),
@@ -2296,9 +2341,11 @@ mod tests {
             BuildOutcome::Unstored { seq: 2 },
             BuildOutcome::Dropped { first: 3, last: 5 },
             BuildOutcome::Refused { first: 6, last: u32::MAX },
+            BuildOutcome::Struck { seq: 7, stage: 2 },
+            BuildOutcome::Felled { seq: 8, column_version: 9 },
         ];
         for (at, reason) in Denied::all().into_iter().enumerate() {
-            let seq = u32::try_from(at).expect("few reasons") + 7;
+            let seq = u32::try_from(at).expect("few reasons") + 9;
             outcomes.push(BuildOutcome::Denied { seq, reason });
         }
         outcomes
@@ -2746,16 +2793,31 @@ mod tests {
         assert!(builds_in(&over_full).is_none());
         assert_eq!(Message::decode(&over_full), None);
 
-        // Every unknown outcome code (0 and 13..=255) is refused.
-        let valid_codes = OUTCOME_LANDED..=OUTCOME_DENIED_UNSEEN;
+        // Every unknown outcome code (0 and 15..=255) is refused.
+        let valid_codes = OUTCOME_LANDED..=OUTCOME_FELLED;
         for byte in 0..=u8::MAX {
-            let value = u32::from(matches!(byte, OUTCOME_LANDED | OUTCOME_DROPPED | OUTCOME_REFUSED));
+            let value = u32::from(matches!(
+                byte,
+                OUTCOME_LANDED | OUTCOME_DROPPED | OUTCOME_REFUSED | OUTCOME_STRUCK | OUTCOME_FELLED
+            ));
             let mut raw = vec![24, 1];
             raw.extend_from_slice(&1u32.to_le_bytes());
             raw.push(byte);
             raw.extend_from_slice(&value.to_le_bytes());
             assert_eq!(builds_in(&raw).is_some(), valid_codes.contains(&byte), "outcome code {byte}");
         }
+
+        // Struck with stage outside 1..=3 is refused; Felled with column_version 0 is refused.
+        for bad_stage in [0u32, 4] {
+            let mut raw = vec![24, 1];
+            raw.extend_from_slice(&1u32.to_le_bytes());
+            raw.push(OUTCOME_STRUCK);
+            raw.extend_from_slice(&bad_stage.to_le_bytes());
+            assert!(builds_in(&raw).is_none(), "struck stage {bad_stage} is refused");
+        }
+        let mut zero_felled = Message::Builds(vec![BuildOutcome::Felled { seq: 1, column_version: 1 }]).encode();
+        zero_felled[7..11].fill(0);
+        assert!(builds_in(&zero_felled).is_none(), "felled column_version 0 is refused");
 
         // seq == 0 is refused.
         let mut zero_seq = Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 1 }]).encode();
@@ -2870,6 +2932,7 @@ mod tests {
                 stale_after_ticks: 0,
                 expiry_ticks: 48,
                 game_time_at_start_ms: 0,
+                damage_lasts_s: 60,
                 admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
             }
             .encode()
@@ -2892,12 +2955,36 @@ mod tests {
                 stale_after_ticks,
                 expiry_ticks: 48,
                 game_time_at_start_ms: 0,
+                damage_lasts_s: 60,
                 admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
             }
             .encode()
         };
         assert!(Message::decode(&welcome(MAX_STALE_AFTER_TICKS)).is_some());
         assert!(Message::decode(&welcome(MAX_STALE_AFTER_TICKS + 1)).is_none());
+    }
+
+    #[test]
+    fn a_welcome_that_says_damage_outlasts_what_a_server_allows_is_refused() {
+        let welcome = |damage_lasts_s| {
+            Message::Welcome {
+                tick_hz: 30,
+                ramp_cap: 0,
+                tick: 0,
+                terrain_seed: 0,
+                actor: 0,
+                input_lead_ticks: 0,
+                stale_after_ticks: 0,
+                expiry_ticks: 48,
+                game_time_at_start_ms: 0,
+                damage_lasts_s,
+                admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
+            }
+            .encode()
+        };
+        assert!(Message::decode(&welcome(0)).is_some(), "no world.bash");
+        assert!(Message::decode(&welcome(MAX_DAMAGE_LASTS_S)).is_some());
+        assert_eq!(Message::decode(&welcome(MAX_DAMAGE_LASTS_S + 1)), None);
     }
 
     /// The bound is the one `told::check` holds both sides to, so a client refuses what a server must not say:
@@ -2915,6 +3002,7 @@ mod tests {
                 stale_after_ticks: 0,
                 expiry_ticks,
                 game_time_at_start_ms: 0,
+                damage_lasts_s: 60,
                 admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
             }
             .encode()
@@ -3097,6 +3185,7 @@ mod tests {
             stale_after_ticks: 0,
             expiry_ticks: 48,
             game_time_at_start_ms: 0,
+            damage_lasts_s: 60,
             admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
         }
         .encode();
@@ -3255,6 +3344,10 @@ mod tests {
             Message::Input { seq: 1, placement: 0, tick: 1, input, hand: None, build, mode: None }.encode()
         };
         let breaking = Some(Build::Break { at: VoxelPos::new(0, 0, 0), look: Look::new([0, 0, 1]).expect("a look") });
+        let striking = Some(Build::StrikePlant {
+            plant: crate::world::plants::PlantId::new(ColumnPos::new(0, 0), 3),
+            look: Look::new([0, 0, 1]).expect("a look"),
+        });
         // The last six bytes are the look, the two before them the block, and the four before
         // those the voxel's z.
         for (what, mut bytes, from_end) in [
@@ -3262,10 +3355,18 @@ mod tests {
             ("a block without a build", input(None), 7),
             ("a look without a build", input(None), 1),
             ("a block that a break places", input(breaking), 7),
+            ("a block that a plant strike places", input(striking), 7),
         ] {
             let at = bytes.len() - from_end;
             bytes[at] = 1;
             assert_eq!(Message::decode(&bytes), None, "{what}");
+        }
+        // Cell coordinate (`at.y`, bytes `end - 16..end - 12`) must be in `0..PLANTS_PER_COLUMN`.
+        for (what, cell_bytes) in [("cell >= 4", [4, 0, 0, 4]), ("negative cell", [0xFF; 4])] {
+            let mut bad_cell = input(striking);
+            let end = bad_cell.len();
+            bad_cell[end - 16..end - 12].copy_from_slice(&cell_bytes);
+            assert_eq!(Message::decode(&bad_cell), None, "plant strike with {what}");
         }
         let mut nowhere = input(breaking);
         let end = nowhere.len();
@@ -3468,7 +3569,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 4_018_972_286_473_991_606, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 16_224_764_905_599_808_258, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a

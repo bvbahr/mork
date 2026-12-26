@@ -51,9 +51,81 @@ pub fn heights_hash(heights: &Heights) -> u64 {
     heights.iter().flat_map(|top| top.to_le_bytes()).fold(OFFSET_BASIS, fnv1a_step)
 }
 
+/// The hash of an untouched (`[SEEDED; AREA]`) heights array, precomputed for O(1) hashing of
+/// plants-only columns (`DESIGN-obstacles.md` §4).
+pub const SEEDED_HEIGHTS_HASH: u64 = {
+    let bytes = SEEDED.to_le_bytes();
+    let mut hash = OFFSET_BASIS;
+    let mut i = 0;
+    while i < AREA {
+        hash = fnv1a_step(hash, bytes[0]);
+        hash = fnv1a_step(hash, bytes[1]);
+        hash = fnv1a_step(hash, bytes[2]);
+        hash = fnv1a_step(hash, bytes[3]);
+        i += 1;
+    }
+    hash
+};
+
+/// Combined hash of a column's heights and 4-bit standing-plant removal mask (`DESIGN-obstacles.md`
+/// §4). When `plant_mask == 0`, returns `heights_hash(heights)` unchanged so non-faceted worlds
+/// (and columns with no removed plants) keep the exact same hash to the bit.
+pub fn column_hash(heights: &Heights, plant_mask: u8) -> u64 {
+    let base = heights_hash(heights);
+    if plant_mask == 0 { base } else { fnv1a_step(base, plant_mask) }
+}
+
 /// The most bytes the heights of a column take on the wire: a mask of the voxel columns that are
 /// not the seed's, and sixteen bits for each of them.
 pub const MAX_HEIGHTS_BYTES: usize = AREA / 8 + AREA * size_of::<i16>();
+
+/// The most bytes a `ColumnState` answer payload takes on the wire: an optional leading 1-byte
+/// standing-plant removal mask followed by the encoded heights.
+pub const MAX_COLUMN_PAYLOAD_BYTES: usize = 1 + MAX_HEIGHTS_BYTES;
+
+/// Writes a `ColumnState` answer payload (`DESIGN-obstacles.md` §4):
+/// - untouched (`heights == None && plant_mask == 0`): empty `[]` (0 B),
+/// - plants-only (`heights == None && plant_mask != 0`): `[plant_mask]` (1 B),
+/// - sky-only (`heights == Some && plant_mask == 0`): `encode_heights` (even length >= 32 B,
+///   bit-exact on non-faceted worlds),
+/// - both (`heights == Some && plant_mask != 0`): `[plant_mask, heights...]` (odd length >= 33 B).
+pub fn encode_column_payload(heights: Option<&Heights>, plant_mask: u8, out: &mut Vec<u8>) {
+    out.clear();
+    if plant_mask != 0 {
+        out.push(plant_mask);
+    }
+    if let Some(heights) = heights {
+        encode_heights(heights, out);
+    }
+}
+
+/// Reads a `ColumnState` answer payload into `out` and returns its 4-bit plant removal mask
+/// (`0` when absent). Length parity makes the four shapes unambiguous without inspecting worldgen:
+/// 0 B (untouched), 1 B (plants-only), even >= 32 B (sky-only), odd >= 33 B (mask + heights).
+pub fn decode_column_payload(bytes: &[u8], out: &mut Heights) -> Result<u8, BadHeights> {
+    if bytes.is_empty() {
+        *out = [SEEDED; AREA];
+        return Ok(0);
+    }
+    if bytes.len() == 1 {
+        let mask = bytes[0];
+        if mask == 0 || (mask & !0x0f) != 0 {
+            return Err(BadHeights);
+        }
+        *out = [SEEDED; AREA];
+        return Ok(mask);
+    }
+    if bytes.len().is_multiple_of(2) {
+        decode_heights(bytes, out)?;
+        return Ok(0);
+    }
+    let mask = bytes[0];
+    if mask == 0 || (mask & !0x0f) != 0 {
+        return Err(BadHeights);
+    }
+    decode_heights(&bytes[1..], out)?;
+    Ok(mask)
+}
 
 /// Writes the heights as the mask of those the edits changed, then those, for a message to carry.
 pub fn encode_heights(heights: &Heights, out: &mut Vec<u8>) {
@@ -582,5 +654,57 @@ mod tests {
         let mut restored_cold = SkyStore::new(seed, wg, table, 16);
         restored_cold.restore_column(col, &restore_store, &mut generator, &mut scratch);
         assert_eq!(restored_cold.state(col), restored.state(col), "cold square warmed by restore_column");
+    }
+
+    #[test]
+    fn column_payload_and_seeded_hash_round_trip() {
+        let seeded = [SEEDED; AREA];
+        assert_eq!(SEEDED_HEIGHTS_HASH, heights_hash(&seeded));
+        assert_eq!(column_hash(&seeded, 0), SEEDED_HEIGHTS_HASH);
+        assert_eq!(column_hash(&seeded, 0b0101), fnv1a_step(SEEDED_HEIGHTS_HASH, 0b0101));
+
+        let mut buf = Vec::new();
+        let mut out = [0; AREA];
+
+        // Untouched: 0 bytes.
+        encode_column_payload(None, 0, &mut buf);
+        assert_eq!(buf, [0u8; 0]);
+        assert_eq!(decode_column_payload(&buf, &mut out), Ok(0));
+        assert_eq!(out, seeded);
+
+        // Plants-only: 1 byte.
+        encode_column_payload(None, 0b1010, &mut buf);
+        assert_eq!(buf, [0b1010]);
+        assert_eq!(decode_column_payload(&buf, &mut out), Ok(0b1010));
+        assert_eq!(out, seeded);
+
+        // Sky-only: even length >= 32, bit-identical to `encode_heights`.
+        let mut heights = seeded;
+        heights[3] = 42;
+        heights[200] = -12;
+        let mut plain = Vec::new();
+        encode_heights(&heights, &mut plain);
+        encode_column_payload(Some(&heights), 0, &mut buf);
+        assert_eq!(buf, plain);
+        assert_eq!(buf.len() % 2, 0);
+        assert_eq!(decode_column_payload(&buf, &mut out), Ok(0));
+        assert_eq!(out, heights);
+
+        // Combined sky + plants: odd length >= 33, leading mask byte.
+        encode_column_payload(Some(&heights), 0b0011, &mut buf);
+        assert_eq!(buf.len(), 1 + plain.len());
+        assert_eq!(buf[0], 0b0011);
+        assert_eq!(decode_column_payload(&buf, &mut out), Ok(0b0011));
+        assert_eq!(out, heights);
+
+        // Malformed payloads rejected without mutating `out` on bad mask.
+        for bad in [&[0x00][..], &[0x10][..], &[0x21][..]] {
+            assert_eq!(decode_column_payload(bad, &mut out), Err(BadHeights));
+        }
+        let mut bad_combined = buf.clone();
+        bad_combined[0] = 0x00;
+        assert_eq!(decode_column_payload(&bad_combined, &mut out), Err(BadHeights));
+        bad_combined[0] = 0x11;
+        assert_eq!(decode_column_payload(&bad_combined, &mut out), Err(BadHeights));
     }
 }

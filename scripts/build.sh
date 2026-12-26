@@ -34,17 +34,17 @@ esac
     || { echo "build: --bundle goes with linux, the bundle's variant" >&2; exit 2; }
 
 headless_sources="platform budget core_digest crash_log launch visit admission visit_log report camera camera_view press_hold walk dig settle headless_main"
-window_sources="core_digest crash_log launch report window_main shot png gpu display measure camera world_target gl light_check carried beams terrain block_mark_render ui_window"
+window_sources="core_digest crash_log launch report window_main shot png gpu display measure camera world_target gl light_check carried beams terrain block_mark_render plants_render ui_window"
 # The UI host and the window's own text, which the windowed client runs and ui-test tests in every
 # variant.
 ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_model ui_host ui_render ui_input screen_text"
 # What unit-test tests of the windowed client, compiled once and linked into both; the headless
 # client also lists those of them it runs. The camera's view is apart from its placing (camera.c),
 # which calls the core, so the terrain's cull is tested without the core library.
-unit_tested_sources="platform budget display_line visit visit_log admission kit_keys panels figures mouse press_hold walk dig camera_view sky block_mark terrain_cull actors_cull actors_render actors_scene beam_exposure settle shader_discards gpu_errors gl_needs crack_pattern"
+unit_tested_sources="platform budget display_line visit visit_log admission kit_keys panels figures mouse press_hold walk dig camera_view sky block_mark terrain_cull actors_cull actors_render actors_scene beam_exposure settle shader_discards gpu_errors gl_needs crack_pattern plants_scene"
 # The client's tests that need no display and no server (unit_test.h): the runner and each subject's
 # checks, linked with the sources they test.
-unit_sources="unit_test_main display_line_test visit_log_test admission_test kit_keys_test panels_test figures_test mouse_test press_hold_test walk_test dig_test sent_input terrain_cull_test actors_cull_test actors_scene_test beam_exposure_test settle_test shader_discards_test budget_test sky_test block_mark_test gpu_errors_test gl_needs_test visit_test crack_pattern_test"
+unit_sources="unit_test_main display_line_test visit_log_test admission_test kit_keys_test panels_test figures_test mouse_test press_hold_test walk_test dig_test sent_input terrain_cull_test actors_cull_test actors_scene_test beam_exposure_test settle_test shader_discards_test budget_test sky_test block_mark_test gpu_errors_test gl_needs_test visit_test crack_pattern_test plants_scene_test"
 # The checks every test binary counts (test_check.h), ui-test's and unit-test's.
 check_sources="test_check"
 build_window=yes
@@ -179,6 +179,12 @@ imgui_defines="-DIMGUI_DISABLE_DEMO_WINDOWS -DIMGUI_DISABLE_DEFAULT_ALLOCATORS -
 # The client's one font, which every binary that draws text carries: Dear ImGui reads it in place.
 font=$(dep_dir intel-one-mono)/fonts/intel-one-mono-ttf
 font_source=$("$here/scripts/embed.sh" "$font/IntelOneMono-Regular.ttf" ui_font_ttf)
+# Procedural tree and rock meshes embedded in both unit-test and client-window.
+node "$here/tools/plants/gen.mjs" "$out/plants.bin"
+plants_source=$("$here/scripts/embed.sh" "$out/plants.bin" plants_meshes_bin)
+# shellcheck disable=SC2086 # the command is words
+plants_object=$("$here/scripts/vendor.sh" "$variant" plants "$(cksum < "$out/plants.bin")" \
+    "$cc -std=c23 -w $opt" "$plants_source")
 luau_config=$here/client/vendor/luau_config.h
 # shellcheck disable=SC2086 # the sources are paths without spaces, the commands are words
 vendor_objects="$("$here/scripts/vendor.sh" "$variant" luau "$(dep_identity luau) $(cksum < "$luau_config")" \
@@ -234,7 +240,8 @@ for name in $check_sources; do compile "$here/client/src/$name.c" "$name"; done
 # visit_test reads the screen an ended visit is shown; ui_view_model is also ui_sources', which the window links.
 for name in $unit_tested_sources $unit_sources ui_view_model; do compile "$here/client/src/$name.c" "$name" -isystem "$sokol"; done
 # shellcheck disable=SC2046,SC2086
-$cc $cflags -o "$dir/unit-test$exe_suffix" $(objects $unit_sources $check_sources $unit_tested_sources ui_view_model) $ldflags
+$cc $cflags -o "$dir/unit-test$exe_suffix" $(objects $unit_sources $check_sources $unit_tested_sources ui_view_model) \
+    "$plants_object" $ldflags
 built="$built, $dir/unit-test$exe_suffix"
 
 # shellcheck disable=SC2086
@@ -257,7 +264,7 @@ if [ "$build_window" = yes ]; then
     done
     # shellcheck disable=SC2046,SC2086
     $cxx $cflags -o "$dir/client-window$exe_suffix" $(objects $window_sources $unit_tested_sources $ui_sources) \
-        "$dir/obj/sokol_impl.o" $vendor_objects "$target_dir/libmork_capi.a" $ldflags $window_ldflags
+        "$dir/obj/sokol_impl.o" "$plants_object" $vendor_objects "$target_dir/libmork_capi.a" $ldflags $window_ldflags
     built="$built and $dir/client-window$exe_suffix"
 fi
 

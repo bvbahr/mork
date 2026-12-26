@@ -291,7 +291,7 @@ fn a_restored_mob_whose_support_is_gone_falls_before_the_full_tier_has_it() {
     fill(&mut arena, [-2, -1, -2], [2, 0, 2], AIR);
     fill(&mut arena, [-2, -2, -2], [2, -2, 2], block("stone"));
     let kind = test_shared().actors().kind_number(HUNTER).expect("a test kind");
-    let mob = arena.sim.register_mob(&arena.shared, kind, None, |_, _| Ok(saved)).expect("room");
+    let mob = arena.sim.register_mob(&arena.shared, kind, None, |_, _, _| Ok(saved)).expect("room");
     arena.step_tick();
     assert_eq!(tier_of(&arena, mob), Tier::Falling(Allowance::Turn));
     assert_eq!(counted(&arena), (0, 1));
