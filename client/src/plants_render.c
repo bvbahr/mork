@@ -12,8 +12,9 @@
 
 /* Open-ground lighting for trees and rocks: full sky light modulated by the frame's sky uniforms,
    plus every carried light and beam reaching the fragment, shaded by content's sun and hemisphere
-   shares and faded into the world's fog. Aim highlight tints toward warm light first and damage
-   darkens the result linearly so a wound reads as clearly while aimed at as when looked away;
+   shares and faded into the world's fog. A struck plant replaces a growing facet-stepped band with
+   a constant raw-material colour (split wood on trunks, never needles; pale broken stone on rocks),
+   leaving the patch untouched by aim highlight while the surrounding plant glows when aimed at;
    undamaged unhighlighted plants draw with their exact vertex albedo. */
 #define PLANT_LIGHTING                                                                                                 \
     "uniform vec4 sun;\n"                                                                                              \
@@ -37,9 +38,20 @@
     "  ivec3 in_it = ivec3(floor(p)) - b;\n"                                                                           \
     "  return max(c[in_it.x + 4 * in_it.y + 2 * in_it.z], mix(low, high, f.y));\n"                                     \
     "}\n"                                                                                                              \
-    "vec3 plant_albedo(vec3 albedo, float darken, float highlight) {\n"                                                \
-    "  vec3 aimed = mix(albedo, vec3(1.0, 0.96, 0.78), clamp(highlight, 0.0, 1.0) * 0.35);\n"                          \
-    "  return clamp(aimed * darken, 0.0, 1.0);\n"                                                                      \
+    "const vec3 WOUND_COLOURS[2] = vec3[2](\n"                                                                         \
+    "  vec3(" PLANT_GLSL_VALUE(PLANTS_WOUND_WOOD_R) ", " PLANT_GLSL_VALUE(PLANTS_WOUND_WOOD_G) ", " PLANT_GLSL_VALUE(  \
+        PLANTS_WOUND_WOOD_B) "),\n"                                                                                    \
+    "  vec3(" PLANT_GLSL_VALUE(PLANTS_WOUND_ROCK_R) ", " PLANT_GLSL_VALUE(PLANTS_WOUND_ROCK_G) ", " PLANT_GLSL_VALUE(  \
+        PLANTS_WOUND_ROCK_B) ")\n"                                                                                     \
+    ");\n"                                                                                                             \
+    "vec3 plant_albedo(vec3 albedo, float wound_rel, float wound_signed_half, float highlight) {\n"                    \
+    "  float half_h = abs(wound_signed_half);\n"                                                                       \
+    "  if (half_h > 0.0 && (wound_signed_half < 0.0 || albedo.r >= albedo.g) && abs(wound_rel) <= half_h) {\n"         \
+    "    return WOUND_COLOURS[wound_signed_half > 0.0 ? 0 : 1];\n"                                                     \
+    "  }\n"                                                                                                            \
+    "  return mix(albedo, vec3(" PLANT_GLSL_VALUE(PLANTS_HIGHLIGHT_R) ", " PLANT_GLSL_VALUE(PLANTS_HIGHLIGHT_G) ", "   \
+    PLANT_GLSL_VALUE(PLANTS_HIGHLIGHT_B) "), clamp(highlight, 0.0, 1.0) * " PLANT_GLSL_VALUE(PLANTS_HIGHLIGHT_BLEND)   \
+    ");\n"                                                                                                             \
     "}\n"                                                                                                              \
     "vec3 plant_lit(vec3 albedo, vec3 n, vec3 seen) {\n"                                                               \
     "  float sky_light_level = curve.z;\n"                                                                             \
@@ -91,15 +103,22 @@ static const char *const PLANT_VS = "#version 430\n"
                                     "out vec3 v_normal;\n"
                                     "out vec3 v_color;\n"
                                     "out vec3 v_seen;\n"
-                                    "flat out vec2 v_tint;\n"
+                                    "out float v_wound_rel;\n"
+                                    "flat out vec2 v_wound;\n"
                                     "void main() {\n"
                                     "  float c = cos(place.w), s = sin(place.w);\n"
                                     "  mat3 yaw = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);\n"
                                     "  vec3 seen = yaw * (position * style.x) + place.xyz;\n"
+                                    "  float edge_step = style.w > 0.0\n"
+                                    "    ? (normal.x * " PLANT_GLSL_VALUE(PLANTS_TRUNK_EDGE_X)
+                                    " - normal.z * " PLANT_GLSL_VALUE(PLANTS_TRUNK_EDGE_Z) ")\n"
+                                    "    : (normal.x * " PLANT_GLSL_VALUE(PLANTS_ROCK_EDGE_X)
+                                    " - normal.z * " PLANT_GLSL_VALUE(PLANTS_ROCK_EDGE_Z) ") * style.y;\n"
                                     "  v_normal = yaw * normal;\n"
                                     "  v_color = color.rgb;\n"
                                     "  v_seen = seen;\n"
-                                    "  v_tint = style.yz;\n"
+                                    "  v_wound_rel = position.y * style.x + edge_step - style.y;\n"
+                                    "  v_wound = vec2(style.w, style.z);\n"
                                     "  gl_Position = view_proj * vec4(seen, 1.0);\n"
                                     "}\n";
 
@@ -107,10 +126,11 @@ static const char *const PLANT_FS_HEAD = "#version 430\n" SKY_GLSL;
 static const char *const PLANT_FS = PLANT_LIGHTING "in vec3 v_normal;\n"
                                     "in vec3 v_color;\n"
                                     "in vec3 v_seen;\n"
-                                    "flat in vec2 v_tint;\n"
+                                    "in float v_wound_rel;\n"
+                                    "flat in vec2 v_wound;\n"
                                     "layout(location = 0) out vec4 frag;\n"
                                     "void main() {\n"
-                                    "  vec3 albedo = plant_albedo(v_color, v_tint.x, v_tint.y);\n"
+                                    "  vec3 albedo = plant_albedo(v_color, v_wound_rel, v_wound.x, v_wound.y);\n"
                                     "  frag = vec4(plant_lit(albedo, normalize(v_normal), v_seen), 1.0);\n"
                                     "}\n";
 

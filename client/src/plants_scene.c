@@ -108,23 +108,67 @@ void plants_mesh_table_free(PlantMeshTable *table, PlantVertex **vertices)
     }
 }
 
-float plants_darken_factor(uint8_t damage_stage)
+bool plants_shape_is_tree(uint8_t shape)
 {
-    /* Spaced evenly in gamma 2.2 (~1.0, 0.65, 0.33, 0.01) so even the darkest shaded pine bark
-       drops at least 12 of 255 per stage in daylight, aimed or not. */
-    static const float FACTORS[4] = { 1.0f, 0.39f, 0.085f, 0.00003f };
-    return FACTORS[damage_stage < 4u ? damage_stage : 3u];
+    return shape < 5u || (shape >= 9u && shape < 12u);
 }
 
-void plants_shade_albedo(const float albedo[static 3], float darken, float highlight, float out[static 3])
+float plants_wound_mid(uint8_t shape, float full_max_y, float scale)
 {
-    static const float HIGHLIGHT_COLOUR[3] = { 1.0f, 0.96f, 0.78f };
+    if (plants_shape_is_tree(shape)) {
+        return PLANTS_TRUNK_WOUND_MID_M;
+    }
+    return 0.50f * full_max_y * scale;
+}
+
+float plants_wound_signed_half(uint8_t shape, float full_max_y, float scale, uint8_t damage_stage)
+{
+    if (damage_stage == 0u) {
+        return 0.0f;
+    }
+    uint8_t clamped = damage_stage < 4u ? damage_stage : 3u;
+    if (plants_shape_is_tree(shape)) {
+        /* Trunk band heights 0.25 m, 0.60 m, 1.10 m at stages 1, 2, 3. */
+        static const float TRUNK_HALF_M[4] = { 0.0f, 0.125f, 0.30f, 0.55f };
+        return TRUNK_HALF_M[clamped];
+    }
+    /* Rock band shares 1/5, 2/5, 2/3 of scaled height at stages 1, 2, 3 (negative sign marks stone). */
+    static const float ROCK_HALF_SHARE[4] = { 0.0f, 0.10f, 0.20f, 1.0f / 3.0f };
+    return -(ROCK_HALF_SHARE[clamped] * full_max_y * scale);
+}
+
+float plants_wound_edge_step(const float normal[static 3], float wound_mid, float wound_signed_half)
+{
+    if (wound_signed_half > 0.0f) {
+        return normal[0] * (float)PLANTS_TRUNK_EDGE_X - normal[2] * (float)PLANTS_TRUNK_EDGE_Z;
+    }
+    return (normal[0] * (float)PLANTS_ROCK_EDGE_X - normal[2] * (float)PLANTS_ROCK_EDGE_Z) * wound_mid;
+}
+
+void plants_shade_albedo(const float albedo[static 3], float wound_rel, float wound_signed_half, float highlight,
+                         float out[static 3])
+{
+    static const float WOUND_COLOURS[2][3] = {
+        { (float)PLANTS_WOUND_WOOD_R, (float)PLANTS_WOUND_WOOD_G, (float)PLANTS_WOUND_WOOD_B },
+        { (float)PLANTS_WOUND_ROCK_R, (float)PLANTS_WOUND_ROCK_G, (float)PLANTS_WOUND_ROCK_B },
+    };
+    static const float HIGHLIGHT_COLOUR[3] = {
+        (float)PLANTS_HIGHLIGHT_R,
+        (float)PLANTS_HIGHLIGHT_G,
+        (float)PLANTS_HIGHLIGHT_B,
+    };
+    float half_h = fabsf(wound_signed_half);
+    if (half_h > 0.0f && (wound_signed_half < 0.0f || albedo[0] >= albedo[1]) && fabsf(wound_rel) <= half_h) {
+        const float *raw = WOUND_COLOURS[wound_signed_half > 0.0f ? 0 : 1];
+        out[0] = raw[0];
+        out[1] = raw[1];
+        out[2] = raw[2];
+        return;
+    }
     float t = highlight < 0.0f ? 0.0f : (highlight > 1.0f ? 1.0f : highlight);
-    float blend = t * 0.35f;
+    float blend = t * (float)PLANTS_HIGHLIGHT_BLEND;
     for (int c = 0; c < 3; c++) {
-        float aimed = albedo[c] + (HIGHLIGHT_COLOUR[c] - albedo[c]) * blend;
-        float darkened = aimed * darken;
-        out[c] = darkened < 0.0f ? 0.0f : (darkened > 1.0f ? 1.0f : darkened);
+        out[c] = albedo[c] + (HIGHLIGHT_COLOUR[c] - albedo[c]) * blend;
     }
 }
 
@@ -319,11 +363,13 @@ bool plants_scene_prepare(PlantScene *scene, MorkCore *core, const PlantMeshTabl
                     continue;
                 }
                 float yaw = (float)(p->look >> 6u) * (two_pi / 1024.0f);
-                float darken = plants_darken_factor(p->damage_stage);
+                const PlantMeshEntry *full_mesh = &meshes->entries[(size_t)p->shape * PLANTS_FORMS];
+                float wound_mid = p->damage_stage != 0u ? plants_wound_mid(p->shape, full_mesh->max_y, scale) : 0.0f;
+                float wound_half = plants_wound_signed_half(p->shape, full_mesh->max_y, scale, p->damage_stage);
                 float highlight = p->highlighted != 0u ? 1.0f : 0.0f;
                 scene->store->raw[raw_count] = (PlantInstanceGpu){
                     .place = { px, py, pz, yaw },
-                    .style = { scale, darken, highlight, 0.0f },
+                    .style = { scale, wound_mid, highlight, wound_half },
                 };
                 scene->store->raw_bucket[raw_count] = (uint8_t)bucket;
                 bucket_counts[bucket]++;

@@ -30,6 +30,29 @@ constexpr uint32_t PLANTS_MAX_INSTANCES = 16384;
 constexpr float PLANTS_FAR_BEYOND_M = 26.0f;
 constexpr float PLANTS_FULL_WITHIN_M = 22.0f;
 
+/* Shared wound and aim-highlight constants used verbatim by `plants_scene.c` and the plant shaders.
+   Linear raw-material colours indexed by material (0 = raw split wood, 1 = broken pale stone):
+   both stay >= 30/255 in at least one daylight screen channel from every bark and stone colour,
+   aimed and unaimed, sunny and shaded. */
+#define PLANTS_WOUND_WOOD_R 0.681
+#define PLANTS_WOUND_WOOD_G 0.350
+#define PLANTS_WOUND_WOOD_B 0.056
+#define PLANTS_WOUND_ROCK_R 0.980
+#define PLANTS_WOUND_ROCK_G 0.950
+#define PLANTS_WOUND_ROCK_B 0.860
+#define PLANTS_HIGHLIGHT_R 1.0
+#define PLANTS_HIGHLIGHT_G 0.96
+#define PLANTS_HIGHLIGHT_B 0.78
+#define PLANTS_HIGHLIGHT_BLEND 0.35
+/* Facet-stepped wound edge offsets in object space so cuts step cleanly along facet seams. */
+#define PLANTS_TRUNK_EDGE_X 0.065
+#define PLANTS_TRUNK_EDGE_Z 0.045
+#define PLANTS_ROCK_EDGE_X 0.16
+#define PLANTS_ROCK_EDGE_Z 0.12
+
+/* Centre height (metres above foot) of a struck trunk's raw-wood band. */
+constexpr float PLANTS_TRUNK_WOUND_MID_M = 1.10f;
+
 /* Little-endian binary bundle header constants (`tools/plants/gen.mjs`). */
 constexpr uint32_t PLANTS_BIN_MAGIC = 0x504c4e54u;
 constexpr uint32_t PLANTS_BIN_VERSION = 1u;
@@ -63,7 +86,8 @@ typedef struct PlantMeshTable {
 typedef struct PlantInstanceGpu {
     /* Position relative to camera eye in metres (xyz), plus yaw in radians (w). */
     float place[4];
-    /* Visual scale (x), linear damage darken factor (y), aim highlight [0..1] (z), unused (w). */
+    /* Visual scale (x), wound patch middle height in metres (y), aim highlight [0..1] (z),
+       signed wound patch half-height in metres: >0 raw wood, <0 broken stone, 0 undamaged (w). */
     float style[4];
 } PlantInstanceGpu;
 static_assert(sizeof(PlantInstanceGpu) == 32, "plant GPU instance is two vec4 attributes");
@@ -121,11 +145,24 @@ bool plants_mesh_table_embedded(PlantMeshTable *out, PlantVertex **vertices_out)
 /* Frees vertices allocated by `plants_mesh_table_unpack` / `plants_mesh_table_embedded` and zeroes `table`. */
 void plants_mesh_table_free(PlantMeshTable *table, PlantVertex **vertices);
 
-/* Linear darkening multiplier for damage stages 0..=3 (0 undamaged -> 1.0, 3 nearly felled -> 0.00003). */
-float plants_darken_factor(uint8_t damage_stage);
+/* True for wood/tree shapes (0..4, 9..11), false for rock/stone shapes (5..8, 12..15). */
+bool plants_shape_is_tree(uint8_t shape);
 
-/* Applies the exact aim-highlight then linear damage-darken tint used by the plant fragment shader. */
-void plants_shade_albedo(const float albedo[static 3], float darken, float highlight, float out[static 3]);
+/* Wound patch centre height in metres above the plant's foot (`full_max_y` is the full mesh's max_y). */
+float plants_wound_mid(uint8_t shape, float full_max_y, float scale);
+
+/* Signed wound patch half-height in metres for damage stages 0..=3: 0 undamaged, >0 raw wood on a
+   tree trunk (0.25 / 0.60 / 1.10 m tall), <0 broken stone on a rock (1/5, 2/5, 2/3 of rock height). */
+float plants_wound_signed_half(uint8_t shape, float full_max_y, float scale, uint8_t damage_stage);
+
+/* Facet-stepped vertical offset (metres) used in both vertex shader and tests. */
+float plants_wound_edge_step(const float normal[static 3], float wound_mid, float wound_signed_half);
+
+/* Applies the exact growing wound patch and aim-highlight rule used by the plant fragment shader:
+   inside the patch returns the raw material colour unchanged by aim highlight; outside keeps the
+   plant's own albedo (no darkening) tinted toward warm highlight while aimed at. */
+void plants_shade_albedo(const float albedo[static 3], float wound_rel, float wound_signed_half, float highlight,
+                         float out[static 3]);
 
 /* Invalidates a single cached column if present without disturbing neighbours or their LOD hysteresis. */
 void plants_scene_invalidate(PlantScene *scene, int32_t cx, int32_t cz);

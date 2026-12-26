@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "plants_scene.h"
+#include "sky.h"
 #include "test_check.h"
 #include "unit_test.h"
 
@@ -281,76 +282,174 @@ static void check_hysteresis_and_frustum_cull(const PlantMeshTable *table)
     plants_scene_shutdown(&scene);
 }
 
-/* Must fail without rule: damage stages 1..=3 darken the drawn albedo monotonically and aim
-   highlight brightens it visibly, both in the uploaded instance style vector and in the shared
-   shading function matching the fragment shader. */
-static void check_damage_darken_and_aim_highlight(const PlantMeshTable *table)
+static float screen_channel_u8(float linear_albedo, float shade)
+{
+    float lit = linear_albedo * shade;
+    if (lit <= 0.0f) {
+        return 0.0f;
+    }
+    if (lit >= 1.0f) {
+        return 255.0f;
+    }
+    return powf(lit, 1.0f / SKY_GAMMA) * 255.0f;
+}
+
+/* Must fail without rule: damage stages 1..=3 grow a single-colour raw-material patch around the
+   strike height with no darkening outside it, aim highlight leaves the patch untouched while
+   glowing around it, needles and branches stay untouched, trunk heights step by >= 0.25 m, and
+   every one of the 16 shapes differs from its wound by >= 30/255 in at least one channel by
+   daylight (aimed and unaimed, sunny and shaded). */
+static void check_wound_patch_and_aim_highlight(const PlantMeshTable *table)
 {
     mock_reset();
-    MockColumn *col = mock_add_column(0, 1, 0);
-    if (col == nullptr) {
+    MockColumn *col_pines = mock_add_column(0, 1, 0);
+    MockColumn *col_rocks = mock_add_column(0, 2, 0);
+    if (col_pines == nullptr || col_rocks == nullptr) {
         return;
     }
-    col->count = 4;
-    col->plants[0] = make_plant_m(1.5f, 0.0f, 10.0f, 0, 0, 0, 0);
-    col->plants[1] = make_plant_m(3.0f, 0.0f, 10.0f, 0, 0, 1, 0);
-    col->plants[2] = make_plant_m(4.5f, 0.0f, 10.0f, 0, 0, 3, 0);
-    col->plants[3] = make_plant_m(6.0f, 0.0f, 10.0f, 0, 0, 2, 1);
+    /* Four pines (shape 0) at stages 0, 1, 2, 3 plus four boulders (shape 8) at stages 0, 1, 2, 3. */
+    col_pines->count = 4;
+    col_pines->plants[0] = make_plant_m(1.0f, 0.0f, 10.0f, 0, 0, 0, 0);
+    col_pines->plants[1] = make_plant_m(2.5f, 0.0f, 10.0f, 0, 0, 1, 0);
+    col_pines->plants[2] = make_plant_m(4.0f, 0.0f, 10.0f, 0, 0, 2, 1);
+    col_pines->plants[3] = make_plant_m(5.5f, 0.0f, 10.0f, 0, 0, 3, 0);
+    col_rocks->count = 4;
+    col_rocks->plants[0] = make_plant_m(1.0f, 0.0f, 18.0f, 8, 0, 0, 0);
+    col_rocks->plants[1] = make_plant_m(2.5f, 0.0f, 18.0f, 8, 0, 1, 0);
+    col_rocks->plants[2] = make_plant_m(4.0f, 0.0f, 18.0f, 8, 0, 2, 1);
+    col_rocks->plants[3] = make_plant_m(5.5f, 0.0f, 18.0f, 8, 0, 3, 0);
 
     PlantScene scene = {};
-    Camera cam = make_camera(0, 0, 0, 4.0f, 1.5f, 2.0f, 0.0f, 0.0f, 1.0f, 64.0f);
+    Camera cam = make_camera(0, 0, 0, 3.5f, 1.5f, 2.0f, 0.0f, 0.0f, 1.0f, 64.0f);
     MorkCore *fake_core = (MorkCore *)&mock;
 
-    check(plants_scene_prepare(&scene, fake_core, table, &cam, 16.0f / 9.0f, true, true), "damage/highlight frame");
-    check(scene.frame_instances == 4u && scene.frame_draws == 1u, "4 instances of shape 0 in 1 draw");
-    uint64_t expected_tris = 4u * (uint64_t)(table->entries[0].count / 3u);
-    check(scene.frame_triangles == expected_tris, "triangle count matches 4 * bucket triangles");
+    check(plants_scene_prepare(&scene, fake_core, table, &cam, 16.0f / 9.0f, true, true), "wound/highlight frame");
+    check(scene.frame_instances == 8u && scene.frame_draws == 2u, "4 pines + 4 boulders in 2 draws");
+    uint64_t expected_tris = 4u * (uint64_t)(table->entries[0].count / 3u)
+                           + 4u * (uint64_t)(table->entries[(size_t)8u * PLANTS_FORMS].count / 3u);
+    check(scene.frame_triangles == expected_tris, "triangle count matches 4 pines + 4 boulders");
 
-    const PlantInstanceGpu *inst = &scene.store->sorted[scene.ranges[0].first];
-    check(inst[0].style[1] > inst[1].style[1] && inst[1].style[1] > inst[3].style[1]
-              && inst[3].style[1] > inst[2].style[1],
-          "instance darken factor strictly decreases with damage stages 0 > 1 > 2 > 3");
-    check(inst[0].style[2] == 0.0f && inst[1].style[2] == 0.0f && inst[2].style[2] == 0.0f
-              && inst[3].style[2] == 1.0f,
-          "aim highlight flag reaches GPU instance style");
-
-    const float bark[3] = { 0.40f, 0.25f, 0.15f };
-    float un[4][3], hi[4][3];
-    for (uint8_t stage = 0; stage < 4u; stage++) {
-        plants_shade_albedo(bark, plants_darken_factor(stage), 0.0f, un[stage]);
-        plants_shade_albedo(bark, plants_darken_factor(stage), 1.0f, hi[stage]);
+    /* Check uploaded pine instance styles: stage 0 has 0 half-height, stages 1..3 grow by >= 0.25 m. */
+    const PlantInstanceGpu *pines = &scene.store->sorted[scene.ranges[0].first];
+    check(pines[0].style[1] == 0.0f && pines[0].style[3] == 0.0f, "undamaged pine uploads zero wound");
+    check(fabsf(pines[1].style[1] - PLANTS_TRUNK_WOUND_MID_M) < 1e-6f, "struck pine centres wound at 1.10 m");
+    check(pines[1].style[3] > 0.0f && pines[2].style[3] > pines[1].style[3] && pines[3].style[3] > pines[2].style[3],
+          "pine wound half-height is positive (wood) and strictly grows across stages 1 < 2 < 3");
+    for (uint32_t s = 1; s < 4u; s++) {
+        float step_m = 2.0f * (pines[s].style[3] - pines[s - 1u].style[3]);
+        check(step_m >= 0.25f - 1e-5f, "pine stage %u->%u height grows by >= 0.25 m (got %.3f)", s - 1u, s,
+              (double)step_m);
     }
+    check(pines[0].style[2] == 0.0f && pines[1].style[2] == 0.0f && pines[2].style[2] == 1.0f
+              && pines[3].style[2] == 0.0f,
+          "aim highlight flag reaches pine GPU instance style");
+
+    /* Check uploaded boulder instance styles: negative half-heights (stone) growing as 1/5, 2/5, 2/3. */
+    const uint32_t boulder_bucket = 8u * PLANTS_FORMS;
+    const PlantInstanceGpu *rocks = &scene.store->sorted[scene.ranges[boulder_bucket].first];
+    float boulder_h = table->entries[boulder_bucket].max_y;
+    check(rocks[0].style[1] == 0.0f && rocks[0].style[3] == 0.0f, "undamaged boulder uploads zero wound");
+    check(fabsf(rocks[1].style[1] - 0.50f * boulder_h) < 1e-5f, "struck boulder centres wound at mid-height");
+    check(rocks[1].style[3] < 0.0f && rocks[2].style[3] < rocks[1].style[3] && rocks[3].style[3] < rocks[2].style[3],
+          "boulder wound half-height is negative (stone) and strictly grows across stages 1 < 2 < 3");
+    check(fabsf(-2.0f * rocks[1].style[3] / boulder_h - 0.20f) < 1e-4f
+              && fabsf(-2.0f * rocks[2].style[3] / boulder_h - 0.40f) < 1e-4f
+              && fabsf(-2.0f * rocks[3].style[3] / boulder_h - (2.0f / 3.0f)) < 1e-4f,
+          "boulder wound covers 1/5, 2/5, 2/3 of rock height");
+    check(rocks[2].style[2] == 1.0f && rocks[3].style[2] == 0.0f,
+          "aim highlight flag reaches boulder GPU instance style");
+
+    /* Aim highlight leaves the wound patch untouched, outside stays undarkened, and needles stay green. */
+    const float bark[3] = { 0.06f, 0.04f, 0.03f };
+    const float needles[3] = { 0.05f, 0.09f, 0.04f };
+    const float stone[3] = { 0.18f, 0.17f, 0.15f };
+    float in_un[3], in_hi[3], out_un[3], out_hi[3], needle_out[3], rock_un[3], rock_hi[3];
+    plants_shade_albedo(bark, 0.0f, 0.30f, 0.0f, in_un);
+    plants_shade_albedo(bark, 0.0f, 0.30f, 1.0f, in_hi);
+    plants_shade_albedo(bark, 0.50f, 0.30f, 0.0f, out_un);
+    plants_shade_albedo(bark, 0.50f, 0.30f, 1.0f, out_hi);
+    plants_shade_albedo(needles, 0.0f, 0.30f, 0.0f, needle_out);
+    plants_shade_albedo(stone, 0.0f, -0.30f, 0.0f, rock_un);
+    plants_shade_albedo(stone, 0.0f, -0.30f, 1.0f, rock_hi);
     for (int c = 0; c < 3; c++) {
-        check(fabsf(un[0][c] - bark[c]) < 1e-6f, "stage 0 unhighlighted preserves albedo[%d]", c);
-        check(un[0][c] > un[1][c] && un[1][c] > un[2][c] && un[2][c] > un[3][c],
-              "damage stages strictly darken channel %d", c);
-        check(hi[0][c] > hi[1][c] && hi[1][c] > hi[2][c] && hi[2][c] > hi[3][c],
-              "aimed damage stages strictly darken channel %d", c);
-        check(hi[0][c] > un[0][c] && hi[2][c] > un[2][c] && hi[3][c] > un[3][c],
-              "aim highlight strictly brightens channel %d", c);
-        for (uint8_t stage = 1; stage < 4u; stage++) {
-            float scaled = hi[0][c] * plants_darken_factor(stage);
-            check(fabsf(hi[stage][c] - scaled) < 1e-6f,
-                  "darkening follows aim highlight at stage %u channel %d", stage, c);
-        }
+        check(in_un[c] == in_hi[c], "wood wound patch ignores aim highlight on channel %d", c);
+        check(rock_un[c] == rock_hi[c], "rock wound patch ignores aim highlight on channel %d", c);
+        check(fabsf(out_un[c] - bark[c]) < 1e-6f, "bark outside patch is never darkened on channel %d", c);
+        check(out_hi[c] > out_un[c], "aim highlight brightens bark outside patch on channel %d", c);
+        check(fabsf(needle_out[c] - needles[c]) < 1e-6f, "green needles are never painted raw wood on channel %d", c);
     }
-    /* Darkest shaded daylight bark (~39/255 unaimed, ~95/255 aimed) must drop >= 12/255 per stage
-       under the shader's gamma-2.2 display curve, both aimed and unaimed. */
-    const float dark_r = powf(39.0f / 255.0f, 2.2f);
-    const float dark_bark[3] = { dark_r, dark_r * 0.7f, dark_r * 0.5f };
-    for (int aimed = 0; aimed < 2; aimed++) {
-        float prev_px = 0.0f;
-        for (uint8_t stage = 0; stage < 4u; stage++) {
-            float out[3];
-            plants_shade_albedo(dark_bark, plants_darken_factor(stage), (float)aimed, out);
-            float px = powf(out[0], 1.0f / 2.2f) * 255.0f;
-            if (stage > 0u) {
-                check(prev_px - px >= 12.0f,
-                      "darkest bark aimed=%d stage %u->%u drops >= 12/255 (got %.2f)", aimed, stage - 1u, stage,
-                      (double)(prev_px - px));
+
+    /* Across all 16 embedded shapes (full form): verify geometry clearance and >= 30/255 max-channel
+       daylight contrast on every wound-zone triangle, sunny and shaded, aimed and unaimed.
+       Daylight actor shares from `content/local/view.ts`: sun 0.9, sky_below 0.18, sky_above 0.38,
+       sun_from (0.45, 0.80, 0.35). */
+    const float sun_len = sqrtf(0.45f * 0.45f + 0.80f * 0.80f + 0.35f * 0.35f);
+    const float sun_y = 0.80f / sun_len;
+    const float sun_xz = hypotf(0.45f, 0.35f) / sun_len;
+    const float min_scale = 0.88f;
+
+    for (uint8_t shape = 0; shape < (uint8_t)MORK_PLANT_SHAPES; shape++) {
+        bool tree = plants_shape_is_tree(shape);
+        const PlantMeshEntry *e = &table->entries[(size_t)shape * PLANTS_FORMS];
+        float mid = plants_wound_mid(shape, e->max_y, 1.0f);
+        float half3 = plants_wound_signed_half(shape, e->max_y, 1.0f, 3u);
+        float max_step = tree ? hypotf((float)PLANTS_TRUNK_EDGE_X, (float)PLANTS_TRUNK_EDGE_Z)
+                              : hypotf((float)PLANTS_ROCK_EDGE_X, (float)PLANTS_ROCK_EDGE_Z) * mid;
+        float lo_y = mid - fabsf(half3) - max_step;
+        float hi_y = mid + fabsf(half3) + max_step;
+        check(lo_y > 0.0f && hi_y < e->max_y,
+              "shape %u stage-3 wound [%.3f, %.3f] stays inside (0, max_y=%.3f)", (unsigned)shape, (double)lo_y,
+              (double)hi_y, (double)e->max_y);
+
+        uint32_t checked_tris = 0;
+        float worst_diff = 255.0f;
+        for (uint32_t t = e->first; t < e->first + e->count; t += 3u) {
+            const PlantVertex *v0 = &table->vertices[t];
+            const PlantVertex *v1 = &table->vertices[t + 1u];
+            const PlantVertex *v2 = &table->vertices[t + 2u];
+            float tri_min_y = fminf(v0->pos[1], fminf(v1->pos[1], v2->pos[1]));
+            float tri_max_y = fmaxf(v0->pos[1], fmaxf(v1->pos[1], v2->pos[1]));
+            bool is_green = v0->color[1] > v0->color[0];
+            if (tree && is_green) {
+                /* Even at minimum visual scale (0.88), no green needle may reach down into the band. */
+                check(tri_min_y * min_scale > hi_y,
+                      "tree shape %u green foliage min_y %.3f stays above stage-3 wound %.3f", (unsigned)shape,
+                      (double)(tri_min_y * min_scale), (double)hi_y);
+                continue;
             }
-            prev_px = px;
+            if (tri_max_y < lo_y || tri_min_y > hi_y) {
+                continue;
+            }
+            checked_tris++;
+            float hemi = 0.5f + 0.5f * v0->normal[1];
+            float shade_shaded = 0.18f + (0.38f - 0.18f) * hemi;
+            float n_xz = hypotf(v0->normal[0], v0->normal[2]);
+            float max_direct = fmaxf(0.0f, v0->normal[1] * sun_y + n_xz * sun_xz);
+            float shade_sunny = 0.90f * max_direct + shade_shaded;
+            const float shades[2] = { shade_shaded, shade_sunny };
+            for (int si = 0; si < 2; si++) {
+                for (int aimed = 0; aimed < 2; aimed++) {
+                    float base[3], patch[3];
+                    plants_shade_albedo(v0->color, 999.0f, half3, (float)aimed, base);
+                    plants_shade_albedo(v0->color, 0.0f, half3, (float)aimed, patch);
+                    float max_ch = 0.0f;
+                    for (int c = 0; c < 3; c++) {
+                        float d = fabsf(screen_channel_u8(patch[c], shades[si])
+                                        - screen_channel_u8(base[c], shades[si]));
+                        if (d > max_ch) {
+                            max_ch = d;
+                        }
+                    }
+                    if (max_ch < worst_diff) {
+                        worst_diff = max_ch;
+                    }
+                }
+            }
         }
+        check(checked_tris > 0u, "shape %u has triangles inside its stage-3 wound band", (unsigned)shape);
+        check(worst_diff >= 30.0f,
+              "shape %u daylight patch contrast >= 30/255 across all triangles/lighting/aim (worst %.2f)",
+              (unsigned)shape, (double)worst_diff);
     }
 
     plants_scene_shutdown(&scene);
@@ -448,7 +547,7 @@ void plants_scene_checks(void)
     check_non_faceted_does_nothing(&table);
     check_cold_column_retry_and_cache(&table);
     check_hysteresis_and_frustum_cull(&table);
-    check_damage_darken_and_aim_highlight(&table);
+    check_wound_patch_and_aim_highlight(&table);
     check_far_view_reach_covers_content_limit(&table);
     check_dirty_column_invalidation_and_overflow(&table);
     plants_mesh_table_free(&table, &verts);
