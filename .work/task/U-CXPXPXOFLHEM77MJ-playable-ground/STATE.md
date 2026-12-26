@@ -47,7 +47,9 @@ All at 1a69a8ff1, on the build host unless it says otherwise:
 - Walking brings no correction: 57.5 m in the real client with 0 corrections, and 71.9 m with 6 digs of 6 landed at a26d3f6e6.
 - 2,382 tests of core, server and capi pass, and the client's 20,378 checks.
 - What stands on a slope looks so: the feet of others are at most 0.2 cm off at 30° and 3 m/s (the limit is 5 cm), and no height leaps by more than 7.6 cm in a frame (12 cm).
-- Pictures, reports and reviews: `gpc21:/opt/coding/share/mork/new-ground/`.
+- On the reference machine at dc77ec0c2, by day, from 30 m up, without a flashlight (p99, the limits of D-CBCY4M2MH23FPM7A in brackets): the ground alone takes 1.4 ms of GPU for the terrain (7), 3.1 ms for the whole frame (14) and 0.6 ms a tick (8). With 248 zombies it is 2.4 ms, 5.1 ms and 2.6 ms, and their drawing takes 1.1 ms (4).
+- That was no full siege: about 160 of the 248 hunted. The rest had turned or strolled off in the five seconds before the player joined, and it isn't the ground: on the build host 4 % stand idle on both grounds when the player joins at once, and 44 % on both after five seconds.
+- Pictures, reports and reviews: `gpc21:/opt/coding/share/mork/new-ground/`; the logs of the timing are in `timing/` there.
 
 ## Harvest
-- [ ] perf: what the ground costs in play on the reference machine, beside today's, before anything of it comes to main
+- [ ] perf: what the ground costs in play on the reference machine, beside today's, before anything of it comes to main. Still to be timed: the view from a player's eyes, a flashlight at night, a full siege and a chase
