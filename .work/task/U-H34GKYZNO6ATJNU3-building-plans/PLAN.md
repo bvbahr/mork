@@ -4,6 +4,22 @@ Each commit leaves `mise run check`, `mise run analysis`, and `mise run test` gr
 
 Commits 1–5 put the five playable buildings into the new world (`task/playable-ground` after its Line A commits A1–A4); Commits 6–8 are **Before main**.
 
+## Cut anew on 2026-12-26
+The check of the fixes (`gpc21:/opt/coding/share/mork/building-plans/verify.md`) settled nine of the review's eleven points. The two that are open are about putting the buildings into the world, so the build is two pieces now, each with its own review. Where this part and the commits below differ, this part holds.
+
+| Piece | What | Waits on |
+|---|---|---|
+| **1. The format and the five** | commits 1 to 4 | nothing |
+| **2. Into the world** | commit 5, as mended here | piece 1; the three lines of `task/playable-ground` joined |
+
+**Commit 3** leaves out N20. An even floor and even storeys already make the lowest course of a roof even (C03), so no plan can break that rule alone. The rule for the overhang stays with a fixture of its own.
+
+**Commit 5** takes `slice/buildings`' DESIGN.md §3 whole, so that nobody finds a ledge or a bank of earth at an open door:
+- *Steps come with it and don't wait for commit 7.* Every outer door gets a landing of 1 m and as many steps as the ground before it asks for. They are part of the building: marked, inside its square, and with their air cleared.
+- *A place that doesn't work is given up.* The ground lies at most 1.0 m over the floor and 2.0 m under it, and a player's body walks to every outer door over the real facets. Otherwise the next spot is tried, four for a lone building.
+- *A lone building's variant is chosen where its place is chosen,* in `map/lone.rs`, by way of `map/list.rs`, and its entry carries it. `build_houses` picks only for places with several buildings.
+- *Two more readers of a house's size change with it,* `server/src/actors.rs` and `server/src/sim/reduced.rs`: they ask the building for its whole box, overhang and landings too. `server/src/residency.rs` takes the new `MapSquares::new`.
+
 ## Part A — Playable five buildings in the new world
 
 ### Commit 1: `buildings.json` schema, `SharedContent`, `PROTOCOL_SOURCES`, and valid root packs
