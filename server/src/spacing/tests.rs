@@ -13,7 +13,9 @@ use mork_core::movement::{
 use mork_core::world::block::Facing;
 use mork_core::world::coords::{EDGE, VOXEL_METRES};
 
-use super::{Bound, Crowd, DoorStep, Push, Spacing, SpacingTable, joined, joined_in_lane, moved, to_a_door};
+use super::{
+    Bound, Crowd, DoorStep, Push, Spacing, SpacingTable, joined, joined_in_lane, moved, to_a_door, to_a_door_faceted,
+};
 use crate::block::test_shared;
 use crate::mobs::{Across, Sample, yaw_from_radians};
 
@@ -1843,4 +1845,232 @@ fn bound_ticks_remember_what_they_moved_by_and_hand_off_smoothly_at_lane_end() {
     table.join(kind, 0, &here);
     let clean_exit = table.separated(kind, 0, &state, wish, |_| None);
     assert_eq!(clean_exit, wish, "no stale lateral drag once cross-pushing fellow is gone: {clean_exit:?}");
+}
+
+struct FacetGrid(std::collections::BTreeMap<mork_core::world::ChunkPos, mork_core::movement::facets::ChunkGround>);
+
+impl FacetGrid {
+    fn from_depth(depth_fn: impl Fn(i32, i32, i32) -> i16) -> Self {
+        use mork_core::movement::facets::{CELL_VOXELS, ChunkGround, NODES, NODES_A_SIDE};
+        use mork_core::world::ChunkPos;
+
+        let mut map = std::collections::BTreeMap::new();
+        for cy in -1..=1 {
+            for cz in -1..=1 {
+                for cx in -1..=1 {
+                    let pos = ChunkPos::new(cx, cy, cz);
+                    let low = pos.voxel(0);
+                    let mut nodes = [0i16; NODES];
+                    for iy in 0..NODES_A_SIDE {
+                        for iz in 0..NODES_A_SIDE {
+                            for ix in 0..NODES_A_SIDE {
+                                let wx = low.x + i32::try_from(ix * CELL_VOXELS).expect("small");
+                                let wy = low.y + i32::try_from(iy * CELL_VOXELS).expect("small");
+                                let wz = low.z + i32::try_from(iz * CELL_VOXELS).expect("small");
+                                nodes[ix + NODES_A_SIDE * (iz + NODES_A_SIDE * iy)] = depth_fn(wx, wy, wz);
+                            }
+                        }
+                    }
+                    map.insert(pos, ChunkGround::new(nodes));
+                }
+            }
+        }
+        Self(map)
+    }
+
+    fn set_mark(&mut self, vx: i32, vy: i32, vz: i32, mark: Option<mork_core::movement::facets::Mark>) {
+        use mork_core::world::VoxelPos;
+        use mork_core::world::coords::local_xyz;
+
+        let pos = VoxelPos::new(vx, vy, vz);
+        let (lx, ly, lz) = local_xyz(pos.index());
+        self.0.get_mut(&pos.chunk()).expect("chunk in test grid").set_mark([lx, ly, lz], mark);
+    }
+}
+
+impl mork_core::movement::facets::Ground for FacetGrid {
+    fn chunk(&self, at: mork_core::world::ChunkPos) -> Option<&mork_core::movement::facets::ChunkGround> {
+        self.0.get(&at)
+    }
+}
+
+#[test]
+fn faceted_door_refuses_two_columns_that_do_not_fit_together_under_one_lintel() {
+    use mork_core::movement::facets::{Cells, Limit, Mark};
+
+    let (habitus, dt, sp) = (body(), step_seconds(30), spacing());
+    let wish = MoveInput { yaw: 16384, forward: FULL_INPUT, ..MoveInput::default() };
+    let mut cells = Cells::new(Limit::walk());
+
+    // Part A: side-by-side columns in one doorway (vz = 9 and vz = 10 at wx = 8..=9):
+    // - vz = 9 has floor at wy = 6 (y = 3.5 m) and lintel at wy = 11 (y = 5.5 m): 2.0 m clear alone.
+    // - vz = 10 has floor at wy = 7 (y = 4.0 m) and lintel at wy = 12 (y = 6.0 m): 2.0 m clear alone.
+    // Together, a 1.8 m body has only [4.0, 5.5] = 1.5 m clear and cannot fit both columns under the lintel.
+    let mut grid = FacetGrid::from_depth(|_, _, _| -1024);
+    for vx in 4..=12 {
+        for vz in 4..=14 {
+            grid.set_mark(vx, 7, vz, Some(Mark::Whole));
+        }
+    }
+    // Solid wall at wx = 8 across vz = 4..=14, wy = 8..=13, leaving doorway at vz = 9..=10.
+    for vz in (4..=14).filter(|vz| !(9..=10).contains(vz)) {
+        for vy in 8..=13 {
+            grid.set_mark(8, vy, vz, Some(Mark::Whole));
+        }
+    }
+    for vx in 8..=9 {
+        // vz = 9: lower floor at y = 3.5 m, low lintel at y = 5.5 m.
+        grid.set_mark(vx, 6, 9, Some(Mark::Whole));
+        grid.set_mark(vx, 7, 9, Some(Mark::Nothing));
+        grid.set_mark(vx, 11, 9, Some(Mark::Whole));
+        // vz = 10: flat floor at y = 4.0 m, higher lintel at y = 6.0 m.
+        grid.set_mark(vx, 12, 10, Some(Mark::Whole));
+    }
+    let state = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [4.0 - habitus.radius, 4.0, 4.0] },
+        grounded: true,
+        ..ActorState::default()
+    };
+    let goal = MorkPosition { chunk: [0, 0, 0], offset: [7.0, 4.0, 4.0] };
+    assert_eq!(
+        to_a_door_faceted(&habitus, &sp, dt, &state, (wish, &goal), &mut DoorStep::default(), (&mut cells, &grid)),
+        None,
+        "two side-by-side columns with disjoint vertical openings under a lintel must be refused"
+    );
+
+    // Part B: front-and-back columns (wx = 8 and wx = 9) under one flat lintel at wx = 8, wy = 12 (y = 6.0 m)
+    // on a 26.6-degree uphill slope:
+    // - wx = 8 (x in [4.0, 4.5]) rises 3.90..4.15 m: 4.15 + 1.80 = 5.95 < 6.00 (fits alone).
+    // - wx = 9 (x in [4.5, 5.0]) rises 4.15..4.40 m with open sky above (fits alone).
+    // Together across wx = 8..=9, the 4.40 m floor pushes the 1.8 m body into the 6.00 m lintel (6.20 > 6.00).
+    let uphill = |wx: i32, wy: i32, _wz: i32| -> i16 {
+        let d = 3 * 256 + 205 + wx * 128 - wy * 256;
+        i16::try_from(d.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).expect("clamped")
+    };
+    let mut slope_grid = FacetGrid::from_depth(uphill);
+    for vz in (4..=14).filter(|vz| !(9..=10).contains(vz)) {
+        for vy in 8..=13 {
+            slope_grid.set_mark(8, vy, vz, Some(Mark::Whole));
+        }
+    }
+    for vz in 9..=10 {
+        slope_grid.set_mark(8, 12, vz, Some(Mark::Whole));
+    }
+    // At wx = 8 (x = 4.0 m), the slope sits at wy = (3 * 256 + 205 + 8 * 128) / 256 = 7.80 vox (3.90 m).
+    // Placing the hunter pressed against the wall (x = 4.0 - radius, right edge at x = 4.0 m) at y = 3.90 m
+    // leaves its body resting cleanly on the slope with zero overlap.
+    let pushed_to_wall = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [4.0 - habitus.radius - SKIN, 3.91, 4.0] },
+        grounded: true,
+        ..ActorState::default()
+    };
+    assert!(
+        !mork_core::movement::facets::overlaps_solid(&mut cells, &habitus, &pushed_to_wall.position, &slope_grid),
+        "fixture: hunter rests cleanly on slope before wall"
+    );
+    let slope_goal = MorkPosition { chunk: [0, 0, 0], offset: [7.0, 4.5, 4.0] };
+    assert_eq!(
+        to_a_door_faceted(
+            &habitus,
+            &sp,
+            dt,
+            &pushed_to_wall,
+            (wish, &slope_goal),
+            &mut DoorStep::default(),
+            (&mut cells, &slope_grid),
+        ),
+        None,
+        "two depth columns under one lintel that do not fit a body together must be refused"
+    );
+}
+
+#[test]
+fn faceted_door_takes_flat_threshold_and_refuses_block_high_sill() {
+    use mork_core::movement::facets::{Cells, Limit, Mark};
+
+    let (habitus, dt, sp) = (body(), step_seconds(30), spacing());
+    let wish = MoveInput { yaw: 16384, forward: FULL_INPUT, ..MoveInput::default() };
+    let mut cells = Cells::new(Limit::walk());
+
+    let mut grid = FacetGrid::from_depth(|_, _, _| -1024);
+    for vx in 4..=12 {
+        for vz in 4..=14 {
+            grid.set_mark(vx, 7, vz, Some(Mark::Whole));
+        }
+    }
+    for vz in (4..=14).filter(|vz| !(9..=10).contains(vz)) {
+        for vy in 8..=13 {
+            grid.set_mark(8, vy, vz, Some(Mark::Whole));
+        }
+    }
+    // Flat threshold at y = 4.0 m (wy = 7) with one lintel across vz = 9..=10 at wy = 12 (y = 6.0 m).
+    for vz in 9..=10 {
+        grid.set_mark(8, 12, vz, Some(Mark::Whole));
+    }
+
+    let goal = MorkPosition { chunk: [0, 0, 0], offset: [7.0, 4.0, 4.0] };
+    // Level approach and slightly above (descending from a lintel overlap onto the flat floor)
+    // must both take the doorway with a flat threshold.
+    for (label, feet_y) in [("level", 4.0_f32), ("slightly above", 4.25)] {
+        let state = ActorState {
+            position: MorkPosition { chunk: [0, 0, 0], offset: [4.0 - habitus.radius, feet_y, 4.0] },
+            grounded: true,
+            ..ActorState::default()
+        };
+        let bound =
+            to_a_door_faceted(&habitus, &sp, dt, &state, (wish, &goal), &mut DoorStep::default(), (&mut cells, &grid));
+        let bound = bound.unwrap_or_else(|| panic!("{label}: flat-threshold doorway must be taken"));
+        assert!(wish_direction(bound.input)[1] > 0.5, "{label}: expected sidestep toward +z doorway, got {bound:?}");
+    }
+
+    // Approach from slightly below (0.15 m <= step_cap) on a clear lower pre-wall floor must also take the flat threshold.
+    let mut lower_approach = FacetGrid::from_depth(|_, _, _| -1024);
+    for vx in 4..=12 {
+        for vz in 4..=14 {
+            lower_approach.set_mark(vx, if vx < 8 { 6 } else { 7 }, vz, Some(Mark::Whole));
+        }
+    }
+    for vz in (4..=14).filter(|vz| !(9..=10).contains(vz)) {
+        for vy in 8..=13 {
+            lower_approach.set_mark(8, vy, vz, Some(Mark::Whole));
+        }
+    }
+    for vz in 9..=10 {
+        lower_approach.set_mark(8, 12, vz, Some(Mark::Whole));
+    }
+    let below_state = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [4.0 - habitus.radius, 3.85, 4.0] },
+        grounded: true,
+        ..ActorState::default()
+    };
+    let bound = to_a_door_faceted(
+        &habitus,
+        &sp,
+        dt,
+        &below_state,
+        (wish, &goal),
+        &mut DoorStep::default(),
+        (&mut cells, &lower_approach),
+    )
+    .expect("slightly below: flat-threshold doorway must be taken");
+    assert!(wish_direction(bound.input)[1] > 0.5, "slightly below: expected sidestep toward +z doorway, got {bound:?}");
+
+    // Adding a one-block-high sill at wy = 8 (y = 4.5 m, lintel raised to wy = 13 = 6.5 m) must be refused, as on main.
+    for vx in 8..=9 {
+        for vz in 9..=10 {
+            grid.set_mark(vx, 8, vz, Some(Mark::Whole));
+            grid.set_mark(vx, 12, vz, Some(Mark::Nothing));
+            grid.set_mark(vx, 13, vz, Some(Mark::Whole));
+        }
+    }
+    let at_floor = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [4.0 - habitus.radius, 4.0, 4.0] },
+        grounded: true,
+        ..ActorState::default()
+    };
+    assert_eq!(
+        to_a_door_faceted(&habitus, &sp, dt, &at_floor, (wish, &goal), &mut DoorStep::default(), (&mut cells, &grid)),
+        None,
+        "a sill a block high must stay refused on facets, as on main"
+    );
 }
