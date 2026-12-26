@@ -111,7 +111,7 @@ What these figures do not cover:
 ### Legal ground
 The generator says at which heights ground may bear something at a spot. There the server asks the check a far zombie's own ground gets (`server/src/sim/reduced.rs`): nothing in the body, something under it. It reads the world as it is, edits included, and needs no loaded chunk.
 
-- **Cost:** a zombie's body fills 16 to 36 voxels. With what bears it and a second height, 20 to 60 reads are likely *est.* One that needs over 128 is refused.
+- **Cost:** a zombie's body fills 16 to 36 voxels. With what bears it and a second height, 20 to 60 reads are likely *est.* One that needs over 128 is refused. On ground of slanted faces the count stands for what has to be built, 16 a chunk and 4 a column of plants: at most 144 for a zombie, known beforehand, and a tick with fewer left keeps the spot for the next.
 - **Something under it** means that it touches ground. One may come out on an edge.
 - **Not the topmost block of a column,** which may be a roof. By the land's height they stand on the ground and on ground floors, in houses too. Under an overhang the height may be wrong, and then the spot is refused.
 - **Changed ground.** A spot is refused if a chunk within 16 m of it was changed by anybody. That covers most bases, but not the untouched middle of a very wide yard.
