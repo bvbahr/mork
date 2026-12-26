@@ -27,8 +27,8 @@ function roofBody(mode, square) {
     upperarm_r: [-30, 9, -2], lowerarm_r: [16, -9, 0],
   }), 0.008);
   const posed = pose('Idle_Loop', 1.4, {
-    Head: [10, 0, 0], spine_02: [8, 0, 0],
-    upperarm_l: [10, 12, 0], lowerarm_l: [-28, -8, 0],
+    Head: [-4, 0, 0], spine_02: [-6, 0, 0],
+    upperarm_l: [8, 12, 0], lowerarm_l: [-28, -8, 0],
     upperarm_r: [-18, 6, -4], lowerarm_r: [14, -10, 0],
     thigh_l: [-8.7, 0, -2], calf_l: [17, 0, 0], foot_l: [36.7, 0, 2],
     thigh_r: [-57.3, 0, -1], calf_r: [84.3, 0, 0], foot_r: [18, 0, 1],
