@@ -4304,12 +4304,8 @@ mod tests {
         let shared = base_shared();
         let map = shared.map().expect("base content has a map");
         let glass_id = shared.blocks().id("mork.structures:glass").expect("base content has glass");
-        let place_names = shared
-            .worldgen
-            .map
-            .as_ref()
-            .and_then(|m| m.places.as_ref())
-            .expect("base content has places");
+        let place_names =
+            shared.worldgen.map.as_ref().and_then(|m| m.places.as_ref()).expect("base content has places");
         let village_kind = place_names.keys().position(|k| k.ends_with(":village")).expect("village place kind");
         let town_kind = place_names.keys().position(|k| k.ends_with(":town")).expect("town place kind");
 

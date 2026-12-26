@@ -1182,8 +1182,7 @@ fn storey_has_entrance_on_side(
     side: Dir,
     letter_chars: &BTreeMap<char, &LetterDef>,
 ) -> bool {
-    let is_entrance =
-        |ch: char| matches!(letter_chars.get(&ch), Some(LetterDef::Door { .. } | LetterDef::Gate { .. }));
+    let is_entrance = |ch: char| matches!(letter_chars.get(&ch), Some(LetterDef::Door { .. } | LetterDef::Gate { .. }));
     match side {
         Dir::Nz => storey.rows[0].chars().any(is_entrance),
         Dir::Pz => storey.rows[depth - 1].chars().any(is_entrance),

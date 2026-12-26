@@ -898,8 +898,8 @@ impl CompiledLibrary {
                 },
             );
         }
-        let front_before = front_best
-            .map_or_else(|| side_center_before(front_outward, out_w, out_d), |(e, _)| front_before_of(&e));
+        let front_before =
+            front_best.map_or_else(|| side_center_before(front_outward, out_w, out_d), |(e, _)| front_before_of(&e));
         VariantFootprint {
             plan_idx: plan_idx as u16,
             layout_idx: picked.layout_idx as u8,
