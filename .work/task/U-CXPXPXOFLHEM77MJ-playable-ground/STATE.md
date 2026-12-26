@@ -36,7 +36,9 @@ Out:
 - The branch task/new-ground is main with task/facet-body and task/map-squares merged in.
 
 ## Next
-Its plan, cut so that several can build side by side.
+Three lines are built side by side by `PLAN.md` on task/new-ground: the world and the server (task/new-ground), the drawing (task/new-ground-draw), the player's own prediction with digging and building (task/new-ground-body). The server's line is built and reviewed, but for how a hunter finds walls and doors on facets. When the drawing's second commit is in, it is joined to the server's line, main is merged in, and the owner is told how to start it. Main is merged in again after each merge of milestone/horde, whose changes to how zombies walk meet the same code.
+
+What the reviews leave for later is one list, `gpc21:/opt/coding/share/mork/new-ground/before-main.md`, which moves into `PLAN.md` when the lines are joined.
 
 ## Evidence
 
