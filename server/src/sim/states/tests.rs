@@ -473,11 +473,11 @@ fn a_hunter_uses_its_kinds_arrive_m_to_stop_and_judge_under_or_over() {
     let below_open = at.moved([0.6, -2.0, 0.0]).expect("in world");
 
     // 0.6 m is past 0.25 m but within the kind's 0.8 m `arrive_m`.
-    assert_eq!(super::straight_to_remembered(habitus, custom, &actor, &same_level, &ground).forward, 0);
-    assert_ne!(super::straight_to_remembered(habitus, custom, &actor, &farther, &ground).forward, 0);
-    assert_eq!(super::straight_to_seen(habitus, custom, &actor, &above, &ground).forward, 0);
+    assert_eq!(super::straight_to_remembered(habitus, custom, &actor, &same_level, &ground, None).forward, 0);
+    assert_ne!(super::straight_to_remembered(habitus, custom, &actor, &farther, &ground, None).forward, 0);
+    assert_eq!(super::straight_to_seen(habitus, custom, &actor, &above, &ground, None).forward, 0);
     // Over an open way down within `arrive_m`, it walks on rather than stopping.
-    assert_ne!(super::straight_to_remembered(habitus, custom, &actor, &below_open, &ground).forward, 0);
+    assert_ne!(super::straight_to_remembered(habitus, custom, &actor, &below_open, &ground, None).forward, 0);
 
     let stepped = |place, arrive_m| super::Stepped {
         habitus,

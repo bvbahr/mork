@@ -70,7 +70,7 @@ use crate::mobs::{
 use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
-use crate::spacing::{Bound, DoorStep, SpacingTable, to_a_door};
+use crate::spacing::{Bound, DoorStep, SpacingTable, to_a_door, to_a_door_faceted};
 use crate::stages::{self, Cracks, Laps, Stage, TickStages, ToldTick};
 use crate::stats::{ActorsTold, EditCause, HuntWord, MobState, MobStates};
 use crate::told::{Outbox, Sender};
@@ -1222,7 +1222,8 @@ impl Sim {
                 shared.stats.noise_heard_in_sight();
             }
             hunt.target = Some(Target { handle: sight.target, last_seen: place, ticks_unseen: 0 });
-            let straight = states::straight_to_seen(habitus, arrive_m(), state, &place, &self.residency);
+            let facet_cells = self.store.worldgen().is_faceted().then_some(&mut self.facet_cells);
+            let straight = states::straight_to_seen(habitus, arrive_m(), state, &place, &self.residency, facet_cells);
             // A target within reach is stood before, whatever route there is.
             let [dx, dy, dz] = state.position.to(&place);
             if turned || dx * dx + dy * dy + dz * dz <= habitus.reach * habitus.reach {
@@ -1256,7 +1257,9 @@ impl Sim {
                     MoveInput { yaw: state.yaw, ..MoveInput::default() }
                 } else {
                     let goal = target.last_seen;
-                    let straight = states::straight_to_remembered(habitus, arrive_m(), state, &goal, &self.residency);
+                    let facet_cells = self.store.worldgen().is_faceted().then_some(&mut self.facet_cells);
+                    let straight =
+                        states::straight_to_remembered(habitus, arrive_m(), state, &goal, &self.residency, facet_cells);
                     routed(&mut self.navigation, &self.residency, kind, handle.id, state).unwrap_or(straight)
                 }
             }
@@ -1291,6 +1294,7 @@ impl Sim {
     ) -> bool {
         let wish = *intent;
         let mut began_door = false;
+        let faceted = self.store.worldgen().is_faceted();
         if let Some(spacing) = self.spacing.as_mut() {
             // A kind that follows routes is told by them that a door is ahead; any other looks for one.
             let routes = self.navigation.as_ref().filter(|routes| routes.navigates(kind));
@@ -1299,15 +1303,27 @@ impl Sim {
             *intent = spacing.separated(kind, handle.id, &state.position, wish, |kind_spacing| {
                 routes.map_or_else(
                     || {
-                        to_a_door(
-                            habitus,
-                            kind_spacing,
-                            self.step_seconds,
-                            state,
-                            (wish, &place),
-                            door,
-                            &self.residency,
-                        )
+                        if faceted {
+                            to_a_door_faceted(
+                                habitus,
+                                kind_spacing,
+                                self.step_seconds,
+                                state,
+                                (wish, &place),
+                                door,
+                                (&mut self.facet_cells, &self.residency),
+                            )
+                        } else {
+                            to_a_door(
+                                habitus,
+                                kind_spacing,
+                                self.step_seconds,
+                                state,
+                                (wish, &place),
+                                door,
+                                &self.residency,
+                            )
+                        }
                     },
                     |routes| routes.bound(usize::from(handle.id)).then_some(Bound { input: wish, lane: None }),
                 )
