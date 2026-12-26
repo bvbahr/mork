@@ -1,9 +1,9 @@
 # Plan: from what is built to the study's pictures
 
-The owner, 2026-12-26: the buildings are "a far cry from the study spike's visuals", and "how do we close the gaps?". The game got its parts by how they work (ground, map, trees, houses), and each was shown in the old light and colours. The page with the pictures is `gpc21:/opt/coding/share/mork/looks-gap/gaps.md`. The reviewer's findings on the first version of this plan are worked in (`gpc21:/opt/coding/share/mork/looks-gap/plan-review.md`).
+The owner, 2026-12-26: the buildings are "a far cry from the study spike's visuals", and "how do we close the gaps?". The game got its parts by how they work (ground, map, trees, houses), and each was shown in the old light and colours. The page with the pictures is `gpc21:/opt/coding/share/mork/looks-gap/gaps.md`. It is revised after two reviews (`plan-review.md` and `sheet-review.md` in the same folder).
 
 ## The gaps
-Crags and a wood were pictured in the study's trial and in the game from almost the same spots, on the same generated ground with the same trees. What differs there is the first four rows. The order of the table is the lead's judgement from the pictures. The owner is asked for theirs.
+A wood and crags were pictured in the study's trial and in the game from similar spots of the generated world. The trial's pictures are of its second round, so some trees and rocks differ too: they show the direction and prove nothing about one part alone. The order of the table is the lead's judgement from the pictures. The owner is asked for theirs.
 
 | Gap | In the game today | What closes it | Where it stands |
 |---|---|---|---|
@@ -13,23 +13,23 @@ Crags and a wood were pictured in the study's trial and in the game from almost 
 | Shadows | none; trees and houses don't sit on the ground | first shade where a thing meets the ground, then shadows the sun throws | B-OWPXBYD46VLIJD76 |
 | Houses | stepped roofs, bare openings | slates, eaves, frames, shutters, porch, chimney | pictures being made on trial/study-house; the owner has chosen no roof yet |
 | Country underfoot | one green everywhere | rock as the ground of crags and mountains | agreed, task/playable-ground's PLAN.md |
-| Lie of the land | farms on a plain with nothing behind them | hills within sight of a farm | B-BPDRBGJ422BY7RGN; changes the generator |
+| Lie of the land | the farmhouse pictured has no hills in sight | hills within sight of a farm | B-BPDRBGJ422BY7RGN; changes the generator |
 | Yards and rooms | empty | fences, poles, signs, crates, furniture | B-NQME7RKMOIVHQTJ7; cars are milestone/vehicles' |
 | Lights of the night | a flashlight | lit windows, a torch one sees burning | B-YAXJ2VYMKUJ6PGHT |
 | Figures | stand-ins | the actual zombie, clothed persons, the other kinds | B-ARIORD4A2PNHMEW3 |
 
 ## Two roads, kept apart
-Main doesn't wait for the pictures. This is the lead's proposal, asked on the sheet `looks-gap` on the shelf.
+Main doesn't wait for the pictures. This is the lead's proposal; when each part goes in is asked on the sheet `looks-gap` on the shelf.
 
 **To main**
 1. *Ground, trees and rocks,* by way of task/woods-and-rocks: the owed fixes (aim mark, a block looks like what it is, rock as ground, damage marks, boulders, everyone's blows), hordes on facets, the lists "Before main", the measurements, and the word of the horde's lead. Until the houses come, the plain boxes stand in their places.
-2. *Houses,* when the owner has said yes to roof, trim and plans, and frame, chunk and load times hold in a street of the town. task/wall-finish's criterion 2 asks for the finish and the new light in one build: the light's trial is that build, if the owner agrees that the houses needn't wait for the light itself.
+2. *Houses,* when the owner has said yes to roof, trim and plans, and frame, chunk and load times hold in a street of the town. Before that, hordes are checked to come out right round the new houses, the order of a square's buildings is pinned, and a broken house is still broken after a reload. task/wall-finish's criterion 2 asks for the finish and the new light in one build: the light's trial is that build, if the owner agrees that the houses needn't wait for the light itself. It is measured again when the light goes in.
 3. *Light and colours,* in task/air-and-sun's reviewed steps, never the trial itself.
 
 **To the pictures,** beside it, as slots come free
 1. The houses' trial (running), then the owner's choice of roof and trim. All five plans are dressed after that choice, not before.
 2. The light's trial with the muted colours, and shade where things meet the ground if it is cheap.
-3. What the owner's ticks put next: growth, the sun's shadows, yards, night lights.
+3. Growth, the sun's shadows, hills by farms, yards, night lights. The owner's ticks guide which comes next.
 4. The zombie's design and the clothes go alongside, since they hang on nothing above.
 
 The owed fixes are never put off for this road.
@@ -37,26 +37,27 @@ The owed fixes are never put off for this road.
 ## The light's trial: what its design must settle first
 task/air-and-sun was designed for main's blocks. A revised design is reviewed before any code:
 - **One rule of light for everything drawn:** blocks, dug faces, facets, slopes, trees and rocks, figures, cracks, finish and damage marks. Today a facet's normal is boiled down to one share in the vertex stage (`v_face`, terrain.c), which can't carry a coloured light from a moving sun. Trees have a shader of their own with a sun of their own (plants_render.c). The light check can't tell a tree's broken flashlight from a figure's (P7, task/woods-and-rocks).
-- **One pinned commit** of the branch where ground, trees and houses stand together. From it come all four: as it is, colours only, light only, both. Seed, camera, hour, bodies and view settings are the same. Pictures from main are history and no yardstick.
+- **One pinned commit** of the branch where ground, trees and houses stand together. From it come all four: as it is, colours only, light only, both. Seed, camera, hour, bodies, damage, lights and view settings are the same. Pictures from main are history and no yardstick.
 - **What lands** is built anew in small reviewed steps, and measured on the build it lands in.
 
 ## What each step is held to
-- **The same cameras.** Farmyard by day and by night (`look-things/rural-warm.png`, `rural-night.png`), hillside (`look-facets/day-slope-warm.png`), wood and crags (`woods-and-rocks/hills-wood-warm-day.png`, `crags-warm-day.png`), a view from a height and a walk towards a village, where roofs turn to steps and windows vanish today. What still differs is written down.
-- **Play.** A played night, zombies at the five distances, flashlight on and off, all three states of the ambience, in a wood and against a wall; a cave and a closed room stay dark. Done again after shadows, growth and figures, since shade, haze and tufts add up. A zombie sees through all three: whether that changes is the owner's to say, and no matter of drawing.
-- **Time,** on the reference machine at the measured view (128 × 48 m), with the shipped one (128 × 96 m) reported beside it.
+- **The same cameras.** Farmyard by day and by night (`look-things/rural-warm.png`, `rural-night.png`), hillside (`look-facets/day-slope-warm.png`), wood and crags (`woods-and-rocks/hills-wood-warm-day.png`, `crags-warm-day.png`), a view from a height and a walk towards a village, where roofs turn to steps and windows vanish today, with a broken roof among them. What still differs is written down.
+- **Play.** A played night, zombies at the five distances, flashlight on and off, all three states of the ambience, in a wood and against a wall; a cave, a tunnel and a closed room stay dark. Aim mark and damage marks still stand out. Done again after shadows, growth and figures, since shade, haze and tufts add up. A zombie sees through all three: whether that changes is the owner's to say, and no matter of drawing.
+- **What breaks.** Felled, broken or dug, a thing takes its shadow with it. For each thing in a yard it is settled what it does before it is built.
+- **Time,** on the reference machine at the measured view (128 × 48 m), with the shipped one (128 × 96 m) reported beside it. The new zombie is measured in a crowd that moves.
 
 ## What is known about time
 p99 on the reference machine, of 7 ms for terrain, 4 for figures and 14 for the frame. The scenes differ, so the figures can't be added or taken from each other.
 
-| Scene | Terrain | Figures | Frame |
+| Scene | Terrain | Figures, or the study's models | Frame |
 |---|---|---|---|
 | New ground, open road by day | 2.2 | 0 | 3.8 |
-| New ground, in a wood by day | 2.5, trees 1.0 | 0 | 4.8 |
-| New ground, in a wood by night with a flashlight | 4.0, trees 2.6 | 0 | 7.9 |
+| New ground, in a wood by day | 2.5, trees 1.0 | not reported | 4.8 |
+| New ground, in a wood by night with a flashlight | 4.0, trees 2.6 | not reported | 7.9 |
 | New ground, a horde at arm's length by night | 2.2, hidden by the horde | **7.7** | 11.5 |
 | Old ground, a lit crowd farther off, walls with the finish | 6.9 | 2.9 | 11.3 |
-| Study, the chosen look, all its buildings, a car and four persons close by, by day | 4.0 | models 2.4 | 10.5; 4.0 without look and models, 8.1 without models |
-| Study, a farmyard by night with a torch | 5.0 | models 1.6 | 11.3 |
+| Study, the chosen look, all its buildings, a car and four posed figures close by, by day | 4.0 | models, not figures: 2.4 more than without them | 10.5; 4.0 without look and models, 8.1 without models |
+| Study, a farmyard by night with a torch | 5.0 | models, not figures: 1.6 more than without them | 11.3 |
 
 The open road and the wood by day make the trial promising, and prove no more. Not measured: a lit street of houses, a lit slope with nothing before it, a horde in either. The horde at arm's length is over its share before any new light (B-P7NVUMM65PAO6QLC).
 
