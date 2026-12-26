@@ -8,10 +8,10 @@ created: 2026-12-26
 success_criteria:
   - One day of the test course, run once with a player beside each person and once with nobody near, has each person at the same spot and step at every full hour, and no arrival differs by more than 5 s
   - Over 1,000 times out and back no person ever has two bodies, no body is without a row, and with every body out beside folding hordes whoever must come out finds a slot on that tick
-  - A player who joins at 2, 10 and 60 m from a person, after a restart too, is told of them before or with the ground they stand on
+  - A player who joins at 2, 10 and 60 m from a person, after a restart too, has them in the first word of actors they get, and beside the horde's standing load is told of 64 within a second
   - 'A trip goes on over a stop and start of the server: unseen with the same rows bit for bit, and held up by a wall on the near side of it, arriving once when it is gone or giving up after content''s time'
   - Every watched trip of the course arrives, around a corner and through a doorway
-  - Bodies are taken for nobody's player, so hordes come out and fold, hunters look, and clients rank players and hunters as without them, and beside a full horde a close hunter's word gets at most 2 ticks older
+  - Bodies are taken for nobody's player, so hordes come out and fold, hunters look, and clients rank near players and their hunters as without them, and beside a full horde a close hunter's word gets at most 2 ticks older at the 99th percentile
   - 64 bodies in one player's interest hold the standing 8 ms tick on the reference machine, and what a cut costs is measured with 1 MB more of tables
   - The owner has seen a day of it on the demo server
 ---
@@ -24,7 +24,7 @@ Somebody the server runs is still the same one after nobody has looked: where th
 ## Scope
 In:
 - persons run by rules: their table, its save and its content, with a day for each role
-- trips along ways drawn with the course: by the clock while nobody is near, on foot while somebody is
+- trips along ways drawn with the course, by the clock, and held up where the ground bars a way, seen or not
 - a body that comes out before a client could be told of it, and folds again
 - a player told from a person by the slot, in the three places that go by the actor's kind today
 - place, facing, kit and hand of a character moved into its person's row
@@ -50,7 +50,7 @@ Out:
 
 
 ## Next
-The design is written and goes to review. Then task players-by-seat is opened and shown to the hordes' lead. Nothing compiles before milestone/horde is finished.
+The design's third round is with the reviewer. Then task persons-slots is opened and shown to the hordes' lead. Nothing compiles before milestone/horde is finished.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
