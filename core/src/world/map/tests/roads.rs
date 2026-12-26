@@ -286,7 +286,8 @@ fn a_place_s_bank_meets_any_land() {
     (map.countries[0].octaves, map.countries[0].push, map.start) = ([0; 4], 0, None);
     let mut list = List::new();
     let height = i64::from(MIN_Y) * Q;
-    list.places[0] = ListPlace { at: [1000 * Q as i32; 2], height: height as i32, level_radius: 0, crossroads: true };
+    list.places[0] =
+        ListPlace { at: [1000 * Q as i32; 2], height: height as i32, level_radius: 0, crossroads: true, kind: u8::MAX };
     list.place_count = 1;
     let ground = |out: i64| list.foot(&map, 5, 1000 + out, 1000).ground;
     assert_eq!(ground(352), height + (352 / 4) * Q + 352 * 352 * Q / 256);

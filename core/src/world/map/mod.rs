@@ -30,10 +30,14 @@ pub use country::Mix;
 pub use ground::Foot;
 pub use links::{Links, NearLinks, PARTNERS, meets, octagon, partners, touches};
 pub use list::{Builder, Counts, List, LoneSpot, OnRoad, PlaceSpot};
+pub(crate) use lone::{LONE_SPOTS, nearest_even_floor};
 pub use lone::{MAX_LONE, MAX_LONE_DENSITY, MAX_LONE_KINDS, MAX_LONE_SIDE, MIN_LONE_SIDE};
 pub use places::Place;
 
-use super::block::MorkBlockId;
+use std::sync::Arc;
+
+use super::block::{MorkBlockId, MorkBlockTable};
+use super::buildings::CompiledLibrary;
 use super::coords::{MAX_Y, MIN_Y};
 
 /// Whether `Builder::build` and `Survey` count loops by default: only in tests and benches, never in a
@@ -132,6 +136,16 @@ pub const MAX_FADE: i64 = 1 << 20;
 /// The most a spacing's middle part is stretched.
 pub const MAX_STRETCH: i64 = 1024;
 
+/// Bounds on place-building placement parameters in content.
+pub const MIN_PLOT_STEP: i64 = 8;
+pub const MAX_PLOT_STEP: i64 = 128;
+pub const MAX_PLACE_BUILDINGS: usize = 64;
+
+/// Bit-exact representation of the walking fields of the player's `MorkHabitus`, kept as raw `u32`
+/// bit patterns so [`Map`] stays `Eq` and `core::world` touches no floating-point arithmetic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlayerWalkBits(pub [u32; 11]);
+
 /// A square by its number along x and along z.
 pub type Square = [i64; 2];
 /// A spot on the ground, in voxels, x and z.
@@ -153,6 +167,32 @@ pub struct Map {
     pub way: Option<WayCosts>,
     /// Without it nothing stands alone in the country. Only a map with places has squares to keep them in.
     pub lone: Option<LoneKinds>,
+    /// Compiled building library shared by lone and place building placement.
+    pub buildings: Arc<CompiledLibrary>,
+    /// 256-bit solid-block bitset copied from `MorkBlockTable` for building-entrance facet checks.
+    pub solid_blocks: [u64; 4],
+    /// Player walking habitus bits for real-facets outer-entrance walk checks, when resolved from shared content.
+    pub player_body: Option<PlayerWalkBits>,
+}
+
+impl Map {
+    /// Builds the 256-bit solid-block bitset from `table`.
+    #[must_use]
+    pub fn solid_bits_of(table: &MorkBlockTable) -> [u64; 4] {
+        let mut bits = [0_u64; 4];
+        for id in 0..table.kinds.min(256) as u8 {
+            if table.solid(id) {
+                bits[usize::from(id / 64)] |= 1_u64 << (id % 64);
+            }
+        }
+        bits
+    }
+
+    /// Whether block `id` is solid according to [`Self::solid_blocks`].
+    #[must_use]
+    pub const fn is_block_solid(&self, id: MorkBlockId) -> bool {
+        (self.solid_blocks[(id / 64) as usize] >> (id % 64)) & 1 != 0
+    }
 }
 
 /// The kinds of building that stand alone in the country, and how many of them there are.
@@ -160,8 +200,8 @@ pub struct Map {
 pub struct LoneKinds {
     /// How many plots ask for one, as buildings on a square kilometre.
     pub density: i64,
-    /// Each kind's two sides, in voxels.
-    pub sides: Vec<[i64; 2]>,
+    /// Each kind's compiled building plan index in `Map::buildings`.
+    pub plans: Vec<usize>,
 }
 
 /// What a road pays on its way, in voxels of road beside its length. One set for all kinds, since a
@@ -223,7 +263,22 @@ pub struct Places {
     pub centre: Option<Centre>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Resolved building mix and layout parameters for one kind of place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaceBuildings {
+    /// Grid step between candidate plot centres, in voxels (even).
+    pub plot_step: i64,
+    /// Maximum buildings placed in one place of this kind.
+    pub max_buildings: usize,
+    /// Distance from a road's edge (in voxels) inside which `along_road` plans are drawn.
+    pub main_road_reach: i64,
+    /// `(plan_idx, weight)` drawn along the main road (or any road when a place has no main road).
+    pub along_road: Vec<(usize, u32)>,
+    /// `(plan_idx, weight)` drawn for all other plots (or every plot when `along_road` is empty).
+    pub plans: Vec<(usize, u32)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaceKind {
     /// How far its level ground reaches.
     pub level_radius: i64,
@@ -231,6 +286,8 @@ pub struct PlaceKind {
     pub rank: u32,
     /// The road it wants to its neighbours, by its index in `Map::roads`.
     pub asks: Option<usize>,
+    /// Which building plans stand in this kind of place and at what spacing/mix.
+    pub buildings: Option<PlaceBuildings>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

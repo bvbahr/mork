@@ -10,7 +10,7 @@ use crate::content::{
 use crate::world::block::{AIR, MorkBlockId};
 
 /// Compiled loft window ready for fast per-voxel lookup.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompiledLoftWin {
     pub end: GableEnd,
     pub span: [i32; 2],
@@ -20,7 +20,7 @@ pub struct CompiledLoftWin {
 }
 
 /// Compiled bulkhead grid on a flat roof.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompiledBulkhead {
     pub x: i32,
     pub z: i32,
@@ -30,7 +30,7 @@ pub struct CompiledBulkhead {
 }
 
 /// Compiled roof geometry for one layout.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompiledRoof {
     Flat {
         parapet_height: i32,
@@ -50,7 +50,7 @@ pub enum CompiledRoof {
 }
 
 /// Compiled layout (weighted storey stack + roof).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompiledLayout {
     pub weight: u32,
     pub storey_indices: Vec<usize>,
@@ -58,7 +58,7 @@ pub struct CompiledLayout {
 }
 
 /// Compiled stretch band parameters.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CompiledStretch {
     pub axis: Axis,
     pub from: i32,
@@ -68,7 +68,7 @@ pub struct CompiledStretch {
 }
 
 /// Compiled single building plan with flat block-id LUTs indexed by `[(look * H + dy) * num_letters + li]`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompiledPlan {
     pub base_w: i32,
     pub base_d: i32,
@@ -90,10 +90,31 @@ pub struct CompiledPlan {
 }
 
 /// Pre-compiled, zero-allocation-per-voxel library of building plans.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CompiledLibrary {
     pub plans: Vec<CompiledPlan>,
     pub plan_names: Vec<String>,
+}
+
+/// Zero-allocation summary of a chosen building variant for map lone-building placement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VariantFootprint {
+    pub plan_idx: u16,
+    pub layout_idx: u8,
+    pub look_idx: u8,
+    pub mirror_x: bool,
+    pub turn: u8,
+    pub overhang: i8,
+    pub out_w: i16,
+    pub out_d: i16,
+    /// Per-side horizontal extension `[-x, +x, -z, +z]` covering overhang and every exterior
+    /// entrance's 1 m (`2`-voxel) approach landing.
+    pub envelope_pad: [u8; 4],
+    /// Local `(lx, lz)` voxel immediately outside the middle of the first exterior entrance
+    /// (`2` voxels past the opening wall), where ground height before the front door is read.
+    pub front_before: [i16; 2],
+    /// Outward `Dir::to_index()` (`0..4`) of the first exterior entrance.
+    pub front_outward: u8,
 }
 
 fn resolve_cube(plan: &BuildingPlan, look_name: &str, role: &str, blocks: &BlocksContent) -> MorkBlockId {
@@ -312,13 +333,16 @@ fn compile_plan(plan: &BuildingPlan, blocks: &BlocksContent) -> CompiledPlan {
     }
 }
 
-fn pick_weighted_index(weights: impl Iterator<Item = u32>, hash: u64) -> usize {
+fn pick_weighted_index<I>(weights: I, hash: u64) -> usize
+where
+    I: IntoIterator<Item = u32>,
+    I::IntoIter: Clone,
+{
+    let iter = weights.into_iter();
     let mut total = 0_u64;
     let mut last = 0_usize;
-    let mut collected = Vec::new();
-    for (idx, w) in weights.enumerate() {
+    for (idx, w) in iter.clone().enumerate() {
         total += u64::from(w);
-        collected.push(u64::from(w));
         last = idx;
     }
     if total == 0 {
@@ -326,8 +350,8 @@ fn pick_weighted_index(weights: impl Iterator<Item = u32>, hash: u64) -> usize {
     }
     let target = hash % total;
     let mut acc = 0_u64;
-    for (idx, w) in collected.into_iter().enumerate() {
-        acc += w;
+    for (idx, w) in iter.enumerate() {
+        acc += u64::from(w);
         if acc > target {
             return idx;
         }
@@ -335,22 +359,13 @@ fn pick_weighted_index(weights: impl Iterator<Item = u32>, hash: u64) -> usize {
     last
 }
 
-#[derive(Clone, Copy)]
-struct OrientedGrid {
-    w: i32,
-    d: i32,
-    mirror_x: bool,
-    turn: u8,
-}
-
-fn push_entrance(
-    out: &mut Vec<ExteriorEntrance>,
+fn entrance_of(
     kind: EntranceKind,
     height: u8,
     stretched_outward: Dir,
     span_sxz: ((i32, i32), (i32, i32)),
     grid: OrientedGrid,
-) {
+) -> ExteriorEntrance {
     let (start_sxz, end_sxz) = span_sxz;
     let (rx0, rz0) = forward_xz(start_sxz.0, start_sxz.1, grid.w, grid.d, grid.mirror_x, grid.turn);
     let (rx1, rz1) = forward_xz(end_sxz.0, end_sxz.1, grid.w, grid.d, grid.mirror_x, grid.turn);
@@ -363,7 +378,73 @@ fn push_entrance(
         Dir::Px => ([opening_max[0], opening_min[1]], [opening_max[0] + 2, opening_max[1]]),
         Dir::Nx => ([opening_min[0] - 2, opening_min[1]], [opening_min[0], opening_max[1]]),
     };
-    out.push(ExteriorEntrance { kind, outward, height, opening_min, opening_max, approach_min, approach_max });
+    ExteriorEntrance { kind, outward, height, opening_min, opening_max, approach_min, approach_max }
+}
+
+/// Visits every ground-storey perimeter entrance without allocating.
+fn visit_edge_entrances(
+    plan: &CompiledPlan,
+    ground_grid: &[u8],
+    xb: &[(i32, i32, i32)],
+    zb: &[(i32, i32, i32)],
+    grid: OrientedGrid,
+    mut visit: impl FnMut(ExteriorEntrance),
+) {
+    let (sw, sd) = (grid.w, grid.d);
+    let opening_at = |sx: i32, sz: i32| -> Option<(EntranceKind, u8)> {
+        let bx = if xb.is_empty() { sx } else { unstretch_coord(sx, xb) };
+        let bz = if zb.is_empty() { sz } else { unstretch_coord(sz, zb) };
+        let li = usize::from(ground_grid[(bz * plan.base_w + bx) as usize]);
+        plan.letter_opening[li]
+    };
+
+    for (sz, outward) in [(0, Dir::Nz), (sd - 1, Dir::Pz)] {
+        let mut sx = 0;
+        while sx < sw {
+            if let Some((kind, height)) = opening_at(sx, sz) {
+                let start = sx;
+                while sx + 1 < sw && opening_at(sx + 1, sz) == Some((kind, height)) {
+                    sx += 1;
+                }
+                visit(entrance_of(kind, height, outward, ((start, sz), (sx, sz)), grid));
+            }
+            sx += 1;
+        }
+    }
+
+    for (sx, outward) in [(0, Dir::Nx), (sw - 1, Dir::Px)] {
+        let mut sz = 0;
+        while sz < sd {
+            if let Some((kind, height)) = opening_at(sx, sz) {
+                let start = sz;
+                while sz + 1 < sd && opening_at(sx, sz + 1) == Some((kind, height)) {
+                    sz += 1;
+                }
+                visit(entrance_of(kind, height, outward, ((sx, start), (sx, sz)), grid));
+            }
+            sz += 1;
+        }
+    }
+}
+
+fn front_before_of(e: &ExteriorEntrance) -> [i16; 2] {
+    let mid_x = (e.opening_min[0] + e.opening_max[0]) / 2;
+    let mid_z = (e.opening_min[1] + e.opening_max[1]) / 2;
+    let [bx, bz] = match e.outward {
+        Dir::Nz => [mid_x, e.opening_min[1] - 2],
+        Dir::Pz => [mid_x, e.opening_max[1] + 1],
+        Dir::Nx => [e.opening_min[0] - 2, mid_z],
+        Dir::Px => [e.opening_max[0] + 1, mid_z],
+    };
+    [bx as i16, bz as i16]
+}
+
+#[derive(Clone, Copy)]
+struct OrientedGrid {
+    w: i32,
+    d: i32,
+    mirror_x: bool,
+    turn: u8,
 }
 
 fn scan_edge_entrances(
@@ -373,45 +454,8 @@ fn scan_edge_entrances(
     zb: &[(i32, i32, i32)],
     grid: OrientedGrid,
 ) -> Vec<ExteriorEntrance> {
-    let (sw, sd) = (grid.w, grid.d);
     let mut entrances = Vec::new();
-    let opening_at = |sx: i32, sz: i32| -> Option<(EntranceKind, u8)> {
-        let bx = if xb.is_empty() { sx } else { unstretch_coord(sx, xb) };
-        let bz = if zb.is_empty() { sz } else { unstretch_coord(sz, zb) };
-        let li = usize::from(ground_grid[(bz * plan.base_w + bx) as usize]);
-        plan.letter_opening[li]
-    };
-
-    // Scan top/bottom edges along X (sz = 0 -> Nz, sz = sd - 1 -> Pz).
-    for (sz, outward) in [(0, Dir::Nz), (sd - 1, Dir::Pz)] {
-        let mut sx = 0;
-        while sx < sw {
-            if let Some((kind, height)) = opening_at(sx, sz) {
-                let start = sx;
-                while sx + 1 < sw && opening_at(sx + 1, sz) == Some((kind, height)) {
-                    sx += 1;
-                }
-                push_entrance(&mut entrances, kind, height, outward, ((start, sz), (sx, sz)), grid);
-            }
-            sx += 1;
-        }
-    }
-
-    // Scan left/right edges along Z (sx = 0 -> Nx, sx = sw - 1 -> Px).
-    for (sx, outward) in [(0, Dir::Nx), (sw - 1, Dir::Px)] {
-        let mut sz = 0;
-        while sz < sd {
-            if let Some((kind, height)) = opening_at(sx, sz) {
-                let start = sz;
-                while sz + 1 < sd && opening_at(sx, sz + 1) == Some((kind, height)) {
-                    sz += 1;
-                }
-                push_entrance(&mut entrances, kind, height, outward, ((sx, start), (sx, sz)), grid);
-            }
-            sz += 1;
-        }
-    }
-
+    visit_edge_entrances(plan, ground_grid, xb, zb, grid, |e| entrances.push(e));
     entrances.sort_by_key(|e| (e.opening_min[0], e.opening_min[1], e.outward));
     entrances
 }
@@ -493,7 +537,143 @@ fn envelope_pad_of(overhang: i8, out_w: i32, out_d: i32, entrances: &[ExteriorEn
     pad
 }
 
+#[derive(Clone, Copy)]
+struct PickedIndices {
+    layout_idx: usize,
+    look_idx: usize,
+    repeats: [i32; MAX_STRETCH_BANDS_PER_AXIS * 2],
+    repeat_count: usize,
+    mirror_x: bool,
+    turn: u8,
+}
+
+fn pick_indices(plan: &CompiledPlan, seed: u64, turn_override: Option<u8>) -> PickedIndices {
+    let layout_idx = pick_weighted_index(plan.layouts.iter().map(|l| l.weight), mix64(seed ^ SALT_LAYOUT));
+    let look_idx = pick_weighted_index(plan.look_weights.iter().copied(), mix64(seed ^ SALT_LOOK));
+    let mut repeats = [0_i32; MAX_STRETCH_BANDS_PER_AXIS * 2];
+    let repeat_count = plan.stretches.len().min(repeats.len());
+    for (idx, st) in plan.stretches.iter().take(repeat_count).enumerate() {
+        let span = (st.max_repeats - st.min_repeats + 1).max(1) as u64;
+        repeats[idx] = st.min_repeats + (mix64(seed ^ SALT_STRETCH ^ (idx as u64)) % span) as i32;
+    }
+    let mirror_x = plan.allow_mirror && (mix64(seed ^ SALT_MIRROR) & 1) == 1;
+    let turn = turn_override.unwrap_or_else(|| (mix64(seed ^ SALT_TURN) & 3) as u8) & 3;
+    PickedIndices { layout_idx, look_idx, repeats, repeat_count, mirror_x, turn }
+}
+
+struct ResolvedBands {
+    x_bands: [(i16, i16, i16); MAX_STRETCH_BANDS_PER_AXIS],
+    z_bands: [(i16, i16, i16); MAX_STRETCH_BANDS_PER_AXIS],
+    x_n: usize,
+    z_n: usize,
+    stretched_w: i32,
+    stretched_d: i32,
+}
+
+fn resolve_bands(plan: &CompiledPlan, stretch_repeats: &[i32]) -> ResolvedBands {
+    let mut x_bands = [(0_i16, 0_i16, 0_i16); MAX_STRETCH_BANDS_PER_AXIS];
+    let mut z_bands = [(0_i16, 0_i16, 0_i16); MAX_STRETCH_BANDS_PER_AXIS];
+    let mut x_n = 0_usize;
+    let mut z_n = 0_usize;
+    let mut extra_x = 0_i32;
+    let mut extra_z = 0_i32;
+    for (idx, st) in plan.stretches.iter().enumerate() {
+        let r = stretch_repeats.get(idx).copied().unwrap_or(st.min_repeats);
+        match st.axis {
+            Axis::X if x_n < MAX_STRETCH_BANDS_PER_AXIS => {
+                x_bands[x_n] = (st.from as i16, st.width as i16, r as i16);
+                x_n += 1;
+                extra_x += st.width * r;
+            }
+            Axis::Z if z_n < MAX_STRETCH_BANDS_PER_AXIS => {
+                z_bands[z_n] = (st.from as i16, st.width as i16, r as i16);
+                z_n += 1;
+                extra_z += st.width * r;
+            }
+            _ => {}
+        }
+    }
+    x_bands[..x_n].sort_by_key(|b| b.0);
+    z_bands[..z_n].sort_by_key(|b| b.0);
+    ResolvedBands { x_bands, z_bands, x_n, z_n, stretched_w: plan.base_w + extra_x, stretched_d: plan.base_d + extra_z }
+}
+
+fn update_pad(pad: &mut [u8; 4], out_w: i32, out_d: i32, e: &ExteriorEntrance) {
+    if e.approach_min[0] < 0 {
+        pad[0] = pad[0].max((-e.approach_min[0]) as u8);
+    }
+    if e.approach_max[0] > out_w {
+        pad[1] = pad[1].max((e.approach_max[0] - out_w) as u8);
+    }
+    if e.approach_min[1] < 0 {
+        pad[2] = pad[2].max((-e.approach_min[1]) as u8);
+    }
+    if e.approach_max[1] > out_d {
+        pad[3] = pad[3].max((e.approach_max[1] - out_d) as u8);
+    }
+}
+
+fn box_plan(w: i32, d: i32) -> CompiledPlan {
+    let storey_height = 6;
+    let num_letters = 3; // 0 = '#', 1 = '.', 2 = 'D'
+    let mut grid = vec![1_u8; (w * d) as usize];
+    for sz in 0..d {
+        for sx in 0..w {
+            if sx == 0 || sx == w - 1 || sz == 0 || sz == d - 1 {
+                grid[(sz * w + sx) as usize] = 0;
+            }
+        }
+    }
+    if w >= 4 {
+        let mid = w / 2;
+        grid[(mid - 1) as usize] = 2;
+        grid[mid as usize] = 2;
+    } else if w > 0 {
+        grid[(w / 2) as usize] = 2;
+    }
+    let mut block_lut = vec![AIR; storey_height as usize * num_letters];
+    for dy in 0..storey_height as usize {
+        block_lut[dy * num_letters] = 1;
+        if dy >= 4 {
+            block_lut[dy * num_letters + 2] = 1;
+        }
+    }
+    CompiledPlan {
+        base_w: w,
+        base_d: d,
+        storey_height,
+        num_letters,
+        slab_depth: 1,
+        foundation_max_depth: 8,
+        allow_mirror: false,
+        storeys: vec![grid],
+        block_lut,
+        letter_ladder_facing: vec![None; num_letters],
+        letter_opening: vec![None, None, Some((EntranceKind::Door, 4))],
+        look_ladder_blocks: vec![[AIR; 4]; num_letters],
+        look_slab: vec![1],
+        look_foundation: vec![1],
+        layouts: vec![CompiledLayout {
+            weight: 1,
+            storey_indices: vec![0],
+            roof: CompiledRoof::Flat { parapet_height: 0, parapet_per_look: vec![1], bulkhead: None },
+        }],
+        look_weights: vec![1],
+        stretches: Vec::new(),
+    }
+}
+
 impl CompiledLibrary {
+    /// Builds a minimal compiled library of single-storey rectangular plans (each with one front
+    /// doorway on `-z`), sorted by plan name, for map-internal benchmarks and unit tests.
+    pub fn from_box_plans(entries: &[(&str, i32, i32)]) -> Self {
+        let mut sorted: Vec<(&str, i32, i32)> = entries.to_vec();
+        sorted.sort_by_key(|&(name, _, _)| name);
+        let plan_names = sorted.iter().map(|&(name, _, _)| name.to_owned()).collect();
+        let plans = sorted.into_iter().map(|(_, w, d)| box_plan(w, d)).collect();
+        Self { plans, plan_names }
+    }
+
     /// Compiles every plan in `content` against `blocks`.
     pub fn compile(content: &BuildingsContent, blocks: &BlocksContent) -> Self {
         let mut plans = Vec::with_capacity(content.plans.len());
@@ -560,54 +740,31 @@ impl CompiledLibrary {
         turn: u8,
     ) -> VariantSpec {
         let plan = &self.plans[plan_idx];
-        let mut x_bands = [(0_i16, 0_i16, 0_i16); MAX_STRETCH_BANDS_PER_AXIS];
-        let mut z_bands = [(0_i16, 0_i16, 0_i16); MAX_STRETCH_BANDS_PER_AXIS];
-        let mut x_n = 0_usize;
-        let mut z_n = 0_usize;
-        let mut extra_x = 0_i32;
-        let mut extra_z = 0_i32;
-        for (idx, st) in plan.stretches.iter().enumerate() {
-            let r = stretch_repeats.get(idx).copied().unwrap_or(st.min_repeats);
-            match st.axis {
-                Axis::X if x_n < MAX_STRETCH_BANDS_PER_AXIS => {
-                    x_bands[x_n] = (st.from as i16, st.width as i16, r as i16);
-                    x_n += 1;
-                    extra_x += st.width * r;
-                }
-                Axis::Z if z_n < MAX_STRETCH_BANDS_PER_AXIS => {
-                    z_bands[z_n] = (st.from as i16, st.width as i16, r as i16);
-                    z_n += 1;
-                    extra_z += st.width * r;
-                }
-                _ => {}
-            }
-        }
-        // Keep bands sorted by ascending `from` so `unstretch_coord` and `stretch_anchor` match
-        // regardless of stretch band key ordering.
-        x_bands[..x_n].sort_by_key(|b| b.0);
-        z_bands[..z_n].sort_by_key(|b| b.0);
-
-        let stretched_w = plan.base_w + extra_x;
-        let stretched_d = plan.base_d + extra_z;
+        let bands = resolve_bands(plan, stretch_repeats);
         let turn = turn & 3;
         let mirror_x = plan.allow_mirror && mirror_x;
-        let (out_w, out_d) = if (turn & 1) == 0 { (stretched_w, stretched_d) } else { (stretched_d, stretched_w) };
+        let (out_w, out_d) = if (turn & 1) == 0 {
+            (bands.stretched_w, bands.stretched_d)
+        } else {
+            (bands.stretched_d, bands.stretched_w)
+        };
 
         let layout = &plan.layouts[layout_idx];
         let top_y = layout.storey_indices.len() as i32 * plan.storey_height;
-        let (overhang, roof_max_y) = roof_envelope(&layout.roof, top_y, plan.storey_height, stretched_w, stretched_d);
+        let (overhang, roof_max_y) =
+            roof_envelope(&layout.roof, top_y, plan.storey_height, bands.stretched_w, bands.stretched_d);
 
         let xb_buf = [
-            (i32::from(x_bands[0].0), i32::from(x_bands[0].1), i32::from(x_bands[0].2)),
-            (i32::from(x_bands[1].0), i32::from(x_bands[1].1), i32::from(x_bands[1].2)),
+            (i32::from(bands.x_bands[0].0), i32::from(bands.x_bands[0].1), i32::from(bands.x_bands[0].2)),
+            (i32::from(bands.x_bands[1].0), i32::from(bands.x_bands[1].1), i32::from(bands.x_bands[1].2)),
         ];
         let zb_buf = [
-            (i32::from(z_bands[0].0), i32::from(z_bands[0].1), i32::from(z_bands[0].2)),
-            (i32::from(z_bands[1].0), i32::from(z_bands[1].1), i32::from(z_bands[1].2)),
+            (i32::from(bands.z_bands[0].0), i32::from(bands.z_bands[0].1), i32::from(bands.z_bands[0].2)),
+            (i32::from(bands.z_bands[1].0), i32::from(bands.z_bands[1].1), i32::from(bands.z_bands[1].2)),
         ];
-        let grid = OrientedGrid { w: stretched_w, d: stretched_d, mirror_x, turn };
+        let grid = OrientedGrid { w: bands.stretched_w, d: bands.stretched_d, mirror_x, turn };
         let entrances = layout.storey_indices.first().map_or_else(Vec::new, |&ground_idx| {
-            scan_edge_entrances(plan, &plan.storeys[ground_idx], &xb_buf[..x_n], &zb_buf[..z_n], grid)
+            scan_edge_entrances(plan, &plan.storeys[ground_idx], &xb_buf[..bands.x_n], &zb_buf[..bands.z_n], grid)
         });
         let envelope_pad = envelope_pad_of(overhang, out_w, out_d, &entrances);
 
@@ -618,21 +775,89 @@ impl CompiledLibrary {
             mirror_x,
             turn,
             overhang,
-            x_band_count: x_n as u8,
-            z_band_count: z_n as u8,
+            x_band_count: bands.x_n as u8,
+            z_band_count: bands.z_n as u8,
             slab_depth: plan.slab_depth,
             foundation_max_depth: plan.foundation_max_depth,
-            stretched_w: stretched_w as i16,
-            stretched_d: stretched_d as i16,
+            stretched_w: bands.stretched_w as i16,
+            stretched_d: bands.stretched_d as i16,
             out_w: out_w as i16,
             out_d: out_d as i16,
             top_y: top_y as i16,
             lowest_roof_y: top_y as i16,
             roof_max_y: roof_max_y as i16,
-            x_bands,
-            z_bands,
+            x_bands: bands.x_bands,
+            z_bands: bands.z_bands,
             envelope_pad,
             entrances,
+        }
+    }
+
+    /// Zero-allocation variant summary matching [`Self::pick_variant`] bit-for-bit, used by
+    /// `world::map::lone` under the zero-allocation square build rule.
+    pub fn pick_variant_footprint(&self, plan_idx: usize, seed: u64, turn_override: Option<u8>) -> VariantFootprint {
+        let plan = &self.plans[plan_idx];
+        let picked = pick_indices(plan, seed, turn_override);
+        let bands = resolve_bands(plan, &picked.repeats[..picked.repeat_count]);
+        let (out_w, out_d) = if (picked.turn & 1) == 0 {
+            (bands.stretched_w, bands.stretched_d)
+        } else {
+            (bands.stretched_d, bands.stretched_w)
+        };
+        let layout = &plan.layouts[picked.layout_idx];
+        let top_y = layout.storey_indices.len() as i32 * plan.storey_height;
+        let (overhang, _) =
+            roof_envelope(&layout.roof, top_y, plan.storey_height, bands.stretched_w, bands.stretched_d);
+        let oh = overhang.max(0) as u8;
+        let mut pad = [oh, oh, oh, oh];
+        let mut first: Option<ExteriorEntrance> = None;
+
+        if let Some(&ground_idx) = layout.storey_indices.first() {
+            let xb_buf = [
+                (i32::from(bands.x_bands[0].0), i32::from(bands.x_bands[0].1), i32::from(bands.x_bands[0].2)),
+                (i32::from(bands.x_bands[1].0), i32::from(bands.x_bands[1].1), i32::from(bands.x_bands[1].2)),
+            ];
+            let zb_buf = [
+                (i32::from(bands.z_bands[0].0), i32::from(bands.z_bands[0].1), i32::from(bands.z_bands[0].2)),
+                (i32::from(bands.z_bands[1].0), i32::from(bands.z_bands[1].1), i32::from(bands.z_bands[1].2)),
+            ];
+            let grid = OrientedGrid {
+                w: bands.stretched_w,
+                d: bands.stretched_d,
+                mirror_x: picked.mirror_x,
+                turn: picked.turn,
+            };
+            visit_edge_entrances(
+                plan,
+                &plan.storeys[ground_idx],
+                &xb_buf[..bands.x_n],
+                &zb_buf[..bands.z_n],
+                grid,
+                |e| {
+                    update_pad(&mut pad, out_w, out_d, &e);
+                    let key = (e.opening_min[0], e.opening_min[1], e.outward);
+                    if first.is_none_or(|cur| key < (cur.opening_min[0], cur.opening_min[1], cur.outward)) {
+                        first = Some(e);
+                    }
+                },
+            );
+        }
+        let (front_before, front_outward) = match first {
+            Some(e) => (front_before_of(&e), e.outward.to_index() as u8),
+            None => ([(out_w / 2) as i16, -2], Dir::Nz.to_index() as u8),
+        };
+        VariantFootprint {
+            plan_idx: plan_idx as u16,
+            layout_idx: picked.layout_idx as u8,
+            look_idx: picked.look_idx as u8,
+            mirror_x: picked.mirror_x,
+            turn: picked.turn,
+            overhang,
+            out_w: out_w as i16,
+            out_d: out_d as i16,
+            envelope_pad: pad,
+            front_before,
+            front_outward,
         }
     }
 
@@ -640,17 +865,27 @@ impl CompiledLibrary {
     /// overhang, and exterior entrances) from `seed` before placement picks `(ox, oy, oz)`.
     pub fn pick_variant(&self, plan_idx: usize, seed: u64, turn_override: Option<u8>) -> VariantSpec {
         let plan = &self.plans[plan_idx];
-        let layout_idx = pick_weighted_index(plan.layouts.iter().map(|l| l.weight), mix64(seed ^ SALT_LAYOUT));
-        let look_idx = pick_weighted_index(plan.look_weights.iter().copied(), mix64(seed ^ SALT_LOOK));
-        let mut repeats = [0_i32; MAX_STRETCH_BANDS_PER_AXIS * 2];
-        let n = plan.stretches.len().min(repeats.len());
-        for (idx, st) in plan.stretches.iter().take(n).enumerate() {
-            let span = (st.max_repeats - st.min_repeats + 1).max(1) as u64;
-            repeats[idx] = st.min_repeats + (mix64(seed ^ SALT_STRETCH ^ (idx as u64)) % span) as i32;
-        }
-        let mirror_x = plan.allow_mirror && (mix64(seed ^ SALT_MIRROR) & 1) == 1;
-        let turn = turn_override.unwrap_or_else(|| (mix64(seed ^ SALT_TURN) & 3) as u8) & 3;
-        self.build_variant(plan_idx, layout_idx, look_idx, &repeats[..n], mirror_x, turn)
+        let picked = pick_indices(plan, seed, turn_override);
+        self.build_variant(
+            plan_idx,
+            picked.layout_idx,
+            picked.look_idx,
+            &picked.repeats[..picked.repeat_count],
+            picked.mirror_x,
+            picked.turn,
+        )
+    }
+
+    /// Deterministically resolves a variant whose first exterior entrance faces `front_dir` (when
+    /// `Some`), falling back to the seed's own turn when `front_dir` is `None`.
+    pub fn pick_variant_facing(&self, plan_idx: usize, seed: u64, front_dir: Option<Dir>) -> VariantSpec {
+        let Some(want) = front_dir else {
+            return self.pick_variant(plan_idx, seed, None);
+        };
+        let base = self.pick_variant_footprint(plan_idx, seed, Some(0));
+        let base_dir = Dir::from_index(usize::from(base.front_outward));
+        let turn = ((want.to_index() + 4 - base_dir.to_index()) & 3) as u8;
+        self.pick_variant(plan_idx, seed, Some(turn))
     }
 
     /// Binds a resolved [`VariantSpec`] to an even world origin `(ox, oy, oz)` where `oy` is the

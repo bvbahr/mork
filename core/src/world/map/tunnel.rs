@@ -1592,6 +1592,7 @@ mod tests {
                 height: 0,
                 level_radius: 51,
                 crossroads: false,
+                kind: 0,
             };
             assert!(!t_in.free_plain(p_test), "{label}: free_plain must refuse inside");
             assert!(!t_in.free_mode::<false>(survey, base_road, 4, p_test), "{label}: free_mode must refuse inside");
@@ -1602,6 +1603,7 @@ mod tests {
                 height: 0,
                 level_radius: 51,
                 crossroads: false,
+                kind: 0,
             };
             assert!(t_out.free_plain(p_test), "{label}: free_plain must accept outside");
             assert!(t_out.free_mode::<false>(survey, base_road, 4, p_test), "{label}: free_mode must accept outside");
@@ -1611,7 +1613,7 @@ mod tests {
         let mut t_cross = empty_tunnels(base_road);
         let cross_at = [p_test[0] as i32, p_test[1] as i32];
         assert_eq!(i64::from(cross_at[0]) - p_test[0], 0);
-        t_cross.places[0] = ListPlace { at: cross_at, height: 0, level_radius: 51, crossroads: true };
+        t_cross.places[0] = ListPlace { at: cross_at, height: 0, level_radius: 51, crossroads: true, kind: u8::MAX };
         assert!(t_cross.free_plain(p_test) && t_cross.free_mode::<false>(survey, base_road, 4, p_test));
 
         let lim_max = (MARGIN + FOOTPRINT + BETWEEN) * Q;
@@ -1623,12 +1625,14 @@ mod tests {
             height: 0,
             level_radius: 256,
             crossroads: false,
+            kind: 0,
         };
         t_out.places[0] = ListPlace {
             at: [(p_test[0] + off_out) as i32, p_test[1] as i32],
             height: 0,
             level_radius: 256,
             crossroads: false,
+            kind: 0,
         };
         assert!(!t_in.free_plain(p_test) && !t_in.free_mode::<false>(survey, base_road, 4, p_test));
         assert!(t_out.free_plain(p_test) && t_out.free_mode::<false>(survey, base_road, 4, p_test));

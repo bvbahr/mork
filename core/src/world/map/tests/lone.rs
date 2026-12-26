@@ -2,18 +2,25 @@
 // Distances and heights are measured here apart from the arithmetic under test.
 #![allow(clippy::float_arithmetic, clippy::cast_precision_loss)]
 
-use super::super::lone::LoneBuilding;
+use std::sync::Arc;
+
+use super::super::lone::{LoneBuilding, lone_variant_seed};
 use super::super::road::LinkRoad;
 use super::roads::{built, middle, roads};
 use super::*;
+use crate::world::buildings::CompiledLibrary;
 
 /// The plain map with five kinds of lone building on as many plots as load: small ones, and one of 48 m.
 pub(super) fn lonely() -> Map {
     let mut map = roaded();
-    map.lone = Some(LoneKinds {
-        density: MAX_LONE_DENSITY,
-        sides: vec![[6, 8], [10, 16], [12, 20], [10, 12], [MAX_LONE_SIDE; 2]],
-    });
+    map.buildings = Arc::new(CompiledLibrary::from_box_plans(&[
+        ("m:l0", 6, 8),
+        ("m:l1", 10, 16),
+        ("m:l2", 12, 20),
+        ("m:l3", 10, 12),
+        ("m:l4", MAX_LONE_SIDE as i32, MAX_LONE_SIDE as i32),
+    ]));
+    map.lone = Some(LoneKinds { density: MAX_LONE_DENSITY, plans: vec![0, 1, 2, 3, 4] });
     for country in &mut map.countries {
         country.lone = vec![3, 6, 8, 11, 12];
     }
@@ -44,10 +51,12 @@ fn off(low: [i64; 2], high: [i64; 2], spot: [f64; 2]) -> f64 {
     x.hypot(z)
 }
 
-/// Whether `building` of `list`, which stands from `low` to `high`, keeps off all it has to and has ground
-/// for its floor.
-fn stands(list: &List, map: &Map, seed: u64, building: &LoneBuilding, [low, high]: [[i64; 2]; 2]) {
+/// Whether `building` of `list`, which stands from `low` to `high` with front door approach `door`,
+/// keeps off all it has to and has even origin, even whole-metre floor, and ground within [-2 m..+1 m].
+fn stands(list: &List, map: &Map, seed: u64, building: &LoneBuilding, [low, high]: [[i64; 2]; 2], door: [i64; 2]) {
     let at = format!("seed {seed} {:?} {building:?}", list.square);
+    assert!(low[0] % 2 == 0 && low[1] % 2 == 0, "origin not even: {at}");
+    assert!(building.floor % 2 == 0, "floor not on whole metre: {at}");
     let voxels = |of: i64| of as f64 / Q as f64;
     for road in roads(list) {
         let half = map.roads[usize::from(road.kind)].half_width as f64;
@@ -71,16 +80,10 @@ fn stands(list: &List, map: &Map, seed: u64, building: &LoneBuilding, [low, high
     let [x, z] = low;
     for spot in [low, [x + w, z], [x, z + d], high, [x + w / 2, z + d / 2]] {
         let over = ground(list, map, seed, spot) - floor;
-        assert!((-3.0..=2.0).contains(&over), "the ground at {spot:?} lies {over} over the floor: {at}");
+        assert!((-4.0..=2.0).contains(&over), "the ground at {spot:?} lies {over} over the floor: {at}");
     }
-    let door = match building.door {
-        0 => [x + w / 2, z - 2],
-        1 => [x + w / 2, z + d + 2],
-        2 => [x - 2, z + d / 2],
-        _ => [x + w + 2, z + d / 2],
-    };
     let step = ground(list, map, seed, door) - floor;
-    assert!(step.abs() <= 0.5, "the ground before the door is {step} off the floor: {at}");
+    assert!(step.abs() <= 1.0, "the ground before the door is {step} off the floor: {at}");
 }
 
 /// A list that holds `road` and nothing else.
@@ -121,32 +124,44 @@ fn a_building_stands_over_a_tunnel_only_as_far_in_as_it_would_stand_off_the_road
 #[test]
 fn a_lone_building_keeps_off_what_others_have_and_stands_on_its_ground() {
     let map = lonely();
-    let sides = &map.lone.as_ref().expect("lone").sides;
+    let plans = &map.lone.as_ref().expect("lone").plans;
     let mut builder = Box::new(Builder::new());
-    let (mut buildings, mut kinds, mut doors) = (0, BTreeSet::new(), BTreeSet::new());
+    let (mut buildings, mut kinds, mut turns) = (0, BTreeSet::new(), BTreeSet::new());
     // Squares with tunnels among them. In [11, -3] a building would stand by a mouth, were any over a tunnel let.
     let set = [(5, [1, -8]), (5, [31, 30]), (5, [34, 29]), (7, [-9, 9]), (8, [5, -7]), (5, [11, -3]), (5, [0, 0])];
     for (seed, square) in set {
         let list = built(&mut builder, &map, seed, square);
+        let corner = square.map(|n| n * SQUARE);
         let mut before = None;
         for building in &list.lone[..list.lone_count] {
-            let mut sides = sides[usize::from(building.kind)];
-            if building.turned {
-                sides.reverse();
-            }
+            let plan_idx = plans[usize::from(building.kind)];
             let low = building.at.map(i64::from);
-            let high = [0, 1].map(|i| low[i] + sides[i]);
             let [px, pz] = low.map(|at| at / 128);
+            let world_plot = [(corner[0] + low[0]).div_euclid(128), (corner[1] + low[1]).div_euclid(128)];
+            let vseed = lone_variant_seed(seed, world_plot, u64::from(building.spot()));
+            let fp = map.buildings.pick_variant_footprint(plan_idx, vseed, None);
+            assert_eq!(fp.turn, building.turn());
+            assert_eq!(fp.mirror_x, building.mirror_x());
+            assert_eq!(fp.front_outward, building.door);
+            let high = [low[0] + i64::from(fp.out_w), low[1] + i64::from(fp.out_d)];
+            let pad_lo = [i64::from(fp.envelope_pad[0]), i64::from(fp.envelope_pad[2])];
+            let pad_hi = [i64::from(fp.envelope_pad[1]), i64::from(fp.envelope_pad[3])];
             assert!(
-                (0..2).all(|i| low[i] % 128 >= 4 && high[i] - [px, pz][i] * 128 <= 124 && high[i] <= SQUARE),
+                (0..2).all(|i| {
+                    let plot_lo = [px, pz][i] * 128;
+                    low[i] - pad_lo[i] >= plot_lo + 4
+                        && high[i] + pad_hi[i] <= plot_lo + 124
+                        && high[i] + pad_hi[i] <= SQUARE
+                }),
                 "out of its plot: seed {seed} {square:?} {building:?}"
             );
             assert!(before.replace((pz, px)) < Some((pz, px)), "out of the plots' order in {square:?}");
-            stands(&list, &map, seed, building, [low, high]);
+            let door = [low[0] + i64::from(fp.front_before[0]), low[1] + i64::from(fp.front_before[1])];
+            stands(&list, &map, seed, building, [low, high], door);
             buildings += 1;
             kinds.insert(building.kind);
-            doors.insert((building.door, building.turned));
+            turns.insert((building.door, building.turn()));
         }
     }
-    assert!(buildings > 400 && kinds.len() == 5 && doors.len() == 8, "{buildings} buildings, {kinds:?}, {doors:?}");
+    assert!(buildings > 400 && kinds.len() == 5 && turns.len() == 4, "{buildings} buildings, {kinds:?}, {turns:?}");
 }

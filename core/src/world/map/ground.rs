@@ -336,6 +336,7 @@ mod tests {
                 height: 40 * Q as i32,
                 level_radius: 96,
                 crossroads,
+                kind: if crossroads { u8::MAX } else { 0 },
             };
             let limit = i64::from(place.level_radius) * Q + PLACE_REACH;
             let mut offsets = vec![

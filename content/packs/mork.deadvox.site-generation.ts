@@ -6,6 +6,7 @@ const building = (name: string) => `${ids.buildingBlocks}:${name}`;
 const manufactured = (name: string) => `${ids.manufacturedBlocks}:${name}`;
 const structures = (name: string) => `${ids.structures}:${name}`;
 const site = (name: string) => `${ids.deadvoxSiteGeneration}:${name}`;
+const plan = (name: string) => `mork.deadvox:${name}`;
 
 // The map's lengths are voxels, two to a metre.
 const map = {
@@ -54,35 +55,89 @@ const map = {
   blend: 28,
   start: { country: site('farmland'), calm: 1024, fade: 6144 },
   places: keyed(ids.deadvoxSiteGeneration, {
-    farm: { level_radius: 48, rank: 1, asks: site('dirt') },
-    village: { level_radius: 112, rank: 2, asks: site('gravel') },
-    town: { level_radius: 256, rank: 3, asks: site('gravel') },
+    farm: {
+      level_radius: 48,
+      rank: 1,
+      asks: site('dirt'),
+      buildings: {
+        plot_step: 28,
+        max_buildings: 5,
+        plans: {
+          [plan('house')]: 4,
+          [plan('hut')]: 3,
+          [plan('barn')]: 2,
+        },
+      },
+    },
+    village: {
+      level_radius: 112,
+      rank: 2,
+      asks: site('gravel'),
+      buildings: {
+        plot_step: 32,
+        max_buildings: 14,
+        main_road_reach: 28,
+        along_road: {
+          [plan('shop')]: 4,
+          [plan('house')]: 4,
+          [plan('hut')]: 1,
+        },
+        plans: {
+          [plan('house')]: 5,
+          [plan('hut')]: 3,
+          [plan('barn')]: 2,
+          [plan('shop')]: 1,
+        },
+      },
+    },
+    town: {
+      level_radius: 256,
+      rank: 3,
+      asks: site('gravel'),
+      buildings: {
+        plot_step: 36,
+        max_buildings: 36,
+        main_road_reach: 44,
+        along_road: {
+          [plan('shop')]: 5,
+          [plan('block')]: 4,
+        },
+        plans: {
+          [plan('house')]: 6,
+          [plan('shop')]: 2,
+          [plan('hut')]: 1,
+        },
+      },
+    },
   }),
   crossroads: { level_radius: 16, asks: site('dirt') },
   spacing: { least: 900, more: 1000, stretch: 12 },
   centre: { place: site('town'), joined_by: site('asphalt') },
   way: { steep: 160, across: 6, turn: 24, lean: 400, wild: 1020, climb: 8 },
   lone: keyed(ids.deadvoxSiteGeneration, {
-    shed: {
-      sides: [6, 8],
+    hut: {
+      plan: plan('hut'),
       odds: {
         [site('farmland')]: 3,
-        [site('wooded_hills')]: 3,
-        [site('gullies')]: 2,
-        [site('crags')]: 1,
-        [site('mountains')]: 1,
-      },
-    },
-    cattle_shack: { sides: [10, 16], odds: { [site('farmland')]: 5, [site('wooded_hills')]: 1 } },
-    hay_store: { sides: [12, 20], odds: { [site('farmland')]: 3 } },
-    hut: {
-      sides: [10, 12],
-      odds: {
-        [site('farmland')]: 1,
         [site('wooded_hills')]: 5,
         [site('gullies')]: 4,
         [site('crags')]: 4,
         [site('mountains')]: 4,
+      },
+    },
+    cottage: {
+      plan: plan('house'),
+      odds: {
+        [site('farmland')]: 4,
+        [site('wooded_hills')]: 2,
+        [site('gullies')]: 1,
+      },
+    },
+    barn: {
+      plan: plan('barn'),
+      odds: {
+        [site('farmland')]: 4,
+        [site('wooded_hills')]: 1,
       },
     },
   }),

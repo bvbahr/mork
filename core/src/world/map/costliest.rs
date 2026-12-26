@@ -1,11 +1,14 @@
 //! The costliest squares a search found: what the reference machine is timed on and the tests hold under
 //! the caps, and the maps they are of (task/map-squares).
 
+use std::sync::Arc;
+
 use super::{
     Centre, Country, Crossroads, LoneKinds, MAX_LONE_DENSITY, MAX_LONE_SIDE, Map, PlaceKind, Places, Road, Spacing,
     Start, WayCosts,
 };
 use super::{Counts, Square};
+use crate::world::buildings::CompiledLibrary;
 
 /// The countries the maps here are made of: five as a game has them, then three more, each the fifth's land
 /// at a home of its own, so that a map may have as many as load.
@@ -85,7 +88,9 @@ impl Content {
         map.way = Some(self.way);
         // A start names a country, which a map need not have.
         map.start = map.start.filter(|start| start.country < map.countries.len());
-        map.lone = Some(LoneKinds { density: MAX_LONE_DENSITY, sides: vec![[MAX_LONE_SIDE; 2]] });
+        map.buildings =
+            Arc::new(CompiledLibrary::from_box_plans(&[("m:big", MAX_LONE_SIDE as i32, MAX_LONE_SIDE as i32)]));
+        map.lone = Some(LoneKinds { density: MAX_LONE_DENSITY, plans: vec![0] });
         map
     }
 }
@@ -352,7 +357,7 @@ fn country((home, base, octaves, push, settled, odds): Land) -> Country {
 
 /// The plain map, without lone buildings.
 pub(super) fn plain() -> Map {
-    let kind = |level_radius, rank, asks| PlaceKind { level_radius, rank, asks: Some(asks) };
+    let kind = |level_radius, rank, asks| PlaceKind { level_radius, rank, asks: Some(asks), buildings: None };
     let road = |half_width, rise, surface| Road { half_width, rise, cut: 32, tunnel: 500, surface };
     Map {
         countries: COUNTRIES[..5].iter().copied().map(country).collect(),
@@ -367,5 +372,8 @@ pub(super) fn plain() -> Map {
         roads: vec![road(7, 9, 1), road(5, 14, 1), road(4, 22, 2)],
         way: Some(Content::PLAIN.way),
         lone: None,
+        buildings: Arc::new(CompiledLibrary::default()),
+        solid_blocks: [0; 4],
+        player_body: None,
     }
 }

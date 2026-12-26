@@ -130,9 +130,17 @@ fn every_struct_of_the_map_is_refused_as_a_list() {
     let StartContent { country: _, calm: _, fade: _ } = start.as_ref().expect("start populated");
     let places = places.as_ref().expect("places populated");
     assert!(!places.is_empty(), "places populated");
-    for PlaceContent { level_radius: _, rank: _, asks } in places.values() {
+    let mut any_buildings = false;
+    for PlaceContent { level_radius: _, rank: _, asks, buildings } in places.values() {
         assert!(asks.is_some(), "place.asks populated");
+        if let Some(PlaceBuildingsContent { plot_step: _, max_buildings: _, main_road_reach: _, along_road, plans }) =
+            buildings
+        {
+            assert!(!along_road.is_empty() && !plans.is_empty(), "place.buildings populated");
+            any_buildings = true;
+        }
     }
+    assert!(any_buildings, "at least one place has buildings populated");
     let CrossroadsContent { level_radius: _, asks } = crossroads.as_ref().expect("crossroads populated");
     assert!(asks.is_some(), "crossroads.asks populated");
     let PlaceSpacingContent { least: _, more: _, stretch: _ } = spacing.as_ref().expect("spacing populated");
@@ -148,12 +156,12 @@ fn every_struct_of_the_map_is_refused_as_a_list() {
     let WayContent { steep: _, across: _, turn: _, lean: _, wild: _, climb: _ } = way.as_ref().expect("way populated");
     let lone = lone.as_ref().expect("lone populated");
     assert!(!lone.is_empty(), "lone populated");
-    for LoneContent { sides: _, odds } in lone.values() {
+    for LoneContent { plan: _, odds } in lone.values() {
         assert!(!odds.is_empty(), "lone.odds populated");
     }
     assert!(lone_density.is_some(), "lone_density populated");
     let with_map = refuses_structs_listed(&file, "worldgen", parse_alone::<WorldgenContent>);
-    assert_eq!(with_map - without_map, 13, "all ten map content structs, thirteen instances");
+    assert_eq!(with_map - without_map, 14, "all eleven map content structs, fourteen instances");
 }
 
 /// The shapes a content type may take, those no file has among them.

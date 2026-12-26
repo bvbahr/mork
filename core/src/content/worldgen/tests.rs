@@ -108,7 +108,24 @@ fn slope_angles_affect_structural_digest_only_when_faceted() {
 
 /// A map that names everything a map can, for each rule to break one thing of.
 pub(in crate::content) fn map() -> Value {
-    let place = |level_radius, rank| json!({"level_radius": level_radius, "rank": rank, "asks": "a:path"});
+    let place = |level_radius, rank, with_buildings: bool| {
+        if with_buildings {
+            json!({
+                "level_radius": level_radius,
+                "rank": rank,
+                "asks": "a:path",
+                "buildings": {
+                    "plot_step": 32,
+                    "max_buildings": 12,
+                    "main_road_reach": 24,
+                    "along_road": {"a:shop": 2},
+                    "plans": {"a:hut": 3}
+                }
+            })
+        } else {
+            json!({"level_radius": level_radius, "rank": rank, "asks": "a:path"})
+        }
+    };
     let road = |surface: &str, otherwise: Option<&str>| json!({"half_width": 5, "rise": 10, "cut": 30, "tunnel": 500, "surface": surface, "else": otherwise});
     let country = |home: [i32; 2]| {
         json!({"home": home, "base": 0, "octaves": [10, 10, 2, 0], "push": 77, "settled": 200,
@@ -118,13 +135,13 @@ pub(in crate::content) fn map() -> Value {
         "countries": {"a:east": country([96, 104]), "a:west": country([154, 104])},
         "blend": 28,
         "start": {"country": "a:east", "calm": 1024, "fade": 6144},
-        "places": {"a:big": place(112, 2), "a:small": place(48, 1)},
+        "places": {"a:big": place(112, 2, true), "a:small": place(48, 1, false)},
         "crossroads": {"level_radius": 16, "asks": "a:path"},
         "spacing": {"least": 900, "more": 1000, "stretch": 12},
         "centre": {"place": "a:big", "joined_by": "a:paved"},
         "roads": {"a:paved": road("a:tar", Some("a:path")), "a:path": road("a:earth", None)},
         "way": {"steep": 160, "across": 6, "turn": 24, "lean": 400, "wild": 1020, "climb": 8},
-        "lone": {"a:shed": {"sides": [6, 8], "odds": {"a:east": 3, "a:west": 1}}},
+        "lone": {"a:shed": {"plan": "a:hut", "odds": {"a:east": 3, "a:west": 1}}},
         "lone_density": 20,
     })
 }
@@ -223,9 +240,11 @@ fn a_map_that_cannot_be_worked_out_is_refused_by_entry() {
         ("/lone".into(), json!({}), "lone, their number, 0 is outside 1..=16"),
         ("/lone".into(), kinds.into(), "lone, their number, 17 is outside 1..=16"),
         ("/lone/Shed".into(), map()["lone"]["a:shed"].clone(), "lone \"Shed\""),
-        (shed("sides"), json!([1, 8]), "lone a:shed: sides 1 is outside 2..=96"),
-        (shed("sides"), json!([6, 97]), "lone a:shed: sides 97 is outside 2..=96"),
+        (shed("plan"), json!("hut"), "lone a:shed: plan \"hut\""),
         (shed("odds"), json!({"a:north": 1}), "lone a:shed: odds names a:north, which is not there"),
+        ("/places/a:big/buildings/plot_step".into(), json!(15), "place a:big: buildings.plot_step 15 must be even"),
+        ("/places/a:big/buildings/plans".into(), json!({}), "place a:big: buildings.plans must name at least one plan"),
+        ("/places/a:big/buildings/plans".into(), json!({"a:hut": 0}), "place a:big: buildings.plans a:hut: weight 0"),
     ];
     for (path, value, why) in refused {
         let said = refusal(&[(&path, value)]);
@@ -280,10 +299,26 @@ fn a_map_says_no_more_and_no_less_than_it_can_be_worked_out_from() {
     }
 
     let blocks = &base_shared().blocks;
+    let lib = std::sync::Arc::new(crate::world::buildings::CompiledLibrary::from_box_plans(&[
+        ("a:hut", 8, 8),
+        ("a:shop", 12, 12),
+    ]));
     let mut resolvable = map();
     for road in ["a:paved", "a:path"] {
         resolvable["roads"][road]["surface"] = json!("mork.test:nothing");
     }
-    let resolved = serde_json::from_value::<MapContent>(resolvable).expect("a map").resolve(blocks);
+    let resolved = serde_json::from_value::<MapContent>(resolvable).expect("a map").resolve(
+        blocks,
+        std::sync::Arc::clone(&lib),
+        None,
+    );
     assert_eq!(resolved.err(), Some("road a:paved: surface names mork.test:nothing, which is no block".to_owned()));
+
+    let mut missing_plan = map();
+    for road in ["a:paved", "a:path"] {
+        missing_plan["roads"][road]["surface"] = json!(base_shared().worldgen.roles.rock);
+    }
+    missing_plan["lone"]["a:shed"]["plan"] = json!("a:missing");
+    let resolved = serde_json::from_value::<MapContent>(missing_plan).expect("a map").resolve(blocks, lib, None);
+    assert_eq!(resolved.err(), Some("lone a:shed: plan names a:missing, which is no building plan".to_owned()));
 }

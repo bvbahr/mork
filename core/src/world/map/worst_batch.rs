@@ -463,7 +463,12 @@ impl MapSpec {
             .map(|i| {
                 (
                     format!("m:p{i}"),
-                    PlaceContent { level_radius: self.radii[i], rank: (i + 1) as u32, asks: Some("m:r0".into()) },
+                    PlaceContent {
+                        level_radius: self.radii[i],
+                        rank: (i + 1) as u32,
+                        asks: Some("m:r0".into()),
+                        buildings: None,
+                    },
                 )
             })
             .collect();
@@ -486,7 +491,7 @@ impl MapSpec {
         let lone = (0..16)
             .map(|k| {
                 let odds = (0..8).map(|i| (format!("m:c{i}"), 1u16)).collect();
-                (format!("m:l{k:02}"), LoneContent { sides: [MAX_LONE_SIDE as i32; 2], odds })
+                (format!("m:l{k:02}"), LoneContent { plan: "m:big".into(), odds })
             })
             .collect();
         let [least, more, stretch] = self.spacing;
@@ -512,10 +517,14 @@ impl MapSpec {
         }
     }
 
-    fn resolve(self, blocks: &BlocksContent) -> Map {
+    fn resolve(
+        self,
+        blocks: &BlocksContent,
+        library: &std::sync::Arc<crate::world::buildings::CompiledLibrary>,
+    ) -> Map {
         let content = self.to_content();
         content.validate().expect("lawful worst-batch map");
-        content.resolve(blocks).expect("resolve worst-batch map")
+        content.resolve(blocks, std::sync::Arc::clone(library), None).expect("resolve worst-batch map")
     }
 }
 
@@ -927,8 +936,13 @@ impl Plan {
     #[must_use]
     pub fn new() -> Self {
         let blocks = surface_blocks();
+        let library = std::sync::Arc::new(crate::world::buildings::CompiledLibrary::from_box_plans(&[(
+            "m:big",
+            MAX_LONE_SIDE as i32,
+            MAX_LONE_SIDE as i32,
+        )]));
         Self {
-            maps: SPECS.map(|sp| sp.resolve(&blocks)),
+            maps: SPECS.map(|sp| sp.resolve(&blocks, &library)),
             scratch: Box::new(Scratch {
                 asked: Asked::new(),
                 survey_asked: [Box::new(Asked::new()), Box::new(Asked::new())],

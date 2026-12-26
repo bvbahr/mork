@@ -14,7 +14,7 @@ mod tests;
 #[allow(clippy::float_arithmetic)]
 mod walk_tests;
 
-pub use compile::{CompiledLayout, CompiledLibrary, CompiledLoftWin, CompiledPlan, CompiledRoof};
+pub use compile::{CompiledLayout, CompiledLibrary, CompiledLoftWin, CompiledPlan, CompiledRoof, VariantFootprint};
 pub use expand::{
     ExpandedBulkhead, ExpandedVariant, StretchChoice, VariantKey, enumerate_stretches, pick_from_seed, pick_weighted,
 };

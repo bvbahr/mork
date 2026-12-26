@@ -3,12 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use super::{MapContent, RoadContent, WayContent};
+use super::{MapContent, PlaceBuildingsContent, RoadContent, WayContent};
 use crate::content::{at_least, between, validate_entry_key, within};
 use crate::world::coords::{MAX_Y, MIN_Y};
 use crate::world::map::{
     MARGIN, MAX_BLEND, MAX_COUNTRIES, MAX_CUT, MAX_FADE, MAX_HALF_WIDTH, MAX_LONE_DENSITY, MAX_LONE_KINDS,
-    MAX_LONE_SIDE, MAX_PLACE_KINDS, MAX_ROADS, MAX_SPACING, MAX_STRETCH, MAX_TUNNEL_RISE, MAX_WAY_COST, MIN_LONE_SIDE,
+    MAX_PLACE_BUILDINGS, MAX_PLACE_KINDS, MAX_PLOT_STEP, MAX_ROADS, MAX_SPACING, MAX_STRETCH, MAX_TUNNEL_RISE,
+    MAX_WAY_COST, MIN_PLOT_STEP,
 };
 
 /// `level_radius` within what a place keeps from its square's edge, so that its level ground stays in it.
@@ -49,9 +50,7 @@ impl MapContent {
         for (name, kind) in lone {
             validate_entry_key("lone", name)?;
             let of = |why: String| format!("lone {name}: {why}");
-            for side in kind.sides {
-                between("sides", i64::from(side), MIN_LONE_SIDE, MAX_LONE_SIDE).map_err(of)?;
-            }
+            validate_entry_key("plan", &kind.plan).map_err(of)?;
             for country in kind.odds.keys() {
                 named(&self.countries, "odds", Some(country)).map_err(of)?;
             }
@@ -160,6 +159,9 @@ impl MapContent {
             let of = |why: String| format!("place {name}: {why}");
             level_radius(place.level_radius).map_err(of)?;
             named(&self.roads, "asks", place.asks.as_ref()).map_err(of)?;
+            if let Some(buildings) = &place.buildings {
+                validate_place_buildings(buildings).map_err(of)?;
+            }
         }
         let Some(crossroads) = &self.crossroads else {
             return Err("places are given without crossroads".to_owned());
@@ -231,4 +233,29 @@ impl MapContent {
         }
         named(&self.roads, "else", road.otherwise.as_ref())
     }
+}
+
+fn validate_place_buildings(b: &PlaceBuildingsContent) -> Result<(), String> {
+    between("buildings.plot_step", i64::from(b.plot_step), MIN_PLOT_STEP, MAX_PLOT_STEP)?;
+    if b.plot_step % 2 != 0 {
+        return Err(format!("buildings.plot_step {} must be even", b.plot_step));
+    }
+    between("buildings.max_buildings", usize::from(b.max_buildings), 1, MAX_PLACE_BUILDINGS)?;
+    between("buildings.main_road_reach", i64::from(b.main_road_reach), 0, MARGIN)?;
+    if b.plans.is_empty() {
+        return Err("buildings.plans must name at least one plan".to_owned());
+    }
+    for (plan, &weight) in &b.plans {
+        validate_entry_key("buildings.plans", plan)?;
+        if weight == 0 {
+            return Err(format!("buildings.plans {plan}: weight 0 must be at least 1"));
+        }
+    }
+    for (plan, &weight) in &b.along_road {
+        validate_entry_key("buildings.along_road", plan)?;
+        if weight == 0 {
+            return Err(format!("buildings.along_road {plan}: weight 0 must be at least 1"));
+        }
+    }
+    Ok(())
 }

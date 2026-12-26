@@ -714,7 +714,7 @@ fn digest(middle: Square) -> u64 {
         }
         for building in &list.lone[..list.lone_count] {
             numbers.extend(building.at.map(i64::from).into_iter().chain([building.floor.into()]));
-            numbers.extend([building.kind, building.door, building.turned.into()].map(i64::from));
+            numbers.extend([i64::from(building.kind), i64::from(building.door), i64::from(building.variant)]);
         }
     }
     numbers.iter().flat_map(|n| n.to_le_bytes()).fold(OFFSET_BASIS, fnv1a_step)

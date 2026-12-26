@@ -37,8 +37,8 @@ pub struct MapContent {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct LoneContent {
-    /// In voxels.
-    pub sides: [i32; 2],
+    /// Building plan key (`<pack>:<plan>`).
+    pub plan: String,
     /// How often this kind is the one in each country, by name, against the other kinds.
     #[serde(default)]
     pub odds: BTreeMap<String, u16>,
@@ -85,6 +85,24 @@ pub struct StartContent {
     pub fade: i32,
 }
 
+/// Building mix and plot spacing for one kind of place (`worldgen.map.places.*.buildings`).
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaceBuildingsContent {
+    /// Even grid step between candidate plot centres, in voxels (`8..=128`).
+    pub plot_step: i32,
+    /// Maximum buildings placed in a place of this kind (`1..=64`).
+    pub max_buildings: u16,
+    /// Distance past a road tread's edge (in voxels) inside which `along_road` plans are drawn.
+    #[serde(default)]
+    pub main_road_reach: i32,
+    /// Weighted building plans drawn along the main road, keyed by `<pack>:<plan>`.
+    #[serde(default)]
+    pub along_road: BTreeMap<String, u16>,
+    /// Weighted building plans drawn for all other plots, keyed by `<pack>:<plan>`.
+    pub plans: BTreeMap<String, u16>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct PlaceContent {
@@ -92,6 +110,9 @@ pub struct PlaceContent {
     pub rank: u32,
     /// The road it wants to its neighbours; where two differ the better one is built.
     pub asks: Option<String>,
+    /// Building plans and shares for this kind of place; `None` places no buildings here.
+    #[serde(default)]
+    pub buildings: Option<PlaceBuildingsContent>,
 }
 
 /// What a square holds where no place is drawn, or where one had to give way.
@@ -164,8 +185,8 @@ impl MapContent {
         let Self { countries, blend, start, places, crossroads, spacing, centre, roads, way, lone, lone_density } =
             self;
         optional(into, lone.as_ref(), |into, lone| {
-            entries(into, lone, |into, LoneContent { sides, odds }| {
-                numbers(into, *sides);
+            entries(into, lone, |into, LoneContent { plan, odds }| {
+                into.text(plan);
                 entries(into, odds, |into, &odds| into.u32(odds.into()));
             });
         });
@@ -186,10 +207,17 @@ impl MapContent {
             numbers(into, [*calm, *fade]);
         });
         optional(into, places.as_ref(), |into, places| {
-            entries(into, places, |into, PlaceContent { level_radius, rank, asks }| {
+            entries(into, places, |into, PlaceContent { level_radius, rank, asks, buildings }| {
                 numbers(into, [*level_radius]);
                 into.u32(*rank);
                 optional(into, asks.as_ref(), name);
+                optional(into, buildings.as_ref(), |into, b| {
+                    let PlaceBuildingsContent { plot_step, max_buildings, main_road_reach, along_road, plans } = b;
+                    numbers(into, [*plot_step, *main_road_reach]);
+                    into.u32(u32::from(*max_buildings));
+                    entries(into, along_road, |into, &w| into.u32(u32::from(w)));
+                    entries(into, plans, |into, &w| into.u32(u32::from(w)));
+                });
             });
         });
         optional(into, crossroads.as_ref(), |into, CrossroadsContent { level_radius, asks }| {
