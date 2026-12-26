@@ -10,9 +10,9 @@ use crate::content::MorkHabitus;
 use crate::movement::facets::ray::{self, CombinedCast, HitKind};
 use crate::movement::{ActorState, facets};
 use crate::world::block::{AIR, MorkBlockId, MorkBlockTable};
-use crate::world::coords::{ChunkPos, EDGE, VOXEL_METRES, VoxelPos, local_xyz};
+use crate::world::coords::{CHUNK_EDGE_METRES, ChunkPos, ColumnPos, EDGE, VOXEL_METRES, VoxelPos, local_xyz};
 use crate::world::ground::{self, SLIVER_SIDES, SliverOwner};
-use crate::world::plants::{Plant, PlantId, PlantKind};
+use crate::world::plants::{Plant, PlantId, PlantKind, PlantRules};
 use crate::world::voxel::{PLAYER_WORK, Voxel};
 
 const HALF_VOXEL: f32 = VOXEL_METRES / 2.0;
@@ -687,6 +687,40 @@ fn reaches_plant(habitus: &MorkHabitus, eye: &MorkPosition, plant: Plant, kind: 
     horiz * horiz + vert * vert <= reach * reach
 }
 
+/// Whether any plant standing in `column` could lie within `habitus.reach` metres of `eye` on the
+/// level plane, using the largest cylinder radius among `rules.kinds`. Checked before looking up
+/// `column` so a distant `StrikePlant` cannot queue map squares for arbitrary columns.
+#[allow(clippy::cast_precision_loss, reason = "chunk-local column deltas fit cleanly in f64")]
+fn reaches_plant_column(habitus: &MorkHabitus, eye: &MorkPosition, column: ColumnPos, rules: &PlantRules) -> bool {
+    let max_radius = rules.kinds.iter().map(|kind| kind.radius_units()).max().unwrap_or(0);
+    let limit = f64::from(habitus.reach) + f64::from(max_radius) / f64::from(facets::METRE);
+    if !(limit.is_finite() && limit >= 0.0) {
+        return false;
+    }
+    let edge = f64::from(CHUNK_EDGE_METRES);
+    let min_x = (i64::from(column.x) - i64::from(eye.chunk[0])) as f64 * edge;
+    let max_x = min_x + edge;
+    let min_z = (i64::from(column.z) - i64::from(eye.chunk[2])) as f64 * edge;
+    let max_z = min_z + edge;
+    let ex = f64::from(eye.offset[0]);
+    let ez = f64::from(eye.offset[2]);
+    let dx = if ex < min_x {
+        min_x - ex
+    } else if ex > max_x {
+        ex - max_x
+    } else {
+        0.0
+    };
+    let dz = if ez < min_z {
+        min_z - ez
+    } else if ez > max_z {
+        ez - max_z
+    } else {
+        0.0
+    };
+    dx <= limit && dz <= limit && dx * dx + dz * dz <= limit * limit
+}
+
 /// Validates an unarmed strike against standing plant `plant` along `look` on faceted ground,
 /// returning the standing [`Plant`] when the ray meets it first within `habitus.reach`.
 pub fn judge_strike_plant(
@@ -701,14 +735,17 @@ pub fn judge_strike_plant(
     let Some(rules) = ground.plant_rules() else {
         return Err(Denied::Empty);
     };
+    let Some(eye) = eyes(habitus, &actor.position) else {
+        return Err(Denied::OutOfReach);
+    };
+    if !reaches_plant_column(habitus, &eye, plant.column, rules) {
+        return Err(Denied::OutOfReach);
+    }
     let Some(col) = ground.plant_column(plant.column) else {
         return Err(Denied::NotHeld);
     };
     let Some((_, found)) = col.iter(plant.column).find(|&(id, _)| id == plant) else {
         return Err(Denied::Empty);
-    };
-    let Some(eye) = eyes(habitus, &actor.position) else {
-        return Err(Denied::OutOfReach);
     };
     let kind = rules.kind(found.kind);
     let unless_too_far = |reason| if reaches_plant(habitus, &eye, found, kind) { reason } else { Denied::OutOfReach };

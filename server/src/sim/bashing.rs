@@ -22,12 +22,12 @@ use mork_core::content::{HuntTable, ServerBashContent, ServerConfig, Toughness, 
 use mork_core::movement::facets::{self, Ground as FacetGroundTrait, METRE, VOXEL};
 use mork_core::movement::{duration_ticks, overlaps_solid};
 use mork_core::protocol::Deed;
-use mork_core::world::VoxelPos;
 use mork_core::world::block::{AIR, MorkBlockId};
 use mork_core::world::coords::{EDGE, local_xyz};
 use mork_core::world::ground::{SliverOwner, sliver_block, sliver_owner};
-use mork_core::world::plants::{PlantId, Pool};
+use mork_core::world::plants::{PlantId, PlantRemovalStore, Pool};
 use mork_core::world::voxel::{PLAYER_WORK, Voxel};
+use mork_core::world::{ColumnPos, VoxelPos};
 
 use crate::actors::{ActorHandle, Done};
 use crate::block::Shared;
@@ -338,16 +338,21 @@ impl Sim {
                 let breaks = toughness.is_some_and(|Toughness { threshold, durability }| {
                     strength > threshold && plant_damage.taken(id, ran).saturating_add(strength) >= durability
                 });
-                if breaks && bashing.due.len() >= bashing.breaks_per_tick as usize {
-                    return false;
+                if breaks && !has_felling_room(&self.plant_removals, &bashing.due, id.column) {
+                    shared.stats.bash_break_refused();
+                    Hit::Nothing
+                } else {
+                    if breaks && bashing.due.len() >= bashing.breaks_per_tick as usize {
+                        return false;
+                    }
+                    let forgotten = plant_damage.dropped();
+                    let hit = plant_damage.hit(id, strength, toughness, ran);
+                    shared.stats.bash_damage_forgotten(plant_damage.dropped() - forgotten);
+                    if hit == Hit::Broken {
+                        bashing.due.push(target);
+                    }
+                    hit
                 }
-                let forgotten = plant_damage.dropped();
-                let hit = plant_damage.hit(id, strength, toughness, ran);
-                shared.stats.bash_damage_forgotten(plant_damage.dropped() - forgotten);
-                if hit == Hit::Broken {
-                    bashing.due.push(target);
-                }
-                hit
             }
         };
         shared.stats.bash_hit();
@@ -506,7 +511,7 @@ impl Sim {
                 {
                     picker.offer_plant(id);
                 }
-                if picker.best.is_none()
+                if picker.best.is_none_or(|best| best.hopeless)
                     && let Some(id) = match plant_ahead {
                         PlantAhead::Known(found) => found,
                         PlantAhead::Unchecked => {
@@ -516,7 +521,7 @@ impl Sim {
                 {
                     picker.offer_plant(id);
                 }
-                if picker.best.is_none()
+                if picker.best.is_none_or(|best| best.hopeless)
                     && let Some(id) = stepped.blocked_plant
                     && facet.as_deref().is_some_and(|f| plant_lies_forward(id, stepped, &f.ground))
                 {
@@ -526,6 +531,31 @@ impl Sim {
         }
         picker.best.map(|candidate| candidate.target)
     }
+}
+
+/// Whether [`Pool::FellingPool`] has room to record a removal in `column`, counting distinct
+/// untracked plant columns already queued in `due` this tick.
+fn has_felling_room(removals: &PlantRemovalStore, due: &[BashTarget], column: ColumnPos) -> bool {
+    if !column.in_chunk_world() {
+        return false;
+    }
+    if removals.entry(column).is_some()
+        || due.iter().any(|target| matches!(target, BashTarget::Plant(p) if p.column == column))
+    {
+        return true;
+    }
+    let mut pending_new = 0usize;
+    for (i, target) in due.iter().enumerate() {
+        let BashTarget::Plant(p) = *target else { continue };
+        if removals.entry(p.column).is_some() {
+            continue;
+        }
+        if due[..i].iter().any(|prev| matches!(prev, BashTarget::Plant(q) if q.column == p.column)) {
+            continue;
+        }
+        pending_new += 1;
+    }
+    removals.fell_used().saturating_add(pending_new) < removals.fell_cap()
 }
 
 /// Resolves the block id whose toughness applies to `at`. For an unmarked natural sliver on faceted

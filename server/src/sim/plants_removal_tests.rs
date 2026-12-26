@@ -1066,20 +1066,40 @@ fn under_or_over_targets_both_rock_and_tree_perches_under_target_feet() {
     let brick = ng_block("mork.building-blocks:brick");
     let col = ColumnPos::new(0, 0);
     let (probe, _) = flat_plant_arena(&opt, [4.25, 2.001, 4.25], &[]);
+    let z_hab = *probe.shared.options.habitus_table.of(zombie_kind()).expect("zombie habitus");
+    let p_hab =
+        *probe.shared.options.habitus_table.of(probe.shared.options.habitus_table.player_kind()).expect("player habitus");
     let boulder_kind =
         pick_plant_kind(&probe, |k| !k.tree && k.flat_top() && k.height_mm >= 900 && k.toughness.threshold < 25);
+    let boulder_r_m = f32::from(probe.sim.plants.as_deref().unwrap().kind(boulder_kind).radius_mm) / 1000.0;
     let boulder_h_m = f32::from(probe.sim.plants.as_deref().unwrap().kind(boulder_kind).height_mm) / 1000.0;
-    let tree_kind = pick_plant_kind(&probe, |k| k.tree && k.height_mm >= 2_000 && k.toughness.threshold < 25);
+    let tree_kind = pick_plant_kind(&probe, |k| k.tree && k.height_mm >= 4_200 && k.toughness.threshold < 25);
+    let tree_r_m = f32::from(probe.sim.plants.as_deref().unwrap().kind(tree_kind).radius_mm) / 1000.0;
     drop(probe);
 
-    // Part A (B2): player perched on top of a flat-top boulder; hunter at ground level beside it.
+    // Part A (B2): player perched near the `-X` rim of a flat-top boulder; hunter starts outside
+    // the rock (`radius + z_hab.radius + 0.15 m`), walks to its rim within `arrive_m` of the
+    // player across, enters `UnderOrOver`, and fells the rock.
     let rock_id = PlantId::new(col, 0);
     let (mut arena_r, player_r) = flat_plant_arena(
         &opt,
-        [4.25, 2.0 + boulder_h_m + 0.002, 4.25],
+        [4.25 - boulder_r_m - p_hab.radius * 0.5, 2.0 + boulder_h_m + 0.002, 4.25],
         &[(rock_id, synthetic_plant(4.25, 4.25, 2.0, boulder_kind))],
     );
-    let _zr = spawn_zombie_hunting(&mut arena_r, [2.75, 2.001, 4.25], player_r);
+    let zr = spawn_zombie_hunting(&mut arena_r, [4.25 - boulder_r_m - z_hab.radius - 0.15, 2.001, 4.25], player_r);
+    {
+        let zr_pos = arena_r.sim.actors.get(zr).expect("zr").state.position;
+        let fg = FacetGround::new(
+            &arena_r.sim.residency,
+            &arena_r.sim.store,
+            arena_r.sim.plants.as_deref(),
+            &arena_r.sim.plant_removals,
+        );
+        assert!(
+            !facets::overlaps_solid(&mut arena_r.sim.facet_cells, &z_hab, &zr_pos, &fg),
+            "hunter must start clear of the boulder and ground"
+        );
+    }
     let mut saw_under_rock = false;
     for _ in 0..260 {
         let before = arena_r.stats().mob_states.of(MobState::UnderOrOver);
@@ -1094,16 +1114,32 @@ fn under_or_over_targets_both_rock_and_tree_perches_under_target_feet() {
     assert!(saw_under_rock, "hunter below player on boulder must enter UnderOrOver");
     assert_ne!(arena_r.sim.plant_removals.mask(col) & (1 << rock_id.cell), 0, "hunter must fell rock perch (B2)");
 
-    // Part B (H5): player perched on a brick block at y = 5.0 m directly over a tree trunk spanning
-    // y = 2.0..>=4.0 m; brick platform is above zombie reach while the tree trunk is in reach.
+    // Part B (H5): player perched on a brick ledge at y = 6.0 m (`vy = 11`, bottom 5.5 m above
+    // zombie head+reach 5.3 m) just outside a tall tree trunk (`top_y >= 6.2 m`) while still
+    // within `tree_r_m + z_hab.radius`; hunter starts clear of the trunk and enters `UnderOrOver`.
     let tree_id = PlantId::new(col, 1);
     let (mut arena_t, player_t) = flat_plant_arena(
         &opt,
-        [4.25, 5.002, 4.25],
+        [4.25 - tree_r_m - p_hab.radius - 0.02, 6.002, 4.25],
         &[(tree_id, synthetic_plant(4.25, 4.25, 2.0, tree_kind))],
     );
-    arena_t.sim.edit(VoxelPos::new(8, 9, 8), brick, &arena_t.shared).expect("perch").expect("laid");
-    let _zt = spawn_zombie_hunting(&mut arena_t, [3.45, 2.001, 4.25], player_t);
+    for vx in 6..=7 {
+        arena_t.sim.edit(VoxelPos::new(vx, 11, 8), brick, &arena_t.shared).expect("perch").expect("laid");
+    }
+    let zt = spawn_zombie_hunting(&mut arena_t, [4.25 - tree_r_m - z_hab.radius - 0.15, 2.001, 4.25], player_t);
+    {
+        let zt_pos = arena_t.sim.actors.get(zt).expect("zt").state.position;
+        let fg = FacetGround::new(
+            &arena_t.sim.residency,
+            &arena_t.sim.store,
+            arena_t.sim.plants.as_deref(),
+            &arena_t.sim.plant_removals,
+        );
+        assert!(
+            !facets::overlaps_solid(&mut arena_t.sim.facet_cells, &z_hab, &zt_pos, &fg),
+            "hunter must start clear of the tree trunk and ground"
+        );
+    }
     let mut saw_under_tree = false;
     for _ in 0..260 {
         let before = arena_t.stats().mob_states.of(MobState::UnderOrOver);
@@ -1883,4 +1919,223 @@ fn in_line_and_in_line_plant_agree_with_distance_queries() {
         super::states::in_line_plant(habitus, &actor, &wall_to, &fg),
         super::states::in_line_plant_hit(habitus, &actor, &wall_to, &fg).is_some()
     );
+}
+
+/// Regression (`looks-woods-strike-mends.md` #1): striking a valid plant column 1 km away is
+/// rejected with `Denied::OutOfReach` before `plant_column` lookup so no map square is queued.
+#[test]
+fn distant_player_plant_strike_is_out_of_reach_without_queuing_map_square() {
+    let opt = new_ground_options(32, 32);
+    let mut arena = Arena::on(&opt, Block::allocate(&opt, &[], &[]));
+    let player_kind = arena.shared.options.habitus_table.player_kind();
+    load_real_chunks(&mut arena, ChunkPos::new(0, 2, 0), 1);
+
+    let stand_pos = MorkPosition { chunk: [0, 2, 0], offset: [4.0, 4.0, 4.0] };
+    let player = arena
+        .sim
+        .actors
+        .spawn(Actor::new(player_kind, ActorState { position: stand_pos, grounded: true, ..ActorState::default() }))
+        .expect("spawn player");
+    arena.sim.clients[0].seat = super::Seat::Occupied;
+    arena.sim.clients[0].actor = Some(player);
+
+    // Run one neutral tick and drain any local map-square requests before testing the distant strike.
+    arena.tick += 1;
+    arena.sim.run_tick(&arena.shared, arena.tick);
+    arena.sim.actors.get_mut(player).expect("player").state =
+        ActorState { position: stand_pos, grounded: true, ..ActorState::default() };
+    let _ = drain_builds(&arena.shared.lanes[0]);
+    let squares = arena.shared.squares.as_ref().expect("faceted world carries MapSquares");
+    while squares.take_requested().is_some() {}
+    assert!(!squares.has_queued(), "no pending squares before distant strike");
+
+    let distant_col = ColumnPos::new(125, 0); // 125 * 8 m = 1 km away
+    assert!(distant_col.in_chunk_world(), "1 km column is a valid in-world column");
+    assert_ne!(
+        MapSquares::square_of(distant_col.key()),
+        MapSquares::square_of(ChunkPos::new(0, 0, 0)),
+        "distant column lies in a different map square"
+    );
+    let look = Look::along([1.0, 0.0, 0.0]).expect("aim +X");
+    arena.tick += 1;
+    let _ = arena.sim.clients[0].pilot.receive(
+        Input {
+            seq: 1,
+            placement: 0,
+            tick: arena.tick,
+            input: MoveInput::neutral(),
+            build: Some(Build::StrikePlant { plant: PlantId::new(distant_col, 0), look }),
+            mode: None,
+            hand: None,
+        },
+        arena.tick,
+        arena.shared.options.content.players.input_lead_ticks,
+    );
+    arena.sim.run_tick(&arena.shared, arena.tick);
+
+    assert_eq!(
+        drain_builds(&arena.shared.lanes[0]),
+        vec![BuildOutcome::Denied { seq: 1, reason: Denied::OutOfReach }],
+        "distant plant strike must be refused as OutOfReach before column lookup"
+    );
+    assert!(!squares.has_queued(), "distant plant strike must not queue any map square");
+    assert_eq!(squares.take_requested(), None, "no map square requested for distant plant strike");
+}
+
+/// Regression (`looks-woods-strike-mends.md` #2): when `FellingPool` has no room for a plant's
+/// column (either already full or filled by an earlier plant queued on the same tick), lethal
+/// plant hits neither take `breaks_per_tick` slots nor erase accumulated plant damage, so later
+/// wall breaks on the same tick still break their wall and `bash_breaks_refused` counts each one.
+#[test]
+fn full_felling_pool_plant_hits_do_not_starve_wall_breaks() {
+    let opt = bash_options(500, 0.2, 2, None);
+    let wood = ng_block("mork.building-blocks:wood");
+    let col_a = ColumnPos::new(0, 0);
+    let col_b = ColumnPos::new(1, 0);
+    let col_c = ColumnPos::new(0, 1);
+
+    let (probe, _) = flat_plant_arena(&opt, [6.5, 2.001, 4.25], &[]);
+    let trunk_kind =
+        pick_plant_kind(&probe, |k| k.tree && k.toughness.threshold < 500 && k.toughness.durability >= 40);
+    let trunk_tough = probe.sim.plants.as_deref().expect("rules").kind(trunk_kind).toughness;
+    drop(probe);
+
+    let p_a = PlantId::new(col_a, 0);
+    let p_b = PlantId::new(col_b, 0);
+    let p_c = PlantId::new(col_c, 0);
+    let (mut arena, player) = flat_plant_arena(
+        &opt,
+        [6.5, 2.001, 4.25],
+        &[
+            (p_a, synthetic_plant(4.5, 4.25, 2.0, trunk_kind)),
+            (p_b, synthetic_plant(10.5, 4.25, 2.0, trunk_kind)),
+            (p_c, synthetic_plant(4.5, 10.25, 2.0, trunk_kind)),
+        ],
+    );
+    let wall_1 = VoxelPos::new(10, 4, 8);
+    let wall_2 = VoxelPos::new(10, 5, 8);
+    arena.sim.edit(wall_1, wood, &arena.shared).expect("wall_1").expect("laid");
+    arena.sim.edit(wall_2, wood, &arena.shared).expect("wall_2").expect("laid");
+
+    let z1 = spawn_zombie_hunting(&mut arena, [3.0, 2.001, 4.25], player);
+    let z2 = spawn_zombie_hunting(&mut arena, [9.0, 2.001, 4.25], player);
+    let z3 = spawn_zombie_hunting(&mut arena, [3.0, 2.001, 9.0], player);
+
+    let cap = arena.sim.plant_removals.fell_cap();
+    assert!(cap >= 1, "FellingPool has at least one slot");
+    for i in 0..(cap - 1) {
+        let other = ColumnPos::new(50 + i as i32, 50);
+        arena.sim.plant_removals.remove(PlantId::new(other, 0), Pool::FellingPool).expect("fill pool");
+    }
+    assert_eq!(arena.sim.plant_removals.fell_used(), cap - 1, "one FellingPool slot left");
+
+    // Tick 1 (1 slot left, breaks_per_tick = 2): p_a takes the last pool slot, p_b (untracked
+    // second column) is refused without consuming a tick slot, so wall_1 still breaks.
+    let refused_0 = arena.stats().bash_breaks_refused;
+    assert!(arena.sim.hit(&arena.shared, z1, BashTarget::Plant(p_a), 500), "p_a takes last felling slot");
+    assert!(arena.sim.hit(&arena.shared, z2, BashTarget::Plant(p_b), 500), "p_b refused cleanly");
+    assert_eq!(arena.sim.bashing.as_ref().expect("bashing").due.len(), 1, "p_b did not take a breaks_per_tick slot");
+    assert_eq!(arena.stats().bash_breaks_refused, refused_0 + 1);
+    assert!(arena.sim.hit(&arena.shared, z3, BashTarget::Block(wall_1), 500), "wall_1 takes 2nd tick slot");
+    assert_eq!(arena.sim.bashing.as_ref().expect("bashing").due.len(), 2);
+    arena.sim.break_due(&arena.shared);
+    assert_ne!(arena.sim.plant_removals.mask(col_a) & (1 << p_a.cell), 0, "p_a felled into last slot");
+    assert_eq!(arena.sim.plant_removals.mask(col_b), 0, "p_b stays standing");
+    assert_eq!(arena.sim.store.voxel(wall_1).block(), AIR, "wall_1 broke");
+    assert_eq!(arena.sim.plant_removals.fell_used(), cap, "FellingPool is now full");
+
+    // Tick 2 (pool completely full, breaks_per_tick = 2): pre-damage p_b, then 2 hunters deliver
+    // lethal blows to p_b and p_c while a 3rd hits wall_2; wall_2 still breaks and p_b keeps its
+    // accumulated damage.
+    let non_lethal = trunk_tough.threshold + 1;
+    assert!(non_lethal < trunk_tough.durability);
+    assert!(arena.sim.hit(&arena.shared, z1, BashTarget::Plant(p_b), non_lethal), "non-lethal damage lands");
+    assert_eq!(arena.sim.plant_damage.as_ref().expect("plant_damage").taken(p_b, arena.sim.ran), non_lethal);
+
+    let refused_1 = arena.stats().bash_breaks_refused;
+    assert!(arena.sim.hit(&arena.shared, z1, BashTarget::Plant(p_b), 500), "full-pool lethal hit returns true");
+    assert!(arena.sim.hit(&arena.shared, z2, BashTarget::Plant(p_c), 500), "second full-pool hit returns true");
+    assert_eq!(arena.sim.bashing.as_ref().expect("bashing").due.len(), 0, "full-pool hits consume zero tick slots");
+    assert_eq!(arena.stats().bash_breaks_refused, refused_1 + 2, "each refused felling hit counted");
+    assert_eq!(
+        arena.sim.plant_damage.as_ref().expect("plant_damage").taken(p_b, arena.sim.ran),
+        non_lethal,
+        "refused felling blow preserves accumulated plant damage"
+    );
+    assert!(arena.sim.hit(&arena.shared, z3, BashTarget::Block(wall_2), 500), "wall_2 is not starved");
+    arena.sim.break_due(&arena.shared);
+    assert_eq!(arena.sim.store.voxel(wall_2).block(), AIR, "wall_2 broke on the same tick");
+    assert_eq!(arena.sim.plant_removals.mask(col_b), 0, "p_b stays standing");
+    assert_eq!(arena.sim.plant_removals.mask(col_c), 0, "p_c stays standing");
+    assert_eq!(
+        arena.sim.plant_damage.as_ref().expect("plant_damage").taken(p_b, arena.sim.ran),
+        non_lethal,
+        "p_b damage remains intact after break_due"
+    );
+}
+
+/// Regression (`looks-woods-strike-mends.md` #3): a hopeless brick wall (`strength <= threshold`)
+/// beside a breakable boulder (`strength > threshold`) must not block the forward plant fallbacks
+/// in `bash_target` when the remembered place is shifted toward the wall so the wall's `-X` side
+/// counts as stopped.
+#[test]
+fn boulder_beside_hopeless_wall_end_with_shifted_target_is_bashed() {
+    let opt = bash_options(10, 0.1, 4, None);
+    let brick = ng_block("mork.building-blocks:brick");
+    let col = ColumnPos::new(0, 0);
+    let (probe, _) = flat_plant_arena(&opt, [3.65, 2.001, 6.8], &[]);
+    let z_hab = *probe.shared.options.habitus_table.of(zombie_kind()).expect("zombie habitus");
+    let boulder_kind =
+        pick_plant_kind(&probe, |k| !k.tree && k.radius_mm >= 1_400 && k.height_mm >= 1_500 && k.toughness.threshold < 10);
+    let radius_m = f64::from(probe.sim.plants.as_deref().expect("rules").kind(boulder_kind).radius_mm) / 1000.0;
+    drop(probe);
+
+    // Brick wall ends at x = 4.0 m (vx = 4..=7, vz = 6..=9); boulder left edge at 4.55 m leaves a
+    // 0.55 m gap. With strength = 10, brick (threshold 12) is hopeless while boulder (threshold 9)
+    // is breakable. Shifting the player to x = 3.65 puts `-X` (brick) past `arrive_m` while the
+    // boulder sits at ~79 deg from `toward` (rejected by 60 deg check, found by forward fallback).
+    let boulder_id = PlantId::new(col, 0);
+    let mut boulder = synthetic_plant(4.0 + 0.55 + radius_m, 4.25, 2.0, boulder_kind);
+    boulder.large = true;
+    let (mut arena, player) = flat_plant_arena(&opt, [3.65, 2.001, 6.8], &[(boulder_id, boulder)]);
+    let mut wall_voxels = Vec::new();
+    for vx in 4..=7 {
+        for vz in 6..=9 {
+            for dy in 4..=8 {
+                let at = VoxelPos::new(vx, dy, vz);
+                arena.sim.edit(at, brick, &arena.shared).expect("brick").expect("laid");
+                wall_voxels.push(at);
+            }
+        }
+    }
+    let z = spawn_zombie_hunting(&mut arena, [4.40, 2.001, 3.10], player);
+    {
+        let z_pos = arena.sim.actors.get(z).expect("z").state.position;
+        let fg = FacetGround::new(
+            &arena.sim.residency,
+            &arena.sim.store,
+            arena.sim.plants.as_deref(),
+            &arena.sim.plant_removals,
+        );
+        assert!(
+            !facets::overlaps_solid(&mut arena.sim.facet_cells, &z_hab, &z_pos, &fg),
+            "hunter starts clear of both brick wall and boulder"
+        );
+    }
+
+    let mut broken = false;
+    for _ in 0..500 {
+        arena.step_tick();
+        if (arena.sim.plant_removals.mask(col) & (1 << boulder_id.cell)) != 0 {
+            broken = true;
+            break;
+        }
+    }
+    assert!(
+        broken,
+        "hunter wedged between hopeless brick wall and breakable boulder must hit and break the boulder"
+    );
+    for at in wall_voxels {
+        assert_eq!(arena.sim.residency.voxel(at).map(Voxel::block), Some(brick), "hopeless brick {at:?} stays intact");
+    }
 }
