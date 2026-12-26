@@ -308,9 +308,9 @@ from". The loader refuses a broken one of the first kind and leaves the second a
 A character whose player has left is a person nobody runs. It stays where it is, and has a body when somebody is near.
 
 **From when to when.** The player is away from the step of the tick in which their departure is taken
-(task/leave-and-rejoin, U-UGJG5DT4R5HDMPDT), whether the seat is held for them or free, until a join of theirs is
+(D-G7T6KRHCL4YTRXLC), whether the seat is held for them or free, until a join of theirs is
 answered. A blow of an earlier tick has been settled by then and stands. A link that has dropped without the server
-knowing yet is still a player who is there. That task takes the actor out. This slice leaves it standing instead.
+knowing yet is still a player who is there. Today the actor is taken out on that tick. Slice 10 leaves it standing.
 
 **Left alone**, by everybody, players included:
 

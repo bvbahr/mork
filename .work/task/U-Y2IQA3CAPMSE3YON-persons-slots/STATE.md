@@ -33,8 +33,14 @@ tests here put an actor into a person's slot themselves.
 
 ## Context & constraints
 - milestone/horde's lead has agreed to the change and sees the diff before it goes in, and any change to `Looks` first.
-- It changes how slots are given out, and task/leave-and-rejoin works on how a seat is left. Whoever comes second looks
-  again at the other's.
+- What it finds on main since d191b587d (D-G7T6KRHCL4YTRXLC), read again on 2026-12-27:
+  - `admit` asks `vacancy` before it makes a character and spawns after it. So `vacancy` and `spawn` go by the same
+    slots, those before the persons' range.
+  - `Sim::spawn_for_desk` refuses a mob while any seat is `Seat::Held`. It asks `mobs.has_room` first, which the new
+    mobs' room changes. The persons' slots need no such refusal, as nobody waits for one of theirs.
+  - A freed slot is held back as before, and `vacate_seat` frees the player's on the tick that sees them gone.
+  - The tests in `server/src/sim/leaving.rs` and `herds/unfold_tests.rs` fill the table to its last slot, so they are
+    among those that must pass unchanged with no places for persons.
 - A slot may be used again within its hold only because a body stays out for longer than that hold. This task gives the
   slot, and persons-walk keeps to the stay.
 - `vacancy` runs on each spawn, so what it costs is on the Harvest's `perf:` line.

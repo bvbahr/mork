@@ -272,8 +272,9 @@ another does too. Nothing a player sees changes: a character still leaves the wo
 - *Who goes takes both rows:* replacement at a full table, and the operator's removal (`operator.rs`), which is how a
   full table is freed (D-U5OHKI2VEOLJ6MUD).
 
-It is its own task and comes after task/leave-and-rejoin, which rewrites the same functions (`admit`, `release`, the
-marking in `characters.rs`), and after the persons' section of the save. Slice 2 needs it, since players own goods as
+It is its own task and comes after the persons' section of the save. It changes the functions of D-G7T6KRHCL4YTRXLC
+(`admit`, `vacate_seat`, the claims in `characters.rs`). A character held for its player is passed over when one is
+replaced (`Characters::replaceable`), and so is its person's row. Slice 2 needs this task, since players own goods as
 others do. Nothing else in this slice waits for it.
 
 Whole micrometres can move a returning character by half of one. That is far under the skin that keeps a box off a face
@@ -307,8 +308,9 @@ After the players' steps and before the hordes':
 3. bodies come out and fold, by where the seated players' actors stand now, and each takes its place
 
 A client is told at the end of the same tick. What the desk and the players changed in this tick is looked at by then.
-What mobs break later in the tick is looked at in the next one. task/leave-and-rejoin changes only what comes before the
-players' steps. Its rule that no slot is given out while a hold waits needn't cover the persons' range.
+What mobs break later in the tick is looked at in the next one. Whatever puts mobs into the world before the joins has to
+refuse while a seat is held for a player (D-G7T6KRHCL4YTRXLC). Bodies come out after the joins, and into slots nobody
+else gets, so that rule asks nothing of them.
 
 ## The desk, the figures and the demo
 
@@ -393,7 +395,7 @@ No test starts a server of its own.
    and the tests on the wire. After 1 and 2. This is the first time somebody can be seen going about their day, and the
    demo set comes with it.
 4. **persons-saved:** the section of the save, the restart cases, the desk's request.
-5. **characters-as-persons:** after task/leave-and-rejoin and 4.
+5. **characters-as-persons:** after 4.
 6. **persons-on-facets:** looking at a piece on the new ground, once that is on main. If it is there before 3 begins, 3
    is built on it and this falls away.
 7. **one-day-measured:** the measurements, the phases in the shared world, and the owner's look.

@@ -13,7 +13,7 @@ cleared its own list of faults.
 
 | # | Slice | Slot | After | Criteria | Needs from others |
 |---|---|---|---|---|---|
-| 1 | one-day | frontier | horde finished | 2 | task/leave-and-rejoin, which rewrites the joins and leavings that this slice then moves |
+| 1 | one-day | frontier | horde finished | 2 | none |
 | 2 | goods | depth | 1 | 2 | none |
 | 3 | rules | depth | horde finished | 2; moddable's 2 | none |
 | 4 | reasons | frontier | 2, 3 | 2 | none |

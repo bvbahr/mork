@@ -38,8 +38,8 @@ Out:
 
 ## Context & constraints
 - The milestone's DESIGN.md holds the shapes of the tables, and this slice builds the first of them.
-- task/leave-and-rejoin (U-UGJG5DT4R5HDMPDT) is being built and changes how a tick begins and how a seat is left. The
-  characters' part of this slice waits for it.
+- How a tick begins, and how a seat is left and held for its player, is D-G7T6KRHCL4YTRXLC, on main since 2026-12-27.
+  The characters' part of this slice builds on it.
 - The sim holds ground only within its reach of a player, 16 m in the base content, and tells clients of actors from
   96 m. So most of what a body walks on is held by nobody, and routes, which are built from held ground, end long
   before it does. Far mobs walk there already, by reading the ground a voxel at a time (`server/src/sim/reduced.rs`).
