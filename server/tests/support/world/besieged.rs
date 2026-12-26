@@ -1,5 +1,5 @@
 //! B256, bashing's tick (slice/bashing, "The runs"): P256's four sites, each pair of players ringed by a wall of
-//! brick and glass that its hunters see it through and break, while the players build and the desk lays P256's volume
+//! wood and glass that its hunters see it through and break, while the players build and the desk lays P256's volume
 //! of edits out of the hunters' way. It runs on a server of its own and on a content set of its own (`besieged`), where
 //! the scenarios' hunter bashes.
 //!
@@ -35,8 +35,8 @@ const HUNTERS: usize = SITES * HUNTERS_A_SITE;
 /// How far either side of its site's centre a player of a pair lands, along x: so near it that a flight which stops
 /// a voxel off leaves both clear of the wall.
 const PAIR_HALF_VOXELS: i32 = 1;
-/// The wall: a square ring, 4 m a side within, twelve voxels thick and six high, brick below and glass above, the
-/// glass as tough as the brick in the run's set. A hunter looks over the brick, through the glass.
+/// The wall: a square ring, 4 m a side within, twelve voxels thick and six high, wood below and glass above, the
+/// glass as tough as the wood in the run's set. A hunter looks over the wood, through the glass.
 ///
 /// Six high, so that a hunter, 1.8 m tall, can neither climb it nor cut stairs into it, and thick enough that the
 /// passage it can cut along the ground does not come through before the window ends; small within, so that the outer
@@ -44,8 +44,8 @@ const PAIR_HALF_VOXELS: i32 = 1;
 const INNER_HALF_VOXELS: i32 = 4;
 const WALL_THICK_VOXELS: i32 = 12;
 const WALL_HIGH_VOXELS: i32 = 6;
-const BRICK_HIGH_VOXELS: i32 = 3;
-const BRICK: &str = "mork.building-blocks:brick";
+const WOOD_HIGH_VOXELS: i32 = 3;
+const WOOD: &str = "mork.building-blocks:wood";
 const GLASS: &str = "mork.structures:glass";
 /// The ticks after a tick within which each site's player is told anew of all its hunters.
 const FRESH_WITHIN_TICKS: u64 = 2 * TICK_HZ as u64;
@@ -197,10 +197,10 @@ fn blows() -> Blows {
     let shared = crate::support::shared();
     let bash = shared.actors().hunt_table().bash(crate::support::hunting_kind()).expect("the hunter bashes");
     let table = shared.toughness();
-    let [brick, glass] = [BRICK, GLASS].map(|name| table[usize::from(block(name))].expect("a wall's block breaks"));
-    assert_eq!(glass, brick, "the glass is as tough as the brick");
-    assert!(bash.strength > brick.threshold, "a hit damages the wall");
-    let hits = u64::from(brick.durability.div_ceil(bash.strength));
+    let [wood, glass] = [WOOD, GLASS].map(|name| table[usize::from(block(name))].expect("a wall's block breaks"));
+    assert_eq!(glass, wood, "the glass is as tough as the wood");
+    assert!(bash.strength > wood.threshold, "a hit damages the wall");
+    let hits = u64::from(wood.durability.div_ceil(bash.strength));
     Blows { strength: u64::from(bash.strength), hits, ticks: hits * duration_ticks(bash.interval_s, TICK_HZ) }
 }
 
@@ -489,11 +489,11 @@ impl<'a> Besieged<'a> {
             })
             .collect();
         self.rings = rings;
-        let [brick, glass] = [BRICK, GLASS].map(block);
+        let [wood, glass] = [WOOD, GLASS].map(block);
         for (floor, ring) in self.floors.into_iter().zip(self.ring.chunks(self.ring.len() / rings)) {
             let (below, above): (Vec<VoxelPos>, Vec<VoxelPos>) =
-                ring.iter().partition(|at| at.y <= floor + BRICK_HIGH_VOXELS);
-            crate::support::lay(self.crowd.server, &below, brick);
+                ring.iter().partition(|at| at.y <= floor + WOOD_HIGH_VOXELS);
+            crate::support::lay(self.crowd.server, &below, wood);
             crate::support::lay(self.crowd.server, &above, glass);
         }
     }

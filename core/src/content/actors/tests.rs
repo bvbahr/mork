@@ -890,15 +890,47 @@ fn whether_a_kind_bashes_is_structural_and_how_hard_is_tuning() {
     }
 }
 
-/// No wall of the base game holds its zombie for good.
+/// Every block of the base set is classified by name as one `zombie_1` breaks or one that holds against it; any
+/// block added to the base set must be put in one list or the other.
 #[test]
-fn zombie_1_damages_every_block_of_the_base_set() {
+fn zombie_1_breaks_soft_and_wooden_blocks_and_tougher_walls_hold() {
     let set = base_shared();
     let bash = set.actors().kinds["mork.bestiary:zombie_1"].bash.expect("zombie_1 bashes");
+    let breaks = [
+        "mork.building-blocks:wood",
+        "mork.natural-world:dirt",
+        "mork.natural-world:grass",
+        "mork.structures:glass",
+        "mork.structures:ladder_nx",
+        "mork.structures:ladder_nz",
+        "mork.structures:ladder_px",
+        "mork.structures:ladder_pz",
+        "mork.structures:lamp",
+    ];
+    let holds = ["mork.building-blocks:brick", "mork.manufactured-blocks:concrete", "mork.natural-world:stone"];
+    let mut seen = std::collections::BTreeSet::new();
     for (name, block) in set.blocks().in_id_order() {
         let toughness = block.block.toughness.unwrap_or_else(|| panic!("{name} has no toughness"));
-        assert!(bash.strength > toughness.threshold, "{name}: threshold {}", toughness.threshold);
+        assert!(seen.insert(name), "duplicate block {name}");
+        match (breaks.contains(&name), holds.contains(&name)) {
+            (true, false) => assert!(
+                bash.strength > toughness.threshold,
+                "{name} should break: strength {} <= threshold {}",
+                bash.strength,
+                toughness.threshold
+            ),
+            (false, true) => assert!(
+                bash.strength <= toughness.threshold,
+                "{name} should hold: strength {} > threshold {}",
+                bash.strength,
+                toughness.threshold
+            ),
+            (true, true) => panic!("{name} is in both breaks and holds"),
+            (false, false) => panic!("{name} is in neither breaks nor holds"),
+        }
     }
+    let expected: std::collections::BTreeSet<&str> = breaks.into_iter().chain(holds).collect();
+    assert_eq!(seen, expected, "every listed block is in the base set");
 }
 
 #[test]
