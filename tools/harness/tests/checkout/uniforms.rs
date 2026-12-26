@@ -5,6 +5,7 @@
 
 const TERRAIN: &str = include_str!("../../../../client/src/terrain.c");
 const ACTORS: &str = include_str!("../../../../client/src/actors_render.c");
+const PLANTS: &str = include_str!("../../../../client/src/plants_render.c");
 const BLOCK_MARK: &str = include_str!("../../../../client/src/block_mark_render.c");
 const SKY: &str = include_str!("../../../../client/src/sky.h");
 const CARRIED: &str = include_str!("../../../../client/src/carried.h");
@@ -93,13 +94,13 @@ fn check_block(block: &str, header: &str, renderer: &str, upload: &str) {
 
 #[test]
 fn each_shader_takes_the_uniforms_in_the_layout_the_client_uploads() {
-    for source in [TERRAIN, ACTORS, BLOCK_MARK, SKY, CARRIED, BEAMS] {
+    for source in [TERRAIN, ACTORS, PLANTS, BLOCK_MARK, SKY, CARRIED, BEAMS] {
         let declared = source.matches("\"uniform ").count();
         let described = source.matches("SG_UNIFORMTYPE_").count() + source.matches(".texture_sampler_pairs[").count();
-        // Both renderers describe the sky uniforms from the shared header.
+        // World renderers describe the sky uniforms from the shared header.
         let sky = SKY.matches("\"uniform ").count();
         match source {
-            TERRAIN | ACTORS => assert_eq!(declared + sky, described),
+            TERRAIN | ACTORS | PLANTS => assert_eq!(declared + sky, described),
             SKY => (),
             _ => assert_eq!(declared, described),
         }
@@ -109,19 +110,24 @@ fn each_shader_takes_the_uniforms_in_the_layout_the_client_uploads() {
     assert!(TERRAIN.contains("const uint KINDS = \" GLSL_VALUE(MORK_BLOCK_KINDS) \"u;"));
     let terrain = include_str!("../../../../client/src/terrain.h");
     let actors = include_str!("../../../../client/src/actors_render.h");
+    let plants = include_str!("../../../../client/src/plants_render.h");
     check_block("TerrainPlacement", TERRAIN, TERRAIN, "SG_RANGE(placement)");
     check_block("TerrainLight", terrain, TERRAIN, "SG_RANGE(renderer->light)");
     check_block("TerrainCracks", terrain, TERRAIN, "SG_RANGE(renderer->crack_look)");
     check_block("ActorUniforms", ACTORS, ACTORS, "SG_RANGE(uniforms)");
     check_block("ActorLighting", actors, ACTORS, "SG_RANGE(renderer->lighting)");
-    for renderer in [TERRAIN, ACTORS] {
+    check_block("PlantUniforms", PLANTS, PLANTS, "SG_RANGE(uniforms)");
+    check_block("PlantLighting", plants, PLANTS, "SG_RANGE(renderer->lighting)");
+    for renderer in [TERRAIN, ACTORS, PLANTS] {
         check_block("SkyUniforms", SKY, renderer, "(sg_range){ sky, sizeof *sky }");
         check_block("CarriedUniforms", CARRIED, renderer, "(sg_range){ seen, sizeof *seen }");
     }
     let mark = include_str!("../../../../client/src/block_mark.h");
     check_block("BlockMarkPlacement", mark, BLOCK_MARK, "SG_RANGE(mark->placement)");
     check_block("BlockMarkShade", mark, BLOCK_MARK, "SG_RANGE(mark->shade)");
-    check_block("BeamUniforms", BEAMS, TERRAIN, "(sg_range){ beamed, sizeof *beamed }");
+    for renderer in [TERRAIN, PLANTS] {
+        check_block("BeamUniforms", BEAMS, renderer, "(sg_range){ beamed, sizeof *beamed }");
+    }
 }
 
 #[test]
@@ -164,7 +170,7 @@ fn constant(source: &str, name: &str) -> usize {
 #[test]
 fn gl_needs_states_the_storage_blocks_the_world_shaders_read() {
     for (stage, name) in [("VERTEX", "GL_NEEDS_VERTEX_BLOCKS"), ("FRAGMENT", "GL_NEEDS_FRAGMENT_BLOCKS")] {
-        let most = [TERRAIN, ACTORS].map(|renderer| storage_blocks(renderer, stage)).into_iter().max();
+        let most = [TERRAIN, ACTORS, PLANTS].map(|renderer| storage_blocks(renderer, stage)).into_iter().max();
         assert_eq!(most, Some(needed(name)), "{name}");
     }
 }
@@ -225,6 +231,7 @@ fn gl_needs_states_the_uniform_components_the_world_shaders_declare() {
     let stages = [
         stage_components(TERRAIN, "const TERRAIN_VS =", "const TERRAIN_FS_HEAD ="),
         stage_components(ACTORS, "const ACTOR_VS =", "const ACTOR_FS_HEAD ="),
+        stage_components(PLANTS, "const PLANT_VS =", "const PLANT_FS_HEAD ="),
         stage_components(BLOCK_MARK, "const MARK_VS =", "const MARK_FS ="),
     ];
     let vertex = stages.iter().map(|(vertex, _)| *vertex).max();

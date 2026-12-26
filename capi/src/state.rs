@@ -59,7 +59,9 @@ use mork_core::world::block::{Facing, MorkBlockId};
 use mork_core::world::cone::MorkBounds;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE, WORLD_HEIGHT_METRES};
 use mork_core::world::ground::MapSquares;
+use mork_core::world::map::{Q, SQUARE};
 use mork_core::world::mesh::Quad;
+use mork_core::world::plants::{CELLS_PER_COLUMN, ColumnPlants, PlantShape};
 use mork_core::world::sky::ColumnState;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_core::{clock, thread_cpu};
@@ -251,11 +253,45 @@ const _: () = {
 /// again here as literals, as the constants above are.
 pub const MORK_SECTOR_CHUNKS: i32 = 4;
 pub const MORK_NO_PAGE: u32 = 0xffff_ffff;
+/// Maximum standing plants owned by one 8×8 m chunk column (`plants::CELLS_PER_COLUMN`).
+pub const MORK_COLUMN_PLANTS: usize = 4;
+/// Distinct plant mesh shapes (`plants::PlantShape::COUNT`).
+pub const MORK_PLANT_SHAPES: usize = 16;
+/// Sub-voxel coordinate divisor for plant positions and ground heights (`map::Q`: 1/256 voxel = 1/512 m).
+pub const MORK_PLANT_Q: i64 = 256;
 
 const _: () = {
     assert!(MORK_SECTOR_CHUNKS == SECTOR_CHUNKS);
     assert!(MORK_NO_PAGE == NO_PAGE);
+    assert!(MORK_COLUMN_PLANTS == CELLS_PER_COLUMN);
+    assert!(MORK_PLANT_SHAPES == PlantShape::COUNT);
+    assert!(MORK_PLANT_Q == Q);
 };
+
+/// One standing tree or loose rock in a faceted chunk column, for instanced client drawing.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkPlantInstance {
+    /// World horizontal centre `[x, z]` in `MORK_PLANT_Q`ths of a voxel (`1 / 512` m).
+    pub at_q: [i64; 2],
+    /// Natural ground height at `at_q` in `MORK_PLANT_Q`ths of a voxel (`1 / 512` m).
+    pub height_q: i64,
+    /// Facet steepness at the spot in 1024ths (`((b - a)^2 + (c - b)^2).isqrt()`).
+    pub steep: i32,
+    /// Packed deterministic yaw and visual scale variation (`turn = look >> 6`, `scale = look & 63`).
+    pub look: u16,
+    /// Procedural mesh shape index in `0..MORK_PLANT_SHAPES` (`PlantShape`).
+    pub shape: u8,
+    /// Plant cell index within the chunk column (`oz * 2 + ox`, `0..MORK_COLUMN_PLANTS`).
+    pub cell: u8,
+    /// 1 when placed in a large slot, 0 for a small slot.
+    pub large: u8,
+    /// Damage darkening stage (`0..=3`: 0 undamaged, 3 nearly felled).
+    pub damage_stage: u8,
+    /// 1 while aimed at by the player for felling/digging highlight, else 0.
+    pub highlighted: u8,
+    pub pad: u8,
+}
 
 /// The mesh pages of the chunks held, as the client mirrors them on the GPU: both regions whole,
 /// borrowed from the session's block, the pages to copy since the client last said it had, and
@@ -924,6 +960,8 @@ pub struct CoreApi {
     pool_at: NonNull<Pool>,
     workers: Vec<std::thread::JoinHandle<()>>,
     replica: Option<Replica>,
+    /// The map square store for the open faceted session; `None` between sessions or on non-faceted worlds.
+    squares: Option<MapSquares>,
     runtime: Option<Runtime>,
     link: Option<Arc<LinkCounters>>,
     view: MorkView,
@@ -1154,6 +1192,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             pool_at,
             workers,
             replica: None,
+            squares: None,
             runtime: Some(runtime),
             link: Some(link.clone()),
             view: MorkView::idle(0),
@@ -1533,7 +1572,9 @@ impl CoreApi {
         if content.worldgen.is_faceted()
             && let Some(map) = self.actors.map()
         {
-            self.pool.attach_map(MapSquares::new(Arc::clone(map), self.view.terrain_seed));
+            let squares = MapSquares::new(Arc::clone(map), self.view.terrain_seed);
+            self.pool.attach_map(squares.clone());
+            self.squares = Some(squares);
         }
         let edits_shown = self.timings.edits_shown();
         let welcomed = Welcomed { terrain_seed: self.view.terrain_seed, ramp_cap: self.ramp_cap };
@@ -1558,6 +1599,7 @@ impl CoreApi {
     pub fn end_session(&mut self) {
         // Only this thread touches the actors' table, so it is let go at once.
         self.actors.end_session();
+        self.squares = None;
         self.told = None;
         self.walking.end_world();
         self.own_word = None;
@@ -1582,6 +1624,7 @@ impl CoreApi {
     fn finish_session(&mut self) {
         if self.replica.as_mut().is_some_and(|replica| replica.is_ending() && replica.finish_end()) {
             self.replica = None;
+            self.squares = None;
             self.pool.detach();
             self.view.session = MorkSessionState::Absent;
         }
@@ -2010,6 +2053,57 @@ impl CoreApi {
     pub fn chunk(&self, pos: ChunkPos) -> Result<ChunkView, MorkResult> {
         let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
         replica.chunk(pos).ok_or(MorkResult::NotHeld)
+    }
+
+    /// Standing trees and loose rocks in faceted chunk column `column`: writes up to
+    /// `MORK_COLUMN_PLANTS` entries into `out` and returns `(count, ready)`. On non-faceted worlds
+    /// returns `(0, true)`. When the owning map square is cold, queues it on the worker pool without
+    /// blocking and returns `(0, false)`. Zero allocation on warm squares.
+    pub fn column_plants(
+        &self,
+        column: ColumnPos,
+        out: &mut [MorkPlantInstance; MORK_COLUMN_PLANTS],
+    ) -> Result<(u32, bool), MorkResult> {
+        if self.replica.as_ref().is_none_or(Replica::is_ending) {
+            return Err(MorkResult::BadState);
+        }
+        let Some(content) = self.actors.content() else {
+            return Err(MorkResult::BadState);
+        };
+        if !content.worldgen.is_faceted() {
+            return Ok((0, true));
+        }
+        let (Some(squares), Some(rules)) = (self.squares.as_ref(), self.actors.plants()) else {
+            return Ok((0, true));
+        };
+        let edge = i64::try_from(EDGE).expect("chunk edge fits i64");
+        let sq = [(i64::from(column.x) * edge).div_euclid(SQUARE), (i64::from(column.z) * edge).div_euclid(SQUARE)];
+        let Some(col) = squares
+            .with_square(sq, |built| ColumnPlants::of(squares.map(), rules, &built.list, squares.seed(), column, 0))
+        else {
+            if squares.has_queued() {
+                self.pool.wake_squares();
+            }
+            return Ok((0, false));
+        };
+        let mut count = 0usize;
+        for (id, plant) in col.iter(column) {
+            let kind = rules.kind(plant.kind);
+            out[count] = MorkPlantInstance {
+                at_q: plant.at,
+                height_q: plant.height,
+                steep: i32::try_from(plant.steep).unwrap_or(i32::MAX),
+                look: plant.look,
+                shape: kind.shape.index(),
+                cell: id.cell,
+                large: u8::from(plant.large),
+                damage_stage: 0,
+                highlighted: 0,
+                pad: 0,
+            };
+            count += 1;
+        }
+        Ok((u32::try_from(count).expect("at most MORK_COLUMN_PLANTS"), true))
     }
 
     /// How long the workers' jobs ran, and how long each took from its request to its completion.

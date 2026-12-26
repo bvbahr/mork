@@ -36,6 +36,7 @@
 #include "measure.h"
 #include "mork_core.h"
 #include "mouse.h"
+#include "plants_render.h"
 #include "platform.h"
 #include "report.h"
 #include "screen_text.h"
@@ -109,6 +110,7 @@ static struct {
     CarriedLights carried;
     BeamLights beams;
     BlockMarkRenderer block_mark;
+    PlantsRenderer plants;
     BeamExposure exposure;
     BeamCounts drawn_beams;
     CameraPath path;
@@ -215,6 +217,8 @@ static bool open_world(void)
         && terrain_init(&app.terrain, view, app.host.content, &app.ui.look.cracks,
                         check_shading(CHECK_DARKEN_TERRAIN))
         && carried_init(&app.carried) && beams_init(&app.beams) && block_mark_init(&app.block_mark)
+        && plants_render_init(&app.plants, view, check_shading(CHECK_DARKEN_NONE),
+                              app.host.content != nullptr && app.host.content->worldgen.faceted != 0)
         && (!checked || light_check_init(&app.check.readback, view->render_width * view->render_height));
 }
 
@@ -229,6 +233,7 @@ static bool hold_content(void *context, MorkContentIdentity identity, MorkDeclin
     }
     terrain_recolour(&app.terrain, &app.settings.view, app.host.content);
     actors_scene_rekind(&app.actors, app.host.content);
+    plants_render_reset(&app.plants);
     return true;
 }
 
@@ -272,7 +277,7 @@ constexpr int UI_GPU_BUFFERS = 3;
 /* The GPU buffer pool the client's renderers need at most, which sokol's default of 128 does not hold
    once the actors have all their kinds at all their levels. */
 constexpr int GPU_BUFFER_POOL = ACTORS_GPU_BUFFERS + TERRAIN_GPU_BUFFERS + BEAMS_GPU_BUFFERS + CARRIED_GPU_BUFFERS
-                              + UI_GPU_BUFFERS;
+                              + PLANTS_GPU_BUFFERS + UI_GPU_BUFFERS;
 
 /* Tells the player, in the log and once they hold a session, when their view settings file could not be read. */
 static void say_view_settings_fault(MorkCore *core)
@@ -564,7 +569,8 @@ static bool place_camera(const MorkView *view, int32_t *ended)
    world. A run that asks for no viewpoint shots ends its visit as before. */
 static bool stays_for_path(void)
 {
-    return app.options.viewpoint_shots_dir != nullptr && (draws_actors() || app.options.check_light)
+    bool faceted = app.host.content != nullptr && app.host.content->worldgen.faceted != 0;
+    return app.options.viewpoint_shots_dir != nullptr && (draws_actors() || app.options.check_light || faceted)
         && (!camera_path_done(&app.path) || app.check.waiting);
 }
 
@@ -811,6 +817,10 @@ static bool upload_world(MorkCore *core)
     terrain_cull(&app.terrain, &app.camera, world_aspect());
     cpu_scope_end(core, MorkTiming_TerrainCull, cull);
     cpu_scope_end(core, MorkTiming_TerrainUpload, terrain);
+    bool faceted = app.host.content != nullptr && app.host.content->worldgen.faceted != 0;
+    uploaded = plants_render_upload(&app.plants, core, &app.camera, world_aspect(), faceted,
+                                    app.visit.stage == VISIT_LISTEN)
+            && uploaded;
     CpuScope actors = cpu_scope_begin();
     uploaded = actors_scene_upload(&app.actors, &app.camera, world_aspect()) && uploaded;
     cpu_scope_end(core, MorkTiming_ActorsUpload, actors);
@@ -832,9 +842,10 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
     SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
     float aspect = world_aspect();
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
-    app.terrain.light.fog = app.actors.renderer.lighting.fog = app.fog;
+    app.terrain.light.fog = app.actors.renderer.lighting.fog = app.plants.lighting.fog = app.fog;
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
     actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
+    plants_render_draw(&app.plants, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
     gpu_span_begin(GPU_SPAN_TERRAIN);
     terrain_cracked_count(&app.cracked,
                           terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams,
@@ -854,6 +865,7 @@ static void report_gpu(MorkCore *core, const GpuTimes *gpu)
         [GPU_SPAN_UPLOAD] = MorkTiming_GpuUpload,
         [GPU_SPAN_ACTORS] = MorkTiming_GpuActors,
         [GPU_SPAN_TERRAIN] = MorkTiming_GpuTerrain,
+        [GPU_SPAN_PLANTS] = MorkTiming_GpuPlants,
     };
     for (int span = 0; span < GPU_SPANS; span++) {
         if (gpu->timed[span]) {
@@ -1323,6 +1335,7 @@ static void count_from_here(MorkCore *core)
     gpu_timer_restart();
     memset(&app.exposure, 0, sizeof app.exposure);
     app.cracked = (TerrainCrackedSpread){};
+    plants_scene_clear_stats(&app.plants.scene);
     app.counted_from = app.frames;
 }
 
@@ -1373,6 +1386,7 @@ static bool settle_frame_begin(MorkCore *core)
 static void report_window(MorkCore *core, const MorkView *view)
 {
     actors_scene_report(&app.actors);
+    plants_scene_report(&app.plants.scene);
     report_timings(core);
     printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.measure.frames);
     terrain_cracked_report(&app.cracked);
@@ -1478,6 +1492,7 @@ static void begin_rejoin(MorkCore *core, const MorkView *view)
     write_profile(MorkProfileCause_Rejoin);
     app.rejoin.count_anew = true;
     actors_scene_new_session(&app.actors);
+    plants_render_reset(&app.plants);
     visit_rejoin(&app.visit);
 }
 
@@ -1514,6 +1529,7 @@ static void frame(void)
     if (opened) {
         memset(&app.exposure, 0, sizeof app.exposure);
         app.cracked = (TerrainCrackedSpread){};
+        plants_scene_clear_stats(&app.plants.scene);
     }
     bool settled_opened = settle_frame_begin(core);
     bool rejoin_counts = rejoin_frame_begin(core);
@@ -1667,6 +1683,7 @@ static void cleanup(void)
        that closed printed the figures it covers (report_window); any other run prints the whole run's. */
     gpu_timer_shutdown();
     if (app.host.core != nullptr && app.measure.stage != MEASURE_CLOSED) {
+        plants_scene_report(&app.plants.scene);
         report_timings(app.host.core);
         uint64_t timed_frames = app.frames >= app.counted_from ? app.frames - app.counted_from : 0;
         printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), timed_frames);
@@ -1713,6 +1730,7 @@ static void cleanup(void)
         actors_scene_release(&app.actors);
     }
     ui_window_close(&app.ui);
+    plants_render_shutdown(&app.plants);
     terrain_shutdown(&app.terrain);
     light_check_shutdown(&app.check.readback);
     sg_shutdown();

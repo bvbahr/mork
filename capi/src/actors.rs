@@ -38,6 +38,7 @@ use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::day::Day;
 use mork_core::world::light::ActorLight;
 use mork_core::world::map::Map;
+use mork_core::world::plants::PlantRules;
 use mork_core::world::worldgen::{MorkSteppedGround, MorkWorldgen};
 
 use crate::crowd::{Crowd, CrowdError};
@@ -237,7 +238,8 @@ impl ContentFiles {
             .map(|kinds| Rigs::load(arena, kinds, &self.lods).map(|rigs| rigs.with_far_pose(self.pose)))
             .transpose()?;
         let map = self.shared.map().map(Arc::new);
-        Ok(Held { content, day, lights, hunt, rigs, map, origin: self.origin, framing: self.framing })
+        let plants = self.shared.plants().map(Arc::new);
+        Ok(Held { content, day, lights, hunt, rigs, map, plants, origin: self.origin, framing: self.framing })
     }
 }
 
@@ -309,6 +311,8 @@ struct Held<'a> {
     /// The resolved map from shared content, kept outside the content arena so it drops cleanly
     /// on `release_content` and is handed to `MapSquares` when a faceted session opens.
     map: Option<Arc<Map>>,
+    /// The resolved plant rules from shared content for faceted worlds, dropped on `release_content`.
+    plants: Option<Arc<PlantRules>>,
     /// The cache entry it was loaded from, `install` or a server's: held content serves a join
     /// only when it is `install` or the announcing server's (DESIGN part 4, "Each server's content
     /// is kept apart").
@@ -442,6 +446,11 @@ impl Actors {
     /// The held content's resolved map, if the content defines one.
     pub fn map(&self) -> Option<&Arc<Map>> {
         self.content.as_ref().and_then(|held| held.map.as_ref())
+    }
+
+    /// The held content's resolved plant rules, if the content defines faceted plants.
+    pub fn plants(&self) -> Option<&Arc<PlantRules>> {
+        self.content.as_ref().and_then(|held| held.plants.as_ref())
     }
 
     /// The held content's identity, and the cache entry it was loaded from.

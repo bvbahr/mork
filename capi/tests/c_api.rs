@@ -26,15 +26,17 @@ use mork_capi::settings::{
 #[cfg(feature = "test-inputs")]
 use mork_capi::state::CoreApi;
 use mork_capi::state::{
-    MORK_API_DIGEST, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkDecline,
-    MorkFootprint, MorkResult, MorkSessionState, MorkTrustVerdict, MorkView, MorkWalkOutcome, MorkWalked,
+    MORK_API_DIGEST, MORK_COLUMN_PLANTS, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState,
+    MorkCore, MorkDecline, MorkFootprint, MorkPlantInstance, MorkResult, MorkSessionState, MorkTrustVerdict, MorkView,
+    MorkWalkOutcome, MorkWalked,
 };
 use mork_capi::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming};
 use mork_capi::walk_report::{MORK_BUILDS_REPORT_BYTES, MORK_WALK_REPORT_BYTES};
 use mork_capi::{
     mork_core_actor_kinds, mork_core_actor_levels, mork_core_actor_mesh, mork_core_actors_pump, mork_core_actors_view,
     mork_core_aim, mork_core_beams_clear, mork_core_build_id, mork_core_builds_report, mork_core_cache_folder,
-    mork_core_check_digest, mork_core_check_light, mork_core_choose_view, mork_core_chunk, mork_core_connect,
+    mork_core_check_digest, mork_core_check_light, mork_core_choose_view, mork_core_chunk, mork_core_column_plants,
+    mork_core_connect,
     mork_core_content, mork_core_content_footprint, mork_core_content_load, mork_core_content_release,
     mork_core_content_seed, mork_core_crowd_stand, mork_core_crowd_stand_counts, mork_core_decline_join,
     mork_core_decline_join_for_actors, mork_core_decline_join_for_view_distance, mork_core_disconnect,
@@ -3545,5 +3547,61 @@ fn prediction_counts_clear_checks_handle_and_zeroes_counts() {
     let after = unsafe { &*mork_core_view(core) }.prediction.counts;
     assert_eq!(after, mork_core::predict::MorkPredictionCounts::default(), "counts must be zeroed after clear");
 
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+#[test]
+fn column_plants_checks_arguments_session_state_and_non_faceted_noop() {
+    let mut out = [MorkPlantInstance::default(); MORK_COLUMN_PLANTS];
+    let mut count = 99_u32;
+    let mut ready = 99_u8;
+    // SAFETY: null handle or null out-pointer must be rejected with BadArgument without writing.
+    unsafe {
+        assert_eq!(
+            mork_core_column_plants(null_mut(), 0, 0, out.as_mut_ptr(), &raw mut count, &raw mut ready),
+            MorkResult::BadArgument
+        );
+    }
+
+    let server = StubServer::start();
+    let process_block = Block::new();
+    let player = Player::new();
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let _content = hold_content(core);
+
+    // SAFETY: live core, valid or intentionally null out pointers; no session yet.
+    unsafe {
+        assert_eq!(
+            mork_core_column_plants(core, 0, 0, null_mut(), &raw mut count, &raw mut ready),
+            MorkResult::BadArgument
+        );
+        assert_eq!(
+            mork_core_column_plants(core, 0, 0, out.as_mut_ptr(), null_mut(), &raw mut ready),
+            MorkResult::BadArgument
+        );
+        assert_eq!(
+            mork_core_column_plants(core, 0, 0, out.as_mut_ptr(), &raw mut count, null_mut()),
+            MorkResult::BadArgument
+        );
+        assert_eq!(
+            mork_core_column_plants(core, 0, 0, out.as_mut_ptr(), &raw mut count, &raw mut ready),
+            MorkResult::BadState
+        );
+    }
+    assert_eq!((count, ready), (99, 99), "errors must not write out params");
+
+    server.join(core);
+    let session = planned_block(core, &tuning());
+    assert_eq!(begin(core, &session), MorkResult::Ok);
+
+    // SAFETY: live core with open non-faceted session and valid out-params.
+    unsafe {
+        assert_eq!(
+            mork_core_column_plants(core, 0, 0, out.as_mut_ptr(), &raw mut count, &raw mut ready),
+            MorkResult::Ok
+        );
+    }
+    assert_eq!((count, ready), (0, 1), "non-faceted world returns zero plants and ready=1");
     assert_eq!(shutdown(core), MorkResult::Ok);
 }

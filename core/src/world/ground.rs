@@ -385,6 +385,11 @@ impl MapSquares {
         None
     }
 
+    /// Whether at least one requested square is waiting in the worker queue.
+    pub fn has_queued(&self) -> bool {
+        !self.inner.pending.lock().expect("pending lock").order.is_empty()
+    }
+
     /// Builds `sq` synchronously if not yet cached. Startup/spawn before tick 0 only.
     pub fn warm(&self, sq: Square) {
         self.build_square(sq);
