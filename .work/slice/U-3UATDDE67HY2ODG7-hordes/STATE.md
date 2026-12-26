@@ -63,10 +63,8 @@ Out, each because the approved plan does not ask for it here:
 - [x] decision: a horde's place travels on, and its live zombies keep to it (D-PR3F3LIQMHX42BNI)
 - [x] learning: a round bounded by its reads (L-46ZV54AJHLADVFCU)
 - [x] learning: lines of sight are no proof (L-LIXZRQ5MVKT7PT43)
-- [ ] backlog: the base game gets hordes, with a live table of 256, once zombies can hurt (waits on survival-loop, U-QPVAAEMLDG63AZ3I)
+- [x] backlog: hordes in the base game, land beyond the seeded area, pits and pens (B-IH23URLKV364VHOD)
 - [ ] backlog: a zombie fades in over the last metres before the edge of what is told, if the owner dislikes how they turn up in step 1's demo. How it is drawn and what it costs the horde night's frame are not known
-- [ ] backlog: a noise, a light or a siege sets where a horde goes (with B-P4QVZO3FSG7XQSKZ)
-- [ ] backlog: hordes in land beyond the seeded area
-- [ ] backlog: a pit or a pen holds no zombie once everybody has left it, if play shows that it matters
+- [x] backlog: a noise, a light or a siege sets where a horde goes (noted in B-P4QVZO3FSG7XQSKZ)
 - [ ] perf: to be stated at finalize: the bounded pass by itself (step 1), the tick with 2,048 folded beside L512, on the ticks on which zombies come out and on those that refuse every try (step 4), all on the reference machine, and the size of the save
 - [x] learning: nobody walks far on the base land (L-CWE57WA43TW3LTLT)
