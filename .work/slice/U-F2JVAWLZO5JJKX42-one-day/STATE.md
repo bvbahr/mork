@@ -9,7 +9,7 @@ success_criteria:
   - One day of the test course, run once with a player beside each person and once with nobody near, has each person at the same spot and step at every full hour, and no arrival differs by more than 5 s
   - Over 1,000 times out and back no person ever has two bodies, no body is without a row, and with every body out beside folding hordes whoever must come out finds a slot on that tick
   - A player who joins at 2, 10 and 60 m from a person, after a restart too, has them in the first word of actors they get, and beside the horde's standing load is told of 64 within a second
-  - 'A trip goes on over a stop and start of the server: unseen with the same rows bit for bit, and held up by a wall on the near side of it, arriving once when it is gone or giving up after content''s time'
+  - 'A trip goes on over a stop and start of the server: unseen with the same rows bit for bit at the same game time, and held up by a wall on the near side of it, arriving once when it is gone or giving up after content''s time'
   - Every watched trip of the course arrives, around a corner and through a doorway
   - Bodies are taken for nobody's player, so hordes come out and fold, hunters look, and clients rank near players and their hunters as without them, and beside a full horde a close hunter's word gets at most 2 ticks older at the 99th percentile
   - 64 bodies in one player's interest hold the standing 8 ms tick on the reference machine, and what a cut costs is measured with 1 MB more of tables
@@ -47,10 +47,10 @@ Out:
   holds them up, and nothing here is balanced around it.
 - The change from kind to slot touches the hordes' code. Their lead has agreed to it and sees the diff.
 - Nothing is compiled for this milestone until milestone/horde is finished.
-
+- The design had five rounds of review. Its section "Tasks" has seven steps. persons-slots is open, and persons-step can
+  be opened beside it, as it needs no world. The others are opened as the ones they name are merged.
 
 ## Next
-The design's fifth round, on the six fixes of the fourth, is with the reviewer. Then task persons-slots is opened and shown to the hordes' lead. Nothing compiles before milestone/horde is finished.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

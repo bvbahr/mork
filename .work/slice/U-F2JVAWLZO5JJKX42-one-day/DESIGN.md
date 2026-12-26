@@ -42,7 +42,7 @@ three states:
 | State of a trip | Where they are | How it ends |
 |---|---|---|
 | **going**, since a time | `at_um`, and on from there by (now − since) × pace ÷ the game time factor, never past the way's end | they arrive, or can't enter the next piece of the way and are held |
-| **held**, since a time | at `at_um` | they can enter the next piece, or content's `gives_up_after` passes |
+| **held**, since a time | at `at_um` | nothing keeps them from the next piece, or content's `gives_up_after` passes |
 | **given up**: "no way through" | at `at_um` | the next step of their day |
 
 `at_um` is where they were at that time. **Whatever changes a trip's state, direction or way writes both anew:** the
@@ -56,8 +56,9 @@ Name, look, health, `numbers`, the why and the errand come with the slices that 
 `society::step(row, content, ways, from_ms, to_ms)` takes a row from one moment to a later one. It reads no ground, no
 player and no tick. Of the ways it asks one thing: which is the next piece ahead that can't be entered.
 
-**At `from_ms`,** as the ways may have changed since the last call, whoever is held and can enter the next piece now
-goes on. Whoever goes goes on in any case, as only entering a piece can be barred.
+**At `from_ms`,** as the ways may have changed since the last call, whoever is held and isn't kept from the next piece
+any more goes on. So does one who has no next piece, because content made the way shorter since the save. They arrive at
+once. Whoever goes goes on in any case, as only entering a piece can be barred.
 
 **Then one event after the other,** each at its own millisecond, until `to_ms`:
 
@@ -141,9 +142,16 @@ through one door are read as one place.
 | The most a tick changes in the base content, each at a place of its own on some way | up to 10,000 | up to 3 ms, most of it the desk's |
 | At the start: 64 persons with 120 m of ways each | 31,000 to 46,000 pieces, up to 370 kB; 30 to 60 new voxels a metre, so up to 460,000 | up to 0.2 s with the looking |
 
-**A restart changes nothing.** Heights aren't saved, as they follow from the ground and content. What mobs break after
-the persons' part of a tick is looked at in the next one, before anybody steps, and a server that starts there looks at
-everything before anybody steps. So the rows go on bit for bit.
+**A restart changes nothing.** At the same moment of game time the rows are the same, bit for bit, as without it:
+- *The ground.* Heights aren't saved, as they follow from the ground and content. What mobs break after the persons'
+  part of a tick is looked at in the next one, before anybody steps, and a server that starts there looks at everything
+  before anybody steps.
+- *The moment.* The rows are saved with the moment they were stepped to, and the first step after the start goes on from
+  there. It can lie before the clock the save has: when a tick overran, the clock counts the periods it missed
+  (`sim.rs#Clock::end`) before the cut is made.
+
+The clock itself loses less than a game millisecond at a restart, as the save has it in whole ones
+(`storage/writer.rs`). So the same moment may come a tick later than without the restart.
 
 **The author draws a point** at each bend, and wherever the ground lies more than a metre above or below the line.
 
@@ -272,11 +280,13 @@ Whole micrometres can move a returning character by half of one. That is far und
 
 ## The save
 
-`FORMAT` rises by one with the persons' section: the next number, how many, and the rows in rising order of their
-numbers. The cut copies the rows and needs nothing from the bodies or the ways. A second rise comes with the characters.
+`FORMAT` rises by one with the persons' section: the moment the rows were stepped to, the next number, how many, and the
+rows in rising order of their numbers. The cut copies the rows and needs nothing from the bodies or the ways. A second
+rise comes with the characters.
 
 The reader refuses a save, and names the row and the content field to raise or restore, when:
 - there are more rows than places, or a number is out of order or not below the next one
+- the moment they were stepped to is later than the save's clock, or a row's `since` later than that moment
 - a kind, role, spot or way isn't in content, or two spots of a person's day have no ways between them any more
 - a character names a person that isn't there, that rules run, or that another character names, or a person a player
   runs has no character
@@ -327,8 +337,8 @@ players' steps. Its rule that no slot is given out while a hold waits needn't co
 | Three roles through three days, once a tick at a time and once an hour at a time | any difference |
 | A day step on the millisecond of an arrival, in the middle of a way, while held, after giving up, for the same spot and for another, and at midnight; at each of them the piece ahead, behind and where they are closed and opened, and a ledge before and behind them, the first and the last piece of a way among them | an event missing, twice or in another order; a place that jumps; somebody in a piece that couldn't be entered; a time held that begins anew though they neither moved nor gave up |
 | A way's last millisecond, with paces and factors that don't divide | an arrival one millisecond off the formula |
-| A cut in the middle of a trip, saved and read, against the run that wasn't cut | any difference |
-| The same with a faster pace, a shorter way and other hours in the content | an event before the start, or one that never comes |
+| A cut in the middle of a trip, saved and read, against the run that wasn't cut; the same with the cut after missed periods in which somebody arrives, gives up and takes up a step | any difference at the same moment of game time |
+| The same with a faster pace, a shorter way and other hours in the content, for one who goes, one held and one who has given up, the way now ending before where they were | an event before the start, or one that never comes; somebody held who gives up at the spot they were bound for |
 
 *In the sim's `Arena`,* on a laid course: a room with a doorway, a corner and a stair of one step:
 
