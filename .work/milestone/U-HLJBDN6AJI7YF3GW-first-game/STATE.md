@@ -19,7 +19,7 @@ The first game made on mork can be played in a first version, and what the engin
 ## Scope
 In:
 - the engine's mechanisms that the game's content asks for and doesn't find, each opened as a unit when a line of that content is refused or doesn't do what it should
-- the path to the private content repository (B-6K6IQMTBLIKOY6JC), before any of the game's content is written
+- the path to the private content repository (task/private-content, U-JD4YURTLBWVCY5CG), before any of the game's content is loaded
 
 Out:
 - the game's design and content: they are private (D-GL3QX5ZY5AVEO5GA), and nothing in this repository describes them
@@ -30,9 +30,6 @@ Out:
 - It gets a compiling place once milestone/horde is finished. Until then it does what compiles nothing.
 - It may begin a step before the owner has played the one before. Not having heard from the owner is never approval, and a step isn't closed until it is played.
 - The order of milestone/own-art's work stays as it is. What this milestone can't go on without is brought to the owner by itself.
-
-## Next
-Not started. The game's private plan is being held against how other games of its kind fared. The first unit after that is B-6K6IQMTBLIKOY6JC.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
