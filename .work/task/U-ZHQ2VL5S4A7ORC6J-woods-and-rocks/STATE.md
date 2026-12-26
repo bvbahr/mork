@@ -39,7 +39,7 @@ DESIGN.md holds the second round's lists, the owner's answers (section 7), the m
 
 **The check of the third round did not close** (`woods-and-rocks/round-3-check.md`). It agrees with the rule. What it found open is in the trial's counting tool, and two gates that section 8 had lost, which are back. There is no further round on the trial: what the tool leaves unproven is a test of the generator's own code in section 8, step 2, with the same marks.
 
-1. Review `DESIGN-obstacles.md` (two-part build plan, H1/H3–H9/Breaking/M6 resolved, horde-lead interface section) with the horde's lead and confirm the two small owner calls (small-body radius cap clamp vs widen; loose-rock breakability vs brick) before coding begins.
+1. Targeted re-review of the mended points in `DESIGN-obstacles.md` (5-commit piece-1 split with must-fail tests, standalone horde-lead interface, cars/guns deferred, join+live masks & final preallocated removal store in piece 1, spot-voxel sliver support, carried `blocked_plant` contact with bare-wall bit-exactness, piece-1 far-tier 64-col cache, stepped test suite, small-body radius capped at `<= 0.50 m`) before coding begins; both prior owner calls are settled/dropped.
 2. The owner has the third round's pictures beside the second's (`woods-and-rocks/round-3/`). Unless they object, `MORK_LOOK_WOOD=round3` becomes the trial's default with the next change to it.
 
 ## Evidence
