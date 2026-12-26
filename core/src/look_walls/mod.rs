@@ -211,6 +211,8 @@ mod tests {
         let xs = walls.low[0].div_euclid(edge)..=(walls.low[0] + walls.size[0] - 1).div_euclid(edge);
         let ys = walls.low[1].div_euclid(edge)..=(walls.low[1] + walls.size[1] - 1).div_euclid(edge);
         let zs = walls.low[2].div_euclid(edge)..=(walls.low[2] + walls.size[2] - 1).div_euclid(edge);
+        // The dress draws these in the mesh's place up close.
+        let window = shared.blocks.id("mork.look-walls:window").expect("the window is a block");
         let mut mesher = Mesher::new();
         let mut quads = Vec::with_capacity(MAX_QUADS);
         let mut stats = |level: usize| -> (usize, usize, usize) {
@@ -238,7 +240,7 @@ mod tests {
                             0 => mesher.mesh(&volume, &mut quads),
                             coarse => mesher.mesh_coarse(&volume, coarse, &mut quads),
                         }
-                        total_quads += quads.len();
+                        total_quads += quads.iter().filter(|q| level > 0 || q.block() != window).count();
                         cut_sides += quads.iter().filter(|q: &&Quad| (5..=6).contains(&q.slant())).count();
                         slopes += quads.iter().filter(|q: &&Quad| q.is_slope()).count();
                     }
@@ -282,5 +284,32 @@ mod tests {
         assert_eq!(slants_near.2, 192);
         assert!(slants_far.2 > 0, "1 m coarse mesh draws 1 m slopes for farmhouse-slants");
         assert_eq!(slants_kinds, steps_kinds + 2, "slants adds two slate_slant facing ids (nz, pz)");
+    }
+    #[test]
+    fn house_counts_near_and_coarse_at_each_step() {
+        let shared =
+            SharedContent::load(&mork_test_support::content::compiled("look-day")).expect("look-day content loads");
+        let steps = [
+            ("HOUSE TODAY", &cells::HOUSE_TODAY),
+            ("HOUSE SLATES", &cells::HOUSE_SLATES),
+            ("HOUSE DRESSED", &cells::HOUSE_DRESSED),
+            ("HOUSE STUDY", &cells::HOUSE_STUDY),
+            ("FARMHOUSE SLATES", &cells::FARMHOUSE_SLATES),
+        ]
+        .map(|(name, walls)| {
+            let (near, far, kinds) = count_house(&shared, walls);
+            eprintln!(
+                "{name:16} near: quads={} tris={} slopes={} | 1m: quads={} tris={} slopes={} | ids={kinds}",
+                near.0,
+                near.0 * 2 - near.1,
+                near.2,
+                far.0,
+                far.0 * 2 - far.1,
+                far.2,
+            );
+            near.2
+        });
+        assert_eq!(steps[0], 0, "the roof of today is of whole blocks");
+        assert!(steps[1..].iter().all(|slopes| *slopes > 0), "and slanted from then on");
     }
 }

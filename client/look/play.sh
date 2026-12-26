@@ -11,6 +11,14 @@
 #              their finish; with MORK_LOOK_PLAIN=1 they are drawn plain.
 #   rural-roof-steps, rural-roof-slants
 #              the farmhouse with its roof of slate blocks in steps or slanted, bare of the model's roof.
+#   rural-slates, rural-night-slates
+#              the same with the study's slates, barge boards, ridge and gutter over the slanted blocks. They go with
+#              the block they lie on.
+#   house, house-slates, house-dressed, house-study
+#              the game's own house with a loft, in the light, sky and ground of today: as the game has it; with a
+#              slanted roof and slates; with porch, frames, shutters and chimney; and in the study's materials.
+#   rural-house, rural-night-house
+#              the last of them in the study's yard, with its ground, light, sky and haze.
 # The server is this script's own, on a port of the loopback, and ends with the window. Its world and the player are
 # kept from one time to the next in the build's folder, one for each <what>.
 set -euo pipefail
@@ -38,12 +46,18 @@ case "$what" in
         esac
         export MORK_LOOK_GENTLE=yard MORK_LOOK_FIGURES=$PWD/client/look/scenes/$scene.bin
         MORK_LOOK+=,actor,trees
+        # The rest of the look stays off about the game's house as it would come to the game.
+        [[ $what != house* ]] || MORK_LOOK=actor,trees
         [ -s "$MORK_LOOK_FIGURES" ] || { echo "play: no $MORK_LOOK_FIGURES" >&2 && exit 2; }
         [[ $what != *-night* ]] || set=look-night
         case "$what" in
             rural*-blocks) export MORK_LOOK_WALLS=farmhouse ;;
             rural*-roof-steps) export MORK_LOOK_WALLS=farmhouse-steps ;;
             rural*-roof-slants) export MORK_LOOK_WALLS=farmhouse-slants ;;
+            rural*-slates) export MORK_LOOK_WALLS=farmhouse-slates ;;
+            house) export MORK_LOOK_WALLS=house-today ;;
+            house-*) export MORK_LOOK_WALLS=$what ;;
+            rural*-house) export MORK_LOOK_WALLS=house-study ;;
             utility*-blocks) export MORK_LOOK_WALLS=garage ;;
         esac
         ;;
