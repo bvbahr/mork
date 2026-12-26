@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -32,17 +32,19 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
-agent2's session has ended and its branches are on the remotes; mork-lead-1 leads from here (the owner, 2026-12-23). Every step of PLAN.md is on main, the last gates with becfb54cc. What is left before the slice closes, in this order:
-1. The whole load scenario once on the reference machine, on main with task/crowd-spacing and task/crowd-at-rest in it, since both change where hunters stand. A merge before that runs only the groups it can move (the owner, 2026-12-26).
-2. Harvest: the performance line, from that run; everything else in it is settled.
-Tick times are judged on the performance governor (hunt-gates, U-QXXWBQOAMUIVSB2O).
+Nothing is left: the closing run on main passed (Evidence), and the slice closes.
 
 ## Evidence
 - Steps 3 and 3b are on main (f6035526; branch e791c6d7, CI 51217477999; main's CI 51220296258; the named suite 3 of 3).
 - Step 3b (df20d56e; check passes, suite 1992 passed and 23 skipped): astra's three findings closed in its verification (MERGE). The 48-world hunts are no worse on all measures but two: cold not hunted +20.8 ± 10.6 against the looks' build, and routed not hunted +7.5 ± 9.9, which the bound of 15 leaves open.
 - Why cold ground is hunted less (seeds 7, 29 and 14 traced): stopping fields is not the cause, since the older whole-field code at a budget of 60,000 gives the same rise (+20.82 ± 10.00), and the long way round is 14 % of it. A mob with a route stays on a cliff's top, since routes drop at most `drop_limit_m` (1.5 m), while the players of the hunt drop up to 48 to 59 m. A mob without a route walks straight at its player and off the edge, and stays near. Past about 21 m of height a hunter is out of the sim's reach and is not stepped, and it holds its target there. Not established: why each routed mob stopped, and why worlds differ so much.
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
-None of the criteria is met yet. What the design rests on comes from prototypes that are not kept.
+
+**All four criteria are met**, by the closing run: the whole load scenario of main's 318951ee5 on the reference machine, 2026-12-26 (20261226T121408Z-scenario-world, governor performance, others 0.0 %; log gpc21:/scratch/agent1/mork-lead-1/alone/rob1-whole-318951ee5.log). Exit 0, no failed check, no missed tick in any phase.
+1. Tick CPU p99, of 8,000 µs: L512 1,999, R128 concentrated 2,111 and spread 959, P256 with its burst 4,351, which is the highest of the run. All 256 hunt before, during and after the burst. After it, on average, 144 are on their way, 52 at a player, 38 in the air, 19 blocked, 2 under or over their place and fewer than one stuck; its walls stop 26 and bury 10.
+2. Mobs beyond 16 m walked 5,845 m in L512, no turn waited over 2 ticks, 350 were promoted and none was held back. The module tests are in `server/src/sim/reduced/checks.rs`: the top over a cave, the top that is opaque and not solid, the gap too low.
+3. `the_same_inputs_give_the_same_actor_states_whatever_the_generation_threads_do` (`server/src/sim.rs`), with a mob that waits for its ground and one that crosses from a chunk to another, passes in the suite on the same code (33686cb02).
+4. R256's busiest client, of 500 kbit/s: 425 concentrated, 382 spread.
+What follows is the way there, the oldest first; its first parts rest on prototypes that are not kept.
 
 **Step 1, the goal's cell and the report** (task/tiers-goals): astra's code review asked for one fix round over five findings, and its verification closed all five. It found one more, medium, that the fixes had brought: a reader of the statistics could hold the sim's thread up. The lead narrowed that instead of a new round, by taking the lock out, and the report accepts that the kept ticks and the counted ones differ by up to two. The named suite passed 3 of 3, and the world scenario passed whole on a build host, with every tick kept at hunt32 and hunt128. The report's first reference run, before step 2 was in it, is 20261222T044508Z-scenario-world.
 
@@ -234,7 +236,7 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - [x] backlog: B-IZCKTFB64LTVZQRD is met and dropped (Evidence).
 - [x] dropped (the owner, 2026-12-25, `regions-again` = `leave-out`): regions and the build's region prepass with their two open findings, if the owner moves them out once they are priced.
 - [x] learning (L-TU5OKS64B22WNBTY): a scripted horde's own players drift apart as they pace, so a placement that asks for all of them near finds nowhere; ask for some player (with step 6).
-- [ ] perf: done, the tick attributed and the cuts priced on the reference machine: R128 concentrated 16.1 ms raw p99 today and 5.8 with the prototypes, P256 with its burst 19.5 and 6.1 to 8.0, L512 16.7 and 5.9. Not done, any of it in the product. Gaps: 504 mobs close (9.1 to 10.6) and a pursuit edited in every tick (9.9 to 11.3) are over the budget; R256's downlink and the reduced tier's real price are unmeasured.
+- [x] perf: tick CPU p99 on the reference machine, when the slice began and at its close: R128 concentrated 16.1 and 2.1 ms, P256 with its burst 19.5 and 4.4, L512 16.7 and 2.0. The first figures were taken on powersave, so a part of the fall is the clock's. The reduced tier takes 0.4 ms of its 1. Recorded and not judged: with all 504 close, the tick's busy CPU is 5.1 ms at the 99th.
 - [x] learning: when hunters first get a route, and the share of steps without one, swing widely between runs of the same code on a loaded host (hunt32's median first route 76 ticks and 334, its share 59 to 79 %), because a server's ticks follow the wall clock. Compare such counts on hunts driven by ticks alone, and by headings missed, not by slots held, since a slot's field need not cover its hunter (with step 3)
 - [x] learning (with L-4TI7ELQCHX47ST43): what is staggered by the tick's number starves some ids for good when the sim skips periods, since a skipped period keeps its number: on a server that misses every other tick, half the phases never come. Stagger by a count of the ticks that ran
 - [x] dropped, `Laps` and `keep_stages` say it: a hunt's stage figures are kept tick by tick only while someone has asked for them, and reading them never makes the sim wait (with step 1)

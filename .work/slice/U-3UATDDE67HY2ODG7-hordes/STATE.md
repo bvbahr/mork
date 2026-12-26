@@ -56,6 +56,7 @@ Out, each because the approved plan does not ask for it here:
 - Steps 1b, 2 and 3: the Evidence of their tasks (U-LBVJNB4KJ6E7O6NP, U-M2PIULBUS7FBKHEV, U-GDEXE25B2UO4OCDZ), with the passes measured alone on the reference machine: with nobody near 0.006 ms at the 99th percentile, looking at 504 live zombies while 64 hordes travel 0.053 of 0.1, on ticks on which zombies come out or are refused at most 0.13 of 0.5, on ticks on which the most fold at most 0.053 of 0.2.
 - Step 4 (318951ee5, closed): `dp dig U-X47IRIN7LWA45W7D` holds its proof. On the reference machine the tick's CPU p99 is 2.08 of 8 ms with 504 live, eight players and 2,048 folded, 2.00 on 1,120 ticks that brought zombies out, 1.82 on 1,200 that refused every spot. Over a real link nobody first sees a zombie nearer than 92.7 m, and a killed server has as many as its last save.
 - For the owner to judge: the first and third criterion, and whether the turning up at 96 m is right.
+- The whole load scenario on main with the hordes in it, 2026-12-26 (20261226T121408Z-scenario-world, main's 318951ee5 on the reference machine, governor performance, others 0.0 %; gpc21:/scratch/agent1/mork-lead-1/alone/rob1-whole-318951ee5.log): no failed check, no missed tick. L512 carries 16 hordes of 128 folded beside its 512 live actors: tick CPU p99 1,999 us of 8,000, the hordes' part 59 us at the 99th.
 
 ## Harvest
 - [x] decision: what a horde is (D-VBGHA6VMZZCGBCYK)
