@@ -38,7 +38,11 @@ Out:
 - Never-darker (D-DN5S2O3ILYK6OQWP), what fog may do (D-UHPLHWSKSBGO7K5L), the night's curve (D-POPK6KKQKG2YHS3Z) and its floor (D-XYRAJCMSOPZD7246) stand. A part of the look that cannot keep one of them goes to the owner and is not built round it.
 
 ## Next
-DESIGN.md is the design of a trial that is not merged. First the timers, which wait on nothing since the cracks' drawing is on main (dbffe653e), then the trial. What it waited for, the horde's shadows by the limb, is on main since 2a5f722e8 (2026-12-26), so nothing holds it any more. The lead's proposal to the owner, 2026-12-26: it comes next, on the world with the new ground, trees and houses (task/building-plans) and not on main's old ground, with muted block colours beside the light (milestone/own-art's PLAN.md). DESIGN.md and PLAN.md here still speak of main and of blocks, and the "Out" above of the new ground: they are gone through before the first line of code, for the facets' directions above all. Its pictures and its build carry the questions under "For the owner". What lands after it is thought out in CARRIED.md, and each step gets a short design and a review of its own. mork-lead-1 is told which lines of the terrain's shader it means to change, since the cracks are drawn there.
+Nothing on main holds it any more: the cracks' drawing (dbffe653e) and the horde's shadows by the limb (2a5f722e8) are there. What holds it is its own design. The lead proposes to try it where the new ground, trees and houses stand together (task/building-plans) and not on main's old ground, with muted colours beside it on a switch of their own. The owner is asked on the sheet `looks-gap` on the shelf.
+
+1. DESIGN.md and PLAN.md are redone for that and reviewed, before any code. What they must settle is in milestone/own-art's PLAN.md, "The light's trial": one rule of light for facets, trees and all else, and the pinned commit that every picture and figure is compared with. `6ab033418` and main are no yardstick for it any more, and the fixed mask of zombie pixels doesn't fit another ground. Several files this unit left alone are touched after all, the trees' shader among them.
+2. The timers, then the trial. Its pictures and its build carry the questions under "For the owner".
+3. What lands after it is thought out in CARRIED.md. Each step gets a short design and a review of its own.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

@@ -9,7 +9,8 @@ The study's yards had a power pole, fences, a sign, crates and barrels, and the 
 
 ## Done-when
 - The generator's yards and rooms hold things that fit the kind of building, placed by its plan
-- Each can be struck and broken, or the owner has said which cannot
+- For each kind it is written down whether it is only drawn or has a body. One with a body says how it stops walkers and sight, how it breaks, what is saved of it and how it looks far off
+- The owner has said which can be broken
 - The owner has seen a yard beside the study's
 
 ## Notes

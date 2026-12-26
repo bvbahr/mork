@@ -14,4 +14,6 @@ The owner walked the woods' trial on 2026-12-25 and can tell the five kinds of c
 ## Notes
 What changes the relief or where things with a body stand is part of a world: made after the first real worlds, it starts them anew. So look at it before the generator's numbers are frozen (task/map-squares), and sort out then what can come later. Outcrops of 3 m and more were left out of the woods' design for that reason.
 
+The lie of the land belongs here too (2026-12-26): the study's farmyard has a mountain close behind it, and the generator's farms stand on a plain with nothing behind them (`gpc21:/opt/coding/share/mork/looks-gap/gaps.md`).
+
 Starts from task/woods-and-rocks' design and `trial/woods`. The ground's colours and small growth without a body (milestone/own-art) help too and freeze nothing.
