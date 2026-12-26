@@ -1,15 +1,15 @@
 ---
-phase: initialize
+phase: execute
 parent: U-5CYSGGUJYWKSCQW2
 owner:
   - BR
   - claude
 created: 2026-12-25
 success_criteria:
-  - 'A block whose content states a finish is drawn with it in the shipped client, near and far, whether the generator laid it or a player placed it, and a block that states none is drawn as before'
-  - 'Terrain and sky stay within 7 ms p99 and the whole frame within 14 on the reference machine, at the measured view, with the cracks and the new light in the same build, by a run that checks that the walls were drawn'
-  - 'The tests that DESIGN.md, section 5 says the real build owes are in the suite, and breaking or placing a block changes only what section 3 allows'
-  - 'The farmhouse in the shipped client is still the one the owner said yes to, by their word'
+  - A block whose content states a finish is drawn with it in the shipped client, near and far, whether the generator laid it or a player placed it, and a block that states none is drawn as before
+  - Terrain and sky stay within 7 ms p99 and the whole frame within 14 on the reference machine, at the measured view, with the cracks and the new light in the same build, by a run that checks that the walls were drawn
+  - The tests that DESIGN.md, section 5 says the real build owes are in the suite, and breaking or placing a block changes only what section 3 allows
+  - The farmhouse in the shipped client is still the one the owner said yes to, by their word
 ---
 
 # task/wall-finish
@@ -35,16 +35,14 @@ Out:
 - The finish cost 0.02 to 0.04 ms of terrain in the trial, by a run that judges nothing.
 
 ## Next
-A PLAN.md, by a planner at a free slot, then the build. The cracks it waited for are on main (dbffe653e): chunks with a damaged block are drawn by a pipeline of their own (D-ZS43UVPNS5JBWJAV), so the finish goes into both and a wall must not change its look when one of its blocks is hit. The light's trial (task/air-and-sun) starts from a build that has both, and there the budget is judged.
+`PLAN.md` is mended after review and ready to build against `task/new-ground-draw` (`bda08c8ff`, 4-word `Quad`, leaving `w3[0..30]` and `v_block[22..24]` free for pitched roofs). No owner sheet blocks the build: Commit 1 immediately measures the wider shader on the reference machine (`crowd-d256-night-near-lit` and today's cracked walls, judged against what is left of terrain's 7 ms p99); Commit 3 adds `Finisher<S>` (pinning and painting ground-cut built facets too), measures mesh-job cost on both slope and faceted wall-heavy chunks with proof of finished output, and enables brick/concrete finishes (today's colours kept until `task/air-and-sun`) so box buildings show to the owner at once; Commit 4 adds `soiled_plaster` and only the other farmhouse blocks (`plaster`, `wall_stone`, `soiled_stone`), shows the saved-world farmhouse without waiting for permission, and proves multi-chunk crack equality and 7 cm aimed breaks; Commit 5 adds the dense-settlement `walls:` gate and repeats the GPU suite. Criterion 2 still waits to close until re-measured with `task/air-and-sun` in the same build.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 2026-12-25, the owner on the sheet `building-blocks`: farmhouse, garage, placed, brick and inside all `yes`, no comment.
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- [ ] perf: wall-finish costs and headroom (measured early: Commit 1 GPU shader cost in `crowd-d256-night-near-lit` leaving ~0.41–0.48 ms of terrain's 7 ms and in today's cracked-wall scenes; Commit 3 interleaved A/B mesh-job cost on both slope and faceted wall-heavy chunks with nonzero finished/slid proof, bounded by `world.edit_drawn <= 4` frames and `join <= 5 s` with +25% as warning only; final criterion 2 requires `task/air-and-sun` in the same build)
+- [ ] decision: Quad finish bit layout (6-bit block id in w0[12..17], tone w0[18..20], dirt w0[21..22], contiguous 24-bit slides in w1[3..26], SLID_BIT at w1[27]; cut built facets carry tone/dirt in spare w2[25..29] while natural facets keep zero; preserves w3[0..30] and v_block[22..24] for pitched roofs)
+- [ ] decision: amend D-BBQJOQ6UQIO44Q34 for finished blocks (painted borders slide up to 7 cm while collision, aim, and cracks keep the true cube)
+- [ ] learning: clamping slid crack_point to chunk-local [1/1024, 16-1/1024] in VS prevents local-cell 0 and 15 crack-grid wrap without passing chunk coordinates to FS

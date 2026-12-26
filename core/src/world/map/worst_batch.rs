@@ -437,6 +437,7 @@ fn surface_blocks() -> BlocksContent {
             ramp_length: 0,
             slopes_from: SlopesFrom::Any,
             toughness: None,
+            finish: None,
         },
         shape: 0,
     };

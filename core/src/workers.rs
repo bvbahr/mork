@@ -33,6 +33,7 @@ use crate::world::chunk::{self, Blocks};
 use crate::world::codec::{self, chunk_hash};
 use crate::world::cone::{BeamChunk, OpacityBox, OpacityBoxWriter, shade_beam_snapshot};
 use crate::world::coords::{AREA, EDGE, VOLUME, column_index, local_xyz};
+use crate::world::finish::{FinishGround, Finisher};
 use crate::world::ground::{self, BuiltSquare, MapSquares};
 use crate::world::light::{ActorBox, ColumnTops, Gather, LightVolume, List, NO_TOP, neighbour};
 use crate::world::map::Square;
@@ -426,6 +427,7 @@ struct Scratch<'a> {
     actor_box: ActorBox<Arena<'a>>,
     mesher: Mesher<Arena<'a>>,
     slopes: Slopes<Arena<'a>>,
+    finisher: Finisher<Arena<'a>>,
     quads: List<Quad, Arena<'a>>,
     pages: &'a mut [u32],
 }
@@ -440,6 +442,7 @@ impl<'a> Scratch<'a> {
             actor_box: ActorBox::made_in(arena)?,
             mesher: Mesher::made_in(arena)?,
             slopes: Slopes::made_in(arena)?,
+            finisher: Finisher::made_in(arena)?,
             quads: List::made_in(arena, MAX_QUADS, Quad::default())?,
             pages: arena.slice(MAX_PAGES_PER_MESH, 0)?,
         })
@@ -715,6 +718,13 @@ fn mesh_chunk(pool: &Pool, side: &WorkerSide, session: &Session, mesh: u32, scra
                         &mut scratch.quads,
                     );
                 }
+                scratch.finisher.finish(
+                    &scratch.volume,
+                    FinishGround::Faceted(centre_ground),
+                    table,
+                    job.level as usize,
+                    &mut scratch.quads,
+                );
             }
         }
         return if side.store_mesh(mesh, job.pos, &scratch.quads, scratch.pages) {
@@ -735,6 +745,13 @@ fn mesh_chunk(pool: &Pool, side: &WorkerSide, session: &Session, mesh: u32, scra
             0 => scratch.mesher.mesh(&scratch.volume, &scratch.slopes, &mut scratch.quads),
             level => scratch.mesher.mesh_coarse(&scratch.volume, level, &mut scratch.quads),
         }
+        scratch.finisher.finish(
+            &scratch.volume,
+            FinishGround::Slopes(&scratch.slopes),
+            table,
+            job.level as usize,
+            &mut scratch.quads,
+        );
     }
     if side.store_mesh(mesh, job.pos, &scratch.quads, scratch.pages) { Outcome::Built } else { Outcome::Failed }
 }

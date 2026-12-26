@@ -1338,6 +1338,54 @@ mod carried_picture {
         "const uint FACE_BITS = 7u;",
     ];
 
+    /// `terrain.c`'s wall-finish vertex constants, slid crack lookup, and fragment shading.
+    const FINISH_VERTEX_GLSL: [&str; 10] = [
+        "const uint SLID_BIT = 1u << 27u;",
+        "const float SLIDE_STEP = float(\" GLSL_VALUE(MORK_MAX_SLIDE_MM) \") / (3000.0 * VOXEL_METRES);",
+        "vec3 corner_slide(uint look, uint k, uint axis) {",
+        "int code = int(look >> (3u + 6u * k));",
+        "vec3 shift = vec3(0.0, float(bitfieldExtract(code, 0, 3)), float(bitfieldExtract(code, 3, 3))) * SLIDE_STEP;",
+        "return axis == 0u ? shift : axis == 1u ? shift.zxy : shift.yzx;",
+        "vec3 crack_slid(vec3 place, uint face) {",
+        "place[face >> 1] += (face & 1u) == 1u ? -1.0 / 1024.0 : 1.0 / 1024.0;",
+        "return clamp(place, vec3(1.0 / 1024.0), vec3(float(\" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) \") - 1.0 / 1024.0));",
+        "vec3 crack = slid ? crack_slid(place, face) : crack_point(place, voxel);",
+    ];
+    const FINISH_FRAGMENT_GLSL: [&str; 9] = [
+        "uniform vec4 dirts[KINDS];",
+        "vec3 finished(vec3 colour, uint block) {",
+        "uint tone = block >> 6 & 7u, dirt = block >> 9 & 3u;",
+        "if (tone == 0u) {",
+        "vec4 soil = dirts[min(block & 63u, KINDS - 1u)];",
+        "if (dirt != 0u) {",
+        "colour = mix(colour, soil.rgb, 0.375 + 0.175 * float(dirt));",
+        "return colour * (1.0 + soil.a * (float(tone) - 4.0) / 3.0);",
+        "vec3 albedo = finished(colours[min(v_block & 63u, KINDS - 1u)].rgb, v_block);",
+    ];
+
+    const SLIDE_STEP: f32 = crate::world::block::MAX_SLIDE_MM as f32 / (3000.0 * (1.0 / VOXELS_PER_METRE as f32));
+
+    /// Mirror of `terrain.c`'s `crack_slid`, in chunk-local voxels before adding `chunk_off`.
+    fn crack_slid(mut place: [f32; 3], face: usize) -> [f32; 3] {
+        place[face >> 1] += if face & 1 == 1 { -1.0 / 1024.0 } else { 1.0 / 1024.0 };
+        place.map(|c| c.clamp(1.0 / 1024.0, EDGE as f32 - 1.0 / 1024.0))
+    }
+
+    /// Mirror of `terrain.c`'s `finished`.
+    fn finished_colour(mut colour: [f32; 3], block: u32, dirts: &[[f32; 4]; MORK_BLOCK_KINDS]) -> [f32; 3] {
+        let (tone, dirt) = (block >> 6 & 7, block >> 9 & 3);
+        if tone == 0 {
+            return colour;
+        }
+        let soil = dirts[(block & 63).min(MORK_BLOCK_KINDS as u32 - 1) as usize];
+        if dirt != 0 {
+            let mix = 0.375 + 0.175 * dirt as f32;
+            colour = std::array::from_fn(|c| mix_of(colour[c], soil[c], mix));
+        }
+        let scale = 1.0 + soil[3] * (tone as f32 - 4.0) / 3.0;
+        colour.map(|c| c * scale)
+    }
+
     /// The vertex stage's lines that stand under a condition, each with it, as `shader_text`
     /// spells them: a line found on its own says nothing of when it runs.
     const VERTEX_BLOCKS_GLSL: [&str; 7] = [
@@ -1365,7 +1413,9 @@ mod carried_picture {
              v_face = floatBitsToUint(share) & ~FACE_BITS | face;\n      }\n    }\n    \
              height = float(shape >> 4 & 15u) + float(look >> 7u * k & RISE_BITS) / RISE_ONE;\n  }\n\
              #endif\n  uint size = 1u << level;\n",
-        "  vec3 place = vec3(corner);\n  place.y = height < 0.0 ? place.y : height;\n  \
+        "  vec3 place = vec3(corner);\n  place.y = height < 0.0 ? place.y : height;\n#ifndef LADDERS\n  \
+             bool slid = (look & (SLOPED | SLID_BIT)) == SLID_BIT;\n  if (slid) {\n    \
+             place += corner_slide(look, k, axis);\n  }\n#endif\n  \
              v_seen = vec3(header.xyz - eye_chunk.xyz) * CHUNK_METRES + place * VOXEL_METRES - eye_offset.xyz;\n",
         "#endif\n  v_block |= interior;\n",
         "  uint side = face & 1u;\n#ifdef LADDERS\n  if (axis != 1u) {\n    side ^= 1u;\n  }\n#endif\n",
@@ -1404,6 +1454,8 @@ mod carried_picture {
         pub at: [u32; 3],
         /// How far a slope's corner stands above `at`, in `RISE_ONE`ths of a voxel.
         pub rise: u32,
+        /// Per-axis slide steps (`-3..=3`) unpacked from `SLID_BIT`, `[0; 3]` when unslid.
+        pub slide: [i8; 3],
         /// Sky light, block light and ambient occlusion.
         pub light: [u32; 3],
         pub block: u32,
@@ -1459,6 +1511,13 @@ mod carried_picture {
         if ladders && axis != 1 {
             at[axis] = if face & 1 == 1 { at[axis] + 1 } else { at[axis] - 1 };
         }
+        let is_slid = !ladders && (look & (SLOPED | SLID_BIT)) == SLID_BIT;
+        let mut slide = [0i8; 3];
+        if is_slid {
+            let code = look >> (3 + 6 * k);
+            slide[(axis + 1) % 3] = (((code & 7) as i8) << 5) >> 5;
+            slide[(axis + 2) % 3] = ((((code >> 3) & 7) as i8) << 5) >> 5;
+        }
         let lit = light >> (8 * k);
         let mut block = shape >> 12 & 2047 | level << 16;
         if ladders {
@@ -1467,7 +1526,7 @@ mod carried_picture {
             block |= (shape >> if look & along_z != 0 { 8 } else { 0 } & 1) << 27;
         }
         block |= interior;
-        Vertex { at, rise, light: [lit >> 4 & 15, lit & 15, shape >> (23 + 2 * k) & 3], block, face: said }
+        Vertex { at, rise, slide, light: [lit >> 4 & 15, lit & 15, shape >> (23 + 2 * k) & 3], block, face: said }
     }
 
     /// `terrain.c`'s bits of `v_face` that hold the facing.
@@ -1551,7 +1610,7 @@ mod carried_picture {
                 let ladders = quad.is_ladder();
                 for id in 0..4 {
                     let v = vertex(quad, id, ladders);
-                    let block = known.iter().position(|&b| b == v.block & 0xffff).expect("a block laid");
+                    let block = known.iter().position(|&b| b == v.block & 63).expect("a block laid");
                     let bits = if ladders { v.block >> 24 & 15 } else { 0 };
                     let values = [v.face, block as u32, coarse_of(v.block), bits];
                     for value in v.at.into_iter().chain(v.light).chain(values) {
@@ -1647,7 +1706,7 @@ mod carried_picture {
 
     /// A vertex's place, in voxels of its chunk.
     fn place(vertex: &Vertex) -> [f32; 3] {
-        let mut at = vertex.at.map(|c| c as f32 / 16.0);
+        let mut at = std::array::from_fn(|a| vertex.at[a] as f32 / 16.0 + f32::from(vertex.slide[a]) * SLIDE_STEP);
         at[1] += vertex.rise as f32 / RISE_ONE as f32;
         at
     }
@@ -2230,12 +2289,14 @@ mod carried_picture {
             .and_then(|(_, rest)| rest.split_once("static const char *const TERRAIN_FS_HEAD ="))
             .and_then(|(vertex, rest)| Some((vertex, rest.split_once("typedef struct TerrainPlacement")?.0)))
             .expect("terrain.c declares its vertex stage, then its fragment stage, then what places them");
-        let sources: [(&str, &str, &[&str]); 18] = [
+        let sources: [(&str, &str, &[&str]); 20] = [
             ("terrain.c", vertex, &VERTEX_GLSL),
+            ("terrain.c", vertex, &FINISH_VERTEX_GLSL),
             ("terrain.c", vertex, &FACET_VERTEX_GLSL),
             ("terrain.c", vertex, &FACET_CRACK_GLSL),
             ("terrain.c", vertex, &LADDER_VERTEX_GLSL),
             ("terrain.c", fragment, &FLAT_BITS_GLSL),
+            ("terrain.c", fragment, &FINISH_FRAGMENT_GLSL),
             ("sky.h", SKY_H, &SKY_LIT_GLSL),
             ("sky.c", SKY_C, &SKY_FLOOR_C),
             ("carried.h", CARRIED_H, &CARRIED_BLOCK_GLSL),
@@ -2339,7 +2400,7 @@ mod carried_picture {
         FacetCase {
             cell: [3, 2, 1],
             verts: [[0, 256, 0], [256, 256, 0], [0, 256, 256]],
-            block: 2047,
+            block: 63,
             face: 2,
             lights: [0x12, 0x34, 0x56],
             cut: false,
@@ -2349,7 +2410,7 @@ mod carried_picture {
         FacetCase {
             cell: [1, 3, 2],
             verts: [[0, 0, 0], [128, 256, 0], [0, 0, 256]],
-            block: 1500,
+            block: 45,
             face: 2,
             lights: [0x70, 0x80, 0x90],
             cut: false,
@@ -2359,7 +2420,7 @@ mod carried_picture {
         FacetCase {
             cell: [2, 1, 3],
             verts: [[256, 0, 0], [256, 64, 0], [256, 64, 64]],
-            block: 512,
+            block: 32,
             face: 1,
             lights: [0xff, 0xee, 0xdd],
             cut: true,
@@ -2379,7 +2440,7 @@ mod carried_picture {
         FacetCase {
             cell: [3, 3, 3],
             verts: [[256, 256, 256], [0, 256, 256], [256, 0, 256]],
-            block: 2047,
+            block: 63,
             face: 5,
             lights: [0xab, 0xcd, 0xef],
             cut: true,
@@ -2408,7 +2469,8 @@ mod carried_picture {
                 let expected_place = [0, 1, 2].map(|a| (cell[a] * 4) as f32 + f32::from(verts[k][a]) / 64.0);
                 assert_eq!(v.place, expected_place, "vertex {vi}");
                 assert_eq!(v.light, [u32::from(lights[k] >> 4), u32::from(lights[k] & 15), 3], "light {vi}");
-                assert_eq!(v.block & 2047, u32::from(block), "block {vi}");
+                assert_eq!(v.block & 63, u32::from(block), "block {vi}");
+                assert_eq!(v.block >> 6 & 31, 0, "unfinished facet keeps tone and dirt zero {vi}");
                 assert_eq!(v.face & FACE_BITS, face as u32, "face {vi}");
                 if cut {
                     assert_eq!(v.block & (INTERIOR | FACET_SURFACE), 0, "cut face uses cardinal shade");
@@ -2501,6 +2563,261 @@ mod carried_picture {
         let roof = Quad::facet([0, 1, 0], [[0, 0, 0], [64, 0, 0], [0, 0, 64]], 2, 2, [0x00; 3], false);
         let (vc, _) = facet_crack(roof, [0, 0, 0], 0, 5);
         assert_eq!((vc[1].floor() as u32) & 15, 4, "tunnel roof at y=4 reads voxel y=4");
+    }
+
+    #[test]
+    fn tone_dirt_and_slides_round_trip_separately_on_ordinary_quads_and_cut_facets() {
+        let corners = [
+            Corner { light: 0xf3, ao: 3 },
+            Corner { light: 0x01, ao: 0 },
+            Corner { light: 0x7a, ao: 2 },
+            Corner { light: 0x55, ao: 1 },
+        ];
+        // Separate tone and dirt round-trips across fine and coarse ordinary quads.
+        for level in 0..=COARSE_LEVELS {
+            for block in [1u16, 31, 32, 45, 63] {
+                for tone in 0..=7u8 {
+                    let mut q = Quad::new(Grid::coarse(level), [12, 4, 8], 5, block, corners);
+                    q.with_finish(tone, 0, None);
+                    assert_eq!((q.block(), q.tone(), q.dirt(), q.is_slid(), q.level()), (block, tone, 0, false, level));
+                    let v = vertex(q, 0, false);
+                    assert_eq!(
+                        (v.block & 63, v.block >> 6 & 7, v.block >> 9 & 3),
+                        (u32::from(block), u32::from(tone), 0)
+                    );
+                    assert_eq!(coarse_of(v.block), level as u32);
+                }
+                for dirt in 0..=3u8 {
+                    let mut q = Quad::new(Grid::coarse(level), [12, 4, 8], 5, block, corners);
+                    q.with_finish(0, dirt, None);
+                    assert_eq!((q.block(), q.tone(), q.dirt(), q.is_slid(), q.level()), (block, 0, dirt, false, level));
+                    let v = vertex(q, 0, false);
+                    assert_eq!(
+                        (v.block & 63, v.block >> 6 & 7, v.block >> 9 & 3),
+                        (u32::from(block), 0, u32::from(dirt))
+                    );
+                }
+            }
+        }
+        // Slides across all 6 faces, full signed range -3..=3, keeping tone/dirt/corners intact.
+        let slides = [[-3, 3], [2, -2], [-1, 0], [0, 1]];
+        for face in 0..6 {
+            let (axis, ua, va) = AXES[face / 2];
+            let mut q = Quad::new(Grid::FINE, [5, 6, 7], face, 63, corners);
+            q.with_finish(6, 3, Some(slides));
+            assert!(q.is_slid(), "face {face}");
+            assert_eq!((q.block(), q.tone(), q.dirt(), q.face(), q.level()), (63, 6, 3, face, 0));
+            for k in 0..4 {
+                assert_eq!(q.slide(k), slides[k], "face {face} corner {k}");
+                assert_eq!(q.corner(k), corners[k], "face {face} corner {k}");
+            }
+            for id in 0..4 {
+                let mut k = [1, 2, 0, 3][id];
+                if face & 1 == 0 && k & 1 == 1 {
+                    k = 4 - k;
+                }
+                let v = vertex(q, id, false);
+                let mut expected = [0i8; 3];
+                expected[ua] = slides[k][0];
+                expected[va] = slides[k][1];
+                assert_eq!(v.slide, expected, "face {face} vertex {id}");
+                assert_eq!(v.slide[axis], 0, "never slides off its plane");
+                assert_eq!((v.block & 63, v.block >> 6 & 7, v.block >> 9 & 3), (63, 6, 3));
+            }
+            // Clearing slides resets SLID_BIT while keeping tone and dirt.
+            q.with_finish(5, 2, None);
+            assert!(!q.is_slid());
+            assert_eq!((q.tone(), q.dirt(), q.slide(0)), (5, 2, [0, 0]));
+        }
+        // Cut built facets store tone and dirt in w2[25..29] and land in the same v_block bits.
+        for block in [1u16, 31, 32, 45, 63] {
+            for tone in 0..=7u8 {
+                let mut q = Quad::facet(
+                    [2, 1, 3],
+                    [[256, 0, 0], [256, 64, 0], [256, 64, 64]],
+                    block,
+                    1,
+                    [0xab, 0xcd, 0xef],
+                    true,
+                );
+                q.with_facet_finish(tone, 0);
+                assert_eq!(
+                    (q.block(), q.tone(), q.dirt(), q.facet_cell(), q.facet_lights()),
+                    (block, tone, 0, [2, 1, 3], [0xab, 0xcd, 0xef])
+                );
+                let (_, vb) = facet_crack(q, [-1, 0, 2], 0, 128);
+                assert_eq!((vb & 63, vb >> 6 & 7, vb >> 9 & 3), (u32::from(block), u32::from(tone), 0));
+                assert_eq!((vb >> 11 & 31) | ((vb >> 18 & 7) << 5), 128, "crack grid intact");
+            }
+            for dirt in 0..=3u8 {
+                let mut q = Quad::facet(
+                    [2, 1, 3],
+                    [[256, 0, 0], [256, 64, 0], [256, 64, 64]],
+                    block,
+                    1,
+                    [0xab, 0xcd, 0xef],
+                    true,
+                );
+                q.with_facet_finish(0, dirt);
+                assert_eq!((q.block(), q.tone(), q.dirt()), (block, 0, dirt));
+                let v = facet_vertex(q, 1);
+                assert_eq!((v.block & 63, v.block >> 6 & 7, v.block >> 9 & 3), (u32::from(block), 0, u32::from(dirt)));
+            }
+        }
+    }
+
+    #[test]
+    fn finished_fragment_applies_dirt_and_tone_only_when_tone_is_nonzero() {
+        // Fragment `finished()` leaves tone == 0 untouched, applies dirt mix 0.55/0.725/0.90, and scales by tone.
+        let mut dirts = [[0.0f32; 4]; MORK_BLOCK_KINDS];
+        dirts[5] = [0.2, 0.1, 0.05, 0.30];
+        let base = [0.6, 0.5, 0.4];
+        assert_eq!(finished_colour(base, 5 | (3 << 9), &dirts), base, "tone 0 ignores dirt");
+        assert_eq!(finished_colour(base, 5 | (4 << 6), &dirts), base, "neutral tone 4 without dirt");
+        let dark = finished_colour(base, 5 | (1 << 6), &dirts);
+        let light = finished_colour(base, 5 | (7 << 6), &dirts);
+        for c in 0..3 {
+            assert!((dark[c] - base[c] * 0.7).abs() < 1e-6);
+            assert!((light[c] - base[c] * 1.3).abs() < 1e-6);
+        }
+        for (dirt, weight) in [(1u32, 0.55f32), (2, 0.725), (3, 0.90)] {
+            let soiled = finished_colour(base, 5 | (4 << 6) | (dirt << 9), &dirts);
+            for c in 0..3 {
+                let expected = mix_of(base[c], dirts[5][c], weight);
+                assert!((soiled[c] - expected).abs() < 1e-6, "dirt {dirt} channel {c}");
+            }
+        }
+    }
+
+    #[test]
+    fn slope_bit_27_natural_facets_and_ladders_never_trigger_slid_or_finished() {
+        let corners = [Corner { light: 0xf0, ao: 3 }; 4];
+        // Rise 64 on quad corner 3 sits at bits 21..28, setting bit 27 (SLID_BIT) in w1.
+        let slope = Quad::top([4, 5, 6], 45, Slope { rises: [0, 0, 64, 0], diagonal: Diagonal::Main }, corners);
+        assert_ne!(slope.0[1] & SLID_BIT, 0, "slope actually sets bit 27");
+        assert!(slope.is_sloped() && !slope.is_slid());
+        assert_eq!((slope.tone(), slope.dirt(), slope.slide(0)), (0, 0, [0, 0]));
+        let mut dirts = [[0.2, 0.1, 0.05, 0.5]; MORK_BLOCK_KINDS];
+        dirts[0] = [0.0; 4];
+        let base = [0.5, 0.4, 0.3];
+        for id in 0..4 {
+            let v = vertex(slope, id, false);
+            assert_eq!(v.slide, [0, 0, 0], "slope vertex {id} never slides");
+            assert_eq!(v.block >> 6 & 31, 0, "slope vertex {id} never carries tone/dirt");
+            assert_eq!(finished_colour(base, v.block, &dirts), base);
+        }
+        // Natural facet (cut = false) with max 6-bit block id keeps tone/dirt zero.
+        let natural = Quad::facet([1, 2, 3], [[0, 64, 0], [0, 64, 256], [256, 128, 0]], 63, 3, [0xf0; 3], false);
+        assert!(natural.is_facet() && !natural.is_slid());
+        assert_eq!((natural.tone(), natural.dirt()), (0, 0));
+        for id in 0..3 {
+            let v = facet_vertex(natural, id);
+            assert_eq!(v.block & 63, 63);
+            assert_eq!(v.block >> 6 & 31, 0, "natural facet vertex {id} never triggers finished()");
+            assert_eq!(finished_colour(base, v.block, &dirts), base);
+        }
+        // Ladder with join and rung bits set never slides or triggers finished().
+        let ladder = Quad::new(Grid::FINE, [4, 5, 6], 4, 45, corners)
+            .of_ladder(Facing::of_shape(MORK_SHAPE_LADDER_FIRST + 1).expect("facing"), [true, true]);
+        assert!(ladder.is_ladder() && !ladder.is_slid());
+        assert_eq!((ladder.tone(), ladder.dirt()), (0, 0));
+        for id in 0..4 {
+            let v = vertex(ladder, id, true);
+            assert_eq!(v.slide, [0, 0, 0]);
+            assert_eq!(v.block >> 6 & 31, 0);
+            assert_eq!(finished_colour(base, v.block, &dirts), base);
+        }
+    }
+
+    #[test]
+    fn slid_crack_point_stays_seamless_and_inside_chunk_at_borders() {
+        let corners = [Corner { light: 0xf0, ao: 3 }; 4];
+        let crack_point = |corner: [f32; 3], voxel: [usize; 3]| -> [f32; 3] {
+            std::array::from_fn(|a| mix_of(corner[a], voxel[a] as f32 + 0.5, 1.0 / 1024.0))
+        };
+        // Two adjacent slid faces on every facing agree to the bit along their shared slid edge
+        // (while the old centre-pulling crack_point would split them apart).
+        for face in 0..6 {
+            let (_, ua, va) = AXES[face / 2];
+            let v_a = [4, 5, 6];
+            let mut v_b = v_a;
+            v_b[ua] += 1;
+            let mut qa = Quad::new(Grid::FINE, v_a, face, 10, corners);
+            let mut qb = Quad::new(Grid::FINE, v_b, face, 10, corners);
+            // Shared edge: qa corners 1,2 == qb corners 0,3; give them nonzero slides.
+            qa.with_finish(3, 1, Some([[0, 0], [3, -2], [-2, 3], [0, 0]]));
+            qb.with_finish(4, 2, Some([[3, -2], [0, 0], [0, 0], [-2, 3]]));
+            for (ka, kb) in [(1usize, 0usize), (2, 3)] {
+                let find = |q: Quad, target_k: usize| {
+                    let id = (0..4)
+                        .find(|&id| {
+                            let mut k = [1, 2, 0, 3][id];
+                            if face & 1 == 0 && k & 1 == 1 {
+                                k = 4 - k;
+                            }
+                            k == target_k
+                        })
+                        .expect("corner in strip");
+                    place(&vertex(q, id, false))
+                };
+                let (pa, pb) = (find(qa, ka), find(qb, kb));
+                assert_eq!(pa, pb, "face {face} shared corner ({ka},{kb})");
+                assert_eq!(crack_slid(pa, face), crack_slid(pb, face), "face {face} slid crack seamless");
+                assert_ne!(crack_point(pa, v_a), crack_point(pb, v_b), "unslid pull would split shared edge");
+            }
+            // Also verify midpoint along the shared edge stays identical.
+            let mid_a = crack_slid(
+                std::array::from_fn(|a| {
+                    let mut p = v_a.map(|c| c as f32);
+                    p[face / 2] += f32::from(face as u8 & 1);
+                    p[ua] += 1.0 + 3.0 * SLIDE_STEP;
+                    p[va] += 0.5;
+                    p[a]
+                }),
+                face,
+            );
+            assert!(mid_a[ua] > v_a[ua] as f32 + 1.0, "slid point stays past the lattice line without recentering");
+        }
+        // Chunk border cells 0 and 15 on all 6 faces and negative/positive chunks never wrap across
+        // the chunk's 16-voxel grid (unclamped place == 16.0 would wrap local to 0).
+        for chunk in [[0, 0, 0], [-1, -2, -3], [3, -1, 2]] {
+            let chunk_off = chunk.map(|c| ((c & 3) * EDGE as i32) as f32);
+            for face in 0..6 {
+                let (axis, _, _) = AXES[face / 2];
+                for &edge_voxel in &[0usize, EDGE - 1] {
+                    let voxel = [edge_voxel; 3];
+                    let mut q = Quad::new(Grid::FINE, voxel, face, 10, corners);
+                    // Only interior corners (not on 0 or 16) slide, as Finisher enforces.
+                    let slides = if edge_voxel == 0 {
+                        [[0, 0], [0, 0], [2, -2], [0, 0]]
+                    } else {
+                        [[-2, 2], [0, 0], [0, 0], [0, 0]]
+                    };
+                    q.with_finish(4, 1, Some(slides));
+                    for id in 0..4 {
+                        let p = place(&vertex(q, id, false));
+                        let c = crack_slid(p, face);
+                        for a in 0..3 {
+                            assert!(
+                                c[a] >= 1.0 / 1024.0 && c[a] <= EDGE as f32 - 1.0 / 1024.0,
+                                "chunk {chunk:?} face {face} voxel {edge_voxel} v{id} axis {a}: {c:?}"
+                            );
+                        }
+                        let vc = std::array::from_fn::<f32, 3, _>(|a| c[a] + chunk_off[a]);
+                        let local = vc.map(|x| (x.floor() as u32) & 15);
+                        assert_eq!(local[axis], edge_voxel as u32, "face {face} stays in border layer {edge_voxel}");
+                        for (a, &cell) in local.iter().enumerate() {
+                            let low = if edge_voxel == 0 { 0 } else { 14 };
+                            let high = if edge_voxel == 0 { 1 } else { 15 };
+                            assert!(
+                                (low..=high).contains(&cell),
+                                "chunk {chunk:?} face {face} voxel {edge_voxel} axis {a} wrapped to {cell}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -2743,10 +3060,10 @@ fn a_quad_keeps_what_it_was_made_of() {
     // A face of every voxel and coarse ones, of +z: its strip's vertices are corners 1, 2, 0, 3.
     for level in 0..=COARSE_LEVELS {
         let edge = 1 << level;
-        let quad = Quad::new(Grid::coarse(level), [12, 4, 8], 5, 1500, corners);
-        assert_eq!(quad.0, [0x31dd_c84c, 0x5000_0000 | level as u32, 0x007a_01f3, 0]);
+        let quad = Quad::new(Grid::coarse(level), [12, 4, 8], 5, 44, corners);
+        assert_eq!(quad.0, [0x3182_c84c, 0x5000_0000 | level as u32, 0x007a_01f3, 0]);
         let made = (quad.origin(), quad.face(), quad.size(), quad.block(), quad.level());
-        assert_eq!(made, ([12, 4, 8 + edge], 5, (edge, edge), 1500, level));
+        assert_eq!(made, ([12, 4, 8 + edge], 5, (edge, edge), 44, level));
         assert_eq!((0..4).map(|k| quad.corner(k)).collect::<Vec<_>>(), corners);
         assert_eq!(quad.rungs_along(), None);
         for (vertex, k) in read(quad, false).into_iter().zip([1, 2, 0, 3]) {
@@ -2757,8 +3074,8 @@ fn a_quad_keeps_what_it_was_made_of() {
             assert_eq!(vertex.at, at.map(|c| c as u32 * 16), "level {level} corner {k}");
             let light = [sky(corner.light), block(corner.light), corner.ao].map(u32::from);
             assert_eq!(vertex.light, light, "level {level} corner {k}");
-            let said = (vertex.face, vertex.block & 0xffff, carried_picture::coarse_of(vertex.block));
-            assert_eq!(said, (5, 1500, level as u32));
+            let said = (vertex.face, vertex.block & 63, carried_picture::coarse_of(vertex.block));
+            assert_eq!(said, (5, 44, level as u32));
         }
     }
     // A sloped top and two risers over the voxel (12, 4, 8). Their vertices are the corners their
@@ -2766,10 +3083,10 @@ fn a_quad_keeps_what_it_was_made_of() {
     let voxel = [12, 4, 8];
     let model = |diagonal| Slope { rises: [0, 16, 32, 64], diagonal };
     let sloped = [
-        (Quad::top(voxel, 1500, model(Diagonal::Main), corners), [0x31dd_c84c, 0xb410_0800], 3, [1, 2, 0, 3]),
-        (Quad::top(voxel, 1500, model(Diagonal::Anti), corners), [0xb1dd_c84c, 0xb410_0800], 3, [2, 3, 1, 0]),
-        (Quad::riser(voxel, 1, 1500, [16, 64], corners), [0x31dd_c84c, 0x9010_0800], 1, [1, 2, 0, 3]),
-        (Quad::riser(voxel, 4, 1500, [16, 64], corners), [0x31dd_c84c, 0xc210_0000], 4, [3, 2, 0, 1]),
+        (Quad::top(voxel, 44, model(Diagonal::Main), corners), [0x3182_c84c, 0xb410_0800], 3, [1, 2, 0, 3]),
+        (Quad::top(voxel, 44, model(Diagonal::Anti), corners), [0xb182_c84c, 0xb410_0800], 3, [2, 3, 1, 0]),
+        (Quad::riser(voxel, 1, 44, [16, 64], corners), [0x3182_c84c, 0x9010_0800], 1, [1, 2, 0, 3]),
+        (Quad::riser(voxel, 4, 44, [16, 64], corners), [0x3182_c84c, 0xc210_0000], 4, [3, 2, 0, 1]),
     ];
     // Each corner's offset across and its rise, in the quad's corner order.
     let across = |face, k: usize| {
@@ -2782,7 +3099,7 @@ fn a_quad_keeps_what_it_was_made_of() {
     };
     for (quad, [shape, field], face, strip) in sloped {
         assert_eq!(quad.0, [shape, field, 0x007a_01f3, 0], "{quad:?}");
-        assert_eq!((quad.face(), quad.size(), quad.block(), quad.level()), (face, (1, 1), 1500, 0), "{quad:?}");
+        assert_eq!((quad.face(), quad.size(), quad.block(), quad.level()), (face, (1, 1), 44, 0), "{quad:?}");
         assert_eq!((0..4).map(|k| quad.corner(k)).collect::<Vec<_>>(), corners);
         for (vertex, k) in read(quad, false).into_iter().zip(strip) {
             let (offset, rise) = across(face, k);
@@ -2804,7 +3121,7 @@ fn a_quad_keeps_what_it_was_made_of() {
     // face; a top, of +y, on its face's.
     let voxel = [13, 4, 9];
     for (face, origin) in [(4, [13, 4, 10]), (5, [13, 4, 9]), (3, [13, 5, 9])] {
-        let plain = Quad::new(Grid::FINE, voxel, face, 300, corners);
+        let plain = Quad::new(Grid::FINE, voxel, face, 44, corners);
         for (shape, along, bits) in [(MORK_SHAPE_LADDER_FIRST, 0, 0b0100), (MORK_SHAPE_LADDER_FIRST + 1, 2, 0b1100)] {
             let facing = Facing::of_shape(shape).expect("a ladder's shape");
             for (joined, joined_bits) in [([false, false], 0), ([true, false], 0x10), ([false, true], 0x20)] {
@@ -2812,7 +3129,7 @@ fn a_quad_keeps_what_it_was_made_of() {
                 assert_eq!(ladder.0, [plain.0[0], plain.0[1] | bits | joined_bits, plain.0[2], 0]);
                 assert_eq!(ladder.rungs_along(), Some(along));
                 let made = (ladder.origin(), ladder.face(), ladder.size(), ladder.block(), ladder.level());
-                assert_eq!(made, (origin, face, (1, 1), 300, 0));
+                assert_eq!(made, (origin, face, (1, 1), 44, 0));
                 for vertex in read(ladder, true) {
                     let axis = face / 2;
                     let gap = match (axis, face % 2) {

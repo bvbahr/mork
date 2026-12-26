@@ -33,6 +33,8 @@ pub const MORK_DECLINE_TEXTS: usize = 11;
 /// the entry 0 of `MorkStartFailure::None`.
 pub const MORK_START_FAILURE_TEXTS: usize = 10;
 pub const MORK_BLOCK_KINDS: usize = 64;
+/// The farthest a wall finish may slide a corner along any axis, in millimetres (`world::block::MAX_SLIDE_MM`).
+pub const MORK_MAX_SLIDE_MM: u8 = 70;
 /// `MorkBlock::shape` of a cube.
 pub const MORK_SHAPE_CUBE: u8 = 0;
 /// `MorkBlock::shape` of a ladder facing 0; the others follow, to `MORK_SHAPE_LADDER_LAST`.
@@ -87,6 +89,7 @@ const _: () = {
     assert!(MORK_KEY_NAME_BYTES == mork_core::content::MORK_KEY_NAME_BYTES);
     assert!(MORK_HELD_KEYS == mork_core::content::HELD_KEYS.len());
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
+    assert!(MORK_MAX_SLIDE_MM == mork_core::world::block::MAX_SLIDE_MM);
     assert!(MORK_SHAPE_CUBE == mork_core::world::block::MORK_SHAPE_CUBE);
     assert!(MORK_SHAPE_LADDER_FIRST == mork_core::world::block::MORK_SHAPE_LADDER_FIRST);
     assert!(MORK_SHAPE_LADDER_LAST == mork_core::world::block::MORK_SHAPE_LADDER_LAST);

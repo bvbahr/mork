@@ -4568,12 +4568,15 @@ mod dig {
 /// what an A/B of the mesh job's code compares. One run a process, by name through
 /// `scripts/world.sh`: `--ignored --exact mesh_job::bench`.
 mod mesh_job {
+    use mork_core::movement::facets::{CELL_VOXELS, ChunkGround, NODES as FACET_NODES, NODES_A_SIDE};
     use mork_core::thread_cpu;
-    use mork_core::world::block::MorkBlockTable;
+    use mork_core::world::block::{AIR, MorkBlockTable, MorkFinish};
     use mork_core::world::chunk::{self, SLOT_BYTES, air};
-    use mork_core::world::coords::SHIFT;
+    use mork_core::world::coords::{AREA, SHIFT, column_index, local_xyz};
+    use mork_core::world::finish::{FinishGround, Finisher};
+    use mork_core::world::ground::chunk_ground_from;
     use mork_core::world::light::{
-        ColumnTops, LightVolume, NEIGHBOUR_COLUMNS, NEIGHBOURS, neighbour_column_offset, neighbour_offset,
+        ColumnTops, LightVolume, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour_column_offset, neighbour_offset,
     };
     use mork_core::world::mesh::{JobGround, MAX_QUADS, Mesher, Slopes};
     use mork_core::world::worldgen::{Generator, surface_height};
@@ -4590,6 +4593,9 @@ mod mesh_job {
     const ABOVE: i32 = 2;
     /// Each neighbourhood is meshed this many times, the first pass faulting the scratch in, untimed.
     const PASSES: usize = 5;
+    /// Interleaved A/B passes for wall-heavy and skip measurements (pass 0 untimed, 8 timed passes).
+    const AB_PASSES: usize = 9;
+    const ADJ: [[i32; 3]; 6] = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]];
 
     #[test]
     #[ignore = "a measurement, run by name through scripts/world.sh"]
@@ -4626,10 +4632,8 @@ mod mesh_job {
             }
         }
 
-        // As play meshes it while ramps are closed.
-        time("", &table, &tops, &centres, &slots, 0);
-        // And the same ground with every solid voxel marked to ease, so that each top derives a slope as
-        // far as a run of 5 reaches.
+        // As play meshes it while ramps are closed, and with marked ramps at a cap of 5.
+        time("", &table, &tops, &centres, &slots, 0, true);
         for slot in slots.values_mut() {
             chunk::load(slot, &mut blocks);
             for voxel in &mut *blocks {
@@ -4639,11 +4643,228 @@ mod mesh_job {
             }
             chunk::store(&blocks, slot);
         }
-        time(", marked at a cap of 5", &table, &tops, &centres, &slots, MARKED_RUN);
+        time(", marked at a cap of 5", &table, &tops, &centres, &slots, MARKED_RUN, true);
+
+        // Interleaved A/B on wall-heavy chunks (both slope and faceted paths) plus unfinished-chunk
+        // skip check. The disabled control skips `Finisher::finish` completely (including the
+        // eligibility scan), while the enabled side times both passes of `Finisher::finish`.
+        let wall_block = worldgen.walls[0];
+        let mut finished_table = table;
+        if !finished_table.finish(wall_block).is_stated() {
+            finished_table.finish[usize::from(wall_block)] = MorkFinish {
+                panel: [1, 2],
+                rows: [1, 1],
+                upright: 0,
+                tone_percent: 17,
+                dirt_colour: [84, 64, 58],
+                dirt_percent: 25,
+                slide_mm: 30,
+            };
+        }
+        let mut plain_table = finished_table;
+        plain_table.finish = [MorkFinish::default(); mork_core::world::block::MORK_BLOCK_KINDS];
+
+        let wall_scene = build_wall_scene(&finished_table, worldgen.surface, wall_block);
+        bench_wall_ab("wall-heavy slope", &finished_table, &wall_scene, false, true);
+        bench_wall_ab("wall-heavy faceted", &finished_table, &wall_scene, true, true);
+        bench_wall_ab("unfinished skip slope", &plain_table, &wall_scene, false, false);
+        bench_wall_ab("unfinished skip faceted", &plain_table, &wall_scene, true, false);
     }
 
     /// The run of the marked ground's ramps, and its jobs' cap.
     const MARKED_RUN: u8 = 5;
+
+    struct WallScene {
+        surface: MorkBlockId,
+        centres: Vec<ChunkPos>,
+        tops: HashMap<(i32, i32), ColumnTops>,
+        slots: HashMap<ChunkPos, Vec<u8>>,
+        grounds: HashMap<ChunkPos, ChunkGround>,
+    }
+
+    fn build_wall_scene(table: &MorkBlockTable, surface: MorkBlockId, wall: MorkBlockId) -> WallScene {
+        let depth_at = |wx: i32, wy: i32, wz: i32| -> i16 {
+            let rx = (wx.rem_euclid(32) - 16).abs();
+            let rz = (wz.rem_euclid(32) - 16).abs();
+            i16::try_from((6 - wy) * 256 + rx * 24 + rz * 16 - 192).expect("depth fits i16")
+        };
+        let mut centres = Vec::new();
+        for cy in 0..2 {
+            for cz in 0..4 {
+                for cx in 0..4 {
+                    centres.push(ChunkPos::new(cx, cy, cz));
+                }
+            }
+        }
+        let mut slots: HashMap<ChunkPos, Vec<u8>> = HashMap::new();
+        let mut grounds: HashMap<ChunkPos, ChunkGround> = HashMap::new();
+        let mut tops: HashMap<(i32, i32), ColumnTops> = HashMap::new();
+        let mut blocks = air();
+        for &centre in &centres {
+            for n in 0..NEIGHBOURS {
+                let pos = offset(centre, neighbour_offset(n));
+                if slots.contains_key(&pos) {
+                    continue;
+                }
+                let base = pos.voxel(0);
+                let mut nodes = [0i16; FACET_NODES];
+                for y in 0..NODES_A_SIDE {
+                    for z in 0..NODES_A_SIDE {
+                        for x in 0..NODES_A_SIDE {
+                            let wx = base.x + i32::try_from(x * CELL_VOXELS).expect("fits");
+                            let wy = base.y + i32::try_from(y * CELL_VOXELS).expect("fits");
+                            let wz = base.z + i32::try_from(z * CELL_VOXELS).expect("fits");
+                            nodes[x + NODES_A_SIDE * (z + NODES_A_SIDE * y)] = depth_at(wx, wy, wz);
+                        }
+                    }
+                }
+                let raw = ChunkGround::new(nodes);
+                for i in 0..VOLUME {
+                    let (lx, ly, lz) = local_xyz(i);
+                    let wy = base.y + i32::try_from(ly).expect("fits");
+                    let in_building = (0..=1).contains(&pos.y) && (4..28).contains(&wy);
+                    let is_wall = in_building && (lx % 5 == 1 || lz % 5 == 1);
+                    let is_opening = ly % 4 == 2 && (lx % 5 == 3 || lz % 5 == 3);
+                    let is_floor = in_building && ly.is_multiple_of(4) && !(lx + lz).is_multiple_of(3);
+                    blocks[i] = if (is_wall && !is_opening) || is_floor {
+                        Voxel::new(wall, RampMode::Off).expect("fits")
+                    } else if in_building && (2..14).contains(&lx) && (2..14).contains(&lz) && wy >= 6 {
+                        Voxel::new(AIR, RampMode::Off).expect("fits")
+                    } else if raw.filled([lx, ly, lz]) {
+                        Voxel::new(surface, RampMode::Default).expect("fits")
+                    } else {
+                        Voxel::default()
+                    };
+                }
+                let cg = chunk_ground_from(nodes, &blocks, table);
+                let entry = tops.entry((pos.x, pos.z)).or_insert([NO_TOP; AREA]);
+                for i in 0..VOLUME {
+                    let (lx, ly, lz) = local_xyz(i);
+                    if table.opaque(blocks[i].block()) {
+                        let wy = base.y + i32::try_from(ly).expect("fits");
+                        let ci = column_index(lx, lz);
+                        entry[ci] = entry[ci].max(wy);
+                    }
+                }
+                let mut slot = vec![0; SLOT_BYTES];
+                chunk::store(&blocks, &mut slot);
+                slots.insert(pos, slot);
+                grounds.insert(pos, cg);
+            }
+        }
+        WallScene { surface, centres, tops, slots, grounds }
+    }
+
+    #[derive(Default)]
+    struct BenchSample {
+        timings: Vec<Duration>,
+        quads: usize,
+        finished: usize,
+        slid: usize,
+        cut_finished: usize,
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn delta_pct(base: u128, after: u128) -> f64 {
+        if base == 0 { 0.0 } else { (after as f64 - base as f64) * 100.0 / base as f64 }
+    }
+
+    fn summarise_sample(sample: &mut BenchSample) -> (u128, u128, u128) {
+        let count = u32::try_from(sample.timings.len()).expect("count");
+        let mean = (sample.timings.iter().sum::<Duration>() / count).as_micros();
+        sample.timings.sort_unstable();
+        (percentile(&sample.timings, 0.5).as_micros(), percentile(&sample.timings, 0.99).as_micros(), mean)
+    }
+
+    fn bench_wall_ab(label: &str, table: &MorkBlockTable, scene: &WallScene, faceted: bool, expect_finished: bool) {
+        let mut volume = LightVolume::new();
+        let mut slopes = Slopes::default();
+        let mut mesher = Mesher::new();
+        let mut finisher = Finisher::new();
+        let mut quads = Vec::with_capacity(MAX_QUADS);
+        let mut off = BenchSample::default();
+        let mut on = BenchSample::default();
+
+        for pass in 0..AB_PASSES {
+            // Interleave off/on order across passes so frequency/thermal drift affects both alike.
+            let order = if pass.is_multiple_of(2) { [false, true] } else { [true, false] };
+            for enabled in order {
+                let sample = if enabled { &mut on } else { &mut off };
+                for &centre in &scene.centres {
+                    let columns: [&ColumnTops; NEIGHBOUR_COLUMNS] = std::array::from_fn(|c| {
+                        let [dx, dz] = neighbour_column_offset(c);
+                        &scene.tops[&(centre.x + dx, centre.z + dz)]
+                    });
+                    let sources: [&[u8]; NEIGHBOURS] =
+                        std::array::from_fn(|n| scene.slots[&offset(centre, neighbour_offset(n))].as_slice());
+                    let cg = &scene.grounds[&centre];
+                    let adj: [Option<&ChunkGround>; 6] = ADJ.map(|dir| scene.grounds.get(&offset(centre, dir)));
+                    let started = thread_cpu::used();
+                    volume.begin(centre, columns);
+                    for (n, source) in sources.into_iter().enumerate() {
+                        volume.lay(n, chunk::blocks(source), table);
+                    }
+                    quads.clear();
+                    if faceted {
+                        if Mesher::has_faces_faceted(&volume, cg) {
+                            volume.flood(table);
+                            mesher.mesh_faceted(&volume, cg, adj, |_, _| scene.surface, 0, &mut quads);
+                            if enabled {
+                                finisher.finish(&volume, FinishGround::Faceted(cg), table, 0, &mut quads);
+                            }
+                        }
+                    } else {
+                        slopes.derive(&volume, &JobGround::new(centre, sources.map(Some)), table, 0);
+                        if Mesher::has_faces(&volume, &slopes) {
+                            volume.flood(table);
+                            mesher.mesh(&volume, &slopes, &mut quads);
+                            if enabled {
+                                finisher.finish(&volume, FinishGround::Slopes(&slopes), table, 0, &mut quads);
+                            }
+                        }
+                    }
+                    let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+                    std::hint::black_box(&quads);
+                    if pass == 0 {
+                        sample.quads += quads.len();
+                        sample.finished += quads.iter().filter(|q| q.tone() != 0).count();
+                        sample.slid += quads.iter().filter(|q| q.is_slid()).count();
+                        sample.cut_finished +=
+                            quads.iter().filter(|q| q.is_facet() && q.facet_cut() && q.tone() != 0).count();
+                    } else {
+                        sample.timings.push(took);
+                    }
+                }
+            }
+        }
+
+        assert_eq!((off.finished, off.slid, off.cut_finished), (0, 0, 0), "{label}: control must have zero finish");
+        if expect_finished {
+            assert!(on.finished > 0 && on.slid > 0, "{label}: expected finished and slid quads");
+            if faceted {
+                assert!(on.cut_finished > 0, "{label}: expected finished cut facets on hillside");
+            }
+        } else {
+            assert_eq!((on.finished, on.slid, on.cut_finished), (0, 0, 0), "{label}: skip must paint nothing");
+        }
+
+        let (off_p50, off_p99, off_mean) = summarise_sample(&mut off);
+        let (on_p50, on_p99, on_mean) = summarise_sample(&mut on);
+        println!(
+            "mesh-job A/B [{}, {label}]: {} chunks x {} passes, {} quads ({} finished, {} slid, {} cut-finished); \
+             off p50 {off_p50} p99 {off_p99} mean {off_mean} us | on p50 {on_p50} p99 {on_p99} mean {on_mean} us \
+             (delta p50 {:+.1}% mean {:+.1}%)",
+            thread_cpu::CLOCK,
+            scene.centres.len(),
+            AB_PASSES - 1,
+            on.quads,
+            on.finished,
+            on.slid,
+            on.cut_finished,
+            delta_pct(off_p50, on_p50),
+            delta_pct(off_mean, on_mean),
+        );
+    }
 
     fn time(
         label: &str,
@@ -4652,10 +4873,12 @@ mod mesh_job {
         centres: &[ChunkPos],
         slots: &HashMap<ChunkPos, Vec<u8>>,
         cap: u8,
+        finish: bool,
     ) {
         let mut volume = LightVolume::new();
         let mut slopes = Slopes::default();
         let mut mesher = Mesher::new();
+        let mut finisher = Finisher::new();
         let mut quads = Vec::with_capacity(MAX_QUADS);
         let (mut all, mut with_faces, mut empty) = (Vec::new(), Vec::new(), Vec::new());
         let (mut faced, mut quad_count, mut sloped_count) = (0, 0, 0);
@@ -4678,6 +4901,9 @@ mod mesh_job {
                 if has_faces {
                     volume.flood(table);
                     mesher.mesh(&volume, &slopes, &mut quads);
+                    if finish {
+                        finisher.finish(&volume, FinishGround::Slopes(&slopes), table, 0, &mut quads);
+                    }
                 }
                 let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
                 std::hint::black_box(&quads);

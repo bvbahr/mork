@@ -60,6 +60,8 @@ static_assert((uint64_t)MORK_MAX_MESH_PAGES * GPU_PAGE_BYTES + GPU_GRIDS_BYTES <
    stage runs (L-GD2FKL5WRNUN7H5R). */
 constexpr int QUAD_VERTICES = 4;
 static_assert(MORK_CHUNK_EDGE_VOXELS % 2 == 0, "the ladders' cut tells a voxel by its parity across chunks");
+static_assert(MORK_BLOCK_KINDS <= 64 && MORK_CRACK_GRIDS <= (1 << 8),
+              "v_block holds a 6-bit block kind beside tone, dirt and an 8-bit crack grid");
 
 /* The header's constants, spelled into the shaders' source. */
 #define GLSL_TEXT(x) #x
@@ -93,6 +95,16 @@ static const char *const TERRAIN_VS =
     /* A quad's bit (core/src/world/mesh.rs) that says its field holds a slope's rises, which set the
        bits that hold a level and a ladder's elsewhere. */
     "const uint SLOPED = 1u << 31u;\n"
+    /* Marks an ordinary fine quad whose corners carry packed 3-bit slides along its face plane. */
+    "const uint SLID_BIT = 1u << 27u;\n"
+    "const float SLIDE_STEP = float(" GLSL_VALUE(MORK_MAX_SLIDE_MM) ") / (3000.0 * VOXEL_METRES);\n"
+    "#ifndef LADDERS\n"
+    "vec3 corner_slide(uint look, uint k, uint axis) {\n"
+    "  int code = int(look >> (3u + 6u * k));\n"
+    "  vec3 shift = vec3(0.0, float(bitfieldExtract(code, 0, 3)), float(bitfieldExtract(code, 3, 3))) * SLIDE_STEP;\n"
+    "  return axis == 0u ? shift : axis == 1u ? shift.zxy : shift.yzx;\n"
+    "}\n"
+    "#endif\n"
     /* The bits of one corner's rise, and every corner's rise at a whole voxel, 64 of its 64ths. */
     "const uint RISE_BITS = 127u;\n"
     "const float RISE_ONE = 64.0;\n"
@@ -119,6 +131,13 @@ static const char *const TERRAIN_VS =
     "out vec3 v_crack;\n"
     "vec3 crack_point(vec3 corner, uvec3 voxel) {\n"
     "  return mix(corner, vec3(voxel) + 0.5, 1.0 / 1024.0);\n"
+    "}\n"
+    /* On a slid face, pulling toward each block's middle would split cracks across a shared slid
+       edge; pulling straight inward and clamping inside the chunk keeps both neighbours aligned and
+       stops chunk-border cells from wrapping across the grid. */
+    "vec3 crack_slid(vec3 place, uint face) {\n"
+    "  place[face >> 1] += (face & 1u) == 1u ? -1.0 / 1024.0 : 1.0 / 1024.0;\n"
+    "  return clamp(place, vec3(1.0 / 1024.0), vec3(float(" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) ") - 1.0 / 1024.0));\n"
     "}\n"
     "#endif\n"
     "layout(std430, binding = 0) readonly buffer Quads { uint quads[]; };\n"
@@ -298,6 +317,12 @@ static const char *const TERRAIN_VS_MAIN =
        two chunks that share a corner round it to one point. */
     "  vec3 place = vec3(corner);\n"
     "  place.y = height < 0.0 ? place.y : height;\n"
+    "#ifndef LADDERS\n"
+    "  bool slid = (look & (SLOPED | SLID_BIT)) == SLID_BIT;\n"
+    "  if (slid) {\n"
+    "    place += corner_slide(look, k, axis);\n"
+    "  }\n"
+    "#endif\n"
     "  v_seen = vec3(header.xyz - eye_chunk.xyz) * CHUNK_METRES + place * VOXEL_METRES - eye_offset.xyz;\n"
     "#ifdef LADDERS\n"
     /* A ladder's face that stands is its panel, on its wall's plane, and is drawn off it toward the
@@ -316,7 +341,12 @@ static const char *const TERRAIN_VS_MAIN =
     "#endif\n"
     "  v_block |= interior;\n"
     "#ifdef CRACKS\n"
-    "  v_crack = crack_point(place, voxel) + vec3(header.xyz & 3) * float(" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) ");\n"
+    "#ifdef LADDERS\n"
+    "  vec3 crack = crack_point(place, voxel);\n"
+    "#else\n"
+    "  vec3 crack = slid ? crack_slid(place, face) : crack_point(place, voxel);\n"
+    "#endif\n"
+    "  v_crack = crack + vec3(header.xyz & 3) * float(" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) ");\n"
     /* The grid's number rides in bits of `v_block` nothing else holds. A coarse face spans several
        blocks and names one of them, so a crack on it would lie on the wrong ones: it takes the empty
        grid. */
@@ -437,6 +467,7 @@ static const char *const TERRAIN_FS_CARRIED =
     "uniform vec4 curve;\n"
     FACES_GLSL
     "uniform vec4 colours[KINDS];\n"
+    "uniform vec4 dirts[KINDS];\n"
     "layout(location = 0) out vec4 frag;\n"
     /* The carried lights' brightest level at the face, their colours gathered into `tint` and `most`. */
     "float carried_light(inout vec3 tint, inout float most) {\n"
@@ -572,6 +603,19 @@ static const char *const TERRAIN_FS_CRACKS =
     "#endif\n";
 
 static const char *const TERRAIN_FS_MAIN =
+    /* Applies panel dirt and tone variation before cracks and lighting; tone 0 leaves unfinished
+       blocks, slopes, ladders and natural facets untouched. */
+    "vec3 finished(vec3 colour, uint block) {\n"
+    "  uint tone = block >> 6 & 7u, dirt = block >> 9 & 3u;\n"
+    "  if (tone == 0u) {\n"
+    "    return colour;\n"
+    "  }\n"
+    "  vec4 soil = dirts[min(block & 63u, KINDS - 1u)];\n"
+    "  if (dirt != 0u) {\n"
+    "    colour = mix(colour, soil.rgb, 0.375 + 0.175 * float(dirt));\n"
+    "  }\n"
+    "  return colour * (1.0 + soil.a * (float(tone) - 4.0) / 3.0);\n"
+    "}\n"
     "void main() {\n"
     /* Before the discard: past one that a neighbouring pixel did not take, GLSL promises no derivative. */
     "#ifdef CRACKS\n"
@@ -605,7 +649,7 @@ static const char *const TERRAIN_FS_MAIN =
     "  if ((v_block & INTERIOR) != 0u) {\n"
     "    face = uintBitsToFloat(v_face & ~FACE_BITS);\n"
     "  }\n"
-    "  vec3 albedo = colours[min(v_block & 2047u, KINDS - 1u)].rgb;\n"
+    "  vec3 albedo = finished(colours[min(v_block & 63u, KINDS - 1u)].rgb, v_block);\n"
     "#ifdef CRACKS\n"
     "  albedo = cracked(albedo, footprint);\n"
     "#endif\n"
@@ -710,6 +754,7 @@ static sg_pipeline make_pipeline(LightCheckShading check, TerrainPipeline pipeli
                 [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "curve" },
                 [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = 2, .glsl_name = "faces" },
                 [3] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_BLOCK_KINDS, .glsl_name = "colours" },
+                [4] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_BLOCK_KINDS, .glsl_name = "dirts" },
             },
         },
         .uniform_blocks[2] = {
@@ -831,8 +876,10 @@ static TerrainLight light_of(const MorkViewSettings *view, const MorkContent *co
     for (size_t kind = 0; kind < MORK_BLOCK_KINDS; kind++) {
         for (size_t channel = 0; channel < 3; channel++) {
             light.colours[kind][channel] = linear(content->block_colours[kind][channel]);
+            light.dirts[kind][channel] = linear((float)content->blocks.finish[kind].dirt_colour[channel] / 255.0f);
         }
         light.colours[kind][3] = content->block_colours[kind][3];
+        light.dirts[kind][3] = (float)content->blocks.finish[kind].tone_percent / 100.0f;
     }
     return light;
 }

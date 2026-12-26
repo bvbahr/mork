@@ -38,22 +38,24 @@ use crate::movement::facets::ChunkGround;
 pub const MAX_QUADS: usize = VOLUME * 6;
 
 /// One quad (or faceted-ground triangle), packed into four words the client's shader unpacks:
-/// - Plain, coarse, ladder and old-slope quads keep words `0..3` unchanged and set word `3 = 0`:
+/// - Plain, coarse, ladder and old-slope quads keep words `0..3` and set word `3 = 0`:
 ///   - `0`: the voxel it is a face of, a coarse cell's low one, x, y and z 4 bits each; the block,
-///     11 bits; each corner's ambient occlusion, 2 bits each (0 darkest, 3 open); then `ANTI`.
+///     6 bits; wall-finish tone (3 bits) and dirt (2 bits); each corner's ambient occlusion, 2 bits
+///     each (0 darkest, 3 open); then `ANTI`.
 ///   - `1`: the field, 28 bits; the face, 3 bits (in `-x, +x, -y, +y, -z, +z` order); then `SLOPED`.
 ///   - `2`: each corner's light, a byte each (`light::Light`).
 ///   - `3`: `0` (`FACET` clear).
 /// - Faceted-ground triangles set `SLOPED` (`w1` bit 31) and [`Quad::FACET`] (`w3` bit 31, the
 ///   spare 124th payload bit), keeping `face` in `w1` bits `28..31` for crack UV projection; the
-///   remaining 123 bits pack cell (6b), 3 vertices × 3 coords × 9b (81b), block (11b), 3×8b light
-///   (24b), and cut (1b).
+///   remaining 123 bits pack cell (6b), 3 vertices × 3 coords × 9b (81b), block (6b), cut-facet
+///   tone (3b) and dirt (2b), 3×8b light (24b), and cut (1b).
 ///
 /// The field is a slope's rises where `SLOPED` is set and `FACET` is clear. Elsewhere it is the
 /// steps coarser than every voxel its mesh was made at, 2 bits (0 for every voxel), by which the
 /// shader lights a coarse face from the cells a carried light is pooled at; then `LADDER_BIT`,
-/// `RUNGS_ALONG_Z_BIT`, `JOINED_LOW_BIT` and `JOINED_HIGH_BIT`. A slope's rises set those bits
-/// too, so the field is read only through `Quad::field`.
+/// `RUNGS_ALONG_Z_BIT`, `JOINED_LOW_BIT` and `JOINED_HIGH_BIT`, or on a fine ordinary quad 4×6b
+/// corner slides and `SLID_BIT`. A slope's rises set those bits too, so the field is read only
+/// through `Quad::field`.
 ///
 /// A quad is one cell wide, so its size is its level's, and it lies on the side of its voxel that
 /// its face points to, a ladder's panel on the opposite one. Corners go round the face
@@ -71,8 +73,14 @@ pub const MAX_QUADS: usize = VOLUME * 6;
 pub struct Quad(pub [u32; 4]);
 
 const BLOCK_SHIFT: u32 = 12;
-const BLOCK_MASK: u32 = (1 << 11) - 1;
+const BLOCK_MASK: u32 = 0x3f;
+const TONE_SHIFT: u32 = 18;
+const TONE_MASK: u32 = 7;
+const DIRT_SHIFT: u32 = 21;
+const DIRT_MASK: u32 = 3;
 const AO_SHIFT: u32 = 23;
+const SLIDE_SHIFT: u32 = 3;
+const SLID_BIT: u32 = 1 << 27;
 const FACE_SHIFT: u32 = 28;
 const SLOPED: u32 = 1 << 31;
 /// Discriminator bit in word 3 distinguishing a faceted-ground triangle from an old `SLOPED` quad.
@@ -80,6 +88,8 @@ const SLOPED: u32 = 1 << 31;
 pub const FACET: u32 = 1 << 31;
 /// Bit in word 1 of a `FACET` quad marking a dug/clipped cut face on a voxel boundary.
 const FACET_CUT: u32 = 1 << 27;
+const FACET_TONE_SHIFT: u32 = 25;
+const FACET_DIRT_SHIFT: u32 = 28;
 /// Mask for a 9-bit cell-relative facet vertex coordinate (`0..=256`, in 1/64-voxel units).
 const FACET_COORD_MASK: u32 = (1 << 9) - 1;
 const LEVEL_MASK: u32 = 3;
@@ -91,7 +101,21 @@ const TOP_CORNERS: [usize; 4] = [0, 1, 3, 2];
 
 const _: () = assert!(RISE_ONE < 1 << RISE_BITS, "a corner's bits hold a whole voxel's rise");
 
-const _: () = assert!(MORK_BLOCK_KINDS <= BLOCK_MASK as usize + 1, "a quad holds any block's id");
+const _: () = {
+    assert!(MORK_BLOCK_KINDS <= BLOCK_MASK as usize + 1, "a quad holds any block's id");
+    assert!(BLOCK_MASK == 0x3f);
+    assert!(TONE_SHIFT == 18);
+    assert!(DIRT_SHIFT == 21);
+    assert!(SLIDE_SHIFT == 3);
+    assert!(SLID_BIT == 1 << 27);
+    assert!(FACET_TONE_SHIFT == 25);
+    assert!(FACET_DIRT_SHIFT == 28);
+    assert!((BLOCK_MASK << BLOCK_SHIFT) & (TONE_MASK << TONE_SHIFT) == 0);
+    assert!((TONE_MASK << TONE_SHIFT) & (DIRT_MASK << DIRT_SHIFT) == 0);
+    assert!((DIRT_MASK << DIRT_SHIFT) < (1 << AO_SHIFT));
+    assert!(SLIDE_SHIFT + 4 * 6 == 27 && (1u32 << 27) == SLID_BIT);
+    assert!(FACET_TONE_SHIFT + 3 == FACET_DIRT_SHIFT && FACET_DIRT_SHIFT + 2 == 30);
+};
 
 /// Marks a ladder's face, its panel or its run's top, which is paged apart (`session::paged`) for
 /// the client's ladders' pipeline: it cuts the rungs, and draws a panel, which lies on its wall's
@@ -136,6 +160,7 @@ pub struct Corner {
 
 impl Quad {
     fn new(grid: Grid, voxel: [usize; 3], face: usize, block: MorkBlockId, corners: [Corner; 4]) -> Self {
+        debug_assert!(u32::from(block) <= BLOCK_MASK, "block out of range: {block}");
         let position = (voxel[0] | voxel[1] << 4 | voxel[2] << 8) as u32;
         let ao = corners.iter().enumerate().fold(0, |ao, (k, c)| ao | u32::from(c.ao) << (2 * k));
         let light = corners.iter().enumerate().fold(0, |light, (k, c)| light | u32::from(c.light) << (8 * k));
@@ -151,7 +176,7 @@ impl Quad {
     /// Bit layout (123 payload bits + 5 fixed bits):
     /// - `w0`: `v0` (`x[0..9] | y[9..18] | z[18..27]`), `block[0..5]` (`27..32`).
     /// - `w1`: `v1` (`0..27`), `cut` (`27`), `face` (`28..31`), `SLOPED` (`31`).
-    /// - `w2`: `lights[0..3]` (`0..24`), `block[5..11]` (`24..30`), `cell.z` (`30..32`).
+    /// - `w2`: `lights[0..3]` (`0..24`), `block[5]` (`24`), cut-facet `tone` (`25..28`) and `dirt` (`28..30`), `cell.z` (`30..32`).
     /// - `w3`: `v2` (`0..27`), `cell.x` (`27..29`), `cell.y` (`29..31`), `FACET` (`31`).
     pub fn facet(
         cell: [usize; 3],
@@ -172,7 +197,7 @@ impl Quad {
         let w2 = u32::from(lights[0])
             | u32::from(lights[1]) << 8
             | u32::from(lights[2]) << 16
-            | ((b >> 5) & 63) << 24
+            | ((b >> 5) & 1) << 24
             | (cell[2] as u32 & 3) << 30;
         let w3 = pack(verts[2]) | (cell[0] as u32 & 3) << 27 | (cell[1] as u32 & 3) << 29 | FACET;
         Self([w0, w1, w2, w3])
@@ -346,10 +371,77 @@ impl Quad {
 
     pub fn block(self) -> MorkBlockId {
         if self.is_facet() {
-            ((self.0[0] >> 27) | ((self.0[2] >> 24 & 63) << 5)) as MorkBlockId
+            ((self.0[0] >> 27) | ((self.0[2] >> 24 & 1) << 5)) as MorkBlockId
         } else {
             (self.0[0] >> BLOCK_SHIFT & BLOCK_MASK) as MorkBlockId
         }
+    }
+
+    /// Writes tone, dirt and optional per-corner slides onto an ordinary quad. Slides sit in `w1`
+    /// where coarse faces and other quad kinds leave them untouched, so only fine ordinary quads
+    /// carry them.
+    pub fn with_finish(&mut self, tone: u8, dirt: u8, slides: Option<[[i8; 2]; 4]>) {
+        debug_assert!(!self.is_facet() && !self.is_sloped() && !self.is_ladder(), "finish on non-ordinary quad");
+        debug_assert!(u32::from(tone) <= TONE_MASK, "tone out of range: {tone}");
+        debug_assert!(u32::from(dirt) <= DIRT_MASK, "dirt out of range: {dirt}");
+        let clear_w0 = (TONE_MASK << TONE_SHIFT) | (DIRT_MASK << DIRT_SHIFT);
+        self.0[0] = (self.0[0] & !clear_w0) | u32::from(tone) << TONE_SHIFT | u32::from(dirt) << DIRT_SHIFT;
+        let clear_w1 = ((1u32 << 24) - 1) << SLIDE_SHIFT | SLID_BIT;
+        self.0[1] &= !clear_w1;
+        if let Some(slides) = slides {
+            debug_assert_eq!(self.level(), 0, "slides on coarse quad");
+            let mut packed = SLID_BIT;
+            for (k, [du, dv]) in slides.into_iter().enumerate() {
+                debug_assert!((-3..=3).contains(&du) && (-3..=3).contains(&dv), "slide out of range: [{du}, {dv}]");
+                let code = (u32::from(du.cast_unsigned()) & 7) | (u32::from(dv.cast_unsigned()) & 7) << 3;
+                packed |= code << (SLIDE_SHIFT + 6 * k as u32);
+            }
+            self.0[1] |= packed;
+        }
+    }
+
+    /// Writes tone and dirt onto a cut built facet so adjoining wall faces keep their panel look
+    /// where faceted ground trims them. Natural facets stay unfinished.
+    pub fn with_facet_finish(&mut self, tone: u8, dirt: u8) {
+        debug_assert!(self.is_facet() && self.facet_cut(), "facet finish requires a cut facet");
+        debug_assert!(u32::from(tone) <= TONE_MASK, "tone out of range: {tone}");
+        debug_assert!(u32::from(dirt) <= DIRT_MASK, "dirt out of range: {dirt}");
+        let clear_w2 = (TONE_MASK << FACET_TONE_SHIFT) | (DIRT_MASK << FACET_DIRT_SHIFT);
+        self.0[2] = (self.0[2] & !clear_w2) | u32::from(tone) << FACET_TONE_SHIFT | u32::from(dirt) << FACET_DIRT_SHIFT;
+    }
+
+    pub fn tone(self) -> u8 {
+        if self.is_facet() {
+            if self.facet_cut() { (self.0[2] >> FACET_TONE_SHIFT & TONE_MASK) as u8 } else { 0 }
+        } else if self.is_sloped() || self.is_ladder() {
+            0
+        } else {
+            (self.0[0] >> TONE_SHIFT & TONE_MASK) as u8
+        }
+    }
+
+    pub fn dirt(self) -> u8 {
+        if self.is_facet() {
+            if self.facet_cut() { (self.0[2] >> FACET_DIRT_SHIFT & DIRT_MASK) as u8 } else { 0 }
+        } else if self.is_sloped() || self.is_ladder() {
+            0
+        } else {
+            (self.0[0] >> DIRT_SHIFT & DIRT_MASK) as u8
+        }
+    }
+
+    pub fn is_slid(self) -> bool {
+        !self.is_facet() && !self.is_sloped() && !self.is_ladder() && self.0[1] & SLID_BIT != 0
+    }
+
+    pub fn slide(self, k: usize) -> [i8; 2] {
+        debug_assert!(k < 4);
+        if !self.is_slid() {
+            return [0, 0];
+        }
+        let code = self.0[1] >> (SLIDE_SHIFT + 6 * k as u32);
+        let signed3 = |bits: u32| (((bits & 7) as i8) << 5) >> 5;
+        [signed3(code), signed3(code >> 3)]
     }
 
     /// The steps coarser than every voxel its mesh was made at (`Mesher::mesh_coarse`), 0 for every voxel.

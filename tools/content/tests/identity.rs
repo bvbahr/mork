@@ -60,6 +60,19 @@ fn a_tuned_value_keeps_the_structural_identity_and_changes_the_full_digest() {
     cases.push(("view", "{ 'view.json': { actor_light: { sun_from: [0, 1, 0] } } }"));
     // One time of day written otherwise is one content: hours are identified as the day's milliseconds.
     cases.push(("written", "{ 'time.json': { day: { start_hour: 12.0000000001 } } }"));
+    // Adding or retuning a block's finish is tuning: nothing stored or generated depends on it.
+    cases.push((
+        "finish plain",
+        "{ 'blocks.json': { 'mork.test:finished': overlay.added({ opaque: true, emission: 0, solid: true, shape: 'cube', colour: [150, 70, 55], ramp_length: 0, slopes_from: 'any', toughness: null, finish: null }) } }",
+    ));
+    cases.push((
+        "finish added",
+        "{ 'blocks.json': { 'mork.test:finished': overlay.added({ opaque: true, emission: 0, solid: true, shape: 'cube', colour: [150, 70, 55], ramp_length: 0, slopes_from: 'any', toughness: null, finish: { panel: [1, 2], rows: [1, 1], upright: false, tone_percent: 17, dirt_colour: [84, 64, 58], dirt_percent: 25, slide_mm: 30 } }) } }",
+    ));
+    cases.push((
+        "finish tuned",
+        "{ 'blocks.json': { 'mork.test:finished': overlay.added({ opaque: true, emission: 0, solid: true, shape: 'cube', colour: [150, 70, 55], ramp_length: 0, slopes_from: 'any', toughness: null, finish: { panel: [1, 3], rows: [1, 1], upright: false, tone_percent: 17, dirt_colour: [84, 64, 58], dirt_percent: 25, slide_mm: 30 } }) } }",
+    ));
 
     let all = identities_batch(&scratch, &cases);
     let base = all[0];
@@ -71,6 +84,11 @@ fn a_tuned_value_keeps_the_structural_identity_and_changes_the_full_digest() {
     assert_eq!(tail[0], base, "a server's own settings are no peer's concern");
     assert_eq!(tail[1], base, "how one client shows the world is no peer's concern");
     assert_eq!(tail[2], base, "{:?}", tail[2]);
+    let [finish_plain, finish_added, finish_tuned] = [tail[3], tail[4], tail[5]];
+    assert_eq!(finish_added.structural, finish_plain.structural, "adding finish is tuning");
+    assert_ne!(finish_added.full, finish_plain.full, "adding finish enters the full digest");
+    assert_eq!(finish_tuned.structural, finish_added.structural, "tuning finish is tuning");
+    assert_ne!(finish_tuned.full, finish_added.full, "tuning finish enters the full digest");
 }
 
 #[test]
@@ -82,7 +100,7 @@ fn a_structural_change_moves_the_structural_identity() {
         // A block first by name renumbers every block after it.
         (
             "added block",
-            "{ 'blocks.json': { 'mork.a:first': overlay.added({ opaque: true, emission: 0, solid: true, shape: 'cube', colour: [1, 2, 3], ramp_length: 0, slopes_from: 'any', toughness: null }) } }",
+            "{ 'blocks.json': { 'mork.a:first': overlay.added({ opaque: true, emission: 0, solid: true, shape: 'cube', colour: [1, 2, 3], ramp_length: 0, slopes_from: 'any', toughness: null, finish: null }) } }",
         ),
         ("shape", "{ 'worldgen.json': { shape: { storey: 9 } } }"),
         ("role", "{ 'worldgen.json': { roles: { surface: 'mork.test:stone' } } }"),

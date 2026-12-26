@@ -1,3 +1,14 @@
+// Surface variation and corner sliding for a built wall, as `core/src/content/blocks.rs` reads it.
+export interface BlockFinish {
+  panel: [number, number];
+  rows: [number, number];
+  upright: boolean;
+  tone_percent: number;
+  dirt_colour: [number, number, number];
+  dirt_percent: number;
+  slide_mm: number;
+}
+
 // The shape of a block, as `core/src/content/blocks.rs` reads it: every field is required, so that a
 // block that stays square says so (D-4DJW22T654YXHX4K keeps hard edges stepped).
 export interface Block {
@@ -15,4 +26,6 @@ export interface Block {
   // A hit does damage only if it is stronger than `threshold`, and `durability` of damage breaks the
   // block; null for one nothing can damage.
   toughness: { threshold: number; durability: number } | null;
+  // Wall finish parameters; null for a block that stays plain.
+  finish: BlockFinish | null;
 }

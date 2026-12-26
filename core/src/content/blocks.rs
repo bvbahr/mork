@@ -55,6 +55,24 @@ pub struct BlockContent {
     /// not stop a body can still be broken.
     #[serde(deserialize_with = "Option::deserialize")]
     pub toughness: Option<Toughness>,
+    /// Visual finish on the block's faces, or `null` for an unfinished block; required so that an
+    /// omitted finish is a mistake and not a default. Tuning, not structural (D-4LRBHAGACUTIZZP6).
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub finish: Option<BlockFinish>,
+}
+
+/// Visual finish for an opaque solid cube (`world::finish`): panel size in blocks, tone spread,
+/// dirt mix, and corner slide in millimetres.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BlockFinish {
+    pub panel: [u8; 2],
+    pub rows: [u8; 2],
+    pub upright: bool,
+    pub tone_percent: u8,
+    pub dirt_colour: [u8; 3],
+    pub dirt_percent: u8,
+    pub slide_mm: u8,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -154,6 +172,7 @@ impl Structural for BlocksContent {
                 ramp_length: _,
                 slopes_from: _,
                 toughness: _,
+                finish: _,
             } = block;
             into.text(name);
             into.u32(u32::from(*opaque));
@@ -165,8 +184,17 @@ impl Structural for BlocksContent {
 impl Identified for BlocksContent {
     fn feed_tunable(&self, into: &mut IdentityHasher) {
         for (_, ExpandedBlock { block, shape: _ }) in self.in_id_order() {
-            let BlockContent { opaque: _, emission, solid, shape: _, colour, ramp_length, slopes_from, toughness } =
-                block;
+            let BlockContent {
+                opaque: _,
+                emission,
+                solid,
+                shape: _,
+                colour,
+                ramp_length,
+                slopes_from,
+                toughness,
+                finish,
+            } = block;
             into.u32(u32::from(*emission));
             into.u32(u32::from(*solid));
             for channel in colour {
@@ -183,6 +211,25 @@ impl Identified for BlocksContent {
                     into.u32(1);
                     into.u32(*threshold);
                     into.u32(*durability);
+                }
+            }
+            match finish {
+                None => into.u32(0),
+                Some(BlockFinish { panel, rows, upright, tone_percent, dirt_colour, dirt_percent, slide_mm }) => {
+                    into.u32(1);
+                    for span in panel {
+                        into.u32(u32::from(*span));
+                    }
+                    for span in rows {
+                        into.u32(u32::from(*span));
+                    }
+                    into.u32(u32::from(*upright));
+                    into.u32(u32::from(*tone_percent));
+                    for channel in dirt_colour {
+                        into.u32(u32::from(*channel));
+                    }
+                    into.u32(u32::from(*dirt_percent));
+                    into.u32(u32::from(*slide_mm));
                 }
             }
         }
