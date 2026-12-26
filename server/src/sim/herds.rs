@@ -26,6 +26,8 @@ use crate::stats::{HerdRefusals, HerdStats};
 use crate::storage::SavedHerds;
 
 mod unfold;
+#[cfg(test)]
+mod unfold_tests;
 #[allow(unused_imports)]
 pub(crate) use unfold::UnfoldTick;
 
