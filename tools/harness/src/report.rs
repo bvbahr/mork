@@ -765,7 +765,7 @@ memory session actors: 16 slots, 103296 bytes over a session of none
 shot: viewpoint near, 10 runs of 64 quads drawn, session held
 shot: eyes, 6539 runs of 16 quads drawn, 1 builds asked, the last 210 ms before, session ended
 shot: ui main
-check: viewpoint near, 120 samples, 110 judged, 50 lit, 10 carried, 20 beamed, 5 actors, 3 coarse, 2 coarse-beamed, 10 skipped, 0 outside, 0 darker, worst 0.000 levels at voxel (0, 0, 0), 1.2 ms over 3 frames
+check: viewpoint near, 120 samples, 110 judged, 50 lit, 10 carried, 20 beamed, 5 actors, 3 coarse, 2 coarse-beamed, 10 skipped, 0 outside, 0 darker, 1 bad-records, worst 0.000 levels at voxel (0, 0, 0), 1.2 ms over 3 frames
 check: viewpoint dark never settled in 60 frames
 untimed gpu frames: 2 of 100
 beam-exposure all (published/listed:frames): 0/0:100
@@ -811,6 +811,7 @@ memory at exit: resident 123 bytes; gpu memory unknown
                 assert_eq!(counts["carried"], 10);
                 assert_eq!(counts["coarse-beamed"], 2);
                 assert_eq!(counts["actors"], 5);
+                assert_eq!(counts["bad-records"], 1);
             }
             CheckViewpoint::Unjudged { .. } => panic!("expected judged"),
         }

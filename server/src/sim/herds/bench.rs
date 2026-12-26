@@ -105,6 +105,43 @@ impl HerdBench {
         self.block.sim.herds.as_mut().expect("herds present").look_phase = 0;
     }
 
+    /// Starts every herd on a drawn trip whose goal lies at least `min_distance_m` from its
+    /// current place, so travel measurements step all herds throughout the timed window.
+    pub fn start_all_travelling(&mut self, min_distance_m: i32) {
+        let secret_seed = self.block.shared.options.secret_seed;
+        let tick_hz = self.block.shared.options.content.tick_hz;
+        let herd_table = &self.block.shared.options.herd_table;
+        let min_um = i128::from(min_distance_m) * i128::from(HERD_UNITS_PER_METRE);
+        let min_sq = min_um * min_um;
+        let herds = self.block.sim.herds.as_mut().expect("herds present");
+        for herd in &mut herds.rows {
+            let kind_herd = herd_table.of(herd.kind).expect("herd kind has herd");
+            assert!(
+                min_distance_m >= 0 && f64::from(min_distance_m) < f64::from(kind_herd.roam_radius_m),
+                "min_distance_m ({min_distance_m}) must lie inside roam_radius_m ({})",
+                kind_herd.roam_radius_m
+            );
+            loop {
+                herd.trips = herd.trips.checked_add(1).unwrap_or(1);
+                let (goal, _) =
+                    super::travel::draw_trip(secret_seed, herd.id, herd.trips, herd.home, kind_herd, tick_hz);
+                let dx = i128::from(goal.x) - i128::from(herd.place.x);
+                let dz = i128::from(goal.z) - i128::from(herd.place.z);
+                if dx * dx + dz * dz >= min_sq {
+                    herd.goal = goal;
+                    herd.rest_ticks = 0;
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Current horizontal coordinates `(x_um, z_um)` of the herd at `herd_index`, in micrometres.
+    pub fn herd_place(&self, herd_index: usize) -> (i64, i64) {
+        let place = self.block.sim.herds.as_ref().expect("herds present").rows[herd_index].place;
+        (place.x, place.z)
+    }
+
     /// Edits one voxel of `chunk` to a block distinct from what it holds, ensuring `chunk` enters
     /// the edited-chunk table.
     pub fn ensure_edited_chunk(&mut self, chunk: ChunkPos) -> bool {

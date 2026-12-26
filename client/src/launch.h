@@ -108,9 +108,9 @@ typedef struct Options {
     uint32_t actors;
     bool actors_given;
     /* With --check-light the windowed client judges each viewpoint's shot by the never-darker check
-       (light_check.h), and fails the run where a pixel is darker than the sim or no frame at the
-       viewpoint settles; it needs --viewpoint-shots. --check-darken terrain|actors darkens that
-       part's light on purpose, so that a test sees the check fail. */
+       (light_check.h), and fails the run where a pixel is darker than the sim, a limb-shade record
+       is wrong, or no frame at the viewpoint settles; it needs --viewpoint-shots. --check-darken
+       terrain|actors darkens that part's light on purpose, so that a test sees the check fail. */
     bool check_light;
     CheckDarken check_darken;
     /* With --settle a scripted visit waits for its view to settle (settle.h) before builders

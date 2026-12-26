@@ -37,7 +37,7 @@ perf. Measure a rough-ground variant first. Levers not used: the crowd's overdra
 
 
 ## Next
-Its CI on main and the overarching review after it, as the third counted merge. Then the harvest and the close: the owner judged the look from the clips and stills of the shadows sheet (`shadow-way`: limb-by-limb).
+On main (2a5f722e8), CI green, reviewed (overarching review 97). The mends of its two findings in the code go on main from task/review-97-fixes (25675b5ea); then it closes. The owner judged the look from the clips and stills of the shadows sheet (`shadow-way`: limb-by-limb).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

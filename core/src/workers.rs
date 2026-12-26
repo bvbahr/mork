@@ -1,8 +1,9 @@
 //! The core's workers (D-AHGQ7ATNXARUGNTS): a fixed set of threads started at init, fed through one
-//! mutex-and-condvar queue by the API thread. Each does the task it takes in the session record
-//! the task names, building a chunk, finding a chunk column's tops, lighting and meshing a
-//! chunk, or lighting the box around an actor, and reports it through a completion queue the pump
-//! drains: a worker never publishes anything to the client itself.
+//! mutex-and-condvar queue (ordinary and limb-shading FIFOs under one lock) by the API thread. Each
+//! does the task it takes in the session record the task names—building a chunk, finding a chunk
+//! column's tops, lighting and meshing a chunk, lighting the box around an actor, or shading actors'
+//! limbs for a flashlight—and reports it through a completion queue the pump drains: a worker never
+//! publishes anything to the client itself.
 //!
 //! The queue is one lock on purpose: at realistic job costs it scaled near-linearly where measured (see
 //! the decision), and it cannot lose a wake-up. The queue and each worker's scratch live in the
@@ -41,13 +42,15 @@ use crate::world::voxel::Voxel;
 use crate::world::worldgen::Generator;
 use crate::{clock, thread_cpu};
 
-/// The most tasks a session has out at once, queued, in work or done and not yet taken back
-/// (`Pool::next_done`), which sizes both queues. It is a bound of its own, not one task per record a
-/// session holds (`MAX_SLOTS` chunk slots, as many mesh slots and fewer columns), so that the slots
-/// can grow without growing the queues: a task refused past it is listed and tried again, as one
-/// that finds no free slot is (replica.rs). The queues need only keep every worker fed between two
-/// pumps, each of which hands out and takes back as many tasks as content's `pump` limits allow:
-/// this holds many pumps' worth of the base set's, so a join fills them before it meets the bound.
+/// The most ordinary tasks a session has out at once, queued, in work or done and not yet taken
+/// back (`Pool::next_done`), which sizes the ordinary pending and completion queues (limb-shading
+/// tasks are bounded apart by `MAX_QUEUED_SHADES`). It is a bound of its own, not one task per
+/// record a session holds (`MAX_SLOTS` chunk slots, as many mesh slots and fewer columns), so that
+/// the slots can grow without growing the queues: a task refused past it is listed and tried again,
+/// as one that finds no free slot is (replica.rs). The queues need only keep every worker fed
+/// between two pumps, each of which hands out and takes back as many tasks as content's `pump`
+/// limits allow: this holds many pumps' worth of the base set's, so a join fills them before it
+/// meets the bound.
 pub const MAX_QUEUED_TASKS: usize = 1 << 14;
 /// The most flashlight-shading tasks out at once: one per light slot, held apart from ordinary
 /// tasks so shade work never counts toward `is_at_rest` and stays ahead of terrain work.
@@ -111,10 +114,12 @@ pub struct MorkWorkerStats {
     pub columns: u64,
     /// Boxes around actors lit, for the light they stand in and the one they carry.
     pub lit: u64,
-    /// Tasks refused because `MAX_QUEUED_TASKS` were out, each listed and tried again: the queues'
-    /// pressure, which a measured window's start does not clear, so a join's refusals still show.
+    /// Ordinary tasks refused because `MAX_QUEUED_TASKS` were out, each listed and tried again: the
+    /// ordinary queues' pressure, which a measured window's start does not clear, so a join's
+    /// refusals still show.
     pub refused: u64,
-    /// The most tasks that were ever out at once, against `MAX_QUEUED_TASKS`.
+    /// The most ordinary tasks that were ever out at once, against `MAX_QUEUED_TASKS` (limb-shading
+    /// tasks are counted apart).
     pub most_out: u64,
 }
 
