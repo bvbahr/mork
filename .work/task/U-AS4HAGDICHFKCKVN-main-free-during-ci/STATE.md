@@ -29,9 +29,7 @@ Out: how long CI takes; pruning a branch whose records differ from main's. It st
 - Support work: it takes the lead's one compiling place only between two steps of the horde.
 
 ## Next
-DESIGN.md is written (2026-12-26). Next is its one review, by the reviewer role, when one of the lead's two places is free; then step 1 is built between two steps of the horde.
-
-The first attempt (e2e10e12f) was never compiled or pushed and is with the account that wrote it. Its reviews, main-free-*.md among the shelf's briefs, say what such a change gets wrong: a merge counted twice, a test that does not break off the run it means to.
+The owner asked on 2026-12-27 why all sessions must use the main checkout. They need not, so DESIGN.md here is likely to be replaced: a design in which each session merges from its branch's own worktree and pushes straight to origin's main, without the lock and without the log's second commit, is with the reviewer (the owner's wish). It is briefs/land-from-any-worktree.md on the shelf, its review land-from-any-worktree-review.md beside it. When the review is in, the owner hears what came of it and says whether it is built; it would supersede D-KA5BQEXW4ECSEZCJ, which is their ruling. Until then main's lock is let go right after a merge's push and size line, and the merge is logged as unfinished (first done with 20fad1144).
 
 ## Evidence
 
