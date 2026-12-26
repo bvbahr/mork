@@ -730,19 +730,21 @@ mod carried_picture {
     /// light holds an interior's point, and the fragment stage's lines of the interior, each with the
     /// condition it stands under, as `shader_text` spells them.
     const INTERIOR: u32 = 1 << 28;
+    const FACET_SURFACE: u32 = 1 << 21;
     const HOLD: f32 = 1.0 / 4096.0;
     const INTERIOR_BLOCKS_GLSL: [&str; 5] = [
         "  float face = faces[(v_face & FACE_BITS) >> 2][v_face & 3u];\n  if ((v_block & INTERIOR) != 0u) {\n    \
              face = uintBitsToFloat(v_face & ~FACE_BITS);\n  }\n",
-        "const uint INTERIOR = 1u << 28u;\nconst float HOLD = 1.0 / 4096.0;\n\
+        "const uint INTERIOR = 1u << 28u;\nconst uint FACET_SURFACE = 1u << 21u;\nconst float HOLD = 1.0 / 4096.0;\n\
              vec3 held_inside(vec3 p, uint block) {\n  \
              vec3 parity = vec3(uvec3(block >> 29, block >> 30, block >> 31) & 1u);\n  \
              vec3 low = parity + 2.0 * floor((p - parity + 0.5) * 0.5);\n  \
              return clamp(p, low + HOLD, low + 1.0 - HOLD);\n}\n",
-        "  vec3 r = p + out_of;\n  if ((v_block & INTERIOR) != 0u) {\n    r = held_inside(p, v_block);\n  }\n  \
+        "  vec3 r = p + out_of;\n  if ((v_block & INTERIOR) != 0u) {\n    \
+             r = (v_block & FACET_SURFACE) != 0u ? p + out_of * (1.0 / 128.0) : held_inside(p, v_block);\n  }\n  \
              ivec3 square = ivec3(floor(r));\n",
         "  if (beam_count.x > 0) {\n    vec3 p = v_seen / VOXEL_METRES + carried_eye.xyz;\n    \
-             vec3 normal = normal_of(v_face & FACE_BITS);\n    if ((v_block & INTERIOR) != 0u) {\n      \
+             vec3 normal = normal_of(v_face & FACE_BITS);\n    if ((v_block & INTERIOR) != 0u && (v_block & FACET_SURFACE) == 0u) {\n      \
              normal = vec3(0.0);\n    }\n    \
              carried = max(carried, beam_light(p, normal, coarse > 0, curve, tint, most));\n  }\n",
         "lit_checked(lit, v_seen, (v_block & INTERIOR) != 0u ? CHECK_SLOPE : \
@@ -826,7 +828,11 @@ mod carried_picture {
         if coarse == 0 {
             let mut r: [f32; 3] = std::array::from_fn(|k| p[k] + out_of[k]);
             if block & INTERIOR != 0 {
-                r = held_inside(p, block);
+                r = if block & FACET_SURFACE != 0 {
+                    std::array::from_fn(|k| p[k] + out_of[k] * (1.0 / 128.0))
+                } else {
+                    held_inside(p, block)
+                };
             }
             let square = r.map(|c| c.floor() as i32);
             let (gu, gv) = (r[ua] - square[ua] as f32, r[va] - square[va] as f32);
@@ -1185,6 +1191,83 @@ mod carried_picture {
         "const uint ODD_ACROSS = 1u << 27u;",
         "return int(block >> 16 & 3u);",
     ];
+
+    /// `terrain.c`'s facet vertex helper (`TERRAIN_VS_FACET`).
+    const FACET_VERTEX_GLSL: [&str; 17] = [
+        "const uint FACET = 1u << 31u;",
+        "const uint FACET_SURFACE = 1u << 21u;",
+        "const uint FACET_CUT = 1u << 27u;",
+        "uint vi = min(uint(gl_VertexID), 2u);",
+        "vec3 cell_at = vec3(uvec3(extra >> 27u & 3u, extra >> 29u & 3u, light >> 30u & 3u) * 4u);",
+        "vec3 p0 = cell_at + vec3(uvec3(shape, shape >> 9u, shape >> 18u) & 511u) / 64.0;",
+        "vec3 p1 = cell_at + vec3(uvec3(look, look >> 9u, look >> 18u) & 511u) / 64.0;",
+        "vec3 p2 = cell_at + vec3(uvec3(extra, extra >> 9u, extra >> 18u) & 511u) / 64.0;",
+        "vec3 place = vi == 0u ? p0 : vi == 1u ? p1 : p2;",
+        "uint lit = light >> (8u * vi);",
+        "v_light = vec3(float(lit >> 4 & 15u), float(lit & 15u), 3.0);",
+        "uint block = (shape >> 27u) | ((light >> 24u & 63u) << 5u);",
+        "bool is_cut = (look & FACET_CUT) != 0u;",
+        "vec3 n = cross(p1 - p0, p2 - p0);",
+        "vec3 side = vec3(n.x > 0.0 ? faces[0].y : faces[0].x, n.y > 0.0 ? faces[0].w : faces[0].z, n.z > 0.0 ? faces[1].y : faces[1].x);",
+        "v_face = (floatBitsToUint(share) & ~FACE_BITS) | face;",
+        "v_block |= INTERIOR | FACET_SURFACE;",
+    ];
+
+    /// What `draw_facet` in `terrain.c` hands on for one vertex `id` (`0..4`) of a `FACET` quad.
+    pub(super) struct FacetVertex {
+        /// Chunk-local position in voxels (exact multiples of 1/64).
+        pub place: [f32; 3],
+        /// Sky light, block light, and AO (`3`).
+        pub light: [u32; 3],
+        pub block: u32,
+        pub face: u32,
+    }
+
+    /// Mirror of `draw_facet` in `client/src/terrain.c`.
+    pub(super) fn facet_vertex(quad: Quad, id: usize) -> FacetVertex {
+        assert!(quad.is_facet(), "expected a FACET quad");
+        let [shape, look, light, extra] = quad.0;
+        let face = look >> 28 & 7;
+        let vi = id.min(2) as u32;
+        let cell_at = [(extra >> 27 & 3) * 4, (extra >> 29 & 3) * 4, (light >> 30 & 3) * 4].map(|c| c as f32);
+        let decode = |w: u32| -> [f32; 3] {
+            [
+                cell_at[0] + (w & 511) as f32 / 64.0,
+                cell_at[1] + (w >> 9 & 511) as f32 / 64.0,
+                cell_at[2] + (w >> 18 & 511) as f32 / 64.0,
+            ]
+        };
+        let (p0, p1, p2) = (decode(shape), decode(look), decode(extra));
+        let place = match vi {
+            0 => p0,
+            1 => p1,
+            _ => p2,
+        };
+        let lit = light >> (8 * vi);
+        let v_light = [lit >> 4 & 15, lit & 15, 3];
+        let mut v_block = (shape >> 27) | ((light >> 24 & 63) << 5);
+        let is_cut = look & (1 << 27) != 0;
+        let mut v_face = face;
+        if !is_cut {
+            let e1: [f32; 3] = std::array::from_fn(|k| p1[k] - p0[k]);
+            let e2: [f32; 3] = std::array::from_fn(|k| p2[k] - p0[k]);
+            let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+            let n2 = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
+            let side = [
+                if n[0] > 0.0 { FACES[0][1] } else { FACES[0][0] },
+                if n[1] > 0.0 { FACES[0][3] } else { FACES[0][2] },
+                if n[2] > 0.0 { FACES[1][1] } else { FACES[1][0] },
+            ];
+            let tone = if n2 > 0.0 {
+                (n[0] * n[0] * side[0] + n[1] * n[1] * side[1] + n[2] * n[2] * side[2]) / n2
+            } else {
+                FACES[(face >> 2) as usize][(face & 3) as usize]
+            };
+            v_face = (tone.to_bits() & !FACE_BITS) | face;
+            v_block |= INTERIOR | FACET_SURFACE;
+        }
+        FacetVertex { place, light: v_light, block: v_block, face: v_face }
+    }
 
     /// `terrain.c`'s vertex stage.
     pub(super) const VERTEX_GLSL: [&str; 20] = [
@@ -2102,8 +2185,9 @@ mod carried_picture {
             .and_then(|(_, rest)| rest.split_once("static const char *const TERRAIN_FS_HEAD ="))
             .and_then(|(vertex, rest)| Some((vertex, rest.split_once("typedef struct TerrainPlacement")?.0)))
             .expect("terrain.c declares its vertex stage, then its fragment stage, then what places them");
-        let sources: [(&str, &str, &[&str]); 16] = [
+        let sources: [(&str, &str, &[&str]); 17] = [
             ("terrain.c", vertex, &VERTEX_GLSL),
+            ("terrain.c", vertex, &FACET_VERTEX_GLSL),
             ("terrain.c", vertex, &LADDER_VERTEX_GLSL),
             ("terrain.c", fragment, &FLAT_BITS_GLSL),
             ("sky.h", SKY_H, &SKY_LIT_GLSL),
@@ -2181,6 +2265,137 @@ mod carried_picture {
                 let brightest = levels.into_iter().fold(0.0, f32::max);
                 let once = gathered(curve, &[(4.0, moon), (brightest, glowstick)]);
                 assert_eq!(gathered(curve, &each), once, "{curve:?} {levels:?}");
+            }
+        }
+    }
+    struct FacetCase {
+        cell: [usize; 3],
+        verts: [[u16; 3]; 3],
+        block: MorkBlockId,
+        face: usize,
+        lights: [u8; 3],
+        cut: bool,
+        facings: u32,
+    }
+
+    const FACET_CASES: [FacetCase; 6] = [
+        // Sloped hillside (+y, -x, -z)
+        FacetCase {
+            cell: [0, 0, 0],
+            verts: [[0, 0, 0], [0, 64, 256], [256, 128, 0]],
+            block: 1,
+            face: 3,
+            lights: [0xf0, 0xa5, 0x3c],
+            cut: false,
+            facings: 1 << 0 | 1 << 3 | 1 << 4,
+        },
+        // Downward-facing tunnel roof (-y only)
+        FacetCase {
+            cell: [3, 2, 1],
+            verts: [[0, 256, 0], [256, 256, 0], [0, 256, 256]],
+            block: 2047,
+            face: 2,
+            lights: [0x12, 0x34, 0x56],
+            cut: false,
+            facings: 1 << 2,
+        },
+        // Slanted overhang facing -y and +x
+        FacetCase {
+            cell: [1, 3, 2],
+            verts: [[0, 0, 0], [128, 256, 0], [0, 0, 256]],
+            block: 1500,
+            face: 2,
+            lights: [0x70, 0x80, 0x90],
+            cut: false,
+            facings: 1 << 1 | 1 << 2,
+        },
+        // Cut face on +x boundary
+        FacetCase {
+            cell: [2, 1, 3],
+            verts: [[256, 0, 0], [256, 64, 0], [256, 64, 64]],
+            block: 512,
+            face: 1,
+            lights: [0xff, 0xee, 0xdd],
+            cut: true,
+            facings: 1 << 1,
+        },
+        // Cut face on -z boundary
+        FacetCase {
+            cell: [0, 3, 0],
+            verts: [[0, 0, 0], [0, 128, 0], [192, 0, 0]],
+            block: 31,
+            face: 4,
+            lights: [0x00, 0x0f, 0xf0],
+            cut: true,
+            facings: 1 << 4,
+        },
+        // Boundary coordinates (0 and 256) and max block id
+        FacetCase {
+            cell: [3, 3, 3],
+            verts: [[256, 256, 256], [0, 256, 256], [256, 0, 256]],
+            block: 2047,
+            face: 5,
+            lights: [0xab, 0xcd, 0xef],
+            cut: true,
+            facings: 1 << 5,
+        },
+    ];
+
+    /// `Quad::facet` packs cell, three 9-bit vertices, 11-bit block, face, 3×8-bit lights and cut
+    /// into 123 bits; `draw_facet` unpacks exact cell-border-matching coordinates, 6-direction
+    /// normal shading (including downward tunnel roofs), and carried light without parity snaps.
+    #[test]
+    fn a_facet_quad_round_trips_and_unpacks_as_drawn() {
+        for FacetCase { cell, verts, block, face, lights, cut, facings: expected_facings } in FACET_CASES {
+            let quad = Quad::facet(cell, verts, block, face, lights, cut);
+            assert!(quad.is_facet(), "{quad:?}");
+            assert!(!quad.is_sloped(), "a facet is not an old slope: {quad:?}");
+            assert!(!quad.is_ladder(), "a facet is not a ladder: {quad:?}");
+            assert_eq!(quad.rungs_along(), None);
+            assert_eq!(quad.level(), 0);
+            assert_eq!(quad.face(), face, "{quad:?}");
+            assert_eq!(quad.block(), block, "{quad:?}");
+            assert_eq!(quad.facings(), expected_facings, "facings for {verts:?}");
+            let drawn = [0, 1, 2, 3].map(|id| facet_vertex(quad, id));
+            for (vi, v) in drawn.iter().enumerate() {
+                let k = vi.min(2);
+                let expected_place = [0, 1, 2].map(|a| (cell[a] * 4) as f32 + f32::from(verts[k][a]) / 64.0);
+                assert_eq!(v.place, expected_place, "vertex {vi}");
+                assert_eq!(v.light, [u32::from(lights[k] >> 4), u32::from(lights[k] & 15), 3], "light {vi}");
+                assert_eq!(v.block & 2047, u32::from(block), "block {vi}");
+                assert_eq!(v.face & FACE_BITS, face as u32, "face {vi}");
+                if cut {
+                    assert_eq!(v.block & (INTERIOR | FACET_SURFACE), 0, "cut face uses cardinal shade");
+                    assert_eq!(v.face, face as u32, "cut face keeps plain face word");
+                } else {
+                    assert_eq!(v.block & (INTERIOR | FACET_SURFACE), INTERIOR | FACET_SURFACE);
+                }
+            }
+            assert_eq!(drawn[2].place, drawn[3].place, "strip's second triangle is degenerate");
+            if !cut && face == 2 && expected_facings == (1 << 2) {
+                let share = f32::from_bits(drawn[2].face & !FACE_BITS);
+                assert!((share - FACES[0][2]).abs() < 1e-5, "downward tunnel roof uses -y shade: {share}");
+            }
+        }
+        // Adjacent cells sharing a border vertex (256 in cell 0 vs 0 in cell 1) decode bit-identically.
+        let left = Quad::facet([0, 1, 2], [[256, 64, 128], [256, 128, 128], [256, 64, 192]], 1, 1, [0; 3], false);
+        let right = Quad::facet([1, 1, 2], [[0, 64, 128], [0, 128, 128], [0, 64, 192]], 1, 1, [0; 3], false);
+        for id in 0..3 {
+            assert_eq!(facet_vertex(left, id).place, facet_vertex(right, id).place, "cell border exact");
+        }
+        // Carried light across a 4-voxel natural facet never snaps by parity and stays >= the open voxel.
+        let corner = VoxelPos::new(-4, -4, -4);
+        let at = [corner.x, corner.y, corner.z];
+        let bytes = rough_grid(corner, 41, WHOLE);
+        let (reach, words) = (reach_of(&bytes, at), words(&bytes));
+        let quad = Quad::facet([0, 0, 0], [[0, 128, 0], [0, 128, 256], [256, 128, 0]], 1, 3, [0; 3], false);
+        let block = facet_vertex(quad, 2).block;
+        for x in 0..4 {
+            for z in 0..4 {
+                let p = [x as f32 + 0.5, 2.0, z as f32 + 0.5];
+                let drawn = pictured_carried(&words, &reach, at, 3, 0, block, p);
+                let sim = voxel_level(&words, at, [x, 2, z]);
+                assert!(drawn >= sim - 1e-4, "at {p:?}: {drawn} < {sim}");
             }
         }
     }

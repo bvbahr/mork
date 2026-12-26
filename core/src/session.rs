@@ -1797,6 +1797,56 @@ mod tests {
         assert!(seen > 10_000 && under_the_floor > 100, "{seen} {under_the_floor}");
     }
 
+    /// Every faceted-ground triangle (slopes, cliffs, overhangs, downward tunnel roofs) sets every
+    /// normal-sign bit in its page header's run facings so `facing_eye` never culls a visible facet.
+    #[test]
+    #[allow(clippy::cast_precision_loss, clippy::many_single_char_names)]
+    fn a_run_says_every_way_its_facets_tilt() {
+        let mut state = 0x71e3_9b4d_u32;
+        let mut roll = move |below: u32| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state % below
+        };
+        let edge = EDGE as f32;
+        let [mut seen, mut downward] = [0, 0];
+        for _ in 0..2000 {
+            let cell = [roll(4) as usize, roll(4) as usize, roll(4) as usize];
+            let verts: [[u16; 3]; 3] =
+                std::array::from_fn(|_| std::array::from_fn(|_| u16::try_from(roll(9) * 32).expect("<= 256")));
+            let pts: [[f32; 3]; 3] =
+                verts.map(|v| std::array::from_fn(|k| (cell[k] * 4) as f32 + f32::from(v[k]) / 64.0));
+            let e1: [f32; 3] = std::array::from_fn(|k| pts[1][k] - pts[0][k]);
+            let e2: [f32; 3] = std::array::from_fn(|k| pts[2][k] - pts[0][k]);
+            let normal = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+            if normal.iter().map(|c| c * c).sum::<f32>() < 1e-3 {
+                continue;
+            }
+            let dom_axis = (0..3).max_by(|&a, &b| normal[a].abs().total_cmp(&normal[b].abs())).unwrap_or(1);
+            let face = 2 * dom_axis + usize::from(normal[dom_axis] > 0.0);
+            let quad = Quad::facet(cell, verts, 1, face, [0xf0; 3], false);
+            let word = page_header(ChunkPos::new(0, 0, 0), &[quad])[3].cast_unsigned();
+            let listed = word >> PAGE_COUNT_BITS & 0x3f;
+            for _ in 0..20 {
+                let eye: [f32; 3] = std::array::from_fn(|_| roll(96) as f32 - 40.0 + 0.5);
+                if (0..3).map(|k| normal[k] * (eye[k] - pts[0][k])).sum::<f32>() <= 0.01 {
+                    continue;
+                }
+                let may_point = (0..3).fold(0, |facing, k| {
+                    facing | u32::from(eye[k] <= edge) << (2 * k) | u32::from(eye[k] >= 0.0) << (2 * k + 1)
+                });
+                assert!(
+                    listed & may_point != 0,
+                    "cell {cell:?} verts {verts:?} n {normal:?} from {eye:?}: {listed:#b}"
+                );
+                seen += 1;
+                downward += u32::from(normal[1] < -0.01);
+            }
+        }
+        assert!(seen > 10_000 && downward > 2000, "{seen} {downward}");
+    }
+
     /// The culler's test (`client/src/terrain_cull_test.c`) is told no quad, only a header: the floor
     /// slope it draws is the one the mesher makes, and the facings it gives the culler are the ones
     /// `page_header` gives that slope's run.
