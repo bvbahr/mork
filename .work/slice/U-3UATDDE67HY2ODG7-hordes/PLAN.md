@@ -5,8 +5,8 @@ It starts once slice/tiers and slice/bashing have their code on main. The owner'
 Sizes are against each other: step 3 is 2.
 
 ## Steps
-- [ ] 1a. **Hordes stand in a new world** [2]. task/horde-table (U-TCRCVR6GRVWY3DEU). The table, what content says of it and what it refuses, seeds, saving, the horde's number on each live zombie, the lines in the server's report. Nothing comes out yet, so there is nothing to see. The save's format changes here and only here, so the fields of steps 1b, 2 and 3 go in now.
-- [ ] 1b. **They come out** [3]. Coming out by the rule, waiting and widening, and a demo set.
+- [x] 1a. **Hordes stand in a new world** [2]. task/horde-table (U-TCRCVR6GRVWY3DEU), on main with 48567f3ce. The table, what content says of it and what it refuses, seeds, saving, the horde's number on each live zombie, the lines in the server's report. Nothing comes out yet, so there is nothing to see. The save's format changes here and only here, so the fields of steps 1b, 2 and 3 go in now.
+- [ ] 1b. **They come out** [3]. task/horde-come-out (U-LBVJNB4KJ6E7O6NP). Coming out by the rule, waiting and widening, and a demo set.
    - *The demo's first horde* has a fixed place, 250 m from the start on open ground, and stays there until step 3. So the owner meets it every time. The other 19 are drawn from the seed, 8 to 96 in each.
    - *To start afresh:* the demo server is started with an empty data folder, as the horde demo is today. Until step 2 those that are out stay out, so this is also how to empty a full table. README.md says both.
    - *Measured before it merges,* on the reference machine: the bounded pass by itself, on cold ground far apart, on blocked ground, and with every spot refused before its first read. The limits are written before the run.

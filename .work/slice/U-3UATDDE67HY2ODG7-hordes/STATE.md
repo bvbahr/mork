@@ -57,7 +57,7 @@ Out, each because the approved plan does not ask for it here:
 - [ ] decision: a horde is a kind, a count and a place, with no record of any one member; its line lives as long as any of its zombies, folded or out (structural; DESIGN.md, "What a horde is")
 - [ ] decision: a zombie comes out only strictly outside the reach in which any player is told of others, so that no look at the ground has to prove it unseen (structural; the owner's `beyond-96`, 2026-12-25, with the comment that 96 is variable: coming out and folding are stated as what they add to the server's reach; replaces the wording of call 5)
 - [ ] decision: a mob folds by distance and sixty looks a second apart, not by leaving the interest: the two distances and the wait are content (amends D-JVZKFAZKHJMQBQBJ, which draws the line at the interest's edge)
-- [ ] decision: hordes, how far each has come with coming out, and which horde a live member belongs to are saved, in one image with the mobs, and seeds are used for a new world only (extends D-REPCQO4RHZF3I3F3)
+- [ ] decision: hordes, how far each has come with coming out, and which horde a live member belongs to are saved, in one image with the mobs, and seeds are used for a new world only (extends D-REPCQO4RHZF3I3F3, whose refs gain where hordes are seeded and memberships restored)
 - [ ] decision: a live member keeps to its horde's place, which goes on travelling (the owner's `walks-on`, 2026-12-25)
 - [ ] learning: a round that is bounded by what it reads is not bounded at all while a try can fail before its first read; tries need a bound of their own
 - [ ] learning: proving a body hidden by lines of sight takes thousands of reads, and is still no proof: an opening can lie between two lines
