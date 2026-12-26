@@ -1,6 +1,8 @@
 //! One tick of a walking body on faceted ground: what bears it, the two legs of its walk in their parts, the ground
 //! followed down, the step up onto a block or out of a hole, the slide down and along a face, a jump and a fall. Every
-//! move is a sweep, so the body never overlaps the ground. Walking only: ladders and flight are not here.
+//! move is a sweep, so the body never overlaps the ground. [`step`], [`replay`] and [`step_jumping`] stay walking-only
+//! for existing tests and benches; [`step_actor`], [`replay_actor`] and [`step_jumping_actor`] dispatch ladders,
+//! flight and fly-through over the same sweeps.
 
 use super::climb::{self, RunTops};
 use super::flight;

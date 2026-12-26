@@ -476,6 +476,7 @@ pub(super) fn hold<G: Ground + Ladders>(
         }
         velocity[axis as usize] = 0.0;
     }
+    let climb_by = if climb_by > 0 { climb_by.min((top - walker.feet()[1]).max(0)) } else { climb_by };
     if climb_by != 0 {
         let found = walker.go_solid(Axis::Y, climb_by);
         if found.met.is_some() || climb_by != rise {
