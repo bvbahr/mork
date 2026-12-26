@@ -2931,7 +2931,7 @@ mod scenario {
         judge_edge_distances("edge.few", &exact[..min_seen - 1], min_seen, 0, &mut too_few);
         assert_eq!(too_few.failed().len(), 1);
 
-        // One sighting under the bound fails on the impaired crossing as on any other (review 98).
+        // One sighting under the bound fails on the impaired crossing as on any other: no loss on the link excuses it.
         let mut outlier = vec![95.0; min_seen];
         outlier[0] = 89.0;
         let mut under = Checks::of_measured_run();

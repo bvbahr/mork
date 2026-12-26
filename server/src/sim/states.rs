@@ -1,5 +1,6 @@
-//! Where each mob stands on a tick, which is counted, and which bashing acts on. An obstruction is read on the tick that asks (unloaded ground reads as solid and can be one), and the line it
-//! is looked for on runs to the remembered place, so that a hunter knows no more than it saw.
+//! Where each mob stands on a tick, which is counted, and which bashing acts on. An obstruction is read on the tick
+//! that asks (unloaded ground reads as solid and can be one), and the line it is looked for on runs to the remembered
+//! place, so that a hunter knows no more than it saw.
 
 use std::cell::RefCell;
 
