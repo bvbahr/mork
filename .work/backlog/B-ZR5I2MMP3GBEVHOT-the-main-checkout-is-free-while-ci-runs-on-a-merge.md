@@ -16,3 +16,4 @@ While CI runs on a merge, 14 to 23 minutes, `integrate` holds the main checkout:
 
 ## Notes
 The wait asserts the checkout and origin in four places (`assert_checkout`, `assert_origin`, `log-commit`'s child check) and `prune-builds` runs from the same checkout. The log commit has to go on top of whatever main holds by then.
+- The gate's rule in the same change (D-DOPSLJLRFM5PMA55, AGENTS.md's integrate paragraph), told to the owner on 2026-12-26: a green branch run is reused where the trees are the same outside .work/, since records commits of either lead otherwise undo it; and a counted run of the squash on the measuring host stands for the local mise run test, when that host is free. Five such runs took 356 to 424 s with their builds, mise run test in a gate here 6 to 20 min. A void run (exit 3) is run again or taken here.
