@@ -16,14 +16,15 @@ success_criteria:
 # task/hordes-on-facets
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+On the new ground a horde comes out by a way of its own, which starts from the topmost solid voxel: over a house that is the roof. This makes hordes come out rightly there, houses and tunnels included, and shows what it costs, before the new ground comes to main.
 
 ## Scope
-In: TODO
-Out: TODO
+In: where a horde's zombies come out on a world with `worldgen.faceted`, the tests of it, and four cases of the coming-out bench on the set `new-ground`.
+Out: how the ground looks, how a body moves on it, and the planned buildings themselves (task/building-plans).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+- slice/hordes built the pass and its limits (`dp dig U-3UATDDE67HY2ODG7`): the budget, the weights, the ring and the drop stay as they are.
+- It lands with the new ground: its diff goes into task/woods-and-rocks' branch, never to main by itself.
 
 
 ## Next
