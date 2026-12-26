@@ -73,6 +73,16 @@ struct Seated {
     since: u64,
 }
 
+/// Who has a character, which only one that nobody has may be replaced.
+#[derive(Clone, Copy, Debug)]
+enum Claim {
+    Nobody,
+    /// A seat plays it.
+    Played(Seated),
+    /// A seat is held for its player, who plays nothing while it is.
+    Held,
+}
+
 /// Where `Characters::create` put a new character.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Placed {
@@ -150,8 +160,8 @@ impl SavedCharacters {
 
 pub(crate) struct Characters {
     kept: Vec<Character>,
-    /// The seat that plays each character, by the same index, while one does.
-    seats: Vec<Option<Seated>>,
+    /// Who has each character, by the same index.
+    claims: Vec<Claim>,
     /// The ids of the characters in the order of their players' fingerprints, so that a player's
     /// character is found by bisection (D-PSG42SGCEEZ762OS: sized at `new`, never grown). It is
     /// derived from the rows, so a save keeps none of it and a reload rebuilds it.
@@ -168,7 +178,7 @@ impl Characters {
     pub(crate) fn new(capacity: usize, keep_after: u64, hz: u32, spawn_kit: SpawnKit) -> Self {
         Self {
             kept: Vec::with_capacity(capacity),
-            seats: Vec::with_capacity(capacity),
+            claims: Vec::with_capacity(capacity),
             index: Vec::with_capacity(capacity),
             kits: Kits::new(capacity, spawn_kit.slots()),
             spawn_kit,
@@ -180,7 +190,7 @@ impl Characters {
     /// The heap of a table made for `capacity` characters whose kits have `kit_slots` slots: each
     /// character's row of the kit table is a byte a slot and its wielded slot's.
     pub(crate) const fn bytes(capacity: usize, kit_slots: usize) -> usize {
-        capacity * (size_of::<Character>() + size_of::<Option<Seated>>() + size_of::<CharacterId>() + kit_slots + 1)
+        capacity * (size_of::<Character>() + size_of::<Claim>() + size_of::<CharacterId>() + kit_slots + 1)
     }
 
     /// Where `player`'s character is in the index, or where it would go, bisecting the index and
@@ -205,7 +215,7 @@ impl Characters {
         character.keep(state);
         let placed = if self.kept.len() < self.kept.capacity() {
             self.kept.push(character);
-            self.seats.push(None);
+            self.claims.push(Claim::Nobody);
             Placed::Added(self.kept.len() - 1)
         } else {
             let id = self.replaceable()?;
@@ -221,16 +231,18 @@ impl Characters {
         Some(placed)
     }
 
-    /// The character a player new to a full table takes the place of: of those no seat plays and
+    /// The character a player new to a full table takes the place of: of those no seat plays or is held for, and
     /// played less than the content keeps a character after, the least played, so that the
     /// players who stayed longest keep theirs. One pass over the table, made only for a stranger
     /// that finds it full.
     fn replaceable(&self) -> Option<CharacterId> {
         self.kept
             .iter()
-            .zip(&self.seats)
+            .zip(&self.claims)
             .enumerate()
-            .filter(|(_, (character, seated))| seated.is_none() && !character.kept_for_good(self.keep_after))
+            .filter(|(_, (character, claim))| {
+                matches!(claim, Claim::Nobody) && !character.kept_for_good(self.keep_after)
+            })
             .min_by_key(|(_, (character, _))| character.played)
             .map(|(id, _)| id)
     }
@@ -252,12 +264,27 @@ impl Characters {
 
     /// The seat that plays the character, while one does.
     pub(crate) fn seat(&self, id: CharacterId) -> Option<usize> {
-        self.seats[id].map(|seated| seated.seat)
+        match self.claims[id] {
+            Claim::Played(seated) => Some(seated.seat),
+            Claim::Nobody | Claim::Held => None,
+        }
     }
 
     /// The character is played from `seat`, from `tick` on.
     pub(crate) fn take_up(&mut self, id: CharacterId, seat: usize, tick: u64) {
-        self.seats[id] = Some(Seated { seat, since: tick });
+        self.claims[id] = Claim::Played(Seated { seat, since: tick });
+    }
+
+    /// Keeps a character no seat plays for its player, so that no other takes its place.
+    pub(crate) fn hold(&mut self, id: CharacterId) {
+        debug_assert!(matches!(self.claims[id], Claim::Nobody), "a character is held once it is let go");
+        self.claims[id] = Claim::Held;
+    }
+
+    /// Ends the hold of a character whose player did not come back.
+    pub(crate) fn end_hold(&mut self, id: CharacterId) {
+        debug_assert!(matches!(self.claims[id], Claim::Held), "only a held character's hold ends");
+        self.claims[id] = Claim::Nobody;
     }
 
     /// Keeps where the character's actor was when it left the world.
@@ -268,8 +295,8 @@ impl Characters {
     pub(crate) fn capture(&self, out: &mut SavedCharacters, tick: u64, actor: impl Fn(usize) -> Option<ActorState>) {
         out.rows.clear();
         out.rows.extend_from_slice(&self.kept);
-        for (row, seated) in out.rows.iter_mut().zip(&self.seats) {
-            if let Some(seated) = seated {
+        for (row, claim) in out.rows.iter_mut().zip(&self.claims) {
+            if let Claim::Played(seated) = claim {
                 if let Some(state) = actor(seated.seat) {
                     row.keep(&state);
                 }
@@ -284,7 +311,7 @@ impl Characters {
     pub(crate) fn restore(&mut self, saved: &SavedCharacters) {
         assert_eq!(self.kept.len(), 0);
         self.kept.extend_from_slice(&saved.rows);
-        self.seats.resize(self.kept.len(), None);
+        self.claims.resize(self.kept.len(), Claim::Nobody);
         self.index.extend(0..self.kept.len());
         let kept = &self.kept;
         self.index.sort_unstable_by_key(|&id| kept[id].player.0);
@@ -299,7 +326,8 @@ impl Characters {
     /// No seat plays the character any more, as of `tick`: its player may take it up again, and
     /// the session it ends counts to its play.
     pub(crate) fn let_go(&mut self, id: CharacterId, tick: u64) {
-        if let Some(seated) = self.seats[id].take() {
+        if let Claim::Played(seated) = self.claims[id] {
+            self.claims[id] = Claim::Nobody;
             let character = &mut self.kept[id];
             character.played = character.played.plus(tick.saturating_sub(seated.since), self.hz);
         }

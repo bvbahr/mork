@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-4BNMJ2AID7YTGCND
 owner:
   - BR
@@ -27,10 +27,16 @@ Out: the table of map squares, though this comes before the server lives on it; 
 - D-76SZGSFVJWX72H5A (a rejoin after an orderly end is let in) and D-PLHL4VJV6T22U665 (a freed actor's slot is held back) hold on. With the swings, an actor whose last deed is unheard is due at once, and the held-back slot has to go with that.
 
 ## Next
-Built by the horde's lead once the hordes on the new ground and the lit horde at arm's length are through, on a branch of its own from main, by the shelf's briefs/looks-leave-and-rejoin-build.md. The design holds with what main has since: hordes that come out on the tick, cracks told to each client, broken blocks. The brief's review (2026-12-26, briefs/leave-and-rejoin-brief-review-result.md) added the order among several holds, how the desk's refusal is judged and counted, and tests that prove they met their case. Nobody but a reviewer has looked at the mend that reads the knocks before the desk is served, so the code's review does, and the row of the player who gives up shows it.
+Built on task/leave-and-rejoin, as DESIGN.md says. The lead reviews and merges it. The review looks above all at the knocks read before the desk is served, and at the desk's own refusal for a waiting hold.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+On task/leave-and-rejoin, commits 51550bf01 (departures by the tick) and 689f771cd (the hold), with tests in server/src/sim/leaving.rs.
+- Both faults shown first, on main's sim at f327186b5: the replay's two runs parted after tick 3, and the newcomer had the character.
+- Replay with an answer under way: `a_replay_with_an_answer_under_way_gives_the_same_world_whenever_the_thread_finishes_it`. It fails when a departure waits for a `Queued` answer.
+- Second join keeps seat and character: `a_second_join_keeps_the_seat_and_character_from_a_newcomer_whose_gate_comes_first`, and `a_player_coming_back_has_the_first_free_slot_ahead_of_a_newcomer_and_a_horde` with no actor's slot free. Both fail with the hold taken out.
+- A join given up holds nothing on the next tick: `a_join_given_up_holds_nothing_on_the_next_tick_and_passes_its_hold_to_nobody`. It fails when no hold is ended (the desk's spawn is refused as held).
+- The other rows, each seen to fail: held longest first (the order taken out), two gates (the hold taken out), the desk (its refusal taken out), damaged blocks (a held seat keeps its cracks).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -39,3 +45,5 @@ Built by the horde's lead once the hordes on the new ground and the lit horde at
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: perf: a tick adds one pass over the gates (already made), a pass over the seats for departures, and for each knock a scan of the seats (at most 64) to find a hold; the knocks list is sized at start, and the allocation test passes. Not measured, as none of it grows with the world.
+- [ ] learning: a module test that names a test content set or an asset needs `scripts/content.sh` and `mise run assets` in a fresh worktree; `mise run setup` does neither.

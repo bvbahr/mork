@@ -16,7 +16,7 @@ use mork_core::world::store::ChunkState;
 use mork_core::world::worldgen::{Generator, MorkWorldgen};
 
 use crate::block::Shared;
-use crate::lane::{Answer, AnswerKind, Lane, Phase};
+use crate::lane::{Answer, AnswerKind, AnswerSlot, Lane, Phase};
 
 /// A slot to build.
 #[derive(Clone, Copy)]
@@ -146,12 +146,10 @@ pub(crate) fn work(shared: &Arc<Shared>, mut workshop: Workshop) {
                 let slot = &lane.answers[answer as usize];
                 // One the client let go of while it waited is passed on unbuilt.
                 if !slot.is_dropped() {
-                    build(&mut workshop, worldgen, seed, &mut slot.answer(), lane);
+                    build_answer(&mut workshop, shared, lane, slot);
                     shared.stats.record_work(thread_cpu::since(started));
                 }
-                // On to the wire at once; the sim learns what it needs when the slot comes back to it.
-                slot.pass_to(Phase::Deliver);
-                lane.wake.notify_one();
+                pass_on(lane, slot);
             }
             Job::Load { slot } => {
                 shared.loads.build(slot as usize, &mut workshop.generator, worldgen, seed, &shared.options.blocks);
@@ -159,6 +157,19 @@ pub(crate) fn work(shared: &Arc<Shared>, mut workshop: Workshop) {
             }
         }
     }
+}
+
+/// Builds the answer in `slot`, one of `lane`'s. With `pass_on`, all a thread does for an answer: apart, so that a
+/// test can do it when it wants to.
+pub(crate) fn build_answer(workshop: &mut Workshop, shared: &Shared, lane: &Lane, slot: &AnswerSlot) {
+    let (worldgen, seed) = (&shared.options.worldgen, shared.options.content.world.terrain_seed);
+    build(workshop, worldgen, seed, &mut slot.answer(), lane);
+}
+
+/// Hands an answer on to the wire; the sim learns what it needs when the slot comes back to it.
+pub(crate) fn pass_on(lane: &Lane, slot: &AnswerSlot) {
+    slot.pass_to(Phase::Deliver);
+    lane.wake.notify_one();
 }
 
 /// Makes the answer's state, and the encoding of the blocks it carries, as its kind says.
