@@ -364,7 +364,11 @@ fn rejoin_through_two_gates(gives_up: bool) -> [bool; 2] {
     }
     world.step_to(leaves + hold + 1);
     assert!(world.sim.clients[0].seat != Seat::Vacant, "the seat is held while one of the two knocks");
+    let taken = || world.shared.stats.snapshot(MorkLinkStats::default(), Vec::new()).seats_taken;
+    assert_eq!(taken(), 1, "a held seat counts as taken");
     world.step();
+    let taken = world.shared.stats.snapshot(MorkLinkStats::default(), Vec::new()).seats_taken;
+    assert_eq!(taken, 1, "and is counted once when its player is back");
     [0, 1].map(|gate| !(gives_up && gate == 0) && world.admitted(gate).is_some())
 }
 
