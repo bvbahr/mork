@@ -148,6 +148,27 @@ impl List {
         best
     }
 
+    /// Whether any corner of the 2 m (`4×4` voxel) cell containing world column `(x, z)` carries
+    /// a tunnel bore (`Foot::has_bores`).
+    pub fn cell_near_bore(&self, x: i64, z: i64) -> bool {
+        let low_x = x.div_euclid(4) * 4;
+        let low_z = z.div_euclid(4) * 4;
+        let base_x = (low_x - self.square[0] * SQUARE) * Q;
+        let base_z = (low_z - self.square[1] * SQUARE) * Q;
+        let span = 4 * Q;
+        let corners =
+            [[base_x, base_z], [base_x + span, base_z], [base_x, base_z + span], [base_x + span, base_z + span]];
+        self.roads[..self.road_count].iter().any(|road| {
+            road.bored > 0
+                && corners.iter().any(|&spot| {
+                    road.in_aabb(spot)
+                        && road
+                            .near(spot)
+                            .is_some_and(|near| near.away < super::ROAD_REACH * Q && road.within(near.stage) >= 0)
+                })
+        })
+    }
+
     /// This square's own place, or `None` when the map has no places (so `place_count == 0`).
     pub fn own_place(&self) -> Option<PlaceSpot> {
         // `Builder::build_mode` fills `places` in `Rect::neighbours(square)` order (3×3, z outer,

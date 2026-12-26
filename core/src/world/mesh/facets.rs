@@ -13,7 +13,7 @@ use std::cmp::Ordering;
 
 use super::super::block::{AIR, MorkBlockId};
 use super::super::coords::{ChunkPos, EDGE, VOLUME, VoxelPos, local_xyz};
-use super::super::ground::{AdjacentGround, SliverOwner, sliver_block, sliver_owner};
+use super::super::ground::{AdjacentGround, SliverOwner, sliver_block_or_else, sliver_owner};
 use super::super::light::{CENTRE, Gather, LightVolume, Store, volume_index};
 use super::{AXES, Cell, Grid, MAX_QUADS, Mesher, Quad, STEP, brighter, corners, face_light, shows};
 use crate::movement::facets::{CELL_VOXELS, CELLS, CHUNK_CELLS, ChunkGround, Mark};
@@ -260,7 +260,7 @@ fn mark_at(ground: &ChunkGround, adj: &[Option<&ChunkGround>; 6], p: [i32; 3]) -
 }
 
 /// Context shared across all helpers in one `mesh_faceted` call.
-struct Ctx<'a, S: Store, F: Fn(VoxelPos) -> MorkBlockId> {
+struct Ctx<'a, S: Store, F: Fn(VoxelPos, &[i16; 8]) -> MorkBlockId> {
     centre: ChunkPos,
     volume: &'a LightVolume<S>,
     ground: &'a ChunkGround,
@@ -270,7 +270,7 @@ struct Ctx<'a, S: Store, F: Fn(VoxelPos) -> MorkBlockId> {
     emitted: usize,
 }
 
-impl<S: Store, F: Fn(VoxelPos) -> MorkBlockId> Ctx<'_, S, F> {
+impl<S: Store, F: Fn(VoxelPos, &[i16; 8]) -> MorkBlockId> Ctx<'_, S, F> {
     fn push(&mut self, out: &mut impl Gather<Quad>, quad: Quad) {
         if self.emitted < MAX_QUADS {
             out.push(quad);
@@ -291,10 +291,10 @@ impl<S: Store, F: Fn(VoxelPos) -> MorkBlockId> Ctx<'_, S, F> {
     }
 
     /// Drawn block ID for unmarked natural ground at local voxel `v = [lx, ly, lz]`.
-    fn natural_block(&self, v: [usize; 3]) -> MorkBlockId {
+    fn natural_block(&self, v: [usize; 3], cell_d: &[i16; 8]) -> MorkBlockId {
         let base = self.centre.voxel(0);
         let world_v = VoxelPos::new(base.x + v[0] as i32, base.y + v[1] as i32, base.z + v[2] as i32);
-        let fallback = || (self.surface_at)(world_v);
+        let fallback = || (self.surface_at)(world_v, cell_d);
         if self.ground.filled(v) {
             let id = self.volume.id(volume_index(CENTRE + v[0], CENTRE + v[1], CENTRE + v[2]));
             if id != AIR {
@@ -310,7 +310,7 @@ impl<S: Store, F: Fn(VoxelPos) -> MorkBlockId> Ctx<'_, S, F> {
         {
             return fallback();
         }
-        sliver_block(owner, |pos| self.read_volume_block(pos), fallback())
+        sliver_block_or_else(owner, |pos| self.read_volume_block(pos), fallback)
     }
 
     /// Smooth vertex light for a natural facet at chunk-local quantized point `q` (`0..=256` inside
@@ -577,7 +577,7 @@ impl<S: Store, F: Fn(VoxelPos) -> MorkBlockId> Ctx<'_, S, F> {
                         if self.coplanar_hidden_by_whole(local_v, &poly, normal) {
                             continue;
                         }
-                        let blk = *block.get_or_insert_with(|| self.natural_block(local_v));
+                        let blk = *block.get_or_insert_with(|| self.natural_block(local_v, d));
                         self.emit_natural_poly(cell_pos, &poly, normal, blk, out);
                     }
                 }
@@ -705,7 +705,7 @@ impl<S: Store, F: Fn(VoxelPos) -> MorkBlockId> Ctx<'_, S, F> {
                         && (beside_mark == Some(Mark::Nothing)
                             || (beside_mark == Some(Mark::Whole) && !self.volume.opaque(front)));
                     if cut_visible {
-                        let block = self.natural_block(v);
+                        let block = self.natural_block(v, cell_d);
                         if block != AIR {
                             self.emit_clipped_face(cell_pos, cell_d, v, vol_v, face, block, true, out);
                         }
@@ -946,7 +946,7 @@ impl<S: Store, F: Fn(VoxelPos) -> MorkBlockId> Ctx<'_, S, F> {
                                 for (face, dir) in FACE_DIR.iter().enumerate() {
                                     let beside = [v[0] as i32 + dir[0], v[1] as i32 + dir[1], v[2] as i32 + dir[2]];
                                     if matches!(mark_at(self.ground, &self.adj, beside), (true, Some(Mark::Nothing))) {
-                                        let blk = self.natural_block(v);
+                                        let blk = self.natural_block(v, &cell_d);
                                         if blk != AIR {
                                             self.emit_clipped_face(
                                                 [cx, cy, cz],
@@ -1303,7 +1303,7 @@ fn split_cell_poly_on_faces(poly: &Poly, d: &[i16; 8], t: usize, split_faces: u8
 /// Checks whether a mixed unmarked cell has a uniform surface block (returning `Some(block)` if it
 /// can stay at cell resolution, or `None` if it must split to unit voxels because multiple block
 /// IDs appear on its surface or a flat `depth == 0` outer face touches a `Mark::Whole` neighbour).
-fn uniform_cell_block<S: Store, F: Fn(VoxelPos) -> MorkBlockId>(
+fn uniform_cell_block<S: Store, F: Fn(VoxelPos, &[i16; 8]) -> MorkBlockId>(
     ctx: &Ctx<'_, S, F>,
     cell_pos: [usize; 3],
     d: &[i16; 8],
@@ -1365,7 +1365,7 @@ fn uniform_cell_block<S: Store, F: Fn(VoxelPos) -> MorkBlockId>(
                 if !(any_pos && any_nonpos) {
                     continue;
                 }
-                let blk = ctx.natural_block([cx * 4 + lx, cy * 4 + ly, cz * 4 + lz]);
+                let blk = ctx.natural_block([cx * 4 + lx, cy * 4 + ly, cz * 4 + lz], d);
                 match found {
                     None => found = Some(blk),
                     Some(prev) if prev == blk => {}
@@ -1502,7 +1502,7 @@ pub(super) fn mesh<S: Store>(
     volume: &LightVolume<S>,
     ground: &ChunkGround,
     adj: [Option<&ChunkGround>; 6],
-    surface_at: impl Fn(VoxelPos) -> MorkBlockId,
+    surface_at: impl Fn(VoxelPos, &[i16; 8]) -> MorkBlockId,
     level: usize,
     out: &mut impl Gather<Quad>,
 ) {

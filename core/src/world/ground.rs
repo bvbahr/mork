@@ -518,17 +518,27 @@ pub fn sliver_owner(ground: &impl facets::Ground, v: VoxelPos) -> SliverOwner {
 /// Chooses the drawn block id for a natural sliver triangle from its resolved [`SliverOwner`].
 ///
 /// Reads the owner's sampled block when held; if the owner's chunk is unloaded or its sampled
-/// block is `AIR`, falls back to `fallback_surface` (typically `worldgen.surface`) so a visible
-/// sliver is never discarded merely because its own voxel sample is air.
+/// block is `AIR`, evaluates `fallback_surface` lazily so a visible sliver is never discarded
+/// merely because its own voxel sample is air.
+pub fn sliver_block_or_else(
+    owner: SliverOwner,
+    read_block: impl FnOnce(VoxelPos) -> Option<MorkBlockId>,
+    fallback_surface: impl FnOnce() -> MorkBlockId,
+) -> MorkBlockId {
+    match owner {
+        SliverOwner::Owned(at) => read_block(at).filter(|&b| b != AIR).unwrap_or_else(fallback_surface),
+        SliverOwner::Unloaded(_) => fallback_surface(),
+    }
+}
+
+/// Chooses the drawn block id for a natural sliver triangle from its resolved [`SliverOwner`] with
+/// an eager fallback block id.
 pub fn sliver_block(
     owner: SliverOwner,
     read_block: impl FnOnce(VoxelPos) -> Option<MorkBlockId>,
     fallback_surface: MorkBlockId,
 ) -> MorkBlockId {
-    match owner {
-        SliverOwner::Owned(at) => read_block(at).filter(|&b| b != AIR).unwrap_or(fallback_surface),
-        SliverOwner::Unloaded(_) => fallback_surface,
-    }
+    sliver_block_or_else(owner, read_block, || fallback_surface)
 }
 
 fn clamp_depth(depth: i64) -> i16 {
@@ -1111,19 +1121,35 @@ pub fn generate_map_chunk(
 }
 
 /// Natural surface block for voxel `v` from its own 2 m cell's steepness (road tread and tunnel
-/// bores accounted for). Used by `mesh_faceted` when an unfilled sliver's neighbour is unloaded or
-/// lies across a 2 m cell border.
-pub fn cell_surface_block(wg: &MorkWorldgen, map: &Map, sq: &BuiltSquare, seed: u64, v: VoxelPos) -> MorkBlockId {
+/// bores accounted for), reusing the cell's 8 corner depths `cell_d` so non-bored cells avoid
+/// recomputing the four corner feet. Used by `mesh_faceted` lazily when an unfilled sliver's
+/// owner has no block to show (unloaded, air, or across a 2 m cell border).
+pub fn cell_surface_block(
+    wg: &MorkWorldgen,
+    map: &Map,
+    sq: &BuiltSquare,
+    seed: u64,
+    v: VoxelPos,
+    cell_d: &[i16; 8],
+) -> MorkBlockId {
     if let Some(road) = sq.list.tread(map, i64::from(v.x), i64::from(v.z))
         && ((i64::from(v.y) + 1) * Q - road.height).abs() <= TREAD_SPREAD * Q
     {
         return map.roads[road.kind].surface;
     }
-    let (feet, _, _) = column_feet(map, &sq.list, seed, v.x, v.z);
-    if feet_bore_cut(&feet, v.y) {
-        return wg.rock;
-    }
-    match cell_slope(wg, &feet) {
+    let bot = [cell_d[0], cell_d[1], cell_d[4], cell_d[5]];
+    let slope = if !sq.list.cell_near_bore(i64::from(v.x), i64::from(v.z))
+        && bot.iter().all(|&c| c != i16::MIN && c != i16::MAX)
+    {
+        cell_slope_heights(wg, bot.map(i64::from))
+    } else {
+        let (feet, _, _) = column_feet(map, &sq.list, seed, v.x, v.z);
+        if feet_bore_cut(&feet, v.y) {
+            return wg.rock;
+        }
+        cell_slope(wg, &feet)
+    };
+    match slope {
         CellSlope::Grass => wg.surface,
         CellSlope::Soil => wg.subsoil,
         CellSlope::Rock => wg.rock,
@@ -1533,6 +1559,8 @@ mod tests {
         steep_violations: usize,
         walkable_rock_violations: usize,
         walkable_speck_violations: usize,
+        tunnel_wall_checked: usize,
+        tunnel_roof_checked: usize,
         tunnel_non_rock: usize,
         road_voxels_checked: usize,
         house_voxels_checked: usize,
@@ -1556,6 +1584,7 @@ mod tests {
         blk: &Blocks,
         v: [usize; 3],
         wv: VoxelPos,
+        corners: &[i16; 8],
     ) -> MorkBlockId {
         if adj_ground.ground.filled(v) {
             return blk[local_index(v[0], v[1], v[2])].block();
@@ -1569,10 +1598,10 @@ mod tests {
                     .get(&owner.chunk())
                     .map(|(cb, _)| cb[owner.index()].block())
                     .filter(|&b| b != AIR)
-                    .unwrap_or_else(|| cell_surface_block(env.wg, env.map, env.built, env.seed, wv))
+                    .unwrap_or_else(|| cell_surface_block(env.wg, env.map, env.built, env.seed, wv, corners))
             }
             SliverOwner::Owned(_) | SliverOwner::Unloaded(_) => {
-                cell_surface_block(env.wg, env.map, env.built, env.seed, wv)
+                cell_surface_block(env.wg, env.map, env.built, env.seed, wv, corners)
             }
         }
     }
@@ -1590,14 +1619,16 @@ mod tests {
                 let wz = origin[1] + lz as i32;
                 if let Some(h) = houses.at(&env.built.houses, wx, wz) {
                     found = true;
-                    if audit.house_voxels_checked < 16 {
-                        let hv = VoxelPos::new(wx, h.base, wz);
-                        assert_eq!(
-                            map_block_at(env.wg, env.map, env.built, env.seed, hv),
-                            h.block(env.wg, env.seed, hv).unwrap(),
-                            "house slab keeps material at {hv:?}"
-                        );
-                        audit.house_voxels_checked += 1;
+                    if audit.house_voxels_checked < 32 {
+                        for wy in [h.base, h.base + 1] {
+                            let hv = VoxelPos::new(wx, wy, wz);
+                            assert_eq!(
+                                map_block_at(env.wg, env.map, env.built, env.seed, hv),
+                                h.block(env.wg, env.seed, hv).expect("house defines slab and wall row"),
+                                "house keeps material at {hv:?}"
+                            );
+                            audit.house_voxels_checked += 1;
+                        }
                     }
                 }
                 if let Some(r) = env.built.list.tread(env.map, i64::from(wx), i64::from(wz)) {
@@ -1654,8 +1685,8 @@ mod tests {
         table: &MorkBlockTable,
         map: &Map,
         seed: u64,
-        cxs: std::ops::RangeInclusive<i32>,
-        czs: std::ops::RangeInclusive<i32>,
+        [cxs, czs]: [std::ops::RangeInclusive<i32>; 2],
+        require_steep: bool,
         audit: &mut BankAudit,
     ) {
         let (before_walkable, before_steep) = (audit.walkable_cells, audit.steep_cells);
@@ -1683,6 +1714,21 @@ mod tests {
                             let gy = f.ground.div_euclid(Q) as i32;
                             min_y = min_y.min(gy - 16);
                             max_y = max_y.max(gy + 4);
+                            if f.has_bores() {
+                                for y in ((gy - 128)..gy).step_by(2) {
+                                    if f.depth(i64::from(y)) <= 0 {
+                                        min_y = min_y.min(y - 4);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        let (low_x, low_z) = (cx * EDGE as i32, cz * EDGE as i32);
+                        for h in &built.houses {
+                            if h.overlaps_chunk(low_x, low_z) {
+                                min_y = min_y.min(h.base - wg.shape.foundation);
+                                max_y = max_y.max(h.top(wg) + 2);
+                            }
                         }
                         let (cy_lo, cy_hi) = (min_y.div_euclid(EDGE as i32), max_y.div_euclid(EDGE as i32));
                         y_bands.insert((cx, cz), (cy_lo, cy_hi));
@@ -1709,8 +1755,80 @@ mod tests {
                     .expect("square warm");
             }
         }
-        assert!(audit.walkable_cells - before_walkable > 100, "seed {seed} should cover walkable cells");
-        assert!(audit.steep_cells - before_steep > 0, "seed {seed} should cover steep cells");
+        if require_steep {
+            assert!(audit.walkable_cells - before_walkable > 100, "seed {seed} should cover walkable cells");
+            assert!(audit.steep_cells - before_steep > 0, "seed {seed} should cover steep cells");
+        }
+    }
+
+    struct AuditChunk<'a> {
+        houses: &'a ChunkHouses,
+        chunks: &'a BTreeMap<ChunkPos, (Box<Blocks>, ChunkGround)>,
+        adj_ground: &'a AdjacentGround<'a>,
+        blk: &'a Blocks,
+        low: [i32; 3],
+    }
+
+    fn audit_bored_cell(
+        env: &AuditEnv<'_>,
+        chunk: &AuditChunk<'_>,
+        cell_base: [usize; 3],
+        c_feet: &[Foot; 4],
+        corners: &[i16; 8],
+        audit: &mut BankAudit,
+    ) {
+        let filled_at = |wv: VoxelPos| {
+            let (lx, ly, lz) = local_xyz(wv.index());
+            chunk.chunks.get(&wv.chunk()).is_some_and(|(_, ag)| ag.filled([lx, ly, lz]))
+        };
+        for ly in 0..4 {
+            for lz in 0..4 {
+                for lx in 0..4 {
+                    if !voxel_straddles_surface(*corners, lx, ly, lz) {
+                        continue;
+                    }
+                    let v = [cell_base[0] + lx, cell_base[1] + ly, cell_base[2] + lz];
+                    let wv = VoxelPos::new(
+                        chunk.low[0] + v[0] as i32,
+                        chunk.low[1] + v[1] as i32,
+                        chunk.low[2] + v[2] as i32,
+                    );
+                    if chunk
+                        .houses
+                        .at(&env.built.houses, wv.x, wv.z)
+                        .and_then(|h| h.block(env.wg, env.seed, wv))
+                        .is_some()
+                    {
+                        continue;
+                    }
+                    if !feet_bore_cut(c_feet, wv.y) {
+                        continue;
+                    }
+                    let on_road_tread = env
+                        .built
+                        .list
+                        .tread(env.map, i64::from(wv.x), i64::from(wv.z))
+                        .is_some_and(|r| ((i64::from(wv.y) + 1) * Q - r.height).abs() <= TREAD_SPREAD * Q);
+                    if on_road_tread {
+                        continue;
+                    }
+                    let id = cell_surface_voxel_block(env, chunk.chunks, chunk.adj_ground, chunk.blk, v, wv, corners);
+                    if id == AIR {
+                        continue;
+                    }
+                    let below_filled = filled_at(VoxelPos::new(wv.x, wv.y - 1, wv.z));
+                    let above_filled = filled_at(VoxelPos::new(wv.x, wv.y + 1, wv.z));
+                    if !below_filled && above_filled {
+                        audit.tunnel_roof_checked += 1;
+                    } else {
+                        audit.tunnel_wall_checked += 1;
+                    }
+                    if id != env.wg.rock {
+                        audit.tunnel_non_rock += 1;
+                    }
+                }
+            }
+        }
     }
 
     fn audit_chunk_column(
@@ -1767,20 +1885,22 @@ mod tests {
                         let is_bored =
                             c_feet.iter().any(|f| f.depth(y0) < f.ground - y0 * Q || f.depth(y1) < f.ground - y1 * Q);
 
-                        if is_bored && !has_house_or_road {
-                            for ly in 0..4 {
-                                for lz in 0..4 {
-                                    for lx in 0..4 {
-                                        let v = [cell_x * 4 + lx, cell_y * 4 + ly, cell_z * 4 + lz];
-                                        if g.filled(v)
-                                            && voxel_straddles_surface(corners, lx, ly, lz)
-                                            && blk[local_index(v[0], v[1], v[2])].block() != env.wg.rock
-                                        {
-                                            audit.tunnel_non_rock += 1;
-                                        }
-                                    }
-                                }
-                            }
+                        if is_bored {
+                            let chunk = AuditChunk {
+                                houses: &houses,
+                                chunks,
+                                adj_ground: &adj_ground,
+                                blk,
+                                low: [low_x, low_y, low_z],
+                            };
+                            audit_bored_cell(
+                                env,
+                                &chunk,
+                                [cell_x * 4, cell_y * 4, cell_z * 4],
+                                &c_feet,
+                                &corners,
+                                audit,
+                            );
                             continue;
                         }
                         if has_house_or_road {
@@ -1802,7 +1922,7 @@ mod tests {
                                     let v = [cell_x * 4 + lx, cell_y * 4 + ly, cell_z * 4 + lz];
                                     let wv =
                                         VoxelPos::new(low_x + v[0] as i32, low_y + v[1] as i32, low_z + v[2] as i32);
-                                    let id = cell_surface_voxel_block(env, chunks, &adj_ground, blk, v, wv);
+                                    let id = cell_surface_voxel_block(env, chunks, &adj_ground, blk, v, wv, &corners);
                                     if id == AIR {
                                         continue;
                                     }
@@ -1840,8 +1960,28 @@ mod tests {
         ];
         let mut audit = BankAudit::default();
         for (seed, cxs, czs) in seeds {
-            audit_seed_patch(&wg, &table, &map, seed, cxs, czs, &mut audit);
+            audit_seed_patch(&wg, &table, &map, seed, [cxs, czs], true, &mut audit);
         }
+
+        // Also audit a 3x3 chunk patch over a populated village house on `TEST_SEED`.
+        let house_squares = MapSquares::new(map.clone(), TEST_SEED);
+        let house_sq = [-1, 0];
+        house_squares.warm(house_sq);
+        let (hcx, hcz) = house_squares
+            .with_square(house_sq, |built| {
+                let h = built.houses.first().expect("village square [-1, 0] has a house");
+                ((h.min[0] + h.size[0] / 2).div_euclid(EDGE as i32), (h.min[1] + h.size[1] / 2).div_euclid(EDGE as i32))
+            })
+            .expect("house square warm");
+        audit_seed_patch(
+            &wg,
+            &table,
+            &map,
+            TEST_SEED,
+            [(hcx - 1)..=(hcx + 1), (hcz - 1)..=(hcz + 1)],
+            false,
+            &mut audit,
+        );
 
         // Verify content-configured soil band (`soil_angle < rock_angle`) classifies intermediate slopes as subsoil.
         let mut banded = wg;
@@ -1857,6 +1997,9 @@ mod tests {
         assert!(audit.steep_cells > 50, "expected steep cells across 3 seeds, got {}", audit.steep_cells);
         assert!(audit.walkable_cells > 500, "expected walkable cells across 3 seeds, got {}", audit.walkable_cells);
         assert!(audit.road_voxels_checked > 0, "expected road voxels checked");
+        assert!(audit.house_voxels_checked > 0, "expected house voxels checked");
+        assert!(audit.tunnel_wall_checked > 0, "expected tunnel wall voxels checked");
+        assert!(audit.tunnel_roof_checked > 0, "expected tunnel roof voxels checked");
         assert_eq!(audit.steep_violations, 0, "steep cells must not show grass or soil");
         assert_eq!(audit.walkable_rock_violations, 0, "walkable cells must not show rock");
         assert_eq!(audit.walkable_speck_violations, 0, "walkable cells must not show soil specks");
@@ -1865,6 +2008,91 @@ mod tests {
         assert!(
             audit.steep_dig_checked > 0 && audit.steep_dig_failed == 0,
             "steep dig must find rock all the way down"
+        );
+    }
+
+    #[test]
+    fn cell_surface_block_reuses_cell_corners_and_matches_column_feet() {
+        let shared = base_shared();
+        let mut wg = shared.worldgen();
+        wg.faceted = 1;
+        wg.shape.soil_angle = 35;
+        wg.shape.rock_angle = 50;
+        let map = shared.map().expect("base content has a map");
+        let squares = MapSquares::new(map.clone(), TEST_SEED);
+        let sq = MapSquares::square_of_voxel(-420, 4259);
+        squares.warm(sq);
+        let reference = |built: &BuiltSquare, v: VoxelPos| -> MorkBlockId {
+            if let Some(road) = built.list.tread(&map, i64::from(v.x), i64::from(v.z))
+                && ((i64::from(v.y) + 1) * Q - road.height).abs() <= TREAD_SPREAD * Q
+            {
+                return map.roads[road.kind].surface;
+            }
+            let (feet, _, _) = column_feet(&map, &built.list, TEST_SEED, v.x, v.z);
+            if feet_bore_cut(&feet, v.y) {
+                return wg.rock;
+            }
+            match cell_slope(&wg, &feet) {
+                CellSlope::Grass => wg.surface,
+                CellSlope::Soil => wg.subsoil,
+                CellSlope::Rock => wg.rock,
+            }
+        };
+        let (mut fast_path_cells, mut bore_cells, mut road_cells) = (0usize, 0usize, 0usize);
+        squares
+            .with_square(sq, |built| {
+                for cz in 263..=271 {
+                    for cx in -28..=-22 {
+                        let feet = chunk_feet(&map, built, TEST_SEED, ChunkPos::new(cx, 0, cz));
+                        let (low_x, low_z) = (cx * EDGE as i32, cz * EDGE as i32);
+                        for cell_z in 0..facets::CHUNK_CELLS {
+                            for cell_x in 0..facets::CHUNK_CELLS {
+                                let f00 = cell_x + facets::NODES_A_SIDE * cell_z;
+                                let c_feet = [
+                                    feet[f00],
+                                    feet[f00 + 1],
+                                    feet[f00 + facets::NODES_A_SIDE],
+                                    feet[f00 + facets::NODES_A_SIDE + 1],
+                                ];
+                                let wx = low_x + (cell_x * 4 + 1) as i32;
+                                let wz = low_z + (cell_z * 4 + 1) as i32;
+                                let gy = c_feet[0].ground.div_euclid(Q) as i32;
+                                let near_bore = built.list.cell_near_bore(i64::from(wx), i64::from(wz));
+                                for dy in [-32, -16, -4, 0] {
+                                    let wy = gy + dy;
+                                    let y_low = wy.div_euclid(CELL) * CELL;
+                                    let cell_d = cell_corners_from_feet(&c_feet, y_low);
+                                    let v = VoxelPos::new(wx, wy, wz);
+                                    assert_eq!(
+                                        cell_surface_block(&wg, &map, built, TEST_SEED, v, &cell_d),
+                                        reference(built, v),
+                                        "mismatch at {v:?}"
+                                    );
+                                    if !near_bore {
+                                        fast_path_cells += 1;
+                                    } else if feet_bore_cut(&c_feet, wy) {
+                                        bore_cells += 1;
+                                    }
+                                    if built.list.tread(&map, i64::from(wx), i64::from(wz)).is_some() {
+                                        road_cells += 1;
+                                    }
+                                }
+                                // Saturated corner falls back cleanly to `column_feet`.
+                                let v = VoxelPos::new(wx, gy, wz);
+                                let clamped = [i16::MAX, 0, 0, 0, 0, 0, 0, 0];
+                                assert_eq!(
+                                    cell_surface_block(&wg, &map, built, TEST_SEED, v, &clamped),
+                                    reference(built, v)
+                                );
+                            }
+                        }
+                    }
+                }
+            })
+            .expect("sq warm");
+        assert!(
+            fast_path_cells > 100 && bore_cells > 0 && road_cells > 0,
+            "coverage fast={fast_path_cells} bore={bore_cells} road={road_cells}"
         );
     }
 
@@ -1911,8 +2139,15 @@ mod tests {
         let mut mesher = Mesher::new();
         let (mut fine, mut coarse) = (Vec::new(), Vec::new());
         let g = &chunks[&pos].1;
-        mesher.mesh_faceted(&volume, g, adj, |v| cell_surface_block(wg, map, built, TEST_SEED, v), 0, &mut fine);
-        mesher.mesh_faceted(&volume, g, adj, |v| cell_surface_block(wg, map, built, TEST_SEED, v), 1, &mut coarse);
+        mesher.mesh_faceted(&volume, g, adj, |v, d| cell_surface_block(wg, map, built, TEST_SEED, v, d), 0, &mut fine);
+        mesher.mesh_faceted(
+            &volume,
+            g,
+            adj,
+            |v, d| cell_surface_block(wg, map, built, TEST_SEED, v, d),
+            1,
+            &mut coarse,
+        );
         let fine_facets: Vec<_> = fine.iter().filter(|q| q.is_facet()).map(|q| q.block()).collect();
         let coarse_facets: Vec<_> = coarse.iter().filter(|q| q.is_facet()).map(|q| q.block()).collect();
         assert_eq!(fine_facets, coarse_facets, "fine and coarse facets agree at {pos:?}");

@@ -596,7 +596,7 @@ fn mesh_chunk(pool: &Pool, side: &WorkerSide, session: &Session, mesh: u32, scra
                             &scratch.volume,
                             centre_ground,
                             adj,
-                            |v| ground::cell_surface_block(wg, map, built, seed, v),
+                            |v, d| ground::cell_surface_block(wg, map, built, seed, v, d),
                             job.level as usize,
                             &mut scratch.quads,
                         );
@@ -606,7 +606,7 @@ fn mesh_chunk(pool: &Pool, side: &WorkerSide, session: &Session, mesh: u32, scra
                         &scratch.volume,
                         centre_ground,
                         adj,
-                        |_| default_surface,
+                        |_, _| default_surface,
                         job.level as usize,
                         &mut scratch.quads,
                     );

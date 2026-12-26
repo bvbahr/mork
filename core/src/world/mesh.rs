@@ -500,8 +500,8 @@ impl<S: Store> Mesher<S> {
 
     /// Meshes the centre chunk of `volume`, lit, on faceted ground `ground` (with its six
     /// face-adjacent neighbours `adj` in `-x, +x, -y, +y, -z, +z` order) into `out`, which it
-    /// clears first. `surface_at(voxel)` supplies the voxel's own 2 m cell surface block for
-    /// natural slivers whose owner is unloaded, air, or in an adjacent 2 m cell.
+    /// clears first. `surface_at(voxel, cell_depths)` supplies the voxel's own 2 m cell surface
+    /// block lazily for natural slivers whose owner is unloaded, air, or in an adjacent 2 m cell.
     ///
     /// `level` is `0` for fine voxels or `1..=COARSE_LEVELS` for coarse buildings while natural
     /// facets stay at cell resolution.
@@ -510,7 +510,7 @@ impl<S: Store> Mesher<S> {
         volume: &LightVolume<S>,
         ground: &ChunkGround,
         adj: [Option<&ChunkGround>; 6],
-        surface_at: impl Fn(VoxelPos) -> MorkBlockId,
+        surface_at: impl Fn(VoxelPos, &[i16; 8]) -> MorkBlockId,
         level: usize,
         out: &mut impl Gather<Quad>,
     ) {

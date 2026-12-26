@@ -80,6 +80,32 @@ fn every_role_names_a_block_and_every_shape_is_bounded() {
     );
 }
 
+#[test]
+fn slope_angles_affect_structural_digest_only_when_faceted() {
+    let digest = |wg: &WorldgenContent| {
+        let mut h = crate::identity::IdentityHasher::new();
+        wg.feed_structural(&mut h);
+        h.finish()
+    };
+    let base = base_shared().worldgen.clone();
+    assert!(!base.faceted, "base worldgen is ordinary (non-faceted)");
+    let other_angles =
+        WorldgenContent { shape: MorkShape { soil_angle: 35, rock_angle: 60, ..base.shape }, ..base.clone() };
+    assert_eq!(
+        digest(&base),
+        digest(&other_angles),
+        "ordinary worlds must keep the same structural digest when unused slope angles change"
+    );
+
+    let faceted_base = WorldgenContent { faceted: true, ..base };
+    let faceted_soil =
+        WorldgenContent { shape: MorkShape { soil_angle: 35, ..faceted_base.shape }, ..faceted_base.clone() };
+    let faceted_rock =
+        WorldgenContent { shape: MorkShape { rock_angle: 60, ..faceted_base.shape }, ..faceted_base.clone() };
+    assert_ne!(digest(&faceted_base), digest(&faceted_soil), "faceted digest changes with soil_angle");
+    assert_ne!(digest(&faceted_base), digest(&faceted_rock), "faceted digest changes with rock_angle");
+}
+
 /// A map that names everything a map can, for each rule to break one thing of.
 pub(in crate::content) fn map() -> Value {
     let place = |level_radius, rank| json!({"level_radius": level_radius, "rank": rank, "asks": "a:path"});
