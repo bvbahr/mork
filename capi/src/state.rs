@@ -1434,6 +1434,7 @@ impl CoreApi {
         let started = thread_cpu::used();
         let replica = self.replica.as_ref();
         self.actors.light(|id, incarnation| replica.and_then(|replica| replica.actor_light(id, incarnation)));
+        self.actors.placed_at(replica.map_or(0, Replica::placed_epoch));
         let terrain = drawn_world(replica, self.actors.content());
         let pumped = self.actors.pump(dt, camera, eye, terrain.as_ref());
         if let (MorkResult::Ok, Some(took)) = (pumped, thread_cpu::since(started)) {
