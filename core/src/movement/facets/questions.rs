@@ -50,7 +50,7 @@ pub fn bears(cells: &mut Cells, reach: &Reach, state: &ActorState, ground: &(imp
         MorkMovementMode::Fly => habitus.flight().is_some() || rests(cells, reach, &state.position, ground),
         MorkMovementMode::FlyThrough => habitus.fly_through().is_some() || rests(cells, reach, &state.position, ground),
         MorkMovementMode::Climb => {
-            let next = step_actor(cells, reach, state, MoveInput::neutral(), ground);
+            let next = step_actor(cells, reach, state, MoveInput::neutral(), ground).state;
             next.mode == MorkMovementMode::Climb || rests(cells, reach, &state.position, ground)
         }
     }

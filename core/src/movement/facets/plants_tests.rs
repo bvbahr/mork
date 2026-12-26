@@ -21,7 +21,7 @@ use super::*;
 use crate::content::Toughness;
 use crate::movement::{ActorState, MoveInput};
 use crate::world::map::Q;
-use crate::world::plants::{ColumnPlants, Plant, PlantKind, PlantRules, PlantShape};
+use crate::world::plants::{ColumnPlants, Plant, PlantId, PlantKind, PlantRules, PlantShape};
 use crate::world::{ChunkPos, ColumnPos};
 
 const KIND_ROCK_LOW: u8 = 0;
@@ -29,6 +29,7 @@ const KIND_ROCK_TALL: u8 = 1;
 const KIND_TRUNK: u8 = 2;
 const KIND_BOULDER: u8 = 3;
 const KIND_SNAG: u8 = 4;
+const KIND_ROCK_JUMP: u8 = 5;
 
 const EAST: u16 = 16_384;
 const SOUTH_EAST: u16 = 8_192;
@@ -48,6 +49,8 @@ fn test_plant_rules() -> PlantRules {
             PlantKind { shape: PlantShape::Boulder, radius_mm: 1_500, height_mm: 1_300, tree: false, toughness: t },
             // 4: 0.35 m radius, 2.40 m tall non-flat-top snag
             PlantKind { shape: PlantShape::Snag, radius_mm: 350, height_mm: 2_400, tree: true, toughness: t },
+            // 5: 0.45 m radius, 0.85 m tall jumpable flat-top rock (> 0.60 m step, < jump apex)
+            PlantKind { shape: PlantShape::RockMid, radius_mm: 450, height_mm: 850, tree: false, toughness: t },
         ],
         countries: Vec::new(),
     }
@@ -502,5 +505,178 @@ fn stand_respects_cold_neighbour_and_cross_seam_plants() {
         stand(&mut cells, &reach, 14, 4, 0..16, &ground),
         None,
         "stand must never spawn an actor atop a non-flat-top tree"
+    );
+}
+
+/// Commit 3b: angled / 45-degree radial stop against a trunk reports `blocked_plant = Some(id)`
+/// from both `step_actor` and `step_jumping_actor`, including when both horizontal velocities stay
+/// nonzero during a tangent slide (`velocity[axis] == 0.0` is never required for plants).
+#[test]
+fn diagonal_radial_stop_reports_blocked_plant_with_nonzero_velocities() {
+    let habitus = player();
+    let reach = Reach::of(&habitus, 30, LIMIT);
+    let mut cells = Cells::new(LIMIT);
+
+    let flat = under(|_, _| 4.0);
+    let mut ground = PlantedStore::new(flat);
+    let trunk_id = PlantId::new(ColumnPos::new(0, 0), 0);
+    ground.add_plant(trunk_id.column, usize::from(trunk_id.cell), make_plant(4.0, 4.0, 2.0, 0, KIND_TRUNK));
+
+    // Exact 45-degree radial strike onto a 0.50 m trunk (R = 0.85 m): walker starts right before
+    // the trunk along SOUTH_EAST (+x, +z) and hits the curved cylinder head-on.
+    let diag = 0.85 * std::f32::consts::FRAC_1_SQRT_2;
+    let exact_start = ActorState {
+        position: position([4.0 - diag - 0.05, 2.0, 4.0 - diag - 0.05]),
+        grounded: true,
+        ..ActorState::default()
+    };
+    let mut cur = exact_start;
+    let mut saw_exact = false;
+    for _ in 0..8 {
+        let res = step_jumping_actor(&mut cells, &reach, &cur, ahead(SOUTH_EAST), &ground);
+        assert!(!overlaps(&mut cells, &habitus, &res.state.position, &ground));
+        if res.blocked_plant == Some(trunk_id) {
+            saw_exact = true;
+        }
+        cur = res.state;
+    }
+    assert!(saw_exact, "45-degree radial approach into trunk must report blocked_plant");
+
+    // Slightly off-radial (42-degree) approach: round 1 projects along the cylinder tangent, so
+    // BOTH velocity[0] and velocity[2] stay nonzero while `blocked_plant` still names the trunk.
+    let mut off = ActorState {
+        position: position([4.0 - diag - 0.05, 2.0, 4.0 - diag - 0.01]),
+        grounded: true,
+        ..ActorState::default()
+    };
+    let mut saw_both_nonzero = false;
+    for _ in 0..8 {
+        let res = step_actor(&mut cells, &reach, &off, ahead(SOUTH_EAST), &ground);
+        assert!(!overlaps(&mut cells, &habitus, &res.state.position, &ground));
+        if res.blocked_plant == Some(trunk_id)
+            && res.state.velocity[0].abs() > 1e-4
+            && res.state.velocity[2].abs() > 1e-4
+        {
+            saw_both_nonzero = true;
+            break;
+        }
+        off = res.state;
+    }
+    assert!(
+        saw_both_nonzero,
+        "angled stop on trunk must report blocked_plant even when both velocity[0] and velocity[2] are nonzero"
+    );
+}
+
+/// Commit 3b: jump-probe contact isolation — a succeeded jump over a jumpable rock discards the
+/// `afoot` walk's plant contact (`blocked_plant == None`), and a failed jump probe that hits an
+/// elevated plant never leaks that plant contact into the kept `afoot` result.
+#[test]
+fn jump_probe_contact_isolation() {
+    let habitus = striding(0.35);
+    let reach = Reach::of(&habitus, 30, LIMIT);
+    let mut cells = Cells::new(LIMIT);
+
+    // Part A: 0.85 m jumpable rock (> 0.60 m step_height, < jump apex) at x = 4.0 m.
+    // Walking straight into it sets `blocked_plant = Some(rock)` in `step_actor`, whereas
+    // `step_jumping_actor` clears it with a jump and reports `blocked_plant = None`.
+    let flat = under(|_, _| 4.0);
+    let mut jumpable = PlantedStore::new(flat);
+    let rock_id = PlantId::new(ColumnPos::new(0, 0), 0);
+    jumpable.add_plant(rock_id.column, usize::from(rock_id.cell), make_plant(4.0, 4.0, 2.0, 0, KIND_ROCK_JUMP));
+    // Place walker close enough that one tick's stride meets the rock's front face (x = 4.0 - 0.80 = 3.20 m).
+    let before_rock = ActorState { position: position([3.12, 2.0, 4.0]), grounded: true, ..ActorState::default() };
+    let walked = step_actor(&mut cells, &reach, &before_rock, ahead(EAST), &jumpable);
+    assert_eq!(walked.blocked_plant, Some(rock_id), "walk without jump hits rock side");
+    let jumped = step_jumping_actor(&mut cells, &reach, &before_rock, ahead(EAST), &jumpable);
+    assert!(
+        jumped.state.velocity[1] > 0.0 && !jumped.state.grounded,
+        "step_jumping_actor jumps onto jumpable 0.85 m rock: {:?}",
+        jumped.state
+    );
+    assert_eq!(
+        jumped.blocked_plant, None,
+        "succeeded jump discards the afoot walk's plant contact"
+    );
+
+    // Part B: 1.0 m solid cube wall at vx = 8 (x = 4.0..5.0 m, vy = 4..6) with an elevated trunk
+    // at x = 4.46 m, ground_m = 4.15 m (base_y = 3.90 m > head 3.80 m, edge at x = 3.61 m).
+    // `afoot` stays below base_y and moves 0.05 m to the cube wall (`blocked_plant == None`); the
+    // jump probe lifts clear of the trunk horizontally (3.60 < 3.61), then hits `Face::PlantSide`
+    // after 0.01 m and fails `clears(...)`; `step_jumping_actor` must return `afoot` with `None`.
+    let mut wall_store = under(|_, _| 4.0);
+    fill_cubes(&mut wall_store, [8, 4, 6], [10, 6, 11]);
+    let mut topped_wall = PlantedStore::new(wall_store);
+    topped_wall.add_plant(ColumnPos::new(0, 0), 0, make_plant(4.46, 4.0, 4.15, 0, KIND_TRUNK));
+    let before_wall = ActorState { position: position([3.60, 2.0, 4.0]), grounded: true, ..ActorState::default() };
+    let res = step_jumping_actor(&mut cells, &reach, &before_wall, ahead(EAST), &topped_wall);
+    assert!(res.state.grounded, "trunk atop wall prevents jump clearance so walker stays grounded");
+    assert_eq!(
+        res.blocked_plant, None,
+        "failed jump probe hitting an elevated trunk must never pollute afoot.blocked_plant"
+    );
+}
+
+/// Commit 3b: `Cells::overlaps_box_with_plants`, `Cells::sweep_down_box_with_plants`, and
+/// `ray::cast_plants` handle standing trunks, flat-top rocks, misses, and cold plant columns.
+#[test]
+fn box_with_plants_and_cast_plants() {
+    let mut cells = Cells::new(LIMIT);
+    let flat = under(|_, _| 4.0);
+    let mut ground = PlantedStore::new(flat);
+    let trunk_id = PlantId::new(ColumnPos::new(0, 0), 0);
+    ground.add_plant(trunk_id.column, usize::from(trunk_id.cell), make_plant(4.0, 4.0, 2.0, 0, KIND_TRUNK));
+    let rock_id = PlantId::new(ColumnPos::new(0, 0), 1);
+    ground.add_plant(rock_id.column, usize::from(rock_id.cell), make_plant(6.0, 4.0, 2.0, 0, KIND_ROCK_LOW));
+
+    // Doorway-shaped box at (4.0, 2.0..3.8, 4.0) overlaps the trunk cylinder.
+    let trunk_box = Aabb {
+        low: [4 * METRE - VOXEL / 2, 2 * METRE, 4 * METRE - VOXEL / 2],
+        high: [4 * METRE + VOXEL / 2, 3 * METRE + 4 * VOXEL / 5, 4 * METRE + VOXEL / 2],
+    };
+    cells.gather(&ground, ChunkPos::new(0, 0, 0), &trunk_box).expect("gather trunk box");
+    assert!(cells.overlaps_box_with_plants(&trunk_box), "box overlaps standing trunk");
+
+    // Sweep down onto the 0.44 m low rock at x = 6.0 m hits Face::PlantTop at y = 2.44 m.
+    let above_rock = Aabb {
+        low: [6 * METRE - VOXEL / 2, 3 * METRE, 4 * METRE - VOXEL / 2],
+        high: [6 * METRE + VOXEL / 2, 4 * METRE + VOXEL, 4 * METRE + VOXEL / 2],
+    };
+    let mut sweep_bounds = above_rock;
+    sweep_bounds.low[1] -= 2 * METRE;
+    cells.gather(&ground, ChunkPos::new(0, 0, 0), &sweep_bounds).expect("gather rock box");
+    let drop = cells.sweep_down_box_with_plants(&above_rock, 2 * METRE);
+    assert_eq!(drop.met, Some(Face::PlantTop));
+    let hit_y_m = (above_rock.low[1] + drop.moved) as f64 / f64::from(METRE);
+    assert!((hit_y_m - 2.44).abs() < 0.01, "rock top sweep landed at {hit_y_m} m");
+
+    // Cold neighbouring column marks box overlapped and downward sweep Unread.
+    ground.set_cold(ColumnPos::new(1, 0));
+    let near_seam = Aabb {
+        low: [7 * METRE + VOXEL / 2, 2 * METRE, 4 * METRE - VOXEL / 2],
+        high: [7 * METRE + VOXEL + VOXEL / 2, 3 * METRE + VOXEL, 4 * METRE + VOXEL / 2],
+    };
+    cells.gather(&ground, ChunkPos::new(0, 0, 0), &near_seam).expect("gather seam");
+    assert!(cells.overlaps_box_with_plants(&near_seam), "cold neighbour column blocks box");
+
+    // `ray::cast_plants`: direct hit, lateral miss, cold Unheld, and nearer warm hit beats distant cold.
+    let from = position([1.0, 2.8, 4.0]);
+    match ray::cast_plants(&from, [i16::MAX, 0, 0], 10.0, &ground) {
+        ray::PlantCast::Hit(hit) => {
+            assert_eq!(hit.id, trunk_id, "warm trunk at 2.5 m beats distant cold column (1, 0) at 7.0 m");
+            assert!((hit.distance - 2.5).abs() < 0.01, "expected 2.5 m hit distance, got {}", hit.distance);
+        }
+        other => panic!("expected Hit on nearer warm trunk before cold column, got {other:?}"),
+    }
+    let offset_from = position([1.0, 2.8, 4.65]);
+    assert_eq!(
+        ray::cast_plants(&offset_from, [i16::MAX, 0, 0], 5.0, &ground),
+        ray::PlantCast::Miss,
+        "ray 0.65 m offset from 0.50 m trunk misses"
+    );
+    assert_eq!(
+        ray::cast_plants(&offset_from, [i16::MAX, 0, 0], 8.0, &ground),
+        ray::PlantCast::Unheld,
+        "ray reaching cold column (1, 0) returns Unheld"
     );
 }

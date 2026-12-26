@@ -391,6 +391,7 @@ fn pushed_target_with(
         in_sight,
         reset_sample: false,
         held: false,
+        blocked_plant: None,
     };
     arena.sim.bash_target(&stepped, Blocked, 10)
 }
@@ -1201,6 +1202,7 @@ fn stuck_states(arena: &mut Arena, mob: ActorHandle, place: [f32; 3], in_sight: 
             in_sight,
             reset_sample,
             held,
+            blocked_plant: None,
         };
         arena.sim.hunter_state(mob, &stepped, 30)
     })
@@ -2136,6 +2138,7 @@ fn check_faceted_sliver_toughness(
         in_sight: false,
         reset_sample: false,
         held: false,
+        blocked_plant: None,
     };
     assert_eq!(arena.sim.bash_target(&stepped_cliff, Blocked, 10), Some(owner));
     let in_sight_cliff = Stepped {
@@ -2171,7 +2174,11 @@ fn check_faceted_way_down(arena: &mut Arena, z_kind: u8, dirt: MorkBlockId) {
     assert!(frac_y > 0.05 && frac_y < 0.95, "fixture stands mid-voxel on slope (frac_y={frac_y})");
     let buried_below = mid_actor.position.moved([0.0, -2.0, 0.0]).expect("in world");
     let mut found_closed = Vec::new();
-    between(&z_habitus, &mid_actor.position, &buried_below, &arena.sim.residency, Some(&mut cells), |v| {
+    let mut facet = super::super::states::FacetQuery {
+        cells: &mut cells,
+        ground: crate::sim::FacetGround::bare(&arena.sim.residency),
+    };
+    between(&z_habitus, &mid_actor.position, &buried_below, &arena.sim.residency, Some(&mut facet), |v| {
         found_closed.push(v);
     });
     assert!(!found_closed.is_empty(), "closed faceted slope at mid-voxel height must report bearing voxels");
@@ -2182,7 +2189,7 @@ fn check_faceted_way_down(arena: &mut Arena, z_kind: u8, dirt: MorkBlockId) {
             &mid_actor,
             &buried_below,
             &arena.sim.residency,
-            Some(&mut cells),
+            Some(&mut facet),
         )
         .forward,
         0,
@@ -2196,7 +2203,7 @@ fn check_faceted_way_down(arena: &mut Arena, z_kind: u8, dirt: MorkBlockId) {
             &mid_actor,
             &buried_below,
             &arena.sim.residency,
-            Some(&mut cells),
+            Some(&mut facet),
         )
         .forward,
         0,
@@ -2217,6 +2224,10 @@ fn check_faceted_way_down(arena: &mut Arena, z_kind: u8, dirt: MorkBlockId) {
         ..ActorState::default()
     };
     let pit_place = MorkPosition { chunk: [0, 0, 0], offset: [3.05, 2.5, 4.25] };
+    let mut facet = super::super::states::FacetQuery {
+        cells: &mut cells,
+        ground: crate::sim::FacetGround::bare(&arena.sim.residency),
+    };
     assert_ne!(
         super::super::states::straight_to_remembered(
             &z_habitus,
@@ -2224,7 +2235,7 @@ fn check_faceted_way_down(arena: &mut Arena, z_kind: u8, dirt: MorkBlockId) {
             &rim_actor,
             &pit_place,
             &arena.sim.residency,
-            Some(&mut cells),
+            Some(&mut facet),
         )
         .forward,
         0,
@@ -2238,7 +2249,7 @@ fn check_faceted_way_down(arena: &mut Arena, z_kind: u8, dirt: MorkBlockId) {
             &rim_actor,
             &pit_place,
             &arena.sim.residency,
-            Some(&mut cells),
+            Some(&mut facet),
         )
         .forward,
         0,

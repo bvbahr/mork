@@ -53,7 +53,7 @@ use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use crate::ServerOptions;
 use crate::actors::{
     Actor, ActorHandle, ActorTable, Done, Interest, NoSlot, Reach, Stance, rejoin_state, rejoin_state_faceted,
-    spawn_mob_state, spawn_mob_state_faceted, spawn_state, spawn_state_faceted,
+    restore_mob_state_faceted, spawn_mob_state, spawn_mob_state_faceted, spawn_state, spawn_state_faceted,
 };
 use crate::block::Shared;
 use crate::characters::{CharacterId, Characters, Placed};
@@ -505,15 +505,56 @@ impl Sim {
     }
 }
 
-/// Zero-allocation faceted ground + standing plants view for player movement in [`Sim::step_player`].
-struct PlayerFacetGround<'a> {
-    residency: &'a Residency,
-    squares: Option<&'a MapSquares>,
-    rules: Option<&'a PlantRules>,
-    removals: &'a PlantRemovalStore,
+/// Synthetic standing-plant override used only by server unit tests to build exact flat-ground
+/// obstacle geometry (`DESIGN-obstacles.md` §2 case 2) without slope noise.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(crate) struct TestPlants<'a> {
+    pub(crate) rules: &'a PlantRules,
+    pub(crate) col: ColumnPos,
+    pub(crate) plants: ColumnPlants,
 }
 
-impl facets::Ground for PlayerFacetGround<'_> {
+/// Zero-allocation faceted ground + standing plants view for player and mob stepping and queries
+/// on resident chunks.
+pub(crate) struct FacetGround<'a> {
+    residency: &'a Residency,
+    squares: Option<&'a MapSquares>,
+    pub(crate) rules: Option<&'a PlantRules>,
+    removals: Option<&'a PlantRemovalStore>,
+    #[cfg(test)]
+    test_plants: Option<TestPlants<'a>>,
+}
+
+impl<'a> FacetGround<'a> {
+    pub(crate) fn new(
+        residency: &'a Residency,
+        store: &'a ChunkStore,
+        rules: Option<&'a PlantRules>,
+        removals: &'a PlantRemovalStore,
+    ) -> Self {
+        Self {
+            residency,
+            squares: store.squares(),
+            rules,
+            removals: Some(removals),
+            #[cfg(test)]
+            test_plants: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bare(residency: &'a Residency) -> Self {
+        Self { residency, squares: None, rules: None, removals: None, test_plants: None }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_test_plants(residency: &'a Residency, test: TestPlants<'a>) -> Self {
+        Self { residency, squares: None, rules: Some(test.rules), removals: None, test_plants: Some(test) }
+    }
+}
+
+impl facets::Ground for FacetGround<'_> {
     fn chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
         self.residency.chunk_ground(at)
     }
@@ -526,16 +567,20 @@ impl facets::Ground for PlayerFacetGround<'_> {
         if !at.in_chunk_world() {
             return Some(ColumnPlants::EMPTY);
         }
+        #[cfg(test)]
+        if let Some(test) = self.test_plants {
+            return Some(if at == test.col { test.plants } else { ColumnPlants::EMPTY });
+        }
         let (Some(squares), Some(rules)) = (self.squares, self.rules) else {
             return Some(ColumnPlants::EMPTY);
         };
-        let mask = self.removals.mask(at);
+        let mask = self.removals.map_or(0, |removals| removals.mask(at));
         let sq = MapSquares::square_of(at.key());
         squares.with_square(sq, |built| ColumnPlants::of(squares.map(), rules, &built.list, squares.seed(), at, mask))
     }
 }
 
-impl Ladders for PlayerFacetGround<'_> {
+impl Ladders for FacetGround<'_> {
     fn ladder(&self, voxel: [i32; 3]) -> Option<mork_core::world::block::Facing> {
         self.residency.ladder(voxel)
     }
@@ -561,6 +606,8 @@ pub(crate) struct Sim {
     column_digests: [ColumnDigest; MAX_DIGESTS],
     /// Preallocated, persisted record of removed plants on faceted worlds (0 bytes when non-faceted).
     plant_removals: PlantRemovalStore,
+    /// Shared standing-plant rules when faceted worldgen carries plants (`None` otherwise).
+    plants: Option<Arc<PlantRules>>,
     /// How many answers have been dispatched, which is the order they go out in.
     dispatched: u64,
     actors: ActorTable,
@@ -662,6 +709,7 @@ impl Sim {
             herds: herds::Herds::of(content, &options.herd_table),
             store,
             plant_removals,
+            plants: options.plants.clone(),
             sky: SkyStore::new(world.terrain_seed, worldgen, *blocks, edited),
             generator: Generator::new(),
             clients: (0..content.capacity.players).map(|_| Client::new(most, input_room)).collect(),
@@ -777,13 +825,22 @@ impl Sim {
             herds.restore(&image.herds);
         }
         for mob in &image.mobs {
-            let restored = |habitus: &MorkHabitus, _: &ChunkStore| {
-                let velocity = if faceted {
-                    facets::held_to_speeds(habitus, mob.state.velocity)
+            let reach = self.facet_reaches.get(usize::from(mob.kind)).copied().flatten();
+            let restored = |habitus: &MorkHabitus, store: &ChunkStore, removals: &PlantRemovalStore| {
+                if faceted {
+                    let reach = reach.expect("validated mob kind has facet reach");
+                    Ok(restore_mob_state_faceted(
+                        mob.state,
+                        &reach,
+                        store,
+                        &shared.options.blocks,
+                        shared.options.plants.as_deref(),
+                        Some(removals),
+                    ))
                 } else {
-                    held_to_speeds(habitus, mob.state.velocity)
-                };
-                Ok(ActorState { velocity, ..mob.state })
+                    let velocity = held_to_speeds(habitus, mob.state.velocity);
+                    Ok(ActorState { velocity, ..mob.state })
+                }
             };
             self.register_mob(shared, mob.kind, mob.herd, restored).map_err(|why| {
                 std::io::Error::new(
@@ -1244,12 +1301,13 @@ impl Sim {
     ) -> bool {
         let flies_through = habitus.fly_through().is_some() && state.mode == MorkMovementMode::FlyThrough;
         if self.store.worldgen().is_faceted() {
-            let inside = !flies_through
-                && facets::overlaps_solid(&mut self.facet_cells, habitus, &state.position, &self.residency);
+            let ground = FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+            let inside =
+                !flies_through && facets::overlaps_solid(&mut self.facet_cells, habitus, &state.position, &ground);
             let was = std::mem::replace(&mut self.mobs.with_way(handle).expect("mob exists").1.look, inside);
             if was && !inside {
                 let reach = self.facet_reaches[usize::from(kind)].expect("mob kind has facet reach");
-                if !facets::bears(&mut self.facet_cells, &reach, state, &self.residency) {
+                if !facets::bears(&mut self.facet_cells, &reach, state, &ground) {
                     state.grounded = false;
                 }
             }
@@ -1286,19 +1344,23 @@ impl Sim {
             shared.stats.mob_hunting();
             reset_sample |= self.pursuing(handle, kind, habitus, &state, &mut intent, target.last_seen);
         }
-        let (stepped, tried) = if self.store.worldgen().is_faceted() {
+        let (stepped, blocked_plant, tried) = if self.store.worldgen().is_faceted() {
             let reach = self.facet_reaches[usize::from(kind)].expect("mob kind has facet reach");
-            let next = if held {
-                ActorState { yaw: intent.yaw, pitch: intent.pitch, ..reduced::in_a_block(&state) }
+            let ground = FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+            let (next, blocked_plant) = if held {
+                (ActorState { yaw: intent.yaw, pitch: intent.pitch, ..reduced::in_a_block(&state) }, None)
             } else if target.is_some() && intent.forward > 0 {
-                facets::step_jumping_actor(&mut self.facet_cells, &reach, &state, intent, &self.residency)
+                let res = facets::step_jumping_actor(&mut self.facet_cells, &reach, &state, intent, &ground);
+                (res.state, res.blocked_plant)
             } else {
-                facets::step_actor(&mut self.facet_cells, &reach, &state, intent, &self.residency)
+                let res = facets::step_actor(&mut self.facet_cells, &reach, &state, intent, &ground);
+                (res.state, res.blocked_plant)
             };
-            (next, facets::tried(&reach, &state, intent))
+            (next, blocked_plant, facets::tried(&reach, &state, intent))
         } else {
             (
                 stepped_or_held(held, habitus, self.step_seconds, &state, intent, &self.residency),
+                None,
                 walking(habitus, self.step_seconds, &state, intent),
             )
         };
@@ -1315,6 +1377,7 @@ impl Sim {
             in_sight: senses.seen.is_some(),
             reset_sample,
             held,
+            blocked_plant,
         };
         let mob_state = self.hunter_state(handle, &stepped, shared.options.content.tick_hz);
         self.note_obstructions(shared, tick, handle, mob_state, &stepped);
@@ -1358,7 +1421,10 @@ impl Sim {
             // A target within reach is stood before, whatever route there is; beyond reach, cap a routed step by the
             // distance-only braking wish so a navigator neither snaps back to full speed near reach nor stalls beneath
             // an overhead target.
-            let facet_cells = self.store.worldgen().is_faceted().then_some(&mut self.facet_cells);
+            let ground =
+                FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+            let mut facet_query = states::FacetQuery { cells: &mut self.facet_cells, ground };
+            let facet = self.store.worldgen().is_faceted().then_some(&mut facet_query);
             states::steer_seen(
                 habitus,
                 arrive_m(),
@@ -1366,7 +1432,7 @@ impl Sim {
                 state,
                 &place,
                 &self.residency,
-                facet_cells,
+                facet,
                 || (!turned).then(|| routed(&mut self.navigation, &self.residency, kind, handle.id, state)).flatten(),
             )
         } else if let Some(hunt) = hunt.as_mut()
@@ -1395,9 +1461,12 @@ impl Sim {
                     MoveInput { yaw: state.yaw, ..MoveInput::default() }
                 } else {
                     let goal = target.last_seen;
-                    let facet_cells = self.store.worldgen().is_faceted().then_some(&mut self.facet_cells);
+                    let ground =
+                        FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+                    let mut facet_query = states::FacetQuery { cells: &mut self.facet_cells, ground };
+                    let facet = self.store.worldgen().is_faceted().then_some(&mut facet_query);
                     let straight =
-                        states::straight_to_remembered(habitus, arrive_m(), state, &goal, &self.residency, facet_cells);
+                        states::straight_to_remembered(habitus, arrive_m(), state, &goal, &self.residency, facet);
                     routed(&mut self.navigation, &self.residency, kind, handle.id, state).unwrap_or(straight)
                 }
             }
@@ -1438,6 +1507,8 @@ impl Sim {
             let routes = self.navigation.as_ref().filter(|routes| routes.navigates(kind));
             let door = self.mobs.door_mut(handle);
             let was_holding = door.is_holding();
+            let facet_ground =
+                FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
             *intent = spacing.separated(kind, handle.id, state, wish, |kind_spacing| {
                 routes.map_or_else(
                     || {
@@ -1449,7 +1520,7 @@ impl Sim {
                                 state,
                                 (wish, &place),
                                 door,
-                                (&mut self.facet_cells, &self.residency),
+                                (&mut self.facet_cells, &facet_ground),
                             )
                         } else {
                             to_a_door(
@@ -1682,10 +1753,19 @@ impl Sim {
         let mut position = MorkPosition::default();
         let faceted = self.store.worldgen().is_faceted();
         let reach = self.facet_reaches.get(usize::from(kind)).copied().flatten();
-        let handle = self.register_mob(shared, kind, None, |habitus, store| {
+        let handle = self.register_mob(shared, kind, None, |habitus, store, removals| {
             let (state, work) = if faceted {
                 let reach = reach.expect("validated mob kind has facet reach");
-                spawn_mob_state_faceted(x, z, heading_deg, &reach, store, &shared.options.blocks)
+                spawn_mob_state_faceted(
+                    x,
+                    z,
+                    heading_deg,
+                    &reach,
+                    store,
+                    &shared.options.blocks,
+                    shared.options.plants.as_deref(),
+                    Some(removals),
+                )
             } else {
                 spawn_mob_state(x, z, heading_deg, habitus, store, &shared.options.blocks)
             };
@@ -1702,7 +1782,7 @@ impl Sim {
         shared: &Shared,
         kind: u8,
         herd: Option<herds::HerdId>,
-        place: impl FnOnce(&MorkHabitus, &ChunkStore) -> Result<ActorState, SpawnMobError>,
+        place: impl FnOnce(&MorkHabitus, &ChunkStore, &PlantRemovalStore) -> Result<ActorState, SpawnMobError>,
     ) -> Result<ActorHandle, SpawnMobError> {
         let options = &shared.options;
         let habitus = options.mob_habitus(kind)?;
@@ -1719,7 +1799,7 @@ impl Sim {
                 }
             });
         }
-        let state = place(habitus, &self.store)?;
+        let state = place(habitus, &self.store, &self.plant_removals)?;
         let handle = self.actors.spawn(Actor::new(kind, state)).expect("the slot found before the place is still free");
         let wander = options.wander_table.of(kind).map(|wander| {
             let params = WanderParams::new(wander, habitus, options.content.tick_hz);
@@ -2271,14 +2351,9 @@ impl Sim {
         let asked = self.clients[seat].pilot.asked();
         let stepped = if self.store.worldgen().is_faceted() {
             let reach = self.facet_reaches[usize::from(kind)].expect("player kind has facet reach");
-            let ground = PlayerFacetGround {
-                residency: &self.residency,
-                squares: shared.squares.as_ref(),
-                rules: shared.options.plants.as_deref(),
-                removals: &self.plant_removals,
-            };
+            let ground = FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
             let mode = facets::stepping_mode(&mut self.facet_cells, habitus, &state, asked, &ground);
-            facets::step_actor(&mut self.facet_cells, &reach, &ActorState { mode, ..state }, due.intent, &ground)
+            facets::step_actor(&mut self.facet_cells, &reach, &ActorState { mode, ..state }, due.intent, &ground).state
         } else {
             let mode = stepping_mode(habitus, &state, asked, &self.residency);
             step(habitus, self.step_seconds, &ActorState { mode, ..state }, due.intent, &self.residency)
@@ -2994,6 +3069,9 @@ mod pack;
 
 #[cfg(test)]
 mod passive;
+
+#[cfg(test)]
+mod plants_tests;
 
 #[cfg(test)]
 mod pursuit;

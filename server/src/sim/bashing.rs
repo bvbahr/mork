@@ -33,10 +33,10 @@ use crate::block::Shared;
 use crate::residency::Residency;
 use crate::stats::{EditCause, MobState};
 
-use super::Sim;
+use super::{FacetGround, Sim};
 use super::damage::{Damage, Hit};
 use super::states::{
-    Stepped, WallProbe, at_reach, between, in_line, probe_ahead_faceted, solids_in, stopped_towards,
+    FacetQuery, Stepped, WallProbe, at_reach, between, in_line, probe_ahead_faceted, solids_in, stopped_towards,
     wall_solids_from_probe,
 };
 
@@ -118,7 +118,7 @@ enum HitWay {
 fn way_to_hit(
     stepped: &Stepped<'_>,
     ground: &Residency,
-    mut facet_cells: Option<&mut facets::Cells>,
+    mut facet: Option<&mut FacetQuery<'_>>,
 ) -> Option<HitWay> {
     let toward = stepped.after.position.to(&stepped.place);
     let enough = stepped.hunt.arrive_m.min(toward[0].abs().max(toward[2].abs()));
@@ -129,11 +129,10 @@ fn way_to_hit(
         if !(off > 0.0 && off >= enough && farthest.as_ref().is_none_or(|(held, _)| off > *held)) {
             continue;
         }
-        if let Some(cells) = facet_cells.as_deref_mut() {
+        if let Some(facet) = facet.as_deref_mut() {
             let sign = if delta_axis >= 0.0 { 1 } else { -1 };
-            let probe =
-                probe_ahead_faceted(cells, stepped.habitus, &stepped.after.position, axis, sign * VOXEL, ground);
-            if matches!(probe, WallProbe::Blocked { .. }) {
+            let probe = probe_ahead_faceted(facet, stepped.habitus, &stepped.after.position, axis, sign * VOXEL);
+            if matches!(probe, WallProbe::Blocked { plant: false, .. }) {
                 farthest = Some((off, HitWay::Faceted { axis, sign, probe }));
             }
         } else if overlaps_solid(stepped.habitus, &there, ground) {
@@ -298,22 +297,24 @@ impl Sim {
                 best = Some(candidate);
             }
         };
-        let facet_cells = faceted.then_some(&mut self.facet_cells);
+        let facet_ground = FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+        let mut facet_query = FacetQuery { cells: &mut self.facet_cells, ground: facet_ground };
+        let facet = faceted.then_some(&mut facet_query);
         if stepped.held {
-            solids_in(stepped.habitus, &stepped.after.position, ground, facet_cells, &mut offer);
+            solids_in(stepped.habitus, &stepped.after.position, ground, facet, &mut offer);
         } else if state == MobState::UnderOrOver {
             let offer = |[x, y, z]: [i32; 3]| offer(VoxelPos::new(x, y, z));
-            between(stepped.habitus, &stepped.after.position, &stepped.place, ground, facet_cells, offer);
+            between(stepped.habitus, &stepped.after.position, &stepped.place, ground, facet, offer);
         } else if let Some(at) = at_reach(stepped)
             .then(|| in_line(stepped.habitus, &stepped.after, &stepped.place, ground, faceted))
             .flatten()
         {
             offer(at);
-        } else if let Some(way) = way_to_hit(stepped, ground, faceted.then_some(&mut self.facet_cells)) {
+        } else if let Some(way) = way_to_hit(stepped, ground, facet) {
             match way {
                 HitWay::Voxel(there) => solids_in(stepped.habitus, &there, ground, None, &mut offer),
                 HitWay::Faceted { axis, sign, probe } => {
-                    wall_solids_from_probe(&mut self.facet_cells, probe, axis, sign, ground, &mut offer);
+                    wall_solids_from_probe(facet_query.cells, probe, axis, sign, ground, &mut offer);
                 }
             }
         }

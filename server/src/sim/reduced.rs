@@ -27,10 +27,11 @@ use mork_core::world::block::{Facing, MorkBlockTable};
 use mork_core::world::chunk::{Blocks, air};
 use mork_core::world::coords::{EDGE, MAX_Y, MIN_Y, VOXEL_METRES};
 use mork_core::world::ground::{MapSquares, chunk_ground_from, chunk_nodes, generate_map_chunk};
+use mork_core::world::plants::{ColumnPlants, PlantRemovalStore, PlantRules};
 use mork_core::world::store::ChunkStore;
 use mork_core::world::voxel::Voxel;
 use mork_core::world::worldgen::{MorkWorldgen, PointReader};
-use mork_core::world::{ChunkPos, VoxelPos};
+use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use super::Sim;
 use crate::actors::{Actor, ActorHandle};
@@ -77,6 +78,8 @@ struct Read {
 
 /// Maximum non-resident `ChunkGround` entries kept by the reduced tier on faceted worlds.
 const FACET_CACHE_CAP: usize = 64;
+/// Maximum `ColumnPlants` entries kept by the reduced tier on faceted worlds (`DESIGN-obstacles.md` §2).
+const FACET_PLANT_CACHE_CAP: usize = 64;
 
 struct CachedGround {
     pos: ChunkPos,
@@ -86,100 +89,163 @@ struct CachedGround {
     ground: ChunkGround,
 }
 
-/// Result of preparing chunks for a faceted reduced-tier query.
-pub(super) enum Prepared {
-    Ready { chunks_built: u32 },
-    Cold,
+struct CachedPlants {
+    col: ColumnPos,
+    plant_version: u32,
+    plants: ColumnPlants,
 }
 
-/// Faceted-ground cache held by [`Reduced`] on faceted worlds (`None` on non-faceted worlds).
+/// Result of preparing chunks and standing-plant columns for a faceted reduced-tier query.
+pub(super) enum Prepared {
+    Ready { chunks_built: u32, plants_built: u32 },
+    Cold { chunks_built: u32, plants_built: u32 },
+}
+
+/// Faceted-ground and standing-plant cache held by [`Reduced`] on faceted worlds (`None` on non-faceted worlds).
 pub(super) struct ReducedFaceted {
     squares: MapSquares,
     worldgen: MorkWorldgen,
     cache: Vec<CachedGround>,
     cursor: usize,
+    plant_cache: Vec<CachedPlants>,
+    plant_cursor: usize,
     scratch: Box<Blocks>,
 }
 
 impl ReducedFaceted {
     fn new(squares: MapSquares, worldgen: MorkWorldgen) -> Self {
-        Self { squares, worldgen, cache: Vec::with_capacity(FACET_CACHE_CAP), cursor: 0, scratch: air() }
+        Self {
+            squares,
+            worldgen,
+            cache: Vec::with_capacity(FACET_CACHE_CAP),
+            cursor: 0,
+            plant_cache: Vec::with_capacity(FACET_PLANT_CACHE_CAP),
+            plant_cursor: 0,
+            scratch: air(),
+        }
     }
 
-    /// Ensures every in-world chunk in `low..=high` is either resident or cached from a warm
-    /// square without ever blocking. Returns [`Prepared::Cold`] if any needed square is cold
+    /// Ensures every in-world chunk in `low..=high` (unless `held_only`) and every in-world plant
+    /// column in `plant_cols.0..=plant_cols.1` (when `plants` is `Some`) is resident or cached from
+    /// a warm square without ever blocking. Returns [`Prepared::Cold`] if any needed square is cold
     /// (having queued it in `MapSquares`).
+    #[allow(clippy::too_many_arguments, reason = "disjoint sim stores passed without allocating a wrapper")]
     pub(super) fn prepare(
         &mut self,
         low: ChunkPos,
         high: ChunkPos,
+        plant_cols: (ColumnPos, ColumnPos),
         residency: &Residency,
         store: &ChunkStore,
         table: &MorkBlockTable,
+        plants: Option<&PlantRules>,
+        removals: &PlantRemovalStore,
         held_only: bool,
     ) -> Prepared {
-        if held_only {
-            return Prepared::Ready { chunks_built: 0 };
-        }
         #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "chunk edge is 16")]
         let edge = EDGE as i32;
         let mut built_count = 0u32;
+        let mut plants_built = 0u32;
         let mut cold = false;
-        for cy in low.y..=high.y {
-            for cz in low.z..=high.z {
-                for cx in low.x..=high.x {
-                    let pos = ChunkPos::new(cx, cy, cz);
-                    if !pos.in_world() || residency.chunk_ground(pos).is_some() {
-                        continue;
-                    }
-                    let edited_version = store.edited_state(pos).map(|s| s.version);
-                    if self.cache.iter().any(|entry| entry.pos == pos && entry.edited_version == edited_version) {
-                        continue;
-                    }
-                    let sq = MapSquares::square_of(pos);
-                    let low_v = pos.voxel(0);
-                    let built_entry = self.squares.with_square(sq, |built| {
-                        let has_house = built.houses.iter().any(|h| {
-                            h.min[0] < low_v.x + edge
-                                && h.min[0] + h.size[0] > low_v.x
-                                && h.min[1] < low_v.z + edge
-                                && h.min[1] + h.size[1] > low_v.z
+        if !held_only {
+            for cy in low.y..=high.y {
+                for cz in low.z..=high.z {
+                    for cx in low.x..=high.x {
+                        let pos = ChunkPos::new(cx, cy, cz);
+                        if !pos.in_world() || residency.chunk_ground(pos).is_some() {
+                            continue;
+                        }
+                        let edited_version = store.edited_state(pos).map(|s| s.version);
+                        if self.cache.iter().any(|entry| entry.pos == pos && entry.edited_version == edited_version) {
+                            continue;
+                        }
+                        let sq = MapSquares::square_of(pos);
+                        let low_v = pos.voxel(0);
+                        let built_entry = self.squares.with_square(sq, |built| {
+                            let has_house = built.houses.iter().any(|h| {
+                                h.min[0] < low_v.x + edge
+                                    && h.min[0] + h.size[0] > low_v.x
+                                    && h.min[1] < low_v.z + edge
+                                    && h.min[1] + h.size[1] > low_v.z
+                            });
+                            let ground = if store.copy_edited(pos, &mut self.scratch).is_some() {
+                                let nodes = chunk_nodes(self.squares.map(), built, self.squares.seed(), pos);
+                                chunk_ground_from(nodes, &self.scratch, table)
+                            } else if has_house {
+                                generate_map_chunk(
+                                    &self.worldgen,
+                                    table,
+                                    self.squares.map(),
+                                    built,
+                                    self.squares.seed(),
+                                    pos,
+                                    &mut self.scratch,
+                                )
+                            } else {
+                                ChunkGround::new(chunk_nodes(self.squares.map(), built, self.squares.seed(), pos))
+                            };
+                            CachedGround { pos, edited_version, has_house, ground }
                         });
-                        let ground = if store.copy_edited(pos, &mut self.scratch).is_some() {
-                            let nodes = chunk_nodes(self.squares.map(), built, self.squares.seed(), pos);
-                            chunk_ground_from(nodes, &self.scratch, table)
-                        } else if has_house {
-                            generate_map_chunk(
-                                &self.worldgen,
-                                table,
-                                self.squares.map(),
-                                built,
-                                self.squares.seed(),
-                                pos,
-                                &mut self.scratch,
-                            )
-                        } else {
-                            ChunkGround::new(chunk_nodes(self.squares.map(), built, self.squares.seed(), pos))
+                        let Some(entry) = built_entry else {
+                            cold = true;
+                            continue;
                         };
-                        CachedGround { pos, edited_version, has_house, ground }
-                    });
-                    let Some(entry) = built_entry else {
-                        cold = true;
-                        continue;
-                    };
-                    if let Some(slot) = self.cache.iter_mut().find(|existing| existing.pos == pos) {
-                        *slot = entry;
-                    } else if self.cache.len() < FACET_CACHE_CAP {
-                        self.cache.push(entry);
-                    } else {
-                        self.cache[self.cursor] = entry;
-                        self.cursor = (self.cursor + 1) % FACET_CACHE_CAP;
+                        if let Some(slot) = self.cache.iter_mut().find(|existing| existing.pos == pos) {
+                            *slot = entry;
+                        } else if self.cache.len() < FACET_CACHE_CAP {
+                            self.cache.push(entry);
+                        } else {
+                            self.cache[self.cursor] = entry;
+                            self.cursor = (self.cursor + 1) % FACET_CACHE_CAP;
+                        }
+                        built_count += 1;
                     }
-                    built_count += 1;
                 }
             }
         }
-        if cold { Prepared::Cold } else { Prepared::Ready { chunks_built: built_count } }
+        if let Some(rules) = plants {
+            let (p_low, p_high) = plant_cols;
+            for cz in p_low.z..=p_high.z {
+                for cx in p_low.x..=p_high.x {
+                    let col = ColumnPos::new(cx, cz);
+                    if !col.in_chunk_world() {
+                        continue;
+                    }
+                    let plant_version = removals.version(col);
+                    if self
+                        .plant_cache
+                        .iter()
+                        .any(|entry| entry.col == col && entry.plant_version == plant_version)
+                    {
+                        continue;
+                    }
+                    let sq = MapSquares::square_of(col.key());
+                    let mask = removals.mask(col);
+                    let built = self.squares.with_square(sq, |built| {
+                        ColumnPlants::of(self.squares.map(), rules, &built.list, self.squares.seed(), col, mask)
+                    });
+                    let Some(col_plants) = built else {
+                        cold = true;
+                        continue;
+                    };
+                    let entry = CachedPlants { col, plant_version, plants: col_plants };
+                    if let Some(slot) = self.plant_cache.iter_mut().find(|existing| existing.col == col) {
+                        *slot = entry;
+                    } else if self.plant_cache.len() < FACET_PLANT_CACHE_CAP {
+                        self.plant_cache.push(entry);
+                    } else {
+                        self.plant_cache[self.plant_cursor] = entry;
+                        self.plant_cursor = (self.plant_cursor + 1) % FACET_PLANT_CACHE_CAP;
+                    }
+                    plants_built += 1;
+                }
+            }
+        }
+        if cold {
+            Prepared::Cold { chunks_built: built_count, plants_built }
+        } else {
+            Prepared::Ready { chunks_built: built_count, plants_built }
+        }
     }
 
     pub(super) fn view<'a>(
@@ -187,19 +253,30 @@ impl ReducedFaceted {
         residency: &'a Residency,
         store: &'a ChunkStore,
         table: &'a MorkBlockTable,
+        plant_rules: Option<&'a PlantRules>,
         held_only: bool,
     ) -> FacetView<'a> {
-        FacetView { residency, store, table, cache: &self.cache, held_only }
+        FacetView {
+            residency,
+            store,
+            table,
+            cache: &self.cache,
+            plant_rules,
+            plant_cache: &self.plant_cache,
+            held_only,
+        }
     }
 }
 
 /// Borrowed [`facets::Ground`] + [`Ladders`] view over resident chunks and [`ReducedFaceted`]'s
-/// warm-square cache.
+/// warm-square chunk and plant caches.
 pub(super) struct FacetView<'a> {
     residency: &'a Residency,
     store: &'a ChunkStore,
     table: &'a MorkBlockTable,
     cache: &'a [CachedGround],
+    plant_rules: Option<&'a PlantRules>,
+    plant_cache: &'a [CachedPlants],
     held_only: bool,
 }
 
@@ -215,6 +292,20 @@ impl facets::Ground for FacetView<'_> {
             return None;
         }
         self.cache.iter().find(|entry| entry.pos == at).map(|entry| &entry.ground)
+    }
+
+    fn plant_rules(&self) -> Option<&PlantRules> {
+        self.plant_rules
+    }
+
+    fn plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+        if !at.in_chunk_world() {
+            return Some(ColumnPlants::EMPTY);
+        }
+        if self.plant_rules.is_none() {
+            return Some(ColumnPlants::EMPTY);
+        }
+        self.plant_cache.iter().find(|entry| entry.col == at).map(|entry| entry.plants)
     }
 }
 
@@ -725,24 +816,35 @@ impl Sim {
         let step_box = self.step_boxes[usize::from(actor.kind)].expect("mob kind has step box");
         let habitus = reach.habitus();
         let (low, high) = step_box.chunks(&actor.state.position);
+        let plant_cols = step_box.plant_columns(&actor.state.position);
         let held_only = allowance == Allowance::Held;
+        let plants = self.plants.as_deref();
         let faceted = self.reduced.faceted.as_mut().expect("faceted world carries ReducedFaceted");
-        let chunks_built =
-            match faceted.prepare(low, high, &self.residency, &self.store, &shared.options.blocks, held_only) {
-                Prepared::Cold => {
-                    shared.jobs.wake_one();
-                    return 0;
-                }
-                Prepared::Ready { chunks_built } => chunks_built,
-            };
-        let view = faceted.view(&self.residency, &self.store, &shared.options.blocks, held_only);
+        let (chunks_built, plants_built) = match faceted.prepare(
+            low,
+            high,
+            plant_cols,
+            &self.residency,
+            &self.store,
+            &shared.options.blocks,
+            plants,
+            &self.plant_removals,
+            held_only,
+        ) {
+            Prepared::Cold { .. } => {
+                shared.jobs.wake_one();
+                return 0;
+            }
+            Prepared::Ready { chunks_built, plants_built } => (chunks_built, plants_built),
+        };
+        let view = faceted.view(&self.residency, &self.store, &shared.options.blocks, plants, held_only);
         let input = no_input(&actor.state);
         let look = self.mobs.with_way(handle).expect("mob exists").1.look;
         let stuck = look && facets::overlaps_solid(&mut self.facet_cells, habitus, &actor.state.position, &view);
         let stepped = if stuck {
             in_a_block(&actor.state)
         } else {
-            facets::step_actor(&mut self.facet_cells, &reach, &actor.state, input, &view)
+            facets::step_actor(&mut self.facet_cells, &reach, &actor.state, input, &view).state
         };
         let after = if stuck {
             Tier::Standing { ask_at: self.ran + ASK_AGAIN_TICKS, allowance: Allowance::Turn }
@@ -761,7 +863,7 @@ impl Sim {
             actor.state = stepped;
             served.falls += u64::from(!stuck);
         }
-        (chunks_built * 16).clamp(1, SERVE_READS)
+        (chunks_built * 16 + plants_built * 4).clamp(1, SERVE_READS)
     }
 
     /// Faceted-ground [`Self::turn_mob`]: verifies bearing/overlap against `ChunkGround` (promoting
@@ -782,25 +884,36 @@ impl Sim {
         let ran = self.ran;
         let held_only = allowance == Allowance::Held;
         let (low, high) = step_box.chunks(&actor.state.position);
+        let plant_cols = step_box.plant_columns(&actor.state.position);
+        let plants = self.plants.as_deref();
         let faceted = self.reduced.faceted.as_mut().expect("faceted world carries ReducedFaceted");
-        let mut chunks_built =
-            match faceted.prepare(low, high, &self.residency, &self.store, &shared.options.blocks, held_only) {
-                Prepared::Cold => {
-                    shared.jobs.wake_one();
-                    if let Some((mob, _)) = self.mobs.with_way(handle) {
-                        mob.tier = Tier::Standing { ask_at: ran + 1, allowance };
-                    }
-                    return 0;
+        let (mut chunks_built, mut plants_built) = match faceted.prepare(
+            low,
+            high,
+            plant_cols,
+            &self.residency,
+            &self.store,
+            &shared.options.blocks,
+            plants,
+            &self.plant_removals,
+            held_only,
+        ) {
+            Prepared::Cold { .. } => {
+                shared.jobs.wake_one();
+                if let Some((mob, _)) = self.mobs.with_way(handle) {
+                    mob.tier = Tier::Standing { ask_at: ran + 1, allowance };
                 }
-                Prepared::Ready { chunks_built } => chunks_built,
-            };
+                return 0;
+            }
+            Prepared::Ready { chunks_built, plants_built } => (chunks_built, plants_built),
+        };
         let (mob, way) = self.mobs.with_way(handle).expect("mob exists");
         let ready = mob.ready;
         let verify = ready || !way.checked;
         way.drop_places();
         let mut state = actor.state;
         let check = if verify {
-            let view = faceted.view(&self.residency, &self.store, &shared.options.blocks, held_only);
+            let view = faceted.view(&self.residency, &self.store, &shared.options.blocks, plants, held_only);
             check_standing_faceted(&mut self.facet_cells, &reach, &state, &view)
         } else {
             GroundCheck::Clear
@@ -831,7 +944,7 @@ impl Sim {
                 let walks = allowance == Allowance::Turn && state.mode == MorkMovementMode::Walk;
                 let next = if walks {
                     let hunt = shared.options.hunt_table.of(actor.kind);
-                    let (next_ticks, walked_built, hit_cold) = walk::clear_faceted(
+                    let (next_ticks, walked_built, walked_plants, hit_cold) = walk::clear_faceted(
                         mob,
                         way,
                         &reach,
@@ -845,8 +958,11 @@ impl Sim {
                         &self.residency,
                         &self.store,
                         &shared.options.blocks,
+                        plants,
+                        &self.plant_removals,
                     );
                     chunks_built += walked_built;
+                    plants_built += walked_plants;
                     if hit_cold {
                         shared.jobs.wake_one();
                     }
@@ -863,7 +979,7 @@ impl Sim {
         if let Some(actor) = self.actors.get_mut(handle) {
             actor.state = state;
         }
-        (chunks_built * 16).clamp(1, SERVE_READS)
+        (chunks_built * 16 + plants_built * 4).clamp(1, SERVE_READS)
     }
 }
 

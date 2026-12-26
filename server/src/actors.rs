@@ -584,6 +584,7 @@ pub(crate) fn spawn_state_at_faceted(
 }
 
 /// Faceted-ground equivalent of [`spawn_mob_state`].
+#[allow(clippy::too_many_arguments, reason = "discrete spawn parameters mirror spawn_state_at_faceted")]
 pub(crate) fn spawn_mob_state_faceted(
     x: i32,
     z: i32,
@@ -591,14 +592,110 @@ pub(crate) fn spawn_mob_state_faceted(
     reach: &facets::Reach,
     world: &ChunkStore,
     table: &MorkBlockTable,
+    plants: Option<&PlantRules>,
+    removals: Option<&PlantRemovalStore>,
 ) -> (Option<ActorState>, SearchTally) {
-    let search = search_columns_faceted(0, reach.habitus());
-    // Mobs ignore standing plants until commit 3b.
-    let (mut state, tally) = spawn_state_at_faceted(x, z, search, Ground::Seed, reach, world, table, None, None);
+    let mut search = search_columns_faceted(0, reach.habitus());
+    if plants.is_some() {
+        search = search.max(facets::reach_columns(reach.habitus()) + facets::R_PLANT_MAX / facets::VOXEL + 1);
+    }
+    let (mut state, tally) = spawn_state_at_faceted(x, z, search, Ground::Seed, reach, world, table, plants, removals);
     if let Some(ref mut s) = state {
         s.yaw = yaw_from_radians(heading_deg.to_radians());
     }
     (state, tally)
+}
+
+/// Whether an actor of `habitus` at `position` overlaps any standing (unremoved) plant cylinder.
+/// Uses the exact same integer circle-vs-cylinder rule as `facets::Cells::overlaps_actor` without
+/// inspecting terrain blocks, so saved mobs inside placed blocks or mid-air stay untouched.
+fn overlaps_standing_plant(
+    habitus: &MorkHabitus,
+    position: &MorkPosition,
+    world: &ChunkStore,
+    plants: Option<&PlantRules>,
+    removals: Option<&PlantRemovalStore>,
+) -> bool {
+    let (Some(squares), Some(rules)) = (world.squares(), plants) else {
+        return false;
+    };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "chunk edge is 16 voxels")]
+    let chunk_u: i32 = mork_core::world::coords::EDGE as i32 * facets::VOXEL;
+    let body_box = facets::BodyBox::new(habitus.radius, habitus.height);
+    let radius = body_box.radius;
+    let body = body_box.at(facets::feet_of(position));
+    let bx = i32::midpoint(body.low[0], body.high[0]);
+    let bz = i32::midpoint(body.low[2], body.high[2]);
+    let x_first = body.low[0].saturating_sub(facets::R_PLANT_MAX).div_euclid(chunk_u);
+    let x_last = (body.high[0].saturating_add(facets::R_PLANT_MAX) - 1).div_euclid(chunk_u);
+    let z_first = body.low[2].saturating_sub(facets::R_PLANT_MAX).div_euclid(chunk_u);
+    let z_last = (body.high[2].saturating_add(facets::R_PLANT_MAX) - 1).div_euclid(chunk_u);
+    let ox = i64::from(position.chunk[0]) * i64::from(chunk_u);
+    let oy = i64::from(position.chunk[1]) * i64::from(chunk_u);
+    let oz = i64::from(position.chunk[2]) * i64::from(chunk_u);
+    for cz in z_first..=z_last {
+        for cx in x_first..=x_last {
+            let (Some(wx), Some(wz)) = (position.chunk[0].checked_add(cx), position.chunk[2].checked_add(cz)) else {
+                continue;
+            };
+            let col = ColumnPos::new(wx, wz);
+            if !col.in_chunk_world() {
+                continue;
+            }
+            let sq = MapSquares::square_of(col.key());
+            if squares.with_square(sq, |_| ()).is_none() {
+                squares.warm(sq);
+            }
+            let mask = removals.map_or(0, |r| r.mask(col));
+            let col_plants = squares
+                .with_square(sq, |built| ColumnPlants::of(squares.map(), rules, &built.list, squares.seed(), col, mask))
+                .expect("square was warmed");
+            for (_, plant) in col_plants.iter(col) {
+                let kind = rules.kind(plant.kind);
+                let base_y = plant.base_y_units(kind) - oy;
+                let top_y = plant.top_y_units(kind) - oy;
+                if i64::from(body.low[1]) >= top_y || i64::from(body.high[1]) <= base_y {
+                    continue;
+                }
+                let [px, pz] = plant.centre_units();
+                let dx = i128::from(bx) - i128::from(px - ox);
+                let dz = i128::from(bz) - i128::from(pz - oz);
+                let sum = i128::from(radius) + i128::from(kind.radius_units());
+                if dx * dx + dz * dz < sum * sum {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Restores a saved mob's state on faceted ground (`DESIGN-obstacles.md` §2 case 4): removal masks
+/// are already loaded before this runs, so a mob whose saved place overlaps a still-standing plant
+/// is relocated to a clear standing spot before registration while any other saved mob keeps its
+/// exact saved position and clamped velocity.
+pub(crate) fn restore_mob_state_faceted(
+    saved: ActorState,
+    reach: &facets::Reach,
+    world: &ChunkStore,
+    table: &MorkBlockTable,
+    plants: Option<&PlantRules>,
+    removals: Option<&PlantRemovalStore>,
+) -> ActorState {
+    let habitus = reach.habitus();
+    let velocity = facets::held_to_speeds(habitus, saved.velocity);
+    if !overlaps_standing_plant(habitus, &saved.position, world, plants, removals) {
+        return ActorState { velocity, ..saved };
+    }
+    let search = search_columns_faceted(0, habitus)
+        .max(facets::reach_columns(habitus) + facets::R_PLANT_MAX / facets::VOXEL + 1);
+    let [vx, _, vz] = saved.position.voxel();
+    let found = iter::once(0)
+        .chain((1..=search).flat_map(|d| [d, -d]))
+        .find_map(|dz| {
+            spawn_state_at_faceted(vx, vz.saturating_add(dz), search, Ground::Whole, reach, world, table, plants, removals).0
+        });
+    found.map_or(ActorState { velocity, ..saved }, |stood| ActorState { yaw: saved.yaw, pitch: saved.pitch, ..stood })
 }
 
 /// Faceted-ground equivalent of [`spawn_state`].

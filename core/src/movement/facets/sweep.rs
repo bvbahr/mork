@@ -183,6 +183,88 @@ impl Cells {
         false
     }
 
+    /// Whether the rectangular region `region` shares volume with solid ground, any gathered plant
+    /// cylinder (exact box-vs-cylinder `i128` distance), or any cold/unheld plant column. Used by
+    /// `DoorProbe::column_free` / `rect_free` where the query is an arbitrary doorway box rather
+    /// than an actor circle.
+    #[must_use]
+    pub fn overlaps_box_with_plants(&self, region: &Aabb) -> bool {
+        if self.overlaps_ground(region) {
+            return true;
+        }
+        if self.plant_len == 0 && self.unread_plant_len == 0 && !self.plants_overflow {
+            return false;
+        }
+        if self.plants_overflow {
+            return true;
+        }
+        for col in &self.unread_plant_cols[..self.unread_plant_len] {
+            if region.high[0] > col.low[0]
+                && region.low[0] < col.high[0]
+                && region.high[2] > col.low[1]
+                && region.low[2] < col.high[1]
+            {
+                return true;
+            }
+        }
+        let low = [region.low[0], region.low[2]];
+        let high = [region.high[0], region.high[2]];
+        for plant in &self.plants[..self.plant_len] {
+            if region.low[1] >= plant.top_y || region.high[1] <= plant.base_y {
+                continue;
+            }
+            let r = i128::from(plant.radius);
+            if point_rect_dist_sq([plant.cx, plant.cz], low, high) < r * r {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Downward sweep of rectangular slab `region` by `drop > 0` against both solid ground and
+    /// gathered plant tops (box-vs-cylinder), used by `DoorProbe::rect_free`.
+    #[must_use]
+    pub fn sweep_down_box_with_plants(&self, region: &Aabb, drop: i32) -> Sweep {
+        if drop <= 0 {
+            return Sweep { moved: 0, met: None };
+        }
+        let mut nearest = self.sweep_ground_nearest(region, Axis::Y, -drop);
+        if self.plant_len == 0 && self.unread_plant_len == 0 && !self.plants_overflow {
+            return Sweep { moved: -nearest.distance, met: nearest.met.map(|(_, face)| face) };
+        }
+        if self.plants_overflow {
+            nearest.take(self.limit, 0, Face::Unread);
+            return Sweep { moved: -nearest.distance, met: nearest.met.map(|(_, face)| face) };
+        }
+        for col in &self.unread_plant_cols[..self.unread_plant_len] {
+            if region.high[0] > col.low[0]
+                && region.low[0] < col.high[0]
+                && region.high[2] > col.low[1]
+                && region.low[2] < col.high[1]
+            {
+                nearest.take(self.limit, 0, Face::Unread);
+            }
+        }
+        let low = [region.low[0], region.low[2]];
+        let high = [region.high[0], region.high[2]];
+        let face = region.low[1];
+        for plant in &self.plants[..self.plant_len] {
+            if plant.top_y > face || plant.base_y >= face {
+                continue;
+            }
+            let dist = face - plant.top_y;
+            if dist >= drop {
+                continue;
+            }
+            let r = i128::from(plant.radius);
+            if point_rect_dist_sq([plant.cx, plant.cz], low, high) < r * r {
+                let hit_face = if plant.flat_top { Face::PlantTop } else { Face::PlantSide(plant.id, [0, 0]) };
+                nearest.take(self.limit, dist, hit_face);
+            }
+        }
+        Sweep { moved: -nearest.distance, met: nearest.met.map(|(_, face)| face) }
+    }
+
     /// Which of `regions`, a bit each, the ground shares volume with, told by one walk over the cells they lie in.
     /// One that reaches past what may be read is told as filled.
     #[must_use]

@@ -65,7 +65,7 @@ fn assert_stays_if_clear_and_borne(
         return false;
     }
     let state = ActorState { position: pos, grounded: true, ..ActorState::default() };
-    let next = step_actor(cells, reach, &state, MoveInput::neutral(), scene);
+    let next = step_actor(cells, reach, &state, MoveInput::neutral(), scene).state;
     assert_eq!(cells.outside(), 0, "{label}: step read outside reach");
     assert_eq!(next.position, state.position, "{label}: clear and borne body moved from {state:?} to {next:?}");
     assert!(
@@ -93,7 +93,7 @@ fn check_gullies_and_wedges(cells: &mut Cells, reach: &Reach, r: &mut Rng) -> u3
             assert!(!overlaps_solid(cells, habitus, &start, &gully), "gully drop must start clear");
             let mut s = ActorState { position: start, ..ActorState::default() };
             for _ in 0..60 {
-                s = step_actor(cells, reach, &s, MoveInput::neutral(), &gully);
+                s = step_actor(cells, reach, &s, MoveInput::neutral(), &gully).state;
                 if s.grounded {
                     break;
                 }
@@ -118,7 +118,7 @@ fn check_gullies_and_wedges(cells: &mut Cells, reach: &Reach, r: &mut Rng) -> u3
         assert!(!overlaps_solid(cells, habitus, &start, &wedge), "wedge drop must start clear");
         let mut s = ActorState { position: start, ..ActorState::default() };
         for _ in 0..60 {
-            s = step_actor(cells, reach, &s, MoveInput::neutral(), &wedge);
+            s = step_actor(cells, reach, &s, MoveInput::neutral(), &wedge).state;
             if s.grounded {
                 break;
             }
@@ -202,7 +202,8 @@ fn clear_and_borne_bodies_stay_in_the_next_step() {
         &ActorState { position: on_steep, grounded: true, ..ActorState::default() },
         MoveInput::neutral(),
         &steep,
-    );
+    )
+    .state;
     assert!(
         !slid.grounded && metres(&slid)[1] < metres(&ActorState { position: on_steep, ..ActorState::default() })[1]
     );

@@ -437,7 +437,8 @@ impl Harness {
             self.server_held.go_quiet(STALE);
             self.server_held.intent()
         };
-        self.server_state = step_actor(&mut self.server_cells, &self.reach, &self.server_state, intent, &self.server);
+        self.server_state =
+            step_actor(&mut self.server_cells, &self.reach, &self.server_state, intent, &self.server).state;
         let base = Base {
             tick,
             state: self.server_state,
@@ -730,7 +731,8 @@ fn cold_or_unready_chunk_on_faceted_world_falls_back_without_cube_step() {
     let mut cells = Cells::new(Limit::walk());
     let reach = Reach::of(&habitus, TICK_HZ, Limit::walk());
     let expected =
-        step_actor(&mut cells, &reach, &start, MoveInput { forward: 127, yaw: EAST, ..MoveInput::neutral() }, &scene);
+        step_actor(&mut cells, &reach, &start, MoveInput { forward: 127, yaw: EAST, ..MoveInput::neutral() }, &scene)
+            .state;
     assert_eq!(predicted, expected, "recovered prediction matches server step_actor bit-for-bit");
 }
 
@@ -1074,7 +1076,8 @@ fn queued_server_edit_updates_faceted_movement_and_aim_before_resident_marks_cat
     let mut server_cells = Cells::new(Limit::walk());
     let mut server_pose = start;
     for _ in 0..6 {
-        server_pose = step_actor(&mut server_cells, &reach, &server_pose, MoveInput::neutral(), &server_scene);
+        server_pose =
+            step_actor(&mut server_cells, &reach, &server_pose, MoveInput::neutral(), &server_scene).state;
     }
     assert!(
         metres_y(&client_pose.position) < start_y - 0.1,

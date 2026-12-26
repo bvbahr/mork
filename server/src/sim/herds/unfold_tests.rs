@@ -1558,13 +1558,30 @@ fn faceted_unfold_uses_faceted_standing_check() {
     let mut cells = facets::Cells::new(Limit::walk());
     for _ in 0..40 {
         let (low, high) = step_box.chunks(&state.position);
+        let plant_cols = step_box.plant_columns(&state.position);
         let faceted = block.sim.reduced.faceted_mut().expect("faceted");
         assert!(matches!(
-            faceted.prepare(low, high, &block.sim.residency, &block.sim.store, &options.blocks, false),
+            faceted.prepare(
+                low,
+                high,
+                plant_cols,
+                &block.sim.residency,
+                &block.sim.store,
+                &options.blocks,
+                options.plants.as_deref(),
+                &block.sim.plant_removals,
+                false,
+            ),
             crate::sim::reduced::Prepared::Ready { .. }
         ));
-        let view = faceted.view(&block.sim.residency, &block.sim.store, &options.blocks, false);
-        state = facets::step_actor(&mut cells, &reach, &state, MoveInput::default(), &view);
+        let view = faceted.view(
+            &block.sim.residency,
+            &block.sim.store,
+            &options.blocks,
+            options.plants.as_deref(),
+            false,
+        );
+        state = facets::step_actor(&mut cells, &reach, &state, MoveInput::default(), &view).state;
         if state.grounded {
             break;
         }
@@ -1572,9 +1589,26 @@ fn faceted_unfold_uses_faceted_standing_check() {
     assert!(state.grounded, "zombie settles onto the ~28° faceted slope");
 
     let (low, high) = step_box.chunks(&state.position);
+    let plant_cols = step_box.plant_columns(&state.position);
     let faceted = block.sim.reduced.faceted_mut().expect("faceted");
-    let _ = faceted.prepare(low, high, &block.sim.residency, &block.sim.store, &options.blocks, false);
-    let view = faceted.view(&block.sim.residency, &block.sim.store, &options.blocks, false);
+    let _ = faceted.prepare(
+        low,
+        high,
+        plant_cols,
+        &block.sim.residency,
+        &block.sim.store,
+        &options.blocks,
+        options.plants.as_deref(),
+        &block.sim.plant_removals,
+        false,
+    );
+    let view = faceted.view(
+        &block.sim.residency,
+        &block.sim.store,
+        &options.blocks,
+        options.plants.as_deref(),
+        false,
+    );
     let mut check = |dy: f32| {
         let moved = ActorState { position: state.position.moved([0.0, dy, 0.0]).expect("in world"), ..state };
         crate::sim::reduced::check_standing_faceted(&mut cells, &reach, &moved, &view)

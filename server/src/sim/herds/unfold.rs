@@ -430,16 +430,28 @@ impl Sim {
             let reach = self.facet_reaches[usize::from(kind)].expect("herd kind has facet reach");
             let step_box = self.step_boxes[usize::from(kind)].expect("herd kind has step box");
             let (low, high) = step_box.chunks(&state.position);
+            let plant_cols = step_box.plant_columns(&state.position);
+            let plants = self.plants.as_deref();
             let faceted = self.reduced.faceted_mut().expect("faceted world carries ReducedFaceted");
-            match faceted.prepare(low, high, &self.residency, &self.store, &shared.options.blocks, false) {
-                Prepared::Cold => {
+            match faceted.prepare(
+                low,
+                high,
+                plant_cols,
+                &self.residency,
+                &self.store,
+                &shared.options.blocks,
+                plants,
+                &self.plant_removals,
+                false,
+            ) {
+                Prepared::Cold { chunks_built, plants_built } => {
                     shared.jobs.wake_one();
-                    (GroundCheck::NoGround, 0)
+                    (GroundCheck::NoGround, (chunks_built * 16 + plants_built * 4).clamp(1, MAX_READS_PER_SPOT))
                 }
-                Prepared::Ready { chunks_built } => {
-                    let view = faceted.view(&self.residency, &self.store, &shared.options.blocks, false);
+                Prepared::Ready { chunks_built, plants_built } => {
+                    let view = faceted.view(&self.residency, &self.store, &shared.options.blocks, plants, false);
                     let verdict = reduced::check_standing_faceted(&mut self.facet_cells, &reach, &state, &view);
-                    (verdict, (chunks_built * 16).clamp(1, MAX_READS_PER_SPOT))
+                    (verdict, (chunks_built * 16 + plants_built * 4).clamp(1, MAX_READS_PER_SPOT))
                 }
             }
         } else {
@@ -461,7 +473,7 @@ impl Sim {
         }
 
         // Atomic register and decrement: a failure leaves the folded count as it was.
-        if self.register_mob(shared, kind, Some(herd_id), |_, _| Ok(state)).is_ok() {
+        if self.register_mob(shared, kind, Some(herd_id), |_, _, _| Ok(state)).is_ok() {
             let herds = self.herds.as_mut().expect("herds present");
             herds.rows[idx].folded -= 1;
             herds.rows[idx].search.spot = spot_search.spot + 1;

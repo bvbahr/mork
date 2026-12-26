@@ -61,8 +61,8 @@ pub use questions::{
 };
 pub use reach::{Ray, Reach, Room, least_speed, walks_on_facets};
 pub use step::{
-    Purpose, Refused, Replay, Watch, feet_of, jump_clears, overlaps, position_of, replay, replay_actor, rests_on, step,
-    step_actor, step_jumping, step_jumping_actor,
+    Purpose, Refused, Replay, StepResult, Watch, feet_of, jump_clears, overlaps, position_of, replay, replay_actor,
+    rests_on, step, step_actor, step_jumping, step_jumping_actor,
 };
 pub use sweep::{Face, Limit, Sweep};
 
