@@ -122,7 +122,8 @@ written down.
 **A stack's mark** says whose it is:
 - *own*: the holder's
 - *entrusted for one job*: it is the giver's. This never wears off. It ends with the job
-- *taken from one person*, since when and by which deed. After content's time it wears off, and the goods are the holder's
+- *taken from one person*, since when and by which deed. After content's time it wears off, and the goods are the
+  holder's
 
 The job and the person belong to the mark. So what is fetched for two jobs is two rows, and so is what was taken from
 two persons. Under one mark a holder has at most one stack of an item: what is taken from the same person later is
@@ -227,13 +228,13 @@ Only persons run by rules hold words. A player remembers for themself.
   only else is there nothing left to do. Whether a job outlasts its person's death as long as the body is there, content
   says too.
 - **The fee is the one agreed.** The job's row has it, so another fee in the content is one for new jobs.
-- **A work** is something being made: it holds what goes in, and runs down its time. Content says for each recipe whether
-  it runs by itself or only while whose it is stays at the spot. If they walk off, or their player leaves, it stands
-  still and keeps the time that is left. Until it is done it can be broken off, and what went in is handed to the spot.
-  After that it waits to be emptied: one exchange, which takes out what went in and brings what was made. If that is
-  refused the work stays as it is. So neither a restart nor a full table makes anything twice, or loses it.
-- **Whose a work is** ends with the person, and then it is nobody's: whoever empties it or breaks it off has the goods as
-  their own. If somebody else does so while it is still a person's, the goods are taken from that person.
+- **A work** is something being made: it holds what goes in, and runs down its time. Content says for each recipe
+  whether it runs by itself or only while whose it is stays at the spot. If they walk off, or their player leaves, it
+  stands still and keeps the time that is left. Until it is done it can be broken off, and what went in is handed to the
+  spot. After that it waits to be emptied: one exchange, which takes out what went in and brings what was made. If that
+  is refused the work stays as it is. So neither a restart nor a full table makes anything twice, or loses it.
+- **Whose a work is** ends with the person, and then it is nobody's: whoever empties it or breaks it off has the goods
+  as their own. If somebody else does so while it is still a person's, the goods are taken from that person.
 - **An allowance** is a bound on trade that content names: which goods or how much money, in how long a time, and which
   holders share it. So one can stand for a shop's day and another for the common purse of several.
 - **Prices are worked out**, from the stock and content's steps, and never saved.
@@ -259,8 +260,8 @@ one tick, by settlements only:
 
 **The body** is the person's row and goes when D-HQ4LCC5R2F3YULII says so: it stays while a player holds its chunk, and
 content's time after that, in game time. The row keeps since when nobody has held the chunk, so a restart neither ends
-that time nor begins it anew. Then what is left on it goes by a named way, and so does the row. No other body ever pushes
-it out.
+that time nor begins it anew. Then what is left on it goes by a named way, and so does the row. No other body ever
+pushes it out.
 
 So a death changes the number of rows not at all, and **room is asked for when somebody comes, never when somebody
 goes**:
@@ -275,10 +276,9 @@ It meets only characters who have hardly played.
 
 A pointer is one of two kinds. One **must hold**, and whatever takes its target away has to deal with it: a stack's
 holder, the job of an entrusted stack, a job's giver, taker and target, a debt's two sides, a claim's person, a word's
-knower and deed, both sides of a regard, the thing somebody travels in, and whose a work is, where it is
-somebody's. The other **may name what is gone**: a deed's
-doer, from whom something was taken, who saw it, and every "deed it came from". The loader refuses a broken one of the
-first kind and leaves the second alone.
+knower and deed, both sides of a regard, the thing somebody travels in, and whose a work is, unless it is nobody's. The
+other **may name what is gone**: a deed's doer, from whom something was taken, who saw it, and every "deed it came
+from". The loader refuses a broken one of the first kind and leaves the second alone.
 
 ## While a player is away
 
@@ -305,9 +305,9 @@ knowing yet is still a player who is there. That task takes the actor out. This 
   counts it, as no path should lead there. Nothing hunts it at its lowest health. Otherwise a crowd would stand round
   it for days.
 - *Leaving in a fight* needs no rule of its own: who pulls the plug can be struck down and robbed, and keeps their life.
-- *It stays exactly where it is.* Others pass through the body, so it bars no way. Nobody can build into its place, which
-  today they could: whoever is near enough to build is near enough for the body to be out. And coming out never moves
-  it. So nothing can shift it out of its room.
+- *It stays exactly where it is.* Others pass through the body, so it bars no way. Nobody can build into its place,
+  which today they could: whoever is near enough to build is near enough for the body to be out. And coming out never
+  moves it. So nothing can shift it out of its room.
 - *What ends by itself still ends.* The exchange asks whether something is left alone, a settlement doesn't: that is
   about being taken from, not about a debt or a job of one's own. No settlement takes anything out of a protected room
   or off an absent character. When a job lapses, its goods stay where they are under another mark. The one exception is
