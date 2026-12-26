@@ -162,8 +162,6 @@ struct Subscription {
 enum Seat {
     Vacant,
     Occupied,
-    /// The client is gone; the seat is free once the generation threads have let go of its answers.
-    Leaving,
 }
 
 /// What came of taking a client's wants in a tick.
@@ -510,6 +508,9 @@ pub(crate) struct Sim {
     sky: SkyStore,
     generator: Generator,
     clients: Box<[Client]>,
+    /// The joins being answered this tick, as (gate, player), in the order the gates were asked: room for every
+    /// gate, read before anything else the tick does.
+    knocks: Vec<(usize, Fingerprint)>,
     /// The changes this tick has made, which each client is told of together.
     edits: TickEdits,
     /// The damage blocks have taken and what hits are dealt by, where a kind bashes.
@@ -608,6 +609,7 @@ impl Sim {
             sky: SkyStore::new(world.terrain_seed, worldgen, *blocks, edited),
             generator: Generator::new(),
             clients: (0..content.capacity.players).map(|_| Client::new(most, input_room)).collect(),
+            knocks: Vec::with_capacity(content.capacity.pending_joins as usize),
             edits: TickEdits::new(edits),
             digests: [ChunkDigest { pos: ChunkPos::new(0, 0, 0), state: ChunkState { version: 0, hash: 0 } };
                 MAX_DIGESTS],
@@ -664,6 +666,7 @@ impl Sim {
     ) -> usize {
         content.capacity.players as usize
             * Client::bytes(Follows::of(content), input_room(content.players.input_lead_ticks))
+            + content.capacity.pending_joins as usize * size_of::<(usize, Fingerprint)>()
             + ChunkStore::bytes(content.world.max_edited_chunks as usize)
             + SkyStore::bytes(content.world.max_edited_chunks as usize)
             + Generator::heap_bytes()
@@ -887,13 +890,15 @@ impl Sim {
         shared.saves.close();
     }
 
-    /// One tick: the operator's requests, the joins, what each client asked, the chunks held
-    /// around the players, the players' steps, and then what each client is told. Clients go in
+    /// One tick: who knocks, the operator's requests, who has left, the joins, what each client asked, the
+    /// chunks held around the players, the players' steps, and then what each client is told. Clients go in
     /// an order that rotates a place each tick, so that none is always last.
     pub(crate) fn run_tick(&mut self, shared: &Shared, tick: u64) {
         self.laps.start(shared.stats.recording_stages());
         self.actors.begin_tick(tick);
+        self.take_knocks(shared, tick);
         self.take_operator_requests(shared);
+        self.depart(shared, tick);
         self.admit_joins(shared, tick);
         let tick_first = shared.options.content.sending.tick_first;
         if tick_first {
@@ -1772,15 +1777,64 @@ impl Sim {
         edit
     }
 
-    /// Answers every join waiting at a gate.
-    fn admit_joins(&mut self, shared: &Shared, tick: u64) {
+    /// Reads who knocks, at every gate, before the tick does anything they could bear on: a gate that does not
+    /// knock here is not looked at again this tick.
+    fn take_knocks(&mut self, shared: &Shared, tick: u64) {
         let gates = shared.gates.len();
         let first = usize::try_from(tick % gates as u64).expect("a gate count fits");
+        self.knocks.clear();
         for turn in 0..gates {
-            let gate = &shared.gates[(first + turn) % gates];
-            if let Some(player) = gate.take() {
-                self.admit(gate, player, shared, tick);
+            let gate = (first + turn) % gates;
+            if let Some(player) = shared.gates[gate].take() {
+                self.knocks.push((gate, player));
             }
+        }
+    }
+
+    /// Frees the seat of every client that is gone, on the tick that sees it gone.
+    fn depart(&mut self, shared: &Shared, tick: u64) {
+        for (seat, lane) in shared.lanes.iter().enumerate() {
+            if self.clients[seat].seat == Seat::Occupied && lane.has_left() {
+                self.vacate_seat(seat, lane, shared, tick);
+            }
+        }
+    }
+
+    /// Keeps the character's place, takes its actor out, lets the character go as of this tick and empties the
+    /// seat and its queues. Nothing waits for a generation thread, whose timing must not decide what happens: an
+    /// answer it still holds is marked dropped, so it is passed on unbuilt or unsent, and `reclaim` takes slot and
+    /// buffer back without learning from it.
+    fn vacate_seat(&mut self, seat: usize, lane: &Lane, shared: &Shared, tick: u64) {
+        let client = &mut self.clients[seat];
+        if let Some(actor) = client.actor.take() {
+            if let (Some(character), Some(left)) = (client.character, self.actors.get(actor)) {
+                self.characters.keep(character, &left.state);
+            }
+            self.actors.despawn(actor);
+        }
+        for slot in &lane.answers {
+            match slot.phase() {
+                Phase::Queued => slot.set_dropped(true),
+                Phase::Deliver | Phase::Done => client.free_answer(slot),
+                Phase::Free => {}
+            }
+        }
+        while lane.outbox.pop().is_some() {}
+        while lane.wants.pop().is_some() {}
+        while lane.inputs.pop().is_some() {}
+        lane.forget_leaving();
+        if let Some(character) = client.character {
+            self.characters.let_go(character, tick);
+        }
+        client.vacate();
+        shared.stats.seat_freed();
+    }
+
+    /// Answers every join read at the gates this tick.
+    fn admit_joins(&mut self, shared: &Shared, tick: u64) {
+        for knock in 0..self.knocks.len() {
+            let (gate, player) = self.knocks[knock];
+            self.admit(&shared.gates[gate], player, shared, tick);
         }
     }
 
@@ -1798,19 +1852,8 @@ impl Sim {
             shared.lanes[playing].supersede();
             return gate.put_back();
         }
-        // `admit_joins` runs before `take_all_asks`, so a seat whose session just called
-        // `lane.leave()` is still `Occupied` with `has_left()` on this tick.
-        let any_leaving = || {
-            self.clients
-                .iter()
-                .enumerate()
-                .any(|(seat, client)| client.seat == Seat::Leaving || shared.lanes[seat].has_left())
-        };
         let mut vacant = self.clients.iter().enumerate().filter(|(_, client)| client.seat == Seat::Vacant);
         let Some((first, _)) = vacant.next() else {
-            if any_leaving() {
-                return gate.put_back();
-            }
             return gate.decline(Full::Seats);
         };
         // A character stands where it was left, in whichever seat; a new one in the first vacant
@@ -1829,16 +1872,13 @@ impl Sim {
             }),
         };
         let Some((seat, state)) = placed else {
-            if any_leaving() {
-                return gate.put_back();
-            }
             return gate.decline(Full::Walled);
         };
         // The slot is looked for before the character is made and taken after it, so that a join
         // that fails on the character never spends a slot's hold on an actor nobody was told of.
         match self.actors.vacancy() {
             Ok(_) => {}
-            // The join waits for the slot's hold to end, as it waits for a seat being left.
+            // The join waits for the slot's hold to end.
             Err(NoSlot::Held) => return gate.put_back(),
             Err(NoSlot::Full) => return gate.decline(Full::Actors),
         }
@@ -1850,12 +1890,7 @@ impl Sim {
                     shared.stats.character_replaced();
                     id
                 }
-                None => {
-                    if any_leaving() {
-                        return gate.put_back();
-                    }
-                    return gate.decline(Full::Characters);
-                }
+                None => return gate.decline(Full::Characters),
             },
         };
         let actor = self
@@ -1922,22 +1957,9 @@ impl Sim {
     /// most its `part`, and the inputs its player is to apply.
     fn take_asks(&mut self, seat: usize, shared: &Shared, tick: u64, part: u32) -> Starts {
         let lane = &shared.lanes[seat];
-        if self.clients[seat].seat == Seat::Occupied && lane.has_left() {
-            self.clients[seat].seat = Seat::Leaving;
-            if let Some(actor) = self.clients[seat].actor.take() {
-                if let (Some(character), Some(left)) = (self.clients[seat].character, self.actors.get(actor)) {
-                    self.characters.keep(character, &left.state);
-                }
-                self.actors.despawn(actor);
-            }
-        }
         let none = Starts { started: 0, wanting: false };
         match self.clients[seat].seat {
             Seat::Vacant => none,
-            Seat::Leaving => {
-                self.release(seat, lane, shared, tick);
-                none
-            }
             Seat::Occupied => {
                 self.reclaim(seat, lane);
                 let started = self.apply_wants(seat, lane, shared, part);
@@ -2384,31 +2406,6 @@ impl Sim {
             lane.wake.notify_one();
         }
     }
-
-    /// Frees the seat once no generation thread holds one of its answers: what is left in the
-    /// seat's queues belongs to a client that is gone, and is dropped, whatever is in the ring.
-    fn release(&mut self, seat: usize, lane: &Lane, shared: &Shared, tick: u64) {
-        let mut building = false;
-        for slot in &lane.answers {
-            match slot.phase() {
-                Phase::Queued => building = true,
-                Phase::Deliver | Phase::Done => self.clients[seat].free_answer(slot),
-                Phase::Free => {}
-            }
-        }
-        if building {
-            return;
-        }
-        while lane.outbox.pop().is_some() {}
-        while lane.wants.pop().is_some() {}
-        while lane.inputs.pop().is_some() {}
-        lane.forget_leaving();
-        if let Some(character) = self.clients[seat].character {
-            self.characters.let_go(character, tick);
-        }
-        self.clients[seat].vacate();
-        shared.stats.seat_freed();
-    }
 }
 
 /// Computes `body`'s per-voxel perceived light into `out` using `scratch`; `world_held` says `out`
@@ -2695,6 +2692,9 @@ mod hunt_floor;
 
 #[cfg(test)]
 mod ladder;
+
+#[cfg(test)]
+mod leaving;
 
 #[cfg(test)]
 mod looks;
@@ -6281,11 +6281,10 @@ mod tests {
         }
     }
 
-    /// A stranger knocking on the tick the sole seat's player leaves waits at the gate instead of
-    /// being declined as full, both while `has_left()` has not yet been seen by `take_asks` and
-    /// while the seat is `Leaving` waiting for an in-flight answer slot.
+    /// A stranger knocking on the tick the sole seat's player leaves takes the seat on that tick, whether or not a
+    /// thread still has an answer of the one gone, which the sim takes back later.
     #[test]
-    fn a_stranger_knocking_on_the_tick_a_player_leaves_waits_for_the_seat_and_is_admitted() {
+    fn a_stranger_knocking_on_the_tick_a_player_leaves_is_let_in_while_a_thread_still_has_an_answer() {
         use std::future::Future;
         use std::pin::pin;
         use std::task::{Context, Poll, Waker};
@@ -6308,33 +6307,23 @@ mod tests {
         step(&mut sim, 1);
         assert!(matches!(answer(&shared.gates[0]), Poll::Ready(Outcome::Admitted { seat: 0, .. })));
 
-        // Hold an answer slot in `Queued` so the seat enters `Seat::Leaving` for one tick before releasing.
+        // A thread has an answer of the player's.
         shared.lanes[0].answers[0].pass_to(Phase::Queued);
         shared.lanes[0].leave();
         assert!(shared.gates[0].claim(Fingerprint([2; 32])));
-
-        // Tick 2: `admit_joins` runs before `take_all_asks`, so seat 0 is still `Occupied` with `has_left()`.
         step(&mut sim, 2);
-        assert_eq!(answer(&shared.gates[0]), Poll::Pending, "stranger must wait at the gate while seat 0 has left");
-        assert!(sim.clients[0].seat == Seat::Leaving);
-
-        // Tick 3: seat 0 is now `Seat::Leaving` with an answer still `Queued`; stranger still waits.
-        step(&mut sim, 3);
-        assert_eq!(answer(&shared.gates[0]), Poll::Pending, "stranger must still wait while seat 0 is Leaving");
-
-        // Once the queued answer finishes, tick 4 frees seat 0 and tick 5 admits the stranger.
-        shared.lanes[0].answers[0].pass_to(Phase::Done);
-        step(&mut sim, 4);
-        assert!(sim.clients[0].seat == Seat::Vacant);
-        step(&mut sim, 5);
         assert!(matches!(answer(&shared.gates[0]), Poll::Ready(Outcome::Admitted { seat: 0, .. })));
+        assert!(shared.lanes[0].answers[0].is_dropped(), "the answer is not the new client's");
+
+        shared.lanes[0].answers[0].pass_to(Phase::Done);
+        step(&mut sim, 3);
+        assert_eq!(shared.lanes[0].answers[0].phase(), Phase::Free, "the slot comes back");
     }
 
-    /// With two seats where one is already vacant and the other's player just left, a stranger
-    /// knocking on that tick waits instead of being declined `Full::Characters` while the leaver's
-    /// replaceable character is still seated.
+    /// With every character's place taken, a stranger knocking on the tick a player leaves takes the place of that
+    /// player's replaceable character on that tick, instead of being declined `Full::Characters`.
     #[test]
-    fn a_stranger_waits_for_a_leaving_replaceable_character_even_with_a_vacant_seat() {
+    fn a_stranger_takes_the_place_of_a_replaceable_character_on_the_tick_its_player_leaves() {
         let options = test_options(|content| {
             content.capacity.players = 2;
             content.capacity.characters = 2;
@@ -6369,26 +6358,10 @@ mod tests {
         shared.lanes[0].leave();
         assert!(shared.gates[0].claim(Fingerprint([3; 32])));
 
-        // Seat 1 is vacant, but Player 2's replaceable character is still seated on leaving seat 0.
         step(&mut sim, leave_tick + 2);
-        assert_eq!(answer(&shared.gates[0]), Poll::Pending, "stranger must wait while seat 0 has left");
-        assert!(sim.clients[0].seat == Seat::Leaving);
-        assert_eq!(sim.actors.iter().count(), 0, "no actor leaked when put back before Full::Characters");
-        let vacancy = sim.actors.vacancy();
-        assert!(vacancy.is_ok(), "a slot is free to take");
-
-        // Still waiting while seat 0 is `Leaving`: the failed attempts spent no slot's hold.
-        step(&mut sim, leave_tick + 3);
-        assert_eq!(answer(&shared.gates[0]), Poll::Pending, "stranger must still wait while seat 0 is Leaving");
-        assert_eq!(sim.actors.iter().count(), 0);
-        assert_eq!(sim.actors.vacancy(), vacancy, "a join that failed on its character held no slot back");
-
-        // Once seat 0 releases, Player 2's character becomes replaceable and the stranger is admitted.
-        shared.lanes[0].answers[0].pass_to(Phase::Done);
-        step(&mut sim, leave_tick + 4);
-        assert!(sim.clients[0].seat == Seat::Vacant);
-        step(&mut sim, leave_tick + 5);
-        assert!(matches!(answer(&shared.gates[0]), Poll::Ready(Outcome::Admitted { .. })));
+        assert!(matches!(answer(&shared.gates[0]), Poll::Ready(Outcome::Admitted { seat: 0, .. })));
+        assert_eq!(sim.characters.find(Fingerprint([2; 32])), None, "the one who left is replaced");
+        assert!(sim.characters.find(Fingerprint([1; 32])).is_some(), "the one kept for good is not");
         assert_eq!(sim.actors.iter().count(), 1);
     }
 
@@ -6442,10 +6415,10 @@ mod tests {
         );
     }
 
-    /// With two seats where the vacant seat is walled and the other's player just left, a stranger
-    /// knocking on that tick waits instead of being declined `Full::Walled`.
+    /// With two seats where the vacant seat is walled and the other's player just left, a stranger knocking on that
+    /// tick takes the seat left, instead of being declined `Full::Walled`.
     #[test]
-    fn a_stranger_waits_for_a_leaving_seat_when_the_vacant_seat_is_walled() {
+    fn a_stranger_takes_the_seat_left_on_that_tick_when_the_vacant_seat_is_walled() {
         let options = test_options(|content| {
             content.capacity.players = 2;
             content.capacity.characters = 2;
@@ -6481,16 +6454,6 @@ mod tests {
         assert!(shared.gates[0].claim(Fingerprint([2; 32])));
 
         step(&mut sim, 2);
-        assert_eq!(answer(&shared.gates[0]), Poll::Pending, "stranger must wait while seat 1 has left");
-        assert!(sim.clients[1].seat == Seat::Leaving);
-
-        step(&mut sim, 3);
-        assert_eq!(answer(&shared.gates[0]), Poll::Pending, "stranger must still wait while seat 1 is Leaving");
-
-        shared.lanes[1].answers[0].pass_to(Phase::Done);
-        step(&mut sim, 4);
-        assert!(sim.clients[1].seat == Seat::Vacant);
-        step(&mut sim, 5);
         assert!(matches!(answer(&shared.gates[0]), Poll::Ready(Outcome::Admitted { seat: 1, .. })));
     }
 }
