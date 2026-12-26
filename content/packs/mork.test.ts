@@ -19,6 +19,7 @@ const block = (
   ramp_length: 0,
   slopes_from: 'any',
   toughness,
+  finish: null,
 });
 const tough = (threshold: number, durability: number) => ({ threshold, durability });
 

@@ -1377,6 +1377,7 @@ mod tests {
             ramp_length: 0,
             slopes_from: super::super::SlopesFrom::Any,
             toughness: None,
+            finish: None,
         };
         let blocks = BlocksContent::try_from(
             [("t:brick", solid), ("t:mist", BlockContent { solid: false, opaque: false, ..solid })]

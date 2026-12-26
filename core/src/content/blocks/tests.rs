@@ -2,8 +2,10 @@ use super::*;
 use crate::content::Content;
 use crate::content::shared::parse_alone;
 use crate::content::tests_support::{base, test_shared};
-use crate::world::block::MORK_BLOCK_KINDS;
-use crate::world::block::{MORK_SHAPE_CUBE, MORK_SHAPE_LADDER_FIRST};
+use crate::world::block::{
+    MAX_DIRT_PERCENT, MAX_FINISH_SPAN, MAX_SLIDE_MM, MAX_TONE_PERCENT, MORK_BLOCK_KINDS, MORK_SHAPE_CUBE,
+    MORK_SHAPE_LADDER_FIRST, MorkFinish,
+};
 use crate::world::light::MAX_LIGHT;
 use crate::world::slope::reach::RampCap;
 
@@ -18,6 +20,7 @@ const CUBE: BlockContent = BlockContent {
     ramp_length: 0,
     slopes_from: SlopesFrom::Any,
     toughness: None,
+    finish: None,
 };
 const LADDER: BlockContent = BlockContent { opaque: false, solid: false, shape: BlockShape::Ladder, ..CUBE };
 
@@ -225,6 +228,7 @@ fn a_ladder_is_neither_solid_nor_opaque() {
             block["shape"] = "ladder".into();
             block["opaque"] = false.into();
             block["solid"] = false.into();
+            block["finish"] = serde_json::Value::Null;
             change(&mut block);
             blocks.insert("t:ladder".to_owned(), block);
         })
@@ -259,6 +263,7 @@ fn the_palette_counts_a_ladders_four_ids() {
             ladder["shape"] = "ladder".into();
             ladder["opaque"] = false.into();
             ladder["solid"] = false.into();
+            ladder["finish"] = serde_json::Value::Null;
             blocks.clear();
             (0..ladders).for_each(|n| _ = blocks.insert(format!("t:l{n}"), ladder.clone()));
             (0..cubes).for_each(|n| _ = blocks.insert(format!("t:c{n}"), block.clone()));
@@ -319,5 +324,177 @@ fn a_ladders_key_is_held_to_the_form_before_its_facings_hide_it() {
     for key in ["t:", ":a", "T:a", "t:a b"] {
         let refused = expanded([(key, LADDER)]);
         assert!(refused.is_err(), "{key} is no <content pack>:<name>");
+    }
+}
+
+fn valid_finish_json() -> serde_json::Value {
+    serde_json::json!({
+        "panel": [1, 2],
+        "rows": [1, 1],
+        "upright": false,
+        "tone_percent": 17,
+        "dirt_colour": [84, 64, 58],
+        "dirt_percent": 25,
+        "slide_mm": 30,
+    })
+}
+
+fn with_opaque_cube(change: impl Fn(&mut serde_json::Value)) -> Result<BlocksContent, String> {
+    with(|blocks| {
+        let mut block = blocks
+            .values()
+            .find(|block| block["opaque"] == true && block["solid"] == true && block["shape"] == "cube")
+            .expect("an opaque solid cube")
+            .clone();
+        change(&mut block);
+        blocks.insert("t:added".to_owned(), block);
+    })
+}
+
+#[test]
+fn a_block_states_its_finish_or_null_and_populates_the_table() {
+    let valid = valid_finish_json();
+    let unsaid = with_opaque_cube(|block| {
+        block.as_object_mut().expect("an object").remove("finish");
+    })
+    .expect_err("omitted finish is refused");
+    assert!(unsaid.contains("missing field `finish`"), "{unsaid}");
+    assert!(with_opaque_cube(|block| block["finish"] = serde_json::Value::Null).is_ok());
+
+    let loaded = with_opaque_cube(|block| block["finish"] = valid.clone()).expect("valid finish loads");
+    let id = loaded.id("t:added").expect("added id");
+    let table = loaded.table();
+    assert_eq!(
+        table.finish(id),
+        MorkFinish {
+            panel: [1, 2],
+            rows: [1, 1],
+            upright: 0,
+            tone_percent: 17,
+            dirt_colour: [84, 64, 58],
+            dirt_percent: 25,
+            slide_mm: 30,
+        }
+    );
+    assert!(table.finish(id).is_stated());
+    assert_eq!(table.validate(), Ok(()));
+
+    // Unknown field inside finish is refused.
+    assert!(
+        with_opaque_cube(|block| {
+            let mut bad = valid.clone();
+            bad["extra"] = 1.into();
+            block["finish"] = bad;
+        })
+        .is_err()
+    );
+
+    // An all-zero finish object is refused (unlike finish: null).
+    let all_zero = serde_json::json!({
+        "panel": [0, 0],
+        "rows": [0, 0],
+        "upright": false,
+        "tone_percent": 0,
+        "dirt_colour": [0, 0, 0],
+        "dirt_percent": 0,
+        "slide_mm": 0,
+    });
+    assert!(
+        with_opaque_cube(|block| block["finish"] = all_zero.clone())
+            .expect_err("all-zero finish object")
+            .contains("finish.panel[0]")
+    );
+}
+
+#[test]
+fn a_finish_is_refused_on_non_cube_blocks_and_outside_its_bounds() {
+    let valid = valid_finish_json();
+    // Non-opaque, non-solid, and ladder blocks refuse a finish with the exact error.
+    for what in ["non-opaque", "non-solid", "ladder"] {
+        let refused = with_opaque_cube(|block| {
+            match what {
+                "non-opaque" => block["opaque"] = false.into(),
+                "non-solid" => block["solid"] = false.into(),
+                _ => {
+                    block["opaque"] = false.into();
+                    block["solid"] = false.into();
+                    block["shape"] = "ladder".into();
+                }
+            }
+            block["finish"] = valid.clone();
+        })
+        .expect_err(what);
+        assert!(refused.ends_with(": finish requires an opaque solid cube"), "{what}: {refused}");
+        assert!(refused.starts_with("block t:added"), "{what}: {refused}");
+    }
+
+    // Extreme legal bounds pass.
+    let extreme = serde_json::json!({
+        "panel": [1, MAX_FINISH_SPAN],
+        "rows": [1, MAX_FINISH_SPAN],
+        "upright": true,
+        "tone_percent": MAX_TONE_PERCENT,
+        "dirt_colour": [255, 0, 128],
+        "dirt_percent": MAX_DIRT_PERCENT,
+        "slide_mm": MAX_SLIDE_MM,
+    });
+    assert!(with_opaque_cube(|block| block["finish"] = extreme.clone()).is_ok());
+
+    // Every bound and lo > hi violation fails naming the block.
+    for (field, value, expected) in [
+        ("panel", serde_json::json!([0, 2]), "finish.panel[0]"),
+        ("panel", serde_json::json!([1, MAX_FINISH_SPAN + 1]), "finish.panel[1]"),
+        ("panel", serde_json::json!([3, 2]), "finish.panel low 3 exceeds high 2"),
+        ("rows", serde_json::json!([0, 1]), "finish.rows[0]"),
+        ("rows", serde_json::json!([1, MAX_FINISH_SPAN + 1]), "finish.rows[1]"),
+        ("rows", serde_json::json!([4, 2]), "finish.rows low 4 exceeds high 2"),
+        ("tone_percent", serde_json::json!(MAX_TONE_PERCENT + 1), "finish.tone_percent"),
+        ("dirt_percent", serde_json::json!(MAX_DIRT_PERCENT + 1), "finish.dirt_percent"),
+        ("slide_mm", serde_json::json!(MAX_SLIDE_MM + 1), "finish.slide_mm"),
+    ] {
+        let refused = with_opaque_cube(|block| {
+            let mut bad = valid.clone();
+            bad[field] = value.clone();
+            block["finish"] = bad;
+        })
+        .expect_err(expected);
+        assert!(refused.starts_with("block t:added: ") && refused.contains(expected), "{field} -> {refused}");
+    }
+}
+
+#[test]
+fn a_blocks_finish_is_tunable_and_every_field_enters_the_full_digest() {
+    let identity = |finish: Option<BlockFinish>| {
+        let blocks = expanded([("t:wall", BlockContent { finish, ..CUBE })]).expect("expands");
+        let (mut structural, mut tuning) = (IdentityHasher::new(), IdentityHasher::new());
+        blocks.feed_structural(&mut structural);
+        blocks.feed_tunable(&mut tuning);
+        (structural.finish(), tuning.finish())
+    };
+    let base_finish = BlockFinish {
+        panel: [1, 2],
+        rows: [1, 1],
+        upright: false,
+        tone_percent: 17,
+        dirt_colour: [84, 64, 58],
+        dirt_percent: 25,
+        slide_mm: 30,
+    };
+    let none = identity(None);
+    let some = identity(Some(base_finish));
+    assert_eq!(some.0, none.0, "adding a finish is not structural");
+    assert_ne!(some.1, none.1, "adding a finish enters the full digest");
+    for tuned in [
+        BlockFinish { panel: [1, 3], ..base_finish },
+        BlockFinish { rows: [1, 2], ..base_finish },
+        BlockFinish { upright: true, ..base_finish },
+        BlockFinish { tone_percent: 18, ..base_finish },
+        BlockFinish { dirt_colour: [85, 64, 58], ..base_finish },
+        BlockFinish { dirt_percent: 26, ..base_finish },
+        BlockFinish { slide_mm: 31, ..base_finish },
+    ] {
+        let id = identity(Some(tuned));
+        assert_eq!(id.0, none.0, "tuning finish preserves structural digest: {tuned:?}");
+        assert_ne!(id.1, some.1, "each finish field enters the full digest: {tuned:?}");
     }
 }

@@ -22,6 +22,15 @@ pub const MORK_BLOCK_KINDS: usize = 64;
 /// signed bits in the mesh quad, so every block's slide shares one step size.
 pub const MAX_SLIDE_MM: u8 = 70;
 
+/// The widest panel or row span a wall finish may name, in blocks: bounded to one chunk's edge.
+pub const MAX_FINISH_SPAN: u8 = 16;
+
+/// The widest panel-to-panel brightness shift a wall finish may name, in percent.
+pub const MAX_TONE_PERCENT: u8 = 50;
+
+/// The highest chance a panel may be soiled, in percent.
+pub const MAX_DIRT_PERCENT: u8 = 100;
+
 /// `MorkBlock::shape` of a cube.
 pub const MORK_SHAPE_CUBE: u8 = 0;
 
@@ -145,6 +154,39 @@ impl MorkFinish {
     pub const fn is_stated(&self) -> bool {
         self.panel[0] != 0
     }
+
+    /// Fails with the reason when a stated finish cannot apply to `block` or breaks any bound.
+    pub fn validate_stated(&self, block: &MorkBlock) -> Result<(), String> {
+        if block.opaque == 0 || block.solid == 0 || block.shape != MORK_SHAPE_CUBE {
+            return Err("finish requires an opaque solid cube".to_owned());
+        }
+        let Self { panel, rows, upright, tone_percent, dirt_colour: _, dirt_percent, slide_mm } = *self;
+        within("finish.panel[0]", panel[0], MAX_FINISH_SPAN)?;
+        within("finish.panel[1]", panel[1], MAX_FINISH_SPAN)?;
+        if panel[0] > panel[1] {
+            return Err(format!("finish.panel low {} exceeds high {}", panel[0], panel[1]));
+        }
+        within("finish.rows[0]", rows[0], MAX_FINISH_SPAN)?;
+        within("finish.rows[1]", rows[1], MAX_FINISH_SPAN)?;
+        if rows[0] > rows[1] {
+            return Err(format!("finish.rows low {} exceeds high {}", rows[0], rows[1]));
+        }
+        if upright > 1 {
+            return Err(format!("finish.upright {upright} is neither 0 nor 1"));
+        }
+        between("finish.tone_percent", tone_percent, 0, MAX_TONE_PERCENT)?;
+        between("finish.dirt_percent", dirt_percent, 0, MAX_DIRT_PERCENT)?;
+        between("finish.slide_mm", slide_mm, 0, MAX_SLIDE_MM)?;
+        Ok(())
+    }
+
+    /// Fails with the reason when the entry is neither all-zero nor a valid stated finish for `block`.
+    pub fn validate(&self, block: &MorkBlock) -> Result<(), String> {
+        if *self == Self::default() {
+            return Ok(());
+        }
+        self.validate_stated(block)
+    }
 }
 
 /// What every block id is, indexed by id: plain data, so that it crosses the C API from the
@@ -173,6 +215,7 @@ impl MorkBlockTable {
     pub fn finish(&self, id: MorkBlockId) -> MorkFinish {
         self.finish[usize::from(id)]
     }
+
     pub fn opaque(&self, id: MorkBlockId) -> bool {
         self.blocks[usize::from(id)].opaque != 0
     }
@@ -217,10 +260,12 @@ impl MorkBlockTable {
         if self.blocks[usize::from(AIR)] != MorkBlock::default() {
             return Err("air must be neither opaque, emitting nor solid".to_owned());
         }
-        self.blocks[..kinds]
-            .iter()
-            .enumerate()
-            .try_for_each(|(id, block)| block.validate().map_err(|why| format!("block {id}: {why}")))
+        if self.finish[usize::from(AIR)] != MorkFinish::default() {
+            return Err("air cannot have a finish".to_owned());
+        }
+        self.blocks[..kinds].iter().zip(&self.finish[..kinds]).enumerate().try_for_each(|(id, (block, finish))| {
+            block.validate().and_then(|()| finish.validate(block)).map_err(|why| format!("block {id}: {why}"))
+        })
     }
 }
 
@@ -284,5 +329,64 @@ mod tests {
         });
         assert!(loose.expect_err("a ramp on a block that is not solid").contains("not solid"));
         assert!(with_stone(|stone| stone.own_slopes = 2).is_err(), "a flag is 0 or 1");
+    }
+
+    #[test]
+    fn a_finish_is_either_all_zero_or_within_its_bounds_on_an_opaque_solid_cube() {
+        let valid = MorkFinish {
+            panel: [1, 2],
+            rows: [1, 1],
+            upright: 0,
+            tone_percent: 17,
+            dirt_colour: [84, 64, 58],
+            dirt_percent: 25,
+            slide_mm: 30,
+        };
+        let check = |block: MorkBlock, finish: MorkFinish| {
+            let mut table = MorkBlockTable { kinds: 2, ..MorkBlockTable::default() };
+            table.blocks[1] = block;
+            table.finish[1] = finish;
+            table.validate()
+        };
+        let cube =
+            MorkBlock { opaque: 1, emission: 0, solid: 1, shape: MORK_SHAPE_CUBE, ramp_length: 0, own_slopes: 0 };
+        assert_eq!(check(cube, MorkFinish::default()), Ok(()));
+        assert_eq!(check(cube, valid), Ok(()));
+        assert!(valid.is_stated() && !MorkFinish::default().is_stated());
+
+        // Half-zero entries (panel[0] == 0 with another field nonzero) are refused.
+        let half_zero = MorkFinish { slide_mm: 10, ..MorkFinish::default() };
+        assert!(!half_zero.is_stated());
+        assert!(check(cube, half_zero).expect_err("half-zero").contains("finish.panel[0]"));
+
+        // Air cannot carry a finish.
+        let mut bad_air = MorkBlockTable::default();
+        bad_air.finish[usize::from(AIR)] = valid;
+        assert_eq!(bad_air.validate(), Err("air cannot have a finish".to_owned()));
+
+        // Non-opaque, non-solid, or ladder blocks cannot carry a finish.
+        for block in [
+            MorkBlock { opaque: 0, ..cube },
+            MorkBlock { solid: 0, ..cube },
+            MorkBlock { opaque: 0, solid: 0, shape: MORK_SHAPE_LADDER_FIRST, ..cube },
+        ] {
+            assert_eq!(check(block, valid), Err("block 1: finish requires an opaque solid cube".to_owned()));
+        }
+
+        // Every numeric bound and ordering check.
+        for bad in [
+            MorkFinish { panel: [0, 2], ..valid },
+            MorkFinish { panel: [1, MAX_FINISH_SPAN + 1], ..valid },
+            MorkFinish { panel: [3, 2], ..valid },
+            MorkFinish { rows: [0, 1], ..valid },
+            MorkFinish { rows: [1, MAX_FINISH_SPAN + 1], ..valid },
+            MorkFinish { rows: [2, 1], ..valid },
+            MorkFinish { upright: 2, ..valid },
+            MorkFinish { tone_percent: MAX_TONE_PERCENT + 1, ..valid },
+            MorkFinish { dirt_percent: MAX_DIRT_PERCENT + 1, ..valid },
+            MorkFinish { slide_mm: MAX_SLIDE_MM + 1, ..valid },
+        ] {
+            assert!(check(cube, bad).is_err(), "{bad:?}");
+        }
     }
 }
