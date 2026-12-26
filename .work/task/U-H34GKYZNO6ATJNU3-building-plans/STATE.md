@@ -20,29 +20,30 @@ Give buildings one source that content writes and everything else reads. The fir
 In:
 - the format, settled on five whole plans and not on an excerpt: storeys, stairs and their openings, doors with hinge and open leaf, ladders with their side, slab, foundation, roof, bulkhead, stretch, looks
 - the loader and its checks, with an example that each one refuses
-- the counting program on the same source: ways through, far cells, faces, pages
-- tested on its own, without a world
+- putting the five plans into `task/playable-ground`'s `ground.rs` once Line A (A1–A4) lands (Commit 5)
+- the counting program on the same source: ways through, far cells, faces, pages (Before main, Commit 6)
 
 Out:
-- laying plans in a world: with the new map's generator
-- doors in use, covers, and what the roof is made of (task/roof-shape)
+- operable doors (`slice/doors`; doorways stand open in the first playable version)
+- covers and slanted-roof blocks laid over the stepped pitched roofs (`task/roof-shape` follow-up)
 
 ## Context & constraints
 - What is settled is in slice/buildings' DESIGN.md: drawn plans, the order of stretch, mirror and turn, the rules for far cells.
 - A mod adds its own plan by the same format, and load names what is wrong with it.
-- The step on facets has no ladders and no step up onto blocks yet (task/facet-body, steps 4b and 5), so the third criterion waits for those.
+- Full faceted-ground stooping-zombie traversal awaits `task/moving-zombie` and exterior entrance steps (`slice/buildings` §3); basic exterior entrance reachability from natural ground is tested in Commit 5.
 
 ## Next
-Design (`DESIGN.md`), build plan (`PLAN.md`), five whole plans, 7 visually inspected drawings, load checks (17/17 negative fixtures), voxel real-step walks (4,346/4,346), `Mesher` counts, and side-by-side chunk-gen benchmark are complete on branch `task/building-plans`. Ready for design review and owner ruling on the 3 taste/scope questions in `DESIGN.md` §9, then coder kickoff on Commit 1–4 for `task/playable-ground`.
+Fix round complete on branch `task/building-plans`, addressing all 11 findings from `/opt/coding/share/mork/building-plans/review.md`. Ready for fix-only review, then coder kickoff on Commits 1–4 (and Commit 5 once `task/playable-ground` Line A A1–A4 lands); 1 owner question remains open in `DESIGN.md` §9 (tall-block roof refuge, built with stairs to last inhabited floor + wood roof deck until ruled).
 
 ## Evidence
-- Shelf deliverables (`gpc21:/opt/coding/share/mork/building-plans`, http://10.11.1.21:8765/_/s/gnpcercsjq): `types.ts`, `buildings.ts`, `buildings.json` (16,658 B compact *counted*), 7 to-scale architectural SVGs + PNGs (`hut`, `house-loft`, `house-two-storey`, `barn`, `shop`, `block-3-storey`, `block-5-storey`), `checks-report.txt`, and `counts-report.txt`.
-- Load validation (`gpc21:/scratch/agent1/mork/building-plans/U-H34GKYZNO6ATJNU3-tool`): 176/176 seed variants validated with 0 errors (`201.59 ms` *measured* unoptimized prototype; `CompiledLibrary::compile` `71.5 µs` *measured*); 17/17 single-fault negative fixtures caught by exact code naming plan, variant and spot.
-- Bit-for-bit expansion & real voxel-step traversal (`mork_core::movement::step @ 30 Hz`, `52.2 ms` *measured*): `CompiledLibrary::fill_chunk == ExpandedVariant::voxel_at` across 50 seed builds; 4,346/4,346 walks PASS (3,744 isolated doors with solid open leaf + 144 gates + 432 stairs + 26 ladder+hatch UP/step-off/return/DOWN, player + upright + stooping `0.7×1.48 m`, aligned `[0,0,0]` & chunk-seam `[14,0,14]`).
-- `Mesher` counts (`counts-report.txt`, *counted*): 376–6,436 vox, 844–11,788 fine quads, 16–229 pages, 0–23 doors (+2 Barn gates), `F1Fill = 0` on all 10 layouts, `F1Strp` `0..130` today → `0` under outer-half rule, `F2Wrng` `4..46`.
-- Chunk-gen benchmark (`gpc21`, `--release`, 41 alternating rounds, `loadavg 55.7..66.4`, *measured*): `CompiledLibrary` `9,702 B (9.47 KiB)` *counted*, `PlacedBuilding` `60 B` *counted*; open+lookup miss `73.23 µs` vs today open `75.60 µs` (`0.97x`, passes `<= 1.05x`); pure lookup+fill `7.10 µs/chunk`; conservative post-terrain overlay `81.90 µs` vs today built `69.53 µs` (`1.18x`, disproving naive overlay and proving `task/playable-ground` must skip terrain sampling on `column_mask`).
+- Shelf deliverables (`gpc21:/opt/coding/share/mork/building-plans`, http://10.11.1.21:8765/_/s/gnpcercsjq): `types.ts` (`MAX_STRETCH_BANDS_PER_AXIS = 2`), `buildings.ts`, `buildings.json` (**35,114 B** pretty as `tools/content` writes it; 16,042 B compact-equiv *counted*; full 8-file base payload **44,266 B** on this branch / **49,340 B** with `worldgen.map` < 65,536 B quarter-cap), **8** to-scale architectural SVGs + PNGs (`hut`, `house-loft`, `house-two-storey`, `barn`, `shop`, `block-3-storey`, `block-4-storey`, `block-5-storey`), `counts-report.txt`, and `report.md`.
+- Load validation (`gpc21:/scratch/agent1/mork/building-plans/target/release/building-plans-tool`): 176/176 seed variants validated with 0 errors (`211.17 ms` *measured* unoptimized prototype; `CompiledLibrary::compile` `66.4 µs` *measured*, `9,156 B` *counted*); 17/17 existing single-fault negative fixtures caught without changing failure reason, plus N18–N20 specified in `PLAN.md` Commit 3 (third stretch band, broken stair flight with working alternate, odd pitched-roof lowest course).
+- Bit-for-bit expansion & real voxel-step traversal (`mork_core::movement::step @ 30 Hz`, `50.8 ms` *measured*): `CompiledLibrary::fill_chunk == ExpandedVariant::voxel_at` across 50 seed builds; **4,448/4,448** walks PASS (3,744 isolated doorways + 144 gates + 540 stairs + 20 ladder+hatch UP/step-off/return/DOWN, player + upright + stooping `0.7×1.48 m`, aligned `[0,0,0]` & chunk-seam `[14,0,14]`).
+- `Mesher` counts (`counts-report.txt`, *counted*): 376–6,446 vox, 844–11,786 fine quads, 16–228 pages, 0–23 doorways (+2 Barn gates), `F1Fill = 0` on all 10 layouts, `F1Strp` `0..130` today → `0` under outer-half rule, `F2Wrng` `4..46`.
+- Note on prototype tool (`U-H34GKYZNO6ATJNU3-tool/src/main.rs` lines 1–275): the prebuilt binary imports `mod draw;` without calling it, so the 8 updated SVGs/PNGs were rendered directly from `buildings.json` via `/scratch/agent1/mork/building-plans/U-H34GKYZNO6ATJNU3-draw.mjs` + headless Chromium and visually inspected.
 
 ## Harvest
-- [ ] decision: update `slice/buildings/DESIGN.md` §1 window breach note for `task/walls-that-hold` (windows in brick/concrete walls use wood aprons `dy=0..1` so hordes breach in 40 blows instead of facing an unbreakable 1 m sill).
+- [ ] decision: update `slice/buildings/DESIGN.md` §1 window breach note for `task/walls-that-hold` (windows in brick/concrete walls use wood sills `dy=0..1`; standing escape requires breaking the wood sill as well as glass).
 - [ ] decision: keep loot `worth` in server-local content (`server.json`), never in shared `buildings.json` (`D-FM5HROUS7T3JWQNK`).
-- [ ] perf: naive post-terrain overlay (`81.90 µs` vs today built `69.53 µs`, `1.18x` on `gpc21`) disproves overlaying after full 3D terrain; `task/playable-ground` must skip terrain sampling inside `column_mask` (pure lookup+fill `7.10 µs/chunk`, open lookup `0.97x`), and load validation must run over compiled `u8` grids (`< 2 ms`) so 632 `mork-server` test processes stay inside the 158 s suite budget; confirm both on quiet measuring host `deb19.lan` / reference machine before main.
+- [ ] decision: pitched roofs build in steps of ordinary blocks in the first playable version and keep their lowest course at an even world height (`(oy + lowest_course_y) % 2 == 0`, with odd `overhang = 1` on 1:1 roofs) so future slanted blocks laid over the same steps align with 1 m coarse slope detection (`/opt/coding/share/mork/roof-shape/report.md`, `06-far-offset.png`).
+- [ ] perf: measure integrated `ground.rs` chunk generation (`BuiltSquare` + `ChunkBuildings` + per-voxel `RampMode::Off` overrides) and printed `SharedContent` load validation time on quiet `deb19.lan` / reference machine before main (Commit 8), rather than extrapolating from legacy `worldgen.rs`.
