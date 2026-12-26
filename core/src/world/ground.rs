@@ -10,13 +10,17 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 
 use super::block::{AIR, MorkBlockId, MorkBlockTable};
+use super::buildings::{CompiledLibrary, ExteriorEntrance, PlacedBuilding, VariantSpec};
 use super::chunk::Blocks;
-use super::coords::{ChunkPos, EDGE, MAX_Y, MIN_Y, VoxelPos, local_index, local_xyz};
+use super::coords::{ChunkPos, EDGE, MAX_Y, MIN_Y, SHIFT, VoxelPos, local_index, local_xyz};
 use super::light::NO_TOP;
-use super::map::{Builder, Foot, List, Map, OnRoad, Q, SQUARE, Square};
+use super::map::{
+    Builder, Foot, LONE_SPOTS, List, LoneSpot, Map, OnRoad, PlaceBuildings, Q, SQUARE, Square, nearest_even_floor,
+};
 use super::voxel::{RampMode, Voxel};
 use super::worldgen::{MorkWorldgen, mix};
-use crate::movement::facets::{self, ChunkGround, Mark};
+use crate::content::Dir;
+use crate::movement::facets::{self, ChunkGround, DoorWalkTarget, Mark};
 
 /// A lattice cell's edge in voxels and the parts of it a voxel's middle is counted in.
 const CELL: i32 = facets::CELL_VOXELS as i32;
@@ -25,14 +29,24 @@ const EIGHTHS: i64 = 8;
 const TREAD_SPREAD: i64 = 3;
 /// Widest half-width of a road tread in voxels.
 const WIDEST: i64 = 7;
-/// Clearance kept between a place building and a road tread's edge in voxels.
+/// Clearance kept between a placed building (including landing and steps) and a road tread's edge in voxels.
 const CLEAR_OF_TREAD: i64 = 4;
-/// Maximum ground height spread under a place building in voxels so its door meets the ground.
-const BUILDING_RISE: i32 = 3;
-/// Salt for stand-in building layout hashes (matches `look_map.rs`).
-const SALT: u64 = 0x6d61_7077_616c_6b00;
-/// Salt for stand-in ceiling lamps (matches `worldgen.rs`).
-const SALT_LAMP: u64 = 10;
+/// Minimum horizontal gap between two placed buildings' full envelopes, in voxels (2 m).
+const BUILDING_GAP: i32 = 4;
+/// Candidate nudges tried per settlement plot before moving on.
+const PLACE_NUDGES: usize = 4;
+/// Maximum vertical steps outside an entrance's 1 m landing (3 m transition at most).
+const MAX_ENTRANCE_STEPS: usize = 6;
+/// Total strips outside an entrance wall: 2-voxel (1 m) flat landing plus up to `MAX_ENTRANCE_STEPS`.
+const MAX_ENTRANCE_STRIPS: usize = 2 + MAX_ENTRANCE_STEPS;
+/// Clear headroom voxels kept above every landing and step strip (2.5 m).
+const STEP_HEADROOM: i32 = 5;
+/// Maximum ground height over (+1.0 m) and under (-2.0 m) a building's walking floor across its footprint.
+const OVER_FLOOR: i64 = 2;
+const UNDER_FLOOR: i64 = 4;
+/// Deterministic salts for settlement building plan and variant draws.
+const SALT_PLACE: u64 = 0x6d61_7062_6c64_0001;
+const SALT_VARIANT: u64 = 0x6d61_7062_6c64_0002;
 /// Axis ordering of the six cell tetrahedra (matches `movement::facets::depth`).
 const FIRST: [usize; 6] = [0, 0, 2, 1, 1, 2];
 const NEXT: [usize; 6] = [1, 2, 0, 0, 2, 1];
@@ -123,128 +137,205 @@ fn column_surface_bounds(feet: &[Foot; 4], lx: usize, lz: usize) -> (i64, i64) {
 /// below, `-x`, `+x`, `-z`, `+z`, above (`look-study`, DESIGN.md, "The ground").
 pub const SLIVER_SIDES: [[i32; 3]; 6] = [[0, -1, 0], [-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1], [0, 1, 0]];
 
-/// Stand-in building placed by a map square (either at a place or from a lone building plot).
+/// Exterior 1 m landing and optional single-voxel steps connecting one ground-storey entrance
+/// to natural ground.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct House {
-    /// Low corner `[x, z]` in world voxels.
-    pub min: [i32; 2],
-    /// Footprint `[width, depth]` in voxels.
-    pub size: [i32; 2],
-    /// Floor slab height `y` in world voxels (ground before the door).
-    pub base: i32,
-    /// Storeys above the ground floor; `0` is a plain single-room shed with no shaft.
-    pub storeys: i32,
-    /// Door side (`0`: `-z`, `1`: `+z`, `2`: `-x`, `3`: `+x`).
-    pub door: u8,
-    /// Deterministic hash for wall material and ceiling lamp selection.
-    pub hash: u64,
+pub struct EntranceAccess {
+    pub outward: Dir,
+    /// World coordinate of the perimeter wall cell along the outward axis.
+    pub wall: i32,
+    /// Inclusive lower world coordinate of the opening span along the lateral axis.
+    pub lat_min: i32,
+    /// Exclusive upper world coordinate of the opening span along the lateral axis.
+    pub lat_max: i32,
+    /// Building ground walking floor `y`, in world voxels.
+    pub floor_y: i32,
+    /// Number of strips outward from `wall` (`2` for landing alone, up to `MAX_ENTRANCE_STRIPS`).
+    pub strip_count: u8,
+    /// Walking floor `y` on each strip (`0` = 1 voxel outside wall, `1` = 2 voxels outside wall, ...).
+    pub strip_walk_y: [i32; MAX_ENTRANCE_STRIPS],
+    pub slab_block: MorkBlockId,
+    pub foundation_block: MorkBlockId,
+    pub foundation_max_depth: u8,
 }
 
-impl House {
-    /// Whether world column `(x, z)` lies inside this house's footprint.
-    pub const fn contains_column(&self, x: i32, z: i32) -> bool {
-        x >= self.min[0] && x < self.min[0] + self.size[0] && z >= self.min[1] && z < self.min[1] + self.size[1]
+impl EntranceAccess {
+    /// Inclusive lower world `[x, y, z]` bound of every voxel this access can emit.
+    #[must_use]
+    pub fn bounds_min(&self) -> [i32; 3] {
+        let count = i32::from(self.strip_count);
+        let min_walk = self.strip_walk_y[..usize::from(self.strip_count)].iter().copied().min().unwrap_or(self.floor_y);
+        let min_y = min_walk - 1 - i32::from(self.foundation_max_depth);
+        match self.outward {
+            Dir::Pz => [self.lat_min, min_y, self.wall + 1],
+            Dir::Nz => [self.lat_min, min_y, self.wall - count],
+            Dir::Px => [self.wall + 1, min_y, self.lat_min],
+            Dir::Nx => [self.wall - count, min_y, self.lat_min],
+        }
     }
 
-    const fn overlaps_chunk(&self, low_x: i32, low_z: i32) -> bool {
-        let edge = EDGE as i32;
-        self.min[0] < low_x + edge
-            && self.min[0] + self.size[0] > low_x
-            && self.min[1] < low_z + edge
-            && self.min[1] + self.size[1] > low_z
+    /// Exclusive upper world `[x, y, z]` bound of every voxel this access can emit.
+    #[must_use]
+    pub fn bounds_max(&self) -> [i32; 3] {
+        let count = i32::from(self.strip_count);
+        let max_walk = self.strip_walk_y[..usize::from(self.strip_count)].iter().copied().max().unwrap_or(self.floor_y);
+        let max_y = max_walk + STEP_HEADROOM;
+        match self.outward {
+            Dir::Pz => [self.lat_max, max_y, self.wall + 1 + count],
+            Dir::Nz => [self.lat_max, max_y, self.wall],
+            Dir::Px => [self.wall + 1 + count, max_y, self.lat_max],
+            Dir::Nx => [self.wall, max_y, self.lat_max],
+        }
     }
 
-    const fn roof(&self, wg: &MorkWorldgen) -> i32 {
-        let storeys = if self.storeys > 1 { self.storeys } else { 1 };
-        self.base + storeys * wg.shape.storey
-    }
-
-    const fn top(&self, wg: &MorkWorldgen) -> i32 {
-        let roof = self.roof(wg);
-        if self.storeys == 0 { roof } else { roof + wg.shape.roof_wall_rise }
-    }
-
-    fn wall(&self, wg: &MorkWorldgen) -> MorkBlockId {
-        let kinds = u64::from(wg.wall_kinds.max(1));
-        wg.walls[((self.hash >> 56) % kinds) as usize]
-    }
-
-    /// Block placed by this house at `v` (assumed inside its XZ footprint), or `None` where it
-    /// leaves natural ground alone.
-    fn block(&self, wg: &MorkWorldgen, seed: u64, v: VoxelPos) -> Option<MorkBlockId> {
-        let roof = self.roof(wg);
-        let top = self.top(wg);
-        if v.y < self.base - wg.shape.foundation || v.y > top {
+    /// Samples one world voxel of this landing/step corridor against column natural ground `col_ground`.
+    #[must_use]
+    pub fn sample(&self, wx: i32, wy: i32, wz: i32, col_ground: i32) -> Option<MorkBlockId> {
+        let (s, lat) = match self.outward {
+            Dir::Pz => (wz - self.wall, wx),
+            Dir::Nz => (self.wall - wz, wx),
+            Dir::Px => (wx - self.wall, wz),
+            Dir::Nx => (self.wall - wx, wz),
+        };
+        if lat < self.lat_min || lat >= self.lat_max || s < 1 || s > i32::from(self.strip_count) {
             return None;
         }
-        let [min_x, min_z] = self.min;
-        let [max_x, max_z] = [min_x + self.size[0], min_z + self.size[1]];
-        let wall = self.wall(wg);
-        let ry = v.y - self.base;
-
-        if self.storeys == 0 {
-            if ry <= 0 || v.y == roof {
-                return Some(wg.slab);
-            }
-            let west = v.x == min_x;
-            let east = v.x == max_x - 1;
-            let low = v.z == min_z;
-            let high = v.z == max_z - 1;
-            if !(west || east || low || high) {
-                return Some(AIR);
-            }
-            let mid = |from: i32, to: i32, at: i32| ((from + to) / 2 - 1..=(from + to) / 2).contains(&at);
-            let in_door = match self.door {
-                0 => low && mid(min_x, max_x, v.x),
-                1 => high && mid(min_x, max_x, v.x),
-                2 => west && mid(min_z, max_z, v.z),
-                _ => east && mid(min_z, max_z, v.z),
-            };
-            return Some(if in_door && ry <= wg.shape.door_height { AIR } else { wall });
+        let idx = (s - 1) as usize;
+        let walk_y = self.strip_walk_y[idx];
+        let prev_y = if idx == 0 { self.floor_y } else { self.strip_walk_y[idx - 1] };
+        let next_y = if idx + 1 < usize::from(self.strip_count) { self.strip_walk_y[idx + 1] } else { walk_y };
+        let clear_top = walk_y.max(prev_y).max(next_y) + STEP_HEADROOM;
+        if wy >= walk_y && wy < clear_top {
+            return Some(AIR);
         }
-
-        if v.y > roof {
-            let in_roof_wall = v.x >= max_x - 3 && v.z >= max_z - 3 && (v.x == max_x - 1 || v.z == max_z - 1);
-            return in_roof_wall.then_some(wall);
+        if wy == walk_y - 1 {
+            return Some(self.slab_block);
         }
-        let in_hatch = (max_x - 3..max_x - 1).contains(&v.x) && (max_z - 3..max_z - 1).contains(&v.z);
-        if ry > 0 && in_hatch {
-            return Some(if v.z == max_z - 2 { wg.ladder } else { AIR });
+        let min_fill = (col_ground - 1).max(walk_y - 1 - i32::from(self.foundation_max_depth));
+        if wy >= min_fill && wy < walk_y - 1 {
+            return Some(self.foundation_block);
         }
-        let storey = wg.shape.storey;
-        if ry < 0 || ry % storey == 0 {
-            return Some(wg.slab);
-        }
-        let on_x = v.x == min_x || v.x == max_x - 1;
-        let on_z = v.z == min_z || v.z == max_z - 1;
-        let in_storey = ry % storey;
-        if on_x || on_z {
-            if on_x && on_z {
-                return Some(wall);
-            }
-            let along = if on_x { v.z - min_z } else { v.x - min_x };
-            let door_x = (min_x + max_x) / 2;
-            if v.z == min_z && (1..=wg.shape.door_height).contains(&ry) && (door_x - 1..=door_x).contains(&v.x) {
-                return Some(AIR);
-            }
-            if (3..=5).contains(&in_storey) && along % 4 != 0 && along % 4 != 3 {
-                return Some(wg.window);
-            }
-            return Some(wall);
-        }
-        let centre = v.x == (min_x + max_x) / 2 && v.z == (min_z + max_z) / 2;
-        if centre && in_storey == storey - 1 && mix(seed, SALT_LAMP, self.hash as i32, ry / storey, 0) & 1 == 0 {
-            return Some(wg.lamp);
-        }
-        Some(AIR)
+        None
     }
 }
 
-/// One built map square: its fixed-size map `List` paired with its deterministic stand-in houses.
+/// One placed building in a built map square: its compact [`PlacedBuilding`] paired with the
+/// exterior landing/step accesses for its ground-storey entrances and their combined 3D envelope.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuiltBuilding {
+    pub placed: PlacedBuilding,
+    pub accesses: Vec<EntranceAccess>,
+    /// Inclusive lower world `[x, y, z]` bound covering walls, overhang, max foundation, landings, and steps.
+    pub bounds_min: [i32; 3],
+    /// Exclusive upper world `[x, y, z]` bound covering roof peak, landings, and steps.
+    pub bounds_max: [i32; 3],
+}
+
+impl BuiltBuilding {
+    /// Builds a placed building and computes the tight 3D envelope covering both `placed` and `accesses`.
+    #[must_use]
+    pub fn new(placed: PlacedBuilding, accesses: Vec<EntranceAccess>) -> Self {
+        let mut bounds_min = placed.bounds_min();
+        let mut bounds_max = placed.bounds_max();
+        for access in &accesses {
+            let amin = access.bounds_min();
+            let amax = access.bounds_max();
+            for axis in 0..3 {
+                bounds_min[axis] = bounds_min[axis].min(amin[axis]);
+                bounds_max[axis] = bounds_max[axis].max(amax[axis]);
+            }
+        }
+        Self { placed, accesses, bounds_min, bounds_max }
+    }
+
+    /// Whether world column `(wx, wz)` lies inside this building's horizontal envelope (including
+    /// overhang, landings, and steps).
+    #[must_use]
+    pub const fn contains_column(&self, wx: i32, wz: i32) -> bool {
+        wx >= self.bounds_min[0] && wx < self.bounds_max[0] && wz >= self.bounds_min[2] && wz < self.bounds_max[2]
+    }
+
+    /// Whether this building's 3D envelope overlaps chunk `pos`.
+    #[must_use]
+    pub const fn overlaps_chunk(&self, pos: ChunkPos) -> bool {
+        let x0 = (pos.x as i64) << SHIFT;
+        let y0 = (pos.y as i64) << SHIFT;
+        let z0 = (pos.z as i64) << SHIFT;
+        let edge = EDGE as i64;
+        (self.bounds_min[0] as i64) < x0 + edge
+            && (self.bounds_max[0] as i64) > x0
+            && (self.bounds_min[1] as i64) < y0 + edge
+            && (self.bounds_max[1] as i64) > y0
+            && (self.bounds_min[2] as i64) < z0 + edge
+            && (self.bounds_max[2] as i64) > z0
+    }
+
+    /// Whether this building's horizontal envelope comes within `gap` voxels of `other`'s.
+    #[must_use]
+    pub const fn overlaps_xz_padded(&self, other: &Self, gap: i32) -> bool {
+        let g = gap as i64;
+        (self.bounds_min[0] as i64) < (other.bounds_max[0] as i64) + g
+            && (other.bounds_min[0] as i64) < (self.bounds_max[0] as i64) + g
+            && (self.bounds_min[2] as i64) < (other.bounds_max[2] as i64) + g
+            && (other.bounds_min[2] as i64) < (self.bounds_max[2] as i64) + g
+    }
+
+    /// Highest inclusive world `y` in this building's envelope.
+    #[must_use]
+    pub const fn top_y(&self) -> i32 {
+        self.bounds_max[1] - 1
+    }
+
+    /// Samples one world voxel `(wx, wy, wz)` of this building and its exterior accesses against
+    /// column natural ground `col_ground`.
+    #[must_use]
+    pub fn sample_voxel(
+        &self,
+        lib: &CompiledLibrary,
+        wx: i32,
+        wy: i32,
+        wz: i32,
+        col_ground: i32,
+    ) -> Option<MorkBlockId> {
+        if wx < self.bounds_min[0]
+            || wx >= self.bounds_max[0]
+            || wy < self.bounds_min[1]
+            || wy >= self.bounds_max[1]
+            || wz < self.bounds_min[2]
+            || wz >= self.bounds_max[2]
+        {
+            return None;
+        }
+        if let Some(block) = lib.sample_voxel(&self.placed, wx, wy, wz, col_ground) {
+            return Some(block);
+        }
+        let mut hit = None;
+        for access in &self.accesses {
+            if let Some(block) = access.sample(wx, wy, wz, col_ground) {
+                if block != AIR {
+                    return Some(block);
+                }
+                hit = Some(AIR);
+            }
+        }
+        hit
+    }
+}
+
+/// One built map square: its fixed-size map `List` paired with its deterministic placed buildings.
 #[derive(Clone, Debug)]
 pub struct BuiltSquare {
     pub list: List,
-    pub houses: Vec<House>,
+    pub buildings: Vec<BuiltBuilding>,
+}
+
+impl BuiltSquare {
+    /// Whether any placed building's 3D envelope (walls, overhang, foundation, landings, or steps)
+    /// overlaps chunk `pos`.
+    #[must_use]
+    pub fn has_building_in_chunk(&self, pos: ChunkPos) -> bool {
+        self.buildings.iter().any(|b| b.overlaps_chunk(pos))
+    }
 }
 
 struct Pending {
@@ -417,8 +508,8 @@ impl MapSquares {
         let mut list = Box::new(List::new());
         let mut builder = Box::new(Builder::new());
         builder.build(&self.inner.map, self.inner.seed, sq, &mut list);
-        let houses = build_houses(&self.inner.map, self.inner.seed, &list, sq);
-        let built = Arc::new(BuiltSquare { list: *list, houses });
+        let buildings = build_buildings(&self.inner.map, self.inner.seed, &list, sq);
+        let built = Arc::new(BuiltSquare { list: *list, buildings });
         let mut pending = self.inner.pending.lock().expect("pending lock");
         self.inner.ready.write().expect("squares lock").entry(sq).or_insert(built);
         pending.building.remove(&sq);
@@ -681,7 +772,6 @@ struct ColumnSampler<'a> {
     wg: &'a MorkWorldgen,
     map: &'a Map,
     sq: &'a BuiltSquare,
-    seed: u64,
     x: i32,
     z: i32,
     col_ground: i64,
@@ -698,7 +788,6 @@ impl<'a> ColumnSampler<'a> {
         wg: &'a MorkWorldgen,
         map: &'a Map,
         sq: &'a BuiltSquare,
-        seed: u64,
         world_xz: [i32; 2],
         local_xz: [usize; 2],
         feet: &[Foot; 4],
@@ -713,7 +802,6 @@ impl<'a> ColumnSampler<'a> {
             wg,
             map,
             sq,
-            seed,
             x,
             z,
             col_ground,
@@ -753,11 +841,7 @@ impl<'a> ColumnSampler<'a> {
         if (0..=i64::from(self.wg.shape.subsoil_depth)).contains(&depth) { self.wg.subsoil } else { self.wg.rock }
     }
 
-    fn sample_with_feet(&mut self, house: Option<&House>, feet: &[Foot; 4], cell_xz: [usize; 2], y: i32) -> Voxel {
-        let v = VoxelPos::new(self.x, y, self.z);
-        if let Some(block) = house.and_then(|h| h.block(self.wg, self.seed, v)) {
-            return Voxel::new(block, RampMode::Off).expect("house block fits in voxel word");
-        }
+    fn sample_natural_with_feet(&mut self, feet: &[Foot; 4], cell_xz: [usize; 2], y: i32) -> Voxel {
         let y_low = y.div_euclid(CELL) * CELL;
         let ly = y.rem_euclid(CELL) as usize;
         let corners = cell_corners_from_feet(feet, y_low);
@@ -772,169 +856,563 @@ impl<'a> ColumnSampler<'a> {
         let block = self.natural_block(y, !above_filled);
         Voxel::bare(block).expect("worldgen block fits in voxel word")
     }
+
+    fn sample_with_buildings(
+        &mut self,
+        buildings: &[BuiltBuilding],
+        feet: &[Foot; 4],
+        cell_xz: [usize; 2],
+        y: i32,
+    ) -> Voxel {
+        if let Some(block) =
+            sample_buildings_at(buildings, &self.map.buildings, self.x, y, self.z, self.col_ground as i32)
+        {
+            return Voxel::new(block, RampMode::Off).expect("building block fits in voxel word");
+        }
+        self.sample_natural_with_feet(feet, cell_xz, y)
+    }
 }
 
-/// Deterministic stand-in houses for one built map square: place houses (classified by level
-/// radius) followed by lone-building sheds.
-fn build_houses(map: &Map, seed: u64, list: &List, of: Square) -> Vec<House> {
-    let mut houses = Vec::new();
-    let mut feet_cache: BTreeMap<(i32, i32), Foot> = BTreeMap::new();
-    let sq_min = [of[0] * SQUARE, of[1] * SQUARE];
-    let sq_max = [sq_min[0] + SQUARE, sq_min[1] + SQUARE];
-
-    if let Some(place) = list.own_place().filter(|place| !place.crossroads) {
-        let centre = [place.at[0] as i32, place.at[1] as i32];
-        let radius = place.level_radius as i32;
-        let draw = |k: i32, salt: u64| mix(seed, SALT + salt, of[0] as i32, k, of[1] as i32);
-        let mut plots = Plots { map, seed, list, centre, radius, sq_min, sq_max, feet_cache: &mut feet_cache };
-        if place.level_radius >= 180 {
-            plots.fill(&mut houses, 36, usize::MAX, |k, out| {
-                let h = draw(k, 1);
-                let tall = if out < radius / 3 { 4 } else { 2 };
-                let size = [14 + (h % 12) as i32, 14 + ((h >> 8) & 0xff) as i32 % 12];
-                (size, tall + (h >> 16) as i32 % 4, h)
-            });
-        } else if place.level_radius >= 80 {
-            plots.fill(&mut houses, 36, 11, |k, _| {
-                let h = draw(k, 2);
-                let size = [12 + (h % 7) as i32, 12 + ((h >> 8) & 0xff) as i32 % 5];
-                (size, 1 + (h >> 16) as i32 % 2, h)
-            });
-        } else if place.level_radius >= 24 {
-            plots.fill(&mut houses, 24, 2, |k, _| (if k == 0 { [18, 16] } else { [10, 14] }, 0, draw(k, 3)));
-            if let Some(house) = houses.first_mut() {
-                house.storeys = 2;
+fn sample_buildings_at(
+    buildings: &[BuiltBuilding],
+    lib: &CompiledLibrary,
+    wx: i32,
+    wy: i32,
+    wz: i32,
+    col_ground: i32,
+) -> Option<MorkBlockId> {
+    let mut hit = None;
+    for b in buildings {
+        if let Some(block) = b.sample_voxel(lib, wx, wy, wz, col_ground) {
+            if block != AIR {
+                return Some(block);
             }
+            hit = Some(AIR);
         }
     }
+    hit
+}
 
-    for (k, lone) in list.lone_buildings(map).enumerate() {
-        let min = [lone.at[0] as i32, lone.at[1] as i32];
-        let size = [lone.sides[0] as i32, lone.sides[1] as i32];
-        let before = [lone.before[0] as i32, lone.before[1] as i32];
-        let base = cached_ground_top(&mut feet_cache, map, list, seed, before[0], before[1]);
-        houses.push(House {
-            min,
-            size,
-            base,
-            storeys: 0,
-            door: lone.door,
-            hash: mix(seed, SALT + 4, of[0] as i32, k as i32, of[1] as i32),
-        });
+fn pick_weighted_plan(table: &[(usize, u32)], draw: u64) -> Option<usize> {
+    let total: u64 = table.iter().map(|&(_, w)| u64::from(w)).sum();
+    if total == 0 {
+        return None;
     }
-    houses
-}
-
-fn cached_foot(cache: &mut BTreeMap<(i32, i32), Foot>, map: &Map, list: &List, seed: u64, x: i32, z: i32) -> Foot {
-    *cache.entry((x, z)).or_insert_with(|| list.foot(map, seed, i64::from(x), i64::from(z)))
-}
-
-fn cached_ground_top(cache: &mut BTreeMap<(i32, i32), Foot>, map: &Map, list: &List, seed: u64, x: i32, z: i32) -> i32 {
-    let low_x = x.div_euclid(CELL) * CELL;
-    let low_z = z.div_euclid(CELL) * CELL;
-    let feet = [(0, 0), (CELL, 0), (0, CELL), (CELL, CELL)]
-        .map(|(dx, dz)| cached_foot(cache, map, list, seed, low_x + dx, low_z + dz));
-    let lx = x.rem_euclid(CELL) as usize;
-    let lz = z.rem_euclid(CELL) as usize;
-    let most = feet.iter().map(|f| f.ground).max().unwrap_or(0);
-    let mut y = (most.div_euclid(Q) as i32 + 1).min(MAX_Y - 1);
-    while y > MIN_Y {
-        let y_low = y.div_euclid(CELL) * CELL;
-        let ly = y.rem_euclid(CELL) as usize;
-        if cell_filled(cell_corners_from_feet(&feet, y_low), [lx, ly, lz]) {
-            break;
+    let mut pick = draw % total;
+    for &(plan_idx, w) in table {
+        let w = u64::from(w);
+        if pick < w {
+            return Some(plan_idx);
         }
-        y -= 1;
+        pick -= w;
     }
-    y
+    table.last().map(|&(plan_idx, _)| plan_idx)
 }
 
-struct Plots<'a> {
+fn road_direction(rdx: i64, rdz: i64) -> Option<Dir> {
+    if rdx == 0 && rdz == 0 {
+        return None;
+    }
+    if rdx.abs() >= rdz.abs() {
+        Some(if rdx >= 0 { Dir::Px } else { Dir::Nx })
+    } else {
+        Some(if rdz >= 0 { Dir::Pz } else { Dir::Nz })
+    }
+}
+
+fn front_before_local(spec: &VariantSpec) -> [i32; 2] {
+    let Some(e) = spec.entrances.first() else {
+        return [i32::from(spec.out_w) / 2, -2];
+    };
+    let mid_x = (e.opening_min[0] + e.opening_max[0]) / 2;
+    let mid_z = (e.opening_min[1] + e.opening_max[1]) / 2;
+    match e.outward {
+        Dir::Nz => [mid_x, e.opening_min[1] - 2],
+        Dir::Pz => [mid_x, e.opening_max[1] + 1],
+        Dir::Nx => [e.opening_min[0] - 2, mid_z],
+        Dir::Px => [e.opening_max[0] + 1, mid_z],
+    }
+}
+
+struct PatchGround {
+    chunks: Vec<(ChunkPos, ChunkGround)>,
+}
+
+impl facets::Ground for PatchGround {
+    fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
+        self.chunks.iter().find(|(p, _)| *p == at).map(|(_, g)| g)
+    }
+}
+
+struct PlacementCtx<'a> {
     map: &'a Map,
     seed: u64,
     list: &'a List,
-    centre: [i32; 2],
-    radius: i32,
+    of: Square,
     sq_min: [i64; 2],
     sq_max: [i64; 2],
-    feet_cache: &'a mut BTreeMap<(i32, i32), Foot>,
+    feet_cache: BTreeMap<(i32, i32), Foot>,
+    cells: facets::Cells,
+    reach: Option<facets::Reach>,
 }
 
-impl Plots<'_> {
-    fn fill(
+impl<'a> PlacementCtx<'a> {
+    fn new(map: &'a Map, seed: u64, list: &'a List, of: Square) -> Self {
+        let sq_min = [of[0] * SQUARE, of[1] * SQUARE];
+        let sq_max = [sq_min[0] + SQUARE, sq_min[1] + SQUARE];
+        Self {
+            map,
+            seed,
+            list,
+            of,
+            sq_min,
+            sq_max,
+            feet_cache: BTreeMap::new(),
+            cells: facets::Cells::new(facets::Limit::walk()),
+            reach: map.player_body.map(facets::reach_from_walk_bits),
+        }
+    }
+
+    fn foot(&mut self, x: i32, z: i32) -> Foot {
+        *self
+            .feet_cache
+            .entry((x, z))
+            .or_insert_with(|| self.list.foot(self.map, self.seed, i64::from(x), i64::from(z)))
+    }
+
+    /// Exact tetrahedral ground height at integer voxel corner `(wx, wz)`, matching `map/lone.rs`.
+    fn ground_q(&mut self, wx: i32, wz: i32) -> i64 {
+        let low_x = wx.div_euclid(CELL) * CELL;
+        let low_z = wz.div_euclid(CELL) * CELL;
+        let fx = i64::from(wx.rem_euclid(CELL));
+        let fz = i64::from(wz.rem_euclid(CELL));
+        let a = self.foot(low_x, low_z).ground;
+        let c = self.foot(low_x + CELL, low_z + CELL).ground;
+        let (b, first, second) = if fx >= fz {
+            (self.foot(low_x + CELL, low_z).ground, fx, fz)
+        } else {
+            (self.foot(low_x, low_z + CELL).ground, fz, fx)
+        };
+        a + ((b - a) * first + (c - b) * second).div_euclid(i64::from(CELL))
+    }
+
+    /// Exact tetrahedral ground height at the horizontal centre of voxel `(wx, wz)`, in `Q`ths.
+    fn voxel_centre_ground_q(&mut self, wx: i32, wz: i32) -> i64 {
+        let low_x = wx.div_euclid(CELL) * CELL;
+        let low_z = wz.div_euclid(CELL) * CELL;
+        let lx = wx.rem_euclid(CELL) as usize;
+        let lz = wz.rem_euclid(CELL) as usize;
+        let feet = [(0, 0), (CELL, 0), (0, CELL), (CELL, CELL)].map(|(dx, dz)| self.foot(low_x + dx, low_z + dz));
+        let (_, centre_g8) = column_surface_bounds(&feet, lx, lz);
+        centre_g8.div_euclid(8)
+    }
+
+    fn strip_ground_q(&mut self, outward: Dir, wall: i32, lat_min: i32, lat_max: i32, strip: i32) -> i64 {
+        let mut sum = 0i64;
+        let count = i64::from((lat_max - lat_min).max(1));
+        for lat in lat_min..lat_max {
+            let (wx, wz) = match outward {
+                Dir::Pz => (lat, wall + strip),
+                Dir::Nz => (lat, wall - strip),
+                Dir::Px => (wall + strip, lat),
+                Dir::Nx => (wall - strip, lat),
+            };
+            sum += self.voxel_centre_ground_q(wx, wz);
+        }
+        sum.div_euclid(count)
+    }
+
+    fn build_access_one(
         &mut self,
-        houses: &mut Vec<House>,
-        step: i32,
-        most: usize,
-        what: impl Fn(i32, i32) -> ([i32; 2], i32, u64),
-    ) {
-        let reach = self.radius / step + 1;
-        let mut plots: Vec<[i32; 2]> = (-reach..=reach).flat_map(|z| (-reach..=reach).map(move |x| [x, z])).collect();
-        plots.sort_by_key(|&[x, z]| (x * x + z * z, x, z));
-        for [px, pz] in plots {
-            if houses.len() >= most {
-                return;
+        spec: &VariantSpec,
+        origin: [i32; 3],
+        e: &ExteriorEntrance,
+    ) -> Option<(EntranceAccess, DoorWalkTarget)> {
+        let open_min = [origin[0] + e.opening_min[0], origin[2] + e.opening_min[1]];
+        let open_max = [origin[0] + e.opening_max[0], origin[2] + e.opening_max[1]];
+        let (wall, lat_min, lat_max) = match e.outward {
+            Dir::Pz | Dir::Nz => (open_min[1], open_min[0], open_max[0]),
+            Dir::Px | Dir::Nx => (open_min[0], open_min[1], open_max[1]),
+        };
+        let floor_y = origin[1];
+        let mut strip_walk_y = [floor_y; MAX_ENTRANCE_STRIPS];
+        let mut strip_count = 2usize;
+        let mut cur_y = floor_y;
+
+        let g3 = self.strip_ground_q(e.outward, wall, lat_min, lat_max, 3);
+        let step_dir = if g3 > i64::from(cur_y) * Q + Q / 2 {
+            1
+        } else if g3 < i64::from(cur_y) * Q - Q / 2 {
+            -1
+        } else {
+            0
+        };
+        if step_dir != 0 {
+            for s in 3..=MAX_ENTRANCE_STRIPS {
+                let gs = self.strip_ground_q(e.outward, wall, lat_min, lat_max, s as i32);
+                let met = (step_dir > 0 && gs <= i64::from(cur_y) * Q + Q / 2)
+                    || (step_dir < 0 && gs >= i64::from(cur_y) * Q - Q / 2);
+                if met {
+                    break;
+                }
+                cur_y += step_dir;
+                strip_walk_y[s - 1] = cur_y;
+                strip_count = s;
             }
-            let (size, storeys, hash) = what(houses.len() as i32, (px.abs() + pz.abs()) * step);
-            for nudge in 0..5 {
-                let [jx, jz] = [(hash >> (20 + 4 * nudge)) as i32 & 7, (hash >> (24 + 4 * nudge)) as i32 & 7];
-                let min = [
-                    self.centre[0] + px * step - size[0] / 2 + jx - 4 + [0, 8, -8, 0, 0][nudge],
-                    self.centre[1] + pz * step - size[1] / 2 + jz - 4 + [0, 0, 0, 8, -8][nudge],
-                ];
-                if let Some(base) = self.room(houses, min, size) {
-                    houses.push(House { min, size, base, storeys, door: 0, hash });
+            let g_after = self.strip_ground_q(e.outward, wall, lat_min, lat_max, (strip_count + 1) as i32);
+            let still_off = (step_dir > 0 && g_after > i64::from(cur_y) * Q + Q)
+                || (step_dir < 0 && g_after < i64::from(cur_y) * Q - Q);
+            if still_off {
+                return None;
+            }
+        }
+
+        let outside_y =
+            self.strip_ground_q(e.outward, wall, lat_min, lat_max, (strip_count + 2) as i32).div_euclid(Q) as i32;
+        let plan = &self.map.buildings.plans[usize::from(spec.plan_idx)];
+        let look = usize::from(spec.look_idx);
+        let access = EntranceAccess {
+            outward: e.outward,
+            wall,
+            lat_min,
+            lat_max,
+            floor_y,
+            strip_count: strip_count as u8,
+            strip_walk_y,
+            slab_block: plan.look_slab[look],
+            foundation_block: plan.look_foundation[look],
+            foundation_max_depth: plan.foundation_max_depth,
+        };
+        let target = DoorWalkTarget {
+            opening_min: open_min,
+            opening_max: open_max,
+            floor_y,
+            outward: e.outward,
+            strip_count: strip_count as i32,
+            outside_y,
+        };
+        Some((access, target))
+    }
+
+    fn build_accesses(
+        &mut self,
+        spec: &VariantSpec,
+        origin: [i32; 3],
+    ) -> Option<(Vec<EntranceAccess>, Vec<DoorWalkTarget>)> {
+        let mut accesses = Vec::with_capacity(spec.entrances.len());
+        let mut targets = Vec::with_capacity(spec.entrances.len());
+        for e in &spec.entrances {
+            let (access, target) = self.build_access_one(spec, origin, e)?;
+            accesses.push(access);
+            targets.push(target);
+        }
+        Some((accesses, targets))
+    }
+
+    fn fits_square_and_world(&self, cand: &BuiltBuilding) -> bool {
+        i64::from(cand.bounds_min[0]) >= self.sq_min[0]
+            && i64::from(cand.bounds_max[0]) <= self.sq_max[0]
+            && i64::from(cand.bounds_min[2]) >= self.sq_min[1]
+            && i64::from(cand.bounds_max[2]) <= self.sq_max[1]
+            && cand.bounds_min[1] >= MIN_Y
+            && cand.bounds_max[1] <= MAX_Y
+    }
+
+    fn clear_of_roads(&self, min_xz: [i32; 2], max_xz: [i32; 2]) -> bool {
+        let on_road = |x: i32, z: i32| {
+            self.list
+                .nearest_road(i64::from(x), i64::from(z), WIDEST + CLEAR_OF_TREAD)
+                .is_some_and(|near| near.away < (self.map.roads[near.kind].half_width + CLEAR_OF_TREAD) * Q)
+        };
+        let xs = (min_xz[0]..max_xz[0]).step_by(2).chain([max_xz[0] - 1]);
+        for x in xs {
+            let zs = (min_xz[1]..max_xz[1]).step_by(2).chain([max_xz[1] - 1]);
+            for z in zs {
+                if on_road(x, z) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn footprint_level(&mut self, ox: i32, oz: i32, out_w: i32, out_d: i32, oy: i32) -> bool {
+        let floor_q = i64::from(oy) * Q;
+        [[ox, oz], [ox + out_w, oz], [ox, oz + out_d], [ox + out_w, oz + out_d], [ox + out_w / 2, oz + out_d / 2]]
+            .into_iter()
+            .all(|[x, z]| (-UNDER_FLOOR * Q..=OVER_FLOOR * Q).contains(&(self.ground_q(x, z) - floor_q)))
+    }
+
+    fn build_entrance_patch(
+        &mut self,
+        placed: &[BuiltBuilding],
+        cand: &BuiltBuilding,
+        target: &DoorWalkTarget,
+    ) -> PatchGround {
+        let (dx, dz) = target.outward.delta();
+        let reach_out = target.strip_count + 3;
+        let x0 =
+            target.opening_min[0].min(target.opening_min[0] + dx * reach_out).min(target.opening_min[0] - dx * 2) - 6;
+        let x1 = (target.opening_max[0] - 1)
+            .max(target.opening_max[0] - 1 + dx * reach_out)
+            .max(target.opening_max[0] - 1 - dx * 2)
+            + 6;
+        let z0 =
+            target.opening_min[1].min(target.opening_min[1] + dz * reach_out).min(target.opening_min[1] - dz * 2) - 6;
+        let z1 = (target.opening_max[1] - 1)
+            .max(target.opening_max[1] - 1 + dz * reach_out)
+            .max(target.opening_max[1] - 1 - dz * 2)
+            + 6;
+        let y0 = (target.floor_y.min(target.outside_y) - 6).max(MIN_Y);
+        let y1 = (target.floor_y.max(target.outside_y) + 10).min(MAX_Y - 1);
+
+        let edge = EDGE as i32;
+        let mut chunks = Vec::new();
+        for cy in y0.div_euclid(edge)..=y1.div_euclid(edge) {
+            for cz in z0.div_euclid(edge)..=z1.div_euclid(edge) {
+                for cx in x0.div_euclid(edge)..=x1.div_euclid(edge) {
+                    let pos = ChunkPos::new(cx, cy, cz);
+                    if !pos.in_world() {
+                        continue;
+                    }
+                    let low = pos.voxel(0);
+                    let first = self.foot(low.x, low.z);
+                    let mut feet = [first; 25];
+                    for iz in 0..facets::NODES_A_SIDE {
+                        let nz = low.z + (iz as i32) * CELL;
+                        for ix in 0..facets::NODES_A_SIDE {
+                            if ix != 0 || iz != 0 {
+                                feet[ix + facets::NODES_A_SIDE * iz] = self.foot(low.x + (ix as i32) * CELL, nz);
+                            }
+                        }
+                    }
+                    let mut ground = ChunkGround::new(nodes_from_feet(&feet, low.y));
+                    for b in placed.iter().chain(std::iter::once(cand)) {
+                        if !b.overlaps_chunk(pos) {
+                            continue;
+                        }
+                        let bx0 = b.bounds_min[0].max(low.x);
+                        let bx1 = b.bounds_max[0].min(low.x + edge);
+                        let by0 = b.bounds_min[1].max(low.y);
+                        let by1 = b.bounds_max[1].min(low.y + edge);
+                        let bz0 = b.bounds_min[2].max(low.z);
+                        let bz1 = b.bounds_max[2].min(low.z + edge);
+                        for wz in bz0..bz1 {
+                            let lz_c = (wz - low.z) as usize;
+                            let (ccz, lz) = (lz_c / facets::CELL_VOXELS, lz_c % facets::CELL_VOXELS);
+                            for wx in bx0..bx1 {
+                                let lx_c = (wx - low.x) as usize;
+                                let (ccx, lx) = (lx_c / facets::CELL_VOXELS, lx_c % facets::CELL_VOXELS);
+                                let f00 = ccx + facets::NODES_A_SIDE * ccz;
+                                let c_feet = [
+                                    feet[f00],
+                                    feet[f00 + 1],
+                                    feet[f00 + facets::NODES_A_SIDE],
+                                    feet[f00 + facets::NODES_A_SIDE + 1],
+                                ];
+                                let col_ground = column_ground_y(&c_feet, lx, lz) as i32;
+                                for wy in by0..by1 {
+                                    if let Some(block) = b.sample_voxel(&self.map.buildings, wx, wy, wz, col_ground) {
+                                        let mark = if block != AIR && self.map.is_block_solid(block) {
+                                            Mark::Whole
+                                        } else {
+                                            Mark::Nothing
+                                        };
+                                        ground.set_mark([lx_c, (wy - low.y) as usize, lz_c], Some(mark));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    chunks.push((pos, ground));
+                }
+            }
+        }
+        PatchGround { chunks }
+    }
+
+    fn entrances_walkable(
+        &mut self,
+        placed: &[BuiltBuilding],
+        cand: &BuiltBuilding,
+        targets: &[DoorWalkTarget],
+    ) -> bool {
+        let Some(reach) = self.reach else {
+            return true;
+        };
+        for target in targets {
+            let patch = self.build_entrance_patch(placed, cand, target);
+            if !facets::door_walkable(&mut self.cells, &reach, &patch, target) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn try_place_candidate(
+        &mut self,
+        buildings: &[BuiltBuilding],
+        spec: &VariantSpec,
+        origin: [i32; 3],
+        walk_budget: Option<&mut usize>,
+    ) -> Option<BuiltBuilding> {
+        let (accesses, targets) = self.build_accesses(spec, origin)?;
+        let cand = BuiltBuilding::new(self.map.buildings.place(spec, origin), accesses);
+        if !self.fits_square_and_world(&cand) {
+            return None;
+        }
+        if buildings.iter().any(|other| cand.overlaps_xz_padded(other, BUILDING_GAP)) {
+            return None;
+        }
+        if !self.clear_of_roads([cand.bounds_min[0], cand.bounds_min[2]], [cand.bounds_max[0], cand.bounds_max[2]]) {
+            return None;
+        }
+        if let Some(budget) = walk_budget {
+            if *budget == 0 {
+                return None;
+            }
+            *budget -= 1;
+        }
+        self.entrances_walkable(buildings, &cand, &targets).then_some(cand)
+    }
+
+    fn place_settlement(
+        &mut self,
+        buildings: &mut Vec<BuiltBuilding>,
+        centre: [i32; 2],
+        radius: i32,
+        cfg: &PlaceBuildings,
+    ) {
+        const NUDGES: [[i32; 2]; PLACE_NUDGES] = [[0, 0], [8, 0], [-8, 0], [0, 8]];
+        let step = cfg.plot_step as i32;
+        let reach_plots = radius / step + 1;
+        let max_dist_sq = i64::from(radius + step) * i64::from(radius + step);
+        let mut plots: Vec<[i32; 2]> = (-reach_plots..=reach_plots)
+            .flat_map(|pz| (-reach_plots..=reach_plots).map(move |px| [px, pz]))
+            .filter(|&[px, pz]| {
+                let (dx, dz) = (i64::from(px * step), i64::from(pz * step));
+                dx * dx + dz * dz <= max_dist_sq
+            })
+            .collect();
+        plots.sort_by_key(|&[x, z]| (x * x + z * z, x, z));
+
+        let has_main = self.list.has_main_road();
+        let road_search = WIDEST + cfg.main_road_reach.max(cfg.plot_step * 2);
+        let radius_sq = i64::from(radius) * i64::from(radius);
+        let mut walk_budget = cfg.max_buildings * 2;
+
+        for (plot_ord, [px, pz]) in plots.into_iter().enumerate() {
+            if buildings.len() >= cfg.max_buildings || walk_budget == 0 {
+                break;
+            }
+            let [ax, az] = [centre[0] + px * step, centre[1] + pz * step];
+            let near = self.list.nearest_road_point(i64::from(ax), i64::from(az), road_search);
+            let use_along_road = !cfg.along_road.is_empty()
+                && cfg.main_road_reach > 0
+                && near.is_some_and(|(r, _)| {
+                    (r.main || !has_main) && r.away <= (self.map.roads[r.kind].half_width + cfg.main_road_reach) * Q
+                });
+            let front_dir = near.and_then(|(r, [rdx, rdz])| {
+                (r.away <= (self.map.roads[r.kind].half_width + cfg.plot_step * 2) * Q)
+                    .then(|| road_direction(rdx, rdz))
+                    .flatten()
+            });
+
+            let plot_h = mix(self.seed, SALT_PLACE, self.of[0] as i32, plot_ord as i32, self.of[1] as i32);
+            let table = if use_along_road { &cfg.along_road } else { &cfg.plans };
+            let Some(plan_idx) = pick_weighted_plan(table, plot_h) else { continue };
+            if plan_idx >= self.map.buildings.plan_count() {
+                continue;
+            }
+            let var_seed = mix(self.seed, SALT_VARIANT, self.of[0] as i32, plot_ord as i32, self.of[1] as i32);
+            let spec = self.map.buildings.pick_variant_facing(plan_idx, var_seed, front_dir);
+            let (out_w, out_d) = (i32::from(spec.out_w), i32::from(spec.out_d));
+            let base_x = (ax - out_w / 2) & !1;
+            let base_z = (az - out_d / 2) & !1;
+            let front_before = front_before_local(&spec);
+
+            for (nudge, [nx, nz]) in NUDGES.into_iter().enumerate() {
+                if walk_budget == 0 {
+                    break;
+                }
+                let jx = (((plot_h >> (20 + 6 * nudge)) as i32 & 3) * 2) - 2;
+                let jz = (((plot_h >> (22 + 6 * nudge)) as i32 & 3) * 2) - 2;
+                let ox = base_x + jx + nx;
+                let oz = base_z + jz + nz;
+                let inside_place = [[ox, oz], [ox + out_w, oz], [ox, oz + out_d], [ox + out_w, oz + out_d]]
+                    .into_iter()
+                    .all(|[x, z]| {
+                        let (dx, dz) = (i64::from(x - centre[0]), i64::from(z - centre[1]));
+                        dx * dx + dz * dz <= radius_sq
+                    });
+                if !inside_place {
+                    continue;
+                }
+                let rough_in_sq = i64::from(ox) - i64::from(spec.envelope_pad[0]) >= self.sq_min[0]
+                    && i64::from(ox + out_w) + i64::from(spec.envelope_pad[1]) <= self.sq_max[0]
+                    && i64::from(oz) - i64::from(spec.envelope_pad[2]) >= self.sq_min[1]
+                    && i64::from(oz + out_d) + i64::from(spec.envelope_pad[3]) <= self.sq_max[1];
+                if !rough_in_sq {
+                    continue;
+                }
+                let oy = nearest_even_floor(self.ground_q(ox + front_before[0], oz + front_before[1])) as i32;
+                if !self.footprint_level(ox, oz, out_w, out_d, oy) {
+                    continue;
+                }
+                if let Some(cand) = self.try_place_candidate(buildings, &spec, [ox, oy, oz], Some(&mut walk_budget)) {
+                    buildings.push(cand);
                     break;
                 }
             }
         }
     }
 
-    fn room(&mut self, houses: &[House], [x0, z0]: [i32; 2], [w, d]: [i32; 2]) -> Option<i32> {
-        if i64::from(x0) < self.sq_min[0]
-            || i64::from(x0 + w) >= self.sq_max[0]
-            || i64::from(z0 - 3) < self.sq_min[1]
-            || i64::from(z0 + d) >= self.sq_max[1]
-        {
-            return None;
+    fn place_lone(&mut self, buildings: &mut Vec<BuiltBuilding>, initial: LoneSpot) {
+        if initial.plan_idx >= self.map.buildings.plan_count() {
+            return;
         }
-        let [cx, cz] = self.centre;
-        let far = |x: i32, z: i32| {
-            let (dx, dz) = (i64::from(x - cx), i64::from(z - cz));
-            dx * dx + dz * dz > i64::from(self.radius) * i64::from(self.radius)
+        let mut try_spot = |ctx: &mut Self, spot: LoneSpot| -> Option<BuiltBuilding> {
+            let spec = ctx.map.buildings.pick_variant(spot.plan_idx, spot.variant_seed, None);
+            let origin = [spot.at[0] as i32, spot.floor as i32, spot.at[1] as i32];
+            ctx.try_place_candidate(buildings, &spec, origin, None)
         };
-        if far(x0, z0) || far(x0 + w, z0) || far(x0, z0 + d) || far(x0 + w, z0 + d) {
-            return None;
+        if let Some(cand) = try_spot(self, initial) {
+            buildings.push(cand);
+            return;
         }
-        let meets = |h: &House| {
-            x0 < h.min[0] + h.size[0] + 4
-                && h.min[0] < x0 + w + 4
-                && z0 < h.min[1] + h.size[1] + 4
-                && h.min[1] < z0 + d + 4
-        };
-        if houses.iter().any(meets) {
-            return None;
-        }
-        let on_road = |x: i32, z: i32| {
-            self.list
-                .nearest_road(i64::from(x), i64::from(z), WIDEST + CLEAR_OF_TREAD)
-                .is_some_and(|near| near.away < (self.map.roads[near.kind].half_width + CLEAR_OF_TREAD) * Q)
-        };
-        let spread = |from: i32, len: i32| (0..len).step_by(3).chain([len - 1]).map(move |i| from + i);
-        if spread(x0, w).any(|x| spread(z0 - 3, d + 3).any(|z| on_road(x, z))) {
-            return None;
-        }
-        let base = cached_ground_top(self.feet_cache, self.map, self.list, self.seed, x0 + w / 2, z0 - 2);
-        for x in spread(x0, w).step_by(2) {
-            for z in spread(z0 - 2, d + 2).step_by(2) {
-                let top = cached_ground_top(self.feet_cache, self.map, self.list, self.seed, x, z);
-                if (top - base).abs() > BUILDING_RISE {
-                    return None;
-                }
+        for next_spot in (u64::from(initial.spot) + 1)..LONE_SPOTS {
+            let Some(alt) = self.list.lone_try_spot(self.map, self.seed, initial.plot, initial.kind, next_spot) else {
+                continue;
+            };
+            if let Some(cand) = try_spot(self, alt) {
+                buildings.push(cand);
+                return;
             }
         }
-        Some(base)
     }
+}
+
+/// Deterministic real buildings for one built map square: content-driven settlement buildings
+/// (town, village, hamlet) followed by lone country buildings, each verified on real facets.
+fn build_buildings(map: &Map, seed: u64, list: &List, of: Square) -> Vec<BuiltBuilding> {
+    if map.buildings.plan_count() == 0 {
+        return Vec::new();
+    }
+    let mut buildings = Vec::new();
+    let mut ctx = PlacementCtx::new(map, seed, list, of);
+
+    if let Some(place) = list.own_place().filter(|p| !p.crossroads)
+        && let Some(kind) = place.kind
+        && let Some(cfg) = map.places.as_ref().and_then(|p| p.kinds.get(kind)).and_then(|k| k.buildings.as_ref())
+    {
+        ctx.place_settlement(&mut buildings, [place.at[0] as i32, place.at[1] as i32], place.level_radius as i32, cfg);
+    }
+
+    let lones: Vec<LoneSpot> = list.lone_buildings(map, seed).collect();
+    for lone in lones {
+        ctx.place_lone(&mut buildings, lone);
+    }
+    buildings
 }
 
 /// Computes the 125 (`facets::NODES`) corner depths of chunk `pos` in `Q`ths of a voxel (clamped
@@ -944,17 +1422,17 @@ pub fn chunk_nodes(map: &Map, sq: &BuiltSquare, seed: u64, pos: ChunkPos) -> [i1
     nodes_from_feet(&feet, pos.voxel(0).y)
 }
 
-struct ChunkHouses {
+struct ChunkBuildings {
     indices: [usize; 16],
     len: usize,
     overflow: bool,
 }
 
-impl ChunkHouses {
-    fn collect(houses: &[House], low_x: i32, low_z: i32) -> Self {
+impl ChunkBuildings {
+    fn collect(buildings: &[BuiltBuilding], pos: ChunkPos) -> Self {
         let mut out = Self { indices: [0; 16], len: 0, overflow: false };
-        for (idx, house) in houses.iter().enumerate() {
-            if house.overlaps_chunk(low_x, low_z) {
+        for (idx, b) in buildings.iter().enumerate() {
+            if b.overlaps_chunk(pos) {
                 if out.len < out.indices.len() {
                     out.indices[out.len] = idx;
                     out.len += 1;
@@ -966,14 +1444,35 @@ impl ChunkHouses {
         out
     }
 
-    fn at<'a>(&self, houses: &'a [House], x: i32, z: i32) -> Option<&'a House> {
+    const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn sample_at(
+        &self,
+        buildings: &[BuiltBuilding],
+        lib: &CompiledLibrary,
+        wx: i32,
+        wy: i32,
+        wz: i32,
+        col_ground: i32,
+    ) -> Option<MorkBlockId> {
         if self.len == 0 {
-            None
-        } else if self.overflow {
-            houses.iter().find(|h| h.contains_column(x, z))
-        } else {
-            self.indices[..self.len].iter().map(|&idx| &houses[idx]).find(|h| h.contains_column(x, z))
+            return None;
         }
+        if self.overflow {
+            return sample_buildings_at(buildings, lib, wx, wy, wz, col_ground);
+        }
+        let mut hit = None;
+        for &idx in &self.indices[..self.len] {
+            if let Some(block) = buildings[idx].sample_voxel(lib, wx, wy, wz, col_ground) {
+                if block != AIR {
+                    return Some(block);
+                }
+                hit = Some(AIR);
+            }
+        }
+        hit
     }
 }
 
@@ -988,7 +1487,7 @@ impl ChunkFill<'_> {
     fn fill_column(
         &mut self,
         sampler: &mut ColumnSampler<'_>,
-        house: Option<&House>,
+        chunk_buildings: &ChunkBuildings,
         cell_xz: [usize; 2],
         local_xz: [usize; 2],
         top_corners: [i16; 8],
@@ -999,6 +1498,7 @@ impl ChunkFill<'_> {
         let z = cz * facets::CELL_VOXELS + lz;
         let open_cells = self.ground.open_cells();
         let solid_cells = self.ground.solid_cells();
+        let col_ground = sampler.col_ground as i32;
 
         for cy in 0..facets::CHUNK_CELLS {
             let cell_idx = cx + facets::CHUNK_CELLS * (cz + facets::CHUNK_CELLS * cy);
@@ -1011,10 +1511,15 @@ impl ChunkFill<'_> {
                 let wy = self.low_y + y as i32;
                 let idx = local_index(x, y, z);
 
-                if let Some(block) =
-                    house.and_then(|h| h.block(sampler.wg, sampler.seed, VoxelPos::new(sampler.x, wy, sampler.z)))
-                {
-                    let voxel = Voxel::new(block, RampMode::Off).expect("house block fits in voxel word");
+                if let Some(block) = chunk_buildings.sample_at(
+                    &sampler.sq.buildings,
+                    &sampler.map.buildings,
+                    sampler.x,
+                    wy,
+                    sampler.z,
+                    col_ground,
+                ) {
+                    let voxel = Voxel::new(block, RampMode::Off).expect("building block fits in voxel word");
                     self.out[idx] = voxel;
                     if let Some(mark) = voxel_mark(voxel, self.table) {
                         self.ground.set_mark([x, y, z], Some(mark));
@@ -1077,9 +1582,9 @@ pub fn generate_map_chunk(
     let feet = chunk_feet(map, sq, seed, pos);
     let nodes = nodes_from_feet(&feet, low.y);
     let mut ground = ChunkGround::new(nodes);
-    let houses = ChunkHouses::collect(&sq.houses, low.x, low.z);
+    let chunk_buildings = ChunkBuildings::collect(&sq.buildings, pos);
 
-    if houses.len == 0 && ground.open_cells() == u64::MAX {
+    if chunk_buildings.is_empty() && ground.open_cells() == u64::MAX {
         out.fill(Voxel::default());
         return ground;
     }
@@ -1090,7 +1595,7 @@ pub fn generate_map_chunk(
         above_nodes[i] = clamp_depth(foot.depth(above_y));
     }
 
-    if houses.len == 0 && ground.solid_cells() == u64::MAX && above_nodes.iter().all(|&d| d > 0) {
+    if chunk_buildings.is_empty() && ground.solid_cells() == u64::MAX && above_nodes.iter().all(|&d| d > 0) {
         let min_ground = feet.iter().map(|f| f.ground).min().unwrap_or(0).div_euclid(Q);
         if min_ground - i64::from(low.y + EDGE as i32 - 1) > i64::from(wg.shape.subsoil_depth) {
             out.fill(Voxel::bare(wg.rock).expect("rock block fits in voxel word"));
@@ -1110,9 +1615,8 @@ pub fn generate_map_chunk(
                 let wz = low.z + (cz * facets::CELL_VOXELS + lz) as i32;
                 for lx in 0..facets::CELL_VOXELS {
                     let wx = low.x + (cx * facets::CELL_VOXELS + lx) as i32;
-                    let house = houses.at(&sq.houses, wx, wz);
-                    let mut sampler = ColumnSampler::new(wg, map, sq, seed, [wx, wz], [lx, lz], &c_feet);
-                    fill.fill_column(&mut sampler, house, [cx, cz], [lx, lz], top_corners);
+                    let mut sampler = ColumnSampler::new(wg, map, sq, [wx, wz], [lx, lz], &c_feet);
+                    fill.fill_column(&mut sampler, &chunk_buildings, [cx, cz], [lx, lz], top_corners);
                 }
             }
         }
@@ -1159,13 +1663,9 @@ pub fn cell_surface_block(
 /// Samples the generated [`Voxel`] (block and ramp mode) at world voxel `v` inside built square
 /// `sq`, matching [`generate_map_chunk`].
 pub(crate) fn map_voxel_at(wg: &MorkWorldgen, map: &Map, sq: &BuiltSquare, seed: u64, v: VoxelPos) -> Voxel {
-    let house = sq.houses.iter().find(|h| h.contains_column(v.x, v.z));
-    if let Some(block) = house.and_then(|h| h.block(wg, seed, v)) {
-        return Voxel::new(block, RampMode::Off).expect("house block fits in voxel word");
-    }
     let (feet, lx, lz) = column_feet(map, &sq.list, seed, v.x, v.z);
-    let mut sampler = ColumnSampler::new(wg, map, sq, seed, [v.x, v.z], [lx, lz], &feet);
-    sampler.sample_with_feet(None, &feet, [lx, lz], v.y)
+    let mut sampler = ColumnSampler::new(wg, map, sq, [v.x, v.z], [lx, lz], &feet);
+    sampler.sample_with_buildings(&sq.buildings, &feet, [lx, lz], v.y)
 }
 
 /// Samples the generated block at world voxel `v` inside built square `sq`, matching
@@ -1185,14 +1685,14 @@ pub fn map_column_top(
     z: i32,
     opaque: impl Fn(MorkBlockId) -> bool,
 ) -> i32 {
-    let house = sq.houses.iter().find(|h| h.contains_column(x, z));
+    let building_top = sq.buildings.iter().filter(|b| b.contains_column(x, z)).map(BuiltBuilding::top_y).max();
     let (feet, lx, lz) = column_feet(map, &sq.list, seed, x, z);
     let most = feet.iter().map(|f| f.ground).max().unwrap_or(0);
     let over_y = most.div_euclid(Q) as i32 + 1;
-    let start_y = over_y.max(house.map_or(MIN_Y - 1, |h| h.top(wg))).min(MAX_Y - 1);
-    let mut sampler = ColumnSampler::new(wg, map, sq, seed, [x, z], [lx, lz], &feet);
+    let start_y = over_y.max(building_top.unwrap_or(MIN_Y - 1)).min(MAX_Y - 1);
+    let mut sampler = ColumnSampler::new(wg, map, sq, [x, z], [lx, lz], &feet);
     for y in (MIN_Y..=start_y).rev() {
-        if opaque(sampler.sample_with_feet(house, &feet, [lx, lz], y).block()) {
+        if opaque(sampler.sample_with_buildings(&sq.buildings, &feet, [lx, lz], y).block()) {
             return y;
         }
     }
@@ -1371,33 +1871,85 @@ mod tests {
             .expect("tunnel square is warm");
         assert!(bore_found, "expected an open tunnel bore with natural floor and rock roof");
 
-        // Square [-1, 0] holds a village with multi-storey stand-in houses (ladder shafts).
+        // Square [-1, 0] holds a village with placed buildings (slab, interior air, and ladders).
         let village_sq = MapSquares::square_of_voxel(-692, 316);
         squares.warm(village_sq);
-        squares
-            .with_square(village_sq, |sq| {
-                let house = sq
-                    .houses
-                    .iter()
-                    .find(|h| h.storeys > 0)
-                    .expect("village square should contain a multi-storey stand-in house");
-                let slab_v = VoxelPos::new(house.min[0] + 2, house.base, house.min[1] + 2);
-                let interior_v = VoxelPos::new(house.min[0] + 2, house.base + 1, house.min[1] + 2);
-                let ladder_v =
-                    VoxelPos::new(house.min[0] + house.size[0] - 2, house.base + 1, house.min[1] + house.size[1] - 2);
-                for (v, expected_block, expected_mark) in [
-                    (slab_v, wg.slab, Some(Mark::Whole)),
-                    (interior_v, AIR, Some(Mark::Nothing)),
-                    (ladder_v, wg.ladder, Some(Mark::Nothing)),
-                ] {
+        let mut found_slab = None;
+        let mut found_interior = None;
+        let mut found_ladder = None;
+        for probe_sq in [village_sq, [0, 0], [1, 0], [0, 1], [-1, 1]] {
+            squares.warm(probe_sq);
+            squares
+                .with_square(probe_sq, |sq| {
+                    for b in &sq.buildings {
+                        let [ox, oy, oz] = b.placed.origin;
+                        let (ow, od) = (i32::from(b.placed.out_w), i32::from(b.placed.out_d));
+                        if found_slab.is_none() {
+                            let sv = VoxelPos::new(ox + ow / 2, oy - 1, oz + od / 2);
+                            let block = map_block_at(&wg, map, sq, TEST_SEED, sv);
+                            if table.solid(block) {
+                                found_slab = Some((probe_sq, sv, block));
+                            }
+                        }
+                        if found_interior.is_none() {
+                            for lz in 1..od - 1 {
+                                for lx in 1..ow - 1 {
+                                    let iv = VoxelPos::new(ox + lx, oy, oz + lz);
+                                    if map_block_at(&wg, map, sq, TEST_SEED, iv) == AIR {
+                                        found_interior = Some((probe_sq, iv, AIR));
+                                        break;
+                                    }
+                                }
+                                if found_interior.is_some() {
+                                    break;
+                                }
+                            }
+                        }
+                        if found_ladder.is_none() {
+                            for wy in oy..b.bounds_max[1] {
+                                for wz in oz..oz + od {
+                                    for wx in ox..ox + ow {
+                                        let lv = VoxelPos::new(wx, wy, wz);
+                                        let block = map_block_at(&wg, map, sq, TEST_SEED, lv);
+                                        if table.ladder(block).is_some() {
+                                            found_ladder = Some((probe_sq, lv, block));
+                                            break;
+                                        }
+                                    }
+                                    if found_ladder.is_some() {
+                                        break;
+                                    }
+                                }
+                                if found_ladder.is_some() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                })
+                .expect("probe square is warm");
+            if found_slab.is_some() && found_interior.is_some() && found_ladder.is_some() {
+                break;
+            }
+        }
+        let (slab_sq, slab_v, slab_b) = found_slab.expect("expected a placed building slab");
+        let (int_sq, int_v, int_b) = found_interior.expect("expected a placed building interior air cell");
+        let (lad_sq, lad_v, lad_b) = found_ladder.expect("expected a placed building ladder cell");
+        for (sq_id, v, expected_block, expected_mark) in [
+            (slab_sq, slab_v, slab_b, Some(Mark::Whole)),
+            (int_sq, int_v, int_b, Some(Mark::Nothing)),
+            (lad_sq, lad_v, lad_b, Some(Mark::Nothing)),
+        ] {
+            squares
+                .with_square(sq_id, |sq| {
                     let mut blocks = air();
                     let ground = generate_map_chunk(&wg, &table, map, sq, TEST_SEED, v.chunk(), &mut blocks);
                     let (lx, ly, lz) = local_xyz(v.index());
                     assert_eq!(blocks[v.index()], Voxel::new(expected_block, RampMode::Off).unwrap(), "at {v:?}");
                     assert_eq!(ground.mark([lx, ly, lz]), expected_mark, "mark at {v:?}");
-                }
-            })
-            .expect("village square is warm");
+                })
+                .expect("square warm");
+        }
     }
 
     #[test]
@@ -1435,7 +1987,8 @@ mod tests {
 
         squares
             .with_square(sq, |built| {
-                let sample_col = built.houses.first().map_or((-692, 316), |h| (h.min[0] + 1, h.min[1] + 1));
+                let sample_col =
+                    built.buildings.first().map_or((-692, 316), |b| (b.placed.origin[0] + 1, b.placed.origin[2] + 1));
                 let top_y = map_column_top(&wg, map, built, TEST_SEED, sample_col.0, sample_col.1, |b| table.opaque(b));
                 assert_ne!(top_y, NO_TOP, "sampled column should have opaque ground or house");
                 let pos = VoxelPos::new(sample_col.0, top_y, sample_col.1).chunk();
@@ -1497,11 +2050,11 @@ mod tests {
             squares.warm(sq);
             squares
                 .with_square(sq, |built| {
-                    let in_house = built.houses.iter().any(|h| {
-                        (h.min[0] - 1..=h.min[0] + h.size[0]).contains(&x)
-                            && (h.min[1] - 1..=h.min[1] + h.size[1]).contains(&z)
+                    let in_building = built.buildings.iter().any(|b| {
+                        (b.bounds_min[0] - 1..=b.bounds_max[0]).contains(&x)
+                            && (b.bounds_min[2] - 1..=b.bounds_max[2]).contains(&z)
                     });
-                    assert!(!in_house, "{label} at ({x}, {z}) overlaps a stand-in house");
+                    assert!(!in_building, "{label} at ({x}, {z}) overlaps a placed building");
                     if label == "seat 0" {
                         assert!(built.list.tread(&map, i64::from(x), i64::from(z)).is_some(), "seat 0 sits on a road");
                     }
@@ -1606,28 +2159,27 @@ mod tests {
         }
     }
 
-    fn cell_has_house_or_road(
-        env: &AuditEnv<'_>,
-        houses: &ChunkHouses,
-        origin: [i32; 2],
-        audit: &mut BankAudit,
-    ) -> bool {
+    fn cell_has_building_or_road(env: &AuditEnv<'_>, origin: [i32; 2], audit: &mut BankAudit) -> bool {
         let mut found = false;
         for lz in 0..facets::CELL_VOXELS {
             for lx in 0..facets::CELL_VOXELS {
                 let wx = origin[0] + lx as i32;
                 let wz = origin[1] + lz as i32;
-                if let Some(h) = houses.at(&env.built.houses, wx, wz) {
+                if let Some(b) = env.built.buildings.iter().find(|b| b.contains_column(wx, wz)) {
                     found = true;
                     if audit.house_voxels_checked < 32 {
-                        for wy in [h.base, h.base + 1] {
-                            let hv = VoxelPos::new(wx, wy, wz);
-                            assert_eq!(
-                                map_block_at(env.wg, env.map, env.built, env.seed, hv),
-                                h.block(env.wg, env.seed, hv).expect("house defines slab and wall row"),
-                                "house keeps material at {hv:?}"
-                            );
-                            audit.house_voxels_checked += 1;
+                        let (feet, clx, clz) = column_feet(env.map, &env.built.list, env.seed, wx, wz);
+                        let col_ground = column_ground_y(&feet, clx, clz) as i32;
+                        for wy in [b.placed.origin[1] - 1, b.placed.origin[1]] {
+                            if let Some(expected) = b.sample_voxel(&env.map.buildings, wx, wy, wz, col_ground) {
+                                let hv = VoxelPos::new(wx, wy, wz);
+                                assert_eq!(
+                                    map_block_at(env.wg, env.map, env.built, env.seed, hv),
+                                    expected,
+                                    "building keeps material at {hv:?}"
+                                );
+                                audit.house_voxels_checked += 1;
+                            }
                         }
                     }
                 }
@@ -1724,10 +2276,15 @@ mod tests {
                             }
                         }
                         let (low_x, low_z) = (cx * EDGE as i32, cz * EDGE as i32);
-                        for h in &built.houses {
-                            if h.overlaps_chunk(low_x, low_z) {
-                                min_y = min_y.min(h.base - wg.shape.foundation);
-                                max_y = max_y.max(h.top(wg) + 2);
+                        let edge = EDGE as i32;
+                        for b in &built.buildings {
+                            if b.bounds_min[0] < low_x + edge
+                                && b.bounds_max[0] > low_x
+                                && b.bounds_min[2] < low_z + edge
+                                && b.bounds_max[2] > low_z
+                            {
+                                min_y = min_y.min(b.bounds_min[1]);
+                                max_y = max_y.max(b.top_y() + 2);
                             }
                         }
                         let (cy_lo, cy_hi) = (min_y.div_euclid(EDGE as i32), max_y.div_euclid(EDGE as i32));
@@ -1762,7 +2319,7 @@ mod tests {
     }
 
     struct AuditChunk<'a> {
-        houses: &'a ChunkHouses,
+        buildings: &'a ChunkBuildings,
         chunks: &'a BTreeMap<ChunkPos, (Box<Blocks>, ChunkGround)>,
         adj_ground: &'a AdjacentGround<'a>,
         blk: &'a Blocks,
@@ -1793,10 +2350,10 @@ mod tests {
                         chunk.low[1] + v[1] as i32,
                         chunk.low[2] + v[2] as i32,
                     );
+                    let col_ground = column_ground_y(c_feet, lx, lz) as i32;
                     if chunk
-                        .houses
-                        .at(&env.built.houses, wv.x, wv.z)
-                        .and_then(|h| h.block(env.wg, env.seed, wv))
+                        .buildings
+                        .sample_at(&env.built.buildings, &env.map.buildings, wv.x, wv.y, wv.z, col_ground)
                         .is_some()
                     {
                         continue;
@@ -1841,10 +2398,10 @@ mod tests {
         let [cx, cz] = cxz;
         let feet = chunk_feet(env.map, env.built, env.seed, ChunkPos::new(cx, 0, cz));
         let (low_x, low_z) = (cx * EDGE as i32, cz * EDGE as i32);
-        let houses = ChunkHouses::collect(&env.built.houses, low_x, low_z);
 
         for cy in cys {
             let pos = ChunkPos::new(cx, cy, cz);
+            let buildings = ChunkBuildings::collect(&env.built.buildings, pos);
             let (ref blk, ref g) = chunks[&pos];
             let low_y = cy * EDGE as i32;
             let adj = [
@@ -1872,7 +2429,7 @@ mod tests {
                     let cell_sq_max = sq(g10 - g00, g11 - g10).max(sq(g11 - g01, g01 - g00));
                     let cell_steep = cell_sq_max > WALK_LIMIT_SQ;
                     let origin = [low_x + (cell_x * 4) as i32, low_z + (cell_z * 4) as i32];
-                    let has_house_or_road = cell_has_house_or_road(env, &houses, origin, audit);
+                    let has_house_or_road = cell_has_building_or_road(env, origin, audit);
 
                     for cell_y in 0..facets::CHUNK_CELLS {
                         let ci = cell_x + facets::CHUNK_CELLS * (cell_z + facets::CHUNK_CELLS * cell_y);
@@ -1887,7 +2444,7 @@ mod tests {
 
                         if is_bored {
                             let chunk = AuditChunk {
-                                houses: &houses,
+                                buildings: &buildings,
                                 chunks,
                                 adj_ground: &adj_ground,
                                 blk,
@@ -1963,14 +2520,17 @@ mod tests {
             audit_seed_patch(&wg, &table, &map, seed, [cxs, czs], true, &mut audit);
         }
 
-        // Also audit a 3x3 chunk patch over a populated village house on `TEST_SEED`.
+        // Also audit a 3x3 chunk patch over a populated village building on `TEST_SEED`.
         let house_squares = MapSquares::new(map.clone(), TEST_SEED);
         let house_sq = [-1, 0];
         house_squares.warm(house_sq);
         let (hcx, hcz) = house_squares
             .with_square(house_sq, |built| {
-                let h = built.houses.first().expect("village square [-1, 0] has a house");
-                ((h.min[0] + h.size[0] / 2).div_euclid(EDGE as i32), (h.min[1] + h.size[1] / 2).div_euclid(EDGE as i32))
+                let b = built.buildings.first().expect("village square [-1, 0] has a placed building");
+                (
+                    (b.placed.origin[0] + i32::from(b.placed.out_w) / 2).div_euclid(EDGE as i32),
+                    (b.placed.origin[2] + i32::from(b.placed.out_d) / 2).div_euclid(EDGE as i32),
+                )
             })
             .expect("house square warm");
         audit_seed_patch(

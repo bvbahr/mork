@@ -25,7 +25,7 @@ use mork_core::movement::facets::{self, ChunkGround};
 use mork_core::movement::{ActorState, Ladders, MorkMovementMode, MoveInput, Solids, overlaps_solid, rests_on, step};
 use mork_core::world::block::{Facing, MorkBlockTable};
 use mork_core::world::chunk::{Blocks, air};
-use mork_core::world::coords::{EDGE, MAX_Y, MIN_Y, VOXEL_METRES};
+use mork_core::world::coords::{MAX_Y, MIN_Y, VOXEL_METRES};
 use mork_core::world::ground::{MapSquares, chunk_ground_from, chunk_nodes, generate_map_chunk};
 use mork_core::world::store::ChunkStore;
 use mork_core::world::voxel::Voxel;
@@ -82,7 +82,7 @@ struct CachedGround {
     pos: ChunkPos,
     /// `None` if built from unedited terrain; `Some(version)` if built from an edited chunk in `store`.
     edited_version: Option<u32>,
-    has_house: bool,
+    has_building: bool,
     ground: ChunkGround,
 }
 
@@ -121,8 +121,6 @@ impl ReducedFaceted {
         if held_only {
             return Prepared::Ready { chunks_built: 0 };
         }
-        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "chunk edge is 16")]
-        let edge = EDGE as i32;
         let mut built_count = 0u32;
         let mut cold = false;
         for cy in low.y..=high.y {
@@ -137,18 +135,12 @@ impl ReducedFaceted {
                         continue;
                     }
                     let sq = MapSquares::square_of(pos);
-                    let low_v = pos.voxel(0);
                     let built_entry = self.squares.with_square(sq, |built| {
-                        let has_house = built.houses.iter().any(|h| {
-                            h.min[0] < low_v.x + edge
-                                && h.min[0] + h.size[0] > low_v.x
-                                && h.min[1] < low_v.z + edge
-                                && h.min[1] + h.size[1] > low_v.z
-                        });
+                        let has_building = built.has_building_in_chunk(pos);
                         let ground = if store.copy_edited(pos, &mut self.scratch).is_some() {
                             let nodes = chunk_nodes(self.squares.map(), built, self.squares.seed(), pos);
                             chunk_ground_from(nodes, &self.scratch, table)
-                        } else if has_house {
+                        } else if has_building {
                             generate_map_chunk(
                                 &self.worldgen,
                                 table,
@@ -161,7 +153,7 @@ impl ReducedFaceted {
                         } else {
                             ChunkGround::new(chunk_nodes(self.squares.map(), built, self.squares.seed(), pos))
                         };
-                        CachedGround { pos, edited_version, has_house, ground }
+                        CachedGround { pos, edited_version, has_building, ground }
                     });
                     let Some(entry) = built_entry else {
                         cold = true;
@@ -234,7 +226,7 @@ impl Ladders for FacetView<'_> {
             return self.table.ladder(voxel.block());
         }
         let pos = at.chunk();
-        if self.cache.iter().any(|entry| entry.pos == pos && entry.has_house) {
+        if self.cache.iter().any(|entry| entry.pos == pos && entry.has_building) {
             return self.table.ladder(self.store.voxel(at).block());
         }
         None

@@ -12,7 +12,7 @@ use mork_core::movement::{
 use mork_core::protocol::{ActorWire, Deed, INCARNATIONS, LastDeed};
 use mork_core::world::block::{Facing, MorkBlockTable};
 use mork_core::world::chunk::{Blocks, air};
-use mork_core::world::coords::{EDGE, MAX_Y, MIN_Y, SHIFT, VOXEL_METRES};
+use mork_core::world::coords::{MAX_Y, MIN_Y, SHIFT, VOXEL_METRES};
 use mork_core::world::ground::{MapSquares, chunk_ground_from, chunk_nodes, generate_map_chunk};
 use mork_core::world::light::{MAX_BODY_VOXELS, NO_TOP};
 use mork_core::world::store::ChunkStore;
@@ -399,8 +399,6 @@ impl<'a> StoreFacetGround<'a> {
     fn populate(&mut self, low: ChunkPos, high: ChunkPos) {
         let Some(squares) = self.world.squares() else { return };
         let wg = self.world.worldgen();
-        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "chunk edge is 16")]
-        let edge = EDGE as i32;
         for cy in low.y..=high.y {
             for cz in low.z..=high.z {
                 for cx in low.x..=high.x {
@@ -412,7 +410,6 @@ impl<'a> StoreFacetGround<'a> {
                     if squares.with_square(sq, |_| ()).is_none() {
                         squares.warm(sq);
                     }
-                    let low_v = pos.voxel(0);
                     let ground = squares
                         .with_square(sq, |built| {
                             let edited = self.world.copy_edited(pos, &mut self.scratch).is_some();
@@ -420,13 +417,7 @@ impl<'a> StoreFacetGround<'a> {
                                 let nodes = chunk_nodes(squares.map(), built, squares.seed(), pos);
                                 return chunk_ground_from(nodes, &self.scratch, self.table);
                             }
-                            let has_house = built.houses.iter().any(|h| {
-                                h.min[0] < low_v.x + edge
-                                    && h.min[0] + h.size[0] > low_v.x
-                                    && h.min[1] < low_v.z + edge
-                                    && h.min[1] + h.size[1] > low_v.z
-                            });
-                            if has_house {
+                            if built.has_building_in_chunk(pos) {
                                 generate_map_chunk(
                                     wg,
                                     self.table,
