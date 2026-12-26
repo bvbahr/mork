@@ -849,8 +849,8 @@ shot: viewpoint near, 10 runs of 64 quads drawn, session held
         let log = "\
 shot: viewpoint a, 10 runs of 64 quads drawn, session held
 shot: viewpoint b, 10 runs of 64 quads drawn, session held
-check: viewpoint a, 100 samples, 90 judged, 40 lit, 10 carried, 0 beamed, 5 actors, 0 coarse, 0 coarse-beamed, 10 skipped, 0 outside, 0 darker, worst 0.000 levels at voxel (0, 0, 0), 1.0 ms over 2 frames
-check: viewpoint b, 100 samples, 90 judged, 40 lit, 0 carried, 12 beamed, 0 actors, 3 coarse, 2 coarse-beamed, 10 skipped, 0 outside, 0 darker, worst 0.000 levels at voxel (0, 0, 0), 1.0 ms over 2 frames
+check: viewpoint a, 100 samples, 90 judged, 40 lit, 10 carried, 0 beamed, 5 actors, 0 coarse, 0 coarse-beamed, 10 skipped, 0 outside, 0 darker, 0 bad-records, worst 0.000 levels at voxel (0, 0, 0), 1.0 ms over 2 frames
+check: viewpoint b, 100 samples, 90 judged, 40 lit, 0 carried, 12 beamed, 0 actors, 3 coarse, 2 coarse-beamed, 10 skipped, 0 outside, 0 darker, 0 bad-records, worst 0.000 levels at voxel (0, 0, 0), 1.0 ms over 2 frames
 ";
         let report = ClientReport::read(log).unwrap();
         check_light(&report, &["carried", "beamed", "coarse-beamed", "actors"]).unwrap();
@@ -859,7 +859,7 @@ check: viewpoint b, 100 samples, 90 judged, 40 lit, 0 carried, 12 beamed, 0 acto
         assert_eq!(missing_need, "the light check judged no bogus pixel in any viewpoint");
 
         let unjudged = ClientReport::read(&log.replace(
-            "check: viewpoint b, 100 samples, 90 judged, 40 lit, 0 carried, 12 beamed, 0 actors, 3 coarse, 2 coarse-beamed, 10 skipped, 0 outside, 0 darker, worst 0.000 levels at voxel (0, 0, 0), 1.0 ms over 2 frames",
+            "check: viewpoint b, 100 samples, 90 judged, 40 lit, 0 carried, 12 beamed, 0 actors, 3 coarse, 2 coarse-beamed, 10 skipped, 0 outside, 0 darker, 0 bad-records, worst 0.000 levels at voxel (0, 0, 0), 1.0 ms over 2 frames",
             "check: viewpoint b never settled in 60 frames",
         ))
         .unwrap();

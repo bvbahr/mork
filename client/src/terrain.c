@@ -716,11 +716,12 @@ static sg_pipeline make_pipeline(LightCheckShading check, TerrainPipeline pipeli
     }
     sg_shader shader = sg_make_shader(&description);
     /* Strictly nearer: drawn after the actors, the terrain leaves them in front where the two lie at
-       one depth, and its own faces never overlap at one. */
-    return sg_make_pipeline(&(sg_pipeline_desc){
+       one depth, and its own faces never overlap at one. In a check run the third attachment holds
+       actors' row and bone, so terrain masks writes to it off without touching its shaders. */
+    sg_pipeline_desc pip = {
         .shader = shader,
-        .color_count = check.on ? 2 : 1,
-        .colors = { [0].pixel_format = WORLD_COLOUR_FORMAT, [1].pixel_format = LIGHT_CHECK_FORMAT },
+        .color_count = check.on ? 3 : 1,
+        .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
         .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS, .write_enabled = true },
         .sample_count = 1,
         .primitive_type = SG_PRIMITIVETYPE_TRIANGLE_STRIP,
@@ -729,7 +730,15 @@ static sg_pipeline make_pipeline(LightCheckShading check, TerrainPipeline pipeli
         .label = pipeline == PIPELINE_LADDERS ? "terrain ladders pipeline"
                  : cracks                     ? "terrain cracked pipeline"
                                               : "terrain pipeline",
-    });
+    };
+    if (check.on) {
+        pip.colors[1].pixel_format = LIGHT_CHECK_FORMAT;
+        pip.colors[2] = (sg_color_target_state){
+            .pixel_format = LIGHT_CHECK_PART_FORMAT,
+            .write_mask = SG_COLORMASK_NONE,
+        };
+    }
+    return sg_make_pipeline(&pip);
 }
 
 /* A buffer the draw reads, filled by copies alone. */

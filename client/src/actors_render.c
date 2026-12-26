@@ -143,22 +143,29 @@ static const char *const ACTOR_VS = "#version 430\n"
                                     "  gl_Position = view_proj * vec4(seen, 1.0);\n"
                                     "}\n";
 
-/* The fragment stage's source before CARRIED_GLSL, and after it (`carried_shader`). */
+/* The fragment stage's source before CARRIED_GLSL, and after it (`carried_shader`). Non-check runs
+   keep ACTOR_FS verbatim; check runs swap in ACTOR_FS_CHECK, sharing ACTOR_FS_BODY so both run one
+   shade lookup while the check copy also writes the vertex's own row and bone to the part target. */
 static const char *const ACTOR_FS_HEAD = "#version 430\n" SKY_GLSL;
-static const char *const ACTOR_FS = LIGHTING "in vec3 v_normal;\n"
-                                    "in vec3 v_color;\n"
-                                    "in vec3 v_seen;\n"
-                                    "flat in float v_sky;\n"
-                                    "flat in float v_block;\n"
-                                    "flat in uint v_row;\n"
-                                    "flat in uint v_bone;\n"
-                                    "layout(location = 0) out vec4 frag;\n"
-                                    "void main() {\n"
-                                    "  if (beam_count.x > 0) {\n"
-                                    "    beam_shade_begin(v_row, v_bone);\n"
-                                    "  }\n"
-                                    "  frag = vec4(lit(v_color, normalize(v_normal), v_seen, v_sky, v_block), 1.0);\n"
-                                    "}\n";
+#define ACTOR_FS_INPUTS                                                                                                \
+    LIGHTING "in vec3 v_normal;\n"                                                                                     \
+             "in vec3 v_color;\n"                                                                                      \
+             "in vec3 v_seen;\n"                                                                                       \
+             "flat in float v_sky;\n"                                                                                  \
+             "flat in float v_block;\n"                                                                                \
+             "flat in uint v_row;\n"                                                                                   \
+             "flat in uint v_bone;\n"                                                                                  \
+             "layout(location = 0) out vec4 frag;\n"
+#define ACTOR_FS_BODY                                                                                                  \
+    "  if (beam_count.x > 0) {\n"                                                                                      \
+    "    beam_shade_begin(v_row, v_bone);\n"                                                                           \
+    "  }\n"                                                                                                            \
+    "  frag = vec4(lit(v_color, normalize(v_normal), v_seen, v_sky, v_block), 1.0);\n"
+static const char *const ACTOR_FS = ACTOR_FS_INPUTS "void main() {\n" ACTOR_FS_BODY "}\n";
+static const char *const ACTOR_FS_CHECK = ACTOR_FS_INPUTS "layout(location = 2) out vec2 check_part;\n"
+                                                          "void main() {\n" ACTOR_FS_BODY
+                                                          "  check_part = vec2(float(v_row), float(v_bone));\n"
+                                                          "}\n";
 
 typedef struct ActorUniforms {
     float view_proj[16];
@@ -173,7 +180,7 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check, sg_shader *shade
     static char fragment[ACTOR_FS_CAPACITY];
     static char after[ACTOR_FS_CAPACITY];
     const char *checked = light_check_head(head, sizeof head, ACTOR_FS_HEAD, check);
-    const char *beamed = beams_shader(after, sizeof after, true, ACTOR_FS);
+    const char *beamed = beams_shader(after, sizeof after, true, check.on ? ACTOR_FS_CHECK : ACTOR_FS);
     const char *source =
         checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
     if (source == nullptr) {
@@ -248,7 +255,7 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check, sg_shader *shade
         .label = "actor shader",
     };
     *shader = sg_make_shader(&description);
-    return sg_make_pipeline(&(sg_pipeline_desc){
+    sg_pipeline_desc pip = {
         .shader = *shader,
         .layout = {
             .buffers = {
@@ -267,14 +274,19 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check, sg_shader *shade
             },
         },
         .index_type = SG_INDEXTYPE_UINT32,
-        .color_count = check.on ? 2 : 1,
-        .colors = { [0].pixel_format = WORLD_COLOUR_FORMAT, [1].pixel_format = LIGHT_CHECK_FORMAT },
+        .color_count = check.on ? 3 : 1,
+        .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
         .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS_EQUAL, .write_enabled = true },
         .sample_count = 1,
         .cull_mode = SG_CULLMODE_BACK,
         .face_winding = SG_FACEWINDING_CCW,
         .label = "actor pipeline",
-    });
+    };
+    if (check.on) {
+        pip.colors[1].pixel_format = LIGHT_CHECK_FORMAT;
+        pip.colors[2].pixel_format = LIGHT_CHECK_PART_FORMAT;
+    }
+    return sg_make_pipeline(&pip);
 }
 
 bool actors_render_kinds(MorkCore *core, uint32_t *kinds, uint32_t bones[static MORK_MAX_ACTOR_KINDS])
