@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -27,7 +27,7 @@ Out: what a hunter reads (task/crowd-spacing), the walking crowd's bound (the ow
 - One rounding rule and order for all, no allocation after start (D-276Z5EFVMZJ73CIW, D-PSG42SGCEEZ762OS). The door's rule stays (D-RKBGQLEFAYO4LGIZ).
 
 ## Next
-Everything has passed on f852cf733. It merges with task/crowd-spacing as one commit, after task/horde-table.
+On main as 4df195f02, together with task/crowd-spacing. It closes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -59,7 +59,7 @@ Everything has passed on f852cf733. It merges with task/crowd-spacing as one com
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: the pack's way round a wall and through a door depends on those that have arrived making way for those behind, so a rule that lets them stand must keep that
-- [ ] learning: a push that acts as a spring overshoots at 30 ticks a second once its weight times the neighbours answers for more than the gap, and a pack of eight is too small to show it
-- [ ] learning: a rule that damps by the velocity after collision holds a hunter at a wall for good, since the wall sets that velocity to none on every tick; a course on flat open ground cannot show it
-- [ ] learning: to judge several noisy figures at once, compare means with a range or an error, set before the runs; the highest of five against the highest of five fails an unchanged rule half the time for each figure
+- [x] learning: the pack's way round a wall and through a door depends on those that have arrived making way for those behind, so a rule that lets them stand must keep that (L-AWA5SCEDVPEFX23K)
+- [x] learning: a push that acts as a spring overshoots at 30 ticks a second once its weight times the neighbours answers for more than the gap, and a pack of eight is too small to show it (L-4GY3E24AXSQUKAF7)
+- [x] learning: a rule that damps by the velocity after collision holds a hunter at a wall for good, since the wall sets that velocity to none on every tick; a course on flat open ground cannot show it (L-7SJI7TLLNZWF5R6Z)
+- [x] learning: to judge several noisy figures at once, compare means with a range or an error, set before the runs; the highest of five against the highest of five fails an unchanged rule half the time for each figure (L-U6R3LNERC2PDEZ2F)

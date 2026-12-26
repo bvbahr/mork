@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -28,7 +28,7 @@ Out: hard collision between actors (call 9), the push's shape and weight unless 
 - The number of zombies stopped by new walls in the pursuit of 256 depends on this. It is reported and no longer asked for (the owner, 2026-12-25).
 
 ## Next
-Everything has passed on f852cf733. It merges with task/crowd-at-rest as one commit, after task/horde-table.
+On main as 4df195f02, together with task/crowd-at-rest. It closes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -52,6 +52,6 @@ Everything has passed on f852cf733. It merges with task/crowd-at-rest as one com
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: a hunter that reads fewer others than stand around it lets a crowd fall onto one spot, since all in a pile read the same ones and are pushed the same way; a course of eight cannot see it
-- [ ] backlog: at ledges a third of a crowd still stands within 0.25 m of another after the change (site 1 of the pursuit of 256)
-- [ ] learning: a course that writes the player's place instead of walking it grades a pursuit no player can cause
+- [x] learning: a hunter that reads fewer others than stand around it lets a crowd fall onto one spot, since all in a pile read the same ones and are pushed the same way; a course of eight cannot see it (L-4GY3E24AXSQUKAF7)
+- [x] backlog: at ledges a third of a crowd still stands within 0.25 m of another after the change (site 1 of the pursuit of 256) (B-7KCNIJY7RYASJ33C)
+- [x] learning: a course that writes the player's place instead of walking it grades a pursuit no player can cause (L-M7VXGW5GDYEV57EO)
