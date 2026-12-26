@@ -33,12 +33,12 @@ Out:
 - Full faceted-ground stooping-zombie traversal awaits `task/moving-zombie` and exterior entrance steps (`slice/buildings` §3); basic exterior entrance reachability from natural ground is tested in Commit 5.
 
 ## Next
-The five plans stand in the new world with the walls' finish and can be walked (`mise run play-new-ground --fresh`: the village lies about 150 m ahead along the road, the town about 1.2 km).
+The five plans stand in the new world with the walls' finish, and the trees and boulders of `task/woods-and-rocks` with them. One world to walk: `mise run play-new-ground --fresh` (the village lies about 150 m ahead along the road, the town about 1.2 km), `--fresh wood`, `--fresh crags`. No trunk, crown or rock touches a building, and nothing stands within 1.5 m before a door.
 
-1. The owner walks through village and town. One fix round on what that shows.
+1. The owner walks through village, town and wood. One fix round on what that shows.
 2. After that, one sheet with what is expensive to reverse: the roofs' form (`task/roof-shape`) and the way to a tall block's roof (`DESIGN.md` §9; until then stairs to the last inhabited floor and a wooden deck).
-3. `task/woods-and-rocks` comes into this branch, since the trees go to main first and the owner should walk one world with both. With hordes on the new ground (`task/horde-on-facets`, by way of the trees) comes `ChunkStore::land_top`, which reads the stand-in `House` that this branch took out: here a building's floor is `placed.origin[1] - 1`, and a column under the overhang must give the land, or a horde comes out on the eaves. The horde bench's case of cold chunks over a town is then run again, since planned houses cost another amount per chunk.
-4. Before main, from `PLAN.md`: the first pass over limits with a review of its own, then the frame, chunk and load times with the finish on.
+3. With hordes on the new ground (`task/horde-on-facets`, by way of the trees) comes `ChunkStore::land_top`, which reads the stand-in `House` that this branch took out: here a building's floor is `placed.origin[1] - 1`, and a column under the overhang must give the land, or a horde comes out on the eaves. The horde bench's case of cold chunks over a town is then run again, since planned houses cost another amount per chunk.
+4. Before main, from `PLAN.md`: the first pass over limits with a review of its own, then the frame, chunk and load times with the finish on. That review also judges the greatest size of shared content, raised to 1 MiB because one plan takes about 8 KB. A test must hold the trees' outlines (`PlantShape::envelope`) to the generated meshes, near and far form: until then a wider branch goes through a wall while every test passes.
 
 Known and left for later: from about 85 m the pale windows of a plastered house nearly blend into its wall; on level ground the slab's grey edge shows between grass and wall; the foot shows inside too, since an outer wall is one block thick; `finish` keeps corners of unevenly lit faces straight, so a seam beside a window can be straight while its neighbours slant.
 
