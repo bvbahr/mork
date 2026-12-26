@@ -1205,7 +1205,12 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
     /// level line. `velocity` loses what was stopped, but not what was turned: each axis gains speed by itself, so a
     /// speed cut to the line would never gain the walk's share of it. Says whether the body came off what bears it,
     /// and along which axes the first walk was stopped.
-    fn legs(&mut self, mut way: [i32; 2], mut walks: bool, velocity: &mut [f32; 3]) -> (bool, [bool; 2], Option<PlantId>) {
+    fn legs(
+        &mut self,
+        mut way: [i32; 2],
+        mut walks: bool,
+        velocity: &mut [f32; 3],
+    ) -> (bool, [bool; 2], Option<PlantId>) {
         let walking = walks;
         let mut loose = false;
         let mut blocked = [false; 2];
@@ -1237,7 +1242,9 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
                             wall = Some([grows[0], grows[2]]);
                         }
                         Some(Face::PlantSide(id, [nx, nz])) => {
-                            blocked_plant = Some(id);
+                            if walking {
+                                blocked_plant = Some(id);
+                            }
                             if nx != 0 && nz != 0 && walks {
                                 wall = Some([nx, nz]);
                             } else {
@@ -1600,11 +1607,11 @@ impl<'a> Replay<'a> {
     /// Whether the standing actor at `state` is borne by `ground`, charged against the shared
     /// replay sweep budget. Returns `None` once the replay asks for a sweep past [`REPLAY_SWEEPS`].
     #[must_use]
-    pub fn bears(&mut self, reach: &Reach, state: &ActorState, ground: &impl Ground) -> Option<bool> {
+    pub fn bears(&mut self, reach: &Reach, state: &ActorState, ground: &(impl Ground + Ladders)) -> Option<bool> {
         if self.cells.replay_exhausted() {
             return None;
         }
-        let borne = bears(self.cells, reach, state, ground);
+        let borne = super::bears(self.cells, reach, state, ground);
         self.total = self.total.saturating_add(self.cells.sweeps.get());
         (!self.cells.replay_exhausted()).then_some(borne)
     }

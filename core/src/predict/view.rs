@@ -144,11 +144,8 @@ struct PlantPatch {
     writes: bool,
 }
 
-/// Preallocated speculative plant removals derived from predicted digs' cleared voxels
-/// (`DESIGN-obstacles.md` §4). Lives alongside [`PatchedGrounds`] in `Predictor`, allocates once in
-/// [`Self::open`], and never allocates during play (`D-PSG42SGCEEZ762OS`).
 #[derive(Clone, Debug, Default)]
-pub struct PatchedPlants {
+struct PatchedPlantsBuf {
     entries: Vec<PlantPatch>,
     /// Preallocated snapshot of `Pending` patches saved at `start_replay` for `restore_pending`
     /// and `restore_untaken`.
@@ -159,53 +156,58 @@ pub struct PatchedPlants {
     current_cols: Vec<(ColumnPos, u8)>,
 }
 
+/// Preallocated speculative plant removals derived from predicted digs' cleared voxels
+/// (`DESIGN-obstacles.md` §4). Lives alongside [`PatchedGrounds`] in `Predictor`, allocates once in
+/// [`Self::open`], and never allocates during play (`D-PSG42SGCEEZ762OS`).
+#[derive(Clone, Debug, Default)]
+pub struct PatchedPlants {
+    inner: Option<Box<PatchedPlantsBuf>>,
+}
+
 impl PatchedPlants {
     /// An empty table with no allocation.
     pub const fn new() -> Self {
-        Self { entries: Vec::new(), saved_pending: Vec::new(), published: Vec::new(), current_cols: Vec::new() }
+        Self { inner: None }
     }
 
     /// Reserves room for `build_capacity` predicted builds (clamped to [`MAX_PATCHED_PLANTS`])
     /// when a world opens, clearing prior entries.
     pub fn open(&mut self, build_capacity: usize) {
-        self.entries.clear();
-        self.saved_pending.clear();
-        self.published.clear();
-        self.current_cols.clear();
+        let buf = self.inner.get_or_insert_with(|| Box::new(PatchedPlantsBuf::default()));
+        buf.entries.clear();
+        buf.saved_pending.clear();
+        buf.published.clear();
+        buf.current_cols.clear();
         let cap = (build_capacity.saturating_mul(MAX_EDIT_VOXELS).saturating_mul(2)).min(MAX_PATCHED_PLANTS);
-        self.entries.reserve(cap);
-        let room = self.entries.capacity();
-        self.saved_pending.reserve(room);
-        self.published.reserve(room);
-        self.current_cols.reserve(room);
+        buf.entries.reserve(cap);
+        let room = buf.entries.capacity();
+        buf.saved_pending.reserve(room);
+        buf.published.reserve(room);
+        buf.current_cols.reserve(room);
     }
 
     /// Drops all entries and frees storage when a world ends.
     pub fn close(&mut self) {
-        self.entries.clear();
-        self.entries.shrink_to_fit();
-        self.saved_pending.clear();
-        self.saved_pending.shrink_to_fit();
-        self.published.clear();
-        self.published.shrink_to_fit();
-        self.current_cols.clear();
-        self.current_cols.shrink_to_fit();
+        self.inner = None;
     }
 
     /// Number of tracked speculative plant removals (active, paused mid-replay, or awaiting plant).
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.inner.as_deref().map_or(0, |buf| buf.entries.len())
     }
 
     /// Whether no speculative plant removals are currently tracked.
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.inner.as_deref().is_none_or(|buf| buf.entries.is_empty())
     }
 
     /// Active 4-bit speculative removal mask for `column` (bits `0..4`).
     pub fn active_mask(&self, column: ColumnPos) -> u8 {
+        let Some(buf) = self.inner.as_deref() else {
+            return 0;
+        };
         let mut mask = 0u8;
-        for entry in &self.entries {
+        for entry in &buf.entries {
             if entry.writes && entry.id.column == column {
                 mask |= 1u8 << entry.id.cell;
             }
@@ -222,11 +224,14 @@ impl PatchedPlants {
     /// Saves `Pending` patches before a replay and deactivates untaken pending ones (`seq >= from`)
     /// so each replay applies them at their own `seq`.
     pub(super) fn start_replay(&mut self, from: Option<u32>) {
-        self.saved_pending.clear();
-        for entry in &mut self.entries {
+        let Some(buf) = self.inner.as_deref_mut() else {
+            return;
+        };
+        buf.saved_pending.clear();
+        for entry in &mut buf.entries {
             if entry.phase == PlantPatchPhase::Pending {
-                if self.saved_pending.len() < self.saved_pending.capacity() {
-                    self.saved_pending.push(*entry);
+                if buf.saved_pending.len() < buf.saved_pending.capacity() {
+                    buf.saved_pending.push(*entry);
                 }
                 if from.is_some_and(|seq| entry.seq >= seq) {
                     entry.writes = false;
@@ -237,28 +242,34 @@ impl PatchedPlants {
 
     /// Restores the saved `Pending` patches when a replay aborts over a gap (`Why::Missing`).
     pub(super) fn restore_pending(&mut self) {
-        self.entries.retain(|entry| entry.phase != PlantPatchPhase::Pending);
-        for &saved in &self.saved_pending {
-            if self.entries.len() < self.entries.capacity() {
-                self.entries.push(saved);
+        let Some(buf) = self.inner.as_deref_mut() else {
+            return;
+        };
+        buf.entries.retain(|entry| entry.phase != PlantPatchPhase::Pending);
+        for &saved in &buf.saved_pending {
+            if buf.entries.len() < buf.entries.capacity() {
+                buf.entries.push(saved);
             }
         }
-        self.saved_pending.clear();
+        buf.saved_pending.clear();
     }
 
     /// Restores `writes` on untaken `Pending` patches (`seq >= from`) after a replay finishes.
     pub(super) fn restore_untaken(&mut self, from: Option<u32>) {
+        let Some(buf) = self.inner.as_deref_mut() else {
+            return;
+        };
         if let Some(from) = from {
-            for entry in &mut self.entries {
+            for entry in &mut buf.entries {
                 if entry.phase == PlantPatchPhase::Pending && entry.seq >= from {
-                    entry.writes = self
+                    entry.writes = buf
                         .saved_pending
                         .iter()
                         .any(|saved| saved.seq == entry.seq && saved.id == entry.id && saved.writes);
                 }
             }
         }
-        self.saved_pending.clear();
+        buf.saved_pending.clear();
     }
 
     /// Records one speculative removal for pending build `seq`, active immediately in the current
@@ -271,7 +282,10 @@ impl PatchedPlants {
         primary_chunk: ChunkPos,
         was_sliver: bool,
     ) -> bool {
-        if let Some(existing) = self
+        let Some(buf) = self.inner.as_deref_mut() else {
+            return false;
+        };
+        if let Some(existing) = buf
             .entries
             .iter_mut()
             .find(|entry| entry.phase == PlantPatchPhase::Pending && entry.seq == seq && entry.id == id)
@@ -282,10 +296,10 @@ impl PatchedPlants {
             existing.writes = true;
             return true;
         }
-        if self.entries.len() == self.entries.capacity() {
+        if buf.entries.len() == buf.entries.capacity() {
             return false;
         }
-        self.entries.push(PlantPatch {
+        buf.entries.push(PlantPatch {
             seq,
             id,
             support_voxel,
@@ -302,7 +316,10 @@ impl PatchedPlants {
     /// Activates existing `Pending` patches of `seq` when `judge_faceted` kept its prior `Landed`
     /// judgement without re-judging anew.
     pub(super) fn activate_pending_seq(&mut self, seq: u32) {
-        for entry in &mut self.entries {
+        let Some(buf) = self.inner.as_deref_mut() else {
+            return;
+        };
+        for entry in &mut buf.entries {
             if entry.phase == PlantPatchPhase::Pending && entry.seq == seq {
                 entry.writes = true;
             }
@@ -311,31 +328,49 @@ impl PatchedPlants {
 
     /// Drops `Pending` patches of `seq` (before re-deriving on a fresh judgement, or when denied).
     pub(super) fn remove_pending_seq(&mut self, seq: u32) {
-        self.entries.retain(|entry| !(entry.phase == PlantPatchPhase::Pending && entry.seq == seq));
+        let Some(buf) = self.inner.as_deref_mut() else {
+            return;
+        };
+        buf.entries.retain(|entry| !(entry.phase == PlantPatchPhase::Pending && entry.seq == seq));
     }
 
     /// Drops all unresolved (`Pending | Stalled | Applied`) patches of `seq` on
     /// `Denied`/`Unstored`/expiry.
     pub(super) fn remove_seq(&mut self, seq: u32) {
-        self.entries.retain(|entry| {
+        let Some(buf) = self.inner.as_deref_mut() else {
+            return;
+        };
+        buf.entries.retain(|entry| {
             !(entry.seq == seq
-                && matches!(entry.phase, PlantPatchPhase::Pending | PlantPatchPhase::Stalled | PlantPatchPhase::Applied))
+                && matches!(
+                    entry.phase,
+                    PlantPatchPhase::Pending | PlantPatchPhase::Stalled | PlantPatchPhase::Applied
+                ))
         });
     }
 
     /// Drops all unresolved (`Pending | Stalled | Applied`) patches whose sequence lies in
     /// `first..=last` on `Dropped`/`Refused`.
     pub(super) fn remove_unresolved_in(&mut self, first: u32, last: u32) {
-        self.entries.retain(|entry| {
+        let Some(buf) = self.inner.as_deref_mut() else {
+            return;
+        };
+        buf.entries.retain(|entry| {
             !(entry.seq >= first
                 && entry.seq <= last
-                && matches!(entry.phase, PlantPatchPhase::Pending | PlantPatchPhase::Stalled | PlantPatchPhase::Applied))
+                && matches!(
+                    entry.phase,
+                    PlantPatchPhase::Pending | PlantPatchPhase::Stalled | PlantPatchPhase::Applied
+                ))
         });
     }
 
     /// Silences `Pending` patches of stalled inputs (`applied_seq < seq <= stalled_seq`).
     pub(super) fn stall(&mut self, applied_seq: u32, stalled_seq: u32) {
-        for entry in &mut self.entries {
+        let Some(buf) = self.inner.as_deref_mut() else {
+            return;
+        };
+        for entry in &mut buf.entries {
             if entry.phase == PlantPatchPhase::Pending && entry.seq > applied_seq && entry.seq <= stalled_seq {
                 entry.phase = PlantPatchPhase::Stalled;
                 entry.writes = false;
@@ -345,7 +380,10 @@ impl PatchedPlants {
 
     /// Retires `Pending` patches with `seq <= applied_seq` to `Applied`.
     pub(super) fn retire(&mut self, applied_seq: u32) {
-        for entry in &mut self.entries {
+        let Some(buf) = self.inner.as_deref_mut() else {
+            return;
+        };
+        for entry in &mut buf.entries {
             if entry.phase == PlantPatchPhase::Pending && entry.seq <= applied_seq {
                 entry.phase = PlantPatchPhase::Applied;
                 entry.writes = true;
@@ -355,7 +393,10 @@ impl PatchedPlants {
 
     /// Marks unresolved patches of `seq` as landed with primary chunk version `version`.
     pub(super) fn land(&mut self, seq: u32, version: u32) {
-        for entry in &mut self.entries {
+        let Some(buf) = self.inner.as_deref_mut() else {
+            return;
+        };
+        for entry in &mut buf.entries {
             if entry.seq == seq
                 && matches!(entry.phase, PlantPatchPhase::Pending | PlantPatchPhase::Stalled | PlantPatchPhase::Applied)
             {
@@ -367,8 +408,11 @@ impl PatchedPlants {
 
     /// Drops `Pending` patches on teleport/reset (`Predictor::reset`).
     pub(super) fn drop_pending(&mut self) {
-        self.entries.retain(|entry| entry.phase != PlantPatchPhase::Pending);
-        self.saved_pending.clear();
+        let Some(buf) = self.inner.as_deref_mut() else {
+            return;
+        };
+        buf.entries.retain(|entry| entry.phase != PlantPatchPhase::Pending);
+        buf.saved_pending.clear();
     }
 
     /// Notes an authoritative server edit heard for voxel `at` (`Predictor::hear`).
@@ -379,7 +423,10 @@ impl PatchedPlants {
         if voxel.mode() != RampMode::Off {
             return;
         }
-        for entry in &mut self.entries {
+        let Some(buf) = self.inner.as_deref_mut() else {
+            return;
+        };
+        for entry in &mut buf.entries {
             if entry.support_voxel == at {
                 if voxel.block() == AIR {
                     entry.heard_air = true;
@@ -395,7 +442,10 @@ impl PatchedPlants {
     /// Drops patches whose `support_voxel` chunk (or `primary_chunk` before `AwaitingPlant`) is
     /// no longer held by the replica.
     pub(super) fn leave_absent(&mut self, mut held: impl FnMut(ChunkPos) -> ChunkHeld) {
-        self.entries.retain(|entry| {
+        let Some(buf) = self.inner.as_deref_mut() else {
+            return;
+        };
+        buf.entries.retain(|entry| {
             let support_chunk = entry.support_voxel.chunk();
             if matches!(held(support_chunk), ChunkHeld::Absent) {
                 return false;
@@ -412,7 +462,10 @@ impl PatchedPlants {
 
     /// Drops patches tied to a chunk leaving the replica (`Predictor::leave_chunk`).
     pub(super) fn leave_chunk(&mut self, chunk: ChunkPos) {
-        self.entries.retain(|entry| {
+        let Some(buf) = self.inner.as_deref_mut() else {
+            return;
+        };
+        buf.entries.retain(|entry| {
             if entry.support_voxel.chunk() == chunk {
                 return false;
             }
@@ -439,7 +492,10 @@ impl PatchedPlants {
         mut voxel: impl FnMut(VoxelPos) -> Option<Voxel>,
         mut server_plant: impl FnMut(PlantId) -> ServerPlant,
     ) {
-        self.entries.retain_mut(|entry| {
+        let Some(buf) = self.inner.as_deref_mut() else {
+            return;
+        };
+        buf.entries.retain_mut(|entry| {
             match server_plant(entry.id) {
                 ServerPlant::Removed | ServerPlant::Unfollowed => return false,
                 ServerPlant::Cold | ServerPlant::Standing => {}
@@ -476,7 +532,8 @@ impl PatchedPlants {
                             || matches!(support_held, ChunkHeld::Resident(rv) if rv >= *primary_version);
                         return !reached;
                     }
-                    if entry.was_sliver && (current_mark == Some(Mark::Whole) || heard_non_air_mark == Some(Mark::Whole))
+                    if entry.was_sliver
+                        && (current_mark == Some(Mark::Whole) || heard_non_air_mark == Some(Mark::Whole))
                     {
                         return false;
                     }
@@ -506,32 +563,35 @@ impl PatchedPlants {
         mut replica_mask: impl FnMut(&C, ColumnPos) -> Option<u8>,
         mut note_dirty: impl FnMut(&mut C, ColumnPos),
     ) {
-        self.current_cols.clear();
-        for entry in &self.entries {
+        let Some(buf) = self.inner.as_deref_mut() else {
+            return;
+        };
+        buf.current_cols.clear();
+        for entry in &buf.entries {
             if !entry.writes {
                 continue;
             }
             let col = entry.id.column;
             let bit = 1u8 << entry.id.cell;
-            if let Some((_, mask)) = self.current_cols.iter_mut().find(|(c, _)| *c == col) {
+            if let Some((_, mask)) = buf.current_cols.iter_mut().find(|(c, _)| *c == col) {
                 *mask |= bit;
             } else {
                 assert!(
-                    self.current_cols.len() < self.current_cols.capacity(),
+                    buf.current_cols.len() < buf.current_cols.capacity(),
                     "PatchedPlants::current_cols must hold every active entry's column"
                 );
-                self.current_cols.push((col, bit));
+                buf.current_cols.push((col, bit));
             }
         }
-        for &(col, cur_mask) in &self.current_cols {
-            let prev_mask = self.published.iter().find(|&&(c, _)| c == col).map_or(0, |&(_, m)| m);
+        for &(col, cur_mask) in &buf.current_cols {
+            let prev_mask = buf.published.iter().find(|&&(c, _)| c == col).map_or(0, |&(_, m)| m);
             let rep_mask = replica_mask(ctx, col).unwrap_or(0);
             if (rep_mask | prev_mask) != (rep_mask | cur_mask) {
                 note_dirty(ctx, col);
             }
         }
-        for &(col, prev_mask) in &self.published {
-            if self.current_cols.iter().any(|&(c, _)| c == col) {
+        for &(col, prev_mask) in &buf.published {
+            if buf.current_cols.iter().any(|&(c, _)| c == col) {
                 continue;
             }
             let rep_mask = replica_mask(ctx, col).unwrap_or(0);
@@ -539,12 +599,12 @@ impl PatchedPlants {
                 note_dirty(ctx, col);
             }
         }
-        self.published.clear();
+        buf.published.clear();
         assert!(
-            self.current_cols.len() <= self.published.capacity(),
+            buf.current_cols.len() <= buf.published.capacity(),
             "PatchedPlants::published must hold every active column"
         );
-        self.published.extend_from_slice(&self.current_cols);
+        buf.published.extend_from_slice(&buf.current_cols);
     }
 }
 
@@ -608,42 +668,66 @@ impl<T: Terrain> Ladders for Overlaid<'_, T> {
 /// nothing during play (`D-PSG42SGCEEZ762OS`).
 const REPLAY_PLANT_CACHE: usize = 32;
 
-/// Per-replay fixed-size cache of [`ColumnPlants`] built from `Terrain::plant_column`. Cleared at
-/// the start of every `rebase_faceted` so removals arriving between replays are always seen, and
-/// shared between `holds_faceted_box` and [`FacetedOverlaid::plant_column`] so each column is
+#[derive(Default)]
+struct ReplayPlantsBuf {
+    entries: Vec<(ColumnPos, Option<ColumnPlants>)>,
+    cursor: usize,
+}
+
+/// Per-replay fixed-capacity cache of [`ColumnPlants`] built from `Terrain::plant_column`.
+/// Preallocated once in [`Self::open`] (`D-PSG42SGCEEZ762OS`), cleared at the start of every
+/// faceted replay (`start_faceted_replay`) so removals arriving between replays are always seen,
+/// and shared between `holds_faceted_box` and [`FacetedOverlaid::plant_column`] so each column is
 /// worked out at most once per replay.
 pub(super) struct ReplayPlants {
-    entries: [(ColumnPos, Option<ColumnPlants>); REPLAY_PLANT_CACHE],
-    len: usize,
-    cursor: usize,
+    inner: Option<Box<ReplayPlantsBuf>>,
 }
 
 impl ReplayPlants {
     pub const fn new() -> Self {
-        Self { entries: [(ColumnPos::new(0, 0), None); REPLAY_PLANT_CACHE], len: 0, cursor: 0 }
+        Self { inner: None }
+    }
+
+    pub fn open(&mut self) {
+        let buf = self.inner.get_or_insert_with(|| Box::new(ReplayPlantsBuf::default()));
+        buf.entries.clear();
+        buf.entries.reserve(REPLAY_PLANT_CACHE);
+        buf.cursor = 0;
+    }
+
+    pub fn close(&mut self) {
+        self.inner = None;
     }
 
     pub fn clear(&mut self) {
-        self.len = 0;
-        self.cursor = 0;
+        if let Some(buf) = self.inner.as_deref_mut() {
+            buf.entries.clear();
+            buf.cursor = 0;
+        }
     }
 
     pub fn get_or_fetch<T: Terrain>(&mut self, terrain: &T, at: ColumnPos) -> Option<ColumnPlants> {
         if !at.in_chunk_world() {
             return Some(ColumnPlants::EMPTY);
         }
-        for &(col, plants) in &self.entries[..self.len] {
-            if col == at {
-                return plants;
+        if let Some(buf) = self.inner.as_deref() {
+            for &(col, plants) in &buf.entries {
+                if col == at {
+                    return plants;
+                }
             }
         }
         let plants = terrain.plant_column(at);
-        if self.len < REPLAY_PLANT_CACHE {
-            self.entries[self.len] = (at, plants);
-            self.len += 1;
-        } else {
-            self.entries[self.cursor] = (at, plants);
-            self.cursor = (self.cursor + 1) % REPLAY_PLANT_CACHE;
+        if let Some(buf) = self.inner.as_deref_mut() {
+            let cap = buf.entries.capacity().min(REPLAY_PLANT_CACHE);
+            if cap > 0 {
+                if buf.entries.len() < cap {
+                    buf.entries.push((at, plants));
+                } else {
+                    buf.entries[buf.cursor] = (at, plants);
+                    buf.cursor = (buf.cursor + 1) % cap;
+                }
+            }
         }
         plants
     }
@@ -736,6 +820,9 @@ pub(super) fn clears_plant_support<T: Terrain>(
     }
     let cg = facets::Ground::chunk(view, at.chunk())?;
     let (lx, ly, lz) = local_xyz(at.index());
+    if cg.filled([lx, ly, lz]) {
+        return Some(false);
+    }
     cg.sliver([lx, ly, lz]).then_some(true)
 }
 
@@ -1014,8 +1101,9 @@ mod tests {
         pp.open(1);
         let entry_cap = MAX_EDIT_VOXELS * 2;
         assert!(entry_cap > MAX_EDIT_CHUNKS * 2, "entry capacity exceeds the old 8-column budget");
-        assert!(pp.published.capacity() >= pp.entries.capacity());
-        assert!(pp.current_cols.capacity() >= pp.entries.capacity());
+        let buf = pp.inner.as_deref().expect("open allocates inner buffers");
+        assert!(buf.published.capacity() >= buf.entries.capacity());
+        assert!(buf.current_cols.capacity() >= buf.entries.capacity());
 
         for i in 0..entry_cap {
             let cx = i32::try_from(i).expect("small column index");
@@ -1030,7 +1118,7 @@ mod tests {
         }
 
         let mut dirty = Vec::new();
-        pp.sync_dirty_columns_with(&mut dirty, |_, _| Some(0), |out, col| out.push(col));
+        pp.sync_dirty_columns_with(&mut dirty, |_, _| Some(0), Vec::push);
         assert_eq!(dirty.len(), entry_cap, "every distinct entry column must be marked dirty on appear");
         for i in 0..entry_cap {
             let col = ColumnPos::new(i32::try_from(i).expect("small index"), 0);
@@ -1038,13 +1126,13 @@ mod tests {
         }
 
         dirty.clear();
-        pp.sync_dirty_columns_with(&mut dirty, |_, _| Some(0), |out, col| out.push(col));
+        pp.sync_dirty_columns_with(&mut dirty, |_, _| Some(0), Vec::push);
         assert!(dirty.is_empty(), "unchanged published columns do not re-dirty");
 
         for i in 0..entry_cap {
             pp.remove_seq(u32::try_from(i + 1).expect("small seq"));
         }
-        pp.sync_dirty_columns_with(&mut dirty, |_, _| Some(0), |out, col| out.push(col));
+        pp.sync_dirty_columns_with(&mut dirty, |_, _| Some(0), Vec::push);
         assert_eq!(dirty.len(), entry_cap, "every distinct entry column must be marked dirty on rollback");
     }
 }

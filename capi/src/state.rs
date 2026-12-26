@@ -63,7 +63,7 @@ use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE, WORLD_HEIGHT_METRES};
 use mork_core::world::ground::MapSquares;
 use mork_core::world::map::{Q, SQUARE};
 use mork_core::world::mesh::Quad;
-use mork_core::world::plants::{CELLS_PER_COLUMN, ColumnPlants, PLANTS_PER_COLUMN, PlantId, PlantShape};
+use mork_core::world::plants::{CELLS_PER_COLUMN, ColumnPlants, PlantId, PlantShape};
 use mork_core::world::sky::ColumnState;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_core::{clock, thread_cpu};
@@ -688,7 +688,7 @@ impl MorkBuild {
             0 => Some(Build::Break { at, look }),
             1 => Some(Build::Place { at, block: self.block, look }),
             2 => {
-                let cell = u8::try_from(y).ok().filter(|&c| usize::from(c) < PLANTS_PER_COLUMN)?;
+                let cell = u8::try_from(y).ok().filter(|&c| usize::from(c) < CELLS_PER_COLUMN)?;
                 Some(Build::StrikePlant { plant: PlantId { column: ColumnPos::new(x, z), cell }, look })
             }
             _ => None,
@@ -1064,11 +1064,7 @@ impl StruckPlants {
             *empty = Some(StruckPlant { id, stage, tick });
             return;
         }
-        if let Some(oldest) = self
-            .stages
-            .iter_mut()
-            .min_by_key(|slot| slot.map_or(0, |entry| entry.tick))
-        {
+        if let Some(oldest) = self.stages.iter_mut().min_by_key(|slot| slot.map_or(0, |entry| entry.tick)) {
             *oldest = Some(StruckPlant { id, stage, tick });
         }
     }
@@ -1093,9 +1089,8 @@ impl StruckPlants {
         for slot in &mut self.stages {
             let Some(entry) = *slot else { continue };
             let expired = decay_ticks == 0 || now.saturating_sub(entry.tick) >= decay_ticks;
-            let removed = replica
-                .column_plant_mask(entry.id.column)
-                .is_some_and(|mask| (mask & (1u8 << entry.id.cell)) != 0);
+            let removed =
+                replica.column_plant_mask(entry.id.column).is_some_and(|mask| (mask & (1u8 << entry.id.cell)) != 0);
             if expired || removed {
                 *slot = None;
                 replica.note_plant_column_dirty(entry.id.column);
@@ -1361,7 +1356,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
         Timings::init_in_place(addr_of_mut!((*at).timings), rows);
         let timings: &'static Timings = &*addr_of!((*at).timings);
         let check = lay_check(block, config, at_scratch);
-        let api = CoreApi {
+        addr_of_mut!((*at).api).write(CoreApi {
             shared,
             pool,
             pool_at,
@@ -1405,8 +1400,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             last_actor_camera: MorkPosition::default(),
             aimed_plant: None,
             struck_plants: StruckPlants::new(),
-        };
-        addr_of_mut!((*at).api).write(api);
+        });
         (*addr_of_mut!((*at).api)).show_view();
         handle.spawn(client::drive(
             shared,
@@ -5580,9 +5574,10 @@ mod tests {
 
     #[test]
     fn column_plants_unfollowed_column_is_not_ready_until_followed_and_answered() {
+        use mork_core::world::coords::AREA;
         use mork_core::world::ground::MapSquares;
         use mork_core::world::plants::ColumnPlants;
-        use mork_core::world::sky::{AREA, ColumnState, SEEDED, column_hash};
+        use mork_core::world::sky::{ColumnState, SEEDED, column_hash};
 
         let mut fx = StateFixture::start_faceted();
         let api = fx.api();
@@ -5596,7 +5591,9 @@ mod tests {
                 let sq = MapSquares::square_of(col.key());
                 squares.build_square(sq);
                 let cp = squares
-                    .with_square(sq, |built| ColumnPlants::of(squares.map(), &rules, &built.list, squares.seed(), col, 0))
+                    .with_square(sq, |built| {
+                        ColumnPlants::of(squares.map(), &rules, &built.list, squares.seed(), col, 0)
+                    })
                     .expect("square built");
                 let mut iter = cp.iter(col);
                 let (first, _) = iter.next()?;
@@ -5639,9 +5636,10 @@ mod tests {
 
     #[test]
     fn column_plants_felled_while_away_is_never_drawn_on_return() {
+        use mork_core::world::coords::AREA;
         use mork_core::world::ground::MapSquares;
         use mork_core::world::plants::ColumnPlants;
-        use mork_core::world::sky::{AREA, ColumnState, SEEDED, column_hash};
+        use mork_core::world::sky::{ColumnState, SEEDED, column_hash};
 
         let mut fx = StateFixture::start_faceted();
         let api = fx.api();
@@ -5654,7 +5652,9 @@ mod tests {
                 let sq = MapSquares::square_of(col.key());
                 squares.build_square(sq);
                 let cp = squares
-                    .with_square(sq, |built| ColumnPlants::of(squares.map(), &rules, &built.list, squares.seed(), col, 0))
+                    .with_square(sq, |built| {
+                        ColumnPlants::of(squares.map(), &rules, &built.list, squares.seed(), col, 0)
+                    })
                     .expect("square built");
                 let mut iter = cp.iter(col);
                 let (first, _) = iter.next()?;
@@ -5714,18 +5714,16 @@ mod tests {
         sync_cache(api, &mut cached);
         let returned = cached.as_ref().expect("answered column is ready on return");
         assert_eq!(returned.len(), (full_count - 1) as usize);
-        assert!(
-            returned.iter().all(|p| p.cell != felled_cell),
-            "tree felled while away must never be drawn on return"
-        );
+        assert!(returned.iter().all(|p| p.cell != felled_cell), "tree felled while away must never be drawn on return");
     }
 
     #[test]
     fn struck_plant_tint_expires_by_welcomes_damage_lasts_s() {
         use mork_core::world::ColumnPos;
-        use mork_core::world::map::MapSquares;
+        use mork_core::world::coords::AREA;
+        use mork_core::world::ground::MapSquares;
         use mork_core::world::plants::{ColumnPlants, PlantId};
-        use mork_core::world::sky::{AREA, ColumnState, SEEDED, column_hash};
+        use mork_core::world::sky::{ColumnState, SEEDED, column_hash};
 
         let mut fx = StateFixture::start_faceted();
         let api = fx.api();
@@ -5753,7 +5751,9 @@ mod tests {
                 let sq = MapSquares::square_of(col.key());
                 squares.build_square(sq);
                 let cp = squares
-                    .with_square(sq, |built| ColumnPlants::of(squares.map(), &rules, &built.list, squares.seed(), col, 0))
+                    .with_square(sq, |built| {
+                        ColumnPlants::of(squares.map(), &rules, &built.list, squares.seed(), col, 0)
+                    })
                     .expect("square built");
                 let (first, _) = cp.iter(col).next()?;
                 Some((col, first))

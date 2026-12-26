@@ -90,13 +90,7 @@ pub enum CombinedCast {
 
 /// Returns the entry parameter `t_enter` in `[0.0, reach_m]` where the 2D ray
 /// `p0 + t * dir` intersects `[low_x, high_x] x [low_z, high_z]`, or `None` if it misses.
-fn ray_enters_xz_slab(
-    p0: [f64; 3],
-    dir: [f64; 3],
-    reach_m: f64,
-    low: [f64; 2],
-    high: [f64; 2],
-) -> Option<f64> {
+fn ray_enters_xz_slab(p0: [f64; 3], dir: [f64; 3], reach_m: f64, low: [f64; 2], high: [f64; 2]) -> Option<f64> {
     let mut t0 = 0.0_f64;
     let mut t1 = reach_m;
     for (axis, slab_idx) in [(0usize, 0usize), (2usize, 1usize)] {
@@ -128,9 +122,9 @@ fn plant_cylinder_hit(
     kind: &crate::world::plants::PlantKind,
 ) -> Option<f64> {
     let inv_metre = 1.0_f64 / f64::from(METRE);
-    let [px_u, pz_u] = plant.centre_units();
-    let pcx = (px_u - origin_u[0]) as f64 * inv_metre;
-    let pcz = (pz_u - origin_u[2]) as f64 * inv_metre;
+    let [plant_x, plant_z] = plant.centre_units();
+    let pcx = (plant_x - origin_u[0]) as f64 * inv_metre;
+    let pcz = (plant_z - origin_u[2]) as f64 * inv_metre;
     let base_y = (plant.base_y_units(kind) - origin_u[1]) as f64 * inv_metre;
     let top_y = (plant.top_y_units(kind) - origin_u[1]) as f64 * inv_metre;
     let radius = f64::from(kind.radius_units()) * inv_metre;
@@ -172,10 +166,7 @@ fn plant_cylinder_hit(
 /// Casts a ray from `from` along `direction` up to `reach` metres against standing plant cylinders
 /// in `ground`, anchored in `from.chunk` with IEEE-754 `f64` arithmetic and zero allocation.
 #[must_use]
-#[allow(
-    clippy::cast_possible_truncation,
-    reason = "chunk-local ray extents and metres fit i32 and f32 cleanly"
-)]
+#[allow(clippy::cast_possible_truncation, reason = "chunk-local ray extents and metres fit i32 and f32 cleanly")]
 pub fn cast_plants(from: &MorkPosition, direction: [i16; 3], reach: f32, ground: &impl Ground) -> PlantCast {
     let Some(rules) = ground.plant_rules() else {
         return PlantCast::Miss;
@@ -228,7 +219,7 @@ pub fn cast_plants(from: &MorkPosition, direction: [i16; 3], reach: f32, ground:
                 let Some(t_hit) = plant_cylinder_hit(p0, dir, reach_m, origin_u, plant, rules.kind(plant.kind)) else {
                     continue;
                 };
-                if best.is_none_or(|(bt, bid)| t_hit < bt || (t_hit == bt && id < bid)) {
+                if best.is_none_or(|(bt, bid)| t_hit < bt || (t_hit.to_bits() == bt.to_bits() && id < bid)) {
                     best = Some((t_hit, id));
                 }
             }

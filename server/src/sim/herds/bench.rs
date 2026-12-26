@@ -71,7 +71,10 @@ impl HerdBench {
     pub fn spawn_herded_mob(&mut self, kind: u8, herd_index: usize, x_m: i32, z_m: i32) -> ActorHandle {
         let herd_id = self.block.sim.herds.as_ref().expect("herds present").rows[herd_index].id;
         let state = standing_state(HerdPos::from_metres(x_m, z_m).to_position());
-        self.block.sim.register_mob(&self.block.shared, kind, Some(herd_id), |_, _, _| Ok(state)).expect("mob slot free")
+        self.block
+            .sim
+            .register_mob(&self.block.shared, kind, Some(herd_id), |_, _, _| Ok(state))
+            .expect("mob slot free")
     }
 
     /// Sets `away_looks` on the live mob `handle` to prepare a folding tick without running a full

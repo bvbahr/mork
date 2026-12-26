@@ -1067,7 +1067,7 @@ mod tests {
     #[test]
     fn a_row_keeps_what_the_recent_figures_walk_at_its_start() {
         // The process block's rows are this size each (`state::footprint`).
-        assert_eq!(size_of::<FrameRow>(), 240);
+        assert_eq!(size_of::<FrameRow>(), 248);
         assert_eq!(std::mem::offset_of!(FrameRow, capture), 8);
         assert!(std::mem::offset_of!(FrameRow, allocations) > std::mem::offset_of!(FrameRow, counts));
     }

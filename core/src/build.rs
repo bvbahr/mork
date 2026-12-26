@@ -242,9 +242,7 @@ pub fn judge<'a>(
             Err(Denied::Floating)
         }
         Build::Place { block, .. } if aimed().is_some_and(|aim| aim.before == Some(at)) => Ok(block),
-        Build::Break { .. } | Build::Place { .. } | Build::StrikePlant { .. } => {
-            Err(unless_too_far(Denied::Unseen))
-        }
+        Build::Break { .. } | Build::Place { .. } | Build::StrikePlant { .. } => Err(unless_too_far(Denied::Unseen)),
     }
 }
 
@@ -666,9 +664,9 @@ fn reaches_plant(habitus: &MorkHabitus, eye: &MorkPosition, plant: Plant, kind: 
     let inv_metre = 1.0_f64 / f64::from(facets::METRE);
     let chunk_u = i64::try_from(EDGE).expect("EDGE fits i64") * i64::from(facets::VOXEL);
     let origin_u = eye.chunk.map(|c| i64::from(c) * chunk_u);
-    let [px_u, pz_u] = plant.centre_units();
-    let pcx = (px_u - origin_u[0]) as f64 * inv_metre;
-    let pcz = (pz_u - origin_u[2]) as f64 * inv_metre;
+    let [plant_x, plant_z] = plant.centre_units();
+    let pcx = (plant_x - origin_u[0]) as f64 * inv_metre;
+    let pcz = (plant_z - origin_u[2]) as f64 * inv_metre;
     let base_y = (plant.base_y_units(kind) - origin_u[1]) as f64 * inv_metre;
     let top_y = (plant.top_y_units(kind) - origin_u[1]) as f64 * inv_metre;
     let radius = f64::from(kind.radius_units()) * inv_metre;
@@ -1782,11 +1780,13 @@ mod tests {
             let h = habitus();
             let actor = standing_at([2, 2, 4]); // feet at x = 1.25 m, y = 1.0 m, z = 2.25 m
             let eye = eyes(&h, &actor.position).unwrap();
+            #[allow(clippy::cast_possible_truncation, reason = "small test coordinates")]
             let eye_y_vox = (eye.offset[1] / 0.5).floor() as i32;
             let wall = VoxelPos::new(7, eye_y_vox, 4); // x = 3.5..4.0 m (2.25 m ahead of eye)
             world.set_voxel(wall, Voxel::new(brick(), PLAYER_WORK).unwrap());
 
-            let m_to_q = |m: f64| (m * f64::from(2 * Q as i32)).round() as i64;
+            #[allow(clippy::cast_possible_truncation, reason = "small test coordinates")]
+            let m_to_q = |m: f64| (m * f64::from(2 * i32::from(Q as u16))).round() as i64;
             let trunk_col = ColumnPos::new(0, 0);
             let trunk_id = PlantId::new(trunk_col, 1);
             let trunk = Plant {
@@ -1804,8 +1804,8 @@ mod tests {
             let dir = look([1.0, 0.0, 0.0]);
 
             // 1. Aiming at the wall behind the trunk hits the trunk instead, with no voxel outline.
-            let aimed = aim_faceted(&h, &tbl, &actor.position, dir, &world, |p| world.voxel(p))
-                .expect("aims at nearer trunk");
+            let aimed =
+                aim_faceted(&h, &tbl, &actor.position, dir, &world, |p| world.voxel(p)).expect("aims at nearer trunk");
             assert_eq!(aimed.plant, Some(trunk_id));
             assert_eq!(aimed.before, None);
             assert_eq!(aimed.side, None);

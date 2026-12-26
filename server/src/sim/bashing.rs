@@ -19,7 +19,7 @@ use std::num::NonZeroU64;
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::expand_dig_faceted;
 use mork_core::content::{HuntTable, ServerBashContent, ServerConfig, Toughness, ToughnessTable};
-use mork_core::movement::facets::{self, Ground as FacetGroundTrait, METRE, VOXEL};
+use mork_core::movement::facets::{Ground as FacetGroundTrait, METRE, VOXEL};
 use mork_core::movement::{duration_ticks, overlaps_solid};
 use mork_core::protocol::Deed;
 use mork_core::world::block::{AIR, MorkBlockId};
@@ -130,11 +130,7 @@ enum HitWay {
 /// blocks or a standing plant. The wish a step was stopped on has the pack's push in it, so an axis counts only
 /// where the place lies that way along it, as far off as a hunter walks to or as the farther off of the two axes:
 /// a place near on both is one it has not arrived at.
-fn way_to_hit(
-    stepped: &Stepped<'_>,
-    ground: &Residency,
-    mut facet: Option<&mut FacetQuery<'_>>,
-) -> Option<HitWay> {
+fn way_to_hit(stepped: &Stepped<'_>, ground: &Residency, mut facet: Option<&mut FacetQuery<'_>>) -> Option<HitWay> {
     let toward = stepped.after.position.to(&stepped.place);
     let enough = stepped.hunt.arrive_m.min(toward[0].abs().max(toward[2].abs()));
     let mut farthest: Option<(f32, HitWay)> = None;
@@ -151,9 +147,7 @@ fn way_to_hit(
                 WallProbe::Blocked { plant: None, .. } => {
                     farthest = Some((off, HitWay::Faceted { axis, sign, probe }));
                 }
-                WallProbe::Blocked { plant: Some(id), .. }
-                    if plant_lies_toward_place(id, stepped, &facet.ground) =>
-                {
+                WallProbe::Blocked { plant: Some(id), .. } if plant_lies_toward_place(id, stepped, &facet.ground) => {
                     farthest = Some((off, HitWay::Plant(id)));
                 }
                 _ => {}
@@ -249,6 +243,78 @@ impl Picker<'_> {
     }
 }
 
+/// Offers line-of-sight or forward-blocking bash targets (blocks and plants) to `picker`.
+fn offer_forward_bash_targets(
+    stepped: &Stepped<'_>,
+    plant_ahead: PlantAhead,
+    ground: &Residency,
+    faceted: bool,
+    mut facet: Option<&mut FacetQuery<'_>>,
+    picker: &mut Picker<'_>,
+) {
+    let line_target = at_reach(stepped)
+        .then(|| {
+            let vox = in_line_with_distance(stepped.habitus, &stepped.after, &stepped.place, ground, faceted);
+            let plt = facet
+                .as_deref()
+                .and_then(|f| in_line_plant_hit(stepped.habitus, &stepped.after, &stepped.place, &f.ground));
+            match (vox, plt) {
+                (Some((v, vd)), Some((p, pd))) => {
+                    if pd < vd {
+                        Some(BashTarget::Plant(p))
+                    } else {
+                        Some(BashTarget::Block(v))
+                    }
+                }
+                (Some((v, _)), None) => Some(BashTarget::Block(v)),
+                (None, Some((p, _))) => Some(BashTarget::Plant(p)),
+                (None, None) => None,
+            }
+        })
+        .flatten();
+    if let Some(target) = line_target {
+        match target {
+            BashTarget::Block(at) => picker.offer_block(at),
+            BashTarget::Plant(id) => picker.offer_plant(id),
+        }
+        return;
+    }
+    if let Some(way) = way_to_hit(stepped, ground, facet.as_deref_mut()) {
+        match way {
+            HitWay::Voxel(there) => {
+                solids_in(stepped.habitus, &there, ground, None, |at| picker.offer_block(at));
+            }
+            HitWay::Faceted { axis, sign, probe } => {
+                if let Some(facet) = facet.as_deref_mut() {
+                    wall_solids_from_probe(facet.cells, probe, axis, sign, ground, |at| {
+                        picker.offer_block(at);
+                    });
+                }
+            }
+            HitWay::Plant(id) => picker.offer_plant(id),
+        }
+    }
+    if let Some(id) = stepped.blocked_plant
+        && facet.as_deref().is_some_and(|f| plant_lies_toward_place(id, stepped, &f.ground))
+    {
+        picker.offer_plant(id);
+    }
+    if picker.best.is_none_or(|best| best.hopeless)
+        && let Some(id) = match plant_ahead {
+            PlantAhead::Known(found) => found,
+            PlantAhead::Unchecked => facet.as_deref_mut().and_then(|f| plant_ahead_toward_place(f, stepped)),
+        }
+    {
+        picker.offer_plant(id);
+    }
+    if picker.best.is_none_or(|best| best.hopeless)
+        && let Some(id) = stepped.blocked_plant
+        && facet.as_deref().is_some_and(|f| plant_lies_forward(id, stepped, &f.ground))
+    {
+        picker.offer_plant(id);
+    }
+}
+
 impl Sim {
     /// Goes on with the bashing of the hunter `handle` of `kind` after a step on the tick `tick` that left it in
     /// `state`. One blocked, or under or over its place, and with a block to hit begins a swing a wind-up before it
@@ -256,6 +322,7 @@ impl Sim {
     /// and fro. On the tick a swing lands all of that is asked again, and the hit is dealt on the block found then; a
     /// swing that finds none misses, and leaves nothing behind. One whose hit the tick has no room to break a block
     /// for lands in the next tick instead, and no swing begins while it waits.
+    #[allow(clippy::too_many_arguments, reason = "disjoint sim context and per-step bash state")]
     pub(super) fn bash(
         &mut self,
         shared: &Shared,
@@ -460,74 +527,23 @@ impl Sim {
                 plants_in(stepped.habitus, &stepped.after.position, facet, |id| picker.offer_plant(id));
             }
         } else if state == MobState::UnderOrOver {
-            between(stepped.habitus, &stepped.after.position, &stepped.place, ground, facet.as_deref_mut(), |[x, y, z]| {
-                picker.offer_block(VoxelPos::new(x, y, z));
-            });
+            between(
+                stepped.habitus,
+                &stepped.after.position,
+                &stepped.place,
+                ground,
+                facet.as_deref_mut(),
+                |[x, y, z]| {
+                    picker.offer_block(VoxelPos::new(x, y, z));
+                },
+            );
             if let Some(facet) = facet.as_deref_mut() {
                 plants_between_faceted(facet, stepped.habitus, &stepped.after.position, &stepped.place, |id| {
                     picker.offer_plant(id);
                 });
             }
         } else {
-            let line_target = at_reach(stepped).then(|| {
-                let vox = in_line_with_distance(stepped.habitus, &stepped.after, &stepped.place, ground, faceted);
-                let plt = facet
-                    .as_deref()
-                    .and_then(|f| in_line_plant_hit(stepped.habitus, &stepped.after, &stepped.place, &f.ground));
-                match (vox, plt) {
-                    (Some((v, vd)), Some((p, pd))) => {
-                        if pd < vd {
-                            Some(BashTarget::Plant(p))
-                        } else {
-                            Some(BashTarget::Block(v))
-                        }
-                    }
-                    (Some((v, _)), None) => Some(BashTarget::Block(v)),
-                    (None, Some((p, _))) => Some(BashTarget::Plant(p)),
-                    (None, None) => None,
-                }
-            }).flatten();
-            if let Some(target) = line_target {
-                match target {
-                    BashTarget::Block(at) => picker.offer_block(at),
-                    BashTarget::Plant(id) => picker.offer_plant(id),
-                }
-            } else {
-                if let Some(way) = way_to_hit(stepped, ground, facet.as_deref_mut()) {
-                    match way {
-                        HitWay::Voxel(there) => {
-                            solids_in(stepped.habitus, &there, ground, None, |at| picker.offer_block(at));
-                        }
-                        HitWay::Faceted { axis, sign, probe } => {
-                            wall_solids_from_probe(facet_query.cells, probe, axis, sign, ground, |at| {
-                                picker.offer_block(at);
-                            });
-                        }
-                        HitWay::Plant(id) => picker.offer_plant(id),
-                    }
-                }
-                if let Some(id) = stepped.blocked_plant
-                    && facet.as_deref().is_some_and(|f| plant_lies_toward_place(id, stepped, &f.ground))
-                {
-                    picker.offer_plant(id);
-                }
-                if picker.best.is_none_or(|best| best.hopeless)
-                    && let Some(id) = match plant_ahead {
-                        PlantAhead::Known(found) => found,
-                        PlantAhead::Unchecked => {
-                            facet.as_deref_mut().and_then(|f| plant_ahead_toward_place(f, stepped))
-                        }
-                    }
-                {
-                    picker.offer_plant(id);
-                }
-                if picker.best.is_none_or(|best| best.hopeless)
-                    && let Some(id) = stepped.blocked_plant
-                    && facet.as_deref().is_some_and(|f| plant_lies_forward(id, stepped, &f.ground))
-                {
-                    picker.offer_plant(id);
-                }
-            }
+            offer_forward_bash_targets(stepped, plant_ahead, ground, faceted, facet, &mut picker);
         }
         picker.best.map(|candidate| candidate.target)
     }

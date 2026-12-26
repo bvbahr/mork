@@ -8,7 +8,9 @@ use std::cell::RefCell;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{HuntContent, MorkHabitus};
-use mork_core::movement::facets::{self, Aabb, Axis, BodyBox, Face, Ground as FacetGroundTrait, METRE, Mark, R_PLANT_MAX, VOXEL};
+use mork_core::movement::facets::{
+    self, Aabb, Axis, BodyBox, Face, Ground as FacetGroundTrait, METRE, Mark, R_PLANT_MAX, VOXEL,
+};
 use mork_core::movement::{
     ActorState, FULL_INPUT, Ladders, MoveInput, SKIN, Solids, bearing_voxels, duration_ticks, overhead_voxels,
     overlaps_solid, wish_direction,
@@ -465,15 +467,14 @@ pub(super) fn state_of_with(
     }
     let faceted = facet.is_some();
     let obstructed_at_reach = at_reach(stepped).then(|| {
-        blocked_plant.is_some_and(|id| {
-            facet.as_deref().is_some_and(|f| plant_lies_toward_place(id, stepped, &f.ground))
-        }) || in_line(habitus, &after, &place, ground, faceted).is_some()
+        blocked_plant
+            .is_some_and(|id| facet.as_deref().is_some_and(|f| plant_lies_toward_place(id, stepped, &f.ground)))
+            || in_line(habitus, &after, &place, ground, faceted).is_some()
             || facet.as_deref().is_some_and(|f| in_line_plant(habitus, &after, &place, &f.ground))
             || ahead(stepped, ground, facet.as_deref_mut())
     });
     // Over an open way down it has not arrived: the question its walk asks.
-    let open =
-        over_an_open_way_down(habitus, hunt.arrive_m, &after.position, &place, ground, facet.as_deref_mut());
+    let open = over_an_open_way_down(habitus, hunt.arrive_m, &after.position, &place, ground, facet.as_deref_mut());
     // One a block in its body holds cannot move at all, and hits that block with no wait.
     if !open
         && at_under_or_over(habitus, hunt.arrive_m, &after.position, &place)
@@ -989,11 +990,8 @@ pub(super) fn straight_to_remembered(
     ground: &Residency,
     facet: Option<&mut FacetQuery<'_>>,
 ) -> MoveInput {
-    let stop = if over_an_open_way_down(habitus, arrive_m, &state.position, place, ground, facet) {
-        0.0
-    } else {
-        arrive_m
-    };
+    let stop =
+        if over_an_open_way_down(habitus, arrive_m, &state.position, place, ground, facet) { 0.0 } else { arrive_m };
     steer_towards(&state.position, place, stop, state.yaw)
 }
 
@@ -1079,9 +1077,7 @@ pub(super) fn in_line_plant_hit(
     place: &MorkPosition,
     ground: &FacetGround<'_>,
 ) -> Option<(PlantId, f32)> {
-    if ground.rules.is_none() {
-        return None;
-    }
+    ground.rules?;
     let (from, dir, reach) = body_line_ray(habitus, state, place)?;
     match facets::ray::cast_plants(&from, dir, reach, ground) {
         facets::ray::PlantCast::Hit(hit) => Some((hit.id, hit.distance)),
@@ -1195,10 +1191,10 @@ fn any_plant_near_probe(stepped: &Stepped<'_>, ground: &FacetGround<'_>) -> bool
     let oz = i64::from(origin[2]) * chunk_u;
     for cz in z_first..=z_last {
         for cx in x_first..=x_last {
-            let (Ok(cx32), Ok(cz32)) = (i32::try_from(cx), i32::try_from(cz)) else {
+            let (Ok(x), Ok(z)) = (i32::try_from(cx), i32::try_from(cz)) else {
                 return true;
             };
-            let (Some(wx), Some(wz)) = (origin[0].checked_add(cx32), origin[2].checked_add(cz32)) else {
+            let (Some(wx), Some(wz)) = (origin[0].checked_add(x), origin[2].checked_add(z)) else {
                 return true;
             };
             let col = ColumnPos::new(wx, wz);

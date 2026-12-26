@@ -1486,6 +1486,7 @@ fn demo_hordes_first_way_is_walkable_from_every_seat_and_unfolds_on_laid_ground(
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end cold/warm faceted slope unfold verification")]
 fn faceted_unfold_uses_faceted_standing_check() {
     use mork_core::movement::MoveInput;
     use mork_core::movement::facets::{self, Limit, Reach};
@@ -1574,13 +1575,8 @@ fn faceted_unfold_uses_faceted_standing_check() {
             ),
             crate::sim::reduced::Prepared::Ready { .. }
         ));
-        let view = faceted.view(
-            &block.sim.residency,
-            &block.sim.store,
-            &options.blocks,
-            options.plants.as_deref(),
-            false,
-        );
+        let view =
+            faceted.view(&block.sim.residency, &block.sim.store, &options.blocks, options.plants.as_deref(), false);
         state = facets::step_actor(&mut cells, &reach, &state, MoveInput::default(), &view).state;
         if state.grounded {
             break;
@@ -1602,13 +1598,7 @@ fn faceted_unfold_uses_faceted_standing_check() {
         &block.sim.plant_removals,
         false,
     );
-    let view = faceted.view(
-        &block.sim.residency,
-        &block.sim.store,
-        &options.blocks,
-        options.plants.as_deref(),
-        false,
-    );
+    let view = faceted.view(&block.sim.residency, &block.sim.store, &options.blocks, options.plants.as_deref(), false);
     let mut check = |dy: f32| {
         let moved = ActorState { position: state.position.moved([0.0, dy, 0.0]).expect("in world"), ..state };
         crate::sim::reduced::check_standing_faceted(&mut cells, &reach, &moved, &view)
@@ -1617,10 +1607,43 @@ fn faceted_unfold_uses_faceted_standing_check() {
     assert_eq!(check(-0.15), crate::sim::reduced::GroundCheck::InBlock, "buried zombie refused");
     assert_eq!(check(0.10), crate::sim::reduced::GroundCheck::NoGround, "floating zombie refused");
 
-    // 3. With warm square, `step_herds` refuses wrong-height candidates (until `PointReader::ground_height`
-    // reads facets) and never spawns a zombie inside ground or unsupported in air.
-    let before = herd_stats(&block).refused;
-    assert_eq!(block.sim.step_herds(&block.shared).placed, 0, "wrong-height legacy ground_height must not place");
-    let after = herd_stats(&block).refused;
-    assert!(after.no_ground + after.in_block > before.no_ground + before.in_block, "warm refusals recorded");
+    // 3. With warm square, `step_herds` unfolds onto the ~28° faceted slope using `seed_top` +
+    // `stand_faceted`, and every placed zombie stands clear on the slope (never buried or airborne).
+    assert_eq!(block.sim.step_herds(&block.shared).placed, 4, "warm faceted square unfolds herd onto the ~28° slope");
+    let mut placed_mobs = 0usize;
+    for (handle, actor) in block.sim.actors.iter() {
+        if !block.sim.mobs.is_mob(handle.id) {
+            continue;
+        }
+        placed_mobs += 1;
+        let (low, high) = step_box.chunks(&actor.state.position);
+        let plant_cols = step_box.plant_columns(&actor.state.position);
+        let faceted = block.sim.reduced.faceted_mut().expect("faceted");
+        assert!(matches!(
+            faceted.prepare(
+                low,
+                high,
+                plant_cols,
+                &block.sim.residency,
+                &block.sim.store,
+                &options.blocks,
+                options.plants.as_deref(),
+                &block.sim.plant_removals,
+                false,
+            ),
+            crate::sim::reduced::Prepared::Ready { .. }
+        ));
+        let view =
+            faceted.view(&block.sim.residency, &block.sim.store, &options.blocks, options.plants.as_deref(), false);
+        assert_eq!(
+            crate::sim::reduced::check_standing_faceted(&mut cells, &reach, &actor.state, &view),
+            crate::sim::reduced::GroundCheck::Clear,
+            "unfolded zombie must stand clear on the faceted slope"
+        );
+        assert!(
+            !facets::overlaps_solid(&mut cells, habitus, &actor.state.position, &view),
+            "unfolded zombie must not overlap terrain or plants"
+        );
+    }
+    assert_eq!(placed_mobs, 4, "all four herd zombies unfolded");
 }

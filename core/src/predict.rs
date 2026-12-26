@@ -897,6 +897,7 @@ impl Predictor {
         self.builds.open(capacity as usize);
         self.patched.borrow_mut().open(capacity as usize * MAX_EDIT_CHUNKS);
         self.patched_plants.open(capacity as usize);
+        self.replay_plants.borrow_mut().open();
         self.last_live_plant_snap_len = 0;
         if self.cells.is_none() {
             self.cells = Some(Box::new(facets::Cells::new(facets::Limit::walk())));
@@ -1077,6 +1078,7 @@ impl Predictor {
         self.builds.close();
         self.patched.borrow_mut().close();
         self.patched_plants.close();
+        self.replay_plants.borrow_mut().close();
         self.last_live_plant_snap_len = 0;
         self.cells = None;
         self.first = 0;
@@ -1268,11 +1270,9 @@ impl Predictor {
         self.cursor = None;
     }
 
-    /// Replays from `base` to `target`, the tick the pose is for, and says what to show. A `target`
-    /// before the pose shown last is taken as that, so that a lead that shrinks does not move the player
-    /// back, and a `target` the base has passed is the base's own tick (a replay of no steps). Each fresh
-    /// base is replayed once; `extend` takes a later target on the same base.
-    pub fn rebase<T: Terrain + Crowd>(&mut self, base: &Base, target: u64, rules: &Rules<'_>, terrain: &T) -> Shown {
+    /// Retires acknowledged inputs, builds, and speculative plant removals up to `base`, and
+    /// reconciles held plant patches against the live replica.
+    fn retire_for_base<T: Terrain>(&mut self, base: &Base, terrain: &T) {
         self.note_refusal(base.refused_seq);
         self.strip_stalled(base.applied_seq, base.stalled_seq);
         while self.len > 0 && self.ring[self.first].seq <= base.applied_seq {
@@ -1294,6 +1294,14 @@ impl Predictor {
         self.patched_plants.leave_absent(|chunk| terrain.chunk_held(chunk));
         self.reconcile_plants(terrain, base.tick);
         self.frame_tick = base.tick;
+    }
+
+    /// Replays from `base` to `target`, the tick the pose is for, and says what to show. A `target`
+    /// before the pose shown last is taken as that, so that a lead that shrinks does not move the player
+    /// back, and a `target` the base has passed is the base's own tick (a replay of no steps). Each fresh
+    /// base is replayed once; `extend` takes a later target on the same base.
+    pub fn rebase<T: Terrain + Crowd>(&mut self, base: &Base, target: u64, rules: &Rules<'_>, terrain: &T) -> Shown {
+        self.retire_for_base(base, terrain);
         let seed = std::mem::take(&mut self.seeding);
         if seed {
             self.counts.seeds = self.counts.seeds.saturating_add(1);
@@ -1428,8 +1436,7 @@ impl Predictor {
         let saved = self.builds.start_replay(untaken);
         self.patched_plants.start_replay(untaken);
         let steps = if terrain.is_faceted() {
-            let mut cells =
-                self.cells.take().unwrap_or_else(|| Box::new(facets::Cells::new(facets::Limit::walk())));
+            let mut cells = self.cells.take().unwrap_or_else(|| Box::new(facets::Cells::new(facets::Limit::walk())));
             let (reach, out) = {
                 let mut replay = facets::Replay::new(&mut cells);
                 if let Some(reach) = self.start_faceted_replay(rules, terrain, &mut cursor, &mut replay) {
@@ -1611,6 +1618,7 @@ impl Predictor {
         let (reach, outcome) = {
             let mut replay = facets::Replay::new(&mut cells);
             let Some(reach) = self.start_faceted_replay(rules, terrain, cursor, &mut replay) else {
+                drop(replay);
                 self.cells = Some(cells);
                 return Err(0);
             };
@@ -1652,6 +1660,76 @@ impl Predictor {
         outcome
     }
 
+    /// Checks whether any standing plant near `cursor` disappeared since the last snapshot, and
+    /// seeds `cursor.plant_snap` on the first step of a replay.
+    fn plant_removed_before_step<T: Terrain>(&self, reach: &facets::Reach, cursor: &mut Cursor, terrain: &T) -> bool {
+        let mut removed = false;
+        let (cols, col_len) = plant_columns_for(reach, &cursor.state);
+        let mut pre_snap = [(ColumnPos::new(0, 0), 0u8); 4];
+        let mut pre_len = 0u8;
+        for &col in &cols[..col_len] {
+            if let Some(raw) = self.replay_plants.borrow_mut().get_or_fetch(terrain, col) {
+                let live_mask = raw.standing_mask();
+                let eff_mask = self.patched_plants.apply(col, raw).standing_mask();
+                if cursor.plant_snap_len == 0 {
+                    if let Some(&(_, prev_live)) = self.last_live_plant_snap
+                        [..usize::from(self.last_live_plant_snap_len)]
+                        .iter()
+                        .find(|&&(c, _)| c == col)
+                        && (prev_live & !live_mask) != 0
+                    {
+                        removed = true;
+                    }
+                    if (live_mask & self.patched_plants.active_mask(col)) != 0 {
+                        removed = true;
+                    }
+                } else if let Some(&(_, prev_eff)) =
+                    cursor.plant_snap[..usize::from(cursor.plant_snap_len)].iter().find(|&&(c, _)| c == col)
+                    && (prev_eff & !eff_mask) != 0
+                {
+                    removed = true;
+                }
+                pre_snap[usize::from(pre_len)] = (col, eff_mask);
+                pre_len += 1;
+            }
+        }
+        if cursor.plant_snap_len == 0 {
+            cursor.plant_snap = pre_snap;
+            cursor.plant_snap_len = pre_len;
+        }
+        removed
+    }
+
+    /// Checks whether a speculative build on this tick cleared any standing plant near `cursor`.
+    fn plant_removed_by_build<T: Terrain>(&self, reach: &facets::Reach, cursor: &Cursor, terrain: &T) -> bool {
+        let (cols, col_len) = plant_columns_for(reach, &cursor.state);
+        for &col in &cols[..col_len] {
+            if let Some(&(_, prev_eff)) =
+                cursor.plant_snap[..usize::from(cursor.plant_snap_len)].iter().find(|&&(c, _)| c == col)
+                && let Some(raw) = self.replay_plants.borrow_mut().get_or_fetch(terrain, col)
+            {
+                let cur_eff = self.patched_plants.apply(col, raw).standing_mask();
+                if (prev_eff & !cur_eff) != 0 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Snapshots the effective standing plant masks around `cursor` after a step.
+    fn record_plant_snap<T: Terrain>(&self, reach: &facets::Reach, cursor: &mut Cursor, terrain: &T) {
+        let (cols, col_len) = plant_columns_for(reach, &cursor.state);
+        cursor.plant_snap_len = 0;
+        for &col in &cols[..col_len] {
+            if let Some(raw) = self.replay_plants.borrow_mut().get_or_fetch(terrain, col) {
+                let eff = self.patched_plants.apply(col, raw).standing_mask();
+                cursor.plant_snap[usize::from(cursor.plant_snap_len)] = (col, eff);
+                cursor.plant_snap_len += 1;
+            }
+        }
+    }
+
     /// Steps `cursor` to `to` on faceted ground under the shared `replay` sweep budget, judging
     /// builds via [`view::judge_faceted`], updating `patched` and `patched_plants` mid-replay when
     /// a build lands, and rechecking `grounded` via `facets::bears` before stepping whenever a
@@ -1669,44 +1747,8 @@ impl Predictor {
         let has_plants = terrain.plant_rules().is_some();
         while cursor.tick < to {
             let tick = cursor.tick + 1;
-            let mut check_grounding = false;
-            if has_plants && cursor.state.grounded {
-                let (cols, col_len) = plant_columns_for(reach, &cursor.state);
-                let mut pre_snap = [(ColumnPos::new(0, 0), 0u8); 4];
-                let mut pre_len = 0u8;
-                for &col in &cols[..col_len] {
-                    if let Some(raw) = self.replay_plants.borrow_mut().get_or_fetch(terrain, col) {
-                        let live_mask = raw.standing_mask();
-                        let eff_mask = self.patched_plants.apply(col, raw).standing_mask();
-                        if cursor.plant_snap_len == 0 {
-                            if let Some(&(_, prev_live)) =
-                                self.last_live_plant_snap[..usize::from(self.last_live_plant_snap_len)]
-                                    .iter()
-                                    .find(|&&(c, _)| c == col)
-                                && (prev_live & !live_mask) != 0
-                            {
-                                check_grounding = true;
-                            }
-                            if (live_mask & self.patched_plants.active_mask(col)) != 0 {
-                                check_grounding = true;
-                            }
-                        } else if let Some(&(_, prev_eff)) =
-                            cursor.plant_snap[..usize::from(cursor.plant_snap_len)]
-                                .iter()
-                                .find(|&&(c, _)| c == col)
-                            && (prev_eff & !eff_mask) != 0
-                        {
-                            check_grounding = true;
-                        }
-                        pre_snap[usize::from(pre_len)] = (col, eff_mask);
-                        pre_len += 1;
-                    }
-                }
-                if cursor.plant_snap_len == 0 {
-                    cursor.plant_snap = pre_snap;
-                    cursor.plant_snap_len = pre_len;
-                }
-            }
+            let mut check_grounding =
+                has_plants && cursor.state.grounded && self.plant_removed_before_step(reach, cursor, terrain);
             let waiting = (cursor.taken..self.len).map(|at| self.kept(at)).map(|sent| (sent.stamp, sent.keeps_place()));
             let taken = applied_at(waiting, tick);
             let intent = if taken > 0 {
@@ -1729,21 +1771,7 @@ impl Predictor {
             }
             if has_plants && cursor.state.grounded {
                 if !check_grounding {
-                    let (cols, col_len) = plant_columns_for(reach, &cursor.state);
-                    for &col in &cols[..col_len] {
-                        if let Some(&(_, prev_eff)) =
-                            cursor.plant_snap[..usize::from(cursor.plant_snap_len)]
-                                .iter()
-                                .find(|&&(c, _)| c == col)
-                            && let Some(raw) = self.replay_plants.borrow_mut().get_or_fetch(terrain, col)
-                        {
-                            let cur_eff = self.patched_plants.apply(col, raw).standing_mask();
-                            if (prev_eff & !cur_eff) != 0 {
-                                check_grounding = true;
-                                break;
-                            }
-                        }
-                    }
+                    check_grounding = self.plant_removed_by_build(reach, cursor, terrain);
                 }
                 if check_grounding {
                     let patched = self.patched.borrow();
@@ -1780,15 +1808,7 @@ impl Predictor {
             cursor.state = next;
             cursor.tick = tick;
             if has_plants {
-                let (cols, col_len) = plant_columns_for(reach, &cursor.state);
-                cursor.plant_snap_len = 0;
-                for &col in &cols[..col_len] {
-                    if let Some(raw) = self.replay_plants.borrow_mut().get_or_fetch(terrain, col) {
-                        let eff = self.patched_plants.apply(col, raw).standing_mask();
-                        cursor.plant_snap[usize::from(cursor.plant_snap_len)] = (col, eff);
-                        cursor.plant_snap_len += 1;
-                    }
-                }
+                self.record_plant_snap(reach, cursor, terrain);
             }
             steps += 1;
         }
@@ -1850,7 +1870,7 @@ impl Predictor {
             };
             for edit in active_plan.iter() {
                 if let Some(was_sliver) = view::clears_plant_support(&view, edit.at, edit.voxel) {
-                    let col = edit.at.column();
+                    let col = edit.at.chunk().column();
                     let Some(plants) = facets::Ground::plant_column(&view, col) else {
                         return false;
                     };

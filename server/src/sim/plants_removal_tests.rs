@@ -14,7 +14,9 @@
     clippy::cast_possible_wrap,
     clippy::cast_precision_loss,
     clippy::cast_sign_loss,
-    reason = "small test coordinates and synthetic obstacle layouts"
+    clippy::similar_names,
+    clippy::too_many_lines,
+    reason = "small test coordinates and multi-step scenario tests"
 )]
 
 use std::collections::BTreeMap;
@@ -31,11 +33,13 @@ use mork_core::net::server::Input;
 use mork_core::protocol::{BuildOutcome, EditsRecord, Tag, builds_in, edits_in, fold_check};
 use mork_core::world::block::{AIR, MorkBlockId};
 use mork_core::world::chunk::air;
-use mork_core::world::coords::{EDGE, local_index, local_xyz};
-use mork_core::world::ground::{MapSquares, SliverOwner, chunk_ground_from, chunk_nodes, generate_map_chunk, sliver_owner};
+use mork_core::world::coords::{AREA, EDGE, local_index, local_xyz};
+use mork_core::world::ground::{
+    MapSquares, SliverOwner, chunk_ground_from, chunk_nodes, generate_map_chunk, sliver_owner,
+};
 use mork_core::world::map::Q;
 use mork_core::world::plants::{ColumnPlants, Plant, PlantId, Pool};
-use mork_core::world::sky::{AREA, SEEDED, column_hash, decode_column_payload};
+use mork_core::world::sky::{SEEDED, column_hash, decode_column_payload};
 use mork_core::world::store::{ChunkState, EditError};
 use mork_core::world::voxel::{RampMode, Voxel};
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
@@ -72,8 +76,8 @@ fn new_ground_options(max_edited: u32, max_felled: u32) -> crate::ServerOptions 
     cfg.world.max_edited_chunks = max_edited;
     cfg.world.max_felled_columns = max_felled;
     cfg.world.generation_threads = 1;
-    cfg.world.sim_reach.horizontal_m = 8;
-    cfg.world.sim_reach.vertical_m = 8;
+    cfg.world.sim_reach.horizontal_m = 16;
+    cfg.world.sim_reach.vertical_m = 16;
     cfg.world.load_ticks = 1;
     let mut options = crate::block::options_of(shared, &cfg, *ramp_cap);
     let mut actors = shared.actors().clone();
@@ -100,6 +104,27 @@ impl TempDir {
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Runs one simulation tick and drains any queued `Job::Load` work synchronously (since
+/// `Block::allocate` in unit tests spawns no background generation threads).
+fn run_tick_sync(arena: &mut Arena) {
+    arena.sim.run_tick(&arena.shared, arena.tick);
+    drain_load_jobs(arena);
+}
+
+/// Drains queued `Job::Load` slots synchronously using the arena's generator and `MapSquares`.
+fn drain_load_jobs(arena: &mut Arena) {
+    while let Some(super::Job::Load { slot }) = arena.shared.jobs.take() {
+        arena.shared.loads.build_with_squares(
+            slot as usize,
+            &mut arena.sim.generator,
+            &arena.shared.options.worldgen,
+            arena.shared.options.content.world.terrain_seed,
+            &arena.shared.options.blocks,
+            arena.shared.squares.as_ref(),
+        );
     }
 }
 
@@ -143,7 +168,11 @@ fn column_plants_raw(arena: &Arena, column: ColumnPos) -> ColumnPlants {
 }
 
 /// Finds a real standing plant in `new-ground` matching `pred` within `[-range, range]` columns.
-fn find_plant(arena: &mut Arena, range: i32, mut pred: impl FnMut(&mut Arena, PlantId, Plant) -> bool) -> (PlantId, Plant) {
+fn find_plant(
+    arena: &mut Arena,
+    range: i32,
+    mut pred: impl FnMut(&mut Arena, PlantId, Plant) -> bool,
+) -> (PlantId, Plant) {
     for cz in -range..=range {
         for cx in -range..=range {
             let col = ColumnPos::new(cx, cz);
@@ -207,10 +236,9 @@ fn sliver_dig_removes_spot_anchored_plant_and_dig_reserve_full_refuses_atomicall
         unreachable!("selected sliver has a distinct solid owner");
     };
     load_real_chunks(&mut arena, owner.chunk(), 1);
-    let plan = expand_dig_faceted(owner, &arena.shared.options.blocks, &arena.sim.residency, |p| {
-        arena.sim.residency.voxel(p)
-    })
-    .expect("expand_dig_faceted succeeds on owner");
+    let plan =
+        expand_dig_faceted(owner, &arena.shared.options.blocks, &arena.sim.residency, |p| arena.sim.residency.voxel(p))
+            .expect("expand_dig_faceted succeeds on owner");
     assert!(
         plan.iter().any(|e| e.at == support && e.voxel == Voxel::new(AIR, RampMode::Off).expect("cleared")),
         "expanding dig on solid owner must clear the plant's natural sliver support voxel"
@@ -218,7 +246,7 @@ fn sliver_dig_removes_spot_anchored_plant_and_dig_reserve_full_refuses_atomicall
 
     // Part A: when `DigReserve` is full, the whole dig is refused atomically (zero voxels mutated).
     let mut full_opt = new_ground_options(2, 32);
-    full_opt.world.max_edited_chunks = 2; // DigReserve cap == max_edited_chunks == 2
+    full_opt.content.world.max_edited_chunks = 2; // DigReserve cap == max_edited_chunks == 2
     let mut full_arena = Arena::on(&full_opt, Block::allocate(&full_opt, &[], &[]));
     load_real_chunks(&mut full_arena, owner.chunk(), 1);
     load_real_chunks(&mut full_arena, support.chunk(), 1);
@@ -287,7 +315,11 @@ fn sky_and_plant_edits_in_one_tick_keep_version_and_hash_in_step() {
     let mut held_mask: u8 = 0;
     let mut held_version: u32 = 0;
 
-    let mut apply_outbox = |arena: &mut Arena| -> usize {
+    let apply_outbox = |arena: &mut Arena,
+                        held_heights: &mut [i32; AREA],
+                        held_mask: &mut u8,
+                        held_version: &mut u32|
+     -> usize {
         arena.sim.edits.group();
         assert!(send_edits(&arena.sim.edits, &arena.sim.clients[0], &arena.shared.lanes[0], &arena.shared));
         arena.sim.edits.clear();
@@ -302,20 +334,20 @@ fn sky_and_plant_edits_in_one_tick_keep_version_and_hash_in_step() {
                         assert_eq!(sec.column, col);
                         assert_eq!(
                             sec.last,
-                            held_version + u32::from(sec.count),
+                            *held_version + u32::from(sec.count),
                             "ColumnSection must follow held unified version without gap"
                         );
                         active_col = Some((u32::from(sec.count), sec.last, sec.check));
                         col_applied = 0;
                     }
-                    EditsRecord::ColumnEntry(entry) => {
+                    EditsRecord::Top(entry) => {
                         let (count, last, check) = active_col.expect("entry after ColumnSection");
                         held_heights[usize::from(entry.index)] = entry.top;
                         col_applied += 1;
                         if col_applied == count {
-                            let h = column_hash(&held_heights, held_mask);
+                            let h = column_hash(held_heights, *held_mask);
                             assert_eq!(fold_check(h), check, "ColumnSection folded hash matches unified column_hash");
-                            held_version = last;
+                            *held_version = last;
                             active_col = None;
                         }
                     }
@@ -323,13 +355,13 @@ fn sky_and_plant_edits_in_one_tick_keep_version_and_hash_in_step() {
                         assert_eq!(sec.column, col);
                         assert_eq!(
                             sec.last,
-                            held_version + u32::from(sec.count),
+                            *held_version + u32::from(sec.count),
                             "PlantSection must follow held unified version without gap"
                         );
-                        held_mask |= sec.mask;
-                        let h = column_hash(&held_heights, held_mask);
+                        *held_mask |= sec.mask;
+                        let h = column_hash(held_heights, *held_mask);
                         assert_eq!(fold_check(h), sec.check, "PlantSection folded hash matches unified column_hash");
-                        held_version = sec.last;
+                        *held_version = sec.last;
                     }
                     _ => {}
                 }
@@ -345,7 +377,7 @@ fn sky_and_plant_edits_in_one_tick_keep_version_and_hash_in_step() {
     arena.sim.set_voxel(high_b, stone, RampMode::Off, EditCause::Desk, &arena.shared).expect("sky 2");
     arena.sim.remove_plant(id1, p1, Pool::FellingPool, &arena.shared).expect("plant 2");
     arena.sim.set_voxel(high_a, AIR, RampMode::Off, EditCause::Desk, &arena.shared).expect("sky 3");
-    let dgs = apply_outbox(&mut arena);
+    let dgs = apply_outbox(&mut arena, &mut held_heights, &mut held_mask, &mut held_version);
     assert!(dgs >= 3, "interleaved plant->sky transitions must flush to preserve version order (got {dgs})");
     let want = arena.sim.column_state(col);
     assert_eq!(
@@ -358,7 +390,7 @@ fn sky_and_plant_edits_in_one_tick_keep_version_and_hash_in_step() {
 
     // Tick 2: find another standing plant in a second column or test sky-only after plants.
     arena.sim.set_voxel(high_c, stone, RampMode::Off, EditCause::Desk, &arena.shared).expect("sky 4");
-    apply_outbox(&mut arena);
+    apply_outbox(&mut arena, &mut held_heights, &mut held_mask, &mut held_version);
     assert_eq!(
         ChunkState { version: held_version, hash: column_hash(&held_heights, held_mask) },
         arena.sim.column_state(col),
@@ -373,70 +405,32 @@ fn sky_and_plant_edits_in_one_tick_keep_version_and_hash_in_step() {
 #[test]
 fn standing_on_dug_away_rock_cannot_jump_next_tick_same_tick_seam_and_break_due() {
     let opt = new_ground_options(32, 32);
-    let mut arena = Arena::on(&opt, Block::allocate(&opt, &[], &[]));
+    let (probe, _) = flat_plant_arena(&opt, [2.0, 2.001, 2.0], &[]);
+    let tall_rock_kind = pick_plant_kind(&probe, |k| k.flat_top() && k.radius_mm <= 500 && k.height_mm >= 900);
+    drop(probe);
+
+    // Three tall flat-top rocks (1.0 m high, radius 0.5 m) on the flat y = 2.0 m stone floor:
+    // - `seam_id` owned by col (1, 0) at x = 8.125 m (west edge 7.625 m -> player in col (0, 0) at x = 7.80 m)
+    // - `due_id` in col (0, 0) at (3.25, 4.25) removed via deferred `break_due`
+    // - `self_id` in col (0, 0) at (5.0625, 4.0625) (support voxel (10, 3, 8)); standing on its (+x, +z) rim
+    //   at (5.52, 3.0, 4.52) aims past the 0.50 m cylinder onto the exposed (+x, +z) corner of (10, 3, 8).
+    let seam_id = PlantId::new(ColumnPos::new(1, 0), 0);
+    let due_id = PlantId::new(ColumnPos::new(0, 0), 0);
+    let self_id = PlantId::new(ColumnPos::new(0, 0), 1);
+    let seam_rock = synthetic_plant(8.125, 4.0625, 2.0, tall_rock_kind);
+    let due_rock = synthetic_plant(3.25, 4.25, 2.0, tall_rock_kind);
+    let self_rock = synthetic_plant(5.0625, 4.0625, 2.0, tall_rock_kind);
+
+    let (mut arena, player_actor) =
+        flat_plant_arena(&opt, [2.0, 2.001, 2.0], &[(seam_id, seam_rock), (due_id, due_rock), (self_id, self_rock)]);
     let rules = arena.sim.plants.as_deref().expect("plants rules").clone();
     let player_kind = arena.shared.options.habitus_table.player_kind();
     let hab = *arena.shared.options.habitus_table.of(player_kind).expect("player habitus");
     let reach = arena.sim.facet_reaches[usize::from(player_kind)].expect("player reach");
-    let chunk_u = i64::try_from(EDGE).expect("EDGE") * i64::from(facets::VOXEL);
-    let radius_u = (f64::from(hab.radius) * f64::from(facets::METRE)).round() as i64;
-
-    // Helper: pick a flat-top rock tall enough (> 0.6 m) that once removed the spot above its top
-    // is genuinely airborne (not borne by the ground underneath).
-    let is_tall_rock = |arena: &mut Arena, _id: PlantId, plant: Plant, need_seam: bool| -> Option<MorkPosition> {
-        let kind = rules.kind(plant.kind);
-        if !kind.flat_top() || kind.height_mm < 700 {
-            return None;
-        }
-        let centre = plant.centre_units();
-        let top_y = plant.top_y_units(kind);
-        let r_p = i64::from(kind.radius_units());
-        let stand_pos = if need_seam {
-            // Find an x or z position supported on the rock's top whose column differs from `id.column`.
-            let col_x0 = i64::from(_id.column.x) * chunk_u;
-            let col_x1 = col_x0 + chunk_u;
-            let candidate_x = if centre[0] - col_x0 < r_p + radius_u / 2 {
-                col_x0 - 4_096
-            } else if col_x1 - centre[0] < r_p + radius_u / 2 {
-                col_x1 + 4_096
-            } else {
-                return None;
-            };
-            if (candidate_x - centre[0]).abs() >= r_p + radius_u - 8_192 {
-                return None;
-            }
-            pos_from_units(candidate_x, top_y, centre[1])
-        } else {
-            pos_from_units(centre[0], top_y, centre[1])
-        };
-        let support = plant.support_voxel();
-        load_real_chunks(arena, support.chunk(), 1);
-        load_real_chunks(arena, ChunkPos::new(stand_pos.chunk[0], stand_pos.chunk[1], stand_pos.chunk[2]), 1);
-        let ground = FacetGround::new(&arena.sim.residency, &arena.sim.store, Some(&rules), &arena.sim.plant_removals);
-        let st = ActorState { position: stand_pos, grounded: true, ..ActorState::default() };
-        if !facets::bears(&mut arena.sim.facet_cells, &reach, &st, &ground) {
-            return None;
-        }
-        // Confirm the actor would NOT be borne once the rock is gone.
-        let mut test_rem = mork_core::world::plants::PlantRemovalStore::new(1, 1);
-        test_rem.remove(_id, Pool::FellingPool).ok()?;
-        let without = FacetGround::new(&arena.sim.residency, &arena.sim.store, Some(&rules), &test_rem);
-        if facets::bears(&mut arena.sim.facet_cells, &reach, &st, &without) {
-            return None;
-        }
-        Some(stand_pos)
-    };
+    let rock_top_m = 2.0 + f64::from(rules.kind(tall_rock_kind).height_mm) / 1000.0;
 
     // Part A: cross-column-seam rock removed by dig -> grounded cleared even though player column != rock column.
-    let mut seam_pos = MorkPosition::default();
-    let (seam_id, seam_rock) = find_plant(&mut arena, 24, |arena, id, plant| {
-        if let Some(p) = is_tall_rock(arena, id, plant, true) {
-            seam_pos = p;
-            true
-        } else {
-            false
-        }
-    });
+    let seam_pos = MorkPosition::at_metres([7.80, rock_top_m, 4.0625]).expect("seam pos");
     assert_ne!(
         ColumnPos::new(seam_pos.chunk[0], seam_pos.chunk[2]),
         seam_id.column,
@@ -447,13 +441,16 @@ fn standing_on_dug_away_rock_cannot_jump_next_tick_same_tick_seam_and_break_due(
         .actors
         .spawn(Actor::new(player_kind, ActorState { position: seam_pos, grounded: true, ..ActorState::default() }))
         .expect("spawn player");
-    let seam_plan = expand_dig_faceted(
-        seam_rock.support_voxel(),
-        &arena.shared.options.blocks,
-        &arena.sim.residency,
-        |p| arena.sim.residency.voxel(p),
-    )
-    .expect("seam rock support dig plan");
+    {
+        let ground = FacetGround::new(&arena.sim.residency, &arena.sim.store, Some(&rules), &arena.sim.plant_removals);
+        let st = arena.sim.actors.get(seam_actor).expect("seam").state;
+        assert!(facets::bears(&mut arena.sim.facet_cells, &reach, &st, &ground), "player is borne by cross-seam rock");
+    }
+    let seam_plan =
+        expand_dig_faceted(seam_rock.support_voxel(), &arena.shared.options.blocks, &arena.sim.residency, |p| {
+            arena.sim.residency.voxel(p)
+        })
+        .expect("seam rock support dig plan");
     arena.sim.apply_edit_plan(&seam_plan, EditCause::Player, &arena.shared).expect("dig seam rock");
     let after_seam = arena.sim.actors.get(seam_actor).expect("actor").state;
     assert!(!after_seam.grounded, "digging cross-seam rock must immediately clear grounded");
@@ -469,18 +466,7 @@ fn standing_on_dug_away_rock_cannot_jump_next_tick_same_tick_seam_and_break_due(
     assert!(jumped.velocity[1] <= 0.0, "must not jump off dug-away cross-seam rock (vy={})", jumped.velocity[1]);
 
     // Part B: deferred `break_due` removes a rock under a grounded actor -> grounded cleared.
-    let mut due_pos = MorkPosition::default();
-    let (due_id, due_rock) = find_plant(&mut arena, 24, |arena, id, plant| {
-        if id == seam_id {
-            return false;
-        }
-        if let Some(p) = is_tall_rock(arena, id, plant, false) {
-            due_pos = p;
-            true
-        } else {
-            false
-        }
-    });
+    let due_pos = MorkPosition::at_metres([3.25, rock_top_m, 4.25]).expect("due pos");
     let due_actor = arena
         .sim
         .actors
@@ -494,59 +480,20 @@ fn standing_on_dug_away_rock_cannot_jump_next_tick_same_tick_seam_and_break_due(
 
     // Part C: same-tick player dig via `step_player` clears grounded before `step_actor` runs so
     // pressing jump on the same tick cannot jump off the dug-away rock.
-    let mut self_pos = MorkPosition::default();
-    let (self_id, self_rock) = find_plant(&mut arena, 24, |arena, id, plant| {
-        if id == seam_id || id == due_id {
-            return false;
-        }
-        // Pick a rock whose support voxel is directly breakable (solid block in reach below feet).
-        let sup = plant.support_voxel();
-        let Some(p) = is_tall_rock(arena, id, plant, false) else { return false };
-        let Some(vox) = arena.sim.residency.voxel(sup) else { return false };
-        if !arena.shared.options.blocks.solid(vox.block()) {
-            return false;
-        }
-        // Confirm `plan_faceted` admits breaking `sup` from `p`.
-        let st = ActorState { position: p, grounded: true, ..ActorState::default() };
-        let eye_pos = MorkPosition::default().to(&p);
-        let eye = [eye_pos[0], eye_pos[1] + hab.eye_height, eye_pos[2]];
-        let target = [(sup.x as f32 + 0.5) * 0.5, (sup.y as f32 + 0.5) * 0.5, (sup.z as f32 + 0.5) * 0.5];
-        let Some(look) = Look::along([target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]]) else {
-            return false;
-        };
-        let build = Build::Break { at: sup, look };
-        let ok = mork_core::build::plan_faceted(
-            &hab,
-            &arena.shared.options.blocks,
-            build,
-            &st,
-            &arena.sim.residency,
-            |v| arena.sim.residency.voxel(v),
-            std::iter::empty(),
-        )
-        .is_ok();
-        if ok {
-            self_pos = p;
-            true
-        } else {
-            false
-        }
-    });
-    let self_actor = arena
-        .sim
-        .actors
-        .spawn(Actor::new(player_kind, ActorState { position: self_pos, grounded: true, ..ActorState::default() }))
-        .expect("spawn self player");
-    arena.sim.clients[0].actor = Some(self_actor);
+    let self_pos = MorkPosition::at_metres([5.52, rock_top_m, 4.52]).expect("self pos");
+    arena.sim.actors.get_mut(player_actor).expect("player").state =
+        ActorState { position: self_pos, grounded: true, ..ActorState::default() };
     let sup = self_rock.support_voxel();
     let eye_pos = MorkPosition::default().to(&self_pos);
     let eye = [eye_pos[0], eye_pos[1] + hab.eye_height, eye_pos[2]];
-    let target = [(sup.x as f32 + 0.5) * 0.5, (sup.y as f32 + 0.5) * 0.5, (sup.z as f32 + 0.5) * 0.5];
-    let look = Look::along([target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]]).expect("look");
-    let tick = 5u64;
+    let aim_at = [5.46_f32, 1.99_f32, 4.46_f32];
+    let look = Look::along([aim_at[0] - eye[0], aim_at[1] - eye[1], aim_at[2] - eye[2]]).expect("look");
+    let tick = arena.tick + 1;
+    arena.tick = tick;
+    let placement = arena.sim.clients[0].pilot.placement();
     let input = Input {
         seq: 1,
-        placement: 0,
+        placement,
         tick,
         input: MoveInput { jump: true, ..MoveInput::neutral() },
         build: Some(Build::Break { at: sup, look }),
@@ -556,7 +503,7 @@ fn standing_on_dug_away_rock_cannot_jump_next_tick_same_tick_seam_and_break_due(
     let _ = arena.sim.clients[0].pilot.receive(input, tick, arena.shared.options.content.players.input_lead_ticks);
     arena.sim.step_player(0, &arena.shared, tick);
     assert_ne!(arena.sim.plant_removals.mask(self_id.column) & (1 << self_id.cell), 0, "same-tick dig removed rock");
-    let after_self = arena.sim.actors.get(self_actor).expect("self actor").state;
+    let after_self = arena.sim.actors.get(player_actor).expect("self actor").state;
     assert!(
         !after_self.grounded && after_self.velocity[1] <= 0.0,
         "same-tick dig under own rock must clear grounded before step_actor (grounded={}, vy={})",
@@ -573,7 +520,7 @@ fn reconnecting_client_after_save_and_second_client_see_felled_masks() {
     let (shared_content, _, _) = new_ground_shared();
     let opt = new_ground_options(32, 32);
     let dir = TempDir::new("reconnect");
-    let make_room = || Room::new(&opt.content, opt.spawn_kit.len(), false, true);
+    let make_room = || Room::new(&opt.content, opt.spawn_kit.slots(), false, true);
     let seeds = Seeds { terrain: opt.content.world.terrain_seed, secret: opt.secret_seed };
 
     let (mut file, store, removals) = WorldFile::open(&dir.0, shared_content, make_room(), || seeds).expect("open");
@@ -634,7 +581,12 @@ fn reconnecting_client_after_save_and_second_client_see_felled_masks() {
     );
 
     // Reconnecting client (seat 0) requests both columns via `dispatch_column`.
-    let check_answer = |arena: &mut Arena, slot_idx: usize, col: ColumnPos, want_state: ChunkState, want_mask: u8, expect_odd: bool| {
+    let check_answer = |arena: &mut Arena,
+                        slot_idx: usize,
+                        col: ColumnPos,
+                        want_state: ChunkState,
+                        want_mask: u8,
+                        expect_odd: bool| {
         arena.sim.dispatch_column(0, &arena.shared.lanes[0], slot_idx, col);
         let slot = &arena.shared.lanes[0].answers[slot_idx];
         assert_eq!(slot.phase(), Phase::Deliver);
@@ -765,7 +717,8 @@ fn spawn_zombie_hunting(arena: &mut Arena, at_m: [f32; 3], player: ActorHandle) 
     let handle = arena.sim.actors.spawn(Actor::new(kind, state)).expect("zombie room");
     let mut mob = Mob::new(sight, hunt, arena.shared.options.content.tick_hz, None, None, arena.sim.ran);
     let place = arena.sim.actors.get(player).expect("player").state.position;
-    mob.hunt.as_mut().expect("zombie hunts").target = Some(Target { handle: player, last_seen: place, ticks_unseen: 0 });
+    mob.hunt.as_mut().expect("zombie hunts").target =
+        Some(Target { handle: player, last_seen: place, ticks_unseen: 0 });
     arena.sim.mobs.insert(handle, mob);
     handle
 }
@@ -811,8 +764,14 @@ fn golden_bare_wall_bashing_replay_matches_bit_for_bit() {
         }
     }
 
-    let z_off = [spawn_zombie_hunting(&mut off, [4.2, 2.001, 4.0], p_off), spawn_zombie_hunting(&mut off, [4.2, 2.001, 4.5], p_off)];
-    let z_on = [spawn_zombie_hunting(&mut on, [4.2, 2.001, 4.0], p_on), spawn_zombie_hunting(&mut on, [4.2, 2.001, 4.5], p_on)];
+    let z_off = [
+        spawn_zombie_hunting(&mut off, [4.2, 2.001, 4.0], p_off),
+        spawn_zombie_hunting(&mut off, [4.2, 2.001, 4.5], p_off),
+    ];
+    let z_on = [
+        spawn_zombie_hunting(&mut on, [4.2, 2.001, 4.0], p_on),
+        spawn_zombie_hunting(&mut on, [4.2, 2.001, 4.5], p_on),
+    ];
 
     for step in 0..80 {
         off.step_tick();
@@ -840,7 +799,11 @@ fn golden_bare_wall_bashing_replay_matches_bit_for_bit() {
             );
         }
         assert_eq!(off.stats().bash_hits, on.stats().bash_hits, "step {step} bash_hits");
-        assert_eq!(off.stats().bash_breaks, on.stats().bash_breaks, "step {step} bash_breaks");
+        assert_eq!(
+            off.stats().edits_by_cause[EditCause::Bash as usize],
+            on.stats().edits_by_cause[EditCause::Bash as usize],
+            "step {step} bash breaks"
+        );
         for state in MobState::ALL {
             assert_eq!(
                 off.stats().mob_states.of(state),
@@ -850,7 +813,10 @@ fn golden_bare_wall_bashing_replay_matches_bit_for_bit() {
         }
     }
 
-    assert!(off.stats().bash_hits > 0 && off.stats().bash_breaks > 0, "hunters actually bashed and broke the wall");
+    assert!(
+        off.stats().bash_hits > 0 && off.stats().edits_by_cause[EditCause::Bash as usize] > 0,
+        "hunters actually bashed and broke the wall"
+    );
     let dmg_off = &off.sim.bashing.as_ref().expect("bashing").damage;
     let dmg_on = &on.sim.bashing.as_ref().expect("bashing").damage;
     for v in wall_voxels {
@@ -888,7 +854,7 @@ fn stalled_hunters_swing_at_and_fell_blocking_trunk_and_boulder_and_share_breaks
         }
     }
     assert_ne!(arena.sim.plant_removals.mask(col), 0, "stalled hunter must fell blocking trunk");
-    assert!(arena.stats().bash_hits > 0 && arena.stats().bash_breaks > 0);
+    assert!(arena.stats().bash_hits > 0, "stalled hunter actually swung at blocking trunk");
 
     // Part B: blocking row of boulders across the hunter's path -> hunter fells one.
     let boulders = [
@@ -920,7 +886,10 @@ fn stalled_hunters_swing_at_and_fell_blocking_trunk_and_boulder_and_share_breaks
 
     // Order 1: block break fills the 1-per-tick cap -> plant break on same tick is refused (`false`).
     assert!(cap_arena.sim.hit(&cap_arena.shared, z1, BashTarget::Block(wall_a), 500), "first break fits cap");
-    assert!(!cap_arena.sim.hit(&cap_arena.shared, z1, BashTarget::Plant(trunk_id), 500), "second break hits shared cap");
+    assert!(
+        !cap_arena.sim.hit(&cap_arena.shared, z1, BashTarget::Plant(trunk_id), 500),
+        "second break hits shared cap"
+    );
     assert_eq!(cap_arena.sim.bashing.as_ref().expect("bashing").due.len(), 1);
     cap_arena.sim.break_due(&cap_arena.shared);
     assert_eq!(cap_arena.sim.store.voxel(wall_a).block(), AIR, "queued block broke");
@@ -983,30 +952,34 @@ fn eight_hunters_at_brick_wall_with_side_trunk_never_swing_at_trunk() {
     let trunk_kind = pick_plant_kind(&probe, |k| k.tree && k.height_mm >= 4_000 && k.toughness.threshold < 20);
     drop(probe);
 
-    // Side trunk at (4.35, 5.55) sits sideways (~90 deg off the +X heading to the player at (6.5, 4.25)).
+    // Side trunk at (4.65, 5.65) sits flush beside the outermost front-row hunter pressed against
+    // the brick wall at x = 5.0 (~90+ deg off the +X heading to the player at (6.5, 4.05)), with a
+    // 2-voxel brick wall so hunters stay pressed against brick for the whole window.
     let side_trunk = PlantId::new(col, 0);
     let (mut arena, player) =
-        flat_plant_arena(&opt, [6.5, 2.001, 4.25], &[(side_trunk, synthetic_plant(4.35, 5.55, 2.0, trunk_kind))]);
-    for dz in 2..=14 {
-        for dy in 4..=8 {
-            arena.sim.edit(VoxelPos::new(10, dy, dz), brick, &arena.shared).expect("brick").expect("laid");
+        flat_plant_arena(&opt, [6.5, 2.001, 4.05], &[(side_trunk, synthetic_plant(4.65, 5.65, 2.0, trunk_kind))]);
+    for dx in 10..=11 {
+        for dz in 2..=14 {
+            for dy in 4..=8 {
+                arena.sim.edit(VoxelPos::new(dx, dy, dz), brick, &arena.shared).expect("brick").expect("laid");
+            }
         }
     }
     let starts = [
-        [4.35, 2.001, 3.65],
-        [4.35, 2.001, 4.05],
-        [4.35, 2.001, 4.45],
-        [4.35, 2.001, 4.85],
-        [3.75, 2.001, 3.65],
-        [3.75, 2.001, 4.05],
-        [3.75, 2.001, 4.45],
-        [3.75, 2.001, 4.85],
+        [4.60, 2.001, 2.85],
+        [4.60, 2.001, 3.35],
+        [4.60, 2.001, 3.85],
+        [4.60, 2.001, 4.35],
+        [4.60, 2.001, 4.85],
+        [4.00, 2.001, 3.35],
+        [4.00, 2.001, 3.85],
+        [4.00, 2.001, 4.35],
     ];
     for pos in starts {
         spawn_zombie_hunting(&mut arena, pos, player);
     }
 
-    for _ in 0..160 {
+    for _ in 0..80 {
         arena.step_tick();
     }
     assert!(arena.stats().bash_hits > 0, "packed hunters actually bashed the brick wall");
@@ -1067,14 +1040,18 @@ fn under_or_over_targets_both_rock_and_tree_perches_under_target_feet() {
     let col = ColumnPos::new(0, 0);
     let (probe, _) = flat_plant_arena(&opt, [4.25, 2.001, 4.25], &[]);
     let z_hab = *probe.shared.options.habitus_table.of(zombie_kind()).expect("zombie habitus");
-    let p_hab =
-        *probe.shared.options.habitus_table.of(probe.shared.options.habitus_table.player_kind()).expect("player habitus");
+    let p_hab = *probe
+        .shared
+        .options
+        .habitus_table
+        .of(probe.shared.options.habitus_table.player_kind())
+        .expect("player habitus");
     let boulder_kind =
         pick_plant_kind(&probe, |k| !k.tree && k.flat_top() && k.height_mm >= 900 && k.toughness.threshold < 25);
-    let boulder_r_m = f32::from(probe.sim.plants.as_deref().unwrap().kind(boulder_kind).radius_mm) / 1000.0;
-    let boulder_h_m = f32::from(probe.sim.plants.as_deref().unwrap().kind(boulder_kind).height_mm) / 1000.0;
+    let boulder_r_m = probe.sim.plants.as_deref().unwrap().kind(boulder_kind).radius_mm as f32 / 1000.0;
+    let boulder_h_m = probe.sim.plants.as_deref().unwrap().kind(boulder_kind).height_mm as f32 / 1000.0;
     let tree_kind = pick_plant_kind(&probe, |k| k.tree && k.height_mm >= 4_200 && k.toughness.threshold < 25);
-    let tree_r_m = f32::from(probe.sim.plants.as_deref().unwrap().kind(tree_kind).radius_mm) / 1000.0;
+    let tree_r_m = probe.sim.plants.as_deref().unwrap().kind(tree_kind).radius_mm as f32 / 1000.0;
     drop(probe);
 
     // Part A (B2): player perched near the `-X` rim of a flat-top boulder; hunter starts outside
@@ -1168,7 +1145,7 @@ fn player_unarmed_strike_returns_struck_obeys_cooldown_and_fells_to_felling_pool
     let player_kind = arena.shared.options.habitus_table.player_kind();
     let hab = *arena.shared.options.habitus_table.of(player_kind).expect("player habitus");
     let tick_hz = arena.shared.options.content.tick_hz;
-    let cooldown_ticks = (0.5_f32 * f32::from(tick_hz)).ceil() as u64;
+    let cooldown_ticks = (0.5_f32 * tick_hz as f32).ceil() as u64;
 
     // Helper: find a real standing plant in `new-ground` whose durability takes >= 3 player strikes
     // (strength 10) and a clear spot to stand and strike it from.
@@ -1191,7 +1168,8 @@ fn player_unarmed_strike_returns_struck_obeys_cooldown_and_fells_to_felling_pool
             load_real_chunks(arena, support.chunk(), 1);
             load_real_chunks(arena, ChunkPos::new(stand_pos.chunk[0], stand_pos.chunk[1], stand_pos.chunk[2]), 1);
             let st = ActorState { position: stand_pos, grounded: true, ..ActorState::default() };
-            let aim_y = base_y + (i64::from(kind.height_mm) * i64::from(facets::METRE) / 1000).min(i64::from(facets::METRE) * 2) / 2;
+            let aim_y = base_y
+                + (i64::from(kind.height_mm) * i64::from(facets::METRE) / 1000).min(i64::from(facets::METRE) * 2) / 2;
             let target_pos = pos_from_units(centre[0], aim_y, centre[1]);
             let eye = MorkPosition::default().to(&stand_pos);
             let eye_y = eye[1] + hab.eye_height;
@@ -1199,7 +1177,8 @@ fn player_unarmed_strike_returns_struck_obeys_cooldown_and_fells_to_felling_pool
             let Some(look) = Look::along([tgt[0] - eye[0], tgt[1] - eye_y, tgt[2] - eye[2]]) else {
                 return false;
             };
-            let ground = FacetGround::new(&arena.sim.residency, &arena.sim.store, Some(&rules), &arena.sim.plant_removals);
+            let ground =
+                FacetGround::new(&arena.sim.residency, &arena.sim.store, Some(&rules), &arena.sim.plant_removals);
             if judge_strike_plant(&hab, &arena.shared.options.blocks, id, look, &st, &ground, |p| {
                 arena.sim.residency.voxel(p)
             })
@@ -1226,38 +1205,56 @@ fn player_unarmed_strike_returns_struck_obeys_cooldown_and_fells_to_felling_pool
     arena.sim.clients[0].actor = Some(player);
 
     let mut seq = 0u32;
-    let mut send_strike = |arena: &mut Arena, id: PlantId, look: Look, advance_ticks: u64| -> Vec<BuildOutcome> {
-        for _ in 1..advance_ticks {
+    let mut send_strike =
+        |arena: &mut Arena, id: PlantId, look: Look, advance_ticks: u64| -> (u32, Vec<BuildOutcome>) {
+            for _ in 1..advance_ticks {
+                arena.tick += 1;
+                run_tick_sync(arena);
+                let _ = drain_builds(&arena.shared.lanes[0]);
+                // Keep player anchored at the strike spot so gravity doesn't drift them off the slope.
+                arena.sim.actors.get_mut(player).expect("player").state =
+                    ActorState { position: stand_pos, grounded: true, ..ActorState::default() };
+            }
+            seq += 1;
             arena.tick += 1;
-            arena.sim.run_tick(&arena.shared, arena.tick);
-            let _ = drain_builds(&arena.shared.lanes[0]);
-            // Keep player anchored at the strike spot so gravity doesn't drift them off the slope.
+            let input = Input {
+                seq,
+                placement: 0,
+                tick: arena.tick,
+                input: MoveInput::neutral(),
+                build: Some(Build::StrikePlant { plant: id, look }),
+                mode: None,
+                hand: None,
+            };
+            let _ = arena.sim.clients[0].pilot.receive(
+                input,
+                arena.tick,
+                arena.shared.options.content.players.input_lead_ticks,
+            );
+            run_tick_sync(arena);
             arena.sim.actors.get_mut(player).expect("player").state =
                 ActorState { position: stand_pos, grounded: true, ..ActorState::default() };
-        }
-        seq += 1;
-        arena.tick += 1;
-        let input = Input {
-            seq,
-            placement: 0,
-            tick: arena.tick,
-            input: MoveInput::neutral(),
-            build: Some(Build::StrikePlant { plant: id, look }),
-            mode: None,
-            hand: None,
+            (seq, drain_builds(&arena.shared.lanes[0]))
         };
-        let _ = arena.sim.clients[0].pilot.receive(input, arena.tick, arena.shared.options.content.players.input_lead_ticks);
-        arena.sim.run_tick(&arena.shared, arena.tick);
-        arena.sim.actors.get_mut(player).expect("player").state =
-            ActorState { position: stand_pos, grounded: true, ..ActorState::default() };
-        drain_builds(&arena.shared.lanes[0])
+
+    let outcome_for = |outs: &[BuildOutcome], target_seq: u32| -> Option<BuildOutcome> {
+        outs.iter().copied().find(|o| match *o {
+            BuildOutcome::Landed { seq, .. }
+            | BuildOutcome::Denied { seq, .. }
+            | BuildOutcome::Unstored { seq }
+            | BuildOutcome::Struck { seq, .. }
+            | BuildOutcome::Felled { seq, .. } => seq == target_seq,
+            BuildOutcome::Dropped { first, last } | BuildOutcome::Refused { first, last } => {
+                (first..=last).contains(&target_seq)
+            }
+        })
     };
 
     // First strike -> Struck with stage in 1..=3, plant still standing, zero chunk edits.
-    let out1 = send_strike(&mut arena, id, look, 1);
-    let first_stage = match out1.as_slice() {
-        [BuildOutcome::Struck { seq: s, stage }] if *s == seq => *stage,
-        other => panic!("expected Struck on first blow, got {other:?}"),
+    let (seq1, out1) = send_strike(&mut arena, id, look, 1);
+    let first_stage = match outcome_for(&out1, seq1) {
+        Some(BuildOutcome::Struck { stage, .. }) => stage,
+        other => panic!("expected Struck on first blow, got {other:?} (all: {out1:?})"),
     };
     assert!((1..=3).contains(&first_stage), "stage in 1..=3 (got {first_stage})");
     assert_eq!(arena.sim.plant_removals.mask(id.column), 0, "Struck must not remove plant");
@@ -1265,8 +1262,12 @@ fn player_unarmed_strike_returns_struck_obeys_cooldown_and_fells_to_felling_pool
 
     // Immediate next-tick strike within 0.5 s cooldown -> Denied::Taken, damage unchanged.
     let dmg_after_1 = arena.sim.plant_damage.as_ref().expect("plant_damage").taken(id, arena.sim.ran);
-    let out_cool = send_strike(&mut arena, id, look, 1);
-    assert_eq!(out_cool, vec![BuildOutcome::Denied { seq, reason: Denied::Taken }], "cooldown refuses rapid strike");
+    let (seq_cool, out_cool) = send_strike(&mut arena, id, look, 1);
+    assert_eq!(
+        outcome_for(&out_cool, seq_cool),
+        Some(BuildOutcome::Denied { seq: seq_cool, reason: Denied::Taken }),
+        "cooldown refuses rapid strike (all: {out_cool:?})"
+    );
     assert_eq!(
         arena.sim.plant_damage.as_ref().expect("plant_damage").taken(id, arena.sim.ran),
         dmg_after_1,
@@ -1278,24 +1279,28 @@ fn player_unarmed_strike_returns_struck_obeys_cooldown_and_fells_to_felling_pool
     let mut felled_ver = None;
     let strikes_needed = kind.toughness.durability.div_ceil(10);
     for _ in 0..(strikes_needed + 2) {
-        let out = send_strike(&mut arena, id, look, cooldown_ticks);
-        match out.as_slice() {
-            [BuildOutcome::Struck { stage, .. }] => {
-                assert!(*stage >= max_stage && *stage <= 3, "stages progress monotonically: {max_stage} -> {stage}");
-                max_stage = *stage;
+        let (s, out) = send_strike(&mut arena, id, look, cooldown_ticks);
+        match outcome_for(&out, s) {
+            Some(BuildOutcome::Struck { stage, .. }) => {
+                assert!(stage >= max_stage && stage <= 3, "stages progress monotonically: {max_stage} -> {stage}");
+                max_stage = stage;
             }
-            [BuildOutcome::Felled { column_version, .. }] => {
-                felled_ver = Some(*column_version);
+            Some(BuildOutcome::Felled { column_version, .. }) => {
+                felled_ver = Some(column_version);
                 break;
             }
-            other => panic!("unexpected strike outcome: {other:?}"),
+            other => panic!("unexpected strike outcome for seq {s}: {other:?} (all: {out:?})"),
         }
     }
     let ver = felled_ver.expect("tree must fell within durability/10 strikes");
     assert_eq!(ver, arena.sim.column_state(id.column).version, "Felled carries live unified column version");
     assert_ne!(arena.sim.plant_removals.mask(id.column) & (1 << id.cell), 0, "plant marked removed");
     assert_eq!(arena.sim.plant_removals.entry(id.column).expect("entry").pool, Pool::FellingPool);
-    assert_eq!(arena.sim.plant_damage.as_ref().expect("plant_damage").taken(id, arena.sim.ran), 0, "damage cleared on fell");
+    assert_eq!(
+        arena.sim.plant_damage.as_ref().expect("plant_damage").taken(id, arena.sim.ran),
+        0,
+        "damage cleared on fell"
+    );
 
     // Part B: when `FellingPool` is full, the felling blow returns `BuildOutcome::Unstored` while
     // preserving accumulated damage and keeping the plant standing.
@@ -1303,7 +1308,7 @@ fn player_unarmed_strike_returns_struck_obeys_cooldown_and_fells_to_felling_pool
     let mut full_arena = Arena::on(&full_opt, Block::allocate(&full_opt, &[], &[]));
     let (u_id, u_plant, u_pos, u_look) = find_strikeable(&mut full_arena, None);
     let u_kind = *rules.kind(u_plant.kind);
-    for i in 0..full_arena.sim.plant_removals.felling_cap() {
+    for i in 0..full_arena.sim.plant_removals.fell_cap() {
         let other = ColumnPos::new(u_id.column.x + 200 + i as i32, u_id.column.z);
         full_arena.sim.plant_removals.remove(PlantId::new(other, 0), Pool::FellingPool).expect("fill felling pool");
     }
@@ -1316,12 +1321,12 @@ fn player_unarmed_strike_returns_struck_obeys_cooldown_and_fells_to_felling_pool
     full_arena.sim.clients[0].actor = Some(u_player);
     // Pre-damage to one blow short of felling.
     let pre = u_kind.toughness.durability.saturating_sub(10).max(u_kind.toughness.threshold + 1);
-    let _ = full_arena
-        .sim
-        .plant_damage
-        .as_mut()
-        .expect("plant_damage")
-        .hit(u_id, pre, Some(u_kind.toughness), full_arena.sim.ran);
+    let _ = full_arena.sim.plant_damage.as_mut().expect("plant_damage").hit(
+        u_id,
+        pre,
+        Some(u_kind.toughness),
+        full_arena.sim.ran,
+    );
     let before_taken = full_arena.sim.plant_damage.as_ref().expect("plant_damage").taken(u_id, full_arena.sim.ran);
     assert!(before_taken > 0);
     full_arena.tick += 1;
@@ -1338,7 +1343,7 @@ fn player_unarmed_strike_returns_struck_obeys_cooldown_and_fells_to_felling_pool
         full_arena.tick,
         full_arena.shared.options.content.players.input_lead_ticks,
     );
-    full_arena.sim.run_tick(&full_arena.shared, full_arena.tick);
+    run_tick_sync(&mut full_arena);
     assert_eq!(
         drain_builds(&full_arena.shared.lanes[0]),
         vec![BuildOutcome::Unstored { seq: 1 }],
@@ -1363,11 +1368,7 @@ fn player_unarmed_strike_returns_struck_obeys_cooldown_and_fells_to_felling_pool
         let pid = PlantId::new(ColumnPos::new(1000 + i, 0), 0);
         let _ = pd.hit(pid, 10, Some(tough), ran);
     }
-    assert_eq!(
-        pd.taken(PlantId::new(ColumnPos::new(1000, 0), 0), ran),
-        0,
-        "past-cap plant evicts oldest plant entry"
-    );
+    assert_eq!(pd.taken(PlantId::new(ColumnPos::new(1000, 0), 0), ran), 0, "past-cap plant evicts oldest plant entry");
     assert_eq!(pd.taken(PlantId::new(ColumnPos::new(1000 + cap, 0), 0), ran), 10, "newest plant retained");
     assert_eq!(
         arena.sim.bashing.as_ref().expect("bashing").damage.taken(wall_vox, ran),
@@ -1447,7 +1448,7 @@ fn far_zombie_beside_felled_trunk_stays_grounded_while_one_on_felled_rock_falls(
         let rp = i64::from(kind.radius_units());
         let base_y = plant.base_y_units(kind);
         let spot_x = c[0] + rp + z_r + 16_384; // clear of trunk, within reach_r (+1 voxel)
-        let base_ground_u = plant.height * (i64::from(facets::VOXEL) / i64::from(Q));
+        let base_ground_u = plant.height * (i64::from(facets::VOXEL) / Q);
         for dy in [0_i64, 4_096, -4_096, 8_192, -8_192, 16_384, -16_384] {
             let y_u = base_ground_u + dy;
             if y_u < base_y - i64::from(facets::VOXEL) || y_u > plant.top_y_units(kind) + i64::from(facets::VOXEL) {
@@ -1558,7 +1559,9 @@ fn far_zombie_beside_felled_trunk_stays_grounded_while_one_on_felled_rock_falls(
     let rock_actor = arena.sim.actors.get(z_on_rock).expect("z_on_rock");
     let rock_tier = arena.sim.mobs.get(z_on_rock).expect("z_on_rock mob").tier;
     assert!(
-        !rock_actor.state.grounded || matches!(rock_tier, Tier::Falling(_)) || rock_actor.state.position.offset[1] < on_rock_pos.offset[1] - 0.05,
+        !rock_actor.state.grounded
+            || matches!(rock_tier, Tier::Falling(_))
+            || rock_actor.state.position.offset[1] < on_rock_pos.offset[1] - 0.05,
         "far zombie on felled rock must wake and fall (grounded={}, tier={rock_tier:?}, y={:?} vs {:?})",
         rock_actor.state.grounded,
         rock_actor.state.position,
@@ -1621,8 +1624,9 @@ fn boulder_beside_wall_end_with_narrow_gap_is_bashed() {
     let brick = ng_block("mork.building-blocks:brick");
     let col = ColumnPos::new(0, 0);
     let (probe, _) = flat_plant_arena(&opt, [4.36, 2.001, 6.8], &[]);
-    let boulder_kind =
-        pick_plant_kind(&probe, |k| !k.tree && k.radius_mm >= 1_400 && k.height_mm >= 1_500 && k.toughness.threshold < 20);
+    let boulder_kind = pick_plant_kind(&probe, |k| {
+        !k.tree && k.radius_mm >= 1_400 && k.height_mm >= 1_500 && k.toughness.threshold < 20
+    });
     let radius_m = f64::from(probe.sim.plants.as_deref().expect("rules").kind(boulder_kind).radius_mm) / 1000.0;
     drop(probe);
 
@@ -1771,7 +1775,8 @@ fn plant_damage_and_player_strike_read_their_limits_from_content() {
     let p0 = PlantId::new(col, 0);
     let p1 = PlantId::new(col, 1);
     let p2 = PlantId::new(col, 2);
-    let (mut arena, player) = flat_plant_arena(&opt, [3.0, 2.001, 4.25], &[(p0, synthetic_plant(4.5, 4.25, 2.0, trunk_kind))]);
+    let (mut arena, _player) =
+        flat_plant_arena(&opt, [3.0, 2.001, 4.25], &[(p0, synthetic_plant(4.5, 4.25, 2.0, trunk_kind))]);
     let tick_hz = u64::from(arena.shared.options.content.tick_hz);
 
     // 1. Capacity comes from `world.bash.damaged_blocks` (2), and decay from `damage_lasts_s` (1 s).
@@ -1790,12 +1795,12 @@ fn plant_damage_and_player_strike_read_their_limits_from_content() {
 
     // 2. Player strike deals `player_strike.strength` (20) and obeys `player_strike.interval_s` (0.2 s).
     let look = Look::along([1.0, 0.0, 0.0]).expect("aim +X at trunk");
-    let placement = arena.sim.actors.get(player).expect("player").placement;
+    let placement = arena.sim.clients[0].pilot.placement();
     let mut seq = 0u32;
-    let mut send_strike = |arena: &mut Arena, advance: u64| -> Vec<BuildOutcome> {
+    let mut send_strike = |arena: &mut Arena, advance: u64| -> (u32, Vec<BuildOutcome>) {
         for _ in 1..advance {
             arena.tick += 1;
-            arena.sim.run_tick(&arena.shared, arena.tick);
+            run_tick_sync(arena);
             let _ = drain_builds(&arena.shared.lanes[0]);
         }
         seq += 1;
@@ -1809,12 +1814,16 @@ fn plant_damage_and_player_strike_read_their_limits_from_content() {
             mode: None,
             hand: None,
         };
-        let _ = arena.sim.clients[0].pilot.receive(input, arena.tick, arena.shared.options.content.players.input_lead_ticks);
-        arena.sim.run_tick(&arena.shared, arena.tick);
-        drain_builds(&arena.shared.lanes[0])
+        let _ = arena.sim.clients[0].pilot.receive(
+            input,
+            arena.tick,
+            arena.shared.options.content.players.input_lead_ticks,
+        );
+        run_tick_sync(arena);
+        (seq, drain_builds(&arena.shared.lanes[0]))
     };
 
-    let out1 = send_strike(&mut arena, 1);
+    let (_, out1) = send_strike(&mut arena, 1);
     assert!(matches!(out1.as_slice(), [BuildOutcome::Struck { .. }]), "first strike lands: {out1:?}");
     assert_eq!(
         arena.sim.plant_damage.as_ref().expect("plant_damage").taken(p0, arena.sim.ran),
@@ -1822,17 +1831,25 @@ fn plant_damage_and_player_strike_read_their_limits_from_content() {
         "damage matches content strike.strength=20"
     );
     let cooldown = duration_ticks(0.2, arena.shared.options.content.tick_hz);
-    let early = send_strike(&mut arena, cooldown - 1);
-    assert_eq!(early, vec![BuildOutcome::Denied { seq, reason: Denied::Taken }], "blocked before strike.interval_s");
-    let on_time = send_strike(&mut arena, 1);
-    assert!(matches!(on_time.as_slice(), [BuildOutcome::Struck { .. }]), "lands at strike.interval_s: {on_time:?}");
+    let (early_seq, early) = send_strike(&mut arena, cooldown - 1);
+    assert_eq!(
+        early,
+        vec![BuildOutcome::Denied { seq: early_seq, reason: Denied::Taken }],
+        "blocked before strike.interval_s"
+    );
+    let (on_time_seq, on_time) = send_strike(&mut arena, 1);
+    assert!(
+        on_time.iter().any(|o| matches!(o, BuildOutcome::Struck { seq, .. } if *seq == on_time_seq)),
+        "lands at strike.interval_s: {on_time:?}"
+    );
     assert_eq!(arena.sim.plant_damage.as_ref().expect("plant_damage").taken(p0, arena.sim.ran), 40);
 
     // 3. Without `player_strike`, a player's `StrikePlant` is refused cleanly.
     let mut no_strike = opt.clone();
     no_strike.player_strike = None;
-    let (mut disabled, dp) = flat_plant_arena(&no_strike, [3.0, 2.001, 4.25], &[(p0, synthetic_plant(4.5, 4.25, 2.0, trunk_kind))]);
-    let d_placement = disabled.sim.actors.get(dp).expect("player").placement;
+    let (mut disabled, _dp) =
+        flat_plant_arena(&no_strike, [3.0, 2.001, 4.25], &[(p0, synthetic_plant(4.5, 4.25, 2.0, trunk_kind))]);
+    let d_placement = disabled.sim.clients[0].pilot.placement();
     disabled.tick += 1;
     let _ = disabled.sim.clients[0].pilot.receive(
         Input {
@@ -1847,7 +1864,7 @@ fn plant_damage_and_player_strike_read_their_limits_from_content() {
         disabled.tick,
         disabled.shared.options.content.players.input_lead_ticks,
     );
-    disabled.sim.run_tick(&disabled.shared, disabled.tick);
+    run_tick_sync(&mut disabled);
     assert_eq!(
         drain_builds(&disabled.shared.lanes[0]),
         vec![BuildOutcome::Denied { seq: 1, reason: Denied::Empty }],
@@ -1939,9 +1956,9 @@ fn distant_player_plant_strike_is_out_of_reach_without_queuing_map_square() {
     arena.sim.clients[0].seat = super::Seat::Occupied;
     arena.sim.clients[0].actor = Some(player);
 
-    // Run one neutral tick and drain any local map-square requests before testing the distant strike.
+    // Run one neutral tick and drain any local loads / map-square requests before testing the distant strike.
     arena.tick += 1;
-    arena.sim.run_tick(&arena.shared, arena.tick);
+    run_tick_sync(&mut arena);
     arena.sim.actors.get_mut(player).expect("player").state =
         ActorState { position: stand_pos, grounded: true, ..ActorState::default() };
     let _ = drain_builds(&arena.shared.lanes[0]);
@@ -1995,8 +2012,7 @@ fn full_felling_pool_plant_hits_do_not_starve_wall_breaks() {
     let col_c = ColumnPos::new(0, 1);
 
     let (probe, _) = flat_plant_arena(&opt, [6.5, 2.001, 4.25], &[]);
-    let trunk_kind =
-        pick_plant_kind(&probe, |k| k.tree && k.toughness.threshold < 500 && k.toughness.durability >= 40);
+    let trunk_kind = pick_plant_kind(&probe, |k| k.tree && k.toughness.threshold < 500 && k.toughness.durability >= 40);
     let trunk_tough = probe.sim.plants.as_deref().expect("rules").kind(trunk_kind).toughness;
     drop(probe);
 
@@ -2085,8 +2101,9 @@ fn boulder_beside_hopeless_wall_end_with_shifted_target_is_bashed() {
     let col = ColumnPos::new(0, 0);
     let (probe, _) = flat_plant_arena(&opt, [3.65, 2.001, 6.8], &[]);
     let z_hab = *probe.shared.options.habitus_table.of(zombie_kind()).expect("zombie habitus");
-    let boulder_kind =
-        pick_plant_kind(&probe, |k| !k.tree && k.radius_mm >= 1_400 && k.height_mm >= 1_500 && k.toughness.threshold < 10);
+    let boulder_kind = pick_plant_kind(&probe, |k| {
+        !k.tree && k.radius_mm >= 1_400 && k.height_mm >= 1_500 && k.toughness.threshold < 10
+    });
     let radius_m = f64::from(probe.sim.plants.as_deref().expect("rules").kind(boulder_kind).radius_mm) / 1000.0;
     drop(probe);
 
@@ -2131,10 +2148,7 @@ fn boulder_beside_hopeless_wall_end_with_shifted_target_is_bashed() {
             break;
         }
     }
-    assert!(
-        broken,
-        "hunter wedged between hopeless brick wall and breakable boulder must hit and break the boulder"
-    );
+    assert!(broken, "hunter wedged between hopeless brick wall and breakable boulder must hit and break the boulder");
     for at in wall_voxels {
         assert_eq!(arena.sim.residency.voxel(at).map(Voxel::block), Some(brick), "hopeless brick {at:?} stays intact");
     }

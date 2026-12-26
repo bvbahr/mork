@@ -68,8 +68,7 @@ use crate::settings::{
 use crate::state::{
     self, Controls, CoreApi, MORK_ACTION_GRAB, MORK_ACTION_LET_GO, MORK_ACTION_NONE, MORK_COLUMN_PLANTS, MorkAim,
     MorkBuild, MorkChunk, MorkColumnPos, MorkConfig, MorkCore, MorkDecline, MorkFootprint, MorkPlantInstance,
-    MorkResult, MorkTerrain,
-    MorkView, MorkWalked,
+    MorkResult, MorkTerrain, MorkView, MorkWalked,
 };
 use crate::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap};
 use crate::walk_report::{MORK_BUILDS_REPORT_BYTES, MORK_WALK_REPORT_BYTES};

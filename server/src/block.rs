@@ -689,7 +689,11 @@ mod tests {
         assert!(plant_damage > 0, "plant damage table is counted");
         assert_eq!(
             faceted_total - plain_total,
-            removals + held_plants + reduced_extra + tick_edits_extra + plant_damage
+            removals
+                + held_plants
+                + reduced_extra
+                + tick_edits_extra
+                + plant_damage
                 + (dig + fell) * size_of::<SavedPlantRemoval>()
         );
 

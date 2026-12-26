@@ -1238,6 +1238,7 @@ fn herd_durations_scale_across_tick_rates_stay_exact_at_same_rate_and_clamp_at_b
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // full fault matrix of malformed plant-removal sections, duplicates, fields and capacities
 fn plant_removals_round_trip_preserve_pools_zero_alloc_and_refuse_malformed_or_over_cap_saves() {
     use mork_core::world::ColumnPos;
     use mork_core::world::plants::{PlantId, Pool, SavedPlantRemoval};

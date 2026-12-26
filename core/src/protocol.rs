@@ -1101,9 +1101,8 @@ impl<'a> Reader<'a> {
             BREAK if block == 0 => Some(Some(Build::Break { at, look })),
             PLACE => Some(Some(Build::Place { at, block, look })),
             STRIKE_PLANT if block == 0 => {
-                let cell = u8::try_from(at.y)
-                    .ok()
-                    .filter(|&c| usize::from(c) < crate::world::plants::PLANTS_PER_COLUMN)?;
+                let cell =
+                    u8::try_from(at.y).ok().filter(|&c| usize::from(c) < crate::world::plants::CELLS_PER_COLUMN)?;
                 let plant = crate::world::plants::PlantId { column: ColumnPos::new(at.x, at.z), cell };
                 Some(Some(Build::StrikePlant { plant, look }))
             }
@@ -3569,7 +3568,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 4_018_972_286_473_991_606, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 16_224_764_905_599_808_258, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a

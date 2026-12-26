@@ -460,7 +460,8 @@ pub fn edits_in(bytes: &[u8]) -> Option<impl Iterator<Item = EditsRecord> + '_> 
     let plants_pending = (col_byte & COLUMNS_HAS_PLANTS) != 0;
     let col_sections = col_byte & !COLUMNS_HAS_PLANTS;
     (chunk_sections != 0 || col_sections != 0 || plants_pending).then_some(())?;
-    let records = Records { reader, origin, sections: [chunk_sections, col_sections, 0], plants_pending, open: Open::None };
+    let records =
+        Records { reader, origin, sections: [chunk_sections, col_sections, 0], plants_pending, open: Open::None };
     let mut check = records;
     while check.read().ok()?.is_some() {}
     check.reader.0.is_empty().then_some(())?;

@@ -2014,6 +2014,9 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
         mark_low: [-1; 3],
         mark_high: [1; 3],
         mark_over: 1,
+        hits_plant: 1,
+        plant_col: [7; 2],
+        plant_cell: 7,
     };
     let aim = |core: *mut MorkCore, direction: *const f32| {
         let mut out = untouched;
@@ -2064,7 +2067,8 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     for (what, build) in [
         ("a block the world has not", place(u16::MAX, 1)),
         ("air placed", place(0, 1)),
-        ("neither a break nor a placing", place(placed, 2)),
+        ("neither a break, a placing nor a plant strike", place(placed, 3)),
+        ("a plant strike past the column's cells", MorkBuild { at: [1, 4, 3], ..place(placed, 2) }),
         ("a look that is none", MorkBuild { look: [0; 3], ..place(placed, 0) }),
     ] {
         assert_eq!(send(&raw const build), (MorkResult::BadArgument, 0), "{what}");

@@ -442,7 +442,7 @@ impl Sim {
         }
 
         // 4. Real ground: highest generator ground across covered columns, checked through reduced.
-        let Some(y_vox) = self.unfold_ground_y(&spot_xz, habitus) else {
+        let Some(y_vox) = self.unfold_ground_y(&spot_xz, habitus, shared) else {
             return self.refuse_spot(idx, spot_search.spot, 0, |r| r.no_ground += 1);
         };
         let yaw = HerdStream::unfold_yaw(shared.options.secret_seed, herd_id, herd_trips, spot_search);
@@ -458,65 +458,18 @@ impl Sim {
             ladder: None,
         };
         let allowed = MAX_READS_PER_SPOT.min(remaining_reads);
-        let (verdict, reads) = if self.store.worldgen().is_faceted() {
-            let reach = self.facet_reaches[usize::from(kind)].expect("herd kind has facet reach");
-            let step_box = self.step_boxes[usize::from(kind)].expect("herd kind has step box");
-            let (low, high) = step_box.chunks(&state.position);
-            let plant_cols = step_box.plant_columns(&state.position);
-            let plants = self.plants.as_deref();
-            let max_chunks = u32::try_from(
-                i64::from(high.x - low.x + 1).max(0)
-                    * i64::from(high.y - low.y + 1).max(0)
-                    * i64::from(high.z - low.z + 1).max(0),
-            )
-            .unwrap_or(u32::MAX);
-            let max_plants = if plants.is_some() {
-                u32::try_from(
-                    i64::from(plant_cols.1.x - plant_cols.0.x + 1).max(0)
-                        * i64::from(plant_cols.1.z - plant_cols.0.z + 1).max(0),
-                )
-                .unwrap_or(u32::MAX)
-            } else {
-                0
-            };
-            let max_cost = max_chunks
-                .saturating_mul(CHUNK_BUILD_READS)
-                .saturating_add(max_plants.saturating_mul(PLANT_BUILD_READS))
-                .max(1);
-            if remaining_reads < max_cost {
+        let (verdict, state, reads) = if self.store.worldgen().is_faceted() {
+            let Some(checked) = self.check_unfold_spot_faceted(shared, kind, state, remaining_reads) else {
                 return TryOutcome::TickReadsExhausted { reads: 0 };
-            }
-            let faceted = self.reduced.faceted_mut().expect("faceted world carries ReducedFaceted");
-            match faceted.prepare(
-                low,
-                high,
-                plant_cols,
-                &self.residency,
-                &self.store,
-                &shared.options.blocks,
-                plants,
-                &self.plant_removals,
-                false,
-            ) {
-                Prepared::Cold { chunks_built, plants_built } => {
-                    shared.jobs.wake_one();
-                    (
-                        GroundCheck::NoGround,
-                        (chunks_built * CHUNK_BUILD_READS + plants_built * PLANT_BUILD_READS).max(1),
-                    )
-                }
-                Prepared::Ready { chunks_built, plants_built } => {
-                    let view = faceted.view(&self.residency, &self.store, &shared.options.blocks, plants, false);
-                    let verdict = reduced::check_standing_faceted(&mut self.facet_cells, &reach, &state, &view);
-                    (verdict, (chunks_built * CHUNK_BUILD_READS + plants_built * PLANT_BUILD_READS).max(1))
-                }
-            }
+            };
+            checked
         } else {
             let ground = self.reduced.ground(&self.residency, &self.store, &shared.options.blocks, Some(allowed));
             let verdict = reduced::check_standing(habitus, self.step_seconds, &state, &ground);
             let (reads, _) = ground.end();
-            (verdict, reads)
+            (verdict, state, reads)
         };
+        let position = state.position;
         match verdict {
             GroundCheck::TooManyReads => {
                 if allowed < MAX_READS_PER_SPOT {
@@ -551,10 +504,78 @@ impl Sim {
         }
     }
 
-    /// Standing voxel y (`h_max + 1`) over the highest generator ground across all voxel columns
-    /// covered by `habitus` at `spot_xz`; `None` if any covered column or the resulting y leaves
-    /// the world.
-    fn unfold_ground_y(&mut self, spot_xz: &MorkPosition, habitus: &MorkHabitus) -> Option<i32> {
+    /// Checks a faceted herd unfold candidate via `ReducedFaceted::prepare` and
+    /// `reduced::stand_faceted`, returning `None` if `remaining_reads` cannot cover the worst-case
+    /// cold build cost of the candidate's step box.
+    fn check_unfold_spot_faceted(
+        &mut self,
+        shared: &Shared,
+        kind: u8,
+        state: ActorState,
+        remaining_reads: u32,
+    ) -> Option<(GroundCheck, ActorState, u32)> {
+        let reach = self.facet_reaches[usize::from(kind)].expect("herd kind has facet reach");
+        let step_box = self.step_boxes[usize::from(kind)].expect("herd kind has step box");
+        let (low, high) = step_box.chunks(&state.position);
+        let plant_cols = step_box.plant_columns(&state.position);
+        let plants = self.plants.as_deref();
+        let max_chunks = u32::try_from(
+            i64::from(high.x - low.x + 1).max(0)
+                * i64::from(high.y - low.y + 1).max(0)
+                * i64::from(high.z - low.z + 1).max(0),
+        )
+        .unwrap_or(u32::MAX);
+        let max_plants = if plants.is_some() {
+            u32::try_from(
+                i64::from(plant_cols.1.x - plant_cols.0.x + 1).max(0)
+                    * i64::from(plant_cols.1.z - plant_cols.0.z + 1).max(0),
+            )
+            .unwrap_or(u32::MAX)
+        } else {
+            0
+        };
+        let max_cost = max_chunks
+            .saturating_mul(CHUNK_BUILD_READS)
+            .saturating_add(max_plants.saturating_mul(PLANT_BUILD_READS))
+            .max(1);
+        if remaining_reads < max_cost {
+            return None;
+        }
+        let faceted = self.reduced.faceted_mut().expect("faceted world carries ReducedFaceted");
+        let outcome = match faceted.prepare(
+            low,
+            high,
+            plant_cols,
+            &self.residency,
+            &self.store,
+            &shared.options.blocks,
+            plants,
+            &self.plant_removals,
+            false,
+        ) {
+            Prepared::Cold { chunks_built, plants_built } => {
+                shared.jobs.wake_one();
+                (
+                    GroundCheck::NoGround,
+                    state,
+                    (chunks_built * CHUNK_BUILD_READS + plants_built * PLANT_BUILD_READS).max(1),
+                )
+            }
+            Prepared::Ready { chunks_built, plants_built } => {
+                let view = faceted.view(&self.residency, &self.store, &shared.options.blocks, plants, false);
+                let (verdict, landed) =
+                    reduced::stand_faceted(&mut self.facet_cells, &reach, &state, step_box.below_m, &view);
+                (verdict, landed, (chunks_built * CHUNK_BUILD_READS + plants_built * PLANT_BUILD_READS).max(1))
+            }
+        };
+        Some(outcome)
+    }
+
+    /// Standing voxel y (`h_max + 1`, or `h_max + 2` on faceted ground so [`reduced::stand_faceted`]
+    /// starts clear of natural slivers and drops onto the smooth surface) over the highest generator
+    /// ground across all voxel columns covered by `habitus` at `spot_xz`; `None` if any covered
+    /// column is cold or leaves the world.
+    fn unfold_ground_y(&mut self, spot_xz: &MorkPosition, habitus: &MorkHabitus, shared: &Shared) -> Option<i32> {
         #[allow(clippy::cast_possible_truncation, reason = "body offset within chunk is a few voxels")]
         let local = |off: f32| (off / VOXEL_METRES).floor() as i32;
         let x0 = (spot_xz.chunk[0] << SHIFT) + local(spot_xz.offset[0] - habitus.radius + SKIN);
@@ -565,6 +586,21 @@ impl Sim {
             || !ChunkPos::new(x1 >> SHIFT, 0, z1 >> SHIFT).in_world()
         {
             return None;
+        }
+        if self.store.worldgen().is_faceted() {
+            let mut h_max = i32::MIN;
+            for vz in z0..=z1 {
+                for vx in x0..=x1 {
+                    let top = self.store.seed_top(vx, vz, |b| shared.options.blocks.solid(b));
+                    if top == mork_core::world::light::NO_TOP {
+                        shared.jobs.wake_one();
+                        return None;
+                    }
+                    h_max = h_max.max(top);
+                }
+            }
+            let y_vox = h_max.checked_add(2)?;
+            return (MIN_Y..MAX_Y).contains(&y_vox).then_some(y_vox);
         }
         let reader = self.reduced.reader_mut();
         let mut h_max = i32::MIN;

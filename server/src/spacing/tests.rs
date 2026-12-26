@@ -2132,14 +2132,8 @@ fn faceted_door_ignores_plant_blocked_gap() {
     };
     let mut trunk_col = ColumnPlants::EMPTY;
     // Trunk centred right in the doorway gap (vx = 8 -> x = 4.25 m, vz = 9..=10 -> z = 5.0 m).
-    trunk_col.plants[0] = Some(Plant {
-        at: [(4.25 * f64::from(2 * Q as i32)).round() as i64, (5.0 * f64::from(2 * Q as i32)).round() as i64],
-        height: (4.0 * f64::from(2 * Q as i32)).round() as i64,
-        steep: 0,
-        kind: 0,
-        large: false,
-        look: 0,
-    });
+    trunk_col.plants[0] =
+        Some(Plant { at: [17 * Q / 2, 10 * Q], height: 8 * Q, steep: 0, kind: 0, large: false, look: 0 });
 
     let state = ActorState {
         position: MorkPosition { chunk: [0, 0, 0], offset: [4.0 - habitus.radius, 4.0, 4.0] },

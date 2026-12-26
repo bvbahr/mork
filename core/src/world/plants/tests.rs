@@ -142,12 +142,7 @@ fn removal_store_enforces_independent_pools_and_zero_alloc_capture() {
     );
     for (version, mask) in [(0_u32, 1_u8), (2, 1), (1, 0b11), (u32::MAX, 1)] {
         assert_eq!(
-            restored.restore(SavedPlantRemoval {
-                column: ColumnPos::new(1, 1),
-                version,
-                mask,
-                pool: Pool::DigReserve,
-            }),
+            restored.restore(SavedPlantRemoval { column: ColumnPos::new(1, 1), version, mask, pool: Pool::DigReserve }),
             Err(PlantRestoreError::InvalidVersion),
             "version {version} must match mask {mask:#06b} popcount"
         );

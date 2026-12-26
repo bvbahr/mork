@@ -39,7 +39,7 @@ use mork_core::world::chunk::Blocks;
 use mork_core::world::codec::MAX_ENCODED_BYTES;
 use mork_core::world::cone::Beam;
 use mork_core::world::coords::{EDGE, local_xyz};
-use mork_core::world::ground::{MapSquares, Mark, voxel_mark};
+use mork_core::world::ground::{MapSquares, voxel_mark};
 use mork_core::world::hash::fnv1a_step;
 use mork_core::world::light::{ActorBox, Body, SkyLevels};
 use mork_core::world::perception::{BodyLight, Verdict, Viewer};
@@ -1539,20 +1539,12 @@ impl Sim {
             // A target within reach is stood before, whatever route there is; beyond reach, cap a routed step by the
             // distance-only braking wish so a navigator neither snaps back to full speed near reach nor stalls beneath
             // an overhead target.
-            let ground =
-                FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+            let ground = FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
             let mut facet_query = states::FacetQuery { cells: &mut self.facet_cells, ground };
             let facet = self.store.worldgen().is_faceted().then_some(&mut facet_query);
-            states::steer_seen(
-                habitus,
-                arrive_m(),
-                self.step_seconds,
-                state,
-                &place,
-                &self.residency,
-                facet,
-                || (!turned).then(|| routed(&mut self.navigation, &self.residency, kind, handle.id, state)).flatten(),
-            )
+            states::steer_seen(habitus, arrive_m(), self.step_seconds, state, &place, &self.residency, facet, || {
+                (!turned).then(|| routed(&mut self.navigation, &self.residency, kind, handle.id, state)).flatten()
+            })
         } else if let Some(hunt) = hunt.as_mut()
             && let Some(ref mut target) = hunt.target
         {
@@ -2058,7 +2050,7 @@ impl Sim {
             return false;
         }
         let table = &shared.options.blocks;
-        if voxel_mark(next, table) != Some(Mark::Nothing) {
+        if voxel_mark(next, table) != Some(facets::Mark::Nothing) {
             return false;
         }
         if table.solid(current.block()) {
@@ -2069,7 +2061,7 @@ impl Sim {
         }
         let (lx, ly, lz) = local_xyz(at.index());
         if let Some(cg) = self.residency.chunk_ground(at.chunk()) {
-            return cg.sliver([lx, ly, lz]);
+            return cg.filled([lx, ly, lz]) || cg.sliver([lx, ly, lz]);
         }
         let Some(squares) = shared.squares.as_ref() else {
             return false;
@@ -2077,7 +2069,8 @@ impl Sim {
         let sq = MapSquares::square_of(at.chunk());
         let check = |built: &mork_core::world::ground::BuiltSquare| {
             let nodes = mork_core::world::ground::chunk_nodes(squares.map(), built, squares.seed(), at.chunk());
-            facets::ChunkGround::new(nodes).sliver([lx, ly, lz])
+            let cg = facets::ChunkGround::new(nodes);
+            cg.filled([lx, ly, lz]) || cg.sliver([lx, ly, lz])
         };
         squares.with_square(sq, check).unwrap_or_else(|| {
             squares.build_square(sq);
@@ -2089,8 +2082,12 @@ impl Sim {
     /// cells partition each column into disjoint 8×8 quadrants).
     fn supported_plant_at(&self, at: VoxelPos, shared: &Shared) -> Option<(PlantId, Plant)> {
         let rules = self.plants.as_deref()?;
-        let column = at.column();
+        let column = at.chunk().column();
         let ver = self.plant_removals.version(column);
+        #[cfg(test)]
+        if let Some(test_col) = self.residency.test_plants_column(column, self.plant_removals.mask(column)) {
+            return test_col.iter(column).find(|(_, plant)| plant.support_voxel() == at);
+        }
         let col = if let Some(cached) = self.residency.column_plants(column, ver) {
             cached
         } else {
@@ -2186,12 +2183,8 @@ impl Sim {
                     continue;
                 }
                 let reach = self.facet_reaches[usize::from(actor_kind)].expect("faceted actor has reach");
-                let ground = FacetGround::new(
-                    &self.residency,
-                    &self.store,
-                    self.plants.as_deref(),
-                    &self.plant_removals,
-                );
+                let ground =
+                    FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
                 if !facets::bears(&mut self.facet_cells, &reach, &state, &ground)
                     && let Some(actor) = self.actors.get_mut(handle)
                 {
@@ -2235,7 +2228,11 @@ impl Sim {
                     }
                     let sky_v = self.sky.state(id.column).version;
                     let plant_v = self.plant_removals.version(id.column);
-                    if sky_v.checked_add(1).and_then(|v| v.checked_add(plant_v)).and_then(|v| v.checked_add(1)).is_none()
+                    if sky_v
+                        .checked_add(1)
+                        .and_then(|v| v.checked_add(plant_v))
+                        .and_then(|v| v.checked_add(1))
+                        .is_none()
                     {
                         return Err(EditError::VersionExhausted);
                     }
@@ -2411,7 +2408,11 @@ impl Sim {
             let plant_v = self.plant_removals.version(col);
             let extra_plants = plant_cols[..plant_cols_len].iter().find(|(c, _)| *c == col).map_or(0, |(_, b)| *b);
             let sky_v = self.sky.state(col).version;
-            if sky_v.checked_add(bumps).and_then(|v| v.checked_add(plant_v)).and_then(|v| v.checked_add(extra_plants)).is_none()
+            if sky_v
+                .checked_add(bumps)
+                .and_then(|v| v.checked_add(plant_v))
+                .and_then(|v| v.checked_add(extra_plants))
+                .is_none()
             {
                 return Err(PlanError::Store(EditError::VersionExhausted));
             }
@@ -2713,11 +2714,8 @@ impl Sim {
             let told = ActorState { position: told_position(&state.position), ..state };
             let outcome = self.build(seat, habitus, &told, seq, build, shared);
             self.clients[seat].pilot.record_outcome(tick, outcome);
-            matches!(
-                outcome,
-                BuildOutcome::Landed { .. } | BuildOutcome::Struck { .. } | BuildOutcome::Felled { .. }
-            )
-            .then_some(build)
+            matches!(outcome, BuildOutcome::Landed { .. } | BuildOutcome::Struck { .. } | BuildOutcome::Felled { .. })
+                .then_some(build)
         });
         // Refresh state after `self.build`: removing a plant the player stands on clears
         // `grounded` immediately so they cannot jump on the same tick (`DESIGN-obstacles.md` §4).
@@ -2757,6 +2755,77 @@ impl Sim {
         }
     }
 
+    /// Resolves a player's unarmed strike against standing plant `id`, applying damage or felling
+    /// into [`Pool::FellingPool`].
+    #[allow(clippy::too_many_arguments, reason = "disjoint strike inputs and shared server context")]
+    fn build_strike_plant(
+        &mut self,
+        seat: usize,
+        habitus: &MorkHabitus,
+        actor: &ActorState,
+        seq: u32,
+        build: Build,
+        id: PlantId,
+        look: mork_core::build::Look,
+        shared: &Shared,
+    ) -> BuildOutcome {
+        let options = &shared.options;
+        let Some(strike) = options.player_strike else {
+            shared.stats.build_denied(Denied::Empty);
+            return BuildOutcome::Denied { seq, reason: Denied::Empty };
+        };
+        if !self.store.worldgen().is_faceted() || self.plants.is_none() || self.plant_damage.is_none() {
+            shared.stats.build_denied(Denied::Empty);
+            return BuildOutcome::Denied { seq, reason: Denied::Empty };
+        }
+        let cooldown = duration_ticks(strike.interval_s, options.content.tick_hz);
+        let ran = self.ran;
+        if self.clients[seat].last_plant_strike.is_some_and(|last| ran.saturating_sub(last) < cooldown) {
+            shared.stats.build_denied(Denied::Taken);
+            return BuildOutcome::Denied { seq, reason: Denied::Taken };
+        }
+        let ground = FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
+        let plant =
+            match judge_strike_plant(habitus, &options.blocks, id, look, actor, &ground, |at| self.residency.voxel(at))
+            {
+                Ok(plant) => plant,
+                Err(denied) => {
+                    shared.stats.build_denied(denied);
+                    return BuildOutcome::Denied { seq, reason: denied };
+                }
+            };
+        let toughness = self.plants.as_deref().expect("checked").kind(plant.kind).toughness;
+        if strike.strength <= toughness.threshold {
+            shared.stats.build_denied(Denied::Empty);
+            return BuildOutcome::Denied { seq, reason: Denied::Empty };
+        }
+        let taken_before = self.plant_damage.as_ref().map_or(0, |damage| damage.taken(id, ran));
+        if taken_before.saturating_add(strike.strength) >= toughness.durability {
+            return match self.remove_plant(id, plant, Pool::FellingPool, shared) {
+                Ok(Some(edit)) => {
+                    self.clients[seat].last_plant_strike = Some(ran);
+                    shared.stats.build_applied(build);
+                    BuildOutcome::Felled { seq, column_version: edit.version }
+                }
+                Ok(None) | Err(PlantRemovalError::OutOfWorld | PlantRemovalError::InvalidCell) => {
+                    shared.stats.build_denied(Denied::Empty);
+                    BuildOutcome::Denied { seq, reason: Denied::Empty }
+                }
+                Err(PlantRemovalError::StoreFull | PlantRemovalError::VersionExhausted) => {
+                    shared.stats.build_unstored();
+                    BuildOutcome::Unstored { seq }
+                }
+            };
+        }
+        let damage = self.plant_damage.as_mut().expect("checked");
+        let hit = damage.hit(id, strike.strength, Some(toughness), ran);
+        debug_assert_eq!(hit, damage::Hit::Damaged);
+        let stage = damage.stage(id, ran).expect("damaged plant carries a stage in 1..=3");
+        self.clients[seat].last_plant_strike = Some(ran);
+        shared.stats.build_applied(build);
+        BuildOutcome::Struck { seq, stage }
+    }
+
     /// Makes of the world what `actor`, of `habitus`, builds, where the rules every actor builds by
     /// allow it and the store has room, and returns its outcome; what changes nothing is counted,
     /// by its reason.
@@ -2771,60 +2840,7 @@ impl Sim {
     ) -> BuildOutcome {
         let options = &shared.options;
         if let Build::StrikePlant { plant: id, look } = build {
-            let Some(strike) = options.player_strike else {
-                shared.stats.build_denied(Denied::Empty);
-                return BuildOutcome::Denied { seq, reason: Denied::Empty };
-            };
-            if !self.store.worldgen().is_faceted() || self.plants.is_none() || self.plant_damage.is_none() {
-                shared.stats.build_denied(Denied::Empty);
-                return BuildOutcome::Denied { seq, reason: Denied::Empty };
-            }
-            let cooldown = duration_ticks(strike.interval_s, options.content.tick_hz);
-            let ran = self.ran;
-            if self.clients[seat].last_plant_strike.is_some_and(|last| ran.saturating_sub(last) < cooldown) {
-                shared.stats.build_denied(Denied::Taken);
-                return BuildOutcome::Denied { seq, reason: Denied::Taken };
-            }
-            let ground = FacetGround::new(&self.residency, &self.store, self.plants.as_deref(), &self.plant_removals);
-            let plant = match judge_strike_plant(habitus, &options.blocks, id, look, actor, &ground, |at| {
-                self.residency.voxel(at)
-            }) {
-                Ok(plant) => plant,
-                Err(denied) => {
-                    shared.stats.build_denied(denied);
-                    return BuildOutcome::Denied { seq, reason: denied };
-                }
-            };
-            let toughness = self.plants.as_deref().expect("checked").kind(plant.kind).toughness;
-            if strike.strength <= toughness.threshold {
-                shared.stats.build_denied(Denied::Empty);
-                return BuildOutcome::Denied { seq, reason: Denied::Empty };
-            }
-            let taken_before = self.plant_damage.as_ref().map_or(0, |damage| damage.taken(id, ran));
-            if taken_before.saturating_add(strike.strength) >= toughness.durability {
-                return match self.remove_plant(id, plant, Pool::FellingPool, shared) {
-                    Ok(Some(edit)) => {
-                        self.clients[seat].last_plant_strike = Some(ran);
-                        shared.stats.build_applied(build);
-                        BuildOutcome::Felled { seq, column_version: edit.version }
-                    }
-                    Ok(None) => {
-                        shared.stats.build_denied(Denied::Empty);
-                        BuildOutcome::Denied { seq, reason: Denied::Empty }
-                    }
-                    Err(PlantRemovalError::StoreFull | PlantRemovalError::VersionExhausted) => {
-                        shared.stats.build_unstored();
-                        BuildOutcome::Unstored { seq }
-                    }
-                };
-            }
-            let damage = self.plant_damage.as_mut().expect("checked");
-            let hit = damage.hit(id, strike.strength, Some(toughness), ran);
-            debug_assert_eq!(hit, damage::Hit::Damaged);
-            let stage = damage.stage(id, ran).expect("damaged plant carries a stage in 1..=3");
-            self.clients[seat].last_plant_strike = Some(ran);
-            shared.stats.build_applied(build);
-            return BuildOutcome::Struck { seq, stage };
+            return self.build_strike_plant(seat, habitus, actor, seq, build, id, look, shared);
         }
         let standing = self.actors.iter().map(|(_, other)| {
             let habitus =
@@ -3398,11 +3414,8 @@ fn send_edits(edits: &TickEdits, client: &Client, lane: &Lane, shared: &Shared) 
         let next_chunk = chunks.first().map(|edit| edit.pos.column());
         let next_column = columns.first().map(|change| change.column);
         let next_plant = plants.first().map(|edit| edit.column);
-        let Some(column) = next_chunk
-            .into_iter()
-            .chain(next_column)
-            .chain(next_plant)
-            .min_by_key(|column| (column.x, column.z))
+        let Some(column) =
+            next_chunk.into_iter().chain(next_column).chain(next_plant).min_by_key(|column| (column.x, column.z))
         else {
             break;
         };

@@ -668,7 +668,7 @@ mod tests {
 
         // Untouched: 0 bytes.
         encode_column_payload(None, 0, &mut buf);
-        assert!(buf.is_empty());
+        assert_eq!(buf, [0u8; 0]);
         assert_eq!(decode_column_payload(&buf, &mut out), Ok(0));
         assert_eq!(out, seeded);
 

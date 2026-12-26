@@ -671,10 +671,7 @@ fn jump_probe_contact_isolation() {
         "step_jumping_actor jumps onto jumpable 0.85 m rock: {:?}",
         jumped.state
     );
-    assert_eq!(
-        jumped.blocked_plant, None,
-        "succeeded jump discards the afoot walk's plant contact"
-    );
+    assert_eq!(jumped.blocked_plant, None, "succeeded jump discards the afoot walk's plant contact");
 
     // Part B: 1.0 m solid cube wall at vx = 8 (x = 4.0..5.0 m, vy = 4..6) with an elevated trunk
     // at x = 4.46 m, ground_m = 4.15 m (base_y = 3.90 m > head 3.80 m, edge at x = 3.61 m).
@@ -724,7 +721,7 @@ fn box_with_plants_and_cast_plants() {
     cells.gather(&ground, ChunkPos::new(0, 0, 0), &sweep_bounds).expect("gather rock box");
     let drop = cells.sweep_down_box_with_plants(&above_rock, 2 * METRE);
     assert_eq!(drop.met, Some(Face::PlantTop));
-    let hit_y_m = (above_rock.low[1] + drop.moved) as f64 / f64::from(METRE);
+    let hit_y_m = f64::from(above_rock.low[1] + drop.moved) / f64::from(METRE);
     assert!((hit_y_m - 2.44).abs() < 0.01, "rock top sweep landed at {hit_y_m} m");
 
     // Cold neighbouring column marks box overlapped and downward sweep Unread.

@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::iter;
 
+use mork_core::actors::position::MorkPosition;
 use mork_core::content::{MorkHabitus, ServerPlayersContent};
 use mork_core::movement::facets::{self, ChunkGround};
 use mork_core::movement::{
@@ -690,11 +691,10 @@ pub(crate) fn restore_mob_state_faceted(
     let search = search_columns_faceted(0, habitus)
         .max(facets::reach_columns(habitus) + facets::R_PLANT_MAX / facets::VOXEL + 1);
     let [vx, _, vz] = saved.position.voxel();
-    let found = iter::once(0)
-        .chain((1..=search).flat_map(|d| [d, -d]))
-        .find_map(|dz| {
-            spawn_state_at_faceted(vx, vz.saturating_add(dz), search, Ground::Whole, reach, world, table, plants, removals).0
-        });
+    let found = iter::once(0).chain((1..=search).flat_map(|d| [d, -d])).find_map(|dz| {
+        spawn_state_at_faceted(vx, vz.saturating_add(dz), search, Ground::Whole, reach, world, table, plants, removals)
+            .0
+    });
     found.map_or(ActorState { velocity, ..saved }, |stood| ActorState { yaw: saved.yaw, pitch: saved.pitch, ..stood })
 }
 
@@ -732,8 +732,11 @@ pub(crate) fn rejoin_state_faceted(
     if !facets::overlaps_solid(&mut cells, habitus, &left.position, &store_ground) {
         return ActorState { grounded: facets::rests(&mut cells, reach, &left.position, &store_ground), ..left };
     }
-    let search = search_columns_faceted(0, habitus)
-        .max(if plants.is_some() { facets::reach_columns(habitus) + facets::R_PLANT_MAX / facets::VOXEL + 1 } else { 0 });
+    let search = search_columns_faceted(0, habitus).max(if plants.is_some() {
+        facets::reach_columns(habitus) + facets::R_PLANT_MAX / facets::VOXEL + 1
+    } else {
+        0
+    });
     let [x, _, z] = left.position.voxel();
     let found = iter::once(0).chain((1..=search).flat_map(|d| [d, -d])).find_map(|dz| {
         spawn_state_at_faceted(x, z.saturating_add(dz), search, Ground::Whole, reach, world, table, plants, removals).0
@@ -1839,9 +1842,9 @@ mod tests {
         let ([ax, az], ah) = found_tree.expect("new-ground map has at least one standing tree in search band");
         let left_pos = MorkPosition {
             chunk: [
-                ax.div_euclid(CHUNK_Q) as i32,
-                ah.div_euclid(CHUNK_Q) as i32,
-                az.div_euclid(CHUNK_Q) as i32,
+                i32::try_from(ax.div_euclid(CHUNK_Q)).expect("in world"),
+                i32::try_from(ah.div_euclid(CHUNK_Q)).expect("in world"),
+                i32::try_from(az.div_euclid(CHUNK_Q)).expect("in world"),
             ],
             offset: [
                 ax.rem_euclid(CHUNK_Q) as f32 / (2.0 * Q as f32),

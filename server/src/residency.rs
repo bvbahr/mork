@@ -471,8 +471,11 @@ impl Residency {
     ) -> Self {
         let grounds: Box<[ChunkGround]> =
             if faceted { (0..places).map(|_| ChunkGround::new([0; facets::NODES])).collect() } else { Box::new([]) };
-        let plant_places: Box<[ResidentPlants]> =
-            if faceted && column_places > 0 { (0..column_places).map(|_| ResidentPlants::EMPTY).collect() } else { Box::new([]) };
+        let plant_places: Box<[ResidentPlants]> = if faceted && column_places > 0 {
+            (0..column_places).map(|_| ResidentPlants::EMPTY).collect()
+        } else {
+            Box::new([])
+        };
         let plant_index = (faceted && column_places > 0).then(|| PosTable::new(column_places));
         Self {
             places: (0..places).map(|_| Resident { pos: None, wanted: 0, blocks: air() }).collect(),
@@ -543,6 +546,7 @@ impl Residency {
     /// whose turn it is, so that a step's own chunks are held before any player's far ones. A
     /// place no player wants is given up when another is needed. Returns how many chunks the
     /// threads had not finished at the tick they were due, which were waited for.
+    #[cfg(test)]
     pub(crate) fn keep(&mut self, tick: u64, store: &ChunkStore, loads: &Loads, jobs: &Jobs) -> usize {
         self.keep_with_plants(tick, store, loads, jobs, None, None)
     }
@@ -1058,11 +1062,23 @@ impl Residency {
         Some(&self.grounds[held as usize])
     }
 
-    /// Replaces a resident chunk's sampled blocks and [`ChunkGround`] for synthetic faceted tests.
+    /// Replaces a resident chunk's sampled blocks and [`ChunkGround`] for synthetic faceted tests,
+    /// claiming a residency slot if `pos` is not yet held.
     #[cfg(test)]
     pub(crate) fn replace_test_chunk(&mut self, pos: ChunkPos, blocks: Box<Blocks>, ground: ChunkGround) {
         assert!(self.faceted, "replace_test_chunk requires faceted residency");
-        let at = self.index.get(pos).expect("test chunk must be resident") as usize;
+        let at = if let Some(at) = self.index.get(pos) {
+            at as usize
+        } else {
+            let at = self
+                .places
+                .iter()
+                .position(|place| place.pos.is_none())
+                .or_else(|| self.free_place(u64::MAX))
+                .expect("residency pool has room for test chunk");
+            self.hold(at, pos, 0);
+            at
+        };
         self.places[at].blocks = blocks;
         self.grounds[at] = ground;
         self.revision += 1;

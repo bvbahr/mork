@@ -79,7 +79,9 @@ use crate::world::light::{
     MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour, neighbour_column_offset, neighbour_offset,
 };
 use crate::world::mesh::{COARSE_LEVELS, Quad};
-use crate::world::sky::{ColumnState, Heights, SEEDED, column_hash, decode_column_payload, heights_hash};
+#[cfg(test)]
+use crate::world::sky::heights_hash;
+use crate::world::sky::{ColumnState, Heights, SEEDED, column_hash, decode_column_payload};
 use crate::world::store::ChunkState;
 use crate::world::table::{self, PosTable};
 use crate::world::voxel::Voxel;
@@ -1471,7 +1473,7 @@ impl Replica {
         (written, overflow)
     }
 
-    pub(crate) fn note_plant_column_dirty(&mut self, pos: ColumnPos) {
+    pub fn note_plant_column_dirty(&mut self, pos: ColumnPos) {
         if !self.dirty_plant_columns[..self.dirty_plant_len].contains(&pos) {
             if self.dirty_plant_len < DIRTY_PLANT_COLUMNS {
                 self.dirty_plant_columns[self.dirty_plant_len] = pos;
@@ -5196,7 +5198,7 @@ pub(crate) mod tests {
         let send_answer = |replica: &mut Replica, version: u32, heights: Option<&Heights>, mask: u8| {
             let mut bytes = Vec::new();
             encode_column_payload(heights, mask, &mut bytes);
-            let h = heights.copied().unwrap_or([SEEDED; crate::world::sky::AREA]);
+            let h = heights.copied().unwrap_or([SEEDED; AREA]);
             let state = ColumnState { version, hash: column_hash(&h, mask) };
             let parcel = (!bytes.is_empty()).then(|| replica.shared.inbox.put(&bytes).expect("free buffer"));
             replica.on_event(Event::ColumnState { column: HOME, state, parcel });
@@ -5213,19 +5215,13 @@ pub(crate) mod tests {
         assert_eq!((n, overflow, dirty[0]), (1, false, HOME));
 
         // 2. Interleaved sky + plant edits in one datagram (`ColumnSection` v=2 then `PlantSection` v=3).
-        let mut h2 = [SEEDED; crate::world::sky::AREA];
+        let mut h2 = [SEEDED; AREA];
         h2[5] = 40;
         let hash2 = column_hash(&h2, 0b0001);
         let hash3 = column_hash(&h2, 0b0101);
         let mut enc = EditsEncoder::new();
         assert!(enc.column_run(&[ColumnEdit { column: HOME, version: 2, index: 5, top: 40, hash: hash2 }]));
-        assert!(enc.plant(PlantSection {
-            column: HOME,
-            count: 1,
-            last: 3,
-            check: fold_check(hash3),
-            mask: 0b0101,
-        }));
+        assert!(enc.plant(PlantSection { column: HOME, count: 1, last: 3, check: fold_check(hash3), mask: 0b0101 }));
         replica.hear_datagram(&mut enc);
         assert_eq!(replica.column_state(HOME), Some(ColumnState { version: 3, hash: hash3 }));
         assert_eq!(replica.column_plant_mask(HOME), Some(0b0101));
@@ -5236,13 +5232,7 @@ pub(crate) mod tests {
         // 3. Reverse order across two datagrams (`PlantSection` v=4, then `ColumnSection` v=5).
         let hash4 = column_hash(&h2, 0b1101);
         let mut enc_p = EditsEncoder::new();
-        assert!(enc_p.plant(PlantSection {
-            column: HOME,
-            count: 1,
-            last: 4,
-            check: fold_check(hash4),
-            mask: 0b1101,
-        }));
+        assert!(enc_p.plant(PlantSection { column: HOME, count: 1, last: 4, check: fold_check(hash4), mask: 0b1101 }));
         replica.hear_datagram(&mut enc_p);
         let mut h5 = h2;
         h5[6] = 25;

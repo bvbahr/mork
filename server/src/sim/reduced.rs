@@ -217,59 +217,71 @@ impl ReducedFaceted {
             }
         }
         if let Some(rules) = plants {
-            let (p_low, p_high) = plant_cols;
-            for cz in p_low.z..=p_high.z {
-                for cx in p_low.x..=p_high.x {
-                    let col = ColumnPos::new(cx, cz);
-                    if !col.in_chunk_world() {
-                        continue;
-                    }
-                    let plant_version = removals.version(col);
-                    if self
-                        .plant_cache
-                        .iter()
-                        .any(|entry| entry.col == col && entry.plant_version == plant_version)
-                    {
-                        continue;
-                    }
-                    let col_plants = if let Some(held) = residency.column_plants(col, plant_version) {
-                        held
-                    } else {
-                        let sq = MapSquares::square_of(col.key());
-                        let mask = removals.mask(col);
-                        let Some(built) = self.squares.with_square(sq, |built| {
-                            ColumnPlants::of(self.squares.map(), rules, &built.list, self.squares.seed(), col, mask)
-                        }) else {
-                            cold = true;
-                            continue;
-                        };
-                        plants_built += 1;
-                        built
-                    };
-                    let entry = CachedPlants { col, plant_version, plants: col_plants };
-                    if let Some(slot) = self.plant_cache.iter_mut().find(|existing| existing.col == col) {
-                        *slot = entry;
-                    } else if self.plant_cache.len() < FACET_PLANT_CACHE_CAP {
-                        self.plant_cache.push(entry);
-                    } else {
-                        let in_call = |c: ColumnPos| {
-                            (p_low.x..=p_high.x).contains(&c.x) && (p_low.z..=p_high.z).contains(&c.z)
-                        };
-                        let victim = (0..FACET_PLANT_CACHE_CAP)
-                            .map(|step| (self.plant_cursor + step) % FACET_PLANT_CACHE_CAP)
-                            .find(|&idx| !in_call(self.plant_cache[idx].col))
-                            .unwrap_or(self.plant_cursor);
-                        self.plant_cache[victim] = entry;
-                        self.plant_cursor = (victim + 1) % FACET_PLANT_CACHE_CAP;
-                    }
-                }
-            }
+            let (built, hit_cold) = self.prepare_plants(plant_cols, residency, rules, removals);
+            plants_built += built;
+            cold |= hit_cold;
         }
         if cold {
             Prepared::Cold { chunks_built: built_count, plants_built }
         } else {
             Prepared::Ready { chunks_built: built_count, plants_built }
         }
+    }
+
+    /// Populates `self.plant_cache` for all in-world columns in `plant_cols`, returning how many
+    /// cold columns were derived and whether any needed map square was cold.
+    fn prepare_plants(
+        &mut self,
+        plant_cols: (ColumnPos, ColumnPos),
+        residency: &Residency,
+        rules: &PlantRules,
+        removals: &PlantRemovalStore,
+    ) -> (u32, bool) {
+        let mut plants_built = 0u32;
+        let mut cold = false;
+        let (p_low, p_high) = plant_cols;
+        for cz in p_low.z..=p_high.z {
+            for cx in p_low.x..=p_high.x {
+                let col = ColumnPos::new(cx, cz);
+                if !col.in_chunk_world() {
+                    continue;
+                }
+                let plant_version = removals.version(col);
+                if self.plant_cache.iter().any(|entry| entry.col == col && entry.plant_version == plant_version) {
+                    continue;
+                }
+                let col_plants = if let Some(held) = residency.column_plants(col, plant_version) {
+                    held
+                } else {
+                    let sq = MapSquares::square_of(col.key());
+                    let mask = removals.mask(col);
+                    let Some(built) = self.squares.with_square(sq, |built| {
+                        ColumnPlants::of(self.squares.map(), rules, &built.list, self.squares.seed(), col, mask)
+                    }) else {
+                        cold = true;
+                        continue;
+                    };
+                    plants_built += 1;
+                    built
+                };
+                let entry = CachedPlants { col, plant_version, plants: col_plants };
+                if let Some(slot) = self.plant_cache.iter_mut().find(|existing| existing.col == col) {
+                    *slot = entry;
+                } else if self.plant_cache.len() < FACET_PLANT_CACHE_CAP {
+                    self.plant_cache.push(entry);
+                } else {
+                    let in_call =
+                        |c: ColumnPos| (p_low.x..=p_high.x).contains(&c.x) && (p_low.z..=p_high.z).contains(&c.z);
+                    let victim = (0..FACET_PLANT_CACHE_CAP)
+                        .map(|step| (self.plant_cursor + step) % FACET_PLANT_CACHE_CAP)
+                        .find(|&idx| !in_call(self.plant_cache[idx].col))
+                        .unwrap_or(self.plant_cursor);
+                    self.plant_cache[victim] = entry;
+                    self.plant_cursor = (victim + 1) % FACET_PLANT_CACHE_CAP;
+                }
+            }
+        }
+        (plants_built, cold)
     }
 
     #[cfg(test)]
@@ -411,11 +423,7 @@ impl Reduced {
         let boxes = if edits > 16 { edits } else { 16 };
         REMEMBERED * size_of::<Option<Read>>()
             + edits * size_of::<VoxelPos>()
-            + if faceted {
-                ReducedFaceted::plant_bytes() + boxes * size_of::<([i32; 3], [i32; 3])>()
-            } else {
-                0
-            }
+            + if faceted { ReducedFaceted::plant_bytes() + boxes * size_of::<([i32; 3], [i32; 3])>() } else { 0 }
     }
 
     /// The metres its mobs walked since this was last asked, in whole millimetres, the rest kept for the next time.
@@ -547,6 +555,47 @@ pub(super) fn check_standing_faceted(
         GroundCheck::NoGround
     } else {
         GroundCheck::Clear
+    }
+}
+
+/// Drops `state` from its starting voxel height onto the smooth faceted surface below (within
+/// `drop_m` metres), refusing spots that overlap a solid/plant or land on a plant top or steep
+/// face. Used by herd unfolding so mobs stand flush on slanted facets instead of floating at
+/// integer voxel heights.
+pub(super) fn stand_faceted(
+    cells: &mut facets::Cells,
+    reach: &facets::Reach,
+    state: &ActorState,
+    drop_m: f32,
+    view: &FacetView<'_>,
+) -> (GroundCheck, ActorState) {
+    let habitus = reach.habitus();
+    if facets::overlaps_solid(cells, habitus, &state.position, view) {
+        return (GroundCheck::InBlock, *state);
+    }
+    let body = facets::BodyBox::new(habitus.radius, habitus.height).at(facets::feet_of(&state.position));
+    let radius = (body.high[0] - body.low[0]) / 2;
+    #[allow(clippy::cast_possible_truncation, reason = "drop_m is at most a metre")]
+    let drop_u = ((f64::from(drop_m) * f64::from(facets::METRE)).floor() as i32).clamp(1, 2 * facets::VOXEL);
+    let mut bounds = body;
+    bounds.low[1] -= drop_u;
+    let origin = ChunkPos::new(state.position.chunk[0], state.position.chunk[1], state.position.chunk[2]);
+    if cells.gather(view, origin, &bounds).is_err() {
+        return (GroundCheck::NoGround, *state);
+    }
+    let sweep = cells.sweep_actor(&body, radius, facets::Axis::Y, -drop_u);
+    match sweep.met {
+        None | Some(facets::Face::Unread) => (GroundCheck::NoGround, *state),
+        Some(facets::Face::PlantSide(_, _) | facets::Face::PlantTop) => (GroundCheck::InBlock, *state),
+        Some(_) => {
+            #[allow(clippy::cast_precision_loss, reason = "drop is at most a metre")]
+            let dy = sweep.moved as f32 / facets::METRE as f32;
+            let Some(pos) = state.position.moved([0.0, dy, 0.0]) else {
+                return (GroundCheck::NoGround, *state);
+            };
+            let landed = ActorState { position: pos, ..*state };
+            (check_standing_faceted(cells, reach, &landed, view), landed)
+        }
     }
 }
 
@@ -937,17 +986,13 @@ impl Sim {
     ) -> u32 {
         let reach = self.facet_reaches[usize::from(actor.kind)].expect("mob kind has facet reach");
         let step_box = self.step_boxes[usize::from(actor.kind)].expect("mob kind has step box");
-        let habitus = reach.habitus();
-        let ran = self.ran;
-        let held_only = allowance == Allowance::Held;
+        let (ran, held_only, plants) = (self.ran, allowance == Allowance::Held, self.plants.as_deref());
         let (low, high) = step_box.chunks(&actor.state.position);
-        let plant_cols = step_box.plant_columns(&actor.state.position);
-        let plants = self.plants.as_deref();
         let faceted = self.reduced.faceted.as_mut().expect("faceted world carries ReducedFaceted");
         let (mut chunks_built, mut plants_built) = match faceted.prepare(
             low,
             high,
-            plant_cols,
+            step_box.plant_columns(&actor.state.position),
             &self.residency,
             &self.store,
             &shared.options.blocks,
@@ -966,17 +1011,14 @@ impl Sim {
         };
         let (mob, way) = self.mobs.with_way(handle).expect("mob exists");
         let ready = mob.ready;
-        let verify = ready || !way.checked;
         way.drop_places();
         let mut state = actor.state;
-        let check = if verify {
+        let check = if ready || !way.checked {
             let view = faceted.view(&self.residency, &self.store, &shared.options.blocks, plants, held_only);
             check_standing_faceted(&mut self.facet_cells, &reach, &state, &view)
         } else {
             GroundCheck::Clear
         };
-        let waited = ran - ask_at;
-        let again = ran + ASK_AGAIN_TICKS;
         served.full_care_checks += u32::from(ready);
         match check {
             GroundCheck::TooManyReads => unreachable!("faceted standing check uses prepared ChunkGround"),
@@ -984,7 +1026,7 @@ impl Sim {
                 served.held_back += u64::from(ready);
                 (state.velocity[0], state.velocity[2]) = (0.0, 0.0);
                 way.checked = false;
-                mob.tier = Tier::Standing { ask_at: again, allowance };
+                mob.tier = Tier::Standing { ask_at: ran + ASK_AGAIN_TICKS, allowance };
             }
             GroundCheck::NoGround => {
                 served.held_back += u64::from(ready);
@@ -999,10 +1041,9 @@ impl Sim {
             }
             GroundCheck::Clear => {
                 way.checked = true;
-                let walks = allowance == Allowance::Turn && state.mode == MorkMovementMode::Walk;
-                let next = if walks {
+                let next = if allowance == Allowance::Turn && state.mode == MorkMovementMode::Walk {
                     let hunt = shared.options.hunt_table.of(actor.kind);
-                    let (next_ticks, walked_built, walked_plants, hit_cold) = walk::clear_faceted(
+                    let (next_ticks, wb, wp, hit_cold) = walk::clear_faceted(
                         mob,
                         way,
                         &reach,
@@ -1020,8 +1061,8 @@ impl Sim {
                         plants,
                         &self.plant_removals,
                     );
-                    chunks_built += walked_built;
-                    plants_built += walked_plants;
+                    chunks_built += wb;
+                    plants_built += wp;
                     if hit_cold {
                         shared.jobs.wake_one();
                     }
@@ -1033,8 +1074,9 @@ impl Sim {
             }
         }
         served.turns += 1;
-        served.longest_wait = served.longest_wait.max(waited);
-        way.bound(state.position, habitus.radius, habitus.height, habitus.step_height + VOXEL_METRES);
+        served.longest_wait = served.longest_wait.max(ran - ask_at);
+        let h = reach.habitus();
+        way.bound(state.position, h.radius, h.height, h.step_height + VOXEL_METRES);
         if let Some(actor) = self.actors.get_mut(handle) {
             actor.state = state;
         }

@@ -145,7 +145,8 @@ fn flier_against_steep_facet_and_under_roof_never_overlaps_and_falls_on_loss() {
     let mut z_state =
         ActorState { position: position([0.5, 2.5, 0.5]), mode: MorkMovementMode::Fly, ..ActorState::default() };
     for _ in 0..40 {
-        z_state = step_actor(&mut cells, &z_reach, &z_state, MoveInput { jump: true, ..MoveInput::neutral() }, &world).state;
+        z_state =
+            step_actor(&mut cells, &z_reach, &z_state, MoveInput { jump: true, ..MoveInput::neutral() }, &world).state;
         if z_state.grounded {
             break;
         }
@@ -184,7 +185,8 @@ fn noclip_passes_through_facets_reads_no_cells_and_clamps_world_height() {
         mode: MorkMovementMode::FlyThrough,
         ..ActorState::default()
     };
-    let at_top = step_actor(&mut cells, &reach, &near_top, MoveInput { jump: true, ..MoveInput::neutral() }, &rec).state;
+    let at_top =
+        step_actor(&mut cells, &reach, &near_top, MoveInput { jump: true, ..MoveInput::neutral() }, &rec).state;
     assert_eq!(at_top.velocity[1], 0.0, "zeroed vy at MAX_Y: {at_top:?}");
     let clamped_top = MorkPosition::default().to(&at_top.position)[1];
     assert!((f64::from(clamped_top) - top_y).abs() < 1e-4, "clamped to MAX_Y - height: {clamped_top} vs {top_y}");

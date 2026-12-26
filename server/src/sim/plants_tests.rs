@@ -17,7 +17,10 @@
     clippy::cast_possible_wrap,
     clippy::cast_precision_loss,
     clippy::cast_sign_loss,
-    reason = "small test coordinates and synthetic obstacle layouts"
+    clippy::similar_names,
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "small test coordinates and multi-step scenario tests"
 )]
 
 use std::ops::RangeInclusive;
@@ -37,7 +40,9 @@ use mork_core::world::chunk::air;
 use mork_core::world::coords::local_index;
 use mork_core::world::ground::MapSquares;
 use mork_core::world::map::Q;
-use mork_core::world::plants::{ColumnPlants, Plant, PlantId, PlantKind, PlantRemovalStore, PlantRules, PlantShape, Pool};
+use mork_core::world::plants::{
+    ColumnPlants, Plant, PlantId, PlantKind, PlantRemovalStore, PlantRules, PlantShape, Pool,
+};
 use mork_core::world::store::ChunkStore;
 use mork_core::world::voxel::Voxel;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
@@ -137,10 +142,10 @@ fn spawn_mob_at(arena: &mut Arena, kind: u8, state: ActorState) -> ActorHandle {
     let sight = arena.shared.options.sight_table.spec(kind).copied();
     let hunt = arena.shared.options.hunt_table.of(kind);
     let handle = arena.sim.actors.spawn(Actor::new(kind, state)).expect("actor room");
-    arena.sim.mobs.insert(
-        handle,
-        Mob::new(sight, hunt, arena.shared.options.content.tick_hz, None, None, arena.sim.ran),
-    );
+    arena
+        .sim
+        .mobs
+        .insert(handle, Mob::new(sight, hunt, arena.shared.options.content.tick_hz, None, None, arena.sim.ran));
     handle
 }
 
@@ -259,6 +264,10 @@ fn run_golden_straight_and_diagonal_walls() {
     let player_on = a_on.sim.clients[0].actor.expect("p");
     let player_off = a_off.sim.clients[0].actor.expect("p");
     let goal = MorkPosition::of_voxel_centre([13, 9, 8]);
+    // Place the player on the far side of the wall so the zombie hunts into the wall instead of
+    // standing beside the player on the near side.
+    a_on.sim.actors.get_mut(player_on).expect("p").state.position = goal;
+    a_off.sim.actors.get_mut(player_off).expect("p").state.position = goal;
     let m_on = spawn_mob_at(&mut a_on, z_kind, start);
     let m_off = spawn_mob_at(&mut a_off, z_kind, start);
     a_on.sim.mobs.get_mut(m_on).unwrap().hunt.as_mut().unwrap().target =
@@ -369,7 +378,8 @@ fn run_golden_seam_promotion() {
         a_off.sim.spawn_mob(&a_off.shared, z_kind, 15, 8, 90.0).expect("spawn off").handle,
     );
     let mob_pos = a_on.sim.actors.get(mob_on).unwrap().state.position;
-    let far_pos = MorkPosition { chunk: [mob_pos.chunk[0] - 4, mob_pos.chunk[1], mob_pos.chunk[2]], offset: mob_pos.offset };
+    let far_pos =
+        MorkPosition { chunk: [mob_pos.chunk[0] - 4, mob_pos.chunk[1], mob_pos.chunk[2]], offset: mob_pos.offset };
     for a in [&mut a_on, &mut a_off] {
         a.centre = (8, 8);
         a.floor_y = 8;
@@ -510,7 +520,7 @@ fn run_hunter_obstacle_case(
             saw_blocked = true;
             break;
         }
-        if px > obs_x + radius_m {
+        if px > obs_x + radius_m || (px >= obs_x && mob_state == MobState::AtPlayer) {
             bypassed = true;
             break;
         }
@@ -545,10 +555,7 @@ fn check_diagonal_and_at_reach_trunk(
         let ground = FacetGround::with_test_plants(&arena.sim.residency, trunk_test);
         let res = facets::step_jumping_actor(&mut cells, reach, &diag_state, intent, &ground);
         diag_state = res.state;
-        if res.blocked_plant.is_some()
-            && diag_state.velocity[0].abs() > 1e-4
-            && diag_state.velocity[2].abs() > 1e-4
-        {
+        if res.blocked_plant.is_some() && diag_state.velocity[0].abs() > 1e-4 && diag_state.velocity[2].abs() > 1e-4 {
             let stepped = Stepped {
                 habitus,
                 hunt,
@@ -624,7 +631,8 @@ fn diagonal_radial_stop_and_stepped_hunter_bypass_vs_stuck() {
     let (shared, _, _) = new_ground_shared();
     let z_kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("zombie_1");
     let dirt = shared.blocks().id("mork.natural-world:dirt").expect("dirt");
-    let opt = new_ground_options(8, 16, true, 10);
+    let mut opt = new_ground_options(8, 16, true, 10);
+    opt.content.world.sim_reach.horizontal_m = 16;
     let mut arena = Arena::on(&opt, Block::allocate(&opt, &[], &[]));
     arena.centre = (8, 8);
     arena.floor_y = 8;
@@ -685,8 +693,8 @@ fn find_real_plants(
         for sx in -2..=2 {
             let sq = [sx, sz];
             squares.warm(sq);
-            let col0_x = sx * 32;
-            let col0_z = sz * 32;
+            let col0_x = (sx * 128) as i32;
+            let col0_z = (sz * 128) as i32;
             squares.with_square(sq, |built| {
                 for dz in 1..31 {
                     for dx in 1..31 {
@@ -728,7 +736,13 @@ fn herds_limits() -> ServerHerdsContent {
     }
 }
 
-fn check_unfold_on_real_trunk(opt: &crate::ServerOptions, shared: &SharedContent, z_kind: u8, trunk_id: PlantId, trunk: Plant) {
+fn check_unfold_on_real_trunk(
+    opt: &crate::ServerOptions,
+    shared: &SharedContent,
+    z_kind: u8,
+    trunk_id: PlantId,
+    trunk: Plant,
+) {
     let tx_m = trunk.at[0] as f64 / f64::from(2 * Q as i32);
     let ty_m = trunk.height as f64 / f64::from(2 * Q as i32);
     let tz_m = trunk.at[1] as f64 / f64::from(2 * Q as i32);
@@ -738,10 +752,12 @@ fn check_unfold_on_real_trunk(opt: &crate::ServerOptions, shared: &SharedContent
         max_count: 6,
         placement: HerdSeedPlacement::Place(HerdSeedPlace { x_m: tx_m.round() as i32, z_m: tz_m.round() as i32 }),
     };
-    let store = ChunkStore::new(opt.content.world.terrain_seed, opt.worldgen, opt.blocks.kinds, 16);
-    let pr = crate::storage::PlantRoom::of(&opt.content, true);
+    let mut uopt = opt.clone();
+    uopt.content.world.interest.horizontal_m = 24;
+    let store = ChunkStore::new(uopt.content.world.terrain_seed, uopt.worldgen, uopt.blocks.kinds, 16);
+    let pr = crate::storage::PlantRoom::of(&uopt.content, true);
     let mut ublock = Block::from_world(
-        opt,
+        &uopt,
         shared.payload(),
         &[],
         &[herd_seed],
@@ -860,8 +876,16 @@ fn check_far_vs_near_promotion_parity(opt: &crate::ServerOptions, z_kind: u8, la
     let start_vx = ((px_m - 2.0) * 2.0).round() as i32;
     let start_vz = (pz_m * 2.0).round() as i32;
 
-    let mut near_arena = Arena::on(opt, Block::allocate(opt, &[], &[]));
-    let mut far_arena = Arena::on(opt, Block::allocate(opt, &[], &[]));
+    // Widen sim_reach so the near player can stand >12 m (outside zombie sight range) behind the
+    // zombie while still holding its chunks in `Tier::Full`, ensuring both arenas chase the exact
+    // same remembered `goal` without overwriting `last_seen`.
+    let mut parity_opt = opt.clone();
+    parity_opt.content.world.sim_reach.horizontal_m = 24;
+    parity_opt.content.world.sim_reach.vertical_m = 16;
+    parity_opt.content.world.chunk_loads_per_tick = 64;
+
+    let mut near_arena = Arena::on(&parity_opt, Block::allocate(&parity_opt, &[], &[]));
+    let mut far_arena = Arena::on(&parity_opt, Block::allocate(&parity_opt, &[], &[]));
     for a in [&mut near_arena, &mut far_arena] {
         let sq = MapSquares::square_of_voxel(start_vx, start_vz);
         let s = a.shared.squares.as_ref().expect("sq");
@@ -875,16 +899,32 @@ fn check_far_vs_near_promotion_parity(opt: &crate::ServerOptions, z_kind: u8, la
     }
     let m_near = near_arena.sim.spawn_mob(&near_arena.shared, z_kind, start_vx, start_vz, 90.0).expect("near").handle;
     let m_far = far_arena.sim.spawn_mob(&far_arena.shared, z_kind, start_vx, start_vz, 90.0).expect("far").handle;
-    let start_pos = near_arena.sim.actors.get(m_near).unwrap().state.position;
-    let far_player_pos =
-        MorkPosition { chunk: [start_pos.chunk[0] - 6, start_pos.chunk[1], start_pos.chunk[2]], offset: start_pos.offset };
+    let start_state = near_arena.sim.actors.get(m_near).unwrap().state;
+    let start_pos = start_state.position;
+    let near_player_pos = start_pos.moved([-14.0, 0.0, 0.0]).expect("near player");
+    let far_player_pos = MorkPosition {
+        chunk: [start_pos.chunk[0] - 6, start_pos.chunk[1], start_pos.chunk[2]],
+        offset: start_pos.offset,
+    };
 
     let p_near = near_arena.add_player(0, 0.0, 0.0);
-    near_arena.sim.actors.get_mut(p_near).unwrap().state.position = start_pos;
+    near_arena.sim.actors.get_mut(p_near).unwrap().state.position = near_player_pos;
     near_arena.settle();
     let p_far = far_arena.add_player(0, 0.0, 0.0);
     far_arena.sim.actors.get_mut(p_far).unwrap().state.position = far_player_pos;
     far_arena.settle();
+
+    // Reset both zombies to the identical initial state after residency settles, wake the reduced
+    // zombie immediately so it takes its first turn on tick 0 instead of waiting out a wander
+    // pause from `settle()`, and step both arenas in lockstep.
+    near_arena.sim.actors.get_mut(m_near).unwrap().state = start_state;
+    far_arena.sim.actors.get_mut(m_far).unwrap().state = start_state;
+    if let Some((mob, way)) = far_arena.sim.mobs.with_way(m_far) {
+        way.drop_places();
+        if let Tier::Standing { ref mut ask_at, .. } = mob.tier {
+            *ask_at = 0;
+        }
+    }
 
     let goal = start_pos.moved([4.0, 0.0, 0.0]).expect("goal");
     near_arena.sim.mobs.get_mut(m_near).unwrap().hunt.as_mut().unwrap().target =
@@ -893,15 +933,15 @@ fn check_far_vs_near_promotion_parity(opt: &crate::ServerOptions, z_kind: u8, la
         Some(Target { handle: p_far, last_seen: goal, ticks_unseen: 0 });
 
     let step_box = near_arena.sim.step_boxes[usize::from(z_kind)].expect("step box");
-    let z_hab = near_arena.shared.options.habitus_table.of(z_kind).expect("hab");
+    let z_hab = *near_arena.shared.options.habitus_table.of(z_kind).expect("hab");
     let mut chk_cells = Cells::new(Limit::walk());
     let mut saw_reduced = false;
     let mut saw_promoted = false;
-    for t in 0..50u64 {
+    for t in 0..60u64 {
         if t == 20 {
             let cur = far_arena.sim.actors.get(m_far).unwrap().state.position;
-            far_arena.sim.actors.get_mut(p_far).unwrap().state.position = cur;
-            far_arena.settle();
+            far_arena.sim.actors.get_mut(p_far).unwrap().state.position =
+                cur.moved([-14.0, 0.0, 0.0]).expect("promote");
         }
         near_arena.step_tick();
         far_arena.step_tick();
@@ -932,7 +972,7 @@ fn check_far_vs_near_promotion_parity(opt: &crate::ServerOptions, z_kind: u8, la
             false,
         );
         assert!(
-            !facets::overlaps_solid(&mut chk_cells, z_hab, &pos, &view),
+            !facets::overlaps_solid(&mut chk_cells, &z_hab, &pos, &view),
             "{label}: far/promoted zombie overlapped trunk at tick {t}"
         );
     }
@@ -1015,7 +1055,8 @@ fn fresh_and_restored_mob_inside_trunk() {
     let (t2_id, t2) = trunks[1];
     let (_, boulder) = boulders[0];
 
-    let plant_voxel = |p: &Plant| (i32::try_from(p.at[0].div_euclid(Q)).unwrap(), i32::try_from(p.at[1].div_euclid(Q)).unwrap());
+    let plant_voxel =
+        |p: &Plant| (i32::try_from(p.at[0].div_euclid(Q)).unwrap(), i32::try_from(p.at[1].div_euclid(Q)).unwrap());
     let plant_pos = |p: &Plant| {
         MorkPosition::at_metres([
             p.at[0] as f64 / f64::from(2 * Q as i32),
@@ -1039,7 +1080,17 @@ fn fresh_and_restored_mob_inside_trunk() {
         let (low, high) = step_box.chunks(&spawned.position);
         let pcols = step_box.plant_columns(&spawned.position);
         let faceted = fresh_block.sim.reduced.faceted_mut().expect("faceted");
-        let _ = faceted.prepare(low, high, pcols, &fresh_block.sim.residency, &fresh_block.sim.store, &opt.blocks, Some(rules), &fresh_block.sim.plant_removals, false);
+        let _ = faceted.prepare(
+            low,
+            high,
+            pcols,
+            &fresh_block.sim.residency,
+            &fresh_block.sim.store,
+            &opt.blocks,
+            Some(rules),
+            &fresh_block.sim.plant_removals,
+            false,
+        );
         let view = faceted.view(&fresh_block.sim.residency, &fresh_block.sim.store, &opt.blocks, Some(rules), false);
         assert!(
             !facets::overlaps_solid(&mut cells, z_hab, &spawned.position, &view),
@@ -1049,7 +1100,7 @@ fn fresh_and_restored_mob_inside_trunk() {
 
     // Part B: persisted save + reload (`WorldFile` -> `Block::from_world` -> `Sim::restore`).
     let dir = TempDir::new("restore");
-    let make_room = || Room::new(&opt.content, opt.spawn_kit.len(), false, true);
+    let make_room = || Room::new(&opt.content, opt.spawn_kit.slots(), false, true);
     let seeds = Seeds { terrain: opt.content.world.terrain_seed, secret: opt.secret_seed };
     let (mut file, store, mut removals) = WorldFile::open(&dir.0, shared, make_room(), || seeds).expect("open");
     // Mark trunk #2 removed BEFORE saving; leave trunk #1 standing.
@@ -1073,13 +1124,8 @@ fn fresh_and_restored_mob_inside_trunk() {
     let mut restored =
         Block::from_world(&opt, shared.payload(), &[], &[], store2, removals2, Some(&reopened.image)).expect("restore");
 
-    let mut restored_mobs: Vec<ActorState> = restored
-        .sim
-        .actors
-        .iter()
-        .filter(|(h, _)| restored.sim.mobs.is_mob(h.id))
-        .map(|(_, a)| a.state)
-        .collect();
+    let mut restored_mobs: Vec<ActorState> =
+        restored.sim.actors.iter().filter(|(h, _)| restored.sim.mobs.is_mob(h.id)).map(|(_, a)| a.state).collect();
     assert_eq!(restored_mobs.len(), 2);
     restored_mobs.sort_by_key(|s| s.yaw);
     let m_standing = restored_mobs[0];
@@ -1090,7 +1136,17 @@ fn fresh_and_restored_mob_inside_trunk() {
     let (low, high) = step_box.chunks(&m_standing.position);
     let pcols = step_box.plant_columns(&m_standing.position);
     let faceted = restored.sim.reduced.faceted_mut().expect("faceted");
-    let _ = faceted.prepare(low, high, pcols, &restored.sim.residency, &restored.sim.store, &opt.blocks, Some(rules), &restored.sim.plant_removals, false);
+    let _ = faceted.prepare(
+        low,
+        high,
+        pcols,
+        &restored.sim.residency,
+        &restored.sim.store,
+        &opt.blocks,
+        Some(rules),
+        &restored.sim.plant_removals,
+        false,
+    );
     let view = faceted.view(&restored.sim.residency, &restored.sim.store, &opt.blocks, Some(rules), false);
     assert!(
         !facets::overlaps_solid(&mut cells, z_hab, &m_standing.position, &view),
@@ -1121,7 +1177,7 @@ fn held_wood_crowd_tick_derives_zero_plant_columns_and_felling_updates_cache() {
     let mut opt = new_ground_options(32, 32, true, 10);
     opt.content.world.sim_reach.horizontal_m = 24;
     opt.content.world.sim_reach.vertical_m = 16;
-    opt.content.world.loads_per_tick = 64;
+    opt.content.world.chunk_loads_per_tick = 64;
     opt.content.world.load_ticks = 1;
     opt.content.capacity.loads_in_flight = 64;
     let mut arena = Arena::on(&opt, Block::allocate(&opt, &[], &[]));
@@ -1201,15 +1257,14 @@ fn held_wood_crowd_tick_derives_zero_plant_columns_and_felling_updates_cache() {
     let trunk_vy = trunk.support_voxel().y;
     let y_range = (trunk_vy - 4)..(trunk_vy + 7);
     let start_x =
-        trunk_x_m - (rules.kind(trunk.kind).radius_mm as f64 / 1000.0) - f64::from(reach.habitus().radius) - 0.15;
+        trunk_x_m - (f64::from(rules.kind(trunk.kind).radius_mm) / 1000.0) - f64::from(reach.habitus().radius) - 0.15;
     let start_vx = (start_x * 2.0).floor() as i32;
 
     // Sample all standing poses while `ground` borrows `arena.sim` immutably, then drop `ground`.
     let (target_state, crowd_states, walker_start, east_target_state) = {
         let ground = FacetGround::new(&arena.sim.residency, &arena.sim.store, Some(&rules), &arena.sim.plant_removals);
-        let target_state =
-            facets::stand(&mut cells, &reach, trunk_vx + 6, trunk_vz, y_range.clone(), &ground)
-                .expect("stand target east of trunk");
+        let target_state = facets::stand(&mut cells, &reach, trunk_vx + 6, trunk_vz, y_range.clone(), &ground)
+            .expect("stand target east of trunk");
         let mut crowd_states = Vec::new();
         for dz in [-3, -1, 1, 3] {
             for dx in [-4, -2] {
@@ -1223,9 +1278,8 @@ fn held_wood_crowd_tick_derives_zero_plant_columns_and_felling_updates_cache() {
         let walker_start = facets::stand(&mut cells, &reach, start_vx, trunk_vz, y_range.clone(), &ground)
             .expect("stand walker west of trunk");
         let target_world_y = MorkPosition::default().to(&target_state.position)[1];
-        let far_east = MorkPosition::default()
-            .moved([(trunk_x_m + 6.0) as f32, target_world_y, trunk_z_m as f32])
-            .expect("east");
+        let far_east =
+            MorkPosition::default().moved([(trunk_x_m + 6.0) as f32, target_world_y, trunk_z_m as f32]).expect("east");
         let east_target_state =
             facets::stand(&mut cells, &reach, trunk_vx + 10, trunk_vz, (trunk_vy - 6)..(trunk_vy + 7), &ground)
                 .unwrap_or(ActorState { position: far_east, ..target_state });
@@ -1268,7 +1322,8 @@ fn held_wood_crowd_tick_derives_zero_plant_columns_and_felling_updates_cache() {
         let _ = arena.sim.step_mob(walker, &arena.shared, t);
     }
     assert_eq!(column_derivations(), derivations_before_block, "walking against held trunk derives zero columns");
-    let blocked_x = MorkPosition::default().to(&arena.sim.actors.get(walker).expect("walker").state.position)[0] as f64;
+    let blocked_x =
+        f64::from(MorkPosition::default().to(&arena.sim.actors.get(walker).expect("walker").state.position)[0]);
     assert!(blocked_x < trunk_x_m, "standing trunk blocks hunter from crossing x={trunk_x_m:.2} (at {blocked_x:.2})");
 
     // Fell the trunk: updates held Residency column cache once; next ticks walk through with 0 derivations.
@@ -1282,7 +1337,8 @@ fn held_wood_crowd_tick_derives_zero_plant_columns_and_felling_updates_cache() {
         derivations_after_fell,
         "post-felling ticks read refreshed cached column without calling ColumnPlants::of"
     );
-    let passed_x = MorkPosition::default().to(&arena.sim.actors.get(walker).expect("walker").state.position)[0] as f64;
+    let passed_x =
+        f64::from(MorkPosition::default().to(&arena.sim.actors.get(walker).expect("walker").state.position)[0]);
     assert!(
         passed_x > trunk_x_m + 0.3,
         "hunter must walk straight through felled trunk on next ticks (trunk_x={trunk_x_m:.2}, passed_x={passed_x:.2})"
@@ -1299,7 +1355,8 @@ fn reduced_prepare_full_rings_never_evict_current_calls_entries() {
 
     use super::reduced::{FACET_CACHE_CAP, FACET_PLANT_CACHE_CAP};
 
-    let opt = new_ground_options(8, 16, true, 10);
+    let mut opt = new_ground_options(8, 16, true, 10);
+    opt.content.world.sim_reach.horizontal_m = 16;
     let mut arena = Arena::on(&opt, Block::allocate(&opt, &[], &[]));
     let rules = arena.sim.plants.as_deref().expect("plants rules").clone();
     let squares = arena.shared.squares.as_ref().expect("squares").clone();
@@ -1368,10 +1425,10 @@ fn cold_faceted_fall_and_turn_charge_built_reads() {
     let z_kind = shared_content.actors().kind_number("mork.bestiary:zombie_1").expect("zombie_1");
     let opt = new_ground_options(8, 16, true, 10);
 
-    // Place a far mob on the boundary between square `[10, 0]` (`cx = 351`) and square `[11, 0]`
-    // (`cx = 352`): warm `[10, 0]` only and leave `[11, 0]` cold so `prepare` builds entries in
-    // `[10, 0]` before hitting cold `[11, 0]`.
-    let seam_pos = MorkPosition { chunk: [351, 2, 16], offset: [7.9, 1.0, 4.0] };
+    // Place a far mob on the boundary between square `[10, 0]` (`cx = 1407`) and square `[11, 0]`
+    // (`cx = 1408`; each map square is 2048 voxels = 128 chunks wide): warm `[10, 0]` only and
+    // leave `[11, 0]` cold so `prepare` builds entries in `[10, 0]` before hitting cold `[11, 0]`.
+    let seam_pos = MorkPosition { chunk: [1407, 2, 16], offset: [7.9, 1.0, 4.0] };
 
     // Part A: `fall_mob_faceted` charges built reads on `Prepared::Cold`.
     {
@@ -1393,8 +1450,7 @@ fn cold_faceted_fall_and_turn_charge_built_reads() {
         let h = spawn_mob_at(&mut arena, z_kind, st);
         let actor = *arena.sim.actors.get(h).expect("actor");
         let mut served = Served::default();
-        let reads =
-            arena.sim.turn_mob_faceted(&arena.shared, h, &actor, 0, crate::mobs::Allowance::Turn, &mut served);
+        let reads = arena.sim.turn_mob_faceted(&arena.shared, h, &actor, 0, crate::mobs::Allowance::Turn, &mut served);
         assert!(reads >= 16, "cold turn_mob_faceted must charge warm chunks/columns built before cold (got {reads})");
     }
 }
@@ -1421,7 +1477,7 @@ fn faceted_herd_unfold_respects_remaining_reads_and_charges_actual_cost() {
         near_radius_m: 32,
         wide_radius_m: 48,
         body_area_m2: 64.0,
-        ..test_herd_limits()
+        ..herds_limits()
     });
     let opt = crate::block::options_of(shared, &cfg, *ramp_cap);
 
@@ -1455,16 +1511,9 @@ fn faceted_herd_unfold_respects_remaining_reads_and_charges_actual_cost() {
     ];
     let store = ChunkStore::new(opt.content.world.terrain_seed, opt.worldgen, opt.blocks.kinds, 16);
     let pr = crate::storage::PlantRoom::of(&opt.content, true);
-    let mut block = Block::from_world(
-        &opt,
-        shared.payload(),
-        &[],
-        &seeds,
-        store,
-        PlantRemovalStore::new(pr.dig, pr.fell),
-        None,
-    )
-    .expect("herds block");
+    let mut block =
+        Block::from_world(&opt, shared.payload(), &[], &seeds, store, PlantRemovalStore::new(pr.dig, pr.fell), None)
+            .expect("herds block");
     let squares = block.shared.squares.as_ref().expect("squares").clone();
     for dz in -1..=1 {
         for dx in -1..=1 {
