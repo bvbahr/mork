@@ -3,7 +3,7 @@
 #   shots.sh <run folder> <content set> <walls> <ask file>...
 # One client on the levelled yard, with MORK_LOOK_WALLS=<walls>, which draws what the ask files say, one after the
 # other, and quits. An ask file holds the lines of MORK_LOOK_LAB (client/src/look.h): parts, figures, wait, shot.
-# MORK_LOOK_ROOF_HOLES and the like are passed on. Needs `mise run build` first.
+# MORK_LOOK_ROOF_HOLES and the like are passed on. shots.txt holds the cameras of the trial. Needs `mise run build` first.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$1"

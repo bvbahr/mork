@@ -1,0 +1,129 @@
+# The cameras of the pictures in /scratch/agent2/mork/study-house/pictures (trial/study-house), by run: `run <content
+# set> <walls> [holes]`, then the lines of its ask file for shots.sh, whose paths want their folders put before them.
+
+run look-day farmhouse-slates
+parts facets,tufts,torch-facing,shadow,sky,haze,bloom,tone,actor,trees,warm-worn
+figures rural-slates.bin
+wait 1500
+shot F1-near.png 54.3987 -6.4847 171.9956 52.1919 -4.3643 162.4754 38.02213472344301
+shot F1-thirty.png 40.9939 -3.9935 187.1968 44.3379 -3.8305 177.7738 37.99891224220244
+shot F1-above.png 48.0979 4.7196 164.9656 51.0529 -2.6863 158.9307 46.980025309087026
+shot F1-west.png 40.0000 -6.5000 170.0000 48.0000 -4.6000 160.0000 50.0
+shot F1-study.png 55.9580 -6.8000 175.0770 54.3000 -6.1000 161.8840 46.0
+parts facets,tufts,torch-facing,shadow,sky,haze,bloom,tone,actor,trees,warm-worn
+figures rural-slates-body-posed.bin
+wait 1500
+shot F6-slates.png 45.2000 -2.3000 162.6000 51.5000 -2.3000 160.6000 50.0
+
+run look-day farmhouse-slants
+parts facets,tufts,torch-facing,shadow,sky,haze,bloom,tone,actor,trees,warm-worn
+figures rural-roof-body-posed.bin
+wait 1500
+shot F6-slants.png 45.2000 -2.3000 162.6000 51.5000 -2.3000 160.6000 50.0
+
+run look-roof-far farmhouse-slates
+parts facets,tufts,torch-facing,shadow,sky,haze,bloom,tone,actor,trees,warm-worn
+figures rural-slates.bin
+wait 1500
+shot F2-sixty.png 36.5797 15.9627 214.6364 38.9052 12.8299 205.4289 18.118276751519268
+shot F2-far.png 27.0445 16.8814 269.5526 29.1297 15.1078 259.9346 25.10872301609441
+
+run look-night farmhouse-slates
+parts facets,tufts,torch-facing,shadow,sky,haze,bloom,tone,actor,trees,warm-worn
+figures rural-night-slates.bin
+wait 1500
+shot F3-night.png 54.5047 -6.9040 174.4641 52.7849 -4.8606 164.8274 35.57726420367609
+shot F3-study.png 55.8650 -6.5000 182.8870 58.0330 -5.5000 159.7230 38.0
+
+run look-day farmhouse-slates holes
+parts facets,tufts,torch-facing,shadow,sky,haze,bloom,tone,actor,trees,warm-worn
+figures rural-slates.bin
+wait 1500
+shot F4-habove.png 47.5214 3.7144 164.6672 50.6165 -3.8850 158.9514 52.95697861190014
+shot F4-hgable.png 39.1916 -6.2951 164.4937 47.5631 -3.2845 159.9270 43.977250736172266
+shot F4-heave.png 49.5000 -7.0000 167.0000 50.5000 -3.6000 162.0000 60.0
+
+run look-roof-far farmhouse-slates holes
+parts facets,tufts,torch-facing,shadow,sky,haze,bloom,tone,actor,trees,warm-worn
+figures rural-slates.bin
+wait 1500
+shot F5-sixty.png 36.5797 15.9627 214.6364 38.9052 12.8299 205.4289 18.118276751519268
+
+run look-day farmhouse
+parts facets,tufts,torch-facing,shadow,sky,haze,bloom,tone,actor,trees,warm-worn
+figures rural-blocks-body-study.bin
+wait 1500
+shot F6-study.png 45.2000 -2.3000 162.6000 51.5000 -2.3000 160.6000 50.0
+
+run look-day house-today
+parts actor,trees
+figures house.bin
+wait 1500
+shot G1-steps.png 41.5000 -6.0000 172.0000 50.7000 -4.6000 160.0000 44.0
+
+run look-day house-slates
+parts actor,trees
+figures house-slates.bin
+wait 1500
+shot G2-steps.png 41.5000 -6.0000 172.0000 50.7000 -4.6000 160.0000 44.0
+
+run look-day house-dressed
+parts actor,trees
+figures house-dressed.bin
+wait 1500
+shot G3-steps.png 41.5000 -6.0000 172.0000 50.7000 -4.6000 160.0000 44.0
+
+run look-day house-study
+parts actor,trees
+figures house-study.bin
+wait 1500
+shot G4-steps.png 41.5000 -6.0000 172.0000 50.7000 -4.6000 160.0000 44.0
+
+run look-day house-study
+parts facets,tufts,torch-facing,shadow,sky,haze,bloom,tone,actor,trees,warm-worn
+figures house-study.bin
+wait 1500
+shot G5-steps.png 41.5000 -6.0000 172.0000 50.7000 -4.6000 160.0000 44.0
+shot G5-back.png 45.0000 -6.0000 146.0000 51.0000 -5.0000 156.0000 55.0
+shot G5-east.png 64.0000 -5.0000 165.0000 55.0000 -4.5000 158.0000 50.0
+shot G5-porch.png 51.0000 -6.0000 167.0000 51.5000 -6.0000 161.0000 60.0
+parts facets,tufts,torch-facing,shadow,sky,haze,bloom,tone,actor,trees,warm-worn
+figures rural-house.bin
+wait 1500
+shot G6-study.png 55.9580 -6.8000 175.0770 54.3000 -6.1000 161.8840 46.0
+shot G6-study2.png 55.9580 -6.4000 175.0770 54.3000 -5.9000 161.8840 46.0
+shot G6-thirty.png 40.9939 -3.9935 187.1968 44.3379 -3.8305 177.7738 37.99891224220244
+
+run look-roof-far house-study
+parts facets,tufts,torch-facing,shadow,sky,haze,bloom,tone,actor,trees,warm-worn
+figures rural-house.bin
+wait 1500
+shot G6f-sixty.png 36.5800 15.9630 214.6360 50.2000 -2.4000 160.0000 18.12
+shot G6f-far.png 27.0445 16.8814 269.5526 29.1297 15.1078 259.9346 25.10872301609441
+
+run look-night house-study
+parts facets,tufts,torch-facing,shadow,sky,haze,bloom,tone,actor,trees,warm-worn
+figures rural-night-house.bin
+wait 1500
+shot G7-near.png 54.5047 -6.9040 174.4641 52.7849 -4.8606 164.8274 35.57726420367609
+shot G7-study.png 55.8650 -6.5000 182.8870 58.0330 -5.5000 159.7230 38.0
+
+run look-day house-study holes
+parts facets,tufts,torch-facing,shadow,sky,haze,bloom,tone,actor,trees,warm-worn
+figures rural-house.bin
+wait 1500
+shot G8-wall.png 43.5000 -6.0000 169.5000 49.5000 -4.4000 160.5000 46.0
+shot G8-wallnear.png 46.5000 -6.3000 166.5000 48.3000 -5.5000 161.0000 50.0
+shot G8-roof.png 46.5000 2.0000 168.0000 49.5000 -2.0000 160.0000 45.0
+
+run look-day house-dressed holes
+parts actor,trees
+figures house-dressed.bin
+wait 1500
+shot G9-wall.png 43.5000 -6.0000 169.5000 49.5000 -4.4000 160.5000 46.0
+
+run look-day house-study holes
+parts actor,trees
+figures house-study.bin
+wait 1500
+shot G10-wall.png 43.5000 -6.0000 169.5000 49.5000 -4.4000 160.5000 46.0
