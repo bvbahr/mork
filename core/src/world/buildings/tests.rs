@@ -111,10 +111,10 @@ fn sample_buildings() -> BuildingsContent {
     );
     storeys.insert("bh".into(), StoreyDef { rows: vec!["####".into(), "#.L#".into(), "#..#".into(), "####".into()] });
 
-    // Deliberately name the higher-offset X band alphabetically earlier ("a_hi" at x=6, "z_lo" at x=4)
-    // to prove `pick_variant` sorts bands by `from` before unstretching.
+    // Deliberately name the higher-offset X band alphabetically earlier ("a_hi" at x=7, "z_lo" at x=4)
+    // to prove `pick_variant` sorts bands by `from` before unstretching without straddling the gate edge.
     let mut stretches = BTreeMap::new();
-    stretches.insert("a_hi".into(), StretchBand { axis: Axis::X, from: 6, width: 2, min_repeats: 0, max_repeats: 1 });
+    stretches.insert("a_hi".into(), StretchBand { axis: Axis::X, from: 7, width: 2, min_repeats: 0, max_repeats: 1 });
     stretches.insert("z_lo".into(), StretchBand { axis: Axis::X, from: 4, width: 2, min_repeats: 0, max_repeats: 1 });
     stretches.insert("mid_z".into(), StretchBand { axis: Axis::Z, from: 4, width: 2, min_repeats: 0, max_repeats: 1 });
 
@@ -300,9 +300,9 @@ fn seed_selection_is_pinned_and_chunk_overlap_matches_bounds() {
 
     // Three pinned seeds covering both layouts, both looks, mirror, turns, and stretch repeats.
     let expected = [
-        (0_u64, 1_u8, 0_u8, [(4_i16, 2_i16, 1_i16), (6, 2, 1)], (4_i16, 2_i16, 1_i16), false, 0_u8, 14_i16, 10_i16),
-        (9_u64, 0_u8, 1_u8, [(4_i16, 2_i16, 0_i16), (6, 2, 0)], (4_i16, 2_i16, 1_i16), true, 0_u8, 10_i16, 10_i16),
-        (42_u64, 0_u8, 0_u8, [(4_i16, 2_i16, 1_i16), (6, 2, 0)], (4_i16, 2_i16, 1_i16), true, 3_u8, 10_i16, 12_i16),
+        (0_u64, 1_u8, 0_u8, [(4_i16, 2_i16, 1_i16), (7, 2, 1)], (4_i16, 2_i16, 1_i16), false, 0_u8, 14_i16, 10_i16),
+        (9_u64, 0_u8, 1_u8, [(4_i16, 2_i16, 0_i16), (7, 2, 0)], (4_i16, 2_i16, 1_i16), true, 0_u8, 10_i16, 10_i16),
+        (42_u64, 0_u8, 0_u8, [(4_i16, 2_i16, 1_i16), (7, 2, 0)], (4_i16, 2_i16, 1_i16), true, 3_u8, 10_i16, 12_i16),
     ];
     for (seed, layout_idx, look_idx, x_bands, z0, mirror_x, turn, out_w, out_d) in expected {
         let spec = lib.pick_variant(0, seed, None);
