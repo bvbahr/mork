@@ -6,10 +6,12 @@
 
 use crate::actors::position::MorkPosition;
 use crate::content::MorkHabitus;
+use crate::movement::facets::ray::{self, Cast, HitKind};
 use crate::movement::{ActorState, facets};
 use crate::world::block::{AIR, MorkBlockId, MorkBlockTable};
-use crate::world::coords::{VOXEL_METRES, VoxelPos};
-use crate::world::voxel::Voxel;
+use crate::world::coords::{ChunkPos, VOXEL_METRES, VoxelPos, local_xyz};
+use crate::world::ground::{self, SLIVER_SIDES, SliverOwner};
+use crate::world::voxel::{PLAYER_WORK, Voxel};
 
 const HALF_VOXEL: f32 = VOXEL_METRES / 2.0;
 
@@ -341,23 +343,181 @@ impl EditPlan {
     }
 }
 
+/// Whether the faceted open box of an actor of `habitus` at `feet` shares any volume with voxel
+/// `at`'s cube, in whole movement units (`2^-20` m; touching does not overlap).
+#[must_use]
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "offset in 0..8 m fits 2^23 units")]
+pub fn stands_in_faceted(habitus: &MorkHabitus, feet: &MorkPosition, at: VoxelPos) -> bool {
+    let feet_u = feet.offset.map(|c| (c * facets::METRE as f32).round() as i32);
+    let body = facets::BodyBox::new(habitus.radius, habitus.height).at(feet_u);
+    let base = ChunkPos::new(feet.chunk[0], feet.chunk[1], feet.chunk[2]).voxel(0);
+    let base_v = [base.x, base.y, base.z];
+    let at_v = [at.x, at.y, at.z];
+    let voxel = i64::from(facets::VOXEL);
+    (0..3).all(|axis| {
+        let low = i64::from(at_v[axis]) - i64::from(base_v[axis]);
+        let v_low = low * voxel;
+        let v_high = v_low + voxel;
+        i64::from(body.low[axis]) < v_high && i64::from(body.high[axis]) > v_low
+    })
+}
+
+/// Local `[x, y, z]` coordinates within its chunk for `at`.
+fn local_of(at: VoxelPos) -> [usize; 3] {
+    let (x, y, z) = local_xyz(at.index());
+    [x, y, z]
+}
+
+/// Whether `at` is solid on faceted ground (whole mark, or unmarked natural ground whose middle is
+/// filled), or `None` when `at`'s chunk or voxel is not held.
+fn solid_faceted(
+    at: VoxelPos,
+    table: &MorkBlockTable,
+    ground: &impl facets::Ground,
+    voxel: &impl Fn(VoxelPos) -> Option<Voxel>,
+) -> Option<bool> {
+    let v = voxel(at)?;
+    let chunk = ground.chunk(at.chunk())?;
+    Some(match ground::voxel_mark(v, table) {
+        Some(facets::Mark::Whole) => true,
+        Some(facets::Mark::Nothing) => false,
+        None => chunk.filled(local_of(at)),
+    })
+}
+
+/// Whether `at` is an unmarked natural sliver (natural ground enters the voxel, middle is open),
+/// or `None` when `at`'s chunk or voxel is not held.
+fn unmarked_sliver(
+    at: VoxelPos,
+    table: &MorkBlockTable,
+    ground: &impl facets::Ground,
+    voxel: &impl Fn(VoxelPos) -> Option<Voxel>,
+) -> Option<bool> {
+    let v = voxel(at)?;
+    let chunk = ground.chunk(at.chunk())?;
+    Some(ground::voxel_mark(v, table).is_none() && chunk.sliver(local_of(at)))
+}
+
+/// Raw placement target derived from a faceted ray hit before actor-overlap filtering: the voxel
+/// to place into, the outward face side, and the aimed natural voxel that placing would make whole.
+struct PlaceTarget {
+    at: Option<VoxelPos>,
+    side: Option<[i32; 3]>,
+    aimed_ground: Option<VoxelPos>,
+}
+
+fn target_from_hit(hit: ray::Hit, is_sliver: bool, ground: &impl facets::Ground) -> Result<PlaceTarget, Denied> {
+    let side = match hit.kind {
+        HitKind::Inside => None,
+        HitKind::Face(side) => Some(side),
+        HitKind::Facet(grows) => Some(ray::face_of_gradient(grows)),
+    };
+    if hit.kind == HitKind::Inside {
+        return Ok(PlaceTarget { at: None, side: None, aimed_ground: None });
+    }
+    if is_sliver {
+        // Placing against a sliver claims the sliver's own voxel and makes its owner whole.
+        let owner = match ground::sliver_owner(ground, hit.voxel) {
+            SliverOwner::Owned(owner) => owner,
+            SliverOwner::Unloaded(_) => return Err(Denied::NotHeld),
+        };
+        let aimed_ground = (owner != hit.voxel).then_some(owner);
+        return Ok(PlaceTarget { at: Some(hit.voxel), side, aimed_ground });
+    }
+    let at = match hit.kind {
+        HitKind::Inside => None,
+        HitKind::Face(_) => hit.before,
+        HitKind::Facet(grows) => Some(beside(hit.voxel, ray::face_of_gradient(grows))),
+    };
+    Ok(PlaceTarget { at, side, aimed_ground: Some(hit.voxel) })
+}
+
+/// Outcome of checking whether a voxel is unmarked filled natural ground.
+enum NaturalFill {
+    Unheld,
+    NotNatural,
+    Filled(MorkBlockId),
+}
+
+/// Whether making `v` whole on a place would turn an unmarked filled ground voxel solid.
+fn unmarked_filled(
+    v: VoxelPos,
+    table: &MorkBlockTable,
+    ground: &impl facets::Ground,
+    voxel: &impl Fn(VoxelPos) -> Option<Voxel>,
+) -> NaturalFill {
+    let Some(ev) = voxel(v) else { return NaturalFill::Unheld };
+    let Some(chunk) = ground.chunk(v.chunk()) else { return NaturalFill::Unheld };
+    if ground::voxel_mark(ev, table).is_none() && chunk.filled(local_of(v)) {
+        NaturalFill::Filled(ev.block())
+    } else {
+        NaturalFill::NotNatural
+    }
+}
+
 /// What an actor of `habitus` whose feet are at `feet` aims at along `look` on faceted ground
 /// (`ground`, with voxel words read by `voxel` and block flags from `table`).
 ///
 /// Returns `None` when nothing solid or faceted is hit within `habitus.reach`, or if the ray
 /// enters an unheld chunk before hitting anything. `Aim::before` is `None` when the ray starts
-/// inside ground/solid or where `before` overlaps the actor's box.
-///
-/// Commit 0 stub: leaves out facet ray intersection and returns `None`; Line C replaces it.
+/// inside ground/solid, when the placement voxel is already solid or outside the world, or where
+/// placing (including natural ground it makes whole) would overlap the actor's box.
 pub fn aim_faceted(
-    _habitus: &MorkHabitus,
-    _table: &MorkBlockTable,
-    _feet: &MorkPosition,
-    _look: Look,
-    _ground: &impl facets::Ground,
-    _voxel: impl Fn(VoxelPos) -> Option<Voxel>,
+    habitus: &MorkHabitus,
+    table: &MorkBlockTable,
+    feet: &MorkPosition,
+    look: Look,
+    ground: &impl facets::Ground,
+    voxel: impl Fn(VoxelPos) -> Option<Voxel>,
 ) -> Option<Aim> {
-    None
+    let eye = eyes(habitus, feet)?;
+    let Cast::Hit(hit) = ray::cast_with_marks(&eye, look.parts(), habitus.reach, ground, |at| {
+        voxel(at).map(|v| ground::voxel_mark(v, table))
+    }) else {
+        return None;
+    };
+    let is_sliver = unmarked_sliver(hit.voxel, table, ground, &voxel)?;
+    let (raw_before, side, aimed_ground) = if let Ok(target) = target_from_hit(hit, is_sliver, ground) {
+        (target.at, target.side, target.aimed_ground)
+    } else {
+        // Still return the hit (for breaking/outline) even if a sliver's owner chunk is unloaded.
+        let side = match hit.kind {
+            HitKind::Inside => None,
+            HitKind::Face(side) => Some(side),
+            HitKind::Facet(grows) => Some(ray::face_of_gradient(grows)),
+        };
+        (None, side, None)
+    };
+    let before = raw_before.filter(|&target| {
+        if !target.chunk().in_world() || stands_in_faceted(habitus, feet, target) {
+            return false;
+        }
+        if solid_faceted(target, table, ground, &voxel) == Some(true) {
+            return false;
+        }
+        for extra in [aimed_ground, Some(beside(target, [0, -1, 0]))].into_iter().flatten() {
+            if extra != target
+                && extra.chunk().in_world()
+                && matches!(unmarked_filled(extra, table, ground, &voxel), NaturalFill::Filled(_))
+                && stands_in_faceted(habitus, feet, extra)
+            {
+                return false;
+            }
+        }
+        true
+    });
+    Some(Aim { hit: hit.voxel, before, side, look })
+}
+
+impl EditPlan {
+    fn push(&mut self, edit: VoxelEdit) {
+        let idx = usize::from(self.len);
+        debug_assert!(idx < MAX_EDIT_VOXELS, "edit plan exceeded MAX_EDIT_VOXELS");
+        if idx < MAX_EDIT_VOXELS && !self.iter().any(|existing| existing.at == edit.at) {
+            self.edits[idx] = Some(edit);
+            self.len += 1;
+        }
+    }
 }
 
 /// Judges and expands `actor`'s `build` on faceted ground into up to [`MAX_EDIT_VOXELS`] atomic
@@ -366,18 +526,181 @@ pub fn aim_faceted(
 /// Both server and client call this pure function so both apply identical edits across chunk
 /// borders. `voxel` returns `None` for voxels whose chunk is not held; `actors` yields every actor
 /// (including `actor` itself) to test against placement overlap.
-///
-/// Commit 0 stub: leaves out faceted rules and returns `Err(Denied::Unseen)`; Line C replaces it.
 pub fn plan_faceted<'a>(
-    _habitus: &MorkHabitus,
-    _table: &MorkBlockTable,
-    _build: Build,
-    _actor: &ActorState,
-    _ground: &impl facets::Ground,
-    _voxel: impl Fn(VoxelPos) -> Option<Voxel>,
-    _actors: impl Iterator<Item = (&'a MorkHabitus, &'a ActorState)>,
+    habitus: &MorkHabitus,
+    table: &MorkBlockTable,
+    build: Build,
+    actor: &ActorState,
+    ground: &impl facets::Ground,
+    voxel: impl Fn(VoxelPos) -> Option<Voxel>,
+    actors: impl Iterator<Item = (&'a MorkHabitus, &'a ActorState)>,
 ) -> Result<EditPlan, Denied> {
-    Err(Denied::Unseen)
+    let at = build.at();
+    let unless_too_far = |reason| if reaches(habitus, actor, at) { reason } else { Denied::OutOfReach };
+
+    if let Build::Place { block, .. } = build
+        && !table.placeable(block)
+    {
+        return Err(Denied::Unplaceable);
+    }
+
+    let Some(at_solid) = solid_faceted(at, table, ground, &voxel) else {
+        return Err(unless_too_far(Denied::NotHeld));
+    };
+    let Some(at_sliver) = unmarked_sliver(at, table, ground, &voxel) else {
+        return Err(unless_too_far(Denied::NotHeld));
+    };
+
+    let cast = || {
+        let Some(eye) = eyes(habitus, &actor.position) else {
+            return Cast::Miss;
+        };
+        ray::cast_with_marks(&eye, build.look().parts(), habitus.reach, ground, |p| {
+            voxel(p).map(|v| ground::voxel_mark(v, table))
+        })
+    };
+
+    match build {
+        Build::Break { .. } => {
+            plan_break_faceted(at, at_solid, at_sliver, table, ground, &voxel, cast, &unless_too_far)
+        }
+        Build::Place { block, .. } => {
+            plan_place_faceted(at, block, at_solid, table, ground, &voxel, cast, &unless_too_far, actors)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_break_faceted(
+    at: VoxelPos,
+    at_solid: bool,
+    at_sliver: bool,
+    table: &MorkBlockTable,
+    ground: &impl facets::Ground,
+    voxel: &impl Fn(VoxelPos) -> Option<Voxel>,
+    cast: impl FnOnce() -> Cast,
+    unless_too_far: &impl Fn(Denied) -> Denied,
+) -> Result<EditPlan, Denied> {
+    if !at_solid && !at_sliver {
+        return Err(Denied::Empty);
+    }
+    match cast() {
+        Cast::Unheld(_) => return Err(unless_too_far(Denied::NotHeld)),
+        Cast::Hit(hit) if hit.voxel == at => {}
+        Cast::Miss | Cast::Hit(_) => return Err(unless_too_far(Denied::Unseen)),
+    }
+    let dug = if at_sliver {
+        match ground::sliver_owner(ground, at) {
+            SliverOwner::Owned(owner) => match solid_faceted(owner, table, ground, voxel) {
+                Some(true) => owner,
+                Some(false) => at,
+                None => return Err(Denied::NotHeld),
+            },
+            SliverOwner::Unloaded(_) => return Err(Denied::NotHeld),
+        }
+    } else {
+        at
+    };
+
+    let cleared = Voxel::new(AIR, PLAYER_WORK).expect("air fits");
+    let mut plan = EditPlan::default();
+    // Always place `at` in slot 0 so the primary chunk's edit is first, then the owner (if `at`
+    // was a sliver) and every owned neighbour sliver of `dug`.
+    plan.push(VoxelEdit { at, voxel: cleared });
+    plan.push(VoxelEdit { at: dug, voxel: cleared });
+    let Some(dug_chunk) = ground.chunk(dug.chunk()) else {
+        return Err(Denied::NotHeld);
+    };
+    if dug_chunk.filled(local_of(dug)) {
+        for side in SLIVER_SIDES {
+            let n = beside(dug, side);
+            if !n.chunk().in_world() {
+                continue;
+            }
+            let Some(is_sliver) = unmarked_sliver(n, table, ground, voxel) else {
+                return Err(Denied::NotHeld);
+            };
+            if is_sliver {
+                match ground::sliver_owner(ground, n) {
+                    SliverOwner::Owned(owner) if owner == dug => {
+                        plan.push(VoxelEdit { at: n, voxel: cleared });
+                    }
+                    SliverOwner::Owned(_) => {}
+                    SliverOwner::Unloaded(_) => return Err(Denied::NotHeld),
+                }
+            }
+        }
+    }
+    Ok(plan)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_place_faceted<'a>(
+    at: VoxelPos,
+    block: MorkBlockId,
+    at_solid: bool,
+    table: &MorkBlockTable,
+    ground: &impl facets::Ground,
+    voxel: &impl Fn(VoxelPos) -> Option<Voxel>,
+    cast: impl FnOnce() -> Cast,
+    unless_too_far: &impl Fn(Denied) -> Denied,
+    mut actors: impl Iterator<Item = (&'a MorkHabitus, &'a ActorState)>,
+) -> Result<EditPlan, Denied> {
+    if at_solid {
+        return Err(Denied::Taken);
+    }
+    let mut any_solid_neighbour = false;
+    let mut any_unheld_neighbour = false;
+    for side in SIDES {
+        let n = beside(at, side);
+        if !n.chunk().in_world() {
+            continue;
+        }
+        match solid_faceted(n, table, ground, voxel) {
+            Some(true) => any_solid_neighbour = true,
+            Some(false) => {}
+            None => any_unheld_neighbour = true,
+        }
+    }
+    if !any_solid_neighbour {
+        return Err(if any_unheld_neighbour { Denied::NotHeld } else { Denied::Floating });
+    }
+
+    let hit = match cast() {
+        Cast::Unheld(_) => return Err(unless_too_far(Denied::NotHeld)),
+        Cast::Miss => return Err(unless_too_far(Denied::Unseen)),
+        Cast::Hit(hit) => hit,
+    };
+    let hit_sliver = unmarked_sliver(hit.voxel, table, ground, voxel).ok_or(Denied::NotHeld)?;
+    let target = target_from_hit(hit, hit_sliver, ground)?;
+    if target.at != Some(at) {
+        return Err(unless_too_far(Denied::Unseen));
+    }
+
+    let mut plan = EditPlan::default();
+    let placed = Voxel::new(block, PLAYER_WORK).expect("placeable fits");
+    plan.push(VoxelEdit { at, voxel: placed });
+    for extra in [target.aimed_ground, Some(beside(at, [0, -1, 0]))].into_iter().flatten() {
+        if extra == at || !extra.chunk().in_world() {
+            continue;
+        }
+        match unmarked_filled(extra, table, ground, voxel) {
+            NaturalFill::Unheld => return Err(Denied::NotHeld),
+            NaturalFill::NotNatural => {}
+            NaturalFill::Filled(existing) => {
+                let whole_block = if table.solid(existing) { existing } else { block };
+                let whole = Voxel::new(whole_block, PLAYER_WORK).expect("solid fits");
+                plan.push(VoxelEdit { at: extra, voxel: whole });
+            }
+        }
+    }
+
+    if actors.any(|(other_habitus, other)| {
+        plan.iter().any(|edit| stands_in_faceted(other_habitus, &other.position, edit.at))
+    }) {
+        return Err(Denied::Occupied);
+    }
+    Ok(plan)
 }
 
 #[cfg(test)]
@@ -729,5 +1052,350 @@ mod tests {
         assert_eq!(aim(&eye, z, 4.0, &table(), unheld), None);
         let inside = aim(&eye, z, 4.0, &table(), world(&[[0, 3, 0]])).expect("the block it is in");
         assert_eq!(inside, Aim { hit: voxel([0, 3, 0]), before: None, side: None, look: z });
+    }
+
+    mod faceted {
+        use std::collections::BTreeMap;
+
+        use super::*;
+        use crate::movement::facets::{CELL_VOXELS, ChunkGround, NODES, NODES_A_SIDE};
+        use crate::world::chunk::{Blocks, air};
+
+        struct TestGround {
+            chunks: BTreeMap<ChunkPos, (ChunkGround, Box<Blocks>)>,
+            table: MorkBlockTable,
+        }
+
+        impl TestGround {
+            fn new(table: &MorkBlockTable) -> Self {
+                Self { chunks: BTreeMap::new(), table: *table }
+            }
+
+            fn add_chunk(&mut self, pos: ChunkPos, ground_block: MorkBlockId, depth_fn: impl Fn(i32, i32, i32) -> i32) {
+                let mut nodes = [0_i16; NODES];
+                let base = pos.voxel(0);
+                for y in 0..NODES_A_SIDE {
+                    for z in 0..NODES_A_SIDE {
+                        for x in 0..NODES_A_SIDE {
+                            let wx = base.x + i32::try_from(x * CELL_VOXELS).expect("node fits i32");
+                            let wy = base.y + i32::try_from(y * CELL_VOXELS).expect("node fits i32");
+                            let wz = base.z + i32::try_from(z * CELL_VOXELS).expect("node fits i32");
+                            nodes[x + NODES_A_SIDE * (z + NODES_A_SIDE * y)] =
+                                i16::try_from(depth_fn(wx, wy, wz)).expect("depth fits i16");
+                        }
+                    }
+                }
+                let cg = ChunkGround::new(nodes);
+                let mut blocks = air();
+                for idx in 0..blocks.len() {
+                    let (lx, ly, lz) = local_xyz(idx);
+                    if cg.filled([lx, ly, lz]) {
+                        blocks[idx] = Voxel::bare(ground_block).expect("fits");
+                    }
+                }
+                let cg = ground::chunk_ground_from(nodes, &blocks, &self.table);
+                self.chunks.insert(pos, (cg, blocks));
+            }
+
+            fn set_voxel(&mut self, at: VoxelPos, v: Voxel) {
+                let (cg, blocks) = self.chunks.get_mut(&at.chunk()).expect("chunk held");
+                blocks[at.index()] = v;
+                let (lx, ly, lz) = local_xyz(at.index());
+                cg.set_mark([lx, ly, lz], ground::voxel_mark(v, &self.table));
+            }
+
+            fn apply(&mut self, plan: &EditPlan) {
+                for edit in plan.iter() {
+                    self.set_voxel(edit.at, edit.voxel);
+                }
+            }
+
+            fn voxel(&self, at: VoxelPos) -> Option<Voxel> {
+                self.chunks.get(&at.chunk()).map(|(_, blocks)| blocks[at.index()])
+            }
+        }
+
+        impl facets::Ground for TestGround {
+            fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
+                self.chunks.get(&at).map(|(cg, _)| cg)
+            }
+        }
+
+        fn stone() -> MorkBlockId {
+            test_block("stone")
+        }
+
+        #[test]
+        fn dig_clears_owned_slivers_across_chunk_border_and_leaves_others() {
+            let tbl = table();
+            let mut world = TestGround::new(&tbl);
+            // Vertical-ish wall slanted slightly across x = 15..16: surface at x = 15.8 -> x=15 is filled,
+            // x=16 has depth > 0 on its low face (x=16.0 -> depth = -0.2? Make surface at x = 16.2!).
+            // Better: floor at y = 2.2 (depth = (2.2 - y)*256), plus a chunk border at x = 15/16 and y = 0/-1:
+            // Make surface at y = 0.2 -> voxel y = -1 (chunk y = -1) is filled, voxel y = 0 (chunk y = 0) is a sliver
+            // owned by [x, -1, z]! Also make a ridge at x = 15.2 for -x/+x border sliver:
+            // Plane: depth = (0.2 - y)*256 inside chunks (0, 0, 0) and (0, -1, 0).
+            let c_top = ChunkPos::new(0, 0, 0);
+            let c_bot = ChunkPos::new(0, -1, 0);
+            let depth = |_x: i32, y: i32, _z: i32| 256 * -y + 51; // zero at y = 0.2 voxels
+            world.add_chunk(c_top, stone(), depth);
+            world.add_chunk(c_bot, stone(), depth);
+
+            let sliver = VoxelPos::new(4, 0, 4);
+            let owner = VoxelPos::new(4, -1, 4);
+            let neighbour_sliver = VoxelPos::new(5, 0, 4);
+            assert!(world.chunks[&c_top].0.sliver(local_of(sliver)));
+            assert!(world.chunks[&c_bot].0.filled(local_of(owner)));
+            assert_eq!(ground::sliver_owner(&world, sliver), SliverOwner::Owned(owner));
+
+            // Stand at [4, 2, 4] (feet at y = 1.0 m = 2 voxels), look straight down -> hits sliver [4, 0, 4].
+            let h = habitus();
+            let actor = standing_at([4, 2, 4]);
+            let down = look([0.0, -1.0, 0.0]);
+            let aimed = aim_faceted(&h, &tbl, &actor.position, down, &world, |p| world.voxel(p)).expect("hits sliver");
+            assert_eq!(aimed.hit, sliver);
+            assert_eq!(aimed.before, Some(sliver));
+
+            // Digging aimed at the sliver clears BOTH the sliver (chunk 0) and its owner (chunk -1),
+            // leaving neighbour_sliver (owned by [5, -1, 4]) untouched.
+            let plan = plan_faceted(
+                &h,
+                &tbl,
+                aimed.breaking(),
+                &actor,
+                &world,
+                |p| world.voxel(p),
+                std::iter::once((&h, &actor)),
+            )
+            .expect("dig succeeds");
+            let cleared = Voxel::new(AIR, PLAYER_WORK).unwrap();
+            let edits: Vec<VoxelEdit> = plan.iter().collect();
+            assert_eq!(edits, vec![VoxelEdit { at: sliver, voxel: cleared }, VoxelEdit { at: owner, voxel: cleared }]);
+            assert!(!edits.iter().any(|e| e.at == neighbour_sliver));
+
+            // Missing the owner's chunk refuses the dig with NotHeld identically on both sides.
+            let mut missing = TestGround::new(&tbl);
+            missing.add_chunk(c_top, stone(), depth);
+            let err = plan_faceted(
+                &h,
+                &tbl,
+                aimed.breaking(),
+                &actor,
+                &missing,
+                |p| missing.voxel(p),
+                std::iter::once((&h, &actor)),
+            );
+            assert_eq!(err, Err(Denied::NotHeld));
+        }
+
+        #[test]
+        fn dig_aimed_at_sliver_whose_owner_is_already_dug_clears_only_the_sliver() {
+            let tbl = table();
+            let mut world = TestGround::new(&tbl);
+            let c_top = ChunkPos::new(0, 0, 0);
+            let c_bot = ChunkPos::new(0, -1, 0);
+            let depth = |_x: i32, y: i32, _z: i32| 256 * -y + 51;
+            world.add_chunk(c_top, stone(), depth);
+            world.add_chunk(c_bot, stone(), depth);
+
+            let sliver = VoxelPos::new(4, 0, 4);
+            let owner = VoxelPos::new(4, -1, 4);
+            let cleared = Voxel::new(AIR, PLAYER_WORK).unwrap();
+            world.set_voxel(owner, cleared);
+
+            let h = habitus();
+            let actor = standing_at([4, 2, 4]);
+            let aimed =
+                aim_faceted(&h, &tbl, &actor.position, look([0.0, -1.0, 0.0]), &world, |p| world.voxel(p)).unwrap();
+            assert_eq!(aimed.hit, sliver);
+            let plan = plan_faceted(
+                &h,
+                &tbl,
+                aimed.breaking(),
+                &actor,
+                &world,
+                |p| world.voxel(p),
+                std::iter::once((&h, &actor)),
+            )
+            .expect("remaining sliver is still diggable");
+            assert_eq!(plan.iter().collect::<Vec<_>>(), vec![VoxelEdit { at: sliver, voxel: cleared }]);
+        }
+
+        #[test]
+        fn place_on_sliver_replaces_sliver_and_makes_owner_whole_across_border() {
+            let tbl = table();
+            let mut world = TestGround::new(&tbl);
+            let c_top = ChunkPos::new(0, 0, 0);
+            let c_bot = ChunkPos::new(0, -1, 0);
+            let depth = |_x: i32, y: i32, _z: i32| 256 * -y + 51;
+            world.add_chunk(c_top, stone(), depth);
+            world.add_chunk(c_bot, stone(), depth);
+
+            let sliver = VoxelPos::new(6, 0, 4);
+            let owner = VoxelPos::new(6, -1, 4);
+            let h = habitus();
+            let actor = standing_at([2, 1, 4]); // standing clear of x=6
+            let eye = eyes(&h, &actor.position).unwrap();
+            let aim_pt = MorkPosition::of_voxel_centre([6, 0, 4]).moved([0.0, -0.2, 0.0]).unwrap();
+            let dir = look(eye.to(&aim_pt));
+
+            let aimed = aim_faceted(&h, &tbl, &actor.position, dir, &world, |p| world.voxel(p)).expect("hits sliver");
+            assert_eq!(aimed.hit, sliver);
+            assert_eq!(aimed.before, Some(sliver));
+            let build = aimed.placing(brick()).expect("room to place");
+
+            let plan = plan_faceted(&h, &tbl, build, &actor, &world, |p| world.voxel(p), std::iter::once((&h, &actor)))
+                .expect("place succeeds");
+            let edits: Vec<VoxelEdit> = plan.iter().collect();
+            assert_eq!(
+                edits,
+                vec![
+                    VoxelEdit { at: sliver, voxel: Voxel::new(brick(), PLAYER_WORK).unwrap() },
+                    VoxelEdit { at: owner, voxel: Voxel::new(stone(), PLAYER_WORK).unwrap() },
+                ]
+            );
+        }
+
+        #[test]
+        fn place_against_slope_and_cut_face_makes_natural_ground_whole_and_checks_actor_overlap() {
+            let tbl = table();
+            let mut world = TestGround::new(&tbl);
+            let c0 = ChunkPos::new(0, 0, 0);
+            // Gentle slope: y = 3.7 + 0.25*(x - 4): at x = 6.5, y = 4.325 (inside voxel y = 4, middle 4.5 > 4.325 ->
+            // wait: make y = 4.7 at x = 6.5 so voxel [6, 4, 4] has filled middle!).
+            // depth = (4.7 + 0.25*(x - 6) - y) * 256
+            let depth = |x: i32, y: i32, _z: i32| 256 * (4 - y) + 179 + 64 * (x - 6);
+            world.add_chunk(c0, stone(), depth);
+
+            let ground_v = VoxelPos::new(6, 4, 4);
+            assert!(world.chunks[&c0].0.filled(local_of(ground_v)));
+            let above_v = VoxelPos::new(6, 5, 4);
+            assert!(!world.chunks[&c0].0.filled(local_of(above_v)));
+
+            // Stand at [2, 5, 4] and aim at [6, 4, 4]'s sloped top facet.
+            let h = habitus();
+            let actor = standing_at([2, 5, 4]);
+            let eye = eyes(&h, &actor.position).unwrap();
+            let target_pt = MorkPosition::of_voxel_centre([6, 4, 4]).moved([0.0, 0.1, 0.0]).unwrap();
+            let dir = look(eye.to(&target_pt));
+            let aimed = aim_faceted(&h, &tbl, &actor.position, dir, &world, |p| world.voxel(p)).expect("hits slope");
+            assert_eq!(aimed.hit, ground_v);
+            assert_eq!(aimed.before, Some(above_v));
+            assert_eq!(aimed.side, Some([0, 1, 0]));
+
+            // Place against the slope's top facet when clear: marks both `above_v` and `ground_v` whole.
+            let build = aimed.placing(brick()).expect("actor itself is clear");
+            let plan = plan_faceted(&h, &tbl, build, &actor, &world, |p| world.voxel(p), std::iter::once((&h, &actor)))
+                .expect("clear place succeeds");
+            assert_eq!(
+                plan.iter().collect::<Vec<_>>(),
+                vec![
+                    VoxelEdit { at: above_v, voxel: Voxel::new(brick(), PLAYER_WORK).unwrap() },
+                    VoxelEdit { at: ground_v, voxel: Voxel::new(stone(), PLAYER_WORK).unwrap() },
+                ]
+            );
+
+            // Digging a pit at [5, 4, 4] and [4, 4, 4] exposes the vertical cut face of unmarked [6, 4, 4].
+            world.set_voxel(VoxelPos::new(5, 4, 4), Voxel::new(AIR, PLAYER_WORK).unwrap());
+            world.set_voxel(VoxelPos::new(4, 4, 4), Voxel::new(AIR, PLAYER_WORK).unwrap());
+            let in_pit = ActorState {
+                position: MorkPosition { chunk: [0, 0, 0], offset: [1.75, 0.6, 2.25] }, // eyes at x=3.5, y=4.4, z=4.5
+                ..ActorState::default()
+            };
+            let cut_aim = aim_faceted(&h, &tbl, &in_pit.position, look([1.0, 0.0, 0.0]), &world, |p| world.voxel(p))
+                .expect("hits cut face");
+            assert_eq!(cut_aim.hit, ground_v);
+            assert_eq!(cut_aim.before, Some(VoxelPos::new(5, 4, 4)));
+            assert_eq!(cut_aim.side, Some([-1, 0, 0]));
+            let cut_build = cut_aim.placing(brick()).unwrap();
+
+            // Another actor standing on the slope inside `ground_v` ([6, 4, 4], x in [3.0, 3.5), y in [2.0, 2.5))
+            // is completely clear of `[5, 4, 4]` (x < 3.0), yet placing at `[5, 4, 4]` would make `ground_v`
+            // whole under their feet -> must be refused as Occupied!
+            let on_slope = ActorState {
+                position: MorkPosition { chunk: [0, 0, 0], offset: [3.35, 2.35, 2.25] },
+                ..ActorState::default()
+            };
+            assert!(stands_in_faceted(&h, &on_slope.position, ground_v));
+            assert!(!stands_in_faceted(&h, &on_slope.position, VoxelPos::new(5, 4, 4)));
+            let occupied = plan_faceted(
+                &h,
+                &tbl,
+                cut_build,
+                &in_pit,
+                &world,
+                |p| world.voxel(p),
+                [(&h, &in_pit), (&h, &on_slope)].into_iter(),
+            );
+            assert_eq!(occupied, Err(Denied::Occupied), "made-whole ground under another actor's feet is refused");
+
+            // Without the bystander on the slope, placing against the cut face succeeds and marks
+            // `[5, 4, 4]` (placed), `ground_v` (aimed natural ground), and `[5, 3, 4]` (natural ground below).
+            let cut_plan =
+                plan_faceted(&h, &tbl, cut_build, &in_pit, &world, |p| world.voxel(p), std::iter::once((&h, &in_pit)))
+                    .expect("placing against cut face succeeds");
+            assert_eq!(
+                cut_plan.iter().collect::<Vec<_>>(),
+                vec![
+                    VoxelEdit { at: VoxelPos::new(5, 4, 4), voxel: Voxel::new(brick(), PLAYER_WORK).unwrap() },
+                    VoxelEdit { at: ground_v, voxel: Voxel::new(stone(), PLAYER_WORK).unwrap() },
+                    VoxelEdit { at: VoxelPos::new(5, 3, 4), voxel: Voxel::new(stone(), PLAYER_WORK).unwrap() },
+                ]
+            );
+            world.apply(&cut_plan);
+        }
+
+        #[test]
+        fn honest_faceted_aims_always_succeed_under_plan_faceted() {
+            let tbl = table();
+            let mut world = TestGround::new(&tbl);
+            // 2x2x2 chunks around origin with a gentle sloped hill and a dug hole.
+            let depth = |x: i32, y: i32, z: i32| 256 * (2 - y) + 70 * (x - 4) - 45 * (z - 4) + 50;
+            for cx in -1..=0 {
+                for cy in -1..=0 {
+                    for cz in -1..=0 {
+                        world.add_chunk(ChunkPos::new(cx, cy, cz), stone(), depth);
+                    }
+                }
+            }
+            world.set_voxel(VoxelPos::new(0, 2, 2), Voxel::new(AIR, PLAYER_WORK).unwrap());
+            world.set_voxel(VoxelPos::new(2, 3, 2), Voxel::new(brick(), PLAYER_WORK).unwrap());
+
+            let h = habitus();
+            let actor = standing_at([-2, 3, -2]);
+            let mut hits = 0;
+            for ix in -5..=5_i16 {
+                for iy in -8..=1_i16 {
+                    let dir = look([0.2 * f32::from(ix), 0.2 * f32::from(iy), 1.0]);
+                    let Some(aimed) = aim_faceted(&h, &tbl, &actor.position, dir, &world, |p| world.voxel(p)) else {
+                        continue;
+                    };
+                    hits += 1;
+                    let break_plan = plan_faceted(
+                        &h,
+                        &tbl,
+                        aimed.breaking(),
+                        &actor,
+                        &world,
+                        |p| world.voxel(p),
+                        std::iter::once((&h, &actor)),
+                    );
+                    assert!(break_plan.is_ok(), "break failed for {aimed:?}: {break_plan:?}");
+                    if let Some(place) = aimed.placing(brick()) {
+                        let place_plan = plan_faceted(
+                            &h,
+                            &tbl,
+                            place,
+                            &actor,
+                            &world,
+                            |p| world.voxel(p),
+                            std::iter::once((&h, &actor)),
+                        );
+                        assert!(place_plan.is_ok(), "place failed for {aimed:?}: {place_plan:?}");
+                    }
+                }
+            }
+            assert!(hits > 15, "only {hits} faceted aims hit");
+        }
     }
 }

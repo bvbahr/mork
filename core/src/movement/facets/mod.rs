@@ -35,6 +35,7 @@ mod questions;
 mod questions_tests;
 #[cfg(test)]
 mod raised_tests;
+pub mod ray;
 mod reach;
 #[cfg(test)]
 mod reach_tests;
