@@ -339,7 +339,9 @@ if (own?.dressed !== undefined) {
   }
   out.push(mesh.length / 14, pieces.length, owners.length, ...base);
   for (const list of [mesh, rows, owners.flatMap((cell) => cell.map((v, i) => v + base[i] * 2))]) for (const v of list) out.push(v);
-  const whole = pieces.filter((piece) => piece.whole);
+  const whole = pieces.filter((piece) => piece.whole), kinds = new Map();
+  for (const { name, count } of whole) { const of = name.split(' ')[0], [n, sum] = kinds.get(of) ?? [0, 0]; kinds.set(of, [n + 1, sum + count / 3]); }
+  console.log([...kinds].map(([of, [n, sum]]) => `${of} ${n}: ${sum}`).join(', '));
   console.log(`dress: ${whole.length} pieces of ${whole.reduce((sum, piece) => sum + piece.count / 3, 0)} triangles, ${pieces.length - whole.length} rests of ${pieces.reduce((sum, piece) => sum + (piece.whole ? 0 : piece.count / 3), 0)}`);
 }
 writeFileSync(outPath, Buffer.from(new Float32Array(out).buffer));

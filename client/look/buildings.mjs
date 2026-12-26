@@ -379,21 +379,25 @@ function window(o, { frame = bleached, bars = [1, 1], sill = stone, lintel = sto
     }
   });
 }
-/** A door's frame, and its leaf hung on the left or right (`hand` -1 or 1), open by `angle` degrees outward. */
-function door(o, { frame = bleached, leaf, angle = 105, hand = -1, ledges = frame, step = true, window: pane = false } = {}) {
+/** A door's leaf for an opening `w` metres to either side and `h` high, hung on the left or right (`hand` -1 or 1) and
+    open by `angle` degrees outward. */
+function leafOf(w, h, { leaf, ledges, angle = 105, hand = -1, window: pane = false }) {
+  carry(() => {
+    const wide = 2 * w - 0.08, x = -hand * wide / 2;
+    box([x, h / 2, 0], [wide / 2, h / 2 - 0.03, 0.03], leaf);
+    for (const y of [0.2, 0.55, 0.88]) box([x, y * h, 0], [wide / 2 - 0.08, 0.075, 0.055], ledges);
+    box([x * 1.80, 0.47 * h, 0], [0.03, 0.03, 0.11], iron);
+    if (pane) box([x, 0.72 * h, 0], [wide * 0.26, 0.17, 0.034], glass[0]);
+  }, STATIC, [hand * (w - 0.04), 0.01, 0.05], [0, hand * angle, between(-0.8, 0.8)]);
+}
+/** A door's frame, and its leaf. */
+function door(o, { frame = bleached, leaf, ledges = frame, step = true, ...hung } = {}) {
   fit(o, () => {
     const w = o.wide / 2, h = o.high;
     for (const s of [-1, 1]) box([s * (w + 0.02), h / 2 + 0.03, 0.0], [0.075, h / 2 + 0.03, 0.07], frame);
     box([0, h + 0.05, 0.005], [w + 0.14, 0.09, 0.085], frame);
     if (step) box([0, -0.02, 0.10], [w + 0.05, 0.05, 0.14], stone);
-    if (leaf === undefined) return;
-    carry(() => {
-      const wide = o.wide - 0.08, x = -hand * wide / 2;
-      box([x, h / 2, 0], [wide / 2, h / 2 - 0.03, 0.03], leaf);
-      for (const y of [0.2, 0.55, 0.88]) box([x, y * h, 0], [wide / 2 - 0.08, 0.075, 0.055], ledges);
-      box([x * 1.80, 0.47 * h, 0], [0.03, 0.03, 0.11], iron);
-      if (pane) box([x, 0.72 * h, 0], [wide * 0.26, 0.17, 0.034], glass[0]);
-    }, STATIC, [hand * (w - 0.04), 0.01, 0.05], [0, hand * angle, between(-0.8, 0.8)]);
+    if (leaf !== undefined) leafOf(w, h, { leaf, ledges, ...hung });
   });
 }
 /** Steps down from `top` before a door, going 1 m into the ground. */
@@ -1179,6 +1183,6 @@ const CEILINGS = {
 const NAMES = new Map([[plaster, 'plaster'], [stone, 'stone'], [brick, 'brick'], [timber, 'timber'], [concrete, 'concrete'], [bleached, 'boards'], [slate, 'slate']]);
 
 export {
-  buildings, cellsOf, lerp, between, pick, spread, parted, box, beam, pipe, drum, roofing, boards, fit, steps, glass,
+  buildings, cellsOf, lerp, between, pick, spread, parted, box, beam, pipe, drum, roofing, boards, fit, steps, leafOf, glass, glow,
   timber, bleached, boarding, dark, deck, iron, rust, tin, concrete, brick, plaster, stone, stain, damp, slate, teal,
 };

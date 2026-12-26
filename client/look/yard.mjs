@@ -2,12 +2,13 @@
 // arms, buildings and vehicle stood together on the levelled clearing (MORK_LOOK_GENTLE=yard). Each scene is written
 // about the clearing's middle as who looks at it sees it: metres to their right, metres toward them, and a yaw, 0
 // facing them; then a lift, and the height of a floor to stand on in place of the ground. By day the light comes over their left shoulder.
-import { STATIC, block, finish, hull, pose, poses, seed, stance, stuff } from './modelling.mjs';
+import { STATIC, add, block, finish, hull, pose, poses, seed, stance, stuff } from './modelling.mjs';
 import { survivorFacet } from './people.mjs';
 import * as clothes from './gear.mjs';
 import { holds, rack } from './arms.mjs';
 import { buildings, cellsOf } from './buildings.mjs';
-import { STUDY, dress } from './dress.mjs';
+import { GAME, STUDY, dress } from './dress.mjs';
+import { FROM_FARMHOUSE, house } from './house.mjs';
 import { car } from './vehicle.mjs';
 
 /** Shifts a pose's bone translations along y by `dy`, leaving the static bone alone. */
@@ -99,11 +100,11 @@ const SCENES = {
       ...people.map(([name, build, yaw], i) => [...holding(build, name), 13 + (i - 2) * 1.5, i % 2 ? 13.4 : 14, yaw]),
     ];
   },
-  rural({ night = false, walled, roof = null } = {}) {
-    const { models: m } = buildings({ lit: night, only: ['farmhouse', 'barn', 'plank fence', 'power pole'], walled, roof });
+  rural({ night = false, walled, roof = null, house = false } = {}) {
+    const { models: m } = buildings({ lit: night, only: [...(house ? [] : ['farmhouse']), 'barn', 'plank fence', 'power pole'], walled, roof });
     return [
       [...torchBearer(), 3.4, 6.2, -20],
-      [m.farmhouse, 0, -7.5, -2, 14],
+      ...(house ? [] : [[m.farmhouse, 0, -7.5, -2, 14]]),
       [m.barn, 0, 9.5, -9, -24],
       [car('kept', { lamps: night }), 0, 0.2, 5.4, -38],
       [m['plank fence'], 0, -14.6, 2.6, 6], [m['plank fence'], 0, -17.7, 2.3, 4],
@@ -111,6 +112,8 @@ const SCENES = {
       [m['power pole'], 0, 1.6, -11, 20],
     ];
   },
+  /** The game's own house alone, which is blocks and their dress. */
+  house: () => [unlit()],
   utility({ walled } = {}) {
     const { models: m } = buildings({ only: ['garage', 'pump house', 'water tower', 'wire fence', 'power pole'], walled });
     return [
@@ -168,7 +171,7 @@ const SCENES = {
 
 /** The building of each scene whose walls the world can hold as blocks, and where the scene stands it: metres to
     the right, toward who looks, and its yaw. */
-const WALLED = { rural: ['farmhouse', -7.5, -2, 14], utility: ['garage', -8, -3, 16] };
+const WALLED = { rural: ['farmhouse', -7.5, -2, 14], house: ['farmhouse', -7.5, -2, 14], utility: ['garage', -8, -3, 16] };
 /** How far a squared building is moved from there, metres along the world's x, up and z, so that its outer faces and
     wall tops lie on whole metres, where a far chunk's cells end: what a cell holds anywhere fills it, and a wall
     ending inside one stands out through the models on it. */
@@ -193,16 +196,25 @@ export function squared(scene) {
   return { building, origin, floor: GROUND + up, theta, point };
 }
 
+/** Where the origin of the game's house's cells (house.mjs) lies in the world, in metres. */
+export function houseBase() {
+  const { origin, floor } = squared('house');
+  return add([origin[0], floor, origin[1]], FROM_FARMHOUSE);
+}
+
 /** A scene by its name; `-night` in it is the scene with its lamps and windows lit, `-blocks` the scene squared
     and its building bare of walls, and `-roof` bare of roof too, for the world's roof blocks to stand in; `-slates`
-    is that with the dress of the roof (dress.mjs) over blocks of the kinds `cellsOf` gives by that name. */
+    is that with the dress of the roof (dress.mjs) over blocks of the kinds `cellsOf` gives by that name. `-house` puts
+    the game's own house in the farmhouse's place, dressed in the study's materials; and the scene `house` is that house
+    alone at the step named after it (house.mjs), or bare. */
 export function yard(name) {
   stance(pose('Idle_Loop', 0));
   const [scene, ...flags] = name.split('-');
-  const slates = flags.includes('slates'), roof = flags.includes('roof') || slates ? 'steps' : null;
-  const square = flags.includes('blocks') || roof !== null ? squared(scene) : undefined;
+  const step = scene === 'house' ? flags[0] : flags.includes('house') ? 'study' : undefined;
+  const slates = step === undefined && flags.includes('slates'), roof = flags.includes('roof') || slates ? 'steps' : null;
+  const square = flags.includes('blocks') || roof !== null || scene === 'house' || step !== undefined ? squared(scene) : undefined;
   const c = Math.cos(YAW * Math.PI / 180), s = Math.sin(YAW * Math.PI / 180);
-  const things = SCENES[scene]({ night: flags.includes('night'), walled: square?.building, roof });
+  const things = SCENES[scene]({ night: flags.includes('night'), walled: square?.building, roof, house: step !== undefined });
   const show = things.map(([mesh, at, right, ahead, yaw = 0, lift = 0, floor]) => {
     let place = [MIDDLE[0] + c * right + s * ahead, MIDDLE[1] - s * right + c * ahead], turned = YAW + yaw;
     if (square !== undefined) {
@@ -221,7 +233,10 @@ export function yard(name) {
   let dressed;
   if (slates) {
     const { building, origin, floor } = square, base = [origin[0], floor, origin[1]];
-    dressed = { ...dress(cellsOf(building, { roof: 'slates' }), STUDY, { ground: GROUND - floor }), base };
+    dressed = { ...dress(cellsOf(building, { roof: 'slates' }), STUDY, { ground: GROUND - floor, roofOnly: true }), base };
+  } else if (step !== undefined) {
+    const base = houseBase(), ground = GROUND - base[1], own = step === 'study';
+    dressed = { ...dress(house(step), own ? STUDY : GAME, { ground, roofOnly: step === 'slates', worn: own, lit: flags.includes('night') }), base };
   }
   return { models: Object.fromEntries(show.map(([mesh], i) => [i, mesh])), show, dressed };
 }

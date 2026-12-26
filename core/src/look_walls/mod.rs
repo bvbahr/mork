@@ -1,5 +1,6 @@
 //! The look study's farmhouse and garage as real blocks on the yard (task/look-study, never merged): the cells the
-//! study's own buildings hold, so that the pictures of blocks stand where the pictures of models did.
+//! study's own buildings hold, so that the pictures of blocks stand where the pictures of models did; and one of the
+//! game's own houses in the farmhouse's place (task/roof-shape).
 
 use crate::world::block::{AIR, MorkBlockId};
 use crate::world::coords::VoxelPos;
@@ -24,6 +25,19 @@ pub(crate) const NAMES: [&str; MORK_LOOK_WALL_KINDS] = [
     "mork.look-walls:slate_slant_nz",
     "mork.look-walls:slate_slant_nx",
     "mork.look-walls:boards",
+    "mork.look-walls:window",
+    "mork.look-walls:game_plaster",
+    "mork.look-walls:game_soiled_plaster",
+    "mork.look-walls:game_wood",
+    "mork.look-walls:game_soiled_stone",
+    "mork.look-walls:game_brick",
+    "mork.look-walls:game_wood_slant_pz",
+    "mork.look-walls:game_wood_slant_px",
+    "mork.look-walls:game_wood_slant_nz",
+    "mork.look-walls:game_wood_slant_nx",
+    "mork.natural-world:stone",
+    "mork.structures:glass",
+    "mork.structures:ladder_px",
 ];
 
 /// One building's cells, a box of voxels from `low`: a digit a cell, x fastest, then z, then y; 0 leaves the
@@ -44,6 +58,10 @@ fn walls() -> Option<&'static Walls> {
             "farmhouse-steps" => Some(&cells::FARMHOUSE_STEPS),
             "farmhouse-slants" => Some(&cells::FARMHOUSE_SLANTS),
             "farmhouse-slates" => Some(&cells::FARMHOUSE_SLATES),
+            "house-today" => Some(&cells::HOUSE_TODAY),
+            "house-slates" => Some(&cells::HOUSE_SLATES),
+            "house-dressed" => Some(&cells::HOUSE_DRESSED),
+            "house-study" => Some(&cells::HOUSE_STUDY),
             "garage" => Some(&cells::GARAGE),
             _ => None,
         }
@@ -61,7 +79,8 @@ fn roof_offset() -> bool {
 }
 
 /// `MORK_LOOK_ROOF_HOLES=1`: breaks the same three 1 m-wide through-holes in both the stepped and
-/// slanted farmhouse roofs (eave, ridge, and gable edge), removing cubes and slants over them.
+/// slanted farmhouse roofs (eave, ridge, and gable edge), removing cubes and slants over them; and one in the roof and
+/// one in the front wall of the game's house.
 #[allow(clippy::disallowed_methods, reason = "the look study's trial switch, on a branch that is never merged")]
 fn roof_holes() -> bool {
     static HOLES: std::sync::LazyLock<bool> =
@@ -82,6 +101,19 @@ fn in_roof_hole(i: i32, j: i32, k: i32) -> bool {
     j >= (12 - d).max(8)
 }
 
+/// Whether the game's house's voxel `(i, j, k)` lies in one of its two holes, a metre wide: through the front slope of
+/// its roof, and through its front wall, where that takes the left half of a window and the wall beside it.
+fn in_house_hole(i: i32, j: i32, k: i32) -> bool {
+    (3..=4).contains(&i) && (8..=9).contains(&k) && j >= 7 || (1..=2).contains(&i) && (2..=3).contains(&j) && k == 11
+}
+
+/// Whether `walls` is the game's house at one of its steps (client/look/house.mjs).
+fn is_house(walls: &Walls) -> bool {
+    [&cells::HOUSE_TODAY, &cells::HOUSE_SLATES, &cells::HOUSE_DRESSED, &cells::HOUSE_STUDY]
+        .into_iter()
+        .any(|house| std::ptr::eq(walls, house))
+}
+
 /// Whether `walls` is one of the farmhouses with a roof of blocks, which the roof trial's switches are for.
 fn is_roof_trial(walls: &Walls) -> bool {
     [&cells::FARMHOUSE_STEPS, &cells::FARMHOUSE_SLANTS, &cells::FARMHOUSE_SLATES]
@@ -91,6 +123,9 @@ fn is_roof_trial(walls: &Walls) -> bool {
 
 /// The farmhouse origin in world voxels (`[51, -8.5, 159] m`).
 const FARMHOUSE_BASE: [i32; 3] = [102, -17, 318];
+
+/// The game's house's origin in world voxels (`[47, -7.5, 156] m`).
+const HOUSE_BASE: [i32; 3] = [94, -15, 312];
 
 /// The building's block at `v`, or `None` where it leaves the terrain alone or the content has no such block.
 pub(crate) fn block(worldgen: &MorkWorldgen, v: VoxelPos) -> Option<MorkBlockId> {
@@ -104,6 +139,9 @@ pub(crate) fn block(worldgen: &MorkWorldgen, v: VoxelPos) -> Option<MorkBlockId>
         && is_roof_trial
         && in_roof_hole(v.x - FARMHOUSE_BASE[0], vy - FARMHOUSE_BASE[1], v.z - FARMHOUSE_BASE[2])
     {
+        return None;
+    }
+    if roof_holes() && is_house(walls) && in_house_hole(v.x - HOUSE_BASE[0], v.y - HOUSE_BASE[1], v.z - HOUSE_BASE[2]) {
         return None;
     }
     let [x, y, z] = [v.x - walls.low[0], vy - walls.low[1], v.z - walls.low[2]];
