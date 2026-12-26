@@ -22,8 +22,10 @@ use crate::protocol::{BuildOutcome, ChunkEntry, OFFSET_QUANTUM_METRES, told_posi
 use crate::replica::{ChunkCollision, ChunkHeld, Collision, Replica};
 use crate::world::block::{Facing, MorkBlockTable};
 use crate::world::coords::EDGE;
+use crate::world::ground::MapSquares;
+use crate::world::plants::{ColumnPlants, PlantRules};
 use crate::world::voxel::Voxel;
-use crate::world::{ChunkPos, VoxelPos};
+use crate::world::{ChunkPos, ColumnPos, VoxelPos};
 
 mod builds;
 pub mod evidence;
@@ -226,6 +228,15 @@ pub trait Terrain: Solids + Ladders {
     fn chunk_ground(&self, _chunk: ChunkPos) -> Option<&ChunkGround> {
         None
     }
+    /// Standing-plant rules for faceted worlds, or `None` on non-faceted worlds.
+    fn plant_rules(&self) -> Option<&PlantRules> {
+        None
+    }
+    /// Standing plants owned by chunk column `at`, or `None` when the owning map square is cold on
+    /// a faceted world.
+    fn plant_column(&self, _at: ColumnPos) -> Option<ColumnPlants> {
+        Some(ColumnPlants::EMPTY)
+    }
     /// Visits every voxel in a resident chunk that has an authoritative edit queued ahead of its
     /// resident [`ChunkGround`] marks (`Replica::for_each_queued_edit`). `include_loose` is `true`
     /// for aiming and `false` for replay and judging.
@@ -256,6 +267,8 @@ pub struct ReplicaTerrain<'a, C> {
     replica: &'a Replica,
     table: &'a MorkBlockTable,
     crowd: &'a C,
+    squares: Option<&'a MapSquares>,
+    plants: Option<&'a PlantRules>,
     gap: Cell<bool>,
     /// The chunk read last: a walk asks many voxels of one, and the replica borrowed cannot change under it.
     last: Cell<Option<ChunkCollision<'a>>>,
@@ -263,7 +276,17 @@ pub struct ReplicaTerrain<'a, C> {
 
 impl<'a, C: Crowd> ReplicaTerrain<'a, C> {
     pub fn new(replica: &'a Replica, table: &'a MorkBlockTable, crowd: &'a C) -> Self {
-        Self { replica, table, crowd, gap: Cell::new(false), last: Cell::new(None) }
+        Self { replica, table, crowd, squares: None, plants: None, gap: Cell::new(false), last: Cell::new(None) }
+    }
+
+    pub fn with_plants(
+        replica: &'a Replica,
+        table: &'a MorkBlockTable,
+        crowd: &'a C,
+        squares: Option<&'a MapSquares>,
+        plants: Option<&'a PlantRules>,
+    ) -> Self {
+        Self { replica, table, crowd, squares, plants, gap: Cell::new(false), last: Cell::new(None) }
     }
 }
 
@@ -348,6 +371,21 @@ impl<C: Crowd> Terrain for ReplicaTerrain<'_, C> {
         self.replica.chunk_ground(chunk)
     }
 
+    fn plant_rules(&self) -> Option<&PlantRules> {
+        self.replica.is_faceted().then_some(self.plants).flatten()
+    }
+
+    fn plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+        if !at.in_chunk_world() {
+            return Some(ColumnPlants::EMPTY);
+        }
+        let (Some(squares), Some(rules)) = (self.squares, self.plant_rules()) else {
+            return Some(ColumnPlants::EMPTY);
+        };
+        let sq = MapSquares::square_of(at.key());
+        squares.with_square(sq, |built| ColumnPlants::of(squares.map(), rules, &built.list, squares.seed(), at, 0))
+    }
+
     fn for_each_queued_edit(&self, include_loose: bool, visit: &mut dyn FnMut(VoxelPos)) {
         self.replica.for_each_queued_edit(include_loose, visit);
     }
@@ -356,6 +394,14 @@ impl<C: Crowd> Terrain for ReplicaTerrain<'_, C> {
 impl<C: Crowd> facets::Ground for ReplicaTerrain<'_, C> {
     fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
         self.replica.chunk_ground(at)
+    }
+
+    fn plant_rules(&self) -> Option<&PlantRules> {
+        <Self as Terrain>::plant_rules(self)
+    }
+
+    fn plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+        <Self as Terrain>::plant_column(self, at)
     }
 }
 
@@ -559,23 +605,20 @@ fn tick_hz_of(step_seconds: f32) -> u32 {
 
 /// Whether the client holds every in-world chunk that the faceted step of `reach` at `state` may
 /// read (`BodyBox` expanded by `Reach::most`, plus `Reach::ray` and `Reach::rungs` for climbers),
-/// with current resident data and a loaded [`ChunkGround`].
+/// with current resident data and a loaded [`ChunkGround`], plus every in-world plant-owner column
+/// within `+R_PLANT_MAX` horizontally when standing plants are active.
 fn holds_faceted_box<T: Terrain>(reach: &facets::Reach, state: &ActorState, terrain: &T) -> bool {
     if !state.position.is_valid() {
         return false;
     }
     let habitus = reach.habitus();
     let body = facets::BodyBox::new(habitus.radius, habitus.height).at(facets::feet_of(&state.position));
-    let mut low = [
-        body.low[0].saturating_sub(reach.most.side[0]),
-        body.low[1].saturating_sub(reach.most.below),
-        body.low[2].saturating_sub(reach.most.side[1]),
-    ];
-    let mut high = [
-        body.high[0].saturating_add(reach.most.side[0]),
-        body.high[1].saturating_add(reach.most.above),
-        body.high[2].saturating_add(reach.most.side[1]),
-    ];
+    let step_low_x = body.low[0].saturating_sub(reach.most.side[0]);
+    let step_high_x = body.high[0].saturating_add(reach.most.side[0]);
+    let step_low_z = body.low[2].saturating_sub(reach.most.side[1]);
+    let step_high_z = body.high[2].saturating_add(reach.most.side[1]);
+    let mut low = [step_low_x, body.low[1].saturating_sub(reach.most.below), step_low_z];
+    let mut high = [step_high_x, body.high[1].saturating_add(reach.most.above), step_high_z];
     for extra in [reach.ray_bounds(&body), reach.rung_bounds(&body)].into_iter().flatten() {
         for axis in 0..3 {
             low[axis] = low[axis].min(extra.low[axis]);
@@ -596,7 +639,7 @@ fn holds_faceted_box<T: Terrain>(reach: &facets::Reach, state: &ActorState, terr
         c_low[axis] = lo;
         c_high[axis] = hi;
     }
-    (c_low[0]..=c_high[0]).all(|x| {
+    let chunks_held = (c_low[0]..=c_high[0]).all(|x| {
         (c_low[1]..=c_high[1]).all(|y| {
             (c_low[2]..=c_high[2]).all(|z| {
                 let chunk = ChunkPos::new(x, y, z);
@@ -606,7 +649,42 @@ fn holds_faceted_box<T: Terrain>(reach: &facets::Reach, state: &ActorState, terr
                         && matches!(terrain.collision(chunk.voxel(0)), Collision::Voxel(_)))
             })
         })
-    })
+    });
+    if !chunks_held {
+        return false;
+    }
+    if terrain.plant_rules().is_some() {
+        let Some(p_low_x) =
+            state.position.chunk[0].checked_add(step_low_x.saturating_sub(facets::R_PLANT_MAX).div_euclid(chunk_u))
+        else {
+            return false;
+        };
+        let Some(p_high_x) = state.position.chunk[0]
+            .checked_add((step_high_x.saturating_add(facets::R_PLANT_MAX) - 1).div_euclid(chunk_u))
+        else {
+            return false;
+        };
+        let Some(p_low_z) =
+            state.position.chunk[2].checked_add(step_low_z.saturating_sub(facets::R_PLANT_MAX).div_euclid(chunk_u))
+        else {
+            return false;
+        };
+        let Some(p_high_z) = state.position.chunk[2]
+            .checked_add((step_high_z.saturating_add(facets::R_PLANT_MAX) - 1).div_euclid(chunk_u))
+        else {
+            return false;
+        };
+        for cx in p_low_x..=p_high_x {
+            for cz in p_low_z..=p_high_z {
+                let col = ColumnPos::new(cx, cz);
+                if col.in_chunk_world() && terrain.plant_column(col).is_none() {
+                    terrain.note_gap();
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 /// Whether the client holds every chunk of the world that the box of an actor of `habitus` at `state` touches,

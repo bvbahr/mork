@@ -24,8 +24,9 @@ use crate::replica::{ChunkHeld, Collision};
 use crate::world::block::{Facing, MorkBlockId};
 use crate::world::coords::local_xyz;
 use crate::world::ground;
+use crate::world::plants::{ColumnPlants, PlantRules};
 use crate::world::voxel::Voxel;
-use crate::world::{ChunkPos, VoxelPos};
+use crate::world::{ChunkPos, ColumnPos, VoxelPos};
 
 /// The most distinct chunks that active predicted builds may touch at once: up to
 /// [`MAX_EDIT_CHUNKS`] per build across [`MAX_PREDICTED_BUILDS`] entries.
@@ -173,6 +174,21 @@ impl<T: Terrain> facets::Ground for FacetedOverlaid<'_, T> {
             return None;
         }
         let found = self.patched.get(at).or_else(|| self.overlaid.terrain.chunk_ground(at));
+        if found.is_none() && self.strict_ground {
+            self.overlaid.terrain.note_gap();
+        }
+        found
+    }
+
+    fn plant_rules(&self) -> Option<&PlantRules> {
+        self.overlaid.terrain.plant_rules()
+    }
+
+    fn plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+        if !at.in_chunk_world() {
+            return Some(ColumnPlants::EMPTY);
+        }
+        let found = self.overlaid.terrain.plant_column(at);
         if found.is_none() && self.strict_ground {
             self.overlaid.terrain.note_gap();
         }

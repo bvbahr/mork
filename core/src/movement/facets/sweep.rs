@@ -5,6 +5,7 @@
 use super::cells::Piece;
 use super::depth::{TETRAHEDRA, greatest, shares};
 use super::{Aabb, Axis, Cells};
+use crate::world::plants::PlantId;
 
 /// The face a sweep met.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,7 +16,12 @@ pub enum Face {
     Cut,
     /// A plane of the ground's depth, with how the depth grows along x, y and z, in depth a cell's edge.
     Facet([i32; 3]),
-    /// The end of what was gathered, or a chunk that is not held. Nothing is known of what lies there.
+    /// The vertical cylindrical wall of a standing plant, carrying its identity and inward
+    /// horizontal normal `[px - bx, pz - bz]` at contact (same sign convention as [`Self::Facet`]).
+    PlantSide(PlantId, [i32; 2]),
+    /// The flat walkable top face of a rock (`PlantKind::flat_top() == true`).
+    PlantTop,
+    /// The end of what was gathered, or a chunk or map square that is not held. Nothing is known of what lies there.
     Unread,
 }
 
@@ -75,10 +81,10 @@ impl Nearest {
     fn take(&mut self, limit: Limit, distance: i32, face: Face) {
         let rank = match face {
             Face::Cube(_) => 5,
-            Face::Cut => 4,
+            Face::Cut | Face::PlantTop => 4,
             Face::Facet(grows) if limit.holds(grows) => 3,
             Face::Facet([_, y, _]) if y < 0 => 2,
-            Face::Facet(_) => 1,
+            Face::Facet(_) | Face::PlantSide(_, _) => 1,
             Face::Unread => 0,
         };
         if distance < self.distance || (distance == self.distance && self.met.is_none_or(|(other, _)| rank > other)) {
@@ -87,13 +93,32 @@ impl Nearest {
     }
 }
 
+/// Ceiling of the integer square root of `n`: the smallest integer `h` with `h * h >= n`.
+#[inline]
+const fn ceil_isqrt(n: u128) -> u128 {
+    let r = n.isqrt();
+    if r * r < n { r + 1 } else { r }
+}
+
+/// Exact squared Euclidean distance from point `p` to the closed axis-aligned rectangle
+/// `[low[0]..=high[0]] x [low[1]..=high[1]]` (including degenerate 1D segments).
+#[inline]
+fn point_rect_dist_sq(p: [i32; 2], low: [i32; 2], high: [i32; 2]) -> i128 {
+    let qx = p[0].clamp(low[0], high[0]);
+    let qz = p[1].clamp(low[1], high[1]);
+    let dx = i128::from(qx) - i128::from(p[0]);
+    let dz = i128::from(qz) - i128::from(p[1]);
+    dx * dx + dz * dz
+}
+
 /// How often the contact is sought along tangents before it is sought by halves.
 const TANGENTS: usize = 5;
 
 impl Cells {
-    /// Whether the box shares volume with what is solid, or reaches past what may be read.
+    /// Whether the box shares volume with solid ground (voxels and facets only, ignoring plants),
+    /// or reaches past what may be read.
     #[must_use]
-    pub fn overlaps(&self, body: &Aabb) -> bool {
+    pub fn overlaps_ground(&self, body: &Aabb) -> bool {
         let within = self.within;
         if (0..3).any(|i| body.low[i] < within.low[i] || body.high[i] > within.high[i]) {
             self.outside.set(self.outside.get().saturating_add(1));
@@ -110,6 +135,52 @@ impl Cells {
             }
         });
         any
+    }
+
+    /// Whether the box shares volume with solid ground, or reaches past what may be read.
+    /// Ground-only alias for [`Self::overlaps_ground`]; actor-circle queries that include standing
+    /// plants must call [`Self::overlaps_actor`] with an explicit horizontal radius.
+    #[must_use]
+    pub fn overlaps(&self, body: &Aabb) -> bool {
+        self.overlaps_ground(body)
+    }
+
+    /// Whether an actor of explicit horizontal `radius` with bounds `body` overlaps solid ground,
+    /// any gathered plant cylinder, or any cold/unheld plant column.
+    #[must_use]
+    pub fn overlaps_actor(&self, body: &Aabb, radius: i32) -> bool {
+        if self.overlaps_ground(body) {
+            return true;
+        }
+        if self.plant_len == 0 && self.unread_plant_len == 0 && !self.plants_overflow {
+            return false;
+        }
+        if self.plants_overflow {
+            return true;
+        }
+        let bx = i32::midpoint(body.low[0], body.high[0]);
+        let bz = i32::midpoint(body.low[2], body.high[2]);
+        for col in &self.unread_plant_cols[..self.unread_plant_len] {
+            if bx.saturating_add(radius) > col.low[0]
+                && bx.saturating_sub(radius) < col.high[0]
+                && bz.saturating_add(radius) > col.low[1]
+                && bz.saturating_sub(radius) < col.high[1]
+            {
+                return true;
+            }
+        }
+        for plant in &self.plants[..self.plant_len] {
+            if body.low[1] >= plant.top_y || body.high[1] <= plant.base_y {
+                continue;
+            }
+            let dx = i128::from(bx) - i128::from(plant.cx);
+            let dz = i128::from(bz) - i128::from(plant.cz);
+            let sum = i128::from(radius) + i128::from(plant.radius);
+            if dx * dx + dz * dz < sum * sum {
+                return true;
+            }
+        }
+        false
     }
 
     /// Which of `regions`, a bit each, the ground shares volume with, told by one walk over the cells they lie in.
@@ -151,16 +222,156 @@ impl Cells {
         filled
     }
 
-    /// How far the box gets along `axis`, at most `by`, and what stops it. Only what the box newly enters counts, so a
-    /// box that starts inside the ground can leave it and cannot go deeper.
+    /// How far the box gets along `axis`, at most `by`, and what stops it (ground only: voxels and
+    /// facets). Only what the box newly enters counts, so a box that starts inside the ground can
+    /// leave it and cannot go deeper.
     #[must_use]
     pub fn sweep(&self, body: &Aabb, axis: Axis, by: i32) -> Sweep {
+        if by == 0 {
+            return Sweep { moved: 0, met: None };
+        }
+        let nearest = self.sweep_ground_nearest(body, axis, by);
+        let moved = if by > 0 { nearest.distance } else { -nearest.distance };
+        Sweep { moved, met: nearest.met.map(|(_, face)| face) }
+    }
+
+    /// How far an actor of explicit horizontal `radius` with bounds `body` gets along `axis`, at
+    /// most `by`, against both ground and gathered plant cylinders (plus any cold/unheld plant
+    /// columns). Zero post-sweep overlap holds for both ground and plants.
+    #[must_use]
+    pub fn sweep_actor(&self, body: &Aabb, radius: i32, axis: Axis, by: i32) -> Sweep {
+        if by == 0 {
+            return Sweep { moved: 0, met: None };
+        }
+        let mut nearest = self.sweep_ground_nearest(body, axis, by);
+        if self.plant_len == 0 && self.unread_plant_len == 0 && !self.plants_overflow {
+            let moved = if by > 0 { nearest.distance } else { -nearest.distance };
+            return Sweep { moved, met: nearest.met.map(|(_, face)| face) };
+        }
+        if self.plants_overflow {
+            nearest.take(self.limit, 0, Face::Unread);
+            let moved = if by > 0 { nearest.distance } else { -nearest.distance };
+            return Sweep { moved, met: nearest.met.map(|(_, face)| face) };
+        }
+        let centre = [i32::midpoint(body.low[0], body.high[0]), i32::midpoint(body.low[2], body.high[2])];
+        self.sweep_unread_plants(centre, radius, axis, by, &mut nearest);
+        self.sweep_gathered_plants(body, centre, radius, axis, by, &mut nearest);
+        let moved = if by > 0 { nearest.distance } else { -nearest.distance };
+        Sweep { moved, met: nearest.met.map(|(_, face)| face) }
+    }
+
+    /// Upward headroom sweep for a body of explicit horizontal `radius` whose centre travels along
+    /// the axis-aligned segment `[c0, c1]` while its head slice `head` rises by `need`: checks
+    /// ground over `head` and exact `i128` point-to-segment `dist² < R²` against plant cylinders
+    /// (catching overhead slope skirts without widening sideways past `radius`).
+    #[must_use]
+    pub fn headroom_sweep(&self, head: &Aabb, radius: i32, c0: [i32; 2], c1: [i32; 2], need: i32) -> Sweep {
+        if need <= 0 {
+            return Sweep { moved: 0, met: None };
+        }
+        let mut nearest = self.sweep_ground_nearest(head, Axis::Y, need);
+        if self.plant_len == 0 && self.unread_plant_len == 0 && !self.plants_overflow {
+            return Sweep { moved: nearest.distance, met: nearest.met.map(|(_, face)| face) };
+        }
+        if self.plants_overflow {
+            nearest.take(self.limit, 0, Face::Unread);
+            return Sweep { moved: nearest.distance, met: nearest.met.map(|(_, face)| face) };
+        }
+        let seg_low = [c0[0].min(c1[0]), c0[1].min(c1[1])];
+        let seg_high = [c0[0].max(c1[0]), c0[1].max(c1[1])];
+        for col in &self.unread_plant_cols[..self.unread_plant_len] {
+            if seg_high[0].saturating_add(radius) > col.low[0]
+                && seg_low[0].saturating_sub(radius) < col.high[0]
+                && seg_high[1].saturating_add(radius) > col.low[1]
+                && seg_low[1].saturating_sub(radius) < col.high[1]
+            {
+                nearest.take(self.limit, 0, Face::Unread);
+            }
+        }
+        let face = head.high[1];
+        for plant in &self.plants[..self.plant_len] {
+            if plant.top_y <= face || plant.base_y >= face.saturating_add(need) {
+                continue;
+            }
+            let sum = i128::from(radius) + i128::from(plant.radius);
+            if point_rect_dist_sq([plant.cx, plant.cz], seg_low, seg_high) >= sum * sum {
+                continue;
+            }
+            let dist = (plant.base_y - face).max(0);
+            if dist < need {
+                nearest.take(self.limit, dist, Face::Cut);
+            }
+        }
+        Sweep { moved: nearest.distance, met: nearest.met.map(|(_, face)| face) }
+    }
+
+    /// Whether any gathered flat-top plant overlaps the actor's horizontal path `stride` along
+    /// `axis` with its top in `(low_y, max_top_y]`.
+    #[must_use]
+    pub(super) fn has_plant_top(
+        &self,
+        body: &Aabb,
+        radius: i32,
+        axis: Axis,
+        stride: i32,
+        low_y: i32,
+        max_top_y: i32,
+    ) -> bool {
+        if self.plant_len == 0 {
+            return false;
+        }
+        let cx = i32::midpoint(body.low[0], body.high[0]);
+        let cz = i32::midpoint(body.low[2], body.high[2]);
+        let mut low = [cx, cz];
+        let mut high = [cx, cz];
+        let horiz = usize::from(axis == Axis::Z);
+        low[horiz] += stride.min(0);
+        high[horiz] += stride.max(0);
+        self.plants[..self.plant_len].iter().any(|plant| {
+            if !plant.flat_top || plant.top_y <= low_y || plant.top_y > max_top_y {
+                return false;
+            }
+            let sum = i128::from(radius) + i128::from(plant.radius);
+            point_rect_dist_sq([plant.cx, plant.cz], low, high) < sum * sum
+        })
+    }
+
+    /// Whether any gathered plant or unread plant column can intersect the swept horizontal
+    /// footprint `across` and vertical span `[y[0], y[1])` of `Walker::look`.
+    #[must_use]
+    pub(super) fn has_plant_in_footprint(&self, body: &Aabb, radius: i32, across: [i32; 2], y: [i32; 2]) -> bool {
+        if self.plant_len == 0 && self.unread_plant_len == 0 && !self.plants_overflow {
+            return false;
+        }
+        if self.plants_overflow {
+            return true;
+        }
+        let bx = i32::midpoint(body.low[0], body.high[0]);
+        let bz = i32::midpoint(body.low[2], body.high[2]);
+        let low = [bx.min(bx.saturating_add(across[0])), bz.min(bz.saturating_add(across[1]))];
+        let high = [bx.max(bx.saturating_add(across[0])), bz.max(bz.saturating_add(across[1]))];
+        for col in &self.unread_plant_cols[..self.unread_plant_len] {
+            if high[0].saturating_add(radius) > col.low[0]
+                && low[0].saturating_sub(radius) < col.high[0]
+                && high[1].saturating_add(radius) > col.low[1]
+                && low[1].saturating_sub(radius) < col.high[1]
+            {
+                return true;
+            }
+        }
+        self.plants[..self.plant_len].iter().any(|plant| {
+            if plant.top_y <= y[0] || plant.base_y >= y[1] {
+                return false;
+            }
+            let sum = i128::from(radius) + i128::from(plant.radius);
+            point_rect_dist_sq([plant.cx, plant.cz], low, high) < sum * sum
+        })
+    }
+
+    fn sweep_ground_nearest(&self, body: &Aabb, axis: Axis, by: i32) -> Nearest {
         let a = axis as usize;
         let (up, want) = (by > 0, by.saturating_abs());
         let mut nearest = Nearest { distance: want, met: None };
-        if want == 0 {
-            return Sweep { moved: 0, met: None };
-        }
         self.sweeps.set(self.sweeps.get().saturating_add(1));
         // How far the box gets before what it enters may not be read.
         let within = self.within;
@@ -205,8 +416,131 @@ impl Cells {
                 }
             }
         });
-        let moved = if up { nearest.distance } else { -nearest.distance };
-        Sweep { moved, met: nearest.met.map(|(_, face)| face) }
+        nearest
+    }
+
+    fn sweep_unread_plants(&self, centre: [i32; 2], radius: i32, axis: Axis, by: i32, nearest: &mut Nearest) {
+        let (up, want) = (by > 0, by.saturating_abs());
+        let [bx, bz] = centre;
+        for col in &self.unread_plant_cols[..self.unread_plant_len] {
+            match axis {
+                Axis::Y => {
+                    if bx.saturating_add(radius) > col.low[0]
+                        && bx.saturating_sub(radius) < col.high[0]
+                        && bz.saturating_add(radius) > col.low[1]
+                        && bz.saturating_sub(radius) < col.high[1]
+                    {
+                        nearest.take(self.limit, 0, Face::Unread);
+                    }
+                }
+                Axis::X | Axis::Z => {
+                    let (par_idx, perp_idx, b_par, b_perp) =
+                        if axis == Axis::X { (0, 1, bx, bz) } else { (1, 0, bz, bx) };
+                    if b_perp.saturating_add(radius) <= col.low[perp_idx]
+                        || b_perp.saturating_sub(radius) >= col.high[perp_idx]
+                    {
+                        continue;
+                    }
+                    if up {
+                        let face = b_par.saturating_add(radius);
+                        if col.high[par_idx] > face && col.low[par_idx] < face.saturating_add(want) {
+                            let dist = (col.low[par_idx] - face).max(0);
+                            if dist < want {
+                                nearest.take(self.limit, dist, Face::Unread);
+                            }
+                        }
+                    } else {
+                        let face = b_par.saturating_sub(radius);
+                        if col.low[par_idx] < face && col.high[par_idx] > face.saturating_sub(want) {
+                            let dist = (face - col.high[par_idx]).max(0);
+                            if dist < want {
+                                nearest.take(self.limit, dist, Face::Unread);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn sweep_gathered_plants(
+        &self,
+        body: &Aabb,
+        centre: [i32; 2],
+        radius: i32,
+        axis: Axis,
+        by: i32,
+        nearest: &mut Nearest,
+    ) {
+        let (up, want) = (by > 0, by.saturating_abs());
+        let [bx, bz] = centre;
+        if axis == Axis::Y {
+            for plant in &self.plants[..self.plant_len] {
+                let dx = i128::from(bx) - i128::from(plant.cx);
+                let dz = i128::from(bz) - i128::from(plant.cz);
+                let sum = i128::from(radius) + i128::from(plant.radius);
+                if dx * dx + dz * dz >= sum * sum {
+                    continue;
+                }
+                if up {
+                    let face = body.high[1];
+                    if plant.top_y > face && plant.base_y < face.saturating_add(want) {
+                        let dist = (plant.base_y - face).max(0);
+                        if dist < want {
+                            nearest.take(self.limit, dist, Face::Cut);
+                        }
+                    }
+                } else {
+                    let face = body.low[1];
+                    if plant.base_y < face && plant.top_y > face.saturating_sub(want) {
+                        let dist = (face - plant.top_y).max(0);
+                        if dist < want {
+                            let met = if plant.flat_top {
+                                Face::PlantTop
+                            } else {
+                                Face::PlantSide(plant.id, [plant.cx - bx, plant.cz - bz])
+                            };
+                            nearest.take(self.limit, dist, met);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        let par_is_x = axis == Axis::X;
+        let (b_par, b_perp) = if par_is_x { (bx, bz) } else { (bz, bx) };
+        for plant in &self.plants[..self.plant_len] {
+            if body.low[1] >= plant.top_y || body.high[1] <= plant.base_y {
+                continue;
+            }
+            let (p_par, p_perp) = if par_is_x { (plant.cx, plant.cz) } else { (plant.cz, plant.cx) };
+            let sum = i128::from(radius) + i128::from(plant.radius);
+            let r2 = sum * sum;
+            let d_perp = i128::from(b_perp) - i128::from(p_perp);
+            let d_perp2 = d_perp * d_perp;
+            if d_perp2 >= r2 {
+                continue;
+            }
+            let rem2 = u128::try_from(r2 - d_perp2).expect("d_perp2 < r2");
+            let h = i128::try_from(ceil_isqrt(rem2)).expect("bounded by combined radius");
+            let ahead = if up { i128::from(p_par) - i128::from(b_par) } else { i128::from(b_par) - i128::from(p_par) };
+            // Moving away from or tangent past the plant centre never newly enters the cylinder.
+            if ahead <= 0 {
+                continue;
+            }
+            let dist_i128 = (ahead - h).max(0);
+            if dist_i128 >= i128::from(want) {
+                continue;
+            }
+            let dist = i32::try_from(dist_i128).expect("dist < want <= i32::MAX");
+            let hit_par = if up { b_par + dist } else { b_par - dist };
+            let inward = if par_is_x {
+                [plant.cx - hit_par, plant.cz - b_perp]
+            } else {
+                [plant.cx - b_perp, plant.cz - hit_par]
+            };
+            nearest.take(self.limit, dist, Face::PlantSide(plant.id, inward));
+        }
     }
 }
 

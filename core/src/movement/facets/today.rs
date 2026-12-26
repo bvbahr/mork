@@ -137,8 +137,9 @@ impl<'a, W: Watch> Walker<'a, W> {
     /// Whether a face under a body bears it, whatever else is about.
     fn bears(&self, face: Face) -> bool {
         match face {
-            Face::Cube(_) | Face::Cut | Face::Unread => true,
+            Face::Cube(_) | Face::Cut | Face::PlantTop | Face::Unread => true,
             Face::Facet(grows) => self.cells.limit.holds(grows),
+            Face::PlantSide(_, _) => false,
         }
     }
 

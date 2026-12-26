@@ -2,7 +2,7 @@
 //! all it can read is held, so what it can read is bounded before it moves: the step holds a body's speed to what is
 //! bounded here, gathers its cells within the bound, and reads nothing past it.
 
-use super::{Aabb, BodyBox, CELL, Limit, METRE, MOST_CELLS, VOXEL};
+use super::{Aabb, BodyBox, CELL, Limit, METRE, MOST_CELLS, R_PLANT_MAX, VOXEL};
 use crate::content::{MorkHabitus, STEP_REACH_CHUNKS};
 use crate::movement::{
     MAX_JUMP_NEIGHBOURHOOD_M, fastest_across, fastest_down, fastest_up, jump_apex_y, rows_read, step_seconds,
@@ -350,12 +350,14 @@ pub fn walks_on_facets(kind: &str, habitus: &MorkHabitus, tick_hz: u32, limit: L
     let body = BodyBox::new(habitus.radius, habitus.height);
     let Room { side, below, above } = reach.most;
     let past_feet = (side[0].max(side[1]) + body.radius).max(below).max(above + body.height);
+    let plant_past = side[0].max(side[1]) + body.radius + R_PLANT_MAX;
+    let far = past_feet.max(plant_past);
     #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "a chunk's edge in metres")]
     let held = STEP_REACH_CHUNKS * CHUNK_EDGE_METRES as i32 * METRE;
-    if past_feet > held {
+    if far > held {
         return Err(format!(
             "{kind}: its step reads {} m from its feet, past the {} m of chunk held around it",
-            f64::from(past_feet) / f64::from(METRE),
+            f64::from(far) / f64::from(METRE),
             held / METRE
         ));
     }

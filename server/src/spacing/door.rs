@@ -236,8 +236,8 @@ impl<G: facets::Ground> FacetDoorProbe<'_, G> {
             let floor_y = probe_y + down.moved;
             let walkable = match face {
                 Face::Facet(grows) => limit_holds(grows) && (allow_above_feet || floor_y <= feet_y),
-                Face::Cube(_) | Face::Cut => floor_y <= feet_y + if allow_above_feet { step_cap } else { 0 },
-                Face::Unread => false,
+                Face::Cube(_) | Face::Cut | Face::PlantTop => floor_y <= feet_y + if allow_above_feet { step_cap } else { 0 },
+                Face::PlantSide(_, _) | Face::Unread => false,
             };
             walkable && !cells.overlaps(&box_at(floor_y))
         };
@@ -300,8 +300,9 @@ impl<G: facets::Ground> DoorProbe for FacetDoorProbe<'_, G> {
         let down = self.cells.sweep(&moved_box, Axis::Y, -(need + 2));
         let rose = moved_box.low[1] + down.moved - cur.low[1];
         let bears = down.met.is_none_or(|face| match face {
-            Face::Cube(_) | Face::Cut | Face::Unread => true,
+            Face::Cube(_) | Face::Cut | Face::PlantTop | Face::Unread => true,
             Face::Facet(g) => limit_holds(g),
+            Face::PlantSide(_, _) => false,
         });
         !(rose <= need && bears)
     }

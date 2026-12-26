@@ -26,7 +26,9 @@ use crate::world::block::{AIR, Facing, MorkBlockId, MorkBlockTable};
 use crate::world::chunk::Blocks;
 use crate::world::coords::{CHUNK_EDGE_METRES, EDGE, VOXEL_METRES, local_xyz};
 use crate::world::ground;
+use crate::world::plants::{ColumnPlants, Plant, PlantKind, PlantRules, PlantShape};
 use crate::world::voxel::{PLAYER_WORK, Voxel};
+use crate::world::ColumnPos;
 
 const TICK_HZ: u32 = 30;
 const DT: f32 = 1.0 / TICK_HZ as f32;
@@ -67,6 +69,10 @@ struct FacetScene {
     free_shown_slots: Option<usize>,
     /// Chunks that already hold a shown slot in this scene.
     shown_chunks: BTreeSet<ChunkPos>,
+    /// Optional standing-plant rules and per-column plants/cold overrides for commit 3a tests.
+    plant_rules: Option<PlantRules>,
+    plant_columns: BTreeMap<ColumnPos, ColumnPlants>,
+    cold_plant_columns: BTreeSet<ColumnPos>,
     gap: Cell<bool>,
 }
 
@@ -128,6 +134,9 @@ impl FacetScene {
             queued_edits: BTreeMap::new(),
             free_shown_slots: None,
             shown_chunks: BTreeSet::new(),
+            plant_rules: None,
+            plant_columns: BTreeMap::new(),
+            cold_plant_columns: BTreeSet::new(),
             gap: Cell::new(false),
         }
     }
@@ -194,6 +203,17 @@ impl Ground for FacetScene {
             return None;
         }
         self.chunks.get(&at).map(|(cg, _)| cg)
+    }
+
+    fn plant_rules(&self) -> Option<&PlantRules> {
+        self.plant_rules.as_ref()
+    }
+
+    fn plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+        if self.cold_plant_columns.contains(&at) {
+            return None;
+        }
+        Some(self.plant_columns.get(&at).copied().unwrap_or(ColumnPlants::EMPTY))
     }
 }
 
@@ -274,6 +294,14 @@ impl Terrain for FacetScene {
 
     fn chunk_ground(&self, chunk: ChunkPos) -> Option<&ChunkGround> {
         <Self as Ground>::chunk(self, chunk)
+    }
+
+    fn plant_rules(&self) -> Option<&PlantRules> {
+        <Self as Ground>::plant_rules(self)
+    }
+
+    fn plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+        <Self as Ground>::plant_column(self, at)
     }
 
     fn for_each_queued_edit(&self, _include_loose: bool, visit: &mut dyn FnMut(VoxelPos)) {
@@ -1149,4 +1177,83 @@ fn multi_chunk_shown_slots_count_distinct_chunks_together_across_same_replay() {
     assert!(matches!(p_five.rebase(&base, START_TICK + 2, &r, &scene), Shown::Predicted(_)));
     assert_eq!(p_five.entry(1).and_then(|e| e.judgement), Some(Judgement::Landed));
     assert_eq!(p_five.entry(2).and_then(|e| e.judgement), Some(Judgement::Landed));
+}
+
+/// Rule 5b (`DESIGN-obstacles.md` commit 3a): when all voxel chunks around a player near a column
+/// seam are resident/current, a cold neighbouring plant column triggers `note_gap` (via both
+/// `holds_faceted_box` and `FacetedOverlaid::plant_column`) and falls back to authority instead of
+/// freezing or walking through a cross-seam rock. Once warm, client prediction agrees bit-for-bit
+/// with server `facets::step_actor` across the seam with zero corrections.
+#[test]
+fn cold_neighbour_plant_column_triggers_note_gap_and_warm_rock_predicts_cleanly() {
+    let habitus = player_habitus();
+    let r = rules(&habitus);
+    let mut scene = FacetScene::from_height([-1, 0, -1], [2, 1, 1], |_, _| 4.0);
+    let t = crate::content::Toughness { threshold: 8, durability: 100 };
+    scene.plant_rules = Some(PlantRules {
+        kinds: vec![PlantKind {
+            shape: PlantShape::Boulder,
+            radius_mm: 1_500,
+            height_mm: 1_800,
+            tree: false,
+            toughness: t,
+        }],
+        countries: Vec::new(),
+    });
+    // Cross-seam boulder owned by column (1, 0) at x = 8.5 m, z = 4.0 m (reaches to x = 7.0 m).
+    let mut col1 = ColumnPlants::EMPTY;
+    col1.plants[0] = Some(Plant { at: [8_500 * 512 / 1_000, 4_000 * 512 / 1_000], height: 2_000 * 512 / 1_000, steep: 0, kind: 0, large: true, look: 0 });
+    scene.plant_columns.insert(ColumnPos::new(1, 0), col1);
+
+    // Stand near column 0's eastern edge (x = 6.2 m, z = 4.0 m -> within R_PLANT_MAX + step reach of col 1).
+    let start = scene.stand_at(&habitus, [6.2, 5.0, 4.0]);
+    let base =
+        Base { tick: START_TICK, state: start, held: Held::default(), applied_seq: 0, refused_seq: 0, stalled_seq: 0 };
+
+    // Part A: mark column (1, 0) cold while every voxel chunk stays resident and current.
+    scene.cold_plant_columns.insert(ColumnPos::new(1, 0));
+
+    // A1: `FacetedOverlaid` directly sets `note_gap` during `step_actor`.
+    let builds = Builds::new();
+    let patched = PatchedGrounds::new();
+    scene.clear_gap();
+    let view = FacetedOverlaid { overlaid: Overlaid { terrain: &scene, builds: &builds }, patched: &patched, strict_ground: true };
+    let reach = Reach::of(&habitus, TICK_HZ, Limit::walk());
+    let mut cells = Cells::new(Limit::walk());
+    let _ = step_actor(&mut cells, &reach, &start, MoveInput { forward: 127, yaw: EAST, ..MoveInput::neutral() }, &view);
+    assert!(scene.gap(), "FacetedOverlaid::plant_column must call note_gap on cold neighbour column");
+
+    // A2: `Predictor::rebase` triggers `note_gap` and falls back to `Authority(Why::Missing)`.
+    let mut predictor = Predictor::new();
+    predictor.begin_world(8);
+    scene.clear_gap();
+    predictor.record(Sent {
+        seq: 1,
+        stamp: START_TICK + 1,
+        input: MoveInput { forward: 127, yaw: EAST, ..MoveInput::neutral() },
+        build: None,
+    });
+    assert_eq!(
+        predictor.rebase(&base, START_TICK + 1, &r, &scene),
+        Shown::Authority(Why::Missing),
+        "cold neighbouring plant column must trigger Authority(Why::Missing)"
+    );
+    assert!(scene.gap(), "Predictor must call note_gap when neighbouring plant column is cold");
+
+    // Part B: warm column (1, 0) -> lockstep client/server walk into the cross-seam boulder has
+    // zero prediction corrections and stops cleanly outside the boulder (`x <= 6.66 m`).
+    scene.cold_plant_columns.clear();
+    let mut harness = Harness::new(scene, start, habitus, 3, 2);
+    for step_idx in 1..=25u64 {
+        let input = MoveInput { forward: 127, yaw: EAST, ..MoveInput::neutral() };
+        harness.step_tick(START_TICK + step_idx, input, None);
+    }
+    let counts = harness.predictor.counts();
+    assert_eq!(counts.corrections, 0, "expected zero prediction corrections against cross-seam boulder: {counts:?}");
+    assert_eq!(counts.stalls, 0, "expected zero prediction stalls once column is warm: {counts:?}");
+    let end_x = MorkPosition::default().to(&harness.server_state.position)[0];
+    assert!(
+        end_x <= 6.66,
+        "player stopped outside cross-seam boulder (centre 8.5 m, R = 1.85 m -> max x 6.65 m), got {end_x}"
+    );
 }

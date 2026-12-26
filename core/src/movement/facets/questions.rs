@@ -120,6 +120,7 @@ struct Column {
     high_z: i32,
     fx: i32,
     fz: i32,
+    radius: i32,
     step_h: i64,
 }
 
@@ -139,7 +140,7 @@ impl Column {
             return None;
         }
         let step_h = i64::from(max_cells_y - 1) * i64::from(CELL) - 1;
-        Some(Self { chunk_x, chunk_z, low_x, high_x, low_z, high_z, fx, fz, step_h })
+        Some(Self { chunk_x, chunk_z, low_x, high_x, low_z, high_z, fx, fz, radius, step_h })
     }
 
     #[allow(clippy::cast_precision_loss, reason = "offset within a chunk is at most 2^23 units, exact in f32")]
@@ -167,7 +168,7 @@ impl Column {
             return false;
         }
         cells.confine(slab);
-        !cells.overlaps(&slab)
+        !cells.overlaps_actor(&slab, self.radius)
     }
 
     /// Sweeps the clear slab `[probe_y, probe_y + 1]` upward up to `target_top` and returns the highest clear Y.
@@ -192,7 +193,7 @@ impl Column {
                 break;
             }
             cells.confine(bounds);
-            let found = cells.sweep(&slab, Axis::Y, want);
+            let found = cells.sweep_actor(&slab, self.radius, Axis::Y, want);
             top += i64::from(found.moved);
             if found.met.is_some() {
                 break;
@@ -224,7 +225,7 @@ impl Column {
                 return (cur, Some(Face::Unread));
             }
             cells.confine(bounds);
-            let found = cells.sweep(&slab, Axis::Y, -want);
+            let found = cells.sweep_actor(&slab, self.radius, Axis::Y, -want);
             cur += i64::from(found.moved);
             if found.met.is_some() {
                 return (cur, found.met);
@@ -279,7 +280,7 @@ pub fn stand(
             return None;
         }
         if ceiling - floor >= height
-            && met != Some(Face::Unread)
+            && !matches!(met, Some(Face::Unread | Face::PlantSide(_, _)))
             && let Some(pos) = col.position(floor)
             && !overlaps(cells, habitus, &pos, ground)
             && rests_on(cells, reach, &pos, ground)

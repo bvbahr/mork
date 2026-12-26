@@ -23,8 +23,8 @@ use mork_core::content::{
 };
 use mork_core::movement::facets;
 use mork_core::movement::{
-    ActorState, MorkModeAdmission, MorkMovementMode, MoveInput, held_to_speeds, jump_clears_step, overlaps_solid, step,
-    step_seconds, stepping_mode, walking,
+    ActorState, Ladders, MorkModeAdmission, MorkMovementMode, MoveInput, held_to_speeds, jump_clears_step,
+    overlaps_solid, step, step_seconds, stepping_mode, walking,
 };
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
@@ -38,9 +38,10 @@ use mork_core::world::block::MorkBlockId;
 use mork_core::world::chunk::Blocks;
 use mork_core::world::codec::MAX_ENCODED_BYTES;
 use mork_core::world::cone::Beam;
+use mork_core::world::ground::MapSquares;
 use mork_core::world::light::{ActorBox, Body, SkyLevels};
 use mork_core::world::perception::{BodyLight, Verdict, Viewer};
-use mork_core::world::plants::PlantRemovalStore;
+use mork_core::world::plants::{ColumnPlants, PlantRemovalStore, PlantRules};
 use mork_core::world::sky::{ColumnEdit, MAX_HEIGHTS_BYTES, SkyStore, UNTOUCHED, encode_heights};
 use mork_core::world::slope::reach::StepBox;
 use mork_core::world::store::{Captured, ChunkState, ChunkStore, EditError, EditEvent};
@@ -501,6 +502,42 @@ impl Sim {
     /// What the watched mob's hunt was given each tick.
     pub(crate) fn senses_given(&self) -> &[Senses] {
         &self.tape.given
+    }
+}
+
+/// Zero-allocation faceted ground + standing plants view for player movement in [`Sim::step_player`].
+struct PlayerFacetGround<'a> {
+    residency: &'a Residency,
+    squares: Option<&'a MapSquares>,
+    rules: Option<&'a PlantRules>,
+    removals: &'a PlantRemovalStore,
+}
+
+impl facets::Ground for PlayerFacetGround<'_> {
+    fn chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
+        self.residency.chunk_ground(at)
+    }
+
+    fn plant_rules(&self) -> Option<&PlantRules> {
+        self.rules
+    }
+
+    fn plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+        if !at.in_chunk_world() {
+            return Some(ColumnPlants::EMPTY);
+        }
+        let (Some(squares), Some(rules)) = (self.squares, self.rules) else {
+            return Some(ColumnPlants::EMPTY);
+        };
+        let mask = self.removals.mask(at);
+        let sq = MapSquares::square_of(at.key());
+        squares.with_square(sq, |built| ColumnPlants::of(squares.map(), rules, &built.list, squares.seed(), at, mask))
+    }
+}
+
+impl Ladders for PlayerFacetGround<'_> {
+    fn ladder(&self, voxel: [i32; 3]) -> Option<mork_core::world::block::Facing> {
+        self.residency.ladder(voxel)
     }
 }
 
@@ -1953,6 +1990,8 @@ impl Sim {
                         &player_reach.expect("player has facet reach"),
                         &self.store,
                         &options.blocks,
+                        options.plants.as_deref(),
+                        Some(&self.plant_removals),
                     )
                 } else {
                     rejoin_state(left, options.habitus_table.player(), &self.store, &options.blocks)
@@ -1968,6 +2007,8 @@ impl Sim {
                         seat,
                         &self.store,
                         &options.blocks,
+                        options.plants.as_deref(),
+                        Some(&self.plant_removals),
                     )
                 } else {
                     spawn_state(players, options.habitus_table.player(), seat, &self.store, &options.blocks)
@@ -2175,14 +2216,14 @@ impl Sim {
         let asked = self.clients[seat].pilot.asked();
         let stepped = if self.store.worldgen().is_faceted() {
             let reach = self.facet_reaches[usize::from(kind)].expect("player kind has facet reach");
-            let mode = facets::stepping_mode(&mut self.facet_cells, habitus, &state, asked, &self.residency);
-            facets::step_actor(
-                &mut self.facet_cells,
-                &reach,
-                &ActorState { mode, ..state },
-                due.intent,
-                &self.residency,
-            )
+            let ground = PlayerFacetGround {
+                residency: &self.residency,
+                squares: shared.squares.as_ref(),
+                rules: shared.options.plants.as_deref(),
+                removals: &self.plant_removals,
+            };
+            let mode = facets::stepping_mode(&mut self.facet_cells, habitus, &state, asked, &ground);
+            facets::step_actor(&mut self.facet_cells, &reach, &ActorState { mode, ..state }, due.intent, &ground)
         } else {
             let mode = stepping_mode(habitus, &state, asked, &self.residency);
             step(habitus, self.step_seconds, &ActorState { mode, ..state }, due.intent, &self.residency)

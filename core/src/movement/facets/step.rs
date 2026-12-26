@@ -250,6 +250,9 @@ pub(super) struct Walker<'a, W, T = NoTops> {
     cells: &'a Cells,
     watch: &'a mut W,
     body: Aabb,
+    /// Explicit horizontal actor radius in grid units, kept fixed even when `body` is vertically
+    /// clipped or widened for ground sweeps.
+    radius: i32,
     tops: T,
     /// The box lies against a face under it that bears it by itself, so no sweep has to ask.
     rests: bool,
@@ -284,6 +287,7 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
             cells,
             watch,
             body,
+            radius: (body.high[0] - body.low[0]) / 2,
             tops,
             rests: false,
             asked: None,
@@ -420,7 +424,7 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
             self.rests = true;
             return Sweep { moved: 0, met: Some(Face::Unread) };
         }
-        let mut found = self.cells.sweep(&self.body, axis, by);
+        let mut found = self.cells.sweep_actor(&self.body, self.radius, axis, by);
         if with_tops
             && T::ACTIVE
             && axis == Axis::Y
@@ -484,8 +488,9 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
     /// Whether a face under a body bears it, whatever else is about.
     fn bears(&self, face: Face) -> bool {
         match face {
-            Face::Cube(_) | Face::Cut | Face::Unread => true,
+            Face::Cube(_) | Face::Cut | Face::PlantTop | Face::Unread => true,
             Face::Facet(grows) => self.cells.limit.holds(grows),
+            Face::PlantSide(_, _) => false,
         }
     }
 
@@ -795,6 +800,9 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
         let first = self.body.moved(Axis::X, x);
         let end = first.moved(Axis::Z, z);
         let into = [ahead(self.body, Axis::X, x), ahead(first, Axis::Z, z), ahead(end, Axis::Y, -drop)];
+        if self.cells.has_plant_in_footprint(&self.body, self.radius, across, [end.low[1] - drop, self.body.high[1]]) {
+            return None;
+        }
         if !self.cells.spend() {
             return Some(true);
         }
@@ -977,14 +985,31 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
 
     /// How far up to `need` the head of `body` gets along the way from `over.0` to `over.1` on `axis`.
     fn headroom(&mut self, body: Aabb, axis: Axis, over: (i32, i32), need: i32) -> Sweep {
+        if need == 0 {
+            return Sweep { moved: 0, met: None };
+        }
+        if !self.cells.spend() {
+            self.rests = true;
+            return Sweep { moved: 0, met: Some(Face::Unread) };
+        }
         let a = axis as usize;
         // The head's own layer: what is under it the way along has passed.
         let mut head = body;
         head.low[1] = head.high[1] - 1;
         head.low[a] += over.0.min(over.1);
         head.high[a] += over.0.max(over.1);
-        self.body = head;
-        self.go(Axis::Y, need)
+        let cx = i32::midpoint(body.low[0], body.high[0]);
+        let cz = i32::midpoint(body.low[2], body.high[2]);
+        let mut c0 = [cx, cz];
+        let mut c1 = [cx, cz];
+        let horiz = usize::from(axis == Axis::Z);
+        c0[horiz] += over.0;
+        c1[horiz] += over.1;
+        let found = self.cells.headroom_sweep(&head, self.radius, c0, c1, need);
+        self.watch.swept(self.why, &head, Axis::Y, need, found);
+        self.body = head.moved(Axis::Y, found.moved);
+        self.rests &= found.moved == 0;
+        found
     }
 
     /// Tries to step up over what blocked the walk along `axis`, at most once a tick. Returns how far along `axis` the
@@ -1006,8 +1031,11 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
         near.high[a] += stride.max(0);
         near.low[1] = from.low[1] - VOXEL;
         near.high[1] = from.low[1] + most.max(VOXEL) + 1;
-        // Natural ground has no step: where no nearby cell is marked, make neither sweeps nor level reads.
-        if !self.cells.marked(&near) {
+        // Natural ground has no step: where no nearby cell is marked and no flat-top rock lies
+        // within `step`, make neither sweeps nor level reads.
+        if !self.cells.marked(&near)
+            && !self.cells.has_plant_top(&from, self.radius, axis, stride, from.low[1], from.low[1] + step)
+        {
             return None;
         }
         let no = |walker: &mut Self, why: Refused| {
@@ -1045,11 +1073,15 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
         let Some((_, there)) = self.cells.levels(&over, || self.watch.asked()) else {
             return no(self, Refused::Unknown);
         };
-        let by_count = self.counts && there - here == 1 && (-1..=1).contains(&here) && rise < 2 * VOXEL;
+        let by_count = !matches!(on, Face::PlantTop)
+            && self.counts
+            && there - here == 1
+            && (-1..=1).contains(&here)
+            && rise < 2 * VOXEL;
         let by_height = if by_count {
             false
         } else {
-            let flat = |face: Face| matches!(face, Face::Cube(_) | Face::Cut);
+            let flat = |face: Face| matches!(face, Face::Cube(_) | Face::Cut | Face::PlantTop);
             rise <= step
                 && !(here <= 0 && there == 2)
                 && (flat(on)
@@ -1164,7 +1196,7 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
         let mut order = [0, 1];
         for round in 0..2 {
             let mut left = [0; 2];
-            let mut wall = None;
+            let mut wall: Option<[i32; 2]> = None;
             for i in order {
                 if walking && self.over() {
                     break;
@@ -1184,23 +1216,28 @@ impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
                 blocked[i] |= round == 0 && rest != 0 && met.is_some();
                 if rest != 0 {
                     match met {
-                        Some(Face::Facet(grows)) if grows[0] != 0 && grows[2] != 0 && walks => wall = Some(grows),
+                        Some(Face::Facet(grows)) if grows[0] != 0 && grows[2] != 0 && walks => {
+                            wall = Some([grows[0], grows[2]]);
+                        }
+                        Some(Face::PlantSide(_, [nx, nz])) if nx != 0 && nz != 0 && walks => {
+                            wall = Some([nx, nz]);
+                        }
                         None if self.over() => {}
                         _ => velocity[2 * i] = 0.0,
                     }
                 }
             }
-            let Some(grows) = wall else { break };
-            let (x, z) = (i64::from(grows[0]), i64::from(grows[2]));
+            let Some([wx, wz]) = wall else { break };
+            let (x, z) = (i128::from(wx), i128::from(wz));
             if round == 1 || self.over() {
                 break;
             }
-            let along = i64::from(left[1]) * x - i64::from(left[0]) * z;
+            let along = i128::from(left[1]) * x - i128::from(left[0]) * z;
             let square = x * x + z * z;
             way = [-z * along / square, x * along / square]
                 .map(|c| i32::try_from(c).expect("no more than the two that were left"));
-            // The axis that leads away from the facet goes first: the other is blocked until it has.
-            order = if i64::from(way[0]) * x < 0 { [0, 1] } else { [1, 0] };
+            // The axis that leads away from the face goes first: the other is blocked until it has.
+            order = if i128::from(way[0]) * x < 0 { [0, 1] } else { [1, 0] };
             walks = !loose;
         }
         (loose, blocked)
@@ -1213,6 +1250,12 @@ fn normal(face: Face, axis: Axis, up: bool) -> Normal {
         && grows != [0; 3]
     {
         return grows.map(|c| -c);
+    }
+    if let Face::PlantSide(_, [nx, nz]) = face
+        && (nx != 0 || nz != 0)
+        && axis != Axis::Y
+    {
+        return [-nx, 0, -nz];
     }
     let mut out = [0; 3];
     out[axis as usize] = if up { -1 } else { 1 };
@@ -1442,10 +1485,12 @@ pub(super) fn rests_with_ladders(
         && Walker::with_tops(cells, &mut (), body, RunTops::new(position.chunk, ground)).borne()
 }
 
-/// Whether the box of an actor of `habitus` at `position` overlaps the ground, or ground that is not held.
+/// Whether the box of an actor of `habitus` at `position` overlaps solid ground, a standing plant,
+/// or ground or a plant column that is not held.
 pub fn overlaps(cells: &mut Cells, habitus: &MorkHabitus, position: &MorkPosition, ground: &impl Ground) -> bool {
-    let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(position));
-    !gather(cells, ground, position.chunk, body) || cells.overlaps(&body)
+    let body_box = BodyBox::new(habitus.radius, habitus.height);
+    let body = body_box.at(feet_of(position));
+    !gather(cells, ground, position.chunk, body) || cells.overlaps_actor(&body, body_box.radius)
 }
 
 /// Steps one non-climbing tick (fly-through, flight, or walk with ladder tops). Does not reset `cells.sweeps`.

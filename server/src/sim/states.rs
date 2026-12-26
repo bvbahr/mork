@@ -68,8 +68,9 @@ fn limit_holds([x, y, z]: [i32; 3]) -> bool {
 
 fn face_bears(face: Face) -> bool {
     match face {
-        Face::Cube(_) | Face::Cut | Face::Unread => true,
+        Face::Cube(_) | Face::Cut | Face::PlantTop | Face::Unread => true,
         Face::Facet(grows) => limit_holds(grows),
+        Face::PlantSide(_, _) => false,
     }
 }
 
@@ -139,7 +140,7 @@ fn each_overlapping_faceted(
                         region.high[2].min((vz + 1) * VOXEL),
                     ],
                 };
-                if cells.overlaps(&clip) {
+                if cells.overlaps_ground(&clip) {
                     each(resolve_facet_voxel(ground, world_v));
                 }
             }
@@ -563,7 +564,7 @@ fn between_faceted_above(
                         search.high[2].min((vz + 1) * VOXEL),
                     ],
                 };
-                if !cells.overlaps(&clip) {
+                if !cells.overlaps_ground(&clip) {
                     continue;
                 }
                 found_layer = true;

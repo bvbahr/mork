@@ -1794,8 +1794,17 @@ impl CoreApi {
         let replica = self.replica.as_ref().expect("checked above");
         let rules = self.walking.rules(&content.habitus, tick_hz);
         let bystanders = Bystanders::of(self.told.as_ref(), &content.habitus, self.view.player_actor);
-        let terrain = ReplicaTerrain::new(replica, &content.blocks, &bystanders);
+        let terrain = ReplicaTerrain::with_plants(
+            replica,
+            &content.blocks,
+            &bystanders,
+            self.squares.as_ref(),
+            self.actors.plants().map(Arc::as_ref),
+        );
         let showing = rules.and_then(|rules| self.walking.extend(tick, &rules, &terrain));
+        if self.squares.as_ref().is_some_and(MapSquares::has_queued) {
+            self.pool.wake_squares();
+        }
         if let Some((strike_seq, kind)) = self.walking.take_strike() {
             self.actors.start_own_action(kind, strike_seq);
         }
@@ -2783,8 +2792,17 @@ impl CoreApi {
                 return;
             };
             let bystanders = Bystanders::of(self.told.as_ref(), &content.habitus, self.view.player_actor);
-            let terrain = ReplicaTerrain::new(replica, &content.blocks, &bystanders);
+            let terrain = ReplicaTerrain::with_plants(
+                replica,
+                &content.blocks,
+                &bystanders,
+                self.squares.as_ref(),
+                self.actors.plants().map(Arc::as_ref),
+            );
             let showing = self.walking.heard(&header, told, &rules, &terrain);
+            if self.squares.as_ref().is_some_and(MapSquares::has_queued) {
+                self.pool.wake_squares();
+            }
             if let Some((strike_seq, kind)) = self.walking.take_strike() {
                 self.actors.start_own_action(kind, strike_seq);
             }

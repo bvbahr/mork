@@ -1850,7 +1850,14 @@ fn faceted_multi_voxel_dig_and_bash_clear_owned_slivers_atomically() {
         grounded: true,
         ..ActorState::default()
     };
-    let rescued = crate::actors::rejoin_state_faceted(trapped, &player_reach, &arena.sim.store, &options.blocks);
+    let rescued = crate::actors::rejoin_state_faceted(
+        trapped,
+        &player_reach,
+        &arena.sim.store,
+        &options.blocks,
+        options.plants.as_deref(),
+        Some(&arena.sim.plant_removals),
+    );
     let mut cells = mork_core::movement::facets::Cells::new(player_reach.limit());
     assert!(
         !mork_core::movement::facets::overlaps_solid(
