@@ -28,14 +28,14 @@ Out: hordes that walk (step 3); a count of looks that outlives a restart.
 - The pass runs on the simulation's thread and allocates nothing (D-PSG42SGCEEZ762OS).
 
 ## Next
-On main as soon as its gate's run is through. Then the reference machine's timing (0.1 ms and 0.2 ms), and the demo server afresh, so that the owner can leave a horde, wait a minute and come back to it.
+The owner tries it on the demo server: leave a horde, wait a minute, come back to as many as they left. Then finalize and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criteria 1 and 2, at 1eb86b9cd (the same code as d35832a76, which has main merged in): 13 tests in server/src/sim/herds/fold_tests.rs, each seen to fail with its rule taken out. The sum holds on every tick over out, in and out again; at every fold the horde it joins lies outside every player's reach for coming out.
 - On a live server of the set demo-hordes the headless client walked out, back past the start and waited 68 s: 48 came out, 48 folded into their own horde, none stayed live.
 - d35832a76: check 13 s, analysis 23 s, and the counted suite run on the measuring host 136 s of 158, other processes 3.0 %.
-- The bench on the busy build host, for its order of size only: looks without a fold 0.029 ms, the most folds a tick allows 0.059 and 0.063 ms, at the 99th percentile. The reference machine's run is queued behind another project's.
+- Criterion on cost, on the reference machine at d35832a76, 2,000 ticks a case, 99th percentile: with a full table and nobody folding 0.039 ms and with nobody to look at 0.005 ms, of 0.1 allowed; on ticks on which the most fold that can 0.045 ms, and 0.053 ms where a line is replaced, of 0.2; the cases of coming out 0.087 to 0.130 ms, of 0.5.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
