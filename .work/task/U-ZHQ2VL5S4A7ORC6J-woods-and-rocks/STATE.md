@@ -35,12 +35,12 @@ Out:
 - A zombie walks straight at what has its attention and finds no way round (D-4CAVBY52XNUR55NB).
 
 ## Next
-DESIGN.md holds the second round's lists, the owner's answers (section 7), the mended round-3 rule (steep-ground crag rocks, unblended rocks/dead/treeline with a ±15 m cell-local border offset, independent `dead` bits matching round-2 interior shares, unlifted slope crowns, fixed salts `900–903`), fresh 8-seed counts across all three rounds, the exact rule on the shelf (`woods-and-rocks/rule.rs.txt`), and the 5-step build order and persistent world contract (section 8).
+Piece 1 of `DESIGN-obstacles.md` stands on this branch and can be played: `mise run play-new-ground --fresh wood`, or `--fresh crags`. Trees and boulders stop players and zombies, near and far, are struck and felled by both, and stay felled. A struck one shows it by a patch of bare wood or fresh stone that grows with the damage.
 
-**The check of the third round did not close** (`woods-and-rocks/round-3-check.md`). It agrees with the rule. What it found open is in the trial's counting tool, and two gates that section 8 had lost, which are back. There is no further round on the trial: what the tool leaves unproven is a test of the generator's own code in section 8, step 2, with the same marks.
-
-1. `DESIGN-obstacles.md` is reviewed, mended and checked, and the check's last sentences are in it: its first piece may be built once the horde's lead has read the section written for them. It stands on the new ground, so it is built on `task/new-ground` after main has come into it.
-2. The owner has the third round's pictures beside the second's (`woods-and-rocks/round-3/`). Unless they object, `MORK_LOOK_WOOD=round3` becomes the trial's default with the next change to it.
+1. The owner walks in it and strikes something. One fix round on what that shows. Open questions for them: is it right that an ordinary zombie breaks a boulder but no brick wall, and that only a player's own blows mark a plant.
+2. `task/horde-on-facets` builds on this branch's tip (hordes that come out in a house, a tunnel or a wood); its diff comes into this branch once reviewed. It wants one more test here: a horde over a wood, no member overlapping a plant.
+3. `task/building-plans` takes this branch in, so that trees and houses stand in one world.
+4. The list below, then piece 2 of `DESIGN-obstacles.md`, before main.
 
 ## Before main
 - B5: the seam test picks any tree instead of specifically testing a tree astride a chunk/column seam.
