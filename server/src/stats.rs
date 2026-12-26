@@ -239,6 +239,10 @@ pub struct HerdStats {
     /// Live herded mobs farther than `join_radius_m` from their herd's place, as of the tick's
     /// herd pass (before mobs step).
     pub far_from_herd: u32,
+    /// Active herds currently moving toward a trip goal (`rest_ticks == 0`).
+    pub travelling: u32,
+    /// Trips finished by herds since the server started.
+    pub trips_completed: u64,
     /// Folded members currently in herds within unfolding reach of a player.
     pub waiting: u32,
     /// Active herds currently within unfolding reach of a player with folded members.
@@ -662,7 +666,8 @@ impl ServerStats {
         )
     }
 
-    /// Herd table counts, unfolding refusals and folding totals, as the stop's line gives them.
+    /// Herd table counts, travel activity, unfolding refusals and folding totals, as the stop's
+    /// line gives them.
     fn fmt_herds(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let h = &self.herds;
         let r = &h.refused;
@@ -670,13 +675,16 @@ impl ServerStats {
         let sl = &h.stayed_live;
         writeln!(
             f,
-            "herds: {} lines, {} folded, {} live ({} far); waiting {} ({} lines), longest wait {} ticks; \
+            "herds: {} lines, {} folded, {} live ({} far); travelling {} ({} trips); \
+             waiting {} ({} lines), longest wait {} ticks; \
              unfolded {} ({} wide); refused: player {} body {} changed {} no ground {} in block {} reads {} \
              no slot {}; folded {} (own {} near {} new {}); stayed live {} (no line {} no room {})",
             h.herds,
             h.folded,
             h.live,
             h.far_from_herd,
+            h.travelling,
+            h.trips_completed,
             h.waiting,
             h.waiting_herds,
             h.longest_wait_ticks,

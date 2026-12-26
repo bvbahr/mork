@@ -4555,15 +4555,15 @@ mod actors_pump {
     }
 }
 
-/// The herd pass alone (`Sim::step_herds`) on the base content's unmodified worldgen, over six
-/// cases: quiet (64 herds, 8 players, nobody near any), looks with 504 live mobs and nobody
-/// folding, max folds in one tick (18 of 504 mobs folding with a full 64-line scan each), cold
-/// ground with spots far apart, blocked ground spending all voxel reads every tick, and every try
-/// refused before its first read with 1,024 edited chunks and 504 bodies in the world. Prints each
-/// case's thread-CPU p50, p99 and worst beside its ticks, looks, folds, tries, reads and
-/// placements, asserting each case did the work it is for and made zero allocations; times are
-/// judged on the reference machine, not here. Run alone through `scripts/world.sh`:
-/// `--ignored --exact herd_unfold::bench`.
+/// The herd pass alone (`Sim::step_herds`) on the base content's unmodified worldgen, over seven
+/// cases: quiet (64 herds, 8 players, nobody near any), looks with 64 travelling herds, 504 live
+/// mobs and nobody folding, max folds in one tick (18 of 504 mobs folding with a full 64-line scan
+/// each), fold replacing emptied lines, cold ground with spots far apart, blocked ground spending
+/// all voxel reads every tick, and every try refused before its first read with 1,024 edited
+/// chunks and 504 bodies in the world. Prints each case's thread-CPU p50, p99 and worst beside its
+/// ticks, looks, folds, tries, reads and placements, asserting each case did the work it is for
+/// and made zero allocations; times are judged on the reference machine, not here. Run alone
+/// through `scripts/world.sh`: `--ignored --exact herd_unfold::bench`.
 mod herd_unfold {
     use mork_core::content::{
         HerdSeed, HerdSeedPlace, HerdSeedPlacement, ServerConfig, ServerHerdsContent, SharedContent,
@@ -4750,12 +4750,17 @@ mod herd_unfold {
             let offset_x = i32::try_from(m % 10).expect("fits");
             bench.spawn_herded_mob(kind, m % HERDS, last_player_x + offset_x, 20);
         }
+        // Start all 64 herds on drawn trips >= 100 m long (6,000+ ticks at 0.5 m/s) so every herd
+        // takes a straight-line travel step on every warmup and timed tick while staying far past
+        // unfold reach from all 8 players.
+        bench.start_all_travelling(100);
         assert_eq!(bench.herd_count(), HERDS);
         assert_eq!(bench.live_actors(), PLAYERS + FOLD_MOBS);
 
         for _ in 0..WARMUP_TICKS {
             let _ = bench.step_herds();
         }
+        let places_before: Vec<(i64, i64)> = (0..HERDS).map(|i| bench.herd_place(i)).collect();
         let before = bench.stats().refused;
         let mut each = Vec::with_capacity(TIMED_TICKS as usize);
         let (mut looked, mut folded, mut tries, mut reads, mut placed, mut allocs) = (0, 0, 0, 0, 0, 0_u64);
@@ -4797,6 +4802,16 @@ mod herd_unfold {
         assert_eq!(reads, 0, "looks_no_fold must read no voxels");
         assert_eq!(placed, 0, "looks_no_fold must place no mobs");
         assert_eq!(after.folds.total(), 0);
+        assert_eq!(after.travelling, u32::try_from(HERDS).expect("fits"), "all 64 herds must travel throughout");
+        for (idx, &(x0, z0)) in places_before.iter().enumerate() {
+            let (x1, z1) = bench.herd_place(idx);
+            let dx = i128::from(x1 - x0);
+            let dz = i128::from(z1 - z0);
+            assert!(
+                dx * dx + dz * dz >= 30_000_000_i128 * 30_000_000_i128,
+                "herd {idx} did not advance across timed window"
+            );
+        }
         assert_eq!(after.live, u32::try_from(FOLD_MOBS).expect("fits"));
         assert_eq!(after.far_from_herd, u32::try_from(FOLD_MOBS).expect("fits"));
     }

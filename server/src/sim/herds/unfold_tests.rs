@@ -42,7 +42,7 @@ pub(super) const FLAT_STAND_Y: i32 = FLAT_FLOOR_Y + 1;
 const FLAT_REACH_VOXELS: i32 = 512;
 
 /// Replaces one JSON file inside `base`'s shared content payload.
-fn patch_shared_payload(
+pub(super) fn patch_shared_payload(
     base: &SharedContent,
     file_index: usize,
     patch: impl FnOnce(&mut serde_json::Value),

@@ -267,13 +267,14 @@ impl Sim {
         (active_bits, active_count)
     }
 
-    /// Runs the tick's herd pass: once-a-second folding looks and folds first, then wait/quiet
-    /// updates and round-robin unfolding within the tick's try and read limits, then publishes
-    /// updated herd stats.
+    /// Runs the tick's herd pass: travel steps for every herd first, then once-a-second folding
+    /// looks and folds, then wait/quiet updates and round-robin unfolding within the tick's try
+    /// and read limits, then publishes updated herd stats.
     pub(crate) fn step_herds(&mut self, shared: &Shared) -> UnfoldTick {
         let Some(limits) = self.herds.as_ref().map(|herds| herds.limits) else {
             return UnfoldTick::default();
         };
+        self.step_travel(shared);
         let players = PlayerPositions::gather(&self.actors, shared.options.habitus_table.player_kind());
         let fold_out = self.step_fold(shared, &players, limits);
         let params = UnfoldParams::new(shared, &limits);

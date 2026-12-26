@@ -483,6 +483,7 @@ impl Sim {
                         way,
                         habitus,
                         hunt,
+                        self.herds.as_ref(),
                         &state,
                         self.step_seconds,
                         shared.options.content.tick_hz,

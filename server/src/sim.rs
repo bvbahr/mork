@@ -1220,7 +1220,7 @@ impl Sim {
     ) -> (MoveInput, Option<Target>) {
         let tick_hz = shared.options.content.tick_hz;
         let arrive_m = || shared.options.hunt_table.of(kind).expect("a mob with hunt state hunts").arrive_m;
-        let Mob { hunt, wander, .. } = self.mobs.get_mut(handle).expect("mob exists");
+        let Mob { hunt, wander, herd, .. } = self.mobs.get_mut(handle).expect("mob exists");
         // A mob that does not hunt is given no senses to act on, and only wanders or stands.
         let intent = if let Some(hunt) = hunt.as_mut()
             && let Some(sight) = senses.seen
@@ -1286,7 +1286,10 @@ impl Sim {
             let straight = steer_towards(&state.position, &noise.place, arrive_m(), state.yaw);
             routed(&mut self.navigation, &self.residency, kind, handle.id, state).unwrap_or(straight)
         } else if let Some(wander) = wander {
-            wander.step_intent(&state.position, state.yaw, tick_hz)
+            let herds = self.herds.as_ref();
+            let mob_herd = *herd;
+            wander
+                .step_intent(&state.position, state.yaw, tick_hz, || herds.and_then(|herds| herds.anchor_of(mob_herd?)))
         } else {
             MoveInput { yaw: state.yaw, ..MoveInput::default() }
         };

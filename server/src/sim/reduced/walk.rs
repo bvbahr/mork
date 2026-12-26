@@ -17,6 +17,7 @@ use super::{ASK_AGAIN_TICKS, Ground};
 use crate::actors::ActorHandle;
 use crate::mobs::{Allowance, Mob, Tier, WAY_TICKS, WanderPhase, Way, WayEnd, steer_towards, yaw_from_radians};
 use crate::sim::Sim;
+use crate::sim::herds::Herds;
 
 /// Where a mob is walking to and how fast.
 struct Heading {
@@ -85,6 +86,7 @@ fn heading(
     mob: &mut Mob,
     habitus: &MorkHabitus,
     hunt: Option<HuntContent>,
+    herds: Option<&Herds>,
     at: &MorkPosition,
     dt: f32,
     tick_hz: u32,
@@ -94,8 +96,9 @@ fn heading(
         let arrives = hunt.expect("a mob with a target hunts").arrive_m;
         return Some(Heading { goal: target.last_seen, pace, arrives, ticks: WAY_TICKS, leg: false });
     }
+    let mob_herd = mob.herd;
     let wander = mob.wander.as_mut()?;
-    let goal = wander.leg(at, tick_hz)?;
+    let goal = wander.leg(at, tick_hz, || herds.and_then(|herds| herds.anchor_of(mob_herd?)))?;
     let WanderPhase::Walking { ticks_left, .. } = wander.phase else { return None };
     // The tick its time is up on is walked too.
     let ticks = usize::try_from(ticks_left.saturating_add(1)).unwrap_or(usize::MAX);
@@ -109,12 +112,13 @@ pub(super) fn clear(
     way: &mut Way,
     habitus: &MorkHabitus,
     hunt: Option<HuntContent>,
+    herds: Option<&Herds>,
     state: &ActorState,
     dt: f32,
     tick_hz: u32,
     ground: &Ground<'_>,
 ) -> u64 {
-    let Some(heading) = heading(mob, habitus, hunt, &state.position, dt, tick_hz) else {
+    let Some(heading) = heading(mob, habitus, hunt, herds, &state.position, dt, tick_hz) else {
         // A pause ends with a turn, so that it lasts the ticks it says.
         return match mob.wander.map(|wander| wander.phase) {
             Some(WanderPhase::Paused { ticks_left }) if mob.target().is_none() => ticks_left.clamp(1, ASK_AGAIN_TICKS),
