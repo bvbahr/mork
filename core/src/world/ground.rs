@@ -320,12 +320,87 @@ impl EntranceAccess {
     }
 }
 
+/// Fixed-capacity inline list of exterior entrance accesses for one [`BuiltBuilding`], mirroring
+/// [`super::buildings::EntranceList`] so square placement allocates nothing inside its loops.
+#[derive(Clone, Copy)]
+pub struct AccessList {
+    items: [EntranceAccess; MAX_EXTERIOR_ENTRANCES],
+    len: u8,
+}
+
+impl AccessList {
+    pub const EMPTY: Self = Self { items: [EntranceAccess::EMPTY; MAX_EXTERIOR_ENTRANCES], len: 0 };
+
+    pub fn push(&mut self, access: EntranceAccess) {
+        let idx = usize::from(self.len);
+        assert!(idx < MAX_EXTERIOR_ENTRANCES, "entrance access count exceeds MAX_EXTERIOR_ENTRANCES");
+        self.items[idx] = access;
+        self.len += 1;
+    }
+
+    #[must_use]
+    pub fn from_slice(slice: &[EntranceAccess]) -> Self {
+        let mut out = Self::EMPTY;
+        for &access in slice {
+            out.push(access);
+        }
+        out
+    }
+
+    #[must_use]
+    pub fn as_slice(&self) -> &[EntranceAccess] {
+        &self.items[..usize::from(self.len)]
+    }
+
+    #[must_use]
+    pub fn as_mut_slice(&mut self) -> &mut [EntranceAccess] {
+        &mut self.items[..usize::from(self.len)]
+    }
+}
+
+impl std::ops::Deref for AccessList {
+    type Target = [EntranceAccess];
+
+    fn deref(&self) -> &Self::Target {
+        self.as_slice()
+    }
+}
+
+impl std::ops::DerefMut for AccessList {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.as_mut_slice()
+    }
+}
+
+impl<'a> IntoIterator for &'a AccessList {
+    type Item = &'a EntranceAccess;
+    type IntoIter = std::slice::Iter<'a, EntranceAccess>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
+    }
+}
+
+impl PartialEq for AccessList {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for AccessList {}
+
+impl fmt::Debug for AccessList {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.as_slice()).finish()
+    }
+}
+
 /// One placed building in a built map square: its compact [`PlacedBuilding`] paired with the
 /// exterior landing/step accesses for its ground-storey entrances and their combined 3D envelope.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BuiltBuilding {
     pub placed: PlacedBuilding,
-    pub accesses: Vec<EntranceAccess>,
+    pub accesses: AccessList,
     /// Inclusive lower world `[x, y, z]` bound covering walls, overhang, max foundation, landings, and steps.
     pub bounds_min: [i32; 3],
     /// Exclusive upper world `[x, y, z]` bound covering roof peak, landings, and steps.
@@ -335,7 +410,7 @@ pub struct BuiltBuilding {
 impl BuiltBuilding {
     /// Builds a placed building and computes the tight 3D envelope covering both `placed` and `accesses`.
     #[must_use]
-    pub fn new(placed: PlacedBuilding, accesses: Vec<EntranceAccess>) -> Self {
+    pub fn new(placed: PlacedBuilding, accesses: AccessList) -> Self {
         let mut bounds_min = placed.bounds_min();
         let mut bounds_max = placed.bounds_max();
         for access in &accesses {
@@ -1048,7 +1123,8 @@ pub(crate) struct PlacementStats {
     pub given_up: usize,
     pub flat: usize,
     pub one_step: usize,
-    pub multi_step: usize,
+    pub two_steps: usize,
+    pub three_plus_steps: usize,
 }
 
 impl PlacementStats {
@@ -1057,7 +1133,8 @@ impl PlacementStats {
         match max_strips {
             0..=2 => self.flat += 1,
             3 => self.one_step += 1,
-            _ => self.multi_step += 1,
+            4 => self.two_steps += 1,
+            _ => self.three_plus_steps += 1,
         }
     }
 }
@@ -1110,6 +1187,26 @@ const fn strip_voxel(outward: Dir, wall: i32, strip: i32, lat: i32) -> (i32, i32
         Dir::Px => (wall + strip, lat),
         Dir::Nx => (wall - strip, lat),
     }
+}
+
+/// Checks whether natural ground at voxel `(lx, lz)` inside a 2 m cell with corners `c_feet`
+/// clears a landing or step tread at `walk_y` (including the 1-voxel margin on each side):
+/// natural ground may not stand higher than one step (`0.5 m` = `1` voxel) over the tread, the
+/// cell may not be steeper than `Limit::walk()`, and no road bore may cut the vertical band.
+fn step_margin_ground_clears(c_feet: &[Foot; 4], lx: usize, lz: usize, walk_y: i32, max_drop: i32) -> bool {
+    if cell_max_slope_sq(c_feet.map(|f| f.ground)) > WALK_LIMIT_SQ {
+        return false;
+    }
+    if feet_bore_cuts_range(c_feet, walk_y - max_drop, walk_y + STEP_HEADROOM) {
+        return false;
+    }
+    let max_g4 = (i64::from(walk_y) + 1) * 4 * Q;
+    for (ox_c, oz_c) in [(0_i64, 0_i64), (1, 0), (0, 1), (1, 1)] {
+        if unbored_corner_g4(c_feet, lx as i64 + ox_c, lz as i64 + oz_c) > max_g4 {
+            return false;
+        }
+    }
+    true
 }
 
 /// Checks every 2 m lattice node under footprint `[ox..ox+out_w) × [oz..oz+out_d)` and its 1-node
@@ -1365,8 +1462,10 @@ impl<'a> PlacementCtx<'a> {
             return None;
         }
 
-        // 1. Landing and steps (`s = 1..=strip_count`): foundation reach, no bore cut, no road
-        //    tread, nothing solid of `placed`, and standing headroom across `[lat_min-1..lat_max+1)`.
+        // 1. Landing and steps (`s = 1..=strip_count`): foundation reach on the tread, natural
+        //    ground at most one step (0.5 m) above the tread with walkable slope and no bore cut,
+        //    no road tread, nothing solid of `placed`, and standing headroom across
+        //    `[lat_min-1..lat_max+1)`.
         let max_step_drop = MAX_FOUNDATION_DROP.min(1 + i32::from(access.foundation_max_depth));
         for s in 1..=(strip_count as i32) {
             let idx = (s - 1) as usize;
@@ -1379,15 +1478,13 @@ impl<'a> PlacementCtx<'a> {
                 if self.on_road_tread(wx, wz) {
                     return None;
                 }
-                let (c_feet, _, _) = self.cell_feet_for_voxel(wx, wz);
+                let (c_feet, lx, lz) = self.cell_feet_for_voxel(wx, wz);
                 let low_g = cell_low_ground_y(&c_feet);
-                if lat >= lat_min && lat < lat_max {
-                    if low_g < walk_y - max_step_drop {
-                        return None;
-                    }
-                    if feet_bore_cuts_range(&c_feet, walk_y - max_step_drop, walk_y + STEP_HEADROOM) {
-                        return None;
-                    }
+                if lat >= lat_min && lat < lat_max && low_g < walk_y - max_step_drop {
+                    return None;
+                }
+                if !step_margin_ground_clears(&c_feet, lx, lz, walk_y, max_step_drop) {
+                    return None;
                 }
                 for wy in walk_y..clear_top {
                     if self
@@ -1531,15 +1628,14 @@ impl<'a> PlacementCtx<'a> {
             return None;
         }
 
-        let mut access_buf = [EntranceAccess::EMPTY; MAX_EXTERIOR_ENTRANCES];
-        let mut access_len = 0usize;
+        let mut accesses = AccessList::EMPTY;
         for e in &spec.entrances {
             let access = self.build_access_one(&placed, spec, e)?;
             let amin = access.bounds_min();
             let amax = access.bounds_max();
             let (smin, smax) = access.strip_bounds_xz();
             // Two entrances on the same building must not collide in their strips or steps.
-            for prev in &access_buf[..access_len] {
+            for prev in &accesses {
                 let pmin = prev.bounds_min();
                 let pmax = prev.bounds_max();
                 let (psmin, psmax) = prev.strip_bounds_xz();
@@ -1553,8 +1649,7 @@ impl<'a> PlacementCtx<'a> {
                 bounds_min[axis] = bounds_min[axis].min(amin[axis]);
                 bounds_max[axis] = bounds_max[axis].max(amax[axis]);
             }
-            access_buf[access_len] = access;
-            access_len += 1;
+            accesses.push(access);
         }
 
         if !self.fits_bounds_in_square_and_world(bounds_min, bounds_max) {
@@ -1573,7 +1668,7 @@ impl<'a> PlacementCtx<'a> {
             }
             let ob_min = [other.bounds_min[0], other.bounds_min[2]];
             let ob_max = [other.bounds_max[0], other.bounds_max[2]];
-            if access_buf[..access_len].iter().any(|a| {
+            if accesses.iter().any(|a| {
                 let (smin, smax) = a.strip_bounds_xz();
                 boxes_overlap_xz(smin, smax, ob_min, ob_max)
             }) {
@@ -1592,7 +1687,6 @@ impl<'a> PlacementCtx<'a> {
             return None;
         }
 
-        let accesses = access_buf[..access_len].to_vec();
         self.stats.record_placed(&accesses);
         Some(BuiltBuilding { placed, accesses, bounds_min, bounds_max })
     }
@@ -3271,7 +3365,8 @@ mod tests {
         let mut entrances_checked = 0usize;
         let mut total_flat = 0usize;
         let mut total_one_step = 0usize;
-        let mut total_multi_step = 0usize;
+        let mut total_two_steps = 0usize;
+        let mut total_three_plus_steps = 0usize;
         let mut total_given_up = 0usize;
         let mut sabotage_sample: Option<(i64, u64, Square, BuiltBuilding, usize)> = None;
 
@@ -3294,26 +3389,27 @@ mod tests {
                     "every attempted plot is either placed or counted as given up ({sq:?})"
                 );
                 assert_eq!(
-                    stats.flat + stats.one_step + stats.multi_step,
+                    stats.flat + stats.one_step + stats.two_steps + stats.three_plus_steps,
                     buildings.len(),
                     "step buckets partition placed buildings ({sq:?})"
                 );
                 total_flat += stats.flat;
                 total_one_step += stats.one_step;
-                total_multi_step += stats.multi_step;
+                total_two_steps += stats.two_steps;
+                total_three_plus_steps += stats.three_plus_steps;
                 total_given_up += stats.given_up;
 
                 for b in &buildings {
                     buildings_checked += 1;
                     assert!(!b.accesses.is_empty(), "every placed building has at least one exterior entrance");
                     for (acc_idx, access) in b.accesses.iter().enumerate() {
-                        if access.strip_count >= 4 {
+                        if access.strip_count >= 3 {
                             let (sx, sz) =
                                 strip_voxel(access.outward, access.wall, 3, (access.lat_min + access.lat_max) / 2);
                             let (c_feet, lx, lz) = column_feet(&map, &list, seed, sx, sz);
                             let (_, g8) = column_surface_bounds(&c_feet, lx, lz);
                             let jump_q = (g8.div_euclid(8) - i64::from(access.floor_y) * Q).abs();
-                            if sabotage_sample.as_ref().is_none_or(|best| jump_q > best.0) {
+                            if jump_q > Q + Q / 4 && sabotage_sample.as_ref().is_none_or(|best| jump_q > best.0) {
                                 sabotage_sample = Some((jump_q, seed, sq, b.clone(), acc_idx));
                             }
                         }
@@ -3368,62 +3464,72 @@ mod tests {
         }
         assert!(
             buildings_checked >= 150,
-            "expected >= 150 placed buildings across seeds, got {buildings_checked} (flat={total_flat}, 1-step={total_one_step}, 2+-step={total_multi_step}, given_up={total_given_up})"
+            "expected >= 150 placed buildings across seeds, got {buildings_checked} (flat={total_flat}, 1-step={total_one_step}, 2-step={total_two_steps}, 3+-step={total_three_plus_steps}, given_up={total_given_up})"
         );
         assert!(entrances_checked >= buildings_checked, "expected every building entrance checked");
         assert!(total_one_step > 0, "expected placed buildings standing on 1 step (got 0)");
-        assert!(total_multi_step > 0, "expected placed buildings standing on 2+ steps (got 0)");
+        assert!(total_two_steps > 0, "expected placed buildings standing on 2 steps (got 0)");
+        assert!(total_three_plus_steps > 0, "expected placed buildings standing on 3+ steps (got 0)");
         assert!(total_given_up > 0, "expected some unbuildable plots counted in given_up (got 0)");
 
-        // Sabotage check 1 (real map): stripping steps off the deepest stepped entrance fails walking
-        // when the unstepped jump exceeds step height.
-        let (sab_jump, sab_seed, sab_sq, mut sab_building, sab_idx) =
-            sabotage_sample.expect("found a multi-step entrance across sample squares");
-        if sab_jump > Q + Q / 4 {
-            sab_building.accesses[sab_idx].strip_count = 2;
-            let sab_target = target_from_access(&sab_building.accesses[sab_idx]);
-            let sab_squares = MapSquares::new(map.clone(), sab_seed);
-            sab_squares.warm(sab_sq);
-            let sab_list = sab_squares.with_square(sab_sq, |b| b.list.clone()).expect("warm");
-            let sab_built = BuiltSquare { list: sab_list, buildings: vec![sab_building] };
-            let mut sab_cache = ChunkGroundMap(BTreeMap::new());
-            let mut scratch = air();
-            let (dx, dz) = sab_target.outward.delta();
-            let reach_out = sab_target.strip_count + 3;
-            let x0 = sab_target.opening_min[0]
-                .min(sab_target.opening_min[0] + dx * reach_out)
-                .min(sab_target.opening_min[0] - dx * 2)
-                - 6;
-            let x1 = (sab_target.opening_max[0] - 1)
-                .max(sab_target.opening_max[0] - 1 + dx * reach_out)
-                .max(sab_target.opening_max[0] - 1 - dx * 2)
-                + 6;
-            let z0 = sab_target.opening_min[1]
-                .min(sab_target.opening_min[1] + dz * reach_out)
-                .min(sab_target.opening_min[1] - dz * 2)
-                - 6;
-            let z1 = (sab_target.opening_max[1] - 1)
-                .max(sab_target.opening_max[1] - 1 + dz * reach_out)
-                .max(sab_target.opening_max[1] - 1 - dz * 2)
-                + 6;
-            let y0 = (sab_target.floor_y.min(sab_target.outside_y) - 6).max(MIN_Y);
-            let y1 = (sab_target.floor_y.max(sab_target.outside_y) + 10).min(MAX_Y - 1);
-            for cy in y0.div_euclid(edge)..=y1.div_euclid(edge) {
-                for cz in z0.div_euclid(edge)..=z1.div_euclid(edge) {
-                    for cx in x0.div_euclid(edge)..=x1.div_euclid(edge) {
-                        let pos = ChunkPos::new(cx, cy, cz);
-                        if pos.in_world() && MapSquares::square_of(pos) == sab_sq {
-                            let g = generate_map_chunk(&wg, &table, &map, &sab_built, sab_seed, pos, &mut scratch);
-                            sab_cache.0.insert(pos, g);
-                        }
+        // Sabotage check 1 (real map): unconditionally strip steps off the steepest real-map
+        // entrance whose unstepped jump exceeds 1.25 voxels — never skips itself.
+        let (sab_jump, sab_seed, sab_sq, mut sab_building, sab_idx) = sabotage_sample
+            .expect("sample must include a stepped entrance with unstepped jump > 1.25 voxels for sabotage check");
+        sab_building.accesses[sab_idx].strip_count = 2;
+        let sab_target = target_from_access(&sab_building.accesses[sab_idx]);
+        let sab_squares = MapSquares::new(map.clone(), sab_seed);
+        sab_squares.warm(sab_sq);
+        let sab_list = sab_squares.with_square(sab_sq, |b| b.list.clone()).expect("warm");
+        let sab_built = BuiltSquare { list: sab_list, buildings: vec![sab_building] };
+        let mut sab_cache = ChunkGroundMap(BTreeMap::new());
+        let mut scratch = air();
+        let (dx, dz) = sab_target.outward.delta();
+        let reach_out = sab_target.strip_count + 3;
+        let x0 = sab_target.opening_min[0]
+            .min(sab_target.opening_min[0] + dx * reach_out)
+            .min(sab_target.opening_min[0] - dx * 2)
+            - 6;
+        let x1 = (sab_target.opening_max[0] - 1)
+            .max(sab_target.opening_max[0] - 1 + dx * reach_out)
+            .max(sab_target.opening_max[0] - 1 - dx * 2)
+            + 6;
+        let z0 = sab_target.opening_min[1]
+            .min(sab_target.opening_min[1] + dz * reach_out)
+            .min(sab_target.opening_min[1] - dz * 2)
+            - 6;
+        let z1 = (sab_target.opening_max[1] - 1)
+            .max(sab_target.opening_max[1] - 1 + dz * reach_out)
+            .max(sab_target.opening_max[1] - 1 - dz * 2)
+            + 6;
+        let y0 = (sab_target.floor_y.min(sab_target.outside_y) - 6).max(MIN_Y);
+        let y1 = (sab_target.floor_y.max(sab_target.outside_y) + 10).min(MAX_Y - 1);
+        for cy in y0.div_euclid(edge)..=y1.div_euclid(edge) {
+            for cz in z0.div_euclid(edge)..=z1.div_euclid(edge) {
+                for cx in x0.div_euclid(edge)..=x1.div_euclid(edge) {
+                    let pos = ChunkPos::new(cx, cy, cz);
+                    if !pos.in_world() {
+                        continue;
                     }
+                    let chunk_sq = MapSquares::square_of(pos);
+                    let g = if chunk_sq == sab_sq {
+                        generate_map_chunk(&wg, &table, &map, &sab_built, sab_seed, pos, &mut scratch)
+                    } else {
+                        sab_squares.warm(chunk_sq);
+                        sab_squares
+                            .with_square(chunk_sq, |owner| {
+                                generate_map_chunk(&wg, &table, &map, owner, sab_seed, pos, &mut scratch)
+                            })
+                            .expect("neighbour square warm")
+                    };
+                    sab_cache.0.insert(pos, g);
                 }
             }
-            assert!(
-                !facets::door_walkable(&mut cells, &reach, &sab_cache, &sab_target),
-                "removing steps from a multi-step entrance (jump={sab_jump}) must fail real-facets walk"
-            );
         }
+        assert!(
+            !facets::door_walkable(&mut cells, &reach, &sab_cache, &sab_target),
+            "removing steps from real-map stepped entrance (jump={sab_jump}) must fail real-facets walk"
+        );
 
         // Sabotage check 2 (deterministic 1.0 m drop): a 2-voxel drop walks cleanly with 2 steps
         // and fails `door_walkable` when steps are removed (`strip_count = 2`).
@@ -3481,7 +3587,7 @@ mod tests {
             }
             ChunkGroundMap(map_chunks)
         };
-        let with_steps = BuiltBuilding::new(placed, vec![stepped_access]);
+        let with_steps = BuiltBuilding::new(placed, AccessList::from_slice(&[stepped_access]));
         let g_with = build_flat_ground(&with_steps);
         assert!(
             facets::door_walkable(&mut cells, &reach, &g_with, &target_from_access(&stepped_access)),
@@ -3489,12 +3595,34 @@ mod tests {
         );
         let mut no_steps_access = stepped_access;
         no_steps_access.strip_count = 2;
-        let without_steps = BuiltBuilding::new(placed, vec![no_steps_access]);
+        let without_steps = BuiltBuilding::new(placed, AccessList::from_slice(&[no_steps_access]));
         let g_without = build_flat_ground(&without_steps);
         assert!(
             !facets::door_walkable(&mut cells, &reach, &g_without, &target_from_access(&no_steps_access)),
             "1.0 m drop with steps removed must fail real-facets walk"
         );
+    }
+
+    /// Fails if landing/step clearance allows natural ground higher than 0.5 m (1 voxel) over the
+    /// tread or a facet steeper than `Limit::walk()` inside the landing, steps, or 1-voxel margin.
+    #[test]
+    fn step_margin_rejects_high_or_steep_bank_beside_steps() {
+        let walk_y = 20;
+        let flat = [Foot::unbored(20 * Q); 4];
+        assert!(step_margin_ground_clears(&flat, 1, 1, walk_y, MAX_FOUNDATION_DROP));
+
+        // Natural ground rising by exactly 0.5 m (`+1` voxel) beside the tread is still allowed.
+        let one_step_bank = [Foot::unbored(21 * Q); 4];
+        assert!(step_margin_ground_clears(&one_step_bank, 1, 1, walk_y, MAX_FOUNDATION_DROP));
+
+        // Natural ground standing > 0.5 m over the tread is refused even on a flat cell.
+        let too_high_bank = [Foot::unbored(21 * Q + 1); 4];
+        assert!(!step_margin_ground_clears(&too_high_bank, 1, 1, walk_y, MAX_FOUNDATION_DROP));
+
+        // A steep (> 50 deg) bank beside the steps is refused even where below `walk_y + 1`.
+        let steep_bank = [Foot::unbored(20 * Q), Foot::unbored(15 * Q), Foot::unbored(20 * Q), Foot::unbored(15 * Q)];
+        assert!(cell_max_slope_sq(steep_bank.map(|f| f.ground)) > WALK_LIMIT_SQ);
+        assert!(!step_margin_ground_clears(&steep_bank, 1, 1, walk_y, MAX_FOUNDATION_DROP));
     }
 
     /// Fails if chunk generation drops a second building overlapping the same 16x16x16 chunk
@@ -3515,8 +3643,8 @@ mod tests {
         // (voxels 32..48 on X, Y, Z) while staying horizontally disjoint by >= 4 voxels.
         let ax = (36 - i32::from(spec_a.out_w)) & !1;
         let bx = (ax + i32::from(spec_a.out_w) + 6) & !1;
-        let b_a = BuiltBuilding::new(map.buildings.place(&spec_a, [ax, 34, 34]), Vec::new());
-        let b_b = BuiltBuilding::new(map.buildings.place(&spec_b, [bx, 34, 34]), Vec::new());
+        let b_a = BuiltBuilding::new(map.buildings.place(&spec_a, [ax, 34, 34]), AccessList::EMPTY);
+        let b_b = BuiltBuilding::new(map.buildings.place(&spec_b, [bx, 34, 34]), AccessList::EMPTY);
         let shared_chunk = ChunkPos::new(2, 2, 2);
         assert!(b_a.overlaps_chunk(shared_chunk) && b_b.overlaps_chunk(shared_chunk));
 
@@ -3628,12 +3756,18 @@ mod tests {
             }
         };
         let spill_origin = [((SQUARE - i64::from(spec.out_w) - 4) as i32) & !1, 20, 64];
-        let spill = BuiltBuilding::new(map.buildings.place(&spec, spill_origin), vec![make_access(spill_origin)]);
+        let spill = BuiltBuilding::new(
+            map.buildings.place(&spec, spill_origin),
+            AccessList::from_slice(&[make_access(spill_origin)]),
+        );
         assert!(!ctx.fits_square_and_world(&spill), "strip spilling past sq_max must be refused");
 
         let safe_x = ((SQUARE - i64::from(spec.out_w) - i64::from(spec.envelope_pad[1]) - 8) as i32) & !1;
         let safe_origin = [safe_x, 20, 64];
-        let safe = BuiltBuilding::new(map.buildings.place(&spec, safe_origin), vec![make_access(safe_origin)]);
+        let safe = BuiltBuilding::new(
+            map.buildings.place(&spec, safe_origin),
+            AccessList::from_slice(&[make_access(safe_origin)]),
+        );
         assert!(ctx.fits_square_and_world(&safe), "building and strip tucked inside square must fit");
     }
 
