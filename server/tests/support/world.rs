@@ -48,7 +48,7 @@ pub const CROWD: usize = 8;
 /// process, and still several times the answers each may have in flight.
 const CROWD_VIEW_M: (u32, u32) = (40, 24);
 /// Two metres apart, so that the players build in one another's reach and see one another.
-const SPAWN_SPACING_VOXELS: i32 = 4;
+pub const SPAWN_SPACING_VOXELS: i32 = 4;
 /// Where the players look from their eyes as they build: down at the ground around them.
 const AIMS: [[f32; 3]; 4] = [[0.7, -1.0, 0.0], [0.0, -1.0, 0.7], [-0.7, -1.0, 0.2], [0.3, -1.0, -0.7]];
 /// Why a build among others may change nothing: another player changed the voxel first, or moved
@@ -87,7 +87,7 @@ const FLOOR_HEADROOM_VOXELS: i32 = 24;
 /// The layers over a floor that a builder places in, which relaying it clears: a ray goes down from the eyes.
 const FLOOR_RELAID_AIR_VOXELS: i32 = 4;
 /// Distance within which a player counts as gathered at the crowd's midpoint.
-const GATHER_RADIUS_M: f32 = 0.5;
+pub const GATHER_RADIUS_M: f32 = 0.5;
 /// The ring a scattered crowd stands on: its neighbours are then farther apart than a chunk is wide.
 const SCATTERED_RING_M: f32 = 12.0;
 /// How far above the crowd a player flies to its place on the ring: over the hills about the spawn.
@@ -100,20 +100,34 @@ const FLY_SLOW_WITHIN_M: f32 = 8.0;
 const HUNTER_OFFSET_Z_VOXELS: i32 = 8;
 /// Heading in degrees facing `-Z` (north), toward the crowd from `centre_z + HUNTER_OFFSET_Z_VOXELS`.
 const HUNTER_HEADING_DEG: f32 = 180.0;
-/// The nearest and the farthest a horde's hunters stand from the crowd, in metres: within the sim's
-/// 16 m reach, which holds the ground they stand on, with the paced crowd's few metres to spare.
 /// L512's four sites, 200 m apart on each axis of a square about where the crowd joins, in metres from it.
-const SITE_CENTRES: [[f32; 2]; 4] = [[-100.0, -100.0], [100.0, -100.0], [-100.0, 100.0], [100.0, 100.0]];
+pub const SITE_CENTRES: [[f32; 2]; 4] = [[-100.0, -100.0], [100.0, -100.0], [-100.0, 100.0], [100.0, 100.0]];
 /// How far above where they join the players fly to their sites, over the ground between.
 const SITE_RISE_M: f32 = 60.0;
 /// The hunters of an L512 site, and the grid they start at the centres of, over the square of this side.
 pub const SITE_HUNTERS: usize = SITE_COLUMNS * SITE_ROWS;
-const SITE_COLUMNS: usize = 14;
-const SITE_ROWS: usize = 9;
-const SITE_SIDE_M: f32 = 96.0;
+pub const SITE_COLUMNS: usize = 14;
+pub const SITE_ROWS: usize = 9;
+pub const SITE_SIDE_M: f32 = 96.0;
+/// Horizontal offsets tried along a cell when a site's grid column has no place for a hunter.
+pub const SITE_PLACE_OFFSETS: [f32; 5] = [0.0, 1.0, -1.0, 2.0, -2.0];
+/// Concentrated R256 reach bound from player A (the horde milestone's PLAN, Workloads).
+const CONCENTRATED_REACH_M: f32 = 16.0;
+/// How many close-group hunters `raise_sites_close` checks together for `REACH_TICKS` and `mob_idle`, kept
+/// under `HORDE_HEADROOM` so unfit despawns stay inside the headroom slots.
+const CLOSE_BATCH: usize = HORDE_HEADROOM / 2;
+/// How far from each L512 site's centre (on each horizontal axis) `l512.close` may search for level ground:
+/// sites stand 200 m apart, so centres stay >= 152 m apart and their `HORDE_FAR_M` rings >= 130 m apart,
+/// well past the 96 m horizontal interest bound.
+pub const CLOSE_SEARCH_M: f32 = 24.0;
+/// Coarse grid spacing for the close-ground search: half a chunk (`EDGE / 2` = 8 voxels = 4 m).
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // EDGE = 16
+pub const CLOSE_SEARCH_STEP_VOXELS: i32 = EDGE as i32 / 2;
 
+/// The nearest and the farthest a horde's hunters stand from the crowd, in metres: within the sim's
+/// 16 m reach, which holds the ground they stand on, with the paced crowd's few metres to spare.
 const HORDE_NEAR_M: f32 = 3.0;
-const HORDE_FAR_M: f32 = 11.0;
+pub const HORDE_FAR_M: f32 = 11.0;
 
 /// How far a hunter strolls from where it was spawned, at most: the radius of its wander.
 fn wander_radius_m() -> f32 {
@@ -141,8 +155,8 @@ const HORDE_STRIDE: usize = 7;
 /// a hunter turned down or sent away (over a drop, too high or low, or stood outside its cell) is
 /// replaced by another candidate of its own cell, at most `SPREAD_CANDIDATES` of them, and a cell that takes none leaves its
 /// hunter to the other cells, so the spread is only approximately even.
-const SPREAD_SLACK_M: f32 = 1.0;
-const SPREAD_CANDIDATES: usize = 24;
+pub const SPREAD_SLACK_M: f32 = 1.0;
+pub const SPREAD_CANDIDATES: usize = 24;
 /// Ticks a concentrated hunter is stepped for before it counts as placed on ground the sim holds:
 /// the desk's spawn and the mob's first step.
 const REACH_TICKS: u64 = 2;
@@ -163,20 +177,30 @@ pub enum Layout {
     /// As `Concentrated`, and no mob may wait or go unwanted in the hold: R128's workload, in which
     /// every mob is stepped.
     Reached,
-    /// As `Concentrated`, with the players standing where they gathered: the data limit's workload (`r256`), judged
-    /// by what a client is told, where a mob that has ranged past the sim's reach is told as any other.
+    /// As `Concentrated`, with the players standing where they gathered and every hunter placed within
+    /// `CONCENTRATED_REACH_M` (16 m) of player A: the data limit's workload (`r256`), judged by what a client is
+    /// told, where a mob that has ranged past the sim's reach is told as any other.
     Stood,
+    /// As `Stood`, with the players standing apart on a ring rather than gathered about player A (`r256.apart`).
+    StoodApart,
     /// Through the crowd's interest cell by cell, mostly past the sim's reach, where a mob is reduced and strolls
     /// about the place it was spawned at: the told wire's load at that spread. Its cells end its wander's radius
     /// short of the interest's edges, so that no stroll takes it out of what its clients are told.
     Spread,
+    /// As `Spread`, with one hunter placed in every cell of `spread_cells` and no cell's hunter given to
+    /// another: R256's spread workload, whose evenness is judged once raised.
+    SpreadEven,
 }
 
 impl Layout {
     /// Whether the players stand still among the horde: those among a spread one stand where they
     /// gathered, which is what its ring is measured from, while a concentrated one is hunting them.
     fn stands_still(self) -> bool {
-        matches!(self, Self::Stood | Self::Spread)
+        matches!(self, Self::Stood | Self::StoodApart | Self::Spread | Self::SpreadEven)
+    }
+
+    fn is_spread(self) -> bool {
+        matches!(self, Self::Spread | Self::SpreadEven)
     }
 }
 
@@ -579,12 +603,16 @@ pub fn build_of(client: &mut ScriptedClient, turn: usize, placed: MorkBlockId) -
     if turn.is_multiple_of(2) { Some(aim.breaking()) } else { aim.placing(placed) }
 }
 
-/// `Crowd::ground_top` with the crowd's `floors`.
+/// `Crowd::ground_top` with the crowd's `floors`, on the default content seed (used by callers without a server).
 fn ground_top(floors: &HashMap<(i32, i32), i32>, x: i32, z: i32) -> i32 {
+    ground_top_with(floors, super::server_content().world.terrain_seed, x, z)
+}
+
+/// `Crowd::ground_top` with the crowd's `floors` and its server's `seed`.
+fn ground_top_with(floors: &HashMap<(i32, i32), i32>, seed: u64, x: i32, z: i32) -> i32 {
     floors.get(&(x, z)).copied().unwrap_or_else(|| {
         let shared = super::shared();
         let (table, worldgen) = (shared.table(), shared.worldgen());
-        let seed = super::server_content().world.terrain_seed;
         mork_core::world::worldgen::column_top(&worldgen, seed, x, z, |block| table.solid(block))
     })
 }
@@ -1237,6 +1265,7 @@ impl<'a> Crowd<'a> {
     /// Flies every player straight up until its feet are over its floor, and leaves it hovering there.
     fn lift_over_floors(&mut self) {
         let floors = &self.floors;
+        let seed = self.server.terrain_seed();
         for player in &mut self.players {
             player.choose_mode(MorkMovementMode::Fly);
         }
@@ -1245,7 +1274,7 @@ impl<'a> Crowd<'a> {
             let mut under = 0_usize;
             for player in &mut self.players {
                 let [x, y, z] = player.player().position.voxel();
-                let low = y <= ground_top(floors, x, z) + 1;
+                let low = y <= ground_top_with(floors, seed, x, z) + 1;
                 under += usize::from(low);
                 player.walk_once_a_tick(MoveInput { jump: low, ..MoveInput::neutral() });
             }
@@ -1286,7 +1315,7 @@ impl<'a> Crowd<'a> {
     /// The layer of the top of column (`x`, `z`), before anything digs it: a floor's where one was laid, and the
     /// generated world's elsewhere.
     fn ground_top(&self, x: i32, z: i32) -> i32 {
-        ground_top(&self.floors, x, z)
+        ground_top_with(&self.floors, self.server.terrain_seed(), x, z)
     }
 
     /// Flies the players to a ring `SCATTERED_RING_M` about the crowd's midpoint, evenly round it, so that each
@@ -1373,7 +1402,21 @@ impl<'a> Crowd<'a> {
         MorkPosition::of_voxel_centre([middle(0), voxels[0][1], middle(2)])
     }
 
-    /// L512's layout (`SITE_CENTRES`): the players walk out to their sites, two to each, and at each site
+    /// Each seated player's `(id, incarnation)` as the server tells it.
+    fn player_identities(&mut self) -> [(u16, u8); CROWD] {
+        assert_eq!(self.players.len(), CROWD, "sites expect a full crowd of {CROWD} players");
+        std::array::from_fn(|n| {
+            let player = &mut self.players[n];
+            let id = u16::try_from(player.view().player_actor).expect("player actor id fits u16");
+            let incarnation = wait_for("the player to hear its own actor", || player.told_actor(id), Option::is_some)
+                .expect("own actor")
+                .1
+                .incarnation;
+            (id, incarnation)
+        })
+    }
+
+    /// L512's layout (`SITE_CENTRES`): the players fly out to their sites, two to each, and at each site
     /// `SITE_HUNTERS` hunters are spawned through the desk at the centres of a `SITE_COLUMNS` by `SITE_ROWS` grid
     /// over the `SITE_SIDE_M` metres square about its centre, each facing the centre. A hunter the desk finds no
     /// place for is tried a metre further along its cell. The players pace about their sites from then on.
@@ -1384,8 +1427,11 @@ impl<'a> Crowd<'a> {
         let places: Vec<MorkPosition> = (0..self.players.len()).map(|n| centres[n / 2 % centres.len()]).collect();
         self.fly_through_to(&places);
         self.settle();
+        let players = self.player_identities();
+        let count = SITE_CENTRES.len() * SITE_HUNTERS;
         let mut horde = Horde {
-            hunters: Vec::with_capacity(SITE_CENTRES.len() * SITE_HUNTERS),
+            hunters: Vec::with_capacity(count),
+            placed: Vec::with_capacity(count),
             margin: 0.0,
             layout: Layout::Stood,
             centre: midpoint,
@@ -1397,12 +1443,221 @@ impl<'a> Crowd<'a> {
             for n in 0..SITE_HUNTERS {
                 let at = |share: usize, side: f32| (share as f32 + 0.5) * side - SITE_SIDE_M / 2.0;
                 let [dx, dz] = [at(n % SITE_COLUMNS, cell[0]), at(n / SITE_COLUMNS, cell[1])];
-                let fits =
-                    [0.0, 1.0, -1.0, 2.0, -2.0].iter().any(|&off| self.place_at(&mut horde, &centre, [dx + off, dz]));
+                let fits = SITE_PLACE_OFFSETS.iter().any(|&off| self.place_at(&mut horde, &centre, [dx + off, dz]));
                 assert!(fits, "no place for a hunter {dx} m and {dz} m from a site's centre");
             }
         }
-        Sites { horde, centres }
+        Sites { horde, centres, players }
+    }
+
+    /// Checks L512's placement once raised, before warm-up: the server has room for exactly 528 actors
+    /// (`4 * SITE_HUNTERS + CROWD + HORDE_HEADROOM`), and every site's 126 hunters (at the positions the server
+    /// placed them at) and two players stand within `SITE_SIDE_M / 2` (48 m) of its centre on each horizontal axis.
+    pub fn check_sites_placement(&mut self, sites: &Sites, name: &str, checks: &mut Checks) {
+        let expected_hunters = SITE_CENTRES.len() * SITE_HUNTERS;
+        let expected_room = u32::try_from(expected_hunters + CROWD + HORDE_HEADROOM).expect("a few actors");
+        let room = self.players[0].view().announcement.actors;
+        report(&format!("{name}.actors.room"), room, "actors");
+        checks.check(name, room == expected_room, || {
+            format!("server has room for {room} actors, expected {expected_room}")
+        });
+        checks.check(
+            name,
+            self.players.len() == CROWD
+                && sites.horde.hunters.len() == expected_hunters
+                && sites.horde.placed.len() == expected_hunters,
+            || {
+                format!(
+                    "expected {CROWD} players and {expected_hunters} hunters, got {} players and {} hunters ({} placed)",
+                    self.players.len(),
+                    sites.horde.hunters.len(),
+                    sites.horde.placed.len(),
+                )
+            },
+        );
+        let bound = SITE_SIDE_M / 2.0;
+        let (mut farthest_player, mut players_out, mut worst_player) = (0.0_f32, 0_usize, (0, 0, 0.0, 0.0));
+        let (mut farthest_hunter, mut hunters_out, mut worst_hunter) = (0.0_f32, 0_usize, (0, 0, 0.0, 0.0));
+        for (site, centre) in sites.centres.iter().enumerate() {
+            for offset in 0..2 {
+                let n = site * 2 + offset;
+                let [dx, _, dz] = centre.to(&self.players[n].player().position);
+                let far = dx.abs().max(dz.abs());
+                if far > farthest_player {
+                    farthest_player = far;
+                    worst_player = (site, n, dx, dz);
+                }
+                if far > bound {
+                    players_out += 1;
+                }
+            }
+            let start = site * SITE_HUNTERS;
+            for (idx, pos) in sites.horde.placed[start..start + SITE_HUNTERS].iter().enumerate() {
+                let [dx, _, dz] = centre.to(pos);
+                let far = dx.abs().max(dz.abs());
+                if far > farthest_hunter {
+                    farthest_hunter = far;
+                    worst_hunter = (site, idx, dx, dz);
+                }
+                if far > bound {
+                    hunters_out += 1;
+                }
+            }
+        }
+        report(&format!("{name}.placed.farthest_player"), f64::from(farthest_player), "m");
+        report(&format!("{name}.placed.farthest_hunter"), f64::from(farthest_hunter), "m");
+        checks.check(name, players_out == 0, || {
+            let (site, n, dx, dz) = worst_player;
+            format!(
+                "{players_out} players placed past {bound:.1} m of their site's centre (farthest: player {n} at site \
+                 {site}, dx={dx:+.2} m, dz={dz:+.2} m)"
+            )
+        });
+        checks.check(name, hunters_out == 0, || {
+            let (site, idx, dx, dz) = worst_hunter;
+            format!(
+                "{hunters_out} hunters placed past {bound:.1} m of their site's centre (farthest: hunter {idx} at site \
+                 {site}, dx={dx:+.2} m, dz={dz:+.2} m)"
+            )
+        });
+    }
+
+    /// Despawns all hunters of `sites` in batches through the desk and waits past the told wire's expiry horizon
+    /// so every freed slot is free again before another phase raises hunters on the same server.
+    pub fn disperse_sites(&mut self, mut sites: Sites) {
+        let server = self.server;
+        let per_tick = super::desk_requests_per_tick().max(1) as usize;
+        let hunters: Vec<ActorHandle> = std::mem::take(&mut sites.horde.hunters);
+        for batch in hunters.chunks(per_tick) {
+            for player in &mut self.players {
+                player.walk_once_a_tick(MoveInput::default());
+            }
+            for outcome in super::read_together(batch, |&handle| server.despawn_mob(handle)) {
+                outcome.expect("site hunter despawns");
+            }
+        }
+        let held_ticks = u64::from(
+            super::server_content()
+                .world
+                .told
+                .expiry_ticks(TICK_HZ)
+                .expect("the content's trace holds at the world's tick rate"),
+        );
+        for_ticks(server, held_ticks + 2, &mut self.players, |_, player| {
+            player.walk_once_a_tick(MoveInput::default());
+        });
+        pump_current(server, &mut self.players);
+    }
+
+    /// L512's close-groups stress (`l512.close`): flies the players back to `centres` and spawns `SITE_HUNTERS`
+    /// hunters about each site's two players within the sim's reach (3 to 11 m, stepped for `REACH_TICKS` with no
+    /// unwanted or waited ticks), in batches of `CLOSE_BATCH` so raising 504 close hunters takes ~20 s rather than
+    /// over a minute.
+    ///
+    /// The players stand still (`MoveInput::default()`) for the whole raise because a jumping pace drifts downhill
+    /// (see `Pace`) and raising four sites in turn is long. `horde.pace` stays moving (`still = false`) so
+    /// `wanted_from_players_pace` still checks the pacing legs and `hold_sites` paces all eight players through
+    /// warm-up and the measured phase.
+    #[allow(clippy::cast_possible_truncation)] // metres to voxels
+    pub fn raise_sites_close(&mut self, centres: [MorkPosition; 4]) -> Sites {
+        let places: Vec<MorkPosition> = (0..self.players.len()).map(|n| centres[n / 2 % centres.len()]).collect();
+        self.fly_through_to(&places);
+        self.settle();
+        let players = self.player_identities();
+        let count = SITE_CENTRES.len() * SITE_HUNTERS;
+        let mut horde = Horde {
+            hunters: Vec::with_capacity(count),
+            placed: Vec::with_capacity(count),
+            margin: 0.0,
+            layout: Layout::Concentrated,
+            centre: centres[0],
+            pace: Pace::new(self.players.len(), false),
+            held_retries: 0,
+        };
+        let held_ticks = u64::from(
+            super::server_content()
+                .world
+                .told
+                .expiry_ticks(TICK_HZ)
+                .expect("the content's trace holds at the world's tick rate"),
+        );
+        let voxel = |metres: f32| (metres / VOXEL_METRES).round() as i32;
+        let total_places = SITE_HUNTERS * HORDE_PLACES_PER_HUNTER;
+        let server = self.server;
+        for (site, centre) in centres.iter().enumerate() {
+            let [cx, _, cz] = centre.voxel();
+            let mut site_kept = 0_usize;
+            let mut place_idx = 0_usize;
+            let site_players = site * 2..site * 2 + 2;
+            while site_kept < SITE_HUNTERS {
+                let want = (SITE_HUNTERS - site_kept).min(CLOSE_BATCH);
+                let mut trial: Vec<(ActorHandle, MorkPosition)> = Vec::with_capacity(want);
+                while trial.len() < want && place_idx < total_places {
+                    let place = place_idx * HORDE_STRIDE % total_places;
+                    place_idx += 1;
+                    let [dx, dz] = horde_place(place, total_places);
+                    let heading = (-dx).atan2(-dz).to_degrees().rem_euclid(360.0);
+                    let spawned = spawn_through_the_hold(
+                        held_ticks,
+                        &mut horde.held_retries,
+                        || server.spawn_mob(super::hunting_kind(), cx + voxel(dx), cz + voxel(dz), heading),
+                        || {
+                            for player in &mut self.players {
+                                player.walk_once_a_tick(MoveInput::default());
+                            }
+                        },
+                    );
+                    let spawned = match spawned {
+                        Ok(spawned) => spawned,
+                        Err(SpawnMobError::NoPlace(_)) => continue,
+                        Err(refused) => panic!("a close-group hunter was refused: {refused:?}"),
+                    };
+                    if self.beside_players(site_players.clone(), &spawned.position)
+                        && self.wanted_from_players_pace(site_players.clone(), &horde.pace, &spawned.position)
+                    {
+                        trial.push((spawned.handle, spawned.position));
+                    } else {
+                        // Despawn immediately so unfit candidates enter the expiry hold (`Held`) rather than
+                        // accumulating live slots into `NoRoom`.
+                        server.despawn_mob(spawned.handle).expect("an unfit close-group hunter despawns");
+                    }
+                }
+                let mut unfit: Vec<ActorHandle> = Vec::new();
+                if !trial.is_empty() {
+                    let until = server.stats().ticks + REACH_TICKS;
+                    while server.stats().ticks < until {
+                        for player in &mut self.players {
+                            player.walk_once_a_tick(MoveInput::default());
+                        }
+                        std::thread::sleep(Duration::from_millis(1)); // wall: pace
+                    }
+                    let idles: Vec<_> = super::read_together(&trial, |&(handle, _)| server.mob_idle(handle))
+                        .into_iter()
+                        .map(|idle| idle.expect("the close-group hunter just spawned"))
+                        .collect();
+                    for ((handle, pos), idle) in trial.into_iter().zip(idles) {
+                        if (idle.unwanted_ticks, idle.waited_ticks) == (0, 0) {
+                            horde.hunters.push(handle);
+                            horde.placed.push(pos);
+                            site_kept += 1;
+                        } else {
+                            unfit.push(handle);
+                        }
+                    }
+                }
+                if !unfit.is_empty() {
+                    for outcome in super::read_together(&unfit, |&handle| server.despawn_mob(handle)) {
+                        outcome.expect("an unfit close-group hunter despawns");
+                    }
+                }
+                assert!(
+                    site_kept == SITE_HUNTERS || place_idx < total_places,
+                    "site {site} placed only {site_kept} of {SITE_HUNTERS} close hunters within the sim's reach"
+                );
+            }
+            println!("l512.close.raise: site {site} placed {site_kept} of {SITE_HUNTERS} in {place_idx} places");
+        }
+        Sites { horde, centres, players }
     }
 
     /// Takes each player to its own of `places`, horizontally, over whatever ground lies between: up through
@@ -1480,6 +1735,7 @@ impl<'a> Crowd<'a> {
         match spawned {
             Ok(spawned) => {
                 horde.hunters.push(spawned.handle);
+                horde.placed.push(spawned.position);
                 true
             }
             Err(SpawnMobError::NoPlace(_)) => false,
@@ -1489,12 +1745,45 @@ impl<'a> Crowd<'a> {
 
     /// The players pace at their sites for `ticks`, and the reduced tier's and the interest's figures over them are
     /// reported under `name`, with what each player is told at the end and how far from its site, on the farther
-    /// horizontal axis, the farthest of those stands. Held to: reduced mobs that took turns and walked, and no
-    /// player told more than `INTEREST_ACTORS`.
+    /// horizontal axis, the farthest of those stands.
+    ///
+    /// The 48 m horizontal bound is on placement (`check_sites_placement`), not on the hold: the mobs hunt and stroll
+    /// as they will (`spread-start`), and one started at 44.6 m strolls 6 m past it. What the bound is for — that each
+    /// site is whole in its players' interest and out of every other's — is what this hold checks: on the client side,
+    /// exact actor `(id, incarnation)` equality on every newer actors tick heard and longest silence within
+    /// `world.told.expiry_ticks`; on the server side, exact `INTEREST_ACTORS` in interest for every client tick
+    /// counted (catching absences shorter than the expiry horizon). Also held to: reduced mobs took turns and walked;
+    /// promotions made and held back are reported.
     pub fn hold_sites(&mut self, sites: &mut Sites, ticks: u64, name: &str, checks: &mut Checks) {
         let server = self.server;
+        let expected: [Vec<(u16, u8)>; 4] = std::array::from_fn(|site| {
+            let mut actors: Vec<(u16, u8)> = sites.horde.hunters[site * SITE_HUNTERS..(site + 1) * SITE_HUNTERS]
+                .iter()
+                .map(|hunter| (hunter.id, hunter.incarnation()))
+                .chain(sites.players[site * 2..site * 2 + 2].iter().copied())
+                .collect();
+            actors.sort_unstable();
+            actors.dedup();
+            assert_eq!(actors.len(), INTEREST_ACTORS, "site {site} has {INTEREST_ACTORS} distinct actors");
+            actors
+        });
+        let expiry_ticks = u64::from(
+            super::server_content()
+                .world
+                .told
+                .expiry_ticks(TICK_HZ)
+                .expect("the content's trace holds at the world's tick rate"),
+        );
         let before = server.stats();
-        for_ticks(server, ticks, &mut self.players, |n, player| sites.horde.pace.step(n, player));
+        let mut hearing: Vec<SiteHearing> = self
+            .players
+            .iter_mut()
+            .map(|player| SiteHearing::new(player.told_actors().0.max(before.last_tick())))
+            .collect();
+        for_ticks(server, ticks, &mut self.players, |n, player| {
+            sites.horde.pace.step(n, player);
+            hearing[n].sample(player, &expected[n / 2 % expected.len()]);
+        });
         let after = server.stats();
         let counted = after.ticks - before.ticks;
         let client_ticks = after.actors_client_ticks - before.actors_client_ticks;
@@ -1515,8 +1804,19 @@ impl<'a> Crowd<'a> {
         report(&format!("{name}.reduced.longest_wait"), longest_wait, "ticks");
         report(&format!("{name}.interest.within"), per(in_interest, client_ticks), "actors");
         checks.check(name, turns > 0 && walked_m > 0, || format!("{turns} turns and {walked_m} m of reduced mobs"));
-        for (n, player) in self.players.iter_mut().enumerate() {
-            let centre = &sites.centres[n / 2 % SITE_CENTRES.len()];
+        let expected_interest = client_ticks * INTEREST_ACTORS as u64;
+        checks.check(name, client_ticks > 0, || "no client was told of any actors".to_owned());
+        checks.check(name, in_interest == expected_interest, || {
+            format!(
+                "server counted {in_interest} actors in interest over {client_ticks} client ticks, expected \
+                 {expected_interest} ({INTEREST_ACTORS} each)"
+            )
+        });
+        for (n, (player, hearing)) in self.players.iter_mut().zip(&mut hearing).enumerate() {
+            let site = n / 2 % SITE_CENTRES.len();
+            hearing.sample(player, &expected[site]);
+            hearing.finish(after.last_tick());
+            let centre = &sites.centres[site];
             let off = |position: &MorkPosition| {
                 let [dx, _, dz] = centre.to(position);
                 dx.abs().max(dz.abs())
@@ -1525,8 +1825,32 @@ impl<'a> Crowd<'a> {
             let (_, told) = player.told_actors();
             let farthest = told.iter().map(|(_, actor)| off(&actor.state.position)).fold(own, f32::max);
             report(&format!("{name}.player{n}.interest.told"), told.len() as u64, "actors");
-            checks.check(name, told.len() <= INTEREST_ACTORS, || format!("player {n} is told {} actors", told.len()));
+            report(&format!("{name}.player{n}.interest.samples"), hearing.samples, "samples");
+            report(&format!("{name}.player{n}.interest.longest_silence"), hearing.longest_silence, "ticks");
+            report(&format!("{name}.player{n}.interest.lacking"), hearing.lacking, "samples");
+            report(&format!("{name}.player{n}.interest.foreign"), hearing.foreign, "samples");
             report(&format!("{name}.player{n}.farthest"), f64::from(farthest), "m");
+            checks.check(name, hearing.samples > 0, || format!("player {n} (site {site}) heard no newer actors tick"));
+            checks.check(name, hearing.longest_silence <= expiry_ticks, || {
+                format!(
+                    "player {n} (site {site}) went {} ticks without hearing a newer actors tick, past the \
+                     {expiry_ticks}-tick expiry horizon",
+                    hearing.longest_silence
+                )
+            });
+            checks.check(name, hearing.lacking == 0 && hearing.foreign == 0, || {
+                format!(
+                    "player {n} (site {site}) lacked an expected actor in {} of {} samples (first {:?}) and held a \
+                     foreign actor in {} samples (first {:?}); told count {}..={}",
+                    hearing.lacking,
+                    hearing.samples,
+                    hearing.first_lacking,
+                    hearing.foreign,
+                    hearing.first_foreign,
+                    hearing.fewest,
+                    hearing.most,
+                )
+            });
         }
     }
 
@@ -1683,7 +2007,8 @@ impl<'a> Crowd<'a> {
             .fold(0.0_f32, |far, offset| far.max(offset.abs()));
         let mut horde = Horde {
             hunters: Vec::with_capacity(count),
-            margin: stand + SPREAD_SLACK_M + if let Layout::Spread = layout { wander_radius_m() } else { 0.0 },
+            placed: Vec::with_capacity(count),
+            margin: stand + SPREAD_SLACK_M + if layout.is_spread() { wander_radius_m() } else { 0.0 },
             layout,
             centre,
             pace: Pace::new(self.players.len(), layout.stands_still()),
@@ -1691,7 +2016,7 @@ impl<'a> Crowd<'a> {
         };
         let server = self.server;
         match layout {
-            Layout::Concentrated | Layout::Reached | Layout::Stood => {
+            Layout::Concentrated | Layout::Reached | Layout::Stood | Layout::StoodApart => {
                 let places = count * HORDE_PLACES_PER_HUNTER;
                 for place in (0..places).map(|n| n * HORDE_STRIDE % places) {
                     self.place_hunter(&mut horde, horde_place(place, places), None); // a place not fit is the next's to replace
@@ -1705,8 +2030,9 @@ impl<'a> Crowd<'a> {
                 // is left empty, and its hunter stands in another cell, which takes one more in turn.
                 let mut cells = Vec::new();
                 for cell in spread_cells(count, horde.margin) {
-                    let placed = (0..SPREAD_CANDIDATES)
-                        .any(|candidate| self.place_hunter(&mut horde, cell.candidate(candidate), Some(cell)));
+                    let placed = (0..SPREAD_CANDIDATES).any(|candidate| {
+                        self.place_hunter(&mut horde, cell.candidate(candidate), Some(SpreadTarget::Loose(cell)))
+                    });
                     if placed {
                         cells.push(cell);
                     }
@@ -1721,7 +2047,11 @@ impl<'a> Crowd<'a> {
                         break;
                     }
                     let (cell, round) = (cells[turn % cells.len()], turn / cells.len());
-                    self.place_hunter(&mut horde, cell.candidate(SPREAD_CANDIDATES + round), Some(cell));
+                    self.place_hunter(
+                        &mut horde,
+                        cell.candidate(SPREAD_CANDIDATES + round),
+                        Some(SpreadTarget::Loose(cell)),
+                    );
                 }
                 assert!(
                     horde.hunters.len() == count,
@@ -1734,8 +2064,117 @@ impl<'a> Crowd<'a> {
                 pump_current(server, &mut self.players);
                 return horde;
             }
+            Layout::SpreadEven => {
+                // Every cell of `spread_cells` must hold a hunter of its own, with no fallback to another cell.
+                // Try each cell's centre (`candidate(0)`) first, then retry any cells that needed an off-centre
+                // candidate last, so every cell succeeds on its own ground.
+                let cells = spread_cells(count, horde.margin);
+                let mut retry = Vec::new();
+                for (index, &cell) in cells.iter().enumerate() {
+                    let target = SpreadTarget::Exact { cells: &cells, index };
+                    if !self.place_hunter(&mut horde, cell.candidate(0), Some(target)) {
+                        retry.push((index, cell));
+                    }
+                }
+                for (index, cell) in retry {
+                    let target = SpreadTarget::Exact { cells: &cells, index };
+                    let placed = (1..SPREAD_CANDIDATES)
+                        .any(|candidate| self.place_hunter(&mut horde, cell.candidate(candidate), Some(target)));
+                    assert!(
+                        placed,
+                        "spread cell {index} at {:?} (side {:.2} m) has no ground within {} m of the crowd",
+                        cell.min,
+                        cell.side,
+                        spread_vertical_m(horde.margin)
+                    );
+                }
+                assert_eq!(horde.hunters.len(), count, "every spread cell holds a hunter");
+                pump_current(server, &mut self.players);
+                return horde;
+            }
         }
         panic!("only {} of {count} hunters found a place the sim steps them at", horde.hunters.len());
+    }
+
+    /// Checks a concentrated R256 horde's placement: every hunter (at the position the server placed it at,
+    /// `horde.placed`) stands within `CONCENTRATED_REACH_M` (16 m) of player A (`self.players[0]`), and all seven
+    /// other players are within player A's interest and told to player A by identity. Because early hunters begin
+    /// hunting while later ones are still being spawned, where the hunters stand once raising finishes is reported
+    /// beside this unjudged (`*_after_raise`) from what player A is told.
+    pub fn check_concentrated_placement(&mut self, horde: &Horde, name: &str, checks: &mut Checks) {
+        pump_current(self.server, &mut self.players);
+        let a_pos = self.players[0].player().position;
+        let (_, a_told) = self.players[0].told_actors();
+        let (mut farthest, mut outside) = (0.0_f32, 0_usize);
+        for pos in &horde.placed {
+            let [dx, dy, dz] = a_pos.to(pos);
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            farthest = farthest.max(dist);
+            if dist > CONCENTRATED_REACH_M {
+                outside += 1;
+            }
+        }
+        report(&format!("{name}.hunters.farthest_from_a_placed"), f64::from(farthest), "m");
+        checks.check(name, horde.placed.len() == horde.hunters.len() && outside == 0, || {
+            format!(
+                "{outside} of {} hunters placed beyond {CONCENTRATED_REACH_M:.1} m of player A (farthest {farthest:.2} m)",
+                horde.placed.len()
+            )
+        });
+        let interest = super::server_content().world.interest;
+        #[allow(clippy::cast_precision_loss)] // metres of a content value
+        let (horiz_m, vert_m) = (interest.horizontal_m as f32, interest.vertical_m as f32);
+        let (mut outside_interest, mut untold) = (0_usize, 0_usize);
+        for n in 1..self.players.len() {
+            let other_pos = self.players[n].player().position;
+            let [dx, dy, dz] = a_pos.to(&other_pos);
+            if dx.abs() > horiz_m || dz.abs() > horiz_m || dy.abs() > vert_m {
+                outside_interest += 1;
+            }
+            let id = u16::try_from(self.players[n].view().player_actor).expect("player actor id fits u16");
+            let inc = wait_for("other player own actor", || self.players[n].told_actor(id), Option::is_some)
+                .expect("own actor")
+                .1
+                .incarnation;
+            if !a_told.iter().any(|(_, wire)| (wire.id, wire.incarnation) == (id, inc)) {
+                untold += 1;
+            }
+        }
+        checks.check(name, outside_interest == 0 && untold == 0, || {
+            format!(
+                "of {} other players, {outside_interest} stood outside player A's interest and {untold} were not told \
+                 to player A",
+                self.players.len().saturating_sub(1)
+            )
+        });
+        self.report_horde_told(horde, &horde.expected(), name, "after_raise");
+    }
+
+    /// Checks a spread horde's placement evenness (`Layout::SpreadEven`): bins the server-placed positions of the
+    /// hunters (`horde.placed`, returned by `server.spawn_mob`, not the cell each was tried for) into
+    /// `spread_cells(count, horde.margin)` and requires every one of the cells to hold exactly one hunter.
+    ///
+    /// Placed positions are judged because raising 248 hunters at one spawn a tick takes over 8 s, past
+    /// `wander.pause_min_s` (2.5 s), so early hunters stroll before the last is placed; where the hunters stand when
+    /// raising finishes is reported beside this unjudged (`*_after_raise`) from what player A is told.
+    pub fn check_spread_evenness(&mut self, horde: &Horde, name: &str, checks: &mut Checks) {
+        let cells = spread_cells(horde.hunters.len(), horde.margin);
+        let offsets: Vec<[f32; 3]> = horde.placed.iter().map(|pos| horde.centre.to(pos)).collect();
+        let counts = count_spread_cells(&cells, &offsets);
+        let holding_one = counts.holding_one();
+        report(&format!("{name}.cells.holding_one_placed"), holding_one as u64, "cells");
+        checks.check(name, offsets.len() == cells.len() && counts.outside == 0 && holding_one == cells.len(), || {
+            format!(
+                "spread placement evenness broken: {holding_one} of {} cells had one hunter placed ({} empty, {} with \
+                 more than one, {} outside every cell)",
+                cells.len(),
+                counts.empty(),
+                counts.overfull(),
+                counts.outside,
+            )
+        });
+        pump_current(self.server, &mut self.players);
+        self.report_horde_told(horde, &horde.expected(), name, "after_raise");
     }
 
     /// Whether `position` is at most one chunk above, below or beside some player's own. The hunt's figures
@@ -1743,7 +2182,11 @@ impl<'a> Crowd<'a> {
     /// held, which in effect put it no farther out than that. Hunters far up stand past their sight of
     /// the players and hold no target.
     fn beside_a_player(&mut self, position: &MorkPosition) -> bool {
-        self.players.iter_mut().any(|player| {
+        self.beside_players(0..self.players.len(), position)
+    }
+
+    fn beside_players(&mut self, players: std::ops::Range<usize>, position: &MorkPosition) -> bool {
+        self.players[players].iter_mut().any(|player| {
             let own = player.player().position.chunk;
             (0..3).all(|axis| (position.chunk[axis] - own[axis]).abs() <= 1)
         })
@@ -1754,14 +2197,22 @@ impl<'a> Crowd<'a> {
     /// whole leg. The legs are an estimate, worked out from the inputs sent and not from where the server
     /// has the players, so the hold still counts each hunter's waits.
     fn wanted_from_the_pace(&mut self, pace: &Pace, position: &MorkPosition) -> bool {
+        self.wanted_from_players_pace(0..self.players.len(), pace, position)
+    }
+
+    fn wanted_from_players_pace(
+        &mut self,
+        players: std::ops::Range<usize>,
+        pace: &Pace,
+        position: &MorkPosition,
+    ) -> bool {
         let table = super::shared().actors().habitus_table();
         let habitus = table.of(super::hunting_kind()).expect("the hunting kind's habitus");
         let longest_run = super::shared().table().blocks.iter().map(|block| block.ramp_length).max().unwrap_or(0);
         let (low, high) = StepBox::of(habitus, TICK_HZ, longest_run).chunks(position);
         let (across, up) = super::server_content().world.sim_reach_chunks();
         let reach = [across, up, across];
-        let legs: Vec<[MorkPosition; 2]> =
-            self.players.iter_mut().enumerate().map(|(n, player)| pace.ends(n, &player.player().position)).collect();
+        let legs: Vec<[MorkPosition; 2]> = players.map(|n| pace.ends(n, &self.players[n].player().position)).collect();
         let taken_in = |chunk: [i32; 3]| {
             let near = |end: &MorkPosition| (0..3).all(|axis| (chunk[axis] - end.chunk[axis]).abs() <= reach[axis]);
             legs.iter().any(|leg| leg.iter().all(near))
@@ -1770,18 +2221,15 @@ impl<'a> Crowd<'a> {
     }
 
     /// Spawns one hunter `[dx, dz]` metres from the crowd's midpoint, facing it, and keeps it in
-    /// the horde if it is fit: inside `cell` and at a fit height where there is a cell, and with
+    /// the horde if it is fit: inside `target` and at a fit height where there is a spread target, and with
     /// none, beside a player, wanted from the players' pace and never waiting nor unwanted in its
     /// first `REACH_TICKS` ticks, by its own count; else sends it away. Whether it was kept.
     #[allow(clippy::cast_possible_truncation)] // metres to voxels
-    fn place_hunter(&mut self, horde: &mut Horde, [dx, dz]: [f32; 2], cell: Option<Cell>) -> bool {
+    fn place_hunter(&mut self, horde: &mut Horde, [dx, dz]: [f32; 2], target: Option<SpreadTarget<'_>>) -> bool {
         let [centre_x, _, centre_z] = horde.centre.voxel();
         let heading = (-dx).atan2(-dz).to_degrees().rem_euclid(360.0);
         let voxel = |metres: f32| (metres / VOXEL_METRES).round() as i32;
         let column = [centre_x + voxel(dx), centre_z + voxel(dz)];
-        if cell.is_some() && !ground_stays_within(horde, column) {
-            return false;
-        }
         let held_ticks = u64::from(
             super::server_content()
                 .world
@@ -1801,25 +2249,36 @@ impl<'a> Crowd<'a> {
             Err(SpawnMobError::NoPlace(_)) => return false,
             Err(refused) => panic!("a hunter was refused: {refused:?}"),
         };
-        let fit = if let Some(cell) = cell {
+        let fit = if let Some(target) = target {
             let offset = horde.centre.to(&spawned.position);
-            offset[1].abs() <= spread_vertical_m(horde.margin) && cell.holds(offset)
+            let [hx, _, hz] = spawned.position.voxel();
+            offset[1].abs() <= spread_vertical_m(horde.margin)
+                && target.holds(offset)
+                && ground_stays_within(horde, self.server.terrain_seed(), [hx, hz])
         } else {
-            self.beside_a_player(&spawned.position) && self.wanted_from_the_pace(&horde.pace, &spawned.position) && {
-                let until = self.server.stats().ticks + REACH_TICKS;
-                while self.server.stats().ticks < until {
-                    horde.pace.frame(&mut self.players);
-                    std::thread::sleep(Duration::from_millis(1)); // wall: pace
+            let within_a = !matches!(horde.layout, Layout::Stood) || {
+                let [dx, dy, dz] = self.players[0].player().position.to(&spawned.position);
+                (dx * dx + dy * dy + dz * dz).sqrt() <= CONCENTRATED_REACH_M
+            };
+            within_a
+                && self.beside_a_player(&spawned.position)
+                && self.wanted_from_the_pace(&horde.pace, &spawned.position)
+                && {
+                    let until = self.server.stats().ticks + REACH_TICKS;
+                    while self.server.stats().ticks < until {
+                        horde.pace.frame(&mut self.players);
+                        std::thread::sleep(Duration::from_millis(1)); // wall: pace
+                    }
+                    let idle = self.server.mob_idle(spawned.handle).expect("the hunter just spawned");
+                    (idle.unwanted_ticks, idle.waited_ticks) == (0, 0)
                 }
-                let idle = self.server.mob_idle(spawned.handle).expect("the hunter just spawned");
-                (idle.unwanted_ticks, idle.waited_ticks) == (0, 0)
-            }
         };
         if !fit {
             self.server.despawn_mob(spawned.handle).expect("an unfit hunter despawns");
             return false;
         }
         horde.hunters.push(spawned.handle);
+        horde.placed.push(spawned.position);
         true
     }
 
@@ -1922,6 +2381,36 @@ impl<'a> Crowd<'a> {
             checks.check(name, most <= 1 + others_every_tick || oldest > 0, || {
                 format!("client {n} was told {most} actors and none waited for its class's turn")
             });
+        }
+        self.report_horde_told(horde, &expected, name, "at_end");
+    }
+
+    /// Reports where a horde's hunters stand as player A is told of them at moment `when` (`after_raise` or `at_end`),
+    /// unjudged: how many of `expected` player A held (`found_{when}`), the farthest of those from player A, and for
+    /// `Layout::SpreadEven`, how many spread cells hold exactly one of them.
+    fn report_horde_told(&mut self, horde: &Horde, expected: &[(u16, u8)], name: &str, when: &str) {
+        let a_pos = self.players[0].player().position;
+        let (_, a_told) = self.players[0].told_actors();
+        let hunter_positions: Vec<MorkPosition> = expected
+            .iter()
+            .filter_map(|&(id, inc)| {
+                a_told.iter().find(|(_, wire)| (wire.id, wire.incarnation) == (id, inc)).map(|(_, w)| w.state.position)
+            })
+            .collect();
+        report(&format!("{name}.hunters.found_{when}"), hunter_positions.len() as u64, "hunters");
+        let farthest_from_a = hunter_positions
+            .iter()
+            .map(|pos| {
+                let [dx, dy, dz] = a_pos.to(pos);
+                (dx * dx + dy * dy + dz * dz).sqrt()
+            })
+            .fold(0.0_f32, f32::max);
+        report(&format!("{name}.hunters.farthest_from_a_{when}"), f64::from(farthest_from_a), "m");
+        if matches!(horde.layout, Layout::SpreadEven) {
+            let cells = spread_cells(horde.hunters.len(), horde.margin);
+            let offsets: Vec<[f32; 3]> = hunter_positions.iter().map(|pos| horde.centre.to(pos)).collect();
+            let counts = count_spread_cells(&cells, &offsets);
+            report(&format!("{name}.cells.holding_one_{when}"), counts.holding_one() as u64, "cells");
         }
     }
 
@@ -2277,16 +2766,26 @@ struct HuntWindow {
     dist_after: f32,
 }
 
-/// L512 as raised (`Crowd::raise_sites`): its hunters and their players' pace, and its sites' centres.
+/// L512 as raised (`Crowd::raise_sites` or `Crowd::raise_sites_close`): its hunters and their players' pace, its
+/// sites' centres, and each player's `(id, incarnation)` as clients are told of it.
 pub struct Sites {
     pub horde: Horde,
     centres: [MorkPosition; 4],
+    players: [(u16, u8); CROWD],
+}
+
+impl Sites {
+    pub fn centres(&self) -> [MorkPosition; 4] {
+        self.centres
+    }
 }
 
 /// The hunters of a horde phase, which the desk spawned (`Crowd::raise_horde`), and the pace the
 /// players keep among them.
 pub struct Horde {
     hunters: Vec<ActorHandle>,
+    /// Where the server placed each hunter when it was raised, in `hunters`'s order (`SpawnedMob::position`).
+    placed: Vec<MorkPosition>,
     /// How far the farthest player stood from `centre` on any axis, `SPREAD_SLACK_M`, and for a spread horde its
     /// hunters' stroll: what it is spawned inside every client's interest by.
     margin: f32,
@@ -2380,6 +2879,29 @@ impl Horde {
         }
     }
 
+    /// Reports an unjudged phase's tick CPU (`stage_cpu.{median,99th,max}`) and stage tail (`report_tail`), as
+    /// `p256.control` does: emits no `.ticks` or `.tick.cpu.*` figure and checks nothing, so nothing of it can fail
+    /// the scenario.
+    pub fn report_unjudged_times(&self, name: &str, log: &StageLog, phase: RangeInclusive<u64>) {
+        let ticks: Vec<&TickStages> = log.ticks().iter().filter(|tick| phase.contains(&tick.tick)).collect();
+        if ticks.is_empty() {
+            return;
+        }
+        let mut cpu: Vec<u128> = ticks.iter().map(|tick| tick.busy_cpu.as_micros()).collect();
+        cpu.sort_unstable();
+        let share = |hundredths: usize| {
+            let at = (cpu.len() * hundredths).div_ceil(100).saturating_sub(1);
+            u64::try_from(cpu.get(at).copied().unwrap_or(0)).expect("a tick's microseconds")
+        };
+        for (figure, hundredths) in [("median", 50), ("99th", 99), ("max", 100)] {
+            report(&format!("{name}.stage_cpu.{figure}"), share(hundredths), "us");
+        }
+        report_tail(name, &ticks);
+        if super::hunts_by_routes() {
+            self.report_routes(name, log, &ticks);
+        }
+    }
+
     /// The ages of the routes held on `ticks`, and how long each hunter waited for its first: in ticks from the
     /// first it wanted one, raising included, to the first it was given a field's slot (`Pursuit::routed_at`), which
     /// is no proof that it had a heading.
@@ -2432,7 +2954,7 @@ impl Horde {
     ) {
         let hunters = self.hunters.len() as u64;
         match self.layout {
-            Layout::Concentrated | Layout::Stood => {
+            Layout::Concentrated | Layout::Stood | Layout::StoodApart => {
                 checks.check(name, hunting > 0, || format!("none of {hunters} hunters held a target"));
             }
             Layout::Reached => {
@@ -2444,8 +2966,80 @@ impl Horde {
                     )
                 });
             }
-            Layout::Spread => {}
+            Layout::Spread | Layout::SpreadEven => {}
         }
+    }
+}
+
+/// What one client of an L512 site was told over the samples of a hold: counts a sample only when the client's
+/// newest tick moves past `last_tick`, tracks the longest gap without a newer tick (bounded by `world.told.expiry_ticks`),
+/// and checks exact `(id, incarnation)` set equality against its own site's actors (`expected`, sorted).
+pub struct SiteHearing {
+    last_tick: u64,
+    pub samples: u64,
+    pub longest_silence: u64,
+    pub lacking: u64,
+    pub foreign: u64,
+    pub fewest: usize,
+    pub most: usize,
+    pub first_lacking: Option<(u64, u16, u8)>,
+    pub first_foreign: Option<(u64, u16, u8)>,
+}
+
+impl SiteHearing {
+    pub fn new(start_tick: u64) -> Self {
+        Self {
+            last_tick: start_tick,
+            samples: 0,
+            longest_silence: 0,
+            lacking: 0,
+            foreign: 0,
+            fewest: usize::MAX,
+            most: 0,
+            first_lacking: None,
+            first_foreign: None,
+        }
+    }
+
+    pub fn note(&mut self, newest: u64, actors: impl ExactSizeIterator<Item = (u16, u8)>, expected: &[(u16, u8)]) {
+        if newest <= self.last_tick {
+            return;
+        }
+        self.longest_silence = self.longest_silence.max(newest - self.last_tick);
+        self.last_tick = newest;
+        let count = actors.len();
+        let mut seen = vec![false; expected.len()];
+        let mut has_foreign = false;
+        for pair in actors {
+            if let Ok(index) = expected.binary_search(&pair) {
+                if seen[index] {
+                    has_foreign = true;
+                    self.first_foreign.get_or_insert((newest, pair.0, pair.1));
+                } else {
+                    seen[index] = true;
+                }
+            } else {
+                has_foreign = true;
+                self.first_foreign.get_or_insert((newest, pair.0, pair.1));
+            }
+        }
+        if let Some(missing) = seen.iter().position(|&found| !found) {
+            let (id, incarnation) = expected[missing];
+            self.lacking += 1;
+            self.first_lacking.get_or_insert((newest, id, incarnation));
+        }
+        self.foreign += u64::from(has_foreign);
+        self.samples += 1;
+        (self.fewest, self.most) = (self.fewest.min(count), self.most.max(count));
+    }
+
+    fn sample(&mut self, player: &mut ScriptedClient, expected: &[(u16, u8)]) {
+        let (newest, told) = player.told_actors();
+        self.note(newest, told.iter().map(|(_, wire)| (wire.id, wire.incarnation)), expected);
+    }
+
+    pub fn finish(&mut self, end_tick: u64) {
+        self.longest_silence = self.longest_silence.max(end_tick.saturating_sub(self.last_tick));
     }
 }
 
@@ -2501,7 +3095,7 @@ impl Hearing {
 }
 
 /// Ticks of a leg the players pace before they turn back.
-const PACE_LEG_TICKS: u64 = 30;
+pub const PACE_LEG_TICKS: u64 = 30;
 /// A half turn of the yaw's `u16`.
 const HALF_TURN: u16 = 1 << 15;
 
@@ -2584,36 +3178,106 @@ fn horde_place(n: usize, count: usize) -> [f32; 2] {
 }
 
 /// One square cell of the ground a spread horde stands over, in metres from the crowd's midpoint.
-#[derive(Clone, Copy)]
-struct Cell {
+#[derive(Clone, Copy, Debug)]
+pub struct Cell {
     /// The corner nearest the negative axes.
-    min: [f32; 2],
-    side: f32,
+    pub min: [f32; 2],
+    pub side: f32,
 }
 
 impl Cell {
     /// The `k`th place tried in the cell: the middle first, then a low-discrepancy sequence that
     /// covers the cell however few of them are tried.
     #[allow(clippy::cast_precision_loss)] // a few tries
-    fn candidate(self, k: usize) -> [f32; 2] {
+    pub fn candidate(self, k: usize) -> [f32; 2] {
         /// The plastic number's reciprocal powers, whose fractional multiples fill a square evenly.
         const STEP: [f32; 2] = [0.754_877_7, 0.569_840_3];
         std::array::from_fn(|axis| self.min[axis] + self.side * (0.5 + k as f32 * STEP[axis]).fract())
     }
 
     /// Whether a hunter `offset` (x, y, z) metres from the midpoint stands in the cell.
-    fn holds(self, offset: [f32; 3]) -> bool {
+    pub fn holds(self, offset: [f32; 3]) -> bool {
         [offset[0], offset[2]].iter().zip(self.min).all(|(at, min)| (min..=min + self.side).contains(at))
     }
 }
 
-/// The cells of the square a spread horde of `count` stands over, one a hunter: the server's
-/// horizontal interest (`Interest::rank` tests each axis apart) less `margin` on every
-/// side, cut into the fewest equal cells a side that number `count`, less the ones nearest the
-/// middle, where the crowd stands, when the grid holds more.
+/// How many hunters of a spread horde stand in each cell (`count_spread_cells`).
+#[derive(Debug, PartialEq, Eq)]
+pub struct SpreadCounts {
+    pub per_cell: Vec<usize>,
+    pub outside: usize,
+}
+
+impl SpreadCounts {
+    pub fn holding_one(&self) -> usize {
+        self.per_cell.iter().filter(|&&count| count == 1).count()
+    }
+
+    pub fn empty(&self) -> usize {
+        self.per_cell.iter().filter(|&&count| count == 0).count()
+    }
+
+    pub fn overfull(&self) -> usize {
+        self.per_cell.iter().filter(|&&count| count > 1).count()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SpreadTarget<'a> {
+    /// Any cell of `Layout::Spread`: closed bounds `cell.holds(offset)` (R128 stays as it is).
+    Loose(Cell),
+    /// One specific cell `index` of `Layout::SpreadEven`, matched by `spread_cell_of` so a shared interior border
+    /// never crosses between placement and `count_spread_cells`.
+    Exact { cells: &'a [Cell], index: usize },
+}
+
+impl SpreadTarget<'_> {
+    fn holds(self, offset: [f32; 3]) -> bool {
+        match self {
+            Self::Loose(cell) => cell.holds(offset),
+            Self::Exact { cells, index } => spread_cell_of(cells, offset) == Some(index),
+        }
+    }
+}
+
+/// The unique index in `cells` containing `offset` (`[dx, dy, dz]` from the horde's midpoint): half-open
+/// `[min, min + side)` first so a shared interior border belongs to one cell, then closed `[min, min + side]`
+/// for the grid's far outer edge.
+pub fn spread_cell_of(cells: &[Cell], offset: [f32; 3]) -> Option<usize> {
+    let inside = |half_open: bool| {
+        cells.iter().position(|cell| {
+            [offset[0], offset[2]].iter().zip(cell.min).all(|(&at, min)| {
+                let max = min + cell.side;
+                at >= min && if half_open { at < max } else { at <= max }
+            })
+        })
+    };
+    inside(true).or_else(|| inside(false))
+}
+
+/// Counts how many `offsets` (each `[dx, dy, dz]` from the horde's midpoint) stand in each of `cells`.
+/// Each offset is counted in at most one cell (`spread_cell_of`), so a hunter on a shared border is never counted
+/// twice.
+pub fn count_spread_cells(cells: &[Cell], offsets: &[[f32; 3]]) -> SpreadCounts {
+    let mut per_cell = vec![0_usize; cells.len()];
+    let mut outside = 0_usize;
+    for &offset in offsets {
+        if let Some(cell) = spread_cell_of(cells, offset) {
+            per_cell[cell] += 1;
+        } else {
+            outside += 1;
+        }
+    }
+    SpreadCounts { per_cell, outside }
+}
+
+/// The cells of the square a spread horde of `count` stands over, one a hunter: the horizontal interest
+/// `horizontal_m` (`Interest::rank` tests each axis apart) less `margin` on every side, cut into the fewest equal
+/// cells a side that number `count`, less the ones nearest the middle, where the crowd stands, when the grid holds
+/// more.
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a few cells
-fn spread_cells(count: usize, margin: f32) -> Vec<Cell> {
-    let half = super::server_content().world.interest.horizontal_m as f32 - margin;
+pub fn spread_cells_for(count: usize, margin: f32, horizontal_m: u32) -> Vec<Cell> {
+    let half = horizontal_m as f32 - margin;
     let side_cells = (count as f32).sqrt().ceil() as usize;
     let side = 2.0 * half / side_cells as f32;
     let line = |n: usize| -half + side * n as f32;
@@ -2626,27 +3290,164 @@ fn spread_cells(count: usize, margin: f32) -> Vec<Cell> {
     cells
 }
 
-/// Whether all the ground a spread horde's hunter may stroll over from the voxel column `[x, z]`, within the radius
-/// of its wander, lies within every client's vertical interest: a hunter walks off a ledge and falls as far as the
-/// ground is, which is read as worldgen's topmost solid voxel of each column.
-#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // a few metres of voxels
-fn ground_stays_within(horde: &Horde, [x, z]: [i32; 2]) -> bool {
-    let shared = super::shared();
+fn spread_cells(count: usize, margin: f32) -> Vec<Cell> {
+    spread_cells_for(count, margin, super::server_content().world.interest.horizontal_m)
+}
+
+/// Whether all the ground a spread horde's hunter may stroll over from the voxel column `[x, z]` where it stands,
+/// within `wander_radius`, lies within every client's vertical interest (`±(vertical_m - (margin - wander_radius))`):
+/// a hunter walks off a ledge or climbs a slope as far as the ground goes, read as worldgen's topmost solid voxel.
+pub fn ground_stays_within_at(
+    shared: &mork_core::content::SharedContent,
+    seed: u64,
+    centre: &MorkPosition,
+    column: [i32; 2],
+    bounds: (u32, f32, f32),
+) -> bool {
     let (table, worldgen) = (shared.table(), shared.worldgen());
-    let seed = super::server_content().world.terrain_seed;
-    let radius = wander_radius_m() / VOXEL_METRES;
+    ground_stays_within_with(centre, column, bounds, |x, z| {
+        mork_core::world::worldgen::column_top(&worldgen, seed, x, z, |block| table.solid(block))
+    })
+}
+
+/// Like `ground_stays_within_at`, reading each column's topmost solid voxel through `column_top` (so offline seed
+/// checks can cache repeated lookups across shifted midpoints).
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // a few metres of voxels
+pub fn ground_stays_within_with(
+    centre: &MorkPosition,
+    [x, z]: [i32; 2],
+    (vertical_m, margin, wander_radius): (u32, f32, f32),
+    mut column_top: impl FnMut(i32, i32) -> i32,
+) -> bool {
+    let radius = wander_radius / VOXEL_METRES;
     let reach = radius.ceil() as i32;
-    // The margin's stroll is for where a hunter walks to; a fall is judged by the ground itself.
-    let lowest = -spread_vertical_m(horde.margin - wander_radius_m());
+    // The margin's stroll is for where a hunter walks to; the wander ground itself is judged on both sides.
+    let bound = vertical_m as f32 - (margin - wander_radius);
     (-reach..=reach)
         .flat_map(|dx| (-reach..=reach).map(move |dz| (dx, dz)))
         .filter(|&(dx, dz)| (dx as f32).hypot(dz as f32) <= radius)
         .all(|(dx, dz)| {
             let (x, z) = (x + dx, z + dz);
-            let top = mork_core::world::worldgen::column_top(&worldgen, seed, x, z, |block| table.solid(block));
-            let ground = horde.centre.to(&MorkPosition::of_voxel_centre([x, top, z]))[1] + VOXEL_METRES / 2.0;
-            ground >= lowest
+            let top = column_top(x, z);
+            let ground = centre.to(&MorkPosition::of_voxel_centre([x, top, z]))[1] + VOXEL_METRES / 2.0;
+            (-bound..=bound).contains(&ground)
         })
+}
+
+fn ground_stays_within(horde: &Horde, seed: u64, column: [i32; 2]) -> bool {
+    let vertical_m = super::server_content().world.interest.vertical_m;
+    ground_stays_within_at(super::shared(), seed, &horde.centre, column, (vertical_m, horde.margin, wander_radius_m()))
+}
+
+/// Standing-ground heights (`column_top + 1`) across a close group's `HORDE_FAR_M` disk around `column`.
+#[derive(Clone, Copy, Debug)]
+pub struct CloseRing {
+    pub column: [i32; 2],
+    pub centre_y: i32,
+    pub lowest_y: i32,
+    pub highest_y: i32,
+}
+
+impl CloseRing {
+    /// Total vertical relief of the close ring, in voxels.
+    pub const fn relief(self) -> i32 {
+        self.highest_y - self.lowest_y
+    }
+
+    /// Worst vertical distance in voxels above or below `centre_y`.
+    pub fn max_from_centre(self) -> i32 {
+        (self.highest_y - self.centre_y).max(self.centre_y - self.lowest_y)
+    }
+
+    /// Worst vertical chunk difference between `centre_y` and any column in the close ring.
+    pub fn chunk_gap(self) -> i32 {
+        let edge = i32::try_from(EDGE).expect("chunk edge fits");
+        let c = self.centre_y.div_euclid(edge);
+        (self.highest_y.div_euclid(edge) - c).max(c - self.lowest_y.div_euclid(edge))
+    }
+}
+
+/// Reads worldgen's `column_top` across every column inside the `HORDE_FAR_M` disk around `[cx, cz]`.
+#[allow(clippy::cast_possible_truncation)] // metres to voxels
+pub fn close_ring_at(shared: &mork_core::content::SharedContent, seed: u64, [cx, cz]: [i32; 2]) -> CloseRing {
+    let (table, worldgen) = (shared.table(), shared.worldgen());
+    let solid = |block| table.solid(block);
+    let ring_vox = (HORDE_FAR_M / VOXEL_METRES).ceil() as i32;
+    let centre_y = mork_core::world::worldgen::column_top(&worldgen, seed, cx, cz, solid) + 1;
+    let (mut lowest_y, mut highest_y) = (centre_y, centre_y);
+    for dx in -ring_vox..=ring_vox {
+        for dz in -ring_vox..=ring_vox {
+            if dx * dx + dz * dz <= ring_vox * ring_vox {
+                let y = mork_core::world::worldgen::column_top(&worldgen, seed, cx + dx, cz + dz, solid) + 1;
+                lowest_y = lowest_y.min(y);
+                highest_y = highest_y.max(y);
+            }
+        }
+    }
+    CloseRing { column: [cx, cz], centre_y, lowest_y, highest_y }
+}
+
+/// Chooses the column within `±CLOSE_SEARCH_M` (on each horizontal axis) of `site_centre`, on the coarse
+/// `CLOSE_SEARCH_STEP_VOXELS` (half-chunk) grid, whose `HORDE_FAR_M` close ring has the least vertical relief
+/// (`highest_y - lowest_y`), breaking ties by worst height offset from the centre and then horizontal distance to
+/// `site_centre`. Deterministic function of `seed` and `site_centre`.
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss)] // small voxel radii
+pub fn level_close_centre(
+    shared: &mork_core::content::SharedContent,
+    seed: u64,
+    site_centre: &MorkPosition,
+) -> MorkPosition {
+    let (table, worldgen) = (shared.table(), shared.worldgen());
+    let solid = |block| table.solid(block);
+    let [cx, _, cz] = site_centre.voxel();
+    let reach_vox = (CLOSE_SEARCH_M / VOXEL_METRES).floor() as i32;
+    let ring_vox = (HORDE_FAR_M / VOXEL_METRES).ceil() as i32;
+    let pad = reach_vox + ring_vox;
+    let side = (2 * pad + 1) as usize;
+    let mut heights = vec![0_i32; side * side];
+    for ix in 0..side {
+        for iz in 0..side {
+            let x = cx - pad + ix as i32;
+            let z = cz - pad + iz as i32;
+            heights[ix * side + iz] = mork_core::world::worldgen::column_top(&worldgen, seed, x, z, solid) + 1;
+        }
+    }
+    let at = |dx: i32, dz: i32| heights[(dx + pad) as usize * side + (dz + pad) as usize];
+    let mut best: Option<([i32; 3], [i32; 3])> = None;
+    let mut ox = -reach_vox;
+    while ox <= reach_vox {
+        let mut oz = -reach_vox;
+        while oz <= reach_vox {
+            let cy = at(ox, oz);
+            let (mut lo, mut hi) = (cy, cy);
+            for dx in -ring_vox..=ring_vox {
+                for dz in -ring_vox..=ring_vox {
+                    if dx * dx + dz * dz <= ring_vox * ring_vox {
+                        let y = at(ox + dx, oz + dz);
+                        lo = lo.min(y);
+                        hi = hi.max(y);
+                    }
+                }
+            }
+            let key = [hi - lo, (hi - cy).max(cy - lo), ox * ox + oz * oz];
+            if best.is_none_or(|(best_key, _)| key < best_key) {
+                best = Some((key, [ox, cy, oz]));
+            }
+            oz += CLOSE_SEARCH_STEP_VOXELS;
+        }
+        ox += CLOSE_SEARCH_STEP_VOXELS;
+    }
+    let (_, [ox, cy, oz]) = best.expect("search grid is non-empty");
+    MorkPosition::of_voxel_centre([cx + ox, cy, cz + oz])
+}
+
+/// Picks the level close-group centre within `±CLOSE_SEARCH_M` of each L512 site centre.
+pub fn level_close_centres(
+    shared: &mork_core::content::SharedContent,
+    seed: u64,
+    centres: [MorkPosition; 4],
+) -> [MorkPosition; 4] {
+    centres.map(|centre| level_close_centre(shared, seed, &centre))
 }
 
 /// `total` of each of `over`, as a mean; none over a span of none.
