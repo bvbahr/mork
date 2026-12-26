@@ -1462,9 +1462,12 @@ fn two_column_plant_dig_scene() -> (FacetScene, ActorState, Look, VoxelPos, Voxe
         }],
         countries: Vec::new(),
     });
+    // Offset each rock toward the +x/+z corner of its support voxel (`7*Q/8` -> `7.9375 m` on
+    // primary, `>= 0.3875 m > 0.300 m` clear of the inherited dig ray at `x <= 7.55 m`) so 4c's
+    // nearest-hit selector takes the voxel dig rather than hitting the rock first.
     let plant_at = |v: VoxelPos| {
         let p = Plant {
-            at: [i64::from(v.x) * Q + Q / 2, i64::from(v.z) * Q + Q / 2],
+            at: [i64::from(v.x) * Q + 7 * Q / 8, i64::from(v.z) * Q + 7 * Q / 8],
             height: i64::from(v.y + 1) * Q,
             steep: 0,
             kind: 0,
@@ -1480,6 +1483,23 @@ fn two_column_plant_dig_scene() -> (FacetScene, ActorState, Look, VoxelPos, Voxe
     let mut col1 = ColumnPlants::EMPTY;
     col1.plants[2] = Some(plant_at(sliver_x));
     scene.plant_columns.insert(ColumnPos::new(1, 0), col1);
+    let habitus = player_habitus();
+    let told = ActorState { position: told_position(&start.position), ..start };
+    let plan = plan_faceted(
+        &habitus,
+        scene.table(),
+        Build::Break { at: primary, look },
+        &told,
+        &scene,
+        |at| scene.voxel(at),
+        std::iter::once((&habitus, &start)),
+    )
+    .expect("two_column_plant_dig_scene dig ray must clear the rocks and take primary");
+    assert!(
+        plan.iter().any(|e| e.at == primary) && plan.iter().any(|e| e.at == sliver_x),
+        "two_column_plant_dig_scene dig plan must clear primary and sliver_x: {plan:?}"
+    );
+    scene.plant_column_calls.set(0);
     (scene, start, look, primary, sliver_x)
 }
 
@@ -1637,6 +1657,110 @@ fn patched_plants_two_column_differing_plans_settle_in_both_orders_of_arrival() 
             "col_first={col_first}: P2 in untouched col 1 must never wait without end"
         );
         assert_eq!(p.patched_plants_len(), 0, "col_first={col_first}: all speculative plant patches settled");
+    }
+}
+
+/// Must fail without keeping server-cleared speculative plant removals across a pre-retirement
+/// denied replay (`looks-woods-4b-mends.md` #2): if the server's chunk edit arrives BEFORE both
+/// `BuildOutcome` and the plant mask, and an older actor frame (`applied_seq = 0`) replays the
+/// still-pending dig, the judge sees air and denies `seq 1` as `Empty`, yet every plant whose
+/// support voxel the server has already told as cleared stays masked until its plant mask arrives.
+#[test]
+fn patched_plants_survives_pre_retirement_denied_replay_when_chunk_edit_arrives_first() {
+    let habitus = player_habitus();
+    let r = rules(&habitus);
+    let col0 = ColumnPos::new(0, 0);
+    let col1 = ColumnPos::new(1, 0);
+    let air = Voxel::new(AIR, PLAYER_WORK).expect("air");
+
+    // Case A: both chunk edits arrive via `hear` before outcome, mask, and retirement.
+    {
+        let (mut scene, start, look, primary, sliver_x) = two_column_plant_dig_scene();
+        let base = Base {
+            tick: START_TICK,
+            state: start,
+            held: Held::default(),
+            applied_seq: 0,
+            refused_seq: 0,
+            stalled_seq: 0,
+        };
+        let mut p = Predictor::new();
+        p.begin_world(16);
+        assert_eq!(p.rebase(&base, START_TICK, &r, &scene), Shown::Predicted(start));
+        p.record(Sent {
+            seq: 1,
+            stamp: START_TICK + 1,
+            input: MoveInput::neutral(),
+            build: Some(Build::Break { at: primary, look }),
+        });
+        assert!(matches!(p.rebase(&base, START_TICK + 1, &r, &scene), Shown::Predicted(_)));
+        assert_eq!(p.predicted_plant_mask(col0), 1 << 3);
+        assert_eq!(p.predicted_plant_mask(col1), 1 << 2);
+
+        let v1 = scene.apply_edit(primary, air);
+        let v2 = scene.apply_edit(sliver_x, air);
+        p.hear(&ChunkEntry { pos: primary.chunk(), version: v1, index: primary.index() as u16, voxel: air });
+        p.hear(&ChunkEntry { pos: sliver_x.chunk(), version: v2, index: sliver_x.index() as u16, voxel: air });
+
+        // Older actor frame (`applied_seq = 0`, before `seq 1` retires) replays the dig against air.
+        assert!(matches!(p.rebase(&base, START_TICK + 1, &r, &scene), Shown::Predicted(_)));
+        let entry = p.entry(1).expect("seq 1 is still pending before retirement");
+        assert_eq!(entry.state, State::Pending);
+        assert_eq!(entry.judgement, Some(Judgement::Denied(crate::build::Denied::Empty)));
+        assert_eq!(p.predicted_plant_mask(col0), 1 << 3, "P1 must not flash back after air-denied replay");
+        assert_eq!(p.predicted_plant_mask(col1), 1 << 2, "P2 must not flash back after air-denied replay");
+
+        // Late outcome + retirement still before plant masks: both stay masked until masks arrive.
+        assert!(!p.on_build_outcome(BuildOutcome::Landed { seq: 1, version: v1 }));
+        let retired = Base { tick: START_TICK + 1, applied_seq: 1, ..base };
+        assert!(matches!(p.rebase(&retired, START_TICK + 1, &r, &scene), Shown::Predicted(_)));
+        assert_eq!(p.predicted_plant_mask(col0), 1 << 3);
+        assert_eq!(p.predicted_plant_mask(col1), 1 << 2);
+
+        scene.plant_columns.remove(&col0);
+        scene.plant_columns.remove(&col1);
+        let confirmed = Base { tick: START_TICK + 2, applied_seq: 1, ..base };
+        assert!(matches!(p.rebase(&confirmed, START_TICK + 2, &r, &scene), Shown::Predicted(_)));
+        assert_eq!(p.patched_plants_len(), 0);
+    }
+
+    // Case B: only `primary`'s chunk arrives cleared (via resident voxel without `hear`); `P1`
+    // stays masked across the denied pre-retirement replay while uncleared `P2` is dropped.
+    {
+        let (mut scene, start, look, primary, _) = two_column_plant_dig_scene();
+        let base = Base {
+            tick: START_TICK,
+            state: start,
+            held: Held::default(),
+            applied_seq: 0,
+            refused_seq: 0,
+            stalled_seq: 0,
+        };
+        let mut p = Predictor::new();
+        p.begin_world(16);
+        assert_eq!(p.rebase(&base, START_TICK, &r, &scene), Shown::Predicted(start));
+        p.record(Sent {
+            seq: 1,
+            stamp: START_TICK + 1,
+            input: MoveInput::neutral(),
+            build: Some(Build::Break { at: primary, look }),
+        });
+        assert!(matches!(p.rebase(&base, START_TICK + 1, &r, &scene), Shown::Predicted(_)));
+
+        let _ = scene.apply_edit(primary, air);
+        assert!(matches!(p.rebase(&base, START_TICK + 1, &r, &scene), Shown::Predicted(_)));
+        assert_eq!(
+            p.entry(1).and_then(|e| e.judgement),
+            Some(Judgement::Denied(crate::build::Denied::Empty)),
+            "pre-retirement replay saw resident air and denied seq 1"
+        );
+        assert_eq!(p.predicted_plant_mask(col0), 1 << 3, "server-cleared P1 stays masked until its mask arrives");
+        assert_eq!(p.predicted_plant_mask(col1), 0, "uncleared P2 drops when the pending dig is denied");
+
+        scene.plant_columns.remove(&col0);
+        let confirmed = Base { tick: START_TICK + 2, applied_seq: 1, ..base };
+        assert!(matches!(p.rebase(&confirmed, START_TICK + 2, &r, &scene), Shown::Predicted(_)));
+        assert_eq!(p.patched_plants_len(), 0);
     }
 }
 

@@ -1370,7 +1370,8 @@ impl Replica {
         if record.life != Life::Leaving {
             return;
         }
-        if !self.shared.send_command(Command::UnwantColumn(record.pos)) {
+        let pos = record.pos;
+        if !self.shared.send_command(Command::UnwantColumn(pos)) {
             self.tables.retry_columns.put(column);
             return;
         }
@@ -1384,8 +1385,11 @@ impl Replica {
         if record.inflight {
             self.api.cancel(Task::Column(column));
         }
-        self.tables.column_of.remove(record.pos.key());
+        self.tables.column_of.remove(pos.key());
         self.bury_column(column);
+        if self.is_faceted() {
+            self.note_plant_column_dirty(pos);
+        }
     }
 
     /// Frees the record of a column let go, if no job reads or writes its tops any more.

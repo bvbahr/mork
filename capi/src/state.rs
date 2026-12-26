@@ -5608,6 +5608,89 @@ mod tests {
     }
 
     #[test]
+    fn column_plants_felled_while_away_is_never_drawn_on_return() {
+        use mork_core::world::ground::MapSquares;
+        use mork_core::world::plants::ColumnPlants;
+        use mork_core::world::sky::{AREA, ColumnState, SEEDED, column_hash};
+
+        let mut fx = StateFixture::start_faceted();
+        let api = fx.api();
+        let squares = api.squares.as_ref().expect("faceted core carries squares").clone();
+        let rules = api.actors.plants().expect("new-ground carries plant rules").clone();
+
+        let (col, felled_cell, full_count) = (-8..=8)
+            .flat_map(|cz| (-8..=8).map(move |cx| ColumnPos::new(cx, cz)))
+            .find_map(|col| {
+                let sq = MapSquares::square_of(col.key());
+                squares.build_square(sq);
+                let cp = squares
+                    .with_square(sq, |built| ColumnPlants::of(squares.map(), &rules, &built.list, squares.seed(), col, 0))
+                    .expect("square built");
+                let mut iter = cp.iter(col);
+                let (first, _) = iter.next()?;
+                let count = 1 + iter.count();
+                Some((col, first.cell, u32::try_from(count).expect("<= 4")))
+            })
+            .expect("new-ground has a standing plant");
+
+        // Mirror `client/src/plants_scene.c`'s slot cache: invalidated on dirty/overflow, refetched
+        // only when invalid.
+        let mut cached: Option<Vec<MorkPlantInstance>> = None;
+        let sync_cache = |api: &mut CoreApi, cached: &mut Option<Vec<MorkPlantInstance>>| {
+            let mut dirty = [MorkColumnPos { cx: 0, cz: 0 }; 64];
+            let (n, overflow) = api.drain_dirty_plant_columns(&mut dirty).expect("drain dirty ok");
+            if overflow || dirty[..n as usize].iter().any(|p| p.cx == col.x && p.cz == col.z) {
+                *cached = None;
+            }
+            if cached.is_none() {
+                let mut out = [MorkPlantInstance::default(); MORK_COLUMN_PLANTS];
+                let (count, ready) = api.column_plants(col, &mut out).expect("column_plants ok");
+                if ready {
+                    *cached = Some(out[..count as usize].to_vec());
+                }
+            }
+        };
+
+        // 1. First visit: follow `col`, receive initial standing mask 0, and cache the drawn tree.
+        assert_eq!(api.want_chunk(col.key()), MorkResult::Ok);
+        api.apply(Event::ColumnState { column: col, state: ColumnState { version: 0, hash: 0 }, parcel: None });
+        sync_cache(api, &mut cached);
+        let initial = cached.as_ref().expect("initial visit caches standing plants");
+        assert_eq!(initial.len(), full_count as usize);
+        assert!(initial.iter().any(|p| p.cell == felled_cell), "tree is standing on first visit");
+
+        // 2. Leave `col`: replica lets the column go and must dirty it so the client drops its slot.
+        assert_eq!(api.unwant_chunk(col.key()), MorkResult::Ok);
+        assert!(!api.replica.as_ref().expect("replica").column_is_followed(col));
+        sync_cache(api, &mut cached);
+        assert!(
+            cached.is_none(),
+            "letting go of a faceted column must dirty it so the client invalidates its cached slot"
+        );
+
+        // 3. Another player fells `felled_cell` while away; return BEFORE the fresh mask arrives.
+        assert_eq!(api.want_chunk(col.key()), MorkResult::Ok);
+        sync_cache(api, &mut cached);
+        assert!(
+            cached.is_none(),
+            "returned column before its new mask arrives must stay not ready and never redraw the stale tree"
+        );
+
+        // 4. Fresh `ColumnState` with the felled mask arrives: cache populates without `felled_cell`.
+        let felled_mask = 1u8 << felled_cell;
+        let parcel = api.shared.inbox.put(&[felled_mask]).expect("free inbox buffer");
+        let state = ColumnState { version: 1, hash: column_hash(&[SEEDED; AREA], felled_mask) };
+        api.apply(Event::ColumnState { column: col, state, parcel: Some(parcel) });
+        sync_cache(api, &mut cached);
+        let returned = cached.as_ref().expect("answered column is ready on return");
+        assert_eq!(returned.len(), (full_count - 1) as usize);
+        assert!(
+            returned.iter().all(|p| p.cell != felled_cell),
+            "tree felled while away must never be drawn on return"
+        );
+    }
+
+    #[test]
     fn struck_plant_tint_expires_by_welcomes_damage_lasts_s() {
         use mork_core::world::ColumnPos;
         use mork_core::world::map::MapSquares;

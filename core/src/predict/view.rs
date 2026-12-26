@@ -173,11 +173,11 @@ impl PatchedPlants {
         self.published.clear();
         self.current_cols.clear();
         let cap = (build_capacity.saturating_mul(MAX_EDIT_VOXELS).saturating_mul(2)).min(MAX_PATCHED_PLANTS);
-        let col_cap = (build_capacity.saturating_mul(MAX_EDIT_CHUNKS).saturating_mul(2)).min(MAX_PATCHED_PLANTS);
         self.entries.reserve(cap);
-        self.saved_pending.reserve(cap);
-        self.published.reserve(col_cap);
-        self.current_cols.reserve(col_cap);
+        let room = self.entries.capacity();
+        self.saved_pending.reserve(room);
+        self.published.reserve(room);
+        self.current_cols.reserve(room);
     }
 
     /// Drops all entries and frees storage when a world ends.
@@ -372,6 +372,9 @@ impl PatchedPlants {
     }
 
     /// Notes an authoritative server edit heard for voxel `at` (`Predictor::hear`).
+    /// An `AIR` edit clears `support_voxel` to `Mark::Nothing` regardless of the block table, so
+    /// the patch promotes immediately to `AwaitingPlant` and survives any pre-retirement replay
+    /// that now sees air and denies the dig.
     pub(super) fn hear(&mut self, at: VoxelPos, voxel: Voxel) {
         if voxel.mode() != RampMode::Off {
             return;
@@ -380,6 +383,8 @@ impl PatchedPlants {
             if entry.support_voxel == at {
                 if voxel.block() == AIR {
                     entry.heard_air = true;
+                    entry.phase = PlantPatchPhase::AwaitingPlant;
+                    entry.writes = true;
                 } else {
                     entry.heard_off_block = Some(voxel.block());
                 }
@@ -455,17 +460,17 @@ impl PatchedPlants {
                 entry.heard_off_block.map(|b| if table.solid(b) { Mark::Whole } else { Mark::Nothing });
             let voxel_cleared =
                 entry.heard_air || current_mark == Some(Mark::Nothing) || heard_non_air_mark == Some(Mark::Nothing);
+            if voxel_cleared {
+                entry.phase = PlantPatchPhase::AwaitingPlant;
+                entry.writes = true;
+                return true;
+            }
             match &mut entry.phase {
                 PlantPatchPhase::AwaitingPlant
                 | PlantPatchPhase::Pending
                 | PlantPatchPhase::Stalled
                 | PlantPatchPhase::Applied => true,
                 PlantPatchPhase::Landed { primary_version, settle_tick } => {
-                    if voxel_cleared {
-                        entry.phase = PlantPatchPhase::AwaitingPlant;
-                        entry.writes = true;
-                        return true;
-                    }
                     if support_chunk == entry.primary_chunk {
                         let reached = heard_version(entry.primary_chunk).is_some_and(|h| h >= *primary_version)
                             || matches!(support_held, ChunkHeld::Resident(rv) if rv >= *primary_version);
@@ -492,6 +497,15 @@ impl PatchedPlants {
     /// Notifies `replica` of any column whose effective `(replica_mask | predicted_mask)` changed
     /// since the last sync, using preallocated buffers so play never allocates.
     pub(super) fn sync_dirty_columns(&mut self, replica: &mut Replica) {
+        self.sync_dirty_columns_with(replica, Replica::column_plant_mask, Replica::note_plant_column_dirty);
+    }
+
+    fn sync_dirty_columns_with<C>(
+        &mut self,
+        ctx: &mut C,
+        mut replica_mask: impl FnMut(&C, ColumnPos) -> Option<u8>,
+        mut note_dirty: impl FnMut(&mut C, ColumnPos),
+    ) {
         self.current_cols.clear();
         for entry in &self.entries {
             if !entry.writes {
@@ -501,32 +515,36 @@ impl PatchedPlants {
             let bit = 1u8 << entry.id.cell;
             if let Some((_, mask)) = self.current_cols.iter_mut().find(|(c, _)| *c == col) {
                 *mask |= bit;
-            } else if self.current_cols.len() < self.current_cols.capacity() {
+            } else {
+                assert!(
+                    self.current_cols.len() < self.current_cols.capacity(),
+                    "PatchedPlants::current_cols must hold every active entry's column"
+                );
                 self.current_cols.push((col, bit));
             }
         }
         for &(col, cur_mask) in &self.current_cols {
             let prev_mask = self.published.iter().find(|&&(c, _)| c == col).map_or(0, |&(_, m)| m);
-            let rep_mask = replica.column_plant_mask(col).unwrap_or(0);
+            let rep_mask = replica_mask(ctx, col).unwrap_or(0);
             if (rep_mask | prev_mask) != (rep_mask | cur_mask) {
-                replica.note_plant_column_dirty(col);
+                note_dirty(ctx, col);
             }
         }
         for &(col, prev_mask) in &self.published {
             if self.current_cols.iter().any(|&(c, _)| c == col) {
                 continue;
             }
-            let rep_mask = replica.column_plant_mask(col).unwrap_or(0);
+            let rep_mask = replica_mask(ctx, col).unwrap_or(0);
             if (rep_mask | prev_mask) != rep_mask {
-                replica.note_plant_column_dirty(col);
+                note_dirty(ctx, col);
             }
         }
         self.published.clear();
-        for &item in &self.current_cols {
-            if self.published.len() < self.published.capacity() {
-                self.published.push(item);
-            }
-        }
+        assert!(
+            self.current_cols.len() <= self.published.capacity(),
+            "PatchedPlants::published must hold every active column"
+        );
+        self.published.extend_from_slice(&self.current_cols);
     }
 }
 
@@ -984,4 +1002,49 @@ pub(super) fn aim<T: Terrain>(
     feet: &MorkPosition,
 ) -> Option<Aim> {
     build::aim_from(habitus, view.terrain.table(), feet, look, |at| view.voxel(at).map(Voxel::block))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patched_plants_dirty_column_buffers_match_entry_capacity() {
+        let mut pp = PatchedPlants::new();
+        pp.open(1);
+        let entry_cap = MAX_EDIT_VOXELS * 2;
+        assert!(entry_cap > MAX_EDIT_CHUNKS * 2, "entry capacity exceeds the old 8-column budget");
+        assert!(pp.published.capacity() >= pp.entries.capacity());
+        assert!(pp.current_cols.capacity() >= pp.entries.capacity());
+
+        for i in 0..entry_cap {
+            let cx = i32::try_from(i).expect("small column index");
+            let col = ColumnPos::new(cx, 0);
+            let id = PlantId { column: col, cell: 0 };
+            let support = VoxelPos::new(cx * 16, 0, 0);
+            let primary = ChunkPos::new(cx, 0, 0);
+            assert!(
+                pp.insert_pending(u32::try_from(i + 1).expect("small seq"), id, support, primary, false),
+                "entry {i} fits in open(1) capacity {entry_cap}"
+            );
+        }
+
+        let mut dirty = Vec::new();
+        pp.sync_dirty_columns_with(&mut dirty, |_, _| Some(0), |out, col| out.push(col));
+        assert_eq!(dirty.len(), entry_cap, "every distinct entry column must be marked dirty on appear");
+        for i in 0..entry_cap {
+            let col = ColumnPos::new(i32::try_from(i).expect("small index"), 0);
+            assert!(dirty.contains(&col), "missing dirty notification for {col:?}");
+        }
+
+        dirty.clear();
+        pp.sync_dirty_columns_with(&mut dirty, |_, _| Some(0), |out, col| out.push(col));
+        assert!(dirty.is_empty(), "unchanged published columns do not re-dirty");
+
+        for i in 0..entry_cap {
+            pp.remove_seq(u32::try_from(i + 1).expect("small seq"));
+        }
+        pp.sync_dirty_columns_with(&mut dirty, |_, _| Some(0), |out, col| out.push(col));
+        assert_eq!(dirty.len(), entry_cap, "every distinct entry column must be marked dirty on rollback");
+    }
 }
