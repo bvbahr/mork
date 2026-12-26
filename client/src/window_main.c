@@ -911,14 +911,21 @@ static void check_wait(int32_t ended)
     camera_path_keep(&app.path, true, now_ms());
 }
 
-/* Why a judged frame fails its viewpoint, or null when it passes: a pixel drawn darker than the sim; or
-   a frame that proves too little to pass, judging none of its pixels, more than CHECK_MOST_SKIPPED_PERCENT
-   of them skipped, or any in a chunk the client does not hold, which a settled frame never draws. */
+/* Why a judged frame fails its viewpoint, or null when it passes: a pixel drawn darker than the
+   sim, a published limb-shade record wrong, or a frame that proves too little to pass, judging none
+   of its pixels, more than CHECK_MOST_SKIPPED_PERCENT of them skipped, or any in a chunk the client
+   does not hold, which a settled frame never draws. */
 static const char *check_failure(const MorkLightCheck *judged)
 {
     uint32_t samples = judged->judged + judged->skipped + judged->outside;
+    if (judged->darker > 0 && judged->bad_records > 0) {
+        return "a pixel drawn darker than the sim and a shade record wrong";
+    }
     if (judged->darker > 0) {
         return "a pixel drawn darker than the sim";
+    }
+    if (judged->bad_records > 0) {
+        return "a shade record wrong";
     }
     if (judged->judged == 0) {
         return "no pixel judged";
@@ -951,8 +958,8 @@ static int32_t check_frame(MorkCore *core, const MorkView *view)
             .settle_epoch = view->settle_epoch,
             .clock_tick = view->clock_tick,
         };
-        ran = light_check_judge(&app.check.readback, core, app.target.check, app.target.width, app.target.height,
-                                &frame, &judged);
+        ran = light_check_judge(&app.check.readback, core, app.target.check, app.target.check_part, app.target.width,
+                                app.target.height, &frame, &judged);
     }
     app.check.judging_ns += now_ns() - start;
     app.check.frames++;
@@ -978,13 +985,14 @@ static int32_t check_frame(MorkCore *core, const MorkView *view)
         uint32_t samples = judged.judged + judged.skipped + judged.outside;
         printf("check: viewpoint %s, %" PRIu32 " samples, %" PRIu32 " judged, %" PRIu32 " lit, %" PRIu32
                " carried, %" PRIu32 " beamed, %" PRIu32 " actors, %" PRIu32 " coarse, %" PRIu32
-               " coarse-beamed, %" PRIu32 " skipped, %" PRIu32 " outside, %" PRIu32
-               " darker, worst %.3f levels at voxel (%" PRId32 ", %" PRId32 ", %" PRId32 "), %.1f ms over %" PRIu32
+               " coarse-beamed, %" PRIu32 " skipped, %" PRIu32 " outside, %" PRIu32 " darker, %" PRIu32
+               " bad-records, worst %.3f levels at voxel (%" PRId32 ", %" PRId32 ", %" PRId32 "), %.1f ms over %" PRIu32
                " frames%s%s\n",
                name, samples, judged.judged, judged.lit, judged.carried, judged.beamed, judged.actors, judged.coarse,
-               judged.coarse_beamed, judged.skipped, judged.outside, judged.darker, (double)judged.worst, judged.worst_voxel[0], judged.worst_voxel[1],
-               judged.worst_voxel[2], (double)app.check.judging_ns / 1e6, app.check.frames,
-               failure != nullptr ? ": fails, " : "", failure != nullptr ? failure : "");
+               judged.coarse_beamed, judged.skipped, judged.outside, judged.darker, judged.bad_records,
+               (double)judged.worst, judged.worst_voxel[0], judged.worst_voxel[1], judged.worst_voxel[2],
+               (double)app.check.judging_ns / 1e6, app.check.frames, failure != nullptr ? ": fails, " : "",
+               failure != nullptr ? failure : "");
     }
     app.shot_failed = app.shot_failed || failure != nullptr;
     fflush(stdout);
@@ -1388,6 +1396,7 @@ static void report_window(MorkCore *core, const MorkView *view)
     actors_scene_report(&app.actors);
     plants_scene_report(&app.plants.scene);
     report_timings(core);
+    measure_report_pre_window(&app.measure, core);
     printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.measure.frames);
     terrain_cracked_report(&app.cracked);
     beam_exposure_report(&app.exposure);

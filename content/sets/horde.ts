@@ -9,6 +9,11 @@ export interface SpawnVoxels {
   z: number;
 }
 
+export interface HordeOptions {
+  // Angular spread centred on +z, in degrees; omitted places the horde all around `spawn`.
+  arcDeg?: number;
+}
+
 // The sim's reach is held a chunk (8 m) at a time about the chunk a player stands in, and a mob is stepped only
 // while every chunk about its own is held: so at the 16 m reach, a mob is stepped for sure only within the chunks
 // next to the player's. The spawn, in voxels of half a metre, is therefore at a chunk's middle, on open ground of the
@@ -20,13 +25,17 @@ const NEAREST_VOXELS = 6;
 const FARTHEST_VOXELS = 22;
 // The turn from one zombie to the next, which no count of them lines up, so the horde is spread evenly over the ring.
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+const GOLDEN_RATIO = (Math.sqrt(5) - 1) / 2;
 
 const server = base['server.json'];
 
-// Zombie `n` of `count`, on a spiral evenly over the ring about `spawn`, facing the spawn.
-function zombie(n: number, count: number, spawn: SpawnVoxels) {
+// Zombie `n` of `count`, spread evenly over the ring (or forward arc) about `spawn`, facing the spawn.
+function zombie(n: number, count: number, spawn: SpawnVoxels, arcDeg?: number) {
   const radius = NEAREST_VOXELS + (FARTHEST_VOXELS - NEAREST_VOXELS) * Math.sqrt((n + 0.5) / count);
-  const turn = n * GOLDEN_ANGLE;
+  const turn =
+    arcDeg === undefined
+      ? n * GOLDEN_ANGLE
+      : (((((n + 0.5) * GOLDEN_RATIO) % 1) - 0.5) * arcDeg * Math.PI) / 180;
   const [dx, dz] = [Math.round(radius * Math.sin(turn)), Math.round(radius * Math.cos(turn))];
   // `+ 0` makes a rounded -0 the 0 JSON can hold.
   const heading_deg = Math.round((Math.atan2(-dx, -dz) * 180) / Math.PI) + 0;
@@ -34,11 +43,11 @@ function zombie(n: number, count: number, spawn: SpawnVoxels) {
 }
 
 /** The server's file for a horde of `count` about `spawn`: its mobs, a slot for each beside every seat, and the spawn. */
-export function hordeServer(count: number, spawn: SpawnVoxels = SPAWN_VOXELS) {
+export function hordeServer(count: number, spawn: SpawnVoxels = SPAWN_VOXELS, options?: HordeOptions) {
   const mobs = Object.fromEntries(
     Array.from({ length: count }, (_, n) => [
       `demo:horde_${String(n + 1).padStart(2, '0')}`,
-      zombie(n, count, spawn),
+      zombie(n, count, spawn, options?.arcDeg),
     ]),
   );
   return {

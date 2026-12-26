@@ -186,7 +186,7 @@ static sg_pipeline make_plant_pipeline(LightCheckShading check, sg_shader *shade
         .label = "plant shader",
     };
     *shader = sg_make_shader(&description);
-    return sg_make_pipeline(&(sg_pipeline_desc){
+    sg_pipeline_desc pip = {
         .shader = *shader,
         .layout = {
             .buffers = {
@@ -201,14 +201,22 @@ static sg_pipeline make_plant_pipeline(LightCheckShading check, sg_shader *shade
                 [4] = { .buffer_index = 1, .offset = offsetof(PlantInstanceGpu, style), .format = SG_VERTEXFORMAT_FLOAT4 },
             },
         },
-        .color_count = check.on ? 2 : 1,
-        .colors = { [0].pixel_format = WORLD_COLOUR_FORMAT, [1].pixel_format = LIGHT_CHECK_FORMAT },
+        .color_count = check.on ? 3 : 1,
+        .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
         .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS_EQUAL, .write_enabled = true },
         .sample_count = 1,
         .cull_mode = SG_CULLMODE_BACK,
         .face_winding = SG_FACEWINDING_CCW,
         .label = "plant pipeline",
-    });
+    };
+    if (check.on) {
+        pip.colors[1].pixel_format = LIGHT_CHECK_FORMAT;
+        pip.colors[2] = (sg_color_target_state){
+            .pixel_format = LIGHT_CHECK_PART_FORMAT,
+            .write_mask = SG_COLORMASK_NONE,
+        };
+    }
+    return sg_make_pipeline(&pip);
 }
 
 static bool ensure_gpu(PlantsRenderer *renderer)

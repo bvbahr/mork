@@ -23,7 +23,7 @@ Skelly's unloaded zombies became regional hordes. mork adds multiplayer, vertica
 - Activity tiers follow position only, as distance within a player's interest (how far from a player other actors are told to it, in 3D):
   - full near a player;
   - reduced and staggered further out in the volume;
-  - abstract regional hordes outside every player's volume.
+  - abstract hordes well outside every player's volume, never at its edge (D-TIRTXQGYAHLUCKXA, D-7TQRQBIMBRWXHF4O).
 - Position says which tier wants a mob, not always which one moves it on a tick: a hand-over waits for the mob to land, for its ground to be held and for a check that it can stand there.
 
 ## Why

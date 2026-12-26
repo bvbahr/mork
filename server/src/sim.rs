@@ -1078,18 +1078,32 @@ impl Sim {
             // Kept before the tick is counted, so that whoever has read the count finds its stages.
             if let Some((recording, busy_cpu)) = self.laps.recording().zip(busy_cpu) {
                 let lit = self.perception_lights.wrapping_sub(lit_before);
-                let (cpu, routes) = (self.laps.cpu, self.laps.routes);
-                let (told, edits) = (self.laps.told, self.laps.edits);
+                let (cpu, routes) = (self.laps.cpu(), self.laps.routes());
+                let (told, edits) = (self.laps.told(), self.laps.edits());
                 let states = self.states.since(&states_before);
-                let bashes = self.laps.bashes;
+                let (bashes, herds) = (self.laps.bashes(), self.laps.herds());
+                let full_care_checks = self.laps.full_care_checks();
                 let edited_chunks = u32::try_from(self.store.edited_chunks()).unwrap_or(u32::MAX);
                 let spin = stages::spin();
-                let figures =
-                    TickStages { tick, busy_cpu, spin, cpu, routes, lit, told, edits, bashes, edited_chunks, states };
+                let figures = TickStages {
+                    tick,
+                    busy_cpu,
+                    spin,
+                    cpu,
+                    routes,
+                    lit,
+                    told,
+                    edits,
+                    bashes,
+                    herds,
+                    full_care_checks,
+                    edited_chunks,
+                    states,
+                };
                 // What a pursuer holds of its route has not changed since its age was taken: the mobs' steps stamp
                 // only where the crowd stood them, and no actor comes or goes after routing.
                 let pursuits = self.pursuits().map(|(mob, since)| (mob, since.is_some()));
-                shared.stats.keep_stages(recording, &figures, pursuits);
+                shared.stats.keep_stages(recording, &figures, pursuits, self.laps.herd_placements());
             }
             shared.stats.record_tick(lateness, busy_cpu, finished - started, missed);
             if !saves.boundary(&mut self, clock.tick, clock.due.checked_sub(clock.period).expect("clock advanced")) {
@@ -1131,7 +1145,18 @@ impl Sim {
         }
         self.laps.lap(Stage::Stepping);
         if self.herds.is_some() {
-            self.step_herds(shared);
+            let refused_before = self.laps.recording().map(|_| self.herds.as_ref().expect("herds present").refused());
+            let out = self.step_herds(shared);
+            if let Some(before) = refused_before {
+                let refused = self.herds.as_ref().expect("herds present").refused().since(&before);
+                self.laps.note_herds(stages::HerdCounts {
+                    tries: out.tries,
+                    reads: out.reads,
+                    placed: out.placed,
+                    folded: out.folded,
+                    refused,
+                });
+            }
             self.laps.lap(Stage::Herds);
         }
         self.tier_mobs(shared);
@@ -1199,7 +1224,7 @@ impl Sim {
             ages.age_sum += tick - since;
             ages.age_max = ages.age_max.max(tick - since);
         }
-        self.laps.routes = ages;
+        self.laps.note_routes(ages);
         self.laps.skip();
     }
 
@@ -1490,7 +1515,7 @@ impl Sim {
     ) -> (MoveInput, Option<Target>) {
         let tick_hz = shared.options.content.tick_hz;
         let arrive_m = || shared.options.hunt_table.of(kind).expect("a mob with hunt state hunts").arrive_m;
-        let Mob { hunt, wander, .. } = self.mobs.get_mut(handle).expect("mob exists");
+        let Mob { hunt, wander, herd, .. } = self.mobs.get_mut(handle).expect("mob exists");
         // A mob that does not hunt is given no senses to act on, and only wanders or stands.
         let intent = if let Some(hunt) = hunt.as_mut()
             && let Some(sight) = senses.seen
@@ -1572,7 +1597,10 @@ impl Sim {
             let straight = steer_towards(&state.position, &noise.place, arrive_m(), state.yaw);
             routed(&mut self.navigation, &self.residency, kind, handle.id, state).unwrap_or(straight)
         } else if let Some(wander) = wander {
-            wander.step_intent(&state.position, state.yaw, tick_hz)
+            let herds = self.herds.as_ref();
+            let mob_herd = *herd;
+            wander
+                .step_intent(&state.position, state.yaw, tick_hz, || herds.and_then(|herds| herds.anchor_of(mob_herd?)))
         } else {
             MoveInput { yaw: state.yaw, ..MoveInput::default() }
         };
@@ -1817,11 +1845,7 @@ impl Sim {
         shared: &Shared,
     ) -> Result<Option<EditEvent>, EditError> {
         let edit = self.set_voxel(at, block, mode, EditCause::Desk, shared);
-        self.laps.edits.attempted += 1;
-        if let Ok(event) = edit {
-            self.laps.edits.applied += 1;
-            self.laps.edits.changed += u32::from(event.is_some());
-        }
+        self.laps.note_edit(edit.is_ok(), matches!(edit, Ok(Some(_))));
         edit
     }
 
@@ -3119,7 +3143,7 @@ impl Sim {
                 cracked = send_cracks(turn, &bashing.damage, &self.store, client, lane, shared);
                 queued |= cracked.queued;
             }
-            self.laps.told += 1;
+            self.laps.note_told();
             if let Some(recording) = self.laps.recording() {
                 let bytes = u32::try_from(plan.layout.bytes).expect("a tick's bytes");
                 let left = client.sender.left(tick, &self.actors, &self.interest, &plan.layout, &self.outbox);
@@ -6157,8 +6181,10 @@ mod tests {
 
     #[test]
     fn a_ticks_edits_through_the_desk_are_counted_attempted_applied_and_changed() {
-        let options = test_options(|_| {});
+        let mut options = test_options(|_| {});
+        options.stage_ticks = 1;
         let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        assert!(shared.stats.record_stages());
         let stone = crate::block::test_block("stone");
         let ask = |at, block| Request::Edit { at, block, mode: PLAYER_WORK };
         // A block laid high in the air, the same block laid again, and one outside the world.
@@ -6167,7 +6193,7 @@ mod tests {
         let ids = shared.desk.enqueue_batch_for_test(&[ask(at, stone), ask(at, stone), ask(outside, stone)]);
         sim.run_tick(&shared, 1);
         let _ = shared.desk.take_replies_for_test(&ids);
-        let counts = sim.laps.edits;
+        let counts = sim.laps.edits();
         assert_eq!((counts.attempted, counts.applied, counts.changed), (3, 2, 1));
     }
 

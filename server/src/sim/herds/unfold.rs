@@ -28,7 +28,7 @@ pub const MAX_TRIES_PER_TICK: u32 = 64;
 pub const MAX_READS_PER_TICK: u32 = 500;
 
 /// Maximum ground voxel reads permitted for a single spot check before it is refused.
-pub(crate) const MAX_READS_PER_SPOT: u32 = 128;
+pub const MAX_READS_PER_SPOT: u32 = 128;
 
 /// Read charge for each cold chunk built during a faceted unfolding spot check.
 const CHUNK_BUILD_READS: u32 = 16;
@@ -298,13 +298,14 @@ impl Sim {
         (active_bits, active_count)
     }
 
-    /// Runs the tick's herd pass: once-a-second folding looks and folds first, then wait/quiet
-    /// updates and round-robin unfolding within the tick's try and read limits, then publishes
-    /// updated herd stats.
+    /// Runs the tick's herd pass: travel steps for every herd first, then once-a-second folding
+    /// looks and folds, then wait/quiet updates and round-robin unfolding within the tick's try
+    /// and read limits, then publishes updated herd stats.
     pub(crate) fn step_herds(&mut self, shared: &Shared) -> UnfoldTick {
         let Some(limits) = self.herds.as_ref().map(|herds| herds.limits) else {
             return UnfoldTick::default();
         };
+        self.step_travel(shared);
         let players = PlayerPositions::gather(&self.actors, shared.options.habitus_table.player_kind());
         let fold_out = self.step_fold(shared, &players, limits);
         let params = UnfoldParams::new(shared, &limits);
@@ -529,7 +530,8 @@ impl Sim {
         }
 
         // Atomic register and decrement: a failure leaves the folded count as it was.
-        if self.register_mob(shared, kind, Some(herd_id), |_, _, _| Ok(state)).is_ok() {
+        if let Ok(mob) = self.register_mob(shared, kind, Some(herd_id), |_, _, _| Ok(state)) {
+            self.laps.note_herd_placement(mob, position);
             let herds = self.herds.as_mut().expect("herds present");
             herds.rows[idx].folded -= 1;
             herds.rows[idx].search.spot = spot_search.spot + 1;

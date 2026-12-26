@@ -1,8 +1,9 @@
 //! The core's workers (D-AHGQ7ATNXARUGNTS): a fixed set of threads started at init, fed through one
-//! mutex-and-condvar queue by the API thread. Each does the task it takes in the session record
-//! the task names, building a chunk, finding a chunk column's tops, lighting and meshing a
-//! chunk, or lighting the box around an actor, and reports it through a completion queue the pump
-//! drains: a worker never publishes anything to the client itself.
+//! mutex-and-condvar queue (ordinary and limb-shading FIFOs under one lock) by the API thread. Each
+//! does the task it takes in the session record the task names—building a chunk, finding a chunk
+//! column's tops, lighting and meshing a chunk, lighting the box around an actor, or shading actors'
+//! limbs for a flashlight—and reports it through a completion queue the pump drains: a worker never
+//! publishes anything to the client itself.
 //!
 //! The queue is one lock on purpose: at realistic job costs it scaled near-linearly where measured (see
 //! the decision), and it cannot lose a wake-up. The queue and each worker's scratch live in the
@@ -41,13 +42,15 @@ use crate::world::voxel::Voxel;
 use crate::world::worldgen::Generator;
 use crate::{clock, thread_cpu};
 
-/// The most tasks a session has out at once, queued, in work or done and not yet taken back
-/// (`Pool::next_done`), which sizes both queues. It is a bound of its own, not one task per record a
-/// session holds (`MAX_SLOTS` chunk slots, as many mesh slots and fewer columns), so that the slots
-/// can grow without growing the queues: a task refused past it is listed and tried again, as one
-/// that finds no free slot is (replica.rs). The queues need only keep every worker fed between two
-/// pumps, each of which hands out and takes back as many tasks as content's `pump` limits allow:
-/// this holds many pumps' worth of the base set's, so a join fills them before it meets the bound.
+/// The most ordinary tasks a session has out at once, queued, in work or done and not yet taken
+/// back (`Pool::next_done`), which sizes the ordinary pending and completion queues (limb-shading
+/// tasks are bounded apart by `MAX_QUEUED_SHADES`). It is a bound of its own, not one task per
+/// record a session holds (`MAX_SLOTS` chunk slots, as many mesh slots and fewer columns), so that
+/// the slots can grow without growing the queues: a task refused past it is listed and tried again,
+/// as one that finds no free slot is (replica.rs). The queues need only keep every worker fed
+/// between two pumps, each of which hands out and takes back as many tasks as content's `pump`
+/// limits allow: this holds many pumps' worth of the base set's, so a join fills them before it
+/// meets the bound.
 pub const MAX_QUEUED_TASKS: usize = 1 << 14;
 /// The most flashlight-shading tasks out at once: one per light slot, held apart from ordinary
 /// tasks so shade work never counts toward `is_at_rest` and stays ahead of terrain work.
@@ -111,10 +114,12 @@ pub struct MorkWorkerStats {
     pub columns: u64,
     /// Boxes around actors lit, for the light they stand in and the one they carry.
     pub lit: u64,
-    /// Tasks refused because `MAX_QUEUED_TASKS` were out, each listed and tried again: the queues'
-    /// pressure, which a measured window's start does not clear, so a join's refusals still show.
+    /// Ordinary tasks refused because `MAX_QUEUED_TASKS` were out, each listed and tried again: the
+    /// ordinary queues' pressure, which a measured window's start does not clear, so a join's
+    /// refusals still show.
     pub refused: u64,
-    /// The most tasks that were ever out at once, against `MAX_QUEUED_TASKS`.
+    /// The most ordinary tasks that were ever out at once, against `MAX_QUEUED_TASKS` (limb-shading
+    /// tasks are counted apart).
     pub most_out: u64,
 }
 
@@ -175,6 +180,8 @@ pub struct Pool {
     topping: Histogram,
     /// The worker thread's CPU on each light job: what lighting the box around an actor costs.
     lighting: Histogram,
+    /// The worker thread's CPU on each cone job: what building a flashlight beam's opacity box costs.
+    coning: Histogram,
 }
 
 /// The workers' histograms (`Pool::jobs`), as `Pool` describes each.
@@ -184,6 +191,7 @@ pub struct JobHistograms<'a> {
     pub meshing: &'a Histogram,
     pub topping: &'a Histogram,
     pub lighting: &'a Histogram,
+    pub coning: &'a Histogram,
 }
 
 impl Default for Pool {
@@ -214,6 +222,7 @@ impl Pool {
             meshing: Histogram::default(),
             topping: Histogram::default(),
             lighting: Histogram::default(),
+            coning: Histogram::default(),
         }
     }
 
@@ -361,6 +370,7 @@ impl Pool {
             meshing: &self.meshing,
             topping: &self.topping,
             lighting: &self.lighting,
+            coning: &self.coning,
         }
     }
 
@@ -369,7 +379,7 @@ impl Pool {
     /// `Timings::clear`, which takes the frames' running totals again with them.
     pub fn clear_timings(&self) {
         let _clear = self.timing_gate.write().expect("a panic aborts, so the lock is never poisoned");
-        for histogram in [&self.service, &self.latency, &self.meshing, &self.topping, &self.lighting] {
+        for histogram in [&self.service, &self.latency, &self.meshing, &self.topping, &self.lighting, &self.coning] {
             histogram.clear();
         }
     }
@@ -385,7 +395,8 @@ impl Pool {
             match work {
                 Some(Work::Mesh) => self.meshing.record(took),
                 Some(Work::Column) => self.topping.record(took),
-                Some(Work::Light | Work::Cone | Work::Shade) => self.lighting.record(took),
+                Some(Work::Light | Work::Shade) => self.lighting.record(took),
+                Some(Work::Cone) => self.coning.record(took),
                 Some(Work::Chunk(_)) | None => {}
             }
         }
@@ -480,7 +491,7 @@ enum Work {
     Mesh,
     Column,
     Light,
-    /// A beam's box: light work, counted and timed with the light slots'.
+    /// A beam's opacity box: counted with the light slots and timed apart in `coning`.
     Cone,
     /// Limb-by-limb flashlight shading of actors for one beam: light work, timed with the light slots'.
     Shade,
@@ -1280,6 +1291,10 @@ mod tests {
             (1, 1, 1, 1, 9, 3, 2),
             "every job did its work"
         );
+        let jobs = pool.jobs();
+        if jobs.service.summary().count > 0 {
+            assert_eq!((jobs.lighting.summary().count, jobs.coning.summary().count), (1, 1));
+        }
         assert_outputs_written(&api);
         assert_eq!((making, allocations), (0, 0), "the scratch or the worker allocated");
         // SAFETY: allocated by `session_of` with this layout, and the worker has ended.
@@ -1495,6 +1510,20 @@ mod tests {
         assert_eq!(service.count(), 0);
         assert_eq!(pool.jobs().meshing.summary().count, 0);
         assert_eq!(latency.count(), 1);
+    }
+
+    #[test]
+    fn cone_jobs_are_timed_apart_from_light_jobs() {
+        let pool = Pool::new();
+        pool.record_job_timings(Some(Work::Light), Some(Duration::from_micros(10)), Duration::from_micros(20));
+        pool.record_job_timings(Some(Work::Shade), Some(Duration::from_micros(15)), Duration::from_micros(25));
+        pool.record_job_timings(Some(Work::Cone), Some(Duration::from_micros(40)), Duration::from_micros(60));
+        let jobs = pool.jobs();
+        assert_eq!(jobs.service.summary().count, 3);
+        assert_eq!(jobs.lighting.summary().count, 2);
+        assert_eq!(jobs.coning.summary().count, 1);
+        pool.clear_timings();
+        assert_eq!(jobs.coning.summary().count, 0);
     }
 
     /// Installs slot 0 on a faceted session and stamps distinct sloped nodes into its `ChunkGround`

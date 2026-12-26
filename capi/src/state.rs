@@ -5450,6 +5450,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn session_footprint_counts_shade_buffers_and_actor_shades_packs_live_beams() {
         use std::time::Duration;
 
@@ -5541,6 +5542,35 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1)); // wall: pace
         };
         assert!(used > header_words && walked == 0, "shade job completed and packed: used={used} walked={walked}");
+        assert_eq!(used as usize, header_words as usize + rows * wpr, "both actors packed a record");
+        // A buffer one word short must be refused without touching words, out_used or out_walked;
+        // one word longer must succeed through the FFI marshaling path with identical words.
+        let call_shades = |buf: &mut [u32], out_used: &mut u32, out_walked: &mut u32| {
+            // SAFETY: `api` is live; pointers cover their declared lengths and out-params are non-null.
+            unsafe {
+                crate::ffi::actor_shades_into(
+                    api,
+                    &raw const stage,
+                    boxes.as_ptr(),
+                    submitted.as_ptr(),
+                    u32::try_from(rows).expect("few"),
+                    buf.as_mut_ptr(),
+                    u32::try_from(buf.len()).expect("few"),
+                    out_used,
+                    out_walked,
+                )
+            }
+        };
+        let sentinel = 0xdead_beef_u32;
+        let mut short = vec![sentinel; used as usize - 1];
+        let (mut out_used, mut out_walked) = (0x5e5e_u32, 0x7a7a_u32);
+        assert_eq!(call_shades(&mut short, &mut out_used, &mut out_walked), MorkResult::NoRoom);
+        assert!(short.iter().all(|&word| word == sentinel), "refused call leaves words untouched: {short:#x?}");
+        assert_eq!((out_used, out_walked), (0x5e5e, 0x7a7a), "refused call leaves out_used and out_walked untouched");
+        let mut exact = vec![sentinel; used as usize];
+        assert_eq!(call_shades(&mut exact, &mut out_used, &mut out_walked), MorkResult::Ok);
+        assert_eq!((out_used, out_walked), (used, 0));
+        assert_eq!(exact, words[..used as usize]);
         assert_eq!(
             api.actor_shades(&stage, &boxes, &submitted, &mut words[..1]),
             Err(MorkResult::NoRoom),

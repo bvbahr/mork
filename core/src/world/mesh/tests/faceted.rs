@@ -539,6 +539,131 @@ fn real_map_tunnel_mouth_and_hill_are_watertight_and_lit() {
     );
 }
 
+fn assert_real_map_patch_watertight(
+    wg: &crate::world::worldgen::MorkWorldgen,
+    table: &MorkBlockTable,
+    map: &crate::world::map::Map,
+    squares: &crate::world::ground::MapSquares,
+    label: &str,
+    [[x0, x1], [y0, y1], [z0, z1]]: [[i32; 2]; 3],
+) {
+    use crate::world::ground::{MapSquares, cell_surface_block, generate_map_chunk};
+
+    const NEW_GROUND_SEED: u64 = 1_618_033_988_749;
+    let mut mesher = Mesher::new();
+    let mut volume = LightVolume::new();
+    let mut quads = Vec::new();
+    let mut slot = vec![0u8; SLOT_BYTES];
+    let mut chunks = BTreeMap::new();
+    let mut grounds = BTreeMap::new();
+    let mut tops_map: BTreeMap<(i32, i32), ColumnTops> = BTreeMap::new();
+    for cy in (y0 - 1)..=(y1 + 1) {
+        for cz in (z0 - 1)..=(z1 + 1) {
+            for cx in (x0 - 1)..=(x1 + 1) {
+                let pos = ChunkPos::new(cx, cy, cz);
+                let sq = MapSquares::square_of_voxel(cx * 16, cz * 16);
+                squares.warm(sq);
+                let (blk, g) = squares
+                    .with_square(sq, |built| {
+                        let mut blk = air();
+                        let g = generate_map_chunk(wg, table, map, built, NEW_GROUND_SEED, pos, &mut blk);
+                        (blk, g)
+                    })
+                    .expect("warm");
+                let entry = tops_map.entry((cx, cz)).or_insert([NO_TOP; AREA]);
+                for i in 0..VOLUME {
+                    let (lx, ly, lz) = local_xyz(i);
+                    if table.opaque(blk[i].block()) {
+                        let wy = cy * 16 + ly as i32;
+                        let ci = column_index(lx, lz);
+                        entry[ci] = entry[ci].max(wy);
+                    }
+                }
+                chunks.insert(pos, blk);
+                grounds.insert(pos, g);
+            }
+        }
+    }
+    let mut tris = Vec::new();
+    for cy in y0..=y1 {
+        for cz in z0..=z1 {
+            for cx in x0..=x1 {
+                let pos = ChunkPos::new(cx, cy, cz);
+                let mut col_tops = [[NO_TOP; AREA]; NEIGHBOUR_COLUMNS];
+                for dz in -1i32..=1 {
+                    for dx in -1i32..=1 {
+                        let ci = ((dz + 1) * 3 + (dx + 1)) as usize;
+                        col_tops[ci] = tops_map[&(cx + dx, cz + dz)];
+                    }
+                }
+                let top_refs: [&ColumnTops; NEIGHBOUR_COLUMNS] = std::array::from_fn(|i| &col_tops[i]);
+                volume.begin(pos, top_refs);
+                for dy in -1i32..=1 {
+                    for dz in -1i32..=1 {
+                        for dx in -1i32..=1 {
+                            let np = ChunkPos::new(cx + dx, cy + dy, cz + dz);
+                            store(&chunks[&np], &mut slot);
+                            volume.lay(neighbour(dx, dy, dz), blocks(&slot), table);
+                        }
+                    }
+                }
+                volume.flood(table);
+                let adj: [Option<&ChunkGround>; 6] = std::array::from_fn(|f| {
+                    let np = ChunkPos::new(cx + ADJ[f][0], cy + ADJ[f][1], cz + ADJ[f][2]);
+                    grounds.get(&np)
+                });
+                let sq = MapSquares::square_of(pos);
+                squares
+                    .with_square(sq, |built| {
+                        mesher.mesh_faceted(
+                            &volume,
+                            &grounds[&pos],
+                            adj,
+                            |v, d| cell_surface_block(wg, map, built, NEW_GROUND_SEED, v, d),
+                            0,
+                            &mut quads,
+                        );
+                    })
+                    .expect("warm");
+                // Non-opaque panes (glass windows, lamps) omit faces hidden by opaque walls by
+                // design; every opaque surface (natural ground, roads, walls, roofs, cuts) must
+                // form a strictly closed 2-manifold across chunk borders.
+                let opaque: Vec<Quad> = quads.iter().copied().filter(|q| table.opaque(q.block())).collect();
+                tris.extend(world_triangles(pos, &opaque));
+            }
+        }
+    }
+    let chk = check_closed(
+        &tris,
+        [x0 * 16 * 64, y0 * 16 * 64, z0 * 16 * 64],
+        [(x1 + 1) * 16 * 64, (y1 + 1) * 16 * 64, (z1 + 1) * 16 * 64],
+    );
+    assert!(chk.triangles > 0, "{label} emitted no triangles");
+    assert_eq!((chk.open, chk.twice, chk.degenerate), (0, 0, 0), "{label} mesh not watertight: {chk:?}");
+}
+
+#[test]
+fn real_map_spawn_road_slope_and_village_are_watertight() {
+    use crate::content::tests_support::{base_blocks, base_shared};
+    use crate::world::ground::MapSquares;
+
+    const NEW_GROUND_SEED: u64 = 1_618_033_988_749;
+    let shared = base_shared();
+    let table = base_blocks();
+    let mut wg = shared.worldgen();
+    wg.faceted = 1;
+    let map = shared.map().expect("base shared holds map");
+    let squares = MapSquares::new(map.clone(), NEW_GROUND_SEED);
+
+    for (label, bounds) in [
+        ("spawn-road", [[-46, -43], [0, 1], [19, 22]]),
+        ("village", [[-50, -47], [0, 2], [35, 38]]),
+        ("road-on-slope", [[-27, -24], [3, 6], [262, 266]]),
+    ] {
+        assert_real_map_patch_watertight(&wg, &table, &map, &squares, label, bounds);
+    }
+}
+
 /// Ladders beside and under slanted natural ground emit their panels cleanly onto `PAGE_LADDERS`
 /// (last), join across chunk borders, suppress top faces buried inside unmarked natural slivers,
 /// emit open top faces, and allocate nothing on the meshing hot path.

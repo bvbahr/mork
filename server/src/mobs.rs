@@ -125,6 +125,27 @@ pub(crate) enum WanderPhase {
     Walking { goal: MorkPosition, ticks_left: u64, best_dist_m: f32, stalled_ticks: u64 },
 }
 
+/// Where a live herded mob's herd stands and how close it keeps when milling, queried only when a
+/// wander leg is chosen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct HerdAnchor {
+    pub(crate) place: MorkPosition,
+    pub(crate) near_radius_m: f32,
+}
+
+/// Horizontal offset `(dx_m, dz_m)` from `from` to `to` in exact `f64` metres when strictly
+/// farther than `radius_m`, or `None` when within `radius_m`.
+#[allow(clippy::cast_precision_loss, reason = "chunk deltas fit exact f64 across the world")]
+fn beyond_radius(from: &MorkPosition, to: &MorkPosition, radius_m: f32) -> Option<(f64, f64)> {
+    let chunk_m = f64::from(CHUNK_EDGE_METRES);
+    let dx = (i64::from(to.chunk[0]) - i64::from(from.chunk[0])) as f64 * chunk_m + f64::from(to.offset[0])
+        - f64::from(from.offset[0]);
+    let dz = (i64::from(to.chunk[2]) - i64::from(from.chunk[2])) as f64 * chunk_m + f64::from(to.offset[2])
+        - f64::from(from.offset[2]);
+    let r = f64::from(radius_m);
+    (dx * dx + dz * dz > r * r).then_some((dx, dz))
+}
+
 /// Per-mob idle wander state: home anchor, resolved parameters, seeded stream and phase.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct WanderState {
@@ -151,19 +172,55 @@ impl WanderState {
         self.phase = WanderPhase::Paused { ticks_left };
     }
 
-    /// Starts a leg from `pos`, to a goal drawn about home. Where none is past the arrival tolerance there is no
-    /// leg, and a pause begins, of which this tick is one.
-    fn choose_leg(&mut self, pos: &MorkPosition, tick_hz: u32) -> Option<MorkPosition> {
+    /// Starts a leg from `pos`: toward a point drawn within `near_radius_m` of the mob's herd when
+    /// it stands farther than that from the herd (capped to `goal_radius_m`, moving `home` to the
+    /// leg's end), or milling about `home` otherwise. Where none is past the arrival tolerance
+    /// there is no leg, and a pause begins, of which this tick is one.
+    fn choose_leg(
+        &mut self,
+        pos: &MorkPosition,
+        tick_hz: u32,
+        herd: impl FnOnce() -> Option<HerdAnchor>,
+    ) -> Option<MorkPosition> {
         let mut goal = self.home;
-        for _ in 0..WANDER_GOAL_ATTEMPTS {
-            let angle = self.stream.unit_f32() * std::f32::consts::TAU;
-            let dist = self.stream.unit_f32().sqrt() * self.params.goal_radius_m;
-            let (sin, cos) = angle.sin_cos();
-            let candidate = self.home.moved([sin * dist, 0.0, cos * dist]).unwrap_or(self.home);
-            let [dx, _, dz] = pos.to(&candidate);
-            goal = candidate;
-            if dx * dx + dz * dz > WANDER_ARRIVAL_M * WANDER_ARRIVAL_M {
-                break;
+        let mut pulled_to_herd = false;
+        if let Some(anchor) = herd()
+            && let Some((dx_herd, dz_herd)) = beyond_radius(pos, &anchor.place, anchor.near_radius_m)
+        {
+            pulled_to_herd = true;
+            let max_leg = f64::from(self.params.goal_radius_m);
+            for _ in 0..WANDER_GOAL_ATTEMPTS {
+                let angle = self.stream.unit_f32() * std::f32::consts::TAU;
+                let dist = self.stream.unit_f32().sqrt() * anchor.near_radius_m;
+                let (sin, cos) = angle.sin_cos();
+                let tx = dx_herd + f64::from(sin * dist);
+                let tz = dz_herd + f64::from(cos * dist);
+                let target_dist = (tx * tx + tz * tz).sqrt();
+                let (step_x, step_z) = if target_dist > max_leg {
+                    let scale = max_leg / target_dist;
+                    (tx * scale, tz * scale)
+                } else {
+                    (tx, tz)
+                };
+                #[allow(clippy::cast_possible_truncation, reason = "step is bounded by goal_radius_m")]
+                let candidate = pos.moved([step_x as f32, 0.0, step_z as f32]).unwrap_or(*pos);
+                let [dx, _, dz] = pos.to(&candidate);
+                goal = candidate;
+                if dx * dx + dz * dz > WANDER_ARRIVAL_M * WANDER_ARRIVAL_M {
+                    break;
+                }
+            }
+        } else {
+            for _ in 0..WANDER_GOAL_ATTEMPTS {
+                let angle = self.stream.unit_f32() * std::f32::consts::TAU;
+                let dist = self.stream.unit_f32().sqrt() * self.params.goal_radius_m;
+                let (sin, cos) = angle.sin_cos();
+                let candidate = self.home.moved([sin * dist, 0.0, cos * dist]).unwrap_or(self.home);
+                let [dx, _, dz] = pos.to(&candidate);
+                goal = candidate;
+                if dx * dx + dz * dz > WANDER_ARRIVAL_M * WANDER_ARRIVAL_M {
+                    break;
+                }
             }
         }
         let [dx, _, dz] = pos.to(&goal);
@@ -173,6 +230,9 @@ impl WanderState {
             self.phase = WanderPhase::Paused { ticks_left: pause.saturating_sub(1) };
             return None;
         }
+        if pulled_to_herd {
+            self.home = goal;
+        }
         let leg_seconds =
             (leg_dist / self.params.pace_m_per_s) * WANDER_LEG_TIMEOUT_FACTOR + WANDER_LEG_TIMEOUT_SLACK_S;
         let ticks_left = duration_ticks(leg_seconds, tick_hz);
@@ -181,9 +241,14 @@ impl WanderState {
     }
 
     /// The goal of the leg the mob is on, a pause that is over giving way to a new leg.
-    pub(crate) fn leg(&mut self, pos: &MorkPosition, tick_hz: u32) -> Option<MorkPosition> {
+    pub(crate) fn leg(
+        &mut self,
+        pos: &MorkPosition,
+        tick_hz: u32,
+        herd: impl FnOnce() -> Option<HerdAnchor>,
+    ) -> Option<MorkPosition> {
         match self.phase {
-            WanderPhase::Paused { ticks_left: 0 } => self.choose_leg(pos, tick_hz),
+            WanderPhase::Paused { ticks_left: 0 } => self.choose_leg(pos, tick_hz, herd),
             WanderPhase::Paused { .. } => None,
             WanderPhase::Walking { goal, .. } => Some(goal),
         }
@@ -210,13 +275,19 @@ impl WanderState {
     }
 
     /// Advances the idle wander state for one tick and returns the mob's `MoveInput`.
-    pub(crate) fn step_intent(&mut self, pos: &MorkPosition, current_yaw: u16, tick_hz: u32) -> MoveInput {
+    pub(crate) fn step_intent(
+        &mut self,
+        pos: &MorkPosition,
+        current_yaw: u16,
+        tick_hz: u32,
+        herd: impl FnOnce() -> Option<HerdAnchor>,
+    ) -> MoveInput {
         match self.phase {
             WanderPhase::Paused { ticks_left } if ticks_left > 0 => {
                 self.phase = WanderPhase::Paused { ticks_left: ticks_left - 1 };
                 MoveInput { yaw: current_yaw, ..MoveInput::default() }
             }
-            WanderPhase::Paused { .. } => match self.choose_leg(pos, tick_hz) {
+            WanderPhase::Paused { .. } => match self.choose_leg(pos, tick_hz, herd) {
                 Some(goal) => steer_towards_at_pace(pos, &goal, WANDER_ARRIVAL_M, current_yaw, self.params.forward),
                 None => MoveInput { yaw: current_yaw, ..MoveInput::default() },
             },
@@ -1026,7 +1097,7 @@ mod tests {
         let mut walk_ticks = 0u64;
         let mut arrived = false;
         for _ in 0..10_000 {
-            let intent = ws.step_intent(&state.position, state.yaw, tick_hz);
+            let intent = ws.step_intent(&state.position, state.yaw, tick_hz, || None);
             state = step(&habitus, dt, &state, intent, &floor);
             ws.after_step(&state.position);
             match ws.phase {
@@ -1066,7 +1137,7 @@ mod tests {
         let mut last_stalled_ticks = 0u64;
         let mut abandoned = false;
         for _ in 0..3_000 {
-            let intent = ws.step_intent(&state.position, state.yaw, tick_hz);
+            let intent = ws.step_intent(&state.position, state.yaw, tick_hz, || None);
             state = step(&habitus, dt, &state, intent, &pen);
             ws.after_step(&state.position);
             match ws.phase {

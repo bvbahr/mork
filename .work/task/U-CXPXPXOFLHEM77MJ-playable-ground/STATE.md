@@ -36,9 +36,9 @@ Out:
 - The branch task/new-ground is main with task/facet-body and task/map-squares merged in.
 
 ## Next
-The first version is whole and can be played, with main as of 76e367077 in it: `mise run play-new-ground --fresh` from task/new-ground-draw, `2` for a second player. The owner has been told (2026-12-26) and hasn't said yet how it plays. Their word leads the one round of fixes that is left; `PLAN.md` has the steps after it.
+The first version is whole and can be played, with main as of 2a5f722e8 in it, so with the smoother turning and the shadows limb by limb: `mise run play-new-ground --fresh` from task/new-ground-draw, `2` for a second player. The owner has been told (2026-12-26) and hasn't said yet how it plays. Their word leads the one round of fixes that is left; `PLAN.md` has the steps after it.
 
-Meanwhile the horde's lead writes the ground's height for hordes that come out, from 1a69a8ff1, and trees and rocks are built on top of the same commit.
+Before that round: main with the hordes that travel (8b04dbba3) and the two mends of the flashlight's shadows comes in as one merge, and the view from a player's eyes and a flashlight at night are timed on the reference machine. Meanwhile the horde's lead writes the ground's height for hordes that come out, from 4b0f6c8d1, and trees and rocks are built on top of 02880c0f9.
 
 After the owner has played it, the drawing stays with milestone/own-art's session and the rest goes to the horde's (the owner, 2026-12-26: "this session should focus 100% on the new looks").
 
@@ -48,7 +48,9 @@ All at 1a69a8ff1, on the build host unless it says otherwise:
 - 2,382 tests of core, server and capi pass, and the client's 20,378 checks.
 - What stands on a slope looks so: the feet of others are at most 0.2 cm off at 30° and 3 m/s (the limit is 5 cm), and no height leaps by more than 7.6 cm in a frame (12 cm).
 - On the reference machine at dc77ec0c2, by day, from 30 m up, without a flashlight (p99, the limits of D-CBCY4M2MH23FPM7A in brackets): the ground alone takes 1.4 ms of GPU for the terrain (7), 3.1 ms for the whole frame (14) and 0.6 ms a tick (8). With 248 zombies it is 2.4 ms, 5.1 ms and 2.6 ms, and their drawing takes 1.1 ms (4).
+- On the reference machine at 34861acd1 (medians of 3 runs, p99, same limits): by day from a player's eyes (`trial-new-ground-eyes`) takes 2.16 ms GPU terrain (7), 3.76 ms GPU frame (14) and 0.61 ms server tick (8). By night with `--hand 1` and 248 hunting zombies (`new-ground-d256-night-lit`, 49–79 beamed, 0 beamed-left-out) takes 2.19 ms GPU terrain (7), 7.71 ms GPU actors (4 — over limit: zombies close to 0.25 m and fill ~85–90% of the screen at LOD 0, early-Z hiding terrain behind them), 11.46 ms GPU frame (14), 2.26 ms server tick (8), and 5.00 ms worker `cone-job` (4.87–6.03 ms), vs 6.39 ms `cone-job` (6.16–6.58 ms), 6.62 ms terrain and 2.86 ms actors on main's stepped `crowd-d256-night-near-lit` (`timing/second-times.md`, `timing/eyes.png`, `timing/night-lit.png`).
 - That was no full siege: about 160 of the 248 hunted. The rest had turned or strolled off in the five seconds before the player joined, and it isn't the ground: on the build host 4 % stand idle on both grounds when the player joins at once, and 44 % on both after five seconds.
+- With main's limb-by-limb light merged in (02880c0f9): all tests of core, server and capi pass, and the client's 22,881 checks. Legs and feet on a slope are lit in a flashlight's beam, where the beam's box had held every filled voxel of a slope as solid: `limbs-slope-night.png`. Reviewed twice and read by the horde's lead; what is left of it stands in "Before main".
 - Pictures, reports and reviews: `gpc21:/opt/coding/share/mork/new-ground/`; the logs of the timing are in `timing/` there.
 
 ## Harvest

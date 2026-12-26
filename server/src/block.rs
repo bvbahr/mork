@@ -346,8 +346,8 @@ pub(crate) fn herding_test_shared() -> &'static mork_core::content::SharedConten
         });
         let herd = serde_json::json!({
             "pace_m_per_s": 0.5,
-            "rest_min_s": 5.0,
-            "rest_max_s": 15.0,
+            "rest_min_s": 300.0,
+            "rest_max_s": 900.0,
             "roam_radius_m": 600.0
         });
         for key in ["mork.test:hunter", "mork.test:steerer"] {

@@ -86,6 +86,11 @@ pub enum RunGates {
     BuildsAsked,
     /// The client drew this many actors in its last upload: all the server told.
     Drawn(u64),
+    /// `Drawn(expected)`, and in every frame of the window a beam lit at least `least_beamed` nearest-level actors.
+    DrawnLit {
+        expected: u64,
+        least_beamed: u64,
+    },
     /// In every frame of the measured window the client drew the levels, and posed the share, that its content frames
     /// its crowd to.
     Framed,
@@ -614,6 +619,16 @@ pub const CROWD_D256_NIGHT_NEAR_LIT: FrameRun =
 pub const CROWD_D128_TOLD: FrameRun =
     FrameRun { set: "trial-told-d128", seats: &[IDLE], gates: RunGates::Drawn(128), ..CROWD_D128 };
 
+/// A night horde told by the server on the faceted ground (`content/sets/trial-new-ground-d256-night-lit.content.ts`):
+/// 248 zombies and the bench's own player holding the flashlight, facing the horde on a slope, gated on all 249 drawn
+/// and at least 32 zombies beamed in every frame of the window with none beamed left out.
+pub const NEW_GROUND_D256_NIGHT_LIT: FrameRun = FrameRun {
+    set: "trial-new-ground-d256-night-lit",
+    client_args: HAND_1,
+    gates: RunGates::DrawnLit { expected: 249, least_beamed: 32 },
+    ..CROWD_D256
+};
+
 /// The eight players' frame seen from the one viewpoint that frames all eight dolls. It does not
 /// judge the join, as frame-unsynced does: the windowed client joins as the seven seats load the same
 /// world on the same machine, so its join measures their load as much as its own.
@@ -821,6 +836,13 @@ fn map_darkened(
     });
     if !has_darker {
         return fail("no viewpoint reported a darker pixel");
+    }
+    let has_bad_records = report.checks.iter().any(|check| match check {
+        CheckViewpoint::Judged { counts, .. } => counts.get("bad-records").copied().unwrap_or(0) > 0,
+        CheckViewpoint::Unjudged { .. } => false,
+    });
+    if has_bad_records {
+        return fail("a viewpoint reported a wrong shade record");
     }
     let other_failure = client_text.lines().any(|line| {
         line.starts_with("check: viewpoint ")
@@ -1042,6 +1064,7 @@ fn run_gates(def: &FrameRun, visit: &Visit, layout: &Layout, client_log: &Path, 
         RunGates::Uncracked => frame_gates::uncracked(&report),
         RunGates::Cracked { chunks } => frame_gates::cracked(&report, chunks),
         RunGates::Drawn(expected) => frame_gates::drawn(&report, expected),
+        RunGates::DrawnLit { expected, least_beamed } => frame_gates::drawn_lit(&report, expected, least_beamed),
         RunGates::Framed | RunGates::Lit => {
             let client = read_client(&layout.content_dir(&visit.set)?)?;
             // Each of the run's players is drawn as a doll: its seats' and the bench's own.
@@ -1588,6 +1611,14 @@ mod tests {
                 Spelled { seats: vec![String::new()], gates: RunGates::Drawn(128), ..workload("trial-told-d128", &[]) },
             ),
             (
+                "new-ground-d256-night-lit",
+                Spelled {
+                    client_args: "--hand 1".into(),
+                    gates: RunGates::DrawnLit { expected: 249, least_beamed: 32 },
+                    ..workload("trial-new-ground-d256-night-lit", &[])
+                },
+            ),
+            (
                 "dig",
                 Spelled {
                     client_args: "--break-every 6 --place-every 10".into(),
@@ -1799,6 +1830,30 @@ mod tests {
     }
 
     #[test]
+    fn darkened_mapping_refuses_a_wrong_shade_record_beside_darker_pixels() {
+        let options = darkened_options();
+        let refresh = |_: &str| Some("60".to_owned());
+
+        // The count alone is enough: a verdict that names only the darker pixels does not hide it.
+        for verdict in [
+            "fails, a pixel drawn darker than the sim and a shade record wrong",
+            "fails, a pixel drawn darker than the sim",
+        ] {
+            let log = valid_darkened_log(&format!(
+                "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
+                 check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, 1 bad-records, worst -0.2: {verdict}\n",
+            ));
+            let mut out = Vec::new();
+            let err =
+                map_darkened("actors", Err(Exit::status(1)), Cause::Client, &options, &log, "", &refresh, &mut out)
+                    .unwrap_err();
+            assert_eq!(err.status, 1);
+            let said = err.said.unwrap();
+            assert!(said.contains("a viewpoint reported a wrong shade record"), "{verdict}: {said}");
+        }
+    }
+
+    #[test]
     fn darkened_mapping_accepts_only_clean_darker_pixel_failures() {
         let options = darkened_options();
         let refresh = |_: &str| Some("60".to_owned());
@@ -1812,7 +1867,7 @@ mod tests {
         // Status 1 with 0 darker fails.
         let zero_darker = valid_darkened_log(
             "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
-             check: viewpoint a, 100 samples, 100 judged, 0 skipped, 0 darker, worst 0.0\n",
+             check: viewpoint a, 100 samples, 100 judged, 0 skipped, 0 darker, 0 bad-records, worst 0.0\n",
         );
         let mut out = Vec::new();
         let err =
@@ -1821,10 +1876,10 @@ mod tests {
         assert_eq!(err.status, 1);
         assert!(err.said.unwrap().contains("not for a darker pixel alone"));
 
-        // Status 1 with 3 darker, gates passing, visit-result OK, cause Client -> Ok.
+        // Status 1 with 3 darker, 0 bad-records, gates passing, visit-result OK, cause Client -> Ok.
         let good = valid_darkened_log(
             "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
-             check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, worst -0.2: fails, a pixel drawn darker than the sim\n",
+             check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, 0 bad-records, worst -0.2: fails, a pixel drawn darker than the sim\n",
         );
         let mut out = Vec::new();
         map_darkened("actors", Err(Exit::status(1)), Cause::Client, &options, &good, "", &refresh, &mut out).unwrap();
@@ -1838,8 +1893,8 @@ mod tests {
         let other_reason = valid_darkened_log(
             "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
              shot: viewpoint b, 10 runs of 64 quads drawn, session held\n\
-             check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, worst -0.2: fails, a pixel drawn darker than the sim\n\
-             check: viewpoint b, 100 samples, 0 judged, 100 skipped, 0 darker, worst 0.0: fails, no pixel judged\n",
+             check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, 0 bad-records, worst -0.2: fails, a pixel drawn darker than the sim\n\
+             check: viewpoint b, 100 samples, 0 judged, 100 skipped, 0 darker, 0 bad-records, worst 0.0: fails, no pixel judged\n",
         );
         let mut out = Vec::new();
         let err = map_darkened(

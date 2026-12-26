@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-26
 read_if:
   - you change how other actors are carried or eased on the client

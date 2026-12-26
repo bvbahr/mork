@@ -21,9 +21,11 @@ typedef struct WorldTarget {
     sg_view colour_texture;
     sg_sampler sampler;
     sg_pipeline blit;
-    /* In a check run, the second colour the world's pipelines write (light_check.h); else none. */
+    /* In a check run, the check's light and actor-part colours (light_check.h); else none. */
     sg_image check;
     sg_view check_attachment;
+    sg_image check_part;
+    sg_view check_part_attachment;
 } WorldTarget;
 
 

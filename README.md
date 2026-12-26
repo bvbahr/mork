@@ -82,18 +82,15 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   it, so they come out apart. Judge it by eye:
   stand in the room on the door's line and let them come in. Like the horde, it is placed only when the server makes a
   new world.
-- **The hordes.** A server of the `demo-hordes` set (`content/sets/demo-hordes.content.ts`) starts a new world in the
-  morning with room for 256 actors (8 players and up to 248 live zombies) and twenty zombie herds in its table: one of
-  48 at a fixed place 250 m due south (`+z`, straight ahead as you join), and nineteen more of 8 to 96 scattered over a
-  4 km square about the start, none nearer than 400 m. This first horde stands on laid ground, and the others on the
-  land. Walk straight south for 250 m to meet the first horde: once you come within 160 m, its zombies come out on
-  ground beyond 96 m (outside the reach at which your client is told of others), so they are already standing there
-  when you get close. Turn round, walk back past the start (more than 224 m from the horde, the 96 m reach plus 128 m,
-  while staying on the laid ground, which ends 57 m behind the start), wait a minute, and come back: those left behind
-  fold back into a herd and come out again as you return, while whoever still sees or hunts you comes along and does
-  not fold. On stopping, the server's report says how many are folded and how many are live. Herds are seeded only when
-  the server creates a new world; a reused `--data` folder restores what it saved, so a fresh start needs an empty
-  `--data` folder.
+- **The hordes.** A server of the `demo-hordes` set (`content/sets/demo-hordes.content.ts`) starts in the morning with
+  twenty zombie herds: one of 48 whose home is 250 m due south (`+z`, straight ahead as you join) on laid ground, and
+  nineteen more scattered on the land well clear of it. In this set herds rest 30 to 60 s and roam up to 150 m from
+  home. Stand on the way south and wait, or walk to the 250 m mark: once the horde comes within 160 m, its zombies come
+  out beyond 96 m, move past with it, and leave; stay out of sight and each zombie that stays past 224 m from every
+  player for a minute folds back instead of gathering where you stand, while any that notice you hunt you and turn back
+  toward their horde after giving up. If the horde has just left the 250 m mark, look around the laid ground within
+  150 m of it for the horde or its trailing zombies. On stopping, the server reports folded, live, travelling and
+  finished trips; herds are seeded only in a new world, so a fresh start needs an empty `--data` folder.
 - **Walking before the server answers.** You move as soon as you press a key, and breaks and placings you judge valid
   are drawn at once rather than waiting on the link: the client sends each step stamped far enough ahead to cover the
   link's round trip, and shows where the server will say you stand and what your edits changed, from the world it holds.

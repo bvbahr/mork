@@ -6,23 +6,28 @@
 #include "mork_core.h"
 #include "sokol_gfx.h"
 
-/* The never-darker check (D-YFHP4XFISQ2KNXGW). In a check run the world's fragment stages also
-   write, to a target of their own, the light each pixel's colour is built from, before the shading by
-   facing and occlusion, and the point it shows; at each viewpoint's shot the client reads that back
-   and hands it to the core, which judges it against the sim's light there (`mork_core_check_light`).
-   What it judges is the light factor a stage passes on to the colour, not the colour: a stage that
-   darkens the light before that fails, but one darkening what is built from it after (the albedo,
-   the shading by facing and occlusion, the fog, the blit, the driver's colour path) passes, and the
-   darkening on purpose (`darken`) proves the readback and the judging, not that. Nor is the arithmetic
+/* The never-darker check (D-YFHP4XFISQ2KNXGW, D-3X5JCTHQJTKKMLS6). In a check run the world's
+   fragment stages also write, to a target of their own, the light each pixel's colour is built from,
+   before the shading by facing and occlusion, and the point it shows; the actor stage writes each
+   pixel's drawn row and bone to a third target so a flashlight is judged where the walk to that
+   part's middle is clear and excused where it is blocked. At each viewpoint's shot the client reads
+   both back and hands them to the core (`mork_core_check_light`), which judges each pixel against
+   the sim's light found afresh and checks the published limb-shade records apart. What it judges is
+   the light factor a stage passes on to the colour, not the colour: a stage that darkens a terrain
+   pixel, an actor's sky or torch light, or an actor part whose middle is clear fails, whereas
+   darkening what is built from that factor after (albedo, facing, occlusion, fog, blit, driver
+   colour path) passes, and `darken` proves the readback and judging, not that. Nor is the arithmetic
    of a run that does not check judged: a check run builds its colour from the light factor apart, a
    run that does not check from one fused product with no such factor (LIGHT_CHECK_GLSL), so a fault
-   in that run's `lit_surface` alone passes every check. The client reads back; the rule is the core's
-   (D-WAITJHUJJGGWCIPM). */
+   in that run's `lit_surface` alone passes every check. The client reads back; the rule is the
+   core's (D-WAITJHUJJGGWCIPM). */
 
-/* A pixel of the check's target as MorkLightSample lays it out: the light's brightest channel in
-   linear terms, then the point relative to the camera, in metres. */
+/* The check's two targets: light and camera-relative point (RGBA32F), and for actors the drawn row
+   and bone (RG32F, exact for integers up to 2^24, leaving terrain's shader untouched). */
 constexpr sg_pixel_format LIGHT_CHECK_FORMAT = SG_PIXELFORMAT_RGBA32F;
-static_assert(sizeof(MorkLightSample) == 4 * sizeof(float), "a check pixel is a sample");
+constexpr sg_pixel_format LIGHT_CHECK_PART_FORMAT = SG_PIXELFORMAT_RG32F;
+static_assert(sizeof(MorkLightSample) == 4 * sizeof(float) + 2 * sizeof(uint32_t),
+              "a sample holds light, point, row and bone");
 
 /* What a pixel no world surface covers holds: a brightness no light has. */
 #define LIGHT_CHECK_NOTHING (-1.0f)
@@ -91,8 +96,11 @@ typedef struct LightCheckShading {
    it does not fit. */
 const char *light_check_head(char *out, size_t capacity, const char *head, LightCheckShading shading);
 
-/* The check run's readback: room for every pixel of the world's target. */
+/* The check run's readback: room for every pixel of the world's two check targets and the compacted
+   samples handed to the core. */
 typedef struct LightCheck {
+    float (*light)[4];
+    float (*part)[2];
     MorkLightSample *samples;
     uint32_t pixels;
 } LightCheck;
@@ -101,10 +109,11 @@ typedef struct LightCheck {
 bool light_check_init(LightCheck *check, uint32_t pixels);
 void light_check_shutdown(LightCheck *check);
 
-/* Reads back `image`, the check's target, `width` by `height`, once the world's pass that drew it has
-   ended, and has the core judge the pixels a world surface covers as a picture of `frame`, into
-   `out`. False, after saying why on stderr, when the readback or the core fails. */
-bool light_check_judge(LightCheck *check, MorkCore *core, sg_image image, int width, int height,
-                       const MorkLightFrame *frame, MorkLightCheck *out);
+/* Reads back `light_image` and `part_image`, the check's targets, `width` by `height`, once the
+   world's pass that drew them has ended, and has the core judge the pixels a world surface covers as
+   a picture of `frame`, into `out`. False, after saying why on stderr, when the readback or the core
+   fails. */
+bool light_check_judge(LightCheck *check, MorkCore *core, sg_image light_image, sg_image part_image, int width,
+                       int height, const MorkLightFrame *frame, MorkLightCheck *out);
 
 #endif

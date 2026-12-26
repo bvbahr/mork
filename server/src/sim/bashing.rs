@@ -356,7 +356,7 @@ impl Sim {
             }
         };
         shared.stats.bash_hit();
-        self.laps.bashes.hits += 1;
+        self.laps.note_bash_hit();
         // Hits that get somewhere keep its target; the place it remembers stays.
         let mob_target = self.mobs.get_mut(handle).and_then(|mob| mob.hunt.as_mut()?.target.as_mut());
         if let Some(mob_target) = mob_target.filter(|_| hit != Hit::Nothing) {
@@ -382,7 +382,7 @@ impl Sim {
                         self.set_voxel(at, AIR, PLAYER_WORK, EditCause::Bash, shared).is_ok()
                     };
                     if ok {
-                        self.laps.bashes.breaks += 1;
+                        self.laps.note_bash_break();
                     } else {
                         shared.stats.bash_break_refused();
                     }
@@ -392,7 +392,7 @@ impl Sim {
                         continue;
                     };
                     match self.remove_plant(id, plant, Pool::FellingPool, shared) {
-                        Ok(Some(_)) => self.laps.bashes.breaks += 1,
+                        Ok(Some(_)) => self.laps.note_bash_break(),
                         Ok(None) => {}
                         Err(_) => shared.stats.bash_break_refused(),
                     }

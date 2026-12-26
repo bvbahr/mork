@@ -264,25 +264,42 @@ fn spread<'a>(report: &'a ClientReport, prefix: &str) -> Result<Option<Spread<'a
 /// horde lights about half of it, and one beside it next to none.
 const LIT_PART: u64 = 4;
 
-/// What a run of a lit crowd must show besides `framed`: that in every frame of the window a beam lit at least a
-/// quarter of the framing's nearest band, as the client counted from the actors it drew and the beam's drawn box, and
-/// that it submitted every one of those lit.
-pub fn lit(report: &ClientReport, framing: &Framing) -> Result<(), String> {
+/// That in every frame of the window a beam lit at least `least` nearest-level actors, and the renderer submitted
+/// every one of those lit.
+fn beamed_window(report: &ClientReport, least: u64, nearest_band: Option<u64>) -> Result<(), String> {
     let (fewest, most, _) =
         spread(report, "actors: window beamed ")?.ok_or("the client reported no `actors: window beamed` line")?;
-    let near = framing.levels[0];
-    let least = near.div_ceil(LIT_PART);
     if fewest < least {
-        return Err(format!(
-            "a beam lit {fewest} to {most} of the crowd drawn nearest in a frame, not at least {least} of the nearest \
-             band's {near}"
-        ));
+        return Err(match nearest_band {
+            Some(near) => format!(
+                "a beam lit {fewest} to {most} of the crowd drawn nearest in a frame, not at least {least} of the \
+                 nearest band's {near}"
+            ),
+            None => {
+                format!("a beam lit {fewest} to {most} of the actors drawn nearest in a frame, not at least {least}")
+            }
+        });
     }
     none_left_out(
         report,
         "actors: window beamed-left-out ",
         "lit actors too few in a frame: a beam lights their middle in the nearest band",
     )
+}
+
+/// What a run of a lit crowd must show besides `framed`: that in every frame of the window a beam lit at least a
+/// quarter of the framing's nearest band, as the client counted from the actors it drew and the beam's drawn box, and
+/// that it submitted every one of those lit.
+pub fn lit(report: &ClientReport, framing: &Framing) -> Result<(), String> {
+    let near = framing.levels[0];
+    beamed_window(report, near.div_ceil(LIT_PART), Some(near))
+}
+
+/// What a run of a lit server-told horde must show: `drawn` for all `expected` actors, and that in every frame of the
+/// window a beam lit at least `least_beamed` nearest-level actors with none of those lit left out.
+pub fn drawn_lit(report: &ClientReport, expected: u64, least_beamed: u64) -> Result<(), String> {
+    drawn(report, expected)?;
+    beamed_window(report, least_beamed, None)
 }
 
 /// What a run of a framed crowd must show: that the client counted its actors in every frame of its measured window,
@@ -603,6 +620,55 @@ mod tests {
         assert_eq!(
             lit(&ClientReport::default(), &framing),
             Err("the client reported no `actors: window beamed` line".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_drawn_lit_gate_wants_every_told_actor_drawn_and_enough_beamed_in_every_frame() {
+        let report = |lines: &[&str]| ClientReport {
+            actors: lines.iter().map(|&line| line.to_owned()).collect(),
+            window: Some(WindowReport::Opened(Window { frames: 1200, ..Window::default() })),
+            ..ClientReport::default()
+        };
+        let last = "actors: 249 drawn, 0 vertices, 0 triangles, 2 draws, 0 bones";
+        let window = "actors: window drawn 249 to 249 over 1200 frames";
+        let left_out = "actors: window left out 0 to 0";
+        let good = report(&[
+            last,
+            window,
+            left_out,
+            "actors: window beamed 32 to 90",
+            "actors: window beamed-left-out 0 to 0",
+        ]);
+        assert_eq!(drawn_lit(&good, 249, 32), Ok(()));
+        assert_eq!(
+            drawn_lit(
+                &report(&[
+                    last,
+                    window,
+                    left_out,
+                    "actors: window beamed 31 to 90",
+                    "actors: window beamed-left-out 0 to 0"
+                ]),
+                249,
+                32
+            ),
+            Err("a beam lit 31 to 90 of the actors drawn nearest in a frame, not at least 32".to_owned())
+        );
+        assert_eq!(
+            drawn_lit(
+                &report(&[
+                    last,
+                    window,
+                    left_out,
+                    "actors: window beamed 40 to 90",
+                    "actors: window beamed-left-out 0 to 1"
+                ]),
+                249,
+                32
+            ),
+            Err("the client submitted 1 lit actors too few in a frame: a beam lights their middle in the nearest band"
+                .to_owned())
         );
     }
 
