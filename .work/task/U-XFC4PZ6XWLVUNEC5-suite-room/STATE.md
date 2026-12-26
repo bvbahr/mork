@@ -34,12 +34,14 @@ Where the 416 test-seconds go:
 What waits for the room besides this milestone's own steps: task/map-squares, 2 to 3 s of the run; task/moving-zombie, little; task/facet-body, not counted yet. So 15 s is the least.
 
 ## Next
-The review (briefs/suite-room-review-result.md on the shelf) is open on three tests that no longer show their fault; the fix round (briefs/suite-room-fixes.md) runs. Then its verification, the named suite (sky.rs is light), the full gate, and the merge, first of all that wait.
+It merges now. Then its learnings and its close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - The counted run of 51cb36505 on the measuring host (governor performance, 2.3 % other load): 136 s of 158 s, where 298d1ee0a took 157 s; the Rust tests 68 s where they took 84 s.
 - The coarse meshes of 298d1ee0a and 51cb36505 are the same bit for bit for bogling, gorehorn, shambler and player at twelve shares (a throwaway test with the old derivation beside the new one).
+- The review found three tests that had gone blind when they were made cheaper (the finite quadrics, the column cache's key, a player of a kind the actor table refuses); each is mended and was seen to fail with its fault put in by hand. The verification ended in MERGE (briefs/suite-room-verify-result.md on the shelf), and it went over the other eleven tests that start without actors.
+- The counted run of 65dbf9039, the commit that merges, on the measuring host (governor performance, 2.2 % other load): 136 s of 158 s, the Rust tests 68 s, 2,432 of them, all passed. Check, analysis and the named suite (3 of 3) pass on the build host.
 
 ## Harvest
 <!-- Candidates found along the way. -->
