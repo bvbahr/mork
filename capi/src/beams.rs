@@ -6,7 +6,8 @@
 use mork_core::replica::Replica;
 use mork_core::session::LIGHT_SLOTS;
 use mork_core::world::cone::{
-    BEAM_BLOCK, BEAM_BLOCKS_A_SIDE, BEAM_BOX_SIDE, BEAM_BOX_WORDS, BEAM_REACH, BEAM_VOXEL_WORDS, beam_box_origin,
+    BEAM_BLOCK, BEAM_BLOCKS_A_SIDE, BEAM_BOX_SIDE, BEAM_BOX_WORDS, BEAM_EDGE_PER_MILLE, BEAM_REACH, BEAM_VOXEL_WORDS,
+    beam_box_origin,
 };
 
 use crate::lights::MORK_LIGHT_SLOTS;
@@ -25,6 +26,9 @@ pub const MORK_BEAM_BLOCKS_A_SIDE: u32 = 21;
 /// Where the coarse level starts among the box's words: a bit a block, set where any of its voxels
 /// is opaque, blocks numbered as above.
 pub const MORK_BEAM_VOXEL_WORDS: u32 = 18522;
+/// Cosine width of a beam's soft outer edge in thousandths, shared by the shader and the core's
+/// widened actor-shade test.
+pub const MORK_BEAM_EDGE_PER_MILLE: u32 = 60;
 
 #[allow(clippy::cast_possible_truncation)] // small constants, compared whole
 const _: () = {
@@ -32,6 +36,7 @@ const _: () = {
     assert!(MORK_BEAM_BOX_SIDE as usize == BEAM_BOX_SIDE && MORK_BEAM_REACH as usize == BEAM_REACH);
     assert!(MORK_BEAM_BLOCK as usize == BEAM_BLOCK && MORK_BEAM_BLOCKS_A_SIDE as usize == BEAM_BLOCKS_A_SIDE);
     assert!(MORK_BEAM_VOXEL_WORDS as usize == BEAM_VOXEL_WORDS);
+    assert!(MORK_BEAM_EDGE_PER_MILLE == BEAM_EDGE_PER_MILLE);
     assert!(MORK_LIGHT_SLOTS == LIGHT_SLOTS);
 };
 

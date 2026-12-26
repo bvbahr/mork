@@ -25,11 +25,12 @@ use crate::inbox::{Inbox, Parcel};
 use crate::metrics::{Distribution, Histogram};
 use crate::protocol::fold_check;
 use crate::session::{
-    ColumnMode, JobKind, MAX_PAGES_PER_MESH, NO_SLOT, OPEN_TOPS, Outcome, Session, Task, TopsChanged, WorkerSide,
+    ColumnMode, JobKind, LIGHT_SLOTS, MAX_PAGES_PER_MESH, NO_SLOT, OPEN_TOPS, Outcome, Session, Task, TopsChanged,
+    WorkerSide,
 };
 use crate::world::chunk::{self, Blocks};
 use crate::world::codec::{self, chunk_hash};
-use crate::world::cone::OpacityBoxWriter;
+use crate::world::cone::{OpacityBox, OpacityBoxWriter, shade_beam_snapshot};
 use crate::world::coords::{AREA, EDGE, VOLUME, column_index, local_xyz};
 use crate::world::ground::{self, BuiltSquare, MapSquares};
 use crate::world::light::{ActorBox, ColumnTops, Gather, LightVolume, List, NO_TOP, neighbour};
@@ -48,8 +49,45 @@ use crate::{clock, thread_cpu};
 /// pumps, each of which hands out and takes back as many tasks as content's `pump` limits allow:
 /// this holds many pumps' worth of the base set's, so a join fills them before it meets the bound.
 pub const MAX_QUEUED_TASKS: usize = 1 << 14;
+/// The most flashlight-shading tasks out at once: one per light slot, held apart from ordinary
+/// tasks so shade work never counts toward `is_at_rest` and stays ahead of terrain work.
+pub const MAX_QUEUED_SHADES: usize = LIGHT_SLOTS as usize;
 
 type TaskQueue = Mutex<Fifo<u32, MAX_QUEUED_TASKS>>;
+type ShadeQueue = Mutex<Fifo<u32, MAX_QUEUED_SHADES>>;
+
+/// Pending work for the pool: shade jobs go ahead of ordinary jobs so limb shadows finish within
+/// a frame, but after `LIGHT_SLOTS` shade jobs in a row an ordinary job goes next if one waits so
+/// terrain work never starves under steady shading.
+struct JobQueues {
+    ordinary: Fifo<u32, MAX_QUEUED_TASKS>,
+    shade: Fifo<u32, MAX_QUEUED_SHADES>,
+    consecutive_shades: u32,
+}
+
+impl JobQueues {
+    fn new() -> Self {
+        Self { ordinary: Fifo::new(0), shade: Fifo::new(0), consecutive_shades: 0 }
+    }
+
+    fn pop(&mut self) -> Option<u32> {
+        if self.consecutive_shades >= LIGHT_SLOTS
+            && let Some(task) = self.ordinary.pop()
+        {
+            self.consecutive_shades = 0;
+            return Some(task);
+        }
+        if let Some(task) = self.shade.pop() {
+            self.consecutive_shades = self.consecutive_shades.saturating_add(1);
+            return Some(task);
+        }
+        if let Some(task) = self.ordinary.pop() {
+            self.consecutive_shades = 0;
+            return Some(task);
+        }
+        None
+    }
+}
 
 /// What the workers have done, cumulative since init. Counters, read for reporting, not synchronisation.
 #[repr(C)]
@@ -96,14 +134,20 @@ struct Counters {
 }
 
 pub struct Pool {
-    jobs: TaskQueue,
+    jobs: Mutex<JobQueues>,
     wake: Condvar,
     done: TaskQueue,
-    /// Jobs requested and not yet finished: while nonzero the session block may not be returned.
+    shade_done: ShadeQueue,
+    /// Jobs requested and not yet finished (ordinary and shade together): while nonzero the
+    /// session block may not be returned.
     in_flight: AtomicU32,
-    /// Tasks submitted and not yet taken back by `next_done`, which the API thread alone counts: at
-    /// most `MAX_QUEUED_TASKS`, so neither queue can be full when a task is pushed onto it.
+    /// Ordinary tasks submitted and not yet taken back by `next_done`, which the API thread alone
+    /// counts: at most `MAX_QUEUED_TASKS`, so neither queue can be full when a task is pushed onto
+    /// it. Shade tasks are counted apart in `shade_out` so they do not hold `is_at_rest`.
     out: AtomicUsize,
+    /// Shade tasks submitted and not yet taken back by `next_shade_done`: at most
+    /// `MAX_QUEUED_SHADES`.
+    shade_out: AtomicUsize,
     /// What `submit` saw of the bound (`MorkWorkerStats`). The API thread alone writes them, so each is
     /// a plain load and store, no read-modify-write: the bound's check costs one load and a branch more.
     refused: AtomicU64,
@@ -151,11 +195,13 @@ impl Default for Pool {
 impl Pool {
     pub fn new() -> Self {
         Self {
-            jobs: Mutex::new(Fifo::new(0)),
+            jobs: Mutex::new(JobQueues::new()),
             wake: Condvar::new(),
             done: Mutex::new(Fifo::new(0)),
+            shade_done: Mutex::new(Fifo::new(0)),
             in_flight: AtomicU32::new(0),
             out: AtomicUsize::new(0),
+            shade_out: AtomicUsize::new(0),
             refused: AtomicU64::new(0),
             most_out: AtomicUsize::new(0),
             stop: AtomicBool::new(false),
@@ -195,19 +241,28 @@ impl Pool {
         self.in_flight.load(Acquire) == 0
     }
 
-    /// API thread: true while a task submitted has not been taken back by `next_done`.
+    /// API thread: true while an ordinary task submitted has not been taken back by `next_done`.
+    /// Shade tasks are counted apart (`has_shade_out`) so a breathing actor in a beam never holds
+    /// `is_at_rest`.
     pub fn has_tasks_out(&self) -> bool {
         self.out.load(Relaxed) > 0
     }
 
-    /// API thread: queues a task of the attached session; false when `MAX_QUEUED_TASKS` are out.
+    /// API thread: true while a shade task submitted has not been taken back by `next_shade_done`.
+    pub fn has_shade_out(&self) -> bool {
+        self.shade_out.load(Relaxed) > 0
+    }
+
+    /// API thread: queues an ordinary task of the attached session; false when `MAX_QUEUED_TASKS`
+    /// are out.
     pub fn submit(&self, task: Task) -> bool {
+        assert!(!matches!(task, Task::Shade(_)), "use submit_shade for Task::Shade");
         if self.out.load(Relaxed) == MAX_QUEUED_TASKS {
             self.refused.store(self.refused.load(Relaxed) + 1, Relaxed);
             return false;
         }
         let mut jobs = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned");
-        assert!(jobs.push(task.encode()), "the queued are some of the tasks out, so the queue has room");
+        assert!(jobs.ordinary.push(task.encode()), "the queued are some of the tasks out, so the queue has room");
         // Counted under the lock, before any worker can take the job.
         self.in_flight.fetch_add(1, Relaxed);
         drop(jobs);
@@ -219,20 +274,48 @@ impl Pool {
         true
     }
 
-    /// API thread: the next finished task, if any. Never waits for a worker, only for the moment
-    /// a worker holds the lock to queue one.
+    /// API thread: queues a flashlight-shading task for light slot `light` ahead of ordinary work;
+    /// false when `MAX_QUEUED_SHADES` are out.
+    pub(crate) fn submit_shade(&self, light: u32) -> bool {
+        if self.shade_out.load(Relaxed) == MAX_QUEUED_SHADES {
+            return false;
+        }
+        let task = Task::Shade(light);
+        let mut jobs = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned");
+        assert!(jobs.shade.push(task.encode()), "shade_out bounds the shade queue");
+        self.in_flight.fetch_add(1, Relaxed);
+        drop(jobs);
+        self.shade_out.fetch_add(1, Relaxed);
+        self.wake.notify_one();
+        true
+    }
+
+    /// API thread: the next finished ordinary task, if any. Never waits for a worker, only for the
+    /// moment a worker holds the lock to queue one.
     pub fn next_done(&self) -> Option<Task> {
         let task = self.done.lock().expect("a panic aborts, so the lock is never poisoned").pop()?;
         self.out.fetch_sub(1, Relaxed);
         Some(Task::decode(task))
     }
 
+    /// API thread: the next finished shade task's light slot, if any.
+    pub fn next_shade_done(&self) -> Option<u32> {
+        let word = self.shade_done.lock().expect("a panic aborts, so the lock is never poisoned").pop()?;
+        self.shade_out.fetch_sub(1, Relaxed);
+        let Task::Shade(light) = Task::decode(word) else { unreachable!("shade_done holds only Task::Shade") };
+        Some(light)
+    }
+
     #[cfg(test)]
     pub(crate) fn pop_work_for_test(&self) -> Option<Task> {
-        let task = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned").pop()?;
+        let task = Task::decode(self.jobs.lock().expect("a panic aborts, so the lock is never poisoned").pop()?);
         self.in_flight.fetch_sub(1, Relaxed);
-        self.out.fetch_sub(1, Relaxed);
-        Some(Task::decode(task))
+        if matches!(task, Task::Shade(_)) {
+            self.shade_out.fetch_sub(1, Relaxed);
+        } else {
+            self.out.fetch_sub(1, Relaxed);
+        }
+        Some(task)
     }
 
     /// API thread: ends the workers once the queue has drained.
@@ -302,7 +385,7 @@ impl Pool {
             match work {
                 Some(Work::Mesh) => self.meshing.record(took),
                 Some(Work::Column) => self.topping.record(took),
-                Some(Work::Light | Work::Cone) => self.lighting.record(took),
+                Some(Work::Light | Work::Cone | Work::Shade) => self.lighting.record(took),
                 Some(Work::Chunk(_)) | None => {}
             }
         }
@@ -366,6 +449,8 @@ enum Work {
     Light,
     /// A beam's box: light work, counted and timed with the light slots'.
     Cone,
+    /// Limb-by-limb flashlight shading of actors for one beam: light work, timed with the light slots'.
+    Shade,
 }
 
 /// A worker thread's whole life.
@@ -389,6 +474,7 @@ fn work(pool: &Pool, inbox: &Inbox, mut scratch: Scratch<'_>) {
                 Task::Column(column) => (Some(Work::Column), find_tops(pool, &side, session, column, &mut scratch)),
                 Task::Light(light) => (Some(Work::Light), light_actor(&side, session, light, &mut scratch)),
                 Task::Cone(cone) => (Some(Work::Cone), build_beam_box(&side, session, cone)),
+                Task::Shade(light) => (Some(Work::Shade), shade_actors(&side, session, light)),
             }
         };
         // The job's own work on this thread's CPU; a job whose CPU the system will not tell is left
@@ -400,10 +486,17 @@ fn work(pool: &Pool, inbox: &Inbox, mut scratch: Scratch<'_>) {
         // Counted first, so a client that sees the completion also sees it in the stats.
         count(&pool.counters, work, outcome);
         side.finish(outcome);
-        assert!(
-            pool.done.lock().expect("a panic aborts, so the lock is never poisoned").push(task.encode()),
-            "the done are some of the tasks out, so the queue has room"
-        );
+        if matches!(task, Task::Shade(_)) {
+            assert!(
+                pool.shade_done.lock().expect("a panic aborts, so the lock is never poisoned").push(task.encode()),
+                "shade_out bounds shade_done"
+            );
+        } else {
+            assert!(
+                pool.done.lock().expect("a panic aborts, so the lock is never poisoned").push(task.encode()),
+                "the done are some of the tasks out, so the queue has room"
+            );
+        }
         // The last word about the session: after this the client may take the block back.
         pool.in_flight.fetch_sub(1, Release);
     }
@@ -675,6 +768,22 @@ fn build_beam_box(side: &WorkerSide, session: &Session, cone: u32) -> Outcome {
     Outcome::Built
 }
 
+fn shade_actors(side: &WorkerSide, session: &Session, light: u32) -> Outcome {
+    let job = session.shade_job(light);
+    // SAFETY: the API thread pinned `(light, job.box_buffer)` and `job.snapshot` for this job's
+    // life, and owns `(light, job.output)` solely until it finishes.
+    let (words, snapshot, (gens_out, words_out)) = unsafe {
+        (
+            side.beam_buffer(light, job.box_buffer),
+            side.shade_pose_snapshot(job.snapshot),
+            side.shade_output_mut(light, job.output),
+        )
+    };
+    let box_ = OpacityBox { words, centre: job.centre };
+    shade_beam_snapshot(&box_, &job.beam, &snapshot, gens_out, words_out);
+    Outcome::Built
+}
+
 fn find_tops(pool: &Pool, side: &WorkerSide, session: &Session, column: u32, scratch: &mut Scratch) -> Outcome {
     let job = session.column_job(column);
     // SAFETY: the record is Writing and this worker's alone, and its job's heights were written
@@ -741,7 +850,7 @@ fn count(counters: &Counters, work: Option<Work>, outcome: Outcome) {
         (Outcome::Ready { .. } | Outcome::Built, Some(Work::Chunk(JobKind::Overlay))) => &counters.overlaid,
         (Outcome::Ready { .. } | Outcome::Built, Some(Work::Mesh)) => &counters.meshed,
         (Outcome::Ready { .. } | Outcome::Built, Some(Work::Column)) => &counters.columns,
-        (Outcome::Ready { .. } | Outcome::Built, Some(Work::Light | Work::Cone)) => &counters.lit,
+        (Outcome::Ready { .. } | Outcome::Built, Some(Work::Light | Work::Cone | Work::Shade)) => &counters.lit,
         (Outcome::Mismatch { .. }, _) => &counters.mismatched,
         (Outcome::Failed, Some(Work::Mesh)) => &counters.out_of_pages,
         (Outcome::Failed, _) => &counters.failed,
@@ -844,6 +953,137 @@ mod tests {
         });
         assert_eq!(result.expect_err("third start failed").to_string(), "no more threads");
         assert_eq!(Arc::strong_count(&pool), 1, "no worker still holds the block");
+    }
+
+    #[test]
+    fn a_full_queue_of_terrain_jobs_still_gets_on_under_steady_shade_work() {
+        let pool = Pool::new();
+        for slot in 0..MAX_QUEUED_TASKS {
+            assert!(pool.submit(Task::Chunk(u32::try_from(slot).expect("a slot"))));
+        }
+        assert!(!pool.submit(Task::Chunk(0)), "ordinary queue is full");
+        // Keep shade work waiting at every dequeue alongside the full ordinary queue: shade goes
+        // first for LIGHT_SLOTS jobs in a row, then the very next job taken must be ordinary.
+        let mut streak = 0_u32;
+        let mut ordinary_next = 0_u32;
+        let mut next_light = 0_u32;
+        for step in 0..((LIGHT_SLOTS + 1) * 3) {
+            if !pool.has_shade_out() {
+                assert!(pool.submit_shade(next_light % LIGHT_SLOTS));
+                next_light += 1;
+            }
+            let taken = pool.pop_work_for_test().expect("work waits");
+            if streak == LIGHT_SLOTS {
+                assert_eq!(
+                    taken,
+                    Task::Chunk(ordinary_next),
+                    "step {step}: after {LIGHT_SLOTS} shade jobs in a row, the next job must be ordinary"
+                );
+                ordinary_next += 1;
+                streak = 0;
+            } else {
+                assert!(
+                    matches!(taken, Task::Shade(_)),
+                    "step {step}: shade waits with streak {streak} < {LIGHT_SLOTS}, got {taken:?}"
+                );
+                streak += 1;
+            }
+        }
+        assert_eq!(ordinary_next, 3);
+        assert_eq!(streak, 0);
+    }
+
+    #[test]
+    #[allow(clippy::cast_precision_loss)] // VOXELS_PER_METRE is 2
+    fn a_shade_job_allocates_nothing_and_does_not_count_in_ordinary_tasks_out() {
+        use crate::actors::position::MorkPosition;
+        use crate::actors::table::MorkActorHandle;
+        use crate::session::tests_support::session_of_with_shade;
+        use crate::session::{ShadeJob, ShadeSizing};
+        use crate::world::cone::{Beam, MorkBounds, ShadeActorPose};
+        use crate::world::coords::VOXELS_PER_METRE;
+
+        clock::start();
+        let spec = MorkSessionSpec {
+            resident_chunks: 2,
+            spare_slots: 1,
+            actors: 0,
+            remote_actors: 0,
+            columns: 1,
+            mesh_pages: 1,
+            predicted_builds: 0,
+            predicted_slots: 0,
+        };
+        let (mut api, block, memory) = session_of_with_shade(&spec, ShadeSizing { actors: 4, max_bones: 18 });
+        let (pool, inbox) = (Pool::new(), Inbox::new());
+        pool.attach(&api);
+
+        let centre = VoxelPos::new(8, 8, 8);
+        // SAFETY: test plays the cone worker writing beam buffer 0 before the shade worker starts.
+        unsafe {
+            let side = api.worker_side(Task::Cone(0));
+            let words = side.beam_buffer_mut(0, 0);
+            let writer = OpacityBoxWriter::begin(words, centre, [&crate::session::OPEN_TOPS; BEAM_BOX_COLUMNS]);
+            writer.finish();
+        }
+        // SAFETY: no shade job is in flight yet.
+        unsafe {
+            let (header, actors, middles) = api.shade_pose_snapshot_mut(0);
+            header.origin = MorkPosition::default();
+            header.count = 1;
+            let m = |v: [f32; 3]| v.map(|c| c / VOXELS_PER_METRE as f32);
+            actors[0] = ShadeActorPose {
+                handle: MorkActorHandle { slot: 2, generation: 7 },
+                bones: 2,
+                bounds: MorkBounds { low: m([7.0, 7.0, 16.0]), high: m([10.0, 10.0, 18.0]) },
+            };
+            middles[0] = m([8.5, 8.5, 17.0]);
+            middles[1] = [f32::NAN; 3];
+        }
+        let job = ShadeJob {
+            beam: Beam {
+                frame: ChunkPos::new(0, 0, 0),
+                eye: [8.5, 8.5, 8.5],
+                look: [0.0, 0.0, 1.0],
+                cos_half_angle: 0.7,
+                range: 40.0,
+                level: 15,
+            },
+            centre,
+            box_buffer: 0,
+            snapshot: 0,
+            output: 0,
+        };
+        assert!(api.request_shade(0, &job, 0));
+        assert!(pool.submit_shade(0));
+        assert!(!pool.has_tasks_out(), "shade jobs stay out of has_tasks_out");
+        assert!(pool.has_shade_out());
+        assert!(!pool.is_quiet(), "in-flight shade jobs keep is_quiet false");
+        pool.stop();
+
+        let mut scratch_block = OwnedBlock::new(scratch_bytes());
+        let scratch = Scratch::made_in(&scratch_block.arena()).expect("measured");
+        let allocations = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let before = thread_allocations();
+                    work(&pool, &inbox, scratch);
+                    thread_allocations() - before
+                })
+                .join()
+                .expect("worker ends")
+        });
+        assert_eq!(allocations, 0, "shade job allocated");
+        assert!(pool.is_quiet());
+        assert_eq!(pool.next_done(), None, "shade completions go to shade_done");
+        assert_eq!(pool.next_shade_done(), Some(0));
+        assert!(!pool.has_shade_out());
+        // SAFETY: worker finished and was drained.
+        let (gens, words) = unsafe { api.shade_output(0, 0) };
+        assert_eq!(gens[2], 7);
+        assert_eq!(words[2], 0b01, "vertex-bearing bone lit, vertexless bone 0");
+        // SAFETY: allocated by `session_of_with_shade`.
+        unsafe { std::alloc::dealloc(block, memory) };
     }
 
     #[test]

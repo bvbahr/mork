@@ -444,8 +444,9 @@ pub struct ServerToldContent {
     /// Another player nearer than this to the client's player ranks above every zombie (`Interest::rank`), in
     /// metres; no farther than the interest reaches across. 0 ranks players as any other actor.
     pub near_player_m: u32,
-    /// A mob that hunts the client's player nearer than this has its word repeated in turns of `close_turn_ticks`
-    /// while it is not told every tick, in metres; no farther than the interest reaches across. 0 repeats none.
+    /// A mob that hunts the client's player nearer than this is eligible to have its word repeated each
+    /// `close_turn_ticks` while it is not told every tick, as tick room allows, in metres; no farther than the
+    /// interest reaches across. 0 repeats none.
     pub close_hunter_m: u32,
     /// How old, in ticks, the last word of such a mob or of a near player may be before what the tick has left over
     /// repeats it; 1 to the floor interval.
@@ -560,8 +561,8 @@ pub struct ServerWorldContent {
     /// Threads that generate chunks for the clients that ask, so a crowd of them cannot take every
     /// thread the server has.
     pub generation_threads: u32,
-    /// How many chunks' digests a client hears each tick, round-robin: how fast a lost edit is
-    /// noticed against what the steady-state bandwidth costs.
+    /// The batch of chunk digests there is room to send a client in a tick, round-robin (cracks take some of those
+    /// bytes in ticks that carry them): trades how fast a lost edit is noticed against steady-state bandwidth.
     pub digests_per_tick: u32,
     /// The same for the digests of the columns whose heights edits have changed, which a standing
     /// roof keeps sending for as long as it stands: its steady cost is set apart from the chunks'.

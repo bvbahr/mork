@@ -91,7 +91,8 @@ bool actors_scene_limits(ActorsScene *scene, MorkSessionLimits *limits, uint64_t
     if (!actors_render_kinds(scene->core, &kinds, bones)) {
         return false;
     }
-    limits->client_bytes_per_actor = (uint32_t)actors_store_slot_bytes();
+    uint32_t max_bones = actors_max_bones(kinds, bones);
+    limits->client_bytes_per_actor = (uint32_t)actors_store_slot_bytes(max_bones);
     limits->client_bytes_of_kinds = actors_store_kinds_bytes(kinds, bones);
     return true;
 }
@@ -164,6 +165,10 @@ void actors_scene_report(const ActorsScene *scene)
            " bones\n",
            load.actors, load.vertices, load.triangles, load.draws, load.bones);
     printf("actors: %" PRIu64 " submitted\n", load.submitted);
+    if (scene->walked_frames != 0) {
+        printf("actors: walked %" PRIu64 " to %" PRIu64 " (%" PRIu64 " over %" PRIu64 " frames)\n",
+               scene->walked.fewest, scene->walked.most, scene->walked_total, scene->walked_frames);
+    }
     for (uint32_t kind = 0; kind < MORK_MAX_ACTOR_KINDS; kind++) {
         if (load.by_kind[kind] != 0) {
             printf("actors: kind %" PRIu32 " drawn %" PRIu64 "\n", kind, load.by_kind[kind]);
@@ -187,8 +192,8 @@ void actors_scene_report(const ActorsScene *scene)
                scene->window_submitted.most);
         printf("actors: window left out %" PRIu64 " to %" PRIu64 "\n", scene->window_left_out.fewest,
                scene->window_left_out.most);
-        printf("actors: window proven %" PRIu64 " to %" PRIu64 "\n", scene->window_proven.fewest,
-               scene->window_proven.most);
+        printf("actors: window walked %" PRIu64 " to %" PRIu64 "\n", scene->window_walked.fewest,
+               scene->window_walked.most);
         printf("actors: window posed %" PRIu64 " to %" PRIu64 "\n", scene->window_posed.fewest,
                scene->window_posed.most);
         printf("actors: window beamed %" PRIu64 " to %" PRIu64 "\n", scene->window_beamed.fewest,
@@ -211,18 +216,6 @@ bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, cons
     return scene->composed;
 }
 
-bool actors_scene_upload(ActorsScene *scene, const Camera *camera, float aspect)
-{
-    /* A frame that keeps the last composition drawn posed nobody. */
-    scene->posed = 0;
-    if (scene->composed) {
-        actors_render_upload(&scene->renderer, &scene->view);
-        scene->posed = scene->view.posed;
-        scene->composed = false;
-    }
-    return !made(scene) || actors_render_cull(&scene->renderer, scene->core, camera, aspect);
-}
-
 /* Widens `spread` to take in `count`, the first of the window's frames setting it. */
 static void spread_over(ActorsSpread *spread, uint64_t count, bool first)
 {
@@ -232,6 +225,29 @@ static void spread_over(ActorsSpread *spread, uint64_t count, bool first)
     if (first || count > spread->most) {
         spread->most = count;
     }
+}
+
+bool actors_scene_upload(ActorsScene *scene, const Camera *camera, float aspect, uint64_t beams_live)
+{
+    /* A frame that keeps the last composition drawn posed nobody. */
+    scene->posed = 0;
+    if (scene->composed) {
+        actors_render_upload(&scene->renderer, &scene->view);
+        scene->posed = scene->view.posed;
+        scene->composed = false;
+    }
+    if (!made(scene)) {
+        return true;
+    }
+    if (!actors_render_cull(&scene->renderer, scene->core, camera, aspect, beams_live)) {
+        return false;
+    }
+    if (beams_live != 0) {
+        spread_over(&scene->walked, scene->renderer.walked, scene->walked_frames == 0);
+        scene->walked_total += scene->renderer.walked;
+        scene->walked_frames++;
+    }
+    return true;
 }
 
 bool actors_scene_window_frame(ActorsScene *scene, const MorkPosition *eye)
@@ -254,7 +270,7 @@ bool actors_scene_window_frame(ActorsScene *scene, const MorkPosition *eye)
     }
     spread_over(&scene->window_submitted, load.submitted, first);
     spread_over(&scene->window_left_out, load.left_out, first);
-    spread_over(&scene->window_proven, load.proven, first);
+    spread_over(&scene->window_walked, load.walked, first);
     spread_over(&scene->window_posed, scene->posed, first);
     spread_over(&scene->window_beamed, beamed, first);
     spread_over(&scene->window_beamed_left_out, beamed_left_out, first);

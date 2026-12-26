@@ -46,7 +46,8 @@ use mork_core::protocol::{Decline, MorkDeclineDetail};
 use mork_core::replica::DrawnChecks;
 use mork_core::replica::{
     BadSamples, ChunkView, LightCheck, LitActor, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance,
-    MorkViewDistanceMetres, MorkWorldStats, Replica, TooWide, WantError, Welcomed,
+    MorkViewDistanceMetres, MorkWorldStats, Replica, ShadeBufferTooSmall, ShadeMode, ShadePackInput, TooWide,
+    WantError, Welcomed,
 };
 use mork_core::session::{
     ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MAX_MESH_PAGES, MorkSessionSpec, NO_PAGE, PAGE_COUNT_BITS,
@@ -133,9 +134,8 @@ pub struct MorkConfig {
     /// The user's cache folder, where the content cache keeps the content the client runs
     /// (`content::cache`), made when content is first placed there. Read once, by init.
     pub cache_dir: *const c_char,
-    /// How quickly the players' actors close on where the server has them, the client's own too unless it is
-    /// seen from its eyes, and how long a silent one is carried on at its last velocity; from
-    /// `MorkSettings::remote_easing`.
+    /// How the players' actors follow the server, the client's own too unless it is seen from its eyes, and how its
+    /// own rises up a step; from `MorkSettings::remote_easing`.
     pub remote_easing: MorkRemoteEasing,
     /// Ticks added to the lead of every input beyond the round trip's, which the server's allowance still cuts; from
     /// `MorkSettings::input_lead_margin_ticks`.
@@ -166,6 +166,10 @@ pub struct MorkConfig {
     /// asking, for as long as this core lives, and is not pinned. Read once, by init, which refuses
     /// text that is no key.
     pub trust_key: *const c_char,
+    /// 1 to shade actors' flashlights synchronously on the main thread (picture and light-check
+    /// runs, which draw still scenes and never wait on worker shade jobs); 0 to offload shading to
+    /// the worker pool.
+    pub shade_in_step: u8,
 }
 
 impl MorkConfig {
@@ -182,6 +186,13 @@ impl MorkConfig {
         let exponent = self.check_light_exponent;
         if self.check_pixels > 0 && !(exponent > 0.0 && exponent.is_finite()) {
             return Err(format!("check_light_exponent {exponent} is not a positive number"));
+        }
+        between("shade_in_step", u32::from(self.shade_in_step), 0, 1)?;
+        if self.check_pixels > 0 && self.shade_in_step == 0 {
+            return Err(
+                "check_pixels > 0 requires shade_in_step == 1: a record shaded for an earlier pose would be reported as a fault"
+                    .into(),
+            );
         }
         self.view_offers.validate().map_err(|why| format!("view_offers.{why}"))?;
         between(
@@ -987,6 +998,11 @@ pub struct CoreApi {
     kept_detail: DeclineDetails,
     /// The never-darker check, for a client started for checks.
     check: Option<Check>,
+    /// Whether flashlight shading runs synchronously on the main thread (`MorkConfig::shade_in_step`).
+    shade_in_step: bool,
+    /// Camera origin of the last successful `pump_actors`, used if a deferred pose snapshot is
+    /// refreshed from `pump_untimed` once a pinned snapshot frees up.
+    last_actor_camera: MorkPosition,
 }
 
 /// The never-darker check's storage, laid in the process block at init, and the exponent of the
@@ -1074,6 +1090,22 @@ fn player_key(folder: &Path) -> Result<(Credential, Pins), CallError> {
     Ok((player, Pins::at(folder.join(KNOWN_SERVERS))))
 }
 
+/// Lays the light-check storage inside the process block when `config.check_pixels > 0`.
+///
+/// # Safety
+/// `block` must hold a valid process block of at least `at_scratch` bytes aligned to
+/// `BLOCK_ALIGNMENT`, and `at_scratch` must be `scratch_at(config)`.
+unsafe fn lay_check(block: *mut u8, config: &MorkConfig, at_scratch: usize) -> Option<Check> {
+    (config.check_pixels > 0).then(|| {
+        let at = check_at(config);
+        // SAFETY: caller guarantees `block` covers `at..at_scratch` at `BLOCK_ALIGNMENT`.
+        let arena =
+            unsafe { Arena::fill(block.add(at), at_scratch - at) }.expect("the block and its places are aligned");
+        let storage = LightCheck::in_arena(&arena, config.check_pixels).expect("the footprint measured the check");
+        Check { storage, light_exponent: config.check_light_exponent }
+    })
+}
+
 /// Starts a core in `block`. Whether one core at a time may live in the process is the C API's
 /// rule (`mork_core_init`); Rust tests run many.
 ///
@@ -1142,12 +1174,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
         let rows = std::slice::from_raw_parts(rows_at, config.profiling.frames_kept as usize);
         Timings::init_in_place(addr_of_mut!((*at).timings), rows);
         let timings: &'static Timings = &*addr_of!((*at).timings);
-        let check = (config.check_pixels > 0).then(|| {
-            let at = check_at(config);
-            let arena = Arena::fill(block.add(at), at_scratch - at).expect("the block and its places are aligned");
-            let storage = LightCheck::in_arena(&arena, config.check_pixels).expect("the footprint measured the check");
-            Check { storage, light_exponent: config.check_light_exponent }
-        });
+        let check = lay_check(block, config, at_scratch);
         let api = CoreApi {
             shared,
             pool,
@@ -1186,6 +1213,8 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             server: None,
             kept_detail: DeclineDetails::alike(MorkDeclineDetail::NONE),
             check,
+            shade_in_step: config.shade_in_step != 0,
+            last_actor_camera: MorkPosition::default(),
         };
         addr_of_mut!((*at).api).write(api);
         (*addr_of_mut!((*at).api)).show_view();
@@ -1490,6 +1519,15 @@ impl CoreApi {
         self.actors.placed_at(replica.map_or(0, Replica::placed_epoch));
         let terrain = drawn_world(replica, self.actors.content());
         let pumped = self.actors.pump(dt, camera, eye, terrain.as_ref());
+        if pumped == MorkResult::Ok {
+            self.last_actor_camera = camera;
+            if let Some(replica) =
+                self.replica.as_mut().filter(|replica| !replica.is_ending() && replica.has_live_beam())
+                && let Some((table, rigs)) = self.actors.table_and_rigs()
+            {
+                replica.update_shade_poses(table, rigs, camera);
+            }
+        }
         if let (MorkResult::Ok, Some(took)) = (pumped, thread_cpu::since(started)) {
             self.timings.record_actors_pump(took);
         }
@@ -1519,13 +1557,18 @@ impl CoreApi {
         if len < needed {
             return MorkResult::BadBlock;
         }
+        let shade = match self.actors.shade_sizing(spec, &announcement) {
+            Ok(shade) => shade,
+            Err(error) => return error,
+        };
         let content = self.actors.content().expect("`check_session` accepted the spec, which needs the content");
         // SAFETY: from the caller.
-        let session = match unsafe { Session::init(block, len, spec, &content.blocks, &content.worldgen) } {
-            Ok(session) => session,
-            Err(InitError::BadSpec) => return MorkResult::BadArgument,
-            Err(InitError::BadBlock) => return MorkResult::BadBlock,
-        };
+        let session =
+            match unsafe { Session::init_with_shade(block, len, spec, shade, &content.blocks, &content.worldgen) } {
+                Ok(session) => session,
+                Err(InitError::BadSpec) => return MorkResult::BadArgument,
+                Err(InitError::BadBlock) => return MorkResult::BadBlock,
+            };
         // SAFETY: the one handle for this session; the block outlives it by the caller's promise.
         let api = unsafe { ApiSide::new(session) };
         // SAFETY: the session is live and stays so until the view shows `Absent`, which `finish_session` brings about once the workers are quiet.
@@ -1537,7 +1580,9 @@ impl CoreApi {
         }
         let edits_shown = self.timings.edits_shown();
         let welcomed = Welcomed { terrain_seed: self.view.terrain_seed, ramp_cap: self.ramp_cap };
-        self.replica = Some(Replica::new(self.shared, self.pool, api, welcomed, spec, self.pump, edits_shown));
+        let shade_mode = if self.shade_in_step { ShadeMode::InStep } else { ShadeMode::Workers };
+        self.replica =
+            Some(Replica::new(self.shared, self.pool, api, welcomed, spec, self.pump, edits_shown, shade_mode));
         // SAFETY: from the caller; `check_session` accepted the block.
         unsafe { self.actors.begin_session(block, len, spec, &announcement, self.view.server_tick_hz) };
         // SAFETY: from the caller; `told_at` is inside the block, at the block alignment, past what the world and the
@@ -1558,6 +1603,7 @@ impl CoreApi {
     pub fn end_session(&mut self) {
         // Only this thread touches the actors' table, so it is let go at once.
         self.actors.end_session();
+        self.last_actor_camera = MorkPosition::default();
         self.told = None;
         self.walking.end_world();
         self.own_word = None;
@@ -1869,15 +1915,42 @@ impl CoreApi {
         Ok(self.actors.near_crowd_lit(camera, |at| replica.beam_lit(at), submitted))
     }
 
-    /// Which published beams' walks to each of `bounds` are clear (`Replica::beams_clear`); none while no
-    /// session's world is held.
-    pub fn beams_clear(&self, camera: &MorkPosition, standing: &[MorkBounds], masks: &mut [u32], above: &mut [f32]) {
-        if let Some(replica) = self.replica.as_ref().filter(|replica| !replica.is_ending()) {
-            replica.beams_clear(camera, standing, masks, above);
-        } else {
-            masks.fill(0);
-            above.fill(0.0);
+    /// Packs the published flashlight-shading records for the `boxes.len()` drawn rows of the
+    /// actors' table into `words`, returning `(words_used, actors_walked)`: `(0, 0)` while no
+    /// session's world or actors' table is held, when `boxes` is empty, or when no beam is live.
+    pub fn actor_shades(
+        &self,
+        camera: &MorkPosition,
+        boxes: &[MorkBounds],
+        submitted: &[u32],
+        words: &mut [u32],
+    ) -> Result<(u32, u32), MorkResult> {
+        if boxes.len() != submitted.len() {
+            return Err(MorkResult::BadArgument);
         }
+        let Some(replica) = self.replica.as_ref().filter(|replica| !replica.is_ending()) else {
+            return Ok((0, 0));
+        };
+        let Some(table) = self.actors.table() else {
+            return Ok((0, 0));
+        };
+        let rows = boxes.len();
+        if rows == 0 {
+            return Ok((0, 0));
+        }
+        let view = table.view();
+        if rows > view.rows as usize {
+            return Err(MorkResult::BadArgument);
+        }
+        let input = ShadePackInput {
+            camera,
+            handles: &table.row_handles()[..rows],
+            bounds: boxes,
+            placements: Some(&table.placements()[..rows]),
+            submitted,
+            drawn_pump: table.pumps(),
+        };
+        replica.pack_shades(&input, words).map_err(|ShadeBufferTooSmall| MorkResult::NoRoom)
     }
 
     /// The client has copied the light slots' changes through `through`.
@@ -2334,6 +2407,11 @@ impl CoreApi {
         self.sync_overlays();
         if let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) {
             replica.advance();
+            if replica.needs_pose_snapshot()
+                && let Some((table, rigs)) = self.actors.table_and_rigs()
+            {
+                replica.refresh_dirty_shade_poses(table, rigs, self.last_actor_camera);
+            }
             self.walking.leave(|chunk| replica.chunk_held(chunk));
         }
         // After the replica took what the server sent, which the replay reads.
@@ -2954,6 +3032,7 @@ mod tests {
             check_pixels: 0,
             check_light_exponent: 0.0,
             trust_key: null(),
+            shade_in_step: 0,
         };
         let core_fp = footprint(&config).expect("valid config");
         let (core_mem, core_layout) = alloc(&core_fp);
@@ -3100,6 +3179,7 @@ mod tests {
                 check_pixels: 0,
                 check_light_exponent: 0.0,
                 trust_key: null(),
+                shade_in_step: 0,
             };
             let core_fp = footprint(&config).expect("valid config");
             let (core_mem, core_layout) = alloc(&core_fp);
@@ -4495,6 +4575,7 @@ mod tests {
             check_pixels: 0,
             check_light_exponent: 0.0,
             trust_key: null(),
+            shade_in_step: 0,
         };
         let core_fp = footprint(&config).expect("valid config");
         let core_layout = Layout::from_size_align(core_fp.bytes, core_fp.alignment).expect("valid layout");
@@ -4967,5 +5048,104 @@ mod tests {
         assert_eq!(zero.validate(), Ok(()));
         zero.default_coarse = zero.coarse_count;
         assert!(zero.validate().is_err(), "{zero:?}");
+    }
+
+    #[test]
+    fn session_footprint_counts_shade_buffers_and_actor_shades_packs_live_beams() {
+        use std::time::Duration;
+
+        use mork_core::content::{ConeContent, LightContent, LightShape};
+        use mork_core::world::cone::{MorkBounds, shade_words_for};
+
+        let mut fx = StateFixture::start_with_actors(4);
+        let announcement = fx.api().view.announcement;
+        let with_actors_spec = MorkSessionSpec {
+            resident_chunks: 16,
+            spare_slots: 8,
+            columns: 32,
+            mesh_pages: 64,
+            actors: 4,
+            remote_actors: 4,
+            predicted_builds: 4,
+            predicted_slots: 4,
+        };
+        let without_actors_spec = MorkSessionSpec { actors: 0, remote_actors: 0, ..with_actors_spec };
+        let with_fp = fx.api().session_footprint(&with_actors_spec, &announcement).expect("with actors");
+        let without_fp = fx.api().session_footprint(&without_actors_spec, &announcement).expect("without actors");
+        let shade_sizing = fx.api().actors.shade_sizing(&with_actors_spec, &announcement).expect("shade sizing");
+        assert!(shade_sizing.active(), "actors session sizes shade buffers from loaded rigs");
+        let shade_only = mork_core::session::footprint_with_shade(&with_actors_spec, shade_sizing).expect("shade fp")
+            - mork_core::session::footprint(&with_actors_spec).expect("world fp");
+        assert!(shade_only > 0);
+        assert!(with_fp.bytes - without_fp.bytes > shade_only, "actors_bytes includes shade buffers and table");
+
+        // Stand a small crowd in front of the carrier away from the fixture's untopped ground
+        // columns, pump actors, and check the no-beam fast path.
+        let stage = MorkPosition::at_metres([100.0, 20.0, -100.0]).expect("stage in world");
+        let crowd_corner = stage.moved([0.0, 0.0, 4.0]).expect("crowd corner");
+        let api = fx.api();
+        api.actors.stand_crowd(2, 0, &crowd_corner).expect("stand crowd");
+        assert_eq!(api.pump_actors(1.0 / 60.0, stage, None), MorkResult::Ok);
+        let view = api.actors.view().expect("view");
+        let rows = view.rows as usize;
+        assert_eq!(rows, 2);
+        let header_words = u32::try_from(2 * rows).expect("few rows");
+        let boxes: Vec<MorkBounds> = api
+            .actors
+            .table()
+            .expect("table")
+            .placements()
+            .iter()
+            .map(|p| MorkBounds {
+                low: [p.offset[0] - 0.5, p.offset[1], p.offset[2] - 0.5],
+                high: [p.offset[0] + 0.5, p.offset[1] + 2.0, p.offset[2] + 0.5],
+            })
+            .collect();
+        let submitted = vec![1_u32; rows];
+        let wpr = shade_words_for(shade_sizing.max_bones as usize);
+        let mut words = vec![0_u32; rows * (2 + 8 * wpr)];
+        assert_eq!(api.actor_shades(&stage, &boxes, &submitted, &mut words), Ok((0, 0)), "no beam live");
+        let extra = vec![MorkBounds { low: [0.0; 3], high: [1.0; 3] }; rows + 1];
+        assert_eq!(
+            api.actor_shades(&stage, &extra, &vec![1_u32; rows + 1], &mut words),
+            Err(MorkResult::BadArgument),
+            "rows past table.view().rows refused"
+        );
+
+        // Give actor 1 a flashlight facing +z toward the crowd, wait for its beam and shade job.
+        let habitus = fx.shared.actors().habitus_table();
+        let player_habitus = habitus.of(fx.shared.actors().player_kind()).expect("player habitus");
+        let flashlight = LightContent {
+            shape: LightShape::Cone(ConeContent { half_angle_degrees: 60, range_m: 16 }),
+            level: 15,
+            colour: [255, 255, 255],
+        };
+        let carrier = ActorState { position: stage, ..ActorState::default() };
+        let lit = LitActor::of(1, 1, player_habitus, &carrier, Some(flashlight)).expect("lit actor");
+        let api = fx.api();
+        api.replica.as_mut().expect("replica").light_told(std::iter::once(lit));
+        let guard = mork_test_support::wall::HangGuard::start();
+        while api.beams().expect("beams").live == 0 {
+            guard.check("beam to publish");
+            api.pump_untimed();
+            std::thread::sleep(Duration::from_millis(1)); // wall: pace
+        }
+        assert_eq!(api.pump_actors(1.0 / 60.0, stage, None), MorkResult::Ok);
+        let guard = mork_test_support::wall::HangGuard::start();
+        let (used, walked) = loop {
+            guard.check("shade job to complete");
+            api.pump_untimed();
+            let (u, w) = api.actor_shades(&stage, &boxes, &submitted, &mut words).expect("pack shades");
+            if u > header_words && w == 0 {
+                break (u, w);
+            }
+            std::thread::sleep(Duration::from_millis(1)); // wall: pace
+        };
+        assert!(used > header_words && walked == 0, "shade job completed and packed: used={used} walked={walked}");
+        assert_eq!(
+            api.actor_shades(&stage, &boxes, &submitted, &mut words[..1]),
+            Err(MorkResult::NoRoom),
+            "undersized output buffer refused"
+        );
     }
 }

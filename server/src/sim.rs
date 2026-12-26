@@ -64,15 +64,15 @@ use crate::generation::Job;
 use crate::hearing::{Noise, Noises, loudest};
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
 use crate::mobs::{
-    Allowance, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, Sample, SightMark, Target, Tier,
-    Verdicts, WanderParams, WanderState, WanderStream, Way, looked_at, steer_towards,
+    Allowance, FoldBlock, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, Sample, SightMark, Target,
+    Tier, Verdicts, WanderParams, WanderState, WanderStream, Way, looked_at, steer_towards,
 };
 use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
 use crate::spacing::{Bound, DoorStep, SpacingTable, to_a_door, to_a_door_faceted};
 use crate::stages::{self, Cracks, Laps, Stage, TickStages, ToldTick};
-use crate::stats::{ActorsTold, EditCause, HerdStats, HuntWord, MobState, MobStates};
+use crate::stats::{ActorsTold, EditCause, HerdStats, HerdStayedLive, HuntWord, MobState, MobStates};
 use crate::told::{Outbox, Sender};
 
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
@@ -564,13 +564,13 @@ pub(crate) struct Sim {
     reduced: Reduced,
 }
 
-/// How many inputs a player's queue holds: what a client can owe at once, when a link that held its inputs lets
-/// them all through. Overdue, an input that carries a build keeps its place (`Pilot::receive`), and there is room
-/// for the `MAX_PREDICTED_BUILDS` a client can predict at once. The walks between two of them fold into the later
-/// one, and those after the last into one place. An input stamped ahead waits in its own, one for each tick from
-/// now to the end of the lead window. The queue then applies a build a tick while about an input a tick comes, so
-/// it grows no further. A ladder action keeps its place too and shares the room. One that finds the queue full is
-/// refused.
+/// How many inputs a player's queue holds: every build a client can predict at once (`MAX_PREDICTED_BUILDS`),
+/// plus the walks between them and the lead window ahead, when a link that held its inputs lets them all through.
+/// Overdue, an input that carries a build keeps its place (`Pilot::receive`), the walks between two fold into the
+/// later one, and those after the last into one place. An input stamped ahead waits in its own, one for each tick
+/// from now to the end of the lead window. The queue then applies a build a tick while about an input a tick comes,
+/// so it grows no further. A ladder action keeps its place too and shares the room. One that finds the queue full
+/// is refused.
 pub(crate) fn input_room(lead_ticks: u32) -> usize {
     MAX_PREDICTED_BUILDS as usize + lead_ticks as usize + 2
 }
@@ -764,10 +764,51 @@ impl Sim {
         }
     }
 
-    /// Publishes current herd gauges and unfolding counters to the server's stats.
+    /// Snapshot of current herd gauges and cumulative unfolding/folding counters.
+    pub(crate) fn herd_stats(&self) -> HerdStats {
+        let Some(herds) = self.herds.as_ref() else {
+            return HerdStats::default();
+        };
+        let mut live = 0_u32;
+        let mut far_from_herd = 0_u32;
+        let mut stayed_live = HerdStayedLive::default();
+        if self.mobs.count() > 0 {
+            let join_radius_m = herds.limits.join_radius_m;
+            let mut cached: Option<(herds::HerdId, MorkPosition)> = None;
+            for (id, mob) in self.mobs.iter() {
+                if let Some(block) = mob.fold_block {
+                    match block {
+                        FoldBlock::NoLine => stayed_live.no_line += 1,
+                        FoldBlock::NoRoom => stayed_live.no_room += 1,
+                    }
+                }
+                if let Some(herd_id) = mob.herd {
+                    live += 1;
+                    let place = match cached {
+                        Some((cached_id, place)) if cached_id == herd_id => place,
+                        _ => {
+                            let place = herds
+                                .get(herd_id)
+                                .expect("live mob references an existing herd line")
+                                .place
+                                .to_position();
+                            cached = Some((herd_id, place));
+                            place
+                        }
+                    };
+                    let (_, actor) = self.actors.occupant(id).expect("mob slot holds an actor");
+                    if !herds::within_join_radius(&actor.state.position, &place, join_radius_m) {
+                        far_from_herd += 1;
+                    }
+                }
+            }
+        }
+        herds.stats(live, far_from_herd, stayed_live)
+    }
+
+    /// Publishes current herd gauges and unfolding/folding counters to the server's stats.
     pub(crate) fn publish_herds(&self, shared: &Shared) {
-        let stats = self.herds.as_ref().map_or(HerdStats::default(), |herds| herds.stats(self.mobs.live_herded()));
-        shared.stats.publish_herds(stats);
+        shared.stats.publish_herds(self.herd_stats());
     }
 
     /// Refreshes the image of the world as the cut `cut`, taken at `tick`; what it did to the chunk image.
@@ -975,8 +1016,9 @@ impl Sim {
         shared.stats.publish_pursuit(nav, spacing, self.states);
     }
 
-    /// Perceives, thinks and steps every mob in ascending actor-id order, after players have
-    /// stepped. Publishes `hunt_ticks` and `perception_lights` together in one atomic word when at
+    /// Steps the mobs after players, tiering and navigation: takes looks, gathers the pack, walks
+    /// the reduced tier, steps the full tier in ascending actor-id order, and applies due bash
+    /// breaks. Publishes `hunt_ticks` and `perception_lights` together in one atomic word when at
     /// least one mob in the table has sight.
     fn step_mobs(&mut self, shared: &Shared, tick: u64) {
         self.take_looks(shared, tick);
@@ -1023,8 +1065,9 @@ impl Sim {
         self.laps.lap(Stage::Reduced);
     }
 
-    /// Says whose each mob's tick is, and then has the reduced tier's round, so that one it passes is stepped on
-    /// this tick, and so that routing and the pack leave out the ones it keeps.
+    /// Says whose each mob's tick is, and then runs the reduced tier's round of falls and checks
+    /// from the first actor that was not served, so that one it promotes participates in routing,
+    /// the pack and stepping on this tick, and those it keeps are left out.
     fn tier_mobs(&mut self, shared: &Shared) {
         self.touch_reduced(shared);
         self.laps.lap(Stage::Reduced);
@@ -1646,6 +1689,16 @@ impl Sim {
     /// Removes the mob `handle` names, refusing free slots, players and slots another actor holds.
     /// If the mob was the last remaining member (folded or live) of its herd, removes that line too.
     pub(crate) fn despawn_mob(&mut self, handle: ActorHandle) -> Result<(), DespawnMobError> {
+        self.despawn_mob_checked(handle, None)
+    }
+
+    /// Shared exit door for removing a live mob. When `owner_live_after` is `Some`, uses that
+    /// pre-counted remaining live total for the mob's herd rather than rescanning `self.mobs`.
+    fn despawn_mob_checked(
+        &mut self,
+        handle: ActorHandle,
+        owner_live_after: Option<u32>,
+    ) -> Result<(), DespawnMobError> {
         let Some((held, _)) = self.actors.occupant(handle.id) else { return Err(DespawnMobError::NotFound) };
         if !self.mobs.is_mob(handle.id) {
             return Err(DespawnMobError::NotAMob);
@@ -1662,9 +1715,11 @@ impl Sim {
         if let Some(herd_id) = owner
             && let Some(herds) = self.herds.as_mut()
             && herds.get(herd_id).is_some_and(|row| row.folded == 0)
-            && self.mobs.live_in_herd(herd_id) == 0
         {
-            herds.remove(herd_id);
+            let remaining = owner_live_after.unwrap_or_else(|| self.mobs.live_in_herd(herd_id));
+            if remaining == 0 {
+                herds.remove(herd_id);
+            }
         }
         Ok(())
     }

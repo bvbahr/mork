@@ -98,7 +98,7 @@ impl<S: Fn([i32; 3]) -> bool, L: Fn([i32; 3]) -> Option<Facing>> Ladders for Rec
     }
 }
 
-/// The tick a mob runs on a body: the jump probe it asks and the step it takes.
+/// What moving reads of the world: the jump probe and the step.
 fn tick<S: Solids + Ladders>(habitus: &MorkHabitus, state: &ActorState, input: MoveInput, world: &S) {
     let dt = step_seconds(HZ);
     let _ = jump_clears_step(habitus, dt, state, input, world);
@@ -119,7 +119,7 @@ fn voxels(chunk: [i32; 3], (low, high): ([f32; 3], [f32; 3])) -> ([i32; 3], [i32
     )
 }
 
-/// Runs a mob's tick from every start: each chunk, place and phase, with the body in `state` and the voxels
+/// Runs the movement reads from every start: each chunk, place and phase, with the body in `state` and the voxels
 /// around its feet as `solid` and `ladder` say. Every voxel asked lies in the box, in its voxels and in its
 /// chunks; `met` gathers the sides whose last voxel was asked. The most chunks above its own any read went.
 fn reads_stay_inside(

@@ -136,12 +136,13 @@ pub struct SightContent {
     pub field_of_view_deg: f32,
 }
 
-/// A kind's hunt: how long it keeps pursuing after losing sight of its target, how near it goes to a remembered
-/// place, and when it counts as getting nowhere.
+/// A kind's hunt: how long it keeps pursuing without seeing, hearing or damaging its way toward its target, how
+/// near it goes to a remembered place, and when it counts as getting nowhere.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HuntContent {
-    /// Seconds to give up on a target lost from sight; at least one server tick.
+    /// Seconds without sight, hearing its target, or a hit that does damage before giving up; at least one server
+    /// tick.
     pub give_up_s: f32,
     /// Metres across within which a hunter counts as at a remembered place, stops walking to it, judges itself
     /// under or over it, and ignores axes nearer than this when picking a block to hit; above zero, at least what

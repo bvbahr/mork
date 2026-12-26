@@ -802,9 +802,6 @@ fn the_shaders_walk_gives_what_the_sims_walk_gives_through_the_same_box() {
     );
 }
 
-/// How far outside the cone's angle a beam fades, as `BEAM_EDGE_COSINE` says in client/src/beams.h.
-const SHADER_EDGE: f32 = 0.06;
-
 /// The shader's `beam_at` and `beam_light` (client/src/beams.h), on `shader_clear`: the level the shader
 /// draws a face at `p` of normal `normal` from the beam in slot 0 of `slots`, unrounded, a coarse face
 /// from the brighter of its two sides. The beam's frame is the points' own.
@@ -831,10 +828,10 @@ fn shader_strength(beam: &Beam, point: [f32; 3]) -> f32 {
     let apart = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
     let along = to[0] * beam.look[0] + to[1] * beam.look[1] + to[2] * beam.look[2];
     let short_of = apart * beam.cos_half_angle - along;
-    if apart >= beam.range || short_of > apart * SHADER_EDGE {
+    if apart >= beam.range || short_of > apart * BEAM_EDGE_COSINE {
         return 0.0;
     }
-    let fade = if short_of <= 0.0 { 1.0 } else { 1.0 - short_of / (apart * SHADER_EDGE) };
+    let fade = if short_of <= 0.0 { 1.0 } else { 1.0 - short_of / (apart * BEAM_EDGE_COSINE) };
     f32::from(beam.level) * (1.0 - apart / beam.range) * fade
 }
 
@@ -888,7 +885,10 @@ fn the_shaders_light_is_the_copy_here() {
         assert_eq!(said, copy, "line {n} of the shader's light in client/src/beams.h: change `shader_beam_light`");
     }
     assert_eq!(held.len(), SHADER_LIGHT_GLSL.len(), "the shader's light has another length in beams.h");
-    assert!(BEAMS_H.contains(&format!("#define BEAM_EDGE_COSINE \"{SHADER_EDGE}\"")), "the edge `SHADER_EDGE` names");
+    assert!(
+        BEAMS_H.contains(r#"#define BEAM_EDGE_COSINE "(" BEAMS_VALUE(MORK_BEAM_EDGE_PER_MILLE) ".0 / 1000.0)""#),
+        "the shader's edge comes from MORK_BEAM_EDGE_PER_MILLE"
+    );
 }
 
 /// Across the cone's angle, a coarse face with its front point outside the cone and its behind point
@@ -1058,53 +1058,122 @@ fn a_slab_that_rounds_out_of_the_box_proves_nothing() {
 
 #[test]
 #[allow(clippy::cast_precision_loss)] // whole chunks of the reach
-fn a_place_past_the_proofs_reach_proves_nothing_whatever_its_chunk() {
+fn a_place_past_the_proofs_reach_shades_nothing_whatever_its_chunk() {
     let (lit, words, centre) = lit_scene([]);
     let held = OpacityBox { words: &words, centre };
     let chunk_metres = EDGE as f32 / VOXELS_PER_METRE as f32;
-    // Bounds that lie before the eye, in the metres from a camera `chunks` along x and `offset` metres into it.
-    let marked = |chunks: i32, offset: f32| {
-        let at = MorkPosition { chunk: [chunks, 0, 0], offset: [offset, 0.0, 0.0] };
+    let shaded = |chunks: i32, offset: f32| {
+        let origin = MorkPosition { chunk: [chunks, 0, 0], offset: [offset, 0.0, 0.0] };
         let back = -(chunks as f32 * chunk_metres + offset);
-        let bounds = [MorkBounds { low: [back + 3.5, 3.5, 10.0], high: [back + 5.0, 5.0, 11.0] }];
-        let mut masks = [0];
-        held.mark_clear(0, &lit, &at, &bounds, &mut masks, &mut [bounds[0].low[1]]);
-        masks[0] == 1
+        let actors = [ShadeActorPose {
+            handle: crate::actors::table::MorkActorHandle { slot: 0, generation: 1 },
+            bones: 1,
+            bounds: MorkBounds { low: [back + 3.5, 3.5, 10.0], high: [back + 5.0, 5.0, 11.0] },
+        }];
+        let middles = [[back + 4.25, 4.25, 10.5]];
+        let snapshot = ShadeSnapshot { origin, actors: &actors, middles: &middles, max_bones: 1 };
+        let (mut gens, mut out) = ([0], [0]);
+        shade_beam_snapshot(&held, &lit, &snapshot, &mut gens, &mut out);
+        gens[0] == 1 && out[0] == 1
     };
     let edge = PROOF_REACH as i32 / EDGE as i32;
-    assert!(marked(edge, 0.0) && marked(-edge, 0.0), "at the reach's edge");
-    assert!(!marked(edge, 0.5) && !marked(-edge - 1, 0.0), "past it");
+    assert!(shaded(edge, 0.0) && shaded(-edge, 0.0), "at the reach's edge");
+    assert!(!shaded(edge, 0.5) && !shaded(-edge - 1, 0.0), "past it");
     for chunks in [1 << 21, i32::MIN, i32::MAX] {
-        assert!(!marked(chunks, 0.875), "chunk {chunks}");
+        assert!(!shaded(chunks, 0.875), "chunk {chunks}");
     }
 }
 
 #[test]
-fn each_beam_marks_its_own_slot_and_the_height_is_one_that_holds_for_them_all() {
-    let (lit, open, centre) = lit_scene([]);
-    let (_, walled, _) = lit_scene((0..16).flat_map(|x| (0..16).map(move |y| [x, y, 14])));
-    // A bar across the way, under the eye: the lowest walks meet it.
-    let (_, barred, _) = lit_scene((0..16).flat_map(|x| (0..8).map(move |y| [x, y, 14])));
+fn shade_actor_lights_limbs_by_wall_beside_wall_open_and_vertexless_bones() {
     let metres = |at: [f32; 3]| at.map(|at| at / VOXELS_PER_METRE as f32);
-    let standing = [MorkBounds { low: metres([7.0, 7.0, 20.0]), high: metres([10.0, 11.0, 22.0]) }];
-    let at = MorkPosition::default();
-    let (mut masks, mut above) = ([0], [standing[0].low[1]]);
-    OpacityBox { words: &open, centre }.mark_clear(3, &lit, &at, &standing, &mut masks, &mut above);
-    assert_eq!(above[0], standing[0].low[1] + metres([PROOF_FLOORS[0]; 3])[0], "open, from the lowest");
-    OpacityBox { words: &walled, centre }.mark_clear(5, &lit, &at, &standing, &mut masks, &mut above);
-    assert_eq!(masks, [1 << 3]);
-    OpacityBox { words: &barred, centre }.mark_clear(6, &lit, &at, &standing, &mut masks, &mut above);
-    assert_eq!(masks, [1 << 3 | 1 << 6]);
-    assert_eq!(above[0], standing[0].low[1] + metres([PROOF_FLOORS[1]; 3])[0], "from the barred beam's");
-    OpacityBox { words: &open, centre }.mark_clear(7, &lit, &at, &standing, &mut masks, &mut above);
-    assert_eq!(above[0], standing[0].low[1] + metres([PROOF_FLOORS[1]; 3])[0], "a lower one does not lower it");
+    let bounds = MorkBounds { low: metres([6.0, 7.0, 20.0]), high: metres([11.0, 11.0, 22.0]) };
+    // Four bones: 0 on the left (x=6.5, low), 1 on the right (x=10.5, low), 2 high on the left (x=6.5, high),
+    // 3 vertexless (NaN).
+    let middles = [metres([6.5, 7.5, 21.0]), metres([10.5, 7.5, 21.0]), metres([6.5, 10.5, 21.0]), [f32::NAN; 3]];
+    let (lit, open, centre) = lit_scene([]);
+    // A full wall in front of the actor at z = 14.
+    let (_, walled, _) = lit_scene((0..16).flat_map(|x| (0..16).map(move |y| [x, y, 14])));
+    // A wall covering x <= 8 at z = 14: left bones (0, 2) are behind it, right bone (1) stands beside it in view.
+    let (_, beside, _) = lit_scene((0..=8).flat_map(|x| (0..16).map(move |y| [x, y, 14])));
+    // A low wall up to y = 7 at z = 14: low bones (0, 1) are shadowed, high bone (2) is in the proved upper span.
+    let (_, low_wall, _) = lit_scene((0..16).flat_map(|x| (0..=7).map(move |y| [x, y, 14])));
+
+    let mut out = [0xdead_beef];
+    assert!(OpacityBox { words: &open, centre }.shade_actor(&lit, [0.0; 3], &bounds, &middles, &mut out));
+    assert_eq!(out, [0b0111], "in the open: every vertex-bearing bone lit, vertexless bone stays 0");
+
+    assert!(OpacityBox { words: &walled, centre }.shade_actor(&lit, [0.0; 3], &bounds, &middles, &mut out));
+    assert_eq!(out, [0b0000], "behind a wall: every bone dark");
+
+    assert!(OpacityBox { words: &beside, centre }.shade_actor(&lit, [0.0; 3], &bounds, &middles, &mut out));
+    assert_eq!(out, [0b0010], "beside a wall: only the bone peering past the edge is lit");
+
+    assert!(OpacityBox { words: &low_wall, centre }.shade_actor(&lit, [0.0; 3], &bounds, &middles, &mut out));
+    assert_eq!(out, [0b0100], "over a low bar: upper bone lit by proof or walk, lower bones dark");
+
+    // A narrow beam widened by BEAM_EDGE_COSINE still shades an actor in its soft edge, and skips one past it.
+    let narrow =
+        beam(ConeContent { half_angle_degrees: 20, range_m: MAX_CONE_RANGE_M }, ChunkPos::new(0, 0, 0), lit.eye);
+    let edge_cos = narrow.cos_half_angle - BEAM_EDGE_COSINE / 2.0;
+    let ahead = 12.0_f32;
+    let across = ahead * (1.0 - edge_cos * edge_cos).sqrt() / edge_cos;
+    let soft_bounds = MorkBounds {
+        low: metres([8.5 + across - 0.1, 8.0, 8.5 + ahead - 0.1]),
+        high: metres([8.5 + across + 0.1, 9.0, 8.5 + ahead + 0.1]),
+    };
+    let soft_middles = [metres([8.5 + across, 8.5, 8.5 + ahead])];
+    assert!(
+        !narrow.looks_into([8.5 + across - 0.1, 8.0, 8.5 + ahead - 0.1], [8.5 + across + 0.1, 9.0, 8.5 + ahead + 0.1]),
+        "strictly outside the hard cone"
+    );
+    assert!(OpacityBox { words: &open, centre }.shade_actor(&narrow, [0.0; 3], &soft_bounds, &soft_middles, &mut out));
+    assert_eq!(out, [1], "soft edge still gets a record");
+
+    let outside = MorkBounds { low: metres([24.0, 8.0, 12.0]), high: metres([25.0, 9.0, 13.0]) };
+    let mut untouched = [0x1234_5678];
+    assert!(!OpacityBox { words: &open, centre }.shade_actor(
+        &narrow,
+        [0.0; 3],
+        &outside,
+        &soft_middles,
+        &mut untouched
+    ));
+    assert_eq!(untouched, [0x1234_5678], "outside the widened cone writes nothing");
+
+    // A bone past the opacity box's edge never panics; it stays dark.
+    let edge_z = (beam_box_origin(centre).z + BEAM_BOX_SIDE as i32 + 5) as f32;
+    let straddling = MorkBounds { low: metres([8.0, 8.0, 20.0]), high: metres([9.0, 9.0, edge_z]) };
+    let straddling_middles = [metres([8.5, 8.5, 21.0]), metres([8.5, 8.5, edge_z])];
+    assert!(OpacityBox { words: &open, centre }.shade_actor(
+        &lit,
+        [0.0; 3],
+        &straddling,
+        &straddling_middles,
+        &mut out,
+    ));
+    assert_eq!(out, [0b01], "in-box bone lit, out-of-box bone dark");
+
+    // Multi-word record (non-64 rig, e.g. 50 bones -> 2 words) writes bits past 31 cleanly.
+    let many_middles = [metres([8.5, 8.5, 21.0]); 50];
+    let mut two_words = [0u32; 2];
+    assert_eq!(shade_words_for(50), 2);
+    assert_eq!(shade_words_for(5), 1);
+    assert!(OpacityBox { words: &open, centre }.shade_actor(&lit, [0.0; 3], &bounds, &many_middles, &mut two_words));
+    assert_eq!(two_words, [u32::MAX, (1 << 18) - 1], "all 50 bone bits set across two words");
+
+    // Vertexless NaN compares unchanged; any finite shift is a change.
+    assert!(middle_same([f32::NAN; 3], [f32::NAN; 3]));
+    assert!(!middle_same([f32::NAN; 3], [0.0, 0.0, 0.0]));
+    assert!(middle_same([1.0, 2.0, 3.0], [1.0, 2.0, 3.0]));
+    assert!(!middle_same([1.0, 2.0, 3.0], [1.0, 2.0 + f32::EPSILON * 2.0, 3.0]));
 }
 
 /// Figures standing on stepped ground, on a ledge above the beam and beside a wall, lit from over them, from high
-/// over them and from below: whatever height `mark_clear` claims for one, the walk to any point of it from there up
-/// is clear.
+/// over them and from below: every bone `shade_actor` marks clear agrees with `sees` (except feet proved from
+/// `PROOF_FLOORS[0]` on flat ground, which match the open proof), and shading allocates nothing.
 #[test]
-fn every_walk_to_a_figure_over_the_height_claimed_for_it_is_clear() {
+fn shade_actor_agrees_with_walks_and_allocates_nothing() {
     let step = |x: i32, z: i32| mix(x >> 2, 0, z >> 2).is_multiple_of(3);
     let stepped = |v: VoxelPos| v.y <= 3 || (v.y == 4 && step(v.x, v.z));
     let ledge = |v: VoxelPos| stepped(v) || (v.z >= 20 && v.y <= 8);
@@ -1117,15 +1186,14 @@ fn every_walk_to_a_figure_over_the_height_claimed_for_it_is_clear() {
     let scenes: [(&dyn Fn(VoxelPos) -> bool, f32); 4] =
         [(&stepped, 8.5), (&stepped, 16.5), (&ledge, 6.5), (&wall, 8.5)];
     for (scene, (opaque, eye_height)) in scenes.into_iter().enumerate() {
-        let mut proven = [0; PROOF_FLOORS.len()];
-        let mut unproved = 0;
+        let mut lit_bones = 0u32;
+        let mut dark_bones = 0u32;
         let eye = [8.5, eye_height, 8.5];
         let centre = VoxelPos::new(8, eye_height.floor() as i32, 8);
         let words = built_of(centre, opaque);
         let held = OpacityBox { words: &words, centre };
         let lit = beam(WIDEST, ChunkPos::new(0, 0, 0), eye);
-        for _ in 0..1500 {
-            // The feet on top of the column they stand in, the box as wide as a figure with its arms out.
+        for _ in 0..800 {
             let (x, z) = (next() * 24.0 - 4.0, 12.0 + next() * 24.0);
             let top = (0..16).rev().find(|&y| opaque(VoxelPos::new(x.floor() as i32, y, z.floor() as i32)));
             let feet = top.map_or(0, |top| top + 1) as f32;
@@ -1133,34 +1201,32 @@ fn every_walk_to_a_figure_over_the_height_claimed_for_it_is_clear() {
             let height = 1.0 + next() * 3.0;
             let (low, high) = ([x - half, feet, z - half], [x + half, feet + height, z + half]);
             let metres = |at: [f32; 3]| at.map(|at| at / VOXELS_PER_METRE as f32);
-            let standing = [MorkBounds { low: metres(low), high: metres(high) }];
-            let (mut masks, mut above) = ([0], [standing[0].low[1]]);
+            let bounds = MorkBounds { low: metres(low), high: metres(high) };
+            let middles: [[f32; 3]; 8] = std::array::from_fn(|b| {
+                let fy = feet + PROOF_FLOORS[0] + (b as f32 / 7.0) * (height - PROOF_FLOORS[0]).max(0.0);
+                metres([low[0] + next() * (high[0] - low[0]), fy.min(high[1]), low[2] + next() * (high[2] - low[2])])
+            });
+            let mut out = [0u32; 1];
             let before = mork_test_support::thread_allocations();
-            held.mark_clear(0, &lit, &MorkPosition::default(), &standing, &mut masks, &mut above);
-            assert_eq!(mork_test_support::thread_allocations(), before, "proving allocated");
-            if masks[0] == 0 {
-                unproved += 1;
-                continue;
-            }
-            let claimed = above[0] * VOXELS_PER_METRE as f32;
-            let floor = PROOF_FLOORS.iter().position(|floor| (claimed - feet - floor).abs() < 0.01);
-            proven[floor.expect("a claim is one of the floors")] += 1;
-            for n in 0..72 {
-                // The corners of what is claimed first, then points within it, a third of them at its lowest.
-                let share: [f32; 3] = std::array::from_fn(|axis| match n {
-                    0..8 => f32::from((n >> axis) & 1 != 0),
-                    _ if axis == 1 && n % 3 == 0 => 0.0,
-                    _ => next(),
-                });
-                let from = [low[0], claimed, low[2]];
-                let point: [f32; 3] = std::array::from_fn(|axis| from[axis] + share[axis] * (high[axis] - from[axis]));
-                assert!(
-                    held.walk(lit.frame, Walk::new(lit.eye, point)),
-                    "scene {scene}: {point:?} from {eye:?}, claimed from {claimed}"
+            let hit = held.shade_actor(&lit, [0.0; 3], &bounds, &middles, &mut out);
+            assert_eq!(mork_test_support::thread_allocations(), before, "shading allocated");
+            assert!(hit, "scene {scene}: wide beam covers the test figure");
+            for (b, middle) in middles.iter().enumerate() {
+                let point = middle.map(|m| m * VOXELS_PER_METRE as f32);
+                let bit = (out[0] >> b) & 1 != 0;
+                assert_eq!(
+                    bit,
+                    held.sees(&lit, point),
+                    "scene {scene}: bone {b} at {point:?} from {eye:?} disagrees with walk"
                 );
+                if bit {
+                    lit_bones += 1;
+                } else {
+                    dark_bones += 1;
+                }
             }
         }
-        assert!(proven.iter().all(|&n| n > 10) && unproved > 10, "scene {scene}: {proven:?}, unproved {unproved}");
+        assert!(lit_bones > 100 && dark_bones > 20, "scene {scene}: {lit_bones} lit, {dark_bones} dark");
     }
 }
 

@@ -806,9 +806,9 @@ impl Predictor {
     }
 
     /// What a player looking along `look` aims at, with an actor of `habitus`: from where the server will be
-    /// told the player stands at the horizon, in the world the entries that write make with `terrain`, which
-    /// is what is drawn. While the server's pose is shown (or the replay is fenced) there is no horizon, and
-    /// the aim is from `server_pose`.
+    /// told the player stands at the horizon, in the world the entries that write make with `terrain` (aim,
+    /// replay collision and the drawn overlay each read the replica by rules of their own). While the server's
+    /// pose is shown (or the replay is fenced) there is no horizon, and the aim is from `server_pose`.
     pub fn aim<T: Terrain>(
         &self,
         habitus: &MorkHabitus,

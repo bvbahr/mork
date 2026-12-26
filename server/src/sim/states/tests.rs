@@ -9,7 +9,7 @@ use super::super::*;
 use crate::block::{test_block as block, test_shared};
 use crate::stages::OBSTRUCTIONS_EVERY;
 use crate::stats::MobState::{
-    AtEmptyPlace, AtPlayer, Blocked, Far, HeldByPack, InAir, OnItsWay, UnderOrOver, WithoutTarget,
+    AtEmptyPlace, AtPlayer, Blocked, Far, InAir, OnItsWay, StuckUnobstructed, UnderOrOver, WithoutTarget,
 };
 
 const HUNTER: &str = "mork.test:hunter";
@@ -280,7 +280,7 @@ fn a_hunter_turned_about_onto_a_wall_within_the_tick_is_blocked_by_it() {
 fn a_hunter_whose_speed_against_its_wish_slows_to_nothing_is_not_blocked_by_a_wall_it_does_not_touch() {
     let (mut arena, mob) = hunter_of_30();
     // 1 m/s, which its 30 m/s² at 30 Hz take to exactly nothing, and no further.
-    assert_eq!(pinned(&mut arena, mob, AT_THE_GLASS, -1.0, 0.0..=0.0), HeldByPack);
+    assert_eq!(pinned(&mut arena, mob, AT_THE_GLASS, -1.0, 0.0..=0.0), StuckUnobstructed);
 }
 
 #[test]
@@ -288,7 +288,7 @@ fn a_hunter_stopped_behind_while_it_still_backs_is_not_blocked_by_a_wall_ahead()
     let (mut arena, mob) = hunter_of_30();
     wall(&mut arena, -1, block("stone"));
     // A centimetre off the stone and backing at 2 m/s, which the stone stops; the glass is within a voxel ahead.
-    assert_eq!(pinned(&mut arena, mob, 0.06, -2.0, -0.011..=-0.005), HeldByPack);
+    assert_eq!(pinned(&mut arena, mob, 0.06, -2.0, -0.011..=-0.005), StuckUnobstructed);
 }
 
 #[test]
@@ -401,7 +401,7 @@ fn a_player_gone_from_behind_the_glass_leaves_it_knowing_only_the_place_it_saw_t
     assert_eq!(state(&mut arena), Blocked);
     assert_eq!(arena.sim.mobs.get(mob).expect("mob").target().map(|held| held.last_seen), Some(seen_at));
     wall(&mut arena, GLASS_X, AIR);
-    step_to(&mut arena, AtEmptyPlace, &[OnItsWay, Blocked, HeldByPack], 40);
+    step_to(&mut arena, AtEmptyPlace, &[OnItsWay, Blocked, StuckUnobstructed], 40);
 }
 
 #[test]
@@ -425,7 +425,7 @@ fn between_looks_the_line_is_to_the_place_it_saw_and_not_to_where_the_player_is(
 }
 
 #[test]
-fn a_hunter_its_pack_holds_is_held_by_it_and_not_blocked() {
+fn a_hunter_its_pack_holds_is_stuck_unobstructed_and_not_blocked() {
     // The hunter, spaced as the navigator is, and no kind routes: a route's push is left out, and a route turns
     // the one that holds it off the line the two stand on.
     let mut actors = test_shared().actors().clone();
@@ -450,7 +450,7 @@ fn a_hunter_its_pack_holds_is_held_by_it_and_not_blocked() {
         assert!(!states.contains(&Blocked), "no block is near: {states:?}");
     }
     states.sort_by_key(|&state| state as usize);
-    assert_eq!(states, [AtPlayer, HeldByPack]);
+    assert_eq!(states, [AtPlayer, StuckUnobstructed]);
 }
 
 #[test]

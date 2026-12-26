@@ -1,6 +1,6 @@
 //! Where each mob stands on a tick (slice/tiers, DESIGN-straight section 5), which is counted, and which bashing acts
-//! on. An obstruction is read from the held blocks on the tick that asks, and the line it is looked for on runs to the
-//! remembered place, so that a hunter knows no more than it saw.
+//! on. An obstruction is read on the tick that asks (unloaded ground reads as solid and can be one), and the line it
+//! is looked for on runs to the remembered place, so that a hunter knows no more than it saw.
 
 use std::cell::RefCell;
 
@@ -324,7 +324,7 @@ impl Sim {
         let facet_cells = self.store.worldgen().is_faceted().then_some(&mut self.facet_cells);
         let state = state_of_with(stepped, stuck, &self.residency, facet_cells);
         let trying = match state {
-            MobState::Blocked | MobState::HeldByPack | MobState::OnItsWay => true,
+            MobState::Blocked | MobState::StuckUnobstructed | MobState::OnItsWay => true,
             MobState::UnderOrOver => !across(&stepped.after.position, &stepped.place, stepped.hunt.arrive_m),
             _ => false,
         };
@@ -421,7 +421,7 @@ fn state_of_with(
     {
         MobState::UnderOrOver
     } else {
-        MobState::HeldByPack
+        MobState::StuckUnobstructed
     }
 }
 
@@ -737,10 +737,10 @@ pub(super) fn straight_to_seen(
     MoveInput { yaw, forward, ..MoveInput::default() }
 }
 
-/// Steers a hunter in `state` toward a seen player at `place`: a target within `reach` is stood before, whatever
-/// route there is; beyond `reach`, takes `route` when one exists and caps its `forward` by the distance-only braking
-/// share so a route away from beneath an overhead target still leads on at pace; otherwise walks straight by
-/// `straight_to_seen`.
+/// Steers a hunter in `state` toward a seen player at `place`: within `reach` it takes no route, walking straight by
+/// `straight_to_seen` (which slows over a braking band on both sides of `reach`, so it need not stand yet); beyond
+/// `reach`, takes `route` when one exists and caps its `forward` by the distance-only braking share so a route away
+/// from beneath an overhead target still leads on at pace; otherwise walks straight by `straight_to_seen`.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn steer_seen(
     habitus: &MorkHabitus,

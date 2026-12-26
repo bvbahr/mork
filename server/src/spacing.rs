@@ -19,9 +19,9 @@
 //! At a passage one lane wide (`moved`), a pursuer bound for such a passage goes unpushed before the lane by what
 //! `bound` gives — its wish where it has a route there, and else what `door` gives — so that two pursuers pressing
 //! into one lane do not hold each other at its mouth and a lone hunter stopped beside a door still steps into it; once
-//! in the lane (`Bound::lane`, for a hunter without routes), it gets its pack's plain push back along the lane's axis
-//! (`joined_in_lane`), where the push parts bodies before they come out without ever stopping a hunter or sending it
-//! back out. Its push is still read, and counted as spared only where it was left out and non-zero. Nothing here
+//! in the lane (`Bound::lane`, for a stepping hunter with a `DoorStep`), it gets its pack's plain push back along the
+//! lane's axis (`joined_in_lane`), where the push parts bodies before they come out without ever stopping a hunter or
+//! sending it back out. Its push is still read, and counted as spared only where it was left out and non-zero. Nothing
 //! allocates after `SpacingTable::of` (D-PSG42SGCEEZ762OS) and every order is fixed by actor id and cell
 //! (D-276Z5EFVMZJ73CIW).
 
@@ -44,7 +44,7 @@ const PUSH_REACH: f32 = 1.5;
 
 /// What a hunter bound for a passage one lane wide moves by, and the unit world direction into the wall (`lane`) once
 /// its leading edge is past the wall's near face (`door::to_a_door`), where the pack's push returns without ever
-/// stopping it or sending it back out along that way. A hunter with a route always has `lane: None`.
+/// stopping it or sending it back out along that way. Only a stepping hunter (`DoorStep`) has `lane: Some`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Bound {
     pub(crate) input: MoveInput,

@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "gl_needs.h"
 #include "gpu_errors.h"
 #include "world_target.h"
 
@@ -13,6 +14,7 @@
 
 /* The actor shader reads a bone as three texels, a row-major 3x4 transform, one row per texel. */
 static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone");
+static_assert(SHADES_BINDING < GL_NEEDS_BINDINGS, "the shades binding fits gl_needs");
 
 /* Content's sun, the frame's sky and its fog, which fades as the terrain's does (SKY_GLSL's
    `fade`). An actor is drawn by the light its body stands in (`MorkActorsView::lights`) and by the
@@ -23,10 +25,10 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
    is never below the sim at any voxel of its body: in a cave as dark as the cave, under the moon
    moonlit, beside a glowstick lit by it. A carried light is the brighter of the grid's voxel the
    fragment is in, one of the eight around it, and their blend; a light whose lit voxels are all
-   farther than those eight is passed over unread. A beam lights the fragment's own point, walked to
-   through its box as the terrain's faces are (BEAMS_GLSL_LIGHT), with no side to nudge it off; a fragment at or over
-   the height the core proved its actor from skips the walk of a beam proved clear to all of the actor from there up
-   (mork_core_beams_clear), which finds what the walk would. The sun's and the sky's shares shade that light
+   farther than those eight is passed over unread. A beam lights the fragment's own point, reading its bone's
+   visibility bit from the packed per-bone shade records (mork_core_actor_shades, BEAMS_GLSL_SHADE) when a
+   valid record is held for that actor and beam, and falling back to the exact voxel walk (BEAMS_GLSL_LIGHT)
+   otherwise, with no side to nudge it off. The sun's and the sky's shares shade that light
    by the surface's facing, as the terrain's faces and occlusion shade a face; where no light is,
    black, fogged or not, as unlit terrain is. Vertex colours are linear, the target is not; the
    hue, sRGB, is laid on the encoded colour, as terrain lays it, by `lit_hue`, whose light factor
@@ -111,18 +113,15 @@ static const char *const ACTOR_VS = "#version 430\n"
                                     "layout(location = 4) in vec4 placement;\n"
                                     /* The sky light and the block light its body stands in. */
                                     "layout(location = 5) in vec2 light;\n"
-                                    /* The actor's row of the palette. */
+                                    /* The actor's row of the palette and of the flashlight-shade header table. */
                                     "layout(location = 6) in uint row;\n"
-                                    /* The beams its fragments need not walk, and from what height. */
-                                    "layout(location = 7) in uint proven;\n"
-                                    "layout(location = 8) in float above;\n"
                                     "out vec3 v_normal;\n"
                                     "out vec3 v_color;\n"
                                     "out vec3 v_seen;\n"
                                     "flat out float v_sky;\n"
                                     "flat out float v_block;\n"
-                                    "flat out uint v_proven;\n"
-                                    "flat out float v_above;\n"
+                                    "flat out uint v_row;\n"
+                                    "flat out uint v_bone;\n"
                                     "void main() {\n"
                                     "  ivec2 at = ivec2(int(bone) * 3, int(row));\n"
                                     "  vec4 r0 = texelFetch(palette, at, 0);\n"
@@ -139,8 +138,8 @@ static const char *const ACTOR_VS = "#version 430\n"
                                     "  v_seen = seen;\n"
                                     "  v_sky = light.x;\n"
                                     "  v_block = light.y;\n"
-                                    "  v_proven = proven;\n"
-                                    "  v_above = above;\n"
+                                    "  v_row = row;\n"
+                                    "  v_bone = bone;\n"
                                     "  gl_Position = view_proj * vec4(seen, 1.0);\n"
                                     "}\n";
 
@@ -151,11 +150,13 @@ static const char *const ACTOR_FS = LIGHTING "in vec3 v_normal;\n"
                                     "in vec3 v_seen;\n"
                                     "flat in float v_sky;\n"
                                     "flat in float v_block;\n"
-                                    "flat in uint v_proven;\n"
-                                    "flat in float v_above;\n"
+                                    "flat in uint v_row;\n"
+                                    "flat in uint v_bone;\n"
                                     "layout(location = 0) out vec4 frag;\n"
                                     "void main() {\n"
-                                    "  beam_proven = v_seen.y >= v_above ? v_proven : 0u;\n"
+                                    "  if (beam_count.x > 0) {\n"
+                                    "    beam_shade_begin(v_row, v_bone);\n"
+                                    "  }\n"
                                     "  frag = vec4(lit(v_color, normalize(v_normal), v_seen, v_sky, v_block), 1.0);\n"
                                     "}\n";
 
@@ -190,8 +191,6 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check, sg_shader *shade
             [4] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "placement" },
             [5] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "light" },
             [6] = { .base_type = SG_SHADERATTRBASETYPE_UINT, .glsl_name = "row" },
-            [7] = { .base_type = SG_SHADERATTRBASETYPE_UINT, .glsl_name = "proven" },
-            [8] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "above" },
         },
         .uniform_blocks[0] = {
             .stage = SG_SHADERSTAGE_VERTEX,
@@ -239,6 +238,9 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check, sg_shader *shade
         .views[2].storage_buffer = {
             .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = BEAMS_BINDING,
         },
+        .views[3].storage_buffer = {
+            .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = SHADES_BINDING,
+        },
         .samplers[0] = { .stage = SG_SHADERSTAGE_VERTEX, .sampler_type = SG_SAMPLERTYPE_NONFILTERING },
         .texture_sampler_pairs[0] = {
             .stage = SG_SHADERSTAGE_VERTEX, .view_slot = 0, .sampler_slot = 0, .glsl_name = "palette",
@@ -262,8 +264,6 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check, sg_shader *shade
                 [4] = { .buffer_index = 1, .offset = 0, .format = SG_VERTEXFORMAT_FLOAT4 },
                 [5] = { .buffer_index = 2, .offset = offsetof(ActorInstance, sky), .format = SG_VERTEXFORMAT_FLOAT2 },
                 [6] = { .buffer_index = 2, .offset = offsetof(ActorInstance, row), .format = SG_VERTEXFORMAT_UINT },
-                [7] = { .buffer_index = 2, .offset = offsetof(ActorInstance, proven), .format = SG_VERTEXFORMAT_UINT },
-                [8] = { .buffer_index = 2, .offset = offsetof(ActorInstance, above), .format = SG_VERTEXFORMAT_FLOAT },
             },
         },
         .index_type = SG_INDEXTYPE_UINT32,
@@ -414,6 +414,21 @@ static bool make_slots(ActorsRenderer *renderer)
         fprintf(stderr, "actors: the GPU refused the instances buffer\n");
         return false;
     }
+    size_t shades_bytes = (size_t)renderer->store.shade_capacity * sizeof(uint32_t);
+    renderer->shades = sg_make_buffer(&(sg_buffer_desc){
+        .usage = { .storage_buffer = true, .write_transient = true },
+        .size = shades_bytes != 0 ? shades_bytes : sizeof(uint32_t),
+        .label = "actor shades",
+    });
+    if (sg_query_buffer_state(renderer->shades) != SG_RESOURCESTATE_VALID) {
+        fprintf(stderr, "actors: the GPU refused the shades buffer\n");
+        return false;
+    }
+    renderer->shades_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->shades });
+    if (sg_query_view_state(renderer->shades_view) != SG_RESOURCESTATE_VALID) {
+        fprintf(stderr, "actors: the GPU refused the shades view\n");
+        return false;
+    }
     return true;
 }
 
@@ -504,6 +519,8 @@ void actors_render_let_go(ActorsRenderer *renderer)
     sg_destroy_image(renderer->palette);
     sg_destroy_buffer(renderer->placements);
     sg_destroy_buffer(renderer->instances);
+    sg_destroy_view(renderer->shades_view);
+    sg_destroy_buffer(renderer->shades);
     actors_store_free(&renderer->store);
     ActorsRenderer kept = {
         .actor_shader = renderer->actor_shader,
@@ -523,6 +540,7 @@ void actors_render_shutdown(ActorsRenderer *renderer)
 
 void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view)
 {
+    renderer->rows = view->rows;
     /* The view's ranges are indexed by kind and level, as the renderer's levels are the core's. */
     for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
         for (uint32_t level = 0; level < renderer->level_count; level++) {
@@ -559,7 +577,8 @@ void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view)
     }
 }
 
-bool actors_render_cull(ActorsRenderer *renderer, MorkCore *core, const Camera *camera, float aspect)
+bool actors_render_cull(ActorsRenderer *renderer, MorkCore *core, const Camera *camera, float aspect,
+                        uint64_t beams_live)
 {
     Frustum frustum;
     camera_frustum(camera, aspect, &frustum);
@@ -591,27 +610,32 @@ bool actors_render_cull(ActorsRenderer *renderer, MorkCore *core, const Camera *
                                                        renderer->store.row_submitted, range->first_row, range->rows);
         }
     }
-    renderer->proven = 0;
+    renderer->walked = 0;
     if (at == 0) {
         return true;
     }
-    /* What each seen actor lies within from its feet up, which the core judges against the boxes this frame's
-       beams are drawn with, from the lowest height over the feet that holds. */
-    for (uint32_t i = 0; i < at; i++) {
-        MorkBounds bounds = renderer->store.boxes[renderer->store.seen_instances[i].row];
-        bounds.low[1] = renderer->store.seen_placements[i].offset[1];
-        renderer->store.seen_bounds[i] = bounds;
-    }
-    MorkResult judged = mork_core_beams_clear(core, &camera->eye, renderer->store.seen_bounds, at,
-                                              renderer->store.seen_proven, renderer->store.seen_above);
-    if (judged != MorkResult_Ok) {
-        fprintf(stderr, "actors: the core gave an error for the beams' clear walks (result %u)\n", (unsigned)judged);
-        return false;
-    }
-    for (uint32_t i = 0; i < at; i++) {
-        renderer->store.seen_instances[i].proven = renderer->store.seen_proven[i];
-        renderer->store.seen_instances[i].above = renderer->store.seen_above[i];
-        renderer->proven += renderer->store.seen_proven[i] != 0;
+    if (beams_live != 0 && renderer->rows > 0) {
+        uint32_t used = 0;
+        uint32_t walked = 0;
+        MorkResult packed = mork_core_actor_shades(core, &camera->eye, renderer->store.boxes,
+                                                   renderer->store.row_submitted, renderer->rows,
+                                                   renderer->store.shade_words, renderer->store.shade_capacity,
+                                                   &used, &walked);
+        if (packed != MorkResult_Ok) {
+            fprintf(stderr, "actors: the core gave an error for the flashlight shades (result %u)\n", (unsigned)packed);
+            return false;
+        }
+        renderer->walked = walked;
+        if (used == 0) {
+            /* Frozen beams while disconnected or ending hold no core shade state: zero headers so
+               every fragment falls back to exact voxel walks rather than reading stale GPU words. */
+            used = renderer->rows * 2u;
+            memset(renderer->store.shade_words, 0, (size_t)used * sizeof(uint32_t));
+        }
+        sg_write_buffer_transient(&(sg_write_buffer_desc){
+            .src.data = { renderer->store.shade_words, (size_t)used * sizeof(uint32_t) },
+            .dst.buffer = renderer->shades,
+        });
     }
     sg_write_buffer_transient(&(sg_write_buffer_desc){
         .src.data = { renderer->store.seen_placements, (size_t)at * sizeof *renderer->store.seen_placements },
@@ -651,7 +675,7 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
                     [2] = (int)(range->first_row * sizeof(ActorInstance)),
                 },
                 .index_buffer = renderer->indices[kind][level],
-                .views = { renderer->palette_view, carried->grids_view, beams->boxes_view },
+                .views = { renderer->palette_view, carried->grids_view, beams->boxes_view, renderer->shades_view },
                 .samplers[0] = renderer->nearest,
             });
             sg_draw(0, (int)renderer->index_counts[kind][level], (int)range->rows);
@@ -661,7 +685,7 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
 
 ActorsLoad actors_render_load(const ActorsRenderer *renderer)
 {
-    ActorsLoad load = { .proven = renderer->proven, .left_out = renderer->left_out };
+    ActorsLoad load = { .walked = renderer->walked, .left_out = renderer->left_out };
     for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
         for (uint32_t level = 0; level < renderer->level_count; level++) {
             uint64_t rows = renderer->drawn[kind][level].rows;

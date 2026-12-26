@@ -64,6 +64,47 @@ impl HerdBench {
         self.block.sim.register_mob(&self.block.shared, kind, None, |_, _| Ok(state)).expect("mob slot free")
     }
 
+    /// Spawns a live mob of `kind` belonging to the herd at `herd_index` at `(x_m, z_m)`.
+    pub fn spawn_herded_mob(&mut self, kind: u8, herd_index: usize, x_m: i32, z_m: i32) -> ActorHandle {
+        let herd_id = self.block.sim.herds.as_ref().expect("herds present").rows[herd_index].id;
+        let state = standing_state(HerdPos::from_metres(x_m, z_m).to_position());
+        self.block.sim.register_mob(&self.block.shared, kind, Some(herd_id), |_, _| Ok(state)).expect("mob slot free")
+    }
+
+    /// Sets `away_looks` on the live mob `handle` to prepare a folding tick without running a full
+    /// `fold_after_s` wait between timed ticks.
+    pub fn set_away_looks(&mut self, handle: ActorHandle, looks: u32) {
+        self.block.sim.mobs.get_mut(handle).expect("live mob").away_looks = looks;
+    }
+
+    /// Advances the actor table past despawn holds so slots freed by folding can be reclaimed
+    /// between timed ticks.
+    pub fn advance_past_holds(&mut self) {
+        self.actor_tick += u64::from(self.block.shared.options.content.expiry_ticks()) + 1;
+        self.block.sim.actors.begin_tick(self.actor_tick);
+    }
+
+    /// Sets the folded count of the herd at `herd_index` between timed ticks.
+    pub fn set_herd_folded(&mut self, herd_index: usize, folded: u16) {
+        let herd = &mut self.block.sim.herds.as_mut().expect("herds present").rows[herd_index];
+        herd.folded = folded;
+    }
+
+    /// Moves the herd at `herd_index` to `(x_m, z_m)` with zero folded members between timed ticks.
+    pub fn reset_herd_empty(&mut self, herd_index: usize, x_m: i32, z_m: i32) {
+        let place = HerdPos::from_metres(x_m, z_m);
+        let herd = &mut self.block.sim.herds.as_mut().expect("herds present").rows[herd_index];
+        herd.place = place;
+        herd.home = place;
+        herd.goal = place;
+        herd.folded = 0;
+    }
+
+    /// Resets the folding look phase back to slot 0 between timed ticks.
+    pub fn reset_look_phase(&mut self) {
+        self.block.sim.herds.as_mut().expect("herds present").look_phase = 0;
+    }
+
     /// Edits one voxel of `chunk` to a block distinct from what it holds, ensuring `chunk` enters
     /// the edited-chunk table.
     pub fn ensure_edited_chunk(&mut self, chunk: ChunkPos) -> bool {
@@ -126,8 +167,7 @@ impl HerdBench {
     }
 
     pub fn stats(&self) -> HerdStats {
-        let live = self.block.sim.mobs.live_herded();
-        self.block.sim.herds.as_ref().map_or_else(HerdStats::default, |herds| herds.stats(live))
+        self.block.sim.herd_stats()
     }
 
     pub fn herd_count(&self) -> usize {

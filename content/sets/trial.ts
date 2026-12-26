@@ -60,9 +60,10 @@ function nearViewpoint(corner: Corner): Viewpoint {
 }
 
 // A corner over a building whose roof is the crowd's plane, half a metre under it, where the near framing's own stands
-// tens of metres over a valley: the bench's player stands on the roof among the horde, so that the beam it carries,
-// level along +z from its eyes, crosses the nearest band (`harness run crowd-d256-night-near-lit`). About as much of
-// the far bands is behind terrain as from CORNER_M. A corner is a chunk's, 8 m.
+// tens of metres over a valley: `lit` steps that plane under the horde and places the bench's player on flat ground at
+// the roof's level, so that the beam it carries, level along +z from its eyes, crosses the nearest band over steps
+// (`harness run crowd-d256-night-near-lit`). About as much of the far bands is behind terrain as from CORNER_M. A
+// corner is a chunk's, 8 m.
 const LEVEL_CORNER_M: Corner = { x: -336, y: 24, z: -208 };
 // The bench's player, the second to join, a metre behind the camera so that its doll does not fill the view, and the
 // other doll 4 m beside it as in the other night runs; in voxels, two a metre.
@@ -104,15 +105,11 @@ export function workload(zombies: number, columns: number, night: boolean, near 
   });
 }
 
-// The near framing by night where the beam falls on the horde (LEVEL_CORNER_M).
+// The near framing by night where the beam falls on the horde (LEVEL_CORNER_M) on uneven ground, since beams walked
+// over it are what a night's horde is met on: over the roof's plane, out to past the farthest band, squares of 2 m
+// stand a step of 0.5 m up or not. The ground is flat about the bench's own player, so that its eyes and beam stand at
+// the roof's level.
 export function lit(zombies: number, columns: number) {
-  return change(workload(zombies, columns, true, true, LEVEL_CORNER_M), { 'server.json': { players: LEVEL_SPAWN } });
-}
-
-// `lit` with the horde on uneven ground, since beams walked over it are what a night's horde is met on: over the
-// roof's plane, out to past the farthest band, squares of 2 m stand a step of 0.5 m up or not. The ground is flat about
-// the bench's own player, so that its eyes and beam are where `lit` has them.
-export function litRough(zombies: number, columns: number) {
   const [x, z] = [LEVEL_CORNER_M.x * 2, LEVEL_CORNER_M.z * 2];
   const stepped = {
     x,
@@ -125,8 +122,8 @@ export function litRough(zombies: number, columns: number) {
     flat_reach: 3,
   };
   // Not written inline: the base's worldgen has no `stepped`, which a literal's excess check would refuse.
-  const changes = { 'worldgen.json': { stepped: added(stepped) } };
-  return change(lit(zombies, columns), changes);
+  const changes = { 'server.json': { players: LEVEL_SPAWN }, 'worldgen.json': { stepped: added(stepped) } };
+  return change(workload(zombies, columns, true, true, LEVEL_CORNER_M), changes);
 }
 
 interface ToldOptions {

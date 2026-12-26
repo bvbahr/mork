@@ -3126,7 +3126,7 @@ mod tests {
         // The pitch is the two bytes before the jump.
         let pitch = keys_at(&input) - 2;
         let actors = actors_of(ActorsHeader::default(), vec![actor(1)]).encode();
-        // The pitch is the two bytes before an actor's last build and the item it wields.
+        // The pitch is the two bytes before an actor's last deed and the item it wields.
         let last = actors.len() - 6;
         for (mut bytes, at) in [(input, pitch), (actors, last)] {
             // A quarter turn, straight up or down, of the 65536 steps of a turn.

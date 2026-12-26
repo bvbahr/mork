@@ -24,7 +24,7 @@ mod walk;
 const OWN: u16 = 99;
 const TICK_HZ: u32 = 20;
 const CAMERA: MorkPosition = MorkPosition { chunk: [100_000, 0, -50_000], offset: [4.0, 0.0, 4.0] };
-const EASING: MorkRemoteEasing = MorkRemoteEasing { blend_per_s: 8, step_ms: 200, snap_m: 3 };
+const EASING: MorkRemoteEasing = MorkRemoteEasing { blend_per_s: 8, turn_left_percent: 5, step_ms: 200, snap_m: 3 };
 
 /// The slots of the server the tests hear: the own actor's, `OWN`, is the last.
 const SLOTS: usize = OWN as usize + 1;
@@ -1721,7 +1721,8 @@ impl Pair<'_, '_, '_, '_> {
 }
 
 /// The easing and the tick rate the game ships.
-const SHIPPED_EASING: MorkRemoteEasing = MorkRemoteEasing { blend_per_s: 12, step_ms: 200, snap_m: 3 };
+const SHIPPED_EASING: MorkRemoteEasing =
+    MorkRemoteEasing { blend_per_s: 12, turn_left_percent: 5, step_ms: 200, snap_m: 3 };
 const SHIPPED_TICK_HZ: u32 = 30;
 
 fn with_pair(easing: MorkRemoteEasing, tick_hz: u32, run: impl FnOnce(&mut Pair<'_, '_, '_, '_>, &MorkHabitus, u8)) {
@@ -2996,4 +2997,41 @@ fn walking_zombie_on_faceted_ground_ignores_walls_cold_chunks_and_airborne() {
             assert_eq!(a, b, "climber on faceted ground must be bit-for-bit untouched");
         }
     });
+}
+
+/// An actor told in turn closes on its word so that the content's share of the gap is left when its next word is due.
+#[test]
+fn an_actor_told_in_turn_has_the_content_s_share_left_when_its_next_word_is_due() {
+    for percent in [5_u8, 50] {
+        with_tables(|rigs, table, _, kind| {
+            let easing = MorkRemoteEasing { turn_left_percent: u32::from(percent), ..SHIPPED_EASING };
+            let mut remotes = eased_with(easing, SHIPPED_TICK_HZ);
+            let word = |tick, x| {
+                let state = ActorState {
+                    position: CAMERA.moved([x, 0.0, 0.0]).expect("near"),
+                    grounded: true,
+                    ..ActorState::default()
+                };
+                snapshot(tick, &[ActorWire { id: 5, incarnation: 1, kind, state, ..ActorWire::default() }])
+            };
+            let gap = 1.0_f32;
+            receive(&mut remotes, rigs, table, &word(1, 0.0));
+            // A floor interval on (15 ticks at 30 Hz): told in turn, neither missed nor a teleport.
+            receive(&mut remotes, rigs, table, &word(16, gap));
+            assert!(entry(&remotes, 5).in_turn, "told a floor interval after its last word");
+            let handle = entry(&remotes, 5).handle;
+            let goal = CAMERA.moved([gap, 0.0, 0.0]).expect("near");
+            assert_eq!(table.position_of(handle), Ok(CAMERA), "not snapped when heard");
+            // One floor interval (0.5 s) in 60 Hz frames: when the next word is due.
+            for _ in 0..30 {
+                advance(&mut remotes, rigs, table, 1.0 / 60.0);
+            }
+            let left = metres_between(&table.position_of(handle).expect("drawn"), &goal) / gap;
+            let expected = f32::from(percent) / 100.0;
+            assert!(
+                (left - expected).abs() < 1e-4,
+                "turn_left_percent {percent}: {left} of the gap left, not {expected}"
+            );
+        });
+    }
 }

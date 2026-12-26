@@ -37,8 +37,8 @@ use crate::storage::{Cut, Room, Seeds, WorldFile};
 
 /// Flat slab floor well above every natural terrain peak and building roof, so crafted edits and
 /// open-ground tests never collide with underlying worldgen.
-const FLAT_FLOOR_Y: i32 = 200;
-const FLAT_STAND_Y: i32 = FLAT_FLOOR_Y + 1;
+pub(super) const FLAT_FLOOR_Y: i32 = 200;
+pub(super) const FLAT_STAND_Y: i32 = FLAT_FLOOR_Y + 1;
 const FLAT_REACH_VOXELS: i32 = 512;
 
 /// Replaces one JSON file inside `base`'s shared content payload.
@@ -66,7 +66,7 @@ fn patch_shared_payload(
 }
 
 /// Herding test shared content with a flat slab at `FLAT_FLOOR_Y` over `[-256 m, +256 m]^2`.
-fn flat_herding_shared() -> &'static SharedContent {
+pub(super) fn flat_herding_shared() -> &'static SharedContent {
     static SHARED: OnceLock<SharedContent> = OnceLock::new();
     SHARED.get_or_init(|| {
         patch_shared_payload(herding_test_shared(), 1, |worldgen| {
@@ -97,11 +97,11 @@ fn custom_habitus_flat_shared(radius: f32, height: f32, eye_height: f32) -> Shar
     })
 }
 
-fn hunter_kind(shared: &SharedContent) -> u8 {
+pub(super) fn hunter_kind(shared: &SharedContent) -> u8 {
     shared.actors().kind_number("mork.test:hunter").expect("hunter")
 }
 
-fn stone_block(shared: &SharedContent) -> mork_core::world::block::MorkBlockId {
+pub(super) fn stone_block(shared: &SharedContent) -> mork_core::world::block::MorkBlockId {
     shared.blocks().id("mork.test:stone").expect("stone")
 }
 
@@ -124,7 +124,7 @@ fn base_herds_limits() -> ServerHerdsContent {
     }
 }
 
-fn build_options(shared: &SharedContent, change: impl FnOnce(&mut ServerConfig)) -> ServerOptions {
+pub(super) fn build_options(shared: &SharedContent, change: impl FnOnce(&mut ServerConfig)) -> ServerOptions {
     let folder = mork_test_support::content::compiled("test");
     let ServerLocal { server, ramp_cap, .. } = ServerLocal::load(&folder, shared).expect("test server loads");
     let mut content = server.config();
@@ -157,14 +157,14 @@ fn build_options(shared: &SharedContent, change: impl FnOnce(&mut ServerConfig))
     options
 }
 
-fn new_block(shared: &SharedContent, options: &ServerOptions, seeds: &[HerdSeed]) -> Block {
+pub(super) fn new_block(shared: &SharedContent, options: &ServerOptions, seeds: &[HerdSeed]) -> Block {
     let world = &options.content.world;
     let store =
         ChunkStore::new(world.terrain_seed, options.worldgen, options.blocks.kinds, world.max_edited_chunks as usize);
     Block::from_world(options, shared.payload(), &[], seeds, store, None).expect("new block")
 }
 
-fn open_saved(
+pub(super) fn open_saved(
     folder: &std::path::Path,
     shared: &SharedContent,
     options: &ServerOptions,
@@ -181,7 +181,7 @@ fn open_saved(
     (file, block)
 }
 
-fn place_seed(kind: u8, count: u32, x_m: i32, z_m: i32) -> HerdSeed {
+pub(super) fn place_seed(kind: u8, count: u32, x_m: i32, z_m: i32) -> HerdSeed {
     HerdSeed {
         kind,
         min_count: count,
@@ -190,17 +190,17 @@ fn place_seed(kind: u8, count: u32, x_m: i32, z_m: i32) -> HerdSeed {
     }
 }
 
-fn pos_metres(x_m: f32, y_m: f32, z_m: f32) -> MorkPosition {
+pub(super) fn pos_metres(x_m: f32, y_m: f32, z_m: f32) -> MorkPosition {
     MorkPosition::default().moved([x_m, y_m, z_m]).expect("position in world")
 }
 
-fn flat_pos(x_m: f32, z_m: f32) -> MorkPosition {
+pub(super) fn flat_pos(x_m: f32, z_m: f32) -> MorkPosition {
     #[allow(clippy::cast_precision_loss, reason = "FLAT_STAND_Y fits exact f32")]
     let y_m = FLAT_STAND_Y as f32 * VOXEL_METRES + SKIN;
     pos_metres(x_m, y_m, z_m)
 }
 
-fn spawn_player_at(block: &mut Block, pos: MorkPosition) -> ActorHandle {
+pub(super) fn spawn_player_at(block: &mut Block, pos: MorkPosition) -> ActorHandle {
     let player_kind = block.shared.options.habitus_table.player_kind();
     let state = ActorState {
         position: pos,
@@ -215,21 +215,21 @@ fn spawn_player_at(block: &mut Block, pos: MorkPosition) -> ActorHandle {
     block.sim.actors.spawn(Actor::new(player_kind, state)).expect("player slot")
 }
 
-fn move_actor(block: &mut Block, handle: ActorHandle, pos: MorkPosition) {
+pub(super) fn move_actor(block: &mut Block, handle: ActorHandle, pos: MorkPosition) {
     block.sim.actors.get_mut(handle).expect("actor").state.position = pos;
 }
 
-fn herd_stats(block: &Block) -> HerdStats {
+pub(super) fn herd_stats(block: &Block) -> HerdStats {
     block.shared.stats.snapshot(MorkLinkStats::default(), Vec::new()).herds
 }
 
-fn poll_gate(gate: &Gate) -> Poll<Outcome> {
+pub(super) fn poll_gate(gate: &Gate) -> Poll<Outcome> {
     pin!(gate.answer()).poll(&mut Context::from_waker(Waker::noop()))
 }
 
 /// Runs one full sim tick and drains any queued load jobs and client outboxes so residency never
 /// stalls waiting for worker threads that do not exist in a module test.
-fn step_run_tick(block: &mut Block, tick: u64) {
+pub(super) fn step_run_tick(block: &mut Block, tick: u64) {
     block.sim.run_tick(&block.shared, tick);
     for lane in &block.shared.lanes {
         while lane.outbox.pop().is_some() {}
@@ -242,14 +242,14 @@ fn step_run_tick(block: &mut Block, tick: u64) {
     }
 }
 
-fn edit_voxel(block: &mut Block, at: VoxelPos, id: mork_core::world::block::MorkBlockId) {
+pub(super) fn edit_voxel(block: &mut Block, at: VoxelPos, id: mork_core::world::block::MorkBlockId) {
     block.sim.edit(at, id, &block.shared).expect("edit succeeds");
 }
 
 /// Replaces `y_vox` inside `[east_m - half_m, east_m + half_m] x [south_m - half_m, south_m + half_m]`
 /// on the flat slab layer by writing whole chunks into `ChunkStore`, avoiding per-voxel hashing and
 /// sky-top scans across hundreds of columns.
-fn fill_flat_column_box(
+pub(super) fn fill_flat_column_box(
     block: &mut Block,
     east_m: i32,
     south_m: i32,
@@ -317,7 +317,7 @@ fn horizontal_voxel(pos: &MorkPosition) -> (i32, i32) {
     ((pos.chunk[0] << SHIFT) + local(pos.offset[0]), (pos.chunk[2] << SHIFT) + local(pos.offset[2]))
 }
 
-fn live_herded_snapshot(block: &Block) -> Vec<(u32, MorkPosition, u16)> {
+pub(super) fn live_herded_snapshot(block: &Block) -> Vec<(u32, MorkPosition, u16)> {
     let mut out: Vec<(u32, MorkPosition, u16)> = block
         .sim
         .actors

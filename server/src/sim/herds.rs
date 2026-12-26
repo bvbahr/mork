@@ -9,8 +9,8 @@
 //! even the slowest permitted pace (`MIN_HERD_PACE_M_PER_S = 0.01 m/s`) advances by 10 µm/tick.
 //!
 //! All durations on a line (`rest_ticks`, `wait_ticks`, `quiet_ticks`) are stored as remaining or
-//! elapsed tick counts rather than absolute tick numbers so a fresh server start, whose ticks
-//! begin anew, leaves them unchanged.
+//! elapsed tick counts rather than absolute tick numbers so a fresh server start at the same tick
+//! rate leaves them unchanged (at another rate the save reader rescales them).
 
 use std::num::NonZeroU32;
 
@@ -22,14 +22,19 @@ use mork_core::content::{
 use mork_core::movement::duration_ticks;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, MAX_CHUNK_XZ, VOXELS_PER_METRE};
 
-use crate::stats::{HerdRefusals, HerdStats};
+use crate::stats::{HerdFolds, HerdRefusals, HerdStats, HerdStayedLive};
 use crate::storage::SavedHerds;
 
 #[cfg(feature = "test-hooks")]
 pub mod bench;
+mod fold;
+#[cfg(test)]
+mod fold_tests;
 mod unfold;
 #[cfg(test)]
 mod unfold_tests;
+
+pub(crate) use fold::within_join_radius;
 
 /// Whole-number horizontal coordinate units per metre (micrometres).
 pub(crate) const HERD_UNITS_PER_METRE: i64 = 1_000_000;
@@ -113,6 +118,21 @@ impl HerdPos {
         self.x >= MIN_WORLD_UM && self.x < MAX_WORLD_UM && self.z >= MIN_WORLD_UM && self.z < MAX_WORLD_UM
     }
 
+    /// Nearest micrometre horizontal position to `pos`, preserving exact chunk coordinates
+    /// anywhere in the world (D-NSOU4ADVCOQXUYOB).
+    pub(crate) fn from_position(pos: &MorkPosition) -> Self {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_precision_loss,
+            reason = "chunk-local offset is in [0, 8) m, so scaled micrometres fit [0, CHUNK_UM)"
+        )]
+        let axis = |chunk: i32, offset: f32| {
+            let local_um = ((f64::from(offset) * (HERD_UNITS_PER_METRE as f64)).round() as i64).clamp(0, CHUNK_UM - 1);
+            (i64::from(chunk) * CHUNK_UM + local_um).clamp(MIN_WORLD_UM, MAX_WORLD_UM - 1)
+        };
+        Self { x: axis(pos.chunk[0], pos.offset[0]), z: axis(pos.chunk[2], pos.offset[2]) }
+    }
+
     /// Nearest chunk-local `MorkPosition` at height 0, preserving exact chunk coordinates anywhere
     /// in the world (D-NSOU4ADVCOQXUYOB).
     pub(crate) fn to_position(self) -> MorkPosition {
@@ -191,6 +211,13 @@ pub(crate) struct Herd {
 impl Herd {
     /// Exact serialized width of one herd line in the save format, in bytes.
     pub(crate) const ENCODED_BYTES: usize = 79;
+
+    /// Resets unfolding wait, search progress, and quiet timer back to the start.
+    pub(super) fn reset_unfold(&mut self) {
+        self.wait_ticks = 0;
+        self.search = SearchProgress::ZERO;
+        self.quiet_ticks = 0;
+    }
 }
 
 const _: () = assert!(size_of::<Herd>() == 80);
@@ -264,7 +291,8 @@ impl HerdStream {
 }
 
 /// Draws a uniform point in `origin ± area_side_m/2`, strictly outside Chebyshev radius
-/// `clear_radius_m` when `clear_radius_m > 0`, in O(1) draws with no rejection loop.
+/// `clear_radius_m` when `clear_radius_m > 0`, without rejecting drawn points (`below` still
+/// uses rejection for its bounded integers).
 fn draw_in_area(stream: &mut HerdStream, origin: HerdPos, area: HerdSeedArea) -> HerdPos {
     let half = i64::from(area.area_side_m) * (HERD_UNITS_PER_METRE / 2);
     let clear = i64::from(area.clear_radius_m) * HERD_UNITS_PER_METRE;
@@ -310,9 +338,12 @@ pub(super) struct BodyFootprint {
 pub(crate) struct Herds {
     rows: Vec<Herd>,
     next_id: NonZeroU32,
-    limits: ServerHerdsContent,
+    pub(crate) limits: ServerHerdsContent,
     /// Last herd served a try in unfolding; the next tick resumes after it.
     last_served: Option<HerdId>,
+    /// Next slot-slice phase (`0..tick_hz`) for once-a-second folding looks; driven by ticks that
+    /// ran and never saved.
+    look_phase: u32,
     /// Reusable horizontal footprints of live actors, sized once to `capacity.actors`.
     bodies: Vec<BodyFootprint>,
     waiting: u32,
@@ -321,6 +352,7 @@ pub(crate) struct Herds {
     unfolded: u64,
     unfolded_wide: u64,
     refused: HerdRefusals,
+    folds: HerdFolds,
 }
 
 impl Herds {
@@ -347,6 +379,7 @@ impl Herds {
             next_id: NonZeroU32::MIN,
             limits,
             last_served: None,
+            look_phase: 0,
             bodies: Vec::with_capacity(actors),
             waiting: 0,
             waiting_lines: 0,
@@ -354,6 +387,7 @@ impl Herds {
             unfolded: 0,
             unfolded_wide: 0,
             refused: HerdRefusals::default(),
+            folds: HerdFolds::default(),
         }
     }
 
@@ -363,18 +397,22 @@ impl Herds {
         self.last_served.and_then(|last| self.rows.iter().position(|herd| herd.id > last)).unwrap_or(0)
     }
 
-    /// Snapshot of table gauges and cumulative unfolding counters, combined with `live`.
-    pub(crate) fn stats(&self, live: u32) -> HerdStats {
+    /// Snapshot of table gauges and cumulative unfolding/folding counters, combined with live
+    /// gauges from `Mobs`.
+    pub(crate) fn stats(&self, live: u32, far_from_herd: u32, stayed_live: HerdStayedLive) -> HerdStats {
         HerdStats {
             herds: u32::try_from(self.rows.len()).expect("herd count fits u32"),
             folded: self.folded_total(),
             live,
+            far_from_herd,
             waiting: self.waiting,
             waiting_herds: self.waiting_lines,
             longest_wait_ticks: self.longest_wait_ticks,
             unfolded: self.unfolded,
             unfolded_wide: self.unfolded_wide,
             refused: self.refused,
+            folds: self.folds,
+            stayed_live,
         }
     }
 
@@ -393,14 +431,19 @@ impl Herds {
         self.rows.iter()
     }
 
+    /// Index of `id` in `rows`, which stays strictly sorted by ascending `HerdId`.
+    pub(super) fn row_index(&self, id: HerdId) -> Option<usize> {
+        self.rows.binary_search_by_key(&id, |herd| herd.id).ok()
+    }
+
     pub(crate) fn get(&self, id: HerdId) -> Option<&Herd> {
-        self.rows.iter().find(|herd| herd.id == id)
+        self.row_index(id).map(|at| &self.rows[at])
     }
 
     /// Removes the herd line with `id` when its last member (folded and live) is gone, shifting
     /// trailing lines down without allocating to keep creation order intact.
     pub(crate) fn remove(&mut self, id: HerdId) -> bool {
-        if let Some(at) = self.rows.iter().position(|herd| herd.id == id) {
+        if let Some(at) = self.row_index(id) {
             self.rows.remove(at);
             true
         } else {
@@ -490,6 +533,7 @@ impl Herds {
         self.rows.extend_from_slice(&saved.rows);
         self.next_id = saved.next_id;
         self.last_served = saved.last_served;
+        self.look_phase = 0;
     }
 }
 
@@ -792,8 +836,25 @@ mod tests {
         drop((file, block));
 
         let (_file, block) = open_world(dir.path(), &options, &[], &[]);
+        let herd_one_pos = block.sim.herds.as_ref().expect("herds").get(herd_one).expect("herd 1").place.to_position();
+        let join_radius_m = options.content.world.herds.expect("herds").join_radius_m;
+        let expected_far = u32::try_from(
+            block
+                .sim
+                .actors
+                .iter()
+                .filter(|(h, actor)| {
+                    block.sim.mobs.herd_of(h.id) == Some(herd_one)
+                        && !within_join_radius(&actor.state.position, &herd_one_pos, join_radius_m)
+                })
+                .count(),
+        )
+        .expect("few");
         let stats = block.shared.stats.snapshot(MorkLinkStats::default(), Vec::new());
-        assert_eq!(stats.herds, HerdStats { herds: 4, folded: 62, live: 2, ..HerdStats::default() });
+        assert_eq!(
+            stats.herds,
+            HerdStats { herds: 4, folded: 62, live: 2, far_from_herd: expected_far, ..HerdStats::default() }
+        );
     }
 
     #[test]

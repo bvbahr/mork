@@ -116,6 +116,9 @@ typedef struct Options {
     /* With --settle a scripted visit waits for its view to settle (settle.h) before builders
        build and before the visit's ticks and window figures are counted. */
     bool settle;
+    /* With --shade-async a scripted picture run keeps flashlight shading on the worker pool rather
+       than shading in step on the main thread, as measured runs do. Refused with --check-light. */
+    bool shade_async;
     /* --cracks: the cracks the windowed client gives its own table every frame, as a run that times or
        shoots them has them, the first `crack_count`. */
     MorkCrack cracks[MORK_CRACKS_SHOWN];

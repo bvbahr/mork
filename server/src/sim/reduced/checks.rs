@@ -553,11 +553,14 @@ fn the_report_gives_the_promotions_moved_and_held_back_and_the_longest_wait() {
     let stats = arena.stats();
     let (moved, held_back) = counted(&arena);
     assert!(moved > 0 && held_back > 0 && stats.mob_check_wait_longest_ticks > 0);
-    let line = format!(
-        "promotions: {moved} moved, {held_back} held back, longest wait {} ticks",
-        stats.mob_check_wait_longest_ticks
+    let report = stats.to_string();
+    let turns = format!(
+        "reduced: {} turns, {} mm walked, longest wait for a turn's reads {} ticks",
+        stats.reduced_turns, stats.reduced_walked_mm, stats.mob_check_wait_longest_ticks
     );
-    assert!(stats.to_string().contains(&line), "{line:?} in {stats}");
+    let promotions = format!("promotions: {moved} moved, {held_back} held back\n");
+    assert!(report.contains(&turns), "{turns:?} in {report}");
+    assert!(report.contains(&promotions), "{promotions:?} in {report}");
 }
 
 #[test]
