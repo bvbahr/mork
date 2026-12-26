@@ -475,6 +475,22 @@ pub fn building_at(worldgen: &MorkWorldgen, seed: u64, x: i32, z: i32) -> Option
     plot_building(worldgen, seed, x >> PLOT_SHIFT, z >> PLOT_SHIFT).filter(|b| b.contains_column(x, z))
 }
 
+/// Whether open-land terrain at height `y` is solid before caves, given column `surface`,
+/// overhang `band` (`1..=64`), and lazy 3D overhang noise in `0..=255`. Shared between chunk
+/// generation and `PointReader::ground_height` so both agree on the open-land surface.
+#[inline]
+pub(super) fn open_land_solid(y: i32, surface: i32, band: i32, overhang: impl FnOnce() -> u32) -> bool {
+    if y > surface + band {
+        false
+    } else if y < surface - band {
+        true
+    } else {
+        #[allow(clippy::cast_possible_wrap, reason = "noise output is in 0..=255")]
+        let noise = overhang() as i32;
+        4 * (surface - y) + noise - 128 > 0
+    }
+}
+
 /// Terrain without buildings, given the column's surface height and the voxel's 3D noise fields
 /// (evaluated only where needed, so the chunk path and the voxel path agree).
 fn terrain(
@@ -491,10 +507,7 @@ fn terrain(
         shape: MorkShape { subsoil_depth, cave_skin, overhang: band, .. },
         ..
     } = worldgen;
-    if v.y > surface + band {
-        return AIR;
-    }
-    if v.y >= surface - band && 4 * (surface - v.y) + overhang() as i32 - 128 <= 0 {
+    if !open_land_solid(v.y, surface, band, overhang) {
         return AIR;
     }
     if v.y < surface - cave_skin {
@@ -579,7 +592,7 @@ impl<S: Store> Generator<S> {
             tunnel_a: store.buf(Lattice::len(TUNNEL_SHIFT), 0)?,
             tunnel_b: store.buf(Lattice::len(TUNNEL_SHIFT), 0)?,
             cavern: store.buf(Lattice::len(CAVERN_SHIFT), 0)?,
-            columns: Columns { surface: [0; AREA], bound: [0; AREA], building: [None; AREA] },
+            columns: Columns { filled: None, surface: [0; AREA], bound: [0; AREA], building: [None; AREA] },
         })
     }
 
@@ -614,8 +627,10 @@ impl<S: Store> Generator<S> {
     }
 }
 
-/// The per-column fields of a chunk column.
+/// The per-column fields of a chunk column, cached for the last column filled so vertical sweeps
+/// (`column_tops`, multi-layer generation) do not recompute surface heights and building plots per chunk.
 struct Columns {
+    filled: Option<(u64, i32, i32, MorkWorldgen)>,
     surface: [i32; AREA],
     bound: [i32; AREA],
     building: [Option<Building>; AREA],
@@ -624,6 +639,11 @@ struct Columns {
 impl Columns {
     /// Fills the per-column fields for the chunk column (`cx`, `cz`); plots are looked up once each.
     fn fill(&mut self, worldgen: &MorkWorldgen, seed: u64, cx: i32, cz: i32) {
+        let key = (seed, cx, cz, *worldgen);
+        if self.filled == Some(key) {
+            return;
+        }
+        self.filled = Some(key);
         let (x0, z0) = (cx << SHIFT, cz << SHIFT);
         let mut plots: [(i32, i32, Option<Building>); 4] = [(i32::MIN, i32::MIN, None); 4];
         for z in 0..EDGE {
@@ -767,6 +787,49 @@ mod tests {
                 let by_voxel = Voxel::bare(block_at(&worldgen, seed, pos.voxel(i)));
                 assert_eq!(Some(voxel), by_voxel, "at {:?}", pos.voxel(i));
             }
+        }
+    }
+
+    #[test]
+    fn generator_column_cache_invalidates_across_column_seed_and_worldgen() {
+        let base = base_shared().worldgen();
+        // Stepped ground placed above the seed's terrain bound so a stale `bound` skips laying it.
+        let stepped = MorkWorldgen {
+            stepped: MorkSteppedGround {
+                x: 0,
+                z: 0,
+                reach: 16,
+                floor: 191,
+                tile: 4,
+                flat_x: 0,
+                flat_z: 0,
+                flat_reach: 0,
+            },
+            ..base
+        };
+        let cy = surface_height(5, 0, 0) >> SHIFT;
+        let high = ChunkPos::new(0, 12, 0);
+        let mut reused = Generator::new();
+        let mut actual = air();
+        let mut expected = air();
+        let mut prev = air();
+        for (label, worldgen, seed, pos, must_alter) in [
+            ("initial", &base, 5, ChunkPos::new(0, cy - 1, 0), false),
+            ("same column cache hit", &base, 5, ChunkPos::new(0, cy, 0), false),
+            ("change cx", &base, 5, ChunkPos::new(1, cy, 0), true),
+            ("change cz", &base, 5, ChunkPos::new(1, cy, 1), true),
+            ("change seed", &base, 9, ChunkPos::new(1, cy, 1), true),
+            ("prime above base bound", &base, 9, high, false),
+            ("change worldgen to stepped", &stepped, 9, high, true),
+            ("change worldgen back to base", &base, 9, high, true),
+        ] {
+            reused.generate_chunk(worldgen, seed, pos, &mut actual);
+            Generator::new().generate_chunk(worldgen, seed, pos, &mut expected);
+            if must_alter {
+                assert_ne!(expected, prev, "{label}: chunk {pos:?} did not change");
+            }
+            assert_eq!(actual, expected, "{label}: seed {seed} at {pos:?}");
+            std::mem::swap(&mut prev, &mut expected);
         }
     }
 

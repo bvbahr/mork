@@ -16,3 +16,4 @@ would let an edit rebuild one part. The owner deferred this out of task/build-sp
 
 ## Notes
 Perf work: build time.
+- 2026-12-26: measure an edit's own rebuild first (cargo --timings, today's profile): 117 s and 88 s are a cold build's, with full debug info. Not before the branches that wait are on main, since each touches the core.

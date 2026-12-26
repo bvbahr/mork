@@ -55,6 +55,7 @@ typedef struct Resource {
     ResourceKind kind;
     bool alive;
     bool failed;
+    bool storage_buffer;
     size_t bytes;
     int width, height;
     /* The index count an index buffer was made with. */
@@ -73,6 +74,10 @@ static struct {
     /* The index counts of the draws since the last reset, and the instances each drew. */
     size_t drawn[KINDS * LEVELS];
     uint32_t draws;
+    /* Writes to storage buffers (actor shades) since the last reset. */
+    uint32_t shade_writes;
+    size_t last_shade_write_bytes;
+    uint32_t last_shade_words[64];
     const sg_bindings *bound;
     sg_bindings bindings;
 } gpu;
@@ -88,6 +93,10 @@ static struct {
     MorkKindRange ranges[KINDS * LEVELS];
     MorkActorVertex vertices[VERTICES];
     uint32_t indices[INDICES];
+    /* Stub control for mork_core_actor_shades. */
+    uint32_t shade_calls;
+    uint32_t shade_return_used;
+    uint32_t shade_return_walked;
 } core;
 
 static uint32_t make(ResourceKind kind, size_t bytes, int width, int height)
@@ -155,6 +164,7 @@ sg_buffer sg_make_buffer(const sg_buffer_desc *desc)
     if (desc->usage.index_buffer) {
         gpu.made[id].indices = desc->data.size / sizeof(uint32_t);
     }
+    gpu.made[id].storage_buffer = desc->usage.storage_buffer;
     return (sg_buffer){ id };
 }
 
@@ -165,7 +175,11 @@ sg_image sg_make_image(const sg_image_desc *desc)
 
 sg_view sg_make_view(const sg_view_desc *desc)
 {
-    live(desc->texture.image.id, IMAGE, "a view's image");
+    if (desc->storage_buffer.buffer.id != 0) {
+        live(desc->storage_buffer.buffer.id, BUFFER, "a view's storage buffer");
+    } else {
+        live(desc->texture.image.id, IMAGE, "a view's image");
+    }
     return (sg_view){ make(VIEW, 0, 0, 0) };
 }
 
@@ -269,6 +283,13 @@ void sg_write_buffer_transient(const sg_write_buffer_desc *desc)
     if (buffer != nullptr) {
         check(desc->src.data.size <= buffer->bytes, "a write of %zu bytes into a buffer of %zu", desc->src.data.size,
               buffer->bytes);
+        if (buffer->storage_buffer) {
+            gpu.shade_writes++;
+            gpu.last_shade_write_bytes = desc->src.data.size;
+            size_t copy = desc->src.data.size < sizeof gpu.last_shade_words ? desc->src.data.size
+                                                                            : sizeof gpu.last_shade_words;
+            memcpy(gpu.last_shade_words, desc->src.data.ptr, copy);
+        }
     }
 }
 
@@ -290,6 +311,7 @@ void sg_apply_bindings(const sg_bindings *bindings)
         live(bindings->vertex_buffers[i].id, BUFFER, "a bound vertex buffer");
     }
     live(bindings->views[0].id, VIEW, "the bound palette");
+    live(bindings->views[3].id, VIEW, "the bound shades");
     live(bindings->samplers[0].id, SAMPLER, "the bound sampler");
 }
 
@@ -323,11 +345,11 @@ const char *light_check_head(char *out, size_t capacity, const char *head, Light
     return head;
 }
 
-const char *beams_shader(char *out, size_t capacity, bool proven, const char *after)
+const char *beams_shader(char *out, size_t capacity, bool shaded, const char *after)
 {
     (void)out;
     (void)capacity;
-    (void)proven;
+    (void)shaded;
     return after;
 }
 
@@ -461,14 +483,29 @@ MorkResult mork_core_near_crowd_beamed(struct MorkCore *handle, const MorkPositi
     return MorkResult_Ok;
 }
 
-MorkResult mork_core_beams_clear(struct MorkCore *handle, const MorkPosition *camera, const MorkBounds *standing,
-                                 uint32_t count, uint32_t *masks, float *above)
+MorkResult mork_core_actor_shades(struct MorkCore *handle, const MorkPosition *camera, const MorkBounds *boxes,
+                                  const uint32_t *submitted, uint32_t rows, uint32_t *words, uint32_t capacity,
+                                  uint32_t *out_used, uint32_t *out_walked)
 {
     (void)handle;
     (void)camera;
-    (void)standing;
-    memset(masks, 0, count * sizeof *masks);
-    memset(above, 0, count * sizeof *above);
+    (void)boxes;
+    (void)submitted;
+    core.shade_calls++;
+    bool valid = rows > 0 && words != nullptr && capacity >= rows * 2u;
+    check(valid, "actor_shades called with valid buffer");
+    if (!valid) {
+        return MorkResult_BadArgument;
+    }
+    uint32_t used = core.shade_return_used;
+    if (used > capacity) {
+        return MorkResult_NoRoom;
+    }
+    for (uint32_t i = 0; i < used; i++) {
+        words[i] = 0x100u + i;
+    }
+    *out_used = used;
+    *out_walked = core.shade_return_walked;
     return MorkResult_Ok;
 }
 
@@ -518,8 +555,9 @@ static bool join(Window *window, const Content *content, uint32_t slots)
         return false;
     }
     /* The plan is told the new content's bytes, and that those held are free to it. */
+    uint32_t max_bones = actors_max_bones(content->kinds, content->bones);
     check(limits.client_bytes_of_kinds == actors_store_kinds_bytes(content->kinds, content->bones)
-              && limits.client_bytes_per_actor == actors_store_slot_bytes(),
+              && limits.client_bytes_per_actor == actors_store_slot_bytes(max_bones),
           "the plan is told %llu bytes of kinds and %u a slot", (unsigned long long)limits.client_bytes_of_kinds,
           (unsigned)limits.client_bytes_per_actor);
     check(held == unit_test_frozen_bytes() - window->frozen_before, "the plan is told %llu bytes are held",
@@ -527,22 +565,28 @@ static bool join(Window *window, const Content *content, uint32_t slots)
     return actors_scene_hold(&window->scene, slots);
 }
 
-/* One frame of the open session, drawn. Whether every step of it went. */
-static bool frame(Window *window)
+/* One frame of the open session, drawn with `beams_live`. Whether every step of it went. */
+static bool frame_with_beams(Window *window, uint64_t beams_live)
 {
     const Camera camera = { .forward = { 0, 0, 1 }, .fov_y = 1.2f, .near = 0.1f, .far = 100.0f };
     const CarriedLights carried = {};
     const CarriedUniforms seen = {};
-    const BeamLights beams = {};
+    const BeamLights beams = { .live = beams_live };
     const BeamUniforms beamed = {};
     const SkyUniforms sky = {};
     if (!actors_scene_update(&window->scene, (MorkPosition){}, 0.1f, &camera.eye, nullptr)
-        || !actors_scene_upload(&window->scene, &camera, 1.0f)) {
+        || !actors_scene_upload(&window->scene, &camera, 1.0f, beams.live)) {
         return false;
     }
     gpu.draws = 0;
     actors_scene_draw(&window->scene, &camera, 1.0f, &sky, &carried, &seen, &beams, &beamed);
     return true;
+}
+
+/* One frame of the open session, drawn with no live beams. */
+static bool frame(Window *window)
+{
+    return frame_with_beams(window, 0);
 }
 
 /* The draws of the last frame are each kind of `content`, from its own mesh, and what was made for them fits it. */
@@ -571,7 +615,8 @@ static void check_drawn(const Content *content, uint32_t slots, const char *join
 /* The bytes of the actors' arrays for `content` and `slots`. */
 static uint64_t arrays_bytes(const Content *content, uint32_t slots)
 {
-    return actors_store_kinds_bytes(content->kinds, content->bones) + slots * actors_store_slot_bytes();
+    uint32_t max_bones = actors_max_bones(content->kinds, content->bones);
+    return actors_store_kinds_bytes(content->kinds, content->bones) + slots * actors_store_slot_bytes(max_bones);
 }
 
 /* The window closes, and the ledger is as it was before its first join. */
@@ -712,6 +757,57 @@ static void an_earlier_error_does_not_fail_a_join(void)
     close_window(&window);
 }
 
+/* Without a flashlight nothing is asked of the core or uploaded to the shades SSBO; with a live
+   beam the packed words and walked count travel through, and an empty core response zeroes headers
+   so frozen beams fall back to exact GPU walks. */
+static void shades_upload_only_when_beams_are_live_and_zero_headers_when_core_returns_none(void)
+{
+    memset(&gpu, 0, sizeof gpu);
+    core.shade_calls = 0;
+    core.shade_return_used = 0;
+    core.shade_return_walked = 0;
+    Window window = {};
+    if (check(join(&window, &FIRST, 5) && frame_with_beams(&window, 0), "frame without beams plays")) {
+        check(core.shade_calls == 0 && gpu.shade_writes == 0,
+              "no beams: expected 0 shade calls and writes, got %u and %u", (unsigned)core.shade_calls,
+              (unsigned)gpu.shade_writes);
+        check(actors_render_load(&window.scene.renderer).walked == 0, "no beams: walked is 0");
+        check(window.scene.walked_frames == 0, "no beams: walked spread untouched");
+
+        /* With a live beam and packed words returned, only those words upload and walked is kept. */
+        core.shade_return_used = 6;
+        core.shade_return_walked = 1;
+        check(frame_with_beams(&window, 1), "frame with live beam plays");
+        check(core.shade_calls == 1 && gpu.shade_writes == 1,
+              "live beam: expected 1 shade call and write, got %u and %u", (unsigned)core.shade_calls,
+              (unsigned)gpu.shade_writes);
+        check(gpu.last_shade_write_bytes == 6 * sizeof(uint32_t), "live beam: uploaded %zu bytes, expected %zu",
+              gpu.last_shade_write_bytes, 6 * sizeof(uint32_t));
+        check(actors_render_load(&window.scene.renderer).walked == 1, "live beam: walked count carried");
+        check(window.scene.walked_frames == 1 && window.scene.walked_total == 1
+                  && window.scene.walked.fewest == 1 && window.scene.walked.most == 1,
+              "scene walked spread tracks frames with live beams");
+
+        /* Frozen beams with 0 words from core: zeroes 2 * rows headers and uploads them. */
+        core.shade_return_used = 0;
+        core.shade_return_walked = 0;
+        memset(gpu.last_shade_words, 0xff, sizeof gpu.last_shade_words);
+        check(frame_with_beams(&window, 1), "frame with frozen beam plays");
+        uint32_t expected_headers = FIRST.kinds * 2u;
+        check(gpu.shade_writes == 2 && gpu.last_shade_write_bytes == expected_headers * sizeof(uint32_t),
+              "frozen beam: uploaded %zu header bytes, expected %zu", gpu.last_shade_write_bytes,
+              (size_t)expected_headers * sizeof(uint32_t));
+        check(window.scene.walked_frames == 2 && window.scene.walked_total == 1
+                  && window.scene.walked.fewest == 0 && window.scene.walked.most == 1,
+              "scene walked spread widens across live-beam frames");
+        for (uint32_t i = 0; i < expected_headers; i++) {
+            check(gpu.last_shade_words[i] == 0, "frozen beam: header word %u not zeroed (%u)", (unsigned)i,
+                  (unsigned)gpu.last_shade_words[i]);
+        }
+    }
+    close_window(&window);
+}
+
 void actors_scene_checks(void)
 {
     a_join_of_other_content_or_slots_draws_that_server_s_actors();
@@ -719,4 +815,5 @@ void actors_scene_checks(void)
     many_joins_leak_nothing();
     a_join_that_fails_half_way_can_be_made_again();
     an_earlier_error_does_not_fail_a_join();
+    shades_upload_only_when_beams_are_live_and_zero_headers_when_core_returns_none();
 }

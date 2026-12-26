@@ -428,7 +428,7 @@ fn a_fall_over_held_ground_is_the_tick_s_only_one_and_is_counted_apart() {
     assert_eq!(after.reduced_reads, before.reduced_reads, "none against the allowance");
     assert!(after.reduced_reads_most <= u64::from(TICK_READS));
     let report = after.to_string();
-    let line = format!("{} most in a tick, {held} over held ground", after.reduced_reads_most);
+    let line = format!("against allowance ({} most in a tick), {held} over held ground", after.reduced_reads_most);
     assert!(report.contains(&line), "{line:?} in {report}");
 }
 

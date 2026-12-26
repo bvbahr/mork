@@ -1139,8 +1139,9 @@ fn viewer() {
 /// hunter, hordes of thirty-two and of a hundred and twenty-eight hunters (`hunt32`, `hunt128`),
 /// and standing again at the client's own view distance (`full8`), where R128 follows with the
 /// 120 mobs concentrated and spread (`r128.concentrated`, `r128.spread`). The roof's phases follow on worlds of their own (`roof`), one a link, each judged as a phase
-/// of the shared world is, the told wire's data limit at 256 actors (`r256`, and `r256.without` with slice/told-close's
-/// two changes off), and L512 (`l512`), followed by the dearest cut of the save (`checkpoint`) and the
+/// of the shared world is, the told wire's data limit at 256 actors (`r256`, `r256.without` with slice/told-close's
+/// two changes off, and `r256.spread` evenly placed cell by cell), and L512 (`l512`, plus the unjudged four-close-groups
+/// stress `l512.close`), followed by the dearest cut of the save (`checkpoint`) and the
 /// two-player `rtt-100` predicted-build phase (`predict_build`), each on a world of its own. Run by
 /// name: `world.sh --ignored --exact scenario::world`.
 mod scenario {
@@ -1330,8 +1331,9 @@ mod scenario {
     }
 
     /// Names one group of phases for `world` to run alone, to look into it without the half hour before it: `p256`,
-    /// or `r256` for the data limit's worlds; or `routes`, `b256` or `r256.besieged`, which only such a run takes,
-    /// each on content of its own, which a process has one of. Such a run is no measurement of the scenario.
+    /// `r256` for the data limit's worlds, `r256.spread` among them, or `l512` with `l512.close`; or `routes`, `b256`
+    /// or `r256.besieged`, which only such a run takes, each on content of its own, which a process has one of. Such a
+    /// run is no measurement of the scenario.
     const ALONE: &str = "MORK_WORLD_ALONE";
 
     fn run_alone(group: &str) {
@@ -1339,6 +1341,7 @@ mod scenario {
         match group {
             "p256" => phase("p256", || pursuit(&mut checks)),
             "r256" => data_limit(&mut checks),
+            "l512" => l512(&mut checks),
             "routes" => routes(&mut checks),
             "b256" => besieged(&mut checks),
             "r256.besieged" => besieged_downlink(&mut checks),
@@ -1433,17 +1436,44 @@ mod scenario {
     /// The mobs of the data limit: with the crowd's eight players, 256 actors in every client's interest.
     const R256_MOBS: usize = 248;
 
+    /// Seed and spawn for `r256.spread`: found by scanning terrain seeds (`1..=5_000`) across spawn columns on a
+    /// 256-voxel grid against the base content's worldgen without running servers, keeping only pairs where all
+    /// eight players spawn on gentle ground and every one of the 248 `spread_cells` holds valid standing ground
+    /// whose wander disk stays within both vertical interest bounds (`±46.0 m` at the largest 8.0 m gather margin).
+    /// Seed 1692 at (0, -256) gathers at `y = 24` across the 0.5 m gather disk (`shift` `-1..=1` on X and Z); across
+    /// all 9 possible gathered midpoints `(14 + dx, 24, -256 + dz)` it succeeds on at least 243 cells at `k = 0` and
+    /// all 248 within `k <= 8` (of 24), with worst vertical offset 32.75 m (`<= 40.0 m`). Guarded by
+    /// `r256_spread_seed_has_ground_in_every_cell`.
+    const R256_SPREAD_SEED: u64 = 1_692;
+    const R256_SPREAD_SPAWN: [i32; 2] = [0, -256];
+
+    /// Seed and spawn for `l512`: the base set's default seed breaks L512's 128-actor interest vertically (a
+    /// 30-storey building at site 1 lifts two hunters to +135 m, and valleys at sites 2 and 3 drop 7 and 5 hunters
+    /// past -48 m). Found by scanning terrain seeds at spawn (0, 0) against base content's worldgen without running
+    /// servers — filtering by surface relief and building roofs, then checking every single column (stride 1) within
+    /// ±54.0 m (±108 voxels: ±48.0 m placement plus 6.0 m wander radius) against every single column (stride 1)
+    /// within ±5.5 m (±11 voxels: 0.5 m landing plus one 30-tick pace leg) at all four sites, plus all 504 grid
+    /// hunters' exact `stand` placement. Seed `117_879_616` places all 504 hunters within 44.50 m horizontally
+    /// (`<= 48.0 m`) and within 38.0 m vertically of every pacing column, and keeps every stroll column of all four
+    /// sites within ±46.0 m vertically of every pacing column (`<= ±48.0 m` vertical interest). Guarded by
+    /// `l512_seed_holds_every_site_in_interest`.
+    const L512_SEED: u64 = 117_879_616;
+    const L512_SPAWN: [i32; 2] = [0, 0];
+
     /// The data limit of 256 actors (D-CBCY4M2MH23FPM7A), on servers of their own as the roof's worlds are: the crowd
     /// standing at the full view among 248 mobs that hunt it, placed where the sim steps them as `r128.concentrated`'s
     /// are. `r256` runs the content's told wire, and its busiest connection is held to the steady downlink's limit;
-    /// `r256.without` runs it with no player or close hunter ranked or repeated, and its figure stands beside it.
-    /// No tick figure is taken: the tick's budget is set for 128.
+    /// `r256.without` drops the near players' rank and the close repeats (keeping hunters' rank), and its figure
+    /// stands beside it;
+    /// `r256.spread` runs 248 mobs placed evenly cell by cell through player A's interest on its own server and is
+    /// held to the same steady downlink limit. No tick figure is taken: the tick's budget is set for 128.
     fn data_limit(checks: &mut Checks) {
         for (name, changed) in [("r256", true), ("r256.without", false)] {
             with_gathered_crowd(changed, |crowd| {
                 // Level ground, so that the bursts' builders have some in reach wherever the gathering left them.
                 crowd.level_gathered();
                 let mut horde = crowd.raise_horde(R256_MOBS, world::Layout::Stood);
+                crowd.check_concentrated_placement(&horde, name, checks);
                 phase(name, || crowd.hold_horde(&mut horde, world::MEASURED.hunt, name, checks));
                 // The edit bursts beside the 256, on the content's told wire: the eight players building, then with
                 // the desk at its cap too, its columns gathered and then spread. No tick figure is taken.
@@ -1471,7 +1501,7 @@ mod scenario {
         with_gathered_crowd(true, |crowd| {
             crowd.scatter();
             crowd.level_apart();
-            let horde = crowd.raise_horde(R256_MOBS, world::Layout::Stood);
+            let horde = crowd.raise_horde(R256_MOBS, world::Layout::StoodApart);
             crowd.stand_named(APART_SETTLE_TICKS, "r256.apart", checks);
             let edits = world::EditBurst {
                 name: "r256.edits.spread",
@@ -1483,6 +1513,26 @@ mod scenario {
             crowd.refill(holes);
             crowd.disperse_horde(horde, "r256.apart");
         });
+        // R256 spread: 248 hunters placed evenly cell by cell through player A's interest on its own server.
+        let spread_total = Stopwatch::start();
+        let server = world::start_world_server_over(R256_MOBS, STAGE_TICKS, |mut content| {
+            content.world.terrain_seed = R256_SPREAD_SEED;
+            content.players.spawn_x = R256_SPREAD_SPAWN[0];
+            content.players.spawn_z = R256_SPREAD_SPAWN[1];
+            content
+        });
+        let mut crowd = Crowd::start_full_view(&server, world::CROWD);
+        crowd.seat();
+        crowd.gather();
+        crowd.empty_hands();
+        let mut horde = phase("r256.spread.raise", || crowd.raise_horde(R256_MOBS, world::Layout::SpreadEven));
+        crowd.check_spread_evenness(&horde, "r256.spread", checks);
+        phase("r256.spread", || crowd.hold_horde(&mut horde, world::MEASURED.hunt, "r256.spread", checks));
+        crowd.disperse_horde(horde, "r256.spread");
+        crowd.leave();
+        drop(crowd);
+        server.stop();
+        println!("r256.spread: whole phase took {}", spread_total.wall());
     }
 
     /// The ticks a horde raised about players standing apart stands before the burst beside it: every client is then
@@ -1490,7 +1540,8 @@ mod scenario {
     const APART_SETTLE_TICKS: u64 = 150;
 
     /// Runs `run` with the data limit's crowd gathered and empty handed, on a server of its own with room for the
-    /// limit's mobs; without `changed` the told wire ranks no player or close hunter.
+    /// limit's mobs; without `changed` the told wire drops the near players' rank and the close repeats (hunters
+    /// keep their rank).
     fn with_gathered_crowd(changed: bool, run: impl FnOnce(&mut Crowd<'_>)) {
         let server = world::start_world_server_over(R256_MOBS, STAGE_TICKS, |mut content| {
             if !changed {
@@ -1513,24 +1564,104 @@ mod scenario {
     /// interest holds its own site's 126 mobs and two players (`l512`). The players pace, the mobs hunt as they
     /// will, and the figures are the 1,000 ticks' after a warm-up of 300: the reduced tier's stage beside the
     /// others (`l512.reduced.p99`), with its turns, reads, metres and longest wait.
+    ///
+    /// Once `l512`'s hunters are dispersed, the four-close-groups stress (`l512.close`) runs on the same server:
+    /// 126 hunters raised within the sim's reach of each site's two players, reported beside the others and never
+    /// judged (no `.ticks` or `.tick.cpu.*` figure and a discarded `Checks`).
     fn l512(checks: &mut Checks) {
         const WARM_UP_TICKS: u64 = 300;
         const MEASURED_TICKS: u64 = 1000;
-        let server = world::start_world_server_for(4 * world::SITE_HUNTERS, STAGE_TICKS);
+        let server = world::start_world_server_over(4 * world::SITE_HUNTERS, STAGE_TICKS, |mut content| {
+            content.world.terrain_seed = L512_SEED;
+            content.players.spawn_x = L512_SPAWN[0];
+            content.players.spawn_z = L512_SPAWN[1];
+            content
+        });
         let mut crowd = Crowd::start(&server, world::CROWD);
         crowd.seat();
         crowd.empty_hands();
         let mut sites = crowd.raise_sites();
+        crowd.check_sites_placement(&sites, "l512", checks);
         phase("l512.warm_up", || crowd.hold_sites(&mut sites, WARM_UP_TICKS, "l512.warm_up", &mut Checks::default()));
+        world::pump_current(&server, &mut crowd.players);
         server.record_stages();
         let (held, over) = measured_over(&server, "l512", || {
             crowd.hold_sites(&mut sites, MEASURED_TICKS, "l512", checks);
         });
         let log = server.take_stages().expect("kept");
         sites.horde.report_stages("l512", &log, over, held, checks);
-        crowd.leave();
-        drop(crowd);
+
+        // Four close groups (`l512.close`), unjudged: disperse `l512`'s hunters and wait out their expiry hold,
+        // then raise 126 close hunters at each site on the same server. Everything after `l512`'s own figures
+        // runs under one `catch_unwind` (taking ownership of `crowd` and `sites` so unwinding drops every client
+        // cleanly before `server.stop()`), so a panic here prints one line and never loses a judged run.
+        let close = catch_l512_close(std::panic::AssertUnwindSafe(|| {
+            let mut crowd = crowd;
+            let centres = world::level_close_centres(support::shared(), server.terrain_seed(), sites.centres());
+            let mut close = phase("l512.close.raise", || {
+                crowd.disperse_sites(sites);
+                crowd.raise_sites_close(centres)
+            });
+            phase("l512.close.warm_up", || {
+                crowd.hold_sites(&mut close, WARM_UP_TICKS, "l512.close.warm_up", &mut Checks::default());
+            });
+            world::pump_current(&server, &mut crowd.players);
+            server.record_stages();
+            let before = server.stats().last_tick();
+            phase("l512.close", || crowd.hold_sites(&mut close, MEASURED_TICKS, "l512.close", &mut Checks::default()));
+            let after = server.stats().last_tick();
+            let log = server.take_stages().expect("kept");
+            close.horde.report_unjudged_times("l512.close", &log, before + 1..=after);
+            crowd.leave();
+            drop(crowd);
+        }));
+        if let Err(why) = close {
+            let one_line = why.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join("; ");
+            println!("l512.close gave no figures: {one_line}");
+        }
         server.stop();
+    }
+
+    thread_local! {
+        /// True on the thread executing `l512.close` inside `catch_l512_close`, so `mork_core::panic_hook`'s
+        /// abort-on-panic hook lets that thread unwind into `catch_unwind` while keeping abort-on-panic active on
+        /// every server and client worker thread.
+        static UNWIND_CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Runs `run` under `std::panic::catch_unwind`, temporarily letting panics on the calling thread unwind past
+    /// `mork_core::panic_hook`'s abort hook while delegating every other thread's panic to the installed hook.
+    fn catch_l512_close(run: impl FnOnce() + std::panic::UnwindSafe) -> Result<(), String> {
+        type PanicHook = dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static;
+        struct HookGuard {
+            previous: Option<std::sync::Arc<PanicHook>>,
+        }
+        impl Drop for HookGuard {
+            fn drop(&mut self) {
+                UNWIND_CLOSE.with(|flag| flag.set(false));
+                if let Some(previous) = self.previous.take() {
+                    std::panic::set_hook(Box::new(move |info| previous(info)));
+                }
+            }
+        }
+        let previous: std::sync::Arc<PanicHook> = std::sync::Arc::from(std::panic::take_hook());
+        let fallback = std::sync::Arc::clone(&previous);
+        std::panic::set_hook(Box::new(move |info| {
+            if !UNWIND_CLOSE.with(std::cell::Cell::get) {
+                fallback(info);
+            }
+        }));
+        UNWIND_CLOSE.with(|flag| flag.set(true));
+        let _guard = HookGuard { previous: Some(previous) };
+        std::panic::catch_unwind(run).map_err(|payload| {
+            if let Some(text) = payload.downcast_ref::<&str>() {
+                (*text).to_owned()
+            } else if let Some(text) = payload.downcast_ref::<String>() {
+                text.clone()
+            } else {
+                "non-string panic".to_owned()
+            }
+        })
     }
 
     /// The shortest period content allows a periodic cut: the phase waits for its first cut, so the
@@ -1950,6 +2081,31 @@ mod scenario {
     }
 
     #[test]
+    #[allow(clippy::cast_precision_loss)] // a few hundred steps
+    fn a_body_no_deeper_in_a_wall_than_the_sim_lets_it_be_is_in_none_where_a_client_is_told_it_stands() {
+        use mork_core::actors::position::MorkPosition;
+        use mork_core::movement::SKIN;
+        use mork_core::protocol::{OFFSET_QUANTUM_METRES, told_position};
+        use support::world::besieged::depth_in;
+
+        let habitus_table = support::shared().actors().habitus_table();
+        let habitus = habitus_table.of(support::hunting_kind()).expect("the hunter's habitus");
+        // The voxel spans [4, 4.5] on each axis; the body stands at its floor's height, in the middle of its side.
+        let wall = VoxelPos::new(8, 8, 8);
+        let told = |x: f32| told_position(&MorkPosition { chunk: [0; 3], offset: [x, 4.0, 4.25] });
+        for deep in (0..=400).map(|part| SKIN * part as f32 / 400.0) {
+            for x in [4.0 - habitus.radius + deep, 4.5 + habitus.radius - deep] {
+                assert_eq!(depth_in(habitus, &told(x), wall), None, "{deep} m deep, from {x}");
+            }
+        }
+        let deep = SKIN + 2.0 * OFFSET_QUANTUM_METRES;
+        for x in [4.0 - habitus.radius + deep, 4.5 + habitus.radius - deep] {
+            let read = depth_in(habitus, &told(x), wall).expect("deeper than the sim allows");
+            assert!((read - deep).abs() < OFFSET_QUANTUM_METRES, "{read} m read of {deep}, from {x}");
+        }
+    }
+
+    #[test]
     fn an_edit_burst_that_leaves_out_more_than_one_build_in_60_is_refused() {
         let refused = |fewest: u64, applied: u64, ticked: u64| {
             let mut answered = [ticked; world::CROWD];
@@ -2010,8 +2166,406 @@ mod scenario {
         assert!(msg.contains("no Builds datagram bytes"), "{msg}");
     }
 
-    /// The figures of the run's server that only its whole life gives: what its cuts cost, and the longest any mob
-    /// waited for a check, a maximum that no phase has a share of.
+    /// Stands `habitus` on the terrain of `store` at column `(x, z)`, scanning along X up to `search` voxels
+    /// just as the server's desk and player spawn do (`mork_core::movement::stand`).
+    fn stand_on_terrain(
+        store: &mork_core::world::store::ChunkStore,
+        shared: &mork_core::content::SharedContent,
+        habitus: &mork_core::content::MorkHabitus,
+        x: i32,
+        z: i32,
+        search: i32,
+    ) -> Option<mork_core::actors::position::MorkPosition> {
+        use mork_core::movement::stand;
+        use mork_core::world::coords::{MAX_Y, MIN_Y};
+
+        let table = shared.table();
+        let solid = |block| table.solid(block);
+        for along in std::iter::once(0).chain((1..=search).flat_map(|d| [d, -d])) {
+            let mut top = |cx: i32, cz: i32, below: i32| {
+                let st = store.seed_top(cx, cz, solid);
+                let found = store.topmost_below_seeded(VoxelPos::new(cx, below, cz), st, solid);
+                if below < MAX_Y && found < st { MIN_Y - 1 } else { found }
+            };
+            let mut solid_at = |cx: i32, cy: i32, cz: i32| solid(store.voxel(VoxelPos::new(cx, cy, cz)).block());
+            if let Some(stood) = stand(habitus, x + along, z, &mut top, &mut solid_at) {
+                return Some(stood.position);
+            }
+        }
+        None
+    }
+
+    /// Matches `server/src/actors.rs::search_columns`: how many columns either side of a seat's own its spawn searches.
+    fn spawn_search_columns(spacing_voxels: i32, habitus: &mork_core::content::MorkHabitus) -> i32 {
+        let clear = 2 * mork_core::movement::reach_columns(habitus) + 1;
+        let short_of_half = spacing_voxels.unsigned_abs().saturating_sub(1) / 2;
+        if spacing_voxels == 0 { clear } else { clear.min(i32::try_from(short_of_half).expect("half an i32 fits")) }
+    }
+
+    /// Computes the crowd's spawn midpoint for `spawn` on `store`, matching `Crowd::seat` and `Crowd::midpoint`.
+    fn crowd_midpoint_on_terrain(
+        store: &mork_core::world::store::ChunkStore,
+        shared: &mork_core::content::SharedContent,
+        spawn: [i32; 2],
+    ) -> mork_core::actors::position::MorkPosition {
+        use mork_core::actors::position::MorkPosition;
+
+        let hab = shared.actors().player_habitus();
+        let search = spawn_search_columns(world::SPAWN_SPACING_VOXELS, &hab);
+        let voxels: Vec<[i32; 3]> = (0..i32::try_from(world::CROWD).expect("small"))
+            .map(|seat| {
+                let x = spawn[0] + seat * world::SPAWN_SPACING_VOXELS;
+                stand_on_terrain(store, shared, &hab, x, spawn[1], search)
+                    .unwrap_or_else(|| panic!("seat {seat} must stand at ({x}, {})", spawn[1]))
+                    .voxel()
+            })
+            .collect();
+        let lo_x = voxels.iter().map(|v| v[0]).min().expect("seats");
+        let hi_x = voxels.iter().map(|v| v[0]).max().expect("seats");
+        let lo_z = voxels.iter().map(|v| v[2]).min().expect("seats");
+        let hi_z = voxels.iter().map(|v| v[2]).max().expect("seats");
+        MorkPosition::of_voxel_centre([i32::midpoint(lo_x, hi_x), voxels[0][1], i32::midpoint(lo_z, hi_z)])
+    }
+
+    /// Guards `L512_SEED` and `L512_SPAWN` without starting a server: verifies every one of the 504 grid hunters
+    /// stands within ±48 m horizontally of its site centre, and checks every single column that any hunter placed
+    /// within ±48 m can stroll to (±54 m = ±(48 m + wander radius)) against every single column the pacing players
+    /// can stand on (within landing radius plus one pace leg of the site centre), requiring the vertical gap to stay
+    /// inside ±48 m vertical interest.
+    #[test]
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // voxels and small site indices
+    fn l512_seed_holds_every_site_in_interest() {
+        use mork_core::content::{ServerLocal, SharedContent};
+        use mork_core::movement::reach_columns;
+        use mork_core::world::store::ChunkStore;
+        use mork_core::world::worldgen::column_top;
+
+        let base = mork_test_support::content::compiled("base");
+        let shared = SharedContent::load(&base).expect("base shared");
+        let local = ServerLocal::load(&base, &shared).expect("base server");
+        let worldgen = shared.worldgen();
+        let table = shared.table();
+        let store = ChunkStore::new(L512_SEED, worldgen, table.kinds, 0);
+        let player_hab = shared.actors().player_habitus();
+        let hunter_kind = shared.actors().straight_kind().expect("base straight hunter");
+        let hunter_hab = *shared.actors().habitus_table().of(hunter_kind).expect("hunter habitus");
+        let hunter_search = 2 * reach_columns(&hunter_hab) + 1;
+        let wander_m = shared.actors().wander_table().of(hunter_kind).map_or(0.0, |w| w.radius_m);
+        let vert_m = local.server.world.interest.vertical_m as f32;
+        let half_site = world::SITE_SIDE_M / 2.0;
+        let pace_m = world::GATHER_RADIUS_M + player_hab.walk_speed * world::PACE_LEG_TICKS as f32 / TICK_HZ as f32;
+        let pace_vox = (pace_m / VOXEL_METRES).ceil() as i32;
+        let stroll_reach_vox = ((half_site + wander_m) / VOXEL_METRES).ceil() as i32;
+        let solid = |block| table.solid(block);
+
+        let midpoint = crowd_midpoint_on_terrain(&store, &shared, L512_SPAWN);
+        let cell = [world::SITE_SIDE_M / world::SITE_COLUMNS as f32, world::SITE_SIDE_M / world::SITE_ROWS as f32];
+        for (site, [sx, sz]) in world::SITE_CENTRES.into_iter().enumerate() {
+            let centre = midpoint.moved([sx, 0.0, sz]).expect("site in world");
+            let [cx, _, cz] = centre.voxel();
+            // Single stride-1 pass over every column a hunter placed within ±48 m can stroll to (±54 m), tracking
+            // both the pacing players' patch (±pace_vox, landing radius plus one 30-tick pace leg) and the full
+            // stroll square's extremes.
+            let (mut pace_lo, mut pace_hi) = (i32::MAX, i32::MIN);
+            let (mut site_lo, mut site_hi) = (i32::MAX, i32::MIN);
+            let (mut site_lo_at, mut site_hi_at) = ((cx, cz), (cx, cz));
+            for dx in -stroll_reach_vox..=stroll_reach_vox {
+                for dz in -stroll_reach_vox..=stroll_reach_vox {
+                    let top = column_top(&worldgen, L512_SEED, cx + dx, cz + dz, solid) + 1;
+                    if dx.abs() <= pace_vox && dz.abs() <= pace_vox {
+                        pace_lo = pace_lo.min(top);
+                        pace_hi = pace_hi.max(top);
+                    }
+                    if top < site_lo {
+                        site_lo = top;
+                        site_lo_at = (cx + dx, cz + dz);
+                    }
+                    if top > site_hi {
+                        site_hi = top;
+                        site_hi_at = (cx + dx, cz + dz);
+                    }
+                }
+            }
+            let above_m = (site_hi - pace_lo) as f32 * VOXEL_METRES;
+            let below_m = (pace_hi - site_lo) as f32 * VOXEL_METRES;
+            assert!(
+                above_m <= vert_m,
+                "site {site} column {site_hi_at:?} at y={site_hi} stands {above_m:.1} m above lowest pacing \
+                 y={pace_lo}, past ±{vert_m:.1} m interest",
+            );
+            assert!(
+                below_m <= vert_m,
+                "site {site} column {site_lo_at:?} at y={site_lo} lies {below_m:.1} m below highest pacing \
+                 y={pace_hi}, past ±{vert_m:.1} m interest",
+            );
+            for n in 0..world::SITE_HUNTERS {
+                let at = |share: usize, side: f32| (share as f32 + 0.5) * side - half_site;
+                let [dx, dz] = [at(n % world::SITE_COLUMNS, cell[0]), at(n / world::SITE_COLUMNS, cell[1])];
+                let pos = world::SITE_PLACE_OFFSETS
+                    .iter()
+                    .find_map(|&off| {
+                        let x = cx + ((dx + off) / VOXEL_METRES).round() as i32;
+                        let z = cz + (dz / VOXEL_METRES).round() as i32;
+                        stand_on_terrain(&store, &shared, &hunter_hab, x, z, hunter_search)
+                    })
+                    .unwrap_or_else(|| panic!("site {site} hunter {n} at ({dx:.2}, {dz:.2}) m has no standing ground"));
+                let [rx, _, rz] = centre.to(&pos);
+                let horiz = rx.abs().max(rz.abs());
+                assert!(
+                    horiz <= half_site,
+                    "site {site} hunter {n} stood {horiz:.2} m from centre, past {half_site:.1} m"
+                );
+                let [hx, hy, hz] = pos.voxel();
+                let gap_m = ((hy - pace_lo).max(pace_hi - hy)) as f32 * VOXEL_METRES;
+                assert!(
+                    gap_m <= vert_m,
+                    "site {site} hunter {n} at ({hx},{hy},{hz}) has vertical gap {gap_m:.1} m against pacing \
+                     y={pace_lo}..={pace_hi}, past ±{vert_m:.1} m interest"
+                );
+            }
+        }
+    }
+
+    /// Guards `R256_SPREAD_SEED` and `R256_SPREAD_SPAWN` without starting a server: derives every post-gather
+    /// midpoint and the largest `margin` `Crowd::gather` + `Crowd::midpoint` + `Crowd::raise_horde` can produce,
+    /// and verifies every one of the 248 `spread_cells` holds a standing candidate whose actual standing column
+    /// keeps all wander ground inside both vertical interest bounds.
+    ///
+    /// Midpoint shift derivation from code:
+    /// - `Crowd::gather` stops every player grounded with horizontal distance `<= GATHER_RADIUS_M` (0.5 m = 1 voxel)
+    ///   from `MorkPosition::of_voxel_centre([mid_x, _, mid_z])`, whose centre is `(mid + 0.5) * VOXEL_METRES`.
+    /// - Each player's voxel coordinate `floor(pos / VOXEL_METRES)` lies in `mid + shift_lo ..= mid + shift_hi`
+    ///   (`shift_lo = floor(0.5 - GATHER_RADIUS_M / VOXEL_METRES) = -1`, `shift_hi = floor(0.5 + GATHER_RADIUS_M /
+    ///   VOXEL_METRES) = +1`), and `hypot(0.35, 0.35) < 0.5` reaches all 9 pairs `(dx, dz) in -1..=1`.
+    /// - `Crowd::midpoint` computes `i32::midpoint(lo, hi)` on X and Z and takes player 0's gathered feet voxel `y0`,
+    ///   so any `(mid_x + dx, y0, mid_z + dz)` with `dx, dz in -1..=1` and `y0` any standing height in the gather
+    ///   disk can be the grid's centre.
+    /// - `Crowd::raise_horde` takes `stand = max_{player, axis} |centre.to(player)[axis]|`: horizontally at most
+    ///   `GATHER_RADIUS_M + max(|dx|, |dz|) * VOXEL_METRES` (at most 1.0 m; 0.75 m exact under `i32::midpoint`), and
+    ///   vertically `max(|lo_feet - centre_y|, |hi_feet - centre_y|)` over the gather disk's standing heights.
+    #[test]
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // metres to voxels
+    fn r256_spread_seed_has_ground_in_every_cell() {
+        use mork_core::actors::position::MorkPosition;
+        use mork_core::content::{ServerLocal, SharedContent};
+        use mork_core::movement::{SKIN, reach_columns};
+        use mork_core::world::store::ChunkStore;
+
+        let base = mork_test_support::content::compiled("base");
+        let shared = SharedContent::load(&base).expect("base shared");
+        let local = ServerLocal::load(&base, &shared).expect("base server");
+        let worldgen = shared.worldgen();
+        let table = shared.table();
+        let store = ChunkStore::new(R256_SPREAD_SEED, worldgen, table.kinds, 0);
+        let player_hab = shared.actors().player_habitus();
+        let hunter_kind = shared.actors().straight_kind().expect("base straight hunter");
+        let hunter_hab = *shared.actors().habitus_table().of(hunter_kind).expect("hunter habitus");
+        let hunter_search = 2 * reach_columns(&hunter_hab) + 1;
+        let wander_m = shared.actors().wander_table().of(hunter_kind).map_or(0.0, |w| w.radius_m);
+        let interest = local.server.world.interest;
+
+        let pre_gather = crowd_midpoint_on_terrain(&store, &shared, R256_SPREAD_SPAWN);
+        let [mid_x, _, mid_z] = pre_gather.voxel();
+        let radius_vox = world::GATHER_RADIUS_M / VOXEL_METRES;
+        let shift_lo = (0.5 - radius_vox).floor() as i32;
+        let shift_hi = (0.5 + radius_vox).floor() as i32;
+        let max_shift = shift_lo.abs().max(shift_hi.abs()) as f32;
+
+        // Standing feet heights where players can come to rest inside the gather disk.
+        let (mut gather_y_lo, mut gather_y_hi) = (i32::MAX, i32::MIN);
+        for px in shift_lo..=shift_hi {
+            for pz in shift_lo..=shift_hi {
+                if let Some(pos) = stand_on_terrain(&store, &shared, &player_hab, mid_x + px, mid_z + pz, 0) {
+                    let y = pos.voxel()[1];
+                    gather_y_lo = gather_y_lo.min(y);
+                    gather_y_hi = gather_y_hi.max(y);
+                }
+            }
+        }
+        assert!(gather_y_lo <= gather_y_hi, "gather disk at ({mid_x}, {mid_z}) has no standing ground");
+
+        let lo_feet_y = gather_y_lo as f32 * VOXEL_METRES + SKIN;
+        let hi_feet_y = gather_y_hi as f32 * VOXEL_METRES + SKIN;
+        let max_horiz_stand = world::GATHER_RADIUS_M + max_shift * VOXEL_METRES;
+        let max_vert_stand = (gather_y_lo..=gather_y_hi)
+            .map(|y0| {
+                let centre_y = (y0 as f32 + 0.5) * VOXEL_METRES;
+                (lo_feet_y - centre_y).abs().max((hi_feet_y - centre_y).abs())
+            })
+            .fold(0.0_f32, f32::max);
+        let margin = max_horiz_stand.max(max_vert_stand) + world::SPREAD_SLACK_M + wander_m;
+        let max_vert = interest.vertical_m as f32 - margin;
+        let cells = world::spread_cells_for(R256_MOBS, margin, interest.horizontal_m);
+        assert_eq!(cells.len(), R256_MOBS);
+        let mut column_tops: HashMap<(i32, i32), i32> = HashMap::new();
+
+        for dx_shift in shift_lo..=shift_hi {
+            for dz_shift in shift_lo..=shift_hi {
+                for y0 in gather_y_lo..=gather_y_hi {
+                    let centre = MorkPosition::of_voxel_centre([mid_x + dx_shift, y0, mid_z + dz_shift]);
+                    let [cx, _, cz] = centre.voxel();
+                    for (index, &cell) in cells.iter().enumerate() {
+                        let found = (0..world::SPREAD_CANDIDATES).any(|k| {
+                            let [dx, dz] = cell.candidate(k);
+                            let column =
+                                [cx + (dx / VOXEL_METRES).round() as i32, cz + (dz / VOXEL_METRES).round() as i32];
+                            let Some(pos) =
+                                stand_on_terrain(&store, &shared, &hunter_hab, column[0], column[1], hunter_search)
+                            else {
+                                return false;
+                            };
+                            let offset = centre.to(&pos);
+                            let [hx, _, hz] = pos.voxel();
+                            offset[1].abs() <= max_vert
+                                && world::spread_cell_of(&cells, offset) == Some(index)
+                                && world::ground_stays_within_with(
+                                    &centre,
+                                    [hx, hz],
+                                    (interest.vertical_m, margin, wander_m),
+                                    |x, z| {
+                                        *column_tops.entry((x, z)).or_insert_with(|| {
+                                            mork_core::world::worldgen::column_top(
+                                                &worldgen,
+                                                R256_SPREAD_SEED,
+                                                x,
+                                                z,
+                                                |block| table.solid(block),
+                                            )
+                                        })
+                                    },
+                                )
+                        });
+                        assert!(
+                            found,
+                            "r256.spread cell {index} at {:?} (side {:.2} m) has no valid standing ground within \
+                             ±{max_vert:.1} m at gathered midpoint ({cx}, {y0}, {cz}) (shift ({dx_shift}, {dz_shift}), \
+                             margin {margin:.2} m)",
+                            cell.min, cell.side
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Guards `l512.close`'s level centres on `L512_SEED` without starting a server.
+    ///
+    /// Bound derived from `Crowd::beside_players` (`(position.chunk[axis] - own.chunk[axis]).abs() <= 1`):
+    /// a vertical chunk is `EDGE` voxels (`16` voxels = `8.0 m`). Writing a player's standing height at the close
+    /// centre as `cy = c * EDGE + r` (`0 <= r < EDGE`), any hunter standing at height `y` with `|y - cy| <= EDGE`
+    /// (`±8.0 m`) satisfies `(c - 1) * EDGE <= cy - EDGE <= y <= cy + EDGE < (c + 2) * EDGE`, so
+    /// `(y.div_euclid(EDGE) - c).abs() <= 1` holds regardless of chunk-boundary alignment `r` (whereas `EDGE + 1`
+    /// voxels crosses into `c ± 2` at `r = 0` or `r = EDGE - 1`). Every column in each chosen centre's `HORDE_FAR_M`
+    /// ring must stay within `±EDGE` (`±8.0 m`, total relief `<= 2 * EDGE = 16.0 m`) of `centre_y` and within one
+    /// vertical chunk (`chunk_gap <= 1`), while each chosen centre stays within `±CLOSE_SEARCH_M` (24 m) of its site
+    /// centre so close rings remain past `interest.horizontal_m` (96 m) apart.
+    #[test]
+    #[allow(clippy::cast_precision_loss)] // EDGE = 16
+    fn l512_close_centres_stay_within_beside_players() {
+        use mork_core::content::{ServerLocal, SharedContent};
+        use mork_core::world::store::ChunkStore;
+
+        let base = mork_test_support::content::compiled("base");
+        let shared = SharedContent::load(&base).expect("base shared");
+        let local = ServerLocal::load(&base, &shared).expect("base server");
+        let store = ChunkStore::new(L512_SEED, shared.worldgen(), shared.table().kinds, 0);
+        let midpoint = crowd_midpoint_on_terrain(&store, &shared, L512_SPAWN);
+        let site_centres = world::SITE_CENTRES.map(|[sx, sz]| midpoint.moved([sx, 0.0, sz]).expect("site in world"));
+        let close_centres = world::level_close_centres(&shared, L512_SEED, site_centres);
+        let max_from_centre_vox = i32::try_from(EDGE).expect("chunk edge fits");
+        let max_from_centre_m = max_from_centre_vox as f32 * VOXEL_METRES;
+
+        for (site, (site_centre, close_centre)) in site_centres.iter().zip(&close_centres).enumerate() {
+            let [dx, _, dz] = site_centre.to(close_centre);
+            assert!(
+                dx.abs() <= world::CLOSE_SEARCH_M && dz.abs() <= world::CLOSE_SEARCH_M,
+                "site {site} close centre moved ({dx:+.1}, {dz:+.1}) m, past ±{:.1} m",
+                world::CLOSE_SEARCH_M,
+            );
+            let [cx, _, cz] = close_centre.voxel();
+            let ring = world::close_ring_at(&shared, L512_SEED, [cx, cz]);
+            assert_close_ring_within_beside_players(site, ring, max_from_centre_vox, max_from_centre_m);
+        }
+        let interest_horiz_m = local.server.world.interest.horizontal_m as f32;
+        for a in 0..close_centres.len() {
+            for b in (a + 1)..close_centres.len() {
+                let [dx, _, dz] = close_centres[a].to(&close_centres[b]);
+                let edge_gap_m = dx.abs().max(dz.abs()) - 2.0 * world::HORDE_FAR_M;
+                assert!(
+                    edge_gap_m > interest_horiz_m,
+                    "close groups {a} and {b} have ring edge gap {edge_gap_m:.1} m, not past {interest_horiz_m:.1} m \
+                     interest",
+                );
+            }
+        }
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn assert_close_ring_within_beside_players(
+        site: usize,
+        ring: world::CloseRing,
+        max_from_centre_vox: i32,
+        max_from_centre_m: f32,
+    ) {
+        let from_centre_vox = ring.max_from_centre();
+        let chunk_gap = ring.chunk_gap();
+        assert!(
+            from_centre_vox <= max_from_centre_vox && chunk_gap <= 1,
+            "site {site} close centre {:?} (y={}) has ring y={}..={} (relief {:.1} m, max {:.1} m from centre, \
+             chunk gap {chunk_gap}), past ±{max_from_centre_m:.1} m (±1 chunk) allowed by beside_players",
+            ring.column,
+            ring.centre_y,
+            ring.lowest_y,
+            ring.highest_y,
+            ring.relief() as f32 * VOXEL_METRES,
+            from_centre_vox as f32 * VOXEL_METRES,
+        );
+    }
+
+    #[test]
+    fn site_hearing_counts_only_newer_ticks_and_bounds_silence() {
+        let expected = [(1_u16, 0_u8), (2, 0)];
+        let mut hearing = world::SiteHearing::new(100);
+        // Repeating the starting tick or an older tick does not count as a sample.
+        hearing.note(100, expected.iter().copied(), &expected);
+        hearing.note(99, expected.iter().copied(), &expected);
+        assert_eq!((hearing.samples, hearing.longest_silence), (0, 0));
+
+        // Hearing a newer tick counts once; repeating that tick does not count again.
+        hearing.note(101, expected.iter().copied(), &expected);
+        hearing.note(101, expected.iter().copied(), &expected);
+        assert_eq!((hearing.samples, hearing.longest_silence, hearing.lacking, hearing.foreign), (1, 1, 0, 0));
+
+        // A gap across ticks records the silence, and finish records trailing silence to the hold's end.
+        hearing.note(120, [(1, 0)].into_iter(), &expected);
+        hearing.finish(200);
+        assert_eq!((hearing.samples, hearing.longest_silence, hearing.lacking, hearing.foreign), (2, 80, 1, 0));
+    }
+
+    #[test]
+    fn spread_cell_counting_catches_duplicates_gaps_and_outliers() {
+        let cells = vec![
+            world::Cell { min: [0.0, 0.0], side: 4.0 },
+            world::Cell { min: [4.0, 0.0], side: 4.0 },
+            world::Cell { min: [0.0, 4.0], side: 4.0 },
+        ];
+        // One hunter in each cell, with cell 1's hunter standing on the shared border x=4.0 (counted once, in cell 1)
+        // and cell 2's hunter standing on the far outer edge z=8.0.
+        let even = world::count_spread_cells(&cells, &[[2.0, 0.0, 2.0], [4.0, 0.0, 2.0], [2.0, 0.0, 8.0]]);
+        assert_eq!(even.holding_one(), 3);
+        assert_eq!((even.empty(), even.overfull(), even.outside), (0, 0, 0));
+
+        // Two hunters in cell 0 and cell 1 empty.
+        let dup = world::count_spread_cells(&cells, &[[1.0, 0.0, 1.0], [3.0, 0.0, 2.0], [2.0, 0.0, 6.0]]);
+        assert_eq!((dup.holding_one(), dup.empty(), dup.overfull(), dup.outside), (1, 1, 1, 0));
+
+        // One hunter outside every cell.
+        let out = world::count_spread_cells(&cells, &[[2.0, 0.0, 2.0], [6.0, 0.0, 2.0], [-1.0, 0.0, 2.0]]);
+        assert_eq!((out.holding_one(), out.empty(), out.overfull(), out.outside), (2, 1, 0, 1));
+    }
+
+    /// The figures of the run's server that only its whole life gives: what its cuts cost, and the longest a
+    /// standing mob waited for a due turn's reads in the reduced round, a maximum that no phase has a share of.
     fn lifetime(stats: &ServerStats) {
         cuts("run.checkpoint", stats);
         report("run.mobs.check_wait_longest", stats.mob_check_wait_longest_ticks, "ticks");
@@ -2236,6 +2790,7 @@ mod scenario {
             &content.config(),
             &support::shared().actors().habitus_table(),
             &support::shared().actors().hunt_table(),
+            &support::shared().actors().herd_table(),
             &support::shared().items().spawn_kit(),
             support::shared().payload().len(),
             // A released server's, which keeps no stages.
@@ -2257,7 +2812,8 @@ mod predicted_walk;
 /// still, so that its stream adds nothing the count does not. The window opens once that view is
 /// drawn again and the ground around every player held, and is read as the difference of the
 /// server's counters around it and judged by the budgets the measured run judges (trials.json):
-/// the sim thread's CPU on a tick and the steady send rate to the busiest player. The wall-time
+/// the sim thread's CPU on a tick, the steady send rate to the busiest player, and the busiest
+/// uplink raised to one input a tick. The wall-time
 /// counters, ticks missed and loads waited for, are what a loaded host breaks (D-XZPKTZAKR3B25SHE),
 /// so a rung that breaks on them alone is host-bound. The verdict is the run's to print, not the
 /// test's to fail: a rung that breaks is a figure, and the test fails only on what makes the
@@ -3996,6 +4552,719 @@ mod actors_pump {
             total.2 as f64 / pumps.len() as f64,
             total.2 as f64 / total.1 as f64
         );
+    }
+}
+
+/// The herd pass alone (`Sim::step_herds`) on the base content's unmodified worldgen, over six
+/// cases: quiet (64 herds, 8 players, nobody near any), looks with 504 live mobs and nobody
+/// folding, max folds in one tick (18 of 504 mobs folding with a full 64-line scan each), cold
+/// ground with spots far apart, blocked ground spending all voxel reads every tick, and every try
+/// refused before its first read with 1,024 edited chunks and 504 bodies in the world. Prints each
+/// case's thread-CPU p50, p99 and worst beside its ticks, looks, folds, tries, reads and
+/// placements, asserting each case did the work it is for and made zero allocations; times are
+/// judged on the reference machine, not here. Run alone through `scripts/world.sh`:
+/// `--ignored --exact herd_unfold::bench`.
+mod herd_unfold {
+    use mork_core::content::{
+        HerdSeed, HerdSeedPlace, HerdSeedPlacement, ServerConfig, ServerHerdsContent, SharedContent,
+    };
+    use mork_core::thread_cpu;
+    use mork_core::world::ChunkPos;
+    use mork_server::herd_bench::{
+        BlockedHerds, HerdBench, MAX_READS_PER_TICK, MAX_TRIES_PER_TICK, find_blocked_herds,
+    };
+    use mork_server::stats::HerdRefusals;
+    use mork_test_support::thread_allocations;
+    use mork_test_support::wall::percentile;
+
+    use super::*;
+
+    const WARMUP_TICKS: u32 = 64;
+    const TIMED_TICKS: u32 = 2_000;
+    const PLAYERS: usize = 8;
+    const HERDS_PER_PLAYER: usize = 8;
+    const HERDS: usize = PLAYERS * HERDS_PER_PLAYER;
+    const FOLD_MOBS: usize = 504;
+    const PRE_READ_BODIES: usize = 504;
+    const PRE_READ_EDITED_CHUNKS: usize = 1_024;
+    const QUIET_BUDGET_MS: f64 = 0.1;
+    const FOLD_BUDGET_MS: f64 = 0.2;
+    const ACTIVE_BUDGET_MS: f64 = 0.5;
+
+    /// Eight chunk-centred offsets at Chebyshev distance 140 m from a chunk-aligned player: inside
+    /// `interest (96) + unfold_margin (64) = 160 m` while staying past 96 m even at `wide_radius_m`
+    /// (32 m), and spaced >= 136 m apart so their wide disks and edited-chunk rings stay disjoint.
+    const RING_OFFSETS: [(i32, i32); HERDS_PER_PLAYER] =
+        [(-140, -140), (4, -140), (140, -140), (-140, 4), (140, 4), (-140, 140), (4, 140), (140, 140)];
+
+    /// Eight mob parking offsets 36 m from a herd's centre: strictly outside `wide_radius_m` (32 m)
+    /// so no mob overlaps any spiral spot while still sitting in adjacent chunks for outer spots.
+    const PARK_OFFSETS: [(i32, i32); 8] =
+        [(36, 0), (-36, 0), (0, 36), (0, -36), (36, 36), (-36, 36), (36, -36), (-36, -36)];
+
+    fn configure_base(content: &mut ServerConfig) {
+        content.tick_hz = 30;
+        content.capacity.players = u32::try_from(PLAYERS).expect("players fit");
+        content.capacity.actors = 512;
+        content.world.interest.horizontal_m = 96;
+        content.world.max_edited_chunks = u32::try_from(PRE_READ_EDITED_CHUNKS).expect("edited chunks fit");
+        content.world.herds = Some(ServerHerdsContent {
+            max_herds: u32::try_from(HERDS).expect("herds fit"),
+            max_members: 2048,
+            max_per_herd: 128,
+            unfold_margin_m: 64,
+            fold_margin_m: 128,
+            join_radius_m: 64,
+            near_radius_m: 8,
+            wide_radius_m: 32,
+            widen_after_s: 10,
+            fold_after_s: 60,
+            body_area_m2: 4.0,
+            edited_margin_m: 16,
+        });
+    }
+
+    fn fixed_seeds(kind: u8, folded: u32, places: &[(i32, i32)]) -> Vec<HerdSeed> {
+        places
+            .iter()
+            .map(|&(x_m, z_m)| HerdSeed {
+                kind,
+                min_count: folded,
+                max_count: folded,
+                placement: HerdSeedPlacement::Place(HerdSeedPlace { x_m, z_m }),
+            })
+            .collect()
+    }
+
+    fn refusals_since(after: HerdRefusals, before: HerdRefusals) -> HerdRefusals {
+        HerdRefusals {
+            player: after.player - before.player,
+            body: after.body - before.body,
+            changed_ground: after.changed_ground - before.changed_ground,
+            no_ground: after.no_ground - before.no_ground,
+            in_block: after.in_block - before.in_block,
+            reads: after.reads - before.reads,
+            no_slot: after.no_slot - before.no_slot,
+        }
+    }
+
+    #[allow(clippy::cast_precision_loss)] // small durations in nanoseconds
+    fn ms(duration: Duration) -> f64 {
+        duration.as_nanos() as f64 / 1_000_000.0
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn report_case(
+        name: &str,
+        budget_ms: f64,
+        ticks: u32,
+        looked: u64,
+        folded: u64,
+        tries: u64,
+        reads: u64,
+        placed: u64,
+        refused: HerdRefusals,
+        each: &mut [Duration],
+    ) {
+        each.sort_unstable();
+        let p50 = percentile(each, 0.5);
+        let p99 = percentile(each, 0.99);
+        let worst = *each.last().expect("timed ticks");
+        println!(
+            "herd-unfold bench [{}] {name} (budget p99 <= {budget_ms:.1} ms): \
+             ticks {ticks}, looked {looked}, folded {folded}, tries {tries}, reads {reads}, placed {placed}; \
+             p50 {:.3} ms ({} us), p99 {:.3} ms ({} us), worst {:.3} ms ({} us); \
+             refused player={} body={} changed={} no_ground={} in_block={} reads={} no_slot={}",
+            thread_cpu::CLOCK,
+            ms(p50),
+            p50.as_micros(),
+            ms(p99),
+            p99.as_micros(),
+            ms(worst),
+            worst.as_micros(),
+            refused.player,
+            refused.body,
+            refused.changed_ground,
+            refused.no_ground,
+            refused.in_block,
+            refused.reads,
+            refused.no_slot,
+        );
+    }
+
+    fn run_quiet(base: &std::path::Path, kind: u8) {
+        let coords: Vec<(i32, i32)> = (0..HERDS).map(|i| (i32::try_from(i).expect("fits") * 200, 2_000)).collect();
+        let seeds = fixed_seeds(kind, 32, &coords);
+        let mut bench = HerdBench::new(base, configure_base, &seeds, 11);
+        for p in 0..PLAYERS {
+            bench.spawn_player(i32::try_from(p).expect("fits") * 200, 0);
+        }
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(bench.live_actors(), PLAYERS);
+
+        for _ in 0..WARMUP_TICKS {
+            let _ = bench.step_herds();
+        }
+        let before = bench.stats().refused;
+        let mut each = Vec::with_capacity(TIMED_TICKS as usize);
+        let (mut looked, mut folded, mut tries, mut reads, mut placed, mut allocs) = (0, 0, 0, 0, 0, 0_u64);
+        for _ in 0..TIMED_TICKS {
+            let alloc_before = thread_allocations();
+            let started = thread_cpu::used();
+            let out = bench.step_herds();
+            let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+            allocs += thread_allocations() - alloc_before;
+            each.push(took);
+            looked += u64::from(out.looked);
+            folded += u64::from(out.folded);
+            tries += u64::from(out.tries);
+            reads += u64::from(out.reads);
+            placed += u64::from(out.placed);
+        }
+        let after = bench.stats();
+        let refused = refusals_since(after.refused, before);
+        report_case("quiet", QUIET_BUDGET_MS, TIMED_TICKS, looked, folded, tries, reads, placed, refused, &mut each);
+
+        assert_eq!(allocs, 0, "quiet pass must allocate nothing");
+        assert_eq!(looked, 0, "quiet pass has no live mobs to look at");
+        assert_eq!(folded, 0, "quiet pass must fold nothing");
+        assert_eq!(tries, 0, "quiet pass must try no spots");
+        assert_eq!(reads, 0, "quiet pass must read no voxels");
+        assert_eq!(placed, 0, "quiet pass must place no mobs");
+        assert_eq!(after.waiting, 0, "quiet pass must have no waiting members");
+        assert_eq!(after.unfolded, 0, "quiet pass must unfold nothing");
+    }
+
+    fn run_looks_no_fold(base: &std::path::Path, kind: u8) {
+        let coords: Vec<(i32, i32)> = (0..HERDS).map(|i| (i32::try_from(i).expect("fits") * 400, 2_000)).collect();
+        let seeds = fixed_seeds(kind, 8, &coords);
+        let mut bench = HerdBench::new(base, configure_base, &seeds, 55);
+        for p in 0..PLAYERS {
+            bench.spawn_player(i32::try_from(p).expect("fits") * 400, 0);
+        }
+        // Park all 504 live herded mobs beside the last player so every look scans all 8 players
+        // before finding one near and none ever folds, while `publish_herds` scans all 504 across
+        // all 64 herds.
+        let last_player_x = i32::try_from(PLAYERS - 1).expect("fits") * 400;
+        for m in 0..FOLD_MOBS {
+            let offset_x = i32::try_from(m % 10).expect("fits");
+            bench.spawn_herded_mob(kind, m % HERDS, last_player_x + offset_x, 20);
+        }
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(bench.live_actors(), PLAYERS + FOLD_MOBS);
+
+        for _ in 0..WARMUP_TICKS {
+            let _ = bench.step_herds();
+        }
+        let before = bench.stats().refused;
+        let mut each = Vec::with_capacity(TIMED_TICKS as usize);
+        let (mut looked, mut folded, mut tries, mut reads, mut placed, mut allocs) = (0, 0, 0, 0, 0, 0_u64);
+        for _ in 0..TIMED_TICKS {
+            let alloc_before = thread_allocations();
+            let started = thread_cpu::used();
+            let out = bench.step_herds();
+            let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+            allocs += thread_allocations() - alloc_before;
+            each.push(took);
+            looked += u64::from(out.looked);
+            folded += u64::from(out.folded);
+            tries += u64::from(out.tries);
+            reads += u64::from(out.reads);
+            placed += u64::from(out.placed);
+        }
+        let after = bench.stats();
+        let refused = refusals_since(after.refused, before);
+        report_case(
+            "looks_no_fold",
+            QUIET_BUDGET_MS,
+            TIMED_TICKS,
+            looked,
+            folded,
+            tries,
+            reads,
+            placed,
+            refused,
+            &mut each,
+        );
+
+        assert_eq!(allocs, 0, "looks_no_fold pass must allocate nothing");
+        assert!(
+            looked >= u64::from(TIMED_TICKS / 30) * u64::try_from(FOLD_MOBS).expect("fits"),
+            "looks_no_fold must look at every live mob once a second: {looked}"
+        );
+        assert_eq!(folded, 0, "looks_no_fold must fold nothing");
+        assert_eq!(tries, 0, "looks_no_fold must try no unfolding spots");
+        assert_eq!(reads, 0, "looks_no_fold must read no voxels");
+        assert_eq!(placed, 0, "looks_no_fold must place no mobs");
+        assert_eq!(after.folds.total(), 0);
+        assert_eq!(after.live, u32::try_from(FOLD_MOBS).expect("fits"));
+        assert_eq!(after.far_from_herd, u32::try_from(FOLD_MOBS).expect("fits"));
+    }
+
+    fn run_fold_max(base: &std::path::Path, kind: u8) {
+        const MAX_PER_TICK: usize = 512_usize.div_ceil(30);
+        const PREP_LOOKS: u32 = 59; // fold_after_s (60) - 1
+
+        // Put herds 0..63 far from (0, 3000) and the last line (index 63) at (0, 3000) so every
+        // folding mob misses rule 1 (own herd in 0..63) and checks every line through index 63.
+        let mut coords: Vec<(i32, i32)> =
+            (0..(HERDS - 1)).map(|i| (i32::try_from(i).expect("fits") * 200, 2_000)).collect();
+        coords.push((0, 3_000));
+        let seeds = fixed_seeds(kind, 8, &coords);
+        let mut bench = HerdBench::new(base, configure_base, &seeds, 66);
+
+        // Place players in slots 2..10 so phase 0 (slots 0, 30, 60, ..., 510) holds the full
+        // maximum of 512.div_ceil(30) = 18 live mobs.
+        let mut phase0_owners = Vec::with_capacity(MAX_PER_TICK);
+        for m in 0..2_usize {
+            let owner = m % (HERDS - 1);
+            let h = bench.spawn_herded_mob(kind, owner, 0, 3_000);
+            if h.id.is_multiple_of(30) {
+                phase0_owners.push(owner);
+                bench.set_away_looks(h, PREP_LOOKS);
+            }
+        }
+        for p in 0..PLAYERS {
+            bench.spawn_player(i32::try_from(p).expect("fits") * 200, 0);
+        }
+        for m in 2..FOLD_MOBS {
+            let owner = m % (HERDS - 1);
+            let h = bench.spawn_herded_mob(kind, owner, 0, 3_000);
+            if h.id.is_multiple_of(30) {
+                phase0_owners.push(owner);
+                bench.set_away_looks(h, PREP_LOOKS);
+            }
+        }
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(bench.live_actors(), PLAYERS + FOLD_MOBS);
+        assert_eq!(phase0_owners.len(), MAX_PER_TICK, "phase 0 must hold all {MAX_PER_TICK} max slots");
+
+        let reset_phase0 = |bench: &mut HerdBench| {
+            bench.advance_past_holds();
+            bench.set_herd_folded(HERDS - 1, 8);
+            bench.reset_look_phase();
+            for &owner in &phase0_owners {
+                let h = bench.spawn_herded_mob(kind, owner, 0, 3_000);
+                assert!(h.id.is_multiple_of(30), "respawned mob must reclaim a phase-0 slot");
+                bench.set_away_looks(h, PREP_LOOKS);
+            }
+        };
+
+        for _ in 0..WARMUP_TICKS {
+            let out = bench.step_herds();
+            assert_eq!(out.folded, u32::try_from(MAX_PER_TICK).expect("fits"));
+            reset_phase0(&mut bench);
+        }
+        let stats_before = bench.stats();
+        let mut each = Vec::with_capacity(TIMED_TICKS as usize);
+        let (mut looked, mut folded, mut tries, mut reads, mut placed, mut allocs) = (0, 0, 0, 0, 0, 0_u64);
+        for _ in 0..TIMED_TICKS {
+            let alloc_before = thread_allocations();
+            let started = thread_cpu::used();
+            let out = bench.step_herds();
+            let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+            allocs += thread_allocations() - alloc_before;
+            each.push(took);
+            looked += u64::from(out.looked);
+            folded += u64::from(out.folded);
+            tries += u64::from(out.tries);
+            reads += u64::from(out.reads);
+            placed += u64::from(out.placed);
+            reset_phase0(&mut bench);
+        }
+        let stats_after = bench.stats();
+        let refused = refusals_since(stats_after.refused, stats_before.refused);
+        report_case("fold_max", FOLD_BUDGET_MS, TIMED_TICKS, looked, folded, tries, reads, placed, refused, &mut each);
+
+        let expected = u64::from(TIMED_TICKS) * u64::try_from(MAX_PER_TICK).expect("fits");
+        assert_eq!(allocs, 0, "fold_max pass must allocate nothing");
+        assert_eq!(looked, expected, "fold_max must look at all {MAX_PER_TICK} slots every tick");
+        assert_eq!(folded, expected, "fold_max must fold all {MAX_PER_TICK} mobs every tick");
+        assert_eq!(
+            stats_after.folds.near - stats_before.folds.near,
+            expected,
+            "every fold must scan all {HERDS} lines via rule 2"
+        );
+        assert_eq!(stats_after.folds.own - stats_before.folds.own, 0);
+        assert_eq!(stats_after.folds.new_line - stats_before.folds.new_line, 0);
+        assert_eq!(tries, 0, "fold_max must try no unfolding spots");
+        assert_eq!(reads, 0, "fold_max must read no voxels");
+        assert_eq!(placed, 0, "fold_max must place no mobs");
+    }
+
+    fn setup_fold_replace(base: &std::path::Path, kind: u8, max_per_tick: usize, prep_looks: u32) -> HerdBench {
+        let fixed_herds = HERDS - max_per_tick;
+        let mut coords = Vec::with_capacity(HERDS);
+        for i in 0..fixed_herds {
+            coords.push((i32::try_from(i).expect("fits") * 200, 2_000));
+        }
+        for k in 0..max_per_tick {
+            coords.push((i32::try_from(k).expect("fits") * 200, 2_000));
+        }
+        let seeds = fixed_seeds(kind, 8, &coords);
+        let mut bench = HerdBench::new(base, configure_base, &seeds, 77);
+        for k in 0..max_per_tick {
+            bench.reset_herd_empty(fixed_herds + k, i32::try_from(k).expect("fits") * 200, 2_000);
+        }
+        // Fill slots 0..512 with players in slots 2..10 so phase 0 (0, 30, ..., 510) holds all 18
+        // sole-member mobs at `(k * 200, 3_000)` and the other 486 mobs sit on herds 0..46.
+        let (mut phase0_idx, mut filler_idx) = (0_usize, 0_usize);
+        let mut spawn_for_slot = |bench: &mut HerdBench, expected_slot: usize| {
+            let h = if expected_slot.is_multiple_of(30) {
+                let x_m = i32::try_from(phase0_idx).expect("fits") * 200;
+                let h = bench.spawn_herded_mob(kind, fixed_herds + phase0_idx, x_m, 3_000);
+                bench.set_away_looks(h, prep_looks);
+                phase0_idx += 1;
+                h
+            } else {
+                let owner = filler_idx % fixed_herds;
+                filler_idx += 1;
+                bench.spawn_herded_mob(kind, owner, 0, 3_000)
+            };
+            assert_eq!(usize::from(h.id), expected_slot, "mob must land in expected slot");
+        };
+        for slot in 0..2_usize {
+            spawn_for_slot(&mut bench, slot);
+        }
+        for p in 0..PLAYERS {
+            bench.spawn_player(i32::try_from(p).expect("fits") * 200, 0);
+        }
+        for slot in (2 + PLAYERS)..(PLAYERS + FOLD_MOBS) {
+            spawn_for_slot(&mut bench, slot);
+        }
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(bench.live_actors(), PLAYERS + FOLD_MOBS);
+        assert_eq!(phase0_idx, max_per_tick);
+        bench
+    }
+
+    fn run_fold_replace(base: &std::path::Path, kind: u8) {
+        // Dearest folding path on a full 64-line table: each of the tick's 18 phase-0 mobs is the
+        // sole member of its own line and lies farther than `join_radius_m` from every line (and
+        // from every new line opened earlier on the tick), so each scans all 64 lines, removes its
+        // emptied line, and inserts a new line.
+        const MAX_PER_TICK: usize = 512_usize.div_ceil(30);
+        const FIXED_HERDS: usize = HERDS - MAX_PER_TICK;
+        const PREP_LOOKS: u32 = 59; // fold_after_s (60) - 1
+
+        let mut bench = setup_fold_replace(base, kind, MAX_PER_TICK, PREP_LOOKS);
+        let reset_replace = |bench: &mut HerdBench| {
+            bench.advance_past_holds();
+            bench.reset_look_phase();
+            for k in 0..MAX_PER_TICK {
+                let x_m = i32::try_from(k).expect("fits") * 200;
+                bench.reset_herd_empty(FIXED_HERDS + k, x_m, 2_000);
+                let h = bench.spawn_herded_mob(kind, FIXED_HERDS + k, x_m, 3_000);
+                assert!(h.id.is_multiple_of(30), "respawned mob must reclaim a phase-0 slot");
+                bench.set_away_looks(h, PREP_LOOKS);
+            }
+        };
+
+        for _ in 0..WARMUP_TICKS {
+            let out = bench.step_herds();
+            assert_eq!(out.folded, u32::try_from(MAX_PER_TICK).expect("fits"));
+            reset_replace(&mut bench);
+        }
+        let stats_before = bench.stats();
+        let mut each = Vec::with_capacity(TIMED_TICKS as usize);
+        let (mut looked, mut folded, mut tries, mut reads, mut placed, mut allocs) = (0, 0, 0, 0, 0, 0_u64);
+        for _ in 0..TIMED_TICKS {
+            let alloc_before = thread_allocations();
+            let started = thread_cpu::used();
+            let out = bench.step_herds();
+            let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+            allocs += thread_allocations() - alloc_before;
+            each.push(took);
+            looked += u64::from(out.looked);
+            folded += u64::from(out.folded);
+            tries += u64::from(out.tries);
+            reads += u64::from(out.reads);
+            placed += u64::from(out.placed);
+            reset_replace(&mut bench);
+        }
+        let stats_after = bench.stats();
+        let refused = refusals_since(stats_after.refused, stats_before.refused);
+        report_case(
+            "fold_replace",
+            FOLD_BUDGET_MS,
+            TIMED_TICKS,
+            looked,
+            folded,
+            tries,
+            reads,
+            placed,
+            refused,
+            &mut each,
+        );
+
+        let expected = u64::from(TIMED_TICKS) * u64::try_from(MAX_PER_TICK).expect("fits");
+        assert_eq!(allocs, 0, "fold_replace pass must allocate nothing");
+        assert_eq!(looked, expected, "fold_replace must look at all {MAX_PER_TICK} slots every tick");
+        assert_eq!(folded, expected, "fold_replace must fold all {MAX_PER_TICK} mobs every tick");
+        assert_eq!(
+            stats_after.folds.new_line - stats_before.folds.new_line,
+            expected,
+            "every fold must replace its emptied line with a new line"
+        );
+        assert_eq!(stats_after.folds.own - stats_before.folds.own, 0);
+        assert_eq!(stats_after.folds.near - stats_before.folds.near, 0);
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(tries, 0, "fold_replace must try no unfolding spots");
+        assert_eq!(reads, 0, "fold_replace must read no voxels");
+        assert_eq!(placed, 0, "fold_replace must place no mobs");
+    }
+
+    fn run_cold_ground(base: &std::path::Path, kind: u8) {
+        let mut coords = Vec::with_capacity(HERDS);
+        // Interleave by player (10 km apart) so consecutive round-robin tries cross every noise cell.
+        for &(dx, dz) in &RING_OFFSETS {
+            for p in 0..PLAYERS {
+                let px = i32::try_from(p).expect("fits") * 10_000;
+                coords.push((px + dx, dz));
+            }
+        }
+        let seeds = fixed_seeds(kind, 32, &coords);
+        let mut bench = HerdBench::new(base, configure_base, &seeds, 22);
+        for p in 0..PLAYERS {
+            bench.spawn_player(i32::try_from(p).expect("fits") * 10_000, 0);
+        }
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(bench.live_actors(), PLAYERS);
+
+        for _ in 0..WARMUP_TICKS {
+            let _ = bench.step_herds();
+            bench.clear_mobs_and_holds();
+            bench.shift_z_and_refill(512, 32);
+        }
+        let before = bench.stats().refused;
+        let mut each = Vec::with_capacity(TIMED_TICKS as usize);
+        let (mut looked, mut folded, mut tries, mut reads, mut placed, mut allocs) = (0, 0, 0, 0, 0, 0_u64);
+        for _ in 0..TIMED_TICKS {
+            let alloc_before = thread_allocations();
+            let started = thread_cpu::used();
+            let out = bench.step_herds();
+            let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+            allocs += thread_allocations() - alloc_before;
+            each.push(took);
+            looked += u64::from(out.looked);
+            folded += u64::from(out.folded);
+            tries += u64::from(out.tries);
+            reads += u64::from(out.reads);
+            placed += u64::from(out.placed);
+            // Reset outside the timed span so slots stay free and every tick enters fresh 512 m cells.
+            bench.clear_mobs_and_holds();
+            bench.shift_z_and_refill(512, 32);
+        }
+        let refused = refusals_since(bench.stats().refused, before);
+        report_case(
+            "cold_ground",
+            ACTIVE_BUDGET_MS,
+            TIMED_TICKS,
+            looked,
+            folded,
+            tries,
+            reads,
+            placed,
+            refused,
+            &mut each,
+        );
+
+        assert_eq!(allocs, 0, "cold_ground pass must allocate nothing");
+        assert!(tries >= u64::from(TIMED_TICKS) * 10, "cold_ground must try many spots per tick: {tries}");
+        assert!(
+            tries < u64::from(TIMED_TICKS) * u64::from(MAX_TRIES_PER_TICK),
+            "cold_ground must be bounded by reads rather than trivial 0-read refusals: {tries}"
+        );
+        assert!(
+            reads >= u64::from(TIMED_TICKS) * 480,
+            "cold_ground must spend nearly all voxel reads each tick: {reads}"
+        );
+        assert!(placed >= tries / 2, "cold_ground must unfold mobs onto real open ground: {placed}/{tries}");
+        assert_eq!(refused.player, 0, "cold_ground spots stay past interest reach");
+        assert_eq!(refused.body, 0, "cold_ground spots stay clear of other bodies");
+        assert_eq!(refused.changed_ground, 0, "cold_ground has no edited chunks");
+        assert_eq!(refused.no_slot, 0, "cold_ground keeps free mob slots");
+    }
+
+    fn run_blocked_reads(base: &std::path::Path, kind: u8) {
+        // Every herd sits on a verified natural open-land cave-mouth patch of unmodified base
+        // worldgen so every spot runs full body + footing 3D noise reads and returns NoGround.
+        const BLOCKED_NEAR_RADIUS_M: u32 = 1;
+        let BlockedHerds { players, herds } =
+            find_blocked_herds(base, kind, PLAYERS, HERDS_PER_PLAYER, BLOCKED_NEAR_RADIUS_M, 110, 150);
+        let seeds = fixed_seeds(kind, 32, &herds);
+        let mut bench = HerdBench::new(
+            base,
+            |content| {
+                configure_base(content);
+                let cfg = content.world.herds.as_mut().expect("herds");
+                cfg.near_radius_m = BLOCKED_NEAR_RADIUS_M;
+                // Keep all timed ticks inside the verified blocked patch without widening out of it.
+                cfg.widen_after_s = 3_600;
+            },
+            &seeds,
+            33,
+        );
+        for &(px, pz) in &players {
+            bench.spawn_player(px, pz);
+        }
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(bench.live_actors(), PLAYERS);
+
+        for _ in 0..WARMUP_TICKS {
+            let _ = bench.step_herds();
+        }
+        let before = bench.stats().refused;
+        let mut each = Vec::with_capacity(TIMED_TICKS as usize);
+        let (mut looked, mut folded, mut tries, mut reads, mut placed, mut allocs) = (0, 0, 0, 0, 0, 0_u64);
+        for _ in 0..TIMED_TICKS {
+            let alloc_before = thread_allocations();
+            let started = thread_cpu::used();
+            let out = bench.step_herds();
+            let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+            allocs += thread_allocations() - alloc_before;
+            each.push(took);
+            looked += u64::from(out.looked);
+            folded += u64::from(out.folded);
+            tries += u64::from(out.tries);
+            reads += u64::from(out.reads);
+            placed += u64::from(out.placed);
+        }
+        let refused = refusals_since(bench.stats().refused, before);
+        report_case(
+            "blocked_reads",
+            ACTIVE_BUDGET_MS,
+            TIMED_TICKS,
+            looked,
+            folded,
+            tries,
+            reads,
+            placed,
+            refused,
+            &mut each,
+        );
+
+        assert_eq!(allocs, 0, "blocked_reads pass must allocate nothing");
+        assert_eq!(placed, 0, "every spot in blocked_reads must be blocked");
+        assert_eq!(
+            reads,
+            u64::from(TIMED_TICKS) * u64::from(MAX_READS_PER_TICK),
+            "blocked_reads must spend every tick's full read budget"
+        );
+        assert!(
+            tries > 0 && tries < u64::from(TIMED_TICKS) * u64::from(MAX_TRIES_PER_TICK),
+            "blocked_reads must stop on the read cap before the try cap: {tries}"
+        );
+        assert_eq!(refused.player, 0, "blocked_reads spots stay past interest reach");
+        assert_eq!(refused.body, 0, "blocked_reads has no blocking bodies");
+        assert_eq!(refused.changed_ground, 0, "blocked_reads has no edited chunks");
+        assert_eq!(refused.no_slot, 0, "blocked_reads keeps free mob slots");
+        assert!(refused.no_ground + refused.in_block > 0, "blocked_reads must refuse on real ground");
+    }
+
+    fn run_pre_read_refused(base: &std::path::Path, kind: u8) {
+        let mut coords = Vec::with_capacity(HERDS);
+        for &(dx, dz) in &RING_OFFSETS {
+            for p in 0..PLAYERS {
+                let px = i32::try_from(p).expect("fits") * 2_000;
+                coords.push((px + dx, dz));
+            }
+        }
+        let seeds = fixed_seeds(kind, 32, &coords);
+        let mut bench = HerdBench::new(base, configure_base, &seeds, 44);
+        for p in 0..PLAYERS {
+            bench.spawn_player(i32::try_from(p).expect("fits") * 2_000, 0);
+        }
+        // Populate 504 total live bodies (8 players + 496 mobs) while keeping 8 mob slots free.
+        let mut mobs_spawned = 0usize;
+        'park: for &(hx, hz) in &coords {
+            for &(ox, oz) in &PARK_OFFSETS {
+                if PLAYERS + mobs_spawned == PRE_READ_BODIES {
+                    break 'park;
+                }
+                bench.spawn_mob(kind, hx + ox, hz + oz);
+                mobs_spawned += 1;
+            }
+        }
+        // Four edited chunks around each chunk-centred herd cover its full 32 m wide disk under
+        // edited_margin_m = 16; pad with distinct distant columns to reach 1,024 edited chunks.
+        for &(hx, hz) in &coords {
+            let cx = hx.div_euclid(8);
+            let cz = hz.div_euclid(8);
+            for (step_east, step_south) in [(-2, -2), (2, -2), (-2, 2), (2, 2)] {
+                assert!(bench.ensure_edited_chunk(ChunkPos::new(cx + step_east, 0, cz + step_south)));
+            }
+        }
+        let extra = PRE_READ_EDITED_CHUNKS - bench.edited_chunks();
+        for i in 0..extra {
+            let cx = 100_000 + i32::try_from(i).expect("fits");
+            assert!(bench.ensure_edited_chunk(ChunkPos::new(cx, 0, 100_000)));
+        }
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(bench.live_actors(), PRE_READ_BODIES);
+        assert_eq!(bench.edited_chunks(), PRE_READ_EDITED_CHUNKS);
+
+        for _ in 0..WARMUP_TICKS {
+            let _ = bench.step_herds();
+        }
+        let before = bench.stats().refused;
+        let mut each = Vec::with_capacity(TIMED_TICKS as usize);
+        let (mut looked, mut folded, mut tries, mut reads, mut placed, mut allocs) = (0, 0, 0, 0, 0, 0_u64);
+        for _ in 0..TIMED_TICKS {
+            let alloc_before = thread_allocations();
+            let started = thread_cpu::used();
+            let out = bench.step_herds();
+            let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+            allocs += thread_allocations() - alloc_before;
+            each.push(took);
+            looked += u64::from(out.looked);
+            folded += u64::from(out.folded);
+            tries += u64::from(out.tries);
+            reads += u64::from(out.reads);
+            placed += u64::from(out.placed);
+        }
+        let refused = refusals_since(bench.stats().refused, before);
+        report_case(
+            "pre_read_refused",
+            ACTIVE_BUDGET_MS,
+            TIMED_TICKS,
+            looked,
+            folded,
+            tries,
+            reads,
+            placed,
+            refused,
+            &mut each,
+        );
+
+        let expected_tries = u64::from(TIMED_TICKS) * u64::from(MAX_TRIES_PER_TICK);
+        assert_eq!(allocs, 0, "pre_read_refused pass must allocate nothing");
+        assert_eq!(tries, expected_tries, "pre_read_refused must run all 64 tries every tick");
+        assert_eq!(reads, 0, "pre_read_refused must end every try before its first voxel read");
+        assert_eq!(placed, 0, "pre_read_refused must place no mobs");
+        assert_eq!(
+            refused.changed_ground, expected_tries,
+            "every try must pass player and 504-body checks and refuse on the 1,024 edited chunks"
+        );
+        assert_eq!(refused.player, 0);
+        assert_eq!(refused.body, 0);
+        assert_eq!(refused.no_slot, 0);
+    }
+
+    #[test]
+    #[ignore = "a measurement, run by name through scripts/world.sh"]
+    fn bench() {
+        let base = mork_test_support::content::compiled("base");
+        let shared = SharedContent::load(&base).expect("base shared content loads");
+        let herd_table = shared.actors().herd_table();
+        let kind = (0..=u8::MAX).find(|&k| herd_table.of(k).is_some()).expect("base content has a herding kind");
+        run_quiet(&base, kind);
+        run_looks_no_fold(&base, kind);
+        run_fold_max(&base, kind);
+        run_fold_replace(&base, kind);
+        run_cold_ground(&base, kind);
+        run_blocked_reads(&base, kind);
+        run_pre_read_refused(&base, kind);
     }
 }
 

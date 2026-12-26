@@ -32,7 +32,7 @@ use mork_core::identity::MorkContentIdentity;
 use mork_core::movement::{ActorState, Ladders, Solids};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{ActorWire, ActorsHeader};
-use mork_core::session::{self, BLOCK_ALIGNMENT, MorkSessionSpec};
+use mork_core::session::{self, BLOCK_ALIGNMENT, MorkSessionSpec, ShadeSizing};
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::day::Day;
 use mork_core::world::light::ActorLight;
@@ -453,6 +453,34 @@ impl Actors {
         self.content.as_ref().and_then(|held| held.rigs.as_ref())
     }
 
+    pub(crate) fn table(&self) -> Option<&Table<'static>> {
+        self.table.as_ref()
+    }
+
+    pub(crate) fn table_and_rigs(&self) -> Option<(&Table<'static>, &Rigs<'static>)> {
+        let rigs = self.rigs()?;
+        Some((self.table.as_ref()?, rigs))
+    }
+
+    /// The flashlight-shading buffers a session block needs for `spec` and `announcement`: none when
+    /// no actors are drawn, otherwise sized to the drawn table's slots and the largest rig's bones.
+    pub(crate) fn shade_sizing(
+        &self,
+        spec: &MorkSessionSpec,
+        announcement: &MorkAnnouncement,
+    ) -> Result<ShadeSizing, MorkResult> {
+        let held = self.content.as_ref().ok_or(MorkResult::BadState)?;
+        if held.content.identity != announcement.content {
+            return Err(MorkResult::OtherContent);
+        }
+        let Some(drawn) = Drawn::of(spec, announcement.actors)? else {
+            return Ok(ShadeSizing::NONE);
+        };
+        let rigs = self.rigs().ok_or(MorkResult::BadState)?;
+        let max_bones = u32::try_from(rigs.max_bones).map_err(|_| MorkResult::BadArgument)?;
+        Ok(ShadeSizing { actors: drawn.slots(), max_bones })
+    }
+
     /// Where the table starts in a session block, and the whole block's size. A session needs held
     /// content, actors or none, as its world reads the palette and worldgen from it; with content of
     /// another identity than the announced world's any session is an error: the client is to
@@ -467,11 +495,16 @@ impl Actors {
         if content.identity != announcement.content {
             return Err(MorkResult::OtherContent);
         }
-        let world = session::footprint(spec).ok_or(MorkResult::BadArgument)?.next_multiple_of(BLOCK_ALIGNMENT);
+        let world_only = session::footprint(spec).ok_or(MorkResult::BadArgument)?.next_multiple_of(BLOCK_ALIGNMENT);
         let Some(drawn) = Drawn::of(spec, announcement.actors)? else {
-            return Ok((world, world));
+            return Ok((world_only, world_only));
         };
         let rigs = self.rigs().ok_or(MorkResult::BadState)?;
+        let max_bones = u32::try_from(rigs.max_bones).map_err(|_| MorkResult::BadArgument)?;
+        let shade = ShadeSizing { actors: drawn.slots(), max_bones };
+        let world = session::footprint_with_shade(spec, shade)
+            .ok_or(MorkResult::BadArgument)?
+            .next_multiple_of(BLOCK_ALIGNMENT);
         let actors = Arena::measure(|arena| {
             Self::lay(arena, drawn, rigs, 1)?;
             let (slots, allowance) = (announcement.actors as usize, drawn.remotes as usize);
@@ -718,6 +751,13 @@ impl Actors {
     /// it rises up a step (`Remotes::own_step_lag`); 0 with no table to show it in.
     pub fn own_step_lag(&self) -> f32 {
         self.remotes.as_ref().map_or(0.0, Remotes::own_step_lag)
+    }
+
+    /// Blocks have been put down in the world held as often as the replica's `placed_epoch` says (`Remotes::placed_at`).
+    pub fn placed_at(&mut self, epoch: u64) {
+        if let Some(remotes) = &mut self.remotes {
+            remotes.placed_at(epoch);
+        }
     }
 
     /// Draws each actor the server told of by the light its body stands in (`Remotes::light`).

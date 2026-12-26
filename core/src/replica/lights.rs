@@ -32,7 +32,7 @@ use crate::clock;
 use crate::content::{LightContent, LightShape, MorkHabitus};
 use crate::movement::ActorState;
 use crate::session::MERGED_BUFFER;
-use crate::session::{LIGHT_SLOTS, LightJob, MAX_CONE_JOBS_OUT, NO_SLOT, SlotState, Task};
+use crate::session::{BEAM_BUFFERS, LIGHT_SLOTS, LightJob, MAX_CONE_JOBS_OUT, NO_SLOT, SlotState, Task};
 use crate::world::cone::Beam;
 use crate::world::light::{
     ACTOR_BOX_CHUNKS, ACTOR_BOX_CHUNKS_A_SIDE, ACTOR_BOX_COLUMNS, ACTOR_BOX_SIDE, ActorLight, Body,
@@ -43,6 +43,7 @@ use crate::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use super::Replica;
 use super::beams::{BeamLight, BeamSlot, ConeOut};
+use super::shade::ShadeSlot;
 
 /// What the client says of one actor of the server's frame, which its slot is lit from.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -138,6 +139,13 @@ pub(super) struct LightSlot {
     merged_corner: Option<VoxelPos>,
     /// The beam of the cone light its actor wields (`replica::beams`).
     pub(super) beam: BeamSlot,
+    /// Counts the distinct beams this light slot has held: bumped when a beam is put away or when
+    /// the light slot is withdrawn, so a late shade result never attaches to a later beam.
+    pub(super) beam_life: u32,
+    /// In-flight shade jobs reading each beam opacity-box buffer of this slot (`0..BEAM_BUFFERS`).
+    pub(super) beam_pins: [u16; BEAM_BUFFERS as usize],
+    /// Limb-by-limb flashlight shading state for this light slot (`replica::shade`).
+    pub(super) shade: ShadeSlot,
 }
 
 /// The light slots' share of the replica, beside its tables.
@@ -465,16 +473,35 @@ impl Replica {
         }
         let slot = &mut self.tables.lights[at];
         let had = slot.carried.is_some() || slot.beam.published.is_some();
+        let light_id = u32::try_from(at).expect("light slots are few");
         if slot.job.is_some() {
-            self.api.cancel(Task::Light(u32::try_from(at).expect("light slots are few")));
+            self.api.cancel(Task::Light(light_id));
+        }
+        if slot.shade.in_flight.is_some() {
+            self.api.cancel(Task::Shade(light_id));
         }
         let tenancy = slot.tenancy.wrapping_add(1);
+        let beam_life = slot.beam_life.wrapping_add(1);
+        let beam_pins = slot.beam_pins;
+        let shade_in_flight = slot.shade.in_flight;
         // What it merged is merged again when the change of its withdrawal is.
         let (drawn_by, merges) = (slot.drawn_by, slot.merges);
-        *slot =
-            LightSlot { job: slot.job, tenancy, changed_at: slot.changed_at, drawn_by, merges, ..LightSlot::default() };
+        *slot = LightSlot {
+            job: slot.job,
+            tenancy,
+            beam_life,
+            beam_pins,
+            shade: ShadeSlot { due: false, published: None, in_flight: shade_in_flight },
+            changed_at: slot.changed_at,
+            drawn_by,
+            merges,
+            ..LightSlot::default()
+        };
         if had {
             self.light_changed(at);
+        }
+        if self.shade.has_poses && !self.has_live_beam() {
+            self.shade.snap_dirty = true;
         }
     }
 

@@ -32,5 +32,5 @@ prefix_with_name = true
 # names their type; the start failures are the client's to name, so none does either, and the keys the
 # walk holds are the client's table's, which content keeps clear of.
 include = ["MorkTiming", "MorkViewSetting", "MorkProfileCause", "MorkStartFailure", "MorkHeldKey"]
-# The core's own, which cbindgen sees through parse_deps, though no C signature names it.
-exclude = ["TopsChanged"]
+# The core's own, which cbindgen sees through parse_deps, though no C signature names them.
+exclude = ["TopsChanged", "ShadeSizing"]

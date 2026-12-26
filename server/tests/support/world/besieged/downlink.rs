@@ -326,7 +326,7 @@ impl<'a> Gathered<'a> {
     }
 
     /// `Besieged::buried` of the one ring's `hunters`.
-    fn buried(&mut self, hunters: &[MorkPosition]) -> Option<usize> {
+    fn buried(&mut self, hunters: &[MorkPosition]) -> Option<Vec<f32>> {
         let sites = std::array::from_fn(|site| if site == 0 { hunters.to_vec() } else { Vec::new() });
         self.siege.buried(&sites)
     }
@@ -485,12 +485,7 @@ impl<'a> Gathered<'a> {
             checks.check(NAME, inside == 0, || format!("{inside} hunters ended inside the ring: the run is void"));
             self.siege.deepest[0] = self.siege.deepest[0].max(depth);
         }
-        for (when, buried) in [("start", self.siege.buried_at_start), ("end", buried_at_end)] {
-            if let Some(buried) = buried {
-                checks.check(NAME, buried == 0, || format!("{buried} hunters were inside a wall at the {when}"));
-                report(&format!("{NAME}.buried.{when}"), buried as u64, "hunters");
-            }
-        }
+        check_buried(NAME, self.siege.buried_at_start.as_deref(), buried_at_end.as_deref(), checks);
         checks.check(NAME, self.unreached.is_none(), || {
             let (client, swings) = self.unreached.expect("unreached");
             format!(

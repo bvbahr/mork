@@ -18,7 +18,7 @@ use crate::content::{MAX_INPUT_LEAD_TICKS, MAX_PREDICTED_BUILDS, MorkHabitus};
 use crate::held::{Held, applied_at};
 use crate::movement::{Action, ActorState, Ladders, MoveInput, Solids, step};
 use crate::protocol::{BuildOutcome, ChunkEntry, OFFSET_QUANTUM_METRES, told_position};
-use crate::replica::{ChunkHeld, Collision, Replica};
+use crate::replica::{ChunkCollision, ChunkHeld, Collision, Replica};
 use crate::world::block::{Facing, MorkBlockTable};
 use crate::world::voxel::Voxel;
 use crate::world::{ChunkPos, VoxelPos};
@@ -231,11 +231,13 @@ pub struct ReplicaTerrain<'a, C> {
     table: &'a MorkBlockTable,
     crowd: &'a C,
     gap: Cell<bool>,
+    /// The chunk read last: a walk asks many voxels of one, and the replica borrowed cannot change under it.
+    last: Cell<Option<ChunkCollision<'a>>>,
 }
 
 impl<'a, C: Crowd> ReplicaTerrain<'a, C> {
     pub fn new(replica: &'a Replica, table: &'a MorkBlockTable, crowd: &'a C) -> Self {
-        Self { replica, table, crowd, gap: Cell::new(false) }
+        Self { replica, table, crowd, gap: Cell::new(false), last: Cell::new(None) }
     }
 }
 
@@ -281,7 +283,11 @@ impl<C: Crowd> Terrain for ReplicaTerrain<'_, C> {
     }
 
     fn collision(&self, at: VoxelPos) -> Collision {
-        self.replica.collision(at)
+        let chunk = at.chunk();
+        let of =
+            self.last.get().filter(|last| last.chunk == chunk).unwrap_or_else(|| self.replica.chunk_collision(chunk));
+        self.last.set(Some(of));
+        self.replica.collision_in(&of, at)
     }
 
     fn voxel(&self, at: VoxelPos) -> Option<Voxel> {
@@ -672,9 +678,9 @@ impl Predictor {
     }
 
     /// What a player looking along `look` aims at, with an actor of `habitus`: from where the server will be
-    /// told the player stands at the horizon, in the world the entries that write make with `terrain`, which
-    /// is what is drawn. While the server's pose is shown (or the replay is fenced) there is no horizon, and
-    /// the aim is from `server_pose`.
+    /// told the player stands at the horizon, in the world the entries that write make with `terrain` (aim,
+    /// replay collision and the drawn overlay each read the replica by rules of their own). While the server's
+    /// pose is shown (or the replay is fenced) there is no horizon, and the aim is from `server_pose`.
     pub fn aim<T: Terrain>(
         &self,
         habitus: &MorkHabitus,

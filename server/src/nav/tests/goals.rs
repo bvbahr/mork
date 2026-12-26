@@ -13,11 +13,62 @@ use super::{GROUND, habitus_of, zombie, zombie_class};
 use crate::actors::ActorHandle;
 use crate::nav::{BodyClass, CellRef, Held, Places, Plan, Routes, Want};
 
+/// Voxel solidity over a `Land`'s grid: a dense bitset inside the unshifted box and a map outside it.
+pub(super) struct Edits {
+    dims: [i32; 3],
+    bits: Vec<u8>,
+    extra: BTreeMap<[i32; 3], bool>,
+}
+
+impl Edits {
+    fn of(extent: [i32; 3]) -> Self {
+        let dims = extent.map(|n| n * 16);
+        let voxels = usize::try_from(dims[0] * dims[1] * dims[2]).expect("a test grid");
+        let mut bits = vec![0u8; voxels.div_ceil(8)];
+        let solid_layers = GROUND.clamp(0, dims[1]);
+        let solid_voxels = usize::try_from(solid_layers * dims[2] * dims[0]).expect("a test grid");
+        bits[..solid_voxels / 8].fill(0xFF);
+        Self { dims, bits, extra: BTreeMap::new() }
+    }
+
+    fn index(&self, voxel: [i32; 3]) -> Option<usize> {
+        let [dx, dy, dz] = self.dims;
+        if (0..dx).contains(&voxel[0]) && (0..dy).contains(&voxel[1]) && (0..dz).contains(&voxel[2]) {
+            usize::try_from((voxel[1] * dz + voxel[2]) * dx + voxel[0]).ok()
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn insert(&mut self, voxel: [i32; 3], solid: bool) {
+        if let Some(index) = self.index(voxel) {
+            let mask = 1u8 << (index & 7);
+            if solid {
+                self.bits[index >> 3] |= mask;
+            } else {
+                self.bits[index >> 3] &= !mask;
+            }
+        } else {
+            self.extra.insert(voxel, solid);
+        }
+    }
+
+    fn solid(&self, voxel: [i32; 3]) -> bool {
+        if let Some(index) = self.index(voxel) {
+            (self.bits[index >> 3] >> (index & 7)) & 1 != 0
+        } else {
+            self.extra.get(&voxel).copied().unwrap_or(voxel[1] < GROUND)
+        }
+    }
+}
+
 /// Ground solid below `GROUND` with voxels changed by edits, over the chunks held: what is not held is solid, as
 /// residency has it.
 pub(super) struct Land {
+    extent: [i32; 3],
+    origin_x: i32,
     pub(super) places: Vec<Option<ChunkPos>>,
-    pub(super) edits: BTreeMap<[i32; 3], bool>,
+    pub(super) edits: Edits,
 }
 
 impl Land {
@@ -31,7 +82,15 @@ impl Land {
                 }
             }
         }
-        Self { places, edits: BTreeMap::new() }
+        Self { extent, origin_x: 0, places, edits: Edits::of(extent) }
+    }
+
+    /// Shifts every held chunk along `x` by `delta`.
+    pub(super) fn shift_x(&mut self, delta: i32) {
+        self.origin_x += delta;
+        for chunk in self.places.iter_mut().flatten() {
+            chunk.x += delta;
+        }
     }
 
     /// Gives up `chunk`, and returns the place it held.
@@ -45,7 +104,7 @@ impl Land {
 impl Solids for Land {
     fn solid(&self, voxel: [i32; 3]) -> bool {
         let chunk = ChunkPos::new(voxel[0] >> 4, voxel[1] >> 4, voxel[2] >> 4);
-        self.slot(chunk).is_none() || self.edits.get(&voxel).copied().unwrap_or(voxel[1] < GROUND)
+        self.slot(chunk).is_none() || self.edits.solid(voxel)
     }
 }
 
@@ -57,7 +116,14 @@ impl Ladders for Land {
 
 impl Places for Land {
     fn slot(&self, chunk: ChunkPos) -> Option<usize> {
-        self.places.iter().position(|&held| held == Some(chunk))
+        let [ex, ey, ez] = self.extent;
+        let x = chunk.x.checked_sub(self.origin_x)?;
+        if (0..ex).contains(&x) && (0..ey).contains(&chunk.y) && (0..ez).contains(&chunk.z) {
+            let at = usize::try_from((chunk.y * ez + chunk.z) * ex + x).ok()?;
+            (self.places[at] == Some(chunk)).then_some(at)
+        } else {
+            None
+        }
     }
 }
 

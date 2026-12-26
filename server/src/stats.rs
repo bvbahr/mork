@@ -172,6 +172,91 @@ pub struct SpacingStats {
     pub spared: u64,
 }
 
+/// Unfolding spot tries refused, each reason counted apart since the server started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HerdRefusals {
+    /// Spot lay within or on the edge of a player's horizontal reach.
+    pub player: u64,
+    /// Spot overlapped another actor's horizontal footprint.
+    pub body: u64,
+    /// Spot lay within `edited_margin_m` of an edited chunk.
+    pub changed_ground: u64,
+    /// Spot overlapped nothing solid, and nothing bore the body.
+    pub no_ground: u64,
+    /// A solid block overlapped the body at the generator's ground height.
+    pub in_block: u64,
+    /// The ground check asked for more than the per-spot voxel read limit.
+    pub reads: u64,
+    /// No free actor or mob slot was available (including despawn-held slots).
+    pub no_slot: u64,
+}
+
+/// Members folded into a herd since the server started, split by where they went.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HerdFolds {
+    /// Folded back into their own herd.
+    pub own: u64,
+    /// Folded into another herd of their kind within `join_radius_m`.
+    pub near: u64,
+    /// Began a new herd line of their own.
+    pub new_line: u64,
+}
+
+impl HerdFolds {
+    /// Total members folded since the server started.
+    pub const fn total(self) -> u64 {
+        self.own + self.near + self.new_line
+    }
+}
+
+/// Live mobs currently away for at least `fold_after_s` looks that could not fold, split by what
+/// prevented folding.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HerdStayedLive {
+    /// Could not fold because no nearby herd had room and no line in `max_herds` was free.
+    pub no_line: u32,
+    /// Unherded mob that could not fold because `max_members` had no room.
+    pub no_room: u32,
+}
+
+impl HerdStayedLive {
+    /// Total live mobs currently away long enough that stayed live.
+    pub const fn total(self) -> u32 {
+        self.no_line + self.no_room
+    }
+}
+
+/// How many herds stand in the table, what is folded, live and waiting, and what unfolding and
+/// folding have done since the server started. All zero where no kind takes part in herds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HerdStats {
+    /// Active lines in the herd table.
+    pub herds: u32,
+    /// Members currently folded across all active herds.
+    pub folded: u32,
+    /// Live mobs currently belonging to a herd.
+    pub live: u32,
+    /// Live herded mobs farther than `join_radius_m` from their herd's place, as of the tick's
+    /// herd pass (before mobs step).
+    pub far_from_herd: u32,
+    /// Folded members currently in herds within unfolding reach of a player.
+    pub waiting: u32,
+    /// Active herds currently within unfolding reach of a player with folded members.
+    pub waiting_herds: u32,
+    /// Longest unfolding wait observed on any herd since the server started, in ticks.
+    pub longest_wait_ticks: u64,
+    /// Members unfolded into live mobs since the server started.
+    pub unfolded: u64,
+    /// Of `unfolded`, those placed farther than `near_radius_m` from their herd's place.
+    pub unfolded_wide: u64,
+    /// Unfolding tries refused, counted apart by reason.
+    pub refused: HerdRefusals,
+    /// Members folded into a herd since the server started, by destination.
+    pub folds: HerdFolds,
+    /// Live mobs currently away long enough that could not fold, by reason.
+    pub stayed_live: HerdStayedLive,
+}
+
 /// Where a mob stands on a tick (`sim::states`). A hunter of the full tier is in the first of the seven states that
 /// fits, in the order they are listed; the others are counted apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,8 +272,8 @@ pub enum MobState {
     AtEmptyPlace,
     /// Getting nowhere, with an obstruction.
     Blocked,
-    /// Getting nowhere, with none.
-    HeldByPack,
+    /// Getting nowhere, with no block in its way.
+    StuckUnobstructed,
     OnItsWay,
     /// A hunter of the reduced tier.
     Far,
@@ -202,7 +287,7 @@ impl MobState {
         Self::AtPlayer,
         Self::AtEmptyPlace,
         Self::Blocked,
-        Self::HeldByPack,
+        Self::StuckUnobstructed,
         Self::OnItsWay,
         Self::Far,
         Self::WithoutTarget,
@@ -215,7 +300,7 @@ impl MobState {
             Self::AtPlayer => "at_player",
             Self::AtEmptyPlace => "at_empty_place",
             Self::Blocked => "blocked",
-            Self::HeldByPack => "held_by_pack",
+            Self::StuckUnobstructed => "stuck_unobstructed",
             Self::OnItsWay => "on_its_way",
             Self::Far => "far",
             Self::WithoutTarget => "without_target",
@@ -360,20 +445,21 @@ pub struct ServerStats {
     pub inputs_late: u64,
     /// Ticks a player stood still for want of the chunks around it: its residency was behind.
     pub steps_stalled: u64,
-    /// Ticks a mob within the sim's reach of the players stood still because the ground its step reads
-    /// was not held yet, counted apart from players' stalls.
+    /// Ticks a mob within the sim's reach of the players lacked a full step because the ground its step reads
+    /// was not held yet (it may still have walked on the reduced tier), counted apart from players' stalls.
     pub mobs_waiting: u64,
-    /// Ticks a mob stood still because what its step reads was not all within the sim's reach of a
-    /// player, so nothing was to be done on it.
+    /// Ticks a mob lacked a full step because what its step reads was not all within the sim's reach of a
+    /// player (it may still have walked on the reduced tier).
     pub mobs_unwanted: u64,
     /// The most ticks in a row any mob has waited for its ground.
     pub mob_wait_longest_ticks: u64,
     /// Ticks a mob held a target, seen or walked to where it was last seen, counted over the mobs.
     pub mobs_hunting: u64,
-    /// Voxels the reduced tier read, counted against its allowance, and the most it read in a tick.
+    /// Voxels the reduced tier read against its allowance, and the most charged to it in a tick
+    /// (leaving out reads over held ground).
     pub reduced_reads: u64,
     pub reduced_reads_most: u64,
-    /// Voxels it read of held chunks for falls past a tick's allowance, which no allowance counts.
+    /// Voxels it read of held chunks for falls and checks past a tick's allowance, which no allowance counts.
     pub reduced_held_reads: u64,
     /// Turns the reduced tier served, and the millimetres its mobs walked.
     pub reduced_turns: u64,
@@ -384,10 +470,13 @@ pub struct ServerStats {
     /// Checks of a reduced mob's place that gave it back to the full tier, and those that did not.
     pub mob_promotions: u64,
     pub mob_promotions_held_back: u64,
-    /// The longest a mob has waited for a check it was due, in ticks.
+    /// The longest a standing mob has waited for a due turn's reads in the reduced round, in ticks
+    /// (most turns only clear a way; standing mobs waiting for ground to be held, and falls, are not
+    /// counted).
     pub mob_check_wait_longest_ticks: u64,
-    /// Each tick's longest such wait, a tick as a microsecond: the `max` of what came between two readings is that
-    /// span's longest, exact below 64 ticks.
+    /// Each tick's longest wait of a standing mob for a due turn's reads in the reduced round (not
+    /// waits for ground to be held, nor falls), a tick as a microsecond: the `max` of what came
+    /// between two readings is that span's longest, exact below 64 ticks.
     pub mob_check_waits: Distribution,
     /// Completed ticks with at least one mob that has sight in the table, and successful target light
     /// evaluations, read from one atomic word. A mob without sight takes no look, so it moves neither.
@@ -402,6 +491,8 @@ pub struct ServerStats {
     pub spacing: SpacingStats,
     /// Where the mobs have stood.
     pub mob_states: MobStates,
+    /// Herds standing in the table, folded members, and live members belonging to a herd.
+    pub herds: HerdStats,
     /// Noises players made, and what the mobs that heard them did.
     pub noises_made: u64,
     pub noises_heard: u64,
@@ -509,15 +600,15 @@ impl ServerStats {
         )?;
         writeln!(
             f,
-            "reduced: {} voxels read, {} most in a tick, {} over held ground, {} fall mob-ticks, {} waited",
+            "reduced: {} voxels read against allowance ({} most in a tick), {} over held ground, {} fall mob-ticks, {} waited",
             self.reduced_reads, self.reduced_reads_most, self.reduced_held_reads, self.mob_falls, self.mob_fall_waits,
         )?;
-        writeln!(f, "reduced: {} turns, {} mm walked", self.reduced_turns, self.reduced_walked_mm)?;
         writeln!(
             f,
-            "promotions: {} moved, {} held back, longest wait {} ticks",
-            self.mob_promotions, self.mob_promotions_held_back, self.mob_check_wait_longest_ticks,
+            "reduced: {} turns, {} mm walked, longest wait for a turn's reads {} ticks",
+            self.reduced_turns, self.reduced_walked_mm, self.mob_check_wait_longest_ticks,
         )?;
+        writeln!(f, "promotions: {} moved, {} held back", self.mob_promotions, self.mob_promotions_held_back)?;
         writeln!(
             f,
             "hearing: noises made {} heard {} (targets re-acquired {}, mobs woken {})",
@@ -551,6 +642,7 @@ impl ServerStats {
             nav.followers_missed,
         )?;
         writeln!(f, "spacing: candidates read {} spared {}", self.spacing.candidates, self.spacing.spared)?;
+        self.fmt_herds(f)?;
         write!(f, "mob ticks by state:")?;
         for state in MobState::ALL {
             write!(f, " {} {}", state.name(), self.mob_states.of(state))?;
@@ -567,6 +659,43 @@ impl ServerStats {
             self.actors_exhausted,
             self.actors_shed,
             self.actors_repeated
+        )
+    }
+
+    /// Herd table counts, unfolding refusals and folding totals, as the stop's line gives them.
+    fn fmt_herds(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let h = &self.herds;
+        let r = &h.refused;
+        let fl = &h.folds;
+        let sl = &h.stayed_live;
+        writeln!(
+            f,
+            "herds: {} lines, {} folded, {} live ({} far); waiting {} ({} lines), longest wait {} ticks; \
+             unfolded {} ({} wide); refused: player {} body {} changed {} no ground {} in block {} reads {} \
+             no slot {}; folded {} (own {} near {} new {}); stayed live {} (no line {} no room {})",
+            h.herds,
+            h.folded,
+            h.live,
+            h.far_from_herd,
+            h.waiting,
+            h.waiting_herds,
+            h.longest_wait_ticks,
+            h.unfolded,
+            h.unfolded_wide,
+            r.player,
+            r.body,
+            r.changed_ground,
+            r.no_ground,
+            r.in_block,
+            r.reads,
+            r.no_slot,
+            fl.total(),
+            fl.own,
+            fl.near,
+            fl.new_line,
+            sl.total(),
+            sl.no_line,
+            sl.no_room,
         )
     }
 }
@@ -645,6 +774,8 @@ pub(crate) struct Counters {
     mobs_woken_by_hearing: AtomicU64,
     /// Under one lock, so that a snapshot's three are of one tick.
     pursuit: Mutex<(NavStats, SpacingStats, MobStates)>,
+    /// Under one lock, so that a snapshot's three herd figures move together.
+    herds: Mutex<HerdStats>,
     /// The number of the recording of stages, odd while one is under way: read once a tick without the lock, and
     /// written only under it.
     recording: AtomicU64,
@@ -740,6 +871,7 @@ impl Default for Counters {
             targets_reacquired_by_hearing: AtomicU64::default(),
             mobs_woken_by_hearing: AtomicU64::default(),
             pursuit: Mutex::default(),
+            herds: Mutex::default(),
             recording: AtomicU64::default(),
             stages: Mutex::default(),
             told: Mutex::default(),
@@ -890,7 +1022,8 @@ impl Counters {
     }
 
     /// The checks of the reduced tier's round of a tick: the mobs it gave back to the full tier, those it did not,
-    /// and the longest any candidate of the round has waited.
+    /// and the longest a standing mob waited for a due turn's reads in the round (excluding waits for ground to be
+    /// held).
     pub(crate) fn reduced_checked(&self, moved: u64, held_back: u64, longest_wait: u64) {
         self.mob_promotions.fetch_add(moved, Relaxed);
         self.mob_promotions_held_back.fetch_add(held_back, Relaxed);
@@ -939,6 +1072,11 @@ impl Counters {
     /// all at once: a reader bounds the one's counts by another's tick.
     pub(crate) fn publish_pursuit(&self, nav: NavStats, spacing: SpacingStats, mob_states: MobStates) {
         *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner) = (nav, spacing, mob_states);
+    }
+
+    /// Publishes the herd table's line, folded, and live-member counts together.
+    pub(crate) fn publish_herds(&self, herds: HerdStats) {
+        *self.herds.lock().unwrap_or_else(PoisonError::into_inner) = herds;
     }
 
     /// Counters with `log`'s room for the stages of ticks.
@@ -1172,20 +1310,22 @@ impl Counters {
             .sum()
     }
 
-    /// What the sim publishes whole under a lock: the actors told, and what navigation, the pack's push and the
-    /// mobs' states have come to.
-    fn published_whole(&self) -> (Tally, (NavStats, SpacingStats, MobStates)) {
+    /// What the sim publishes whole under a lock: the actors told, navigation/pack/mob states, and herd counts.
+    fn published_whole(&self) -> (Tally, (NavStats, SpacingStats, MobStates), HerdStats) {
         let told = *self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        (told, *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner))
+        let pursuit = *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner);
+        let herds = *self.herds.lock().unwrap_or_else(PoisonError::into_inner);
+        (told, pursuit, herds)
     }
 
     fn edits_by_cause(&self) -> [u64; CAUSES] {
         std::array::from_fn(|at| self.edits_by_cause[at].load(Relaxed))
     }
 
+    #[allow(clippy::too_many_lines)] // one line per ServerStats field
     pub(crate) fn snapshot(&self, link: MorkLinkStats, seated: Vec<(Fingerprint, Traffic)>) -> ServerStats {
         let (players, connections) = seated.into_iter().unzip();
-        let (told, (nav, spacing, mob_states)) = self.published_whole();
+        let (told, (nav, spacing, mob_states), herds) = self.published_whole();
         // Sampled once, so that the total is the causes' sum while the sim counts on.
         let edits_by_cause = self.edits_by_cause();
         ServerStats {
@@ -1234,6 +1374,7 @@ impl Counters {
             nav,
             spacing,
             mob_states,
+            herds,
             actors_in_interest: told.in_interest,
             actors_told: told.told,
             actors_client_ticks: told.client_ticks,

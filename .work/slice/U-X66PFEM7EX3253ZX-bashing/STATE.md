@@ -67,5 +67,5 @@ Out: zombies hurting players, noise from bashing (only players make noise, D-TDB
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: when the new zombie's entry lands (task/moving-zombie, body about 1.5 m and eyes about 1.3 m, the owner, 2026-12-25), a passage is three blocks high and not four, so a wall holds about a quarter less long, and the highest floor it opens is 0.3 m lower: B256, R256, the hunts and the door courses run again, and the owner looks at bashing's numbers again
-- [ ] backlog: a player who stands on a ladder's top over an open hatch cannot be reached from below, though the ladder is within reach: `between` (server/src/sim/states.rs, branch task/bash-above) offers only solid voxels above the head, and a ladder's top bears a body without being solid. Whoever builds a ladder can use it. The top would have to count as a block from below as it does from above (mork-looks-1's review of the buildings, 2026-12-25; read and confirmed in the code, not played)
+- [x] backlog: the runs and the owner's look again once the new, shorter zombie's entry lands (B-5WSM3P42TZWRMOOM)
+- [x] backlog: a player on a ladder's top over an open hatch is out of reach from below (B-75QK3F4DMGJOBXGW)

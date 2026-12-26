@@ -121,11 +121,11 @@ fn body_reads(habitus: &MorkHabitus, tick_hz: u32) -> BodyReads {
     }
 }
 
-/// The box around a mob's feet that its step can read, in metres: what its ground has to be held in before
+/// The box around a mob's feet that moving can read, in metres: what its ground has to be held in before
 /// it may be stepped. It takes a body of the kind wherever it stands, moving as fast as its habitus lets it
-/// (`movement::held_to_speeds`), and every way a mob's tick reads the world: the step itself, the jump probe
-/// and, for a kind that climbs, the ladder's. Where the content has a ramp, the blocks the slope under the
-/// farthest voxel is worked out from are in it too.
+/// (`movement::held_to_speeds`), for the step itself, the jump probe and, for a kind that climbs, the ladder's
+/// (obstruction checks read outside it). Where the content has a ramp, the blocks the slope under the farthest
+/// voxel is worked out from are in it too.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StepBox {
     /// To each side.

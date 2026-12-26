@@ -26,11 +26,11 @@ pub const MAX_Y: i32 = 1024;
 /// The world's height in metres (D-IBHNQ4KHH6FS5FEP). No distance content gives may be longer:
 /// a view distance, the sim's reach, an actor's interest or the fog.
 pub const WORLD_HEIGHT_METRES: u32 = MAX_Y.abs_diff(MIN_Y) / VOXELS_PER_METRE;
-const MIN_CHUNK_Y: i32 = MIN_Y >> SHIFT;
-const MAX_CHUNK_Y: i32 = MAX_Y >> SHIFT;
+pub(crate) const MIN_CHUNK_Y: i32 = MIN_Y >> SHIFT;
+pub(crate) const MAX_CHUNK_Y: i32 = MAX_Y >> SHIFT;
 /// Horizontally the world is unbounded for any walker; this is the edge of the arithmetic, a
 /// thousand million voxels out.
-const MAX_CHUNK_XZ: u32 = 1 << 26;
+pub const MAX_CHUNK_XZ: u32 = 1 << 26;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ChunkPos {

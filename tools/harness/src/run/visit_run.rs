@@ -242,7 +242,14 @@ struct Written<'a> {
 }
 
 /// The windowed client's arguments for `visit`.
-fn client_args(def: &VisitRun, visit: &Visit, frames: Option<u64>, shots: &Written<'_>, address: &str) -> Vec<String> {
+fn client_args(
+    def: &VisitRun,
+    visit: &Visit,
+    frames: Option<u64>,
+    shots: &Written<'_>,
+    address: &str,
+    measures: bool,
+) -> Vec<String> {
     let path = |path: &Path| path.to_string_lossy().into_owned();
     let mut args = vec!["--ui-clicks".to_owned(), def.clicks.to_owned()];
     match def.capture {
@@ -256,6 +263,9 @@ fn client_args(def: &VisitRun, visit: &Visit, frames: Option<u64>, shots: &Writt
             let eyes = shots.run_dir.join(shots.name).join(format!("{visit}.png"));
             args.extend(["--shot".to_owned(), path(&window), "--eyes".to_owned(), path(&eyes)]);
         }
+    }
+    if measures {
+        args.push("--shade-async".to_owned());
     }
     if let Some(frames) = frames {
         args.extend(["--ui-hold".to_owned(), frames.to_string()]);
@@ -277,6 +287,7 @@ struct Body<'a> {
     ready: &'a Ready,
     logs: &'a [VisitLogs],
     shots: Written<'a>,
+    measures: bool,
     failure: &'a Failure,
 }
 
@@ -330,7 +341,7 @@ impl Body<'_> {
             Err(err) => return report_err(err, &mut shot.status, self.failure),
         };
 
-        let args = client_args(self.def, visit, self.asked.frames, &self.shots, server.address());
+        let args = client_args(self.def, visit, self.asked.frames, &self.shots, server.address(), self.measures);
         let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
         match WindowClient::start(
             self.layout,
@@ -551,7 +562,17 @@ fn run_supervised(entry: runs::Run, def: &VisitRun, asked: &Asked, out: &mut dyn
         || preflight(entry, def, asked, &layout),
         |ready| {
             let shots = Written { name, run_dir: &layout.run_dir, png: ready.png.as_deref() };
-            Body { layout: &layout, def, asked, ready: &ready, logs: &logs, shots, failure: &failure }.run()
+            Body {
+                layout: &layout,
+                def,
+                asked,
+                ready: &ready,
+                logs: &logs,
+                shots,
+                measures: entry.measures,
+                failure: &failure,
+            }
+            .run()
         },
         judge,
         out,
@@ -627,6 +648,21 @@ mod tests {
         assert_eq!(shot.capture, Capture::Window);
         assert_eq!((shot.words, shot.check, shot.expected), (Words::Png, Check::Shot, None));
         assert_eq!(shot.visits, &[Visit { name: None, ticks: None, args: &[] }]);
+
+        // Measured visit runs pass --shade-async so picture capture never forces main-thread shading;
+        // unmeasured picture runs omit it.
+        let png = PathBuf::from("/run/shot.png");
+        let run_dir = PathBuf::from("/run");
+        for name in ["shot", "ui-screen", "first-person"] {
+            let (entry, def) = table_entry(name);
+            let shots = Written { name, run_dir: &run_dir, png: (def.capture == Capture::Window).then_some(&png) };
+            let args = client_args(def, &def.visits[0], None, &shots, "127.0.0.1:7777", entry.measures);
+            assert_eq!(
+                args.iter().any(|arg| arg == "--shade-async"),
+                entry.measures,
+                "{name} passes --shade-async iff it measures"
+            );
+        }
     }
 
     #[test]
