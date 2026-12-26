@@ -28,8 +28,9 @@ Out:
 - Time compression and pausing.
 - Hosting or matchmaking services, until a milestone asks for them.
 
-Milestone order: founding-spikes → shared-world → horde → survival-loop → moddable. The content pipeline
-starts in shared-world, because the first slice already loads content; moddable adds mod stacks on top.
+Milestone order: founding-spikes → shared-world → horde → first-game → survival-loop → moddable. The content
+pipeline starts in shared-world, because the first slice already loads content; moddable adds mod stacks on top.
+first-game came in on 2026-12-26, the owner's word that a game of its own is made before deadvox (D-3POLEMZNRYHNLS6C).
 vehicles runs beside them from 2026-12-15, opened and started by the owner, with eased terrain first, and
 own-art from 2026-12-21, the owner's change of look, which stands on that terrain.
 
