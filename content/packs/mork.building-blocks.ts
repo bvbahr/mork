@@ -11,7 +11,7 @@ export default {
       ramp_length: 0,
       slopes_from: 'any',
       toughness: { threshold: 12, durability: 80 },
-      finish: { panel: [1, 2], rows: [1, 1], upright: false, tone_percent: 17, dirt_colour: [84, 64, 58], dirt_percent: 25, slide_mm: 30 },
+      finish: { panel: [1, 2], rows: [1, 1], upright: false, tone_percent: 17, dirt_colour: [113, 56, 51], dirt_percent: 25, slide_mm: 30 },
     },
     wood: {
       opaque: true,
@@ -22,7 +22,7 @@ export default {
       ramp_length: 0,
       slopes_from: 'any',
       toughness: { threshold: 9, durability: 80 },
-      finish: { panel: [1, 3], rows: [1, 2], upright: false, tone_percent: 17, dirt_colour: [70, 60, 48], dirt_percent: 20, slide_mm: 70 },
+      finish: { panel: [1, 3], rows: [1, 2], upright: false, tone_percent: 17, dirt_colour: [127, 98, 66], dirt_percent: 20, slide_mm: 70 },
     },
     plaster: {
       opaque: true,
