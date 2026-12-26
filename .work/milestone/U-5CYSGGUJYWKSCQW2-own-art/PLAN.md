@@ -27,7 +27,7 @@ Main doesn't wait for the pictures. This is the lead's proposal; when each part 
 3. *Light and colours,* in task/air-and-sun's reviewed steps, never the trial itself.
 
 **To the pictures,** beside it, as slots come free
-1. The houses' trial (running), then the owner's choice of roof and trim. All five plans are dressed after that choice, not before.
+1. The houses' trial (running), then the owner's choice of roof and trim. One building is then finished for them to walk through; the other four follow at their word on rooms, stairs and exits.
 2. The light's trial with the muted colours, and shade where things meet the ground if it is cheap.
 3. Growth, the sun's shadows, hills by farms, yards, night lights. The owner's ticks guide which comes next.
 4. The zombie's design and the clothes go alongside, since they hang on nothing above.
