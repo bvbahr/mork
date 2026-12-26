@@ -26,7 +26,7 @@
 //! push was left out was pushed from a place in the zone (the place the crowd read it at, as the tick's mobs began
 //! to step), and so was every member bound for the passage; the members that gave way sum to the counter's rise.
 //!
-//! The straight pack (DESIGN-straight section 4) finds no routes: two ranks of four abreast, the content's minimum
+//! The straight pack finds no routes: two ranks of four abreast, the content's minimum
 //! apart, go at a player on the line of the door's lane, so that the outer ones have to slide along the wall into
 //! it. It is held to the same spacing and door checks (the owner's tenth, `MOST_CLOSE`), and each of it arrives within
 //! the seconds the owner gave a pack at a door (`MOST_SECONDS_AT_A_DOOR`), from each of our starting places across the

@@ -30,7 +30,7 @@ const IN_INTEREST: usize = PLAYERS_A_SITE + HUNTERS_A_SITE;
 const SITE_BOUND_M: f32 = 48.0;
 /// How far either side of its site's centre a player of a pair lands, along x.
 const PAIR_HALF_VOXELS: i32 = 2;
-/// The fewest hunters a tick, on average over each window of the judged phase (DESIGN-straight, P256).
+/// The fewest hunters a tick, on average over each window of the judged phase (P256).
 const HUNTING_LEAST: u64 = 200;
 /// The ticks within which a hunter sees a player of its site from its place.
 const SIGHT_WITHIN_TICKS: u64 = 4;

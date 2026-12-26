@@ -39,12 +39,6 @@ pub const REQUIRED_KIND_TICKS: usize = 1_000;
 pub const NO_GROUND_MIN_READS: u32 = MAX_READS_PER_TICK - MAX_READS_PER_SPOT;
 /// Minimum first-sight distance from the walking player for a zombie unfolding ahead of interest.
 pub const EDGE_MIN_DISTANCE_M: f32 = 91.0;
-/// Lower distance floor for a single impaired-link sighting backed by missed `Actors` ticks.
-pub const EDGE_DOUBLE_LOSS_MIN_M: f32 = 88.0;
-/// Prior ticks examined for missed `Actors` snapshots when proving a double-loss sighting.
-pub const EDGE_LOSS_WINDOW_TICKS: u64 = 45;
-/// Minimum missed `Actors` ticks within `EDGE_LOSS_WINDOW_TICKS` needed to prove a double-loss sighting.
-pub const EDGE_DOUBLE_LOSS_MIN_MISSED: u32 = 2;
 /// Minimum zombie appearances required to judge the edge-appearance check.
 pub const EDGE_MIN_SEEN: usize = 300;
 /// Horizontal Chebyshev exclusion radius around a newly admitted joiner within which no herd may place a mob.
@@ -365,49 +359,31 @@ pub fn judge_no_ground_ticks(recorded: &[TickStages], tick_p99_limit: Duration, 
     report("hordes.no_ground.reads_per_refused_tick.min", u64::from(min_reads), "reads");
 }
 
-/// One appearance of a drawn zombie: horizontal Chebyshev distance and missed `Actors` ticks in the prior window.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Sighting {
-    pub distance_m: f32,
-    pub missed_ticks: u32,
-}
-
-/// Tracks drawn actor appearances (including reappearances after disappearing) and recent missed `Actors` ticks.
+/// Tracks drawn actor appearances, including reappearances after disappearing. A sighting is the
+/// horizontal Chebyshev distance, in metres, at which a drawn zombie appeared.
 #[derive(Default)]
 pub struct SightTracker {
-    first_tick: Option<u64>,
-    seen_ticks: HashSet<u64>,
     prev_rows: HashSet<(u32, u32)>,
-    sightings: Vec<Sighting>,
+    sightings: Vec<f32>,
 }
 
 impl SightTracker {
-    /// Records one drawn frame's `newest_tick` and drawn `(handle, distance_m)` rows.
-    pub fn observe(&mut self, newest_tick: u64, rows: &[((u32, u32), f32)]) {
-        let missed_ticks = if newest_tick > 0 {
-            let first = *self.first_tick.get_or_insert(newest_tick);
-            self.seen_ticks.insert(newest_tick);
-            let window_start = newest_tick.saturating_sub(EDGE_LOSS_WINDOW_TICKS).max(first);
-            self.seen_ticks.retain(|&t| t >= window_start);
-            let missed = (window_start..newest_tick).filter(|t| !self.seen_ticks.contains(t)).count();
-            u32::try_from(missed).expect("window fits u32")
-        } else {
-            0
-        };
+    /// Records one drawn frame's `(handle, distance_m)` rows.
+    pub fn observe(&mut self, rows: &[((u32, u32), f32)]) {
         let mut curr_rows = HashSet::with_capacity(rows.len());
         for &(handle, distance_m) in rows {
             if curr_rows.insert(handle) && !self.prev_rows.contains(&handle) {
-                self.sightings.push(Sighting { distance_m, missed_ticks });
+                self.sightings.push(distance_m);
             }
         }
         self.prev_rows = curr_rows;
     }
 
-    pub fn sightings(&self) -> &[Sighting] {
+    pub fn sightings(&self) -> &[f32] {
         &self.sightings
     }
 
-    pub fn into_sightings(self) -> Vec<Sighting> {
+    pub fn into_sightings(self) -> Vec<f32> {
         self.sightings
     }
 }
@@ -420,34 +396,18 @@ pub struct EdgeVerdict {
     pub under_limit: usize,
 }
 
-fn lacked_proof(Sighting { distance_m, missed_ticks }: Sighting) -> String {
-    let mut reasons = Vec::new();
-    if !distance_m.is_finite() {
-        reasons.push("non-finite".to_owned());
-    } else if distance_m < EDGE_DOUBLE_LOSS_MIN_M {
-        reasons.push(format!("distance {distance_m:.2} m < {EDGE_DOUBLE_LOSS_MIN_M} m"));
-    }
-    if missed_ticks < EDGE_DOUBLE_LOSS_MIN_MISSED {
-        reasons.push(format!(
-            "only {missed_ticks} missed ticks in prior {EDGE_LOSS_WINDOW_TICKS}, need {EDGE_DOUBLE_LOSS_MIN_MISSED}"
-        ));
-    }
-    reasons.join("; ")
-}
-
-/// Reports and judges drawn zombie appearance distances against `EDGE_MIN_DISTANCE_M`.
+/// Reports and judges drawn zombie appearance distances against `EDGE_MIN_DISTANCE_M`. A failure
+/// also names `server_skipped`, the periods the server skipped during the flight, if any.
 pub fn judge_edge_distances(
     name: &str,
-    sightings: &[Sighting],
+    sightings: &[f32],
     min_seen: usize,
-    allow_one_double_loss: bool,
     server_skipped: u64,
     checks: &mut Checks,
 ) -> EdgeVerdict {
     let seen = sightings.len();
-    let min_m = sightings.iter().map(|s| s.distance_m).filter(|d| d.is_finite()).min_by(f32::total_cmp);
-    let under: Vec<Sighting> =
-        sightings.iter().copied().filter(|s| !s.distance_m.is_finite() || s.distance_m < EDGE_MIN_DISTANCE_M).collect();
+    let min_m = sightings.iter().copied().filter(|d| d.is_finite()).min_by(f32::total_cmp);
+    let under: Vec<f32> = sightings.iter().copied().filter(|d| !d.is_finite() || *d < EDGE_MIN_DISTANCE_M).collect();
     report(&format!("{name}.seen"), seen as u64, "zombies");
     report(&format!("{name}.under_91m"), under.len() as u64, "zombies");
     if let Some(m) = min_m
@@ -458,56 +418,20 @@ pub fn judge_edge_distances(
     checks.check(name, seen >= min_seen, || {
         format!("only {seen} zombies seen on appearance, fewer than {min_seen} required")
     });
-    if allow_one_double_loss {
-        match under.as_slice() {
-            [] => {}
-            other if server_skipped > 0 => {
-                let noun = if other.len() == 1 { "zombie" } else { "zombies" };
-                checks.check(name, false, || {
-                    format!(
-                        "{} {noun} seen under {EDGE_MIN_DISTANCE_M} m; \
-                         server skipped {server_skipped} periods so no loss excuse applies",
-                        other.len()
-                    )
-                });
-            }
-            &[only] => {
-                let Sighting { distance_m, missed_ticks } = only;
-                let lacked = lacked_proof(only);
-                if lacked.is_empty() {
-                    println!(
-                        "{name}: single proven double-loss sighting at {distance_m:.2} m \
-                         ({missed_ticks} missed ticks in prior {EDGE_LOSS_WINDOW_TICKS})"
-                    );
-                } else {
-                    checks.check(name, false, || {
-                        format!("1 zombie seen under {EDGE_MIN_DISTANCE_M} m lacking proof ({lacked})")
-                    });
-                }
-            }
-            many => {
-                let unproven: Vec<_> = many.iter().map(|&s| lacked_proof(s)).filter(|r| !r.is_empty()).collect();
-                checks.check(name, false, || {
-                    let extra = if unproven.is_empty() {
-                        String::new()
-                    } else {
-                        format!("; {} lacked proof ({})", unproven.len(), unproven.join(" | "))
-                    };
-                    format!("{} zombies seen under {EDGE_MIN_DISTANCE_M} m (limit 1{extra})", many.len())
-                });
-            }
-        }
-    } else {
-        checks.check(name, under.is_empty(), || {
-            let nearest = match (under.iter().filter(|s| !s.distance_m.is_finite()).count(), min_m) {
-                (0, Some(m)) => format!("{m:.2} m"),
-                (n, Some(m)) => format!("{n} non-finite, nearest finite {m:.2} m"),
-                (n, None) if n > 0 => format!("{n} non-finite"),
-                _ => "none".to_owned(),
-            };
-            format!("{} zombies seen under {EDGE_MIN_DISTANCE_M} m (nearest {nearest})", under.len())
-        });
-    }
+    checks.check(name, under.is_empty(), || {
+        let nearest = match (under.iter().filter(|d| !d.is_finite()).count(), min_m) {
+            (0, Some(m)) => format!("{m:.2} m"),
+            (n, Some(m)) => format!("{n} non-finite, nearest finite {m:.2} m"),
+            (n, None) if n > 0 => format!("{n} non-finite"),
+            _ => "none".to_owned(),
+        };
+        let skipped = if server_skipped > 0 {
+            format!("; server skipped {server_skipped} periods during the flight")
+        } else {
+            String::new()
+        };
+        format!("{} zombies seen under {EDGE_MIN_DISTANCE_M} m (nearest {nearest}){skipped}", under.len())
+    });
     EdgeVerdict { seen, min_m, under_limit: under.len() }
 }
 
@@ -1382,7 +1306,7 @@ fn fly_and_collect_sightings(
     last_chunks: &mut [ChunkPos],
     spec: &FlightSpec<'_>,
     mut reached: impl FnMut(usize, &MorkPosition) -> bool,
-) -> Vec<Vec<Sighting>> {
+) -> Vec<Vec<f32>> {
     let mut last_clocks: Vec<u64> = players.iter_mut().map(|p| p.view().clock_tick).collect();
     let mut trackers: Vec<SightTracker> = (0..players.len()).map(|_| SightTracker::default()).collect();
     let mut done = vec![false; players.len()];
@@ -1400,7 +1324,7 @@ fn fly_and_collect_sightings(
             for &(handle, off) in &frame.drawn {
                 rows.push((handle, off[0].abs().max(off[2].abs())));
             }
-            trackers[i].observe(frame.newest_tick, &rows);
+            trackers[i].observe(&rows);
             done[i] |= reached(i, &frame.player.position);
             if frame.clock_tick > last_clocks[i] {
                 last_clocks[i] = frame.clock_tick;
@@ -1444,7 +1368,7 @@ fn run_crossing_edge(checks: &mut Checks, impaired: bool) {
         let what = format!("{name} player to fly 320 m at walk pace");
         let flight = FlightSpec { zombie_kind, view_distance, max_ticks: 3_600, what: &what };
         let skipped_before = server_missed_ticks(&server);
-        let [sightings]: [Vec<Sighting>; 1] =
+        let [sightings]: [Vec<f32>; 1] =
             fly_and_collect_sightings(&server, &mut players, &[fly_input], &mut last_chunks, &flight, |_, pos| {
                 start_ref.to(pos)[0] >= 320.0
             })
@@ -1453,7 +1377,7 @@ fn run_crossing_edge(checks: &mut Checks, impaired: bool) {
         let server_skipped = server_missed_ticks(&server).saturating_sub(skipped_before);
         let pred = players[0].view().prediction.counts;
         close_and_stop(server, players);
-        judge_edge_distances(name, &sightings, EDGE_MIN_SEEN, impaired, server_skipped, checks);
+        judge_edge_distances(name, &sightings, EDGE_MIN_SEEN, server_skipped, checks);
         report(&format!("{name}.prediction.comparable"), pred.comparable, "replays");
         report(&format!("{name}.prediction.stalls"), pred.stalls, "stalls");
         checks.check(name, pred.comparable > 0, || {
@@ -1508,7 +1432,7 @@ fn run_opposite_sides(checks: &mut Checks) {
         ];
         let flight = FlightSpec { zombie_kind, view_distance, max_ticks: 2_400, what: "hordes.opposite crossing" };
         let skipped_before = server_missed_ticks(&server);
-        let [west, east]: [Vec<Sighting>; 2] =
+        let [west, east]: [Vec<f32>; 2] =
             fly_and_collect_sightings(&server, &mut players, &inputs, &mut last_chunks, &flight, |i, pos| {
                 let rel_x = herd_ref.to(pos)[0];
                 if i == 0 { rel_x >= -40.0 } else { rel_x <= 40.0 }
@@ -1519,8 +1443,8 @@ fn run_opposite_sides(checks: &mut Checks) {
         let herds_after = server.stats().herds;
         let (west_pred, east_pred) = (players[0].view().prediction.counts, players[1].view().prediction.counts);
         close_and_stop(server, players);
-        judge_edge_distances("hordes.opposite.west", &west, 32, false, server_skipped, checks);
-        judge_edge_distances("hordes.opposite.east", &east, 32, false, server_skipped, checks);
+        judge_edge_distances("hordes.opposite.west", &west, 32, server_skipped, checks);
+        judge_edge_distances("hordes.opposite.east", &east, 32, server_skipped, checks);
         checks.check("hordes.opposite", herds_after.unfolded > 0, || "no herd members unfolded".to_owned());
         checks.check("hordes.opposite", west_pred.comparable > 0 && east_pred.comparable > 0, || {
             format!("expected comparable replays (west {}, east {})", west_pred.comparable, east_pred.comparable)

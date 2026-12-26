@@ -1,4 +1,4 @@
-//! Looks (slice/tiers, step 4): a player is looked at on one tick of every `world.look_every_ticks` that the sim runs,
+//! Looks: a player is looked at on one tick of every `world.look_every_ticks` that the sim runs,
 //! by their actor id, and a mob holds a sight of one it saw at their last look. A course stages its ticks by the
 //! players' looks and judges what the mob hunts, where it goes, how it moves, its count and what it heard.
 use mork_core::movement::FULL_INPUT;
