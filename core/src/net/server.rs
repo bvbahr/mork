@@ -192,6 +192,7 @@ pub struct Welcome {
     pub stale_after_ticks: u32,
     pub expiry_ticks: u8,
     pub game_time_at_start_ms: u64,
+    pub damage_lasts_s: u32,
     pub admissions: [MorkModeAdmission; MOVEMENT_MODES],
 }
 
@@ -276,6 +277,7 @@ impl Session {
             stale_after_ticks,
             expiry_ticks,
             game_time_at_start_ms,
+            damage_lasts_s,
             admissions,
         } = welcome;
         let welcome = Message::Welcome {
@@ -288,6 +290,7 @@ impl Session {
             stale_after_ticks,
             expiry_ticks,
             game_time_at_start_ms,
+            damage_lasts_s,
             admissions,
         };
         self.send(&welcome).await.map(drop)

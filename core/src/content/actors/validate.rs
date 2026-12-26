@@ -3,8 +3,8 @@ use super::{
     MAX_DOOR_AGAIN_M, MAX_DOOR_REACH_M, MAX_DROP_LIMIT_M, MAX_EDGE_COST, MAX_HERD_REST_S, MAX_HERD_ROAM_RADIUS_M,
     MAX_SEPARATION_CANDIDATES, MAX_SEPARATION_M, MAX_SEPARATION_WEIGHT, MAX_SIGHT_METRES, MAX_SQUEEZE_CELLS,
     MAX_WANDER_PAUSE_S, MAX_WANDER_RADIUS_M, MIN_DOOR_AGAIN_M, MIN_HERD_PACE_M_PER_S, MIN_SEPARATION_M,
-    MORK_MAX_ACTOR_KINDS, NavigationContent, NoiseContent, SightContent, SpacingContent, WANDER_ARRIVAL_M,
-    WanderContent,
+    MORK_MAX_ACTOR_KINDS, NavigationContent, NoiseContent, SightContent, SpacingContent, StrikeContent,
+    WANDER_ARRIVAL_M, WanderContent,
 };
 use crate::actors::table::MORK_MAX_WINDUP_SECONDS;
 use crate::content::{
@@ -279,6 +279,24 @@ impl BashContent {
     }
 }
 
+impl StrikeContent {
+    pub fn validate(&self) -> Result<(), String> {
+        within("strength", self.strength, MAX_TOUGHNESS)?;
+        if !(self.interval_s > 0.0 && self.interval_s <= MAX_BASH_INTERVAL_S) {
+            return Err(format!("interval_s {} is outside (0, {MAX_BASH_INTERVAL_S}]", self.interval_s));
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::float_arithmetic, clippy::cast_precision_loss)] // tick_hz <= MAX_TICK_HZ (1000) is exact in f32
+    pub fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
+        if self.interval_s * (tick_hz as f32) < 1.0 {
+            return Err(format!("strike.interval_s {} is below one tick at {tick_hz} Hz", self.interval_s));
+        }
+        Ok(())
+    }
+}
+
 impl KindContent {
     pub fn validate(&self) -> Result<(), String> {
         self.habitus.validate()?;
@@ -319,6 +337,9 @@ impl KindContent {
         if let Some(noise) = &self.noise {
             noise.validate().map_err(|why| format!("noise.{why}"))?;
         }
+        if let Some(strike) = &self.strike {
+            strike.validate().map_err(|why| format!("strike.{why}"))?;
+        }
         if let Some(wander) = &self.wander {
             wander.validate().map_err(|why| format!("wander.{why}"))?;
             wander.validate_against_habitus(&self.habitus).map_err(|why| format!("wander.{why}"))?;
@@ -353,6 +374,9 @@ impl ActorsContent {
             }
             if let Some(bash) = &kind.bash {
                 bash.validate_against_tick(tick_hz).map_err(|why| format!("actor kind {key}: {why}"))?;
+            }
+            if let Some(strike) = &kind.strike {
+                strike.validate_against_tick(tick_hz).map_err(|why| format!("actor kind {key}: {why}"))?;
             }
             if let Some(herd) = &kind.herd {
                 herd.validate_against_tick(tick_hz).map_err(|why| format!("actor kind {key}: {why}"))?;
@@ -431,6 +455,10 @@ impl Content for ActorsContent {
         // No one but the player is a source of noises, so a `noise` anywhere else would be read by nothing.
         if let Some((key, _)) = self.kinds.iter().find(|(key, kind)| **key != self.player && kind.noise.is_some()) {
             return Err(format!("actor kind {key}: noise is the player kind's alone, as no other kind makes noises"));
+        }
+        // Only the player uses `strike` (`Build::StrikePlant`); hunters use `bash`.
+        if let Some((key, _)) = self.kinds.iter().find(|(key, kind)| **key != self.player && kind.strike.is_some()) {
+            return Err(format!("actor kind {key}: strike is the player kind's alone, as other kinds use bash"));
         }
         Ok(())
     }

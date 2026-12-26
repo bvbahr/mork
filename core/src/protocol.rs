@@ -67,7 +67,9 @@ use bytes::BufMut;
 use crate::actors::position::MorkPosition;
 use crate::announcement::MorkAnnouncement;
 use crate::build::{Build, BuildKind, Denied, Look};
-use crate::content::{MAX_SERVER_ACTORS, MAX_SHARED_CONTENT_BYTES, MAX_STALE_AFTER_TICKS, MAX_TICK_HZ};
+use crate::content::{
+    MAX_DAMAGE_LASTS_S, MAX_SERVER_ACTORS, MAX_SHARED_CONTENT_BYTES, MAX_STALE_AFTER_TICKS, MAX_TICK_HZ,
+};
 use crate::identity::{MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::movement::{
     Action, ActorState, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, pitch_is_valid,
@@ -758,6 +760,9 @@ pub enum Message {
         /// The game time at the sim's tick 0, in game milliseconds since the world began: with the
         /// shared content's day (`world::day`), the time and the sky of every tick.
         game_time_at_start_ms: u64,
+        /// Seconds after the last hit until plant damage wears off (`world.bash.damage_lasts_s`), at most
+        /// `MAX_DAMAGE_LASTS_S`, or `0` where the server declares no `world.bash`.
+        damage_lasts_s: u32,
         /// Whether the server admits each movement mode for the player, by the mode's value, and why
         /// not when it does not: the client offers what it may ask for, so it need not ask to learn.
         admissions: [MorkModeAdmission; MOVEMENT_MODES],
@@ -953,7 +958,7 @@ impl Tag {
             Self::WantColumn | Self::UnwantColumn => COLUMN_POS_BYTES,
             Self::ColumnRefused => COLUMN_POS_BYTES + 1,
             Self::ColumnState => COLUMN_POS_BYTES + STATE_BYTES + HEIGHTS_LEN_BYTES,
-            Self::Welcome => 4 + 1 + 8 + 8 + 2 + 4 + 4 + 1 + 8 + MOVEMENT_MODES,
+            Self::Welcome => 4 + 1 + 8 + 8 + 2 + 4 + 4 + 1 + 8 + 4 + MOVEMENT_MODES,
             Self::Input => 4 + PLACEMENT_BYTES + 8 + 1 + 1 + 2 + 2 + KEYS_BYTES + MODE_BYTES + HAND_BYTES + BUILD_BYTES,
             Self::Actors => ACTORS_HEADER_BYTES - 1,
             Self::ActorsPart => ACTORS_PART_HEADER_BYTES - 1,
@@ -1898,6 +1903,7 @@ impl Message {
                 stale_after_ticks,
                 expiry_ticks,
                 game_time_at_start_ms,
+                damage_lasts_s,
                 admissions,
             } => {
                 out.put_u32_le(*tick_hz);
@@ -1909,6 +1915,7 @@ impl Message {
                 out.put_u32_le(*stale_after_ticks);
                 out.put_u8(*expiry_ticks);
                 out.put_u64_le(*game_time_at_start_ms);
+                out.put_u32_le(*damage_lasts_s);
                 for admission in admissions {
                     out.put_u8(u8::try_from(*admission as u32).expect("an admission's value is a byte"));
                 }
@@ -1965,6 +1972,7 @@ impl Message {
                     stale_after_ticks: Some(reader.u32()?).filter(|ticks| *ticks <= MAX_STALE_AFTER_TICKS)?,
                     expiry_ticks: Some(reader.u8()?).filter(|ticks| told::check(tick_hz, *ticks).is_ok())?,
                     game_time_at_start_ms: reader.u64()?,
+                    damage_lasts_s: Some(reader.u32()?).filter(|s| *s <= MAX_DAMAGE_LASTS_S)?,
                     admissions: reader.admissions()?,
                 }
             }
@@ -2210,6 +2218,7 @@ mod tests {
                 stale_after_ticks: MAX_STALE_AFTER_TICKS,
                 expiry_ticks: 48,
                 game_time_at_start_ms: u64::MAX,
+                damage_lasts_s: MAX_DAMAGE_LASTS_S,
                 admissions: [
                     MorkModeAdmission::Admitted,
                     MorkModeAdmission::KindCannot,
@@ -2923,6 +2932,7 @@ mod tests {
                 stale_after_ticks: 0,
                 expiry_ticks: 48,
                 game_time_at_start_ms: 0,
+                damage_lasts_s: 60,
                 admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
             }
             .encode()
@@ -2945,12 +2955,36 @@ mod tests {
                 stale_after_ticks,
                 expiry_ticks: 48,
                 game_time_at_start_ms: 0,
+                damage_lasts_s: 60,
                 admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
             }
             .encode()
         };
         assert!(Message::decode(&welcome(MAX_STALE_AFTER_TICKS)).is_some());
         assert!(Message::decode(&welcome(MAX_STALE_AFTER_TICKS + 1)).is_none());
+    }
+
+    #[test]
+    fn a_welcome_that_says_damage_outlasts_what_a_server_allows_is_refused() {
+        let welcome = |damage_lasts_s| {
+            Message::Welcome {
+                tick_hz: 30,
+                ramp_cap: 0,
+                tick: 0,
+                terrain_seed: 0,
+                actor: 0,
+                input_lead_ticks: 0,
+                stale_after_ticks: 0,
+                expiry_ticks: 48,
+                game_time_at_start_ms: 0,
+                damage_lasts_s,
+                admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
+            }
+            .encode()
+        };
+        assert!(Message::decode(&welcome(0)).is_some(), "no world.bash");
+        assert!(Message::decode(&welcome(MAX_DAMAGE_LASTS_S)).is_some());
+        assert_eq!(Message::decode(&welcome(MAX_DAMAGE_LASTS_S + 1)), None);
     }
 
     /// The bound is the one `told::check` holds both sides to, so a client refuses what a server must not say:
@@ -2968,6 +3002,7 @@ mod tests {
                 stale_after_ticks: 0,
                 expiry_ticks,
                 game_time_at_start_ms: 0,
+                damage_lasts_s: 60,
                 admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
             }
             .encode()
@@ -3150,6 +3185,7 @@ mod tests {
             stale_after_ticks: 0,
             expiry_ticks: 48,
             game_time_at_start_ms: 0,
+            damage_lasts_s: 60,
             admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
         }
         .encode();

@@ -30,6 +30,37 @@ pub const MAX_READS_PER_TICK: u32 = 500;
 /// Maximum ground voxel reads permitted for a single spot check before it is refused.
 pub(crate) const MAX_READS_PER_SPOT: u32 = 128;
 
+/// Read charge for each cold chunk built during a faceted unfolding spot check.
+const CHUNK_BUILD_READS: u32 = 16;
+
+/// Read charge for each cold standing-plant column built during a faceted unfolding spot check.
+const PLANT_BUILD_READS: u32 = 4;
+
+/// Worst-case faceted read cost of one unfolding spot for `step_box` at any offset in a chunk,
+/// using the same chunk and plant-column weights as [`Sim::try_unfold_one`].
+#[cfg(test)]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "step box spans are positive and a few chunks wide"
+)]
+pub(crate) fn worst_faceted_spot_cost(step_box: &mork_core::world::slope::reach::StepBox, has_plants: bool) -> u32 {
+    use mork_core::movement::facets;
+
+    let (low, high) = step_box.corners([0.0; 3]);
+    let edge = CHUNK_EDGE_METRES as f32;
+    let span = |width: f32| (width / edge).ceil() as u32 + 1;
+    let max_chunks = span(high[0] - low[0]) * span(high[1] - low[1]) * span(high[2] - low[2]);
+    let max_plants = if has_plants {
+        let extra = 2.0 * (facets::R_PLANT_MAX as f32 / facets::METRE as f32);
+        span(high[0] - low[0] + extra) * span(high[2] - low[2] + extra)
+    } else {
+        0
+    };
+    max_chunks.saturating_mul(CHUNK_BUILD_READS).saturating_add(max_plants.saturating_mul(PLANT_BUILD_READS)).max(1)
+}
+
 /// Golden angle `2π * (3 - sqrt(5)) / 2` scaled to a 32-bit turn (`round(2^32 * (3 - sqrt(5)) / 2)`).
 /// Fixed-point turns feed `heading_sin_cos`, avoiding host trigonometry across platforms.
 const GOLDEN_ANGLE_U32: u32 = 1_640_531_527;
@@ -447,7 +478,10 @@ impl Sim {
             } else {
                 0
             };
-            let max_cost = max_chunks.saturating_mul(16).saturating_add(max_plants.saturating_mul(4)).max(1);
+            let max_cost = max_chunks
+                .saturating_mul(CHUNK_BUILD_READS)
+                .saturating_add(max_plants.saturating_mul(PLANT_BUILD_READS))
+                .max(1);
             if remaining_reads < max_cost {
                 return TryOutcome::TickReadsExhausted { reads: 0 };
             }
@@ -465,12 +499,15 @@ impl Sim {
             ) {
                 Prepared::Cold { chunks_built, plants_built } => {
                     shared.jobs.wake_one();
-                    (GroundCheck::NoGround, (chunks_built * 16 + plants_built * 4).max(1))
+                    (
+                        GroundCheck::NoGround,
+                        (chunks_built * CHUNK_BUILD_READS + plants_built * PLANT_BUILD_READS).max(1),
+                    )
                 }
                 Prepared::Ready { chunks_built, plants_built } => {
                     let view = faceted.view(&self.residency, &self.store, &shared.options.blocks, plants, false);
                     let verdict = reduced::check_standing_faceted(&mut self.facet_cells, &reach, &state, &view);
-                    (verdict, (chunks_built * 16 + plants_built * 4).max(1))
+                    (verdict, (chunks_built * CHUNK_BUILD_READS + plants_built * PLANT_BUILD_READS).max(1))
                 }
             }
         } else {

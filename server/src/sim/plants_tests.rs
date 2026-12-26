@@ -492,7 +492,7 @@ fn run_hunter_obstacle_case(
             blocked_plant: res.blocked_plant,
         };
         let mut fq = FacetQuery { cells: &mut cells, ground };
-        let mob_state = state_of_with(&stepped, stuck, &arena.sim.residency, Some(&mut fq));
+        let (mob_state, _) = state_of_with(&stepped, stuck, &arena.sim.residency, Some(&mut fq));
         assert_ne!(
             mob_state,
             MobState::StuckUnobstructed,
@@ -563,7 +563,7 @@ fn check_diagonal_and_at_reach_trunk(
             };
             let mut fq = FacetQuery { cells: &mut cells, ground };
             assert_eq!(
-                state_of_with(&stepped, true, &arena.sim.residency, Some(&mut fq)),
+                state_of_with(&stepped, true, &arena.sim.residency, Some(&mut fq)).0,
                 MobState::Blocked,
                 "diagonal stop with both velocity components nonzero must enter Blocked once stuck"
             );
@@ -600,14 +600,14 @@ fn check_diagonal_and_at_reach_trunk(
     };
     let mut fq = FacetQuery { cells: &mut cells, ground };
     assert_eq!(
-        state_of_with(&stepped, false, &arena.sim.residency, Some(&mut fq)),
+        state_of_with(&stepped, false, &arena.sim.residency, Some(&mut fq)).0,
         MobState::OnItsWay,
         "at reach touching trunk must NOT answer AtPlayer before stuck_s (which would reset sample)"
     );
     let ground = FacetGround::with_test_plants(&arena.sim.residency, trunk_test);
     let mut fq = FacetQuery { cells: &mut cells, ground };
     assert_eq!(
-        state_of_with(&stepped, true, &arena.sim.residency, Some(&mut fq)),
+        state_of_with(&stepped, true, &arena.sim.residency, Some(&mut fq)).0,
         MobState::Blocked,
         "at reach touching trunk missed by middle line must enter Blocked once stuck"
     );
@@ -1404,8 +1404,7 @@ fn cold_faceted_fall_and_turn_charge_built_reads() {
 /// exceeding `MAX_READS_PER_TICK` (`500`).
 #[test]
 fn faceted_herd_unfold_respects_remaining_reads_and_charges_actual_cost() {
-    const MAX_READS_PER_TICK: u32 = 500;
-    const MAX_TRIES_PER_TICK: u32 = 64;
+    use super::herds::{MAX_READS_PER_TICK, MAX_TRIES_PER_TICK, worst_faceted_spot_cost};
 
     let (shared, base_cfg, ramp_cap) = new_ground_shared();
     let z_kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("zombie_1");
@@ -1486,6 +1485,13 @@ fn faceted_herd_unfold_respects_remaining_reads_and_charges_actual_cost() {
         ))
         .expect("spawn player");
 
+    let step_box = block.sim.step_boxes[usize::from(z_kind)].expect("zombie step box");
+    let max_spot_cost = worst_faceted_spot_cost(&step_box, block.sim.plants.is_some());
+    assert!(
+        max_spot_cost < MAX_READS_PER_TICK,
+        "a single faceted unfold spot ({max_spot_cost}) must fit inside MAX_READS_PER_TICK ({MAX_READS_PER_TICK})"
+    );
+
     let mut hit_read_cap = false;
     let mut total_placed = 0u32;
     for _ in 0..40 {
@@ -1496,11 +1502,20 @@ fn faceted_herd_unfold_respects_remaining_reads_and_charges_actual_cost() {
             out.reads,
             out.tries
         );
-        if out.tries > 0 && out.tries < MAX_TRIES_PER_TICK && out.reads > 0 {
+        let stats = block.sim.herd_stats();
+        if out.tries > 0
+            && out.tries < MAX_TRIES_PER_TICK
+            && stats.waiting > 0
+            && stats.refused.no_slot == 0
+            && out.reads + max_spot_cost > MAX_READS_PER_TICK
+        {
             hit_read_cap = true;
         }
         total_placed += out.placed;
     }
-    assert!(hit_read_cap, "test must actually hit the per-tick read ceiling before MAX_TRIES_PER_TICK");
+    assert!(
+        hit_read_cap,
+        "test must observe a tick stopped for want of reads while herds still wait (max_spot_cost={max_spot_cost})"
+    );
     assert!(total_placed > 0, "herds still unfold cleanly across ticks once reads replenish");
 }

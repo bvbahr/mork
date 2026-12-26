@@ -436,6 +436,7 @@ impl StubServer {
                                 stale_after_ticks: 8,
                                 expiry_ticks: 48,
                                 game_time_at_start_ms: 0,
+                                damage_lasts_s: 60,
                                 admissions: [MorkModeAdmission::Admitted; MOVEMENT_MODES],
                             };
                             session.welcome(welcome).await.expect("a welcome");

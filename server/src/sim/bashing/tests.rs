@@ -393,7 +393,7 @@ fn pushed_target_with(
         held: false,
         blocked_plant: None,
     };
-    match arena.sim.bash_target(&stepped, Blocked, 10) {
+    match arena.sim.bash_target(&stepped, Blocked, super::PlantAhead::Unchecked, 10) {
         Some(super::BashTarget::Block(at)) => Some(at),
         _ => None,
     }
@@ -1207,7 +1207,7 @@ fn stuck_states(arena: &mut Arena, mob: ActorHandle, place: [f32; 3], in_sight: 
             held,
             blocked_plant: None,
         };
-        arena.sim.hunter_state(mob, &stepped, 30)
+        arena.sim.hunter_state(mob, &stepped, 30).0
     })
 }
 
@@ -2143,20 +2143,26 @@ fn check_faceted_sliver_toughness(
         held: false,
         blocked_plant: None,
     };
-    assert_eq!(arena.sim.bash_target(&stepped_cliff, Blocked, 10), Some(super::BashTarget::Block(owner)));
+    assert_eq!(
+        arena.sim.bash_target(&stepped_cliff, Blocked, super::PlantAhead::Unchecked, 10),
+        Some(super::BashTarget::Block(owner))
+    );
     let in_sight_cliff = Stepped {
         place: MorkPosition { chunk: [0, 0, 0], offset: [4.65, 4.0, 4.25] },
         in_sight: true,
         ..stepped_cliff
     };
-    assert_eq!(arena.sim.bash_target(&in_sight_cliff, Blocked, 10), Some(super::BashTarget::Block(owner)));
+    assert_eq!(
+        arena.sim.bash_target(&in_sight_cliff, Blocked, super::PlantAhead::Unchecked, 10),
+        Some(super::BashTarget::Block(owner))
+    );
 
     let wood_owner = VoxelPos::new(9, 10, 8);
     install_faceted_field(arena, &[-1..=1, -1..=1, -1..=1], cliff_depth, |wx, wy, wz| {
         if (wx, wy, wz) == (9, 10, 8) { wood } else { brick }
     });
     assert_eq!(
-        arena.sim.bash_target(&stepped_cliff, Blocked, 10),
+        arena.sim.bash_target(&stepped_cliff, Blocked, super::PlantAhead::Unchecked, 10),
         Some(super::BashTarget::Block(wood_owner)),
         "hopeless brick sliver must rank last behind breakable wood sliver owner {wood_owner:?}"
     );

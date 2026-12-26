@@ -1,6 +1,6 @@
 use super::{
     ActorsContent, BashContent, HearingContent, HerdContent, HuntContent, KindContent, KindModel, NavigationContent,
-    NoiseContent, SpacingContent, WanderContent,
+    NoiseContent, SpacingContent, StrikeContent, WanderContent,
 };
 use crate::content::MorkHabitus;
 use crate::movement::FULL_INPUT;
@@ -421,6 +421,11 @@ impl ActorsContent {
     /// The habitus of the player's kind.
     pub fn player_habitus(&self) -> MorkHabitus {
         self.kinds[&self.player].habitus
+    }
+
+    /// The player kind's bare-handed strike on standing plants, if declared.
+    pub fn player_strike(&self) -> Option<StrikeContent> {
+        self.kinds[&self.player].strike
     }
 
     /// Each kind's habitus by its number, and the player's kind.

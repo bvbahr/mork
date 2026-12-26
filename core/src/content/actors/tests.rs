@@ -440,7 +440,7 @@ fn the_test_set_s_two_course_kinds_differ_only_in_that_one_routes_and_is_spaced(
     assert_eq!(routing.actors().navigating_kind().ok(), routing.actors().kind_number("mork.bestiary:zombie_1"));
     // A set that adds a kind that routes and no sizes for it is refused by name.
     let server = ServerContent::load(&mork_test_support::content::compiled("base")).expect("the base server content");
-    let refused = server.validate_against_actors(routing.actors());
+    let refused = server.validate_against_actors(routing.actors(), routing.has_plants());
     assert!(refused.is_err_and(|why| why.contains("capacity.nav_fields")), "the base set sizes no navigation");
     let navigation = test.actors().hunt_table();
     assert_eq!(
@@ -888,6 +888,87 @@ fn whether_a_kind_bashes_is_structural_and_how_hard_is_tuning() {
         assert_eq!(retuned.0, hard.0);
         assert_ne!(retuned.1, hard.1);
     }
+}
+
+#[test]
+fn strike_is_players_alone_bounded_and_tunable() {
+    use crate::content::{Identified, Structural};
+    use crate::identity::IdentityHasher;
+
+    let parse = |player_strike: Option<serde_json::Value>, mob_strike: Option<serde_json::Value>| {
+        let mut player = serde_json::json!({ "model": "p/m", "habitus": habitus(5.0) });
+        if let Some(strike) = player_strike {
+            player["strike"] = strike;
+        }
+        let mut mob = serde_json::json!({ "model": "p/m", "habitus": habitus(3.0) });
+        if let Some(strike) = mob_strike {
+            mob["strike"] = strike;
+        }
+        parse_alone::<ActorsContent>(
+            &serde_json::json!({
+                "player": "t:player",
+                "seen_from_level": 4,
+                "seen_range_at_threshold": 0.4,
+                "kinds": { "t:player": player, "t:mob": mob },
+            })
+            .to_string(),
+        )
+    };
+    let fine = serde_json::json!({ "strength": 10, "interval_s": 0.5 });
+    let loaded = parse(Some(fine.clone()), None).expect("player strike loads without hunt or windup");
+    assert_eq!(loaded.player_strike(), Some(StrikeContent { strength: 10, interval_s: 0.5 }));
+    assert!(!loaded.bashes(), "player strike must not mark any kind as bashing");
+    assert!(!loaded.hunt_table().bashes(), "player strike must not allocate mob bashing table");
+
+    assert!(
+        parse(None, Some(fine.clone()))
+            .is_err_and(|why| why.contains("t:mob") && why.contains("strike is the player kind's alone")),
+        "strike is refused on non-player kinds"
+    );
+    for name in ["strength", "interval_s"] {
+        let mut missing = fine.clone();
+        missing.as_object_mut().expect("an object").remove(name);
+        assert!(parse(Some(missing), None).is_err_and(|why| why.contains(name)), "{name} stated");
+    }
+    for (name, value) in [
+        ("strength", serde_json::json!(0)),
+        ("strength", serde_json::json!(MAX_TOUGHNESS + 1)),
+        ("interval_s", serde_json::json!(0.0)),
+        ("interval_s", serde_json::json!(MAX_BASH_INTERVAL_S + 1.0)),
+        ("windup_s", serde_json::json!(0.2)),
+    ] {
+        let mut changed = fine.clone();
+        changed[name] = value.clone();
+        assert!(parse(Some(changed), None).is_err(), "{name} {value}");
+    }
+    let short = parse(Some(serde_json::json!({ "strength": 10, "interval_s": 0.01 })), None).expect("positive");
+    assert!(short.validate_against_tick(30).is_err_and(|why| why.contains("strike.interval_s")));
+    assert_eq!(short.validate_against_tick(100), Ok(()));
+
+    let identity = |actors: &ActorsContent| {
+        let (mut structural, mut tuning) = (IdentityHasher::new(), IdentityHasher::new());
+        actors.feed_structural(&mut structural);
+        actors.feed_tunable(&mut tuning);
+        (structural.finish(), tuning.finish())
+    };
+    let with_strike = |strike: Option<StrikeContent>| {
+        let mut actors = loaded.clone();
+        actors.kinds.get_mut("t:player").expect("player").strike = strike;
+        identity(&actors)
+    };
+    let base_strike = StrikeContent { strength: 10, interval_s: 0.5 };
+    let on = with_strike(Some(base_strike));
+    assert_ne!(with_strike(None).0, on.0, "presence of strike is structural");
+    for retuned in [StrikeContent { strength: 12, ..base_strike }, StrikeContent { interval_s: 0.25, ..base_strike }] {
+        let retuned = with_strike(Some(retuned));
+        assert_eq!(retuned.0, on.0, "retuning strike keeps structural identity");
+        assert_ne!(retuned.1, on.1, "retuning strike changes tunable identity");
+    }
+    assert_eq!(
+        base_shared().actors().player_strike(),
+        Some(StrikeContent { strength: 10, interval_s: 0.5 }),
+        "base player kind declares its bare-handed strike in content"
+    );
 }
 
 /// Every block of the base set is classified by name as one `zombie_1` breaks or one that holds against it; any

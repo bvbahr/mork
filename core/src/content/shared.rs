@@ -194,6 +194,11 @@ impl SharedContent {
         Some(map.resolve(&self.blocks).expect("the one load resolved the map's surfaces"))
     }
 
+    /// Whether this world has standing plants (`worldgen.faceted` with `map` and `plants`).
+    pub fn has_plants(&self) -> bool {
+        self.worldgen.faceted && self.worldgen.map.is_some() && self.worldgen.plants.is_some()
+    }
+
     /// The resolved plant rules content asks for, or `None` when non-faceted or omitted.
     pub fn plants(&self) -> Option<PlantRules> {
         if !self.worldgen.faceted {

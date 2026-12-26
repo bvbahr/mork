@@ -86,13 +86,6 @@ use crate::told::{Outbox, Sender};
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
 const STOP_POLL: Duration = Duration::from_millis(50);
 
-/// Separate unsaved LRU capacity and decay for standing-plant damage (`DESIGN-obstacles.md` §3).
-const PLANT_DAMAGE_CAPACITY: usize = 512;
-const PLANT_DAMAGE_DECAY_S: u64 = 60;
-/// Unarmed player plant strike strength and per-actor cooldown (`DESIGN-obstacles.md` §3).
-const PLANT_STRIKE_STRENGTH: u32 = 10;
-const PLANT_STRIKE_COOLDOWN_S: f32 = 0.5;
-
 /// The desk can count ticks over a recent interval without confusing skipped periods with lost
 /// datagrams. Keep the last completed numbers and the exclusive lower bound they still cover.
 const TICK_HISTORY: usize = 128;
@@ -575,6 +568,27 @@ impl<'a> FacetGround<'a> {
     pub(crate) fn with_test_plants(residency: &'a Residency, test: TestPlants<'a>) -> Self {
         Self { residency, squares: None, rules: Some(test.rules), removals: None, test_plants: Some(test) }
     }
+
+    /// Cached standing plants for `at` without deriving from cold map squares; `None` only when
+    /// the column is in-world and not held in residency's plant cache.
+    pub(crate) fn cached_plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+        if !at.in_chunk_world() {
+            return Some(ColumnPlants::EMPTY);
+        }
+        #[cfg(test)]
+        if let Some(test) = self.test_plants {
+            return Some(if at == test.col { test.plants } else { ColumnPlants::EMPTY });
+        }
+        #[cfg(test)]
+        if let Some(col) = self.residency.test_plants_column(at, self.removals.map_or(0, |r| r.mask(at))) {
+            return Some(col);
+        }
+        if self.squares.is_none() || self.rules.is_none() {
+            return Some(ColumnPlants::EMPTY);
+        }
+        let ver = self.removals.map_or(0, |removals| removals.version(at));
+        self.residency.column_plants(at, ver)
+    }
 }
 
 impl facets::Ground for FacetGround<'_> {
@@ -757,8 +771,12 @@ impl Sim {
         Self {
             reduced: Reduced::new(&store, edits),
             bashing: Bashing::of(content, &options.hunt_table, &options.toughness),
-            plant_damage: faceted
-                .then(|| damage::PlantDamage::new(PLANT_DAMAGE_CAPACITY, PLANT_DAMAGE_DECAY_S * u64::from(content.tick_hz))),
+            plant_damage: faceted.then_some(content.world.bash).flatten().map(|limits| {
+                damage::PlantDamage::new(
+                    limits.damaged_blocks as usize,
+                    u64::from(limits.damage_lasts_s) * u64::from(content.tick_hz),
+                )
+            }),
             herds: herds::Herds::of(content, &options.herd_table),
             store,
             plant_removals,
@@ -846,7 +864,11 @@ impl Sim {
             + Generator::heap_bytes()
             + TickEdits::bytes(edits, faceted)
             + Bashing::bytes(content, hunt)
-            + if faceted { damage::PlantDamage::bytes(PLANT_DAMAGE_CAPACITY) } else { 0 }
+            + if faceted {
+                content.world.bash.map_or(0, |limits| damage::PlantDamage::bytes(limits.damaged_blocks as usize))
+            } else {
+                0
+            }
             + herds::Herds::bytes(content, herd)
             + ActorTable::bytes(content.capacity.actors as usize)
             + Interest::bytes(content.capacity.actors as usize)
@@ -881,7 +903,7 @@ impl Sim {
             Residency::plant_bytes(resident_column_places(content)),
             Reduced::bytes(faceted_edits, true) - Reduced::bytes(plain_edits, false),
             TickEdits::bytes(faceted_edits, true) - TickEdits::bytes(plain_edits, false),
-            damage::PlantDamage::bytes(PLANT_DAMAGE_CAPACITY),
+            content.world.bash.map_or(0, |limits| damage::PlantDamage::bytes(limits.damaged_blocks as usize)),
         )
     }
 
@@ -1450,9 +1472,9 @@ impl Sim {
             held,
             blocked_plant,
         };
-        let mob_state = self.hunter_state(handle, &stepped, shared.options.content.tick_hz);
+        let (mob_state, plant_ahead) = self.hunter_state(handle, &stepped, shared.options.content.tick_hz);
         self.note_obstructions(shared, tick, handle, mob_state, &stepped);
-        self.bash(shared, handle, kind, &stepped, mob_state, tick);
+        self.bash(shared, handle, kind, &stepped, mob_state, plant_ahead, tick);
         Some(mob_state)
     }
 
@@ -2725,11 +2747,15 @@ impl Sim {
     ) -> BuildOutcome {
         let options = &shared.options;
         if let Build::StrikePlant { plant: id, look } = build {
-            if !self.store.worldgen().is_faceted() || self.plants.is_none() {
+            let Some(strike) = options.player_strike else {
+                shared.stats.build_denied(Denied::Empty);
+                return BuildOutcome::Denied { seq, reason: Denied::Empty };
+            };
+            if !self.store.worldgen().is_faceted() || self.plants.is_none() || self.plant_damage.is_none() {
                 shared.stats.build_denied(Denied::Empty);
                 return BuildOutcome::Denied { seq, reason: Denied::Empty };
             }
-            let cooldown = duration_ticks(PLANT_STRIKE_COOLDOWN_S, options.content.tick_hz);
+            let cooldown = duration_ticks(strike.interval_s, options.content.tick_hz);
             let ran = self.ran;
             if self.clients[seat].last_plant_strike.is_some_and(|last| ran.saturating_sub(last) < cooldown) {
                 shared.stats.build_denied(Denied::Taken);
@@ -2746,12 +2772,12 @@ impl Sim {
                 }
             };
             let toughness = self.plants.as_deref().expect("checked").kind(plant.kind).toughness;
-            if PLANT_STRIKE_STRENGTH <= toughness.threshold {
+            if strike.strength <= toughness.threshold {
                 shared.stats.build_denied(Denied::Empty);
                 return BuildOutcome::Denied { seq, reason: Denied::Empty };
             }
             let taken_before = self.plant_damage.as_ref().map_or(0, |damage| damage.taken(id, ran));
-            if taken_before.saturating_add(PLANT_STRIKE_STRENGTH) >= toughness.durability {
+            if taken_before.saturating_add(strike.strength) >= toughness.durability {
                 return match self.remove_plant(id, plant, Pool::FellingPool, shared) {
                     Ok(Some(edit)) => {
                         self.clients[seat].last_plant_strike = Some(ran);
@@ -2768,8 +2794,8 @@ impl Sim {
                     }
                 };
             }
-            let damage = self.plant_damage.as_mut().expect("faceted plants carry plant_damage");
-            let hit = damage.hit(id, PLANT_STRIKE_STRENGTH, Some(toughness), ran);
+            let damage = self.plant_damage.as_mut().expect("checked");
+            let hit = damage.hit(id, strike.strength, Some(toughness), ran);
             debug_assert_eq!(hit, damage::Hit::Damaged);
             let stage = damage.stage(id, ran).expect("damaged plant carries a stage in 1..=3");
             self.clients[seat].last_plant_strike = Some(ran);

@@ -35,6 +35,8 @@ mod unfold;
 mod unfold_tests;
 
 pub(crate) use fold::within_join_radius;
+#[cfg(test)]
+pub(super) use unfold::{MAX_READS_PER_TICK, MAX_TRIES_PER_TICK, worst_faceted_spot_cost};
 
 /// Whole-number horizontal coordinate units per metre (micrometres).
 pub(crate) const HERD_UNITS_PER_METRE: i64 = 1_000_000;

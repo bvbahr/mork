@@ -15,7 +15,7 @@ use std::time::Duration;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
     HearingTable, HerdSeed, HerdTable, HuntTable, MobSpawn, MorkHabitus, MorkHabitusTable, ServerConfig, SightTable,
-    SpawnKit, ToughnessTable, WanderTable, WieldedLights,
+    SpawnKit, StrikeContent, ToughnessTable, WanderTable, WieldedLights,
 };
 use mork_core::net::server::Listener;
 use mork_core::net::trust::{Credential, Fingerprint};
@@ -79,6 +79,9 @@ pub struct ServerOptions {
     pub hearing_table: HearingTable,
     /// Each actor kind's herd parameters, where the kind takes part in herds.
     pub herd_table: HerdTable,
+    /// What a player's bare-handed strike on a standing plant deals and how often it may land;
+    /// `None` when the player's kind cannot strike plants.
+    pub player_strike: Option<StrikeContent>,
     /// The game time at the sim's tick 0, in game milliseconds since the world began, which every
     /// welcome tells (`Message::Welcome`): the saved time, or the content's day start on creation.
     pub game_time_at_start_ms: u64,

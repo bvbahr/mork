@@ -999,10 +999,9 @@ fn drawn_world<'a>(replica: Option<&'a Replica>, content: Option<&'static MorkCo
 }
 
 /// Fixed-capacity client record of own in-flight plant strikes and server-confirmed damage stages
-/// (`DESIGN-obstacles.md` §3). Zero heap allocation; decays after 60 s matching the server LRU.
+/// (`DESIGN-obstacles.md` §3). Zero heap allocation; decays after the server's `Welcome.damage_lasts_s`.
 const IN_FLIGHT_PLANT_STRIKES: usize = 32;
 const OWN_STRUCK_PLANTS: usize = 64;
-const PLANT_DAMAGE_DECAY_S: u64 = 60;
 
 #[derive(Clone, Copy)]
 struct StruckPlant {
@@ -1157,6 +1156,8 @@ pub struct CoreApi {
     /// tick 0, from its welcome: with the content's day, the sky.
     clock: Clock,
     game_time_at_start_ms: u64,
+    /// Seconds after the last strike until own plant damage tints wear off (`Message::Welcome`).
+    damage_lasts_s: u32,
     timings: &'static Timings,
     pump: MorkPumpLimits,
     /// Where the player's profiles go, and how many are kept there.
@@ -1388,6 +1389,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             drawn_times: None,
             clock: Clock::default(),
             game_time_at_start_ms: 0,
+            damage_lasts_s: 0,
             timings,
             pump: config.pump,
             profiles: Profiles::new(&player_dir, config.profiling.profiles_kept),
@@ -2361,7 +2363,7 @@ impl CoreApi {
             return Ok((0, false));
         };
         let mut count = 0usize;
-        let decay = PLANT_DAMAGE_DECAY_S * u64::from(self.view.server_tick_hz.max(1));
+        let decay = u64::from(self.damage_lasts_s) * u64::from(self.view.server_tick_hz.max(1));
         for (id, plant) in col.iter(column) {
             let kind = rules.kind(plant.kind);
             out[count] = MorkPlantInstance {
@@ -2883,6 +2885,7 @@ impl CoreApi {
                 stale_after_ticks,
                 expiry_ticks,
                 game_time_at_start_ms,
+                damage_lasts_s,
                 admissions,
             } => {
                 self.expiry_ticks = expiry_ticks;
@@ -2895,6 +2898,7 @@ impl CoreApi {
                 self.view.mode_admissions = admissions;
                 self.clock = Clock::welcomed(tick);
                 self.game_time_at_start_ms = game_time_at_start_ms;
+                self.damage_lasts_s = damage_lasts_s;
                 self.view.join_tick = tick;
                 self.view.terrain_seed = terrain_seed;
                 self.view.player_actor = u32::from(actor);
@@ -3132,7 +3136,7 @@ impl CoreApi {
     fn sync_overlays(&mut self) {
         if let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) {
             self.walking.sync_overlays(replica);
-            let decay = PLANT_DAMAGE_DECAY_S * u64::from(self.view.server_tick_hz.max(1));
+            let decay = u64::from(self.damage_lasts_s) * u64::from(self.view.server_tick_hz.max(1));
             self.struck_plants.expire(self.view.clock_tick, decay, replica);
             if self.own.barred()
                 && let Some(prev) = self.aimed_plant.take()
@@ -3611,6 +3615,7 @@ mod tests {
                 stale_after_ticks: 8,
                 expiry_ticks: 48,
                 game_time_at_start_ms: 0,
+                damage_lasts_s: 60,
                 admissions: [MorkModeAdmission::Admitted; mork_core::movement::MOVEMENT_MODES],
             });
             api.view.announcement = announcement;
@@ -5004,6 +5009,7 @@ mod tests {
             stale_after_ticks: 8,
             expiry_ticks: 48,
             game_time_at_start_ms: 0,
+            damage_lasts_s: 60,
             admissions: [MorkModeAdmission::Admitted; mork_core::movement::MOVEMENT_MODES],
         });
         let spec = MorkSessionSpec {
@@ -5599,5 +5605,64 @@ mod tests {
             out[..count as usize].iter().all(|p| p.cell != felled_cell),
             "felled cell {felled_cell} must never appear"
         );
+    }
+
+    #[test]
+    fn struck_plant_tint_expires_by_welcomes_damage_lasts_s() {
+        use mork_core::world::ColumnPos;
+        use mork_core::world::map::MapSquares;
+        use mork_core::world::plants::{ColumnPlants, PlantId};
+        use mork_core::world::sky::{AREA, ColumnState, SEEDED, column_hash};
+
+        let mut fx = StateFixture::start_faceted();
+        let api = fx.api();
+        // Welcome with a 2 s decay at 30 Hz (60 ticks), not a hardcoded 60 s.
+        api.apply(Event::Connected {
+            tick_hz: 30,
+            tick: 100,
+            terrain_seed: 0,
+            ramp_cap: 0,
+            actor: 1,
+            input_lead_ticks: 8,
+            stale_after_ticks: 8,
+            expiry_ticks: 48,
+            game_time_at_start_ms: 0,
+            damage_lasts_s: 2,
+            admissions: [MorkModeAdmission::Admitted; mork_core::movement::MOVEMENT_MODES],
+        });
+        assert_eq!(api.damage_lasts_s, 2);
+
+        let squares = api.squares.as_ref().expect("faceted squares").clone();
+        let rules = api.actors.plants().expect("new-ground plant rules").clone();
+        let (col, id) = (-8..=8)
+            .flat_map(|cz| (-8..=8).map(move |cx| ColumnPos::new(cx, cz)))
+            .find_map(|col| {
+                let sq = MapSquares::square_of(col.key());
+                squares.build_square(sq);
+                let cp = squares
+                    .with_square(sq, |built| ColumnPlants::of(squares.map(), &rules, &built.list, squares.seed(), col, 0))
+                    .expect("square built");
+                let (first, _) = cp.iter(col).next()?;
+                Some((col, first))
+            })
+            .expect("new-ground has a standing plant");
+
+        assert_eq!(api.want_chunk(col.key()), MorkResult::Ok);
+        let state = ColumnState { version: 0, hash: column_hash(&[SEEDED; AREA], 0) };
+        api.apply(Event::ColumnState { column: col, state, parcel: None });
+
+        api.view.clock_tick = 100;
+        api.struck_plants.note_struck(id, 2, 100);
+        let stage_of = |api: &mut CoreApi, id: PlantId| {
+            let mut out = [MorkPlantInstance::default(); MORK_COLUMN_PLANTS];
+            let (n, ready) = api.column_plants(id.column, &mut out).expect("column_plants");
+            assert!(ready);
+            out[..n as usize].iter().find(|p| p.cell == id.cell).expect("plant present").damage_stage
+        };
+        api.view.clock_tick = 159;
+        assert_eq!(stage_of(api, id), 2, "still tinted 1 tick before Welcome.damage_lasts_s expires");
+        api.view.clock_tick = 160;
+        api.sync_overlays();
+        assert_eq!(stage_of(api, id), 0, "tint wears off at exactly Welcome.damage_lasts_s * tick_hz");
     }
 }

@@ -419,6 +419,7 @@ pub(crate) fn options_of(
         wander_table: shared.actors().wander_table(),
         hearing_table: shared.actors().hearing_table(),
         herd_table: shared.actors().herd_table(),
+        player_strike: shared.actors().player_strike(),
         game_time_at_start_ms: u64::from(shared.time().day().start_ms()),
         day: shared.time().day(),
         item_lights: shared.items().wielded_lights(),

@@ -36,9 +36,9 @@ use crate::stats::{EditCause, MobState};
 
 use super::damage::{Damage, Hit, PlantDamage};
 use super::states::{
-    FacetQuery, Stepped, WallProbe, at_reach, between, in_line_plant_hit, in_line_with_distance,
-    plant_ahead_toward_place, plant_lies_toward_place, plants_between_faceted, plants_in, probe_ahead_faceted,
-    solids_in, stopped_towards, wall_solids_from_probe,
+    FacetQuery, PlantAhead, Stepped, WallProbe, at_reach, between, in_line_plant_hit, in_line_with_distance,
+    plant_ahead_toward_place, plant_lies_forward, plant_lies_toward_place, plants_between_faceted, plants_in,
+    probe_ahead_faceted, solids_in, stopped_towards, wall_solids_from_probe,
 };
 use super::{FacetGround, Sim};
 
@@ -263,6 +263,7 @@ impl Sim {
         kind: u8,
         stepped: &Stepped<'_>,
         state: MobState,
+        plant_ahead: PlantAhead,
         tick: u64,
     ) {
         let Some(bash) = shared.options.hunt_table.bash(kind) else { return };
@@ -280,7 +281,7 @@ impl Sim {
         if !lands && !due_again {
             return;
         }
-        let Some(target) = self.bash_target(stepped, state, bash.strength) else { return };
+        let Some(target) = self.bash_target(stepped, state, plant_ahead, bash.strength) else { return };
         if lands && !self.hit(shared, handle, target, bash.strength) {
             if let Some(hunt) = self.mobs.get_mut(handle).and_then(|mob| mob.hunt.as_mut()) {
                 hunt.swing_lands = NonZeroU64::new(ran + 1);
@@ -417,7 +418,13 @@ impl Sim {
     /// target's feet). Any other within reach of a player in sight, with a block or plant on the
     /// line to it, hits the nearest target on that line and no other. Otherwise it hits among the
     /// solid blocks or forward-lying plants that stop its way toward the remembered place.
-    fn bash_target(&mut self, stepped: &Stepped<'_>, state: MobState, strength: u32) -> Option<BashTarget> {
+    fn bash_target(
+        &mut self,
+        stepped: &Stepped<'_>,
+        state: MobState,
+        plant_ahead: PlantAhead,
+        strength: u32,
+    ) -> Option<BashTarget> {
         let faceted = self.store.worldgen().is_faceted();
         let surface = self.store.worldgen().surface;
         let ground = &self.residency;
@@ -500,8 +507,18 @@ impl Sim {
                     picker.offer_plant(id);
                 }
                 if picker.best.is_none()
-                    && let Some(facet) = facet.as_deref_mut()
-                    && let Some(id) = plant_ahead_toward_place(facet, stepped)
+                    && let Some(id) = match plant_ahead {
+                        PlantAhead::Known(found) => found,
+                        PlantAhead::Unchecked => {
+                            facet.as_deref_mut().and_then(|f| plant_ahead_toward_place(f, stepped))
+                        }
+                    }
+                {
+                    picker.offer_plant(id);
+                }
+                if picker.best.is_none()
+                    && let Some(id) = stepped.blocked_plant
+                    && facet.as_deref().is_some_and(|f| plant_lies_forward(id, stepped, &f.ground))
                 {
                     picker.offer_plant(id);
                 }
