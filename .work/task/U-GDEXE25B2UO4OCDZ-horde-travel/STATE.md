@@ -30,10 +30,13 @@ Out: goals at towns and farms (they come with the new map), anything that draws 
 - A live zombie walks 0.9 m/s with pauses, about 0.56 m/s over legs of 6 m, against the horde's 0.5. The margin is small, so the bounds on how far it may fall behind are written before the first run.
 
 ## Next
-Written without compiling first (horde-travel.md among the shelf's briefs), then its turn at the compiling place after task/horde-fold, one review, the reference machine, the merge, and the demo for the owner.
+Merge after overarching review 97, then demo-hordes on the demo server with a new world, for the owner's word (the last criterion); then harvest and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- At a8a6f266a (2552 tests, check, analysis): trips are straight, on schedule and about the home; an hour without players moves the hordes as an hour with one far off does; saved and restarted in mid-trip and in mid-rest they go on the same, and a stopped server's clock moves nobody. Each of the ten tests was seen to fail with its rule taken out.
+- Live zombies on open ground, near and far tier, at the base game's numbers: at most 16.1 m behind on a 140 m trip (64 allowed), all within 7.2 m after the shortest rest (13.96 allowed). The same with a trip of 340 m before the test was shortened: 6.2 m after the rest.
+- Reference machine, a8a6f266a, 64 hordes on the way and 504 live zombies looked at: 0.053 ms at the 99th percentile of 0.1 (0.039 before they travelled); no case over its limit, no allocation (deploy U-GDEXE25B2UO4OCDZ-travel, herd_unfold::bench).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
