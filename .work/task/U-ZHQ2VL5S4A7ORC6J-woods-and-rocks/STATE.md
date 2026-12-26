@@ -64,6 +64,8 @@ DESIGN.md holds the second round's lists, the owner's answers (section 7), the m
   - `trial-new-ground-wood` (day, 3,767 frames, 572 instances / 20,964 tris / 11 draws): `gpu` p99 `4.80–4.83 ms`, `gpu-terrain` p99 `2.46–2.49 ms`, `gpu-plants` p99 `0.96–0.97 ms` (max `0.973 ms`), `frame` CPU p99 `0.87–0.88 ms`, wall p99 `5.70–5.76 ms`.
   - `trial-new-ground-wood-night-lit` (night, flashlight `1/1` beam on all 2,416 frames, 572 instances / 20,964 tris / 11 draws): `gpu` p99 `7.81–7.87 ms`, `gpu-terrain` p99 `3.94–3.97 ms`, `gpu-plants` p99 `2.53–2.55 ms` (max `2.552 ms`), `frame` CPU p99 `0.90 ms`, wall p99 `8.58–8.70 ms`.
   - `trial-new-ground-eyes` (day road, 4,698 frames, 3 instances / 110 tris / 2 draws): `gpu` p99 `3.74–3.78 ms`, `gpu-terrain` p99 `2.11–2.13 ms`, `gpu-plants` p99 `0.053 ms`, `frame` CPU p99 `0.74–0.75 ms`, wall p99 `4.74–4.80 ms`.
+- Reference-machine `frame-unsynced` post-wound check at `02adaecdb` (2026-12-26, `governor performance`, 0.4 % other CPU, 0 untimed GPU frames):
+  - `trial-new-ground-wood` (day, 3,766 frames, 572 instances / 20,964 tris / 11 draws): `gpu` p99 `4.80–4.86 ms` (mean `4.794 ms`), `gpu-terrain` p99 `2.46–2.47 ms`, `gpu-plants` p99 `0.976–0.983 ms` (max `0.984 ms`, mean `0.966 ms`; `+0.01 ms`, within `<= 1.02 ms` budget), `frame` CPU p99 `0.85–0.86 ms`, wall p99 `5.70–5.76 ms`.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
