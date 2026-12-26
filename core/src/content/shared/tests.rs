@@ -101,6 +101,14 @@ fn every_rule_between_shared_files_is_held_once_by_the_one_load() {
     let entry = base_dolls["kinds"].as_object().and_then(|kinds| kinds.values().next()).expect("a base doll").clone();
     let doll = changed(DollsContent::FILE, |dolls| dolls["kinds"]["missing:kind"] = entry);
     assert_eq!(doll, "dolls.json: unknown actor kind missing:kind");
+    let building = changed(BuildingsContent::FILE, |buildings| {
+        buildings["plans"]["mork.test:hut"]["looks"]["timber"]["blocks"]["outer"] = "mork.test:nothing".into();
+    });
+    assert!(
+        building.starts_with("buildings.json: [C02] mork.test:hut (look:timber) @ looks.timber.blocks.outer: ")
+            && building.contains("mork.test:nothing"),
+        "{building}"
+    );
 }
 
 /// A shared file's own refusal is named by its file, then the key and the value (`time.json`'s, for one).

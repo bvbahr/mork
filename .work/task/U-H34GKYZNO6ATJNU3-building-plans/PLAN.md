@@ -78,7 +78,14 @@ The check of the fixes (`gpc21:/opt/coding/share/mork/building-plans/verify.md`)
 
 ## Before main
 
-*(Playable world on `task/playable-ground` can start after Commit 5; each item below lists its play cost if deferred.)*
+*(Playable world on `task/playable-ground` can start after Commit 5; each item below lists its play or author cost if deferred.)*
+
+### Validator edge cases for mod authors (`F5`, `F6`, `F8`, `F9` from piece 1 format review)
+*(None of the five shipped plans hits any of these; each matters when mod authors author custom plans.)*
+- **F5 (ladder landing connectivity)**: two isolated 1-voxel landing cells on opposite sides of a hatch currently satisfy C05, and C08 marks the hatch top reached before requiring a usable `2×2` step-off. *Author cost*: a mod ladder that ends on two lone cells with no real step-off passes load when another route reaches the upper room, only trapping players in play.
+- **F6 (open flat-roof ladder with parapet 0 or 2)**: a ladder climbing straight onto a flat roof with no bulkhead and `parapet_height` 0 or 2 is refused because the BFS grid stops at `roof_max_y + 2` before a 2 m body on the deck can clear. *Author cost*: a mod author cannot build an unenclosed roof hatch onto a low-parapet flat roof without adding a taller parapet or bulkhead.
+- **F8 (stacked windows in one wall column)**: C07 stores one window vertical range per `(x, z)` wall column, so an upper window overwrites a lower window in the same column. *Author cost*: a mod wall with two windows stacked vertically can pass load while its odd-aligned lower pane silently vanishes from afar.
+- **F9 (stair headroom on tall storeys)**: C04 requires clearance over every stair step up to 4 voxels above the *upper floor* rather than 4 voxels above that step's own rise. *Author cost*: a valid overhead beam high above the lower steps of a tall storey is refused as too low, preventing lawful stair layouts that meet the walking-clearance rule.
 
 ### Commit 6: Counting & drawing CLI (`tools/buildings-count`)
 - **Files**: `tools/buildings-count/Cargo.toml`, `tools/buildings-count/src/{main.rs, counts.rs, draw.rs}`, `Cargo.toml` (workspace member).

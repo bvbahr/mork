@@ -7,6 +7,12 @@ use crate::identity::IdentityHasher;
 
 mod validate;
 
+pub(crate) use validate::validate_all;
+#[cfg(test)]
+pub(crate) use validate::{
+    CheckError, DoorInstance, GateOpening, LadderRun, StairFlight, VariantSummary, validate_variant,
+};
+
 /// Compiled placement stores at most this many stretch bands per axis; a third band on one axis is
 /// refused at load so placement stays fixed-size and `Copy`.
 pub const MAX_STRETCH_BANDS_PER_AXIS: usize = 2;
@@ -530,5 +536,7 @@ impl Identified for BuildingsContent {
     fn feed_tunable(&self, _: &mut IdentityHasher) {}
 }
 
+#[cfg(test)]
+mod negatives_tests;
 #[cfg(test)]
 mod tests;

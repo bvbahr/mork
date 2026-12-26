@@ -121,6 +121,7 @@ impl SharedContent {
         rule(WorldgenContent::FILE, worldgen.resolve(&blocks).map(|_| ()))?;
         rule(ActorsContent::FILE, actors.validate_against_assets(&assets))?;
         rule(DollsContent::FILE, dolls.validate_against_actors(&actors))?;
+        rule(BuildingsContent::FILE, buildings.validate_against_blocks(&blocks))?;
         Ok(Self { blocks, worldgen, actors, assets, dolls, time, items, buildings, payload: payload.to_vec() })
     }
 

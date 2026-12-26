@@ -16,6 +16,11 @@ fn a_set_breaking_a_rule_between_its_files_is_refused_with_the_rules_reason() {
             "{ 'worldgen.json': { roles: { surface: 'mork.test:nothing' } } }",
             "worldgen.json: worldgen role surface names mork.test:nothing, which is no block",
         ),
+        (
+            "building-block",
+            "{ 'buildings.json': { plans: { 'mork.test:hut': { looks: { timber: { blocks: { outer: 'mork.test:nothing' } } } } } } }",
+            "buildings.json: [C02] mork.test:hut (look:timber) @ looks.timber.blocks.outer: role 'outer' -> 'mork.test:nothing' is not a known cube block",
+        ),
         // Local with shared, held by a peer's load.
         (
             "place",
