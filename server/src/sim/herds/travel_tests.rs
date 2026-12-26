@@ -1226,6 +1226,16 @@ fn assert_demo_layout(set: &str, (rest_min_s, rest_max_s): (f32, f32), roam_radi
     }
     assert_eq!(judged, place_seeds, "{set}: fixed-place hordes");
 
+    // Every fixed-place horde may be live at once beside a full house.
+    let placed: usize = local
+        .herd_seeds
+        .iter()
+        .filter(|seed| matches!(seed.placement, HerdSeedPlacement::Place(_)))
+        .map(|seed| seed.max_count as usize)
+        .sum();
+    let room = config.capacity.mob_room();
+    assert!(placed <= room, "{set}: the fixed-place hordes' {placed} zombies do not fit the {room} slots for mobs");
+
     // Scattered herds keep far enough from spawn that no point in their convex roam disk reaches
     // the laid ground.
     let laid_cheb_from_start = (start_east_m - west_m)
