@@ -40,7 +40,7 @@ Out, each because the approved plan does not ask for it here:
 
 ## Context & constraints
 - PLAN.md of milestone/horde, section 6, is what the owner approved. Calls 5 and 11 and C2 there are the owner's answers. DESIGN.md says where later rulings overtook the wording.
-- Starts after slice/tiers and slice/bashing. It uses the far mob's check of its ground (`server/src/sim/reduced.rs`) and must not have one of its own, so whatever ground slice/faceted-ground brings holds here too.
+- Starts after slice/tiers and slice/bashing. It uses the far mob's check of its ground (`server/src/sim/reduced.rs`) and must not have one of its own, so whatever ground slice/faceted-ground brings holds here too. The height it is asked at is another matter: a horde keeps no height, and today it comes from the generator's columns. On ground of facets it has to be asked of the facets, whichever of the two lands second.
 - It can be built on today's world or on the new map. DESIGN.md, "The bond to the map", says what differs.
 - Any set a client can play announces 256 actors at most (D-PAK4L33SHA4XJCYR), so 248 live zombies beside 8 players. The milestone's 512 holds for the measured crowd that nobody draws.
 - The suite's time on main is nearly used up. The rules are tested as module tests on a small table. The approved cases run end to end in the world scenario, which is not part of the suite.
