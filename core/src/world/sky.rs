@@ -15,7 +15,7 @@ use super::hash::{OFFSET_BASIS, fnv1a_step};
 use super::light::NO_TOP;
 use super::store::{ChunkState, ChunkStore};
 use super::table::PosTable;
-use super::worldgen::{MorkWorldgen, column_top};
+use super::worldgen::MorkWorldgen;
 
 /// What a chunk column is at a moment, as a chunk is: how many times its heights changed, and the
 /// hash of what the edits made of them.
@@ -96,8 +96,6 @@ struct Record {
 /// column holds a record once an edit has changed one of its heights; that edit's chunk is stored,
 /// so the store's capacity for edited chunks is room enough for the records. The sim thread's alone.
 pub struct SkyStore {
-    terrain_seed: u64,
-    worldgen: MorkWorldgen,
     table: MorkBlockTable,
     /// Where each column's record is in `records`.
     index: PosTable<u32>,
@@ -109,15 +107,9 @@ pub struct SkyStore {
 impl SkyStore {
     /// A store with room for `capacity` columns, all allocated now.
     pub fn new(terrain_seed: u64, worldgen: MorkWorldgen, table: MorkBlockTable, capacity: usize) -> Self {
+        let _ = (terrain_seed, worldgen);
         let record = || Record { column: ColumnPos::new(0, 0), version: 0, hash: 0, heights: Box::new([SEEDED; AREA]) };
-        Self {
-            terrain_seed,
-            worldgen,
-            table,
-            index: PosTable::new(capacity),
-            records: (0..capacity).map(|_| record()).collect(),
-            used: 0,
-        }
+        Self { table, index: PosTable::new(capacity), records: (0..capacity).map(|_| record()).collect(), used: 0 }
     }
 
     /// The bytes a store of `capacity` columns allocates.
@@ -164,7 +156,7 @@ impl SkyStore {
         let slot = self.index.get(column.key()).map(|slot| slot as usize);
         let current = match slot.map(|slot| self.records[slot].heights[index]) {
             Some(top) if top != SEEDED => top,
-            _ => column_top(&self.worldgen, self.terrain_seed, at.x, at.z, |block| self.table.opaque(block)),
+            _ => world.seed_top(at.x, at.z, |block| self.table.opaque(block)),
         };
         let top = if opaque {
             current.max(at.y)
@@ -236,7 +228,7 @@ mod tests {
     use crate::world::block::AIR;
     use crate::world::coords::MIN_Y;
     use crate::world::voxel::RampMode;
-    use crate::world::worldgen::{Generator, surface_height};
+    use crate::world::worldgen::{Generator, column_top, surface_height};
 
     const SEED: u64 = 9;
 

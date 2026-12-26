@@ -10,7 +10,7 @@ use super::block::MorkBlockId;
 use super::chunk::{Blocks, air};
 use super::codec::chunk_hash;
 use super::coords::{ChunkPos, MIN_Y, SHIFT, VOLUME, VoxelPos};
-use super::ground::MapSquares;
+use super::ground::{MapSquares, map_column_top, map_voxel_at};
 use super::light::NO_TOP;
 use super::table::PosTable;
 use super::voxel::{RampMode, Voxel};
@@ -260,9 +260,23 @@ impl ChunkStore {
         self.edited_voxel(at).unwrap_or_else(|| self.seeded(at))
     }
 
+    /// The voxel at `at` as the terrain seed makes it, or `None` when a faceted world's map square
+    /// is cold (queued for a worker without blocking).
+    fn seeded_if_ready(&self, at: VoxelPos) -> Option<Voxel> {
+        if self.worldgen.is_faceted() {
+            let squares = self.squares.as_ref()?;
+            let sq = MapSquares::square_of_voxel(at.x, at.z);
+            return squares
+                .with_square(sq, |built| map_voxel_at(&self.worldgen, squares.map(), built, squares.seed(), at));
+        }
+        Some(
+            Voxel::bare(block_at(&self.worldgen, self.terrain_seed, at)).expect("worldgen places the palette's blocks"),
+        )
+    }
+
     /// The voxel at `at` as the terrain seed makes it.
     fn seeded(&self, at: VoxelPos) -> Voxel {
-        Voxel::bare(block_at(&self.worldgen, self.terrain_seed, at)).expect("worldgen places the palette's blocks")
+        self.seeded_if_ready(at).unwrap_or_default()
     }
 
     /// The topmost voxel of the voxel column below `at` whose block `is` holds, as the world has it,
@@ -275,6 +289,15 @@ impl ChunkStore {
     /// left out: what `topmost_below_seeded` takes, so that a caller searching one column again and
     /// again finds it once.
     pub fn seed_top(&self, x: i32, z: i32, is: impl Fn(MorkBlockId) -> bool) -> i32 {
+        if self.worldgen.is_faceted() {
+            let Some(squares) = self.squares.as_ref() else {
+                return NO_TOP;
+            };
+            let sq = MapSquares::square_of_voxel(x, z);
+            return squares
+                .with_square(sq, |built| map_column_top(&self.worldgen, squares.map(), built, squares.seed(), x, z, is))
+                .unwrap_or(NO_TOP);
+        }
         column_top(&self.worldgen, self.terrain_seed, x, z, is)
     }
 
@@ -322,7 +345,7 @@ impl ChunkStore {
         let slot = if let Some(slot) = self.index.get(pos) {
             slot as usize
         } else {
-            if self.seeded(at) == voxel {
+            if self.seeded_if_ready(at) == Some(voxel) {
                 return Ok(None);
             }
             let slot = self.used;
