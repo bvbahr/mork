@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-3UATDDE67HY2ODG7
 owner:
   - BR
@@ -26,7 +26,7 @@ Out: coming out and the demo set (step 1b), folding (step 2), travel (step 3). T
 - Older saves are refused once this merges (D-D6P6OYIFXHKOTV7Z), the owner's demo world among them. They are told before it merges.
 
 ## Next
-Everything has passed on d8e73ff48. It is the next merge after task/steady-walkers; the owner is told just before that their demo world starts over.
+On main as 48567f3ce, its CI run 51878651736 green. It closes; step 1b is task/horde-come-out.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -35,5 +35,5 @@ Everything has passed on d8e73ff48. It is the next merge after task/steady-walke
 
 ## Harvest
 <!-- Candidates found along the way. -->
-- [ ] learning: a rule checked in two places lets its tests guard the copy that never runs
-- [ ] learning: a duration saved in ticks needs the tick rate it was counted at beside it
+- [x] learning: a rule checked in two places lets its tests guard the copy that never runs (L-J7RTJHSMA3CCETIP)
+- [x] learning: a duration saved in ticks needs the tick rate it was counted at beside it (L-GX5ZKLXHTUFOKJFP)
