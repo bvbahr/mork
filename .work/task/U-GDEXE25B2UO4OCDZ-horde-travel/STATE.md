@@ -30,7 +30,7 @@ Out: goals at towns and farms (they come with the new map), anything that draws 
 - A live zombie walks 0.9 m/s with pauses, about 0.56 m/s over legs of 6 m, against the horde's 0.5. The margin is small, so the bounds on how far it may fall behind are written before the first run.
 
 ## Next
-Merge after overarching review 97, then demo-hordes on the demo server with a new world, for the owner's word (the last criterion); then harvest and close.
+On main as 8b04dbba3 and served on :7777 since 2026-12-26 09:35. Waits for the owner's word on a horde that comes, passes and is gone (the last criterion); then harvest and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
