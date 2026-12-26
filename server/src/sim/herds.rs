@@ -39,6 +39,7 @@ mod unfold;
 mod unfold_tests;
 
 pub(crate) use fold::within_join_radius;
+pub(crate) use unfold::MAX_TRIES_PER_TICK;
 
 /// Whole-number horizontal coordinate units per metre (micrometres).
 pub(crate) const HERD_UNITS_PER_METRE: i64 = 1_000_000;
@@ -402,6 +403,11 @@ impl Herds {
     /// wrapping to 0 when none follows or nothing has been served yet.
     pub(super) fn start_index(&self) -> usize {
         self.last_served.and_then(|last| self.rows.iter().position(|herd| herd.id > last)).unwrap_or(0)
+    }
+
+    /// Cumulative unfolding spot refusals by reason since the server started.
+    pub(crate) fn refused(&self) -> HerdRefusals {
+        self.refused
     }
 
     /// Snapshot of table gauges and cumulative travel, unfolding and folding counters, combined

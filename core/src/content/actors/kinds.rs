@@ -309,6 +309,18 @@ impl HerdTable {
     pub fn any(&self) -> bool {
         self.entries.iter().any(Option::is_some)
     }
+
+    /// Copy of this table with every herding kind's rest bounds replaced by `[rest_min_s, rest_max_s]`,
+    /// so test servers can observe travel inside a short run without altering shared content.
+    #[cfg(feature = "test-hooks")]
+    #[must_use]
+    pub fn with_rest(mut self, rest_min_s: f32, rest_max_s: f32) -> Self {
+        for entry in self.entries.iter_mut().flatten() {
+            entry.rest_min_s = rest_min_s;
+            entry.rest_max_s = rest_max_s;
+        }
+        self
+    }
 }
 
 /// Each kind's habitus by the kind's number, and which kind the players are, as plain data that a

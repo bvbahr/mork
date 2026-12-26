@@ -1331,9 +1331,9 @@ mod scenario {
     }
 
     /// Names one group of phases for `world` to run alone, to look into it without the half hour before it: `p256`,
-    /// `r256` for the data limit's worlds, `r256.spread` among them, or `l512` with `l512.close`; or `routes`, `b256`
-    /// or `r256.besieged`, which only such a run takes, each on content of its own, which a process has one of. Such a
-    /// run is no measurement of the scenario.
+    /// `r256` for the data limit's worlds, `r256.spread` among them, or `l512` with `l512.close`; `hordes` for the
+    /// hordes gate on the base content; or `routes`, `b256` or `r256.besieged`, which only such a run takes, each on
+    /// content of its own, which a process has one of. Such a run is no measurement of the scenario.
     const ALONE: &str = "MORK_WORLD_ALONE";
 
     fn run_alone(group: &str) {
@@ -1345,6 +1345,7 @@ mod scenario {
             "routes" => routes(&mut checks),
             "b256" => besieged(&mut checks),
             "r256.besieged" => besieged_downlink(&mut checks),
+            "hordes" => world::hordes::run(&mut checks),
             other => panic!("{ALONE} names no group of phases: {other}"),
         }
         checks.print();
@@ -1561,9 +1562,10 @@ mod scenario {
     }
 
     /// L512, on a world of its own: 504 mobs and eight players at four sites 200 m apart, of which each client's
-    /// interest holds its own site's 126 mobs and two players (`l512`). The players pace, the mobs hunt as they
-    /// will, and the figures are the 1,000 ticks' after a warm-up of 300: the reduced tier's stage beside the
-    /// others (`l512.reduced.p99`), with its turns, reads, metres and longest wait.
+    /// interest holds its own site's 126 mobs and two players (`l512`), beside 16 travelling hidden herds of 128
+    /// (2,048 folded members) on the ±2,000 m perimeter. The players pace, the mobs hunt as they will, and the
+    /// figures are the 1,000 ticks' after a warm-up of 300: the reduced tier's stage beside the others
+    /// (`l512.reduced.p99`), with its turns, reads, metres and longest wait.
     ///
     /// Once `l512`'s hunters are dispersed, the four-close-groups stress (`l512.close`) runs on the same server:
     /// 126 hunters raised within the sim's reach of each site's two players, reported beside the others and never
@@ -1571,12 +1573,25 @@ mod scenario {
     fn l512(checks: &mut Checks) {
         const WARM_UP_TICKS: u64 = 300;
         const MEASURED_TICKS: u64 = 1000;
-        let server = world::start_world_server_over(4 * world::SITE_HUNTERS, STAGE_TICKS, |mut content| {
-            content.world.terrain_seed = L512_SEED;
-            content.players.spawn_x = L512_SPAWN[0];
-            content.players.spawn_z = L512_SPAWN[1];
-            content
-        });
+        let (_, herd_kind_key) = support::herding_kind();
+        let herd_table = support::shared().actors().herd_table().with_rest(1.0, 1.0);
+        let overrides =
+            support::StagedOverrides { herd_table: Some(herd_table), ..support::StagedOverrides::default() };
+        let server =
+            world::start_world_server_custom(4 * world::SITE_HUNTERS, STAGE_TICKS, overrides, |mut content| {
+                content.world.terrain_seed = L512_SEED;
+                content.players.spawn_x = L512_SPAWN[0];
+                content.players.spawn_z = L512_SPAWN[1];
+                world::hordes::seed_fixed_herds(
+                    &mut content,
+                    "l512",
+                    &herd_kind_key,
+                    world::hordes::L512_HERD_SIZE,
+                    &world::hordes::L512_HERD_PLACES,
+                );
+                content
+            });
+        let herds_start = server.stats().herds;
         let mut crowd = Crowd::start(&server, world::CROWD);
         crowd.seat();
         crowd.empty_hands();
@@ -1584,12 +1599,24 @@ mod scenario {
         crowd.check_sites_placement(&sites, "l512", checks);
         phase("l512.warm_up", || crowd.hold_sites(&mut sites, WARM_UP_TICKS, "l512.warm_up", &mut Checks::default()));
         world::pump_current(&server, &mut crowd.players);
+        let herds_before = server.stats().herds;
         server.record_stages();
         let (held, over) = measured_over(&server, "l512", || {
             crowd.hold_sites(&mut sites, MEASURED_TICKS, "l512", checks);
         });
+        let herds_after = server.stats().herds;
         let log = server.take_stages().expect("kept");
+        let measured_ticks: Vec<&mork_server::stages::TickStages> =
+            log.ticks().iter().filter(|tick| over.contains(&tick.tick)).collect();
         sites.horde.report_stages("l512", &log, over, held, checks);
+        world::hordes::judge_idle_herds(
+            "l512",
+            &measured_ticks,
+            world::hordes::tick_budget(),
+            world::hordes::HERDS_IDLE_P99_LIMIT,
+            checks,
+        );
+        check_l512_hidden_herds(herds_start, herds_before, herds_after, checks);
 
         // Four close groups (`l512.close`), unjudged: disperse `l512`'s hunters and wait out their expiry hold,
         // then raise 126 close hunters at each site on the same server. Everything after `l512`'s own figures
@@ -1620,6 +1647,62 @@ mod scenario {
             println!("l512.close gave no figures: {one_line}");
         }
         server.stop();
+    }
+
+    /// Reports and checks the hidden travelling herds seeded on L512's perimeter.
+    fn check_l512_hidden_herds(
+        herds_start: mork_server::stats::HerdStats,
+        herds_before: mork_server::stats::HerdStats,
+        herds_after: mork_server::stats::HerdStats,
+        checks: &mut Checks,
+    ) {
+        report("l512.herds.folded_start", herds_start.folded, "members");
+        report("l512.herds.folded_end", herds_after.folded, "members");
+        report("l512.herds.unfolded", herds_after.unfolded, "members");
+        report("l512.herds.travelling", herds_after.travelling, "herds");
+        let expected_herds = u32::try_from(world::hordes::L512_HIDDEN_HERDS).expect("herd count fits u32");
+        let expected_folded = world::hordes::L512_HIDDEN_TOTAL;
+        checks.check("l512", herds_start.herds == expected_herds && herds_after.herds == expected_herds, || {
+            format!(
+                "expected {expected_herds} hidden herds throughout, got {} at start and {} at end",
+                herds_start.herds, herds_after.herds
+            )
+        });
+        checks.check(
+            "l512",
+            herds_start.folded == expected_folded
+                && herds_before.folded == expected_folded
+                && herds_after.folded == expected_folded,
+            || {
+                format!(
+                    "expected {expected_folded} folded members throughout, got start {}, before {}, after {}",
+                    herds_start.folded, herds_before.folded, herds_after.folded
+                )
+            },
+        );
+        checks.check(
+            "l512",
+            herds_after.unfolded == 0 && herds_after.folds.total() == 0 && herds_after.live == 0,
+            || {
+                let (unfolded, folds, live) = (herds_after.unfolded, herds_after.folds.total(), herds_after.live);
+                format!(
+                    "hidden herds must stay folded with no live herded mobs: \
+                     unfolded {unfolded}, folds {folds}, live {live}"
+                )
+            },
+        );
+        checks.check("l512", herds_before.travelling > 0 || herds_before.trips_completed > 0, || {
+            format!(
+                "hidden herds were not travelling before the measured window (travelling {}, trips {})",
+                herds_before.travelling, herds_before.trips_completed
+            )
+        });
+        checks.check("l512", herds_after.travelling > 0 || herds_after.trips_completed > 0, || {
+            format!(
+                "hidden herds were not travelling after the measured window (travelling {}, trips {})",
+                herds_after.travelling, herds_after.trips_completed
+            )
+        });
     }
 
     thread_local! {
@@ -2562,6 +2645,645 @@ mod scenario {
         // One hunter outside every cell.
         let out = world::count_spread_cells(&cells, &[[2.0, 0.0, 2.0], [6.0, 0.0, 2.0], [-1.0, 0.0, 2.0]]);
         assert_eq!((out.holding_one(), out.empty(), out.overfull(), out.outside), (2, 1, 0, 1));
+    }
+
+    fn make_herd_tick(
+        tick: u64,
+        busy_cpu: Duration,
+        herds_cpu: Duration,
+        herds: mork_server::stages::HerdCounts,
+    ) -> mork_server::stages::TickStages {
+        use mork_server::stages::{BashCounts, EditCounts, RouteAges, Stage, TickStages};
+        let mut cpu = [Duration::ZERO; Stage::COUNT];
+        cpu[Stage::Herds as usize] = herds_cpu;
+        TickStages {
+            tick,
+            busy_cpu,
+            spin: Duration::from_micros(20),
+            cpu,
+            routes: RouteAges::default(),
+            lit: 0,
+            told: 0,
+            edits: EditCounts::default(),
+            bashes: BashCounts::default(),
+            herds,
+            full_care_checks: 0,
+            edited_chunks: 0,
+            states: mork_server::stats::MobStates::default(),
+        }
+    }
+
+    #[test]
+    fn herd_try_classification_separates_placing_and_refused_and_drops_idle() {
+        use mork_server::stages::HerdCounts;
+        let us = Duration::from_micros;
+        let ticks = [
+            make_herd_tick(1, us(500), us(10), HerdCounts::default()),
+            make_herd_tick(
+                2,
+                us(500),
+                us(10),
+                HerdCounts { tries: 0, reads: 0, placed: 0, folded: 3, ..HerdCounts::default() },
+            ),
+            make_herd_tick(
+                3,
+                us(600),
+                us(80),
+                HerdCounts { tries: 8, reads: 40, placed: 0, folded: 0, ..HerdCounts::default() },
+            ),
+            make_herd_tick(
+                4,
+                us(700),
+                us(90),
+                HerdCounts { tries: 5, reads: 60, placed: 2, folded: 0, ..HerdCounts::default() },
+            ),
+            make_herd_tick(
+                5,
+                us(800),
+                us(100),
+                HerdCounts { tries: 10, reads: 80, placed: 1, folded: 2, ..HerdCounts::default() },
+            ),
+        ];
+        let classified = world::hordes::classify_try_ticks(&ticks);
+        let placing_ids: Vec<u64> = classified.placing.iter().map(|t| t.tick).collect();
+        let refused_ids: Vec<u64> = classified.refused.iter().map(|t| t.tick).collect();
+        assert_eq!(placing_ids, vec![4, 5]);
+        assert_eq!(refused_ids, vec![3]);
+    }
+
+    #[test]
+    fn herd_try_judge_requires_at_least_1000_ticks_of_its_kind() {
+        use mork_server::stages::HerdCounts;
+        let placing = HerdCounts { tries: 4, reads: 32, placed: 1, folded: 0, ..HerdCounts::default() };
+        let ticks: Vec<_> = (0..world::hordes::REQUIRED_KIND_TICKS as u64)
+            .map(|i| make_herd_tick(i + 1, Duration::from_micros(1_000), Duration::from_micros(50), placing))
+            .collect();
+        let refs: Vec<&_> = ticks.iter().collect();
+        let tick_limit = Duration::from_micros(10_000);
+
+        let mut short_checks = Checks::of_measured_run();
+        let short_summary = world::hordes::judge_try_kind(
+            "test.short",
+            &refs[..world::hordes::REQUIRED_KIND_TICKS - 1],
+            world::hordes::REQUIRED_KIND_TICKS,
+            tick_limit,
+            world::hordes::HERDS_ACTIVE_P99_LIMIT,
+            &mut short_checks,
+        )
+        .expect("non-empty subset summarizes");
+        assert_eq!(short_summary.count, world::hordes::REQUIRED_KIND_TICKS - 1);
+        assert_eq!(short_checks.failed().len(), 1);
+
+        let mut full_checks = Checks::of_measured_run();
+        let full_summary = world::hordes::judge_try_kind(
+            "test.full",
+            &refs,
+            world::hordes::REQUIRED_KIND_TICKS,
+            tick_limit,
+            world::hordes::HERDS_ACTIVE_P99_LIMIT,
+            &mut full_checks,
+        )
+        .expect("full subset summarizes");
+        assert_eq!(full_summary.count, world::hordes::REQUIRED_KIND_TICKS);
+        assert!(full_checks.failed().is_empty(), "{:?}", full_checks.failed());
+
+        let mut empty_optional = Checks::of_measured_run();
+        assert!(
+            world::hordes::judge_try_kind(
+                "test.opt",
+                &[],
+                0,
+                tick_limit,
+                world::hordes::HERDS_ACTIVE_P99_LIMIT,
+                &mut empty_optional,
+            )
+            .is_none()
+        );
+        assert!(empty_optional.failed().is_empty(), "{:?}", empty_optional.failed());
+    }
+
+    #[test]
+    fn herd_try_judge_holds_tick_and_herds_p99_to_their_exact_limits() {
+        use mork_server::stages::{HerdCounts, Stage};
+        let placing = HerdCounts { tries: 2, reads: 16, placed: 1, folded: 0, ..HerdCounts::default() };
+        let tick_limit = Duration::from_micros(8_000);
+        let herds_limit = world::hordes::HERDS_ACTIVE_P99_LIMIT;
+        assert_eq!(herds_limit, Duration::from_micros(500));
+
+        // With 100 samples, nearest-rank p99 is index 98; a single higher outlier at index 99 stays in the 1% tail.
+        let mut at_limit: Vec<_> =
+            (0..99).map(|i| make_herd_tick(i, tick_limit, Duration::from_micros(500), placing)).collect();
+        at_limit.push(make_herd_tick(99, tick_limit * 5, herds_limit * 4, placing));
+        let refs: Vec<&_> = at_limit.iter().collect();
+        let mut ok_checks = Checks::of_measured_run();
+        let summary = world::hordes::judge_try_kind("test.at", &refs, 100, tick_limit, herds_limit, &mut ok_checks)
+            .expect("summary");
+        assert_eq!((summary.tick_p99, summary.herds_p99), (tick_limit, Duration::from_micros(500)));
+        assert!(ok_checks.failed().is_empty(), "{:?}", ok_checks.failed());
+
+        let mut tick_over = at_limit.clone();
+        tick_over[98].busy_cpu = Duration::from_nanos(8_000_001);
+        let tick_refs: Vec<&_> = tick_over.iter().collect();
+        let mut tick_checks = Checks::of_measured_run();
+        world::hordes::judge_try_kind("test.tick", &tick_refs, 100, tick_limit, herds_limit, &mut tick_checks);
+        assert_eq!(tick_checks.failed().len(), 1);
+        assert!(tick_checks.failed()[0].contains("8000.001 us"), "{:?}", tick_checks.failed());
+
+        let mut herds_over = at_limit;
+        herds_over[98].cpu[Stage::Herds as usize] = Duration::from_nanos(500_001);
+        let herds_refs: Vec<&_> = herds_over.iter().collect();
+        let mut herds_checks = Checks::of_measured_run();
+        world::hordes::judge_try_kind("test.herds", &herds_refs, 100, tick_limit, herds_limit, &mut herds_checks);
+        assert_eq!(herds_checks.failed().len(), 1);
+        assert!(herds_checks.failed()[0].contains("500.001 us"), "{:?}", herds_checks.failed());
+    }
+
+    #[test]
+    fn idle_herds_judge_holds_limits_and_rejects_any_unfold_or_fold_activity() {
+        use mork_server::stages::{HerdCounts, Stage};
+        let (tick_limit, herds_limit) = (Duration::from_micros(5_000), world::hordes::HERDS_IDLE_P99_LIMIT);
+        let idle: Vec<_> =
+            (0..100).map(|i| make_herd_tick(i, tick_limit, herds_limit, HerdCounts::default())).collect();
+        let refs: Vec<&_> = idle.iter().collect();
+
+        let mut ok_checks = Checks::of_measured_run();
+        let summary = world::hordes::judge_idle_herds("idle.ok", &refs, tick_limit, herds_limit, &mut ok_checks)
+            .expect("summary");
+        assert_eq!((summary.tick_p99, summary.herds_p99), (tick_limit, herds_limit));
+        assert!(ok_checks.failed().is_empty(), "{:?}", ok_checks.failed());
+
+        let mut over_tick = idle.clone();
+        over_tick[98].busy_cpu = tick_limit + Duration::from_nanos(1);
+        over_tick[99].busy_cpu = tick_limit + Duration::from_nanos(1);
+        let over_tick_refs: Vec<&_> = over_tick.iter().collect();
+        let mut over_tick_checks = Checks::of_measured_run();
+        world::hordes::judge_idle_herds("idle.tick", &over_tick_refs, tick_limit, herds_limit, &mut over_tick_checks);
+        assert_eq!(over_tick_checks.failed().len(), 1);
+        assert!(over_tick_checks.failed()[0].contains("tick CPU"), "{:?}", over_tick_checks.failed());
+        assert!(over_tick_checks.failed()[0].contains("5000.001 us"), "{:?}", over_tick_checks.failed());
+
+        let mut over_herds = idle.clone();
+        over_herds[98].cpu[Stage::Herds as usize] = herds_limit + Duration::from_nanos(1);
+        over_herds[99].cpu[Stage::Herds as usize] = herds_limit + Duration::from_nanos(1);
+        let over_refs: Vec<&_> = over_herds.iter().collect();
+        let mut over_checks = Checks::of_measured_run();
+        world::hordes::judge_idle_herds("idle.over", &over_refs, tick_limit, herds_limit, &mut over_checks);
+        assert_eq!(over_checks.failed().len(), 1);
+        assert!(over_checks.failed()[0].contains("100.001 us"), "{:?}", over_checks.failed());
+
+        for activity in [
+            HerdCounts { tries: 1, reads: 0, placed: 0, folded: 0, ..HerdCounts::default() },
+            HerdCounts { tries: 0, reads: 0, placed: 1, folded: 0, ..HerdCounts::default() },
+            HerdCounts { tries: 0, reads: 0, placed: 0, folded: 1, ..HerdCounts::default() },
+        ] {
+            let mut active = idle.clone();
+            active[50].herds = activity;
+            let active_refs: Vec<&_> = active.iter().collect();
+            let mut active_checks = Checks::of_measured_run();
+            world::hordes::judge_idle_herds("idle.active", &active_refs, tick_limit, herds_limit, &mut active_checks);
+            assert_eq!(active_checks.failed().len(), 1, "expected failure for {activity:?}");
+        }
+
+        let mut empty_checks = Checks::of_measured_run();
+        let empty = world::hordes::judge_idle_herds("idle.empty", &[], tick_limit, herds_limit, &mut empty_checks);
+        assert!(empty.is_none());
+        assert_eq!(empty_checks.failed().len(), 1);
+    }
+
+    #[test]
+    fn table_occupancy_partition_enforces_424_live_floor() {
+        use mork_server::stages::HerdCounts;
+        use mork_server::stats::{MobState, MobStates};
+        assert_eq!(world::hordes::TABLE_MIN_LIVE, 424);
+
+        let placing = HerdCounts { tries: 4, reads: 32, placed: 1, folded: 0, ..HerdCounts::default() };
+        let with_live = |tick, states| {
+            let mut row = make_herd_tick(tick, Duration::from_micros(1_000), Duration::from_micros(50), placing);
+            row.states = states;
+            row
+        };
+
+        let sample = [
+            with_live(1, MobStates::default().with(MobState::OnItsWay, 423)),
+            with_live(2, MobStates::default().with(MobState::OnItsWay, 424)),
+            with_live(3, MobStates::default().with(MobState::OnItsWay, 200).with(MobState::Far, 224)),
+        ];
+        let sample_refs: Vec<&_> = sample.iter().collect();
+        let (kept, below) = world::hordes::partition_placing_by_occupancy(&sample_refs, world::hordes::TABLE_MIN_LIVE);
+        let kept_ticks: Vec<u64> = kept.iter().map(|t| t.tick).collect();
+        assert_eq!((kept_ticks, below), (vec![2, 3], 1));
+
+        let full_state = MobStates::default().with(MobState::OnItsWay, 424);
+        let short_state = MobStates::default().with(MobState::OnItsWay, 423);
+        let need = world::hordes::REQUIRED_KIND_TICKS;
+        let mut mixed: Vec<_> = (0..need as u64).map(|i| with_live(i + 1, full_state)).collect();
+        mixed[need - 1].states = short_state;
+        let mixed_refs: Vec<&_> = mixed.iter().collect();
+        let (mixed_kept, mixed_below) =
+            world::hordes::partition_placing_by_occupancy(&mixed_refs, world::hordes::TABLE_MIN_LIVE);
+        assert_eq!((mixed_kept.len(), mixed_below), (need - 1, 1));
+
+        let tick_limit = Duration::from_micros(10_000);
+        let mut short_checks = Checks::of_measured_run();
+        world::hordes::judge_try_kind(
+            "table.short",
+            &mixed_kept,
+            need,
+            tick_limit,
+            world::hordes::HERDS_ACTIVE_P99_LIMIT,
+            &mut short_checks,
+        );
+        assert_eq!(short_checks.failed().len(), 1);
+
+        mixed[need - 1].states = full_state;
+        let full_refs: Vec<&_> = mixed.iter().collect();
+        let (full_kept, full_below) =
+            world::hordes::partition_placing_by_occupancy(&full_refs, world::hordes::TABLE_MIN_LIVE);
+        assert_eq!((full_kept.len(), full_below), (need, 0));
+        let mut full_checks = Checks::of_measured_run();
+        world::hordes::judge_try_kind(
+            "table.full",
+            &full_kept,
+            need,
+            tick_limit,
+            world::hordes::HERDS_ACTIVE_P99_LIMIT,
+            &mut full_checks,
+        );
+        assert!(full_checks.failed().is_empty(), "{:?}", full_checks.failed());
+    }
+
+    #[test]
+    fn edge_distance_judge_holds_91m_bound_min_seen_and_single_lossy_outlier() {
+        use world::hordes::{Sighting, judge_edge_distances};
+        let min_seen = world::hordes::EDGE_MIN_SEEN;
+        let bound = world::hordes::EDGE_MIN_DISTANCE_M;
+        let double_loss = world::hordes::EDGE_DOUBLE_LOSS_MIN_MISSED;
+        let sight = |distance_m, missed_ticks| Sighting { distance_m, missed_ticks };
+
+        let exact = vec![sight(bound, 0); min_seen];
+        let mut clean_ok = Checks::of_measured_run();
+        let verdict = judge_edge_distances("edge.ok", &exact, min_seen, false, 0, &mut clean_ok);
+        assert_eq!((verdict.seen, verdict.under_limit), (min_seen, 0));
+        assert!(verdict.min_m.is_some_and(|m| (m - bound).abs() < 1e-6));
+        assert!(clean_ok.failed().is_empty(), "{:?}", clean_ok.failed());
+
+        for impaired in [false, true] {
+            let mut skipped_ok = Checks::of_measured_run();
+            judge_edge_distances("edge.skip_ok", &exact, min_seen, impaired, 2, &mut skipped_ok);
+            assert!(skipped_ok.failed().is_empty(), "impaired={impaired}: {:?}", skipped_ok.failed());
+        }
+
+        let mut too_few = Checks::of_measured_run();
+        judge_edge_distances("edge.few", &exact[..min_seen - 1], min_seen, false, 0, &mut too_few);
+        assert_eq!(too_few.failed().len(), 1);
+
+        let mut outlier = vec![sight(95.0, 0); min_seen];
+        outlier[0] = sight(89.0, double_loss);
+        let mut clean_fail = Checks::of_measured_run();
+        let verdict = judge_edge_distances("edge.clean", &outlier, min_seen, false, 0, &mut clean_fail);
+        assert_eq!((verdict.under_limit, clean_fail.failed().len()), (1, 1));
+
+        let mut lossy_ok = Checks::of_measured_run();
+        judge_edge_distances("edge.lossy", &outlier, min_seen, true, 0, &mut lossy_ok);
+        assert!(lossy_ok.failed().is_empty(), "{:?}", lossy_ok.failed());
+
+        let mut skipped_fail = Checks::of_measured_run();
+        judge_edge_distances("edge.skip_one", &outlier, min_seen, true, 2, &mut skipped_fail);
+        assert_eq!(skipped_fail.failed().len(), 1, "{:?}", skipped_fail.failed());
+        let skip_msg = &skipped_fail.failed()[0];
+        assert!(skip_msg.contains("skipped 2"), "{skip_msg:?}");
+        assert!(!skip_msg.contains("double loss") && !skip_msg.contains("double-loss"), "{skip_msg:?}");
+
+        for (label, sample, expected_parts) in [
+            ("edge.one_miss", sight(89.0, 1), &["missed ticks"][..]),
+            ("edge.too_close", sight(87.0, double_loss), &["88"][..]),
+            ("edge.both_lacked", sight(87.0, 1), &["88", "missed ticks"][..]),
+            ("edge.nan_lossy", sight(f32::NAN, double_loss), &["non-finite"][..]),
+        ] {
+            let mut case = vec![sight(95.0, 0); min_seen];
+            case[0] = sample;
+            let mut checks = Checks::of_measured_run();
+            judge_edge_distances(label, &case, min_seen, true, 0, &mut checks);
+            assert_eq!(checks.failed().len(), 1, "{label}: {:?}", checks.failed());
+            let msg = &checks.failed()[0];
+            for part in expected_parts {
+                assert!(msg.contains(part), "{label}: expected {part:?} in {msg:?}");
+            }
+            assert!(!msg.contains("double loss") && !msg.contains("double-loss"), "{label}: {msg:?}");
+        }
+
+        outlier[1] = sight(89.0, double_loss);
+        let mut lossy_fail = Checks::of_measured_run();
+        let two = judge_edge_distances("edge.two", &outlier, min_seen, true, 0, &mut lossy_fail);
+        assert_eq!((two.under_limit, lossy_fail.failed().len()), (2, 1));
+
+        let mut skip_two = Checks::of_measured_run();
+        judge_edge_distances("edge.skip_two", &outlier, min_seen, true, 2, &mut skip_two);
+        assert_eq!(skip_two.failed().len(), 1, "{:?}", skip_two.failed());
+        let two_msg = &skip_two.failed()[0];
+        assert!(two_msg.contains("skipped 2") && !two_msg.contains("double loss"), "{two_msg:?}");
+
+        let mut nan_case = vec![sight(95.0, 0); min_seen];
+        nan_case[0] = sight(f32::NAN, 0);
+        let mut nan_fail = Checks::of_measured_run();
+        let nan_verdict = judge_edge_distances("edge.nan", &nan_case, min_seen, false, 0, &mut nan_fail);
+        assert_eq!((nan_verdict.under_limit, nan_fail.failed().len()), (1, 1));
+        assert!(nan_verdict.min_m.is_some_and(|m| (m - 95.0).abs() < 1e-6));
+        assert!(nan_fail.failed()[0].contains("non-finite"), "{:?}", nan_fail.failed());
+
+        let all_nan = vec![sight(f32::NAN, 0); min_seen];
+        let mut all_nan_fail = Checks::of_measured_run();
+        let all_nan_verdict = judge_edge_distances("edge.all_nan", &all_nan, min_seen, false, 0, &mut all_nan_fail);
+        assert_eq!((all_nan_verdict.under_limit, all_nan_verdict.min_m), (min_seen, None));
+        assert_eq!(all_nan_fail.failed().len(), 1);
+        assert!(all_nan_fail.failed()[0].contains("non-finite"), "{:?}", all_nan_fail.failed());
+
+        let mut neg_case = vec![sight(95.0, 0); min_seen];
+        neg_case[0] = sight(-1.0, 0);
+        let mut neg_fail = Checks::of_measured_run();
+        let neg_verdict = judge_edge_distances("edge.neg", &neg_case, min_seen, false, 0, &mut neg_fail);
+        assert_eq!((neg_verdict.under_limit, neg_fail.failed().len()), (1, 1));
+        assert!(neg_verdict.min_m.is_some_and(|m| (m + 1.0).abs() < 1e-6));
+    }
+
+    #[test]
+    fn sight_tracker_counts_reappearances_and_prior_missed_ticks() {
+        use world::hordes::{SightTracker, Sighting};
+        let mut tracker = SightTracker::default();
+        tracker.observe(100, &[((7, 1), 95.0)]);
+        tracker.observe(101, &[((7, 1), 85.0)]);
+        tracker.observe(102, &[]);
+        tracker.observe(103, &[((7, 1), 80.0)]);
+        assert_eq!(
+            tracker.sightings(),
+            &[Sighting { distance_m: 95.0, missed_ticks: 0 }, Sighting { distance_m: 80.0, missed_ticks: 0 }][..]
+        );
+        for impaired in [false, true] {
+            let mut checks = Checks::of_measured_run();
+            world::hordes::judge_edge_distances("reappear", tracker.sightings(), 1, impaired, 0, &mut checks);
+            assert_eq!(checks.failed().len(), 1, "impaired={impaired}: {:?}", checks.failed());
+        }
+
+        let mut window = SightTracker::default();
+        window.observe(100, &[]);
+        window.observe(101, &[]);
+        window.observe(104, &[((9, 1), 89.0)]);
+        for tick in 105..149 {
+            window.observe(tick, &[]);
+        }
+        window.observe(149, &[((10, 1), 92.0)]);
+        assert_eq!(
+            window.sightings(),
+            &[Sighting { distance_m: 89.0, missed_ticks: 2 }, Sighting { distance_m: 92.0, missed_ticks: 0 }][..]
+        );
+    }
+
+    #[test]
+    fn chunk_log_judge_checks_tick_numbers_bounds_and_skipped_periods() {
+        use mork_server::stages::{HerdCounts, TickStages};
+        use world::hordes::{ChunkWindow, judge_chunk_log};
+        fn win(chunk: usize, after_start: u64, before_end: u64, skipped: u64) -> ChunkWindow {
+            ChunkWindow { chunk, after_start, before_end, skipped, capacity: 600 }
+        }
+        fn tick(t: u64) -> TickStages {
+            make_herd_tick(t, Duration::ZERO, Duration::ZERO, HerdCounts::default())
+        }
+        fn ticks(range: RangeInclusive<u64>) -> Vec<TickStages> {
+            range.map(tick).collect()
+        }
+
+        let gapped: Vec<_> = (1..=303).filter(|t| !(151..=153).contains(t)).map(tick).collect();
+        assert_eq!(gapped.len(), 300);
+        let mut gap_fail = Checks::of_measured_run();
+        assert!(!judge_chunk_log("chunk.gap", &gapped, win(1, 0, 303, 0), &mut gap_fail));
+        assert_eq!(gap_fail.failed().len(), 1, "{:?}", gap_fail.failed());
+        let gap_msg = &gap_fail.failed()[0];
+        assert!(gap_msg.contains("chunk 1") && gap_msg.contains("omitted 3"), "{gap_msg:?}");
+        let mut gap_ok = Checks::of_measured_run();
+        assert!(judge_chunk_log("chunk.gap_ok", &gapped, win(1, 0, 303, 3), &mut gap_ok));
+        assert!(gap_ok.failed().is_empty(), "{:?}", gap_ok.failed());
+
+        let mut empty_checks = Checks::of_measured_run();
+        assert!(!judge_chunk_log("chunk.empty", &[], win(2, 0, 300, 0), &mut empty_checks));
+        assert_eq!(empty_checks.failed().len(), 1, "{:?}", empty_checks.failed());
+        assert!(empty_checks.failed()[0].contains("chunk 2"), "{:?}", empty_checks.failed());
+
+        let full = ticks(1..=600);
+        let mut full_checks = Checks::of_measured_run();
+        assert!(!judge_chunk_log("chunk.full", &full, win(3, 0, 600, 0), &mut full_checks));
+        assert_eq!(full_checks.failed().len(), 1, "{:?}", full_checks.failed());
+        assert!(full_checks.failed()[0].contains("chunk 3"), "{:?}", full_checks.failed());
+
+        let dup: Vec<_> = [100, 100, 101].into_iter().map(tick).collect();
+        let mut dup_checks = Checks::of_measured_run();
+        assert!(!judge_chunk_log("chunk.dup", &dup, win(4, 99, 101, 0), &mut dup_checks));
+        assert_eq!(dup_checks.failed().len(), 1, "{:?}", dup_checks.failed());
+        assert!(dup_checks.failed()[0].contains("chunk 4"), "{:?}", dup_checks.failed());
+
+        let late = ticks(103..=402);
+        let mut late_checks = Checks::of_measured_run();
+        assert!(!judge_chunk_log("chunk.late", &late, win(5, 100, 402, 0), &mut late_checks));
+        assert_eq!(late_checks.failed().len(), 1, "{:?}", late_checks.failed());
+        assert!(late_checks.failed()[0].contains("started late"), "{:?}", late_checks.failed());
+
+        let on_time = ticks(102..=402);
+        let mut on_time_checks = Checks::of_measured_run();
+        assert!(judge_chunk_log("chunk.on_time", &on_time, win(5, 100, 402, 0), &mut on_time_checks));
+        assert!(on_time_checks.failed().is_empty(), "{:?}", on_time_checks.failed());
+
+        let early = ticks(101..=399);
+        let mut early_fail = Checks::of_measured_run();
+        assert!(!judge_chunk_log("chunk.early", &early, win(6, 100, 400, 0), &mut early_fail));
+        assert_eq!(early_fail.failed().len(), 1, "{:?}", early_fail.failed());
+        assert!(early_fail.failed()[0].contains("ended early"), "{:?}", early_fail.failed());
+
+        let mut early_ok = Checks::of_measured_run();
+        assert!(judge_chunk_log("chunk.early_ok", &early, win(6, 100, 400, 1), &mut early_ok));
+        assert!(early_ok.failed().is_empty(), "{:?}", early_ok.failed());
+
+        for (label, range, after_start, before_end) in [
+            ("chunk.pause_start", 101..=400, 110, 400),
+            ("chunk.pause_end", 101..=410, 100, 400),
+            ("chunk.pause_both", 101..=410, 110, 400),
+        ] {
+            let log = ticks(range);
+            let mut checks = Checks::of_measured_run();
+            assert!(judge_chunk_log(label, &log, win(7, after_start, before_end, 0), &mut checks));
+            assert!(checks.failed().is_empty(), "{label}: {:?}", checks.failed());
+        }
+    }
+
+    #[test]
+    fn no_ground_judge_requires_read_budget_and_ground_only_refusals() {
+        use mork_server::herd_bench::{MAX_READS_PER_SPOT, MAX_READS_PER_TICK, MAX_TRIES_PER_TICK};
+        use mork_server::stages::HerdCounts;
+        use mork_server::stats::HerdRefusals;
+        assert_eq!(world::hordes::NO_GROUND_MIN_READS, MAX_READS_PER_TICK - MAX_READS_PER_SPOT);
+
+        let tick_limit = Duration::from_micros(10_000);
+        let need = world::hordes::REQUIRED_KIND_TICKS;
+        let refused_tick = |tick, tries, reads, refused| {
+            let herds = HerdCounts { tries, reads, placed: 0, folded: 0, refused };
+            make_herd_tick(tick, Duration::from_micros(1_000), Duration::from_micros(50), herds)
+        };
+        let ground_only = HerdRefusals { no_ground: 5, in_block: 3, ..HerdRefusals::default() };
+        let valid_window =
+            |reads| -> Vec<_> { (0..need as u64).map(|i| refused_tick(i + 1, 8, reads, ground_only)).collect() };
+
+        for reads in [MAX_READS_PER_TICK, world::hordes::NO_GROUND_MIN_READS + 1] {
+            let mut checks = Checks::of_measured_run();
+            world::hordes::judge_no_ground_ticks(&valid_window(reads), tick_limit, &mut checks);
+            assert!(checks.failed().is_empty(), "reads={reads}: {:?}", checks.failed());
+        }
+
+        let one_spot = HerdRefusals { no_ground: 1, ..HerdRefusals::default() };
+        let mut early = valid_window(MAX_READS_PER_TICK);
+        early.push(refused_tick(need as u64 + 1, 1, 40, one_spot));
+        let mut early_checks = Checks::of_measured_run();
+        world::hordes::judge_no_ground_ticks(&early, tick_limit, &mut early_checks);
+        assert_eq!(early_checks.failed().len(), 1);
+        assert!(early_checks.failed()[0].contains("stopped early"), "{:?}", early_checks.failed());
+
+        let mut at_floor = valid_window(MAX_READS_PER_TICK);
+        at_floor[need - 1] = refused_tick(need as u64, 1, world::hordes::NO_GROUND_MIN_READS, one_spot);
+        let mut floor_checks = Checks::of_measured_run();
+        world::hordes::judge_no_ground_ticks(&at_floor, tick_limit, &mut floor_checks);
+        assert_eq!(floor_checks.failed().len(), 2, "{:?}", floor_checks.failed());
+        assert!(floor_checks.failed().iter().any(|m| m.contains("stopped early")), "{:?}", floor_checks.failed());
+        assert!(floor_checks.failed().iter().any(|m| m.contains("fewer than")), "{:?}", floor_checks.failed());
+
+        let try_cap_refused = HerdRefusals { no_ground: u64::from(MAX_TRIES_PER_TICK), ..HerdRefusals::default() };
+        let mut try_capped = valid_window(MAX_READS_PER_TICK);
+        try_capped[need - 1] = refused_tick(need as u64, MAX_TRIES_PER_TICK, 64, try_cap_refused);
+        let mut cap_checks = Checks::of_measured_run();
+        world::hordes::judge_no_ground_ticks(&try_capped, tick_limit, &mut cap_checks);
+        assert_eq!(cap_checks.failed().len(), 1, "{:?}", cap_checks.failed());
+        assert!(cap_checks.failed()[0].contains("fewer than"), "{:?}", cap_checks.failed());
+
+        for non_ground in [
+            HerdRefusals { reads: 1, no_ground: 4, in_block: 3, ..HerdRefusals::default() },
+            HerdRefusals { player: 1, no_ground: 4, in_block: 3, ..HerdRefusals::default() },
+            HerdRefusals { body: 1, no_ground: 4, in_block: 3, ..HerdRefusals::default() },
+            HerdRefusals { changed_ground: 1, no_ground: 4, in_block: 3, ..HerdRefusals::default() },
+            HerdRefusals { no_slot: 1, no_ground: 4, in_block: 3, ..HerdRefusals::default() },
+        ] {
+            let mut tainted = valid_window(MAX_READS_PER_TICK);
+            tainted[0] = refused_tick(1, 8, MAX_READS_PER_TICK, non_ground);
+            let mut checks = Checks::of_measured_run();
+            world::hordes::judge_no_ground_ticks(&tainted, tick_limit, &mut checks);
+            assert_eq!(checks.failed().len(), 2, "{non_ground:?}: {:?}", checks.failed());
+            assert!(checks.failed().iter().any(|m| m.contains("non-ground")), "{:?}", checks.failed());
+            assert!(checks.failed().iter().any(|m| m.contains("ground refusals")), "{:?}", checks.failed());
+        }
+
+        let short_refused = HerdRefusals { no_ground: 4, in_block: 3, ..HerdRefusals::default() };
+        let mut mismatch = valid_window(MAX_READS_PER_TICK);
+        mismatch[0] = refused_tick(1, 8, MAX_READS_PER_TICK, short_refused);
+        let mut mismatch_checks = Checks::of_measured_run();
+        world::hordes::judge_no_ground_ticks(&mismatch, tick_limit, &mut mismatch_checks);
+        assert_eq!(mismatch_checks.failed().len(), 2, "{:?}", mismatch_checks.failed());
+        assert!(
+            mismatch_checks.failed().iter().any(|m| m.contains("do not match total tries")),
+            "{:?}",
+            mismatch_checks.failed()
+        );
+    }
+
+    #[test]
+    fn table_full_unfold_judge_enforces_exact_actor_table_hold() {
+        use mork_core::actors::position::MorkPosition;
+        use mork_server::ActorHandle;
+        use mork_server::stages::HerdPlacement;
+        use mork_server::stats::HerdStats;
+        use world::hordes::{
+            TABLE_FULL_HERD_SIZE, TABLE_FULL_UNFOLD_SLACK_TICKS, TableFullObservation, first_reusable_tick,
+            judge_table_full_unfold,
+        };
+        fn obs_for(freed_on: Option<u64>, placements: &[HerdPlacement]) -> TableFullObservation<'_> {
+            let final_stats =
+                HerdStats { unfolded: 1, live: 1, folded: TABLE_FULL_HERD_SIZE - 1, ..HerdStats::default() };
+            TableFullObservation {
+                freed_on,
+                expiry_ticks: 48,
+                kept_ticks: 123,
+                stage_capacity: 300,
+                placements,
+                placements_dropped: 0,
+                final_stats,
+            }
+        }
+        assert_eq!(first_reusable_tick(102, 48), 151);
+
+        let place = |tick| HerdPlacement { tick, mob: ActorHandle::NONE, position: MorkPosition::default() };
+        let upper = 151 + TABLE_FULL_UNFOLD_SLACK_TICKS;
+        for (tick, ok) in [(149, false), (150, false), (151, true), (upper, true), (upper + 1, false)] {
+            let one = [place(tick)];
+            let mut checks = Checks::of_measured_run();
+            judge_table_full_unfold(&obs_for(Some(102), &one), &mut checks);
+            assert_eq!(checks.failed().is_empty(), ok, "tick={tick}: {:?}", checks.failed());
+            if !ok {
+                assert_eq!(checks.failed().len(), 1, "tick={tick}: {:?}", checks.failed());
+            }
+        }
+
+        let one = [place(151)];
+        let mut no_drop = Checks::of_measured_run();
+        judge_table_full_unfold(&obs_for(None, &one), &mut no_drop);
+        assert_eq!(no_drop.failed().len(), 1, "{:?}", no_drop.failed());
+        assert!(no_drop.failed()[0].contains("live-mob drop"), "{:?}", no_drop.failed());
+
+        let two = [place(151), place(152)];
+        for placements in [&[][..], &two[..]] {
+            let mut checks = Checks::of_measured_run();
+            judge_table_full_unfold(&obs_for(Some(102), placements), &mut checks);
+            assert_eq!(checks.failed().len(), 1, "len={}: {:?}", placements.len(), checks.failed());
+        }
+
+        let mut saturated = Checks::of_measured_run();
+        judge_table_full_unfold(&TableFullObservation { kept_ticks: 300, ..obs_for(Some(102), &one) }, &mut saturated);
+        assert_eq!(saturated.failed().len(), 1, "{:?}", saturated.failed());
+
+        let mut dropped = Checks::of_measured_run();
+        judge_table_full_unfold(
+            &TableFullObservation { placements_dropped: 1, ..obs_for(Some(102), &one) },
+            &mut dropped,
+        );
+        assert_eq!(dropped.failed().len(), 1, "{:?}", dropped.failed());
+    }
+
+    #[test]
+    fn join_placement_judge_excludes_96m_box_from_admit_tick_onward() {
+        use mork_core::actors::position::MorkPosition;
+        use mork_server::ActorHandle;
+        use mork_server::stages::HerdPlacement;
+        let joiner = MorkPosition::at_metres([100.0, 10.0, 200.0]).expect("joiner in world");
+        let admit_tick = 500;
+        let place = |tick, x, z| HerdPlacement {
+            tick,
+            mob: ActorHandle::NONE,
+            position: MorkPosition::at_metres([x, 10.0, z]).expect("spot in world"),
+        };
+
+        // Pre-admit placement right on the joiner is ignored; post-admit placements past 96 m pass.
+        let valid = [place(499, 100.0, 200.0), place(500, 196.1, 200.0), place(505, 100.0, 297.0)];
+        let mut ok_checks = Checks::of_measured_run();
+        let (checked, min_m) =
+            world::hordes::judge_join_placements("join.ok", &valid, admit_tick, &joiner, &mut ok_checks);
+        assert_eq!(checked, 2);
+        assert!(min_m.is_some_and(|m| (m - 96.1).abs() < 1e-2));
+        assert!(ok_checks.failed().is_empty(), "{:?}", ok_checks.failed());
+
+        // Exact 96.0 m boundary at `admit_tick` is still inside the closed exclusion box and must fail.
+        let on_edge = [place(500, 196.0, 200.0)];
+        let mut edge_checks = Checks::of_measured_run();
+        world::hordes::judge_join_placements("join.edge", &on_edge, admit_tick, &joiner, &mut edge_checks);
+        assert_eq!(edge_checks.failed().len(), 1);
+
+        // Placement strictly inside 96 m after `admit_tick` must fail.
+        let inside = [place(501, 150.0, 210.0)];
+        let mut inside_checks = Checks::of_measured_run();
+        world::hordes::judge_join_placements("join.inside", &inside, admit_tick, &joiner, &mut inside_checks);
+        assert_eq!(inside_checks.failed().len(), 1);
     }
 
     /// The figures of the run's server that only its whole life gives: what its cuts cost, and the longest a

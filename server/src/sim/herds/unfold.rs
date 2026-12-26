@@ -28,7 +28,7 @@ pub const MAX_TRIES_PER_TICK: u32 = 64;
 pub const MAX_READS_PER_TICK: u32 = 500;
 
 /// Maximum ground voxel reads permitted for a single spot check before it is refused.
-pub(crate) const MAX_READS_PER_SPOT: u32 = 128;
+pub const MAX_READS_PER_SPOT: u32 = 128;
 
 /// Golden angle `2π * (3 - sqrt(5)) / 2` scaled to a 32-bit turn (`round(2^32 * (3 - sqrt(5)) / 2)`).
 /// Fixed-point turns feed `heading_sin_cos`, avoiding host trigonometry across platforms.
@@ -443,7 +443,8 @@ impl Sim {
         }
 
         // Atomic register and decrement: a failure leaves the folded count as it was.
-        if self.register_mob(shared, kind, Some(herd_id), |_, _| Ok(state)).is_ok() {
+        if let Ok(mob) = self.register_mob(shared, kind, Some(herd_id), |_, _| Ok(state)) {
+            self.laps.note_herd_placement(mob, position);
             let herds = self.herds.as_mut().expect("herds present");
             herds.rows[idx].folded -= 1;
             herds.rows[idx].search.spot = spot_search.spot + 1;

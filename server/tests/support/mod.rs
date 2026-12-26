@@ -33,8 +33,8 @@ use mork_core::actors::table::{MORK_FLOATS_PER_BONE, MorkActorLight};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build};
 use mork_core::content::{
-    CacheNotes, ClientContent, Content, Local, MorkHabitus, MorkSessionTuning, MorkViewOffers, ServerContent,
-    SharedContent,
+    CacheNotes, ClientContent, Content, HerdTable, Local, MorkHabitus, MorkSessionTuning, MorkViewOffers,
+    ServerContent, SharedContent,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::{Distribution, MorkSummary};
@@ -124,6 +124,22 @@ pub fn navigating_kind() -> u8 {
             "exactly one actor kind with sight, hunt, navigation and hearing is needed; the content has: {hunters:?}"
         )
     })
+}
+
+/// The number and content key of the sole actor kind with `herd`, so scenarios never hard-code a kind key.
+pub fn herding_kind() -> (u8, String) {
+    let found: Vec<(usize, &str)> = shared()
+        .actors()
+        .kinds
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (key, kind))| kind.herd.is_some().then_some((index, key.as_str())))
+        .collect();
+    let [(index, key)] = found.as_slice() else {
+        let keys: Vec<&str> = found.iter().map(|&(_, key)| key).collect();
+        panic!("the scenarios need exactly one actor kind with herd; the content has: {keys:?}");
+    };
+    (u8::try_from(*index).expect("kind fits u8"), (*key).to_owned())
 }
 
 /// Has the process's scenarios measure the routes: on the set `routing`, with a hunter that navigates. Said before
@@ -246,6 +262,15 @@ pub struct ScriptedClient {
     /// How long each input took from being sent to the server saying it applied it, as seen at
     /// the pump that heard it.
     applied_after: Vec<Wall>,
+}
+
+/// One client frame: predicted player state, clock and newest whole `Actors` tick,
+/// and every drawn row of the requested actor kind as `((slot, generation), offset_m)`.
+pub struct DrawnFrame {
+    pub player: MorkPlayer,
+    pub clock_tick: u64,
+    pub newest_tick: u64,
+    pub drawn: Vec<((u32, u32), [f32; 3])>,
 }
 
 /// The view distance the client opens a session with: the session's spec, the chunk it looks from
@@ -659,6 +684,42 @@ impl ScriptedClient {
         let _ = self.view();
         let (tick, told) = self.core().told_actors();
         (tick, told.iter().map(|told| (tick - told.silent, told.wire)).collect())
+    }
+
+    /// Pumps one actor frame of `dt_s` seconds and returns the player state, clocks, and every drawn row
+    /// of actor `kind` (excluding the client's own actor).
+    pub fn drawn_zombies_frame(&mut self, dt_s: f32, kind: u8) -> DrawnFrame {
+        let view = self.view();
+        let (player, clock_tick) = (view.player, view.clock_tick);
+        let (newest_tick, _) = self.core().told_actors();
+        assert_eq!(self.core().pump_actors(dt_s, player.position, None), MorkResult::Ok);
+        let actors = self.core().actors().expect("the core runs");
+        let av = actors.view().expect("a session holds actors");
+        let own = actors.own();
+        // SAFETY: av is valid until the next actors call, and all slices are read at once.
+        let (placements, handles, ranges) = unsafe {
+            let rows = av.rows as usize;
+            (
+                std::slice::from_raw_parts(av.placements, rows),
+                std::slice::from_raw_parts(av.handles, rows),
+                std::slice::from_raw_parts(av.ranges, (av.kind_count * av.level_count) as usize),
+            )
+        };
+        let levels = av.level_count as usize;
+        let kind_idx = usize::from(kind);
+        let mut drawn = Vec::new();
+        if kind_idx < av.kind_count as usize {
+            for range in &ranges[kind_idx * levels..(kind_idx + 1) * levels] {
+                let first = range.first_row as usize;
+                let end = first + range.rows as usize;
+                for (&handle, placement) in handles[first..end].iter().zip(&placements[first..end]) {
+                    if Some(handle) != own {
+                        drawn.push(((handle.slot, handle.generation), placement.offset));
+                    }
+                }
+            }
+        }
+        DrawnFrame { player, clock_tick, newest_tick, drawn }
     }
 
     /// The wire record of actor `id` in the told set (after pumping), with the tick of the word it is from.
@@ -1789,7 +1850,7 @@ pub fn tick_budget_broken(stats: &ServerStats, tick_hz: u32) -> Vec<String> {
 pub struct Server {
     live: Option<mork_server::Server>,
     terrain_seed: u64,
-    _data: Arc<Scratch>,
+    data: Arc<Scratch>,
 }
 
 impl std::ops::Deref for Server {
@@ -1803,6 +1864,11 @@ impl Server {
     /// The terrain seed this server's world runs on.
     pub fn terrain_seed(&self) -> u64 {
         self.terrain_seed
+    }
+
+    /// The data folder this server keeps its world file in.
+    pub fn data_dir(&self) -> &Path {
+        self.data.path()
     }
 
     pub fn stop(mut self) -> ServerStats {
@@ -2049,7 +2115,50 @@ fn serve(
     listen: SocketAddr,
     data: Arc<Scratch>,
 ) -> Server {
-    serve_under(served.time().day(), content, link, served, announcement, key, listen, data, 0)
+    serve_under(
+        served.time().day(),
+        content,
+        link,
+        served,
+        announcement,
+        key,
+        listen,
+        data,
+        0,
+        &served.actors().herd_table(),
+    )
+}
+
+/// Overrides for a staged test server beyond its `ServerContent` mutation.
+#[derive(Default)]
+pub struct StagedOverrides {
+    pub link: Option<LinkConditions>,
+    pub data: Option<Arc<Scratch>>,
+    pub herd_table: Option<HerdTable>,
+}
+
+/// Starts a test server with `stage_ticks` stage room, `overrides`, and `change` applied to content.
+pub fn start_server_staged_custom(
+    tick_hz: u32,
+    stage_ticks: u32,
+    overrides: StagedOverrides,
+    change: impl FnOnce(ServerContent) -> ServerContent,
+) -> Server {
+    let content = change(ServerContent { tick_hz, ..server_content() });
+    let data = overrides.data.unwrap_or_else(|| Arc::new(Scratch::new("scenario-world")));
+    let herd_table = overrides.herd_table.unwrap_or_else(|| shared().actors().herd_table());
+    serve_under(
+        shared().time().day(),
+        &content,
+        overrides.link,
+        shared(),
+        &content_announcement(),
+        &Credential::generate(),
+        ANY_PORT,
+        data,
+        stage_ticks,
+        &herd_table,
+    )
 }
 
 /// `start_server_with`, its server with room for the stages of `stage_ticks` ticks.
@@ -2059,19 +2168,7 @@ pub fn start_server_staged(
     stage_ticks: u32,
     change: impl FnOnce(ServerContent) -> ServerContent,
 ) -> Server {
-    let content = change(ServerContent { tick_hz, ..server_content() });
-    let data = Arc::new(Scratch::new("scenario-world"));
-    serve_under(
-        shared().time().day(),
-        &content,
-        link,
-        shared(),
-        &content_announcement(),
-        &Credential::generate(),
-        ANY_PORT,
-        data,
-        stage_ticks,
-    )
+    start_server_staged_custom(tick_hz, stage_ticks, StagedOverrides { link, ..StagedOverrides::default() }, change)
 }
 
 /// A server of the scenarios' content whose sim keeps `day` in place of the content's own, as a
@@ -2089,6 +2186,7 @@ pub fn start_server_under(tick_hz: u32, day: Day) -> Server {
         ANY_PORT,
         Arc::new(Scratch::new("scenario-world")),
         0,
+        &shared().actors().herd_table(),
     )
 }
 
@@ -2103,6 +2201,7 @@ fn serve_under(
     listen: SocketAddr,
     data: Arc<Scratch>,
     stage_ticks: u32,
+    herd_table: &HerdTable,
 ) -> Server {
     ledger::hold_the_running_test();
     content.validate().expect("a scenario runs on content a server would load");
@@ -2119,7 +2218,7 @@ fn serve_under(
         hunt_table: served.actors().hunt_table(),
         wander_table: served.actors().wander_table(),
         hearing_table: served.actors().hearing_table(),
-        herd_table: served.actors().herd_table(),
+        herd_table: *herd_table,
         game_time_at_start_ms: u64::from(day.start_ms()),
         day,
         item_lights: served.items().wielded_lights(),
@@ -2134,7 +2233,7 @@ fn serve_under(
     };
     let live =
         mork_server::Server::start(options, served, &spawns, &herd_seeds, key, data.path()).expect("the server starts");
-    Server { live: Some(live), terrain_seed: content.world.terrain_seed, _data: data }
+    Server { live: Some(live), terrain_seed: content.world.terrain_seed, data }
 }
 
 /// Every line the process's servers wrote to their log, in order. Each scenario finds its own by

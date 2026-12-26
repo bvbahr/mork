@@ -14,9 +14,10 @@
 # cone_query::bench` the flashlight's sim query alone over a fixed set of points, `--ignored
 # --exact herd_unfold::bench` the herd unfolding pass alone, and `--ignored --exact
 # heap::bench` the client's counting allocator. With `--ignored --exact scenario::world`,
-# MORK_WORLD_ALONE names one group of its phases to run alone (world.rs's `ALONE`). When it measures, as budget.sh's
-# budget_run_measures says by its name, it waits for a quiet host first and is void (exit 3) by the
-# void rule's limits (budget.sh's gate, budget_run_wait and budget_run_verdict; D-V5L3RY3OGNJDL3DT).
+# MORK_WORLD_ALONE names one group of its phases to run alone (world.rs's `ALONE`, including
+# `hordes`). When it measures, as budget.sh's budget_run_measures says by its name, it waits for a
+# quiet host first and is void (exit 3) by the void rule's limits (budget.sh's gate, budget_run_wait
+# and budget_run_verdict; D-V5L3RY3OGNJDL3DT).
 # The binary runs as one process, so a panic, which aborts it, ends the tests after it too: the log
 # names the first failure only, and a run after its fix may find the next.
 set -euo pipefail
