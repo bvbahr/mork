@@ -7,10 +7,13 @@ use std::collections::BTreeMap;
 
 use super::carried_picture::{facet_vertex, vertex};
 use super::*;
-use crate::movement::facets::{CELL_VOXELS, ChunkGround, NODES, NODES_A_SIDE};
+use crate::content::tests_support::{base_blocks, base_shared};
+use crate::movement::facets::{CELL_VOXELS, ChunkGround, Ground, NODES, NODES_A_SIDE};
 use crate::world::block::{MORK_SHAPE_CUBE, MorkBlock, MorkBlockTable};
 use crate::world::coords::{column_index, local_index};
-use crate::world::ground::chunk_ground_from;
+use crate::world::ground::{
+    BuiltSquare, MapSquares, cell_surface_block, chunk_ground_from, generate_map_chunk, voxel_mark,
+};
 use crate::world::light::ColumnTops;
 use mork_test_support::thread_allocations;
 
@@ -436,10 +439,6 @@ fn coarse_faceted_mesh_keeps_natural_facets_and_coarsens_buildings() {
 
 #[test]
 fn real_map_tunnel_mouth_and_hill_are_watertight_and_lit() {
-    use crate::content::tests_support::{base_blocks, base_shared};
-    use crate::world::ground::{MapSquares, generate_map_chunk};
-
-    const NEW_GROUND_SEED: u64 = 1_618_033_988_749;
     let shared = base_shared();
     let table = base_blocks();
     let mut wg = shared.worldgen();
@@ -538,104 +537,136 @@ fn real_map_tunnel_mouth_and_hill_are_watertight_and_lit() {
     );
 }
 
-fn assert_real_map_patch_watertight(
-    wg: &crate::world::worldgen::MorkWorldgen,
-    table: &MorkBlockTable,
-    map: &crate::world::map::Map,
-    squares: &crate::world::ground::MapSquares,
-    label: &str,
-    [[x0, x1], [y0, y1], [z0, z1]]: [[i32; 2]; 3],
-) {
-    use crate::world::ground::{MapSquares, cell_surface_block, generate_map_chunk};
+const NEW_GROUND_SEED: u64 = 1_618_033_988_749;
 
-    const NEW_GROUND_SEED: u64 = 1_618_033_988_749;
-    let mut mesher = Mesher::new();
-    let mut volume = LightVolume::new();
-    let mut quads = Vec::new();
-    let mut slot = vec![0u8; SLOT_BYTES];
-    let mut chunks = BTreeMap::new();
-    let mut grounds = BTreeMap::new();
-    let mut tops_map: BTreeMap<(i32, i32), ColumnTops> = BTreeMap::new();
-    for cy in (y0 - 1)..=(y1 + 1) {
-        for cz in (z0 - 1)..=(z1 + 1) {
-            for cx in (x0 - 1)..=(x1 + 1) {
-                let pos = ChunkPos::new(cx, cy, cz);
-                let sq = MapSquares::square_of_voxel(cx * 16, cz * 16);
-                squares.warm(sq);
-                let (blk, g) = squares
-                    .with_square(sq, |built| {
-                        let mut blk = air();
-                        let g = generate_map_chunk(wg, table, map, built, NEW_GROUND_SEED, pos, &mut blk);
-                        (blk, g)
-                    })
-                    .expect("warm");
-                let entry = tops_map.entry((cx, cz)).or_insert([NO_TOP; AREA]);
-                for i in 0..VOLUME {
-                    let (lx, ly, lz) = local_xyz(i);
-                    if table.opaque(blk[i].block()) {
-                        let wy = cy * 16 + ly as i32;
-                        let ci = column_index(lx, lz);
-                        entry[ci] = entry[ci].max(wy);
-                    }
-                }
-                chunks.insert(pos, blk);
-                grounds.insert(pos, g);
-            }
+/// Generated chunks of the real map's faceted ground, a chunk wider on every side than the bounds
+/// that are meshed.
+struct RealPatch<'a> {
+    wg: &'a crate::world::worldgen::MorkWorldgen,
+    table: &'a MorkBlockTable,
+    squares: &'a crate::world::ground::MapSquares,
+    bounds: [[i32; 2]; 3],
+    chunks: BTreeMap<ChunkPos, (chunk::Blocks, ChunkGround)>,
+}
+
+impl Ground for RealPatch<'_> {
+    fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
+        self.chunks.get(&at).map(|(_, ground)| ground)
+    }
+}
+
+impl<'a> RealPatch<'a> {
+    fn generate(
+        wg: &'a crate::world::worldgen::MorkWorldgen,
+        table: &'a MorkBlockTable,
+        squares: &'a crate::world::ground::MapSquares,
+        bounds: [[i32; 2]; 3],
+    ) -> Self {
+        let mut patch = Self { wg, table, squares, bounds, chunks: BTreeMap::new() };
+        for pos in Self::positions(bounds.map(|[low, high]| [low - 1, high + 1])) {
+            let sq = MapSquares::square_of(pos);
+            squares.warm(sq);
+            let made = squares
+                .with_square(sq, |built| {
+                    let mut blk = air();
+                    let g = generate_map_chunk(wg, table, squares.map(), built, NEW_GROUND_SEED, pos, &mut blk);
+                    (*blk, g)
+                })
+                .expect("warm");
+            patch.chunks.insert(pos, made);
+        }
+        patch
+    }
+
+    fn positions([[x0, x1], [y0, y1], [z0, z1]]: [[i32; 2]; 3]) -> impl Iterator<Item = ChunkPos> {
+        (y0..=y1).flat_map(move |y| (z0..=z1).flat_map(move |z| (x0..=x1).map(move |x| ChunkPos::new(x, y, z))))
+    }
+
+    fn voxel(&self, at: VoxelPos) -> Option<Voxel> {
+        self.chunks.get(&at.chunk()).map(|(blocks, _)| blocks[at.index()])
+    }
+
+    /// The topmost opaque voxel of the column, as far up as the patch goes.
+    fn top(&self, x: i32, z: i32) -> i32 {
+        let [low, high] = self.bounds[1].map(|y| y * EDGE as i32);
+        (low - EDGE as i32..high + 2 * EDGE as i32)
+            .rev()
+            .find(|&y| self.voxel(VoxelPos::new(x, y, z)).is_some_and(|v| self.table.opaque(v.block())))
+            .unwrap_or(NO_TOP)
+    }
+
+    /// Digs the voxel at `at`, with what goes along with it.
+    fn dig(&mut self, at: VoxelPos) {
+        let plan = crate::build::expand_dig_faceted(at, self.table, self, |v| self.voxel(v)).expect("held");
+        for edit in plan.iter() {
+            let (blocks, ground) = self.chunks.get_mut(&edit.at.chunk()).expect("held");
+            let (x, y, z) = local_xyz(edit.at.index());
+            blocks[edit.at.index()] = edit.voxel;
+            ground.set_mark([x, y, z], voxel_mark(edit.voxel, self.table));
         }
     }
-    let mut tris = Vec::new();
-    for cy in y0..=y1 {
-        for cz in z0..=z1 {
-            for cx in x0..=x1 {
-                let pos = ChunkPos::new(cx, cy, cz);
-                let mut col_tops = [[NO_TOP; AREA]; NEIGHBOUR_COLUMNS];
-                for dz in -1i32..=1 {
-                    for dx in -1i32..=1 {
-                        let ci = ((dz + 1) * 3 + (dx + 1)) as usize;
-                        col_tops[ci] = tops_map[&(cx + dx, cz + dz)];
-                    }
-                }
-                let top_refs: [&ColumnTops; NEIGHBOUR_COLUMNS] = std::array::from_fn(|i| &col_tops[i]);
-                volume.begin(pos, top_refs);
-                for dy in -1i32..=1 {
-                    for dz in -1i32..=1 {
-                        for dx in -1i32..=1 {
-                            let np = ChunkPos::new(cx + dx, cy + dy, cz + dz);
-                            store(&chunks[&np], &mut slot);
-                            volume.lay(neighbour(dx, dy, dz), blocks(&slot), table);
-                        }
-                    }
-                }
-                volume.flood(table);
-                let adj: [Option<&ChunkGround>; 6] = std::array::from_fn(|f| {
-                    let np = ChunkPos::new(cx + ADJ[f][0], cy + ADJ[f][1], cz + ADJ[f][2]);
-                    grounds.get(&np)
-                });
-                let sq = MapSquares::square_of(pos);
-                squares
-                    .with_square(sq, |built| {
-                        mesher.mesh_faceted(
-                            &volume,
-                            &grounds[&pos],
-                            adj,
-                            |v| cell_surface_block(wg, map, built, NEW_GROUND_SEED, v),
-                            0,
-                            &mut quads,
-                        );
-                    })
-                    .expect("warm");
-                // Non-opaque panes (glass windows, lamps) omit faces hidden by opaque walls by
-                // design; every opaque surface (natural ground, roads, walls, roofs, cuts) must
-                // form a strictly closed 2-manifold across chunk borders.
-                let opaque: Vec<Quad> = quads.iter().copied().filter(|q| table.opaque(q.block())).collect();
-                tris.extend(world_triangles(pos, &opaque));
-            }
+
+    /// Every chunk within the bounds with its mesh, whose `surface_at` is `guess`.
+    fn meshes(
+        &self,
+        level: usize,
+        guess: impl Fn(&BuiltSquare, VoxelPos) -> MorkBlockId,
+    ) -> Vec<(ChunkPos, Vec<Quad>)> {
+        let mut mesher = Mesher::new();
+        let mut volume = LightVolume::new();
+        let mut slot = vec![0u8; SLOT_BYTES];
+        let mut tops: BTreeMap<(i32, i32), ColumnTops> = BTreeMap::new();
+        for &ChunkPos { x, z, .. } in self.chunks.keys() {
+            tops.entry((x, z)).or_insert_with(|| {
+                std::array::from_fn(|i| {
+                    let (lx, _, lz) = local_xyz(i);
+                    self.top(x * EDGE as i32 + lx as i32, z * EDGE as i32 + lz as i32)
+                })
+            });
         }
+        let mut out = Vec::new();
+        for pos in Self::positions(self.bounds) {
+            volume.begin(
+                pos,
+                std::array::from_fn(|i| {
+                    let [dx, dz] = crate::world::light::neighbour_column_offset(i);
+                    &tops[&(pos.x + dx, pos.z + dz)]
+                }),
+            );
+            for n in 0..NEIGHBOURS {
+                let [dx, dy, dz] = neighbour_offset(n);
+                store(&self.chunks[&ChunkPos::new(pos.x + dx, pos.y + dy, pos.z + dz)].0, &mut slot);
+                volume.lay(n, blocks(&slot), self.table);
+            }
+            volume.flood(self.table);
+            let adj = ADJ.map(|[dx, dy, dz]| self.chunk(ChunkPos::new(pos.x + dx, pos.y + dy, pos.z + dz)));
+            let mut quads = Vec::new();
+            self.squares
+                .with_square(MapSquares::square_of(pos), |built| {
+                    let ground = &self.chunks[&pos].1;
+                    mesher.mesh_faceted(&volume, ground, adj, |v| guess(built, v), level, &mut quads);
+                })
+                .expect("warm");
+            out.push((pos, quads));
+        }
+        out
+    }
+}
+
+fn assert_real_map_patch_watertight(patch: &RealPatch<'_>, label: &str) {
+    let mut tris = Vec::new();
+    let guess = |built: &BuiltSquare, v| cell_surface_block(patch.wg, patch.squares.map(), built, NEW_GROUND_SEED, v);
+    for (pos, quads) in patch.meshes(0, guess) {
+        // Non-opaque panes (glass windows, lamps) omit faces hidden by opaque walls by
+        // design; every opaque surface (natural ground, roads, walls, roofs, cuts) must
+        // form a strictly closed 2-manifold across chunk borders.
+        let opaque: Vec<Quad> = quads.iter().copied().filter(|q| patch.table.opaque(q.block())).collect();
+        tris.extend(world_triangles(pos, &opaque));
     }
     let chk = check_closed(
         &tris,
-        [x0 * 16 * 64, y0 * 16 * 64, z0 * 16 * 64],
-        [(x1 + 1) * 16 * 64, (y1 + 1) * 16 * 64, (z1 + 1) * 16 * 64],
+        patch.bounds.map(|[low, _]| low * 16 * 64),
+        patch.bounds.map(|[_, high]| (high + 1) * 16 * 64),
     );
     assert!(chk.triangles > 0, "{label} emitted no triangles");
     assert_eq!((chk.open, chk.twice, chk.degenerate), (0, 0, 0), "{label} mesh not watertight: {chk:?}");
@@ -643,10 +674,6 @@ fn assert_real_map_patch_watertight(
 
 #[test]
 fn real_map_spawn_road_slope_and_village_are_watertight() {
-    use crate::content::tests_support::{base_blocks, base_shared};
-    use crate::world::ground::MapSquares;
-
-    const NEW_GROUND_SEED: u64 = 1_618_033_988_749;
     let shared = base_shared();
     let table = base_blocks();
     let mut wg = shared.worldgen();
@@ -659,7 +686,143 @@ fn real_map_spawn_road_slope_and_village_are_watertight() {
         ("village", [[-50, -47], [0, 2], [35, 38]]),
         ("road-on-slope", [[-27, -24], [3, 6], [262, 266]]),
     ] {
-        assert_real_map_patch_watertight(&wg, &table, &map, &squares, label, bounds);
+        assert_real_map_patch_watertight(&RealPatch::generate(&wg, &table, &squares, bounds), label);
+    }
+}
+
+/// The voxel whose block the unmarked natural ground at `at` is of: `at` itself where the ground
+/// fills it, else the first filled one below, west, east, north, south of or above the sliver. None
+/// if the ground there is marked, or a sliver that no block owns.
+fn block_of_ground(patch: &RealPatch<'_>, at: VoxelPos) -> Option<VoxelPos> {
+    let state = |v: VoxelPos| {
+        let (x, y, z) = local_xyz(v.index());
+        let ground = &patch.chunks[&v.chunk()].1;
+        (ground.filled([x, y, z]), ground.mark([x, y, z]))
+    };
+    let (filled, mark) = state(at);
+    if mark.is_some() {
+        return None;
+    }
+    let beside = [[0, 0, 0], [0, -1, 0], [-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1], [0, 1, 0]];
+    beside
+        .into_iter()
+        .skip(usize::from(!filled))
+        .map(|[dx, dy, dz]| VoxelPos::new(at.x + dx, at.y + dy, at.z + dz))
+        .find(|&v| state(v).0)
+}
+
+/// How much of what is drawn of natural ground [`check_drawn_as_it_is`] has judged, in points on it.
+#[derive(Debug, Default)]
+struct Judged {
+    gentle: usize,
+    steep: usize,
+    /// On slivers whose owner lies across a border of 2 m cells, and of chunks.
+    of_another_cell: usize,
+    of_another_chunk: usize,
+    /// On the sides of holes, by the block shown.
+    cut: BTreeMap<MorkBlockId, usize>,
+    wrong: Vec<(VoxelPos, MorkBlockId, MorkBlockId)>,
+}
+
+/// Compares what natural ground is drawn as with the block it lies in, at points all over each facet
+/// and each side of a hole. A facet that spans several voxels must be right in every one.
+///
+/// It holds of far meshes too: these keep the facets and the holes of natural ground as they are near
+/// by. Only whole blocks, that is buildings and what is placed, are merged there into cubes of a
+/// higher level, each of which shows one of its blocks, and those are left out here.
+#[allow(clippy::float_arithmetic)]
+fn check_drawn_as_it_is(patch: &RealPatch<'_>, chunk: ChunkPos, quads: &[Quad], judged: &mut Judged) {
+    const UNIT: f64 = 64.0;
+    let fine = quads.iter().filter(|q| q.level() == 0);
+    for (quad, triangle) in fine.flat_map(|&q| world_triangles(chunk, &[q]).into_iter().map(move |t| (q, t))) {
+        let [a, b, c] = triangle.map(|corner| corner.map(f64::from));
+        let [ab, ac] = [b, c].map(|p| [0, 1, 2].map(|k| p[k] - a[k]));
+        let normal = [[1, 2], [2, 0], [0, 1]].map(|[m, n]| ab[m] * ac[n] - ab[n] * ac[m]);
+        let size = normal.iter().map(|n| n * n).sum::<f64>().sqrt();
+        let normal = normal.map(|n| n / size);
+        // What lies along the grid is between two voxels, and of the one behind it.
+        let along_grid = normal.iter().filter(|n| n.abs() > 0.0).count() == 1;
+        let steps = (ab.iter().chain(&ac).fold(0.0f64, |most, d| most.max(d.abs())) / (UNIT / 4.0)).ceil() as i32 + 1;
+        for i in 0..steps {
+            for j in 0..steps - i {
+                let [u, v] = [i, j].map(|n| (f64::from(n) + 1.0 / 3.0) / f64::from(steps));
+                let p = [0, 1, 2]
+                    .map(|k| a[k] + ab[k] * u + ac[k] * v - if along_grid { normal[k] * UNIT / 8.0 } else { 0.0 });
+                // The corners are drawn on a grid of 64ths, so a point this near a border of voxels
+                // may be of either.
+                let sides = p.map(|at| [at - 1.5, at + 1.5].map(|at| (at / UNIT).floor() as i32));
+                if sides.iter().any(|[low, high]| low != high) {
+                    continue;
+                }
+                let at = VoxelPos::new(sides[0][0], sides[1][0], sides[2][0]);
+                let Some(of) = block_of_ground(patch, at) else {
+                    continue;
+                };
+                let block = patch.voxel(of).expect("held").block();
+                let wrong = (at, quad.block(), block);
+                if block != quad.block() && judged.wrong.last() != Some(&wrong) {
+                    judged.wrong.push(wrong);
+                }
+                if !quad.is_facet() || quad.facet_cut() {
+                    *judged.cut.entry(block).or_default() += 1;
+                } else if normal[1] < 0.64 {
+                    judged.steep += 1;
+                } else {
+                    judged.gentle += 1;
+                }
+                let cell = |v: VoxelPos| [v.x, v.z].map(|n| n.div_euclid(CELL_VOXELS as i32));
+                judged.of_another_cell += usize::from(cell(of) != cell(at));
+                judged.of_another_chunk += usize::from(of.chunk() != at.chunk());
+            }
+        }
+    }
+}
+
+/// What is drawn is the block that is there: on gentle and steep land, over the borders of cells and
+/// chunks, in holes, near by and far away. With every chunk round it held, the only thing guessed is
+/// what a sliver is of that no block owns: a corner of ground that only edges join to the rest.
+#[test]
+fn natural_ground_is_drawn_as_the_block_it_is_near_and_far_dug_or_not() {
+    let shared = base_shared();
+    let table = base_blocks();
+    let mut wg = shared.worldgen();
+    wg.faceted = 1;
+    let squares = MapSquares::new(shared.map().expect("base shared holds map"), NEW_GROUND_SEED);
+    let mut patch = RealPatch::generate(&wg, &table, &squares, [[-27, -24], [3, 6], [264, 268]]);
+
+    let judge = |patch: &RealPatch<'_>, level: usize| {
+        let mut judged = Judged::default();
+        let guess = |built: &BuiltSquare, v: VoxelPos| {
+            let holds_ground = patch.chunks[&v.chunk()].1.holds_ground(local_xyz(v.index()).into());
+            let of = block_of_ground(patch, v).filter(|_| holds_ground);
+            assert_eq!(of, None, "{v:?} was guessed at, though the block it is of is known");
+            cell_surface_block(&wg, squares.map(), built, NEW_GROUND_SEED, v)
+        };
+        for (chunk, quads) in patch.meshes(level, guess) {
+            check_drawn_as_it_is(patch, chunk, &quads, &mut judged);
+        }
+        assert_eq!(judged.wrong, [], "drawn as the second, but of the third, at level {level}");
+        judged
+    };
+    let layers = [wg.surface, wg.subsoil, wg.rock];
+    for level in 0..=2 {
+        let judged = judge(&patch, level);
+        assert!(judged.gentle > 100_000 && judged.steep > 50_000, "{judged:?}");
+        assert!(judged.of_another_cell > 5_000 && judged.of_another_chunk > 5_000, "{judged:?}");
+    }
+
+    // Shafts down through all the layers, over corners of chunks and over borders of cells.
+    for ChunkPos { x, z, .. } in RealPatch::positions([[-27, -24], [0, 0], [264, 268]]) {
+        for (dx, dz) in [(0, 0), (-1, 0), (0, -1), (-1, -1), (7, 8), (8, 8)] {
+            let (x, z) = (x * EDGE as i32 + dx, z * EDGE as i32 + dz);
+            for _ in 0..7 {
+                patch.dig(VoxelPos::new(x, patch.top(x, z), z));
+            }
+        }
+    }
+    for level in 0..=2 {
+        let judged = judge(&patch, level);
+        assert!(layers.iter().all(|layer| judged.cut.get(layer).is_some_and(|&n| n > 5_000)), "{judged:?}");
     }
 }
 
