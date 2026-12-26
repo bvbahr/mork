@@ -28,7 +28,7 @@ Out: hordes that walk (step 3); a count of looks that outlives a restart.
 - The pass runs on the simulation's thread and allocates nothing (D-PSG42SGCEEZ762OS).
 
 ## Next
-The coder writes from horde-fold.md among the shelf's briefs, without compiling until task/horde-come-out no longer needs the compiling place. Then its tests, a review, and the measurement on the reference machine.
+Written (40ab0bf3f), reviewed before its first build (no fault in what it does; six small findings in tests, bench and a comment), mended (163fcc0cd) and joined with task/horde-come-out (d44069a83). Now its turn at the compiling place, before the turn easing since it is the game's: tests, each seen to fail without its rule, checks, then the reference machine, the merge, and the owner's look.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
