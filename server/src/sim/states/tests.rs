@@ -700,3 +700,103 @@ fn a_routed_hunter_beneath_an_overhead_target_moves_off_along_its_route() {
         "just past reach overhead, routed speed is capped by distance alone: {slow_routed:?}"
     );
 }
+
+#[test]
+fn a_hunter_centred_over_an_open_drop_keeps_its_facing_and_walks_off() {
+    let dt = step_seconds(30);
+    let habitus = braking_habitus();
+    let arrive_m = 0.25;
+    let east = 16384;
+    let mut arena = Arena::open();
+    arena.add_player(0, -1.0, 0.0);
+    arena.settle();
+    let (cx, cz) = arena.centre;
+    // Dig a pit east of column `cx` (whose east face sits at +0.25 m from its centre), leaving the rim solid.
+    for dx in 1..=4 {
+        for dz in -2..=2 {
+            for dy in -5..=0 {
+                let _ = arena.sim.edit(VoxelPos::new(cx + dx, arena.floor_y + dy, cz + dz), AIR, &arena.shared);
+            }
+        }
+    }
+    let ground = &arena.sim.residency;
+    assert!(ground.solid([cx, arena.floor_y, cz]), "the rim column is solid");
+    assert!(!ground.solid([cx + 1, arena.floor_y, cz]), "the pit beside the rim is open");
+    let rim_x = 0.25 + habitus.radius - mork_core::movement::SKIN - 0.00002; // 0.34898 m past the edge: still footed
+    let pit_x = 0.25 + habitus.radius - mork_core::movement::SKIN + 0.00003; // 0.34903 m past the edge: clear of rim
+    let mut actor = arena.standing_at(rim_x, 0.0);
+    actor.yaw = east;
+    let below_near = actor.position.moved([pit_x - rim_x, -2.5, 0.0]).expect("in world");
+
+    // 0.05 mm across (horiz_sq <= 1e-8) over an open drop beyond reach: keeps facing and walks off.
+    let wish = super::straight_to_seen(&habitus, arrive_m, dt, &actor, &below_near, ground);
+    assert_eq!(wish.yaw, east, "keeps its facing when nearly centred over the drop");
+    assert_eq!(wish.forward, FULL_INPUT, "walks off an open rim when nearly centred: {wish:?}");
+    assert!(
+        mork_core::movement::step(&habitus, dt, &actor, MoveInput { yaw: east, ..MoveInput::default() }, ground)
+            .grounded,
+        "standing still at rim_x keeps its footing"
+    );
+    let stepped = mork_core::movement::step(&habitus, dt, &actor, wish, ground);
+    assert!(!stepped.grounded, "walking with straight_to_seen steps off the rim into the drop");
+
+    // Exact zero across over an open drop beyond reach: keeps facing and walks off.
+    let shared = test_shared();
+    let empty = Residency::new(1, 1, 1, 1, (1, 1), 1, 1, &shared.blocks().table());
+    let below_exact = actor.position.moved([0.0, -2.5, 0.0]).expect("in world");
+    let wish_exact = super::straight_to_seen(&habitus, arrive_m, dt, &actor, &below_exact, &empty);
+    assert_eq!(wish_exact.yaw, east);
+    assert_eq!(wish_exact.forward, FULL_INPUT, "walks off an open drop at exact zero offset: {wish_exact:?}");
+
+    // Within inner reach over an open drop, or over a solid floor at exact zero, it still stands.
+    let shallow_open = actor.position.moved([0.0, -1.0, 0.0]).expect("in world");
+    assert_eq!(super::straight_to_seen(&habitus, arrive_m, dt, &actor, &shallow_open, &empty).forward, 0);
+    let closed_actor = ActorState { yaw: east, ..arena.standing_at(-1.0, 0.0) };
+    let below_floor = closed_actor.position.moved([0.0, -2.5, 0.0]).expect("in world");
+    assert_eq!(super::straight_to_seen(&habitus, arrive_m, dt, &closed_actor, &below_floor, ground).forward, 0);
+}
+
+#[test]
+fn a_slow_braking_hunter_outside_arrive_m_and_beyond_reach_never_rounds_to_rest() {
+    use mork_core::content::HuntContent;
+
+    let dt = step_seconds(30);
+    let habitus = MorkHabitus { walk_speed: 0.3, ground_acceleration: 0.015, reach: 1.5, ..braking_habitus() };
+    let hunt = HuntContent { give_up_s: 5.0, arrive_m: 0.0105, stuck_m: 0.05, stuck_s: 1.0 };
+    assert_eq!(habitus.validate(), Ok(()));
+    assert_eq!(habitus.validate_against_tick(30), Ok(()));
+    assert_eq!(hunt.validate(), Ok(()));
+    assert_eq!(hunt.validate_against_habitus(&habitus), Ok(()));
+    assert_eq!(hunt.validate_against_tick(&habitus, 30), Ok(()));
+
+    let shared = test_shared();
+    let empty = Residency::new(1, 1, 1, 1, (1, 1), 1, 1, &shared.blocks().table());
+    let origin = MorkPosition::at_metres([0.0, 4.0, 0.0]).expect("in world");
+    let mut actor = ActorState { position: origin, grounded: true, ..ActorState::default() };
+    let below = origin.moved([0.011, -2.5, 0.0]).expect("in world");
+
+    // Band is 3.0 m, so round(127 * 0.011 / 3.0) == 0; outside arrive_m and beyond reach it must still get input.
+    let wish = super::straight_to_seen(&habitus, hunt.arrive_m, dt, &actor, &below, &empty);
+    assert!(wish.forward > 0, "must not round to zero outside arrive_m and beyond reach: {wish:?}");
+
+    // Within reach nothing changes: the same small horizontal offset still rounds to rest.
+    let within_reach = origin.moved([0.011, -1.0, 0.0]).expect("in world");
+    assert_eq!(super::straight_to_seen(&habitus, hunt.arrive_m, dt, &actor, &within_reach, &empty).forward, 0);
+
+    // Stepping brings it inside arrive_m, where the open way down lifts the horizontal cap to distance-only braking
+    // (at dist 2.5 m inside the 0..3 m band, round(127 * 2.5 / 3.0) = 106 > 64).
+    let mut saw_open = false;
+    for _ in 0..60 {
+        let step_wish = super::straight_to_seen(&habitus, hunt.arrive_m, dt, &actor, &below, &empty);
+        if step_wish.forward > 64 {
+            saw_open = true;
+            break;
+        }
+        actor = mork_core::movement::step(&habitus, dt, &actor, step_wish, &FlatFloor);
+    }
+    assert!(
+        saw_open,
+        "slow-braking hunter never reached arrive_m to take the open drop: {:?}",
+        actor.position.to(&below)
+    );
+}

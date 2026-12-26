@@ -234,8 +234,9 @@ fn over_an_open_way_down(
 }
 
 /// Width of the braking band centred on `reach`: the greater of kinematic stopping distance `v² / (2a)` and one
-/// tick's stride `v * dt`, capped at `2 * reach` so `reach` stays at the band's midpoint and a hunter beyond `reach`
-/// always receives at least half input.
+/// tick's stride `v * dt`, capped at `2 * reach` so `reach` stays at the band's midpoint and distance-only braking
+/// beyond `reach` gives at least half input (a straight walk's horizontal cap can be smaller, down to `1` outside
+/// `arrive_m`).
 fn brake_distance(habitus: &MorkHabitus, dt: f32) -> f32 {
     let stride = habitus.walk_speed * dt;
     let band = if habitus.ground_acceleration > 0.0 {
@@ -267,8 +268,10 @@ fn braking_forward(dist: f32, horiz: Option<f32>, habitus: &MorkHabitus, dt: f32
 
 /// The straight walk of a hunter in `state` to the `place` of a player in sight: ramps `forward` across the braking
 /// band centred on `reach` so a hunter near its reach slows smoothly instead of stepping between full speed and rest.
-/// At `place` under or over (within `arrive_m` across and past `step_height` vertically) it stands, unless the way
-/// down is open, in which case it walks on into it without the horizontal braking cap holding it at the rim.
+/// Only a hunter under or over its target (within `arrive_m` across and past `step_height` vertically) with the way
+/// closed stands for being there; over an open way down it keeps its facing when nearly aligned and walks off without
+/// the horizontal braking cap holding it at the rim. Beyond `reach` and outside `arrive_m`, a straight hunter always
+/// gets at least `1` forward input so a wide braking band cannot round its approach to rest before it arrives.
 pub(super) fn straight_to_seen(
     habitus: &MorkHabitus,
     arrive_m: f32,
@@ -282,12 +285,13 @@ pub(super) fn straight_to_seen(
     let horiz_sq = dx * dx + dz * dz;
     let yaw = if horiz_sq > 1e-8 { yaw_from_radians(dx.atan2(dz)) } else { state.yaw };
     let open = over_an_open_way_down(habitus, arrive_m, at, place, ground);
-    let forward = if horiz_sq <= 1e-8 || (at_under_or_over(habitus, arrive_m, at, place) && !open) {
+    let forward = if at_under_or_over(habitus, arrive_m, at, place) && !open {
         0
     } else {
         let horiz = horiz_sq.sqrt();
         let dist = (horiz_sq + dy * dy).sqrt();
-        braking_forward(dist, (!open).then_some(horiz), habitus, dt)
+        let forward = braking_forward(dist, (!open).then_some(horiz), habitus, dt);
+        if dist > habitus.reach && !across(at, place, arrive_m) { forward.max(1) } else { forward }
     };
     MoveInput { yaw, forward, ..MoveInput::default() }
 }
