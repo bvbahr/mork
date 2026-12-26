@@ -22,10 +22,10 @@ use crate::sim::Sim;
 use crate::sim::reduced::{self, GroundCheck};
 
 /// Maximum spot attempts across all herds in one tick.
-pub(crate) const MAX_TRIES_PER_TICK: u32 = 64;
+pub const MAX_TRIES_PER_TICK: u32 = 64;
 
 /// Maximum ground voxel reads across all unfolding attempts in one tick.
-pub(crate) const MAX_READS_PER_TICK: u32 = 500;
+pub const MAX_READS_PER_TICK: u32 = 500;
 
 /// Maximum ground voxel reads permitted for a single spot check before it is refused.
 pub(crate) const MAX_READS_PER_SPOT: u32 = 128;

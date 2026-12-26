@@ -25,10 +25,12 @@ use mork_core::world::coords::{CHUNK_EDGE_METRES, MAX_CHUNK_XZ, VOXELS_PER_METRE
 use crate::stats::{HerdRefusals, HerdStats};
 use crate::storage::SavedHerds;
 
+#[cfg(feature = "test-hooks")]
+pub mod bench;
 mod unfold;
 #[cfg(test)]
 mod unfold_tests;
-#[allow(unused_imports)]
+#[cfg(test)]
 pub(crate) use unfold::UnfoldTick;
 
 /// Whole-number horizontal coordinate units per metre (micrometres).
@@ -378,6 +380,7 @@ impl Herds {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.rows.len()
     }

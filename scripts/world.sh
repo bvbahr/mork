@@ -11,7 +11,8 @@
 # `--ignored --exact frame_boundary::bench` the frame's boundary alone, `--ignored --exact
 # actors_pump::bench` the actors' pump alone over the actors trial's crowd, `--ignored --exact
 # actors_pump::counted` the same with the thread's cycles and instructions counted, `--ignored --exact
-# cone_query::bench` the flashlight's sim query alone over a fixed set of points, and `--ignored --exact
+# cone_query::bench` the flashlight's sim query alone over a fixed set of points, `--ignored
+# --exact herd_unfold::bench` the herd unfolding pass alone, and `--ignored --exact
 # heap::bench` the client's counting allocator. With `--ignored --exact scenario::world`,
 # MORK_WORLD_ALONE names one group of its phases to run alone (world.rs's `ALONE`). When it measures, as budget.sh's
 # budget_run_measures says by its name, it waits for a quiet host first and is void (exit 3) by the
