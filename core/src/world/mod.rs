@@ -16,6 +16,7 @@
 )]
 
 pub mod block;
+pub mod buildings;
 pub mod chunk;
 pub mod codec;
 pub mod cone;
