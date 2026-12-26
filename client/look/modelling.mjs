@@ -281,16 +281,35 @@ function carry(build, to, by = [0, 0, 0], turn = [0, 0, 0]) {
   for (const f of own) facets.push({ ...f, points: moved(f.points, by, turn), n: moved([f.n], [0, 0, 0], turn)[0], bone: to });
 }
 
+const RAYS = 32;
+const rays = Array.from({ length: RAYS }, (_, i) => {
+  const up = Math.sqrt(1 - (i + 0.5) / RAYS), angle = i * 2.39996, out = Math.sqrt(1 - up * up);
+  return [Math.cos(angle) * out, Math.sin(angle) * out, up];
+});
+const PROBES = [[0.31, 0.92, 0.24], [-0.83, 0.11, 0.55], [0.72, -0.35, 0.60], [0.13, -0.47, -0.87], [-0.42, 0.63, -0.65]].map(unit);
+/** The nearest wall of `flat` within `most`, or how many solids `from` lies in, by the walls it leaves by. */
+const cast = (flat, [ox, oy, oz], [dx, dy, dz], most, count) => {
+  let near = most, inside = 0;
+  for (let w = 0; w < flat.length; w += 12) {
+    const det = -(dx * flat[w + 9] + dy * flat[w + 10] + dz * flat[w + 11]);
+    if (det < 1e-10 && det > -1e-10) continue;
+    const ax = ox - flat[w], ay = oy - flat[w + 1], az = oz - flat[w + 2];
+    const t = (ax * flat[w + 9] + ay * flat[w + 10] + az * flat[w + 11]) / det;
+    if (t < 1e-5 || t >= near) continue;
+    const cx = ay * dz - az * dy, cy = az * dx - ax * dz, cz = ax * dy - ay * dx;
+    const u = (flat[w + 6] * cx + flat[w + 7] * cy + flat[w + 8] * cz) / det;
+    const v = -(flat[w + 3] * cx + flat[w + 4] * cy + flat[w + 5] * cz) / det;
+    if (u < 0 || v < 0 || u + v > 1) continue;
+    if (count) inside += det < 0 ? 1 : -1;
+    else near = t;
+  }
+  return count ? inside : near;
+};
+
 /** Ends a model: leaves out the faces that lie inside its other parts in all of `stances`, darkens each by
     what stands close over it (in the stance where that is least), and writes it. */
 function finish({ height, reach = 0.4, dark = 0.55, stances = [undefined], floor = true }) {
   const first = vertices.length / 14;
-  const RAYS = 32;
-  const rays = Array.from({ length: RAYS }, (_, i) => {
-    const up = Math.sqrt(1 - (i + 0.5) / RAYS), angle = i * 2.39996, out = Math.sqrt(1 - up * up);
-    return [Math.cos(angle) * out, Math.sin(angle) * out, up];
-  });
-  const PROBES = [[0.31, 0.92, 0.24], [-0.83, 0.11, 0.55], [0.72, -0.35, 0.60], [0.13, -0.47, -0.87], [-0.42, 0.63, -0.65]].map(unit);
   const open = facets.map(() => 0), seen = facets.map(() => false);
   for (const rows of stances) {
     const move = (p, b, w) => (rows === undefined ? p : [0, 4, 8].map((r) => rows[b * 12 + r] * p[0] + rows[b * 12 + r + 1] * p[1] + rows[b * 12 + r + 2] * p[2] + w * rows[b * 12 + r + 3]));
@@ -301,24 +320,6 @@ function finish({ height, reach = 0.4, dark = 0.55, stances = [undefined], floor
       return { data: [...points[0], ...e, ...g, ...cross(e, g)], middle, size: Math.max(...[points[0], points[k + 1], p].map((q) => Math.hypot(...sub(q, middle)))), thin: facets[i].thin };
     })));
     const solid = new Float64Array(walls.filter((w) => !w.thin).flatMap((w) => w.data));
-    /** The nearest wall of `flat` within `most`, or how many solids `from` lies in, by the walls it leaves by. */
-    const cast = (flat, [ox, oy, oz], [dx, dy, dz], most, count) => {
-      let near = most, inside = 0;
-      for (let w = 0; w < flat.length; w += 12) {
-        const det = -(dx * flat[w + 9] + dy * flat[w + 10] + dz * flat[w + 11]);
-        if (det < 1e-10 && det > -1e-10) continue;
-        const ax = ox - flat[w], ay = oy - flat[w + 1], az = oz - flat[w + 2];
-        const t = (ax * flat[w + 9] + ay * flat[w + 10] + az * flat[w + 11]) / det;
-        if (t < 1e-5 || t >= near) continue;
-        const cx = ay * dz - az * dy, cy = az * dx - ax * dz, cz = ax * dy - ay * dx;
-        const u = (flat[w + 6] * cx + flat[w + 7] * cy + flat[w + 8] * cz) / det;
-        const v = -(flat[w + 3] * cx + flat[w + 4] * cy + flat[w + 5] * cz) / det;
-        if (u < 0 || v < 0 || u + v > 1) continue;
-        if (count) inside += det < 0 ? 1 : -1;
-        else near = t;
-      }
-      return count ? inside : near;
-    };
     stood.forEach(({ points, n }, i) => {
       if (facets[i].layer < 0) { seen[i] = true; return; }
       const middle = mean(points);
@@ -352,8 +353,59 @@ function finish({ height, reach = 0.4, dark = 0.55, stances = [undefined], floor
   return { first, count: vertices.length / 14 - first, height };
 }
 
+/** The faces `build` lays down, apart from the model in hand. */
+function gathered(build) {
+  const held = facets;
+  facets = [];
+  build();
+  const own = facets;
+  facets = held;
+  return own;
+}
+
+/** Ends the dress of a building of blocks (dress.mjs): `pieces`, each with the `facets` of one thing, the `group` of
+    that thing and what is left of it, and `whole` unless it is such a rest. Each face is darkened by what stands close
+    over it, as `finish` does: by the faces of the blocks, `walls`, and by every whole piece but that of its own group's
+    where it is a rest. Left out are the faces inside the piece's own solids or `within` the blocks it goes by, which are
+    there whenever it is. `ground` is the level the ground lies at. Returns the vertices and gives each piece its `first`
+    and `count`. */
+function bake(pieces, { walls, within, ground, reach = 1.2, dark = 0.55 }) {
+  const triangles = (list, group) => list.flatMap(({ points, layer }) => (layer < 0 ? [] : points.slice(2).map((p, k) => {
+    const e = sub(points[k + 1], points[0]), g = sub(p, points[0]), middle = mean([points[0], points[k + 1], p]);
+    return { data: [...points[0], ...e, ...g, ...cross(e, g)], middle, size: Math.max(...[points[0], points[k + 1], p].map((q) => Math.hypot(...sub(q, middle)))), group };
+  })));
+  const all = [...triangles(walls, -1), ...pieces.flatMap((piece) => (piece.whole ? triangles(piece.facets, piece.group) : []))];
+  const out = [];
+  for (const piece of pieces) {
+    piece.first = out.length / 14;
+    const own = triangles(piece.facets, piece.group), solid = new Float64Array(triangles(piece.facets.filter((f) => !f.thin)).flatMap((w) => w.data));
+    const round = [...(piece.whole ? all : [...all.filter((w) => w.group !== piece.group), ...own])];
+    for (const { points, n, colour, layer } of piece.facets) {
+      const middle = mean(points), start = (p) => add(p, scale(n, 0.0015));
+      const edges = points.flatMap((p, k) => [p, blend(p, points[(k + 1) % points.length], 0.5)]).map((p) => start(blend(p, middle, 0.04)));
+      if ([start(middle), ...edges].every((p) => within(piece.needs, p) || PROBES.every((d) => cast(solid, p, d, Infinity, true) > 0))) continue;
+      const side = unit(Math.abs(n[1]) < 0.9 ? cross(n, [0, 1, 0]) : cross(n, [1, 0, 0])), up = cross(n, side);
+      const size = Math.max(...points.map((p) => Math.hypot(...sub(p, middle))));
+      const close = new Float64Array(round.filter((w) => Math.hypot(w.middle[0] - middle[0], w.middle[1] - middle[1], w.middle[2] - middle[2]) < w.size + size + reach).flatMap((w) => w.data));
+      const from = [middle, ...(size > 0.3 * reach ? points.map((p) => blend(p, middle, 0.4)) : [])].map(start);
+      let free = 0;
+      for (const p of from) for (const [a, b, c] of rays) {
+        const d = add(add(scale(side, a), scale(up, b)), scale(n, c)), high = p[1] - ground;
+        free += cast(close, p, d, d[1] < 0 && high > 0 ? Math.min(reach, Math.max(-high / d[1], 1e-4)) : reach) / reach;
+      }
+      const c = layer < 0 ? colour : scale(colour, 1 - dark * (1 - free / from.length / RAYS));
+      for (let k = 1; k + 1 < points.length; k++) {
+        if (Math.hypot(...facing([points[0], points[k], points[k + 1]])) < 1e-8) continue;
+        for (const p of [points[0], points[k], points[k + 1]]) out.push(...p, ...n, ...c, layer, STATIC, STATIC, 1, 0);
+      }
+    }
+    piece.count = out.length / 14 - piece.first;
+  }
+  return out;
+}
+
 export {
   bone, STATIC, BONES, rest, P, turned, pose, poses, linear, vertices, sub, add, scale, dot, cross, unit,
   random, mean, blend, facing, seed, stuff, toward, facet, sheet, loft, hull, carve, moved, both, on1, block,
-  girth, band, finish, stance, carry, ghost,
+  girth, band, finish, bake, gathered, stance, carry, ghost,
 };

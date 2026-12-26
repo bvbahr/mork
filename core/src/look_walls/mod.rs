@@ -23,6 +23,7 @@ pub(crate) const NAMES: [&str; MORK_LOOK_WALL_KINDS] = [
     "mork.look-walls:slate_slant_px",
     "mork.look-walls:slate_slant_nz",
     "mork.look-walls:slate_slant_nx",
+    "mork.look-walls:boards",
 ];
 
 /// One building's cells, a box of voxels from `low`: a digit a cell, x fastest, then z, then y; 0 leaves the
@@ -42,6 +43,7 @@ fn walls() -> Option<&'static Walls> {
             "farmhouse" => Some(&cells::FARMHOUSE),
             "farmhouse-steps" => Some(&cells::FARMHOUSE_STEPS),
             "farmhouse-slants" => Some(&cells::FARMHOUSE_SLANTS),
+            "farmhouse-slates" => Some(&cells::FARMHOUSE_SLATES),
             "garage" => Some(&cells::GARAGE),
             _ => None,
         }
@@ -80,13 +82,20 @@ fn in_roof_hole(i: i32, j: i32, k: i32) -> bool {
     j >= (12 - d).max(8)
 }
 
+/// Whether `walls` is one of the farmhouses with a roof of blocks, which the roof trial's switches are for.
+fn is_roof_trial(walls: &Walls) -> bool {
+    [&cells::FARMHOUSE_STEPS, &cells::FARMHOUSE_SLANTS, &cells::FARMHOUSE_SLATES]
+        .into_iter()
+        .any(|roofed| std::ptr::eq(walls, roofed))
+}
+
 /// The farmhouse origin in world voxels (`[51, -8.5, 159] m`).
 const FARMHOUSE_BASE: [i32; 3] = [102, -17, 318];
 
 /// The building's block at `v`, or `None` where it leaves the terrain alone or the content has no such block.
 pub(crate) fn block(worldgen: &MorkWorldgen, v: VoxelPos) -> Option<MorkBlockId> {
     let walls = walls()?;
-    let is_roof_trial = std::ptr::eq(walls, &cells::FARMHOUSE_STEPS) || std::ptr::eq(walls, &cells::FARMHOUSE_SLANTS);
+    let is_roof_trial = is_roof_trial(walls);
     let mut vy = v.y;
     if roof_offset() && is_roof_trial && v.x < FARMHOUSE_BASE[0] + 8 && vy >= FARMHOUSE_BASE[1] + 8 {
         vy -= 1;
@@ -116,11 +125,7 @@ pub(crate) fn top(x: i32, z: i32) -> Option<i32> {
     let walls = walls()?;
     let [width, height, depth] = walls.size;
     let over = (walls.low[0]..walls.low[0] + width).contains(&x) && (walls.low[2]..walls.low[2] + depth).contains(&z);
-    let extra = i32::from(
-        roof_offset()
-            && (std::ptr::eq(walls, &cells::FARMHOUSE_STEPS) || std::ptr::eq(walls, &cells::FARMHOUSE_SLANTS))
-            && x < FARMHOUSE_BASE[0] + 8,
-    );
+    let extra = i32::from(roof_offset() && is_roof_trial(walls) && x < FARMHOUSE_BASE[0] + 8);
     over.then_some(walls.low[1] + height - 1 + extra)
 }
 

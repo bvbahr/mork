@@ -144,6 +144,13 @@ static const char *const TERRAIN_VS =
     "  uvec3 corner = uvec3(shape & 31u, shape >> 5 & 31u, shape >> 10 & 31u);\n"
     "  corner[(axis + 1u) % 3u] += (k == 1u || k == 2u) ? wide + 1u : 0u;\n"
     "  corner[(axis + 2u) % 3u] += k >= 2u ? high + 1u : 0u;\n"
+    "#ifdef UNSEEN_KIND\n"
+    /* A window's block draws no faces up close: a cover of its own shows its sash and pane (look.c's dress). */
+    "  if ((look & 63u) == UNSEEN_KIND && level == 0u) {\n"
+    "    gl_Position = vec4(0.0, 0.0, 0.0, 1.0);\n"
+    "    return;\n"
+    "  }\n"
+    "#endif\n"
     "  uint slant = (shape >> 31) != 0u ? 0u : (shape >> 28 & 7u);\n"
     "  if (slant >= 1u && slant <= 4u) {\n"
     "    bool raise = (slant == 1u && (k == 1u || k == 2u)) || (slant == 2u && (k == 2u || k == 3u))\n"
@@ -449,6 +456,9 @@ static const char *const TERRAIN_FS =
     "  vec3 n = normalize(v_normal);\n"
     "  uint axis = v_face >> 1;\n"
     "  albedo = look_albedo(albedo, colours[v_block & 63u].a, place, axis, n, axis != 1u && v_riser == 0u);\n"
+    /* A slanted block's incline takes half of its top's share and half of its side's, as an incline of the ground does. */
+    "  uint slant = v_block >> 11 & 7u;\n"
+    "  if (slant >= 1u && slant <= 4u) { face = 0.5 * face + 0.5 * (slant == 1u ? faces[1].x : slant == 2u ? faces[0].x : slant == 3u ? faces[1].y : faces[0].y); }\n"
     "  float sunlit = look_sunlit(v_seen, v_riser == 1u ? vec3(0.0, 1.0, 0.0) : n);\n"
     /* Only where the sky lights the place, and as much as it does. */
     "  float open_sky = smoothstep(9.0, 15.0, v_light.x) * clamp(sky_level / max(level, 0.001), 0.0, 1.0);\n"
@@ -503,7 +513,11 @@ static const char *versioned(char *out, size_t capacity, const char *source, Ter
     /* The look study's plain side, as the mesher takes it (core/src/world/mesh.rs): its stages are built without the
        finish's lines, so that it pays for none of them. */
     const char *finish = getenv("MORK_LOOK_PLAIN") != nullptr ? "" : "#define FINISH\n";
-    int written = snprintf(out, capacity, "%s%s%s%s%s%s%s%s", look_glsl_version(), finish, look_on() ? "#define LOOK\n" : "",
+    char unseen[40] = "";
+    if (look_unseen_kind() != 0) {
+        snprintf(unseen, sizeof unseen, "#define UNSEEN_KIND %du\n", look_unseen_kind());
+    }
+    int written = snprintf(out, capacity, "%s%s%s%s%s%s%s%s%s", look_glsl_version(), finish, unseen, look_on() ? "#define LOOK\n" : "",
                            look_has(LOOK_FACETS) ? "#define FACETS\n" : "",
                            look_has(LOOK_BARE_PIXELS) ? "#define BARE_PIXELS\n" : "",
                            pages == LADDER_PAGES ? "#define LADDERS\n" : "",

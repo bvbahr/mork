@@ -4,7 +4,7 @@
 // railings, signs, sandbags) is a model fastened to them. A building's entrance looks toward +z.
 import {
   STATIC, pose, sub, add, scale, dot, cross, unit, random, mean, blend, facing, seed, stuff, toward, facet, sheet,
-  loft, hull, moved, block, finish, stance, carry, ghost,
+  loft, hull, moved, block, finish, stance, carry, ghost, vertices, poses,
 } from './modelling.mjs';
 
 const lerp = (a, b, k) => a + (b - a) * k;
@@ -36,6 +36,8 @@ const red = stuff(0x8c4437, { shift: 0.10, dirt: 0x6e4a3c, soiled: () => 0.15 })
 const white = stuff(0xa9a392, { shift: 0.08, dirt: 0x7a705d, soiled: () => 0.2 });
 const canvas = stuff(0x807558, { shift: 0.13, dirt: 0x5b523d, soiled: low(0.6, 0, 0.6, 0.1) });
 const earth = stuff(0x5f5641, { shift: 0.12 });
+const slate = stuff(0x4d5054, { shift: 0.13, dirt: 0x5c5a45, soiled: () => 0.18 });
+const teal = stuff(0x50706c, { shift: 0.12, dirt: 0x7b7563, soiled: () => 0.25 });
 
 // --- What the game would hold as blocks. ---
 
@@ -48,7 +50,8 @@ const kind = (paint, { run = [2, 5], course = [1, 2], upright = false, slide = 0
 
 /** Where the world holds a building's walls as real blocks, its model is `bare`: everything but them. */
 let bare = false;
-/** When set (`'steps'` or `'slants'`), the farmhouse's roof is blocks and its model drops the roof, gables and gutter. */
+/** When set, the farmhouse's roof is blocks and its model drops the roof, gables and gutter: `'steps'`, `'slants'`, or
+    `'slates'`, the same slants with the study's plaster and boards on the walls' and gables' own blocks beneath them. */
 let roofMode = null;
 /** What the last building's `lay` held, for the world's blocks (walls.mjs). */
 let laid;
@@ -484,9 +487,6 @@ function tyre(at, r = 0.36, turn = [0, 0, 0]) {
 /** A small farmhouse of one and a half storeys, 8 by 6 m, a chimney up its right end and a porch before the door. */
 function farmhouse({ lit }) {
   seed('farmhouse');
-  const teal = stuff(0x50706c, { shift: 0.12, dirt: 0x7b7563, soiled: () => 0.25 });
-  const slate = stuff(0x4d5054, { shift: 0.13, dirt: 0x5c5a45, soiled: () => 0.18 });
-  slate.made = 'slate';
   const slateSlantNz = Object.assign((info) => slate(info), { made: 'slate_slant_nz' });
   const slateSlantPz = Object.assign((info) => slate(info), { made: 'slate_slant_pz' });
   const paper = stuff(0x8a7f66, { shift: 0.10 });
@@ -495,6 +495,7 @@ function farmhouse({ lit }) {
   const roofBlock = kind(slate, { run: [2, 3], course: [1, 1], slide: 0, chip: 0 });
   const roofSlantNz = kind(slateSlantNz, { run: [2, 3], course: [1, 1], slide: 0, chip: 0 });
   const roofSlantPz = kind(slateSlantPz, { run: [2, 3], course: [1, 1], slide: 0, chip: 0 });
+  const boarded = kind(bleached, { run: [2, 5], upright: true });
   const b = blocks();
   b.fill(base, [-4, 4], [-1, 0.5], [-3, 3]);
   b.ring(base, [-4, 4], [0.5, 1], [-3, 3]);
@@ -513,7 +514,11 @@ function farmhouse({ lit }) {
         }
         b.fill(roofBlock, [-4, 4], [topY, topY + GRID], z);
         if (d < 5) b.fill(roofBlock, [-3.5, 3.5], [topY - GRID, topY], z);
-        if (roofMode === 'slants') b.fill(slantKind, [-4, 4], [topY + GRID, topY + 2 * GRID], z);
+        if (roofMode !== 'steps') b.fill(slantKind, [-4, 4], [topY + GRID, topY + 2 * GRID], z);
+        if (roofMode === 'slates') {
+          if (d === 5) b.fill(wall, [-4, 4], [topY, topY + GRID], z);
+          else for (const x of [[-4, -3.5], [3.5, 4]]) b.fill(boarded, x, [4.5, topY + GRID], z);
+        }
       }
     }
   }
@@ -1152,10 +1157,13 @@ function buildings({ lit = false, only, walled, roof = null } = {}) {
     building's own origin. A soiled foot is its own block: the lowest two metres of plaster, and of stone the course at
     the ground and what lies under it. */
 function cellsOf(name, { roof = null } = {}) {
+  // The model made on the way is dropped again.
+  const before = [vertices.length, poses.length];
   stance(pose('Idle_Loop', 0));
   roofMode = roof;
   HOUSES[name]({ lit: false });
   roofMode = null;
+  [vertices.length, poses.length] = before;
   const walls = laid.map(([at, paint]) => {
     const made = NAMES.get(paint) ?? paint.made;
     return [at, at[1] < (FOOT[made] ?? -Infinity) ? `soiled_${made}` : made];
@@ -1168,6 +1176,9 @@ const FOOT = { plaster: 4, stone: 1 };
 const CEILINGS = {
   garage: () => Array.from({ length: 18 * 12 }, (_, i) => [[i % 18 - 9, 7, Math.floor(i / 18) - 6], 'wash']),
 };
-const NAMES = new Map([[plaster, 'plaster'], [stone, 'stone'], [brick, 'brick'], [timber, 'timber'], [concrete, 'concrete']]);
+const NAMES = new Map([[plaster, 'plaster'], [stone, 'stone'], [brick, 'brick'], [timber, 'timber'], [concrete, 'concrete'], [bleached, 'boards'], [slate, 'slate']]);
 
-export { buildings, cellsOf };
+export {
+  buildings, cellsOf, lerp, between, pick, spread, parted, box, beam, pipe, drum, roofing, boards, fit, steps, glass,
+  timber, bleached, boarding, dark, deck, iron, rust, tin, concrete, brick, plaster, stone, stain, damp, slate, teal,
+};

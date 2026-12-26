@@ -90,7 +90,7 @@ typedef enum LookPart {
 } LookPart;
 
 /* The buffers the study adds to the pool. */
-constexpr int LOOK_GPU_BUFFERS = 8;
+constexpr int LOOK_GPU_BUFFERS = 10;
 
 #define LOOK_BODIES 8
 /* The ground map's bindings: a storage buffer's is its own in each stage. */
@@ -171,6 +171,11 @@ bool look_unbuilt(void);
 /* What the terrain's cull leaves runs out by, under `facets` (look_facets.h). */
 const FacetRuns *look_runs(void);
 void look_frame(const Camera *camera, const SkyUniforms *sky);
+/* Each frame, before the world's pass: which pieces of the dress the house of blocks still holds up, by the chunks
+   as `core` holds them. */
+void look_dress(MorkCore *core);
+/* The block kind whose faces the dress draws in the terrain's place up close, or 0. */
+int look_unseen_kind(void);
 const LookUniforms *look_uniforms(void);
 sg_view look_ground_view(void);
 sg_view look_surface_view(void);

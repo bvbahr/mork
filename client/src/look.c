@@ -65,6 +65,42 @@ typedef struct Cast {
 } Cast;
 static_assert(sizeof(Figure) == 9 * sizeof(float), "a placed figure is nine floats in the file");
 
+/* A piece of the dress of a building of blocks (client/look/dress.mjs), as the figures' file holds it: its vertices
+   and the blocks it goes by. It is drawn while each of the first `needs` stands and, where it names more, one of
+   those has gone: what is left of a longer piece. */
+typedef struct DressPiece {
+    float first, count, block, needs, fallen;
+} DressPiece;
+static_assert(sizeof(DressPiece) == 5 * sizeof(float), "a piece is five floats in the file");
+/* A block the dress goes by, its world voxel. */
+typedef struct DressBlock {
+    float at[3];
+} DressBlock;
+enum { DRESS_CHUNKS = 64 };
+
+/* The dress of the one house of blocks there is. */
+typedef struct Dress {
+    /* The place its vertices are from, in the world's metres. */
+    float origin[3];
+    FigureVertex *mesh;
+    size_t vertices;
+    DressPiece *pieces;
+    size_t piece_count;
+    DressBlock *blocks;
+    /* Whether each block stands; one of a chunk not held does. */
+    bool *stands;
+    size_t block_count;
+    /* The chunks they lie in, and the version of each last looked at, 0 for none. */
+    int32_t chunks[DRESS_CHUNKS][3];
+    uint32_t versions[DRESS_CHUNKS];
+    int chunk_count;
+    /* The vertices of the pieces to draw, made anew whenever one goes or comes back. */
+    FigureVertex *shown;
+    size_t shown_count;
+    sg_buffer buffer;
+    bool stale;
+} Dress;
+
 typedef struct Draw {
     float view_proj[16];
     float place[4];
@@ -106,6 +142,8 @@ static struct {
     /* What each kind is to the facets, and whether it is a pane. */
     uint8_t made[MORK_BLOCK_KINDS];
     bool panes[MORK_BLOCK_KINDS];
+    /* The kind whose faces of every voxel are left undrawn, or 0. */
+    int unseen_kind;
     int *tops;
     int *tops_before;
     uint8_t *whats;
@@ -171,6 +209,7 @@ static struct {
     bool torch_out;
     bool restand;
     LookDrawn drawn;
+    Dress dress;
     /* The height each placed figure stands at on the faceted ground, in metres, or NO_FLOOR. */
     float *stands;
     /* The field's ground, with MORK_LOOK_FIELD: what the core lent, by which options, and whether it is new. */
@@ -488,7 +527,10 @@ static const char *const FIGURE_FS =
     "    float hidden = uintBitsToFloat(look_columns[look_at(ivec2(floor(q.xz))) + 3].x);\n"
     "    sunlit = smoothstep(-0.3, 0.9, q.y - hidden);\n"
     "  }\n"
-    "  vec3 shade = look_shade(n, 0.38 + 0.6 * max(dot(n, look_sun.xyz), 0.0), sunlit, 1.0);\n"
+    /* Lit as a block's face is: by content's share for each side (light.faces), an incline by the squares of its
+       normal, as the game lights its faceted ground. */
+    "  vec3 side = vec3(0.8, n.y > 0.0 ? 1.0 : 0.5, 0.65);\n"
+    "  vec3 shade = look_shade(n, dot(n * n, side), sunlit, 1.0);\n"
     "  float level = sky_lit(15.0);\n"
     "  vec3 lit = v_colour.a < 0.0 ? pow(v_colour.rgb, vec3(1.0 / GAMMA)) : look_lit(curve, c, shade, n, v_seen);\n"
     "  frag = vec4(look_fade(curve, fog, lit, level, 15.0, v_seen), 1.0);\n"
@@ -716,6 +758,17 @@ const char *look_glsl_version(void)
 /* The layer of a block that states a finish: its own colour, which `surface.frag.glsl` paints no pattern on. */
 static const float FINISHED_LAYER = 10;
 
+/* The block whose window is the dress's to draw (content/packs/mork.look-walls.ts `window`), by its colour. */
+static bool dressed_window(const float colour[3])
+{
+    return fabsf(colour[0] * 255 - 181) < 0.6f && fabsf(colour[1] * 255 - 211) < 0.6f && fabsf(colour[2] * 255 - 226) < 0.6f;
+}
+
+int look_unseen_kind(void)
+{
+    return look.unseen_kind;
+}
+
 float look_layer(const MorkContent *content, size_t kind)
 {
     const float *colour = content->block_colours[kind];
@@ -749,6 +802,7 @@ void look_take_kinds(const MorkContent *content)
         look.kinds[kind] = (uint8_t)((layer < 2.5f ? NATURAL_BIT : 0) | (layer < 0.5f ? GRASS_BIT : 0));
         look.made[kind] = layer < 2.5f ? (uint8_t)layer : FACET_BUILT;
         look.panes[kind] = layer == 9;
+        look.unseen_kind = dressed_window(content->block_colours[kind]) ? (int)kind : look.unseen_kind;
     }
 }
 
@@ -1386,6 +1440,128 @@ static void find_casts(const FigureVertex *mesh, size_t vertices)
     }
 }
 
+static void drop_dress(void)
+{
+    Dress *dress = &look.dress;
+    sg_destroy_buffer(dress->buffer);
+    free(dress->mesh);
+    free(dress->pieces);
+    free(dress->blocks);
+    free(dress->stands);
+    free(dress->shown);
+    *dress = (Dress){};
+}
+
+/* The dress at the file's end, if it holds one: a header of how many vertices, pieces and blocks there are and the
+   origin, then those. */
+static bool load_dress(FILE *file)
+{
+    drop_dress();
+    float head[6];
+    if (fread(head, sizeof head, 1, file) != 1) {
+        return true;
+    }
+    Dress *dress = &look.dress;
+    dress->vertices = (size_t)head[0];
+    dress->piece_count = (size_t)head[1];
+    dress->block_count = (size_t)head[2];
+    memcpy(dress->origin, head + 3, sizeof dress->origin);
+    dress->mesh = malloc(dress->vertices * sizeof *dress->mesh);
+    dress->shown = malloc(dress->vertices * sizeof *dress->shown);
+    dress->pieces = malloc(dress->piece_count * sizeof *dress->pieces);
+    dress->blocks = malloc(dress->block_count * sizeof *dress->blocks);
+    dress->stands = malloc(dress->block_count * sizeof *dress->stands);
+    if (dress->mesh == nullptr || dress->shown == nullptr || dress->pieces == nullptr || dress->blocks == nullptr
+        || dress->stands == nullptr || fread(dress->mesh, dress->vertices * sizeof *dress->mesh, 1, file) != 1
+        || fread(dress->pieces, dress->piece_count * sizeof *dress->pieces, 1, file) != 1
+        || fread(dress->blocks, dress->block_count * sizeof *dress->blocks, 1, file) != 1) {
+        drop_dress();
+        return false;
+    }
+    for (size_t b = 0; b < dress->block_count; b++) {
+        dress->stands[b] = true;
+        int32_t chunk[3];
+        for (int i = 0; i < 3; i++) {
+            chunk[i] = (int32_t)dress->blocks[b].at[i] >> 4;
+        }
+        int c = 0;
+        while (c < dress->chunk_count && memcmp(dress->chunks[c], chunk, sizeof chunk) != 0) {
+            c++;
+        }
+        if (c == DRESS_CHUNKS) {
+            fprintf(stderr, "look: the dress lies in more than %d chunks\n", DRESS_CHUNKS);
+            drop_dress();
+            return false;
+        }
+        if (c == dress->chunk_count) {
+            memcpy(dress->chunks[dress->chunk_count++], chunk, sizeof chunk);
+        }
+    }
+    dress->stale = true;
+    return true;
+}
+
+/* The pieces that belong to what stands now, as the buffer to draw. */
+static void show_dress(void)
+{
+    Dress *dress = &look.dress;
+    dress->shown_count = 0;
+    for (size_t p = 0; p < dress->piece_count; p++) {
+        const DressPiece *piece = &dress->pieces[p];
+        const bool *stands = dress->stands + (size_t)piece->block;
+        size_t needs = (size_t)piece->needs, all = needs + (size_t)piece->fallen;
+        bool shown = true, fallen = all == needs;
+        for (size_t b = 0; b < all; b++) {
+            shown = shown && (b >= needs || stands[b]);
+            fallen = fallen || (b >= needs && !stands[b]);
+        }
+        if (shown && fallen) {
+            memcpy(dress->shown + dress->shown_count, dress->mesh + (size_t)piece->first, (size_t)piece->count * sizeof *dress->shown);
+            dress->shown_count += (size_t)piece->count;
+        }
+    }
+    sg_destroy_buffer(dress->buffer);
+    dress->buffer = (sg_buffer){};
+    if (dress->shown_count > 0) {
+        dress->buffer = sg_make_buffer(&(sg_buffer_desc){
+            .data = { dress->shown, dress->shown_count * sizeof *dress->shown }, .label = "look dress",
+        });
+    }
+    dress->stale = false;
+    if (look_lab_on()) {
+        printf("look: the dress shows %zu triangles of %zu\n", dress->shown_count / 3, dress->vertices / 3);
+    }
+}
+
+void look_dress(MorkCore *core)
+{
+    Dress *dress = &look.dress;
+    for (int c = 0; core != nullptr && c < dress->chunk_count; c++) {
+        const int32_t *chunk = dress->chunks[c];
+        MorkChunk held;
+        if (mork_core_chunk(core, chunk[0], chunk[1], chunk[2], &held) != MorkResult_Ok || held.version + 1 == dress->versions[c]) {
+            continue;
+        }
+        dress->versions[c] = held.version + 1;
+        for (size_t b = 0; b < dress->block_count; b++) {
+            int32_t at[3];
+            for (int i = 0; i < 3; i++) {
+                at[i] = (int32_t)dress->blocks[b].at[i];
+            }
+            if (at[0] >> 4 != chunk[0] || at[1] >> 4 != chunk[1] || at[2] >> 4 != chunk[2]) {
+                continue;
+            }
+            size_t voxel = (size_t)((at[1] & 15) << 8 | (at[2] & 15) << 4 | (at[0] & 15)) * held.voxel_bytes;
+            bool stands = held.voxels[voxel] != 0 || (held.voxel_bytes == 2 && held.voxels[voxel + 1] != 0);
+            dress->stale = dress->stale || stands != dress->stands[b];
+            dress->stands[b] = stands;
+        }
+    }
+    if (dress->stale) {
+        show_dress();
+    }
+}
+
 static bool load_figures(const char *path)
 {
     if (path == nullptr) {
@@ -1410,7 +1586,7 @@ static bool load_figures(const char *path)
     look.stands = calloc(placed, sizeof *look.stands);
     bool whole = mesh != nullptr && rows != nullptr && look.placed != nullptr && look.stands != nullptr
               && fread(mesh, vertex_bytes, 1, file) == 1 && fread(rows, pose_bytes, 1, file) == 1
-              && fread(look.placed, placed * sizeof *look.placed, 1, file) == 1;
+              && fread(look.placed, placed * sizeof *look.placed, 1, file) == 1 && load_dress(file);
     fclose(file);
     if (whole) {
         look.placed_count = (int)placed;
@@ -1535,6 +1711,11 @@ void look_shutdown(void)
     free(look.runs.boxes);
     free(look.pages);
     free(look.clumps);
+    free(look.dress.mesh);
+    free(look.dress.pieces);
+    free(look.dress.blocks);
+    free(look.dress.stands);
+    free(look.dress.shown);
     facets_shutdown();
 }
 
@@ -2364,6 +2545,24 @@ void look_draw_figures(const Camera *camera, float aspect, const SkyUniforms *sk
         sg_draw((int)figure->first, (int)figure->count, 1);
         look.drawn.draws++;
         look.drawn.vertices += (uint64_t)figure->count;
+    }
+    const Dress *dress = &look.dress;
+    if (dress->shown_count > 0 && dress->buffer.id != SG_INVALID_ID) {
+        sg_apply_bindings(&(sg_bindings){
+            .vertex_buffers[0] = dress->buffer,
+            .views = { look.surface_view, look.ground_view, look.poses_view },
+            .samplers = { look.surface_sampler, look.nearest },
+        });
+        for (int i = 0; i < 3; i++) {
+            draw.place[i] = dress->origin[i] - (float)camera->eye.chunk[i] * MORK_CHUNK_EDGE_METRES - camera->eye.offset[i];
+        }
+        draw.place[3] = 0;
+        draw.pose[0] = 0;
+        draw.pose[1] = 15;
+        sg_apply_uniforms(0, &SG_RANGE(draw));
+        sg_draw(0, (int)dress->shown_count, 1);
+        look.drawn.draws++;
+        look.drawn.vertices += (uint64_t)dress->shown_count;
     }
 }
 

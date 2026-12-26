@@ -761,6 +761,7 @@ static bool upload_world(MorkCore *core, const MorkView *view)
     if (look_on()) {
         /* Before the cull, which sorts the ground by the lights and the shadows this frame's camera sees. */
         SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
+        look_dress(core);
         look_frame(&app.camera, &sky);
         CarriedUniforms carried = carried_now(world_aspect());
         BeamUniforms beams = beams_seen(&app.beams, &app.camera, world_aspect());

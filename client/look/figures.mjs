@@ -330,5 +330,17 @@ const ON_GROUND = -1_000_000;
 const out = [vertices.length / 14, BONES, poses.length, placed.length, ...vertices, ...poses.flat(),
   ...placed.flatMap(([mesh, at, x, z, yaw, lift, floor = ON_GROUND]) =>
     [mesh.first, mesh.count, at, x, z, yaw * degrees, lift, mesh.height, floor])];
+// The dress of the scene's house of blocks (dress.mjs), where it has one: the client's `load_dress` reads it.
+if (own?.dressed !== undefined) {
+  const { base, mesh, pieces } = own.dressed, owners = [], rows = [];
+  for (const { first, count, needs, fallen } of pieces) {
+    rows.push(first, count, owners.length, needs.length, fallen.length);
+    owners.push(...needs, ...fallen);
+  }
+  out.push(mesh.length / 14, pieces.length, owners.length, ...base);
+  for (const list of [mesh, rows, owners.flatMap((cell) => cell.map((v, i) => v + base[i] * 2))]) for (const v of list) out.push(v);
+  const whole = pieces.filter((piece) => piece.whole);
+  console.log(`dress: ${whole.length} pieces of ${whole.reduce((sum, piece) => sum + piece.count / 3, 0)} triangles, ${pieces.length - whole.length} rests of ${pieces.reduce((sum, piece) => sum + (piece.whole ? 0 : piece.count / 3), 0)}`);
+}
 writeFileSync(outPath, Buffer.from(new Float32Array(out).buffer));
 console.log(`${Object.entries(models).map(([name, mesh]) => `${name} ${mesh.count / 3}`).join(', ')} triangles; ${BONES} bones`);

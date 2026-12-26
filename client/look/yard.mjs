@@ -6,7 +6,8 @@ import { STATIC, block, finish, hull, pose, poses, seed, stance, stuff } from '.
 import { survivorFacet } from './people.mjs';
 import * as clothes from './gear.mjs';
 import { holds, rack } from './arms.mjs';
-import { buildings } from './buildings.mjs';
+import { buildings, cellsOf } from './buildings.mjs';
+import { STUDY, dress } from './dress.mjs';
 import { car } from './vehicle.mjs';
 
 /** Shifts a pose's bone translations along y by `dy`, leaving the static bone alone. */
@@ -193,11 +194,12 @@ export function squared(scene) {
 }
 
 /** A scene by its name; `-night` in it is the scene with its lamps and windows lit, `-blocks` the scene squared
-    and its building bare of walls, and `-roof` bare of roof too, for the world's roof blocks to stand in. */
+    and its building bare of walls, and `-roof` bare of roof too, for the world's roof blocks to stand in; `-slates`
+    is that with the dress of the roof (dress.mjs) over blocks of the kinds `cellsOf` gives by that name. */
 export function yard(name) {
   stance(pose('Idle_Loop', 0));
   const [scene, ...flags] = name.split('-');
-  const roof = flags.includes('roof') ? 'steps' : null;
+  const slates = flags.includes('slates'), roof = flags.includes('roof') || slates ? 'steps' : null;
   const square = flags.includes('blocks') || roof !== null ? squared(scene) : undefined;
   const c = Math.cos(YAW * Math.PI / 180), s = Math.sin(YAW * Math.PI / 180);
   const things = SCENES[scene]({ night: flags.includes('night'), walled: square?.building, roof });
@@ -216,5 +218,10 @@ export function yard(name) {
   });
   const bodyAt = flags.indexOf('body');
   if (bodyAt >= 0 && square !== undefined) show.push(roofBody(flags[bodyAt + 1], square));
-  return { models: Object.fromEntries(show.map(([mesh], i) => [i, mesh])), show };
+  let dressed;
+  if (slates) {
+    const { building, origin, floor } = square, base = [origin[0], floor, origin[1]];
+    dressed = { ...dress(cellsOf(building, { roof: 'slates' }), STUDY, { ground: GROUND - floor }), base };
+  }
+  return { models: Object.fromEntries(show.map(([mesh], i) => [i, mesh])), show, dressed };
 }
