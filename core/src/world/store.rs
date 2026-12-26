@@ -205,6 +205,16 @@ impl ChunkStore {
         self.used
     }
 
+    /// Maximum number of edited chunks this store can hold.
+    pub fn capacity(&self) -> usize {
+        self.chunks.len()
+    }
+
+    /// Number of valid block ids in the palette.
+    pub const fn kinds(&self) -> u32 {
+        self.kinds
+    }
+
     /// Refresh the one reusable image in store order. Slots never move. After transfer, edits
     /// mark the next cut even if the worker has not finished writing this one.
     pub fn capture(&mut self, image: &mut [SavedChunk]) -> Captured {

@@ -1648,3 +1648,196 @@ fn a_pack_of_eight_breaks_a_closed_brick_wall_and_all_eight_come_through() {
         seconds(after_hole),
     );
 }
+
+fn new_ground_options(max_edited_chunks: u32) -> crate::ServerOptions {
+    use mork_core::content::ServerLocal;
+    static SHARED: std::sync::OnceLock<(SharedContent, mork_core::content::ServerConfig, u8)> =
+        std::sync::OnceLock::new();
+    let (shared, base_cfg, ramp_cap) = SHARED.get_or_init(|| {
+        let folder = mork_test_support::content::compiled("new-ground");
+        let shared = SharedContent::load(&folder).expect("new-ground shared loads");
+        let ServerLocal { server, ramp_cap, .. } = ServerLocal::load(&folder, &shared).expect("new-ground server");
+        (shared, server.config(), ramp_cap)
+    });
+    let mut cfg = *base_cfg;
+    cfg.capacity.players = 2;
+    cfg.capacity.actors = 8;
+    cfg.capacity.characters = 4;
+    cfg.world.max_edited_chunks = max_edited_chunks;
+    cfg.world.generation_threads = 1;
+    cfg.world.sim_reach.horizontal_m = 8;
+    cfg.world.sim_reach.vertical_m = 8;
+    cfg.world.load_ticks = 1;
+    crate::block::options_of(shared, &cfg, *ramp_cap)
+}
+
+fn find_cross_border_sliver(squares: &mork_core::world::ground::MapSquares, sx: i32, sz: i32) -> (VoxelPos, VoxelPos) {
+    let spawn_sq = mork_core::world::ground::MapSquares::square_of_voxel(sx, sz);
+    let mut found: Option<(VoxelPos, VoxelPos)> = None;
+    squares
+        .with_square(spawn_sq, |built| {
+            let mut checked_chunks: std::collections::BTreeSet<ChunkPos> = std::collections::BTreeSet::new();
+            'search: for r in 0..=160i32 {
+                let (x, z) = (sx + r * 2, sz + r);
+                if mork_core::world::ground::MapSquares::square_of_voxel(x, z) != spawn_sq {
+                    continue;
+                }
+                let foot = built.list.foot(squares.map(), squares.seed(), i64::from(x), i64::from(z));
+                let approx_y = i32::try_from(foot.ground.div_euclid(256)).expect("ground height fits i32") & !15;
+                for cy in [approx_y >> 4, (approx_y >> 4) + 1] {
+                    let pos = ChunkPos::new(x >> 4, cy, z >> 4);
+                    let below = ChunkPos::new(pos.x, pos.y - 1, pos.z);
+                    if !pos.in_world()
+                        || !below.in_world()
+                        || !checked_chunks.insert(pos)
+                        || mork_core::world::ground::MapSquares::square_of(pos) != spawn_sq
+                    {
+                        continue;
+                    }
+                    let ground = mork_core::movement::facets::ChunkGround::new(mork_core::world::ground::chunk_nodes(
+                        squares.map(),
+                        built,
+                        squares.seed(),
+                        pos,
+                    ));
+                    if ground.open_cells() == u64::MAX || ground.solid_cells() == u64::MAX {
+                        continue;
+                    }
+                    let ground_below = mork_core::movement::facets::ChunkGround::new(
+                        mork_core::world::ground::chunk_nodes(squares.map(), built, squares.seed(), below),
+                    );
+                    let low = pos.voxel(0);
+                    for lz in 0..16i32 {
+                        for lx in 0..16i32 {
+                            let (ux, uz) = (usize::try_from(lx).expect("0..16"), usize::try_from(lz).expect("0..16"));
+                            if ground.sliver([ux, 0, uz]) && ground_below.filled([ux, 15, uz]) {
+                                let sliver = VoxelPos::new(low.x + lx, low.y, low.z + lz);
+                                let owner = VoxelPos::new(sliver.x, sliver.y - 1, sliver.z);
+                                found = Some((owner, sliver));
+                                break 'search;
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        .expect("spawn square is warm");
+    found.expect("spawn square has a cross-border owned sliver")
+}
+
+#[test]
+fn faceted_multi_voxel_dig_and_bash_clear_owned_slivers_atomically() {
+    use mork_core::movement::facets::{Ground as FacetGround, Mark};
+    use mork_core::world::coords::local_xyz;
+    use mork_core::world::ground::{SLIVER_SIDES, SliverOwner, sliver_owner};
+
+    // Start with room for only 1 edited chunk so a cross-border break must be rejected atomically.
+    let options = new_ground_options(1);
+    let block = crate::block::Block::allocate(&options, &[], &[]);
+    let mut arena = Arena::on(&options, block);
+    let (sx, sz) = (options.content.players.spawn_x, options.content.players.spawn_z);
+    let squares = arena.shared.squares.as_ref().expect("faceted world has MapSquares");
+    let (owner, sliver) = find_cross_border_sliver(squares, sx, sz);
+    arena.centre = (owner.x, owner.z);
+    arena.floor_y = owner.y;
+    let _player = arena.add_player(0, 0.0, 0.0);
+    arena.settle();
+    assert!(arena.sim.residency.chunk(owner.chunk()).is_some() && arena.sim.residency.chunk(sliver.chunk()).is_some());
+    assert_eq!(sliver_owner(&arena.sim.residency, sliver), SliverOwner::Owned(owner));
+    let owner_before = arena.sim.store.voxel(owner);
+    let sliver_before = arena.sim.store.voxel(sliver);
+
+    // Part A: With store capacity = 1, breaking `owner` + `sliver` across 2 unedited chunks MUST fail
+    // atomically without mutating either chunk.
+    arena.sim.bashing.as_mut().expect("new-ground zombies bash").due.push(owner);
+    arena.sim.break_due(&arena.shared);
+    assert_eq!(arena.sim.store.edited_chunks(), 0, "StoreFull must reject cross-border break atomically");
+    assert_eq!(arena.sim.store.voxel(owner), owner_before, "owner unchanged on atomic StoreFull");
+    assert_eq!(arena.sim.store.voxel(sliver), sliver_before, "sliver unchanged on atomic StoreFull");
+
+    // Part B: With store capacity >= 4, breaking `owner` clears `owner` AND all owned unmarked slivers
+    // (including `sliver` across the chunk border) in one tick.
+    let options = new_ground_options(8);
+    let block = crate::block::Block::allocate(&options, &[], &[]);
+    let mut arena = Arena::on(&options, block);
+    arena.centre = (owner.x, owner.z);
+    arena.floor_y = owner.y;
+    let _player = arena.add_player(0, 0.0, 0.0);
+    arena.settle();
+    let expected_slivers: Vec<VoxelPos> = SLIVER_SIDES
+        .iter()
+        .map(|&[dx, dy, dz]| VoxelPos::new(owner.x + dx, owner.y + dy, owner.z + dz))
+        .filter(|&n| {
+            FacetGround::chunk(&arena.sim.residency, n.chunk()).is_some_and(|g| {
+                let (lx, ly, lz) = local_xyz(n.index());
+                g.mark([lx, ly, lz]).is_none()
+                    && g.sliver([lx, ly, lz])
+                    && sliver_owner(&arena.sim.residency, n) == SliverOwner::Owned(owner)
+            })
+        })
+        .collect();
+    assert!(expected_slivers.contains(&sliver));
+
+    arena.sim.bashing.as_mut().expect("new-ground zombies bash").due.push(owner);
+    arena.sim.break_due(&arena.shared);
+    assert_eq!(arena.sim.store.voxel(owner).block(), AIR, "owner cleared to AIR");
+    for s in expected_slivers {
+        assert_eq!(arena.sim.store.voxel(s).block(), AIR, "owned sliver {s:?} cleared to AIR");
+        let (lx, ly, lz) = local_xyz(s.index());
+        assert_eq!(
+            FacetGround::chunk(&arena.sim.residency, s.chunk()).expect("resident").mark([lx, ly, lz]),
+            Some(Mark::Nothing),
+            "owned sliver {s:?} marked Nothing in Residency ChunkGround"
+        );
+    }
+
+    // Part C: `apply_edit_plan` rejects atomically when any target is not held, and returns the
+    // primary chunk's final version when multiple writes hit the same primary chunk.
+    let unheld = VoxelPos::new(owner.x + 128, owner.y, owner.z + 128);
+    let mut bad_plan = mork_core::build::EditPlan::default();
+    let solid_voxel = Voxel::new(options.worldgen.slab, PLAYER_WORK).expect("slab fits");
+    bad_plan.edits[0] = Some(mork_core::build::VoxelEdit { at: owner, voxel: solid_voxel });
+    bad_plan.edits[1] = Some(mork_core::build::VoxelEdit { at: unheld, voxel: solid_voxel });
+    bad_plan.len = 2;
+    assert_eq!(
+        arena.sim.apply_edit_plan(&bad_plan, EditCause::Player, &arena.shared),
+        Err(PlanError::NotHeld),
+        "unheld target rejects whole plan atomically"
+    );
+    assert_eq!(arena.sim.store.voxel(owner).block(), AIR, "primary voxel unchanged when plan rejected");
+
+    // Part D: `rejoin_state_faceted` rescues a character trapped inside a placed block onto solid ground.
+    let mut placed_plan = mork_core::build::EditPlan::default();
+    let above = VoxelPos::new(owner.x, owner.y + 1, owner.z);
+    placed_plan.edits[0] = Some(mork_core::build::VoxelEdit { at: owner, voxel: solid_voxel });
+    placed_plan.edits[1] = Some(mork_core::build::VoxelEdit { at: above, voxel: solid_voxel });
+    placed_plan.len = 2;
+    let ev = arena
+        .sim
+        .apply_edit_plan(&placed_plan, EditCause::Player, &arena.shared)
+        .expect("plan commits")
+        .expect("changed");
+    assert_eq!(
+        ev.version,
+        arena.sim.store.edited_state(owner.chunk()).expect("edited").version,
+        "apply_edit_plan reports the primary chunk's final version"
+    );
+    let player_reach = arena.sim.facet_reaches[usize::from(options.habitus_table.player_kind())].expect("reach");
+    let trapped = ActorState {
+        position: MorkPosition::of_voxel_centre([owner.x, owner.y, owner.z]),
+        grounded: true,
+        ..ActorState::default()
+    };
+    let rescued = crate::actors::rejoin_state_faceted(trapped, &player_reach, &arena.sim.store, &options.blocks);
+    let mut cells = mork_core::movement::facets::Cells::new(player_reach.limit());
+    assert!(
+        !mork_core::movement::facets::overlaps_solid(
+            &mut cells,
+            player_reach.habitus(),
+            &rescued.position,
+            &arena.sim.residency
+        ),
+        "rejoin_state_faceted moves trapped player out of solid block"
+    );
+    assert!(rescued.grounded, "rescued player stands grounded on faceted surface");
+}

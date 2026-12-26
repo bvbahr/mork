@@ -17,12 +17,16 @@
 use std::num::NonZeroU64;
 
 use mork_core::actors::position::MorkPosition;
+use mork_core::build::{EditPlan, MAX_EDIT_VOXELS, VoxelEdit};
 use mork_core::content::{HuntTable, ServerBashContent, ServerConfig, Toughness, ToughnessTable};
+use mork_core::movement::facets;
 use mork_core::movement::{duration_ticks, overlaps_solid};
 use mork_core::protocol::Deed;
 use mork_core::world::VoxelPos;
 use mork_core::world::block::AIR;
-use mork_core::world::voxel::PLAYER_WORK;
+use mork_core::world::coords::local_xyz;
+use mork_core::world::ground::{SLIVER_SIDES, SliverOwner, sliver_owner};
+use mork_core::world::voxel::{PLAYER_WORK, Voxel};
 
 use crate::actors::{ActorHandle, Done};
 use crate::block::Shared;
@@ -102,17 +106,21 @@ impl Candidate {
 /// blocks. The wish a step was stopped on has the pack's push in it, so an axis counts only where the place lies
 /// that way along it, as far off as a hunter walks to or as the farther off of the two axes: a place near on both
 /// is one it has not arrived at.
-fn way_to_hit(stepped: &Stepped<'_>, ground: &Residency) -> Option<MorkPosition> {
+fn way_to_hit(
+    stepped: &Stepped<'_>,
+    ground: &Residency,
+    mut facet_cells: Option<&mut facets::Cells>,
+) -> Option<MorkPosition> {
     let toward = stepped.after.position.to(&stepped.place);
     let enough = stepped.hunt.arrive_m.min(toward[0].abs().max(toward[2].abs()));
     let mut farthest: Option<(f32, MorkPosition)> = None;
     for (axis, there) in stopped_towards(stepped) {
         let off = toward[axis] * stepped.after.position.to(&there)[axis].signum();
-        if off > 0.0
-            && off >= enough
-            && overlaps_solid(stepped.habitus, &there, ground)
-            && farthest.is_none_or(|(held, _)| off > held)
-        {
+        let hits = match facet_cells.as_deref_mut() {
+            Some(cells) => facets::overlaps_solid(cells, stepped.habitus, &there, ground),
+            None => overlaps_solid(stepped.habitus, &there, ground),
+        };
+        if off > 0.0 && off >= enough && hits && farthest.is_none_or(|(held, _)| off > held) {
             farthest = Some((off, there));
         }
     }
@@ -202,14 +210,45 @@ impl Sim {
     }
 
     /// Makes air of the blocks this tick's hits broke, once every mob has stepped.
+    /// On faceted ground, each broken voxel clears its owned unmarked natural slivers atomically
+    /// in the same tick (`apply_edit_plan`).
     pub(super) fn break_due(&mut self, shared: &Shared) {
         let due = self.bashing.as_ref().map_or(0, |bashing| bashing.due.len());
+        let faceted = self.store.worldgen().is_faceted();
+        let cleared = Voxel::new(AIR, PLAYER_WORK).expect("air with off mode fits");
         for next in 0..due {
             let Some(at) = self.bashing.as_ref().map(|bashing| bashing.due[next]) else { return };
-            if self.set_voxel(at, AIR, PLAYER_WORK, EditCause::Bash, shared).is_err() {
-                shared.stats.bash_break_refused();
+            let ok = if faceted {
+                let mut plan = EditPlan::default();
+                plan.edits[0] = Some(VoxelEdit { at, voxel: cleared });
+                let mut len = 1usize;
+                for [dx, dy, dz] in SLIVER_SIDES {
+                    if len >= MAX_EDIT_VOXELS {
+                        break;
+                    }
+                    let n = VoxelPos::new(at.x.wrapping_add(dx), at.y.wrapping_add(dy), at.z.wrapping_add(dz));
+                    if !n.chunk().in_world() {
+                        continue;
+                    }
+                    let Some(chunk) = self.residency.chunk_ground(n.chunk()) else { continue };
+                    let (lx, ly, lz) = local_xyz(n.index());
+                    if chunk.mark([lx, ly, lz]).is_none()
+                        && chunk.sliver([lx, ly, lz])
+                        && sliver_owner(&self.residency, n) == SliverOwner::Owned(at)
+                    {
+                        plan.edits[len] = Some(VoxelEdit { at: n, voxel: cleared });
+                        len += 1;
+                    }
+                }
+                plan.len = u8::try_from(len).expect("MAX_EDIT_VOXELS fits u8");
+                self.apply_edit_plan(&plan, EditCause::Bash, shared).is_ok()
             } else {
+                self.set_voxel(at, AIR, PLAYER_WORK, EditCause::Bash, shared).is_ok()
+            };
+            if ok {
                 self.laps.bashes.breaks += 1;
+            } else {
+                shared.stats.bash_break_refused();
             }
         }
         if let Some(bashing) = self.bashing.as_mut() {
@@ -229,13 +268,15 @@ impl Sim {
     /// has to open, as the hunter is then at its player, and a damaged block at its side would outrank the whole one
     /// between them. With none there, as where its feet or its head are stopped, and beyond reach, it hits among the
     /// solid blocks its body would enter a voxel on along the stopped axis its goal is farther off on.
-    fn bash_target(&self, stepped: &Stepped<'_>, state: MobState, strength: u32) -> Option<VoxelPos> {
+    fn bash_target(&mut self, stepped: &Stepped<'_>, state: MobState, strength: u32) -> Option<VoxelPos> {
+        let faceted = self.store.worldgen().is_faceted();
         let ground = &self.residency;
         let bashing = self.bashing.as_ref()?;
         let ran = self.ran;
         let mut best: Option<Candidate> = None;
         let mut offer = |at: VoxelPos| {
-            let toughness = self.toughness_at(at);
+            let block = ground.voxel(at).map(Voxel::block);
+            let toughness = block.and_then(|b| bashing.toughness.get(usize::from(b)).copied().flatten());
             let [x, y, z] = stepped.after.position.to(&MorkPosition::of_voxel_centre([at.x, at.y, at.z]));
             let y = y - stepped.habitus.height / 2.0;
             let taken = bashing.damage.taken(at, ran);
@@ -264,7 +305,7 @@ impl Sim {
             at_reach(stepped).then(|| in_line(stepped.habitus, &stepped.after, &stepped.place, ground)).flatten()
         {
             offer(at);
-        } else if let Some(there) = way_to_hit(stepped, ground) {
+        } else if let Some(there) = way_to_hit(stepped, ground, faceted.then_some(&mut self.facet_cells)) {
             solids_in(stepped.habitus, &there, ground, &mut offer);
         }
         best.map(|candidate| candidate.at)

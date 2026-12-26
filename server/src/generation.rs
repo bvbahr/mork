@@ -96,7 +96,6 @@ impl Jobs {
     }
 
     /// Wakes one idle worker thread (e.g. after queueing a cold map square request).
-    #[allow(dead_code, reason = "called by reduced mob cold-square path in A3")]
     pub(crate) fn wake_one(&self) {
         drop(self.lock());
         self.available.notify_one();
