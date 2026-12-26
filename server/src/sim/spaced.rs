@@ -82,3 +82,33 @@ fn the_sim_s_size_counts_the_spacing_table_whether_or_not_a_kind_routes() {
         assert_eq!(bytes(&[STEERER]) - bytes(&[]), Crowd::bytes(actors), "routed {routed}");
     }
 }
+
+#[test]
+fn a_despawned_mob_leaves_no_carried_move_for_the_next_occupant_of_its_slot() {
+    // When the last mob despawns, `step_mobs` skips `gather_pack` while no mobs exist, so the gather step stays
+    // frozen across the slot hold; forgetting the slot on despawn ensures the next occupant starts from its own
+    // velocity instead of the old mob's carried move.
+    let hunt = hunt_table(false, &[STEERER]);
+    let mut arena = Arena::open_with(|options| options.hunt_table = hunt);
+    let player = arena.add_player(0, 6.0, 0.0);
+    arena.settle();
+    let kind = test_shared().actors().kind_number(STEERER).expect("steerer");
+    let walk_speed = arena.shared.options.habitus_table.of(kind).expect("habitus").walk_speed;
+    let (cx, cz) = arena.centre;
+    let old = arena.sim.spawn_mob(&arena.shared, kind, cx - 8, cz, 0.0).expect("spawn").handle;
+    remember_at(&mut arena, old, player, [12, 1, 0]);
+    for _ in 0..3 {
+        arena.step_tick();
+    }
+    arena.sim.despawn_mob(old).expect("despawn");
+    assert_eq!(arena.sim.mobs.count(), 0, "no mobs left, so gather_pack is skipped during the hold");
+    let hold = u64::from(arena.shared.options.content.expiry_ticks()) + 1;
+    for _ in 0..=hold {
+        arena.step_tick();
+    }
+    let fresh = arena.sim.spawn_mob(&arena.shared, kind, cx - 8, cz, 0.0).expect("reused slot").handle;
+    assert_eq!(fresh.id, old.id, "the freed slot was reused");
+    arena.step_tick();
+    let carried = arena.sim.spacing.as_ref().expect("spacing").carried(fresh.id, walk_speed, [0.0, 0.0]);
+    assert_eq!(carried, [0.0, 0.0], "reused slot starts from fallback velocity, not the previous occupant's");
+}

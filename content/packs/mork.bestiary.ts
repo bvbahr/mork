@@ -59,13 +59,14 @@ export default {
       // model's attack hits, so that a swing is seen from its first key and lands as it looks to.
       bash: { strength: 10, interval_s: 1.0, windup_s: 0.45 },
       // A pack keeps half a metre apart (bodies are 0.7 m wide and soft, so they overlap a little), each pushed by
-      // the others it reads, at most eight, so a pack in one spot costs eight reads a zombie. A push of strength 4
-      // is what holds a convoy at its minimum while every member wishes ahead: a weaker one lets a pair close on
-      // one another.
+      // the others it reads, at most 24, so a pack in one spot costs 24 reads a zombie: some 23 stand about one in
+      // the cells read at half a metre apart, and a crowd read short of that piles up. A push of strength 4 is what
+      // holds a convoy at its minimum while every member wishes ahead: a weaker one lets a pair close on one
+      // another.
       spacing: {
         separation_m: 0.5,
         separation_weight: 4.0,
-        separation_candidates: 8,
+        separation_candidates: 24,
         door_reach_m: 1.0,
         door_again_m: 2.0,
       },

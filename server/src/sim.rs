@@ -599,6 +599,7 @@ impl Sim {
             let kind = u8::try_from(kind).expect("a kind's number is a byte");
             habitus.of(kind).map(|habitus| StepBox::of(habitus, content.tick_hz, longest_run))
         });
+        let step_seconds = step_seconds(content.tick_hz);
         Self {
             reduced: Reduced::new(&store, edits),
             bashing: Bashing::of(content, &options.hunt_table, &options.toughness),
@@ -644,10 +645,10 @@ impl Sim {
             ),
             step_boxes,
             navigation: navigation.as_ref().map(|plan| Routes::new(plan, content.capacity.actors as usize)),
-            spacing: SpacingTable::of(&options.hunt_table, content.capacity.actors as usize),
+            spacing: SpacingTable::of(&options.hunt_table, habitus, step_seconds, content.capacity.actors as usize),
             interest: Interest::new(content.capacity.actors as usize),
             outbox: Outbox::new(&most.told),
-            step_seconds: step_seconds(content.tick_hz),
+            step_seconds,
             laps: Laps::default(),
         }
     }
@@ -1196,14 +1197,12 @@ impl Sim {
                 shared.stats.noise_heard_in_sight();
             }
             hunt.target = Some(Target { handle: sight.target, last_seen: place, ticks_unseen: 0 });
-            let straight = states::straight_to_seen(habitus, arrive_m(), state, &place, &self.residency);
-            // A target within reach is stood before, whatever route there is.
-            let [dx, dy, dz] = state.position.to(&place);
-            if turned || dx * dx + dy * dy + dz * dz <= habitus.reach * habitus.reach {
-                straight
-            } else {
-                routed(&mut self.navigation, &self.residency, kind, handle.id, state).unwrap_or(straight)
-            }
+            // A target within reach is stood before, whatever route there is; beyond reach, cap a routed step by the
+            // distance-only braking wish so a navigator neither snaps back to full speed near reach nor stalls beneath
+            // an overhead target.
+            states::steer_seen(habitus, arrive_m(), self.step_seconds, state, &place, &self.residency, || {
+                (!turned).then(|| routed(&mut self.navigation, &self.residency, kind, handle.id, state)).flatten()
+            })
         } else if let Some(hunt) = hunt.as_mut()
             && let Some(ref mut target) = hunt.target
         {
@@ -1240,7 +1239,7 @@ impl Sim {
             // Woken: it hunts the player who made the noise, from where they made it.
             hunt.target = Some(Target { handle: noise.source, last_seen: noise.place, ticks_unseen: 0 });
             shared.stats.mob_woken_by_hearing();
-            let straight = steer_towards(&state.position, &noise.place, arrive_m(), false, state.yaw);
+            let straight = steer_towards(&state.position, &noise.place, arrive_m(), state.yaw);
             routed(&mut self.navigation, &self.residency, kind, handle.id, state).unwrap_or(straight)
         } else if let Some(wander) = wander {
             wander.step_intent(&state.position, state.yaw, tick_hz)
@@ -1270,7 +1269,7 @@ impl Sim {
             let routes = self.navigation.as_ref().filter(|routes| routes.navigates(kind));
             let door = self.mobs.door_mut(handle);
             let was_holding = door.is_holding();
-            *intent = spacing.separated(kind, handle.id, &state.position, wish, |kind_spacing| {
+            *intent = spacing.separated(kind, handle.id, state, wish, |kind_spacing| {
                 routes.map_or_else(
                     || {
                         to_a_door(
@@ -1553,6 +1552,9 @@ impl Sim {
         }
         let owner = self.mobs.get(handle).and_then(|mob| mob.herd);
         self.mobs.remove(handle);
+        if let Some(spacing) = self.spacing.as_mut() {
+            spacing.forget(handle.id);
+        }
         self.actors.despawn(handle);
         if let Some(herd_id) = owner
             && let Some(herds) = self.herds.as_mut()
@@ -2421,7 +2423,7 @@ fn routed(
 ) -> Option<MoveInput> {
     let routes = navigation.as_mut().filter(|routes| routes.navigates(kind))?;
     match routes.heading(usize::from(id), kind, &state.position, residency) {
-        Heading::Toward(anchor) => Some(steer_towards(&state.position, &anchor, 0.0, false, state.yaw)),
+        Heading::Toward(anchor) => Some(steer_towards(&state.position, &anchor, 0.0, state.yaw)),
         Heading::Arrived | Heading::Lost => None,
     }
 }

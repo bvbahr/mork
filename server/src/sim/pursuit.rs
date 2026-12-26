@@ -76,7 +76,7 @@ pub(super) fn wall_with_a_gap(arena: &mut Arena, at: i32, gap: std::ops::RangeIn
 /// Turns `mob` to face `place`, as sight needs of a kind that sees ahead only.
 pub(super) fn face(arena: &mut Arena, mob: ActorHandle, place: &MorkPosition) {
     let state = &mut arena.sim.actors.get_mut(mob).expect("mob").state;
-    state.yaw = steer_towards(&state.position, place, 0.0, false, state.yaw).yaw;
+    state.yaw = steer_towards(&state.position, place, 0.0, state.yaw).yaw;
 }
 
 /// Steps `arena` until `done`, which it must within `limit` ticks.

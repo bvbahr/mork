@@ -170,7 +170,8 @@ pub struct SpacingContent {
     /// farther for more.
     pub separation_weight: f32,
     /// The most other pursuers one reads to be pushed by, in `1..=MAX_SEPARATION_CANDIDATES`: what bounds a pack
-    /// in one bucket to pursuers × candidates reads a tick.
+    /// in one bucket to pursuers × candidates reads a tick. Under the number that stands about one at
+    /// `separation_m`, in the nine cells it reads, a crowd does not keep that distance.
     pub separation_candidates: u16,
     /// How far along the wall that stops it a hunter without a route steps to a door, in metres, in
     /// `[0, MAX_DOOR_REACH_M]`, measured from the opening's edges to the hunter's centre. Zero still steps into an
