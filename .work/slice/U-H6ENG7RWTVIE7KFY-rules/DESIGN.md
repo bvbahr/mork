@@ -4,8 +4,8 @@ Rules in content: a strict part of CEL, typed at load, run without heap. Nothing
 - `path#symbol`: read in the checkout; its code was the same from f327186b5 to 27c6de604.
 - [spec]: CEL's language definition, <https://github.com/cel-expr/cel-spec/blob/master/doc/langdef.md> at commit
   18643d30 (2026-12-18), latest release v0.27.0. `google/cel-spec` now leads there.
-- [probe]: a throwaway project run for this design on a loaded build host, and not kept. It read rules with
-  `cel-core`'s parser and ran them in the flat form of section 4. Its times are an order of magnitude and no more.
+- [probe]: a throwaway project run for this design on a loaded build host, and not kept. It read rules with `cel-core`'s
+  parser and ran them in the flat form of section 4. Its times are an order of magnitude and no more.
 - (supposed): not checked.
 
 ## 1. Decisions
@@ -46,6 +46,8 @@ Rules in content: a strict part of CEL, typed at load, run without heap. Nothing
   implementations I ran follow "Equality", and so do we.
 - **Mixed comparison is refused.** At run time CEL compares `1 < 2.0` on one number line, but its type checker demands
   one type on both sides ([spec] Comparison Operators). We always check, so we take the checker's rule, as cel-go does.
+- **A minus right before a number is part of the number,** as in the spec's grammar. So the least int can be written,
+  and `-(9223372036854775808)` is refused, as that number alone is too large.
 - With no dynamic values every rule can be typed before it runs ([spec] Gradual Type Checking). So
   `no_matching_overload` cannot happen at run time. Division by zero and overflow are the only failures.
 
@@ -58,9 +60,15 @@ Refused at load by name and place:
 - a leading dot (`.a.b`), and reserved words anywhere in a name, where CEL allows some as fields
 - escapes other than `\\`, `\'` and `\"`; other characters are written as themselves
 - comments, which belong in the TypeScript beside the rule
+- two unary signs in a row, `--a` and `!!a`; `a - -5` is taken, as its second minus is the number's. cel-go drops such
+  pairs before it runs anything, so `--(-9223372036854775808)` is the least int there and an overflow for whoever
+  negates twice. `-(-a)` is taken, and negates twice in both
+- a text as a branch of `? :`. No envelope gives a text yet, and the check of words below stays a check of two sides
 - a double too large for 64 bits (`1e400`), which cel-go refuses too
 - **a word that can't occur**: when the envelope says a text is one of `step`, `land`, `build`, then
-  `noise.what == 'biuld'` is refused. CEL would answer `false` for ever. This goes past CEL's own checker.
+  `noise.what == 'biuld'` is refused, and so is `'biuld' == noise.what`. The same for `!=`. CEL would answer `false` for
+  ever. This goes past CEL's own checker. Since no choice gives a text, a written word always stands right beside the
+  name it is compared with. `<` and its like take any word, as an order has a place for each.
 
 None of these changes an answer. Each can be taken in later without touching a rule already written.
 
@@ -129,8 +137,18 @@ enum Value<'a> { Bool(bool), Int(i64), Double(f64), Text(&'a str), Failed(Failur
 - **`? :`**: a failed condition jumps to `end` and stays on the stack as the result.
 - **Order**: the spec leaves open which of two failures comes out. We keep the left one and only count it.
 - **Names** are resolved at load to a place. No text is looked up as a rule runs.
-- **Texts** live in the rule (`Box<[Box<str>]>`). Facts lend theirs, so a value borrows and nothing is copied.
-- **Memory** is taken once, at load: at most 4 KiB of steps for one rule, about 1 KiB for one of a dozen names.
+- **All rules of a server lie in one `Rules`:** one array of steps, one of texts, and for each rule its place in both. A
+  table such as `HearingTable` holds only a rule's number, `RuleId<Waking>`, which is `Copy`. So `ServerOptions` stays
+  `Copy`, as `Shared::new` needs it, and nothing in it hides heap.
+- **Ids and rules can't be mixed up.** Both come from one content: `Rules` and each table that holds ids carry the
+  digest of that content's rule texts. The server's start refuses a table whose digest isn't its `Rules`', in tests too,
+  where `sim.rs#customize_kinds` and `sim/passive.rs` build tables from changed kinds. They hand over the rules of the
+  same kinds. After the start neither changes, so nothing is checked as a rule runs.
+- **Memory** is taken once, at the start. `Shared::new` gets `&Rules` beside the payload and the mobs of a new world,
+  and copies its arrays into the block, as it copies the payload. So `Shared::bytes` and `server.rs#block_bytes` count
+  them, and the tests that weigh what `Block::allocate` adds see them too (D-PSG42SGCEEZ762OS). The loader's own copy
+  goes when the server has started. At most 4 KiB of steps for one rule, about 1 KiB for one of a dozen names.
+- **Facts lend their texts,** so a value borrows and nothing is copied.
 - **The checks at load carry the run**: types, targets inside the list, the deepest stack. The runner still indexes
   safely, without `unsafe`, which the workspace denies (`Cargo.toml`).
 - Every jump goes forward, so a rule ends after at most as many steps as it has.
@@ -159,11 +177,11 @@ rule_envelope! {
 - The macro makes the struct `Waking { what: NoiseKind, distance_m: f64, radius_m: f64, sky: i64 }`, its table of names
   and types, and the function that lays its fields into the array of facts. All three come from one line each, so
   **name, type and place can't drift**.
-- The server asks by filling the struct: `rule.ask(&Waking { … })`. A missing field doesn't compile. What the
+- The server asks by filling the struct: `rules.ask(id, &Waking { … })`. A missing field doesn't compile. What the
   compiler can't see is a right-typed but wrong value, such as the radius put in as the distance. The table's cases
   can't see it either, so the event's own test turns on each fact once (section 8).
 - `NoiseKind` is a Rust enum with one word per variant. Its words are the closed set the checker knows.
-- `Rule<Waking>` is a type of its own, so a rule can't be asked with another envelope's facts.
+- `RuleId<Waking>` is a type of its own, so a rule can't be asked with another envelope's facts.
 - **A new envelope** is one such block, a content field of type `RuleText<ThatEnvelope>`, and one call of `ask`.
 - **A mod author sees** the names, types and doc lines in the envelope's source. A refusal lists the readable names too.
   A page made from the tables is worth having once there are several envelopes, not now.
@@ -198,10 +216,11 @@ hearing: { range_scale: 1.0, wakes: "noise.what == 'build' || noise.distance_m <
 - **A plain string.** TypeScript could brand it or colour it, but can't check it without a second checker, and two would
   drift. One trap to document: `${4.0}` in a template writes `4`, an int. The load then refuses the comparison.
 - **The core's load is the only judge.** `RuleText<E>` holds the text. `HearingContent::validate` calls its `compile`,
-  and `ActorsContent#hearing_table` calls the same `compile` to build what the sim holds (L-J7RTJHSMA3CCETIP).
-- Why not check it as serde reads it (`try_from`)? The error would name a line and column of the JSON and not the
-  kind's key. `validate` is where keys are put in front (`core/src/content/actors/validate.rs`), and a later rule needs
-  names from other files anyway.
+  and `ActorsContent#hearing_table` calls the same `compile` to put the rule into the server's `Rules`
+  (L-J7RTJHSMA3CCETIP).
+- Why not check it as serde reads it (`try_from`)? The error would name a line and column of the JSON and not the kind's
+  key. `validate` is where keys are put in front (`core/src/content/actors/validate.rs`), and a later rule needs names
+  from other files anyway.
 - The build already runs that load over every set (`core/src/content/local.rs#validate_folder`), so a wrong rule fails
   the build with the same words as a server's start.
 
@@ -238,15 +257,16 @@ With the rule: of the noises in earshot, it takes the nearest one **that its kin
   Today no value can say any of these; `range_scale` scales all noises alike.
 - It uses all four types, and its answer changes the world: a mob walks to a player or doesn't.
 - `range_scale` stays, and is judged first, so a rule is asked only about a noise in earshot.
-- The rule must be asked for each such noise. Asked for the nearest alone, a step close by would hide a build
-  farther off.
+- The rule must be asked for each such noise. Asked for the nearest alone, a step close by would hide a build farther
+  off.
 - A hunter that hears its own target (`heard_of`) asks nothing: the rule is about waking.
 - The base set says `wakes: 'true'`, and so does every test kind but one. The field has no default (PILLARS.md: no
   silent fallback). With `true` the same noise is taken as today, so **nothing changes for the base set** but its
   digests.
-- A player still makes one noise a tick, the loudest. Who builds while walking is heard to build, not to step.
-- `loudest` gives only the radius now. It must also say which noise won; `Noise` gains `what`. A climber's step
-  is a `step`. Of two equal radii today's `max_by` keeps the later in its list: build, then landing, then step.
+- A player still makes one noise a tick, the loudest. By the base set's radii who builds while walking is heard to
+  build, not to step.
+- `loudest` gives only the radius now. It must also say which noise won; `Noise` gains `what`. A climber's step is a
+  `step`. Of two equal radii today's `max_by` keeps the later in its list: build, then landing, then step.
 
 The bound: 8 players and 128 idle hearers in one place ask 1,024 rules in one tick. So the 1,000 of the budget can
 happen here.
@@ -274,8 +294,9 @@ would run in the repo's Node, but are wrong at the very edges criterion 1 asks f
 **Run by hand, with kept answers.** `tools/rules-reference/` holds a Go program of about 80 lines, with cel-go pinned in
 `go.mod` and `go.sum`. It reads `core/tests/data/rule-cases.json` and writes the answers back into it: type and bits, or
 failed, or refused. The suite never starts Go. Three things keep a kept answer true:
-- The file holds a digest over cases, answers and cel-go's version. A test computes it again, so a case added or an
-  answer edited without the program fails the suite. This guards against slips, not against intent.
+- The file holds a digest over its cases and answers and over every file of `tools/rules-reference/`, `go.mod` and
+  `go.sum` among them. A test computes it again. So a case added, an answer edited, or a program or a version changed
+  fails the suite until the program has run. This guards against slips, not against intent.
 - **The table must hold every rule of the test content**, compared as text, for each envelope. A new or changed rule
   fails the test until its cases are made.
 - A unit that changes `core/src/rules/` runs the program again, which must leave the file as it was.
@@ -288,8 +309,12 @@ failed, or refused. The suite never starts Go. Three things keep a kept answer t
 - `&&` and `||` with all nine pairs of true, false and failed; `? :` with a failure in each of its three parts
 - precedence and grouping, a pair of operators each
 - each rule of the test content, over every word of its texts and both sides of each number it compares with
-- what we refuse. cel-go may take it, as we say less. The other way round fails the test: **we never take what
-  cel-go refuses**
+- what we refuse. cel-go may take it, as we say less. The other way round fails the test: **we never take what cel-go
+  refuses**
+
+**Each case also says what we do with it:** taken, or refused for which reason. That is written by hand and not by the
+program, since only this page decides it. So a checker that begins to refuse an operator fails, as one that takes too
+much does. A NaN counts as a NaN, whatever its bits.
 
 **500 drawn rules** are kept in the same way. They earn their place: they mix operators in ways nobody lists, and cost
 milliseconds. The program can also draw 100,000 for whoever changes the language; that took cel-go 45 s [probe].
@@ -299,29 +324,36 @@ milliseconds. The program can also draw 100,000 for whoever changes the language
 | 1 same answers | the table and the drawn rules | `core/src/rules/tests.rs`, no server |
 | 2 the world goes another way | see below | `server/src/sim/hearing.rs`, one test in `server/tests/` |
 | 3 refused at load | section 6's three messages, whole | `tools/content/tests/rules.rs`, in its one Node run |
-| 3, every other refusal | by its reason and place | `core/src/rules/tests.rs` |
+| 3, every other refusal | by its reason and place; among them a rule that gives another type than its envelope, such as `sky.level` for `Waking` | `core/src/rules/tests.rs` |
 | 4 no heap, failures counted | the steady scenario, and a kind whose rule fails | `server/tests/allocation.rs` |
 | 5 the budget | `rules::bench` | `server/tests/world.rs`, section 9 |
 
-**Criterion 2.** Two servers of the test set, whose compiled `actors.json` differs in one string on
-`mork.test:steerer`: `noise.what == 'build'` and `noise.what != 'build'`. In both a player walks within earshot behind
-the mob, stops, and builds. The first mob wakes at the build and not at the steps; the second wakes at the steps. Both
-wake, so neither run passes because nothing happened. The content of a server is fixed at its start, so no shared
-scenario holds the pair; that is its reason in `server/tests/servers.txt`. The pattern of patching a compiled folder
-exists (`server/tests/allocation.rs#start_server_that_bashes`). The finer cases need no server: each of the four facts
-turning the answer, and a farther noise that the rule takes while it turns down a nearer one.
+**Criterion 2.** Two servers of the test set, whose compiled `actors.json` differs in one string on `mork.test:steerer`:
+`noise.what == 'build'` and `noise.what != 'build'`. In both a player walks within earshot behind the mob, stops, and
+builds. The first mob wakes at the build and not at the steps; the second wakes at the steps. Both wake, so neither run
+passes because nothing happened. The content of a server is fixed at its start, so no shared scenario holds the pair;
+that is its reason in `server/tests/servers.txt`. The pattern of patching a compiled folder exists
+(`server/tests/allocation.rs#start_server_that_bashes`). The finer cases need no server: each of the four facts turning
+the answer, and a farther noise that the rule takes while it turns down a nearer one.
 
-**Criterion 4** extends the scenario that already wakes a `steerer` (`play_span`). Its patched content gives the steerer
-a rule of a dozen steps with a failure that `||` absorbs. A second hearing kind beside it gets a rule that divides by
-zero. The test asserts that the first woke, that the second never did, that failures were counted, and no allocations.
+**Criterion 4** extends the scenario that already wakes a `steerer` (`play_span`), with patched content and two spans:
+- *Absorbed.* Only the steerer is in earshot. Its rule divides by zero on the left of an `||` and compares `noise.what`
+  with a word on the right, so that a text is pushed. It wakes (`noises_heard` rises), and no failure is counted.
+- *Failed.* Only a second hearing kind is in earshot, whose rule compares a word and then divides by zero. Failures are
+  counted, and `noises_heard` doesn't rise.
+
+Neither span allocates on the sim thread. How many failures are counted, one for each noise that was asked about, is
+held exactly in `server/src/sim/hearing.rs`, where a tick has a known number of noises.
 
 **Planted faults**, each of which must turn a test red before the slice closes:
 - `&&` returns the failure of its left side at once; `||` likewise
+- `*` grouped like `+`; `-` grouped from the right; the check of what a rule gives left out; `%` refused
 - `/` rounds down; `%` takes the right side's sign; plain `+` in place of the checked one
 - two places in an envelope swapped; the radius filled in as the distance
 - the rule asked of the nearest noise alone; the stated answer turned round; a failure not counted
 - the check of a closed word left out; `validate` without `compile`
-- a heap copy of a text in `Push`
+- a heap copy of a text in `Push`; an absorbed failure counted; a table given to the server with another content's rules
+- a line of the reference program changed without running it
 
 **Cost to the suite** (supposed): the core's tests well under a second, the refusals no new Node start, the allocation
 scenario a second mob, the server pair a few seconds. About 22 s of the 158 are free, says the milestone's PLAN.md.
@@ -336,15 +368,19 @@ the facts included.
   should stay a small line in it: a twentieth. The herd pass, the nearest thing there is, holds itself to 0.5 ms when
   active (`server/tests/world.rs#herd_unfold`).
 - 0.4 ms is 400 ns a rule. If it is missed, the answer is fewer rules a tick, by a declared cap, not a larger share.
-- The probe's runner took 0.12 to 0.19 ms for 1,000 rules of 56 steps on gpc21, without filling facts. I took the
-  share from the tick, but I had seen that figure. So the budget is not a guess, and it is not tight.
+- The probe's runner took 0.12 to 0.19 ms for 1,000 rules of 56 steps on gpc21, without filling facts. I took the share
+  from the tick, but I had seen that figure. So the budget is not a guess, and it is not tight.
 - **The length has room.** 64 steps are three times the longest rule in the sketch the first game grows from, and 13
   names are more than any there reads. If a slice brings longer ones, the bench moves and not the budget.
 
+**What runs:** the bench has an envelope of its own with 13 names, made by the macro, and a rule that reads each of them
+once. `&&`, `||` and `? :` in it are set so that no side is skipped, but the branch that isn't taken. Its 64 steps are
+those that *run*, counted by the bench once before it measures, and the facts are filled anew for every rule.
+
 **How:** `rules::bench` beside the other benches of `server/tests/world.rs`, `#[ignore]`d and without a server: 1,000
 separate rules, 2,000 rounds, thread CPU, p50, p99 and worst printed, no allocations asserted. Run by
-`mise run deploy <unit> world --ignored --exact rules::bench`. No scenario asks 1,000 rules a tick, and
-`scenario-world` would need a phase made for it, so a bench is the smallest run that answers.
+`mise run deploy <unit> world --ignored --exact rules::bench`. No scenario asks 1,000 rules a tick, and `scenario-world`
+would need a phase made for it, so a bench is the smallest run that answers.
 
 `scenario-world` is still run once for the slice. The base content's `true` must not move `tick.cpu.p99`.
 
@@ -353,9 +389,9 @@ separate rules, 2,000 rounds, thread CPU, p50, p99 and worst printed, no allocat
 1. **Tracer: one rule from content to a changed world.** `core/src/rules/{mod,read,run}.rs` with names, constants,
    `== != < <= > >=`, `&&`, `||`, `!`; the envelope `Waking`; the field `wakes` (`core/src/content/actors.rs`,
    `actors/{validate,kinds}.rs`); `what` in `server/src/hearing.rs`; the ask in `server/src/sim.rs#sense`;
-   `content/packs/mork.{test,bestiary}.ts`; the pair of servers. `HearingTable` stops being `Copy`, so its readers take
-   a reference (`server/src/sim.rs`, `sim/{ladder,hunt_floor}.rs`), and four tests that build a `HearingContent` name
-   the rule.
+   `content/packs/mork.{test,bestiary}.ts`; `Rules` in the server's block and its count; the pair of servers. The tests
+   that build a `HearingContent`, and those that write a kind's hearing as JSON (`core/src/content/actors/tests.rs`),
+   name the rule.
 2. **Failure:** arithmetic, `? :`, failures as values, the stated answer, the counter and its printed line
    (`core/src/rules/run.rs`, `server/src/stats.rs`), the allocation scenario.
 3. **The reference:** `tools/rules-reference/`, the cases, the drawn rules, the test that holds the table to the
@@ -373,7 +409,10 @@ The macro waits until step 2: with one envelope the tracer may write its table b
 - *Names from content, and families of them* (section 5): the checker takes the declared names as one more argument.
 - *Rules in `server.json`*: `RuleText<E>` is a plain content field and cares about no file.
 - *Facts that are dear to gather.* All facts are filled before asking. If one costs a search, the load can tell which
-  names a rule reads, and the caller fills only those.
+  names a rule reads, and the caller fills only those. This and the names from content both need the filling to go by a
+  list for each rule, where it now goes by the struct. The runner stays as it is.
+- *What a person can't know.* An envelope holds only what they know, so a rule can't tell who did something when they
+  only heard of it. Leaving it to the rules not to ask would not do (slice 5).
 - *Weights and new values*: envelopes that give an int or a double, kept within bounds that content states.
 - *Calls and lists*: refused by name today, so taking one in later changes no rule.
 

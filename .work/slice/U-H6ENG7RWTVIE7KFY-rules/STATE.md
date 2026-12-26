@@ -38,10 +38,12 @@ Out:
   per build (D-276Z5EFVMZJ73CIW).
 - It touches little of what others are changing, so it can be built beside slice/one-day.
 - Nothing is compiled for this milestone until milestone/horde is finished.
+- The design is reviewed and sound. Its section 10 has five steps, each on top of the one before, and each is opened as
+  a task when the one before it is merged. The third brings a small Go program into `tools/`, run by hand and in no build
+  or CI. The owner has been told of it and can still say no.
 
 
 ## Next
-The design is written and goes to review. Then its steps are opened as tasks. Nothing compiles before milestone/horde is finished.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

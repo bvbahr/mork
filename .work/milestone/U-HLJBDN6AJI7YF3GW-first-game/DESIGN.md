@@ -79,23 +79,23 @@ The row says one of two things: **at a place**, with an exact position in whole 
 trip**, with which way it is on, how far along it was, and since when; and in or on which thing. The clock moves it on.
 
 **A body is not a third.** It is an actor that stands for the row near a player, and isn't saved. It takes the place the
-clock has the person at, and can only stop the clock:
-- *What is in its way holds it up.* The trip is written anew from where the body stands, and the row keeps since when.
-  It stays held up when the body folds and over a restart: out of sight it doesn't go on either. After content's time
-  the trip is broken off where the person is, with "no way through" for the row to say. The day goes on with its next
-  step, and once there are reasons to choose anew, this is one.
-- *A trip that wasn't held up as it was last seen* meets nothing out of sight, but a locked room, which it can't end in.
-  A wall that somebody builds across a way isn't play (D-NVOJ2FN3W5UURZRF), so nothing is balanced around it.
-- So folding and a cut of the save have nothing to work out, and nobody jumps back or arrives twice.
+clock has the person at, and never changes the row. So a day that somebody watches is the same as one that nobody does.
+
+**What bars a way holds them up, seen or not.** The server knows where each way can be walked: it looks at the ground
+along all of them as it starts, and again where the ground changes. Whoever comes to a barred place is held there, and
+the row keeps since when, also over a restart. After content's time they give up, with "no way through" for the row to
+say. The day goes on with its next step, and once there are reasons to choose anew, this is one. A locked room holds
+people up by its claim and not by its ground. A wall that somebody builds across a way isn't play
+(D-NVOJ2FN3W5UURZRF), so nothing is balanced around it.
 
 **Coming out follows a rule of its own, not the hordes'.** A horde looks for a spot that no player can see, away from
 ground anybody changed (`server/src/sim/herds/unfold.rs`). A person has one place and must be there, before a player is
-near enough to be told of it, and on the tick of a join right beside it. If something is in its place it stands on the
-side it came from, so never behind a wall. An absent player's character is not moved at all (see "While a player is
-away"). Everybody run by rules has a slot of their own in the actors' table, so there always is one, and the hordes and
-the players share the rest as they do today.
+near enough to be told of it, and on the tick of a join right beside it. It takes the place its row says and looks for
+no other. An absent player's character is not moved at all (see "While a player is away"). Everybody run by rules has a
+slot of their own in the actors' table, so there always is one, and the hordes and the players share the rest as they do
+today.
 
-U-F2JVAWLZO5JJKX42's DESIGN.md has how a trip is counted, how a body walks and when it comes and goes.
+U-F2JVAWLZO5JJKX42's DESIGN.md has how a trip is counted, how a way is looked at and when a body comes and goes.
 
 **A body is neither a mob nor a player.** The cut saves every mob, and a body isn't saved. And a player is whoever has a
 seat. Three places on main go by something else, and would take bodies and absent characters for players:
@@ -105,7 +105,8 @@ seat. Three places on main go by something else, and would take bodies and absen
   player's
 - whom a client is told of first goes by not being a mob (`Stance::Player`), so bodies near by would push out hunters
 
-All three are to go by the seats.
+All three are to go by the slot, as persons run by rules have slots of their own. Slice 10 settles it for absent
+characters.
 
 **One person, one body.** A player who leaves gives up the seat and not the body: the actor goes on as the person's.
 A player who comes back takes over the body that stands there, and only if there is none is one made.
@@ -201,8 +202,8 @@ from the start.
 actors with a body ask for squares. A person out of sight has none. So the way between two places is worked out once
 when the world is loaded, for each pair that content's days and jobs can ask for, and kept beside the tables without
 being saved, as it follows from seed and content. Then a trip out of sight reads no square, and how many there are at
-once doesn't matter. The last stretch, from the road to a door, is walked by a body and so on squares that are held; out
-of sight only its length counts, and that is kept with the way. Nobody has measured what this costs at load. Slice 7's
+once doesn't matter. Whether a way can be walked is looked at ahead as well, along the whole of it, and kept with it.
+Nobody has measured what this costs at load. Slice 7's
 design does, and holds it against ways asked for when a trip begins.
 
 ### What people know
