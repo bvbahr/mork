@@ -1073,11 +1073,10 @@ fn crowd(turn: f32, walking: bool) -> Crowding {
     let settled = deadline + SETTLE_S * u64::from(tick_hz);
     let last_tick = if walking { *graded.end() } else { settled + WATCHED_S * u64::from(tick_hz) };
     let middle = arena.standing_at(0.0, 0.0).position;
-    let (mut yaw, mut ends) = (EAST, [0.0_f32; 2]);
+    let (mut yaw, mut ends) = (EAST, [f32::INFINITY, f32::NEG_INFINITY]);
     for tick in 1..=last_tick {
         if walking {
             let x = middle.to(&arena.sim.actors.get(player).expect("the player").state.position)[0];
-            ends = [ends[0].min(x), ends[1].max(x)];
             if x.abs() >= LEG_M / 2.0 {
                 yaw = if x > 0.0 { WEST } else { EAST };
             }
@@ -1092,6 +1091,10 @@ fn crowd(turn: f32, walking: bool) -> Crowding {
             outcome.watched.0.push(snapshot_told(&arena, &mobs, &middle));
         }
         if graded.contains(&tick) {
+            if walking {
+                let x = middle.to(&arena.sim.actors.get(player).expect("the player").state.position)[0];
+                ends = [ends[0].min(x), ends[1].max(x)];
+            }
             outcome.most_reads = outcome.most_reads.max(now - reads);
             let places = count_crowd_pairs(&arena, &mobs, minimum_m, &mut outcome.pairs);
             for here in &places {
@@ -1103,7 +1106,10 @@ fn crowd(turn: f32, walking: bool) -> Crowding {
         reads = now;
     }
     outcome.late = (0..CROWD).filter(|&member| !arrived[member]).collect();
-    assert!(!walking || ends[0] <= -LEG_M / 2.0 && ends[1] >= LEG_M / 2.0, "the player walked the whole leg: {ends:?}");
+    assert!(
+        !walking || ends[0] <= -LEG_M / 2.0 && ends[1] >= LEG_M / 2.0,
+        "the player walked the whole leg while graded: {ends:?}"
+    );
     outcome
 }
 
