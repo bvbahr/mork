@@ -28,7 +28,7 @@ Out: how long CI takes; two code merges under way at once; pruning a branch whos
 - Support work: it takes the lead's one compiling place only between two steps of the horde.
 
 ## Next
-Reviewed with one round of fixes (bef43ccff), and the verification still found five faults. So it is made narrower: pruning goes back to what it was, and the lead names the merge of a run again (`--resume <commit>`) where the command guessed it from history. That is being written, uncompiled; then its tests when the compiling place is free, one review of the narrower change, and the merge.
+Reviewed with one round of fixes (bef43ccff), and the verification still found five faults. So it was made narrower: pruning goes back to what it was, and the lead names the merge (`--merge <commit>`) where records lie above it. The review of that found four more, three of them from asking the checkpoint whether a run is open, which git says already; those rules are being taken out, uncompiled. Then one verification and no further round: a fault of medium or higher after it stops the task for re-scoping. Then its tests when the compiling place is free, and the merge.
 
 The first criterion is met in part only: records can be committed during the wait, the next squash cannot. The log record goes on top of main and is pushed there, so a squash below it would be pushed without its turn. It is prepared on a branch and committed once `integrate` has ended. The owner is asked whether that will do; until then the criterion stands as written.
 
