@@ -123,3 +123,121 @@ pub(crate) fn top(x: i32, z: i32) -> Option<i32> {
     );
     over.then_some(walls.low[1] + height - 1 + extra)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::content::SharedContent;
+    use crate::world::ChunkPos;
+    use crate::world::coords::{AREA, EDGE, VOLUME, local_xyz};
+    use crate::world::light::{LightVolume, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour_offset};
+    use crate::world::mesh::{MAX_QUADS, Mesher, Quad};
+
+    fn count_house(shared: &SharedContent, walls: &Walls) -> ((usize, usize, usize), (usize, usize, usize), usize) {
+        let table = shared.table();
+        let ids: Vec<MorkBlockId> = NAMES.iter().map(|name| shared.blocks.id(name).unwrap_or(AIR)).collect();
+        let voxel_at = |vx: i32, vy: i32, vz: i32| -> MorkBlockId {
+            let [x, y, z] = [vx - walls.low[0], vy - walls.low[1], vz - walls.low[2]];
+            let [width, height, depth] = walls.size;
+            if !(0..width).contains(&x) || !(0..height).contains(&y) || !(0..depth).contains(&z) {
+                return AIR;
+            }
+            let Ok(idx) = usize::try_from((y * depth + z) * width + x) else {
+                return AIR;
+            };
+            let byte = walls.cells[idx];
+            let code = match byte {
+                b'0'..=b'9' => usize::from(byte - b'0'),
+                b'a'..=b'z' => 10 + usize::from(byte - b'a'),
+                _ => return AIR,
+            };
+            code.checked_sub(1).and_then(|i| ids.get(i).copied()).unwrap_or(AIR)
+        };
+        let mut used = BTreeSet::new();
+        for b in walls.cells {
+            let code = match *b {
+                b'1'..=b'9' => usize::from(*b - b'0'),
+                b'a'..=b'z' => 10 + usize::from(*b - b'a'),
+                _ => continue,
+            };
+            used.insert(NAMES[code - 1]);
+        }
+        let edge = i32::try_from(EDGE).expect("chunk edge fits i32");
+        let xs = walls.low[0].div_euclid(edge)..=(walls.low[0] + walls.size[0] - 1).div_euclid(edge);
+        let ys = walls.low[1].div_euclid(edge)..=(walls.low[1] + walls.size[1] - 1).div_euclid(edge);
+        let zs = walls.low[2].div_euclid(edge)..=(walls.low[2] + walls.size[2] - 1).div_euclid(edge);
+        let mut mesher = Mesher::new();
+        let mut quads = Vec::with_capacity(MAX_QUADS);
+        let mut stats = |level: usize| -> (usize, usize, usize) {
+            let (mut total_quads, mut cut_sides, mut slopes) = (0, 0, 0);
+            for cy in ys.clone() {
+                for cz in zs.clone() {
+                    for cx in xs.clone() {
+                        let centre = ChunkPos::new(cx, cy, cz);
+                        let mut volume = LightVolume::new();
+                        volume.begin(centre, [&[NO_TOP; AREA]; NEIGHBOUR_COLUMNS]);
+                        for n in 0..NEIGHBOURS {
+                            let [dx, dy, dz] = neighbour_offset(n);
+                            let base_x = (cx + dx) * edge;
+                            let base_y = (cy + dy) * edge;
+                            let base_z = (cz + dz) * edge;
+                            let blocks = (0..VOLUME).map(|i| {
+                                let (x, y, z) = local_xyz(i);
+                                let [ox, oy, oz] = [x, y, z].map(|c| i32::try_from(c).expect("local coord fits i32"));
+                                voxel_at(base_x + ox, base_y + oy, base_z + oz)
+                            });
+                            volume.lay(n, blocks, &table);
+                        }
+                        volume.flood(&table);
+                        match level {
+                            0 => mesher.mesh(&volume, &mut quads),
+                            coarse => mesher.mesh_coarse(&volume, coarse, &mut quads),
+                        }
+                        total_quads += quads.len();
+                        cut_sides += quads.iter().filter(|q: &&Quad| (5..=6).contains(&q.slant())).count();
+                        slopes += quads.iter().filter(|q: &&Quad| q.is_slope()).count();
+                    }
+                }
+            }
+            (total_quads, cut_sides, slopes)
+        };
+        (stats(0), stats(1), used.len())
+    }
+
+    #[test]
+    fn farmhouse_roof_counts_near_and_coarse() {
+        let shared =
+            SharedContent::load(&mork_test_support::content::compiled("look-day")).expect("look-day content loads");
+        let (steps_near, steps_far, steps_kinds) = count_house(&shared, &cells::FARMHOUSE_STEPS);
+        let (slants_near, slants_far, slants_kinds) = count_house(&shared, &cells::FARMHOUSE_SLANTS);
+        eprintln!(
+            "FARMHOUSE STEPS  near: quads={} tris={} nondeg={} | 1m: quads={} tris={} slopes={} | ids={steps_kinds}",
+            steps_near.0,
+            steps_near.0 * 2,
+            steps_near.0 * 2 - steps_near.1,
+            steps_far.0,
+            steps_far.0 * 2,
+            steps_far.2,
+        );
+        eprintln!(
+            "FARMHOUSE SLANTS near: quads={} tris={} nondeg={} cuts={} slopes={} | 1m: quads={} tris={} nondeg={} cuts={} slopes={} | ids={slants_kinds}",
+            slants_near.0,
+            slants_near.0 * 2,
+            slants_near.0 * 2 - slants_near.1,
+            slants_near.1,
+            slants_near.2,
+            slants_far.0,
+            slants_far.0 * 2,
+            slants_far.0 * 2 - slants_far.1,
+            slants_far.1,
+            slants_far.2,
+        );
+        assert_eq!(steps_near.2, 0);
+        assert_eq!(steps_far.2, 0);
+        assert_eq!(slants_near.2, 192);
+        assert!(slants_far.2 > 0, "1 m coarse mesh draws 1 m slopes for farmhouse-slants");
+        assert_eq!(slants_kinds, steps_kinds + 2, "slants adds two slate_slant facing ids (nz, pz)");
+    }
+}

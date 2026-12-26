@@ -2253,4 +2253,261 @@ mod tests {
             assert_eq!((ladder.origin(), ladder.face(), ladder.size()), ([16, 0, 7], 5, (1, 1)));
         }
     }
+
+    /// A block table like `test_shared().table()` with four opaque slanted blocks appended (facings 0..4).
+    fn slant_table() -> (crate::world::block::MorkBlockTable, [MorkBlockId; 4]) {
+        let mut table = test_shared().table();
+        let first = table.kinds as MorkBlockId;
+        for f in 0..4u8 {
+            table.blocks[usize::from(first) + usize::from(f)] = crate::world::block::MorkBlock {
+                opaque: 1,
+                emission: 0,
+                solid: 1,
+                shape: super::super::block::MORK_SHAPE_SLANT_FIRST + f,
+            };
+        }
+        table.kinds += 4;
+        (table, std::array::from_fn(|f| first + f as MorkBlockId))
+    }
+
+    fn laid_with(table: &crate::world::block::MorkBlockTable, fill: impl Fn([usize; 3]) -> MorkBlockId) -> LightVolume {
+        let mut volume = LightVolume::new();
+        volume.begin(ChunkPos::new(0, 0, 0), [&[NO_TOP; AREA]; NEIGHBOUR_COLUMNS]);
+        for n in 0..NEIGHBOURS {
+            let corner = neighbour_offset(n).map(|d| (d + 1) as usize * EDGE);
+            let blocks = (0..VOLUME).map(|i| {
+                let (x, y, z) = local_xyz(i);
+                fill([corner[0] + x, corner[1] + y, corner[2] + z])
+            });
+            volume.lay(n, blocks, table);
+        }
+        volume.flood(table);
+        volume
+    }
+
+    #[test]
+    fn a_face_against_a_slanted_block_s_open_half_is_drawn_and_one_against_its_full_side_is_not() {
+        let (table, slants) = slant_table();
+        let stone = test_block("stone");
+        let c = [CENTRE + 8; 3];
+        for (f, &slant_id) in slants.iter().enumerate() {
+            let facing = Facing::of_slant_shape(super::super::block::MORK_SHAPE_SLANT_FIRST + f as u8).unwrap();
+            let (f_axis, f_pos) = facing.direction();
+            let volume = laid_with(&table, |at| {
+                if at == c {
+                    slant_id
+                } else if (0..3).map(|k| at[k].abs_diff(c[k])).sum::<usize>() == 1 {
+                    stone
+                } else {
+                    AIR
+                }
+            });
+            let quads = meshed(&volume, 0);
+            let mut inward = [false; 6];
+            for quad in &quads {
+                if quad.block() != stone || quad.slant() != 0 {
+                    continue;
+                }
+                for (_, front) in faces(*quad) {
+                    if front == volume_index(c[0], c[1], c[2]) {
+                        inward[quad.face()] = true;
+                    }
+                }
+            }
+            // The cube below faces +y (3) into the slant's full bottom; the cube behind faces
+            // `(f_axis, !f_pos)` into the slant's full vertical back. Neither is drawn. The four
+            // other cubes (above, open front, and both cut sides) face the slant's open half and
+            // must all be drawn.
+            let back_inward = 2 * f_axis + usize::from(!f_pos);
+            let mut expected = [true; 6];
+            expected[3] = false;
+            expected[back_inward] = false;
+            assert_eq!(inward, expected, "facing {f}: inward cube faces drawn into slant");
+        }
+    }
+
+    #[test]
+    fn two_slanted_blocks_side_by_side_draw_nothing_between_them() {
+        let (table, slants) = slant_table();
+        for (f, &slant_id) in slants.iter().enumerate() {
+            let facing = Facing::of_slant_shape(super::super::block::MORK_SHAPE_SLANT_FIRST + f as u8).unwrap();
+            let (f_axis, _) = facing.direction();
+            let side_axis = 2 - f_axis;
+            let a = [CENTRE + 8; 3];
+            let mut b = a;
+            b[side_axis] += 1;
+            let volume = laid_with(&table, |at| if at == a || at == b { slant_id } else { AIR });
+            let quads = meshed(&volume, 0);
+            let shared_plane = 9;
+            let between: Vec<_> = quads
+                .iter()
+                .filter(|q| q.face() / 2 == side_axis && q.origin()[side_axis] == shared_plane)
+                .copied()
+                .collect();
+            assert!(between.is_empty(), "facing {f}: drew faces between side-by-side slants: {between:?}");
+            let outer_cuts = quads
+                .iter()
+                .filter(|q| {
+                    q.face() / 2 == side_axis
+                        && (5..=6).contains(&q.slant())
+                        && (q.origin()[side_axis] == 8 || q.origin()[side_axis] == 10)
+                })
+                .count();
+            assert_eq!(outer_cuts, 2, "facing {f}: both outer cut sides are still drawn");
+        }
+    }
+
+    #[test]
+    fn a_roof_of_slants_over_steps_is_closed_from_every_side() {
+        let (table, slants) = slant_table();
+        let stone = test_block("stone");
+        // A complete hollow gable-roofed house inside the chunk (x in 4..12, z in 4..12, y in 4..12):
+        // floor y = 4, hollow room & loft inside, walls + gables up to the roof, two courses of
+        // 45-degree steps and matching slants meeting at ridge z = 8 (facing 0 for z < 8, facing 2 for z >= 8).
+        let volume = laid_with(&table, |at| {
+            let [x, y, z] = at.map(|c| c as i32 - CENTRE as i32);
+            if !(4..12).contains(&x) || !(4..12).contains(&z) || !(4..13).contains(&y) {
+                return AIR;
+            }
+            let d = if z >= 8 { z - 8 } else { 7 - z }; // 0 at ridge .. 3 at eave
+            let step_top = 10 - d; // outer step y: 10, 9, 8, 7
+            let slant_y = step_top + 1; // slant y: 11, 10, 9, 8
+            if y == slant_y {
+                return if z >= 8 { slants[2] } else { slants[0] };
+            }
+            if y == step_top || (d < 3 && y == step_top - 1 && (5..11).contains(&x)) {
+                return stone;
+            }
+            if y == 4 || (y < step_top && (x == 4 || x == 11 || (y < 7 && (z == 4 || z == 11)))) {
+                return stone;
+            }
+            AIR
+        });
+        let quads = meshed(&volume, 0);
+        assert!(quads.iter().any(|q| q.is_slope()), "roof drew slope quads");
+        assert!(quads.iter().any(|q| (5..=6).contains(&q.slant())), "roof drew gable cut sides");
+        // Reconstruct every emitted triangle in integer voxel coords (subdividing merged cube quads
+        // into unit squares) using terrain.c's exact vertex decode and verify every directed edge
+        // cancels with its opposite: a closed watertight 2-manifold has zero unmatched edges.
+        let mut edges = std::collections::BTreeMap::<([usize; 3], [usize; 3]), i32>::new();
+        let mut add_tri = |a: [usize; 3], b: [usize; 3], c: [usize; 3]| {
+            if a == b || b == c || c == a {
+                return;
+            }
+            for (u, v) in [(a, b), (b, c), (c, a)] {
+                if let Some(count) = edges.get_mut(&(v, u)) {
+                    *count -= 1;
+                    if *count == 0 {
+                        edges.remove(&(v, u));
+                    }
+                } else {
+                    *edges.entry((u, v)).or_insert(0) += 1;
+                }
+            }
+        };
+        let corner_of = |origin: [usize; 3], face: usize, (w, h): (usize, usize), slant: u8, k: usize| {
+            let axis = face / 2;
+            let mut p = origin;
+            if k == 1 || k == 2 {
+                p[(axis + 1) % 3] += w;
+            }
+            if k >= 2 {
+                p[(axis + 2) % 3] += h;
+            }
+            if (1..=4).contains(&slant) {
+                let raise = (slant == 1 && (k == 1 || k == 2))
+                    || (slant == 2 && (k == 2 || k == 3))
+                    || (slant == 3 && (k == 0 || k == 3))
+                    || (slant == 4 && (k == 0 || k == 1));
+                if raise {
+                    p[1] += w;
+                }
+            } else if slant == 5 {
+                if (axis == 0 && k == 1) || (axis == 2 && k == 3) {
+                    p[1] -= if axis == 0 { w } else { h };
+                }
+            } else if slant == 6 && k == 2 {
+                p[1] -= if axis == 0 { w } else { h };
+            }
+            p
+        };
+        for quad in &quads {
+            let face = quad.face();
+            let slant = quad.slant();
+            let (w, h) = quad.size();
+            let (_, ua, va) = AXES[face / 2];
+            let ks = if face % 2 == 1 { [0, 1, 3, 2] } else { [0, 3, 1, 2] };
+            if slant == 0 {
+                for du in 0..w {
+                    for dv in 0..h {
+                        let mut o = quad.origin();
+                        o[ua] += du;
+                        o[va] += dv;
+                        let p = ks.map(|k| corner_of(o, face, (1, 1), 0, k));
+                        add_tri(p[0], p[1], p[2]);
+                        add_tri(p[2], p[1], p[3]);
+                    }
+                }
+            } else {
+                let p = ks.map(|k| corner_of(quad.origin(), face, (w, h), slant, k));
+                add_tri(p[0], p[1], p[2]);
+                add_tri(p[2], p[1], p[3]);
+            }
+        }
+        assert!(edges.is_empty(), "slanted roof over steps is not watertight; unmatched edges: {edges:?}");
+    }
+
+    #[test]
+    fn a_1m_cell_of_eight_blocks_that_are_a_slope_draws_that_slope_and_with_one_gone_does_not() {
+        let (table, slants) = slant_table();
+        let stone = test_block("stone");
+        for (f, &slant_id) in slants.iter().enumerate() {
+            let facing = Facing::of_slant_shape(super::super::block::MORK_SHAPE_SLANT_FIRST + f as u8).unwrap();
+            let (f_axis, f_pos) = facing.direction();
+            let (back, front) = if f_pos { (CENTRE + 9, CENTRE + 8) } else { (CENTRE + 8, CENTRE + 9) };
+            let cell_block = |at: [usize; 3]| -> MorkBlockId {
+                let [x, y, z] = at;
+                if !(CENTRE + 8..CENTRE + 10).contains(&x)
+                    || !(CENTRE + 8..CENTRE + 10).contains(&y)
+                    || !(CENTRE + 8..CENTRE + 10).contains(&z)
+                {
+                    return AIR;
+                }
+                let f_coord = if f_axis == 2 { z } else { x };
+                match (y - (CENTRE + 8), f_coord == back) {
+                    (0, true) => stone,
+                    (0, false) | (1, true) => slant_id,
+                    _ => AIR,
+                }
+            };
+            let full = laid_with(&table, cell_block);
+            let quads = meshed(&full, 1);
+            let slopes: Vec<_> = quads.iter().filter(|q| q.is_slope()).copied().collect();
+            assert_eq!(slopes.len(), 1, "facing {f}: exact 1 m cell draws one slope quad: {quads:?}");
+            assert_eq!(slopes[0].slant(), 1 + f as u8, "facing {f}: slope matches facing");
+            assert_eq!(slopes[0].size(), (2, 2), "facing {f}: 1 m slope is 2x2 voxels");
+            assert_eq!(
+                quads.iter().filter(|q| (5..=6).contains(&q.slant())).count(),
+                2,
+                "facing {f}: both 1 m cut sides are drawn"
+            );
+            // Removing any one of the six non-air blocks (or filling either air voxel) drops the
+            // cell out of slope detection.
+            for dy in 0..2 {
+                for dz in 0..2 {
+                    for dx in 0..2 {
+                        let drop = [CENTRE + 8 + dx, CENTRE + 8 + dy, CENTRE + 8 + dz];
+                        let altered = laid_with(&table, |at| {
+                            if at == drop { if cell_block(at) == AIR { stone } else { AIR } } else { cell_block(at) }
+                        });
+                        let altered_quads = meshed(&altered, 1);
+                        assert!(
+                            altered_quads.iter().all(|q| !q.is_slope()),
+                            "facing {f}: changing {drop:?} (front {front}) still drew a slope: {altered_quads:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
