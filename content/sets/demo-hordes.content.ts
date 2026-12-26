@@ -1,19 +1,36 @@
 // Hordes standing folded in the world until a player approaches them: the base set with twenty zombie herds seeded
 // across a 4 km square about the start, starting in the morning so that the land and the unfolding crowd are seen
-// whole by daylight. The start sits on open ground of the base terrain with an open-ground corridor 250 m due south
-// (+z, straight ahead at join) to the first fixed herd of 48, so a player walking south crosses the 160 m unfolding
-// distance while the herd is still past the 96 m reach and arrives to find its zombies already standing there. The
-// remaining nineteen herds of 8 to 96 are scattered over the 4 km square, none nearer than 300 m. The 256 actor slots
-// hold 8 players and up to 248 live zombies at once. The base game places no herds.
+// whole by daylight. On the base land a quarter of neighbouring columns differ by two blocks or more, so neither a
+// player nor a zombie can walk far without jumping; stepped ground (one-block steps at most, centred between the start
+// and the first horde and covering the start, the 250 m south way, the horde's 16 m circle and at least 40 m beyond it
+// on every side) gives a walkable approach while sitting as low as the base land and buildings beneath allow. Spawn
+// spacing is narrowed so every seat starts on that way. The remaining nineteen herds of 8 to 96 stand on the land over
+// the 4 km square, none nearer than 300 m. The 256 actor slots hold 8 players and up to 248 live zombies at once. The
+// base game places no herds.
 import { added, change } from '../lib/overlay.ts';
 import { ids } from '../packs.ts';
 import base from './base.content.ts';
 
-const START_M = { x: 7360, z: -3584 };
-const FIRST_HORDE_M = { x: START_M.x, z: START_M.z + 250 };
+const MID_M = { x: 2448, z: -12512 };
+const START_M = { x: MID_M.x, z: MID_M.z - 125 };
+const FIRST_HORDE_M = { x: MID_M.x, z: MID_M.z + 125 };
 const ZOMBIE = `${ids.bestiary}:zombie_1`;
 
+// Not written inline: the base's worldgen has no `stepped`, which a literal's excess check would refuse.
+const stepped = {
+  x: MID_M.x * 2,
+  z: MID_M.z * 2,
+  reach: 364,
+  floor: 125,
+  tile: 8,
+  flat_x: START_M.x * 2 + 14,
+  flat_z: START_M.z * 2,
+  flat_reach: 18,
+};
+const worldgen = { 'worldgen.json': { stepped: added(stepped) } };
+
 export default change(base, {
+  ...worldgen,
   'server.json': {
     capacity: { actors: 256 },
     world: {
@@ -32,7 +49,7 @@ export default change(base, {
         }),
       },
     },
-    players: { spawn_x: START_M.x * 2, spawn_z: START_M.z * 2 },
+    players: { spawn_x: START_M.x * 2, spawn_z: START_M.z * 2, spawn_spacing_voxels: 4 },
   },
   'time.json': { day: { start_hour: 9 } },
 });

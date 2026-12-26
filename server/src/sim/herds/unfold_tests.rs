@@ -1319,3 +1319,160 @@ fn body_overlap_spot_read_cap_and_mid_try_tick_read_exhaustion() {
         "mid-try tick read exhaustion leaves cursor on spot {expected_full} to retry next tick"
     );
 }
+
+/// Checks by asking the generator alone (never reading `worldgen.stepped`) that every seat's
+/// straight way to the first horde (body half-width plus 1 m on each side) and the 16 m circle
+/// about the horde have solid ground, no building or overhang standing above it, and at most a
+/// one-block rise or drop between neighbouring columns.
+fn assert_way_and_circle_walkable(
+    worldgen: MorkWorldgen,
+    blocks: &mork_core::world::block::MorkBlockTable,
+    seed: u64,
+    players: &mork_core::content::ServerPlayersContent,
+    seats: i32,
+    horde_vox: (i32, i32),
+    body_half_width_m: f32,
+) {
+    use mork_core::world::worldgen::surface_height;
+
+    let mut reader = PointReader::new(worldgen, seed);
+    let overhang = worldgen.shape.overhang;
+    // Half-width of a player's body plus at least 1 m on either side, rounded up to whole voxels.
+    #[allow(clippy::cast_possible_truncation, reason = "small positive voxel margin")]
+    let margin = ((body_half_width_m + 1.0) / VOXEL_METRES).ceil() as i32;
+    let first_x = players.spawn_x;
+    let last_x = players.spawn_x + (seats - 1) * players.spawn_spacing_voxels;
+    let lo_x = first_x.min(last_x).min(horde_vox.0) - margin;
+    let hi_x = first_x.max(last_x).max(horde_vox.0) + margin;
+    let lo_z = players.spawn_z.min(horde_vox.1);
+    let hi_z = players.spawn_z.max(horde_vox.1);
+
+    let mut check_column = |vx: i32, vz: i32, where_at: &str| {
+        let h = reader.ground_height(vx, vz);
+        assert!(
+            blocks.solid(reader.block(VoxelPos::new(vx, h, vz))),
+            "{where_at} column ({vx}, {vz}) ground {h} must be solid (no cave mouth)"
+        );
+        if let Some(b) = building_at(&worldgen, seed, vx, vz) {
+            assert!(
+                b.top < h,
+                "{where_at} column ({vx}, {vz}) has a building reaching y={} at or above ground {h}",
+                b.top
+            );
+        }
+        // Any generated overhang or solid voxel above `h` lies at or below `surface + overhang`.
+        let ceiling = surface_height(seed, vx, vz) + overhang;
+        for y in (h + 1)..=ceiling.max(h + 4) {
+            assert!(
+                !blocks.solid(reader.block(VoxelPos::new(vx, y, vz))),
+                "{where_at} column ({vx}, {vz}) has solid block at y={y} above ground {h}"
+            );
+        }
+        for (nx, nz) in [(vx + 1, vz), (vx - 1, vz), (vx, vz + 1), (vx, vz - 1)] {
+            let nh = reader.ground_height(nx, nz);
+            assert!(
+                (nh - h).abs() <= 1,
+                "{where_at} column ({vx}, {vz}) at {h} steps by {} to ({nx}, {nz}) at {nh}",
+                nh - h
+            );
+        }
+    };
+
+    for vz in lo_z..=hi_z {
+        for vx in lo_x..=hi_x {
+            check_column(vx, vz, "corridor");
+        }
+    }
+
+    // 16 m circle about the first horde (`r = 32` voxels).
+    let radius_vox = 32_i32;
+    let r2 = radius_vox * radius_vox;
+    for dz in -radius_vox..=radius_vox {
+        for dx in -radius_vox..=radius_vox {
+            if dx * dx + dz * dz <= r2 {
+                check_column(horde_vox.0 + dx, horde_vox.1 + dz, "horde circle");
+            }
+        }
+    }
+}
+
+#[test]
+fn demo_hordes_first_way_is_walkable_from_every_seat_and_unfolds_on_laid_ground() {
+    use mork_core::world::worldgen::MorkSteppedGround;
+
+    let folder = mork_test_support::content::compiled("demo-hordes");
+    let shared = SharedContent::load(&folder).expect("demo-hordes shared");
+    let local = ServerLocal::load(&folder, &shared).expect("demo-hordes server");
+    let config = local.server.config();
+    let worldgen = shared.worldgen();
+    let blocks = shared.table();
+    let seed = config.world.terrain_seed;
+    let seats = i32::try_from(config.capacity.players).expect("small player count");
+    let first = local
+        .herd_seeds
+        .iter()
+        .find(|s| matches!(s.placement, HerdSeedPlacement::Place(_)))
+        .expect("demo-hordes fixed first horde");
+    let HerdSeedPlacement::Place(HerdSeedPlace { x_m, z_m }) = first.placement else {
+        unreachable!("matched fixed-place seed above");
+    };
+    let horde_vox = (x_m * 2, z_m * 2);
+    let player_half_w = shared.actors().habitus_table().player().radius;
+
+    assert_way_and_circle_walkable(worldgen, &blocks, seed, &config.players, seats, horde_vox, player_half_w);
+
+    // Every zombie of the first horde unfolds on the laid ground at `PointReader::ground_height`.
+    let mut options = build_options(&shared, |content| {
+        content.world.terrain_seed = seed;
+        content.players = config.players;
+        content.world.interest = config.world.interest;
+        content.world.herds = config.world.herds;
+        content.capacity.actors = config.capacity.actors;
+    });
+    options.worldgen = worldgen;
+    let first_seed = place_seed(first.kind, first.min_count, x_m, z_m);
+    let mut block = new_block(&shared, &options, &[first_seed]);
+    let mut reader = PointReader::new(worldgen, seed);
+    let p_x = (f64::from(config.players.spawn_x) + 0.5) * f64::from(VOXEL_METRES);
+    // Stand 150 m north of the horde: inside unfold reach (160 m) and past interest reach (96 m).
+    let p_z = f64::from(z_m) - 150.0;
+    let p_vz = (z_m - 150) * 2;
+    let p_y = f64::from(reader.ground_height(config.players.spawn_x, p_vz) + 1) * f64::from(VOXEL_METRES);
+    spawn_player_at(&mut block, MorkPosition::at_metres([p_x, p_y, p_z]).expect("in world"));
+
+    for _ in 0..80 {
+        block.sim.step_herds(&block.shared);
+        if herd_stats(&block).unfolded == u64::from(first.min_count) {
+            break;
+        }
+    }
+    let stats = herd_stats(&block);
+    assert_eq!(stats.unfolded, u64::from(first.min_count), "all 48 first-horde zombies must unfold");
+    assert_eq!(stats.refused.no_ground, 0, "no spot on laid ground lacks ground");
+    assert_eq!(stats.refused.in_block, 0, "no spot on laid ground overlaps a block");
+
+    let live = live_herded_snapshot(&block);
+    assert_eq!(live.len(), usize::try_from(first.min_count).expect("count"));
+    let zombie_radius = shared.actors().habitus_table().of(first.kind).expect("zombie habitus").radius;
+    let MorkSteppedGround { floor, .. } = worldgen.stepped;
+    for &(_id, pos, _yaw) in &live {
+        let min_x = pos.moved([-zombie_radius, 0.0, 0.0]).expect("min x").voxel()[0];
+        let max_x = pos.moved([zombie_radius, 0.0, 0.0]).expect("max x").voxel()[0];
+        let min_z = pos.moved([0.0, 0.0, -zombie_radius]).expect("min z").voxel()[2];
+        let max_z = pos.moved([0.0, 0.0, zombie_radius]).expect("max z").voxel()[2];
+        let mut top = i32::MIN;
+        for vz in min_z..=max_z {
+            for vx in min_x..=max_x {
+                top = top.max(reader.ground_height(vx, vz));
+            }
+        }
+        let expected_y = f64::from(top + 1) * f64::from(VOXEL_METRES) + f64::from(SKIN);
+        let actual_y = f64::from(pos.chunk[1]) * f64::from(CHUNK_EDGE_METRES) + f64::from(pos.offset[1]);
+        assert!(
+            (actual_y - expected_y).abs() < 1e-4,
+            "zombie at {:?} placed at y={actual_y} instead of laid ground {expected_y}",
+            pos.voxel()
+        );
+        assert!((floor..=floor + 1).contains(&top), "zombie ground {top} must lie on stepped slab");
+    }
+}
