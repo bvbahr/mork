@@ -46,6 +46,7 @@ DESIGN.md holds the second round's lists, the owner's answers (section 7), the m
 - B5: the seam test picks any tree instead of specifically testing a tree astride a chunk/column seam.
 - P7: the light check takes plants for actors, so a broken flashlight shader on trees slips through.
 - P8: the damage/highlight tint is tested on a copy of its formula rather than the fragment shader.
+- Siege on facets with trees near timed on the reference machine (needs a set of its own and `MORK_WORLD_ALONE` passed on by `scripts/deploy.sh`).
 
 ## Evidence
 - The trial: `trial/woods` at `6fff852e9` (mended round 3 under `MORK_LOOK_WOOD=round3`, un-offset control under `MORK_LOOK_WOOD=round3-hard`; round 2 stays the default of `play.sh woods` from `0435ea392`, never merged). `client/look/play.sh woods list` names its places. Round-2 pictures and films: `woods-and-rocks/`; mended round-3 warm-day comparisons (7 PNGs): `woods-and-rocks/round-3/`; exact rule: `woods-and-rocks/rule.rs.txt`.
