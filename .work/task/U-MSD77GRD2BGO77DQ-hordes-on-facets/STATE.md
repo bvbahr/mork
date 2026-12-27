@@ -19,23 +19,28 @@ success_criteria:
 On the new ground a horde comes out by a way of its own, which starts from the topmost solid voxel: over a house that is the roof. This makes hordes come out rightly there, houses and tunnels included, and shows what it costs, before the new ground comes to main.
 
 ## Scope
-In: where a horde's zombies come out on a world with `worldgen.faceted`, the tests of it, and four cases of the coming-out bench on the set `new-ground`.
+In: where a horde's zombies come out on a world with `worldgen.faceted`, the tests of it, and four cases of the coming-out bench on the set `new-ground`. Since 2026-12-27 also what the pass may do in a tick there: a cost of its own, and one spot held over ticks while its chunks are built.
 Out: how the ground looks, how a body moves on it, and the planned buildings themselves (task/building-plans).
 
 ## Context & constraints
-- slice/hordes built the pass and its limits (`dp dig U-3UATDDE67HY2ODG7`): the budget, the weights, the ring and the drop stay as they are.
+- slice/hordes built the pass and its limits (`dp dig U-3UATDDE67HY2ODG7`): the ring and the drop stay as they are, and so does everything on the old ground. Its 64 tries and 500 reads can't hold 0.5 ms on faceted ground, where a warm try costs about 10 µs and is charged 1, and a chunk with a house up to 116 µs and is charged 16.
 - It lands with the new ground: its diff goes into task/building-plans' branch, never to main by itself.
 - What it knows of a house stays in one function beside `map_column_top`: the ground storey's slab inside the walls, the land or landing under the eaves. None of the house plans is settled, so its tests name none.
 
 
 ## Next
-Built on task/hordes-on-facets (408e22e44, from 56692f89b of task/building-plans); astra found nothing wrong in the production code, but one high and three medium findings in the tests and benches (hordes-on-facets-review-result.md among the shelf's briefs): the fix round runs, then one verification of the fixes. Then the four faceted cases of the coming-out bench on the reference machine, once the ten-part scenario is off it: facets_cold_chunks is the one at risk. If it misses 0.5 ms the limit stays, and the pass gets cheaper. Then the diff goes to mork-looks-2, whose branch it lands with; the brief is horde-on-facets.md among the shelf's briefs.
+On task/hordes-on-facets (18ca858d7, from 56692f89b of task/building-plans) the zombies come out where they should, and the pass misses its 0.5 ms on the reference machine in all four cases. The limit stays. The cure is designed and reviewed twice: hordes-on-facets-cost.md among the shelf's briefs. In order:
+1. A bench case that times each kind of work by itself (being built); its run on the reference machine sets the constants. If the dearest single build does not fit a tick, the design fails and is thought over.
+2. The pass's own cost and the held spot, with the tests of the design. Then a review, one fix round, and the four cases on the reference machine again.
+3. The diff goes to mork-looks-2, whose branch it lands with.
+4. After that, as a unit of its own: the far zombies' turns charge the same wrong weights (the shelf's new-ground/before-main.md).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 47a2ea737 on the build host: mise run test, 2990 passed, 37 skipped; check and analysis pass. Tests of a flat and a pitched house, a tunnel, 24 drawn places, a fold and return on a slope and a cold square, each seen to fail with its rule taken out.
-- A zombie spot costs at most 144 reads, as the brief says: on one axis a body touches two chunks or three plant columns, never both. The 164 of 408e22e44 adds two maxima that never meet; it is put right in the fix round.
-- Not measured on the reference machine yet. On the loaded build host, 99th percentile: facets_most_placed 0.44 ms, facets_steep 0.38, facets_mixed 0.75, facets_cold_chunks 1.79.
+- A zombie spot costs at most 144 reads: on one axis a body touches two chunks or three plant columns, never both.
+- 18ca858d7, after the review's fix round: 2991 passed, 37 skipped, check and analysis pass. astra's verification has nothing left at medium or above; two low findings are B-3P42CESST6RENIXA.
+- The reference machine, 18ca858d7, 2026-12-27, others at 0.1 % of its CPU, 2000 ticks a case, p99 of 0.5 ms allowed: facets_most_placed 0.681, facets_steep 0.641, facets_cold_chunks 3.500 (24 chunks with houses in the median tick), facets_mixed 2.300 (its median is 0.958, the tail not explained yet). The seven older cases hold, the dearest at 0.123.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
