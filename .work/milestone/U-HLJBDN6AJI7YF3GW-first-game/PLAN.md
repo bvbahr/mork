@@ -98,32 +98,7 @@ A unit of its own: U-CV3EBJ4RGD67UOMG, with its criteria, design and steps.
 
 ## 6. use-and-ask: point at somebody and hear why [2]
 
-Goal: a player asks a person what is the matter and gets the true reason.
-
-Done when:
-- A player points at a person and at a chest, and each opens its screen. Out of reach or out of sight it doesn't.
-- After slice 4's failed load the person says why their day went otherwise, and a second person who heard of it says so
-  too. The test reads both from the client's side.
-- A client that has opened nothing has received nothing about anybody's goods, words or regards, except the lines that
-  were said near it. The test looks at what was sent, not at what is shown.
-- After slice 4's failed load the person says content's line for it by themselves when a player comes near, before
-  anybody has asked. Two players near by get the same line, and one out of earshot gets nothing. Said ten times over a
-  day it comes no oftener than content allows, and with 64 persons who all have something to say a player gets no more
-  lines at once than content allows.
-- What a player was told is in their notes: who said it, when, and what was said. It is still there after a rejoin, a
-  restart, the end of who told it and the end of the deed. Two persons who said different things about one deed are two
-  notes. The one that is one too many pushes out the oldest, and a new character of the same player has none.
-- Each refusal reaches the screen as a reason. For a holder that isn't open to the player, in reach and in sight at that
-  moment, it is the one refusal that gives nothing away, however often they ask.
-- A person whom content gives a second text for a reason says that one to whom they don't trust, and the true one to
-  whom they do. In the long run nobody else says anything that disagrees with their own words or their why.
-- What somebody does at a spot gives a thing there another look, for everybody who sees it and after a restart, and a
-  later step takes it back.
-- The owner has seen rung 2 on the demo server.
-
-Steps: aim at persons and things. A holder's and a person's part of the read-only view model, and their intents.
-Speaking up, and where its line is drawn. The second text. A look changed at a spot. The notes, with their table. The
-screens, in the base game's Luau (D-XWZZ4ZLC54CTEBWR). A player's name, asked once.
+A unit of its own: U-PCOMCY4KH5WJACH2, with its criteria, design and steps.
 
 ## 7. spots: places in buildings that rules can name [2]
 

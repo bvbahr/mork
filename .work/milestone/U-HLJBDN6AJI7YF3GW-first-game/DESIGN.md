@@ -54,7 +54,7 @@ numbers. Each table is a fixed array, and `world.society` in the server's conten
 | **words** | who knows, which deed, from whom they have it and through how many hands, from whom they first heard it otherwise, who saw it, whether that one knew the doer, the looks they saw, when | knower, deed and witness |
 | **regards** | who, about whom, how much, by which deed, whether they know them by sight, where and when they were last seen as far as this one knows | the pair |
 | **allowances** | how much of it is used, and since when it runs | content's name for it |
-| **notes** | whose character, who told it, what was said, when | character and order |
+| **notes** | whose character, who told it, which line with what filled in, when | character and order |
 | **ended** | name, when, how, and what they owned | the order of ending |
 | **book** | for each item what the world began with, and for each way in or out the sum so far | item and way |
 
