@@ -14,7 +14,7 @@ refs:
 # D-72TVME5NBLQTVAMG A push is read for the private content's words before it leaves, and is refused when it cannot be read
 
 ## Context
-A private game is worked on beside a public engine, in one clone, by several people and agents at once (D-GL3QX5ZY5AVEO5GA). One push of any branch reaches the private server and the public one together.
+A private game is worked on beside a public engine, in one clone, by several people and agents at once (D-GL3QX5ZY5AVEO5GA). Whether one push reaches both the private server and the public one, or each gets its own, is how a host sets up its remotes; the guard judges each push to each server by itself, and what one of them already has says nothing of the other.
 
 ## Decision
 A clone that knows the private content reads every push for its words first and refuses the push that holds one, or that it cannot read. A clone that does not know it notices nothing.

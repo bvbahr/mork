@@ -22,7 +22,7 @@ In: a night two players can play now, the frame of a horde the server tells at t
 Out: harm in either direction between players and zombies (survival-loop's), a horde denser than the near framing (a new question to the owner by D-VP6ESNZQGZGOZOFU), the new ground and the new zombie (they take the night over when they come to main).
 
 ## Context & constraints
-- Every night run of a crowd draws the client's own crowd today. The one run of a crowd the server tells is `crowd-d128-told`, by day, seen from 52 m.
+- When the slice began, every night run of a crowd drew the client's own crowd, and the one run of a crowd the server tells was `crowd-d128-told`, by day, seen from 52 m. The near horde told by day and by night is on main since 5fc980b6a.
 - A told horde that hunts a standing player closes in to arm's length, which is denser than the near framing. Whether that holds the actors' 4 ms is B-P7NVUMM65PAO6QLC's to measure, and the owner's to rule on if it does not.
 - A client plays sets of 256 actors at most, players and zombies together (D-PAK4L33SHA4XJCYR). The frame's D256 is 254 zombies and two players, as the milestone's workloads have it; the night to play keeps eight seats.
 

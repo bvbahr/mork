@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-17
 read_if:
   - you change how integrate decides a merge was tested
