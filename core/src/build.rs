@@ -537,10 +537,27 @@ pub fn aim_faceted(
     let mark_over = plan.is_some_and(|plan| matches!(hit.kind, HitKind::Facet(_)) || plan.len > 1);
     let mark_slide = mark.map_or([0.0; 3], |block| {
         let of_sliver = [hit.voxel.x - block.x, hit.voxel.y - block.y, hit.voxel.z - block.z];
-        let toward = if block == hit.voxel { side } else { Some(of_sliver) };
-        toward.map_or([0.0; 3], |toward| mark_slide(block, toward, table, ground, &voxel))
+        let (toward, most) = if block == hit.voxel {
+            (side, side.map_or(0.0, |side| hit_above(&eye, look, &hit, side)))
+        } else {
+            (Some(of_sliver), VOXEL_METRES)
+        };
+        toward.map_or([0.0; 3], |toward| mark_slide(block, toward, most, table, ground, &voxel))
     });
     Some(Aim { hit: hit.voxel, before, side, look, mark, mark_over, mark_slide })
+}
+
+/// How far `hit`, seen from `eye` along `look`, lies toward `side` from the far side of its own voxel, in
+/// metres.
+fn hit_above(eye: &MorkPosition, look: Look, hit: &ray::Hit, side: [i32; 3]) -> f32 {
+    let VoxelPos { x, y, z } = hit.voxel;
+    let middle = eye.to(&MorkPosition::of_voxel_centre([x, y, z]));
+    let along = look.direction();
+    let length = along.iter().map(|part| part * part).sum::<f32>().sqrt();
+    let off = |axis: usize| along[axis] / length * hit.distance - middle[axis];
+    let toward: f32 =
+        (0..3).filter(|&axis| side[axis] != 0).map(|axis| if side[axis] > 0 { off(axis) } else { -off(axis) }).sum();
+    (toward + 0.5 * VOXEL_METRES).clamp(0.0, VOXEL_METRES)
 }
 
 /// How far the mark on `block` is slid toward `side`, in metres: as far as the ground reaches into the
@@ -548,11 +565,13 @@ pub fn aim_faceted(
 /// So the crosshair is on the mark when it is on the sliver. It goes by the block and the side alone,
 /// for the mark to hold still while the crosshair crosses them.
 ///
-/// On ground steep along both x and z, what lies over one block can be higher than a block. No one
-/// place then holds all of it, and the lowest corner of the block's own ground is left out.
+/// On ground steep along both x and z, what lies over one block can be higher than a block, and no one
+/// place then holds all of it. There the mark goes no farther than `most`, which for a hit on the block
+/// itself is as far as it can and still have the hit in it.
 fn mark_slide(
     block: VoxelPos,
     side: [i32; 3],
+    most: f32,
     table: &MorkBlockTable,
     ground: &impl facets::Ground,
     voxel: &impl Fn(VoxelPos) -> Option<Voxel>,
@@ -563,7 +582,7 @@ fn mark_slide(
     let Some(chunk) = ground.chunk(at.chunk()).filter(|_| owned) else {
         return [0.0; 3];
     };
-    let reach = chunk.reach_into(local_of(at), side) * VOXEL_METRES;
+    let reach = (chunk.reach_into(local_of(at), side) * VOXEL_METRES).min(most);
     side.map(|to| match to.signum() {
         0 => 0.0,
         1 => reach,
@@ -1634,6 +1653,43 @@ mod tests {
             }
         }
 
+        /// Where the ground over a block rises by more than a block along x and z together, no one place of
+        /// the mark holds every hit on the block. For a hit low on it the mark is slid less, so that the hit
+        /// is on its edge, and for all others it stands where it would.
+        #[test]
+        fn a_mark_stays_round_a_hit_low_on_a_block_steep_along_both_axes() {
+            // y = 0.25 + 0.75 x + 0.75 z in voxels, from the corner of the block [4, 4, 4].
+            let surface = |x: f32, z: f32| 0.25 + 0.75 * (x - 4.0) + 0.75 * (z - 4.0);
+            let world = land(|x, y, z| 256 * (4 - y) + 64 + 192 * (x - 4) + 192 * (z - 4));
+            let block = VoxelPos::new(4, 4, 4);
+            let corner = MorkPosition::of_voxel_centre([4, 4, 4]).moved([-HALF_VOXEL; 3]).expect("near");
+            let (mut low, mut full, mut slid) = (0, 0, Vec::new());
+            let on_block = (0..100).map(|i| [i % 10, i / 10].map(|n: u16| 0.05 + 0.1 * f32::from(n)));
+            for [x, z] in std::iter::once([0.1, 0.1]).chain(on_block) {
+                let height = surface(4.0 + x, 4.0 + z);
+                if height > 0.98 {
+                    continue;
+                }
+                let hit = corner.moved([x, height, z].map(|n| n * VOXEL_METRES)).expect("near");
+                // From over the slope, from where a look comes to this spot and nothing before it.
+                let feet = hit.moved([-1.0, 2.0 - habitus().eye_height, -1.0]).expect("near");
+                let aimed = aimed_at(&world, &feet, look([1.0, -2.0, 1.0])).expect("in reach");
+                assert_eq!((aimed.hit, aimed.mark, aimed.side), (block, Some(block), Some([0, 1, 0])), "{x}, {z}");
+                let [x_slide, y_slide, z_slide] = aimed.mark_slide.map(|n| n / VOXEL_METRES);
+                assert!(x_slide == 0.0 && z_slide == 0.0, "{aimed:?}");
+                assert!(
+                    y_slide <= height + 0.002,
+                    "the hit at {x}, {height}, {z} is under the mark, slid by {y_slide}"
+                );
+                // The ground reaches 0.75 of a block into the one above.
+                assert!((y_slide - height.min(0.75)).abs() < 0.002, "slid by {y_slide} at {x}, {height}, {z}");
+                *if height < 0.75 { &mut low } else { &mut full } += 1;
+                slid.push(y_slide);
+            }
+            assert!(low > 10 && full > 5, "{low} low, {full} others");
+            assert!((slid[0] - 0.4).abs() < 0.002, "{slid:?}");
+        }
+
         /// A block that no ground lies over is framed exactly where it is.
         #[test]
         fn a_mark_is_not_slid_where_no_ground_lies_over_its_block() {
@@ -1683,7 +1739,9 @@ mod tests {
             let (block, sliver) = (VoxelPos::new(4, -1, 4), VoxelPos::new(4, 0, 4));
             let feet = MorkPosition::of_voxel_centre([4, 1, 4]);
             let down = look([0.0, -1.0, 0.0]);
-            let slide = |world: &TestGround| mark_slide(block, [0, 1, 0], &world.table, world, &|p| world.voxel(p));
+            let slide = |world: &TestGround| {
+                mark_slide(block, [0, 1, 0], VOXEL_METRES, &world.table, world, &|p| world.voxel(p))
+            };
 
             let mut world = land(depth);
             let held = aimed_at(&world, &feet, down).expect("in reach");
