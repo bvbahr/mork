@@ -503,7 +503,13 @@ function doors(house, put, paint, ground) {
     const free = [-1, 1].map((s) => { let n = 0; while (n < 3 && rows.every((y) => flush((s < 0 ? a0 - 1 : a1) + s * n, y))) n++; return n; });
     if (Math.max(...free) > 1) {
       const hand = free[1] >= free[0] ? 1 : -1;
-      put(`leaf ${id}`, [rows.map((y) => cell(hand < 0 ? a0 - 1 : a1, y))], () => fit(o, () => leafOf(w, h, { leaf: paint.shutter, ledges: paint.trim, angle: between(108, 122), hand })));
+      // MORK_LOOK_LEAF=inside or =wall: flat on the wall's inner or outer face by the hinge, as blocks would hold it.
+      const flat = process.env.MORK_LOOK_LEAF, x = hand * 2 * w, z = flat === 'inside' ? -GRID - 0.03 : 0.03;
+      put(`leaf ${id}`, [rows.map((y) => cell(hand < 0 ? a0 - 1 : a1, y))], () => fit(o, () => {
+        if (!flat) return leafOf(w, h, { leaf: paint.shutter, ledges: paint.trim, angle: between(108, 122), hand });
+        box([x, h / 2, z], [w, h / 2, 0.03], paint.shutter);
+        for (const y of [0.2, 0.55, 0.88]) box([x, y * h, z], [w - 0.08, 0.075, 0.055], paint.trim);
+      }));
     }
     porch(house, put, paint, wall, id, ground);
   }
