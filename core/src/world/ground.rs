@@ -608,14 +608,6 @@ fn cell_corners_from_feet(feet: &[Foot; 4], y_low: i32) -> [i16; 8] {
     ]
 }
 
-fn column_ground_y(feet: &[Foot; 4], lx: usize, lz: usize) -> i64 {
-    let fx = i64::from(2 * (lx as i32) + 1);
-    let fz = i64::from(2 * (lz as i32) + 1);
-    let near = feet[0].ground * (EIGHTHS - fx) + feet[1].ground * fx;
-    let far = feet[2].ground * (EIGHTHS - fx) + feet[3].ground * fx;
-    (near * (EIGHTHS - fz) + far * fz).div_euclid(EIGHTHS * EIGHTHS * Q)
-}
-
 fn column_feet(map: &Map, list: &List, seed: u64, x: i32, z: i32) -> ([Foot; 4], usize, usize) {
     let low_x = x.div_euclid(CELL) * CELL;
     let low_z = z.div_euclid(CELL) * CELL;
@@ -720,7 +712,6 @@ struct ColumnSampler<'a> {
     seed: u64,
     x: i32,
     z: i32,
-    col_ground: i64,
     column: Column,
     /// The columns at `-x`, `+x`, `-z` and `+z`, once a voxel asks for them.
     beside: Option<[Column; 4]>,
@@ -741,8 +732,6 @@ impl<'a> ColumnSampler<'a> {
         feet: &[Foot; 4],
     ) -> Self {
         let [x, z] = world_xz;
-        let [lx, lz] = local_xz;
-        let col_ground = column_ground_y(feet, lx, lz);
         Self {
             wg,
             map,
@@ -750,7 +739,6 @@ impl<'a> ColumnSampler<'a> {
             seed,
             x,
             z,
-            col_ground,
             column: Column::new(feet, local_xz),
             beside: None,
             may_bare_sides: true,
@@ -803,14 +791,9 @@ impl<'a> ColumnSampler<'a> {
         if self.is_skin(y) {
             return top_material(self.wg);
         }
-        // Counted from the middle of the column, which the steepest skin reaches down past: subsoil
-        // lies under it even so.
-        let depth = self.col_ground - i64::from(y);
-        if (0..=i64::from(self.wg.shape.subsoil_depth)).contains(&depth) || self.is_skin(y + 1) {
-            self.wg.subsoil
-        } else {
-            self.wg.rock
-        }
+        // Counted from the skin itself, which on sheer ground reaches far below the column's middle. Round
+        // a bore the skin has gaps, so every row of the reach is asked and not only the farthest.
+        if (1..=self.wg.shape.subsoil_depth).any(|up| self.is_skin(y + up)) { self.wg.subsoil } else { self.wg.rock }
     }
 
     fn sample_with_feet(&mut self, house: Option<&House>, feet: &[Foot; 4], cell_xz: [usize; 2], y: i32) -> Voxel {
@@ -1153,7 +1136,8 @@ pub fn generate_map_chunk(
 
     if !may_bare_sides && houses.len == 0 && ground.solid_cells() == u64::MAX && above_nodes.iter().all(|&d| d > 0) {
         let min_ground = feet.iter().map(|f| f.ground).min().unwrap_or(0).div_euclid(Q);
-        if min_ground - i64::from(low.y + EDGE as i32 - 1) > i64::from(wg.shape.subsoil_depth) {
+        // Ground this high or higher has its lowest row of skin no more than one below it.
+        if min_ground - 1 - i64::from(low.y + EDGE as i32 - 1) > i64::from(wg.shape.subsoil_depth) {
             out.fill(Voxel::bare(wg.rock).expect("rock block fits in voxel word"));
             return ground;
         }
@@ -1562,6 +1546,92 @@ mod tests {
                 })
                 .expect("square warmed");
         }
+    }
+
+    /// Four feet of ground without bores, at these heights in voxels.
+    fn feet_at(built: &BuiltSquare, map: &Map, heights: [i64; 4]) -> [Foot; 4] {
+        let foot = built.list.foot(map, TEST_SEED, 0, 0);
+        assert!(!foot.has_bores(), "no tunnel at the world's middle");
+        heights.map(|height| {
+            let mut foot = foot;
+            foot.ground = height * Q;
+            foot
+        })
+    }
+
+    /// The land between a cell's corners goes by its two triangles, and the skin with it. On a saddle that
+    /// is far from the mean of the four corners, on one diagonal above it and on the other below.
+    #[test]
+    fn subsoil_lies_right_under_the_skin_of_a_saddle_as_deep_as_anywhere() {
+        let (wg, _, squares) = base_squares();
+        squares.warm([0, 0]);
+        let map = squares.map();
+        squares
+            .with_square([0, 0], |built| {
+                for heights in [[32, 0, 0, 32], [0, 32, 32, 0], [32, 32, 32, 32]] {
+                    let feet = feet_at(built, map, heights);
+                    // The columns whose neighbours are of the same cell.
+                    for local in [[1, 1], [2, 1], [1, 2], [2, 2]] {
+                        let at = local.map(|n| n as i32);
+                        let mut sampler = ColumnSampler::new(&wg, map, built, TEST_SEED, at, local, &feet);
+                        let top = (-1..=32).rev().find(|&y| sampler.column.filled(y)).expect("ground");
+                        let mut layers: Vec<(MorkBlockId, i32)> = Vec::new();
+                        for y in (top - 40..=top).rev() {
+                            let block = sampler.natural_block(y, y == top);
+                            match layers.last_mut() {
+                                Some((last, rows)) if *last == block => *rows += 1,
+                                _ => layers.push((block, 1)),
+                            }
+                        }
+                        let [(skin, _), (under, rows), (last, _)] = layers[..] else {
+                            panic!("three layers at {local:?} of {heights:?}, not {layers:?}");
+                        };
+                        assert_eq!([skin, under, last], [wg.surface, wg.subsoil, wg.rock], "{local:?} of {heights:?}");
+                        assert_eq!(rows, wg.shape.subsoil_depth, "rows of subsoil at {local:?} of {heights:?}");
+                    }
+                }
+            })
+            .expect("square warm");
+    }
+
+    /// A chunk is filled with rock unasked only where no row of it is subsoil: at the depth where that
+    /// begins, and a row over and under it, every voxel is what it is when it is asked for alone. Content
+    /// may set the subsoil's depth, and how near the ground such a chunk lies goes by it.
+    #[test]
+    fn a_chunk_just_deep_enough_to_be_all_rock_is_as_its_voxels_asked_alone() {
+        let (mut wg, table, squares) = base_squares();
+        squares.warm([0, 0]);
+        let map = squares.map();
+        let depths = [wg.shape.subsoil_depth, 4, 9];
+        let mut seen = [[0; 2]; 3];
+        squares
+            .with_square([0, 0], |built| {
+                for (cx, cz) in (0..64).flat_map(|cz| (0..64).map(move |cx| (cx, cz))) {
+                    let feet = chunk_feet(map, built, TEST_SEED, ChunkPos::new(cx, 0, cz));
+                    let lowest = feet.iter().map(|foot| foot.ground).min().expect("feet").div_euclid(Q) as i32;
+                    for (depth, seen) in depths.into_iter().zip(&mut seen) {
+                        wg.shape.subsoil_depth = depth;
+                        // The low row of a chunk with its top row where the subsoil may just reach to.
+                        let deep = lowest - depth - EDGE as i32;
+                        let Some(low_y) = (deep - 1..=deep + 1).find(|low_y| low_y.rem_euclid(EDGE as i32) == 0) else {
+                            continue;
+                        };
+                        let pos = ChunkPos::new(cx, low_y / EDGE as i32, cz);
+                        let mut blocks = air();
+                        generate_map_chunk(&wg, &table, map, built, TEST_SEED, pos, &mut blocks);
+                        for (i, &voxel) in blocks.iter().enumerate() {
+                            // Under the top two rows it is rock either way, and asking takes long.
+                            if local_xyz(i).1 >= EDGE - 2 {
+                                let alone = map_voxel_at(&wg, map, built, TEST_SEED, pos.voxel(i));
+                                assert_eq!(voxel, alone, "{:?}, subsoil {depth} deep", pos.voxel(i));
+                            }
+                        }
+                        seen[usize::from(blocks.iter().any(|voxel| voxel.block() == wg.subsoil))] += 1;
+                    }
+                }
+            })
+            .expect("square warm");
+        assert!(seen.as_flattened().iter().all(|&chunks| chunks > 20), "all rock, and with subsoil: {seen:?}");
     }
 
     /// Whether a 2 m cell is steeper than a walker takes on the steeper of its two sides:
