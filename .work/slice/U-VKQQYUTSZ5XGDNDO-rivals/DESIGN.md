@@ -48,8 +48,8 @@ refuses a reason that takes a role some post has.
 
 **A reason may `take` a role.** It is weighed only if the person's list has that role, they don't have it already, and
 they aren't bound for other work. If it wins they are **bound**: the row keeps the role, the spot, the post if the offer
-gave one, and *the reason and the deed behind it*. The why is written as for any reason. Its errand, if it has one, goes
-on as usual.
+gave one, and *the reason and the word behind it*, by its deed and its witness, as a why has it. The why is written as
+for any reason. Its errand, if it has one, goes on as usual.
 
 **Bound, they take no new job.** `take_job` fails for them like a stop whose time is over.
 
@@ -57,8 +57,9 @@ on as usual.
 ends at its time at the latest, so it comes to that. A job is not given up for it: goods on the way would count as
 taken. In one step:
 1. If they have a post, it is free from this moment on. What asks them on its house's account, a `due` or `late` of the
-   house's debts, is cleared. The house's next keeper sees its debts by their names, as slice/trade-and-jobs has it.
-   Their own debts go on asking.
+   house's debts, is cleared. For that a row has these asks twice, for its own debts and for the house's, each with the
+   largest debt that came. So a house's never pushes out one of their own. The house's next keeper sees its debts by
+   their names, as slice/trade-and-jobs has it. Their own debts go on asking.
 2. An errand, a wait and the step's sending are dropped. What they carry they keep. A sitting is over, see "Rounds of
    stakes".
 3. The row gets the role, the spot of work and since when. They get the last step without a rule whose hour has come, as
@@ -67,7 +68,8 @@ taken. In one step:
    reasons answer it.
 5. If it is a post, `give_post` gives it to them.
 6. The why is written anew from what they were bound with, as of now. So whatever came between, on the first day of the
-   new work they say why they do it, and it names the deed that led to it. The deed is named by the row until then.
+   new work they say why they do it, with the story if they still have that word. The row names the deed until then, so
+   it stays.
 
 Numbers, goods, home, debts, words and regards are the person's and stay. So does what others know them as: somebody who
 looks for the one who did this work goes to whom they knew in it, until they have seen otherwise.
@@ -119,13 +121,14 @@ nobody knows them by sight. If anything is wanting nobody comes, and it is asked
 
 - **Their name** is the next in content's `names`, by a count that is saved. One that somebody alive, or a body, still
   has is passed over. After the last the list begins again. If all are in use nobody comes.
-- **Their place** can be one that another person had until a moment ago. The row doesn't wait for that, only the body
-  does: it comes out once the actors' table would give the freed slot to anybody (`actors.rs`), which is a second or two
-  for a player who stands right there. Slice/one-day comes out again without waiting because it is the same person then.
-  The slot's last person is known by number, and none of it is saved.
+- **Their place** rests before another person gets it. As a row goes, its place keeps `free_from_ms`, that moment and
+  content's `rests_ms`, saved. Until then it counts as no free row. The loader wants it to be at least as long as the
+  actors' table holds a freed slot (`actors.rs`), in game time at content's factor, and 10 game minutes are plenty. So
+  whoever is there has a body wherever a player could see one, from the first moment on, and a cut changes nothing about
+  it. Slice/one-day comes out again at once because it is the same person then.
 - **What is kept by place goes with the person:** their two bits in every deed, the bit slice/away keeps of who has
-  tried in an absence, and the moment slice/use-and-ask has of when they last spoke up. Else somebody new would never be
-  told of what the one before them knew.
+  tried in an absence, and the moment slice/use-and-ask has of when they last spoke up. Otherwise somebody new would
+  never be told of what the one before them knew.
 - **The save has each person's place,** as these bits go by it. Rows are still written by number. Slice/one-day's reader
   put them side by side in that order, which was the same thing as long as nobody came after somebody else had gone.
 
@@ -165,8 +168,10 @@ A stop's `follow`, for `them` (slice/word-of-mouth, "Finding somebody"):
 | the stop's time | as at any stop |
 
 **It begins with seeing them.** The first look is taken as the stop begins, and if they don't see the other then, it
-fails. So a `meet` goes before it, which finds them. The row keeps the **aim** and **when they last saw them**, and both
-come from a look and never from a word. The aim is a *place*: a way and how far along it, or a spot.
+fails. After a player that look comes at the end of the tick in which the stop began, as all looks at players do
+(below). Until then they stand, have no aim, and nothing of the stop is decided. So a `meet` goes before it, which finds
+them. The row keeps the **aim** and **when they last saw them**, and both come from a look and never from a word. The
+aim is a *place*: a way and how far along it, or a spot.
 
 **Every `follow_every_ms`,** content's, spread by number like the talking, they look:
 
@@ -195,11 +200,12 @@ sight, as the nearest point of the ways is as far as anybody goes.
 **When it happens.** *After a person,* looks and giving up are events of `advance` like all others, at their own
 millisecond. So any division of the time gives the same rows. *After a player* neither is an event of `advance`. A
 player stands somewhere only once in a tick. So it is done between two calls, where slice/word-of-mouth has the sight of
-players: `advance` has gone to the tick's end, the bodies stand there, and for each follower, by number, whose look or
-whose giving up fell into this tick, there is one look and what follows from it, as of the tick's end. The next call
-begins with that. All that happened inside the tick, an arrival or an hour, came before it. So the same ticks with the
-same player give the same rows, with a cut between any two. Another length of ticks is another game for a player's eyes
-as for their feet, and nothing is claimed about it. A run without a world has no players to follow.
+players: `advance` has gone to the tick's end, the bodies stand there, and for each follower, by number, whose first
+look, look or giving up fell into this tick, there is one look and what follows from it, as of the tick's end. So a
+player is lost at the end of the tick in which the millisecond falls. The next call begins with that. All that happened
+inside the tick, an arrival or an hour, came before it. So the same ticks with the same player give the same rows, with
+a cut between any two. Another length of ticks is another game for a player's eyes as for their feet, and nothing is
+claimed about it. A run without a world has no players to follow.
 
 **A trip to a place** is a trip as slice/one-day has it, with one field more: the point of its last way at which it
 ends. At a spot that is the way's end. From a point on a way there are up to three beginnings: by either end, and, if
@@ -274,10 +280,10 @@ nothing of it.
 `here.standing.place`, `.before` (their place in the write-up before), each 0 for whoever isn't on it, and only with
 `shows_sum` also `.behind` (how much the next above has more) and `.ahead` (how much the next below has less). The
 loader refuses a rule that reads these two without it, so nobody gets more from the page than a player does. A reason
-that asks by `arrived` may take as `them` the `passer`: of those who are above them now and weren't in the write-up
-before, the lowest *whom they know by sight and whose name stands there once*. Whoever knows somebody by sight is taken
-to know what they are called. Without such a one, or if they weren't on both write-ups themselves, `them` is nobody. So
-whoever has been passed learns it when they next come by, and by nothing else.
+that asks by `arrived` may take as `them` the `passer`: of those who are above them now and weren't above them in the
+write-up before, the lowest *whom they know by sight and whose name stands there once*. Whoever knows somebody by sight
+is taken to know what they are called. Without such a one, or if they weren't on both write-ups themselves, `them` is
+nobody. So whoever has been passed learns it when they next come by, and by nothing else.
 
 ## In the order of a millisecond
 
@@ -302,21 +308,21 @@ All in `society.json`:
 | a post's fields above | tuning, but its place in the list, as posts are |
 | `names` | grows at its end only |
 | a stop's `follow` | structural as stops are, its fields tuning |
-| `follow_every_ms`; the kinds `earned`, `lost`, `ahead`, `behind` | tuning |
+| `follow_every_ms`, `rests_ms`; the kinds `earned`, `lost`, `ahead`, `behind` | tuning |
 | `standings`: the sum, `written_at`, `rows`, `least`, the post, `shows_sum` | tuning |
 
 The loader also refuses, by file, key and place: a role somebody may take from whose spots no way leads to theirs, a
 post's successor whose own spots aren't joined by ways, a reason that takes a role nobody with that reason may take or
 that a post has, money with `adds_room`, a kind of wage that isn't of that form, a `successor_after_ms` under
-`free_for_ms`, a first distance not below the second, a second distance that isn't below `near_m` and the persons' range
-of sight, a game whose spot no step plays at, and wages of a post without a house.
+`free_for_ms`, a `rests_ms` under the actors' hold, a first distance not below the second, a second distance that isn't
+below `near_m` and the persons' range of sight, a game whose spot no step plays at, and wages of a post without a house.
 
 ## The save, and how large
 
 `FORMAT` rises. A person's row gets some 80 bytes: their place, what they are bound for with its reason and deed, since
 when they have their role, the aim and the moment, the trip's end, the sum of the sitting, the name. A deed's gets 8.
-New are the ended (64 of 144 bytes with the name), the write-up (64 of 120) and the numbers of the one before, and the
-count of names. In all some 30 kB.
+New are the ended (64 of 144 bytes with the name), the write-up (64 of 120) and the numbers of the one before, the count
+of names, and when each place is free. In all some 30 kB.
 
 The reader refuses: two persons in one place, two who have or are bound for one post, one bound for a post that somebody
 has, a role taken up later than the rows' moment, an aim on no way or beyond its end, somebody who follows themselves, a
@@ -347,24 +353,24 @@ one, a successor for two of them, a follower, a game with a spot, and a board fo
 | **The pair:** a scripted player sells where the one who may change sees it, and in the other run behind a wall from them. A trader sees both and doesn't tell. Cut and read at each moment between the decision and the first hour of the new work | in the second run any row of that person that differs from a run without the player's sale; in the first another role, spot, why or deed than the test names, on the first day of the new work too with another reason won in between; a cut that changes a bit |
 | Earning by each living: a deal, a job handed in, a wage paid to one's face, a debt paid through a taker, to a house and to somebody away | no deed for the first three, or with another amount; one for the others |
 | The same as the pair with whoever may not change, at ten times the amount | any bit of their row but words, regards and what they come from |
-| A keeper bound for other work with a debt of the house's and one of their own both asking | a reason of the new role won for the house's; their own forgotten |
+| A keeper bound for other work with a debt of the house's, the larger, and one of their own both asking | a reason of the new role won for the house's; their own forgotten |
 | Bound with a job in hand at each stage, whose time ends before, at and after the daily hour | goods marked as taken; another job taken; the work taken up at another hour than the first without one |
 | Taken up during an errand, a wait, a sitting, held on a way, and with each thing asking | an errand that goes on; a step of the old role; a reason of the old role weighed; an ask lost but for `step` |
 | Each post falls free in turn, by an end with and without a body and by other work, at the daily hour, a millisecond before and after, with a cut at each | taken before `free_for_ms` or after the bound; taken by another than the largest; by anybody who went; a gap that moves up the list |
 | Two posts free at once with one candidate for both; the one bound for it ends | one person bound twice; a post nobody is asked for any more |
-| Nobody can: with a free row, without, no name, the stacks at the exchange's line. A row freed at that very millisecond, a player beside it, the lowest number replaced, then a cut | anything changed though nobody came; somebody new with a word, a regard, a bit, a debt or a silence of the one before; anybody else's bits changed by the cut; two persons in one slot within its hold |
+| Nobody can: with a free row, without, no name, the stacks at the exchange's line. A row freed at that very millisecond, one whose rest ends then, a player beside it who does something at once, the lowest number replaced, each with a cut and without | anything changed though nobody came; somebody new with a word, a regard, a bit, a debt or a silence of the one before; anybody else's bits changed by the cut; two persons in one slot within its hold; somebody there without a body, or a deed with other witnesses after a cut |
 | Wages over ten changes of hands, unpaid and paid, a change on the very millisecond they fall due, three weeks without a holder, an old holder who comes back, the debts' table full | an instalment for another than who had the post as it came; one for the empty weeks; one missed or double against the test's account; a post that isn't taken within the bound |
 | `end` in every state a person can be in, with all tables full: with things and a spot of theirs, a rent from either side, a job about a debt of theirs, one about them that they had themselves taken, one taken a millisecond before its hanging time was over | the check over every table finds the number; a claim without its rent; a fee settled twice or for a job that hangs; a job that hangs and is over at once; the book off by one |
-| **Two turnings:** a player, and a person, goes one way or the other once out of sight. With a cut in each, somebody who tells an older and a newer place, and a barred piece | any bit of the follower that differs before they see the other again; giving up at another millisecond than `loses_after_ms` after the last sight |
-| The other walks, stands, comes back towards them, goes round behind, leaves the ways, changes looks, goes indoors, and takes something in and out of sight and with another look on. At the follower's pace, slower and faster. A few metres ahead on one long way | nearer than the first distance unless the other came nearer; for one no faster than the follower, farther than the second and what they walk between two looks, while seen; for a faster one, anything but going on and losing them in time; a walk round by the way's end; a stop ended by a deed they didn't recognize; a word of what the rule of sight doesn't show from where the body stood |
+| **Two turnings:** a player, and a person, goes one way or the other once out of sight. With a cut in each, somebody who tells an older and a newer place, and a barred piece | any bit of the follower that differs before they see the other again; giving up at another millisecond than `loses_after_ms` after the last sight, and after a player at the end of another tick than the one it falls in |
+| The other walks, stands, comes back towards them, goes round behind, leaves the ways, changes looks, goes indoors, and takes something in and out of sight and with another look on. At the follower's pace, slower and faster. A few metres ahead on one long way | nearer than the first distance unless the other came nearer; once they have come within the second distance, and as long as they see one no faster than themselves who goes on ahead, farther than it and what is walked between two looks; from farther off, or after a faster one, a look at which they are seen and that isn't followed by going towards them; giving up on one who is seen; a walk round by the way's end; a stop ended by a deed they didn't recognize; a word of what the rule of sight doesn't show from where the body stood |
 | A follow begun without seeing them; one seen by an ordinary look a millisecond before giving up; a look, an arrival, an hour and giving up within one tick, after a player | one that begins; one that gives up; another order than the page's |
 | A person after a person, with a player beside them and without; two who follow each other | any bit that differs; a call that doesn't end |
 | 1,000 rounds with one without the stake, one at their limit, one whose money has a mark they don't know, one whose stake is spread over three marks, one who has a taken stake and knows it, and ten more who can all play, the stacks full | a row that differs from the test's own count; a winner without the stake; a round not played; another nine in it than the first by number. Over 100,000 draws a share that is off by more than chance allows |
 | An exchange that a planted fault refuses | anything changed, a sum of the sitting too |
 | The sitting ends by a step, an errand, new work; at 0; by an end; over a cut | other than one deed and one ask for each of the first three; any for the last two |
 | `standing` after each exchange of thirty days against a sum of the test's own | off by one, for anybody |
-| Written up at its hour, over a cut, without the post's holder, with equal sums, a body that is being robbed, somebody at the last row and one below it, somebody who gives their name, dies, or is the 65th to die, right after | a page that changes between two write-ups; a dead person among the living; `passer` or `before` for whoever hasn't come by or wasn't on it |
-| Passed by a stranger, by one of two with one name, by somebody known, in two runs that differ in the hidden sums only | `them` for the first two; anything of a person's that differs between the two runs |
+| Written up at its hour, over a cut, without the post's holder, with equal sums, a body that is being robbed, somebody at the last row and one below it, somebody who gives their name, dies, or is the 65th to die, right after | a page that changes between two write-ups, by whoever dies too; one who was dead as it was written among the living; `passer` or `before` for whoever hasn't come by or wasn't on it |
+| Passed by a stranger, by one of two with one name, by somebody known who stood below them on the page before, by one who wasn't on it; in two runs that differ in the hidden sums only | `them` for the first two; anybody but that one for the others; anything of a person's that differs between the two runs |
 | What a client gets: a session that opens nothing; one that reads while somebody is robbed | a word of the standings; a page that changes |
 | **The rival:** thirty days in which a rival earns more than the scripted player | the rival isn't above them in the end |
 | Runs by ticks, by odd spans, by hours and with cuts, as in slice/reasons | any bit that differs |
@@ -373,7 +379,9 @@ one, a successor for two of them, a follower, a game with a spot, and a board fo
 the nearest point taken from the player's place now; a post offered while somebody is bound for it; a row's bits kept;
 the winner drawn before it is known who plays; a post given by a reason; the sum of a sitting kept over a step; `earned`
 written for a refused deal; wages reckoned after the change of hands; a write-up at each reading; the ended page read
-live; a fee that writes no `earned`; persons put side by side at the load; the moment of the last sight begun by a word.
+live; a fee that writes no `earned`; persons put side by side at the load; the moment of the last sight begun by a word;
+`.behind` filled in though the page has no sums; `passer` only from those who are new on the page; a place given again
+without its rest.
 
 **No heap** in a look of a follower, a round, taking up work, somebody new, and a write-up.
 
@@ -398,16 +406,16 @@ Each is one merge that builds and passes, and brings its own part of the save.
 ## What it asks of others
 
 - *The milestone's page:* standings that are written up; work begun at the daily hour; `free` weighed once a day.
-- *Slice/one-day:* a trip's end at a place, each person's place in the save, and a body that waits for its slot if the
-  slot's last was another person.
+- *Slice/one-day:* a trip's end at a place, each person's place in the save, and a place that rests before another
+  person gets it.
 - *Slice/reasons:* `settled` as an ask, `take` as what a reason does, and one more deed that a person's row can name.
 - *Slice/goods:* money has no `adds_room`.
 - *Slice/word-of-mouth:* an amount and a living in the deed's row, counts that add up, *by me*, and its looks move a
   follower's aim.
 - *Slice/use-and-ask:* a name goes to a client by the page of the standings too, and somebody new has theirs by a count
   and not by the seed, so that no two there have one. Pages of 16 rows.
-- *Slice/trade-and-jobs:* the form `wage` in place of a standing debt for wages, `rehang`, and the deed of earning in a
-  deal, a payment and the ending *done*.
+- *Slice/trade-and-jobs:* `due` and `late` kept apart for a keeper's own debts and the house's, the form `wage` in place
+  of a standing debt for wages, `rehang`, and the deed of earning in a deal, a payment and the ending *done*.
 - *Slice/away:* its function that gives up a claim, called for either side of a rent.
 - *Slice 12:* `end` is there for those run by rules, and gets the rest.
 - *mork-core-2:* the light and a walk of sight for each follower's look, shown to them before step 4 is merged.
