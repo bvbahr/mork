@@ -25,15 +25,17 @@ const STONE: MorkBlockId = 2;
 const ROAD: MorkBlockId = 3;
 const WALL: MorkBlockId = 4;
 const LADDER: MorkBlockId = 5;
+const GLASS: MorkBlockId = 6;
 
 fn palette() -> MorkBlockTable {
     let block = |opaque, solid, shape| MorkBlock { opaque, emission: 0, solid, shape, ramp_length: 0, own_slopes: 0 };
-    let mut table = MorkBlockTable { kinds: 6, ..MorkBlockTable::default() };
+    let mut table = MorkBlockTable { kinds: 7, ..MorkBlockTable::default() };
     table.blocks[usize::from(GRASS)] = block(1, 1, MORK_SHAPE_CUBE);
     table.blocks[usize::from(STONE)] = block(1, 1, MORK_SHAPE_CUBE);
     table.blocks[usize::from(ROAD)] = block(1, 1, MORK_SHAPE_CUBE);
     table.blocks[usize::from(WALL)] = block(1, 1, MORK_SHAPE_CUBE);
     table.blocks[usize::from(LADDER)] = block(0, 0, MORK_SHAPE_LADDER_FIRST);
+    table.blocks[usize::from(GLASS)] = block(0, 1, MORK_SHAPE_CUBE);
     table
 }
 
@@ -435,6 +437,50 @@ fn coarse_faceted_mesh_keeps_natural_facets_and_coarsens_buildings() {
         wall_quads(&coarse1.per_chunk[0].1),
         wall_quads(&coarse2.per_chunk[0].1)
     );
+}
+
+/// Ground cut open shows the same sides through glass as it does in the open, near by and at both coarse
+/// levels: here a shaft down through the top material into the subsoil, over a corner of a chunk's coarse
+/// cells, once left open and once with glass put in.
+#[test]
+fn ground_behind_glass_shows_its_cut_sides_at_every_level() {
+    let one = [ChunkPos::new(0, 0, 0)];
+    // The ground reaches a little into the voxels at 8, so the shaft cuts slivers there too.
+    let depth = |_x: i32, y: i32, _z: i32| ((8 - y) * Q + 60) as i16;
+    let layers = |_x: i32, y: i32, _z: i32| if y == 7 { GRASS } else { STONE };
+    let shaft = |filler: MorkBlockId| {
+        move |x: i32, y: i32, z: i32| {
+            ([x, z] == [8, 8] && (6..=8).contains(&y)).then(|| Voxel::new(filler, RampMode::Off).expect("fits"))
+        }
+    };
+    let ground = |filler: MorkBlockId, level: usize| -> Vec<Quad> {
+        let mesh = mesh_scene(&one, &depth, &layers, &shaft(filler), level);
+        assert_eq!(mesh.allocs, 0, "level {level} allocates nothing");
+        mesh.per_chunk[0].1.iter().copied().filter(|q| q.block() != GLASS).collect()
+    };
+    let drawn = |quads: &[Quad]| {
+        let mut drawn: Vec<_> = quads.iter().map(|&q| (world_triangles(one[0], &[q]), q.block())).collect();
+        drawn.sort_unstable();
+        drawn
+    };
+    // The whole sides of blocks in the shaft, each by its place, the way it faces and its block.
+    let at = |x: u32, y: u32, z: u32| x | y << 4 | z << 8;
+    let around = |y: u32, block: MorkBlockId| {
+        [(at(7, y, 8), 1, block), (at(9, y, 8), 0, block), (at(8, y, 7), 5, block), (at(8, y, 9), 4, block)]
+    };
+    let mut expected = [around(7, GRASS), around(6, STONE)].concat();
+    expected.push((at(8, 5, 8), 3, STONE));
+    expected.sort_unstable();
+    for level in 0..=2 {
+        let [open, glazed] = [AIR, GLASS].map(|filler| ground(filler, level));
+        for (quads, how) in [(&open, "left open"), (&glazed, "with glass in it")] {
+            let whole = quads.iter().filter(|q| !q.is_facet());
+            let mut sides: Vec<_> = whole.map(|q| (q.0[0] & 0xfff, q.face(), q.block())).collect();
+            sides.sort_unstable();
+            assert_eq!(sides, expected, "the shaft {how}, at level {level}");
+        }
+        assert_eq!(drawn(&glazed), drawn(&open), "with the slivers round its top, at level {level}");
+    }
 }
 
 #[test]

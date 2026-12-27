@@ -641,6 +641,17 @@ impl<S: Store, F: Fn(VoxelPos) -> MorkBlockId> Ctx<'_, S, F> {
         }
     }
 
+    /// Whether unmarked natural ground shows its cut side toward the voxel beside it, which has the mark
+    /// `beside` and lies at `front` in the volume: it is dug, or a block one sees through, such as a window.
+    /// The one rule for it near by and far away.
+    fn shows_a_cut(&self, beside: Option<Mark>, front: usize) -> bool {
+        match beside {
+            Some(Mark::Nothing) => true,
+            Some(Mark::Whole) => !self.volume.opaque(front),
+            None => false,
+        }
+    }
+
     /// Emits all fine voxel faces for `Mark::Whole`, natural-vs-`Mark::Nothing` (and non-opaque
     /// `Mark::Whole`) cut faces, and non-air `Mark::Nothing` blocks (e.g. non-solid lamps).
     fn emit_fine_faces(&mut self, out: &mut impl Gather<Quad>) {
@@ -694,12 +705,7 @@ impl<S: Store, F: Fn(VoxelPos) -> MorkBlockId> Ctx<'_, S, F> {
                     }
                 }
                 None => {
-                    // Unmarked natural ground shows a cut face against `Mark::Nothing`, or against
-                    // a transparent `Mark::Whole` block (such as a window).
-                    let cut_visible = beside_loaded
-                        && (beside_mark == Some(Mark::Nothing)
-                            || (beside_mark == Some(Mark::Whole) && !self.volume.opaque(front)));
-                    if cut_visible {
+                    if self.shows_a_cut(beside_mark, front) {
                         let block = self.natural_block(v);
                         if block != AIR {
                             self.emit_clipped_face(cell_pos, cell_d, v, vol_v, face, block, true, out);
@@ -923,7 +929,8 @@ impl<S: Store, F: Fn(VoxelPos) -> MorkBlockId> Ctx<'_, S, F> {
         }
     }
 
-    /// Emits natural-ground cut faces at coarse levels so dug holes stay watertight from afar.
+    /// Emits natural-ground cut faces at coarse levels so dug holes stay watertight from afar, and ground
+    /// behind a window doesn't go missing.
     fn emit_coarse_cuts(&mut self, out: &mut impl Gather<Quad>) {
         for cy in 0..CHUNK_CELLS {
             for cz in 0..CHUNK_CELLS {
@@ -940,7 +947,10 @@ impl<S: Store, F: Fn(VoxelPos) -> MorkBlockId> Ctx<'_, S, F> {
                                 let vol_v = volume_index(CENTRE + v[0], CENTRE + v[1], CENTRE + v[2]);
                                 for (face, dir) in FACE_DIR.iter().enumerate() {
                                     let beside = [v[0] as i32 + dir[0], v[1] as i32 + dir[1], v[2] as i32 + dir[2]];
-                                    if matches!(mark_at(self.ground, &self.adj, beside), (true, Some(Mark::Nothing))) {
+                                    let (_, beside_mark) = mark_at(self.ground, &self.adj, beside);
+                                    let step = STEP[face / 2];
+                                    let front = vol_v.wrapping_add_signed(if face % 2 == 1 { step } else { -step });
+                                    if self.shows_a_cut(beside_mark, front) {
                                         let blk = self.natural_block(v);
                                         if blk != AIR {
                                             self.emit_clipped_face(
