@@ -30,8 +30,16 @@ Out: how long CI takes; pruning a branch whose records differ from main's. It st
 - Support work: it takes the lead's one compiling place only between two steps of the horde.
 
 ## Next
-Built by one coder in one merge (brief: the shelf's briefs/short-lock-build.md) as soon as one of the lead's two slots is free. Then astra's review, the merge by today's way, the first real merge by the new one with the time under the lock measured, D-DOPSLJLRFM5PMA55 and AGENTS.md amended, and both other sessions told.
+On main (bdc362f6), by its own way. Left: the log line goes in after the pushes, ahead of the size line and the pruning, as the size line's release builds put it 5 minutes after the push where 1 or 2 are asked, and leave the check cold for the log's own commit (61 s of its 60). DESIGN.md kept today's order, and sends us to the size line's build above 4 minutes under the lock. The size line has to stay keyed to the merge's commit. After the overarching review, as a merge of its own; the overlong comment in integrate.sh's head goes with it.
 
 ## Evidence
+- Review: astra found five things (three high), all closed; its one verification found a new high one, the printed recovery commands pushing past the guard. The commands were taken out (8dec7405e), which no reviewer has read; the harness and `integrate-test.sh` cover the messages.
+- `mise run gate` passed at 3689d638 in 5 min 41 s, without the lock. `integrate --check` and `integrate` took the squash bdc362f6 on that note, over other leads' records.
+- First merge by the new way, 2026-12-27, load 10 to 15: the lock held 314 s (04:14:50 to 04:20:04), then 24 s for a second run, as the first stopped at the log's commit. Before: 6.8 minutes from the squash to the log line, CI not waited for, and 14 to 23 more with it.
+- The run stopped after its pushes was run again at the same commit and finished, each step done once.
+- `integrate-test.sh` covers a second merge during the first one's CI, red runs told later and just before a review, and others' commits in between. No real second merge during CI yet.
 
 ## Harvest
+- [ ] backlog: main-runs and `integrate` say what github lacks and not how to mend it; a printed command must begin with `mise run hooks --check pre-push &&`
+- [ ] backlog: `scripts/integrate-test.sh` takes 24 to 37 s on the measuring host, twice what it did; split it if the suite needs the room
+- [ ] backlog: the gate's notes in the clone's `mork-gate` folder are never pruned
