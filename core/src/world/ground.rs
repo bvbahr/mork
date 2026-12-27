@@ -1671,10 +1671,23 @@ mod tests {
             .with_square([0, 0], |built| {
                 for heights in [[32, 0, 0, 32], [0, 32, 32, 0], [32, 32, 32, 32]] {
                     let feet = feet_at(built, map, heights);
-                    // The columns whose neighbours are of the same cell.
+                    // The land in 8ths of a voxel, at a place counted in halves of a voxel from the cell's corner.
+                    let [low, along_x, along_z, far] = heights;
+                    let land = |x: i64, z: i64| {
+                        let sides = if x >= z {
+                            (along_x - low) * x + (far - along_x) * z
+                        } else {
+                            (along_z - low) * z + (far - along_z) * x
+                        };
+                        low * 8 + sides
+                    };
+                    let rows_to = |eighths: i64| -(-eighths).div_euclid(8) as i32;
+                    // The columns whose neighbours are of the same cell, and so of these feet too.
                     for local in [[1, 1], [2, 1], [1, 2], [2, 2]] {
                         let column = Column::new(&feet, local, false);
                         let mut sampler = ColumnSampler::new(&wg, map, built, TEST_SEED, local, column);
+                        let beside = |side: [i32; 2]| [0, 1].map(|axis| local[axis] + side[axis]);
+                        sampler.beside = Some(SIDES.map(|side| Column::new(&feet, beside(side), false)));
                         let top = (-1..=32).rev().find(|&y| sampler.column.filled(y)).expect("ground");
                         let mut layers: Vec<(MorkBlockId, i32)> = Vec::new();
                         for y in (top - 40..=top).rev() {
@@ -1684,11 +1697,19 @@ mod tests {
                                 _ => layers.push((block, 1)),
                             }
                         }
-                        let [(skin, _), (under, rows), (last, _)] = layers[..] else {
+                        let [(skin, skin_rows), (under, rows), (last, _)] = layers[..] else {
                             panic!("three layers at {local:?} of {heights:?}, not {layers:?}");
                         };
                         assert_eq!([skin, under, last], [wg.surface, wg.subsoil, wg.rock], "{local:?} of {heights:?}");
                         assert_eq!(rows, wg.shape.subsoil_depth, "rows of subsoil at {local:?} of {heights:?}");
+
+                        // The skin goes down to the lowest corner, or to a row over where a side is bared.
+                        let [x, z] = local.map(|n| 2 * i64::from(n));
+                        let corner = [[0, 0], [2, 0], [0, 2], [2, 2]].map(|[dx, dz]| rows_to(land(x + dx, z + dz)) - 1);
+                        let bared = SIDES
+                            .map(|[dx, dz]| rows_to(land(x + 1 + 2 * i64::from(dx), z + 1 + 2 * i64::from(dz)) + 4));
+                        let lowest = corner.into_iter().chain(bared).min().expect("corners");
+                        assert_eq!(skin_rows, top - lowest + 1, "rows of skin at {local:?} of {heights:?}");
                     }
                 }
             })
@@ -1866,7 +1887,7 @@ mod tests {
         House,
         /// It, or the voxel that owns it, is of a road's tread.
         Road,
-        /// The column has a tunnel under it, or beside it.
+        /// The rock round a tunnel begins in the column before all of its subsoil has room, or beside it.
         Tunnel,
         /// A sliver that only edges join to the rest of the ground.
         NoOwner,
@@ -1891,6 +1912,7 @@ mod tests {
         columns: usize,
         gentle_digs: usize,
         steep_digs: usize,
+        digs_over_bore: usize,
         undug: BTreeMap<LeftOut, usize>,
         layers_wrong: Vec<(VoxelPos, Vec<(MorkBlockId, usize)>)>,
     }
@@ -1974,9 +1996,24 @@ mod tests {
             }
         }
 
+        /// The first row of a tunnel's rock on the way down from `top` in the column, or beside it.
+        fn tunnel_under(&self, [x, z]: [i32; 2], top: i32) -> Option<i32> {
+            let near = [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]].map(|[dx, dz]| self.feet([x + dx, z + dz]));
+            let bored = near.iter().flatten().any(|foot| foot.has_bores());
+            (MIN_Y..=top).rev().filter(|_| bored).find(|&y| near.iter().any(|feet| feet_bore_cut(feet, y)))
+        }
+
+        /// Whether the skin and all the subsoil have room over `row`, wherever in the cells round the column
+        /// the land is lowest. The skin goes no deeper than the row under that.
+        fn has_room_over(&self, [x, z]: [i32; 2], row: i32) -> bool {
+            let near = [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]].map(|[dx, dz]| self.feet([x + dx, z + dz]));
+            let lowest = near.iter().flatten().map(|foot| foot.ground.div_euclid(Q) as i32).min().expect("feet");
+            lowest - 1 - self.wg.shape.subsoil_depth > row
+        }
+
         /// Digs straight down from the top of a column of natural ground: the top material first, then as
         /// much subsoil as there is to be, then rock, however steep the cell is and whatever lies beside
-        /// it.
+        /// it. Over a tunnel the dig ends where the tunnel's own rock begins.
         fn judge_dig(&self, [x, z]: [i32; 2], steep: bool, audit: &mut BankAudit) {
             audit.columns += 1;
             let seed = self.squares.seed();
@@ -1984,19 +2021,20 @@ mod tests {
             let (mut layers, top) = (Vec::<(MorkBlockId, usize)>::new(), self.column_top([x, z]));
             let house = self.ask([x, z], |built| built.houses.iter().any(|h| h.contains_column(x, z)));
             let road = self.ask([x, z], |built| built.list.tread(map, i64::from(x), i64::from(z)).is_some());
+            let tunnel = self.tunnel_under([x, z], top);
             let why = if house {
                 Some(LeftOut::House)
             } else if road {
                 Some(LeftOut::Road)
             } else {
-                self.feet([x, z]).iter().any(|foot| foot.has_bores()).then_some(LeftOut::Tunnel)
+                tunnel.filter(|&row| !self.has_room_over([x, z], row)).map(|_| LeftOut::Tunnel)
             };
             if let Some(why) = why {
                 *audit.undug.entry(why).or_default() += 1;
                 return;
             }
             // Down until a layer, the rock if all is well, goes on for longer than any mix-up of them would.
-            for y in (MIN_Y..=top).rev() {
+            for y in (tunnel.map_or(MIN_Y, |row| row + 1)..=top).rev() {
                 let id = self.ask([x, z], |built| map_block_at(self.wg, map, built, seed, VoxelPos::new(x, y, z)));
                 match layers.last_mut() {
                     Some((of, rows)) if *of == id => *rows += 1,
@@ -2007,6 +2045,12 @@ mod tests {
                 }
             }
             let subsoil = (self.wg.subsoil, self.wg.shape.subsoil_depth as usize);
+            if tunnel.is_some() {
+                // There may be no other rock between the subsoil and the tunnel's.
+                layers.push((self.wg.rock, 1));
+                layers.dedup_by_key(|&mut (id, _)| id);
+                audit.digs_over_bore += 1;
+            }
             let as_wanted = matches!(layers[..], [(skin, _), below, (rock, _)]
                 if skin == self.wg.surface && below == subsoil && rock == self.wg.rock);
             if !as_wanted {
@@ -2141,6 +2185,7 @@ mod tests {
 
         assert!(audit.walkable_cells > 1_000 && audit.steep_cells > 200, "{audit:?}");
         assert!(audit.gentle_digs > 10_000 && audit.steep_digs > 100, "{audit:?}");
+        assert!(audit.digs_over_bore > 1_000, "{audit:?}");
         assert!(audit.tunnel_wall > 1_000 && audit.tunnel_roof > 1_000, "{audit:?}");
         assert!(audit.skin_over_bore > 1_000 && audit.skin_of_another_square > 10, "{audit:?}");
     }
