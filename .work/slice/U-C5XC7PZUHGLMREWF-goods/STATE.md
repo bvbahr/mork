@@ -10,7 +10,7 @@ success_criteria:
   - An exchange that is refused at any of its legs leaves every row as it was, and says which check refused it
   - With the stacks' table full for the exchange and every holder at their limit, a person ends in each of the two ways the milestone's design has for goods, as many newcomers as there are seats still get their starting goods, and the next is declined with that reason and nothing changed
   - 'Each planted fault is caught: a leg skipped, an amount raised by one in the save, a row there twice, a holder that isn''t there, a settlement to the wrong holder'
-  - 'What a person, a chest and a load bed can take goes by size alone: each, filled to the last unit in drawn mixtures of goods, takes no more, and the refusal says there is no room'
+  - 'What a person, a chest and a load bed can take goes by size alone: each, filled to the last unit in drawn mixtures of goods, takes no more of anything that has a size and adds no room, and the refusal says there is no room'
   - The kit's slot empties with the last of its good, and today's kit tests hold, except that the one that counts a kit's bytes by character counts them by person
   - What a cut and a tick cost with these tables at the first game's capacities is measured on the reference machine and holds the standing budgets
 ---
@@ -46,6 +46,8 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+DESIGN.md is made and was reviewed twice (2026-12-27). Nothing is compiled before milestone/horde is finished. Then comes
+its step 1, goods-table, which needs nothing of one-day.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

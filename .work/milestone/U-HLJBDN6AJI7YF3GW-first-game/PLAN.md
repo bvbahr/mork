@@ -144,7 +144,8 @@ Done when:
 - What a player was told is in their notes: who said it, when, and what was said. It is still there after a rejoin, a
   restart, the end of who told it and the end of the deed. Two persons who said different things about one deed are two
   notes. The one that is one too many pushes out the oldest, and a new character of the same player has none.
-- Each refusal reaches the screen as a reason.
+- Each refusal reaches the screen as a reason. For a holder that isn't open to the player, in reach and in sight at that
+  moment, it is the one refusal that gives nothing away, however often they ask.
 - The owner has seen rung 2 on the demo server.
 
 Steps: aim at persons and things. A holder's and a person's part of the read-only view model, and their intents.

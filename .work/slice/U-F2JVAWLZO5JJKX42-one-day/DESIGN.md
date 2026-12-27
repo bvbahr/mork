@@ -168,7 +168,8 @@ the start only at what the save has changed.
 
 `server/src/sim/bodies.rs`: for each person run by rules at most one body, in an array beside the rows. So two bodies
 for one person can't be written down. A body is an actor of the person's kind. It holds nothing of its own but the tick
-it came out on, and isn't saved.
+it came out on, and isn't saved. What is in its hand is read from the row whenever it comes out, as a new actor's hand
+is empty.
 
 **It comes out** when the person is within the interest and `come_out_margin_m` (4 m) of a seated player's actor, across
 and in height. **It folds** when it is farther than the interest and `fold_margin_m` (24 m) from all of them, and has
@@ -298,6 +299,10 @@ with its key and two spots. Hours, paces, margins, times, how a spot faces and t
 past the end of its way is cut to it. If a pace or a way changes while somebody is on a trip, they are for once
 elsewhere on the same way.
 
+These facts stand in `society.json`, a local file of the server, which enters neither of the two identities of content.
+What is structural in it and the structural identity make the *save identity*. It takes the structural one's place in
+the head of the save, and no client sees it (U-C5XC7PZUHGLMREWF's DESIGN.md, "Content").
+
 Persons in content are for a new world, as `world.mobs` are. Each begins at the spot their day has them at.
 
 ## Where it runs in a tick
@@ -389,12 +394,12 @@ No test starts a server of its own.
 
 1. **persons-slots:** the range at the end of the table, the mobs' room, the three places. With no persons nothing
    changes. The hordes' lead sees the diff.
-2. **persons-step:** content, rows, the ways and their pieces, `society::step` and its tests. No world needed. It can be
+2. **persons-step:** content with `society.json`, rows, the ways and their pieces, `society::step` and its tests. No world needed. It can be
    built beside 1.
 3. **persons-walk:** the ways looked at, at the start and after a change, on the laid course; coming out and folding,
    and the tests on the wire. After 1 and 2. This is the first time somebody can be seen going about their day, and the
    demo set comes with it.
-4. **persons-saved:** the section of the save, the restart cases, the desk's request.
+4. **persons-saved:** the section of the save, the save identity, the restart cases, the desk's request.
 5. **characters-as-persons:** after 4.
 6. **persons-on-facets:** looking at a piece on the new ground, once that is on main. If it is there before 3 begins, 3
    is built on it and this falls away.

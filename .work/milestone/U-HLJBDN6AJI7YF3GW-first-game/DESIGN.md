@@ -51,7 +51,7 @@ numbers. Each table is a fixed array, and `world.society` in the server's conten
 | **allowances** | how much of it is used, and since when it runs | content's name for it |
 | **notes** | whose character, who told it, what was said, when | character and order |
 | **ended** | name, when, how, and what they owned | the order of ending |
-| **book** | for each item and each way in or out, the sum so far | item and way |
+| **book** | for each item what the world began with, and for each way in or out the sum so far | item and way |
 
 `PersonId`, `ThingId`, `DebtId`, `JobId` and `DeedId` are nonzero 32-bit numbers handed out in rising order. Each
 table saves its next one, as the hordes' does (D-DHDMDPN52CKK33XM). Rows are saved in rising order of their name, so a
@@ -156,18 +156,24 @@ What becomes of a mark when goods change hands is one rule for theft, sale and g
 
 **The exchange** is how goods change hands when somebody wants them to. It takes up to eight legs (item, mark, amount,
 from, to), checks all of them, and then does all or none, within a tick:
-- each giver has the amount, and may give it
-- each taker has room: content gives each item a size and each kind of holder how much it takes, so one figure says how
-  full a person, a chest or a load bed is (the owner, 2026-12-26)
-- for every item, what goes out comes in, unless a leg names a **way**
+- each giver has what all their legs ask for before the exchange, and may give it. Nothing passes through
+- no living holder, giver or taker, is left further over their limit than they were. Content gives each item a size and
+  each kind of holder how much it takes, so one figure says how full a person, a chest or a load bed is (the owner,
+  2026-12-26). A good may add room for a person who has it. Only the largest counts. The dead are not asked
+- the world has no more of an item than one amount can say
 - the stacks' table has room for the outcome
 
-A refusal says which of these it was, and is what the player's screen shows.
+A leg has one amount and two ends, so what goes out comes in. One of its ends may be a **way**.
+
+A refusal says which of these it was. A player is told so only when every holder in it is their own, or open to them,
+in reach and in sight at that moment, and they may do there what they ask for. Else there is one refusal, the same for
+all, that gives nothing away.
 
 **The settlement** is how goods change hands because something has ended: a job, a work, a person, a body. It hands
 over *whole rows*, by writing another holder or another mark into them, or takes them out by a way. Rows only merge or
 go, so it needs no free one, has no limit of legs, and doesn't ask whether there is room. Whoever is over their limit
-afterwards takes nothing more by an exchange until they are under it.
+afterwards is asked by the same rule as everybody. Of each item the world has at most what one amount can say, and what
+ever came in has a bound too, so no sum it makes is too large. Whatever brings goods in asks for both.
 
 **Ways** are content's list of how goods enter and leave the world: brought in, used up, made, gone with a body. The
 book adds up each. So for each item, at every moment:
@@ -266,8 +272,9 @@ rule reads one. A character has content's number of notes, the oldest goes first
 - **A work** is something being made: it holds what goes in, and runs down its time. Content says for each recipe
   whether it runs by itself or only while whose it is stays at the spot. If they walk off, or their player leaves, it
   stands still and keeps the time that is left. Until it is done it can be broken off, and what went in is handed to the
-  spot. After that it waits to be emptied: one exchange, which takes out what went in and brings what was made. If that
-  is refused the work stays as it is. So neither a restart nor a full table makes anything twice, or loses it.
+  spot. After that it waits to be emptied: an exchange brings what was made, eight goods at most. If that is refused the
+  work stays as it is. Only if it is taken a settlement takes out what went in, in the same step, as that can lie there
+  under many marks. So neither a restart nor a full table makes anything twice, or loses it.
 - **Whose a work is** ends with the person, and then it is nobody's: whoever empties it or breaks it off has the goods
   as their own. If somebody else does so while it is still a person's, the goods are taken from that person.
 - **An allowance** is a bound on trade that content names: which goods or how much money, in how long a time, and which
@@ -301,9 +308,12 @@ pushes it out.
 
 So a death changes the number of rows not at all, and **room is asked for when somebody comes, never when somebody
 goes**:
-- Somebody new who is run by rules comes only while more rows are free than there are seats.
+- Somebody new who is run by rules needs a free row among those for them, and keeps to the exchange's lines for stacks
+  and amounts.
 - A player's new character needs a row, and rows for its starting goods. Both are looked for before anything is
-  changed. As many stacks as the newcomers of all seats begin with are kept back from the exchange for them.
+  changed. As many stacks, and as much of each item, as the newcomers of all seats begin with are kept back from the
+  exchange for them. A join may use both. How many rows there are beyond one for each character, for the bodies of
+  players' characters, slice 12 settles.
 - Newcomers can use that up, one after the other. Then, or without a free row, the join is declined as at any full table
   today, and nothing is changed. It passes as bodies go and stacks are used up.
 
@@ -414,8 +424,11 @@ A save is refused, with the table, the row and the content field to raise, when:
 - a trip arrives before it leaves, or a job doesn't hold the fee in its row
 - for any item the book doesn't balance
 
-**Identity** (D-2SMYAVH65PNJUJ37). Structural: the names of kinds of things, jobs, debts and deeds, of roles, groups,
-reasons, ways, recipes, allowances and `numbers`; the steps of each day by count and order; each plan's spots and
+**Identity** (D-2SMYAVH65PNJUJ37). Capacities are in `server.json`. All else is in `society.json`, a local file as well,
+since no client is to read it. A local file enters neither of the two identities, so what is structural in this one and
+the structural identity make a third, the *save identity*, which the server's saves are held to and nothing else.
+Structural: the names of kinds of things, jobs, debts and deeds, of roles, groups, reasons, ways with their direction,
+recipes, allowances and `numbers`; the steps of each day by count and order; each plan's spots and
 rooms; and each spot and room placed by hand, with key and place. Tuning: hours, prices, fees, weights, rules,
 capacities, and how large an allowance is. So a price or a rule can change daily without a new world.
 
