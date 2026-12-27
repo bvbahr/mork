@@ -210,9 +210,11 @@ carry the house's money, and nobody reads a job before it hangs. One that never 
 **Money for buying.** A `goods` job says where the goods come from:
 - *a holder of the giver's:* the taker is given them there
 - *a trader:* the job buys them, at the offer the giver's rule would get. For that the kind has an `outlay`, the most it
-  may cost, set aside with the fee. All lots are bought in one exchange, each at the price of the stock it finds, and
-  the loader wants the job's amount to be whole lots. If that is dearer than the outlay, or the trader hasn't as many,
-  nothing is fetched.
+  may cost, set aside with the fee. All lots are bought in one exchange, each at the price of the stock it finds. If
+  the amount isn't whole lots, the last part of one costs as much as a whole one. So a job from before a lot was changed
+  can still be done. If that is dearer than the outlay, or the trader hasn't as many, nothing is fetched. This exchange
+  is the only one that spends an outlay, and the server alone builds it: the price goes from the job's entrusted row to
+  the trader, who has it as their own, and the rest stays entrusted with the job.
 
 A job then holds two rows of money. The fee has the mark own, the outlay the mark entrusted for this job. So they are
 never one stack.
@@ -303,9 +305,9 @@ the answer is `not_here`. That is no secret, as the job says where. `hand_in` ne
 
 **Refusals.** First the four checks and `nothing`. Then `changed`, if price, fee, or what is due isn't as shown. Then
 what is the player's own: too little money, no room, too many jobs, somebody was faster. Whatever is the trader's is one
-refusal, `wont`: no room, no money, enough bought for this time, no credit. An offer to sell without a lot in stock
-isn't in the list. So the stock is never told, and the price is, which is what it is for. Who buys a shelf empty knows
-that it is, as anybody would.
+refusal, `wont`: no room, no money, enough bought for this time, no credit. An offer stays in the list when nothing of
+it is there, and asking for it is met with `wont` like the rest. So the stock is never told, and the price is, which is
+what it is for. Who gets fewer than they asked for, at a price that hasn't changed, has learnt that by dealing.
 
 **A client that hasn't opened one** has nothing about jobs, prices or debts. All of it is worked out and compared as
 slice/use-and-ask does, what the player may see first.
@@ -359,11 +361,10 @@ A job's row has its item, amount, from, to and fee as agreed. So all of a kind b
 change under a save.
 
 The loader also refuses, by file, key and place: money with a size, money on offer, a stock with a holder named twice,
-steps that don't fall, a pump, a sale that becomes no loan, an account or a standing debt without a `most`, a job's
-amount that isn't whole lots, a trader with a `deals` step and nothing on offer, a stock holder of another owner, a post
-named by two, a house without a post, a job whose goods can't lie where they are wanted, one whose amount a person with
-nothing on them can't carry, one whose trader sells no such item, and an errand that hangs a kind it hasn't written
-before.
+steps that don't fall, a pump, a sale that becomes no loan, an account or a standing debt without a `most`, a trader
+with a `deals` step and nothing on offer, a stock holder of another owner, a post named by two, a house without a post,
+a job whose goods can't lie where they are wanted, one whose amount a person with nothing on them can't carry, one whose
+trader sells no such item, and an errand that hangs a kind it hasn't written before.
 
 ## The save, and how large
 
@@ -417,6 +418,8 @@ No heap, as everything has its room from the start.
 - **One job and two takers** on one tick, in both orders: persons, players, and one of each.
 - **Marks at full tables:** a job's two rows of money with the room for marks used up, at writing, a join, a load and
   each ending. A deal, a payment and a fetch out of a closed holder write no taking.
+- **An outlay** of ten for goods that cost six: the trader has six of their own, the job four, and the giver those four
+  at the end. The same with a lot changed in the content after the job was written.
 - **A debt collected** in two parts by a job's taker: the creditor has all of it, the fee came once, with the second.
 - **Due once:** a debt of each form over three cycles, by ticks, by hours and in one step, with a restart on the moment
   and one before and after it. The rows are the same.

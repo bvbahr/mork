@@ -227,22 +227,23 @@ goods. Who takes back what was theirs has taken it from whoever had it.
 - Two rows with one mark become one, with the later moment and its deed. Of two moments alike, the higher deed. Whoever
   holds the row knows of all of it or of none, by that deed. That is the price of one row for each person.
 - `wears_off_ms` after its moment it is own, at that millisecond.
-- If there are more rows beyond one for each holder and item than there is room for marks, the one with the earliest
-  moment in the world becomes own and joins what is own there, until they fit. Of equal ones it is the first in the
-  table's order. The stats count each. Nothing else ends a mark before its time.
+- If there are more rows, entrusted ones aside, beyond one for each holder and item than there is room for marks, the
+  one with the earliest moment in the world becomes own and joins what is own there, until they fit. Of equal ones it is
+  the first in the table's order. The stats count each. Nothing else ends a mark before its time.
 
 **Which rows a leg takes.** The legs are put in one order first: giver, item, own or taken, taker. Legs alike in all
 four are added up. Then each takes from the rows it means, the mark own before others and those by the person's number.
 So the order in which the caller names them makes no difference. The whole outcome, with its marks joined, is worked out
 before anything is written, and the deed is written with it or not at all.
 
-**No refusal comes from a mark *taken*.** What is entrusted has ordinary rows (slice/trade-and-jobs). The exchange's
-lines for stacks, those a join keeps to, what is kept back for newcomers and the reader's all count pairs of holder and
-item, whatever marks they have. The reader holds the rows beyond that against `capacity.marks`, and refuses two alike in
-holder, item and mark. Rows for further marks have room of their own in the table, `capacity.marks`. An exchange never
-asks whether it is there, as the earliest mark gives way. The room it works in is one for all legs: as many rows as the
-table can have, and one more for each leg, as a leg splits one row at most. The earliest marks give way after that, on
-the outcome.
+**No refusal comes from a mark *taken*.** What is entrusted has ordinary rows, one for each holder, item and job
+(slice/trade-and-jobs). They are left out of the pairs below and of the room for marks, and are added to the pairs'
+number wherever that is held against a line. The exchange's lines for stacks, those a join keeps to, what is kept back
+for newcomers and the reader's all count pairs of holder and item, whatever marks they have. The reader holds the rows
+beyond that against `capacity.marks`, and refuses two alike in holder, item and mark. Rows for further marks have room
+of their own in the table, `capacity.marks`. An exchange never asks whether it is there, as the earliest mark gives way.
+The room it works in is one for all legs: as many rows as the table can have, and one more for each leg, as a leg splits
+one row at most. The earliest marks give way after that, on the outcome.
 
 ## Whose a thing seems to be
 

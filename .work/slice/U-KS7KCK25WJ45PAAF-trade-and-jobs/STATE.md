@@ -47,7 +47,9 @@ Out:
 - Slice/use-and-ask's four checks and its one refusal hold for everything a player asks for here.
 
 ## Next
-DESIGN.md goes to a review.
+Designed and reviewed (2026-12-27): twelve findings and four after them, all taken, and the last look found it sound.
+Built once milestone/horde is finished and slices goods, reasons, word-of-mouth and use-and-ask are on main. DESIGN.md's
+steps come in their order; needs-of-characters needs only goods and reasons.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
