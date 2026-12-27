@@ -32,10 +32,11 @@ Out:
 - After each step the readers not yet moved go on with the old store (the design's table in section 8).
 
 ## Next
-Step 4 is built (89820af8a) and with the reviewer (`briefs/squares-step4-review.md` on the shelf). Then task/square-table's mends are taken in, and 5a.
+Step 4 (the gate) is built, reviewed and checked (c980c806f), and task/square-table with the hunters and doors is merged in (09a2ad38a). Now 5a, by `briefs/squares-step5a.md` on the shelf; then 5b and 5c. It goes into task/building-plans after 5c.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Step 4, 2026-12-27: 2483 tests of core and server, check and analysis pass at 99558f497; each test of the gate failed before its cure. The review found two high and two medium faults, the check closed three; the fourth was a promise about a second join of one player, which the step no longer makes (`briefs/squares-step4-review-astra.md`, `squares-step4-check-astra.md` on the shelf).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -45,3 +46,5 @@ Step 4 is built (89820af8a) and with the reviewer (`briefs/squares-step4-review.
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] backlog: to settle in this step: ChunkStore::sliver_block (task/rock-ground) reads the map square when a hunter strikes a sliver whose owner is gone, and counts on the square of a held chunk being ready. Once squares can leave the table, it answers None there and the hunter finds nothing to strike: keep the square as long as its chunks are held, or test that case.
+- [ ] backlog: a second join of one player may run out of patience: someone else takes the free slot while its squares are missing, and it then waits for a slot twice (108 ticks where the start allows 100). A host at half its rate isn't covered either. It takes 4 x players x P + K ticks and twice the slot's wait, or a slot kept for whoever waits for squares
+- [ ] decision: D-G7T6KRHCL4YTRXLC gets the new ground's part: a seat is held for whoever waits for squares or for a slot held back, and the desk gets a slot while more are free than seats are held; on the old ground any held seat refuses it
