@@ -9,7 +9,8 @@ figure is reckoned.
 
 1. **Something asks, and then they weigh.** Seven things can make a person weigh anew. At all other times no rule runs.
 2. **Turns go by game time, one person at a time.** So a tick, an hour and a restart give the same rows.
-3. **The heaviest reason wins** and sends the person on an errand. The row keeps the reason, and the deed behind it.
+3. **The heaviest reason wins.** It sends the person on an errand, or sets one of their numbers, which can keep them
+   from a step for days. The row keeps the reason, and the deed behind it.
 4. **People know what they carry, what lies where they stand, and what happened to themselves.** Nothing else reaches a
    rule. What others tell comes with slice 5.
 5. **Waiting is for something a rule can see.** It ends the moment that is there, or in vain, and that is a deed.
@@ -25,17 +26,23 @@ At one millisecond the order is this, and within a line by the persons' numbers:
 | | Event | |
 |---|---|---|
 | 1 | a trip: a new way, an arrival, held, given up | one-day's |
-| 2 | what they do at a stop, and a wait that is fulfilled | "Errands", "Waiting" |
-| 3 | a need reaches a level | "Numbers" |
-| 4 | a wait is over | so a load that comes on the last millisecond is in time |
-| 5 | an hour of the day: a step, or the daily rules | |
-| 6 | one turn | "A turn" |
+| 2 | a need reaches a level | "Numbers" |
+| 3 | a wait is over | so a load that comes on the last millisecond is in time |
+| 4 | an hour of the day: a step, or the daily rules | |
+| 5 | one turn | "A turn" |
+
+**Whoever is ready tries at once.** A stop or a wait is *ready* when somebody comes to it, and when goods change that it
+looks at. After every line of the table all that are ready try, the lowest number first. An exchange that succeeds makes
+every stop and wait ready again that looks at those goods, lower numbers too, and the lowest is next again. One that is
+refused makes nobody ready. So a load that is brought, seen and taken on one millisecond goes by the numbers, wherever
+the call ends. A wait that is over isn't opened again. `advance` never returns while somebody is ready, and what a
+player's exchange or the ground makes ready is tried first in the next call, at its `from_ms`.
 
 Each row's next event is worked out when the row changes and kept beside the rows, unsaved. A tick looks through 64
-times and mostly finds nothing. A player's exchange and a change of ground come between two calls, as in one-day.
+times and mostly finds nothing.
 
-**It comes to an end.** An errand has at most eight stops, a step has one errand or one wait, and turns are at least a
-millisecond apart. So only so much can happen at one moment.
+**It comes to an end.** A stop is done once and a wait is fulfilled once. An errand has at most eight stops, only a turn
+or an hour begins one, and turns are at least a millisecond apart. So only so much can happen at one moment.
 
 ## A turn
 
@@ -46,34 +53,44 @@ millisecond apart. So only so much can happen at one moment.
 | `step` | the hour of a step that has a rule has come | none |
 | `daily` | the hour of the daily rules has come | none |
 | `arrived` | they came to the spot of a step that says `looks` | none |
-| `need` | one of their needs reached one of its levels | none: the reason names the need |
+| `need` | one of their needs reached one of its levels: a bit for each need and level, 16 in all | none: the reason names the need |
 | `no_way` | they gave up a trip of their day | "no way through", with the place |
 | `in_vain` | what they waited for in a step didn't come | content's for that wait |
 | `failed` | an errand ended before its last stop was done | that of the stop where it ended |
 
-The row keeps since when it has been asked, by the first bit that was set, and a deed for each of the last three. If one
-of those is asked again before the turn, the later deed stays.
+The row has a deed for each of the last three. If one of those is asked again before the turn, the later deed stays.
 
-**Whose turn it is.** Whoever has been asked longest, and of two alike the lower number. Between two turns lie
-`turn_every_ms` of game time, content's, at least 1. The moment of the last turn is saved. So a turn comes at a moment
-that doesn't depend on how often the step is called.
+**Whose turn it is.** Whoever is asked while no bit of theirs is set gets the next number of a count that only rises.
+The lowest number has the turn, and further asks before it keep the place. So whoever is asked again by their own turn
+stands behind all who were waiting. The count is saved, and each row's number.
 
-This takes the place of the `choices_per_tick` that the milestone's page had. A count for each tick gives a run by hours
-other rows than one by ticks, and the long runs would then test another game than the one played. It still bounds a
-tick: with 100 ms, a factor of 8 and 30 ticks a second there are at most 3 turns in one, and 64 persons who are asked at
-once have all had theirs after 6.4 s of game time, 0.8 s on the clock.
+Between two turns lie `turn_every_ms` of game time, content's, at least 1. The moment of the last turn is saved. So a
+turn comes at a moment that doesn't depend on how often the step is called.
 
-The loader wants `capacity.persons × turn_every_ms` to be at most a game minute, and the hours of a role's day at least
-a minute apart, the daily one among them. So everybody has had their turn before the next hour can ask.
+This takes the place of the count for each tick that the milestone's page had. Such a count gives a run by hours other
+rows than one by ticks, and the long runs would then test another game than the one played. It still bounds a tick: with
+100 ms, a factor of 8 and 30 ticks a second there are at most 3 turns in one, and 64 persons who are asked at once have
+all had theirs after 6.4 s of game time, 0.8 s on the clock.
+
+The loader wants `capacity.persons × turn_every_ms` to be *less* than the shortest gap between two hours that can ask:
+any two of a role's steps, over midnight and from the last day of the cycle to the first too, and the daily hour with
+each of them. So everybody has had their turn before their next hour.
 
 **What happens in it,** in this order:
 1. *Daily:* each number with a daily rule gets its new value. All of these rules read the numbers as they were before.
-2. *Step:* its rule is asked. Yes, and it is taken up. No, and they stay with the step they have. If content gives a
-   reason for the no, that becomes the why, unless they are on an errand.
-3. *Reasons:* of the role's reasons, those are weighed that name one of the things that asked. Each gives a whole
-   number. The largest wins, and of equal ones the first in content's list. 0 or less is no.
-4. The winner sends them on its errand if it weighs *more* than the errand they are on. The errand of a step weighs 0.
-   Otherwise everything stays as it is. All bits are cleared either way, and nothing is weighed later on that account.
+2. *Step:* its rule is asked. Yes, and it is taken up. No, and they stay with the step they have.
+3. *Reasons:* those of the role's are weighed whose ask is among the bits. Each gives a whole number. The largest is the
+   candidate, and of equal ones the first in content's list. 0 or less is no.
+4. The candidate wins if it weighs *more* than the errand they are on. The errand of a step weighs 0, and so does none.
+   Winning ends that errand, sets the numbers the reason sets, and begins its own errand, if it has one.
+5. All bits are cleared, and nothing is weighed later on their account. A candidate that didn't win changes nothing.
+
+**A reason** names one ask, and what it does: an errand, numbers it sets, or both. At `need` it names the need and the
+level, and at `in_vain` and `failed` it may name the deed's kind. As it has one ask, its cause is that ask's deed or
+none, whatever else asked in the same turn. Content that wants one answer to two asks writes two reasons.
+
+**Setting a number** is how something lasts longer than an errand. A reason sets `stays_away` to 3, a daily rule takes
+one off each day, and the step's rule is `person.numbers.stays_away == 0`. Needs can't be set.
 
 **A reason wins once between two hours of the day.** A bit for each of the role's reasons says which have won, and the
 next hour whose step comes up clears them, taken up or not. Otherwise an errand that fails at once would send the same
@@ -81,12 +98,15 @@ person off again at every turn. Its second-best reason may win the next time: se
 
 ## The why
 
-The row has a reason's number, the deed or none, since when, and until when it is told. It is written by the winner of a
-turn and by a refused step that has a reason. A new one replaces it. It is told while the errand lasts, and for
-content's `told_for` after it began. So somebody who is back at their counter in the afternoon can still say why the
-morning went otherwise. A step's own errand, and a day that goes as planned, have no why.
+The row has a reason's key number, the deed or none, since when, and until when it is told. Two things write it: a
+reason that wins, and a step's no for which content has a reason. The second only does if they are on no errand and no
+reason won in the same turn. A new one replaces it. It is told while the errand lasts, and for content's `told_for`
+after it began. So somebody who is back at their counter in the afternoon can still say why the morning went otherwise.
+A step's own errand, and a day that goes as planned, have no why. A new step doesn't end one.
 
-What is told is content's text for the reason. A reason about a need names the need, so the why says which one it was.
+What is told is content's text for the reason. A reason about a need names the need, so the why says which one it was. A
+no has no deed: on the second day that somebody stays away the text says why, and not what happened. A deed that lasts
+as long as a number can come with slice 6, if play misses it.
 
 ## Numbers
 
@@ -97,19 +117,30 @@ What each person begins with is content's.
 - `per_day`, how much it grows in a game day, up to its most
 - up to four `levels`, each of which asks when it is reached from below
 
-The row keeps the value and since when it has had it. At a later moment it is the value and the whole part of the time
-since × `per_day` ÷ a day, no more than the most. When it is lowered, the part of a unit that has already grown is kept:
-`since` moves to when the last whole unit was reached. At its most nothing grows, and `since` is the moment it is
-lowered. So nothing is lost or won by looking often. Four of the 16 may be needs.
+Four of the 16 may be needs. The row keeps each one's value and its *rest*, the part of a unit that has already grown,
+counted in units of one part in as many as a day has milliseconds. One moment in the row says as of when, for all four.
+Later the value is
+`value + (rest + ms × per_day) ÷ day_ms`, and the remainder is the new rest, all in whole numbers of
+128 bits. At its most a need has no rest and doesn't grow. A level is reached at the first whole millisecond at which
+the value is there, which is the same division rounded up. So nothing is lost or won by looking often.
+
+When one is lowered, all four are brought up to that moment first, and the rest stays. If a level lies above the new
+value, its bit is cleared: whoever ate before their turn isn't sent off hungry. If no other bit is set, there is no
+turn.
+
+**A cut brings the needs up to its moment** in what it writes. So a changed `per_day` counts from the load on, and never
+for what has already grown. Two rows are compared with their needs brought up to one moment.
 
 **Using up** one of a good lowers a need by what content says for it, down to its least. It goes through the exchange,
 by a way out of the world.
 
-**A daily rule** gives a number its new value, once a day at content's hour for all of them. The row keeps the number of
-the day it was last asked for. At a start, whoever has an earlier day there than the last time that hour came is asked
-now. So it is asked once in each day however a restart falls, and if content moves the hour it isn't asked twice on one
-day. In a new world, and for somebody new, the last time counts as done: they begin with content's numbers. A daily rule
-can't be on a need. What it gives beyond the number's bounds is cut to them and counted in the stats.
+**A daily rule** gives a number its new value, once a day at content's hour for all of them. The row keeps the day whose
+hour last came for it, written as the hour comes and not at the turn. So a turn after midnight still counts for the day
+before. An hour comes for somebody only if its day is later than that one. At a start, whoever has an earlier day than
+the last time that hour came is asked now, and a turn that was still to come is still to come. So it is asked once in
+each day, however a restart falls and wherever content moves the hour. In a new world, and for somebody new, the last
+time counts as done: they begin with content's numbers. A daily rule can't be on a need. What it gives beyond the
+number's bounds is cut to them and counted in the stats.
 
 **A wish** is such a number: 1, 2, 3 are wishes in content's own list, and the rule says which it is from now on.
 `person.numbers.wish == 1 && person.goods.token >= 60 ? 2 : person.numbers.wish`
@@ -121,19 +152,31 @@ A step of the day may have, besides one-day's hour, days and spot:
 - `looks`: arriving at its spot asks
 - one of two: an `errand` that it sends them on, or something it `waits` for
 
-A role needs a step without a rule, and the loader refuses one that has none.
+A role needs a step without a rule, and the loader refuses one that has none. A single day of its cycle may have only
+one with a rule.
 
-**Which step the clock is held against.** The row keeps the step they have and the step last asked about. Both are
-written when an hour comes: at a step without a rule both, at one with a rule only the second. At a start the second is
-held against the clock's step. If they differ, content has changed, and the clock's step is taken up or asks. If not,
-nothing happens. So a no stays a no over a restart, and a turn that was still to come is still to come, as its bit is
-saved. A role with one step has nothing to compare, and is asked at its next hour.
+**Which step the clock is held against.** Each time a step comes is a day and the step's place in it, and those have one
+order, as content can't change the order of steps under a save. The row keeps the step they have, and the *last that
+came*, written as its hour comes. A step comes for somebody only if it is later than that. At a start with the hours as
+they now are:
 
-**Somebody new** gets the last step without a rule whose hour has come. The clock's step counts as asked.
+| | |
+|---|---|
+| a step's turn is still to come, and its hour has come by the new hours too | it is still to come |
+| the same, and by the new hours it hasn't | the bit is cleared, and the last that came is the one before it. It asks at its new hour |
+| the same, and by the new hours a later step has come | the later one comes now, and the bit is for that one, or cleared if that has no rule |
+| nothing is to come, and the clock's step is later than the last that came | it comes now: it is taken up, or asks |
+| the clock's step is the last that came, or an earlier one | nothing: a no stays a no, and whoever took up a step whose hour has moved back stays with it |
 
-**A step's wait** begins when they stand at its spot and are on no errand. **A step's errand** begins as the step is
-taken up, wherever they are, or after the errand they are on. Each begins once for each time the step is taken up. If a
-reason breaks it off, it isn't begun again.
+**Somebody new** gets the last step without a rule whose hour has come. The clock's step counts as come.
+
+**What a step sends them to do** is kept in the row as one of four: *none*, *to come*, *under way*, *spent*. Taking up a
+step sets *to come*, or *none* if it has neither errand nor wait. Only what is to come can begin. A wait begins when
+they stand at the step's spot and are on no errand, also if they stood there already. An errand begins as the step is
+taken up, wherever they are, or right after the errand they are on. It is spent once it is over, in whatever way, and
+before the day goes on. So nothing of a step happens twice, and nothing is left out that another errand held up. If a
+reason breaks a wait off before `by`, it is spent too, and nothing was in vain. If content no longer has it at a start,
+it is spent.
 
 ## Errands
 
@@ -145,7 +188,7 @@ long to try at most, and what follows if it fails: the `next` stop or the `end`.
 | `fetch` an item, at least and at most so many | they have been given it by the spot |
 | `bring` the same | they have given it to the spot |
 | `use` an item, at least and at most so many | it is used up, from what they carry |
-| `wait` for a rule, or with none | the rule says yes. Without one, when the time is over |
+| `wait` for a rule, or with none | the rule says yes. Without one, when the time is over, and with no time at once |
 
 - **How many.** As many as there are up to the most, and as fit by size: a good that adds room counts by its size alone.
   If that is less than the least, or the exchange refuses it, the stop isn't done yet.
@@ -154,7 +197,9 @@ long to try at most, and what follows if it fails: the `next` stop or the `end`.
 - **It fails** when the time is over, or when they give up the way there. Either writes a deed. At `next` they go on. At
   `end` the errand is over, and `failed` asks with that deed. At the last stop `next` is refused by the loader.
 - *Going to a spot* is waiting without a rule for no time.
-- **After the last stop** they go on with the step they have, by one-day's table for taking up a step. Nothing is asked.
+- **After the last stop, or where it ends,** they go on with the step they have, by one-day's table for taking up a
+  step. It starts from where they are and what their last trip was for, and an errand's trips are in the same fields as
+  the day's. Nothing is asked.
 - **The hours go on meanwhile.** A step is taken up, or asks, at its own time. Only the walking waits.
 - **A heavier reason ends an errand** where it is. What they carry they keep. Nothing resumes it.
 
@@ -169,9 +214,12 @@ are the person's own.
 A step's wait has a rule, an hour `by`, and the kind of deed it is when it ends in vain. The moment is written as the
 step is taken up: the first `by` after the step's hour.
 
-- The rule is asked as they arrive and whenever goods at the spot change. On yes the wait is over, and nothing follows.
-- In vain it is at `by`, if they stand there. Whoever comes later, or comes back from an errand later, has the rule
-  asked once. On no it is in vain at that moment. So nobody knows of a missing load before they have looked.
+- The rule is asked as it begins and whenever goods change at the spot or on themselves. On yes the wait is over, and
+  nothing follows.
+- **A wait's rule reads goods and nothing else,** at a stop too: their own and those where they stand. So it can't
+  become true without something that asks it. The loader refuses any other name in it.
+- In vain it is at `by`, if they stand there. Whoever only comes there later, from an errand they were already on, has
+  the rule asked once. On no it is in vain at that moment. So nobody knows of a missing load before they have looked.
 - If the next step is taken up before `by`, the wait is dropped, and nothing was in vain.
 
 ## Deeds
@@ -191,24 +239,24 @@ names. A deed that a later one came from isn't kept by that.
 
 ## What a rule may read
 
-Three envelopes:
+Four envelopes:
 
 | Envelope | Gives | If it fails |
 |---|---|---|
-| `Willing`: a step's rule, and a wait's | bool | false |
+| `Willing`: a step's rule | bool | false |
+| `There`: a wait's | bool | false |
 | `Weighing`: a reason's | int | 0 |
 | `Daily`: a number's | int | the number stays |
 
 | Name | What | Who may read it |
 |---|---|---|
-| `person.numbers.*` | content's numbers, as they are now | all |
 | `person.goods.*` | how many they carry | all |
 | `here.goods.*` | how many lie at the spot they stand at, 0 on the way | all |
-| `day.of_cycle`, `day.minute` | the day, from 1, and the minute of it | all |
-| `chance` | 0 to 99, from the world's secret seed, the person's number and the moment | `Weighing`, `Daily` and a step's rule |
-| `asked.step`, `.arrived`, `.need`, `.no_way`, `.in_vain`, `.failed` | what asked, as truth values | `Weighing` |
+| `person.numbers.*` | content's numbers, as they are now | all but `There` |
+| `day.of_cycle`, `day.minute` | the day, from 1, and the minute of it | all but `There` |
+| `chance` | 0 to 99, from the world's secret seed, the person's number and the moment | all but `There` |
 
-- `chance` is worked out and never saved. It is whole numbers only. A wait doesn't read it, or it could be waited for.
+- `chance` is worked out and never saved. It is whole numbers only.
 - **Goods get short names in content.** `counted: { sack: 'mork.test.society:sack' }`, at most 16. An item's key has a
   colon and is no CEL name, and rules would otherwise be bound to one pack's prefix. With 16 numbers and twice 16 goods
   an envelope stays under the 64 names it may have.
@@ -228,34 +276,40 @@ All of it is in `society.json`, a local file of the server.
 | `uses`: item → need and by how much, and the way out | tuning |
 | `deed_kinds`, and the two with a job | keys structural |
 | `errands`: key → stops | keys, and each one's stops by count, order, spot and what is done, structural |
-| `reasons`: key → what asks (a need with its level), rule, errand or none, `told_for`, text | keys structural |
+| `reasons`: key → one ask (a need with its level, a deed's kind), rule, errand, the numbers it `sets`, `told_for`, text | keys structural |
 | a role's `reasons`, by order | structural, at most 16 |
 | a step's `rule`, `refused`, `looks`, `errand`, `waits` | tuning; the steps are structural as in one-day |
 | a person's `numbers` | new worlds only |
 
-The loader also refuses, by file, key and place: a name that isn't there, a reason that asks for nothing, a level
-outside its number, a least above a most, a stop at a spot that holds nothing for goods, a stop no way leads to from the
-role's spots or from another stop, and an errand without stops.
+A reason that a step's `refused` names has a text and `told_for` only.
+
+The loader also refuses, by file, key and place: a name that isn't there, a reason with an ask that does nothing, one
+that sets a need or a value outside its number, a level outside its number, a least above a most, a stop at a spot that
+holds nothing for goods, a stop no way leads to from the role's spots or from another stop, and an errand without stops.
 
 ## The save
 
-`FORMAT` rises. The section of the persons gets the moment of the last turn, and each row about 170 bytes more: 16
-numbers, four times for the needs, what asks and since when, three deeds, the step last asked about, the day of the
-daily rules, which reasons have won, the step's wait, the errand and the why. With one-day's fields that is within the
-256 the milestone reckons with. The deeds follow: next number, count, rows.
+`FORMAT` rises. The section of the persons gets the moment of the last turn and the count of asks, and each row about
+180 bytes more: 16 numbers, four rests and their moment, the bits that ask with the levels', their number in the count,
+three deeds, the last step that came with its day, what the step sends them to do, the day of the daily rules, which
+reasons have won, the step's wait, the errand and the why. With one-day's fields that is within the 256 the milestone
+reckons with. The deeds follow: next number, count, rows.
 
-The reader refuses, with the row and the field to raise or restore: a number outside its table or past its most, a
-need's `since`, a turn or a deed later than the moment the rows were stepped to, a bit nothing in content has, a stop
-past the errand's last, a reason that isn't the role's, and two deeds of one number. A cause that is gone is no fault.
-If content has lowered a number's most, the value is cut to it at the load and the log says so, as bounds are tuning.
+The reader refuses, with the row and the field to raise or restore: a number outside its table, a rest of a unit or
+more, a moment of the needs, a turn or a deed later than the one the rows were stepped to, two rows with one number in
+the count, a bit nothing in content has, a stop past the errand's last, a why whose reason content doesn't have, and two
+deeds of one number. A why of another role's reason is no fault, as people can change their work later on. Nor is a
+cause that is gone. If content has lowered a number's most, the value is cut to it at the load and the log says so, as
+bounds are tuning.
 
 ## The long run
 
 `server/src/society/long_run.rs`, in tests only: content, rows, ways without a world, and `advance` once a game hour. It
 can bar a piece of a way and take goods away at a moment, which is how a pair of runs is made to differ in one thing.
 
-**The log** is a trait with one method for each thing that happens: a turn with who asked, each weight and what won; a
-deed; an exchange; a stop done or failed. The server's does nothing and costs nothing. The test's writes all of it down.
+**The log** is a trait with one method for each thing that happens: a turn with who asked, each weight, what won, its
+deed and the step it was in; a step taken up or refused; a deed; an exchange; a stop done or failed. The server's does
+nothing and costs nothing. The test's writes all of it down.
 
 | What | Reckoned |
 |---|---|
@@ -284,25 +338,32 @@ who brings sacks to the shelf each morning, a keeper who waits for them until no
 
 | Test | Disproved by |
 |---|---|
-| **The pair:** the carrier's shelf is empty at the start of one run | a difference before the load is due; a keeper who does the same in both; a why without the deed, or with one that isn't theirs; anybody else whose day changed without a reason in the log |
+| **The pair:** the carrier's shelf is empty at the start of one run | before the wait is over, a decision of anybody but the carrier that differs. After it, a keeper with the load who doesn't keep the planned step; one without it who does anything but the errand the test names; a why whose deed isn't that keeper's own "it wasn't there" of that day; anybody else whose day changed without a reason in the log |
 | The same with the carrier's way barred, and with the load coming one millisecond before noon, at noon and one after | in vain at noon exactly, or not one after |
+| Bringing, seeing and taking at one millisecond, by three persons in all six orders of their numbers, the bringing begun by a trip's end and by a turn, with a cut there | another outcome than the one the test lists for that order; one that depends on the cut |
 | Thirty days by ticks of 267 ms, by odd spans drawn anew, by hours, and cut and read at 200 drawn moments | any bit of a row, a deed or the log that differs |
-| Everybody asked at one moment, with the lowest number asked again at once | somebody whose turn comes later than persons × `turn_every_ms`, or out of order |
-| Every why and errand of thirty days against the log | a reason that didn't win there, a deed the log doesn't have, an errand without either |
-| A need by a second account of the test's own, in fractions, lowered at drawn moments a million times over | a value that is ever another one |
-| A need with nothing to use up: at each level and at its most | no break at a level, a break without one, a why that names another need |
-| A step with a rule, yes and no; as the only one; under an errand; with a restart at each millisecond between its hour and its turn, and right after | asked twice or not at all, a refused step taken up |
-| An errand of three stops with a restart at each stop, on each way, and in each wait; each stop failing with `next` and with `end`; a heavier, an equal and a lighter reason during each | a stop left out or twice, a time that begins anew, an errand resumed, a lighter one that wins |
+| Everybody asked at one moment, at the tightest gap the loader allows. The first fails at once and is asked again, and the last has a step with a rule | a turn later than persons × `turn_every_ms`, or out of order; the last one's step not asked before the next hour. A gap one millisecond tighter that loads |
+| Every why of thirty days against the *decision* in the log that wrote it | another reason, deed or moment than that decision's; a decision with the deed of another ask. One turn with `failed` and `in_vain` at once is built for it |
+| A lighter and an equal reason during an errand | a why or a won bit that changed |
+| A need by a second account of the test's own, in fractions, at rates that don't divide a day, lowered at drawn moments a million times over, with `per_day` changed at a load | a value or the millisecond of a level that is ever another one |
+| Two needs, one long past its level: the other reaches one; both reach one on a millisecond; one is lowered before the turn; a restart between | a reason of the need that didn't ask, a break after it was lowered, a why that names the wrong one |
+| A step with a rule, yes and no; alone on one day of the cycle; under an errand; with a restart at each millisecond between its hour and its turn, and right after. Each with the hour moved both ways over the restart, and over midnight | asked twice or not at all for one day, a refused step taken up. A role with no step without a rule that loads |
+| An errand of three stops with a restart at each stop, on each way, and in each wait; each stop failing with `end`, and each but the last with `next`; a heavier reason during each; a step taken up and one refused meanwhile | another order of stops or another deadline than the test lists; an errand resumed; anybody who, after success, `end` or giving up, isn't on the way to the spot of the step they have, or there. `next` at the last stop that loads |
+| A step's errand held up by another, and one that is over, both at the same spot, with a cut before and after each change | the first left out, the second begun again |
+| A wait fulfilled by goods on themselves only, and one begun where they already stand | in vain |
 | An errand that fails at once, and is the only answer to `failed` | more than one start of it before the next hour |
 | Two who fetch the last loaf on one millisecond | both have it, or the higher number has |
-| The daily rule with a restart before, at and after its hour, and with the hour moved over the restart both ways | asked twice in one day, or not at all |
-| A wish reached; one that can't be reached any more; a pair of runs that differ in one good | a wish that changes in the run where it can still be reached, or stays in the other |
+| A reason that sets a number to 3, with a daily rule that takes one off | a step refused on other than the days the test lists, over a restart on each of them |
+| The daily rule with a restart before, at and after its hour and its turn, with the hour moved both ways, and a turn after midnight | asked twice for one day, or not at all |
+| A wish reached; one that can still be reached; one that can't be any more. Each again after a restart | another wish than the one the test lists for that case |
 | The deeds' table at the least the loader allows, for thirty days | a named deed that is gone |
 | The section with each of the reader's refusals | a save that loads, or a refusal without row and field |
 
-**Planted faults,** each of which must turn a test red: turns counted by the call and not by time; the remainder of a
-need dropped when it is lowered; the hour before the deadline at one millisecond; `won` never cleared; a step asked
-about written only when it is taken up; `here.goods` read at the spot they are bound for.
+**Planted faults,** each of which must turn a test red: turns counted by the call and not by time; an ask by one's own
+turn put before the others; the rest of a need dropped when it is lowered; the hour before the deadline at one
+millisecond; an exchange that makes only higher numbers ready; `won` never cleared; the last step that came written only
+when it is taken up; the daily day written at the turn; a spent errand begun again; `here.goods` read at the spot they
+are bound for; the why written by a candidate that didn't win.
 
 **No heap:** `advance` with a turn, an errand and a deed, under the counting allocator.
 
@@ -324,7 +385,7 @@ Each is one merge that builds and passes.
 
 ## What it asks of others
 
-- *The milestone's page and plan:* turns by game time in place of `choices_per_tick`, and which deeds go first.
+- *The milestone's page and plan:* turns by game time in place of a count for each tick, and which deeds go first.
 - *One-day:* `society::step` for one row stays, and is called by `advance`. Its section says that the second step of the
   row is held against the clock from here on.
 - *Goods:* the list of whose goods changed has every holder, and not only persons whose hand did.
