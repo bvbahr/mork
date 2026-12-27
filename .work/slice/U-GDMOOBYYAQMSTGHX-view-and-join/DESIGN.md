@@ -552,8 +552,9 @@ after the keep, so that a player stepping through several offers rejoins once. M
   and a scripted client already leaves and rejoins a server on one core
   (`server/tests/scenarios/walk.rs#rejoin_inside_the_wall_and_stand_on_its_column`).
 - The server keeps the character by the player's key (`server/src/characters.rs`): its position, facing and kit,
-  kept at the leave (`server/src/sim.rs#take_asks`). A join that arrives before the seat is free waits in
-  `sim.rs#admit` until the old session's answers drain, so the new client is never `Replaced`.
+  kept at the leave (`server/src/sim.rs#vacate_seat`). The departure is whole on the tick that sees it, and an answer
+  still being made holds up its own slot, not the seat (D-G7T6KRHCL4YTRXLC). After an orderly end the server has heard
+  the departure before the next join, so the new client is never `Replaced`.
 - The content stage finds the server's content still held (`held_content_matches`, origin the server) and the
   server's key pinned, so there is no fetch and no question. The plan runs again on the player's new view distance,
   with the allowance as before, since the old session block is freed first.
