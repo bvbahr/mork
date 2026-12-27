@@ -29,11 +29,8 @@ Out: how the ground looks, how a body moves on it, and the planned buildings the
 
 
 ## Next
-On task/hordes-on-facets (18ca858d7, from 56692f89b of task/building-plans) the zombies come out where they should, and the pass misses its 0.5 ms on the reference machine in all four cases. The limit stays. The cure is designed and reviewed twice: hordes-on-facets-cost.md among the shelf's briefs. In order:
-1. A bench case that times each kind of work by itself (being built); its run on the reference machine sets the constants. If the dearest single build does not fit a tick, the design fails and is thought over.
-2. The pass's own cost and the held spot, with the tests of the design. Then a review, one fix round, and the four cases on the reference machine again.
-3. The diff goes to mork-looks-2, whose branch it lands with.
-4. After that, as a unit of its own: the far zombies' turns charge the same wrong weights (the shelf's new-ground/before-main.md).
+Built, reviewed and timed: task/hordes-on-facets at 3e226a011. mork-looks-2 takes it into task/building-plans, the branch it lands with. When it is in, this unit is harvested and closed.
+The far zombies' turns still charge the old weights: B-2CS5FBT3EPCWPOAA, before the new ground comes to main.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -41,6 +38,8 @@ On task/hordes-on-facets (18ca858d7, from 56692f89b of task/building-plans) the 
 - A zombie spot costs at most 144 reads: on one axis a body touches two chunks or three plant columns, never both.
 - 18ca858d7, after the review's fix round: 2991 passed, 37 skipped, check and analysis pass. astra's verification has nothing left at medium or above; two low findings are B-3P42CESST6RENIXA.
 - The reference machine, 18ca858d7, 2026-12-27, others at 0.1 % of its CPU, 2000 ticks a case, p99 of 0.5 ms allowed: facets_most_placed 0.681, facets_steep 0.641, facets_cold_chunks 3.500 (24 chunks with houses in the median tick), facets_mixed 2.300 (its median is 0.958, the tail not explained yet). The seven older cases hold, the dearest at 0.123.
+- 3e226a011, with the pass's own cost and the try held over ticks: 3014 passed, 37 skipped at 7733fa940; the commit after it changes only the bench, which was run again with check and analysis. A horde of 60 comes out over a cold town in 14 ticks. astra's review found two medium and one low; all three are settled in its verification.
+- The reference machine, 3e226a011, 2026-12-27, two runs, others at 0.0 and 0.1 % of its CPU, 2000 ticks a case, p99 of 0.5 ms allowed: facets_most_placed 0.215 and 0.185, facets_steep 0.198 and 0.176, facets_cold_chunks 0.328 and 0.329, facets_mixed 0.241 and 0.219. The dearest older case is 0.135 and 0.185. The lines: hordes-on-facets-final-rob1.txt among the shelf's briefs.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
