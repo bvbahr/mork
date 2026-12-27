@@ -224,6 +224,8 @@ queue=()
 sources=()
 while IFS= read -r path; do
     case $path in
+        # Records and what units keep beside them are no code of the build, a probe's source included.
+        .work/*) ;;
         */tests/*.rs | tests/*.rs | client/src/*_test*.c) whole[$path]=1 queue+=("$path") ;;
         src/*.rs | */src/*.rs) sources+=("$path") ;;
     esac

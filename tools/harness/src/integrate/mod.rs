@@ -1,12 +1,14 @@
-//! What scripts/integrate.sh asks of the harness: the lead's steps after a merge on main are run in a
-//! line by the script, and every reading of structured data or judgement in them is made here. The
-//! project log's records (log.rs), what a checkout's changes are (tree.rs), what may be pruned of the
-//! integrated branch (prune.rs), its tips and the checkpoint of the run (tips.rs), and the CI run's
-//! state. The commands run git in the folder they are run in, the repository, and every git they run,
+//! What scripts/integrate.sh and scripts/main-runs.sh ask of the harness: the lead's steps after a
+//! merge on main are run in a line by the script, and every reading of structured data or judgement in
+//! them is made here. The project log's records (log.rs), what a checkout's changes are (tree.rs),
+//! whether the merge's code passed (gate.rs), what may be pruned of the integrated branch (prune.rs),
+//! its tips and the checkpoint of the run (tips.rs), and main's CI runs (`main_runs.rs`). The commands run git in the folder they are run in, the repository, and every git they run,
 //! here and in the script, is the checkout's own (`identity::git`; the script clears the same
 //! variables).
 
+mod gate;
 mod log;
+mod main_runs;
 mod prune;
 mod tips;
 mod tree;
@@ -20,10 +22,8 @@ use std::process::Stdio;
 use crate::identity::git;
 use crate::{Done, Exit};
 
-/// What `ci-verdict` exits with while the run has not finished, and once it finished without success (it
-/// prints `<run> <outcome>` then, which the log record carries).
-const CI_PENDING: u8 = 3;
-const CI_RED: u8 = 4;
+/// What `main-runs` exits with while a run has not ended or a code commit has none.
+const RUNS_WAITING: u8 = 3;
 
 const NAMELESS_FIX: &str = "a review fix names the review and the finding it repairs: --review-fix <review>:<finding>";
 
@@ -105,11 +105,7 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
         ["cadence", file, mode_word, unit, commit, fix] => {
             let text = fs::read_to_string(file)?;
             let state = cadence_in(&git_out, &text, mode(mode_word)?, unit, commit, fix).map_err(fail)?;
-            let logged = match (state.logged, state.red) {
-                (false, _) => "no",
-                (true, false) => "yes",
-                (true, true) => "red",
-            };
+            let logged = if state.logged { "yes" } else { "no" };
             Ok(writeln!(out, "{logged} {} {}", state.count, state.review)?)
         }
         ["review-due", mode_word, count, review] => {
@@ -130,11 +126,18 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
             let written = log::insert(&fs::read_to_string(path)?, date, &fs::read_to_string(saved)?).map_err(fail)?;
             replace(Path::new(path), &written)
         }
-        ["reuse", merge, runs] => match reuse_in(&git_text, merge, runs) {
-            Ok(found) => Ok(writeln!(out, "{found}")?),
-            Err(why) => Err(fail(why)),
-        },
-        ["ancestry", integration, published] => ancestry_in(&git_out, integration, published).map_err(fail),
+        ["reuse", merge, runs] => Ok(writeln!(out, "{}", gate::reuse(&git_out, merge, runs).map_err(fail)?)?),
+        ["gated", merge, notes] => {
+            let passed = gate::notes(Path::new(notes))?;
+            Ok(writeln!(out, "{}", gate::gated(&git_out, merge, &passed).map_err(fail)?)?)
+        }
+        ["review-time", file] => {
+            Ok(writeln!(out, "{}", review_time(&git_out, &fs::read_to_string(file)?).map_err(fail)?)?)
+        }
+        ["main-runs", file, tip, limit, runs, dispatched] => main_runs_said(file, tip, limit, (runs, dispatched), out),
+        ["ancestry", integration, published, remote] => {
+            ancestry_in(&git_out, integration, published, remote).map_err(fail)
+        }
         ["tip", file, short, unit, branch, mode_word] => {
             let recorded = if Path::new(file).exists() { Some(fs::read_to_string(file)?) } else { None };
             let tip =
@@ -183,7 +186,6 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
                 _ => Err(Exit::status(1)),
             }
         }
-        ["ci-verdict", line] => ci_verdict(line, out),
         ["integrated", integration, tip] => {
             // A squash: merging the tip into the integration commit's parent is clean and gives the
             // integration commit's own tree. A tip that is the parent's own, or any ancestor, merges to
@@ -200,21 +202,19 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
     }
 }
 
-/// `gh`'s line of a CI run, `<run> <status> <conclusion>`, as the script's answer and status.
-fn ci_verdict(line: &str, out: &mut dyn Write) -> Done {
-    let mut fields = line.split_whitespace();
-    let (run, status, conclusion) = (fields.next(), fields.next(), fields.next().unwrap_or(""));
-    match (run, status) {
-        (Some(run), Some("completed")) if conclusion == "success" => Ok(writeln!(out, "{run}")?),
-        (Some(run), Some("completed")) => {
-            // The record's outcome word: gh's own conclusion, or `unknown` when it has none.
-            let known =
-                !conclusion.is_empty() && conclusion.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'_');
-            writeln!(out, "{run} {}", if known { conclusion } else { "unknown" })?;
-            Err(Exit::status(CI_RED))
-        }
-        _ => Err(Exit::status(CI_PENDING)),
+/// `main-runs`: the runs and code commits there is something to say of, a line each, and status 3 when
+/// any is still to come.
+fn main_runs_said(file: &str, tip: &str, limit: &str, runs: (&str, &str), out: &mut dyn Write) -> Done {
+    let limit = limit.parse().map_err(|_| Exit::usage())?;
+    let text = fs::read_to_string(file)?;
+    let (review, report) = main_runs_in(&git_out, &text, tip, limit, runs).map_err(fail)?;
+    for line in &report.lines {
+        writeln!(out, "main-runs: {line}")?;
     }
+    if report.lines.is_empty() {
+        writeln!(out, "main-runs: every run since the review at {review} is green, and every code commit has one")?;
+    }
+    if report.waiting { Err(Exit::status(RUNS_WAITING)) } else { Ok(()) }
 }
 
 /// A merge judged against the log and main's history, which git answers for: the log's last reset names
@@ -229,41 +229,89 @@ fn cadence_in(
     commit: &str,
     fix: &str,
 ) -> Result<log::Cadence, String> {
+    // Said before anything is pushed: the record is added as one line after the log's last, which a last
+    // line without its newline does not allow (log.rs, `insert`).
+    if !text.ends_with('\n') {
+        return Err("the project log's last line has no newline, so no record can be added after it: end it, then \
+                    run again"
+            .to_owned());
+    }
+    let full = reviewed(git, text)?;
+    let merge = placed(git, commit, "the merge")?;
+    let code = code_from(git, &full, &format!("{merge}^"))?;
+    log::cadence(text, mode, unit, commit, fix, &code)
+}
+
+/// What git printed, its last newline off; none when it failed.
+fn said(git: &dyn Fn(&[&str]) -> Option<Vec<u8>>, args: &[&str]) -> Option<String> {
+    git(args).map(|bytes| String::from_utf8_lossy(&bytes).trim_end().to_owned())
+}
+
+/// The commit a hex run names. A hex run that a branch or tag of that name resolves elsewhere names none:
+/// what git resolves has to start with the hex the log or the caller gave.
+fn placed(git: &dyn Fn(&[&str]) -> Option<Vec<u8>>, hex: &str, what: &str) -> Result<String, String> {
+    let full = said(git, &["rev-parse", "-q", "--verify", &format!("{hex}^{{commit}}")])
+        .ok_or_else(|| format!("{what} {hex} is no commit of this repository: nothing is counted from it"))?;
+    if full.starts_with(hex) {
+        Ok(full)
+    } else {
+        Err(format!("{what} {hex} resolves to {full}, which does not start with it: a branch or tag of that name?"))
+    }
+}
+
+/// The commit of the log's last reset record, whole.
+fn reviewed(git: &dyn Fn(&[&str]) -> Option<Vec<u8>>, text: &str) -> Result<String, String> {
     let reset =
         log::reset(text).map_err(|why| format!("the project log is not readable; fix it, then run again: {why}"))?;
-    let git_text = |args: &[&str]| git(args).map(|bytes| String::from_utf8_lossy(&bytes).trim_end().to_owned());
-    let review = &reset.review;
-    // A hex run that a branch or tag of that name resolves elsewhere names no commit: what git resolves has
-    // to start with the hex the log or the caller gave.
-    let placed = |hex: &str, what: &str| {
-        let full = git_text(&["rev-parse", "-q", "--verify", &format!("{hex}^{{commit}}")])
-            .ok_or_else(|| format!("{what} {hex} is no commit of this repository: nothing is counted from it"))?;
-        if full.starts_with(hex) {
-            Ok(full)
-        } else {
-            Err(format!("{what} {hex} resolves to {full}, which does not start with it: a branch or tag of that name?"))
-        }
-    };
-    let full = placed(review, "the review at")?;
-    let merge = placed(commit, "the merge")?;
-    let chain = git_text(&["rev-list", "--first-parent", &format!("{merge}^")])
+    placed(git, &reset.review, "the review at")
+}
+
+/// The code commits of `tip`'s first-parent history after the reviewed commit `review`, oldest first.
+fn code_from(git: &dyn Fn(&[&str]) -> Option<Vec<u8>>, review: &str, tip: &str) -> Result<Vec<log::Code>, String> {
+    let chain = said(git, &["rev-list", "--first-parent", tip])
         .ok_or_else(|| "git's history of main cannot be read".to_owned())?;
     let chain: Vec<&str> = chain.lines().collect();
     let paths_of = |commit: &str| git(&["diff", "--no-renames", "--name-only", "-z", &format!("{commit}^"), commit]);
     let unit_of = |commit: &str| {
-        let trailers = git_text(&["log", "-1", "--format=%(trailers:key=Work,valueonly)", commit]).unwrap_or_default();
+        let trailers = said(git, &["log", "-1", "--format=%(trailers:key=Work,valueonly)", commit]).unwrap_or_default();
         trailers.lines().map(str::trim).find(|unit| !unit.is_empty()).unwrap_or("<unit>").to_owned()
     };
-    let code = code_since(&chain, &full, &paths_of, &unit_of)?;
-    log::cadence(text, mode, unit, commit, fix, &code)
+    code_since(&chain, review, &paths_of, &unit_of)
 }
 
-/// What a first push of `integration` onto origin's `published` main would carry: the merge itself is one
+/// When the reviewed commit was made, in seconds since the epoch: no run of a later commit is older.
+fn review_time(git: &dyn Fn(&[&str]) -> Option<Vec<u8>>, text: &str) -> Result<String, String> {
+    let review = reviewed(git, text)?;
+    said(git, &["log", "-1", "--format=%ct", &review]).ok_or_else(|| format!("git cannot date the commit {review}"))
+}
+
+/// main's runs judged against the log's last review and the code commits up to `tip` after it; with the
+/// review's commit, short.
+fn main_runs_in(
+    git: &dyn Fn(&[&str]) -> Option<Vec<u8>>,
+    text: &str,
+    tip: &str,
+    limit: usize,
+    (runs, dispatched): (&str, &str),
+) -> Result<(String, main_runs::Report), String> {
+    let review = reviewed(git, text)?;
+    let code = code_from(git, &review, tip)?;
+    let old = |commit: &str| git(&["merge-base", "--is-ancestor", commit, &review]).is_some();
+    let report = main_runs::report(runs, dispatched, &code, limit, &old)?;
+    Ok((review[..review.len().min(8)].to_owned(), report))
+}
+
+/// What a first push of `integration` onto `remote`'s `published` main would carry: the merge itself is one
 /// commit with one parent (its tree is what was gated or logged, so a second parent would bring history
 /// nothing gated), and everything between `published` and that parent is single-parent commits that
 /// change `.work/` alone (an unpublished records update; a code commit there was never gated or counted
 /// by this run). The first commit that is neither is named. Git that cannot say refuses.
-fn ancestry_in(git: &dyn Fn(&[&str]) -> Option<Vec<u8>>, integration: &str, published: &str) -> Result<(), String> {
+fn ancestry_in(
+    git: &dyn Fn(&[&str]) -> Option<Vec<u8>>,
+    integration: &str,
+    published: &str,
+    remote: &str,
+) -> Result<(), String> {
     let text = |args: &[&str]| git(args).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
     let short = |commit: &str| commit[..commit.len().min(8)].to_owned();
     let parents = text(&["rev-list", "--parents", "-n1", integration])
@@ -277,7 +325,7 @@ fn ancestry_in(git: &dyn Fn(&[&str]) -> Option<Vec<u8>>, integration: &str, publ
         ));
     }
     let between = text(&["rev-list", "--parents", "--reverse", &format!("{published}..{integration}^")])
-        .ok_or_else(|| format!("git cannot list the commits between origin's main and {}", short(integration)))?;
+        .ok_or_else(|| format!("git cannot list the commits between {remote}'s main and {}", short(integration)))?;
     for line in between.lines() {
         let mut fields = line.split_whitespace();
         let Some(commit) = fields.next() else { continue };
@@ -297,7 +345,7 @@ fn ancestry_in(git: &dyn Fn(&[&str]) -> Option<Vec<u8>>, integration: &str, publ
         if let Some(path) = code {
             return Err(format!(
                 "unpublished commit {} changes {path}: code goes out only as the gated merge, so only commits of \
-                 records may be unpublished below it",
+                 records may be missing from {remote}'s main below it",
                 short(commit)
             ));
         }
@@ -352,46 +400,6 @@ fn with_gate(ci: &str, gate: &str) -> Result<String, Exit> {
     }
 }
 
-/// The branch's CI run whose result gates a merge in place of the lead's local suite: of `runs`, one
-/// `<run> <tested commit> <status> <conclusion>` a line, newest first, the first that ended green and
-/// tested a commit whose tree is the tree of `merge`, as `<run> <tree>`. The merge's tree is the whole
-/// of the evidence; a run of another tree, red, unfinished, or of a commit git does not hold, is none,
-/// and the reason says which kind there was.
-fn reuse_in(git: &dyn Fn(&[&str]) -> Option<String>, merge: &str, runs: &str) -> Result<String, String> {
-    let tree_of = |commit: &str| git(&["rev-parse", &format!("{commit}^{{tree}}")]).map(|tree| tree.trim().to_owned());
-    let tree = tree_of(merge).ok_or_else(|| format!("git has no tree for {merge}"))?;
-    let (mut listed, mut green, mut held) = (0, 0, 0);
-    for line in runs.lines().filter(|line| !line.trim().is_empty()) {
-        listed += 1;
-        let mut fields = line.split_whitespace();
-        let (Some(run), Some(commit), Some("completed"), Some("success")) =
-            (fields.next(), fields.next(), fields.next(), fields.next())
-        else {
-            continue;
-        };
-        // What goes to git is a whole hash, never a word that reads as an option.
-        if !run.bytes().all(|byte| byte.is_ascii_digit())
-            || commit.len() != 40
-            || !commit.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
-            continue;
-        }
-        green += 1;
-        match tree_of(commit) {
-            Some(tested) if tested == tree => return Ok(format!("{run} {}", &tree[..tree.len().min(12)])),
-            Some(_) => held += 1,
-            None => {}
-        }
-    }
-    Err(match (listed, green, held) {
-        (0, _, _) => "the branch has no CI run".to_owned(),
-        (_, 0, _) => format!("none of the branch's {listed} CI runs ended green"),
-        _ => format!(
-            "no green CI run of the branch tested the merge's tree {tree} ({held} of {green} green runs held another)"
-        ),
-    })
-}
-
 /// What to do with each worktree that holds the branch out: a record is two NUL-ended fields, `remove` and
 /// the path, or `keep` and what to report.
 fn worktrees(repository: &Path, branch: &str, out: &mut dyn Write) -> Done {
@@ -439,56 +447,6 @@ mod tests {
             Err(exit) => exit.status,
         };
         (status, String::from_utf8(out).unwrap())
-    }
-
-    /// The script reads CI's state off a line of `gh run list`, once a poll, and acts on its status:
-    /// the run's id when it is green, 4 and the run with its outcome when it ended any other way (what the
-    /// merge's record says of it), and 3, which says to poll again, while it has not finished or the list
-    /// is empty.
-    #[test]
-    fn a_ci_run_is_green_failed_or_not_yet_finished() {
-        assert_eq!(called(&["ci-verdict", "321 completed success"]), (0, "321\n".to_owned()));
-        assert_eq!(called(&["ci-verdict", "321 completed failure"]), (4, "321 failure\n".to_owned()));
-        assert_eq!(called(&["ci-verdict", "321 completed timed_out"]), (4, "321 timed_out\n".to_owned()));
-        assert_eq!(called(&["ci-verdict", "321 completed"]), (4, "321 unknown\n".to_owned()), "no conclusion");
-        assert_eq!(called(&["ci-verdict", "321 completed Odd-One"]), (4, "321 unknown\n".to_owned()), "no word");
-        assert_eq!(called(&["ci-verdict", "321 in_progress "]), (3, String::new()));
-        assert_eq!(called(&["ci-verdict", "321 queued"]), (3, String::new()));
-        assert_eq!(called(&["ci-verdict", ""]), (3, String::new()), "no run yet");
-    }
-
-    /// A merge's gate is a green run of the branch that tested the merge's own tree: the newest such run,
-    /// and nothing else (another tree, red, unfinished, a commit git does not hold, a malformed line).
-    #[test]
-    fn a_branch_run_gates_a_merge_only_on_the_same_tree() {
-        let commit = |digit: char| digit.to_string().repeat(40);
-        // The merge and the commits of `a`s have one tree, those of `b`s another, those of `c`s none.
-        let named = |args: &[&str]| -> Option<String> {
-            let spec = args.last().copied()?;
-            match spec.strip_suffix("^{tree}")?.chars().next()? {
-                'm' | 'a' => Some("0123456789abcdef0123\n".to_owned()),
-                'b' => Some("ffffffffffffffffffff\n".to_owned()),
-                _ => None,
-            }
-        };
-        let (a, b, c) = (commit('a'), commit('b'), commit('c'));
-        let same = reuse_in(&named, "merge", &format!("9 {b} completed success\n8 {a} completed success\n"));
-        assert_eq!(same, Ok("8 0123456789ab".to_owned()), "the newest run of the merge's tree");
-        for runs in [
-            String::new(),
-            format!("9 {a} completed failure\n"),
-            format!("9 {a} in_progress\n"),
-            format!("9 {a} completed\n"),
-            format!("9 {b} completed success\n"),
-            format!("9 {c} completed success\n"),
-            "9 -x completed success\n".to_owned(),
-            format!("x {a} completed success\n"),
-        ] {
-            assert!(reuse_in(&named, "merge", &runs).is_err(), "{runs:?}");
-        }
-        assert!(reuse_in(&named, "merge", &format!("9 {b} completed success\n")).unwrap_err().contains("tested"));
-        assert!(reuse_in(&named, "merge", &format!("9 {a} completed failure\n")).unwrap_err().contains("green"));
-        assert!(reuse_in(&named, "merge", "").unwrap_err().contains("no CI run"));
     }
 
     #[test]
@@ -653,7 +611,7 @@ mod tests {
         let said = at(&git, &log, log::Mode::Counted, "99999999", "").unwrap_err();
         assert!(
             said.contains(
-                "41234567: drive: U-X merged 41234567, CI none unfinished; merge 4 of 3 since the review at abcdef01"
+                "41234567: drive: U-X merged 41234567, CI none seen; merge 4 of 3 since the review at abcdef01"
             ),
             "{said}"
         );
@@ -766,19 +724,22 @@ mod tests {
             };
         let records = &UNPUBLISHED_RECORDS[..];
         let ok = git("m p", "c1 p0\nc2 c1\n", records);
-        assert_eq!(ancestry_in(&ok, "m", "o"), Ok(()), "records below a squash, and nothing below");
-        assert_eq!(ancestry_in(&git("m p", "", &[]), "m", "o"), Ok(()), "nothing unpublished");
-        let said = ancestry_in(&git("m p q", "", &[]), "m", "o").unwrap_err();
+        assert_eq!(ancestry_in(&ok, "m", "o", "origin"), Ok(()), "records below a squash, and nothing below");
+        assert_eq!(ancestry_in(&git("m p", "", &[]), "m", "o", "origin"), Ok(()), "nothing unpublished");
+        let said = ancestry_in(&git("m p q", "", &[]), "m", "o", "origin").unwrap_err();
         assert!(said.contains("m has 2 parents"), "{said}");
-        assert!(ancestry_in(&git("m", "", &[]), "m", "o").unwrap_err().contains("0 parents"));
-        let said = ancestry_in(&git("m p", "c1 p0\nc2 c1\n", &UNPUBLISHED_CODE), "m", "o").unwrap_err();
+        assert!(ancestry_in(&git("m", "", &[]), "m", "o", "origin").unwrap_err().contains("0 parents"));
+        let said = ancestry_in(&git("m p", "c1 p0\nc2 c1\n", &UNPUBLISHED_CODE), "m", "o", "origin").unwrap_err();
         assert!(said.contains("unpublished commit c1 changes src/x.rs"), "{said}");
-        let said = ancestry_in(&git("m p", "c1 p0 p1\n", records), "m", "o").unwrap_err();
+        assert!(said.contains("missing from origin's main"), "{said}");
+        let said = ancestry_in(&git("m p", "c1 p0\n", &UNPUBLISHED_CODE), "m", "o", "github").unwrap_err();
+        assert!(said.contains("c1 changes src/x.rs") && said.contains("missing from github's main"), "{said}");
+        let said = ancestry_in(&git("m p", "c1 p0 p1\n", records), "m", "o", "origin").unwrap_err();
         assert!(said.contains("unpublished commit c1 has 2 parents"), "{said}");
-        let said = ancestry_in(&git("m p", "c1 p0\nc9 c1\n", records), "m", "o").unwrap_err();
+        let said = ancestry_in(&git("m p", "c1 p0\nc9 c1\n", records), "m", "o", "origin").unwrap_err();
         assert!(said.contains("diff of c9 failed"), "a diff git cannot read: {said}");
         let nothing = |_: &[&str]| None;
-        assert!(ancestry_in(&nothing, "m", "o").is_err(), "git that says nothing refuses");
+        assert!(ancestry_in(&nothing, "m", "o", "origin").is_err(), "git that says nothing refuses");
     }
 
     #[test]

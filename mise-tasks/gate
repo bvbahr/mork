@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="The gate of a code merge, run in the branch's worktree: check, analysis and test of a clean commit, noted for integrate: mise run gate"
+set -euo pipefail
+shopt -s inherit_errexit
+exec scripts/gate.sh "$@"

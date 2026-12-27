@@ -52,7 +52,10 @@ two copies of it that drift apart (owner, 2026-12-08).
   mirror to GitHub (owner, 2026-12-18), so a commit CI must see is pushed to the `github` remote as well as to
   origin: push the branch to both, then `gh workflow run ci.yml --ref <branch>`, wait on that run with `gh run watch <id> --interval 120` (the default 3 s,
   times several agents, spends GitHub's API limit); its linux, windows and windows-run jobs are the suite a merge needs
-  (check, analysis and test are steps of linux; windows-run runs windows' cross-build on a real Windows runner)
+  (check, analysis and test are steps of linux; windows-run runs windows' cross-build on a real Windows runner). No
+  merge waits for main's run: `mise run main-runs` prints every run on main since the last overarching review that is
+  not green and every code commit without one (a run dispatched at that commit on another branch counts), and fails
+  while one is unfinished or missing; a red one gets a merge of its own
 - setup: `mise install` and `mise run setup` in the worktree; build output goes under `MORK_BUILD`, which each host sets; `mise run prune-builds` lists the outputs there whose checkout is gone, as their record or else the paths their build names show it (D-KMHXC6H3SEWTS7QP), and as unknown those it cannot judge; `--remove` removes the former only (`scripts/prune-builds.sh`)
 - test: the unit's own suite as its plan names it (`mise run test`), whose time counts only on a measured run (`mise run test --measured`, bare, on the measuring host and its performance governor, judged against `TEST_PERFORMANCE_BUDGET_SECONDS` in `mise.toml`, as the build host's load would void it: see measuring host, below), which takes the host's measurement lock (the file MORK_MEASURE_LOCK names) itself: shared for its builds, then, after it waited without the lock for a quiet host for as long as `TEST_QUIET_WAIT_SECONDS` allows (`mise.toml`), exclusively, judging the load again under it, so `flock -s` builds and deploys' builds go on while it waits; exit 3 is a void run, failed or not, to be run again (`scripts/test.sh`)
 - test cadence (owner, 2026-12-17, drive-calls/2026-12-17-suite-cost): a unit iterates on its affected tests and runs
@@ -91,26 +94,24 @@ two copies of it that drift apart (owner, 2026-12-08).
   branch, so a reader takes main's lines by ancestry and the first line of a key; then prune merged branches, then their
   build outputs with `mise run prune-builds --remove`, unattended (the owner, 2026-12-09), reporting the unknown folders
   it lists with their sizes. Once the squash merge is committed on main with its `Work:` trailers, `mise run integrate
-  <unit> <branch> (--local-gate | --reuse-ci) [--review-fix <review>:<finding>]` does all of it, in that order, and logs the merge on the project unit (`cadence`
-  below). The merged result is tested before main is pushed, one way or the other (owner, 2026-12-17): the lead's
-  local gate (`mise run check && mise run analysis && timeout 10m mise run test`) on the squash commit, stated as
-  `--local-gate`, or a green `ci.yml` run of the branch whose tested commit has the squash's tree, found by `integrate`
-  itself with `--reuse-ci`, which names the run and tree in its output and the log line and refuses when there is none
-  (red, unfinished, another tree) so the lead runs the local gate instead; a code merge with neither, or both, is
-  refused, as the command cannot tell a gate the lead ran, and a records merge owes neither. Main's CI after the push
-  is unchanged. Integrate pushes main to origin only, so until B-GB2O6YBM23AX3HYL lands the lead pushes main to
-  `github` once integrate has pushed it, or integrate's poll waits for a run that never starts. It refuses a checkout that is not clean (untracked files, which it never touches, too), an empty diff, a
-  project log it cannot read whole, a code commit of main since the last review's with no counted or review-fix
-  record (the count is main's history, counted from the reviewed commit, so a run that stopped after its push is
-  caught by the next one, whose refusal names the record the lead then logs on main, before it speaks of the review
-  being due), an exemption, in any mode or retry, that does not name an overarching review of the log and a finding within the `<n> findings` its
-  reset record counts (the unnamed "(review-fix, not counted)" forms of older records answer for no code commit since
-  the last review), a first push whose merge has a second parent or sits over an unpublished commit that changes
-  code (only single-parent commits of records may go out below it, as the push carries the whole ancestry, not the
-  diff that was classified), and a branch whose tip moved, all before it writes or pushes anything; takes the CI
-  run of main's push at the merge commit (polled every 120 s) and logs the merge whatever the run ended as, as a
-  pushed revision is a merge whether or not CI passes it, so that a red integration and its later repair are two
-  records and neither hides the other from the count (a red run keeps its branch and fails the command);
+  <unit> <branch> [--reuse-ci] [--review-fix <review>:<finding>]` does all of it, in that order, and logs the merge on
+  the project unit (`cadence` below). Only tested code is pushed (owner, 2026-12-27): first, without the lock on main,
+  `mise run gate` in the branch's worktree, where nobody works while it runs, puts a clean commit through check,
+  analysis and test and notes it; `integrate` merges code that a noted commit holds, the top-level `.work/` left out,
+  or, with `--reuse-ci`, that a green `ci.yml` run of the branch tested, naming the run and tree. The lock on main is
+  then held without a break from the squash, through `mise run integrate --check <branch> [--reuse-ci]`, which asks the
+  same of what is staged, the commit of exactly that, with nothing staged anew, and `integrate`. If main got new code,
+  take it into the branch and gate again. Of a stacked branch, compare its difference before and after main is taken
+  in. A records merge owes no gate. Integrate pushes main to origin, then github at the same commit, both through the
+  pre-push guard, waits for no CI run, and begins with `main-runs`, going on whatever it says. A merge found on origin
+  is judged all the same, unless this command's record says it was. It refuses a checkout that is not clean (untracked
+  files too), a pre-push guard that is not installed or is passed over, a github main it cannot read or that is ahead
+  or apart, an empty diff, a project log it cannot read whole or whose last line lacks its newline, a code commit of
+  main since the last review's with no counted or review-fix record (so a run that stopped after its push is caught by
+  the next one, whose refusal names the record to log on main), an exemption, in any mode or retry, that names no
+  finding of a logged overarching review, a push, to origin or github, whose merge has a second parent or sits over a
+  commit the remote lacks that changes code (the push carries the whole ancestry), and a branch whose tip moved, all
+  before it writes or pushes anything; looks once for the CI run of main's push and logs the merge;
   prunes the branch only when its tip is proved integrated
   (a squash is no ancestry: the proof is that merging the tip into the merge commit's parent gives exactly the merge
   commit's tree, else the branch is kept and reported), removing only clean, unlocked `agent-*` worktrees directly under
@@ -125,17 +126,20 @@ two copies of it that drift apart (owner, 2026-12-08).
   client is built from the same commit; a content change to a structural mechanism needs a fresh data folder, since the
   save's identity check refuses it; the counters the servers print on stop go into the milestone's evidence
 - cadence: every third merge to main an overarching review is performed (below); each merge logs its CI run on the
-  project unit, and a counted merge its count, "drive: <unit> merged <commit>, CI <run id>; merge n of 3 since the
-  review at <commit>", so a line missing either reads as incomplete, and the run is main's push of that commit, not the
-  branch's dispatch (a merge that reused a branch run adds ", gate: run <id> of the branch, tree <tree>" after its CI); a performed review is logged as "review <n>: merge 0 of 3 since the review at <commit>" (a record opening "review <n> (<from>..<commit>):" ends
+  project unit, and a counted merge its count, "drive: <unit> merged <commit>, CI <run id> unfinished; merge n of 3
+  since the review at <commit>" ("CI none seen" when the run was not listed yet), so a line missing either reads as
+  incomplete, and the run is main's push of that commit, not the branch's dispatch (a merge that reused a branch run
+  adds ", gate: run <id> of the branch, tree <tree>" after its CI); a performed review is logged, by the lead, by hand,
+  under the project unit's `## Log`, once `mise run main-runs` passes, its red runs reported with the review, the lock
+  on main held from that run to the line's commit, as "review <n>: merge 0 of 3 since the review at <commit>" (a record
+  opening "review <n> (<from>..<commit>):" ends
   "; the count restarts here, merge 0 of 3 since the review at <commit>"), from which
   `mise run integrate` counts, refusing a log it cannot read and a fourth counted merge before the next review; a
   merge that only fixes an overarching review's findings does not count toward the three and logs "(review-fix
   <review>:<finding>, not counted)", naming what it repairs so that an exemption is a claim a reader can check, though
-  the next review's range still covers it; a run that did not end green logs "CI <run> <outcome>" in its place; nor
-  does a merge that changes only `.work/` (records, no code), as the owner ruled on 2026-12-11; such a merge also owes
-  no CI run and no size line, and its log line says "(records)" (the owner, 2026-12-13): neither reads a records-only
-  diff
+  the next review's range still covers it; nor does a merge that changes only `.work/` (records, no code), as the
+  owner ruled on 2026-12-11; such a merge also owes no CI run and no size line, and its log line says "(records)" (the
+  owner, 2026-12-13): neither reads a records-only diff
 - ladder (owner, 2026-12-16): the current milestone's PLAN.md keeps a ladder of its player-visible rungs in order,
   each with its dependencies and how far it is, as the critical path to the next playable. Each pass's project log
   line or report names the progress on it, so time spent off it shows

@@ -7,7 +7,8 @@
 # not one (Rust's `report`, C's `measure`, a marker line with more on it); a window read once more than it is
 # listed, and a listed window no test has any more. And that it passes a marked read, a read under a
 # marker line, a listed window, a read named in a comment or a string, and production code, before
-# a test module or after one declared in a file of its own. That a `Wall` cannot be compared at all
+# a test module or after one declared in a file of its own, and whatever the top-level `.work/` holds.
+# That a `Wall` cannot be compared at all
 # is test-support's `compile_fail` doctests (test-support/src/wall.rs), which the doc tests run.
 set -euo pipefail
 shopt -s inherit_errexit
@@ -130,6 +131,15 @@ plant passes core/src/clock.rs 'fn now() -> Instant { Instant::now() }' '#[cfg(t
 plant passes core/src/clock/tests.rs '// Instant::now() in a comment is not read.' \
     'fn anchors() -> Instant { Instant::now() } // wall: synthetic'
 expect passes pass
+
+# The top-level .work holds records and what units keep beside them, which no build reads; a folder of
+# that name further down is code like any other.
+plant records .work/task/x/probe/tests/probe.rs 'fn probe() { std::thread::sleep(LONG); }'
+plant records .work/task/x/probe/src/lib.rs '#[cfg(test)]' 'mod gone;'
+expect records pass
+plant records server/.work/tests/quick.rs 'fn quick() { std::thread::sleep(LONG); }'
+expect records fail "server/.work/tests/quick.rs:1 $unmarked"
+not_said records "probe"
 
 [ "$failed" = 0 ] && echo "wall-check-test: every planted read fails, and every marked read passes"
 exit "$failed"

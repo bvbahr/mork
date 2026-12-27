@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="main's CI runs since the last overarching review that are not green, and code commits without one; fails while any is unfinished or missing: mise run main-runs"
+set -euo pipefail
+shopt -s inherit_errexit
+exec scripts/main-runs.sh "$@"

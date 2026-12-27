@@ -167,24 +167,29 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                post-session viewpoint culling and parsing its report lines
   run window-ui                drives the windowed client's UI screens and devtools keys under Xvfb
   run window-play              runs the windowed client as a player under Xvfb and reads its profile
-  integrate <command> ...      what scripts/integrate.sh reads and judges, in the repository it runs in:
+  integrate <command> ...      what scripts/integrate.sh and scripts/main-runs.sh read and judge, in the
+                               repository they run in:
                                cadence <state> <mode> <unit> <commit> <fix> (whether the merge is logged,
-                               and red, its number among the counted and the review; refuses a log
-                               that does not read, a counted merge when the review is due and a review
-                               fix that names no review of the log), review-due <mode> <n> <review>,
-                               log-line <mode> <unit> <commit> <CI run [outcome]> <n> <review> <fix>
-                               <gate: run and tree, or empty>, log-insert <state> <saved record> <date>
-                               (the record into the state's Log), reuse <merge> <branch runs> (the
-                               green run that tested the merge's tree),
+                               its number among the counted and the review; refuses a log that does not
+                               read or ends without a newline, a counted merge when the review is due and
+                               a review fix that names no review of the log), review-due <mode> <n>
+                               <review>, log-line <mode> <unit> <commit> <CI run unfinished | none seen>
+                               <n> <review> <fix> <gate: run and tree, or empty>, log-insert <state>
+                               <saved record> <date> (the record into the state's Log), gated <merge>
+                               <notes folder> (a commit that passed the gate with the merge's code),
+                               reuse <merge> <branch runs> (the green run that tested the merge's code),
+                               review-time <state> (when the last reviewed commit was made),
+                               main-runs <state> <tip> <limit> <runs> <dispatched runs> (main's runs that
+                               are not green and code commits without one since the review; 3 when any is
+                               still to come),
                                tree <state> <saved record> (clean, pending or dirty), mode <commit>
                                <fix> (how the merge is logged: <review>:<finding> or empty),
-                               log-commit <state> <saved record> <mode> <unit> <commit> <parent> <log commit>, ci-verdict
-                               <gh's line> (the run's id; 4 and the run and outcome when it did not
-                               end green; 3 to poll again), tip <checkpoint> <commit> <unit> <branch> <mode> (the
-                               tip to integrate), checkpoint <file> <unit> <branch> <mode> <tip>,
-                               tips <branch> <tip> (the refs to prune), integrated <commit> <tip> (a
-                               squash of the tip), worktrees <repository> <branch> (what is removed or
-                               kept, NUL-separated)
+                               log-commit <state> <saved record> <mode> <unit> <commit> <parent> <log
+                               commit>, tip <checkpoint> <commit> <unit> <branch> <mode> (the tip to
+                               integrate), checkpoint <file> <unit> <branch> <mode> <tip>, tips <branch>
+                               <tip> (the refs to prune), integrated <commit> <tip> (a squash of the
+                               tip), worktrees <repository> <branch> (what is removed or kept,
+                               NUL-separated)
   run <frame run> [arguments]  runs a frame check, evidence or measured run from the run table through the
                                stamped-run gate; frame [ticks [set]], dig [ticks], frame-unsynced
                                [ticks | set], crowd [actors]
