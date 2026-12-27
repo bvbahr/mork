@@ -5,8 +5,9 @@ set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
 
-# Never consult host-local private configuration during tests.
-unset MORK_PRIVATE_CONTENT_URL MORK_PRIVATE_CONTENT_DIR MORK_PRIVATE_CONTENT_PIN
+# Never consult host-local private configuration during tests, nor how strict the caller wants the
+# push guard: an installed one has to ask for that itself.
+unset MORK_PRIVATE_CONTENT_URL MORK_PRIVATE_CONTENT_DIR MORK_PRIVATE_CONTENT_PIN MORK_PRE_PUSH_REQUIRED
 
 mkdir -p "$run_dir"
 work=$(mktemp -d "$run_dir/private-content-test.XXXXXX")
@@ -1307,8 +1308,8 @@ assert_status 0 "untrusted mise.toml: mise trust"
 run_guard_mise "$untrusted_home" -- git -C "$guard_dir/misefail-local" push origin main
 assert_status 0 "untrusted mise.toml: clean push succeeds after mise trust"
 
-# 10m. Shared .git/hooks/pre-push calling the main checkout's .githooks/pre-push by full path:
-# pushing from a linked worktree on an older commit without content/private.pin or .githooks/pre-push.
+# 10m. Both hooks as mise-tasks/hooks installs them in the clone's shared folder, used from a linked
+# worktree on an older commit without content/private.pin or .githooks.
 wt_remote=$guard_dir/wt-remote.git
 wt_main=$guard_dir/wt-main
 wt_linked=$guard_dir/wt-linked
@@ -1319,37 +1320,189 @@ git -C "$wt_main" config user.email "clean@localhost"
 git -C "$wt_main" config commit.gpgsign false
 git -C "$wt_main" remote add origin "file://$wt_remote"
 
-# Older commit: has neither content/private.pin nor .githooks/pre-push.
+# Older commit: has neither content/private.pin nor .githooks.
 echo "older base" > "$wt_main/readme.txt"
 git -C "$wt_main" add readme.txt
 git -C "$wt_main" commit -q -m "older commit before guard"
 wt_old_commit=$(git -C "$wt_main" rev-parse HEAD)
 
-# Newer commit on main checkout holds .githooks/pre-push.
+# Newer commit on main checkout holds .githooks.
 mkdir -p "$wt_main/.githooks"
 cp "$guard_hook" "$wt_main/.githooks/pre-push"
-chmod +x "$wt_main/.githooks/pre-push"
-git -C "$wt_main" add .githooks/pre-push
-git -C "$wt_main" commit -q -m "add pre-push hook on main"
+cp "$here/.githooks/pre-commit" "$wt_main/.githooks/pre-commit"
+chmod +x "$wt_main/.githooks/pre-push" "$wt_main/.githooks/pre-commit"
+git -C "$wt_main" add .githooks
+git -C "$wt_main" commit -q -m "add the hooks on main"
 run_guard_push "$wt_main" -- -u origin main
 assert_status 0 "wt seed remote"
 
-# Install hook in the clone's shared .git/hooks/pre-push (NOT core.hooksPath) with MORK_PRE_PUSH_REQUIRED=1.
-cat > "$wt_main/.git/hooks/pre-push" <<EOF
-#!/usr/bin/env bash
-MORK_PRE_PUSH_REQUIRED=1 exec "$wt_main/.githooks/pre-push" "\$@"
-EOF
-chmod +x "$wt_main/.git/hooks/pre-push"
+# run_hooks <expected status> <label> [ENV=VAL...] -- [args...]: runs the installer from $hooks_from.
+hooks_from=$wt_main
+run_hooks() {
+    local expected=$1 label=$2
+    shift 2
+    local env_args=()
+    while [ "$1" != "--" ]; do
+        env_args+=("$1")
+        shift
+    done
+    shift
+    run_guard_mise "$fake_home" "${env_args[@]}" -- env -C "$hooks_from" "$here/mise-tasks/hooks" "$@"
+    [ "$status" -eq "$expected" ] \
+        || fail "hooks: $label: expected exit $expected, got $status (stderr: $(cat "$work/stderr"))"
+}
+wt_hooks=$wt_main/.git/hooks
+wt_configured=MORK_PRIVATE_CONTENT_DIR=$guard_priv
 
-# Create a linked worktree on the older commit (no .githooks/pre-push, no content/private.pin).
+# A clone that knows no private content gets the commit check alone, in front of which a hook of
+# dev-proc's that is there already still runs.
+run_hooks 1 "check of a clone without hooks" -- --check
+assert_stderr_has "not installed in this clone: pre-commit; to install: mise run hooks" "hooks: none installed"
+cat > "$wt_hooks/pre-commit" <<EOF
+#!/bin/sh
+# installed by dev-proc
+echo "dev-proc: \$PWD" >> "$guard_dir/checks"
+[ ! -e "$guard_dir/dev-proc-fails" ]
+EOF
+chmod +x "$wt_hooks/pre-commit"
+cp -p "$wt_hooks/pre-commit" "$guard_dir/dev-procs-hook"
+
+# refused_whole <label> <said>: with something in the way of one hook neither is installed, what
+# is there stays as it is, and the command says what to do.
+refused_whole() {
+    local before
+    before=$(cd "$wt_hooks" && ls -l && cat pre-* 2>/dev/null)
+    run_hooks 1 "$1" "$wt_configured" -- pre-commit pre-push
+    assert_stderr_has "$2" "hooks: $1"
+    assert_stderr_has "hooks: nothing installed" "hooks: $1"
+    [ "$(cd "$wt_hooks" && ls -l && cat pre-* 2>/dev/null)" = "$before" ] || fail "hooks: $1: something was changed"
+    run_hooks 1 "check: $1" "$wt_configured" -- --check
+    assert_stderr_has "$2" "hooks: check: $1"
+}
+
+# Somebody else's hook, even one that ends with the call, which it may never reach.
+printf '#!/bin/sh\nexit 0\nMORK_PRE_PUSH_REQUIRED=1 %s "$@"\n' "$wt_main/.githooks/pre-push" > "$wt_hooks/pre-push"
+chmod +x "$wt_hooks/pre-push"
+refused_whole "another's hook" "$wt_hooks/pre-push is somebody else's"
+rm -f -- "$wt_hooks/pre-push"
+# Not even dev-proc's may run before the guard, as it could read what git says is pushed.
+cp -p "$guard_dir/dev-procs-hook" "$wt_hooks/pre-push"
+refused_whole "a pre-push of dev-proc's" "$wt_hooks/pre-push is somebody else's"
+rm -f -- "$wt_hooks/pre-push"
+ln -s "$guard_dir/dev-procs-hook" "$wt_hooks/pre-push"
+refused_whole "a linked hook" "$wt_hooks/pre-push is somebody else's"
+rm -f -- "$wt_hooks/pre-push"
+echo "kept" > "$guard_dir/not-a-hook"
+ln -s "$guard_dir/not-a-hook" "$wt_hooks/pre-commit.dev-proc"
+refused_whole "a link where dev-proc's hook goes" "$wt_hooks/pre-commit.dev-proc is in the way"
+[ "$(cat "$guard_dir/not-a-hook")" = kept ] || fail "hooks: the file a link names was written"
+rm -f -- "$wt_hooks/pre-commit.dev-proc"
+chmod -x "$wt_hooks/pre-commit"
+refused_whole "dev-proc's hook switched off" "$wt_hooks/pre-commit is dev-proc's and switched off"
+chmod +x "$wt_hooks/pre-commit"
+mv "$wt_main/.githooks/pre-push" "$guard_dir/pre-push-aside"
+mkdir "$wt_main/.githooks/pre-push"
+refused_whole "a folder where the hook should be" "the main checkout has no .githooks/pre-push"
+rmdir "$wt_main/.githooks/pre-push"
+mv "$guard_dir/pre-push-aside" "$wt_main/.githooks/pre-push"
+
+# An older copy of dev-proc's hook gives way to this one, and a second name of it keeps the older.
+{ cat "$guard_dir/dev-procs-hook"; echo "# older"; } > "$guard_dir/dev-procs-older"
+chmod +x "$guard_dir/dev-procs-older"
+ln "$guard_dir/dev-procs-older" "$wt_hooks/pre-commit.dev-proc"
+run_hooks 0 "unconfigured clone, the hook named twice" -- pre-commit pre-commit
+cmp -s "$wt_hooks/pre-commit.dev-proc" "$guard_dir/dev-procs-hook" || fail "hooks: dev-proc's hook was not kept"
+[ "$(tail -n 1 "$guard_dir/dev-procs-older")" = "# older" ] || fail "hooks: a file's second name was written into"
+[ ! -e "$wt_hooks/pre-push" ] || fail "hooks: an unconfigured clone got the push guard"
+run_hooks 0 "check of an unconfigured clone" -- --check
+run_hooks 0 "a second time" --
+[ -z "$(cat "$work/stdout")" ] || fail "hooks: installed again what was there: $(cat "$work/stdout")"
+
+# A linked worktree on the older commit (no .githooks, no content/private.pin). From then on
+# neither of the two knows what is set for the other, so neither says that no guard is needed.
 git -C "$wt_main" worktree add -q -b old-branch "$wt_linked" "$wt_old_commit"
-[ ! -e "$wt_linked/.githooks/pre-push" ] && [ ! -e "$wt_linked/content/private.pin" ] \
-    || fail "linked worktree unexpectedly has .githooks/pre-push or content/private.pin"
+[ ! -e "$wt_linked/.githooks" ] && [ ! -e "$wt_linked/content/private.pin" ] \
+    || fail "linked worktree unexpectedly has .githooks or content/private.pin"
+for hooks_from in "$wt_main" "$wt_linked"; do
+    run_hooks 1 "one of several worktrees, unconfigured" -- --check
+    assert_stderr_has "name the hooks: pre-commit, and pre-push too" "hooks: one of several, unconfigured"
+done
+run_hooks 0 "one of several worktrees, the hook named" -- --check pre-commit
+
+# Once it knows it, the guard is missing. core.hooksPath hides the shared folder, for all worktrees
+# or for one of them: the guard goes in all the same, and the command says what to unset.
+run_hooks 1 "check without the guard" "$wt_configured" -- --check
+assert_stderr_has "not installed in this clone: pre-push;" "hooks: guard missing"
+git -C "$wt_main" config core.hooksPath .githooks
+run_hooks 1 "core.hooksPath set" "$wt_configured" --
+assert_stderr_has "git config --local --unset-all core.hooksPath" "hooks: core.hooksPath set"
+[ "$(grep -c 'core.hooksPath is' "$work/stderr")" -eq 1 ] || fail "hooks: core.hooksPath said more than once"
+git -C "$wt_main" config --local --unset-all core.hooksPath
+run_hooks 0 "check with both installed" "$wt_configured" -- --check
+# One that was changed since counts as missing, and is written anew.
+# The guard is asked after from then on, also where no private content is seen.
+run_hooks 0 "check of an installed guard, unconfigured" -- --check
+sed -i 's/^MORK_PRE_PUSH_REQUIRED=1 //' "$wt_hooks/pre-push"
+run_hooks 1 "check of a changed guard" -- --check
+assert_stderr_has "not installed in this clone: pre-push;" "hooks: changed guard"
+run_hooks 0 "a changed guard written anew" "$wt_configured" --
+git -C "$wt_main" config extensions.worktreeConfig true
+git -C "$wt_main" config --worktree core.hooksPath .githooks
+# hooks_path_unset <label>: --check finds a core.hooksPath, and what it says to do is enough.
+hooks_path_unset() {
+    run_hooks 1 "$1" "$wt_configured" -- --check
+    assert_stderr_has "core.hooksPath is " "hooks: $1"
+    (cd "$wt_linked" && eval "$(sed -n 's/^.*; to use the hooks there: //p' "$work/stderr")") \
+        || fail "hooks: $1: what it said to do failed"
+    run_hooks 0 "$1, unset as it said" "$wt_configured" -- --check
+}
+hooks_path_unset "core.hooksPath of another worktree"
+# One that differs from the shared folder by a line break alone is another folder.
+git -C "$wt_main" config core.hooksPath "$wt_hooks"$'\n'
+run_hooks 1 "core.hooksPath with a line break" "$wt_configured" -- --check
+git -C "$wt_main" config --local --unset-all core.hooksPath
+# A worktree with a line break and a last space in its name, moved without git being told, still
+# commits and pushes.
+wt_odd=$guard_dir/$'wt odd\nname '
+git -C "$wt_main" worktree add -q --detach "$wt_odd" "$wt_old_commit"
+git -C "$wt_odd" config --worktree core.hooksPath .githooks
+mv "$wt_odd" "$guard_dir/wt-moved"
+hooks_path_unset "core.hooksPath of a worktree moved by hand"
+rm -rf -- "$guard_dir/wt-moved"
+git -C "$wt_main" worktree prune
+
+# An installed hook whose main checkout has gone back to before it says so, as nothing would run.
+git -C "$wt_main" checkout -q --detach "$wt_old_commit"
+run_hooks 1 "check with the main checkout on an older commit" "$wt_configured" -- --check
+assert_stderr_has "the main checkout has no .githooks/pre-push" "hooks: main checkout too old"
+git -C "$wt_main" checkout -q main
+run_hooks 0 "check with the main checkout back" "$wt_configured" -- --check
+
+# wt_commit <message>: commits in the linked worktree with a mise that notes the check it is asked for.
+check_bin=$guard_dir/check-bin
+mkdir -p "$check_bin"
+cat > "$check_bin/mise" <<EOF
+#!/usr/bin/env bash
+echo "mise \$*: \$PWD" >> "$guard_dir/checks"
+[ ! -e "$guard_dir/check-fails" ]
+EOF
+chmod +x "$check_bin/mise"
+wt_commit() {
+    PATH="$check_bin:$PATH" git -C "$wt_linked" commit -q -m "$1"
+}
 
 # Clean push from linked worktree with MORK_PRIVATE_CONTENT_DIR set succeeds.
 echo "clean worktree change" > "$wt_linked/ok.txt"
 git -C "$wt_linked" add ok.txt
-git -C "$wt_linked" commit -q -m "clean worktree commit"
+for wt_failing in check-fails dev-proc-fails; do
+    touch "$guard_dir/$wt_failing"
+    ! wt_commit "refused" || fail "$wt_failing did not stop a commit in the linked worktree"
+    rm -f -- "$guard_dir/$wt_failing"
+done
+: > "$guard_dir/checks"
+wt_commit "clean worktree commit"
+[ "$(cat "$guard_dir/checks")" = "dev-proc: $wt_linked"$'\n'"mise run check: $wt_linked" ] \
+    || fail "a commit in the linked worktree ran other checks: $(cat "$guard_dir/checks")"
 run_guard_push "$wt_linked" \
     "MORK_PRIVATE_CONTENT_DIR=$guard_priv" -- origin old-branch
 assert_status 0 "linked worktree without pin/hook: clean push succeeds"
@@ -1357,7 +1510,7 @@ assert_status 0 "linked worktree without pin/hook: clean push succeeds"
 # Dirty push from linked worktree with MORK_PRIVATE_CONTENT_DIR set is refused.
 echo "ZorblaxTown leak in old worktree" > "$wt_linked/leak.txt"
 git -C "$wt_linked" add leak.txt
-git -C "$wt_linked" commit -q -m "clean msg"
+wt_commit "clean msg"
 wt_leak_sha=$(git -C "$wt_linked" rev-parse --short HEAD)
 run_guard_push "$wt_linked" \
     "MORK_PRIVATE_CONTENT_DIR=$guard_priv" -- origin old-branch

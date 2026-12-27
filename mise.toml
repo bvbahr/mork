@@ -44,7 +44,7 @@ MORK_BUILD = "{{ env.MORK_BUILD | default(value=config_root ~ \"/build\") }}"
 MORK_OUT = "{{ env.MORK_BUILD ~ \"/\" ~ (config_root | hash(len=12)) }}"
 CARGO_TARGET_DIR = "{{ env.MORK_OUT }}/cargo"
 # The time budgets, in seconds, that `check` (run in CI and before each commit in a clone that
-# enables .githooks), `analysis` (whole-tree C and shell analysis, run in CI between check and
+# installed it with `mise run hooks`), `analysis` (whole-tree C and shell analysis, run in CI between check and
 # test and on demand locally) and the suite's own steps (not its builds, which a cold cache
 # makes slow) fail beyond. check's and analysis's hold wherever they run.
 CHECK_BUDGET_SECONDS = "60"

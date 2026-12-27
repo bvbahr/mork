@@ -18,7 +18,8 @@ fact copied out of its enforcing file is wrong the day that file changes.
 A number a designer or a modder might want different is content; the code that uses it is a
 mechanism. Then a new entry that selects an existing mechanism needs no code edit, and changing a
 value needs no rebuild. The content types and their bounds are in `core/src/content/`; the files
-are TypeScript under `content/`, evaluated and compiled to the JSON both peers read (`tools/content`).
+are TypeScript under `content/`, or in a private game's folder outside this repository, evaluated and
+compiled to the JSON both peers read (`tools/content`).
 
 Code owns what content cannot be allowed to say: what makes the state impossible, the wire format,
 memory safety. It states those bounds and checks content against them at load. Content that is
@@ -62,6 +63,7 @@ one source to two; for generated or shared definitions the check exercises the c
 | `capi/src/` constants ↔ `core/src/` bounds | `const` assertions in `capi/src/{actors,lights,settings,state}.rs` |
 | `capi/{src/ffi.rs,cbindgen.toml,build.rs}` ↔ generated `mork_core.h` ↔ `client/src/` | `scripts/{header,lint-c}.sh`; `harness run client-test` other-digest client |
 | `content/sets/` and its TypeScript imports ↔ `tools/content/evaluate.mjs` ↔ `core/src/content/` | `scripts/check.sh` typechecks; `scripts/content.sh` compiles every set through `local.rs#validate_folder`; `tools/content/tests/{overlay,rules,sets}.rs` |
+| a private game's `{packs,sets,lib}` ↔ the public `content/` it imports ↔ `tools/content/{evaluate.mjs,src/lib.rs}` | `scripts/private-content-test.sh` and `tools/content/tests/{purity,sets}.rs`, with made-up games; `mise run private-content check <game>` for a real one |
 | `core/src/content/{shared,local}.rs` ↔ content schemas and `core/src/identity.rs` | `content/mod.rs` doc tests, `content/shared/tests.rs`, `identity/tests.rs` structural sources, `tools/content/tests/identity.rs` |
 | `core/src/protocol.rs` ↔ `world/{codec,hash,sky,voxel}.rs`, `identity.rs`, shared schemas ↔ both peers | `protocol.rs` source, message and ALPN pins; `harness run client-test` joins and content fetch |
 | `assets/skelly-release.json` and `assets/figures.json` ↔ `content/shared/assets.ts` | `tools/assets/tests/pin.rs` |

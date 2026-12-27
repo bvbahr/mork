@@ -29,11 +29,7 @@ if ((${#apt_packages[@]})); then
     echo
 fi
 
-if [[ $(git config core.hooksPath || true) != .githooks ]]; then
-    echo "The pre-commit check is not enabled in this clone; to run it before every commit:"
-    echo "  git config core.hooksPath .githooks"
-    echo
-fi
+"$(dirname "${BASH_SOURCE[0]}")/hooks" --check || echo
 
 # A fresh `mise run` sees the tools installed above, which this process's PATH does not.
 exec mise run doctor

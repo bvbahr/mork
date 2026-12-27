@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Pre-push leak guard for private content.
-# Install via the clone's shared .git/hooks/pre-push setting MORK_PRE_PUSH_REQUIRED=1
-# and invoking the main checkout's .githooks/pre-push by full path, not core.hooksPath
-# (which also turns on pre-commit and leaves branches older than this hook unguarded).
+# Install it once per clone with `mise run hooks`, which has the clone's shared hooks folder call
+# the main checkout's copy with MORK_PRE_PUSH_REQUIRED=1, never with core.hooksPath, which leaves
+# branches older than this hook unguarded and drops that setting (mise-tasks/hooks).
 # Re-execs through `mise x` so host-local MORK_PRIVATE_CONTENT_* settings load even
 # from shells without mise activated; unconfigured hosts exit 0, configured hosts fail
 # closed in one line without printing matched terms, lines, paths, ref names, or URLs.
