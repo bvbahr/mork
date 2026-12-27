@@ -87,7 +87,8 @@ each of them. So everybody has had their turn before their next hour.
    Winning ends that errand and sets the numbers the reason sets. Then the reason's own errand begins. If it has none,
    they go on with the step they have at once, as after any errand, with what that step still has to come. A wait of the
    step that is under way goes on, as they aren't sent anywhere.
-5. All bits are cleared, and nothing is weighed later on their account. A candidate that didn't win changes nothing.
+5. The bits the turn began with are cleared, and nothing is weighed later on their account. What asked during it has a
+   new place in the count. A candidate that didn't win changes nothing.
 
 **A reason** names one ask, and what it does: an errand, numbers it sets, or both. At `need` it names the need and the
 level, and at `in_vain` and `failed` it may name the deed's kind. As it has one ask, its cause is that ask's deed or

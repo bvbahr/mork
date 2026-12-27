@@ -11,12 +11,12 @@ success_criteria:
   - A witness who didn't know the doer has the looks, and no rule gets the name from their word. After a change of looks the witness doesn't recognize the doer
   - Two persons, one with a word of the taking and one without, judge the same thing in the taker's hands differently, and with another look neither knows it
   - With a memory or the deeds' table full what goes is what the design says, no word names a deed that isn't there, and whoever lost their story still gives their reason
-  - Taken goods keep saying whose they are over swaps, chests, a save and an end, in one row for each person they were taken from, until content's time after the last taking. With their owner they are the owner's own
+  - Taken goods keep saying whose they are over swaps, chests, a save and an end, in one row for each person they were taken from, until content's time after the last taking. With their owner they are the owner's own, and whoever wasn't told can't tell them from their own
   - Three who saw one deed and tell a fourth are three words there, and one who tells it three times is one
   - Of two accounts by one witness the nearer stays, whichever comes first, and of two alike the first. Who heard both has a reason for it once
   - Whoever is sent to somebody goes to where they last saw them or were told they were, alike whatever that one did since, until they see or hear something newer, and not finding them is a reason
   - A count that content names agrees with the words a person has, on both sides of the span's end and over a restart
-  - A deed seen by bodies and the same one settled out of sight reach the same number of persons, within the design's bounds
+  - What persons do is known by the same persons with a player looking on and without, and what a player does by those who could see them by the mobs' rule of sight
 ---
 
 # slice/word-of-mouth
@@ -26,7 +26,7 @@ What happens is known by those who saw it, and travels by meeting.
 
 ## Scope
 In:
-- who sees a deed, between bodies by the mobs' rule of sight and else by place
+- who sees a deed: a player's by the mobs' rule of sight, a person's by who is near
 - words, how they are told and forgotten, two accounts of one deed, and counts over them
 - regards, who knows whom by sight, where somebody was last seen, and an errand that goes to a person
 - taking, and the mark on what was taken; whose a thing seems to be

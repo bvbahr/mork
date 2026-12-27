@@ -110,7 +110,7 @@ trip**, with which way it is on, how far along it was, and since when; and in or
 
 **A body is not a third.** It is an actor that stands for the row near a player, and isn't saved. It takes the place the
 clock has the person at, and never changes the row. So a day that somebody watches is the same as one that nobody does.
-Only who sees a deed may differ, as a body can have its back turned or a wall before it.
+
 
 **What bars a way holds them up, seen or not.** The server knows where each way can be walked: it looks at the ground
 along all of them as it starts, and again where the ground changes. Whoever comes to a barred place is held there, and
@@ -314,9 +314,9 @@ name of who changed it, except from a word of the change itself.
 
 **Where somebody is** nobody reads from the other's row. Whoever sees somebody they know by sight keeps the place and
 the time in their regard, and only the newest. Whoever tells of it tells the time too, and the newer one stays. Between
-bodies the rule of sight is the one for deeds. Without a body it is place: who is at the same spot, or no further off
-along the ways than content says. Whoever wants to find somebody goes to where that was. If they have nothing, they go
-to the home of whom they know by sight, and else give up.
+persons that goes by place: who is at the same spot, or no further off along the ways than content says. A player is
+seen by the rule of sight that mobs have. Whoever wants to find somebody goes to where that was. If they have nothing,
+they go to the home of whom they know by sight, and else give up.
 
 **A count** that content names says how many deeds of a kind, by somebody or to them, a person has words of within a
 span of time, such as the third in one cycle. It is worked out from the words, so people count as far as they remember.
