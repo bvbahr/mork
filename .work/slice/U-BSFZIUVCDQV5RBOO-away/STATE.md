@@ -41,7 +41,9 @@ Out:
   it is one number in content. Eating from the room would be a step of its own.
 
 ## Next
-DESIGN.md goes to a review.
+Designed and reviewed (2026-12-27): fifteen findings and two after them, all taken. The last look left two sentences,
+which are mended. CASES.md has the table of cases, written by somebody who hadn't seen the design. Built once
+milestone/horde is finished, in DESIGN.md's steps: actor-stays needs one-day and goods, the rest what each step names.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

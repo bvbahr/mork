@@ -117,9 +117,10 @@ by that can break the leaf, as any block.
 16 voxels, belong to the door. No edit of a player or the desk puts a block there, client and server alike.
 - *All or none.* Whether there is room for all 16 in the store, the chunks' versions and the tick's list is asked first.
   If not, the door stays as it is, row and blocks, and who pressed is told as for any block that can't be placed.
-- *How many a tick.* A seat turns one door a tick at most, by a press or by coming back in a leaf. Those that turn by
-  themselves or by persons are `doors_a_tick`, 4, together. The rest come on later ticks. The tick's list has room for
-  the seats and these, 16 voxels each.
+- *How many a tick.* A seat changes one door a tick at most: by a press, by breaking it, or by coming back in a leaf.
+  Those that turn by themselves or by persons, and those that mobs break, are `doors_a_tick`, 4, together. A mob's last
+  blow beyond that is struck again on the next tick. The rest come on later ticks. The tick's list has room for the
+  seats and these, 16 voxels each.
 - *Where no ground is held no door changes.* One that is due to shut or to mend does so when its ground is held again.
   Until then a client that is sent the ground from afar sees it as it is, open.
 - Whoever breaks one block of a leaf breaks the door: all eight go, and the row says *broken*. Then the opening is
@@ -215,8 +216,8 @@ A room of its own that isn't locked protects nothing (ours).
 - *What lies outside* can be taken, vehicles too. A vehicle is no room (ours).
 - *A room whose owner is there* is as safe as its door.
 
-**A character who isn't left alone** can be opened by whoever is near, and then the view has a page of its goods, as a
-thing's. Taking is slice/word-of-mouth's taking, with its deed, its mark and its witnesses.
+**A character who is away and isn't left alone** can be opened by whoever is near, and then the view has a page of its
+goods, as a thing's. Taking is slice/word-of-mouth's taking, with its deed, its mark and its witnesses.
 
 **A person run by rules** can do so too:
 - *Where a sleeper is for them.* As a character comes to rest, the nearest point of a way is kept beside its row: within
