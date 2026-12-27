@@ -38,7 +38,7 @@ Out:
 - The test suite's room on main is nearly used up, so the tests' time is counted from the start.
 
 ## Next
-A design of the bound and of the two ways to make the worst square smaller (the slice's PLAN.md, point 3), then its review, then code.
+The branch task/map-squares holds the current state and evidence of this unit; what stands here on main is older. Steps 0 to 1b are built there, and task/building-plans is merged in (53b040ec1). Being built: the fix round of the tunnels (briefs map-tunnels-fix-round.md and looks-map-squares-shorter-tunnels-fixes.md on the shelf). Then a review of the fixes alone, steps 2 (bends, wider spacing) and 3, which the owner has said yes to, and step 4, the worst batch on the reference machine.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

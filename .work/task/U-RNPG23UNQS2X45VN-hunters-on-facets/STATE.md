@@ -32,7 +32,7 @@ Out:
 - It works on a branch from task/building-plans and is merged into it by mork-looks-2, who holds that branch.
 
 ## Next
-All faults are mended on task/hunters-on-facets (493a9f118) and measured. The review waits for the roof's 1a and 1b in task/building-plans: take that branch in, add the two cases with slanted blocks and run server/src/sim/shaped_tests.rs with the mend, then the review by astra. The brief with its points is hunters-on-facets.md on the shelf. After it mork-looks-2 merges the branch into task/building-plans.
+Mended (c1a876910), measured on the reference machine, and merged with the roof's step 1a (e4081cde1, 3084 tests pass). Two more ticked tests with slanted blocks are being added. Then the review by astra, whose points stand in hunters-on-facets.md among the shelf's briefs, and it goes into task/building-plans. The roof's step 1b isn't waited for; whichever of the two is merged second runs shaped_tests.rs with both in.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
