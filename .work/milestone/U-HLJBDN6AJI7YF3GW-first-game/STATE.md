@@ -52,6 +52,16 @@ Out:
   - A few whom content names answer a player's success, each in their own way.
   - The people as written stand. What they need of the engine is in DESIGN.md and in PLAN.md's slices, 17 among them.
 
+- The owner answered on fights and on being away on 2026-12-27. What binds the engine:
+  - Who aims hits what they aim at. One hit wounds, and another can put down. Wounds heal by themselves and never kill
+    later. Whoever is down can be got up by others for a few minutes, and a further blow kills.
+  - A robbery is asked for by a key while aiming. A player who is threatened decides, never the character.
+  - A mob that reaches a player holds them if they don't get clear, and several can pin.
+  - Needs stand still while a player is away. Strangers can get into a locked room and take nothing. What a holder of
+    deposits can't pay is owed for as long as it takes.
+  - slice/rules waits for milestone/horde.
+  - Whether a character stays in the world while its player is away is open again, and asked (slice/away).
+
 ## Next
 
 ## Evidence

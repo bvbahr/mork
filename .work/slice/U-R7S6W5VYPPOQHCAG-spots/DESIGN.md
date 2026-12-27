@@ -96,8 +96,11 @@ district: {
 **Places** are resolved in the order in which each names the one before, equal ones by key. The first is the one of its
 kind nearest to the world's start, on a straight line. Each other one is the nearest of its kind by road from its
 `from`, not taken yet, and no farther than `within_m`. By road means over the map's links, crossroads included, by the
-links' straight lengths, which `map/links.rs#partners` has without building a list. Of two alike it is the one with the
-lower square. The search goes at most four squares out from the first place, so it asks for at most 81 places.
+links' straight lengths. `map/links.rs#partners` has those without building a list, but about one link in twenty has no
+road, as neither place asks for one or no kind of road can go there. Such a link is no way. Only the list of a square at
+either end tells (`List::road_line` gives none), so the search asks it of each link it would take. Of two alike it is the
+one with the lower square. The search goes at most four squares out from the first place, so it
+asks for at most 81 places.
 
 **Houses.** Those of one place and one plan are lined up by how far their front is from the place's middle, then by x
 and z. Content's houses of that place and plan get them in the order of their keys, the nearest first. A house that
@@ -119,14 +122,14 @@ what use-and-ask asks for who hears whom: in a house it is the spot's room, and 
 **Nodes** are the spots, the fronts of houses, the middles of places and crossroads, and the joints where ways part.
 **Ways** are lines between two nodes, as one-day has them. Four steps make them, all in whole numbers:
 
-1. **Roads.** For any two places of the district the shortest line of links between them. All links on any of them are
-   taken, each once. Its line is the middle of the road, from its stations, with a point every 4 m. The road's own
-   height only says which surface is meant, on a hill or in a tunnel under it: where two roads overlap, the ground lies
-   between their heights. So at each point the height is that of the ground a body stands on, the nearest to the road's.
-   Then the whole line is looked at, both ways. Where it can't be walked, the search of step 2 goes round, from the last
-   good point to the next one, at most 32 m to either side. If that finds nothing, the server doesn't start and names
-   the road's two squares and the place. In a place, a road that leads elsewhere is taken as far as its tread lies on
-   the place's level ground.
+1. **Roads.** For any two places of the district the shortest line of links that have a road between them. All links on
+   any of them are taken, each once. Its line is the middle of the road, from its stations, with a point every 4 m. The
+   road's own height only says which surface is meant, on a hill or in a tunnel under it: where two roads overlap, the
+   ground lies between their heights. So at each point the height is that of the ground a body stands on, the nearest
+   to the road's. Then the whole line is looked at, both ways. Where it can't be walked, the search of step 2 goes
+   round, from the last good point to the next one, at most 32 m to either side. If that finds nothing, the server
+   doesn't start and names the road's two squares and the place. In a place, a road that leads elsewhere is taken as
+   far as its tread lies on the place's level ground.
 2. **From the roads to the fronts.** One search in each place, outward from all points of its roads' middles, over the
    voxel columns of its level ground and one plot more, by the same steps as indoors, until every named house's front
    is found. It reads what really stands there: other houses, their steps, later fences and poles.

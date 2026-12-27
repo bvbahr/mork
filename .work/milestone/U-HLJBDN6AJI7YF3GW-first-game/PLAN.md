@@ -201,7 +201,8 @@ Done when:
   go for both.
 - A shut door of a locked room opens for who has the right or is inside, and for nobody else. Persons run by rules
   without the right stop before any that isn't broken. Whoever gets in all the same, behind somebody else or through a
-  broken door, can take nothing that is left alone. That one can get in that way is ours, and the owner is asked.
+  broken door, can take nothing that is left alone. That one can get in that way is
+  what the owner chose (2026-12-27).
 
 Steps: the slot of an absent character settled first. A slot of its own for each character, as persons run by rules
 have, is the first way to weigh. Claims, locks and rooms placed by hand. The one question whether something is left

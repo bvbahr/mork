@@ -143,7 +143,7 @@ in, a guest can go, and the lock stays as it is.
 door to keep it open. That is how doors are. So three things are kept apart. *Who may open* a shut door is the table
 above. *Who can get in* is whoever finds the opening free, as behind somebody else, beside somebody who holds the door,
 or through a broken one. *What is left alone* hangs on the claim and not on the leaf, so whoever got in can take nothing
-of it. That strangers can get in is ours, and the owner is asked.
+of it. That strangers can get in is what the owner chose (2026-12-27).
 
 **Persons run by rules** ask the claim, and never whether the leaf is open:
 - The voxels of a door are left out when a piece of a way is looked at (slice/one-day). So a leaf neither blocks a piece
