@@ -39,6 +39,8 @@ Out:
 ## Next
 A planner designs it on branch task/square-table, from task/map-squares. The design also covers the table of built squares itself: at d029ae732 `MapSquares` (core/src/world/ground.rs, on the new ground's branch) keeps its built, asked-for and building squares in maps and a queue that start empty and grow as long as the world runs, and `with_square` asks for one on the server's tick. D-PSG42SGCEEZ762OS wants them sized at load.
 
+Since 22ad06a8d on task/new-ground a built square also holds `Past` (core/src/world/map/past.rs): the roads that shape the first node past its border without touching it. Two things follow for the design: its list is made to measure on the heap, of at most four times `MAX_NEAR_LINKS` roads, and needs its place in the sized table; and its work lies outside the map's pinned counts (0.02 to 0.05 ms a square, about 2 ms more for 43 of 6,400), so the pace is shown with it, in the worst case and not on the mean.
+
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 
