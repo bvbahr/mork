@@ -15,7 +15,7 @@
    6. What a chunk holds, and the pace once more on it; how a body, a ray and a dig read it; buildings, caves, light; how a hunt goes over it.
 
    **The pace is a square every 2 ticks, there after 6** (task/map-squares, DESIGN.md, "The pace"). It is a target, measured over the slowest squares a search found. Eight who join at once then stand within 110 of the 150 ticks that a request for a seat lives. The generator still has to bring what it rests on:
-   - One worker makes squares and nothing else, beside at least one for chunks. The pace is measured that way and does not hold otherwise.
+   - Two workers make squares and nothing else, beside at least one for chunks (one was planned; the worst batch takes 99 ms of the 67 it would have). The pace is measured that way and does not hold otherwise.
    - Joiners get the six chunks a tick, or a share set aside. Otherwise the times until one stands do not hold.
    - Eight who join a real server show the pace again under its own load.
 

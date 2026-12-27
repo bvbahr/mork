@@ -32,7 +32,7 @@ Out:
 - After each step the readers not yet moved go on with the old store (the design's table in section 8).
 
 ## Next
-All steps are built, reviewed and checked: the branch stands at 3e33d041d. It goes into task/building-plans as soon as task/roof-shape's step 1c is there. Then what is left under Harvest, and the unit closes with the new ground's merge to main. Placement that allocates in play is B-TWSXOT5KOSO4GAW2, owed before main.
+All steps are built, reviewed and checked, and task/building-plans with task/roof-shape's step 1c is merged in (5b735ff41). The whole suite then failed six of the server's tests: it runs on the measured view (128 m by 48 m), where the start makes fewer squares, and the branch had been tested on the shipped view alone. They are being mended; then the gate, and into task/building-plans. Then what is left under Harvest, and the unit closes with the new ground's merge to main. Placement that allocates in play is B-TWSXOT5KOSO4GAW2, owed before main.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
