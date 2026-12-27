@@ -44,9 +44,13 @@ typedef struct ActorsScene {
     ActorsSpread window_drawn;
     ActorsSpread window_levels[MORK_MAX_ACTOR_LEVELS];
     ActorsSpread window_posed;
-    /* The actors submitted to the GPU, those the view may see, their vertices and triangles, and of the actors those
-       in a live beam that walked on the GPU for want of a valid shade record. */
+    /* The server's actors but the players that each frame's pump carried over the ground, at a walk or faster: none in
+       a frame without a pump. */
+    ActorsSpread window_carried;
+    /* The actors submitted to the GPU, those the view may see, in all and at each level, their vertices and triangles,
+       and of the actors those in a live beam that walked on the GPU for want of a valid shade record. */
     ActorsSpread window_submitted;
+    ActorsSpread window_submitted_levels[MORK_MAX_ACTOR_LEVELS];
     ActorsSpread window_vertices;
     ActorsSpread window_triangles;
     ActorsSpread window_walked;
@@ -57,8 +61,8 @@ typedef struct ActorsScene {
     ActorsSpread walked;
     /* The actors whose feet were on the picture and were not submitted. */
     ActorsSpread window_left_out;
-    /* The crowd's actors, or with no crowd the server's but the player's own, at the nearest level that a beam lit in
-       each of those frames, and of those the ones not submitted. */
+    /* The crowd's actors, or with no crowd the server's but the players, at the nearest level that a beam lit in each
+       of those frames, and of those the ones not submitted. */
     ActorsSpread window_beamed;
     ActorsSpread window_beamed_left_out;
     /* The server's actors but the player's own that stood within ARRIVED_M of it in each of those frames. */
@@ -67,6 +71,8 @@ typedef struct ActorsScene {
     uint64_t window_arrived_frames;
     /* The rows the frame's pump posed afresh, as of its upload: none when the frame made no pump. */
     uint32_t posed;
+    /* Whether the frame made a pump, as of its upload. */
+    bool pumped;
     /* The frame's composed actors, while `composed`: borrowed from the core until its next actor
        call, so uploaded in the same frame, and then let go. */
     MorkActorsView view;
@@ -125,11 +131,12 @@ bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, cons
 bool actors_scene_upload(ActorsScene *scene, const Camera *camera, float aspect, uint64_t beams_live);
 
 /* For each frame of an open measured window, after its upload: counts the actors the renderer holds drawn, in all
-   and at each level, those submitted to the GPU with their vertices and triangles, those on the picture that were
-   not, those of the submitted in a live beam that walked on the GPU for want of a valid shade record, those the pump
-   posed afresh, those of the crowd, or with no crowd of the server's but the player's own, at the nearest level that a
-   beam lights as seen from `eye`, and those of the server's that have come within ARRIVED_M of the player's own, so
-   that the report says the fewest and the most over the window and not only the last frame's.
+   and at each level, those submitted to the GPU likewise, with their vertices and triangles, those on the picture
+   that were not, those of the submitted in a live beam that walked on the GPU for want of a valid shade record, those
+   the pump posed afresh, those of the server's but the players it carried over the ground, those of the crowd, or
+   with no crowd of the server's but the players, at the nearest level that a beam lights as seen from `eye`, and
+   those of the server's that have come within ARRIVED_M of the player's own, so that the report says the fewest and
+   the most over the window and not only the last frame's.
    False, after saying why on stderr, when the core gives an error. */
 bool actors_scene_window_frame(ActorsScene *scene, const MorkPosition *eye);
 
@@ -144,11 +151,13 @@ void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float asp
    `actors: walked <fewest> to <most> (<total> over <n> frames)` when any upload ran, then
    `actors: kind <k> drawn <n>` for each kind and `actors: level <l> drawn <n>` for each level with any drawn, when
    the renderer is made; then, when a measured window counted any,
-   `actors: window drawn <fewest> to <most> over <n> frames`, `actors: window level <l> drawn <fewest> to <most>` for
-   each level drawn in any of them, `actors: window submitted <fewest> to <most>`,
+   `actors: window drawn <fewest> to <most> over <n> frames`, `actors: window level <l> drawn <fewest> to <most>` and
+   `actors: window level <l> submitted <fewest> to <most>` for each level drawn in any of them,
+   `actors: window submitted <fewest> to <most>`,
    `actors: window vertices <fewest> to <most>`, `actors: window triangles <fewest> to <most>`,
    `actors: window left out <fewest> to <most>`, `actors: window walked <fewest> to <most>`, `actors: window posed <fewest> to <most>`,
-   `actors: window beamed <fewest> to <most>`, `actors: window beamed-left-out <fewest> to <most>` and
+   `actors: window carried <fewest> to <most>`, `actors: window beamed <fewest> to <most>`,
+   `actors: window beamed-left-out <fewest> to <most>` and
    `actors: window arrived <fewest> to <most> with 9 in 10 over <n> frames`, the frames in which at least nine in ten had
    come. */
 void actors_scene_report(const ActorsScene *scene);

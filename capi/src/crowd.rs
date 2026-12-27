@@ -25,6 +25,8 @@ const JITTER: f32 = 0.3;
 const STANDING_SHARE: f32 = 0.2;
 /// Metres a second.
 const SPEED: (f32, f32) = (0.2, 1.6);
+/// What the crowd's slowest walker goes at, in metres a second: the least that counts as walking.
+pub(crate) const SLOWEST_WALK_MPS: f32 = SPEED.0;
 /// Metres: the radius of a walker's circle.
 const CIRCLE: (f32, f32) = (1.0, 2.2);
 // A framed band's ends are left this much short, so that no walker's circle takes it out of its band.

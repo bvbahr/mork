@@ -707,6 +707,7 @@ ActorsLoad actors_render_load(const ActorsRenderer *renderer)
             load.bones += rows * renderer->bones[kind];
             uint64_t submitted = renderer->submitted[kind][level].rows;
             load.submitted += submitted;
+            load.submitted_by_level[level] += submitted;
             load.vertices += submitted * renderer->vertex_counts[kind][level];
             /* Three indices a triangle. */
             load.triangles += submitted * (renderer->index_counts[kind][level] / 3);

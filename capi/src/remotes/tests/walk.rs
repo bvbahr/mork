@@ -985,3 +985,67 @@ fn a_block_filling_a_turn_walker_s_way_uses_the_content_s_easing_share() {
         }
     });
 }
+
+/// How many the frame after two words counts as carried, and how far along x it moved the body: the first word stood it
+/// `ahead` of where the second, ten ticks on, has it walking at `velocity`.
+fn carried_in_a_frame(
+    (rigs, table): (&Rigs<'_>, &mut Table<'_>),
+    kind: u8,
+    ahead: f32,
+    velocity: f32,
+    ground: Option<&Ground>,
+) -> (u32, f32) {
+    let mut remotes = eased_with(SHIPPED_EASING, HZ);
+    let still = told_walker(7, kind, [4.0 + ahead, 0.001, 4.0], [0.0; 3]);
+    remotes.follow(rigs, table, &[still], 1, OWN, ground);
+    remotes.advance(table, 1.0 / 60.0, false, ground);
+    table.pump(rigs, 1.0 / 60.0, CAMERA, None).expect("pumps");
+    let before = table.position_of(entry(&remotes, 7).handle).expect("drawn");
+    remotes.follow(rigs, table, &[told_walker(7, kind, [4.0, 0.001, 4.0], [velocity, 0.0, 0.0])], 11, OWN, ground);
+    remotes.advance(table, 1.0 / 60.0, false, ground);
+    table.pump(rigs, 1.0 / 60.0, CAMERA, None).expect("pumps");
+    let moved = before.to(&table.position_of(entry(&remotes, 7).handle).expect("drawn"))[0];
+    remotes.follow(rigs, table, &[], 12, OWN, ground);
+    (remotes.carried(), moved)
+}
+
+#[test]
+fn a_mob_counts_as_carried_by_its_own_walk_over_the_ground_and_not_by_how_it_is_eased() {
+    with_zombie(|rigs, table, kind, _| {
+        let floor = ground(Route::Steady);
+        let mut frame =
+            |kind, ahead, velocity, ground| carried_in_a_frame((rigs, &mut *table), kind, ahead, velocity, ground);
+        let (carried, moved) = frame(kind, 0.3, 0.0, Some(&floor));
+        assert!(carried == 0 && moved < -0.01, "one that stands, eased to its place: {carried}, {moved} m");
+        let (carried, moved) = frame(kind, 0.0, 1.0, None);
+        assert!(carried == 0 && moved > 0.01, "one carried straight, no ground held: {carried}, {moved} m");
+        let (carried, moved) = frame(kind, 0.3, 0.4, Some(&floor));
+        assert!(carried == 1 && moved < 0.0, "one that walks on, drawn back to its way: {carried}, {moved} m");
+        assert_eq!(frame(kind, 0.0, 0.21, Some(&floor)).0, 1, "as slow as the crowd's slowest walker");
+        assert_eq!(frame(kind, 0.0, 0.19, Some(&floor)).0, 0, "slower than any of them");
+        let shared =
+            SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
+        assert_eq!(frame(shared.actors().player_kind(), 0.0, 1.0, Some(&floor)).0, 0, "a player");
+    });
+}
+
+#[test]
+fn the_carried_are_counted_afresh_each_frame_and_a_silent_one_stops_counting_at_its_way_s_end() {
+    with_zombie(|rigs, table, kind, _| {
+        let floor = ground(Route::Steady);
+        let mut remotes = eased_with(SHIPPED_EASING, HZ);
+        let walkers = [(3, 3.0), (5, 5.0)].map(|(id, z)| told_walker(id, kind, [4.0, 0.001, z], [1.0, 0.0, 0.0]));
+        remotes.follow(rigs, table, &walkers, 1, OWN, Some(&floor));
+        let mut counts = Vec::new();
+        for _ in 0..60 {
+            remotes.advance(table, 1.0 / 60.0, false, Some(&floor));
+            table.pump(rigs, 1.0 / 60.0, CAMERA, None).expect("pumps");
+            counts.push(remotes.carried());
+        }
+        assert!(counts[..29].iter().all(|&count| count == 2), "each frame of the way: {counts:?}");
+        assert_eq!(counts[59], 0, "half a second past the way's end");
+        remotes.advance(table, 0.0, false, Some(&floor));
+        assert_eq!(remotes.carried(), 0, "no time passes");
+        remotes.follow(rigs, table, &[], 2, OWN, Some(&floor));
+    });
+}

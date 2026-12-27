@@ -186,6 +186,8 @@ void actors_scene_report(const ActorsScene *scene)
             if (scene->window_levels[level].most != 0) {
                 printf("actors: window level %" PRIu32 " drawn %" PRIu64 " to %" PRIu64 "\n", level,
                        scene->window_levels[level].fewest, scene->window_levels[level].most);
+                printf("actors: window level %" PRIu32 " submitted %" PRIu64 " to %" PRIu64 "\n", level,
+                       scene->window_submitted_levels[level].fewest, scene->window_submitted_levels[level].most);
             }
         }
         printf("actors: window submitted %" PRIu64 " to %" PRIu64 "\n", scene->window_submitted.fewest,
@@ -200,6 +202,8 @@ void actors_scene_report(const ActorsScene *scene)
                scene->window_walked.most);
         printf("actors: window posed %" PRIu64 " to %" PRIu64 "\n", scene->window_posed.fewest,
                scene->window_posed.most);
+        printf("actors: window carried %" PRIu64 " to %" PRIu64 "\n", scene->window_carried.fewest,
+               scene->window_carried.most);
         printf("actors: window beamed %" PRIu64 " to %" PRIu64 "\n", scene->window_beamed.fewest,
                scene->window_beamed.most);
         printf("actors: window beamed-left-out %" PRIu64 " to %" PRIu64 "\n", scene->window_beamed_left_out.fewest,
@@ -238,6 +242,7 @@ bool actors_scene_upload(ActorsScene *scene, const Camera *camera, float aspect,
 {
     /* A frame that keeps the last composition drawn posed nobody. */
     scene->posed = 0;
+    scene->pumped = scene->composed;
     if (scene->composed) {
         actors_render_upload(&scene->renderer, &scene->view);
         scene->posed = scene->view.posed;
@@ -278,12 +283,19 @@ bool actors_scene_window_frame(ActorsScene *scene, const MorkPosition *eye)
     if (core_failed(mork_core_told_near_own(scene->core, ARRIVED_M, &arrived), "the arrived actors")) {
         return false;
     }
+    /* The core keeps the last pump's count, which a frame that made none did not carry. */
+    uint32_t carried = 0;
+    if (scene->pumped && core_failed(mork_core_told_carried(scene->core, &carried), "the carried actors")) {
+        return false;
+    }
     ActorsLoad load = actors_render_load(&scene->renderer);
     bool first = scene->window_frames == 0;
     spread_over(&scene->window_drawn, load.actors, first);
     for (uint32_t level = 0; level < MORK_MAX_ACTOR_LEVELS; level++) {
         spread_over(&scene->window_levels[level], load.by_level[level], first);
+        spread_over(&scene->window_submitted_levels[level], load.submitted_by_level[level], first);
     }
+    spread_over(&scene->window_carried, carried, first);
     spread_over(&scene->window_submitted, load.submitted, first);
     spread_over(&scene->window_vertices, load.vertices, first);
     spread_over(&scene->window_triangles, load.triangles, first);

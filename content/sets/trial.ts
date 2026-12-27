@@ -7,6 +7,7 @@ import { added, change, type Changes } from '../lib/overlay.ts';
 import { viewDistance } from '../lib/view_distance.ts';
 import { ids } from '../packs.ts';
 import base from './base.content.ts';
+import { framedZombies, WALKS_ABOUT } from './horde-near.ts';
 import { hordeServer, SPAWN_VOXELS } from './horde.ts';
 
 // The ground at the horde's spawn, in metres: the terrain's height there is -5.5 to 2.5 m within the ring (worldgen).
@@ -59,18 +60,46 @@ function nearViewpoint(corner: Corner): Viewpoint {
   };
 }
 
+// The chunk of 8 m that holds `corner`, the visit's centre.
+const centreOf = ({ x, y, z }: Corner) => [x, y, z].map((metres) => Math.floor(metres / 8));
+
 // A corner over a building whose roof is the crowd's plane, half a metre under it, where the near framing's own stands
 // tens of metres over a valley: `lit` steps that plane under the horde and places the bench's player on flat ground at
 // the roof's level, so that the beam it carries, level along +z from its eyes, crosses the nearest band over steps
 // (`harness run crowd-d256-night-near-lit`). About as much of the far bands is behind terrain as from CORNER_M. A
 // corner is a chunk's, 8 m.
 const LEVEL_CORNER_M: Corner = { x: -336, y: 24, z: -208 };
-// The bench's player, the second to join, a metre behind the camera so that its doll does not fill the view, and the
-// other doll 4 m beside it as in the other night runs; in voxels, two a metre.
-const LEVEL_SPAWN = {
-  spawn_x: LEVEL_CORNER_M.x * 2 - 8,
-  spawn_z: LEVEL_CORNER_M.z * 2 - 2,
-};
+
+// Where the two players of a laid ground join, in voxels, two a metre: the bench's own, the second to join, `beside` the
+// corner along x, the other one `spacing` short of it, and both `ahead` of the camera, along z.
+interface Joins {
+  beside: number;
+  spacing: number;
+  ahead: number;
+}
+
+// Uneven ground laid at `corner`'s height, out to past the farthest band: squares of 2 m stand a step of 0.5 m up or
+// not. It is flat within `flat` voxels of the corner on the line the players join on, which must hold the bench's own,
+// so that its eyes and beam stand at the corner's level.
+function laidGround(corner: Corner, { beside, spacing, ahead }: Joins, flat: number) {
+  const [x, z] = [corner.x * 2, corner.z * 2];
+  const line = z + ahead;
+  const stepped = {
+    x,
+    z,
+    reach: 112,
+    floor: corner.y * 2 - 1,
+    tile: 4,
+    flat_x: x,
+    flat_z: line,
+    flat_reach: flat,
+  };
+  return {
+    players: { spawn_x: x + beside - spacing, spawn_z: line, spawn_spacing_voxels: spacing },
+    // Not written inline: the base's worldgen has no `stepped`, which a literal's excess check would refuse.
+    worldgen: { stepped: added(stepped) },
+  };
+}
 
 // The workload's viewpoint over a grid of `columns` actors a row.
 function framing(columns: number): Viewpoint {
@@ -83,8 +112,10 @@ function framing(columns: number): Viewpoint {
 }
 
 // By night the world starts at midnight and the crowd's doll is a second player instead, which joins the bench first
-// and carries the spawn kit's glowstick in view, beside the bench's own flashlight (the run's `--hand 1`): the two dolls
-// stand among the crowd, 4 m apart, so the drawn counts are the day's.
+// and carries the spawn kit's glowstick beside the bench's own flashlight (the run's `--hand 1`): the two dolls stand
+// 4 m apart, so the drawn counts are the day's. The far framing looks down on them; in the near one they
+// stand on the land some ten metres under the camera, below the picture, and the glowstick's light, which reaches 3.5 m,
+// with them.
 export function workload(zombies: number, columns: number, night: boolean, near = false, corner = CORNER_M) {
   const counts = {
     [zombieKind]: added(zombies),
@@ -93,7 +124,7 @@ export function workload(zombies: number, columns: number, night: boolean, near 
   const actors = zombies + (night ? 0 : 1);
   return trialSet(near ? nearViewpoint(corner) : framing(columns), {
     'client.json': {
-      ...(near ? { visit: { centre: [corner.x / 8, corner.y / 8, corner.z / 8] } } : {}),
+      ...(near ? { visit: { centre: centreOf(corner) } } : {}),
       world: { actors, actor_counts: counts, ...(near ? { crowd_bands: { percent: NEAR_PERCENT } } : {}) },
     },
     ...(night
@@ -106,24 +137,50 @@ export function workload(zombies: number, columns: number, night: boolean, near 
 }
 
 // The near framing by night where the beam falls on the horde (LEVEL_CORNER_M) on uneven ground, since beams walked
-// over it are what a night's horde is met on: over the roof's plane, out to past the farthest band, squares of 2 m
-// stand a step of 0.5 m up or not. The ground is flat about the bench's own player, so that its eyes and beam stand at
-// the roof's level.
+// over it are what a night's horde is met on. The bench's player stands a metre behind the camera, so that its doll does
+// not fill the view, and the other one 4 m beside it as in the other night runs, where the 3.5 m its glowstick's light
+// reaches end off the picture.
 export function lit(zombies: number, columns: number) {
-  const [x, z] = [LEVEL_CORNER_M.x * 2, LEVEL_CORNER_M.z * 2];
-  const stepped = {
-    x,
-    z,
-    reach: 112,
-    floor: LEVEL_CORNER_M.y * 2 - 1,
-    tile: 4,
-    flat_x: x,
-    flat_z: z - 2,
-    flat_reach: 3,
-  };
-  // Not written inline: the base's worldgen has no `stepped`, which a literal's excess check would refuse.
-  const changes = { 'server.json': { players: LEVEL_SPAWN }, 'worldgen.json': { stepped: added(stepped) } };
+  const { players, worldgen } = laidGround(LEVEL_CORNER_M, { beside: 0, spacing: 8, ahead: -2 }, 3);
+  const changes = { 'server.json': { players }, 'worldgen.json': worldgen };
   return change(workload(zombies, columns, true, true, LEVEL_CORNER_M), changes);
+}
+
+// A corner where `lit`'s ground clears the land and the buildings under it, out to past the farthest band. Hills rise
+// through it at LEVEL_CORNER_M, which a crowd of the client's own does not see: it stands on the plane inside them. A
+// zombie of the server's stands on top of them, tens of metres over the plane. Beyond the laid ground, though, land must
+// stand before the camera as it does there, or the frame is cheaper by the terrain: of the corners within 2 km of the
+// origin, each at the least height that clears its land, this is one of those with the most of the view past the laid
+// ground over the plane (nine tenths of its columns), and of three such drawn it came nearest over `lit`'s terrain, by
+// the runs drawn.
+const CLEAR_CORNER_M: Corner = { x: -1376, y: 58, z: 1032 };
+// The told players join before the camera, 3 m ahead and a metre either side of the middle, so that by night both the
+// lights they carry are in view, the 3.5 m that the glowstick's reaches among them, and neither doll covers the horde.
+const TOLD_JOINS: Joins = { beside: 2, spacing: 4, ahead: 6 };
+
+// The D256 workload in the near framing told by the server (`harness run crowd-d256-told-near` and
+// `crowd-d256-told-night-near-lit`): the zombies stand in the bands the client's own crowd stands in, on ground and
+// before a camera like `lit`'s, and walk about without leaving them (horde-near.ts). With the two players they are what
+// the server tells and the client draws; the client's crowd is none.
+export function toldNear(zombies: number, night: boolean) {
+  const [corner, seats] = [CLEAR_CORNER_M, 2];
+  const { players, worldgen } = laidGround(corner, TOLD_JOINS, 4);
+  return change(
+    trialSet(nearViewpoint(corner), {
+      'client.json': {
+        visit: { centre: centreOf(corner) },
+        world: { actors: 0, crowd_bands: { percent: NEAR_PERCENT } },
+      },
+      'server.json': {
+        capacity: { actors: zombies + seats, players: seats },
+        players,
+        world: { mobs: framedZombies(zombies, NEAR_PERCENT, { x: corner.x * 2, z: corner.z * 2 }) },
+      },
+      'time.json': { day: { start_hour: night ? 0 : 12 } },
+      'worldgen.json': worldgen,
+    }),
+    WALKS_ABOUT,
+  );
 }
 
 // The D128 workload told by the server by day (`harness run crowd-d128-told`): the zombies of a horde (horde.ts)

@@ -57,6 +57,7 @@ use mork_core::world::block::Facing;
 use mork_core::world::coords::VOXEL_METRES;
 use mork_core::world::light::ActorLight;
 
+use crate::crowd::SLOWEST_WALK_MPS;
 use crate::told::ToldActor;
 
 #[cfg(test)]
@@ -583,6 +584,8 @@ pub struct Remotes<'a> {
     /// The replica's `placed_epoch` when last told, and whether it has moved since the last `advance`.
     placed_epoch: u64,
     placed: bool,
+    /// How many mobs the last `advance` carried over the ground (`Remotes::carried`).
+    carried: u32,
 }
 
 impl<'a> Remotes<'a> {
@@ -612,7 +615,20 @@ impl<'a> Remotes<'a> {
             own_build: None,
             placed_epoch: 0,
             placed: false,
+            carried: 0,
         })
+    }
+
+    /// How many of the actors but the players the last `advance` carried over the ground: those whose way it walks
+    /// through the ground (`Carry::stepped`) and took on, level, at no less than `SLOWEST_WALK_MPS`. How a body is
+    /// eased onto its way does not count, nor does a way drawn straight.
+    pub fn carried(&self) -> u32 {
+        self.carried
+    }
+
+    /// The kind of the players' actors.
+    pub fn player_kind(&self) -> u8 {
+        self.habitus.player_kind()
     }
 
     /// The entries made, by slot.
@@ -1010,6 +1026,7 @@ impl<'a> Remotes<'a> {
         let tick = self.tick_length();
         let turn = 1.0 - self.easing.turn_left.powf(dt / carry_seconds);
         let fast_left = (-self.easing.blend_per_second * carry_seconds).exp();
+        self.carried = 0;
         for remote in self.entries[..self.reach].iter_mut().flatten() {
             // A frame that begins before the carry's end is carried whole, by a part of the way at most; a beginning
             // short of the end by what the frames' times are out by in adding up is at it.
@@ -1054,6 +1071,10 @@ impl<'a> Remotes<'a> {
                 continue;
             };
             let was = std::mem::replace(&mut remote.carried, goal);
+            if remote.carry.stepped && remote.kind != self.habitus.player_kind() {
+                let [x, _, z] = was.to(&goal);
+                self.carried += u32::from(dt > 0.0 && x.hypot(z) >= SLOWEST_WALK_MPS * dt);
+            }
             let Ok(here) = table.position_of(remote.handle) else { continue };
             // What is closed is the gap from where the carry had the body a frame ago; its move since is followed whole.
             let from = (!remote.own && shown.is_none()).then_some(was);

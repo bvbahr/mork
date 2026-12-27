@@ -2782,6 +2782,9 @@ mod leaving;
 mod looks;
 
 #[cfg(test)]
+mod near_walkers;
+
+#[cfg(test)]
 mod pack;
 
 #[cfg(test)]

@@ -404,7 +404,7 @@ impl ServerBashContent {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct MobSpawnContent {
-    /// The actor kind to spawn, keyed `<content pack>:<name>`, which must have `hunt`.
+    /// The actor kind to spawn, keyed `<content pack>:<name>`: any but the player's, whether or not it hunts.
     pub kind: String,
     /// The voxel column to stand the mob in.
     pub x: i32,

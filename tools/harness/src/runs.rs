@@ -120,6 +120,8 @@ pub const TABLE: &[Run] = &[
     Run::measured_frames("crowd-d256-night-near", &frame_run::CROWD_D256_NIGHT_NEAR),
     Run::measured_frames("crowd-d256-night-near-lit", &frame_run::CROWD_D256_NIGHT_NEAR_LIT),
     Run::measured_frames("crowd-d128-told", &frame_run::CROWD_D128_TOLD),
+    Run::measured_frames("crowd-d256-told-near", &frame_run::CROWD_D256_TOLD_NEAR),
+    Run::measured_frames("crowd-d256-told-night-near-lit", &frame_run::CROWD_D256_TOLD_NIGHT_NEAR_LIT),
     // Drawn evidence and checks.
     Run::frames("doll-grounded", &frame_run::DOLL_GROUNDED),
     Run::frames("pitch", &frame_run::PITCH),

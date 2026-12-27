@@ -29,30 +29,45 @@ const GOLDEN_RATIO = (Math.sqrt(5) - 1) / 2;
 
 const server = base['server.json'];
 
+/** A zombie of a horde: its voxel column and the way it faces. */
+export interface Stood {
+  x: number;
+  z: number;
+  heading_deg: number;
+}
+
+/** The mobs of `world.mobs`: a zombie at each of `places`. */
+export function zombies(places: Stood[]) {
+  return Object.fromEntries(
+    places.map((place, n) => [
+      `demo:horde_${String(n + 1).padStart(2, '0')}`,
+      added({ kind: `${ids.bestiary}:zombie_1`, ...place }),
+    ]),
+  );
+}
+
+/** The heading, in whole degrees, of a mob `[dx, dz]` from what it faces. */
+export function facing([dx, dz]: readonly [number, number]) {
+  // `+ 0` makes a rounded -0 the 0 JSON can hold.
+  return Math.round((Math.atan2(-dx, -dz) * 180) / Math.PI) + 0;
+}
+
 // Zombie `n` of `count`, spread evenly over the ring (or forward arc) about `spawn`, facing the spawn.
-function zombie(n: number, count: number, spawn: SpawnVoxels, arcDeg?: number) {
+function zombie(n: number, count: number, spawn: SpawnVoxels, arcDeg?: number): Stood {
   const radius = NEAREST_VOXELS + (FARTHEST_VOXELS - NEAREST_VOXELS) * Math.sqrt((n + 0.5) / count);
   const turn =
     arcDeg === undefined
       ? n * GOLDEN_ANGLE
       : (((((n + 0.5) * GOLDEN_RATIO) % 1) - 0.5) * arcDeg * Math.PI) / 180;
   const [dx, dz] = [Math.round(radius * Math.sin(turn)), Math.round(radius * Math.cos(turn))];
-  // `+ 0` makes a rounded -0 the 0 JSON can hold.
-  const heading_deg = Math.round((Math.atan2(-dx, -dz) * 180) / Math.PI) + 0;
-  return added({ kind: `${ids.bestiary}:zombie_1`, x: spawn.x + dx, z: spawn.z + dz, heading_deg });
+  return { x: spawn.x + dx, z: spawn.z + dz, heading_deg: facing([dx, dz]) };
 }
 
 /** The server's file for a horde of `count` about `spawn`: its mobs, a slot for each beside every seat, and the spawn. */
 export function hordeServer(count: number, spawn: SpawnVoxels = SPAWN_VOXELS, options?: HordeOptions) {
-  const mobs = Object.fromEntries(
-    Array.from({ length: count }, (_, n) => [
-      `demo:horde_${String(n + 1).padStart(2, '0')}`,
-      zombie(n, count, spawn, options?.arcDeg),
-    ]),
-  );
   return {
     capacity: { actors: server.capacity.players + count },
-    world: { mobs },
+    world: { mobs: zombies(Array.from({ length: count }, (_, n) => zombie(n, count, spawn, options?.arcDeg))) },
     players: { spawn_x: spawn.x, spawn_z: spawn.z },
   };
 }

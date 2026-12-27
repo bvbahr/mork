@@ -1682,7 +1682,7 @@ pub unsafe extern "C" fn mork_core_beams(core: *mut MorkCore, out: *mut MorkBeam
     unsafe { enter(core, |api| deliver(out, api.beams())) }
 }
 
-/// How many of the crowd, or while no crowd stands of the server's actors other than the player's own, the last pump
+/// How many of the crowd, or while no crowd stands of the server's actors other than the players, the last pump
 /// drew at the nearest level of detail relative to `camera` a beam lights, by the box it is drawn with, stored in
 /// `out`: what a bench shows its beam fell on. Of those, how many the client's renderer left out of what it submitted,
 /// stored in `out_left_out`: `submitted` holds a word for each of the table's first `rows` rows, 0 for one left out,
@@ -1745,6 +1745,24 @@ pub unsafe extern "C" fn mork_core_told_near_own(core: *mut MorkCore, metres: f3
     }
     // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
     unsafe { enter(core, |api| deliver(out, api.told_near_own(metres))) }
+}
+
+/// How many of the server's actors other than the players the last pump carried over the ground, stored in `out`: what
+/// a bench shows a horde walks while it is measured. One counts whose way since its last word is walked through the
+/// ground the client holds and went on, level, no slower than the crowd's slowest walker; one that stands and is eased
+/// to its place does not. The pump counts them, and this reads the count. `MorkResult_BadState` while no session's
+/// world is held.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for a write.
+#[must_use = "an error means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_told_carried(core: *mut MorkCore, out: *mut u32) -> MorkResult {
+    if out.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, and `out` is valid for a write.
+    unsafe { enter(core, |api| deliver(out, api.told_carried())) }
 }
 
 /// FFI marshaling body of `mork_core_actor_shades`, kept apart so crate tests can exercise all

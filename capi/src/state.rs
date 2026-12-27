@@ -1850,7 +1850,7 @@ impl CoreApi {
         Ok(MorkBeams::of(replica))
     }
 
-    /// How many of the crowd, or with no crowd of the server's actors but the player's own, drawn nearest a published
+    /// How many of the crowd, or with no crowd of the server's actors but the players, drawn nearest a published
     /// beam lights, and how many of those `submitted` has not (`Actors::near_crowd_lit`).
     pub fn near_crowd_beamed(&self, camera: &MorkPosition, submitted: &[u32]) -> Result<(u32, u32), MorkResult> {
         let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
@@ -1861,6 +1861,12 @@ impl CoreApi {
     pub fn told_near_own(&self, metres: f32) -> Result<u32, MorkResult> {
         self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
         Ok(self.actors.told_near_own(metres))
+    }
+
+    /// How many of the server's actors but the players the last pump carried over the ground (`Actors::told_carried`).
+    pub fn told_carried(&self) -> Result<u32, MorkResult> {
+        self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
+        Ok(self.actors.told_carried())
     }
 
     /// Packs the published flashlight-shading records for the `boxes.len()` drawn rows of the

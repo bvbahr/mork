@@ -324,30 +324,28 @@ pub(crate) fn told_near_own(table: &Table<'_>, crowd: &Crowd<'_>, own: MorkActor
 /// Metres over an actor's feet that its middle, where a beam is judged to light it, stands.
 const MIDDLE_M: f32 = 1.0;
 
-/// How many of `crowd` — or, when no crowd stands, of the server's actors other than `own` — the last pump drew at
-/// the nearest level of detail, relative to `camera`, have their middle where `lit` says a beam lights, and how many of
-/// those `submitted`, a word a row of `table`, has not: 0 for a row the renderer left out, and a row past its end
-/// counts as left out.
+/// How many of `crowd` — or, when no crowd stands, of the server's actors but those of the `players`' kind — the last
+/// pump drew at the nearest level of detail, relative to `camera`, have their middle where `lit` says a beam lights,
+/// and how many of those `submitted`, a word a row of `table`, has not: 0 for a row the renderer left out, and a row
+/// past its end counts as left out.
 pub(crate) fn near_lit(
     table: &Table<'_>,
     crowd: &Crowd<'_>,
-    own: Option<MorkActorHandle>,
+    players: Option<u8>,
     camera: &MorkPosition,
     lit: impl Fn(&MorkPosition) -> bool,
     submitted: &[u32],
 ) -> (u32, u32) {
-    let near = table.ranges().iter().step_by(table.view().level_count as usize);
-    let rows = near.flat_map(|range| range.first_row as usize..(range.first_row + range.rows) as usize);
     let uses_crowd = !crowd.is_empty();
-    let beamed = rows
-        .filter(|&row| {
-            let handle = table.row_handles()[row];
-            if uses_crowd { crowd.is_ours(handle) } else { Some(handle) != own }
-        })
-        .filter(|&row| {
-            let [x, y, z] = table.placements()[row].offset;
-            camera.moved([x, y + MIDDLE_M, z]).is_some_and(|at| lit(&at))
-        });
+    let near = table.ranges().iter().step_by(table.view().level_count as usize).enumerate();
+    let near = near
+        .filter(|&(kind, _)| uses_crowd || players.is_none_or(|players| kind != usize::from(players)))
+        .map(|(_, range)| range);
+    let rows = near.flat_map(|range| range.first_row as usize..(range.first_row + range.rows) as usize);
+    let beamed = rows.filter(|&row| !uses_crowd || crowd.is_ours(table.row_handles()[row])).filter(|&row| {
+        let [x, y, z] = table.placements()[row].offset;
+        camera.moved([x, y + MIDDLE_M, z]).is_some_and(|at| lit(&at))
+    });
     beamed.fold((0, 0), |(count, left_out), row| {
         (count + 1, left_out + u32::from(submitted.get(row).is_none_or(|&word| word == 0)))
     })
@@ -687,17 +685,23 @@ impl Actors {
         Ok(true)
     }
 
-    /// `near_lit` over the crowd (or server-told actors other than the player's own when no crowd stands) and the table
-    /// held; none of either while one is not.
+    /// How many of the server's actors but the players the last pump carried over the ground (`Remotes::carried`); 0
+    /// while no table is held.
+    pub fn told_carried(&self) -> u32 {
+        self.remotes.as_ref().map_or(0, Remotes::carried)
+    }
+
+    /// `near_lit` over the crowd (or the server's actors but the players when no crowd stands) and the table held;
+    /// none of either while one is not.
     pub fn near_crowd_lit(
         &self,
         camera: &MorkPosition,
         lit: impl Fn(&MorkPosition) -> bool,
         submitted: &[u32],
     ) -> (u32, u32) {
-        let own = self.remotes.as_ref().and_then(Remotes::own);
+        let players = self.remotes.as_ref().map(Remotes::player_kind);
         match (self.crowd.as_ref(), self.table.as_ref()) {
-            (Some(crowd), Some(table)) => near_lit(table, crowd, own, camera, lit, submitted),
+            (Some(crowd), Some(table)) => near_lit(table, crowd, players, camera, lit, submitted),
             _ => (0, 0),
         }
     }

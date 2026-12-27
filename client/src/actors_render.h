@@ -120,14 +120,16 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
                         const BeamUniforms *beamed);
 
 /* The load last uploaded and culled: the actors there are to draw, in all, of each kind and at each
-   level, and the bones posed; of those, the actors submitted as the view may see them, the vertices
-   and triangles their meshes hold and the instanced draws (the kinds and levels that have one); and of
-   the submitted, those in a live beam that walked on the GPU for want of a valid shade record. */
+   level, and the bones posed; of those, the actors submitted as the view may see them, in all and at
+   each level, the vertices and triangles their meshes hold and the instanced draws (the kinds and
+   levels that have one); and of the submitted, those in a live beam that walked on the GPU for want of
+   a valid shade record. */
 typedef struct ActorsLoad {
     uint64_t actors;
     uint64_t by_kind[MORK_MAX_ACTOR_KINDS];
     uint64_t by_level[MORK_MAX_ACTOR_LEVELS];
     uint64_t submitted;
+    uint64_t submitted_by_level[MORK_MAX_ACTOR_LEVELS];
     /* The submitted actors in a live beam that fell back to GPU walks for want of a valid shade record. */
     uint64_t walked;
     /* The actors whose feet are on the picture and are not submitted. */

@@ -178,23 +178,39 @@ pub struct Framing {
     near: u64,
     far: u64,
     every: u64,
-    /// The players' dolls the run stands beside the crowd.
+    /// The players' dolls the run stands beside the crowd, and how many of them are known to stand in the nearest band.
     dolls: u64,
-    /// The crowd's actors that the run's picture holds in every frame: each farther band's share in front of the eye.
-    in_view: u64,
+    nearest_dolls: u64,
+    /// The crowd's actors that the run's picture holds in every frame, by the level they are drawn at: each farther
+    /// band's share in front of the eye.
+    in_front: Vec<u64>,
+}
+
+/// The whole number `value` is, read at `what` of client.json.
+fn number(value: &Value, what: &str) -> Result<u64, String> {
+    value.as_u64().ok_or_else(|| format!("client.json gives no whole number at {what}"))
 }
 
 impl Framing {
-    /// From client.json's parsed `client` and the run's count of players, each drawn as a doll, refused when the
-    /// content frames no crowd or misses a value. The core lays the bands
-    /// out (`core/src/content/crowd.rs`): a band's share is rounded down of the shares so far, its actors are drawn at
-    /// the level of the last start at or under its near end, and posed less often from the far pose's distance.
+    /// The client's own crowd as client.json's parsed `client` frames it, beside the run's count of players, each
+    /// drawn as a doll wherever the server has it.
     pub fn read(client: &Value, dolls: u64) -> Result<Self, String> {
-        let number = |value: &Value, what: &str| {
-            value.as_u64().ok_or_else(|| format!("client.json gives no whole number at {what}"))
-        };
+        let crowd = number(&client["world"]["actors"], "world.actors")?;
+        Ok(Self { dolls, ..Self::laid(client, crowd)? })
+    }
+
+    /// A crowd of `crowd` the server tells, placed in the bands `client` frames, beside `dolls` players who stand
+    /// at the eye or a few metres before it, in the nearest band.
+    pub fn told(client: &Value, crowd: u64, dolls: u64) -> Result<Self, String> {
+        Ok(Self { dolls, nearest_dolls: dolls, ..Self::laid(client, crowd)? })
+    }
+
+    /// The bands of `crowd` actors and no doll, refused when the content frames no crowd or misses a value. The core
+    /// lays the bands out (`core/src/content/crowd.rs`): a band's share is rounded down of the shares so far, its
+    /// actors are drawn at the level of the last start at or under its near end, and posed less often from the far
+    /// pose's distance.
+    fn laid(client: &Value, crowd: u64) -> Result<Self, String> {
         let world = &client["world"];
-        let crowd = number(&world["actors"], "world.actors")?;
         let percent = world["crowd_bands"]["percent"].as_array().ok_or("client.json has no world.crowd_bands")?;
         if percent.is_empty() {
             return Err("world.crowd_bands.percent is empty: the content frames no crowd".to_owned());
@@ -219,18 +235,21 @@ impl Framing {
             ));
         }
         let front = number(&world["crowd_bands"]["front_percent"], "world.crowd_bands.front_percent")?;
-        let mut framing = Self { levels: vec![0; starts.len() + 1], near: 0, far: 0, every, dolls, in_view: 0 };
+        let none = vec![0; starts.len() + 1];
+        let mut framing =
+            Self { levels: none.clone(), near: 0, far: 0, every, dolls: 0, nearest_dolls: 0, in_front: none };
         let (mut shares, mut before) = (0, 0);
         for (from, share) in std::iter::once(0).chain(distances).zip(percent) {
             shares += number(share, "world.crowd_bands.percent[]")?;
             let upto = crowd * shares / 100;
             let count = upto - before;
             before = upto;
-            framing.levels[starts.iter().filter(|&&start| start <= from).count()] += count;
+            let level = starts.iter().filter(|&&start| start <= from).count();
+            framing.levels[level] += count;
             // The nearest band starts at the eye, where a walker's circle can carry it out of view; the core
             // stands the share in front of each farther one far enough off that none leaves it.
             if from > 0 {
-                framing.in_view += count * front / 100;
+                framing.in_front[level] += count * front / 100;
             }
             if every > 1 && from >= far_from {
                 framing.far += count;
@@ -328,14 +347,14 @@ pub fn drawn_lit(report: &ClientReport, expected: u64, least_beamed: u64) -> Res
 /// What a run of a framed crowd must show: that the client counted its actors in every frame of its measured window,
 /// and that in each it drew the framed crowd and the run's dolls, the framing's count at each level, and posed the
 /// framing's share afresh, the near every frame and the far once in `every`. The dolls stand where the server has
-/// them and so may add to any level and to those posed.
+/// them and so may add to any level and to those posed, but for those known to stand nearest, which do.
 ///
 /// Those counts are taken before the renderer culls. Of what it submits, the client must have left none on the
 /// picture out, and must have submitted at least the framing's share in front of the eye past the nearest band, so
 /// that a camera that shows no horde does not pass. The crowd behind the eye is rightly culled.
 pub fn framed(report: &ClientReport, framing: &Framing) -> Result<(), String> {
     let (fewest, most) = window_drawn(report)?;
-    let Framing { near, far, every, dolls, .. } = *framing;
+    let Framing { near, far, every, dolls, nearest_dolls, .. } = *framing;
     let whole = near + far + dolls;
     if fewest != whole || most != whole {
         return Err(format!(
@@ -347,16 +366,18 @@ pub fn framed(report: &ClientReport, framing: &Framing) -> Result<(), String> {
     for (level, &framed) in framing.levels.iter().enumerate() {
         let (fewest, most) = spread(report, &format!("actors: window level {level} drawn "))?
             .map_or((0, 0), |(fewest, most, _)| (fewest, most));
-        if fewest < framed || most > framed + dolls {
+        let least = framed + if level == 0 { nearest_dolls } else { 0 };
+        let at_most = least + dolls - nearest_dolls;
+        if fewest < least || most > at_most {
             return Err(format!(
-                "the client drew {fewest} to {most} actors at level {level}, where the framing stands {framed} \
-                 and {dolls} dolls are drawn"
+                "the client drew {fewest} to {most} actors at level {level}, not within {least} to {at_most}: the \
+                 framing stands {framed} there beside {dolls} dolls"
             ));
         }
     }
     let (fewest, most, _) =
         spread(report, "actors: window posed ")?.ok_or("the client reported no `actors: window posed` line")?;
-    let least = near + far / every;
+    let least = near + far / every + nearest_dolls;
     let at_most = near + far.div_ceil(every) + dolls;
     if fewest < least || most > at_most {
         return Err(format!(
@@ -367,11 +388,45 @@ pub fn framed(report: &ClientReport, framing: &Framing) -> Result<(), String> {
     none_left_out(report, "actors: window left out ", "actors too few in a frame: they stand on the picture")?;
     let (fewest, most, _) =
         spread(report, "actors: window submitted ")?.ok_or("the client reported no `actors: window submitted` line")?;
-    let in_view = framing.in_view;
+    let in_view: u64 = framing.in_front.iter().sum();
     if fewest < in_view {
         return Err(format!(
             "the client submitted {fewest} to {most} actors a frame, fewer than the {in_view} the framing stands in \
              front of the eye past the nearest band"
+        ));
+    }
+    Ok(())
+}
+
+/// How many of a told horde's zombies must walk in every frame, in percent: as many as of the client's own crowd,
+/// where a fifth stands (`STANDING_SHARE` in `capi/src/crowd.rs`).
+const WALKING_PERCENT: u64 = 80;
+
+/// What a run of a framed horde the server tells must show: `framed`, with the players at the eye, and in every frame
+/// of the window, of each level past the nearest, at least the framing's share in front of the eye submitted, and of
+/// the horde, `WALKING_PERCENT` carried over the ground. Nothing scripts such a horde: it is only where the server
+/// puts it, and one that stands costs the client less than one that walks.
+pub fn told_framed(report: &ClientReport, framing: &Framing) -> Result<(), String> {
+    framed(report, framing)?;
+    for (level, &in_front) in framing.in_front.iter().enumerate().filter(|&(_, &in_front)| in_front > 0) {
+        let line = format!("actors: window level {level} submitted ");
+        let (fewest, most, _) =
+            spread(report, &line)?.ok_or_else(|| format!("the client reported no `{}` line", line.trim_end()))?;
+        if fewest < in_front {
+            return Err(format!(
+                "the client submitted {fewest} to {most} actors a frame at level {level}, fewer than the {in_front} \
+                 the framing stands in front of the eye there"
+            ));
+        }
+    }
+    let (fewest, most, _) =
+        spread(report, "actors: window carried ")?.ok_or("the client reported no `actors: window carried` line")?;
+    let horde = framing.near + framing.far;
+    let walking = (horde * WALKING_PERCENT).div_ceil(100);
+    if fewest < walking {
+        return Err(format!(
+            "the client carried {fewest} to {most} zombies over the ground in a frame, not at least {walking} of the \
+             {horde}"
         ));
     }
     Ok(())
@@ -504,21 +559,40 @@ mod tests {
         );
     }
 
+    /// client.json of a client whose own crowd is `actors`, as the near sets frame it.
+    fn near_client(actors: u64) -> Value {
+        serde_json::json!({ "world": {
+            "actors": actors,
+            "actor_lod": [{ "from_m": 20 }, { "from_m": 35 }],
+            "actor_pose": { "far_from_m": 35, "every": 2 },
+            "crowd_bands": { "percent": [50, 30, 20], "front_percent": 80 },
+        }})
+    }
+
+    #[test]
+    fn a_crowd_is_framed_by_its_content_s_bands_and_a_grid_is_refused() {
+        // Past the nearest band, in front: four fifths of 77 and of 51.
+        let expected = Framing {
+            levels: vec![127, 77, 51],
+            near: 204,
+            far: 51,
+            every: 2,
+            dolls: 1,
+            nearest_dolls: 0,
+            in_front: vec![0, 61, 40],
+        };
+        assert_eq!(Framing::read(&near_client(255), 1), Ok(expected));
+        let grid = serde_json::json!({ "world": { "actors": 255, "crowd_bands": { "percent": [] } } });
+        assert_eq!(
+            Framing::read(&grid, 1),
+            Err("world.crowd_bands.percent is empty: the content frames no crowd".to_owned())
+        );
+    }
+
     #[test]
     fn the_framing_gate_wants_the_whole_framed_crowd_in_every_frame_of_the_window_and_fails_the_grid() {
-        let client = |actors: u64| {
-            serde_json::json!({ "world": {
-                "actors": actors,
-                "actor_lod": [{ "from_m": 20 }, { "from_m": 35 }],
-                "actor_pose": { "far_from_m": 35, "every": 2 },
-                "crowd_bands": { "percent": [50, 30, 20], "front_percent": 80 },
-            }})
-        };
         // By day the crowd holds a doll and the run stands one; by night the run stands two.
-        let framing = Framing::read(&client(255), 1).expect("framed");
-        // In view past the nearest band: four fifths of 77 and of 51.
-        let expected = Framing { levels: vec![127, 77, 51], near: 204, far: 51, every: 2, dolls: 1, in_view: 101 };
-        assert_eq!(framing, expected);
+        let framing = Framing::read(&near_client(255), 1).expect("framed");
         let report = |counted: u64, drawn: u64, levels: [(u64, u64); 3], posed: (u64, u64)| {
             let mut actors = vec![format!("actors: window drawn {drawn} to {drawn} over {counted} frames")];
             for (level, (fewest, most)) in levels.into_iter().enumerate().filter(|(_, (_, most))| *most > 0) {
@@ -538,7 +612,7 @@ mod tests {
             Err("the client counted its actors over 1 frames of a measured window of 1200".to_owned()),
             "one good frame of a window"
         );
-        let night = Framing::read(&client(254), 2).expect("framed");
+        let night = Framing::read(&near_client(254), 2).expect("framed");
         assert_eq!(
             framed(&report(1200, 254, [(127, 127), (76, 76), (51, 51)], (228, 229)), &night),
             Err("the client drew 254 to 254 actors, not the run's 256 in every frame: the framed crowd of 254 and 2 \
@@ -549,12 +623,16 @@ mod tests {
         // The far framing: everybody at the last level, half of them posed a frame.
         assert_eq!(
             framed(&report(1200, 256, [(0, 0), (0, 0), (256, 256)], (128, 128)), &framing),
-            Err("the client drew 0 to 0 actors at level 0, where the framing stands 127 and 1 dolls are drawn"
-                .to_owned())
+            Err(
+                "the client drew 0 to 0 actors at level 0, not within 127 to 128: the framing stands 127 there beside \
+                 1 dolls"
+                    .to_owned()
+            )
         );
         assert_eq!(
             framed(&report(1200, 256, [(128, 128), (76, 77), (51, 52)], (229, 231)), &framing),
-            Err("the client drew 76 to 77 actors at level 1, where the framing stands 77 and 1 dolls are drawn"
+            Err("the client drew 76 to 77 actors at level 1, not within 77 to 78: the framing stands 77 there beside \
+                 1 dolls"
                 .to_owned()),
             "one that crossed a level in the window"
         );
@@ -600,16 +678,139 @@ mod tests {
             cut("actors: window left out ", ""),
             Err("the client reported no `actors: window left out` line".to_owned())
         );
-        let grid = serde_json::json!({ "world": { "actors": 255, "crowd_bands": { "percent": [] } } });
+    }
+
+    /// The horde of 254 the server tells beside two players, framed as the near sets frame it.
+    fn told_horde() -> Framing {
+        Framing::told(&near_client(0), 254, 2).expect("framed")
+    }
+
+    /// What an actors line counts: its words up to `<fewest> to <most>`.
+    fn named(line: &str) -> &str {
+        let (words, _most) = line.split_once(" to ").expect("a spread");
+        words.rsplit_once(' ').expect("a spread").0
+    }
+
+    /// The log of a right run of `told_horde` by night, the lines that count what those of `changed` do put as they say.
+    fn told_report(changed: &[&str]) -> ClientReport {
+        let lines = [
+            "actors: window drawn 256 to 256 over 1200 frames",
+            "actors: window level 0 drawn 129 to 129",
+            "actors: window level 1 drawn 76 to 76",
+            "actors: window level 2 drawn 51 to 51",
+            "actors: window level 0 submitted 90 to 110",
+            "actors: window level 1 submitted 60 to 62",
+            "actors: window level 2 submitted 40 to 41",
+            "actors: window submitted 190 to 213",
+            "actors: window left out 0 to 0",
+            "actors: window posed 230 to 231",
+            "actors: window carried 204 to 240",
+            "actors: window beamed 32 to 60",
+            "actors: window beamed-left-out 0 to 0",
+        ];
+        let actors = lines.map(|line| {
+            let to = changed.iter().find(|to| named(to) == named(line));
+            (*to.unwrap_or(&line)).to_owned()
+        });
+        for to in changed {
+            assert!(actors.iter().any(|line| line == to), "no line counts what {to:?} does");
+        }
+        let window = WindowReport::Opened(Window { frames: 1200, ..Window::default() });
+        ClientReport { actors: actors.to_vec(), window: Some(window), ..ClientReport::default() }
+    }
+
+    #[test]
+    fn a_told_horde_is_framed_with_its_players_at_the_eye() {
+        let expected = Framing {
+            levels: vec![127, 76, 51],
+            near: 203,
+            far: 51,
+            every: 2,
+            dolls: 2,
+            nearest_dolls: 2,
+            in_front: vec![0, 60, 40],
+        };
+        assert_eq!(told_horde(), expected);
+        assert_eq!(told_framed(&told_report(&[]), &told_horde()), Ok(()));
+        assert_eq!(lit(&told_report(&[]), &told_horde()), Ok(()));
+    }
+
+    #[test]
+    fn the_told_framing_gate_fails_for_each_thing_that_is_wrong_alone() {
+        let wrong = [
+            (
+                &["actors: window drawn 255 to 256 over 1200 frames"][..],
+                "the client drew 255 to 256 actors, not the run's 256 in every frame",
+                "one actor too few in a frame",
+            ),
+            (
+                &["actors: window level 0 drawn 128 to 129", "actors: window level 1 drawn 76 to 77"],
+                "the client drew 128 to 129 actors at level 0, not within 129 to 129",
+                "one zombie crossed from the nearest band into the next",
+            ),
+            (
+                &["actors: window level 1 drawn 75 to 76", "actors: window level 2 drawn 51 to 52"],
+                "the client drew 75 to 76 actors at level 1, not within 76 to 76",
+                "one zombie crossed from the second band into the last",
+            ),
+            (
+                &["actors: window posed 229 to 231"],
+                "the client posed 229 to 231 actors a frame, not within 230 to 231",
+                "one posed too few",
+            ),
+            (
+                &["actors: window posed 230 to 232"],
+                "the client posed 230 to 232 actors a frame, not within 230 to 231",
+                "one posed too many",
+            ),
+            (
+                &["actors: window level 0 submitted 129 to 129", "actors: window level 1 submitted 59 to 62"],
+                "the client submitted 59 to 62 actors a frame at level 1, fewer than the 60",
+                "one submitted too few at the second level",
+            ),
+            (
+                &["actors: window level 0 submitted 129 to 129", "actors: window level 2 submitted 39 to 41"],
+                "the client submitted 39 to 41 actors a frame at level 2, fewer than the 40",
+                "one submitted too few at the last level",
+            ),
+            (
+                &["actors: window left out 0 to 1"],
+                "the client submitted 1 actors too few in a frame: they stand on the picture",
+                "one on the picture left out",
+            ),
+            (
+                &["actors: window carried 203 to 240"],
+                "the client carried 203 to 240 zombies over the ground in a frame, not at least 204 of the 254",
+                "one walks too few",
+            ),
+        ];
+        for (changed, why, what) in wrong {
+            let said = told_framed(&told_report(changed), &told_horde()).expect_err(what);
+            assert!(said.starts_with(why), "{what}: {said}");
+        }
+        for missing in ["actors: window carried ", "actors: window level 1 submitted "] {
+            let mut report = told_report(&[]);
+            report.actors.retain(|line| !line.starts_with(missing));
+            assert_eq!(
+                told_framed(&report, &told_horde()),
+                Err(format!("the client reported no `{}` line", missing.trim_end()))
+            );
+        }
+        // The client counts zombies alone (`near_lit`): with 31 of them a player's doll in the beam makes no 32nd.
+        let dim = told_report(&["actors: window beamed 31 to 60"]);
+        assert_eq!(told_framed(&dim, &told_horde()), Ok(()), "the beam is `lit`'s to judge");
         assert_eq!(
-            Framing::read(&grid, 1),
-            Err("world.crowd_bands.percent is empty: the content frames no crowd".to_owned())
+            lit(&dim, &told_horde()),
+            Err("a beam lit 31 to 60 of the crowd drawn nearest in a frame, not at least 32 of the nearest band's 127"
+                .to_owned())
         );
+        let hidden = told_report(&["actors: window beamed-left-out 0 to 1"]);
+        assert!(lit(&hidden, &told_horde()).is_err(), "a lit zombie left out");
     }
 
     #[test]
     fn the_lit_gate_wants_a_quarter_of_the_nearest_band_beamed_in_every_frame() {
-        let framing = Framing { levels: vec![127, 77, 51], near: 204, far: 51, every: 2, dolls: 2, in_view: 100 };
+        let framing = told_horde();
         let lines = |lines: &[&str]| ClientReport {
             actors: lines.iter().map(|&line| line.to_owned()).collect(),
             ..ClientReport::default()

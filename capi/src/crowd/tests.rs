@@ -11,7 +11,9 @@ use mork_core::actors::compose::{ActorInput, FigureInput};
 use mork_core::actors::manifest::Manifest;
 use mork_core::actors::rigs::Figure;
 use mork_core::actors::stamp::STAMP_FILE;
-use mork_core::content::{ActorLodLevel, ActorPoseRate, ClientContent, CrowdBandsContent, Local, SharedContent};
+use mork_core::content::{
+    ActorLodLevel, ActorPoseRate, ClientContent, CrowdBandsContent, Local, ServerContent, SharedContent, ViewContent,
+};
 
 const CORNER: MorkPosition = MorkPosition { chunk: [100_000, 0, -50_000], offset: [4.0, 0.0, 4.0] };
 const FRAME: f32 = 1.0 / 60.0;
@@ -47,6 +49,12 @@ fn with_drawn_table(
     let mut block = OwnedBlock::new(footprint);
     let (mut table, mut crowd) = Actors::lay(&block.arena(), drawn, &rigs, first_generation).expect("table");
     run(&rigs, &mut table, &mut crowd, u32::try_from(mob).expect("a kind number"));
+}
+
+/// The number of the players' kind: the first that is a doll.
+fn doll_kind(rigs: &Rigs<'_>) -> u8 {
+    let doll = rigs.kinds.iter().position(|kind| matches!(kind.figure, Figure::Doll(_))).expect("a doll kind");
+    u8::try_from(doll).expect("a wire kind")
 }
 
 fn mob_input(table: &Table<'_>, rigs: &Rigs<'_>, handle: MorkActorHandle) -> mork_core::actors::compose::MobInput {
@@ -520,6 +528,32 @@ fn a_framed_crowd_is_drawn_and_posed_in_its_bands_shares() {
     });
 }
 
+/// The horde the told near sets (`content/sets/horde-near.ts`) place is this framing's: zombie for actor, in the voxel
+/// of the place its actor is centred at, so that it meets the eye as the client's own crowd does.
+#[test]
+fn the_told_horde_stands_where_the_framed_crowd_does() {
+    for set in ["trial-told-d256-near", "trial-told-d256-night-near-lit"] {
+        let folder = mork_test_support::content::compiled(set);
+        let world = ClientContent::load(&folder).expect(set).world;
+        let framing = world.crowd_bands.framing(&world.actor_lod, world.actor_pose).expect(set).expect("framed");
+        let [x, _, z] = ViewContent::load(&folder).expect(set).camera.viewpoints[0].eye_m;
+        let mobs = ServerContent::load(&folder).expect(set).world.mobs;
+        assert_eq!(mobs.len(), 254, "{set}");
+        let count = u32::try_from(mobs.len()).expect("a few hundred");
+        for (key, mob) in &mobs {
+            // Numbered from 1 in the order they are placed in, which their keys' order is not.
+            let (_, number) = key.rsplit_once('_').expect("a numbered key");
+            let index = number.parse::<u32>().expect("a numbered key") - 1;
+            let place = framed_at(&framing, count, index);
+            #[expect(clippy::cast_precision_loss, reason = "a voxel some hundred metres off")]
+            let middle = |voxel: i32| (voxel as f32 + 0.5) * VOXEL_METRES;
+            #[expect(clippy::cast_possible_truncation, reason = "metres of the framing")]
+            let off = [middle(mob.x) - x as f32 - place[0], middle(mob.z) - z as f32 - place[1]];
+            assert!(off.iter().all(|off| off.abs() <= VOXEL_METRES / 2.0 + 1e-3), "{set}: {key} is {off:?} m off");
+        }
+    }
+}
+
 #[test]
 fn the_server_s_actors_near_the_player_s_own_are_counted_level_and_without_it_or_the_crowd() {
     with_table(8, 1, |rigs, table, crowd, mob| {
@@ -567,27 +601,31 @@ fn a_lit_actor_the_renderer_left_out_is_counted_apart() {
 }
 
 #[test]
-fn near_lit_counts_remote_actors_excluding_own_when_no_crowd_stands() {
+fn near_lit_counts_the_server_s_actors_and_no_player_when_no_crowd_stands() {
     let client = ClientContent::load(&mork_test_support::content::compiled("base")).expect("the base client content");
     let (lods, pose) = (client.world.actor_lod, client.world.actor_pose);
     with_drawn_table(8, 1, &lods, Some(pose), |rigs, table, crowd, mob| {
         assert!(crowd.is_empty());
-        let own = table.spawn(rigs, 0, 1, CORNER, 0.0).expect("own slot");
+        let players = doll_kind(rigs);
+        for beside in [0.0, 2.0] {
+            let at = CORNER.moved([beside, 0.0, 0.0]).expect("near");
+            table.spawn(rigs, u32::from(players), 1, at, 0.0).expect("a player");
+        }
         let first = table.spawn(rigs, mob, 2, CORNER.moved([0.0, 0.0, 4.0]).expect("near"), 0.0).expect("mob");
         let second = table.spawn(rigs, mob, 3, CORNER.moved([1.0, 0.0, 6.0]).expect("near"), 0.0).expect("mob");
         #[expect(clippy::cast_precision_loss, reason = "tens of metres")]
         let next_level = CORNER.moved([0.0, 0.0, lods[0].from_m as f32 + 1.0]).expect("near");
         table.spawn(rigs, mob, 4, next_level, 0.0).expect("mob");
         table.pump(rigs, 0.1, CORNER, None).expect("a pump");
-        assert_eq!(table.rows(), 4);
+        assert_eq!(table.rows(), 5);
         let lit = |_: &MorkPosition| true;
         let mut submitted = vec![1; 8];
-        let counted = near_lit(table, crowd, Some(own), &CORNER, lit, &submitted);
-        assert_eq!(counted, (2, 0), "without the player's own and the one at the next level");
+        let counted = |submitted: &[u32]| near_lit(table, crowd, Some(players), &CORNER, lit, submitted);
+        assert_eq!(counted(&submitted), (2, 0), "without the players' dolls and the one at the next level");
         let second_row = table.row_handles().iter().position(|&handle| handle == second).expect("row");
         let first_row = table.row_handles().iter().position(|&handle| handle == first).expect("row");
         assert_ne!(first_row, second_row);
         submitted[second_row] = 0;
-        assert_eq!(near_lit(table, crowd, Some(own), &CORNER, lit, &submitted), (2, 1), "unsubmitted remote flagged");
+        assert_eq!(counted(&submitted), (2, 1), "unsubmitted remote flagged");
     });
 }

@@ -63,6 +63,7 @@ one source to two; for generated or shared definitions the check exercises the c
 | `capi/src/` constants ↔ `core/src/` bounds | `const` assertions in `capi/src/{actors,lights,settings,state}.rs` |
 | `capi/{src/ffi.rs,cbindgen.toml,build.rs}` ↔ generated `mork_core.h` ↔ `client/src/` | `scripts/{header,lint-c}.sh`; `harness run client-test` other-digest client |
 | `content/sets/` and its TypeScript imports ↔ `tools/content/evaluate.mjs` ↔ `core/src/content/` | `scripts/check.sh` typechecks; `scripts/content.sh` compiles every set through `local.rs#validate_folder`; `tools/content/tests/{overlay,rules,sets}.rs` |
+| `content/sets/horde-near.ts` (where a told horde stands, `WALK_REACH_M`) ↔ `capi/src/crowd.rs#framed_at`, `core/src/content/crowd.rs#CROWD_WALK_REACH_M` | `capi/src/crowd/tests.rs#the_told_horde_stands_where_the_framed_crowd_does` |
 | a private game's `{packs,sets,lib}` ↔ the public `content/` it imports ↔ `tools/content/{evaluate.mjs,src/lib.rs}` | `scripts/private-content-test.sh` and `tools/content/tests/{purity,sets}.rs`, with made-up games; `mise run private-content check <game>` for a real one |
 | `core/src/content/{shared,local}.rs` ↔ content schemas and `core/src/identity.rs` | `content/mod.rs` doc tests, `content/shared/tests.rs`, `identity/tests.rs` structural sources, `tools/content/tests/identity.rs` |
 | `core/src/protocol.rs` ↔ `world/{codec,hash,sky,voxel}.rs`, `identity.rs`, shared schemas ↔ both peers | `protocol.rs` source, message and ALPN pins; `harness run client-test` joins and content fetch |

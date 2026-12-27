@@ -99,8 +99,12 @@ static struct {
     uint32_t shade_return_walked;
     /* What mork_core_told_near_own answers. */
     uint32_t told_near_own;
+    /* What mork_core_told_carried answers. */
+    uint32_t told_carried;
     /* How many of the pumped rows, from the last, stand behind the eye. */
     uint32_t behind;
+    /* How many of them, from the last, are drawn at level 1. */
+    uint32_t coarser;
 } core;
 
 static uint32_t make(ResourceKind kind, size_t bytes, int width, int height)
@@ -403,7 +407,8 @@ MorkResult mork_core_actor_mesh(struct MorkCore *handle, uint32_t kind, uint32_t
     return MorkResult_Ok;
 }
 
-/* A row of each kind at its level 0, ahead of the eye but for the last `core.behind`. */
+/* A row of each kind, at its level 0 but for the last `core.coarser` and ahead of the eye but for the last
+   `core.behind`. */
 MorkResult mork_core_actors_view(struct MorkCore *handle, MorkActorsView *out)
 {
     (void)handle;
@@ -429,7 +434,8 @@ MorkResult mork_core_actors_view(struct MorkCore *handle, MorkActorsView *out)
             transform[0] = transform[5] = transform[10] = 1.0f;
         }
         core.placements[row] = (MorkPlacement){ .offset = { 0, 0, row + core.behind < rows ? 10 : -10 } };
-        core.ranges[(size_t)row * levels_of(core.held)] = (MorkKindRange){ .first_row = row, .rows = 1 };
+        uint32_t level = row + core.coarser < rows ? 0 : 1;
+        core.ranges[(size_t)row * levels_of(core.held) + level] = (MorkKindRange){ .first_row = row, .rows = 1 };
     }
     *out = (MorkActorsView){ .capacity = core.slots,
                              .rows = rows,
@@ -493,6 +499,13 @@ MorkResult mork_core_told_near_own(struct MorkCore *handle, float metres, uint32
     /* The server's test of the bench's horde (server/src/sim/arms_length.rs) holds it to the same 3 m. */
     check(metres == 3.0f, "the actors that arrived are asked for within %g m, not 3", (double)metres);
     *out = core.told_near_own;
+    return MorkResult_Ok;
+}
+
+MorkResult mork_core_told_carried(struct MorkCore *handle, uint32_t *out)
+{
+    (void)handle;
+    *out = core.told_carried;
     return MorkResult_Ok;
 }
 
@@ -852,6 +865,59 @@ static void a_window_holds_the_fewest_and_the_most_that_arrived(void)
     close_window(&window);
 }
 
+/* The core holds the last pump's count on: a frame that makes no pump carried nobody. */
+static void a_window_holds_the_fewest_and_the_most_carried_and_none_in_a_frame_without_a_pump(void)
+{
+    static const uint32_t CARRIED[] = { 7, 3, 12, 9 };
+    memset(&gpu, 0, sizeof gpu);
+    Window window = {};
+    if (check(join(&window, &FIRST, 5) && frame(&window), "the join plays")) {
+        const ActorsSpread *carried = &window.scene.window_carried;
+        for (size_t i = 0; i < sizeof CARRIED / sizeof *CARRIED; i++) {
+            core.told_carried = CARRIED[i];
+            check(frame(&window) && actors_scene_window_frame(&window.scene, &(MorkPosition){}), "frame %zu plays", i);
+        }
+        check(carried->fewest == 3 && carried->most == 12, "%llu to %llu carried, not 3 to 12",
+              (unsigned long long)carried->fewest, (unsigned long long)carried->most);
+        const Camera camera = { .forward = { 0, 0, 1 }, .fov_y = 1.2f, .near = 0.1f, .far = 100.0f };
+        check(actors_scene_upload(&window.scene, &camera, 1.0f, 0)
+                  && actors_scene_window_frame(&window.scene, &(MorkPosition){}),
+              "a frame without a pump plays");
+        check(carried->fewest == 0 && carried->most == 12, "%llu to %llu carried, not 0 to 12",
+              (unsigned long long)carried->fewest, (unsigned long long)carried->most);
+    }
+    core.told_carried = 0;
+    close_window(&window);
+}
+
+/* Of two actors at two levels, the farther behind the eye in one frame: it is drawn at its level and not submitted
+   there, and the nearer's level is submitted whole. */
+static void a_window_holds_the_fewest_and_the_most_submitted_at_each_level(void)
+{
+    static const uint32_t BEHIND[] = { 0, 1, 0 };
+    memset(&gpu, 0, sizeof gpu);
+    Window window = {};
+    core.coarser = 1;
+    if (check(join(&window, &FIRST, 5) && frame(&window), "the join plays")) {
+        for (size_t i = 0; i < sizeof BEHIND / sizeof *BEHIND; i++) {
+            core.behind = BEHIND[i];
+            check(frame(&window) && actors_scene_window_frame(&window.scene, &(MorkPosition){}), "frame %zu plays", i);
+        }
+        const ActorsSpread *drawn = window.scene.window_levels;
+        const ActorsSpread *submitted = window.scene.window_submitted_levels;
+        for (uint32_t level = 0; level < 2; level++) {
+            check(drawn[level].fewest == 1 && drawn[level].most == 1, "level %u: %llu to %llu drawn", (unsigned)level,
+                  (unsigned long long)drawn[level].fewest, (unsigned long long)drawn[level].most);
+            check(submitted[level].fewest == 1 - level && submitted[level].most == 1,
+                  "level %u: %llu to %llu submitted", (unsigned)level, (unsigned long long)submitted[level].fewest,
+                  (unsigned long long)submitted[level].most);
+        }
+    }
+    core.coarser = 0;
+    core.behind = 0;
+    close_window(&window);
+}
+
 /* The window's vertices and triangles are those of the actors submitted, the fewest and the most over its frames: with
    one of the two kinds behind the eye, the other's mesh alone. */
 static void a_window_holds_the_fewest_and_the_most_vertices_and_triangles_submitted(void)
@@ -889,5 +955,7 @@ void actors_scene_checks(void)
     shades_upload_only_when_beams_are_live_and_zero_headers_when_core_returns_none();
     a_horde_has_arrived_with_nine_in_ten_come();
     a_window_holds_the_fewest_and_the_most_that_arrived();
+    a_window_holds_the_fewest_and_the_most_carried_and_none_in_a_frame_without_a_pump();
+    a_window_holds_the_fewest_and_the_most_submitted_at_each_level();
     a_window_holds_the_fewest_and_the_most_vertices_and_triangles_submitted();
 }

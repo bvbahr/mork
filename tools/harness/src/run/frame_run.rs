@@ -97,6 +97,13 @@ pub enum RunGates {
     Framed,
     /// `Framed`, and in every frame of the window a beam lit a share of the framing's nearest band.
     Lit,
+    /// `Framed` for a horde of `horde` the server tells, whose players stand in the nearest band: in every frame of
+    /// the window the client also submitted each farther band's share in front of the eye and carried at least four
+    /// fifths of the horde over the ground, and, when `lit`, a beam lit a share of the nearest band.
+    ToldFramed {
+        horde: u64,
+        lit: bool,
+    },
     /// In no frame the client drew a cracked run.
     Uncracked,
     /// In every frame the client drew cracked runs of at least `chunks` chunks, with all the cracks it holds.
@@ -633,6 +640,24 @@ pub const HORDE_D256_NIGHT_LIT: FrameRun = FrameRun {
 pub const CROWD_D128_TOLD: FrameRun =
     FrameRun { set: "trial-told-d128", seats: &[IDLE], gates: RunGates::Drawn(128), ..CROWD_D128 };
 
+/// `CROWD_D256_NEAR` told by the server (`content/sets/trial.ts`'s `toldNear`): 254 zombies walk about in the framing's
+/// bands and hunt nobody, a headless seat and the bench's own player stand 3 m before the eye, and the client draws
+/// what it is told. The run fails unless in every frame of the window the whole horde stood framed and at least four
+/// fifths of it walked.
+pub const CROWD_D256_TOLD_NEAR: FrameRun = FrameRun {
+    set: "trial-told-d256-near",
+    seats: &[IDLE],
+    gates: RunGates::ToldFramed { horde: 254, lit: false },
+    ..CROWD_D256
+};
+/// `CROWD_D256_TOLD_NEAR` by night, the seat's glowstick on the picture and the bench's flashlight on the horde.
+pub const CROWD_D256_TOLD_NIGHT_NEAR_LIT: FrameRun = FrameRun {
+    set: "trial-told-d256-night-near-lit",
+    client_args: HAND_1,
+    gates: RunGates::ToldFramed { horde: 254, lit: true },
+    ..CROWD_D256_TOLD_NEAR
+};
+
 /// The eight players' frame seen from the one viewpoint that frames all eight dolls. It does not
 /// judge the join, as frame-unsynced does: the windowed client joins as the seven seats load the same
 /// world on the same machine, so its join measures their load as much as its own.
@@ -1069,13 +1094,20 @@ fn run_gates(def: &FrameRun, visit: &Visit, layout: &Layout, client_log: &Path, 
         RunGates::Cracked { chunks } => frame_gates::cracked(&report, chunks),
         RunGates::Drawn(expected) => frame_gates::drawn(&report, expected),
         RunGates::DrawnLit { expected, least_beamed } => frame_gates::drawn_lit(&report, expected, least_beamed),
-        RunGates::Framed | RunGates::Lit => {
+        RunGates::Framed | RunGates::Lit | RunGates::ToldFramed { .. } => {
             let client = read_client(&layout.content_dir(&visit.set)?)?;
             // Each of the run's players is drawn as a doll: its seats' and the bench's own.
             let dolls = def.seats.len() as u64 + 1;
-            let framing = frame_gates::Framing::read(&client, dolls)?;
-            frame_gates::framed(&report, &framing)?;
-            if def.gates == RunGates::Lit { frame_gates::lit(&report, &framing) } else { Ok(()) }
+            let (framing, lit) = if let RunGates::ToldFramed { horde, lit } = def.gates {
+                let framing = frame_gates::Framing::told(&client, horde, dolls)?;
+                frame_gates::told_framed(&report, &framing)?;
+                (framing, lit)
+            } else {
+                let framing = frame_gates::Framing::read(&client, dolls)?;
+                frame_gates::framed(&report, &framing)?;
+                (framing, def.gates == RunGates::Lit)
+            };
+            if lit { frame_gates::lit(&report, &framing) } else { Ok(()) }
         }
     });
     gated.map_err(|why| frames::frames_fail(&why, &text))
@@ -1621,6 +1653,21 @@ mod tests {
             (
                 "crowd-d128-told",
                 Spelled { seats: vec![String::new()], gates: RunGates::Drawn(128), ..workload("trial-told-d128", &[]) },
+            ),
+            (
+                "crowd-d256-told-near",
+                Spelled {
+                    seats: vec![String::new()],
+                    gates: RunGates::ToldFramed { horde: 254, lit: false },
+                    ..workload("trial-told-d256-near", &[])
+                },
+            ),
+            (
+                "crowd-d256-told-night-near-lit",
+                Spelled {
+                    gates: RunGates::ToldFramed { horde: 254, lit: true },
+                    ..workload("trial-told-d256-night-near-lit", &[""])
+                },
             ),
             (
                 "dig",
