@@ -28,10 +28,11 @@ Out:
 - The server decides, and nothing about the world follows from a worker's speed (D-276Z5EFVMZJ73CIW).
 
 ## Next
-Step 1 is being built, by `briefs/squares-clients-step1.md`, on task/squares-for-clients from task/building-plans at 982232cd7. Then its review. Step 2 after task/squares-in-sim.
+Step 2, the server answers from the table (`briefs/squares-clients-server.md` on the shelf), once step 5c of task/squares-in-sim is in task/building-plans. Its branch then starts from there.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Step 1, a client in play waits for its place (f485814e1, in task/building-plans at 8cbc3c1a5): reviewed, nothing at medium or above (`briefs/squares-clients-step1-review-astra.md`). Four tests of the visit and one of the core's reset at a new welcome, each seen to fail. 2804 tests, check and analysis pass. On `new-ground` from the player's eyes it looks once, at the chunk that holds the player, and never at the configured centre 380 m off.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
