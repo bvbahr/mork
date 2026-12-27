@@ -44,7 +44,7 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-DESIGN.md is written and goes to a review. Building waits for one-day's persons-step and the rules' step 4.
+DESIGN.md was reviewed on 2026-12-27, and the part on a changed start was cut anew after it. Building waits for one-day's persons-step and the rules' step 4.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

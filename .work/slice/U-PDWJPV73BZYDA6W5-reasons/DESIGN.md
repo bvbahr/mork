@@ -178,14 +178,22 @@ The section holds a digest of `society.json`. If it is the same, nothing is deci
 come still has it, at its place in the count, and the first call goes on where the last one ended.
 
 **If content has changed,** this happens once, at the moment the rows were stepped to and before anything else:
-1. Whoever had a daily turn to come gets those numbers now. That was the hour of the day in their row.
-2. A step's turn that was to come is dropped, and the last step that came is the one before it.
-3. A level's bit is cleared if the level now lies above the need's value. The other asks stay.
-4. The hours are looked at as they now are. If the last time the daily hour came is on a later day than the one in the
+1. A step's turn that was to come is dropped, and the last step that came is the one before it. A level's bit is cleared
+   if the level now lies above the need's value. If nothing asks somebody any more, they leave the count.
+2. *A round of turns.* It holds what was still to come, so a daily turn of yesterday sets its numbers and has its
+   reasons before today's hour is looked at.
+3. The hours are looked at as they now are. If the last time the daily hour came is on a later day than the one in the
    row, it comes now. If the clock's step is later than the last that came, that comes now. Else nothing does: a no
    stays a no, and whoever took up a step whose hour has moved back stays with it.
-5. Everybody who is asked has their turn now, in the count's order and with no time between. So nobody has one to come
-   when the next hour does, however near it is.
+4. *A second round.* So nobody has an hour's turn to come when the next hour does, however near it is.
+
+In a round everybody who is asked as it begins has one turn, in the count's order and with no time between. After each,
+whoever is ready tries, as after line 5. Whoever is asked again by that waits for a turn like any other. The last turn
+was then at this moment.
+
+*A level is known by its place in the list,* as a step is, and the loader wants the levels to rise. If the second moves
+from 20 to 15, somebody at 20 whose turn was to come still has it: they are past the second level, as it now is. Nobody
+who is past a level that moved below them is asked for it on that account.
 
 An errand and a wait that are under way go on. Their stops, and which step has which, are structural, and the time they
 have is in the row. A wait's rule is asked anew.
@@ -297,8 +305,9 @@ All of it is in `society.json`, a local file of the server.
 A reason that a step's `refused` names has a text and `told_for` only.
 
 The loader also refuses, by file, key and place: a name that isn't there, a reason with an ask that does nothing, one
-that sets a need or a value outside its number, a level outside its number, a least above a most, a stop at a spot that
-holds nothing for goods, a stop no way leads to from the role's spots or from another stop, and an errand without stops.
+that sets a need or a value outside its number, a level outside its number or not above the one before it, a least above
+a most, a stop at a spot that holds nothing for goods, a stop no way leads to from the role's spots or from another
+stop, and an errand without stops.
 
 ## The save
 
@@ -365,8 +374,9 @@ who brings sacks to the shelf each morning, a keeper who waits for them until no
 | A step's errand held up by another, and one that is over, both at the same spot, with a cut before and after each change | the first left out, the second begun again |
 | A wait fulfilled by goods on themselves only, and one begun where they already stand | in vain |
 | A stop with no time and an empty shelf, begun by a turn; a wait begun after its `by`; with a cut there and an exchange between the calls | a stop that is still open after the call |
-| A reason that only sets a number, won on the way to a stop, during a step's wait, and with a step's errand held up; with a cut | anybody who isn't then on the way to the spot of their step, or at it; a wait broken off; the held up errand left out |
+| A reason that only sets a number, won on the way to a stop, during a step's wait, and with a step's errand held up; with a cut | without an errand held up, anybody who isn't then on the way to the spot of their step, or at it; with one, anything but its first stop, once, from where they are; a wait broken off |
 | A level's turn to come, with the levels moved up past the value and down below it over the restart | a break for a level that wasn't reached, or none for one that was |
+| A changed start with a delivery by the first turn that the second person's reason reads, an errand that fails at once, and a daily turn to come that a reason answers, with and without today's hour due | the second who doesn't see it; a second turn in one round; the reason left out, or won twice for one day |
 | A start with the same content while turns, errands and waits are to come | any bit that differs from a run without it |
 | An errand that fails at once, and is the only answer to `failed` | more than one start of it before the next hour |
 | Two who fetch the last loaf on one millisecond | both have it, or the higher number has |
