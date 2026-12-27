@@ -93,9 +93,10 @@ it. The view says whose a thing is only if content's text for it does. A baker's
 doesn't.
 
 **What a player knows of marks.** They hold no words. So goods are shown as taken, and from whom if they have the name,
-if *their own character* did the mark's deed. That is the last taking of these goods (slice/word-of-mouth). A loaf out
-of somebody's chest looks the same whether or not it had been stolen before. All others with a mark are their own to
-them, and the server adds them to the own ones before it sends or compares anything. Paying goes by the same (slice 9).
+if *their own character* did the mark's deed. A mark holds the last taking and nothing earlier (slice/word-of-mouth), so
+a loaf out of somebody's chest looks the same whether or not it had been stolen before. All others with a mark are their
+own to them, and the server adds them to the own ones before it sends or compares anything. Paying goes by the same
+(slice 9).
 
 ## Asking
 
@@ -311,7 +312,7 @@ written to the block and not to the row; a line let through at the limit.
   voxel nobody can build at.
 - *The client's side:* one more panel, `entry`, and a line against told actors' bodies.
 - *Slice/reasons:* the why keeps the word it rests on, by deed and witness.
-- *Slice/word-of-mouth:* a mark names the last taking, and whose the goods were first beside it.
+- *Slice/word-of-mouth:* a mark names the last taking and nothing earlier.
 - *The milestone's page:* a note has the line's key and numbers, and not the text.
 
 ## What could still go wrong

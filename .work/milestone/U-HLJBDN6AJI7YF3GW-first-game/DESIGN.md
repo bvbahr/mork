@@ -209,7 +209,8 @@ with them: nobody sells another's goods by mistake.
 What becomes of a mark when goods change hands is one rule for theft, sale and gift:
 - *Entrusted* goods stay so while they are on the taker, or in a thing or at a spot where the taker put them. With
   anybody else they are taken from the giver.
-- *Taken* goods stay taken from the same person, with their time and deed, whoever gets them.
+- *Taken* goods stay taken from the same person, with their time and deed, whoever gets them, until somebody takes them
+  anew.
 - With the person whose they are they are that person's own again.
 
 **The exchange** is how goods change hands when somebody wants them to. It takes up to eight legs (item, mark, amount,
