@@ -42,6 +42,11 @@ Out:
   - A person's body may stay longer than a mob's (D-HQ4LCC5R2F3YULII, amended).
   - The Go program that checks the rules may be built, run by hand only (U-H6ENG7RWTVIE7KFY).
   - Until milestone/horde is finished, slice 2 is designed, and the private content's people are written.
+- Both are done. The owner answered four questions on the people on 2026-12-27. What binds the engine:
+  - Only whom content names says on purpose what isn't so. Nothing tells a player that it was.
+  - Whoever is gone stays gone, and somebody else can take up their work after a while.
+  - A few whom content names answer a player's success, each in their own way.
+  - The people as written stand. What they need of the engine is in DESIGN.md and in PLAN.md's slices, 17 among them.
 
 ## Next
 
