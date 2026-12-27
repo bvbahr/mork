@@ -58,7 +58,7 @@ other can't be. A work that runs by itself has nobody at it.
 | It asks | Of whom |
 |---|---|
 | may they open this bench, and is it not left alone (slice/away) | both |
-| does the tool lie there, whatever its mark | both |
+| does the tool of the recipe as it is now lie there, whatever its mark | both |
 | is it in reach and in sight, and is their hand free | a player |
 | do they stand at its spot, in the stop `work` | a person |
 
@@ -207,8 +207,9 @@ All in `society.json`:
 
 *Tuning and a work in the save.* What went in lies in the row's holder and stays what it is. How long it takes and
 whether it goes by hand is in the row, as it was begun, so no change of content touches a clock that runs. What it
-*gives* is what the recipe gives when it is emptied, and the tool is the recipe's of now. So whoever changes a recipe
-changes what comes of works that are begun, once each.
+*gives* is what the recipe gives when it is emptied, and the tool is the recipe's of now: a work by hand stands still
+until that one is there. A work begun to run by itself asks for no tool, whatever its recipe says now. So whoever
+changes a recipe changes what comes of works that are begun, once each.
 
 The loader refuses, by file, key and place: a recipe that gives nothing, or an item twice; a tool without `by_hand`;
 what a recipe takes or gives that doesn't fit `person_room` with nothing else in it; a tool that doesn't fit the kind's
@@ -274,10 +275,11 @@ itself, one with a tool, one that takes nothing, and a person whose step is a da
 | Every work met by a leaving, a crash with the last cut, a cut and an end, each a millisecond after its beginning, in the middle, a millisecond before it is done, on that one, and after | a good that is there twice or not at all by the test's own account; for one by hand, done at another moment than the sum of the times somebody was at it says, to the millisecond; for one that runs by itself, at another than without it |
 | Broken off at the same five moments, the bench full, with marks that wear off meanwhile, that name the bench's owner, and with the room for marks full | what went in isn't in the bench by item and amount; a mark other than slice/word-of-mouth's own test program reckons; taken once it is done |
 | Emptied with the stacks' table full and a new pair needed, by somebody at their limit with a good that has a size, with the world's amount at its line; then room is made. The same where they have the good already, and with a good of size 0 | anything changed by the first three, the look too; not emptied after it; the last two refused |
-| Its maker ends, at a bench of nobody's and of a house's; and the bench's owner, a person, ends while a stranger who began it lives. Then somebody else empties it, breaks it off, goes on with it, and begins a new one | a mark or a deed `taking` at the first and the third, or none for a stranger at the house's; the third in the stranger's `standing`; a bench that stays taken |
+| Its maker ends, at a bench of nobody's and of a house's; and the bench's owner, a person, ends while a stranger who began it lives. Then somebody else empties it, breaks it off, goes on with it, and begins a new one | at the first and the third, any mark that names the one who ended, or a deed `taking`; at the house's, a stranger's emptying without mark and deed, or their breaking off with a deed; the third in the stranger's `standing`; a bench that stays taken |
 | Each of the four acts by the maker, the owner, somebody of a role, a stranger, seen and unseen, with stolen goods in it they know of and don't | another mark, deed or witness than the page's table |
-| A tool: none, carried off and brought back while somebody is at it, entrusted for a job, somebody's stolen one | begun without; time that runs while it is gone; its row changed in any bit by a work |
-| Content changed under a work half way: longer, shorter, by hand and by itself, another tool, other goods given | done at another moment than as begun; a save that is refused; other goods than the new recipe's |
+| A tool: none, carried off and brought back while somebody is at it, entrusted for a job, somebody's stolen one | begun without; time that runs while it is gone; its holder, amount or the job it is entrusted for changed by a work; a mark other than slice/word-of-mouth's own test program reckons |
+| Content changed under a work half way: longer, shorter, by hand and by itself, other goods given | done after another sum of time than as begun; a save that is refused; other goods than the new recipe's |
+| Content gives a work by hand, half way, another tool, which is brought an hour later | time that runs before it is there; another sum of time than as begun |
 | A recipe that takes nothing and needs no tool | not begun |
 | Two at one work, a person and a player, two persons, one goes and the other goes on; at one that runs by itself | time that runs double, or not; another than the first at it |
 | A player at it walks out of reach, behind a door, strikes, builds, changes the slot, looks round, talks, opens a chest beside it; and the bench is shut to them, its room locked by an owner who leaves, its tool carried off | it runs on after the first five or the last three; it ends by the others |
