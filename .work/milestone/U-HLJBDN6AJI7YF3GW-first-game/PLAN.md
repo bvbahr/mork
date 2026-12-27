@@ -94,38 +94,7 @@ A unit of its own: U-PDWJPV73BZYDA6W5, with its criteria, design and steps. It b
 
 ## 5. word-of-mouth: who saw it, who heard it [2]
 
-Goal: what happens is known by those who saw it, and travels by meeting.
-
-Done when:
-- Goods taken with nobody by are known as taken by nobody but the taker after thirty days, in every seed run.
-- Every word that anybody ever had leads back, telling by telling in the run's log, to somebody who was there and could
-  see it by the server's own rules of sight. The witness it names is that one.
-- A witness who didn't know the doer has the looks, and no rule that reads their word can get the name. The doer changes
-  their looks: the word still has the old ones, and the witness doesn't recognize them.
-- Two persons, one with a word of the taking and one without, judge the same thing in the taker's hands differently.
-  With another look given to the thing neither knows it.
-- With one person's memory full, the least weighty word goes. With the deeds' table full, what goes is what DESIGN.md
-  says, no word names a deed that isn't there, and whoever lost their story still gives their reason.
-- Goods taken from one holder a hundred times take one row, keep saying whose they are when they are swapped for other
-  goods, in a chest, over a save and an end, and stop at content's time after the last. Two lots of them put together in
-  either order stop at the same time. Taken from two holders they take two rows. Back with whose they are, they are just
-  theirs.
-- Three who saw one deed and tell a fourth are three words there. One who tells it three times is one, and a rule that
-  asks for two witnesses isn't met.
-- Of two accounts by one witness that differ, which the test puts in, the nearer one stays, whichever comes first, and
-  of two alike the first. Who heard both has a reason for it once, however often they meet, and no rule gets a name
-  from it.
-- In a pair of runs somebody takes one turn or another after they were last seen. Whoever is sent to them goes alike in
-  both, to where they last saw them or were told they were, until they see or hear something newer. An older account
-  that comes later changes nothing. Not finding them is a reason.
-- A count that content names agrees with the words a person has, on both sides of the span's end and over a restart.
-- A deed seen by a body and the same deed settled out of sight reach the same number of persons, within the slice's
-  bounds.
-
-Steps: taking, and the mark on what was taken. Witnessing: by the mobs' rules of sight for bodies, and by place for
-persons out of sight. Those rules judge players only today, each on every fourth tick, and each costs the light on a
-body. So sight is asked for the deed: once, for its doer, by the bodies near. Telling, and two accounts of one deed.
-Forgetting. Counts. Regards. Where somebody is thought to be. Whose a thing seems to be.
+A unit of its own: U-CV3EBJ4RGD67UOMG, with its criteria, design and steps.
 
 ## 6. use-and-ask: point at somebody and hear why [2]
 

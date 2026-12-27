@@ -110,6 +110,7 @@ trip**, with which way it is on, how far along it was, and since when; and in or
 
 **A body is not a third.** It is an actor that stands for the row near a player, and isn't saved. It takes the place the
 clock has the person at, and never changes the row. So a day that somebody watches is the same as one that nobody does.
+Only who sees a deed may differ, as a body can have its back turned or a wall before it.
 
 **What bars a way holds them up, seen or not.** The server knows where each way can be walked: it looks at the ground
 along all of them as it starts, and again where the ground changes. Whoever comes to a barred place is held there, and
@@ -512,8 +513,9 @@ costs is measured with the first table, for its own rows and for a block of 1 MB
   the rest: if that can't be written nothing is taken, and what was held against them stands
 - things: nothing is placed
 - pacts: nothing is offered
-- words: the person forgets their least weighty one, by content's weight
-- regards: the weakest goes, but never one content keeps; if all are kept, the new one isn't written
+- words: each person has room for content's number of them, and forgets the least weighty, by content's weight
+- regards: each person has room for content's number of them. The weakest goes, but never one content keeps; if all are
+  kept, the new one isn't written
 - notes: the character's oldest goes
 - deeds: first all that no row and no word names; if there is none, the oldest that only words name, with its words; and
   else the oldest
