@@ -42,7 +42,8 @@ Out:
 
 
 ## Next
-DESIGN.md goes to a review.
+DESIGN.md is reviewed (one review, one verification, one narrow look, 2026-12-27) and ready to build once
+milestone/horde is finished, by the steps it lists.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

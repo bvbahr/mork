@@ -24,7 +24,7 @@ walk to them from anywhere in the district.
 ## Scope
 In: spots, things and rooms drawn over a plan in the server's own content; places and houses found from the seed; the
 net of ways from spot to spot, over roads; the table of next ways; what the save keeps of it.
-Out: locks on rooms and who may enter (slice/away); doors that shut (slice/doors); paths one can see and yards
+Out: locks on rooms and who may enter (slice/away); doors that shut (slice/away); paths one can see and yards
 (slice/buildings); ways barred for some; the drawings for the game's own houses, which wait for the owner's plans.
 
 ## Context & constraints

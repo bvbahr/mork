@@ -22,7 +22,7 @@ cleared its own list of faults.
 | 7 | spots | depth | 1 | 2 | slice/buildings: the format, real buildings, the way from a road to a door; the new ground on main; task/map-squares: roads as lines, and the pin on a square's list |
 | 8 | first-step | frontier | 6, 7 | 1, 3 | the buildings' new look, approved by the owner; clothed persons, which the owner wants (2026-12-27) and no unit makes yet (milestone/own-art) |
 | 9 | trade-and-jobs | frontier | 6 | 2 | none |
-| 10 | away | depth | 9 | 2 | slice/doors |
+| 10 | away | depth | 9 | 2 | slice/away |
 | 17 | rivals | frontier | 9 | 2 | none |
 | 11 | second-step | frontier | 8, 10, 17 | 1, 3 | none |
 | 12 | harm | frontier | 10 | 1, 2 | shares its rule of death with milestone/survival-loop |
