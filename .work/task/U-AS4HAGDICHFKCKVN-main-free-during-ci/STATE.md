@@ -33,7 +33,9 @@ Out: how long CI takes; pruning a branch whose records differ from main's. It st
 ## Next
 Hold: The owner decides whether every session merges from its own worktree, as in the design on the shelf (briefs/land-from-any-worktree.md, third version of 2026-12-27). Nothing is built before that.
 
-The owner asked on 2026-12-27 why all sessions must use the main checkout. They need not. astra reviewed a design in which each session merges from its branch's own worktree and pushes straight to origin's main (build after changes, 10 findings), and verified the second version (6 open, mostly in what that version had added). The third version cuts those additions and has not been reviewed again. The reviews lie beside it on the shelf. After a yes: it replaces DESIGN.md here, the criteria are rewritten to it, and both other sessions are told before the switch. After a no: today's way stays, with the lock let go right after the push.
+Hold: The owner decides whether the smaller design is built: the shelf's briefs/short-lock.md, third version of 2026-12-27. Nothing is built before that.
+
+The gate runs in the branch's own worktree, without the lock; the squash, the checks, the pushes, the size line, the pruning and the log line stay in the main checkout under the lock; nobody waits for CI. The owner had asked why all sessions must use the main checkout, and had astra look at a design without it (briefs/land-from-any-worktree.md). That one was verified three times, had 5 points open after the last, 4 of them high, and is put aside: nearly every fault came from there being no lock. astra reviewed the smaller one (build after changes, 6 findings) and verified it (1 open, whose mend is taken in as named; not read again). After a yes: DESIGN.md here is replaced by it, the criteria get the gate outside the lock, D-DOPSLJLRFM5PMA55 is amended when it is built, and both other sessions are told. After a no: today's way stays, with the lock let go right after the push.
 
 ## Evidence
 
