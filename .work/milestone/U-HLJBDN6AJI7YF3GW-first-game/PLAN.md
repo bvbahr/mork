@@ -77,25 +77,8 @@ A unit of its own: U-F2JVAWLZO5JJKX42, with its criteria, design and tasks.
 
 ## 2. goods: amounts, holders and the two ways to move them [2]
 
-Goal: goods and money have one place each and can't be lost or doubled.
-
-Done when:
-- 100,000 drawn exchanges and settlements between persons, chests and spots, with refusals, full tables and persons who
-  end among them, leave the book balanced after each one, and every holder with what a second, simple account says.
-- An exchange that is refused at any of its legs leaves every row as it was.
-- With the stacks' table full for the exchange, and every holder at their limit, a person ends in each of the two ways
-  DESIGN.md has for goods. As many newcomers as there are seats still get their starting goods. The next is declined
-  with that reason, and nothing has changed.
-- Each of these planted faults is caught: a leg skipped, an amount raised by one in the save, a row there twice, a
-  holder that isn't there, a settlement to the wrong holder.
-- What a person, a chest and a load bed can take goes by size alone. Each of them, filled to the last unit in drawn
-  mixtures of goods, takes no more, and the refusal says that there is no room.
-- The kit's slot empties with the last of its good. Today's kit tests hold, except that the one that counts a kit's
-  bytes by character (`server/src/block.rs`) counts them by person.
-
-Steps: stacks of a holder's own goods, things as holders, ways and the book, with content and save. The exchange, the
-settlement, and the end's part for goods. The kit's tie. The other marks come with what makes them: *taken* in slice 5,
-*entrusted* in slice 9.
+A unit of its own: U-C5XC7PZUHGLMREWF, with its criteria and design. The marks for goods that aren't the holder's own
+come with what makes them: *taken* in slice 5, *entrusted* in slice 9.
 
 ## 3. rules: content's CEL, typed and without heap [2; moddable's criterion 2]
 
