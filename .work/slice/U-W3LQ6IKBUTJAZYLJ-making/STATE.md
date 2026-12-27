@@ -12,6 +12,7 @@ success_criteria:
   - A scripted player earns a set sum with it on the real server
   - Persons run by rules do a day of work at a bench over thirty days, and the book balances
   - The owner has played it on the test course
+  - The owner has played the sixth step, once slice/sides is there
 ---
 
 # slice/making
