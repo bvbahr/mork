@@ -31,12 +31,13 @@ Out:
 
 
 ## Next
-Reviewed and checked at 3444ecec7. It goes into task/building-plans together with the hunters, and to main with the new ground. Where a hunter turns in on ground sloping along the wall was a second step here; its check left one medium open, so it is a task of its own now, task/door-turn (U-LVNX2CWZTO5SNY22).
+Reviewed, checked, and in task/building-plans since 2891b7259, together with the hunters. It goes to main with the new ground, and closes then. Where a hunter turns in on ground sloping along the wall was a second step here; its check left one medium open, so it is a task of its own now, task/door-turn (U-LVNX2CWZTO5SNY22).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 695f71aa9, 2026-12-27: 2398 core and server tests pass. The check and the walk agree on the lowest lintel to within 1 cm on ground sloping towards, away from and along the wall, five cases. A hunter that holds a door has at most 17 boxes judged, counted by a test. The siege bench's sweeps for doors are 889 a tick (1335 before), and of 48 hunters 40, 48, 40, 40, 35 and 28 get through its six scenes, as before.
 - The review: `briefs/door-fit-review-astra.md` on the shelf; the check of its fix, `door-fit-fixes-review-astra.md`. At 3444ecec7: 2399 tests, the siege's six counts unchanged, 892 sweeps for doors a tick.
+- 2891b7259, 2026-12-27, with the far zombies' turns and the slanted roofs in the same tree: 2446 tests of core and server pass, among them a zombie that goes over a roof and one that breaks through walls of slants, posts and panels; check and analysis pass.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

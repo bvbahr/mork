@@ -32,13 +32,14 @@ Out:
 - It works on a branch from task/building-plans and is merged into it by mork-looks-2, who holds that branch.
 
 ## Next
-Built, reviewed by astra, and its fix round checked (4ac556e4e): the six findings are closed. The check found one new fault of medium weight, in how a door's room is judged on a slope. That is task/door-fit's (U-IYTGNY2ZPXDUCBMY), and this branch waits for it: both go into task/building-plans together. The roof's step 1b isn't waited for; whichever is merged second runs shaped_tests.rs with both in. Reviews: hunters-on-facets-review-astra.md and -fixes-review-astra.md among the shelf's briefs.
+In task/building-plans since 2891b7259, together with task/door-fit. It goes to main with the new ground, and closes then: the criterion on the old ground is judged once more on the merged tree there. Where a hunter turns into a door on ground sloping along the wall is task/door-turn's. Reviews: hunters-on-facets-review-astra.md and -fixes-review-astra.md among the shelf's briefs.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 2026-12-27, 493a9f118: check and analysis pass, 2353 tests of core and server. Ticked hunters walk through a door from the side and over a low threshold, and strike a bank and a sliver; each test fails without its rule. In a siege with nothing put back 35 hunters get through the bank and 29 through the sliver in 3000 ticks, 1 and 0 before; doors and walls are as before.
 - 2026-12-27, reference machine, two valid runs each in turn (hunters-siege-rob1.txt on the shelf), 256 hunters at walls, doors and banks on made ground: the mobs' part of a tick 4.08 and 4.07 ms at the median and 4.75 and 4.84 at p99, against 3.39 and 3.41, 4.03 and 4.93 before; the whole tick may take 8.
 - 2026-12-27, 4ac556e4e: check and analysis pass, 2389 tests of core and server. Of 48 hunters a scene, 40, 48, 40, 40, 35 and 28 get through walls, doors and banks in 3000 ticks; 29 at the sliver before the fix round.
+- 2891b7259, 2026-12-27, merged with the far zombies' turns and the slanted roofs: 2446 tests of core and server, check and analysis pass.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
