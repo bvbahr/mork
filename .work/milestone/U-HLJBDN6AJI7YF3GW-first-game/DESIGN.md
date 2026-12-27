@@ -507,7 +507,7 @@ costs is measured with the first table, for its own rows and for a block of 1 MB
 
 **When a table is full**, what gives way is fixed here (D-PSG42SGCEEZ762OS):
 - persons: nobody new comes (see "An end")
-- stacks: the exchange is refused, with that reason
+- stacks: the exchange is refused, with that reason. Marks have room of their own, where the earliest gives way
 - jobs and works: none is begun, and the lack goes on
 - debts: no credit is given and nothing taken in for keeping. What is imposed on somebody is one step with the debt for
   the rest: if that can't be written nothing is taken, and what was held against them stands

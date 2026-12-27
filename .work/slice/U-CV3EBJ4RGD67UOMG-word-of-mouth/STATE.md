@@ -10,7 +10,7 @@ success_criteria:
   - Every word that anybody ever had leads back, telling by telling in the run's log, to the witness it names, who was there and could see it by the server's own rules
   - A witness who didn't know the doer has the looks, and no rule gets the name from their word. After a change of looks the witness doesn't recognize the doer
   - Two persons, one with a word of the taking and one without, judge the same thing in the taker's hands differently, and with another look neither knows it
-  - With a memory or the deeds' table full what goes is what the design says, no word names a deed that isn't there, and whoever lost their story still gives their reason
+  - With a memory, the deeds' table or the room for marks full what goes is what the design says, no word names a deed that isn't there, and whoever lost their story still gives their reason
   - Taken goods keep saying whose they are over swaps, chests, a save and an end, in one row for each person they were taken from, until content's time after the last taking. With their owner they are the owner's own, and whoever wasn't told can't tell them from their own
   - Three who saw one deed and tell a fourth are three words there, and one who tells it three times is one
   - Of two accounts by one witness the nearer stays, whichever comes first, and of two alike the first. Who heard both has a reason for it once

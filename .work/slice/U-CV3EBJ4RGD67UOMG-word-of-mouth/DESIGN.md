@@ -37,7 +37,8 @@ it, and one who took something knows that, and content's rule says that they don
 deed.
 - *A person did it:* whoever is **near** sees it. That is whoever is at the same spot, or no further off along the ways
   than content's `near_m`. A spot that content calls `indoors` is seen only by those at it, and nobody there sees out.
-  The ways between any two spots are measured at load, so near is a sum of three lengths.
+  The ways between any two spots are measured at load, so near is the shortest of the sums over the ends of their ways,
+  and for two on one way also the stretch between them.
 - *A player did it:* the mobs' rule of sight (`perception.rs#Viewer`), with the eye, the facing, the field of view and
   the ranges of the witness's kind, against the player's body on that tick. The light on it is worked out once for the
   deed, or taken from the mobs' cache if that has this body on this tick. If it can't be worked out, nobody saw it, as
@@ -146,9 +147,10 @@ them in or none, and the spot where they were last seen as far as this one knows
 
 - *Content's acquaintances* are written into a new world: groups who know each other by sight, and a regard to begin
   with. These rows stay. The loader wants fewer of them than there is room for.
-- *A new one* comes when they know somebody by sight or `minds` gives something. If there is no room, the one nearest to
-  0 goes that isn't content's, of equal ones the one seen longest ago, then the higher number. If all are content's, the
-  new one isn't written.
+- *A new one* comes when they know somebody by sight, when `minds` gives something, or when they are told where somebody
+  is. The last alone doesn't make them know that person by sight. If there is no room, the one nearest to 0 goes that
+  isn't content's, of equal ones the one seen longest ago, then the higher number. If all are content's, the new one
+  isn't written.
 - **By sight is by a look.** If somebody changes theirs, those who knew the old one don't know them until something
   introduces them again. The regard stays, and is theirs again then.
 
@@ -171,8 +173,8 @@ the `doer` as far as it says, the `witness`, the `teller`, or either of the two 
 whom the word took for them.
 
 **They go to the spot in their regard for that person.** Without one, to that person's home if they know them by sight.
-When the regard gets a newer place they go there from where they are. An older one never gets in. News of it comes only
-at a spot, by looking or by being told, as nobody tells anything on the way.
+When the regard gets a newer place they go there from where they are. An older one never gets in. Being told comes only
+at a spot. A look may bring it on the way too, and then they turn there from where they are.
 
 **Found** is whom they see and *know by sight*, by the look that one has now. Then the stop goes on to what is done
 there. If they don't see them, they stay, and look and listen like anybody, until the stop's time is over. That time has
@@ -208,10 +210,11 @@ they know.
 **Whose goods in a chest or at a spot are.** Content gives a thing or a spot an `owner`, or none, and says to which
 roles it is `open`. Goods with the mark own there are the owner's.
 
-**A taking** is an exchange in which goods with the mark own leave a holder with an owner, for somebody who is neither
-the owner nor of a role it is open to. It is decided there, and by nothing the caller says, so an errand's `fetch` can
-be one too. Those goods get the mark, and one deed `taking` is written, done to the owner. Goods that already have a
-mark keep it: who takes what was taken takes it from the first owner still, and their deed says whom they took it from.
+**A taking** is an exchange in which goods, whatever their mark, leave a holder with an owner, for somebody who is
+neither the owner nor of a role it is open to. It is decided there, and by nothing the caller says, so an errand's
+`fetch` can be one too. One deed `taking` is written, done to the holder's owner. Goods with the mark own get the mark.
+Those that have one already keep it, with its person, moment and deed. So they are the first owner's still, and the deed
+says out of whose chest they came.
 
 **What becomes of a mark:**
 - It goes along with the goods, whoever gets them and wherever they lie.
@@ -219,12 +222,17 @@ mark keep it: who takes what was taken takes it from the first owner still, and 
 - Two rows with one mark become one, with the later moment and its deed. Of two moments alike, the higher deed. Whoever
   holds the row knows of all of it or of none, by that deed. That is the price of one row for each person.
 - `wears_off_ms` after its moment it is own, at that millisecond.
-- A holder has at most 8 marks for one item. A ninth makes the earliest of them own, and the stats count it.
+- If the room for marks is full, the one with the earliest moment in the world becomes own, and the stats count it.
+  Nothing else ends a mark before its time.
 
 **Which rows a leg takes.** The legs are put in one order first: giver, item, own or taken, taker. Legs alike in all
 four are added up. Then each takes from the rows it means, the mark own before others and those by the person's number.
 So the order in which the caller names them makes no difference. The whole outcome, with its marks joined, is worked out
 before anything is written, and the deed is written with it or not at all.
+
+**No refusal comes from a mark.** The exchange's lines for stacks count pairs of holder and item, whatever marks they
+have. Rows for further marks have room of their own in the table, `capacity.marks`. An exchange never asks for it, as
+the earliest mark gives way there. The room it works in is for as many marks on each leg as there can be persons.
 
 ## Whose a thing seems to be
 
@@ -304,7 +312,7 @@ All in `society.json`:
 |---|---|
 | a deed kind's `seen`, `weight`, `tells`, `minds`, `introduces`; the kinds `taking` and `not_found`; `fades_per_day` | tuning |
 | `near_m`, `look_every_ms`, `talk_every_ms`, `wears_off_ms` | tuning |
-| `words_each`, `regards_each`, `capacity.deeds` | tuning, in `server.json` |
+| `words_each`, `regards_each`, `capacity.deeds`, `capacity.marks` | tuning, in `server.json` |
 | `counts`: key → kind, by whom, span | tuning |
 | a spot's `indoors`, `owner`, `open` | tuning |
 | a thing's `owner`, `known_as`, look | new worlds only |
@@ -326,7 +334,7 @@ about one person, a mark of a person that isn't there, a mark on goods that are 
 |---|---|---|
 | words | 64 × 32 of 48 bytes | 98 kB |
 | regards | 64 × 40 of 40 bytes | 102 kB |
-| stacks, at 48 bytes instead of 16 | 4,096 | 196 kB |
+| stacks, at 48 bytes instead of 16, with 512 for marks | 4,608 | 221 kB |
 | deeds, with their two bits for each person | 1,024 of 80 bytes | 82 kB |
 
 A person's row grows by some 50 bytes, so it is over the 256 the milestone reckons with, by about as many.
@@ -370,20 +378,22 @@ stand about, a stranger nobody knows, a spot indoors, and two looks for a thing.
 | Taken with nobody by, in a hundred seeds of thirty days | a word of it with anybody but the taker; the taker's own told on |
 | Somebody is given goods that were taken, in two runs of which only one has the taking, and nobody tells them | a name in an envelope, a payment, a refusal, a stop or a decision of theirs that differs. Told of it, one that doesn't |
 | Every word of the long run, followed back in its log | a telling that isn't there, one between two who weren't at one spot, a witness who wasn't near, hands that don't agree with the steps, a note of somebody else's |
+| Two on one long way, a metre apart and far apart, and on two ways that meet | a deed not seen, or one seen, against the shortest way between them |
 | The witness doesn't know the doer. Every name an envelope has is read, and `them`, in two runs in which the doer is another person of the same look. With a second witness who does know them, and an ask by the first | any answer that differs between the two; the second's name in the first's ask |
 | The same, then the doer changes looks, and somebody else has the old ones | `fits` for the doer, or none for the other |
 | A thing with the look it had, with another, and with the first again; before a viewer with a word, one without, and one whose word has no name; over a restart | another answer than the one the test lists for each of the nine |
 | Words, marks and regards against a simple second account of the test's own, over a million drawn steps: learning, telling, taking, swapping, wearing off, forgetting, ends | any row that differs |
 | A memory of one: a deed, a weightier one that pushes it out, that one's end, a cut, and the first told again. The only witness with a name replaced by another | a second ask or a second change of the regard |
 | The deeds' table full with each kind of thing that can name one, down to the last; a word that goes before its turn, during it and on the way to a `tell`, each over a cut | something that names what isn't there; a why that changed; a stop that tells of it all the same |
-| A hundred takings from one, swapped, through a chest, an end and a save; from two; two lots joined in both orders; back with the owner and into the owner's chest; from nine | another number of rows, another end than `wears_off_ms` after the last, a mark on the owner's own |
-| Goods taken from one, then out of another's chest by a third | a mark of the second owner's, or no deed that names them |
+| A hundred takings from one, swapped, through a chest, an end and a save; from two; two lots joined in both orders; back with the owner and into the owner's chest; from as many as there are persons | another number of rows, another end than `wears_off_ms` after the last, a mark on the owner's own |
+| Goods taken from one, then out of another's chest by a third | a mark of the second owner's, another moment, or no deed done to them |
+| Two alike payments, one with a mark the payer has no word of, at the exchange's last line for stacks; then with the room for marks full | one refused and the other not; another mark gone than the earliest |
 | Legs that share a giver and an item, in every order, with two takers and several marks | an outcome that depends on the order; a deed though it was refused |
 | The same goods taken by the owner, by a role it is open to, and by an errand's `fetch` of another | a mark or deed for the first two, or none for the third |
 | Three who saw it tell a fourth; one tells it three times | other than three words, or than one; a reason that wants two witnesses won in the second |
 | Two accounts in both orders, nearer and equal, told ten times each, over a restart; then told on to a third | another one that stays; not exactly one `otherwise`; a source missing; a note with the third |
 | An introduction with the one it was done to there and away, and told on | somebody away or told who knows a face; a witness who had the name because of the deed itself; a regard about oneself |
-| Sent to somebody who then goes one way or another; told something older and newer at a spot on the way; that one with changed looks at the very spot; a role that has passed to another unseen; sent on until the time is over; a cut in each | a difference before anybody saw anything; a turn for the older, none for the newer; found by another than their look; another deed or ask at the end than the test lists |
+| Sent to somebody who then goes one way or another; told something older and newer at a spot on the way, also about somebody they never met; seeing them from half way; that one with changed looks at the very spot; a role that has passed to another unseen; sent on until the time is over; a cut in each | a difference before anybody saw anything; a turn for the older, none for the newer; found by another than their look; another deed or ask at the end than the test lists |
 | A count one millisecond before and at the end of its span, over a restart, and with a word forgotten | another figure than the words give |
 | A course where persons take, tell, search and take each other for somebody, with a player who walks along and without | any bit of a person's row, word or regard that differs, but for those about the player |
 | A player takes something: in the open, behind a wall, in the dark, behind a back | anybody who sees it other than the mobs' rule says |
@@ -417,7 +427,8 @@ Each is one merge that builds and passes.
 
 - *Slice/reasons:* the loader's bound on deeds goes, a deed's own doer gets a word, and a turn clears only the bits it
   began with.
-- *Goods:* the row of 48 bytes, legs that say own or taken, and an order for them.
+- *Goods:* the row of 48 bytes, room for marks, lines that count pairs of holder and item, legs that say own or taken,
+  and an order for them.
 - *mork-core's sight:* `Viewer` and the light for a body, asked by something that isn't a mob. The persons' kinds need a
   sight in content, which only mobs' kinds have today.
 - *The milestone's page:* words and regards have room for each person and not together.
