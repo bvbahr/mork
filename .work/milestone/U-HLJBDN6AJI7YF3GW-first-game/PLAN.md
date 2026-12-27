@@ -22,14 +22,14 @@ cleared its own list of faults.
 | 7 | spots | depth | 1 | 2 | slice/buildings: the format, real buildings, the way from a road to a door; the new ground on main; task/map-squares: roads as lines, and the pin on a square's list |
 | 8 | first-step | frontier | 6, 7 | 1, 3 | the buildings' new look, approved by the owner; clothed persons, which the owner wants (2026-12-27) and no unit makes yet (milestone/own-art) |
 | 9 | trade-and-jobs | frontier | 6 | 2 | none |
-| 10 | away | depth | 9 | 2 | slice/away |
+| 10 | away | depth | 9 | 2 | none |
 | 17 | rivals | frontier | 9 | 2 | none |
 | 11 | second-step | frontier | 8, 10, 17 | 1, 3 | none |
 | 12 | harm | frontier | 10 | 1, 2 | shares its rule of death with milestone/survival-loop |
 | 13 | wheels | frontier | 11 | 1, 2, 3 | milestone/vehicles: the engine decision, a car that drives |
 | 14 | sides | frontier | 12, 13 | 1, 2 | none |
-| 15 | making | depth | 14 | 1, 2 | none |
-| 16 | whole-version | frontier | 15 | 1, 2, 3 | none |
+| 15 | making | depth | 10, 17. Its sixth step is played after 14 | 1, 2 | none |
+| 16 | whole-version | frontier | 14, 15 | 1, 2, 3 | none |
 
 The numbers are names. The table is in the order of building, and 17, which came later, stands where it is built.
 

@@ -418,7 +418,9 @@ Each is one merge that builds and passes, and brings its own part of the save.
   of a standing debt for wages, `rehang`, and the deed of earning in a deal, a payment and the ending *done*.
 - *Slice/away:* its function that gives up a claim, called for either side of a rent.
 - *Slice 12:* `end` is there for those run by rules, and gets the rest.
-- *mork-core-2:* the light and a walk of sight for each follower's look, shown to them before step 4 is merged.
+- *mork-core-2:* the light and a walk of sight for each follower's look, shown to them before step 4 is merged. They
+  want a bound for these looks in one tick, of their own and beside the mobs' share. Who is beyond it looks on the next
+  tick, by number.
 
 ## What could still go wrong
 

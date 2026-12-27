@@ -48,7 +48,7 @@ numbers. Each table is a fixed array, and `world.society` in the server's conten
 | **debts** | debtor, creditor, amount, instalment, when next due, kind, the deed it came from | `DebtId` |
 | **claims** | room, who has it, whether it is locked, until when it is paid | the room |
 | **jobs** | kind, giver, the fee as agreed, where it is posted, from, to, what it is about (item and amount, a person, a thing or a debt), taker, how far it is and how much was fetched, when it lapses, the deed it came from | `JobId` |
-| **works** | recipe, whose it is, at which spot, how much time is left, and since when it runs if it does | the spot |
+| **works** | recipe, its maker, at which bench, who is at it, how much time is left, and since when it runs if it does | the bench |
 | **deeds** | kind, who did it, to whom or what, where, when, the deed it came from | `DeedId` |
 | **pacts** | who offered it, to whom, kind, terms, whether it is offered or holds, when it is next due, the deed it came from | `PactId` |
 | **words** | who knows, which deed, from whom they have it and through how many hands, from whom they first heard it otherwise, who saw it, whether that one knew the doer, the looks they saw, when | knower, deed and witness |
@@ -371,13 +371,14 @@ rule reads one. A character has content's number of notes, the oldest goes first
   says too.
 - **The fee is the one agreed.** The job's row has it, so another fee in the content is one for new jobs.
 - **A work** is something being made: it holds what goes in, and runs down its time. Content says for each recipe
-  whether it runs by itself or only while whose it is stays at the spot. If they walk off, or their player leaves, it
-  stands still and keeps the time that is left. Until it is done it can be broken off, and what went in is handed to the
-  spot. After that it waits to be emptied: an exchange brings what was made, eight goods at most. If that is refused the
-  work stays as it is. Only if it is taken a settlement takes out what went in, in the same step, as that can lie there
-  under many marks. So neither a restart nor a full table makes anything twice, or loses it.
-- **Whose a work is** ends with the person, and then it is nobody's: whoever empties it or breaks it off has the goods
-  as their own. If somebody else does so while it is still a person's, the goods are taken from that person.
+  whether it runs by itself or only while somebody is at it. If they walk off, or their player leaves, it stands still
+  and keeps the time that is left. Until it is done it can be broken off, and what went in is handed to the bench, which
+  is a thing. After that it waits to be emptied: an exchange brings what was made, eight goods at most. If that is
+  refused the work stays as it is. Only if it is taken a settlement takes out what went in, in the same step, as that
+  can lie there under many marks. So neither a restart nor a full table makes anything twice, or loses it.
+- **Whose a work is:** at a bench that has an owner the owner's, else its maker's. It ends with the person, and then it
+  is nobody's: whoever empties it or breaks it off has the goods as their own. If somebody else does so while it is
+  still a person's, the goods are taken from that person.
 - **An allowance** is a bound on trade that content names: which goods or how much money, in how long a time, and which
   holders share it. So one can stand for a shop's day and another for the common purse of several.
 - **Prices are worked out**, from the stock and content's steps, and never saved.
