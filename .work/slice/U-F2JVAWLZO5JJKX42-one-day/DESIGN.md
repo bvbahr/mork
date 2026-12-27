@@ -66,21 +66,24 @@ can be barred.
 1. *Their trip.* Whoever goes comes to a piece they can't enter, and is held on the last micrometre before it. Or they
    come to the end of the way. There the next one begins, or they have arrived. Whoever is held gives up when the time
    is over.
-2. *Their day.* They take up the step that the clock is at, if it isn't the one they have: the last one whose hour has
-   come, be it on an earlier day. Content gives a role up to 64, each from its own hour, at `home`, `work` or a named
-   spot. **Days come in a cycle** of content's length, up to 16 and one if it says nothing. A step may name the days of
-   it on which it holds, and holds on all of them if it doesn't. Which day it is follows from game time, the world's
-   first being day 1, and isn't saved. The loader refuses a role without a step, more than 16 on one day, and a day that
-   the cycle doesn't have.
+2. *Their day.* They take up each step as its hour comes, also when it is the one they have: whoever has given up tries
+   again when the same step comes round. Content gives a role up to 64, each from its own hour, at `home`, `work` or a
+   named spot. **Days come in a cycle** of content's length, up to 16 and one if it says nothing. A step may name the
+   days of it on which it holds, and holds on all of them if it doesn't. Which day it is follows from game time, the
+   world's first being day 1, and isn't saved. The loader refuses a cycle of no days, a day that the cycle doesn't have,
+   an empty list of days, two steps at one hour of one day, more than 16 on one day, and a role without a step.
 
-At one moment the first comes before the second. A way is at least a metre long and no two steps of one day share an
-hour, so the events come to an end. As long as the ways stay as they are, how often the step is called makes no
-difference: a tick calls it for its own time, and a run of thirty days once an hour with ways that are all free. The
-milestone's long runs stand on that.
+At one moment the first comes before the second. A call takes the hours after `from_ms` and up to `to_ms`, so none
+is taken twice or left out between two calls. A way is at least a metre long and a day has 16 hours of steps at most,
+so the events come to an end. As long as the ways stay as they are, how often the step is called makes no difference: a
+tick calls it for its own time, and a run of thirty days once an hour with ways that are all free. The milestone's long
+runs stand on that.
 
 **An event that should have been earlier than `from_ms` happens at `from_ms`.** That only comes up when content was
 changed between a cut and a start: a faster pace, a shorter way, another hour. In a running server nothing is ever
-overdue.
+overdue. For the day it is asked once, as the server starts: whoever has another step than the clock is at takes that
+one up at the moment the rows were stepped to. The clock is at the last step whose hour has come, counted back through
+the cycle, so there is one on the first morning too.
 
 **Taking up a step of the day** goes by its spot first and by the state second:
 
@@ -294,7 +297,7 @@ rise comes with the characters.
 The reader refuses a save, and names the row and the content field to raise or restore, when:
 - there are more rows than places, or a number is out of order or not below the next one
 - the moment they were stepped to is later than the save's clock, or a row's `since` later than that moment
-- a kind, role, spot or way isn't in content, or two spots of a person's day have no ways between them any more
+- a kind, role, step, spot or way isn't in content, or two spots of a person's day have no ways between them any more
 - a character names a person that isn't there, that rules run, or that another character names, or a person a player
   runs has no character
 
@@ -347,6 +350,7 @@ else gets, so that rule asks nothing of them.
 | Test | Disproved by |
 |---|---|
 | Three roles through two cycles of three days, one of them with a step on one day only and one with a day that has none, once a tick at a time and once an hour at a time | any difference, a step on a day it doesn't name, or somebody without a step |
+| A role with one step, on one day of a cycle of three, given up the first time; the same with a cut in between, and with another day or hour for it in the content after the cut | no new try when it comes round, two for one hour, or a difference between a tick, an hour and nine days at a time |
 | A day step on the millisecond of an arrival, in the middle of a way, while held, after giving up, for the same spot and for another, and at midnight; at each of them the piece ahead, behind and where they are closed and opened, and a ledge before and behind them, the first and the last piece of a way among them | an event missing, twice or in another order; a place that jumps; somebody in a piece that couldn't be entered; a time held that begins anew though they neither moved nor gave up |
 | A way's last millisecond, with paces and factors that don't divide | an arrival one millisecond off the formula |
 | A cut in the middle of a trip, saved and read, against the run that wasn't cut; the same with the cut after missed periods in which somebody arrives, gives up and takes up a step | any difference at the same moment of game time |

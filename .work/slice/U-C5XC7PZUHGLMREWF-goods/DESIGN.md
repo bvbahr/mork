@@ -108,7 +108,7 @@ measured figure. If it is too much, the changes of one exchange go in with one p
 | spots, persons | as in one-day | | |
 
 That is 64 kB for the stacks, 5 kB for the things and 2 kB for the book, once live and once more for each image of the
-save. The milestone's 1 MB for everything stands.
+save. The milestone counts on somewhat over 1 MB for everything.
 
 Two declared capacities bound the persons: 64 run by rules (`world.society.capacity.persons`) and 256 characters
 (`capacity.characters`). Slice 12 adds bodies. All 420 holders with all 30 kinds would be 12,600 rows, which a game

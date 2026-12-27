@@ -41,7 +41,8 @@ numbers. Each table is a fixed array, and `world.society` in the server's conten
 
 | Table | A row holds | Named by |
 |---|---|---|
-| **persons** | who runs it (rules, a character's player, or a keeper: a house), alive or dead, and since when no player holds the chunk a dead one lies in, kind, name, role, group, home, work, its place or its trip, what it is doing and why, health, look, `numbers`, its kit and the slot in hand | `PersonId` |
+| **persons** | who runs it (rules, a character's player, or nobody: a house), alive or dead, and since when no player holds the chunk a dead one lies in, kind, name, role, group, home, work, its place or its trip, what it is doing and why, health, look, `numbers`, its kit and the slot in hand | `PersonId` |
+| **posts** | who has it, or since when it is free | content's name for it |
 | **stacks** | item, amount, holder, and its mark: the holder's own, entrusted, or taken | holder, item and mark |
 | **things** | kind, place, owner, whose it is known as, look, condition, `numbers` | `ThingId` |
 | **debts** | debtor, creditor, amount, instalment, when next due, kind, the deed it came from | `DebtId` |
@@ -50,8 +51,8 @@ numbers. Each table is a fixed array, and `world.society` in the server's conten
 | **works** | recipe, whose it is, at which spot, how much time is left, and since when it runs if it does | the spot |
 | **deeds** | kind, who did it, to whom or what, where, when, the deed it came from | `DeedId` |
 | **pacts** | who offered it, to whom, kind, terms, whether it is offered or holds, when it is next due, the deed it came from | `PactId` |
-| **words** | who knows, which deed, from whom they have it and through how many hands, who saw it, whether that one knew the doer, the looks they saw, when | knower, deed and witness |
-| **regards** | who, about whom, how much, by which deed, whether they know them by sight | the pair |
+| **words** | who knows, which deed, from whom they have it and through how many hands, from whom they first heard it otherwise, who saw it, whether that one knew the doer, the looks they saw, when | knower, deed and witness |
+| **regards** | who, about whom, how much, by which deed, whether they know them by sight, where and when they were last seen as far as this one knows | the pair |
 | **allowances** | how much of it is used, and since when it runs | content's name for it |
 | **notes** | whose character, who told it, what was said, when | character and order |
 | **ended** | name, when, how, and what they owned | the order of ending |
@@ -84,12 +85,20 @@ character, only at a person.
 - **The kit stays as it is** (D-P4LVRTC4GUFM4IHU): a slot is one byte, an item number. It says which goods are at hand,
   and a stack says how many there are. When the last one goes, the slot is emptied. The slots don't limit what somebody
   carries, size does (see "Goods").
+- **A post** is work that one person has and another can take over. Content names it, with its role, its spot of work
+  and its house, if it has one. Its row says who has it, or since when it is free. Nobody has two. Whoever ends or goes
+  over to other work leaves it free on that tick.
 - **A house** is a person whom nobody ever sees: a shop, a common chest, whatever is to own and owe apart from who keeps
-  it. Content names them. A house has a row, and no body, place, day or words, and it doesn't end. Its row stands after
-  those of the characters, so every slot stays as it is. Its *keeper* is whoever has the post there, or nobody for a
-  while. The keeper acts for it as far as content's rules let them, by the
-  same exchange. So what was lent or handed in for keeping stays where it is when a keeper goes. Until there is another
-  nobody acts for the house, and what falls due is owed. What somebody thinks of a house is a regard like any other.
+  it. Content names them, and their rows are a range of their own after the characters', one for each. They count for no
+  slot in the actors' table and no character's place, and no step walks them. A house has debts, claims and jobs like
+  anybody. It has no goods on it: they lie in chests that are its own. It has no place, kit, day, need, pact or word,
+  and it doesn't end.
+- **Its keeper** is whoever has its post, and acts for it as far as content's rules let them. The right to its goods,
+  rooms and locks goes with the post and is asked for each time, so whoever had it before has none. Who deals with the
+  house deals with the keeper: whether it is open, in reach and in sight is asked of the keeper, on the tick it is
+  carried out, and the goods go in and out of the house's chest. *Without a keeper* nobody acts for it, however long
+  that is. Its rooms stay as they are, jobs it gave go on and are paid from the fee set aside, and what falls due is
+  owed. So what was lent or handed in for keeping is there when the next one comes.
 
 ### Where a person is
 
@@ -140,28 +149,29 @@ persons cost nothing on most ticks, and what a screen or a neighbour is told as 
 which it holds. When a debt is due and when an allowance starts anew may be a day of the cycle too. Which day it is
 follows from game time.
 
-**A step may have a rule.** It is asked once, when the step's hour comes, as one of the tick's choices. If it says no,
-the person goes on with the step they have. The row keeps the last step that was asked about, so nobody is asked again,
-after a restart either.
+**A step may have a rule.** It is asked once each time the step's hour comes, as one of the tick's choices. If it says
+no, the person stays with the step they have. The row keeps both, the step they have and the hour last asked about, so
+a restart asks nobody twice.
 
 **An errand** is up to eight stops, each a spot or a person, with what to do there and how long to wait. The row keeps
-which stop it is at. *A person as a stop* is wherever the one who goes last saw them or was told they were, else their
-home, and never where they are. If they aren't there, that is a reason to go to the next stop or to give up, as content
-has it. After the last stop the day goes on with the step that the clock is at.
+which stop it is at. *A person as a stop* is where the one who goes last saw them or was told they were (see "Where
+somebody is"). If they aren't there, that is a reason to go to the next stop or to give up, as content has it. The
+hours of the day go on under an errand: a step is taken up or refused at its own, and only the walking waits. After the
+last stop the person goes on with the step they have, and nothing is asked again.
 
-**Following** is an errand whose one stop moves. Who follows keeps content's distance and goes along ways only, to the
-point nearest to where they last saw the other. After content's time without sight of them they give up. So whoever
-leaves the ways can shake them off, unless they are still to be seen from there.
+**Following** is an errand whose one stop moves. Who follows sees the other anew as long as the rule of sight holds,
+keeps content's distance, and goes along ways only. Once content's time has passed since they last saw them they give
+up. So whoever leaves the ways is lost as soon as they are out of sight.
 
-**Other work.** A person's role can change. That somebody earned is a deed, with the role and the amount. So whoever has
-a word of it can weigh it against what they earn themselves. Content says who may take up which role. The new day begins
-with its next step.
+**Other work.** A person can leave a post and take another, or one without a post. That somebody earned is a deed, with
+the role and the amount. So whoever has a word of it can weigh it against what they earn themselves. Content says who
+may take up which role. The new day begins with its next step.
 
-**Work that has fallen free** because somebody ended is taken up again (the owner, 2026-12-27). Content says for each
-role how long it stays free at least, and a rule weighs who of those there takes it. What they take is the *post*: the
-role with its spot of work. If nobody does, somebody new can come. They get a free row and a number of their own, begin
-at a spot that content names for it, and what they have on them enters by a way of the book. Without a free row nobody
-comes, and the post stays free. It is always another person, with none of the words, regards or debts of who had it.
+**Work that has fallen free** is taken up again (the owner, 2026-12-27). Content says for each post how long it stays
+free at least. After that a rule weighs who of those there takes it. If nobody does, somebody new can come: they get a
+free row and a number of their own, begin at a spot that content names for it, and what they have on them enters by a
+way of the book. Without a free row nobody comes. Until somebody does the post is free, for ever if need be. It is
+always another person, and nothing goes over that was the other's own: no word, regard, debt, job or errand.
 
 **A wish** is no mechanism of its own. It is one of the `numbers`, and a rule that content asks once a day says what it
 is from now on: the same, or the next one, as this one is reached or can't be any more.
@@ -224,8 +234,9 @@ The loader checks it for every item and refuses a save that fails, naming the it
 lost to a fault then show at the next start rather than as a slow leak. The sum can't see goods that went to the
 *wrong* holder. The tests check that against a second, simple account of who should have what.
 
-**A round of stakes is one exchange.** Who wins is drawn first. Then each of the others gives them their stake, up to
-eight legs together. So nothing ever lies on the table, and if the exchange is refused nobody has played.
+**A round of stakes is one exchange.** Whoever plays must have the stake on them and be free to give it, else they are
+not in the round. Then who wins is drawn, and each of the others gives them their stake, up to eight legs together. So
+nothing ever lies on the table, nobody wins who couldn't have lost, and if the exchange is refused nobody has played.
 
 **A deposit is a debt.** The money lies with the holder who took it in, once, and the depositor is a creditor.
 
@@ -284,8 +295,19 @@ So a rule that acts on a deed asks for a word, never for the deed. This is what 
 
 **One who saw it is one word.** Whoever hears of a deed from three who were there has three words of it. Whoever hears
 three times what one of them saw has one. So a rule can ask how many saw it. If the same witness's account comes again
-and says something else, the one that came through fewer hands stays, and of two alike the first. That they differ is a
-deed of its own, done by who told the other one and known to who heard both: a reason to ask further.
+and says something else, the one that came through fewer hands stays, and of two alike the first.
+
+**That two accounts differ** is something the listener notices, and no deed of anybody's. The word keeps from whom it
+was first heard otherwise, once and not again at the next meeting, and that is a reason to ask further. It accuses
+nobody, as who told it may only have passed on what they heard. Whoever then asks along the chain comes to two
+neighbours in it whose accounts differ. It changed between them. No rule gets more than those two, unless somebody has
+a word of the change itself.
+
+**Where somebody is** nobody reads from the other's row. Whoever sees somebody they know by sight keeps the place and
+the time in their regard, and only the newest. Whoever tells of it tells the time too, and the newer one stays. Between
+bodies the rule of sight is the one for deeds. Without a body it is place: who is at the same spot, or no further off
+along the ways than content says. Whoever wants to find somebody goes to where that was. If they have nothing, they go
+to the home of whom they know by sight, and else give up.
 
 **A count** that content names says how many deeds of a kind, by somebody or to them, a person has words of within a
 span of time, such as the third in one cycle. It is worked out from the words, so people count as far as they remember.
@@ -351,8 +373,9 @@ rule reads one. A character has content's number of notes, the oldest goes first
 - **Prices are worked out**, from the stock and content's steps, and never saved.
 - **A pact** is what two have agreed, or one has offered the other: content's kind, up to four numbers as its terms, and
   a time. An offer that isn't taken in time lapses. What a pact asks for falls due as a debt does. Content names the
-  deeds that break one, and it is broken when the other side has a word of such a deed, not before. However it ends, its
-  row goes, and what stays is a regard. Two persons have at most one pact of a kind.
+  deeds that break one. It is broken on the tick on which the other side sees such a deed or is told of it, not before,
+  and that is asked only then. So it holds for a player too, whose notes no rule reads. However it ends, its row goes,
+  and what stays is a regard. Two persons have at most one pact of a kind.
 
 ## An end
 
@@ -370,7 +393,7 @@ one tick, by settlements only:
 | Jobs they had taken | open again if nothing was fetched, else end with "goods gone" | the same |
 | Works of theirs | nobody's, for whoever finds them | the same |
 | Pacts they were in, or had been offered | end | the same |
-| Their post, and the house they kept | free, and what is the house's stays with it | the same |
+| Their post | free from this moment on, and what its house has stays with it | the same |
 | Words they had, and regards both ways | gone | the same |
 | Deeds | stay, and still name them | the same |
 | The ended | a row, and the oldest one goes when the table is full | the same, if content wants it |
@@ -397,7 +420,7 @@ It meets only characters who have hardly played.
 
 A pointer is one of two kinds. One **must hold**, and whatever takes its target away has to deal with it: a stack's
 holder, the job of an entrusted stack, a job's giver, taker and target, a debt's two sides, a claim's person, a word's
-knower and deed, both sides of a regard or a pact, the thing somebody travels in, a house's keeper and whose a work is,
+knower and deed, both sides of a regard or a pact, the thing somebody travels in, a post's holder and whose a work is,
 unless it is nobody's. The other **may name what is gone**: a deed's doer, from whom something was taken, who saw it,
 and every "deed it came from". The loader refuses a broken one of the first kind and leaves the second alone.
 
@@ -469,9 +492,9 @@ counted. U-H6ENG7RWTVIE7KFY's DESIGN.md has the language, the envelopes and how 
 ## How large
 
 About, for one row: a person 256 bytes, a thing or a job 128, a debt, deed, work, pact or ended 64, a stack or claim 48,
-a word 40, a note 48, a regard or allowance 24, and 200 more for a character. At the capacities proposed for the first
-game that is somewhat under 1 MB. These are estimates. A cut copies all of it on the sim thread. What that costs is
-measured with the first table, for its own rows and for a block of 1 MB, and again with each table that comes.
+a word or a note 48, a regard 40, a post or allowance 24, and 200 more for a character. At the capacities proposed for
+the first game that is somewhat over 1 MB. These are estimates. A cut copies all of it on the sim thread. What that
+costs is measured with the first table, for its own rows and for a block of 1 MB, and again with each table that comes.
 
 **When a table is full**, what gives way is fixed here (D-PSG42SGCEEZ762OS):
 - persons: nobody new comes (see "An end")
@@ -496,19 +519,19 @@ A save is refused, with the table, the row and the content field to raise, when:
 - a kind, role, group, reason, way, recipe, allowance or text is beyond what content has
 - an amount is zero, or a kit names an item its person has none of
 - two characters play one person, a character plays one run by rules, or a dead one
-- a dead person has a claim, a debt, a job, a work, a pact, a word or a house to keep
-- a house has a place, a day or a word
+- a dead person has a claim, a debt, a job, a work, a pact, a word or a post, or somebody has two posts
+- a house is dead or played, or has a place, a day, a kit, goods on it, a post, a pact or a word
 - a trip arrives before it leaves, or a job doesn't hold the fee in its row
 - for any item the book doesn't balance
 
 **Identity** (D-2SMYAVH65PNJUJ37). Capacities are in `server.json`. All else is in `society.json`, a local file as well,
 since no client is to read it. A local file enters neither of the two identities, so what is structural in this one and
 the structural identity make a third, the *save identity*, which the server's saves are held to and nothing else.
-Structural: the names of kinds of things, jobs, debts, pacts and deeds, of roles, houses, groups, reasons, ways with
-their direction, recipes, allowances and `numbers`; the steps of each role and the looks of each kind of thing, by count
-and order; each plan's spots and rooms; and each spot and room placed by hand, with key and place. Tuning: hours, the
-days of the cycle, prices, fees, weights, counts, rules, capacities, and how large an allowance is. So a price or a rule
-can change daily without a new world.
+Structural: the names of kinds of things, jobs, debts, pacts and deeds, of roles, posts, houses, groups, reasons, ways
+with their direction, recipes, allowances and `numbers`; the steps of each role and the looks of each kind of thing, by
+count and order; each plan's spots and rooms; and each spot and room placed by hand, with key and place. Tuning: hours,
+the days of the cycle, prices, fees, weights, counts, rules, capacities, and how large an allowance is. So a price or a
+rule can change daily without a new world.
 
 The save's `FORMAT` rises with each slice that adds a table.
 
@@ -526,7 +549,8 @@ line that was only overheard makes no note. Content bounds how often one person 
 player gets at once, so a crowd doesn't talk all at the same time.
 
 **The standings** are worked out and not saved: persons by a sum that content names, over what they own and owe, with
-the ended beside them and without the houses. They are read where content puts them, as a board is.
+the ended beside them. A house is never among them. Whether what it has counts for its keeper is content's to say. They
+are read where content puts them, as a board is.
 
 ## Weighed against it
 
@@ -561,3 +585,4 @@ the ended beside them and without the houses. They are read where content puts t
 - Rules are a strict part of CEL, run without heap
 - Only whom content names says what they don't believe, and never about who was there or whom a witness knew
 - A house is a person without a body, so what belongs to a post outlasts who has it
+- That two accounts differ accuses nobody, and who follows or seeks somebody goes by what they last saw or heard

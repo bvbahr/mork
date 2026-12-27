@@ -20,7 +20,7 @@ cleared its own list of faults.
 | 5 | word-of-mouth | frontier | 4 | 2 | none |
 | 6 | use-and-ask | frontier | 5 | 2 | none |
 | 7 | spots | depth | 1 | 2 | slice/buildings: the format, real buildings, the way from a road to a door; the new ground on main; task/map-squares: roads as lines, and the pin on a square's list |
-| 8 | first-step | frontier | 6, 7 | 1, 3 | the buildings' new look, approved by the owner; clothed persons, which no unit makes yet (milestone/own-art) |
+| 8 | first-step | frontier | 6, 7 | 1, 3 | the buildings' new look, approved by the owner; clothed persons, which the owner wants (2026-12-27) and no unit makes yet (milestone/own-art) |
 | 9 | trade-and-jobs | frontier | 6 | 2 | none |
 | 10 | away | depth | 9 | 2 | slice/doors |
 | 17 | rivals | frontier | 9 | 2 | none |
@@ -99,10 +99,14 @@ Done when:
   the run's log holds too.
 - A need that isn't met breaks a day, and the why says which need it was. It runs by game time alone, seen or not.
 - With everybody due at once nobody waits longer than `choices_per_tick` allows by count.
-- A step whose rule says no isn't taken up, and the person stays with the one they have. An errand with three stops goes
-  to each once and in order, goes on after a restart at the stop it was at, waits no longer than content allows, and
-  then the day goes on with the step that the clock is at.
-- A number that a daily rule sets is set once in each day, also over a restart and when the server starts late in it.
+- A step whose rule says no isn't taken up, and the person stays with the one they have. It is asked once each time its
+  hour comes, also when it is the only step of the day, over a restart, and under an errand.
+- An errand with three stops goes to each once and in order, goes on after a restart at the stop it was at, and waits no
+  longer than content allows. Then the day goes on with the step they have. A step that was refused meanwhile isn't it,
+  and one that was taken up is, with a restart in between too.
+- A number that a daily rule sets is set once in each day, also over a restart and when the server starts late in it. In
+  runs that differ in one fact, a wish stays as long as it can be reached, and another one takes its place when it is
+  reached, and when it can't be any more.
 - Thirty days take at most a minute on the reference machine, and two runs with one seed are alike, bit for bit.
 
 Steps: deeds. Needs. Reasons to break a plan, weighed by rules. Steps with a rule, and the daily one. Errands with their
@@ -127,10 +131,13 @@ Done when:
   either order stop at the same time. Taken from two holders they take two rows. Back with whose they are, they are just
   theirs.
 - Three who saw one deed and tell a fourth are three words there. One who tells it three times is one, and a rule that
-  asks for two witnesses isn't met. Of two accounts by one witness that differ the nearer one stays, whichever comes
-  first, and who heard both has a reason that names who told the other.
-- Somebody sent to a person goes where they last saw them or were told they were, in every seed run, and never to where
-  they are without having a word of it. Not finding them is a reason.
+  asks for two witnesses isn't met.
+- Of two accounts by one witness that differ, which the test puts in, the nearer one stays, whichever comes first, and
+  of two alike the first. Who heard both has a reason for it once, however often they meet, and no rule gets a name
+  from it.
+- In a pair of runs somebody takes one turn or another after they were last seen. Whoever is sent to them goes alike in
+  both, to where they last saw them or were told they were, until they see or hear something newer. An older account
+  that comes later changes nothing. Not finding them is a reason.
 - A count that content names agrees with the words a person has, on both sides of the span's end and over a restart.
 - A deed seen by a body and the same deed settled out of sight reach the same number of persons, within the slice's
   bounds.
@@ -227,8 +234,10 @@ Done when:
   after content's time, and is neither forgotten nor renewed by a restart.
 - A debt that can't be paid changes what the debtor does. One that is sold at other terms is owed to the buyer at those
   terms, once.
-- A house lends, takes in and gives a job by its keeper and by nobody else. With another keeper it has the same goods
-  and debts as before, and with none what falls due is owed.
+- A house lends, takes in and gives a job by its keeper and by nobody else, and to a player through a client's own
+  intents. The test gives its post to another: it has the same goods and debts as before, and whoever had it can do
+  nothing for it on the next tick. With nobody, over a restart too, no request gets at its goods, a job it gave is paid,
+  and what falls due is owed.
 - What is due on a day of the cycle is due on that day, once, also when the server starts after it.
 - A scripted player gets from nothing to a set sum through a client's own intents, with a rejoin and a restart on the
   way, on the real server with the test content.
@@ -237,8 +246,8 @@ Done when:
 - A board opens as a chest does, and a client that hasn't opened one has received nothing about jobs, prices or debts.
 - The owner has seen rung 4.
 
-Steps: stock in steps and prices. Allowances. Houses. Debts. Jobs with their fee set aside, and the mark on what is
-entrusted. The trade, board and debt screens.
+Steps: stock in steps and prices. Allowances. Posts and houses. Debts. Jobs with their fee set aside, and the mark on
+what is entrusted. The trade, board and debt screens.
 
 ## 10. away: the character stays when its player leaves [2]
 
@@ -283,17 +292,21 @@ Done when:
 - In a pair of runs a scripted player earns with some work, once where a person whom content lets change theirs can see
   it and once out of everybody's sight. Only in the first does that person take it up, and the why names the deed.
 - Whom content doesn't name for it does nothing different, however well the player does.
-- Who follows a player keeps content's distance, gives up within content's time once they have lost them, and has no
-  word of anything that couldn't be seen from where they were. A player who leaves the ways shakes them off. A person
-  who follows a person does the same seen and unseen, within the slice's bounds.
-- Each person of the test content is taken away in turn. Their work is taken up within content's time by another person
-  or by somebody new, who went never comes back, and thirty days of it hold the limits set before the run.
-- Over 1,000 rounds of stakes, with one who has too little, one at their limit and the stacks' table full, each is
-  settled whole or not at all, and the book balances. The same seed draws the same.
+- Who follows a player keeps content's distance and has no word of anything that couldn't be seen from where they were.
+  In a pair of runs the one followed takes one turn or another once they are out of sight: the follower goes alike in
+  both, and gives up content's time after they last saw them, over a restart too. A person who follows a person does the
+  same seen and unseen, within the slice's bounds.
+- Everybody in the test content who has a post ends in turn, and one takes other work instead. The post is free for
+  content's time at least, over a restart too. Then it is taken within a bound written down before the run, by somebody
+  there or, with none who can, by somebody new. With no free row either it stays free. Who went never comes back, and
+  thirty days of it hold the limits set before the run.
+- Over 1,000 rounds of stakes, with one who hasn't the stake and wants to play, one at their limit and the stacks'
+  table full, who has what agrees with a count of the test's own. Whoever hasn't the stake never wins, a refused round
+  changes nothing, and every round that nothing stands against is played. The same seed draws the same.
 - The standings show persons by the sum that content names, and agree with the tables after each exchange of a long run.
   In a run where a rival earns more than the scripted player they pass them.
 
-Steps: earning as a deed, and a role taken up. Work that has fallen free. Following. Rounds of stakes. The standings,
+Steps: earning as a deed, and a role taken up. Posts that have fallen free. Following. Rounds of stakes. The standings,
 and where they are read. The test course gets one person of each sort.
 
 ## 11. second-step: trade and work at full size [1, 3]
@@ -311,8 +324,10 @@ Goal: a blow has a consequence for whoever it hits, player or not.
 
 Done when:
 - A person and a player with the same health and the same wound go the same way under the same blows.
-- An end does all that DESIGN.md's table says in one tick, for a giver, a taker, a debtor, a creditor and somebody a job
-  is about, with every table full that there is by then, and the book balances after it.
+- An end does in one tick all that DESIGN.md's table says of what there is by then, for a giver, a taker, a debtor, a
+  creditor, somebody a job is about and whoever has a post, with every table full, and the book balances after it. Each
+  later slice that adds a row to that table adds it to this test, and so does whichever of this one and 17 comes
+  second.
 - A body holds what the dead had, and each good can be taken from it once. While a player holds its chunk it stays,
   however long and however many others there are. After the last one leaves it stays for content's time and then goes,
   with a restart in the middle of that time too. A person's and a mob's go by a time of their own each.
@@ -324,8 +339,9 @@ Done when:
   new session within the hold is still hunted.
 - The same fight, seen and unseen, ends alike within bounds set before.
 - A person gives up, runs or fights by content's rule, and says why.
-- A thing across a way holds up whom content says and lets the others pass. Who knows of it goes the way round and
-  arrives, seen and unseen within the slice's bounds. Who doesn't is held there, and knows then.
+- A thing across a way holds up whom content says, here by role and on foot, and lets the others pass. Who knows of it
+  goes the way round and arrives, seen and unseen within the slice's bounds. Who doesn't is held there, and knows
+  then.
 - **The owner has played the fourth step.**
 
 Steps: a design of its own, together with milestone/survival-loop's needs (B-W4TQ5CVEYA62KRNH). It decides what aiming
@@ -356,9 +372,11 @@ Done when:
   it takes nothing, and the matter stands until there is room.
 - A job about a person, wanted dead or alive as content says, is paid once, whoever fulfils it.
 - An offer that is taken holds both to its terms, and one that isn't lapses, each with a restart on the way. A deed
-  against it changes nothing as long as the other side has no word of it, and ends it once when they have.
-- Whom content names for it passes on other looks than the witness told. Who then asks the witness has the true ones,
-  and a reason that names who told it otherwise. Where the witness knew the doer the name stays, in every seed run, and
+  against it changes nothing as long as the other side neither saw it nor was told, and ends it once when they were,
+  however often they are told. Each side is played by a player too.
+- Whom content names for it passes on other looks than the witness told. One who passes that on in good faith is accused
+  of nothing by it. Whoever asks along the chain comes to the two between whom it changed. A rule gets the name of who
+  changed it only where somebody saw that done. Where the witness knew the doer the name stays, in every seed run, and
   no word ever names a witness who wasn't there.
 - Who looks into a deed goes from one person to the next, nearest first, and ends with a name, or with nobody left to
   ask.
@@ -386,6 +404,7 @@ Goal: the first version that the private plan describes, as a whole.
 
 Done when:
 - The standings show the ended beside the living, and still agree with the tables after each exchange of a long run.
+- An end does all that DESIGN.md's table says in one tick, with every table full.
 - For each way to earn that the private content has, a scripted player gets from nothing to a set sum on the real
   server, with a rejoin and a restart on the way.
 - The long run of the whole private content holds all limits written for it, or the owner has let one go by name.

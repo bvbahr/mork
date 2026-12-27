@@ -7,6 +7,7 @@ owner:
 created: 2026-12-26
 success_criteria:
   - One day of the test course, run once with a player beside each person and once with nobody near, has each person at the same spot and step at every full hour, and no arrival differs by more than 5 s
+  - A role with steps on some days of a cycle only is at the step a schedule written by hand says, through two cycles, by ticks and by hours alike and over a restart
   - Over 1,000 times out and back no person ever has two bodies, no body is without a row, and with every body out beside folding hordes whoever must come out finds a slot on that tick
   - A player who joins at 2, 10 and 60 m from a person, after a restart too, has them in the first word of actors they get, and beside the horde's standing load is told of 64 within a second
   - 'A trip goes on over a stop and start of the server: unseen with the same rows bit for bit at the same game time, and held up by a wall on the near side of it, arriving once when it is gone or giving up after content''s time'
