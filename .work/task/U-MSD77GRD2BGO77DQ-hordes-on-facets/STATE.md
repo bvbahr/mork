@@ -29,8 +29,8 @@ Out: how the ground looks, how a body moves on it, and the planned buildings the
 
 
 ## Next
-Built, reviewed and timed: task/hordes-on-facets at 3e226a011. mork-looks-2 takes it into task/building-plans, the branch it lands with. When it is in, this unit is harvested and closed.
-The far zombies' turns still charge the old weights: B-2CS5FBT3EPCWPOAA, before the new ground comes to main.
+Built, reviewed and timed: task/hordes-on-facets at 3e226a011. mork-looks-2 has merged it into task/building-plans, the branch it lands with, and tests the result. When that is pushed, this unit is harvested and closed.
+The far zombies' turns still charge the old weights: task/far-turns.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
