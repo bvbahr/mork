@@ -7,7 +7,10 @@ use std::collections::BTreeMap;
 
 use super::carried_picture::{facet_vertex, vertex};
 use super::*;
-use crate::content::tests_support::{base_blocks, base_shared};
+use crate::actors::position::MorkPosition;
+use crate::build::{EditPlan, Look, aim_faceted, expand_dig_faceted, plan_faceted};
+use crate::content::tests_support::{base_blocks, base_habitus, base_shared};
+use crate::movement::ActorState;
 use crate::movement::facets::{CELL_VOXELS, ChunkGround, Ground, NODES, NODES_A_SIDE};
 use crate::world::block::{MORK_SHAPE_CUBE, MorkBlock, MorkBlockTable};
 use crate::world::coords::{column_index, local_index};
@@ -656,7 +659,25 @@ impl<'a> RealPatch<'a> {
 
     /// Digs the voxel at `at`, with what goes along with it.
     fn dig(&mut self, at: VoxelPos) {
-        let plan = crate::build::expand_dig_faceted(at, self.table, self, |v| self.voxel(v)).expect("held");
+        let plan = expand_dig_faceted(at, self.table, self, |v| self.voxel(v)).expect("held");
+        self.apply(plan);
+    }
+
+    /// Places `block` against what the player would see from `from` along `look`, if there is room for it,
+    /// with what becomes whole along with it.
+    fn place(&mut self, block: MorkBlockId, from: VoxelPos, look: Look) {
+        let habitus = base_habitus();
+        let position = MorkPosition::of_voxel_centre([from.x, from.y, from.z]);
+        let voxel = |v| self.voxel(v);
+        let aim = aim_faceted(&habitus, self.table, &position, look, self, voxel);
+        if let Some(build) = aim.and_then(|aim| aim.placing(block)) {
+            let actor = ActorState { position, ..ActorState::default() };
+            let plan = plan_faceted(&habitus, self.table, build, &actor, self, voxel, std::iter::empty());
+            self.apply(plan.expect("aimed at"));
+        }
+    }
+
+    fn apply(&mut self, plan: EditPlan) {
         for edit in plan.iter() {
             let (blocks, ground) = self.chunks.get_mut(&edit.at.chunk()).expect("held");
             let (x, y, z) = local_xyz(edit.at.index());
@@ -770,78 +791,329 @@ fn block_of_ground(patch: &RealPatch<'_>, at: VoxelPos) -> Option<VoxelPos> {
         .find(|&v| state(v).0)
 }
 
-/// How much of what is drawn of natural ground [`check_drawn_as_it_is`] has judged, in points on it.
-#[derive(Debug, Default)]
-struct Judged {
-    gentle: usize,
-    steep: usize,
-    /// On slivers whose owner lies across a border of 2 m cells, and of chunks.
-    of_another_cell: usize,
-    of_another_chunk: usize,
-    /// On the sides of holes, by the block shown.
-    cut: BTreeMap<MorkBlockId, usize>,
-    wrong: Vec<(VoxelPos, MorkBlockId, MorkBlockId)>,
+/// A line through the world along `axis`, and where it is along the two axes after that, in voxels.
+#[derive(Clone, Copy, Debug)]
+struct Line {
+    axis: usize,
+    across: [f64; 2],
 }
 
-/// Compares what natural ground is drawn as with the block it lies in, at points all over each facet
-/// and each side of a hole. A facet that spans several voxels must be right in every one.
-///
-/// It holds of far meshes too: these keep the facets and the holes of natural ground as they are near
-/// by. Only whole blocks, that is buildings and what is placed, are merged there into cubes of a
-/// higher level, each of which shows one of its blocks, and those are left out here.
-#[allow(clippy::float_arithmetic)]
-fn check_drawn_as_it_is(patch: &RealPatch<'_>, chunk: ChunkPos, quads: &[Quad], judged: &mut Judged) {
-    const UNIT: f64 = 64.0;
-    let fine = quads.iter().filter(|q| q.level() == 0);
-    for (quad, triangle) in fine.flat_map(|&q| world_triangles(chunk, &[q]).into_iter().map(move |t| (q, t))) {
-        let [a, b, c] = triangle.map(|corner| corner.map(f64::from));
-        let [ab, ac] = [b, c].map(|p| [0, 1, 2].map(|k| p[k] - a[k]));
-        let normal = [[1, 2], [2, 0], [0, 1]].map(|[m, n]| ab[m] * ac[n] - ab[n] * ac[m]);
-        let size = normal.iter().map(|n| n * n).sum::<f64>().sqrt();
-        let normal = normal.map(|n| n / size);
-        // What lies along the grid is between two voxels, and of the one behind it.
-        let along_grid = normal.iter().filter(|n| n.abs() > 0.0).count() == 1;
-        let steps = (ab.iter().chain(&ac).fold(0.0f64, |most, d| most.max(d.abs())) / (UNIT / 4.0)).ceil() as i32 + 1;
-        for i in 0..steps {
-            for j in 0..steps - i {
-                let [u, v] = [i, j].map(|n| (f64::from(n) + 1.0 / 3.0) / f64::from(steps));
-                let p = [0, 1, 2]
-                    .map(|k| a[k] + ab[k] * u + ac[k] * v - if along_grid { normal[k] * UNIT / 8.0 } else { 0.0 });
-                // The corners are drawn on a grid of 64ths, so a point this near a border of voxels
-                // may be of either.
-                let sides = p.map(|at| [at - 1.5, at + 1.5].map(|at| (at / UNIT).floor() as i32));
-                if sides.iter().any(|[low, high]| low != high) {
-                    continue;
-                }
-                let at = VoxelPos::new(sides[0][0], sides[1][0], sides[2][0]);
-                let Some(of) = block_of_ground(patch, at) else {
-                    continue;
-                };
-                let block = patch.voxel(of).expect("held").block();
-                let wrong = (at, quad.block(), block);
-                if block != quad.block() && judged.wrong.last() != Some(&wrong) {
-                    judged.wrong.push(wrong);
-                }
-                if !quad.is_facet() || quad.facet_cut() {
-                    *judged.cut.entry(block).or_default() += 1;
-                } else if normal[1] < 0.64 {
-                    judged.steep += 1;
-                } else {
-                    judged.gentle += 1;
-                }
-                let cell = |v: VoxelPos| [v.x, v.z].map(|n| n.div_euclid(CELL_VOXELS as i32));
-                judged.of_another_cell += usize::from(cell(of) != cell(at));
-                judged.of_another_chunk += usize::from(of.chunk() != at.chunk());
-            }
+impl Line {
+    fn point(self, along: f64) -> [f64; 3] {
+        let mut point = [along; 3];
+        for (i, across) in self.across.into_iter().enumerate() {
+            point[(self.axis + 1 + i) % 3] = across;
         }
+        point
     }
 }
 
-/// What is drawn is the block that is there: on gentle and steep land, over the borders of cells and
-/// chunks, in holes, near by and far away. With every chunk round it held, the only thing guessed is
-/// what a sliver is of that no block owns: a corner of ground that only edges join to the rest.
+/// A side of a block, or a place on the ground's surface, that a line comes through.
+#[derive(Clone, Copy, Debug)]
+struct Face {
+    at: [f64; 3],
+    axis: usize,
+    /// Whether it looks the way the line goes, not back along it.
+    ahead: bool,
+    /// How squarely it looks along the line: 1 straight, 0 not at all.
+    squarely: f64,
+    block: MorkBlockId,
+}
+
+#[allow(clippy::float_arithmetic)]
+impl Face {
+    /// The corners of what is drawn lie on a grid of 64ths, and so a face may be this far off its place, in
+    /// voxels, along a line that it looks along well.
+    const OFF: f64 = 4.0 / 64.0;
+
+    /// Whether a line shows a face well enough to be asked for it. One of the lines along the three axes
+    /// does.
+    fn seen_well(&self) -> bool {
+        self.squarely > 0.5
+    }
+
+    fn is_in(&self, faces: &[Self]) -> bool {
+        faces.iter().any(|face| {
+            let off = (face.at[self.axis] - self.at[self.axis]).abs();
+            off < Self::OFF && face.ahead == self.ahead && face.block == self.block
+        })
+    }
+}
+
+/// What a face is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    /// The ground's own surface.
+    Surface,
+    /// Ground beside a hole or something one sees through.
+    Cut,
+    /// A block with a shape of its own, of a house or placed.
+    Built,
+}
+
+/// A face there is to be, of the block that `voxel` is drawn as: for a sliver, the one of `owner`.
+#[derive(Clone, Copy, Debug)]
+struct Wanted {
+    face: Face,
+    side: Side,
+    voxel: VoxelPos,
+    owner: VoxelPos,
+}
+
+struct Triangle {
+    block: MorkBlockId,
+    corners: [[f64; 3]; 3],
+}
+
+/// What is drawn of a patch, as triangles, by the columns of voxels along each axis that they lie in.
+struct Drawn(BTreeMap<(usize, [i32; 2]), Vec<Triangle>>);
+
+#[allow(clippy::float_arithmetic)]
+impl Drawn {
+    fn of(meshes: &[(ChunkPos, Vec<Quad>)]) -> Self {
+        let mut out = Self(BTreeMap::new());
+        // Whole blocks, that is buildings and what is placed, are merged far away into cubes of a higher
+        // level, each of which shows one of its blocks. The ground and its holes stay as they are near by.
+        for (chunk, quad) in meshes.iter().flat_map(|(chunk, quads)| quads.iter().map(move |&quad| (*chunk, quad))) {
+            if quad.level() > 0 {
+                continue;
+            }
+            for triangle in world_triangles(chunk, &[quad]) {
+                let corners = triangle.map(|corner| corner.map(|n| f64::from(n) / 64.0));
+                for axis in 0..3 {
+                    let [us, vs] = [(axis + 1) % 3, (axis + 2) % 3].map(|k| {
+                        let [low, high] = [f64::min, f64::max].map(|most| corners.iter().map(|p| p[k]).reduce(most));
+                        low.expect("corners").floor() as i32..=high.expect("corners").floor() as i32
+                    });
+                    for column in us.flat_map(|u| vs.clone().map(move |v| [u, v])) {
+                        out.0.entry((axis, column)).or_default().push(Triangle { block: quad.block(), corners });
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The faces that `line` comes through, but for those too thin for the grid of 64ths to tell which way
+    /// they look.
+    fn along(&self, line: Line) -> Vec<Face> {
+        let axis = line.axis;
+        let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+        let mut out = Vec::new();
+        for &Triangle { block, corners: [a, b, c] } in
+            self.0.get(&(axis, line.across.map(|n| n.floor() as i32))).into_iter().flatten()
+        {
+            let twice =
+                |p: [f64; 2], q: [f64; 2], r: [f64; 2]| (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+            let flat = |p: [f64; 3]| [p[u], p[v]];
+            let shares = [[b, c], [c, a], [a, b]]
+                .map(|[p, q]| twice(line.across, flat(p), flat(q)) / twice(flat(a), flat(b), flat(c)));
+            if !shares.iter().all(|&share| share >= 0.0) {
+                continue;
+            }
+            let side = |p: [f64; 3], q: [f64; 3]| [0, 1, 2].map(|k| q[k] - p[k]);
+            let length = |p: [f64; 3]| p.iter().map(|n| n * n).sum::<f64>().sqrt();
+            let [ab, ac] = [side(a, b), side(a, c)];
+            let normal = [[1, 2], [2, 0], [0, 1]].map(|[m, n]| ab[m] * ac[n] - ab[n] * ac[m]);
+            let longest = [ab, ac, side(b, c)].map(length).into_iter().fold(0.0, f64::max);
+            if length(normal) / longest > 2.0 / 64.0 {
+                let along = (0..3).map(|i| shares[i] * [a, b, c][i][axis]).sum();
+                let squarely = normal[axis].abs() / length(normal);
+                out.push(Face { at: line.point(along), axis, ahead: normal[axis] > 0.0, squarely, block });
+            }
+        }
+        out
+    }
+}
+
+/// The depth at `place` within a 2 m cell with the depths `corners`, and how it grows along each axis: of
+/// the six tetrahedra that share the cell's long diagonal, by the one that `place` is in.
+#[allow(clippy::float_arithmetic)]
+fn depth_in_cell(corners: [i16; 8], place: [f64; 3]) -> (f64, [f64; 3]) {
+    let mut order = [0, 1, 2];
+    order.sort_by(|&a, &b| place[b].total_cmp(&place[a]));
+    let (mut corner, mut depth, mut grows) = (0, f64::from(corners[0]), [0.0; 3]);
+    for axis in order {
+        let next = corner | 1 << axis;
+        grows[axis] = (f64::from(corners[next]) - f64::from(corners[corner])) / f64::from(CELL_VOXELS as i32);
+        depth += grows[axis] * place[axis];
+        corner = next;
+    }
+    (depth, grows)
+}
+
+#[allow(clippy::float_arithmetic)]
+impl RealPatch<'_> {
+    /// The faces there are to be along lines through every voxel in all three directions.
+    fn faces(&self, skin: &impl Fn(VoxelPos) -> MorkBlockId) -> Vec<(Line, Vec<Wanted>)> {
+        let mut out = Vec::new();
+        for axis in 0..3 {
+            let [us, vs] = [1, 2].map(|i| {
+                let [low, high] = self.bounds[(axis + i) % 3];
+                low * EDGE as i32..(high + 1) * EDGE as i32
+            });
+            for (u, v) in us.flat_map(|u| vs.clone().map(move |v| (u, v))) {
+                let [du, dv] = [[0.3, 0.1], [0.8, 0.6]][(u + v).rem_euclid(2) as usize];
+                let line = Line { axis, across: [f64::from(u) + du, f64::from(v) + dv] };
+                out.push((line, self.faces_along(line, skin)));
+            }
+        }
+        out
+    }
+
+    /// The faces there are to be along `line` within the bounds, told from the ground's depths and the
+    /// blocks alone: wherever something begins that one sees into, the block before it shows its side.
+    fn faces_along(&self, line: Line, skin: &impl Fn(VoxelPos) -> MorkBlockId) -> Vec<Wanted> {
+        /// What fills the line up to `to`, all in one voxel.
+        struct Piece {
+            to: f64,
+            block: MorkBlockId,
+            /// Of unmarked ground, how squarely its surface looks along the line.
+            natural: Option<f64>,
+            voxel: VoxelPos,
+            owner: VoxelPos,
+        }
+        let [low, high] = [self.bounds[line.axis][0], self.bounds[line.axis][1] + 1].map(|c| c * EDGE as i32);
+        let mut pieces: Vec<Piece> = Vec::new();
+        for n in low - 1..=high {
+            let [x, y, z] = line.point(f64::from(n)).map(|n| n.floor() as i32);
+            let voxel = VoxelPos::new(x, y, z);
+            let (blocks, ground) = &self.chunks[&voxel.chunk()];
+            let (lx, ly, lz) = local_xyz(voxel.index());
+            let end = f64::from(n + 1);
+            if ground.mark([lx, ly, lz]).is_some() {
+                let block = blocks[voxel.index()].block();
+                pieces.push(Piece { to: end, block, natural: None, voxel, owner: voxel });
+                continue;
+            }
+            if !ground.holds_ground([lx, ly, lz]) {
+                pieces.push(Piece { to: end, block: AIR, natural: Some(0.0), voxel, owner: voxel });
+                continue;
+            }
+            let owner = block_of_ground(self, voxel);
+            let block = owner.map_or_else(|| skin(voxel), |of| self.voxel(of).expect("held").block());
+            let owner = owner.unwrap_or(voxel);
+            let corners = ground.cell_depths(lx / 4 + 4 * (lz / 4 + 4 * (ly / 4)));
+            let cell = [x, y, z].map(|n| f64::from(n.div_euclid(CELL_VOXELS as i32) * CELL_VOXELS as i32));
+            let depth_at = |along: f64| {
+                let point = line.point(along);
+                depth_in_cell(corners, [0, 1, 2].map(|k| point[k] - cell[k]))
+            };
+            // The line goes from one tetrahedron into the next where it is as far along as across.
+            let mut stops = [0, 1].map(|i| {
+                let across = line.across[i] - cell[(line.axis + 1 + i) % 3];
+                (cell[line.axis] + across).clamp(f64::from(n), end)
+            });
+            stops.sort_by(f64::total_cmp);
+            let mut from = f64::from(n);
+            for to in stops.into_iter().chain([end]) {
+                if to <= from {
+                    continue;
+                }
+                let grows = depth_at(f64::midpoint(from, to)).1;
+                let squarely = grows[line.axis].abs() / grows.iter().map(|g| g * g).sum::<f64>().sqrt();
+                let [first, last] = [from, to].map(|along| depth_at(along).0);
+                let mut push = |to, inside| {
+                    let block = if inside { block } else { AIR };
+                    pieces.push(Piece { to, block, natural: Some(squarely), voxel, owner });
+                };
+                if first.min(last) < 0.0 && first.max(last) > 0.0 {
+                    push(from + (to - from) * first / (first - last), first > 0.0);
+                }
+                push(to, first.max(last) > 0.0 && last >= 0.0);
+                from = to;
+            }
+        }
+        let mut out = Vec::new();
+        for [before, after] in pieces.array_windows() {
+            let at = line.point(before.to);
+            for (of, beside, ahead) in [(before, after, true), (after, before, false)] {
+                let along = [of.voxel.x, of.voxel.y, of.voxel.z][line.axis];
+                if !(low..high).contains(&along)
+                    || of.block == AIR
+                    || self.table.opaque(beside.block)
+                    || of.block == beside.block
+                {
+                    continue;
+                }
+                // Only the surface leans. The side of a block, and of ground beside a hole, is square.
+                let (side, squarely) = match (of.natural, beside.natural) {
+                    (Some(squarely), Some(_)) => (Side::Surface, squarely),
+                    (Some(_), None) => (Side::Cut, 1.0),
+                    (None, _) => (Side::Built, 1.0),
+                };
+                let face = Face { at, axis: line.axis, ahead, squarely, block: of.block };
+                out.push(Wanted { face, side, voxel: of.voxel, owner: of.owner });
+            }
+        }
+        out
+    }
+}
+
+/// How much [`judge_drawn`] has found drawn as it is, by kinds of place that all have to come up, and what
+/// it hasn't.
+#[derive(Debug, Default)]
+struct Judged {
+    /// On the ground's surface, by the axis it was seen along.
+    surface: [usize; 3],
+    /// On slivers whose owner lies across a border of 2 m cells, and of chunks.
+    of_another_cell: usize,
+    of_another_chunk: usize,
+    /// On the ground's sides in holes and behind what one sees through, and on whole blocks, by block.
+    cut: BTreeMap<MorkBlockId, usize>,
+    built: BTreeMap<MorkBlockId, usize>,
+    /// There, but not drawn; and drawn, but not there.
+    missing: Vec<Wanted>,
+    too_many: Vec<Face>,
+}
+
+/// Compares what is drawn of `patch` at `level` with the faces there are to be, `wanted`, both ways.
+#[allow(clippy::float_arithmetic)]
+fn judge_drawn(
+    patch: &RealPatch<'_>,
+    wanted: &[(Line, Vec<Wanted>)],
+    level: usize,
+    meshes: &[(ChunkPos, Vec<Quad>)],
+    skin: &impl Fn(VoxelPos) -> MorkBlockId,
+) -> Judged {
+    let drawn = Drawn::of(meshes);
+    let mut judged = Judged::default();
+    for (line, wanted) in wanted {
+        // Where two faces meet, what is drawn may be of the other: a line just beside this one tells.
+        let beside = [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]]
+            .map(|off| Line { across: [0, 1].map(|i| line.across[i] + off[i] * 1.5 / 64.0), ..*line });
+        let seen = drawn.along(*line);
+        let shown = |wanted: &&Wanted| level == 0 || wanted.side != Side::Built;
+        for one in wanted.iter().filter(shown).filter(|wanted| wanted.face.seen_well()) {
+            if !one.face.is_in(&seen) && !beside.iter().any(|&line| one.face.is_in(&drawn.along(line))) {
+                judged.missing.push(*one);
+                continue;
+            }
+            let cell = |v: VoxelPos| [v.x, v.z].map(|n| n.div_euclid(CELL_VOXELS as i32));
+            judged.of_another_cell += usize::from(cell(one.owner) != cell(one.voxel));
+            judged.of_another_chunk += usize::from(one.owner.chunk() != one.voxel.chunk());
+            match one.side {
+                Side::Surface => judged.surface[line.axis] += 1,
+                Side::Cut => *judged.cut.entry(one.face.block).or_default() += 1,
+                Side::Built => *judged.built.entry(one.face.block).or_default() += 1,
+            }
+        }
+        for face in seen.iter().filter(|face| face.seen_well()) {
+            let is_there = |wanted: &[Wanted]| wanted.iter().filter(shown).any(|wanted| face.is_in(&[wanted.face]));
+            if !is_there(wanted) && !beside.iter().any(|&line| is_there(&patch.faces_along(line, skin))) {
+                judged.too_many.push(*face);
+            }
+        }
+    }
+    judged
+}
+
+/// What is drawn is what is there, no face too few and none too many, and of the block that is there: on
+/// gentle and steep land, over the borders of cells and chunks, in holes, on and beside what is placed,
+/// near by and far away. With every chunk round it held, the only thing guessed is what a sliver is of that
+/// no block owns: a corner of ground that only edges join to the rest.
 #[test]
-fn natural_ground_is_drawn_as_the_block_it_is_near_and_far_dug_or_not() {
+fn natural_ground_is_drawn_as_the_block_it_is_near_and_far_dug_or_built_on() {
     let shared = base_shared();
     let table = base_blocks();
     let mut wg = shared.worldgen();
@@ -849,40 +1121,68 @@ fn natural_ground_is_drawn_as_the_block_it_is_near_and_far_dug_or_not() {
     let squares = MapSquares::new(shared.map().expect("base shared holds map"), NEW_GROUND_SEED);
     let mut patch = RealPatch::generate(&wg, &table, &squares, [[-27, -24], [3, 6], [264, 268]]);
 
-    let judge = |patch: &RealPatch<'_>, level: usize| {
-        let mut judged = Judged::default();
-        let guess = |built: &BuiltSquare, v: VoxelPos| {
-            let holds_ground = patch.chunks[&v.chunk()].1.holds_ground(local_xyz(v.index()).into());
-            let of = block_of_ground(patch, v).filter(|_| holds_ground);
-            assert_eq!(of, None, "{v:?} was guessed at, though the block it is of is known");
-            cell_surface_block(&wg, squares.map(), built, NEW_GROUND_SEED, v)
-        };
-        for (chunk, quads) in patch.meshes(level, guess) {
-            check_drawn_as_it_is(patch, chunk, &quads, &mut judged);
-        }
-        assert_eq!(judged.wrong, [], "drawn as the second, but of the third, at level {level}");
-        judged
+    let skin = |v: VoxelPos| {
+        let ask = |built: &BuiltSquare| cell_surface_block(&wg, squares.map(), built, NEW_GROUND_SEED, v);
+        squares.with_square(MapSquares::square_of(v.chunk()), ask).expect("warm")
     };
+    let judge = |patch: &RealPatch<'_>| {
+        let wanted = patch.faces(&skin);
+        [0, 1, 2].map(|level| {
+            let guess = |_: &BuiltSquare, v: VoxelPos| {
+                let holds_ground = patch.chunks[&v.chunk()].1.holds_ground(local_xyz(v.index()).into());
+                let of = block_of_ground(patch, v).filter(|_| holds_ground);
+                assert_eq!(of, None, "{v:?} was guessed at, though the block it is of is known");
+                skin(v)
+            };
+            let judged = judge_drawn(patch, &wanted, level, &patch.meshes(level, guess), &skin);
+            let (missing, too_many) = (&judged.missing, &judged.too_many);
+            assert!(
+                missing.is_empty() && too_many.is_empty(),
+                "at level {level}, {} missing, first {:?}, {} too many, first {:?}",
+                missing.len(),
+                missing.first(),
+                too_many.len(),
+                too_many.first()
+            );
+            assert!(judged.surface.iter().all(|&n| n > 1_000), "{judged:?}");
+            assert!(judged.of_another_cell > 100 && judged.of_another_chunk > 100, "{judged:?}");
+            judged
+        })
+    };
+    judge(&patch);
+
     let layers = [wg.surface, wg.subsoil, wg.rock];
-    for level in 0..=2 {
-        let judged = judge(&patch, level);
-        assert!(judged.gentle > 100_000 && judged.steep > 50_000, "{judged:?}");
-        assert!(judged.of_another_cell > 5_000 && judged.of_another_chunk > 5_000, "{judged:?}");
+    // Shafts down through all the layers, over corners of chunks and over borders of cells.
+    let shafts: Vec<[i32; 2]> = RealPatch::positions([[-27, -24], [0, 0], [264, 268]])
+        .flat_map(|ChunkPos { x, z, .. }| {
+            [[0, 0], [-1, 0], [0, -1], [-1, -1], [7, 8], [8, 8]]
+                .map(|[dx, dz]| [x * EDGE as i32 + dx, z * EDGE as i32 + dz])
+        })
+        .collect();
+    for &[x, z] in &shafts {
+        for _ in 0..7 {
+            patch.dig(VoxelPos::new(x, patch.top(x, z), z));
+        }
+    }
+    for judged in judge(&patch) {
+        assert!(layers.iter().all(|layer| judged.cut.get(layer).is_some_and(|&n| n > 100)), "{judged:?}");
     }
 
-    // Shafts down through all the layers, over corners of chunks and over borders of cells.
-    for ChunkPos { x, z, .. } in RealPatch::positions([[-27, -24], [0, 0], [264, 268]]) {
-        for (dx, dz) in [(0, 0), (-1, 0), (0, -1), (-1, -1), (7, 8), (8, 8)] {
-            let (x, z) = (x * EDGE as i32 + dx, z * EDGE as i32 + dz);
-            for _ in 0..7 {
-                patch.dig(VoxelPos::new(x, patch.top(x, z), z));
-            }
+    // Walls and windows on the bottom of every other shaft, and on the ground and against slopes beside.
+    let placed =
+        |opaque| (1..=255).find(|&id| table.placeable(id) && table.opaque(id) == opaque && !layers.contains(&id));
+    let [wall, window] = [true, false].map(|opaque| placed(opaque).expect("the base set has one"));
+    for (i, &[x, z]) in shafts.iter().enumerate() {
+        let block = if i % 4 < 2 { wall } else { window };
+        let (down, slanting) = ([0.0, -1.0, 0.0], [[1.0, -1.0, 0.0], [0.0, -1.0, -1.0]][i / 2 % 2]);
+        let [x, z] = if i % 2 == 0 { [x, z] } else { [x + 3, z + 3] };
+        for look in [down, down, slanting] {
+            let from = VoxelPos::new(x, patch.top(x, z) + 3, z);
+            patch.place(block, from, Look::along(look).expect("a direction"));
         }
     }
-    for level in 0..=2 {
-        let judged = judge(&patch, level);
-        assert!(layers.iter().all(|layer| judged.cut.get(layer).is_some_and(|&n| n > 5_000)), "{judged:?}");
-    }
+    let [near, ..] = judge(&patch);
+    assert!([wall, window].iter().all(|block| near.built.get(block).is_some_and(|&n| n > 100)), "{near:?}");
 }
 
 /// Ladders beside and under slanted natural ground emit their panels cleanly onto `PAGE_LADDERS`
