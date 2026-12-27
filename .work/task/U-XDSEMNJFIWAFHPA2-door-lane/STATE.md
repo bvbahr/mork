@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-4BNMJ2AID7YTGCND
 owner:
   - BR
@@ -25,7 +25,7 @@ Out: where a hunter turns in, how long it holds a door, which boxes are judged (
 - The branch stands on task/door-turn. The two go into task/building-plans together, once this has a review of its own.
 
 ## Next
-Built at the next free place, by the brief `briefs/door-lane.md` on the shelf.
+Being built on task/door-lane, by the brief `briefs/door-lane.md` on the shelf. Then its review.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
