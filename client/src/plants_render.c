@@ -1,6 +1,7 @@
 #include "plants_render.h"
 
 #include <stddef.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -661,9 +662,9 @@ static StruckLook struck_look(const PlantsTrialShot *shot, const PlantMeshEntry 
     /* The blocks' cracks (content/local/look.ts): their colour, linear, and their stages' opacity and half width. */
     static const float OPACITY[4] = { 0.0f, 0.80f, 0.88f, 0.95f };
     static const float HALF_WIDTH_M[4] = { 0.0f, 0.007f, 0.010f, 0.015f };
-    static const float SHARE[4] = { 0.0f, 0.55f, 0.95f, 1.6f };
-    static const float SECOND[4] = { 0.0f, 0.0f, 0.25f, 0.9f };
-    static const float REACH_TREE_M[4] = { 1.0f, 0.55f, 0.90f, 1.40f };
+    static const float SHARE[4] = { 0.0f, 1.70f, 1.90f, 2.20f };
+    static const float SECOND[4] = { 0.0f, 0.0f, 0.55f, 1.30f };
+    static const float REACH_TREE_M[4] = { 1.0f, 0.62f, 0.95f, 1.45f };
     static const float REACH_ROCK[4] = { 1.0f, 0.70f, 1.15f, 1.80f };
     StruckLook look = {
         .crack_colour = { 0.000489f, 0.000260f, 0.000174f },
@@ -687,11 +688,11 @@ static StruckLook struck_look(const PlantsTrialShot *shot, const PlantMeshEntry 
     float size = tree ? 1.0f : mesh->radius * scale;
     look.blow[3] = tree ? REACH_TREE_M[shot->stage] : REACH_ROCK[shot->stage] * size;
     look.blow_from[3] = tree ? 1.5f : 0.6f;
-    look.crack_look[0] = SHARE[shot->stage] * (own ? 1.0f : 0.45f);
+    look.crack_look[0] = SHARE[shot->stage] * (own ? 1.0f : 0.34f);
     look.crack_look[1] = HALF_WIDTH_M[shot->stage] * (own ? 1.0f : 0.8f) * (tree || size > 1.0f ? 1.0f : 0.6f);
     look.crack_look[2] = OPACITY[shot->stage];
     look.crack_look[3] = own ? SECOND[shot->stage] : 0.0f;
-    float cell = tree ? 0.28f : 0.42f * size;
+    float cell = tree ? 0.28f : fmaxf(0.42f * size, 0.30f);
     look.crack_cell[0] = cell;
     look.crack_cell[1] = tree ? 0.50f : cell;
     look.crack_cell[2] = cell;

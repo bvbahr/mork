@@ -8,15 +8,16 @@ shopt -s inherit_errexit
 
 [ $# -eq 5 ] || { echo "usage: plants-trial.sh <wood|crags> <day|night> <shots> <meshes|-> <folder>" >&2; exit 2; }
 place=$1 hour=$2 shots=$3 meshes=$4 pictures=$5
-run=${MORK_TRIAL_RUN:?a scratch folder for the run}/$place-$hour
+run=${MORK_TRIAL_RUN:?a scratch folder for the run}/$place-$hour${TRIAL_X:-}
 case $hour in
     day) set_name=trial-new-ground-wood ;;
     night) set_name=trial-new-ground-wood-night-lit ;;
     *) echo "plants-trial: day or night" >&2; exit 2 ;;
 esac
+# The flashlight reaches 20 m about its carrier, so a night's place is where the plants stand.
 case $place in
-    wood) spawn_x=-1249 spawn_z=3155 centre='[-79,1,197]' ;;
-    crags) spawn_x=${CRAG_X:--3584} spawn_z=${CRAG_Z:--8704} centre=${CRAG_CENTRE:-'[-224,4,-544]'} ;;
+    wood) spawn_x=${TRIAL_X:--1249} spawn_z=${TRIAL_Z:-3155} centre=${TRIAL_CENTRE:-'[-79,1,197]'} ;;
+    crags) spawn_x=${TRIAL_X:--3584} spawn_z=${TRIAL_Z:--8704} centre=${TRIAL_CENTRE:-'[-224,4,-544]'} ;;
     *) echo "plants-trial: wood or crags" >&2; exit 2 ;;
 esac
 rm -rf -- "$run"
