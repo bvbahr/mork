@@ -32,12 +32,13 @@ Out:
 - After each step the readers not yet moved go on with the old store (the design's table in section 8).
 
 ## Next
-Step 5b (loads read the table, and a square that is dropped takes its ground with it) runs by `briefs/squares-step5b.md` on the shelf. Then 5c, which owes, besides its design: a far mob's turn no longer waits on the old store (the review's finding 3, with a test at two speeds of the worker), and `far_turns::bench` and `herd_unfold::bench` run again. It goes into task/building-plans after 5c, not before. Placement that allocates in play is B-TWSXOT5KOSO4GAW2, owed before main.
+Step 5c (far mobs and hordes read the table, and the sim lets the old store go) runs by `briefs/squares-step5c.md` on the shelf. It owes, besides its design: a far mob's turn no longer waits on the old store (finding 3 of 5a's review, with a test at two speeds of the worker), and `far_turns::bench` and `herd_unfold::bench` run before and after. The branch goes into task/building-plans after 5c, not before. Placement that allocates in play is B-TWSXOT5KOSO4GAW2, owed before main.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Step 4, 2026-12-27: 2483 tests of core and server, check and analysis pass at 99558f497; each test of the gate failed before its cure. The review found two high and two medium faults, the check closed three; the fourth was a promise about a second join of one player, which the step no longer makes (`briefs/squares-step4-review-astra.md`, `squares-step4-check-astra.md` on the shelf).
 - Step 5a (the start, placement and edits read the table), 2026-12-27: 2822 tests of core, server and capi, check and analysis pass at e392325b7. The review found two high and three medium faults. The check closed the three that were fixed; one is 5c's, one is B-TWSXOT5KOSO4GAW2 (`briefs/squares-step5a-review-astra.md` and `squares-step5a-check-astra.md` on the shelf, the second with the lead's ruling on a new finding).
+- Step 5b (loads read the table, and a dropped square takes its ground with it), 2026-12-27: 2833 tests of core, server and capi, check and analysis pass at 54600a7fa. The review found nothing to change at medium or above; its two low findings are fixed (`briefs/squares-step5b-review-astra.md` on the shelf, with the lead's ruling). In a place built up all over, a player waits 7 ticks for the ground they step on (5 before), eight at once 36 to 38 (34 to 36). Giving up a square's ground takes at most 75 µs on deb15.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -46,6 +47,6 @@ Step 5b (loads read the table, and a square that is dropped takes its ground wit
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: to settle in this step: ChunkStore::sliver_block (task/rock-ground) reads the map square when a hunter strikes a sliver whose owner is gone, and counts on the square of a held chunk being ready. Once squares can leave the table, it answers None there and the hunter finds nothing to strike: keep the square as long as its chunks are held, or test that case.
+- [x] backlog: settled by step 5b, which gives up a square's chunks with the square. It was: ChunkStore::sliver_block (task/rock-ground) reads the map square when a hunter strikes a sliver whose owner is gone, and counts on the square of a held chunk being ready. Once squares can leave the table, it answers None there and the hunter finds nothing to strike: keep the square as long as its chunks are held, or test that case.
 - [ ] backlog: a second join of one player may run out of patience: someone else takes the free slot while its squares are missing, and it then waits for a slot twice (108 ticks where the start allows 100). A host at half its rate isn't covered either. It takes 4 x players x P + K ticks and twice the slot's wait, or a slot kept for whoever waits for squares
 - [ ] decision: D-G7T6KRHCL4YTRXLC gets the new ground's part: a seat is held for whoever waits for squares or for a slot held back, and the desk gets a slot while more are free than seats are held; on the old ground any held seat refuses it
