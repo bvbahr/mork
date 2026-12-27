@@ -28,13 +28,12 @@ Out: the old ground, where nothing may change; zombies in full care; how the squ
 - Taken from the backlog item B-2CS5FBT3EPCWPOAA.
 
 ## Next
-The bench is built (task/far-turns, dd43efacd) and the reference machine says no: the work asked for is itself over the share, so counting it rightly is not enough. In order:
-1. The design (being written): far-turns-design.md among the shelf's briefs, from far-turns-design-brief.md there. It must cut the work, pay for it before it is done, and let a turn go on over ticks.
-2. Its review, one round of fixes and one verification; then it is built and timed again.
+The design is far-turns-design.md on the shelf (third version; its review left one point open, which is taken out). Step 1, the bench, is done on task/far-turns and the prices and the cap are set. Step 2, the larger cache, is being built. Then step 3, paying first; its code review looks at the sweeps' budget first, and mork-looks-2 is told before movement/facets changes. Longer steps are out; one gathering for several steps is decided on after step 4's run. It goes to main only with task/squares-in-sim.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - The reference machine, dd43efacd, 2026-12-27, two runs of `far_turns::bench`, others at 0.0 % of its CPU, 504 zombies, 2000 ticks a case, share 1 ms, p50 and the two runs' p99: as_served (walkers and hordes over a town, a travelling player) 1.83, 2.76 and 2.90; walking over a cold town 2.57, 2.82 and 2.95; falling there 2.50, 2.78 and 2.66; 373 warm turns in one tick 16.15, 16.68 and 16.66; the dearest tick found 17.06, 17.36 and 17.30. A step of a way costs 2.5 µs at p99 and is not charged. All lines: far-turns-rob1.txt among the shelf's briefs.
+- - 2026-12-27, reference machine, two valid runs of 29e5acba5 (far-turns-prices-rob1.txt on the shelf): a step takes 2.4 to 3.1 us at the median, 33 to 46 % of it gathering its cells; the hardest walk made, 386 sweeps, 0.10 ms; the pass over edits and the walk of all mobs at most 0.2 ms of the 1; 504 hunters in the wood today 1.0 ms at the median and 1.7 at p99, every turn late.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
