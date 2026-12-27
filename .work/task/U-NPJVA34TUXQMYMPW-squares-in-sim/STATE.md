@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-4BNMJ2AID7YTGCND
 owner:
   - BR
@@ -17,15 +17,22 @@ success_criteria:
 The server's simulation reads the new ground's squares through the table and never makes one itself, so that no worker's speed gets into the world.
 
 ## Scope
-In: TODO
-Out: TODO
+In: the design's steps 4 and 5a to 5c (squares-on-new-ground.md among the shelf's briefs)
+- 4, the gate: a held seat asks for its squares, and who comes back waits at the gate until they are there; what a new ground refuses at load; the desk while a seat is held
+- 5a, start, placement and edits read the table; the spawn's squares are always there; the edits of a save are restored square by square
+- 5b, residency: loads carry their slot, and what the table drops is let go of in one call; an edited chunk always takes `load_ticks`
+- 5c, the far sim: far mobs and hordes ask the table first, and a far mob's way ends 16 m from where its turn began
+Out:
+- what clients ask for beyond the table, and the client's own squares (task/squares-for-clients)
+- how a square is made and its room (task/square-table); a limit on the building work content may ask for
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
-
+- Nothing in the world may follow from a worker's speed (D-XTTCPLC6TUQITMYH, D-276Z5EFVMZJ73CIW), and nothing is allocated after the start (D-PSG42SGCEEZ762OS).
+- Its branch stands on task/square-table at 64d2797bb, whose review holds the slots and locks to be right; that branch's mends are taken in afterwards. It goes into task/building-plans after task/square-table.
+- After each step the readers not yet moved go on with the old store (the design's table in section 8).
 
 ## Next
-The design's steps 4 and 5a to 5c (squares-on-new-ground.md among the shelf's briefs): the gate, start and placement and edits, residency and the drop, the far mobs. Begins after task/square-table is in task/building-plans.
+Step 4 is being built (`briefs/squares-step4.md` on the shelf). Then 5a.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
