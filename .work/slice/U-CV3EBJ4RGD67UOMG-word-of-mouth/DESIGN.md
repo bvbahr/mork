@@ -190,9 +190,10 @@ differently, they do the same until somebody has seen something.
 
 ## What was taken
 
-A stack's row gets its **mark**: own, or taken from a person, since when and by which deed. Entrusted goods are slice
-9's. The mark is the last part of the table's order. For *taken* that is the person, so there is one row for each person
-they were taken from.
+A stack's row gets its **mark**: own, or taken: from whom, since when and by which deed, all three of the *last* taking,
+and whose the goods were *first*. Mostly that is the same person. Entrusted goods are slice 9's. The mark is the last
+part of the table's order. For *taken* that is the two persons, so there is one row for each person they were taken
+from, and further ones only for goods that had been taken before.
 
 **A mark is a fact, and nobody knows it from the goods.** Whoever has a word of the mark's deed knows it. To everybody
 else the goods in their hands are their own, and those at a spot or in a chest are whoever's the place is. Their rules,
@@ -213,13 +214,15 @@ roles it is `open`. Goods with the mark own there are the owner's.
 
 **A taking** is an exchange in which goods, whatever their mark, leave a holder with an owner, for somebody who is
 neither the owner nor of a role it is open to. It is decided there, and by nothing the caller says, so an errand's
-`fetch` can be one too. One deed `taking` is written, done to the holder's owner. Goods with the mark own get the mark.
-Those that have one already keep it, with its person, moment and deed. So they are the first owner's still, and the deed
-says out of whose chest they came.
+`fetch` can be one too. One deed `taking` is written, done to the holder's owner. All of the goods get the mark of this
+taking. Those that had one already keep whose they were first, and nothing else of it. So to whoever took them, and to
+all who saw it, they are like any others out of that chest, and nobody learns by it that they had been stolen before.
 
 **What becomes of a mark:**
 - It goes along with the goods, whoever gets them and wherever they lie.
-- With the person they were taken from, or in a holder that is theirs, they are own.
+- With the person whose they were first, or in a holder that is theirs, they are own.
+- Back with the one they were last taken from, if that is another, they are as they had been there: taken from the
+  first, with the moment they have now and no deed. So nobody knows of it, and they seem that one's own.
 - Two rows with one mark become one, with the later moment and its deed. Of two moments alike, the higher deed. Whoever
   holds the row knows of all of it or of none, by that deed. That is the price of one row for each person.
 - `wears_off_ms` after its moment it is own, at that millisecond.
@@ -390,7 +393,7 @@ stand about, a stranger nobody knows, a spot indoors, and two looks for a thing.
 | A memory of one: a deed, a weightier one that pushes it out, that one's end, a cut, and the first told again. The only witness with a name replaced by another | a second ask or a second change of the regard |
 | The deeds' table full with each kind of thing that can name one, down to the last; a word that goes before its turn, during it and on the way to a `tell`, each over a cut | something that names what isn't there; a why that changed; a stop that tells of it all the same |
 | A hundred takings from one, swapped, through a chest, an end and a save; from two; two lots joined in both orders; back with the owner and into the owner's chest; from as many as there are persons | another number of rows, another end than `wears_off_ms` after the last, a mark on the owner's own |
-| Goods taken from one, then out of another's chest by a third | a mark of the second owner's, another moment, or no deed done to them |
+| Goods taken from one, then out of another's chest by a third | a mark that doesn't name both, or no deed done to the second; anything the third can read that differs from goods that hadn't been taken before; with either of the two again, another state than the page says |
 | Two alike payments, one with a mark the payer has no word of, at the exchange's last line for stacks; then with the room for marks full, one lot split among several holders, a save, and a newcomer | one refused and the other not; another mark gone than the first in order; a save that isn't read; no seat |
 | Legs that share a giver and an item, in every order, with two takers and several marks | an outcome that depends on the order; a deed though it was refused |
 | The same goods taken by the owner, by a role it is open to, and by an errand's `fetch` of another | a mark or deed for the first two, or none for the third |

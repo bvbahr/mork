@@ -103,11 +103,12 @@ person off again at every turn. Its second-best reason may win the next time: se
 
 ## The why
 
-The row has a reason's key number, the deed or none, since when, and until when it is told. Two things write it: a
-reason that wins, and a step's no for which content has a reason. The second only does if they are on no errand and no
-reason won in the same turn. A new one replaces it. It is told while the errand lasts, and for content's `told_for`
-after it began. So somebody who is back at their counter in the afternoon can still say why the morning went otherwise.
-A step's own errand, and a day that goes as planned, have no why. A new step doesn't end one.
+The row has a reason's key number, the deed or none and, if it was a word that asked, that word's witness, since when,
+and until when it is told. Two things write it: a reason that wins, and a step's no for which content has a reason. The
+second only does if they are on no errand and no reason won in the same turn. A new one replaces it. It is told while
+the errand lasts, and for content's `told_for` after it began. So somebody who is back at their counter in the afternoon
+can still say why the morning went otherwise. A step's own errand, and a day that goes as planned, have no why. A new
+step doesn't end one.
 
 What is told is content's text for the reason. A reason about a need names the need, so the why says which one it was. A
 no has no deed: on the second day that somebody stays away the text says why, and not what happened. A deed that lasts
