@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-4BNMJ2AID7YTGCND
 owner:
   - BR
@@ -24,11 +24,12 @@ Out: how the ground looks, how a body moves on it, and the planned buildings the
 
 ## Context & constraints
 - slice/hordes built the pass and its limits (`dp dig U-3UATDDE67HY2ODG7`): the budget, the weights, the ring and the drop stay as they are.
-- It lands with the new ground: its diff goes into task/woods-and-rocks' branch, never to main by itself.
+- It lands with the new ground: its diff goes into task/building-plans' branch, never to main by itself.
+- What it knows of a house stays in one function beside `map_column_top`: the ground storey's slab inside the walls, the land or landing under the eaves. None of the house plans is settled, so its tests name none.
 
 
 ## Next
-Waits for mork-looks-2's round: it starts on a branch from task/woods-and-rocks once the rock rule is in task/new-ground and task/woods-and-rocks (the shelf's new-ground/before-main.md, "Who does what"). The brief is written and reviewed: horde-on-facets.md among the shelf's briefs. What it knows of a house stays in one function beside `map_column_top`, which the planned buildings rewrite.
+Being built on the branch task/hordes-on-facets, from task/building-plans at 56692f89b, which has the ground, the trees and the planned houses (mork-looks-2's word, 2026-12-27). The brief is horde-on-facets.md among the shelf's briefs. After it: a review, the four bench cases on the reference machine, and the diff to mork-looks-2, whose branch it lands with.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
