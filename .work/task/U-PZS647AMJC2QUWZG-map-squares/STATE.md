@@ -38,7 +38,7 @@ Out:
 - The test suite's room on main is nearly used up, so the tests' time is counted from the start.
 
 ## Next
-The branch task/map-squares holds the current state and evidence of this unit; what stands here on main is older. Steps 0 to 1b are built there, and task/building-plans is merged in (53b040ec1). Being built: the fix round of the tunnels (briefs map-tunnels-fix-round.md and looks-map-squares-shorter-tunnels-fixes.md on the shelf). Then a review of the fixes alone, steps 2 (bends, wider spacing) and 3, which the owner has said yes to, and step 4, the worst batch on the reference machine.
+The branch task/map-squares holds the current state and evidence of this unit; what stands here on main is older. The bends (step 2) are built, reviewed and checked, and task/building-plans at 8cbc3c1a5 is merged in (7df749b58, WORLDGEN_VERSION 6). Step 3 is in the new ground's branch by task/square-table. Being built: step 4, a new search for the costliest squares and the worst batch on the reference machine (`briefs/map-squares-step4.md` on the shelf). The branch waits to go into task/building-plans until the roof's last pictures and figures are taken (task/roof-shape). After that: roads as lines, and pictures of the bends on flat land.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
