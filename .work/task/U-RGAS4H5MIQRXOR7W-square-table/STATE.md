@@ -6,7 +6,7 @@ owner:
   - claude
 created: 2026-12-24
 success_criteria:
-  - A square of the map handed out at one tick, with its roads past the border and its buildings, is in the server's table a fixed number of ticks later, on the reference machine and for the dearest square that content can ask for
+  - A square of the map handed out at one tick, with its roads past the border and its buildings, is in the server's table a fixed number of ticks later, on the reference machine and for the base game's dearest squares with room to spare
   - Every table, queue and scratch is sized at load from declared capacities, and content or capacities that do not fit are refused by name
   - No house of the base game changes, shown over the 256 squares used for the last merges
   - Its tests fit in the suite's time on the measuring host beside what else is waiting to land
@@ -21,8 +21,9 @@ The generator rests on squares of the map that take milliseconds to work out. If
 In:
 - the server's table of squares, its queue and its workers, by "When a square is not ready" of slice/faceted-ground's DESIGN-map.md
 - the whole square in it: list, roads past the border, buildings and their outside doors, in room of a fixed size
-- the pace for a whole square, and what bounds the work of its buildings
+- the pace for a whole square of the base game, and a test that notices when its content gets dearer
 Out:
+- a limit on the building work that other content may ask for (in the backlog)
 - the simulation's reads, the gate and the start (task/squares-in-sim, U-NPJVA34TUXQMYMPW)
 - what clients ask for, and the client's own squares (task/squares-for-clients, U-WQCW2YOYREI24PSG)
 - the rules of the map (task/map-squares, on whose branch this stands)
@@ -36,9 +37,9 @@ Out:
 
 ## Next
 Narrowed on 2026-12-27 to the first of three pieces. The design for all three is squares-on-new-ground.md among the shelf's briefs, reviewed twice; this unit is its steps 1 to 3.
-1. The whole square's price: measured (Evidence). It took down the design's rule for content at load, which would have refused the base game. In its place come a second thread that makes squares and an allowance of building work for each square (the design's section 7, in review now).
-2. The merge of task/building-plans into task/square-table, once the roof's first step is in there.
-3. Fixed room, the second thread and the allowance; then back into task/building-plans.
+1. The whole square's price: measured (Evidence). It took down the design's rule for content at load, which would have refused the base game. The allowance meant to take its place had two high findings open after its verification, so it left this unit for the backlog.
+2. The merge of task/building-plans into task/square-table, once the roof's first step is in there (mork-looks-2 says when).
+3. Fixed room, the check of lone plans' size and the guard for the base game; then back into task/building-plans, with step 1's bench (task/whole-square-price, 808c8b54b).
 
 ## Evidence
 - The table itself: built, reviewed and measured on task/square-table (362e745df, 2026-12-24): 1031 squares a pass, none late, one every 2 ticks and there after 6. Nothing reads from it yet. A departure by the tick alone is on main (d191b587d).
