@@ -298,12 +298,14 @@ rise comes with the characters.
 The reader refuses a save, and names the row and the content field to raise or restore, when:
 - there are more rows than places, or a number is out of order or not below the next one
 - the moment they were stepped to is later than the save's clock, or a row's `since` later than that moment
-- a kind, role, step, spot or way isn't in content, or two spots of a person's day have no ways between them any more
+- a kind, role, step, spot or way drawn by hand isn't in content, or two spots of a person's day have no ways between
+  them any more
 - a character names a person that isn't there, that rules run, or that another character names, or a person a player
   runs has no character
 
 Structural are the names of roles, each role's steps by count and order, each spot with its key and place, and each way
-with its key and two spots. Hours, the days of the cycle, paces, margins, times, how a spot faces and the points of ways
+drawn by hand with its key and two spots. Ways that slice/spots makes from the world have no key, and its DESIGN.md says
+what a save does with them. Hours, the days of the cycle, paces, margins, times, how a spot faces and the points of ways
 are tuning. `at_um` past the end of its way is cut to it. If a pace or a way changes while somebody is on a trip, they
 are for once elsewhere on the same way.
 

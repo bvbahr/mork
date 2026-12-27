@@ -115,10 +115,10 @@ Done when:
   several roads and up to a door. A person walks it, and one out of sight takes as long for it, within the slice's
   bounds. The trips out of sight ask for no square of the map.
 
-Steps: slice/spots has its own DESIGN.md. Spots and rooms stay out of the plans' format, and the way from a house's front
-to the road is this slice's (agreed with the lead of slice/buildings on 2026-12-27). The roads as lines come from the
-ground's map (agreed with mork-core-2 on 2026-12-26), which gives one road's course, heights and length. It is measured
-once the roads have their bends and wider spacing.
+Steps: slice/spots has its own DESIGN.md. Spots and rooms stay out of the plans' format, and the way from a house's
+front to the road is this slice's (agreed with the lead of slice/buildings on 2026-12-27). The roads as lines come from
+the ground's map (agreed with mork-core-2 on 2026-12-26), which gives one road's course, heights and length. It is
+measured once the roads have their bends and wider spacing.
 
 ## 8. first-step: the first version's size on the new ground [1, 3]
 
@@ -128,8 +128,8 @@ Done when:
 - The private content for this step loads at its full size and runs a day without a full table.
 - With every person it has, eight players and the horde's 128 hunters in one place, the tick, the downlink and the frame
   hold their standing budgets on the reference machine. The numbers of this load are fixed before the first run. A
-  client draws at most 256 actors (D-PAK4L33SHA4XJCYR), so 120 are left for persons and absent characters. Everybody run by
-  rules has a slot of their own, near or not (U-F2JVAWLZO5JJKX42).
+  client draws at most 256 actors (D-PAK4L33SHA4XJCYR), so 120 are left for persons and absent characters. Everybody run
+  by rules has a slot of their own, near or not (U-F2JVAWLZO5JJKX42).
 - The long run of the private content holds those of its limits that concern what is built so far. Which these are is
   written down before the run.
 - **The owner has played the first step,** and what they say is worked in or laid down as work.
@@ -202,10 +202,10 @@ Done when:
 - A door that is locked keeps persons and players without the right outside, and opens for who has it.
 
 Steps: the slot of an absent character settled first. A slot of its own for each character, as persons run by rules
-have, is the first way to weigh. Claims, locks and rooms placed by hand. The one question whether something is left alone, asked by the exchange.
-The body that stays, and is taken over again. The telling at the return. Hunters leave every absent character alone
-here, since without health a hunt would never end. From slice 12 on blows and hunters ask the same question as the
-exchange, and hunt one that isn't left alone until it is at its lowest health.
+have, is the first way to weigh. Claims, locks and rooms placed by hand. The one question whether something is left
+alone, asked by the exchange. The body that stays, and is taken over again. The telling at the return. Hunters leave
+every absent character alone here, since without health a hunt would never end. From slice 12 on blows and hunters ask
+the same question as the exchange, and hunt one that isn't left alone until it is at its lowest health.
 
 ## 17. rivals: others who learn, follow and step in [2]
 

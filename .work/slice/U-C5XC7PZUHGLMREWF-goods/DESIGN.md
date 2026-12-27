@@ -331,7 +331,7 @@ and their goods, against D-FM5HROUS7T3JWQNK. So `society.json` is a local file o
 identity*: a digest over the structural identity, over the source that declares `society.json`, as
 `STRUCTURAL_SCHEMA_DIGEST` is made, and over **every structural fact** in that file, not only names:
 - each goods way's key and direction, and each kind of thing's key
-- each spot's key and place, and each walked way's key and two spots
+- each spot's key and place, and the key and two spots of each walked way that is drawn by hand
 - each role's key, and its day's steps by count and order
 
 It takes the file's type apart without `..`, as `MorkContentIdentity::of` does, so a new field doesn't compile until

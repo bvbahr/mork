@@ -31,7 +31,9 @@ measurement.
 ## Drawn over a plan
 
 `society.json` has `plans`, by the plan's key in `buildings.json`. For each storey, by the key the plan gives it, there
-are rows of the plan's own size, before stretch, mirror and turn. Every letter but `.` is explained beside them:
+are rows of the plan's own size, before stretch, mirror and turn. Every letter but `.` is explained beside them. The
+housing on a roof (`bulkhead`) is a storey with a grid and a place of its own, and can't be drawn over: a storey that a
+layout uses for it is refused.
 
 | A letter says | How it is drawn |
 |---|---|
@@ -47,7 +49,8 @@ beside `stretch_anchor`, as that one puts a cell within a band into the last. A 
 wholly outside it. A room's cells are found the other way, by `unstretch_coord`, so every copy belongs to it.
 
 **Refused at load,** each by plan, layout and key:
-- a plan, storey or kind of thing that isn't there, rows of another size, a letter not explained or never drawn
+- a plan, storey or kind of thing that isn't there, a storey used as a roof's housing, rows of another size, a letter
+  not explained or never drawn
 - a spot that isn't one 2 × 2 square, or a thing that isn't one cell; two of them on one cell
 - a key twice in one layout, also by a storey that the layout has twice
 - layouts of a plan that don't all have the same keys. Else a house would lose its bed by lot
@@ -61,18 +64,19 @@ Only plans that content draws over are looked at. *A spot on a porch* isn't poss
 grid. Nobody needs one yet.
 
 **On foot, both ways.** A flood from the front entrance's landing, a body of 2 × 2 cells and 4 high, going to the four
-sides and the diagonals between two free ones, with a step of one voxel at the most, up or down. So whatever can be
-gone can be gone back. It is `validate/reach.rs`'s, with two differences: it asks for a block's shape and not only
-whether there is one, as doors get leaves and porches posts, and a door counts as standing open. Ladders don't count:
-one-day has a body at a height all along a piece, and none on a ladder. So a spot that only a ladder leads to is
-refused.
+sides, with a step of one voxel at the most, up or down. On a step the body needs its height above the *higher* of the
+two floors, over the cells of both. So whatever can be gone can be gone back. It is `validate/reach.rs`'s, with two
+differences: it asks for a block's shape and not only whether there is one, as doors get leaves and porches posts, and a
+door counts as standing open. Ladders don't count: one-day has a body at a height all along a piece, and none on a
+ladder. So a spot that only a ladder leads to is refused.
 
-**A room is closed** if a cube of 2 × 2 × 2 cells of air, moved from cell to cell in any direction, up and down too,
-gets from the room's cells to all of them and to no other but through a door of the plan. A room of two halves joined
-by nothing is refused by the same flood, and a hatch in the ceiling is a gap. A hole one cell wide isn't, as nobody fits
-through. The doors it met, those between the room and anything else, are kept as the room's doors, which slice/away
-locks. This says that a plan draws a sensible room. What is left alone in it hangs on claim and lock and not on its
-walls (milestone's DESIGN.md).
+**A room is closed** by the plan alone: things are left out for this, as one can go or look otherwise, and every door is
+sealed. It is closed if a cube of 2 × 2 × 2 cells of air, moved from cell to cell in any direction, up and down too,
+gets from the room's cells to no cell outside it. Then the doors are opened, and it has to get to wherever in the room
+there is place for it, by doors between two of its own cells. So a room of two halves joined by nothing is refused, and
+a hatch in the ceiling is a gap, also with a chest in it. A hole one cell wide isn't, as nobody fits through. The doors
+between the room and anything else are kept as the room's doors, which slice/away locks. This says that a plan draws a
+sensible room. What is left alone in it hangs on claim and lock and not on its walls (milestone's DESIGN.md).
 
 ## The houses content names
 
@@ -80,7 +84,7 @@ walls (milestone's DESIGN.md).
 district: {
   places: {
     town: { kind: "town" },
-    village: { kind: "village", from: "town", within_m: 2500 },
+    village: { kind: "village", from: "town", within_m: 1500 },
   },
   houses: {
     smithy: { place: "town", plan: "shop" },
@@ -116,30 +120,37 @@ what use-and-ask asks for who hears whom: in a house it is the spot's room, and 
 **Ways** are lines between two nodes, as one-day has them. Four steps make them, all in whole numbers:
 
 1. **Roads.** For any two places of the district the shortest line of links between them. All links on any of them are
-   taken, each once. Its line is the middle of the road, from its stations, with a point every 4 m, and its height is
-   the road's own. In a place, a road that leads elsewhere is taken as far as its tread lies on the place's level
-   ground.
+   taken, each once. Its line is the middle of the road, from its stations, with a point every 4 m. The road's own
+   height only says which surface is meant, on a hill or in a tunnel under it: where two roads overlap, the ground lies
+   between their heights. So at each point the height is that of the ground a body stands on, the nearest to the road's.
+   Then the whole line is looked at, both ways. Where it can't be walked, the search of step 2 goes round, from the last
+   good point to the next one, at most 32 m to either side. If that finds nothing, the server doesn't start and names
+   the road's two squares and the place. In a place, a road that leads elsewhere is taken as far as its tread lies on
+   the place's level ground.
 2. **From the roads to the fronts.** One search in each place, outward from all points of its roads' middles, over the
    voxel columns of its level ground and one plot more, by the same steps as indoors, until every named house's front
    is found. It reads what really stands there: other houses, their steps, later fences and poles.
 3. **From the front to the spots.** The same search in each named house, from its landing.
 4. **Joints and lines.** The ways that a search found from its root make a tree. It is cut at every spot, front and
    parting, so no stretch is held twice. Where a tree meets a road, the road is cut too. Then each line between two
-   nodes is drawn straighter: a point is left out if every piece of the straight line can be walked, by one-day's own
-   look at a piece.
+   nodes is drawn straighter: a point is left out if the straight line can be walked both ways. That is one-day's own
+   look at each piece, and from piece to piece the rule above for a step: the body fits at the higher height over the
+   columns of both. The same is asked of the lines that nothing was left out of, so none is in the net that wasn't
+   looked at whole.
 
-*The search* takes straight steps at 5 and diagonal ones at 7, and of equal ones the lower x, then z, then y. So the net
-follows from seed, content and code, on every machine. What a player has changed doesn't enter it: it is looked for in
-the ground as generated. After that every piece is looked at in the world as it is, and one with a wall across it is
-barred, as in one-day.
+*The search* goes to the four sides only, and the slants come with step 4. Of equal steps it takes the lower x, then z,
+then y. So the net follows from seed, content and code, on every machine. What a player has changed doesn't enter it: it
+is looked for in the ground as generated. After that every piece is looked at in the world as it is, and one with a wall
+across it is barred, as in one-day.
 
 **From one spot to another** in one house the way goes to where the two part and not over the front. It isn't always the
 shortest: through a door between two back rooms nobody goes if both are nearer by the hall. That is the price of a tree,
 and nobody walks through a wall for it.
 
-**A way is half a metre long at least,** in one-day too, where it was a metre. Two nodes nearer than that are one, the
-spot or front before the joint. What one-day needs is that a trip's events come to an end, and for that half a metre
-does as well.
+**Every point lies on a corner of four voxel columns,** the roads' points rounded to the nearest. The middle of a spot is
+one, and so is each place a search gets to. So no way is shorter than half a metre, measured across, and nothing has to
+be put together for being too near: a bed may stand right over a counter, with the stairs between them. One-day needs a
+least length for its trips to come to an end, and takes half a metre too, where it was a metre.
 
 **The table of next ways** has one entry for each pair of nodes: which way to take first. It is filled by a search from
 each node, on one common order for ties. The row of a person keeps where they are bound and the way they are on, and
@@ -189,8 +200,13 @@ before that. None of the squares is held afterwards, so **no trip asks for one**
   the start they are found again, and a difference refuses the save: "`smithy` stood at …, and is at … now". Identity
   and seed should rule that out already. This catches what they can't: a generator that changed and whose version
   didn't.
-- **The net's hash.** Its code may change without a new world. Then a way in a row means nothing any more: whoever was
-  on a trip has arrived where they were bound, and the log says how many. This only comes up between two versions.
+- **Ways drawn by hand and ways of the net are two kinds.** One by hand is structural by its key and two spots, and is
+  held to one-day's rules: gone, the save is refused; its points moved, the trip goes on. One of the net has no key. A
+  row names it by its number, and the save has the net's hash.
+- **Another hash of the net** is no refusal, as its code may change without a new world. The reader looks at identity
+  and houses first, then at the hash, and only then at the ways in the rows. If the hash differs, whoever is on a way of
+  the net is at the spot they were bound for, at the moment the rows were stepped to, also if they were held or had
+  given up. The spot is checked as any other. The log says how many. Trips on ways by hand stay as they are.
 
 So the save doesn't rest on a house's number in its square's list. The pin on that list stays with slice/buildings, for
 the generator's own sake.
@@ -214,13 +230,17 @@ the generator's own sake.
 | The five shipped plans' variants with a drawing for a test: a spot and a thing in a band, before and behind one | the cell in the world leads back by `inverse_xz` and `unstretch_coord` to the drawn one, and lies in the first copy |
 | A room with a door, one with two halves, a hatch, a hole of one cell and one of two | closed, or refused by name |
 | A spot behind a drop of two voxels, one behind a ladder | refused, as nobody gets back up |
+| A slanted line past a stair's corner under a low lintel | not drawn straight, and what is drawn can be walked both ways |
+| Two roads ten voxels apart in height where they overlap, one in a tunnel under another, a road with a rock on it, and one with a wall right across | walked on the ground that is there, round the rock, and refused by its squares and place |
+| A bed right over a counter; two spots side by side | two nodes with the stairs between; a way of a metre |
+| A gap of two cells with a chest in it; a storey used as a roof's housing | refused by name, both |
 | 1,000 seeds: district found or not, squares built in rising, falling and mixed order | the same houses, bit for bit. A pinned hash for one seed, the same on every platform of the CI |
 | On a found world: from every spot to every other by the table | arrives, by ways that join, no longer than the shortest over the net, which a plain search in the test works out |
 | Every piece of that net on the generated ground | can be walked |
 | A trip from bed to bench two places on, watched by a player who goes along, and unseen | the same moment of arrival, bit for bit |
 | Squares asked for during thirty days without a player | none |
 | A save of before: a spot moved, renamed, gone; a house that stands elsewhere; hours changed | refused by name four times, and taken |
-| A save with somebody on a trip, under another hash of the net | they are at their goal, and the log says one |
+| A save with four on a trip, under another hash of the net: going, held and given up on the net, and one on a way by hand | three are at their goal and the log says three, the fourth goes on |
 
 ## Tasks
 
@@ -235,10 +255,11 @@ The drawings for the game's own houses come last, once the owner has settled roo
 
 ## What could still go wrong
 
-- *Distances.* Places are at least 900 m apart in the shipped world, and a day is an hour and a half. At 1.4 m a second
-  a kilometre is twelve minutes, which is 3.2 hours of game time. At 3 m a second it is an hour and a half. So either
-  few persons go between places on a day, or the game's own world has them nearer. `least` is content, and so is the
-  pace. `find-district` prints the hours, and it is weighed when content for the first step is written.
+- *Distances.* Places are 900 voxels apart at least in the shipped world, which is 450 m, and up to 950 m where it is
+  wide. A day is an hour and a half. At 1.4 m a second the shortest is over five minutes, or 1.4 hours of game time, and
+  the long one takes three, before any bend in the road. So few persons go far on a day, or the game's own world has the
+  places nearer. `least` is content, and so is the pace. `find-district` prints the hours, and it is weighed when
+  content for the first step is written.
 - *Everybody walks in the middle of the road.* It is one line. When vehicles share it, it needs a line at the side. The
   points of ways are tuning, so that costs no save.
 - *Yards to come.* A fence without a gap leaves a house without a way, and the server says so at the start. Who draws
