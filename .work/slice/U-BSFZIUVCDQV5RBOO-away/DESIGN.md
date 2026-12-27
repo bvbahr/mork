@@ -11,8 +11,8 @@ CASES.md has the cases, written from the owner's words before this page was revi
 2. **A few bodies for many absent characters.** The nearest to a player have one. The rows have the place of all.
 3. **One question, `left_alone`,** asked by whatever takes from somebody or looks into something. It reads a claim, a
    lock and a place, and no wall.
-4. **A door is a row, and its blocks follow from it.** A lock is a word in the room's claim. The first stops bodies, the
-   second decides.
+4. **A door stops players, a lock decides.** A lock is a word in the room's claim. Persons run by rules ask the lock and
+   never the leaf.
 5. **What went on meanwhile is worked out at the return,** and not lived through.
 
 ## Leaving
@@ -26,12 +26,16 @@ A slot for each character, as persons run by rules have one, was the first way t
 
 **A departure** (D-G7T6KRHCL4YTRXLC) takes the seat from the actor on that tick. Its mode goes back to walking, its keys
 are let go, and what it was building is dropped. Then it comes to rest at once: straight down from where it is, to the
-first height at which its box stands clear. If there is none, or it is inside blocks, D-O6BDOCIVQ4Z5N5CU's place in its
-column holds, and without that it stays where it is. The seat's ground is still held on that tick, so nothing is
-waited for, and there is no state between playing and resting. Others see it drop.
+first height at which its box stands clear. Others see it drop.
+- *Only through ground that is held* on that tick. A seat holds a box of chunks, and some may still be loading. If the
+  drop leaves what is held, or it starts inside blocks, the character is put at its *last footing* instead. That is
+  where the player last stood on something, or came in, and the actor keeps it on every tick.
+- If nothing is under the last footing any more, it stays there all the same.
 
-**The row is written on the same tick:** the place, away since when by game time, in which room it is, and one more in
-its *count of absences*. From then on nothing moves it, not a block broken under it, nor one that new content brings.
+So there is no state between playing and resting, and nothing is waited for.
+
+**The row is written on the same tick:** the place, away since when by game time, and in which room it is. From then on
+nothing moves it, not a block broken under it, nor one that new content brings.
 
 **No hunter hunts anybody who is away.** Hunters choose among the looks, and those are seated players'. But the actor
 lives on, and a sight or a target held from before would still find it. So the three places that ask today whether the
@@ -45,19 +49,20 @@ anew. Slice 12 changes that.
 asked for. If not, one is made at the row's place, in a free slot of the range.
 
 **If no slot is free,** the join waits, as it does today for a slot that is held back. It isn't declined as long as the
-range has a body of somebody away. While a join waits:
-- none of them comes out
-- as many of them fold as joins wait, beyond the slots already held back. The farthest from every seated player goes
-  first, and only once it has been out for longer than a freed slot is held
+range has a body of somebody away. While a join waits, none of them comes out, and as many of them fold as joins wait,
+beyond the slots already held back. Only those fold that have been out for longer than a freed slot is held, the
+farthest from every seated player first. If there are too few, the next goes as its time is over.
 
-A body stays at least one such horizon, and its slot is held for one more. So a join waits for two at most, 96 ticks in
-the base content. That is when a full server changes all its players at once. A player's actor has mostly been out for
-longer, and then it is one. The order among those who wait is D-G7T6KRHCL4YTRXLC's.
+A stay is one hold and a tick, and the freed slot is held as long again. With the tick on which each is seen, a join
+waits for 100 ticks at most in the base content, where a hold is 48. That is when a full server changes all its players
+at once. Freed slots go to who has waited longest (D-G7T6KRHCL4YTRXLC), and nothing else takes one. Players who leave
+meanwhile keep their slots as bodies and take none. So the bound holds for every join, however many changes follow each
+other.
 
 **Which of them have a body.** Those within the interest and `come_out_margin_m` of a seated player, the nearest first.
-At most `capacity.away` are out, those just left among them, and if there are more the farthest fold as above. They fold
-too by slice/one-day's `fold_margin_m`. A tie goes by the person's number. Whoever has no body can't be seen or opened
-by a player. All else holds for them alike.
+No more come out once `capacity.away` are. Those who just left count too, so for one stay there may be more, up to the
+whole range, and then the farthest fold as above. They fold too by slice/one-day's `fold_margin_m`. A tie goes by the
+person's number. Whoever has no body can't be seen or opened by a player. All else holds for them alike.
 
 **When a character ends** while its player is away, its actor goes in the same step as its row, by the sim's own
 removal: at a replacement in a full table (D-U5OHKI2VEOLJ6MUD), at the operator's removal, and by nothing else. The
@@ -74,7 +79,8 @@ Others walk through it, as through all bodies. For an edit, all rows of characte
 or not: a block that would overlap the box of one is refused, as beside a player. 256 boxes are compared for each edit.
 The desk's edits are asked too. What a mob breaks takes nothing in. A door's leaf isn't asked: it may shut over somebody
 who is away, or one of them could keep a stranger's room open for ever. If a player comes back in a door's leaf, the
-door turns to its other place, or, with another player standing there, they come back where D-O6BDOCIVQ4Z5N5CU says.
+door turns to its other place in the same step, as if they had pressed. If it can't, they come back where
+D-O6BDOCIVQ4Z5N5CU says.
 
 ## Rooms
 
@@ -104,16 +110,18 @@ pass and a shut one doesn't. That is one block id more for each sort of door.
 
 **A door doesn't turn onto a player.** While one who is there stands where the leaf would go, it stays as it is. Who
 pressed is told `in_the_way`, and one that would shut by itself does so later. Persons run by rules and absent
-characters don't count, as leaves and bodies pass through each other. So a player can keep a door from opening or from
-shutting by standing there. Whoever is kept in by that can break the leaf, as any block.
+characters don't count. So a player can keep a door from opening or from shutting by standing there. Whoever is kept in
+by that can break the leaf, as any block.
 
-**The voxels follow the row.** Both places of a leaf, 16 voxels, belong to the door. No edit of a player or the desk
-puts a block there, client and server alike. Where ground is held they are written as the row says, all in one step.
-Where it isn't, nothing is written, and they are when it comes to be held, before anybody is told of it. So half a door
-can't be found in a save or in play: what differs is written over.
-- At most `doors_a_tick`, 4, are written in a tick, players' presses first. The store and the list of the tick's changes
-  have room for 64 voxels more. A door that has no room, or whose turn hasn't come, is written on a later tick. Its
-  row waits too, so nobody goes through a door that others see shut.
+**The row and the voxels change in one step,** and only where the ground of both places is held. Both places of a leaf,
+16 voxels, belong to the door. No edit of a player or the desk puts a block there, client and server alike.
+- *All or none.* Whether there is room for all 16 in the store, the chunks' versions and the tick's list is asked first.
+  If not, the door stays as it is, row and blocks, and who pressed is told as for any block that can't be placed.
+- *How many a tick.* A seat turns one door a tick at most, by a press or by coming back in a leaf. Those that turn by
+  themselves or by persons are `doors_a_tick`, 4, together. The rest come on later ticks. The tick's list has room for
+  the seats and these, 16 voxels each.
+- *Where no ground is held no door changes.* One that is due to shut or to mend does so when its ground is held again.
+  Until then a client that is sent the ground from afar sees it as it is, open.
 - Whoever breaks one block of a leaf breaks the door: all eight go, and the row says *broken*. Then the opening is
   open for everybody. `door_mends_ms` later the leaf is back, shut, by the same rule.
 
@@ -134,17 +142,19 @@ in, a guest can go, and the lock stays as it is.
 door to keep it open. That is how doors are. What the lock protects while its player is away hangs on the claim and not
 on the leaf, so nothing can be taken that way.
 
-**Persons run by rules** ask the door's row and the claim, never the leaf:
+**Persons run by rules** ask the claim, and never whether the leaf is open:
 - The voxels of a door are left out when a piece of a way is looked at (slice/one-day). So a leaf neither blocks a piece
   nor changes its height.
-- Before the piece with the doorway they go on if the door is broken, or they may pass. A shut door is opened as they
-  enter, in its row, and by that for everybody. If a player stands where the leaf goes, they are held like at a lock.
-  One that is open stays so.
-- If they may not, they are held there, and slice/one-day's rule for a way that is blocked goes on from there. When the
-  lock or the door changes, or that player goes, those are asked anew whose way goes through it.
+- Before the piece with the doorway they go on if they may pass, or if the door is broken. For them it is broken until
+  `door_mends_ms` after the break, by the clock, whether the leaf is back by then or not. Else they are held there, and
+  slice/one-day's rule for a way that is blocked goes on from there. When the lock changes, or the door is broken or
+  that time is over, those are asked anew whose way goes through it.
 - Who is already in the doorway goes on or turns, as in any piece, whatever happens to the lock.
+- *The leaf is only for show.* If one with a body enters a doorway and the door is shut, it is opened as by a press. If
+  that can't be, as a player stands in the way or the store is full, they go through it all the same, as bodies go
+  through each other. Whether it was open then never comes back into what they do.
 
-That is the same seen and unseen, as nothing of it asks for ground or a body.
+So they go the same ways, seen and unseen, and nothing a player does with a leaf holds one up but breaking it.
 
 **Their own locks.** A step of the day may say `locks`: as it is taken up, their room is locked, and with the next step
 that doesn't say so it isn't. They do it where they stand, as nobody would see the difference.
@@ -158,8 +168,8 @@ A trader's list gets `lets`: a room, a price, and the kind of standing debt that
 writes the claim and the rent, or does nothing.
 - **A rent belongs to its room.** The debt's row names the room and the claim names the row. So two rooms of one trader
   have two rents, though a pair has else one standing debt of a kind. Paying goes to one of them.
-- **Giving a room up** is an entry on the accounts page. The claim ends, no further rent falls due, and what is due by
-  then is still owed, as a loan. If nothing is due the row goes.
+- **Giving a room up** is an entry on the accounts page. The claim ends and the rent's row goes. What was due by then is
+  still owed, as a new debt of the kind that the rent's kind names as its `arrears`. The loader wants that to be a loan.
 - **Losing it.** With `ends_claim` the kind says how long rent may be late, as time *in which its player is there*:
   `late_for_ms`. The claim counts it, while the debt is late and they are seated. It is set back when nothing is due any
   more, and by nothing else. At its end the claim ends, as if given up. So an absence never costs a room, and coming and
@@ -181,8 +191,9 @@ Who loses a room with a character away in it, or things, changes nothing about w
   for it, on the tick it is carried out, before all other checks. To a player it is the one refusal `nothing`. An
   exchange by right is asked too. So no payment comes off somebody left alone, and no job's goods out of their room. A
   settlement isn't asked, as in the milestone's page: it changes marks there, and moves nothing out.
-- **Looking.** What is left alone can't be opened by others, and an open view of it ends. That is a fifth check beside
-  slice/use-and-ask's four, asked on every tick as they are.
+- **Looking.** A fifth check beside slice/use-and-ask's four, asked on every tick as they are. A thing can be opened by
+  others only if it isn't left alone. The goods of a character can only if it is away *and* isn't left alone. So a view
+  of somebody asleep ends on the tick they are back, and one of a room as it is locked and its player leaves.
 - **Putting in** what somebody is owed goes on: it needs no view. Nothing else can be put into what can't be opened.
 - **From whom at all.** A person's goods can be taken without their doing only while they are away. The exchange asks
   that of the giver on the same tick, whatever a view or a stop has said before. So nothing comes off somebody who is
@@ -214,17 +225,19 @@ thing's. Taking is slice/word-of-mouth's taking, with its deed, its mark and its
   seen or unseen.
 - *The ask `asleep`* comes with a look about: somebody who is away is in sight and isn't left alone. `them` is that
   character, known or not.
-- *Once for each absence.* What reasons draw by chance is drawn here from the person, the character and its count of
-  absences. So a second look, or one after a restart, comes out like the first.
-- *The stop `take_from`* at `them` takes items from a list of content's, in its order, as many as they can carry. If the
-  character is back or left alone by then, the stop fails like any other.
+- *Once for each absence.* Beside the character's row is one bit for each person run by rules. It is set as `asleep` is
+  asked of that person about it, whatever comes of it, and then it isn't asked again. All are cleared as the player
+  leaves, and one person's as somebody new gets their row. It is saved.
+- *The stop `take_from`* at `them` takes items from a list of content's, in its order, as many as they can carry. It
+  goes to the point beside the character's row, and finds whoever lies there by number, known by sight or not. If the
+  character is back, elsewhere or left alone by then, the stop fails like any other.
 
 Only a content that has such a reason has such thieves.
 
 ## What went on meanwhile
 
-**Needs.** A need says `away_to`, a level up to which it grows while the player is away. Above it, it stands still. It
-is never lowered to it.
+**Needs.** A need says `away_to`, a level up to which it grows while the player is away. At it or above, it stands
+still, its rest too. It is never lowered to it.
 
 | `away_to` | Comes to |
 |---|---|
@@ -233,8 +246,9 @@ is never lowered to it.
 | not said | it runs as for everybody |
 
 It is brought up at the departure, at every cut and at the return, by slice/reasons' formula, with its rest, from the
-moment it was last brought up. At the return only for the time since. As the bound is a level, neither a cut nor coming
-and going changes what comes out. While away it asks nothing of anybody, and reaching a level gives no turn.
+moment it was last brought up. At the return only for the time since. Where that would reach the level, the need is at
+the level with no rest, as at its most. So neither a cut nor coming and going changes what comes out. While away it asks
+nothing of anybody, and reaching a level gives no turn.
 
 The owner has been asked which it is for the first game (the sheet about being away, 2026-12-27). Until then its content
 says 0. *That one eats what lies in the room* is the one answer this doesn't cover. Which loaf was there when, and
@@ -257,7 +271,7 @@ missing from elsewhere nobody says.
 3. players' inputs, doors among them
 4. persons' step (`advance`)
 5. bodies come out and fold: persons', then absent characters'
-6. doors: those due to shut or mend, and the voxels that follow
+6. doors: those due to shut or mend, and those that persons open
 7. what is told
 
 Between 1 and 2 a player who leaves and is back on the same tick keeps the actor. Nothing is told between the two, so
@@ -271,7 +285,7 @@ others see it drop at most.
 | `door_shuts_ms`, `door_mends_ms`, `doors_a_tick`, `rooms_each` | `society.json` | tuning |
 | rooms by hand, with their cells and doors | the same | structural |
 | which persons have a room in a new world | the same | new worlds only |
-| a trader's `lets`; a debt kind's `ends_claim` with `late_for_ms`; a step's `locks`; a need's `away_to` | the same | tuning |
+| a trader's `lets`; a debt kind's `ends_claim` with `late_for_ms` and `arrears`; a step's `locks`; a need's `away_to` | the same | tuning |
 | the stop `take_from`, the ask `asleep` | the same | as stops and reasons are |
 | which block is a door's leaf open, and which shut | shared content | with the block |
 
@@ -281,12 +295,12 @@ capacity below players + away + persons and one mob.
 
 ## The save
 
-`FORMAT` rises. A character's row gets: away since, the count of absences, the eight entries and how many more: 160
-bytes for each of 256, so 40 kB. Claims are a section of their own, by the room's key: 64 rows of 32 bytes. Doors are
+`FORMAT` rises. A character's row gets: away since, one bit for each person, the eight entries and how many more: 168
+bytes for each of 256, so 42 kB. Claims are a section of their own, by the room's key: 64 rows of 32 bytes. Doors are
 another: 128 rows of 16 bytes. A debt's row gets the room. A seat isn't saved: after a load everybody is away, since the
-moment of the cut if they weren't before. Who was seated at the cut is written as a departure would leave them, at rest.
-The reader refuses a claim of somebody who isn't there, a locked room without a claim, and a rent and a claim that don't
-name each other.
+moment of the cut if they weren't before. Who was seated at the cut is written as a departure on that tick would leave
+them, at rest. The reader refuses a claim of somebody who isn't there, a locked room without a claim, and a rent and a
+claim that don't name each other.
 
 ## What it costs
 
@@ -296,7 +310,7 @@ name each other.
 | An edit: 256 boxes | under 0.5 µs |
 | `left_alone` for a giver, or an open view | two reads |
 | Doors due to shut or mend: 128 rows | under 0.5 µs a tick |
-| A door written: one edit of 16 voxels, at most four a tick | as 64 blocks of players' building |
+| A door that turns: one edit of 16 voxels, at most twelve a tick | as 192 blocks of players' building |
 | A body that sits: not stepped, told as any actor | its word on the wire |
 
 Beside a full horde the whole of it is to stay under 0.1 ms at p99, and the tick under its 8 ms.
@@ -313,7 +327,8 @@ Beside a full horde the whole of it is to stay under 0.1 ms at p99, and the tick
   it while nobody can mend it (the milestone's page).
 - *A leaf that is the same block shut and open.* A block is opaque or not whichever way it is turned, and an open leaf
   on a wall has to let light pass. So one would see and shine through a shut door.
-- *The blocks as what is true of a door.* Then there are half doors, and persons far from any player would need ground.
+- *Doors that persons far from any player open too.* Then a leaf would have to change where no ground is held, for
+  somebody who doesn't see it, and it would be shut again before anybody comes.
 - *An amount a need may grow in an absence.* It begins anew with each one, and brings somebody already hungry to their
   weakest.
 - *Running an absent character's needs by the clock.* The same numbers as at the return, for work on every tick.
@@ -325,9 +340,9 @@ Beside a full horde the whole of it is to stay under 0.1 ms at p99, and the tick
 - **Coming and going** at every step of a tick: the old seat, another seat, beside another player, twice in one tick,
   while the seat is held. One actor each time, the same one if it was out, and a second client's words show no gap.
 - **A full change of players:** 16 bodies out and all seats taken, all leave and eight others join on one tick, and
-  again as soon as those are in. All are let in within two horizons, and nobody is declined.
-- **Leaving** in a jump, in flight, inside a block, over nothing, and across a room's edge. The row, the actor and the
-  room agree on that tick, and after a cut on it.
+  again as soon as those are in. All are let in within 100 ticks, in the order they came, and nobody is declined.
+- **Leaving** in a jump, in flight high above what is held, while the ground under one still loads, inside a block, over
+  nothing, and across a room's edge. The row, the actor and the room agree on that tick, and after a cut on it.
 - **An end while away,** by replacement and by the operator, with a body out, in a room with a rent. Neither body,
   goods, claim nor rent is left, and the newcomer at that place in the table has none of them.
 - **A hunt under way** as its player leaves, near and far hordes both: within one tick nobody has them as a target, and
@@ -338,14 +353,15 @@ Beside a full horde the whole of it is to stay under 0.1 ms at p99, and the tick
   player walks through one that lies in a doorway.
 - **A door:** opened and shut with a player, a person and somebody away where the leaf goes; an open place inside and
   one outside; one block of it broken, open and shut, by a player and by a mob; mended; pressed by two on one tick;
-  twenty on one tick; the store full; unheld ground that comes to be held. After each, row and voxels agree, no block of
-  anybody's is gone, and a client that was there shows the same. No light and no sight through a shut one.
+  twenty due on one tick; eight players coming back in eight leaves; the store and a chunk's versions full; due while
+  its ground isn't held. After each, row and voxels agree on every tick, no block of anybody's is gone, and a client
+  that was there shows the same. No light and no sight through a shut one.
 - **A lock,** by who gets to the other side and not only by the answer: with the right, a guest, a stranger, a keeper
   who has just lost the post. On every side of a door, one between two rooms, and a broken one. Locked while somebody
   stands in the doorway, and with a stranger who won't go.
-- **Persons at doors,** in a pair of runs, with a player near and without: the same ways, the same times, the same doors
-  open. The player stands in no leaf's way, but in one run more, where one does. In it a lock changes before, in and
-  behind the doorway, and at least one is held.
+- **Persons at doors,** in a pair of runs, with a player near and without: the same ways at the same times, also where
+  the player keeps pressing, and stands in a leaf's way. In it a lock changes before, in and behind the doorway, and at
+  least one is held.
 - **Rent:** two rooms of one trader, one late. Late through ten absences and as many returns of a minute. Given up with
   something due. Only the right claim ends, after the time that was played.
 - **While away:** a job, a debt and a rent run out. Nothing leaves the locked room or the character, the marks change,
@@ -355,7 +371,8 @@ Beside a full horde the whole of it is to stay under 0.1 ms at p99, and the tick
 - **Taking from a sleeper** in a pair of runs, with a player near and without: the same is taken. At least one is taken,
   and one isn't. Ten looks and a restart don't add one.
 - **Needs:** 0, a day's level and none, from below and above the level, over a millisecond, a day and thirty. With ten
-  cuts on the way, ten short absences, and `per_day` changed between: the same number as by hand.
+  cuts on the way, one exactly as the level is reached, ten short absences, and `per_day` changed between: the same
+  number and rest as by hand.
 - **The page:** eight alike, nine and forty takings, a link that breaks before it is closed, a second absence before it
   was read. The count is right, and nothing says who or elsewhere.
 - **The cost,** on the reference machine: 256 characters at rest in one square, all bodies in use, a horde beside, doors
@@ -385,8 +402,8 @@ Each is one merge that builds and passes, and brings its own part of the save. T
   one, opaque and solid. Doors stand open in the plans, by the owner's word, so a world begins so.
 - *Slice/one-day:* who counts as a player goes by the seat and no longer by the slot alone. A piece of a way knows the
   doors it goes through, and leaves their voxels out.
-- *Slice/trade-and-jobs:* `lets` in a trader's list, giving up on the accounts page, `ends_claim`, and a standing debt
-  that names a room and is one of its own by that.
+- *Slice/trade-and-jobs:* `lets` in a trader's list, giving up on the accounts page, `ends_claim` and `arrears`, and a
+  standing debt that names a room and is one of its own by that.
 - *Slice/use-and-ask:* a fifth check for an opening, and the page.
 - *Slice/word-of-mouth:* the look about sees absent characters too.
 - *The hordes' lead:* the front range, hunts that end by the seat, and doors as edits, before steps 1 and 2 are merged.
