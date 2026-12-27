@@ -29,10 +29,13 @@ Out: how the ground looks, how a body moves on it, and the planned buildings the
 
 
 ## Next
-Being built on the branch task/hordes-on-facets, from task/building-plans at 56692f89b, which has the ground, the trees and the planned houses (mork-looks-2's word, 2026-12-27). The brief is horde-on-facets.md among the shelf's briefs. After it: a review, the four bench cases on the reference machine, and the diff to mork-looks-2, whose branch it lands with.
+Built on task/hordes-on-facets (408e22e44, from 56692f89b of task/building-plans); in review with astra. Then the four faceted cases of the coming-out bench on the reference machine, once the ten-part scenario is off it: facets_cold_chunks is the one at risk. If it misses 0.5 ms the limit stays, and the pass gets cheaper. Then the diff goes to mork-looks-2, whose branch it lands with; the brief is horde-on-facets.md among the shelf's briefs.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- 47a2ea737 on the build host: mise run test, 2990 passed, 37 skipped; check and analysis pass. Tests of a flat and a pitched house, a tunnel, 24 drawn places, a fold and return on a slope and a cold square, each seen to fail with its rule taken out.
+- A zombie spot costs at most 164 reads (408e22e44): with the plants margin the box is 8.95 m wide and touches nine plant columns, not the four of the brief. A tick has 500.
+- Not measured on the reference machine yet. On the loaded build host, 99th percentile: facets_most_placed 0.44 ms, facets_steep 0.38, facets_mixed 0.75, facets_cold_chunks 1.79.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -41,3 +44,6 @@ Being built on the branch task/hordes-on-facets, from task/building-plans at 566
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: on faceted ground a horde comes out on the land under any roof (ChunkStore::land_top), never on the topmost voxel
+- [ ] backlog: what a chunk with houses costs to build in the coming-out pass, if the reference machine says it is too dear
+- [ ] backlog: the step box reaches 2.6 m down where the drop is at most 1 m, so a spot may ready chunks it never reads (unchecked)
