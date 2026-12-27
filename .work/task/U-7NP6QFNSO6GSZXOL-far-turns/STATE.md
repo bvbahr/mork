@@ -28,12 +28,13 @@ Out: the old ground, where nothing may change; zombies in full care; how the squ
 - Taken from the backlog item B-2CS5FBT3EPCWPOAA.
 
 ## Next
-1. The bench, on today's code (being built): ticks of far turns over a cold town, walking and falling, and each kind of work timed by itself. No change of behaviour.
-2. Its run on the reference machine. If today's code holds 1 ms in the dearest tick, only the weights are mended.
-3. Otherwise a short design of the count and of a turn that goes on over ticks, reviewed before it is built.
+The bench is built (task/far-turns, dd43efacd) and the reference machine says no: the work asked for is itself over the share, so counting it rightly is not enough. In order:
+1. The design (being written): far-turns-design.md among the shelf's briefs, from far-turns-design-brief.md there. It must cut the work, pay for it before it is done, and let a turn go on over ticks.
+2. Its review, one round of fixes and one verification; then it is built and timed again.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- The reference machine, dd43efacd, 2026-12-27, two runs of `far_turns::bench`, others at 0.0 % of its CPU, 504 zombies, 2000 ticks a case, share 1 ms, p50 and the two runs' p99: as_served (walkers and hordes over a town, a travelling player) 1.83, 2.76 and 2.90; walking over a cold town 2.57, 2.82 and 2.95; falling there 2.50, 2.78 and 2.66; 373 warm turns in one tick 16.15, 16.68 and 16.66; the dearest tick found 17.06, 17.36 and 17.30. A step of a way costs 2.5 µs at p99 and is not charged. All lines: far-turns-rob1.txt among the shelf's briefs.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
