@@ -77,10 +77,14 @@ pub enum Part {
     CrowdNear,
     CrowdNightNear,
     CrowdNightNearLit,
+    /// The horde near the player as the server tells it, with two players, by day and by night in their lights
+    /// (`crowd-d256-told-near` and `crowd-d256-told-night-near-lit` in `run/frame_run.rs`), gated likewise.
+    CrowdToldNear,
+    CrowdToldNightNearLit,
 }
 
 impl Part {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::World,
         Self::FrameUnsynced,
         Self::FramePlayers,
@@ -89,6 +93,8 @@ impl Part {
         Self::CrowdNear,
         Self::CrowdNightNear,
         Self::CrowdNightNearLit,
+        Self::CrowdToldNear,
+        Self::CrowdToldNightNearLit,
     ];
 
     /// Its name, which its run's stamp and logs are named by.
@@ -102,6 +108,8 @@ impl Part {
             Self::CrowdNear => "crowd-d256-near",
             Self::CrowdNightNear => "crowd-d256-night-near",
             Self::CrowdNightNearLit => "crowd-d256-night-near-lit",
+            Self::CrowdToldNear => "crowd-d256-told-near",
+            Self::CrowdToldNightNearLit => "crowd-d256-told-night-near-lit",
         }
     }
 
@@ -527,10 +535,22 @@ mod tests {
         let plan = checkout_plan();
         let framed: Vec<&str> = TABLE
             .iter()
-            .filter(|run| matches!(run.how, How::Frames(def) if matches!(def.gates, RunGates::Framed | RunGates::Lit)))
+            .filter(|run| matches!(
+                run.how,
+                How::Frames(def) if matches!(def.gates, RunGates::Framed | RunGates::Lit | RunGates::ToldFramed { .. })
+            ))
             .map(|run| run.name)
             .collect();
-        assert_eq!(framed, ["crowd-d256-near", "crowd-d256-night-near", "crowd-d256-night-near-lit"]);
+        assert_eq!(
+            framed,
+            [
+                "crowd-d256-near",
+                "crowd-d256-night-near",
+                "crowd-d256-night-near-lit",
+                "crowd-d256-told-near",
+                "crowd-d256-told-night-near-lit",
+            ]
+        );
         for name in framed {
             let part = Part::parse(name).unwrap_or_else(|_| panic!("{name} is no part of the scenarios"));
             for kpi in ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory"] {
@@ -665,7 +685,8 @@ mod tests {
         let tick = r#"{"kpi": "world.tick", "limit_us": 8000, "ref": "D", "figures": ["tick.cpu.p99"]}"#;
         let drawn = r#""frame-players": ["gpu.p99"], "frame-eyes": ["gpu.p99"], "ui-screen": ["gpu.p99"],
             "crowd-d256-near": ["gpu.p99"], "crowd-d256-night-near": ["gpu.p99"],
-            "crowd-d256-night-near-lit": ["gpu.p99"]"#;
+            "crowd-d256-night-near-lit": ["gpu.p99"], "crowd-d256-told-near": ["gpu.p99"],
+            "crowd-d256-told-night-near-lit": ["gpu.p99"]"#;
         let parts = |world: &str| format!(r#"{{"world": {world}, "frame-unsynced": ["gpu.p99", "join"], {drawn}}}"#);
         let plan = scenarios(tick, &parts(r#"["world.tick", "join"]"#)).unwrap();
         assert_eq!(plan.scenario(Part::World), ["world.tick", "join"]);

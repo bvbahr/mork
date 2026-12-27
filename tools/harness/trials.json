@@ -94,7 +94,9 @@
     "ui-screen": ["frame.p99", "system.max"],
     "crowd-d256-near": ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory"],
     "crowd-d256-night-near": ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory"],
-    "crowd-d256-night-near-lit": ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory"]
+    "crowd-d256-night-near-lit": ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory"],
+    "crowd-d256-told-near": ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory"],
+    "crowd-d256-told-night-near-lit": ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory"]
   },
   "trials": {
     "actors": {

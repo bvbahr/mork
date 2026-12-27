@@ -400,7 +400,8 @@ pub mod tests {
                               "frame-players": ["gpu.p99"],
                               "frame-eyes": ["gpu.p99"], "ui-screen": ["gpu.p99"],
                               "crowd-d256-near": ["gpu.p99"], "crowd-d256-night-near": ["gpu.p99"],
-                              "crowd-d256-night-near-lit": ["gpu.p99"]}}"#,
+                              "crowd-d256-night-near-lit": ["gpu.p99"], "crowd-d256-told-near": ["gpu.p99"],
+                              "crowd-d256-told-night-near-lit": ["gpu.p99"]}}"#,
         )
         .unwrap()
     }
