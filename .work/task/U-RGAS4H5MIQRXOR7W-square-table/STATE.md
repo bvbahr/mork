@@ -36,14 +36,14 @@ Out:
 - The horde's lead changes the server's tick, the far tier and the joins' neighbours on main meanwhile (milestone/horde). What this unit needs changed there is shown to them before it is built.
 
 ## Next
-Narrowed on 2026-12-27 to the first of three pieces. The design for all three is squares-on-new-ground.md among the shelf's briefs, reviewed twice; this unit is its steps 1 to 3.
-1. The whole square's price: measured (Evidence). It took down the design's rule for content at load, which would have refused the base game. The allowance meant to take its place had two high findings open after its verification, so it left this unit for the backlog.
-2. The merge of task/building-plans into task/square-table, once the roof's first step is in there (mork-looks-2 says when).
-3. Fixed room, the check of lone plans' size and the guard for the base game; then back into task/building-plans, with step 1's bench (task/whole-square-price, 808c8b54b).
+Built, reviewed and in task/building-plans; the design is squares-on-new-ground.md among the shelf's briefs. What is left, before the new ground goes to main:
+1. The suite's time (Evidence): this unit makes its lead's dear tests cheaper, the exhaustive step and ray tests of `movement/facets` first, each still seen red with its fault put back; the looks' lead does the ground's own. Which tests is in `new-ground/before-main.md` on the shelf. Starts when one of this lead's two slots is free.
+2. A counted run on the last state of the new ground. Then the unit closes with the new ground's merge.
 
 ## Evidence
 - The table itself: built, reviewed and measured on task/square-table (362e745df, 2026-12-24): 1031 squares a pass, none late, one every 2 ticks and there after 6. Nothing reads from it yet. A departure by the tick alone is on main (d191b587d).
 - Whole squares, the reference machine, task/whole-square-price at 808c8b54b, 2026-12-27, others at most 0.1 % of its CPU, one worker, ms at the median and the slowest, of 66.67 (two workers have 133.33): the base game's 20 dearest 5.8 and 10.1; the worst found where houses stand 467 and 494; the worst found where every try fails 583 and 585, of which the list 51 and the roads past the border 41. No chunk was late in any run. squares-price-rob1-whole.txt, -batch.txt and -bench.txt among the shelf's briefs.
+- The suite on the measuring host, counted (2026-12-27, 3238ec5ba of task/building-plans, performance, other processes 1.1 %): 177 s of the 158 allowed, all tests pass. The Rust tests take 105 s of it, at six at once. Main's last runs there took about 141 s. The 602 tests the new ground adds take 210 test-seconds on the build host, six of them 89.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
