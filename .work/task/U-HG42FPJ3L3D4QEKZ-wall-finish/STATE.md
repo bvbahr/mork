@@ -34,6 +34,7 @@ Out:
 - The cracks touch the same shader and the same words of a face, and their code is another lead's: the bits they may use are agreed (`v_block` 11–15 and 18–23, the upper 12 of a run's entry). They come to main first.
 - The finish cost 0.02 to 0.04 ms of terrain in the trial, by a run that judges nothing.
 - The owner, 2026-12-26 (sheet new-looks, drive-calls/2026-12-26-new-looks on the shelf): yes, the walls still have the look they approved, and the known flaws can wait. Criterion 4 holds for the walls; what they miss on the buildings is the study's other parts (task/building-plans).
+- The owner, 2026-12-27 (D-PYB3BRO67XFTAJRG): houses get the study's colours and materials now, before the light. So the finish of the building blocks changes to the study's numbers (`client/look/house.mjs` on `trial/study-house`), and criterion 4 is judged again on that house.
 
 ## Next
 Commits 1 to 4 of `PLAN.md` are built, on `task/building-plans`, where all further work on the finish happens.

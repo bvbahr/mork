@@ -8,10 +8,10 @@ A wood and crags were pictured in the study's trial and in the game from similar
 | Gap | In the game today | What closes it | Where it stands |
 |---|---|---|---|
 | Light and air | shade by a fixed direction, fog in one blue | sun by the hour, sky with clouds, haze in the sky's colour, tone curve | designed in task/air-and-sun for the old ground; the design is redone first |
-| Colours | a lawn's green, orange wood; roof and wall read as one mass | muted colours, and roof, wall, timber and stone told apart | tried with the light, on a switch of its own |
+| Colours | a lawn's green, orange wood; roof and wall read as one mass | muted colours, and roof, wall, timber and stone told apart | houses: the study's now (D-PYB3BRO67XFTAJRG); landscape: pictures of three palettes in today's light, next |
 | Growth | bare ground | tufts, by country | B-YO4RZZJMKAMLHLQA |
 | Shadows | none; trees and houses don't sit on the ground | first shade where a thing meets the ground, then shadows the sun throws | B-OWPXBYD46VLIJD76 |
-| Houses | stepped roofs, bare openings | slates, eaves, frames, shutters, porch, chimney | pictures being made on trial/study-house; the owner has chosen no roof yet |
+| Houses | stepped roofs, bare openings | slates, eaves, frames, shutters, porch, chimney | chosen 2026-12-27 (D-PYB3BRO67XFTAJRG); the slanted block's design is next, in task/roof-shape |
 | Country underfoot | one green everywhere | rock as the ground of crags and mountains | agreed, task/playable-ground's PLAN.md |
 | Lie of the land | the farmhouse pictured has no hills in sight | hills within sight of a farm | B-BPDRBGJ422BY7RGN; changes the generator |
 | Yards and rooms | empty | fences, poles, signs, crates, furniture | B-NQME7RKMOIVHQTJ7; cars are milestone/vehicles' |
@@ -26,11 +26,11 @@ The parts are branches on top of each other (new-ground, woods-and-rocks, buildi
 **To main**
 1. *Ground, trees and rocks,* by way of task/woods-and-rocks: the owed fixes (aim mark, a block looks like what it is, rock as ground, damage marks, boulders, everyone's blows), hordes on facets, the lists "Before main", the measurements, and the word of the horde's lead. Until the houses come, the plain boxes stand in their places.
 2. *Houses,* when the owner has said yes to roof, trim and plans, and frame, chunk and load times hold in a street of the town. Before that, hordes are checked to come out right round the new houses, the order of a square's buildings is pinned, and a broken house is still broken after a reload. task/wall-finish's criterion 2 asks for the finish and the new light in one build: the light's trial is that build, if the owner agrees that the houses needn't wait for the light itself. It is measured again when the light goes in.
-3. *Light and colours,* in task/air-and-sun's reviewed steps, never the trial itself.
+3. *Light,* in task/air-and-sun's reviewed steps, never the trial itself.
 
 **To the pictures,** beside it, as slots come free
-1. The houses' trial (running), then the owner's choice of roof and trim. One building is then finished for them to walk through; the other four follow at their word on rooms, stairs and exits.
-2. The light's trial with the muted colours, and shade where things meet the ground if it is cheap.
+1. The houses' roof and trim are chosen: the slanted block's design, then the build. The landscape's colours are tried beside it. One building is then finished for them to walk through; the other four follow at their word on rooms, stairs and exits.
+2. The light's trial on the chosen colours, and shade where things meet the ground if it is cheap.
 3. Growth, the sun's shadows, hills by farms, yards, night lights. The owner's ticks guide which comes next.
 4. The zombie's design and the clothes go alongside, since they hang on nothing above.
 
@@ -39,7 +39,7 @@ The owed fixes are never put off for this road.
 ## The light's trial: what its design must settle first
 task/air-and-sun was designed for main's blocks. A revised design is reviewed before any code:
 - **One rule of light for everything drawn:** blocks, dug faces, facets, slopes, trees and rocks, figures, cracks, finish and damage marks. Today a facet's normal is boiled down to one share in the vertex stage (`v_face`, terrain.c), which can't carry a coloured light from a moving sun. Trees have a shader of their own with a sun of their own (plants_render.c). The light check can't tell a tree's broken flashlight from a figure's (P7, task/woods-and-rocks).
-- **One pinned commit** of the branch where ground, trees and houses stand together. From it come all four: as it is, colours only, light only, both. Seed, camera, hour, bodies, damage, lights and view settings are the same. Pictures from main are history and no yardstick.
+- **One pinned commit** of the branch where ground, trees and houses stand together. It has the chosen colours, and from it come two: without the light, and with it. Seed, camera, hour, bodies, damage, lights and view settings are the same. Pictures from main are history and no yardstick.
 - **What lands** is built anew in small reviewed steps, and measured on the build it lands in.
 
 ## What each step is held to
