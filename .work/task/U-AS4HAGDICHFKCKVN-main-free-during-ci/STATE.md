@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -30,7 +30,7 @@ Out: how long CI takes; pruning a branch whose records differ from main's. It st
 - Support work: it takes the lead's one compiling place only between two steps of the horde.
 
 ## Next
-On main (bdc362f6), by its own way. Left: the log line goes in after the pushes, ahead of the size line and the pruning, as the size line's release builds put it 5 minutes after the push where 1 or 2 are asked, and leave the check cold for the log's own commit (61 s of its 60). DESIGN.md kept today's order, and sends us to the size line's build above 4 minutes under the lock. The size line has to stay keyed to the merge's commit. After the overarching review, as a merge of its own; the overlong comment in integrate.sh's head goes with it.
+Done; to be closed.
 
 ## Evidence
 - Review: astra found five things (three high), all closed; its one verification found a new high one, the printed recovery commands pushing past the guard. The commands were taken out (8dec7405e), which no reviewer has read; the harness and `integrate-test.sh` cover the messages.
@@ -38,8 +38,11 @@ On main (bdc362f6), by its own way. Left: the log line goes in after the pushes,
 - First merge by the new way, 2026-12-27, load 10 to 15: the lock held 314 s (04:14:50 to 04:20:04), then 24 s for a second run, as the first stopped at the log's commit. Before: 6.8 minutes from the squash to the log line, CI not waited for, and 14 to 23 more with it.
 - The run stopped after its pushes was run again at the same commit and finished, each step done once.
 - `integrate-test.sh` covers a second merge during the first one's CI, red runs told later and just before a review, and others' commits in between. No real second merge during CI yet.
+- The log line before the size line, merged as 807ae8d9 on 2026-12-27, reviewed by astra (two medium, two low, all closed in one verification). By its own way: pushed to origin at 05:26:22 and to github at 05:26:24, the log line on origin at 05:26:50, 28 s after the push where it took minutes before. The lock was held 194 s, 135 of them for the size line's builds; the merge before it, 11 minutes earlier, held it 334 s.
+- A real second merge during the first one's CI: 807ae8d9 was pushed while run 52055527253 of 9ef26507 was under way. Each has its own run (52056628299), and both ran at once.
+- `integrate-test.sh` runs its 78 cases in six groups: 12.4 s at best on the measuring host, 20.9 before.
 
 ## Harvest
-- [ ] backlog: main-runs and `integrate` say what github lacks and not how to mend it; a printed command must begin with `mise run hooks --check pre-push &&`
-- [ ] backlog: `scripts/integrate-test.sh` takes 24 to 37 s on the measuring host, twice what it did; split it if the suite needs the room
-- [ ] backlog: the gate's notes in the clone's `mork-gate` folder are never pruned
+- [x] backlog: main-runs and `integrate` say what github lacks and not how to mend it; a printed command must begin with `mise run hooks --check pre-push &&`
+- [x] backlog: `scripts/integrate-test.sh` takes 24 to 37 s on the measuring host, twice what it did; split it if the suite needs the room. Split with 807ae8d9.
+- [x] backlog: the gate's notes in the clone's `mork-gate` folder are never pruned

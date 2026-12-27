@@ -17,7 +17,7 @@ refs:
 The owner set no budget on the archives' sizes but asked for their trend per merge to main, as structured data on the shelf, so a growth can be bisected and traced after the fact (D-KYQJMLQT7PWN4AUQ).
 
 ## Decision
-One JSON-lines file on the shelf, keyed: a bundle by commit, a results archive by commit, host and trials. Only the harness's Rust writer appends to it, under a lock (D-SW75FPCZYXXXX77O). The lead records each code merge commit's bundle (not a records-only `.work/` merge's) before anything else is committed. The packed archive is built and measured, with debug info kept apart. A line names its commit, not its branch, and is not refused off main; a reader keeps main's lines by ancestry, and of two lines of one key (two clones merged by union) the first.
+One JSON-lines file on the shelf, keyed: a bundle by commit, a results archive by commit, host and trials. Only the harness's Rust writer appends to it, under a lock (D-SW75FPCZYXXXX77O). `integrate` records each code merge's bundle (not a records-only `.work/` merge's) at the commit of its log line, whose code is the merge's: the line's builds take minutes, and the other leads wait for the log. The packed archive is built and measured, with debug info kept apart. A line names its commit, not its branch, and is not refused off main; a reader keeps main's lines by ancestry, and of two lines of one key (two clones merged by union) the first.
 
 ## Why
 - One appended file over a file per commit or a database: one read answers a bisect, git on the shelf keeps its history, and a line per key keeps a rerun from adding noise.
