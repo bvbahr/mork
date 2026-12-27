@@ -10,7 +10,8 @@ slice/word-of-mouth (who sees what) and slice/trade-and-jobs (offers, debts, the
 2. **A few bodies for many absent characters.** The nearest to a player have one. The rows have the place of all.
 3. **One question, `left_alone`,** asked by whatever takes from somebody. It reads a claim, a lock and a place, and no
    wall.
-4. **A door is a block that turns.** A lock is a word in the room's claim. The first stops bodies, the second decides.
+4. **A door is one thing with two places for its leaf.** A lock is a word in the room's claim. The first stops bodies,
+   the second decides.
 5. **What went on meanwhile is worked out at the return,** from two moments, and not lived through.
 
 ## Leaving and coming back
@@ -48,9 +49,10 @@ box. Lying down would put it through walls.
 
 ## Nobody moves it
 
-Others walk through it, as all bodies do. For an edit, all rows of characters who are away are asked, with a body or
-not: a block that would overlap the box of one is refused, as beside a player. 256 boxes are compared for each edit. The
-desk's edits are asked too. What a mob breaks takes nothing in.
+No hunter hunts anybody who is away: hunters choose among the looks, and those are seated players'. So no wall is broken
+for one. Slice 12 changes that. Others walk through the body, as through all bodies. For an edit, all rows of characters
+who are away are asked, with a body or not: a block that would overlap the box of one is refused, as beside a player.
+256 boxes are compared for each edit. The desk's edits are asked too. What a mob breaks takes nothing in.
 
 **A door is the exception.** It may close over somebody who lies in it, or one absent character could keep a stranger's
 room open for ever. If a player comes back in a door's leaf, that door opens.
@@ -75,8 +77,15 @@ then. Giving a room up is an entry on the accounts page. In a new world content 
 **Locked** is a word in the claim, set and taken back only by whoever has the right, standing at a door of the room, on
 either side. Locking shuts all of the room's doors. Nothing else changes it: not an open door, nor a broken wall.
 
-**A door** is its leaf, a thin solid block with a direction (slice/buildings). Shut, it stands across the opening, and
-open it is the same block turned by a quarter. So it needs no block id of its own. A press turns it:
+**A door** is a leaf of eight blocks, two wide and four high (slice/buildings). Open, it lies flat on the wall beside
+the opening, where the plan keeps the cells free. Shut, it stands in the opening. So a press moves eight blocks in one
+edit, all or none. The two are different blocks:
+- *open:* lets light and sight pass, as the wall behind it doesn't, and stops nobody. So a door can always be opened,
+  whoever stands or lies where the leaf goes.
+- *shut:* solid, and lets neither light nor sight pass. That is one block id more for each sort of door.
+
+A door is one thing for blows too: whoever breaks one of its blocks breaks the leaf, and then the opening stays open and
+the claim locked. The plan says where a door is, and the blocks whether it is open, shut or gone. A press turns it:
 - not locked: for everybody
 - locked: for who has the right, and for whoever stands in the room. So nobody is ever locked in, a guest can go, and
   the lock stays as it is
@@ -186,7 +195,7 @@ others see no change.
 | rooms by hand; which persons have a room in a new world | the same | keys structural; new worlds only |
 | a trader's `lets`; a debt kind's `ends_claim`; a step's `locks`; a need's `away_most` | the same | tuning |
 | the stop `take_from`, the ask `asleep` | the same | as stops and reasons are |
-| which blocks are a door's leaf | shared content | with the block |
+| which block is a door's leaf open, and which shut | shared content | with the block |
 
 The loader refuses, by file, key and place: a room by hand without a door, a cell in two rooms, a room let by two, a
 persons' room that no way leads to, and the actors' capacity below players + away + persons and one mob.
@@ -207,7 +216,7 @@ somebody who isn't there, and a locked room without one.
 | An edit: 256 boxes | under 0.5 µs |
 | `left_alone` for a giver | two reads |
 | A sitting body: not stepped, told as any actor | its word on the wire, some 40 bytes, as it doesn't move seldom |
-| A door | one edit of two blocks |
+| A door | one edit of sixteen voxels: eight cleared, eight set |
 
 ## What else was weighed
 
@@ -215,6 +224,8 @@ somebody who isn't there, and a locked room without one.
   see somebody vanish and come.
 - *Protection by whether the room is closed.* It needs a search for each question, and a wall somebody broke would undo
   it while nobody can mend it (the milestone's page).
+- *A leaf that is the same block shut and open.* A block is opaque or not whichever way it is turned, and an open leaf
+  on a wall has to let light pass. So one would see and shine through a shut door.
 - *A door that is a thing with its own collision.* Then the client has to predict against rows it doesn't have. A block
   it has.
 - *Running an absent character's needs by the clock.* The same numbers as at the return, for work on every tick, and
@@ -230,6 +241,8 @@ somebody who isn't there, and a locked room without one.
 - **An edit** at, over, around and under an absent character, with a body, without one, and with all bodies in use.
 - **Bodies:** 40 absent characters in one square and `capacity.away` of 16, with a player walking through them, and all
   seats leaving and joining at once. No join waits longer than for a held slot.
+- **A door:** opened with somebody standing, and somebody away, where the leaf goes; shut on both; one block of it
+  broken, open and shut; no light and no sight through a shut one.
 - **A lock:** on every side of a door, for who has the right, a guest, a stranger, a keeper who has just lost the post,
   a person run by rules seen and unseen. A person held at it goes on when it is unlocked.
 - **While away:** a job, a debt and a rent run out. Nothing leaves the locked room or the character, the marks change,
@@ -257,7 +270,8 @@ Each is one merge that builds and passes, and brings its own part of the save.
 
 ## What it asks of others
 
-- *Slice/buildings:* a leaf that is the same block shut and open, a quarter turned, and the way it turns kept free.
+- *Slice/buildings:* the open leaf's cells kept free, as they are today, and an open leaf that stops nobody. A second
+  block for the shut one, opaque and solid. Doors stand open in the plans, by the owner's word, so a world begins so.
 - *Slice/one-day:* who counts as a player goes by the seat and no longer by the slot alone. A piece of a way knows the
   doors it goes through.
 - *Slice/trade-and-jobs:* `lets` in a trader's list, giving up on the accounts page, `ends_claim`.
