@@ -213,11 +213,13 @@ roles it is `open`. Goods with the mark own there are the owner's.
 
 **A taking** is an exchange in which goods, whatever their mark, leave a holder with an owner, for somebody who is
 neither the owner nor of a role it is open to. It is decided there, and by nothing the caller says, so an errand's
-`fetch` can be one too. One deed `taking` is written, done to the holder's owner. All of the goods get the mark of this
-taking, in place of any they had, also when it named the taker. **So goods remember the last taking and no earlier
-one.** Whoever takes them can't tell by them that they had been stolen before, wherever they put them, as nothing holds
-it any more. The price: the one they were first taken from has only the word of it, if they have one, and no longer a
-mark on the goods. Who takes back what was theirs has taken it from whoever had it.
+`fetch` can be one too. The one exception is an exchange that the server calls *by right*: a deal, a payment, goods
+fetched for a job (slice/trade-and-jobs). One deed `taking` is written, done to the holder's owner. All of the goods get
+the mark of this taking, which names the giver of the job where they were entrusted and else the holder's owner, in
+place of any they had, also when it named the taker. **So goods remember the last taking and no earlier one.** Whoever
+takes them can't tell by them that they had been stolen before, wherever they put them, as nothing holds it any more.
+The price: the one they were first taken from has only the word of it, if they have one, and no longer a mark on the
+goods. Who takes back what was theirs has taken it from whoever had it.
 
 **What becomes of a mark:**
 - It goes along with the goods, whoever gets them and wherever they lie.
@@ -234,12 +236,13 @@ four are added up. Then each takes from the rows it means, the mark own before o
 So the order in which the caller names them makes no difference. The whole outcome, with its marks joined, is worked out
 before anything is written, and the deed is written with it or not at all.
 
-**No refusal comes from a mark.** The exchange's lines for stacks, those a join keeps to, what is kept back for
-newcomers and the reader's all count pairs of holder and item, whatever marks they have. The reader holds the rows
-beyond that against `capacity.marks`, and refuses two alike in holder, item and mark. Rows for further marks have room
-of their own in the table, `capacity.marks`. An exchange never asks whether it is there, as the earliest mark gives way.
-The room it works in is one for all legs: as many rows as the table can have, and one more for each leg, as a leg splits
-one row at most. The earliest marks give way after that, on the outcome.
+**No refusal comes from a mark *taken*.** What is entrusted has ordinary rows (slice/trade-and-jobs). The exchange's
+lines for stacks, those a join keeps to, what is kept back for newcomers and the reader's all count pairs of holder and
+item, whatever marks they have. The reader holds the rows beyond that against `capacity.marks`, and refuses two alike in
+holder, item and mark. Rows for further marks have room of their own in the table, `capacity.marks`. An exchange never
+asks whether it is there, as the earliest mark gives way. The room it works in is one for all legs: as many rows as the
+table can have, and one more for each leg, as a leg splits one row at most. The earliest marks give way after that, on
+the outcome.
 
 ## Whose a thing seems to be
 

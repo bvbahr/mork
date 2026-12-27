@@ -344,8 +344,10 @@ rule reads one. A character has content's number of notes, the oldest goes first
 - **A debt** falls due by game time. Paying is an exchange. Who can't pay goes on owing, and that is a reason to break
   a plan. *A sale* ends the debt and writes another in its place, with the new creditor and whatever amount and terms
   the content's kind of sale gives it.
-- **A job**'s fee is set aside when it is posted, held by the job. So a giver can't promise what they don't have, and a
-  taker can't be cheated by a giver who went broke meanwhile. What the taker fetches for it is entrusted to them.
+- **A job** is written where the giver's money is, and then hung at a board. Its fee is set aside as it is written, held
+  by the job, and beside it what the goods may cost if they are to be bought. So a giver can't promise what they don't
+  have, and a taker can't be cheated by a giver who went broke meanwhile. What the taker fetches for it is entrusted to
+  them.
 - **A job ends once,** in one settlement that hands over the goods and the fee, writes the deed of how it ended, and
   takes the row away. A row that is gone can't pay again, and no flag has to be remembered.
 
@@ -353,13 +355,14 @@ rule reads one. A character has content's number of notes, the oldest goes first
   |---|---|---|
   | done, by its taker | to the taker | to where they were wanted, whether there is room or not |
   | too late, or given up | back to the giver | *taken* from the giver, from now on |
-  | goods gone: at one of these two, less is left than was fetched | back to the giver | what is left, as above |
+  | goods gone: as it ends so, less is left than was fetched | back to the giver | what is left, as above |
   | giver gone | stays with the giver's goods | the holder's own |
   | nothing left to do: what it is about is gone | back to the giver | as with "too late" |
 
   A job is *done* only by its taker at the place where it is to be done, with all its goods at hand: on them, or in the
-  thing they came with. So this ending moves nothing that lies elsewhere. The other endings find the goods by the job's
-  number wherever they lie, and change only the mark.
+  thing they came with. So this ending moves nothing that lies elsewhere. If some are missing it is refused, and nothing
+  ends. The other endings find the goods by the job's number wherever they lie, and change only the mark. Goods are
+  fetched all at once.
 - **What a job is about can go:** a debt that is paid or sold, a thing that is no more, a person who dies or whose body
   goes. *Doing the job comes first.* Content says for each kind what counts as doing it. The function that takes the
   target away asks of each job about it whether this very thing, done by its taker, was the job. If so it is done, and

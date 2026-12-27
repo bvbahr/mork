@@ -8,8 +8,8 @@ slice/word-of-mouth (marks, deeds) and slice/use-and-ask (what is open to a play
 
 1. **A trader's offer is content, and whoever comes takes it or leaves it.** Persons and players take the same offers
    by the same function.
-2. **One deal has one price.** The price goes by the stock in steps, and a deal ends where the next step begins. So what
-   was shown is what is paid.
+2. **One deal has one price.** The price goes by the stock in steps. A deal is "up to so many at this price", and ends
+   where the next step begins. So what was shown is what is paid.
 3. **A debt is a row with a moment.** Loans, tabs, deposits, rent and wages are three forms of it.
 4. **A job holds its own money.** The fee is set aside as it is written, and money for buying beside it. Every ending is
    one settlement.
@@ -51,6 +51,7 @@ whatever is on the shelf.
 |---|---|
 | `sells` or `buys` | an item |
 | `lot` | how many make one, 1 if nothing is said |
+| `at_once` | how many lots can be asked for in one deal. It is content's, the same for everybody |
 | `steps` | up to eight pairs: from this stock on, this price for a lot. The first is from 0, and prices fall as stock rises |
 | `of` | `taken`: buys what the seller says was taken. Else nothing is said about it |
 | `rule` | who gets it, in the envelope `Dealing` |
@@ -60,18 +61,21 @@ whatever is on the shelf.
 Of several offers for one item and direction the first counts whose rule says yes. So a friend's price is an entry
 above the usual one.
 
-**The stock** is what the trader's stock holders have of the item, together, as the trader knows it: goods with a mark
-they have a word of don't count.
+**The stock** that a price goes by is all that the trader's stock holders have of the item, together, whatever its mark,
+but for what is entrusted. So each deal moves it by exactly what changes hands, and nothing anybody learns moves it.
+*What is sold* is another question: only what the trader takes for their own. The holders of a stock are all different,
+and `money` can't be on offer.
 
-**One deal, one price.** A deal is a number of lots, all at the price of the stock before it. The most in one deal is
-the number of lots whose own prices, one after the other, would all be that one. Whoever wants more makes another deal.
-So nobody has to add up steps, and the price shown for one is the price of each.
+**One deal, one price.** Somebody asks for up to so many lots at a price. The server goes through them one by one, each
+at the price of the stock it finds, and ends before the first that has another price, or for which goods, money, room
+or allowance are wanting. What it has got to is one exchange, and the answer says how many it was. None at all is a
+refusal. So nobody has to add up steps, and nobody is told beforehand how far it would go.
 
 **Nobody can pump money out of a trader.** Where one trader both sells and buys an item, the loader wants the same lot
 for both, and for every stock `s` at which a step begins or ends on either list, `buys(s − lot) ≤ sells(s)`, over every
-pair of such offers. Then selling back what was bought never gains, whatever the order, since each deal moves the stock
-along one line and each stretch of it costs at least what it brings. Two traders with different prices are a living,
-and allowed.
+pair of such offers. Offers for taken goods are among them. Then selling back what was bought never gains, whatever the
+order: each lot moves the stock by one stretch of one line, and that stretch costs at least what it brings. Two traders
+with different prices are a living, and allowed.
 
 **A deal is one exchange:** money one way, up to four legs of goods the other, from the stock holders in their order.
 What a house buys goes into the first of them that has room for all of it. The allowance is counted in the same step,
@@ -80,6 +84,11 @@ and so is the tab, or nothing is.
 **Marks.** What is paid with is the payer's own. A seller names own or taken goods, as slice/word-of-mouth has it. An
 offer without `of` takes either, and nobody says so: what the trader doesn't know they don't learn here. Goods keep
 their mark. Entrusted goods can't be named in a deal.
+
+**By right.** Slice/word-of-mouth calls it a taking when goods leave a closed holder for somebody it isn't open to. A
+deal, a payment out of a chest, and goods fetched for a job do that too, with whoever may give them agreeing. The server
+builds these exchanges itself and calls them *by right*: they are no taking, write no such deed and leave marks as they
+are. No request from a client can say so.
 
 **Allowances.** A row for each key: how much is used, and the moment it was last begun anew. Content says what is
 counted, `money` or `amount`, the most, and when it begins anew: an hour, and the days of the cycle. All offers that
@@ -126,16 +135,21 @@ came from. Either side can be a house.
 
 | Form | Such as | At its moment | Row goes |
 |---|---|---|---|
-| `loan` | a loan, a fine | `due` grows by the instalment, at most to the amount | when the amount is 0 |
+| `loan` | a loan, a fine | `due` grows by the instalment, at most to the amount. After that no moment comes any more | when the amount is 0 |
 | `account` | a tab, savings | the whole amount is due. Or `on_demand`: always all of it, and never late | when the amount is 0 |
-| `standing` | rent, wages | amount and `due` both grow by the instalment | never by paying |
+| `standing` | rent, wages | amount and `due` both grow by the instalment, up to the kind's `most` | never by paying |
 
-- **The moment** is an hour and the days of the cycle, or for a loan so many milliseconds after it began. It is
-  written into the row, and the next one as this one comes. The clock takes every moment up to `to_ms`, one after the
-  other. So each comes once, also with a step of days. A changed content counts from the next on.
-- **Late** is what is still due `late_after_ms` later. That is written once for each moment, as a deed of content's kind
-  by the debtor to the creditor. The loader wants `late_after_ms` below the shortest gap between two moments. `late`
-  stands until nothing is due.
+- **The moment** is an hour and the days of the cycle. A loan can instead have `first_after_ms` from its beginning and
+  `every_ms` from the moment before, both at least 1. It is written into the row, and the next one as this one comes.
+  The clock takes every moment up to `to_ms`, one after the other. So each comes once, also with a step of days. A
+  changed content counts from the next on.
+- **Late** is what is still due `late_after_ms` later. The row has that moment too, written as something falls due. When
+  it comes it is struck out, whether or not anything is due. If something is, a deed of content's kind is written, by
+  the debtor to the creditor. The loader wants `late_after_ms` to be at least 1 and below the shortest gap between two
+  moments. `late` stands until nothing is due.
+- **How much one can owe.** Accounts and standing debts have a `most`. What would go on an account beyond it is refused.
+  What a standing debt would grow beyond it is not owed, and the stats count it. A loan is as large as content's offer,
+  and a sale whose sum wouldn't fit the field is refused.
 - **There is no interest.** Whoever lends says what is given and what is owed: 10 for 12. A sum that grows by itself can
   be a standing debt.
 - **One account** for a pair and kind: the second time adds to it. Of loans a pair can have several, unless the lender's
@@ -144,20 +158,21 @@ came from. Either side can be a house.
 **What traders do with debts** is in their list too, with a rule each: `lends` (kind, gives, owes), `keeps` (an
 `on_demand` account that somebody puts money into), `collects` (kinds one can pay there), and `sells_debts`: late ones
 of a kind, for how many hundredths of the amount, what kind they become and how many hundredths of the amount are owed
-then, both rounded up.
+then, both rounded up. What is sold is a loan or a tab, and *it becomes a loan*, so it never meets an account that the
+buyer has with the debtor already. The debtor can't buy their own.
 
 - **Lending** is one step: the money goes over and the row is written. If the debts' table is full, neither.
-- **Paying** is one step: money from debtor to creditor, `amount` and `due` go down. One can pay more than is due and
-  never more than is owed. It is done with the creditor or their keeper at the same spot, or met. A house takes money
-  only while its trader is open.
+- **Paying** is one step: money from debtor to creditor, and `amount` goes down by it, and `due` by the same or to 0.
+  One can pay more than is due and never more than is owed. It is done with the creditor or their keeper at the same
+  spot, or met. A house takes money only while its trader is open.
 - **Drawing out** is paying from the other side: the creditor asks, and the house's chest pays. If it has less than was
   asked for, nothing is paid, the stop fails with its deed, and a player is told so: it is their money.
 - **Being asked.** Whoever comes to `collect` finds the debtor. One run by rules pays what they carry of their own, up
   to what is due. A player is told by a line and pays or doesn't. So a debtor who doesn't want to pay has to keep out of
   the way, or their money elsewhere, which are errands.
 - **A sale** is one step: the price goes over, the old row goes, and the new one is written into its place with a new
-  number, all of it due after the new kind's time. So the table needs no room for it. What was about the old row deals
-  with that (see "Jobs").
+  number, with the new kind's instalments and moments. So the table needs no room for it. What was about the old row
+  deals with that (see "Jobs").
 
 **What asks.** Two more, for slice/reasons' list: `due` as something falls due, for the debtor, and `late` for both
 sides. For a house it is its keeper. The row has one debt for each, the largest of what came, and only that one is read:
@@ -175,9 +190,14 @@ wherever they are. All else about debts happens with both there, or with a job's
 | About | Doing it | What can take the target away |
 |---|---|---|
 | `goods` | all of them are handed in where they were wanted | nothing: their loss has an ending of its own |
-| `debt` | all that is due of it is paid *to the taker* | paid otherwise, sold, a side gone |
+| `debt` | the last of what is due is paid *through the taker* | paid otherwise, sold, a side gone |
 | `person` | the taker meets them, and tells them the deed the job came from if there is one | they are gone |
 | `thing` | the taker's step or stop gives it the look the kind names | anybody else does, or it is no more |
+
+**Through the taker** means that the debtor pays while the taker stands there and asks for it. It is one payment by
+right, from the debtor to the creditor, wherever that one is. The taker never holds the money, as nobody could say
+whose it was if they were robbed. A part goes to the creditor too, and the job stands. Only when nothing is due any more
+is it done, and the fee is paid once and whole.
 
 **Four stages:** *written*, *hung*, *taken*, and for goods *fetched*. A row that has ended is gone.
 
@@ -190,10 +210,19 @@ carry the house's money, and nobody reads a job before it hangs. One that never 
 **Money for buying.** A `goods` job says where the goods come from:
 - *a holder of the giver's:* the taker is given them there
 - *a trader:* the job buys them, at the offer the giver's rule would get. For that the kind has an `outlay`, the most it
-  may cost, set aside with the fee. If the goods are dearer that day they can't be fetched.
+  may cost, set aside with the fee. All lots are bought in one exchange, each at the price of the stock it finds, and
+  the loader wants the job's amount to be whole lots. If that is dearer than the outlay, or the trader hasn't as many,
+  nothing is fetched.
 
 A job then holds two rows of money. The fee has the mark own, the outlay the mark entrusted for this job. So they are
-never one stack, and each ending hands over whole rows.
+never one stack.
+
+**Entrusted rows are rows like any other.** Each counts against the stacks' ordinary line, for the exchange, a join and
+the loader, and none ever gives way. The room for marks is for *taken* only. So the exchange that writes a job asks for
+two rows, and is refused without them.
+
+**A settlement of a job** is slice/goods' with a narrower choice: the rows of one holder *with one mark*, to one
+receiver, with the mark they have from then on. Fee, outlay and goods are one such call each.
 
 **Hung.** Whoever stands at the board may take it, one. Persons weigh what hangs there by the envelope `Choosing`, a
 whole number each: `job.fee`, `job.distance_m`, `job.minutes_left`, `job.kind`, `them.regard` for the giver, and their
@@ -203,7 +232,8 @@ own numbers and goods. The largest above 0, of equal ones the lowest number. Con
 **Two for one job:** the first in the order of the tick has it. The other sees it gone, and is told that somebody was
 faster if it still hung when their screen showed it.
 
-**Fetched** is all of it or nothing, in one exchange, and the goods get the mark *entrusted for this job*. So a kind's
+**Fetched** is all of it or nothing, in one exchange by right, and the goods get the mark *entrusted for this job*, in
+place of any they had. As with a taking, goods remember one thing and nothing before it. So a kind's
 amount must be something a person can carry. Several trips are several jobs.
 
 **Doing it** for goods asks for all of them at hand, on the taker who stands where they are wanted. If some are missing
@@ -223,7 +253,8 @@ late, after everybody who could still do it on that millisecond has tried.
 
 - All are settlements, so they need no row, no room and no larger amount. "The giver" is a house's chest, or the person,
   wherever they are, or their body.
-- The goods are found by the mark, over the whole table. That is one pass over 4,600 rows, for each ending.
+- The outlay goes back as the giver's own. The goods are found by the mark, over the whole table but for what the job
+  itself holds. That is one pass over 4,600 rows, for each ending.
 - A mark *taken* that comes about here counts against the room for such marks like any other, and the earliest gives
   way.
 - *Nothing left to do* is asked by every function that takes a target away: a debt paid or sold, a look given, a person
@@ -237,8 +268,8 @@ the ending and nothing behind it. This is the one thing in the game that somebod
 The other way is a person who carries a sack for a day to somebody long gone. A player would take that for a fault.
 
 **Entrusted goods** can be put down in anything the taker can open, and taken up again. The exchange takes such legs
-from nobody but the taker, and gives them to nobody else. Rows of them count against the stacks' line like a holder's
-own, and an exchange that needs one more can be refused for it, which only ever meets the taker. If somebody else takes
+from nobody but the taker, and gives them to nobody else. If putting some down
+needs a row more and there is none, that is refused, which only ever meets the taker. If somebody else takes
 them it is a taking like any, with one difference: the mark names the giver and not the owner of the chest. They no
 longer count as entrusted, so the job can't be done with them any more.
 
@@ -258,13 +289,14 @@ person is an open trader, or the player owes them, or has a job to collect from 
 
 | Page | A row | What one can do |
 |---|---|---|
-| trade | item, sells or buys, lot, price, the most in one deal, whether it can go on a tab | `buy`, `sell` with how many lots, the price shown, own or taken, tab or not |
+| trade | item, sells or buys, lot, price, `at_once`, whether it can go on a tab | `buy`, `sell` with up to how many lots, the price shown, own or taken, tab or not |
 | accounts | a debt between the player and them or their house: kind, amount, due, when it falls due; what they lend and keep; debts for sale | `pay`, `draw_out`, `put_in`, `borrow`, `buy_debt`; `collect` for a job |
 
 **A board** is a thing that opens, with a page of what hangs there, 8 rows: the kind's title, what and how many, from,
 to, how far, the fee, until when. `take_job` names the job and its fee.
 
-**What the player has in hand** is always there, as the notes are: their jobs, with what is to be done next, where, and
+**What the player has in hand** is one more thing that can be opened, from anywhere, as the notes are. Until it is, the
+client has nothing of it, also after a rejoin: their jobs, with what is to be done next, where, and
 until when, and what they owe and are owed, as last known. `fetch`, `hand_in`, `give_up`. The first two ask that the
 holder is in reach and in sight, by slice/use-and-ask's checks, and for a trader's goods that the trader is open. If not
 the answer is `not_here`. That is no secret, as the job says where. `hand_in` needs no right to look into the holder.
@@ -272,7 +304,8 @@ the answer is `not_here`. That is no secret, as the job says where. `hand_in` ne
 **Refusals.** First the four checks and `nothing`. Then `changed`, if price, fee, or what is due isn't as shown. Then
 what is the player's own: too little money, no room, too many jobs, somebody was faster. Whatever is the trader's is one
 refusal, `wont`: no room, no money, enough bought for this time, no credit. An offer to sell without a lot in stock
-isn't in the list. So the stock is never told, and the price is, which is what it is for.
+isn't in the list. So the stock is never told, and the price is, which is what it is for. Who buys a shelf empty knows
+that it is, as anybody would.
 
 **A client that hasn't opened one** has nothing about jobs, prices or debts. All of it is worked out and compared as
 slice/use-and-ask does, what the player may see first.
@@ -325,10 +358,12 @@ All in `society.json`:
 A job's row has its item, amount, from, to and fee as agreed. So all of a kind but its key and what it is about can
 change under a save.
 
-The loader also refuses, by file, key and place: money with a size, steps that don't fall, a pump, a trader with a
-`deals` step and nothing on offer, a stock holder of another owner, a post named by two, a house without a post, a job
-whose goods can't lie where they are wanted, one whose amount a person with nothing on them can't carry, one whose
-trader sells no such item, and an errand that hangs a kind it hasn't written before.
+The loader also refuses, by file, key and place: money with a size, money on offer, a stock with a holder named twice,
+steps that don't fall, a pump, a sale that becomes no loan, an account or a standing debt without a `most`, a job's
+amount that isn't whole lots, a trader with a `deals` step and nothing on offer, a stock holder of another owner, a post
+named by two, a house without a post, a job whose goods can't lie where they are wanted, one whose amount a person with
+nothing on them can't carry, one whose trader sells no such item, and an errand that hangs a kind it hasn't written
+before.
 
 ## The save, and how large
 
@@ -373,12 +408,16 @@ No heap, as everything has its room from the start.
 - **Two accounts.** After every draw of a random run the book's balance, slice/goods' account of who has what, and a
   second one of who owes whom, kept by the test from the calls alone.
 - **The pump:** 10,000 random pairs of lists that the loader takes. For each a search over all orders of deals up to a
-  stock of 40 finds no gain. The same search finds one in each of a table of lists that it refuses.
+  stock of 40, with own and taken goods and marks that join, finds no gain. The same search finds one in each of a table
+  of lists that it refuses.
 - **A job's life,** each stage crossed with: a restart, a rejoin, the taker's `give_up`, its time over on the same
   millisecond, its target gone on the same millisecond by the taker and by another. The fee ends with exactly one side.
 - **Each ending** with the stacks' table full, marks full, and giver, taker and destination over their limit.
 - **Two jobs** with the same goods, giver and taker, one done and one lapsed, a part stolen in between.
 - **One job and two takers** on one tick, in both orders: persons, players, and one of each.
+- **Marks at full tables:** a job's two rows of money with the room for marks used up, at writing, a join, a load and
+  each ending. A deal, a payment and a fetch out of a closed holder write no taking.
+- **A debt collected** in two parts by a job's taker: the creditor has all of it, the fee came once, with the second.
 - **Due once:** a debt of each form over three cycles, by ticks, by hours and in one step, with a restart on the moment
   and one before and after it. The rows are the same.
 - **A house** whose keeper loses the post between the view and the deal, on the tick: `nothing`, and nothing moved. With
@@ -386,7 +425,8 @@ No heap, as everything has its room from the start.
 - **An allowance** over two traders and both ways of filling it, up to the last lot, over a restart at its moment.
 - **A pair of runs,** one with the shelf emptied: only that one has a job, and its shelf is full again in time.
 - **What a client gets:** the recorded messages of a session that opens nothing have no job, price or debt. In a pair of
-  runs that differ in a trader's money, room or allowance, all messages up to the refusal are the same.
+  runs that differ in a trader's stock within one step, money, room or allowance, all messages up to the deal are the
+  same.
 - **Hunger:** a person and a character with the same numbers and goods have the same after ten days, and carry the same.
 - **The scripted player** on the real server: takes a job, buys, hands in, sells, borrows and pays back, up to a set
   sum, with a rejoin and a restart on the way.
@@ -411,11 +451,12 @@ Each is one merge that builds and passes, and brings its own part of the save.
 
 ## What it asks of others
 
-- *Slice/word-of-mouth:* the mark of a taking names the giver where the goods were entrusted. Its "no refusal comes from
-  a mark" is said of *taken*.
+- *Slice/word-of-mouth:* the mark of a taking names the giver where the goods were entrusted. An exchange by right is no
+  taking. Its "no refusal comes from a mark" is said of *taken*, and so is the room for marks.
 - *Slice/reasons:* the new asks, stops and names. The loader's sum of an envelope's names counts them.
 - *Slice/use-and-ask:* the pages of a person's view, and what is in hand beside the notes.
-- *Slice/goods:* a job as a kind of holder without a limit, and `person_room` by hundredths for each person.
+- *Slice/goods:* a job as a kind of holder without a limit, a settlement of the rows with one mark, and `person_room` by
+  hundredths for each person.
 - *The milestone's page:* jobs are written where the money is and then hung; goods are fetched all at once; money for
   buying is set aside too; at the handing in nothing ends for want of goods.
 
