@@ -2761,6 +2761,9 @@ mod states;
 use states::Stepped;
 
 #[cfg(test)]
+mod arms_length;
+
+#[cfg(test)]
 mod doorway;
 
 #[cfg(test)]

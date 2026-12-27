@@ -1163,6 +1163,32 @@ fn hunted_past_join_radius_folds_into_new_line_roaming_about_old_home() {
 }
 
 #[test]
+fn the_lit_horde_bench_s_ground_clears_what_is_under_it_and_is_flat_about_its_horde() {
+    let folder = mork_test_support::content::compiled("trial-horde-d256-night-lit");
+    let shared = SharedContent::load(&folder).expect("the bench's shared content");
+    let local = ServerLocal::load(&folder, &shared).expect("the bench's server content");
+    let config = local.server.config();
+    let stepped = shared.worldgen().stepped;
+
+    let (max_building_top, building_needed, max_solid_y, solid_needed, solid_at) =
+        measure_stepped_clearance(shared.worldgen(), &shared.table(), config.world.terrain_seed);
+    let lowest_floor = building_needed.max(solid_needed);
+    assert!(
+        stepped.floor >= lowest_floor,
+        "floor {} is under {lowest_floor}, the lowest over buildings to {max_building_top} and land to {max_solid_y} at \
+         {solid_at:?}",
+        stepped.floor
+    );
+
+    // The horde and its player stand on the flat square's one height, with two metres to spare about them.
+    let spare = 4;
+    let flat = |x: i32, z: i32| (x - stepped.flat_x).abs().max((z - stepped.flat_z).abs()) + spare < stepped.flat_reach;
+    assert!(flat(config.players.spawn_x, config.players.spawn_z), "the player's spawn");
+    assert_eq!(local.mob_spawns.len(), 248);
+    assert!(local.mob_spawns.iter().all(|spawn| flat(spawn.x, spawn.z)), "a zombie's");
+}
+
+#[test]
 fn demo_hordes_layout_covers_roam_and_followers_and_excludes_scattered_trips() {
     assert_demo_layout("demo-hordes", (30.0, 60.0), 150.0, 1);
 }

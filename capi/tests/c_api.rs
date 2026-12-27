@@ -2524,6 +2524,76 @@ fn a_crowd_walking_over_steps_stands_on_them_in_every_frame() {
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
+/// The actors of a session are drawn nearest the camera first within each kind and level, two as near by their slots.
+#[test]
+fn a_core_draws_a_session_s_actors_nearest_the_camera_first() {
+    let pairs = drawn_pairs();
+    assert!(pairs.iter().all(|rows| rows.is_sorted_by(|a, b| a < b)), "by distance, then slot: {pairs:?}");
+    let by_slot = |rows: &Vec<(f32, u32)>| rows.is_sorted_by_key(|&(_, slot)| slot);
+    assert!(!pairs.iter().all(by_slot), "the slots' order is another for this crowd");
+}
+
+/// How far from the camera, in metres squared, and in which slot each actor stands of a crowd of 64 of one kind that a
+/// core drew once, row by row for each kind and level.
+fn drawn_pairs() -> Vec<Vec<(f32, u32)>> {
+    let (content, assets) = (content_dir(), assets_dir());
+    let server = StubServer::start();
+    let process_block = Block::new();
+    let player = Player::new();
+    let config = MorkConfig { player_dir: player.dir.as_ptr(), ..config() };
+    let (result, core) = init(process_block.0, process_block.1.size(), &raw const config);
+    assert_eq!(result, MorkResult::Ok);
+    let identity = seed(core, &content).expect("the test content is seeded");
+    let (result, measured, _, why) = measure(core, identity, &content, assets.as_ptr());
+    assert_eq!(result, MorkResult::Ok, "{why}");
+    let content_block = Block::of(&measured);
+    // SAFETY: the handle is live; the block is valid for its whole size, and the strings are NUL-terminated.
+    let loaded = unsafe {
+        mork_core_content_load(
+            core,
+            content_block.0.cast(),
+            measured.bytes,
+            identity,
+            content.as_ptr(),
+            assets.as_ptr(),
+            null_mut(),
+            null_mut(),
+            0,
+        )
+    };
+    assert_eq!(loaded, MorkResult::Ok);
+    server.join(core);
+    let tuned = MorkSessionTuning { actors: 64, ..tuning() };
+    let session = Block::of(&session_plan(core, Some(&tuned), Some(&LIMITS)).expect("a session that fits").footprint);
+    // SAFETY: the handle is live; the block is valid for its whole size.
+    assert_eq!(unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size()) }, MorkResult::Ok);
+    let at = MorkPosition { chunk: [0, 2, 0], offset: [4.0, 0.0, 4.0] };
+    let mut side = 0.0_f32;
+    let mut view = MaybeUninit::<MorkActorsView>::uninit();
+    // SAFETY: the handle is live; the pointers are references or valid for a write, and the view's arrays hold `rows`
+    // entries, and a range for each kind and level, until the next actor call, before which they are copied out.
+    let pairs = unsafe {
+        assert_eq!(mork_core_crowd_stand(core, 64, 0, &raw const at, &raw mut side), MorkResult::Ok);
+        // From the grid's middle, so that the slots, which fill it from its corner, are not in the distance's order.
+        let camera = at.moved([side / 2.0, 1.6, side / 2.0]).expect("in the world");
+        assert_eq!(mork_core_actors_pump(core, 1.0 / 60.0, &raw const camera, null()), MorkResult::Ok);
+        assert_eq!(mork_core_actors_view(core, view.as_mut_ptr()), MorkResult::Ok);
+        let view = view.assume_init();
+        assert_eq!(view.rows, 64);
+        let placements = std::slice::from_raw_parts(view.placements, view.rows as usize);
+        let handles = std::slice::from_raw_parts(view.handles, view.rows as usize);
+        let ranges = std::slice::from_raw_parts(view.ranges, (view.kind_count * view.level_count) as usize);
+        let away = |row: usize| placements[row].offset.iter().map(|metres| metres * metres).sum::<f32>();
+        ranges
+            .iter()
+            .map(|range| range.first_row as usize..(range.first_row + range.rows) as usize)
+            .map(|rows| rows.map(|row| (away(row), handles[row].slot)).collect())
+            .collect()
+    };
+    assert_eq!(shutdown(core), MorkResult::Ok);
+    pairs
+}
+
 /// Pumps ten seconds of the crowd of 64 standing from `at`, and holds each frame's actors to `ground`.
 fn walks_on_the_ground(core: *mut MorkCore, at: &MorkPosition, ground: &MorkSteppedGround) {
     let (mut low, mut high, mut steps) = (0, 0, 0);

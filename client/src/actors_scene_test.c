@@ -97,6 +97,10 @@ static struct {
     uint32_t shade_calls;
     uint32_t shade_return_used;
     uint32_t shade_return_walked;
+    /* What mork_core_told_near_own answers. */
+    uint32_t told_near_own;
+    /* How many of the pumped rows, from the last, stand behind the eye. */
+    uint32_t behind;
 } core;
 
 static uint32_t make(ResourceKind kind, size_t bytes, int width, int height)
@@ -399,7 +403,7 @@ MorkResult mork_core_actor_mesh(struct MorkCore *handle, uint32_t kind, uint32_t
     return MorkResult_Ok;
 }
 
-/* A row of each kind at its level 0, ahead of the eye. */
+/* A row of each kind at its level 0, ahead of the eye but for the last `core.behind`. */
 MorkResult mork_core_actors_view(struct MorkCore *handle, MorkActorsView *out)
 {
     (void)handle;
@@ -424,7 +428,7 @@ MorkResult mork_core_actors_view(struct MorkCore *handle, MorkActorsView *out)
             float *transform = &core.palette[(size_t)row * row_floats + (size_t)bone * MORK_FLOATS_PER_BONE];
             transform[0] = transform[5] = transform[10] = 1.0f;
         }
-        core.placements[row] = (MorkPlacement){ .offset = { 0, 0, 10 } };
+        core.placements[row] = (MorkPlacement){ .offset = { 0, 0, row + core.behind < rows ? 10 : -10 } };
         core.ranges[(size_t)row * levels_of(core.held)] = (MorkKindRange){ .first_row = row, .rows = 1 };
     }
     *out = (MorkActorsView){ .capacity = core.slots,
@@ -480,6 +484,15 @@ MorkResult mork_core_near_crowd_beamed(struct MorkCore *handle, const MorkPositi
     (void)rows;
     *out = 0;
     *out_left_out = 0;
+    return MorkResult_Ok;
+}
+
+MorkResult mork_core_told_near_own(struct MorkCore *handle, float metres, uint32_t *out)
+{
+    (void)handle;
+    /* The server's test of the bench's horde (server/src/sim/arms_length.rs) holds it to the same 3 m. */
+    check(metres == 3.0f, "the actors that arrived are asked for within %g m, not 3", (double)metres);
+    *out = core.told_near_own;
     return MorkResult_Ok;
 }
 
@@ -808,6 +821,64 @@ static void shades_upload_only_when_beams_are_live_and_zero_headers_when_core_re
     close_window(&window);
 }
 
+/* A horde has arrived once nine in ten of the drawn actors but the player's own have come. */
+static void a_horde_has_arrived_with_nine_in_ten_come(void)
+{
+    check(!actors_scene_arrived(223, 249) && actors_scene_arrived(224, 249), "of 248, 224 are nine in ten");
+    check(!actors_scene_arrived(0, 0) && !actors_scene_arrived(0, 1), "nobody has not arrived");
+}
+
+/* The window's report says the fewest and the most of the horde that had come to the player over its frames, and not
+   the last frame's alone. */
+static void a_window_holds_the_fewest_and_the_most_that_arrived(void)
+{
+    static const uint32_t ARRIVED[] = { 7, 3, 12, 9 };
+    memset(&gpu, 0, sizeof gpu);
+    Window window = {};
+    if (check(join(&window, &FIRST, 5) && frame(&window), "the join plays")) {
+        for (size_t i = 0; i < sizeof ARRIVED / sizeof *ARRIVED; i++) {
+            core.told_near_own = ARRIVED[i];
+            check(frame(&window) && actors_scene_window_frame(&window.scene, &(MorkPosition){}), "frame %zu plays", i);
+        }
+        check(window.scene.window_arrived.fewest == 3 && window.scene.window_arrived.most == 12,
+              "%llu to %llu arrived, not 3 to 12", (unsigned long long)window.scene.window_arrived.fewest,
+              (unsigned long long)window.scene.window_arrived.most);
+        core.told_near_own = 0;
+        check(frame(&window) && actors_scene_window_frame(&window.scene, &(MorkPosition){}), "the last frame plays");
+        check(window.scene.window_arrived_frames == 4, "%llu frames with the horde arrived, not 4 of 5",
+              (unsigned long long)window.scene.window_arrived_frames);
+    }
+    core.told_near_own = 0;
+    close_window(&window);
+}
+
+/* The window's vertices and triangles are those of the actors submitted, the fewest and the most over its frames: with
+   one of the two kinds behind the eye, the other's mesh alone. */
+static void a_window_holds_the_fewest_and_the_most_vertices_and_triangles_submitted(void)
+{
+    static const uint32_t BEHIND[] = { 0, 1, 0 };
+    memset(&gpu, 0, sizeof gpu);
+    Window window = {};
+    if (check(join(&window, &FIRST, 5) && frame(&window), "the join plays")) {
+        for (size_t i = 0; i < sizeof BEHIND / sizeof *BEHIND; i++) {
+            core.behind = BEHIND[i];
+            check(frame(&window) && actors_scene_window_frame(&window.scene, &(MorkPosition){}), "frame %zu plays", i);
+        }
+        const ActorsScene *scene = &window.scene;
+        check(scene->window_submitted.fewest == 1 && scene->window_submitted.most == 2, "%llu to %llu submitted",
+              (unsigned long long)scene->window_submitted.fewest, (unsigned long long)scene->window_submitted.most);
+        check(scene->window_vertices.fewest == VERTICES && scene->window_vertices.most == UINT64_C(2) * VERTICES,
+              "%llu to %llu vertices", (unsigned long long)scene->window_vertices.fewest,
+              (unsigned long long)scene->window_vertices.most);
+        check(scene->window_triangles.fewest == FIRST.indices[0] / 3
+                  && scene->window_triangles.most == (FIRST.indices[0] + FIRST.indices[1]) / 3,
+              "%llu to %llu triangles", (unsigned long long)scene->window_triangles.fewest,
+              (unsigned long long)scene->window_triangles.most);
+    }
+    core.behind = 0;
+    close_window(&window);
+}
+
 void actors_scene_checks(void)
 {
     a_join_of_other_content_or_slots_draws_that_server_s_actors();
@@ -816,4 +887,7 @@ void actors_scene_checks(void)
     a_join_that_fails_half_way_can_be_made_again();
     an_earlier_error_does_not_fail_a_join();
     shades_upload_only_when_beams_are_live_and_zero_headers_when_core_returns_none();
+    a_horde_has_arrived_with_nine_in_ten_come();
+    a_window_holds_the_fewest_and_the_most_that_arrived();
+    a_window_holds_the_fewest_and_the_most_vertices_and_triangles_submitted();
 }

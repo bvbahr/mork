@@ -20,11 +20,11 @@ interface Viewpoint {
   target_m: number[];
 }
 
-// The base set with `changes` laid over it, held on the one measured viewpoint `viewpoint`.
-function trialSet(viewpoint: Viewpoint, changes: Changes<typeof base>) {
+// `source` (the base set by default) with `changes` laid over it, held on the one measured viewpoint `viewpoint`.
+export function trialSet(viewpoint: Viewpoint, changes: Changes<typeof base> = {}, source: typeof base = base) {
   // Not written inline: the base's viewpoints have no `measure`, which a literal's excess check would refuse.
   const measured = { ...viewpoint, hold_ms: 1500, measure };
-  return change(change(base, { 'view.json': { camera: { viewpoints: [measured] } } }), changes);
+  return change(change(source, { 'view.json': { camera: { viewpoints: [measured] } } }), changes);
 }
 
 // The actors trial: the crowd stands on its grid from the visit's centre chunk's corner, all of one kind, the

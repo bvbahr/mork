@@ -110,7 +110,9 @@ pub struct MorkKindRange {
 /// transform from rest to posed in the actor's frame (r0 r1 r2 tx, r3 r4 r5 ty, r6 r7 r8 tz); it wields
 /// the item `wielded[r]`, a number among the items content's, 0 for an empty hand, and is drawn by the
 /// light `lights[r]`. The rows are ordered by kind, then by the level of the kind's mesh the actor is drawn at, which
-/// its distance from the camera picks (`Rigs::level_at`): each (kind, level) pair is one instanced draw.
+/// its distance from the camera picks (`Rigs::level_at`): each (kind, level) pair is one instanced draw. Within a pair
+/// they are nearest the camera first, two as near by their slots, so that the depth test spares the GPU the pixels of
+/// those that stand behind.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct MorkActorsView {
@@ -290,6 +292,20 @@ const MOB_TURN_STRAIGHT_SNAP: f64 = 0.5 * PI / 180.0;
 struct Slot {
     generation: u32,
     actor: Option<Actor>,
+}
+
+/// A live actor's slot, and how far from the camera it stands as of the last pump, in metres squared.
+#[derive(Clone, Copy, Debug, Default)]
+struct Placed {
+    away: f32,
+    slot: u32,
+}
+
+/// `live` in the order a pump goes over it: nearest the camera first, two as near by their slots. In place, so it
+/// allocates nothing.
+fn in_draw_order(live: &mut [Placed]) -> &[Placed] {
+    live.sort_unstable_by(|a, b| a.away.total_cmp(&b.away).then(a.slot.cmp(&b.slot)));
+    live
 }
 
 /// `angle` wrapped into [-PI, PI).
@@ -631,6 +647,8 @@ pub struct Table<'a> {
     schedule: usize,
     /// How many far actors hold each phase.
     phase_counts: [u32; MAX_ACTOR_POSE_EVERY as usize],
+    /// The live actors in the order a pump goes over them to write its rows (`in_draw_order`).
+    order: &'a mut [Placed],
     rows: usize,
     row_floats: usize,
     palette: &'a mut [f32],
@@ -700,6 +718,7 @@ impl<'a> Table<'a> {
             pumps: 0,
             schedule: 0,
             phase_counts: [0; MAX_ACTOR_POSE_EVERY as usize],
+            order: arena.slice(rows, Placed::default())?,
             rows: 0,
             row_floats,
             palette: arena.slice(rows * row_floats, 0.0)?,
@@ -969,6 +988,7 @@ impl<'a> Table<'a> {
         let seen_from = first_person
             .map(|FirstPerson { actor, eye }| self.actor(actor).map(|_| (actor.slot as usize, eye)))
             .transpose()?;
+        let mut live = 0;
         for (slot, entry) in self.slots.iter_mut().enumerate() {
             let Some(actor) = entry.actor.as_mut() else { continue };
             let eye = seen_from.filter(|(at, _)| *at == slot).map(|(_, eye)| eye);
@@ -990,7 +1010,10 @@ impl<'a> Table<'a> {
             // Whatever it was last drawn as is its own to pose again once it is far: not a held pose from before a
             // pump it was near or seen from its own eyes in.
             actor.held &= actor.far;
+            self.order[live] = Placed { away: offset.iter().map(|metres| metres * metres).sum(), slot: slot as u32 };
+            live += 1;
         }
+        let order = in_draw_order(&mut self.order[..live]);
         // The phases of those that left are free before any is given, whichever slots leave and arrive together.
         for actor in self.slots.iter_mut().filter_map(|entry| entry.actor.as_mut()) {
             if actor.far && actor.phase.is_none() {
@@ -1008,7 +1031,8 @@ impl<'a> Table<'a> {
             let (kind, first_row) = (&rigs.kinds[index], row);
             let xforms = &mut self.xforms[..kind.figure.body().bones.len()];
             let floats = xforms.len() * FLOATS_PER_BONE;
-            for (slot, entry) in self.slots.iter_mut().enumerate() {
+            for slot in order.iter().map(|placed| placed.slot as usize) {
+                let entry = &mut self.slots[slot];
                 let generation = entry.generation;
                 let Some(actor) = entry.actor.as_mut().filter(|actor| (actor.kind, actor.level) == (index, level))
                 else {

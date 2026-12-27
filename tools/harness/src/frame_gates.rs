@@ -264,25 +264,65 @@ fn spread<'a>(report: &'a ClientReport, prefix: &str) -> Result<Option<Spread<'a
 /// horde lights about half of it, and one beside it next to none.
 const LIT_PART: u64 = 4;
 
-/// What a run of a lit crowd must show besides `framed`: that in every frame of the window a beam lit at least a
-/// quarter of the framing's nearest band, as the client counted from the actors it drew and the beam's drawn box, and
-/// that it submitted every one of those lit.
-pub fn lit(report: &ClientReport, framing: &Framing) -> Result<(), String> {
+/// That in every frame of the window a beam lit at least `least` nearest-level actors, and the renderer submitted
+/// every one of those lit.
+fn beamed_window(report: &ClientReport, least: u64, nearest_band: Option<u64>) -> Result<(), String> {
     let (fewest, most, _) =
         spread(report, "actors: window beamed ")?.ok_or("the client reported no `actors: window beamed` line")?;
-    let near = framing.levels[0];
-    let least = near.div_ceil(LIT_PART);
     if fewest < least {
-        return Err(format!(
-            "a beam lit {fewest} to {most} of the crowd drawn nearest in a frame, not at least {least} of the nearest \
-             band's {near}"
-        ));
+        return Err(match nearest_band {
+            Some(near) => format!(
+                "a beam lit {fewest} to {most} of the crowd drawn nearest in a frame, not at least {least} of the \
+                 nearest band's {near}"
+            ),
+            None => {
+                format!("a beam lit {fewest} to {most} of the actors drawn nearest in a frame, not at least {least}")
+            }
+        });
     }
     none_left_out(
         report,
         "actors: window beamed-left-out ",
         "lit actors too few in a frame: a beam lights their middle in the nearest band",
     )
+}
+
+/// What a run of a lit crowd must show besides `framed`: that in every frame of the window a beam lit at least a
+/// quarter of the framing's nearest band, as the client counted from the actors it drew and the beam's drawn box, and
+/// that it submitted every one of those lit.
+pub fn lit(report: &ClientReport, framing: &Framing) -> Result<(), String> {
+    let near = framing.levels[0];
+    beamed_window(report, near.div_ceil(LIT_PART), Some(near))
+}
+
+/// What part of the window's frames the horde must have arrived in, a tenth: so many cannot all fall outside p99, which
+/// leaves out a hundredth.
+const ARRIVED_PART: u64 = 10;
+
+/// What a run of a lit server-told horde must show: `drawn` for all `expected` actors, and that in every frame of the
+/// window a beam lit at least `least_beamed` nearest-level actors with none of those lit left out, and that in a tenth
+/// of its frames nine in ten of the horde had come to the player, as the client counted: a horde still on its way is
+/// not the picture measured.
+pub fn drawn_lit(report: &ClientReport, expected: u64, least_beamed: u64) -> Result<(), String> {
+    drawn(report, expected)?;
+    beamed_window(report, least_beamed, None)?;
+    let (_, most, with) =
+        spread(report, "actors: window arrived ")?.ok_or("the client reported no `actors: window arrived` line")?;
+    let ["with", "9", "in", "10", "over", frames, "frames"] = with[..] else {
+        return Err(unreadable(&with.join(" ")));
+    };
+    let frames: u64 = frames.parse().map_err(|_| unreadable(frames))?;
+    let Some(WindowReport::Opened(window)) = &report.window else {
+        return Err("the client reported no measured window".to_owned());
+    };
+    let least = window.frames.div_ceil(ARRIVED_PART);
+    if frames < least {
+        return Err(format!(
+            "nine in ten of the horde had come to the player in {frames} frames, not at least {least} (at most {most} \
+             in one)"
+        ));
+    }
+    Ok(())
 }
 
 /// What a run of a framed crowd must show: that the client counted its actors in every frame of its measured window,
@@ -604,6 +644,46 @@ mod tests {
             lit(&ClientReport::default(), &framing),
             Err("the client reported no `actors: window beamed` line".to_owned())
         );
+    }
+
+    #[test]
+    fn the_drawn_lit_gate_wants_all_told_drawn_enough_beamed_in_every_frame_and_the_horde_arrived_in_a_tenth() {
+        // `drawn_lit` of a client that drew all 249 and reported these lines besides.
+        let judged = |lines: &[&str]| {
+            let drawn = [
+                "actors: 249 drawn, 0 vertices, 0 triangles, 2 draws, 0 bones",
+                "actors: window drawn 249 to 249 over 1200 frames",
+                "actors: window left out 0 to 0",
+            ];
+            let report = ClientReport {
+                actors: drawn.iter().chain(lines).map(|&line| line.to_owned()).collect(),
+                window: Some(WindowReport::Opened(Window { frames: 1200, ..Window::default() })),
+                ..ClientReport::default()
+            };
+            drawn_lit(&report, 249, 32)
+        };
+        let (beamed, none_out) = ("actors: window beamed 32 to 90", "actors: window beamed-left-out 0 to 0");
+        let arrived = "actors: window arrived 0 to 230 with 9 in 10 over 120 frames";
+        assert_eq!(judged(&[beamed, none_out, arrived]), Ok(()));
+        assert_eq!(
+            judged(&["actors: window beamed 31 to 90", none_out, arrived]),
+            Err("a beam lit 31 to 90 of the actors drawn nearest in a frame, not at least 32".to_owned())
+        );
+        assert_eq!(
+            judged(&[beamed, "actors: window beamed-left-out 0 to 1", arrived]),
+            Err("the client submitted 1 lit actors too few in a frame: a beam lights their middle in the nearest band"
+                .to_owned())
+        );
+        assert_eq!(
+            judged(&[beamed, none_out, "actors: window arrived 0 to 230 with 9 in 10 over 119 frames"]),
+            Err("nine in ten of the horde had come to the player in 119 frames, not at least 120 (at most 230 in one)"
+                .to_owned())
+        );
+        assert_eq!(
+            judged(&[beamed, none_out, "actors: window arrived 0 to 230"]),
+            Err("the client's actors line is unreadable: ".to_owned())
+        );
+        assert_eq!(judged(&[beamed, none_out]), Err("the client reported no `actors: window arrived` line".to_owned()));
     }
 
     #[test]
