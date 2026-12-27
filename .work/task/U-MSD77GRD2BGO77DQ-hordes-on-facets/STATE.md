@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-4BNMJ2AID7YTGCND
 owner:
   - BR
@@ -29,8 +29,7 @@ Out: how the ground looks, how a body moves on it, and the planned buildings the
 
 
 ## Next
-Built, reviewed and timed: task/hordes-on-facets at 3e226a011. mork-looks-2 has merged it into task/building-plans, the branch it lands with, and tests the result. When that is pushed, this unit is harvested and closed.
-The far zombies' turns still charge the old weights: task/far-turns.
+Done: closing.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -40,6 +39,7 @@ The far zombies' turns still charge the old weights: task/far-turns.
 - The reference machine, 18ca858d7, 2026-12-27, others at 0.1 % of its CPU, 2000 ticks a case, p99 of 0.5 ms allowed: facets_most_placed 0.681, facets_steep 0.641, facets_cold_chunks 3.500 (24 chunks with houses in the median tick), facets_mixed 2.300 (its median is 0.958, the tail not explained yet). The seven older cases hold, the dearest at 0.123.
 - 3e226a011, with the pass's own cost and the try held over ticks: 3014 passed, 37 skipped at 7733fa940; the commit after it changes only the bench, which was run again with check and analysis. A horde of 60 comes out over a cold town in 14 ticks. astra's review found two medium and one low; all three are settled in its verification.
 - The reference machine, 3e226a011, 2026-12-27, two runs, others at 0.0 and 0.1 % of its CPU, 2000 ticks a case, p99 of 0.5 ms allowed: facets_most_placed 0.215 and 0.185, facets_steep 0.198 and 0.176, facets_cold_chunks 0.328 and 0.329, facets_mixed 0.241 and 0.219. The dearest older case is 0.135 and 0.185. The lines: hordes-on-facets-final-rob1.txt among the shelf's briefs.
+- In task/building-plans since e152b428e, on both remotes. mork-looks-2 on the merged tree: 3014 passed, 37 skipped, check and analysis pass.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -48,6 +48,6 @@ The far zombies' turns still charge the old weights: task/far-turns.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: on faceted ground a horde comes out on the land under any roof (ChunkStore::land_top), never on the topmost voxel
-- [ ] backlog: what a chunk with houses costs to build in the coming-out pass, if the reference machine says it is too dear
-- [ ] backlog: the step box reaches 2.6 m down where the drop is at most 1 m, so a spot may ready chunks it never reads (unchecked)
+- [x] decision (recorded, and a second one on the pass's cost): on faceted ground a horde comes out on the land under any roof (ChunkStore::land_top), never on the topmost voxel
+- [x] backlog (dropped, the pass now pays for it): what a chunk with houses costs to build in the coming-out pass, if the reference machine says it is too dear
+- [x] backlog (dropped, the pass holds its limit with it): the step box reaches 2.6 m down where the drop is at most 1 m, so a spot may ready chunks it never reads (unchecked)
