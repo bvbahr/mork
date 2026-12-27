@@ -32,7 +32,7 @@ Out:
 - After each step the readers not yet moved go on with the old store (the design's table in section 8).
 
 ## Next
-Step 4 (the gate) is built, reviewed and checked (c980c806f), and task/square-table with the hunters and doors is merged in (09a2ad38a). Now 5a, by `briefs/squares-step5a.md` on the shelf; then 5b and 5c. It goes into task/building-plans after 5c.
+Step 5a (the start, placement and edits read the table) is built and reviewed at ab6126134; its one fix round runs by `briefs/squares-step5a-fixes.md` on the shelf, then one check of the fixes. Then 5b and 5c. 5c owes, besides its design: a far mob's turn no longer waits on the old store (the review's finding 3, with a test at two speeds of the worker), and `far_turns::bench` and `herd_unfold::bench` run again. It goes into task/building-plans after 5c, not before. Placement that allocates in play is B-TWSXOT5KOSO4GAW2, owed before main.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
