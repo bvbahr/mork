@@ -40,7 +40,7 @@ Out:
 
 
 ## Next
-DESIGN.md goes to a review.
+The design is reviewed (twelve findings, all closed) and on main. Building waits for slice/away and slice/rivals, and all of it for milestone/horde. First step: works.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
