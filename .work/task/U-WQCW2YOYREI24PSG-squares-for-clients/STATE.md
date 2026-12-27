@@ -7,25 +7,28 @@ owner:
 created: 2026-12-27
 success_criteria:
   - A client in play asks for no ground until it knows where its player stands, and one that asks for land far apart delays neither the simulation nor another player's own view
-  - The client's chunks, meshes and prediction read their squares from room taken when the session starts, the frame never waits for a square, and a session ends with no work left behind
-  - The old store of squares is gone from the server and the client
 ---
 
 # task/squares-for-clients
 
 ## Purpose
-What a client asks for is answered without holding up the simulation, and the client keeps its own squares in room of a fixed size.
+What a client asks for on the new ground is answered without holding up the simulation or anybody else.
 
 ## Scope
-In: TODO
-Out: TODO
+In:
+- step 1, a client in play asks for ground only once its player is placed (section 1 of `briefs/squares-for-clients.md` on the shelf)
+- step 2, the server answers from the table and gives a client only the ground its own player's squares cover (`briefs/squares-clients-server.md`)
+- the server's half of the run that counts on the reference machine
+Out:
+- the client's own squares and the end of the old store: task/client-squares, split from this on 2026-12-27 with the second and third criterion, after the check of the design found it too large to settle whole
+- a camera far from its player: refused new ground; if one is wanted, it becomes an asker of the table of its own
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
-
+- Step 1 stands alone. Step 2 needs step 5c of task/squares-in-sim.
+- The server decides, and nothing about the world follows from a worker's speed (D-276Z5EFVMZJ73CIW).
 
 ## Next
-Its short design is being written (`briefs/squares-clients-design-brief.md` on the shelf), from the design's steps 6 to 8. It settles when a client in play first asks for ground, as the first design let it ask round its configured viewpoint before it knew where its player stands. Then a review of the design. The code begins after task/squares-in-sim.
+Step 1 is being built, by `briefs/squares-clients-step1.md`, on task/squares-for-clients from task/building-plans at 982232cd7. Then its review. Step 2 after task/squares-in-sim.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
