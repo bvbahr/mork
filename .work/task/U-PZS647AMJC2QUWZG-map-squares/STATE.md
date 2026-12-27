@@ -38,7 +38,7 @@ Out:
 - The test suite's room on main is nearly used up, so the tests' time is counted from the start.
 
 ## Next
-The branch task/map-squares holds the current state and evidence of this unit; what stands here on main is older. The bends (step 2) are built, reviewed and checked, and task/building-plans at 8cbc3c1a5 is merged in (7df749b58, WORLDGEN_VERSION 6). Step 3 is in the new ground's branch by task/square-table. Being built: step 4, a new search for the costliest squares and the worst batch on the reference machine (`briefs/map-squares-step4.md` on the shelf). The branch waits to go into task/building-plans until the roof's last pictures and figures are taken (task/roof-shape). After that: roads as lines, and pictures of the bends on flat land.
+The branches hold the current evidence of this unit; what stands here on main is older. The bends (step 2) are in task/building-plans since 51dceb332 (2026-12-27, WORLDGEN_VERSION 7). Being built on task/map-squares: step 4, a new search for the costliest squares and the worst batch on the reference machine (`briefs/map-squares-step4.md` on the shelf). It takes building-plans in at its end and then goes there too. The frame scenarios on the new ground need new baselines, since their spots moved: task/roof-shape takes the town street, this unit the others. After that: roads as lines, and pictures of the bends on flat land.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
