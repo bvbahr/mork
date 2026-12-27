@@ -83,7 +83,8 @@ runs stand on that.
 changed between a cut and a start: a faster pace, a shorter way, another hour. In a running server nothing is ever
 overdue. For the day it is asked once, as the server starts: whoever has another step than the clock is at takes that
 one up at the moment the rows were stepped to. The clock is at the last step whose hour has come, counted back through
-the cycle, so there is one on the first morning too.
+the cycle, so there is one on the first morning too. Once steps can have a rule, slice 4 holds the one last asked about
+against the clock instead.
 
 **Taking up a step of the day** goes by its spot first and by the state second:
 

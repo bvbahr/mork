@@ -100,7 +100,7 @@ Done when:
 - A need that isn't met breaks a day, and the why says which need it was. It runs by game time alone, seen or not.
 - With everybody due at once nobody waits longer than `choices_per_tick` allows by count.
 - A step whose rule says no isn't taken up, and the person stays with the one they have. It is asked once each time its
-  hour comes, also when it is the only step of the day, over a restart, and under an errand.
+  hour comes, also when it is the only step of the day, under an errand, and with a restart right after the no.
 - An errand with three stops goes to each once and in order, goes on after a restart at the stop it was at, and waits no
   longer than content allows. Then the day goes on with the step they have. A step that was refused meanwhile isn't it,
   and one that was taken up is, with a restart in between too.
@@ -237,7 +237,8 @@ Done when:
 - A house lends, takes in and gives a job by its keeper and by nobody else, and to a player through a client's own
   intents. The test gives its post to another: it has the same goods and debts as before, and whoever had it can do
   nothing for it on the next tick. With nobody, over a restart too, no request gets at its goods, a job it gave is paid,
-  and what falls due is owed.
+  the fee of one that lapses lies in its chest, with that and the stacks' table full as well, and what falls due is
+  owed.
 - What is due on a day of the cycle is due on that day, once, also when the server starts after it.
 - A scripted player gets from nothing to a set sum through a client's own intents, with a rejoin and a restart on the
   way, on the real server with the test content.
@@ -290,12 +291,13 @@ Goal: a few answer what a player does well, and work that has fallen free is tak
 
 Done when:
 - In a pair of runs a scripted player earns with some work, once where a person whom content lets change theirs can see
-  it and once out of everybody's sight. Only in the first does that person take it up, and the why names the deed.
+  it and once out of everybody's sight. Only in the first does that person take it up, and the why names the deed. A
+  restart before the first hour of the new work changes nothing.
 - Whom content doesn't name for it does nothing different, however well the player does.
 - Who follows a player keeps content's distance and has no word of anything that couldn't be seen from where they were.
   In a pair of runs the one followed takes one turn or another once they are out of sight: the follower goes alike in
-  both, and gives up content's time after they last saw them, over a restart too. A person who follows a person does the
-  same seen and unseen, within the slice's bounds.
+  both, and gives up content's time after they last saw them, over a restart too, and also if somebody tells them
+  something newer meanwhile. A person who follows a person does the same seen and unseen, within the slice's bounds.
 - Everybody in the test content who has a post ends in turn, and one takes other work instead. The post is free for
   content's time at least, over a restart too. Then it is taken within a bound written down before the run, by somebody
   there or, with none who can, by somebody new. With no free row either it stays free. Who went never comes back, and
@@ -375,9 +377,10 @@ Done when:
   against it changes nothing as long as the other side neither saw it nor was told, and ends it once when they were,
   however often they are told. Each side is played by a player too.
 - Whom content names for it passes on other looks than the witness told. One who passes that on in good faith is accused
-  of nothing by it. Whoever asks along the chain comes to the two between whom it changed. A rule gets the name of who
-  changed it only where somebody saw that done. Where the witness knew the doer the name stays, in every seed run, and
-  no word ever names a witness who wasn't there.
+  of nothing by it. Whoever asks along the chain comes to the two between whom it changed, as long as each still has the
+  account they passed on. If one of them has heard it from the witness since, the asking ends without an answer. A rule
+  gets the name of who changed it only where somebody saw that done. Where the witness knew the doer the name stays, in
+  every seed run, and no word ever names a witness who wasn't there.
 - Who looks into a deed goes from one person to the next, nearest first, and ends with a name, or with nobody left to
   ask.
 - **The owner has played the fifth step.**

@@ -86,13 +86,16 @@ character, only at a person.
   and a stack says how many there are. When the last one goes, the slot is emptied. The slots don't limit what somebody
   carries, size does (see "Goods").
 - **A post** is work that one person has and another can take over. Content names it, with its role, its spot of work
-  and its house, if it has one. Its row says who has it, or since when it is free. Nobody has two. Whoever ends or goes
-  over to other work leaves it free on that tick.
+  and its house, if it has one. Every house has exactly one post, and the loader refuses any other content. Its row says
+  who has it, or since when it is free. Nobody has two. Whoever ends or goes over to other work leaves it free on that
+  tick.
 - **A house** is a person whom nobody ever sees: a shop, a common chest, whatever is to own and owe apart from who keeps
   it. Content names them, and their rows are a range of their own after the characters', one for each. They count for no
   slot in the actors' table and no character's place, and no step walks them. A house has debts, claims and jobs like
-  anybody. It has no goods on it: they lie in chests that are its own. It has no place, kit, day, need, pact or word,
-  and it doesn't end.
+  anybody. It has no goods on it: they lie in chests that are its own. Content names one of them for whatever a
+  settlement gives back to the house, such as the fee of a job that lapsed. That one takes it without a keeper and
+  without being asked for room, and stays as long as the house. A house has no place, kit, day, need, pact or word, and
+  it doesn't end.
 - **Its keeper** is whoever has its post, and acts for it as far as content's rules let them. The right to its goods,
   rooms and locks goes with the post and is asked for each time, so whoever had it before has none. Who deals with the
   house deals with the keeper: whether it is open, in reach and in sight is asked of the keeper, on the tick it is
@@ -150,8 +153,9 @@ which it holds. When a debt is due and when an allowance starts anew may be a da
 follows from game time.
 
 **A step may have a rule.** It is asked once each time the step's hour comes, as one of the tick's choices. If it says
-no, the person stays with the step they have. The row keeps both, the step they have and the hour last asked about, so
-a restart asks nobody twice.
+no, the person stays with the step they have. The row keeps both, the step they have and the one last asked about. When
+the server starts it is the second that is held against the clock. So after a restart nobody is asked twice, and
+nobody is given a step they refused. Every role has a step without a rule, and the loader refuses one that hasn't.
 
 **An errand** is up to eight stops, each a spot or a person, with what to do there and how long to wait. The row keeps
 which stop it is at. *A person as a stop* is where the one who goes last saw them or was told they were (see "Where
@@ -160,12 +164,14 @@ hours of the day go on under an errand: a step is taken up or refused at its own
 last stop the person goes on with the step they have, and nothing is asked again.
 
 **Following** is an errand whose one stop moves. Who follows sees the other anew as long as the rule of sight holds,
-keeps content's distance, and goes along ways only. Once content's time has passed since they last saw them they give
-up. So whoever leaves the ways is lost as soon as they are out of sight.
+keeps content's distance, and goes along ways only. The errand keeps where it is bound and when this one last saw the
+other with their own eyes. Word of where the other is changes the first and never the second. Once content's time has
+passed since then they give up. So whoever leaves the ways is lost as soon as they are out of sight.
 
 **Other work.** A person can leave a post and take another, or one without a post. That somebody earned is a deed, with
 the role and the amount. So whoever has a word of it can weigh it against what they earn themselves. Content says who
-may take up which role. The new day begins with its next step.
+may take up which role. On that tick they get the new role's last step without a rule whose hour has come. So does
+somebody new, and no row ever points into the day of a role it no longer has.
 
 **Work that has fallen free** is taken up again (the owner, 2026-12-27). Content says for each post how long it stays
 free at least. After that a rule weighs who of those there takes it. If nobody does, somebody new can come: they get a
@@ -299,9 +305,10 @@ and says something else, the one that came through fewer hands stays, and of two
 
 **That two accounts differ** is something the listener notices, and no deed of anybody's. The word keeps from whom it
 was first heard otherwise, once and not again at the next meeting, and that is a reason to ask further. It accuses
-nobody, as who told it may only have passed on what they heard. Whoever then asks along the chain comes to two
-neighbours in it whose accounts differ. It changed between them. No rule gets more than those two, unless somebody has
-a word of the change itself.
+nobody, as who told it may only have passed on what they heard. Whoever then asks goes from one to the next, as far as
+each still has the account they passed on. At best they come to two neighbours whose accounts differ, and it changed
+between them. If one of them has heard it better since, has forgotten it or is gone, it ends there. No rule gets the
+name of who changed it, except from a word of the change itself.
 
 **Where somebody is** nobody reads from the other's row. Whoever sees somebody they know by sight keeps the place and
 the time in their regard, and only the newest. Whoever tells of it tells the time too, and the newer one stays. Between
@@ -519,7 +526,8 @@ A save is refused, with the table, the row and the content field to raise, when:
 - a kind, role, group, reason, way, recipe, allowance or text is beyond what content has
 - an amount is zero, or a kit names an item its person has none of
 - two characters play one person, a character plays one run by rules, or a dead one
-- a dead person has a claim, a debt, a job, a work, a pact, a word or a post, or somebody has two posts
+- a dead person has a claim, a debt, a job, a work, a pact, a word or a post
+- somebody has two posts, or another role than their post
 - a house is dead or played, or has a place, a day, a kit, goods on it, a post, a pact or a word
 - a trip arrives before it leaves, or a job doesn't hold the fee in its row
 - for any item the book doesn't balance
@@ -529,9 +537,9 @@ since no client is to read it. A local file enters neither of the two identities
 the structural identity make a third, the *save identity*, which the server's saves are held to and nothing else.
 Structural: the names of kinds of things, jobs, debts, pacts and deeds, of roles, posts, houses, groups, reasons, ways
 with their direction, recipes, allowances and `numbers`; the steps of each role and the looks of each kind of thing, by
-count and order; each plan's spots and rooms; and each spot and room placed by hand, with key and place. Tuning: hours,
-the days of the cycle, prices, fees, weights, counts, rules, capacities, and how large an allowance is. So a price or a
-rule can change daily without a new world.
+count and order; each post's role, spot of work and house; each plan's spots and rooms; and each spot and room placed by
+hand, with key and place. Tuning: hours, the days of the cycle, prices, fees, weights, counts, rules, capacities, and
+how large an allowance is. So a price or a rule can change daily without a new world.
 
 The save's `FORMAT` rises with each slice that adds a table.
 
