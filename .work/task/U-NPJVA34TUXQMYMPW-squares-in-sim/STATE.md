@@ -32,7 +32,7 @@ Out:
 - After each step the readers not yet moved go on with the old store (the design's table in section 8).
 
 ## Next
-Step 4 is being built (`briefs/squares-step4.md` on the shelf). Then 5a.
+Step 4 is built (89820af8a) and with the reviewer (`briefs/squares-step4-review.md` on the shelf). Then task/square-table's mends are taken in, and 5a.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

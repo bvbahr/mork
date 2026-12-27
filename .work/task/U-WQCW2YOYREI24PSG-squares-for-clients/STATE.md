@@ -25,7 +25,7 @@ TODO: what is already true, what must stay true, resources available.
 
 
 ## Next
-The design's steps 6 to 8 (squares-on-new-ground.md among the shelf's briefs, sections 4 and 5, are the starting point). It needs a short design and a review of its own first: the first design let a client in play ask for ground round its configured viewpoint before it knew where its player stands. Begins after task/squares-in-sim.
+Its short design is being written (`briefs/squares-clients-design-brief.md` on the shelf), from the design's steps 6 to 8. It settles when a client in play first asks for ground, as the first design let it ask round its configured viewpoint before it knew where its player stands. Then a review of the design. The code begins after task/squares-in-sim.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

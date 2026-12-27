@@ -29,7 +29,7 @@ Out:
 - The rules of doors: D-DWQJH3EAM7R2VTTS.
 
 ## Next
-Built and reviewed, and stopped by the review's rule with one medium finding open, which is now task/door-lane. It goes into task/building-plans together with that one and not before: until then a hunter pushed by another can stay pressed against a jamb.
+In task/building-plans since 55677cdc5, together with task/door-lane, which closed its open finding. It is closed when the new ground goes to main.
 
 ## Evidence
 - 7a42e956f, 2026-12-27, before the last finding is mended: 2405 tests of core and server. Of 2176 walls and lintels on ground sloping along the wall, and 1088 with a recessed lintel, no hunter stays outside; it turns back at most once and takes at most 23 ticks more. At most 37 boxes are judged by one that holds a door and 35 by one that seeks (31 and 20 met). Level ground is the same over 404 670 choices. The siege's six counts are unchanged, 1028 sweeps for doors a tick (at most 1470). The reviews: `briefs/door-fit-turn-review-astra.md` and `door-fit-turn-fixes-review-astra.md` on the shelf.
