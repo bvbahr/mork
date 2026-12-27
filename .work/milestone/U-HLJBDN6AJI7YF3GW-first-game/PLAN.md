@@ -61,8 +61,8 @@ These hold for every slice from the one that first makes them possible.
 - **Public test content.** A pack `mork.test.society` has a handful of persons, three goods and a course, with words of
   no game. Every test and demo here runs on it, and CI never needs the private content.
 - **The long run.** The persons' step runs without a world, on game time (DESIGN.md, "What a person does"). Thirty days
-  of the test content take at most a minute on the reference machine. It runs outside the suite and daily, since the
-  suite has only some 22 of its 158 seconds free. Slice 4 brings it.
+  of the test content take at most a minute on the reference machine. A hundred seeds run daily and outside the suite,
+  which has only some 22 of its 158 seconds free. One seed runs in it if that takes under 2 s. Slice 4 brings it.
 - **The run's own log.** A test that asks where something came from reads a log that the run writes as it goes, and not
   the tables, which forget. The log is the test's and never the server's.
 - **Pairs.** Where a slice claims that something *causes* something, two runs with one seed differ in that thing alone,
@@ -90,27 +90,7 @@ criterion 2, and that milestone is told.
 
 ## 4. reasons: a plan that breaks for a cause [2]
 
-Goal: a person changes their day because of something, and the row says what.
-
-Done when:
-- In a pair of runs a load arrives in one and doesn't in the other. Who waited for it does something else that day in
-  the second and only there, and the why names the deed.
-- Every choice in thirty days of the long run has a reason from content and, where the reason has a cause, a deed that
-  the run's log holds too.
-- A need that isn't met breaks a day, and the why says which need it was. It runs by game time alone, seen or not.
-- With everybody due at once nobody waits longer than `choices_per_tick` allows by count.
-- A step whose rule says no isn't taken up, and the person stays with the one they have. It is asked once each time its
-  hour comes, also when it is the only step of the day, under an errand, and with a restart right after the no.
-- An errand with three stops goes to each once and in order, goes on after a restart at the stop it was at, and waits no
-  longer than content allows. Then the day goes on with the step they have. A step that was refused meanwhile isn't it,
-  and one that was taken up is, with a restart in between too.
-- A number that a daily rule sets is set once in each day, also over a restart and when the server starts late in it. In
-  runs that differ in one fact, a wish stays as long as it can be reached, and another one takes its place when it is
-  reached, and when it can't be any more.
-- Thirty days take at most a minute on the reference machine, and two runs with one seed are alike, bit for bit.
-
-Steps: deeds. Needs. Reasons to break a plan, weighed by rules. Steps with a rule, and the daily one. Errands with their
-stops: fetch, bring, go to, wait. The long run and its log.
+A unit of its own: U-PDWJPV73BZYDA6W5, with its criteria, design and steps. It brings the long run and its log.
 
 ## 5. word-of-mouth: who saw it, who heard it [2]
 

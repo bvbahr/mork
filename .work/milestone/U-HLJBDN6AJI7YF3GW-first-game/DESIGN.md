@@ -152,7 +152,7 @@ persons cost nothing on most ticks, and what a screen or a neighbour is told as 
 which it holds. When a debt is due and when an allowance starts anew may be a day of the cycle too. Which day it is
 follows from game time.
 
-**A step may have a rule.** It is asked once each time the step's hour comes, as one of the tick's choices. If it says
+**A step may have a rule.** It is asked once each time the step's hour comes, when it is that person's turn. If it says
 no, the person stays with the step they have. The row keeps both, the step they have and the one last asked about. When
 the server starts it is the second that is held against the clock. So after a restart nobody is asked twice, and
 nobody is given a step they refused. Every role has a step without a rule, and the loader refuses one that hasn't.
@@ -182,9 +182,10 @@ always another person, and nothing goes over that was the other's own: no word, 
 **A wish** is no mechanism of its own. It is one of the `numbers`, and a rule that content asks once a day says what it
 is from now on: the same, or the next one, as this one is reached or can't be any more.
 
-At most `choices_per_tick` persons choose in one tick, those due longest first and equal ones by number. Persons
-*step by game time*: the step takes `game_ms` and asks the world through a small interface. So the same code runs
-thirty days without a world, which is how the long runs are made (PLAN.md, "How it is judged").
+One person chooses at a time, with a short span of game time between two, those due longest first and equal ones by
+number. A count for each tick would make a run by hours another one than a run by ticks. Persons *step by game time*:
+the step takes `game_ms` and asks the world through a small interface. So the same code runs thirty days without a
+world, which is how the long runs are made (PLAN.md, "How it is judged").
 
 ### Goods
 
@@ -336,7 +337,7 @@ rule reads one. A character has content's number of notes, the oldest goes first
 **What lasts.** Memory is bounded, so nothing here is promised for ever:
 - Words go when the person forgets them, by content's weight, and with the person's end. Whoever had it from them
   keeps theirs, with the name of who saw it.
-- A deed goes when nobody has a word of it and no row names it, or when the table is full.
+- A deed goes when the table is full, first those that nobody has a word of and no row names.
 - What is kept of a person for longer is a **regard**: how A stands to B, and the deed that did most for it.
 - Where a row's deed is gone, its reason stays, and is told without the story behind it.
 
@@ -514,7 +515,8 @@ costs is measured with the first table, for its own rows and for a block of 1 MB
 - words: the person forgets their least weighty one, by content's weight
 - regards: the weakest goes, but never one content keeps; if all are kept, the new one isn't written
 - notes: the character's oldest goes
-- deeds: the oldest that only words name goes, with its words; if there is none, the oldest
+- deeds: first all that no row and no word names; if there is none, the oldest that only words name, with its words; and
+  else the oldest
 
 Each is counted and shown in the server's stats, since a full table changes the game without a word.
 

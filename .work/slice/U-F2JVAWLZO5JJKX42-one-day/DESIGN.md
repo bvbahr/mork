@@ -74,7 +74,7 @@ can be barred.
    an empty list of days, two steps at one hour of one day, more than 16 on one day, and a role without a step.
 
 At one moment the first comes before the second. A call takes the hours after `from_ms` and up to `to_ms`, so none
-is taken twice or left out between two calls. A way is at least a metre long and a day has 16 hours of steps at most,
+is taken twice or left out between two calls. A way is at least a metre long and a day has at most 16 steps,
 so the events come to an end. As long as the ways stay as they are, how often the step is called makes no difference: a
 tick calls it for its own time, and a run of thirty days once an hour with ways that are all free. The milestone's long
 runs stand on that.
