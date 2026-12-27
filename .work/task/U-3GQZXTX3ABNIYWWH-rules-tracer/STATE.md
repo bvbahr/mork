@@ -38,6 +38,9 @@ messages (step 4)
 
 ## Next
 Goes to a coder once milestone/horde is finished, as nothing of this milestone compiles before that.
+Its rule is asked in the horde's tick too, for each noise and hearer. If the owner lets it start earlier, it merges
+after the horde's last measurement on the reference machine, with a before and after there on the horde's load scenario,
+and a test that every kind hears as before, noise for noise.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

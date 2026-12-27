@@ -28,6 +28,10 @@ Out:
 ## Context & constraints
 - The owner's word of 2026-12-26: a game of its own, made first (D-3POLEMZNRYHNLS6C, amended). `.work/` is public, so units under this milestone speak of mechanisms only.
 - It gets a compiling place once milestone/horde is finished. Until then it does what compiles nothing.
+- Who builds what, agreed between the leads on 2026-12-27: this milestone's lead builds its slices, persons-slots
+  included. The engine's lead keeps the map and its roads with the function that gives a road's course, the new
+  ground's movement, and the horde's tick and budget, and reviews every change to shared movement, actors, hearing,
+  senses and hordes before it merges. The boundary is settled per slice before it starts.
 - It may begin a step before the owner has played the one before. Not having heard from the owner is never approval, and a step isn't closed until it is played.
 - The order of milestone/own-art's work stays as it is. What this milestone can't go on without is brought to the owner by itself.
 - The owner answered the private plan's second sheet on 2026-12-26. What binds the engine:

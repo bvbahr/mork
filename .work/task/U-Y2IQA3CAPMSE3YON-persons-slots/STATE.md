@@ -47,6 +47,7 @@ tests here put an actor into a person's slot themselves.
 
 ## Next
 Goes to a coder once milestone/horde is finished, as nothing of this milestone compiles before that.
+The engine's lead sees the design before any code, as it changes how actors are laid out.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
