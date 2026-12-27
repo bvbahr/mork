@@ -27,11 +27,10 @@ Out: harm in either direction between players and zombies (survival-loop's), a h
 - A client plays sets of 256 actors at most, players and zombies together (D-PAK4L33SHA4XJCYR). The frame's D256 is 254 zombies and two players, as the milestone's workloads have it; the night to play keeps eight seats.
 
 ## Next
-The nights to play and to measure are on main (20fad1144, 901c445d, 5fc980b6a). What is left:
-1. The two told runs join the load scenario, so that every full run judges them (a change of its own, reviewed).
-2. The owner plays the night with a second player on a demo server, and says what they found.
-3. The horde at arm's length is over its 4 ms until mork-looks-2's new zombie comes (B-P7NVUMM65PAO6QLC); its run joins the scenario with it.
-4. The whole load scenario on the code this slice ends on.
+The nights to play and to measure are on main (20fad1144, 901c445d, 5fc980b6a), and every full run of the load scenario judges the two told runs (9ef265077). What is left:
+1. The owner plays the night with a second player on a demo server, and says what they found.
+2. The horde at arm's length is over its 4 ms until mork-looks-2's new zombie comes (B-P7NVUMM65PAO6QLC); its run joins the scenario with it.
+3. The whole load scenario on the code this slice ends on.
 
 ## Evidence
 - Step 1, the night to play: the set `demo-horde-night`, merged as 20fad1144, main's CI run 52027038814. The layout tests hold it as they hold demo-hordes. Two reviews: the first's findings are mended; the second found that the texts promised a horde at a home walked to at once, which is false, and they were rewritten to what was measured.
@@ -40,6 +39,7 @@ The nights to play and to measure are on main (20fad1144, 901c445d, 5fc980b6a). 
 - Where zombies come into view in the crossing test, since review 99:2 (ec04f7176): at 91 m or more on a clean link; on the lossy one at 88 m or more, with at most two client ticks under 91 m. One flight each on 2026-12-27: 352 came into view on either link, the nearest at 95.67 m clean and 92.86 m lossy, none under 91 m. The two ticks make the lossy flight a weaker witness: by estimate a fault that adds one 15-tick interval is caught in about three flights of four, and a smaller delay may pass.
 - Step 3, the horde at arm's length: merged as 901c445d. Actors and upload at p99 on rob1, 4 ms allowed: 7.21 before, 4.97 to 5.04 with nearest first (four runs), 2.10 to 2.13 with nearest first and the coarser zombie that stands in for the new one (three runs of a trial that is not on main).
 - Step 2, the frame of a horde the server tells in the near framing: merged as 5fc980b6a. On rob1 at 40b1b4b64 (the merged code differs from it in two comments), 256 actors, p99 of three runs each. By day: 9.79 to 9.85 ms of GPU for the frame (14 allowed), 3.70 to 3.80 for the actors (4). At night with a glowstick and a flashlight carried in view: 10.58 to 10.67 and 3.76 to 3.77. All seven runs, the client's own crowd among them: 2.24 to 2.46 ms of the client's time for a frame (8) and at most 1.38 ms for its slowest system (3). So the first criterion holds; the actors by day have 5 % to spare. The GPU's memory can't be read on rob1. The client's own crowd by the same light, one run, took 10.75 ms for the frame and 3.06 for the actors, over dearer terrain (6.4 ms against 5.7), so the runs compare the actors and not the ground. Figures: gpc21:/opt/coding/share/mork/briefs/told-horde-frame-figures.txt.
+- Step 2, the two told runs in the load scenario: merged as 9ef265077. The first run with all ten parts passes on rob1, 20261227T040736Z-scenarios, at bfce4dd60, whose code is the merged one, and is the anchor now. Told, the actors take 3.70 ms by day and 3.73 at night of their 4, and a frame's interval at p99 is 10.6 and 11.4 ms. Against the anchor of 23 December none of the 171 judged figures they share rose by more than 9 per cent of its limit. The server's worst tick reads 4.48 ms of 8 where that anchor's was 2.46: it is the pursuit's (`p256.burst`), a phase that anchor did not have. One run, so it says nothing of the spread.
 
 ## Harvest
 - [x] backlog: the comment on `EDGE_MIN_DISTANCE_IMPAIRED_M` (server/tests/support/world/hordes.rs) says that its lower bound hides nothing. A class's word that goes missing on the lossy link alone, after a lost admission, could pass at 89 to 91 m, and the clean flight does not rule that out. Reword it with the next change there. Done with review 99:2 (ec04f7176).
