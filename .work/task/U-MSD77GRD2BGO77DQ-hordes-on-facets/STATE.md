@@ -29,12 +29,12 @@ Out: how the ground looks, how a body moves on it, and the planned buildings the
 
 
 ## Next
-Built on task/hordes-on-facets (408e22e44, from 56692f89b of task/building-plans); in review with astra. Then the four faceted cases of the coming-out bench on the reference machine, once the ten-part scenario is off it: facets_cold_chunks is the one at risk. If it misses 0.5 ms the limit stays, and the pass gets cheaper. Then the diff goes to mork-looks-2, whose branch it lands with; the brief is horde-on-facets.md among the shelf's briefs.
+Built on task/hordes-on-facets (408e22e44, from 56692f89b of task/building-plans); astra found nothing wrong in the production code, but one high and three medium findings in the tests and benches (hordes-on-facets-review-result.md among the shelf's briefs): the fix round runs, then one verification of the fixes. Then the four faceted cases of the coming-out bench on the reference machine, once the ten-part scenario is off it: facets_cold_chunks is the one at risk. If it misses 0.5 ms the limit stays, and the pass gets cheaper. Then the diff goes to mork-looks-2, whose branch it lands with; the brief is horde-on-facets.md among the shelf's briefs.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 47a2ea737 on the build host: mise run test, 2990 passed, 37 skipped; check and analysis pass. Tests of a flat and a pitched house, a tunnel, 24 drawn places, a fold and return on a slope and a cold square, each seen to fail with its rule taken out.
-- A zombie spot costs at most 164 reads (408e22e44): with the plants margin the box is 8.95 m wide and touches nine plant columns, not the four of the brief. A tick has 500.
+- A zombie spot costs at most 144 reads, as the brief says: on one axis a body touches two chunks or three plant columns, never both. The 164 of 408e22e44 adds two maxima that never meet; it is put right in the fix round.
 - Not measured on the reference machine yet. On the loaded build host, 99th percentile: facets_most_placed 0.44 ms, facets_steep 0.38, facets_mixed 0.75, facets_cold_chunks 1.79.
 
 ## Harvest
