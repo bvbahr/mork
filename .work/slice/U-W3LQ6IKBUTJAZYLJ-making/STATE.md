@@ -8,7 +8,7 @@ created: 2026-12-27
 success_criteria:
   - What goes in and comes out is in the book by content's ways
   - A work met by a leaving, a restart and an end, at its start, in the middle and when it is done, has its goods once and the time it had left
-  - A finished work with the stacks' table full, or whose maker is at their limit, waits and is emptied later; one whose maker is gone is emptied by somebody else, and its bench can be used again
+  - A finished work with the stacks' table full, or that somebody at their limit wants to empty, waits and is emptied later; one whose owner is gone is emptied by somebody else, and its bench can be used again
   - A scripted player earns a set sum with it on the real server
   - Persons run by rules do a day of work at a bench over thirty days, and the book balances
   - The owner has played it on the test course

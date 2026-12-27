@@ -156,7 +156,7 @@ Done when:
   after content's time, and is neither forgotten nor renewed by a restart.
 - A debt that can't be paid changes what the debtor does. One that is sold at other terms is owed to the buyer at those
   terms, once.
-- A house lends, takes in and gives a job by its keeper and by nobody else, and to a player through a client's own
+- A firm lends, takes in and gives a job by its keeper and by nobody else, and to a player through a client's own
   intents. The test gives its post to another: it has the same goods and debts as before, and whoever had it can do
   nothing for it on the next tick. With nobody, over a restart too, no request gets at its goods, a job it gave is paid,
   the fee of one that lapses lies in its chest, with that and the stacks' table full as well, and what falls due is
@@ -169,7 +169,7 @@ Done when:
 - A board opens as a chest does, and a client that hasn't opened one has received nothing about jobs, prices or debts.
 - The owner has seen rung 4.
 
-Steps: stock in steps and prices. Allowances. Posts and houses. Debts. Jobs with their fee set aside, and the mark on
+Steps: stock in steps and prices. Allowances. Posts and firms. Debts. Jobs with their fee set aside, and the mark on
 what is entrusted. The trade, board and debt screens.
 
 ## 10. away: the character stays when its player leaves [2]
@@ -192,14 +192,16 @@ Done when:
   that its taker left in the room of somebody who is away can't be handed over while they lie there, and lie there still
   when the job has lapsed.
 - What a need does while the player is away is settled first: whether it runs on, and in what state they come back.
-  Nobody has asked the owner yet.
+  The owner was asked on 2026-12-27 and hasn't answered yet.
 - At the return the player is told what was taken off the character, up to the bound, and how much more there was. They
   are not told who it was, nor of anything that happened elsewhere.
 - With every seat taken, absent characters take none, and neither the actors' table nor a tick pays for one nobody is
   near. No horde comes out or stays out for one. Others walk through one that lies in a doorway.
 - Hunters beside a wooden wall with an absent character behind it leave it and the wall alone. With its player back they
   go for both.
-- A door that is locked keeps persons and players without the right outside, and opens for who has it.
+- A shut door of a locked room opens for who has the right or is inside, and for nobody else. Persons run by rules
+  without the right stop before any that isn't broken. Whoever gets in all the same, behind somebody else or through a
+  broken door, can take nothing that is left alone. That one can get in that way is ours, and the owner is asked.
 
 Steps: the slot of an absent character settled first. A slot of its own for each character, as persons run by rules
 have, is the first way to weigh. Claims, locks and rooms placed by hand. The one question whether something is left
@@ -318,8 +320,8 @@ Done when:
 - A work meets a leaving, a restart and a death, each at its start, in the middle and when it is done. Each time its
   goods are where DESIGN.md says, once, and the time left is what it was. It can be broken off at its start and in the
   middle, and what went in comes back. Once done it can only be emptied, and gives what was made.
-- A finished work with the stacks' table full, and one whose maker is at their limit, waits and is emptied later. One
-  whose maker is dead is emptied by somebody else, and its spot can be used again.
+- A finished work with the stacks' table full, and one that somebody at their limit wants to empty, waits and is emptied
+  later. One whose owner is dead is emptied by somebody else, and its spot can be used again.
 - A scripted player earns a set sum with it on the real server.
 - **The owner has played the sixth step.**
 

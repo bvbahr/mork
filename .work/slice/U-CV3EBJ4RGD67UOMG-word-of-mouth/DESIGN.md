@@ -331,7 +331,7 @@ All in `society.json`:
 | a stop at a person, and `meet` or `tell` there | structural, as stops are |
 | a reason's `them` | tuning |
 
-`owner` is a person content names. A house comes with slice 9. The loader refuses a kind that can be seen and weighs
+`owner` is a person content names. A firm comes with slice 9. The loader refuses a kind that can be seen and weighs
 nothing, a spot that is open to a role without an owner, `look_every_ms` or `talk_every_ms` under a game minute, and
 what slice/reasons refuses of names and rules.
 

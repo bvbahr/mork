@@ -13,7 +13,7 @@ slice/word-of-mouth (marks, deeds) and slice/use-and-ask (what is open to a play
 3. **A debt is a row with a moment.** Loans, tabs, deposits, rent and wages are three forms of it.
 4. **A job holds its own money.** The fee is set aside as it is written, and money for buying beside it. Every ending is
    one settlement.
-5. **A house deals by its keeper, and only while the keeper stands there.**
+5. **A firm deals by its keeper, and only while the keeper stands there.**
 6. **A player's character is hungry by the same function as everybody.**
 
 ## Money
@@ -21,25 +21,26 @@ slice/word-of-mouth (marks, deeds) and slice/use-and-ask (what is open to a play
 Content names one item as `money`. The loader wants its size to be 0. So paying, a fee and a refund never fail for want
 of room, and only for want of money.
 
-## Houses and posts
+## Firms and posts
 
-**A house** is a row of the persons' table in a range of its own behind the characters', `capacity.houses` of them. It
+**A firm** is a row of the persons' table in a range of its own behind the characters', `capacity.firms` of them. It
 is made with a new world. Content gives each a `chest`, a thing that holds its money and whatever a settlement gives
-back, and up to four holders as its `stock`, in order. All are the house's own, as `owner` in slice/word-of-mouth.
+back, and up to four holders as its `stock`, in order. All are the firm's own, as `owner` in slice/word-of-mouth.
 
-**A post** has a row: who has it, or since when it is free. Content gives its key, its role, its spot of work, its
-house if it has one, and who has it in a new world. Houses and posts are structural: a save with other keys is refused.
+**A post** has a row: who has it, or since when it is free. Content gives its key, its role, its spot of work, its firm
+if it has one, and who has it in a new world. Firms and posts are structural: a save with other keys is refused. A firm
+is no house: slice/spots names the buildings, by keys of their own.
 
 **The keeper** is looked up in the post's row each time something is asked. Nothing copies it. `give_post(post, who)`
 is the one function that writes the row. In this slice only a test calls it: ends come with slice 12, and taking up
 other work, with its role and day, with slice 17. Here it moves the right to act and nothing else.
 
-A house has no turn, need, day, kit or word. Whatever would ask it asks its keeper. Without one the bit isn't set, and
-nothing is kept for the next: a new keeper sees the house's debts and stock by the names below, at their own hours.
+A firm has no turn, need, day, kit or word. Whatever would ask it asks its keeper. Without one the bit isn't set, and
+nothing is kept for the next: a new keeper sees the firm's debts and stock by the names below, at their own hours.
 
 ## Deals
 
-**A trader** is a post, or a role without a house. With a house the goods and the money are the house's. Without one
+**A trader** is a post, or a role without a firm. With a firm the goods and the money are the firm's. Without one
 they are what the person carries.
 
 **Open** is a trader whose step of the day says `deals`, who stands at its spot and is on no errand. Nobody else deals,
@@ -78,7 +79,7 @@ order: each lot moves the stock by one stretch of one line, and that stretch cos
 with different prices are a living, and allowed.
 
 **A deal is one exchange:** money one way, up to four legs of goods the other, from the stock holders in their order.
-What a house buys goes into the first of them that has room for all of it. The allowance is counted in the same step,
+What a firm buys goes into the first of them that has room for all of it. The allowance is counted in the same step,
 and so is the tab, or nothing is.
 
 **Marks.** What is paid with is the payer's own. A seller names own or taken goods, as slice/word-of-mouth has it. An
@@ -129,7 +130,7 @@ Stops of an errand, beside those of slice/reasons:
 
 **A row** has debtor, creditor, kind, `amount` (all that is owed), `due` (how much of it can be asked for now), the
 instalment, the next moment something falls due, the moment what is due is late, whether it is late, and the deed it
-came from. Either side can be a house.
+came from. Either side can be a firm.
 
 **Three forms,** and content's kind says which:
 
@@ -164,8 +165,8 @@ buyer has with the debtor already. The debtor can't buy their own.
 - **Lending** is one step: the money goes over and the row is written. If the debts' table is full, neither.
 - **Paying** is one step: money from debtor to creditor, and `amount` goes down by it, and `due` by the same or to 0.
   One can pay more than is due and never more than is owed. It is done with the creditor or their keeper at the same
-  spot, or met. A house takes money only while its trader is open.
-- **Drawing out** is paying from the other side: the creditor asks, and the house's chest pays. If it has less than was
+  spot, or met. A firm takes money only while its trader is open.
+- **Drawing out** is paying from the other side: the creditor asks, and the firm's chest pays. If it has less than was
   asked for, nothing is paid, the stop fails with its deed, and a player is told so: it is their money.
 - **Being asked.** Whoever comes to `collect` finds the debtor. One run by rules pays what they carry of their own, up
   to what is due. A player is told by a line and pays or doesn't. So a debtor who doesn't want to pay has to keep out of
@@ -175,9 +176,9 @@ buyer has with the debtor already. The debtor can't buy their own.
   deals with that (see "Jobs").
 
 **What asks.** Two more, for slice/reasons' list: `due` as something falls due, for the debtor, and `late` for both
-sides. For a house it is its keeper. The row has one debt for each, the largest of what came, and only that one is read:
+sides. For a firm it is its keeper. The row has one debt for each, the largest of what came, and only that one is read:
 `debt.amount`, `debt.due`, `debt.owed_to_me`, `them.regard`. At any time a rule may read `owes.*` and `owed.*`, for each
-kind what is due from them and to them, and a keeper `house.owes.*`, `house.owed.*` and `house.goods.*`, while they
+kind what is due from them and to them, and a keeper `firm.owes.*`, `firm.owed.*` and `firm.goods.*`, while they
 stand at their spot of work. So a debt that can't be paid is a reason like hunger.
 
 **Both sides know it.** That a payment fell due or was missed isn't seen but reckoned, so both get their word of it
@@ -203,9 +204,9 @@ is it done, and the fee is paid once and whole.
 
 **Written.** The fee is worked out by the kind's rule in the envelope `Fee`, a whole number, from the giver's numbers
 and goods, the day, and `job.distance_m` along the ways. 0 or less, or a failure, writes no job. It is written where the
-money is: a house's by its keeper at the spot of work, from the chest, a person's anywhere, from what they carry. One
+money is: a firm's by its keeper at the spot of work, from the chest, a person's anywhere, from what they carry. One
 exchange moves it to the job, which is a holder. Then the giver walks to the board and hangs it. So a keeper needn't
-carry the house's money, and nobody reads a job before it hangs. One that never gets there lapses.
+carry the firm's money, and nobody reads a job before it hangs. One that never gets there lapses.
 
 **Money for buying.** A `goods` job says where the goods come from:
 - *a holder of the giver's:* the taker is given them there
@@ -253,7 +254,7 @@ late, after everybody who could still do it on that millisecond has tried.
 | the same, and less is left in the world than was fetched | giver | giver | what is left, as above |
 | giver gone | the giver's goods | the giver's goods | the holder's own |
 
-- All are settlements, so they need no row, no room and no larger amount. "The giver" is a house's chest, or the person,
+- All are settlements, so they need no row, no room and no larger amount. "The giver" is a firm's chest, or the person,
   wherever they are, or their body.
 - The outlay goes back as the giver's own. The goods are found by the mark, over the whole table but for what the job
   itself holds. That is one pass over 4,600 rows, for each ending.
@@ -266,7 +267,7 @@ late, after everybody who could still do it on that millisecond has tried.
 - The taker's own end (slice 12) puts the job back on the board if nothing was fetched, and else ends it.
 
 **The taker is told at once how it ended,** a person by the ask `job_over` with its deed, a player by a note. It names
-the ending and nothing behind it. This is the one thing in the game that somebody knows without having seen or heard it.
+the ending and nothing behind it. Like a payment that falls due, they know it without having seen or heard it.
 The other way is a person who carries a sack for a day to somebody long gone. A player would take that for a fault.
 
 **Entrusted goods** can be put down in anything the taker can open, and taken up again. The exchange takes such legs
@@ -281,7 +282,7 @@ If one fails the stop does, and the job is still theirs until its time is over o
 do.
 
 **A shelf that is empty** is nobody's knowledge until the keeper looks. At their own hour they stand there and read
-`here.goods.*`, or `house.goods.*`, and `jobs.*`, how many of a kind the house has open. That is a reason with an
+`here.goods.*`, or `firm.goods.*`, and `jobs.*`, how many of a kind the firm has open. That is a reason with an
 errand: write, hang, come back.
 
 ## A player
@@ -292,7 +293,7 @@ person is an open trader, or the player owes them, or has a job to collect from 
 | Page | A row | What one can do |
 |---|---|---|
 | trade | item, sells or buys, lot, price, `at_once`, whether it can go on a tab | `buy`, `sell` with up to how many lots, the price shown, own or taken, tab or not |
-| accounts | a debt between the player and them or their house: kind, amount, due, when it falls due; what they lend and keep; debts for sale | `pay`, `draw_out`, `put_in`, `borrow`, `buy_debt`; `collect` for a job |
+| accounts | a debt between the player and them or their firm: kind, amount, due, when it falls due; what they lend and keep; debts for sale | `pay`, `draw_out`, `put_in`, `borrow`, `buy_debt`; `collect` for a job |
 
 **A board** is a thing that opens, with a page of what hangs there, 8 rows: the kind's title, what and how many, from,
 to, how far, the fee, until when. `take_job` names the job and its fee.
@@ -346,7 +347,7 @@ All in `society.json`:
 
 | Field | Kind |
 |---|---|
-| `money`, `houses` with chest and stock, `posts` with role, spot and house | structural |
+| `money`, `firms` with chest and stock, `posts` with role, spot and firm | structural |
 | who has a post, `debts` at the start | new worlds only |
 | a trader's offers, `lends`, `keeps`, `collects`, `sells_debts` | tuning |
 | `allowances`: key → what is counted, most, hour and days | keys structural, the rest tuning |
@@ -355,14 +356,14 @@ All in `society.json`:
 | `jobs_each` | tuning |
 | a step's `deals`; the new stops | as steps and stops are |
 | a need's `shown`, a level's `room_percent`, `newcomer`'s numbers | tuning |
-| `capacity.houses`, `.debts`, `.jobs` | tuning, in `server.json` |
+| `capacity.firms`, `.debts`, `.jobs` | tuning, in `server.json` |
 
 A job's row has its item, amount, from, to and fee as agreed. So all of a kind but its key and what it is about can
 change under a save.
 
 The loader also refuses, by file, key and place: money with a size, money on offer, a stock with a holder named twice,
 steps that don't fall, a pump, a sale that becomes no loan, an account or a standing debt without a `most`, a trader
-with a `deals` step and nothing on offer, a stock holder of another owner, a post named by two, a house without a post,
+with a `deals` step and nothing on offer, a stock holder of another owner, a post named by two, a firm without a post,
 a job whose goods can't lie where they are wanted, one whose amount a person with nothing on them can't carry, one whose
 trader sells no such item, and an errand that hangs a kind it hasn't written before.
 
@@ -374,7 +375,7 @@ mark of no job, a holder that is no job, and money in a job that isn't its fee a
 
 | Table | Rows | Size |
 |---|---|---|
-| houses, as persons | 16 of 320 bytes | 5 kB |
+| firms, as persons | 16 of 320 bytes | 5 kB |
 | debts | 256 of 64 | 16 kB |
 | jobs | 64 of 128 | 8 kB |
 | posts, allowances | 32 and 16 of 24 | 1 kB |
@@ -396,7 +397,7 @@ No heap, as everything has its room from the start.
 - *Prices by a rule for each unit,* any formula. Then the loader couldn't show that nobody can pump money out.
 - *One total over several steps.* It needs the client to know the steps, or a question for every number typed.
 - *A fee paid by the giver at the end.* Then a giver who went broke has cheated somebody. The milestone has settled it.
-- *A house's job written at the board.* The keeper would have the house's money on them, and it would need a mark of its
+- *A firm's job written at the board.* The keeper would have the firm's money on them, and it would need a mark of its
   own.
 - *Partial loads.* A count of what was fetched, handed in and lost, for each trip. Several small jobs do the same.
 - *Interest that runs by itself.* Rounding by the day, and nothing in the game that needs it.
@@ -423,7 +424,7 @@ No heap, as everything has its room from the start.
 - **A debt collected** in two parts by a job's taker: the creditor has all of it, the fee came once, with the second.
 - **Due once:** a debt of each form over three cycles, by ticks, by hours and in one step, with a restart on the moment
   and one before and after it. The rows are the same.
-- **A house** whose keeper loses the post between the view and the deal, on the tick: `nothing`, and nothing moved. With
+- **A firm** whose keeper loses the post between the view and the deal, on the tick: `nothing`, and nothing moved. With
   no keeper over a restart: no deal, jobs paid, a lapsed fee in its chest with that full, debts due and late.
 - **An allowance** over two traders and both ways of filling it, up to the last lot, over a restart at its moment.
 - **A pair of runs,** one with the shelf emptied: only that one has a job, and its shelf is full again in time.
@@ -442,7 +443,7 @@ numbers.
 
 Each is one merge that builds and passes, and brings its own part of the save.
 
-1. **houses-and-posts:** the range, the rows, keepers, owners that are houses.
+1. **firms-and-posts:** the range, the rows, keepers, owners that are firms.
 2. **deals:** offers, steps, the loader's proof, allowances, `buy` and `sell`, taken goods.
 3. **debts:** the three forms, moments, late, lending, paying, savings, tabs, sales, the asks and names.
 4. **jobs:** the entrusted mark, written to done for goods, every ending. Then debts, persons and things.

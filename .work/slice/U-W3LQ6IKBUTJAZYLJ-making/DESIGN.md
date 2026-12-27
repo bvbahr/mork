@@ -192,7 +192,7 @@ were at. A maker who isn't the one it belongs to is in no row. A work of nobody'
 empty it, break it off or go on with it, and the bench can be used again. Persons run by rules do so with a stop that
 says so.
 
-A house doesn't end, so a work of a house's stays its own over every keeper.
+A firm doesn't end, so a work of a firm's stays its own over every keeper.
 
 ## Content
 
@@ -213,7 +213,7 @@ changes a recipe changes what comes of works that are begun, once each.
 
 The loader refuses, by file, key and place: a recipe that gives nothing, or an item twice; a tool without `by_hand`;
 what a recipe takes or gives that doesn't fit `person_room` with nothing else in it; a tool that doesn't fit the kind's
-`room`; a kind with `makes` and no `room`; a bench that is some house's stock or chest; a bench without `at`, two at one
+`room`; a kind with `makes` and no `room`; a bench that is some firm's stock or chest; a bench without `at`, two at one
 spot, one whose spot isn't within a person's reach and sight of it; a stop with a recipe its bench hasn't; a bench in
 `leaves`, or with `known_as`; a recipe that takes money or gives it.
 
@@ -267,7 +267,7 @@ No heap in any of it.
 
 ## Tests, and what would disprove it
 
-`mork.test.society` gets a bench of nobody's, one of a house's and one in a room, a recipe by hand, one that runs by
+`mork.test.society` gets a bench of nobody's, one of a firm's and one in a room, a recipe by hand, one that runs by
 itself, one with a tool, one that takes nothing, and a person whose step is a day of work.
 
 | Test | Disproved by |
@@ -275,7 +275,7 @@ itself, one with a tool, one that takes nothing, and a person whose step is a da
 | Every work met by a leaving, a crash with the last cut, a cut and an end, each a millisecond after its beginning, in the middle, a millisecond before it is done, on that one, and after | a good that is there twice or not at all by the test's own account; for one by hand, done at another moment than the sum of the times somebody was at it says, to the millisecond; for one that runs by itself, at another than without it |
 | Broken off at the same five moments, the bench full, with marks that wear off meanwhile, that name the bench's owner, and with the room for marks full | what went in isn't in the bench by item and amount; a mark other than slice/word-of-mouth's own test program reckons; taken once it is done |
 | Emptied with the stacks' table full and a new pair needed, by somebody at their limit with a good that has a size, with the world's amount at its line; then room is made. The same where they have the good already, and with a good of size 0 | anything changed by the first three, the look too; not emptied after it; the last two refused |
-| Its maker ends, at a bench of nobody's and of a house's; and the bench's owner, a person, ends while a stranger who began it lives. Then somebody else empties it, breaks it off, goes on with it, and begins a new one | at the first and the third, any mark that names the one who ended, or a deed `taking`; at the house's, a stranger's emptying without mark and deed, or their breaking off with a deed; the third in the stranger's `standing`; a bench that stays taken |
+| Its maker ends, at a bench of nobody's and of a firm's; and the bench's owner, a person, ends while a stranger who began it lives. Then somebody else empties it, breaks it off, goes on with it, and begins a new one | at the first and the third, any mark that names the one who ended, or a deed `taking`; at the firm's, a stranger's emptying without mark and deed, or their breaking off with a deed; the third in the stranger's `standing`; a bench that stays taken |
 | Each of the four acts by the maker, the owner, somebody of a role, a stranger, seen and unseen, with stolen goods in it they know of and don't | another mark, deed or witness than the page's table |
 | A tool: none, carried off and brought back while somebody is at it, entrusted for a job, somebody's stolen one | begun without; time that runs while it is gone; its holder, amount or the job it is entrusted for changed by a work; a mark other than slice/word-of-mouth's own test program reckons |
 | Content changed under a work half way: longer, shorter, by hand and by itself, other goods given | done after another sum of time than as begun; a save that is refused; other goods than the new recipe's |
@@ -325,9 +325,9 @@ Each is one merge that builds and passes, and brings its own part of the save.
 - *Slice/use-and-ask:* a page and four acts, an empty hand while at it, and `not_now`.
 - *Slice/away:* `left_alone` is asked for the four acts and of whoever is at it, and a departure ends being at it.
   Claims and locks tell the works when they change.
-- *Slice/trade-and-jobs:* a bench is no stock and no chest of a house.
-- *Slice/rivals:* `end` clears whose a work is and who is at it, `take_up` and `give_post` tell the works, `standing`
-  counts them.
+- *Slice/trade-and-jobs:* a bench is no stock and no chest of a firm.
+- *Slice/rivals:* this slice adds to `end` that it clears whose a work is and who is at it, whether slice 12 is there or
+  not; `take_up` and `give_post` tell the works, `standing` counts them.
 - *Slice 12:* whether a blow ends being at it.
 - *Slice 13:* a work whose outcome is a thing that runs again, and not goods. The row has room for it, and that slice
   writes it.

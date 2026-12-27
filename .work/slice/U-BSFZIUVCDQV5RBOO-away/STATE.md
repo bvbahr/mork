@@ -14,14 +14,16 @@ success_criteria:
   - 'While a job, a debt and a rent run out nothing leaves the locked room or the character'
   - 'At the return the player is told what was taken off the character, and not by whom'
   - 'Absent characters take no seat, and no horde comes out, hunts or stays for one'
-  - 'A locked door keeps everybody without the right outside, and opens for who has it'
+  - 'A shut door of a locked room opens for who has the right or is inside, and for nobody else; persons run by rules
+    without the right stop before any that is not broken; and who gets in through an open or a broken one can take
+    nothing that is left alone'
 ---
 
 # slice/away
 
 ## Purpose
 A character stays in the world while its player is away: safe in a locked room, open to theft elsewhere, and never
-killed. What the owner answered on 2026-12-26, and nothing beyond it.
+killed. What the owner answered on 2026-12-26. Where the answer leaves something open, DESIGN.md marks what is ours.
 
 ## Scope
 In:

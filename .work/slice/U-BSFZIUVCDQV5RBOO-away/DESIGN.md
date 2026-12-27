@@ -93,8 +93,8 @@ content's digest beside its key. So nobody's room is somewhere else after a load
 refused by name.
 
 **A claim** is a row for each room: who has it, or nobody, whether it is locked, and the rent. Persons, characters and
-houses can have one. Who has it, and for a house its keeper, has *the right*. Nobody else has. Content bounds how many
-rooms one character may have. In a new world content gives persons theirs.
+firms can have one. Who has it, and for a firm its keeper, has *the right*. Whose house the room is in doesn't matter.
+Nobody else has. Content bounds how many rooms one character may have. In a new world content gives persons theirs.
 
 **Locked** is a word in the claim. It is set and taken back only by whoever has the right, at a door of the room, on
 either side, whether the door is open, shut or broken. It holds from that tick, also while somebody still stands in a
@@ -140,8 +140,10 @@ Shutting is anybody's. The loader wants every room to have a door to a place in 
 in, a guest can go, and the lock stays as it is.
 
 **A door of a room shuts by itself,** `door_shuts_ms` after it was opened. Somebody can follow another in, or stand in a
-door to keep it open. That is how doors are. What the lock protects while its player is away hangs on the claim and not
-on the leaf, so nothing can be taken that way.
+door to keep it open. That is how doors are. So three things are kept apart. *Who may open* a shut door is the table
+above. *Who can get in* is whoever finds the opening free, as behind somebody else, beside somebody who holds the door,
+or through a broken one. *What is left alone* hangs on the claim and not on the leaf, so whoever got in can take nothing
+of it. That strangers can get in is ours, and the owner is asked.
 
 **Persons run by rules** ask the claim, and never whether the leaf is open:
 - The voxels of a door are left out when a piece of a way is looked at (slice/one-day). So a leaf neither blocks a piece
@@ -174,7 +176,7 @@ writes the claim and the rent, or does nothing.
 - **Losing it.** With `ends_claim` the kind says how long rent may be late, as time *in which its player is there*:
   `late_for_ms`. The claim counts it, while the debt is late and they are seated. It is set back when nothing is due any
   more, and by nothing else. At its end the claim ends, as if given up. So an absence never costs a room, and coming and
-  going puts nothing off. For persons run by rules and houses all time counts.
+  going puts nothing off. For persons run by rules and firms all time counts.
 
 Who loses a room with a character away in it, or things, changes nothing about where they are.
 
@@ -358,8 +360,9 @@ Beside a full horde the whole of it is to stay under 0.1 ms at p99, and the tick
   its ground isn't held. After each, row and voxels agree on every tick, no block of anybody's is gone, and a client
   that was there shows the same. No light and no sight through a shut one.
 - **A lock,** by who gets to the other side and not only by the answer: with the right, a guest, a stranger, a keeper
-  who has just lost the post. On every side of a door, one between two rooms, and a broken one. Locked while somebody
-  stands in the doorway, and with a stranger who won't go.
+  who has just lost the post. Before a shut door the stranger stays outside. Through one that is open, held open or
+  broken a player gets in, and then takes nothing that is left alone, whoever is away. On every side of a door, one
+  between two rooms, and a broken one. Locked while somebody stands in the doorway, and with a stranger who won't go.
 - **Persons at doors,** in a pair of runs, with a player near and without: the same ways at the same times, also where
   the player keeps pressing, and stands in a leaf's way. In it a lock changes before, in and behind the doorway, and at
   least one is held.

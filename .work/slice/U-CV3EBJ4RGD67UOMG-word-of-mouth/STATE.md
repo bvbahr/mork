@@ -34,7 +34,7 @@ In:
 Out:
 - what a player sees, is told or tells (slice 6)
 - an account somebody changed, and looking into a deed (slice 14)
-- goods entrusted for a job, and houses as owners (slice 9)
+- goods entrusted for a job, and firms as owners (slice 9)
 - following somebody (slice 17)
 
 ## Context & constraints

@@ -41,14 +41,14 @@ numbers. Each table is a fixed array, and `world.society` in the server's conten
 
 | Table | A row holds | Named by |
 |---|---|---|
-| **persons** | who runs it (rules, a character's player, or nobody: a house), alive or dead, and since when no player holds the chunk a dead one lies in, kind, name, role, group, home, work, its place or its trip, what it is doing and why, health, look, `numbers`, its kit and the slot in hand | `PersonId` |
+| **persons** | who runs it (rules, a character's player, or nobody: a firm), alive or dead, and since when no player holds the chunk a dead one lies in, kind, name, role, group, home, work, its place or its trip, what it is doing and why, health, look, `numbers`, its kit and the slot in hand | `PersonId` |
 | **posts** | who has it, or since when it is free | content's name for it |
 | **stacks** | item, amount, holder, and its mark: the holder's own, entrusted, or taken | holder, item and mark |
 | **things** | kind, place, owner, whose it is known as, look, condition, `numbers` | `ThingId` |
 | **debts** | debtor, creditor, amount, instalment, when next due, kind, the deed it came from | `DebtId` |
 | **claims** | room, who has it, whether it is locked, until when it is paid | the room |
 | **jobs** | kind, giver, the fee as agreed, where it is posted, from, to, what it is about (item and amount, a person, a thing or a debt), taker, how far it is and how much was fetched, when it lapses, the deed it came from | `JobId` |
-| **works** | recipe, its maker, at which bench, who is at it, how much time is left, and since when it runs if it does | the bench |
+| **works** | recipe, whose it is, at which bench, who is at it, how much time is left, and since when it runs if it does | the bench |
 | **deeds** | kind, who did it, to whom or what, where, when, the deed it came from | `DeedId` |
 | **pacts** | who offered it, to whom, kind, terms, whether it is offered or holds, when it is next due, the deed it came from | `PactId` |
 | **words** | who knows, which deed, from whom they have it and through how many hands, from whom they first heard it otherwise, who saw it, whether that one knew the doer, the looks they saw, when | knower, deed and witness |
@@ -86,20 +86,24 @@ character, only at a person.
   and a stack says how many there are. When the last one goes, the slot is emptied. The slots don't limit what somebody
   carries, size does (see "Goods").
 - **A post** is work that one person has and another can take over. Content names it, with its role, its spot of work
-  and its house, if it has one. Every house has exactly one post, and the loader refuses any other content. Its row says
+  and its firm, if it has one. Every firm has exactly one post, and the loader refuses any other content. Its row says
   who has it, or since when it is free. Nobody has two. Whoever ends or goes over to other work leaves it free on that
   tick.
-- **A house** is a person whom nobody ever sees: a shop, a common chest, whatever is to own and owe apart from who keeps
+- **A firm** is a person whom nobody ever sees: a shop, a common chest, whatever is to own and owe apart from who keeps
   it. Content names them, and their rows are a range of their own after the characters', one for each. They count for no
-  slot in the actors' table and no character's place, and no step walks them. A house has debts, claims and jobs like
+  slot in the actors' table and no character's place, and no step walks them. A firm has debts, claims and jobs like
   anybody. It has no goods on it: they lie in chests that are its own. Content names one of them for whatever a
-  settlement gives back to the house, such as the fee of a job that lapsed. That one takes it without a keeper and
-  without being asked for room, and stays as long as the house. A house has no place, kit, day, need, pact or word, and
-  it doesn't end.
+  settlement gives back to the firm, such as the fee of a job that lapsed. That one takes it without a keeper and
+  without being asked for room, and stays as long as the firm. A firm has no place, kit, day, need, pact or word, and it
+  doesn't end.
+- **A firm is no building.** A *house* on these pages always is one, which the generator put up and content names by
+  place and plan. The two have keys of their own, and neither follows from the other: a firm's chests and rooms can be
+  in several houses, and a house can have none of any firm's. Content ties them together by naming a spot or a room of a
+  house where a firm's post, chest or claim wants one.
 - **Its keeper** is whoever has its post, and acts for it as far as content's rules let them. The right to its goods,
   rooms and locks goes with the post and is asked for each time, so whoever had it before has none. Who deals with the
-  house deals with the keeper: whether it is open, in reach and in sight is asked of the keeper, on the tick it is
-  carried out, and the goods go in and out of the house's chest. *Without a keeper* nobody acts for it, however long
+  firm deals with the keeper: whether it is open, in reach and in sight is asked of the keeper, on the tick it is
+  carried out, and the goods go in and out of the firm's chest. *Without a keeper* nobody acts for it, however long
   that is. Its rooms stay as they are, jobs it gave go on and are paid from the fee set aside, and what falls due is
   owed. So what was lent or handed in for keeping is there when the next one comes.
 
@@ -123,7 +127,7 @@ people up by its claim and not by its ground. A wall that somebody builds across
 ground anybody changed (`server/src/sim/herds/unfold.rs`). A person has one place and must be there, before a player is
 near enough to be told of it, and on the tick of a join right beside it. It takes the place its row says and looks for
 no other. An absent player's character is not moved at all (see "While a player is away"). Everybody run by rules but
-the houses has a slot of their own in the actors' table, so there always is one, and the hordes and the players share
+the firms has a slot of their own in the actors' table, so there always is one, and the hordes and the players share
 the rest as they do today.
 
 U-F2JVAWLZO5JJKX42's DESIGN.md has how a trip is counted, how a way is looked at and when a body comes and goes.
@@ -376,9 +380,10 @@ rule reads one. A character has content's number of notes, the oldest goes first
   is a thing. After that it waits to be emptied: an exchange brings what was made, eight goods at most. If that is
   refused the work stays as it is. Only if it is taken a settlement takes out what went in, in the same step, as that
   can lie there under many marks. So neither a restart nor a full table makes anything twice, or loses it.
-- **Whose a work is:** at a bench that has an owner the owner's, else its maker's. It ends with the person, and then it
-  is nobody's: whoever empties it or breaks it off has the goods as their own. If somebody else does so while it is
-  still a person's, the goods are taken from that person.
+- **Whose a work is:** at a bench that has an owner the owner's, else its maker's. That is settled as it begins, and a
+  maker whose it isn't is in no row but as who is at it. It ends with the person, and then it is nobody's: whoever
+  empties it or breaks it off has the goods as their own. If somebody else does so while it is still a person's, the
+  goods are taken from that person.
 - **An allowance** is a bound on trade that content names: which goods or how much money, in how long a time, and which
   holders share it. So one can stand for a shop's day and another for the common purse of several.
 - **Prices are worked out**, from the stock and content's steps, and never saved.
@@ -404,7 +409,7 @@ one tick, by settlements only:
 | Jobs they had taken | open again if nothing was fetched, else end with "goods gone" | the same |
 | Works of theirs | nobody's, for whoever finds them | the same |
 | Pacts they were in, or had been offered | end | the same |
-| Their post | free from this moment on, and what its house has stays with it | the same |
+| Their post | free from this moment on, and what its firm has stays with it | the same |
 | Words they had, and regards both ways | gone | the same |
 | Deeds | stay, and still name them | the same |
 | The ended | a row, and the oldest one goes when the table is full | the same, if content wants it |
@@ -448,13 +453,14 @@ knowing yet is still a player who is there. Today the actor is taken out on that
 
 | | Left alone | From where |
 |---|---|---|
-| The character, and what is on it | while it is in any locked room, its own or one it was let into | the owner's answer |
+| The character, and what is on it | while it is in a locked room of its own | the owner's answer |
+| The same | while it is in somebody else's locked room | ours: the answer says "a room with a lock" and not whose |
 | What is in a room that it has a claim on and has locked | wherever the character itself is. All goods and things there count, whoever's they are, as nobody can tell by looking | the answer says "what is in it"; that it needn't lie there is ours |
 | Anybody else in that room | no | the answer is about the one who is away |
 | Everything else of theirs | no | the owner's answer |
 
-- *The claim and the lock decide,* not whether the walls are whole: a broken wall doesn't open the room to others. It is
-  simple to say and to test, and an absent player can't mend a wall.
+- *The claim and the lock decide,* not whether the walls are whole: a broken wall or door lets others in and gives them
+  nothing. It is simple to say and to test, and an absent player can't mend a wall.
 - *Never killed.* Health changes in one function, whatever the cause: a blow, a wound that goes on, hunger, a fall. For
   a character whose player is away it stops at content's lowest health. The end by death refuses such a character, and
   counts it, as no path should lead there. Nothing hunts it at its lowest health. Otherwise a crowd would stand round it
@@ -536,18 +542,18 @@ A save is refused, with the table, the row and the content field to raise, when:
 - two characters play one person, a character plays one run by rules, or a dead one
 - a dead person has a claim, a debt, a job, a work, a pact, a word or a post
 - somebody has two posts, or another role than their post
-- a house is dead or played, or has a place, a day, a kit, goods on it, a post, a pact or a word
+- a firm is dead or played, or has a place, a day, a kit, goods on it, a post, a pact or a word
 - a trip arrives before it leaves, or a job doesn't hold the fee in its row
 - for any item the book doesn't balance
 
 **Identity** (D-2SMYAVH65PNJUJ37). Capacities are in `server.json`. All else is in `society.json`, a local file as well,
 since no client is to read it. A local file enters neither of the two identities, so what is structural in this one and
 the structural identity make a third, the *save identity*, which the server's saves are held to and nothing else.
-Structural: the names of kinds of things, jobs, debts, pacts and deeds, of roles, posts, houses, groups, reasons, ways
-with their direction, recipes, allowances and `numbers`; the steps of each role and the looks of each kind of thing, by
-count and order; each post's role, spot of work and house; each plan's spots and rooms; and each spot and room placed by
-hand, with key and place. Tuning: hours, the days of the cycle, prices, fees, weights, counts, rules, capacities, and
-how large an allowance is. So a price or a rule can change daily without a new world.
+Structural: the names of kinds of things, jobs, debts, pacts and deeds, of roles, posts, firms, named houses, groups,
+reasons, ways with their direction, recipes, allowances and `numbers`; the steps of each role and the looks of each kind
+of thing, by count and order; each post's role, spot of work and firm; each plan's spots and rooms; and each spot and
+room placed by hand, with key and place. Tuning: hours, the days of the cycle, prices, fees, weights, counts, rules,
+capacities, and how large an allowance is. So a price or a rule can change daily without a new world.
 
 The save's `FORMAT` rises with each slice that adds a table.
 
@@ -566,7 +572,7 @@ player gets at once, so a crowd doesn't talk all at the same time.
 
 **The standings** are persons by a sum that content names, over what they own and owe, with the ended beside them. They
 are written up at content's hours, and what one reads is the last write-up. If they showed what is true at the moment,
-they would tell anybody at once when somebody far away is robbed. A house is never among them. Whether what it has
+they would tell anybody at once when somebody far away is robbed. A firm is never among them. Whether what it has
 counts for its keeper is content's to say. They are read where content puts them, as a board is.
 
 ## Weighed against it
@@ -577,7 +583,7 @@ counts for its keeper is content's to say. They are read where content puts them
   worst moment, and must push out another body when there is none.
 - **Money as a number on the person.** Quicker to read. But then theft, search, deposit, fee and end each need a second
   form for money, and those are the places where money gets lost.
-- **A house as a holder of goods and no more.** A spot can hold goods already. But it can't owe, lend, give a job or be
+- **A firm as a holder of goods and no more.** A spot can hold goods already. But it can't owe, lend, give a job or be
   thought of, and each of those tables would need a second kind of party.
 - **Follow somebody wherever they go.** Whoever is out of sight moves by the clock along ways. Off them they would walk
   on ground that nobody holds, to a place their row can't say.
@@ -601,5 +607,5 @@ counts for its keeper is content's to say. They are read where content puts them
 - A character whose player is away: left alone in a locked room, never killed (an exception to D-PEN2IMC2LDAPWBO2)
 - Rules are a strict part of CEL, run without heap
 - Only whom content names says what they don't believe, and never about who was there or whom a witness knew
-- A house is a person without a body, so what belongs to a post outlasts who has it
+- A firm is a person without a body, so what belongs to a post outlasts who has it
 - That two accounts differ accuses nobody, and who follows or seeks somebody goes by what they last saw or heard

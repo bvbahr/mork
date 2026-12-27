@@ -24,7 +24,7 @@ one or more of: selling an item to a trader, the fee of a kind of job, being pai
 When a deal, the *done* ending of a job or a payment matches one, and brings `at_least` or more, a deed of the kind
 content names `earned` is written in the same step: by whoever got the money, with the living and the amount. The first
 living that matches counts. *Only somebody who took part in it where they stand* gets one: the seller at the counter,
-the taker who hands in, the creditor who is paid to their face. What reaches a creditor through a job's taker, a house,
+the taker who hands in, the creditor who is paid to their face. What reaches a creditor through a job's taker, a firm,
 or somebody who is away writes none, as nobody could have seen them get it. A deed's row gets both fields, 8 bytes.
 Players and persons alike.
 
@@ -56,9 +56,9 @@ for any reason. Its errand, if it has one, goes on as usual.
 **`take_up(person)`** happens at the daily hour (`daily_at`), if they have no job in hand, else at the next one. A job
 ends at its time at the latest, so it comes to that. A job is not given up for it: goods on the way would count as
 taken. In one step:
-1. If they have a post, it is free from this moment on. What asks them on its house's account, a `due` or `late` of the
-   house's debts, is cleared. For that a row has these asks twice, for its own debts and for the house's, each with the
-   largest debt that came. So a house's never pushes out one of their own. The house's next keeper sees its debts by
+1. If they have a post, it is free from this moment on. What asks them on its firm's account, a `due` or `late` of the
+   firm's debts, is cleared. For that a row has these asks twice, for its own debts and for the firm's, each with the
+   largest debt that came. So a firm's never pushes out one of their own. The firm's next keeper sees its debts by
    their names, as slice/trade-and-jobs has it. Their own debts go on asking.
 2. An errand, a wait and the step's sending are dropped. What they carry they keep. A sitting is over, see "Rounds of
    stakes".
@@ -86,7 +86,7 @@ A post's row has who has it or since when it is free. Content gives a post:
 | `free_for_ms` | how long it stays free at least, at least 1 |
 | `takes` | a rule in the envelope `Taking`, whole: how likely this person is to take it. With it a reason's key, for the why |
 | `successor`, `successor_after_ms` | who comes if nobody does, and since when free, not less than `free_for_ms`. Without it nobody comes |
-| `wages` | up to two kinds of debt that its house owes whoever has it |
+| `wages` | up to two kinds of debt that its firm owes whoever has it |
 
 **At the daily hour:**
 1. *Each post in content's order* that has been free for `free_for_ms` and that nobody is bound for. All living persons
@@ -97,7 +97,8 @@ A post's row has who has it or since when it is free. Content gives a post:
 
 - **`Taking` reads** the person's numbers and goods, `person.role_days`, `day.*` and `chance`. It reads nothing of the
   one who had it. That a post is free needs no word: after content's days everybody there knows it, as they know what
-  hangs at a board. This is the one place where the engine says what people know without anybody having told them.
+  hangs at a board. The engine says so without anybody having told them, as with a payment that falls due and a job that
+  is over (slice/trade-and-jobs).
 - **It comes to an end.** Whoever leaves a post for another goes up the list, so the gap goes down it, and is filled or
   reaches the last. Whoever leaves one for a role without a post opens one gap more, and `person.role_days` in content's
   rule bounds how often.
@@ -108,7 +109,7 @@ A post's row has who has it or since when it is free. Content gives a post:
 
 **Wages grow by the post and not by the debt.** They are a fourth form of debt, `wage`: its row is an amount that is
 owed, due at once, late as others are, and it goes when it is paid. It has no moment at which it grows. At the kind's
-moment the clock goes through the *posts*: whoever has one then is owed the instalment by its house, in a row of the two
+moment the clock goes through the *posts*: whoever has one then is owed the instalment by its firm, in a row of the two
 that is there already or in a new one. If nobody has the post nothing is owed to anybody. If the debts' table is full
 this instalment isn't owed, and the stats count it, as with what grows beyond a `most`. So a change of hands touches no
 debt. Whoever left has what they had earned, and whoever comes back finds the row they had.
@@ -152,8 +153,8 @@ rules, `end(person, body)`, with the milestone's table as far as its tables exis
 
 After it one check, in tests, goes over every table for the number, but for the pointers that may name what is gone.
 
-Only tests and the operator call it here. Slice 12 adds players' characters, what a body does, health, and works; pacts
-come with slice 14.
+Only tests and the operator call it here. Slice 12 adds players' characters, what a body does, and health. Works come
+with slice/making, which adds them itself and doesn't wait for slice 12; pacts come with slice 14.
 
 ## Following
 
@@ -254,21 +255,21 @@ Players don't play in this slice. They can stand by and see who gets up with les
 ## The standings
 
 **The sum** is content's: for each item what one is worth in it, for each kind of debt how many hundredths of what is
-owed *to* them and *by* them count, and whether a house's sum counts for whoever has its post. Whole numbers of 64 bits,
+owed *to* them and *by* them count, and whether a firm's sum counts for whoever has its post. Whole numbers of 64 bits,
 in hundredths. Counted are the goods a person carries and those in holders that are theirs, whatever the mark, but for
 entrusted ones. What somebody has entrusted or set aside for a job counts for nobody until the job ends.
 `standing(person)` works it out from the tables and is never kept.
 
 **Written up** at content's `written_at`, one or more hours of the day: all who are alive, characters whose player is
-away among them, and no house, sorted by the sum and then by number, the first `rows`, 32 at most, that reach `least`.
+away among them, and no firm, sorted by the sum and then by number, the first `rows`, 32 at most, that reach `least`.
 With them, in the same step, the first `rows` of the *ended* by theirs. If content names a post for it, it is written
 only when somebody has that post. The whole write-up is saved, with each one's place, number, name as it was then, and
 sum. Of the one before it the numbers are. So nothing on it changes until the next one: not by a death, nor by somebody
 who gives their name.
 
-*Why not what is true now.* The milestone has them worked out whenever somebody reads. But then the wall is a meter for
-every purse there: somebody is robbed, and a player at the other end of the town reads it in the same second. It also
-gives rivals no moment at which they are passed. The milestone's page changes with this slice.
+*Why not what is true now.* If they were worked out whenever somebody reads, the wall would be a meter for every purse
+there: somebody is robbed, and a player at the other end of the town reads it in the same second. It would also give
+rivals no moment at which they are passed. The milestone's page has it the same way.
 
 **Where one reads it.** A thing of content's shows it, as a board shows jobs. Its pages are the last write-up, 16 rows
 each, so that they fit slice/use-and-ask's bound with the longest names: first who is alive, then the *ended*. A row is
@@ -315,7 +316,7 @@ The loader also refuses, by file, key and place: a role somebody may take from w
 post's successor whose own spots aren't joined by ways, a reason that takes a role nobody with that reason may take or
 that a post has, money with `adds_room`, a kind of wage that isn't of that form, a `successor_after_ms` under
 `free_for_ms`, a `rests_ms` under the actors' hold, a first distance not below the second, a second distance that isn't
-below `near_m` and the persons' range of sight, a game whose spot no step plays at, and wages of a post without a house.
+below `near_m` and the persons' range of sight, a game whose spot no step plays at, and wages of a post without a firm.
 
 ## The save, and how large
 
@@ -345,15 +346,15 @@ write-up out of order, and an ended number that somebody alive has.
 
 ## Tests, and what would disprove it
 
-`mork.test.society` gets two livings, one who may change to either, one who may not, four posts in a house and out of
+`mork.test.society` gets two livings, one who may change to either, one who may not, four posts in a firm and out of
 one, a successor for two of them, a follower, a game with a spot, and a board for the standings.
 
 | Test | Disproved by |
 |---|---|
 | **The pair:** a scripted player sells where the one who may change sees it, and in the other run behind a wall from them. A trader sees both and doesn't tell. Cut and read at each moment between the decision and the first hour of the new work | in the second run any row of that person that differs from a run without the player's sale; in the first another role, spot, why or deed than the test names, on the first day of the new work too with another reason won in between; a cut that changes a bit |
-| Earning by each living: a deal, a job handed in, a wage paid to one's face, a debt paid through a taker, to a house and to somebody away | no deed for the first three, or with another amount; one for the others |
+| Earning by each living: a deal, a job handed in, a wage paid to one's face, a debt paid through a taker, to a firm and to somebody away | no deed for the first three, or with another amount; one for the others |
 | The same as the pair with whoever may not change, at ten times the amount | any bit of their row but words, regards and what they come from |
-| A keeper bound for other work with a debt of the house's, the larger, and one of their own both asking | a reason of the new role won for the house's; their own forgotten |
+| A keeper bound for other work with a debt of the firm's, the larger, and one of their own both asking | a reason of the new role won for the firm's; their own forgotten |
 | Bound with a job in hand at each stage, whose time ends before, at and after the daily hour | goods marked as taken; another job taken; the work taken up at another hour than the first without one |
 | Taken up during an errand, a wait, a sitting, held on a way, and with each thing asking | an errand that goes on; a step of the old role; a reason of the old role weighed; an ask lost but for `step` |
 | Each post falls free in turn, by an end with and without a body and by other work, at the daily hour, a millisecond before and after, with a cut at each | taken before `free_for_ms` or after the bound; taken by another than the largest; by anybody who went; a gap that moves up the list |
@@ -414,7 +415,7 @@ Each is one merge that builds and passes, and brings its own part of the save.
   follower's aim.
 - *Slice/use-and-ask:* a name goes to a client by the page of the standings too, and somebody new has theirs by a count
   and not by the seed, so that no two there have one. Pages of 16 rows.
-- *Slice/trade-and-jobs:* `due` and `late` kept apart for a keeper's own debts and the house's, the form `wage` in place
+- *Slice/trade-and-jobs:* `due` and `late` kept apart for a keeper's own debts and the firm's, the form `wage` in place
   of a standing debt for wages, `rehang`, and the deed of earning in a deal, a payment and the ending *done*.
 - *Slice/away:* its function that gives up a claim, called for either side of a rent.
 - *Slice 12:* `end` is there for those run by rules, and gets the rest.
