@@ -31,12 +31,12 @@ Out:
 
 
 ## Next
-Built and pushed (695f71aa9); astra has reviewed it. Its fix round runs: the check took a millimetre off each side of the body that the walk doesn't grant, so a hunter whose edge overlaps a jamb by less saw no wall and stood there for good. Then the one check of that fix, which is also asked whether the door on a cross-slope (Harvest) is a low finding, and it goes into task/building-plans with the hunters.
+The first step is built, pushed (3444ecec7) and reviewed: the jamb that the check didn't see is mended and checked. One medium stays open, so by the review's rule the change doesn't merge as it is. The check judges the way in only from where the body first lines up, and a hunter still moving sideways turns in up to 10 cm further along; on ground that slopes along the wall it then refuses a door it could take, or drops one it holds. A second, smaller step cures that (`briefs/door-fit-turn.md` on the shelf), at the next free slot, with a review of its own diff. Then both go into task/building-plans with the hunters.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 695f71aa9, 2026-12-27: 2398 core and server tests pass. The check and the walk agree on the lowest lintel to within 1 cm on ground sloping towards, away from and along the wall, five cases. A hunter that holds a door has at most 17 boxes judged, counted by a test. The siege bench's sweeps for doors are 889 a tick (1335 before), and of 48 hunters 40, 48, 40, 40, 35 and 28 get through its six scenes, as before.
-- The review: `briefs/door-fit-review-astra.md` on the shelf.
+- The review: `briefs/door-fit-review-astra.md` on the shelf; the check of its fix, `door-fit-fixes-review-astra.md`. At 3444ecec7: 2399 tests, the siege's six counts unchanged, 892 sweeps for doors a tick.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -45,5 +45,5 @@ Built and pushed (695f71aa9); astra has reviewed it. Its fix round runs: the che
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: a door with its lintel inside the opening, on ground that slopes along the wall, is refused where the headroom is within some 4 cm of what the walk needs: the check stands the body where it lines up, and the walk, still moving, turns in a little further down
+- [ ] backlog: a body as wide as the opening less a skin never lines up with it (`Span::aligned`'s tight branch): one of 0.5 m radius stays before a 1 m door. No kind that looks for doors is that wide today
 - [ ] backlog: a tree behind a hunter can veto a clear door: the first box of the way is asked against its trunk with corners that the body doesn't fill
