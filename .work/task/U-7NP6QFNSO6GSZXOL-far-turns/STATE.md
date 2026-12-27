@@ -28,8 +28,7 @@ Out: the old ground, where nothing may change; zombies in full care; how the squ
 - Taken from the backlog item B-2CS5FBT3EPCWPOAA.
 
 ## Next
-Step 3c is built and pushed (c4c6c65dd): a chunk's ladders are noted when its ground is built, a way readies and gathers once, and the prices are fitted to whole rounds. The code's review (`briefs/far-turns-code-review-astra.md` on the shelf) found three things to mend, in one fix round (`briefs/far-turns-fixes.md`) at the next free slot: a fall pays for neither its look nor its gathering; a felled tree can stay in the shared gathering; and cold ground after some places makes a mob stand for the rest of its 15 ticks. Then two runs on the reference machine with a case of 504 falling over warm ground, one check of the fixes, and task/building-plans.
-The third criterion can't hold here alone: which squares of the map are there still follows from the workers' speed, until task/squares-in-sim. This unit goes to main only with that one, and is closed after it.
+Built, reviewed and in task/building-plans' branch (49a4ae460). Left: the third criterion, which can't hold here alone, as which squares of the map are there still follows from the workers' speed until task/squares-in-sim. This unit goes to main only with that one, and is closed after it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -39,6 +38,9 @@ The third criterion can't hold here alone: which squares of the map are there st
 - 2026-12-27, reference machine, two valid runs of 2b346acda (far-turns-capped-rob1.txt on the shelf), the round under its cap of 850 units: 0.51 to 0.72 ms at the median in every case; p99 0.58 to 0.66 on natural land, in a wood and over cold ground, but 1.0 to 1.1 in a warm town, 1.25 with walkers there and 1.53 with hunters. Walkers in a town get 71 % of their way without a cap, hunters in a wood 44 %.
 - 2026-12-27, reference machine, two valid runs of the trial (far-turns-once-rob1.txt and far-turns-once.diff on the shelf; d2fa5b3d5 with the trial's edits), the round under the same cap of 850 units: at most 0.82 ms at p99 in every capped case, and no round over 0.87 in both runs. Walkers in a town get 14,678 of the 14,957 m they get without a cap (98 %, 71 before), hunters there all of theirs.
 - c4c6c65dd, 2026-12-27: 2390 tests of core and server; its bench does the very same turns, steps, sweeps and metres as the trial in all 34 cases.
+- 1ecf9ce22, 2026-12-27, the code's review and its fix round: a fall pays for its look, a removed plant is never read from the cache, a way that cold ground ends goes on when its places are taken; the check of the fixes found nothing open but the workers' speed (far-turns-code-review-astra.md and far-turns-code-fixes-review-astra.md on the shelf). 2393 tests of core and server.
+- 1ecf9ce22, 2026-12-27, reference machine, two valid runs (far-turns-fixes-rob1.txt on the shelf), the first two criteria: every capped case at most 0.81 ms at p99, but one of 0.96 in one run, from a single burst of 24 ticks that the other run lacks at the same work; taking the faster run of each tick, no case over 0.80. 504 zombies falling at once over warm ground: 225 a tick, 0.24 to 0.29 ms at p99.
+- 49a4ae460: 2417 tests of core and server and the analysis on the merge with the roof's step 1b.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -47,3 +49,5 @@ The third criterion can't hold here alone: which squares of the map are there st
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] backlog: a fall is charged some three times what it takes on warm ground (504 falls 0.60 ms at p99, charged 1900 of 850 units), so a crowd that falls far from everyone comes down at under half speed
+- [ ] backlog: a zombie put down by a join or a spawn (`actors.rs`, `StoreFacetGround`) still asks the store for ladders, as does a chunk with more than eight runs of them; the test that shared and single steps agree has no climbing

@@ -31,12 +31,13 @@ Out:
 
 
 ## Next
-The first step is built, pushed (3444ecec7) and reviewed: the jamb that the check didn't see is mended and checked. One medium stays open, so by the review's rule the change doesn't merge as it is. The check judges the way in only from where the body first lines up, and a hunter still moving sideways turns in up to 10 cm further along; on ground that slopes along the wall it then refuses a door it could take, or drops one it holds. A second, smaller step cures that (`briefs/door-fit-turn.md` on the shelf), at the next free slot, with a review of its own diff. Then both go into task/building-plans with the hunters.
+The second step is built, pushed (a27d2f799) and reviewed (`briefs/door-fit-turn-review-astra.md` on the shelf): the way in is judged from the places a hunter turns in at, and it goes to one that is free. The review found two mediums on unusual ground: the press takes the body into the wall before it is where the way in is free, and a gully across the opening is freest in its middle, which isn't asked. Their one fix round is under way (`briefs/door-fit-turn-fixes.md`), then one check of the fixes. After that this and the hunters go into task/building-plans together.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 695f71aa9, 2026-12-27: 2398 core and server tests pass. The check and the walk agree on the lowest lintel to within 1 cm on ground sloping towards, away from and along the wall, five cases. A hunter that holds a door has at most 17 boxes judged, counted by a test. The siege bench's sweeps for doors are 889 a tick (1335 before), and of 48 hunters 40, 48, 40, 40, 35 and 28 get through its six scenes, as before.
 - The review: `briefs/door-fit-review-astra.md` on the shelf; the check of its fix, `door-fit-fixes-review-astra.md`. At 3444ecec7: 2399 tests, the siege's six counts unchanged, 892 sweeps for doors a tick.
+- 07ff49d73, 2026-12-27, the second step: 2401 tests of core and server; of walls facing each way on ground sloping along them, headroom in steps of 1 cm, no hunter stays outside where 3 cm of the opening or more lets it through, and none drops a door before the wall (more than half stayed outside at 3444ecec7). Level ground is as it was. The siege's six counts are unchanged, 959 sweeps for doors a tick (at most 1470).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
