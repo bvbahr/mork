@@ -833,3 +833,4 @@ own-art from 2026-12-21, the owner's change of look, which stands on that terrai
 - 2026-12-27 drive: U-EA4BG7JQSOEQ2ILS merged ec04f717, CI 52032838651 unfinished (review-fix 99:2, not counted)
 - 2026-12-27 drive: U-H5C44NOYC7ZSJ7F6 merged d0b2d2ad, CI 52033355601 (review-fix 99:1, not counted)
 - 2026-12-27 drive: U-EA4BG7JQSOEQ2ILS merged 901c445d, CI 52040663652 unfinished; merge 1 of 3 since the review at 20fad114
+- 2026-12-27 drive: U-EA4BG7JQSOEQ2ILS merged 5fc980b6, CI 52047151202 unfinished; merge 2 of 3 since the review at 20fad114
