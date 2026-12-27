@@ -7,7 +7,7 @@
 /** @typedef {{ at: Vec3, n?: Vec3, r?: number, k?: number }} PaintInfo */
 /** @typedef {(info: PaintInfo) => Rgb} Painter */
 /** @typedef {{ points: Vec3[], n: Vec3, colour: Rgb, thin: boolean }} Facet */
-/** @typedef {{ first: number, count: number, height: number }} MeshRef */
+/** @typedef {{ first: number, count: number, height: number, solids: Vec3[][] }} MeshRef */
 
 /** Floats stored per output vertex: position(3), normal(3), linear rgba(4). */
 export const VERTEX_FLOATS = 10;
@@ -226,6 +226,13 @@ export function moved(points, by, turn = [0, 0, 0]) {
 let facets = [];
 
 /**
+ * The convex solids the mesh under construction is made of, each as its corners: what a cut into it
+ * takes its new faces from (`damage.mjs`).
+ * @type {Vec3[][]}
+ */
+let solids = [];
+
+/**
  * Adds a flat polygon facet to the mesh currently under construction.
  * @param {Vec3[]} points
  * @param {Rgb} colour
@@ -258,6 +265,7 @@ export function loft(rings, paint, { ends = [0, 0], inside = paint } = {}) {
   for (let r = 0; r + 1 < rings.length; r++) {
     const ringA = elem(rings, r);
     const ringB = elem(rings, r + 1);
+    solids.push([...ringA, ...ringB]);
     const axis = mean([...ringA, ...ringB]);
     for (let k = 0; k < sides; k++) {
       const next = (k + 1) % sides;
@@ -315,6 +323,7 @@ export function loft(rings, paint, { ends = [0, 0], inside = paint } = {}) {
  * @param {Painter} paint
  */
 export function hull(points, paint) {
+  solids.push([...points]);
   /** @type {{ n: Vec3, d: number }[]} */
   const seen = [];
   for (let i = 0; i < points.length; i++) {
@@ -522,5 +531,7 @@ export function finish({ height, reach = 0.4, dark = 0.55, floor = true }) {
     }
   }
   facets = [];
-  return { first, count: vertices.length / VERTEX_FLOATS - first, height };
+  const made = solids;
+  solids = [];
+  return { first, count: vertices.length / VERTEX_FLOATS - first, height, solids: made };
 }

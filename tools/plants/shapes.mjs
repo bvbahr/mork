@@ -12,7 +12,7 @@ import {
 /** @typedef {import('./modelling.mjs').Plane} Plane */
 /** @typedef {import('./modelling.mjs').MeshRef} MeshRef */
 /** @typedef {{ planes: Plane[], by?: Vec3, turn?: Vec3, chips?: number }} RockBlock */
-/** @typedef {{ shape: number, form: number, first: number, count: number, radius: number, minY: number, maxY: number, baseReach: number }} PlantMesh */
+/** @typedef {{ shape: number, form: number, first: number, count: number, radius: number, minY: number, maxY: number, baseReach: number, solids: Vec3[][] }} PlantMesh */
 
 export const SHAPE_COUNT = 16;
 export const FORM_COUNT = 2;
@@ -90,6 +90,10 @@ function fit(mesh, radius) {
     const y = elem(vertices, at + 1);
     if (y < 0) vertices[at + 1] = y * downScale;
   }
+  mesh.solids = mesh.solids.map((solid) => solid.map(([x, y, z]) => {
+    const ny = y * ky;
+    return [(x - mx) * k, ny < 0 ? ny * downScale : ny, (z - mz) * k];
+  }));
   return mesh;
 }
 
@@ -117,6 +121,7 @@ function stretch(mesh, radius, height) {
     vertices[at + 1] = y * (y < 0 ? down : up);
     vertices[at + 2] = (elem(vertices, at + 2) - mz) * k;
   }
+  mesh.solids = mesh.solids.map((solid) => solid.map(([x, y, z]) => [(x - mx) * k, y * (y < 0 ? down : up), (z - mz) * k]));
   return mesh;
 }
 
@@ -982,6 +987,7 @@ export function buildPlantMeshes() {
       minY: low[1],
       maxY: high[1],
       baseReach,
+      solids: mesh.solids,
     });
   }
 
