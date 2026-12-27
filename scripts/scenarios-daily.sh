@@ -63,6 +63,9 @@ kept() {
 }
 
 work=$out/scenarios-daily
+# The worktree's deploy builds in a folder of its own, kept from day to day: this checkout's, which
+# the environment names, is refused to it (env.sh).
+work_out=$out/scenarios-daily-out
 owed=
 while :; do
     due=$(harness scenarios due "$store" "$head")
@@ -82,7 +85,8 @@ while :; do
     git -C "$here" worktree remove --force "$work" 2> /dev/null || true
     git -C "$here" worktree add -q --detach "$work" "$commit"
     status=0
-    MORK_SCENARIOS_KIND=main MORK_SCENARIOS_CONFIRMS=$confirms "$work/scripts/deploy.sh" main "$run" || status=$?
+    MORK_OUT=$work_out CARGO_TARGET_DIR=$work_out/cargo MORK_SCENARIOS_KIND=main MORK_SCENARIOS_CONFIRMS=$confirms \
+        "$work/scripts/deploy.sh" main "$run" || status=$?
     git -C "$here" worktree remove --force "$work"
     case $status in
         0 | 1 | 3) ;;

@@ -3,7 +3,7 @@
 # under MORK_OUT, the checkout's own folder inside MORK_BUILD; what every checkout on the host shares,
 # the third-party store below, sits beside it. mise.toml sets it, always from the checkout's own path;
 # the fallback keys it the same way (checkout_key) for scripts run outside mise, which may pass their
-# own MORK_OUT.
+# own MORK_OUT, any folder but another checkout's own (below).
 
 here=$(cd "$(dirname "$0")/.." && pwd)
 build_root=${MORK_BUILD:-$here/build}
@@ -17,13 +17,47 @@ is_checkout_key() {
     # shellcheck disable=SC2254 # the glob is the pattern
     case $1 in $checkout_key_glob) return 0 ;; *) return 1 ;; esac
 }
+# A script of one checkout, called directly from a shell that carries another's MORK_OUT or
+# CARGO_TARGET_DIR, would build its own code into that checkout's folder, where cargo, which names
+# the packages alike in every checkout, takes it for that checkout's: a checkout is refused a folder
+# that is another's. The folders themselves are compared, not their names: a MORK_BUILD that ends in
+# a slash has mise.toml name them with two, and it may be reached through a symlink. A folder that no
+# checkout's key names is anyone's to give. Where there is no
+# checkout to compare with (a bundle, or env.sh sourced from `bash -c`, whose $0 is no file),
+# nothing is refused.
+# squeeze <path>: $squeezed is the path with single slashes and none at its end.
+squeeze() {
+    squeezed=$1
+    while [[ $squeezed == *//* ]]; do squeezed=${squeezed//\/\//\/}; done
+    squeezed=${squeezed%/}
+}
+refuse_another_checkouts_folder() {
+    local given owner root
+    [ -f "$0" ] && [ -f "$here/Cargo.toml" ] || return 0
+    squeeze "$build_root"
+    root=$squeezed
+    for given in "$@"; do
+        squeeze "$given"
+        given=$squeezed
+        [ "${given%/*}" = "$root" ] || [ "${given%/*}" -ef "$root" ] || continue
+        is_checkout_key "${given##*/}" || continue
+        [ "${given##*/}" != "$(checkout_key "$here")" ] || continue
+        owner="no record names it"
+        [ ! -f "$given/checkout" ] || IFS= read -r owner < "$given/checkout" || true
+        echo "env.sh: $given is another checkout's build folder ($owner), not one for $here: run \`cd $here && mise x -- <script>\`" >&2
+        exit 1
+    done
+}
+squeeze "${CARGO_TARGET_DIR:-}"
+cargo_given=$squeezed
+refuse_another_checkouts_folder "${MORK_OUT:-}" "${cargo_given%/*}"
 out=${MORK_OUT:-$build_root/$(checkout_key "$here")}
 # Each checkout's folder names the checkout it belongs to in its file `checkout`, written by the first
 # script that runs once the folder is there, and written again by one that finds it naming another
 # path (a folder copied whole): prune-builds.sh removes a folder only when the checkout its record
 # names is gone, or, in a folder that cargo run bare made with no record, the checkout its build
 # names. A run whose folder is not its checkout's own (a MORK_OUT given by hand, env.sh
-# sourced from `bash -c`, which finds another checkout) writes none. It is written beside and renamed
+# sourced from `bash -c`, which finds no checkout of its own) writes none. It is written beside and renamed
 # into place, so a prune never reads half of one.
 checkout_record=$out/checkout
 if [ -d "$out" ]; then

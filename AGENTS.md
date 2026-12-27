@@ -51,11 +51,14 @@ two copies of it that drift apart (owner, 2026-12-08).
 - ci: GitHub Actions, used only as compute, never pull requests (the work runs through dev-proc). Gitea does not
   mirror to GitHub (owner, 2026-12-18), so a commit CI must see is pushed to the `github` remote as well as to
   origin: push the branch to both, then `gh workflow run ci.yml --ref <branch>`, wait on that run with `gh run watch <id> --interval 120` (the default 3 s,
-  times several agents, spends GitHub's API limit); its linux, windows and windows-run jobs are the suite a merge needs
-  (check, analysis and test are steps of linux; windows-run runs windows' cross-build on a real Windows runner). No
-  merge waits for main's run: `mise run main-runs` prints every run on main since the last overarching review that is
-  not green and every code commit without one (a run dispatched at that commit on another branch counts), and fails
-  while one is unfinished or missing; a red one gets a merge of its own
+  times several agents, spends GitHub's API limit). A merge needs its code passed by one of two routes (`integrate`),
+  which don't prove the same: the gate `mise run gate` notes is check, analysis and test on this host, with no Windows
+  jobs, no Scenarios step and no comparison with main; a green dispatched run of the branch has all of those (its
+  windows-run job runs windows' cross-build on a real Windows runner). What the gate leaves out is shown by main's run
+  after the merge, so dispatch a branch run first for a change that touches what only CI has (Windows, the drawn
+  scenarios). No merge waits for main's run: `mise run main-runs` prints every run on main since the last overarching
+  review that is not green and every code commit without one (a run dispatched at that commit on another branch counts),
+  and fails while one is unfinished or missing; a red one gets a merge of its own
 - setup: `mise install` and `mise run setup` in the worktree; build output goes under `MORK_BUILD`, which each host sets; `mise run prune-builds` lists the outputs there whose checkout is gone, as their record or else the paths their build names show it (D-KMHXC6H3SEWTS7QP), and as unknown those it cannot judge; `--remove` removes the former only (`scripts/prune-builds.sh`)
 - test: the unit's own suite as its plan names it (`mise run test`), whose time counts only on a measured run (`mise run test --measured`, bare, on the measuring host and its performance governor, judged against `TEST_PERFORMANCE_BUDGET_SECONDS` in `mise.toml`, as the build host's load would void it: see measuring host, below), which takes the host's measurement lock (the file MORK_MEASURE_LOCK names) itself: shared for its builds, then, after it waited without the lock for a quiet host for as long as `TEST_QUIET_WAIT_SECONDS` allows (`mise.toml`), exclusively, judging the load again under it, so `flock -s` builds and deploys' builds go on while it waits; exit 3 is a void run, failed or not, to be run again (`scripts/test.sh`)
 - test cadence (owner, 2026-12-17, drive-calls/2026-12-17-suite-cost): a unit iterates on its affected tests and runs
@@ -87,13 +90,14 @@ two copies of it that drift apart (owner, 2026-12-08).
 - review: the unit's `## Evidence`, with shots and logs linked through dert; CI's shots come from its run's `shots-<job>` artifact, kept for as long as `ci.yml` says, fetched with `scripts/ci-shots.sh <run id> <folder>`, and the evidence cites the fetched copy
 - integrate: merge to main once the branch tip builds and passes and a review is addressed (`reviews` below); at the
   merge commit, before anything else is committed in the main checkout, main is pushed, as CI runs only the tip a
-  push leaves (a records-only `.work/` merge starts no CI run and owes no size line; see `cadence` below), and for
-  every code merge `mise run sizes`
-  records its bundle's sizes on the shelf, as `mise run sizes results <archive>` does a trial's results archive when one
-  comes back (D-KYQJMLQT7PWN4AUQ); only the lead runs the bare `mise run sizes`, as a line names its commit and not its
-  branch, so a reader takes main's lines by ancestry and the first line of a key; then prune merged branches, then their
-  build outputs with `mise run prune-builds --remove`, unattended (the owner, 2026-12-09), reporting the unknown folders
-  it lists with their sizes. Once the squash merge is committed on main with its `Work:` trailers, `mise run integrate
+  push leaves (a records-only `.work/` merge starts no CI run and owes no size line; see `cadence` below); then the
+  merge is logged and the record pushed; then prune merged branches, then their build outputs with `mise run
+  prune-builds --remove`, unattended (the owner, 2026-12-09), reporting the unknown folders it lists with their sizes;
+  and last, as it takes minutes, for every code merge `mise run sizes` records its bundle's sizes on the shelf, as
+  `mise run sizes results <archive>` does a trial's results archive when one comes back (D-KYQJMLQT7PWN4AUQ); only the
+  lead runs the bare `mise run sizes`, as a line names its commit (of a merge, the log commit, whose code is the
+  merge's) and not its branch, so a reader takes main's lines by ancestry and the first line of a key. Once the squash
+  merge is committed on main with its `Work:` trailers, `mise run integrate
   <unit> <branch> [--reuse-ci] [--review-fix <review>:<finding>]` does all of it, in that order, and logs the merge on
   the project unit (`cadence` below). Only tested code is pushed (owner, 2026-12-27): first, without the lock on main,
   `mise run gate` in the branch's worktree, where nobody works while it runs, puts a clean commit through check,
@@ -111,12 +115,13 @@ two copies of it that drift apart (owner, 2026-12-08).
   the next one, whose refusal names the record to log on main), an exemption, in any mode or retry, that names no
   finding of a logged overarching review, a push, to origin or github, whose merge has a second parent or sits over a
   commit the remote lacks that changes code (the push carries the whole ancestry), and a branch whose tip moved, all
-  before it writes or pushes anything; looks once for the CI run of main's push and logs the merge;
-  prunes the branch only when its tip is proved integrated
+  before it writes or pushes anything; looks a few times for the CI run of main's push; prunes the branch only when
+  its tip is proved integrated
   (a squash is no ancestry: the proof is that merging the tip into the merge commit's parent gives exactly the merge
   commit's tree, else the branch is kept and reported), removing only clean, unlocked `agent-*` worktrees directly under
   `.claude/worktrees` and never forcing or removing the demo's; and is run again at the same commit after a stop,
-  finishing a log record it wrote but did not commit (`scripts/integrate.sh`)
+  before anything else is committed once the record is, finishing a log record it wrote but did not commit
+  (`scripts/integrate.sh`)
 - demo: demo servers for the owner's play run from the `.claude/worktrees/demo` worktree (detached; check out the
   commit to play and build there), after `scripts/content.sh` there: a clean server on `:7777` as `mork-server --listen
   0.0.0.0:7777 --content <MORK_OUT>/content/<set> --data <the host's demo data folder>` beside a second, impaired server
@@ -224,9 +229,10 @@ cheaper path, and skipping it shows at the merge (D-XZPKTZAKR3B25SHE).
 4. No assertion on wall time but a hang guard or a lower bound on a timer the code owns; performance is a printed
    figure, judged on the reference machine (`scripts/wall-check.sh` holds the line).
 5. The suite's growth shows at every merge against main (`scripts/suite-times.sh`), and the lead reads it before
-   merging, in the linux job's summary or, as no API gives a summary, its "Test times against main" step's log
-   (`gh run view <run> --log`). That comparison covers the Rust tests only, so a unit that lengthens any other step
-   of the suite takes one counted `mise run suite-measure` before it merges, and puts that run's step lines in its
+   merging: of a branch run, in the linux job's summary or, as no API gives a summary, its "Test times against main"
+   step's log (`gh run view <run> --log`); of a gate, from `mise x -- scripts/suite-times.sh <junit>` in the worktree,
+   on the report its test step wrote (`run/nextest/suite/junit.xml` under `MORK_OUT`). That comparison covers the Rust
+   tests only, so a unit that lengthens any other step of the suite takes one counted `mise run suite-measure` before it merges, and puts that run's step lines in its
    Evidence (the owner, 2026-12-12, review-40 sheet).
 6. A unit's performance claim uses the smallest existing measured run that answers it, `scenario-world` before
    `scenarios` and either before a run of its own.

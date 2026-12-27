@@ -15,23 +15,25 @@
 #      merge, its gate: its code (the top-level `.work/` left out) is that
 #      of a commit that passed `mise run gate` or, with `--reuse-ci`, of one a green run of the branch
 #      tested (`gated`, `reuse`). Only this command's record of having judged the gate and origin's
-#      ancestry for this commit stands for judging them again, once origin has it. Nothing is written until all of that holds. It begins by telling main's
-#      CI since the last review (main-runs.sh) and goes on whatever that says. Last, every run sees the
-#      pre-push guard installed and heard (`mise run hooks --check pre-push`);
+#      ancestry for this commit stands for judging them again, once origin has it. Nothing is written
+#      until all of that holds. It begins by telling main's CI since the last review (main-runs.sh) and
+#      goes on whatever that says. Last, every run sees the pre-push guard installed and heard
+#      (`mise run hooks --check pre-push`);
 #   2. push: origin's main at that commit, before any other commit, then github's at the same commit,
-#      each only where it is not there yet; both through the installed pre-push guard. For code `mise run
-#      sizes`, then one short look for the id of the `ci.yml` run github's push started, which is not
-#      waited for;
-#   3. prune the branch (integrate-prune.sh; the harness's `tips`, `integrated` and `worktrees`): only
+#      each only where it is not there yet; both through the installed pre-push guard. For code, a few
+#      short looks for the id of the `ci.yml` run github's push started, which is not waited for;
+#   3. log, right after the pushes, so that the record is on origin within a minute or two: one record
+#      on the project unit (`harness integrate log-line`, put into its Log by `log-insert`), committed
+#      and that commit pushed to origin: a pushed code revision counts (or, named by `--review-fix`, is
+#      exempt), with its run as `unfinished` or `none seen` and the branch run it reused, if it did. A
+#      run that ends red is told by main-runs.sh, and its repair is a merge of its own;
+#   4. prune the branch (integrate-prune.sh; the harness's `tips`, `integrated` and `worktrees`): only
 #      when its tip is unmoved since the first run and its changes are exactly the integration commit's,
 #      with its agent worktrees first; what is kept is reported;
-#   4. prune builds: `mise run prune-builds --remove`;
-#   5. log: one record on the project unit (`harness integrate log-line`, put into its Log by
-#      `log-insert`), committed and that commit pushed to origin: a pushed code revision counts (or,
-#      named by `--review-fix`, is exempt), with its run as `unfinished` or `none seen` and the branch run
-#      it reused, if it did. A run that ends red is told by main-runs.sh, and its repair is a merge of its
-#      own;
-#   6. review due: after the third counted merge it says so, and a fourth is refused until the
+#   5. prune builds: `mise run prune-builds --remove`;
+#   6. sizes, last, as its release builds take minutes: for code, `mise run sizes`, at the log commit,
+#      whose code is the merge's;
+#   7. review due: after the third counted merge it says so, and a fourth is refused until the
 #      lead has performed the review and logged its reset record.
 # `integrate.sh --check <branch> [--reuse-ci]` is the question of 1's gate before the squash is
 # committed: it judges the code that is staged and writes nothing, so a squash whose code has not passed
@@ -58,6 +60,11 @@ unset $(git rev-parse --local-env-vars)
 ci_repository=bvbahr/mork
 # How many of the branch's newest dispatched runs a reuse looks through.
 branch_run_limit=100
+# The looks for the run of main's push, which GitHub lists some seconds after it: how many, how far
+# apart, and how long they may take together.
+run_looks=5
+run_look_pause=4
+run_look_seconds=20
 
 usage="usage: integrate.sh <unit> <branch> [--reuse-ci] [--review-fix <review>:<finding>]
        integrate.sh --check <branch> [--reuse-ci]"
@@ -154,9 +161,10 @@ project_id=${project_folder:0:18}
 # under that one; that candidate is verified below, once the merge's mode is known.
 head=$(git rev-parse HEAD)
 integration=$head log_commit=""
-if git rev-parse -q --verify HEAD~1 > /dev/null \
-    && [ "$(git log -1 --format=%s HEAD)" = "drive: $unit merged $(git rev-parse --short=8 HEAD~1)" ]; then
-    integration=$(git rev-parse HEAD~1) log_commit=$head
+# Its subject names the first eight of the full id, as $short below: `--short=8` gives more where eight
+# are not unique.
+if under=$(git rev-parse -q --verify HEAD~1) && [ "$(git log -1 --format=%s HEAD)" = "drive: $unit merged ${under:0:8}" ]; then
+    integration=$under log_commit=$head
 fi
 short=${integration:0:8}
 state=$out/integrate/$integration
@@ -258,7 +266,7 @@ mise run hooks --check pre-push \
 mkdir -p "$state"
 harness integrate checkpoint "$checkpoint" "$unit" "$branch" "$mode" "$tip"
 
-# ---- 2. push, sizes, the run's id
+# ---- 2. push, the run's id
 # Every push of main goes through the guard, which fails closed on a host where it is not configured.
 push_main() { MORK_PRE_PUSH_REQUIRED=1 git push --quiet "$1" "$2:refs/heads/main"; }
 # The record of the judgements (the run reused, if any), whole or not at all.
@@ -283,28 +291,43 @@ assert_origin() {
     [ "$actual" = "$expected_main" ] || die "origin's main is ${actual:-gone}, not the $expected_main this run left: nothing more is done"
 }
 
+# run_of_push: sets ci to what is known of the run of main's push for this commit: its id as
+# `unfinished`, or `none seen`. It is not waited for, and how it ends is main-runs.sh's to tell, so
+# nothing here depends on GitHub answering. What a first run saw is kept, so a run again that still has
+# the record to write writes the same one.
+run_of_push() {
+    local look deadline left run
+    if [ -f "$state/ci" ]; then
+        ci=$(< "$state/ci")
+        return
+    fi
+    ci="none seen"
+    deadline=$((SECONDS + run_look_seconds))
+    for ((look = 1; look <= run_looks; look++)); do
+        if [ "$look" != 1 ]; then
+            [ $((deadline - SECONDS)) -gt "$run_look_pause" ] || break
+            sleep "$run_look_pause"
+        fi
+        left=$((deadline - SECONDS))
+        [ "$left" -gt 0 ] || break
+        run=$(timeout "$left" gh run list -R "$ci_repository" --workflow ci.yml --commit "$integration" \
+            --branch main --event push --limit 1 --json databaseId --jq '.[].databaseId') || run=""
+        if [[ $run =~ ^[0-9]+$ ]]; then
+            ci="$run unfinished"
+            break
+        fi
+    done
+    printf '%s\n' "$ci" > "$state/ci.new"
+    mv -f "$state/ci.new" "$state/ci"
+}
+
 ci=""
 if [ "$mode" != records ] && [ "$logged" = no ]; then
-    assert_checkout "$head"
-    if [ ! -f "$state/sizes" ]; then
-        mise run sizes
-        : > "$state/sizes"
-    fi
-    # One look, not waited for: the run of main's push for this commit, by when `sizes` is done. How it
-    # ends is main-runs.sh's to tell, so nothing here depends on GitHub answering.
-    run=$(timeout 30 gh run list -R "$ci_repository" --workflow ci.yml --commit "$integration" \
-        --branch main --event push --limit 1 --json databaseId --jq '.[].databaseId') || run=""
-    if [[ $run =~ ^[0-9]+$ ]]; then ci="$run unfinished"; else ci="none seen"; fi
+    run_of_push
     echo "integrate: CI $ci of main at $short is not waited for: \`mise run main-runs\` tells how it ends"
 fi
 
-# ---- 3. prune the branch, 4. prune builds
-assert_checkout "$head"
-assert_origin
-prune_branch
-mise run prune-builds --remove
-
-# ---- 5. log
+# ---- 3. log
 assert_checkout "$head"
 assert_origin
 if [ "$logged" = no ]; then
@@ -329,11 +352,28 @@ Work: $project_id" -- "$project_state"
     harness integrate log-commit "$project_state" "$state/log-line" "$mode" "$unit" "$short" "$integration" "$log_commit" \
         || die "the log commit $log_commit is not the child of $short inserting the saved record alone (main moved under this run): nothing more is pushed"
 fi
-read_tree
-[ "$tree" = clean ] || die "the checkout is not clean after the log commit"
+assert_checkout "$log_commit"
 assert_origin
 if [ "$expected_main" != "$log_commit" ]; then
     push_main origin "$log_commit"
+    expected_main=$log_commit
+    echo "integrate: logged $short and pushed the record"
+fi
+
+# ---- 4. prune the branch, 5. prune builds
+assert_checkout "$log_commit"
+assert_origin
+prune_branch
+mise run prune-builds --remove
+
+# ---- 6. sizes
+# The line names the log commit, the checkout's HEAD: it changes `.work/` alone, so its code is the
+# merge's, and main's lines are read by ancestry.
+if [ "$mode" != records ] && [ ! -f "$state/sizes" ]; then
+    assert_checkout "$log_commit"
+    mise run sizes \
+        || die "$short is logged and pushed, but its size line is not recorded: run this command again before anything else is committed here"
+    : > "$state/sizes"
 fi
 
 for item in "${kept[@]}"; do echo "integrate: KEPT $item"; done

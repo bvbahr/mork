@@ -13,7 +13,8 @@
 # a checkout key, a symbolic link, nor a dead one a process uses is touched. A dry run removes
 # nothing. The runs see an environment that asks ls to quote names. That a checkout records itself
 # in its own folder, again when the record names another path, and never in a folder it was
-# pointed at. And that mise.toml's MORK_OUT keys this checkout's folder as env.sh's checkout_key
+# pointed at. That env.sh refuses a checkout the folder of another one, as MORK_OUT or around
+# CARGO_TARGET_DIR, and takes its own and one that is no checkout's. And that mise.toml's MORK_OUT keys this checkout's folder as env.sh's checkout_key
 # does.
 set -euo pipefail
 shopt -s inherit_errexit
@@ -65,6 +66,67 @@ env -u MORK_OUT MORK_BUILD="$work/recorded" "$recording/scripts/run.sh"
 echo "$work/elsewhere" > "$recorded/checkout"
 env -u MORK_OUT MORK_BUILD="$work/recorded" "$recording/scripts/run.sh"
 [ "$(cat "$recorded/checkout" 2> /dev/null)" = "$recording" ] || fail "a run left a record naming another checkout"
+
+# A checkout is refused another checkout's folder, and only that: one line, saying whose it is and
+# what to do.
+: > "$recording/Cargo.toml"
+echo 'echo ran' >> "$recording/scripts/run.sh"
+other=$work/someone-else
+foreign=$work/recorded/$(checkout_key "$other")
+mkdir "$foreign"
+# given <script> [VAR=value]...: the status and both streams of a run of it with those, and no others.
+given() {
+    local script=$1
+    shift
+    status=0
+    said=$(env -u MORK_OUT -u CARGO_TARGET_DIR MORK_BUILD="$work/recorded" "$@" "$script" 2>&1) || status=$?
+}
+# refused_folder <what> <owner> [VAR=value]...
+refused_folder() {
+    local what=$1 owner=$2
+    shift 2
+    given "$recording/scripts/run.sh" "$@"
+    [[ $status != 0 && $said != *$'\n'* && $said == *"$foreign is another checkout's build folder ($owner)"*"cd $recording && mise x -- "* ]] \
+        || fail "$what was not refused in one line ($status): $said"
+}
+# taken_folder <what> <script> [VAR=value]...
+taken_folder() {
+    local what=$1
+    shift
+    given "$@"
+    [[ $status == 0 && $said == ran ]] || fail "$what was refused ($status): $said"
+}
+refused_folder "another's MORK_OUT with no record" "no record names it" MORK_OUT="$foreign"
+echo "$other" > "$foreign/checkout"
+refused_folder "another's MORK_OUT" "$other" MORK_OUT="$foreign"
+refused_folder "another's MORK_OUT with a slash" "$other" MORK_OUT="$foreign/"
+refused_folder "a CARGO_TARGET_DIR in another's folder" "$other" CARGO_TARGET_DIR="$foreign/cargo"
+refused_folder "another's CARGO_TARGET_DIR beside its own MORK_OUT" "$other" MORK_OUT="$recorded" CARGO_TARGET_DIR="$foreign/cargo"
+# The same folders where MORK_BUILD ends in a slash, so mise.toml names them with two, or is a symlink.
+refused_folder "another's MORK_OUT under a MORK_BUILD with a slash" "$other" \
+    MORK_BUILD="$work/recorded/" MORK_OUT="$work/recorded//${foreign##*/}"
+refused_folder "another's CARGO_TARGET_DIR under a MORK_BUILD with a slash" "$other" \
+    MORK_BUILD="$work/recorded/" CARGO_TARGET_DIR="$work/recorded//${foreign##*/}/cargo"
+ln -s recorded "$work/linked"
+refused_folder "another's MORK_OUT under a MORK_BUILD that is a symlink" "$other" \
+    MORK_BUILD="$work/linked" MORK_OUT="$foreign"
+taken_folder "its own folder under a MORK_BUILD with a slash" "$recording/scripts/run.sh" \
+    MORK_BUILD="$work/recorded/" MORK_OUT="$work/recorded//${recorded##*/}"
+taken_folder "its own folder" "$recording/scripts/run.sh" MORK_OUT="$recorded" CARGO_TARGET_DIR="$recorded/cargo"
+taken_folder "a folder that is no checkout's" "$recording/scripts/run.sh" \
+    MORK_OUT="$work/recorded/other" CARGO_TARGET_DIR="$work/recorded/other/cargo"
+# As scenarios-daily gives the worktree it deploys from: a folder inside a checkout's own.
+taken_folder "a folder inside another's" "$recording/scripts/run.sh" \
+    MORK_OUT="$foreign/daily" CARGO_TARGET_DIR="$foreign/daily/cargo"
+# Where there is no checkout to compare with: a bundle, which has no workspace, and `bash -c`.
+bundle=$work/unpacked
+mkdir -p "$bundle/scripts"
+cp "$recording/scripts/env.sh" "$recording/scripts/run.sh" "$bundle/scripts/"
+taken_folder "a bundle" "$bundle/scripts/run.sh" MORK_OUT="$foreign"
+# shellcheck disable=SC2016 # the inner shell expands it
+said=$(env -u CARGO_TARGET_DIR MORK_BUILD="$work/recorded" MORK_OUT="$foreign" \
+    bash -euc '. "$1/scripts/env.sh"; echo ran' "$recording/scripts/no-file" "$recording" 2>&1) || said="$said (refused)"
+[ "$said" = ran ] || fail "env.sh sourced from bash -c was refused: $said"
 
 build=$work/build
 mkdir -p "$build"

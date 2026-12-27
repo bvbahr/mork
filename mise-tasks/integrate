@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="The lead's steps after a merge commit on main: push to origin and github, sizes, CI id, prune the branch and builds, log the merge: mise run integrate <unit> <branch> [--reuse-ci] [--review-fix <review>:<finding>]; before the squash is committed: mise run integrate --check <branch>"
+#MISE description="The lead's steps after a merge commit on main: push to origin and github, CI id, log the merge, prune the branch and builds, sizes: mise run integrate <unit> <branch> [--reuse-ci] [--review-fix <review>:<finding>]; before the squash is committed: mise run integrate --check <branch>"
 set -euo pipefail
 shopt -s inherit_errexit
 exec scripts/integrate.sh "$@"

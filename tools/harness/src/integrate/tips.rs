@@ -1,6 +1,7 @@
 //! The integrated branch's tips, and the checkpoint a first run keeps so that a run again is the same
-//! run: the tip it recorded must be the tip the branch still has, here and on origin, or nothing is
-//! pruned and no record is written.
+//! run: the tip it recorded must be the tip the branch still has, here and on origin, or the run is
+//! refused. At its start that is before it pushes or logs; at the prune, which follows the record, the
+//! record is pushed already, the branch stays and no size line is recorded.
 
 /// The branch's tip in this checkout and on origin; none for a ref that is not there.
 #[derive(Debug, PartialEq, Eq)]

@@ -930,7 +930,7 @@ EOF
 chmod +x "$measuring/bin/mise" "$measuring/bin/cargo"
 # suite_measure <the suite's status>: suite-measure.sh against the stand-in target.
 suite_measure() {
-    env PATH="$deploying/bin:$PATH" MORK_OUT="$measuring/out" MORK_SUITE_HOST=target MORK_SUITE_DIR=suite \
+    env -u CARGO_TARGET_DIR PATH="$deploying/bin:$PATH" MORK_OUT="$measuring/out" MORK_SUITE_HOST=target MORK_SUITE_DIR=suite \
         TEST_SUITE_STATUS="$1" "$measuring/checkout/scripts/suite-measure.sh"
 }
 # measured_with <exit wanted> <what> <the suite's status> <a line its output holds>
@@ -969,7 +969,7 @@ fi
 # measuring checkout clean. Its limit on other processes is one no host reaches: the run lasts a few clock ticks,
 # over which a busy host's share reads above 100 %.
 status=0
-env PATH="$deploying/bin:$PATH" MORK_OUT="$measuring/out" MORK_SUITE_HOST=target MORK_SUITE_DIR=suite \
+env -u CARGO_TARGET_DIR PATH="$deploying/bin:$PATH" MORK_OUT="$measuring/out" MORK_SUITE_HOST=target MORK_SUITE_DIR=suite \
     "$measuring/checkout/scripts/suite-measure.sh" --harness-build "$base_commit" > "$work/out" 2>&1 || status=$?
 [ "$status" -eq 0 ] \
     || { echo "measure-test: --harness-build on an older commit exited $status:" >&2; cat "$work/out" >&2; failed=1; }
@@ -999,7 +999,7 @@ if [ -n "$(git -C "$target_checkout" status --porcelain)" ] \
 fi
 # A busy --harness-build run is judged void (exit 3) and still prints its stamp and cleans up.
 status=0
-env PATH="$deploying/bin:$PATH" MORK_OUT="$measuring/out" MORK_SUITE_HOST=target MORK_SUITE_DIR=suite \
+env -u CARGO_TARGET_DIR PATH="$deploying/bin:$PATH" MORK_OUT="$measuring/out" MORK_SUITE_HOST=target MORK_SUITE_DIR=suite \
     TEST_HARNESS_BUILD_OTHERS=-1 \
     "$measuring/checkout/scripts/suite-measure.sh" --harness-build "$base_commit" > "$work/out" 2>&1 || status=$?
 [ "$status" -eq "$void" ] \
@@ -1018,7 +1018,7 @@ for sig_pair in HUP:129 INT:130 TERM:143; do
     sig_ready=$measuring/sig-ready-$sig_name
     rm -f "$sig_ready"
     mkfifo "$sig_ready"
-    setsid env --default-signal=HUP --default-signal=INT --default-signal=TERM \
+    setsid env -u MORK_OUT -u CARGO_TARGET_DIR --default-signal=HUP --default-signal=INT --default-signal=TERM \
         PATH="$measuring/bin:$PATH" TMPDIR="$measuring/tmp" MORK_MEASURE_LOCK="$measuring/measure.lock" \
         TEST_OTHERS_PERCENT=100 TEST_QUIET_WAIT_SECONDS=60 MORK_STAMP_SYS="$work/cpus-performance" \
         TEST_REAL_HARNESS="$real_harness" TEST_HARNESS_BUILD_READY="$sig_ready" \
