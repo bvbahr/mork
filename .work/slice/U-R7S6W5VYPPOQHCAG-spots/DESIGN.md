@@ -255,9 +255,9 @@ The drawings for the game's own houses come last, once the owner has settled roo
 
 ## What could still go wrong
 
-- *Distances.* Places are 900 voxels apart at least in the shipped world, which is 450 m, and up to 950 m where it is
-  wide. A day is an hour and a half. At 1.4 m a second the shortest is over five minutes, or 1.4 hours of game time, and
-  the long one takes three, before any bend in the road. So few persons go far on a day, or the game's own world has the
+- *Distances.* The least that the shipped world keeps places apart is 900 to 1,900 voxels, by district, which is 450 to 950 m. A road
+  can be longer. A day is an hour and a half. At 1.4 m a second 450 m are over five minutes, or 1.4 hours of game time,
+  and 950 m take three, before any bend. So few persons go far on a day, or the game's own world has the
   places nearer. `least` is content, and so is the pace. `find-district` prints the hours, and it is weighed when
   content for the first step is written.
 - *Everybody walks in the middle of the road.* It is one line. When vehicles share it, it needs a line at the side. The

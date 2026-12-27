@@ -6,12 +6,17 @@ owner:
   - claude
 created: 2026-12-27
 success_criteria:
-  - 'Every spot of every plan that content draws over can be reached and left on foot, in every layout and stretch, and a drawing with a fault is refused at load by plan, layout and key'
+  - 'Every spot of every plan that content draws over can be reached and left on foot, in every layout and stretch, and
+    a drawing with a fault is refused at load by plan, layout and key'
   - 'A room that content draws can be left only through its doors, or is refused by name'
-  - 'The houses content names are the same ones after a restart, on every platform, and in whichever order squares are built'
-  - 'A world without a named house does not start, and says which place lacks what; a hand tool prints seeds that have the district, and the hours between its places'
-  - 'From every spot to every other there is a way with its length, over several roads and up to a bed. A person watched and one unseen arrive on the same moment, and thirty days unseen ask for no square'
-  - 'A save from before a spot was moved, renamed or taken away is refused, and one from before its hours were changed is not'
+  - 'The houses content names are the same ones after a restart, on every platform, and in whichever order squares are
+    built'
+  - 'A world without a named house does not start, and says which place lacks what; a hand tool prints seeds that have
+    the district, and the hours between its places'
+  - 'From every spot to every other there is a way with its length, over several roads and up to a bed. A person watched
+    and one unseen arrive on the same moment, and thirty days unseen ask for no square'
+  - 'A save from before a spot was moved, renamed or taken away is refused, and one from before its hours were changed
+    is not'
   - 'The start with the first game''s district takes no more than 2 s on the reference machine'
 ---
 
@@ -36,7 +41,9 @@ Out: locks on rooms and who may enter (slice/away); doors that shut (slice/doors
 - The plans aren't on main yet, nor is the new ground's walk for persons (one-day's persons-on-facets).
 
 ## Next
-DESIGN.md goes to a review.
+Designed and reviewed (2026-12-27): seven findings, all taken. Six were verified closed, the last was a wording. Built
+once milestone/horde is finished, the plans are on main and one-day's persons walk on the new ground. DESIGN.md's tasks
+come in their order; the first two need no persons.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
