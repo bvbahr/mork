@@ -121,6 +121,9 @@ what answers it:
 for the look, "somebody in a brown coat". The loader refuses a place that the deed's kind doesn't have. `{ago}` is one
 of content's few spans, such as "this morning", so no figure gives away the millisecond.
 
+A story or a line of news has at most six *different* places, as a note has room for six numbers. The same place twice
+counts once. The loader refuses a seventh.
+
 A line has room for 200 bytes when it is filled in. The loader works out the longest each can get, by the longest name,
 look and spot, and refuses more.
 
@@ -279,9 +282,9 @@ No heap, as everything has its room from the start.
 | Everybody asked everything each hour of thirty days, each answer held against the person's own why and words | a place filled with something that isn't in them, but for the second texts |
 | Lines, by who is listed to hear which: two players side by side, one out of earshot, one at another indoor spot; 64 persons at once; one below the limit and at it; one with a stalled link; over a day and a restart | another list of lines and hearers, one shown after its time |
 | Two runs with the same players, bodies, movement and times. In one of them they open, ask and hear | any bit of the society that differs, regards, words and turns among them |
-| Notes: told twice alike, told differently by two, one too many, one with six places; then a rejoin, a restart, the end of who told it, the deed gone; a new character; content with another wording, and with another place in the line | another list than the test's own; a load that should have been refused |
+| A line with six different places, one of them twice, and one with seven. Notes: told twice alike, told differently by two, one too many, one with six places; then a rejoin, a restart, the end of who told it, the deed gone; a new character; content with another wording, and with another place in the line | another list than the test's own; a load that should have been refused |
 | Two players take the last loaf in one tick; one presses on an amount that is out of date | two loaves, goods for what no longer held |
-| Out of one chest, a loaf that had been stolen before and one that hadn't, in a pair of runs, up to paying with it and over a restart. A loaf that was given | anything the player sees that differs; the given one shown as taken |
+| Out of one chest, a loaf that had been stolen before and one that hadn't, in a pair of runs: put into the first owner's chest, paid with, over a restart. A loaf that was given | anything the player sees that differs; the given one shown as taken |
 | A look changed far from everybody, near somebody, in a chunk nobody holds that is then asked for, once and once more while it is being generated, over a restart; digests and heights | a client whose block isn't the row's look; a player's build in that voxel |
 | Every form of every message at its longest, there and back; the notes opened from play; the last of 30 kinds of goods found and moved, both ways | one over its bound; a row nobody can reach |
 | Names: every length and each kind of letter, four-byte ones too, bytes that aren't text, a control character, one with places to fill in it | one that gets through, a name that is filled in a second time |
