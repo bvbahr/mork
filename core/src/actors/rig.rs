@@ -188,7 +188,7 @@ pub struct PoseClip<'a> {
     pub phases: &'a [f64],
     /// How the move from each frame is eased.
     pub easing: &'a [Easing],
-    /// Seconds a finite clip runs over; unused by a loop.
+    /// Seconds a clip runs over: a finite clip's length, or one cycle of a looping idle.
     pub span: f64,
     pub cycles: Option<f64>,
     pub idle_blend_speed: Option<f64>,
@@ -229,22 +229,62 @@ pub struct OverlayFrame<'a> {
 }
 
 #[derive(Clone, Copy)]
+pub struct QuatOverlayFrame<'a> {
+    pub present: &'a [bool],
+    pub rotations: &'a [Quat],
+    pub walk_blend_weight: f64,
+    pub drop_metres: f64,
+}
+
+#[derive(Clone, Copy)]
 pub struct OverlayClip<'a> {
     pub duration: f64,
     pub hit_at: Option<f64>,
     pub side_scales_z: bool,
     pub walk_blend: &'a [bool],
-    pub frames: &'a [OverlayFrame<'a>],
+    pub frames: OverlayFrames<'a>,
+}
+
+/// How an overlay clip stores its per-bone turns: skelly's Euler degrees, or a figure's quaternions.
+#[derive(Clone, Copy)]
+pub enum OverlayFrames<'a> {
+    Euler(&'a [OverlayFrame<'a>]),
+    Quat(&'a [QuatOverlayFrame<'a>]),
+}
+
+/// How a humanoid stands at rest: skelly's two oscillating stances, or a looping clip.
+#[derive(Clone, Copy)]
+pub enum Idle<'a> {
+    Stance { slack: Stance<'a>, aggravated: Stance<'a> },
+    Loop(PoseClip<'a>),
+}
+
+/// One spine bone's share of unwinding a mob's lower-body turn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpineShare {
+    pub bone: usize,
+    pub share: f64,
+}
+
+/// How far a mob's spine unwinds a lower-body turn, and which bones carry it (parent-first).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MobLowerBody<'a> {
+    /// Maximum spine unwind in radians; any lower-body turn past this rotates the upper body too.
+    pub yaw_limit: f64,
+    /// Parent-first spine chain whose shares sum to 1.
+    pub spine: &'a [SpineShare],
 }
 
 #[derive(Clone, Copy)]
 pub struct Humanoid<'a> {
     pub body: Body<'a>,
-    pub slack: Stance<'a>,
-    pub aggravated: Stance<'a>,
+    pub idle: Idle<'a>,
     pub walk: PoseClip<'a>,
     pub attack: OverlayClip<'a>,
     pub flinch: OverlayClip<'a>,
+    /// Spine unwind for lower-body turning; `None` keeps legs on facing and drives gait and walk
+    /// blend by drawn-way length.
+    pub lower_body: Option<MobLowerBody<'a>>,
     /// The path of the clip each role plays.
     pub roles: RolePaths<'a>,
 }
@@ -276,11 +316,14 @@ impl<'a> Humanoid<'a> {
         let (attack_path, _, attack) = role_clip(&clips, ATTACK_KEYS)?;
         let (flinch_path, _, flinch) = role_clip(&clips, FLINCH_KEYS)?;
         Ok(Self {
-            slack: resolve_stance(arena, &body, &set.idle.slack)?,
-            aggravated: resolve_stance(arena, &body, &set.idle.aggravated)?,
+            idle: Idle::Stance {
+                slack: resolve_stance(arena, &body, &set.idle.slack)?,
+                aggravated: resolve_stance(arena, &body, &set.idle.aggravated)?,
+            },
             walk: resolve_pose_clip(arena, &body, &parse_clip(walk_path, walk)?, walk_path)?,
             attack: resolve_overlay(arena, &body, &parse_clip(attack_path, attack)?, attack_path)?,
             flinch: resolve_overlay(arena, &body, &parse_clip(flinch_path, flinch)?, flinch_path)?,
+            lower_body: None,
             roles: RolePaths {
                 walk: arena.str(walk_path)?,
                 attack: arena.str(attack_path)?,
@@ -537,7 +580,7 @@ fn resolve_overlay<'a>(
         hit_at: clip.hit_at,
         side_scales_z: clip.side_scales_z,
         walk_blend,
-        frames,
+        frames: OverlayFrames::Euler(frames),
     })
 }
 

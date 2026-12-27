@@ -190,6 +190,10 @@ void actors_scene_report(const ActorsScene *scene)
         }
         printf("actors: window submitted %" PRIu64 " to %" PRIu64 "\n", scene->window_submitted.fewest,
                scene->window_submitted.most);
+        printf("actors: window vertices %" PRIu64 " to %" PRIu64 "\n", scene->window_vertices.fewest,
+               scene->window_vertices.most);
+        printf("actors: window triangles %" PRIu64 " to %" PRIu64 "\n", scene->window_triangles.fewest,
+               scene->window_triangles.most);
         printf("actors: window left out %" PRIu64 " to %" PRIu64 "\n", scene->window_left_out.fewest,
                scene->window_left_out.most);
         printf("actors: window walked %" PRIu64 " to %" PRIu64 "\n", scene->window_walked.fewest,
@@ -200,6 +204,9 @@ void actors_scene_report(const ActorsScene *scene)
                scene->window_beamed.most);
         printf("actors: window beamed-left-out %" PRIu64 " to %" PRIu64 "\n", scene->window_beamed_left_out.fewest,
                scene->window_beamed_left_out.most);
+        printf("actors: window arrived %" PRIu64 " to %" PRIu64 " with %" PRIu32 " in 10 over %" PRIu64 " frames\n",
+               scene->window_arrived.fewest, scene->window_arrived.most, ARRIVED_IN_TEN,
+               scene->window_arrived_frames);
     }
 }
 
@@ -250,6 +257,11 @@ bool actors_scene_upload(ActorsScene *scene, const Camera *camera, float aspect,
     return true;
 }
 
+bool actors_scene_arrived(uint32_t arrived, uint64_t drawn)
+{
+    return arrived != 0 && drawn > 1 && (uint64_t)arrived * 10 >= (drawn - 1) * ARRIVED_IN_TEN;
+}
+
 bool actors_scene_window_frame(ActorsScene *scene, const MorkPosition *eye)
 {
     if (!made(scene)) {
@@ -262,6 +274,10 @@ bool actors_scene_window_frame(ActorsScene *scene, const MorkPosition *eye)
                     "the beamed actors")) {
         return false;
     }
+    uint32_t arrived = 0;
+    if (core_failed(mork_core_told_near_own(scene->core, ARRIVED_M, &arrived), "the arrived actors")) {
+        return false;
+    }
     ActorsLoad load = actors_render_load(&scene->renderer);
     bool first = scene->window_frames == 0;
     spread_over(&scene->window_drawn, load.actors, first);
@@ -269,11 +285,15 @@ bool actors_scene_window_frame(ActorsScene *scene, const MorkPosition *eye)
         spread_over(&scene->window_levels[level], load.by_level[level], first);
     }
     spread_over(&scene->window_submitted, load.submitted, first);
+    spread_over(&scene->window_vertices, load.vertices, first);
+    spread_over(&scene->window_triangles, load.triangles, first);
     spread_over(&scene->window_left_out, load.left_out, first);
     spread_over(&scene->window_walked, load.walked, first);
     spread_over(&scene->window_posed, scene->posed, first);
     spread_over(&scene->window_beamed, beamed, first);
     spread_over(&scene->window_beamed_left_out, beamed_left_out, first);
+    spread_over(&scene->window_arrived, arrived, first);
+    scene->window_arrived_frames += actors_scene_arrived(arrived, load.actors) ? 1 : 0;
     scene->window_frames++;
     return true;
 }

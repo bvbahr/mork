@@ -209,7 +209,8 @@ struct Shown {
     high: f32,
     air: f32,
     true_air: f32,
-    /// Metres the legs, which go by the told speed, part from the drawn place between two words, at most.
+    /// Metres the travel at the told speed since the last word and the drawn body's travel along the told way part,
+    /// at most.
     drift: f32,
     /// Frames in which it walks and is drawn moving at under 0.3 m/s.
     drawn_idle: u32,
@@ -298,7 +299,7 @@ fn shown(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, habitus: &MorkHabitus
         from_before: 0.0,
     };
     let mut before = Before::default();
-    let (mut told, mut last, mut legs): (_, Option<[f32; 2]>, f32) = ([0.0_f32; 2], None, 0.0);
+    let (mut told, mut last, mut apart): (_, Option<[f32; 2]>, f32) = ([0.0_f32; 2], None, 0.0);
     for frame in 0..=length * fps / HZ {
         // Whole numbers, so that a word of this frame's own time is not left to the next by rounding.
         let tick = frame * HZ / fps;
@@ -306,7 +307,7 @@ fn shown(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, habitus: &MorkHabitus
         while let Some(of) = words.next_if(|&of| of <= tick) {
             let wire = path.word(kind, of);
             remotes.follow(rigs, table, &[ToldActor { wire, silent: 0 }], u64::from(of) + 1, OWN, Some(&ground));
-            (told, legs) = ([wire.state.velocity[0], wire.state.velocity[2]], 0.0);
+            (told, apart) = ([wire.state.velocity[0], wire.state.velocity[2]], 0.0);
             before.hear(&wire.state, frame == 0);
         }
         remotes.advance(table, dt, false, Some(&ground));
@@ -334,8 +335,8 @@ fn shown(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, habitus: &MorkHabitus
             let told_speed = told[0].hypot(told[1]);
             let along =
                 if told_speed > 0.0 { (moved[0] * told[0] + moved[1] * told[1]) / told_speed } else { -distance };
-            legs += told_speed * dt - along;
-            out.drift = out.drift.max(legs.abs());
+            apart += told_speed * dt - along;
+            out.drift = out.drift.max(apart.abs());
             if true_speed >= 0.3 {
                 let back = moved[0] * velocity[0] + moved[1] * velocity[1] < 0.0;
                 let ratio = distance / dt / true_speed * if back { -1.0 } else { 1.0 };
@@ -458,8 +459,9 @@ fn a_walker_told_twice_a_second_walks_evenly_between_two_words() {
                 let walk = Walk { route: Route::Steady, speed, words, fps: 60, event: SETTLED };
                 let run = shown(rigs, table, kind, habitus, walk);
                 assert!(run.least >= 0.5 && run.greatest <= 1.5, "{words:?}: shown {} to {}", run.least, run.greatest);
-                // The legs walk at the told speed all the while.
-                assert!(run.drift < 0.1 && run.drawn_idle == 0, "{words:?}: legs {} m off", run.drift);
+                // Between two words the body is drawn travelling as far as the told speed would take it, within 0.1 m,
+                // and it never all but stands.
+                assert!(run.drift < 0.1 && run.drawn_idle == 0, "{words:?}: drawn {} m off the told travel", run.drift);
             }
         }
     });

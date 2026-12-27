@@ -132,6 +132,45 @@ bundled "a build of the caller's code that ran after its build" "$work/moved.ide
 bundled "a build of other code that ran after the caller's" "$work/other.identity" \
     '^bundle: the build is other, not moved, the build this bundle is of'
 
+# bundle.sh refuses any content set whose real path lies outside $content_root (traversal,
+# symlink escape, or the content root itself) and leaves no partial bundle behind.
+boundary=$work/bundle-boundary
+boundary_out=$boundary/out
+mkdir -p "$boundary/checkout/scripts" "$boundary_out/linux" "$boundary_out/cargo/release" \
+    "$boundary_out/content/base" "$boundary_out/private-content/alpha/base"
+cp "$here/scripts/bundle.sh" "$here/scripts/env.sh" "$boundary/checkout/scripts/"
+: > "$boundary/checkout/Cargo.toml"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "$boundary/checkout/scripts/content.sh"
+# shellcheck disable=SC2016 # the stand-in expands its own arguments
+printf '%s\n' '#!/usr/bin/env bash' 'case "${1:-} ${2:-}" in "stamp built") echo "name boundary" ;; "stamp unmoved") exit 0 ;; *) exit 99 ;; esac' \
+    > "$boundary/stub-harness"
+chmod +x "$boundary/checkout/scripts/content.sh" "$boundary/stub-harness"
+printf '%s\n' "name boundary" > "$boundary_out/linux/identity"
+printf '%s\n' "name boundary" > "$boundary_out/linux/world-test.identity"
+printf '%s\n' "name boundary" > "$boundary_out/cargo/release/identity"
+: > "$boundary_out/cargo/release/mork-server"
+ln -s "$boundary_out/private-content/alpha/base" "$boundary_out/content/symlink-escape"
+for escaped_set in "../private-content/alpha/base" "symlink-escape" "."; do
+    status=0
+    env -u CARGO_TARGET_DIR -u MORK_MEASURED_VIEW MORK_OUT="$boundary_out" MORK_HARNESS="$boundary/stub-harness" \
+        "$boundary/checkout/scripts/bundle.sh" "name boundary" "$escaped_set" > "$work/out" 2>&1 || status=$?
+    if [ "$status" -ne 2 ] || ! grep -Fq "resolves outside" "$work/out" \
+        || [ -n "$(find "$boundary_out" -maxdepth 1 -name 'bundle.*')" ]; then
+        echo "measure-test: bundle.sh did not refuse outside content set '$escaped_set' (exit $status):" >&2
+        cat "$work/out" >&2
+        failed=1
+    fi
+done
+# A valid set inside $content_root passes the boundary check (and only stops at later stubbed steps).
+status=0
+env -u CARGO_TARGET_DIR -u MORK_MEASURED_VIEW MORK_OUT="$boundary_out" MORK_HARNESS="$boundary/stub-harness" \
+    "$boundary/checkout/scripts/bundle.sh" "name boundary" "base" > "$work/out" 2>&1 || status=$?
+if grep -Fq "resolves outside" "$work/out"; then
+    echo "measure-test: bundle.sh refused valid content set 'base' at boundary check:" >&2
+    cat "$work/out" >&2
+    failed=1
+fi
+
 # A world run's log (libtest_lines): libtest's announcement of a test is ended where the scenario's
 # first line follows it on the same line, as the players trial's first rung on the reference machine
 # printed it (its figures cut short here; tools/harness/src/trial/logs.rs reads the whole line from the

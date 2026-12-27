@@ -190,7 +190,8 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                [ticks | set], crowd [actors]
   run <visit run> [arguments]  runs the windowed client's visits of a server of their own through the same
                                gate; first-person, ui-screen [frames], shot [png]
-  run play                     a person's session in the windowed client on the display of their shell";
+  run play [--content <dir>] [--slot <name>] [--fresh]
+                               a person's session in the windowed client on the display of their shell";
 
 /// How a command ends when it does not succeed: the status it exits with, and what it says on stderr
 /// first. A void run's verdict is said on stdout before (verdict.rs), as a verdict, not an error.

@@ -56,7 +56,7 @@ fn files() -> Vec<KindFiles> {
         .into_iter()
         .map(|files| match files {
             KindFiles::Mob(mob) => KindFiles::Mob(MobFiles::flat(&fixtures::mobs(), &mob.name)),
-            doll @ KindFiles::Doll { .. } => doll,
+            other @ (KindFiles::Figure(_) | KindFiles::Doll { .. }) => other,
         })
         .collect()
 }
@@ -273,10 +273,10 @@ fn rows_are_grouped_by_kind_and_placed_from_the_camera() {
     }
 }
 
-/// A pump's rows are those of a walk over every slot, kind by kind: on a full table, a sparse one, one whose gaps were
-/// spawned into again, and a full one again.
+/// A pump's rows are those of a walk over every live actor, kind by kind and the nearest first: on a full table, a
+/// sparse one, one whose gaps were spawned into again, and a full one again.
 #[test]
-fn a_pump_rows_every_live_actor_by_kind_in_slot_order_on_a_full_and_a_sparse_table() {
+fn a_pump_rows_every_live_actor_by_kind_nearest_first_on_a_full_and_a_sparse_table() {
     const CAPACITY: u32 = 96;
     let mut loaded = Loaded::new(CAPACITY);
     let (rigs, mut table) = loaded.open(CAPACITY);
@@ -304,8 +304,8 @@ fn a_pump_rows_every_live_actor_by_kind_in_slot_order_on_a_full_and_a_sparse_tab
 }
 
 /// Tells each of `live`, an actor and its kind, what it wields and the light it is drawn by, pumps once, and checks
-/// the rows against a walk over every slot, kind by kind: each live actor of the kind in slot order, posed exactly as
-/// the composer poses its input, placed from the camera, wielding and lit as it was told.
+/// the rows against a walk over `live`, kind by kind: each live actor of the kind nearest the camera first, posed exactly
+/// as the composer poses its input, placed from the camera, wielding and lit as it was told.
 #[allow(clippy::cast_possible_truncation)] // a slot of a small table
 fn pumped_as_walked(
     table: &mut Table<'_>,
@@ -325,8 +325,13 @@ fn pumped_as_walked(
     }
     let camera = FAR.moved([-3.0, 1.7, -40.0]).expect("a short move");
     table.pump(rigs, 1.0 / 30.0, camera, None).expect("pumped");
+    let away = |handle| -> f32 {
+        let offset = camera.to(&table.position_of(handle).expect("a live actor"));
+        offset.iter().map(|metres| metres * metres).sum()
+    };
     let mut walked = live.to_vec();
-    walked.sort_by_key(|&(handle, kind)| (kind, handle.slot));
+    walked
+        .sort_by(|&(a, of_a), &(b, of_b)| of_a.cmp(&of_b).then(away(a).total_cmp(&away(b))).then(a.slot.cmp(&b.slot)));
     let rows: Vec<_> = walked.iter().map(|&(handle, _)| handle).collect();
     assert_eq!(table.row_handles(), rows, "{case}: the rows' actors");
     let mut first_row = 0;
@@ -998,11 +1003,61 @@ fn assert_drawn_by_pair(table: &Table<'_>, level_count: usize, spawned: &[(MorkA
     }
 }
 
+/// The rows of each (kind, level) are nearest the camera first, two as near in the order of their slots, and in another
+/// order for another camera.
+#[test]
+fn the_rows_of_each_pair_are_nearest_the_camera_first_and_two_as_near_by_their_slots() {
+    const COUNT: u32 = 60;
+    let levels = [ActorLodLevel { from_m: 20, keeps: 0.5 }, ActorLodLevel { from_m: 35, keeps: 0.25 }];
+    let files = files();
+    let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files, &levels).expect("the kinds load"));
+    let rigs = Rigs::load(&rigs_block.arena(), &files, &levels).expect("the kinds fit what was measured");
+    let mut table_block = OwnedBlock::new(Table::footprint(COUNT, &rigs).expect("measured"));
+    let mut table = Table::new(&table_block.arena(), COUNT, &rigs, 1).expect("the table fits what was measured");
+    // The last six, two of each kind, stand on one spot, as near as one another.
+    let spot = FAR.moved([22.0, 0.0, -12.0]).expect("a short move");
+    for handle in crowd(&mut table, &rigs, COUNT) {
+        if handle.slot >= COUNT - 6 {
+            table.set_motion(handle, Motion::walking(0.0, 0.0, false).expect("standing")).expect("a live actor");
+            table.place(handle, spot).expect("a live actor");
+        }
+    }
+    // Among the crowd, and off its far end, where the slots' order is not the distance's.
+    let orders = [[20.0, 1.7, -12.0], [90.0, 1.7, -60.0]].map(|offset| {
+        table.pump(&rigs, 0.0, FAR.moved(offset).expect("a short move"), None).expect("pumped");
+        assert_eq!(table.rows(), COUNT as usize);
+        assert_nearest_first(&table);
+        let several = table.ranges().iter().filter(|range| range.rows > 1).count();
+        assert!(several > rigs.kinds.len(), "{several} pairs of several rows, not at several levels");
+        table.row_handles().to_vec()
+    });
+    assert_ne!(orders[0], orders[1], "the two cameras have the crowd in two orders");
+}
+
+/// Checks that the table's last pump wrote the rows of each kind and level nearest the camera first, and two as near by
+/// their slots, of which there is a pair of each of a `crowd`'s three kinds at the least.
+fn assert_nearest_first(table: &Table<'_>) {
+    let key = |row: usize| {
+        let away: f32 = table.placements()[row].offset.iter().map(|metres| metres * metres).sum();
+        (away, table.row_handles()[row].slot)
+    };
+    let mut as_near = 0;
+    for range in table.ranges() {
+        let rows = range.first_row as usize..(range.first_row + range.rows) as usize;
+        for (row, next) in rows.clone().zip(rows.skip(1)) {
+            assert!(key(row) < key(next), "rows {row} and {next}: {:?} then {:?}", key(row), key(next));
+            as_near += u32::from(key(row).0.total_cmp(&key(next).0).is_eq());
+        }
+    }
+    assert!(as_near >= 3, "{as_near} as near as the one before, not a pair of each kind at the least");
+}
+
 #[test]
 fn a_pump_and_the_calls_between_pumps_allocate_nothing() {
     let mut loaded = Loaded::new(300);
     let (rigs, mut table) = loaded.open(300);
     let handles = crowd(&mut table, &rigs, 300);
+    let ends = [FAR, FAR.moved([450.0, 0.0, -300.0]).expect("in the world")];
     let allocations = allocations_in(|| {
         for frame in 0..60 {
             let handle = handles[frame % handles.len()];
@@ -1010,7 +1065,8 @@ fn a_pump_and_the_calls_between_pumps_allocate_nothing() {
             let again = table.spawn(&rigs, 1, 7, FAR, 0.5).expect("room");
             table.start_attack(again, 0.2).expect("a live actor");
             table.start_flinch(again).expect("a live actor");
-            table.pump(&rigs, 1.0 / 60.0, FAR, None).expect("pumped");
+            // From either end of the crowd in turn, so that each pump has its rows to put in order.
+            table.pump(&rigs, 1.0 / 60.0, ends[frame % 2], None).expect("pumped");
             std::hint::black_box(table.view());
         }
     });
@@ -1018,8 +1074,8 @@ fn a_pump_and_the_calls_between_pumps_allocate_nothing() {
 }
 
 /// What a pump costs the thread's CPU, of one crowd in a table of its own size and spread over a large table, so the
-/// two figures differ by the pump's walk over every slot: about 2 us at 1024 slots on the build host, too little to
-/// keep a list of the live for, as the client sizes its table to its crowd. A local figure, judged nowhere:
+/// two figures differ by the pump's walk over every slot, too little to keep a list of the live from one pump to the
+/// next for, as the client sizes its table to its crowd. A local figure, judged nowhere:
 /// `cargo test --release -p mork-core --test actor_table -- --ignored --exact pump_cost`.
 #[test]
 #[ignore = "a measurement, run by name"]
@@ -1306,7 +1362,7 @@ fn an_actor_that_is_near_or_comes_near_or_is_new_is_posed_without_waiting_for_it
     assert_eq!(new, reference.spawn(&every_rigs, 1, 77, FAR, 0.3).expect("room"));
     handles.push(new);
     for table in [&mut table, &mut reference] {
-        table.place(wanderer, by_the_camera).expect("a live actor");
+        table.place_at_once(wanderer, by_the_camera).expect("a live actor");
     }
     let posed = pump_both(&mut table, &mut reference, &handles);
     assert!(posed >= 2 && posed < handles.len(), "the new actor, the one near and those whose turn it is: {posed}");
@@ -1317,7 +1373,7 @@ fn an_actor_that_is_near_or_comes_near_or_is_new_is_posed_without_waiting_for_it
     // Back far, in a pump that is not its phase's: its held pose was cleared by the pumps it was near in, so it is
     // posed at once and not drawn as it stood before it came near.
     for table in [&mut table, &mut reference] {
-        table.place(wanderer, FAR).expect("a live actor");
+        table.place_at_once(wanderer, FAR).expect("a live actor");
     }
     let posed = pump_both(&mut table, &mut reference, &handles);
     let phase = table.pose_phase(wanderer).expect("live").expect("far again");
@@ -1343,15 +1399,15 @@ fn an_actor_that_goes_far_as_another_goes_near_takes_the_phase_it_leaves() {
     let (rigs, mut table) = loaded.open_posing(16, ActorPoseRate { every: 2, ..FAR_POSES });
     let handles = crowd(&mut table, &rigs, 3);
     let [coming, staying, leaving] = [handles[0], handles[1], handles[2]];
-    table.place(coming, by_the_camera).expect("a live actor");
+    table.place_at_once(coming, by_the_camera).expect("a live actor");
     pump(&mut table, &rigs, camera, None);
     assert_eq!(table.pose_phase(coming), Ok(None));
     let kept = table.pose_phase(staying).expect("live");
     assert_eq!(kept, Some(0));
     assert_eq!(table.pose_phase(leaving).expect("live"), Some(1));
     // Slot 0 goes far and slot 2 near in one pump: slot 0 takes the phase slot 2 left.
-    table.place(coming, FAR).expect("a live actor");
-    table.place(leaving, by_the_camera).expect("a live actor");
+    table.place_at_once(coming, FAR).expect("a live actor");
+    table.place_at_once(leaving, by_the_camera).expect("a live actor");
     pump(&mut table, &rigs, camera, None);
     assert_eq!(table.pose_phase(staying).expect("live"), kept, "the one that stays far keeps its phase");
     assert_eq!(table.pose_phase(coming).expect("live"), Some(1), "the phase the one gone near left");
@@ -1475,6 +1531,29 @@ fn a_held_actor_that_changes_level_and_a_slot_stood_again_as_another_kind_are_dr
         stagger.check(&table, &reference, &handles);
     }
     assert!(stagger.stale > 0);
+
+    // `place_at_once` clears a far-held pose for mobs only: a far held doll keeps its held pose off its turn.
+    let doll_kind =
+        rigs.kinds.iter().position(|kind| matches!(kind.figure, Figure::Doll(_))).expect("content has a doll");
+    let doll = stand(&mut table, &rigs, doll_kind, [25.0, 0.0, 15.0]);
+    assert_eq!(stand(&mut reference, &every_rigs, doll_kind, [25.0, 0.0, 15.0]), doll);
+    pump(&mut reference, &every_rigs, FAR, None);
+    pump(&mut table, &rigs, FAR, None);
+    let mut held_doll_pose = pose_of(&table, doll);
+    let next_schedule = usize::try_from(table.pumps() % u64::from(pose.every)).expect("small phase");
+    if table.pose_phase(doll).expect("live") == Some(next_schedule) {
+        pump(&mut reference, &every_rigs, FAR, None);
+        pump(&mut table, &rigs, FAR, None);
+        held_doll_pose = pose_of(&table, doll);
+    }
+    let moved_doll = FAR.moved([28.0, 0.0, 15.0]).expect("a short move");
+    for table in [&mut table, &mut reference] {
+        table.place_at_once(doll, moved_doll).expect("live");
+    }
+    pump(&mut reference, &every_rigs, FAR, None);
+    pump(&mut table, &rigs, FAR, None);
+    assert_eq!(pose_of(&table, doll), held_doll_pose, "place_at_once must leave a far held doll's pose intact");
+    assert_ne!(pose_of(&table, doll), pose_of(&reference, doll), "doll stayed held off its turn");
 }
 
 #[test]

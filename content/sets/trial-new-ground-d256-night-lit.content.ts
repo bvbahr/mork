@@ -3,7 +3,7 @@
 // player's eyes looking along +z so the beam falls on both the approaching horde and the rising slope.
 // The spawn sits at the middle of chunk (-25, 265), on the open hillside below the ridge top
 // (probed ground elevation 39.57 m, 248/248 zombies grounded with 0 in_air/blocked).
-import { hordeServer } from './horde.ts';
+import { hordeServer, WAITING_ACTORS } from './horde.ts';
 import newGround from './new-ground.ts';
 import { trialSet } from './trial.ts';
 
@@ -22,6 +22,7 @@ const centre = eye.map((metres) => Math.floor(metres / 8));
 export default trialSet(
   { name: 'horde', eye_m: eye, target_m: target },
   {
+    'actors.json': WAITING_ACTORS,
     'client.json': { visit: { centre }, world: { actors: 0 } },
     'server.json': hordeServer(ZOMBIES, SLOPE_SPAWN_VOXELS, { arcDeg: 140 }),
     'time.json': { day: { start_hour: 0 } },

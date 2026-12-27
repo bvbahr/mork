@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+#MISE description="Install this clone's git hooks side by side: the check before every commit and, where private content is configured, the guard before every push; --check only says what is missing"
+# Each goes into the clone's shared hooks folder as a call of the main checkout's .githooks by its
+# full path, so a worktree on a branch older than a hook runs it too. core.hooksPath is no way to
+# install either: git reads the folder it names instead of the shared one, and the guard's call,
+# which has it refuse a push it cannot judge, is lost without a word (D-72TVME5NBLQTVAMG).
+#   hooks [--check] [pre-commit] [pre-push]
+# With no hook named: pre-commit, and pre-push where MORK_PRIVATE_CONTENT_URL or _DIR is set or the
+# guard is there already. With neither, in a clone of several worktrees, they must be named:
+# another worktree's settings may hold what this one doesn't see.
+set -euo pipefail
+shopt -s inherit_errexit
+
+check_only=0
+asked=' '
+for arg in "$@"; do
+    case $arg in
+        --check) check_only=1 ;;
+        pre-commit | pre-push) asked+="$arg " ;;
+        *)
+            echo "usage: mise run hooks [--check] [pre-commit] [pre-push]" >&2
+            exit 2
+            ;;
+    esac
+done
+
+IFS= read -r -d '' main_checkout < <(git worktree list --porcelain -z)
+main_checkout=${main_checkout#worktree }
+common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+hooks_dir=$common_dir/hooks
+shopt -s nullglob
+linked=("$common_dir"/worktrees/*/)
+# shellcheck disable=SC2016 # the backticks are the hook's text
+own_mark='# Written by `mise run hooks` of mork, and written anew by it: change nothing here.'
+# `dev-proc hooks install` writes any hook with this line anew, so such a pre-commit is moved aside,
+# to pre-commit.dev-proc, and called from there, never added to. No pre-push is: git says what is
+# pushed once, on stdin, and a hook that ran first could leave the guard nothing to judge.
+dev_proc_mark='# installed by dev-proc'
+
+present() { [ -e "$1" ] || [ -L "$1" ]; }
+has_line() { [ -f "$1" ] && [ ! -L "$1" ] && grep -qxF -- "$2" "$1"; }
+
+if [ "$asked" = ' ' ]; then
+    asked=' pre-commit '
+    if [ -n "${MORK_PRIVATE_CONTENT_URL:-}${MORK_PRIVATE_CONTENT_DIR:-}" ] \
+        || has_line "$hooks_dir/pre-push" "$own_mark"; then
+        asked+='pre-push '
+    elif ((${#linked[@]})); then
+        echo "hooks: no private content is configured here, but another worktree of this clone may have settings of its own; name the hooks: pre-commit, and pre-push too if one has" >&2
+        exit 1
+    fi
+fi
+names=()
+for name in pre-commit pre-push; do
+    [[ $asked != *" $name "* ]] || names+=("$name")
+done
+
+wrapper_of() {
+    echo '#!/usr/bin/env bash'
+    echo "$own_mark"
+    if [ "$1" = pre-push ]; then
+        printf 'MORK_PRE_PUSH_REQUIRED=1 '
+    elif present "$hooks_dir/$1.dev-proc"; then
+        # shellcheck disable=SC2016 # expanded by the hook
+        echo '"$0.dev-proc" "$@" || exit'
+    fi
+    printf '%q "$@"\n' "$main_checkout/.githooks/$1"
+}
+
+# Installed is what this would write and nothing else: in a hook of anybody else's a call can stand
+# where it is never reached, or after something that has read the refs git hands to pre-push.
+is_installed() {
+    local hook=$hooks_dir/$1
+    [ -f "$hook" ] && [ ! -L "$hook" ] && [ -x "$hook" ] && [ "$(< "$hook")" = "$(wrapper_of "$1")" ]
+}
+
+# What keeps a hook from being installed, or an installed one from running.
+obstacle_of() {
+    local hook=$hooks_dir/$1 kept=$hooks_dir/$1.dev-proc called=$main_checkout/.githooks/$1 file
+    if [ ! -f "$called" ] || [ ! -x "$called" ]; then
+        echo "the main checkout has no .githooks/$1 that can run; put it on a commit that has one"
+        return
+    fi
+    if present "$hook" && ! has_line "$hook" "$own_mark" \
+        && { [ "$1" = pre-push ] || ! has_line "$hook" "$dev_proc_mark"; }; then
+        echo "$hook is somebody else's; move it out of the way"
+        return
+    fi
+    [ "$1" != pre-push ] || return 0
+    if present "$kept" && ! has_line "$kept" "$dev_proc_mark"; then
+        echo "$kept is in the way and not dev-proc's; move it out of the way"
+        return
+    fi
+    for file in "$hook" "$kept"; do
+        if has_line "$file" "$dev_proc_mark" && [ ! -x "$file" ]; then
+            echo "$file is dev-proc's and switched off; remove it or make it executable"
+            return
+        fi
+    done
+}
+
+status=0
+missing=()
+for name in "${names[@]}"; do
+    obstacle=$(obstacle_of "$name")
+    if [ -n "$obstacle" ]; then
+        echo "hooks: $name: $obstacle" >&2
+        status=1
+    elif ! is_installed "$name"; then
+        missing+=("$name")
+    fi
+done
+
+if [ "$check_only" -eq 0 ]; then
+    if [ "$status" -ne 0 ]; then
+        echo "hooks: nothing installed" >&2
+        exit 1
+    fi
+    mkdir -p "$hooks_dir"
+    for name in "${missing[@]}"; do
+        hook=$hooks_dir/$name
+        # Both are renamed into place: a file written into could have a second name elsewhere.
+        if has_line "$hook" "$dev_proc_mark"; then
+            made=$(mktemp "$hook.XXXXXX")
+            cp -p -- "$hook" "$made"
+            mv -f -- "$made" "$hook.dev-proc"
+        fi
+        made=$(mktemp "$hook.XXXXXX")
+        wrapper_of "$name" > "$made"
+        chmod 755 "$made"
+        mv -f -- "$made" "$hook"
+        echo "hooks: installed $hook"
+    done
+elif ((${#missing[@]})); then
+    echo "hooks: not installed in this clone: ${missing[*]}; to install: mise run hooks ${missing[*]}" >&2
+    status=1
+fi
+
+# Said after the installing, so that whoever unsets it leaves no moment without a hook. Each
+# worktree can have a setting of its own, and is asked by its folder in the clone's .git, which
+# stays where it is when a worktree is moved by hand.
+elsewhere=''
+for git_dir in "$common_dir" "${linked[@]}"; do
+    { IFS= read -r -d '' scope && IFS= read -r -d '' path; } \
+        < <(git --git-dir="$git_dir" config -z --show-scope --get core.hooksPath) || continue
+    [ "$path" != "$hooks_dir" ] || continue
+    printf -v unset 'git --git-dir=%q config --%s --unset-all core.hooksPath' "$git_dir" "$scope"
+    # One that isn't the worktree's own holds for all of them, so it is said once.
+    [ "$scope" = worktree ] || unset="git config --$scope --unset-all core.hooksPath"
+    [[ $elsewhere != *"$unset"$'\n'* ]] || continue
+    elsewhere+=$unset$'\n'
+    echo "hooks: core.hooksPath is $path, so git passes over $hooks_dir; to use the hooks there: $unset" >&2
+    status=1
+done
+exit "$status"

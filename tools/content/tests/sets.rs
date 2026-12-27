@@ -3,8 +3,9 @@
 //! of the evaluator as a whole touches nothing, and two runs at once leave every set whole.
 
 use std::path::Path;
+use std::process::Command;
 
-use mork_content::{Files, Set, Sets, compile, compile_sets, compile_sets_with_node};
+use mork_content::{Files, Set, Sets, compile, compile_private_sets, compile_sets, compile_sets_with_node};
 use mork_test_support::Scratch;
 
 /// A set that compiles and validates: the test set as it is.
@@ -197,4 +198,97 @@ fn a_run_on_an_unchanged_set_keeps_its_folder_and_a_changed_one_replaces_it() {
     assert_eq!(compile_sets(&Sets::Given(&[("kept", changed)]), &out), Ok(1));
     assert_ne!(folder_id(&out.join("kept")), first, "a changed set is a new folder");
     assert_eq!(std::fs::read_to_string(out.join("kept/note.txt")).expect("the change is in place"), "changed");
+}
+
+#[test]
+fn compile_private_sets_handles_two_games_reused_names_empty_sets_partial_and_pruning() {
+    let scratch = Scratch::new("content-sets-private");
+    let alpha = scratch.path().join("alpha");
+    let beta = scratch.path().join("beta");
+    let out_alpha = scratch.path().join("out/alpha");
+    let out_beta = scratch.path().join("out/beta");
+    for dir in [alpha.join("sets"), alpha.join("packs"), alpha.join("notes"), beta.join("sets")] {
+        std::fs::create_dir_all(&dir).expect("create game dir");
+    }
+
+    // Unstrippable throw-away TS outside `{packs,sets,lib}` must be ignored.
+    std::fs::write(alpha.join("notes/scratch.ts"), "export enum Broken { X }\n").expect("write notes");
+
+    // Valid private set reusing public entrypoint name `base`, plus a second set `extra`.
+    let alpha_base = "\
+import test from './test.content.ts';
+import { change } from '../lib/overlay.ts';
+export default change(test, { 'server.json': { idle_timeout_ms: 4200 } });
+";
+    let alpha_extra = "\
+import test from './test.content.ts';
+import { change } from '../lib/overlay.ts';
+export default change(test, { 'server.json': { idle_timeout_ms: 4300 } });
+";
+    let beta_main = "\
+import test from './test.content.ts';
+import { change } from '../lib/overlay.ts';
+export default change(test, { 'server.json': { idle_timeout_ms: 5100 } });
+";
+    std::fs::write(alpha.join("sets/base.content.ts"), alpha_base).expect("write alpha base");
+    std::fs::write(alpha.join("sets/extra.content.ts"), alpha_extra).expect("write alpha extra");
+    std::fs::write(beta.join("sets/main.content.ts"), beta_main).expect("write beta main");
+
+    // An unmarked folder in out_alpha stays untouched across compiles and prunes.
+    let unmarked = out_alpha.join("unmarked");
+    std::fs::create_dir_all(&unmarked).expect("create unmarked");
+    std::fs::write(unmarked.join("keep"), "kept").expect("write unmarked file");
+
+    assert_eq!(compile_private_sets(&alpha, &out_alpha), Ok(2));
+    assert_eq!(compile_private_sets(&beta, &out_beta), Ok(1));
+    assert_eq!(folders(&out_alpha), ["base", "extra", "unmarked"]);
+    assert_eq!(folders(&out_beta), ["main"]);
+
+    let alpha_server: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out_alpha.join("base/server.json")).unwrap()).unwrap();
+    let beta_server: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out_beta.join("main/server.json")).unwrap()).unwrap();
+    assert_eq!(alpha_server["idle_timeout_ms"], 4200);
+    assert_eq!(beta_server["idle_timeout_ms"], 5100);
+
+    // Removing a private set prunes its compiled folder while keeping unmarked folders.
+    std::fs::remove_file(alpha.join("sets/extra.content.ts")).expect("remove extra");
+    assert_eq!(compile_private_sets(&alpha, &out_alpha), Ok(1));
+    assert_eq!(folders(&out_alpha), ["base", "unmarked"]);
+
+    // `.partial` set names are refused without removing existing compiled sets.
+    std::fs::write(alpha.join("sets/bad.partial.content.ts"), alpha_base).expect("write partial set");
+    let why = compile_private_sets(&alpha, &out_alpha).expect_err(".partial set refused");
+    assert!(why.ends_with("a set's name does not end in .partial"), "{why}");
+    std::fs::remove_file(alpha.join("sets/bad.partial.content.ts")).expect("remove partial set");
+
+    // Empty `sets/` is refused without touching existing compiled output.
+    std::fs::remove_file(alpha.join("sets/base.content.ts")).expect("remove last set");
+    let why = compile_private_sets(&alpha, &out_alpha).expect_err("empty sets refused");
+    assert!(why.contains("no content sets"), "{why}");
+    assert_eq!(folders(&out_alpha), ["base", "unmarked"], "empty sets does not prune existing output");
+
+    // Missing `sets/` directory is refused before creating output.
+    let missing_game = scratch.path().join("gamma");
+    let out_gamma = scratch.path().join("out/gamma");
+    let why = compile_private_sets(&missing_game, &out_gamma).expect_err("missing game refused");
+    assert!(why.contains("no private sets directory"), "{why}");
+    assert!(!out_gamma.exists(), "missing game leaves no output dir");
+
+    // CLI `--private <game-dir> <out>` compiles and reports the count; bad flags exit 2.
+    let cli_out = scratch.path().join("out/beta-cli");
+    let output = Command::new(env!("CARGO_BIN_EXE_mork-content"))
+        .args(["--private", beta.to_str().unwrap(), cli_out.to_str().unwrap()])
+        .output()
+        .expect("run mork-content --private");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("compiled 1 content sets into"), "{stdout}");
+    assert_eq!(folders(&cli_out), ["main"]);
+
+    let bad = Command::new(env!("CARGO_BIN_EXE_mork-content"))
+        .args(["--private", beta.to_str().unwrap()])
+        .output()
+        .expect("run bad usage");
+    assert_eq!(bad.status.code(), Some(2));
 }

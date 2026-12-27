@@ -8,6 +8,7 @@ read_if:
 refs:
   - capi/src/remotes.rs#goal
   - core/src/told.rs#floor_interval
+  - core/src/actors/table.rs#advance_figure
 ---
 
 # D-HKFKA4OYWIGSJOTG An actor told in turn is carried over the ground until its next turn is due, and no longer
@@ -30,6 +31,6 @@ Most of a horde is told of once each floor interval (15 ticks). The client carri
 ## Consequences
 - A walker's cost at the 99th percentile is 0.13 ms a frame over what it was with 256 near, and the frame in which a block is put down some 0.5 ms more. The owner took both.
 - A zombie that stops is seen to go on for up to one interval's way and to come back. At 0.9 m/s that is up to 0.460 m where 0.450 was meant, as the last frame is carried whole; the owner took that too, and a frame now and then that stands because it begins at the carry's very end.
-- The legs go by the told speed, so a planted foot keeps within 50 mm only while words come on time: a body that stands for a late one has its feet slide on, by up to 164 mm at 3.0 m/s with a word 35 ms late. Legs that go by the way the body is drawn going do not, and come with the zombie that has clips of its own (task/moving-zombie).
+- The told speed is not the way a body is drawn going, so a mob's legs go by the drawn way: along their own heading where the figure can turn its legs, over the whole ground where it can't. While they went by the told speed, a body that stood for a late word had its feet slide on, by up to 164 mm at 3.0 m/s with a word 35 ms late.
 - What is left of a body's gap to its carried way is closed straight across, more slowly than before. One drawn far off its line can pass through a pillar beside the way: a third as often as before, but deeper in single courses. It waits in the backlog until it is known how often a horde shows it.
 - A change of the floor interval changes how far a stopped body overshoots.

@@ -2913,129 +2913,84 @@ mod scenario {
     }
 
     #[test]
-    fn edge_distance_judge_holds_91m_bound_min_seen_and_single_lossy_outlier() {
-        use world::hordes::{Sighting, judge_edge_distances};
+    fn edge_distance_judge_holds_each_links_bound_and_min_seen() {
+        use world::hordes::{EDGE_CLEAN, EDGE_IMPAIRED, Sighting, judge_edge_distances};
         let min_seen = world::hordes::EDGE_MIN_SEEN;
-        let bound = world::hordes::EDGE_MIN_DISTANCE_M;
-        let double_loss = world::hordes::EDGE_DOUBLE_LOSS_MIN_MISSED;
-        let sight = |distance_m, missed_ticks| Sighting { distance_m, missed_ticks };
-
-        let exact = vec![sight(bound, 0); min_seen];
-        let mut clean_ok = Checks::of_measured_run();
-        let verdict = judge_edge_distances("edge.ok", &exact, min_seen, false, 0, &mut clean_ok);
-        assert_eq!((verdict.seen, verdict.under_limit), (min_seen, 0));
-        assert!(verdict.min_m.is_some_and(|m| (m - bound).abs() < 1e-6));
-        assert!(clean_ok.failed().is_empty(), "{:?}", clean_ok.failed());
-
-        for impaired in [false, true] {
-            let mut skipped_ok = Checks::of_measured_run();
-            judge_edge_distances("edge.skip_ok", &exact, min_seen, impaired, 2, &mut skipped_ok);
-            assert!(skipped_ok.failed().is_empty(), "impaired={impaired}: {:?}", skipped_ok.failed());
-        }
-
-        let mut too_few = Checks::of_measured_run();
-        judge_edge_distances("edge.few", &exact[..min_seen - 1], min_seen, false, 0, &mut too_few);
-        assert_eq!(too_few.failed().len(), 1);
-
-        let mut outlier = vec![sight(95.0, 0); min_seen];
-        outlier[0] = sight(89.0, double_loss);
-        let mut clean_fail = Checks::of_measured_run();
-        let verdict = judge_edge_distances("edge.clean", &outlier, min_seen, false, 0, &mut clean_fail);
-        assert_eq!((verdict.under_limit, clean_fail.failed().len()), (1, 1));
-
-        let mut lossy_ok = Checks::of_measured_run();
-        judge_edge_distances("edge.lossy", &outlier, min_seen, true, 0, &mut lossy_ok);
-        assert!(lossy_ok.failed().is_empty(), "{:?}", lossy_ok.failed());
-
-        let mut skipped_fail = Checks::of_measured_run();
-        judge_edge_distances("edge.skip_one", &outlier, min_seen, true, 2, &mut skipped_fail);
-        assert_eq!(skipped_fail.failed().len(), 1, "{:?}", skipped_fail.failed());
-        let skip_msg = &skipped_fail.failed()[0];
-        assert!(skip_msg.contains("skipped 2"), "{skip_msg:?}");
-        assert!(!skip_msg.contains("double loss") && !skip_msg.contains("double-loss"), "{skip_msg:?}");
-
-        for (label, sample, expected_parts) in [
-            ("edge.one_miss", sight(89.0, 1), &["missed ticks"][..]),
-            ("edge.too_close", sight(87.0, double_loss), &["88"][..]),
-            ("edge.both_lacked", sight(87.0, 1), &["88", "missed ticks"][..]),
-            ("edge.nan_lossy", sight(f32::NAN, double_loss), &["non-finite"][..]),
-        ] {
-            let mut case = vec![sight(95.0, 0); min_seen];
-            case[0] = sample;
+        // Each zombie on a tick of its own, then those `near` sets apart on the ticks they name.
+        let flight = |near: &[(u64, f32)]| -> Vec<Sighting> {
+            let far = (near.len()..min_seen).map(|tick| Sighting { tick: 1_000 + tick as u64, distance_m: 95.0 });
+            near.iter().map(|&(tick, distance_m)| Sighting { tick, distance_m }).chain(far).collect()
+        };
+        let judge = |sightings: &[Sighting], bound, skipped| {
             let mut checks = Checks::of_measured_run();
-            judge_edge_distances(label, &case, min_seen, true, 0, &mut checks);
-            assert_eq!(checks.failed().len(), 1, "{label}: {:?}", checks.failed());
-            let msg = &checks.failed()[0];
-            for part in expected_parts {
-                assert!(msg.contains(part), "{label}: expected {part:?} in {msg:?}");
-            }
-            assert!(!msg.contains("double loss") && !msg.contains("double-loss"), "{label}: {msg:?}");
+            let verdict = judge_edge_distances("edge", sightings, bound, min_seen, skipped, &mut checks);
+            (verdict, checks.failed().to_vec())
+        };
+
+        for (bound, skipped) in [(EDGE_CLEAN, 0), (EDGE_CLEAN, 2), (EDGE_IMPAIRED, 0)] {
+            let exact = flight(&[(1, world::hordes::EDGE_MIN_DISTANCE_M)]);
+            let (verdict, failed) = judge(&exact, bound, skipped);
+            assert_eq!((verdict.seen, verdict.under_limit, verdict.near_ticks), (min_seen, 0, 0));
+            assert!(verdict.min_m.is_some_and(|m| (m - 91.0).abs() < 1e-6));
+            assert!(failed.is_empty(), "{failed:?}");
         }
 
-        outlier[1] = sight(89.0, double_loss);
-        let mut lossy_fail = Checks::of_measured_run();
-        let two = judge_edge_distances("edge.two", &outlier, min_seen, true, 0, &mut lossy_fail);
-        assert_eq!((two.under_limit, lossy_fail.failed().len()), (2, 1));
+        let (_, failed) = judge(&flight(&[])[1..], EDGE_CLEAN, 0);
+        assert_eq!(failed.len(), 1, "{failed:?}");
 
-        let mut skip_two = Checks::of_measured_run();
-        judge_edge_distances("edge.skip_two", &outlier, min_seen, true, 2, &mut skip_two);
-        assert_eq!(skip_two.failed().len(), 1, "{:?}", skip_two.failed());
-        let two_msg = &skip_two.failed()[0];
-        assert!(two_msg.contains("skipped 2") && !two_msg.contains("double loss"), "{two_msg:?}");
+        // Two ticks with several zombies each, down to the impaired link's bound, are what loss may add.
+        let two = [(1, 89.0), (1, 89.5), (1, 90.9), (2, 88.0), (2, 90.0)];
+        let (verdict, failed) = judge(&flight(&two), EDGE_IMPAIRED, 0);
+        assert_eq!((verdict.under_limit, verdict.near_ticks), (0, 2));
+        assert!(failed.is_empty(), "{failed:?}");
+        let (verdict, failed) = judge(&flight(&[(1, 89.0), (2, 89.0), (2, 89.0), (3, 90.0)]), EDGE_IMPAIRED, 0);
+        assert_eq!((verdict.under_limit, verdict.near_ticks, failed.len()), (0, 3, 1), "{failed:?}");
+        let msg = &failed[0];
+        assert!(msg.contains("4 zombies seen under 91 m on 3 ticks, more than the 2 allowed"), "{msg:?}");
+        assert!(msg.contains("89.00 m") && !msg.contains("skipped"), "{msg:?}");
 
-        let mut nan_case = vec![sight(95.0, 0); min_seen];
-        nan_case[0] = sight(f32::NAN, 0);
-        let mut nan_fail = Checks::of_measured_run();
-        let nan_verdict = judge_edge_distances("edge.nan", &nan_case, min_seen, false, 0, &mut nan_fail);
-        assert_eq!((nan_verdict.under_limit, nan_fail.failed().len()), (1, 1));
-        assert!(nan_verdict.min_m.is_some_and(|m| (m - 95.0).abs() < 1e-6));
-        assert!(nan_fail.failed()[0].contains("non-finite"), "{:?}", nan_fail.failed());
+        let (verdict, failed) = judge(&flight(&[(1, 87.9)]), EDGE_IMPAIRED, 0);
+        assert_eq!((verdict.under_limit, verdict.near_ticks, failed.len()), (1, 0, 1), "{failed:?}");
+        assert!(failed[0].contains("under 88 m (nearest 87.90 m)"), "{failed:?}");
 
-        let all_nan = vec![sight(f32::NAN, 0); min_seen];
-        let mut all_nan_fail = Checks::of_measured_run();
-        let all_nan_verdict = judge_edge_distances("edge.all_nan", &all_nan, min_seen, false, 0, &mut all_nan_fail);
-        assert_eq!((all_nan_verdict.under_limit, all_nan_verdict.min_m), (min_seen, None));
-        assert_eq!(all_nan_fail.failed().len(), 1);
-        assert!(all_nan_fail.failed()[0].contains("non-finite"), "{:?}", all_nan_fail.failed());
+        let (verdict, failed) = judge(&flight(&[(1, 89.0)]), EDGE_CLEAN, 0);
+        assert_eq!((verdict.under_limit, failed.len()), (1, 1), "{failed:?}");
+        assert!(failed[0].contains("under 91 m (nearest 89.00 m)") && !failed[0].contains("skipped"), "{failed:?}");
+        let (verdict, failed) = judge(&flight(&[(1, 89.0), (1, 90.0)]), EDGE_CLEAN, 2);
+        assert_eq!((verdict.under_limit, failed.len()), (2, 1), "{failed:?}");
+        let msg = &failed[0];
+        assert!(msg.contains("2 zombies") && msg.contains("89.00 m") && msg.contains("skipped 2"), "{msg:?}");
 
-        let mut neg_case = vec![sight(95.0, 0); min_seen];
-        neg_case[0] = sight(-1.0, 0);
-        let mut neg_fail = Checks::of_measured_run();
-        let neg_verdict = judge_edge_distances("edge.neg", &neg_case, min_seen, false, 0, &mut neg_fail);
-        assert_eq!((neg_verdict.under_limit, neg_fail.failed().len()), (1, 1));
-        assert!(neg_verdict.min_m.is_some_and(|m| (m + 1.0).abs() < 1e-6));
+        for bound in [EDGE_CLEAN, EDGE_IMPAIRED] {
+            let (verdict, failed) = judge(&flight(&[(1, f32::NAN)]), bound, 0);
+            assert_eq!((verdict.under_limit, failed.len()), (1, 1), "{failed:?}");
+            assert!(verdict.min_m.is_some_and(|m| (m - 95.0).abs() < 1e-6));
+            assert!(failed[0].contains("non-finite"), "{failed:?}");
+        }
+        let all_nan: Vec<Sighting> = (0..min_seen).map(|_| Sighting { tick: 1, distance_m: f32::NAN }).collect();
+        let (verdict, failed) = judge(&all_nan, EDGE_CLEAN, 0);
+        assert_eq!((verdict.under_limit, verdict.min_m, failed.len()), (min_seen, None, 1));
+        assert!(failed[0].contains("non-finite"), "{failed:?}");
+
+        let (verdict, failed) = judge(&flight(&[(1, -1.0)]), EDGE_CLEAN, 0);
+        assert_eq!((verdict.under_limit, failed.len()), (1, 1), "{failed:?}");
+        assert!(verdict.min_m.is_some_and(|m| (m + 1.0).abs() < 1e-6));
     }
 
     #[test]
-    fn sight_tracker_counts_reappearances_and_prior_missed_ticks() {
-        use world::hordes::{SightTracker, Sighting};
+    fn sight_tracker_counts_reappearances() {
+        use world::hordes::SightTracker;
         let mut tracker = SightTracker::default();
-        tracker.observe(100, &[((7, 1), 95.0)]);
-        tracker.observe(101, &[((7, 1), 85.0)]);
-        tracker.observe(102, &[]);
-        tracker.observe(103, &[((7, 1), 80.0)]);
-        assert_eq!(
-            tracker.sightings(),
-            &[Sighting { distance_m: 95.0, missed_ticks: 0 }, Sighting { distance_m: 80.0, missed_ticks: 0 }][..]
-        );
-        for impaired in [false, true] {
-            let mut checks = Checks::of_measured_run();
-            world::hordes::judge_edge_distances("reappear", tracker.sightings(), 1, impaired, 0, &mut checks);
-            assert_eq!(checks.failed().len(), 1, "impaired={impaired}: {:?}", checks.failed());
-        }
-
-        let mut window = SightTracker::default();
-        window.observe(100, &[]);
-        window.observe(101, &[]);
-        window.observe(104, &[((9, 1), 89.0)]);
-        for tick in 105..149 {
-            window.observe(tick, &[]);
-        }
-        window.observe(149, &[((10, 1), 92.0)]);
-        assert_eq!(
-            window.sightings(),
-            &[Sighting { distance_m: 89.0, missed_ticks: 2 }, Sighting { distance_m: 92.0, missed_ticks: 0 }][..]
-        );
+        tracker.observe(1, &[((7, 1), 95.0)]);
+        tracker.observe(2, &[((7, 1), 85.0)]);
+        tracker.observe(3, &[]);
+        tracker.observe(4, &[((7, 1), 80.0)]);
+        let sighted = |tick, distance_m| world::hordes::Sighting { tick, distance_m };
+        assert_eq!(tracker.sightings(), &[sighted(1, 95.0), sighted(4, 80.0)][..]);
+        let mut checks = Checks::of_measured_run();
+        let bound = world::hordes::EDGE_CLEAN;
+        world::hordes::judge_edge_distances("reappear", tracker.sightings(), bound, 1, 0, &mut checks);
+        assert_eq!(checks.failed().len(), 1, "{:?}", checks.failed());
     }
 
     #[test]
@@ -6345,20 +6300,17 @@ mod actors_pump {
         /// The client's own levels and far pose (`world.actor_lod`, `world.actor_pose`), as the client loads
         /// its rigs, or none: every actor drawn whole and posed every pump.
         shipped: bool,
-        /// Whether each actor is put back where it stood before every pump, outside the timed span, so that the
-        /// crowd stays as far as it was stood: its walking would carry some inside the far distance.
-        holds: bool,
         /// Where the eye stands from the crowd's corner, metres.
         eye: [f32; 3],
         counts: &'static [u32],
     }
 
     /// The crowd within the eye's reach, the worst a pump has (the first three rungs unchanged since the bench
-    /// began), and the crowd run's, every actor past the far pose's and the coarsest level's 35 m, which the
-    /// client's pump holds D256 to.
+    /// began), and the crowd run's, every actor kept past the far pose's and the coarsest level's 35 m across
+    /// both paces while walking freely (drawn-displacement gait runs unmodified).
     const STANDS: [Stand; 2] = [
-        Stand { name: "near", shipped: false, holds: false, eye: [0.0; 3], counts: &COUNTS },
-        Stand { name: "far, as shipped", shipped: true, holds: true, eye: [-37.0, 0.0, 0.0], counts: &[256] },
+        Stand { name: "near", shipped: false, eye: [0.0; 3], counts: &COUNTS },
+        Stand { name: "far, as shipped", shipped: true, eye: [-700.0, 0.0, 0.0], counts: &[256] },
     ];
 
     /// Pumps between an attacker's attacks and a flincher's flinches: about 3 s and 3.75 s at `DT`, the
@@ -6374,8 +6326,6 @@ mod actors_pump {
     /// each on a phase of its own, as the crowd run draws them.
     struct Member {
         handle: MorkActorHandle,
-        /// Where it was stood, which a standing that keeps the crowd where it is puts it back to.
-        stands: MorkPosition,
         attacks: bool,
         flinches: bool,
         phase: u32,
@@ -6395,18 +6345,14 @@ mod actors_pump {
                 let motion = Motion::walking(speed, heading, attacks).expect("a valid motion");
                 table.set_motion(handle, motion).expect("a live actor");
                 table.set_head_yaw(handle, (n % 9) as f32 * 0.2 - 0.8).expect("a live actor");
-                Member { handle, stands, attacks, flinches: n % 5 == 1, phase: n * 37 }
+                Member { handle, attacks, flinches: n % 5 == 1, phase: n * 37 }
             })
             .collect()
     }
 
-    /// Starts the attacks and flinches due at pump `pump`, as the crowd's script does before a pump, and puts
-    /// each back where it stood when `hold` says the standing keeps the crowd there (its walking animation runs on).
-    fn script(table: &mut Table<'_>, crowd: &[Member], pump: u32, hold: bool) {
+    /// Starts the attacks and flinches due at pump `pump`, as the crowd's script does before a pump.
+    fn script(table: &mut Table<'_>, crowd: &[Member], pump: u32) {
         for member in crowd {
-            if hold {
-                table.place(member.handle, member.stands).expect("a live actor");
-            }
             if member.attacks && (pump + member.phase).is_multiple_of(ATTACK_EVERY) {
                 table.start_attack(member.handle, 0.4).expect("a live actor");
             }
@@ -6466,7 +6412,7 @@ mod actors_pump {
                         if !idle.is_zero() {
                             std::thread::sleep(idle); // wall: measure
                         }
-                        script(&mut table, &crowd, pump, stand.holds);
+                        script(&mut table, &crowd, pump);
                         pump += 1;
                         // The counters are read outside the CPU clock's reads, so that their calls are not in its span.
                         let before = counters.map(read);
@@ -6475,10 +6421,14 @@ mod actors_pump {
                         let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
                         let after = counters.map(read);
                         if timed {
-                            if stand.holds {
+                            if stand.shipped {
                                 // Every actor stays far and its phase balanced, so each pump poses its share exactly.
                                 let share = count as usize / client.world.actor_pose.every as usize;
-                                assert_eq!(table.posed(), share, "a warmed, held far crowd poses its share each pump");
+                                assert_eq!(
+                                    table.posed(),
+                                    share,
+                                    "a warmed far crowd as shipped poses its share each pump"
+                                );
                             }
                             let counts = after.zip(before).and_then(|(after, before)| after.since(&before));
                             each.push(Pump { cpu: took, counts, posed: table.posed() });

@@ -1,0 +1,7 @@
+{
+  "extends": "../content/tsconfig.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true
+  },
+  "files": ["bake.mjs", "curve-check.mjs"]
+}

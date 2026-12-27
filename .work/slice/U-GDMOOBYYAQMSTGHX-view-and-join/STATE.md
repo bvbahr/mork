@@ -46,6 +46,7 @@ Out:
 
 
 ## Next
+task/interest-view (PLAN.md, 6), the one task never opened: whom a client is told of follows its own view distance, as the owner ruled on 2026-12-18, in place of `world.interest`. It changes the join and the horde's figures, so it is opened once slice/horde-night has taken its own. Then the slice's finalize. The pane is done (the owner, 2026-12-26: fine as it is).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

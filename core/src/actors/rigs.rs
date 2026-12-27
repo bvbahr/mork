@@ -8,11 +8,12 @@ use std::f64::consts::TAU;
 use super::arena::Arena;
 use super::assemble::assemble;
 use super::doll::Doll;
+use super::figure;
 use super::files;
 use super::glb::Mesh;
 use super::lod::{self, Lods};
-use super::manifest::{KindFiles, MobFiles};
-use super::rig::{Body, Humanoid, LoadError, positive};
+use super::manifest::{FigureFiles, KindFiles, MobFiles};
+use super::rig::{Body, Humanoid, Idle, LoadError, positive};
 use crate::content::{ActorLodLevel, ActorPoseRate, within};
 use crate::protocol::LONGEST_DEED_CLIP_SECONDS;
 
@@ -30,6 +31,8 @@ pub enum Figure<'a> {
     Mob {
         humanoid: Humanoid<'a>,
         stride_metres: f64,
+        /// Distance travelled over one full span of the walk clip (`stride_metres * cycles`).
+        clip_distance: f64,
         /// Gait phase over one span of the walk clip; the phase wraps at it, so it never grows coarse.
         gait_period: f64,
     },
@@ -83,6 +86,7 @@ impl<'a> Kind<'a> {
     fn load(arena: &Arena<'a>, files: &KindFiles, lod_keeps: &[f64]) -> Result<Self, LoadError> {
         match files {
             KindFiles::Mob(files) => Self::load_mob(arena, files, lod_keeps),
+            KindFiles::Figure(files) => Self::load_figure(arena, files, lod_keeps),
             KindFiles::Doll { kind, files, doll_content, eye_height } => {
                 let doll = Doll::load(arena, files, doll_content)?;
                 doll.validate_eye_height(kind, *eye_height)?;
@@ -98,15 +102,38 @@ impl<'a> Kind<'a> {
         let name = &files.name;
         let humanoid = Humanoid::from_json(arena, &files::text(&files.body)?, &files::text(&files.clips)?)
             .map_err(|e| LoadError::Broken(format!("{name}: {e}")))?;
-        within("bones", humanoid.body.bones.len(), MAX_BONES)
-            .map_err(|why| LoadError::Broken(format!("{name}: {why}")))?;
         let mesh = Mesh::from_glb(arena, &files::bytes(&files.mesh)?)
             .map_err(|e| LoadError::Broken(format!("{name}: {e}")))?;
+        Self::finish_mob(arena, name, &humanoid, mesh, lod_keeps)
+    }
+
+    fn load_figure(arena: &Arena<'a>, files: &FigureFiles, lod_keeps: &[f64]) -> Result<Self, LoadError> {
+        let name = &files.name;
+        let (humanoid, mesh) = figure::load(arena, &files.mesh).map_err(|e| e.prefixed(name))?;
+        Self::finish_mob(arena, name, &humanoid, mesh, lod_keeps)
+    }
+
+    fn finish_mob(
+        arena: &Arena<'a>,
+        name: &str,
+        humanoid: &Humanoid<'a>,
+        mesh: Mesh<'a>,
+        lod_keeps: &[f64],
+    ) -> Result<Self, LoadError> {
+        within("bones", humanoid.body.bones.len(), MAX_BONES)
+            .map_err(|why| LoadError::Broken(format!("{name}: {why}")))?;
         if mesh.bones != humanoid.body.names {
             return Err(LoadError::Broken(format!("{name}: the mesh's bones differ from the body's")));
         }
+        if let Idle::Loop(idle) = &humanoid.idle {
+            if !idle.looping || idle.frames.is_empty() {
+                return Err(LoadError::Broken(format!("{name}: the idle is not a non-empty looping clip")));
+            }
+            positive(format_args!("{name}: the idle's span"), idle.span)?;
+        }
         let walk = &humanoid.walk;
-        let (Some(stride_metres), Some(cycles), Some(_)) = (walk.stride_metres, walk.cycles, walk.idle_blend_speed)
+        let (Some(stride_metres), Some(cycles), Some(idle_blend_speed)) =
+            (walk.stride_metres, walk.cycles, walk.idle_blend_speed)
         else {
             return Err(LoadError::Broken(format!(
                 "{name}: the walk states no strideMetres, cycles or idleBlendSpeed"
@@ -124,16 +151,76 @@ impl<'a> Kind<'a> {
         }
         let stride_metres = positive(format_args!("{name}: the walk's strideMetres"), stride_metres)?;
         let cycles = positive(format_args!("{name}: the walk's cycles"), cycles)?;
+        positive(format_args!("{name}: the walk's idleBlendSpeed"), idle_blend_speed)?;
+        let clip_distance = positive(format_args!("{name}: the walk's clip distance"), stride_metres * cycles)?;
+        let gait_period = positive(format_args!("{name}: the walk's gait period"), TAU * cycles)?;
+        validate_mob_lower_body(name, humanoid)?;
         let lods = lod::derive(arena, &mesh, lod_keeps).map_err(|e| e.prefixed(name))?;
         let bone_spheres = bone_spheres(arena, humanoid.body.bones.len(), &mesh, &lods)?;
         Ok(Self {
             name: arena.str(name)?,
-            figure: Figure::Mob { humanoid, stride_metres, gait_period: TAU * cycles },
+            figure: Figure::Mob { humanoid: *humanoid, stride_metres, clip_distance, gait_period },
             mesh,
             lods,
             bone_spheres,
         })
     }
+}
+
+fn validate_mob_lower_body(name: &str, humanoid: &Humanoid<'_>) -> Result<(), LoadError> {
+    let Some(lower) = humanoid.lower_body else {
+        return Ok(());
+    };
+    positive(format_args!("{name}: lower_body yaw_limit"), lower.yaw_limit)?;
+    if lower.spine.is_empty() {
+        return Err(LoadError::Broken(format!("{name}: lower_body spine must not be empty")));
+    }
+    let mut prev: Option<usize> = None;
+    let mut share_sum = 0.0;
+    for share in lower.spine {
+        if share.bone >= humanoid.body.bones.len() {
+            return Err(LoadError::Broken(format!("{name}: lower_body spine bone {} out of range", share.bone)));
+        }
+        if humanoid.body.bones[share.bone].parent.is_none() {
+            return Err(LoadError::Broken(format!(
+                "{name}: lower_body spine bone {} is the root",
+                humanoid.body.names[share.bone]
+            )));
+        }
+        if let Some(prev_bone) = prev {
+            let mut cur = humanoid.body.bones[share.bone].parent;
+            let mut descends = false;
+            while let Some(p) = cur {
+                if p == prev_bone {
+                    descends = true;
+                    break;
+                }
+                cur = humanoid.body.bones[p].parent;
+            }
+            if !descends {
+                return Err(LoadError::Broken(format!(
+                    "{name}: lower_body spine bone {} is not a descendant of {}",
+                    humanoid.body.names[share.bone], humanoid.body.names[prev_bone]
+                )));
+            }
+        }
+        positive(format_args!("{name}: lower_body spine share"), share.share)?;
+        if let Some(joint) = &humanoid.body.bones[share.bone].joint {
+            let deg = (lower.yaw_limit * share.share).to_degrees();
+            if -joint.twist[0] < deg || joint.twist[1] < deg {
+                return Err(LoadError::Broken(format!(
+                    "{name}: lower_body spine bone {} twists {} to {} degrees, short of ±{deg:.2} degrees",
+                    humanoid.body.names[share.bone], joint.twist[0], joint.twist[1]
+                )));
+            }
+        }
+        share_sum += share.share;
+        prev = Some(share.bone);
+    }
+    if (share_sum - 1.0).abs() > 1e-4 {
+        return Err(LoadError::Broken(format!("{name}: lower_body spine shares sum to {share_sum}, expected 1.0")));
+    }
+    Ok(())
 }
 
 /// One rest sphere per bone across `mesh` and every level of `lods`, matching `actors_cull_bone_spheres`.
@@ -236,5 +323,18 @@ impl<'a> Rigs<'a> {
             lod_from_m,
             far_pose: EVERY_PUMP,
         })
+    }
+
+    /// Builds rigs directly from synthetic `kinds` in memory (one mesh level, posed every pump until
+    /// `with_far_pose` says otherwise), for pure module tests.
+    #[cfg(test)]
+    pub(super) fn from_kinds(kinds: &'a [Kind<'a>]) -> Self {
+        Self {
+            kinds,
+            max_bones: kinds.iter().map(|kind| kind.figure.body().bones.len()).max().unwrap_or(0),
+            max_extents: kinds.iter().map(|kind| kind.figure.body().extents.len()).max().unwrap_or(0),
+            lod_from_m: &[],
+            far_pose: EVERY_PUMP,
+        }
     }
 }

@@ -86,7 +86,8 @@ pub enum RunGates {
     BuildsAsked,
     /// The client drew this many actors in its last upload: all the server told.
     Drawn(u64),
-    /// `Drawn(expected)`, and in every frame of the window a beam lit at least `least_beamed` nearest-level actors.
+    /// `Drawn(expected)`, in every frame of the window a beam lit at least `least_beamed` nearest-level actors, and in
+    /// a tenth of its frames nine in ten of the horde had come to the player.
     DrawnLit {
         expected: u64,
         least_beamed: u64,
@@ -612,6 +613,19 @@ pub const CROWD_D256_NIGHT_NEAR: FrameRun =
 /// the horde over steps.
 pub const CROWD_D256_NIGHT_NEAR_LIT: FrameRun =
     FrameRun { set: "trial-crowd-d256-night-near-lit", gates: RunGates::Lit, ..CROWD_D256_NIGHT };
+
+/// The horde by night at arm's length, on laid ground (`content/sets/trial-horde-d256-night-lit.content.ts`): 248
+/// zombies the server tells, closing in on the bench's own player, who holds the flashlight, seen from half a metre
+/// ahead of the player's eyes. The run fails unless all 249 are drawn and at least 16 zombies lit in every frame of the
+/// window, with none of those lit left out: the horde packed about the player stands in its own shadow, and the beam
+/// was seen to light 25 at the least. It fails too unless nine in ten had come within 3 m of the player in a tenth of
+/// the window's frames: a horde that never saw its player, or saw them late, leaves a cheaper picture.
+pub const HORDE_D256_NIGHT_LIT: FrameRun = FrameRun {
+    set: "trial-horde-d256-night-lit",
+    client_args: HAND_1,
+    gates: RunGates::DrawnLit { expected: 249, least_beamed: 16 },
+    ..CROWD_D256
+};
 
 /// `CROWD_D128` told by the server (`content/sets/trial.ts`'s `told`): its 126 zombies hunt the two players, a headless
 /// seat and the bench's own, standing where they join, and the client draws what it is told. The run fails unless the
@@ -1606,6 +1620,14 @@ mod tests {
             ("crowd-d256-near", framed("trial-crowd-d256-near", &[])),
             ("crowd-d256-night-near", framed("trial-crowd-d256-night-near", &[""])),
             ("crowd-d256-night-near-lit", lit("trial-crowd-d256-night-near-lit", &[""])),
+            (
+                "horde-d256-night-lit",
+                Spelled {
+                    client_args: "--hand 1".into(),
+                    gates: RunGates::DrawnLit { expected: 249, least_beamed: 16 },
+                    ..workload("trial-horde-d256-night-lit", &[])
+                },
+            ),
             (
                 "crowd-d128-told",
                 Spelled { seats: vec![String::new()], gates: RunGates::Drawn(128), ..workload("trial-told-d128", &[]) },

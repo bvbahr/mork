@@ -39,8 +39,9 @@ cargo_dir=${CARGO_TARGET_DIR:-$out/cargo}
 # Where a run writes its logs and stamp; a trial's driver gives each rung run a folder of its own
 # under the trial's (`harness trial run`, trial.sh).
 run_dir=${MORK_RUN_DIR:-$out/run}
-# The pinned asset packs of skelly-assets, unpacked for the client to load (assets_unpack).
+# The pinned asset packs of skelly-assets and mork's own baked figures, unpacked for the client (assets_unpack).
 assets_dir=$out/assets
+figures_dir=${MORK_FIGURES:-$out/figures}
 # The compiled content sets (content.sh), a folder each; a bundle carries them compiled. mork-content
 # holds $content_root.lock across a run, as mork-assets holds $assets_dir.lock across an unpack.
 # The shipped tree is the default. A caller that measures selects a tree of its own, named by a view
@@ -268,7 +269,8 @@ content_source() {
 # and its unpack, so two callers at once in one checkout do not race.
 assets_unpack() {
     assets_content=$(content_dir base) || return 1
-    (cd "$here" && cargo run --quiet -p mork-assets -- unpack "$assets_content" "$assets_dir")
+    "$here/scripts/figures.sh"
+    (cd "$here" && MORK_FIGURES=$figures_dir cargo run --quiet -p mork-assets -- unpack "$assets_content" "$assets_dir")
 }
 
 # display_needed <who>: refuses a run that draws, measurement or evidence, (exit 2) that has no real

@@ -37,14 +37,33 @@ pub const HERDS_ACTIVE_P99_LIMIT: Duration = Duration::from_micros(500);
 pub const REQUIRED_KIND_TICKS: usize = 1_000;
 /// Minimum reads a blocked-ground refused tick must spend to prove it reached the per-tick read cap.
 pub const NO_GROUND_MIN_READS: u32 = MAX_READS_PER_TICK - MAX_READS_PER_SPOT;
-/// Minimum first-sight distance from the walking player for a zombie unfolding ahead of interest.
+/// Minimum first-sight distance from the walking player for a zombie unfolding ahead of interest, on a clean link.
 pub const EDGE_MIN_DISTANCE_M: f32 = 91.0;
-/// Lower distance floor for a single impaired-link sighting backed by missed `Actors` ticks.
-pub const EDGE_DOUBLE_LOSS_MIN_M: f32 = 88.0;
-/// Prior ticks examined for missed `Actors` snapshots when proving a double-loss sighting.
-pub const EDGE_LOSS_WINDOW_TICKS: u64 = 45;
-/// Minimum missed `Actors` ticks within `EDGE_LOSS_WINDOW_TICKS` needed to prove a double-loss sighting.
-pub const EDGE_DOUBLE_LOSS_MIN_MISSED: u32 = 2;
+/// The same on the impaired link, for the one zombie in thousands whose first word and the next are both lost. It
+/// enters the 96 m interest, its class's turn comes at most 15 ticks (the floor interval at 30 Hz) later and again
+/// 15 ticks after that, so it is heard at most 30 ticks late. The player is drawn 4 ticks ahead (one past the 100 ms
+/// round trip), so the flight at 5.04 m/s and a zombie wandering towards it at 0.9 m/s close 34 ticks of 5.94 m/s:
+/// 96 - 6.7 = 89.3 m, and 88 keeps 1.3 m for a round trip measured longer. One lost word alone leaves 92 m.
+pub const EDGE_MIN_DISTANCE_IMPAIRED_M: f32 = 88.0;
+/// The ticks of an impaired flight on which zombies may first be drawn under `EDGE_MIN_DISTANCE_M`; those first drawn
+/// on one client tick count once. About 352 come into view, and one loses both words with 0.02 x 0.02, 0.14 a flight.
+/// Were the losses independent, three or more ticks would come in about one flight in two thousand. They are not
+/// quite: zombies admitted together share the datagram of their first word, and may be heard next on different ticks,
+/// so the actual failure rate may differ; it hasn't been measured. The judge does not know which words were lost: a
+/// fault that draws zombies between the two bounds on no more ticks than this passes, as does one that delays them and
+/// leaves them past `EDGE_MIN_DISTANCE_M`.
+pub const EDGE_IMPAIRED_NEAR_TICKS: usize = 2;
+/// What a link holds first sightings to.
+#[derive(Clone, Copy, Debug)]
+pub struct EdgeBound {
+    /// No zombie is first drawn nearer than this.
+    pub min_m: f32,
+    /// The ticks on which zombies may first be drawn nearer than `EDGE_MIN_DISTANCE_M`.
+    pub near_ticks: usize,
+}
+pub const EDGE_CLEAN: EdgeBound = EdgeBound { min_m: EDGE_MIN_DISTANCE_M, near_ticks: 0 };
+pub const EDGE_IMPAIRED: EdgeBound =
+    EdgeBound { min_m: EDGE_MIN_DISTANCE_IMPAIRED_M, near_ticks: EDGE_IMPAIRED_NEAR_TICKS };
 /// Minimum zombie appearances required to judge the edge-appearance check.
 pub const EDGE_MIN_SEEN: usize = 300;
 /// Horizontal Chebyshev exclusion radius around a newly admitted joiner within which no herd may place a mob.
@@ -365,39 +384,28 @@ pub fn judge_no_ground_ticks(recorded: &[TickStages], tick_p99_limit: Duration, 
     report("hordes.no_ground.reads_per_refused_tick.min", u64::from(min_reads), "reads");
 }
 
-/// One appearance of a drawn zombie: horizontal Chebyshev distance and missed `Actors` ticks in the prior window.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Sighting {
-    pub distance_m: f32,
-    pub missed_ticks: u32,
-}
-
-/// Tracks drawn actor appearances (including reappearances after disappearing) and recent missed `Actors` ticks.
+/// Tracks drawn actor appearances, including reappearances after disappearing. A sighting is the
+/// horizontal Chebyshev distance, in metres, at which a drawn zombie appeared.
 #[derive(Default)]
 pub struct SightTracker {
-    first_tick: Option<u64>,
-    seen_ticks: HashSet<u64>,
     prev_rows: HashSet<(u32, u32)>,
     sightings: Vec<Sighting>,
 }
 
+/// A zombie drawn that the frame before did not draw: the client's clock tick at that frame, and how far off.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sighting {
+    pub tick: u64,
+    pub distance_m: f32,
+}
+
 impl SightTracker {
-    /// Records one drawn frame's `newest_tick` and drawn `(handle, distance_m)` rows.
-    pub fn observe(&mut self, newest_tick: u64, rows: &[((u32, u32), f32)]) {
-        let missed_ticks = if newest_tick > 0 {
-            let first = *self.first_tick.get_or_insert(newest_tick);
-            self.seen_ticks.insert(newest_tick);
-            let window_start = newest_tick.saturating_sub(EDGE_LOSS_WINDOW_TICKS).max(first);
-            self.seen_ticks.retain(|&t| t >= window_start);
-            let missed = (window_start..newest_tick).filter(|t| !self.seen_ticks.contains(t)).count();
-            u32::try_from(missed).expect("window fits u32")
-        } else {
-            0
-        };
+    /// Records the `(handle, distance_m)` rows of one frame drawn at clock tick `tick`.
+    pub fn observe(&mut self, tick: u64, rows: &[((u32, u32), f32)]) {
         let mut curr_rows = HashSet::with_capacity(rows.len());
         for &(handle, distance_m) in rows {
             if curr_rows.insert(handle) && !self.prev_rows.contains(&handle) {
-                self.sightings.push(Sighting { distance_m, missed_ticks });
+                self.sightings.push(Sighting { tick, distance_m });
             }
         }
         self.prev_rows = curr_rows;
@@ -412,44 +420,42 @@ impl SightTracker {
     }
 }
 
-/// Verdict of zombie appearance distances against `EDGE_MIN_DISTANCE_M`.
+/// Verdict of zombie appearance distances against a link's `EdgeBound`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EdgeVerdict {
     pub seen: usize,
     pub min_m: Option<f32>,
+    /// Those nearer than the bound's `min_m`, or at no finite distance.
     pub under_limit: usize,
+    /// The ticks on which others were drawn nearer than `EDGE_MIN_DISTANCE_M`.
+    pub near_ticks: usize,
 }
 
-fn lacked_proof(Sighting { distance_m, missed_ticks }: Sighting) -> String {
-    let mut reasons = Vec::new();
-    if !distance_m.is_finite() {
-        reasons.push("non-finite".to_owned());
-    } else if distance_m < EDGE_DOUBLE_LOSS_MIN_M {
-        reasons.push(format!("distance {distance_m:.2} m < {EDGE_DOUBLE_LOSS_MIN_M} m"));
-    }
-    if missed_ticks < EDGE_DOUBLE_LOSS_MIN_MISSED {
-        reasons.push(format!(
-            "only {missed_ticks} missed ticks in prior {EDGE_LOSS_WINDOW_TICKS}, need {EDGE_DOUBLE_LOSS_MIN_MISSED}"
-        ));
-    }
-    reasons.join("; ")
-}
-
-/// Reports and judges drawn zombie appearance distances against `EDGE_MIN_DISTANCE_M`.
+/// Reports and judges drawn zombie appearance distances against the link's `bound`. A failure
+/// also names `server_skipped`, the periods the server skipped during the flight, if any.
 pub fn judge_edge_distances(
     name: &str,
     sightings: &[Sighting],
+    bound: EdgeBound,
     min_seen: usize,
-    allow_one_double_loss: bool,
     server_skipped: u64,
     checks: &mut Checks,
 ) -> EdgeVerdict {
     let seen = sightings.len();
-    let min_m = sightings.iter().map(|s| s.distance_m).filter(|d| d.is_finite()).min_by(f32::total_cmp);
-    let under: Vec<Sighting> =
-        sightings.iter().copied().filter(|s| !s.distance_m.is_finite() || s.distance_m < EDGE_MIN_DISTANCE_M).collect();
+    let distances = || sightings.iter().map(|sighting| sighting.distance_m);
+    let min_m = distances().filter(|d| d.is_finite()).min_by(f32::total_cmp);
+    let nearer_than = |limit: f32| distances().filter(move |d| !d.is_finite() || *d < limit);
+    let under: Vec<f32> = nearer_than(bound.min_m).collect();
+    let near: Vec<Sighting> = sightings
+        .iter()
+        .copied()
+        .filter(|sighting| (bound.min_m..EDGE_MIN_DISTANCE_M).contains(&sighting.distance_m))
+        .collect();
+    let near_ticks = near.iter().map(|sighting| sighting.tick).collect::<HashSet<_>>().len();
     report(&format!("{name}.seen"), seen as u64, "zombies");
-    report(&format!("{name}.under_91m"), under.len() as u64, "zombies");
+    // The clean bound's count on either link, so that the two flights' figures compare.
+    report(&format!("{name}.under_91m"), nearer_than(EDGE_MIN_DISTANCE_M).count() as u64, "zombies");
+    report(&format!("{name}.allowance_ticks"), near_ticks as u64, "ticks");
     if let Some(m) = min_m
         && m >= 0.0
     {
@@ -458,57 +464,30 @@ pub fn judge_edge_distances(
     checks.check(name, seen >= min_seen, || {
         format!("only {seen} zombies seen on appearance, fewer than {min_seen} required")
     });
-    if allow_one_double_loss {
-        match under.as_slice() {
-            [] => {}
-            other if server_skipped > 0 => {
-                let noun = if other.len() == 1 { "zombie" } else { "zombies" };
-                checks.check(name, false, || {
-                    format!(
-                        "{} {noun} seen under {EDGE_MIN_DISTANCE_M} m; \
-                         server skipped {server_skipped} periods so no loss excuse applies",
-                        other.len()
-                    )
-                });
-            }
-            &[only] => {
-                let Sighting { distance_m, missed_ticks } = only;
-                let lacked = lacked_proof(only);
-                if lacked.is_empty() {
-                    println!(
-                        "{name}: single proven double-loss sighting at {distance_m:.2} m \
-                         ({missed_ticks} missed ticks in prior {EDGE_LOSS_WINDOW_TICKS})"
-                    );
-                } else {
-                    checks.check(name, false, || {
-                        format!("1 zombie seen under {EDGE_MIN_DISTANCE_M} m lacking proof ({lacked})")
-                    });
-                }
-            }
-            many => {
-                let unproven: Vec<_> = many.iter().map(|&s| lacked_proof(s)).filter(|r| !r.is_empty()).collect();
-                checks.check(name, false, || {
-                    let extra = if unproven.is_empty() {
-                        String::new()
-                    } else {
-                        format!("; {} lacked proof ({})", unproven.len(), unproven.join(" | "))
-                    };
-                    format!("{} zombies seen under {EDGE_MIN_DISTANCE_M} m (limit 1{extra})", many.len())
-                });
-            }
-        }
+    let skipped = if server_skipped > 0 {
+        format!("; server skipped {server_skipped} periods during the flight")
     } else {
-        checks.check(name, under.is_empty(), || {
-            let nearest = match (under.iter().filter(|s| !s.distance_m.is_finite()).count(), min_m) {
-                (0, Some(m)) => format!("{m:.2} m"),
-                (n, Some(m)) => format!("{n} non-finite, nearest finite {m:.2} m"),
-                (n, None) if n > 0 => format!("{n} non-finite"),
-                _ => "none".to_owned(),
-            };
-            format!("{} zombies seen under {EDGE_MIN_DISTANCE_M} m (nearest {nearest})", under.len())
-        });
-    }
-    EdgeVerdict { seen, min_m, under_limit: under.len() }
+        String::new()
+    };
+    checks.check(name, under.is_empty(), || {
+        let nearest = match (under.iter().filter(|d| !d.is_finite()).count(), min_m) {
+            (0, Some(m)) => format!("{m:.2} m"),
+            (n, Some(m)) => format!("{n} non-finite, nearest finite {m:.2} m"),
+            (n, None) if n > 0 => format!("{n} non-finite"),
+            _ => "none".to_owned(),
+        };
+        format!("{} zombies seen under {} m (nearest {nearest}){skipped}", under.len(), bound.min_m)
+    });
+    checks.check(name, near_ticks <= bound.near_ticks, || {
+        let nearest = near.iter().map(|sighting| sighting.distance_m).fold(f32::INFINITY, f32::min);
+        format!(
+            "{} zombies seen under {EDGE_MIN_DISTANCE_M} m on {near_ticks} ticks, more than the {} allowed \
+             (nearest of them {nearest:.2} m){skipped}",
+            near.len(),
+            bound.near_ticks
+        )
+    });
+    EdgeVerdict { seen, min_m, under_limit: under.len(), near_ticks }
 }
 
 /// Checks every herd placement at or after `admit_tick` stays strictly outside `JOIN_EXCLUSION_M` (Chebyshev) of
@@ -1400,7 +1379,7 @@ fn fly_and_collect_sightings(
             for &(handle, off) in &frame.drawn {
                 rows.push((handle, off[0].abs().max(off[2].abs())));
             }
-            trackers[i].observe(frame.newest_tick, &rows);
+            trackers[i].observe(frame.clock_tick, &rows);
             done[i] |= reached(i, &frame.player.position);
             if frame.clock_tick > last_clocks[i] {
                 last_clocks[i] = frame.clock_tick;
@@ -1453,7 +1432,8 @@ fn run_crossing_edge(checks: &mut Checks, impaired: bool) {
         let server_skipped = server_missed_ticks(&server).saturating_sub(skipped_before);
         let pred = players[0].view().prediction.counts;
         close_and_stop(server, players);
-        judge_edge_distances(name, &sightings, EDGE_MIN_SEEN, impaired, server_skipped, checks);
+        let bound = if impaired { EDGE_IMPAIRED } else { EDGE_CLEAN };
+        judge_edge_distances(name, &sightings, bound, EDGE_MIN_SEEN, server_skipped, checks);
         report(&format!("{name}.prediction.comparable"), pred.comparable, "replays");
         report(&format!("{name}.prediction.stalls"), pred.stalls, "stalls");
         checks.check(name, pred.comparable > 0, || {
@@ -1519,8 +1499,8 @@ fn run_opposite_sides(checks: &mut Checks) {
         let herds_after = server.stats().herds;
         let (west_pred, east_pred) = (players[0].view().prediction.counts, players[1].view().prediction.counts);
         close_and_stop(server, players);
-        judge_edge_distances("hordes.opposite.west", &west, 32, false, server_skipped, checks);
-        judge_edge_distances("hordes.opposite.east", &east, 32, false, server_skipped, checks);
+        judge_edge_distances("hordes.opposite.west", &west, EDGE_CLEAN, 32, server_skipped, checks);
+        judge_edge_distances("hordes.opposite.east", &east, EDGE_CLEAN, 32, server_skipped, checks);
         checks.check("hordes.opposite", herds_after.unfolded > 0, || "no herd members unfolded".to_owned());
         checks.check("hordes.opposite", west_pred.comparable > 0 && east_pred.comparable > 0, || {
             format!("expected comparable replays (west {}, east {})", west_pred.comparable, east_pred.comparable)

@@ -22,6 +22,7 @@ Out: TODO
 
 ## Context & constraints
 - Judged against two games, not one (D-3POLEMZNRYHNLS6C): deadvox, and a 3D terrarioid whose rope and per-block anchor properties should come as content plus general mechanisms, without touching deadvox's content.
+- Criterion 2, the CEL rules, is built by milestone/first-game's slice 3 (U-HLJBDN6AJI7YF3GW, PLAN.md), as that game needs them first. The horde's lead has no other plans for it (2026-12-26).
 TODO: what is already true, what must stay true, resources available.
 
 

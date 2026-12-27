@@ -8,6 +8,10 @@ read_if:
 refs:
   - core/src/actors/doll.rs#Doll
   - core/src/actors/assemble.rs#assemble
+  - core/src/actors/figure.rs#from_glb
+  - tools/figures/bake.mjs
+  - assets/figures.json
+  - assets/ual.json
 ---
 
 # D-7DNZCEYDB75XLWS6 mork's models are built by code and drawn as stiff parts, trying UAL's skeleton first; one moving zombie decides it

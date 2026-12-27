@@ -1120,7 +1120,7 @@ impl<'a> Remotes<'a> {
                         goal = at_height(goal, fallen, 0.0);
                     }
                     // The handle is the table's own, and the position comes of the wire's finite numbers.
-                    let _ = table.place(handle, goal);
+                    let _ = table.place_at_once(handle, goal);
                 }
                 if (is_new || put.is_some())
                     && let Some(Some(remote)) = self.entries.get_mut(usize::from(wire.id))

@@ -19,7 +19,7 @@ A server keeps a character for each player who joined it (D-PGXHPDFUMPM7NPDX), i
 
 ## Decision
 - The table's capacity is content, within a mechanism limit (MAX_CHARACTERS); it stays 256 for LAN play until slice 11b revisits it (slice persist, which kept it) (owner, 2026-12-07).
-- A character played longer than content's keep threshold is kept for good. A player new to a full table takes the place of the least played character that no seat plays and that is not yet kept, and is declined when there is none. The owner kept this rule (owner, sheet 2026-12-07-identity-content).
+- A character played as long as content's keep threshold, or longer, is kept for good. A player new to a full table takes the place of the least played character that nobody has and that is not yet kept, and is declined when there is none. A character is had by the seat that plays it, or by its player while a seat is held for them (D-G7T6KRHCL4YTRXLC). The owner kept this rule (owner, sheet 2026-12-07-identity-content).
 
 ## Why
 Capacity is a value an operator may want different, so it is content. Replacing only characters that were barely played turns a flood of fresh keys from seconds into hours of play on every seat, and the least played go first so the players who stayed longest keep theirs. At 256 the table is searched whole at a join for nothing worth measuring, so an index waits (since D-L57USXSFP6PPXDAT).

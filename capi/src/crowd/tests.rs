@@ -5,7 +5,7 @@
 use std::f32::consts::FRAC_PI_2;
 
 use super::*;
-use crate::actors::{Actors, near_lit};
+use crate::actors::{Actors, near_lit, told_near_own};
 use mork_core::actors::arena::OwnedBlock;
 use mork_core::actors::compose::{ActorInput, FigureInput};
 use mork_core::actors::manifest::Manifest;
@@ -521,6 +521,27 @@ fn a_framed_crowd_is_drawn_and_posed_in_its_bands_shares() {
 }
 
 #[test]
+fn the_server_s_actors_near_the_player_s_own_are_counted_level_and_without_it_or_the_crowd() {
+    with_table(8, 1, |rigs, table, crowd, mob| {
+        crowd.stand(table, rigs, 1, Some(mob), &CORNER, None).expect("room");
+        let here = table.position_of(crowd.actors()[0].handle).expect("one of the crowd");
+        let mut stand =
+            |kind, offset| table.spawn(rigs, kind, 1, here.moved(offset).expect("near"), 0.0).expect("room");
+        let own = stand(0, [0.0; 3]);
+        stand(mob, [0.0, 0.0, 2.9]);
+        stand(mob, [-2.0, 5.0, 2.0]);
+        stand(mob, [2.2, 0.0, 2.2]);
+        assert_eq!(told_near_own(table, crowd, own, 3.0), 0, "none is drawn before a pump");
+        table.pump(rigs, 0.1, CORNER, None).expect("a pump");
+        assert_eq!(told_near_own(table, crowd, own, 3.0), 2, "one 2.9 m off, and one 2.8 m off level and 5 m up");
+        assert_eq!(told_near_own(table, crowd, own, 3.2), 3);
+        table.despawn(own).expect("the player's own");
+        table.pump(rigs, 0.1, CORNER, None).expect("a pump");
+        assert_eq!(told_near_own(table, crowd, own, 3.0), 0, "the player's own is not drawn");
+    });
+}
+
+#[test]
 fn a_lit_actor_the_renderer_left_out_is_counted_apart() {
     const COUNT: u32 = 16;
     let client = ClientContent::load(&mork_test_support::content::compiled("base")).expect("the base client content");
@@ -554,10 +575,15 @@ fn near_lit_counts_remote_actors_excluding_own_when_no_crowd_stands() {
         let own = table.spawn(rigs, 0, 1, CORNER, 0.0).expect("own slot");
         let first = table.spawn(rigs, mob, 2, CORNER.moved([0.0, 0.0, 4.0]).expect("near"), 0.0).expect("mob");
         let second = table.spawn(rigs, mob, 3, CORNER.moved([1.0, 0.0, 6.0]).expect("near"), 0.0).expect("mob");
+        #[expect(clippy::cast_precision_loss, reason = "tens of metres")]
+        let next_level = CORNER.moved([0.0, 0.0, lods[0].from_m as f32 + 1.0]).expect("near");
+        table.spawn(rigs, mob, 4, next_level, 0.0).expect("mob");
         table.pump(rigs, 0.1, CORNER, None).expect("a pump");
+        assert_eq!(table.rows(), 4);
         let lit = |_: &MorkPosition| true;
         let mut submitted = vec![1; 8];
-        assert_eq!(near_lit(table, crowd, Some(own), &CORNER, lit, &submitted), (2, 0), "own doll is excluded");
+        let counted = near_lit(table, crowd, Some(own), &CORNER, lit, &submitted);
+        assert_eq!(counted, (2, 0), "without the player's own and the one at the next level");
         let second_row = table.row_handles().iter().position(|&handle| handle == second).expect("row");
         let first_row = table.row_handles().iter().position(|&handle| handle == first).expect("row");
         assert_ne!(first_row, second_row);

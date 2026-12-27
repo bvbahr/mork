@@ -5,7 +5,8 @@
 - [x] Tasks 1 and 2 merged
 - [x] Task 3's frame run on the reference machine, and the owner's ruling if it misses the budget
 - [x] Task 3 merged with the measured view, selected by deploy and the suite; the owner's ruling on which world-scenario joins the join budget judges
-- [ ] Tasks 4, 5 and 6 merged; the pane on the demo server for the owner's play, with the client manual updated
+- [x] Tasks 4 and 5 merged; the pane on the demo server for the owner's play, with the client manual updated
+- [ ] Task 6 merged
 - [ ] Finalize: the criteria against the evidence, the harvest, the perf line
 
 ## Children

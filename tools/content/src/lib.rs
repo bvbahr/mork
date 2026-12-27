@@ -108,7 +108,7 @@ pub fn evaluate_given(sets: &[(&str, &str)]) -> Result<Vec<Result<Files, String>
 /// nothing. A folder in `out` without the marker is left as it is. The run holds an exclusive lock
 /// on `<out>.lock` throughout (`mork_tool_support::placing`). Answers how many sets it compiled.
 pub fn compile_sets(sets: &Sets<'_>, out: &Path) -> Result<usize, String> {
-    compile_sets_inner(Evaluator::shipped(), sets, out)
+    compile_sets_inner(Evaluator::shipped(), Source::Public(*sets), out)
 }
 
 /// `compile_sets` for a tree of its own, where the measured view statement `content/measured/<view>.ts`
@@ -122,7 +122,26 @@ pub fn compile_measured_sets(view: &str, sets: &Sets<'_>, out: &Path) -> Result<
     if !is_name || !statement.is_file() {
         return Err(format!("no measured view {view}: content/measured/{view}.ts is not a statement"));
     }
-    compile_sets_inner(Evaluator { view: Some(view), ..Evaluator::shipped() }, sets, out)
+    compile_sets_inner(Evaluator { view: Some(view), ..Evaluator::shipped() }, Source::Public(*sets), out)
+}
+
+/// Compiles every set in `<game_dir>/sets/*.content.ts` into `out/<set>`, validating each through
+/// the core and pruning stale sets from `out`. Refuses a missing or empty `sets/` directory before
+/// touching `out` so a misconfigured game folder never wipes prior compiled output.
+pub fn compile_private_sets(game_dir: &Path, out: &Path) -> Result<usize, String> {
+    let sets_dir = game_dir.join("sets");
+    if !sets_dir.is_dir() {
+        return Err(format!("no private sets directory at {}", sets_dir.display()));
+    }
+    let has_sets = read_set_files(&sets_dir, "sets")?;
+    if has_sets.is_empty() {
+        return Err(format!("no content sets (*{SUFFIX}) found in {}", sets_dir.display()));
+    }
+    compile_sets_inner(
+        Evaluator { private_root: Some(game_dir), ..Evaluator::shipped() },
+        Source::Private(game_dir),
+        out,
+    )
 }
 
 /// Internal seam for tests: `compile_sets` with a caller-chosen `node` binary and optional per-Worker
@@ -135,29 +154,49 @@ pub fn compile_sets_with_node(
     node: &Path,
     timeout_ms: Option<u64>,
 ) -> Result<usize, String> {
-    compile_sets_inner(Evaluator { node, timeout_ms, view: None }, sets, out)
+    compile_sets_inner(Evaluator { node, timeout_ms, view: None, private_root: None }, Source::Public(*sets), out)
 }
 
-fn compile_sets_inner(evaluator: Evaluator<'_>, sets: &Sets<'_>, out: &Path) -> Result<usize, String> {
+/// Where `compile_sets_inner` reads its set list from.
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    Public(Sets<'a>),
+    Private(&'a Path),
+}
+
+/// Collects every `*.content.ts` file directly inside `sets_dir`, keyed by its set name.
+fn read_set_files(sets_dir: &Path, path_prefix: &str) -> Result<BTreeMap<String, EvalRequest<'static>>, String> {
+    let failed = |error: std::io::Error| format!("{}: {error}", sets_dir.display());
+    let mut requests = BTreeMap::new();
+    for entry in std::fs::read_dir(sets_dir).map_err(failed)? {
+        let path = entry.map_err(failed)?.path();
+        let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if let Some(name) = file_name.strip_suffix(SUFFIX) {
+            requests.insert(name.to_string(), EvalRequest::File { path: format!("{path_prefix}/{file_name}") });
+        }
+    }
+    Ok(requests)
+}
+
+fn compile_sets_inner(evaluator: Evaluator<'_>, source: Source<'_>, out: &Path) -> Result<usize, String> {
     let _lock = placing::lock(out).map_err(|error| error.to_string())?;
 
     let mut requests: BTreeMap<String, EvalRequest<'_>> = BTreeMap::new();
-    match sets {
-        Sets::Checkout => {
-            let sets_dir = repo_root().join("content/sets");
-            let failed = |error: std::io::Error| format!("{}: {error}", sets_dir.display());
-            for entry in std::fs::read_dir(&sets_dir).map_err(failed)? {
-                let path = entry.map_err(failed)?.path();
-                let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
-                    continue;
-                };
-                if let Some(name) = file_name.strip_suffix(SUFFIX) {
-                    requests.insert(name.to_string(), EvalRequest::File { path: format!("content/sets/{file_name}") });
-                }
+    match source {
+        Source::Public(Sets::Checkout) => {
+            requests = read_set_files(&repo_root().join("content/sets"), "content/sets")?;
+        }
+        Source::Private(game_dir) => {
+            let sets_dir = game_dir.join("sets");
+            requests = read_set_files(&sets_dir, "sets")?;
+            if requests.is_empty() {
+                return Err(format!("no content sets (*{SUFFIX}) found in {}", sets_dir.display()));
             }
         }
-        Sets::Given(list) => {
-            for (name, source) in *list {
+        Source::Public(Sets::Given(list)) => {
+            for (name, source) in list {
                 if requests.insert((*name).to_string(), EvalRequest::Given { name, source }).is_some() {
                     return Err(format!("duplicate set name {name}"));
                 }
@@ -193,19 +232,20 @@ fn compile_sets_inner(evaluator: Evaluator<'_>, sets: &Sets<'_>, out: &Path) -> 
     Ok(named.len())
 }
 
-/// How one `evaluate.mjs` run is made: with which `node`, under what per-Worker timeout, and whether a
-/// measured view statement stands in for the shipped one.
+/// How one `evaluate.mjs` run is made: with which `node`, under what per-Worker timeout, whether a
+/// measured view statement stands in for the shipped one, and whether a private game folder is active.
 #[derive(Clone, Copy)]
 struct Evaluator<'a> {
     node: &'a Path,
     timeout_ms: Option<u64>,
     view: Option<&'a str>,
+    private_root: Option<&'a Path>,
 }
 
 impl Evaluator<'static> {
     /// The shipped tree's: the real `node`, the evaluator's own timeout, the shipped view statement.
     fn shipped() -> Self {
-        Self { node: Path::new("node"), timeout_ms: None, view: None }
+        Self { node: Path::new("node"), timeout_ms: None, view: None, private_root: None }
     }
 }
 
@@ -228,7 +268,7 @@ fn evaluate(evaluator: Evaluator<'_>, sets: &[(&str, &EvalRequest<'_>)]) -> Resu
 /// Returns `Err` only on a failure of the evaluator as a whole, always attaching any stderr from
 /// Node; a per-set error is an inner `Err`.
 fn run_evaluator(
-    Evaluator { node, timeout_ms, view }: Evaluator<'_>,
+    Evaluator { node, timeout_ms, view, private_root }: Evaluator<'_>,
     requests: &[&EvalRequest<'_>],
 ) -> Result<Vec<Result<serde_json::Value, String>>, String> {
     let repo = repo_root();
@@ -243,6 +283,9 @@ fn run_evaluator(
     }
     if let Some(view) = view {
         cmd.arg("--view").arg(view);
+    }
+    if let Some(private_root) = private_root {
+        cmd.arg("--private-root").arg(private_root);
     }
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
 

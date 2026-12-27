@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -5,11 +6,17 @@ use std::process::Command;
 use mork_core::folders;
 
 use crate::digest::sha256_hex;
-use crate::pin::{Pin, PinnedFile};
+use crate::pin::{Pin, PinnedFile, UalPin};
 
 #[derive(Debug)]
 pub enum CacheError {
     Io(String),
+    /// A download or a cached file whose byte length is not the pinned one.
+    Size {
+        file: String,
+        expected: u64,
+        actual: u64,
+    },
     /// A download or a cached file whose bytes are not the pinned ones.
     Digest {
         file: String,
@@ -30,6 +37,9 @@ impl fmt::Display for CacheError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(why) | Self::Tool(why) => f.write_str(why),
+            Self::Size { file, expected, actual } => {
+                write!(f, "{file} has {actual} bytes, the pin says {expected}")
+            }
             Self::Digest { file, expected, actual } => {
                 write!(f, "{file} has sha256 {actual}, the pin says {expected}")
             }
@@ -96,7 +106,7 @@ impl Cache {
     ) -> Result<Vec<u8>, CacheError> {
         match self.cached(file) {
             Ok(Some(bytes)) => return Ok(bytes),
-            Ok(None) | Err(CacheError::Digest { .. }) => {}
+            Ok(None) | Err(CacheError::Digest { .. } | CacheError::Size { .. }) => {}
             Err(error) => return Err(error),
         }
         let bytes = download()?;
@@ -120,6 +130,12 @@ impl Cache {
 }
 
 fn verify(file: &PinnedFile, bytes: &[u8]) -> Result<(), CacheError> {
+    if let Some(expected) = file.bytes {
+        let actual = bytes.len() as u64;
+        if actual != expected {
+            return Err(CacheError::Size { file: file.file.clone(), expected, actual });
+        }
+    }
     let actual = sha256_hex(bytes);
     if actual == file.sha256 {
         Ok(())
@@ -128,11 +144,10 @@ fn verify(file: &PinnedFile, bytes: &[u8]) -> Result<(), CacheError> {
     }
 }
 
-/// Downloads `file` of the pinned release with curl.
-pub fn download(pin: &Pin, file: &PinnedFile) -> Result<Vec<u8>, CacheError> {
-    let url = pin.url(file);
+/// Downloads `url` with curl.
+pub fn download_url(url: &str) -> Result<Vec<u8>, CacheError> {
     let output = Command::new("curl")
-        .args(["--fail", "--silent", "--show-error", "--location", "--retry", "3", "--max-time", "300", &url])
+        .args(["--fail", "--silent", "--show-error", "--location", "--retry", "3", "--max-time", "300", url])
         .output()
         .map_err(|error| CacheError::Tool(format!("curl: {error}")))?;
     if output.status.success() {
@@ -140,6 +155,31 @@ pub fn download(pin: &Pin, file: &PinnedFile) -> Result<Vec<u8>, CacheError> {
     } else {
         Err(CacheError::Tool(format!("downloading {url}: {}", String::from_utf8_lossy(&output.stderr).trim())))
     }
+}
+
+/// Downloads `file` of the pinned release with curl.
+pub fn download(pin: &Pin, file: &PinnedFile) -> Result<Vec<u8>, CacheError> {
+    download_url(&pin.url(file))
+}
+
+/// Downloads `file` of the pinned UAL release with curl.
+pub fn download_ual(pin: &UalPin, file: &PinnedFile) -> Result<Vec<u8>, CacheError> {
+    download_url(&pin.url(file))
+}
+
+/// Ensures every file named by `pin` is cached and verified by byte length and digest, returning each
+/// file's cached path keyed by its name in `pin`.
+pub fn ensure_ual(
+    cache: &Cache,
+    pin: &UalPin,
+    mut fetch: impl FnMut(&PinnedFile) -> Result<Vec<u8>, CacheError>,
+) -> Result<BTreeMap<String, PathBuf>, CacheError> {
+    let mut paths = BTreeMap::new();
+    for (name, file) in &pin.files {
+        cache.ensure(file, || fetch(file))?;
+        paths.insert(name.clone(), cache.path_of(file));
+    }
+    Ok(paths)
 }
 
 /// Fails unless the pinned tag still points at the pinned commit on the remote.
@@ -184,7 +224,7 @@ mod tests {
     use mork_test_support::Scratch;
 
     fn file_with(bytes: &[u8]) -> PinnedFile {
-        PinnedFile { file: "f.bin".into(), sha256: sha256_hex(bytes) }
+        PinnedFile { file: "f.bin".into(), sha256: sha256_hex(bytes), bytes: None }
     }
 
     /// A folder of the test's own, and in it a cache whose root is not there yet.
@@ -231,5 +271,70 @@ mod tests {
         assert_eq!(commit_of_tag(listing, "refs/tags/v1").as_deref(), Some("2222"));
         assert_eq!(commit_of_tag("3333\trefs/tags/v1\n", "refs/tags/v1").as_deref(), Some("3333"));
         assert_eq!(commit_of_tag("", "refs/tags/v1"), None);
+    }
+
+    #[test]
+    fn ual_cache_verifies_and_refuses_corrupt() {
+        let (_folder, cache) = scratch("ual");
+        let a_bytes = b"ual-one-payload";
+        let b_bytes = b"ual-two-payload!";
+        let pin = UalPin {
+            repository: "bvbahr/mork".into(),
+            tag: "ual-source-1".into(),
+            files: BTreeMap::from([
+                (
+                    "ual1".into(),
+                    PinnedFile {
+                        file: "UAL1.glb".into(),
+                        sha256: sha256_hex(a_bytes),
+                        bytes: Some(a_bytes.len() as u64),
+                    },
+                ),
+                (
+                    "ual2".into(),
+                    PinnedFile {
+                        file: "UAL2.glb".into(),
+                        sha256: sha256_hex(b_bytes),
+                        bytes: Some(b_bytes.len() as u64),
+                    },
+                ),
+            ]),
+        };
+
+        // Wrong byte length download is refused and not stored.
+        let bad_size = ensure_ual(&cache, &pin, |_| Ok(b"short".to_vec())).expect_err("wrong size");
+        assert!(matches!(bad_size, CacheError::Size { expected: 15, actual: 5, .. }), "{bad_size}");
+        assert_eq!(cache.cached(&pin.files["ual1"]).expect("reads"), None);
+
+        // Same-length wrong-digest download is refused and not stored.
+        let bad_digest = ensure_ual(&cache, &pin, |_| Ok(b"ual-one-CORRUPT".to_vec())).expect_err("wrong digest");
+        assert!(matches!(bad_digest, CacheError::Digest { .. }), "{bad_digest}");
+        assert_eq!(cache.cached(&pin.files["ual1"]).expect("reads"), None);
+
+        // Valid download caches both and returns verified paths; second call hits cache without fetching.
+        let mut calls = 0usize;
+        let paths = ensure_ual(&cache, &pin, |file| {
+            calls += 1;
+            Ok(if file.file == "UAL1.glb" { a_bytes.to_vec() } else { b_bytes.to_vec() })
+        })
+        .expect("downloads");
+        assert_eq!(calls, 2);
+        assert_eq!(paths["ual1"], cache.path_of(&pin.files["ual1"]));
+        assert_eq!(paths["ual2"], cache.path_of(&pin.files["ual2"]));
+        let hit = ensure_ual(&cache, &pin, |_| panic!("cache hit must not fetch")).expect("cache hit");
+        assert_eq!(hit, paths);
+
+        // Corrupted cached file (wrong size and wrong digest) is caught on read and repaired on ensure.
+        std::fs::write(&paths["ual1"], b"trunc").expect("corrupts size");
+        assert!(matches!(cache.cached(&pin.files["ual1"]), Err(CacheError::Size { .. })));
+        std::fs::write(&paths["ual2"], b"ual-two-CORRUPT!").expect("corrupts digest");
+        assert!(matches!(cache.cached(&pin.files["ual2"]), Err(CacheError::Digest { .. })));
+        let repaired = ensure_ual(&cache, &pin, |file| {
+            Ok(if file.file == "UAL1.glb" { a_bytes.to_vec() } else { b_bytes.to_vec() })
+        })
+        .expect("repairs both");
+        assert_eq!(repaired, paths);
+        assert_eq!(cache.cached(&pin.files["ual1"]).expect("reads"), Some(a_bytes.to_vec()));
+        assert_eq!(cache.cached(&pin.files["ual2"]).expect("reads"), Some(b_bytes.to_vec()));
     }
 }

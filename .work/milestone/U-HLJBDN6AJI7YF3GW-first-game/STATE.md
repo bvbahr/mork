@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -30,6 +30,25 @@ Out:
 - It gets a compiling place once milestone/horde is finished. Until then it does what compiles nothing.
 - It may begin a step before the owner has played the one before. Not having heard from the owner is never approval, and a step isn't closed until it is played.
 - The order of milestone/own-art's work stays as it is. What this milestone can't go on without is brought to the owner by itself.
+- The owner answered the private plan's second sheet on 2026-12-26. What binds the engine:
+  - The first version keeps its full size from the start, and the owner plays it after each of its first three steps.
+  - Game time stays as D-ACRGUUGY43XFEXGW has it: nobody pauses, skips or hastens it. A game may set a `game_time_factor` of its own, so no mechanism may lean on one length of day.
+  - On a running server a character stays in the world while its player is away. In a room that is locked, it and what is in the room are left alone. Elsewhere it can be robbed, and what it left outside can be taken. It is never killed while its player is away. This is more than task/leave-and-rejoin (U-UGJG5DT4R5HDMPDT) covers, which takes a leaving player out of the world cleanly, and it is designed together with the save's shapes for property.
+- The owner answered seven more questions on 2026-12-26. What binds the engine:
+  - A player's character has the needs that persons have. An unmet one weakens and doesn't kill, and what that means is tried in play.
+  - What somebody can carry goes by size, for players, persons and load beds alike.
+  - Persons also say a short line by themselves when a player is near. The story behind it is told to who asks.
+  - The game keeps for a player what they were told, by whom and when, true or not. It marks nothing on a map.
+  - A person's body may stay longer than a mob's (D-HQ4LCC5R2F3YULII, amended).
+  - The Go program that checks the rules may be built, run by hand only (U-H6ENG7RWTVIE7KFY).
+  - Until milestone/horde is finished, slice 2 is designed, and the private content's people are written.
+- Both are done. The owner answered four questions on the people on 2026-12-27. What binds the engine:
+  - Only whom content names says on purpose what isn't so. Nothing tells a player that it was.
+  - Whoever is gone stays gone, and somebody else can take up their work after a while.
+  - A few whom content names answer a player's success, each in their own way.
+  - The people as written stand. What they need of the engine is in DESIGN.md and in PLAN.md's slices, 17 among them.
+
+## Next
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Runs the check before every commit. Enable it once per clone: git config core.hooksPath .githooks
+# Runs the check before every commit. Install it once per clone with `mise run hooks`, never with
+# core.hooksPath, which would switch off the push guard installed beside it (mise-tasks/hooks).
 set -euo pipefail
 shopt -s inherit_errexit
 exec mise run check

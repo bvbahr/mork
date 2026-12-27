@@ -12,6 +12,11 @@
    has the core compose it for the camera's eye, and draws it. When the session ends the last frame
    composed stays drawn. */
 
+/* How far off the player, measured level, one of the server's actors has come to it, in metres. */
+constexpr float ARRIVED_M = 3.0f;
+/* Of ten of the server's actors but the player's own, how many must have come to it for them to have arrived. */
+constexpr uint32_t ARRIVED_IN_TEN = 9;
+
 /* The fewest and the most of a count over frames. */
 typedef struct ActorsSpread {
     uint64_t fewest;
@@ -39,9 +44,11 @@ typedef struct ActorsScene {
     ActorsSpread window_drawn;
     ActorsSpread window_levels[MORK_MAX_ACTOR_LEVELS];
     ActorsSpread window_posed;
-    /* The actors submitted to the GPU, those the view may see, and of them those in a live beam that walked
-       on the GPU for want of a valid shade record. */
+    /* The actors submitted to the GPU, those the view may see, their vertices and triangles, and of the actors those
+       in a live beam that walked on the GPU for want of a valid shade record. */
     ActorsSpread window_submitted;
+    ActorsSpread window_vertices;
+    ActorsSpread window_triangles;
     ActorsSpread window_walked;
     /* Across every frame uploaded in the run: how many submitted actors in a live beam walked on the GPU
        for want of a valid shade record, so timed runs without a measured window report it too. */
@@ -50,10 +57,14 @@ typedef struct ActorsScene {
     ActorsSpread walked;
     /* The actors whose feet were on the picture and were not submitted. */
     ActorsSpread window_left_out;
-    /* The crowd's actors at the nearest level that a beam lit in each of those frames, and of those the ones not
-       submitted. */
+    /* The crowd's actors, or with no crowd the server's but the player's own, at the nearest level that a beam lit in
+       each of those frames, and of those the ones not submitted. */
     ActorsSpread window_beamed;
     ActorsSpread window_beamed_left_out;
+    /* The server's actors but the player's own that stood within ARRIVED_M of it in each of those frames. */
+    ActorsSpread window_arrived;
+    /* Those of the frames in which at least ARRIVED_IN_TEN in ten of them did. */
+    uint64_t window_arrived_frames;
     /* The rows the frame's pump posed afresh, as of its upload: none when the frame made no pump. */
     uint32_t posed;
     /* The frame's composed actors, while `composed`: borrowed from the core until its next actor
@@ -61,6 +72,10 @@ typedef struct ActorsScene {
     MorkActorsView view;
     bool composed;
 } ActorsScene;
+
+/* Whether `arrived` of the server's actors are at least ARRIVED_IN_TEN in ten of a frame's `drawn` but the player's
+   own. */
+bool actors_scene_arrived(uint32_t arrived, uint64_t drawn);
 
 /* The asset folder the content's kinds are loaded from (host_load_content), in `assets_dir`, when
    `wanted` actors are to be drawn: nullptr, after saying on stdout why, when this client cannot show
@@ -110,9 +125,11 @@ bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, cons
 bool actors_scene_upload(ActorsScene *scene, const Camera *camera, float aspect, uint64_t beams_live);
 
 /* For each frame of an open measured window, after its upload: counts the actors the renderer holds drawn, in all
-   and at each level, those submitted to the GPU, those on the picture that were not, those of the submitted in a
-   live beam that walked on the GPU for want of a valid shade record, those the pump posed
-   afresh, and those of the crowd at the nearest level that a beam lights as seen from `eye`, so that the report says the fewest and the most over the window and not only the last frame's.
+   and at each level, those submitted to the GPU with their vertices and triangles, those on the picture that were
+   not, those of the submitted in a live beam that walked on the GPU for want of a valid shade record, those the pump
+   posed afresh, those of the crowd, or with no crowd of the server's but the player's own, at the nearest level that a
+   beam lights as seen from `eye`, and those of the server's that have come within ARRIVED_M of the player's own, so
+   that the report says the fewest and the most over the window and not only the last frame's.
    False, after saying why on stderr, when the core gives an error. */
 bool actors_scene_window_frame(ActorsScene *scene, const MorkPosition *eye);
 
@@ -129,8 +146,11 @@ void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float asp
    the renderer is made; then, when a measured window counted any,
    `actors: window drawn <fewest> to <most> over <n> frames`, `actors: window level <l> drawn <fewest> to <most>` for
    each level drawn in any of them, `actors: window submitted <fewest> to <most>`,
-   `actors: window left out <fewest> to <most>`, `actors: window walked <fewest> to <most>`, `actors: window posed <fewest> to <most>` and
-   `actors: window beamed <fewest> to <most>` and `actors: window beamed-left-out <fewest> to <most>`. */
+   `actors: window vertices <fewest> to <most>`, `actors: window triangles <fewest> to <most>`,
+   `actors: window left out <fewest> to <most>`, `actors: window walked <fewest> to <most>`, `actors: window posed <fewest> to <most>`,
+   `actors: window beamed <fewest> to <most>`, `actors: window beamed-left-out <fewest> to <most>` and
+   `actors: window arrived <fewest> to <most> with 9 in 10 over <n> frames`, the frames in which at least nine in ten had
+   come. */
 void actors_scene_report(const ActorsScene *scene);
 
 /* After the core is shut down: the renderer's resources go back. */

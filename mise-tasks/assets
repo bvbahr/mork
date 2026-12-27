@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-#MISE description="Fetch the pinned skelly-assets into the cache, verify them and unpack them into the build folder; --remote also checks the tag"
+#MISE description="Bake figures, fetch pinned assets into the cache, verify them and unpack them into the build folder; --remote also checks the tag"
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/../scripts/env.sh"
 "$here/scripts/content.sh"
-# The unpack fetches and verifies first; only the fetch alone checks the tag.
-[ "$#" -eq 0 ] || cargo run --quiet -p mork-assets -- fetch "$(content_dir base)" "$@"
+# The unpack bakes figures, fetches and verifies first; only an explicit fetch (--remote) runs before it.
+if [ "$#" -ne 0 ]; then
+    "$here/scripts/figures.sh"
+    MORK_FIGURES=$figures_dir cargo run --quiet -p mork-assets -- fetch "$(content_dir base)" "$@"
+fi
 assets_unpack

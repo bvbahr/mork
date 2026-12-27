@@ -1,17 +1,224 @@
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::Path;
+use std::path::{Component, Path};
 
 use serde::Deserialize;
 
+use mork_core::actors::manifest::MANIFEST_FILE;
 use mork_core::content::{AssetsContent, validate_file_name, validate_release, validate_sha256};
 
-/// A file of the release and the digest it must have.
+use crate::digest::sha256_hex;
+
+/// A file of a release and the digest (and optional byte length) it must have.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct PinnedFile {
     pub file: String,
     pub sha256: String,
+    #[serde(default)]
+    pub bytes: Option<u64>,
+}
+
+/// Where a file of a GitHub release downloads from.
+#[must_use]
+pub fn release_url(repository: &str, tag: &str, file: &PinnedFile) -> String {
+    format!("https://github.com/{repository}/releases/download/{tag}/{}", file.file)
+}
+
+/// Pinned UAL source files carried on a GitHub release, verified by byte length and digest.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct UalPin {
+    /// `owner/name` on GitHub.
+    pub repository: String,
+    pub tag: String,
+    pub files: BTreeMap<String, PinnedFile>,
+}
+
+impl UalPin {
+    pub fn load(path: &Path) -> Result<Self, PinError> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| PinError::Unreadable(format!("{}: {error}", path.display())))?;
+        Self::parse(&text)
+    }
+
+    pub fn parse(text: &str) -> Result<Self, PinError> {
+        let pin: Self = serde_json::from_str(text).map_err(|error| PinError::Invalid(error.to_string()))?;
+        pin.validate()?;
+        Ok(pin)
+    }
+
+    fn validate(&self) -> Result<(), PinError> {
+        validate_release(&self.tag).map_err(PinError::Invalid)?;
+        if self.files.is_empty() {
+            return Err(PinError::Invalid("files must not be empty".to_owned()));
+        }
+        for (name, file) in &self.files {
+            let invalid = |why| PinError::Invalid(format!("{name}: {why}"));
+            validate_file_name("file", &file.file).map_err(invalid)?;
+            validate_sha256("sha256", &file.sha256).map_err(invalid)?;
+            if file.bytes.is_none_or(|n| n == 0) {
+                return Err(invalid("bytes must be a positive integer".to_owned()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Where a file of the pinned UAL release downloads from.
+    #[must_use]
+    pub fn url(&self, file: &PinnedFile) -> String {
+        release_url(&self.repository, &self.tag, file)
+    }
+}
+
+/// One file inside a locally baked uncompressed figure pack (`assets/figures.json`).
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LocalFilePin {
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+/// One locally baked uncompressed figure pack pinned in `assets/figures.json`.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LocalPackPin {
+    pub files: BTreeMap<String, LocalFilePin>,
+    pub sha256: String,
+}
+
+/// Computes the canonical pack digest over sorted `path\0bytes\0sha256\n` lines, matching `tools/figures/bake.mjs`.
+#[must_use]
+pub fn pack_digest(files: &BTreeMap<String, LocalFilePin>) -> String {
+    let mut payload = Vec::new();
+    for (rel, entry) in files {
+        payload.extend_from_slice(rel.as_bytes());
+        payload.push(0);
+        payload.extend_from_slice(entry.bytes.to_string().as_bytes());
+        payload.push(0);
+        payload.extend_from_slice(entry.sha256.as_bytes());
+        payload.push(b'\n');
+    }
+    sha256_hex(&payload)
+}
+
+fn is_plain_relative_path(relative: &str) -> bool {
+    if relative.is_empty() || relative.contains('\\') {
+        return false;
+    }
+    let mut parts = Path::new(relative).components().peekable();
+    parts.peek().is_some() && parts.all(|part| matches!(part, Component::Normal(_)))
+}
+
+/// Pinned digests of mork's own baked figure packs (`assets/figures.json`).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FiguresPin {
+    pub packs: BTreeMap<String, LocalPackPin>,
+}
+
+impl FiguresPin {
+    pub fn load(path: &Path) -> Result<Self, PinError> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| PinError::Unreadable(format!("{}: {error}", path.display())))?;
+        Self::parse(&text)
+    }
+
+    pub fn parse(text: &str) -> Result<Self, PinError> {
+        let pin: Self = serde_json::from_str(text).map_err(|error| PinError::Invalid(error.to_string()))?;
+        pin.validate()?;
+        Ok(pin)
+    }
+
+    fn validate(&self) -> Result<(), PinError> {
+        for (pack_name, pack) in &self.packs {
+            validate_file_name("pack", pack_name).map_err(PinError::Invalid)?;
+            validate_sha256(&format!("{pack_name}: sha256"), &pack.sha256).map_err(PinError::Invalid)?;
+            if pack.files.is_empty() || !pack.files.contains_key(MANIFEST_FILE) {
+                return Err(PinError::Invalid(format!("{pack_name}: files must include {MANIFEST_FILE}")));
+            }
+            for (rel, file) in &pack.files {
+                if !is_plain_relative_path(rel) {
+                    return Err(PinError::Invalid(format!("{pack_name}: path {rel:?} is not a plain relative path")));
+                }
+                if file.bytes == 0 {
+                    return Err(PinError::Invalid(format!("{pack_name}/{rel}: bytes must be positive")));
+                }
+                validate_sha256(&format!("{pack_name}/{rel}: sha256"), &file.sha256).map_err(PinError::Invalid)?;
+            }
+            let expected = pack_digest(&pack.files);
+            if pack.sha256 != expected {
+                return Err(PinError::Invalid(format!(
+                    "{pack_name}: pack sha256 {} does not match files digest {expected}",
+                    pack.sha256
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Combined pack inventory across skelly's remote release (`assets/skelly-release.json`) and mork's own baked
+/// figures (`assets/figures.json`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inventory {
+    pub skelly: Pin,
+    pub figures: FiguresPin,
+}
+
+impl Inventory {
+    pub fn load(skelly_path: &Path, figures_path: &Path) -> Result<Self, PinError> {
+        let skelly = Pin::load(skelly_path)?;
+        let figures = FiguresPin::load(figures_path)?;
+        Self::new(skelly, figures)
+    }
+
+    pub fn new(skelly: Pin, figures: FiguresPin) -> Result<Self, PinError> {
+        for name in figures.packs.keys() {
+            if skelly.asset_packs.contains_key(name) {
+                return Err(PinError::Invalid(format!(
+                    "asset pack {name} appears in both skelly-release.json and figures.json"
+                )));
+            }
+        }
+        Ok(Self { skelly, figures })
+    }
+
+    /// Every asset pack across both pins with its pinned sha256 digest.
+    #[must_use]
+    pub fn all_packs(&self) -> BTreeMap<String, String> {
+        self.skelly
+            .asset_packs
+            .iter()
+            .map(|(name, file)| (name.clone(), file.sha256.clone()))
+            .chain(self.figures.packs.iter().map(|(name, pack)| (name.clone(), pack.sha256.clone())))
+            .collect()
+    }
+
+    /// Fails unless the combined inventory agrees with `content` on release, skelly manifest, and the full set
+    /// of asset packs and their digests.
+    pub fn agrees_with(&self, content: &AssetsContent) -> Result<(), PinError> {
+        if self.skelly.tag != content.release {
+            return Err(PinError::Disagree(format!(
+                "content names release {} but the pin is for {}",
+                content.release, self.skelly.tag
+            )));
+        }
+        if self.skelly.manifest.sha256 != content.manifest {
+            return Err(PinError::Disagree(format!(
+                "content names manifest {} but the pin holds {}",
+                content.manifest, self.skelly.manifest.sha256
+            )));
+        }
+        let pinned = self.all_packs();
+        if pinned != content.asset_packs {
+            return Err(PinError::Disagree(format!(
+                "content wants asset packs {:?} but the inventory holds {pinned:?}",
+                content.asset_packs
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// One release of skelly-assets, pinned by tag, commit and digests.
@@ -89,7 +296,7 @@ impl Pin {
     /// Where a file of the pinned release downloads from.
     #[must_use]
     pub fn url(&self, file: &PinnedFile) -> String {
-        format!("https://github.com/{}/releases/download/{}/{}", self.repository, self.tag, file.file)
+        release_url(&self.repository, &self.tag, file)
     }
 
     /// Fails unless the pin is for the release `content` names, with the manifest at the digest it names, and
@@ -217,5 +424,28 @@ mod tests {
             pin.agrees_with(&manifest),
             Err(PinError::Disagree(format!("content names manifest {other} but the pin holds {HEX64}")))
         );
+    }
+
+    #[test]
+    fn ual_pin_parses_and_validates() {
+        let valid = format!(
+            r#"{{"repository":"bvbahr/mork","tag":"ual-source-1","files":{{"ual1":{{"file":"UAL1_Standard.glb","sha256":"{HEX64}","bytes":123}}}}}}"#
+        );
+        let parsed = UalPin::parse(&valid).expect("parses");
+        assert_eq!(
+            parsed.url(&parsed.files["ual1"]),
+            "https://github.com/bvbahr/mork/releases/download/ual-source-1/UAL1_Standard.glb"
+        );
+        assert!(UalPin::parse(&valid.replace("123", "0")).is_err(), "zero bytes refused");
+        assert!(UalPin::parse(&valid.replace(r#","bytes":123"#, "")).is_err(), "missing bytes refused");
+        assert!(UalPin::parse(&valid.replace("UAL1_Standard.glb", "../bad.glb")).is_err(), "path traversal refused");
+        assert!(UalPin::parse(&valid.replace("ual-source-1", "bad/tag")).is_err(), "bad tag refused");
+        assert!(UalPin::parse(r#"{"repository":"o/r","tag":"v1","files":{}}"#).is_err(), "empty files refused");
+
+        let repo_ual = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/ual.json");
+        let pin = UalPin::load(&repo_ual).expect("assets/ual.json loads");
+        assert_eq!(pin.repository, "bvbahr/mork");
+        assert_eq!(pin.tag, "ual-source-1");
+        assert!(pin.files.contains_key("ual1") && pin.files.contains_key("ual2"));
     }
 }

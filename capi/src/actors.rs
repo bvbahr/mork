@@ -317,12 +317,22 @@ struct Held<'a> {
     framing: Option<CrowdFraming>,
 }
 
+/// How many of the server's actors in `table`, which `crowd` shares, but `own`, the player's own, the last pump drew
+/// within `metres` of it, measured level: 0 when `own` was not drawn.
+pub(crate) fn told_near_own(table: &Table<'_>, crowd: &Crowd<'_>, own: MorkActorHandle, metres: f32) -> u32 {
+    let drawn = || table.row_handles().iter().zip(table.placements());
+    let Some((_, about)) = drawn().find(|(handle, _)| **handle == own) else { return 0 };
+    let near = |offset: [f32; 3]| (offset[0] - about.offset[0]).hypot(offset[2] - about.offset[2]) <= metres;
+    let told = drawn().filter(|&(&handle, at)| handle != own && !crowd.is_ours(handle) && near(at.offset));
+    u32::try_from(told.count()).expect("the slots are counted in a u32")
+}
+
 /// Metres over an actor's feet that its middle, where a beam is judged to light it, stands.
 const MIDDLE_M: f32 = 1.0;
 
 /// How many of `crowd` — or, when no crowd stands, of the server's actors other than `own` — the last pump drew at
-/// the nearest level of detail, relative to `camera`, have their middle where `lit` says a beam lights, and how many
-/// of those `submitted`, a word a row of `table`, has not: 0 for a row the renderer left out, and a row past its end
+/// the nearest level of detail, relative to `camera`, have their middle where `lit` says a beam lights, and how many of
+/// those `submitted`, a word a row of `table`, has not: 0 for a row the renderer left out, and a row past its end
 /// counts as left out.
 pub(crate) fn near_lit(
     table: &Table<'_>,
@@ -332,8 +342,7 @@ pub(crate) fn near_lit(
     lit: impl Fn(&MorkPosition) -> bool,
     submitted: &[u32],
 ) -> (u32, u32) {
-    let levels = table.view().level_count as usize;
-    let near = table.ranges().iter().step_by(levels);
+    let near = table.ranges().iter().step_by(table.view().level_count as usize);
     let rows = near.flat_map(|range| range.first_row as usize..(range.first_row + range.rows) as usize);
     let uses_crowd = !crowd.is_empty();
     let beamed = rows
@@ -666,6 +675,15 @@ impl Actors {
                 CrowdError::Actor(error) => error.into(),
             }),
             _ => Err(MorkResult::BadState),
+        }
+    }
+
+    /// `told_near_own` over the table held; 0 while none is, or the server has not told of the player's own actor.
+    pub fn told_near_own(&self, metres: f32) -> u32 {
+        let own = self.remotes.as_ref().and_then(Remotes::own);
+        match (self.crowd.as_ref(), self.table.as_ref(), own) {
+            (Some(crowd), Some(table), Some(own)) => told_near_own(table, crowd, own, metres),
+            _ => 0,
         }
     }
 
