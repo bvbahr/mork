@@ -171,14 +171,15 @@ passed since then they give up. So whoever leaves the ways is lost as soon as th
 
 **Other work.** A person can leave a post and take another, or one without a post. That somebody earned is a deed, with
 the role and the amount. So whoever has a word of it can weigh it against what they earn themselves. Content says who
-may take up which role. On that tick they get the new role's last step without a rule whose hour has come. So does
-somebody new, and no row ever points into the day of a role it no longer has.
+may take up which role. They decide at any time, and begin at the next daily hour at which they have no job in hand.
+Then they get the new role's last step without a rule whose hour has come. So does somebody new, and no row ever points
+into the day of a role it no longer has.
 
 **Work that has fallen free** is taken up again (the owner, 2026-12-27). Content says for each post how long it stays
-free at least. After that a rule weighs who of those there takes it. If nobody does, somebody new can come: they get a
-free row and a number of their own, begin at a spot that content names for it, and what they have on them enters by a
-way of the book. Without a free row nobody comes. Until somebody does the post is free, for ever if need be. It is
-always another person, and nothing goes over that was the other's own: no word, regard, debt, job or errand.
+free at least. After that a rule weighs, once a day, who of those there takes it. If nobody does, somebody new can come:
+they get a free row and a number of their own, begin at a spot that content names for it, and what they have on them
+enters by a way of the book. Without a free row nobody comes. Until somebody does the post is free, for ever if need be.
+It is always another person, and nothing goes over that was the other's own: no word, regard, debt, job or errand.
 
 **A wish** is no mechanism of its own. It is one of the `numbers`, and a rule that content asks once a day says what it
 is from now on: the same, or the next one, as this one is reached or can't be any more.
@@ -562,9 +563,10 @@ line. It says what is the matter and not the story: no doer, no amount and nobod
 line that was only overheard makes no note. Content bounds how often one person says something and how many lines a
 player gets at once, so a crowd doesn't talk all at the same time.
 
-**The standings** are worked out and not saved: persons by a sum that content names, over what they own and owe, with
-the ended beside them. A house is never among them. Whether what it has counts for its keeper is content's to say. They
-are read where content puts them, as a board is.
+**The standings** are persons by a sum that content names, over what they own and owe, with the ended beside them. They
+are written up at content's hours, and what one reads is the last write-up. If they showed what is true at the moment,
+they would tell anybody at once when somebody far away is robbed. A house is never among them. Whether what it has
+counts for its keeper is content's to say. They are read where content puts them, as a board is.
 
 ## Weighed against it
 

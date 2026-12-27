@@ -230,8 +230,8 @@ Done when:
 - The standings show persons by the sum that content names, and agree with the tables after each exchange of a long run.
   In a run where a rival earns more than the scripted player they pass them.
 
-Steps: earning as a deed, and a role taken up. Posts that have fallen free. Following. Rounds of stakes. The standings,
-and where they are read. The test course gets one person of each sort.
+Steps: earning as a deed, and a role taken up. The end of a person run by rules, and posts that have fallen free.
+Following. Rounds of stakes. The standings, and where they are read. The test course gets one person of each sort.
 
 ## 11. second-step: trade and work at full size [1, 3]
 
