@@ -32,10 +32,12 @@ Out:
 - It works on a branch from task/building-plans and is merged into it by mork-looks-2, who holds that branch.
 
 ## Next
-A coder shows each fault with a failing test, mends it, and then come a review and a run of a full siege on the reference machine.
+All faults are mended on task/hunters-on-facets (493a9f118) and measured. The review waits for the roof's 1a and 1b in task/building-plans: take that branch in, add the two cases with slanted blocks and run server/src/sim/shaped_tests.rs with the mend, then the review by astra. The brief with its points is hunters-on-facets.md on the shelf. After it mork-looks-2 merges the branch into task/building-plans.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- 2026-12-27, 493a9f118: check and analysis pass, 2353 tests of core and server. Ticked hunters walk through a door from the side and over a low threshold, and strike a bank and a sliver; each test fails without its rule. In a siege with nothing put back 35 hunters get through the bank and 29 through the sliver in 3000 ticks, 1 and 0 before; doors and walls are as before.
+- 2026-12-27, reference machine, two valid runs each in turn (hunters-siege-rob1.txt on the shelf), 256 hunters at walls, doors and banks on made ground: the mobs' part of a tick 4.08 and 4.07 ms at the median and 4.75 and 4.84 at p99, against 3.39 and 3.41, 4.03 and 4.93 before; the whole tick may take 8.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
