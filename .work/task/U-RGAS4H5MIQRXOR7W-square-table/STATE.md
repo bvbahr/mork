@@ -37,7 +37,9 @@ Out:
 - The horde's lead changes the server's tick, the far tier and the joins' neighbours on main meanwhile (milestone/horde). What this unit needs changed there is shown to them before it is built.
 
 ## Next
-A planner designs it on branch task/square-table, from task/map-squares. The design also covers the table of built squares itself: at d029ae732 `MapSquares` (core/src/world/ground.rs, on the new ground's branch) keeps its built, asked-for and building squares in maps and a queue that start empty and grow as long as the world runs, and `with_square` asks for one on the server's tick. D-PSG42SGCEEZ762OS wants them sized at load.
+The table itself is built, reviewed and measured on task/square-table (362e745df, 2026-12-24), whose own STATE.md has the evidence: on the reference machine 1031 squares a pass, none late, a square every 2 ticks and there after 6. Nothing reads from it. The first of the parts that left it, a departure by the tick alone, is on main (d191b587d).
+
+What is left is that the new ground reads its squares through it, on the server, for the far mobs and on the client. `MapSquares` (core/src/world/ground.rs, on the new ground's branch) keeps its built, asked-for and building squares in maps and a queue that start empty and grow as long as the world runs, and some callers build on the simulation's thread. D-PSG42SGCEEZ762OS wants them sized at load. The parts were designed before the new ground and had two high faults open, so a planner designs them anew (2026-12-27; squares-on-new-ground-design.md among the shelf's briefs), then a review, then code.
 
 Since 22ad06a8d on task/new-ground a built square also holds `Past` (core/src/world/map/past.rs): the roads that shape the first node past its border without touching it. Two things follow for the design: its list is made to measure on the heap, of at most four times `MAX_NEAR_LINKS` roads, and needs its place in the sized table; and its work lies outside the map's pinned counts (0.02 to 0.05 ms a square, about 2 ms more for 43 of 6,400), so the pace is shown with it, in the worst case and not on the mean.
 
