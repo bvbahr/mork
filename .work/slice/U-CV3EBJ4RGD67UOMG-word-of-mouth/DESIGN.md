@@ -129,7 +129,8 @@ world's secret seed, the teller's number and the moment. Players are slice 6's.
 - or it has a name, and the teller has a later place for that person than the listener
 
 The largest is told, of equal ones the first. 0 or less is not told. It arrives with the teller as `from` and one hand
-more, and with it the place and its time, if that is later. One word at a time.
+more, and with it the place and its time, if that is later. Nobody is told where they are themselves, and that is no
+news to them. One word at a time.
 
 The engine passes over what would tell the listener nothing. That isn't knowledge of the teller's: no rule gets it, and
 it only saves a sentence.
@@ -222,17 +223,20 @@ says out of whose chest they came.
 - Two rows with one mark become one, with the later moment and its deed. Of two moments alike, the higher deed. Whoever
   holds the row knows of all of it or of none, by that deed. That is the price of one row for each person.
 - `wears_off_ms` after its moment it is own, at that millisecond.
-- If the room for marks is full, the one with the earliest moment in the world becomes own, and the stats count it.
-  Nothing else ends a mark before its time.
+- If there are more rows beyond one for each holder and item than there is room for marks, the one with the earliest
+  moment in the world becomes own and joins what is own there, until they fit. Of equal ones it is the first in the
+  table's order. The stats count each. Nothing else ends a mark before its time.
 
 **Which rows a leg takes.** The legs are put in one order first: giver, item, own or taken, taker. Legs alike in all
 four are added up. Then each takes from the rows it means, the mark own before others and those by the person's number.
 So the order in which the caller names them makes no difference. The whole outcome, with its marks joined, is worked out
 before anything is written, and the deed is written with it or not at all.
 
-**No refusal comes from a mark.** The exchange's lines for stacks count pairs of holder and item, whatever marks they
-have. Rows for further marks have room of their own in the table, `capacity.marks`. An exchange never asks for it, as
-the earliest mark gives way there. The room it works in is for as many marks on each leg as there can be persons.
+**No refusal comes from a mark.** The exchange's lines for stacks, those a join keeps to, what is kept back for
+newcomers and the reader's all count pairs of holder and item, whatever marks they have. The reader holds the rows
+beyond that against `capacity.marks`, and refuses two alike in holder, item and mark. Rows for further marks have room
+of their own in the table, `capacity.marks`. An exchange never asks whether it is there, as the earliest mark gives way.
+The room it works in is for as many marks on each leg as there can be persons.
 
 ## Whose a thing seems to be
 
@@ -387,11 +391,11 @@ stand about, a stranger nobody knows, a spot indoors, and two looks for a thing.
 | The deeds' table full with each kind of thing that can name one, down to the last; a word that goes before its turn, during it and on the way to a `tell`, each over a cut | something that names what isn't there; a why that changed; a stop that tells of it all the same |
 | A hundred takings from one, swapped, through a chest, an end and a save; from two; two lots joined in both orders; back with the owner and into the owner's chest; from as many as there are persons | another number of rows, another end than `wears_off_ms` after the last, a mark on the owner's own |
 | Goods taken from one, then out of another's chest by a third | a mark of the second owner's, another moment, or no deed done to them |
-| Two alike payments, one with a mark the payer has no word of, at the exchange's last line for stacks; then with the room for marks full | one refused and the other not; another mark gone than the earliest |
+| Two alike payments, one with a mark the payer has no word of, at the exchange's last line for stacks; then with the room for marks full, one lot split among several holders, a save, and a newcomer | one refused and the other not; another mark gone than the first in order; a save that isn't read; no seat |
 | Legs that share a giver and an item, in every order, with two takers and several marks | an outcome that depends on the order; a deed though it was refused |
 | The same goods taken by the owner, by a role it is open to, and by an errand's `fetch` of another | a mark or deed for the first two, or none for the third |
 | Three who saw it tell a fourth; one tells it three times | other than three words, or than one; a reason that wants two witnesses won in the second |
-| Two accounts in both orders, nearer and equal, told ten times each, over a restart; then told on to a third | another one that stays; not exactly one `otherwise`; a source missing; a note with the third |
+| Two accounts in both orders, nearer and equal, told ten times each, over a restart; then told on to a third; a deed told to whoever did it | another one that stays; not exactly one `otherwise`; a source missing; a note with the third; a regard about oneself |
 | An introduction with the one it was done to there and away, and told on | somebody away or told who knows a face; a witness who had the name because of the deed itself; a regard about oneself |
 | Sent to somebody who then goes one way or another; told something older and newer at a spot on the way, also about somebody they never met; seeing them from half way; that one with changed looks at the very spot; a role that has passed to another unseen; sent on until the time is over; a cut in each | a difference before anybody saw anything; a turn for the older, none for the newer; found by another than their look; another deed or ask at the end than the test lists |
 | A count one millisecond before and at the end of its span, over a restart, and with a word forgotten | another figure than the words give |
