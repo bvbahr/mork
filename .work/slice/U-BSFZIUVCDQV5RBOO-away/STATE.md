@@ -37,7 +37,8 @@ Out:
 ## Context & constraints
 - After slices one-day, goods, word-of-mouth and trade-and-jobs, and after milestone/horde. Rooms from drawings need
   slice/spots, doors the leaves of slice/buildings. With rooms by hand it doesn't wait for the new ground.
-- Whether a need runs on is the owner's to say (sheet about being away, 2026-12-27). It is one number in content.
+- Whether a need runs on is the owner's to say (sheet about being away, 2026-12-27). For three of the four answers
+  it is one number in content. Eating from the room would be a step of its own.
 
 ## Next
 DESIGN.md goes to a review.

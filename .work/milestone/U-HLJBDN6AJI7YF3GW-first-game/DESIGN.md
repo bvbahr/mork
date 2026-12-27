@@ -136,8 +136,8 @@ seat. Three places on main go by something else, and would take bodies and absen
   player's
 - whom a client is told of first goes by not being a mob (`Stance::Player`), so bodies near by would push out hunters
 
-All three are to go by the slot, as persons run by rules have slots of their own. Slice 10 settles it for absent
-characters.
+All three are to go by the slot, as persons run by rules have slots of their own. Absent characters share the players'
+range, and there it goes by the seat (U-BSFZIUVCDQV5RBOO's DESIGN.md).
 
 **One person, one body.** A player who leaves gives up the seat and not the body: the actor goes on as the person's.
 A player who comes back takes over the body that stands there, and only if there is none is one made.
@@ -461,17 +461,19 @@ knowing yet is still a player who is there. Today the actor is taken out on that
 - *Leaving in a fight* needs no rule of its own: who pulls the plug can be struck down and robbed, and keeps their life.
 - *It stays exactly where it is.* Others pass through the body, so it bars no way. Nobody can build into its place,
   which today they could. An edit asks the rows for that and not the bodies, as there may be more characters near than
-  may have one. And coming out never moves it. So nothing can shift it out of its room.
+  may have one. And coming out never moves it. So nothing can shift it out of its room. Only a door's leaf may shut over
+  it, or it could keep somebody's room open.
 - *What ends by itself still ends.* The exchange asks whether something is left alone, a settlement doesn't: that is
   about being taken from, not about a debt or a job of one's own. No settlement takes anything out of a protected room
   or off an absent character. A job is done only with goods its taker has at hand, and any other ending leaves them
   where they lie, under another mark. The one exception is replacement at a full table, which ends the whole character
   by the owner's earlier rule (D-U5OHKI2VEOLJ6MUD).
 - *Debts and rent run on,* and are owed at the return. A claim doesn't lapse while its player is away: the answer sets
-  no limit in time. Content bounds how many rooms one character may have, so an absent one can't hold more.
+  no limit in time. What rent is late costs the room only by time its player was there. Content bounds how many rooms
+  one character may have, so an absent one can't hold more.
 - *What was done to it* is told at the return: what was taken off it, and blows. The characters' row keeps the newest
-  eight, each with kind, item, amount and time, and counts the rest. Not by whom, as it slept. What it left elsewhere it
-  must go and see, and ask about (D-FM5HROUS7T3JWQNK).
+  eight, each with kind, item, amount and time, and counts the rest. Not by whom, as it slept. It is a page of its own
+  and no note. What it left elsewhere it must go and see, and ask about (D-FM5HROUS7T3JWQNK).
 
 D-PEN2IMC2LDAPWBO2 says there is no special case for players. The owner's answer makes this one. It is recorded as a
 decision with the slice that builds it, bounded to absence.
