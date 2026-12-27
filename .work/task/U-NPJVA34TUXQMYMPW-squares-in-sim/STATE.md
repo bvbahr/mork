@@ -32,11 +32,12 @@ Out:
 - After each step the readers not yet moved go on with the old store (the design's table in section 8).
 
 ## Next
-Step 5a (the start, placement and edits read the table) is built and reviewed at ab6126134; its one fix round runs by `briefs/squares-step5a-fixes.md` on the shelf, then one check of the fixes. Then 5b and 5c. 5c owes, besides its design: a far mob's turn no longer waits on the old store (the review's finding 3, with a test at two speeds of the worker), and `far_turns::bench` and `herd_unfold::bench` run again. It goes into task/building-plans after 5c, not before. Placement that allocates in play is B-TWSXOT5KOSO4GAW2, owed before main.
+Step 5b (loads read the table, and a square that is dropped takes its ground with it) runs by `briefs/squares-step5b.md` on the shelf. Then 5c, which owes, besides its design: a far mob's turn no longer waits on the old store (the review's finding 3, with a test at two speeds of the worker), and `far_turns::bench` and `herd_unfold::bench` run again. It goes into task/building-plans after 5c, not before. Placement that allocates in play is B-TWSXOT5KOSO4GAW2, owed before main.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Step 4, 2026-12-27: 2483 tests of core and server, check and analysis pass at 99558f497; each test of the gate failed before its cure. The review found two high and two medium faults, the check closed three; the fourth was a promise about a second join of one player, which the step no longer makes (`briefs/squares-step4-review-astra.md`, `squares-step4-check-astra.md` on the shelf).
+- Step 5a (the start, placement and edits read the table), 2026-12-27: 2822 tests of core, server and capi, check and analysis pass at e392325b7. The review found two high and three medium faults. The check closed the three that were fixed; one is 5c's, one is B-TWSXOT5KOSO4GAW2 (`briefs/squares-step5a-review-astra.md` and `squares-step5a-check-astra.md` on the shelf, the second with the lead's ruling on a new finding).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
