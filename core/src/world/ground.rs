@@ -13,7 +13,7 @@ use super::block::{AIR, MorkBlockId, MorkBlockTable};
 use super::chunk::Blocks;
 use super::coords::{ChunkPos, EDGE, MAX_Y, MIN_Y, VoxelPos, local_index, local_xyz};
 use super::light::NO_TOP;
-use super::map::{Builder, Foot, List, Map, OnRoad, Q, SQUARE, Square};
+use super::map::{Builder, Foot, List, Map, OnRoad, Past, Q, SQUARE, Square};
 use super::voxel::{RampMode, Voxel};
 use super::worldgen::{MorkWorldgen, mix};
 use crate::movement::facets::{self, ChunkGround, Mark};
@@ -265,10 +265,12 @@ impl House {
     }
 }
 
-/// One built map square: its fixed-size map `List` paired with its deterministic stand-in houses.
+/// One built map square: its fixed-size map `List`, what the squares beside it add to the ground next to
+/// its border, and its deterministic stand-in houses.
 #[derive(Clone, Debug)]
 pub struct BuiltSquare {
     pub list: List,
+    pub past: Past,
     pub houses: Vec<House>,
 }
 
@@ -441,9 +443,9 @@ impl MapSquares {
         // Heap-box `Builder` (~61 KiB) and `List` (~7 KiB) so worker stacks stay small.
         let mut list = Box::new(List::new());
         let mut builder = Box::new(Builder::new());
-        builder.build(&self.inner.map, self.inner.seed, sq, &mut list);
+        let past = builder.build_with_past(&self.inner.map, self.inner.seed, sq, &mut list);
         let houses = build_houses(&self.inner.map, self.inner.seed, &list, sq);
-        let built = Arc::new(BuiltSquare { list: *list, houses });
+        let built = Arc::new(BuiltSquare { list: *list, past, houses });
         let mut pending = self.inner.pending.lock().expect("pending lock");
         self.inner.ready.write().expect("squares lock").entry(sq).or_insert(built);
         pending.building.remove(&sq);
@@ -621,25 +623,15 @@ fn cell_corners_from_feet(feet: &[Foot; 4], y_low: i32) -> [i16; 8] {
     ]
 }
 
-/// The foot at `[x, z]`, a node of a cell of `square` or of one beside such a cell. The square's list does
-/// not tell the ground past the square's border, so there it counts as level from the border on: a column
-/// of such ground is open only where the surface cuts the block on this side of the border anyway.
-fn foot_near(map: &Map, list: &List, seed: u64, square: Square, [x, z]: [i32; 2]) -> Foot {
-    let [x, z] = [(x, square[0]), (z, square[1])]
-        .map(|(at, square)| i64::from(at).clamp(square * SQUARE, (square + 1) * SQUARE));
-    list.foot(map, seed, x, z)
+/// The foot at `[x, z]`, a node of a cell of the square or of one beside such a cell.
+fn foot_near(map: &Map, sq: &BuiltSquare, seed: u64, [x, z]: [i32; 2]) -> Foot {
+    sq.past.foot(&sq.list, map, seed, i64::from(x), i64::from(z))
 }
 
-/// The feet of the cell round the column `at` a place in `square` or beside it ([`foot_near`]).
-fn cell_feet(map: &Map, list: &List, seed: u64, square: Square, at: [i32; 2]) -> [Foot; 4] {
+/// The feet of the cell round the column `at` a place in the square or beside it.
+fn column_feet(map: &Map, sq: &BuiltSquare, seed: u64, at: [i32; 2]) -> [Foot; 4] {
     let [low_x, low_z] = at.map(|n| n.div_euclid(CELL) * CELL);
-    [[0, 0], [CELL, 0], [0, CELL], [CELL, CELL]]
-        .map(|[dx, dz]| foot_near(map, list, seed, square, [low_x + dx, low_z + dz]))
-}
-
-/// The feet of the cell round the column at `x`, `z`, in the list's own square.
-fn column_feet(map: &Map, list: &List, seed: u64, x: i32, z: i32) -> [Foot; 4] {
-    cell_feet(map, list, seed, MapSquares::square_of_voxel(x, z), [x, z])
+    [[0, 0], [CELL, 0], [0, CELL], [CELL, CELL]].map(|[dx, dz]| foot_near(map, sq, seed, [low_x + dx, low_z + dz]))
 }
 
 fn chunk_feet(map: &Map, sq: &BuiltSquare, seed: u64, pos: ChunkPos) -> [Foot; 25] {
@@ -822,7 +814,7 @@ impl<'a> ColumnSampler<'a> {
 
     /// Of the column `at` a place in the world, for a voxel or a few that are asked for alone.
     fn alone(wg: &'a MorkWorldgen, map: &'a Map, sq: &'a BuiltSquare, seed: u64, at: [i32; 2]) -> Self {
-        let feet = column_feet(map, &sq.list, seed, at[0], at[1]);
+        let feet = column_feet(map, sq, seed, at);
         let bored = feet.iter().any(|foot| foot.has_bores());
         Self::new(wg, map, sq, seed, at, Column::new(&feet, at, bored))
     }
@@ -832,12 +824,11 @@ impl<'a> ColumnSampler<'a> {
     }
 
     fn columns_beside(&mut self) -> &[Column; 4] {
-        let (map, list, seed, at) = (self.map, &self.sq.list, self.seed, [self.x, self.z]);
+        let (map, sq, seed, at) = (self.map, self.sq, self.seed, [self.x, self.z]);
         self.beside.get_or_insert_with(|| {
-            let square = MapSquares::square_of_voxel(at[0], at[1]);
             SIDES.map(|side| {
                 let beside = [0, 1].map(|axis| at[axis] + side[axis]);
-                let feet = cell_feet(map, list, seed, square, beside);
+                let feet = column_feet(map, sq, seed, beside);
                 Column::new(&feet, beside, feet.iter().any(|foot| foot.has_bores()))
             })
         })
@@ -1209,7 +1200,7 @@ pub fn generate_map_chunk(
         return ground;
     }
 
-    let past = |node| foot_near(map, &sq.list, seed, MapSquares::square_of(pos), node);
+    let past = |node| foot_near(map, sq, seed, node);
     let near = NearFeet::around(low, &feet, past, wg.shape.subsoil_depth);
     if houses.len == 0 && near.buried {
         out.fill(Voxel::bare(wg.rock).expect("rock block fits in voxel word"));
@@ -1259,7 +1250,7 @@ pub fn cell_surface_block(wg: &MorkWorldgen, map: &Map, sq: &BuiltSquare, seed: 
         return map.roads[road.kind].surface;
     }
     if sq.list.cell_near_bore(i64::from(v.x), i64::from(v.z)) {
-        let feet = column_feet(map, &sq.list, seed, v.x, v.z);
+        let feet = column_feet(map, sq, seed, [v.x, v.z]);
         if feet_bore_cut(&feet, v.y) {
             return wg.rock;
         }
@@ -1704,51 +1695,6 @@ mod tests {
             .expect("square warm");
     }
 
-    /// The ground past a square's border counts as level, which shows no block that is not in the skin
-    /// without it: the skin of a column at the border is as its own cell says.
-    #[test]
-    fn level_ground_beside_a_column_bares_nothing_that_its_own_surface_does_not_cut() {
-        let (_, _, squares) = base_squares();
-        // Feet of a tunnel's mouth, bored and not, any four of which may make a cell.
-        squares.warm([-1, 2]);
-        let map = squares.map();
-        let feet: Vec<Foot> = squares
-            .with_square([-1, 2], |built| {
-                let nodes = (0..12).flat_map(|z| (0..12).map(move |x| [-440 + CELL * x, 4240 + CELL * z]));
-                nodes.map(|[x, z]| built.list.foot(map, TEST_SEED, x.into(), z.into())).collect()
-            })
-            .expect("square warm");
-        let bored = |feet: &[Foot; 4]| feet.iter().any(|foot| foot.has_bores());
-        let (mut open_beside, mut bored_beside) = (0, 0);
-        for i in 0..feet.len() {
-            let [a, b, c, d] = [0, 7, 40, 95].map(|k| feet[(i + k) % feet.len()]);
-            let own = [a, b, c, d];
-            // Past each of the cell's four sides: a place there, the one on this side, and the level cell.
-            for (out, at, beyond) in [
-                ([-1, 0], [0, 0], [a, a, c, c]),
-                ([4, 0], [3, 0], [b, b, d, d]),
-                ([0, -1], [0, 0], [a, b, a, b]),
-                ([0, 4], [0, 3], [c, d, c, d]),
-            ] {
-                let grounds = own.map(|foot| foot.ground.div_euclid(Q) as i32);
-                let [low, high] = [grounds.iter().min(), grounds.iter().max()].map(|g| *g.expect("four"));
-                for along in 0..CELL {
-                    let place = |[x, z]: [i32; 2]| if out[0] == at[0] { [x + along, z] } else { [x, z + along] };
-                    let column = Column::new(&own, place(at), bored(&own));
-                    let beside = Column::new(&beyond, place(out), bored(&beyond));
-                    for y in (low - 40..=high + 1).filter(|&y| column.filled(y)) {
-                        if !beside.filled(y) && !beside.filled(y - 1) {
-                            assert!(column.surface_cuts(y), "row {y} of {own:?} at {:?}", place(at));
-                            open_beside += 1;
-                            bored_beside += usize::from(beside.bent);
-                        }
-                    }
-                }
-            }
-        }
-        assert!(open_beside > 100 && bored_beside > 100, "{open_beside} slivers beside, {bored_beside} by a bore");
-    }
-
     /// Whether a chunk is all rock is not for its own nodes to tell: where the land falls away right beside
     /// it, the blocks at its side are the ground's skin, however deep the chunk lies under its own land.
     #[test]
@@ -1798,7 +1744,7 @@ mod tests {
                     let near = |cy: i32| {
                         let pos = ChunkPos::new(cx, cy, cz);
                         let own = chunk_feet(map, built, TEST_SEED, pos);
-                        let past = |node| foot_near(map, &built.list, TEST_SEED, [-1, 2], node);
+                        let past = |node| foot_near(map, built, TEST_SEED, node);
                         (pos, NearFeet::around(pos.voxel(0), &own, past, wg.shape.subsoil_depth))
                     };
                     let (_, any) = near(0);
@@ -1926,8 +1872,6 @@ mod tests {
         NoOwner,
         /// A sliver whose owner is there no more.
         OwnerIsAir,
-        /// It is bared only toward ground of another map square, which its own square takes as level.
-        BesideAnotherSquare,
     }
 
     #[derive(Debug, Default)]
@@ -1971,7 +1915,7 @@ mod tests {
         }
 
         fn feet(&self, [x, z]: [i32; 2]) -> [Foot; 4] {
-            self.ask([x, z], |built| column_feet(self.squares.map(), &built.list, self.squares.seed(), x, z))
+            self.ask([x, z], |built| column_feet(self.squares.map(), built, self.squares.seed(), [x, z]))
         }
 
         fn block(&self, at: VoxelPos) -> MorkBlockId {
@@ -2016,10 +1960,6 @@ mod tests {
             let feet = self.feet([of.x, of.z]);
             let bored = feet_bore_cut(&feet, of.y);
             if id != if bored { self.wg.rock } else { self.wg.surface } {
-                let on_border = |n: i32| [0, SQUARE - 1].contains(&i64::from(n).rem_euclid(SQUARE));
-                if !bored && id == self.wg.subsoil && (on_border(of.x) || on_border(of.z)) {
-                    return pass_over(LeftOut::BesideAnotherSquare);
-                }
                 audit.skin_wrong.push((at, of, id));
             }
             audit.skin += 1;
@@ -2196,7 +2136,6 @@ mod tests {
         assert!(passed_over(LeftOut::House) > 0 && passed_over(LeftOut::Road) > 0, "{audit:?}");
         assert!(passed_over(LeftOut::NoOwner) * 50 < audit.surface, "{audit:?}");
         assert_eq!(passed_over(LeftOut::OwnerIsAir), 0, "{audit:?}");
-        assert!((1..10).contains(&passed_over(LeftOut::BesideAnotherSquare)), "{audit:?}");
         assert!(undug(LeftOut::House) > 0 && undug(LeftOut::Road) > 0, "{audit:?}");
         assert!(undug(LeftOut::Tunnel) * 3 < audit.columns, "{audit:?}");
 
@@ -2221,7 +2160,7 @@ mod tests {
             {
                 return map.roads[road.kind].surface;
             }
-            let feet = column_feet(&map, &built.list, TEST_SEED, v.x, v.z);
+            let feet = column_feet(&map, built, TEST_SEED, [v.x, v.z]);
             if feet_bore_cut(&feet, v.y) {
                 return wg.rock;
             }

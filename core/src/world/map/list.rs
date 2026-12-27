@@ -41,6 +41,11 @@ impl ListPlace {
     }
 }
 
+/// The order of a list's roads.
+pub(super) const fn by_rank(road: &LinkRoad) -> (Reverse<u8>, [[i32; 2]; 2]) {
+    (Reverse(road.kind), road.ends)
+}
+
 /// All that shapes the ground of one square, the places round it and the roads near it, and the lone
 /// buildings that stand in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -379,10 +384,10 @@ impl Counts {
 /// Works out lists. It holds what one takes, so whoever owns it makes any number with no allocation.
 #[derive(Clone, Copy)]
 pub struct Builder {
-    asked: Asked,
-    routing: Routing,
+    pub(super) asked: Asked,
+    pub(super) routing: Routing,
     near: NearLinks,
-    tunnels: Tunnels,
+    pub(super) tunnels: Tunnels,
 }
 
 /// The cap of task/map-squares on a worker's scratch: a builder (which holds `Tunnels`'s 288-byte
@@ -428,7 +433,7 @@ impl Builder {
                 list.road_count += 1;
             }
         }
-        list.roads[..list.road_count].sort_unstable_by_key(|road| (Reverse(road.kind), road.ends));
+        list.roads[..list.road_count].sort_unstable_by_key(by_rank);
         let corner = square.map(|n| n * SQUARE);
         let content = map.places.as_ref().expect("a survey is made of a map with places");
         for near in Rect::neighbours(square).squares() {

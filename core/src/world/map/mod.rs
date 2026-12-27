@@ -17,6 +17,7 @@ mod list;
 mod lone;
 mod mains;
 mod noise;
+mod past;
 mod places;
 mod road;
 mod route;
@@ -31,6 +32,7 @@ pub use ground::Foot;
 pub use links::{Links, NearLinks, PARTNERS, meets, octagon, partners, touches};
 pub use list::{Builder, Counts, List, LoneSpot, OnRoad, PlaceSpot};
 pub use lone::{MAX_LONE, MAX_LONE_DENSITY, MAX_LONE_KINDS, MAX_LONE_SIDE, MIN_LONE_SIDE};
+pub use past::Past;
 pub use places::Place;
 
 use super::block::MorkBlockId;

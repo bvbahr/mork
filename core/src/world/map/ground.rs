@@ -275,7 +275,7 @@ pub(super) fn foot_with<'a>(
     world: [i64; 2],
     spot: [i64; 2],
     places: impl Iterator<Item = &'a ListPlace>,
-    roads: &[LinkRoad],
+    roads: impl IntoIterator<Item = &'a LinkRoad>,
 ) -> Foot {
     let mut shaping = Shaping::from_places(spot, places);
     for road in roads {

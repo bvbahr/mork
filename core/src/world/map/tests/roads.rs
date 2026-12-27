@@ -80,7 +80,7 @@ fn a_node_is_the_same_from_every_square_that_can_ask() {
 
 /// The map with the widest, the most deeply cut and the steepest roads that load, whose ways go as far
 /// out of their way as a way may to save a climb.
-fn steepest() -> Map {
+pub(super) fn steepest() -> Map {
     let mut map = roaded();
     for road in &mut map.roads {
         (road.half_width, road.rise, road.cut, road.tunnel) = (MAX_HALF_WIDTH, 100, MAX_CUT, 0);

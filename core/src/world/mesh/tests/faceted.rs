@@ -631,7 +631,7 @@ impl<'a> RealPatch<'a> {
             let made = squares
                 .with_square(sq, |built| {
                     let mut blk = air();
-                    let g = generate_map_chunk(wg, table, squares.map(), built, NEW_GROUND_SEED, pos, &mut blk);
+                    let g = generate_map_chunk(wg, table, squares.map(), built, squares.seed(), pos, &mut blk);
                     (*blk, g)
                 })
                 .expect("warm");
@@ -735,7 +735,8 @@ impl<'a> RealPatch<'a> {
 
 fn assert_real_map_patch_watertight(patch: &RealPatch<'_>, label: &str) {
     let mut tris = Vec::new();
-    let guess = |built: &BuiltSquare, v| cell_surface_block(patch.wg, patch.squares.map(), built, NEW_GROUND_SEED, v);
+    let guess =
+        |built: &BuiltSquare, v| cell_surface_block(patch.wg, patch.squares.map(), built, patch.squares.seed(), v);
     for (pos, quads) in patch.meshes(0, guess) {
         // Non-opaque panes (glass windows, lamps) omit faces hidden by opaque walls by
         // design; every opaque surface (natural ground, roads, walls, roofs, cuts) must
@@ -1121,11 +1122,12 @@ fn natural_ground_is_drawn_as_the_block_it_is_near_and_far_dug_or_built_on() {
     let squares = MapSquares::new(shared.map().expect("base shared holds map"), NEW_GROUND_SEED);
     let mut patch = RealPatch::generate(&wg, &table, &squares, [[-27, -24], [3, 6], [264, 268]]);
 
-    let skin = |v: VoxelPos| {
-        let ask = |built: &BuiltSquare| cell_surface_block(&wg, squares.map(), built, NEW_GROUND_SEED, v);
-        squares.with_square(MapSquares::square_of(v.chunk()), ask).expect("warm")
-    };
     let judge = |patch: &RealPatch<'_>| {
+        let squares = patch.squares;
+        let skin = |v: VoxelPos| {
+            let ask = |built: &BuiltSquare| cell_surface_block(&wg, squares.map(), built, squares.seed(), v);
+            squares.with_square(MapSquares::square_of(v.chunk()), ask).expect("warm")
+        };
         let wanted = patch.faces(&skin);
         [0, 1, 2].map(|level| {
             let guess = |_: &BuiltSquare, v: VoxelPos| {
@@ -1150,6 +1152,10 @@ fn natural_ground_is_drawn_as_the_block_it_is_near_and_far_dug_or_built_on() {
         })
     };
     judge(&patch);
+
+    // A bank that goes over the border of two map squares.
+    let squares = MapSquares::new(squares.map().clone(), 77_777);
+    judge(&RealPatch::generate(&wg, &table, &squares, [[383, 384], [4, 6], [5135, 5139]]));
 
     let layers = [wg.surface, wg.subsoil, wg.rock];
     // Shafts down through all the layers, over corners of chunks and over borders of cells.
