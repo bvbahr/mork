@@ -501,7 +501,7 @@ impl<S: Store> Mesher<S> {
     /// Meshes the centre chunk of `volume`, lit, on faceted ground `ground` (with its six
     /// face-adjacent neighbours `adj` in `-x, +x, -y, +y, -z, +z` order) into `out`, which it
     /// clears first. Natural ground is drawn as the block it is of, a sliver as its owner's;
-    /// `surface_at(voxel)` is asked only for a sliver that no block owns, or none in a chunk held.
+    /// `surface_at(voxel)` is asked only for a sliver that no block owns, or air, or none in a chunk held.
     ///
     /// `level` is `0` for fine voxels or `1..=COARSE_LEVELS` for coarse buildings while natural
     /// facets stay at cell resolution.

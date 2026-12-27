@@ -346,9 +346,10 @@ fn faceted_ground_scenes_are_closed_watertight_and_zero_alloc() {
 
 /// A sliver-only chunk (all sampled voxels are air, one corner node > 0) passes
 /// `has_faces_faceted`, draws triangles coloured by `surface_at` when the owner chunk is unloaded
-/// (`seam-review.md` point 2), and picks up the owner's block when the neighbour is loaded.
+/// (`seam-review.md` point 2) or the owner was cleared alone, and picks up the owner's block when the
+/// neighbour is loaded.
 #[test]
-fn a_sliver_only_chunk_has_faces_and_falls_back_to_surface_colour_when_owner_is_unloaded() {
+fn a_sliver_only_chunk_has_faces_and_falls_back_to_surface_colour_when_owner_is_unloaded_or_air() {
     let table = palette();
     let centre = ChunkPos::new(0, 1, 0);
     // Only the bottom-corner node (0, 0, 0) has small positive depth: a tiny sliver enters voxel
@@ -405,6 +406,18 @@ fn a_sliver_only_chunk_has_faces_and_falls_back_to_surface_colour_when_owner_is_
     );
     assert!(!quads.is_empty(), "loaded owner sliver emits triangles");
     assert!(quads.iter().all(|q| q.block() == STONE), "loaded owner supplies its block");
+
+    // Clear the owner and leave the sliver, as no dig does -> fallback again, and nothing is drawn as air.
+    let mut below_blocks = below_blocks;
+    below_blocks[local_index(0, 15, 0)] = Voxel::new(AIR, RampMode::Off).expect("fits");
+    let below_ground = chunk_ground_from([Q as i16; NODES], &below_blocks, &table);
+    store(&below_blocks, &mut slot);
+    volume.lay(neighbour(0, -1, 0), blocks(&slot), &table);
+    volume.flood(&table);
+    adj[2] = Some(&below_ground);
+    mesher.mesh_faceted(&volume, &ground, adj, |_| ROAD, 0, &mut quads);
+    assert!(!quads.is_empty(), "a sliver outlasts its owner");
+    assert!(quads.iter().all(|q| q.block() == ROAD), "a cleared owner uses the surface fallback");
 }
 
 /// Coarse meshes (`level > 0`) keep natural facets at cell resolution while coarsening

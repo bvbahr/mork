@@ -292,17 +292,17 @@ impl<S: Store, F: Fn(VoxelPos) -> MorkBlockId> Ctx<'_, S, F> {
 
     /// The block that unmarked natural ground at local voxel `v = [lx, ly, lz]` is drawn as: the one
     /// there, or for a sliver the one that owns it, wherever that lies. `surface_at` stands in only
-    /// where there is none to tell: the owner's chunk is not held, or no block owns the sliver.
+    /// where there is none to tell: the owner's chunk is not held, no block owns the sliver, or the owner
+    /// is air. A dig leaves no such sliver, as it clears all that its block owns; the doorway of a house
+    /// built into sheer ground may, and so may an edit that goes by no dig's rule.
     fn natural_block(&self, v: [usize; 3]) -> MorkBlockId {
         let base = self.centre.voxel(0);
         let world_v = VoxelPos::new(base.x + v[0] as i32, base.y + v[1] as i32, base.z + v[2] as i32);
         let fallback = || (self.surface_at)(world_v);
         if self.ground.filled(v) {
             let id = self.volume.id(volume_index(CENTRE + v[0], CENTRE + v[1], CENTRE + v[2]));
-            if id != AIR {
-                return id;
-            }
-            return fallback();
+            debug_assert_ne!(id, AIR, "ground that is dug or built on has a mark, at {world_v:?}");
+            return id;
         }
         let owner = sliver_owner(&self.adj_ground, world_v);
         sliver_block_or_else(owner, |pos| self.read_volume_block(pos), fallback)

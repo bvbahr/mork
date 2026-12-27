@@ -1250,8 +1250,8 @@ pub fn generate_map_chunk(
 }
 
 /// What the generated ground's skin is of at voxel `v`: a road's tread, the rock round a tunnel, else
-/// the top material. `mesh_faceted` asks it only for a sliver that no block owns, or none in a chunk
-/// held.
+/// the top material. `mesh_faceted` asks it only for a sliver that no block owns, or air, or none in a
+/// chunk held.
 pub fn cell_surface_block(wg: &MorkWorldgen, map: &Map, sq: &BuiltSquare, seed: u64, v: VoxelPos) -> MorkBlockId {
     if let Some(road) = sq.list.tread(map, i64::from(v.x), i64::from(v.z))
         && ((i64::from(v.y) + 1) * Q - road.height).abs() <= TREAD_SPREAD * Q
