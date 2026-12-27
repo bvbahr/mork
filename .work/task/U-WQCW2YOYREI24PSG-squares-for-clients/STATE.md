@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-4BNMJ2AID7YTGCND
 owner:
   - BR
