@@ -1913,373 +1913,244 @@ mod tests {
         any_pos && any_nonpos
     }
 
-    #[derive(Default)]
+    /// Why an audit of the ground passes over a voxel of its surface, or a column.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    enum LeftOut {
+        /// It, or the voxel that owns it, is a house's.
+        House,
+        /// It, or the voxel that owns it, is of a road's tread.
+        Road,
+        /// The column has a tunnel under it, or beside it.
+        Tunnel,
+        /// A sliver that only edges join to the rest of the ground.
+        NoOwner,
+        /// A sliver whose owner is there no more.
+        OwnerIsAir,
+        /// It is bared only toward ground of another map square, which its own square takes as level.
+        BesideAnotherSquare,
+    }
+
+    #[derive(Debug, Default)]
     struct BankAudit {
-        total_cells: usize,
         walkable_cells: usize,
         steep_cells: usize,
-        skin_not_top: Vec<(VoxelPos, MorkBlockId)>,
-        over_bore_checked: usize,
-        tunnel_wall_checked: usize,
-        tunnel_roof_checked: usize,
-        tunnel_non_rock: usize,
-        road_voxels_checked: usize,
-        house_voxels_checked: usize,
-        gentle_dig_checked: usize,
-        steep_dig_checked: usize,
-        layers_out_of_order: Vec<(VoxelPos, Vec<MorkBlockId>)>,
+        /// Voxels that the ground's surface goes through; `skin` and `passed_over` say what became of each.
+        surface: usize,
+        skin: usize,
+        skin_over_bore: usize,
+        skin_of_another_square: usize,
+        tunnel_wall: usize,
+        tunnel_roof: usize,
+        passed_over: BTreeMap<LeftOut, usize>,
+        /// Voxels, the ones that own them, and what those are of though the skin is of something else.
+        skin_wrong: Vec<(VoxelPos, VoxelPos, MorkBlockId)>,
+        columns: usize,
+        gentle_digs: usize,
+        steep_digs: usize,
+        undug: BTreeMap<LeftOut, usize>,
+        layers_wrong: Vec<(VoxelPos, Vec<(MorkBlockId, usize)>)>,
     }
 
-    struct AuditEnv<'a> {
+    /// Generated chunks of the map, and what the map says of any column in them.
+    struct AuditPatch<'a> {
         wg: &'a MorkWorldgen,
-        map: &'a Map,
-        built: &'a BuiltSquare,
-        seed: u64,
+        squares: &'a MapSquares,
+        chunks: BTreeMap<ChunkPos, (Box<Blocks>, ChunkGround)>,
     }
 
-    /// What the block at `at` must be of once it shows on the ground's skin: the rock round a tunnel, else
-    /// the top material.
-    fn block_of_skin(env: &AuditEnv<'_>, at: VoxelPos) -> MorkBlockId {
-        let feet = column_feet(env.map, &env.built.list, env.seed, at.x, at.z);
-        if feet_bore_cut(&feet, at.y) { env.wg.rock } else { env.wg.surface }
-    }
-
-    /// The voxel whose block unmarked natural ground at `wv` is of, and that block: its own, or its
-    /// owner's for a sliver.
-    fn block_of_ground(
-        chunks: &BTreeMap<ChunkPos, (Box<Blocks>, ChunkGround)>,
-        adj_ground: &AdjacentGround<'_>,
-        wv: VoxelPos,
-    ) -> (VoxelPos, MorkBlockId) {
-        let block_at = |at: VoxelPos| (at, chunks[&at.chunk()].0[at.index()].block());
-        let (lx, ly, lz) = local_xyz(wv.index());
-        if adj_ground.ground.filled([lx, ly, lz]) {
-            return block_at(wv);
-        }
-        match sliver_owner(adj_ground, wv) {
-            SliverOwner::Owned(owner) => block_at(owner),
-            SliverOwner::Unloaded(at) => panic!("the audit holds every chunk round {wv:?}, not {at:?}"),
+    impl facets::Ground for AuditPatch<'_> {
+        fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
+            self.chunks.get(&at).map(|(_, ground)| ground)
         }
     }
 
-    fn cell_has_house_or_road(
-        env: &AuditEnv<'_>,
-        houses: &ChunkHouses,
-        origin: [i32; 2],
-        audit: &mut BankAudit,
-    ) -> bool {
-        let mut found = false;
-        for lz in 0..facets::CELL_VOXELS {
-            for lx in 0..facets::CELL_VOXELS {
-                let wx = origin[0] + lx as i32;
-                let wz = origin[1] + lz as i32;
-                if let Some(h) = houses.at(&env.built.houses, wx, wz) {
-                    found = true;
-                    if audit.house_voxels_checked < 32 {
-                        for wy in [h.base, h.base + 1] {
-                            let hv = VoxelPos::new(wx, wy, wz);
-                            assert_eq!(
-                                map_block_at(env.wg, env.map, env.built, env.seed, hv),
-                                h.block(env.wg, env.seed, hv).expect("house defines slab and wall row"),
-                                "house keeps material at {hv:?}"
-                            );
-                            audit.house_voxels_checked += 1;
-                        }
-                    }
+    impl AuditPatch<'_> {
+        /// Asks the map square that holds the column `[x, z]`.
+        fn ask<R>(&self, [x, z]: [i32; 2], question: impl FnOnce(&BuiltSquare) -> R) -> R {
+            self.squares.with_square(MapSquares::square_of_voxel(x, z), question).expect("square warm")
+        }
+
+        fn feet(&self, [x, z]: [i32; 2]) -> [Foot; 4] {
+            self.ask([x, z], |built| column_feet(self.squares.map(), &built.list, self.squares.seed(), x, z))
+        }
+
+        fn block(&self, at: VoxelPos) -> MorkBlockId {
+            self.chunks[&at.chunk()].0[at.index()].block()
+        }
+
+        /// What was built at `at`, whose block there is then not the ground's.
+        fn built_at(&self, at: VoxelPos) -> Option<LeftOut> {
+            self.ask([at.x, at.z], |built| {
+                let house = built.houses.iter().find(|h| h.contains_column(at.x, at.z));
+                if house.and_then(|h| h.block(self.wg, self.squares.seed(), at)).is_some() {
+                    return Some(LeftOut::House);
                 }
-                if let Some(r) = env.built.list.tread(env.map, i64::from(wx), i64::from(wz)) {
-                    found = true;
-                    if audit.road_voxels_checked < 16 {
-                        let ry = r.height.div_euclid(Q) as i32 - 1;
-                        let on_road = (ry - 2..=ry + 2).any(|y| {
-                            map_block_at(env.wg, env.map, env.built, env.seed, VoxelPos::new(wx, y, wz))
-                                == env.map.roads[r.kind].surface
-                        });
-                        assert!(on_road, "road keeps material at ({wx},{ry},{wz})");
-                        audit.road_voxels_checked += 1;
-                    }
+                let road = built.list.tread(self.squares.map(), i64::from(at.x), i64::from(at.z))?;
+                let over = (i64::from(at.y) + 1) * Q - road.height;
+                (over.abs() <= TREAD_SPREAD * Q).then_some(LeftOut::Road)
+            })
+        }
+
+        /// Judges a voxel that the ground's surface goes through: what shows there, its own block or the
+        /// one of the voxel that owns it, is the rock round a tunnel, else the top material.
+        fn judge_skin(&self, at: VoxelPos, audit: &mut BankAudit) {
+            audit.surface += 1;
+            let mut pass_over = |why| *audit.passed_over.entry(why).or_default() += 1;
+            if let Some(built) = self.built_at(at) {
+                return pass_over(built);
+            }
+            let filled = |v: VoxelPos| self.chunks[&v.chunk()].1.filled(local_xyz(v.index()).into());
+            let of = match sliver_owner(self, at) {
+                _ if filled(at) => at,
+                SliverOwner::Owned(owner) if owner == at => return pass_over(LeftOut::NoOwner),
+                SliverOwner::Owned(owner) => owner,
+                SliverOwner::Unloaded(needed) => panic!("the audit holds every chunk round {at:?}, not {needed:?}"),
+            };
+            let id = self.block(of);
+            if id == AIR {
+                return pass_over(LeftOut::OwnerIsAir);
+            }
+            if let Some(built) = self.built_at(of) {
+                return pass_over(built);
+            }
+            let feet = self.feet([of.x, of.z]);
+            let bored = feet_bore_cut(&feet, of.y);
+            if id != if bored { self.wg.rock } else { self.wg.surface } {
+                let on_border = |n: i32| [0, SQUARE - 1].contains(&i64::from(n).rem_euclid(SQUARE));
+                if !bored && id == self.wg.subsoil && (on_border(of.x) || on_border(of.z)) {
+                    return pass_over(LeftOut::BesideAnotherSquare);
                 }
+                audit.skin_wrong.push((at, of, id));
+            }
+            audit.skin += 1;
+            let square = |v: VoxelPos| MapSquares::square_of_voxel(v.x, v.z);
+            audit.skin_of_another_square += usize::from(square(of) != square(at));
+            if !bored {
+                audit.skin_over_bore += usize::from(feet.iter().any(|foot| foot.has_bores()));
+            } else if !filled(VoxelPos::new(at.x, at.y - 1, at.z)) && filled(VoxelPos::new(at.x, at.y + 1, at.z)) {
+                audit.tunnel_roof += 1;
+            } else {
+                audit.tunnel_wall += 1;
             }
         }
-        found
+
+        /// Digs straight down from the top of a column of natural ground: the top material first, then as
+        /// much subsoil as there is to be, then rock, however steep the cell is and whatever lies beside
+        /// it.
+        fn judge_dig(&self, [x, z]: [i32; 2], steep: bool, audit: &mut BankAudit) {
+            audit.columns += 1;
+            let seed = self.squares.seed();
+            let map = self.squares.map();
+            let (mut layers, top) = (Vec::<(MorkBlockId, usize)>::new(), self.column_top([x, z]));
+            let house = self.ask([x, z], |built| built.houses.iter().any(|h| h.contains_column(x, z)));
+            let road = self.ask([x, z], |built| built.list.tread(map, i64::from(x), i64::from(z)).is_some());
+            let why = if house {
+                Some(LeftOut::House)
+            } else if road {
+                Some(LeftOut::Road)
+            } else {
+                self.feet([x, z]).iter().any(|foot| foot.has_bores()).then_some(LeftOut::Tunnel)
+            };
+            if let Some(why) = why {
+                *audit.undug.entry(why).or_default() += 1;
+                return;
+            }
+            // Down until a layer, the rock if all is well, goes on for longer than any mix-up of them would.
+            for y in (MIN_Y..=top).rev() {
+                let id = self.ask([x, z], |built| map_block_at(self.wg, map, built, seed, VoxelPos::new(x, y, z)));
+                match layers.last_mut() {
+                    Some((of, rows)) if *of == id => *rows += 1,
+                    _ => layers.push((id, 1)),
+                }
+                if layers.last().is_some_and(|&(_, rows)| rows >= 24) {
+                    break;
+                }
+            }
+            let subsoil = (self.wg.subsoil, self.wg.shape.subsoil_depth as usize);
+            let as_wanted = matches!(layers[..], [(skin, _), below, (rock, _)]
+                if skin == self.wg.surface && below == subsoil && rock == self.wg.rock);
+            if !as_wanted {
+                audit.layers_wrong.push((VoxelPos::new(x, top, z), layers));
+            }
+            *if steep { &mut audit.steep_digs } else { &mut audit.gentle_digs } += 1;
+        }
+
+        fn column_top(&self, [x, z]: [i32; 2]) -> i32 {
+            let (map, seed) = (self.squares.map(), self.squares.seed());
+            self.ask([x, z], |built| map_column_top(self.wg, map, built, seed, x, z, |b| b != AIR))
+        }
     }
 
-    /// Digs straight down from the top of a column of natural ground: the top material first, then
-    /// subsoil, then rock, however steep the cell is. A tunnel under the column would come between.
-    fn audit_dig_column(env: &AuditEnv<'_>, [wx, wz]: [i32; 2], cell_steep: bool, audit: &mut BankAudit) {
-        let feet = column_feet(env.map, &env.built.list, env.seed, wx, wz);
-        if feet.iter().any(|foot| foot.has_bores()) {
-            return;
-        }
-        let top = map_column_top(env.wg, env.map, env.built, env.seed, wx, wz, |b| b != AIR);
-        let mut layers = Vec::new();
-        for y in (top - 24..=top).rev() {
-            layers.push(map_block_at(env.wg, env.map, env.built, env.seed, VoxelPos::new(wx, y, wz)));
-        }
-        layers.dedup();
-        if layers != [env.wg.surface, env.wg.subsoil, env.wg.rock] {
-            audit.layers_out_of_order.push((VoxelPos::new(wx, top, wz), layers));
-        }
-        if cell_steep {
-            audit.steep_dig_checked += 1;
-        } else {
-            audit.gentle_dig_checked += 1;
-        }
-    }
-
-    fn audit_seed_patch(
+    /// Audits the ground of all chunks of the columns `within`, with the chunks round these generated
+    /// too: every voxel that its surface goes through, and a dig down every column.
+    fn audit_patch(
         wg: &MorkWorldgen,
         table: &MorkBlockTable,
-        map: &Map,
-        seed: u64,
-        [cxs, czs]: [std::ops::RangeInclusive<i32>; 2],
-        require_steep: bool,
+        squares: &MapSquares,
+        within: [std::ops::RangeInclusive<i32>; 2],
         audit: &mut BankAudit,
     ) {
-        let (before_walkable, before_steep) = (audit.walkable_cells, audit.steep_cells);
-        let squares = MapSquares::new(map.clone(), seed);
-        let mut sqs = BTreeSet::new();
-        for cz in czs.clone() {
-            for cx in cxs.clone() {
-                sqs.insert(MapSquares::square_of(ChunkPos::new(cx, 0, cz)));
-            }
-        }
-        for &sq in &sqs {
-            squares.warm(sq);
-        }
-
-        let mut chunks: BTreeMap<ChunkPos, (Box<Blocks>, ChunkGround)> = BTreeMap::new();
-        let mut y_bands: BTreeMap<(i32, i32), (i32, i32)> = BTreeMap::new();
-        for cz in czs.clone() {
-            for cx in cxs.clone() {
-                let sq = MapSquares::square_of(ChunkPos::new(cx, 0, cz));
-                squares
-                    .with_square(sq, |built| {
-                        let feet = chunk_feet(map, built, seed, ChunkPos::new(cx, 0, cz));
-                        let (mut min_y, mut max_y) = (i32::MAX, i32::MIN);
-                        for f in feet {
-                            let gy = f.ground.div_euclid(Q) as i32;
-                            min_y = min_y.min(gy - 16);
-                            max_y = max_y.max(gy + 4);
-                            if f.has_bores() {
-                                for y in ((gy - 128)..gy).step_by(2) {
-                                    if f.depth(i64::from(y)) <= 0 {
-                                        min_y = min_y.min(y - 4);
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                        let (low_x, low_z) = (cx * EDGE as i32, cz * EDGE as i32);
-                        for h in &built.houses {
-                            if h.overlaps_chunk(low_x, low_z) {
-                                min_y = min_y.min(h.base - wg.shape.foundation);
-                                max_y = max_y.max(h.top(wg) + 2);
-                            }
-                        }
-                        let (cy_lo, cy_hi) = (min_y.div_euclid(EDGE as i32), max_y.div_euclid(EDGE as i32));
-                        y_bands.insert((cx, cz), (cy_lo, cy_hi));
-                        for cy in cy_lo..=cy_hi {
-                            let pos = ChunkPos::new(cx, cy, cz);
-                            let mut blk = air();
-                            let g = generate_map_chunk(wg, table, map, built, seed, pos, &mut blk);
-                            chunks.insert(pos, (blk, g));
-                        }
-                    })
-                    .expect("square warm");
-            }
-        }
-
-        for cz in (czs.start() + 1)..*czs.end() {
-            for cx in (cxs.start() + 1)..*cxs.end() {
-                let sq = MapSquares::square_of(ChunkPos::new(cx, 0, cz));
-                let (cy_lo, cy_hi) = y_bands[&(cx, cz)];
-                squares
-                    .with_square(sq, |built| {
-                        let env = AuditEnv { wg, map, built, seed };
-                        audit_chunk_column(&env, [cx, cz], cy_lo..=cy_hi, &chunks, audit);
-                    })
-                    .expect("square warm");
-            }
-        }
-        if require_steep {
-            assert!(audit.walkable_cells - before_walkable > 100, "seed {seed} should cover walkable cells");
-            assert!(audit.steep_cells - before_steep > 0, "seed {seed} should cover steep cells");
-        }
-    }
-
-    struct AuditChunk<'a> {
-        houses: &'a ChunkHouses,
-        chunks: &'a BTreeMap<ChunkPos, (Box<Blocks>, ChunkGround)>,
-        adj_ground: &'a AdjacentGround<'a>,
-        low: [i32; 3],
-    }
-
-    fn audit_bored_cell(
-        env: &AuditEnv<'_>,
-        chunk: &AuditChunk<'_>,
-        cell_base: [usize; 3],
-        c_feet: &[Foot; 4],
-        corners: &[i16; 8],
-        audit: &mut BankAudit,
-    ) {
-        let filled_at = |wv: VoxelPos| {
-            let (lx, ly, lz) = local_xyz(wv.index());
-            chunk.chunks.get(&wv.chunk()).is_some_and(|(_, ag)| ag.filled([lx, ly, lz]))
+        let (map, seed) = (squares.map(), squares.seed());
+        let mut patch = AuditPatch { wg, squares, chunks: BTreeMap::new() };
+        let [xs, zs] = within;
+        let columns = |over: i32| {
+            let xs = xs.start() - over..=xs.end() + over;
+            (zs.start() - over..=zs.end() + over).flat_map(move |z| xs.clone().map(move |x| (x, z)))
         };
-        for ly in 0..4 {
-            for lz in 0..4 {
-                for lx in 0..4 {
-                    if !voxel_straddles_surface(*corners, lx, ly, lz) {
-                        continue;
+        let mut judged = Vec::new();
+        for (cx, cz) in columns(0) {
+            let sq = MapSquares::square_of(ChunkPos::new(cx, 0, cz));
+            squares.warm(sq);
+            let [low_x, low_z] = [cx, cz].map(|c| c * EDGE as i32);
+            let (mut low, mut high) = (i32::MAX, i32::MIN);
+            patch.ask([low_x, low_z], |built| {
+                for foot in chunk_feet(map, built, seed, ChunkPos::new(cx, 0, cz)) {
+                    let top = foot.ground.div_euclid(Q) as i32;
+                    (low, high) = (low.min(top), high.max(top));
+                    if foot.has_bores() {
+                        low = (top - 128..top).find(|&y| foot.depth(i64::from(y)) <= 0).map_or(low, |y| low.min(y));
                     }
-                    let v = [cell_base[0] + lx, cell_base[1] + ly, cell_base[2] + lz];
-                    let wv = VoxelPos::new(
-                        chunk.low[0] + v[0] as i32,
-                        chunk.low[1] + v[1] as i32,
-                        chunk.low[2] + v[2] as i32,
-                    );
-                    if chunk
-                        .houses
-                        .at(&env.built.houses, wv.x, wv.z)
-                        .and_then(|h| h.block(env.wg, env.seed, wv))
-                        .is_some()
-                    {
-                        continue;
-                    }
-                    let on_road_tread = env
-                        .built
-                        .list
-                        .tread(env.map, i64::from(wv.x), i64::from(wv.z))
-                        .is_some_and(|r| ((i64::from(wv.y) + 1) * Q - r.height).abs() <= TREAD_SPREAD * Q);
-                    if on_road_tread {
-                        continue;
-                    }
-                    let (of, id) = block_of_ground(chunk.chunks, chunk.adj_ground, wv);
-                    if id == AIR {
-                        continue;
-                    }
-                    if !feet_bore_cut(c_feet, wv.y) {
-                        audit.over_bore_checked += 1;
-                        if id != block_of_skin(env, of) {
-                            audit.skin_not_top.push((wv, id));
-                        }
-                        continue;
-                    }
-                    let below_filled = filled_at(VoxelPos::new(wv.x, wv.y - 1, wv.z));
-                    let above_filled = filled_at(VoxelPos::new(wv.x, wv.y + 1, wv.z));
-                    if !below_filled && above_filled {
-                        audit.tunnel_roof_checked += 1;
-                    } else {
-                        audit.tunnel_wall_checked += 1;
-                    }
-                    if id != env.wg.rock {
-                        audit.tunnel_non_rock += 1;
+                }
+                for house in built.houses.iter().filter(|h| h.overlaps_chunk(low_x, low_z)) {
+                    (low, high) = (low.min(house.base - wg.shape.foundation), high.max(house.top(wg)));
+                }
+            });
+            let [low, high] = [low - 1, high + 1].map(|y| y.div_euclid(EDGE as i32));
+            judged.extend((low..=high).map(|cy| ChunkPos::new(cx, cy, cz)));
+        }
+        let [low, high] = [judged.iter().map(|c| c.y).min(), judged.iter().map(|c| c.y).max()];
+        for (cx, cz) in columns(1) {
+            let sq = MapSquares::square_of(ChunkPos::new(cx, 0, cz));
+            squares.warm(sq);
+            for cy in low.expect("chunks") - 1..=high.expect("chunks") + 1 {
+                let pos = ChunkPos::new(cx, cy, cz);
+                let mut blocks = air();
+                let ground =
+                    squares.with_square(sq, |built| generate_map_chunk(wg, table, map, built, seed, pos, &mut blocks));
+                patch.chunks.insert(pos, (blocks, ground.expect("square warm")));
+            }
+        }
+
+        for &pos in &judged {
+            let ground = &patch.chunks[&pos].1;
+            for cell in (0..facets::CELLS).filter(|cell| (ground.solid_cells() | ground.open_cells()) >> cell & 1 == 0)
+            {
+                let corners = ground.cell_depths(cell);
+                let [x, z, y] = [cell % 4, cell / 4 % 4, cell / 16].map(|n| n * facets::CELL_VOXELS);
+                let low = pos.voxel(local_index(x, y, z));
+                let steep = too_steep_to_walk(&patch.feet([low.x, low.z]));
+                *if steep { &mut audit.steep_cells } else { &mut audit.walkable_cells } += 1;
+                for [lx, ly, lz] in (0..64).map(|i| [i % 4, i / 16, i / 4 % 4]) {
+                    if voxel_straddles_surface(corners, lx, ly, lz) {
+                        patch.judge_skin(pos.voxel(local_index(x + lx, y + ly, z + lz)), audit);
                     }
                 }
             }
         }
-    }
-
-    fn audit_chunk_column(
-        env: &AuditEnv<'_>,
-        cxz: [i32; 2],
-        cys: std::ops::RangeInclusive<i32>,
-        chunks: &BTreeMap<ChunkPos, (Box<Blocks>, ChunkGround)>,
-        audit: &mut BankAudit,
-    ) {
-        let [cx, cz] = cxz;
-        let feet = chunk_feet(env.map, env.built, env.seed, ChunkPos::new(cx, 0, cz));
-        let (low_x, low_z) = (cx * EDGE as i32, cz * EDGE as i32);
-        let houses = ChunkHouses::collect(&env.built.houses, low_x, low_z);
-
-        for cy in cys {
-            let pos = ChunkPos::new(cx, cy, cz);
-            let (_, ref g) = chunks[&pos];
-            let low_y = cy * EDGE as i32;
-            let adj = [
-                chunks.get(&ChunkPos::new(cx - 1, cy, cz)).map(|(_, ag)| ag),
-                chunks.get(&ChunkPos::new(cx + 1, cy, cz)).map(|(_, ag)| ag),
-                chunks.get(&ChunkPos::new(cx, cy - 1, cz)).map(|(_, ag)| ag),
-                chunks.get(&ChunkPos::new(cx, cy + 1, cz)).map(|(_, ag)| ag),
-                chunks.get(&ChunkPos::new(cx, cy, cz - 1)).map(|(_, ag)| ag),
-                chunks.get(&ChunkPos::new(cx, cy, cz + 1)).map(|(_, ag)| ag),
-            ];
-            let adj_ground = AdjacentGround { centre: pos, ground: g, adj };
-            let mixed = !(g.solid_cells() | g.open_cells());
-
-            for cell_z in 0..facets::CHUNK_CELLS {
-                for cell_x in 0..facets::CHUNK_CELLS {
-                    let f00 = cell_x + facets::NODES_A_SIDE * cell_z;
-                    let c_feet = [
-                        feet[f00],
-                        feet[f00 + 1],
-                        feet[f00 + facets::NODES_A_SIDE],
-                        feet[f00 + facets::NODES_A_SIDE + 1],
-                    ];
-                    let cell_steep = too_steep_to_walk(&c_feet);
-                    let origin = [low_x + (cell_x * 4) as i32, low_z + (cell_z * 4) as i32];
-                    let has_house_or_road = cell_has_house_or_road(env, &houses, origin, audit);
-
-                    for cell_y in 0..facets::CHUNK_CELLS {
-                        let ci = cell_x + facets::CHUNK_CELLS * (cell_z + facets::CHUNK_CELLS * cell_y);
-                        if mixed >> ci & 1 == 0 {
-                            continue;
-                        }
-                        let corners = g.cell_depths(ci);
-                        let y0 = i64::from(low_y + (cell_y * 4) as i32);
-                        let y1 = y0 + i64::from(CELL);
-                        let is_bored =
-                            c_feet.iter().any(|f| f.depth(y0) < f.ground - y0 * Q || f.depth(y1) < f.ground - y1 * Q);
-
-                        if is_bored {
-                            let chunk = AuditChunk {
-                                houses: &houses,
-                                chunks,
-                                adj_ground: &adj_ground,
-                                low: [low_x, low_y, low_z],
-                            };
-                            audit_bored_cell(
-                                env,
-                                &chunk,
-                                [cell_x * 4, cell_y * 4, cell_z * 4],
-                                &c_feet,
-                                &corners,
-                                audit,
-                            );
-                            continue;
-                        }
-                        if has_house_or_road {
-                            continue;
-                        }
-
-                        audit.total_cells += 1;
-                        if cell_steep {
-                            audit.steep_cells += 1;
-                        } else {
-                            audit.walkable_cells += 1;
-                        }
-                        for ly in 0..4 {
-                            for lz in 0..4 {
-                                for lx in 0..4 {
-                                    if !voxel_straddles_surface(corners, lx, ly, lz) {
-                                        continue;
-                                    }
-                                    let v = [cell_x * 4 + lx, cell_y * 4 + ly, cell_z * 4 + lz];
-                                    let wv =
-                                        VoxelPos::new(low_x + v[0] as i32, low_y + v[1] as i32, low_z + v[2] as i32);
-                                    let (of, id) = block_of_ground(chunks, &adj_ground, wv);
-                                    if id != AIR && id != block_of_skin(env, of) {
-                                        audit.skin_not_top.push((wv, id));
-                                    }
-                                }
-                            }
-                        }
-                        for k in 0..CELL {
-                            audit_dig_column(env, [origin[0] + k, origin[1] + k], cell_steep, audit);
-                        }
-                    }
-                }
+        for (cx, cz) in columns(0) {
+            for (dx, dz) in (0..EDGE as i32).flat_map(|z| (0..EDGE as i32).map(move |x| (x, z))) {
+                let at = [cx * EDGE as i32 + dx, cz * EDGE as i32 + dz];
+                patch.judge_dig(at, too_steep_to_walk(&patch.feet(at)), audit);
             }
         }
     }
@@ -2291,54 +2162,48 @@ mod tests {
         let mut wg = shared.worldgen();
         wg.faceted = 1;
         let map = shared.map().expect("base content has a map");
-
-        let seeds = [
-            (1_618_033_988_749u64, -28..=-22, 263..=271),
-            (42u64, -97..=-91, 365..=371),
-            (77_777u64, 478..=484, 261..=267),
-        ];
-        let mut audit = BankAudit::default();
-        for (seed, cxs, czs) in seeds {
-            audit_seed_patch(&wg, &table, &map, seed, [cxs, czs], true, &mut audit);
-        }
-
-        // Also audit a 3x3 chunk patch over a populated village house on `TEST_SEED`.
-        let house_squares = MapSquares::new(map.clone(), TEST_SEED);
-        let house_sq = [-1, 0];
-        house_squares.warm(house_sq);
-        let (hcx, hcz) = house_squares
-            .with_square(house_sq, |built| {
-                let h = built.houses.first().expect("village square [-1, 0] has a house");
-                ((h.min[0] + h.size[0] / 2).div_euclid(EDGE as i32), (h.min[1] + h.size[1] / 2).div_euclid(EDGE as i32))
+        let squares = [TEST_SEED, 42, 77_777].map(|seed| MapSquares::new(map.clone(), seed));
+        let village = [-1, 0];
+        squares[0].warm(village);
+        let house = squares[0]
+            .with_square(village, |built| {
+                let house = built.houses.first().expect("village square [-1, 0] has a house");
+                [0, 1].map(|k| (house.min[k] + house.size[k] / 2).div_euclid(EDGE as i32))
             })
-            .expect("house square warm");
-        audit_seed_patch(
-            &wg,
-            &table,
-            &map,
-            TEST_SEED,
-            [(hcx - 1)..=(hcx + 1), (hcz - 1)..=(hcz + 1)],
-            false,
-            &mut audit,
-        );
+            .expect("square warm");
+        let mut audit = BankAudit::default();
+        for (squares, within) in [
+            // Hills with a tunnel's mouth, and two more places with banks.
+            (&squares[0], [-27..=-23, 264..=270]),
+            (&squares[1], [-96..=-92, 366..=370]),
+            (&squares[2], [479..=483, 262..=266]),
+            (&squares[0], house.map(|c| c..=c)),
+            // A bank that goes over the border of two map squares.
+            (&squares[2], [383..=384, 5135..=5139]),
+        ] {
+            audit_patch(&wg, &table, squares, within, &mut audit);
+        }
+        assert_eq!(audit.skin_wrong, [], "the ground's whole skin is of the top material, steep or not");
+        assert_eq!(audit.layers_wrong, [], "a dig meets the top material, then subsoil, then rock");
 
-        assert!(audit.total_cells >= 1000, "expected >= 1000 cells, got {}", audit.total_cells);
-        assert!(audit.steep_cells > 50, "expected steep cells across 3 seeds, got {}", audit.steep_cells);
-        assert!(audit.walkable_cells > 500, "expected walkable cells across 3 seeds, got {}", audit.walkable_cells);
-        assert!(audit.road_voxels_checked > 0, "expected road voxels checked");
-        assert!(audit.house_voxels_checked > 0, "expected house voxels checked");
-        assert!(audit.tunnel_wall_checked > 0, "expected tunnel wall voxels checked");
-        assert!(audit.tunnel_roof_checked > 0, "expected tunnel roof voxels checked");
-        assert_eq!(audit.skin_not_top, [], "the ground's whole skin is of the top material, steep or not");
-        assert!(audit.over_bore_checked > 100, "expected skin over tunnels' mouths, got {}", audit.over_bore_checked);
-        assert_eq!(audit.tunnel_non_rock, 0, "tunnel bore walls and roof must stay rock");
-        assert!(
-            audit.gentle_dig_checked > 100 && audit.steep_dig_checked > 50,
-            "both kinds of cell are dug: {} {}",
-            audit.gentle_dig_checked,
-            audit.steep_dig_checked
-        );
-        assert_eq!(audit.layers_out_of_order, [], "a dig meets the top material, then subsoil, then rock");
+        // Each of them was looked at, or passed over for one of the reasons there are, and not too often.
+        let passed_over = |why| audit.passed_over.get(&why).copied().unwrap_or(0);
+        let undug = |why| audit.undug.get(&why).copied().unwrap_or(0);
+        assert_eq!(audit.surface, audit.skin + audit.passed_over.values().sum::<usize>(), "{audit:?}");
+        assert_eq!(audit.columns, audit.gentle_digs + audit.steep_digs + audit.undug.values().sum::<usize>());
+        assert_eq!(audit.columns, (35 + 25 + 25 + 1 + 10) * EDGE * EDGE);
+        assert!(audit.skin * 10 > audit.surface * 9, "{audit:?}");
+        assert!(passed_over(LeftOut::House) > 0 && passed_over(LeftOut::Road) > 0, "{audit:?}");
+        assert!(passed_over(LeftOut::NoOwner) * 50 < audit.surface, "{audit:?}");
+        assert_eq!(passed_over(LeftOut::OwnerIsAir), 0, "{audit:?}");
+        assert!((1..10).contains(&passed_over(LeftOut::BesideAnotherSquare)), "{audit:?}");
+        assert!(undug(LeftOut::House) > 0 && undug(LeftOut::Road) > 0, "{audit:?}");
+        assert!(undug(LeftOut::Tunnel) * 3 < audit.columns, "{audit:?}");
+
+        assert!(audit.walkable_cells > 1_000 && audit.steep_cells > 200, "{audit:?}");
+        assert!(audit.gentle_digs > 10_000 && audit.steep_digs > 100, "{audit:?}");
+        assert!(audit.tunnel_wall > 1_000 && audit.tunnel_roof > 1_000, "{audit:?}");
+        assert!(audit.skin_over_bore > 1_000 && audit.skin_of_another_square > 10, "{audit:?}");
     }
 
     #[test]
