@@ -39,9 +39,9 @@ Out:
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-DESIGN.md is written and goes to a review. Building waits for the slices it rests on.
+Designed and reviewed (2026-12-27): ten findings, all taken, and the fixes verified. What a mark keeps was re-cut in
+slice/word-of-mouth on the way, and the last look found it sound. Built after slice/reasons and slice/word-of-mouth, once
+milestone/horde is finished. DESIGN.md's steps come in their order.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
