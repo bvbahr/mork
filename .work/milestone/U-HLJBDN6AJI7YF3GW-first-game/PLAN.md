@@ -102,12 +102,12 @@ A unit of its own: U-PCOMCY4KH5WJACH2, with its criteria, design and steps.
 
 ## 7. spots: places in buildings that rules can name [2]
 
-Goal: a building's plan says where the bed, the counter and the board are, and which cells are a room.
+Goal: content says over a building's plan where the bed, the counter and the board are, and which cells are a room.
 
 Done when:
 - Every spot of every plan can be reached on foot from outside, both ways, by the check that already walks the plans.
-- A spot's name is the same after a restart, on every platform, and whichever square is asked for first. A generator
-  that lists a square's buildings in another order fails the test that pins its version.
+- A spot's name is the same after a restart, on every platform, and whichever square is asked for first. A save
+  under which a named house stands elsewhere is refused.
 - A plan with two spots on one cell, a spot nobody can stand at or a room with a gap is refused at load by name.
 - A save made before a hand-placed spot was moved, renamed or taken away is refused, and one made before its hours were
   changed isn't.
@@ -115,12 +115,10 @@ Done when:
   several roads and up to a door. A person walks it, and one out of sight takes as long for it, within the slice's
   bounds. The trips out of sight ask for no square of the map.
 
-Steps: agreed with the lead of slice/buildings first: spots and rooms in the plans' format, which needs the format and
-not the new look. The roads as lines come from the ground's map and the way to a door from slice/buildings (agreed with
-mork-core-2 on 2026-12-26 for the roads). The map gives one road's course, heights and length, and the way over several
-is this slice's. A design of its own for the ways: how many pairs, what they cost at load, and what it weighs against.
-It is measured once the roads have their bends and wider spacing. For the reckoning: a square built to the map's caps
-took up to 48.8 ms on the reference machine (task/map-squares).
+Steps: slice/spots has its own DESIGN.md. Spots and rooms stay out of the plans' format, and the way from a house's front
+to the road is this slice's (agreed with the lead of slice/buildings on 2026-12-27). The roads as lines come from the
+ground's map (agreed with mork-core-2 on 2026-12-26), which gives one road's course, heights and length. It is measured
+once the roads have their bends and wider spacing.
 
 ## 8. first-step: the first version's size on the new ground [1, 3]
 

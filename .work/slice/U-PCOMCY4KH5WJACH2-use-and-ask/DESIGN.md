@@ -194,7 +194,14 @@ A step or a stop of an errand has `leaves`: a kind of thing at that spot, and th
 when it ends. Nobody can build at a thing's voxel. A build there is refused as a new `Denied`, which the client can
 predict, as the block says that it `opens` or is `fixed`.
 
-Slice 7 has things that are no single block. Then the look is a number that says more than a block, and the row stays.
+A thing that is no single block comes with the vehicles. Then the look is a number that says more than a block, and the
+row stays.
+
+**Block ids are scarce.** There are 63 for everything, the shipped packs use 16, and what is planned for roofs, doors
+and posts takes about as many again (the lead of slice/buildings, 2026-12-27). A look that has a direction takes four.
+So the first game keeps to 16 ids for all its things' looks together, and gives none a direction: by a first count a
+chest, a bed, a counter and a well with one look each, a board, a shelf, a stove, a workbench and a wreck with two,
+which is 14. Whoever needs more tells that lead first.
 
 ## On the client
 

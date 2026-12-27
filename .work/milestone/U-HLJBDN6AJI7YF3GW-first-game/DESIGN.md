@@ -269,24 +269,20 @@ taking.
 - A **spot** is where a thing is done: a bed, a counter, a board. It is written in a building's plan, or placed by
   content in a hand-built course.
 - A **room** is what a door can lock. A plan says which cells are one, or content does for a hand-built course.
-- **Their names.** In a plan: the map's square, the building in it, and the spot or room in its plan. A place's square
-  never moves, and what a square holds follows from the seed and the content (D-TE7AWNQDQ62GY3AB). A save brings its own
-  seeds, and is refused under another generator or another structure. How the building is named is settled when real
-  ones replace the stand-ins. Its place in the square's list will do if one test pins the whole list, houses of
-  settlements included, on one line with `WORLDGEN_VERSION`, which none does yet. Spot and room are given in the plan's
-  own cells, before it is turned, mirrored or stretched. By hand: content's key. Key and place are structure then, as
-  goods and claims hang on them.
+- **Their names** are content's keys. Content names the houses it needs, by place and plan, and the server finds them
+  from the seed. A spot in one is then `house.spot`, and is in all else what one placed by hand is. What a square holds
+  follows from the seed and the content (D-TE7AWNQDQ62GY3AB), a save brings its own seeds, and is refused under another
+  generator or another structure. It also keeps where each named house was found. Key and place are structure, as goods
+  and claims hang on them. slice/spots has the rest.
 
-On main there are no plans yet, so the first slices use only spots and rooms placed by hand. The type has both forms
-from the start.
+On main there are no plans yet, so the first slices use only spots and rooms placed by hand.
 
 **Ways.** A trip follows a way: a line with its length. The map gives its roads only for squares that are held, and only
-actors with a body ask for squares. A person out of sight has none. So the way between two places is worked out once
-when the world is loaded, for each pair that content's days and jobs can ask for, and kept beside the tables without
-being saved, as it follows from seed and content. Then a trip out of sight reads no square, and how many there are at
-once doesn't matter. Whether a way can be walked is looked at ahead as well, along the whole of it, and kept with it.
-Nobody has measured what this costs at load. Slice 7's
-design does, and holds it against ways asked for when a trip begins.
+actors with a body ask for squares. A person out of sight has none. So the ways between all spots are worked out once
+when the world is loaded, as a net, and kept beside the tables without being saved, as it follows from seed and content.
+Then a trip out of sight reads no square, and how many there are at once doesn't matter. Whether a way can be walked is
+looked at ahead as well, along the whole of it, and kept with it. slice/spots reckons what this costs at load, some
+1.5 s that nobody has measured yet, and holds it against ways asked for when a trip begins.
 
 **Barred for some.** A thing that lies across a way can bar it for those content names, such as whoever comes on wheels.
 Who knows of it, by a word or from being held there, sets out by the shortest way without that piece. That one is worked

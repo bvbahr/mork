@@ -74,7 +74,7 @@ can be barred.
    an empty list of days, two steps at one hour of one day, more than 16 on one day, and a role without a step.
 
 At one moment the first comes before the second. A call takes the hours after `from_ms` and up to `to_ms`, so none
-is taken twice or left out between two calls. A way is at least a metre long and a day has at most 16 steps,
+is taken twice or left out between two calls. A way is at least half a metre long and a day has at most 16 steps,
 so the events come to an end. As long as the ways stay as they are, how often the step is called makes no difference: a
 tick calls it for its own time, and a run of thirty days once an hour with ways that are all free. The milestone's long
 runs stand on that.
@@ -100,7 +100,7 @@ against the clock instead.
 ## Ways
 
 Content draws a way between two spots as up to 64 points, each with x, y and z in metres. It is walked in both
-directions. Its length is the sum of its parts, measured across and not up. The loader refuses a way shorter than a
+directions. Its length is the sum of its parts, measured across and not up. The loader refuses a way shorter than half a
 metre and a person two of whose day's spots have no ways between them. The next way from any spot to any other is worked
 out at load: the shortest, and by the order of keys among equals.
 
@@ -321,8 +321,8 @@ After the players' steps and before the hordes':
 3. bodies come out and fold, by where the seated players' actors stand now, and each takes its place
 
 A client is told at the end of the same tick. What the desk and the players changed in this tick is looked at by then.
-What mobs break later in the tick is looked at in the next one. Whatever puts mobs into the world before the joins has to
-refuse while a seat is held for a player (D-G7T6KRHCL4YTRXLC). Bodies come out after the joins, and into slots nobody
+What mobs break later in the tick is looked at in the next one. Whatever puts mobs into the world before the joins has
+to refuse while a seat is held for a player (D-G7T6KRHCL4YTRXLC). Bodies come out after the joins, and into slots nobody
 else gets, so that rule asks nothing of them.
 
 ## The desk, the figures and the demo
