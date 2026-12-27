@@ -37,7 +37,7 @@ Out:
 
 ## Next
 Built, reviewed and in task/building-plans; the design is squares-on-new-ground.md among the shelf's briefs. What is left, before the new ground goes to main:
-1. The suite's time (Evidence): this unit makes its lead's dear tests cheaper, the exhaustive step and ray tests of `movement/facets` first, each still seen red with its fault put back; the looks' lead does the ground's own. Which tests is in `new-ground/before-main.md` on the shelf. Starts when one of this lead's two slots is free.
+1. The suite's time (Evidence): this unit makes its lead's dear tests cheaper, the hunters', the joins' and the map's layers', each still seen red with its fault put back; the step and ray tests of `movement/facets` are made cheaper in task/roof-shape (edb45115f), so nothing else there is touched before that is in; the looks' lead does the ground's own. Which tests is in `new-ground/before-main.md` on the shelf. Starts when one of this lead's two slots is free.
 2. A counted run on the last state of the new ground. Then the unit closes with the new ground's merge.
 
 ## Evidence
