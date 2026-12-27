@@ -6481,7 +6481,7 @@ mod tests {
             freed += 1;
             step(&mut sim, freed);
         }
-        assert_eq!(answer(&shared.gates[0]), Poll::Pending, "the stranger waits for the seat");
+        assert_eq!(answer(&shared.gates[0]), Poll::Pending, "the stranger waits for the actor slot's hold");
 
         for tick in freed + 1..=freed + hold {
             step(&mut sim, tick);

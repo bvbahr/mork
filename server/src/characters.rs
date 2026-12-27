@@ -63,7 +63,8 @@ impl Character {
 }
 
 /// Where a character is in the table. A character no seat plays may be replaced, and its place
-/// given to another player's, so an id is held only by the seat that plays it.
+/// given to another player's, unless it is held for its player (`Claim::Held`). An id is kept
+/// only by the seat that plays it: a held seat finds its player's by the fingerprint.
 pub(crate) type CharacterId = usize;
 
 /// The seat that plays a character, and the tick it took the character up at.

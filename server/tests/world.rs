@@ -2914,83 +2914,81 @@ mod scenario {
 
     #[test]
     fn edge_distance_judge_holds_each_links_bound_and_min_seen() {
-        use world::hordes::judge_edge_distances;
+        use world::hordes::{EDGE_CLEAN, EDGE_IMPAIRED, Sighting, judge_edge_distances};
         let min_seen = world::hordes::EDGE_MIN_SEEN;
-        let bound = world::hordes::EDGE_MIN_DISTANCE_M;
-        let impaired = world::hordes::EDGE_MIN_DISTANCE_IMPAIRED_M;
+        // Each zombie on a tick of its own, then those `near` sets apart on the ticks they name.
+        let flight = |near: &[(u64, f32)]| -> Vec<Sighting> {
+            let far = (near.len()..min_seen).map(|tick| Sighting { tick: 1_000 + tick as u64, distance_m: 95.0 });
+            near.iter().map(|&(tick, distance_m)| Sighting { tick, distance_m }).chain(far).collect()
+        };
+        let judge = |sightings: &[Sighting], bound, skipped| {
+            let mut checks = Checks::of_measured_run();
+            let verdict = judge_edge_distances("edge", sightings, bound, min_seen, skipped, &mut checks);
+            (verdict, checks.failed().to_vec())
+        };
 
-        let exact = vec![bound; min_seen];
-        for server_skipped in [0, 2] {
-            let mut ok = Checks::of_measured_run();
-            let verdict = judge_edge_distances("edge.ok", &exact, bound, min_seen, server_skipped, &mut ok);
-            assert_eq!((verdict.seen, verdict.under_limit), (min_seen, 0));
-            assert!(verdict.min_m.is_some_and(|m| (m - bound).abs() < 1e-6));
-            assert!(ok.failed().is_empty(), "{:?}", ok.failed());
+        for (bound, skipped) in [(EDGE_CLEAN, 0), (EDGE_CLEAN, 2), (EDGE_IMPAIRED, 0)] {
+            let exact = flight(&[(1, world::hordes::EDGE_MIN_DISTANCE_M)]);
+            let (verdict, failed) = judge(&exact, bound, skipped);
+            assert_eq!((verdict.seen, verdict.under_limit, verdict.near_ticks), (min_seen, 0, 0));
+            assert!(verdict.min_m.is_some_and(|m| (m - 91.0).abs() < 1e-6));
+            assert!(failed.is_empty(), "{failed:?}");
         }
 
-        let mut too_few = Checks::of_measured_run();
-        judge_edge_distances("edge.few", &exact[..min_seen - 1], bound, min_seen, 0, &mut too_few);
-        assert_eq!(too_few.failed().len(), 1);
+        let (_, failed) = judge(&flight(&[])[1..], EDGE_CLEAN, 0);
+        assert_eq!(failed.len(), 1, "{failed:?}");
 
-        // 89 m is under the clean link's bound and over the impaired one's, which 87.9 m is under.
-        let mut outlier = vec![95.0; min_seen];
-        outlier[0] = 89.0;
-        let mut under = Checks::of_measured_run();
-        let verdict = judge_edge_distances("hordes.edge.clean", &outlier, bound, min_seen, 0, &mut under);
-        assert_eq!((verdict.under_limit, under.failed().len()), (1, 1));
-        let msg = &under.failed()[0];
-        assert!(msg.contains("under 91 m (nearest 89.00 m)") && !msg.contains("skipped"), "{msg:?}");
-        let mut over = Checks::of_measured_run();
-        let verdict = judge_edge_distances("hordes.edge.rtt100", &outlier, impaired, min_seen, 0, &mut over);
-        assert_eq!((verdict.under_limit, over.failed().len()), (0, 0), "{:?}", over.failed());
-        let mut near = vec![95.0; min_seen];
-        near[0] = 87.9;
-        let mut under_impaired = Checks::of_measured_run();
-        let verdict = judge_edge_distances("hordes.edge.rtt100", &near, impaired, min_seen, 0, &mut under_impaired);
-        assert_eq!((verdict.under_limit, under_impaired.failed().len()), (1, 1));
-        let msg = &under_impaired.failed()[0];
-        assert!(msg.contains("under 88 m (nearest 87.90 m)"), "{msg:?}");
-        outlier[1] = 90.0;
-        let mut skipped = Checks::of_measured_run();
-        let verdict = judge_edge_distances("edge.skip_two", &outlier, bound, min_seen, 2, &mut skipped);
-        assert_eq!((verdict.under_limit, skipped.failed().len()), (2, 1));
-        let msg = &skipped.failed()[0];
+        // Two ticks with several zombies each, down to the impaired link's bound, are what loss may add.
+        let two = [(1, 89.0), (1, 89.5), (1, 90.9), (2, 88.0), (2, 90.0)];
+        let (verdict, failed) = judge(&flight(&two), EDGE_IMPAIRED, 0);
+        assert_eq!((verdict.under_limit, verdict.near_ticks), (0, 2));
+        assert!(failed.is_empty(), "{failed:?}");
+        let (verdict, failed) = judge(&flight(&[(1, 89.0), (2, 89.0), (2, 89.0), (3, 90.0)]), EDGE_IMPAIRED, 0);
+        assert_eq!((verdict.under_limit, verdict.near_ticks, failed.len()), (0, 3, 1), "{failed:?}");
+        let msg = &failed[0];
+        assert!(msg.contains("4 zombies seen under 91 m on 3 ticks, more than the 2 allowed"), "{msg:?}");
+        assert!(msg.contains("89.00 m") && !msg.contains("skipped"), "{msg:?}");
+
+        let (verdict, failed) = judge(&flight(&[(1, 87.9)]), EDGE_IMPAIRED, 0);
+        assert_eq!((verdict.under_limit, verdict.near_ticks, failed.len()), (1, 0, 1), "{failed:?}");
+        assert!(failed[0].contains("under 88 m (nearest 87.90 m)"), "{failed:?}");
+
+        let (verdict, failed) = judge(&flight(&[(1, 89.0)]), EDGE_CLEAN, 0);
+        assert_eq!((verdict.under_limit, failed.len()), (1, 1), "{failed:?}");
+        assert!(failed[0].contains("under 91 m (nearest 89.00 m)") && !failed[0].contains("skipped"), "{failed:?}");
+        let (verdict, failed) = judge(&flight(&[(1, 89.0), (1, 90.0)]), EDGE_CLEAN, 2);
+        assert_eq!((verdict.under_limit, failed.len()), (2, 1), "{failed:?}");
+        let msg = &failed[0];
         assert!(msg.contains("2 zombies") && msg.contains("89.00 m") && msg.contains("skipped 2"), "{msg:?}");
 
-        let mut nan_case = vec![95.0; min_seen];
-        nan_case[0] = f32::NAN;
-        let mut nan_fail = Checks::of_measured_run();
-        let nan_verdict = judge_edge_distances("edge.nan", &nan_case, bound, min_seen, 0, &mut nan_fail);
-        assert_eq!((nan_verdict.under_limit, nan_fail.failed().len()), (1, 1));
-        assert!(nan_verdict.min_m.is_some_and(|m| (m - 95.0).abs() < 1e-6));
-        assert!(nan_fail.failed()[0].contains("non-finite"), "{:?}", nan_fail.failed());
+        for bound in [EDGE_CLEAN, EDGE_IMPAIRED] {
+            let (verdict, failed) = judge(&flight(&[(1, f32::NAN)]), bound, 0);
+            assert_eq!((verdict.under_limit, failed.len()), (1, 1), "{failed:?}");
+            assert!(verdict.min_m.is_some_and(|m| (m - 95.0).abs() < 1e-6));
+            assert!(failed[0].contains("non-finite"), "{failed:?}");
+        }
+        let all_nan: Vec<Sighting> = (0..min_seen).map(|_| Sighting { tick: 1, distance_m: f32::NAN }).collect();
+        let (verdict, failed) = judge(&all_nan, EDGE_CLEAN, 0);
+        assert_eq!((verdict.under_limit, verdict.min_m, failed.len()), (min_seen, None, 1));
+        assert!(failed[0].contains("non-finite"), "{failed:?}");
 
-        let all_nan = vec![f32::NAN; min_seen];
-        let mut all_nan_fail = Checks::of_measured_run();
-        let all_nan_verdict = judge_edge_distances("edge.all_nan", &all_nan, bound, min_seen, 0, &mut all_nan_fail);
-        assert_eq!((all_nan_verdict.under_limit, all_nan_verdict.min_m), (min_seen, None));
-        assert_eq!(all_nan_fail.failed().len(), 1);
-        assert!(all_nan_fail.failed()[0].contains("non-finite"), "{:?}", all_nan_fail.failed());
-
-        let mut neg_case = vec![95.0; min_seen];
-        neg_case[0] = -1.0;
-        let mut neg_fail = Checks::of_measured_run();
-        let neg_verdict = judge_edge_distances("edge.neg", &neg_case, bound, min_seen, 0, &mut neg_fail);
-        assert_eq!((neg_verdict.under_limit, neg_fail.failed().len()), (1, 1));
-        assert!(neg_verdict.min_m.is_some_and(|m| (m + 1.0).abs() < 1e-6));
+        let (verdict, failed) = judge(&flight(&[(1, -1.0)]), EDGE_CLEAN, 0);
+        assert_eq!((verdict.under_limit, failed.len()), (1, 1), "{failed:?}");
+        assert!(verdict.min_m.is_some_and(|m| (m + 1.0).abs() < 1e-6));
     }
 
     #[test]
     fn sight_tracker_counts_reappearances() {
         use world::hordes::SightTracker;
         let mut tracker = SightTracker::default();
-        tracker.observe(&[((7, 1), 95.0)]);
-        tracker.observe(&[((7, 1), 85.0)]);
-        tracker.observe(&[]);
-        tracker.observe(&[((7, 1), 80.0)]);
-        assert_eq!(tracker.sightings(), &[95.0, 80.0][..]);
+        tracker.observe(1, &[((7, 1), 95.0)]);
+        tracker.observe(2, &[((7, 1), 85.0)]);
+        tracker.observe(3, &[]);
+        tracker.observe(4, &[((7, 1), 80.0)]);
+        let sighted = |tick, distance_m| world::hordes::Sighting { tick, distance_m };
+        assert_eq!(tracker.sightings(), &[sighted(1, 95.0), sighted(4, 80.0)][..]);
         let mut checks = Checks::of_measured_run();
-        let bound = world::hordes::EDGE_MIN_DISTANCE_M;
+        let bound = world::hordes::EDGE_CLEAN;
         world::hordes::judge_edge_distances("reappear", tracker.sightings(), bound, 1, 0, &mut checks);
         assert_eq!(checks.failed().len(), 1, "{:?}", checks.failed());
     }

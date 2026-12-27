@@ -64,7 +64,9 @@ one source to two; for generated or shared definitions the check exercises the c
 | `content/sets/` and its TypeScript imports ↔ `tools/content/evaluate.mjs` ↔ `core/src/content/` | `scripts/check.sh` typechecks; `scripts/content.sh` compiles every set through `local.rs#validate_folder`; `tools/content/tests/{overlay,rules,sets}.rs` |
 | `core/src/content/{shared,local}.rs` ↔ content schemas and `core/src/identity.rs` | `content/mod.rs` doc tests, `content/shared/tests.rs`, `identity/tests.rs` structural sources, `tools/content/tests/identity.rs` |
 | `core/src/protocol.rs` ↔ `world/{codec,hash,sky,voxel}.rs`, `identity.rs`, shared schemas ↔ both peers | `protocol.rs` source, message and ALPN pins; `harness run client-test` joins and content fetch |
-| `assets/skelly-release.json` ↔ `content/shared/assets.ts` ↔ `tools/fixtures/reference.pin` | `tools/assets/tests/pin.rs`; CI `assets -- --remote` |
+| `assets/skelly-release.json` and `assets/figures.json` ↔ `content/shared/assets.ts` | `tools/assets/tests/pin.rs` |
+| `assets/skelly-release.json` ↔ `tools/fixtures/reference.pin` and the release's tag | `tools/assets/tests/pin.rs`; CI `assets -- --remote` |
+| `art/`, `tools/figures/` and `assets/ual.json` ↔ `assets/figures.json` | `tools/figures/bake.mjs`, run by `mise run assets`, refuses a bake whose bytes differ from the pin |
 | Asset packs and stamp ↔ `tools/harness/src/layout.rs` and `core/src/actors/` ↔ `tools/fixtures/` | `actors/stamp.rs` stamp-name test; `core/tests/{manifest,actor_conformance}.rs` |
 | `content/ui/types.luau` ↔ `client/src/ui_*.c` and scripts | `tools/harness/tests/checkout/view.rs`; `ui_test_main.c#test_types`; `scripts/ui-analyze.sh` |
 | `content/ui/base.luau` and `content/local/{declines,start_failures,client}.ts` ↔ `content/local/en.ts` | `core/src/content/player_text.rs` (`every_player_text_in_base_is_an_id_in_the_base_language`, `the_shipped_script_keeps_the_display_type_boundary`); `core/src/content/player_text/script.rs`; `client/tests/ui-rejects/*.luau` via `scripts/ui-analyze.sh` |
@@ -146,6 +148,11 @@ outside, today a skelly-assets release, is named by content and pinned by `asset
 so that a moved tag, a changed download or a content edit that outruns the pin is an error, not a
 surprise in play; a moved tag is caught by `fetch --remote`, which CI runs. Downloads are cached by
 digest (`tools/assets`), so a hit needs no network and one release never overwrites another's files.
+
+The figures mork makes itself are baked from `art/` and named by content in the same way.
+`assets/figures.json` pins what the bake gives, and `assets/ual.json` the two source files it takes its
+skeleton and clips from. These are held by their bytes alone: `fetch --remote` checks the tag of the
+skelly-assets release and not that of these sources.
 
 ## One reference machine
 

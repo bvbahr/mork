@@ -1,15 +1,16 @@
-//! The pinned skelly-assets release's manifest, read for what each actor kind is drawn as. A kind's
-//! model is named `<asset pack>/<name>` in content (D-X2RP3UPR2HQ62XAI); whether that name is a mob or a doll,
-//! and where its files lie in its asset pack, is the manifest's to say, so mork copies skelly-assets' layout
-//! nowhere but in `THINGS_INDEX`, which the manifest does not name. The asset tool looks every kind up
+//! The placed manifest, read for what each actor kind is drawn as. A kind's model is named
+//! `<asset pack>/<name>` in content (D-X2RP3UPR2HQ62XAI); whether that name is a mob, a doll or a standalone
+//! figure, and where its files lie in its asset pack, is the manifest's to say, so mork copies skelly-assets'
+//! layout nowhere but in `THINGS_INDEX`, which the manifest does not name. The asset tool looks every kind up
 //! here at fetch, and the core again at load from the copy the tool places beside the unpacked asset packs, so
 //! a wrong name fails before play and both find a model the one way.
 //!
-//! The placed copy is the release's manifest trimmed to the lists read here, and in them to the entries
-//! of the pinned asset packs (`trim`), megabytes to kilobytes, in the same shape. Only the fields the
-//! lookup reads are parsed, in skelly-assets' own names (but `pack`, which is read as `asset_pack`,
-//! mork's word for it); the manifest is the release's,
-//! pinned by its digest, so fields it adds are skipped rather than refused.
+//! Two kinds of supplier make up the placed copy (`merge`): the pinned skelly-assets release, whose manifest
+//! is trimmed to the lists read here and in them to the entries of the pinned asset packs (`trim`), megabytes
+//! to kilobytes; and the packs mork bakes from `art/`, each with a manifest of its own in the same shape,
+//! which may name only its own pack. Only the fields the lookup reads are parsed, in skelly-assets' own names
+//! (but `pack`, which is read as `asset_pack`, mork's word for it). Every supplier's manifest is pinned by its
+//! digest, so fields skelly-assets adds are skipped rather than refused.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
@@ -42,7 +43,7 @@ pub struct Manifest {
     pub motions: Vec<MotionsEntry>,
 }
 
-/// A model of the release. Paths are under its asset pack's folder.
+/// A model of the manifest. Paths are under its asset pack's folder.
 #[derive(Debug, Deserialize)]
 pub struct ModelEntry {
     pub id: String,
