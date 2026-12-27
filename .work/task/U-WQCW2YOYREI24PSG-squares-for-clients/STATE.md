@@ -28,7 +28,7 @@ Out:
 - The server decides, and nothing about the world follows from a worker's speed (D-276Z5EFVMZJ73CIW).
 
 ## Next
-Step 2, the server answers from the table (`briefs/squares-clients-server.md` on the shelf), once step 5c of task/squares-in-sim is in task/building-plans. Its branch then starts from there.
+Step 2, the server answers from the table (`briefs/squares-clients-server.md` on the shelf), is being built on the branch from 3e33d041d, the reviewed tip of task/squares-in-sim. Then its review, and the runs on the reference machine.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

@@ -32,13 +32,14 @@ Out:
 - After each step the readers not yet moved go on with the old store (the design's table in section 8).
 
 ## Next
-Step 5c (far mobs and hordes read the table, and the sim lets the old store go) runs by `briefs/squares-step5c.md` on the shelf. It owes, besides its design: a far mob's turn no longer waits on the old store (finding 3 of 5a's review, with a test at two speeds of the worker), and `far_turns::bench` and `herd_unfold::bench` run before and after. The branch goes into task/building-plans after 5c, not before. Placement that allocates in play is B-TWSXOT5KOSO4GAW2, owed before main.
+All steps are built, reviewed and checked: the branch stands at 3e33d041d. It goes into task/building-plans as soon as task/roof-shape's step 1c is there. Then what is left under Harvest, and the unit closes with the new ground's merge to main. Placement that allocates in play is B-TWSXOT5KOSO4GAW2, owed before main.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Step 4, 2026-12-27: 2483 tests of core and server, check and analysis pass at 99558f497; each test of the gate failed before its cure. The review found two high and two medium faults, the check closed three; the fourth was a promise about a second join of one player, which the step no longer makes (`briefs/squares-step4-review-astra.md`, `squares-step4-check-astra.md` on the shelf).
 - Step 5a (the start, placement and edits read the table), 2026-12-27: 2822 tests of core, server and capi, check and analysis pass at e392325b7. The review found two high and three medium faults. The check closed the three that were fixed; one is 5c's, one is B-TWSXOT5KOSO4GAW2 (`briefs/squares-step5a-review-astra.md` and `squares-step5a-check-astra.md` on the shelf, the second with the lead's ruling on a new finding).
 - Step 5b (loads read the table, and a dropped square takes its ground with it), 2026-12-27: 2833 tests of core, server and capi, check and analysis pass at 54600a7fa. The review found nothing to change at medium or above; its two low findings are fixed (`briefs/squares-step5b-review-astra.md` on the shelf, with the lead's ruling). In a place built up all over, a player waits 7 ticks for the ground they step on (5 before), eight at once 36 to 38 (34 to 36). Giving up a square's ground takes at most 75 µs on deb15.
+- Step 5c (far mobs and hordes read the table, and the sim has no old store), 2026-12-27: 2859 tests of core, server and capi, check and analysis pass at 3e33d041d. A prompt and a slow worker leave the same far world. The review found one high, one medium and one low fault, all closed by the check (`briefs/squares-step5c-review-astra.md`, `squares-step5c-verify-astra.md` on the shelf): among them, the start now refuses a kind that can't walk on facets. On rob1 the work of `far_turns::bench` is line for line as before at 09a2ad38a and every price covers its cost; a square found missing costs 0.10 µs (2.06 before); `siege_ground::bench` p99 4.55 ms of 8.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
