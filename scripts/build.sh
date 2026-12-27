@@ -181,6 +181,10 @@ font=$(dep_dir intel-one-mono)/fonts/intel-one-mono-ttf
 font_source=$("$here/scripts/embed.sh" "$font/IntelOneMono-Regular.ttf" ui_font_ttf)
 # Procedural tree and rock meshes embedded in both unit-test and client-window.
 node "$here/tools/plants/gen.mjs" "$out/plants.bin"
+# The landscape colours' trial (never merged): the plants of each palette, for MORK_LOOK_PLANTS.
+for palette in study tuned greener; do
+    MORK_PLANTS_PALETTE=$palette node "$here/tools/plants/gen.mjs" "$out/plants-$palette.bin"
+done
 plants_source=$("$here/scripts/embed.sh" "$out/plants.bin" plants_meshes_bin)
 # shellcheck disable=SC2086 # the command is words
 plants_object=$("$here/scripts/vendor.sh" "$variant" plants "$(cksum < "$out/plants.bin")" \

@@ -94,6 +94,23 @@ bool plants_mesh_table_unpack(const unsigned char *bytes, size_t len, PlantMeshT
 
 bool plants_mesh_table_embedded(PlantMeshTable *out, PlantVertex **vertices_out)
 {
+    /* The landscape colours' trial (never merged): another palette's plants, as build.sh leaves them beside this one's. */
+    const char *path = getenv("MORK_LOOK_PLANTS");
+    if (path != nullptr && path[0] != '\0') {
+        FILE *file = fopen(path, "rb");
+        size_t room = plants_meshes_bin_bytes + 1;
+        unsigned char *bytes = file != nullptr ? malloc(room) : nullptr;
+        size_t len = bytes != nullptr ? fread(bytes, 1, room, file) : 0;
+        bool ok = len > 0 && plants_mesh_table_unpack(bytes, len, out, vertices_out);
+        if (!ok) {
+            fprintf(stderr, "plants: %s holds no plants\n", path);
+        }
+        free(bytes);
+        if (file != nullptr) {
+            (void)fclose(file);
+        }
+        return ok;
+    }
     return plants_mesh_table_unpack(plants_meshes_bin, plants_meshes_bin_bytes, out, vertices_out);
 }
 
