@@ -28,7 +28,8 @@ Out: the old ground, where nothing may change; zombies in full care; how the squ
 - Taken from the backlog item B-2CS5FBT3EPCWPOAA.
 
 ## Next
-Step 3b is done: the dear rounds in towns were ladders, worked out of a house's plan at each step, and not sweeps. A trial that notes them once per chunk, readies and gathers once for a way and has fitted prices meets the bar on the reference machine. Step 3c builds it for good (briefs/far-turns-step3c.md on the shelf); its coder starts at the next free slot. Then two runs there and the hordes' bench, a review that looks at paying first and the steps' budget, and task/building-plans. It goes to main only with task/squares-in-sim.
+Step 3c is built and pushed (c4c6c65dd): a chunk's ladders are noted when its ground is built, a way readies and gathers once, and the prices are fitted to whole rounds. The code's review (`briefs/far-turns-code-review-astra.md` on the shelf) found three things to mend, in one fix round (`briefs/far-turns-fixes.md`) at the next free slot: a fall pays for neither its look nor its gathering; a felled tree can stay in the shared gathering; and cold ground after some places makes a mob stand for the rest of its 15 ticks. Then two runs on the reference machine with a case of 504 falling over warm ground, one check of the fixes, and task/building-plans.
+The third criterion can't hold here alone: which squares of the map are there still follows from the workers' speed, until task/squares-in-sim. This unit goes to main only with that one, and is closed after it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -37,6 +38,7 @@ Step 3b is done: the dear rounds in towns were ladders, worked out of a house's 
 - 2026-12-27, reference machine, two valid runs of e58b28077 (far-turns-cache-rob1.txt on the shelf), the larger cache: no case slower at the median and warm turns 11 to 14 % faster; the town as served 0.75 ms at the median and 1.44 at p99 (1.86 and 2.80 before); 504 hunters in the wood build 2,086 chunks in a minute (38,288 before) and are late 0.1 % of the time (100 % before), with ticks of up to 6 ms until the round's stop is built. One gathering for a way saves 14 to 25 % and changes none of 504 ways.
 - 2026-12-27, reference machine, two valid runs of 2b346acda (far-turns-capped-rob1.txt on the shelf), the round under its cap of 850 units: 0.51 to 0.72 ms at the median in every case; p99 0.58 to 0.66 on natural land, in a wood and over cold ground, but 1.0 to 1.1 in a warm town, 1.25 with walkers there and 1.53 with hunters. Walkers in a town get 71 % of their way without a cap, hunters in a wood 44 %.
 - 2026-12-27, reference machine, two valid runs of the trial (far-turns-once-rob1.txt and far-turns-once.diff on the shelf; d2fa5b3d5 with the trial's edits), the round under the same cap of 850 units: at most 0.82 ms at p99 in every capped case, and no round over 0.87 in both runs. Walkers in a town get 14,678 of the 14,957 m they get without a cap (98 %, 71 before), hunters there all of theirs.
+- c4c6c65dd, 2026-12-27: 2390 tests of core and server; its bench does the very same turns, steps, sweeps and metres as the trial in all 34 cases.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
