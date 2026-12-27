@@ -37,6 +37,7 @@
 #include "mork_core.h"
 #include "mouse.h"
 #include "plants_render.h"
+#include "plants_trial.h"
 #include "platform.h"
 #include "report.h"
 #include "screen_text.h"
@@ -213,7 +214,8 @@ static bool open_world(void)
     camera_path_init(&app.path, view);
     measure_init(&app.measure, view);
     bool checked = app.options.check_light;
-    return world_target_init(&app.target, (int)view->render_width, (int)view->render_height, checked)
+    return plants_trial_load()
+        && world_target_init(&app.target, (int)view->render_width, (int)view->render_height, checked)
         && terrain_init(&app.terrain, view, app.host.content, &app.ui.look.cracks,
                         check_shading(CHECK_DARKEN_TERRAIN))
         && carried_init(&app.carried) && beams_init(&app.beams) && block_mark_init(&app.block_mark)
@@ -556,6 +558,17 @@ static bool place_camera(const MorkView *view, int32_t *ended)
                                 walk_pitch_radians(&app.walk));
     }
     uint64_t now = now_ms();
+    if (plants_trial.on && !app.path.started) {
+        /* The trial's shots in place of the path, which ends with them. */
+        if (!camera_path_step(&app.path, now, &app.camera, ended)) {
+            return false;
+        }
+        if (app.visit.playable && plants_trial_shot() != nullptr) {
+            plants_trial_camera(&app.camera);
+        }
+        app.path.done = plants_trial.done;
+        return true;
+    }
     if (!sees_from_eyes() && app.visit.playable && !app.path.started) {
         camera_path_start(&app.path, now);
     }
@@ -849,13 +862,25 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
     app.terrain.light.fog = app.actors.renderer.lighting.fog = app.plants.lighting.fog = app.fog;
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
-    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
-    plants_render_draw(&app.plants, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
+    const PlantsTrialShot *trial = plants_trial_shot();
+    const float pixel[2] = { 1.0f / (float)app.target.width, 1.0f / (float)app.target.height };
+    if (trial == nullptr) {
+        actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
+    }
+    if (trial == nullptr || !trial->probe) {
+        plants_render_draw(&app.plants, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
+        plants_render_struck(&app.plants, &app.camera, aspect, pixel, false, &sky, &app.carried, &carried, &app.beams,
+                             beamed);
+    }
     gpu_span_begin(GPU_SPAN_TERRAIN);
     terrain_cracked_count(&app.cracked,
                           terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams,
                                        beamed));
     gpu_span_end(GPU_SPAN_TERRAIN);
+    if (trial != nullptr && !trial->probe) {
+        plants_render_struck(&app.plants, &app.camera, aspect, pixel, true, &sky, &app.carried, &carried, &app.beams,
+                             beamed);
+    }
     BlockMark mark;
     if (aiming(view) && block_mark_of(&app.ui.look.crosshair, &app.dig.aim, &app.camera, aspect, &mark)) {
         block_mark_draw(&app.block_mark, &mark);
@@ -1256,6 +1281,40 @@ static void event(const sapp_event *event)
     walk_event(event);
     hand_event(event);
     dig_event(event);
+}
+
+/* The trial's shot, once its frame is due (plants_trial.h). */
+static void take_trial_shot(void)
+{
+    const PlantsTrialShot *shot = plants_trial_shot();
+    if (shot == nullptr || !app.visit.playable
+        || !plants_trial_due(app.plants.scene.frame_cold_columns == 0 && app.plants.scene.frames > 0)) {
+        return;
+    }
+    if (shot->probe) {
+        float depth = 1.0f;
+        if (shot_depth(app.target.depth, app.target.width / 2, app.target.height / 2, &depth)) {
+            double near = (double)app.camera.near, far = (double)app.camera.far;
+            double along = 2.0 * near * far / (far + near - (2.0 * (double)depth - 1.0) * (far - near));
+            printf("trial: ground %s %.3f %.3f %.3f\n", shot->name,
+                   shot->eye[0] + along * (double)app.camera.forward[0], shot->eye[1] + along * (double)app.camera.forward[1],
+                   shot->eye[2] + along * (double)app.camera.forward[2]);
+        }
+    } else {
+        char path[SHOT_PATH_CAPACITY];
+        int written = snprintf(path, sizeof path, "%s/%s.png", app.options.viewpoint_shots_dir, shot->name);
+        if (written < 0 || (size_t)written >= sizeof path
+            || !shot_save_image(path, app.target.colour, app.target.width, app.target.height)) {
+            app.shot_failed = true;
+            sapp_request_quit();
+        }
+        const PlantsTrialMesh *mesh = plants_trial.struck.found ? plants_trial_mesh() : nullptr;
+        printf("trial: shot %s, struck plant shape %d%s, broken shape %d triangles\n", shot->name,
+               plants_trial.struck.found ? (int)plants_trial.struck.shape : -1, plants_trial.struck.far ? " far" : "",
+               mesh != nullptr ? (int)(mesh->count / 3) : 0);
+    }
+    fflush(stdout);
+    plants_trial_next();
 }
 
 /* The shots the command line asked for that this frame shows: the viewpoint whose hold ended with it,
@@ -1659,6 +1718,13 @@ static void frame(void)
     }
     CpuScope draw = cpu_scope_begin();
     float aspect = world_aspect();
+    if (plants_trial_shot() != nullptr) {
+        for (uint32_t slot = 0; slot < MORK_LIGHT_SLOTS; slot++) {
+            if ((app.beams.live >> slot & 1) != 0) {
+                plants_trial_beam(&app.beams.beams[slot], &app.camera);
+            }
+        }
+    }
     BeamUniforms beams = beams_seen(&app.beams, &app.camera, aspect);
     app.drawn_beams = (BeamCounts){ (uint32_t)__builtin_popcountll(app.beams.live), (uint32_t)beams.count[0] };
     draw_world(view, &beams);
@@ -1683,6 +1749,7 @@ static void frame(void)
     /* A check run shoots a viewpoint once its light check has judged a frame of it. The readback, which
        waits for the GPU, falls in the frame's timing: a check run is no measurement. */
     int32_t shot = app.options.check_light ? check_frame(core, view) : viewpoint_ended;
+    take_trial_shot();
     take_shots(shot);
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);

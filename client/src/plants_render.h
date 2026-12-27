@@ -26,8 +26,8 @@ typedef struct PlantLighting {
     LightCurve curve;
 } PlantLighting;
 
-/* Static mesh vertex buffer plus per-frame transient instance buffer. */
-constexpr int PLANTS_GPU_BUFFERS = 2;
+/* Static mesh vertex buffer plus per-frame transient instance buffer, and the trial's broken shapes. */
+constexpr int PLANTS_GPU_BUFFERS = 3;
 
 typedef struct PlantsRenderer {
     sg_shader shader;
@@ -40,6 +40,10 @@ typedef struct PlantsRenderer {
     PlantVertex *owned_vertices;
     PlantScene scene;
     bool gpu_ready;
+    /* The trial's (plants_trial.h): the struck plant's own shader, and the line round it. */
+    sg_shader struck_shader;
+    sg_pipeline struck_pipeline;
+    sg_buffer broken_vertices;
 } PlantsRenderer;
 
 /* Configures lighting from `view` and `check`. When `faceted` is true, immediately creates GPU
@@ -63,5 +67,10 @@ bool plants_render_upload(PlantsRenderer *renderer, MorkCore *core, const Camera
 void plants_render_draw(const PlantsRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky,
                         const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
                         const BeamUniforms *beamed);
+
+/* The trial's: the struck plant of the shot being taken, and, as `line`, the line round it, which goes last. */
+void plants_render_struck(const PlantsRenderer *renderer, const Camera *camera, float aspect, const float pixel[static 2],
+                          bool line, const SkyUniforms *sky, const CarriedLights *carried,
+                          const CarriedUniforms *seen, const BeamLights *beams, const BeamUniforms *beamed);
 
 #endif

@@ -47,3 +47,21 @@ bool shot_save_image(const char *path, sg_image image, int width, int height)
     sg_reset_state_cache();
     return ok;
 }
+
+bool shot_depth(sg_image image, int x, int y, float *depth)
+{
+    sg_gl_image_info info = sg_gl_query_image_info(image);
+    GLuint framebuffer = 0;
+    glGenFramebuffers(1, &framebuffer);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, info.tex_target, info.tex[info.active_slot], 0);
+    glReadBuffer(GL_NONE);
+    bool ok = glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    if (ok) {
+        glReadPixels(x, y, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, depth);
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &framebuffer);
+    sg_reset_state_cache();
+    return ok;
+}

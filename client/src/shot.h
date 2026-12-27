@@ -13,4 +13,7 @@ bool shot_save(const char *path, int width, int height);
 /* What the frame drew into `image`, a colour attachment `width` by `height`, once its pass ended. */
 bool shot_save_image(const char *path, sg_image image, int width, int height);
 
+/* The depth drawn into `image`, a depth attachment, at a pixel counted from the lower left, from 0 to 1. */
+bool shot_depth(sg_image image, int x, int y, float *depth);
+
 #endif

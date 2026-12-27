@@ -2,9 +2,11 @@
 
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "gpu.h"
 #include "gpu_errors.h"
+#include "plants_trial.h"
 #include "world_target.h"
 
 #define PLANT_GLSL_TEXT(x) #x
@@ -134,11 +136,186 @@ static const char *const PLANT_FS = PLANT_LIGHTING "in vec3 v_normal;\n"
                                     "  frag = vec4(plant_lit(albedo, normalize(v_normal), v_seen), 1.0);\n"
                                     "}\n";
 
+
+/* The trial's struck plant (plants_trial.h), drawn on its own, so that the other plants' shader stays as it is.
+   Its cracks are the blocks' (crack_pattern.c) worked out in the fragment stage over a grid without a voxel's
+   borders: a point thrown in each cell, the walls between the cells nearest them, a wall drawn when its number is
+   below the share there, and the same again at half the size within each cell. */
+static const char *const STRUCK_VS = "#version 430\n"
+                                     "uniform mat4 view_proj;\n"
+                                     "uniform vec4 place;\n"
+                                     "uniform vec4 style;\n"
+                                     /* The ground's rise along x and z, under what lies on it. */
+                                     "uniform vec4 ground;\n"
+                                     /* The line's reach in clip space across and up, how far behind the plant it
+                                        lies in metres, and whether this is the line. */
+                                     "uniform vec4 line;\n"
+                                     "layout(location = 0) in vec3 position;\n"
+                                     "layout(location = 1) in vec3 normal;\n"
+                                     "layout(location = 2) in vec4 color;\n"
+                                     "out vec3 v_normal;\n"
+                                     "out vec3 v_color;\n"
+                                     "out vec3 v_seen;\n"
+                                     "out vec3 v_own;\n"
+                                     "flat out vec3 v_own_normal;\n"
+                                     "flat out float v_lies;\n"
+                                     "out float v_wound_rel;\n"
+                                     "void main() {\n"
+                                     "  float c = cos(place.w), s = sin(place.w);\n"
+                                     "  mat3 yaw = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);\n"
+                                     "  vec3 turned = yaw * (position * style.x);\n"
+                                     "  v_lies = color.a < 0.5 ? 1.0 : 0.0;\n"
+                                     "  turned.y += v_lies * dot(turned.xz, ground.xy);\n"
+                                     "  vec3 seen = turned + place.xyz;\n"
+                                     "  float edge_step = style.w > 0.0\n"
+                                     "    ? (normal.x * " PLANT_GLSL_VALUE(PLANTS_TRUNK_EDGE_X)
+                                     " - normal.z * " PLANT_GLSL_VALUE(PLANTS_TRUNK_EDGE_Z) ")\n"
+                                     "    : (normal.x * " PLANT_GLSL_VALUE(PLANTS_ROCK_EDGE_X)
+                                     " - normal.z * " PLANT_GLSL_VALUE(PLANTS_ROCK_EDGE_Z) ") * style.y;\n"
+                                     "  v_normal = yaw * normal;\n"
+                                     "  v_color = color.rgb;\n"
+                                     "  v_seen = seen;\n"
+                                     "  v_own = position * style.x;\n"
+                                     "  v_own_normal = normal;\n"
+                                     "  v_wound_rel = position.y * style.x + edge_step - style.y;\n"
+                                     "  gl_Position = view_proj * vec4(seen, 1.0);\n"
+                                     "  if (line.w > 0.5) {\n"
+                                     "    gl_Position = view_proj * vec4(seen + normalize(seen) * line.z, 1.0);\n"
+                                     "    float a = float(gl_InstanceID) * 0.7853982;\n"
+                                     "    gl_Position.xy += vec2(cos(a), sin(a)) * line.xy * gl_Position.w;\n"
+                                     "    if (v_lies > 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }\n"
+                                     "  }\n"
+                                     "}\n";
+
+static const char *const STRUCK_FS_CRACKS =
+    "in vec3 v_normal;\n"
+    "in vec3 v_color;\n"
+    "in vec3 v_seen;\n"
+    "in vec3 v_own;\n"
+    "flat in vec3 v_own_normal;\n"
+    "flat in float v_lies;\n"
+    "in float v_wound_rel;\n"
+    "layout(location = 0) out vec4 frag;\n"
+    /* The blows' middle in the plant's own frame and how far their cracks reach, and the way they come from. */
+    "uniform vec4 blow;\n"
+    "uniform vec4 blow_from;\n"
+    /* The share of walls drawn at the blows, a line's half width there, its opacity, and the share of the second
+       set. */
+    "uniform vec4 crack_look;\n"
+    /* A cell's size, and the share of its width a line keeps at the end of the reach. */
+    "uniform vec4 crack_cell;\n"
+    "uniform vec4 crack_colour;\n"
+    /* Today's marks: the band's half height, the grey; then the brightening's factor and lift. */
+    "uniform vec4 mark;\n"
+    /* The line's colour, and whether this is the line. */
+    "uniform vec4 line_colour;\n"
+    "uint mixed(uint x) {\n"
+    "  x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;\n"
+    "  return x;\n"
+    "}\n"
+    "uint cell_hash(ivec3 cell, uint salt) {\n"
+    "  return mixed(mixed(mixed(uint(cell.x) + salt) ^ uint(cell.y) * 19349663u) ^ uint(cell.z) * 83492791u);\n"
+    "}\n"
+    "float thrown(uint h) { return float(mixed(h) >> 8) / 16777216.0; }\n"
+    "vec3 seed_of(ivec3 cell, uint salt) {\n"
+    "  uint h = cell_hash(cell, salt);\n"
+    "  return vec3(cell) + 0.1 + 0.8 * vec3(thrown(h ^ 1u), thrown(h ^ 2u), thrown(h ^ 3u));\n"
+    "}\n"
+    /* How far a point of the plant lies from the blows: the far side of them counts more, so that what shows is on
+       the side they come from. */
+    "float blow_away(vec3 p) {\n"
+    "  vec3 d = p - blow.xyz;\n"
+    "  float behind = max(-dot(d, blow_from.xyz), 0.0);\n"
+    "  return length(d) + behind * blow_from.w;\n"
+    "}\n"
+    "float shown(float away) { return clamp(1.0 - away / blow.w, 0.0, 1.0); }\n";
+
+static const char *const STRUCK_FS_LINES =
+    /* The cell of `q` among those of `salt`, and how far `q` lies along the face from the nearest wall drawn, in
+       metres: `size` a cell's, `from` where the cells' frame lies in the plant's own. */
+    "float walls_away(vec3 q, vec3 size, vec3 from, uint salt, float share, bool spined, out ivec3 cell, out vec3 seed) {\n"
+    "  ivec3 base = ivec3(floor(q));\n"
+    "  float nearest = 1e9;\n"
+    "  for (int k = 0; k < 27; k++) {\n"
+    "    ivec3 c = base + ivec3(k % 3, k / 3 % 3, k / 9) - 1;\n"
+    "    vec3 s = seed_of(c, salt);\n"
+    "    float d = dot(q - s, q - s);\n"
+    "    if (d < nearest) { nearest = d; cell = c; seed = s; }\n"
+    "  }\n"
+    "  float away = 1e9;\n"
+    "  vec3 n = v_own_normal;\n"
+    "  for (int k = 0; k < 125; k++) {\n"
+    "    ivec3 c = cell + ivec3(k % 5, k / 5 % 5, k / 25) - 2;\n"
+    "    if (c == cell) { continue; }\n"
+    "    vec3 s = seed_of(c, salt);\n"
+    "    vec3 apart = s - seed;\n"
+    "    vec3 middle = 0.5 * (s + seed);\n"
+    "    float number = thrown(cell_hash(cell, salt) + cell_hash(c, salt));\n"
+    "    float here = shown(blow_away(from + middle * size));\n"
+    "    if (number >= share * here) { continue; }\n"
+    "    vec3 a = apart / size;\n"
+    "    vec3 run = a - n * dot(n, a);\n"
+    "    away = min(away, dot(middle - q, apart) / max(length(run), 0.06 * length(a)));\n"
+    "  }\n"
+    "  return away;\n"
+    "}\n"
+    "vec3 struck_cracked(vec3 albedo) {\n"
+    "  float here = shown(blow_away(v_own));\n"
+    "  if (crack_look.x <= 0.0 || here <= 0.0 || v_lies > 0.5) { return albedo; }\n"
+    "  vec3 size = crack_cell.xyz;\n"
+    "  vec3 from = blow.xyz - 0.5 * size;\n"
+    "  ivec3 cell; vec3 seed;\n"
+    "  float away = walls_away((v_own - from) / size, size, from, 11u, crack_look.x, true, cell, seed);\n"
+    "  if (crack_look.w > 0.0) {\n"
+    "    ivec3 inner; vec3 inner_seed;\n"
+    "    vec3 half_size = 0.5 * size;\n"
+    "    vec3 inner_from = from + seed * size - 0.5 * half_size;\n"
+    "    away = min(away, walls_away((v_own - inner_from) / half_size, half_size, inner_from, cell_hash(cell, 5u),\n"
+    "                                crack_look.w, false, inner, inner_seed));\n"
+    "  }\n"
+    "  float wide = crack_look.y * mix(crack_cell.w, 1.0, here);\n"
+    "  float pixel = max(max(length(dFdx(v_own)), length(dFdy(v_own))), 1e-5);\n"
+    "  float covered = clamp((wide - away) / pixel + 0.5, 0.0, min(2.0 * wide / pixel, 1.0));\n"
+    "  return mix(albedo, crack_colour.rgb, covered * crack_look.z);\n"
+    "}\n";
+
+static const char *const STRUCK_FS_MAIN =
+    "void main() {\n"
+    "  if (line_colour.a > 0.5) {\n"
+    "    frag = vec4(plant_lit(line_colour.rgb, vec3(0.0, 1.0, 0.0), v_seen), 1.0);\n"
+    "    return;\n"
+    "  }\n"
+    "  vec3 albedo = plant_albedo(v_color, v_wound_rel, mark.x, mark.y);\n"
+    "  if (v_color.r >= v_color.g) { albedo = struck_cracked(albedo); }\n"
+    "  if (v_lies < 0.5) { albedo = albedo * mark.z + mark.w; }\n"
+    "  frag = vec4(plant_lit(albedo, normalize(v_normal), v_seen), 1.0);\n"
+    "}\n";
+
+typedef struct StruckPlacement {
+    float view_proj[16];
+    float place[4];
+    float style[4];
+    float ground[4];
+    float line[4];
+} StruckPlacement;
+
+typedef struct StruckLook {
+    float blow[4];
+    float blow_from[4];
+    float crack_look[4];
+    float crack_cell[4];
+    float crack_colour[4];
+    float mark[4];
+    float line_colour[4];
+} StruckLook;
+
+constexpr int STRUCK_LOOK_BLOCK = 5;
+
+constexpr size_t PLANT_FS_CAPACITY = 32768;
+
 typedef struct PlantUniforms {
     float view_proj[16];
 } PlantUniforms;
-
-constexpr size_t PLANT_FS_CAPACITY = 16384;
 
 static sg_pipeline make_plant_pipeline(LightCheckShading check, sg_shader *shader)
 {
@@ -240,6 +417,108 @@ static sg_pipeline make_plant_pipeline(LightCheckShading check, sg_shader *shade
     return sg_make_pipeline(&pip);
 }
 
+/* The struck plant's pipeline, over the plants' own vertex layout without the instances. */
+static sg_pipeline make_struck_pipeline(LightCheckShading check, sg_shader *shader)
+{
+    static char main_of[PLANT_FS_CAPACITY];
+    static char head[PLANT_FS_CAPACITY];
+    static char fragment[PLANT_FS_CAPACITY];
+    static char after[PLANT_FS_CAPACITY];
+    snprintf(main_of, sizeof main_of, "%s%s%s%s", PLANT_LIGHTING, STRUCK_FS_CRACKS, STRUCK_FS_LINES, STRUCK_FS_MAIN);
+    const char *checked = light_check_head(head, sizeof head, PLANT_FS_HEAD, check);
+    const char *beamed = beams_shader(after, sizeof after, false, main_of);
+    const char *source =
+        checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
+    if (source == nullptr) {
+        return (sg_pipeline){};
+    }
+    *shader = sg_make_shader(&(sg_shader_desc){
+        .vertex_func.source = STRUCK_VS,
+        .fragment_func.source = source,
+        .attrs = {
+            [0] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "position" },
+            [1] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "normal" },
+            [2] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "color" },
+        },
+        .uniform_blocks[0] = {
+            .stage = SG_SHADERSTAGE_VERTEX,
+            .size = sizeof(StruckPlacement),
+            .glsl_uniforms = {
+                [0] = { .type = SG_UNIFORMTYPE_MAT4, .glsl_name = "view_proj" },
+                [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "place" },
+                [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "style" },
+                [3] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "ground" },
+                [4] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "line" },
+            },
+        },
+        .uniform_blocks[PLANT_LIGHTING_BLOCK] = {
+            .stage = SG_SHADERSTAGE_FRAGMENT,
+            .size = sizeof(PlantLighting),
+            .glsl_uniforms = {
+                [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sun" },
+                [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "fog" },
+                [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "shares" },
+                [3] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "curve" },
+            },
+        },
+        .uniform_blocks[PLANT_SKY_BLOCK] = {
+            .stage = SG_SHADERSTAGE_FRAGMENT,
+            .size = sizeof(SkyUniforms),
+            .glsl_uniforms = {
+                [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky" },
+                [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky_light" },
+            },
+        },
+        .uniform_blocks[PLANT_CARRIED_BLOCK] = {
+            .stage = SG_SHADERSTAGE_FRAGMENT,
+            .size = sizeof(CarriedUniforms),
+            .glsl_uniforms = { CARRIED_UNIFORMS(0) },
+        },
+        .uniform_blocks[PLANT_BEAM_BLOCK] = {
+            .stage = SG_SHADERSTAGE_FRAGMENT,
+            .size = sizeof(BeamUniforms),
+            .glsl_uniforms = { BEAM_UNIFORMS },
+        },
+        .uniform_blocks[STRUCK_LOOK_BLOCK] = {
+            .stage = SG_SHADERSTAGE_FRAGMENT,
+            .size = sizeof(StruckLook),
+            .glsl_uniforms = {
+                [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "blow" },
+                [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "blow_from" },
+                [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "crack_look" },
+                [3] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "crack_cell" },
+                [4] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "crack_colour" },
+                [5] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "mark" },
+                [6] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "line_colour" },
+            },
+        },
+        .views[0].storage_buffer = {
+            .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = CARRIED_BINDING,
+        },
+        .views[1].storage_buffer = {
+            .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = BEAMS_BINDING,
+        },
+        .label = "struck plant shader",
+    });
+    return sg_make_pipeline(&(sg_pipeline_desc){
+        .shader = *shader,
+        .layout = {
+            .buffers[0] = { .stride = sizeof(PlantVertex) },
+            .attrs = {
+                [0] = { .offset = offsetof(PlantVertex, pos), .format = SG_VERTEXFORMAT_FLOAT3 },
+                [1] = { .offset = offsetof(PlantVertex, normal), .format = SG_VERTEXFORMAT_FLOAT3 },
+                [2] = { .offset = offsetof(PlantVertex, color), .format = SG_VERTEXFORMAT_FLOAT4 },
+            },
+        },
+        .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
+        .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS_EQUAL, .write_enabled = true },
+        .sample_count = 1,
+        .cull_mode = SG_CULLMODE_BACK,
+        .face_winding = SG_FACEWINDING_CCW,
+        .label = "struck plant pipeline",
+    });
+}
+
 static bool ensure_gpu(PlantsRenderer *renderer)
 {
     if (renderer->gpu_ready) {
@@ -262,6 +541,19 @@ static bool ensure_gpu(PlantsRenderer *renderer)
         .usage.write_transient = true,
         .label = "plant instances",
     });
+    if (plants_trial.on) {
+        renderer->struck_pipeline = make_struck_pipeline(renderer->check, &renderer->struck_shader);
+        if (plants_trial.vertex_count > 0) {
+            renderer->broken_vertices = sg_make_buffer(&(sg_buffer_desc){
+                .data = { plants_trial.vertices, (size_t)plants_trial.vertex_count * sizeof(PlantVertex) },
+                .label = "broken plant vertices",
+            });
+        }
+        if (sg_query_pipeline_state(renderer->struck_pipeline) != SG_RESOURCESTATE_VALID) {
+            fprintf(stderr, "plants: the GPU refused the struck plant's pipeline\n");
+            return false;
+        }
+    }
     bool refused = sg_query_pipeline_state(renderer->pipeline) != SG_RESOURCESTATE_VALID
                 || sg_query_buffer_state(renderer->vertices) != SG_RESOURCESTATE_VALID
                 || sg_query_buffer_state(renderer->instances) != SG_RESOURCESTATE_VALID;
@@ -294,6 +586,9 @@ void plants_render_reset(PlantsRenderer *renderer)
 
 void plants_render_shutdown(PlantsRenderer *renderer)
 {
+    sg_destroy_buffer(renderer->broken_vertices);
+    sg_destroy_pipeline(renderer->struck_pipeline);
+    sg_destroy_shader(renderer->struck_shader);
     sg_destroy_buffer(renderer->instances);
     sg_destroy_buffer(renderer->vertices);
     sg_destroy_pipeline(renderer->pipeline);
@@ -357,4 +652,99 @@ void plants_render_draw(const PlantsRenderer *renderer, const Camera *camera, fl
         sg_draw((int)mesh->first, (int)mesh->count, (int)range->count);
     }
     gpu_span_end(GPU_SPAN_PLANTS);
+}
+
+/* The look of the shot's choice at its stage. */
+static StruckLook struck_look(const PlantsTrialShot *shot, const PlantMeshEntry *mesh, bool tree, float scale,
+                              uint8_t shape)
+{
+    /* The blocks' cracks (content/local/look.ts): their colour, linear, and their stages' opacity and half width. */
+    static const float OPACITY[4] = { 0.0f, 0.80f, 0.88f, 0.95f };
+    static const float HALF_WIDTH_M[4] = { 0.0f, 0.007f, 0.010f, 0.015f };
+    static const float SHARE[4] = { 0.0f, 0.55f, 0.95f, 1.6f };
+    static const float SECOND[4] = { 0.0f, 0.0f, 0.25f, 0.9f };
+    static const float REACH_TREE_M[4] = { 1.0f, 0.55f, 0.90f, 1.40f };
+    static const float REACH_ROCK[4] = { 1.0f, 0.70f, 1.15f, 1.80f };
+    StruckLook look = {
+        .crack_colour = { 0.000489f, 0.000260f, 0.000174f },
+        .mark = { 0.0f, (shot->aim & PLANTS_TRIAL_AIM_GREY) != 0 ? 1.0f : 0.0f,
+                  (shot->aim & PLANTS_TRIAL_AIM_BRIGHT) != 0 ? 1.45f : 1.0f,
+                  (shot->aim & PLANTS_TRIAL_AIM_BRIGHT) != 0 ? 0.012f : 0.0f },
+    };
+    if (shot->choice == PLANTS_TRIAL_TODAY) {
+        look.mark[0] = plants_wound_signed_half(shape, mesh->max_y, scale, (uint8_t)shot->stage);
+    }
+    float at[3], from[3];
+    plants_trial_blow(mesh, at, from);
+    memcpy(look.blow, at, sizeof at);
+    memcpy(look.blow_from, from, sizeof from);
+    bool cracks = shot->choice == PLANTS_TRIAL_CRACKS || (!tree && shot->choice != PLANTS_TRIAL_TODAY);
+    if (shot->stage == 0 || !cracks) {
+        look.blow[3] = 1.0f;
+        return look;
+    }
+    bool own = shot->choice == PLANTS_TRIAL_CRACKS;
+    float size = tree ? 1.0f : mesh->radius * scale;
+    look.blow[3] = tree ? REACH_TREE_M[shot->stage] : REACH_ROCK[shot->stage] * size;
+    look.blow_from[3] = tree ? 1.5f : 0.6f;
+    look.crack_look[0] = SHARE[shot->stage] * (own ? 1.0f : 0.45f);
+    look.crack_look[1] = HALF_WIDTH_M[shot->stage] * (own ? 1.0f : 0.8f) * (tree || size > 1.0f ? 1.0f : 0.6f);
+    look.crack_look[2] = OPACITY[shot->stage];
+    look.crack_look[3] = own ? SECOND[shot->stage] : 0.0f;
+    float cell = tree ? 0.28f : 0.42f * size;
+    look.crack_cell[0] = cell;
+    look.crack_cell[1] = tree ? 0.50f : cell;
+    look.crack_cell[2] = cell;
+    look.crack_cell[3] = 0.35f;
+    return look;
+}
+
+void plants_render_struck(const PlantsRenderer *renderer, const Camera *camera, float aspect, const float pixel[static 2],
+                          bool line, const SkyUniforms *sky, const CarriedLights *carried,
+                          const CarriedUniforms *seen, const BeamLights *beams, const BeamUniforms *beamed)
+{
+    const PlantsTrialShot *shot = plants_trial_shot();
+    if (!renderer->gpu_ready || shot == nullptr || !plants_trial.struck.found
+        || (line && (shot->aim & (PLANTS_TRIAL_AIM_LINE | PLANTS_TRIAL_AIM_DARK_LINE)) == 0)) {
+        return;
+    }
+    uint8_t shape = plants_trial.struck.shape;
+    const PlantInstanceGpu *instance = &plants_trial.struck.instance;
+    const PlantMeshEntry *full = &renderer->meshes.entries[(size_t)shape * PLANTS_FORMS];
+    const PlantMeshEntry *whole = full + (plants_trial.struck.far ? 1 : 0);
+    const PlantsTrialMesh *broken = plants_trial_mesh();
+    StruckPlacement placement = { .ground = { shot->slope[0], shot->slope[1] } };
+    camera_view_projection(camera, aspect, placement.view_proj);
+    memcpy(placement.place, instance->place, sizeof placement.place);
+    memcpy(placement.style, instance->style, sizeof placement.style);
+    bool tree = plants_shape_is_tree(shape);
+    StruckLook look = struck_look(shot, full, tree, instance->style[0], shape);
+    placement.style[1] = plants_wound_mid(shape, full->max_y, instance->style[0]);
+    placement.style[3] = look.mark[0];
+    if (line) {
+        bool dark = (shot->aim & PLANTS_TRIAL_AIM_DARK_LINE) != 0;
+        /* Two pixels, as the block's outline. */
+        placement.line[0] = 4.0f * pixel[0];
+        placement.line[1] = 4.0f * pixel[1];
+        placement.line[2] = 0.30f;
+        placement.line[3] = 1.0f;
+        look.line_colour[0] = dark ? 0.0f : 0.75f;
+        look.line_colour[1] = dark ? 0.0f : 0.68f;
+        look.line_colour[2] = dark ? 0.0f : 0.50f;
+        look.line_colour[3] = 1.0f;
+    }
+    sg_apply_pipeline(renderer->struck_pipeline);
+    sg_apply_uniforms(0, &SG_RANGE(placement));
+    sg_apply_uniforms(PLANT_LIGHTING_BLOCK, &SG_RANGE(renderer->lighting));
+    sg_apply_uniforms(PLANT_SKY_BLOCK, &(sg_range){ sky, sizeof *sky });
+    sg_apply_uniforms(PLANT_CARRIED_BLOCK, &(sg_range){ seen, sizeof *seen });
+    sg_apply_uniforms(PLANT_BEAM_BLOCK, &(sg_range){ beamed, sizeof *beamed });
+    sg_apply_uniforms(STRUCK_LOOK_BLOCK, &SG_RANGE(look));
+    sg_apply_bindings(&(sg_bindings){
+        .vertex_buffers = { broken != nullptr ? renderer->broken_vertices : renderer->vertices },
+        .views = { carried->grids_view, beams->boxes_view },
+    });
+    uint32_t first = broken != nullptr ? broken->first : whole->first;
+    uint32_t count = broken != nullptr ? broken->count : whole->count;
+    sg_draw((int)first, (int)count, line ? 8 : 1);
 }

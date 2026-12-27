@@ -1,4 +1,5 @@
 #include "plants_scene.h"
+#include "plants_trial.h"
 
 #include <inttypes.h>
 #include <math.h>
@@ -224,6 +225,7 @@ bool plants_scene_prepare(PlantScene *scene, MorkCore *core, const PlantMeshTabl
     scene->frame_draws = 0;
     scene->frame_triangles = 0;
     scene->frame_cold_columns = 0;
+    plants_trial.struck.found = false;
     if (!faceted) {
         return true;
     }
@@ -371,6 +373,9 @@ bool plants_scene_prepare(PlantScene *scene, MorkCore *core, const PlantMeshTabl
                     .place = { px, py, pz, yaw },
                     .style = { scale, wound_mid, highlight, wound_half },
                 };
+                if (plants_trial.on && plants_trial_take(camera, p, &scene->store->raw[raw_count], is_far)) {
+                    continue;
+                }
                 scene->store->raw_bucket[raw_count] = (uint8_t)bucket;
                 bucket_counts[bucket]++;
                 raw_count++;
