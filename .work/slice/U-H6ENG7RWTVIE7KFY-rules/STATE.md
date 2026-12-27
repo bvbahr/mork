@@ -40,7 +40,7 @@ Out:
 - Nothing is compiled for this milestone until milestone/horde is finished.
 - The design is reviewed and sound. Its section 10 has five steps, each on top of the one before, and each is opened as
   a task when the one before it is merged. The third brings a small Go program into `tools/`, run by hand and in no build
-  or CI. The owner has been told of it and can still say no.
+  or CI. The owner has allowed it (2026-12-26).
 
 
 ## Next

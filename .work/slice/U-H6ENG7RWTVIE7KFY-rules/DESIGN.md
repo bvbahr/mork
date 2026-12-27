@@ -420,6 +420,6 @@ The macro waits until step 2: with one envelope the tracer may write its table b
 
 1. **The Go program sits in `tools/rules-reference/`.** It is the repo's first Go. It is run by hand, no build and no CI
    job needs it, and nothing in Node or Rust gives the right edges. Made outside the repo, nobody could repeat the
-   answers.
+   answers. The owner allowed it on 2026-12-26, run by hand only.
 2. **Rules read a person's `numbers` and don't set them.** A CEL rule changes nothing, it gives a value. An envelope can
    say which number its answer sets. The milestone's DESIGN.md says it so now.

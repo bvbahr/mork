@@ -13,6 +13,9 @@ Everything here is a mechanism. What a game calls it, how much of it there is an
 - The owner's answer of 2026-12-26: a character stays in the world while its player is away. In a room with a lock, it
   and what is in the room are left alone. Elsewhere it can be robbed, and what it left outside can be taken. It is
   never killed while its player is away.
+- The owner's answers of 2026-12-26 on how it plays: players have the needs that everybody has. Size limits what anybody
+  can carry. People also say something by themselves when a player is near. What a player was told is kept for them. A
+  person's body may stay longer than a mob's.
 - What binds: one image for the whole save (D-AFK5LZ6EBNA5JZ4Z), no compatibility before 1.0 (D-D6P6OYIFXHKOTV7Z),
   declared capacities (D-PSG42SGCEEZ762OS), one set of rules for all actors (D-PEN2IMC2LDAPWBO2), death for good and
   how long a body stays (D-HQ4LCC5R2F3YULII), and time that neither stops nor hurries (D-ACRGUUGY43XFEXGW).
@@ -46,6 +49,7 @@ numbers. Each table is a fixed array, and `world.society` in the server's conten
 | **words** | who knows, which deed, from whom they have it, who saw it, whether that one knew the doer, the looks they saw, when | knower and deed |
 | **regards** | who, about whom, how much, by which deed, whether they know them by sight | the pair |
 | **allowances** | how much of it is used, and since when it runs | content's name for it |
+| **notes** | whose character, who told it, what was said, when | character and order |
 | **ended** | name, when, how, and what they owned | the order of ending |
 | **book** | for each item and each way in or out, the sum so far | item and way |
 
@@ -68,10 +72,14 @@ character, only at a person.
 
 - **`numbers`** are up to 16 whole numbers for a person that content names and bounds. Rules read them, and an
   envelope can say which one its answer sets. The engine reads none. This keeps a game's traits out of Rust.
+- **A need** is one of these numbers that content lets run on by game time, up to a bound, and that using up a good
+  brings down. It runs for players' characters as for everybody else, by the same function (the owner, 2026-12-26).
+  What an unmet one does is content's.
 - **Names.** Most persons have a text from content. Newcomers draw one from content's list. A player types theirs once,
   as nothing in mork has a player's name yet. It is told to others as data and never read as a text id.
 - **The kit stays as it is** (D-P4LVRTC4GUFM4IHU): a slot is one byte, an item number. It says which goods are at hand,
-  and a stack says how many there are. When the last one goes, the slot is emptied.
+  and a stack says how many there are. When the last one goes, the slot is emptied. The slots don't limit what somebody
+  carries, size does (see "Goods").
 
 ### Where a person is
 
@@ -149,7 +157,8 @@ What becomes of a mark when goods change hands is one rule for theft, sale and g
 **The exchange** is how goods change hands when somebody wants them to. It takes up to eight legs (item, mark, amount,
 from, to), checks all of them, and then does all or none, within a tick:
 - each giver has the amount, and may give it
-- each taker has room, by content's weight or slots
+- each taker has room: content gives each item a size and each kind of holder how much it takes, so one figure says how
+  full a person, a chest or a load bed is (the owner, 2026-12-26)
 - for every item, what goes out comes in, unless a leg names a **way**
 - the stacks' table has room for the outcome
 
@@ -215,7 +224,10 @@ change what was seen, and somebody is recognized when a look agrees with a word.
 
 So a rule that acts on a deed asks for a word, never for the deed. This is what makes "nobody saw it" true.
 
-Only persons run by rules hold words. A player remembers for themself.
+Only persons run by rules hold words. For a player the game keeps **notes** instead (the owner, 2026-12-26): what
+somebody told them, who that was, and when. A note holds what was said, whether or not it was so. It points at no word
+and no deed, so it stays when the others have forgotten, and it keeps the names in it, as those people may be gone. No
+rule reads one. A character has content's number of notes, the oldest goes first, and all go with the character.
 
 **What lasts.** Memory is bounded, so nothing here is promised for ever:
 - Words go when the person forgets them, by content's weight, and with the person's end. Whoever had it from them
@@ -282,7 +294,8 @@ one tick, by settlements only:
 | The ended | a row, and the oldest one goes when the table is full | the same, if content wants it |
 
 **The body** is the person's row and goes when D-HQ4LCC5R2F3YULII says so: it stays while a player holds its chunk, and
-content's time after that, in game time. The row keeps since when nobody has held the chunk, so a restart neither ends
+content's time after that, in game time. Persons, players' characters among them, may have another time there than mobs
+(the owner, 2026-12-26). The row keeps since when nobody has held the chunk, so a restart neither ends
 that time nor begins it anew. Then what is left on it goes by a named way, and so does the row. No other body ever
 pushes it out.
 
@@ -371,9 +384,9 @@ counted. U-H6ENG7RWTVIE7KFY's DESIGN.md has the language, the envelopes and how 
 ## How large
 
 About, for one row: a person 256 bytes, a thing or a job 128, a debt, deed, work or ended 64, a stack or claim 48, a
-word 40, a regard or allowance 24, and 200 more for a character. At the capacities proposed for the first game that is
-somewhat under 1 MB. These are estimates. A cut copies all of it on the sim thread. What that costs is measured with
-the first table, for its own rows and for a block of 1 MB, and again with each table that comes.
+word 40, a note 48, a regard or allowance 24, and 200 more for a character. At the capacities proposed for the first
+game that is somewhat under 1 MB. These are estimates. A cut copies all of it on the sim thread. What that costs is
+measured with the first table, for its own rows and for a block of 1 MB, and again with each table that comes.
 
 **When a table is full**, what gives way is fixed here (D-PSG42SGCEEZ762OS):
 - persons: nobody new comes (see "An end")
@@ -384,6 +397,7 @@ the first table, for its own rows and for a block of 1 MB, and again with each t
 - things: nothing is placed
 - words: the person forgets their least weighty one, by content's weight
 - regards: the weakest goes, but never one content keeps; if all are kept, the new one isn't written
+- notes: the character's oldest goes
 - deeds: the oldest that only words name goes, with its words; if there is none, the oldest
 
 Each is counted and shown in the server's stats, since a full table changes the game without a word.
@@ -413,6 +427,12 @@ Only what its character perceives or is told by somebody (D-FM5HROUS7T3JWQNK). N
 go out because they are near. A holder's goods go to whoever has it open and stands in reach, a person's words when
 they say them, a board's jobs at the board. All of it goes over the reliable stream, so the actors' records don't grow
 (D-PLHL4VJV6T22U665). A person's look is the actor's kind and look, as for any actor.
+
+**A person also speaks up** (the owner, 2026-12-26). Whoever's day has changed for a reason says content's short line
+for that reason when a player is near enough to hear it, unasked, and every player who is near enough gets the same
+line. It says what is the matter and not the story: no doer, no amount and nobody's name. For that one has to ask. A
+line that was only overheard makes no note. Content bounds how often one person says something and how many lines a
+player gets at once, so a crowd doesn't talk all at the same time.
 
 **The standings** are worked out and not saved: persons by a sum that content names, over what they own and owe, with
 the ended beside them. They are read where content puts them, as a board is.

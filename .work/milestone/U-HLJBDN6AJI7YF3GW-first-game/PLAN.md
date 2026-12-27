@@ -88,6 +88,8 @@ Done when:
   with that reason, and nothing has changed.
 - Each of these planted faults is caught: a leg skipped, an amount raised by one in the save, a row there twice, a
   holder that isn't there, a settlement to the wrong holder.
+- What a person, a chest and a load bed can take goes by size alone. Each of them, filled to the last unit in drawn
+  mixtures of goods, takes no more, and the refusal says that there is no room.
 - The kit's slot empties with the last of its good. Today's kit tests hold, except that the one that counts a kit's
   bytes by character (`server/src/block.rs`) counts them by person.
 
@@ -109,10 +111,12 @@ Done when:
   the second and only there, and the why names the deed.
 - Every choice in thirty days of the long run has a reason from content and, where the reason has a cause, a deed that
   the run's log holds too.
+- A need that isn't met breaks a day, and the why says which need it was. It runs by game time alone, seen or not.
 - With everybody due at once nobody waits longer than `choices_per_tick` allows by count.
 - Thirty days take at most a minute on the reference machine, and two runs with one seed are alike, bit for bit.
 
-Steps: deeds. Reasons to break a plan, weighed by rules. Errands: fetch, bring, go to, wait. The long run and its log.
+Steps: deeds. Needs. Reasons to break a plan, weighed by rules. Errands: fetch, bring, go to, wait. The long run and
+its log.
 
 ## 5. word-of-mouth: who saw it, who heard it [2]
 
@@ -148,13 +152,21 @@ Done when:
 - A player points at a person and at a chest, and each opens its screen. Out of reach or out of sight it doesn't.
 - After slice 4's failed load the person says why their day went otherwise, and a second person who heard of it says so
   too. The test reads both from the client's side.
-- A client that has opened nothing has received nothing about anybody's goods, words or regards. The test looks at what
-  was sent, not at what is shown.
+- A client that has opened nothing has received nothing about anybody's goods, words or regards, except the lines that
+  were said near it. The test looks at what was sent, not at what is shown.
+- After slice 4's failed load the person says content's line for it by themselves when a player comes near, before
+  anybody has asked. Two players near by get the same line, and one out of earshot gets nothing. Said ten times over a
+  day it comes no oftener than content allows, and with 64 persons who all have something to say a player gets no more
+  lines at once than content allows.
+- What a player was told is in their notes: who said it, when, and what was said. It is still there after a rejoin, a
+  restart, the end of who told it and the end of the deed. Two persons who said different things about one deed are two
+  notes. The one that is one too many pushes out the oldest, and a new character of the same player has none.
 - Each refusal reaches the screen as a reason.
 - The owner has seen rung 2 on the demo server.
 
-Steps: aim at persons and things. A holder's and a person's part of the read-only view model, and their intents. The
-screens, in the base game's Luau (D-XWZZ4ZLC54CTEBWR). A player's name, asked once.
+Steps: aim at persons and things. A holder's and a person's part of the read-only view model, and their intents.
+Speaking up, and where its line is drawn. The notes, with their table. The screens, in the base game's Luau
+(D-XWZZ4ZLC54CTEBWR). A player's name, asked once.
 
 ## 7. spots: places in buildings that rules can name [2]
 
@@ -216,6 +228,8 @@ Done when:
   terms, once.
 - A scripted player gets from nothing to a set sum through a client's own intents, with a rejoin and a restart on the
   way, on the real server with the test content.
+- A player's character has the needs that persons have, sees them, and meets them from its own goods by the same
+  function. An unmet one does what content says.
 - A board opens as a chest does, and a client that hasn't opened one has received nothing about jobs, prices or debts.
 - The owner has seen rung 4.
 
@@ -241,6 +255,8 @@ Done when:
 - With a job, a debt and a claim running out meanwhile, nothing leaves the locked room or the character. Goods for a job
   that its taker left in the room of somebody who is away can't be handed over while they lie there, and lie there still
   when the job has lapsed.
+- What a need does while the player is away is settled first: whether it runs on, and in what state they come back.
+  Nobody has asked the owner yet.
 - At the return the player is told what was taken off the character, up to the bound, and how much more there was. They
   are not told who it was, nor of anything that happened elsewhere.
 - With every seat taken, absent characters take none, and neither the actors' table nor a tick pays for one nobody is
@@ -274,7 +290,7 @@ Done when:
   is about, with every table full that there is by then, and the book balances after it.
 - A body holds what the dead had, and each good can be taken from it once. While a player holds its chunk it stays,
   however long and however many others there are. After the last one leaves it stays for content's time and then goes,
-  with a restart in the middle of that time too.
+  with a restart in the middle of that time too. A person's and a mob's go by a time of their own each.
 - With as many bodies as rows, nobody new comes, a player who died is told to wait and gets in when a body goes.
 - **No character ends while its player is away,** over thirty days of the long run, for each cause there is: a blow, a
   wound got before the leaving, hunger, a fall. Each is also timed to end it on the tick before the leaving, on that

@@ -34,6 +34,14 @@ Out:
   - The first version keeps its full size from the start, and the owner plays it after each of its first three steps.
   - Game time stays as D-ACRGUUGY43XFEXGW has it: nobody pauses, skips or hastens it. A game may set a `game_time_factor` of its own, so no mechanism may lean on one length of day.
   - On a running server a character stays in the world while its player is away. In a room that is locked, it and what is in the room are left alone. Elsewhere it can be robbed, and what it left outside can be taken. It is never killed while its player is away. This is more than task/leave-and-rejoin (U-UGJG5DT4R5HDMPDT) covers, which takes a leaving player out of the world cleanly, and it is designed together with the save's shapes for property.
+- The owner answered seven more questions on 2026-12-26. What binds the engine:
+  - A player's character has the needs that persons have. An unmet one weakens and doesn't kill, and what that means is tried in play.
+  - What somebody can carry goes by size, for players, persons and load beds alike.
+  - Persons also say a short line by themselves when a player is near. The story behind it is told to who asks.
+  - The game keeps for a player what they were told, by whom and when, true or not. It marks nothing on a map.
+  - A person's body may stay longer than a mob's (D-HQ4LCC5R2F3YULII, amended).
+  - The Go program that checks the rules may be built, run by hand only (U-H6ENG7RWTVIE7KFY).
+  - Until milestone/horde is finished, slice 2 is designed, and the private content's people are written.
 
 ## Next
 
