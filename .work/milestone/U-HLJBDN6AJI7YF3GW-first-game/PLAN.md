@@ -271,8 +271,7 @@ Done when:
   then.
 - **The owner has played the fourth step.**
 
-Steps: a design of its own, together with milestone/survival-loop's needs (B-W4TQ5CVEYA62KRNH). It decides what aiming
-at a moving body over a bad link needs, which no decision covers yet.
+Steps: slice/harm's DESIGN.md (U-72XKQ56JVQXS6L3Q) has eight, and what aiming at a moving body over a bad link needs.
 
 ## 13. wheels: a vehicle that is owned, loaded and driven by others too [1, 2, 3]
 

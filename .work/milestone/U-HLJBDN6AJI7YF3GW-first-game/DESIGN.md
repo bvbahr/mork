@@ -418,7 +418,7 @@ one tick, by settlements only:
 content's time after that, in game time. Persons, players' characters among them, may have another time there than mobs
 (the owner, 2026-12-26). The row keeps since when nobody has held the chunk, so a restart neither ends
 that time nor begins it anew. Then what is left on it goes by a named way, and so does the row. No other body ever
-pushes it out.
+pushes it out. For the body of a mob slice/harm proposes a bound, as it holds a slot, and the owner is asked.
 
 So a death changes the number of rows not at all, and **room is asked for when somebody comes, never when somebody
 goes**:
@@ -426,8 +426,8 @@ goes**:
   and amounts.
 - A player's new character needs a row, and rows for its starting goods. Both are looked for before anything is
   changed. As many stacks, and as much of each item, as the newcomers of all seats begin with are kept back from the
-  exchange for them. A join may use both. How many rows there are beyond one for each character, for the bodies of
-  players' characters, slice 12 settles.
+  exchange for them. A join may use both. Beyond one for each character there are 16 more rows, for the bodies of
+  players' characters (slice/harm).
 - Newcomers can use that up, one after the other. Then, or without a free row, the join is declined as at any full table
   today, and nothing is changed. It passes as bodies go and stacks are used up.
 

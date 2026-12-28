@@ -44,7 +44,8 @@ and when a body goes, or "not yet" while its chunk is held. Weak is no fifth sta
   wound clears it. First guess: a wound takes six hours of play, medicine leaves an hour and a half. Using it is an
   exchange by the way "used up".
 
-**Blows on one tick** are settled together, in the harm step, in the order of the victim's number. All strikes of a tick
+**Blows on one tick** are settled together, in the harm step, in the order of the victim's number. Every strike in
+which *either* side has a body belongs there, by who has one as the tick begins. All strikes of a tick
 are judged on the state before any of them, so two who shoot each other on one tick both hit. Together they take each
 victim *one* step on, whatever hits. On every later tick a blow takes it one more, from down to dead too (owner: whoever
 goes on hitting kills).
@@ -59,11 +60,13 @@ other lines. So whoever's time is over is dead before a rescue on the same tick,
 **An absent character** has its floor in `hurt`: `wounded` is the lowest it goes, for every cause, counted by cause. One
 who is left alone (slice/away) isn't touched. `end` itself asks again and refuses one whose player is away, so time that
 runs out and giving up go through the same check. As somebody down leaves, `until` becomes *what is left* and stands
-still, at the departure as at a cut, and at the return it is a moment again. PLAN.md's check over thirty days takes out
-first the one check and then the other, and each time one of its causes has to end somebody.
+still, at the departure as at a cut, and at the return it is a moment again. Two checks stand one behind the other, so
+each is tested by itself. With the floor taken out of `hurt`, the test has to notice a step below `wounded`, and `end`
+still refuses. With the check taken out of `end`, an end asked for directly goes through, and the test has to fail.
 
 **Mobs** have a count of blows and no states: a kind's `bears`, 2 as a first guess, where an arm's-length weapon counts
-1 and a gun 2. It lies in the mob's own table and is saved. A mob that folds comes out whole (D-VBGHA6VMZZCGBCYK).
+1 and a gun 2. The count stops at `bears`, whatever a volley adds, and there the mob is dead. It lies in the mob's own
+table and is saved. A mob that folds comes out whole (D-VBGHA6VMZZCGBCYK).
 
 ## Weapons
 
@@ -113,7 +116,11 @@ elsewhere, or has another weapon in hand by then.
 
 **How far back: 8 ticks at most, 267 ms** (ours, and provisional until the measurement).
 - `saw` is the newest server tick the client had heard when it drew the frame of the click: the clock its inputs are
-  stamped by (`core/src/predict.rs#Schedule`). It is sent as ticks before the act's own.
+  stamped by (`core/src/predict.rs#Schedule`). It is sent as ticks before the act's own stamp.
+- *An act can count later than its stamp,* as an earlier one may have taken that step (`core/src/held.rs#applied_at`).
+  The picture's tick is stamp - `saw`, and the server goes back by the tick of admission - the picture's. Stamped 104
+  with 4, and let in at 105, that is 5. The limits below hold for this number. What is over is cut, counted, and never
+  a reason to refuse the act.
 - *Why that clock.* The client carries another actor on from its last word at the velocity told, and follows that
   movement whole (`capi/src/remotes.rs#advance`). The easing closes only the error of an earlier guess. So one who moves
   evenly is drawn where they are on the clock's tick, with no delay to add. One who turned or stopped since their last
@@ -174,8 +181,12 @@ close on tick 18, so 5 ticks of evasion come before, 0.60 m from rest at 40 m/s�
 | stands at 1.5 m | where it was | held |
 | walks past at 2 m | never within 1.5 m | clear |
 
-If the first word is lost, a hunter this close is told again after 3 ticks (`close_turn_ticks`). 2 ticks are then left,
-0.13 m, and the third case is clear by that much. The loader wants 0.5 s at least.
+*A lost word* is the open point. A hunter this close may be told again after 3 ticks (`close_turn_ticks`), but nothing
+promises it: that repeat is left out when a datagram is full (`server/src/told.rs`). With it 2 ticks are left, 0.13 m,
+and the third case is just clear. Without it there is no warning. So we ask that a mob which reaches for a player counts
+among the records that player gets on every tick, three at most, until its hands close. The engine's lead decides that.
+Step 3 measures, with full datagrams, the ticks from the first frame that shows it to the first input that answers. The
+loader wants a wind-up of 0.5 s at least.
 
 **Which mobs reach.** At most three have one victim in hand or are reaching for them. The rest stand round as today. Who
 comes first goes by the actors' order, as bashes do. One who got free is safe from *the mob that held them* for its
@@ -210,7 +221,10 @@ takes hold on t + 6. This is by how much a runner of 5.0 m/s is corrected:
 | wounded, without notice | 4 ticks, 0.13 m | 5 ticks, 0.17 m | 6 ticks, 0.20 m | 7 ticks, 0.23 m |
 | down, without notice | 0.43 m | 0.60 m | 0.77 m | 0.93 m |
 
-Those are once for each change. Without notice each grip would cost what going down does.
+Those are once for each change, and *only for a run on the ground* that nothing breaks off. The numbers are rounded, so
+a test allows 0.02 m more. A jump, a ladder or a fall that a grip breaks off costs more, as the client has begun it and
+the server hasn't: at 8 m/s about a quarter of a metre in the first tick. No bound is promised there. It is measured,
+for each of the three, and the owner sees it. Without notice each grip would cost what going down does.
 
 - **Pushing off** is a key: the fourth value of the input's action, idle today
   (`core/src/protocol.rs#KEYS_ACTION_MASK`). One press starts it, on the tick that takes its input, if exactly one hand
@@ -250,20 +264,24 @@ within 3 m: `asks_m`, content's. Aiming alone asks for nothing. The act names no
 judged as a shot without spread. It is a deed, `demand`, seen and told on as every other (slice/word-of-mouth).
 
 **One open demand for each victim,** 24 bytes: its number, who asks, the amount, and until when. A second asker is
-refused with `busy` and makes no deed. On every tick it is asked again whether the asker is up, has the same weapon in
-hand and the key down, faces the victim within 10 degrees by their ordinary look, and has them in range and in line. If
-not, it is over. *When somebody last asked anybody* is kept beside the asker, 8 bytes, and they can't ask again for
-`again_ms`, a minute of play.
+refused with `busy` and makes no deed. On every tick it is asked again whether *both* are up and there, and whether the
+asker has the same weapon in hand and the key down, faces the victim within 10 degrees by their ordinary look, and has
+them in range. Whether the line is clear is asked every sixth tick. If not, it is over. All of it is asked once more in
+the step that pays. So whoever goes down has no demand open, and is robbed as one who is down. *When somebody last asked
+anybody* is kept beside the asker, 8 bytes, and they can't ask again for `again_ms`, a minute of play.
 
 **What it asks for** is the purse only (owner): all of the item `money` the victim carries, by one exchange, witnessed
 and marked as slice/word-of-mouth's `taking`. Money has size 0, so it always fits. An answer names the demand's number
 and the amount it was shown. If either is another by then, nothing is paid and the new amount is shown. An empty purse
 closes the demand as paid (ours), without an exchange, as that refuses a leg of nothing.
 
-**A person answers at once,** between two calls of `advance`, and not in slice/reasons' turn, which can be seconds off.
-Their role has rules in an envelope of its own, `Threatened`. It is what `Willing` reads, and also both weapons, both
-healths, how many stand by each side, and the distance.
-- `yields`: hands up, and the purse goes over one second later if the demand still stands.
+**A person answers within half a second,** between two calls of `advance`, and not in slice/reasons' turn, which can be
+seconds off. A demand, a blow, a change of the own health and a mob that reaches all set one bit, "asked", with its
+tick. A second cause changes nothing, so at most 64 wait. Four are answered in a tick, the longest waiting first, by how
+things stand *then*. Nothing is asked if by then no cause is left. All 64 at once take 16 ticks. What the person was
+doing goes on until the answer. Their role has rules in an envelope of its own, `Threatened`. It is what `Willing`
+reads, and also both weapons, both healths, how many stand by each side, and the distance.
+- `yields`: hands up, and the purse goes over one second after the answer if the demand still stands.
 - `runs`: along the ways, away from the asker, to the nearest place content calls safe.
 - `fights`: stands and strikes with what they carry, or goes nearer first if it doesn't reach that far.
 
@@ -312,15 +330,19 @@ characters and the body. Here too go the open demand, the bits of "left alone", 
   player had, and counts among slice/away's 16. If they are too many the nearest to a player are out, and the others
   keep their rows and their time.
 
-**The player is let go of the dead one in that same step.** What the server keeps for the account then says "ended", how
-and when, and names nobody. The seat has no actor, holds no chunk, and can only ask to begin anew. So the last players'
-bodies run out their time too. Who leaves now and comes back finds the same.
+**The player is let go of the dead one in that same step.** The account is the player's row in the characters' table,
+which the milestone's DESIGN.md splits from the person it plays: key, time played, and whom. There "whom" then says
+"ended", how and when, and names nobody. That row isn't the body's, so it stays when the body goes, and is saved. There
+is one for each key, as many as there are characters, 256. It goes as every other does today: a stranger who finds the
+table full takes the place of whoever played least (`server/src/characters.rs#replaceable`). Whose row went so comes
+back as a stranger does, and gets the same new character. The seat has no actor, holds no chunk, and can only ask to
+begin anew. So the last players' bodies run out their time too. Who leaves now and comes back finds the same.
 
 **A new character is an ordinary newcomer** (D-HQ4LCC5R2F3YULII) and no relocation: `server/src/sim.rs#place` moves the
 actor a seat has, and here is none. Before anything is changed all is asked at once: a place that content gives
-newcomers, a free row, a slot at the front, and room for all starting goods by slice/goods' line for joins. Then in one
-step the row, the actor, the kit and the account's word are written, and placement and inputs begin anew. So nobody gets
-a kit twice, and none is lost: a cut has all of it or nothing.
+newcomers, a free person's row, a slot at the front, and room for all starting goods by slice/goods' line for joins.
+Then in one step the row, the actor, the kit and the account's word are written, and placement and inputs begin anew. So
+nobody gets a kit twice, and none is lost: a cut has all of it or nothing.
 
 Without a row the player is told to wait, as bodies lie in all places, and gets in as one goes. Without a slot they wait
 as a join does by slice/away, 100 ticks at most. Without room for goods they are told that. Who waits longest is first,
@@ -356,12 +378,14 @@ bytes in the actor. Somebody down who stays is not killed by a further blow, by 
 clock of slice/reasons runs it. A strike has its own millisecond, and its spread is drawn from the secret seed, the
 person and that moment. So it comes out alike however often `advance` is called. When one is due:
 - *Both have a body:* it goes into that tick's harm step, and can hit whoever stands there.
-- *Otherwise:* it is settled in `advance`, at once, by **the same function without the ground.** It takes the places of
-  the two rows, the shooter's spread as it is by then, `aims_deg`, and the target's own box, draws the one direction as
-  a seen shot does, and asks whether it meets the box.
-There is no table of odds, so none can drift from the weapon. At some 50 ns each, 64 persons who all fire each 0.4 s
-come to 160 strikes a second, 8 µs, and to a few seconds in a long run of thirty days if they never stopped. Rounds go
-by the same exchange, wounds by the same `hurt`.
+- *One has:* hit or miss is worked out as for two without, but the blow is settled in the harm step with the others of
+  that tick. So nobody goes two steps on in one tick, and nobody is gone before a shot of the same tick.
+- *Neither has:* it is settled in `advance` at its own millisecond, together with others of that millisecond, by **the
+  same function without the ground.** It takes the places of the two rows, the shooter's spread as it is by then,
+  `aims_deg`, and the target's own box, draws the one direction as a seen shot does, and asks whether it meets the box.
+  There is no table of odds, so none can drift from the weapon. At some 50 ns each, 64 persons who all fire each 0.4 s
+  come to 160 strikes a second, 8 µs, and to a few seconds in a long run of thirty days if they never stopped. Rounds go
+  by the same exchange, wounds by the same `hurt`.
 
 Three things stay different. An unseen line is clear if both are on one piece of a way or at one place, and else there
 is no strike. Nobody else on the line is hit. And somebody who runs is on their leg and not where a body would step.
@@ -437,12 +461,15 @@ let in is done on that tick, and ends have no bound.
 |---|---|---|
 | players' acts | 8 seats | 8, one each |
 | persons' strikes with a body | 8 persons with a body may fight at a time; a ninth runs | 2; a further one is due a tick later, before it is drawn |
+| blows at arm's length that land | one under way for each of 8 players and 8 persons, since `windup_s` is below `interval_s` (the loader sees to it) | 16, of 1.6 m |
+| demands whose line is asked again | 72 open at most, each every sixth tick | 12, of 15 m |
 | reaches that ask for a line of 1.5 m | 3 for each of 8 players and 16 persons | 72, a few reads each |
-| answers to a threat | one for each open demand or blow | 4, by the moment of asking; no blow waits for them |
+| answers to a threat | one bit for each of 64 persons, whatever the causes | 4, the longest waiting first; no blow waits for them |
 
-8 persons with a gun of 0.4 s are 20 strikes a second against 60 let in, so nothing piles up. A tick has 10 lines at
-most: 10 × 208 reads at a quarter of a microsecond are 0.52 ms at the worst slant, and one or two lines are usual. Cold
-ground comes on top, by its prices.
+8 persons with a gun of 0.4 s are 20 strikes a second against 60 let in, so nothing piles up. Lines
+are counted when they are cast. At the worst slant a tick has 10 of 60 m with 208 reads, 16 of 1.6 m with 8 and 12 of 15
+m with 52: 2,832 reads, 0.71 ms at a quarter of a microsecond each. The reaches add 72 × 8, 0.14 ms. The room for reads
+is made for that sum. One or two long lines are usual. Cold ground comes on top, by its prices.
 
 What is left of the 8 ms isn't known until the whole load has run on the new ground. Our own limit, written before:
 **harm adds 0.5 ms at most to the tick's p99** in the load scenario on the reference machine, the same run before and
@@ -462,10 +489,10 @@ ground. The tick on which all 72 end is measured by itself, and has to stay unde
 | when somebody last asked | 72 of 8 | 576 | no |
 
 Demands and hands are over after a restart. A saved mob gets its 12 bytes in `server/src/storage/codec.rs#read_mob`,
-which refuses a dead one without a time and one with more blows than its kind bears. Step 1 measures the whole cut at
-capacity, in bytes and ms. `FORMAT` rises with each step that adds a table. **When something is full:** character rows,
-and the player who died is told to wait. Fights, and the person who would begin one runs instead. The stacks, and a
-taking is refused as anywhere.
+which refuses a count above `bears`, a dead one below it, and one that is dead without either a time or "not yet". Step
+1 measures the whole cut at capacity, in bytes and ms. `FORMAT` rises with each step that adds a table. **When something
+is full:** character rows, and the player who died is told to wait. Fights, and the person who would begin one runs
+instead. The stacks, and a taking is refused as anywhere.
 
 ## Tests
 
@@ -484,7 +511,8 @@ taking is refused as anywhere.
   dies, a door and a wall on that tick, a slot that changed hands, a client that says 200 ticks.
 - **Hold:** the five cases, and every change of the table above at lead 4 and 6 with each of its words dropped in turn:
   a holder who dies during the notice, a second mob during a push, a friend's blow on the tick a push is through. In a
-  doorway, on stairs, on a ladder, in the air. The corrections are no larger than the table's. The five cases also at
+  doorway, on stairs, on a ladder, in the air. On the ground the corrections are no larger than the table's; in a jump,
+  on a ladder and in a fall they are written down. The five cases also at
   every phase of a tick, from a jump, and with two words lost. Thirty round one, as above: wounds come by the clock and
   no sooner.
 - **Demand:** two on one tick at one victim; an answer after the asker went, turned away or was replaced, after new
@@ -494,9 +522,9 @@ taking is refused as anywhere.
 - **Planted faults:** an end without its own check, a spread of its own for unseen fights, a clock for each mob, a grip
   without notice, a demand by aiming alone, a mob's body loaded alive.
 
-**It is disproved if** a player on the test link is corrected by more than the table says, for a grip, a wound or going
-down; if shots agree less than written there with 8 ticks; if thirty mobs wound faster than three; if seen and unseen
-lie outside the bounds; or if the tick grows by more than 0.5 ms.
+**It is disproved if** a player who runs on the ground over the test link is corrected by more than the table says; if
+shots agree less than written there with 8 ticks; if thirty mobs wound faster than three; if seen and unseen lie outside
+the bounds; or if the tick grows by more than 0.5 ms.
 
 ## Steps
 

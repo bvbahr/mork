@@ -44,7 +44,16 @@ Out:
 
 
 ## Next
-DESIGN.md is being written. Then a review, and the engine's lead reads it.
+The engine's lead reads DESIGN.md before any code: the grip in the shared step, the header's 4 bytes and the last idle
+bits, a reaching mob told on every tick, planted mobs, bodies in mobs' slots, and what a tick may let in. No step begins
+before milestone/horde is finished.
+- DESIGN.md had one review, one fix round and one check of the fixes. The check left ten points open, four of them high.
+  All ten were then changed as it proposed or more simply, and *nobody has checked those changes*: the account of one who
+  died, a late act's picture, a grip that breaks off a jump, a lost warning, demands when either goes down, how many
+  answers wait, blows between one with and one without a body, a mob's count, the two floors' tests, lines in a tick.
+  Whoever briefs step 1, 2, 3, 5 or 6 has its share of them checked first.
+- Two things are with the owner: what becomes of somebody who leaves, and whether the oldest mob's body may go while a
+  player is near. The design works with every answer to the first; the second changes one number and what fills up.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
