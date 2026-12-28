@@ -26,11 +26,12 @@ Out:
 - Nothing is allocated after the start (D-PSG42SGCEEZ762OS).
 
 ## Next
-Step 4a (what the client holds follows the squares its view touches) is reviewed, verified and in building-plans since 392037779. Step 3 (slots in lent room) is being built on `task/square-room` from 7e71ec0e2, brief `briefs/client-squares-3.md` on the shelf. Then 4b (the client's four slots; it also gates the mesh and column jobs of chunks on their way out, and measures what the walk after a look costs) and 5 (the old store goes).
+Steps 4a and 3 are in building-plans (392037779, 315a29ff7). Step 4b (the client's four slots; it also gates the mesh and column jobs of chunks on their way out) is being built on `task/client-slots`, brief `briefs/client-squares-4b.md` on the shelf. It isn't merged before the looks lead's light steps 1 and 2 without that lead's word. Then 5 (the old store goes) and the walking run that counts.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Step 4a, 392037779 in building-plans (2026-12-28): the gate passed on the merged tree, 3,338 tests; astra's review found one medium and one low, both mended and verified (`briefs/client-squares-4a-review-answer.md` on the shelf).
+- Step 3, 315a29ff7 in building-plans (2026-12-28): the gate passed on the merged tree, 3,341 tests, the suite in 148 s; astra's review found nothing at medium or above, its three low findings are mended (e685c7a1c). A slot takes 62,720 bytes in lent room and a maker 120,192, so four and one take 370,944 with the base game's room (292 buildings, 584 doors). A chunk of ground costs what it did: three pairs in turns, -8 to +4 %.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
