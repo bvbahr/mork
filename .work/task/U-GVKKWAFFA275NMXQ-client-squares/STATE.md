@@ -46,8 +46,8 @@ All six steps are in building-plans (step 6 at 91d5186e2), measured, and DESIGN-
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: a C API test can't read the command queue of a core made by `init`: the network runtime (`core/src/net/client.rs#drive`) takes the commands
-- [ ] backlog: `scripts/wall-check.sh` looks in the wrong folder for a test module that is declared inside an inline module
-- [ ] learning: a random walk that tests a limit must be shown to come near it: the waits' small server had a wrong reach and none of 200 seeds noticed, since its players never stood between 14 and 40 chunks from the other square
-- [ ] backlog: a square that is touched, left and touched again before the view reaches it has no first-draw time (`core/src/replica/squares.rs#want_squares`, on task/squares-run); the walk over the border isn't concerned
-- [ ] learning: a mesh job's price moved by a quarter between two builds whose source for it was the same, and in one trial a side joins took 136 ms longer to playable and some 360 to settled; a cheaper LightVolume::lay_slot cured the joins, the cause was never found
+- [x] learning (L-R2QQLCL74AYZI2IV, on task/building-plans): a C API test can't read the command queue of a core made by `init`: the network runtime (`core/src/net/client.rs#drive`) takes the commands
+- [x] backlog (B-I6DYU2P5OWB6DSD4, on task/building-plans): `scripts/wall-check.sh` looks in the wrong folder for a test module that is declared inside an inline module
+- [x] learning (L-IEZKAYZMQTAU6UMO, on task/building-plans): a random walk that tests a limit must be shown to come near it: the waits' small server had a wrong reach and none of 200 seeds noticed, since its players never stood between 14 and 40 chunks from the other square
+- [x] backlog (B-BWFTHBHBQCG3WACP, on task/building-plans): a square that is touched, left and touched again before the view reaches it has no first-draw time (`core/src/replica/squares.rs#want_squares`, on task/squares-run); the walk over the border isn't concerned
+- [x] learning (added to L-OKVYIDJNZLCOUX5O, on task/building-plans): a mesh job's price moved by a quarter between two builds whose source for it was the same, and in one trial a side joins took 136 ms longer to playable and some 360 to settled; a cheaper LightVolume::lay_slot cured the joins, the cause was never found
