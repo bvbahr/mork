@@ -26,7 +26,7 @@ Out:
 - Nothing is allocated after the start (D-PSG42SGCEEZ762OS).
 
 ## Next
-Step 4a is being built on `task/client-squares` (from building-plans 9eb6d0b95): what the client holds follows the squares its view touches. The short design is written, reviewed and checked (`briefs/client-squares.md` on the shelf, 2026-12-28); it closes both gaps the split design left open, by waiting for states and not for events. 4a needs nothing of the roof: the looks lead's light steps change only tests in `replica.rs`, and whoever merges second mends the joins. Step 3 (slots in lent room, its shape agreed with the looks lead) waits for part 1 of the roof's step 1d; then 4b and 5.
+Step 4a (what the client holds follows the squares its view touches) is built on `task/client-squares` (675a68685) and has had its one review (`briefs/client-squares-4a-review-answer.md` on the shelf): one medium, two allowances of changes in a pump, and one low. The fix round runs; then the verification of the fixes alone, building-plans taken in, the gate, and the merge into building-plans. Step 3 (slots in lent room) is being built on `task/square-room` from building-plans 7e71ec0e2, brief `briefs/client-squares-3.md`. Then 4b and 5.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -38,3 +38,4 @@ Step 4a is being built on `task/client-squares` (from building-plans 9eb6d0b95):
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: a C API test can't read the command queue of a core made by `init`: the network runtime (`core/src/net/client.rs#drive`) takes the commands
