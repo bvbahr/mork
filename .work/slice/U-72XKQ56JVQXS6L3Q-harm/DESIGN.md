@@ -103,7 +103,9 @@ no other rule for hits).
 ## Hitting a moving body over a slow link
 
 **The line.** From the shooter's eye as the server has it after the act's tick (`core/src/protocol.rs#told_position`, as
-for a build), along the act's look, turned by the spread. It ends at the first solid block. Of the bodies before that,
+for a build), along the act's look, turned by the spread. It ends at the ground, a block, a
+trunk or a rock, whichever is first: on the new ground that is `core/src/movement/facets/ray.rs#cast_with_plants`, as
+trees and rocks aren't blocks there. Of the bodies before that,
 the nearest is hit, a friend too (owner). A body is its habitus's box, 0.7 by 1.8 m for a zombie. No place on it counts
 more than another, and somebody lying has a box 0.5 m high (ours).
 
@@ -138,11 +140,15 @@ elsewhere, or has another weapon in hand by then.
 - *Somebody who is hit* may have got behind a corner already, by 1.33 m at the most. They are told from where.
 - *What mobs and persons do* goes by where all are now.
 
-**The ground along the line.** The sim holds ground near players only, so a long line reads voxels as the far zombies'
-walk does (`server/src/sim/reduced.rs#Ground`). 60 m are 120 voxels along an axis and 208 at the worst slant. It has
-reads of its own, enough for every line that a tick lets in. On the new ground whole chunks are what costs
-(D-4GUZFDUFPUG3O4KZ). So while somebody aims, the chunks along their look are made ready, for a price each tick. If a
-line still comes to one that isn't, it ends there as *unread*: no hit, no wall, counted, and told as a miss.
+**The ground along the line.** This is built for the new ground, whose reader for places far from players is
+`ReducedFaceted` (`server/src/sim/reduced.rs` has the old ground's until it goes). There whole chunks cost, not reads:
+12 units to ready one in open land and 172 with a part of a house (`server/src/sim/cost.rs`; a unit is about a
+microsecond on the reference machine). A line of 60 m crosses some 8 to 15, so a cold one down a street is about 1.4 ms.
+So while somebody aims, the chunks along their look are made ready, for 200 units a tick at most, shared by all who aim,
+the nearest chunks first (first guess). If a line still comes to one that isn't, it ends there as *unread*: no hit, no
+wall, counted, and told as a miss. Somebody who turns and fires at once is the usual case, and a silent miss is felt. So
+the limits are set before the run: 1 shot of 100 after half a second of aiming, 5 of 100 after a turn. Step 2 begins
+with a bench of that line on the reference machine, warm and cold, in a town and in the hills.
 
 **How it is measured.** A recording client writes each drawn box at the click. The server's answer is compared with the
 picture: *which body is first* on the line, or none. Without spread, half of the shots go just inside an edge and half
@@ -153,21 +159,22 @@ stop.
 
 ## A mob that reaches
 
-Content gives a kind a `grab`. Where it has none, the kind stands at its reach as today. First guesses: `windup_s` 0.6,
+Content gives a kind a `reach`. Where it has none, the kind stands at its reach as today. First guesses: `windup_s` 0.6,
 from the first sign until the hands close. `open_s` 0.4, how long they take whoever is there. `within_m` 1.5 and
 `within_deg` 60, how far, and to each side of where it faces. `rest_s` 1.5, after a miss or after it lost its hold.
 
 **It begins** when its target, at the pace it has now, would be within `within_m` as the wind-up ends. So it begins at
 1.5 m from somebody who stands, and at 0.6 × 5.0 + 1.5 = 4.5 m from somebody who runs straight at it. From then on it is
 *planted*: it wishes to go nowhere, keeps its heading, and gets no push from its neighbours, for whom it is still one
-(`server/src/spacing.rs#moved` would add a push to a wish of nothing). From 3.0 m/s it comes to rest within some 0.2 m.
+(`server/src/spacing.rs#moved`: a `Bound` without a lane keeps its input and drops the push). Only a mob that stands on
+the ground is planted. From 3.0 m/s it comes to rest within some 0.2 m.
 It is a deed, told from its start with its age, as a bash is, and the clip meets the wind-up
 (`core/src/actors/table.rs`, `MobState#input`). That one may wait on its first pose if it is shorter than the wind-up.
 So the loader wants a reaching clip that is no shorter, or the warning is lost.
 
 **It takes** its target on the first tick of the open time on which that one is within reach, inside the angle, no more
-than 1 m higher or lower, and with no solid block between the middles of the bodies
-(`server/src/sim/states.rs#in_line`).
+than 1 m higher or lower, and with nothing solid between the middles of the bodies: ground, block, trunk or rock, as for
+a shot.
 
 **The five cases** are run by the shared step on the test link, with the reach decided on tick 0. The client hears it as
 it makes its input for tick 4. A frame and 0.25 s to react later, the first input that answers is for tick 13. The hands
@@ -181,12 +188,13 @@ close on tick 18, so 5 ticks of evasion come before, 0.60 m from rest at 40 m/s�
 | stands at 1.5 m | where it was | held |
 | walks past at 2 m | never within 1.5 m | clear |
 
-*A lost word* is the open point. A hunter this close may be told again after 3 ticks (`close_turn_ticks`), but nothing
-promises it: that repeat is left out when a datagram is full (`server/src/told.rs`). With it 2 ticks are left, 0.13 m,
-and the third case is just clear. Without it there is no warning. So we ask that a mob which reaches for a player counts
-among the records that player gets on every tick, three at most, until its hands close. The engine's lead decides that.
-Step 3 measures, with full datagrams, the ticks from the first frame that shows it to the first input that answers. The
-loader wants a wind-up of 0.5 s at least.
+*A lost word.* A hunter this close may be told again after 3 ticks (`close_turn_ticks`), but nothing promises it, as
+that repeat is left out when a datagram is full (`server/src/told.rs`). So a mob that reaches for a player, or holds
+them, has a rank of its own for that player, above all others (`server/src/actors.rs#rank`; the engine's lead,
+2026-12-28). With it, it takes one of the 16 places told on every tick, from the tick it begins, and costs no byte more.
+If the first word is lost the second comes a tick later: 4 ticks are left and the third case stays clear. Step 3
+measures, with full datagrams, the ticks from the first frame that shows it to the first input that answers. The loader
+wants a wind-up of 0.5 s at least.
 
 **Which mobs reach.** At most three have one victim in hand or are reaching for them. The rest stand round as today. Who
 comes first goes by the actors' order, as bashes do. One who got free is safe from *the mob that held them* for its
@@ -198,7 +206,8 @@ more takes them, so they are held anew every 3 to 4.5 m, three or four times, an
 
 **The grip is a part of the shared step's state** (`core/src/movement.rs#ActorState`): how many hands hold, 0 to 3, how
 far a push has come, and one *change to come*. One hand holds, two or more pin. With any, the wish to go is nothing, and
-jump, build and ladder are taken away. A body in the air falls on, one on a ladder drops off it. Looking stays free. So
+jump, build and ladder are taken away. A body in the air falls on, one on a ladder drops off it. One that the
+ground doesn't bear slides on, so on a steep bank it can slip out of the hands. Looking stays free. So
 does striking, unless one is weak or down.
 
 **A change is told before it takes hold.** It is a number of hands more or fewer, -3 to 3, and the ticks until then, 0.2
@@ -247,8 +256,10 @@ a doorway, show whether that is enough. A mob in a doorway holds whoever comes t
 wide. One behind the wall has a block between the middles and takes nobody.
 
 **Persons are held alike,** without notice, as nobody predicts them. Their leg ends at that point, and a new one begins
-there when they are free. Hunters look for persons with a body as for players, at most for the 16 nearest to a hunter at
-once, and the hordes' lead sees the cost before it is merged.
+there when they are free. Hunters find persons by hearing and touch. *By sight only from step 6 on, if it can be paid:*
+16 more targets beside 8 players make the tables of looks and verdicts three times as large, and each target's light is
+worked out on every tick on which it is looked at. So there is a cap on how many new targets are lit in a tick, and a
+measurement at night with 24 targets comes before the merge. If that fails, hearing and touch stay.
 
 **Judged with thirty and not with eight** (L-4GY3E24AXSQUKAF7): some 30 mobs round a player who stands, one who walks
 and one who sprints through, at 40 starts. With a mob struck or pushed off each second, the crowd that was at rest has
@@ -352,7 +363,9 @@ more holders in slice/goods. The facing is the one the client's walk takes from 
 **Mobs' bodies** are actors that lie there and do nothing, for ten game minutes by the same rule (owner): 75 s of play
 in the base game, 38 at a factor of 16. They never fold into a herd. They hold a mob's slot, so they are bounded: 40 in
 the first game, and then the oldest goes, even while a player is near (ours). Of 256 slots, 8 players, 16 absent and 64
-persons leave 168 for mobs. With 40 bodies 128 are left alive, which is the first game's load of hunters. The loader
+persons leave 168 for mobs. With 40 bodies 128 are left alive, which is the first game's load of hunters. Herds
+come out into free slots, so each body is one mob fewer where the fight was. While they lie they are no neighbours in
+the spacing, hear and see nothing, are looked at by none, and don't count among the living as herds come out. The loader
 works this sum out.
 
 ## Somebody who leaves
@@ -466,15 +479,17 @@ let in is done on that tick, and ends have no bound.
 | reaches that ask for a line of 1.5 m | 3 for each of 8 players and 16 persons | 72, a few reads each |
 | answers to a threat | one bit for each of 64 persons, whatever the causes | 4, the longest waiting first; no blow waits for them |
 
-8 persons with a gun of 0.4 s are 20 strikes a second against 60 let in, so nothing piles up. Lines
-are counted when they are cast. At the worst slant a tick has 10 of 60 m with 208 reads, 16 of 1.6 m with 8 and 12 of 15
-m with 52: 2,832 reads, 0.71 ms at a quarter of a microsecond each. The reaches add 72 × 8, 0.14 ms. The room for reads
-is made for that sum. One or two long lines are usual. Cold ground comes on top, by its prices.
+8 persons with a gun of 0.4 s are 20 strikes a second against 60 let in, so nothing piles up. Lines are counted when
+they are cast: 10 of 60 m at most in a tick, 16 of 1.6 m, 12 of 15 m and 72 of 1.5 m. The most is rare. 8 players and 8
+persons who fire each 0.4 s, and not in step, come to 1.3 long lines a tick, and to five or fewer in about 99 ticks of
+100. What a line costs on the new ground nobody has measured, warm or cold. Step 2's bench says it, and until then this
+table bounds numbers and not time.
 
 What is left of the 8 ms isn't known until the whole load has run on the new ground. Our own limit, written before:
 **harm adds 0.5 ms at most to the tick's p99** in the load scenario on the reference machine, the same run before and
 after: 128 hunters round 8 players, all hands in use, everybody firing as fast as it goes, over warm, cold and built-on
-ground. The tick on which all 72 end is measured by itself, and has to stay under 8 ms.
+ground. The tick with the most lines and the tick on which all 72 end are measured by
+themselves, and each has to stay under 8 ms in all.
 
 | Table | Rows | Bytes | Saved |
 |---|---|---|---|
@@ -508,13 +523,16 @@ instead. The stacks, and a taking is refused as anywhere.
 - **Bodies:** two who take one good on one tick; theft, rescue and death at once over the last medicine; a restart in
   the middle of the day after; a mob's body that is loaded lies there still.
 - **Aim:** the recordings above. Eight shots on one tick; one late, one after a change of weapon, one whose shooter
-  dies, a door and a wall on that tick, a slot that changed hands, a client that says 200 ticks.
+  dies, a door and a wall on that tick, a slot that changed hands, a client that says 200 ticks. A trunk, a rock and a
+  bank in the line.
 - **Hold:** the five cases, and every change of the table above at lead 4 and 6 with each of its words dropped in turn:
   a holder who dies during the notice, a second mob during a push, a friend's blow on the tick a push is through. In a
   doorway, on stairs, on a ladder, in the air. On the ground the corrections are no larger than the table's; in a jump,
-  on a ladder and in a fall they are written down. The five cases also at
-  every phase of a tick, from a jump, and with two words lost. Thirty round one, as above: wounds come by the clock and
-  no sooner.
+  on a ladder and in a fall they are written down. The five cases also at every phase of a tick, from a jump, and with
+  two words lost. Thirty round one, as above: wounds come by the clock and no sooner. The step is alike on the old
+  ground and the new, the slower pace is rounded alike on both sides, and a replay stays in its limits on the reference
+  machine: 500 µs for 12 ticks, 3 ms for the longest. Held on a steep bank. Thirty hunters and seven players near, with
+  full datagrams: the one that reaches is told on every tick from its first.
 - **Demand:** two on one tick at one victim; an answer after the asker went, turned away or was replaced, after new
   money came in, and at midnight; an empty purse; asked again too soon; paid, and met again, with a restart between.
 - **Clocks:** the same unseen fights and ways with `advance` called each tick, each second and each hour, and with cuts;
@@ -549,8 +567,9 @@ Each is one merge that builds and passes, with its own part of the save. The own
 
 ## What it asks of others
 
-- *The engine's lead,* before step 1 is begun: the grip and the pace in the shared step, the fourth action, the 4 bytes
-  and the last idle bits, the notice, planted mobs, persons among the looks, and mobs' bodies in slots.
+- *The engine's lead* has read this page and agreed (2026-12-28) to the grip and the pace in the shared step, the 4
+  bytes and the last idle bits, the rank of a reaching mob, planted mobs, mobs' bodies in slots and the 8 ticks back.
+  Open: persons among the looks. They see the diffs of steps 2, 3 and 6 before a merge.
 - *The looks lead:* the poses, in the order reaching, holding, lying, hands up; a reaching clip of 0.6 s at least.
 - *Slice/away:* the parts that step 1 names, one function at the departure, its bit as a value of ours, and hunters that
   stop at the floor, as PLAN.md's section 10 has it.

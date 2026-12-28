@@ -44,14 +44,14 @@ Out:
 
 
 ## Next
-The engine's lead reads DESIGN.md before any code: the grip in the shared step, the header's 4 bytes and the last idle
-bits, a reaching mob told on every tick, planted mobs, bodies in mobs' slots, and what a tick may let in. No step begins
-before milestone/horde is finished.
-- DESIGN.md had one review, one fix round and one check of the fixes. The check left ten points open, four of them high.
-  All ten were then changed as it proposed or more simply, and *nobody has checked those changes*: the account of one who
-  died, a late act's picture, a grip that breaks off a jump, a lost warning, demands when either goes down, how many
-  answers wait, blows between one with and one without a body, a mob's count, the two floors' tests, lines in a tick.
-  Whoever briefs step 1, 2, 3, 5 or 6 has its share of them checked first.
+Step 1, health-and-end, once milestone/horde is finished and what it builds on is there (DESIGN.md, "Steps"). The
+engine's lead read DESIGN.md on 2026-12-28 and holds nothing against step 1. Their changes are worked in. Persons among
+the looks stay open until step 6 measures them, and they see the diffs of steps 2, 3 and 6 before a merge.
+- DESIGN.md had one review, one fix round and one check, which left ten points open, four of them high. All ten were
+  changed after it. The engine's lead settled one, the lost warning, and wants a measurement for a grip that breaks off a
+  jump. *Nobody has checked the other eight changes:* the account of one who died, a late act's picture, demands when
+  either goes down, how many answers wait, blows between one with and one without a body, a mob's count, the two floors'
+  tests, lines in a tick. Whoever briefs a step has its share of them checked first.
 - Two things are with the owner: what becomes of somebody who leaves, and whether the oldest mob's body may go while a
   player is near. The design works with every answer to the first; the second changes one number and what fills up.
 
