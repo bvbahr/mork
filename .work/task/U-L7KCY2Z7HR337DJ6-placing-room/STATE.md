@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-4BNMJ2AID7YTGCND
 owner:
   - BR
@@ -26,7 +26,7 @@ Out:
 - how a square or a chunk is made
 
 ## Context & constraints
-- A body is at most 4 m wide, so with the voxel past its reach a search looks at two chunks each way at most, over a world 128 chunks high; a rejoin's first look is three chunks along each axis.
+- A body is at most 4 m wide, so with the voxel past its reach one tried column looks at two chunks each way at most, and a whole search, which tries columns along x, at three by two, over a world 128 chunks high; a rejoin's first look is three chunks along each axis.
 - It is built on task/placing-room, from task/building-plans, and merges there.
 - The suite has 158 s and is close to it, so the new window is to cost a second or two (D-4DCUEZRCVRYPM5K4).
 
@@ -43,15 +43,15 @@ On the new ground, a player who is let in or respawns and a mob the desk places 
 
 
 ## Next
-The coder builds it, tests first; then a review, the gate, and the merge into task/building-plans.
+Nothing: merged into task/building-plans at 9488a1796, and closed.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- **Nothing is allocated:** `placing_a_player_and_a_mob_on_new_ground_allocates_nothing_on_the_sim_and_generation_threads` counts a new player, one who comes back, one who comes back into a block, and a desk mob; on the old code the sim allocated 16 times in it. The server has no respawn in play yet; it would go by the same functions.
+- **Every place is what it was:** old against new over 2,640 places (three body sizes, plants on and off, village, edits, whole height, world's edges, squares missing), each by spawn, rejoin and mob restore: no difference in state or tally. The comparison isn't committed.
+- **Chunks made,** before and after: join 4 and 4, mob 2 and 2, rejoin to a clear place 27 and 2, into a block 31 and 6, a column solid to the world's top 283 and 258. The room is 2,588,672 bytes, counted.
+- **Review:** astra, nothing at medium or above (`briefs/placing-room-review-astra.md` on the shelf); its one low finding, a comment, is mended.
+- **Gate** passed at 68a0385b4 (3316 tests), merged into task/building-plans at 9488a1796 with the same tree. The new tests take about 1.3 test-seconds.
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- [x] backlog: a placement in a column built to the world's top takes a whole tick (recorded)
+- [x] backlog: nothing holds the new ground's declared memory to what a whole block takes (recorded)

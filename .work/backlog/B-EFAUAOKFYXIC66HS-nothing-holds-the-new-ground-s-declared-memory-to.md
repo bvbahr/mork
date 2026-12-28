@@ -1,0 +1,14 @@
+---
+created: 2026-12-28
+---
+
+# B-EFAUAOKFYXIC66HS Nothing holds the new ground's declared memory to what a whole server block takes
+
+## Why
+The memory a server of the new ground says it needs is checked part by part (`server/src/block.rs`, the sim's extra parts, the placing room, the square table), but no test compares the whole block's declared bytes with what it really takes from the heap on the new ground. A part nobody thought to list would go unseen. Found while building task/placing-room.
+
+## Done-when
+- one test holds the declared bytes of a new-ground block to what making it takes, and fails when a part is left out; or an existing test on main's ground is run on both contents at no more than a second
+
+## Notes
+TODO
