@@ -26,7 +26,7 @@ Out:
 - Nothing is allocated after the start (D-PSG42SGCEEZ762OS).
 
 ## Next
-Steps 4a, 3, 4b and 5 are in building-plans (392037779, 315a29ff7, 1161fffd4, 1e7e17dca). Left is step 6, the run that counts on the reference machine (`briefs/squares-for-clients.md` on the shelf, section 6), with the waking pass measured and DESIGN-map.md and D-KFVSEX4SLQPSYIIH brought up to date; it says whether the looks lead's light by the lamp (task/never-darker) is in what it measures.
+Steps 4a, 3, 4b and 5 are in building-plans (392037779, 315a29ff7, 1161fffd4, 1e7e17dca). Left is step 6, the run that counts on the reference machine (`briefs/squares-for-clients.md` on the shelf, section 6). Its tools are on task/squares-run, reviewed by astra: nine of twelve points closed by the fix round; for the three medium ones left it was cut anew on 2026-12-28 (`briefs/client-squares-6-rescope.md`): the bench keeps the players as they are, the silent asker and the far one; the asker of the others' ground goes, as it is refused on the far one's path; the asker of its own ground is built apart, before the new ground goes to main. Then the counted runs in turns with the state before step 4a, the cause of the slower joins (a mesh job is dearer since a merge before the squares: `LightVolume::lay`), the waking pass measured, and DESIGN-map.md and D-KFVSEX4SLQPSYIIH brought up to date; the record says whether the looks lead's light by the lamp (task/never-darker) is in what it measures.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -45,3 +45,4 @@ Steps 4a, 3, 4b and 5 are in building-plans (392037779, 315a29ff7, 1161fffd4, 1e
 - [ ] learning: a C API test can't read the command queue of a core made by `init`: the network runtime (`core/src/net/client.rs#drive`) takes the commands
 - [ ] backlog: `scripts/wall-check.sh` looks in the wrong folder for a test module that is declared inside an inline module
 - [ ] learning: a random walk that tests a limit must be shown to come near it: the waits' small server had a wrong reach and none of 200 seeds noticed, since its players never stood between 14 and 40 chunks from the other square
+- [ ] backlog: a square that is touched, left and touched again before the view reaches it has no first-draw time (`core/src/replica/squares.rs#want_squares`, on task/squares-run); the walk over the border isn't concerned
