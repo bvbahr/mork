@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-4BNMJ2AID7YTGCND
 owner:
   - BR
@@ -26,7 +26,7 @@ Out:
 - Nothing is allocated after the start (D-PSG42SGCEEZ762OS).
 
 ## Next
-Step 4a, as soon as a slot is free: what the client holds follows the squares its view touches. The short design is written, reviewed and checked (`briefs/client-squares.md` on the shelf, 2026-12-28); it closes both gaps the split design left open, by waiting for states and not for events. 4a needs nothing of the roof: the looks lead's light steps change only tests in `replica.rs`, and whoever merges second mends the joins. Step 3 (slots in lent room, its shape agreed with the looks lead) waits for part 1 of the roof's step 1d; then 4b and 5.
+Step 4a is being built on `task/client-squares` (from building-plans 9eb6d0b95): what the client holds follows the squares its view touches. The short design is written, reviewed and checked (`briefs/client-squares.md` on the shelf, 2026-12-28); it closes both gaps the split design left open, by waiting for states and not for events. 4a needs nothing of the roof: the looks lead's light steps change only tests in `replica.rs`, and whoever merges second mends the joins. Step 3 (slots in lent room, its shape agreed with the looks lead) waits for part 1 of the roof's step 1d; then 4b and 5.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
