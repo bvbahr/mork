@@ -11,4 +11,4 @@ The memory a server of the new ground says it needs is checked part by part (`se
 - one test holds the declared bytes of a new-ground block to what making it takes, and fails when a part is left out; or an existing test on main's ground is run on both contents at no more than a second
 
 ## Notes
-TODO
+One part is known to be left out (2026-12-28, by reading): the grounds of the loaded chunks and of the loads on their way. `Residency::bytes` and `Load::HEAP_BYTES` (server/src/residency.rs) don't count them, about 3.4 MB with eight players by reckoning. Only the total that the server prints is too low; the memory is taken once at the start as it should be.
