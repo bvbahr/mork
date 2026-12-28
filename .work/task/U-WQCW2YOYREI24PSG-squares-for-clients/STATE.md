@@ -28,11 +28,14 @@ Out:
 - The server decides, and nothing about the world follows from a worker's speed (D-276Z5EFVMZJ73CIW).
 
 ## Next
-Step 2, the server answers from the table (`briefs/squares-clients-server.md` on the shelf), is being built on the branch from 3e33d041d, the reviewed tip of task/squares-in-sim. Then its review, and the runs on the reference machine.
+All of it is in task/building-plans at 99d0f280a. It closes when the new ground goes to main. The client's own four squares, and the end of the old store there, are task/client-squares (U-GVKKWAFFA275NMXQ).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Step 1, a client in play waits for its place (f485814e1, in task/building-plans at 8cbc3c1a5): reviewed, nothing at medium or above (`briefs/squares-clients-step1-review-astra.md`). Four tests of the visit and one of the core's reset at a new welcome, each seen to fail. 2804 tests, check and analysis pass. On `new-ground` from the player's eyes it looks once, at the chunk that holds the player, and never at the configured centre 380 m off.
+- Step 2, the server answers from the squares' slots and refuses a chunk whose squares it doesn't have (in task/building-plans at 99d0f280a, 2026-12-28): reviewed and its fixes verified, and nothing at medium or above in the replica's last fix. Gate passed at 059693f4e, 3313 tests, and 2922 on the shipped view; only the bench changed after it.
+- Eight who join at once beside 256 bodies, on the reference machine at ecce57594 (2026-12-28, 5 of 5 passes, others at most 0.1 % of its CPU; log in the shelf's `squares-for-clients/`): no square of 32 late in any pass, none longer than 9.7 ms, no tick skipped, the last let in 67 ticks after all asked, of 70. The tick's CPU at p99 stays at 3.3 ms or less while they join and fly off.
+- 512 refusals cost 165 µs of a tick at the median (p99 174 to 245) where as many answers cost 635 (`briefs/squares-clients-server-cost-rob1.txt`).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
