@@ -39,7 +39,7 @@ Windows is a target (D-ZUBHZMHMKQ6HQSFA), but its client draws no terrain, sky, 
 
 
 ## Next
-Hold: A run on a real Windows PC with a GPU, criterion 3. The owner, 2026-12-26: likely able to do it on Monday 28 or Tuesday 29 December, so the folder and the list of what to look at are ready by then
+Hold: A run on a real Windows PC with a GPU, criterion 3. Deferred by the owner on 2026-12-29, who will say when ready
 
 The folder for the PC is ready, built from 20fad1144: gpc21:/scratch/agent2/mork/windows-play/folder, with README.txt as the list of what to look at, shot.bat for the picture to compare with Linux's (shot-linux.png beside it) and play.bat to play. The owner has a link to it as one zip. Both start files were tried under wine on 2026-12-27: the picture comes out, exit code 0, and shows by eye what Linux's shows; the play file joins and places the player. What comes back is the folder logs and shot-windows.png: the lines 'gpu vendor', 'timing gpu' and 'timing frame' of logs/client-shot.log are criterion 3's. Then close.
 
