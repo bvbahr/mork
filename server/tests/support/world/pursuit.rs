@@ -347,12 +347,11 @@ impl<'a> Pursuers<'a> {
                 });
                 sees && server.mob_idle(mob.handle).is_some_and(|idle| idle.waited_ticks == 0)
             });
-            for (mob, fit) in tried.iter().zip(fit) {
-                if fit {
-                    kept += 1;
-                } else {
-                    server.despawn_mob(mob.handle).expect("an unfit hunter despawns");
-                }
+            let unfit: Vec<ActorHandle> =
+                tried.iter().zip(&fit).filter(|&(_, &fit)| !fit).map(|(mob, _)| mob.handle).collect();
+            kept += tried.len() - unfit.len();
+            for outcome in crate::support::read_together(&unfit, |&mob| server.despawn_mob(mob)) {
+                outcome.expect("an unfit hunter despawns");
             }
         }
     }
