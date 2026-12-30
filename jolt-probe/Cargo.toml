@@ -1,0 +1,13 @@
+[package]
+name = "jolt-probe"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+# The strike probe's second engine (task/engine-choice), thrown away with it. Its build needs
+# MORK_JOLT_SOURCE (build.rs).
+
+[lints]
+workspace = true
+
+[build-dependencies]
+cc = { version = "1", features = ["parallel"] }
