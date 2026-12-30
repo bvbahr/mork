@@ -5,15 +5,15 @@ use super::super::{Options, Sim, State, Triangles};
 use super::rapier::math::{Pose, Real, Rotation, Vector};
 use super::rapier::prelude::*;
 
-fn vector(v: V) -> Vector {
+pub(super) fn vector(v: V) -> Vector {
     Vector::new(v[0] as Real, v[1] as Real, v[2] as Real)
 }
 
-fn wide(v: Vector) -> V {
+pub(super) fn wide(v: Vector) -> V {
     [v.x as f64, v.y as f64, v.z as f64]
 }
 
-fn pose(at: V, q: Quat) -> Pose {
+pub(super) fn pose(at: V, q: Quat) -> Pose {
     let q = q.map(|c| c as Real);
     Pose::from_parts(vector(at), Rotation::from_xyzw(q[0], q[1], q[2], q[3]).normalize())
 }
@@ -32,7 +32,7 @@ fn out(v: V, options: Options) -> V {
     [v[0] + options.far, v[1], v[2] + options.far]
 }
 
-fn shape(mesh: &Triangles, options: Options) -> SharedShape {
+pub(super) fn shape(mesh: &Triangles, options: Options) -> SharedShape {
     let parted;
     let mesh = match options.parted {
         None => mesh,

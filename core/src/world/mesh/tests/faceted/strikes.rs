@@ -35,6 +35,7 @@ mod edits;
 mod figures;
 mod geom;
 mod judge;
+mod loads;
 mod run;
 mod scene;
 
@@ -48,7 +49,11 @@ mod single {
     mod engine {
         include!("strikes/engine.rs");
     }
+    mod many {
+        include!("strikes/loads_engine.rs");
+    }
     pub(super) use engine::new;
+    pub(super) use many::new as many;
 }
 
 /// The engine in double precision.
@@ -58,7 +63,11 @@ mod double {
     mod engine {
         include!("strikes/engine.rs");
     }
+    mod many {
+        include!("strikes/loads_engine.rs");
+    }
     pub(super) use engine::new;
+    pub(super) use many::new as many;
 }
 
 /// The ways out, as the plan names them.
@@ -205,6 +214,7 @@ fn options() -> Options {
         match way {
             "two-sided" => options.two_sided = true,
             "8-steps" => options.substeps = 8,
+            "2-steps" => options.substeps = 2,
             "wheel-hull" => options.wheel_hull = true,
             // The extra rows' setting, to see a path of theirs.
             "forced-sweep" => options.forced_sweep = true,
