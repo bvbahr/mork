@@ -47,10 +47,12 @@ The owner, 2026-12-25, on a whole world scenario of about half an hour: "half an
 
 
 ## Next
-The first step, hordes raised and dismissed in batches, is on the branch task/shorter-scenario: in review, and running whole on the reference machine (2026-12-30). Then it merges. After it: count in ticks what one opening of eight views waits for (some 15 s, seven times) and what the flights need (some 90 s), then the figures for the owner's choice of phases.
+Half of 1,350 s is 675; the server's part takes 1,260 (2026-12-30). Next, when a slot is free, what is left of set-up: flying P256's players 61 s, opening eight views seven times 99, R256's floors, scatter and refills some 75, R128 spread's raise 42 (a place turned down before its spawn, where the ground's height tells), L512's spawns and flights 67. Count in ticks what each waits for before choosing. Then the table for the owner: which windows of 33 s are recorded and never judged, what each costs, and what is lost without it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- First step, on main as f72c0a3e2 (2026-12-30): hordes raised and dismissed in batches. On the reference machine the server's part takes 1,260 s instead of 1,472, the whole run 1,790 instead of 2,065 (`20261230T121529Z-scenarios` against `20261230T110259Z-scenarios`); all 20 budgets hold, 2,875 figures before and after, and what moved lies within the five runs before it. But R256's stood hordes: 219.3 and 218.9 active hunters in the window where they were 220.5 to 222.2, as they stand where they were placed. Reviewed (briefs/shorter-scenario-review.md and -verify.md on the shelf); suite 140 s of 158 on deb19.
+- The first criterion is met: the end of world.log lists every leaf phase with its time and whether it is set-up or measuring (since 6770107f2).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
