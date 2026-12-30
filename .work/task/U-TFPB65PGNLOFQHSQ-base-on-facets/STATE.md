@@ -28,6 +28,7 @@ Out:
 
 ## Context & constraints
 - Main stays playable at each step, and each step is a merge of its own: sets first, removal last.
+- The removal waits until step 2 of task/roof-shape (U-S22RWLGRTF6KGFMH; far chunks drawn from the near mesh's faces) is on main, as both change `core/src/world/mesh`. The looks' lead sees the design before any code.
 - Saved worlds of the base set start anew, as they do with every change of the generator.
 - The figures of the load scenario are not comparable across the change, so a first run on it becomes the new one to compare with.
 
