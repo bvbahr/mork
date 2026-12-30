@@ -134,6 +134,12 @@ fn sunk(judge: &mut Judge<'_>, scene: &Scene, kind: Kind, by: f64, surface: &[V]
     placed.into_iter().find(|&p| solid(judge, scene, p))
 }
 
+/// Whether a body's middle is well outside the room of its run, where the judge holds no ground.
+fn left_the_scene(run: &Run, at: V) -> bool {
+    let [low, high] = run.scene.room;
+    (0..3).any(|k| at[k] < low[k] - 4.0 || at[k] > high[k] + 4.0)
+}
+
 /// How far the true body is in the solid: by how much a side it has to be made smaller to be clear of it.
 fn depth(judge: &mut Judge<'_>, scene: &Scene, kind: Kind, state: &State) -> f64 {
     let (mut inside, mut clear) = (0.0, kind.half().into_iter().fold(f64::MAX, f64::min) - 0.005);
@@ -154,14 +160,25 @@ fn how_sunk(sim: &mut dyn Sim, judge: &mut Judge<'_>, run: &Run, per_tick: u32, 
     let mut state = sim.state();
     let mut deepest = depth(judge, &run.scene, run.kind, &state);
     let mut steps = sunk_for;
-    while steps < 150 * per_tick && sunk(judge, &run.scene, run.kind, 0.02, &surface, &state).is_some() {
+    while steps < 150 * per_tick
+        && !left_the_scene(run, state.at)
+        && sunk(judge, &run.scene, run.kind, 0.02, &surface, &state).is_some()
+    {
         sim.step();
         state = sim.state();
-        deepest = deepest.max(depth(judge, &run.scene, run.kind, &state));
         steps += 1;
+        if !left_the_scene(run, state.at) {
+            deepest = deepest.max(depth(judge, &run.scene, run.kind, &state));
+        }
     }
     let ticks = f64::from(steps) / f64::from(per_tick);
-    let out = if steps < 150 * per_tick { "out after" } else { "still in after" };
+    let out = if left_the_scene(run, state.at) {
+        "out of the scene after"
+    } else if steps < 150 * per_tick {
+        "out after"
+    } else {
+        "still in after"
+    };
     format!("{:.1} cm deep at most, {out} {ticks:.1} ticks at {:.3} m/s", deepest * 100.0, norm(state.velocity))
 }
 
@@ -276,8 +293,7 @@ pub(super) fn judge(
                 if now.swept { " swept" } else { "" },
             ));
         }
-        let [low, high] = run.scene.room;
-        if (0..3).any(|k| now.at[k] < low[k] - 4.0 || now.at[k] > high[k] + 4.0) {
+        if left_the_scene(run, now.at) {
             return fail(0, format!("left the scene at {}, speed {}", rounded(now.at), rounded(now.velocity)));
         }
         if rules.through {
