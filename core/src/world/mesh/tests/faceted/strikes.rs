@@ -79,6 +79,10 @@ struct Options {
     no_reuse: bool,
     /// Rule 2 by depth and time, as a player sees it, not by steps.
     seen: bool,
+    /// How far out the run is, along x and z, in metres.
+    far: f64,
+    /// The ground's points are from its chunks' own place, which their colliders have; else from the world's corner.
+    placed: bool,
 }
 
 const STOCK: Options = Options {
@@ -91,6 +95,8 @@ const STOCK: Options = Options {
     soft_sweep: 0.0,
     no_reuse: false,
     seen: false,
+    far: 0.0,
+    placed: false,
 };
 
 #[derive(Clone, Copy)]
@@ -110,7 +116,7 @@ trait Sim {
     fn remove(&mut self, id: usize);
     fn trunk(&mut self, centre: V, half: f64, radius: f64) -> usize;
     fn body(&mut self, kind: Kind, at: V, turn: Quat);
-    fn launch(&mut self, velocity: V);
+    fn launch(&mut self, velocity: V, spin: V);
     fn step(&mut self);
     fn state(&self) -> State;
 }
@@ -144,7 +150,7 @@ fn prove_the_judge() {
 
 /// Every case's runs, a scene built a thread.
 fn every_run() -> Vec<run::Run> {
-    let cases: [fn() -> Vec<run::Run>; 11] = [
+    let cases: [fn() -> Vec<run::Run>; 12] = [
         cases::wall,
         cases::wall_end,
         cases::floor_and_wall,
@@ -156,6 +162,7 @@ fn every_run() -> Vec<run::Run> {
         cases::shapes,
         cases::doorway,
         cases::pit,
+        cases::car,
     ];
     std::thread::scope(|scope| {
         let made: Vec<_> = cases.map(|case| scope.spawn(case)).into();
@@ -208,6 +215,9 @@ fn options() -> Options {
             "soft-sweep" => options.soft_sweep = 0.5,
             "120-hertz" => options.stiff = Some(120.0),
             "240-hertz" => options.stiff = Some(240.0),
+            // So many metres from the world's corner, both ways: the ground's points there, or its colliders.
+            far if far.starts_with("far-") => options.far = far[4..].parse().expect("metres"),
+            "placed" => options.placed = true,
             other => panic!("no way out named {other}"),
         }
     }
@@ -378,20 +388,52 @@ fn sinks() {
     }
 }
 
-/// Case 5 in chunks beside the same as one mesh, by place.
+/// Case 5 in chunks beside the same as one mesh, from sixteen places within a step's way; and, as the measure of what a
+/// hair does, the one mesh beside itself from the next place.
 #[test]
 #[ignore = "a throwaway probe, run by name"]
 fn borders() {
     let options = options();
     let runs: Vec<run::Run> = cases::slopes();
     println!(
-        "run | height, m | speed along, up, m/s | speed at the end | seconds to it, chunks and one | most upward, chunks and one"
+        "run | height apart, chunks and one: median, worst, m | one and one | most upward, m/s, chunks: median, worst | one | end speed, chunks: least, median | one | shortest way, chunks, one"
     );
-    let found = over_threads(runs.len() * 2, |i| run::beside_one(&runs[i / 2], i % 2 == 1, options));
-    for (i, f) in found.iter().enumerate() {
-        let name = runs[i / 2].name(i % 2 == 1);
-        let [height, along, up, end, here, there, rise, one] = f;
-        println!("{name} | {height:.4} | {along:.3} {up:.3} | {end:.3} | {here:.3} {there:.3} | {rise:.3} {one:.3}");
+    let found = over_threads(runs.len() * 64, |i| {
+        let run = moved_back(&runs[i / 64], options, (i % 16) as u32);
+        run::way_of(&run, i / 32 % 2 == 1, options, i / 16 % 2 == 1)
+    });
+    let sorted = |mut of: Vec<f64>| {
+        of.sort_by(f64::total_cmp);
+        of
+    };
+    let apart = |a: &[[f64; 4]], b: &[[f64; 4]]| a.iter().zip(b).map(|(a, b)| (a[0] - b[0]).abs()).fold(0.0, f64::max);
+    for (i, of) in found.chunks(32).enumerate() {
+        let (chunks, one) = of.split_at(16);
+        let border = sorted((0..16).map(|k| apart(&chunks[k], &one[k])).collect());
+        let hair = sorted((0..16).map(|k| apart(&one[k], &one[(k + 1) % 16])).collect());
+        let up = |of: &[Vec<[f64; 4]>]| {
+            let up = sorted(of.iter().map(|p| p.iter().map(|a| a[2]).fold(f64::MIN, f64::max)).collect());
+            format!("{:.3} {:.3}", up[8], up[15])
+        };
+        let end = |of: &[Vec<[f64; 4]>]| {
+            let end = sorted(of.iter().map(|p| p.last().expect("a way")[1]).collect());
+            format!("{:.3} {:.3}", end[0], end[8])
+        };
+        let short = |of: &[Vec<[f64; 4]>]| of.iter().map(Vec::len).min().expect("sixteen") as f64 / 50.0;
+        println!(
+            "{} | {:.4} {:.4} | {:.4} {:.4} | {} | {} | {} | {} | {:.2} {:.2}",
+            runs[i / 2].name(i % 2 == 1),
+            border[8],
+            border[15],
+            hair[8],
+            hair[15],
+            up(chunks),
+            up(one),
+            end(chunks),
+            end(one),
+            short(chunks),
+            short(one)
+        );
     }
 }
 
@@ -399,7 +441,14 @@ fn borders() {
 fn moved_back(run: &run::Run, options: Options, place: u32) -> run::Run {
     let mut run = run.clone();
     let back = run.speed / f64::from(30 * options.substeps) * f64::from(place) / 16.0;
+    let x = run.start[0];
     run.start = geom::add(run.start, geom::mul(run.way, -back));
+    if run.case == "5" {
+        run.start[1] += cases::rise(&run.label, x, run.start[0]);
+    }
+    if let Some((_, along)) = &mut run.rules.carried {
+        *along += back;
+    }
     run.rules.travel += back;
     if run.rules.free > 0.0 {
         run.rules.free += back;

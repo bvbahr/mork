@@ -17,9 +17,10 @@ const TIMES: usize = 9;
 
 /// The collider of one mesh, as the engine of the probe builds it.
 fn build(mesh: &Triangles) -> SharedShape {
+    let mesh = mesh.parted(false);
     let points: Vec<Vector> = mesh.points.iter().map(|&[x, y, z]| Vector::new(x as f32, y as f32, z as f32)).collect();
     let flags = TriMeshFlags::FIX_INTERNAL_EDGES | TriMeshFlags::DELETE_DEGENERATE_TRIANGLES;
-    SharedShape::trimesh_with_flags(points, mesh.indices.clone(), flags).expect("a mesh with triangles")
+    SharedShape::trimesh_with_flags(points, mesh.indices, flags).expect("a mesh with triangles")
 }
 
 /// The median and the most of `of`.

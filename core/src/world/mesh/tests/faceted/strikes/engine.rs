@@ -27,6 +27,11 @@ fn flags(options: Options) -> TriMeshFlags {
     edges | TriMeshFlags::DELETE_DEGENERATE_TRIANGLES
 }
 
+/// `v` as far out as the run is.
+fn out(v: V, options: Options) -> V {
+    [v[0] + options.far, v[1], v[2] + options.far]
+}
+
 fn shape(mesh: &Triangles, options: Options) -> SharedShape {
     let parted;
     let mesh = match options.parted {
@@ -36,7 +41,8 @@ fn shape(mesh: &Triangles, options: Options) -> SharedShape {
             &parted
         }
     };
-    let points: Vec<Vector> = mesh.points.iter().map(|&p| vector(p)).collect();
+    let here = Options { far: if options.placed { 0.0 } else { options.far }, ..options };
+    let points: Vec<Vector> = mesh.points.iter().map(|&p| vector(out(p, here))).collect();
     SharedShape::trimesh_with_flags(points, mesh.indices.clone(), flags(options)).expect("a mesh with triangles")
 }
 
@@ -71,7 +77,8 @@ impl World {
 
 impl Sim for World {
     fn mesh(&mut self, mesh: &Triangles) -> usize {
-        let made = ColliderBuilder::new(shape(mesh, self.options));
+        let at = if self.options.placed { out([0.0; 3], self.options) } else { [0.0; 3] };
+        let made = ColliderBuilder::new(shape(mesh, self.options)).translation(vector(at));
         self.fixed(made)
     }
 
@@ -85,13 +92,13 @@ impl Sim for World {
     }
 
     fn trunk(&mut self, centre: V, half: f64, radius: f64) -> usize {
-        let made = ColliderBuilder::cylinder(half as Real, radius as Real).translation(vector(centre));
+        let made = ColliderBuilder::cylinder(half as Real, radius as Real).translation(vector(out(centre, self.options)));
         self.fixed(made)
     }
 
     fn body(&mut self, kind: Kind, at: V, q: Quat) {
         let body = RigidBodyBuilder::dynamic()
-            .pose(pose(at, q))
+            .pose(pose(out(at, self.options), q))
             .ccd_enabled(true)
             .soft_ccd_prediction(self.options.soft_sweep as Real);
         let half = kind.half().map(|h| h as Real);
@@ -118,9 +125,10 @@ impl Sim for World {
         self.body = Some(handle);
     }
 
-    fn launch(&mut self, velocity: V) {
+    fn launch(&mut self, velocity: V, spin: V) {
         let body = &mut self.world.bodies[self.body.expect("a body")];
         body.set_linvel(vector(velocity), true);
+        body.set_angvel(vector(spin), true);
     }
 
     fn step(&mut self) {
@@ -132,7 +140,7 @@ impl Sim for World {
         let p = body.position();
         let q = p.rotation;
         State {
-            at: wide(p.translation),
+            at: out(wide(p.translation), Options { far: -self.options.far, ..self.options }),
             turn: [q.x as f64, q.y as f64, q.z as f64, q.w as f64],
             velocity: wide(body.linvel()),
             sleeping: body.is_sleeping(),

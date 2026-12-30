@@ -63,8 +63,14 @@ pub(super) struct Run {
     pub(super) way: V,
     pub(super) start: V,
     pub(super) turn: Quat,
+    /// How fast it turns when sent, about each axis of the world, in radians a second.
+    pub(super) spin: V,
     pub(super) gravity: bool,
     pub(super) friction: f64,
+    /// Whether passing the obstacle's middle is told from going through it.
+    pub(super) passes: bool,
+    /// Whether it has to go all its way.
+    pub(super) to_the_end: bool,
     /// Ticks at rest before it is sent.
     pub(super) settle: u32,
     pub(super) scene: Arc<Scene>,
@@ -83,8 +89,11 @@ impl Run {
             way: [1.0, 0.0, 0.0],
             start: [0.0; 3],
             turn: LEVEL,
+            spin: [0.0; 3],
             gravity: false,
             friction: 0.5,
+            passes: false,
+            to_the_end: false,
             settle: 0,
             scene: Arc::clone(scene),
             without: Arc::default(),
@@ -149,7 +158,8 @@ fn left_the_scene(run: &Run, at: V) -> bool {
 
 /// How far the true body is in the solid: by how much a side it has to be made smaller to be clear of it.
 fn depth(judge: &mut Judge<'_>, scene: &Scene, kind: Kind, state: &State) -> f64 {
-    let (mut inside, mut clear) = (0.0, kind.half().into_iter().fold(f64::MAX, f64::min) - 0.005);
+    let most = kind.half().into_iter().fold(f64::MAX, f64::min) - 0.005;
+    let (mut inside, mut clear) = (0.0, most);
     for _ in 0..10 {
         let middle = f64::midpoint(inside, clear);
         match sunk(judge, scene, kind, middle, &kind.surface(middle, 0.05), state) {
@@ -157,7 +167,16 @@ fn depth(judge: &mut Judge<'_>, scene: &Scene, kind: Kind, state: &State) -> f64
             None => clear = middle,
         }
     }
-    clear
+    // Not even its core is clear.
+    if inside > 0.0 && clear == most { f64::INFINITY } else { clear }
+}
+
+/// Whether a body whose middle has just gone past the obstacle's, along the way, went through it: moved back along the
+/// way to beside it, the two overlap by more than 2 cm.
+fn went_through(run: &Run, obstacle: &Obstacle, state: &State) -> bool {
+    let (middle, core) = obstacle.core(0.02);
+    let back = dot(sub(middle, state.at), run.way);
+    gap(run.kind, add(state.at, mul(run.way, back)), state.turn, &core) < 1e-6
 }
 
 /// A run that has failed rule 2, stepped on until the body of that rule is out: its greatest depth, the ticks from the
@@ -197,7 +216,7 @@ pub(super) fn on_the_flat(
     meshes: &BTreeMap<ChunkPos, Triangles>,
 ) -> [f64; 2] {
     let mut sim = build(run, double, options, meshes, false);
-    sim.launch(mul(run.way, run.speed));
+    sim.launch(mul(run.way, run.speed), run.spin);
     let mut most = [0.0_f64; 2];
     for _ in 0..60 * options.substeps {
         sim.step();
@@ -216,7 +235,7 @@ pub(super) fn worst(run: &Run, double: bool, options: Options) -> [f64; 2] {
     for _ in 0..run.settle * options.substeps {
         sim.step();
     }
-    sim.launch(mul(run.way, run.speed));
+    sim.launch(mul(run.way, run.speed), run.spin);
     let mut judge = Judge::new(&run.scene.ground);
     let surface = run.kind.surface(0.005, 0.05);
     let (mut deepest, mut on_end, mut longest) = (0.0_f64, 0_u32, 0_u32);
@@ -237,43 +256,37 @@ pub(super) fn worst(run: &Run, double: bool, options: Options) -> [f64; 2] {
     [deepest, f64::from(longest) / f64::from(options.substeps)]
 }
 
-/// Case 5 against the same meshes as one, at the same places along the way, not at the same steps: the largest
-/// difference in height (m), in speed along the way and upward (m/s), and in speed at the end; the two times to it; and each one's largest speed upward.
-pub(super) fn beside_one(run: &Run, double: bool, options: Options) -> [f64; 8] {
-    let one: BTreeMap<_, _> = [(ChunkPos::new(0, 0, 0), run.scene.joined())].into();
-    let per_metre = 50.0;
-    let path = |meshes: &BTreeMap<ChunkPos, Triangles>| {
-        let mut sim = build(run, double, options, meshes, true);
-        sim.launch(mul(run.way, run.speed));
-        let mut last = sim.state();
-        let (from, mut out) = (last.at, Vec::new());
-        for step in 1..=5 * 30 * options.substeps {
-            sim.step();
-            let now = sim.state();
-            let (a, b) = (dot(sub(last.at, from), run.way), dot(sub(now.at, from), run.way));
-            // The places passed in this step, each at its share of it.
-            while b > a && (out.len() as f64) / per_metre <= b && (out.len() as f64) / per_metre < run.rules.travel {
-                let t = ((out.len() as f64 / per_metre - a) / (b - a)).clamp(0.0, 1.0);
-                let mid = |p: f64, q: f64| p + (q - p) * t;
-                out.push([
-                    mid(last.at[1], now.at[1]),
-                    mid(last.velocity[0], now.velocity[0]),
-                    mid(last.velocity[1], now.velocity[1]),
-                    (f64::from(step) - 1.0 + t) / f64::from(30 * options.substeps),
-                ]);
-            }
-            last = now;
-        }
-        out
+/// The way of case 5's run in its chunks, or in the same meshes as one: every 2 cm along x from where it is set down,
+/// its height, its speed along the way and upward, and the time.
+pub(super) fn way_of(run: &Run, double: bool, options: Options, whole: bool) -> Vec<[f64; 4]> {
+    let one: BTreeMap<_, _>;
+    let meshes = if whole {
+        one = [(ChunkPos::new(0, 0, 0), run.scene.joined())].into();
+        &one
+    } else {
+        &run.scene.chunks
     };
-    let (chunks, whole) = (path(&run.scene.chunks), path(&one));
-    let most = |k: usize| chunks.iter().zip(&whole).map(|(a, b)| (a[k] - b[k]).abs()).fold(0.0, f64::max);
-    let n = chunks.len().min(whole.len()) - 1;
-    // Unequal lengths: one of the two went less far, so its end is told by its time.
-    let ends = |p: &[[f64; 4]]| p[n][3];
-    let up = |p: &[[f64; 4]]| p.iter().map(|a| a[2]).fold(f64::MIN, f64::max);
-    let end = (chunks[n][1] - whole[n][1]).abs();
-    [most(0), most(1), most(2), end, ends(&chunks), ends(&whole), up(&chunks), up(&whole)]
+    let mut sim = build(run, double, options, meshes, true);
+    sim.launch(mul(run.way, run.speed), run.spin);
+    let (mut last, mut out) = (sim.state(), Vec::new());
+    for step in 1..=5 * 30 * options.substeps {
+        sim.step();
+        let now = sim.state();
+        let (a, b) = (last.at[0] - 4.0, now.at[0] - 4.0);
+        // The places passed in this step, each at its share of it.
+        while b > a && out.len() as f64 / 50.0 <= b && out.len() < 400 {
+            let t = ((out.len() as f64 / 50.0 - a) / (b - a)).clamp(0.0, 1.0);
+            let mid = |p: f64, q: f64| p + (q - p) * t;
+            out.push([
+                mid(last.at[1], now.at[1]),
+                mid(last.velocity[0], now.velocity[0]),
+                mid(last.velocity[1], now.velocity[1]),
+                (f64::from(step) - 1.0 + t) / f64::from(30 * options.substeps),
+            ]);
+        }
+        last = now;
+    }
+    out
 }
 
 /// How far from where it met its obstacle a body has left it, in metres.
@@ -327,9 +340,9 @@ pub(super) fn judge(
             one.step();
         }
     }
-    sim.launch(mul(run.way, run.speed));
+    sim.launch(mul(run.way, run.speed), run.spin);
     if let Some(one) = &mut whole {
-        one.launch(mul(run.way, run.speed));
+        one.launch(mul(run.way, run.speed), run.spin);
     }
 
     let mut judge = Judge::new(&run.scene.ground);
@@ -392,7 +405,7 @@ pub(super) fn judge(
                     if options.seen {
                         // The bound by what a player sees: the way of one step and 1 cm, and three ticks over 2 cm.
                         let deep = depth(&mut judge, &run.scene, run.kind, &now);
-                        let most = came_at.max(run.speed) / f64::from(30 * per_tick) + 0.01;
+                        let most = came_at / f64::from(30 * per_tick) + 0.01;
                         if deep > most || sunk_for > 3 * per_tick {
                             let ticks = f64::from(sunk_for) / f64::from(per_tick);
                             let why =
@@ -413,10 +426,19 @@ pub(super) fn judge(
             }
         }
         if let Some(obstacle) = &rules.met
+            && run.passes
+        {
+            let past = |at: V| dot(sub(at, obstacle.core(0.0).0), way) > 0.0;
+            if past(now.at) && !past(last.at) && went_through(run, obstacle, &now) {
+                let why = format!("went through the obstacle, at {} speed {speed:.3}", rounded(now.at));
+                return fail(1, why);
+            }
+        }
+        if let Some(obstacle) = &rules.met
             && met_at.is_none()
         {
             let before = dot(last.velocity, way);
-            if before > 0.0 && speed <= 0.95 * before {
+            if before > 0.0 && speed <= 0.97 * before {
                 (met_at, met_where) = (Some(step), now.at);
                 let apart = gap(run.kind, now.at, now.turn, obstacle);
                 if apart > 0.05 {
@@ -502,7 +524,7 @@ pub(super) fn judge(
         } else if rules.rest {
             rested && still_for >= 2 * second
         } else {
-            along >= rules.travel || (rules.free == 0.0 && step >= 3 * second)
+            along >= rules.travel || (rules.free == 0.0 && !run.to_the_end && step >= 3 * second)
         };
         if ended {
             return Ok(());

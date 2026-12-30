@@ -132,9 +132,7 @@ pub(super) fn wall() -> Vec<Run> {
         let head = [1.0, 0.0, 0.0];
         strikes(&mut out, &base, &strike, "head on, ", turned(kind, head), aim, head);
         let slant = [FRAC_PI_4.cos(), 0.0, FRAC_PI_4.sin()];
-        if kind != Kind::Hull {
-            strikes(&mut out, &base, &strike, "45 degrees, ", turned(kind, slant), aim, slant);
-        }
+        strikes(&mut out, &base, &strike, "45 degrees, ", turned(kind, slant), aim, slant);
         if kind == Kind::Wheel {
             strikes(&mut out, &base, &strike, "axle first, ", y_onto(head), aim, head);
         }
@@ -151,6 +149,7 @@ pub(super) fn wall_end() -> Vec<Run> {
         let turn = turned(kind, way);
         let half = kind.reach(turn, [0.0, 0.0, 1.0]);
         let mut base = Run::new("2", String::new(), kind, &scene);
+        base.passes = true;
         base.without = Arc::clone(&without);
         let over = [7.0, FLOOR + 1.0, 8.0 + half - 0.1];
         let strike = Strike { through: false, ..Strike::of(wall_box(7.0)) };
@@ -238,6 +237,12 @@ fn profile(which: usize, x: f64) -> f64 {
     }
 }
 
+/// How much higher the ground of case 5's `label` is at `to` than at `from`, in metres along x.
+pub(super) fn rise(label: &str, from: f64, to: f64) -> f64 {
+    let which = PROFILES.iter().position(|&p| label.split(',').next() == Some(p)).expect("one of them");
+    0.5 * (profile(which, 2.0 * to) - profile(which, 2.0 * from))
+}
+
 const PROFILES: [&str; 4] = ["level to 15 up", "15 up to level", "15 down to level", "level to 15 down"];
 
 pub(super) fn slopes() -> Vec<Run> {
@@ -247,7 +252,7 @@ pub(super) fn slopes() -> Vec<Run> {
         let scene = Arc::new(Scene::new(&design, [[1.0, 1.0, 1.0], [15.0, 8.0, 11.0]]));
         for (z, across) in [(4.0, "across the border"), (8.0, "along the other border too")] {
             for kind in Kind::ALL {
-                for speed in [5.0, 10.0] {
+                for speed in [6.0, 10.0] {
                     let mut run = Run::new("5", format!("{name}, {across}"), kind, &scene);
                     run.way = [1.0, 0.0, 0.0];
                     run.speed = speed;
@@ -263,6 +268,7 @@ pub(super) fn slopes() -> Vec<Run> {
                     run.rules.sunk = true;
                     run.rules.as_one = true;
                     run.rules.travel = 8.0;
+                    run.to_the_end = true;
                     out.push(run);
                 }
             }
@@ -357,6 +363,7 @@ pub(super) fn trunk() -> Vec<Run> {
     for kind in Kind::ALL {
         let turn = turned(kind, way);
         let mut base = Run::new("8", String::new(), kind, &scene);
+        base.passes = true;
         base.without = Arc::clone(&without);
         let aim = [centre[0], FLOOR + 1.5, centre[1]];
         strikes(&mut out, &base, &Strike::of(obstacle), "at its middle, ", turn, aim, way);
@@ -393,6 +400,82 @@ const CLEAR: f64 = 0.01;
 /// The voxel of the shapes of case 9, and its low corner.
 const AT: [i32; 3] = [14, 10, 8];
 const CORNER: V = [7.0, 5.0, 4.0];
+
+/// A car's body, going straight, turning or nodding, against a panel, a post, a slant and a rim: its middle's height at
+/// theirs, with the obstacle before its middle, at 0.6 m of its 0.9 to a side, and 5 cm within its side.
+pub(super) fn car() -> Vec<Run> {
+    let east = Facing::of_turns(1).expect("a quarter");
+    let part = |low: [f64; 3], high: [f64; 3]| Obstacle::Block {
+        low: [0, 1, 2].map(|k| CORNER[k] + 0.5 * low[k] / 16.0),
+        high: [0, 1, 2].map(|k| CORNER[k] + 0.5 * high[k] / 16.0),
+    };
+    let rim = |x: i32, y: i32, z: i32| if x >= AT[0] && y == AT[1] && (0..16).contains(&z) { block() } else { None };
+    let single = |v: Voxel| Design::open(move |x, y, z| ([x, y, z] == AT).then_some(v));
+    let kinds = [
+        ("post", single(Voxel::square(POST).expect("fits")), part([5.0, 0.0, 5.0], [11.0, 16.0, 11.0])),
+        (
+            "panel",
+            single(Voxel::new(PANEL, RampMode::Faced(east)).expect("fits")),
+            part([14.0, 0.0, 0.0], [16.0, 16.0, 16.0]),
+        ),
+        (
+            "slant",
+            single(Voxel::new(SLANT, RampMode::Faced(east)).expect("fits")),
+            Obstacle::Wedge { low: CORNER, edge: 0.5, axis: 0, up: true },
+        ),
+        ("rim", Design::open(rim), Obstacle::Block { low: [7.0, 5.0, 0.0], high: [16.0, 5.5, 8.0] }),
+    ];
+    let quarter = geom::about([0.0, 1.0, 0.0], std::f64::consts::FRAC_PI_2);
+    let mut out = Vec::new();
+    for (name, design, obstacle) in kinds {
+        let scene = Arc::new(Scene::new(&design, [[1.0, 2.0, -2.0], [14.0, 9.0, 10.0]]));
+        let without = scene_without(&scene, &Design::open(|_, _, _| None));
+        let middle = obstacle.core(0.0).0;
+        // Along z a panel is met end on: by its 6 cm.
+        for (from, way, turn) in [("toward +x", [1.0, 0.0, 0.0], LEVEL), ("toward +z", [0.0, 0.0, 1.0], quarter)] {
+            if name == "rim" && way[0] == 0.0 {
+                continue;
+            }
+            let half = if way[0] == 0.0 {
+                (if let Obstacle::Block { low, high } = obstacle { high[0] - low[0] } else { 0.5 }) / 2.0
+            } else if name == "post" {
+                0.09375
+            } else {
+                0.25
+            };
+            for (side, off) in [("middle", 0.0), ("side", 0.6), ("clipped", 0.9 + half - 0.05)] {
+                for (moves, spin) in [
+                    ("straight", [0.0; 3]),
+                    ("turning", [0.0, 1.5, 0.0]),
+                    ("turning back", [0.0, -1.5, 0.0]),
+                    ("nodding", if way[0] == 0.0 { [1.0, 0.0, 0.0] } else { [0.0, 0.0, -1.0] }),
+                ] {
+                    if name == "rim" && side != "middle" {
+                        continue;
+                    }
+                    let mut base = Run::new("14", String::new(), Kind::Hull, &scene);
+                    base.without = Arc::clone(&without);
+                    // The rim is a floor's end: over it the car's middle may well go.
+                    base.passes = name != "rim";
+                    base.spin = spin;
+                    let mut aim = [7.25, middle[1], 4.25];
+                    if name == "panel" && way[0] == 0.0 {
+                        aim[0] = middle[0];
+                    }
+                    if name == "rim" {
+                        // Its underside 10 cm under the rim.
+                        aim = [7.25, 5.5 - 0.1 + 0.6, 4.0];
+                    }
+                    let across = if way[0] == 0.0 { 0 } else { 2 };
+                    aim[across] += off;
+                    let strike = Strike { through: false, ..Strike::of(obstacle) };
+                    strikes(&mut out, &base, &strike, &format!("{name}, {side}, {from}, {moves}, "), turn, aim, way);
+                }
+            }
+        }
+    }
+    out
+}
 
 fn shaped(setup: Setup, shape: Option<Voxel>) -> Design {
     Design::open(move |x, y, z| {
@@ -439,6 +522,7 @@ pub(super) fn shapes() -> Vec<Run> {
             let strike = Strike::of(obstacle);
             for kind in [Kind::Crate, Kind::Wheel] {
                 let mut base = Run::new("9", String::new(), kind, &scene);
+                base.passes = true;
                 base.without = Arc::clone(&without);
                 for (from, way) in ways {
                     if setup == Setup::Wall && way[0] < 0.0 {

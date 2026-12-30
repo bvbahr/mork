@@ -180,6 +180,29 @@ pub(super) enum Obstacle {
 }
 
 impl Obstacle {
+    /// Its middle, and it made `by` smaller on every side.
+    pub(super) fn core(&self, by: f64) -> (V, Self) {
+        match *self {
+            Self::Block { low, high } => (
+                [0, 1, 2].map(|k| f64::midpoint(low[k], high[k])),
+                Self::Block { low: low.map(|c| c + by), high: high.map(|c| c - by) },
+            ),
+            Self::Trunk { centre, radius, low, high } => (
+                [centre[0], f64::midpoint(low, high), centre[1]],
+                Self::Trunk { centre, radius: radius - by, low: low + by, high: high - by },
+            ),
+            Self::Wedge { low, edge, axis, up } => {
+                // The sloped side is `by` off too: its corners go in by more along the way uphill.
+                let mut inner = low.map(|c| c + by);
+                if up {
+                    inner[axis] = low[axis] + by * (1.0 + std::f64::consts::SQRT_2);
+                }
+                let less = by * (2.0 + std::f64::consts::SQRT_2);
+                (low.map(|c| c + edge / 2.0), Self::Wedge { low: inner, edge: edge - less, axis, up })
+            }
+        }
+    }
+
     /// The obstacle's place nearest `p`.
     fn nearest(&self, p: V) -> V {
         match *self {
