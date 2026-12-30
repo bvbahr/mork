@@ -116,7 +116,7 @@ Halfway's air is 5 m, 200 m, 1.2. For all: lower sky light at night F, contrast 
 | **Under the overhang, no body** | 8.00 | **over** | | |
 | **Porch, two flashlights** | 7.58 | **over** | | |
 
-*Measured:* streets at 587dc56a8, with slates, trim and far houses. The review's fixes after it add 28 triangles a house. Views close to the house at 3cd2bdc4c (D-MWGTGN6IT2ARCEVZ), before the far houses. The wood has no figure since the flashlight's walk got cheaper: 3.6 by day and 6.4 at night, trees included, are from 3514cd60d and are taken anew with the pin.
+*Measured:* streets at 587dc56a8, with slates, trim and far houses. The review's fixes after it add 28 triangles a house. Views close to the house at 3cd2bdc4c (D-MWGTGN6IT2ARCEVZ), before the far houses. The pin's own still views, trees included (STATE.md, Evidence): the wood takes 2.81 by day and 4.44 by flashlight, and the tightest is the lane between two walls by flashlight, 5.95.
 
 **The window has 2.5 ms** in a window of 1920×1080 (the owner, 2026-12-29; it was 1). It takes 2.14 there in the street, so tone has about 0.36.
 
