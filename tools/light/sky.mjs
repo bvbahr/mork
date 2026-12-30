@@ -95,7 +95,8 @@ function lookOf(state) {
 function skyAt(state, hour) {
   const look = lookOf(state);
   const height = sunHeight(hour);
-  const day = share(height, -5, 10);
+  // The night's sky begins with content's night, at half past eight, and ends at five: the sun is 10 degrees down then.
+  const day = share(height, -10, 10);
   const strength = day * mix(look.lowSun, look.high, share(height, 10, 35));
   const sun = ((162 + 15 * (hour - 12.5)) * Math.PI) / 180;
   return (bearing, up) => {
@@ -173,7 +174,8 @@ function picture(dumpPath, picturePath, state, toward, clouds) {
   const tall = Math.tan(FOV / 2);
   const sky = skyAt(state, dump.hour);
   const limit = clouds ? lookOf(state).from : 2;
-  const stars = sunHeight(dump.hour) < 0;
+  // They come out in the last half of dusk, and each is dimmed by the cloud over it.
+  const stars = sunHeight(dump.hour) < -5;
   /** @type {(column: number, row: number) => boolean} */
   const isSky = (column, row) => (dump.light[4 * ((height - 1 - row) * width + column)] ?? 0) < 0;
   /** @type {(column: number, row: number) => Vector} */

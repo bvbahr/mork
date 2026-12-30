@@ -41,12 +41,23 @@ static const DomeTable STUDY = {
     .glow_high = 0.75f, .glow_low = 0.75f, .cloud_amount = 0.60f, .cloud_from = 0.12f,
 };
 
-/* How many degrees under the horizon the sun is once the stars are at their brightest: the night's look begins there. */
-constexpr float STARS_WHOLE = 5.0f;
+/* The sun's heights, in degrees, from which the sky is the day's and under which it is the night's. It goes over more
+   slowly than the shade (daylight.c): the light on the ground lasts until the sun is as far down as this, and a sky that
+   darkened before it would stand dark over lit ground. */
+constexpr float DOME_DAY = 10.0f;
+constexpr float DOME_NIGHT = -10.0f;
+/* The height the stars come out from, once the sky behind them is mostly dark. They are whole at DOME_NIGHT. */
+constexpr float STARS_FROM = -5.0f;
 
 static float mix(float a, float b, float share)
 {
     return a * (1.0f - share) + b * share;
+}
+
+/* How far `height` is on the way from `from` to `to`, from 0 to 1. */
+static float way_from(float from, float to, float height)
+{
+    return fminf(fmaxf((height - from) / (to - from), 0.0f), 1.0f);
 }
 
 /* The channel `channel` of `colour`, from 0 to 1. */
@@ -69,24 +80,25 @@ Dome dome_at(DaylightState state, uint32_t ms_of_day)
     const DomeTable *a = state == DAYLIGHT_STUDY ? &STUDY : state == DAYLIGHT_COLD ? &COLD : &WARM;
     const DomeTable *b = state == DAYLIGHT_HALFWAY ? &COLD : a;
     DaylightSun sun = daylight_sun(ms_of_day);
-    Dome dome = { .stars = fminf(fmaxf(-sun.height / STARS_WHOLE, 0.0f), 1.0f) };
+    float day = way_from(DOME_NIGHT, DOME_DAY, sun.height);
+    Dome dome = { .stars = way_from(STARS_FROM, DOME_NIGHT, sun.height) };
     DomeUniforms *to = &dome.uniforms;
     CloudUniforms *clouds = &dome.clouds;
-    colour_take(to->low, (uint32_t[]){ a->low_night, b->low_night }, (uint32_t[]){ a->low_day, b->low_day }, sun.day);
+    colour_take(to->low, (uint32_t[]){ a->low_night, b->low_night }, (uint32_t[]){ a->low_day, b->low_day }, day);
     colour_take(to->upper, (uint32_t[]){ a->upper_night, b->upper_night },
-                (uint32_t[]){ a->upper_day, b->upper_day }, sun.day);
+                (uint32_t[]){ a->upper_day, b->upper_day }, day);
     colour_take(to->glow, (uint32_t[]){ 0, 0 }, (uint32_t[]){ a->glow, b->glow }, 1.0f);
     /* The sun is never overhead, so it has a bearing at every hour. */
     float level = hypotf(sun.toward[0], sun.toward[2]);
     to->low[3] = sun.toward[0] / level;
     to->upper[3] = sun.toward[2] / level;
-    to->glow[3] = sun.day * mix(mix(a->glow_low, b->glow_low, 0.5f), mix(a->glow_high, b->glow_high, 0.5f), sun.high);
+    to->glow[3] = day * mix(mix(a->glow_low, b->glow_low, 0.5f), mix(a->glow_high, b->glow_high, 0.5f), sun.high);
     for (size_t axis = 0; axis < 3; axis++) {
         clouds->sun[axis] = sun.toward[axis];
     }
     const uint32_t cloud_night[] = { a->cloud_night, b->cloud_night };
-    colour_take(clouds->cloud_light, cloud_night, (uint32_t[]){ a->cloud_light, b->cloud_light }, sun.day);
-    colour_take(clouds->cloud_dark, cloud_night, (uint32_t[]){ a->cloud_dark, b->cloud_dark }, sun.day);
+    colour_take(clouds->cloud_light, cloud_night, (uint32_t[]){ a->cloud_light, b->cloud_light }, day);
+    colour_take(clouds->cloud_dark, cloud_night, (uint32_t[]){ a->cloud_dark, b->cloud_dark }, day);
     clouds->cloud_light[3] = mix(a->cloud_amount, b->cloud_amount, 0.5f);
     clouds->cloud_dark[3] = mix(a->cloud_from, b->cloud_from, 0.5f);
     return dome;

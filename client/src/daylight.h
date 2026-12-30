@@ -89,8 +89,8 @@ typedef struct DaylightSun {
     float toward[3];
     /* Its height in degrees over the horizon. */
     float height;
-    /* How much of the day's look there is and not the night's, from 0 to 1; and how much of the high sun's and not the
-       low one's. */
+    /* How much of the day's shade there is and not the night's, from 0 to 1, the sky having a share of its own (dome.c);
+       and how much of the high sun's look and not the low one's. */
     float day;
     float high;
 } DaylightSun;

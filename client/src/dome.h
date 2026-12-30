@@ -33,7 +33,7 @@ typedef struct CloudUniforms {
 typedef struct Dome {
     DomeUniforms uniforms;
     CloudUniforms clouds;
-    /* How bright the stars are: 0 until the sun has set, and whole where the night's look is. */
+    /* How bright the stars are: 0 until dusk is well on, and whole where the night's look is. */
     float stars;
 } Dome;
 

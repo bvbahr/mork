@@ -65,9 +65,18 @@ static void hour_checks(void)
     check(is_colour(night.uniforms.low, 0x0a0d12) && is_colour(night.uniforms.upper, 0x090c14)
               && night.uniforms.glow[3] == 0.0f && night.stars == 1.0f,
           "midnight has the night's colours, no glow and all the stars");
-    check(dome_at(DAYLIGHT_WARM, (19 * 60 + 29) * MS_A_MINUTE).stars == 0.0f
-              && dome_at(DAYLIGHT_WARM, 20 * 60 * MS_A_MINUTE).stars > 0.999f,
-          "the stars come out from the sun's setting at half past seven to eight");
+    check(dome_at(DAYLIGHT_WARM, (19 * 60 + 59) * MS_A_MINUTE).stars == 0.0f
+              && dome_at(DAYLIGHT_WARM, (20 * 60 + 15) * MS_A_MINUTE).stars > 0.49f
+              && dome_at(DAYLIGHT_WARM, (20 * 60 + 15) * MS_A_MINUTE).stars < 0.51f
+              && dome_at(DAYLIGHT_WARM, (20 * 60 + 30) * MS_A_MINUTE).stars > 0.999f,
+          "the stars come out from eight to half past, when the night's look begins");
+    /* The sun is on the horizon at half past seven, half way between the day's sky and the night's. */
+    Dome set = dome_at(DAYLIGHT_WARM, (19 * 60 + 30) * MS_A_MINUTE);
+    check(fabsf(set.uniforms.low[0] - 0.5f * (0xb2 + 0x0a) / 255.0f) < 1e-3f, "the sky is half dark as the sun sets");
+    check(is_colour(dome_at(DAYLIGHT_WARM, (20 * 60 + 31) * MS_A_MINUTE).uniforms.low, 0x0a0d12)
+              && !is_colour(dome_at(DAYLIGHT_WARM, (20 * 60 + 15) * MS_A_MINUTE).uniforms.low, 0x0a0d12)
+              && is_colour(dome_at(DAYLIGHT_WARM, 5 * 60 * MS_A_MINUTE - MS_A_MINUTE).uniforms.low, 0x0a0d12),
+          "it is the night's from half past eight to five");
     Dome low = dome_at(DAYLIGHT_WARM, 18 * 60 * MS_A_MINUTE + 30 * MS_A_MINUTE);
     check(fabsf(low.uniforms.glow[3] - 0.90f) < 1e-4f, "a low sun's glow is the stronger");
     /* The cosine and the sine of 162 degrees. */

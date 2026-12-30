@@ -31,7 +31,8 @@ static const char *const DOME_VS = "#version 430\n"
 
 /* Stars: one square in 125 of a lattice over the sky has one, and none near the horizon. The clouds: two
    layers of the lattice's thickness, each beginning where there is more of it than the last, brighter toward the sun and
-   where they are thin; an edge is as soft as a pixel is wide, or it would show steps. */
+   where they are thin; an edge is as soft as a pixel is wide, or it would show steps. A cloud lets some of the sky behind
+   it through, but of a star only as much as it leaves uncovered: `stars` comes out as what is left of them. */
 static const char *const DOME_FS =
     "in vec3 v_way;\n"
     "flat in float v_stars;\n"
@@ -49,7 +50,7 @@ static const char *const DOME_FS =
     "uniform vec4 cloud_light;\n"
     "uniform vec4 cloud_dark;\n"
     "uniform sampler2D lattice;\n"
-    "vec3 clouded(vec3 behind, vec3 way) {\n"
+    "vec3 clouded(vec3 behind, vec3 way, inout float stars) {\n"
     "  vec2 at = way.xz / (max(way.y, 0.0) + 0.16) * vec2(3.2, 5.0);\n"
     "  vec2 wide = fwidth(at);\n"
     "  float over = smoothstep(cloud_dark.w, cloud_dark.w + 0.24, way.y);\n"
@@ -60,7 +61,9 @@ static const char *const DOME_FS =
     "  float n = corner.x * (1.0 - max(f.x, f.y)) + mid * abs(f.x - f.y) + corner.w * min(f.x, f.y);\n"
     "  vec2 steep = abs(f.x > f.y ? vec2(mid - corner.x, corner.w - mid) : vec2(corner.w - mid, mid - corner.x));\n"
     "  float clear = 1.0 - cloud_light.w, edge = dot(steep, wide) * 1.2 + 0.004;\n"
-    "  float thick = 0.45 * smoothstep(clear, clear + edge, n)\n"
+    "  float covered = smoothstep(clear, clear + edge, n);\n"
+    "  stars *= 1.0 - covered * over;\n"
+    "  float thick = 0.45 * covered\n"
     "              + 0.30 * smoothstep(clear + 0.09, clear + 0.09 + edge, n);\n"
     "  float lit = clamp(0.45 + 0.55 * dot(way, sun.xyz) + 0.5 * (0.5 - thick), 0.0, 1.0);\n"
     "  return mix(behind, mix(cloud_dark.rgb, cloud_light.rgb, lit), thick * over * 0.75);\n"
@@ -69,10 +72,11 @@ static const char *const DOME_FS =
     "void main() {\n"
     "  vec3 way = normalize(v_way);\n"
     "  vec3 colour = dome_colour(way);\n"
-    "  if (v_stars > 0.0 && way.y > 0.10) { colour += vec3(0.40, 0.46, 0.55) * (v_stars * star(way)); }\n"
+    "  float stars = v_stars > 0.0 && way.y > 0.10 ? v_stars * star(way) : 0.0;\n"
     "#ifdef CLOUDS\n"
-    "  colour = clouded(colour, way);\n"
+    "  colour = clouded(colour, way, stars);\n"
     "#endif\n"
+    "  colour += vec3(0.40, 0.46, 0.55) * stars;\n"
     "  frag = vec4(colour, 1.0);\n"
     "}\n";
 
