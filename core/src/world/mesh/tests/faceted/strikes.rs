@@ -410,7 +410,7 @@ fn borders() {
     for (i, of) in found.chunks(32).enumerate() {
         let (chunks, one) = of.split_at(16);
         let border = sorted((0..16).map(|k| apart(&chunks[k], &one[k])).collect());
-        let hair = sorted((0..16).map(|k| apart(&one[k], &one[(k + 1) % 16])).collect());
+        let hair = sorted((0..15).map(|k| apart(&one[k], &one[k + 1])).collect());
         let up = |of: &[Vec<[f64; 4]>]| {
             let up = sorted(of.iter().map(|p| p.iter().map(|a| a[2]).fold(f64::MIN, f64::max)).collect());
             format!("{:.3} {:.3}", up[8], up[15])
@@ -425,8 +425,8 @@ fn borders() {
             runs[i / 2].name(i % 2 == 1),
             border[8],
             border[15],
-            hair[8],
-            hair[15],
+            hair[7],
+            hair[14],
             up(chunks),
             up(one),
             end(chunks),
