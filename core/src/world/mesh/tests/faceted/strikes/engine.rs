@@ -119,7 +119,8 @@ impl Sim for World {
         // A body is swept when a step takes it half its thinnest collider's least half extent: a speck in its middle,
         // weighing nothing and touching nothing, makes that any step.
         if self.options.forced_sweep {
-            let speck = ColliderBuilder::ball(0.001).density(0.0);
+            let groups = if self.options.mute { InteractionGroups::none() } else { InteractionGroups::all() };
+            let speck = ColliderBuilder::ball(self.options.speck as Real).density(0.0).collision_groups(groups);
             self.world.insert_collider(speck, Some(handle));
         }
         self.body = Some(handle);
