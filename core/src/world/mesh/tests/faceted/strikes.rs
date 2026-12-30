@@ -31,6 +31,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::*;
 
 mod cases;
+mod edits;
+mod figures;
 mod geom;
 mod judge;
 mod run;
@@ -65,21 +67,23 @@ struct Options {
     two_sided: bool,
     substeps: u32,
     wheel_hull: bool,
+    /// Not a way out: CCD at every speed, for the extra rows.
+    forced_sweep: bool,
 }
 
-const STOCK: Options = Options { two_sided: false, substeps: 4, wheel_hull: false };
+const STOCK: Options = Options { two_sided: false, substeps: 4, wheel_hull: false, forced_sweep: false };
 
 #[derive(Clone, Copy)]
-#[allow(dead_code, reason = "case 12 asks whether the body sleeps")]
 struct State {
     at: V,
     turn: Quat,
     velocity: V,
     sleeping: bool,
+    /// Whether the last step swept the body (CCD).
+    swept: bool,
 }
 
 /// One world of the engine with one body in it.
-#[allow(dead_code, reason = "case 12 edits the ground and asks whether the body sleeps")]
 trait Sim {
     fn mesh(&mut self, mesh: &Triangles) -> usize;
     fn reshape(&mut self, id: usize, mesh: &Triangles);
@@ -175,6 +179,8 @@ fn options() -> Options {
             "two-sided" => options.two_sided = true,
             "8-steps" => options.substeps = 8,
             "wheel-hull" => options.wheel_hull = true,
+            // The extra rows' setting, to see a path of theirs.
+            "forced-sweep" => options.forced_sweep = true,
             other => panic!("no way out named {other}"),
         }
     }
@@ -207,6 +213,55 @@ fn the_judge_judges() {
     prove_the_judge();
 }
 
+/// The runs of `which` in both precisions, a row for each case, body, precision and speed.
+fn print_rows(runs: &[run::Run], which: &[usize], options: Options) {
+    let jobs: Vec<(usize, bool)> = which.iter().flat_map(|&i| [(i, false), (i, true)]).collect();
+    let verdicts = over_threads(jobs.len(), |i| {
+        let (run, double) = jobs[i];
+        run::judge(&runs[run], double, options, false, None)
+    });
+    let mut rows: BTreeMap<(u32, &str, bool, u32), (usize, Vec<String>)> = BTreeMap::new();
+    for (&(i, double), verdict) in jobs.iter().zip(&verdicts) {
+        let run = &runs[i];
+        let key = (run.case.parse().expect("a number"), run.kind.name(), double, run.speed as u32);
+        let row = rows.entry(key).or_default();
+        row.0 += 1;
+        if let Err(failure) = verdict {
+            row.1.push(format!("{}: {}", run.label, told(failure)));
+        }
+    }
+    println!("case | body | precision | m/s | verdict");
+    for ((case, body, double, speed), (count, wrong)) in &rows {
+        let precision = if *double { "f64" } else { "f32" };
+        if wrong.is_empty() {
+            println!("{case} | {body} | {precision} | {speed} | right ({count})");
+        } else {
+            println!("{case} | {body} | {precision} | {speed} | WRONG {} of {count}", wrong.len());
+            for line in wrong {
+                println!("    {line}");
+            }
+        }
+    }
+}
+
+/// What case 5's bodies do on the flat before the slope, in the scene, in the one mesh and on a single flat plane.
+fn print_flats(runs: &[run::Run], options: Options) {
+    let plane: BTreeMap<_, _> = [(ChunkPos::new(0, 0, 0), Triangles::plane(4.0, -16.0, 32.0))].into();
+    println!("\ncase 5 on the flat before the slope: largest upward speed and largest loss of speed, m/s");
+    println!("(the slopes that lead to level have no flat before them)");
+    println!("run | chunks up, loss | one mesh up, loss | plane up, loss");
+    for run in runs.iter().filter(|r| r.case == "5" && r.label.starts_with("level to")) {
+        let one: BTreeMap<_, _> = [(ChunkPos::new(0, 0, 0), run.scene.joined())].into();
+        for double in [false, true] {
+            let told = [&run.scene.chunks, &one, &plane].map(|meshes| {
+                let [up, loss] = run::on_the_flat(run, double, options, meshes);
+                format!("{up:.3}, {loss:.3}")
+            });
+            println!("{} | {}", run.name(double), told.join(" | "));
+        }
+    }
+}
+
 #[test]
 #[ignore = "a throwaway probe, run by name"]
 fn table() {
@@ -237,33 +292,12 @@ fn table() {
         return;
     }
 
-    let jobs: Vec<(usize, bool)> = (0..runs.len()).flat_map(|i| [(i, false), (i, true)]).collect();
-    let verdicts = over_threads(jobs.len(), |i| {
-        let (run, double) = jobs[i];
-        run::judge(&runs[run], double, options, false, None)
-    });
-    let mut rows: BTreeMap<(u32, &str, bool, u32), (usize, Vec<String>)> = BTreeMap::new();
-    for (&(i, double), verdict) in jobs.iter().zip(&verdicts) {
-        let run = &runs[i];
-        let key = (run.case.parse().expect("a number"), run.kind.name(), double, run.speed as u32);
-        let row = rows.entry(key).or_default();
-        row.0 += 1;
-        if let Err(failure) = verdict {
-            row.1.push(format!("{}: {}", run.label, told(failure)));
-        }
-    }
-    println!("case | body | precision | m/s | verdict");
-    for ((case, body, double, speed), (count, wrong)) in &rows {
-        let precision = if *double { "f64" } else { "f32" };
-        if wrong.is_empty() {
-            println!("{case} | {body} | {precision} | {speed} | right ({count})");
-        } else {
-            println!("{case} | {body} | {precision} | {speed} | WRONG {} of {count}", wrong.len());
-            for line in wrong {
-                println!("    {line}");
-            }
-        }
-    }
+    let all: Vec<usize> = (0..runs.len()).collect();
+    print_rows(&runs, &all, options);
+    println!("\nextra, not the stock way: cases 1 and 3 at 5 m/s with every step swept (CCD)");
+    let slow: Vec<usize> =
+        all.iter().copied().filter(|&i| ["1", "3"].contains(&runs[i].case) && runs[i].speed == 5.0).collect();
+    print_rows(&runs, &slow, Options { forced_sweep: true, ..options });
 
     let checks = checks(&runs);
     let found = over_threads(checks.len(), |i| run::judge(&checks[i], false, options, true, None));
@@ -280,6 +314,8 @@ fn table() {
     for (case, (count, rules, right)) in &by_case {
         println!("{case} | {count} | {rules:?} | {right:?}");
     }
+    edits::print(options);
+    print_flats(&runs, options);
     // wall: measure
     println!("\n{:.0} s", began.elapsed().as_secs_f64());
 }

@@ -15,7 +15,7 @@ pub(super) struct Triangles {
 
 impl Triangles {
     /// Of triangles in 64ths of a voxel, those without area left out.
-    fn of(tris: impl Iterator<Item = [[i32; 3]; 3]>) -> Self {
+    pub(super) fn of(tris: impl Iterator<Item = [[i32; 3]; 3]>) -> Self {
         let mut out = Self::default();
         let mut held: BTreeMap<[i32; 3], u32> = BTreeMap::new();
         for t in tris {
@@ -34,6 +34,12 @@ impl Triangles {
             out.indices.push(corners);
         }
         out
+    }
+
+    /// A level square of two triangles, `height` up, from `low` to `high` both ways.
+    pub(super) fn plane(height: f64, low: f64, high: f64) -> Self {
+        let points = vec![[low, height, low], [low, height, high], [high, height, high], [high, height, low]];
+        Self { points, indices: vec![[0, 1, 2], [0, 2, 3]] }
     }
 
     /// All of `meshes` as one.

@@ -92,6 +92,12 @@ impl Sim for World {
         let made = made.mass(kind.mass() as Real).friction(self.friction as Real).restitution(0.0);
         let handle = self.world.insert_body(body);
         self.world.insert_collider(made, Some(handle));
+        // A body is swept when a step takes it half its thinnest collider's least half extent: a speck in its middle,
+        // weighing nothing and touching nothing, makes that any step.
+        if self.options.forced_sweep {
+            let speck = ColliderBuilder::ball(0.001).density(0.0);
+            self.world.insert_collider(speck, Some(handle));
+        }
         self.body = Some(handle);
     }
 
@@ -113,6 +119,7 @@ impl Sim for World {
             turn: [q.x as f64, q.y as f64, q.z as f64, q.w as f64],
             velocity: wide(body.linvel()),
             sleeping: body.is_sleeping(),
+            swept: body.is_ccd_active(),
         }
     }
 }
