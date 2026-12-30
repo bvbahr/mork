@@ -5,8 +5,9 @@
 //! (`Mesher::ladders`), and ground that slopes draws what `slopes` says in place of its flat faces.
 //! Near by every face is a quad of its own, never merged with a neighbour's: a long merged edge would
 //! pass the corners of the smaller quads beside it, and where the rasteriser snaps the two apart a
-//! sliver of the clear colour shows between them. From afar faceted ground's faces are joined, and
-//! each joined edge keeps a corner wherever another face has one on it (`facets::joined`).
+//! sliver of the clear colour shows between them. From afar, on faceted ground, the faces of what is
+//! built are joined, and each joined edge keeps a corner wherever another face has one on it
+//! (`facets::joined`); the ground's own facets stay as they are.
 //!
 //! A corner's light is the brightest of the open voxels in front of the face around that corner,
 //! never their average. Every corner of a face is so at least as bright as the voxel in front of
