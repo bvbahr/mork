@@ -124,8 +124,8 @@ fn shoves() {
         // A wall has a far side of its own; the middle in the solid is told either way.
         run.passes |= run.case == "1" || run.case == "3";
         for double in [false, true] {
-            for clear in [true, false] {
-                let options = Options { clear, ..options };
+            for (clear, untouched) in [(false, false), (true, false), (true, true)] {
+                let options = Options { clear, untouched, ..options };
                 let found = over_threads(EACH, |i| shove(run, double, options, i));
                 for (speed, of) in SPEEDS.iter().zip(found.chunks(EACH / SPEEDS.len())) {
                     let count = |f: fn(&Shoved) -> bool| of.iter().filter(|s| f(s)).count();
@@ -135,7 +135,11 @@ fn shoves() {
                         run.case,
                         run.label,
                         if double { "f64" } else { "f32" },
-                        if clear { "ground left out" } else { "always asked" },
+                        match (clear, untouched) {
+                            (false, _) => "always asked",
+                            (_, false) => "left out",
+                            _ => "left out while touched",
+                        },
                         of.len(),
                         count(|s| s.met),
                         count(|s| s.through),

@@ -208,7 +208,7 @@ impl Many for World {
         if self.options.clear {
             let half = Vector::new(CAR_HALF[0], CAR_HALF[1], CAR_HALF[2]);
             for car in &mut self.cars {
-                car.look.step(&mut self.world, car.body, half, self.options.substeps);
+                car.look.step(&mut self.world, car.body, half, &self.options);
             }
         }
         self.world.step();

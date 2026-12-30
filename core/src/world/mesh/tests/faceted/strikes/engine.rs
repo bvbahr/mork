@@ -52,23 +52,27 @@ pub(super) const GROUND: Group = Group::GROUP_1;
 /// How far from the ground a car's box, moved as far as a tick takes it, must stay to be clear of it, in metres.
 const CLEAR: Real = 0.1;
 
-/// How far another body can come within a tick, in metres: 40 m/s. One nearer than this may push the car by more than
-/// the margin within a single step, before it is looked again.
-const REACH: Real = 1.35;
+/// How near another body is taken to touch the car, in metres. The engine looks for contacts once, as a step begins, and
+/// takes those within 2 cm: within the step nothing further off changes the car's way.
+const TOUCH: Real = 0.05;
 
-/// Whether each car's box is clear of the ground and of every other body, asked once a tick, and again when a push has
-/// changed its way.
+/// Whether each car's box is clear of the ground, asked once a tick, and again when a push has changed its way. In a
+/// step that begins with another body at the car the ground is always asked.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Look {
     steps_left: u32,
     velocity: Vector,
     spin: AngVector,
+    /// Clear of the ground over the tick.
+    free: bool,
+    /// The ground is left out now.
     clear: bool,
 }
 
 impl Look {
     /// Before a step: leaves the ground out for the box of `handle`, of `half`, as long as it stays clear of it.
-    pub(super) fn step(&mut self, world: &mut PhysicsWorld, handle: RigidBodyHandle, half: Vector, steps: u32) {
+    pub(super) fn step(&mut self, world: &mut PhysicsWorld, handle: RigidBodyHandle, half: Vector, options: &Options) {
+        let steps = options.substeps;
         let body = &world.bodies[handle];
         // One that sleeps is asked for the ground, as whatever wakes it may push it in the same step.
         if body.is_sleeping() {
@@ -76,28 +80,34 @@ impl Look {
             self.set(world, handle, false);
             return;
         }
+        let at = *body.position();
         let tick = world.integration_parameters.dt * steps as Real;
         let (velocity, spin) = (body.linvel(), body.angvel());
         // What a push adds to the way within the tick is within half the margin, or it is looked again.
         let turned_by = (spin - self.spin).length() * half.length();
-        let pushed = self.clear && ((velocity - self.velocity).length() + turned_by) * tick > CLEAR / 2.0;
+        let pushed = self.free && ((velocity - self.velocity).length() + turned_by) * tick > CLEAR / 2.0;
         if self.steps_left > 0 && !pushed {
             self.steps_left -= 1;
-            return;
+        } else {
+            (self.steps_left, self.velocity, self.spin) = (steps - 1, velocity, spin);
+            self.free = Self::is_free(world, at, velocity, spin, half, tick);
         }
-        let at = *body.position();
+        let touched = self.free && !options.untouched && {
+            let others = world.query_pipeline_with_filter(QueryFilter::only_dynamic().exclude_rigid_body(handle));
+            others.intersect_shape(at, &Cuboid::new(half + Vector::splat(TOUCH))).next().is_some()
+        };
+        self.set(world, handle, self.free && !touched);
+    }
+
+    /// Whether the box stays clear of the ground over a tick.
+    fn is_free(world: &PhysicsWorld, at: Pose, velocity: Vector, spin: AngVector, half: Vector, tick: Real) -> bool {
         let way = velocity * tick;
         let along = at.rotation.inverse() * way;
         let turned = spin.length() * tick * half.length();
         let grown = half + along.abs() * 0.5 + Vector::splat(CLEAR + turned);
         let middle = Pose::from_parts(at.translation + way * 0.5, at.rotation);
         let queries = world.query_pipeline_with_filter(QueryFilter::only_fixed());
-        let clear = queries.intersect_shape(middle, &Cuboid::new(grown)).next().is_none() && {
-            let others = world.query_pipeline_with_filter(QueryFilter::only_dynamic().exclude_rigid_body(handle));
-            others.intersect_shape(middle, &Cuboid::new(grown + Vector::splat(REACH))).next().is_none()
-        };
-        (self.steps_left, self.velocity, self.spin) = (steps - 1, velocity, spin);
-        self.set(world, handle, clear);
+        queries.intersect_shape(middle, &Cuboid::new(grown)).next().is_none()
     }
 
     /// Leaves the ground out for the box of `handle`, or not.
@@ -222,7 +232,7 @@ impl Sim for World {
 
     fn step(&mut self) {
         if let (true, Some(half), Some(body)) = (self.options.clear, self.hull, self.body) {
-            self.look.step(&mut self.world, body, half, self.options.substeps);
+            self.look.step(&mut self.world, body, half, &self.options);
         }
         if let (Some(cap), Kind::Wheel, Some(body)) = (self.options.cap, self.kind, self.body) {
             let body = &mut self.world.bodies[body];

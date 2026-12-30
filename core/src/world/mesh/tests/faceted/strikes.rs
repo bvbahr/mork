@@ -87,6 +87,8 @@ struct Options {
     mute: bool,
     /// A car's box is asked for no contact with the ground, nor swept through it, in a tick in which it stays clear.
     clear: bool,
+    /// With `clear`: also while another body touches the car, the fault the shoves must find.
+    untouched: bool,
     /// The speed no wheel keeps into a step, in m/s.
     cap: Option<f64>,
     /// The speed below which the engine takes a body to be at rest, where it isn't its own 0.05 m/s.
@@ -118,6 +120,7 @@ const STOCK: Options = Options {
     speck_part: None,
     mute: false,
     clear: false,
+    untouched: false,
     cap: None,
     rest: None,
     passes: None,
