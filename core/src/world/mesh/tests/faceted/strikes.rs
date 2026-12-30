@@ -491,8 +491,13 @@ fn borders() {
 
 /// `run` begun further back, by `place` sixteenths of the way of one step.
 fn moved_back(run: &run::Run, options: Options, place: u32) -> run::Run {
+    moved_by(run, options, f64::from(place) / 16.0)
+}
+
+/// The same by a part of a step's way.
+fn moved_by(run: &run::Run, options: Options, part: f64) -> run::Run {
     let mut run = run.clone();
-    let back = run.speed / f64::from(30 * options.substeps) * f64::from(place) / 16.0;
+    let back = run.speed / f64::from(30 * options.substeps) * part;
     let x = run.start[0];
     run.start = geom::add(run.start, geom::mul(run.way, -back));
     if run.case == "5" {
@@ -506,6 +511,40 @@ fn moved_back(run: &run::Run, options: Options, place: u32) -> run::Run {
         run.rules.free += back;
     }
     run
+}
+
+/// How often the strikes whose name holds `STRIKES_RUN` go through, from `STRIKES_PLACES` places within a step's way.
+#[test]
+#[ignore = "a throwaway probe, run by name"]
+fn dense() {
+    let options = options();
+    let part = std::env::var("STRIKES_RUN").expect("a part of a name");
+    let places: usize = std::env::var("STRIKES_PLACES").expect("a number").parse().expect("a number");
+    let mut runs = every_run();
+    runs.retain(|run| run.name(false).contains(&part) || run.name(true).contains(&part));
+    // Another speed for each, in place of its own.
+    if let Ok(speed) = std::env::var("STRIKES_AT") {
+        for run in &mut runs {
+            run.speed = speed.parse().expect("m/s");
+        }
+    }
+    let found = over_threads(runs.len() * places * 2, |i| {
+        let run = moved_by(&runs[i / places / 2], options, (i / 2 % places) as f64 / places as f64);
+        if run::begins_sunk(&run) {
+            return "sunk".to_owned();
+        }
+        run::goes_through(&run, i % 2 == 1, options)
+    });
+    println!("strike | asked | through | the first");
+    for (i, each) in found.chunks(places * 2).enumerate() {
+        for double in [false, true] {
+            let ends: Vec<_> = each.iter().skip(usize::from(double)).step_by(2).collect();
+            let asked = ends.iter().filter(|e| e.contains("stopped") || e.contains("THROUGH")).count();
+            let through: Vec<_> = (0..places).filter(|k| ends[*k].contains("THROUGH")).collect();
+            let first = through.first().map(|k| format!("place {k}: {}", ends[*k]));
+            println!("D | {} | {asked} | {} | {}", runs[i].name(double), through.len(), first.unwrap_or_default());
+        }
+    }
 }
 
 /// Every strike from sixteen places within the way of one step. Case 5's comparison is `borders`.
