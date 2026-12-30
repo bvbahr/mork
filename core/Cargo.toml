@@ -37,6 +37,9 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 test-hooks = []
 
 [dev-dependencies]
+# The strike probe's engine (task/engine-choice), thrown away with it.
+rapier3d = "=0.36.1"
+rapier3d-f64 = "=0.36.1"
 # The counting allocator the allocation tests install.
 mork-test-support = { path = "../test-support" }
 # Connection ids of the longest length, which quinn does not re-export, for the datagram ceiling's test.

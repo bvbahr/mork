@@ -30,6 +30,7 @@ use mork_test_support::thread_allocations;
 mod hand_light;
 mod shapes;
 mod soft_light;
+mod strikes;
 
 const Q: i32 = 256;
 const ADJ: [[i32; 3]; 6] = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]];

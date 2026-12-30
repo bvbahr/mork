@@ -1,0 +1,118 @@
+// Rapier, in the precision of the module that includes this: one world with one body in it.
+
+use super::super::geom::{Kind, Quat, V, WHEEL};
+use super::super::{Options, Sim, State, Triangles};
+use super::rapier::math::{Pose, Real, Rotation, Vector};
+use super::rapier::prelude::*;
+
+fn vector(v: V) -> Vector {
+    Vector::new(v[0] as Real, v[1] as Real, v[2] as Real)
+}
+
+fn wide(v: Vector) -> V {
+    [v.x as f64, v.y as f64, v.z as f64]
+}
+
+fn pose(at: V, q: Quat) -> Pose {
+    let q = q.map(|c| c as Real);
+    Pose::from_parts(vector(at), Rotation::from_xyzw(q[0], q[1], q[2], q[3]).normalize())
+}
+
+fn flags(options: Options) -> TriMeshFlags {
+    let edges = if options.two_sided {
+        TriMeshFlags::FIX_INTERNAL_EDGES_TWO_SIDED
+    } else {
+        TriMeshFlags::FIX_INTERNAL_EDGES
+    };
+    edges | TriMeshFlags::DELETE_DEGENERATE_TRIANGLES
+}
+
+fn shape(mesh: &Triangles, options: Options) -> SharedShape {
+    let points: Vec<Vector> = mesh.points.iter().map(|&p| vector(p)).collect();
+    SharedShape::trimesh_with_flags(points, mesh.indices.clone(), flags(options)).expect("a mesh with triangles")
+}
+
+struct World {
+    world: PhysicsWorld,
+    body: Option<RigidBodyHandle>,
+    fixed: Vec<ColliderHandle>,
+    options: Options,
+    friction: f64,
+}
+
+pub(in super::super) fn new(options: Options, friction: f64, gravity: bool) -> Box<dyn Sim> {
+    let mut world = PhysicsWorld::new();
+    world.gravity = Vector::new(0.0, if gravity { -9.81 } else { 0.0 }, 0.0);
+    world.integration_parameters.dt = (1.0 / 30.0 / f64::from(options.substeps)) as Real;
+    Box::new(World { world, body: None, fixed: Vec::new(), options, friction })
+}
+
+impl World {
+    fn fixed(&mut self, collider: ColliderBuilder) -> usize {
+        let made = collider.friction(self.friction as Real).restitution(0.0);
+        self.fixed.push(self.world.insert_collider(made, None));
+        self.fixed.len() - 1
+    }
+}
+
+impl Sim for World {
+    fn mesh(&mut self, mesh: &Triangles) -> usize {
+        let made = ColliderBuilder::new(shape(mesh, self.options));
+        self.fixed(made)
+    }
+
+    fn reshape(&mut self, id: usize, mesh: &Triangles) {
+        let made = shape(mesh, self.options);
+        self.world.colliders.get_mut(self.fixed[id]).expect("held").set_shape(made);
+    }
+
+    fn remove(&mut self, id: usize) {
+        self.world.remove_collider(self.fixed[id]);
+    }
+
+    fn trunk(&mut self, centre: V, half: f64, radius: f64) -> usize {
+        let made = ColliderBuilder::cylinder(half as Real, radius as Real).translation(vector(centre));
+        self.fixed(made)
+    }
+
+    fn body(&mut self, kind: Kind, at: V, q: Quat) {
+        let body = RigidBodyBuilder::dynamic().pose(pose(at, q)).ccd_enabled(true);
+        let half = kind.half().map(|h| h as Real);
+        let made = match kind {
+            Kind::Wheel if self.options.wheel_hull => {
+                let ring = (0..16).flat_map(|i| {
+                    let (sin, cos) = (std::f64::consts::TAU * f64::from(i) / 16.0).sin_cos();
+                    [-WHEEL[1], WHEEL[1]].map(|y| vector([WHEEL[0] * cos, y, WHEEL[0] * sin]))
+                });
+                ColliderBuilder::convex_hull(&ring.collect::<Vec<_>>()).expect("a hull")
+            }
+            Kind::Wheel => ColliderBuilder::cylinder(WHEEL[1] as Real, WHEEL[0] as Real),
+            Kind::Crate | Kind::Hull => ColliderBuilder::cuboid(half[0], half[1], half[2]),
+        };
+        let made = made.mass(kind.mass() as Real).friction(self.friction as Real).restitution(0.0);
+        let handle = self.world.insert_body(body);
+        self.world.insert_collider(made, Some(handle));
+        self.body = Some(handle);
+    }
+
+    fn launch(&mut self, velocity: V) {
+        let body = &mut self.world.bodies[self.body.expect("a body")];
+        body.set_linvel(vector(velocity), true);
+    }
+
+    fn step(&mut self) {
+        self.world.step();
+    }
+
+    fn state(&self) -> State {
+        let body = &self.world.bodies[self.body.expect("a body")];
+        let p = body.position();
+        let q = p.rotation;
+        State {
+            at: wide(p.translation),
+            turn: [q.x as f64, q.y as f64, q.z as f64, q.w as f64],
+            velocity: wide(body.linvel()),
+            sleeping: body.is_sleeping(),
+        }
+    }
+}
