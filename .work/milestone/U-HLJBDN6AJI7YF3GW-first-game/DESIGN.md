@@ -11,8 +11,9 @@ Everything here is a mechanism. What a game calls it, how much of it there is an
 ## What was asked
 
 - The owner's answer of 2026-12-26: a character stays in the world while its player is away. In a room with a lock, it
-  and what is in the room are left alone. Elsewhere it can be robbed, and what it left outside can be taken. It is
-  never killed while its player is away.
+  and what is in the room are left alone. Elsewhere it can be robbed, and what it left outside can be taken. It is never
+  killed while its player is away. *Taken back on 2026-12-28:* the character is removed as its player leaves. The room's
+  part stands.
 - The owner's answers of 2026-12-26 on how it plays: players have the needs that everybody has. Size limits what anybody
   can carry. People also say something by themselves when a player is near. What a player was told is kept for them. A
   person's body may stay longer than a mob's.
@@ -401,7 +402,7 @@ one tick, by settlements only:
 | The row | stays, dead, until the body goes | goes |
 | Goods on them, their own or not | stay where they are, on them | gone by a named way |
 | Their things, and goods of theirs in others' hands | nobody's, and the holder's own | the same |
-| Their rooms | free, and open | the same |
+| Their rooms | free, and open. What they let to others stays with those, without a rent | the same |
 | Debts both ways | end, so what was handed in for keeping stays with its holder | the same |
 | Jobs they gave | end with "giver gone" | the same |
 | Jobs they had taken | open again if nothing was fetched, else end with "goods gone" | the same |
@@ -458,8 +459,8 @@ player who is there.
 
 - *The claim and the lock decide,* not whether the walls are whole: a broken wall or door lets others in and gives them
   nothing. It is simple to say and to test, and an absent player can't mend a wall.
-- *Needs and health stand still,* so time never kills whoever is away. The end by death refuses them, and counts it, as
-  no path should lead there.
+- *Needs and health stand still,* and nothing else of theirs, so time never kills whoever is away. The end by death
+  refuses them, and counts it, as no path should lead there.
 - *Leaving in a fight* saves whoever does it, with all they have. The owner knows that.
 - *What ends by itself still ends.* The exchange asks whether something is left alone, a settlement doesn't: that is
   about being taken from, not about a debt or a job of one's own. No settlement takes anything out of a protected room
@@ -590,7 +591,8 @@ counts for its keeper is content's to say. They are read where content puts them
   D-P4LVRTC4GUFM4IHU on where the kit lies)
 - Goods and money are stacks with one holder, moved by the exchange or by a settlement that can't fail, and the book
   must balance at load
-- A character whose player is away: left alone in a locked room, never killed (an exception to D-PEN2IMC2LDAPWBO2)
+- A character leaves the world with its player, at once, and what is in its locked room is left alone (the owner,
+  2026-12-28; an exception to D-PEN2IMC2LDAPWBO2)
 - Rules are a strict part of CEL, run without heap
 - Only whom content names says what they don't believe, and never about who was there or whom a witness knew
 - A firm is a person without a body, so what belongs to a post outlasts who has it

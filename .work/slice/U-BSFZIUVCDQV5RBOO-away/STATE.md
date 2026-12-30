@@ -44,7 +44,7 @@ Built once milestone/horde is finished, in DESIGN.md's steps: doors first, after
 
 DESIGN.md was reviewed on 2026-12-27 for a character that stays, and cut down on 2026-12-30 to the owner's last answer.
 Doors, rooms, claims and rents are as reviewed. New are "Leaving", "Coming back" and the shorter "Left alone":
-*nobody has reviewed those yet.*
+reviewed the same day, with 13 points for this and slice/harm, all worked in.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

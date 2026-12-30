@@ -275,7 +275,8 @@ slice holds that wait to a second, for all 64 beside the horde's standing load.
 
 A character's place, facing, kit and hand move into a person's row that a player runs. The characters' table keeps the
 key's fingerprint, the time played and the person's number. A new character gets a new number, and one that replaces
-another does too. Nothing a player sees changes: a character still leaves the world with its player until slice 10.
+another does too. Nothing a player sees changes: a character still leaves the world with its player, and goes on doing
+so (the owner, 2026-12-28).
 - *While a player is seated* their actor is what is true, and the cut writes it into the person's row, whose doing is
   then a place and a facing, as it does into the character's today (`Sim::capture`).
 - *Who goes takes both rows:* replacement at a full table, and the operator's removal (`operator.rs`), which is how a

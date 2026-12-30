@@ -185,9 +185,9 @@ Done when:
 - A player who leaves is out of the world on that tick, and comes back in the same place with what they had, also after
   a restart. Tried at every step of a tick, onto the old seat and another.
 - What a need and a wound had left as the player went is left at the return, whatever the cuts between.
-- With a job, a debt and a claim running out meanwhile, nothing leaves the locked room or the player's row. Goods for a
-  job that its taker left in the room of somebody who is away can't be handed over while they lie there, and lie there
-  still when the job has lapsed.
+- With a job running out, a debt and a rent falling due and whoever let the room dying meanwhile, the claim stands and
+  nothing leaves the locked room or the player's row. Goods for a job that its taker left in the room of somebody who is
+  away can't be handed over while they lie there, and lie there still when the job has lapsed.
 - A shut door of a locked room opens for who has the right or is inside, and for nobody else. Persons run by rules
   without the right stop before any that isn't broken. Whoever gets in all the same, behind somebody else or through a
   broken door, can take nothing that is left alone. That one can get in that way is what the owner chose (2026-12-27).
@@ -241,14 +241,15 @@ Done when:
   later slice that adds a row to that table adds it to this test, and so does whichever of this one and 17 comes
   second.
 - A body holds what the dead had, and each good can be taken from it once. While a player holds its chunk it stays,
-  however long and however many others there are. After the last one leaves it stays for content's time and then goes,
-  with a restart in the middle of that time too. A person's and a mob's go by a time of their own each.
+  however long and however many others there are; of mobs' bodies only the 40 newest. After the last one leaves it stays
+  for content's time and then goes, with a restart in the middle of that time too. A person's and a mob's go by a time
+  of their own each. The 41st mob's takes the place of the oldest, after a restart too.
 - With as many bodies as rows, nobody new comes, a player who died is told to wait and gets in when a body goes.
 - **No character ends while its player is away,** over thirty days of the long run, for whoever left wounded, down or
   hungry. Each is also timed to end on the tick before the leaving, on that tick and on the one after: only the first
   does. A server on which that time runs on fails it.
-- A player who leaves while hunted, held or down is out of the world on that tick, and comes back as they left. One
-  whose link moves to a new session within the hold is still hunted.
+- A player who leaves while hunted, held or down is out of the world on that tick, and comes back as they left. A link
+  that moves to a new session is a departure and a return. The hunters lose them, and find them as anybody.
 - The same fight, seen and unseen, ends alike within bounds set before.
 - A person gives up, runs or fights by content's rule, and says why.
 - A thing across a way holds up whom content says, here by role and on foot, and lets the others pass. Who knows of it

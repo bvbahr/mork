@@ -3,7 +3,8 @@
 **Since 2026-12-28 the character is removed as its player leaves** (the owner). The rows in which somebody takes from
 it, kills it or comes on it are taken out, and nothing else is changed: the others stand as they were written, with
 their numbers. "In its own room" and "Elsewhere" now say where the player left. Where a row says "from the character or
-the room", only the room is left to try.
+the room", only the room is left to try. DESIGN.md has settled since: U1 as a, so nothing is taken in case 7, and U2 as
+b, so in case 10 it can be taken. Both are to be tried as cases 2 and 12 are.
 
 Written on 2026-12-27 from the owner's answer of 2026-12-26 (`while-away`, option `locked-room`) and nothing else, by
 somebody who hadn't seen the design. How the second table's cases come out is DESIGN.md's to say.

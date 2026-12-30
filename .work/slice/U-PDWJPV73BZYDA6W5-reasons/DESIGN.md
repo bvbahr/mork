@@ -426,4 +426,4 @@ Each is one merge that builds and passes.
   only in play. `told_for`, the weights and "once between two hours" are the places to turn.
 - *One second-best reason.* Whoever has two answers to a lack takes them in the order of their weight and never both at
   once. A person with much to do may look slow.
-- *Needs while a player is away* are the owner's to say, and slice 10 asks it.
+- *Needs while a player is away* stand still (the owner, 2026-12-27; slice/away).

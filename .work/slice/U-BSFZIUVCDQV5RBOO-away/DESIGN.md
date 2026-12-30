@@ -11,7 +11,7 @@ turns out it's a problem, we'll revisit". What was designed for one that stays i
 ## The shape in short
 
 1. **The character goes with its player, on that very tick,** as today. What it carries goes along.
-2. **Its row stays, and everything in the row stands still.**
+2. **Its row stays, and in it needs and health stand still.** Its accounts run on.
 3. **One question, `left_alone`,** asked by whatever takes from a thing or a spot, or looks into one. It reads a claim
    and a lock, and no wall.
 4. **A door stops players, a lock decides.** A lock is a word in the room's claim. Persons run by rules ask the lock and
@@ -25,16 +25,20 @@ function, before the row is written: an open view, being at a work (slice/making
 
 **The row stays:** place, facing, goods, numbers, health, claims, debts, regards. Nobody can see, open, strike or rob
 somebody who is gone, and nobody can hand them anything. So whoever comes to them finds nobody, as with anybody who
-isn't in. The exchange refuses to take from a giver who is gone, whoever asks and by whatever right. What is owed to
-them can still be paid through somebody else, as slice/trade-and-jobs has it: that payment goes to the creditor wherever
-they are.
+isn't in. The exchange refuses to take from a giver who is gone, whoever asks and by whatever right, and refuses
+whatever wants both to be there. What needs only the account goes on: a payment through somebody else, as
+slice/trade-and-jobs has it, a fee and an outlay that come back from a job of theirs, a mark that wears off or changes,
+a note. So there can be more money at the return, but no goods leave their row.
 
 **What stands still.** A need, with its rest, and every time in health, are brought up at the departure and at every
 cut. While the player is gone nothing brings them up, they ask nothing, and no deadline of theirs is due. At the return
 they run on from that moment. So neither a cut nor coming and going changes what comes out. The owner's word is that
 needs stand still (2026-12-27), so content has no field for it.
 
-**What runs on:** debts, rents, jobs and allowances, by the one clock.
+**What runs on:** debts, rents, jobs, allowances and marks on goods, by the one clock.
+
+**What stands still is this list and no more:** needs with their rest, the times in health, and how long a rent has been
+late in the claim's count.
 
 **No way out of it is closed.** Whoever is about to lose a fight can leave and keep everything. The owner knows that and
 chose it. If it is to change, the one function above is the place.
@@ -42,12 +46,18 @@ chose it. If it is to change, the one function above is the place.
 ## Coming back
 
 A join is today's: an actor in a free slot, at the row's place, walking (D-O6BDOCIVQ4Z5N5CU).
-- *Something was built there meanwhile:* the same record says where they stand.
-- *A door's leaf stands there:* the door turns to its other place in the same step, as if they had pressed. If it can't,
-  D-O6BDOCIVQ4Z5N5CU holds.
-- *A room that was locked meanwhile:* they are in it (ours), as one who had hidden there. They can go, as anybody inside
-  can. What is left alone in it is so for them too. In the room of somebody who is there, or run by rules, they are a
-  burglar like any other.
+- *Their box is clear there:* there they stand.
+- *One door's leaf and nothing else is in it:* the door turns to its other place, as if they had pressed. That is done
+  only if their box is clear afterwards, no other player is in the way, theirs counting too, and the edit has room.
+- *Anything else is in it,* a block, two leaves, or a leaf that can't turn: D-O6BDOCIVQ4Z5N5CU holds. They stand at the
+  nearest clear place it finds, whichever room that is in or none. Doors stay as they are. If it finds none they are
+  back in the old place, inside whatever is there, and break their way out.
+- *All of it in one step,* with the actor. The place is looked for last, once seat, slot and ground are there, and
+  nothing is changed for a join that still waits. A held seat asks for the ground of both places of the leaf as for the
+  map round it, so what comes out doesn't hang on who else is near.
+- *A room that was locked meanwhile,* and the place is clear: they are in it (ours), as one who had hidden there. They
+  can go, as anybody inside can. What is left alone in it is so for them too. In the room of somebody who is there, or
+  run by rules, they are a burglar like any other.
 
 ## Rooms
 
@@ -144,6 +154,9 @@ writes the claim and the rent, or does nothing.
   `late_for_ms`. The claim counts it, while the debt is late and they are seated. It is set back when nothing is due any
   more, and by nothing else. At its end the claim ends, as if given up. So an absence never costs a room, and coming and
   going puts nothing off. For persons run by rules and firms all time counts.
+- **Whoever let the room ends:** the rent ends with all their debts. What was due is owed to nobody, and the claim and
+  its lock stand, without a rent from then on (ours). So nobody loses a room by somebody else's death, and nobody's
+  absence is a time in which it could happen.
 
 Whoever loses a room with things in it, those stay where they are.
 
@@ -225,10 +238,14 @@ Beside a full horde the whole of it is to stay under 0.1 ms at p99, and the tick
 - **The table of cases,** CASES.md, each with a person who takes and with a player who does, and each once more after a
   restart. It counts only if the same taker takes the same thing where it may be taken.
 - **Coming and going** at every step of a tick: with a view open, at a work, in a doorway, twice in one tick, while the
-  seat is held. The row holds what it held, once, and nobody else's view or work changes.
+  seat is held. The row holds what it held, once. A guest's view and work in a room that is left alone from then on end
+  on that tick, and nobody else's change.
 - **Standing still:** needs and health over a millisecond, a day and thirty away, with ten cuts on the way, and one gone
   a millisecond before a deadline: the same number and rest as by hand. A run in which the time does go on fails.
-- **Coming back** in a door's leaf, eight on one tick in eight leaves, under a new block, and in a room locked since.
+- **Coming back** in a door's leaf, eight on one tick in eight leaves, under a new block, and in a room locked since. In
+  two leaves at once, in a box that both places of a leaf touch, and where nothing clear is near. With the slot held
+  back or the ground not there yet: the door hasn't moved until they are in, and it comes out the same with somebody
+  near who has the ground.
 - **A door:** opened and shut with a player and with a person where the leaf goes; an open place inside and
   one outside; one block of it broken, open and shut, by a player and by a mob; mended; pressed by two on one tick;
   twenty due on one tick; eight players coming back in eight leaves; the store and a chunk's versions full; due while
@@ -244,7 +261,9 @@ Beside a full horde the whole of it is to stay under 0.1 ms at p99, and the tick
 - **Rent:** two rooms of one trader, one late. Late through ten absences and as many returns of a minute. Given up with
   something due. Only the right claim ends, after the time that was played.
 - **While away:** a job, a debt and a rent run out. Nothing leaves the locked room or the row, the marks change, the
-  claim stands. Goods for a job in there can't be handed over, and lie there still.
+  claim stands. Goods for a job in there can't be handed over, and lie there still. A debt to them is paid through
+  somebody, a job of theirs lapses and a mark wears off, with a cut in each: money, fee and note are there at the
+  return. The trader who let the room dies, and a restart follows: it is locked still, and nothing is taken.
 - **A view left open** on a chest as the room's owner leaves with it locked: it ends on that tick, and a taking sent
   with it is refused. As the owner is back, the same chest can be opened by whoever is inside.
 - **An end while away,** by replacement and by the operator, in a room with a rent. Neither goods, claim nor rent is
@@ -267,8 +286,9 @@ Each is one merge that builds and passes, and brings its own part of the save. T
 
 ## What it asks of others
 
-- *Slice/buildings:* where the open leaf stands, told by the plan, and its cells kept free. A second block for the shut
-  one, opaque and solid. Doors stand open in the plans, by the owner's word, so a world begins so.
+- *Slice/buildings:* where the open leaf stands, told by the plan, and its cells kept free. Doors stand open in the
+  plans, by the owner's word, so a world begins so. The leaf's look when open is theirs. The block of the shut one,
+  opaque and solid, is step 1's own (agreed with the looks lead, 2026-12-30).
 - *Slice/one-day:* a piece of a way knows the doors it goes through, and leaves their voxels out.
 - *Slice/trade-and-jobs:* `lets` in a trader's list, giving up on the accounts page, `ends_claim` and `arrears`, and a
   standing debt that names a room and is one of its own by that.

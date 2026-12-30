@@ -43,7 +43,6 @@ Out:
 - The owner answered on 2026-12-28: whoever leaves is gone at once, also out of a fight, and it is looked at again if it
   turns out a problem. The oldest of 40 mobs' bodies goes when another falls, even while a player is near.
 
-
 ## Next
 Step 1, health-and-end, once milestone/horde is finished and what it builds on is there (DESIGN.md, "Steps"). The
 engine's lead read DESIGN.md on 2026-12-28 and holds nothing against step 1. Their changes are worked in. Persons among
@@ -54,8 +53,8 @@ the looks stay open until step 6 measures them, and they see the diffs of steps 
   either goes down, how many answers wait, blows between one with and one without a body, a mob's count, the two floors'
   tests, lines in a tick. Whoever briefs a step has its share of them checked first.
 - On 2026-12-30 the owner's last two answers were worked in: "Somebody who leaves" is one case instead of three, and the
-  front of the actors' table with its joins that wait moved here from slice/away, into step 1. *Nobody has
-  reviewed either in its new place yet.*
+  front of the actors' table with its joins that wait moved here from slice/away, into step 1. Both were
+  reviewed that day: 13 points for the two slices, all worked in.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

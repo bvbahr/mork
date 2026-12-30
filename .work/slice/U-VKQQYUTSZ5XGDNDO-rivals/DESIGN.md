@@ -142,8 +142,9 @@ rules, `end(person, body)`, with the milestone's table as far as its tables exis
    fetched, by `end_job`, each once, by number.
 3. *Jobs that hang again:* what is left of those they had taken. `rehang(job)` clears the taker and writes a new
    `hangs_ms` from now. Fee and outlay stay with the job, and nothing is settled.
-4. *Debts* both ways. A rent goes by slice/away's function that gives up a claim, which takes the claim with it,
-   whichever side has ended. Then their other claims, so the rooms are free and open.
+4. *Debts* both ways. A rent that *they* paid goes by slice/away's function that gives up a claim, which takes the claim
+   with it. One paid *to them* ends, and the claim stays with whoever has it, locked as it was and without a rent. Then
+   their other claims, so those rooms are free and open.
 5. *What is theirs is nobody's:* the owner of a thing is cleared, and a spot that content gives them has no owner once
    they are gone. Marks that name them go, and those goods are the holder's own.
 6. Their post is free, and what they were bound for is open again.

@@ -59,10 +59,11 @@ other lines. So whoever's time is over is dead before a rescue on the same tick,
 
 **Whoever has left** is out of the world, at once and always (the owner, 2026-12-28), so nothing strikes, holds or hunts
 them. Only time could reach them, and it stands still (slice/away): as somebody down leaves, `until` becomes *what is
-left*, at the departure as at a cut, and at the return it is a moment again. A wound's time does the same. `hurt` and
-`end` ask besides whether the player is there, refuse if not, and count it, as no path should lead there. The two are
-tested apart. With the time running on, the test has to notice an `end` that was refused. With the check taken out of
-`end`, one asked for directly goes through, and the test has to fail.
+left*, at the departure as at a cut, and at the return it is a moment again. A wound's time does the same. `hurt` asks
+besides whether the player is there, and `end` does so for *a death*. If not they refuse, and count it, as no path
+should lead there. An end without a body, by replacement or by the operator, is meant for whoever is gone and goes
+through. The checks are tested apart. With the time running on, the test has to notice a death that was refused. With
+the check taken out of `end`, one asked for directly goes through, and the test has to fail.
 
 **Mobs** have a count of blows and no states: a kind's `bears`, 2 as a first guess, where an arm's-length weapon counts
 1 and a gun 2. The count stops at `bears`, whatever a volley adds, and there the mob is dead. It lies in the mob's own
@@ -114,7 +115,8 @@ the actor is, its placement, health, weapon, interval and rounds, and fixes how 
 tick are cast in that tick's harm step, against the ground after that tick's edits, before any is settled. Nothing is
 put off. A strike with a wind-up lands `windup_s` later: with the place and look of the striker then, one sample of the
 others, as far back from *that* tick as was fixed at the start. It doesn't land if the striker is down, dead, placed
-elsewhere, or has another weapon in hand by then.
+elsewhere, or has another weapon in hand by then. It belongs to the actor and not to the person, so it is over with a
+departure, even if they are back before it would land.
 
 **How far back: 8 ticks at most, 267 ms** (ours, and provisional until the measurement).
 - `saw` is the newest server tick the client had heard when it drew the frame of the click: the clock its inputs are
@@ -279,7 +281,8 @@ refused with `busy` and makes no deed. On every tick it is asked again whether *
 asker has the same weapon in hand and the key down, faces the victim within 10 degrees by their ordinary look, and has
 them in range. Whether the line is clear is asked every sixth tick. If not, it is over. All of it is asked once more in
 the step that pays. So whoever goes down has no demand open, and is robbed as one who is down. *When somebody last asked
-anybody* is kept beside the asker, 8 bytes, and they can't ask again for `again_ms`, a minute of play.
+anybody* is kept beside the asker, 8 bytes, and they can't ask again for `again_ms`, a minute of play. For who has just
+come in, and for all after a load, that minute begins anew. So leaving shortens nothing, and nothing of it is saved.
 
 **What it asks for** is the purse only (owner): all of the item `money` the victim carries, by one exchange, witnessed
 and marked as slice/word-of-mouth's `taking`. Money has size 0, so it always fits. An answer names the demand's number
@@ -316,9 +319,9 @@ pays, saved, cleared as the day turns and when either ends.
 - **What one can do:** look round, call for help aloud, and give up, which ends it at once (ours). A further blow kills,
   whoever strikes it (owner).
 - **Getting up:** anybody at hand uses medicine on them (owner): `get_up` at the opening one gets by pointing at them, 4
-  s, over if either is struck or moves. *It counts at its end:* both are still who they were, in reach and in sight, the
-  one still down and the other up, and the medicine is there. Then one exchange uses it up and one call of the health's
-  function gets them up. Of two helpers on one tick the lower number does it, and the other keeps theirs.
+  s, over if either is struck or moves. *It counts at its end:* both are still the actors they were, in reach and in
+  sight, the one still down and the other up, and the medicine is there. Then one exchange uses it up and one call of
+  the health's function gets them up. Of two helpers on one tick the lower number does it, and the other keeps theirs.
 - **After it** they are wounded with a new time, and weak for four minutes of play. Weak means no strike, no demand and
   no push. Nobody gets themselves up.
 - **Being robbed:** whoever is at hand opens them, and the view has a page of their goods, as a thing's. A person's
@@ -348,13 +351,21 @@ slots, 16 more in the first game. An actor there with a seat is a player, and on
   person's number. No more come out once `capacity.lying` are. Whoever has just died counts too, so for a moment there
   may be more, up to the whole range. They fold by slice/one-day's `fold_margin_m`. Without an actor a body can't be
   seen or opened. Its row, its goods and its time go on alike.
-- *If no slot is free,* a join waits, as it does today for a slot that is held back, and so does a new character. It
-  isn't declined as long as the range has a body. While one waits no body comes out, and as many fold as wait, beyond
-  the slots already held back: only those that have been out for longer than a freed slot is held, the farthest from
-  every seated player first. If there are too few, the next goes as its time is over.
-- *How long:* a stay is one hold and a tick, and the freed slot is held as long again. With the tick on which each is
-  seen that is 100 ticks at most, where a hold is 48. Freed slots go to who has waited longest, and nothing else takes
-  one. So the bound holds however many come and go.
+- *If no slot is free,* a join waits, and so does a new character. It isn't declined as long as the range has a body.
+- *One queue, in the seats.* Today only who comes back waits in a held seat, and a newcomer waits at the gate in no
+  order. Here everybody who waits has a seat: a join takes a free one and holds it, also for a player without a
+  character yet, and one who asks to begin anew has theirs. Without a free seat a join is declined, as today. Each seat
+  has the tick since when nothing but the slot is missing: ground, a row and goods are there. The earliest is served
+  first, a tie by the seat. If one of those is missing again, they begin at the end. So nobody who waits for a row holds
+  up those who only want a slot. Whoever no longer knocks, or whose link goes, is out of the queue on that tick.
+  `end_holds` then frees a seat that has no character too.
+- *Making room:* while one waits no body comes out, and as many fold as wait, beyond the slots already held back: only
+  those that have been out for longer than a freed slot is held, the farthest from every seated player first. If there
+  are too few, the next goes as its time is over.
+- *How long:* a slot freed on tick 0 can be had on tick 49, where a hold is 48. A body stays out for 49 ticks at least.
+  With the tick on which each is seen that is 100 ticks at most *for each who waits, from when only the slot is
+  missing*. How long somebody waits for a row, goods or ground is not in it. Eight leave and eight come: 49. Eight die
+  and begin anew, all bodies new: 98.
 
 This was designed and reviewed in slice/away for characters that stay, and moved here on 2026-12-30.
 
@@ -372,27 +383,33 @@ newcomers, a free person's row, a slot at the front, and room for all starting g
 Then in one step the row, the actor, the kit and the account's word are written, and placement and inputs begin anew. So
 nobody gets a kit twice, and none is lost: a cut has all of it or nothing.
 
-Without a row the player is told to wait, as bodies lie in all places, and gets in as one goes. Without a slot they wait
-as a join does, 100 ticks at most. Without room for goods they are told that. Who waits longest is first, together with
-those who join. **Rows beyond one for each character: 16** (`capacity.bodies`, ours), so 272 rows, and 16 more holders
-in slice/goods. The facing is the one the client's walk takes from its spawn (B-W4TQ5CVEYA62KRNH).
+Without a row the player is told to wait, as bodies lie in all places, and gets in as one goes: a death frees no row,
+and that can take a day of the game. Of several the one who asked first is first, before anybody who joins without a
+character. Without room for goods they are told that. With both there they wait for a slot as a join does, in the same
+queue. **Rows beyond one for each character: 16** (`capacity.bodies`, ours), so 272 rows, and 16 more holders in
+slice/goods. The facing is the one the client's walk takes from its spawn (B-W4TQ5CVEYA62KRNH).
 
 **Mobs' bodies** are actors that lie there and do nothing, for ten game minutes by the same rule (owner): 75 s of play
 in the base game, 38 at a factor of 16. They never fold into a herd. They hold a mob's slot, so they are bounded: 40 in
-the first game, and then the oldest goes, even while a player is near (the owner, 2026-12-28). Of 256 slots, 8 players,
-16 characters' bodies and 64 persons leave 168 for mobs. With 40 bodies 128 are left alive, which is the first game's
-load of hunters. Herds come out into free slots, so each body is one mob fewer where the fight was. While they lie they
-are no neighbours in the spacing, hear and see nothing, are looked at by none, and don't count among the living as herds
-come out. The loader works this sum out.
+the first game, and then the oldest goes, even while a player is near (the owner, 2026-12-28). *Which is the oldest* is
+said by a byte in each one's row, its place in the order they died in, 1 to 40 and 0 for the living. Several on one tick
+go by their slots. It is saved, as the time a body goes doesn't tell it: that isn't set while a player is near. Of 256
+slots, 8 players, 16 characters' bodies and 64 persons leave 168 for mobs. With 40 bodies 128 are left alive, which is
+the first game's load of hunters. Herds come out into free slots, so each body is one mob fewer where the fight was.
+While they lie they are no neighbours in the spacing, hear and see nothing, are looked at by none, and don't count among
+the living as herds come out. The loader works this sum out.
 
 ## Somebody who leaves
 
 They are gone at once, also out of a fight, a grip or a robbery, and lying on the ground (the owner, 2026-12-28). It is
 done in **one place, the departure** (`server/src/sim.rs#vacate_seat`):
-- *Held:* the hold ends, and the mob's rest begins.
+- *Held:* the hold ends with its one clock for wounds, and the mob's rest begins.
+- *At a strike, a push or somebody's rescue,* on either side: it is over, and no medicine is used. Back again they begin
+  anew, and can act after one interval of their weapon.
 - *Threatened, or threatening:* the demand is over, without an answer.
 - *Down:* `until` stands still, and nobody can reach them. They come back lying there, with the time that was left.
-- *Hunted:* the hunters lose them, as today.
+- *Hunted:* the hunters lose them, as today. Back again they are found as anybody is.
+- *A second session of the same player* ends the first, so it is a departure and a return too, as today.
 - *A dropped link that the server hasn't noticed* is still a player: struck, held, killed.
 
 A blow of an earlier tick stands. One of the same tick comes too late, as departures are first. That one can escape like
@@ -464,6 +481,20 @@ and 29 in the first part, under the code's own bound of 30. Moments ("whole agai
 stream when they change. A shot's result is told to the shooter alone, as a build's outcome: nothing, ground, or a body.
 Others work out its line from yaw and pitch, only to be seen.
 
+**A seat without an actor.** Today the welcome names an actor, and every word of actors hangs on one. Four things on the
+control stream, which loses nothing and keeps its order, make the rest:
+- *The welcome* names an actor or none. With none `Ended` follows it.
+- *`Ended`:* on which tick, and how. From then on the client foresees nothing, sends no input, and leaves out any word
+  of actors for that tick or a later one. The server sends it none. What it sees meanwhile is the client's own, a dark
+  screen with the choice.
+- *`Begin`,* from the client, once. Asked again while one waits or plays it changes nothing. The answer is `Waits` with
+  what is missing, a row, goods, ground or a slot, and again when that changes. If the link goes the ask goes with it,
+  and whoever is back asks anew.
+- *`Begun`:* the actor, the tick, where they stand, and the *placement*. That number goes on counting in the seat and
+  never begins again, so inputs made for the old actor are dropped as after any relocation. A word of actors with a
+  placement the client hasn't been told of yet is left out until `Begun` is there. The old slot is the body's, and told
+  as any other actor.
+
 **What poses have to meet,** for the looks lead:
 
 | Pose | Touches | Lasts | Seen from |
@@ -509,7 +540,7 @@ themselves, and each has to stay under 8 ms in all.
 |---|---|---|---|
 | health | 64 + 272 = 336, of 24 | 8,064 | yes |
 | left alone for the day | 64 × 272 bits | 2,176 | yes |
-| mobs' blows, dead or not, and when the body goes | 168 of 12 | 2,016 | yes |
+| mobs' blows, place among the dead, and when the body goes | 168 of 12 | 2,016 | yes |
 | fights between persons | 32 of 32 | 1,024 | yes |
 | what is known of things across ways | 64 × 32 bits | 256 | yes |
 | | | **13,536** | |
@@ -518,10 +549,10 @@ themselves, and each has to stay under 8 ms in all.
 | when somebody last asked | 72 of 8 | 576 | no |
 
 Demands and hands are over after a restart. A saved mob gets its 12 bytes in `server/src/storage/codec.rs#read_mob`,
-which refuses a count above `bears`, a dead one below it, and one that is dead without either a time or "not yet". Step
-1 measures the whole cut at capacity, in bytes and ms. `FORMAT` rises with each step that adds a table. **When something
-is full:** character rows, and the player who died is told to wait. Fights, and the person who would begin one runs
-instead. The stacks, and a taking is refused as anywhere.
+which refuses a count above `bears`, a dead one below it, one that is dead without either a time or "not yet", and two
+with one place among the dead. Step 1 measures the whole cut at capacity, in bytes and ms. `FORMAT` rises with each step
+that adds a table. **When something is full:** character rows, and the player who died is told to wait. Fights, and the
+person who would begin one runs instead. The stacks, and a taking is refused as anywhere.
 
 ## Tests
 
@@ -531,14 +562,21 @@ instead. The stacks, and a taking is refused as anywhere.
 - **The end** with every table full, for giver, taker, debtor, creditor, target of a job and holder of a post, and 72 at
   once. The book balances, and slice/rivals' walk over every table passes.
 - **Never while away:** thirty days, down and wounded, with cuts, and the tick before, on and after the departure. The
-  same time is left as on leaving. One whose link moves to a new session is still hunted.
-- **The front:** 16 bodies out and all seats taken, all leave and eight others join on one tick, and again as soon as
-  those are in; and all eight die on one tick beside 16 bodies. All are in within 100 ticks, in the order they came, and
-  nobody is declined. The bodies come out again as they were.
-- **Anew:** a cut and a lost link at each boundary between dying and standing there again: one kit, one character. As
-  many bodies as rows, the last one emptied, all players dead, a full table of stacks.
+  same time is left as on leaving. Replaced and removed by the operator, each goes through, wounded and down too.
+- **Leaving at something:** as striker and struck, helper and helped, holder's victim and asker, gone and back before it
+  would have ended: nothing of it comes to pass, and nothing can be done sooner than by staying. Hunters have lost one
+  whose link moves to a new session, and find them again.
+- **The front,** with eight rows and their goods free: 16 bodies out and all seats taken, all leave and eight others
+  join on one tick, and again as soon as those are in; and all eight die on one tick beside 16 bodies. Each is in within
+  100 ticks of asking, in the order they came, and nobody is declined. One gives up waiting, one loses the link, one
+  waits for a row meanwhile: the others are no later. The bodies come out again as they were. *With all 272 rows taken*
+  eight die: all are told to wait, none is in, and each row that goes lets the first in.
+- **Anew:** a cut and a lost link at each boundary between dying and standing there again: one kit, one character, and
+  the client shows the same as the server has. `Begin` sent twice, words of actors before and after `Begun`, inputs for
+  the old actor. As many bodies as rows, the last one emptied, all players dead, a full table of stacks.
 - **Bodies:** two who take one good on one tick; theft, rescue and death at once over the last medicine; a restart in
-  the middle of the day after; a mob's body that is loaded lies there still.
+  the middle of the day after; a mob's body that is loaded lies there still. The 41st falls with all 40 near players,
+  before and after a restart, and three on one tick: the oldest go.
 - **Aim:** the recordings above. Eight shots on one tick; one late, one after a change of weapon, one whose shooter
   dies, a door and a wall on that tick, a slot that changed hands, a client that says 200 ticks. A trunk, a rock and a
   bank in the line.
@@ -566,8 +604,9 @@ the bounds; or if the tick grows by more than 0.5 ms.
 Each is one merge that builds and passes, with its own part of the save. The owner plays the third, fourth and fifth.
 
 1. **health-and-end:** the row, `hurt`, healing, down, the end for characters, bodies, the new character. An operator's
-   command strikes. The range at the front with its joins that wait, and what ends at a departure, are here too. After
-   slice/goods, slice/one-day and slice/rivals' step 3. *Seen:* one is struck down, dies, lies there, and comes in anew.
+   command strikes. The range at the front with its queue, the seat without an actor on the wire, and what ends at a
+   departure, are here too. After slice/goods, slice/one-day and slice/rivals' step 3. *Seen:* one is struck down, dies,
+   lies there, and comes in anew.
 2. **strikes:** weapons, rounds, the act, the places kept, mobs and players as targets, mobs' bodies. After 1. *Seen:* a
    shooting ground with moving targets and a slow link.
 3. **holds:** the reach, the grip in the shared step, pushing off, the clock. After 1 and 2, as blows make mobs let go.

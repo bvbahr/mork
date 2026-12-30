@@ -319,7 +319,7 @@ there is something to say.
 ## Hunger, for a player too
 
 A character's row has the same `numbers` as a person's, from content's `newcomer`. Their needs run by the same function
-while their player is there. What they do while the player is away is slice 10's to settle; until then they stand still.
+while their player is there. While the player is away they stand still (the owner, 2026-12-27; slice/away).
 There are no turns, reasons or daily rules for a character.
 
 - **Using up** is `use` an item, from what they carry, by slice/reasons' function.
