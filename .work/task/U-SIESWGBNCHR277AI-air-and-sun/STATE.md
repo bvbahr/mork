@@ -35,7 +35,7 @@ Out:
 ## Context & constraints
 - The look is chosen (D-CY5FH4CY3BX7P2ZV): faceted shapes, with warm, halfway and cold as states of one ambience. How each part was drawn and what it cost is in task/look-study's DESIGN.md (U-KZHVP37SBDUUYH37); its code is on `origin/task/look-ground`, a trial that is never merged.
 - The study's light took 1.3 ms of terrain's time and 3.4 ms outside it, at the median. With 1.3 ms of the latter being bloom, which is not in this unit. Some of the rest is waste named there: tone in a pass of its own, day and night both worked out for every pixel, stars at noon.
-- What is tightest is the street at night with a flashlight: 1.37 ms of terrain's 7 are free there, and slates, trim and far slopes need some of it. All figures are in DESIGN.md.
+- What is tightest is close to a dressed house: 6.91 ms of terrain's 7 under its overhang with a flashlight, and three such views are over 7 already. The street at night has 1.70 free with the slate house everywhere. All figures are in DESIGN.md.
 - Never-darker (D-DN5S2O3ILYK6OQWP), what fog may do (D-UHPLHWSKSBGO7K5L), the night's curve (D-POPK6KKQKG2YHS3Z) and its floor (D-XYRAJCMSOPZD7246) stand. A part of the look that cannot keep one of them goes to the owner and is not built round it.
 
 ## Next
@@ -45,9 +45,9 @@ A review the same day had ten points (`gpc21:/opt/coding/share/mork/air-and-sun/
 
 The lead has read the settled design (2026-12-30): it stands, but it was written against 435599294, before the ground and the far houses went to main. So:
 
-1. DESIGN.md and PLAN.md are checked against today's code, above all where shade is packed (`v_face` holds more since task/roof-shape's step 2) and what the views cost now. What no longer holds is corrected before step 4.
+1. DESIGN.md and PLAN.md were checked against main at 1abc2a63 and corrected (2026-12-30, `gpc21:/opt/coding/share/mork/air-and-sun/design-check-3.md`). What shade and haze cost, in time and registers, is still a guess until step 4 is measured.
 2. Step 3, the views, is built on `new-ground` with the slate house. It waits for nothing any more: the rock is sandy, the grass stays as today (D-VXNGHFJ6V2PGBVJN), and the far houses are on main (1abc2a63).
-3. Then the pin, and the light on `trial/light`, steps 4 to 8. The house's door leaf isn't waited for: it changes no light.
+3. Then the pin, before task/base-on-facets changes the base ground, and the light on `trial/light`, steps 4 to 8. The house's door leaf isn't waited for: it changes no light.
 4. Shade where things meet the ground (B-OWPXBYD46VLIJD76) needs a unit of its own right after.
 
 The window's span has 2.5 ms in a window of 1920×1080 (D-CBCY4M2MH23FPM7A) and takes 2.14 there in the town's street, so step 7 has about 0.36 for the tone.
