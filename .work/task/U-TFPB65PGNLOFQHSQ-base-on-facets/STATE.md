@@ -33,7 +33,7 @@ Out:
 - The figures of the load scenario are not comparable across the change, so a first run on it becomes the new one to compare with.
 
 ## Next
-A design first: which sets change, which tests ask for the old ground and why, what the measured parts lose or gain, and the order of the merges. Then a review of it, before code. Starts when one of the two running tasks is done.
+The design is being written (brief `briefs/base-on-facets-planner.md`, to be `new-ground/base-on-facets.md`, both on the shelf), from a trial that makes the base set the new ground and sees what breaks. Then a review of it, the looks' lead's word on it, and the first merge: the sets.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

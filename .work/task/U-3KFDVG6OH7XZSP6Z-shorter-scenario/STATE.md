@@ -14,14 +14,18 @@ success_criteria:
 # task/shorter-scenario
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+A run of the whole load scenario takes half an hour of the reference machine, and most of what isn't measuring in it is waiting. It gets shorter without losing a figure that is judged.
 
 ## Scope
-In: TODO
-Out: TODO
+In:
+- what no measured window needs: raising and dismissing the hordes, opening eight players' views, flying players to their places
+- a proposal, with figures, which recorded but never judged phases may leave the run: the owner says
+Out:
+- the server: its desk takes one spawn a tick, and that is the floor
+- windows, warm-ups, checks, limits and names of figures
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+The Notes below hold what is counted so far. Half of 1,350 s can't be met by set-up alone (2026-12-29); the rest is the owner's choice of phases.
 
 ### Origin
 Promoted from backlog: B-JWRV62M66PCGHE6V A whole world scenario takes half the time
@@ -43,8 +47,7 @@ The owner, 2026-12-25, on a whole world scenario of about half an hour: "half an
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+The first step, hordes raised and dismissed in batches, is on the branch task/shorter-scenario: in review, and running whole on the reference machine (2026-12-30). Then it merges. After it: count in ticks what one opening of eight views waits for (some 15 s, seven times) and what the flights need (some 90 s), then the figures for the owner's choice of phases.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
