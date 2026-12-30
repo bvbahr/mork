@@ -1,0 +1,4 @@
+{
+  "extends": "../content/tsconfig.json",
+  "files": ["compare.mjs", "shade.mjs"]
+}
