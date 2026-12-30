@@ -23,8 +23,8 @@ use mork_capi::beams::MorkBeams;
 use mork_capi::lights::{MORK_CARRIED_LIGHT_BYTES, MorkLightSlot, MorkLightSlots};
 use mork_capi::plan::{MorkSessionLimits, MorkSessionPlan, Unplanned};
 use mork_capi::state::{
-    self, Controls, CoreApi, MORK_NO_PAGE, MORK_SECTOR_CHUNKS, MorkConfig, MorkConnState, MorkCore, MorkDecline,
-    MorkPlayer, MorkResult, MorkSessionState, MorkView, MorkWalkOutcome, MorkWalked,
+    self, Controls, CoreApi, MORK_NO_PAGE, MORK_QUAD_WORDS, MORK_SECTOR_CHUNKS, MorkConfig, MorkConnState, MorkCore,
+    MorkDecline, MorkPlayer, MorkResult, MorkSessionState, MorkView, MorkWalkOutcome, MorkWalked,
 };
 use mork_capi::timings::MorkTiming;
 use mork_core::actors::compose::ActorInput;
@@ -36,8 +36,9 @@ use mork_core::content::{
     CacheNotes, ClientContent, Content, HerdTable, Local, MorkHabitus, MorkSessionTuning, MorkViewOffers,
     ServerContent, SharedContent,
 };
-use mork_core::identity::MorkContentIdentity;
+use mork_core::identity::{BuildId, MorkContentIdentity};
 use mork_core::metrics::{Distribution, MorkSummary};
+use mork_core::movement::facets::ChunkGround;
 use mork_core::movement::{MorkMovementMode, MoveInput};
 use mork_core::net::LinkConditions;
 use mork_core::net::server::{Listener, Pending, SessionEnd, Traffic};
@@ -45,18 +46,19 @@ use mork_core::net::trust::{Credential, Fingerprint, KNOWN_SERVERS, PLAYER_KEY, 
 use mork_core::panic_hook;
 use mork_core::protocol::Message;
 use mork_core::replica::{DrawnChecks, MorkViewDistance};
-use mork_core::session::{MorkSessionSpec, PAGE_COUNT_BITS, PAGE_QUADS};
+use mork_core::session::{MorkSessionSpec, PAGE_QUADS};
 use mork_core::thread_cpu;
 use mork_core::world::block::{AIR, Facing, MORK_SHAPE_LADDER_FIRST, MorkBlockId};
 use mork_core::world::chunk;
 use mork_core::world::codec::chunk_hash;
+use mork_core::world::coords::VOLUME;
 use mork_core::world::day::Day;
 use mork_core::world::light::sky;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::ChunkState;
 use mork_core::world::voxel::Voxel;
 use mork_core::world::worldgen::block_at;
-use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
+use mork_core::world::{Blocks, ChunkPos, ColumnPos, VoxelPos};
 use mork_server::ServerOptions;
 use mork_server::stats::ServerStats;
 use mork_test_support::wall::{HANG_GUARD, HangGuard, Kbit, Laps, Stopwatch, Wall, report};
@@ -124,6 +126,28 @@ pub fn navigating_kind() -> u8 {
             "exactly one actor kind with sight, hunt, navigation and hearing is needed; the content has: {hunters:?}"
         )
     })
+}
+
+/// The test set's hunter, which hunts by sight alone and walks straight, and what its content says of its hunt.
+#[derive(Clone, Copy)]
+pub struct Hunt {
+    pub kind: u8,
+    pub arrive_m: f32,
+    pub reach: f32,
+    pub walk_speed: f32,
+    /// The ticks without sight of its target after which it forgets it.
+    pub give_up_ticks: u64,
+}
+
+pub const TEST_HUNTER: &str = "mork.test:hunter";
+
+pub fn test_hunter(tick_hz: u32) -> Hunt {
+    let actors = shared().actors();
+    let kind = actors.kind_number(TEST_HUNTER).expect("the test set's hunter");
+    let hunt = actors.hunt_table().of(kind).expect("the hunter hunts");
+    let give_up_ticks = mork_core::movement::duration_ticks(hunt.give_up_s, tick_hz);
+    let habitus = actors.kinds[TEST_HUNTER].habitus;
+    Hunt { kind, arrive_m: hunt.arrive_m, reach: habitus.reach, walk_speed: habitus.walk_speed, give_up_ticks }
 }
 
 /// The number and content key of the sole actor kind with `herd`, so scenarios never hard-code a kind key.
@@ -292,7 +316,7 @@ pub fn client_view_distance_with(
 
 /// What the content announces: what a scripted client is, and what a scripted server says.
 pub fn content_announcement() -> MorkAnnouncement {
-    MorkAnnouncement::of_this_build(shared())
+    MorkAnnouncement::of_this_build(shared(), BuildId::UNSTAMPED)
 }
 
 impl ScriptedClient {
@@ -455,6 +479,7 @@ impl ScriptedClient {
     /// Lends the core a block for the world's chunks, sized for the spec and the server's announcement.
     pub fn begin_world(&mut self, spec: &MorkSessionSpec) {
         let announcement = self.core().view().announcement;
+        let spec = &self.core().with_squares(*spec);
         let footprint = self.core().session_footprint(spec, &announcement).expect("the spec is accepted");
         let lent = Lent::new(footprint.bytes, footprint.alignment);
         // SAFETY: the block is as large and aligned as the footprint says, and is freed only after
@@ -934,6 +959,23 @@ impl ScriptedClient {
         Some((view.state, chunk_hash(chunk::voxels(bytes))))
     }
 
+    /// The voxels of the chunk as the client holds it.
+    pub fn held_blocks(&mut self, pos: ChunkPos) -> Option<Box<Blocks>> {
+        let view = self.core().chunk(pos).ok()?;
+        // SAFETY: the view is valid until the next pump, and this reads it at once.
+        let bytes = unsafe { std::slice::from_raw_parts(view.data, chunk::SLOT_BYTES) };
+        let mut blocks = Box::new([Voxel::CLEARED; VOLUME]);
+        for (index, voxel) in blocks.iter_mut().enumerate() {
+            *voxel = chunk::voxel(bytes, index);
+        }
+        Some(blocks)
+    }
+
+    /// The faceted ground the client draws the chunk from, if it holds one.
+    pub fn drawn_ground(&mut self, pos: ChunkPos) -> Option<ChunkGround> {
+        self.core().drawn_ground(pos).cloned()
+    }
+
     /// The voxel at `at` as the client holds it, block and ramp mode.
     pub fn held_voxel(&mut self, at: VoxelPos) -> Option<Voxel> {
         let view = self.core().chunk(at.chunk()).ok()?;
@@ -985,7 +1027,7 @@ impl ScriptedClient {
                 std::slice::from_raw_parts(terrain.sectors, terrain.sector_count as usize),
                 std::slice::from_raw_parts(terrain.next_live, page_count),
                 std::slice::from_raw_parts(terrain.page_headers, 4 * page_count),
-                std::slice::from_raw_parts(terrain.pages, 3 * PAGE_QUADS * page_count),
+                std::slice::from_raw_parts(terrain.pages, MORK_QUAD_WORDS * PAGE_QUADS * page_count),
             )
         };
         let (mut sum, mut quads, mut live) = (0, 0, 0);
@@ -998,10 +1040,11 @@ impl ScriptedClient {
                 let within = (0..3)
                     .all(|axis| (sector.low[axis]..sector.low[axis] + MORK_SECTOR_CHUNKS).contains(&header[axis]));
                 assert!(within, "page {page}'s chunk {:?} lies in the sector from {:?}", &header[..3], sector.low);
-                let count = (header[3].cast_unsigned() & ((1 << PAGE_COUNT_BITS) - 1)) as usize;
+                let count = mork_core::session::page_count(header.try_into().expect("four words"));
                 quads += count;
-                let words = &pages[3 * PAGE_QUADS * page_at..3 * PAGE_QUADS * (page_at + 1)];
-                for quad in words.as_chunks::<3>().0.iter().take(count) {
+                let words =
+                    &pages[MORK_QUAD_WORDS * PAGE_QUADS * page_at..MORK_QUAD_WORDS * PAGE_QUADS * (page_at + 1)];
+                for quad in words.as_chunks::<MORK_QUAD_WORDS>().0.iter().take(count) {
                     sum += quad[2].to_le_bytes().map(|light| u64::from(sky(light))).iter().sum::<u64>();
                 }
                 walked += 1;
@@ -1882,8 +1925,85 @@ impl Drop for Server {
     }
 }
 
+/// What holds of a client's drawing at every step: no mesh made of a chunk a guess writes, and none older than
+/// what a build landed at drawn over its shown slot.
+pub fn check_drawn(client: &mut ScriptedClient, phase: &str) {
+    if let Some(checks) = client.drawn_checks() {
+        assert_eq!(checks.resident_source_while_writing, 0, "{phase}: meshed writing chunk from resident: {checks:?}");
+        assert_eq!(checks.resident_drawn_below_landed, 0, "{phase}: drew resident below landed version: {checks:?}");
+    }
+}
+
+/// Pumps until every client has its builds answered and holds and draws each of `chunks` as the server has it.
+pub fn settle_chunks(server: &Server, clients: &mut [&mut ScriptedClient], chunks: &[ChunkPos], what: &str) {
+    let guard = HangGuard::start();
+    loop {
+        let mut ready = true;
+        for client in clients.iter_mut() {
+            let view = client.view();
+            let settled = view.settled != 0 && view.prediction.pending_builds == 0;
+            check_drawn(client, what);
+            if !settled || !chunks.iter().all(|&pos| client.held(pos).is_some() && client.mesh_version(pos).is_some()) {
+                ready = false;
+            }
+        }
+        if ready {
+            let truth = read_together(chunks, |&pos| (pos, server.chunk_state(pos)));
+            let mut all_ok = true;
+            for client in clients.iter_mut() {
+                let view = client.view();
+                let settled = view.settled != 0 && view.prediction.pending_builds == 0;
+                check_drawn(client, what);
+                let chunks_match = truth.iter().all(|&(pos, state)| {
+                    client.held(pos) == Some((state, state.hash)) && client.mesh_version(pos) == Some(state.version)
+                });
+                if !settled || !chunks_match {
+                    all_ok = false;
+                }
+            }
+            if all_ok {
+                break;
+            }
+        }
+        guard.check(what);
+        std::thread::sleep(Duration::from_millis(2)); // wall: pace
+    }
+}
+
+/// A server of the scenarios' content on the world in `data`, which it creates where there is
+/// none, with room for the stages of `stage_ticks` ticks.
+pub fn start_server_in_world(
+    data: Arc<Scratch>,
+    stage_ticks: u32,
+    change: impl FnOnce(ServerContent) -> ServerContent,
+) -> Server {
+    let content = change(server_content());
+    serve_under(
+        shared().time().day(),
+        &content,
+        None,
+        shared(),
+        &content_announcement(),
+        &Credential::generate(),
+        ANY_PORT,
+        data,
+        stage_ticks,
+        &shared().actors().herd_table(),
+    )
+}
+
 pub fn restartable(tick_hz: u32, key: &Credential, data: Arc<Scratch>) -> Server {
-    let content = ServerContent { tick_hz, ..server_content() };
+    restartable_with(tick_hz, key, data, |content| content)
+}
+
+/// The same, with the content changed by `change`, which every start on the folder has to be given.
+pub fn restartable_with(
+    tick_hz: u32,
+    key: &Credential,
+    data: Arc<Scratch>,
+    change: impl FnOnce(ServerContent) -> ServerContent,
+) -> Server {
+    let content = change(ServerContent { tick_hz, ..server_content() });
     serve(&content, None, shared(), &content_announcement(), key, ANY_PORT, data)
 }
 
@@ -1953,7 +2073,7 @@ pub fn start_server_in(folder: &Path, change: impl FnOnce(ServerContent) -> Serv
         Box::leak(Box::new(SharedContent::load(folder).expect("the set's shared content loads")));
     let content = change(load_server_content(folder));
     let credential = Credential::generate();
-    let announcement = MorkAnnouncement::of_this_build(shared_files);
+    let announcement = MorkAnnouncement::of_this_build(shared_files, BuildId::UNSTAMPED);
     let server = start_server_on(&content, None, shared_files, &announcement, &credential, ANY_PORT);
     SetServer { server, served: shared_files, key: credential.fingerprint() }
 }
@@ -2071,8 +2191,16 @@ pub fn payload_changing(file: &str, change: impl FnOnce(&str) -> String) -> Vec<
 
 /// The shared files of `payload`, in its order, each by its name: its text after its length.
 pub fn payload_texts(payload: &[u8]) -> Vec<(&'static str, String)> {
-    const NAMES: [&str; 7] =
-        ["blocks.json", "worldgen.json", "actors.json", "assets.json", "dolls.json", "time.json", "items.json"];
+    const NAMES: [&str; 8] = [
+        "blocks.json",
+        "worldgen.json",
+        "actors.json",
+        "assets.json",
+        "dolls.json",
+        "time.json",
+        "items.json",
+        "buildings.json",
+    ];
     let mut rest = payload;
     let texts = NAMES
         .iter()
@@ -2084,7 +2212,7 @@ pub fn payload_texts(payload: &[u8]) -> Vec<(&'static str, String)> {
             (*name, String::from_utf8(text.to_vec()).expect("a shared file is text"))
         })
         .collect();
-    assert!(rest.is_empty(), "the payload is its seven shared files and nothing else");
+    assert!(rest.is_empty(), "the payload is its eight shared files and nothing else");
     texts
 }
 
@@ -2203,20 +2331,24 @@ fn serve_under(
 ) -> Server {
     ledger::hold_the_running_test();
     content.validate().expect("a scenario runs on content a server would load");
-    let (spawns, herd_seeds) =
-        content.resolve_against_actors(served.actors()).expect("a scenario runs on content a server would load");
+    let (spawns, herd_seeds) = content
+        .resolve_against_actors(served.actors(), served.has_plants())
+        .expect("a scenario runs on content a server would load");
     let options = ServerOptions {
         listen,
         content: content.config(),
         blocks: served.table(),
         toughness: served.toughness(),
         worldgen: served.worldgen(),
+        map: served.map().map(Arc::new),
+        plants: served.plants().map(Arc::new),
         habitus_table: served.actors().habitus_table(),
         sight_table: served.actors().sight_table(),
         hunt_table: served.actors().hunt_table(),
         wander_table: served.actors().wander_table(),
         hearing_table: served.actors().hearing_table(),
         herd_table: *herd_table,
+        player_strike: served.actors().player_strike(),
         game_time_at_start_ms: u64::from(day.start_ms()),
         day,
         item_lights: served.items().wielded_lights(),

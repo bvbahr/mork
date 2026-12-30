@@ -25,6 +25,9 @@ const LEAST_HORDE: usize = 48;
 const FOLLOWED_TICKS: u64 = 60;
 /// A player who reads the told set: no chunks wanted, and no actors drawn.
 const SPEC: MorkSessionSpec = MorkSessionSpec {
+    squares: 0,
+    square_buildings: 0,
+    square_doors: 0,
     resident_chunks: 4,
     spare_slots: 2,
     actors: 0,

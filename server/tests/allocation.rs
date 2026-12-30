@@ -41,6 +41,9 @@ static COUNTING: CountingAllocator = CountingAllocator;
 
 const TICK_HZ: u32 = 30;
 const SPEC: MorkSessionSpec = MorkSessionSpec {
+    squares: 0,
+    square_buildings: 0,
+    square_doors: 0,
     resident_chunks: 64,
     spare_slots: 8,
     actors: 0,
@@ -83,6 +86,9 @@ const MESHED_EDGE: i32 = 3;
 /// The meshing client's session: the cube and its columns, with few spare slots, so that the 27
 /// meshes an edit asks for find no room in one pump and wait for the next.
 const MESHED_SPEC: MorkSessionSpec = MorkSessionSpec {
+    squares: 0,
+    square_buildings: 0,
+    square_doors: 0,
     resident_chunks: 27,
     spare_slots: 4,
     actors: 0,
@@ -434,7 +440,12 @@ fn prepare_hunt_pad(server: &Server, clients: &mut [ScriptedClient]) -> [i32; 3]
         .collect();
     support::lay(server, &pad_floor, support::rock());
     support::lay(server, &pad_air, AIR);
+    // A player walks on by its last input while the host holds the test up: here it is stopped before it falls.
+    let end_wall: Vec<VoxelPos> = ((px - 4)..=(px + 1))
+        .flat_map(|x| (floor_y..=(floor_y + 5)).map(move |y| VoxelPos::new(x, y, pz + 10)))
+        .collect();
     support::lay(server, &corner_wall, support::rock());
+    support::lay(server, &end_wall, support::rock());
     for client in clients {
         *client = ScriptedClient::start(None);
         client.enter(server.local_addr());
@@ -446,30 +457,63 @@ fn prepare_hunt_pad(server: &Server, clients: &mut [ScriptedClient]) -> [i32; 3]
     [px, floor_y, pz]
 }
 
-/// Tick-qualified loss snapshot captured when `c0` steps behind the corner screen wall.
+/// How the hunter lost sight of `c0`. Its ticks without sight are those it steps, from 1 at the look that fails.
 struct LossSnapshot {
-    t_last_seen: u64,
-    /// The tick of the first look that failed.
     t_lost: u64,
     last_seen: MorkPosition,
-    t_h_lost: u64,
-    h_lost: MorkPosition,
+    /// From the hunter to `last_seen` at the loss, in metres.
+    dist: f32,
+    /// The tick without sight by which its way was clear.
+    cleared: u64,
+    /// `mobs_hunting` at a moment before the loss when the hunter held its target, and the ticks from then to the
+    /// loss, at the most and at the least.
+    hunting_before: u64,
+    counted_before: [u64; 2],
+}
+
+/// The server's count of the ticks its mobs held a target, read at a tick from `after` to `by`.
+struct HuntingCount {
+    after: u64,
+    hunting: u64,
+    by: u64,
+}
+
+impl HuntingCount {
+    fn read(server: &Server) -> Self {
+        Self { after: last_tick(server), hunting: server.stats().mobs_hunting, by: last_tick(server) }
+    }
+}
+
+/// The latest tick the server has completed.
+fn last_tick(server: &Server) -> u64 {
+    server.perception(ActorHandle::NONE, ActorHandle::NONE).tick
+}
+
+/// Why a hunt showed nothing: the host held the test up, and the server went on without it.
+struct HeldUp(String);
+
+/// The ticks from one look of a mob at a player to the next.
+fn look_every() -> u64 {
+    u64::from(support::server_content().world.look_every_ticks)
 }
 
 /// Walks `c0` north behind the corner screen wall while sampling perception and actors frames
 /// every tick, capturing `c0`'s position on the tick of the last `Seen` look and the hunter's position
 /// on or after the tick of the immediately following `Hidden` look, then seals the corridor north of
-/// `last_seen`.
+/// `last_seen`. `HeldUp` where the test missed the ticks it judges by, or hid `c0` too late.
 fn hide_behind_corner(
     server: &Server,
     c0: &mut ScriptedClient,
     c1: &mut ScriptedClient,
-    p0_handle: ActorHandle,
-    hunter: ActorHandle,
-    p0_origin: MorkPosition,
+    [hunter, p0_handle]: [ActorHandle; 2],
     [px, floor_y, pz]: [i32; 3],
-) -> LossSnapshot {
+    hunter_reach: f32,
+    count: &HuntingCount,
+) -> Result<LossSnapshot, HeldUp> {
     const YAW_NORTH: u16 = 0;
+    /// How far north of its first place `c0` walks before the pad is sealed behind it, in metres.
+    const SEAL_LINE_M: f32 = 3.5;
+    let p0_origin = c0.player().position;
     let mut frames: BTreeMap<u64, (MorkPosition, MorkPosition)> = BTreeMap::new();
     let mut last_seen_tick: Option<u64> = None;
     let guard = HangGuard::start();
@@ -492,6 +536,12 @@ fn hide_behind_corner(
             }
             _ => {}
         }
+        // At the player's heels it goes round the corner with it and never loses it.
+        if let Some((_, (p0_pos, hunter_pos))) = frames.last_key_value()
+            && horiz_dist(p0_pos, hunter_pos) <= hunter_reach
+        {
+            return Err(HeldUp("the hunter had reached c0 before the corner hid it".to_owned()));
+        }
         // Capture the running tick's frame before the next perception call blocks. Its number
         // can jump by more than one if the sim overran a period.
         while frames.keys().next_back().is_none_or(|&t| t <= reply.tick) {
@@ -501,22 +551,37 @@ fn hide_behind_corner(
         }
         guard.check("allocation hunt: c0 hides behind corner");
     };
-    let t_last_seen = last_seen_tick.expect("allocation hunt: c0 was Seen before Hidden");
-    assert_eq!(
-        server.ticks_issued(t_last_seen, t_lost),
-        Some(4),
-        "allocation hunt: missed a look between last Seen look {t_last_seen} and Hidden look {t_lost}"
-    );
-    let &(last_seen, _) = frames
-        .get(&t_last_seen)
-        .unwrap_or_else(|| panic!("allocation hunt: missed actors frame for last Seen tick {t_last_seen}"));
-    let (&t_h_lost, &(_, h_lost)) =
-        frames.range(t_lost..).next().expect("allocation hunt: frame at or after loss tick");
+    let Some(t_last_seen) = last_seen_tick else {
+        return Err(HeldUp("c0 was hidden before the test heard of a Seen look".to_owned()));
+    };
+    if server.ticks_issued(t_last_seen, t_lost) != Some(look_every()) {
+        return Err(HeldUp(format!("missed a look between the Seen look {t_last_seen} and the Hidden look {t_lost}")));
+    }
+    let issued = |after, tick| {
+        server.ticks_issued(after, tick).ok_or_else(|| HeldUp(format!("the server no longer knows tick {after}")))
+    };
+    let counted_before = [issued(count.after, t_lost)?, issued(count.by, t_lost)?];
+    if counted_before[0] - counted_before[1] >= look_every() {
+        return Err(HeldUp("the count of the hunter's ticks was held up".to_owned()));
+    }
+    let Some(&(last_seen, _)) = frames.get(&t_last_seen) else {
+        return Err(HeldUp(format!("missed the actors frame of the last Seen look {t_last_seen}")));
+    };
+    if p0_origin.to(&last_seen)[2] >= SEAL_LINE_M {
+        return Err(HeldUp("c0 was lost only past the line the pad is sealed at".to_owned()));
+    }
+    let (_, &(_, h_lost)) = frames.range(t_lost..).next().expect("allocation hunt: frame at or after loss tick");
+    let dist = horiz_dist(&h_lost, &last_seen);
+    if dist <= hunter_reach {
+        return Err(HeldUp(format!("the hunter was {dist:.2} m off as c0 hid, within reach")));
+    }
 
     // Finish moving c0 north behind the corner, seal the pad at z = pz + 6 (+3 m, well north of
     // last_seen) so c0 stays Hidden, then clear the southern half of the corner screen wall so the
     // hunter's straight-line steer to `last_seen` cannot snag on the corner's east face.
-    walk_until_pos(c0, c1, YAW_NORTH, "allocation hunt: c0 clears seal line", |pos| p0_origin.to(pos)[2] >= 3.5);
+    walk_until_pos(c0, c1, YAW_NORTH, "allocation hunt: c0 clears seal line", |pos| {
+        p0_origin.to(pos)[2] >= SEAL_LINE_M
+    });
     c0.walk_once_a_tick(MoveInput::default());
     let seal_wall: Vec<VoxelPos> = ((px - 3)..=(px + 11))
         .flat_map(|x| (floor_y..=(floor_y + 4)).map(move |y| VoxelPos::new(x, y, pz + 6)))
@@ -526,86 +591,143 @@ fn hide_behind_corner(
         .collect();
     support::lay(server, &seal_wall, support::rock());
     support::lay(server, &clear_corner, AIR);
+    let cleared = issued(t_lost, last_tick(server))? + 1;
     stand_still(server, c0);
-    LossSnapshot { t_last_seen, t_lost, last_seen, t_h_lost, h_lost }
+    Ok(LossSnapshot { t_lost, last_seen, dist, cleared, hunting_before: count.hunting, counted_before })
 }
 
-/// Proves the hunter moves from `loss.h_lost` to within `arrive_m` of `loss.last_seen`
-/// before `give_up_ticks`, then stands still there through give-up and beyond without following
-/// hidden `c0`.
-#[allow(clippy::too_many_arguments)] // helper sharing the allocation hunt's handles and bounds
+/// What the test was told of the hunter at one tick after the loss.
+struct Told {
+    tick: u64,
+    position: MorkPosition,
+    /// From `last_seen`, in metres.
+    off: f32,
+}
+
+/// Follows the hunter from the loss until the server has completed 45 ticks beyond a word that its chase is over.
+/// Gives all it was told of the hunter on the way, and the tick of that word. `None` once `renewed` says of a hunter
+/// that still chases that it must have seen `c0` again.
+fn follow_chase(
+    server: &Server,
+    c0: &mut ScriptedClient,
+    c1: &mut ScriptedClient,
+    hunter_id: u16,
+    loss: &LossSnapshot,
+    renewed: impl Fn() -> bool,
+) -> Option<(Vec<Told>, u64)> {
+    let (mut told, mut over): (Vec<Told>, Option<(u64, u64)>) = (Vec::new(), None);
+    let mut until = None;
+    let guard = HangGuard::start();
+    loop {
+        let _ = c1.view();
+        if let Some((tick, hunter)) = c0.told_actor(hunter_id)
+            && tick > told.last().map_or(loss.t_lost, |last| last.tick)
+        {
+            let position = hunter.state.position;
+            told.push(Told { tick, position, off: horiz_dist(&position, &loss.last_seen) });
+            if !hunter.chasing {
+                over = over.or_else(|| Some((tick, server.stats().ticks)));
+            } else if renewed() {
+                return None;
+            }
+        }
+        if let Some((over, completed)) = over {
+            // Completed ticks: a server that skips periods numbers its next tick far on.
+            if until.is_none() && server.stats().ticks >= completed + 45 {
+                until = Some(last_tick(server));
+            }
+            if until.is_some_and(|until| told.last().is_some_and(|last| last.tick >= until)) {
+                return Some((told, over));
+            }
+        }
+        guard.check("allocation hunt: the hunter's chase is over");
+        std::thread::sleep(PUMP_INTERVAL); // wall: pace
+    }
+}
+
+/// Proves the hunter walks to within its `arrive_m` of `loss.last_seen` before it gives up, then stands still there
+/// through the give-up and beyond without following hidden `c0`. No other mob may hunt.
+///
+/// The hunter goes on while the test seals `c0` off and clears the way, and neither may come late: it would see `c0`
+/// again round the corner and rightly follow, or stand at the corner until it gives up. So nothing here is judged by
+/// when the test came to look. The server counts the ticks the hunter holds its target, which gives the tick its chase
+/// ended on at any time after. Before the give-up, it forgot `c0` too soon. A new sight comes a look after the loss at
+/// the earliest and puts the end off by as much: a hunt that ended so late is `HeldUp`. Any other is judged by each
+/// place the hunter was told at, few or many.
 fn assert_last_seen_arrival_and_stand(
     server: &Server,
     c0: &mut ScriptedClient,
     c1: &mut ScriptedClient,
     hunter_id: u16,
     loss: &LossSnapshot,
-    dist_at_loss: f32,
-    arrive_m: f32,
-    give_up_ticks: u64,
-) {
-    let (t_arrived, h_arrived) = wait_for(
-        "allocation hunt: hunter arrives at last_seen",
-        || {
-            let _ = c1.view();
-            c0.told_actor(hunter_id).filter(|&(t, _)| t > loss.t_h_lost).map(|(t, w)| (t, w.state.position))
-        },
-        |opt| opt.is_some_and(|(_, pos)| horiz_dist(&pos, &loss.last_seen) <= arrive_m),
-    )
-    .expect("hunter arrived at last_seen");
-    // A mob increments ticks_unseen only when it steps, never for a skipped period, from 1 at the look that fails.
-    let unseen_at = |tick| server.ticks_issued(loss.t_lost, tick).expect("hunt in recent tick history") + 1;
-    let arrived = unseen_at(t_arrived);
-    assert!(arrived < give_up_ticks, "hunter arrived after {arrived} ticks, give-up at {give_up_ticks}");
-    let moved_after_loss = horiz_dist(&loss.h_lost, &h_arrived);
-    assert!(
-        moved_after_loss >= dist_at_loss - arrive_m - 0.05,
-        "allocation hunt: hunter did not move from loss position toward last_seen \
-         (moved {moved_after_loss:.2} m, dist_at_loss={dist_at_loss:.2} m)"
-    );
-
-    let mut after = |ticks, what: &str| {
-        let mut next = loss.t_lost + ticks - 1;
-        loop {
-            let (tick, pos) = fresh_actor_pos(c0, c1, hunter_id, next, what);
-            let elapsed = unseen_at(tick);
-            if elapsed >= ticks {
-                break (elapsed, pos);
-            }
-            next = tick + (ticks - elapsed);
-        }
+    support::Hunt { arrive_m, give_up_ticks, walk_speed, .. }: support::Hunt,
+) -> Result<(), HeldUp> {
+    /// The ticks a hunter may take to stand still, and those its walk may take beyond its length at full speed.
+    const SETTLE_TICKS: u64 = 4;
+    // The tick that gives the target up comes after the last that holds it, and is counted from 1 at the loss.
+    let end_of_chase = || {
+        let held = server.stats().mobs_hunting - loss.hunting_before;
+        loss.counted_before.map(|before| held + 2 - before)
     };
-    let (settled, h_stand) = after(arrived + 4, "allocation hunt: hunter settled at last_seen");
-    assert!(settled < give_up_ticks, "hunter settled after {settled} ticks, give-up at {give_up_ticks}");
+    let renewed = || end_of_chase()[0] >= give_up_ticks + look_every();
+    let Some((told, over)) = follow_chase(server, c0, c1, hunter_id, loss, renewed) else {
+        return Err(HeldUp(format!("still chasing past the give-up at {give_up_ticks}: it saw c0 again")));
+    };
+    let [earliest, latest] = end_of_chase();
     assert!(
-        horiz_dist(&h_stand, &loss.last_seen) <= arrive_m,
-        "allocation hunt: hunter settled outside {arrive_m} m ({:.2} m)",
-        horiz_dist(&h_stand, &loss.last_seen)
+        latest >= give_up_ticks,
+        "allocation hunt: hunter forgot c0 after {earliest} to {latest} ticks, not {give_up_ticks}"
     );
+    if latest >= give_up_ticks + look_every() {
+        return Err(HeldUp(format!("its chase ended after {earliest} to {latest} ticks: it saw c0 again")));
+    }
 
-    let (given_up, h_given_up) = after(give_up_ticks + 15, "allocation hunt: hunter after give_up");
-    assert!(
-        horiz_dist(&h_stand, &h_given_up) < 0.05,
-        "allocation hunt: hunter drifted while standing at last_seen through give-up ({:.3} m)",
-        horiz_dist(&h_stand, &h_given_up)
-    );
-    assert!(
-        horiz_dist(&h_given_up, &loss.last_seen) <= arrive_m,
-        "allocation hunt: hunter left {arrive_m} m by give-up ({:.2} m)",
-        horiz_dist(&h_given_up, &loss.last_seen)
-    );
+    // The server answers this at a tick of its own, so it is asked only of the ticks that decide something. Of a tick
+    // it no longer knows it tells nothing, and then only what was told after the chase is judged.
+    let at_least = |after, tick, ticks| server.ticks_issued(after, tick).is_some_and(|issued| issued >= ticks);
+    let deadline = give_up_ticks - SETTLE_TICKS;
+    let due = |told: &&Told| {
+        told.tick >= over || (told.tick - loss.t_lost + 1 >= deadline && at_least(loss.t_lost, told.tick, deadline - 1))
+    };
+    if let Some(late) = told.iter().filter(|told| told.off > arrive_m).find(due) {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+        // A few metres' ticks.
+        let walk_ticks = (loss.dist / walk_speed * TICK_HZ as f32).ceil() as u64 + SETTLE_TICKS;
+        assert!(
+            loss.cleared + walk_ticks >= deadline,
+            "allocation hunt: hunter is {:.2} m from last_seen at tick {}, {deadline} ticks or more after the loss at \
+             {}, its way clear after {} and {walk_ticks} long",
+            late.off,
+            late.tick,
+            loss.t_lost,
+            loss.cleared
+        );
+        return Err(HeldUp(format!("the way was clear only after {} ticks of {give_up_ticks}", loss.cleared)));
+    }
 
-    let (_, h_stood) = after(given_up + 30, "allocation hunt: hunter standing still");
+    let arrived = told.iter().find(|told| told.off <= arrive_m).expect("the hunter is in place when due").tick;
+    let settled = told
+        .iter()
+        .filter(|told| told.tick >= arrived + SETTLE_TICKS)
+        .find(|told| at_least(arrived, told.tick, SETTLE_TICKS))
+        .or(told.last())
+        .expect("the hunter was told of after its chase");
+    for told in told.iter().filter(|told| told.tick >= settled.tick) {
+        let drift = horiz_dist(&settled.position, &told.position);
+        assert!(
+            told.off <= arrive_m && drift < 0.05,
+            "allocation hunt: hunter stands {:.2} m from last_seen ({arrive_m} m at most) at tick {}, {drift:.3} m \
+             from where it settled at {}",
+            told.off,
+            told.tick,
+            settled.tick
+        );
+    }
     assert!(
-        horiz_dist(&h_given_up, &h_stood) < 0.05,
-        "allocation hunt: hunter drifted after give-up ({:.3} m)",
-        horiz_dist(&h_given_up, &h_stood)
+        horiz_dist(&settled.position, &c0.player().position) >= 1.5,
+        "allocation hunt: hunter reached hidden c0 instead of stopping at last_seen"
     );
-    assert!(
-        horiz_dist(&h_stood, &c0.player().position) >= 1.5,
-        "allocation hunt: hunter reached hidden c0 instead of stopping at last-seen ({:.2} m)",
-        horiz_dist(&h_stood, &c0.player().position)
-    );
+    Ok(())
 }
 
 /// Raises a crowd beside the players, whose others the tick of actors cannot hold in one datagram, and has the
@@ -761,8 +883,20 @@ fn establish_a_navigator_and_replan_it(
 /// `Seen` verdict on `clients[0]`, observes the hunter closing in, deliberately breaks line of
 /// sight around a corner wall (`Hidden`), records the tick-qualified last-seen and loss positions,
 /// and verifies the hunter walks from its loss position to within its kind's `arrive_m` of that
-/// last-seen point and stands still there through give-up.
+/// last-seen point and stands still there through give-up. A hunt the host held up is begun anew, a few times at most.
 fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
+    const HUNTS: usize = 4;
+    let mut held_up = Vec::new();
+    while held_up.len() < HUNTS {
+        let Err(HeldUp(why)) = hunt_once(server, clients) else { return };
+        println!("allocation hunt {} was held up: {why}", held_up.len() + 1);
+        held_up.push(why);
+    }
+    panic!("allocation hunt: each of {HUNTS} hunts was held up: {held_up:?}");
+}
+
+/// One hunt of `exercise_hunt_lifecycle`, on a pad laid anew.
+fn hunt_once(server: &Server, clients: &mut [ScriptedClient]) -> Result<(), HeldUp> {
     let pad = prepare_hunt_pad(server, clients);
     let [px, floor_y, pz] = pad;
     let stood = |stats: mork_server::stats::ServerStats| (stats.mobs_waiting, stats.mobs_unwanted);
@@ -777,19 +911,12 @@ fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
     let p0_inc = wait_for("p0 in actors frame", || c0.told_actor(p0_id), Option::is_some).expect("p0").1.incarnation;
     let p0_handle = server.occupant(p0_id, p0_inc).expect("p0's actor is in the world");
 
-    let actors = support::shared().actors();
-    let hunter_kind = actors.kind_number("mork.test:hunter").expect("hunter kind");
-    let hunter_content = actors.kinds.get("mork.test:hunter").expect("hunter content");
-    let hunter_reach = hunter_content.habitus.reach;
-    let hunt = hunter_content.hunt.as_ref().expect("hunter has hunt");
-    let arrive_m = hunt.arrive_m;
-    let give_up_s = hunt.give_up_s;
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
-    let give_up_ticks = (give_up_s * TICK_HZ as f32).round().max(1.0) as u64;
+    let hunt = support::test_hunter(TICK_HZ);
 
     // The hunter starts only once the navigator has had its route built, adopted and replanned across an edit,
     // as the hunter would close in on the player in the ticks that takes.
-    let hunter = server.spawn_mob(hunter_kind, px + 9, pz, 0.0).expect("hunter spawns").handle;
+    let spawned = server.spawn_mob(hunt.kind, px + 9, pz, 0.0).expect("hunter spawns");
+    let hunter = spawned.handle;
 
     // 1. Establish a Seen target.
     let t_seen = wait_perception(
@@ -803,31 +930,29 @@ fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
     let (t_h0, h_seen) = fresh_actor_pos(c0, c1, hunter.id, t_seen, "allocation hunt: hunter at seen");
     assert_eq!(h_seen.voxel()[1], floor_y, "the hunter must stand on the pad");
 
+    // The ticks the hunter holds its target are counted from here, and the navigator hunts too. Not from the loss: a
+    // test held up there could read the count when the chase is over, and it would not tell when that was. Nor just
+    // before c0 hides, where the ticks this takes would bring the hunter nearer.
+    server.despawn_mob(navigator).expect("navigator despawns");
+    let count = HuntingCount::read(server);
+
     // 2. Observe the hunter closing in on c0, stopping well beyond reach so the loss leaves an
-    // open walk longer than reach to the last-seen point.
+    // open walk longer than reach to the last-seen point. The way is told from where it was spawned: a test held up
+    // here may first see it when it has no such way left to go.
     let _ = wait_for(
         "allocation hunt: hunter closes in on c0",
         || {
             let _ = c1.view();
             c0.told_actor(hunter.id).filter(|&(t, _)| t > t_h0).map(|(t, w)| (t, w.state.position))
         },
-        |opt| opt.is_some_and(|(_, pos)| h_seen.to(&pos)[0] <= -1.5),
+        |opt| opt.is_some_and(|(_, pos)| spawned.position.to(&pos)[0] <= -1.5),
     )
     .expect("hunter closed in");
 
-    // 3. Deliberately lose the target around the corner wall and verify separation > reach at loss.
-    let loss = hide_behind_corner(server, c0, c1, p0_handle, hunter, p0_origin, [px, floor_y, pz]);
-    let dist_at_loss = horiz_dist(&loss.h_lost, &loss.last_seen);
-    assert!(
-        dist_at_loss > hunter_reach,
-        "allocation hunt: hunter at loss (t={}) must be > reach ({hunter_reach:.2} m) from last_seen \
-         (t={}), got {dist_at_loss:.2} m",
-        loss.t_h_lost,
-        loss.t_last_seen
-    );
-
+    // 3. Deliberately lose the target around the corner wall, farther from it than its reach.
     // 4. Prove movement after loss, arrival within the kind's `arrive_m` before give-up, and standing.
-    assert_last_seen_arrival_and_stand(server, c0, c1, hunter.id, &loss, dist_at_loss, arrive_m, give_up_ticks);
+    let lost = hide_behind_corner(server, c0, c1, [hunter, p0_handle], pad, hunt.reach, &count);
+    let shown = lost.and_then(|loss| assert_last_seen_arrival_and_stand(server, c0, c1, hunter.id, &loss, hunt));
 
     let nav = server.stats().nav;
     assert!(
@@ -836,9 +961,9 @@ fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
             && nav.routes_adopted > nav_before.routes_adopted,
         "the navigator's routes were built and adopted inside the window: {nav_before:?} then {nav:?}"
     );
-    server.despawn_mob(navigator).expect("navigator despawns");
     server.despawn_mob(hunter).expect("hunter despawns");
     assert_eq!(stood(server.stats()), before, "the hunter's pad stayed wanted and resident throughout");
+    shown
 }
 
 /// What the sim and the generation threads have allocated so far.
@@ -868,8 +993,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     // Spawn a hunting mob beside the first player so the counted spans also cover mob perception
     // and stepping under the zero-allocation rule (D-PSG42SGCEEZ762OS).
     let [mx, _, mz] = clients[0].player().position.voxel();
-    let hunter_kind = support::shared().actors().kind_number("mork.test:hunter").expect("hunter kind");
-    let hunter = server.spawn_mob(hunter_kind, mx + 4, mz, 0.0).expect("hunter spawns").handle;
+    let hunter = server.spawn_mob(support::test_hunter(TICK_HZ).kind, mx + 4, mz, 0.0).expect("hunter spawns").handle;
     // Sending inputs, so that the input stream, its buffers and the reader's frame on the server
     // among them, is opened and sized before the counting starts, as it is in steady play.
     pump_ticks(&mut clients, WARM_UP_TICKS, |_, client| {
@@ -1015,14 +1139,11 @@ fn exercise_a_siege(server: &Server, clients: &mut [ScriptedClient]) {
     let kind = support::shared().actors().kind_number(BASHER).expect("a test kind");
     let glass = support::shared().blocks().id("mork.test:glass").expect("the test set has glass");
     // The hunt's corner wall comes down, and a wall of glass goes up: two voxels thick and higher than a head.
-    for z in mz - 4..=mz + 8 {
-        for y in my..=my + 5 {
-            server.edit(VoxelPos::new(mx + 2, y, z), AIR).expect("cleared");
-            for x in [mx + 4, mx + 5] {
-                server.edit(VoxelPos::new(x, y, z), glass).expect("laid");
-            }
-        }
-    }
+    // Laid many to a tick (`support::lay`): no mob is left while they go up, so a tick that only waited for the next
+    // voxel held nothing the siege claims.
+    let wall = |x: i32| (mz - 4..=mz + 8).flat_map(move |z| (my..=my + 5).map(move |y| VoxelPos::new(x, y, z)));
+    support::lay(server, &wall(mx + 2).collect::<Vec<_>>(), AIR);
+    support::lay(server, &wall(mx + 4).chain(wall(mx + 5)).collect::<Vec<_>>(), glass);
     // The player holds the chunks of the glass, so that it is told of the cracks in it.
     let glazed: BTreeSet<[i32; 3]> = [mx + 4, mx + 5]
         .into_iter()
@@ -1302,6 +1423,59 @@ fn a_leave_and_a_join_that_reuse_a_seat_allocate_nothing_on_the_sim_and_generati
     );
     assert_eq!(after, before, "a seat's leave or join allocated on a thread that owns the world");
     assert_eq!(server.stats().connections.len(), 2);
+}
+
+/// A player of the new ground who joins and steps once, so the sim has stood and stepped them.
+fn join_new_ground(server: &Server, player: &Player) -> ScriptedClient {
+    let mut client = ScriptedClient::start_as(player, None);
+    client.enter(server.local_addr());
+    client.begin_world(&SPEC);
+    client.stepping();
+    client
+}
+
+/// Leaves, once the server has freed the seat.
+fn leave_new_ground(server: &Server, mut client: ScriptedClient) {
+    client.disconnect();
+    client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+    wait_for("the seat to be free", || server.stats(), |stats| stats.seats_taken == 0);
+}
+
+/// On new ground each placement the server makes: a player who is new, one who comes back to where they left,
+/// one who comes back to find a block there (and is looked a place for near it), and a mob the desk places.
+fn place_on_new_ground(server: &Server) {
+    let player = Player::new();
+    let mut client = join_new_ground(server, &player);
+    let [x, y, z] = client.player().position.voxel();
+    leave_new_ground(server, client);
+    client = join_new_ground(server, &player);
+    leave_new_ground(server, client);
+    let at = VoxelPos::new(x, y, z);
+    server.edit(at, support::rock()).expect("the edit is allowed").expect("the voxel changes");
+    client = join_new_ground(server, &player);
+    assert_ne!(client.player().position.voxel(), [x, y, z], "the player comes back beside the block");
+    let zombie = support::shared().actors().kind_number("mork.bestiary:zombie_1").expect("a kind");
+    let mob = server.spawn_mob(zombie, x + 8, z, 0.0).expect("a mob is placed").handle;
+    server.despawn_mob(mob).expect("it despawns");
+    leave_new_ground(server, client);
+    server.edit(at, AIR).expect("the edit is allowed");
+}
+
+#[test]
+fn placing_a_player_and_a_mob_on_new_ground_allocates_nothing_on_the_sim_and_generation_threads() {
+    name_server_groups();
+    support::choose_content("new-ground");
+    let server = start_server_with(TICK_HZ, None, |mut content| {
+        // The road's zombies would walk up and hit who is placed.
+        content.world.mobs.clear();
+        content
+    });
+    // The first round makes the squares and sizes what the sessions and the desk take once.
+    place_on_new_ground(&server);
+    let before = owned_threads_allocations();
+    place_on_new_ground(&server);
+    let after = owned_threads_allocations();
+    assert_eq!(after, before, "a placement allocated on a thread that owns the world");
 }
 
 /// A stream window that takes the welcome but no chunk's answer after it.

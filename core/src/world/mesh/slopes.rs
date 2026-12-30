@@ -80,6 +80,12 @@ impl<S: Store> Slopes<S> {
         self.floor
     }
 
+    /// Whether the open voxel at `at` in the chunk holds a slope, so `world::finish` pins corners
+    /// touching it even when the ramp rests on a finished block.
+    pub(in crate::world) fn has_slope(&self, at: [usize; 3]) -> bool {
+        self.any && self.at(at).is_some()
+    }
+
     fn at(&self, [x, y, z]: [usize; 3]) -> Option<Slope> {
         self.cells[local_index(x, y, z)]
     }

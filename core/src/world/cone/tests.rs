@@ -1,8 +1,18 @@
+use std::rc::Rc;
+
 use super::*;
 use crate::content::tests_support::{test_block, test_shared};
 use crate::world::block::AIR;
-use crate::world::coords::AREA;
+use crate::world::coords::{AREA, VOLUME};
 use crate::world::light::NO_TOP;
+
+mod ahead;
+mod random;
+mod shader;
+mod slants;
+
+pub(crate) use shader::shader_beam_light;
+use shader::{packed, shader_cell, shader_clear, shader_slant};
 
 fn mix(x: i32, y: i32, z: i32) -> u32 {
     let h = (x as u32).wrapping_mul(0x9e37_79b1)
@@ -83,19 +93,28 @@ pub(crate) fn built(centre: VoxelPos) -> Vec<u32> {
 
 /// A box centred on `centre` of the world where `opaque` says so.
 pub(crate) fn built_of(centre: VoxelPos, world_opaque: impl Fn(VoxelPos) -> bool) -> Vec<u32> {
-    let table = test_shared().table();
     let stone = test_block("stone");
+    let (words, lost) = laid(centre, &test_shared().table(), |chunk| {
+        Rc::new(std::array::from_fn(|i| if world_opaque(chunk.voxel(i)) { stone } else { AIR }))
+    });
+    assert_eq!(lost, 0);
+    words
+}
+
+/// A box centred on `centre` of the world whose chunks' stored words `chunk` gives, and how many slants it had no room
+/// for.
+fn laid(centre: VoxelPos, table: &MorkBlockTable, chunk: impl Fn(ChunkPos) -> Rc<[u16; VOLUME]>) -> (Vec<u32>, u32) {
     let mut words = vec![0xdead_beef; BEAM_BOX_WORDS];
     let tops = [NO_TOP; AREA];
     let mut writer = OpacityBoxWriter::begin(&mut words, centre, [&tops; BEAM_BOX_COLUMNS]);
     let first = beam_box_origin(centre).chunk();
     for n in 0..BEAM_BOX_CHUNKS {
         let [dx, dy, dz] = beam_box_chunk_offset(n).map(|d| i32::try_from(d).expect("a few chunks"));
-        let chunk = ChunkPos::new(first.x + dx, first.y + dy, first.z + dz);
-        writer.lay(n, |i| if world_opaque(chunk.voxel(i)) { stone } else { AIR }, &table);
+        let words = chunk(ChunkPos::new(first.x + dx, first.y + dy, first.z + dz));
+        writer.lay(n, |i| words[i], table);
     }
-    writer.finish();
-    words
+    let lost = writer.finish();
+    (words, lost)
 }
 
 #[test]
@@ -127,8 +146,7 @@ fn the_box_holds_the_world_around_its_centre_and_a_block_is_marked_where_any_of_
 }
 
 /// Read the writer's words in shader order, not through the core's own addressing functions.
-/// `the_shaders_declarations_are_the_copy_here` and `the_shaders_walk_is_the_copy_here` pin the
-/// GLSL for these reads in `shader_clear`, including the boundary between the two levels.
+/// `the_shaders_walk_is_the_copy_here` pins the GLSL for these reads.
 /// Unlike a ray, visit every voxel, even in blocks the shader would skip.
 #[test]
 fn the_shader_finds_each_voxel_and_block_in_the_published_words() {
@@ -139,11 +157,13 @@ fn the_shader_finds_each_voxel_and_block_in_the_published_words() {
         for z in 0..BEAM_BOX_SIDE {
             for x in 0..BEAM_BOX_SIDE {
                 let voxel = [x, y, z];
-                let at = voxel.map(|axis| i32::try_from(axis).expect("a box"));
-                let (block, coarse) = shader_block(&words, 0, at);
-                assert_eq!(coarse, lit.block_opaque(voxel.map(|axis| axis / BEAM_BLOCK)), "block at {voxel:?}");
-                let sub_bits = shader_sub_bits(&words, 0, block, at);
-                assert_eq!(shader_opaque(sub_bits, at), lit.opaque(voxel), "voxel {voxel:?}");
+                let cell = shader_cell(&words, 0, packed(voxel));
+                assert_eq!(
+                    cell.inner == 3,
+                    !lit.block_opaque(voxel.map(|axis| axis / BEAM_BLOCK)),
+                    "block at {voxel:?}"
+                );
+                assert_eq!(cell.shut, lit.opaque(voxel), "voxel {voxel:?}");
             }
         }
     }
@@ -242,7 +262,7 @@ fn a_walk_through_open_air_crosses_it_a_block_at_a_time() {
     // One opaque voxel at the far end of the line, in a block the walk then steps through.
     let at = voxel_bit(BEAM_REACH, BEAM_REACH, BEAM_REACH + 30);
     words[at / 32] |= 1 << (at % 32);
-    OpacityBoxWriter { words: &mut words, origin: beam_box_origin(centre) }.finish();
+    OpacityBoxWriter { words: &mut words, origin: beam_box_origin(centre), shaped: 0, lost: 0 }.finish();
     let held = OpacityBox { words: &words, centre };
     let wall = |v: VoxelPos| v == VoxelPos::new(0, 0, 30);
     assert_eq!(held.light_at(&lighted, [0.5, 0.5, 31.5]), 0);
@@ -436,459 +456,6 @@ fn the_cell_a_walk_crosses_in_one_move_is_the_largest_clear_one_around_the_voxel
             }
         }
     }
-}
-
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
-fn shader_block(beams: &[u32], base: u32, [ax, ay, az]: [i32; 3]) -> (u32, bool) {
-    let beam_bit = |at: u32| beams[(at >> 5) as usize] >> (at & 31) & 1 != 0;
-    let blocks = BEAM_BLOCKS_A_SIDE as i32;
-    let block = ((ax >> 2) + blocks * ((az >> 2) + blocks * (ay >> 2))) as u32;
-    (block, beam_bit((base + BEAM_VOXEL_WORDS as u32) * 32 + block))
-}
-
-#[allow(clippy::cast_sign_loss)]
-fn shader_sub_bits(beams: &[u32], base: u32, block: u32, [ax, ay, az]: [i32; 3]) -> u32 {
-    let word = beams[(base + (block << 1) + ((ay >> 1) & 1) as u32) as usize];
-    (word >> ((((ax >> 1) & 1) | (az & 2)) << 3) as u32) & 0xff
-}
-
-fn shader_opaque(sub_bits: u32, [ax, ay, az]: [i32; 3]) -> bool {
-    let vox = (ax & 1) | ((az & 1) << 1) | ((ay & 1) << 2);
-    (sub_bits >> vox) & 1 != 0
-}
-
-/// The shader's walk (`beam_clear`, client/src/beams.h) as the GPU runs it, statement for statement, in
-/// `f32` with no multiply and add fused: the position and the steps left packed a byte an axis in two
-/// words, the box read from slot `slot` of `beams`, whose boxes lie one after another, the box's
-/// lowest voxel `orig` voxels from the frame's. It is the nearest to running the GLSL that the suite
-/// has, which has no GL context: `the_shaders_walk_is_the_copy_here` ties it to the source, and what a
-/// GPU does with the arithmetic (division that is not correctly rounded, say) is for the frame runs.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
-#[allow(clippy::float_cmp, clippy::too_many_lines)] // a tie of two times is exact equality, as in the shader
-fn shader_clear(beams: &[u32], slot: u32, orig: [i32; 3], eye: [f32; 3], point: [f32; 3]) -> bool {
-    let exit_time = |a: i32, orig: i32, e: f32, inv: f32, to: i32| {
-        let face = (a + orig + if inv > 0.0 { to } else { 1 - to }) as f32;
-        (face - e) * inv
-    };
-    let advance = |a: &mut i32, l: &mut i32, orig: i32, e: f32, inv: f32, when: f32, tie_wins: bool| {
-        let (sgn, off) = if inv > 0.0 { (1, 1) } else { (-1, 0) };
-        while *l > 0 {
-            let t = ((*a + orig + off) as f32 - e) * inv;
-            if !(t < when || (tie_wins && t == when)) {
-                break;
-            }
-            *a += sgn;
-            *l -= 1;
-        }
-    };
-    let voxel = eye.map(|at| at.floor() as i32);
-    let delta: [f32; 3] = std::array::from_fn(|k| point[k] - eye[k]);
-    let per_unit = delta.map(|d| 1.0 / d);
-    let mut left = [0; 3];
-    for k in 0..3 {
-        if delta[k] > 0.0 {
-            left[k] = (point[k].ceil() as i32 - 1 - voxel[k]).max(0);
-        } else if delta[k] < 0.0 {
-            left[k] = (voxel[k] - point[k].floor() as i32).max(0);
-        }
-    }
-    let at0: [i32; 3] = std::array::from_fn(|k| voxel[k] - orig[k]);
-    let end_at: [i32; 3] = std::array::from_fn(|k| at0[k] + if delta[k] > 0.0 { left[k] } else { -left[k] });
-    let side = BEAM_BOX_SIDE as i32;
-    if at0.iter().chain(&end_at).any(|c| !(0..side).contains(c)) {
-        return false;
-    }
-    let pack = |v: [i32; 3]| v[0] as u32 | (v[1] as u32) << 8 | (v[2] as u32) << 16;
-    let unpack = |p: u32| [(p & 0xff) as i32, ((p >> 8) & 0xff) as i32, ((p >> 16) & 0xff) as i32];
-    let (mut p_at, mut p_left) = (pack(at0), pack(left));
-    let base = slot * BEAM_BOX_WORDS as u32;
-    for _ in 0..3 * side {
-        let at = unpack(p_at);
-        let [mut ax, mut ay, mut az] = at;
-        let (block, coarse) = shader_block(beams, base, at);
-        let mut cell = 4;
-        if coarse {
-            let sub_bits = shader_sub_bits(beams, base, block, at);
-            if sub_bits == 0 {
-                cell = 2;
-            } else {
-                if shader_opaque(sub_bits, at) {
-                    return false;
-                }
-                cell = 1;
-            }
-        }
-        let [mut lx, mut ly, mut lz] = unpack(p_left);
-        let m = cell - 1;
-        let (mut exit_axis, mut to_exit, mut when) = (-1, 0, 0.0);
-        let mut to = if per_unit[0] > 0.0 { cell - (ax & m) } else { (ax & m) + 1 };
-        if to <= lx {
-            (exit_axis, to_exit) = (0, to);
-            when = exit_time(ax, orig[0], eye[0], per_unit[0], to);
-        }
-        to = if per_unit[1] > 0.0 { cell - (ay & m) } else { (ay & m) + 1 };
-        if to <= ly {
-            let ty = exit_time(ay, orig[1], eye[1], per_unit[1], to);
-            if exit_axis < 0 || ty <= when {
-                (exit_axis, to_exit, when) = (1, to, ty);
-            }
-        }
-        to = if per_unit[2] > 0.0 { cell - (az & m) } else { (az & m) + 1 };
-        if to <= lz {
-            let tz = exit_time(az, orig[2], eye[2], per_unit[2], to);
-            if exit_axis < 0 || tz <= when {
-                (exit_axis, to_exit, when) = (2, to, tz);
-            }
-        }
-        if exit_axis < 0 {
-            return true;
-        }
-        if exit_axis == 0 {
-            if cell > 1 {
-                advance(&mut ay, &mut ly, orig[1], eye[1], per_unit[1], when, true);
-                advance(&mut az, &mut lz, orig[2], eye[2], per_unit[2], when, true);
-            }
-            ax += if per_unit[0] > 0.0 { to_exit } else { -to_exit };
-            lx -= to_exit;
-        } else if exit_axis == 1 {
-            if cell > 1 {
-                advance(&mut ax, &mut lx, orig[0], eye[0], per_unit[0], when, false);
-                advance(&mut az, &mut lz, orig[2], eye[2], per_unit[2], when, true);
-            }
-            ay += if per_unit[1] > 0.0 { to_exit } else { -to_exit };
-            ly -= to_exit;
-        } else {
-            if cell > 1 {
-                advance(&mut ax, &mut lx, orig[0], eye[0], per_unit[0], when, false);
-                advance(&mut ay, &mut ly, orig[1], eye[1], per_unit[1], when, false);
-            }
-            az += if per_unit[2] > 0.0 { to_exit } else { -to_exit };
-            lz -= to_exit;
-        }
-        p_at = pack([ax, ay, az]);
-        p_left = pack([lx, ly, lz]);
-    }
-    true
-}
-
-/// The shader's walk as client/src/beams.h holds it, from `BEAMS_GLSL_HELPERS` to the end of
-/// `BEAMS_GLSL_CLEAR`: each string literal's text, in order, as the GPU's compiler sees its line.
-const BEAMS_H: &str = include_str!("../../../../client/src/beams.h");
-
-fn shader_walk_in_beams_h() -> Vec<String> {
-    let from = BEAMS_H.find("#define BEAMS_GLSL_HELPERS").expect("the shader's helpers");
-    let to = BEAMS_H.find("#define BEAMS_GLSL_LIGHT").expect("the shader's light");
-    BEAMS_H[from..to]
-        .lines()
-        .filter_map(|line| line.trim_start().strip_prefix('"'))
-        .map(|text| {
-            let text = text.trim_end_matches(|c: char| c == '\\' || c.is_whitespace());
-            text.strip_suffix("\\n\"").expect("a literal ends in a newline").to_string()
-        })
-        .collect()
-}
-
-/// The declarations the walk reads, `BEAMS_GLSL_DECLS`, as the source writes them: each line of C, its
-/// constants' values still macros that name the Rust constants `shader_clear` uses (`BEAM_BOX_SIDE`,
-/// `BEAM_BLOCK`, `BEAM_BLOCKS_A_SIDE`, `BEAM_BOX_WORDS` for `BEAM_WORDS`, `BEAM_VOXEL_WORDS` for
-/// `BEAM_COARSE_AT`), and `beam_bit`, whose body `shader_block`'s `beam_bit` repeats.
-fn shader_decls_in_beams_h() -> Vec<String> {
-    let from = BEAMS_H.find("#define BEAMS_GLSL_DECLS").expect("the shader's declarations");
-    let to = BEAMS_H.find("#define BEAMS_GLSL_HELPERS").expect("the shader's helpers");
-    BEAMS_H[from..to]
-        .lines()
-        .skip(1)
-        .map(|line| line.trim_end_matches(|c: char| c == '\\' || c.is_whitespace()).trim_start().to_string())
-        .collect()
-}
-
-const SHADER_DECLS_C: &[&str] = &[
-    r#""const int BEAM_SIDE = " BEAMS_VALUE(MORK_BEAM_BOX_SIDE) ";\n""#,
-    r#""const int BEAM_BLOCK = " BEAMS_VALUE(MORK_BEAM_BLOCK) ";\n""#,
-    r#""const int BEAM_BLOCKS = " BEAMS_VALUE(MORK_BEAM_BLOCKS_A_SIDE) ";\n""#,
-    r#""const uint BEAM_WORDS = " BEAMS_VALUE(MORK_BEAM_BOX_WORDS) "u;\n""#,
-    r#""const uint BEAM_COARSE_AT = " BEAMS_VALUE(MORK_BEAM_VOXEL_WORDS) "u;\n""#,
-    r#""layout(std430, binding = " BEAMS_VALUE(BEAMS_BINDING) ") readonly buffer Beams { uint beams[]; };\n""#,
-    r#""uniform ivec4 beam_count;\n""#,
-    r#""uniform vec4 beam_eye[" BEAMS_VALUE(MORK_LIGHT_SLOTS) "];\n""#,
-    r#""uniform vec4 beam_look[" BEAMS_VALUE(MORK_LIGHT_SLOTS) "];\n""#,
-    r#""uniform ivec4 beam_frame[" BEAMS_VALUE(MORK_LIGHT_SLOTS) "];\n""#,
-    r#""uniform ivec4 beam_origin[" BEAMS_VALUE(MORK_LIGHT_SLOTS) "];\n""#,
-    r#""uniform vec4 beam_colour[" BEAMS_VALUE(MORK_LIGHT_SLOTS) "];\n""#,
-    r#""bool beam_bit(uint at) {\n""#,
-    r#""  return (beams[at >> 5] >> (at & 31u) & 1u) != 0u;\n""#,
-    r#""}\n""#,
-];
-
-/// The text `shader_clear` is a transcription of: a change to the shader's walk, in any statement or
-/// its order, fails `the_shaders_walk_is_the_copy_here` until this copy and `shader_clear` follow.
-const SHADER_WALK_GLSL: &[&str] = &[
-    "float beam_exit_time(int a, int orig, float e, float inv, int to) {",
-    "  precise float face = float(a + orig + (inv > 0.0 ? to : 1 - to));",
-    "  precise float time = (face - e) * inv;",
-    "  return time;",
-    "}",
-    "void beam_advance(inout int a, inout int l, int orig, float e, float inv, float when, bool tie_wins) {",
-    "  int sgn = inv > 0.0 ? 1 : -1;",
-    "  int off = inv > 0.0 ? 1 : 0;",
-    "  while (l > 0) {",
-    "    precise float face = float(a + orig + off);",
-    "    precise float t = (face - e) * inv;",
-    "    if (!(t < when || (tie_wins && t == when))) {",
-    "      break;",
-    "    }",
-    "    a += sgn;",
-    "    l -= 1;",
-    "  }",
-    "}",
-    "bool beam_clear(int i, vec3 point) {",
-    "  vec3 eye = beam_eye[i].xyz;",
-    "  ivec3 orig = beam_origin[i].xyz;",
-    "  ivec3 voxel = ivec3(floor(eye));",
-    "  precise vec3 delta = point - eye;",
-    "  precise vec3 per_unit = 1.0 / delta;",
-    "  ivec3 left = ivec3(0);",
-    "  if (delta.x > 0.0) { left.x = max(0, int(ceil(point.x)) - 1 - voxel.x); }",
-    "  else if (delta.x < 0.0) { left.x = max(0, voxel.x - int(floor(point.x))); }",
-    "  if (delta.y > 0.0) { left.y = max(0, int(ceil(point.y)) - 1 - voxel.y); }",
-    "  else if (delta.y < 0.0) { left.y = max(0, voxel.y - int(floor(point.y))); }",
-    "  if (delta.z > 0.0) { left.z = max(0, int(ceil(point.z)) - 1 - voxel.z); }",
-    "  else if (delta.z < 0.0) { left.z = max(0, voxel.z - int(floor(point.z))); }",
-    "  ivec3 at0 = voxel - orig;",
-    "  ivec3 end_at = at0 + ivec3(delta.x > 0.0 ? left.x : -left.x,",
-    "                             delta.y > 0.0 ? left.y : -left.y,",
-    "                             delta.z > 0.0 ? left.z : -left.z);",
-    "  if (any(lessThan(at0, ivec3(0))) || any(greaterThanEqual(at0, ivec3(BEAM_SIDE)))",
-    "      || any(lessThan(end_at, ivec3(0))) || any(greaterThanEqual(end_at, ivec3(BEAM_SIDE)))) {",
-    "    return false;",
-    "  }",
-    "  uint p_at = uint(at0.x) | (uint(at0.y) << 8) | (uint(at0.z) << 16);",
-    "  uint p_left = uint(left.x) | (uint(left.y) << 8) | (uint(left.z) << 16);",
-    "  uint base = uint(beam_frame[i].w) * BEAM_WORDS;",
-    "  for (int moves = 0; moves < 3 * BEAM_SIDE; moves++) {",
-    "    int ax = int(p_at & 0xffu), ay = int((p_at >> 8) & 0xffu), az = int((p_at >> 16) & 0xffu);",
-    "    uint block = uint((ax >> 2) + BEAM_BLOCKS * ((az >> 2) + BEAM_BLOCKS * (ay >> 2)));",
-    "    int cell = 4;",
-    "    if (beam_bit((base + BEAM_COARSE_AT) * 32u + block)) {",
-    "      uint word = beams[base + (block << 1) + uint((ay >> 1) & 1)];",
-    "      uint sub_bits = (word >> uint((((ax >> 1) & 1) | (az & 2)) << 3)) & 0xffu;",
-    "      if (sub_bits == 0u) {",
-    "        cell = 2;",
-    "      } else {",
-    "        uint vox = uint((ax & 1) | ((az & 1) << 1) | ((ay & 1) << 2));",
-    "        if (((sub_bits >> vox) & 1u) != 0u) {",
-    "          return false;",
-    "        }",
-    "        cell = 1;",
-    "      }",
-    "    }",
-    "    int lx = int(p_left & 0xffu), ly = int((p_left >> 8) & 0xffu), lz = int((p_left >> 16) & 0xffu);",
-    "    int m = cell - 1, exit_axis = -1, to_exit = 0;",
-    "    float when = 0.0;",
-    "    int to = per_unit.x > 0.0 ? cell - (ax & m) : (ax & m) + 1;",
-    "    if (to <= lx) {",
-    "      exit_axis = 0; to_exit = to; when = beam_exit_time(ax, orig.x, eye.x, per_unit.x, to);",
-    "    }",
-    "    to = per_unit.y > 0.0 ? cell - (ay & m) : (ay & m) + 1;",
-    "    if (to <= ly) {",
-    "      float ty = beam_exit_time(ay, orig.y, eye.y, per_unit.y, to);",
-    "      if (exit_axis < 0 || ty <= when) { exit_axis = 1; to_exit = to; when = ty; }",
-    "    }",
-    "    to = per_unit.z > 0.0 ? cell - (az & m) : (az & m) + 1;",
-    "    if (to <= lz) {",
-    "      float tz = beam_exit_time(az, orig.z, eye.z, per_unit.z, to);",
-    "      if (exit_axis < 0 || tz <= when) { exit_axis = 2; to_exit = to; when = tz; }",
-    "    }",
-    "    if (exit_axis < 0) { return true; }",
-    "    if (exit_axis == 0) {",
-    "      if (cell > 1) {",
-    "        beam_advance(ay, ly, orig.y, eye.y, per_unit.y, when, true);",
-    "        beam_advance(az, lz, orig.z, eye.z, per_unit.z, when, true);",
-    "      }",
-    "      ax += per_unit.x > 0.0 ? to_exit : -to_exit; lx -= to_exit;",
-    "    } else if (exit_axis == 1) {",
-    "      if (cell > 1) {",
-    "        beam_advance(ax, lx, orig.x, eye.x, per_unit.x, when, false);",
-    "        beam_advance(az, lz, orig.z, eye.z, per_unit.z, when, true);",
-    "      }",
-    "      ay += per_unit.y > 0.0 ? to_exit : -to_exit; ly -= to_exit;",
-    "    } else {",
-    "      if (cell > 1) {",
-    "        beam_advance(ax, lx, orig.x, eye.x, per_unit.x, when, false);",
-    "        beam_advance(ay, ly, orig.y, eye.y, per_unit.y, when, false);",
-    "      }",
-    "      az += per_unit.z > 0.0 ? to_exit : -to_exit; lz -= to_exit;",
-    "    }",
-    "    p_at = uint(ax) | (uint(ay) << 8) | (uint(az) << 16);",
-    "    p_left = uint(lx) | (uint(ly) << 8) | (uint(lz) << 16);",
-    "  }",
-    "  return true;",
-    "}",
-];
-
-#[test]
-fn the_shaders_declarations_are_the_copy_here() {
-    let held = shader_decls_in_beams_h();
-    for (n, (said, copy)) in held.iter().zip(SHADER_DECLS_C).enumerate() {
-        assert_eq!(said, copy, "line {n} of the shader's declarations in client/src/beams.h: change `shader_clear`");
-    }
-    assert_eq!(held.len(), SHADER_DECLS_C.len(), "the shader's declarations have another length in beams.h");
-}
-
-#[test]
-fn the_shaders_walk_is_the_copy_here() {
-    let held = shader_walk_in_beams_h();
-    for (n, (said, copy)) in held.iter().zip(SHADER_WALK_GLSL).enumerate() {
-        assert_eq!(said, copy, "line {n} of the shader's walk in client/src/beams.h: change `shader_clear` to match");
-    }
-    assert_eq!(held.len(), SHADER_WALK_GLSL.len(), "the shader's walk has another length in client/src/beams.h");
-}
-
-#[test]
-fn the_shaders_walk_gives_what_the_sims_walk_gives_through_the_same_box() {
-    let mut seed = 5u32;
-    let mut next = || {
-        seed = mix(i32::try_from(seed % 1_000_000).expect("small"), 3, 13);
-        f32::from(u16::try_from(seed % 65_536).expect("16 bits")) / 65_536.0
-    };
-    let (mut clear, mut blocked) = (0, 0);
-    for (frame, centre) in [
-        (ChunkPos::new(0, 0, 0), [5, 9, 2]),
-        (ChunkPos::new(-3, 2, 7), [15, 0, 8]),
-        (ChunkPos::new(1, -1, -1), [0, 15, 15]),
-    ] {
-        let world = VoxelPos::new(frame.x * 16 + centre[0], frame.y * 16 + centre[1], frame.z * 16 + centre[2]);
-        let words = built(world);
-        let held = OpacityBox { words: &words, centre: world };
-        // The box in the second of three slots, the others solid, so that a walk read from the wrong
-        // slot is blocked.
-        let mut slots = vec![u32::MAX; 3 * BEAM_BOX_WORDS];
-        slots[BEAM_BOX_WORDS..2 * BEAM_BOX_WORDS].copy_from_slice(&words);
-        let origin = beam_box_origin(world);
-        let orig = [origin.x - (frame.x << SHIFT), origin.y - (frame.y << SHIFT), origin.z - (frame.z << SHIFT)];
-        let reach = BEAM_REACH as f32 - 1.0;
-        let mut agree = |eye: [f32; 3], point: [f32; 3]| {
-            let sim = held.walk(frame, Walk::new(eye, point));
-            assert_eq!(shader_clear(&slots, 1, orig, eye, point), sim, "eye {eye:?} point {point:?}");
-            if sim { clear += 1 } else { blocked += 1 }
-        };
-        for _ in 0..40 {
-            let eye: [f32; 3] = std::array::from_fn(|axis| centre[axis] as f32 + next());
-            // Voxel centres, and points on a voxel's faces and corners, every way from the eye.
-            for _ in 0..400 {
-                let snap = (next() * 3.0) as u8;
-                let point: [f32; 3] = std::array::from_fn(|axis| {
-                    let at = eye[axis] + (next() * 2.0 - 1.0) * reach;
-                    match snap {
-                        0 => at.floor() + 0.5,
-                        1 if axis == 0 => at.round(),
-                        _ => at,
-                    }
-                });
-                agree(eye, point);
-            }
-            // Along the axes and the diagonals from a voxel's middle, where steps tie.
-            let middle = centre.map(|at| at as f32 + 0.5);
-            for d in [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, 1.0, 0.0], [1.0, 1.0, 1.0], [-1.0, 1.0, -1.0]] {
-                for length in [3.0, 11.0, 27.0] {
-                    agree(middle, std::array::from_fn(|axis| middle[axis] + d[axis] * length));
-                }
-            }
-        }
-    }
-    assert!(
-        clear > 1000 && blocked > 1000,
-        "both clear and blocked walks were tried: {clear} clear, {blocked} blocked"
-    );
-}
-
-/// The shader's `beam_at` and `beam_light` (client/src/beams.h), on `shader_clear`: the level the shader
-/// draws a face at `p` of normal `normal` from the beam in slot 0 of `slots`, unrounded, a coarse face
-/// from the brighter of its two sides. The beam's frame is the points' own.
-pub(crate) fn shader_beam_light(
-    slots: &[u32],
-    orig: [i32; 3],
-    beam: &Beam,
-    coarse: bool,
-    p: [f32; 3],
-    normal: [f32; 3],
-) -> f32 {
-    let at = |point: [f32; 3]| {
-        let level = shader_strength(beam, point);
-        if level > 0.0 && shader_clear(slots, 0, orig, beam.eye, point) { level } else { 0.0 }
-    };
-    let nudged: [f32; 3] = std::array::from_fn(|k| p[k] + normal[k] * (1.0 / 256.0));
-    let behind: [f32; 3] = std::array::from_fn(|k| p[k] - normal[k] * (1.0 / 256.0));
-    let level = at(nudged);
-    if coarse { level.max(at(behind)) } else { level }
-}
-
-fn shader_strength(beam: &Beam, point: [f32; 3]) -> f32 {
-    let to: [f32; 3] = std::array::from_fn(|k| point[k] - beam.eye[k]);
-    let apart = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
-    let along = to[0] * beam.look[0] + to[1] * beam.look[1] + to[2] * beam.look[2];
-    let short_of = apart * beam.cos_half_angle - along;
-    if apart >= beam.range || short_of > apart * BEAM_EDGE_COSINE {
-        return 0.0;
-    }
-    let fade = if short_of <= 0.0 { 1.0 } else { 1.0 - short_of / (apart * BEAM_EDGE_COSINE) };
-    f32::from(beam.level) * (1.0 - apart / beam.range) * fade
-}
-
-/// The text of the shader's `BEAMS_GLSL_LIGHT`, which `shader_beam_light` transcribes.
-const SHADER_LIGHT_GLSL: &[&str] = &[
-    r#"const float BEAM_EDGE = " BEAM_EDGE_COSINE ";"#,
-    "float beam_at(int i, vec3 point) {",
-    "  vec3 to = point - beam_eye[i].xyz;",
-    "  float apart = length(to);",
-    "  float range = beam_colour[i].w;",
-    "  float short_of = apart * beam_look[i].w - dot(to, beam_look[i].xyz);",
-    "  if (apart >= range || short_of > apart * BEAM_EDGE) {",
-    "    return 0.0;",
-    "  }",
-    "  float fade = short_of <= 0.0 ? 1.0 : 1.0 - short_of / (apart * BEAM_EDGE);",
-    "  float level = beam_eye[i].w * (1.0 - apart / range) * fade;",
-    "  return level > 0.0 && beam_clear(i, point) ? level : 0.0;",
-    "}",
-    "float beam_light(vec3 p, vec3 normal, bool coarse, vec4 curve, inout vec3 tint, inout float most) {",
-    "  precise vec3 nudged = p + normal * (1.0 / 256.0);",
-    "  precise vec3 behind = p - normal * (1.0 / 256.0);",
-    "  float brightest = 0.0;",
-    "  for (int i = 0; i < beam_count.x; i++) {",
-    "    precise vec3 frame = vec3(beam_frame[i].xyz);",
-    "    float level = beam_at(i, nudged - frame);",
-    "    if (coarse) {",
-    "      level = max(level, beam_at(i, behind - frame));",
-    "    }",
-    "    if (level > 0.0) {",
-    "      carried_tint(tint, most, curve, level, beam_colour[i].rgb);",
-    "      brightest = max(brightest, level);",
-    "    }",
-    "  }",
-    "  return brightest;",
-    "}",
-];
-
-#[test]
-fn the_shaders_light_is_the_copy_here() {
-    let from = BEAMS_H.find("#define BEAMS_GLSL_LIGHT").expect("the shader's light");
-    let to = BEAMS_H.find("typedef struct BeamLights").expect("the lights after it");
-    let held: Vec<String> = BEAMS_H[from..to]
-        .lines()
-        .filter_map(|line| line.trim_start().strip_prefix('"'))
-        .map(|text| {
-            let text = text.trim_end_matches(|c: char| c == '\\' || c.is_whitespace());
-            text.strip_suffix("\\n\"").expect("a literal ends in a newline").to_string()
-        })
-        .collect();
-    for (n, (said, copy)) in held.iter().zip(SHADER_LIGHT_GLSL).enumerate() {
-        assert_eq!(said, copy, "line {n} of the shader's light in client/src/beams.h: change `shader_beam_light`");
-    }
-    assert_eq!(held.len(), SHADER_LIGHT_GLSL.len(), "the shader's light has another length in beams.h");
-    assert!(
-        BEAMS_H.contains(r#"#define BEAM_EDGE_COSINE "(" BEAMS_VALUE(MORK_BEAM_EDGE_PER_MILLE) ".0 / 1000.0)""#),
-        "the shader's edge comes from MORK_BEAM_EDGE_PER_MILLE"
-    );
 }
 
 /// Across the cone's angle, a coarse face with its front point outside the cone and its behind point
@@ -1279,4 +846,262 @@ fn every_walk_to_bounds_proved_clear_is_clear_and_proving_allocates_nothing() {
         }
     }
     assert!(clear > 40 && unproved > 40, "both were tried: {clear} clear, {unproved} unproved");
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn faceted_box_clears_slope_protrusions_keeps_marks_rooms_roofs_wall_foot_and_allocates_nothing() {
+    use crate::movement::facets::{CELL_VOXELS, CELLS, CHUNK_CELLS, ChunkGround, Mark, NODES, NODES_A_SIDE};
+    use crate::world::chunk::{SLOT_BYTES, air, store};
+    use crate::world::voxel::Voxel;
+
+    let table = test_shared().table();
+    let (stone, glass) = (test_block("stone"), test_block("glass"));
+    assert!(table.opaque(stone) && !table.opaque(glass));
+    let stone_vox = Voxel::bare(stone).expect("stone fits");
+    let glass_vox = Voxel::bare(glass).expect("glass fits");
+
+    let make_chunk = |chunk_y: i32, chunk_z: i32, surface_q: &dyn Fn(i32) -> i32| -> (Vec<u8>, ChunkGround) {
+        let mut nodes = [0_i16; NODES];
+        for iy in 0..NODES_A_SIDE {
+            for iz in 0..NODES_A_SIDE {
+                for ix in 0..NODES_A_SIDE {
+                    let wy = (chunk_y << SHIFT) + (iy * CELL_VOXELS) as i32;
+                    let wz = (chunk_z << SHIFT) + (iz * CELL_VOXELS) as i32;
+                    let d = (surface_q(wz) - wy * 256).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+                    nodes[ix + NODES_A_SIDE * (iz + NODES_A_SIDE * iy)] = d;
+                }
+            }
+        }
+        let ground = ChunkGround::new(nodes);
+        let mut blocks = air();
+        for y in 0..EDGE {
+            for z in 0..EDGE {
+                for x in 0..EDGE {
+                    if ground.filled([x, y, z]) {
+                        blocks[local_index(x, y, z)] = stone_vox;
+                    }
+                }
+            }
+        }
+        let mut bytes = vec![0_u8; SLOT_BYTES];
+        store(&blocks, &mut bytes);
+        (bytes, ground)
+    };
+    let pack = |blocks: &chunk::Blocks| -> Vec<u8> {
+        let mut bytes = vec![0_u8; SLOT_BYTES];
+        store(blocks, &mut bytes);
+        bytes
+    };
+
+    // 45-degree slope: y_surf(z) = 4.3 + (z - 8).
+    let (slope_bytes, mut ground) = make_chunk(0, 0, &|z| 4 * 256 + 77 + (z - 8) * 256);
+    for cell in 0..CELLS {
+        let corners = ground.cell_corners(cell);
+        let (cx, cz, cy) = (cell % CHUNK_CELLS, cell / CHUNK_CELLS % CHUNK_CELLS, cell / CHUNK_CELLS / CHUNK_CELLS);
+        for ly in 0..CELL_VOXELS {
+            for lz in 0..CELL_VOXELS {
+                for lx in 0..CELL_VOXELS {
+                    let v = [cx * CELL_VOXELS + lx, cy * CELL_VOXELS + ly, cz * CELL_VOXELS + lz];
+                    assert_eq!(corners.wholly_ground([lx, ly, lz]), ground.wholly_ground(v), "mismatch at {v:?}");
+                }
+            }
+        }
+    }
+
+    let mut blocks = air();
+    chunk::load(&slope_bytes, &mut blocks);
+    // Voxel [3, 5, 9] straddles the 45-degree slope (filled, not wholly_ground) over solid earth.
+    assert!(ground.filled([3, 5, 9]) && !ground.wholly_ground([3, 5, 9]));
+    assert!(ground.wholly_ground([3, 4, 9]) && ground.wholly_ground([3, 3, 9]));
+
+    // Marks: solid block on slope surface, solid block in open sky, glass in open sky, dug underground.
+    blocks[local_index(6, 5, 9)] = stone_vox;
+    ground.set_mark([6, 5, 9], Some(Mark::Whole));
+    blocks[local_index(6, 13, 2)] = stone_vox;
+    ground.set_mark([6, 13, 2], Some(Mark::Whole));
+    blocks[local_index(7, 13, 2)] = glass_vox;
+    ground.set_mark([7, 13, 2], Some(Mark::Whole));
+    blocks[local_index(3, 3, 9)] = Voxel::bare(AIR).expect("air");
+    ground.set_mark([3, 3, 9], Some(Mark::Nothing));
+
+    let centre = VoxelPos::new(8, 8, 8);
+    let origin = beam_box_origin(centre);
+    let first = origin.chunk();
+    let slot_of =
+        |c: ChunkPos| beam_box_chunk((c.x - first.x) as usize, (c.y - first.y) as usize, (c.z - first.z) as usize);
+    let at = |v: [i32; 3]| -> [usize; 3] {
+        [(v[0] - origin.x) as usize, (v[1] - origin.y) as usize, (v[2] - origin.z) as usize]
+    };
+    let open = [NO_TOP; AREA];
+    let mut words = vec![0_u32; BEAM_BOX_WORDS];
+    let build =
+        |words: &mut [u32], tops: [&ColumnTops; BEAM_BOX_COLUMNS], entries: &[(ChunkPos, &[u8], &ChunkGround)]| {
+            let mut chunks = [None; BEAM_BOX_CHUNKS];
+            for &(pos, bytes, ground) in entries {
+                chunks[slot_of(pos)] = Some(BeamChunk { bytes, ground: Some(ground) });
+            }
+            let before = mork_test_support::thread_allocations();
+            OpacityBoxWriter::build(words, centre, tops, &chunks, true, &table);
+            assert_eq!(mork_test_support::thread_allocations(), before, "OpacityBoxWriter::build allocated");
+        };
+
+    let packed = pack(&blocks);
+    build(&mut words, [&open; BEAM_BOX_COLUMNS], &[(ChunkPos::new(0, 0, 0), &packed, &ground)]);
+    let held = OpacityBox { words: &words, centre };
+    assert!(!held.opaque(at([3, 5, 9])), "straddling natural slope voxel over solid earth clears");
+    assert!(held.opaque(at([3, 4, 9])), "wholly_ground voxel stays opaque");
+    assert!(held.opaque(at([6, 5, 9])), "Mark::Whole on slope surface stays opaque");
+    assert!(held.opaque(at([6, 13, 2])), "Mark::Whole in open sky stays opaque");
+    assert!(!held.opaque(at([7, 13, 2])), "transparent Mark::Whole glass stays open");
+    assert!(!held.opaque(at([3, 3, 9])), "dug Mark::Nothing underground stays open");
+
+    // 1. Hillside room side wall (inside one chunk): on 45-degree slope, dig [3, 5, 10] and leave
+    //    [3, 5, 9] intact; horizontal beam at y = 5.5 from downhill must not light the room.
+    let mut room_blocks = blocks.clone();
+    let mut room_ground = ground.clone();
+    room_blocks[local_index(3, 5, 10)] = Voxel::bare(AIR).expect("air");
+    room_ground.set_mark([3, 5, 10], Some(Mark::Nothing));
+    let packed = pack(&room_blocks);
+    build(&mut words, [&open; BEAM_BOX_COLUMNS], &[(ChunkPos::new(0, 0, 0), &packed, &room_ground)]);
+    let held = OpacityBox { words: &words, centre };
+    assert!(held.opaque(at([3, 5, 9])), "thin outer side wall of dug hillside room stays opaque");
+    assert!(!held.opaque(at([4, 5, 9])), "undug adjacent slope voxel still clears");
+    let horiz = beam(WIDEST, ChunkPos::new(0, 0, 0), [3.5, 5.5, 5.5]);
+    assert_eq!(held.light_at(&horiz, [3.5, 5.5, 10.5]), 0, "horizontal beam at y=5.5 blocked from hillside room");
+
+    // 2. Hillside room side wall across the border of two chunks: thin wall at [3, 5, 15] of
+    //    (0, 0, 0), room at [3, 5, 0] of (0, 0, 1) (world [3, 5, 16]).
+    let border_slope = |z: i32| 4 * 256 + 77 + (z - 14) * 256;
+    let (c0_bytes, c0_ground) = make_chunk(0, 0, &border_slope);
+    let (c1_bytes, mut c1_ground) = make_chunk(0, 1, &border_slope);
+    assert!(c0_ground.filled([3, 5, 15]) && !c0_ground.wholly_ground([3, 5, 15]));
+    // With solid (0, 0, 1) held: [3, 5, 15] clears.
+    build(
+        &mut words,
+        [&open; BEAM_BOX_COLUMNS],
+        &[(ChunkPos::new(0, 0, 0), &c0_bytes, &c0_ground), (ChunkPos::new(0, 0, 1), &c1_bytes, &c1_ground)],
+    );
+    assert!(!OpacityBox { words: &words, centre }.opaque(at([3, 5, 15])), "solid neighbour across z border clears");
+    // With [3, 5, 0] dug in (0, 0, 1): [3, 5, 15] stays opaque and horizontal beam at y=5.5 is blocked.
+    let mut c1_blocks = air();
+    chunk::load(&c1_bytes, &mut c1_blocks);
+    c1_blocks[local_index(3, 5, 0)] = Voxel::bare(AIR).expect("air");
+    c1_ground.set_mark([3, 5, 0], Some(Mark::Nothing));
+    let c1_dug = pack(&c1_blocks);
+    build(
+        &mut words,
+        [&open; BEAM_BOX_COLUMNS],
+        &[(ChunkPos::new(0, 0, 0), &c0_bytes, &c0_ground), (ChunkPos::new(0, 0, 1), &c1_dug, &c1_ground)],
+    );
+    let held = OpacityBox { words: &words, centre };
+    assert!(held.opaque(at([3, 5, 15])), "cross-chunk hillside room outer wall stays opaque");
+    let border_horiz = beam(WIDEST, ChunkPos::new(0, 0, 0), [3.5, 5.5, 11.5]);
+    assert_eq!(held.light_at(&border_horiz, [3.5, 5.5, 16.5]), 0, "horizontal beam blocked across chunk border");
+    // With (0, 0, 1) not held: [3, 5, 15] stays opaque (no column-top guesswork).
+    build(&mut words, [&open; BEAM_BOX_COLUMNS], &[(ChunkPos::new(0, 0, 0), &c0_bytes, &c0_ground)]);
+    assert!(OpacityBox { words: &words, centre }.opaque(at([3, 5, 15])), "missing neighbour chunk stays opaque");
+
+    // 3. Thin slanted roof over a dug tunnel inside the chunk (ly > 0): clearing [3, 4, 9] keeps [3, 5, 9] opaque.
+    blocks[local_index(3, 4, 9)] = Voxel::bare(AIR).expect("air");
+    ground.set_mark([3, 4, 9], Some(Mark::Nothing));
+    let packed = pack(&blocks);
+    build(&mut words, [&open; BEAM_BOX_COLUMNS], &[(ChunkPos::new(0, 0, 0), &packed, &ground)]);
+    let held = OpacityBox { words: &words, centre };
+    assert!(held.opaque(at([3, 5, 9])), "one-voxel slanted roof over dug tunnel stays opaque");
+    assert!(!held.opaque(at([4, 5, 9])), "adjacent slope voxel over solid earth stays cleared");
+
+    // 4. Flat integer ground (y_surf = 4.0): top corners depth == 0, bottom > 0 -> wholly_ground stays opaque.
+    let (flat_bytes, flat_ground) = make_chunk(0, 0, &|_| 4 * 256);
+    assert!(flat_ground.wholly_ground([4, 3, 4]) && !flat_ground.wholly_ground([4, 4, 4]));
+    build(&mut words, [&open; BEAM_BOX_COLUMNS], &[(ChunkPos::new(0, 0, 0), &flat_bytes, &flat_ground)]);
+    let held = OpacityBox { words: &words, centre };
+    assert!(held.opaque(at([4, 3, 4])), "flat integer ground top layer stays opaque");
+    assert!(!held.opaque(at([4, 4, 4])), "air above flat ground stays open");
+
+    // 5. Cross-chunk thin roof (ly == 0): y_surf(z) = 0.3 + (z - 4); [5, 0, 4] in (0, 0, 0) over (0, -1, 0).
+    let low_slope = |z: i32| 77 + (z - 4) * 256;
+    let (low_bytes, low_ground) = make_chunk(0, 0, &low_slope);
+    let (under_bytes, mut under_ground) = make_chunk(-1, 0, &low_slope);
+    assert!(low_ground.filled([5, 0, 4]) && !low_ground.wholly_ground([5, 0, 4]));
+    // Solid chunk below held -> clears.
+    build(
+        &mut words,
+        [&open; BEAM_BOX_COLUMNS],
+        &[(ChunkPos::new(0, 0, 0), &low_bytes, &low_ground), (ChunkPos::new(0, -1, 0), &under_bytes, &under_ground)],
+    );
+    assert!(!OpacityBox { words: &words, centre }.opaque(at([5, 0, 4])), "ly==0 over solid below clears");
+    // Dug tunnel at (5, 15, 4) in chunk below -> stays opaque.
+    let mut under_blocks = air();
+    chunk::load(&under_bytes, &mut under_blocks);
+    under_blocks[local_index(5, 15, 4)] = Voxel::bare(AIR).expect("air");
+    under_ground.set_mark([5, 15, 4], Some(Mark::Nothing));
+    let under_dug = pack(&under_blocks);
+    build(
+        &mut words,
+        [&open; BEAM_BOX_COLUMNS],
+        &[(ChunkPos::new(0, 0, 0), &low_bytes, &low_ground), (ChunkPos::new(0, -1, 0), &under_dug, &under_ground)],
+    );
+    assert!(OpacityBox { words: &words, centre }.opaque(at([5, 0, 4])), "ly==0 over dug chunk below stays opaque");
+    // Chunk below missing (None), even with column tops >= 0 -> stays opaque (no column-top guess).
+    let high_tops = [10_i32; AREA];
+    build(&mut words, [&high_tops; BEAM_BOX_COLUMNS], &[(ChunkPos::new(0, 0, 0), &low_bytes, &low_ground)]);
+    assert!(OpacityBox { words: &words, centre }.opaque(at([5, 0, 4])), "ly==0 with chunk below unheld stays opaque");
+
+    // 6. Foot of a wall on a slope (`Mark::Whole` opaque above) and steep (>45 deg) stacked natural voxels.
+    let (steep_bytes, steep_ground) = make_chunk(0, 0, &|z| 4 * 256 + 192 + (z - 8) * 512);
+    assert!(
+        steep_ground.filled([4, 4, 8])
+            && !steep_ground.wholly_ground([4, 4, 8])
+            && steep_ground.filled([4, 5, 8])
+            && !steep_ground.wholly_ground([4, 5, 8]),
+        "steep >45 deg slope has two unmarked partially filled voxels stacked in one column"
+    );
+    build(&mut words, [&open; BEAM_BOX_COLUMNS], &[(ChunkPos::new(0, 0, 0), &steep_bytes, &steep_ground)]);
+    let held = OpacityBox { words: &words, centre };
+    assert!(!held.opaque(at([4, 4, 8])), "unmarked natural opaque voxel above does NOT seal lower steep voxel");
+    assert!(!held.opaque(at([4, 5, 8])), "upper steep natural voxel also clears");
+
+    // Mark::Whole glass above does NOT seal, while Mark::Whole stone above DOES seal (in-chunk and cross-chunk).
+    let mut foot_blocks = air();
+    chunk::load(&slope_bytes, &mut foot_blocks);
+    let mut foot_ground = ground.clone();
+    foot_blocks[local_index(4, 6, 9)] = glass_vox;
+    foot_ground.set_mark([4, 6, 9], Some(Mark::Whole));
+    foot_blocks[local_index(5, 6, 9)] = stone_vox;
+    foot_ground.set_mark([5, 6, 9], Some(Mark::Whole));
+    let foot_packed = pack(&foot_blocks);
+    build(&mut words, [&open; BEAM_BOX_COLUMNS], &[(ChunkPos::new(0, 0, 0), &foot_packed, &foot_ground)]);
+    let held = OpacityBox { words: &words, centre };
+    assert!(!held.opaque(at([4, 5, 9])), "transparent Mark::Whole glass above does not seal wall foot");
+    assert!(held.opaque(at([5, 5, 9])), "opaque Mark::Whole block above seals wall foot");
+
+    // Top chunk border (ly == 15): chunk above missing -> stays opaque; open chunk above -> clears;
+    // Mark::Whole stone at (5, 0, 9) in chunk above -> stays opaque.
+    let ceil_slope = |z: i32| 14 * 256 + 77 + (z - 8) * 256;
+    let (ceil_bytes, ceil_ground) = make_chunk(0, 0, &ceil_slope);
+    let (above_bytes, mut above_ground) = make_chunk(1, 0, &ceil_slope);
+    assert!(ceil_ground.filled([5, 15, 9]) && !ceil_ground.wholly_ground([5, 15, 9]));
+    build(&mut words, [&open; BEAM_BOX_COLUMNS], &[(ChunkPos::new(0, 0, 0), &ceil_bytes, &ceil_ground)]);
+    assert!(OpacityBox { words: &words, centre }.opaque(at([5, 15, 9])), "ly==15 with chunk above unheld stays opaque");
+    build(
+        &mut words,
+        [&open; BEAM_BOX_COLUMNS],
+        &[(ChunkPos::new(0, 0, 0), &ceil_bytes, &ceil_ground), (ChunkPos::new(0, 1, 0), &above_bytes, &above_ground)],
+    );
+    assert!(!OpacityBox { words: &words, centre }.opaque(at([5, 15, 9])), "ly==15 with open chunk above clears");
+    let mut above_blocks = air();
+    chunk::load(&above_bytes, &mut above_blocks);
+    above_blocks[local_index(5, 0, 9)] = stone_vox;
+    above_ground.set_mark([5, 0, 9], Some(Mark::Whole));
+    let above_wall = pack(&above_blocks);
+    build(
+        &mut words,
+        [&open; BEAM_BOX_COLUMNS],
+        &[(ChunkPos::new(0, 0, 0), &ceil_bytes, &ceil_ground), (ChunkPos::new(0, 1, 0), &above_wall, &above_ground)],
+    );
+    assert!(
+        OpacityBox { words: &words, centre }.opaque(at([5, 15, 9])),
+        "ly==15 under Mark::Whole stone in chunk above stays opaque"
+    );
 }

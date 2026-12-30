@@ -7,9 +7,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# Nothing of the workspace, and nothing that reads the build id (core/build.rs): in a checkout the
+# Nothing of the workspace, and nothing that reads the build id (mork-core's `BuildId`): in a checkout the
 # harness runs before build.sh has built anything, as a dev tool through `cargo run -p` (env.sh's
-# `harness`), and build.sh asks it for the very identity it compiles into the core. A workspace
+# `harness`), and build.sh asks it for the very identity it compiles into what ships. A workspace
 # dependency here is a review finding. Its external crates are already in the lockfile, with the
 # features the workspace builds them with, so no second copy is compiled.
 [dependencies]

@@ -36,6 +36,7 @@ export default {
     checkpoint_s: 20,
     terrain_seed: 1618033988749,
     max_edited_chunks: 1024,
+    max_felled_columns: 65536,
     view_distance: viewDistance.server,
     generation_threads: 2,
     digests_per_tick: 8,

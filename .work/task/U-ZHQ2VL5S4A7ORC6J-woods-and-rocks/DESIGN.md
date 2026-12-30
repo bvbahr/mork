@@ -91,7 +91,7 @@ Wood reaches full 8 above `edge`; trees end 60 voxels above `line`. Numbers, lis
 **Breaking and removal.** Zombies break any plant that bars their way, and players break any they choose, both from the start (section 7); digging away supporting ground also removes a plant. A world keeps a permanent removal record from day one so felling tools and drops can follow later without restarting worlds. None grows back.
 
 ### To be answered by the design of the obstacles
-Shown to the horde's lead before any code is built. H and M are findings of `woods-and-rocks/design-review.md` on the shelf:
+Answered in `DESIGN-obstacles.md` (shown to the horde's lead before any code is built). H and M are findings of `woods-and-rocks/design-review.md` on the shelf:
 - **H1** Far-mob read cost, all reads counted against 128/turn and 500/tick across up to 15 way pieces (`server/src/sim/reduced.rs:49–57`, `reduced/walk.rs:1–9`).
 - **H3** Columns queried by movers, rays, falls and promotion (swept radius + max plant radius, vertical span) within the 16 m far-read bound; unloaded data counts as unknown, not empty.
 - **H4** Legal facet step when pushed off a plant: stay out of walls, steep facets and low ceilings (`core/src/movement.rs:712`), including pack pushes, jumps, uphill rocks, support rechecks, prediction replay and wedged fallback.

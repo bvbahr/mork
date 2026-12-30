@@ -13,11 +13,13 @@
 //! Both are lit in an `ActorBox`, the box around one actor, by the flood every box shares (`Flood`),
 //! so a carried light and a lamp of one level light a room alike.
 
-use super::block::{AIR, Facing, MORK_SHAPE_CUBE, MorkBlockId, MorkBlockTable};
+use super::block::{AIR, Facing, MorkBlockId, MorkBlockTable};
+use super::chunk::SLOT_BYTES;
 use super::coords::{
-    AREA, ChunkPos, ColumnPos, EDGE, MIN_Y, SHIFT, VOLUME, VOXELS_PER_METRE, VoxelPos, column_index, local_index,
-    local_xyz,
+    AREA, ChunkPos, ColumnPos, EDGE, MIN_Y, SHIFT, VOXELS_PER_METRE, VoxelPos, column_index, local_index,
 };
+use super::shape::{PackedShape, SolidShape};
+use super::voxel::Voxel;
 use crate::actors::arena::{Arena, Full};
 use crate::actors::position::MorkPosition;
 use crate::content::{MAX_BODY_METRES, MorkHabitus};
@@ -146,6 +148,18 @@ impl<T: Copy + 'static, S: Store> List<T, S> {
     /// An empty list with room for `capacity` items, `blank` filling the room until they are pushed.
     pub fn made_in(store: &S, capacity: usize, blank: T) -> Result<Self, Full> {
         Ok(Self { items: store.buf(capacity, blank)?, len: 0 })
+    }
+
+    /// Keeps the items that `is_kept` says, in their order.
+    pub fn retain(&mut self, mut is_kept: impl FnMut(&T) -> bool) {
+        let mut kept = 0;
+        for n in 0..self.len {
+            if is_kept(&self.items[n]) {
+                self.items[kept] = self.items[n];
+                kept += 1;
+            }
+        }
+        self.len = kept;
     }
 
     /// Drops the last item, which there is.
@@ -393,8 +407,8 @@ impl<const N: usize, S: Store> Flood<N, S> {
 pub struct LightVolume<S: Store = Heap> {
     centre: ChunkPos,
     ids: S::Buf<MorkBlockId>,
-    /// Each voxel's `MorkBlock::shape`, which the mesh follows.
-    shapes: S::Buf<u8>,
+    /// Each voxel's shape and the way it lies, which the mesh follows (`PackedShape`).
+    shapes: S::Buf<PackedShape>,
     /// Column tops by `x + SIDE * z`.
     tops: S::Buf<i32>,
     /// The open emitting voxels, which the block flood starts from.
@@ -420,7 +434,7 @@ impl<S: Store> LightVolume<S> {
         Ok(Self {
             centre: ChunkPos::new(0, 0, 0),
             ids: store.buf(volume, AIR)?,
-            shapes: store.buf(volume, MORK_SHAPE_CUBE)?,
+            shapes: store.buf(volume, PackedShape::CUBE)?,
             tops: store.buf(SIDE * SIDE, NO_TOP)?,
             emitters: List::made_in(store, volume, 0)?,
             flood: Flood::made_in(store)?,
@@ -446,25 +460,66 @@ impl<S: Store> LightVolume<S> {
         for y in 0..SIDE {
             for z in 0..SIDE {
                 let row = volume_index(0, y, z);
-                for x in 0..SIDE {
-                    self.ids[row + x] = AIR;
-                    self.shapes[row + x] = MORK_SHAPE_CUBE;
-                    self.flood.opaque[row + x] = y0 + y as i32 <= self.tops[x + SIDE * z];
+                let row = row..row + SIDE;
+                self.ids[row.clone()].fill(AIR);
+                self.shapes[row.clone()].fill(PackedShape::CUBE);
+                for (opaque, &top) in self.flood.opaque[row].iter_mut().zip(&self.tops[SIDE * z..]) {
+                    *opaque = y0 + y as i32 <= top;
                 }
             }
         }
     }
 
-    /// Lays neighbour `n`'s blocks in, in voxel order.
-    pub fn lay(&mut self, n: usize, blocks: impl Iterator<Item = MorkBlockId>, table: &MorkBlockTable) {
+    /// Lays neighbour `n`'s voxels in, in voxel order, each by its word (`Voxel::bits`). A block's id alone is the word
+    /// of that block with no mode. A chunk that is stored is laid quicker by `lay_slot`.
+    pub fn lay(&mut self, n: usize, mut words: impl Iterator<Item = u16>, table: &MorkBlockTable) {
         let [dx, dy, dz] = neighbour_offset(n).map(|d| (d + 1) as usize * EDGE);
-        // One counter for the bound and the index: this runs for every voxel a mesh job lays.
-        for (i, id) in (0..VOLUME).zip(blocks) {
-            let (x, y, z) = local_xyz(i);
-            let v = volume_index(dx + x, dy + y, dz + z);
-            self.ids[v] = id;
-            self.shapes[v] = table.shape(id);
-            self.flood.opaque[v] = table.opaque(id);
+        for y in 0..EDGE {
+            for z in 0..EDGE {
+                let row = volume_index(dx, dy + y, dz + z);
+                let row = row..row + EDGE;
+                let (ids, shapes) = (&mut self.ids[row.clone()], &mut self.shapes[row.clone()]);
+                let voxels = ids.iter_mut().zip(shapes).zip(&mut self.flood.opaque[row]);
+                for (((own, shape), opaque), word) in voxels.zip(&mut words) {
+                    let id = Voxel::block_of(word);
+                    *own = id;
+                    *shape = PackedShape::new(table.shape(id), word);
+                    *opaque = table.opaque(id);
+                }
+            }
+        }
+    }
+
+    /// Lays neighbour `n`'s voxels in from its slot, `bytes`, which holds `SLOT_BYTES`: the volume is as `lay` leaves it.
+    /// A mesh job does this up to `NEIGHBOURS` times, and over ground without buildings it was most of the job. So a row
+    /// of x that is one word throughout, as in air and in the depth, is laid at a stroke, and the rows are arrays, whose
+    /// length needs no check at each voxel.
+    pub fn lay_slot(&mut self, n: usize, bytes: &[u8], table: &MorkBlockTable) {
+        let [dx, dy, dz] = neighbour_offset(n).map(|d| (d + 1) as usize * EDGE);
+        let looks = table.blocks.map(|block| (block.shape, block.opaque != 0));
+        assert_eq!(bytes.len(), SLOT_BYTES, "a slot holds a chunk");
+        let rows = bytes.as_chunks::<2>().0.as_chunks::<EDGE>().0;
+        for (at, row) in rows.iter().enumerate() {
+            let first = volume_index(dx, dy + at / EDGE, dz + at % EDGE);
+            let ids = self.ids[first..].first_chunk_mut::<EDGE>().expect("a row of the volume");
+            let shapes = self.shapes[first..].first_chunk_mut::<EDGE>().expect("a row of the volume");
+            let opaques = self.flood.opaque[first..].first_chunk_mut::<EDGE>().expect("a row of the volume");
+            let words = row.map(u16::from_le_bytes);
+            if words == [words[0]; EDGE] {
+                let id = Voxel::block_of(words[0]);
+                let (shape, opaque) = looks[usize::from(id)];
+                *ids = [id; EDGE];
+                *shapes = [PackedShape::new(shape, words[0]); EDGE];
+                *opaques = [opaque; EDGE];
+                continue;
+            }
+            for x in 0..EDGE {
+                let id = Voxel::block_of(words[x]);
+                let (shape, opaque) = looks[usize::from(id)];
+                ids[x] = id;
+                shapes[x] = PackedShape::new(shape, words[x]);
+                opaques[x] = opaque;
+            }
         }
     }
 
@@ -483,11 +538,29 @@ impl<S: Store> LightVolume<S> {
 
     /// The facing of the ladder at `v`, if one is there.
     pub fn ladder(&self, v: usize) -> Option<Facing> {
-        Facing::of_shape(self.shapes[v])
+        self.shapes[v].ladder()
+    }
+
+    /// The solid at `v` that fills no cube, if one is there (`world::shape`).
+    pub fn shape(&self, v: usize) -> Option<SolidShape> {
+        self.shapes[v].solid()
+    }
+
+    /// Whether `voxel`, a word of the palette `table`, is the one laid at `v`, mode and all.
+    pub fn is_laid(&self, v: usize, voxel: Voxel, table: &MorkBlockTable) -> bool {
+        self.ids[v] == voxel.block() && self.shapes[v] == PackedShape::new(table.shape(voxel.block()), voxel.bits())
     }
 
     pub fn light(&self, v: usize) -> Light {
         self.flood.light(v)
+    }
+
+    /// Makes the voxel at `v` one of `shape`, open or shut, in `light`, whatever a flood would give it.
+    #[cfg(test)]
+    pub(crate) fn set(&mut self, v: usize, shape: PackedShape, opaque: bool, light: Light) {
+        self.shapes[v] = shape;
+        self.flood.opaque[v] = opaque;
+        self.flood.light[v] = light;
     }
 
     /// The volume index of world voxel `v`, if it lies in the volume.
@@ -496,6 +569,32 @@ impl<S: Store> LightVolume<S> {
         let (x, y, z) = (v.x - low(self.centre.x), v.y - low(self.centre.y), v.z - low(self.centre.z));
         let inside = |c: i32| (0..SIDE as i32).contains(&c);
         (inside(x) && inside(y) && inside(z)).then(|| volume_index(x as usize, y as usize, z as usize))
+    }
+
+    /// The highest top of the columns of the centre chunk and of `about` voxels round it, at most a chunk.
+    pub fn highest_top_about(&self, about: usize) -> i32 {
+        let along = || EDGE - about..2 * EDGE + about;
+        along().flat_map(|z| along().map(move |x| self.tops[x + SIDE * z])).max().expect("a chunk has columns")
+    }
+
+    /// Whether a voxel of the centre chunk is open.
+    pub fn centre_is_open(&self) -> bool {
+        let along = || EDGE..2 * EDGE;
+        // From the top down, as ground lies under air.
+        along().rev().any(|y| along().any(|z| self.flood.opaque[volume_index(EDGE, y, z)..][..EDGE].contains(&false)))
+    }
+
+    /// The open voxels of the volume as laid that give light, and the level each gives.
+    pub fn emitting<'a>(&'a self, table: &'a MorkBlockTable) -> impl Iterator<Item = (VoxelPos, u8)> + 'a {
+        let low = |chunk: i32| (chunk - 1) << SHIFT;
+        let voxels = self.flood.opaque.iter().zip(self.ids.iter()).enumerate();
+        voxels.filter(|&(_, (&opaque, &id))| !opaque && table.emission(id) > 0).map(move |(i, (_, &id))| {
+            let (x, z, y) = (i % SIDE, i / SIDE % SIDE, i / (SIDE * SIDE));
+            let centre = self.centre;
+            let v = VoxelPos::new(low(centre.x) + x as i32, low(centre.y) + y as i32, low(centre.z) + z as i32);
+            debug_assert_eq!(self.index_of(v), Some(i));
+            (v, table.emission(id))
+        })
     }
 
     /// Lights the volume as laid. Exact within `MAX_LIGHT` voxels of its faces' insides, which
@@ -990,8 +1089,10 @@ pub(crate) fn pool(corner: VoxelPos, bytes: &mut [u8]) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::coords::{VOLUME, local_xyz};
+    use super::super::voxel::RampMode;
     use super::*;
-    use crate::content::tests_support::{test_block, test_shared};
+    use crate::content::tests_support::{shaped_blocks, test_block, test_shared};
 
     const VOLUME_VOXELS: usize = Flood::<SIDE>::VOLUME;
 
@@ -1030,6 +1131,73 @@ mod tests {
             }
         }
         sky_level << 4 | block_level
+    }
+
+    /// Whatever words a chunk is of, and wherever it lies in the volume, each lands on its own voxel and on no other.
+    #[test]
+    fn chunks_laid_by_rows_lie_as_if_laid_voxel_by_voxel() {
+        let (table, _) = shaped_blocks();
+        let modes = [RampMode::Default, RampMode::Off, RampMode::On(1), RampMode::On(15)]
+            .into_iter()
+            .chain(Facing::all().map(RampMode::Faced))
+            .collect::<Vec<_>>();
+        let legal: Vec<Voxel> = (0..table.kinds as MorkBlockId)
+            .flat_map(|id| modes.iter().filter_map(move |&mode| Voxel::new(id, mode)))
+            .filter(|voxel| voxel.legal(&table, true))
+            .collect();
+        let mut state = 0x5eed_u64;
+        let mut words = || {
+            // An xorshift, so that a failure is run again as it was.
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            legal[(state >> 32) as usize % legal.len()].bits()
+        };
+        // Rows of words of their own, of one word, and of one word but at either end.
+        let mut row = |at: usize| {
+            let mut row = [words(); EDGE];
+            match at % 4 {
+                0 => row = std::array::from_fn(|_| words()),
+                1 => row[0] = words(),
+                2 => row[EDGE - 1] = words(),
+                _ => {}
+            }
+            row
+        };
+        let chunks: [Vec<u16>; NEIGHBOURS] = std::array::from_fn(|_| (0..AREA).flat_map(&mut row).collect());
+        let slots =
+            chunks.each_ref().map(|chunk| chunk.iter().flat_map(|word| word.to_le_bytes()).collect::<Vec<u8>>());
+        // A column's top in each chunk's midst, so that what is not laid is part open and part shut.
+        let tops = [8; AREA];
+        // Alone, so that a word laid past a chunk's own voxels is seen in the border left as it was, and all together.
+        let sets = (0..NEIGHBOURS).map(|n| n..n + 1).chain(std::iter::once(0..NEIGHBOURS));
+        for (laid, stored) in sets.flat_map(|laid| [(laid.clone(), false), (laid, true)]) {
+            let mut volume = LightVolume::new();
+            volume.begin(ChunkPos::new(0, 0, 0), [&tops; NEIGHBOUR_COLUMNS]);
+            for n in laid.clone() {
+                if stored {
+                    volume.lay_slot(n, &slots[n], &table);
+                } else {
+                    volume.lay(n, chunks[n].iter().copied(), &table);
+                }
+            }
+            for v in 0..VOLUME_VOXELS {
+                let at = [v % SIDE, v / (SIDE * SIDE), v / SIDE % SIDE];
+                let chunk = at.map(|c| (c / EDGE) as i32 - 1);
+                let n = (0..NEIGHBOURS).find(|&n| neighbour_offset(n) == chunk).expect("one of them");
+                let own = laid.contains(&n).then(|| {
+                    let [x, y, z] = at.map(|c| c % EDGE);
+                    Voxel::from_bits(chunks[n][x + EDGE * (z + EDGE * y)]).expect("a word")
+                });
+                let wanted = own.map_or((AIR, at[1] as i32 - EDGE as i32 <= 8, PackedShape::CUBE, None, None), |own| {
+                    let (id, shape) = (own.block(), table.shape(own.block()));
+                    let (ladder, solid) = (Facing::of_shape(shape), SolidShape::of(own, &table));
+                    (id, table.opaque(id), PackedShape::new(shape, own.bits()), ladder, solid)
+                });
+                let found = (volume.id(v), volume.opaque(v), volume.shapes[v], volume.ladder(v), volume.shape(v));
+                assert_eq!(found, wanted, "{at:?} of chunks {laid:?}, stored {stored}");
+            }
+        }
     }
 
     #[test]

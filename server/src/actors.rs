@@ -1,20 +1,28 @@
 //! The actors the sim holds, the players and the mobs, and how they rank for one client. One table of a fixed capacity, whose slot numbers are the ids clients are told
 //! (D-PEN2IMC2LDAPWBO2): an actor is an actor whoever decides what it does.
 
+use std::cell::{OnceCell, RefCell};
 use std::iter;
 
+use mork_core::actors::position::MorkPosition;
 use mork_core::content::{MorkHabitus, ServerPlayersContent};
+use mork_core::movement::facets::{self, ChunkGround};
 use mork_core::movement::{
     ActorState, Ladders, Solids, heading_sin_cos, overlaps_solid, reach_columns, rests_on, stand,
 };
 use mork_core::protocol::{ActorWire, Deed, INCARNATIONS, LastDeed};
 use mork_core::world::block::{Facing, MorkBlockTable};
-use mork_core::world::coords::{MAX_Y, MIN_Y, SHIFT};
+use mork_core::world::chunk::{Blocks, air};
+use mork_core::world::coords::{EDGE, MAX_CHUNK_XZ, MAX_Y, MIN_Y, SHIFT, VOXEL_METRES, VOXELS_PER_METRE};
+use mork_core::world::ground::{chunk_ground_from, chunk_nodes, generate_map_chunk};
 use mork_core::world::light::{MAX_BODY_VOXELS, NO_TOP};
+use mork_core::world::map::{Square, square_of, square_of_voxel};
+use mork_core::world::plants::{ColumnPlants, PlantRemovalStore, PlantRules};
 use mork_core::world::store::ChunkStore;
-use mork_core::world::{ChunkPos, VoxelPos};
+use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use crate::mobs::yaw_from_radians;
+use crate::squares::{MOB_ASK_M, PLAYER_MARGIN_M};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Actor {
@@ -135,6 +143,11 @@ impl ActorTable {
         self.now = tick;
     }
 
+    /// Whether the slot at `index`, which holds no actor, is not held back.
+    fn released(&self, index: usize) -> bool {
+        self.generations[index] == 0 || self.now > self.last_held[index]
+    }
+
     /// The first slot that holds no actor and is not held back, or why there is none.
     pub(crate) fn vacancy(&self) -> Result<usize, NoSlot> {
         let mut held = false;
@@ -142,12 +155,17 @@ impl ActorTable {
             if slot.is_some() {
                 continue;
             }
-            if self.generations[index] == 0 || self.now > self.last_held[index] {
+            if self.released(index) {
                 return Ok(index);
             }
             held = true;
         }
         Err(if held { NoSlot::Held } else { NoSlot::Full })
+    }
+
+    /// How many slots hold no actor and are not held back.
+    pub(crate) fn free_now(&self) -> usize {
+        self.slots.iter().enumerate().filter(|&(index, slot)| slot.is_none() && self.released(index)).count()
     }
 
     /// Puts `actor` in the first slot free of its hold and returns its handle, or why it cannot.
@@ -377,6 +395,483 @@ pub(crate) fn rejoin_state(
     })
 }
 
+/// The voxel columns a body of the widest kind reaches past its own.
+const MAX_REACH_COLUMNS: usize = MAX_BODY_VOXELS / 2;
+/// The most voxel columns either side of its own that any search for a place tries: what clears a pillar as wide
+/// as the widest body ([`search_columns_faceted`]), and no plant's pad is wider ([`mob_search`]).
+const MAX_SEARCH_COLUMNS: usize = 2 * MAX_REACH_COLUMNS + 1;
+const _: () = assert!(MAX_REACH_COLUMNS + ((facets::R_PLANT_MAX / facets::VOXEL) as usize) < MAX_SEARCH_COLUMNS);
+
+/// The most chunks that `voxels` voxel columns in a row lie in.
+const fn chunks_touched(voxels: usize) -> usize {
+    (voxels + EDGE - 2) / EDGE + 1
+}
+
+/// The chunk columns, along x and along z, that one search for a place may read: every voxel column it tries, which
+/// lie along x, with the body's reach and one voxel more either side of each ([`ground_columns`]).
+const SEARCH_CHUNKS: [usize; 2] = [
+    chunks_touched(2 * (MAX_SEARCH_COLUMNS + MAX_REACH_COLUMNS + 1) + 1),
+    chunks_touched(2 * (MAX_REACH_COLUMNS + 1) + 1),
+];
+const WORLD_CHUNKS_HIGH: usize = ((MAX_Y - MIN_Y) >> SHIFT) as usize;
+/// The chunks a placement's room holds: those of a search's columns over the world's height.
+const ROOM_CHUNKS: usize = SEARCH_CHUNKS[0] * SEARCH_CHUNKS[1] * WORLD_CHUNKS_HIGH;
+/// A rejoin's first look, three chunks each way, fits too.
+const _: () = assert!(3 * 3 * 3 <= ROOM_CHUNKS);
+
+/// The room a placement on faceted ground works in, set aside once: the sim lends it to each in turn, so that
+/// standing a player or a mob allocates nothing (D-PSG42SGCEEZ762OS).
+pub(crate) struct PlacingRoom {
+    /// Where a chunk's blocks are made or copied, for its ground to be taken from.
+    blocks: RefCell<Box<Blocks>>,
+    /// The ground of the chunks of the box from `low`, `size` chunks each way, by their places in it, each made when
+    /// first asked for.
+    slots: Box<[OnceCell<ChunkGround>]>,
+    low: ChunkPos,
+    size: [usize; 3],
+}
+
+impl PlacingRoom {
+    pub(crate) fn new() -> Self {
+        Self {
+            blocks: RefCell::new(air()),
+            slots: iter::repeat_with(OnceCell::new).take(ROOM_CHUNKS).collect(),
+            low: ChunkPos::new(0, 0, 0),
+            size: [0; 3],
+        }
+    }
+
+    /// The bytes `new` takes from the heap.
+    pub(crate) const fn bytes() -> usize {
+        size_of::<Blocks>() + ROOM_CHUNKS * size_of::<OnceCell<ChunkGround>>()
+    }
+
+    /// Lets the ground held go, and takes the box of chunks from `low` to `high`, both held.
+    fn open(&mut self, low: ChunkPos, high: ChunkPos) {
+        let held = self.size.iter().product();
+        self.slots[..held].iter_mut().for_each(|slot| *slot = OnceCell::new());
+        self.low = low;
+        self.size = [high.x - low.x, high.y - low.y, high.z - low.z]
+            .map(|past| usize::try_from(past + 1).expect("a box's high is not below its low"));
+        assert!(self.size.iter().product::<usize>() <= ROOM_CHUNKS, "a search reads past the room set aside for it");
+    }
+
+    /// The slot of the chunk at `at`, or none where the box does not hold it.
+    fn slot(&self, at: ChunkPos) -> Option<&OnceCell<ChunkGround>> {
+        let within = |v: i32, low: i32, size: usize| usize::try_from(v.checked_sub(low)?).ok().filter(|&n| n < size);
+        let [wide, high, deep] = self.size;
+        let x = within(at.x, self.low.x, wide)?;
+        let y = within(at.y, self.low.y, high)?;
+        let z = within(at.z, self.low.z, deep)?;
+        Some(&self.slots[x + wide * (z + deep * y)])
+    }
+}
+
+/// On-demand [`facets::Ground`] + [`Ladders`] view over [`ChunkStore`] for discrete spawn and
+/// rejoin placement on faceted worlds, its chunks held in a [`PlacingRoom`].
+struct StoreFacetGround<'a> {
+    world: &'a ChunkStore,
+    table: &'a MorkBlockTable,
+    plants: Option<&'a PlantRules>,
+    removals: Option<&'a PlantRemovalStore>,
+    room: &'a PlacingRoom,
+    /// The chunks looked at now, from the first to the second: the ground is held within them alone.
+    looked: (ChunkPos, ChunkPos),
+}
+
+impl<'a> StoreFacetGround<'a> {
+    /// A view that may look anywhere in the box of chunks from `low` to `high`, and looks at all of it until
+    /// [`Self::look`] says less.
+    fn new(
+        room: &'a mut PlacingRoom,
+        (low, high): (ChunkPos, ChunkPos),
+        world: &'a ChunkStore,
+        table: &'a MorkBlockTable,
+        plants: Option<&'a PlantRules>,
+        removals: Option<&'a PlantRemovalStore>,
+    ) -> Self {
+        room.open(low, high);
+        Self { world, table, plants, removals, room, looked: (low, high) }
+    }
+
+    /// Looks at the chunks from `low` to `high`, within the box the view was made for.
+    fn look(&mut self, low: ChunkPos, high: ChunkPos) {
+        self.looked = (low, high);
+    }
+
+    /// The ground of the chunk at `pos` as the store has it now, or none where its square is not there.
+    fn make(&self, pos: ChunkPos) -> Option<ChunkGround> {
+        let wg = self.world.worldgen();
+        let sq = square_of(pos);
+        self.world.with_square(sq, |map, built, seed| {
+            let mut blocks = self.room.blocks.borrow_mut();
+            let edited = self.world.copy_edited(pos, &mut blocks).is_some();
+            if edited {
+                let nodes = chunk_nodes(map, built, seed, pos);
+                return chunk_ground_from(nodes, &blocks, self.table);
+            }
+            if built.has_building_in_chunk(pos) {
+                generate_map_chunk(wg, self.table, map, built, seed, pos, &mut blocks)
+            } else {
+                ChunkGround::new(chunk_nodes(map, built, seed, pos))
+            }
+        })
+    }
+}
+
+impl facets::Ground for StoreFacetGround<'_> {
+    fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
+        let (low, high) = self.looked;
+        let looked =
+            (low.x..=high.x).contains(&at.x) && (low.y..=high.y).contains(&at.y) && (low.z..=high.z).contains(&at.z);
+        if !looked || !at.in_world() || !self.world.on_new_ground() {
+            return None;
+        }
+        let slot = self.room.slot(at)?;
+        if let Some(ground) = slot.get() {
+            return Some(ground);
+        }
+        // With no square the chunk is not loaded, so nobody is stood there; the slot stays empty.
+        let ground = self.make(at)?;
+        Some(slot.get_or_init(|| ground))
+    }
+
+    fn plant_rules(&self) -> Option<&PlantRules> {
+        self.plants
+    }
+
+    fn plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+        if !at.in_chunk_world() {
+            return Some(ColumnPlants::EMPTY);
+        }
+        let (true, Some(rules)) = (self.world.on_new_ground(), self.plants) else {
+            return Some(ColumnPlants::EMPTY);
+        };
+        let mask = self.removals.map_or(0, |r| r.mask(at));
+        let sq = square_of(at.key());
+        self.world.with_square(sq, |map, built, seed| ColumnPlants::of(map, rules, built, seed, at, mask))
+    }
+}
+
+impl Ladders for StoreFacetGround<'_> {
+    fn ladder(&self, [x, y, z]: [i32; 3]) -> Option<Facing> {
+        (MIN_Y..MAX_Y)
+            .contains(&y)
+            .then(|| self.table.ladder(self.world.voxel(VoxelPos::new(x, y, z)).block()))
+            .flatten()
+    }
+}
+
+/// The voxel columns whose ground a placement makes for places at the columns from `west` to `east` and from
+/// `north` to `south`: the body's `reach_cols` past them, and one more. Their first and last along x and z.
+fn ground_columns(reach_cols: i32, [west, north]: [i32; 2], [east, south]: [i32; 2]) -> ([i32; 2], [i32; 2]) {
+    let past = reach_cols + 1;
+    ([west.saturating_sub(past), north.saturating_sub(past)], [east.saturating_add(past), south.saturating_add(past)])
+}
+
+/// The squares of the map that [`spawn_state_at_faceted`] may read for these arguments; None where the search
+/// would leave the world. All that the whole search may read, whichever column the body then stands in: else
+/// whether a place is refused would hang on which column happens to be clear.
+fn search_squares(
+    x: i32,
+    z: i32,
+    search: i32,
+    reach: &facets::Reach,
+    plants: bool,
+) -> Option<impl Iterator<Item = Square>> {
+    let reach_cols = facets::reach_columns(reach.habitus());
+    let (west, east) = (x.saturating_sub(search), x.saturating_add(search));
+    for cx in (west.saturating_sub(reach_cols) >> SHIFT)..=(east.saturating_add(reach_cols) >> SHIFT) {
+        for cz in (z.saturating_sub(reach_cols) >> SHIFT)..=(z.saturating_add(reach_cols) >> SHIFT) {
+            if !ChunkPos::new(cx, 0, cz).in_world() {
+                return None;
+            }
+        }
+    }
+    // The plants are read past the body's columns by their own reach, and the ground past that by its one.
+    let plant_reach = if plants { facets::R_PLANT_MAX / facets::VOXEL } else { 0 };
+    let (low, high) = ground_columns(reach_cols + plant_reach, [west, z], [east, z]);
+    // No chunk past the world is made or has plants, so a square that holds none of the world's is not read.
+    let edge = i32::try_from(MAX_CHUNK_XZ).expect("the world's chunks are numbered in i32");
+    let held = |v: i32| v.clamp(-edge << SHIFT, (edge << SHIFT) + (1 << SHIFT) - 1);
+    let [low, high] = [low, high].map(|[x, z]| square_of_voxel(held(x), held(z)));
+    Some((low[0]..=high[0]).flat_map(move |sx| (low[1]..=high[1]).map(move |sz| [sx, sz])))
+}
+
+/// The voxel columns either side of its own that a mob's place is looked for in.
+pub(crate) fn mob_search(reach: &facets::Reach, plants: bool) -> i32 {
+    let search = search_columns_faceted(0, reach.habitus());
+    if plants {
+        search.max(facets::reach_columns(reach.habitus()) + facets::R_PLANT_MAX / facets::VOXEL + 1)
+    } else {
+        search
+    }
+}
+
+/// Whether every square that looking for a mob's place at (`x`, `z`) may read is there, to its last column
+/// ([`search_squares`]): the refusal is by where the place is, never by which column would have been clear. A
+/// search that would leave the world finds no place, and says so itself.
+pub(crate) fn mob_squares_there(x: i32, z: i32, reach: &facets::Reach, world: &ChunkStore, plants: bool) -> bool {
+    search_squares(x, z, mob_search(reach, plants), reach, plants)
+        .is_none_or(|mut squares| squares.all(|square| world.square_there(square)))
+}
+
+/// A placement's reads lie within these voxels of the place it is asked for, along each axis: its search, the
+/// body, the plants' pad and the chunk the ground is made in; a rejoin's first look is two chunks each way.
+const PLACEMENT_READ_VOXELS: usize = 2 * MAX_BODY_VOXELS + 8 + 2 * EDGE;
+/// Those who come back are let in once the squares a player asks for round where they were left are there, and a
+/// mob's squares are made or asked for likewise. Every placement's reads lie within both.
+const _: () =
+    assert!(PLACEMENT_READ_VOXELS / (VOXELS_PER_METRE as usize) < MOB_ASK_M as usize && MOB_ASK_M < PLAYER_MARGIN_M);
+
+/// Stands an actor of `reach`'s kind at `(x, z)` on faceted ground, searching up to `search`
+/// columns either side along x.
+#[allow(clippy::too_many_arguments, reason = "discrete spawn parameters mirror spawn_state_at plus plant context")]
+pub(crate) fn spawn_state_at_faceted(
+    room: &mut PlacingRoom,
+    x: i32,
+    z: i32,
+    search: i32,
+    ground_kind: Ground,
+    reach: &facets::Reach,
+    world: &ChunkStore,
+    table: &MorkBlockTable,
+    plants: Option<&PlantRules>,
+    removals: Option<&PlantRemovalStore>,
+) -> (Option<ActorState>, SearchTally) {
+    // Who asks for the search has seen to its squares.
+    if search_squares(x, z, search, reach, plants.is_some()).is_none() {
+        return (None, SearchTally::default());
+    }
+    let habitus = reach.habitus();
+    let reach_cols = facets::reach_columns(habitus);
+    #[allow(clippy::cast_possible_truncation, reason = "actor height is a handful of voxels")]
+    let body_voxels = (habitus.height / VOXEL_METRES).ceil() as i32 + 2;
+    let plant_head_voxels = plants.map_or(0, |rules| {
+        let max_mm = rules.kinds.iter().filter(|k| k.flat_top()).map(|k| k.height_mm).max().unwrap_or(0);
+        let voxels = u32::try_from(max_mm.max(0)).unwrap_or(0).div_ceil(500);
+        i32::try_from(voxels).unwrap_or(0)
+    });
+    let solid = |block| table.solid(block);
+    let mut cells = facets::Cells::new(reach.limit());
+    // The chunks of every column the search may try, over the world's height.
+    let ([west, north], [east, south]) =
+        ground_columns(reach_cols, [x.saturating_sub(search), z], [x.saturating_add(search), z]);
+    let searched = (
+        ChunkPos::new(west >> SHIFT, MIN_Y >> SHIFT, north >> SHIFT),
+        ChunkPos::new(east >> SHIFT, (MAX_Y - 1) >> SHIFT, south >> SHIFT),
+    );
+    let mut store_ground = StoreFacetGround::new(room, searched, world, table, plants, removals);
+    let mut tally = SearchTally::default();
+    let mut state = None;
+    for along in iter::once(0).chain((1..=search).flat_map(|d| [d, -d])) {
+        tally.places_tried += 1;
+        let col_x = x + along;
+        let mut min_seed = MAX_Y;
+        let mut max_top = MIN_Y;
+        for vz in (z - reach_cols)..=(z + reach_cols) {
+            for vx in (col_x - reach_cols)..=(col_x + reach_cols) {
+                let seed_top = world.seed_top(vx, vz, solid);
+                let top = world.topmost_below_seeded(VoxelPos::new(vx, MAX_Y, vz), seed_top, solid);
+                if seed_top != NO_TOP {
+                    min_seed = min_seed.min(seed_top);
+                }
+                if top != NO_TOP {
+                    max_top = max_top.max(top);
+                }
+                tally.steps += 1;
+            }
+        }
+        let y_end = (max_top.saturating_add(2 + body_voxels + plant_head_voxels)).min(MAX_Y);
+        let seed_start = if min_seed < MAX_Y { (min_seed - 2).max(MIN_Y) } else { MIN_Y };
+        let try_range = |store_ground: &mut StoreFacetGround<'_>, cells: &mut facets::Cells, y_start: i32| {
+            let ([west, north], [east, south]) = ground_columns(reach_cols, [col_x, z], [col_x, z]);
+            let low = ChunkPos::new(west >> SHIFT, (y_start - 1).max(MIN_Y) >> SHIFT, north >> SHIFT);
+            let high = ChunkPos::new(east >> SHIFT, (y_end + 1).min(MAX_Y - 1) >> SHIFT, south >> SHIFT);
+            store_ground.look(low, high);
+            facets::stand(cells, reach, col_x, z, y_start..y_end, store_ground)
+        };
+        let found = try_range(&mut store_ground, &mut cells, seed_start).or_else(|| {
+            (ground_kind == Ground::Whole && seed_start > MIN_Y)
+                .then(|| try_range(&mut store_ground, &mut cells, MIN_Y))
+                .flatten()
+        });
+        if let Some(found) = found {
+            state = Some(found);
+            break;
+        }
+    }
+    (state, tally)
+}
+
+/// Faceted-ground equivalent of [`spawn_mob_state`].
+#[allow(clippy::too_many_arguments, reason = "discrete spawn parameters mirror spawn_state_at_faceted")]
+pub(crate) fn spawn_mob_state_faceted(
+    room: &mut PlacingRoom,
+    x: i32,
+    z: i32,
+    heading_deg: f32,
+    reach: &facets::Reach,
+    world: &ChunkStore,
+    table: &MorkBlockTable,
+    plants: Option<&PlantRules>,
+    removals: Option<&PlantRemovalStore>,
+) -> (Option<ActorState>, SearchTally) {
+    let search = mob_search(reach, plants.is_some());
+    let (mut state, tally) =
+        spawn_state_at_faceted(room, x, z, search, Ground::Seed, reach, world, table, plants, removals);
+    if let Some(ref mut s) = state {
+        s.yaw = yaw_from_radians(heading_deg.to_radians());
+    }
+    (state, tally)
+}
+
+/// Whether an actor of `habitus` at `position` overlaps any standing (unremoved) plant cylinder.
+/// Uses the exact same integer circle-vs-cylinder rule as `facets::Cells::overlaps_actor` without
+/// inspecting terrain blocks, so saved mobs inside placed blocks or mid-air stay untouched.
+fn overlaps_standing_plant(
+    habitus: &MorkHabitus,
+    position: &MorkPosition,
+    world: &ChunkStore,
+    plants: Option<&PlantRules>,
+    removals: Option<&PlantRemovalStore>,
+) -> bool {
+    let (true, Some(rules)) = (world.on_new_ground(), plants) else {
+        return false;
+    };
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "chunk edge is 16 voxels")]
+    let chunk_u: i32 = mork_core::world::coords::EDGE as i32 * facets::VOXEL;
+    let body_box = facets::BodyBox::new(habitus.radius, habitus.height);
+    let radius = body_box.radius;
+    let body = body_box.at(facets::feet_of(position));
+    let bx = i32::midpoint(body.low[0], body.high[0]);
+    let bz = i32::midpoint(body.low[2], body.high[2]);
+    let x_first = body.low[0].saturating_sub(facets::R_PLANT_MAX).div_euclid(chunk_u);
+    let x_last = (body.high[0].saturating_add(facets::R_PLANT_MAX) - 1).div_euclid(chunk_u);
+    let z_first = body.low[2].saturating_sub(facets::R_PLANT_MAX).div_euclid(chunk_u);
+    let z_last = (body.high[2].saturating_add(facets::R_PLANT_MAX) - 1).div_euclid(chunk_u);
+    let ox = i64::from(position.chunk[0]) * i64::from(chunk_u);
+    let oy = i64::from(position.chunk[1]) * i64::from(chunk_u);
+    let oz = i64::from(position.chunk[2]) * i64::from(chunk_u);
+    for cz in z_first..=z_last {
+        for cx in x_first..=x_last {
+            let (Some(wx), Some(wz)) = (position.chunk[0].checked_add(cx), position.chunk[2].checked_add(cz)) else {
+                continue;
+            };
+            let col = ColumnPos::new(wx, wz);
+            if !col.in_chunk_world() {
+                continue;
+            }
+            let sq = square_of(col.key());
+            let mask = removals.map_or(0, |r| r.mask(col));
+            let col_plants =
+                world.with_square(sq, |map, built, seed| ColumnPlants::of(map, rules, built, seed, col, mask));
+            // With no square, what may stand there is taken to.
+            let Some(col_plants) = col_plants else { return true };
+            for (_, plant) in col_plants.iter(col) {
+                let kind = rules.kind(plant.kind);
+                let base_y = plant.base_y_units(kind) - oy;
+                let top_y = plant.top_y_units(kind) - oy;
+                if i64::from(body.low[1]) >= top_y || i64::from(body.high[1]) <= base_y {
+                    continue;
+                }
+                let [px, pz] = plant.centre_units();
+                let dx = i128::from(bx) - i128::from(px - ox);
+                let dz = i128::from(bz) - i128::from(pz - oz);
+                let sum = i128::from(radius) + i128::from(kind.radius_units());
+                if dx * dx + dz * dz < sum * sum {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Restores a saved mob's state on faceted ground (`DESIGN-obstacles.md` §2 case 4): removal masks
+/// are already loaded before this runs, so a mob whose saved place overlaps a still-standing plant
+/// is relocated to a clear standing spot before registration while any other saved mob keeps its
+/// exact saved position and clamped velocity.
+pub(crate) fn restore_mob_state_faceted(
+    room: &mut PlacingRoom,
+    saved: ActorState,
+    reach: &facets::Reach,
+    world: &ChunkStore,
+    table: &MorkBlockTable,
+    plants: Option<&PlantRules>,
+    removals: Option<&PlantRemovalStore>,
+) -> ActorState {
+    let habitus = reach.habitus();
+    let velocity = facets::held_to_speeds(habitus, saved.velocity);
+    if !overlaps_standing_plant(habitus, &saved.position, world, plants, removals) {
+        return ActorState { velocity, ..saved };
+    }
+    let search = search_columns_faceted(0, habitus)
+        .max(facets::reach_columns(habitus) + facets::R_PLANT_MAX / facets::VOXEL + 1);
+    let [vx, _, vz] = saved.position.voxel();
+    let found = iter::once(0).chain((1..=search).flat_map(|d| [d, -d])).find_map(|dz| {
+        let z = vz.saturating_add(dz);
+        spawn_state_at_faceted(room, vx, z, search, Ground::Whole, reach, world, table, plants, removals).0
+    });
+    found.map_or(ActorState { velocity, ..saved }, |stood| ActorState { yaw: saved.yaw, pitch: saved.pitch, ..stood })
+}
+
+/// Faceted-ground equivalent of [`spawn_state`].
+#[allow(clippy::too_many_arguments, reason = "discrete spawn parameters mirror spawn_state_at_faceted")]
+pub(crate) fn spawn_state_faceted(
+    room: &mut PlacingRoom,
+    players: &ServerPlayersContent,
+    reach: &facets::Reach,
+    seat: usize,
+    world: &ChunkStore,
+    table: &MorkBlockTable,
+    plants: Option<&PlantRules>,
+    removals: Option<&PlantRemovalStore>,
+) -> Option<ActorState> {
+    let seat = i32::try_from(seat).expect("content bounds the seats");
+    let (x, z) = (players.spawn_x + seat * players.spawn_spacing_voxels, players.spawn_z);
+    let search = search_columns_faceted(players.spawn_spacing_voxels, reach.habitus());
+    spawn_state_at_faceted(room, x, z, search, Ground::Seed, reach, world, table, plants, removals).0
+}
+
+/// Faceted-ground equivalent of [`rejoin_state`].
+pub(crate) fn rejoin_state_faceted(
+    room: &mut PlacingRoom,
+    left: ActorState,
+    reach: &facets::Reach,
+    world: &ChunkStore,
+    table: &MorkBlockTable,
+    plants: Option<&PlantRules>,
+    removals: Option<&PlantRemovalStore>,
+) -> ActorState {
+    let left = left.unattached();
+    let habitus = reach.habitus();
+    let mut cells = facets::Cells::new(reach.limit());
+    let [cx, cy, cz] = left.position.chunk;
+    let round = (ChunkPos::new(cx - 1, cy - 1, cz - 1), ChunkPos::new(cx + 1, cy + 1, cz + 1));
+    let store_ground = StoreFacetGround::new(room, round, world, table, plants, removals);
+    if !facets::overlaps_solid(&mut cells, habitus, &left.position, &store_ground) {
+        return ActorState { grounded: facets::rests(&mut cells, reach, &left.position, &store_ground), ..left };
+    }
+    let search = search_columns_faceted(0, habitus).max(if plants.is_some() {
+        facets::reach_columns(habitus) + facets::R_PLANT_MAX / facets::VOXEL + 1
+    } else {
+        0
+    });
+    let [x, _, z] = left.position.voxel();
+    let found = iter::once(0).chain((1..=search).flat_map(|d| [d, -d])).find_map(|dz| {
+        let z = z.saturating_add(dz);
+        spawn_state_at_faceted(room, x, z, search, Ground::Whole, reach, world, table, plants, removals).0
+    });
+    found.map_or(left, |stood| ActorState { yaw: left.yaw, pitch: left.pitch, ..stood })
+}
+
+fn search_columns_faceted(spacing_voxels: i32, habitus: &MorkHabitus) -> i32 {
+    let clear = 2 * facets::reach_columns(habitus) + 1;
+    let short_of_half = spacing_voxels.unsigned_abs().saturating_sub(1) / 2;
+    if spacing_voxels == 0 { clear } else { clear.min(i32::try_from(short_of_half).expect("half an i32 fits")) }
+}
+
 /// How many voxel columns either side of a seat's own its spawn may stand in, when its own has no
 /// room: as far as gets the box clear of a pillar as wide as the box over its own column, its reach
 /// either side and one more, so that a build of that width does not wall a seat in; and no farther
@@ -566,12 +1061,14 @@ mod tests {
     use mork_core::movement::{MorkMovementMode, MoveInput, SKIN, step, step_seconds};
     use mork_core::world::block::{AIR, Facing, MorkBlockId};
     use mork_core::world::coords::VOXEL_METRES;
-    use mork_core::world::store::generated_chunk;
-    use mork_core::world::voxel::RampMode;
+    use mork_core::world::store::{SavedChunk, generated_chunk};
+    use mork_core::world::voxel::{RampMode, Voxel};
     use mork_core::world::worldgen::surface_height;
 
     use super::*;
     use crate::block::{test_block, test_options, test_shared, test_worldgen};
+    use mork_core::world::ground::TestSquares;
+    use mork_core::world::plants::Plant;
 
     /// A player `x` m along from the origin.
     fn walker(x: f32) -> Actor {
@@ -990,7 +1487,7 @@ mod tests {
         };
         let (options, table) = (test_options(|_| {}), test_shared().table());
         let habitus = options.habitus_table.player();
-        let world = ChunkStore::new(7, *test_worldgen(), table.kinds, 1);
+        let world = ChunkStore::new(7, *test_worldgen(), &table, 1);
         for (seat, x) in [(0, 10), (1, 50), (2, 90)] {
             let state = spawn_state(&players, habitus, seat, &world, &table).expect("room on the ground");
             let [vx, _, vz] = state.position.voxel();
@@ -1009,7 +1506,7 @@ mod tests {
     fn edited(edits: impl Iterator<Item = (VoxelPos, MorkBlockId)>) -> (crate::ServerOptions, ChunkStore) {
         let options = test_options(|_| {});
         let (seed, table) = (options.content.world.terrain_seed, test_shared().table());
-        let mut world = ChunkStore::new(seed, *test_worldgen(), table.kinds, 512);
+        let mut world = ChunkStore::new(seed, *test_worldgen(), &table, 512);
         for (at, block) in edits {
             world
                 .edit(at, block, RampMode::Default, |blocks| {
@@ -1023,8 +1520,7 @@ mod tests {
     /// Pillars from the ground to the world's last voxel in `columns`, as a griefer builds them.
     fn pillars(columns: impl Iterator<Item = (i32, i32)>) -> (crate::ServerOptions, ChunkStore) {
         let table = test_shared().table();
-        let unbuilt =
-            ChunkStore::new(test_options(|_| {}).content.world.terrain_seed, *test_worldgen(), table.kinds, 1);
+        let unbuilt = ChunkStore::new(test_options(|_| {}).content.world.terrain_seed, *test_worldgen(), &table, 1);
         let columns: Vec<_> = columns.collect();
         built(columns.into_iter().flat_map(move |(x, z)| {
             let ground = unbuilt.topmost_below(VoxelPos::new(x, MAX_Y, z), |block| table.solid(block));
@@ -1048,7 +1544,7 @@ mod tests {
             search_columns(players.spawn_spacing_voxels, habitus) >= clear,
             "the test set's seats search past a box"
         );
-        let unbuilt = ChunkStore::new(options.content.world.terrain_seed, *test_worldgen(), table.kinds, 1);
+        let unbuilt = ChunkStore::new(options.content.world.terrain_seed, *test_worldgen(), &table, 1);
         let open = |x| {
             let row = ServerPlayersContent { spawn_x: x, spawn_spacing_voxels: 0, ..*players };
             spawn_state(&row, habitus, 0, &unbuilt, &table).expect("room on the open ground")
@@ -1105,7 +1601,7 @@ mod tests {
         let options = test_options(|_| {});
         let (players, habitus, table) =
             (&options.content.players, options.habitus_table.player(), test_shared().table());
-        let unbuilt = ChunkStore::new(options.content.world.terrain_seed, *test_worldgen(), table.kinds, 1);
+        let unbuilt = ChunkStore::new(options.content.world.terrain_seed, *test_worldgen(), &table, 1);
         let open = spawn_state(players, habitus, 0, &unbuilt, &table).expect("room on the ground");
         let roof = covered(habitus, players.spawn_x, players.spawn_z).map(|(x, z)| VoxelPos::new(x, MAX_Y - 2, z));
         let (_, world) = built(roof);
@@ -1120,7 +1616,7 @@ mod tests {
         let options = test_options(|_| {});
         let (players, habitus, table) =
             (&options.content.players, options.habitus_table.player(), test_shared().table());
-        let unbuilt = ChunkStore::new(options.content.world.terrain_seed, *test_worldgen(), table.kinds, 1);
+        let unbuilt = ChunkStore::new(options.content.world.terrain_seed, *test_worldgen(), &table, 1);
         let ground = spawn_state(players, habitus, 0, &unbuilt, &table).expect("room on the ground");
         for left in [
             ActorState { grab_pending: true, ..ground },
@@ -1140,7 +1636,7 @@ mod tests {
         let options = test_options(|_| {});
         let (players, habitus, table) =
             (&options.content.players, options.habitus_table.player(), test_shared().table());
-        let unbuilt = ChunkStore::new(options.content.world.terrain_seed, *test_worldgen(), table.kinds, 1);
+        let unbuilt = ChunkStore::new(options.content.world.terrain_seed, *test_worldgen(), &table, 1);
         let ground = spawn_state(players, habitus, 0, &unbuilt, &table).expect("room on the ground");
         let left = ActorState { yaw: 1234, mode: MorkMovementMode::FlyThrough, ..ground };
         assert_eq!(rejoin_state(left, habitus, &unbuilt, &table), left, "outside blocks, as it left");
@@ -1199,7 +1695,7 @@ mod tests {
         let options = test_options(|_| {});
         let (players, habitus, table) =
             (&options.content.players, options.habitus_table.player(), test_shared().table());
-        let unbuilt = ChunkStore::new(options.content.world.terrain_seed, *test_worldgen(), table.kinds, 1);
+        let unbuilt = ChunkStore::new(options.content.world.terrain_seed, *test_worldgen(), &table, 1);
         let ground = spawn_state(players, habitus, 0, &unbuilt, &table).expect("room on the ground");
         let [x, feet, z] = ground.position.voxel();
         #[allow(clippy::cast_possible_truncation)] // a body is a few voxels tall
@@ -1237,7 +1733,7 @@ mod tests {
         let players = &options.content.players;
         let table = test_shared().table();
         let seed = options.content.world.terrain_seed;
-        let world = ChunkStore::new(seed, *test_worldgen(), table.kinds, 1);
+        let world = ChunkStore::new(seed, *test_worldgen(), &table, 1);
         let seats = i32::try_from(options.content.capacity.players).expect("a few seats");
         let columns = [players.spawn_spacing_voxels, 2, 4]
             .into_iter()
@@ -1273,7 +1769,7 @@ mod tests {
 
         // Every voxel column of the search window carries solid layers from MAX_Y - 1 down to its
         // seed top, spaced by `tall` so no gap leaves `tall` voxels of headroom.
-        let mut world = ChunkStore::new(seed, *test_worldgen(), table.kinds, 4096);
+        let mut world = ChunkStore::new(seed, *test_worldgen(), &table, 4096);
         for cz in (z - reach)..=(z + reach) {
             for cx in (x - search - reach)..=(x + search + reach) {
                 let st = world.seed_top(cx, cz, |b| table.solid(b));
@@ -1333,7 +1829,7 @@ mod tests {
         let ServerLocal { server: content, .. } = ServerLocal::load(&folder, &shared).expect("the base set loads");
         let (table, worldgen, habitus_table) = (shared.table(), shared.worldgen(), shared.actors().habitus_table());
         let seed = content.world.terrain_seed;
-        let world = ChunkStore::new(seed, worldgen, table.kinds, 1);
+        let world = ChunkStore::new(seed, worldgen, &table, 1);
         let players = &content.players;
         println!(
             "seed {seed}, spawn ({}, {}), spacing {}",
@@ -1357,5 +1853,284 @@ mod tests {
             let higher = f64::from(feet - landed) / voxels_per_metre;
             println!("{seat:4} {x:6} {surface:8} {landed:7} {feet:7} {higher:10.1}");
         }
+    }
+
+    /// The square of column (`x`, `z`) and the eight round it: all that a placement there may read.
+    fn squares_around(x: i32, z: i32) -> Vec<Square> {
+        let [sx, sz] = square_of_voxel(x, z);
+        (sz - 1..=sz + 1).flat_map(|z| (sx - 1..=sx + 1).map(move |x| [x, z])).collect()
+    }
+
+    /// The widest body, at a chunk's corner and half a chunk along from it, comes back to find itself in solid ground
+    /// reaching to the world's top: the search falls back on the whole height, and the only room is at the far end of
+    /// its columns, in a cave. The same room, used before the ground was filled, holds none of what it held.
+    #[test]
+    fn faceted_rejoin_of_the_widest_body_searches_the_whole_height_and_every_column() {
+        let folder = mork_test_support::content::compiled("new-ground");
+        let shared = SharedContent::load(&folder).expect("new-ground shared loads");
+        let ServerLocal { server: content, .. } = ServerLocal::load(&folder, &shared).expect("new-ground server loads");
+        let table = shared.table();
+        let worldgen = shared.worldgen();
+        let map = std::sync::Arc::new(shared.map().expect("new-ground has a map"));
+        let widest = MorkHabitus { radius: MAX_BODY_METRES / 2.0, ..*shared.actors().habitus_table().player() };
+        let reach = facets::Reach::of(&widest, content.tick_hz, facets::Limit::FIFTY_DEGREES);
+        assert_eq!(usize::try_from(facets::reach_columns(&widest)), Ok(MAX_REACH_COLUMNS));
+        let search = search_columns_faceted(0, &widest);
+        assert_eq!(usize::try_from(search), Ok(MAX_SEARCH_COLUMNS));
+        let past = search + facets::reach_columns(&widest) + 1;
+        let edge = i32::try_from(EDGE).expect("a chunk is a handful of voxels");
+        let mut room = PlacingRoom::new();
+        // The spawn's chunk corner, and half a chunk along x from it, from which the columns tried lie in three
+        // chunks along x and two along z: as many as a search can reach.
+        let [cx, cz] = [content.players.spawn_x, content.players.spawn_z].map(|v| v.div_euclid(edge) * edge);
+        for [x, z] in [[cx, cz], [cx + edge / 2, cz]] {
+            let squares = TestSquares::new(std::sync::Arc::clone(&map), content.world.terrain_seed);
+            let mut store = ChunkStore::new(content.world.terrain_seed, worldgen, &table, 700);
+            squares.attach(&mut store, &squares_around(x, z));
+            let ground = store.topmost_below(VoxelPos::new(x, MAX_Y - 1, z), |block| table.solid(block));
+            // The floor of a chunk well below the ground, where the cave is.
+            let floor = (ground >> SHIFT) * edge - 2 * edge;
+            let mut position = MorkPosition { chunk: [x >> SHIFT, floor >> SHIFT, z >> SHIFT], offset: [0.0; 3] };
+            #[allow(clippy::cast_precision_loss, reason = "within a chunk")]
+            {
+                position.offset = [(x & (edge - 1)) as f32, 0.0, (z & (edge - 1)) as f32].map(|v| v * VOXEL_METRES);
+            }
+            let left = ActorState { position, ..ActorState::default() };
+            rejoin_state_faceted(&mut room, left, &reach, &store, &table, None, None);
+
+            let filled = Voxel::new(worldgen.slab, RampMode::Off).expect("a slab fits a voxel word");
+            let dug = Voxel::new(AIR, RampMode::Off).expect("air fits a voxel word");
+            // Open where the body stands `search` columns back along x, and nowhere it fits in a column tried before.
+            let cave_x = x - search - facets::reach_columns(&widest)..=x - search + facets::reach_columns(&widest);
+            let cave_z = z - facets::reach_columns(&widest)..=z + facets::reach_columns(&widest);
+            for chunk_y in (floor >> SHIFT) - 1..MAX_Y >> SHIFT {
+                for chunk_z in (z - past) >> SHIFT..=(z + past) >> SHIFT {
+                    for chunk_x in (x - past) >> SHIFT..=(x + past) >> SHIFT {
+                        let mut saved = SavedChunk::empty();
+                        saved.pos = ChunkPos::new(chunk_x, chunk_y, chunk_z);
+                        saved.version = 1;
+                        saved.blocks.fill(filled);
+                        let [ox, oy, oz] = [chunk_x, chunk_y, chunk_z].map(|c| c * edge);
+                        for wy in oy.max(floor)..(oy + edge).min(floor + edge) {
+                            for wz in oz.max(*cave_z.start())..(oz + edge).min(cave_z.end() + 1) {
+                                for wx in ox.max(*cave_x.start())..(ox + edge).min(cave_x.end() + 1) {
+                                    saved.blocks[VoxelPos::new(wx, wy, wz).index()] = dug;
+                                }
+                            }
+                        }
+                        store.restore(&saved).expect("room for the chunk");
+                    }
+                }
+            }
+            let back = rejoin_state_faceted(&mut room, left, &reach, &store, &table, None, None);
+            assert_eq!(back.position.voxel(), [x - search, floor, z], "from {x} {z}");
+            assert!(back.grounded);
+        }
+    }
+
+    /// The chunks each way round the one `state` stands in.
+    fn round(state: &ActorState) -> (ChunkPos, ChunkPos) {
+        let [x, y, z] = state.position.chunk;
+        (ChunkPos::new(x - 1, y - 1, z - 1), ChunkPos::new(x + 1, y + 1, z + 1))
+    }
+
+    /// A voxel column where a body of `radius` units, at its middle, would stand in the trunk of `tree` although the
+    /// body lies wholly past a seam of `col`, the chunk column that has the tree. None where the trunk reaches no body so.
+    fn body_across_the_seam(tree: &Plant, trunk: i32, col: ColumnPos, radius: i32) -> Option<[i32; 2]> {
+        let edge = i32::try_from(EDGE).expect("a chunk is a handful of voxels");
+        let first = [col.x * edge, col.z * edge];
+        let support = tree.support_voxel();
+        let voxels = (-3..=3).flat_map(|dz| (-3..=3).map(move |dx| [support.x + dx, support.z + dz]));
+        voxels.into_iter().find(|voxel| {
+            let past_the_seam = (0..2).any(|axis| {
+                let middle = facets::VOXEL * (2 * (voxel[axis] - first[axis]) + 1) / 2;
+                middle + radius <= 0 || middle - radius >= edge * facets::VOXEL
+            });
+            past_the_seam && trunk_gap(tree, trunk, middle_of(*voxel), radius) < 0.0
+        })
+    }
+
+    /// The middle of a voxel column, in `facets` units.
+    fn middle_of([x, z]: [i32; 2]) -> [i64; 2] {
+        [x, z].map(|v| i64::from(v) * i64::from(facets::VOXEL) + i64::from(facets::VOXEL / 2))
+    }
+
+    /// The metres between the trunk of `tree`, `trunk` units in radius, and a body of `radius` units round `middle`; under
+    /// nothing when they overlap. Reckoned from the tree alone, as the spawn's own reading of the seam is what is tested.
+    fn trunk_gap(tree: &Plant, trunk: i32, middle: [i64; 2], radius: i32) -> f64 {
+        let centre = tree.centre_units();
+        let [dx, dz] = [0, 1].map(|axis| (middle[axis] - centre[axis]) as f64);
+        (dx.hypot(dz) - f64::from(trunk) - f64::from(radius)) / f64::from(facets::METRE)
+    }
+
+    /// `spawn_state_at_faceted` never spawns a player in a tree that belongs to the chunk column beside the one the player
+    /// would stand in: the trunk reaches over the seam, and the body does not, so only a look past the body finds it.
+    #[test]
+    fn faceted_spawn_never_stands_in_a_tree_across_a_seam() {
+        let folder = mork_test_support::content::compiled("new-ground");
+        let shared = SharedContent::load(&folder).expect("new-ground shared loads");
+        let ServerLocal { server: content, .. } = ServerLocal::load(&folder, &shared).expect("new-ground server loads");
+        let table = shared.table();
+        let worldgen = shared.worldgen();
+        let map = std::sync::Arc::new(shared.map().expect("new-ground has a map"));
+        let rules = shared.plants().expect("new-ground has plant rules");
+        let habitus_table = shared.actors().habitus_table();
+        let player_habitus = habitus_table.player();
+        let reach = facets::walks_on_facets("player", player_habitus, content.tick_hz, facets::Limit::FIFTY_DEGREES)
+            .expect("player walks on facets");
+        let seed = content.world.terrain_seed;
+
+        // First locate a real tree astride a column's seam in wooded hills, using separate probe squares. Few trunks reach
+        // so far past one, so the band is wide.
+        let radius = facets::BodyBox::new(player_habitus.radius, player_habitus.height).radius;
+        let probe_squares = TestSquares::new(std::sync::Arc::clone(&map), seed);
+        let mut found_tree: Option<(Plant, i32, [i32; 2])> = None;
+        'find: for cz in 8..128_i32 {
+            for cx in 8..128_i32 {
+                let col = ColumnPos::new(cx, cz);
+                let sq = square_of(col.key());
+                probe_squares.make(sq);
+                let plants =
+                    probe_squares.read(sq, |built| ColumnPlants::of(probe_squares.map(), &rules, built, seed, col, 0));
+                for (_, p) in plants.iter(col) {
+                    let kind = rules.kind(p.kind);
+                    if !kind.tree {
+                        continue;
+                    }
+                    if let Some(voxel) = body_across_the_seam(&p, kind.radius_units(), col, radius) {
+                        found_tree = Some((p, kind.radius_units(), voxel));
+                        break 'find;
+                    }
+                }
+            }
+        }
+        let (tree, trunk, [tx, tz]) = found_tree.expect("a tree in the search band stands across a column's seam");
+
+        // Other squares, made anew, and a store that reads them: spawn on the voxel column across the seam.
+        let mut store = ChunkStore::new(seed, worldgen, &table, 16);
+        TestSquares::new(map, seed).attach(&mut store, &squares_around(tx, tz));
+        let removals = PlantRemovalStore::new(0, 0);
+        let search = search_columns_faceted(0, player_habitus);
+        let mut room = PlacingRoom::new();
+        let mut spawn = |plants| {
+            let ground = Ground::Seed;
+            let (spawned, _) = spawn_state_at_faceted(
+                &mut room,
+                tx,
+                tz,
+                search,
+                ground,
+                &reach,
+                &store,
+                &table,
+                plants,
+                Some(&removals),
+            );
+            spawned.expect("room to stand")
+        };
+        let [x, _, z] = spawn(None).position.voxel();
+        assert_eq!([x, z], [tx, tz], "but for the tree the spawn stands there");
+        let state = spawn(Some(&rules));
+        assert!(state.grounded && state.position.is_valid());
+        let [x, _, z] = state.position.voxel();
+        let gap = trunk_gap(&tree, trunk, middle_of([x, z]), radius);
+        assert!(gap >= 0.0, "spawned {:.3} m into the trunk across the seam, at {:?}", -gap, state.position);
+
+        // Verify the spawned state does not overlap any terrain or standing plant.
+        let mut cells = facets::Cells::new(reach.limit());
+        let check_ground =
+            StoreFacetGround::new(&mut room, round(&state), &store, &table, Some(&rules), Some(&removals));
+        assert!(
+            !facets::overlaps_solid(&mut cells, player_habitus, &state.position, &check_ground),
+            "spawned player at {:?} must not overlap any tree or rock",
+            state.position
+        );
+        assert!(facets::rests(&mut cells, &reach, &state.position, &check_ground), "spawned player is borne");
+    }
+
+    /// B1 (`looks-woods-part1-fixes.md`): a player who left inside a tree trunk has no footing on
+    /// their saved voxel column and must be relocated beside the tree on rejoin (preserving yaw and
+    /// pitch), rather than falling back to the trapped position inside the trunk.
+    #[test]
+    fn faceted_rejoin_inside_tree_relocates_beside_trunk() {
+        const Q: i64 = mork_core::world::map::Q;
+        const CHUNK_Q: i64 = 16 * Q;
+
+        let folder = mork_test_support::content::compiled("new-ground");
+        let shared = SharedContent::load(&folder).expect("new-ground shared loads");
+        let ServerLocal { server: content, .. } = ServerLocal::load(&folder, &shared).expect("new-ground server loads");
+        let table = shared.table();
+        let worldgen = shared.worldgen();
+        let map = std::sync::Arc::new(shared.map().expect("new-ground has a map"));
+        let rules = shared.plants().expect("new-ground has plant rules");
+        let habitus_table = shared.actors().habitus_table();
+        let player_habitus = habitus_table.player();
+        let reach = facets::walks_on_facets("player", player_habitus, content.tick_hz, facets::Limit::FIFTY_DEGREES)
+            .expect("player walks on facets");
+        let seed = content.world.terrain_seed;
+
+        let probe_squares = TestSquares::new(std::sync::Arc::clone(&map), seed);
+        let mut found_tree: Option<([i64; 2], i64)> = None;
+        'find: for cz in 8..40_i32 {
+            for cx in 8..40_i32 {
+                let col = ColumnPos::new(cx, cz);
+                let sq = square_of(col.key());
+                probe_squares.make(sq);
+                let plants =
+                    probe_squares.read(sq, |built| ColumnPlants::of(probe_squares.map(), &rules, built, seed, col, 0));
+                for (_, p) in plants.iter(col) {
+                    if rules.kind(p.kind).tree {
+                        found_tree = Some((p.at, p.height));
+                        break 'find;
+                    }
+                }
+            }
+        }
+        let ([ax, az], ah) = found_tree.expect("new-ground map has at least one standing tree in search band");
+        let left_pos = MorkPosition {
+            chunk: [
+                i32::try_from(ax.div_euclid(CHUNK_Q)).expect("in world"),
+                i32::try_from(ah.div_euclid(CHUNK_Q)).expect("in world"),
+                i32::try_from(az.div_euclid(CHUNK_Q)).expect("in world"),
+            ],
+            offset: [
+                ax.rem_euclid(CHUNK_Q) as f32 / (2.0 * Q as f32),
+                ah.rem_euclid(CHUNK_Q) as f32 / (2.0 * Q as f32),
+                az.rem_euclid(CHUNK_Q) as f32 / (2.0 * Q as f32),
+            ],
+        };
+        assert!(left_pos.is_valid());
+
+        let mut store = ChunkStore::new(seed, worldgen, &table, 16);
+        let [x, _, z] = left_pos.voxel();
+        TestSquares::new(map, seed).attach(&mut store, &squares_around(x, z));
+        let removals = PlantRemovalStore::new(0, 0);
+
+        let left = ActorState { position: left_pos, yaw: 12_345, pitch: -678, grounded: true, ..ActorState::default() };
+        let mut cells = facets::Cells::new(reach.limit());
+        let mut room = PlacingRoom::new();
+        let check_ground =
+            StoreFacetGround::new(&mut room, round(&left), &store, &table, Some(&rules), Some(&removals));
+        assert!(
+            facets::overlaps_solid(&mut cells, player_habitus, &left.position, &check_ground),
+            "saved position must start inside the tree trunk"
+        );
+
+        let rejoined = rejoin_state_faceted(&mut room, left, &reach, &store, &table, Some(&rules), Some(&removals));
+        assert_ne!(rejoined.position, left.position, "rejoin must move player out of the tree trunk");
+        assert_eq!((rejoined.yaw, rejoined.pitch), (left.yaw, left.pitch), "rejoin preserves look");
+        assert!(rejoined.grounded && rejoined.position.is_valid());
+
+        let check_ground =
+            StoreFacetGround::new(&mut room, round(&rejoined), &store, &table, Some(&rules), Some(&removals));
+        assert!(
+            !facets::overlaps_solid(&mut cells, player_habitus, &rejoined.position, &check_ground),
+            "rejoined player at {:?} must stand clear of the tree",
+            rejoined.position
+        );
+        assert!(facets::rests(&mut cells, &reach, &rejoined.position, &check_ground), "rejoined player is borne");
+        let delta = left.position.to(&rejoined.position);
+        let horiz = delta[0].hypot(delta[2]);
+        assert!(horiz > 0.1 && horiz <= 4.0, "rejoined beside the tree, not afar: horiz={horiz:.2} m");
     }
 }

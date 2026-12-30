@@ -19,13 +19,17 @@ use crate::run::guards::{
     ClientTiming, SLOWEST_DRAWN_FRAME, ServerTiming, client_guard, server_guard, visit_span, visit_waits,
 };
 use crate::server::{DataDir, Player, SEATED_TICKS, Server, ServerOptions};
+use crate::trial::DEPLOY_TARGET;
 use crate::window::{self, Assets, DisplayTarget, PlayerFolder, ViewTiming, WindowClient, WindowOptions};
 use crate::{Done, Exit, runs, sys, verdict};
 
 /// Light-check requirements for a check run (`D-XDQ52J3CWCCNGQVL`, `D-YFHP4XFISQ2KNXGW`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Check {
+    /// Kinds of pixel that some viewpoint must have judged.
     pub needs: &'static [&'static str],
+    /// Kinds, and how many pixels of each every viewpoint must have judged at least.
+    pub floors: &'static [(&'static str, u64)],
     pub darken: Option<&'static str>,
 }
 
@@ -78,12 +82,20 @@ pub enum OnWork {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunGates {
     None,
-    /// The windowed player walked, and its replays were compared while it did.
-    Walk,
+    /// The windowed player walked more than `least_path_m` metres, and its replays were compared while it did.
+    Walk {
+        least_path_m: u32,
+    },
+    /// As `Walk`, and the walk turned back with the squares' work in its frames (`frame_gates::border_walked`).
+    BorderWalk {
+        least_path_m: u32,
+    },
     /// The windowed player predicted a build, had an outcome land and ran an overlay job.
     Build,
     /// The client reported the builds it asked of the server, which the run prints.
     BuildsAsked,
+    /// The client left and joined again this many times (`frame_gates::rejoined`).
+    Rejoined(u64),
     /// The client drew this many actors in its last upload: all the server told.
     Drawn(u64),
     /// `Drawn(expected)`, in every frame of the window a beam lit at least `least_beamed` nearest-level actors, and in
@@ -104,12 +116,26 @@ pub enum RunGates {
         horde: u64,
         lit: bool,
     },
+    /// In every frame a beam was listed for what the client drew: the light in the player's hand shone all along.
+    Beamed,
     /// In no frame the client drew a cracked run.
     Uncracked,
     /// In every frame the client drew cracked runs of at least `chunks` chunks, with all the cracks it holds.
     Cracked {
         chunks: u64,
     },
+    /// In every frame the client drew at least `plants` struck plants, and one as aimed at.
+    Struck {
+        plants: u64,
+    },
+}
+
+/// The most GPU time a visit may take on the reference machine, and the content sets of whose visits by a run it is
+/// held: a run that takes a set's name holds no other set to a budget made for some.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Budgeted {
+    pub sets: &'static [&'static str],
+    pub most: frame_gates::GpuBudget,
 }
 
 /// The words a run takes after its name.
@@ -166,6 +192,7 @@ pub struct FrameRun {
     /// Whether the judge wants the flashlights' beam exposure lines.
     pub beam_exposure: bool,
     pub gates: RunGates,
+    pub budget: Option<Budgeted>,
     pub arguments: Arguments,
     pub check: Option<Check>,
 }
@@ -208,6 +235,7 @@ pub fn visit(name: &str, def: &FrameRun, words: &[&str]) -> Result<Visit, Exit> 
 const IDLE: &[&str] = &[];
 const CAVE_WALK: &[&str] = &["--hold", "forward", "--pace", "0.3"];
 const HAND_1: &[&str] = &["--hand", "1"];
+const LAMP_BUILDER: &[&str] = &["--place-every", "30", "--pitch", "-0.15"];
 
 const BASE: FrameRun = FrameRun {
     set: "",
@@ -221,6 +249,7 @@ const BASE: FrameRun = FrameRun {
     on_work: OnWork::ByMode,
     beam_exposure: false,
     gates: RunGates::None,
+    budget: None,
     arguments: Arguments::None,
     check: None,
 };
@@ -268,73 +297,169 @@ pub const ACTION: FrameRun = FrameRun {
 pub const GLOW: FrameRun = FrameRun {
     set: "glow",
     seats: &[IDLE],
-    check: Some(Check { needs: &["carried", "actors"], darken: None }),
+    check: Some(Check { needs: &["carried", "actors"], floors: &[], darken: None }),
     ..BASE
 };
-pub const GLOW_UNLIT: FrameRun =
-    FrameRun { set: "glow-unlit", seats: &[IDLE], check: Some(Check { needs: &["actors"], darken: None }), ..BASE };
+pub const GLOW_UNLIT: FrameRun = FrameRun {
+    set: "glow-unlit",
+    seats: &[IDLE],
+    check: Some(Check { needs: &["actors"], floors: &[], darken: None }),
+    ..BASE
+};
 pub const GLOW_CAVE: FrameRun = FrameRun {
     set: "glow-cave",
     seats: &[CAVE_WALK],
-    check: Some(Check { needs: &["carried", "actors"], darken: None }),
+    check: Some(Check { needs: &["carried", "actors"], floors: &[], darken: None }),
     ..BASE
 };
 pub const GLOW_CAVE_UNLIT: FrameRun = FrameRun {
     set: "glow-cave-unlit",
     seats: &[CAVE_WALK],
-    check: Some(Check { needs: &["actors"], darken: None }),
+    check: Some(Check { needs: &["actors"], floors: &[], darken: None }),
     ..BASE
 };
 pub const GLOW_CAVE_DAY: FrameRun = FrameRun {
     set: "glow-cave-day",
     length: Length::Ticks(600),
     seats: &[CAVE_WALK],
-    check: Some(Check { needs: &["carried", "actors"], darken: None }),
+    check: Some(Check { needs: &["carried", "actors"], floors: &[], darken: None }),
     ..BASE
 };
 pub const GLOW_HAND: FrameRun = FrameRun {
     set: "glow-hand",
     seats: &[HAND_1],
-    check: Some(Check { needs: &["carried", "actors"], darken: None }),
+    check: Some(Check { needs: &["carried", "actors"], floors: &[], darken: None }),
     ..BASE
+};
+/// What each view of `GLOW_ROOF` judges at least, of a frame's 921,600 pixels: about half of what the view that shows
+/// fewer of a kind has of it (658,569 slopes, and 13,625 of them brightest by the glowstick).
+const GLOW_ROOF_FLOORS: &[(&str, u64)] = &[("slopes", 300_000), ("slopes-carried", 7_000)];
+/// The same of `GLOW_SLATES`.
+const GLOW_SLATES_FLOORS: &[(&str, u64)] = &[("trims", 300_000)];
+// On a roof of slants, close by, which the glowstick on it lights: a view that shows few of their slopes, or few that
+// the carried light reaches, proves little of them.
+pub const GLOW_ROOF: FrameRun = FrameRun {
+    set: "glow-roof",
+    seats: &[IDLE],
+    check: Some(Check { needs: &["carried", "actors"], floors: GLOW_ROOF_FLOORS, darken: None }),
+    ..BASE
+};
+/// The same roof with its trim on.
+pub const GLOW_SLATES: FrameRun = FrameRun {
+    set: "glow-slates",
+    check: Some(Check { needs: &["carried", "actors"], floors: GLOW_SLATES_FLOORS, darken: None }),
+    ..GLOW_ROOF
 };
 // Two seats: the first holds the flashlight and the second stands in its cone so actor pixels are beamed.
 pub const GLOW_BEAM: FrameRun = FrameRun {
     set: "glow-beam",
     seats: &[HAND_1, IDLE],
-    check: Some(Check { needs: &["beamed", "actors"], darken: None }),
+    check: Some(Check { needs: &["beamed", "actors"], floors: &[], darken: None }),
     ..BASE
 };
 pub const GLOW_BEAM_COARSE: FrameRun = FrameRun {
     set: "glow-beam-coarse",
     seats: &[HAND_1, IDLE],
-    check: Some(Check { needs: &["beamed", "coarse-beamed", "actors"], darken: None }),
+    check: Some(Check { needs: &["beamed", "coarse-beamed", "actors"], floors: &[], darken: None }),
     ..BASE
 };
 pub const GLOW_BEAM_OWN: FrameRun = FrameRun {
     set: "glow-beam-own",
     client_args: HAND_1,
-    check: Some(Check { needs: &["beamed", "actors"], darken: None }),
+    check: Some(Check { needs: &["beamed", "actors"], floors: &[], darken: None }),
     ..BASE
 };
 pub const GLOW_BEAM_OWN_COARSE: FrameRun = FrameRun {
     set: "glow-beam-coarse",
     client_args: HAND_1,
-    check: Some(Check { needs: &["beamed", "coarse-beamed", "actors"], darken: None }),
+    check: Some(Check { needs: &["beamed", "coarse-beamed", "actors"], floors: &[], darken: None }),
     ..BASE
 };
 
-pub const SKY_DAY: FrameRun = FrameRun { set: "day", check: Some(Check { needs: &["lit"], darken: None }), ..BASE };
-pub const SKY_NIGHT: FrameRun = FrameRun { set: "night", check: Some(Check { needs: &["lit"], darken: None }), ..BASE };
+pub const SKY_DAY: FrameRun =
+    FrameRun { set: "day", check: Some(Check { needs: &["lit"], floors: &[], darken: None }), ..BASE };
+pub const SKY_NIGHT: FrameRun =
+    FrameRun { set: "night", check: Some(Check { needs: &["lit"], floors: &[], darken: None }), ..BASE };
 pub const SKY_DAY_ENCLOSED: FrameRun =
-    FrameRun { set: "day-enclosed", check: Some(Check { needs: &[], darken: None }), ..BASE };
+    FrameRun { set: "day-enclosed", check: Some(Check { needs: &[], floors: &[], darken: None }), ..BASE };
 pub const SKY_NIGHT_ENCLOSED: FrameRun =
-    FrameRun { set: "night-enclosed", check: Some(Check { needs: &[], darken: None }), ..BASE };
+    FrameRun { set: "night-enclosed", check: Some(Check { needs: &[], floors: &[], darken: None }), ..BASE };
 
-pub const DARKENED_TERRAIN: FrameRun =
-    FrameRun { set: "day", check: Some(Check { needs: &[], darken: Some("terrain") }), ..BASE };
-pub const DARKENED_ACTORS: FrameRun =
-    FrameRun { set: "glow", seats: &[IDLE], check: Some(Check { needs: &[], darken: Some("actors") }), ..BASE };
+// A wood on faceted ground: trees and rocks out to the edge of what is held and past it, by day, and by night in the
+// windowed client's own flashlight.
+pub const WOOD_LIGHT: FrameRun = FrameRun {
+    set: "wood-light",
+    check: Some(Check { needs: &["lit", "plants", "plants-unheld"], floors: &[], darken: None }),
+    ..BASE
+};
+/// What its view looks for edges in at least: about half of the pairs of ground beside each other that the flashlight
+/// leaves to be judged (6,010). No other view with a flashlight has any.
+const WOOD_LIGHT_BEAM_FLOORS: &[(&str, u64)] = &[("ground-pairs", 3_000)];
+pub const WOOD_LIGHT_BEAM: FrameRun = FrameRun {
+    set: "wood-light-beam",
+    check: Some(Check { needs: &["plants", "plants-beamed"], floors: WOOD_LIGHT_BEAM_FLOORS, darken: None }),
+    ..BASE
+};
+// The seat builds a lamp between a tree and a rock, then others against it as far as its own body.
+pub const WOOD_LIGHT_LAMP: FrameRun = FrameRun {
+    set: "wood-light-lamp",
+    seats: &[LAMP_BUILDER],
+    check: Some(Check { needs: &["plants"], floors: &[], darken: None }),
+    ..BASE
+};
+// Natural ground along the walls of a house, where the sim's light changes from one voxel to the next.
+pub const YARD_LIGHT: FrameRun =
+    FrameRun { set: "yard-light", check: Some(Check { needs: &["lit"], floors: &[], darken: None }), ..BASE };
+pub const YARD_LIGHT_NIGHT: FrameRun = FrameRun { set: "yard-light-night", ..YARD_LIGHT };
+/// About half of what the view that shows fewer has of strips lit by the glowstick (3,949) and of pairs of ground
+/// beside each other (94,094).
+const YARD_LIGHT_LAMP_FLOORS: &[(&str, u64)] = &[("strips-carried", 2_000), ("ground-pairs", 45_000)];
+// A player with a glowstick stands before a wall, where the ground shuts the voxels before a strip of its foot.
+pub const YARD_LIGHT_LAMP: FrameRun = FrameRun {
+    set: "yard-light-lamp",
+    seats: &[IDLE],
+    check: Some(Check { needs: &["carried", "actors"], floors: YARD_LIGHT_LAMP_FLOORS, darken: None }),
+    ..BASE
+};
+
+/// What the view of `TUNNEL_LAMP` judges at least, about half of its pixels of ground that leans out in the glowstick's
+/// light, and of its pairs of ground beside each other (442,040).
+const TUNNEL_LAMP_FLOORS: &[(&str, u64)] = &[("leans-carried", 6_000), ("ground-pairs", 200_000)];
+// A player with a glowstick stands before a wall of a road's tunnel, natural ground that leans out in part.
+pub const TUNNEL_LAMP: FrameRun = FrameRun {
+    set: "tunnel-lamp",
+    seats: &[IDLE],
+    check: Some(Check { needs: &["carried", "actors"], floors: TUNNEL_LAMP_FLOORS, darken: None }),
+    ..BASE
+};
+
+// Each is a run above with one part's light darkened, and is to judge what that run judges: a picture without a tree in
+// it proves nothing of trees.
+pub const DARKENED_TERRAIN: FrameRun = darkened(SKY_DAY, "terrain");
+pub const DARKENED_ACTORS: FrameRun = darkened(GLOW, "actors");
+pub const DARKENED_PLANTS: FrameRun = darkened(WOOD_LIGHT, "plants");
+pub const DARKENED_PLANTS_BEAM: FrameRun = darkened(WOOD_LIGHT_BEAM, "plants-beam");
+pub const DARKENED_PLANTS_LAMP: FrameRun = darkened(WOOD_LIGHT_LAMP, "plants-lamp");
+
+/// The checked run `good` with the light of `part` darkened.
+const fn darkened(good: FrameRun, part: &'static str) -> FrameRun {
+    let Some(check) = good.check else { panic!("only a checked run is darkened") };
+    FrameRun { check: Some(Check { darken: Some(part), ..check }), ..good }
+}
+
+/// The count of a viewpoint's check line that says how many darker pixels are of what `darken` darkens.
+fn darker_of(darken: &str) -> &'static str {
+    match darken {
+        "terrain" => "darker-terrain",
+        "actors" => "darker-actors",
+        "plants" | "plants-lamp" => "darker-plants",
+        "plants-beam" => "darker-plants-beamed",
+        other => panic!("no count of darker {other}"),
+    }
+}
+
+/// The counts of a check line that are each a fault of their own, which darkening makes none of.
+const OTHER_FAULTS: [&str; 6] = ["outside", "bad-records", "brighter", "no-slant", "buried", "edges"];
 
 // Seats an idle player so the unchecked visit holds its session across the flight, and runs 1200 ticks to cover five holds plus travels.
 pub const COARSE_LOOK_48: FrameRun =
@@ -386,6 +511,29 @@ const CRACKS_WALL_AT: &[&str] = &[
      -71,20,-86,3;-71,20,-84,3;-71,20,-82,3;-71,20,-80,3;-71,20,-78,3;-71,20,-76,3;-71,20,-74,3;\
      -71,21,-87,3;-71,21,-85,3;-71,21,-83,3;-71,21,-81,3;-71,21,-79,3;-71,21,-77,3;-71,21,-75,3;\
      -71,21,-73,3",
+];
+
+/// The pine and the boulder of trial-struck-near.content.ts's view, each at its last stage on the side of the eye, and
+/// the pine aimed at. Plants stand by the terrain seed, so these are new-ground's own.
+const STRUCK_NEAR_AT: &[&str] = &["--struck", "37,168,3,3,1;37,169,1,3,1", "--aimed-plant", "37,168,3"];
+
+/// The 64 trees nearest the eye of trial-new-ground-wood.content.ts's view, 10 to 50 m off, each at its last stage on
+/// the side of the eye, and the nearest aimed at: as many as a client draws struck.
+const STRUCK_WOOD_AT: &[&str] = &[
+    "--struck",
+    "-78,198,0,3,7;-78,198,1,3,7;-79,198,0,3,2;-79,198,3,3,0;-79,199,1,3,5;-79,199,0,3,5;\
+     -78,199,1,3,2;-79,199,2,3,6;-78,199,2,3,4;-80,199,1,3,6;-78,199,3,3,1;-77,199,2,3,2;\
+     -80,200,1,3,4;-78,200,0,3,7;-77,200,0,3,5;-79,200,0,3,1;-80,200,0,3,3;-77,200,2,3,1;\
+     -79,200,2,3,7;-76,200,0,3,7;-77,200,3,3,0;-80,200,3,3,2;-79,201,0,3,1;-78,201,1,3,3;\
+     -76,200,2,3,7;-80,201,1,3,6;-77,201,1,3,5;-80,201,0,3,5;-78,201,0,3,0;-77,201,0,3,2;\
+     -77,201,2,3,5;-79,201,2,3,3;-79,201,3,3,1;-81,201,0,3,3;-78,201,3,3,3;-81,201,1,3,2;\
+     -80,201,2,3,6;-80,201,3,3,4;-76,201,2,3,6;-76,201,1,3,2;-77,202,1,3,3;-80,202,1,3,3;\
+     -78,202,0,3,4;-77,202,0,3,0;-80,202,0,3,1;-79,202,2,3,0;-81,201,2,3,3;-82,201,3,3,2;\
+     -76,201,3,3,7;-77,202,2,3,5;-81,202,1,3,1;-76,202,0,3,2;-75,202,0,3,3;-76,202,3,3,4;\
+     -76,202,1,3,2;-78,203,0,3,5;-81,202,3,3,3;-80,203,0,3,1;-77,203,0,3,2;-82,202,0,3,2;\
+     -76,202,2,3,5;-81,202,2,3,6;-75,202,2,3,2;-79,203,0,3,4",
+    "--aimed-plant",
+    "-78,198,0",
 ];
 
 /// 64 cracks, each in a chunk of its own at its top voxel (local height 15) with air over it, so that the chunk above
@@ -534,9 +682,8 @@ const BUILDER: &[&str] = &["--place-every", "21", "--break-every", "30"];
 const WALKER: &[&str] = &["--hold", "forward,turn-left", "--pace", "0.3"];
 // The walk gate wants the walk sent a word a tick, so that a visit has the replays it is judged by: at
 // least a tenth of them compared over the walk, a tenth being what a join's first second and the
-// circle's turns leave of a whole visit's ticks with room, and a path of at least a metre.
+// circle's turns leave of a whole visit's ticks with room, and a path of at least a run's own metres.
 const WALK_LEAST_SHARE: u64 = 10;
-const WALK_LEAST_PATH_M: f64 = 1.0;
 const DIGGER: &[&str] = &["--break-every", "6", "--place-every", "10"];
 const BUILDER_IMPAIRED: &[&str] = &[
     "--latency-ms",
@@ -579,9 +726,29 @@ pub const DIG: FrameRun = FrameRun {
 /// much it does or does not, which is what a change to the view's cost is judged by. Given a count,
 /// or nothing, it runs the base set for that many ticks; given a content set, a measured one such as
 /// a view trial's rung (`content/sets/trial-view-<m>.content.ts`), it reads that set's measured
-/// window.
-pub const FRAME_UNSYNCED: FrameRun =
-    FrameRun { set: "base", length: STANDING, sync: Sync::Unsynced, arguments: Arguments::TicksOrSet, ..BASE };
+/// window. The town's street by day and the wood by day and by night are held to the GPU's budget, and no other set to any.
+pub const FRAME_UNSYNCED: FrameRun = FrameRun {
+    set: "base",
+    length: STANDING,
+    sync: Sync::Unsynced,
+    arguments: Arguments::TicksOrSet,
+    budget: Some(Budgeted {
+        sets: &["trial-town-street", "trial-new-ground-wood", "trial-new-ground-wood-night-lit"],
+        most: PICTURE,
+    }),
+    ..BASE
+};
+
+/// What a picture may take of the GPU at the measured view (D-CBCY4M2MH23FPM7A): in a town's street, by day, by night
+/// and walked, it is the owner's gate on dressed houses (D-PYB3BRO67XFTAJRG), which the bare street leaves room under.
+/// The window's part is play's: every run held to it reads a measured window or a settled view, so none counts frames of
+/// joining, and none is a screen of UI alone, which have no limit of that pass.
+const PICTURE: frame_gates::GpuBudget = frame_gates::GpuBudget {
+    frame_us: 14_000,
+    terrain_us: 7_000,
+    window_us: 2_500,
+    window: frame_gates::Window::Small,
+};
 
 /// The actors trial's rung run, `crowd [actors]`: the crowd of the trial-actors set
 /// (`content/sets/trial.ts`), one kind, framed by its measured viewpoint, read over its window; given
@@ -640,6 +807,17 @@ pub const HORDE_D256_NIGHT_LIT: FrameRun = FrameRun {
 pub const CROWD_D128_TOLD: FrameRun =
     FrameRun { set: "trial-told-d128", seats: &[IDLE], gates: RunGates::Drawn(128), ..CROWD_D128 };
 
+/// A night horde told by the server on the faceted ground (`content/sets/trial-new-ground-d256-night-lit.content.ts`):
+/// 248 zombies and the bench's own player holding the flashlight, facing the horde on a slope, gated on all 249 drawn
+/// and at least 32 zombies beamed in every frame of the window with none beamed left out.
+pub const NEW_GROUND_D256_NIGHT_LIT: FrameRun = FrameRun {
+    set: "trial-new-ground-d256-night-lit",
+    client_args: HAND_1,
+    gates: RunGates::DrawnLit { expected: 249, least_beamed: 32 },
+    budget: Some(Budgeted { sets: &["trial-new-ground-d256-night-lit"], most: PICTURE }),
+    ..CROWD_D256
+};
+
 /// `CROWD_D256_NEAR` told by the server (`content/sets/trial.ts`'s `toldNear`): 254 zombies walk about in the framing's
 /// bands and hunt nobody, a headless seat and the bench's own player stand 3 m before the eye, and the client draws
 /// what it is told. The run fails unless in every frame of the window the whole horde stood framed and at least four
@@ -656,6 +834,107 @@ pub const CROWD_D256_TOLD_NIGHT_NEAR_LIT: FrameRun = FrameRun {
     client_args: HAND_1,
     gates: RunGates::ToldFramed { horde: 254, lit: true },
     ..CROWD_D256_TOLD_NEAR
+};
+
+/// A town's street by night, standing, lit by the flashlight in the player's hand
+/// (`content/sets/trial-town-street-night-lit.content.ts`). The run fails unless a beam was listed in every frame of
+/// the window. By day the street is `frame-unsynced trial-town-street`.
+pub const TOWN_STREET_NIGHT_LIT: FrameRun = FrameRun {
+    set: "trial-town-street-night-lit",
+    length: Length::Window,
+    sync: Sync::Unsynced,
+    beam_exposure: true,
+    gates: RunGates::Beamed,
+    budget: Some(Budgeted { sets: &["trial-town-street-night-lit"], most: PICTURE }),
+    ..BASE
+};
+
+/// The town's street walked by day at a player's full pace, seen from its eyes
+/// (`content/sets/trial-town-street-walk.content.ts`), so that the frames hold the chunks that a walk brings into
+/// view. The walk starts once the view has settled, with the ticks and the timings, and the run fails unless it went
+/// over 50 m within them. The street is clear for the 90 m that its ticks make at that pace.
+pub const TOWN_STREET_WALK: FrameRun = FrameRun {
+    set: "trial-town-street-walk",
+    length: Length::Ticks(540),
+    sync: Sync::Unsynced,
+    shots: Shots::Eyes,
+    client_args: &["--settle", "--hold", "forward"],
+    settle: true,
+    on_work: OnWork::Only(&["mesh-job", "worker-job"]),
+    gates: RunGates::Walk { least_path_m: 50 },
+    budget: Some(Budgeted { sets: &["trial-town-street-walk"], most: PICTURE }),
+    ..BASE
+};
+
+/// `TOWN_STREET_WALK` in a 1920x1080 window over a world still drawn at 1280x720
+/// (`content/sets/trial-town-street-walk-1080.content.ts`), the size that the owner's limit of the window's pass is for.
+/// The run says the size its window came up in, and fails in one much smaller.
+pub const TOWN_STREET_WALK_1080: FrameRun = FrameRun {
+    set: "trial-town-street-walk-1080",
+    budget: Some(Budgeted {
+        sets: &["trial-town-street-walk-1080"],
+        most: frame_gates::GpuBudget { window: frame_gates::Window::FullHd, ..PICTURE },
+    }),
+    ..TOWN_STREET_WALK
+};
+
+/// How far the border walk goes before it turns back (`content/sets/trial-border-walk.content.ts` says why), its
+/// ticks, 1,920 m at a player's full 5 m/s with 6 s to spare, and the frame interval above which its client counts
+/// a frame over in the line of its stretch: the picture's whole frame on the GPU, here no verdict.
+const BORDER_WALK_M: &str = "960";
+const BORDER_WALK_TICKS: u64 = 11_700;
+const BORDER_STRETCH_OVER_US: &str = "14000";
+
+/// Over the border of two map squares and back at a player's full pace, seen from its eyes, so that squares are made
+/// and let go under the frames. It has no budget: its figures are set against another build's, stretch by stretch.
+pub const BORDER_WALK: FrameRun = FrameRun {
+    set: "trial-border-walk",
+    length: Length::Ticks(BORDER_WALK_TICKS),
+    sync: Sync::Unsynced,
+    shots: Shots::Eyes,
+    client_args: &[
+        "--settle",
+        "--hold",
+        "forward",
+        "--shuttle",
+        BORDER_WALK_M,
+        "--stretch-over-us",
+        BORDER_STRETCH_OVER_US,
+    ],
+    settle: true,
+    on_work: OnWork::Only(&["mesh-job", "worker-job"]),
+    gates: RunGates::BorderWalk { least_path_m: 1_900 },
+    ..BASE
+};
+
+/// A horde that hunts a player who runs to and fro before it, for a minute (`trial-chase.content.ts`), seen from the
+/// player's eyes: its face is to the horde on each way back. Given ticks and a set, on that set for so long.
+pub const CHASE: FrameRun = FrameRun {
+    set: "trial-chase",
+    length: Length::Ticks(1_800),
+    sync: Sync::Unsynced,
+    shots: Shots::Eyes,
+    client_args: &["--settle", "--hold", "forward", "--shuttle", "24"],
+    settle: true,
+    on_work: OnWork::Only(&["mesh-job", "worker-job"]),
+    gates: RunGates::Walk { least_path_m: 200 },
+    arguments: Arguments::TicksSet,
+    ..BASE
+};
+
+/// Twenty leaves and joins again from where the border walk's player stands, on four squares, each once the view
+/// has settled. It says what each took, from the session's end to its block given back and to being playable
+/// again, and what the frames between waited. It has no budget.
+pub const JOIN_QUIT: FrameRun = FrameRun {
+    set: "trial-border-walk",
+    length: Length::Ticks(60),
+    sync: Sync::Unsynced,
+    shots: Shots::Eyes,
+    client_args: &["--settle", "--rejoins", "20"],
+    settle: true,
+    on_work: OnWork::Only(&["mesh-job", "worker-job"]),
+    gates: RunGates::Rejoined(20),
+    ..BASE
 };
 
 /// The eight players' frame seen from the one viewpoint that frames all eight dolls. It does not
@@ -687,7 +966,7 @@ pub const FRAME_WALK: FrameRun = FrameRun {
     shots: Shots::Eyes,
     seats: PLAYERS_SEATS,
     client_args: WALKER,
-    gates: RunGates::Walk,
+    gates: RunGates::Walk { least_path_m: 1 },
     ..BASE
 };
 
@@ -743,6 +1022,7 @@ pub const FRAME_CRACKS_WALL: FrameRun = FrameRun {
     sync: Sync::Unsynced,
     client_args: CRACKS_WALL_AT,
     gates: RunGates::Cracked { chunks: 1 },
+    budget: Some(Budgeted { sets: &["cracks-wall"], most: PICTURE }),
     ..BASE
 };
 /// `FRAME_CRACKS_WALL`'s wall with no crack: what the cracks' cost is measured against.
@@ -753,7 +1033,34 @@ pub const FRAME_CRACKS_SCATTERED: FrameRun = FrameRun {
     set: "cracks-scattered",
     client_args: CRACKS_SCATTERED_AT,
     gates: RunGates::Cracked { chunks: 64 },
+    budget: None,
     ..FRAME_CRACKS_WALL
+};
+/// A struck pine and a struck boulder at arm's length, the pine aimed at (`content/sets/trial-struck-near.content.ts`).
+/// The same view unhurt is `frame-unsynced trial-struck-near`.
+pub const FRAME_STRUCK_NEAR: FrameRun = FrameRun {
+    set: "trial-struck-near",
+    length: Length::Window,
+    sync: Sync::Unsynced,
+    client_args: STRUCK_NEAR_AT,
+    gates: RunGates::Struck { plants: 2 },
+    ..BASE
+};
+/// `FRAME_STRUCK_NEAR` at midnight, lit by the player's flashlight.
+pub const FRAME_STRUCK_NEAR_NIGHT: FrameRun = FrameRun { set: "trial-struck-near-night-lit", ..FRAME_STRUCK_NEAR };
+/// `frame-unsynced trial-new-ground-wood` with as many trees struck as a client draws so.
+pub const FRAME_STRUCK_WOOD: FrameRun = FrameRun {
+    set: "trial-new-ground-wood",
+    client_args: STRUCK_WOOD_AT,
+    gates: RunGates::Struck { plants: 64 },
+    budget: Some(Budgeted { sets: &["trial-new-ground-wood"], most: PICTURE }),
+    ..FRAME_STRUCK_NEAR
+};
+/// `FRAME_STRUCK_WOOD` at midnight, lit by the player's flashlight.
+pub const FRAME_STRUCK_WOOD_NIGHT: FrameRun = FrameRun {
+    set: "trial-new-ground-wood-night-lit",
+    budget: Some(Budgeted { sets: &["trial-new-ground-wood-night-lit"], most: PICTURE }),
+    ..FRAME_STRUCK_WOOD
 };
 pub const FRAME_BEAMS_COARSE: FrameRun = FrameRun { set: "frame-eyes-coarse", ..FRAME_BEAMS };
 
@@ -763,6 +1070,11 @@ pub struct FrameGuards {
     pub client: Duration,
     pub seat_join: Duration,
     pub server: Duration,
+}
+
+/// The rejoins `def`'s client makes after its first join.
+const fn rejoins(def: &FrameRun) -> u64 {
+    if let RunGates::Rejoined(rejoins) = def.gates { rejoins } else { 0 }
 }
 
 /// The guards of a visit of `length`: the client's covers the waits of its visit (`visit_waits`) on
@@ -779,7 +1091,9 @@ pub fn compute_guards(
     if def.check.is_some() {
         stay = stay.saturating_add(view.check_settle_span(SLOWEST_DRAWN_FRAME));
     }
-    let waits = visit_waits(def.settle);
+    // Each rejoin is a visit of its own after the first, with the same waits.
+    let visits = u32::try_from(1 + rejoins(def)).expect("the visits of a run fit u32");
+    let waits = visit_waits(def.settle) * visits;
     let client_g = client_guard(waits, client.visit_timeout, stay);
     let seat_join = client_guard(1, client.visit_timeout, Duration::ZERO);
     let mut spanned = vec![visit_span(1, client.visit_timeout, Duration::ZERO); def.seats.len()];
@@ -859,19 +1173,21 @@ fn map_darkened(
         Ok(report) => report,
         Err(why) => return fail(&why),
     };
-    let has_darker = report.checks.iter().any(|check| match check {
-        CheckViewpoint::Judged { counts, .. } => counts.get("darker").copied().unwrap_or(0) > 0,
-        CheckViewpoint::Unjudged { .. } => false,
-    });
-    if !has_darker {
-        return fail("no viewpoint reported a darker pixel");
+    let kind = darker_of(darken);
+    let mut meant = 0;
+    for check in &report.checks {
+        let CheckViewpoint::Judged { name, counts } = check else { continue };
+        let count = |of: &str| counts.get(of).copied().unwrap_or(0);
+        if let Some(fault) = OTHER_FAULTS.into_iter().find(|fault| count(fault) > 0) {
+            return fail(&format!("viewpoint {name} reported {} {fault} pixels", count(fault)));
+        }
+        if count("darker") != count(kind) {
+            return fail(&format!("viewpoint {name} reported {} darker, {} {kind}", count("darker"), count(kind)));
+        }
+        meant += count(kind);
     }
-    let has_bad_records = report.checks.iter().any(|check| match check {
-        CheckViewpoint::Judged { counts, .. } => counts.get("bad-records").copied().unwrap_or(0) > 0,
-        CheckViewpoint::Unjudged { .. } => false,
-    });
-    if has_bad_records {
-        return fail("a viewpoint reported a wrong shade record");
+    if meant == 0 {
+        return fail(&format!("no viewpoint reported a {kind} pixel"));
     }
     let other_failure = client_text.lines().any(|line| {
         line.starts_with("check: viewpoint ")
@@ -990,7 +1306,8 @@ fn run_body(
         return shot;
     }
 
-    let sessions = u32::try_from(def.seats.len() + 1).expect("seat count fits u32");
+    // A rejoin is a session of its own, which the server counts.
+    let sessions = u32::try_from(def.seats.len() as u64 + 1 + rejoins(def)).expect("the sessions of a run fit u32");
     let server = match Server::start(
         layout,
         &ServerOptions {
@@ -1078,39 +1395,70 @@ fn read_client(content: &Path) -> Result<serde_json::Value, String> {
     serde_json::from_str(&text).map_err(|err| format!("{}: {err}", path.display()))
 }
 
-/// The run's own gates, on its client's log once the judge passed it.
-fn run_gates(def: &FrameRun, visit: &Visit, layout: &Layout, client_log: &Path, out: &mut dyn Write) -> Done {
+/// The run's own gates and its budget, on its client's log once the judge passed it. The budget is the reference
+/// machine's, `on_reference`: what another took is said and judges nothing.
+fn run_gates(
+    def: &FrameRun,
+    visit: &Visit,
+    layout: &Layout,
+    client_log: &Path,
+    on_reference: bool,
+    out: &mut dyn Write,
+) -> Done {
     let text = fs::read_to_string(client_log)?;
-    let gated = ClientReport::read(&text).and_then(|report| match def.gates {
+    let gated = ClientReport::read(&text).and_then(|report| {
+        if let Some(budget) = def.budget.filter(|budget| budget.sets.contains(&visit.set.as_str())) {
+            frame_gates::within_budget(&report, budget.most, on_reference, out)?;
+        }
+        own_gates(def, visit, layout, &report, out)
+    });
+    gated.map_err(|why| frames::frames_fail(&why, &text))
+}
+
+/// What the run must show (`RunGates`).
+fn own_gates(
+    def: &FrameRun,
+    visit: &Visit,
+    layout: &Layout,
+    report: &ClientReport,
+    out: &mut dyn Write,
+) -> Result<(), String> {
+    match def.gates {
         RunGates::None => Ok(()),
-        RunGates::Walk => {
+        RunGates::Walk { least_path_m } | RunGates::BorderWalk { least_path_m } => {
             let ticks =
                 visit.length.ticks().ok_or("the walk gate judges a visit of ticks, and this one is a window")?;
-            frame_gates::walk(&report, ticks / WALK_LEAST_SHARE, WALK_LEAST_PATH_M)
+            frame_gates::walk(report, ticks / WALK_LEAST_SHARE, f64::from(least_path_m))?;
+            match def.gates {
+                RunGates::BorderWalk { .. } => frame_gates::border_walked(report),
+                _ => Ok(()),
+            }
         }
-        RunGates::Build => frame_gates::build(&report),
-        RunGates::BuildsAsked => frame_gates::builds_asked(&report, out),
-        RunGates::Uncracked => frame_gates::uncracked(&report),
-        RunGates::Cracked { chunks } => frame_gates::cracked(&report, chunks),
-        RunGates::Drawn(expected) => frame_gates::drawn(&report, expected),
-        RunGates::DrawnLit { expected, least_beamed } => frame_gates::drawn_lit(&report, expected, least_beamed),
+        RunGates::Rejoined(rejoins) => frame_gates::rejoined(report, rejoins),
+        RunGates::Beamed => frame_gates::beamed(report),
+        RunGates::Build => frame_gates::build(report),
+        RunGates::BuildsAsked => frame_gates::builds_asked(report, out),
+        RunGates::Uncracked => frame_gates::uncracked(report),
+        RunGates::Cracked { chunks } => frame_gates::cracked(report, chunks),
+        RunGates::Struck { plants } => frame_gates::struck(report, plants),
+        RunGates::Drawn(expected) => frame_gates::drawn(report, expected),
+        RunGates::DrawnLit { expected, least_beamed } => frame_gates::drawn_lit(report, expected, least_beamed),
         RunGates::Framed | RunGates::Lit | RunGates::ToldFramed { .. } => {
             let client = read_client(&layout.content_dir(&visit.set)?)?;
             // Each of the run's players is drawn as a doll: its seats' and the bench's own.
             let dolls = def.seats.len() as u64 + 1;
             let (framing, lit) = if let RunGates::ToldFramed { horde, lit } = def.gates {
                 let framing = frame_gates::Framing::told(&client, horde, dolls)?;
-                frame_gates::told_framed(&report, &framing)?;
+                frame_gates::told_framed(report, &framing)?;
                 (framing, lit)
             } else {
                 let framing = frame_gates::Framing::read(&client, dolls)?;
-                frame_gates::framed(&report, &framing)?;
+                frame_gates::framed(report, &framing)?;
                 (framing, def.gates == RunGates::Lit)
             };
-            if lit { frame_gates::lit(&report, &framing) } else { Ok(()) }
+            if lit { frame_gates::lit(report, &framing) } else { Ok(()) }
         }
-    });
-    gated.map_err(|why| frames::frames_fail(&why, &text))
+    }
 }
 
 fn run_supervised(entry: runs::Run, def: &FrameRun, visit: &Visit, out: &mut dyn Write) -> Done {
@@ -1145,6 +1493,7 @@ fn run_supervised(entry: runs::Run, def: &FrameRun, visit: &Visit, out: &mut dyn
         eyes_png: &eyes_png,
     };
     let failure = Failure::new();
+    let on_reference = std::env::var_os(DEPLOY_TARGET).is_some_and(|target| !target.is_empty());
 
     let judge = |shot: &Shot, out: &mut dyn Write| -> Done {
         let mode = visit.length.mode();
@@ -1160,6 +1509,7 @@ fn run_supervised(entry: runs::Run, def: &FrameRun, visit: &Visit, out: &mut dyn
             eyes: def.shots == Shots::Eyes,
             check: def.check.is_some(),
             check_needs: def.check.map_or(&[], |c| c.needs),
+            check_floors: def.check.map_or(&[], |c| c.floors),
             on_work_timings: on_work_timings(def, mode),
             beam_exposure: def.beam_exposure,
         };
@@ -1182,7 +1532,7 @@ fn run_supervised(entry: runs::Run, def: &FrameRun, visit: &Visit, out: &mut dyn
                 out,
             )
         } else {
-            judged.and_then(|()| run_gates(def, visit, &layout, &client_log, out))
+            judged.and_then(|()| run_gates(def, visit, &layout, &client_log, on_reference, out))
         }
     };
 
@@ -1201,9 +1551,11 @@ fn run_supervised(entry: runs::Run, def: &FrameRun, visit: &Visit, out: &mut dyn
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frame_gates::Window;
     use crate::run;
     use crate::run::guards::{GUARD_MARGIN, ticks_span};
     use crate::runs::How;
+    use crate::scratch::Scratch;
     use std::fmt::Write as _;
     use std::path::PathBuf;
 
@@ -1237,6 +1589,7 @@ mod tests {
                 on_work: OnWork::ByMode,
                 beam_exposure: false,
                 gates: RunGates::None,
+                budget: None,
                 arguments: Arguments::None,
                 check,
             },
@@ -1306,8 +1659,10 @@ mod tests {
     }
 
     #[test]
-    fn all_nineteen_check_run_definitions_match_their_specification() {
-        let chk = |needs: &'static [&'static str], darken: Option<&'static str>| Some(Check { needs, darken });
+    #[allow(clippy::too_many_lines)] // a row for every run
+    fn all_check_run_definitions_match_their_specification() {
+        let chk =
+            |needs: &'static [&'static str], darken: Option<&'static str>| Some(Check { needs, floors: &[], darken });
         let expected = [
             row("doll-grounded", "doll-grounded", 300, &[&[]], &[], None),
             row("glow", "glow", 300, &[&[]], &[], chk(&["carried", "actors"], None)),
@@ -1316,6 +1671,22 @@ mod tests {
             row("glow-cave-unlit", "glow-cave-unlit", 300, &[CAVE_WALK], &[], chk(&["actors"], None)),
             row("glow-cave-day", "glow-cave-day", 600, &[CAVE_WALK], &[], chk(&["carried", "actors"], None)),
             row("glow-hand", "glow-hand", 300, &[HAND_1], &[], chk(&["carried", "actors"], None)),
+            row(
+                "glow-roof",
+                "glow-roof",
+                300,
+                &[&[]],
+                &[],
+                Some(Check { needs: &["carried", "actors"], floors: GLOW_ROOF_FLOORS, darken: None }),
+            ),
+            row(
+                "glow-slates",
+                "glow-slates",
+                300,
+                &[&[]],
+                &[],
+                Some(Check { needs: &["carried", "actors"], floors: GLOW_SLATES_FLOORS, darken: None }),
+            ),
             row("glow-beam", "glow-beam", 300, &[HAND_1, &[]], &[], chk(&["beamed", "actors"], None)),
             row(
                 "glow-beam-coarse",
@@ -1338,8 +1709,71 @@ mod tests {
             row("sky-night", "night", 300, &[], &[], chk(&["lit"], None)),
             row("sky-day-enclosed", "day-enclosed", 300, &[], &[], chk(&[], None)),
             row("sky-night-enclosed", "night-enclosed", 300, &[], &[], chk(&[], None)),
-            row("darkened-terrain", "day", 300, &[], &[], chk(&[], Some("terrain"))),
-            row("darkened-actors", "glow", 300, &[&[]], &[], chk(&[], Some("actors"))),
+            row("darkened-terrain", "day", 300, &[], &[], chk(&["lit"], Some("terrain"))),
+            row("darkened-actors", "glow", 300, &[&[]], &[], chk(&["carried", "actors"], Some("actors"))),
+            row("wood-light", "wood-light", 300, &[], &[], chk(&["lit", "plants", "plants-unheld"], None)),
+            row(
+                "wood-light-beam",
+                "wood-light-beam",
+                300,
+                &[],
+                &[],
+                Some(Check { needs: &["plants", "plants-beamed"], floors: WOOD_LIGHT_BEAM_FLOORS, darken: None }),
+            ),
+            row(
+                "wood-light-lamp",
+                "wood-light-lamp",
+                300,
+                &[&["--place-every", "30", "--pitch", "-0.15"]],
+                &[],
+                chk(&["plants"], None),
+            ),
+            row("yard-light", "yard-light", 300, &[], &[], chk(&["lit"], None)),
+            row("yard-light-night", "yard-light-night", 300, &[], &[], chk(&["lit"], None)),
+            row(
+                "yard-light-lamp",
+                "yard-light-lamp",
+                300,
+                &[&[]],
+                &[],
+                Some(Check { needs: &["carried", "actors"], floors: YARD_LIGHT_LAMP_FLOORS, darken: None }),
+            ),
+            row(
+                "tunnel-lamp",
+                "tunnel-lamp",
+                300,
+                &[&[]],
+                &[],
+                Some(Check { needs: &["carried", "actors"], floors: TUNNEL_LAMP_FLOORS, darken: None }),
+            ),
+            row(
+                "darkened-plants",
+                "wood-light",
+                300,
+                &[],
+                &[],
+                chk(&["lit", "plants", "plants-unheld"], Some("plants")),
+            ),
+            row(
+                "darkened-plants-beam",
+                "wood-light-beam",
+                300,
+                &[],
+                &[],
+                Some(Check {
+                    needs: &["plants", "plants-beamed"],
+                    floors: WOOD_LIGHT_BEAM_FLOORS,
+                    darken: Some("plants-beam"),
+                }),
+            ),
+            row(
+                "darkened-plants-lamp",
+                "wood-light-lamp",
+                300,
+                &[&["--place-every", "30", "--pitch", "-0.15"]],
+                &[],
+                chk(&["plants"], Some("plants-lamp")),
+            ),
             row("coarse-look-48", "coarse-look-48", 1200, &[&[]], &[], None),
             row("coarse-look-32", "coarse-look-32", 1200, &[&[]], &[], None),
         ];
@@ -1409,6 +1843,27 @@ mod tests {
         );
     }
 
+    /// The reader of a check line stops at its first word that is no count, so one printed after that is read as 0.
+    #[test]
+    fn every_count_a_check_asks_for_is_printed_where_the_reader_finds_it() {
+        let source = include_str!("../../../../client/src/window_main.c");
+        let start = source.find("check: viewpoint %s, %").expect("the client prints a check line");
+        let line = &source[start..];
+        let line = &line[..line.find(", worst %").expect("its counts end at the worst pixel")];
+        let printed = line.replace(['"', '\n'], " ").replace("PRIu32", " ").replace('%', " ");
+        let printed: Vec<&str> = printed.split(',').map(str::trim).collect();
+        let mut asked = OTHER_FAULTS.to_vec();
+        for run in runs::TABLE {
+            let How::Frames(FrameRun { check: Some(check), .. }) = run.how else { continue };
+            asked.extend(check.needs);
+            asked.extend(check.floors.iter().map(|&(kind, _)| kind));
+            asked.extend(check.darken.map(darker_of));
+        }
+        for kind in asked {
+            assert!(printed.contains(&kind), "no count of {kind} before the worst pixel in the client's check line");
+        }
+    }
+
     #[test]
     fn dispatch_refuses_script_runs_and_extra_arguments() {
         let mut out = Vec::new();
@@ -1449,6 +1904,155 @@ mod tests {
             + server.idle_timeout
             + GUARD_MARGIN;
         assert_eq!(g2.server, expected_server);
+    }
+
+    /// Every run with a budget fails on the reference machine when it is over it in the frame, the terrain or the
+    /// window, and on any machine when the GPU never timed a pass the run names, and no other set's visit by the same
+    /// run is held to it. The land and the actors are said and fail no run.
+    #[test]
+    fn the_budgeted_runs_fail_over_their_budget_and_no_other_set_has_one() {
+        const AT: [(&str, u64); 6] = [
+            ("gpu", 14_000),
+            ("gpu-terrain", 7_000),
+            ("gpu-window", 2_500),
+            ("gpu-land", 99_000),
+            ("gpu-actors", 98_000),
+            ("gpu-upload", 1_000),
+        ];
+        let folder = Scratch::new("gpu-budget");
+        let path = folder.path().to_owned();
+        let layout = Layout { out: path.clone(), cargo: path.clone(), run_dir: path.clone(), measured_view: None };
+        // The run's first words of failure, and what it said, for a log with `AT` but for one timing's p99 and count, or
+        // with no line of that timing where its count is none.
+        let judged = |run: &str, words: &[&str], but: Option<(&str, u64, Option<u64>)>, on_reference: bool| {
+            let How::Frames(def) = runs::find(run).expect("a run").how else { panic!("a frame run") };
+            let visit = visit(run, def, words).unwrap_or_else(|_| panic!("the run's words"));
+            let mut text = String::from("display: x11, compositor on, window manager any, window 1920x1080\n");
+            for (name, p99) in AT {
+                let (p99, counted) = match but {
+                    Some((other, p99, counted)) if other == name => (p99, counted),
+                    _ => (p99, Some(900)),
+                };
+                let Some(counted) = counted else { continue };
+                let _ = writeln!(
+                    text,
+                    "timing {name} [gpu timer]: p50 1..2 p95 2..3 p99 {}..{p99} max 99999 mean 2 us, {counted} counted",
+                    p99 - 1
+                );
+            }
+            let log = path.join("client.log");
+            fs::write(&log, text).expect("a log");
+            let mut out = Vec::new();
+            let done = run_gates(def, &visit, &layout, &log, on_reference, &mut out);
+            let why = done
+                .err()
+                .map(|exit| exit.said.expect("a failure says why").lines().next().unwrap_or_default().to_owned());
+            (why, String::from_utf8(out).expect("text"))
+        };
+        let budgeted: [(&str, &[&str]); 11] = [
+            ("frame-unsynced", &["trial-town-street"]),
+            ("frame-unsynced", &["trial-new-ground-wood"]),
+            ("frame-unsynced", &["trial-new-ground-wood-night-lit"]),
+            ("town-street-night-lit", &[]),
+            ("town-street-walk", &[]),
+            ("town-street-walk-1080", &[]),
+            ("frame-cracks-wall", &[]),
+            ("frame-wall", &[]),
+            ("frame-struck-wood", &[]),
+            ("frame-struck-wood-night", &[]),
+            ("new-ground-d256-night-lit", &[]),
+        ];
+        for (run, words) in budgeted {
+            // A run's own gates come after its budget and fail on this log, which has only timings.
+            let failed =
+                |but, on_reference| judged(run, words, but, on_reference).0.filter(|why| why.starts_with("the GPU"));
+            assert_eq!(failed(None, true), None, "{run} {words:?}: at its budget");
+            for (name, of, most) in
+                [("gpu", "a frame", 14_000), ("gpu-terrain", "the terrain", 7_000), ("gpu-window", "the window", 2_500)]
+            {
+                let over = most + 1;
+                assert_eq!(
+                    failed(Some((name, over, Some(900))), true),
+                    Some(format!("the GPU took {over} us of {of} at p99, over its budget of {most} us")),
+                    "{run} {words:?}"
+                );
+                assert_eq!(failed(Some((name, over, Some(900))), false), None, "{run}: another machine judges nothing");
+            }
+            for (name, part) in [
+                ("gpu", "frame"),
+                ("gpu-terrain", "terrain"),
+                ("gpu-window", "window"),
+                ("gpu-land", "land"),
+                ("gpu-actors", "actors"),
+                ("gpu-upload", "upload"),
+            ] {
+                for (on_reference, counted) in [(true, Some(0)), (false, Some(0)), (true, None), (false, None)] {
+                    assert_eq!(
+                        failed(Some((name, 900, counted)), on_reference),
+                        Some(format!("the GPU timed no {part}, so its budget is not judged")),
+                        "{run} {words:?}, {counted:?} counted"
+                    );
+                }
+            }
+            let said = judged(run, words, None, true).1;
+            for line in [
+                "budget: the GPU took 99000 us of trees and terrain at p99, beside 7000 us, unjudged",
+                "budget: the GPU took 99000 us of actors and uploads at p99, beside 4000 us, unjudged",
+            ] {
+                assert!(said.lines().any(|had| had == line), "{run}: no '{line}' in\n{said}");
+            }
+        }
+        for words in [&["trial-view-64"][..], &["300"], &[]] {
+            let (why, said) = judged("frame-unsynced", words, Some(("gpu", 99_000, Some(0))), true);
+            assert_eq!((why, said), (None, String::new()), "{words:?}");
+        }
+    }
+
+    /// The run whose window's pass the owner's limit is for fails on the reference machine in a window much smaller than
+    /// 1920x1080, and on any machine when the client did not say its size. A desktop's bars may keep some lines of it, and
+    /// the size is said. A run in a small window says its pass beside what it once took, and is held to the same limit.
+    #[test]
+    fn the_window_s_limit_is_judged_in_a_window_of_its_size() {
+        let judged = |def: &FrameRun, size: Option<&str>, on_reference: bool| {
+            let mut text: String = size
+                .map(|size| format!("display: x11, compositor on, window manager any, window {size}\n"))
+                .unwrap_or_default();
+            for name in ["gpu", "gpu-terrain", "gpu-window", "gpu-land", "gpu-actors", "gpu-upload"] {
+                let _ = writeln!(
+                    text,
+                    "timing {name} [gpu timer]: p50 1..2 p95 2..3 p99 3..2400 max 2401 mean 2 us, 9 counted"
+                );
+            }
+            let report = ClientReport::read(&text).expect("a client's log");
+            let mut out = Vec::new();
+            let done = frame_gates::within_budget(&report, def.budget.expect("a budget").most, on_reference, &mut out);
+            (done, String::from_utf8(out).expect("text"))
+        };
+        for (size, fits) in [
+            ("1920x1080", true),
+            ("1920x1029", true),
+            ("1920x1016", true),
+            ("1920x1015", false),
+            ("1919x1080", false),
+            ("1280x720", false),
+        ] {
+            let (done, said) = judged(&TOWN_STREET_WALK_1080, Some(size), true);
+            let small = format!("the window came up {size}, too small for the 1920x1080 its budget is for");
+            assert_eq!(done, if fits { Ok(()) } else { Err(small) });
+            let line = format!("budget: the window is {size}, of 1920x1080 asked for");
+            assert_eq!(said.lines().any(|had| had == line), fits, "{size}:\n{said}");
+            let (elsewhere, said) = judged(&TOWN_STREET_WALK_1080, Some(size), false);
+            assert_eq!(elsewhere, Ok(()), "{size}: another machine judges nothing");
+            assert!(said.lines().any(|had| had == line), "{size}:\n{said}");
+        }
+        for on_reference in [true, false] {
+            let unsaid = "the client did not say its window's size, so its pass is not judged";
+            assert_eq!(judged(&TOWN_STREET_WALK_1080, None, on_reference).0, Err(unsaid.to_owned()));
+        }
+        let (done, said) = judged(&TOWN_STREET_WALK, Some("1280x720"), true);
+        assert_eq!(done, Ok(()));
+        let line = "budget: the GPU took 2400 us of a small window at p99, beside 1500 us, unjudged";
+        assert!(said.lines().any(|had| had == line), "no '{line}' in\n{said}");
     }
 
     #[test]
@@ -1523,6 +2127,9 @@ mod tests {
         on_work: OnWork,
         beam_exposure: bool,
         gates: RunGates,
+        /// Of whose visits a budget is held, its most of the frame, the terrain and the window, in microseconds, and the
+        /// window it is for.
+        budget: Option<(&'static [&'static str], [u64; 3], Window)>,
         arguments: Arguments,
         check: Option<Check>,
     }
@@ -1541,6 +2148,9 @@ mod tests {
                 on_work: def.on_work,
                 beam_exposure: def.beam_exposure,
                 gates: def.gates,
+                budget: def.budget.map(|Budgeted { sets, most }| {
+                    (sets, [most.frame_us, most.terrain_us, most.window_us], most.window)
+                }),
                 arguments: def.arguments,
                 check: def.check,
             }
@@ -1560,11 +2170,15 @@ mod tests {
                 on_work: OnWork::ByMode,
                 beam_exposure: false,
                 gates: RunGates::None,
+                budget: None,
                 arguments: Arguments::None,
                 check: None,
             }
         }
     }
+
+    /// The most of a frame, its terrain and its window that a run with a budget is held to, in microseconds.
+    const PICTURE_US: [u64; 3] = [14_000, 7_000, 2_500];
 
     /// The seven seats' words, as the shell once spelled them.
     const SHELL_SEATS: [&str; 7] = [
@@ -1620,6 +2234,8 @@ mod tests {
             gates: RunGates::Cracked { chunks },
             ..Spelled::standing(set)
         };
+        let struck =
+            |set, args: &[&str], plants| Spelled { gates: RunGates::Struck { plants }, ..cracks(set, args, 1) };
         let builder = "--place-every 21 --break-every 30";
         let beam = |set, hand: &str| Spelled {
             client_args: format!("--hand {hand} {builder}"),
@@ -1632,9 +2248,38 @@ mod tests {
                 "frame",
                 Spelled { arguments: Arguments::TicksSet, gates: RunGates::Uncracked, ..Spelled::standing("base") },
             ),
-            ("frame-wall", Spelled { gates: RunGates::Uncracked, ..cracks("cracks-wall", &[], 1) }),
-            ("frame-cracks-wall", cracks("cracks-wall", CRACKS_WALL_AT, 1)),
+            (
+                "frame-wall",
+                Spelled {
+                    gates: RunGates::Uncracked,
+                    budget: Some((&["cracks-wall"], PICTURE_US, Window::Small)),
+                    ..cracks("cracks-wall", &[], 1)
+                },
+            ),
+            (
+                "frame-cracks-wall",
+                Spelled {
+                    budget: Some((&["cracks-wall"], PICTURE_US, Window::Small)),
+                    ..cracks("cracks-wall", CRACKS_WALL_AT, 1)
+                },
+            ),
             ("frame-cracks-scattered", cracks("cracks-scattered", CRACKS_SCATTERED_AT, 64)),
+            ("frame-struck-near", struck("trial-struck-near", STRUCK_NEAR_AT, 2)),
+            ("frame-struck-near-night", struck("trial-struck-near-night-lit", STRUCK_NEAR_AT, 2)),
+            (
+                "frame-struck-wood",
+                Spelled {
+                    budget: Some((&["trial-new-ground-wood"], PICTURE_US, Window::Small)),
+                    ..struck("trial-new-ground-wood", STRUCK_WOOD_AT, 64)
+                },
+            ),
+            (
+                "frame-struck-wood-night",
+                Spelled {
+                    budget: Some((&["trial-new-ground-wood-night-lit"], PICTURE_US, Window::Small)),
+                    ..struck("trial-new-ground-wood-night-lit", STRUCK_WOOD_AT, 64)
+                },
+            ),
             ("crowd-d128", workload("trial-crowd-d128", &[])),
             ("crowd-d256", workload("trial-crowd-d256", &[])),
             ("crowd-d128-night", workload("trial-crowd-d128-night", &[""])),
@@ -1653,6 +2298,15 @@ mod tests {
             (
                 "crowd-d128-told",
                 Spelled { seats: vec![String::new()], gates: RunGates::Drawn(128), ..workload("trial-told-d128", &[]) },
+            ),
+            (
+                "new-ground-d256-night-lit",
+                Spelled {
+                    client_args: "--hand 1".into(),
+                    gates: RunGates::DrawnLit { expected: 249, least_beamed: 32 },
+                    budget: Some((&["trial-new-ground-d256-night-lit"], PICTURE_US, Window::Small)),
+                    ..workload("trial-new-ground-d256-night-lit", &[])
+                },
             ),
             (
                 "crowd-d256-told-near",
@@ -1680,7 +2334,16 @@ mod tests {
             ),
             (
                 "frame-unsynced",
-                Spelled { sync: Sync::Unsynced, arguments: Arguments::TicksOrSet, ..Spelled::standing("base") },
+                Spelled {
+                    sync: Sync::Unsynced,
+                    arguments: Arguments::TicksOrSet,
+                    budget: Some((
+                        &["trial-town-street", "trial-new-ground-wood", "trial-new-ground-wood-night-lit"],
+                        PICTURE_US,
+                        Window::Small,
+                    )),
+                    ..Spelled::standing("base")
+                },
             ),
             (
                 "crowd",
@@ -1697,8 +2360,87 @@ mod tests {
                 "frame-walk",
                 Spelled {
                     client_args: "--hold forward,turn-left --pace 0.3".into(),
-                    gates: RunGates::Walk,
+                    gates: RunGates::Walk { least_path_m: 1 },
                     ..eyes("frame-eyes")
+                },
+            ),
+            (
+                "town-street-night-lit",
+                Spelled {
+                    length: Length::Window,
+                    sync: Sync::Unsynced,
+                    beam_exposure: true,
+                    gates: RunGates::Beamed,
+                    budget: Some((&["trial-town-street-night-lit"], PICTURE_US, Window::Small)),
+                    ..Spelled::standing("trial-town-street-night-lit")
+                },
+            ),
+            (
+                "town-street-walk",
+                Spelled {
+                    length: Length::Ticks(540),
+                    sync: Sync::Unsynced,
+                    shots: Shots::Eyes,
+                    client_args: "--settle --hold forward".into(),
+                    settle: true,
+                    on_work: OnWork::Only(&["mesh-job", "worker-job"]),
+                    gates: RunGates::Walk { least_path_m: 50 },
+                    budget: Some((&["trial-town-street-walk"], PICTURE_US, Window::Small)),
+                    ..Spelled::standing("trial-town-street-walk")
+                },
+            ),
+            (
+                "town-street-walk-1080",
+                Spelled {
+                    length: Length::Ticks(540),
+                    sync: Sync::Unsynced,
+                    shots: Shots::Eyes,
+                    client_args: "--settle --hold forward".into(),
+                    settle: true,
+                    on_work: OnWork::Only(&["mesh-job", "worker-job"]),
+                    gates: RunGates::Walk { least_path_m: 50 },
+                    budget: Some((&["trial-town-street-walk-1080"], PICTURE_US, Window::FullHd)),
+                    ..Spelled::standing("trial-town-street-walk-1080")
+                },
+            ),
+            (
+                "join-quit",
+                Spelled {
+                    length: Length::Ticks(60),
+                    sync: Sync::Unsynced,
+                    shots: Shots::Eyes,
+                    client_args: "--settle --rejoins 20".into(),
+                    settle: true,
+                    on_work: OnWork::Only(&["mesh-job", "worker-job"]),
+                    gates: RunGates::Rejoined(20),
+                    ..Spelled::standing("trial-border-walk")
+                },
+            ),
+            (
+                "border-walk",
+                Spelled {
+                    length: Length::Ticks(11_700),
+                    sync: Sync::Unsynced,
+                    shots: Shots::Eyes,
+                    client_args: "--settle --hold forward --shuttle 960 --stretch-over-us 14000".into(),
+                    settle: true,
+                    on_work: OnWork::Only(&["mesh-job", "worker-job"]),
+                    gates: RunGates::BorderWalk { least_path_m: 1_900 },
+                    ..Spelled::standing("trial-border-walk")
+                },
+            ),
+            (
+                "chase",
+                Spelled {
+                    length: Length::Ticks(1_800),
+                    sync: Sync::Unsynced,
+                    shots: Shots::Eyes,
+                    client_args: "--settle --hold forward --shuttle 24".into(),
+                    settle: true,
+                    on_work: OnWork::Only(&["mesh-job", "worker-job"]),
+                    gates: RunGates::Walk { least_path_m: 200 },
+                    arguments: Arguments::TicksSet,
+                    ..Spelled::standing("trial-chase")
                 },
             ),
             (
@@ -1875,6 +2617,7 @@ mod tests {
             eyes: false,
             check: true,
             check_needs: &[],
+            check_floors: &[],
             on_work_timings: frames::REPORTED_ON_WORK_TIMINGS,
             beam_exposure: false,
         }
@@ -1892,7 +2635,7 @@ mod tests {
         ] {
             let log = valid_darkened_log(&format!(
                 "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
-                 check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, 1 bad-records, worst -0.2: {verdict}\n",
+                 check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, 3 darker-actors, 1 bad-records, worst -0.2: {verdict}\n",
             ));
             let mut out = Vec::new();
             let err =
@@ -1900,7 +2643,57 @@ mod tests {
                     .unwrap_err();
             assert_eq!(err.status, 1);
             let said = err.said.unwrap();
-            assert!(said.contains("a viewpoint reported a wrong shade record"), "{verdict}: {said}");
+            assert!(said.contains("reported 1 bad-records pixels"), "{verdict}: {said}");
+        }
+    }
+
+    /// A run darkened on purpose proves the check only where the pixels it darkened are what the check found: not by
+    /// darker pixels of something else, alone or beside them, nor with another fault in the picture, nor by a picture
+    /// that shows none of what was darkened, whatever its verdict names.
+    #[test]
+    fn a_darkened_run_proves_the_check_only_by_what_it_darkened() {
+        let refresh = |_: &str| Some("60".to_owned());
+        let mapped = |darken: &str, needs: &[&str], counts: &str| {
+            let log = valid_darkened_log(&format!(
+                "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
+                 check: viewpoint a, 100 samples, 100 judged, {counts}, worst 2.0: \
+                 fails, a pixel drawn darker than the sim\n",
+            ));
+            let options = JudgeOptions { check_needs: needs, ..darkened_options() };
+            let mut out = Vec::new();
+            map_darkened(darken, Err(Exit::status(1)), Cause::Client, &options, &log, "", &refresh, &mut out)
+                .map_err(|exit| exit.said.expect("a failure says why"))
+        };
+        for (run, kind) in [
+            (&DARKENED_TERRAIN, "darker-terrain"),
+            (&DARKENED_ACTORS, "darker-actors"),
+            (&DARKENED_PLANTS, "darker-plants"),
+            (&DARKENED_PLANTS_BEAM, "darker-plants-beamed"),
+            (&DARKENED_PLANTS_LAMP, "darker-plants"),
+        ] {
+            let Some(Check { needs, darken: Some(darken), .. }) = run.check else { panic!("a darkened run") };
+            assert!(!needs.is_empty(), "{darken}: it judges what the good run judges");
+            let all_but = |none: &str| {
+                let counts = needs.iter().map(|&need| format!("{} {need}", if need == none { 0 } else { 9 }));
+                counts.collect::<Vec<_>>().join(", ")
+            };
+            let shown = all_but("");
+            let refused = |counts: &str, why: &str| {
+                let said = mapped(darken, needs, counts).expect_err("no proof");
+                assert!(said.contains(why), "{darken}, {counts}: {said}");
+            };
+            mapped(darken, needs, &format!("{shown}, 3 darker, 3 {kind}")).unwrap_or_else(|said| panic!("{said}"));
+
+            refused(&format!("{shown}, 3 darker, 0 {kind}"), &format!("reported 3 darker, 0 {kind}"));
+            refused(&format!("{shown}, 3 darker"), &format!("reported 3 darker, 0 {kind}"));
+            refused(&format!("{shown}, 5 darker, 3 {kind}"), &format!("reported 5 darker, 3 {kind}"));
+            for fault in OTHER_FAULTS {
+                refused(&format!("{shown}, 3 darker, 3 {kind}, 2 {fault}"), &format!("reported 2 {fault} pixels"));
+            }
+            for need in needs {
+                let without = all_but(need);
+                refused(&format!("{without}, 3 darker, 3 {kind}"), &format!("judged no {need} pixel"));
+            }
         }
     }
 
@@ -1927,10 +2720,10 @@ mod tests {
         assert_eq!(err.status, 1);
         assert!(err.said.unwrap().contains("not for a darker pixel alone"));
 
-        // Status 1 with 3 darker, 0 bad-records, gates passing, visit-result OK, cause Client -> Ok.
+        // Status 1 with 3 darker, 3 darker-actors, 0 bad-records, gates passing, visit-result OK, cause Client -> Ok.
         let good = valid_darkened_log(
             "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
-             check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, 0 bad-records, worst -0.2: fails, a pixel drawn darker than the sim\n",
+             check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, 3 darker-actors, 0 bad-records, worst -0.2: fails, a pixel drawn darker than the sim\n",
         );
         let mut out = Vec::new();
         map_darkened("actors", Err(Exit::status(1)), Cause::Client, &options, &good, "", &refresh, &mut out).unwrap();
@@ -1944,7 +2737,7 @@ mod tests {
         let other_reason = valid_darkened_log(
             "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
              shot: viewpoint b, 10 runs of 64 quads drawn, session held\n\
-             check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, 0 bad-records, worst -0.2: fails, a pixel drawn darker than the sim\n\
+             check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, 3 darker-actors, 0 bad-records, worst -0.2: fails, a pixel drawn darker than the sim\n\
              check: viewpoint b, 100 samples, 0 judged, 100 skipped, 0 darker, 0 bad-records, worst 0.0: fails, no pixel judged\n",
         );
         let mut out = Vec::new();
@@ -1966,7 +2759,7 @@ mod tests {
         let unjudged = valid_darkened_log(
             "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
              shot: viewpoint b, 10 runs of 64 quads drawn, session held\n\
-             check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, worst -0.2: fails, a pixel drawn darker than the sim\n\
+             check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, 3 darker-actors, worst -0.2: fails, a pixel drawn darker than the sim\n\
              check: viewpoint b never settled in 120 frames\n",
         );
         let mut out = Vec::new();

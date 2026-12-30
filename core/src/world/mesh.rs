@@ -14,45 +14,68 @@
 
 use std::ops::Range;
 
+mod facets;
 mod slopes;
+pub mod trim;
 
+pub(crate) use facets::{face_seen, slant_light, slope_seen};
 pub use slopes::Slopes;
 
 use super::block::{AIR, Facing, MORK_BLOCK_KINDS, MorkBlockId};
 use super::chunk;
 use super::coords::{ChunkPos, EDGE, VOLUME, VoxelPos, local_xyz};
+use super::ground::HeldSides;
 use super::light::{CENTRE, Gather, Heap, LightVolume, List, NEIGHBOURS, SIDE, Store, neighbour, volume_index};
 use super::slope::{Diagonal, Ground, POINT_ONE, RISE_ONE, Slope};
 use super::voxel::Voxel;
 use crate::actors::arena::Full;
+use crate::movement::facets::ChunkGround;
 
-/// The most quads a chunk's mesh can have: every block showing all six faces, as in a 3D
-/// checkerboard of two different see-through blocks, since `shows` keeps a face between them. A
-/// coarse mesh has fewer cells than the chunk has voxels, so no more quads.
-///
-/// The bound is what `shows` allows rather than a cap the mesher enforces: a worker's scratch is
-/// sized from it once (D-PSG42SGCEEZ762OS), at 12 bytes a quad about 288 KiB a worker, while a cap
-/// would leave a chunk content can build without its mesh.
-pub const MAX_QUADS: usize = VOLUME * 6;
+/// The most quads one voxel is drawn with. Two kinds take all of them, both on faceted ground, where a quad is a
+/// triangle: a voxel of natural ground, by two triangles in each of its cell's six tetrahedra and four on each of its
+/// six sides that is cut open; and a cube beside such ground, each of whose six faces has its four edges split. Without
+/// facets a voxel shows six faces at most.
+pub const MAX_VOXEL_QUADS: usize = 36;
 
-/// One quad, packed into three words the client's shader unpacks:
-/// - `0`: the voxel it is a face of, a coarse cell's low one, x, y and z 4 bits each; the block,
-///   11 bits; each corner's ambient occlusion, 2 bits each (0 darkest, 3 open); then `ANTI`.
-/// - `1`: the field, 28 bits; the face, 3 bits (in `-x, +x, -y, +y, -z, +z` order); then `SLOPED`.
-/// - `2`: each corner's light, a byte each (`light::Light`).
+/// The most quads a chunk's mesh can have. A coarse mesh has fewer cells than the chunk has voxels, so no more quads.
 ///
-/// The field is a slope's rises where `SLOPED` is set. Elsewhere it is the steps coarser than every
-/// voxel its mesh was made at, 2 bits (0 for every voxel), by which the shader lights a coarse face
-/// from the cells a carried light is pooled at; then `LADDER_BIT`, `RUNGS_ALONG_Z_BIT`,
-/// `JOINED_LOW_BIT` and `JOINED_HIGH_BIT`. A slope's rises set those bits too, so the field is read
-/// only through `Quad::field`.
+/// The bound is what the meshers can draw rather than a cap they enforce: a worker's scratch is sized from it once
+/// (D-PSG42SGCEEZ762OS), at 16 bytes a quad 2.25 MiB a worker, while a cap would leave holes in a chunk content can
+/// build.
+pub const MAX_QUADS: usize = VOLUME * MAX_VOXEL_QUADS;
+
+/// One quad (or faceted-ground triangle), packed into four words the client's shader unpacks:
+/// - Plain, coarse, ladder and old-slope quads keep words `0..3` and set word `3 = 0`:
+///   - `0`: the voxel it is a face of, a coarse cell's low one, x, y and z 4 bits each; the block,
+///     6 bits; wall-finish tone (3 bits) and dirt (2 bits); each corner's ambient occlusion, 2 bits
+///     each (0 darkest, 3 open); then `ANTI`.
+///   - `1`: the field, 28 bits; the face, 3 bits (in `-x, +x, -y, +y, -z, +z` order); then `SLOPED`.
+///   - `2`: each corner's light, a byte each (`light::Light`).
+///   - `3`: `0` (`FACET` clear).
+/// - Faceted-ground triangles set `SLOPED` (`w1` bit 31) and [`Quad::FACET`] (`w3` bit 31, the
+///   spare 124th payload bit), keeping `face` in `w1` bits `28..31` for crack UV projection; the
+///   remaining 123 bits pack cell (6b), 3 vertices × 3 coords × 9b (81b), block (6b), cut-facet
+///   tone (3b) and dirt (2b), 3×8b light (24b), and cut (1b).
+///
+/// The field is a slope's rises where `SLOPED` is set and `FACET` is clear. Elsewhere it is the
+/// steps coarser than every voxel its mesh was made at, 2 bits (0 for every voxel), by which the
+/// shader lights a coarse face from the cells a carried light is pooled at; then `LADDER_BIT`,
+/// `RUNGS_ALONG_Z_BIT`, `JOINED_LOW_BIT` and `JOINED_HIGH_BIT`, or on a fine ordinary quad 4×6b
+/// corner slides and `SLID_BIT`. A slope's rises set those bits too, so the field is read only
+/// through `Quad::field`.
 ///
 /// A quad is one cell wide, so its size is its level's, and it lies on the side of its voxel that
 /// its face points to, a ladder's panel on the opposite one. Corners go round the face
 /// counter-clockwise in its (u, v) plane, u × v along the axis: (0, 0), (w, 0), (w, h), (0, h). The
 /// axes are (y, z) for an x face, (z, x) for y and (x, y) for z.
 ///
-/// Two quads are sloped, and both are of the open voxel over the ground, in which the slope lies
+/// The slope of a slant and its two cut sides are packed as a sloped top and as risers are, in the slant's own voxel,
+/// with `SLANT` set in word 3, and take a finish's tone and dirt as an ordinary face does. The slope says in word 3's
+/// low bits which way it rises and which voxels round it light it (`Quad::slope`); a piece of one, cut by the ground,
+/// says the same in place of the heights of its second and third corner, which its first and its plane give
+/// (`Quad::slope_piece`).
+///
+/// Two quads are sloped on ground that slopes, and both are of the open voxel over the ground, in which the slope lies
 /// whole, with the ground's block. Each corner stands its rise above that voxel's floor, in
 /// `RISE_ONE`ths, 7 bits a corner in the quad's own corner order. A top (`+y`) is the ground's top
 /// face lifted, split along its corners 0 and 2, or with `ANTI` along 1 and 3. A riser is the side
@@ -60,13 +83,47 @@ pub const MAX_QUADS: usize = VOLUME * 6;
 /// edge's rises.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Quad(pub [u32; 3]);
+pub struct Quad(pub [u32; 4]);
+
+/// The faces a triangle of outward normal `normal` is seen from, a bit each: every side the normal points toward.
+fn facings_of(normal: [i32; 3]) -> u32 {
+    normal.into_iter().enumerate().fold(0, |mask, (axis, along)| match along.signum() {
+        -1 => mask | 1 << (2 * axis),
+        1 => mask | 1 << (2 * axis + 1),
+        _ => mask,
+    })
+}
 
 const BLOCK_SHIFT: u32 = 12;
-const BLOCK_MASK: u32 = (1 << 11) - 1;
+const BLOCK_MASK: u32 = 0x3f;
+const TONE_SHIFT: u32 = 18;
+const TONE_MASK: u32 = 7;
+const DIRT_SHIFT: u32 = 21;
+const DIRT_MASK: u32 = 3;
 const AO_SHIFT: u32 = 23;
+const SLIDE_SHIFT: u32 = 3;
+const SLID_BIT: u32 = 1 << 27;
 const FACE_SHIFT: u32 = 28;
 const SLOPED: u32 = 1 << 31;
+/// Discriminator bit in word 3 distinguishing a faceted-ground triangle from an old `SLOPED` quad.
+/// Clear (`0`) on all plain, coarse, ladder, and old-slope quads.
+pub const FACET: u32 = 1 << 31;
+/// Bit in word 3 of a `SLOPED` quad that is the slope or a cut side of a slant (`world::shape`), which lies in its own
+/// voxel, and not in the open one over the ground.
+const SLANT: u32 = 1 << 30;
+/// The bits a slope says of itself: which of the voxels round it light it, a bit each (`facets::shapes::slope_reach`),
+/// and above them its slant's facing's turns.
+const SLOPE_WORD_BITS: u32 = REACHED_BITS + 2;
+const REACHED_BITS: u32 = 12;
+/// Two bits of the height of a `FACET` quad's second corner that no height sets both of, which say it is a piece of a
+/// slant's slope: the other seven and the third corner's low seven hold its slope word.
+const SLOPE_PIECE: u16 = 3 << 7;
+/// Bit in word 1 of a `FACET` quad marking a dug/clipped cut face on a voxel boundary.
+const FACET_CUT: u32 = 1 << 27;
+const FACET_TONE_SHIFT: u32 = 25;
+const FACET_DIRT_SHIFT: u32 = 28;
+/// Mask for a 9-bit cell-relative facet vertex coordinate (`0..=256`, in 1/64-voxel units).
+const FACET_COORD_MASK: u32 = (1 << 9) - 1;
 const LEVEL_MASK: u32 = 3;
 /// Says a sloped top is split along its corners 1 and 3, the model's `Anti`.
 const ANTI: u32 = 1 << 31;
@@ -76,7 +133,22 @@ const TOP_CORNERS: [usize; 4] = [0, 1, 3, 2];
 
 const _: () = assert!(RISE_ONE < 1 << RISE_BITS, "a corner's bits hold a whole voxel's rise");
 
-const _: () = assert!(MORK_BLOCK_KINDS <= BLOCK_MASK as usize + 1, "a quad holds any block's id");
+const _: () = {
+    assert!(MORK_BLOCK_KINDS <= BLOCK_MASK as usize + 1, "a quad holds any block's id");
+    assert!(BLOCK_MASK == 0x3f);
+    assert!(TONE_SHIFT == 18);
+    assert!(DIRT_SHIFT == 21);
+    assert!(SLIDE_SHIFT == 3);
+    assert!(SLID_BIT == 1 << 27);
+    assert!(FACET_TONE_SHIFT == 25);
+    assert!(FACET_DIRT_SHIFT == 28);
+    assert!((BLOCK_MASK << BLOCK_SHIFT) & (TONE_MASK << TONE_SHIFT) == 0);
+    assert!((TONE_MASK << TONE_SHIFT) & (DIRT_MASK << DIRT_SHIFT) == 0);
+    assert!((DIRT_MASK << DIRT_SHIFT) < (1 << AO_SHIFT));
+    assert!(SLIDE_SHIFT + 4 * 6 == 27 && (1u32 << 27) == SLID_BIT);
+    assert!(1 << SLOPE_WORD_BITS <= SLANT && SLOPE_WORD_BITS == 14, "two corners' heights hold a slope's word");
+    assert!(FACET_TONE_SHIFT + 3 == FACET_DIRT_SHIFT && FACET_DIRT_SHIFT + 2 == 30);
+};
 
 /// Marks a ladder's face, its panel or its run's top, which is paged apart (`session::paged`) for
 /// the client's ladders' pipeline: it cuts the rungs, and draws a panel, which lies on its wall's
@@ -106,6 +178,8 @@ enum Field {
     Slope {
         rises: [u8; 4],
     },
+    /// A faceted-ground triangle (`FACET` set in word 3).
+    Facet,
 }
 
 /// Each face's normal axis and the two axes it spans, u × v along the normal.
@@ -119,11 +193,107 @@ pub struct Corner {
 
 impl Quad {
     fn new(grid: Grid, voxel: [usize; 3], face: usize, block: MorkBlockId, corners: [Corner; 4]) -> Self {
+        debug_assert!(u32::from(block) <= BLOCK_MASK, "block out of range: {block}");
         let position = (voxel[0] | voxel[1] << 4 | voxel[2] << 8) as u32;
         let ao = corners.iter().enumerate().fold(0, |ao, (k, c)| ao | u32::from(c.ao) << (2 * k));
         let light = corners.iter().enumerate().fold(0, |light, (k, c)| light | u32::from(c.light) << (8 * k));
         let shape = position | u32::from(block) << BLOCK_SHIFT | ao << AO_SHIFT;
-        Self([shape, grid.edge.trailing_zeros() | (face as u32) << FACE_SHIFT, light])
+        Self([shape, grid.edge.trailing_zeros() | (face as u32) << FACE_SHIFT, light, 0])
+    }
+
+    /// A faceted-ground triangle inside `cell` (`[cx, cy, cz]`, each `0..4`), with three vertices
+    /// `verts` in 1/64-voxel cell-relative units (`0..=256`), drawn as `block`, crack projection
+    /// `face` (`0..6`), per-vertex packed `lights` (`light::Light`), and `cut` true for a dug cut
+    /// face.
+    ///
+    /// Bit layout (123 payload bits + 5 fixed bits):
+    /// - `w0`: `v0` (`x[0..9] | y[9..18] | z[18..27]`), `block[0..5]` (`27..32`).
+    /// - `w1`: `v1` (`0..27`), `cut` (`27`), `face` (`28..31`), `SLOPED` (`31`).
+    /// - `w2`: `lights[0..3]` (`0..24`), `block[5]` (`24`), cut-facet `tone` (`25..28`) and `dirt` (`28..30`), `cell.z` (`30..32`).
+    /// - `w3`: `v2` (`0..27`), `cell.x` (`27..29`), `cell.y` (`29..31`), `FACET` (`31`).
+    pub fn facet(
+        cell: [usize; 3],
+        verts: [[u16; 3]; 3],
+        block: MorkBlockId,
+        face: usize,
+        lights: [u8; 3],
+        cut: bool,
+    ) -> Self {
+        debug_assert!(cell.iter().all(|&c| c < 4), "facet cell out of range: {cell:?}");
+        debug_assert!(verts.iter().flatten().all(|&c| c <= 256), "facet coord out of range: {verts:?}");
+        debug_assert!(u32::from(block) <= BLOCK_MASK, "facet block out of range: {block}");
+        debug_assert!(face < 6, "facet face out of range: {face}");
+        let pack = |[x, y, z]: [u16; 3]| u32::from(x) | u32::from(y) << 9 | u32::from(z) << 18;
+        let b = u32::from(block);
+        let w0 = pack(verts[0]) | (b & 31) << 27;
+        let w1 = pack(verts[1]) | (if cut { FACET_CUT } else { 0 }) | ((face as u32 & 7) << FACE_SHIFT) | SLOPED;
+        let w2 = u32::from(lights[0])
+            | u32::from(lights[1]) << 8
+            | u32::from(lights[2]) << 16
+            | ((b >> 5) & 1) << 24
+            | (cell[2] as u32 & 3) << 30;
+        let w3 = pack(verts[2]) | (cell[0] as u32 & 3) << 27 | (cell[1] as u32 & 3) << 29 | FACET;
+        Self([w0, w1, w2, w3])
+    }
+
+    /// The `4×4×4` cell coordinates `[cx, cy, cz]` (each `0..4`) of a `FACET` quad.
+    pub fn facet_cell(self) -> [usize; 3] {
+        debug_assert!(self.is_facet());
+        [(self.0[3] >> 27 & 3) as usize, (self.0[3] >> 29 & 3) as usize, (self.0[2] >> 30 & 3) as usize]
+    }
+
+    /// A piece of the slope of a slant that rises toward `uphill`, `verts` lying on it, lit from the voxels
+    /// `reached`: packed as a cut face (`facet`), but for the slope word in place of two corners' heights.
+    fn slope_piece(
+        cell: [usize; 3],
+        verts: [[u16; 3]; 3],
+        block: MorkBlockId,
+        (uphill, reached): (Facing, u32),
+        lights: [u8; 3],
+    ) -> Self {
+        let word = Self::slope_word(uphill, reached);
+        let flat = Self::facet(cell, verts, block, 3, lights, true).0;
+        let with_height = |w: u32, height: u32| w & !(FACET_COORD_MASK << 9) | height << 9;
+        let second = with_height(flat[1], u32::from(SLOPE_PIECE) | word & 127);
+        let piece = Self([flat[0], second, flat[2], with_height(flat[3], word >> 7)]);
+        debug_assert_eq!(piece.facet_verts(), verts, "a piece lies on its slant's slope");
+        piece
+    }
+
+    fn slope_word(uphill: Facing, reached: u32) -> u32 {
+        debug_assert!(reached < 1 << REACHED_BITS, "{reached:#x}");
+        u32::from(uphill.turns()) << REACHED_BITS | reached
+    }
+
+    /// The three cell-relative vertices (`0..=256`, 1/64-voxel units) of a `FACET` quad.
+    pub fn facet_verts(self) -> [[u16; 3]; 3] {
+        debug_assert!(self.is_facet());
+        let unpack = |w: u32| {
+            [(w & FACET_COORD_MASK) as u16, (w >> 9 & FACET_COORD_MASK) as u16, (w >> 18 & FACET_COORD_MASK) as u16]
+        };
+        let mut verts = [unpack(self.0[0]), unpack(self.0[1]), unpack(self.0[3])];
+        if verts[1][1] & SLOPE_PIECE == SLOPE_PIECE {
+            let turns = verts[2][1] >> (REACHED_BITS - 7) & 3;
+            let (axis, positive) = Facing::of_turns(turns as u8).expect("a quarter").direction();
+            let [first, rest @ ..] = &mut verts;
+            for vert in rest {
+                let (from, to) = if positive { (first[axis], vert[axis]) } else { (vert[axis], first[axis]) };
+                vert[1] = first[1] + to - from;
+            }
+        }
+        verts
+    }
+
+    /// The three packed vertex lights (`sky << 4 | block`) of a `FACET` quad.
+    pub fn facet_lights(self) -> [u8; 3] {
+        debug_assert!(self.is_facet());
+        [self.0[2] as u8, (self.0[2] >> 8) as u8, (self.0[2] >> 16) as u8]
+    }
+
+    /// Whether a `FACET` quad is a cut/clipped face on a voxel boundary.
+    pub fn facet_cut(self) -> bool {
+        debug_assert!(self.is_facet());
+        self.0[1] & FACET_CUT != 0
     }
 
     /// A sloped top in the open voxel `voxel`, over ground of `block`; `corners` holds its corners'
@@ -131,7 +301,7 @@ impl Quad {
     pub fn top(voxel: [usize; 3], block: MorkBlockId, slope: Slope, corners: [Corner; 4]) -> Self {
         let anti = if slope.diagonal == Diagonal::Anti { ANTI } else { 0 };
         let flat = Self::new(Grid::FINE, voxel, 3, block, corners);
-        Self([flat.0[0] | anti, flat.0[1], flat.0[2]]).sloped(TOP_CORNERS.map(|corner| slope.rises[corner]))
+        Self([flat.0[0] | anti, flat.0[1], flat.0[2], 0]).sloped(TOP_CORNERS.map(|corner| slope.rises[corner]))
     }
 
     /// The riser of the open voxel `voxel` toward `face`, a side, under a lifted edge whose two
@@ -147,37 +317,61 @@ impl Quad {
 
     fn sloped(self, rises: [u8; 4]) -> Self {
         let field = (0..4).fold(0, |field, k| field | u32::from(rises[k]) << (RISE_BITS * k as u32));
-        Self([self.0[0], self.0[1] | SLOPED | field, self.0[2]])
+        Self([self.0[0], self.0[1] | SLOPED | field, self.0[2], 0])
     }
 
-    /// The faces the quad is seen from, a bit each: its own, and for a sloped top each side either
-    /// of its triangles tilts toward.
+    /// A riser as a cut side of a slant, `voxel` being the slant's own.
+    fn of_slant(self) -> Self {
+        debug_assert!(self.is_sloped());
+        Self([self.0[0], self.0[1], self.0[2], self.0[3] | SLANT])
+    }
+
+    /// The slope of the slant in `voxel` that rises toward `uphill`, lit by carried light from the voxels `reached`
+    /// (`facets::shapes::slope_reach`).
+    fn slope(voxel: [usize; 3], block: MorkBlockId, uphill: Facing, reached: u32, corners: [Corner; 4]) -> Self {
+        let (axis, positive) = uphill.direction();
+        // The model's corners are (x, z) (0, 0), (0, 1), (1, 0), (1, 1).
+        let rise = |x: bool, z: bool| if (if axis == 0 { x } else { z }) == positive { RISE_ONE as u8 } else { 0 };
+        let rises = [rise(false, false), rise(false, true), rise(true, false), rise(true, true)];
+        let top = Self::top(voxel, block, Slope { rises, diagonal: Diagonal::Main }, corners).of_slant();
+        Self([top.0[0], top.0[1], top.0[2], top.0[3] | Self::slope_word(uphill, reached)])
+    }
+
+    /// The faces the quad is seen from, a bit each: its own, for a sloped top each side either of
+    /// its triangles tilts toward, and for a faceted-ground triangle every direction its outward
+    /// normal `(v1 - v0) × (v2 - v0)` points toward.
     pub fn facings(self) -> u32 {
-        let own = 1 << self.face();
-        let Field::Slope { rises } = self.field() else {
-            return own;
-        };
-        if self.face() != 3 {
-            return own;
+        match self.field() {
+            Field::Facet => {
+                let [v0, v1, v2] = self.facet_verts().map(|v| v.map(i32::from));
+                let e1 = [v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]];
+                let e2 = [v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]];
+                let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+                facings_of(n)
+            }
+            Field::Slope { rises } if self.face() == 3 => {
+                let own = 1 << self.face();
+                let mut model = [0; 4];
+                for (corner, rise) in TOP_CORNERS.into_iter().zip(rises) {
+                    model[corner] = rise;
+                }
+                let anti = self.0[0] & ANTI != 0;
+                let diagonal = if anti { Diagonal::Anti } else { Diagonal::Main };
+                let slope = Slope { rises: model, diagonal };
+                // A point inside each triangle.
+                let points = if anti { [(0, 0), (POINT_ONE, POINT_ONE)] } else { [(0, POINT_ONE), (POINT_ONE, 0)] };
+                points.into_iter().fold(own, |mask, (u, v)| {
+                    let [x, _, z] = slope.plane_at(u, v).normal;
+                    let toward = |tilt: i32, low: u32| match tilt.signum() {
+                        -1 => 1 << low,
+                        1 => 1 << (low + 1),
+                        _ => 0,
+                    };
+                    mask | toward(x, 0) | toward(z, 4)
+                })
+            }
+            _ => 1 << self.face(),
         }
-        let mut model = [0; 4];
-        for (corner, rise) in TOP_CORNERS.into_iter().zip(rises) {
-            model[corner] = rise;
-        }
-        let anti = self.0[0] & ANTI != 0;
-        let diagonal = if anti { Diagonal::Anti } else { Diagonal::Main };
-        let slope = Slope { rises: model, diagonal };
-        // A point inside each triangle.
-        let points = if anti { [(0, 0), (POINT_ONE, POINT_ONE)] } else { [(0, POINT_ONE), (POINT_ONE, 0)] };
-        points.into_iter().fold(own, |mask, (u, v)| {
-            let [x, _, z] = slope.plane_at(u, v).normal;
-            let toward = |tilt: i32, low: u32| match tilt.signum() {
-                -1 => 1 << low,
-                1 => 1 << (low + 1),
-                _ => 0,
-            };
-            mask | toward(x, 0) | toward(z, 4)
-        })
     }
 
     /// The quad as a face of a ladder facing `facing`, joined to a ladder across it on the sides
@@ -186,10 +380,13 @@ impl Quad {
         let along_z = if rungs_axis(facing) == 2 { RUNGS_ALONG_Z_BIT } else { 0 };
         let low = if joined[0] { JOINED_LOW_BIT } else { 0 };
         let high = if joined[1] { JOINED_HIGH_BIT } else { 0 };
-        Self([self.0[0], self.0[1] | LADDER_BIT | along_z | low | high, self.0[2]])
+        Self([self.0[0], self.0[1] | LADDER_BIT | along_z | low | high, self.0[2], 0])
     }
 
     fn field(self) -> Field {
+        if self.0[3] & FACET != 0 {
+            return Field::Facet;
+        }
         let bits = self.0[1];
         if bits & SLOPED != 0 {
             let rise = |k| (bits >> (RISE_BITS * k as u32) & ((1 << RISE_BITS) - 1)) as u8;
@@ -201,9 +398,30 @@ impl Quad {
         }
     }
 
-    /// Whether the quad is a slope's, a top or a riser.
+    /// Whether the quad is an old voxel slope (a top or a riser; false for a slant's and for faceted-ground triangles).
     pub fn is_sloped(self) -> bool {
-        matches!(self.field(), Field::Slope { .. })
+        matches!(self.field(), Field::Slope { .. }) && self.0[3] & SLANT == 0
+    }
+
+    /// Whether the quad is the slope or a cut side of a slant.
+    pub fn is_slant(self) -> bool {
+        matches!(self.field(), Field::Slope { .. }) && self.0[3] & SLANT != 0
+    }
+
+    /// Whether the quad is a cube's whole face.
+    pub fn is_face(self) -> bool {
+        matches!(self.field(), Field::Face { .. })
+    }
+
+    /// Whether the quad takes a finish as a whole face does: a cube's face or a slant's, not a slope's of the ground, a
+    /// ladder's or a triangle.
+    pub fn is_built(self) -> bool {
+        matches!(self.field(), Field::Face { .. }) || self.is_slant()
+    }
+
+    /// Whether the quad is a faceted-ground triangle ([`FACET`] set in word 3).
+    pub fn is_facet(self) -> bool {
+        matches!(self.field(), Field::Facet)
     }
 
     /// Whether the quad is a ladder's face, which the client draws apart (`session::page_header`).
@@ -215,7 +433,7 @@ impl Quad {
     pub fn rungs_along(self) -> Option<usize> {
         match self.field() {
             Field::Ladder { rungs_along } => Some(rungs_along),
-            Field::Face { .. } | Field::Slope { .. } => None,
+            Field::Face { .. } | Field::Slope { .. } | Field::Facet => None,
         }
     }
 
@@ -233,6 +451,13 @@ impl Quad {
         origin
     }
 
+    /// The least voxel of the block that a whole face is of, chunk-local.
+    pub fn voxel(self) -> [usize; 3] {
+        debug_assert!(matches!(self.field(), Field::Face { .. }), "a whole face");
+        let bits = self.0[0] as usize;
+        [bits & 15, bits >> 4 & 15, bits >> 8 & 15]
+    }
+
     pub fn face(self) -> usize {
         (self.0[1] >> FACE_SHIFT & 7) as usize
     }
@@ -243,14 +468,89 @@ impl Quad {
     }
 
     pub fn block(self) -> MorkBlockId {
-        (self.0[0] >> BLOCK_SHIFT & BLOCK_MASK) as MorkBlockId
+        if self.is_facet() {
+            ((self.0[0] >> 27) | ((self.0[2] >> 24 & 1) << 5)) as MorkBlockId
+        } else {
+            (self.0[0] >> BLOCK_SHIFT & BLOCK_MASK) as MorkBlockId
+        }
+    }
+
+    /// Writes tone, dirt and optional per-corner slides onto an ordinary quad. Slides sit in `w1`
+    /// where coarse faces and other quad kinds leave them untouched, so only fine ordinary quads
+    /// carry them.
+    pub fn with_finish(&mut self, tone: u8, dirt: u8, slides: Option<[[i8; 2]; 4]>) {
+        debug_assert!(self.is_built(), "finish on a quad that takes none");
+        debug_assert!(u32::from(tone) <= TONE_MASK, "tone out of range: {tone}");
+        debug_assert!(u32::from(dirt) <= DIRT_MASK, "dirt out of range: {dirt}");
+        let clear_w0 = (TONE_MASK << TONE_SHIFT) | (DIRT_MASK << DIRT_SHIFT);
+        self.0[0] = (self.0[0] & !clear_w0) | u32::from(tone) << TONE_SHIFT | u32::from(dirt) << DIRT_SHIFT;
+        if self.is_slant() {
+            debug_assert!(slides.is_none(), "slides on a slant, whose rises stand there");
+            return;
+        }
+        let clear_w1 = ((1u32 << 24) - 1) << SLIDE_SHIFT | SLID_BIT;
+        self.0[1] &= !clear_w1;
+        if let Some(slides) = slides {
+            debug_assert_eq!(self.level(), 0, "slides on coarse quad");
+            let mut packed = SLID_BIT;
+            for (k, [du, dv]) in slides.into_iter().enumerate() {
+                debug_assert!((-3..=3).contains(&du) && (-3..=3).contains(&dv), "slide out of range: [{du}, {dv}]");
+                let code = (u32::from(du.cast_unsigned()) & 7) | (u32::from(dv.cast_unsigned()) & 7) << 3;
+                packed |= code << (SLIDE_SHIFT + 6 * k as u32);
+            }
+            self.0[1] |= packed;
+        }
+    }
+
+    /// Writes tone and dirt onto a cut built facet so adjoining wall faces keep their panel look
+    /// where faceted ground trims them. Natural facets stay unfinished.
+    pub fn with_facet_finish(&mut self, tone: u8, dirt: u8) {
+        debug_assert!(self.is_facet() && self.facet_cut(), "facet finish requires a cut facet");
+        debug_assert!(u32::from(tone) <= TONE_MASK, "tone out of range: {tone}");
+        debug_assert!(u32::from(dirt) <= DIRT_MASK, "dirt out of range: {dirt}");
+        let clear_w2 = (TONE_MASK << FACET_TONE_SHIFT) | (DIRT_MASK << FACET_DIRT_SHIFT);
+        self.0[2] = (self.0[2] & !clear_w2) | u32::from(tone) << FACET_TONE_SHIFT | u32::from(dirt) << FACET_DIRT_SHIFT;
+    }
+
+    pub fn tone(self) -> u8 {
+        if self.is_facet() {
+            if self.facet_cut() { (self.0[2] >> FACET_TONE_SHIFT & TONE_MASK) as u8 } else { 0 }
+        } else if self.is_sloped() || self.is_ladder() {
+            0
+        } else {
+            (self.0[0] >> TONE_SHIFT & TONE_MASK) as u8
+        }
+    }
+
+    pub fn dirt(self) -> u8 {
+        if self.is_facet() {
+            if self.facet_cut() { (self.0[2] >> FACET_DIRT_SHIFT & DIRT_MASK) as u8 } else { 0 }
+        } else if self.is_sloped() || self.is_ladder() {
+            0
+        } else {
+            (self.0[0] >> DIRT_SHIFT & DIRT_MASK) as u8
+        }
+    }
+
+    pub fn is_slid(self) -> bool {
+        matches!(self.field(), Field::Face { .. }) && self.0[1] & SLID_BIT != 0
+    }
+
+    pub fn slide(self, k: usize) -> [i8; 2] {
+        debug_assert!(k < 4);
+        if !self.is_slid() {
+            return [0, 0];
+        }
+        let code = self.0[1] >> (SLIDE_SHIFT + 6 * k as u32);
+        let signed3 = |bits: u32| (((bits & 7) as i8) << 5) >> 5;
+        [signed3(code), signed3(code >> 3)]
     }
 
     /// The steps coarser than every voxel its mesh was made at (`Mesher::mesh_coarse`), 0 for every voxel.
     pub fn level(self) -> usize {
         match self.field() {
             Field::Face { level } => level,
-            Field::Ladder { .. } | Field::Slope { .. } => 0,
+            Field::Ladder { .. } | Field::Slope { .. } | Field::Facet => 0,
         }
     }
 
@@ -360,12 +660,55 @@ impl Mesher {
                     })
             })
     }
+    /// Whether the centre chunk of `volume` on faceted ground `ground` may emit any triangle or
+    /// face (including sliver-only chunks whose sampled voxels are all air).
+    ///
+    /// Commit 0 stub: conservative check over mixed/marked cells and exposed faces; Line B2 may
+    /// tighten it.
+    pub fn has_faces_faceted<S: Store>(volume: &LightVolume<S>, ground: &ChunkGround) -> bool {
+        let uniform_solid = ground.solid_cells() == u64::MAX;
+        let uniform_open = ground.open_cells() == u64::MAX;
+        if !(uniform_solid || uniform_open) {
+            return true;
+        }
+        let any_mark =
+            (0..crate::movement::facets::CELLS).any(|cell| ground.dug_mask(cell) != 0 || ground.whole_mask(cell) != 0);
+        any_mark
+            || (0..VOLUME).any(|i| {
+                let (x, y, z) = local_xyz(i);
+                let voxel = volume_index(CENTRE + x, CENTRE + y, CENTRE + z);
+                volume.ladder(voxel).is_some()
+                    || STEP.iter().any(|&step| {
+                        shows(volume, voxel, voxel.wrapping_add_signed(step))
+                            || shows(volume, voxel, voxel.wrapping_sub_signed(step))
+                    })
+            })
+    }
 }
 
 impl<S: Store> Mesher<S> {
     pub fn made_in(store: &S) -> Result<Self, Full> {
         let blank = Cell { block: AIR, uniform: true, full: true, light: 0 };
         Ok(Self { cells: List::made_in(store, MAX_CELLS, blank)? })
+    }
+
+    /// Meshes the centre chunk of `volume`, lit, on faceted ground `ground` (with its six
+    /// face-adjacent neighbours `adj` in `-x, +x, -y, +y, -z, +z` order) into `out`, which it
+    /// clears first. Natural ground is drawn as the block it is of, a sliver as its owner's;
+    /// `surface_at(sliver, held)` is asked only for a sliver that no block owns, or air, or none in a chunk held.
+    ///
+    /// `level` is `0` for fine voxels or `1..=COARSE_LEVELS` for coarse buildings while natural
+    /// facets stay at cell resolution.
+    pub fn mesh_faceted(
+        &mut self,
+        volume: &LightVolume<S>,
+        ground: &ChunkGround,
+        adj: [Option<&ChunkGround>; 6],
+        surface_at: impl Fn(VoxelPos, &HeldSides<'_>) -> MorkBlockId,
+        level: usize,
+        out: &mut impl Gather<Quad>,
+    ) {
+        facets::mesh(self, volume, ground, adj, surface_at, level, out);
     }
 
     /// Meshes the centre chunk of `volume`, lit, with its `slopes`, derived for that chunk, into

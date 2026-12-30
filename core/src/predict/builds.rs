@@ -9,18 +9,22 @@
 //! it allocates nothing, and a build sent with the table full is not tracked.
 
 use std::fmt;
+use std::num::NonZeroU32;
 
-use crate::build::{Build, BuildKind, Denied};
+use crate::build::{Build, BuildKind, Denied, EditPlan, MAX_EDIT_CHUNKS, MAX_EDIT_VOXELS, VoxelEdit};
 use crate::content::MAX_PREDICTED_BUILDS;
-use crate::protocol::BUILD_OUTCOME_REPEATS;
+use crate::protocol::{BUILD_OUTCOME_REPEATS, ChunkVersions, MAX_OTHER_CHUNKS};
 use crate::replica::ChunkHeld;
-use crate::session::OverlayVoxel;
-use crate::world::block::AIR;
+use crate::session::{MAX_OVERLAY_VOXELS, OverlayVoxel};
+use crate::world::block::{MORK_BLOCK_KINDS, MorkBlockTable};
 use crate::world::voxel::{PLAYER_WORK, Voxel};
 use crate::world::{ChunkPos, VoxelPos};
 
 /// The table's room in entries.
 const TABLE: usize = MAX_PREDICTED_BUILDS as usize;
+/// Most distinct chunks active predicted builds may touch at once across the table.
+/// Each entry's plan touches `MAX_EDIT_CHUNKS` at most, and its outcome tells of `MAX_OTHER_CHUNKS` besides.
+const MAX_TOUCHED_CHUNKS: usize = TABLE * (MAX_EDIT_CHUNKS + MAX_OTHER_CHUNKS);
 
 /// How many `Denied` reasons there are, for the per-reason tables in `MorkBuildCounts`.
 pub const DENIED_REASONS: usize = 8;
@@ -305,12 +309,89 @@ pub enum State {
     Pending,
     /// Retired from the ring by the server's word on the inputs it applied, its outcome not yet heard.
     Applied,
-    /// The server said it landed, making the chunk's version `version`.
+    /// The server said it landed, making the version of the chunk of `build.at()` `version`.
     Landed { version: u32 },
     /// Dropped by a residency stall (`ActorsHeader::stalled_seq`), its outcome not yet heard: the server never takes
     /// the build, so it writes nothing, whatever the replay judged, and the server's applying past it changes
     /// nothing of that. Only its `Dropped` outcome settles it.
     Stalled,
+}
+
+/// The blocks of a palette whose word says which way they lie, by id.
+#[derive(Clone, Copy, Debug)]
+struct Directed(u64);
+
+const _: () = assert!(MORK_BLOCK_KINDS <= u64::BITS as usize, "a bit for each block of a palette");
+
+impl Directed {
+    const NONE: Self = Self(0);
+
+    fn of(table: &MorkBlockTable) -> Self {
+        let directed = |id: &usize| table.blocks[*id].is_directed();
+        Self((0..MORK_BLOCK_KINDS).filter(directed).fold(0, |all, id| all | 1 << id))
+    }
+
+    /// The word `build` leaves at its voxel, whoever judges it; none for a block whose direction only a judge says.
+    fn word(self, build: Build) -> Option<Voxel> {
+        match build {
+            Build::Break { .. } | Build::StrikePlant { .. } => Some(Voxel::CLEARED),
+            Build::Place { block, .. } => {
+                let directed = self.0.checked_shr(u32::from(block)).is_some_and(|bits| bits & 1 != 0);
+                if directed { None } else { Voxel::new(block, PLAYER_WORK) }
+            }
+        }
+    }
+}
+
+/// Secondary edits beyond `plan[0]`, which is always the primary word at `build.at()`,
+/// stored as compact `[-2..=2]` offsets from `build.at()` so `Builds` stays within its
+/// cache-locality budget (`<= 64 * 96` bytes) while retaining the complete faceted `EditPlan`.
+const MAX_SECONDARY: usize = MAX_EDIT_VOXELS - 1;
+const DELTA_SPAN: i32 = 5;
+const DELTA_RADIUS: i32 = 2;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SecondaryPlan {
+    voxels: [Voxel; MAX_SECONDARY],
+    deltas: [u8; MAX_SECONDARY],
+    len: u8,
+}
+
+impl SecondaryPlan {
+    fn from_plan(primary: VoxelPos, plan: &EditPlan) -> Self {
+        let mut out = Self::default();
+        for edit in plan.iter().skip(1) {
+            let dx = edit.at.x.wrapping_sub(primary.x) + DELTA_RADIUS;
+            let dy = edit.at.y.wrapping_sub(primary.y) + DELTA_RADIUS;
+            let dz = edit.at.z.wrapping_sub(primary.z) + DELTA_RADIUS;
+            debug_assert!(
+                (0..DELTA_SPAN).contains(&dx) && (0..DELTA_SPAN).contains(&dy) && (0..DELTA_SPAN).contains(&dz),
+                "secondary edit {:?} outside [-2..=2] of primary {:?}",
+                edit.at,
+                primary
+            );
+            let idx = usize::from(out.len);
+            if idx < MAX_SECONDARY {
+                out.voxels[idx] = edit.voxel;
+                #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+                let code = ((dx * DELTA_SPAN + dy) * DELTA_SPAN + dz) as u8;
+                out.deltas[idx] = code;
+                out.len += 1;
+            }
+        }
+        out
+    }
+
+    fn edit_at(&self, primary: VoxelPos, idx: usize) -> VoxelEdit {
+        let code = i32::from(self.deltas[idx]);
+        let dz = (code % DELTA_SPAN) - DELTA_RADIUS;
+        let dy = ((code / DELTA_SPAN) % DELTA_SPAN) - DELTA_RADIUS;
+        let dx = (code / (DELTA_SPAN * DELTA_SPAN)) - DELTA_RADIUS;
+        VoxelEdit {
+            at: VoxelPos::new(primary.x.wrapping_add(dx), primary.y.wrapping_add(dy), primary.z.wrapping_add(dz)),
+            voxel: self.voxels[idx],
+        }
+    }
 }
 
 /// A build sent and not yet settled.
@@ -321,44 +402,126 @@ pub struct Entry {
     /// `None` until the replay has judged it, which a build the server's pose was shown for never is.
     pub judgement: Option<Judgement>,
     pub state: State,
-    /// The tick of the first frame in this placement that covered the build (`applied_seq >= seq || refused_seq == seq`).
-    pub cover_tick: Option<u64>,
+    /// `cover_tick`, as one past it, so that the entry holds it in four bytes.
+    covered: Option<NonZeroU32>,
     /// Whether this build's stamp followed the previous input's stamp by more than one tick.
     pub after_stamp_gap: bool,
-    /// The newest version at which an edit of the entry's voxel has been heard while it is kept
-    /// (`Builds::hear`), if any has.
-    edited: Option<u32>,
-    /// Whether a newer build at the entry's voxel has landed: the server takes builds in the order they
-    /// were sent, so this one's block is no longer the voxel's, whether or not the newer is still kept.
-    passed: bool,
+    /// The word the build leaves at `build.at()`, as the judge last made it. One that no judge made is known only
+    /// where the block says it all (`Directed::word`); an entry without a word writes nothing, and the server's edit
+    /// brings it.
+    primary: Option<Voxel>,
+    /// Secondary voxel edits beyond `build.at()` (`plan[1..]`) for faceted builds.
+    extra: SecondaryPlan,
+    /// The newest version at which an edit of a primary-chunk voxel in `plan` has been heard
+    /// (`Builds::hear`), valid where an edit of that chunk has its bit set in `edited_mask`.
+    edited_version: u32,
+    /// Bit `i` is set when an edit of `plan[i]`'s voxel was heard. Once the build landed, one in another chunk than
+    /// that of `build.at()` is set only for an edit newer than the version told of that chunk.
+    edited_mask: u8,
+    /// Of the chunks besides that of `build.at()`: until the build landed, the newest version of each at which an
+    /// edit of a voxel in `plan` has been heard; from then on, the versions the outcome told.
+    chunks: ChunkVersions,
+    /// Bit `i` is set when this entry no longer writes `plan[i]`: a newer build landed an edit there (the server
+    /// takes builds in the order they were sent), or the chunk the edit goes with has caught up.
+    passed_mask: u8,
     writes: bool,
 }
 
 impl Entry {
-    /// Whether the entry's block is laid over the replica now.
-    pub const fn writes(&self) -> bool {
-        self.writes && !self.passed
+    /// The tick of the first frame in this placement that covered the build (`applied_seq >= seq || refused_seq == seq`),
+    /// its low 32 bits: only how far a later tick is from it is asked.
+    pub fn cover_tick(&self) -> Option<u32> {
+        self.covered.map(|past| past.get() - 1)
     }
 
-    /// The voxel a build that landed leaves where it was aimed.
-    fn voxel(&self) -> Voxel {
-        let block = match self.build {
-            Build::Break { .. } => AIR,
-            Build::Place { block, .. } => block,
-        };
-        // An entry writes only for a build the judge or the server allowed.
-        Voxel::new(block, PLAYER_WORK).expect("an allowed block has a word")
+    /// Whether any edit of the entry is laid over the replica now.
+    pub fn writes(&self) -> bool {
+        self.writes && !self.all_passed()
     }
 
-    fn chunk(&self) -> ChunkPos {
+    /// Whether the `index`th edit of `plan` is actively laid over the replica now.
+    pub(super) fn edit_writes(&self, index: usize) -> bool {
+        self.writes && index <= usize::from(self.extra.len) && (self.passed_mask & (1u8 << index)) == 0
+    }
+
+    /// Whether an edit of a voxel of `chunk` in the plan has been heard (`edited_mask`).
+    fn edited_in(&self, chunk: ChunkPos) -> bool {
+        let edited = |(i, edit): (usize, VoxelEdit)| (self.edited_mask & (1u8 << i)) != 0 && edit.at.chunk() == chunk;
+        self.plan().iter().enumerate().any(edited)
+    }
+
+    /// Lays the entry's edits over the replica, or takes them off it.
+    fn lay(&mut self, landed: bool) {
+        self.writes = landed && self.primary.is_some();
+    }
+
+    /// The deterministic edits this entry applies when it writes. One without a word never writes, so that of its
+    /// plan only the places say something.
+    pub fn plan(&self) -> EditPlan {
+        let primary = self.build.at();
+        let mut out = EditPlan::default();
+        out.edits[0] = Some(VoxelEdit { at: primary, voxel: self.primary.unwrap_or_default() });
+        let extra_len = usize::from(self.extra.len);
+        for i in 0..extra_len {
+            out.edits[1 + i] = Some(self.extra.edit_at(primary, i));
+        }
+        out.len = 1 + self.extra.len;
+        out
+    }
+
+    /// The primary chunk of the build (whose version `BuildOutcome::Landed` reports).
+    pub(super) fn chunk(&self) -> ChunkPos {
         self.build.at().chunk()
+    }
+
+    /// The version of `chunk` the outcome told, if it told one.
+    fn told(&self, chunk: ChunkPos) -> Option<u32> {
+        let State::Landed { version } = self.state else { return None };
+        let primary = self.chunk();
+        if chunk == primary { Some(version) } else { self.chunks.version(primary, chunk) }
+    }
+
+    /// For a landed entry, the chunk and version which, once resident, hold what its edits in `chunk` were to
+    /// show: that chunk itself where a version was told of it, else the primary one.
+    pub(super) fn retired_by(&self, chunk: ChunkPos) -> Option<(ChunkPos, u32)> {
+        let State::Landed { version } = self.state else { return None };
+        Some(self.told(chunk).map_or((self.chunk(), version), |told| (chunk, told)))
+    }
+
+    /// Whether every edit of `plan` has been passed, so that the entry has nothing left to write.
+    fn all_passed(&self) -> bool {
+        let all_bits = (1u8 << (1 + usize::from(self.extra.len))) - 1;
+        (self.passed_mask & all_bits) == all_bits
+    }
+
+    /// Passes the edits of a landed entry that `held` has caught up with: those whose chunk, or for one no version
+    /// was told of the primary chunk, is resident at its version or no longer tracked. Returns whether any is left
+    /// to write.
+    fn catch_up(&mut self, held: &mut impl FnMut(ChunkPos) -> ChunkHeld) -> bool {
+        let mut caught_up = |(chunk, version): (ChunkPos, u32)| match held(chunk) {
+            ChunkHeld::Absent => true,
+            ChunkHeld::Resident(resident) => resident >= version,
+            ChunkHeld::Loading => false,
+        };
+        for (i, edit) in self.plan().iter().enumerate() {
+            if self.retired_by(edit.at.chunk()).is_some_and(&mut caught_up) {
+                self.passed_mask |= 1u8 << i;
+            }
+        }
+        !self.all_passed()
     }
 }
 
-/// Pending entries' last judgements, saved before a replay starts so an aborted replay (`Why::Missing`)
-/// can restore them and keep their blocks drawn while the walk falls back to the server's pose.
+/// Pending entries' last judgements and edit plans, saved before a replay starts so an aborted
+/// replay (`Why::Missing`) can restore them and keep their blocks drawn while the walk falls back
+/// to the server's pose. The masks go with the plan, whose places their bits count.
 pub(super) struct SavedPending {
     judgements: [Option<Judgement>; TABLE],
+    primaries: [Option<Voxel>; TABLE],
+    extras: [SecondaryPlan; TABLE],
+    edited_masks: [u8; TABLE],
+    chunks: [ChunkVersions; TABLE],
+    passed_masks: [u8; TABLE],
 }
 
 /// The table of entries.
@@ -366,18 +529,20 @@ pub struct Builds {
     entries: [Option<Entry>; TABLE],
     len: usize,
     capacity: usize,
+    directed: Directed,
 }
 
 impl Builds {
     pub const fn new() -> Self {
-        Self { entries: [None; TABLE], len: 0, capacity: 0 }
+        Self { entries: [None; TABLE], len: 0, capacity: 0, directed: Directed::NONE }
     }
 
-    /// A world is held, and tracks at most `capacity` builds; nothing is kept of the last.
-    pub fn open(&mut self, capacity: usize) {
+    /// A world of `table`'s blocks is held, and tracks at most `capacity` builds; nothing is kept of the last.
+    pub fn open(&mut self, capacity: usize, table: &MorkBlockTable) {
         assert!(capacity <= TABLE, "the content check holds the table's ceiling");
         self.close();
         self.capacity = capacity;
+        self.directed = Directed::of(table);
     }
 
     /// The world is gone, and with it every entry and the room for one.
@@ -435,10 +600,14 @@ impl Builds {
             build,
             judgement,
             state: State::Pending,
-            cover_tick: None,
+            covered: None,
             after_stamp_gap,
-            edited: None,
-            passed: false,
+            primary: self.directed.word(build),
+            extra: SecondaryPlan::default(),
+            edited_version: 0,
+            edited_mask: 0,
+            chunks: ChunkVersions::NONE,
+            passed_mask: 0,
             writes: false,
         };
         let key = (build.at().chunk(), seq);
@@ -457,111 +626,174 @@ impl Builds {
         self.position(seq).map(|at| *self.entry(at))
     }
 
-    /// An edit of the voxel `at`, making its chunk's version `version`, was heard. It is noted on every
-    /// entry of that voxel, whatever its state: an edit can be heard before the outcome that says at
-    /// which version the build landed, and the replica keeps the edit no longer than it needs it.
+    /// An edit of the voxel `at`, making its chunk's version `version`, was heard. It is noted on
+    /// every entry whose plan touches that voxel, whatever its state: an edit can be heard before
+    /// the outcome that says at which versions the build landed, and the replica keeps the edit no
+    /// longer than it needs it. One newer than the version the build landed at takes the voxel from
+    /// the entry (`written`), which is drawn all the same until the chunk has caught up.
     pub(super) fn hear(&mut self, at: VoxelPos, version: u32) {
+        let chunk = at.chunk();
         for index in 0..self.len {
             let entry = self.entry_mut(index);
-            if entry.build.at() == at {
-                entry.edited = entry.edited.max(Some(version));
+            let primary = entry.chunk();
+            let from = entry.build.at();
+            let apart = [at.x.abs_diff(from.x), at.y.abs_diff(from.y), at.z.abs_diff(from.z)];
+            if apart.iter().any(|&apart| apart > DELTA_RADIUS.unsigned_abs()) {
+                continue;
+            }
+            for (i, edit) in entry.plan().iter().enumerate() {
+                if edit.at != at {
+                    continue;
+                }
+                if chunk == primary {
+                    if !entry.edited_in(primary) || version > entry.edited_version {
+                        entry.edited_version = version;
+                    }
+                } else if matches!(entry.state, State::Landed { .. }) {
+                    if entry.told(chunk).is_none_or(|told| version <= told) {
+                        continue;
+                    }
+                } else {
+                    let noted = entry.chunks.note(primary, chunk, version);
+                    debug_assert!(noted, "a plan's chunks are no more than are held");
+                }
+                entry.edited_mask |= 1u8 << i;
             }
         }
     }
 
-    /// The voxel the newest entry that writes at `at` leaves there, if one does and the replica's word
-    /// has not passed it. A landed entry yields to either of two: an edit of its voxel heard at a
-    /// version newer than the one it landed at (`hear`), or the chunk's `heard_version` reaching that
-    /// one. The first speaks of this voxel alone, holds past a gap, and holds for as long as the entry
-    /// is kept; the second says the chunk read has the build and all before it, whether or not any edit
-    /// of this voxel is still on its way. An entry not landed has no version, and yields to neither.
-    /// An entry older than one that has landed at its voxel writes nothing more (`land_unresolved`).
+    /// The voxel the newest entry (highest `seq`) that writes at `at` leaves there, if one does
+    /// and the replica's word has not passed it. In a chunk the outcome told a version of, a landed
+    /// entry yields to the chunk's `heard_version` reaching that version, and to an edit of its
+    /// voxel heard at a newer one (`hear`). An edit in a chunk no version was told of writes until
+    /// the primary chunk has caught up (`leave`) or a newer build lands on that voxel
+    /// (`land_unresolved`).
     pub fn written(&self, at: VoxelPos, heard_version: impl FnOnce() -> Option<u32>) -> Option<Voxel> {
         if self.len == 0 {
             return None;
         }
-        let chunk = at.chunk();
-        let chunk_of = |held: &Option<Entry>| held.as_ref().expect("an entry below the table's length").chunk();
-        let entries = &self.entries[..self.len];
-        let first = entries.partition_point(|held| chunk_of(held) < chunk);
-        if first == self.len || chunk_of(&entries[first]) != chunk {
-            return None;
+        let mut best: Option<(&Entry, usize, Voxel)> = None;
+        for entry in self.entries[..self.len].iter().flatten() {
+            if !entry.writes {
+                continue;
+            }
+            if best.is_some_and(|(cur, _, _)| entry.seq <= cur.seq) {
+                continue;
+            }
+            for (i, edit) in entry.plan().iter().enumerate() {
+                if edit.at == at && (entry.passed_mask & (1u8 << i)) == 0 {
+                    best = Some((entry, i, edit.voxel));
+                    break;
+                }
+            }
         }
-        let rest = &entries[first..];
-        let end = rest.partition_point(|held| chunk_of(held) == chunk);
-        let entry = rest[..end].iter().flatten().rev().find(|entry| entry.writes() && entry.build.at() == at)?;
-        if let State::Landed { version } = entry.state
-            && (entry.edited.is_some_and(|edit| edit > version)
-                || heard_version().is_some_and(|heard| version <= heard))
+        let (entry, edit_idx, voxel) = best?;
+        if let Some(told) = entry.told(at.chunk())
+            && (((entry.edited_mask & (1u8 << edit_idx)) != 0
+                && (at.chunk() != entry.chunk() || entry.edited_version > told))
+                || heard_version().is_some_and(|heard| told <= heard))
         {
             return None;
         }
-        Some(entry.voxel())
+        Some(voxel)
     }
 
     /// Whether `chunk` currently has any entry that would write an overlay override when its
     /// resident chunk is at `resident` (matching `for_each_written_chunk`'s `count > 0` check).
     pub fn has_writing_entries(&self, chunk: ChunkPos, resident: Option<u32>) -> bool {
-        if self.len == 0 {
-            return false;
-        }
-        let chunk_of = |held: &Option<Entry>| held.as_ref().expect("an entry below the table's length").chunk();
-        let entries = &self.entries[..self.len];
-        let first = entries.partition_point(|held| chunk_of(held) < chunk);
-        if first == self.len || chunk_of(&entries[first]) != chunk {
-            return false;
-        }
-        let rest = &entries[first..];
-        let end = rest.partition_point(|held| chunk_of(held) == chunk);
-        rest[..end].iter().flatten().any(|entry| {
-            if let State::Landed { version } = entry.state
-                && resident.is_some_and(|rv| rv >= version)
-            {
+        self.entries[..self.len].iter().flatten().any(|entry| {
+            if !entry.writes {
                 return false;
             }
-            entry.writes()
+            if entry.told(chunk).is_some_and(|told| resident.is_some_and(|rv| rv >= told)) {
+                return false;
+            }
+            entry
+                .plan()
+                .iter()
+                .enumerate()
+                .any(|(i, edit)| (entry.passed_mask & (1u8 << i)) == 0 && edit.at.chunk() == chunk)
         })
     }
 
-    /// Visits each chunk that has entries writing the view (or landed entries), passing its
-    /// deduplicated `(voxel_index, voxel)` overrides in sequence order (newest wins) and the
-    /// highest landed chunk version among its entries (0 if none have landed yet).
+    /// Visits each chunk touched by writing or landed entries, passing its deduplicated
+    /// `(voxel_index, voxel)` overrides in ascending sequence order (newest `seq` wins across
+    /// primary and neighbouring chunks alike) and the highest version told of `chunk` (0 where none
+    /// was, so another chunk's version never constrains its release floor).
     ///
-    /// A `State::Landed { version }` entry whose chunk is already resident at `>= version` never
-    /// writes an override, so a reordered `BuildOutcome::Landed` cannot overwrite a newer edit.
+    /// A landed entry writes nothing to a chunk once what its edits there go with (`retired_by`) is
+    /// resident at the version told, so a reordered `BuildOutcome::Landed` cannot overwrite a newer
+    /// edit.
     pub fn for_each_written_chunk<C>(
         &self,
         ctx: &mut C,
         mut resident_version: impl FnMut(&C, ChunkPos) -> Option<u32>,
         mut visit: impl FnMut(&mut C, ChunkPos, &[OverlayVoxel], u32),
     ) {
-        let mut at = 0;
-        while at < self.len {
-            let chunk = self.entry(at).chunk();
-            let resident = resident_version(ctx, chunk);
-            let mut voxels = [OverlayVoxel::default(); TABLE];
-            let mut count = 0usize;
-            let mut max_landed = 0u32;
-            while at < self.len && self.entry(at).chunk() == chunk {
-                let entry = self.entry(at);
-                if let State::Landed { version } = entry.state {
-                    max_landed = max_landed.max(version);
-                    if resident.is_some_and(|rv| rv >= version) {
-                        at += 1;
-                        continue;
+        if self.len == 0 {
+            return;
+        }
+        // Order entry indices by ascending `seq` so cross-chunk secondary edits resolve newest-wins.
+        let mut by_seq = [0usize; TABLE];
+        for (i, slot) in by_seq.iter_mut().enumerate().take(self.len) {
+            *slot = i;
+        }
+        by_seq[..self.len].sort_unstable_by_key(|&idx| self.entry(idx).seq);
+
+        // Gather all distinct touched chunks (primary and secondary) on the stack.
+        let mut chunks = [ChunkPos::new(0, 0, 0); MAX_TOUCHED_CHUNKS];
+        let mut chunk_count = 0usize;
+        for &idx in &by_seq[..self.len] {
+            let entry = self.entry(idx);
+            if matches!(entry.state, State::Landed { .. }) {
+                let primary = entry.chunk();
+                for c in std::iter::once(primary).chain(entry.chunks.iter(primary).map(|(c, _)| c)) {
+                    if !chunks[..chunk_count].contains(&c) {
+                        chunks[chunk_count] = c;
+                        chunk_count += 1;
                     }
                 }
-                if entry.writes() {
-                    let index = u16::try_from(entry.build.at().index()).expect("voxel index fits u16");
-                    let voxel = entry.voxel();
+            }
+            if entry.writes {
+                for (i, edit) in entry.plan().iter().enumerate() {
+                    if (entry.passed_mask & (1u8 << i)) == 0 {
+                        let c = edit.at.chunk();
+                        if !chunks[..chunk_count].contains(&c) {
+                            chunks[chunk_count] = c;
+                            chunk_count += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        for &chunk in &chunks[..chunk_count] {
+            let mut voxels = [OverlayVoxel::default(); MAX_OVERLAY_VOXELS];
+            let mut count = 0usize;
+            let mut max_landed = 0u32;
+            for &idx in &by_seq[..self.len] {
+                let entry = self.entry(idx);
+                max_landed = max_landed.max(entry.told(chunk).unwrap_or(0));
+                if let Some((with, version)) = entry.retired_by(chunk)
+                    && resident_version(ctx, with).is_some_and(|rv| rv >= version)
+                {
+                    continue;
+                }
+                if !entry.writes {
+                    continue;
+                }
+                for (i, edit) in entry.plan().iter().enumerate() {
+                    if (entry.passed_mask & (1u8 << i)) != 0 || edit.at.chunk() != chunk {
+                        continue;
+                    }
+                    let index = u16::try_from(edit.at.index()).expect("voxel index fits u16");
                     if let Some(existing) = voxels[..count].iter_mut().find(|v| v.index == index) {
-                        existing.voxel = voxel;
-                    } else {
-                        voxels[count] = OverlayVoxel { index, voxel };
+                        existing.voxel = edit.voxel;
+                    } else if count < MAX_OVERLAY_VOXELS {
+                        voxels[count] = OverlayVoxel { index, voxel: edit.voxel };
                         count += 1;
                     }
                 }
-                at += 1;
             }
             if count > 0 || max_landed > 0 {
                 visit(ctx, chunk, &voxels[..count], max_landed);
@@ -570,20 +802,30 @@ impl Builds {
     }
 
     /// A replay is about to run: untaken pending entries (`seq >= from`) write nothing until the
-    /// replay has taken them, each in its own step. Returns every pending entry's judgement before
-    /// the replay so `restore_pending` can put them back if the replay gives up over a gap.
+    /// replay has taken them, each in its own step. Returns every pending entry's judgement and
+    /// edit plan before the replay so `restore_pending` can put them back if the replay gives up
+    /// over a gap.
     pub(super) fn start_replay(&mut self, from: Option<u32>) -> SavedPending {
         let mut judgements = [None; TABLE];
-        for (at, saved) in judgements.iter_mut().enumerate().take(self.len) {
+        let mut primaries = [None; TABLE];
+        let mut extras = [SecondaryPlan::default(); TABLE];
+        let mut chunks = [ChunkVersions::NONE; TABLE];
+        let [mut edited_masks, mut passed_masks] = [[0; TABLE]; 2];
+        for at in 0..self.len {
             let entry = self.entry_mut(at);
             if entry.state == State::Pending {
-                *saved = entry.judgement;
+                judgements[at] = entry.judgement;
+                primaries[at] = entry.primary;
+                extras[at] = entry.extra;
+                edited_masks[at] = entry.edited_mask;
+                chunks[at] = entry.chunks;
+                passed_masks[at] = entry.passed_mask;
                 if from.is_some_and(|seq| entry.seq >= seq) {
                     entry.writes = false;
                 }
             }
         }
-        SavedPending { judgements }
+        SavedPending { judgements, primaries, extras, edited_masks, chunks, passed_masks }
     }
 
     /// A replay finished without reaching the remaining untaken pending entries (`seq >= from`):
@@ -593,29 +835,65 @@ impl Builds {
         for at in 0..self.len {
             let entry = self.entry_mut(at);
             if entry.state == State::Pending && entry.seq >= from {
-                entry.writes = entry.judgement == Some(Judgement::Landed);
+                entry.lay(entry.judgement == Some(Judgement::Landed));
             }
         }
     }
 
-    /// A replay gave up over a gap (`Why::Missing`): every pending entry keeps the judgement it had
-    /// before that replay and stays writing if that judgement was landed.
+    /// A replay gave up over a gap (`Why::Missing`): every pending entry keeps the judgement and
+    /// edit plan it had before that replay and stays writing if that judgement was landed.
     pub(super) fn restore_pending(&mut self, saved: &SavedPending) {
-        for (at, &judgement) in saved.judgements.iter().enumerate().take(self.len) {
+        for at in 0..self.len {
             let entry = self.entry_mut(at);
             if entry.state == State::Pending {
-                entry.judgement = judgement;
-                entry.writes = judgement == Some(Judgement::Landed);
+                entry.judgement = saved.judgements[at];
+                entry.primary = saved.primaries[at];
+                entry.extra = saved.extras[at];
+                entry.edited_mask = saved.edited_masks[at];
+                entry.chunks = saved.chunks[at];
+                entry.passed_mask = saved.passed_masks[at];
+                entry.lay(saved.judgements[at] == Some(Judgement::Landed));
             }
         }
     }
 
-    /// The replay judged the pending build of `seq`.
+    /// The replay judged the pending build of `seq` (single-voxel path).
     pub fn judge(&mut self, seq: u32, judgement: Judgement) {
+        self.judge_plan(seq, judgement, None);
+    }
+
+    /// The replay judged the pending build of `seq`, optionally updating its deterministic
+    /// multi-voxel [`EditPlan`] when judged on faceted ground.
+    pub fn judge_plan(&mut self, seq: u32, judgement: Judgement, plan: Option<EditPlan>) {
         if let Some(at) = self.position(seq) {
             let entry = self.entry_mut(at);
             if entry.state == State::Pending {
-                (entry.judgement, entry.writes) = (Some(judgement), judgement == Judgement::Landed);
+                entry.judgement = Some(judgement);
+                if let Some(new_plan) = plan {
+                    let old_plan = entry.plan();
+                    let old_edited = entry.edited_mask;
+                    let old_passed = entry.passed_mask;
+                    let mut edited_mask = 0u8;
+                    let mut passed_mask = 0u8;
+                    for (i, edit) in new_plan.iter().enumerate() {
+                        if let Some(prev) = old_plan.iter().position(|e| e.at == edit.at) {
+                            if (old_edited & (1u8 << prev)) != 0 {
+                                edited_mask |= 1u8 << i;
+                            }
+                            if (old_passed & (1u8 << prev)) != 0 {
+                                passed_mask |= 1u8 << i;
+                            }
+                        }
+                    }
+                    entry.primary = new_plan.edits[0].map(|edit| edit.voxel);
+                    entry.extra = SecondaryPlan::from_plan(entry.build.at(), &new_plan);
+                    entry.edited_mask = edited_mask;
+                    let primary = entry.chunk();
+                    entry.chunks =
+                        entry.chunks.kept(primary, |chunk| new_plan.iter().any(|edit| edit.at.chunk() == chunk));
+                    entry.passed_mask = passed_mask;
+                }
+                entry.lay(judgement == Judgement::Landed);
             }
         }
     }
@@ -676,7 +954,8 @@ impl Builds {
                     }
                 }
                 let judgement = entry.judgement.expect("judgement set above");
-                (entry.state, entry.writes) = (State::Applied, judgement == Judgement::Landed);
+                entry.state = State::Applied;
+                entry.lay(judgement == Judgement::Landed);
             }
         }
         (newly_unjudged, strike)
@@ -684,40 +963,48 @@ impl Builds {
 
     /// Marks every unresolved entry covered by this frame (`applied_seq >= seq || refused_seq == seq`)
     /// with `frame_tick` as its cover tick if not yet set, and drops any unresolved entry whose outcome
-    /// was missed (`frame_tick > cover_tick + BUILD_OUTCOME_REPEATS`).
+    /// was missed (`frame_tick > cover_tick + BUILD_OUTCOME_REPEATS`), calling `on_expired` with each
+    /// dropped sequence number.
     pub(super) fn cover_and_expire(
         &mut self,
         frame_tick: u64,
         applied_seq: u32,
         refused_seq: u32,
         counts: &mut MorkBuildCounts,
+        mut on_expired: impl FnMut(u32),
     ) {
-        let repeats = u64::from(BUILD_OUTCOME_REPEATS);
+        let repeats = BUILD_OUTCOME_REPEATS;
+        #[allow(clippy::cast_possible_truncation, reason = "cover ticks are compared by their distance apart")]
+        let now = frame_tick as u32;
         for at in 0..self.len {
             let entry = self.entry_mut(at);
             if matches!(entry.state, State::Pending | State::Applied | State::Stalled)
                 && (applied_seq >= entry.seq || refused_seq == entry.seq)
             {
-                entry.cover_tick.get_or_insert(frame_tick);
+                // The one tick in 2^32 with nothing past it is taken for the next.
+                entry.covered.get_or_insert(NonZeroU32::new(now.wrapping_add(1)).unwrap_or(NonZeroU32::MIN));
             }
         }
         self.retain(|entry| {
             let missed = matches!(entry.state, State::Pending | State::Applied | State::Stalled)
-                && entry.cover_tick.is_some_and(|cover| frame_tick > cover.saturating_add(repeats));
+                && entry
+                    .cover_tick()
+                    .is_some_and(|cover| now.wrapping_sub(cover).cast_signed() > repeats.cast_signed());
             if missed {
                 counts.missed = counts.missed.saturating_add(1);
                 if entry.judgement.is_none() {
                     counts.unjudged_fallback = counts.unjudged_fallback.saturating_add(1);
                 }
+                on_expired(entry.seq);
             }
             !missed
         });
     }
 
-    /// The server said the build of `seq` landed, making its chunk's version `version`: matches an
-    /// unresolved entry (`Pending` or `Applied`) and ignores repeats of an already-landed entry.
-    /// Returns the entry as it stood before landing.
-    pub(super) fn land_unresolved(&mut self, seq: u32, version: u32) -> Option<Entry> {
+    /// The server said the build of `seq` landed, making its primary chunk's version `version` and
+    /// each other chunk's that in `others`: matches an unresolved entry (`Pending` or `Applied`) and
+    /// ignores repeats of an already-landed entry. Returns the entry as it stood before landing.
+    pub(super) fn land_unresolved(&mut self, seq: u32, version: u32, others: ChunkVersions) -> Option<Entry> {
         let at = self.position(seq)?;
         let entry = self.entry_mut(at);
         if matches!(entry.state, State::Landed { .. }) {
@@ -725,21 +1012,37 @@ impl Builds {
         }
         let prior = *entry;
         entry.judgement.get_or_insert(Judgement::Unjudged(Cause::Fallback));
-        (entry.state, entry.writes) = (State::Landed { version }, true);
-        let voxel = entry.build.at();
+        entry.state = State::Landed { version };
+        let primary = entry.chunk();
+        let heard = std::mem::replace(&mut entry.chunks, others);
+        for (i, edit) in entry.plan().iter().enumerate() {
+            let chunk = edit.at.chunk();
+            let versions = (heard.version(primary, chunk), others.version(primary, chunk));
+            let newer = matches!(versions, (Some(heard), Some(told)) if heard > told);
+            if chunk != primary && !newer {
+                entry.edited_mask &= !(1u8 << i);
+            }
+        }
+        entry.lay(true);
+        let plan = entry.plan();
         for index in 0..self.len {
             let older = self.entry_mut(index);
-            if older.seq < seq && older.build.at() == voxel {
-                older.passed = true;
+            if older.seq < seq {
+                for (j, old_edit) in older.plan().iter().enumerate() {
+                    if plan.iter().any(|new_edit| new_edit.at == old_edit.at) {
+                        older.passed_mask |= 1u8 << j;
+                    }
+                }
             }
         }
         Some(prior)
     }
 
-    /// The server said the build of `seq` landed, making its chunk's version `version`; whether an
-    /// unresolved entry matched it. The entry writes from now on, whatever the client judged.
+    /// The server said the build of `seq` landed, changing no chunk but its primary one, which it
+    /// left at `version`; whether an unresolved entry matched it. The entry writes from now on,
+    /// whatever the client judged.
     pub fn land(&mut self, seq: u32, version: u32) -> bool {
-        self.land_unresolved(seq, version).is_some()
+        self.land_unresolved(seq, version, ChunkVersions::NONE).is_some()
     }
 
     /// Removes and returns the unresolved entry (`Pending` or `Applied`) for `seq`, if any.
@@ -770,11 +1073,11 @@ impl Builds {
     }
 
     /// Keeps the entries `keep` says, in their order.
-    fn retain(&mut self, mut keep: impl FnMut(&Entry) -> bool) {
+    fn retain(&mut self, mut keep: impl FnMut(&mut Entry) -> bool) {
         let mut kept = 0;
         for at in 0..self.len {
-            let entry = *self.entry(at);
-            if keep(&entry) {
+            let mut entry = *self.entry(at);
+            if keep(&mut entry) {
                 self.entries[kept] = Some(entry);
                 kept += 1;
             }
@@ -783,19 +1086,24 @@ impl Builds {
         self.len = kept;
     }
 
-    /// Lets go of the entries whose chunk the replica no longer tracks, and of the landed ones whose
-    /// version it holds resident now.
+    /// Lets go of the unresolved entries whose primary chunk the replica no longer tracks, and of the
+    /// landed ones once every chunk they write in has caught up: resident at the version told of it, or
+    /// no longer tracked. A landed entry meanwhile stops writing what goes with a chunk that has
+    /// (`retired_by`).
     pub fn leave(&mut self, mut held: impl FnMut(ChunkPos) -> ChunkHeld) {
-        self.retain(|entry| match (held(entry.chunk()), entry.state) {
-            (ChunkHeld::Absent, _) => false,
-            (ChunkHeld::Resident(resident), State::Landed { version }) => resident < version,
-            (ChunkHeld::Loading | ChunkHeld::Resident(_), _) => true,
+        self.retain(|entry| match entry.state {
+            State::Landed { .. } => entry.catch_up(&mut held),
+            State::Pending | State::Applied | State::Stalled => held(entry.chunk()) != ChunkHeld::Absent,
         });
     }
 
-    /// Lets go of every entry belonging to `chunk`.
+    /// The replica tracks `chunk` no longer: lets go of what `leave` would for that.
     pub fn leave_chunk(&mut self, chunk: ChunkPos) {
-        self.retain(|entry| entry.chunk() != chunk);
+        let mut held = |other| if other == chunk { ChunkHeld::Absent } else { ChunkHeld::Loading };
+        self.retain(|entry| match entry.state {
+            State::Landed { .. } => entry.catch_up(&mut held),
+            State::Pending | State::Applied | State::Stalled => entry.chunk() != chunk,
+        });
     }
 
     /// The player was put somewhere else: what was sent was of the place left, so the pending entries go.
@@ -812,9 +1120,13 @@ impl Default for Builds {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::build::Look;
-    use crate::content::tests_support::test_block;
+    use crate::content::tests_support::{shaped_blocks, test_block};
+    use crate::world::block::{AIR, Facing, MorkBlockId};
+    use crate::world::voxel::RampMode;
 
     /// The voxel a build of `block` leaves.
     fn built(block: crate::world::block::MorkBlockId) -> Voxel {
@@ -842,7 +1154,7 @@ mod tests {
 
     fn table(capacity: usize) -> Builds {
         let mut table = Builds::new();
-        table.open(capacity);
+        table.open(capacity, &MorkBlockTable::default());
         table
     }
 
@@ -932,6 +1244,121 @@ mod tests {
         assert!(!table.has_writing_entries(at.chunk(), Some(13)));
     }
 
+    /// A table of the shaped palette, the panel's id, and the word it has turned as `turns` says.
+    fn table_with_panel(turns: u8) -> (Builds, MorkBlockId, Voxel) {
+        let (blocks, [_, _, panel]) = shaped_blocks();
+        let mut table = Builds::new();
+        table.open(8, &blocks);
+        (table, panel, turned(panel, turns))
+    }
+
+    fn turned(block: MorkBlockId, turns: u8) -> Voxel {
+        Voxel::new(block, RampMode::Faced(Facing::of_turns(turns).expect("a quarter turn"))).expect("it fits")
+    }
+
+    fn placing_block(at: [i32; 3], block: MorkBlockId) -> Build {
+        Build::Place { at: VoxelPos::new(at[0], at[1], at[2]), block, look: look() }
+    }
+
+    fn plan_of(at: VoxelPos, voxel: Voxel) -> EditPlan {
+        let mut plan = EditPlan::default();
+        plan.edits[0] = Some(VoxelEdit { at, voxel });
+        plan.len = 1;
+        plan
+    }
+
+    #[test]
+    fn a_foretold_panel_keeps_the_side_it_was_judged_to_have() {
+        let (mut table, panel, word) = table_with_panel(3);
+        let at = VoxelPos::new(5, 0, 0);
+        assert!(table.insert(1, placing_block(in_chunk(0, 5), panel), None));
+        table.judge_plan(1, Judgement::Landed, Some(plan_of(at, word)));
+        assert_eq!(table.written(at, || None), Some(word));
+        // A replay that judges it anew, against another wall, and is then given up.
+        let saved = table.start_replay(Some(1));
+        assert_eq!(table.written(at, || None), None, "not before the replay takes it");
+        table.judge_plan(1, Judgement::Landed, Some(plan_of(at, turned(panel, 1))));
+        assert_eq!(table.written(at, || None), Some(turned(panel, 1)), "the last judgement's side");
+        table.restore_pending(&saved);
+        assert_eq!(table.written(at, || None), Some(word), "the side before the replay");
+        // A replay that ends before it takes the build.
+        let _ = table.start_replay(Some(1));
+        table.restore_untaken(Some(1));
+        assert_eq!(table.written(at, || None), Some(word));
+        table.retire(1);
+        assert_eq!(table.written(at, || None), Some(word), "applied, its outcome not yet heard");
+        assert!(table.land(1, 7));
+        assert_eq!(table.written(at, || Some(6)), Some(word), "landed, its edit not yet heard");
+        assert_eq!(table.written(at, || Some(7)), None, "the server's edit has the voxel now");
+    }
+
+    /// The bits that say which of a plan's voxels others have written count that plan's places, so a replay that made
+    /// another plan and is given up puts them back with the plan.
+    #[test]
+    fn a_replay_given_up_puts_back_which_voxels_of_the_plan_were_written_since() {
+        let [at, first, second, other] = [5, 6, 7, 4].map(|x| VoxelPos::new(x, 0, 0));
+        let stone = built(test_block("stone"));
+        let plan = |places: &[VoxelPos]| {
+            let mut plan = EditPlan::default();
+            for (slot, &at) in plan.edits.iter_mut().zip(places) {
+                *slot = Some(VoxelEdit { at, voxel: stone });
+            }
+            plan.len = u8::try_from(places.len()).expect("a small plan");
+            plan
+        };
+        let whole = plan(&[at, first, second]);
+        // A plan without the voxel, one with it in another place, and one with another voxel in its place.
+        for judged_anew in [plan(&[at, first]), plan(&[at, second, first]), plan(&[at, first, other])] {
+            let mut table = table(8);
+            assert!(table.insert(1, placing(in_chunk(0, 5)), None));
+            table.judge_plan(1, Judgement::Landed, Some(whole));
+            table.hear(second, 9);
+            let saved = table.start_replay(Some(1));
+            table.judge_plan(1, Judgement::Landed, Some(judged_anew));
+            table.restore_pending(&saved);
+            table.retire(1);
+            assert!(table.land(1, 7));
+            let written = |table: &Builds| [at, first, second].map(|at| table.written(at, || Some(6)));
+            assert_eq!(written(&table), [Some(stone), Some(stone), None], "the edit heard is newer: {judged_anew:?}");
+
+            // The same for what a newer build that landed has written.
+            let mut table = self::table(8);
+            assert!(table.insert(1, placing(in_chunk(0, 5)), None));
+            table.judge_plan(1, Judgement::Landed, Some(whole));
+            assert!(table.insert(2, breaking(in_chunk(0, 7)), None));
+            assert!(table.land(2, 8));
+            assert_eq!(written(&table), [Some(stone), Some(stone), Some(Voxel::CLEARED)]);
+            let saved = table.start_replay(Some(1));
+            table.judge_plan(1, Judgement::Landed, Some(judged_anew));
+            table.restore_pending(&saved);
+            table.leave(|_| ChunkHeld::Resident(8));
+            assert_eq!(order(&table), [1], "the newer one is in the chunk held");
+            assert_eq!(written(&table), [Some(stone), Some(stone), None], "the newer build's: {judged_anew:?}");
+        }
+    }
+
+    #[test]
+    fn a_panel_that_was_never_judged_writes_nothing_and_ends_what_was_foretold_there_before() {
+        let (mut table, panel, _) = table_with_panel(0);
+        let at = VoxelPos::new(5, 0, 0);
+        assert!(table.insert(1, placing(in_chunk(0, 5)), None));
+        judged(&mut table, 1, Judgement::Landed);
+        assert_eq!(table.written(at, || None), Some(built(test_block("stone"))));
+        assert!(table.insert(2, placing_block(in_chunk(0, 5), panel), None));
+        judged(&mut table, 2, Judgement::Unjudged(Cause::Crowded));
+        assert!(table.land(2, 7));
+        assert_eq!(table.get(2).map(|entry| entry.writes()), Some(false));
+        assert_eq!(table.written(at, || Some(6)), None, "neither the panel nor the stone that is gone");
+        // One said to be allowed without a plan has no side either.
+        assert!(table.insert(3, placing_block(in_chunk(0, 6), panel), None));
+        judged(&mut table, 3, Judgement::Landed);
+        assert_eq!(table.written(VoxelPos::new(6, 0, 0), || None), None);
+        // A block without a direction is whole in its id, so an unjudged one is written once it has landed.
+        assert!(table.insert(4, placing(in_chunk(0, 8)), None));
+        assert!(table.land(4, 8));
+        assert_eq!(table.written(VoxelPos::new(8, 0, 0), || Some(6)), Some(built(test_block("stone"))));
+    }
+
     #[test]
     fn a_table_with_no_room_takes_no_entry_and_a_capacity_of_none_takes_none() {
         let mut full = table(2);
@@ -948,7 +1375,7 @@ mod tests {
     fn opening_the_table_forgets_the_last_world_and_closing_it_takes_the_room_away() {
         let mut table = table(4);
         assert!(table.insert(1, breaking(in_chunk(0, 0)), None));
-        table.open(2);
+        table.open(2, &MorkBlockTable::default());
         assert!(table.is_empty(), "nothing of the last world");
         assert!(table.insert(1, breaking(in_chunk(0, 0)), None));
         assert!(table.insert(2, breaking(in_chunk(0, 1)), None));
@@ -1183,5 +1610,180 @@ mod tests {
             "judged 18446744073709551615 landed / 18446744073709551615 denied / 18446744073709551615 unjudged"
         ));
         assert!(line.contains("mispredicted 18446744073709551615"));
+    }
+
+    /// A dig at the last voxel of a chunk, with the chunks its other edits reach: over one face, or three.
+    fn digs_over_chunks() -> [Vec<VoxelPos>; 2] {
+        let at = VoxelPos::new(15, 15, 15);
+        let beyond = [VoxelPos::new(16, 15, 15), VoxelPos::new(15, 16, 15), VoxelPos::new(15, 15, 16)];
+        [vec![at, beyond[0]], [vec![at], beyond.to_vec()].concat()]
+    }
+
+    /// A table with the dig of `voxels` as its entry 1, judged landed with that plan.
+    fn dug_over(voxels: &[VoxelPos]) -> Builds {
+        let mut table = table(4);
+        let at = voxels[0];
+        assert!(table.insert(1, Build::Break { at, look: look() }, None));
+        let mut plan = EditPlan::default();
+        for (slot, &at) in plan.edits.iter_mut().zip(voxels) {
+            *slot = Some(VoxelEdit { at, voxel: Voxel::CLEARED });
+        }
+        plan.len = u8::try_from(voxels.len()).expect("a short plan");
+        table.judge_plan(1, Judgement::Landed, Some(plan));
+        table
+    }
+
+    /// The outcome's versions of the chunks of `voxels` besides the first's: 7, 8 and so on.
+    fn others_of(voxels: &[VoxelPos]) -> ChunkVersions {
+        let mut others = ChunkVersions::NONE;
+        for (at, version) in voxels[1..].iter().zip(7..) {
+            assert!(others.note(voxels[0].chunk(), at.chunk(), version));
+        }
+        others
+    }
+
+    /// The version a dig made the chunk of its voxel `index`: 5 the first's, then as `others_of`.
+    fn made(index: usize) -> u32 {
+        if index == 0 { 5 } else { 6 + u32::try_from(index).expect("few") }
+    }
+
+    /// The overlays written, by chunk: how many voxels, and the release floor.
+    fn overlaid(table: &Builds, resident: &BTreeMap<ChunkPos, u32>) -> BTreeMap<ChunkPos, (usize, u32)> {
+        let mut out = BTreeMap::new();
+        table.for_each_written_chunk(
+            &mut out,
+            |_, chunk| resident.get(&chunk).copied(),
+            |map, chunk, voxels, floor| {
+                map.insert(chunk, (voxels.len(), floor));
+            },
+        );
+        out
+    }
+
+    fn held(resident: &BTreeMap<ChunkPos, u32>) -> impl FnMut(ChunkPos) -> ChunkHeld + '_ {
+        |chunk| resident.get(&chunk).copied().map_or(ChunkHeld::Absent, ChunkHeld::Resident)
+    }
+
+    /// Holds that the table shows each voxel of the dig whose chunk `resident` has not caught up, and only those.
+    fn shows_what_lags(table: &Builds, voxels: &[VoxelPos], resident: &BTreeMap<ChunkPos, u32>) {
+        let overlays = overlaid(table, resident);
+        for (i, &at) in voxels.iter().enumerate() {
+            let (chunk, told) = (at.chunk(), made(i));
+            let lags = resident[&chunk] < told;
+            let written = table.written(at, || resident.get(&chunk).copied());
+            assert_eq!(written, lags.then_some(Voxel::CLEARED), "{at:?} with {resident:?}");
+            assert_eq!(table.has_writing_entries(chunk, resident.get(&chunk).copied()), lags, "{at:?}");
+            if !table.is_empty() {
+                assert_eq!(overlays.get(&chunk), Some(&(usize::from(lags), told)), "{at:?}: {overlays:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_landed_dig_over_chunks_shows_whole_until_each_has_caught_up() {
+        for voxels in digs_over_chunks() {
+            for forwards in [true, false] {
+                let mut table = dug_over(&voxels);
+                assert!(table.land_unresolved(1, 5, others_of(&voxels)).is_some());
+                let mut resident: BTreeMap<_, _> = voxels.iter().map(|at| (at.chunk(), 1)).collect();
+                let mut order: Vec<usize> = (0..voxels.len()).collect();
+                if !forwards {
+                    order.reverse();
+                }
+                for &next in &order {
+                    table.leave(held(&resident));
+                    assert_eq!(table.len(), 1, "a chunk lags: {resident:?}");
+                    shows_what_lags(&table, &voxels, &resident);
+                    resident.insert(voxels[next].chunk(), made(next));
+                    shows_what_lags(&table, &voxels, &resident);
+                }
+                table.leave(held(&resident));
+                assert!(table.is_empty(), "each has caught up, {forwards}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_newer_edit_in_another_chunk_wins_over_the_guess_heard_before_the_outcome_or_after() {
+        let voxels = &digs_over_chunks()[0];
+        let (primary, other) = (voxels[0], voxels[1]);
+        for heard_first in [true, false] {
+            let mut table = dug_over(voxels);
+            if heard_first {
+                table.hear(other, 9);
+            }
+            assert!(table.land_unresolved(1, 5, others_of(voxels)).is_some());
+            if !heard_first {
+                table.hear(other, 7);
+                assert_eq!(table.written(other, || None), Some(Voxel::CLEARED), "the build's own edit");
+                table.hear(other, 9);
+            }
+            assert_eq!(table.written(other, || None), None, "another's edit, {heard_first}");
+            assert_eq!(table.written(primary, || None), Some(Voxel::CLEARED), "the rest of the dig");
+            // Drawn all the same while the chunk lags, or its old ground would show again beside another guess there.
+            let mut resident = BTreeMap::from([(primary.chunk(), 1), (other.chunk(), 1)]);
+            assert_eq!(overlaid(&table, &resident)[&other.chunk()], (1, 7), "{heard_first}");
+            let beside = VoxelPos::new(18, 15, 15);
+            assert_eq!((beside.chunk(), beside == other), (other.chunk(), false));
+            assert!(table.insert(2, Build::Break { at: beside, look: look() }, None));
+            table.judge(2, Judgement::Landed);
+            table.leave(held(&resident));
+            assert_eq!(overlaid(&table, &resident)[&other.chunk()], (2, 7), "with another guess, {heard_first}");
+            resident.insert(other.chunk(), 9);
+            table.leave(held(&resident));
+            assert_eq!(overlaid(&table, &resident)[&other.chunk()], (1, 7), "only the other guess, {heard_first}");
+        }
+        // The build's own edit heard before the outcome leaves the guess be.
+        let mut table = dug_over(voxels);
+        table.hear(other, 7);
+        assert!(table.land_unresolved(1, 5, others_of(voxels)).is_some());
+        assert_eq!(table.written(other, || None), Some(Voxel::CLEARED));
+    }
+
+    #[test]
+    fn a_lost_edit_in_another_chunk_is_shown_until_the_refetch_brings_it() {
+        let voxels = &digs_over_chunks()[0];
+        let (primary, other) = (voxels[0].chunk(), voxels[1].chunk());
+        let mut table = dug_over(voxels);
+        assert!(table.land_unresolved(1, 5, others_of(voxels)).is_some());
+        table.leave(held(&BTreeMap::from([(primary, 5), (other, 1)])));
+        table.leave(|chunk| if chunk == other { ChunkHeld::Loading } else { ChunkHeld::Resident(5) });
+        assert_eq!(table.written(voxels[1], || None), Some(Voxel::CLEARED), "the chunk is fetched again");
+        table.leave(held(&BTreeMap::from([(primary, 5), (other, 8)])));
+        assert!(table.is_empty(), "the refetch is at a later version");
+    }
+
+    #[test]
+    fn an_outcome_after_its_chunks_lays_nothing_over_them() {
+        for voxels in digs_over_chunks() {
+            let mut table = dug_over(&voxels);
+            let resident: BTreeMap<_, _> = voxels.iter().map(|at| (at.chunk(), 20)).collect();
+            assert!(table.land_unresolved(1, 5, others_of(&voxels)).is_some());
+            for &at in &voxels {
+                assert_eq!(table.written(at, || Some(20)), None, "{at:?}");
+            }
+            assert!(overlaid(&table, &resident).values().all(|&(drawn, _)| drawn == 0));
+            table.leave(held(&resident));
+            assert!(table.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_chunk_let_go_of_leaves_the_entry_to_those_still_waited_for() {
+        let voxels = &digs_over_chunks()[0];
+        let (primary, other) = (voxels[0].chunk(), voxels[1].chunk());
+        for (first, second, shown) in [(primary, other, voxels[1]), (other, primary, voxels[0])] {
+            let mut table = dug_over(voxels);
+            assert!(table.land_unresolved(1, 5, others_of(voxels)).is_some());
+            table.leave_chunk(first);
+            assert_eq!(table.written(shown, || None), Some(Voxel::CLEARED), "{second:?} is still waited for");
+            table.leave_chunk(second);
+            assert!(table.is_empty());
+        }
+        let mut table = dug_over(voxels);
+        table.leave_chunk(other);
+        assert_eq!(table.len(), 1, "an unsettled build stays with its own chunk");
+        table.leave_chunk(primary);
+        assert!(table.is_empty());
     }
 }

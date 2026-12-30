@@ -16,17 +16,27 @@
 )]
 
 pub mod block;
+pub mod buildings;
 pub mod chunk;
 pub mod codec;
 pub mod cone;
 pub mod coords;
 pub mod day;
+pub mod finish;
+pub mod ground;
 pub mod hash;
+pub(crate) mod lent;
 pub mod light;
+pub mod map;
 pub mod mesh;
 pub mod perception;
+/// cbindgen:ignore
+pub mod plants;
+pub mod shape;
+pub mod sim_thread;
 pub mod sky;
 pub mod slope;
+pub mod square_tally;
 pub mod store;
 pub mod table;
 pub mod voxel;

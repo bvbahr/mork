@@ -15,23 +15,30 @@
 //! ticks that run: a wait that overruns the tick's period makes the clock skip periods, which
 //! `missed_ticks` counts, and no actor steps in a skipped one.
 
-use std::sync::{Condvar, Mutex, MutexGuard};
-
 use mork_core::content::STEP_REACH_CHUNKS as STEP_REACH;
+use mork_core::movement::facets::{self, ChunkGround};
 use mork_core::movement::{Ladders, Solids};
 use mork_core::world::block::{Facing, MorkBlockTable};
 use mork_core::world::chunk::{Blocks, air};
-use mork_core::world::coords::AREA;
+use mork_core::world::coords::{AREA, local_xyz};
+use mork_core::world::ground::{chunk_ground_from, generate_map_chunk, map_column_top, voxel_mark};
 use mork_core::world::light::{ColumnTops, NO_TOP};
+use mork_core::world::map::{Square, square_of};
+use mork_core::world::plants::{ColumnPlants, PlantRemovalStore, PlantRules};
 use mork_core::world::sky::{SEEDED, SkyStore};
-use mork_core::world::store::ChunkStore;
+use mork_core::world::store::{ChunkStore, SquareRef};
 use mork_core::world::table::PosTable;
 use mork_core::world::voxel::Voxel;
 use mork_core::world::worldgen::{Generator, MorkWorldgen};
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use crate::generation::{Job, Jobs};
-use crate::lane::{Handoff, Phase};
+#[cfg(test)]
+pub(crate) use crate::handover::Building;
+use crate::handover::{Cargo, Handover};
+
+#[cfg(feature = "test-hooks")]
+pub mod recorder;
 
 /// How many load slots only the chunks of a step may fill, so that a player who crosses into
 /// chunks nobody holds is not kept waiting behind another's far ones.
@@ -61,10 +68,17 @@ enum LoadTarget {
 }
 
 /// A chunk or a column's seed tops on their way from a generation thread to the pool.
-struct Load {
+pub(crate) struct Load {
     target: LoadTarget,
     blocks: Box<Blocks>,
     tops: Box<ColumnTops>,
+    /// Faceted ground built alongside `blocks` (`None` on non-faceted worlds, zero heap cost).
+    ground: Option<Box<ChunkGround>>,
+    /// The square of the map that faceted ground is made of, held apart from the store while the thread reads
+    /// it (`None` on non-faceted worlds).
+    square: Option<SquareRef>,
+    /// Whether the thread made what the load is for: not where its slot no longer held its square.
+    made: bool,
 }
 
 /// A chunk or column a load slot is building, and the tick it is held from.
@@ -72,86 +86,45 @@ struct Load {
 struct Pending {
     target: LoadTarget,
     due: u64,
+    /// The table let its square go since it was sent: it is waited for when due, as any other, and what the
+    /// thread made of it is thrown away.
+    void: bool,
 }
 
-/// The slots the sim hands chunks to the generation threads in, and takes them back from. The
-/// phase says whose a slot is, so the lock around its chunk is taken by one side at a time, but for
-/// the sim that waits on a thread that has not finished, which sleeps on it.
-pub(crate) struct Loads {
-    slots: Box<[LoadSlot]>,
-    #[cfg(test)]
-    waiter: Waiter,
-}
+/// The slots the sim hands chunks to the generation threads in, and takes them back from.
+pub(crate) type Loads = Handover<Load>;
 
-/// How the chunks and columns a test sends to be generated get built.
-#[cfg(test)]
-#[derive(Clone, Copy)]
-pub(crate) enum Building {
-    /// On the test's thread right after each tick, so every load is built long before it is due.
-    Promptly,
-    /// On a worker thread only once `take_in` is already waiting for the slot at its due tick,
-    /// so every load due during the run overruns deterministically without relying on sleeps.
-    Behind,
-}
+impl Cargo for Load {
+    const HEAP_BYTES: usize = size_of::<Blocks>() + size_of::<ColumnTops>();
 
-#[cfg(test)]
-struct StopWaiting<'a>(&'a Loads);
-
-#[cfg(test)]
-impl Drop for StopWaiting<'_> {
-    fn drop(&mut self) {
-        self.0.stop_waiting();
+    fn empty() -> Self {
+        Self {
+            target: LoadTarget::Chunk(ChunkPos::new(0, 0, 0)),
+            blocks: air(),
+            tops: Box::new([NO_TOP; AREA]),
+            ground: None,
+            square: None,
+            made: false,
+        }
     }
-}
-
-#[cfg(test)]
-struct Waiter {
-    state: Mutex<WaitState>,
-    changed: Condvar,
-}
-
-#[cfg(test)]
-struct WaitState {
-    waiting: Option<usize>,
-    stopped: bool,
-}
-
-struct LoadSlot {
-    handoff: Handoff,
-    load: Mutex<Load>,
-    /// Told, under `load`, when the thread has built the chunk, for a sim that waits on it.
-    built: Condvar,
 }
 
 impl Loads {
-    pub(crate) fn new(slots: usize) -> Self {
-        let slot = || LoadSlot {
-            handoff: Handoff::new(),
-            load: Mutex::new(Load {
-                target: LoadTarget::Chunk(ChunkPos::new(0, 0, 0)),
-                blocks: air(),
-                tops: Box::new([NO_TOP; AREA]),
-            }),
-            built: Condvar::new(),
-        };
-        Self {
-            slots: (0..slots).map(|_| slot()).collect(),
-            #[cfg(test)]
-            waiter: Waiter { state: Mutex::new(WaitState { waiting: None, stopped: false }), changed: Condvar::new() },
+    /// What `new_faceted` allocates over `bytes`: a ground for each slot.
+    pub(crate) const fn ground_bytes(slots: usize) -> usize {
+        slots * size_of::<ChunkGround>()
+    }
+
+    /// The slots of a faceted world, each with room for the ground its chunk is generated with.
+    pub(crate) fn new_faceted(slots: usize) -> Self {
+        let loads = Self::new(slots);
+        for slot in 0..slots {
+            loads.lock(slot).ground = Some(Box::new(ChunkGround::new([0; facets::NODES])));
         }
+        loads
     }
 
-    /// The bytes `slots` slots allocate.
-    pub(crate) const fn bytes(slots: usize) -> usize {
-        slots * (size_of::<LoadSlot>() + size_of::<Blocks>() + size_of::<ColumnTops>())
-    }
-
-    fn load(&self, slot: usize) -> MutexGuard<'_, Load> {
-        self.slots[slot].load.lock().expect("a panic aborts the process, so no lock is ever poisoned")
-    }
-
-    /// Generation thread: builds the chunk or column tops the sim left in the slot, and gives the
-    /// slot back.
+    /// A generation thread's work on the load in `slot`: faceted ground of the square the load carries.
     pub(crate) fn build(
         &self,
         slot: usize,
@@ -160,67 +133,42 @@ impl Loads {
         seed: u64,
         table: &MorkBlockTable,
     ) {
-        let mut load = self.load(slot);
-        match load.target {
-            LoadTarget::Chunk(pos) => generator.generate_chunk(worldgen, seed, pos, &mut load.blocks),
-            LoadTarget::Column(col) => {
-                let tops = generator.column_tops(worldgen, seed, col.x, col.z, table, &mut load.blocks);
-                *load.tops = tops;
-            }
-        }
-        // Under the lock the sim waits on, so that it is either not yet checking or already asleep.
-        self.slots[slot].handoff.pass_to(Phase::Done);
-        self.slots[slot].built.notify_all();
+        self.work(slot, |load| {
+            let Load { target, blocks, tops, ground, square, made } = load;
+            let square = || square.as_ref().expect("a load of faceted ground carries its square");
+            *made = match *target {
+                LoadTarget::Chunk(pos) if worldgen.is_faceted() => square()
+                    .read(|map, built, seed| {
+                        let nodes = generate_map_chunk(worldgen, table, map, built, seed, pos, blocks);
+                        **ground.as_mut().expect("faceted load slot holds ChunkGround") = nodes;
+                    })
+                    .is_some(),
+                LoadTarget::Chunk(pos) => {
+                    generator.generate_chunk(worldgen, seed, pos, blocks);
+                    true
+                }
+                LoadTarget::Column(col) if worldgen.is_faceted() => square()
+                    .read(|map, built, seed| {
+                        for (index, top) in tops.iter_mut().enumerate() {
+                            let (x, z) = col.voxel_column(index);
+                            *top = map_column_top(worldgen, map, built, seed, x, z, |b| table.opaque(b));
+                        }
+                    })
+                    .is_some(),
+                LoadTarget::Column(col) => {
+                    **tops = generator.column_tops(worldgen, seed, col.x, col.z, table, blocks);
+                    true
+                }
+            };
+        });
     }
 
-    /// Sim: blocks until the thread has built the chunk in the slot.
-    fn wait_built(&self, slot: usize) {
-        let mut load = self.load(slot);
-        #[cfg(test)]
-        if self.slots[slot].handoff.phase() != Phase::Done {
-            self.note_waiting(slot);
-        }
-        while self.slots[slot].handoff.phase() != Phase::Done {
-            load = self.slots[slot].built.wait(load).expect("a panic aborts the process, so no lock is ever poisoned");
-        }
+    /// Sim: blocks until the thread has built what is in the slot, and returns whether it had to wait.
+    fn wait_built(&self, slot: usize) -> bool {
+        self.wait(slot)
     }
 
-    #[cfg(test)]
-    fn note_waiting(&self, slot: usize) {
-        let mut state = self.waiter.state.lock().expect("a panic aborts the process, so no lock is ever poisoned");
-        state.waiting = Some(slot);
-        drop(state);
-        self.waiter.changed.notify_all();
-    }
-
-    /// Test worker: waits for the sim to block in `wait_built`, returning the slot it waits on,
-    /// or `None` once `stop_waiting` ends the test.
-    #[cfg(test)]
-    fn next_waited(&self) -> Option<usize> {
-        let mut state = self.waiter.state.lock().expect("a panic aborts the process, so no lock is ever poisoned");
-        loop {
-            if let Some(slot) = state.waiting.take() {
-                return Some(slot);
-            }
-            if state.stopped {
-                return None;
-            }
-            state = self.waiter.changed.wait(state).expect("a panic aborts the process, so no lock is ever poisoned");
-        }
-    }
-
-    /// Test cleanup: wakes a worker waiting in `next_waited` so its thread scope exits cleanly.
-    #[cfg(test)]
-    fn stop_waiting(&self) {
-        let mut state = self.waiter.state.lock().expect("a panic aborts the process, so no lock is ever poisoned");
-        state.stopped = true;
-        drop(state);
-        self.waiter.changed.notify_all();
-    }
-
-    /// Runs `run` with loads built according to `building`: `Building::Behind` spawns a scoped
-    /// worker that waits on `next_waited` (stopped on scope exit), while `Building::Promptly`
-    /// builds each dispatched slot on the caller's thread when `run` invokes its callback.
+    /// Runs `run` with loads built by a generator as `building` says (`Handover::with_worker`).
     #[cfg(test)]
     pub(crate) fn with_builder<R>(
         &self,
@@ -230,29 +178,36 @@ impl Loads {
         table: &MorkBlockTable,
         run: impl FnOnce(&mut dyn FnMut(usize)) -> R,
     ) -> R {
-        std::thread::scope(|scope| {
-            if matches!(building, Building::Behind) {
-                scope.spawn(move || {
-                    let mut generator = Generator::new();
-                    while let Some(slot) = self.next_waited() {
-                        self.build(slot, &mut generator, worldgen, seed, table);
-                    }
-                });
-            }
-            let _stop = StopWaiting(self);
+        let worker = || {
             let mut generator = Generator::new();
-            let mut on_load = |slot: usize| {
-                if matches!(building, Building::Promptly) {
-                    self.build(slot, &mut generator, worldgen, seed, table);
-                }
-            };
-            run(&mut on_load)
-        })
+            move |slot| self.build(slot, &mut generator, worldgen, seed, table)
+        };
+        self.with_worker(building, worker, run)
     }
+}
+
+/// Standing plants of one held faceted column, cached on load and refreshed on removal-version
+/// change so steady-state ticks look them up in O(1) without re-running `ColumnPlants::of`.
+struct ResidentPlants {
+    pos: Option<ColumnPos>,
+    wanted: u64,
+    version: u32,
+    plants: ColumnPlants,
+}
+
+impl ResidentPlants {
+    const EMPTY: Self = Self { pos: None, wanted: 0, version: 0, plants: ColumnPlants::EMPTY };
 }
 
 pub(crate) struct Residency {
     places: Box<[Resident]>,
+    /// Faceted ground parallel to `places` (empty slice on non-faceted worlds, zero heap cost).
+    grounds: Box<[ChunkGround]>,
+    /// Cached standing plants of held columns on faceted worlds (empty on non-faceted worlds).
+    plant_places: Box<[ResidentPlants]>,
+    /// Where each held column's cached plants live in `plant_places` (`None` on non-faceted worlds).
+    plant_index: Option<PosTable<u32>>,
+    faceted: bool,
     /// Where each held chunk is in `places`.
     index: PosTable<u32>,
     /// Held seed tops of chunk columns around players, sized from `sim_reach.horizontal_m` and seats.
@@ -268,6 +223,8 @@ pub(crate) struct Residency {
     centres: Box<[Option<ChunkPos>]>,
     /// What each load slot is building, while it is the threads'.
     pending: Box<[Option<Pending>]>,
+    /// The chunks the last `keep` sent to be generated.
+    chunks_sent: u32,
     /// A centre has changed since the chunks and columns were last seen to be all held.
     moved: bool,
     /// Every chunk and column that is wanted is held, and none is on its way.
@@ -275,11 +232,14 @@ pub(crate) struct Residency {
     /// Where the search for a place to give went on from, so that it is not made from the start each time.
     cursor: usize,
     column_cursor: usize,
+    plant_cursor: usize,
     /// Which blocks stop an actor or light.
     table: MorkBlockTable,
     /// Counts every change to what `chunk`, `column_tops` and the sky edits laid over them make of
     /// the world, so that what was worked out from them is known to be current while it is the same.
     revision: u64,
+    #[cfg(test)]
+    test_plants: Option<std::collections::BTreeMap<ColumnPos, ColumnPlants>>,
 }
 
 /// The chunks that are `ring` chunks from `centre` in the box that reaches `reach`.
@@ -349,8 +309,49 @@ impl Residency {
         load_ticks: u64,
         table: &MorkBlockTable,
     ) -> Self {
+        Self::allocate(places, column_places, seats, slots, reach, loads_per_tick, load_ticks, table, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new_faceted(
+        places: usize,
+        column_places: usize,
+        seats: usize,
+        slots: usize,
+        reach: (i32, i32),
+        loads_per_tick: usize,
+        load_ticks: u64,
+        table: &MorkBlockTable,
+    ) -> Self {
+        Self::allocate(places, column_places, seats, slots, reach, loads_per_tick, load_ticks, table, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn allocate(
+        places: usize,
+        column_places: usize,
+        seats: usize,
+        slots: usize,
+        reach: (i32, i32),
+        loads_per_tick: usize,
+        load_ticks: u64,
+        table: &MorkBlockTable,
+        faceted: bool,
+    ) -> Self {
+        let grounds: Box<[ChunkGround]> =
+            if faceted { (0..places).map(|_| ChunkGround::new([0; facets::NODES])).collect() } else { Box::new([]) };
+        let plant_places: Box<[ResidentPlants]> = if faceted && column_places > 0 {
+            (0..column_places).map(|_| ResidentPlants::EMPTY).collect()
+        } else {
+            Box::new([])
+        };
+        let plant_index = (faceted && column_places > 0).then(|| PosTable::new(column_places));
         Self {
             places: (0..places).map(|_| Resident { pos: None, wanted: 0, blocks: air() }).collect(),
+            grounds,
+            plant_places,
+            plant_index,
+            faceted,
             index: PosTable::new(places),
             column_places: (0..column_places)
                 .map(|_| ResidentColumn { pos: None, wanted: 0, tops: Box::new([NO_TOP; AREA]) })
@@ -361,12 +362,16 @@ impl Residency {
             load_ticks,
             centres: vec![None; seats].into_boxed_slice(),
             pending: vec![None; slots].into_boxed_slice(),
+            chunks_sent: 0,
             moved: true,
             settled: false,
             cursor: 0,
             column_cursor: 0,
+            plant_cursor: 0,
             table: *table,
             revision: 0,
+            #[cfg(test)]
+            test_plants: None,
         }
     }
 
@@ -379,6 +384,19 @@ impl Residency {
             + PosTable::<u32>::bytes(column_places)
             + seats * size_of::<Option<ChunkPos>>()
             + slots * size_of::<Option<Pending>>()
+    }
+
+    /// Additional bytes allocated for the ground of each of `places` chunks on faceted worlds.
+    pub(crate) const fn ground_bytes(places: usize) -> usize {
+        places * size_of::<ChunkGround>()
+    }
+
+    /// Additional bytes allocated for cached held-column plants on faceted worlds (`D-PSG42SGCEEZ762OS`).
+    pub(crate) const fn plant_bytes(column_places: usize) -> usize {
+        if column_places == 0 {
+            return 0;
+        }
+        column_places * size_of::<ResidentPlants>() + PosTable::<u32>::bytes(column_places)
     }
 
     /// Tells where the player of `seat` is, or that it has none.
@@ -403,7 +421,23 @@ impl Residency {
     /// whose turn it is, so that a step's own chunks are held before any player's far ones. A
     /// place no player wants is given up when another is needed. Returns how many chunks the
     /// threads had not finished at the tick they were due, which were waited for.
+    #[cfg(test)]
     pub(crate) fn keep(&mut self, tick: u64, store: &ChunkStore, loads: &Loads, jobs: &Jobs) -> usize {
+        self.keep_with_plants(tick, store, loads, jobs, None, None)
+    }
+
+    /// Like [`Self::keep`], and on faceted worlds derives and caches each held column's standing
+    /// plants once when its chunk or column loads so steady-state ticks read them in O(1).
+    pub(crate) fn keep_with_plants(
+        &mut self,
+        tick: u64,
+        store: &ChunkStore,
+        loads: &Loads,
+        jobs: &Jobs,
+        plants: Option<&PlantRules>,
+        removals: Option<&PlantRemovalStore>,
+    ) -> usize {
+        self.chunks_sent = 0;
         if self.settled && !self.moved {
             return 0;
         }
@@ -419,9 +453,12 @@ impl Residency {
                 if let Some(at) = self.column_index.get(col.key()) {
                     self.column_places[at as usize].wanted = tick;
                 }
+                if let Some(at) = self.plant_index.as_ref().and_then(|idx| idx.get(col.key())) {
+                    self.plant_places[at as usize].wanted = tick;
+                }
             }
         }
-        let overruns = self.take_in(tick, store, loads);
+        let overruns = self.take_in(tick, store, loads, plants, removals);
         let seats = self.centres.len();
         let mut starts = self.loads_per_tick;
         let mut complete = true;
@@ -433,7 +470,8 @@ impl Residency {
                         continue;
                     }
                     complete = false;
-                    if self.pending.iter().flatten().any(|pending| pending.target == LoadTarget::Chunk(pos)) {
+                    // One whose square is missing is tried again next tick, and stands in nobody's way.
+                    if self.is_pending(LoadTarget::Chunk(pos)) || !store.square_there(square_of(pos)) {
                         continue;
                     }
                     let near = ring <= STEP_REACH;
@@ -441,6 +479,8 @@ impl Residency {
                         break 'rings;
                     }
                     starts -= 1;
+                    #[cfg(feature = "test-hooks")]
+                    recorder::sent(tick, (first + turn) % seats, pos, false);
                 }
             }
         }
@@ -452,13 +492,16 @@ impl Residency {
                         continue;
                     }
                     complete = false;
-                    if self.pending.iter().flatten().any(|pending| pending.target == LoadTarget::Column(col)) {
+                    let square = square_of(col.key());
+                    if self.is_pending(LoadTarget::Column(col)) || !store.square_there(square) {
                         continue;
                     }
-                    if starts == 0 || !self.start_column(col, tick, loads, jobs) {
+                    if starts == 0 || !self.start_column(col, tick, store, loads, jobs) {
                         break 'columns;
                     }
                     starts -= 1;
+                    #[cfg(feature = "test-hooks")]
+                    recorder::sent(tick, (first + turn) % seats, col.key(), true);
                 }
             }
         }
@@ -471,7 +514,11 @@ impl Residency {
     /// A chunk that is not `near`, one no step reads yet, leaves the last slot to ones that are.
     fn start(&mut self, pos: ChunkPos, near: bool, tick: u64, store: &ChunkStore, loads: &Loads, jobs: &Jobs) -> bool {
         let Some(at) = self.free_place(tick) else { return false };
-        if store.copy_edited(pos, &mut self.places[at].blocks).is_some() {
+        // New ground's edited chunk goes to a thread as any other, so that it is held `load_ticks` after it is
+        // sent whatever the thread does: the ground under its edits is the square's.
+        if !self.faceted && store.edited_state(pos).is_some() {
+            let copied = store.copy_edited(pos, &mut self.places[at].blocks);
+            debug_assert!(copied.is_some());
             self.hold(at, pos, tick);
             return true;
         }
@@ -479,18 +526,14 @@ impl Residency {
         if free == 0 || (!near && self.pending.len() > SLOTS_FOR_STEPS && free <= SLOTS_FOR_STEPS) {
             return false;
         }
-        let slot = self.pending.iter().position(Option::is_none).expect("a free slot was counted");
-        let target = LoadTarget::Chunk(pos);
-        loads.load(slot).target = target;
-        self.pending[slot] = Some(Pending { target, due: tick + self.load_ticks });
-        loads.slots[slot].handoff.pass_to(Phase::Queued);
-        jobs.push(Job::Load { slot: u32::try_from(slot).expect("slots are far fewer than u32") });
+        self.send(LoadTarget::Chunk(pos), square_of(pos), tick, store, loads, jobs);
+        self.chunks_sent += 1;
         true
     }
 
     /// Sends `col`'s seed tops to be built by a generation thread; false when there is no place or
     /// slot for it. Leaves `SLOTS_FOR_STEPS` free for step chunks, as non-near chunks do.
-    fn start_column(&mut self, col: ColumnPos, tick: u64, loads: &Loads, jobs: &Jobs) -> bool {
+    fn start_column(&mut self, col: ColumnPos, tick: u64, store: &ChunkStore, loads: &Loads, jobs: &Jobs) -> bool {
         if self.free_column_place(tick).is_none() {
             return false;
         }
@@ -498,28 +541,105 @@ impl Residency {
         if free == 0 || (self.pending.len() > SLOTS_FOR_STEPS && free <= SLOTS_FOR_STEPS) {
             return false;
         }
-        let slot = self.pending.iter().position(Option::is_none).expect("a free slot was counted");
-        let target = LoadTarget::Column(col);
-        loads.load(slot).target = target;
-        self.pending[slot] = Some(Pending { target, due: tick + self.load_ticks });
-        loads.slots[slot].handoff.pass_to(Phase::Queued);
-        jobs.push(Job::Load { slot: u32::try_from(slot).expect("slots are far fewer than u32") });
+        self.send(LoadTarget::Column(col), square_of(col.key()), tick, store, loads, jobs);
         true
+    }
+
+    /// Whether `target` is on its way. A void load is not: its square went and may be here again.
+    fn is_pending(&self, target: LoadTarget) -> bool {
+        self.pending.iter().flatten().any(|pending| !pending.void && pending.target == target)
+    }
+
+    /// Hands `target`, whose `square` is there, to the generation threads in a free load slot, held
+    /// `load_ticks` from `tick`.
+    fn send(&mut self, target: LoadTarget, square: Square, tick: u64, store: &ChunkStore, loads: &Loads, jobs: &Jobs) {
+        let slot = self.pending.iter().position(Option::is_none).expect("a free slot was counted");
+        {
+            let mut load = loads.lock(slot);
+            load.target = target;
+            load.square = self.faceted.then(|| {
+                let table = store.table_squares().expect("new ground's store has a table");
+                table.square(square).expect("a load is sent only for a square that is there")
+            });
+        }
+        self.pending[slot] = Some(Pending { target, due: tick + self.load_ticks, void: false });
+        loads.hand(slot);
+        jobs.push(Job::Load { slot: u32::try_from(slot).expect("slots are far fewer than u32") });
+    }
+
+    /// Gives up the chunks, column tops and plants held where a square is no longer there, and voids the loads on
+    /// their way there, so that nothing is held whose square is gone. One pass over all that is held does for
+    /// every square the table let go on a tick, and only such a tick needs it.
+    pub(crate) fn let_go(&mut self, store: &ChunkStore) {
+        let gone = |key: ChunkPos| !store.square_there(square_of(key));
+        let mut given_up = false;
+        for place in &mut self.places {
+            if let Some(pos) = place.pos.filter(|&pos| gone(pos)) {
+                self.index.remove(pos);
+                place.pos = None;
+                given_up = true;
+            }
+        }
+        for place in &mut self.column_places {
+            if let Some(col) = place.pos.filter(|col| gone(col.key())) {
+                self.column_index.remove(col.key());
+                place.pos = None;
+                given_up = true;
+            }
+        }
+        for place in &mut self.plant_places {
+            if let Some(col) = place.pos.filter(|col| gone(col.key())) {
+                self.plant_index.as_mut().expect("plant places have an index").remove(col.key());
+                place.pos = None;
+                given_up = true;
+            }
+        }
+        if given_up {
+            self.revision += 1;
+            self.settled = false;
+        }
+        for pending in self.pending.iter_mut().flatten() {
+            let key = match pending.target {
+                LoadTarget::Chunk(pos) => pos,
+                LoadTarget::Column(col) => col.key(),
+            };
+            pending.void |= gone(key);
+        }
     }
 
     /// Takes the chunks and columns that are due into the pool, as they are in the store now:
     /// sent `load_ticks` ago, and no sooner, though the thread finished long before. One the
     /// thread has not finished is waited for, and counted; the count is returned.
-    fn take_in(&mut self, tick: u64, store: &ChunkStore, loads: &Loads) -> usize {
+    fn take_in(
+        &mut self,
+        tick: u64,
+        store: &ChunkStore,
+        loads: &Loads,
+        plants: Option<&PlantRules>,
+        removals: Option<&PlantRemovalStore>,
+    ) -> usize {
         let mut overruns = 0;
         for slot in 0..self.pending.len() {
-            let Some(Pending { target, due }) = self.pending[slot] else { continue };
+            let Some(Pending { target, due, void }) = self.pending[slot] else { continue };
             if due > tick {
                 continue;
             }
-            if loads.slots[slot].handoff.phase() != Phase::Done {
-                overruns += 1;
-                loads.wait_built(slot);
+            overruns += usize::from(loads.wait_built(slot));
+            // Not void, and its thread found no square: a fault, and the load is sent for again.
+            let missed = !void && !loads.lock(slot).made;
+            if missed {
+                let key = match target {
+                    LoadTarget::Chunk(pos) => pos,
+                    LoadTarget::Column(col) => col.key(),
+                };
+                if let Some(table) = store.table_squares() {
+                    table.missed(square_of(key));
+                }
+            }
+            if void || missed {
+                self.pending[slot] = None;
+                loads.free(slot);
+                continue;
             }
             match target {
                 LoadTarget::Chunk(pos) => {
@@ -527,26 +647,144 @@ impl Residency {
                     // whose player has gone on is let go, as it would take the place of one that is wanted.
                     let wanted = self.centres.iter().flatten().any(|centre| near(*centre, pos, self.reach));
                     if let Some(at) = self.free_place(tick).filter(|_| wanted) {
+                        let load = loads.lock(slot);
                         let place = &mut self.places[at];
-                        if store.copy_edited(pos, &mut place.blocks).is_none() {
-                            place.blocks.copy_from_slice(&loads.load(slot).blocks[..]);
+                        let edited = store.copy_edited(pos, &mut place.blocks).is_some();
+                        if !edited {
+                            place.blocks.copy_from_slice(&load.blocks[..]);
                         }
+                        if self.faceted {
+                            let load_ground = load.ground.as_ref().expect("faceted load slot holds ChunkGround");
+                            self.grounds[at] = if edited {
+                                chunk_ground_from(*load_ground.nodes(), &place.blocks, &self.table)
+                            } else {
+                                (**load_ground).clone()
+                            };
+                        }
+                        drop(load);
                         self.hold(at, pos, tick);
+                        if self.faceted {
+                            self.ensure_column_plants(pos.column(), tick, store, plants, removals);
+                        }
                     }
                 }
                 LoadTarget::Column(col) => {
                     let wanted =
                         self.centres.iter().flatten().any(|centre| column_near(centre.column(), col, self.reach.0));
                     if let Some(at) = self.free_column_place(tick).filter(|_| wanted) {
-                        *self.column_places[at].tops = *loads.load(slot).tops;
+                        *self.column_places[at].tops = *loads.lock(slot).tops;
                         self.hold_column(at, col, tick);
+                        if self.faceted {
+                            self.ensure_column_plants(col, tick, store, plants, removals);
+                        }
                     }
                 }
             }
             self.pending[slot] = None;
-            loads.slots[slot].handoff.pass_to(Phase::Free);
+            loads.free(slot);
         }
         overruns
+    }
+
+    fn free_plant_place(&mut self, tick: u64) -> Option<usize> {
+        let places = self.plant_places.len();
+        if places == 0 {
+            return None;
+        }
+        let at = (0..places).map(|n| (self.plant_cursor + n) % places).find(|&at| {
+            let place = &self.plant_places[at];
+            place.pos.is_none() || place.wanted < tick
+        })?;
+        self.plant_cursor = at;
+        Some(at)
+    }
+
+    fn ensure_column_plants(
+        &mut self,
+        col: ColumnPos,
+        tick: u64,
+        store: &ChunkStore,
+        plants: Option<&PlantRules>,
+        removals: Option<&PlantRemovalStore>,
+    ) {
+        let Some(rules) = plants else { return };
+        if !self.faceted || !col.in_chunk_world() || self.plant_places.is_empty() {
+            return;
+        }
+        let (version, mask) = removals.map_or((0, 0), |r| (r.version(col), r.mask(col)));
+        if let Some(at) = self.plant_index.as_ref().and_then(|idx| idx.get(col.key())) {
+            let slot = &mut self.plant_places[at as usize];
+            slot.wanted = slot.wanted.max(tick);
+            if slot.version == version {
+                return;
+            }
+            let sq = square_of(col.key());
+            if let Some(derived) =
+                store.with_square(sq, |map, built, seed| ColumnPlants::of(map, rules, built, seed, col, mask))
+            {
+                slot.plants = derived;
+                slot.version = version;
+            }
+            return;
+        }
+        let Some(at) = self.free_plant_place(tick) else { return };
+        let sq = square_of(col.key());
+        let Some(derived) =
+            store.with_square(sq, |map, built, seed| ColumnPlants::of(map, rules, built, seed, col, mask))
+        else {
+            return;
+        };
+        let index = self.plant_index.as_mut().expect("faceted residency allocates plant_index");
+        let place = &mut self.plant_places[at];
+        if let Some(gone) = place.pos.replace(col) {
+            index.remove(gone.key());
+        }
+        place.wanted = tick;
+        place.version = version;
+        place.plants = derived;
+        let slot_id = u32::try_from(at).expect("plant pool fits u32");
+        index.insert(col.key(), slot_id).expect("plant_index holds a column for every plant place");
+    }
+
+    /// Re-derives a held column's cached standing plants after its removal version changed.
+    pub(crate) fn refresh_column_plants(
+        &mut self,
+        col: ColumnPos,
+        store: &ChunkStore,
+        plants: Option<&PlantRules>,
+        removals: &PlantRemovalStore,
+    ) {
+        if !self.faceted || !col.in_chunk_world() {
+            return;
+        }
+        #[cfg(test)]
+        if self.test_plants.is_some() {
+            self.revision += 1;
+            return;
+        }
+        let Some(at) = self.plant_index.as_ref().and_then(|idx| idx.get(col.key())) else { return };
+        let Some(rules) = plants else { return };
+        let version = removals.version(col);
+        let mask = removals.mask(col);
+        let sq = square_of(col.key());
+        if let Some(derived) =
+            store.with_square(sq, |map, built, seed| ColumnPlants::of(map, rules, built, seed, col, mask))
+        {
+            let slot = &mut self.plant_places[at as usize];
+            slot.plants = derived;
+            slot.version = version;
+            self.revision += 1;
+        }
+    }
+
+    /// Cached standing plants for held column `col` when present at `version`, or `None`.
+    pub(crate) fn column_plants(&self, col: ColumnPos, version: u32) -> Option<ColumnPlants> {
+        if !self.faceted || !col.in_chunk_world() {
+            return None;
+        }
+        let at = self.plant_index.as_ref()?.get(col.key())? as usize;
+        let slot = &self.plant_places[at];
+        (slot.version == version).then_some(slot.plants)
     }
 
     /// A column place that is free or that no one wants this tick, searching on from where the last
@@ -600,7 +838,12 @@ impl Residency {
     /// what clients are told.
     pub(crate) fn edited(&mut self, pos: ChunkPos, index: usize, voxel: Voxel) {
         if let Some(at) = self.index.get(pos) {
-            self.places[at as usize].blocks[index] = voxel;
+            let at = at as usize;
+            self.places[at].blocks[index] = voxel;
+            if self.faceted {
+                let (x, y, z) = local_xyz(index);
+                self.grounds[at].set_mark([x, y, z], voxel_mark(voxel, &self.table));
+            }
             self.revision += 1;
         }
     }
@@ -676,6 +919,10 @@ impl Residency {
         self.held_chunk(pos).map(|blocks| out.copy_from_slice(blocks)).is_some()
     }
 
+    pub(crate) fn chunks_sent(&self) -> u32 {
+        self.chunks_sent
+    }
+
     /// Whether every chunk and column wanted around the players is held, with none on its way.
     pub(crate) fn is_settled(&self) -> bool {
         self.settled && !self.moved
@@ -726,6 +973,88 @@ impl Ladders for Residency {
     }
 }
 
+impl facets::Ground for Residency {
+    fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
+        self.chunk_ground(at)
+    }
+}
+
+impl Residency {
+    /// The held [`ChunkGround`] at `pos` on faceted worlds, or `None` when not held or non-faceted.
+    pub(crate) fn chunk_ground(&self, pos: ChunkPos) -> Option<&ChunkGround> {
+        if !self.faceted {
+            return None;
+        }
+        let held = pos.in_world().then(|| self.index.get(pos)).flatten()?;
+        Some(&self.grounds[held as usize])
+    }
+
+    /// Replaces a resident chunk's sampled blocks and [`ChunkGround`] for synthetic faceted tests,
+    /// claiming a residency slot if `pos` is not yet held.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub(crate) fn replace_test_chunk(&mut self, pos: ChunkPos, blocks: Box<Blocks>, ground: ChunkGround) {
+        assert!(self.faceted, "replace_test_chunk requires faceted residency");
+        let at = if let Some(at) = self.index.get(pos) {
+            at as usize
+        } else {
+            let at = self
+                .places
+                .iter()
+                .position(|place| place.pos.is_none())
+                .or_else(|| self.free_place(u64::MAX))
+                .expect("residency pool has room for test chunk");
+            self.hold(at, pos, 0);
+            // The next takes another's place, not this one's.
+            self.cursor = (at + 1) % self.places.len();
+            at
+        };
+        self.places[at].blocks = blocks;
+        self.grounds[at] = ground;
+        self.revision += 1;
+    }
+
+    /// Stands `plants` in the held column `col` in place of what grows there, as its cached plants at `version`.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn hold_test_plants(&mut self, col: ColumnPos, version: u32, plants: ColumnPlants) {
+        let at =
+            self.plant_index.as_ref().and_then(|index| index.get(col.key())).expect("the column's plants are held");
+        let place = &mut self.plant_places[at as usize];
+        (place.version, place.plants) = (version, plants);
+        self.revision += 1;
+    }
+
+    /// Gives up the chunk at `pos`, if it is held, as if it had not come yet, for tests of what waits for it.
+    #[cfg(test)]
+    pub(crate) fn drop_test_chunk(&mut self, pos: ChunkPos) {
+        if let Some(at) = self.index.get(pos) {
+            self.index.remove(pos);
+            self.places[at as usize].pos = None;
+            self.revision += 1;
+            self.settled = false;
+        }
+    }
+
+    /// Overrides resident standing plants with a deterministic synthetic map (removal masks still apply).
+    #[cfg(test)]
+    pub(crate) fn set_test_plants(&mut self, map: std::collections::BTreeMap<ColumnPos, ColumnPlants>) {
+        self.test_plants = Some(map);
+        self.revision += 1;
+    }
+
+    /// Synthetic standing plants for `col` with `mask` applied when `set_test_plants` is active.
+    #[cfg(test)]
+    pub(crate) fn test_plants_column(&self, col: ColumnPos, mask: u8) -> Option<ColumnPlants> {
+        let map = self.test_plants.as_ref()?;
+        let mut plants = map.get(&col).copied().unwrap_or(ColumnPlants::EMPTY);
+        for (cell, slot) in plants.plants.iter_mut().enumerate() {
+            if (mask & (1u8 << cell)) != 0 {
+                *slot = None;
+            }
+        }
+        Some(plants)
+    }
+}
+
 #[cfg(test)]
 mod step_box;
 
@@ -733,9 +1062,15 @@ mod step_box;
 mod tests {
     use super::*;
     use crate::block::{test_block, test_shared, test_worldgen};
+    use mork_core::world::ground::TestSquares;
+    use mork_core::world::ground::{Room, SquareMaker, SquareSlots, generate_map_chunk};
+    use mork_core::world::map::Map;
+    use mork_core::world::plants::{PlantRemovalStore, PlantRules};
     use mork_core::world::store::generated_chunk;
     use mork_core::world::voxel::RampMode;
     use mork_core::world::worldgen::block_at;
+    use std::collections::VecDeque;
+    use std::sync::Arc;
 
     const SEED: u64 = 7;
 
@@ -776,7 +1111,7 @@ mod tests {
                     load_ticks,
                     &test_shared().table(),
                 ),
-                store: ChunkStore::new(SEED, *worldgen(), test_shared().table().kinds, 4),
+                store: ChunkStore::new(SEED, *worldgen(), &test_shared().table(), 4),
                 loads: Loads::new(slots),
                 jobs: Jobs::new(slots),
                 generator: Generator::new(),
@@ -1143,5 +1478,513 @@ mod tests {
         assert_eq!(quick_due, 27 + 9, "all 27 chunks and 9 columns fall due within ticks 1..=25");
         assert_eq!(quick_overruns, 0, "built between ticks, none is late");
         assert_eq!(slow_overruns, slow_due, "every due load overran and was waited for");
+    }
+
+    fn new_ground() -> &'static mork_core::content::SharedContent {
+        static SHARED: std::sync::OnceLock<mork_core::content::SharedContent> = std::sync::OnceLock::new();
+        SHARED.get_or_init(|| {
+            let folder = mork_test_support::content::compiled("new-ground");
+            mork_core::content::SharedContent::load(&folder).expect("new-ground content loads")
+        })
+    }
+
+    const MAP_SEED: u64 = 1_618_033_988_749;
+
+    /// The base game's new ground, its squares a table's, with a residency of `seats` players
+    /// over it and `load_ticks` between a load's send and its taking in.
+    struct NewGround {
+        wg: MorkWorldgen,
+        table: MorkBlockTable,
+        /// The test's own squares of the same map, for what it expects.
+        oracle: TestSquares,
+        map: Arc<Map>,
+        slots: Arc<SquareSlots<'static>>,
+        maker: Box<SquareMaker<'static>>,
+        store: ChunkStore,
+        rules: PlantRules,
+        removals: PlantRemovalStore,
+        residency: Residency,
+        loads: Loads,
+        jobs: Jobs,
+        generator: Generator,
+        load_ticks: u64,
+        tick: u64,
+        /// The jobs a thread has yet to do, with the tick each is due.
+        queued: VecDeque<(u64, usize)>,
+    }
+
+    /// How many squares the rig's table holds.
+    const SQUARE_SLOTS: usize = 4;
+
+    impl NewGround {
+        fn new(reach: (i32, i32), load_ticks: u64) -> Self {
+            let shared = new_ground();
+            let mut wg = shared.worldgen();
+            wg.faceted = 1;
+            let table = shared.table();
+            let map = Arc::new(shared.map().expect("new ground has a map").clone());
+            let slots = Arc::new(SquareSlots::new(SQUARE_SLOTS, Room::of(&map)));
+            let mut store = ChunkStore::new(MAP_SEED, wg, &table, 8);
+            store.attach_table(Arc::clone(&slots), Arc::clone(&map), SQUARE_SLOTS);
+            let chunks = usize::try_from((2 * reach.0 + 1).pow(2) * (2 * reach.1 + 1)).expect("few");
+            let columns = usize::try_from((2 * reach.0 + 1).pow(2)).expect("few");
+            // Room for a void load beside each new one, and the slot kept for steps.
+            let in_flight = 2 * (chunks + columns) + 2;
+            Self {
+                wg,
+                table,
+                oracle: TestSquares::new(Arc::clone(&map), MAP_SEED),
+                map,
+                slots,
+                maker: SquareMaker::new(),
+                store,
+                rules: shared.plants().expect("new ground has plants"),
+                removals: PlantRemovalStore::new(4, 4),
+                residency: Residency::new_faceted(2 * chunks, 2 * columns, 1, in_flight, reach, 64, load_ticks, &table),
+                loads: Loads::new_faceted(in_flight),
+                jobs: Jobs::new(in_flight),
+                generator: Generator::new(),
+                load_ticks,
+                tick: 0,
+                queued: VecDeque::new(),
+            }
+        }
+
+        /// Makes `square` in `slot` and says that it is there.
+        fn there(&mut self, square: Square, slot: usize) {
+            self.slots.make(slot, square, &mut self.maker, &self.map, MAP_SEED);
+            let slot = u16::try_from(slot).expect("few");
+            self.store.table_squares_mut().expect("a table").add_there(square, slot);
+        }
+
+        /// The table lets `square` go, as the sim has it: before residency's part of the next tick.
+        fn gone(&mut self, square: Square) {
+            self.store.table_squares_mut().expect("a table").remove_there(square);
+            self.residency.let_go(&self.store);
+        }
+
+        /// One tick. A `prompt` thread does a job as it is sent, and a slow one on the tick it is due.
+        fn keep(&mut self, prompt: bool) {
+            self.tick += 1;
+            while let Some(&(due, slot)) = self.queued.front()
+                && due <= self.tick
+            {
+                self.queued.pop_front();
+                self.work(slot);
+            }
+            self.residency.keep_with_plants(
+                self.tick,
+                &self.store,
+                &self.loads,
+                &self.jobs,
+                Some(&self.rules),
+                Some(&self.removals),
+            );
+            while let Some(Job::Load { slot }) = self.jobs.take() {
+                if prompt {
+                    self.work(slot as usize);
+                } else {
+                    self.queued.push_back((self.tick + self.load_ticks, slot as usize));
+                }
+            }
+        }
+
+        fn work(&mut self, slot: usize) {
+            self.loads.build(slot, &mut self.generator, &self.wg, MAP_SEED, &self.table);
+        }
+
+        fn settle(&mut self) {
+            for _ in 0..64 {
+                self.keep(true);
+                if self.residency.is_settled() {
+                    return;
+                }
+            }
+            panic!("residency did not settle");
+        }
+
+        /// The chunks held, in order, each with its blocks and ground.
+        fn held(&self) -> Vec<([i32; 3], Box<Blocks>, ChunkGround)> {
+            let mut held: Vec<_> = (0..self.residency.places.len())
+                .filter_map(|at| {
+                    let pos = self.residency.places[at].pos?;
+                    let blocks = self.residency.places[at].blocks.clone();
+                    Some(([pos.x, pos.y, pos.z], blocks, self.residency.grounds[at].clone()))
+                })
+                .collect();
+            held.sort_by_key(|&(at, ..)| at);
+            held
+        }
+
+        fn pending(&self, target: LoadTarget) -> usize {
+            self.residency.pending.iter().flatten().filter(|pending| pending.target == target).count()
+        }
+
+        fn faults(&self) -> u64 {
+            self.store.table_squares().expect("a table").faults()
+        }
+
+        /// Ticks until nothing of the square east of the line is left to load.
+        fn settle_east(&mut self) {
+            for _ in 0..64 {
+                self.keep(true);
+                let chunks =
+                    self.residency.places.iter().filter_map(|place| place.pos).filter(|pos| pos.x >= 0).count();
+                let columns =
+                    self.residency.column_places.iter().filter_map(|place| place.pos).filter(|col| col.x >= 0).count();
+                if (chunks, columns) == (15, 15) {
+                    return;
+                }
+            }
+            panic!("the chunks this side of the line were not held");
+        }
+
+        /// The chunk's blocks as the map makes them.
+        fn made(&self, pos: ChunkPos) -> Box<Blocks> {
+            let square = square_of(pos);
+            self.oracle.make(square);
+            let mut blocks = air();
+            self.oracle.read(square, |sq| {
+                generate_map_chunk(&self.wg, &self.table, self.oracle.map(), sq, MAP_SEED, pos, &mut blocks);
+            });
+            blocks
+        }
+    }
+
+    /// The chunk east of the line between two squares, away from the other lines.
+    const EAST: ChunkPos = ChunkPos::new(0, 0, 16);
+
+    #[test]
+    fn faceted_residency_refreshes_chunk_ground_marks_on_edit() {
+        use mork_core::movement::facets::{Ground, Mark};
+        use mork_core::world::block::AIR;
+        use mork_core::world::coords::local_xyz;
+        use mork_core::world::ground::chunk_nodes;
+
+        let mut rig = NewGround::new((0, 0), 1);
+        rig.there([0, 0], 0);
+        let pos = ChunkPos::new(0, 0, 0);
+        rig.residency.centre(0, Some(pos));
+        rig.settle();
+        rig.oracle.make([0, 0]);
+        let expected_nodes = rig.oracle.read([0, 0], |sq| chunk_nodes(rig.oracle.map(), sq, MAP_SEED, pos));
+        let wg = rig.wg;
+        let residency = &mut rig.residency;
+        let ground = Ground::chunk(residency, pos).expect("faceted resident chunk holds ChunkGround");
+        assert_eq!(*ground.nodes(), expected_nodes);
+
+        let local = [3, 4, 5];
+        let idx = mork_core::world::coords::local_index(local[0], local[1], local[2]);
+        assert_eq!(local_xyz(idx), (local[0], local[1], local[2]));
+
+        residency.edited(pos, idx, Voxel::new(AIR, RampMode::Off).unwrap());
+        assert_eq!(Ground::chunk(residency, pos).unwrap().mark(local), Some(Mark::Nothing));
+
+        residency.edited(pos, idx, Voxel::new(wg.slab, RampMode::Off).unwrap());
+        assert_eq!(Ground::chunk(residency, pos).unwrap().mark(local), Some(Mark::Whole));
+
+        residency.edited(pos, idx, Voxel::new(wg.ladder, RampMode::Off).unwrap());
+        assert_eq!(Ground::chunk(residency, pos).unwrap().mark(local), Some(Mark::Nothing));
+
+        residency.edited(pos, idx, Voxel::bare(wg.surface).unwrap());
+        assert_eq!(Ground::chunk(residency, pos).unwrap().mark(local), None);
+    }
+
+    #[test]
+    fn saved_dug_and_built_chunk_reloads_identical_chunk_ground() {
+        use mork_core::movement::facets::Ground;
+        use mork_core::world::block::AIR;
+        use mork_core::world::store::SavedChunk;
+
+        let mut rig = NewGround::new((0, 0), 1);
+        rig.there([0, 0], 0);
+        let pos = ChunkPos::new(0, 0, 0);
+        rig.residency.centre(0, Some(pos));
+        rig.settle();
+        let wg = rig.wg;
+        let low = pos.voxel(0);
+        let edits = [
+            (VoxelPos::new(low.x + 2, low.y + 3, low.z + 4), AIR, RampMode::Off),
+            (VoxelPos::new(low.x + 5, low.y + 6, low.z + 7), wg.slab, RampMode::Off),
+            (VoxelPos::new(low.x + 8, low.y + 9, low.z + 10), wg.ladder, RampMode::Off),
+        ];
+        let made = rig.made(pos);
+        for (at, block, mode) in edits {
+            let ev =
+                rig.store.edit(at, block, mode, |blocks| blocks.clone_from(&made)).expect("room").expect("changed");
+            rig.residency.edited(ev.pos, usize::from(ev.index), ev.voxel);
+        }
+        let original = Ground::chunk(&rig.residency, pos).expect("original ChunkGround").clone();
+
+        // Capture into SavedChunk and restore into a brand-new store & residency (save/rejoin).
+        let mut saved = [SavedChunk::empty()];
+        assert_eq!(rig.store.capture(&mut saved).used, 1);
+        let mut restored = NewGround::new((0, 0), 1);
+        restored.there([0, 0], 0);
+        restored.store.restore(&saved[0]).expect("restores");
+        restored.residency.centre(0, Some(pos));
+        restored.settle();
+        let reloaded = Ground::chunk(&restored.residency, pos).expect("reloaded ChunkGround");
+        assert_eq!(*reloaded, original, "reloaded ChunkGround must match original bit-for-bit");
+    }
+
+    #[test]
+    fn a_chunk_whose_square_is_not_there_is_passed_over_edited_or_not() {
+        use mork_core::movement::facets::{Ground, Mark};
+        use mork_core::world::block::AIR;
+        use mork_core::world::store::SavedChunk;
+
+        let mut rig = NewGround::new((0, 0), 2);
+        let pos = ChunkPos::new(0, 0, 0);
+        let mut saved = SavedChunk::empty();
+        saved.pos = pos;
+        saved.version = 1;
+        let dug = [2, 3, 4];
+        let index = mork_core::world::coords::local_index(dug[0], dug[1], dug[2]);
+        saved.blocks[index] = Voxel::new(AIR, RampMode::Off).unwrap();
+        for edited in [false, true] {
+            if edited {
+                rig.store.restore(&saved).expect("restores");
+            }
+            rig.residency.centre(0, Some(pos));
+            for _ in 0..4 {
+                rig.keep(true);
+            }
+            assert_eq!(rig.residency.held(), 0, "nothing is held of a square that is not there");
+            assert!(rig.residency.pending.iter().all(Option::is_none), "and nothing takes a slot");
+            assert!(!rig.residency.is_settled(), "it is tried again");
+        }
+        rig.there([0, 0], 0);
+        rig.keep(true);
+        assert_eq!(rig.pending(LoadTarget::Chunk(pos)), 1, "sent on the next tick");
+        rig.keep(true);
+        assert!(rig.residency.chunk(pos).is_none(), "an edited chunk takes load_ticks as any other");
+        rig.keep(true);
+        let ground = Ground::chunk(&rig.residency, pos).expect("held when due");
+        assert_eq!(ground.mark(dug), Some(Mark::Nothing));
+        assert!(ground.nodes().iter().any(|&d| d != 0), "corner depths came from the square");
+        assert_eq!(rig.faults(), 0);
+    }
+
+    #[test]
+    fn a_missing_square_stands_in_nobodys_way() {
+        // As many starts a tick as the near half takes: the same ticks bring the same chunks of the square
+        // that is there, whether the one across the line is there or not.
+        let east = |both: bool| {
+            let mut rig = NewGround::new((2, 0), 2);
+            rig.residency.loads_per_tick = 3;
+            rig.there([0, 0], 0);
+            if both {
+                rig.there([-1, 0], 1);
+            }
+            rig.residency.centre(0, Some(EAST));
+            rig.settle_east();
+            rig
+        };
+        let alone = east(false);
+        assert!(alone.residency.pending.iter().all(Option::is_none), "nothing waits in a slot");
+        assert!(alone.held().iter().all(|&([x, ..], ..)| x >= 0), "nothing across the line is held");
+        assert_eq!(alone.residency.held(), 15, "and all this side of it is");
+        assert_eq!(alone.residency.held_columns(), 15);
+        // 30 loads at 3 a tick are sent on the first ten ticks, and the last is taken in two ticks on.
+        assert_eq!(alone.tick, 12, "no slower for the square that is missing");
+        assert!(east(true).tick >= alone.tick);
+        assert_eq!(alone.faults(), 0);
+    }
+
+    #[test]
+    fn a_square_dropped_and_asked_again_while_a_load_is_out_holds_the_same_ground_whatever_the_thread() {
+        const LOAD_TICKS: u64 = 4;
+        #[derive(Clone, Copy, Debug)]
+        enum Back {
+            SameSlot,
+            AnotherSlot,
+            AnotherSquareInTheOld,
+        }
+        let pos = EAST;
+        for back in [Back::SameSlot, Back::AnotherSlot, Back::AnotherSquareInTheOld] {
+            let run = |prompt: bool| {
+                let mut rig = NewGround::new((0, 0), LOAD_TICKS);
+                rig.there([0, 0], 0);
+                rig.residency.centre(0, Some(pos));
+                let mut seen = Vec::new();
+                for tick in 1..=12 {
+                    match tick {
+                        2 => rig.gone([0, 0]),
+                        3 => {
+                            let slot = match back {
+                                Back::SameSlot => 0,
+                                Back::AnotherSlot => 1,
+                                Back::AnotherSquareInTheOld => {
+                                    rig.there([7, 7], 0);
+                                    1
+                                }
+                            };
+                            rig.there([0, 0], slot);
+                        }
+                        _ => {}
+                    }
+                    rig.keep(prompt);
+                    if tick == 3 {
+                        assert_eq!(rig.pending(LoadTarget::Chunk(pos)), 2, "a new load beside the void one");
+                    }
+                    // The new one is sent on tick 3, so the void one's blocks would show before tick 7.
+                    let due = tick >= 3 + LOAD_TICKS;
+                    assert_eq!(rig.residency.held() == 1, due, "{back:?} tick {tick}");
+                    assert_eq!(rig.residency.held_columns() == 1, due, "{back:?} tick {tick}");
+                    seen.push((rig.residency.revision(), rig.held()));
+                }
+                assert_eq!(rig.faults(), 0, "a void load's thread may find no square");
+                seen
+            };
+            assert_eq!(run(true), run(false), "{back:?}: the thread's speed reached the world");
+        }
+    }
+
+    #[test]
+    fn an_edited_chunk_is_held_when_due_with_its_edits_whatever_the_thread() {
+        const LOAD_TICKS: u64 = 3;
+        let pos = EAST;
+        let run = |prompt: bool| {
+            let mut rig = NewGround::new((0, 0), LOAD_TICKS);
+            rig.there([0, 0], 0);
+            let made = rig.made(pos);
+            let (before, during) = (pos.voxel(100), pos.voxel(200));
+            let slab = rig.wg.slab;
+            rig.store.edit(before, slab, RampMode::Off, |blocks| blocks.clone_from(&made)).expect("room");
+            rig.residency.centre(0, Some(pos));
+            let mut seen = Vec::new();
+            for tick in 1..=6 {
+                if tick == 2 {
+                    let ladder = rig.wg.ladder;
+                    let event = rig.store.edit(during, ladder, RampMode::Off, |_| unreachable!()).expect("room");
+                    let event = event.expect("a change");
+                    rig.residency.edited(event.pos, usize::from(event.index), event.voxel);
+                }
+                rig.keep(prompt);
+                assert_eq!(rig.residency.held() == 1, tick > LOAD_TICKS, "tick {tick}");
+                seen.push((rig.residency.revision(), rig.held()));
+            }
+            assert_eq!(rig.residency.voxel(before).map(Voxel::block), Some(slab));
+            assert_eq!(rig.residency.voxel(during).map(Voxel::block), Some(rig.wg.ladder));
+            assert_ne!(made[during.index()].block(), rig.wg.ladder, "the edit changed it");
+            seen
+        };
+        assert_eq!(run(true), run(false), "the thread's speed reached the world");
+    }
+
+    #[test]
+    fn a_dropped_square_takes_its_chunks_tops_and_plants_and_none_of_its_neighbours() {
+        let mut rig = NewGround::new((2, 0), 1);
+        rig.there([0, 0], 0);
+        rig.there([-1, 0], 1);
+        rig.residency.centre(0, Some(EAST));
+        rig.settle();
+        assert_eq!((rig.residency.held(), rig.residency.held_columns()), (25, 25));
+        let columns: Vec<ColumnPos> = rig.residency.column_places.iter().filter_map(|place| place.pos).collect();
+        assert!(columns.iter().all(|&col| rig.residency.column_plants(col, 0).is_some()));
+        let kept: Vec<_> = rig.held().into_iter().filter(|&([x, ..], ..)| x >= 0).collect();
+        assert_eq!(kept.len(), 15);
+        let revision = rig.residency.revision();
+
+        rig.gone([-1, 0]);
+        assert_eq!(rig.held(), kept, "the neighbour's chunks stay as they were, and no other is held");
+        assert_eq!(rig.residency.held(), 15);
+        assert_eq!(rig.residency.held_columns(), 15);
+        for &col in &columns {
+            let stays = col.x >= 0;
+            assert_eq!(rig.residency.column_places.iter().any(|place| place.pos == Some(col)), stays, "{col:?}");
+            assert_eq!(rig.residency.column_index.get(col.key()).is_some(), stays, "{col:?}");
+            assert_eq!(rig.residency.column_plants(col, 0).is_some(), stays, "{col:?}");
+        }
+        assert!(rig.residency.revision() > revision);
+        assert!(!rig.residency.is_settled());
+        rig.keep(true);
+        assert_eq!(rig.faults(), 0);
+    }
+
+    #[test]
+    fn a_felled_plant_leaves_its_held_column_without_an_old_store() {
+        use mork_core::world::plants::Pool;
+
+        let mut rig = NewGround::new((0, 0), 1);
+        rig.there([0, 0], 0);
+        rig.oracle.make([0, 0]);
+        let grown = |col: ColumnPos| {
+            let plants = rig.oracle.read([0, 0], |sq| ColumnPlants::of(&rig.map, &rig.rules, sq, MAP_SEED, col, 0));
+            plants.iter(col).map(|(id, _)| id).collect::<Vec<_>>()
+        };
+        let (col, before) = (0..256)
+            .map(|at| ColumnPos::new(at % 16, at / 16))
+            .map(|col| (col, grown(col)))
+            .find(|(_, plants)| !plants.is_empty())
+            .expect("fixture: a plant stands in the square");
+        rig.residency.centre(0, Some(ChunkPos::new(col.x, 0, col.z)));
+        rig.settle();
+        let standing = |rig: &NewGround, version| {
+            let plants = rig.residency.column_plants(col, version)?;
+            Some(plants.iter(col).map(|(id, _)| id).collect::<Vec<_>>())
+        };
+        assert_eq!(standing(&rig, 0).as_ref(), Some(&before));
+        let felled = before[0];
+        let event = rig.removals.remove(felled, Pool::FellingPool).expect("room").expect("it stood");
+        let revision = rig.residency.revision();
+        rig.residency.refresh_column_plants(col, &rig.store, Some(&rig.rules), &rig.removals);
+        assert_eq!(standing(&rig, event.version), Some(before[1..].to_vec()));
+        assert!(rig.residency.revision() > revision);
+        assert_eq!(rig.faults(), 0);
+    }
+
+    #[test]
+    fn a_sliver_of_a_square_that_is_not_there_is_of_nothing_without_an_old_store() {
+        let rig = NewGround::new((0, 0), 1);
+        rig.store.table_squares().expect("a table").count_faults_only();
+        assert_eq!(rig.store.sliver_block(EAST.voxel(0), &|_| None), None, "and not of the world's surface");
+        assert_eq!(rig.faults(), 1);
+    }
+
+    #[test]
+    fn edited_ground_is_as_it_was_left_after_its_square_has_gone_and_come_back() {
+        let mut rig = NewGround::new((0, 0), 1);
+        rig.there([0, 0], 0);
+        rig.residency.centre(0, Some(EAST));
+        rig.settle();
+        let made = rig.made(EAST);
+        let slab = rig.wg.slab;
+        let event = rig.store.edit(EAST.voxel(100), slab, RampMode::Off, |blocks| blocks.clone_from(&made));
+        let event = event.expect("room").expect("a change");
+        rig.residency.edited(event.pos, usize::from(event.index), event.voxel);
+        let left = rig.held();
+
+        rig.residency.centre(0, Some(ChunkPos::new(200, 0, 200)));
+        rig.gone([0, 0]);
+        rig.keep(true);
+        assert_eq!(rig.residency.held(), 0);
+        rig.there([0, 0], 2);
+        rig.residency.centre(0, Some(EAST));
+        rig.settle();
+        assert_eq!(rig.held(), left);
+    }
+
+    #[test]
+    fn a_load_whose_thread_found_no_square_is_a_fault_holds_nothing_and_is_sent_again() {
+        let mut rig = NewGround::new((0, 0), 2);
+        rig.store.table_squares().expect("a table").count_faults_only();
+        rig.there([0, 0], 0);
+        rig.residency.centre(0, Some(EAST));
+        rig.keep(false);
+        // The slot is another square's when the thread gets to it, and nothing has been said of it.
+        rig.slots.make(0, [7, 7], &mut rig.maker, &rig.map, MAP_SEED);
+        rig.keep(false);
+        assert_eq!(rig.faults(), 0, "not yet due");
+        rig.keep(false);
+        assert_eq!(rig.faults(), 2, "the chunk's load and the column's");
+        assert_eq!((rig.residency.held(), rig.residency.held_columns()), (0, 0));
+        assert_eq!(rig.pending(LoadTarget::Chunk(EAST)), 1, "sent again");
+        rig.there([0, 0], 0);
+        for _ in 0..4 {
+            rig.keep(true);
+        }
+        assert_eq!((rig.residency.held(), rig.residency.held_columns()), (1, 1));
     }
 }

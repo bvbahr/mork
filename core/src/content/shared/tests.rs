@@ -1,7 +1,8 @@
 use super::*;
 use crate::announcement::MorkAnnouncement;
 use crate::content::tests_support::{base_shared, test_shared};
-use crate::identity::MorkContentIdentity;
+use crate::content::{ClientContent, Local};
+use crate::identity::{BuildId, MorkContentIdentity};
 
 /// The test set's shared files, in the payload's order.
 fn texts() -> Vec<String> {
@@ -58,8 +59,37 @@ fn asset_packs_written_in_another_order_are_the_same_content() {
     assert_eq!(MorkContentIdentity::of(&sorted), MorkContentIdentity::of(&unsorted));
     let names: Vec<&String> = sorted.assets().asset_packs.keys().collect();
     assert!(names.is_sorted() && names.len() == packs.len(), "{names:?}");
-    let (sorted, unsorted) = (MorkAnnouncement::of_this_build(&sorted), MorkAnnouncement::of_this_build(&unsorted));
+    let (sorted, unsorted) = (
+        MorkAnnouncement::of_this_build(&sorted, BuildId::UNSTAMPED),
+        MorkAnnouncement::of_this_build(&unsorted, BuildId::UNSTAMPED),
+    );
     assert_eq!(sorted, unsorted);
+}
+
+/// A slant lies on faceted ground only, so a client whose player would place one has no world of old ground.
+#[test]
+fn a_client_that_places_a_slant_runs_on_faceted_ground_alone() {
+    let placing = |set: &str, block: &str| {
+        let mut client = ClientContent::load(&mork_test_support::content::compiled(set)).expect("the set's client");
+        client.controls.place_block = block.to_owned();
+        client
+    };
+    let slate = "mork.building-blocks:slate_slant";
+    let faceted = SharedContent::load(&mork_test_support::content::compiled("trial-slate-house")).expect("the set");
+    let placed = placing("trial-slate-house", slate).resolve(&faceted).expect("a slant lies on faceted ground");
+    assert_eq!(Some(placed.place_block), faceted.blocks().id(slate));
+
+    let mut texts = texts();
+    let blocks = FILES.iter().position(|known| *known == BlocksContent::FILE).expect("a shared file");
+    let mut value: serde_json::Value = serde_json::from_str(&texts[blocks]).expect("JSON");
+    value["t:slant"] = serde_json::json!({
+        "opaque": true, "emission": 0, "solid": true, "shape": "slant", "colour": [0, 0, 0], "ramp_length": 0,
+        "slopes_from": "any", "toughness": null, "finish": null,
+    });
+    texts[blocks] = value.to_string();
+    let old = SharedContent::from_payload(&payload_of(&texts)).expect("old ground may have a slant's block");
+    let refused = placing("test", "t:slant").resolve(&old).expect_err("no player places one there");
+    assert_eq!(refused, "controls.place_block t:slant lies only on faceted ground");
 }
 
 #[test]
@@ -72,7 +102,7 @@ fn the_base_set_is_under_a_quarter_of_what_a_payload_holds() {
 fn a_payload_cut_short_running_on_or_past_the_bound_is_refused() {
     let payload = test_shared().payload();
     let short = SharedContent::from_payload(&payload[..payload.len() - 1]).expect_err("cut short").to_string();
-    assert!(short.starts_with("items.json: the payload ends "), "{short}");
+    assert!(short.starts_with("buildings.json: the payload ends "), "{short}");
     let mut longer = payload.to_vec();
     longer.push(b' ');
     let longer = SharedContent::from_payload(&longer).expect_err("running on").to_string();
@@ -101,6 +131,14 @@ fn every_rule_between_shared_files_is_held_once_by_the_one_load() {
     let entry = base_dolls["kinds"].as_object().and_then(|kinds| kinds.values().next()).expect("a base doll").clone();
     let doll = changed(DollsContent::FILE, |dolls| dolls["kinds"]["missing:kind"] = entry);
     assert_eq!(doll, "dolls.json: unknown actor kind missing:kind");
+    let building = changed(BuildingsContent::FILE, |buildings| {
+        buildings["plans"]["mork.test:hut"]["looks"]["timber"]["blocks"]["outer"] = "mork.test:nothing".into();
+    });
+    assert!(
+        building.starts_with("buildings.json: [C02] mork.test:hut (look:timber) @ looks.timber.blocks.outer: ")
+            && building.contains("mork.test:nothing"),
+        "{building}"
+    );
 }
 
 /// A shared file's own refusal is named by its file, then the key and the value (`time.json`'s, for one).
@@ -108,4 +146,13 @@ fn every_rule_between_shared_files_is_held_once_by_the_one_load() {
 fn a_shared_files_refusal_names_the_file_the_key_and_the_value() {
     let phase = changed(TimeContent::FILE, |time| time["day"]["phases"]["mork.test:night"]["sky_level"] = 16.into());
     assert_eq!(phase, "time.json: day phase mork.test:night: sky_level 16 is outside 0..=15");
+}
+
+/// The map that generates a world keeps the content's walk slope, which its doorsteps are laid to.
+#[test]
+fn the_map_s_doorsteps_take_the_content_s_walk_slope() {
+    let mut shared = base_shared();
+    shared.worldgen.walk_slope_sq = Some(21_846);
+    let walk = shared.map().expect("base content has a map").walk_limit;
+    assert_eq!(walk, crate::movement::facets::Limit::new(21_846));
 }

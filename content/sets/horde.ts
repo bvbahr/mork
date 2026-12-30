@@ -29,6 +29,14 @@ const GOLDEN_RATIO = (Math.sqrt(5) - 1) / 2;
 
 const server = base['server.json'];
 
+// For a bench of a told horde at arm's length, whose zombies keep their first pause until the player has come. The
+// server runs before the player joins, about 135 ticks on the reference machine, whose client takes 4 s to start, and
+// with the shipped pauses of 2.5 to 5.5 s many of them had wandered off and turned away by then, and never saw the
+// player.
+export const WAITING_ACTORS = {
+  kinds: { [`${ids.bestiary}:zombie_1` as const]: { wander: { pause_min_s: 30, pause_max_s: 60 } } },
+};
+
 /** A zombie of a horde: its voxel column and the way it faces. */
 export interface Stood {
   x: number;

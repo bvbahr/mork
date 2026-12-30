@@ -36,10 +36,18 @@ filter = "binary_id(mork-server::world) & test(=viewer)"
 priority = 25
 threads-required = 5
 
+# The server's scenario binaries mostly wait on ticks and sockets, and what is left of the run mostly computes. Two of
+# them at a time last about as long as the rest does on the four other places, a core each: all started first, they
+# left the cores idle, and the rest then ran six to four cores. The run of all Rust tests took 91 s so on the measuring
+# host, 103 s before.
+[[profile.suite.overrides]]
+filter = "package(mork-server) & kind(test) & not (binary_id(mork-server::world) & test(=viewer))"
+test-group = "paced"
+
 [profile.suite.junit]
 path = "junit.xml"
 
-# The named suite (scripts/suite-named.sh): the tests ignored under ope_0401, run alone and one at a
+# The named suite (scripts/suite-named.sh): ignored tests that must still be run (EXEMPTIONS.md), alone and one at a
 # time so that each one's time is its own, beside nothing, with every test named in the run's output.
 # Ended at five minutes, as the shared world's tests are: `crowd` is a whole world's phases. It needs
 # no place in the `world` group below, which only keeps `crowd` from running beside `viewer`, and
@@ -60,6 +68,7 @@ slow-timeout = { period = "10s", terminate-after = 30 }
 # it is ignored (see ope_0401), as the group names the pinned world tests.
 [test-groups]
 world = { max-threads = 1 }
+paced = { max-threads = 2 }
 
 [[profile.default.overrides]]
 filter = "binary_id(mork-server::world) & test(=viewer)"

@@ -15,6 +15,11 @@ export default {
     // mesh is coarsest (the last `actor_lod` start) and it is small on screen, so a pose at most `every - 1` frames
     // old is least seen. Provisional, judged in motion. `every: 1` poses every actor every frame.
     actor_pose: { far_from_m: 35, every: 2 },
+    // A kind whose own mesh has at most so many vertices is drawn depth first, up to the first `actor_lod` start: its
+    // depth, then its light on the pixels seen alone. That pays its vertices twice, and saves lighting what a nearer
+    // body covers. On the reference machine a crowd at arm's length won 2.9 ms by it with 528 vertices a body, and lost
+    // 0.9 ms of the mean with 4,828 (2026-12-29); nothing between was measured. 0 draws none so.
+    actor_depth_first_vertices: 1000,
     spare_slots: 64,
     // Ordinary play stands no client-only crowd: a player meets only the server's mobs, which the server knows and
     // which hunt. A bench or trial that wants a crowd sets its own count.

@@ -1,5 +1,5 @@
 //! The identity of the code a measurement ran: the commit, the tree of the files as they are, and a
-//! name, which the core's build announces as its build id (core/build.rs). It is worked out here
+//! name, which what a build ships announces as its build id (mork-core's `BuildId`). It is worked out here
 //! alone; a build records it beside what it built, and a bundle, which is no checkout, carries that.
 
 use std::ffi::OsString;
@@ -133,7 +133,7 @@ pub fn identity(root: &Path) -> Result<String, Exit> {
 }
 
 /// The name an identity gives, if it gives one.
-fn name_of(identity: &str) -> Option<&str> {
+pub(crate) fn name_of(identity: &str) -> Option<&str> {
     identity.lines().find_map(|line| line.strip_prefix("name "))
 }
 

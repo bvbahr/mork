@@ -48,5 +48,5 @@ In task/building-plans since 2891b7259, together with task/door-fit. It goes to 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: a hunter that slides along a wall right after a jump is judged by its wish until it gets on, so it may swing at the wall too soon
-- [ ] backlog: the core's `Walker::clears` says yes to a jump on any leaning face
+- [x] backlog (recorded with the other small leftovers of zombies on the new ground): a hunter that slides along a wall right after a jump is judged by its wish until it gets on, so it may swing at the wall too soon
+- [x] backlog (recorded with the other small leftovers of zombies on the new ground): the core's `Walker::clears` says yes to a jump on any leaning face

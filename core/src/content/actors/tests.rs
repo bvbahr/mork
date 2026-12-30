@@ -348,7 +348,8 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     assert_eq!(base.actors().seen_from_level, 4);
     assert_eq!(base.actors().seen_range_at_threshold, 0.4);
     let zombie = &base.actors().kinds["mork.bestiary:zombie_1"];
-    assert_eq!(zombie.model.to_string(), "skelly.bestiary/shambler");
+    assert_eq!(zombie.model.to_string(), "mork.figures/zombie_1");
+    assert_eq!((zombie.habitus.height, zombie.habitus.eye_height), (1.48, 1.34));
     assert_eq!(zombie.habitus.walk_speed, 3.0);
     assert_eq!(zombie.sight, Some(SightContent { range_m: 12.0, field_of_view_deg: 120.0 }));
     assert_eq!(zombie.hunt, Some(HuntContent { give_up_s: 60.0, arrive_m: 0.25, stuck_m: 0.15, stuck_s: 0.5 }));
@@ -440,7 +441,7 @@ fn the_test_set_s_two_course_kinds_differ_only_in_that_one_routes_and_is_spaced(
     assert_eq!(routing.actors().navigating_kind().ok(), routing.actors().kind_number("mork.bestiary:zombie_1"));
     // A set that adds a kind that routes and no sizes for it is refused by name.
     let server = ServerContent::load(&mork_test_support::content::compiled("base")).expect("the base server content");
-    let refused = server.validate_against_actors(routing.actors());
+    let refused = server.validate_against_actors(routing.actors(), routing.has_plants());
     assert!(refused.is_err_and(|why| why.contains("capacity.nav_fields")), "the base set sizes no navigation");
     let navigation = test.actors().hunt_table();
     assert_eq!(
@@ -890,6 +891,97 @@ fn whether_a_kind_bashes_is_structural_and_how_hard_is_tuning() {
     }
 }
 
+#[test]
+fn strike_is_players_alone_bounded_and_tunable() {
+    use crate::content::{Identified, Structural};
+    use crate::identity::IdentityHasher;
+
+    let parse = |player_strike: Option<serde_json::Value>, mob_strike: Option<serde_json::Value>| {
+        let mut player = serde_json::json!({ "model": "p/m", "habitus": habitus(5.0) });
+        if let Some(strike) = player_strike {
+            player["strike"] = strike;
+        }
+        let mut mob = serde_json::json!({ "model": "p/m", "habitus": habitus(3.0) });
+        if let Some(strike) = mob_strike {
+            mob["strike"] = strike;
+        }
+        parse_alone::<ActorsContent>(
+            &serde_json::json!({
+                "player": "t:player",
+                "seen_from_level": 4,
+                "seen_range_at_threshold": 0.4,
+                "kinds": { "t:player": player, "t:mob": mob },
+            })
+            .to_string(),
+        )
+    };
+    let fine = serde_json::json!({ "strength": 10, "interval_s": 0.5, "after_break_s": 0.5 });
+    let loaded = parse(Some(fine.clone()), None).expect("player strike loads without hunt or windup");
+    assert_eq!(loaded.player_strike(), Some(StrikeContent { strength: 10, interval_s: 0.5, after_break_s: 0.5 }));
+    assert!(!loaded.bashes(), "player strike must not mark any kind as bashing");
+    assert!(!loaded.hunt_table().bashes(), "player strike must not allocate mob bashing table");
+
+    assert!(
+        parse(None, Some(fine.clone()))
+            .is_err_and(|why| why.contains("t:mob") && why.contains("strike is the player kind's alone")),
+        "strike is refused on non-player kinds"
+    );
+    for name in ["strength", "interval_s", "after_break_s"] {
+        let mut missing = fine.clone();
+        missing.as_object_mut().expect("an object").remove(name);
+        assert!(parse(Some(missing), None).is_err_and(|why| why.contains(name)), "{name} stated");
+    }
+    for (name, value) in [
+        ("strength", serde_json::json!(0)),
+        ("strength", serde_json::json!(MAX_TOUGHNESS + 1)),
+        ("interval_s", serde_json::json!(0.0)),
+        ("interval_s", serde_json::json!(MAX_BASH_INTERVAL_S + 1.0)),
+        ("after_break_s", serde_json::json!(-0.1)),
+        ("after_break_s", serde_json::json!(MAX_BASH_INTERVAL_S + 1.0)),
+        ("windup_s", serde_json::json!(0.2)),
+    ] {
+        let mut changed = fine.clone();
+        changed[name] = value.clone();
+        assert!(parse(Some(changed), None).is_err(), "{name} {value}");
+    }
+    let no_pause = parse(Some(serde_json::json!({ "strength": 10, "interval_s": 0.5, "after_break_s": 0.0 })), None)
+        .expect("zero after_break_s disables the pause");
+    assert_eq!(no_pause.player_strike(), Some(StrikeContent { strength: 10, interval_s: 0.5, after_break_s: 0.0 }));
+    let short = parse(Some(serde_json::json!({ "strength": 10, "interval_s": 0.01, "after_break_s": 0.5 })), None)
+        .expect("positive");
+    assert!(short.validate_against_tick(30).is_err_and(|why| why.contains("strike.interval_s")));
+    assert_eq!(short.validate_against_tick(100), Ok(()));
+
+    let identity = |actors: &ActorsContent| {
+        let (mut structural, mut tuning) = (IdentityHasher::new(), IdentityHasher::new());
+        actors.feed_structural(&mut structural);
+        actors.feed_tunable(&mut tuning);
+        (structural.finish(), tuning.finish())
+    };
+    let with_strike = |strike: Option<StrikeContent>| {
+        let mut actors = loaded.clone();
+        actors.kinds.get_mut("t:player").expect("player").strike = strike;
+        identity(&actors)
+    };
+    let base_strike = StrikeContent { strength: 11, interval_s: 0.5, after_break_s: 0.5 };
+    let on = with_strike(Some(base_strike));
+    assert_ne!(with_strike(None).0, on.0, "presence of strike is structural");
+    for retuned in [
+        StrikeContent { strength: 12, ..base_strike },
+        StrikeContent { interval_s: 0.25, ..base_strike },
+        StrikeContent { after_break_s: 0.25, ..base_strike },
+    ] {
+        let retuned = with_strike(Some(retuned));
+        assert_eq!(retuned.0, on.0, "retuning strike keeps structural identity");
+        assert_ne!(retuned.1, on.1, "retuning strike changes tunable identity");
+    }
+    assert_eq!(
+        base_shared().actors().player_strike(),
+        Some(StrikeContent { strength: 11, interval_s: 0.5, after_break_s: 0.5 }),
+        "base player kind declares its bare-handed strike in content"
+    );
+}
+
 /// Every block of the base set is classified by name as one `zombie_1` breaks or one that holds against it; any
 /// block added to the base set must be put in one list or the other.
 #[test]
@@ -907,7 +999,17 @@ fn zombie_1_breaks_soft_and_wooden_blocks_and_tougher_walls_hold() {
         "mork.structures:ladder_pz",
         "mork.structures:lamp",
     ];
-    let holds = ["mork.building-blocks:brick", "mork.manufactured-blocks:concrete", "mork.natural-world:stone"];
+    let holds = [
+        "mork.building-blocks:brick",
+        "mork.building-blocks:plaster",
+        "mork.building-blocks:slab_stone",
+        "mork.building-blocks:soiled_plaster",
+        "mork.building-blocks:soiled_stone",
+        "mork.building-blocks:wall_stone",
+        "mork.manufactured-blocks:concrete",
+        "mork.natural-world:gravel",
+        "mork.natural-world:stone",
+    ];
     let mut seen = std::collections::BTreeSet::new();
     for (name, block) in set.blocks().in_id_order() {
         let toughness = block.block.toughness.unwrap_or_else(|| panic!("{name} has no toughness"));

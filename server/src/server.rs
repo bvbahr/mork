@@ -15,13 +15,19 @@ use std::time::Duration;
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
     HearingTable, HerdSeed, HerdTable, HuntTable, MobSpawn, MorkHabitus, MorkHabitusTable, ServerConfig, SightTable,
-    SpawnKit, ToughnessTable, WanderTable, WieldedLights,
+    SpawnKit, StrikeContent, ToughnessTable, WanderTable, WieldedLights,
 };
+use mork_core::movement::facets;
 use mork_core::net::server::Listener;
 use mork_core::net::trust::{Credential, Fingerprint};
 use mork_core::net::{LinkConditions, LinkCounters};
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
+use mork_core::world::chunk::air;
+use mork_core::world::codec::chunk_hash;
 use mork_core::world::day::Day;
+use mork_core::world::ground::{Room as SquareRoom, SquareMaker, SquareSlots, generate_map_chunk};
+use mork_core::world::map::{Map, square_of};
+use mork_core::world::plants::PlantRules;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::{ChunkState, EditError, EditEvent, generated_state};
 use mork_core::world::voxel::{PLAYER_WORK, RampMode};
@@ -38,6 +44,7 @@ use crate::lane::Lane;
 use crate::mobs::MobIdle;
 use crate::session::serve_session;
 use crate::sim::Sim;
+use crate::squares;
 use crate::stages::StageLog;
 use crate::stats::{Carried, ServerStats};
 use crate::threads;
@@ -45,7 +52,7 @@ use crate::threads;
 /// How long a stopping server waits for its tasks.
 const STOP_PATIENCE: Duration = Duration::from_secs(2);
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ServerOptions {
     pub listen: SocketAddr,
     pub content: ServerConfig,
@@ -57,6 +64,13 @@ pub struct ServerOptions {
     pub toughness: ToughnessTable,
     /// What the terrain is generated from, besides its seed.
     pub worldgen: MorkWorldgen,
+    /// The resolved map from shared content, kept in an `Arc` so cloning `ServerOptions` into
+    /// `Shared` allocates nothing. Required when `worldgen.is_faceted()` is true, and the server then
+    /// makes its squares.
+    pub map: Option<Arc<Map>>,
+    /// The resolved plant rules from shared content, kept in an `Arc` alongside `map`. Inactive
+    /// unless `worldgen.is_faceted()` is true.
+    pub plants: Option<Arc<PlantRules>>,
     /// Each actor kind's habitus, by which its actors move and build, and the kind every player is;
     /// the clients that predict and aim for their own player share the player's.
     pub habitus_table: MorkHabitusTable,
@@ -71,6 +85,9 @@ pub struct ServerOptions {
     pub hearing_table: HearingTable,
     /// Each actor kind's herd parameters, where the kind takes part in herds.
     pub herd_table: HerdTable,
+    /// What a player's bare-handed strike on a standing plant deals and how often it may land;
+    /// `None` when the player's kind cannot strike plants.
+    pub player_strike: Option<StrikeContent>,
     /// The game time at the sim's tick 0, in game milliseconds since the world began, which every
     /// welcome tells (`Message::Welcome`): the saved time, or the content's day start on creation.
     pub game_time_at_start_ms: u64,
@@ -107,6 +124,7 @@ pub struct ServerOptions {
 /// The bytes the server allocates at start for `content`, kits of `spawn_kit`'s slots and a shared
 /// content's payload of `payload_bytes` and room for the stages of `stage_ticks` ticks, which the capacities, the
 /// payload's length and that room alone decide. The network runtime's and the transport's heap, and the threads' stacks, are not in it.
+#[allow(clippy::too_many_arguments)]
 pub fn block_bytes(
     content: &ServerConfig,
     habitus: &MorkHabitusTable,
@@ -115,9 +133,11 @@ pub fn block_bytes(
     spawn_kit: &SpawnKit,
     payload_bytes: usize,
     stage_ticks: u32,
+    new_ground: Option<&Map>,
 ) -> usize {
-    Block::bytes(content, habitus, hunt, herd, spawn_kit, payload_bytes, stage_ticks)
-        + Room::new(content, spawn_kit.slots(), herd.any()).bytes()
+    let has_plants = new_ground.is_some();
+    Block::bytes(content, habitus, hunt, herd, spawn_kit, payload_bytes, stage_ticks, new_ground)
+        + Room::new(content, spawn_kit.slots(), herd.any(), has_plants).bytes()
 }
 
 pub struct Server {
@@ -130,7 +150,26 @@ pub struct Server {
     supervisor: JoinHandle<()>,
 }
 
+/// The state of the unedited chunk at `pos` of the new ground, its square made in a slot for this call alone:
+/// only a test asks, and no client is answered from here.
+fn generated_on_map(options: &ServerOptions, map: &Map, pos: ChunkPos) -> ChunkState {
+    let (square, seed) = (square_of(pos), options.content.world.terrain_seed);
+    let slot = SquareSlots::new(1, SquareRoom::of(map));
+    slot.make(0, square, &mut SquareMaker::new(), map, seed);
+    let mut blocks = air();
+    slot.read(0, square, |built| {
+        let _ = generate_map_chunk(&options.worldgen, &options.blocks, map, built, seed, pos, &mut blocks);
+    })
+    .expect("the square was just made");
+    ChunkState { version: 0, hash: chunk_hash(blocks.iter().copied()) }
+}
+
 impl ServerOptions {
+    /// The map of the new ground, where the world is made on it: what the map's squares are made of.
+    pub fn new_ground(&self) -> Option<&Map> {
+        self.map.as_deref().filter(|_| self.worldgen.is_faceted())
+    }
+
     /// The habitus of `kind` as a mob has it: any kind of the content that no player plays, whatever mechanisms it
     /// has. The one rule of what may be a mob, for every way one is placed.
     pub(crate) fn mob_habitus(&self, kind: u8) -> Result<&MorkHabitus, SpawnMobError> {
@@ -196,6 +235,16 @@ pub(crate) fn restoring(file: &WorldFile, options: &mut ServerOptions, data: &Pa
     options.game_time_at_start_ms = file.cut().game_ms;
 }
 
+/// Fails with the reason when a kind of `habitus`, the players' among them, may not walk on facets at
+/// `tick_hz`, under the slope the sim lets a body walk.
+fn check_walks_on_facets(habitus: &MorkHabitusTable, tick_hz: u32, walk: facets::Limit) -> Result<(), String> {
+    (0..=u8::MAX).map_while(|kind| Some((kind, habitus.of(kind)?))).try_for_each(|(kind, habitus)| {
+        facets::walks_on_facets(&format!("actor kind {kind}"), habitus, tick_hz, walk)
+            .map(drop)
+            .map_err(|why| format!("{why}, at walk_slope_sq {}", walk.squared_tangent()))
+    })
+}
+
 impl Server {
     /// Starts the server, which proves to every client that it holds `key`, and sends a client that
     /// asks for its content the shared payload the block keeps. Open and validate the world in
@@ -212,22 +261,45 @@ impl Server {
         let refused = |why: String| io::Error::new(io::ErrorKind::InvalidInput, why);
         options.blocks.validate().map_err(|why| refused(format!("blocks: {why}")))?;
         options.worldgen.validate_against_blocks(&options.blocks).map_err(|why| refused(format!("worldgen: {why}")))?;
+        if options.worldgen.is_faceted() && options.map.is_none() {
+            return Err(refused("worldgen: faceted is set without map".to_owned()));
+        }
+        let navigating = content.actors().kinds.iter().find(|(_, kind)| kind.navigation.is_some());
+        if let Some((name, _)) = navigating.filter(|_| options.worldgen.is_faceted()) {
+            return Err(refused(format!(
+                "actor kind {name}: navigation is not supported with worldgen.faceted, as its graph plans over cubes \
+                 and misses slopes"
+            )));
+        }
         options.habitus_table.validate_against_tick(options.content.tick_hz).map_err(refused)?;
+        if options.worldgen.is_faceted() {
+            let walk = options.worldgen.walk_limit().expect("the validated faceted worldgen names its walk slope");
+            check_walks_on_facets(&options.habitus_table, options.content.tick_hz, walk).map_err(refused)?;
+        }
         options.check_mob_spawns(spawns).map_err(refused)?;
         options.check_herd_seeds(herd_seeds).map_err(refused)?;
-        let capacity = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
-        let (mut file, store) = WorldFile::open(data, content, capacity, || Seeds {
+        if options.worldgen.is_faceted() {
+            squares::check(&options.content).map_err(refused)?;
+        }
+        let capacity = Room::new(
+            &options.content,
+            options.spawn_kit.slots(),
+            options.herd_table.any(),
+            options.worldgen.is_faceted(),
+        );
+        let (mut file, store, plants) = WorldFile::open(data, content, capacity, || Seeds {
             terrain: options.content.world.terrain_seed,
             secret: options.secret_seed,
         })?;
         (options.log)(format_args!("checkpoint paths {} bytes in addition to the capacity block", file.path_bytes()));
         restoring(&file, &mut options, data);
-        let Block { shared, mut sim, workshops } = Block::from_world(
+        let Block { shared, mut sim, workshops, mapmakers } = Block::from_world(
             &options,
             content.payload(),
             spawns,
             herd_seeds,
             store,
+            plants,
             (!file.created).then_some(&file.image),
         )?;
         if file.created {
@@ -239,11 +311,11 @@ impl Server {
                 )
             })?;
         }
-        Self::serve(Block { shared, sim, workshops }, file, key)
+        Self::serve(Block { shared, sim, workshops, mapmakers }, file, key)
     }
 
     pub(crate) fn serve(block: Block, file: WorldFile, key: &Credential) -> io::Result<Self> {
-        let Block { shared, sim, workshops } = block;
+        let Block { shared, sim, workshops, mapmakers } = block;
         let options = &shared.options;
         let runtime = Builder::new_multi_thread()
             .worker_threads(options.content.threads as usize)
@@ -257,8 +329,8 @@ impl Server {
         let (address, link) = (listener.local_addr(), listener.link_counters());
         let monitor = shared.clone();
         let supervisor = spawn(threads::SUPERVISOR, move || monitor.saves.supervise(&monitor))?;
-        let mut running = Vec::with_capacity(3 + workshops.len());
-        if let Err(error) = start_threads(&shared, sim, file, workshops, &mut running) {
+        let mut running = Vec::with_capacity(3 + squares::MAKERS + workshops.len());
+        if let Err(error) = start_threads(&shared, sim, file, (workshops, mapmakers), &mut running) {
             shared.stop();
             shared.saves.close();
             shared.saves.finish(|| {});
@@ -332,7 +404,10 @@ impl Server {
     pub fn chunk_state(&self, pos: ChunkPos) -> ChunkState {
         self.shared.desk.edited_state(pos).unwrap_or_else(|| {
             let options = &self.shared.options;
-            generated_state(&options.worldgen, options.content.world.terrain_seed, pos)
+            match options.new_ground() {
+                Some(map) => generated_on_map(options, map, pos),
+                None => generated_state(&options.worldgen, options.content.world.terrain_seed, pos),
+            }
         })
     }
 
@@ -446,7 +521,7 @@ fn start_threads(
     shared: &Arc<Shared>,
     sim: Sim,
     mut file: WorldFile,
-    workshops: Vec<Workshop>,
+    (workshops, mapmakers): (Vec<Workshop>, Option<squares::Makers>),
     running: &mut Vec<JoinHandle<()>>,
 ) -> io::Result<()> {
     let reporter = shared.clone();
@@ -457,6 +532,9 @@ fn start_threads(
     for (at, workshop) in workshops.into_iter().enumerate() {
         let shared = shared.clone();
         running.push(spawn(&format!("{}-{at}", threads::GENERATION), move || generation::work(&shared, workshop))?);
+    }
+    if let Some(mapmakers) = mapmakers {
+        squares::start(shared, mapmakers, running)?;
     }
     let sim_shared = shared.clone();
     running.push(spawn(threads::SIM, move || sim.run(&sim_shared, file))?);
@@ -600,10 +678,16 @@ mod tests {
     /// Why `options` and `spawns` do not start a server, which they must not.
     fn start_error(options: &ServerOptions, spawns: &[MobSpawn]) -> String {
         let folder = mork_test_support::Scratch::new("invalid-options");
-        let error =
-            Server::start(*options, crate::block::test_shared(), spawns, &[], &Credential::generate(), folder.path())
-                .err()
-                .expect("the options are refused");
+        let error = Server::start(
+            options.clone(),
+            crate::block::test_shared(),
+            spawns,
+            &[],
+            &Credential::generate(),
+            folder.path(),
+        )
+        .err()
+        .expect("the options are refused");
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         error.to_string()
     }
@@ -618,6 +702,76 @@ mod tests {
         assert_eq!(start_error(&worldgen, &[]), format!("worldgen: wall_kinds 0 is outside 1..={MORK_MAX_WALLS}"));
         let slow = test_options(|content| content.tick_hz = 1);
         assert!(start_error(&slow, &[]).contains("actor kind"));
+    }
+
+    #[test]
+    fn a_kind_with_navigation_is_refused_by_name_on_faceted_ground() {
+        let folder = mork_test_support::content::compiled("new-ground");
+        let new_ground = SharedContent::load(&folder).expect("new-ground loads");
+        let mut options = test_options(|_| {});
+        options.worldgen.faceted = 1;
+        options.map = Some(std::sync::Arc::new(new_ground.map().expect("a map")));
+        assert_eq!(
+            start_error(&options, &[]),
+            "actor kind mork.test:deaf_navigator: navigation is not supported with worldgen.faceted, as its graph \
+             plans over cubes and misses slopes"
+        );
+    }
+
+    /// A body a tick's bound takes at 8 Hz and whose step no facet cells hold: its walk's two legs are 14.5 m.
+    #[test]
+    fn a_kind_that_cannot_walk_on_facets_is_refused_by_number_on_faceted_ground() {
+        let folder = mork_test_support::content::compiled("new-ground");
+        let new_ground = SharedContent::load(&folder).expect("new-ground loads");
+        let local = mork_core::content::ServerLocal::load(&folder, &new_ground).expect("new-ground's server");
+        let mut config = local.server.config();
+        // 8 Hz, and the patience that the squares of a start at that rate take.
+        (config.tick_hz, config.join_patience_ms) = (8, 30_000);
+        let actors = new_ground.actors();
+        for key in ["mork.bestiary:zombie_1", actors.player.as_str()] {
+            let mut actors = actors.clone();
+            // The set's own fall is too fast to walk on facets at 8 Hz.
+            actors.kinds.values_mut().for_each(|kind| kind.habitus.terminal_speed = 10.0);
+            let habitus = &mut actors.kinds.get_mut(key).expect("a kind").habitus;
+            (habitus.walk_speed, habitus.radius, habitus.height) = (58.0, 0.2, 0.45);
+            (habitus.eye_height, habitus.step_height) = (0.4, 0.0);
+            assert_eq!(habitus.validate(), Ok(()), "content takes it");
+            let mut options = crate::block::options_of(&new_ground, &config, local.ramp_cap);
+            assert!(options.worldgen.is_faceted());
+            options.habitus_table = actors.habitus_table();
+            assert_eq!(options.habitus_table.validate_against_tick(8), Ok(()), "a tick's bound takes it");
+            let folder = mork_test_support::Scratch::new("kind-off-facets");
+            let error = Server::start(options, &new_ground, &[], &[], &Credential::generate(), folder.path())
+                .err()
+                .expect("the kind is refused");
+            let number = actors.kind_number(key).expect("a kind");
+            let says = format!("actor kind {number}: its step reaches more than the 64 cells it may gather");
+            assert!(error.to_string().starts_with(&says), "{key}: {error}");
+        }
+    }
+
+    /// The steeper the set lets ground be walked up, the farther a step climbs, until no facet cells hold it.
+    #[test]
+    fn a_kind_is_held_to_walk_the_slope_the_world_names() {
+        let folder = mork_test_support::content::compiled("new-ground");
+        let new_ground = SharedContent::load(&folder).expect("new-ground loads");
+        let local = mork_core::content::ServerLocal::load(&folder, &new_ground).expect("new-ground's server");
+        let mut options = crate::block::options_of(&new_ground, &local.server.config(), local.ramp_cap);
+        // A broad, quick zombie, which a set of 50 degrees lets walk.
+        let mut actors = new_ground.actors().clone();
+        let habitus = &mut actors.kinds.get_mut("mork.bestiary:zombie_1").expect("new-ground has zombie_1").habitus;
+        (habitus.radius, habitus.step_height, habitus.walk_speed) = (0.75, 0.4, 9.2);
+        (habitus.terminal_speed, habitus.jump_speed) = (4.0, 0.0);
+        options.habitus_table = actors.habitus_table();
+        let fifty = mork_core::movement::facets::Limit::FIFTY_DEGREES;
+        assert_eq!(check_walks_on_facets(&options.habitus_table, options.content.tick_hz, fifty), Ok(()));
+        options.worldgen.walk_slope_sq = mork_core::movement::facets::Limit::MOST_SQUARED_TANGENT;
+        let folder = mork_test_support::Scratch::new("too-steep-to-walk");
+        let error = Server::start(options, &new_ground, &[], &[], &Credential::generate(), folder.path())
+            .err()
+            .expect("the kinds are refused");
+        let says = error.to_string();
+        assert!(says.starts_with("actor kind ") && says.ends_with(", at walk_slope_sq 275497"), "{says}");
     }
 
     #[test]
@@ -680,7 +834,7 @@ mod tests {
 
         // Server::start refuses invalid herd seeds before binding.
         let folder = mork_test_support::Scratch::new("invalid-herds");
-        let seed_err = Server::start(options, shared, &[], &[non_herd], &Credential::generate(), folder.path())
+        let seed_err = Server::start(options.clone(), shared, &[], &[non_herd], &Credential::generate(), folder.path())
             .err()
             .expect("invalid seed refused");
         assert_eq!(seed_err.kind(), io::ErrorKind::InvalidInput);

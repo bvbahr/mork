@@ -107,6 +107,9 @@ const REQUIRED: Requirements = Requirements { min_comparable: 20, min_path_metre
 
 /// The chunks' room in the client's session for the course, with some to spare.
 const SPEC: MorkSessionSpec = MorkSessionSpec {
+    squares: 0,
+    square_buildings: 0,
+    square_doors: 0,
     resident_chunks: 96,
     spare_slots: 16,
     actors: 0,

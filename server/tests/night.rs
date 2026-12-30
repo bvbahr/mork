@@ -41,6 +41,9 @@ static COUNTING: CountingAllocator = CountingAllocator;
 const TICK_HZ: u32 = 30;
 /// A watcher's session: room for a few other players, and few chunks, as it watches no terrain.
 const WATCHER: MorkSessionSpec = MorkSessionSpec {
+    squares: 0,
+    square_buildings: 0,
+    square_doors: 0,
     resident_chunks: 4,
     spare_slots: 2,
     actors: 0,
@@ -807,8 +810,7 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     let a_handle = actor_handle(server, a, a_id);
     let unavail_before = server.stats().perception_unavailable;
 
-    let hunter_kind = shared().actors().kind_number("mork.test:hunter").expect("hunter kind");
-    let arrive_m = shared().actors().hunt_table().of(hunter_kind).expect("hunter hunts").arrive_m;
+    let support::Hunt { kind: hunter_kind, arrive_m, give_up_ticks, .. } = support::test_hunter(TICK_HZ);
     let hunter = server.spawn_mob(hunter_kind, base_x - 4, base_z, 0.0).expect("hunter spawns").handle;
     let hunter_pos0 = wait_for("hunter in actors frame", || b.told_actor(hunter.id), Option::is_some)
         .expect("hunter")
@@ -816,11 +818,10 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
         .state
         .position;
 
-    let ranges = shared().actors().sight_ranges("mork.test:hunter").expect("hunter sight");
+    let ranges = shared().actors().sight_ranges(support::TEST_HUNTER).expect("hunter sight");
     let candle_level = shared().items().wielded_light(spawn_item(OTHER_LIGHT)).expect("candle").level;
     let glowstick_level = shared().items().wielded_light(spawn_wielded()).expect("glowstick").level;
     let target_a_dist = f32::midpoint(ranges.range_m(candle_level), ranges.range_m(glowstick_level));
-    let give_up_ticks = u64::from(TICK_HZ) * 2;
     let barrier = b.player().tick.max(setup_barrier);
 
     // Phase 1: dark only — B empty-handed within full range, A far away (> 12 m).

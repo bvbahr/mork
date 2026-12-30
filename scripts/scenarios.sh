@@ -8,7 +8,8 @@
 # 256 near the player by day, by night and by night in the player's beam (`harness run crowd-d256-near`,
 # `crowd-d256-night-near` and `crowd-d256-night-near-lit`), then that horde as the server tells it, with two
 # players, by day and by night in their lights (`crowd-d256-told-near` and `crowd-d256-told-night-near-lit`),
-# each gated on what it drew. The unsynced frame part, which judges the first frame on the client's own span,
+# and last a told horde at arm's length by night in the player's flashlight (`new-ground-d256-night-lit`), each
+# gated on what it drew. The unsynced frame part, which judges the first frame on the client's own span,
 # the GPU's wake left out (D-CBCY4M2MH23FPM7A). It follows the world, which draws nothing, so its client meets
 # the GPU cold, as a player does, and the whole span from launch and sokol's span, which it reports beside the
 # budget, compare run to run, where a part that follows a drawn one may meet it awake; each client's log says
@@ -25,7 +26,7 @@ shopt -s inherit_errexit
 . "$here/scripts/budget.sh"
 
 case "${1:-}" in
-    all) run=scenarios parts="world frame-unsynced frame-players frame-eyes ui-screen crowd-d256-near crowd-d256-night-near crowd-d256-night-near-lit crowd-d256-told-near crowd-d256-told-night-near-lit" ;;
+    all) run=scenarios parts="world frame-unsynced frame-players frame-eyes ui-screen crowd-d256-near crowd-d256-night-near crowd-d256-night-near-lit crowd-d256-told-near crowd-d256-told-night-near-lit new-ground-d256-night-lit" ;;
     world) run=scenario-world parts=world ;;
     *) echo "usage: scenarios.sh <all|world>" >&2; exit 2 ;;
 esac
@@ -37,7 +38,7 @@ for part in $parts; do
     status=0
     case $part in
         world) "$here/scripts/world.sh" --ignored --exact scenario::world || status=$? ;;
-        frame-unsynced | frame-players | frame-eyes | ui-screen | crowd-*) harness run "$part" || status=$? ;;
+        frame-unsynced | frame-players | frame-eyes | ui-screen | crowd-* | new-ground-d256-night-lit) harness run "$part" || status=$? ;;
     esac
     echo "scenarios: $part took $(($(date +%s) - began)) s, exit $status"
     [ "$status" -eq 0 ] || exit "$status"

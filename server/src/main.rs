@@ -27,14 +27,20 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{HerdSeed, MobSpawn, ServerLocal, SharedContent};
+use mork_core::identity::BuildId;
 use mork_core::net::LinkConditions;
 use mork_core::net::trust::Credential;
 use mork_server::operator::{ListedCharacter, list_characters, remove_character};
 use mork_server::{Server, ServerOptions};
+
+/// The build this server announces, read here so that a new commit compiles this binary and no
+/// library below it (`identity::BuildId`).
+const BUILD: BuildId = BuildId::stamped(option_env!("MORK_BUILD_ID"));
 
 const DEFAULT_CONTENT: &str = "content";
 const DEFAULT_DATA: &str = "data";
@@ -126,12 +132,15 @@ fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpaw
         blocks: shared.table(),
         toughness: shared.toughness(),
         worldgen: shared.worldgen(),
+        map: shared.map().map(Arc::new),
+        plants: shared.plants().map(Arc::new),
         habitus_table: shared.actors().habitus_table(),
         sight_table: shared.actors().sight_table(),
         hunt_table: shared.actors().hunt_table(),
         wander_table: shared.actors().wander_table(),
         hearing_table: shared.actors().hearing_table(),
         herd_table: shared.actors().herd_table(),
+        player_strike: shared.actors().player_strike(),
         game_time_at_start_ms: u64::from(shared.time().day().start_ms()),
         day: shared.time().day(),
         item_lights: shared.items().wielded_lights(),
@@ -141,7 +150,7 @@ fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpaw
         link: Some(link),
         stop_after_sessions: option(args, "--sessions")?,
         secret_seed,
-        announcement: MorkAnnouncement::of_this_build(&shared),
+        announcement: MorkAnnouncement::of_this_build(&shared, BUILD),
         log: |line| println!("{line}"),
     };
     Ok((options, shared, mob_spawns, herd_seeds))
@@ -249,13 +258,15 @@ fn main() -> ExitCode {
             &options.herd_table,
             &options.spawn_kit,
             shared.payload().len(),
-            options.stage_ticks
+            options.stage_ticks,
+            options.new_ground(),
         )
     );
+    let listen = options.listen;
     let server = match Server::start(options, &shared, &mob_spawns, &herd_seeds, &key, &data) {
         Ok(server) => server,
         Err(error) => {
-            eprintln!("mork-server: cannot start on {}: {error}", options.listen);
+            eprintln!("mork-server: cannot start on {listen}: {error}");
             return ExitCode::FAILURE;
         }
     };

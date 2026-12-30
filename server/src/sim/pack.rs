@@ -55,6 +55,7 @@ use crate::spacing::DoorStep;
 use crate::stats::MobState;
 
 use super::hearing::drive;
+use super::plants_tests::new_ground_shared;
 use super::pursuit::{NAVIGATOR, QUICK, STEERER, boundary_offset, face, remember_at, standing_voxel, wall_with_a_gap};
 use super::tests::*;
 use super::*;
@@ -943,6 +944,19 @@ const WATCHED_S: u64 = 10;
 /// The ticks about a tick that a member's place is held against: half a second.
 const ABOUT_TICKS: usize = 15;
 
+/// The zombie of the game, which walks straight.
+fn games_zombie() -> &'static KindContent {
+    &new_ground_shared().0.actors().kinds["mork.bestiary:zombie_1"]
+}
+
+/// Gives a crowd's kind the body and the spacing of the game's zombie, for how a crowd comes to rest turns on both: one
+/// that follows routes rests at 1.55 m of height and not at 1.48 m.
+fn as_the_games_zombie(kind: &mut KindContent) {
+    let zombie = games_zombie();
+    kind.habitus = zombie.habitus;
+    kind.spacing = zombie.spacing;
+}
+
 /// Where a member stood, across, from where the player does, and how fast it went, at the end of a tick.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Told {
@@ -1035,14 +1049,14 @@ struct Crowding {
     watched: Watched,
 }
 
-/// `CROWD` straight hunters round one player who stands, or walks to and fro along a `LEG_M` leg by their inputs and
-/// turns back at each end, starting rotated by `turn` of a member's step round the ring. Each is to arrive by the tick
-/// a pack's course would bound one of them to: 1.5 × L / `walk_speed` + 2 s, L the ring's radius less the reach. To
-/// arrive is to have been within `near_m` (`reach + crowd_disc`) of the middle of the leg — a place the player's walk
-/// does not move, so a hunter stalled outside the crowd cannot count as arrived when the player walks up to it. That
-/// radius is a chosen tolerance, not a geometric proof of how near the last hunter can stand. All of it is fixed by
-/// where they start: both courses grade pairwise spacing from `deadline` for `GRADED_S`, and the standing course then
-/// watches the crowd at rest for `WATCHED_S` from `SETTLE_S` after `deadline`.
+/// `CROWD` straight hunters with the body of the game's zombie round one player who stands, or walks to and fro along a
+/// `LEG_M` leg by their inputs and turns back at each end, starting rotated by `turn` of a member's step round the
+/// ring. Each is to arrive by the tick a pack's course would bound one of them to: 1.5 × L / `walk_speed` + 2 s, L the
+/// ring's radius less the reach. To arrive is to have been within `near_m` (`reach + crowd_disc`) of the middle of the
+/// leg — a place the player's walk does not move, so a hunter stalled outside the crowd cannot count as arrived when
+/// the player walks up to it. That radius is a chosen tolerance, not a geometric proof of how near the last hunter can
+/// stand. All of it is fixed by where they start: both courses grade pairwise spacing from `deadline` for `GRADED_S`,
+/// and the standing course then watches the crowd at rest for `WATCHED_S` from `SETTLE_S` after `deadline`.
 fn crowd(turn: f32, walking: bool) -> Crowding {
     crowd_recorded(turn, walking, |_, _, _, _| {})
 }
@@ -1058,6 +1072,7 @@ fn crowd_recorded(
         customize_kinds(
             options,
             [(SPACED_STEERER, |kind: &mut KindContent| {
+                as_the_games_zombie(kind);
                 kind.hunt.as_mut().expect("it hunts").give_up_s = 60.0;
             })],
         );
@@ -1075,7 +1090,7 @@ fn crowd_recorded(
     }
     let kind_number = arena.sim.actors.get(mobs[0]).expect("mob").kind;
     let habitus = *arena.shared.options.habitus_table.of(kind_number).expect("habitus");
-    let minimum_m = test_shared().actors().kinds[SPACED_STEERER].spacing.expect("spaced").separation_m;
+    let minimum_m = games_zombie().spacing.expect("spaced").separation_m;
     let tick_hz = arena.shared.options.content.tick_hz;
     let deadline = crowd_deadline(RING_M, &habitus, tick_hz);
     let near_m = habitus.reach + crowd_disc(CROWD, minimum_m);
@@ -1249,6 +1264,7 @@ fn a_crowd_whose_player_walks_off_follows_keeps_its_spacing_and_comes_to_rest_ag
         customize_kinds(
             options,
             [(SPACED_STEERER, |kind: &mut KindContent| {
+                as_the_games_zombie(kind);
                 kind.hunt.as_mut().expect("it hunts").give_up_s = 60.0;
                 // Match the shipped zombie's hearing so a hunter the player walks past hears and turns to follow.
                 kind.hearing = Some(HearingContent { range_scale: 1.0 });
@@ -1268,7 +1284,7 @@ fn a_crowd_whose_player_walks_off_follows_keeps_its_spacing_and_comes_to_rest_ag
     }
     let kind_number = arena.sim.actors.get(mobs[0]).expect("mob").kind;
     let habitus = *arena.shared.options.habitus_table.of(kind_number).expect("habitus");
-    let minimum_m = test_shared().actors().kinds[SPACED_STEERER].spacing.expect("spaced").separation_m;
+    let minimum_m = games_zombie().spacing.expect("spaced").separation_m;
     let tick_hz = arena.shared.options.content.tick_hz;
     let near_m = habitus.reach + crowd_disc(CROWD, minimum_m);
     let middle = arena.standing_at(0.0, 0.0).position;

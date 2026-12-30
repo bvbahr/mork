@@ -71,6 +71,35 @@ pub fn builds_asked(report: &ClientReport, out: &mut dyn Write) -> Result<(), St
     writeln!(out, "builds: {asked} asked of the server").map_err(|error| error.to_string())
 }
 
+/// The client left, gave its session's block back and joined again `rejoins` times, and was playable in the last.
+pub fn rejoined(report: &ClientReport, rejoins: u64) -> Result<(), String> {
+    if report.rejoins != rejoins {
+        return Err(format!("the client gave a session's block back {} times, not {rejoins}", report.rejoins));
+    }
+    match report.marks.get("rejoin-to-playable") {
+        Some(_) => Ok(()),
+        None => Err("no rejoin came to be playable".into()),
+    }
+}
+
+/// What a border walk measured, beside that it walked (`walk`): the player turned back, and after the join a square
+/// was made, chunks of a left square were let go, and frames were filed under each.
+pub fn border_walked(report: &ClientReport) -> Result<(), String> {
+    let shuttle = report.shuttle;
+    for (seen, missing) in [
+        (shuttle.turned_back, "the player never turned back"),
+        (shuttle.made_in > 0, "no square was made after the join"),
+        (shuttle.let_go > 0, "no chunk of a left square was let go"),
+        (shuttle.making_frames > 0, "no frame was filed under a square being made"),
+        (shuttle.letting_frames > 0, "no frame was filed under a left square's chunks let go"),
+    ] {
+        if !seen {
+            return Err(missing.into());
+        }
+    }
+    Ok(())
+}
+
 /// What the client drew of cracks in every frame it counted: the measured window's, where one opened.
 fn cracks_drawn(report: &ClientReport) -> Result<CracksDrawn, String> {
     let drawn = report.cracks_drawn.ok_or("the client reported no `cracks:` line")?;
@@ -107,6 +136,27 @@ pub fn cracked(report: &ClientReport, chunks: u64) -> Result<(), String> {
         if fewest < least {
             return Err(format!("a frame drew {fewest} {what}, fewer than {least}"));
         }
+    }
+    Ok(())
+}
+
+/// What a run that times struck plants must show: in every frame at least `plants` of them drawn struck, and one drawn
+/// as aimed at.
+pub fn struck(report: &ClientReport, plants: u64) -> Result<(), String> {
+    let drawn = report.struck_drawn.ok_or("the client reported no `struck:` line")?;
+    if let Some(WindowReport::Opened(window)) = &report.window
+        && window.frames != drawn.frames
+    {
+        return Err(format!(
+            "the client counted its struck plants over {} frames of a measured window of {}",
+            drawn.frames, window.frames
+        ));
+    }
+    if drawn.plants.0 < plants {
+        return Err(format!("a frame drew {} struck plants, fewer than {plants}", drawn.plants.0));
+    }
+    if drawn.aimed < drawn.frames {
+        return Err(format!("{} of {} frames drew no plant as aimed at", drawn.frames - drawn.aimed, drawn.frames));
     }
     Ok(())
 }
@@ -314,6 +364,136 @@ pub fn lit(report: &ClientReport, framing: &Framing) -> Result<(), String> {
     beamed_window(report, near.div_ceil(LIT_PART), Some(near))
 }
 
+/// The most GPU time a run's frames may take at p99, in microseconds: the frame whole, its terrain pass, and
+/// what makes the window of the world's picture, the UI among it, in the window the run asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GpuBudget {
+    pub frame_us: u64,
+    pub terrain_us: u64,
+    pub window_us: u64,
+    pub window: Window,
+}
+
+/// The window a budgeted run draws in, which its window's pass goes by: the copy of the world's picture costs by the
+/// pixels it writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Window {
+    /// 1920x1080, the size the owner's limit is for (D-CBCY4M2MH23FPM7A). The run fails in a much smaller one. Where a
+    /// desktop's bars take their lines, the pass reads a little low: 2.05 ms in the town's street at 1029 lines, 2.14 at
+    /// all 1080.
+    FullHd,
+    /// 1280x720, which no limit of the owner's is for. The larger window's holds here too, as a pass over it in the
+    /// smaller window is over it in the larger, but it would hide a pass grown by half: `SMALL_WINDOW_US` is said beside.
+    Small,
+}
+
+/// What the window's pass took at p99 in a 1280x720 window on the reference machine, in microseconds (1,480 to 1,510 in
+/// the town's street by day and by night, 2026-12-29), for a reader to see it grow. It is nobody's limit, so no run
+/// fails by it.
+const SMALL_WINDOW_US: u64 = 1_500;
+
+/// The size a `Window::FullHd` run asks for, and the lines of it that a desktop's bars may keep: the reference machine's
+/// keep 51.
+const FULL_HD: [u32; 2] = [1_920, 1_080];
+const BAR_LINES: u32 = 64;
+
+/// Says the size the window of a `Window::FullHd` run came up in and, `judged`, fails one smaller than asked for by more
+/// than a desktop's bars. A client that did not say its size is a broken instrument on any machine.
+fn full_hd(report: &ClientReport, judged: bool, out: &mut dyn Write) -> Result<(), String> {
+    let display =
+        report.display.as_ref().ok_or("the client did not say its window's size, so its pass is not judged")?;
+    let (width, height) = (display.width, display.height);
+    let [full_width, full_height] = FULL_HD;
+    if judged && (width < full_width || height + BAR_LINES < full_height) {
+        return Err(format!(
+            "the window came up {width}x{height}, too small for the {full_width}x{full_height} its budget is for"
+        ));
+    }
+    writeln!(out, "budget: the window is {width}x{height}, of {full_width}x{full_height} asked for")
+        .map_err(|error| format!("writing the budget failed: {error}"))
+}
+
+/// What the GPU may take of the trees, the rocks and the terrain together at p99, in microseconds, should trees count
+/// to the terrain's share. The owner has not said so, and no run fails by it.
+const LAND_US: u64 = 7_000;
+/// The actors' share of the GPU at p99, in microseconds (D-CBCY4M2MH23FPM7A), as a trial's `actors.gpu-share` reads
+/// it: the actors' pass and the frame's uploads. A horde at arm's length is over it (B-P7NVUMM65PAO6QLC), so a run says
+/// what it took and does not fail by it.
+const ACTORS_US: u64 = 4_000;
+
+/// What the GPU took of a pass at p99, in microseconds: the bucket's upper bound, as every budget reads a percentile
+/// (scenarios/mod.rs). A pass it never timed is a broken instrument.
+fn gpu_p99(report: &ClientReport, part: &str, name: &str) -> Result<u64, String> {
+    let timing = report.timings.get(name).filter(|timing| timing.counted > 0);
+    Ok(timing.ok_or_else(|| format!("the GPU timed no {part}, so its budget is not judged"))?.p99[1])
+}
+
+/// Says what the run took of `most` and holds it to that on the reference machine, `judged`: what another machine took
+/// is a data point. A pass the GPU never timed is a broken instrument on any. The land and the actors are said and hold no run.
+pub fn within_budget(report: &ClientReport, most: GpuBudget, judged: bool, out: &mut dyn Write) -> Result<(), String> {
+    let written = |done: std::io::Result<()>| done.map_err(|error| format!("writing the budget failed: {error}"));
+    let land = gpu_p99(report, "land", "gpu-land")?;
+    written(writeln!(
+        out,
+        "budget: the GPU took {land} us of trees and terrain at p99, beside {LAND_US} us, unjudged"
+    ))?;
+    let actors = gpu_p99(report, "actors", "gpu-actors")? + gpu_p99(report, "upload", "gpu-upload")?;
+    written(writeln!(
+        out,
+        "budget: the GPU took {actors} us of actors and uploads at p99, beside {ACTORS_US} us, unjudged"
+    ))?;
+    match most.window {
+        Window::FullHd => full_hd(report, judged, out)?,
+        Window::Small => {
+            let window = gpu_p99(report, "window", "gpu-window")?;
+            written(writeln!(
+                out,
+                "budget: the GPU took {window} us of a small window at p99, beside {SMALL_WINDOW_US} us, unjudged"
+            ))?;
+        }
+    }
+    for (part, of, name, most) in [
+        ("frame", "a frame", "gpu", most.frame_us),
+        ("terrain", "the terrain", "gpu-terrain", most.terrain_us),
+        ("window", "the window", "gpu-window", most.window_us),
+    ] {
+        let p99 = gpu_p99(report, part, name)?;
+        if judged && p99 > most {
+            return Err(format!("the GPU took {p99} us of {of} at p99, over its budget of {most} us"));
+        }
+        let unjudged = if judged { "" } else { ", which only the reference machine is held to" };
+        written(writeln!(out, "budget: the GPU took {p99} us of {of} at p99, of {most} us{unjudged}"))?;
+    }
+    Ok(())
+}
+
+/// What a run by the light of a flashlight must show: that in every frame it counted a beam was listed for what the
+/// client drew (`beam-exposure all (published/listed:frames): <p>/<l>:<n> ...`), as a hand that holds no light, or a
+/// beam that reaches nothing in view, leaves a cheaper frame.
+pub fn beamed(report: &ClientReport) -> Result<(), String> {
+    const ALL: &str = "beam-exposure all (published/listed:frames):";
+    let line = report
+        .beam_exposure
+        .iter()
+        .find_map(|line| line.strip_prefix(ALL))
+        .ok_or_else(|| format!("the client reported no `{ALL}` line"))?;
+    let (mut lit, mut dark) = (0u64, 0u64);
+    for word in line.split_whitespace() {
+        let (listed, frames) = word
+            .split_once(':')
+            .and_then(|(beams, frames)| {
+                let (_, listed) = beams.split_once('/')?;
+                Some((listed.parse::<u64>().ok()?, frames.parse::<u64>().ok()?))
+            })
+            .ok_or_else(|| unreadable(line))?;
+        *(if listed == 0 { &mut dark } else { &mut lit }) += frames;
+    }
+    if lit == 0 || dark > 0 {
+        return Err(format!("no beam was listed in {dark} frames, and one in {lit}"));
+    }
+    Ok(())
+}
+
 /// What part of the window's frames the horde must have arrived in, a tenth: so many cannot all fall outside p99, which
 /// leaves out a hundredth.
 const ARRIVED_PART: u64 = 10;
@@ -435,7 +615,7 @@ pub fn told_framed(report: &ClientReport, framing: &Framing) -> Result<(), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::report::{BuildsReport, WalkCounts, WalkMoving, Window};
+    use crate::report::{BuildsReport, Shuttle, WalkCounts, WalkMoving, Window};
     use crate::timing::Timing;
 
     fn timing(counted: u64) -> Timing {
@@ -462,6 +642,19 @@ mod tests {
             }),
             ..ClientReport::default()
         }
+    }
+
+    #[test]
+    fn a_border_walk_wants_a_turn_back_a_square_made_chunks_let_go_and_frames_filed_under_both() {
+        let shuttle = Shuttle { turned_back: true, made_in: 1, let_go: 1, making_frames: 1, letting_frames: 1 };
+        let judged = |shuttle| border_walked(&ClientReport { shuttle, ..ClientReport::default() });
+        let refused = |shuttle, why: &str| assert_eq!(judged(shuttle), Err(why.to_owned()));
+        assert_eq!(judged(shuttle), Ok(()));
+        refused(Shuttle { turned_back: false, ..shuttle }, "the player never turned back");
+        refused(Shuttle { made_in: 0, ..shuttle }, "no square was made after the join");
+        refused(Shuttle { let_go: 0, ..shuttle }, "no chunk of a left square was let go");
+        refused(Shuttle { making_frames: 0, ..shuttle }, "no frame was filed under a square being made");
+        refused(Shuttle { letting_frames: 0, ..shuttle }, "no frame was filed under a left square's chunks let go");
     }
 
     #[test]
@@ -809,6 +1002,22 @@ mod tests {
     }
 
     #[test]
+    fn the_beamed_gate_wants_a_beam_listed_in_every_frame() {
+        let gate = |frames: &str| {
+            beamed(&ClientReport {
+                beam_exposure: vec![format!("beam-exposure all (published/listed:frames): {frames}")],
+                ..ClientReport::default()
+            })
+        };
+        assert_eq!(gate("0/0:0 1/1:1200"), Ok(()));
+        assert_eq!(gate("0/0:3 1/1:1197"), Err("no beam was listed in 3 frames, and one in 1197".to_owned()));
+        assert_eq!(gate("0/0:0 1/0:1 1/1:9"), Err("no beam was listed in 1 frames, and one in 9".to_owned()));
+        assert_eq!(gate("0/0:0"), Err("no beam was listed in 0 frames, and one in 0".to_owned()));
+        assert!(gate("0/0").is_err(), "a word that is no count");
+        assert!(beamed(&ClientReport::default()).is_err(), "no line");
+    }
+
+    #[test]
     fn the_lit_gate_wants_a_quarter_of_the_nearest_band_beamed_in_every_frame() {
         let framing = told_horde();
         let lines = |lines: &[&str]| ClientReport {
@@ -931,5 +1140,23 @@ mod tests {
             Err("the client counted its cracked runs over 90 frames of a measured window of 91".to_owned())
         );
         assert!(ClientReport::read("cracks: many").is_err(), "a line that does not read fails the run");
+    }
+
+    #[test]
+    fn the_struck_gate_wants_every_frame_to_draw_them_and_one_aimed_at() {
+        let of = |line: &str| ClientReport::read(line).unwrap();
+        assert_eq!(struck(&of("struck: 2 to 3 plants, one aimed at in 90 of 90 frames"), 2), Ok(()));
+        for (line, why) in [
+            ("struck: 1 to 2 plants, one aimed at in 90 of 90 frames", "a frame drew 1 struck plants, fewer than 2"),
+            ("struck: 2 to 2 plants, one aimed at in 89 of 90 frames", "1 of 90 frames drew no plant as aimed at"),
+            (
+                "window: 91 frames over 1000 ms, 91 fps\nstruck: 2 to 2 plants, one aimed at in 90 of 90 frames",
+                "the client counted its struck plants over 90 frames of a measured window of 91",
+            ),
+        ] {
+            assert_eq!(struck(&of(line), 2), Err(why.to_owned()));
+        }
+        assert_eq!(struck(&ClientReport::default(), 2), Err("the client reported no `struck:` line".to_owned()));
+        assert!(ClientReport::read("struck: many").is_err(), "a line that does not read fails the run");
     }
 }

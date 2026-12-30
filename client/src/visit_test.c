@@ -3,7 +3,8 @@
    a session that cannot be begun, holds no session, seat or block and can be tried again. A visit that meets a
    replacement, whenever it does, is told as replaced and cannot be tried again; one the server closes on while it
    joins fails at once. A visit for play loads for as long as chunks arrive and gives up once none does; a scripted
-   one's wait is bounded whatever arrives. */
+   one's wait is bounded whatever arrives. A visit that sees from its player's eyes looks from nowhere until the
+   player is placed. */
 
 #include <stdio.h>
 #include <string.h>
@@ -23,6 +24,9 @@ static struct {
     int disconnects;
     int session_ends;
     MorkResult begin;
+    /* How often the core was told where the client looks from, and where it was told last. */
+    int looks;
+    int32_t looked_from[3];
     /* The limits of the last plan asked for. */
     MorkSessionLimits planned;
 } core;
@@ -105,9 +109,10 @@ MorkResult mork_core_known_servers(struct MorkCore *handle, char *path, size_t b
 MorkResult mork_core_look_from(struct MorkCore *handle, int32_t x, int32_t y, int32_t z)
 {
     (void)handle;
-    (void)x;
-    (void)y;
-    (void)z;
+    core.looks++;
+    core.looked_from[0] = x;
+    core.looked_from[1] = y;
+    core.looked_from[2] = z;
     return MorkResult_Ok;
 }
 
@@ -207,7 +212,7 @@ static const MorkText DECLINE_TEXTS[MORK_DECLINE_TEXTS];
    a wait is real time: at least a sixth of this wherever a check needs a visit still waiting, days that no run's
    steps take, on any host. */
 static constexpr uint32_t LIMIT_MS = UINT32_MAX;
-static const MorkSettings SETTINGS = { .visit_timeout_ms = LIMIT_MS };
+static const MorkSettings SETTINGS = { .visit_timeout_ms = LIMIT_MS, .visit_centre = { 0, 1, 0 } };
 
 /* A played visit holding a session, about to rejoin, its core connected. */
 static void listening(Visit *visit)
@@ -603,6 +608,104 @@ static void actors_are_counted_and_held_before_the_session(void)
     }
 }
 
+/* A join whose session has just opened, seen from the player's eyes or not, the player not yet told of. */
+static void opened(Visit *visit, bool from_eyes)
+{
+    joining(visit);
+    visit->from_eyes = from_eyes;
+    core.view.state = MorkConnState_Connected;
+    visit_step(visit);
+    check(visit->stage == VISIT_LISTEN, "the visit joins");
+}
+
+/* Whether the core was told `looks` times where the client looks from, last `chunk`. */
+static void check_looked(int looks, const int32_t chunk[3], const char *when)
+{
+    check(core.looks == looks && memcmp(core.looked_from, chunk, sizeof core.looked_from) == 0,
+          "%s: %d looks, the last from %d %d %d", when, core.looks, (int)core.looked_from[0], (int)core.looked_from[1],
+          (int)core.looked_from[2]);
+}
+
+/* Until the player is placed a window's camera holds a viewpoint, far from where the player may stand. */
+static const int32_t VIEWPOINT_CHUNK[3] = { 7, 2, -4 };
+static const int32_t EYE_CHUNK[3] = { -22, 1, 11 };
+
+static void a_visit_that_sees_from_its_player_looks_only_once_it_is_placed(void)
+{
+    Visit visit;
+    opened(&visit, true);
+    visit_look_from(&visit, VIEWPOINT_CHUNK);
+    visit_step(&visit);
+    check(core.looks == 0, "%d looks before the player is placed", core.looks);
+    core.view.player.tick = 1;
+    visit_look_from(&visit, EYE_CHUNK);
+    check_looked(1, EYE_CHUNK, "once placed");
+    visit_look_from(&visit, EYE_CHUNK);
+    check_looked(1, EYE_CHUNK, "standing still");
+    visit_release(&visit);
+}
+
+/* The rejoined session's player is placed anew, while the camera still holds the eye the player left from: the same
+   chunk the visit looked from last, which the new session has not been told. */
+static void a_rejoined_visit_looks_only_once_the_player_is_placed_again(void)
+{
+    Visit visit;
+    opened(&visit, true);
+    core.view.player.tick = 1;
+    visit_look_from(&visit, EYE_CHUNK);
+    visit_rejoin(&visit);
+    left();
+    visit_step(&visit);
+    visit_step(&visit);
+    visit.plan = (MorkSessionPlan){ .footprint = { .bytes = 64, .alignment = 16 } };
+    /* The core forgets the player as the new connection is made. */
+    core.view.player.tick = 0;
+    core.view.state = MorkConnState_Connected;
+    visit_step(&visit);
+    check(visit.stage == VISIT_LISTEN, "the visit rejoins");
+    visit_look_from(&visit, EYE_CHUNK);
+    check(core.looks == 1, "%d looks before the rejoined player is placed", core.looks);
+    core.view.player.tick = 1;
+    visit_look_from(&visit, EYE_CHUNK);
+    check_looked(2, EYE_CHUNK, "once placed again");
+    visit_release(&visit);
+}
+
+static void a_player_placed_in_the_configured_centre_still_looks(void)
+{
+    Visit visit;
+    opened(&visit, true);
+    core.view.player.tick = 1;
+    visit_look_from(&visit, SETTINGS.visit_centre);
+    check_looked(1, SETTINGS.visit_centre, "placed in the centre's chunk");
+    visit_release(&visit);
+}
+
+static void a_visit_with_a_viewpoint_looks_at_once(void)
+{
+    Visit visit;
+    opened(&visit, false);
+    check_looked(1, SETTINGS.visit_centre, "as the session opens");
+    visit_look_from(&visit, VIEWPOINT_CHUNK);
+    check_looked(2, VIEWPOINT_CHUNK, "from its viewpoint");
+    visit_release(&visit);
+}
+
+/* What lies far from the player is refused: a visit from a viewpoint would be left without it, and fails; one from
+   the player's eyes asks again at its next look. */
+static void a_far_refusal_fails_only_a_visit_from_a_viewpoint(void)
+{
+    for (int from_eyes = 0; from_eyes < 2; from_eyes++) {
+        Visit visit;
+        opened(&visit, from_eyes != 0);
+        core.view.world.wants_far = 1;
+        visit_step(&visit);
+        check((visit.stage == VISIT_LISTEN) == (from_eyes != 0), "from its player's eyes %d: stage %d", from_eyes,
+              (int)visit.stage);
+        visit_release(&visit);
+    }
+}
+
 void visit_checks(void)
 {
     actors_are_counted_and_held_before_the_session();
@@ -621,4 +724,9 @@ void visit_checks(void)
     play_gives_up_on_a_silent_server();
     a_rejoin_counts_its_own_chunks();
     a_scripted_wait_is_bounded();
+    a_visit_that_sees_from_its_player_looks_only_once_it_is_placed();
+    a_rejoined_visit_looks_only_once_the_player_is_placed_again();
+    a_player_placed_in_the_configured_centre_still_looks();
+    a_visit_with_a_viewpoint_looks_at_once();
+    a_far_refusal_fails_only_a_visit_from_a_viewpoint();
 }

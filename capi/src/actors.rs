@@ -9,6 +9,7 @@
 #![allow(unsafe_code)]
 
 use std::path::Path;
+use std::sync::Arc;
 
 use mork_core::actors::arena::{Arena, Full};
 #[cfg(any(test, feature = "test-inputs"))]
@@ -26,20 +27,24 @@ use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::BuildKind;
 use mork_core::content::{
     ActorLodLevel, ActorPoseRate, CacheNotes, ClientContent, ClientReferences, ContentCache, ContentOrigin,
-    CrowdFraming, HuntTable, Local, MorkHabitusTable, SharedContent, WieldedLights,
+    CrowdFraming, HuntTable, Local, MorkHabitusTable, SharedContent, StrikeContent, WieldedLights,
 };
 use mork_core::identity::MorkContentIdentity;
-use mork_core::movement::{ActorState, Ladders, Solids};
+use mork_core::movement::{ActorState, duration_ticks};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{ActorWire, ActorsHeader};
 use mork_core::session::{self, BLOCK_ALIGNMENT, MorkSessionSpec, ShadeSizing};
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
+use mork_core::world::buildings::trim::TrimLibrary;
 use mork_core::world::day::Day;
 use mork_core::world::light::ActorLight;
+use mork_core::world::map::Map;
+use mork_core::world::mesh::trim::{TRIM_COLOURS, TRIM_REACH_METRES};
+use mork_core::world::plants::PlantRules;
 use mork_core::world::worldgen::{MorkSteppedGround, MorkWorldgen};
 
 use crate::crowd::{Crowd, CrowdError};
-use crate::remotes::{Easing, Remotes};
+use crate::remotes::{Easing, RemoteTerrain, Remotes};
 use crate::settings::{MORK_BLOCK_KINDS, srgb};
 use crate::state::{MorkDecline, MorkResult};
 use crate::told::ToldActor;
@@ -59,6 +64,19 @@ const _: () = assert!(MORK_FLOATS_PER_BONE == mork_core::actors::table::MORK_FLO
 const _: () = assert!(MORK_MAX_ACTOR_KINDS == mork_core::content::MORK_MAX_ACTOR_KINDS);
 const _: () = assert!(MORK_MAX_ACTOR_LEVELS == mork_core::content::MAX_ACTOR_LOD_LEVELS + 1);
 
+/// The colours a building's trim may name, spelled again as a literal for the header.
+pub const MORK_TRIM_COLOURS: usize = 64;
+const _: () = assert!(MORK_TRIM_COLOURS == TRIM_COLOURS);
+/// How far off trim is drawn, in metres, by a triangle's reach from 1 on.
+pub const MORK_TRIM_EDGE_METRES: u32 = 15;
+pub const MORK_TRIM_FINE_METRES: u32 = 24;
+pub const MORK_TRIM_SMALL_METRES: u32 = 40;
+pub const MORK_TRIM_WIDE_METRES: u32 = 80;
+const _: () = assert!(matches!(
+    TRIM_REACH_METRES,
+    [MORK_TRIM_EDGE_METRES, MORK_TRIM_FINE_METRES, MORK_TRIM_SMALL_METRES, MORK_TRIM_WIDE_METRES]
+));
+
 /// The content a client runs, as the content block holds it and C reads it
 /// (`mork_core_content`): what the shared content and the client's references in it become.
 #[repr(C)]
@@ -75,6 +93,8 @@ pub struct MorkContent {
     pub blocks: MorkBlockTable,
     /// Each block id's colour, sRGB from 0 to 1; air's and those past the palette are unused.
     pub block_colours: [[f32; 4]; MORK_BLOCK_KINDS],
+    /// The colours of buildings' trim by number, sRGB from 0 to 1; those past the content's are unused.
+    pub trim_colours: [[f32; 4]; MORK_TRIM_COLOURS],
     /// What the world's generator places.
     pub worldgen: MorkWorldgen,
     /// Each kind's habitus, and the players' kind, whose habitus is how the player walks and where
@@ -92,6 +112,14 @@ pub struct MorkContent {
     /// How many of the client's own actors are of each kind, by kind number, when the content states the mix by kind;
     /// all zero otherwise.
     pub actor_counts: [u32; MORK_MAX_ACTOR_KINDS],
+    /// Milliseconds a held break pauses on the client after a plant breaks; 0 when no pause is configured.
+    pub strike_after_break_ms: u32,
+}
+
+/// Converts a validated non-negative duration in seconds (`<= MAX_BASH_INTERVAL_S`) to milliseconds.
+#[allow(clippy::float_arithmetic, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn seconds_to_ms(seconds: f32) -> u32 {
+    (seconds * 1000.0).round() as u32
 }
 
 impl MorkContent {
@@ -102,17 +130,25 @@ impl MorkContent {
             let [r, g, b] = srgb(block.block.colour);
             *colour = [r, g, b, 1.0];
         }
+        let mut trim_colours = [[0.0; 4]; TRIM_COLOURS];
+        for (colour, given) in trim_colours.iter_mut().zip(shared.buildings().trim_colours.values()) {
+            let [r, g, b] = srgb(*given);
+            *colour = [r, g, b, 1.0];
+        }
+        let strike = shared.actors().player_strike();
         Self {
             identity: MorkContentIdentity::of(shared),
             load,
             blocks: shared.table(),
             block_colours,
+            trim_colours,
             worldgen: shared.worldgen(),
             habitus: shared.actors().habitus_table(),
             place_block: references.place_block,
             kit_slots: shared.items().kit_slots,
             actor_kind: references.actor_kind.map_or(MORK_ACTOR_KIND_MIXED, u32::from),
             actor_counts: references.actor_counts,
+            strike_after_break_ms: strike.map_or(0, |s| seconds_to_ms(s.after_break_s)),
         }
     }
 }
@@ -184,14 +220,15 @@ pub struct ContentSource<'a> {
 
 /// The content as read for placing: the shared content and the cache entry it came from, the
 /// client's references in it, the levels an actor's mesh is drawn at
-/// (`world.actor_lod`), how often the far ones are posed (`world.actor_pose`), and the kinds' files when an asset
-/// folder is given.
+/// (`world.actor_lod`), how often the far ones are posed (`world.actor_pose`), the most vertices of a mesh drawn depth
+/// first (`world.actor_depth_first_vertices`), and the kinds' files when an asset folder is given.
 struct ContentFiles {
     shared: SharedContent,
     origin: ContentOrigin,
     references: ClientReferences,
     lods: Vec<ActorLodLevel>,
     pose: ActorPoseRate,
+    depth_first_vertices: u32,
     framing: Option<CrowdFraming>,
     kinds: Option<Vec<KindFiles>>,
 }
@@ -219,7 +256,8 @@ impl ContentFiles {
             .framing(&client.world.actor_lod, client.world.actor_pose)
             .map_err(|why| ContentFailure::broken(&why))?;
         let (lods, pose) = (client.world.actor_lod, client.world.actor_pose);
-        Ok(Self { shared, origin, references, lods, pose, framing, kinds })
+        let depth_first_vertices = client.world.actor_depth_first_vertices;
+        Ok(Self { shared, origin, references, lods, pose, depth_first_vertices, framing, kinds })
     }
 
     /// Places the content in `arena`, the record first, then the day, the items' lights, then the kinds, each with
@@ -232,9 +270,26 @@ impl ContentFiles {
         let rigs = self
             .kinds
             .as_deref()
-            .map(|kinds| Rigs::load(arena, kinds, &self.lods).map(|rigs| rigs.with_far_pose(self.pose)))
-            .transpose()?;
-        Ok(Held { content, day, lights, hunt, rigs, origin: self.origin, framing: self.framing })
+            .map(|kinds| Rigs::load(arena, kinds, &self.lods))
+            .transpose()?
+            .map(|rigs| rigs.with_far_pose(self.pose).with_depth_first(self.depth_first_vertices));
+        let map = self.shared.map().map(Arc::new);
+        let trim = map.as_ref().map(|map| Arc::new(self.shared.trim(&map.buildings)));
+        let plants = self.shared.plants().map(Arc::new);
+        let strike = self.shared.actors().player_strike();
+        Ok(Held {
+            content,
+            day,
+            lights,
+            hunt,
+            rigs,
+            map,
+            trim,
+            plants,
+            strike,
+            origin: self.origin,
+            framing: self.framing,
+        })
     }
 }
 
@@ -303,6 +358,15 @@ struct Held<'a> {
     /// How each kind hunts, which the server's actors are drawn by.
     hunt: &'a HuntTable,
     rigs: Option<Rigs<'a>>,
+    /// The resolved map from shared content, kept outside the content arena so it drops cleanly
+    /// on `release_content` and is what the session's squares are made from when a faceted session opens.
+    map: Option<Arc<Map>>,
+    /// What the map's buildings wear over their blocks, handed to the workers with it.
+    trim: Option<Arc<TrimLibrary>>,
+    /// The resolved plant rules from shared content for faceted worlds, dropped on `release_content`.
+    plants: Option<Arc<PlantRules>>,
+    /// How a player strikes, if the content lets one.
+    strike: Option<StrikeContent>,
     /// The cache entry it was loaded from, `install` or a server's: held content serves a join
     /// only when it is `install` or the announcing server's (DESIGN part 4, "Each server's content
     /// is kept apart").
@@ -448,6 +512,32 @@ impl Actors {
         self.content.as_ref().map(|held| held.content)
     }
 
+    /// The held content's resolved map, if the content defines one.
+    pub fn map(&self) -> Option<&Arc<Map>> {
+        self.content.as_ref().and_then(|held| held.map.as_ref())
+    }
+
+    /// What the map's buildings wear; nothing without content or a map.
+    pub fn trim(&self) -> Arc<TrimLibrary> {
+        self.content.as_ref().and_then(|held| held.trim.clone()).unwrap_or_default()
+    }
+
+    /// The map a session of the held content makes its squares of; `None` on old ground, or without content.
+    pub fn new_ground_map(&self) -> Option<Arc<Map>> {
+        self.content().filter(|content| content.worldgen.is_faceted()).and_then(|_| self.map().map(Arc::clone))
+    }
+
+    /// The held content's resolved plant rules, if the content defines faceted plants.
+    pub fn plants(&self) -> Option<&Arc<PlantRules>> {
+        self.content.as_ref().and_then(|held| held.plants.as_ref())
+    }
+
+    /// The ticks from one strike of a player to the next the server takes, as it counts them; 0 with no such strike.
+    pub fn strike_interval_ticks(&self, tick_hz: u32) -> u64 {
+        let strike = self.content.as_ref().and_then(|held| held.strike);
+        strike.map_or(0, |strike| duration_ticks(strike.interval_s, tick_hz))
+    }
+
     /// The held content's identity, and the cache entry it was loaded from.
     pub fn held(&self) -> Option<(MorkContentIdentity, ContentOrigin)> {
         self.content.as_ref().map(|held| (held.content.identity, held.origin))
@@ -585,7 +675,7 @@ impl Actors {
         let arena = unsafe { Arena::fill(block.add(offset), len - offset) }.expect("a block at the block alignment");
         let (table, crowd) = Self::lay(&arena, drawn, rigs, self.next_generation)
             .expect("the block was checked to fit the table and the crowd");
-        let remotes = Remotes::new(
+        let mut remotes = Remotes::new(
             &arena,
             announcement.actors as usize,
             drawn.remotes as usize,
@@ -595,6 +685,8 @@ impl Actors {
             tick_hz,
         )
         .expect("the block was checked to fit the remotes");
+        let worldgen = &content.content.worldgen;
+        remotes.set_walk(worldgen.walk_limit().filter(|_| worldgen.is_faceted()));
         (self.table, self.crowd, self.remotes) = (Some(table), Some(crowd), Some(remotes));
     }
 
@@ -611,8 +703,7 @@ impl Actors {
     /// content was loaded without its kinds.
     pub fn mesh(&self, kind: u32, level: u32) -> Result<MorkActorMesh, MorkResult> {
         let rigs = self.rigs().ok_or(MorkResult::BadState)?;
-        let kind = rigs.kinds.get(kind as usize).ok_or(MorkResult::BadArgument)?;
-        kind.mesh_view(level as usize).ok_or(MorkResult::BadArgument)
+        rigs.mesh_view(kind as usize, level as usize).ok_or(MorkResult::BadArgument)
     }
 
     /// The meshes each kind is drawn by: its own and one for each level `world.actor_lod` derives.
@@ -708,7 +799,7 @@ impl Actors {
 
     /// Advances and composes the actors relative to `camera`, the player's own seen from `eye` when one is given,
     /// the others' falling bodies against the world `terrain` holds (`Remotes::advance`).
-    pub fn pump<S: Solids + Ladders>(
+    pub fn pump<S: RemoteTerrain>(
         &mut self,
         dt: f32,
         camera: MorkPosition,
@@ -809,7 +900,7 @@ impl Actors {
 
     /// Draws the others as the told set says (`Remotes::follow`), `told` being the actors of it as of `newest`, the
     /// player's own being `own`, a climber's ladder read from `terrain` where a world is held.
-    pub fn follow<S: Solids + Ladders>(&mut self, told: &[ToldActor], newest: u64, own: u16, terrain: Option<&S>) {
+    pub fn follow<S: RemoteTerrain>(&mut self, told: &[ToldActor], newest: u64, own: u16, terrain: Option<&S>) {
         let rigs = self.content.as_ref().and_then(|held| held.rigs.as_ref());
         if let (Some(remotes), Some(table), Some(rigs)) = (&mut self.remotes, &mut self.table, rigs) {
             remotes.follow(rigs, table, told, newest, own, terrain);

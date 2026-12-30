@@ -6,15 +6,17 @@
 use mork_core::replica::Replica;
 use mork_core::session::LIGHT_SLOTS;
 use mork_core::world::cone::{
-    BEAM_BLOCK, BEAM_BLOCKS_A_SIDE, BEAM_BOX_SIDE, BEAM_BOX_WORDS, BEAM_EDGE_PER_MILLE, BEAM_REACH, BEAM_VOXEL_WORDS,
+    BEAM_AHEAD_A_VOXEL, BEAM_AHEAD_AT, BEAM_AHEAD_TILES, BEAM_BLOCK, BEAM_BLOCKS_A_SIDE, BEAM_BOX_SIDE, BEAM_BOX_WORDS,
+    BEAM_EDGE_PER_MILLE, BEAM_REACH, BEAM_SHAPES_AT, BEAM_SLANTS_AT, BEAM_VOXEL_WORDS, BLOCK_SHAPE_WORDS,
     beam_box_origin,
 };
 
 use crate::lights::MORK_LIGHT_SLOTS;
 use crate::settings::srgb;
 
-/// The words of a beam's box: its voxel bits, then its coarse level's.
-pub const MORK_BEAM_BOX_WORDS: u32 = 18812;
+/// The words of a beam's box: its voxel bits, its coarse level's, then the shapes of the slants in it and the
+/// table of how far it is open.
+pub const MORK_BEAM_BOX_WORDS: u32 = 29971;
 /// The box's side in voxels, and how far it reaches from its centre voxel on each axis.
 pub const MORK_BEAM_BOX_SIDE: u32 = 84;
 pub const MORK_BEAM_REACH: u32 = 41;
@@ -26,6 +28,20 @@ pub const MORK_BEAM_BLOCKS_A_SIDE: u32 = 21;
 /// Where the coarse level starts among the box's words: a bit a block, set where any of its voxels
 /// is opaque, blocks numbered as above.
 pub const MORK_BEAM_VOXEL_WORDS: u32 = 18522;
+/// Where the slants start among the box's words: half a word a block, numbered as above, low half first, which is one
+/// more than the number of the block's shapes, or 0 where it holds no slant.
+pub const MORK_BEAM_SHAPES_AT: u32 = 18812;
+/// Where the blocks' shapes start, by their numbers, and the words of each: three times its 64 bits as the voxel bits
+/// have them, first whether a voxel is a slant, then the low and the high bit of the quarter turns it rises toward.
+pub const MORK_BEAM_SLANTS_AT: u32 = 23443;
+pub const MORK_BEAM_SHAPE_WORDS: u32 = 6;
+/// Where the table of how far the box is open starts, by direction from its centre voxel: a byte a tile, low byte first,
+/// `MORK_BEAM_AHEAD_A_VOXEL` to a voxel's length. The tiles are those of a cube's faces, +x, -x, +y, -y, +z, -z,
+/// `MORK_BEAM_AHEAD_TILES` along an edge; a tile's place in its row counts along the axis after the face's, x after z,
+/// and its row along the one after that.
+pub const MORK_BEAM_AHEAD_AT: u32 = 29587;
+pub const MORK_BEAM_AHEAD_TILES: u32 = 16;
+pub const MORK_BEAM_AHEAD_A_VOXEL: u32 = 4;
 /// Cosine width of a beam's soft outer edge in thousandths, shared by the shader and the core's
 /// widened actor-shade test.
 pub const MORK_BEAM_EDGE_PER_MILLE: u32 = 60;
@@ -36,6 +52,10 @@ const _: () = {
     assert!(MORK_BEAM_BOX_SIDE as usize == BEAM_BOX_SIDE && MORK_BEAM_REACH as usize == BEAM_REACH);
     assert!(MORK_BEAM_BLOCK as usize == BEAM_BLOCK && MORK_BEAM_BLOCKS_A_SIDE as usize == BEAM_BLOCKS_A_SIDE);
     assert!(MORK_BEAM_VOXEL_WORDS as usize == BEAM_VOXEL_WORDS);
+    assert!(MORK_BEAM_SHAPES_AT as usize == BEAM_SHAPES_AT && MORK_BEAM_SLANTS_AT as usize == BEAM_SLANTS_AT);
+    assert!(MORK_BEAM_SHAPE_WORDS as usize == BLOCK_SHAPE_WORDS);
+    assert!(MORK_BEAM_AHEAD_AT as usize == BEAM_AHEAD_AT && MORK_BEAM_AHEAD_TILES as usize == BEAM_AHEAD_TILES);
+    assert!(MORK_BEAM_AHEAD_A_VOXEL as usize == BEAM_AHEAD_A_VOXEL);
     assert!(MORK_BEAM_EDGE_PER_MILLE == BEAM_EDGE_PER_MILLE);
     assert!(MORK_LIGHT_SLOTS == LIGHT_SLOTS);
 };

@@ -6,7 +6,8 @@
 //! fall in three cells whose representatives still span an area. Because how many triangles survive is not monotonic
 //! in the grid's resolution (the models' vertices lie on a lattice, and the grid's phase decides what merges), every
 //! resolution up to `MAX_GRID` is tried and the best result at or under the part's target is kept; a part no
-//! resolution can bring to its target is kept as it is.
+//! resolution can bring to its target is kept as the level before has it, and at the first as the mesh does, so that no
+//! level has more of a part than the one before.
 //!
 //! The result is a pure function of the mesh and the share kept: cells are keyed by integers, sums run in source
 //! order in f64, nothing iterates a hash map and ties go to the lowest index. The derivation runs twice, to measure
@@ -34,7 +35,7 @@ pub struct Lods<'a> {
     pub mixed_bone_faces: bool,
 }
 
-/// Derives `mesh` at each share of `keeps`, in `arena`. A share is of each bone's triangles.
+/// Derives `mesh` at each share of `keeps`, which fall, in `arena`. A share is of each bone's triangles.
 ///
 /// Fails as a broken file does when a vertex of `mesh` has a position or normal that is not finite.
 pub fn derive<'a>(arena: &Arena<'a>, mesh: &Mesh<'a>, keeps: &[f64]) -> Result<Lods<'a>, LoadError> {
@@ -56,7 +57,12 @@ pub fn derive<'a>(arena: &Arena<'a>, mesh: &Mesh<'a>, keeps: &[f64]) -> Result<L
         })
         .zip(&parts)
         .map(|(simplified, part)| {
-            simplified.into_iter().map(|piece| piece.unwrap_or_else(|| part.whole(mesh))).collect()
+            let mut pieces: Vec<Piece> = Vec::with_capacity(keeps.len());
+            for piece in simplified {
+                let piece = piece.or_else(|| pieces.last().cloned()).unwrap_or_else(|| part.whole(mesh));
+                pieces.push(piece);
+            }
+            pieces
         })
         .collect();
     let levels = arena.collect(0..keeps.len(), |level| {
@@ -96,7 +102,7 @@ struct Part {
 }
 
 /// Some triangles of a part, indexed into a vertex list of their own.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Piece {
     vertices: Vec<MorkActorVertex>,
     triangles: Vec<[u32; 3]>,
@@ -721,6 +727,20 @@ mod tests {
             assert_eq!(triangles_of(level, kept), triangles_of(&vertices, indices));
             assert_eq!(level.len(), corners);
         }
+    }
+
+    #[test]
+    fn a_part_no_grid_brings_to_a_level_s_share_stays_as_the_level_before_has_it() {
+        // A box's twelve triangles come to four on a grid of two, and no grid leaves one or two of them.
+        let vertices: Vec<_> = (0..8)
+            .map(|n| vertex([(n & 1) as f32, (n >> 1 & 1) as f32 * 0.6, (n >> 2) as f32 * 0.3], WHITE, 0))
+            .collect();
+        let sides = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];
+        let indices: Vec<u32> = sides.iter().flat_map(|&[a, b, c, d]| [a, b, c, a, c, d]).collect();
+        let derived = derived(&vertices, &indices, &[0.5, 0.2]).expect("derived");
+        let [first, second] = &derived.levels[..] else { panic!("two levels") };
+        assert!((1..=6).contains(&(first.1.len() / 3)), "{} triangles at the first", first.1.len() / 3);
+        assert_eq!(second, first);
     }
 
     #[test]

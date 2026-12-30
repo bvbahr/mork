@@ -19,6 +19,7 @@ use serde_json::Value;
 use crate::{Done, Exit, stamp, verdict};
 
 pub use plan::Kind;
+pub use report::DEPLOY_TARGET;
 pub use rung::supervise;
 
 /// The files a trial writes in its folder, which a new run of it replaces.

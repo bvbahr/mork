@@ -191,6 +191,8 @@ pub struct HerdRefusals {
     pub reads: u64,
     /// No free actor or mob slot was available (including despawn-held slots).
     pub no_slot: u64,
+    /// A try held over ticks for its chunks to be built was given up (faceted ground).
+    pub held: u64,
 }
 
 impl HerdRefusals {
@@ -205,13 +207,21 @@ impl HerdRefusals {
             in_block: self.in_block.saturating_sub(before.in_block),
             reads: self.reads.saturating_sub(before.reads),
             no_slot: self.no_slot.saturating_sub(before.no_slot),
+            held: self.held.saturating_sub(before.held),
         }
     }
 
     /// Sum of refused unfolding tries across every reason.
     #[must_use]
     pub const fn total(&self) -> u64 {
-        self.player + self.body + self.changed_ground + self.no_ground + self.in_block + self.reads + self.no_slot
+        self.player
+            + self.body
+            + self.changed_ground
+            + self.no_ground
+            + self.in_block
+            + self.reads
+            + self.no_slot
+            + self.held
     }
 }
 
@@ -422,7 +432,8 @@ pub struct ServerStats {
     pub seats_taken: u64,
     /// Sessions that broke: a lost connection or a protocol breach.
     pub sessions_ended_lost: u64,
-    /// Sessions ended because their player joined again, which took the character over.
+    /// Sessions ended because their player joined again: the later join takes the character over, or the wait
+    /// for it.
     pub sessions_replaced: u64,
     /// Characters a player new to a full table took the place of.
     pub characters_replaced: u64,
@@ -478,7 +489,7 @@ pub struct ServerStats {
     /// Inputs that reached the sim after the tick they were made for, and so wait for the next
     /// boundary: one of a burst is applied, the newest, and the others are replaced by it.
     pub inputs_late: u64,
-    /// Ticks a player stood still for want of the chunks around it: its residency was behind.
+    /// Ticks a player stood still for want of chunks its step waits for: its residency was behind.
     pub steps_stalled: u64,
     /// Ticks a mob within the sim's reach of the players lacked a full step because the ground its step reads
     /// was not held yet (it may still have walked on the reduced tier), counted apart from players' stalls.
@@ -491,7 +502,7 @@ pub struct ServerStats {
     /// Ticks a mob held a target, seen or walked to where it was last seen, counted over the mobs.
     pub mobs_hunting: u64,
     /// Voxels the reduced tier read against its allowance, and the most charged to it in a tick
-    /// (leaving out reads over held ground).
+    /// (leaving out reads over held ground). On faceted ground, the units of work its round paid.
     pub reduced_reads: u64,
     pub reduced_reads_most: u64,
     /// Voxels it read of held chunks for falls and checks past a tick's allowance, which no allowance counts.
@@ -502,6 +513,10 @@ pub struct ServerStats {
     /// Ticks of a fall the reduced tier took, counted over the mobs, and ticks a falling mob stayed where it was.
     pub mob_falls: u64,
     pub mob_fall_waits: u64,
+    /// Looks of the far tier that found a square it would have read not there, in a standing turn, a fall or a way,
+    /// whether the round's cap paid for the look or not. It counts looks and neither mobs nor squares: a mob that
+    /// looks again the next tick and misses again is counted again.
+    pub mob_square_misses: u64,
     /// Checks of a reduced mob's place that gave it back to the full tier, and those that did not.
     pub mob_promotions: u64,
     pub mob_promotions_held_back: u64,
@@ -556,6 +571,24 @@ pub struct ServerStats {
     pub perception_unavailable: u64,
     /// Loads the generation threads had not finished when the sim needed them, which it waited for.
     pub load_overruns: u64,
+    /// The squares of the map that were being built and fell due, and those of them nobody wanted any
+    /// more by then.
+    pub squares_made: u64,
+    pub squares_unwanted: u64,
+    /// The squares that wait to be handed out, and those that are there, as of the last tick.
+    pub squares_waiting: u64,
+    pub squares_there: u64,
+    /// The most ticks a player had wanted a square for when it came.
+    pub square_player_wait_longest: u64,
+    /// Squares no squares' thread had finished when they were due, which the sim waited for, and
+    /// the longest it waited.
+    pub square_overruns: u64,
+    pub square_overrun_longest: Duration,
+    /// The longest a squares' thread waited, over a square it had been handed, for whoever still read what its
+    /// slot held.
+    pub square_reader_wait_longest: Duration,
+    /// Reads that found no square of the map, as of the last tick: a fault of the server's, and 0 in a sound one.
+    pub square_faults: u64,
     /// Every chunk around every player that the sim wants held is held, as of the last tick.
     pub residency_settled: bool,
     /// The chunks, and the columns, the clients follow between them, as of the last tick.
@@ -611,6 +644,25 @@ impl ServerStats {
         Denied::all().into_iter().map(|reason| (reason, self.denied_for(reason)))
     }
 
+    /// The waits for ground and the map's squares, as the stop's lines give them.
+    fn fmt_ground(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(
+            f,
+            "residency: steps stalled {} load overruns {} square overruns {} longest {:.1?}",
+            self.steps_stalled, self.load_overruns, self.square_overruns, self.square_overrun_longest
+        )?;
+        writeln!(
+            f,
+            "squares: made {} unwanted {} waiting {} there {}; a player's longest wait {} ticks; faults {}",
+            self.squares_made,
+            self.squares_unwanted,
+            self.squares_waiting,
+            self.squares_there,
+            self.square_player_wait_longest,
+            self.square_faults
+        )
+    }
+
     /// The edits by what caused them and what hits did, as the stop's lines give them.
     fn fmt_edits(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let by = |cause: EditCause| self.edits_by_cause[cause as usize];
@@ -635,8 +687,14 @@ impl ServerStats {
         )?;
         writeln!(
             f,
-            "reduced: {} voxels read against allowance ({} most in a tick), {} over held ground, {} fall mob-ticks, {} waited",
-            self.reduced_reads, self.reduced_reads_most, self.reduced_held_reads, self.mob_falls, self.mob_fall_waits,
+            "reduced: {} voxels read against allowance ({} most in a tick), {} over held ground, {} fall mob-ticks, {} waited, \
+             {} without a square",
+            self.reduced_reads,
+            self.reduced_reads_most,
+            self.reduced_held_reads,
+            self.mob_falls,
+            self.mob_fall_waits,
+            self.mob_square_misses,
         )?;
         writeln!(
             f,
@@ -709,7 +767,7 @@ impl ServerStats {
             "herds: {} lines, {} folded, {} live ({} far); travelling {} ({} trips); \
              waiting {} ({} lines), longest wait {} ticks; \
              unfolded {} ({} wide); refused: player {} body {} changed {} no ground {} in block {} reads {} \
-             no slot {}; folded {} (own {} near {} new {}); stayed live {} (no line {} no room {})",
+             no slot {} held {}; folded {} (own {} near {} new {}); stayed live {} (no line {} no room {})",
             h.herds,
             h.folded,
             h.live,
@@ -728,6 +786,7 @@ impl ServerStats {
             r.in_block,
             r.reads,
             r.no_slot,
+            r.held,
             fl.total(),
             fl.own,
             fl.near,
@@ -800,6 +859,7 @@ pub(crate) struct Counters {
     reduced_walked_mm: AtomicU64,
     mob_falls: AtomicU64,
     mob_fall_waits: AtomicU64,
+    mob_square_misses: AtomicU64,
     mob_promotions: AtomicU64,
     mob_promotions_held_back: AtomicU64,
     mob_check_wait_longest_ticks: AtomicU64,
@@ -822,6 +882,15 @@ pub(crate) struct Counters {
     told: Mutex<Tally>,
     perception_unavailable: AtomicU64,
     load_overruns: AtomicU64,
+    squares_made: AtomicU64,
+    squares_unwanted: AtomicU64,
+    squares_waiting: AtomicU64,
+    squares_there: AtomicU64,
+    square_player_wait_longest: AtomicU64,
+    square_overruns: AtomicU64,
+    square_overrun_longest_ns: AtomicU64,
+    square_reader_wait_longest_ns: AtomicU64,
+    square_faults: AtomicU64,
     residency_settled: AtomicBool,
     chunks_followed: AtomicU64,
     columns_followed: AtomicU64,
@@ -864,6 +933,7 @@ pub(crate) struct Counters {
 }
 
 impl Default for Counters {
+    #[allow(clippy::too_many_lines, reason = "one line a counter")]
     fn default() -> Self {
         Self {
             started: Instant::now(),
@@ -898,6 +968,7 @@ impl Default for Counters {
             reduced_walked_mm: AtomicU64::default(),
             mob_falls: AtomicU64::default(),
             mob_fall_waits: AtomicU64::default(),
+            mob_square_misses: AtomicU64::default(),
             mob_promotions: AtomicU64::default(),
             mob_promotions_held_back: AtomicU64::default(),
             mob_check_wait_longest_ticks: AtomicU64::default(),
@@ -916,6 +987,15 @@ impl Default for Counters {
             told: Mutex::default(),
             perception_unavailable: AtomicU64::default(),
             load_overruns: AtomicU64::default(),
+            squares_made: AtomicU64::default(),
+            squares_unwanted: AtomicU64::default(),
+            squares_waiting: AtomicU64::default(),
+            squares_there: AtomicU64::default(),
+            square_player_wait_longest: AtomicU64::default(),
+            square_overruns: AtomicU64::default(),
+            square_overrun_longest_ns: AtomicU64::default(),
+            square_reader_wait_longest_ns: AtomicU64::default(),
+            square_faults: AtomicU64::default(),
             residency_settled: AtomicBool::default(),
             chunks_followed: AtomicU64::default(),
             columns_followed: AtomicU64::default(),
@@ -1070,6 +1150,10 @@ impl Counters {
         self.mob_check_waits.record(Duration::from_micros(longest_wait));
     }
 
+    pub(crate) fn mob_square_misses(&self, misses: u64) {
+        self.mob_square_misses.fetch_add(misses, Relaxed);
+    }
+
     pub(crate) fn reduced_turns(&self, turns: u64) {
         self.reduced_turns.fetch_add(turns, Relaxed);
     }
@@ -1219,6 +1303,34 @@ impl Counters {
         self.load_overruns.fetch_add(count as u64, Relaxed);
     }
 
+    /// A square that was due: whether somebody still wanted it, and how long a player had.
+    pub(crate) fn square_made(&self, wanted: bool, player_waited: Option<u64>) {
+        self.squares_made.fetch_add(1, Relaxed);
+        self.squares_unwanted.fetch_add(u64::from(!wanted), Relaxed);
+        self.square_player_wait_longest.fetch_max(player_waited.unwrap_or(0), Relaxed);
+    }
+
+    pub(crate) fn squares_held(&self, waiting: u32, there: u32) {
+        self.squares_waiting.store(waiting.into(), Relaxed);
+        self.squares_there.store(there.into(), Relaxed);
+    }
+
+    /// Reads have found no square of the map `so_far` times.
+    pub(crate) fn square_faults(&self, so_far: u64) {
+        self.square_faults.store(so_far, Relaxed);
+    }
+
+    /// The sim waited `waited` for a square that was due.
+    pub(crate) fn square_overrun(&self, waited: Duration) {
+        self.square_overruns.fetch_add(1, Relaxed);
+        self.square_overrun_longest_ns.fetch_max(u64::try_from(waited.as_nanos()).unwrap_or(u64::MAX), Relaxed);
+    }
+
+    /// A square was taken in whose thread had waited this long for readers.
+    pub(crate) fn square_reader_waited(&self, waited_ns: u64) {
+        self.square_reader_wait_longest_ns.fetch_max(waited_ns, Relaxed);
+    }
+
     pub(crate) fn residency_settled(&self, settled: bool) {
         self.residency_settled.store(settled, Relaxed);
     }
@@ -1300,7 +1412,7 @@ impl Counters {
 
     pub(crate) fn build_applied(&self, build: Build) {
         let applied = match build {
-            Build::Break { .. } => &self.breaks_applied,
+            Build::Break { .. } | Build::StrikePlant { .. } => &self.breaks_applied,
             Build::Place { .. } => &self.placings_applied,
         };
         applied.fetch_add(1, Relaxed);
@@ -1406,6 +1518,7 @@ impl Counters {
             reduced_walked_mm: self.reduced_walked_mm.load(Relaxed),
             mob_falls: self.mob_falls.load(Relaxed),
             mob_fall_waits: self.mob_fall_waits.load(Relaxed),
+            mob_square_misses: self.mob_square_misses.load(Relaxed),
             mob_promotions: self.mob_promotions.load(Relaxed),
             mob_promotions_held_back: self.mob_promotions_held_back.load(Relaxed),
             mob_check_wait_longest_ticks: self.mob_check_wait_longest_ticks.load(Relaxed),
@@ -1431,6 +1544,15 @@ impl Counters {
             actors_repeated: told.repeated,
             perception_unavailable: self.perception_unavailable.load(Relaxed),
             load_overruns: self.load_overruns.load(Relaxed),
+            squares_made: self.squares_made.load(Relaxed),
+            squares_unwanted: self.squares_unwanted.load(Relaxed),
+            squares_waiting: self.squares_waiting.load(Relaxed),
+            squares_there: self.squares_there.load(Relaxed),
+            square_player_wait_longest: self.square_player_wait_longest.load(Relaxed),
+            square_overruns: self.square_overruns.load(Relaxed),
+            square_overrun_longest: Duration::from_nanos(self.square_overrun_longest_ns.load(Relaxed)),
+            square_reader_wait_longest: Duration::from_nanos(self.square_reader_wait_longest_ns.load(Relaxed)),
+            square_faults: self.square_faults.load(Relaxed),
             residency_settled: self.residency_settled.load(Relaxed),
             chunks_followed: self.chunks_followed.load(Relaxed),
             columns_followed: self.columns_followed.load(Relaxed),
@@ -1516,7 +1638,7 @@ impl std::fmt::Display for ServerStats {
             "inputs: late {} refused {}; movement modes denied {}",
             self.inputs_late, self.inputs_refused, self.modes_denied
         )?;
-        writeln!(f, "residency: steps stalled {} load overruns {}", self.steps_stalled, self.load_overruns)?;
+        self.fmt_ground(f)?;
         self.fmt_actors(f)?;
         writeln!(
             f,
@@ -1610,6 +1732,9 @@ mod tests {
             lit: 0,
             told: 0,
             edits: crate::stages::EditCounts::default(),
+            answers_started: 0,
+            chunks_sent: 0,
+            squares: crate::stages::SquareTick::default(),
             bashes: crate::stages::BashCounts::default(),
             herds: crate::stages::HerdCounts::default(),
             full_care_checks: 0,
@@ -1702,16 +1827,41 @@ mod tests {
 
     #[test]
     fn herd_refusals_since_subtracts_saturating_and_total_sums_all_reasons() {
-        let before =
-            HerdRefusals { player: 10, body: 2, changed_ground: 5, no_ground: 3, in_block: 7, reads: 1, no_slot: 4 };
-        let after =
-            HerdRefusals { player: 13, body: 1, changed_ground: 5, no_ground: 9, in_block: 11, reads: 6, no_slot: 12 };
+        let before = HerdRefusals {
+            player: 10,
+            body: 2,
+            changed_ground: 5,
+            no_ground: 3,
+            in_block: 7,
+            reads: 1,
+            no_slot: 4,
+            held: 2,
+        };
+        let after = HerdRefusals {
+            player: 13,
+            body: 1,
+            changed_ground: 5,
+            no_ground: 9,
+            in_block: 11,
+            reads: 6,
+            no_slot: 12,
+            held: 9,
+        };
         let delta = after.since(&before);
         assert_eq!(
             delta,
-            HerdRefusals { player: 3, body: 0, changed_ground: 0, no_ground: 6, in_block: 4, reads: 5, no_slot: 8 }
+            HerdRefusals {
+                player: 3,
+                body: 0,
+                changed_ground: 0,
+                no_ground: 6,
+                in_block: 4,
+                reads: 5,
+                no_slot: 8,
+                held: 7
+            }
         );
-        assert_eq!(delta.total(), 26);
+        assert_eq!(delta.total(), 33);
         assert_eq!(HerdRefusals::default().total(), 0);
     }
 }

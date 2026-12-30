@@ -67,9 +67,16 @@ static_assert(SHADES_BINDING < GL_NEEDS_BINDINGS, "the shades binding fits gl_ne
     "  float most = 0.0;\n"                                                                                            \
     "  float level = max(sky_level, block_level);\n"                                                                   \
     "  vec3 p = seen / VOXEL_METRES + carried_eye.xyz;\n"                                                              \
+    /* The sources a read each first, then the beams, walked only where they add to those. */                          \
+    "  carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"                                                   \
+    "  carried_tint(tint, most, curve, block_level, vec3(1.0));\n"                                                     \
+    "  if (beam_count.x > 0) {\n"                                                                                      \
+    "    level = max(level, beam_light(p, vec3(0.0), false, curve, vec2(sky_level, block_level), sky_light.rgb,\n"     \
+    "                                  tint, most));\n"                                                                \
+    "  }\n"                                                                                                            \
     "  float run = 0.0;\n"                                                                                             \
     "  for (int i = 0; i < carried_count.x; i++) {\n"                                                                  \
-    "    if (i > 0 && carried_colour[i] != carried_colour[i - 1]) {\n"                                                  \
+    "    if (i > 0 && carried_colour[i].rgb != carried_colour[i - 1].rgb) {\n"                                          \
     "      carried_tint(tint, most, curve, run, carried_colour[i - 1].rgb);\n"                                          \
     "      run = 0.0;\n"                                                                                                \
     "    }\n"                                                                                                          \
@@ -85,11 +92,6 @@ static_assert(SHADES_BINDING < GL_NEEDS_BINDINGS, "the shades binding fits gl_ne
     "    level = max(level, carried);\n"                                                                               \
     "  }\n"                                                                                                            \
     "  carried_tint(tint, most, curve, run, carried_colour[max(carried_count.x - 1, 0)].rgb);\n"                     \
-    "  if (beam_count.x > 0) {\n"                                                                                      \
-    "    level = max(level, beam_light(p, vec3(0.0), false, curve, tint, most));\n"                                           \
-    "  }\n"                                                                                                            \
-    "  carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"                                                 \
-    "  carried_tint(tint, most, curve, block_level, vec3(1.0));\n"                                                     \
     "  float shade = shares.x * direct + mix(shares.y, shares.z, hemi);\n"                                             \
     "  vec3 hue = most > 0.0 ? tint / most : vec3(0.0);\n"                                                             \
     "  vec3 lit = lit_hue(lit_surface(albedo, brightness(curve, level), 1.0, shade), hue);\n"                         \
@@ -102,7 +104,10 @@ constexpr int SKY_BLOCK = 2;
 constexpr int CARRIED_BLOCK = 3;
 constexpr int BEAM_BLOCK = 4;
 
+/* One text for every pipeline: an actor drawn depth first is lit only where the depth of its first draw and of its
+   second are the same to the last bit, which `invariant` holds two programs to whatever else each computes. */
 static const char *const ACTOR_VS = "#version 430\n"
+                                    "invariant gl_Position;\n"
                                     "uniform mat4 view_proj;\n"
                                     "uniform sampler2D palette;\n"
                                     "layout(location = 0) in vec3 position;\n"
@@ -162,34 +167,36 @@ static const char *const ACTOR_FS_HEAD = "#version 430\n" SKY_GLSL;
     "  }\n"                                                                                                            \
     "  frag = vec4(lit(v_color, normalize(v_normal), v_seen, v_sky, v_block), 1.0);\n"
 static const char *const ACTOR_FS = ACTOR_FS_INPUTS "void main() {\n" ACTOR_FS_BODY "}\n";
-static const char *const ACTOR_FS_CHECK = ACTOR_FS_INPUTS "layout(location = 2) out vec2 check_part;\n"
-                                                          "void main() {\n" ACTOR_FS_BODY
-                                                          "  check_part = vec2(float(v_row), float(v_bone));\n"
+static const char *const ACTOR_FS_CHECK = ACTOR_FS_INPUTS "void main() {\n" ACTOR_FS_BODY
+                                                          "  check_part.xy = vec2(float(v_row), float(v_bone));\n"
                                                           "}\n";
+
+/* The stage that lays an actor's depth, which the pipeline writes without it. */
+static const char *const ACTOR_FS_DEPTH = "#version 430\nvoid main() {}\n";
+
+/* A check run's marks, laid before the depth and written over by the light: an actor in no light at all, so that a
+   pixel whose depth was laid and that the light then missed is judged darker than the sim (light_check.h). */
+static const char *const ACTOR_FS_MARK = "in vec3 v_seen;\n"
+                                         "flat in uint v_row;\n"
+                                         "flat in uint v_bone;\n"
+                                         "void main() {\n"
+                                         "  check_light = vec4(0.0, v_seen);\n"
+                                         "  check_part = vec4(float(v_row), float(v_bone), CHECK_ACTOR, 0.0);\n"
+                                         "}\n";
 
 typedef struct ActorUniforms {
     float view_proj[16];
 } ActorUniforms;
 
 /* Room for the fragment stage's source, joined as the pipeline is made (`carried_shader`). */
-constexpr size_t ACTOR_FS_CAPACITY = 16384;
+constexpr size_t ACTOR_FS_CAPACITY = 24576;
 
-static sg_pipeline make_actor_pipeline(LightCheckShading check, sg_shader *shader)
+/* The shader of ACTOR_VS and `fragment`, with what the vertex stage takes; `lit` adds what LIGHTING's takes. */
+static sg_shader make_actor_shader(const char *fragment, bool lit, const char *label)
 {
-    static char head[ACTOR_FS_CAPACITY];
-    static char fragment[ACTOR_FS_CAPACITY];
-    static char after[ACTOR_FS_CAPACITY];
-    const char *checked = light_check_head(head, sizeof head, ACTOR_FS_HEAD, check);
-    const char *beamed = beams_shader(after, sizeof after, true, check.on ? ACTOR_FS_CHECK : ACTOR_FS);
-    const char *source =
-        checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
-    if (source == nullptr) {
-        *shader = (sg_shader){};
-        return (sg_pipeline){};
-    }
-    sg_shader_desc description = {
+    sg_shader_desc desc = {
         .vertex_func.source = ACTOR_VS,
-        .fragment_func.source = source,
+        .fragment_func.source = fragment,
         .attrs = {
             [0] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "position" },
             [1] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "normal" },
@@ -206,57 +213,72 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check, sg_shader *shade
                 [0] = { .type = SG_UNIFORMTYPE_MAT4, .glsl_name = "view_proj" },
             },
         },
-        .uniform_blocks[LIGHTING_BLOCK] = {
-            .stage = SG_SHADERSTAGE_FRAGMENT,
-            .size = sizeof(ActorLighting),
-            .glsl_uniforms = {
-                [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sun" },
-                [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "fog" },
-                [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "shares" },
-                [3] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "curve" },
-            },
-        },
-        .uniform_blocks[SKY_BLOCK] = {
-            .stage = SG_SHADERSTAGE_FRAGMENT,
-            .size = sizeof(SkyUniforms),
-            .glsl_uniforms = {
-                [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky" },
-                [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky_light" },
-            },
-        },
-        .uniform_blocks[CARRIED_BLOCK] = {
-            .stage = SG_SHADERSTAGE_FRAGMENT,
-            .size = sizeof(CarriedUniforms),
-            .glsl_uniforms = { CARRIED_UNIFORMS(0) },
-        },
-        .uniform_blocks[BEAM_BLOCK] = {
-            .stage = SG_SHADERSTAGE_FRAGMENT,
-            .size = sizeof(BeamUniforms),
-            .glsl_uniforms = { BEAM_UNIFORMS },
-        },
         .views[0].texture = {
             .stage = SG_SHADERSTAGE_VERTEX,
             .image_type = SG_IMAGETYPE_2D,
             .sample_type = SG_IMAGESAMPLETYPE_UNFILTERABLE_FLOAT,
         },
-        .views[1].storage_buffer = {
-            .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = CARRIED_BINDING,
-        },
-        .views[2].storage_buffer = {
-            .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = BEAMS_BINDING,
-        },
-        .views[3].storage_buffer = {
-            .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = SHADES_BINDING,
-        },
         .samplers[0] = { .stage = SG_SHADERSTAGE_VERTEX, .sampler_type = SG_SAMPLERTYPE_NONFILTERING },
         .texture_sampler_pairs[0] = {
             .stage = SG_SHADERSTAGE_VERTEX, .view_slot = 0, .sampler_slot = 0, .glsl_name = "palette",
         },
-        .label = "actor shader",
+        .label = label,
     };
-    *shader = sg_make_shader(&description);
-    sg_pipeline_desc pip = {
-        .shader = *shader,
+    if (!lit) {
+        return sg_make_shader(&desc);
+    }
+    desc.uniform_blocks[LIGHTING_BLOCK] = (sg_shader_uniform_block){
+        .stage = SG_SHADERSTAGE_FRAGMENT,
+        .size = sizeof(ActorLighting),
+        .glsl_uniforms = {
+            [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sun" },
+            [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "fog" },
+            [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "shares" },
+            [3] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "curve" },
+        },
+    };
+    desc.uniform_blocks[SKY_BLOCK] = (sg_shader_uniform_block){
+        .stage = SG_SHADERSTAGE_FRAGMENT,
+        .size = sizeof(SkyUniforms),
+        .glsl_uniforms = {
+            [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky" },
+            [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky_light" },
+        },
+    };
+    desc.uniform_blocks[CARRIED_BLOCK] = (sg_shader_uniform_block){
+        .stage = SG_SHADERSTAGE_FRAGMENT,
+        .size = sizeof(CarriedUniforms),
+        .glsl_uniforms = { CARRIED_UNIFORMS(0) },
+    };
+    desc.uniform_blocks[BEAM_BLOCK] = (sg_shader_uniform_block){
+        .stage = SG_SHADERSTAGE_FRAGMENT,
+        .size = sizeof(BeamUniforms),
+        .glsl_uniforms = { BEAM_UNIFORMS },
+    };
+    desc.views[1] = (sg_shader_view){
+        .storage_buffer = {
+            .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = CARRIED_BINDING,
+        },
+    };
+    desc.views[2] = (sg_shader_view){
+        .storage_buffer = {
+            .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = BEAMS_BINDING,
+        },
+    };
+    desc.views[3] = (sg_shader_view){
+        .storage_buffer = {
+            .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = SHADES_BINDING,
+        },
+    };
+    return sg_make_shader(&desc);
+}
+
+/* What every actor pipeline shares: the layout of ACTOR_VS and the targets of the world's pass. As it is, it draws an
+   actor at once. */
+static sg_pipeline_desc actor_pipeline_desc(sg_shader shader, LightCheckShading check, const char *label)
+{
+    sg_pipeline_desc desc = {
+        .shader = shader,
         .layout = {
             .buffers = {
                 [0] = { .stride = sizeof(MorkActorVertex) },
@@ -280,13 +302,56 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check, sg_shader *shade
         .sample_count = 1,
         .cull_mode = SG_CULLMODE_BACK,
         .face_winding = SG_FACEWINDING_CCW,
-        .label = "actor pipeline",
+        .label = label,
     };
     if (check.on) {
-        pip.colors[1].pixel_format = LIGHT_CHECK_FORMAT;
-        pip.colors[2].pixel_format = LIGHT_CHECK_PART_FORMAT;
+        desc.colors[1].pixel_format = LIGHT_CHECK_FORMAT;
+        desc.colors[2].pixel_format = LIGHT_CHECK_PART_FORMAT;
     }
-    return sg_make_pipeline(&pip);
+    return desc;
+}
+
+/* Every pipeline that draws actors, with its shader; the marks' only in a check run. False when a stage's source does
+   not fit, which its joining says on stderr; what the GPU refused shows in the pipelines' states. */
+static bool make_actor_pipelines(ActorsRenderer *renderer, LightCheckShading check)
+{
+    static char head[ACTOR_FS_CAPACITY];
+    static char fragment[ACTOR_FS_CAPACITY];
+    static char after[ACTOR_FS_CAPACITY];
+    const char *checked = light_check_head(head, sizeof head, ACTOR_FS_HEAD, check);
+    const char *beamed = beams_shader(after, sizeof after, true, check.on ? ACTOR_FS_CHECK : ACTOR_FS);
+    const char *source =
+        checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
+    if (source == nullptr) {
+        return false;
+    }
+    renderer->lit_shader = make_actor_shader(source, true, "actor shader");
+    sg_pipeline_desc at_once = actor_pipeline_desc(renderer->lit_shader, check, "actor pipeline");
+    renderer->at_once = sg_make_pipeline(&at_once);
+    sg_pipeline_desc seen = actor_pipeline_desc(renderer->lit_shader, check, "seen actor pipeline");
+    seen.depth.compare = SG_COMPAREFUNC_EQUAL;
+    seen.depth.write_enabled = false;
+    renderer->seen = sg_make_pipeline(&seen);
+    renderer->depth_shader = make_actor_shader(ACTOR_FS_DEPTH, false, "actor depth shader");
+    sg_pipeline_desc depth = actor_pipeline_desc(renderer->depth_shader, check, "actor depth pipeline");
+    for (int i = 0; i < depth.color_count; i++) {
+        depth.colors[i].write_mask = SG_COLORMASK_NONE;
+    }
+    renderer->depth = sg_make_pipeline(&depth);
+    if (!check.on) {
+        return true;
+    }
+    int length = snprintf(fragment, sizeof fragment, "%s%s", checked, ACTOR_FS_MARK);
+    if (length < 0 || (size_t)length >= sizeof fragment) {
+        fprintf(stderr, "actors: the check's marks do not fit their stage\n");
+        return false;
+    }
+    renderer->marked_shader = make_actor_shader(fragment, false, "actor mark shader");
+    sg_pipeline_desc marked = actor_pipeline_desc(renderer->marked_shader, check, "actor mark pipeline");
+    marked.colors[0].write_mask = SG_COLORMASK_NONE;
+    marked.depth.write_enabled = false;
+    renderer->marked = sg_make_pipeline(&marked);
+    return true;
 }
 
 bool actors_render_kinds(MorkCore *core, uint32_t *kinds, uint32_t bones[static MORK_MAX_ACTOR_KINDS])
@@ -306,38 +371,48 @@ bool actors_render_kinds(MorkCore *core, uint32_t *kinds, uint32_t bones[static 
     return true;
 }
 
-/* Gives back the pipeline, its shader and the sampler; nothing of one never made. */
+/* Gives back the pipelines, their shaders and the sampler; nothing of one never made. */
 static void let_go_lasting(ActorsRenderer *renderer)
 {
-    sg_destroy_pipeline(renderer->actor_pipeline);
-    sg_destroy_shader(renderer->actor_shader);
+    sg_pipeline *const pipelines[] = { &renderer->at_once, &renderer->marked, &renderer->depth, &renderer->seen };
+    for (size_t i = 0; i < sizeof pipelines / sizeof *pipelines; i++) {
+        sg_destroy_pipeline(*pipelines[i]);
+        *pipelines[i] = (sg_pipeline){};
+    }
+    sg_shader *const shaders[] = { &renderer->lit_shader, &renderer->depth_shader, &renderer->marked_shader };
+    for (size_t i = 0; i < sizeof shaders / sizeof *shaders; i++) {
+        sg_destroy_shader(*shaders[i]);
+        *shaders[i] = (sg_shader){};
+    }
     sg_destroy_sampler(renderer->nearest);
-    renderer->actor_pipeline = (sg_pipeline){};
-    renderer->actor_shader = (sg_shader){};
     renderer->nearest = (sg_sampler){};
 }
 
-/* The pipeline and the sampler, which no content or slot count changes, unless they are made already; neither is
+static bool pipeline_made(sg_pipeline pipeline)
+{
+    return sg_query_pipeline_state(pipeline) == SG_RESOURCESTATE_VALID;
+}
+
+/* The pipelines and the sampler, which no content or slot count changes, unless they are made already; none is
    kept when the GPU refuses one. */
 static bool make_lasting(ActorsRenderer *renderer, LightCheckShading check)
 {
-    bool refused = false;
-    if (renderer->actor_pipeline.id == 0) {
-        renderer->actor_pipeline = make_actor_pipeline(check, &renderer->actor_shader);
-        refused = sg_query_pipeline_state(renderer->actor_pipeline) != SG_RESOURCESTATE_VALID;
+    if (renderer->nearest.id != 0) {
+        return true;
     }
-    if (renderer->nearest.id == 0) {
-        renderer->nearest = sg_make_sampler(&(sg_sampler_desc){
-            .min_filter = SG_FILTER_NEAREST,
-            .mag_filter = SG_FILTER_NEAREST,
-            .wrap_u = SG_WRAP_CLAMP_TO_EDGE,
-            .wrap_v = SG_WRAP_CLAMP_TO_EDGE,
-        });
-        refused = sg_query_sampler_state(renderer->nearest) != SG_RESOURCESTATE_VALID || refused;
-    }
+    bool made = make_actor_pipelines(renderer, check) && pipeline_made(renderer->at_once)
+        && pipeline_made(renderer->depth) && pipeline_made(renderer->seen)
+        && (!check.on || pipeline_made(renderer->marked));
+    renderer->nearest = sg_make_sampler(&(sg_sampler_desc){
+        .min_filter = SG_FILTER_NEAREST,
+        .mag_filter = SG_FILTER_NEAREST,
+        .wrap_u = SG_WRAP_CLAMP_TO_EDGE,
+        .wrap_v = SG_WRAP_CLAMP_TO_EDGE,
+    });
+    made = sg_query_sampler_state(renderer->nearest) == SG_RESOURCESTATE_VALID && made;
     /* Under GL, sokol's state does not tell what the driver refused (terrain.c). */
-    if (gpu_errors_failed(gpu_next_error) || refused) {
-        fprintf(stderr, "actors: the GPU refused the pipeline or the sampler\n");
+    if (gpu_errors_failed(gpu_next_error) || !made) {
+        fprintf(stderr, "actors: the GPU refused a pipeline or the sampler\n");
         let_go_lasting(renderer);
         return false;
     }
@@ -381,6 +456,7 @@ static bool make_meshes(ActorsRenderer *renderer, MorkCore *core)
             renderer->vertex_counts[kind][level] = mesh.vertex_count;
             renderer->index_counts[kind][level] = mesh.index_count;
             renderer->bones[kind] = mesh.bones;
+            renderer->depth_first[kind][level] = mesh.depth_first != 0;
             meshes[level] = mesh.vertices;
         }
         actors_cull_bone_spheres(meshes, renderer->vertex_counts[kind], renderer->level_count, renderer->bones[kind],
@@ -535,8 +611,13 @@ void actors_render_let_go(ActorsRenderer *renderer)
     sg_destroy_buffer(renderer->shades);
     actors_store_free(&renderer->store);
     ActorsRenderer kept = {
-        .actor_shader = renderer->actor_shader,
-        .actor_pipeline = renderer->actor_pipeline,
+        .lit_shader = renderer->lit_shader,
+        .depth_shader = renderer->depth_shader,
+        .marked_shader = renderer->marked_shader,
+        .at_once = renderer->at_once,
+        .marked = renderer->marked,
+        .depth = renderer->depth,
+        .seen = renderer->seen,
         .lighting = renderer->lighting,
         .nearest = renderer->nearest,
     };
@@ -660,38 +741,81 @@ bool actors_render_cull(ActorsRenderer *renderer, MorkCore *core, const Camera *
     return true;
 }
 
+/* Whether the last cull left any actor that is drawn depth first, or for false, any drawn at once. */
+static bool any_submitted(const ActorsRenderer *renderer, bool depth_first)
+{
+    for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
+        for (uint32_t level = 0; level < renderer->level_count; level++) {
+            if (renderer->submitted[kind][level].rows != 0 && renderer->depth_first[kind][level] == depth_first) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/* The submitted actors that are drawn depth first, or those that are not, one instanced draw per kind and level, by
+   the pipeline and the uniforms applied. `views` are those the pipeline's stages take. */
+static void draw_submitted(const ActorsRenderer *renderer, bool depth_first, const sg_bindings *views)
+{
+    for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
+        for (uint32_t level = 0; level < renderer->level_count; level++) {
+            const MorkKindRange *range = &renderer->submitted[kind][level];
+            if (range->rows == 0 || renderer->depth_first[kind][level] != depth_first) {
+                continue;
+            }
+            /* No base instance below GL 4.2: the placements and the instances start at the range's first
+               by offset. */
+            sg_bindings bindings = *views;
+            bindings.vertex_buffers[0] = renderer->vertices[kind][level];
+            bindings.vertex_buffers[1] = renderer->placements;
+            bindings.vertex_buffers[2] = renderer->instances;
+            bindings.vertex_buffer_offsets[1] = (int)(range->first_row * sizeof(MorkPlacement));
+            bindings.vertex_buffer_offsets[2] = (int)(range->first_row * sizeof(ActorInstance));
+            bindings.index_buffer = renderer->indices[kind][level];
+            sg_apply_bindings(&bindings);
+            sg_draw(0, (int)renderer->index_counts[kind][level], (int)range->rows);
+        }
+    }
+}
+
 void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky,
                         const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
                         const BeamUniforms *beamed)
 {
     ActorUniforms uniforms = {};
     camera_view_projection(camera, aspect, uniforms.view_proj);
-    sg_apply_pipeline(renderer->actor_pipeline);
-    sg_apply_uniforms(0, &SG_RANGE(uniforms));
-    sg_apply_uniforms(LIGHTING_BLOCK, &SG_RANGE(renderer->lighting));
-    sg_apply_uniforms(SKY_BLOCK, &(sg_range){ sky, sizeof *sky });
-    sg_apply_uniforms(CARRIED_BLOCK, &(sg_range){ seen, sizeof *seen });
-    sg_apply_uniforms(BEAM_BLOCK, &(sg_range){ beamed, sizeof *beamed });
-    for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
-        for (uint32_t level = 0; level < renderer->level_count; level++) {
-            const MorkKindRange *range = &renderer->submitted[kind][level];
-            if (range->rows == 0) {
-                continue;
-            }
-            /* No base instance below GL 4.2: the placements and the instances start at the range's first
-               by offset. */
-            sg_apply_bindings(&(sg_bindings){
-                .vertex_buffers = { renderer->vertices[kind][level], renderer->placements, renderer->instances },
-                .vertex_buffer_offsets = {
-                    [1] = (int)(range->first_row * sizeof(MorkPlacement)),
-                    [2] = (int)(range->first_row * sizeof(ActorInstance)),
-                },
-                .index_buffer = renderer->indices[kind][level],
-                .views = { renderer->palette_view, carried->grids_view, beams->boxes_view, renderer->shades_view },
-                .samplers[0] = renderer->nearest,
-            });
-            sg_draw(0, (int)renderer->index_counts[kind][level], (int)range->rows);
+    const sg_bindings placed = {
+        .views[0] = renderer->palette_view,
+        .samplers[0] = renderer->nearest,
+    };
+    sg_bindings lit = placed;
+    lit.views[1] = carried->grids_view;
+    lit.views[2] = beams->boxes_view;
+    lit.views[3] = renderer->shades_view;
+    /* Those drawn at once go first, so that they hide what stands behind them from the light of the others too. */
+    for (int depth_first = 0; depth_first < 2; depth_first++) {
+        if (!any_submitted(renderer, depth_first != 0)) {
+            continue;
         }
+        if (depth_first != 0) {
+            const sg_pipeline before[] = { renderer->marked, renderer->depth };
+            for (size_t i = 0; i < sizeof before / sizeof *before; i++) {
+                /* The marks are a check run's alone. */
+                if (before[i].id != 0) {
+                    sg_apply_pipeline(before[i]);
+                    sg_apply_uniforms(0, &SG_RANGE(uniforms));
+                    draw_submitted(renderer, true, &placed);
+                }
+            }
+        }
+        sg_apply_pipeline(depth_first != 0 ? renderer->seen : renderer->at_once);
+        sg_apply_uniforms(0, &SG_RANGE(uniforms));
+        sg_apply_uniforms(LIGHTING_BLOCK, &SG_RANGE(renderer->lighting));
+        sg_apply_uniforms(SKY_BLOCK, &(sg_range){ sky, sizeof *sky });
+        sg_apply_uniforms(CARRIED_BLOCK, &(sg_range){ seen, sizeof *seen });
+        sg_apply_uniforms(BEAM_BLOCK, &(sg_range){ beamed, sizeof *beamed });
+        draw_submitted(renderer, depth_first != 0, &lit);
     }
 }
 
@@ -711,7 +835,9 @@ ActorsLoad actors_render_load(const ActorsRenderer *renderer)
             load.vertices += submitted * renderer->vertex_counts[kind][level];
             /* Three indices a triangle. */
             load.triangles += submitted * (renderer->index_counts[kind][level] / 3);
-            load.draws += submitted != 0;
+            if (submitted != 0) {
+                load.draws += renderer->depth_first[kind][level] ? 2 : 1;
+            }
         }
     }
     return load;

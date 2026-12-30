@@ -93,6 +93,8 @@ struct Window {
     reach: i32,
     /// None of them is `Unheld`.
     held: bool,
+    /// One of them is a raised column with a run, without which no corner has anything to rise to.
+    raised: bool,
 }
 
 /// A thread that derives a slope holds a window on its stack, a mesh worker's among them.
@@ -131,7 +133,7 @@ impl<G: Ground> Ramps<'_, G> {
     /// drawn longer than the longest.
     fn run(&self, cell: Voxel, above: Voxel) -> u8 {
         let run = match (cell.mode(), above.mode()) {
-            (RampMode::Off, _) | (RampMode::Default, RampMode::Off) => 0,
+            (RampMode::Off | RampMode::Faced(_), _) | (RampMode::Default, RampMode::Off | RampMode::Faced(_)) => 0,
             (RampMode::On(run), _) => run,
             (RampMode::Default, _) => self.table.blocks[usize::from(cell.block())].ramp_length,
         };
@@ -168,13 +170,14 @@ impl<G: Ground> Ramps<'_, G> {
 
     fn window(&self, ground: VoxelPos) -> Window {
         let reach = i32::from(self.longest);
-        let mut window = Window { columns: [[Column::Bare; SIDE]; SIDE], reach, held: true };
+        let mut window = Window { columns: [[Column::Bare; SIDE]; SIDE], reach, held: true, raised: false };
         for dz in -reach..=reach {
             for dx in -reach..=reach {
                 let column = self.classify(ground.x + dx, ground.y, ground.z + dz).unwrap_or(Column::Unheld);
                 let at = |d: i32| usize::try_from(d + reach).expect("an offset inside the window");
                 window.columns[at(dz)][at(dx)] = column;
                 window.held &= !matches!(column, Column::Unheld);
+                window.raised |= matches!(column, Column::Raised { run: 1.., .. });
             }
         }
         window
@@ -205,10 +208,16 @@ impl<G: Ground> Ramps<'_, G> {
         // Only a column nearer than the ground's run can bear on the corner. One of those not held
         // leaves the corner down, and as they are the same for every cell at the corner, so do all.
         let bearing = (2 * u32::from(ground)).pow(2);
-        for dz in -window.reach..=window.reach {
-            for dx in -window.reach..=window.reach {
-                let squared = gap(at[0], dx).pow(2) + gap(at[1], dz).pow(2);
-                match window.at([dx, dz]) {
+        let mut across = [0; SIDE];
+        let across = &mut across[..=2 * usize::from(self.longest)];
+        for (gap_x, dx) in across.iter_mut().zip(-window.reach..) {
+            *gap_x = gap(at[0], dx).pow(2);
+        }
+        for (row, dz) in window.columns.iter().zip(-window.reach..=window.reach) {
+            let gap_z = gap(at[1], dz).pow(2);
+            for (&column, &gap_x) in row.iter().zip(&*across) {
+                let squared = gap_x + gap_z;
+                match column {
                     Column::Unheld if squared < bearing => return 0,
                     Column::Unheld => {}
                     Column::Raised { run, block } if run > 0 => {
@@ -277,6 +286,9 @@ impl<G: Ground> Ramps<'_, G> {
 
     /// The slope the columns of `window` make over its middle cell, which is ground that eases.
     fn shape(&self, window: &Window) -> Option<Slope> {
+        if !window.raised {
+            return None;
+        }
         let corner = |u: i32, v: i32| self.rise_at(window, [2 * u, 2 * v]);
         let rises = [corner(0, 0), corner(0, 1), corner(1, 0), corner(1, 1)];
         if rises == [0; 4] {

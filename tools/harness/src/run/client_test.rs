@@ -9,6 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::identity;
 use crate::layout::{DATA_SUFFIX, Layout, PLAYER_SUFFIX, Variant, wine_command, wine_path};
 use crate::process::{DEFAULT_GRACE, Process, Supervisor, WaitOutcome, read_log};
 use crate::report::parse_frozen_memory;
@@ -16,7 +17,9 @@ use crate::run::guards::{
     ClientTiming, GUARD_MARGIN, ServerTiming, client_guard, no_join_client_guard, server_guard, server_span,
     ticks_span, visit_span, visit_waits,
 };
-use crate::server::{DataDir, Player, SEATED_TICKS, SERVER_START_TIMEOUT, Server, ServerOptions, Sessions};
+use crate::server::{
+    DataDir, Player, SEATED_TICKS, SERVER_START_TIMEOUT, Server, ServerOptions, Sessions, kept_address,
+};
 use crate::{Done, Exit};
 
 /// The waits of a headless client's whole visit: it joins, listens for its ticks, then leaves. A
@@ -183,6 +186,7 @@ impl Context<'_> {
     fn visit(
         &mut self,
         name: &str,
+        listen: &str,
         server_set: &str,
         client_set: &str,
         ticks: u64,
@@ -196,7 +200,7 @@ impl Context<'_> {
             ticks_span(ticks, server_content.server.tick_hz),
         );
         let s_guard = single_visit_server_guard(server_content.server, client_content.client, ticks);
-        let server = self.start_server(name, 1, &server_content.path, "127.0.0.1:0", s_guard)?;
+        let server = self.start_server(name, 1, &server_content.path, listen, s_guard)?;
         let addr = server.address().to_owned();
         let ticks_arg = ticks.to_string();
         let mut args = vec!["--ticks", ticks_arg.as_str()];
@@ -276,7 +280,8 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
 
     // 2. Clean visit (`test` server, `test-short-view-distance` client); its player trusts this
     // server for the changed-key scenario below.
-    let (trusted_addr, trusted_key, _) = ctx.visit("clean", "test", "test-short-view-distance", VISIT_TICKS, &[])?;
+    let (trusted_addr, trusted_key, _) =
+        ctx.visit("clean", &kept_address()?, "test", "test-short-view-distance", VISIT_TICKS, &[])?;
     if !is_non_empty_file(&ctx.player("clean").join("player.key")) {
         return Err(Exit::fail(format!("FAIL: no key in {}", ctx.player("clean").display())));
     }
@@ -287,6 +292,7 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
     // 3. Conditioned visit over a slow and lossy link (`test` server, `test-short-view-distance` client).
     ctx.visit(
         "conditioned",
+        "127.0.0.1:0",
         "test",
         "test-short-view-distance",
         VISIT_TICKS,
@@ -295,8 +301,14 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
 
     // 4. Hand past the kit is dropped once the player is in the world (`test` server,
     // `test-short-view-distance` client).
-    let (_, _, hand_log) =
-        ctx.visit("hand-past-the-kit", "test", "test-short-view-distance", VISIT_TICKS, &["--hand", "8"])?;
+    let (_, _, hand_log) = ctx.visit(
+        "hand-past-the-kit",
+        "127.0.0.1:0",
+        "test",
+        "test-short-view-distance",
+        VISIT_TICKS,
+        &["--hand", "8"],
+    )?;
     let hand_text = read_log(&hand_log);
     let dropped_hand = hand_text.lines().any(|line| {
         line.strip_prefix("walk: slot 8 is past this world's kit of ")
@@ -367,6 +379,12 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
     let fetched_server = ctx.start_server("fetched", 2, &fetched_server_set.path, "127.0.0.1:0", fetched_guard)?;
     let fetched_addr = fetched_server.address().to_owned();
     let fetched_log_path = fetched_server.log().to_owned();
+    // Both ends say the build they are: the name the build recorded beside them, which each shipped
+    // program reads for itself (`identity::BuildId`), so one that forgot would say it was never stamped.
+    let recorded = identity::built(&[&ctx.layout.client_identity(variant), &ctx.layout.server_identity(variant)])?;
+    let build = identity::name_of(&recorded).ok_or_else(|| Exit::fail("FAIL: the build's identity gives no name"))?;
+    let client_line = format!("client: build {build}, ");
+    let server_line = format!("server: build {build}, content 0x");
     for visit in ["first", "second"] {
         let log = ctx.run_dir.join(format!("client-fetched-{visit}.log"));
         let status = ctx.run_client_raw(
@@ -387,13 +405,13 @@ fn run_inner(variant: Variant, out: &mut dyn Write) -> Done {
         if !text.lines().any(|line| line.starts_with("visit-result OK")) {
             return Err(Exit::fail(format!("FAIL: the {visit} visit did not report OK:\n{text}")));
         }
-        let said_server = text.lines().any(|line| {
-            line.strip_prefix("server: build ")
-                .and_then(|rest| rest.rsplit_once(", content 0x"))
-                .is_some_and(|(_, hex)| is_hex16(hex))
-        });
-        if !said_server {
-            return Err(Exit::fail(format!("FAIL: the client did not say which server it joined:\n{text}")));
+        if !text.lines().any(|line| line.starts_with(&client_line)) {
+            return Err(Exit::fail(format!("FAIL: the client did not say it is build {build}:\n{text}")));
+        }
+        if !text.lines().any(|line| line.strip_prefix(&server_line).is_some_and(is_hex16)) {
+            return Err(Exit::fail(format!(
+                "FAIL: the client did not say it joined a server of build {build}:\n{text}"
+            )));
         }
         let held_content =
             text.lines().any(|line| line.strip_prefix("holding the server's content 0x").is_some_and(is_hex16));

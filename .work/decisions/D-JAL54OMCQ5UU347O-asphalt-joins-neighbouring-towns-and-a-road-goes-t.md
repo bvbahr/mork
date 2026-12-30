@@ -9,6 +9,7 @@ read_if:
 refs:
   - core/src/world/worldgen.rs#surface_height
   - core/src/world/worldgen/reader.rs#PointReader
+  - core/src/world/map/tunnel.rs#covers_mode
 ---
 
 # D-JAL54OMCQ5UU347O Asphalt joins neighbouring towns, and a road goes through a hill where its cut would be too deep
@@ -24,10 +25,13 @@ The owner, 2026-12-23 (sheet map-design):
 What follows from it:
 - A road cuts and fills up to a limit. Where the cut would be deeper it goes through the hill, whatever its kind. Where that will not do either it becomes a lesser kind of road, and where none holds there is no road.
 - A tunnel is cut from the depth field itself, with whole rock over and beside it in the ground as it ends up. It is refused where that does not hold.
+- That rock is asked for as a whole layer of the ground's cells round the room, from a little behind each mouth on, and not as a thickness. The heights at the lattice's nodes prove it.
 - A tunnel is alone in its rock. No other link's corridor and no place's reserve may reach it, and every link near by is checked for that.
 
 ## Why
 A tunnel keeps a slope that a deeper cut would also keep, without the scar. It has to be judged on the final ground, since roads and places change the land over it. Corridors and reserves follow from the places alone, so every chunk finds the same tunnel and needs no neighbour's finished road. That is worth the few roads it costs.
+
+A thickness failed as measured from the room's outline. The depth is nought there by its own formula, so rounding, or a bend drawn straight across a cell, leaves a thin film of air on the wrong side, and how thick it can get is seen and not bounded. Whole cells of rock need no such bound, and the ground is linear between the nodes, so nothing between them has to be looked at.
 
 ## Consequences
 - A main road is a wish and not a promise. Some break off, mostly where the land falls away and a bridge is wanted.

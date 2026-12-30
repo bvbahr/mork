@@ -11,9 +11,25 @@
 # `--ignored --exact frame_boundary::bench` the frame's boundary alone, `--ignored --exact
 # actors_pump::bench` the actors' pump alone over the actors trial's crowd, `--ignored --exact
 # actors_pump::counted` the same with the thread's cycles and instructions counted, `--ignored --exact
-# cone_query::bench` the flashlight's sim query alone over a fixed set of points, `--ignored
-# --exact herd_unfold::bench` the herd unfolding pass alone, and `--ignored --exact
-# heap::bench` the client's counting allocator. With `--ignored --exact scenario::world`,
+# cone_query::bench` the flashlight's sim query alone over a fixed set of points, `--ignored --exact
+# herd_unfold::bench` the herd unfolding pass alone, `--ignored --exact facet_sweep::bench` the
+# sweeps of a body's box on faceted ground, `--ignored --exact facet_step::bench` a body's whole
+# step on faceted ground beside today's, `--ignored --exact facet_step::loft::bench` the same on a
+# house whose roof is of slants, `--ignored --exact facet_step::rays::bench` a player's aim, a blow's
+# line and the look for a ladder there, `--ignored --exact heap::bench` the client's counting
+# allocator, `--ignored --exact far_turns::bench` the reduced tier's round of far zombies on faceted
+# ground, `--ignored --exact map_chunk::bench` one chunk of the map's faceted ground, well inside a
+# country, at borders of two, alike and not, at the edge of a place on rock and along a walk,
+# `--ignored --exact map_squares::bench` the world map's costliest squares built beside chunk generation,
+# `--ignored --exact square_table::bench`
+# the squares the server makes while eight join a world of 256 bodies, `--ignored --exact
+# driver_halts::bench` the ticks fast players' steps wait for chunks (MORK_DRIVER_CASE one case of
+# it), and `--ignored --exact siege_ground::bench`
+# the mobs' part of a tick with 256 hunters at walls, doors and banks on made faceted ground
+# (`siege_ground::gets_through`, the same with nothing put back, shows the packs get through;
+# MORK_SIEGE_SCENE has every pack of the bench at that one scene, and MORK_SIEGE_TREES=1 stands the
+# field in a wood). With `--ignored
+# --exact scenario::world`,
 # MORK_WORLD_ALONE names one group of its phases to run alone (world.rs's `ALONE`, including
 # `hordes`). When it measures, as budget.sh's budget_run_measures says by its name, it waits for a
 # quiet host first and is void (exit 3) by the void rule's limits (budget.sh's gate, budget_run_wait

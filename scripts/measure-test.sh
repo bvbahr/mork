@@ -603,6 +603,197 @@ gated() {
         "$here/scripts/gated" "$here" "$@"
 }
 
+# steps_at_once runs counted steps beside one another, each with its own arguments: each one's output whole and in the order
+# given, the time that passed counted and not the steps' sum, a failing step named wherever it stands
+# with its status the script's once all have been shown, and a signal leaving no process behind.
+# The first step waits for the other two to have spoken, and it is still shown first. The clock is a
+# file that each look at it moves on by a second: one look at the start, one as each step ends, one at
+# the end, so the steps last 1, 2 and 3 s, 6 together, while 4 s pass.
+steps=$work/steps
+mkdir "$steps"
+mkfifo "$steps/second" "$steps/third" "$steps/alive" "$steps/never" "$steps/ready"
+cat > "$steps/a" << EOF
+#!$BASH
+read -r _ < '$steps/second'
+read -r _ < '$steps/third'
+[ \$# -eq 1 ] && echo "\$1"
+exit \${FIRST:-0}
+EOF
+# The second says so only where it can take an INT itself, as a step run alone can.
+cat > "$steps/b" << EOF
+#!$BASH
+'$BASH' -c 'trap "exit 0" INT; kill -INT \$\$; exit 1' && echo "second says"
+echo > '$steps/second'
+exit \${SECOND:-0}
+EOF
+cat > "$steps/c" << EOF
+#!$BASH
+[ \$# -eq 2 ] && echo "\$1 \$2"
+echo > '$steps/third'
+exit \${THIRD:-0}
+EOF
+# A step that stays, with a background job of its own that ignores INT and one whose parent is gone,
+# which only its group still names: they hold the fifo alive open, which
+# therefore reads as ended once none of them is left. The line on ready is written by that process
+# itself: a signal to a shell between its fork and its exec can be lost, so the cases signal only once
+# it runs. They stay five minutes, longer than any case here waits, so that nothing stays for good
+# where this script is killed outright.
+cat > "$steps/held" << EOF
+#!$BASH
+exec 8> '$steps/alive'
+echo "held says"
+(timeout --foreground 300 cat '$steps/never' &)
+echo | timeout --foreground 300 cat - '$steps/never' > '$steps/ready' &
+wait
+EOF
+# A step that ends and leaves a background job, and one that ends once a held step runs.
+cat > "$steps/leaves" << EOF
+#!$BASH
+exec 8> '$steps/alive'
+(cat '$steps/never' &)
+exit 3
+EOF
+cat > "$steps/after" << EOF
+#!$BASH
+read -r _ < '$steps/ready'
+EOF
+chmod +x "$steps/a" "$steps/b" "$steps/c" "$steps/held" "$steps/leaves" "$steps/after"
+# What the shells below run: a script of their own with env.sh and budget.sh, as gated's.
+# shellcheck disable=SC2016 # those shells expand it
+stepped='. "$1/scripts/env.sh"; . "$here/scripts/budget.sh"; script=$2; shift 2; eval "$script"'
+# three [<step>=<status>]...: the three steps, each ending with the status given for it.
+three() {
+    echo 0 > "$steps/clock"
+    status=0
+    # shellcheck disable=SC2016 # that shell expands the script
+    env "$@" MORK_RUN_DIR="$steps/run" bash -euc "$stepped" "$here/scripts/stepped" "$here" '
+        clock=$1/clock
+        date() { local now; now=$(< "$clock"); echo $((now + 1)) > "$clock"; echo "$now"; }
+        if [ -n "${FORGETS:-}" ]; then
+            wait() {
+                [ "$1" = -n ] || { builtin wait "$@"; return; }
+                unset "$3"
+                echo "wait: $4: no such job" >&2
+                return 127
+            }
+        fi
+        steps_at_once first "$1/a" "first says" -- second "$1/b" -- third "$1/c" third says
+        echo "went on, $budget_spent s spent"' "$steps" > "$work/out" 2>&1 || status=$?
+}
+want='--- first
+first says
+--- first: N s
+--- second
+second says
+--- second: N s
+--- third
+third says
+--- third: N s
+--- the 3 steps above ran at once: 4 s
+went on, 4 s spent'
+# As it is, and where the shell has forgotten each step that ended before it is waited for, as bash 5.2.21
+# (Ubuntu 24.04, CI's runner) does and 5.2.37 does not: its `wait -n` knows none of their numbers.
+for forgets in "" yes; do
+    three FORGETS=$forgets
+    lasted=$(sed -nE 's/^--- (first|second|third): ([0-9]+) s$/\2/p' "$work/out" | sort | xargs)
+    [ "$status" -eq 0 ] && [ "$(sed -E 's/^(--- (first|second|third): )[0-9]+ s$/\1N s/' "$work/out")" = "$want" ] \
+        && [ "$lasted" = "1 2 3" ] \
+        || { echo "measure-test: three steps at once${forgets:+, forgotten as they end,} exited $status and said:" >&2; cat "$work/out" >&2; failed=1; }
+done
+# three_failed <status wanted> <step named> <step>=<status>...
+three_failed() {
+    local wanted=$1 named=$2
+    shift 2
+    three "$@"
+    if [ "$status" -ne "$wanted" ] || ! grep -q "^--- $named: failed with status $wanted after " "$work/out" \
+        || [ "$(grep -c ' says$' "$work/out")" -ne 3 ] || grep -q '^went on' "$work/out"; then
+        echo "measure-test: steps at once with $* exited $status, not $wanted, and said:" >&2
+        cat "$work/out" >&2
+        failed=1
+    fi
+}
+three_failed 3 first FIRST=3
+three_failed 4 second SECOND=4
+three_failed 5 third THIRD=5
+three_failed 4 second SECOND=4 THIRD=5
+three_failed 4 second SECOND=4 THIRD=5 FORGETS=yes
+# steps_gone <what>: nothing of the steps runs any more, of which each held alive open. A guard
+# against a hang: where one still does, the read of alive would not end.
+steps_gone() {
+    timeout 60 cat <&6 > /dev/null || {
+        echo "measure-test: $1 left a step's process running" >&2
+        pkill -f "$steps/" || true
+        failed=1
+    }
+    exec 6<&-
+}
+# held <signal> <group|shell> <status wanted>: the signal, trapped as test.sh traps it, ends three
+# steps that stay, sent to the whole process group as Ctrl-C does or to the shell alone, shows what
+# each had said and leaves nothing of them.
+held() {
+    local runner target
+    # shellcheck disable=SC2016 # that shell expands the script
+    MORK_RUN_DIR="$steps/run" env --default-signal=INT setsid bash -euc "$stepped" "$here/scripts/stepped" "$here" '
+        trap "steps_end; exit 130" INT
+        trap "steps_end; exit 143" TERM
+        steps_at_once first "$1/held" -- second "$1/held" -- third "$1/held"' "$steps" > "$work/out" 2>&1 &
+    runner=$!
+    stop_on_exit "$runner"
+    # Opened for writing too until the steps are up, so that no open here waits for a step.
+    exec 7<> "$steps/alive"
+    exec 6< "$steps/alive"
+    exec 5<> "$steps/ready"
+    for _ in 1 2 3; do
+        read -r -t 60 _ <&5 || { echo "measure-test: a step that stays did not come up" >&2; failed=1; break; }
+    done
+    exec 5>&- 7>&-
+    target=$runner
+    [ "$2" != group ] || target=-$runner
+    kill -s "$1" -- "$target"
+    status=0
+    wait "$runner" || status=$?
+    steps_gone "$1 to the $2"
+    [ "$status" -eq "$3" ] && [ "$(grep -c '^held says$' "$work/out")" -eq 3 ] \
+        || { echo "measure-test: steps at once ended by $1 to the $2 exited $status, not $3, and said:" >&2; cat "$work/out" >&2; failed=1; }
+}
+held INT group 130
+held TERM shell 143
+# stranded <what> <status wanted> <where its output goes> <script>: steps that would be left running
+# without any signal to their groups, or by one that comes before a step is noted, are ended too.
+stranded() {
+    exec 7<> "$steps/alive"
+    exec 6< "$steps/alive"
+    status=0
+    MORK_RUN_DIR="$steps/run" timeout 60 bash -euc "$stepped" "$here/scripts/stepped" "$here" "$4" "$steps" \
+        > "$3" 2> "$work/err" 6<&- 7>&- || status=$?
+    exec 7>&-
+    steps_gone "$1"
+    [ "$status" -eq "$2" ] || { echo "measure-test: $1 exited $status, not $2, and said:" >&2; cat "$work/err" >&2; failed=1; }
+}
+# shellcheck disable=SC2016 # that shell expands the scripts
+{
+    stranded "a step that ended before its background job" 3 "$work/out" 'steps_at_once first "$1/leaves"'
+    stranded "a step shown where nothing can be written" 1 /dev/full '
+        ended=$1/ended
+        trap "steps_end; : > \"\$ended\"" EXIT
+        steps_at_once first "$1/after" -- second "$1/held"'
+    if [ ! -e "$steps/ended" ] || compgen -G "$steps/run/steps.*" > /dev/null; then
+        echo "measure-test: steps whose output nothing takes were not ended to the end" >&2
+        failed=1
+    fi
+    stranded "a signal before a step was noted" 143 "$work/out" '
+        ready=$1/ready
+        trap "steps_end; exit 143" TERM
+        before_noting() {
+            [ "$1" = "steps_pids+=(\$!)" ] || return 0
+            read -r _ < "$ready"
+            kill -TERM $$
+        }
+        set -T
+        trap "before_noting \"\$BASH_COMMAND\"" DEBUG
+        steps_at_once first "$1/held"'
+}
+
 # A run waits for a quiet host only when it measures (budget_run_wait asks budget_run_measures): on a
 # governor other than performance and a limit every share exceeds, waited for not at all and with no
 # lock held, a measurement is void, a frame run or a shot on a real display among them, while evidence
@@ -847,9 +1038,12 @@ fi
 # MORK_HARNESS skips: one deploy runs both stand-ins that way, and env.sh's `harness` is asked once
 # without it. Each builds nothing outside the build folder, so nothing is written under this checkout's
 # target/ (L-OWVC7D42TOTTMAQK), whether or not a stray one from before is there: a file in it newer
-# than the marker made before them fails; a warm cargo run costs a fraction of a second a call.
+# than the marker made before them fails; a warm cargo run costs a fraction of a second a call. Cargo
+# may put another build of the harness at its own path for it, so the one the suite's steps run
+# meanwhile, MORK_HARNESS, lies elsewhere and stays the same file.
 built_since=$work/before-cargo
 touch "$built_since"
+steps_harness=$(stat -c %i "${MORK_HARNESS:-$built_since}")
 MORK_HARNESS='' deployed_with 0 "a deploy whose harness runs through cargo" whole 0 status run/client-test.log provenance
 named=$(MORK_HARNESS='' harness stamp part "$template/provenance" name) || named="the harness failed"
 [ "$named" = deploy-test ] \
@@ -857,6 +1051,8 @@ named=$(MORK_HARNESS='' harness stamp part "$template/provenance" name) || named
 written=$(find "$here/target" -newer "$built_since" -print -quit 2> /dev/null || true)
 [ -z "$written" ] \
     || { echo "measure-test: the harness through cargo built in $here/target ($written), outside the build" >&2; failed=1; }
+[ "$(stat -c %i "${MORK_HARNESS:-$built_since}")" = "$steps_harness" ] \
+    || { echo "measure-test: the harness through cargo replaced $MORK_HARNESS, which the suite's steps run" >&2; failed=1; }
 
 # suite-measure.sh, from a stand-in checkout of its own, pushes its commit to a checkout in the
 # stand-in target's home and runs the suite there in a login shell, whose ~/.profile puts a stand-in

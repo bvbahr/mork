@@ -1,66 +1,87 @@
-# Design: the trial of the look's light
+# Design: the trial of the game's light
 
-This is the design of a trial that is not merged. It draws the whole light with real values and answers two things: does it fit the budgets, and what does the owner say to the haze and the depth of the shade. What lands afterwards is thought out in CARRIED.md and gets a design and a review of its own, step by step.
+The trial draws the whole light with real values and is not merged. It answers: does it look like the study, does it fit the time, and can one still see enough. PLAN.md has formulas and tests, CARRIED.md what lands later.
 
-*Measured* figures come from the unit named beside them, on the reference machine. All others are *reckoned*. This unit has measured nothing yet.
+*Measured* is GPU p99 on the reference machine. "The study" is task/look-study. Lines are those of 435599294.
 
-"The study" is task/look-study. The trial can switch between the study's values and the proposed ones below, since the owner compares them. All bounds here are for the proposed ones.
+## The rule
+Everything drawn in the world gets its colour in this order:
 
-## Shade
-**Where it goes.** The light at a place stays as it is: the level through the night's curve, times the light's hue. Shade is a separate share for each linear channel, in the place of today's face share. The albedo is known by then, with its cracks drawn on it, and not lit yet.
+1. **Its own colour**, with finish, dirt, cracks and wounds already on it.
+2. **times corner darkening**, where it has any, as today.
+3. **times shade**, a share for each of red, green and blue. New, in place of today's single share.
+4. **times the light at the place**: the sim's level through the night's curve, then the light's hue. Not touched.
+5. **then haze**, by distance.
+6. **then the tone curve**, once, for the finished picture.
 
-**In the open** it is a mix of a lower and an upper sky light by how far the face looks up, plus the sun's or moon's light by how far the face looks at it. **Without sky** it is content's fixed share for each of the six directions, and a normal between them gets the mix that slopes get today. **Between the two** it goes by how much of the sky's light reaches the place, before the hour is laid on it: nothing up to half of the most there can be, then in a straight line to the whole. A torch does not change that, so a lit room gets no sun.
+**Shade** depends on two things only: where the surface looks, and how open the place is to the sky.
+- *In the open:* a mix of a lower and an upper sky light, by how far the surface looks up, plus the sun's or moon's light times how squarely it looks at it.
+- *Without sky:* content's fixed shares for the six directions, mixed for a slanted surface as today (`terrain.c:222`). The underside's .5 is raised to the floor below.
+- *Between:* by the sky light that reaches the place, before the hour is laid on it. Up to half of the most there is, it counts as without sky; from there it goes in a straight line to open. A lamp doesn't change this, so a lit room gets no sun.
 
-**Terrain** picks a ready shade by the face's number, which it has. It needs no further value across the stage. **Slopes** keep the share from the vertex stage. **Actors** work the same out from their own normal, and lose their fixed sun, which shines in caves today.
+**The floor.** No channel of shade is under F = 0.75^2.2, which is three quarters of the brightness on the screen. Corner darkening comes on top: the darkest case of both is then .57 of the brightness; today it is .56, on undersides (*worked out*).
 
-**The floor.** Shade by facing keeps at least 0.75 to the power 2.2 on each linear channel, which is three quarters of the brightness on the screen. It holds with and without sky, for terrain, slopes and actors. It is a bound on facing alone: the darkening in corners comes on top, as today. Each light level reads as an equal step (D-POPK6KKQKG2YHS3Z). So moonlit ground at level 4 reads as 3 at its darkest, still over the 2 of a sheltered place. By day the darkest face reads as 11.2 of 15. A zombie would see about 9.5 m at that level and sees 12, so the picture misleads by about a fifth.
+**The night's ceiling.** Upper sky light and moon together are at most 1 on each channel, so no surface looks better lit than a zombie finds it.
 
-**The night's ceiling.** The lower and the upper sky light, each with the moon added, come to at most the full share on each channel. No face then looks better lit than a zombie finds it.
+## Where it goes in each shader
+One GLSL text in `sky.h` holds shade and haze. The processor works out one block of numbers a frame.
 
-**What changes for the player,** as the share of brightness left on the screen:
-
-| | Today | Proposed |
+| Drawn | Today | With the light |
 |---|---|---|
-| Room lit by a torch, terrain: walls | .82 and .90 | the same |
-| Room lit by a torch, terrain: underside | .73 | .75 |
-| Room lit by a torch, actor: from above | 1.05 | 1 |
-| Room lit by a torch, actor: sides, by where they look | .56 to .91 | .82 to .90 |
-| Room lit by a torch, actor: underside | .46 | .75 |
+| Blocks, dug and cut faces, coarse faces | one of six shares by facing (`terrain.c:730`) | one of six ready entries: shade in the open, and the share without sky |
+| Slopes of slanted blocks | half up, half downhill (`:735`). Their spare bits hold which voxels light them (`:175`, `:218`) | one of four more ready entries, each for the slope's true direction. The bits stay as they are |
+| Natural facets, and slopes inside a voxel | one share, worked out per triangle in the vertex stage and packed over the facing in `v_face` (`:224`, `:335`) | the same place holds four numbers of 7 bits: three for the open, one for no sky |
+| Figures | a sun of their own, which also shines in caves, per pixel (`actors_render.c:93`) | the whole shade per corner. `v_shade` takes the place of `v_normal` |
+| Trees and rocks, with cracks and aim line | the same formula again, always open (`plants_render.c:70`) | the same as figures, always open |
+| Slates and trim (not built yet) | task/roof-shape plans four bits of shade | the shade of their own triangle, by the facets' way. Those four bits are for tone only |
 
-An actor in a cave gets flatter and easier to see. In the study's warm day a wall away from the sun keeps .60 and an underside .53. Here they keep .75 or more.
+- **No varying is added.** One costs about 0.5 ms (L-Q3SNOLQFDSZW5XB5).
+- **Packing keeps floor and ceiling.** The 7 bits stand for F + (1 − F) · n / 56: 0 is F, 56 is exactly 1, and 127 is 1.59, over the brightest shade there is (1.545). Rounding to the nearest can't cross F or 1, and is off by at most .003 on the screen (*worked out*). The ready entries are rounded the same way, so a block and a facet that look the same way are equal. Figures and trees aren't rounded and may differ by that .003.
+- **On figures and trees** a value mixed between corners that keep the floor keeps it too. Trees have flat normals (`tools/plants/modelling.mjs:2`), so shade per corner looks the same there.
+- **Cracks, finish and wounds** change only the own colour. The mark on the aimed block is blended over the terrain (`window_main.c:880`) and gets only the tone curve.
 
-## Sun and moon
-The trial gives the sun a height at hours of the day, with straight lines between: 10° under the horizon at 5:00, 15° over it at 7:00, 50° at 12:30, 15° at 18:00, 10° under it at 20:30 and 50° under it at midnight. It goes round by 15° an hour, with the study's warm bearing of 162° at 12:30. The moon stands opposite. Each one's strength grows from nothing at the horizon to the whole at 5°, so there is one light at a time and no jump. The clock is today's (D-GYSU6IRHWRKW2AAF).
+## Never darker than the sim
+**What the light check judges stays as it is:** step 4 alone. `light_check.h:78` writes out the light a pixel was drawn with, before `fade`, and shade is multiplied to the colour, not to that. Both builds' lights are compared pixel by pixel, since equal counts can hide a new fault, and which pixels fail is compared by itself.
 
-A look for high sun counts wholly from 35° up, one for low sun at 10° and the night's from 5° under the horizon down, with straight lines between. The hue of a mix is scaled back to full value, as today.
+**What the check doesn't see:**
+- *Shade* gets a signal of its own in the trial: a check run counts pixels under the floor, coarse faces too. A second test works the shade out again from the direction, at the corners for figures and trees, since half a sun would pass the first.
+- *Haze* is distance and outside the rule (D-UHPLHWSKSBGO7K5L).
+- *Tone* changes nothing up to moonlit white. Above it, it takes up to 4.9 % of the brightness, and up to a fifth of one channel of a strong colour. No decision allows that yet (question 6).
 
-## Sky and haze
-**One function** gives the colour in a direction. A low colour goes over into an upper one along a smooth step from the horizon to seven tenths of the way up, so it begins without a slope and leaves no line there, which the study's did. A glow is mixed in by the square of how far the direction turns to the sun, and fades with height. The haze is the same function at the horizon. The processor mixes day and night into one set of colours first. The study worked out both for each pixel.
+**Trees get a mark of their own** (P7). They say "figure" today (`plants_render.c:73`) and write no row or bone (`:292`), so they are judged by whichever figure was drawn there before (`check.rs:629`), and a broken flashlight on trees slips through. The mark goes into both builds first. A crown where no land is held is judged by the open sky, carried light and beam at its point (PLAN.md, step 2).
 
-**Clouds and stars** are the study's, without the clouds' third layer. Stars are only worked out while the night's look counts. **Holes:** the study's hazed hills cut holes in the clouds. Here, over the last stretch before the view's edge, a hill above the clouds' lower limit takes the clouds too.
+## The dark strip beside walls (B-X5YOHU53PHIWSSTY)
+**Not mended here, but before houses and light go to main.** A natural facet is up to four voxels wide and has light at its corners only (`facets.rs:312`). Between them it is drawn up to 0.75 of a level too dark. The fault is in the light at a place, which this unit doesn't touch.
+- The light makes the strip a little plainer: at noon, flat neutral ground loses .7 % more of the screen's brightness, on top of 5 % (*worked out*).
+- The check fails in any yard until it is mended. In the trial the same pixels must fail in both builds.
+- *Recommended:* a unit of its own that splits only the facets concerned.
 
-**What haze may do** (D-UHPLHWSKSBGO7K5L) stays, and only the colour changes. It is as bright as the sky's light at the place, and becomes the full sky only over the last stretch and where sky reaches. So a lit tunnel does not turn pale and the dark stays black.
+**Shade where things meet the ground** (B-OWPXBYD46VLIJD76, first step) isn't in the trial. Natural ground has no corner darkening (`terrain.c:210`), and its corners lie up to 2 m apart. Mending the strip adds none beside a tree or an evenly lit wall, so this is a later step (PLAN.md, part C). The owner named these shadows, so the look waits for it.
 
-**How much of a surface is left** is the fog's share times the air's. The fog goes in a straight line from its beginning to the view's edge at 128 m. For the air, take the distance beyond its beginning, and nothing before it; divide by the thickness; raise to the power. The share is the exponential of minus that.
+## Sun, moon and sky
+**Heights,** straight lines between: −10° at 5:00, 15° at 7:00, 50° at 12:30, 15° at 18:00, −10° at 20:30, −50° at midnight. The bearing is the study's 162° at 12:30 (x its cosine, z its sine) and moves 15° an hour. The moon stands opposite. Each grows from nothing at the horizon to its whole at 5° up, so there is one at a time and no jump. The sun sets at 19:30.
 
-| Metres | 4.8 | 12 | 24 | 48 | 64 | 80 | 96 | 112 |
-|---|---|---|---|---|---|---|---|---|
-| Today, fog from 80 m | 1 | 1 | 1 | 1 | 1 | 1 | .67 | .33 |
-| Study, warm, fog from 80 m | 1 | .98 | .91 | .76 | .67 | .58 | .33 | .14 |
-| Study, cold, fog from 80 m | .99 | .93 | .80 | .58 | .46 | .36 | .18 | .07 |
-| Proposed, warm, fog from 96 m | 1 | .99 | .96 | .89 | .84 | .79 | .75 | .35 |
-| Proposed, halfway, fog from 96 m | 1 | .98 | .94 | .85 | .79 | .73 | .68 | .31 |
-| Proposed, cold, fog from 96 m | 1 | .97 | .91 | .80 | .72 | .65 | .59 | .26 |
+Looks go in straight lines too: high sun from 35° up, low sun at 10°, night from −5° down.
 
-These hold by day and by night. They hold in the measured and the shipped view alike, because the trial begins the fog at three quarters of the view in both. A zombie is about 10 pixels tall at 96 m, and what is left there cuts both ways. In slice/hordes' design a new zombie turns up from one frame to the next just past 96 m, and the fog softens that. More haze hides it better, and hides a horde that is there from a player who looks for one.
+**The sky** is one triangle drawn after the terrain, so only pixels that show sky pay. Today it is the clear colour (`window_main.c:869`). A low colour goes smoothly into an upper one from the horizon to seven tenths of the way up. A glow is added toward the sun by the square of the turn, and fades with height. Clouds have two of the study's three layers, stars cost nothing by day.
 
-## Tone curve
-It is arithmetic in the draw that scales the world to the window. The HUD is drawn after it and does not change. The mark on the aimed block does. Contrast works on a pixel's brightness, and the colour is scaled with it; saturation and tint come after.
+**Haze** takes the horizon's colour in the direction of the look, as bright as the place's own sky light, before the hour. A place no light reaches is black, and a lit place without sky light fades to black. Elsewhere the haze becomes, over the fog's last stretch, the colour of the sky right behind it, gradient and glow included, but without clouds.
 
-It changes nothing up to the brightness of a white surface at the night's level, which follows from that level and the light curve's exponent and is 0.267 at today's values. It is at its full strength 0.18 above that. It may take at most a twentieth of a pixel's brightness, whatever its colour. The study's darkened corners are left out. The trial's shots go through the curve before they are saved, or the owner would judge a picture that no player sees.
+**A flaw to show the owner:** a hill at the view's edge that reaches higher than the clouds' lower limit shows as a cloudless patch. The study had it too; to mend it, three shaders would have to draw clouds. Below that limit there must be no edge.
 
-## The proposed values
-Colours of light are linear, red, green, blue. F is the floor, 0.75 to the power 2.2, and is never written rounded. The study's sky lights are scaled up whole until their lowest channel is F, so their tint stays. Halfway is the mean of the other two throughout, thickness and power of the haze excepted.
+What is left of a surface is the fog's share times exp(−((d − from) / thickness)^power), nothing taken before `from`. The fog begins at three quarters of the view, not at five eighths.
+
+| Metres | 12 | 24 | 48 | 80 | 96 | 112 |
+|---|---|---|---|---|---|---|
+| Today | 1 | 1 | 1 | 1 | .67 | .33 |
+| Study, warm | .98 | .91 | .76 | .58 | .33 | .14 |
+| Proposed, warm | .99 | .96 | .89 | .79 | .75 | .35 |
+| Proposed, cold | .97 | .91 | .80 | .65 | .59 | .26 |
+
+**The tone curve** is arithmetic in the draw that scales the world to the window (`world_target.c:17`), so it needs no pass of its own and leaves the HUD alone. Contrast, saturation and tint all fade in together: none of them up to moonlit white, whole .18 above. That is .267 as shipped, and never less. The formula is in PLAN.md, step 7. Shots show the world before that draw (`window_main.c:913`, `:1100`), so for them the trial draws it once more into a picture of its own, without the HUD.
+
+## Values
+Linear light, red, green, blue. F is never written rounded. The study's sky lights are scaled up until the lowest channel is F. Halfway is the mean, but for the air.
 
 | | Warm | Cold |
 |---|---|---|
@@ -69,66 +90,64 @@ Colours of light are linear, red, green, blue. F is the floor, 0.75 to the power
 | Sun, high | .950, .652, .402 | .590, .646, .697 |
 | Sun, low | .950, .500, .220 | .590, .580, .560 |
 | Sky by day: low, upper, glow | b2aa9a, 6d8598, e8c896 | 9fa7ad, 858f98, c4cacd |
-| Glow's strength, high and low sun | .75, .90 | .35, .50 |
+| Glow, high and low sun | .75, .90 | .35, .50 |
 | Clouds: light, dark, amount, lower limit | e6d2ae, 8b9092, .60, .12 | b4bbc0, 79838c, .80, .10 |
-| Upper sky light, night | .65 on each | .75 on each |
-| Moon | .35 on each | .25 on each |
-| Air: beginning, thickness, power | 6 m, 240 m, 1.25 | 4 m, 160 m, 1.15 |
+| Upper sky light and moon, night | .65 and .35 | .75 and .25 |
+| Air: from, thickness, power | 6 m, 240 m, 1.25 | 4 m, 160 m, 1.15 |
 | Saturation, tint | .80, fffaf2 | .72, f4faff |
 
-Halfway's air has 5 m, 200 m and 1.2. For all states: the lower sky light at night is F on each channel, the light's hue is today's by day and by night, contrast is .40, and the tint is scaled by 1.02. The night's low sky is today's 0a0d12, its upper one the study's. The study's night horizon is about as bright as moonlit ground, and a zombie in front of it would be lost.
+Halfway's air is 5 m, 200 m, 1.2. For all: lower sky light at night F, contrast .40, tint × 1.02, the light's hue as today, the night's low sky today's 0a0d12 and its upper one the study's 090c14.
 
-Sun, low, is new: the study has no picture of a low or a very high sun.
+**Either palette works.** Shade's bounds don't depend on the colour. Warm, at 12:00, before haze and tone, a neutral surface comes out on the screen at 1.08 of its own brightness when it is flat ground, 1.02 as a wall facing −x, .80 as one facing away (*worked out*; red, green and blue weighted .2126, .7152, .0722). Walls today are at .82 or .90. So today's colours may come out too pale. Until the owner has chosen, the trial shows two palettes.
 
-## Scenes and limits
-From D-CBCY4M2MH23FPM7A, GPU p99. Terrain and sky get one span around both, with a timer for each beside it.
-
-| Scene (run) | Terrain and sky 7 ms | Actors 4 ms | UI and post 1 ms | Whole frame 14 ms |
+## Cost against room
+| p99, ms | Terrain, of 7 | Free | Frame, of 14 | Free |
 |---|---|---|---|---|
-| Standing (`frame`) | held | held | held | held |
-| Standing, window of 1080 lines | reported | reported | held | held |
-| Walking (`frame-walk`) | held | held | held | held |
-| Mostly sky (the trial adds it) | held | | held | held |
-| Wall of cracks (`frame-cracks-wall`) | held | | held | held |
-| Cracks far apart (`frame-cracks-scattered`) | held | | held | held |
-| Carried light at night (`frame-beam-night`) | held | held | held | held |
-| Crowd by day (`crowd-d256`) | held | held | held | held |
-| Crowd by night (`crowd-d256-night`) | held | held | held | held |
-| Crowd by night, near and lit (`crowd-d256-night-near-lit`) | held | held | held | held |
-| Shipped view, standing and with the crowd by night | reported | reported | reported | reported |
+| Street by day | 3.65 | 3.35 | 5.23 | 8.77 |
+| **Street at night, flashlight** | 5.63 | **1.37** | 7.23 | 6.77 |
+| Street, walking | 4.16 | 2.84 | 5.82 | 8.18 |
+| Wood by day, with trees | 3.6 | 3.4 | 5.0 | 9.0 |
+| **Wood at night, flashlight, with trees** | 6.4 | **.6** | 7.8 | 6.2 |
 
-The window of 1080 lines is held because the UI is drawn at the screen's own resolution, and the curve is paid by those pixels too.
+*Measured:* streets at 06b585c8e by task/roof-shape, one run each. Wood at 3514cd60d, one span for both, by night the worst of five. Three warnings:
+- **The window has 2.5 ms** in a window of 1920×1080 (the owner, 2026-12-29; it was 1). It takes 2.14 there in the street, so tone has about 0.36.
+- **Streets differ.** The town's earlier place took 6.46 and 6.56 at night.
+- Slates, trim and far slopes are in neither.
 
-**When a limit is kept.** Five valid visits of the new build, in turn with the old one's. A limit is kept if every visit is within it, else it is broken. If the old build breaks the same limit in the same round, that goes to the owner with both figures. What a part costs is reported as the median difference of the pairs with its range, and decides nothing.
+| Part | Counts to | *Guess*, ms |
+|---|---|---|
+| Shade | terrain | 0.1 to 0.2 |
+| Haze | terrain | 0.1 to 0.2 |
+| Sky | terrain | 0.3 in a street, 0.8 when mostly sky |
+| Tone | the window's pass, of 2.5 | 0.2 to 0.4 in a window of 1080 lines |
+| Shade on figures and trees | their own | about 0: from pixels to corners |
+| Haze on trees; on figures | their own | 0.1 to 0.2 in the wood; 0.2 to 0.4 in a horde at arm's length |
 
-**Cracks and this light are in one shader and add up.** Of terrain's 7 ms the wall of cracks takes 3.7 and the cracks far apart 4.3 (*measured*, one to three runs each, slice/bashing). The standing scene takes 4.6 without a crack (*measured*). So the light has about 2.4 ms in the dearest of them, and the cracks are no longer what decides. The build with cracks also holds a texture of 3 MB, on one of the fragment stage's texture units.
+**The mark: at most 0.7 ms more for terrain and sky together, in every view.** It is an aim: the town's earlier place would go over 7. The horde at arm's length is over its 4 ms already (B-P7NVUMM65PAO6QLC), so there the light may add nothing to figures. If haze does, it is worked out by the figure and not by the pixel.
 
-**The near, lit crowd is the tightest frame.** On ground of 0.5 m steps, and with the one saving the horde keeps, it takes 4.71 to 4.74 ms of the actors' 4 with their upload counted, terrain 6.52 to 6.59 of 7, and 12.4 to 12.5 of the frame's 14 (*measured*, five runs, task/rough-crowd). Until now most of that scene's crowd hung over a valley without a floor, so its older figures (about 3.6) flatter and are not to be planned with. So three limits bind there, and the frame's is the loosest:
-- Terrain and sky have about 0.4 ms left of their 7. This is the least room the light has in any held scene, where the cracks leave 2.4.
-- The actors are over their 4 before any of this light is in them. What the light adds to an actor's pixel comes on top, so on actors the shade and the haze's colour are worked out for each corner of the mesh, not for each pixel, unless the trial shows that the pixel's cost is nothing.
-- The whole frame has 1.5 ms left.
+**Dropped first,** if the mark or a limit is missed: the clouds' second layer; the glow in the haze, short of that last stretch; for the window's part, saturation and tint. Anything more goes only on the owner's word.
 
-**The actors' limit stays 4 ms, and the beam's shadows on zombies get rougher for it** (the owner, 2026-12-24, asked by the horde). The horde brings the scene under 4 ms by testing the beam against walls once for each limb of a zombie (the owner, 2026-12-25). In its trial the actors then took 3.37 to 3.40 ms with one lamp and 3.82 to 3.92 with eight (*measured*, p99, task/rough-crowd), with the old zombie's bones. What that leaves, about 0.6 and 0.1 ms, is all that this light and the new zombie's mesh may add on actors in that scene, so the light's share there is cut before anything of the crowd's. The share of the beam that reaches a zombie comes as a number of its own, and the shade by facing is laid on it like on any other light. The scene stands on stepped ground, so the old build of a pair must stand there too: the trial starts from a main that has both the stepped scene and the rougher shadows.
+## The backdrop of hills (B-3VLDGTE35C5JTYEF)
+**After the trial, not in it.** The study's farmyard gets its depth from it. Ground fades wholly into the sky's colour at 128 m, so hills behind it would stand on a pale band. How they meet depends on the haze the owner picks.
 
-**The shipped view** takes 6.72 ms for terrain already (*measured*) and will go over 7. What a player there loses is room for cracks, a crowd and lights at once. They can choose a nearer view.
+## The trial
+**What is compared.** Two builds from one pinned commit: without the light and with it. The pin is PLAN.md's part A, with the finished house and the colours if they are in by then. If it moves, everything is taken anew. All else is the same in both.
 
-## Night
-**Played.** The owner plays the same night on the pinned build and on the trial's: same set, same hour, zombies at the same places. The distances are 4.8 m (a zombie sees them from there by moonlight), 12 m (from there in full light), 24, 48 and 96 m (where a horde should first be noticed). They say whether they find them in time, without a light and with one.
+**A switch for each part:** palette, shade, sky, clouds, haze, tone, and the state. Shaders are built without the parts that are off, so each part's time shows. The study's values are a state of their own.
 
-**Measured,** for each state, by day and by night, at eight places for each distance:
-- The mask is the pixels each zombie covers. It is taken once, from the pinned build at noon with the fog's beginning moved to the view's edge, and used for both builds. A place whose mask is empty is replaced before any figure is taken.
-- Each scene is shot with and without its zombies. The contrast is the mean, over the whole mask, of the absolute difference in brightness on the screen. A pixel without a difference counts as nothing.
-- Each distance is compared with its own on the pinned build, by the median of the eight places.
-- It must be at least the pinned build's times the state's share in the haze's table, divided by today's share there. What is lost is then the haze the owner is shown, and nothing beside it.
+**Views:** the farm, a town street, the wood, crags and a hillside, and a height, each beside the study's picture, at noon, in the evening, and at night without and with a flashlight. The rest is in PLAN.md, step 3.
 
-A state that misses the bound is shown to the owner with its figures.
+**Runs** are in PLAN.md, step 8. Each is held to its limits by a gate, the horde to 7 and 14 ms too, at the measured view of 128 × 48 m. The shipped 128 × 96 m is reported beside it.
 
-## What can be cut
-In this order, where something is too dear: clouds in the haze of far hills, with the clouds' lower limit raised instead; the clouds' second layer; saturation and tint; the glow in the haze. Clouds as a whole or the curve go only on the owner's word. If sun, shade and haze do not fit, the unit goes back to the owner.
+**Seeing zombies.** The owner plays the same night on both builds, without and with a light, in a wood and against a wall, in all three states. Zombies stand at 4.8, 12, 24, 48 and 96 m, and the owner says for each distance whether they saw them in time. The zombies' contrast is measured beside it (PLAN.md, step 8), the worst first. It points to what to look at; the verdict is the owner's.
+
+**A last comparison** settles the look: the chosen colours, the dressed house and the contact shade, seeing and time measured again, and what still differs from the study.
 
 ## For the owner
-All but the third are asked with the trial's pictures and a build they can play.
-1. **Haze against seeing a horde.** *Recommended:* the thinner haze, with the fog beginning at three quarters of the view. The cold state still hides more at 96 m than today. They also see zombies turn up just past 96 m in each state, since thin haze shows that more plainly.
-2. **How deep shade may be.** *Recommended:* it takes at most a quarter of the brightness, with and without sky. The warm state loses some contrast, and zombies in caves get flatter and easier to see, as the table shows.
-3. **No darkened corners of the picture.** They hide a thing by where it is on the screen. *Recommended:* leave them out.
-4. **The shipped view goes over terrain's 7 ms.** *Recommended:* accept it if its whole frame, measured with the crowd by night, stays within 14 ms.
+Asked with the pictures side by side and a build they can play.
+1. **How much haze?** The study's gives more depth and hides a horde at 96 m. *Recommended for now:* the thinner one. Shown with it: the played result at 96 m, the cloudless patch, the missing backdrop.
+2. **How deep may shade be?** *Recommended:* the way a surface faces takes at most a quarter of the screen's brightness, also in caves. Dark corners come on top.
+3. **The study's darkened picture corners?** *Recommended:* no. They hide things by where they are on the screen.
+4. **Do trees count to terrain's 7 ms?** The budget doesn't say. *Recommended for now:* yes, by the span that holds both.
+5. **Does the shipped view get a limit of its own?** The budget holds at the measured view only. *Recommended:* yes, 14 ms for its whole frame, and none for terrain alone.
+6. **May the tone curve darken bright places a little?** By up to 4.9 %, and one channel of a strong colour by up to a fifth. The light check doesn't see it. *Recommended:* yes: it gives the study its contrast, and nothing up to moonlit white changes. Without the loss, middle tones are flatter and colours paler. Both are shown.

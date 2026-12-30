@@ -2,10 +2,10 @@ use super::slopes::slope_corners;
 use super::*;
 use crate::content::tests_support::{test_block, test_ladder, test_shared};
 use crate::session::tests_support::store_alone;
-use crate::session::{MAX_PAGES_PER_MESH, PAGE_LADDERS, PAGE_QUADS, page_header, paged};
+use crate::session::{MAX_PAGES_PER_MESH, PAGE_LADDERS, PAGE_QUADS, PageKind, page_header, paged};
 use crate::world::ChunkPos;
 use crate::world::block::MORK_SHAPE_LADDER_FIRST;
-use crate::world::chunk::{SLOT_BYTES, air, blocks, store};
+use crate::world::chunk::{SLOT_BYTES, air, store, words};
 use crate::world::coords::VoxelPos;
 use crate::world::coords::{AREA, SHIFT, local_xyz};
 use crate::world::day::LEVEL_THOUSANDTHS;
@@ -18,6 +18,7 @@ use crate::world::light::{
 use crate::world::voxel::{RampMode, Voxel};
 use crate::world::worldgen::Generator;
 
+mod faceted;
 mod sloped;
 
 /// Lights and meshes the seed's chunk `centre`, its neighbours all generated.
@@ -50,7 +51,7 @@ fn generated_marked(seed: u64, centre: ChunkPos, mode: impl Fn(usize) -> RampMod
         }
         // Read back as a mesh job reads them, so the words reach the mesher by its conversion.
         store(&scratch, &mut slot);
-        volume.lay(n, blocks(&slot), &table);
+        volume.lay(n, words(&slot), &table);
     }
     volume.flood(&table);
     let mut quads = Vec::with_capacity(MAX_QUADS);
@@ -199,20 +200,20 @@ fn a_checkerboard_of_two_see_through_blocks_meshes_and_pages_to_the_bound_within
     let mut mesher = Mesher::new();
     let flat = Slopes::default();
     mesher.mesh(&volume, &flat, &mut quads);
-    assert_eq!(quads.len(), MAX_QUADS, "every face of every block shows");
+    assert_eq!(quads.len(), 6 * VOLUME, "every face of every block shows");
     for level in 1..=COARSE_LEVELS {
         mesher.mesh_coarse(&volume, level, &mut quads);
         assert!(quads.len() <= MAX_QUADS, "level {level}: {}", quads.len());
     }
     // A ladder in place of one block leaves the others' quads a page's worth short of filling
-    // their last page, and starts a page of its own: the most pages a mesh takes.
+    // their last page, and starts a page of its own.
     volume.begin(ChunkPos::new(0, 0, 0), [&[NO_TOP; AREA]; NEIGHBOUR_COLUMNS]);
     volume.lay(neighbour(0, 0, 0), checkerboard(Some(VOLUME / 2)), &table);
     volume.flood(&table);
     mesher.mesh(&volume, &flat, &mut quads);
     let ladders = quads.iter().filter(|quad| quad.is_ladder()).count();
     assert!(ladders > 0 && !(quads.len() - ladders).is_multiple_of(PAGE_QUADS), "{ladders} ladders' faces");
-    assert_eq!(paged(&quads).count(), MAX_PAGES_PER_MESH, "the bound is reached");
+    assert_eq!(paged(&quads).count(), (6 * VOLUME).div_ceil(PAGE_QUADS) + 1, "a page more than they fill");
     assert_eq!((quads.as_ptr(), quads.capacity()), (at, capacity), "the quads' scratch did not grow");
     assert!(store_alone(&quads), "the mesh's pages fit a session of the bound");
 }
@@ -264,10 +265,13 @@ fn chunks_meshed_at_any_two_levels_leave_no_gap_between_them() {
             next[axis] += 1;
             let (near, _) = generated(seed, centre);
             let (far, _) = generated(seed, ChunkPos::new(next[0], next[1], next[2]));
+            // The faces each chunk shows the other at each level, on the plane between them.
+            let near_shows: [_; COARSE_LEVELS + 1] =
+                std::array::from_fn(|level| covered(&meshed(&near, level), 2 * axis + 1, EDGE));
+            let far_shows: [_; COARSE_LEVELS + 1] =
+                std::array::from_fn(|level| covered(&meshed(&far, level), 2 * axis, 0));
             for (near_level, far_level) in (0..=COARSE_LEVELS).flat_map(|a| (0..=COARSE_LEVELS).map(move |b| (a, b))) {
-                // The faces each chunk shows the other, on the plane between them.
-                let near_faces = covered(&meshed(&near, near_level), 2 * axis + 1, EDGE);
-                let far_faces = covered(&meshed(&far, far_level), 2 * axis, 0);
+                let (near_faces, far_faces) = (&near_shows[near_level], &far_shows[far_level]);
                 for (u, v) in (0..EDGE).flat_map(|v| (0..EDGE).map(move |u| (u, v))) {
                     // Both sides of the plane as the near chunk's volume holds them.
                     let mut at = [CENTRE; 3];
@@ -542,7 +546,7 @@ mod carried_picture {
         // The macro is of the C API's constant, which the core's `CARRIED_BLOCKS_SIDE` is held to.
         r#""const int CARRIED_BLOCKS = " CARRIED_VALUE(MORK_POOLED_SIDE_1) ";\n""#,
         r#""const uint CARRIED_WORDS = " CARRIED_VALUE(MORK_CARRIED_LIGHT_BYTES) "u / 4u;\n""#,
-        "if (any(lessThan(block, ivec3(0))) || any(greaterThanEqual(block, ivec3(CARRIED_BLOCKS)))) {",
+        "if (any(greaterThanEqual(uvec3(block), uvec3(CARRIED_BLOCKS)))) {",
         "uint at = uint(block.x + CARRIED_BLOCKS * (block.z + CARRIED_BLOCKS * block.y));",
         "return carried[uint(carried_at[light].w) * CARRIED_WORDS + at];",
         "return (voxel.x & 1) << 2 | (voxel.z & 1) << 3 | (voxel.y & 1) << 4;",
@@ -554,7 +558,7 @@ mod carried_picture {
     const CARRIED_LAID_GLSL: [&str; 3] = [
         r#""const int POOLED_SIDES[2] = int[2](" CARRIED_VALUE(MORK_POOLED_SIDE_1) ", " CARRIED_VALUE(MORK_POOLED_SIDE_2) ");\n""#,
         r#""const uint POOLED_AT[2] = uint[2](" CARRIED_VALUE(MORK_POOLED_OFFSET_1) "u, " CARRIED_VALUE(MORK_POOLED_OFFSET_2) "u);\n""#,
-        r#"greaterThanEqual(block, ivec3(CARRIED_BLOCKS)))) {\n" "    return 0u;\n" "  }\n""#,
+        r#"greaterThanEqual(uvec3(block), uvec3(CARRIED_BLOCKS)))) {\n" "    return 0u;\n" "  }\n""#,
     ];
 
     /// A C source without its layout: no white space, and no line's continuing backslash.
@@ -618,40 +622,49 @@ mod carried_picture {
         std::array::from_fn(|k| a[k] - b[k])
     }
 
-    const CARRIED_REACH_C: [&str; 9] = [
+    const CARRIED_REACH_C: [&str; 13] = [
         "const uint8_t *block = bytes + (size_t)4 * (size_t)(x + BLOCKS * (z + BLOCKS * y));",
-        "if ((block[in >> 1] >> 4 * (in & 1) & 15) == 0) {",
+        "int32_t level = block[in >> 1] >> 4 * (in & 1) & 15;\n                    \
+             if (level == 0) {\n                        continue;\n                    }\n",
         "int32_t at[3] = { 2 * x + (in & 1) - (corner[0] & 1), 2 * y + (in >> 2) - (corner[1] & 1),",
         "2 * z + (in >> 1 & 1) - (corner[2] & 1) };",
         "high[axis] = at[axis] + 1 > high[axis] ? at[axis] + 1 : high[axis];",
         "along += at[axis] > CENTRE ? at[axis] - CENTRE : CENTRE - at[axis];",
+        "peak = level + along > peak ? level + along : peak;",
+        "reach[6] = radius;",
+        "reach[7] = peak;",
         "if ((lights->live >> slot & 1) == 0 || reach[6] < 0) {",
         "seen.reach[count][axis] = (float)(at[axis] + MORK_CARRIED_GRID_SIDE / 2) + 0.5f;",
         "seen.reach[count][3] = (float)reach[6];",
+        "seen.colour[count][3] = (float)reach[7];",
     ];
 
-    /// A grid's reach, from its corner: the box of its lit voxels, low then past high, and the most
-    /// voxels a lit one is from the grid's centre along the axes, -1 when none is lit. `carried.c`'s
+    /// A grid's reach, from its corner: the box of its lit voxels, low then past high, the most voxels a lit
+    /// one is from the grid's centre along the axes, -1 when none is lit, and its peak. `carried.c`'s
     /// `carried_reach`, and the light left unlisted when it lights nothing.
     #[derive(Debug, PartialEq, Eq)]
-    struct Reach {
+    pub(super) struct Reach {
         low: [i32; 3],
         high: [i32; 3],
         radius: i32,
+        /// The most a lit voxel's level and its way from the centre come to together.
+        peak: i32,
     }
 
     const CENTRE: i32 = CARRIED_GRID_SIDE as i32 / 2;
 
     impl Reach {
         /// Of a grid in which nothing is lit.
-        const DARK: Self = Self { low: [CARRIED_GRID_SIDE as i32; 3], high: [0; 3], radius: -1 };
+        const DARK: Self = Self { low: [CARRIED_GRID_SIDE as i32; 3], high: [0; 3], radius: -1, peak: 0 };
 
-        /// That of a grid in which the voxel `at` is lit too.
-        fn and(self, at: [i32; 3]) -> Self {
+        /// That of a grid in which the voxel `at` is lit by `level` too.
+        fn and(self, (at, level): ([i32; 3], i32)) -> Self {
+            let way = at.iter().map(|c| (c - CENTRE).abs()).sum();
             Self {
                 low: std::array::from_fn(|k| self.low[k].min(at[k])),
                 high: std::array::from_fn(|k| self.high[k].max(at[k] + 1)),
-                radius: self.radius.max(at.iter().map(|c| (c - CENTRE).abs()).sum()),
+                radius: self.radius.max(way),
+                peak: self.peak.max(level + way),
             }
         }
     }
@@ -665,11 +678,12 @@ mod carried_picture {
                 for x in 0..side {
                     let block = &bytes[4 * (x + side * (z + side * y)) as usize..];
                     for n in 0..8 {
-                        if block[n >> 1] >> (4 * (n & 1)) & 15 != 0 {
+                        let level = i32::from(block[n >> 1] >> (4 * (n & 1)) & 15);
+                        if level != 0 {
                             let n = n as i32;
                             let [odd_x, odd_y, odd_z] = corner.map(|c| c & 1);
                             let at = [2 * x + (n & 1) - odd_x, 2 * y + (n >> 2) - odd_y, 2 * z + (n >> 1 & 1) - odd_z];
-                            reach = reach.and(at);
+                            reach = reach.and((at, level));
                         }
                     }
                 }
@@ -681,11 +695,22 @@ mod carried_picture {
     /// Whether a light of `reach` whose grid's lowest corner is `corner` is passed over at the point
     /// `p`, by reads whose voxels lie within `margin` of it along the axes together.
     fn passed_over(reach: &Reach, corner: [i32; 3], p: [f32; 3], margin: f32) -> bool {
-        let centre: [f32; 3] = std::array::from_fn(|k| (corner[k] + CENTRE) as f32 + 0.5);
-        reach.radius < 0 || (0..3).map(|k| (p[k] - centre[k]).abs()).sum::<f32>() > reach.radius as f32 + margin
+        reach.radius < 0 || away(corner, p) > reach.radius as f32 + margin
     }
 
-    const CARRIED_LIGHT_GLSL: [&str; 37] = [
+    /// How far the point `p` is from the middle of the grid whose lowest corner is `corner`, along the axes together.
+    fn away(corner: [i32; 3], p: [f32; 3]) -> f32 {
+        (0..3).map(|k| (p[k] - ((corner[k] + CENTRE) as f32 + 0.5)).abs()).sum()
+    }
+
+    /// The most a light of `reach` can draw at `p`: `terrain.c`'s `at_most`.
+    fn at_most(reach: &Reach, corner: [i32; 3], coarse: usize, block: u32, p: [f32; 3]) -> f32 {
+        let ground = coarse == 0 && block & (INTERIOR | FACET_SURFACE) == INTERIOR | FACET_SURFACE;
+        let nearer = if ground { 2.5 + 1.0 / 32.0 } else { (3 << coarse) as f32 + 2.5 };
+        (reach.peak as f32 + nearer - away(corner, p)).max(if ground { 3.0 } else { 0.0 })
+    }
+
+    const CARRIED_LIGHT_GLSL: [&str; 23] = [
         // An interior's shade lies above the facing: unmasked, the axis would be outside its vectors.
         "uint axis = (v_face & FACE_BITS) >> 1;",
         "out_of[axis] = (v_face & 1u) == 1u ? 0.5 : -0.5;",
@@ -694,33 +719,19 @@ mod carried_picture {
         "nudge[axis] = 0.0;",
         "ivec3 front = ivec3(floor(p + out_of - nudge));",
         "ivec3 beyond = ivec3(floor(p + out_of + nudge));",
-        "int edge = 1 << coarse;",
-        "vec3 r = p + out_of;",
-        "ivec3 square = ivec3(floor(r));",
-        "float gu = r[ua] - float(square[ua]), gv = r[va] - float(square[va]);",
-        "float margin = float(3 * edge) + 2.5;",
-        "vec3 off = abs(p - carried_reach[i].xyz);",
-        "if (off.x + off.y + off.z > carried_reach[i].w + margin) {",
-        "ivec3 lowest = square - du - dv;",
-        "bool odd_u = (lowest[ua] & 1) == 1, odd_v = (lowest[va] & 1) == 1;",
-        "int s00 = carried_shift(lowest), s10 = carried_shift(lowest + du);",
-        "int s01 = carried_shift(lowest + dv), s11 = carried_shift(lowest + du + dv);",
-        "ivec3 at = (lowest >> 1) - (corner >> 1);",
-        "uint w00 = carried_block(i, at), w10 = carried_block(i, at + du);",
-        "uint w01 = carried_block(i, at + dv), w11 = carried_block(i, at + du + dv);",
-        "float m0 = carried_level(w00, s00), m1 = carried_level(odd_u ? w10 : w00, s10);",
-        "float m2 = carried_level(w10, s00), m3 = carried_level(odd_v ? w01 : w00, s01);",
-        "float m4 = carried_level(odd_v ? (odd_u ? w11 : w01) : (odd_u ? w10 : w00), s11);",
-        "float m5 = carried_level(odd_v ? w11 : w10, s01), m6 = carried_level(w01, s00);",
-        "float m7 = carried_level(odd_u ? w11 : w01, s10), m8 = carried_level(w11, s00);",
-        "float c00 = max(max(m0, m1), max(m3, m4)), c10 = max(max(m1, m2), max(m4, m5));",
-        "float c01 = max(max(m3, m4), max(m6, m7)), c11 = max(max(m4, m5), max(m7, m8));",
-        "ivec3 first = corner >> coarse;",
-        "level = mix(mix(c00, c10, gu), mix(c01, c11, gu), gv);",
+        "int coarse = coarse_of(v_block);",
+        "float margin = float(3 << coarse) + 2.5;",
+        "float nearer = blends ? 2.5 + 1.0 / 32.0 : margin;",
+        "vec3 p = v_seen / VOXEL_METRES + carried_eye.xyz;",
+        "float away = dot(abs(p - carried_reach[i].xyz), vec3(1.0));",
+        "if (away > carried_reach[i].w + margin) {",
+        "float at_most = max(carried_colour[i].w + nearer - away, blends ? 3.0 : 0.0);",
+        "if (at_most <= run || !carried_shows(tint, curve, at_most, carried_colour[i].rgb)) {",
+        "ivec3 first = carried_at[i].xyz >> coarse;",
         "ivec3 cell = (front >> coarse) - first;",
         "ivec3 across = (beyond >> coarse) - first;",
         "ivec3 behind = ((front - normal) >> coarse) - first - cell;",
-        "level = max(carried_cell(i, coarse, cell), carried_cell(i, coarse, cell + behind));",
+        "float level = max(carried_cell(i, coarse, cell), carried_cell(i, coarse, cell + behind));",
         "level = max(level, max(carried_cell(i, coarse, cell_u), carried_cell(i, coarse, cell_u + behind)));",
         "level = max(level, max(carried_cell(i, coarse, cell_v), carried_cell(i, coarse, cell_v + behind)));",
         "level = max(level, max(carried_cell(i, coarse, across), carried_cell(i, coarse, across + behind)));",
@@ -729,25 +740,103 @@ mod carried_picture {
     /// `terrain.c`'s bit of `v_block` for a triangle inside its voxel, how far inside carried
     /// light holds an interior's point, and the fragment stage's lines of the interior, each with the
     /// condition it stands under, as `shader_text` spells them.
-    const INTERIOR: u32 = 1 << 28;
+    pub(super) const INTERIOR: u32 = 1 << 28;
+    pub(super) const FACET_SURFACE: u32 = 1 << 21;
+    /// And for a slant's slope, the two bits above it the quarter turns it rises toward.
+    pub(super) const SLANT: u32 = 1 << 22;
     const HOLD: f32 = 1.0 / 4096.0;
-    const INTERIOR_BLOCKS_GLSL: [&str; 5] = [
-        "  float face = faces[(v_face & FACE_BITS) >> 2][v_face & 3u];\n  if ((v_block & INTERIOR) != 0u) {\n    \
+    const INTERIOR_BLOCKS_GLSL: [&str; 12] = [
+        "  float face = faces[(v_face & FACE_BITS) >> 2][v_face & 3u];\n  if ((v_block & SLANT) != 0u) {\n    \
+             uint down = 4u - (v_block >> 21 & 4u) | v_block >> 24 & 1u;\n    \
+             face = 0.5 * (faces[0].w + faces[down >> 2][down & 3u]);\n  \
+             } else if ((v_block & INTERIOR) != 0u) {\n    \
              face = uintBitsToFloat(v_face & ~FACE_BITS);\n  }\n",
-        "const uint INTERIOR = 1u << 28u;\nconst float HOLD = 1.0 / 4096.0;\n\
+        "const uint INTERIOR = 1u << 28u;\nconst uint FACET_SURFACE = 1u << 21u;\nconst uint SLANT = 1u << 22u;\n\
+             ivec3 uphill_of(uint block) {\n  \
+             int way = (block >> 24 & 1u) == 0u ? 1 : -1;\n  \
+             return (block >> 23 & 1u) == 1u ? ivec3(way, 0, 0) : ivec3(0, 0, way);\n}\n\
+             const float HOLD = 1.0 / 4096.0;\n\
              vec3 held_inside(vec3 p, uint block) {\n  \
              vec3 parity = vec3(uvec3(block >> 29, block >> 30, block >> 31) & 1u);\n  \
              vec3 low = parity + 2.0 * floor((p - parity + 0.5) * 0.5);\n  \
              return clamp(p, low + HOLD, low + 1.0 - HOLD);\n}\n",
-        "  vec3 r = p + out_of;\n  if ((v_block & INTERIOR) != 0u) {\n    r = held_inside(p, v_block);\n  }\n  \
-             ivec3 square = ivec3(floor(r));\n",
-        "  if (beam_count.x > 0) {\n    vec3 p = v_seen / VOXEL_METRES + carried_eye.xyz;\n    \
-             vec3 normal = normal_of(v_face & FACE_BITS);\n    if ((v_block & INTERIOR) != 0u) {\n      \
+        "  vec3 outward = cross(dFdx(v_seen), dFdy(v_seen));\n  \
+             outward = normalize(faceforward(outward, v_seen, outward));\n",
+        "  bool blends = coarse == 0 && \
+             (v_block & (INTERIOR | FACET_SURFACE)) == (INTERIOR | FACET_SURFACE);\n",
+        "  if (carried_count.x > 0) {\n    \
+             carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n    \
+             carried_tint(tint, most, curve, v_light.y, vec3(1.0));\n  }\n  \
+             if (beam_count.x > 0) {\n    vec3 p = v_seen / VOXEL_METRES + carried_eye.xyz;\n    \
+             vec3 normal = normal_of(v_face & FACE_BITS);\n    if ((v_block & SLANT) != 0u) {\n      \
+             normal = (vec3(0.0, 1.0, 0.0) - vec3(uphill_of(v_block))) * sqrt(0.5);\n    \
+             } else if ((v_block & INTERIOR) != 0u && (v_block & FACET_SURFACE) == 0u) {\n      \
              normal = vec3(0.0);\n    }\n    \
-             carried = max(carried, beam_light(p, normal, coarse > 0, curve, tint, most));\n  }\n",
-        "lit_checked(lit, v_seen, (v_block & INTERIOR) != 0u ? CHECK_SLOPE : \
-             coarse > 0 ? CHECK_COARSE : CHECK_FINE)",
+             carried = beam_light(p, normal, coarse > 0, curve, vec2(sky_level, v_light.y), \
+             sky_light.rgb, tint, most);\n  }\n  \
+             if (carried_count.x > 0) {\n    \
+             carried = max(carried, carried_light(tint, most));\n  }\n",
+        "  if (carried > 0.0) {\n    lit = lit_hue(lit, tint / most);\n",
+        "  float mark = coarse > 0 ? CHECK_COARSE : CHECK_FINE;\n  if ((v_block & INTERIOR) != 0u) {\n    \
+             mark = (v_block & SLANT) != 0u ? CHECK_SLANT + 2.0 * float(v_block >> 23 & 3u) : CHECK_SLOPE;\n  }\n",
+        "lit_checked(lit, v_seen, mark)",
+        "float slant_level(int i, vec3 p, ivec3 voxel, ivec3 uphill, uint reached) {\n  \
+             ivec3 side = abs(uphill.zyx);\n  \
+             ivec3 corner = carried_at[i].xyz;\n  \
+             vec3 low = vec3(0.0), high = vec3(0.0);\n  \
+             for (int k = 0; k < 12; k++) {\n    \
+             if ((reached >> k & 1u) == 0u) {\n      continue;\n    }\n    \
+             int row = k >> 2, along = (k & 3) - 2;\n    \
+             ivec3 at = voxel + uphill * along + ivec3(0, along + 1, 0) + side * (row - 1);\n    \
+             float level = carried_level(carried_block(i, (at >> 1) - (corner >> 1)), carried_shift(at));\n    \
+             low[row] = max(low[row], along < 1 ? level : 0.0);\n    \
+             high[row] = max(high[row], along > -2 ? level : 0.0);\n  }\n  \
+             vec3 in_it = p - vec3(voxel);\n  \
+             vec2 edges = mix(max(low.xy, low.yz), max(high.xy, high.yz), in_it.y);\n  \
+             return mix(edges.x, edges.y, dot(in_it, vec3(side)));\n}\n",
+        "    if ((v_block & SLANT) != 0u) {\n      \
+             vec3 r = held_inside(p, v_block);\n      \
+             level = slant_level(i, r, ivec3(floor(r)), uphill_of(v_block), v_face >> 3);\n    \
+             } else if (blends) {\n      level = ground_level(i, p, outward);\n    \
+             } else if (coarse == 0) {\n      \
+             level = square_level(i, (v_block & INTERIOR) != 0u ? held_inside(p, v_block) : p + out_of_face());\n    \
+             } else {\n      level = coarse_level(i, p, coarse);\n    }\n",
+        GROUND_LEVEL_GLSL,
+        SQUARE_LEVEL_GLSL,
     ];
+
+    /// `terrain.c`'s `uphill_of`.
+    fn uphill_of(block: u32) -> [i32; 3] {
+        let way = if block >> 24 & 1 == 0 { 1 } else { -1 };
+        if block >> 23 & 1 == 1 { [way, 0, 0] } else { [0, 0, way] }
+    }
+
+    /// `terrain.c`'s `slant_level`, `level` giving a voxel's.
+    fn slant_level(
+        level: impl Fn([i32; 3]) -> f32,
+        p: [f32; 3],
+        voxel: [i32; 3],
+        uphill: [i32; 3],
+        reached: u32,
+    ) -> f32 {
+        let side = [uphill[2].abs(), 0, uphill[0].abs()];
+        let (mut low, mut high) = ([0.0_f32; 3], [0.0_f32; 3]);
+        for k in 0..12 {
+            if reached >> k & 1 == 0 {
+                continue;
+            }
+            let (row, along) = (k >> 2, (k & 3) - 2);
+            let at = std::array::from_fn(|c| {
+                voxel[c] + uphill[c] * along + if c == 1 { along + 1 } else { 0 } + side[c] * (row - 1)
+            });
+            let (row, level) = (row as usize, level(at));
+            low[row] = low[row].max(if along < 1 { level } else { 0.0 });
+            high[row] = high[row].max(if along > -2 { level } else { 0.0 });
+        }
+        let in_it: [f32; 3] = std::array::from_fn(|c| p[c] - voxel[c] as f32);
+        let edge = |k: usize| mix_of(low[k].max(low[k + 1]), high[k].max(high[k + 1]), in_it[1]);
+        mix_of(edge(0), edge(1), (0..3).map(|c| in_it[c] * side[c] as f32).sum())
+    }
 
     /// `terrain.c`'s `held_inside`.
     fn held_inside(p: [f32; 3], block: u32) -> [f32; 3] {
@@ -760,7 +849,7 @@ mod carried_picture {
 
     /// The levels of the nine voxels around the voxel `square` in the plane of `ua` and `va`, `ua` fastest,
     /// of a light whose grid's lowest corner is `corner`, `read` giving its packed blocks: the picks of
-    /// `terrain.c`'s `carried_light`.
+    /// `terrain.c`'s `square_level`.
     fn nine_of(
         read: impl Fn([i32; 3]) -> u32,
         corner: [i32; 3],
@@ -773,22 +862,14 @@ mod carried_picture {
             from
         };
         let lowest = past(square, -1, -1);
-        let (odd_u, odd_v) = (lowest[ua] & 1 == 1, lowest[va] & 1 == 1);
-        let [s00, s10, s01, s11] = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(u, v)| carried_shift(past(lowest, u, v)));
+        let (odd_u, odd_v) = (lowest[ua] & 1, lowest[va] & 1);
         let at = less(lowest.map(|c| c >> 1), corner.map(|c| c >> 1));
-        let [w00, w10, w01, w11] = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(u, v)| read(past(at, u, v)));
-        let pick = |odd: bool, second: u32, first: u32| if odd { second } else { first };
-        [
-            level_in(w00, s00),
-            level_in(pick(odd_u, w10, w00), s10),
-            level_in(w10, s00),
-            level_in(pick(odd_v, w01, w00), s01),
-            level_in(pick(odd_v, pick(odd_u, w11, w01), pick(odd_u, w10, w00)), s11),
-            level_in(pick(odd_v, w11, w10), s01),
-            level_in(w01, s00),
-            level_in(pick(odd_u, w11, w01), s10),
-            level_in(w11, s00),
-        ]
+        let blocks = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(u, v)| read(past(at, u, v)));
+        std::array::from_fn(|k| {
+            let (u, v) = (k as i32 % 3, k as i32 / 3);
+            let block = blocks[(((u + odd_u) >> 1) + 2 * ((v + odd_v) >> 1)) as usize];
+            level_in(block, carried_shift(past(lowest, u, v)))
+        })
     }
 
     /// A square's blend of its four corners, each the brightest of its four voxels of the nine `m`, `gu`
@@ -800,38 +881,280 @@ mod carried_picture {
         mix_of(mix_of(c00, c10, gu), mix_of(c01, c11, gu), gv)
     }
 
+    /// `terrain.c`'s way to light a face of every voxel, and one that natural ground cuts, whose strip over the ground
+    /// may look into a shut voxel.
+    const SQUARE_LEVEL_GLSL: &str = "\
+float level_or_over(int i, ivec3 voxel, float level) {
+  ivec3 over = voxel + ivec3(0, 1, 0);
+  ivec3 at = (over >> 1) - (carried_at[i].xyz >> 1);
+  return level > 0.0 ? level : carried_level(carried_block(i, at), carried_shift(over));
+}
+vec3 out_of_face() {
+  uint axis = (v_face & FACE_BITS) >> 1;
+  vec3 out_of = vec3(0.0);
+  out_of[axis] = (v_face & 1u) == 1u ? 0.5 : -0.5;
+  return out_of;
+}
+float square_level(int i, vec3 r) {
+  uint axis = (v_face & FACE_BITS) >> 1;
+  uint ua = (axis + 1u) % 3u, va = (axis + 2u) % 3u;
+  ivec3 square = ivec3(floor(r));
+  float gu = r[ua] - float(square[ua]), gv = r[va] - float(square[va]);
+  ivec3 du = ivec3(0), dv = ivec3(0);
+  du[ua] = 1;
+  dv[va] = 1;
+  ivec3 lowest = square - du - dv;
+  bool strip = (v_block & (INTERIOR | FACET_SURFACE)) == FACET_SURFACE && level_or_over(i, square, 0.0) > 0.0;
+  ivec3 at = (lowest >> 1) - (carried_at[i].xyz >> 1);
+  uint blocks[4] = uint[4](carried_block(i, at), carried_block(i, at + du),
+                           carried_block(i, at + dv), carried_block(i, at + du + dv));
+  int odd_u = lowest[ua] & 1, odd_v = lowest[va] & 1;
+  vec4 corners = vec4(0.0);
+  for (int k = 0; k < 9; k++) {
+    ivec2 way = ivec2(k % 3, k / 3);
+    ivec3 voxel = lowest + du * way.x + dv * way.y;
+    uint block = blocks[(way.x + odd_u >> 1) + 2 * (way.y + odd_v >> 1)];
+    float level = carried_level(block, carried_shift(voxel));
+    if (strip) {
+      level = level_or_over(i, voxel, level);
+    }
+    corners = max(corners, mix(vec4(0.0), vec4(level), corners_by(way)));
+  }
+  vec2 ends = mix(corners.xz, corners.yw, gu);
+  return mix(ends.x, ends.y, gv);
+}
+";
+
+    /// `terrain.c`'s way to light natural ground by a carried light.
+    const GROUND_LEVEL_GLSL: &str = "\
+uvec4 carried_blocks(int i, ivec3 at) {
+  return uvec4(carried_block(i, at), carried_block(i, at + ivec3(1, 0, 0)),
+               carried_block(i, at + ivec3(0, 0, 1)), carried_block(i, at + ivec3(1, 0, 1)));
+}
+uint carried_column(uvec4 b0, uvec4 b1, uvec4 b2, ivec3 odd, ivec2 way) {
+  ivec2 at = way + odd.xz;
+  int word = (at.x >> 1) + (at.y >> 1) * 2;
+  int shift = (at.x & 1) << 2 | (at.y & 1) << 3;
+  uvec3 up = uvec3(b0[word], b1[word], b2[word]) >> shift;
+  uvec3 pairs = up & 15u | up >> 12 & 240u;
+  uint column = pairs.x | pairs.y << 8 | pairs.z << 16;
+  return odd.y == 0 ? column & 65535u : column >> 4 & 65535u;
+}
+bvec4 corners_by(ivec2 way) {
+  return bvec4(way.x < 2 && way.y < 2, way.x > 0 && way.y < 2, way.x < 2 && way.y > 0, way.x > 0 && way.y > 0);
+}
+float ground_level(int i, vec3 p, vec3 outward) {
+  bool leans = outward.y <= -1.0 / 64.0;
+  vec3 r = p + vec3(0.0, leans ? 0.0 : 1.0 / 256.0, 0.0);
+  ivec3 voxel = ivec3(floor(r)), lowest = voxel - 1;
+  vec3 in_it = r - vec3(voxel);
+  ivec3 at = (lowest >> 1) - (carried_at[i].xyz >> 1);
+  ivec3 odd = lowest & 1;
+  float past = dot(outward, vec3(0.5, 1.5, 0.5) - in_it);
+  bool climbs = leans || past - abs(outward.x) - abs(outward.z) < 1.0 / 128.0;
+  uvec4 b0 = carried_blocks(i, at), b1 = carried_blocks(i, at + ivec3(0, 1, 0));
+  if (!climbs && (b0 | b1) == uvec4(0u)) {
+    return 0.0;
+  }
+  uvec4 b2 = climbs && odd.y == 1 ? carried_blocks(i, at + ivec3(0, 2, 0)) : uvec4(0u);
+  uint columns[5] = uint[5](0u, 0u, 0u, 0u, 0u);
+  for (int k = 0; k < 9; k++) {
+    columns[k >> 1] |= carried_column(b0, b1, b2, odd, ivec2(k % 3, k / 3)) << 16 * (k & 1);
+  }
+  uvec4 middle = uvec4(columns[2]) >> uvec4(0u, 4u, 8u, 12u) & 15u;
+  bool bare = past < 1.0 / 128.0 || middle.z > 0u || middle.w <= 1u;
+  float within = in_it.y < 1.0 / 256.0 ? 15.0 : 1.0;
+  vec4 low = vec4(0.0), high = vec4(0.0);
+  float before = 0.0, fourth = 0.0;
+  bool asks = false;
+  for (int k = 0; k < 9; k++) {
+    ivec2 way = ivec2(k % 3, k / 3);
+    vec4 levels = vec4(uvec4(columns[k >> 1]) >> uvec4(0u, 4u, 8u, 12u) + 16u * uint(k & 1) & 15u);
+    float off = past + outward.x * float(way.x - 1) + outward.z * float(way.y - 1);
+    vec2 column;
+    if (leans) {
+      float reach = dot(abs(outward), vec3(0.5)) + 1.0 / 128.0;
+      for (int layer = 0; layer < 4; layer++) {
+        float past_it = off + outward.y * float(layer - 2);
+        float level = levels[layer];
+        before = max(before, past_it >= -1.0 / 128.0 ? level : 0.0);
+        if (layer < 3) {
+          float cut = clamp((reach - abs(past_it)) * 32.0 + 1.0, 0.0, 1.0);
+          float seen = level > 0.0 ? level * (past_it >= 0.0 ? 1.0 : cut) : levels[layer + 1] * cut;
+          column.x = layer == 0 ? seen : layer == 1 ? max(column.x, seen) : column.x;
+          column.y = layer == 1 ? seen : layer == 2 ? max(column.y, seen) : 0.0;
+        }
+      }
+    } else {
+      bool shut = levels.y + levels.z == 0.0;
+      vec2 more = k == 4 ? vec2(within, 15.0) : vec2(1.0);
+      column.x = max(levels.x <= levels.y + more.x ? levels.x : 0.0, levels.y > 0.0 ? levels.y : levels.z);
+      column.y = max(levels.y <= levels.z + more.y ? levels.y : 0.0, levels.z);
+      column.y = shut && climbs && bare && off < 1.0 / 128.0 ? levels.w : column.y;
+      asks = asks || climbs && shut;
+      vec3 fore = levels.xyz * step(outward.y * vec3(2.0, 1.0, 0.0), vec3(off + 1.0 / 128.0));
+      before = max(before, max(fore.x, max(fore.y, fore.z)));
+      fourth = max(fourth, levels.w * step(-1.0 / 128.0, off + outward.y));
+    }
+    bvec4 by = corners_by(way);
+    low = max(low, mix(vec4(0.0), vec4(column.x), by));
+    high = max(high, mix(vec4(0.0), vec4(column.y), by));
+  }
+  vec4 corners = mix(low, high, in_it.y);
+  vec2 ends = mix(corners.xy, corners.zw, in_it.z);
+  float most = max(max(before, asks ? fourth : 0.0), float(middle.y > 0u ? middle.y : middle.z));
+  return min(mix(ends.x, ends.y, in_it.x), most * 2.0);
+}
+";
+
+    /// What `v_block` says of natural ground.
+    pub(super) const NATURAL: u32 = INTERIOR | FACET_SURFACE;
+
+    /// A point of a quad, and the way out of the plane it lies in, which only natural ground asks for.
+    #[derive(Clone, Copy)]
+    pub(super) struct Seen {
+        pub(super) at: [f32; 3],
+        pub(super) outward: [f32; 3],
+    }
+
+    impl From<[f32; 3]> for Seen {
+        fn from(at: [f32; 3]) -> Self {
+            Self { at, outward: [0.0, 1.0, 0.0] }
+        }
+    }
+
+    /// `terrain.c`'s `carried_column`: the levels of the column at `way` of four voxels, the lowest first, of the three
+    /// layers of blocks.
+    fn carried_column(blocks: [[u32; 4]; 3], odd: [i32; 3], way: [i32; 2]) -> [f32; 4] {
+        let at = [way[0] + odd[0], way[1] + odd[2]];
+        let word = ((at[0] >> 1) + (at[1] >> 1) * 2) as usize;
+        let shift = (at[0] & 1) << 2 | (at[1] & 1) << 3;
+        std::array::from_fn(|layer| {
+            let up = layer as i32 + odd[1];
+            level_in(blocks[up as usize >> 1][word], shift | (up & 1) << 4)
+        })
+    }
+
+    /// `terrain.c`'s `ground_level`, of a light whose grid's lowest corner is `corner`, `read` giving its packed blocks.
+    fn ground_level(read: impl Fn([i32; 3]) -> u32, corner: [i32; 3], Seen { at: p, outward }: Seen) -> f32 {
+        let leans = outward[1] <= -1.0 / 64.0;
+        let r = [p[0], if leans { p[1] } else { p[1] + 1.0 / 256.0 }, p[2]];
+        let voxel = r.map(|c| c.floor() as i32);
+        let lowest = voxel.map(|c| c - 1);
+        let in_it: [f32; 3] = std::array::from_fn(|k| r[k] - voxel[k] as f32);
+        let at = less(lowest.map(|c| c >> 1), corner.map(|c| c >> 1));
+        let odd = lowest.map(|c| c & 1);
+        let to_middle = [0.5 - in_it[0], 1.5 - in_it[1], 0.5 - in_it[2]];
+        let past = (0..3).map(|k| outward[k] * to_middle[k]).sum::<f32>();
+        let climbs = leans || past - outward[0].abs() - outward[2].abs() < 1.0 / 128.0;
+        let layer = |y: i32| [[0, 0], [1, 0], [0, 1], [1, 1]].map(|[x, z]| read([at[0] + x, at[1] + y, at[2] + z]));
+        let (b0, b1) = (layer(0), layer(1));
+        if !climbs && b0.iter().chain(&b1).all(|&block| block == 0) {
+            return 0.0;
+        }
+        let blocks = [b0, b1, if climbs && odd[1] == 1 { layer(2) } else { [0; 4] }];
+        let middle = carried_column(blocks, odd, [1, 1]);
+        let bare = past < 1.0 / 128.0 || middle[2] > 0.0 || middle[3] <= 1.0;
+        let within = if in_it[1] < 1.0 / 256.0 { 15.0 } else { 1.0 };
+        let (mut low, mut high) = ([0.0_f32; 4], [0.0_f32; 4]);
+        let (mut before, mut fourth, mut asks) = (0.0_f32, 0.0_f32, false);
+        for way in (0..9).map(|k| [k % 3, k / 3]) {
+            let levels = carried_column(blocks, odd, way);
+            let off = past + outward[0] * (way[0] - 1) as f32 + outward[2] * (way[1] - 1) as f32;
+            let column = if leans {
+                let reach = outward.iter().map(|c| c.abs() * 0.5).sum::<f32>() + 1.0 / 128.0;
+                let past_it = |layer: usize| off + outward[1] * (layer as f32 - 2.0);
+                let seen: [f32; 3] = std::array::from_fn(|layer| {
+                    let cut = ((reach - past_it(layer).abs()) * 32.0 + 1.0).clamp(0.0, 1.0);
+                    match levels[layer] {
+                        0.0 => levels[layer + 1] * cut,
+                        level if past_it(layer) >= 0.0 => level,
+                        level => level * cut,
+                    }
+                });
+                before = (0..4).filter(|&n| past_it(n) >= -1.0 / 128.0).map(|n| levels[n]).fold(before, f32::max);
+                [seen[0].max(seen[1]), seen[1].max(seen[2])]
+            } else {
+                let [under, own, over, above] = levels;
+                let shut = own + over == 0.0;
+                let more = if way == [1, 1] { [within, 15.0] } else { [1.0, 1.0] };
+                let lower = (if under <= own + more[0] { under } else { 0.0 }).max(if own > 0.0 { own } else { over });
+                let upper = (if own <= over + more[1] { own } else { 0.0 }).max(over);
+                asks |= climbs && shut;
+                for (level, down) in [(under, 2.0), (own, 1.0), (over, 0.0)] {
+                    if off + 1.0 / 128.0 >= outward[1] * down {
+                        before = before.max(level);
+                    }
+                }
+                if off + outward[1] >= -1.0 / 128.0 {
+                    fourth = fourth.max(above);
+                }
+                [lower, if shut && climbs && bare && off < 1.0 / 128.0 { above } else { upper }]
+            };
+            // `corners_by`.
+            for (c, [x, z]) in [[0, 0], [1, 0], [0, 1], [1, 1]].into_iter().enumerate() {
+                if (x..x + 2).contains(&way[0]) && (z..z + 2).contains(&way[1]) {
+                    low[c] = low[c].max(column[0]);
+                    high[c] = high[c].max(column[1]);
+                }
+            }
+        }
+        let corners: [f32; 4] = std::array::from_fn(|c| mix_of(low[c], high[c], in_it[1]));
+        let ends = [mix_of(corners[0], corners[2], in_it[2]), mix_of(corners[1], corners[3], in_it[2])];
+        let own = if middle[1] > 0.0 { middle[1] } else { middle[2] };
+        let most = before.max(if asks { fourth } else { 0.0 }).max(own);
+        mix_of(ends[0], ends[1], in_it[0]).min(most * 2.0)
+    }
+
     /// How lit a carried light of `reach` whose grid's lowest corner is `corner` draws the point `p`,
-    /// in world voxels, of a face `face` of a quad meshed `coarse` steps coarser than every voxel,
-    /// its `v_block` being `block`: `terrain.c`'s `carried_light` for one light.
-    fn pictured_carried(
+    /// in world voxels, of a quad meshed `coarse` steps coarser than every voxel whose `v_face` is `said`
+    /// and `v_block` `block`: `terrain.c`'s `carried_light` for one light.
+    pub(super) fn pictured_carried(
         words: &[u32],
         reach: &Reach,
         corner: [i32; 3],
-        face: usize,
+        said: u32,
         coarse: usize,
         block: u32,
-        p: [f32; 3],
+        seen: impl Into<Seen>,
     ) -> f32 {
+        let seen = seen.into();
+        let p = seen.at;
+        let face = (said & FACE_BITS) as usize;
         let (axis, ua, va) = AXES[face / 2];
         let mut out_of = [0.0; 3];
         out_of[axis] = if face % 2 == 1 { 0.5 } else { -0.5 };
         let normal = out_of.map(|c: f32| if c == 0.0 { 0 } else { c.signum() as i32 });
         let mut nudge = [1.0 / 256.0; 3];
         nudge[axis] = 0.0;
-        let front: [i32; 3] = std::array::from_fn(|k| (p[k] + out_of[k] - nudge[k]).floor() as i32);
-        let beyond: [i32; 3] = std::array::from_fn(|k| (p[k] + out_of[k] + nudge[k]).floor() as i32);
         if passed_over(reach, corner, p, (3 << coarse) as f32 + 2.5) {
             return 0.0;
         }
         if coarse == 0 {
-            let mut r: [f32; 3] = std::array::from_fn(|k| p[k] + out_of[k]);
-            if block & INTERIOR != 0 {
-                r = held_inside(p, block);
+            if block & NATURAL == NATURAL {
+                return ground_level(|block| carried_block(words, block), corner, seen);
             }
+            let inside = block & INTERIOR != 0;
+            let r = if inside { held_inside(p, block) } else { std::array::from_fn(|k| p[k] + out_of[k]) };
             let square = r.map(|c| c.floor() as i32);
+            if block & SLANT != 0 {
+                return slant_level(|at| voxel_level(words, corner, at), r, square, uphill_of(block), said >> 3);
+            }
             let (gu, gv) = (r[ua] - square[ua] as f32, r[va] - square[va] as f32);
-            return blended(nine_of(|block| carried_block(words, block), corner, square, (ua, va)), gu, gv);
+            let mut nine = nine_of(|block| carried_block(words, block), corner, square, (ua, va));
+            let over = |[x, y, z]: [i32; 3]| voxel_level(words, corner, [x, y + 1, z]);
+            if block & NATURAL == FACET_SURFACE && over(square) > 0.0 {
+                for (k, level) in nine.iter_mut().enumerate().filter(|(_, level)| **level == 0.0) {
+                    let mut voxel = square;
+                    voxel[ua] += k as i32 % 3 - 1;
+                    voxel[va] += k as i32 / 3 - 1;
+                    *level = over(voxel);
+                }
+            }
+            return blended(nine, gu, gv);
         }
+        let front: [i32; 3] = std::array::from_fn(|k| (p[k] + out_of[k] - nudge[k]).floor() as i32);
+        let beyond: [i32; 3] = std::array::from_fn(|k| (p[k] + out_of[k] + nudge[k]).floor() as i32);
         let first = corner.map(|c| c >> coarse);
         let cell = less(front.map(|c| c >> coarse), first);
         let across = less(beyond.map(|c| c >> coarse), first);
@@ -847,6 +1170,29 @@ mod carried_picture {
             level = level.max(read(cell_u)).max(read(cell_v)).max(read(across));
         }
         level
+    }
+
+    /// A carried light as the client holds it, whose levels are the given ones by its grid's place in the world.
+    pub(super) struct Lamp {
+        words: Vec<u32>,
+        reach: Reach,
+        corner: [i32; 3],
+    }
+
+    impl Lamp {
+        /// One held in the voxel `eye`.
+        pub(super) fn of(eye: VoxelPos, level: impl Fn([i32; 3]) -> u8) -> Self {
+            let corner = carried_corner(eye);
+            let at = [corner.x, corner.y, corner.z];
+            let mut bytes = vec![0; CARRIED_LIGHT_BYTES];
+            pack(corner, |x, y, z| level([at[0] + x as i32, at[1] + y as i32, at[2] + z as i32]), &mut bytes);
+            Self { words: words(&bytes), reach: reach_of(&bytes, at), corner: at }
+        }
+
+        /// How lit it draws the point `p` of a quad whose `v_face` and `v_block` are given, which say how coarse it is.
+        pub(super) fn drawn(&self, (said, block): (u32, u32), seen: impl Into<Seen>) -> f32 {
+            pictured_carried(&self.words, &self.reach, self.corner, said, (block >> 16 & 3) as usize, block, seen)
+        }
     }
 
     /// A grid's levels, a byte each by `grid_index`: any from 0 to `MAX_LIGHT` by `salt` within `radius`
@@ -930,8 +1276,7 @@ mod carried_picture {
                 let chunk = ChunkPos::new(first.x + dx, first.y + dy, first.z + dz);
                 generator.generate_chunk(&worldgen, seed, chunk, &mut scratch);
                 store(&scratch, &mut slot);
-                let laid = blocks(&slot).collect::<Vec<_>>();
-                lit.lay(n, |index| laid[index], &table);
+                lit.lay(n, |index| crate::world::chunk::voxel(&slot, index).block(), &table);
             }
             for n in 0..27 {
                 let eye = VoxelPos::new(low.x + n % 3 * 3, low.y + n / 9 * 3, low.z + n / 3 % 3 * 3);
@@ -988,10 +1333,110 @@ mod carried_picture {
                 let (gu, gv) = ((n % 8) as f32 / 8.0, (n / 8 % 8) as f32 / 8.0);
                 p[ua] += gu;
                 p[va] += gv;
-                let drawn = pictured_carried(&words, &reach, at, face, 0, 0, p);
+                let drawn = pictured_carried(&words, &reach, at, face as u32, 0, 0, p);
                 assert_eq!(drawn, blended(plain, gu, gv), "face {face} of {at:?} drawn at {p:?}");
             }
         }
+    }
+
+    /// Natural ground reads the levels of its own layer, the one under it and the two over it from the blocks they lie
+    /// in, whichever parity it and the grid start at.
+    fn reads_the_voxels_of_four_layers(corners: std::ops::Range<usize>) {
+        for (salt, at) in corners.map(|n| (n, CORNERS[n])) {
+            let voxels = rough_voxels(salt as u32 + 3, WHOLE);
+            let words = words(&packed(VoxelPos::new(at[0], at[1], at[2]), &voxels));
+            for (n, voxel) in voxels_about(at, 2).enumerate() {
+                let layer = |up: i32| -> [f32; 9] {
+                    std::array::from_fn(|k| {
+                        let (x, z) = (k as i32 % 3 - 1, k as i32 / 3 - 1);
+                        plain_level(&voxels, at, [voxel[0] + x, voxel[1] + up, voxel[2] + z])
+                    })
+                };
+                let layers = [-1, 0, 1, 2].map(layer);
+                let [under, own, over, above] = layers;
+                let open = |k: usize| if own[k] > 0.0 { own[k] } else { over[k] };
+                // Looked at from a hair over it, a point in the layer under takes its own voxel there whole.
+                let within = n / 8 % 8 == 0;
+                let roofed = |lower: f32, upper: f32| lower > upper + 1.0;
+                let below = |k: usize| {
+                    let shut = roofed(under[k], own[k]) && !(within && k == 4);
+                    if shut { open(k) } else { under[k].max(open(k)) }
+                };
+                let share = [n % 8, n / 8 % 8, n / 64 % 8].map(|n| n as f32 / 8.0);
+                let s = 0.5_f32.sqrt();
+                // Nothing is lit past twice the brightest of these voxels the ground does not hide, or the point's own.
+                let hold = |outward: [f32; 3], at: [f32; 3], layers: usize| {
+                    let seen = |k: usize, up: usize| {
+                        let middle = [k % 3, up, k / 3].map(|n| n as f32 - 0.5);
+                        (0..3).map(|n| outward[n] * (middle[n] - at[n])).sum::<f32>() >= -1.0 / 128.0
+                    };
+                    let all = (0..layers).flat_map(|up| (0..9).map(move |k| (k, up)));
+                    let in_sight = all.filter(|&(k, up)| seen(k, up)).map(|(k, up)| [under, own, over, above][up][k]);
+                    2.0 * in_sight.fold(open(4), f32::max)
+                };
+                // Ground that hangs over the point and ground that leans out: a corner has the most of the eight voxels at
+                // it, each by whether the plane goes through it, or it is before it.
+                for outward in [[0.0, -1.0, 0.0], [-s, -s, 0.0]] {
+                    let of = |n: usize| {
+                        let at = [n % 3, n / 9, n / 3 % 3].map(|c| c as i32 - 1);
+                        let to = [0, 1, 2].map(|k| at[k] as f32 + 0.5 - share[k]);
+                        let before = (0..3).map(|k| outward[k] * to[k]).sum::<f32>();
+                        let half = outward.iter().map(|c: &f32| c.abs() / 2.0).sum::<f32>();
+                        let level = |up: usize| layers[n / 9 + up][n % 9];
+                        // Past where the plane touches it a voxel fades out over a 32nd.
+                        let cut = (1.0 - 32.0 * (before.abs() - half - 1.0 / 128.0)).clamp(0.0, 1.0);
+                        if level(0) == 0.0 { level(1) * cut } else { level(0) * if before > 0.0 { 1.0 } else { cut } }
+                    };
+                    let eight = |n: usize| [n & 1, n >> 1 & 1, n >> 2].map(|c| c as i32);
+                    let about: [f32; 27] = std::array::from_fn(of);
+                    let corner = |at: [i32; 3]| {
+                        let voxels = (0..8).map(|n| [0, 1, 2].map(|k| (at[k] + eight(n)[k]) as usize));
+                        voxels.map(|[x, y, z]| about[x + 3 * (z + 3 * y)]).fold(0.0, f32::max)
+                    };
+                    let weight = |at: [i32; 3]| {
+                        (0..3).map(|k| if at[k] == 1 { share[k] } else { 1.0 - share[k] }).product::<f32>()
+                    };
+                    let plain = (0..8).map(|n| corner(eight(n)) * weight(eight(n))).sum::<f32>();
+                    let plain = plain.min(hold(outward, share, 4));
+                    let p = [0, 1, 2].map(|k| voxel[k] as f32 + share[k]);
+                    let drawn = ground_level(|block| carried_block(&words, block), at, Seen { at: p, outward });
+                    assert!((drawn - plain).abs() < 1e-3, "{at:?} at {p:?}: {drawn} for {plain}");
+                }
+                // Level ground at the point, and ground that rises along x and along z.
+                for outward in [[0.0, 1.0, 0.0], [-s, s, 0.0], [0.0, s, -s]] {
+                    let filled = |k: usize| {
+                        let (x, z) = (k as i32 % 3 - 1, k as i32 / 3 - 1);
+                        // The middle of the voxel over the ground's in that column, from the point.
+                        let to = [x as f32 + 0.5 - share[0], 1.5 - share[1], z as f32 + 0.5 - share[2]];
+                        (0..3).map(|k| outward[k] * to[k]).sum::<f32>() < 1.0 / 128.0
+                    };
+                    let a_floor = !filled(4) && over[4] == 0.0 && above[4] > 1.0;
+                    let climbed = |k: usize| match open(k) {
+                        0.0 if filled(k) && !a_floor => above[k],
+                        _ if roofed(own[k], over[k]) && k != 4 => over[k],
+                        _ => own[k].max(over[k]),
+                    };
+                    let blend = |of: &dyn Fn(usize) -> f32| blended(std::array::from_fn(of), share[0], share[2]);
+                    let climbs = (0..9).any(filled) && (0..9).any(|k| open(k) == 0.0);
+                    let plain = mix_of(blend(&below), blend(&climbed), share[1]);
+                    let plain = plain.min(hold(outward, share, if climbs { 4 } else { 3 }));
+                    // The way up is taken off again: the rule looks a hair over the point.
+                    let p = [0, 1, 2].map(|k| voxel[k] as f32 + share[k] - if k == 1 { 1.0 / 256.0 } else { 0.0 });
+                    let drawn = ground_level(|block| carried_block(&words, block), at, Seen { at: p, outward });
+                    assert!((drawn - plain).abs() < 1e-3, "{at:?} at {p:?}: {drawn} for {plain}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ground_reads_the_voxels_of_four_layers_from_their_blocks() {
+        reads_the_voxels_of_four_layers(0..CORNERS.len() / 2);
+    }
+
+    #[test]
+    fn ground_reads_the_voxels_of_four_layers_in_other_grids() {
+        reads_the_voxels_of_four_layers(CORNERS.len() / 2..CORNERS.len());
     }
 
     /// The eight voxels an actor's fragment reads have their own levels, wherever its grid starts.
@@ -1018,12 +1463,82 @@ mod carried_picture {
                 let voxels = rough_voxels(salt as u32 + 5, radius);
                 let bytes = packed(VoxelPos::new(at[0], at[1], at[2]), &voxels);
                 let plain = voxels_about([0; 3], 0)
-                    .filter(|&voxel| plain_level(&voxels, [0; 3], voxel) > 0.0)
+                    .map(|voxel| (voxel, plain_level(&voxels, [0; 3], voxel) as i32))
+                    .filter(|&(_, level)| level > 0)
                     .fold(Reach::DARK, Reach::and);
                 assert_eq!(reach_of(&bytes, at), plain, "{at:?} within {radius}");
             }
         }
         assert_eq!(reach_of(&vec![0; CARRIED_LIGHT_BYTES], [1; 3]), Reach::DARK);
+    }
+
+    /// Nothing is drawn brighter than the most the client takes a light to give there, by which it passes it over:
+    /// whatever is drawn, by lights as bright as their way from the centre leaves them, with any voxels dark or dimmer.
+    #[test]
+    fn a_light_draws_no_more_than_its_way_leaves_it() {
+        // Every kind the shader tells apart, each with its step: only a plain face is ever meshed coarser.
+        let kinds = [
+            (NATURAL, 0),
+            (FACET_SURFACE, 0),
+            (INTERIOR, 0),
+            (SLANT | INTERIOR, 0),
+            (0, 0),
+            (0, 1),
+            (0, COARSE_LEVELS),
+        ];
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut roll = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 40) as f32 / 16_777_216.0
+        };
+        let mut lit = [0_usize; 7];
+        for round in 0..150 {
+            let at = CORNERS[round % 4];
+            let (power, dark, dim) = (2 + (roll() * 14.0) as i32, roll() * roll(), roll() * roll());
+            let voxels: Vec<u8> = (0..CARRIED_GRID_VOXELS as i32)
+                .map(|i| {
+                    let side = CARRIED_GRID_SIDE as i32;
+                    let way: i32 =
+                        [i % side, i / (side * side), i / side % side].iter().map(|c| (c - CENTRE).abs()).sum();
+                    let level = (power - way).max(0);
+                    if roll() < dark {
+                        0
+                    } else if roll() < dim {
+                        (roll() * level as f32) as u8
+                    } else {
+                        level as u8
+                    }
+                })
+                .collect();
+            let bytes = packed(VoxelPos::new(at[0], at[1], at[2]), &voxels);
+            let (reach, words) = (reach_of(&bytes, at), words(&bytes));
+            for n in 0..3000 {
+                let (kind, coarse) = kinds[n % 7];
+                let span = power as f32 * roll().max(0.1);
+                let mut p: [f32; 3] =
+                    std::array::from_fn(|k| (at[k] + CENTRE) as f32 + 0.5 + (roll() * 2.0 - 1.0) * span);
+                let said = (roll() * 6.0) as u32;
+                if kind & INTERIOR == 0 {
+                    let axis = AXES[said as usize / 2].0;
+                    p[axis] = p[axis].round();
+                }
+                let way: [f32; 3] = std::array::from_fn(|_| roll() * 2.0 - 1.0);
+                let long = way.iter().map(|c| c * c).sum::<f32>().sqrt().max(1e-3);
+                let block = kind | ((roll() * 4.0) as u32) << 23 | ((roll() * 8.0) as u32) << 29;
+                let said = if kind & SLANT != 0 { said | ((roll() * 4096.0) as u32) << 3 } else { said };
+                let seen = Seen { at: p, outward: way.map(|c| c / long) };
+                let drawn = pictured_carried(&words, &reach, at, said, coarse, block, seen);
+                let most = at_most(&reach, at, coarse, block, p);
+                assert!(
+                    drawn <= most,
+                    "{drawn} over {most} at {p:?}, {block:#x} at step {coarse}, of a light at {at:?}"
+                );
+                lit[n % 7] += usize::from(drawn > 0.0);
+            }
+        }
+        assert!(lit.iter().all(|&points| points > 1000), "{lit:?}");
     }
 
     /// Every voxel of a grid, the whole of it lit.
@@ -1097,7 +1612,7 @@ mod carried_picture {
                                 let mut p = square.map(|c| c as f32);
                                 p[ua] += fu * edge as f32;
                                 p[va] += fv * edge as f32;
-                                let drawn = pictured_carried(&words, &reach, at, quad.face(), level, 0, p);
+                                let drawn = pictured_carried(&words, &reach, at, quad.face() as u32, level, 0, p);
                                 assert!(
                                     drawn >= lit,
                                     "{centre:?} grid {k} level {level} {quad:?} at {p:?}: {drawn} < {lit}"
@@ -1135,8 +1650,8 @@ mod carried_picture {
                     before[ua] = edge as f32 - 0.01;
                     after[ua] = edge as f32;
                     let (a, b) = (
-                        pictured_carried(&rough, &reach, [0; 3], face, 0, 0, before),
-                        pictured_carried(&rough, &reach, [0; 3], face, 0, 0, after),
+                        pictured_carried(&rough, &reach, [0; 3], face as u32, 0, 0, before),
+                        pictured_carried(&rough, &reach, [0; 3], face as u32, 0, 0, after),
                     );
                     assert!((a - b).abs() <= 0.16, "face {face} at {after:?}: {a} then {b}");
                 }
@@ -1186,6 +1701,162 @@ mod carried_picture {
         "return int(block >> 16 & 3u);",
     ];
 
+    /// `terrain.c`'s facet vertex dispatch (`TERRAIN_VS_MAIN`) and helper (`TERRAIN_VS_FACET`).
+    const FACET_VERTEX_GLSL: [&str; 28] = [
+        "const uint FACET = 1u << 31u;",
+        "const uint FACET_SURFACE = 1u << 21u;",
+        "const uint FACET_CUT = 1u << 27u;",
+        "uint extra = quads[at + 3u];",
+        "if ((extra & FACET) != 0u) {",
+        "draw_facet(header, shape, look, light, extra, face);",
+        "return;",
+        "uint vi = min(uint(gl_VertexID), 2u);",
+        "vec3 cell_at = vec3(uvec3(extra >> 27u & 3u, extra >> 29u & 3u, light >> 30u & 3u) * 4u);",
+        "vec3 p0 = cell_at + vec3(uvec3(shape, shape >> 9u, shape >> 18u) & 511u) / 64.0;",
+        "vec3 p1 = cell_at + vec3(uvec3(look, look >> 9u, look >> 18u) & 511u) / 64.0;",
+        "vec3 p2 = cell_at + vec3(uvec3(extra, extra >> 9u, extra >> 18u) & 511u) / 64.0;",
+        "vec3 place = vi == 0u ? p0 : vi == 1u ? p1 : p2;",
+        "uint lit = light >> (8u * vi);",
+        "v_light = vec3(float(lit >> 4 & 15u), float(lit & 15u), 3.0);",
+        "uint block = (shape >> 27u) | ((light >> 24u & 63u) << 5u);",
+        "bool is_cut = (look & FACET_CUT) != 0u;",
+        "v_block = is_cut ? block | FACET_SURFACE : block;",
+        "v_block = block | slant_bits(word, uvec3(middle));",
+        "vec3 n = cross(p1 - p0, p2 - p0);",
+        "vec3 side = vec3(n.x > 0.0 ? faces[0].y : faces[0].x, n.y > 0.0 ? faces[0].w : faces[0].z, n.z > 0.0 ? faces[1].y : faces[1].x);",
+        "float share = n2 > 0.0 ? dot(n * n, side) / n2 : faces[face >> 2][face & 3u];",
+        "v_face = (floatBitsToUint(share) & ~FACE_BITS) | face;",
+        "v_block |= INTERIOR | FACET_SURFACE;",
+        "const uint SLANT_QUAD = 1u << 30u;",
+        "const uint SLANT = 1u << 22u;",
+        "const uint SLOPE_PIECE = 3u << 16u;",
+        "vec3 middle = (p0 + p1 + p2) / 3.0;",
+    ];
+
+    /// `terrain.c`'s `reached_face`.
+    fn reached_face(word: u32, face: u32) -> u32 {
+        (word & 0xfff) << 3 | face
+    }
+
+    /// `terrain.c`'s `slant_bits`.
+    fn slant_bits(word: u32, voxel: [u32; 3]) -> u32 {
+        INTERIOR | SLANT | (word >> 12 & 3) << 23 | ((voxel[0] & 1) | (voxel[1] & 1) << 1 | (voxel[2] & 1) << 2) << 29
+    }
+
+    /// The normal of the triangle from its corners.
+    fn normal_across(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3]) -> [f32; 3] {
+        let e1: [f32; 3] = std::array::from_fn(|k| p1[k] - p0[k]);
+        let e2: [f32; 3] = std::array::from_fn(|k| p2[k] - p0[k]);
+        [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]
+    }
+
+    /// `terrain.c`'s facet crack coordinates (`TERRAIN_VS_FACET` + `TERRAIN_VS_MAIN`, `#ifdef CRACKS`).
+    const FACET_CRACK_GLSL: [&str; 9] = [
+        "vec3 chunk_off = vec3(header.xyz & 3) * float(\" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) \");",
+        "if (is_cut) {",
+        "normal[face >> 1] = is_slope ? 0.0 : (face & 1u) == 1u ? 1.0 : -1.0;",
+        "uvec3 voxel = uvec3(clamp(floor(middle - normal * 0.25), vec3(0.0), vec3(15.0)));",
+        "v_crack = crack_point(place, voxel) + chunk_off;",
+        "float nlen = length(n);",
+        "vec3 inward = nlen > 0.0 ? n / nlen * (1.0 / 512.0) : vec3(0.0);",
+        "v_crack = clamp(place - inward, vec3(1.0 / 1024.0), vec3(float(\" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) \") - 1.0 / 1024.0)) + chunk_off;",
+        "v_block |= (grid & 31u) << 11 | (grid >> 5) << 18;",
+    ];
+
+    /// Mirror of `draw_facet`'s `#ifdef CRACKS` coordinate calculation for vertex `id` (`0..3`) in chunk `chunk`.
+    fn facet_crack(quad: Quad, chunk: [i32; 3], id: usize, grid: u32) -> ([f32; 3], u32) {
+        let v = [0, 1, 2].map(|k| facet_vertex(quad, k));
+        let (p0, p1, p2) = (v[0].place, v[1].place, v[2].place);
+        let place = v[id.min(2)].place;
+        let is_cut = quad.0[1] & (1 << 27) != 0;
+        let face = quad.face();
+        let n = normal_across(p0, p1, p2);
+        let is_slope = v[0].block & SLANT != 0;
+        let chunk_off = chunk.map(|c| ((c & 3) * 16) as f32);
+        let v_crack = if is_cut {
+            let mut normal = [0.0f32; 3];
+            if !is_slope {
+                normal[face >> 1] = if face & 1 == 1 { 1.0 } else { -1.0 };
+            }
+            let voxel: [f32; 3] =
+                std::array::from_fn(|k| (((p0[k] + p1[k] + p2[k]) / 3.0 - normal[k] * 0.25).floor()).clamp(0.0, 15.0));
+            std::array::from_fn(|k| place[k] + (voxel[k] + 0.5 - place[k]) / 1024.0 + chunk_off[k])
+        } else {
+            let nlen = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            let inward = if nlen > 0.0 { n.map(|c| c / nlen / 512.0) } else { [0.0; 3] };
+            std::array::from_fn(|k| (place[k] - inward[k]).clamp(1.0 / 1024.0, 16.0 - 1.0 / 1024.0) + chunk_off[k])
+        };
+        let v_block = v[id.min(2)].block | ((grid & 31) << 11) | ((grid >> 5) << 18);
+        (v_crack, v_block)
+    }
+
+    /// What `draw_facet` in `terrain.c` hands on for one vertex `id` (`0..4`) of a `FACET` quad.
+    pub(super) struct FacetVertex {
+        /// Chunk-local position in voxels (exact multiples of 1/64).
+        pub place: [f32; 3],
+        /// Sky light, block light, and AO (`3`).
+        pub light: [u32; 3],
+        pub block: u32,
+        pub face: u32,
+    }
+
+    /// Mirror of `draw_facet` in `client/src/terrain.c`.
+    pub(super) fn facet_vertex(quad: Quad, id: usize) -> FacetVertex {
+        assert!(quad.is_facet(), "expected a FACET quad");
+        let [shape, look, light, extra] = quad.0;
+        let face = look >> 28 & 7;
+        let vi = id.min(2) as u32;
+        let cell_at = [(extra >> 27 & 3) * 4, (extra >> 29 & 3) * 4, (light >> 30 & 3) * 4].map(|c| c as f32);
+        let decode = |w: u32| -> [f32; 3] {
+            [
+                cell_at[0] + (w & 511) as f32 / 64.0,
+                cell_at[1] + (w >> 9 & 511) as f32 / 64.0,
+                cell_at[2] + (w >> 18 & 511) as f32 / 64.0,
+            ]
+        };
+        let (p0, mut p1, mut p2) = (decode(shape), decode(look), decode(extra));
+        let is_slope = look & 3 << 16 == 3 << 16;
+        let word = look >> 9 & 127 | (extra >> 9 & 127) << 7;
+        if is_slope {
+            let turns = word >> 12;
+            let (axis, way) = (if turns & 1 == 1 { 0 } else { 2 }, if turns < 2 { 1.0 } else { -1.0 });
+            for p in [&mut p1, &mut p2] {
+                p[1] = p0[1] + (p[axis] - p0[axis]) * way;
+            }
+        }
+        let place = match vi {
+            0 => p0,
+            1 => p1,
+            _ => p2,
+        };
+        let lit = light >> (8 * vi);
+        let v_light = [lit >> 4 & 15, lit & 15, 3];
+        let block = (shape >> 27) | ((light >> 24 & 63) << 5);
+        let is_cut = look & (1 << 27) != 0;
+        let mut v_block = if is_cut { block | FACET_SURFACE } else { block };
+        let mut v_face = face;
+        let n = normal_across(p0, p1, p2);
+        if is_slope {
+            v_face = reached_face(word, face);
+            v_block = block | slant_bits(word, std::array::from_fn(|k| ((p0[k] + p1[k] + p2[k]) / 3.0) as u32));
+        } else if !is_cut {
+            let n2 = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
+            let side = [
+                if n[0] > 0.0 { FACES[0][1] } else { FACES[0][0] },
+                if n[1] > 0.0 { FACES[0][3] } else { FACES[0][2] },
+                if n[2] > 0.0 { FACES[1][1] } else { FACES[1][0] },
+            ];
+            let tone = if n2 > 0.0 {
+                (n[0] * n[0] * side[0] + n[1] * n[1] * side[1] + n[2] * n[2] * side[2]) / n2
+            } else {
+                FACES[(face >> 2) as usize][(face & 3) as usize]
+            };
+            v_face = (tone.to_bits() & !FACE_BITS) | face;
+            v_block |= INTERIOR | FACET_SURFACE;
+        }
+        FacetVertex { place, light: v_light, block: v_block, face: v_face }
+    }
+
     /// `terrain.c`'s vertex stage.
     pub(super) const VERTEX_GLSL: [&str; 20] = [
         "const uint CORNERS[4] = uint[4](1u, 2u, 0u, 3u);",
@@ -1210,9 +1881,57 @@ mod carried_picture {
         "const uint FACE_BITS = 7u;",
     ];
 
+    /// `terrain.c`'s wall-finish vertex constants, slid crack lookup, and fragment shading.
+    const FINISH_VERTEX_GLSL: [&str; 10] = [
+        "const uint SLID_BIT = 1u << 27u;",
+        "const float SLIDE_STEP = float(\" GLSL_VALUE(MORK_MAX_SLIDE_MM) \") / (3000.0 * VOXEL_METRES);",
+        "vec3 corner_slide(uint look, uint k, uint axis) {",
+        "int code = int(look >> (3u + 6u * k));",
+        "vec3 shift = vec3(0.0, float(bitfieldExtract(code, 0, 3)), float(bitfieldExtract(code, 3, 3))) * SLIDE_STEP;",
+        "return axis == 0u ? shift : axis == 1u ? shift.zxy : shift.yzx;",
+        "vec3 crack_slid(vec3 place, uint face) {",
+        "place[face >> 1] += (face & 1u) == 1u ? -1.0 / 1024.0 : 1.0 / 1024.0;",
+        "return clamp(place, vec3(1.0 / 1024.0), vec3(float(\" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) \") - 1.0 / 1024.0));",
+        "vec3 crack = slid ? crack_slid(place, face) : crack_point(place, voxel);",
+    ];
+    const FINISH_FRAGMENT_GLSL: [&str; 9] = [
+        "uniform vec4 dirts[KINDS];",
+        "vec3 finished(vec3 colour, uint block) {",
+        "uint tone = block >> 6 & 7u, dirt = block >> 9 & 3u;",
+        "if (tone == 0u) {",
+        "vec4 soil = dirts[min(block & 63u, KINDS - 1u)];",
+        "if (dirt != 0u) {",
+        "colour = mix(colour, soil.rgb, 0.375 + 0.175 * float(dirt));",
+        "return colour * (1.0 + soil.a * (float(tone) - 4.0) / 3.0);",
+        "vec3 albedo = finished(colours[min(v_block & 63u, KINDS - 1u)].rgb, v_block);",
+    ];
+
+    const SLIDE_STEP: f32 = crate::world::block::MAX_SLIDE_MM as f32 / (3000.0 * (1.0 / VOXELS_PER_METRE as f32));
+
+    /// Mirror of `terrain.c`'s `crack_slid`, in chunk-local voxels before adding `chunk_off`.
+    fn crack_slid(mut place: [f32; 3], face: usize) -> [f32; 3] {
+        place[face >> 1] += if face & 1 == 1 { -1.0 / 1024.0 } else { 1.0 / 1024.0 };
+        place.map(|c| c.clamp(1.0 / 1024.0, EDGE as f32 - 1.0 / 1024.0))
+    }
+
+    /// Mirror of `terrain.c`'s `finished`.
+    fn finished_colour(mut colour: [f32; 3], block: u32, dirts: &[[f32; 4]; MORK_BLOCK_KINDS]) -> [f32; 3] {
+        let (tone, dirt) = (block >> 6 & 7, block >> 9 & 3);
+        if tone == 0 {
+            return colour;
+        }
+        let soil = dirts[(block & 63).min(MORK_BLOCK_KINDS as u32 - 1) as usize];
+        if dirt != 0 {
+            let mix = 0.375 + 0.175 * dirt as f32;
+            colour = std::array::from_fn(|c| mix_of(colour[c], soil[c], mix));
+        }
+        let scale = 1.0 + soil[3] * (tone as f32 - 4.0) / 3.0;
+        colour.map(|c| c * scale)
+    }
+
     /// The vertex stage's lines that stand under a condition, each with it, as `shader_text`
     /// spells them: a line found on its own says nothing of when it runs.
-    const VERTEX_BLOCKS_GLSL: [&str; 7] = [
+    const VERTEX_BLOCKS_GLSL: [&str; 12] = [
         "  if ((face & 1u) == 0u && (k & 1u) == 1u) {\n    k = 4u - k;\n  }\n",
         "  uint interior = 0u;\n  float height = -1.0;\n  v_face = face;\n#ifndef LADDERS\n  \
              if ((look & SLOPED) != 0u) {\n    \
@@ -1234,10 +1953,13 @@ mod carried_picture {
              own < 2u ? rise.x - rise.y : rise.w - rise.z);\n        \
              float share = dot(n * n, vec3(n.x > 0.0 ? faces[0].y : faces[0].x, faces[0].w, \
              n.z > 0.0 ? faces[1].y : faces[1].x)) / dot(n, n);\n        \
-             v_face = floatBitsToUint(share) & ~FACE_BITS | face;\n      }\n    }\n    \
+             v_face = floatBitsToUint(share) & ~FACE_BITS | face;\n        \
+             slant_slope(quads[at + 3u], shape, face, interior);\n      }\n    }\n    \
              height = float(shape >> 4 & 15u) + float(look >> 7u * k & RISE_BITS) / RISE_ONE;\n  }\n\
              #endif\n  uint size = 1u << level;\n",
-        "  vec3 place = vec3(corner);\n  place.y = height < 0.0 ? place.y : height;\n  \
+        "  vec3 place = vec3(corner);\n  place.y = height < 0.0 ? place.y : height;\n#ifndef LADDERS\n  \
+             bool slid = (look & (SLOPED | SLID_BIT)) == SLID_BIT;\n  if (slid) {\n    \
+             place += corner_slide(look, k, axis);\n  }\n#endif\n  \
              v_seen = vec3(header.xyz - eye_chunk.xyz) * CHUNK_METRES + place * VOXEL_METRES - eye_offset.xyz;\n",
         "#endif\n  v_block |= interior;\n",
         "  uint side = face & 1u;\n#ifdef LADDERS\n  if (axis != 1u) {\n    side ^= 1u;\n  }\n#endif\n",
@@ -1246,6 +1968,23 @@ mod carried_picture {
         "  v_block = shape >> 12 & 2047u | level << 16;\n#ifdef LADDERS\n  \
              v_block |= (look & (RUNGS_ALONG_Z_BIT | JOINED_BITS)) << 21;\n  \
              v_block |= (shape >> ((look & RUNGS_ALONG_Z_BIT) != 0u ? 8u : 0u) & 1u) << 27u;\n#endif\n",
+        "const uint REACHED_BITS = 12u;\nuint reached_face(uint word, uint face) {\n  \
+             return (word & (1u << REACHED_BITS) - 1u) << 3 | face;\n}\n",
+        "uint slant_bits(uint word, uvec3 voxel) {\n  \
+             return INTERIOR | SLANT | (word >> REACHED_BITS & 3u) << 23 | \
+             ((voxel.x & 1u) | (voxel.y & 1u) << 1 | (voxel.z & 1u) << 2) << 29;\n}\n",
+        "void slant_slope(uint word, uint shape, uint face, inout uint interior) {\n  \
+             if ((word & SLANT_QUAD) != 0u) {\n    \
+             interior = slant_bits(word, uvec3(shape, shape >> 4, shape >> 8));\n    \
+             v_face = reached_face(word, face);\n  }\n}\n",
+        "  bool is_slope = (look & SLOPE_PIECE) == SLOPE_PIECE;\n  \
+             uint word = (look >> 9u & 127u) | (extra >> 9u & 127u) << 7u;\n  if (is_slope) {\n    \
+             uint turns = word >> REACHED_BITS;\n    \
+             vec2 way = ((turns & 1u) == 1u ? vec2(1.0, 0.0) : vec2(0.0, 1.0)) * (turns < 2u ? 1.0 : -1.0);\n    \
+             p1.y = p0.y + dot(p1.xz - p0.xz, way);\n    \
+             p2.y = p0.y + dot(p2.xz - p0.xz, way);\n  }\n",
+        "  if (is_slope) {\n    v_face = reached_face(word, face);\n    \
+             v_block = block | slant_bits(word, uvec3(middle));\n  } else if (!is_cut) {\n",
     ];
 
     /// The text a C source's string literals spell, its comments and the C between them left
@@ -1276,6 +2015,8 @@ mod carried_picture {
         pub at: [u32; 3],
         /// How far a slope's corner stands above `at`, in `RISE_ONE`ths of a voxel.
         pub rise: u32,
+        /// Per-axis slide steps (`-3..=3`) unpacked from `SLID_BIT`, `[0; 3]` when unslid.
+        pub slide: [i8; 3],
         /// Sky light, block light and ambient occlusion.
         pub light: [u32; 3],
         pub block: u32,
@@ -1284,7 +2025,7 @@ mod carried_picture {
 
     /// The vertex `id` of `quad`'s strip, drawn by the ladders' pipeline or the other.
     pub(super) fn vertex(quad: Quad, id: usize, ladders: bool) -> Vertex {
-        let [shape, look, light] = quad.0;
+        let [shape, look, light, extra] = quad.0;
         let face = look >> 28 & 7;
         let axis = (face >> 1) as usize;
         let sloped = !ladders && look & 1 << 31 != 0;
@@ -1311,7 +2052,12 @@ mod carried_picture {
                 let rise: [f32; 4] = std::array::from_fn(|k| (look >> (7 * k) & 127) as f32);
                 let along_x = if own == 0 || own == 3 { rise[0] - rise[3] } else { rise[1] - rise[2] };
                 let along_z = if own < 2 { rise[0] - rise[1] } else { rise[3] - rise[2] };
-                said = share_of([along_x, RISE_ONE as f32, along_z]).to_bits() & !FACE_BITS | face;
+                let n = [along_x, RISE_ONE as f32, along_z];
+                said = share_of(n).to_bits() & !FACE_BITS | face;
+                if extra & 1 << 30 != 0 {
+                    interior = slant_bits(extra, [shape, shape >> 4, shape >> 8]);
+                    said = reached_face(extra, face);
+                }
             }
         }
         let mut corner = [shape & 15, shape >> 4 & 15, shape >> 8 & 15];
@@ -1331,6 +2077,13 @@ mod carried_picture {
         if ladders && axis != 1 {
             at[axis] = if face & 1 == 1 { at[axis] + 1 } else { at[axis] - 1 };
         }
+        let is_slid = !ladders && (look & (SLOPED | SLID_BIT)) == SLID_BIT;
+        let mut slide = [0i8; 3];
+        if is_slid {
+            let code = look >> (3 + 6 * k);
+            slide[(axis + 1) % 3] = (((code & 7) as i8) << 5) >> 5;
+            slide[(axis + 2) % 3] = ((((code >> 3) & 7) as i8) << 5) >> 5;
+        }
         let lit = light >> (8 * k);
         let mut block = shape >> 12 & 2047 | level << 16;
         if ladders {
@@ -1339,11 +2092,11 @@ mod carried_picture {
             block |= (shape >> if look & along_z != 0 { 8 } else { 0 } & 1) << 27;
         }
         block |= interior;
-        Vertex { at, rise, light: [lit >> 4 & 15, lit & 15, shape >> (23 + 2 * k) & 3], block, face: said }
+        Vertex { at, rise, slide, light: [lit >> 4 & 15, lit & 15, shape >> (23 + 2 * k) & 3], block, face: said }
     }
 
     /// `terrain.c`'s bits of `v_face` that hold the facing.
-    const FACE_BITS: u32 = 7;
+    pub(super) const FACE_BITS: u32 = 7;
 
     /// Content's shade by facing, as `terrain.c`'s `faces` holds it (`-x, +x, -y, +y`, then `-z,
     /// +z`), every side unlike the others.
@@ -1423,7 +2176,7 @@ mod carried_picture {
                 let ladders = quad.is_ladder();
                 for id in 0..4 {
                     let v = vertex(quad, id, ladders);
-                    let block = known.iter().position(|&b| b == v.block & 0xffff).expect("a block laid");
+                    let block = known.iter().position(|&b| b == v.block & 63).expect("a block laid");
                     let bits = if ladders { v.block >> 24 & 15 } else { 0 };
                     let values = [v.face, block as u32, coarse_of(v.block), bits];
                     for value in v.at.into_iter().chain(v.light).chain(values) {
@@ -1440,10 +2193,10 @@ mod carried_picture {
     fn every_rise_stays_a_slope() {
         // The voxel (3, 2, 1), its face +y.
         let (voxel, facing) = (0x123, 3 << FACE_SHIFT);
-        let face = Quad([voxel, facing, 0]);
-        let ladder = Quad([voxel, facing | LADDER_BIT, 0]);
+        let face = Quad([voxel, facing, 0, 0]);
+        let ladder = Quad([voxel, facing | LADDER_BIT, 0, 0]);
         let bits = (0..28).map(|bit| 1u32 << bit).chain([(1 << 28) - 1]);
-        let bits = bits.map(|rises| Quad([voxel, SLOPED | facing | rises, 0]));
+        let bits = bits.map(|rises| Quad([voxel, SLOPED | facing | rises, 0, 0]));
         // And every mix of a few real rises, along either diagonal.
         let real = (0..5usize.pow(4)).flat_map(|n| {
             let rises = std::array::from_fn(|k| [0, 4, 40, 63, 64][n / 5usize.pow(k as u32) % 5]);
@@ -1458,7 +2211,7 @@ mod carried_picture {
             assert_eq!((slope.origin(), slope.face(), slope.size()), ([3, 2, 1], 3, (1, 1)), "{slope:?}");
             let quads = [face, slope, ladder];
             assert!(paged(&quads).eq([&quads[..2], &quads[2..]]), "{slope:?}");
-            let header = page_header(ChunkPos::new(0, 0, 0), &[slope])[3].cast_unsigned();
+            let header = page_header(ChunkPos::new(0, 0, 0), PageKind::Faces, &[slope])[3].cast_unsigned();
             assert_eq!(header & PAGE_LADDERS, 0, "{slope:?}");
             let turn = (slope.0[0] >> 31) as usize;
             // Only the other pipeline draws it: a slope is in no ladders' page.
@@ -1519,7 +2272,7 @@ mod carried_picture {
 
     /// A vertex's place, in voxels of its chunk.
     fn place(vertex: &Vertex) -> [f32; 3] {
-        let mut at = vertex.at.map(|c| c as f32 / 16.0);
+        let mut at = std::array::from_fn(|a| vertex.at[a] as f32 / 16.0 + f32::from(vertex.slide[a]) * SLIDE_STEP);
         at[1] += vertex.rise as f32 / RISE_ONE as f32;
         at
     }
@@ -1861,8 +2614,8 @@ mod carried_picture {
                     );
                 }
                 let (lit, wall_s) = (
-                    pictured_carried(&words, &reach, at, quad.face(), 0, 0, drawn),
-                    pictured_carried(&words, &reach, at, quad.face(), 0, 0, p),
+                    pictured_carried(&words, &reach, at, quad.face() as u32, 0, 0, drawn),
+                    pictured_carried(&words, &reach, at, quad.face() as u32, 0, 0, p),
                 );
                 assert_eq!(lit, wall_s, "{seen}: lit as the face it stands for");
                 assert!(lit >= voxel_level(&words, at, front), "{seen}: no darker than in front");
@@ -2065,24 +2818,27 @@ mod carried_picture {
         tint.map(|t| if most > 0.0 { encoded(level) * t / most } else { 0.0 })
     }
 
-    const GATHERED_GLSL: [&str; 4] = [
+    const GATHERED_GLSL: [&str; 6] = [
         "if (level > 0.0) {",
-        "float encoded = pow(brightness(curve, level), 1.0 / GAMMA);",
+        "return pow(brightness(curve, level), 1.0 / GAMMA);",
+        "return any(greaterThan(colour * encoded_light(curve, level), tint));",
+        "float encoded = encoded_light(curve, level);",
         "tint = max(tint, colour * encoded);",
         "most = max(most, encoded);",
     ];
-    const GATHERED_TERRAIN_GLSL: [&str; 6] = [
+    const GATHERED_TERRAIN_GLSL: [&str; 7] = [
         "float level = max(max(sky_level, v_light.y), carried);",
         "lit = lit_hue(lit, tint / most);",
-        "if (i > 0 && carried_colour[i] != carried_colour[i - 1]) {",
+        "if (i > 0 && carried_colour[i].rgb != carried_colour[i - 1].rgb) {",
         "carried_tint(tint, most, curve, run, carried_colour[i - 1].rgb);",
+        "if (at_most <= run || !carried_shows(tint, curve, at_most, carried_colour[i].rgb)) {",
         "run = max(run, level);",
         "carried_tint(tint, most, curve, run, carried_colour[carried_count.x - 1].rgb);",
     ];
     const GATHERED_ACTORS_GLSL: [&str; 6] = [
         "level = max(level, carried);",
         "vec3 hue = most > 0.0 ? tint / most : vec3(0.0);",
-        "if (i > 0 && carried_colour[i] != carried_colour[i - 1]) {",
+        "if (i > 0 && carried_colour[i].rgb != carried_colour[i - 1].rgb) {",
         "carried_tint(tint, most, curve, run, carried_colour[i - 1].rgb);",
         "run = max(run, carried);",
         "carried_tint(tint, most, curve, run, carried_colour[max(carried_count.x - 1, 0)].rgb);",
@@ -2102,10 +2858,14 @@ mod carried_picture {
             .and_then(|(_, rest)| rest.split_once("static const char *const TERRAIN_FS_HEAD ="))
             .and_then(|(vertex, rest)| Some((vertex, rest.split_once("typedef struct TerrainPlacement")?.0)))
             .expect("terrain.c declares its vertex stage, then its fragment stage, then what places them");
-        let sources: [(&str, &str, &[&str]); 16] = [
+        let sources: [(&str, &str, &[&str]); 20] = [
             ("terrain.c", vertex, &VERTEX_GLSL),
+            ("terrain.c", vertex, &FINISH_VERTEX_GLSL),
+            ("terrain.c", vertex, &FACET_VERTEX_GLSL),
+            ("terrain.c", vertex, &FACET_CRACK_GLSL),
             ("terrain.c", vertex, &LADDER_VERTEX_GLSL),
             ("terrain.c", fragment, &FLAT_BITS_GLSL),
+            ("terrain.c", fragment, &FINISH_FRAGMENT_GLSL),
             ("sky.h", SKY_H, &SKY_LIT_GLSL),
             ("sky.c", SKY_C, &SKY_FLOOR_C),
             ("carried.h", CARRIED_H, &CARRIED_BLOCK_GLSL),
@@ -2181,6 +2941,640 @@ mod carried_picture {
                 let brightest = levels.into_iter().fold(0.0, f32::max);
                 let once = gathered(curve, &[(4.0, moon), (brightest, glowstick)]);
                 assert_eq!(gathered(curve, &each), once, "{curve:?} {levels:?}");
+            }
+        }
+    }
+
+    /// A carried light passed over because the most it can give shows in no channel, as `carried_shows` says, leaves
+    /// the picture as gathering it does, whatever it gives and by whatever other lights.
+    #[test]
+    fn a_carried_light_that_cannot_show_is_passed_over_unseen() {
+        let colours = [[1.0; 3], [98.0 / 255.0, 1.0, 129.0 / 255.0], [0.55, 0.65, 1.0], [1.0, 0.95, 0.85]];
+        let levels = [0.0, 0.4, 1.0, 3.0, 4.0, 4.1, 8.0, 15.0];
+        let (mut passed, mut read) = (0, 0);
+        for curve in [2.2, 1.5, 3.0] {
+            let encoded = |level| brightness(curve, level).powf(1.0 / 2.2);
+            let of = |k: usize| (levels[k % 8], colours[k / 8]);
+            for (other, light) in (0..32).flat_map(|other| (0..32).map(move |light| (of(other), of(light)))) {
+                let there = [(4.0, colours[2]), other];
+                let shows = (0..3).any(|c| {
+                    light.1[c] * encoded(light.0) > there.iter().map(|s| s.1[c] * encoded(s.0)).fold(0.0, f32::max)
+                });
+                read += usize::from(shows);
+                for given in levels.into_iter().filter(|&given| !shows && given <= light.0) {
+                    let all = [there[0], there[1], (given, light.1)];
+                    assert_eq!(gathered(curve, &all), gathered(curve, &there), "{curve:?} {there:?} {light:?} {given}");
+                    passed += 1;
+                }
+            }
+        }
+        assert!(passed > 1000 && read > 1000, "{passed} passed over, {read} read");
+    }
+
+    struct FacetCase {
+        cell: [usize; 3],
+        verts: [[u16; 3]; 3],
+        block: MorkBlockId,
+        face: usize,
+        lights: [u8; 3],
+        cut: bool,
+        facings: u32,
+    }
+
+    const FACET_CASES: [FacetCase; 6] = [
+        // Sloped hillside (+y, -x, -z)
+        FacetCase {
+            cell: [0, 0, 0],
+            verts: [[0, 0, 0], [0, 64, 256], [256, 128, 0]],
+            block: 1,
+            face: 3,
+            lights: [0xf0, 0xa5, 0x3c],
+            cut: false,
+            facings: 1 << 0 | 1 << 3 | 1 << 4,
+        },
+        // Downward-facing tunnel roof (-y only)
+        FacetCase {
+            cell: [3, 2, 1],
+            verts: [[0, 256, 0], [256, 256, 0], [0, 256, 256]],
+            block: 63,
+            face: 2,
+            lights: [0x12, 0x34, 0x56],
+            cut: false,
+            facings: 1 << 2,
+        },
+        // Slanted overhang facing -y and +x
+        FacetCase {
+            cell: [1, 3, 2],
+            verts: [[0, 0, 0], [128, 256, 0], [0, 0, 256]],
+            block: 45,
+            face: 2,
+            lights: [0x70, 0x80, 0x90],
+            cut: false,
+            facings: 1 << 1 | 1 << 2,
+        },
+        // Cut face on +x boundary
+        FacetCase {
+            cell: [2, 1, 3],
+            verts: [[256, 0, 0], [256, 64, 0], [256, 64, 64]],
+            block: 32,
+            face: 1,
+            lights: [0xff, 0xee, 0xdd],
+            cut: true,
+            facings: 1 << 1,
+        },
+        // Cut face on -z boundary
+        FacetCase {
+            cell: [0, 3, 0],
+            verts: [[0, 0, 0], [0, 128, 0], [192, 0, 0]],
+            block: 31,
+            face: 4,
+            lights: [0x00, 0x0f, 0xf0],
+            cut: true,
+            facings: 1 << 4,
+        },
+        // Boundary coordinates (0 and 256) and max block id
+        FacetCase {
+            cell: [3, 3, 3],
+            verts: [[256, 256, 256], [0, 256, 256], [256, 0, 256]],
+            block: 63,
+            face: 5,
+            lights: [0xab, 0xcd, 0xef],
+            cut: true,
+            facings: 1 << 5,
+        },
+    ];
+
+    /// `Quad::facet` packs cell, three 9-bit vertices, 11-bit block, face, 3×8-bit lights and cut
+    /// into 123 bits; `draw_facet` unpacks exact cell-border-matching coordinates, 6-direction
+    /// normal shading (including downward tunnel roofs), and carried light without parity snaps.
+    #[test]
+    fn a_facet_quad_round_trips_and_unpacks_as_drawn() {
+        for FacetCase { cell, verts, block, face, lights, cut, facings: expected_facings } in FACET_CASES {
+            let quad = Quad::facet(cell, verts, block, face, lights, cut);
+            assert!(quad.is_facet(), "{quad:?}");
+            assert!(!quad.is_sloped(), "a facet is not an old slope: {quad:?}");
+            assert!(!quad.is_ladder(), "a facet is not a ladder: {quad:?}");
+            assert_eq!(quad.rungs_along(), None);
+            assert_eq!(quad.level(), 0);
+            assert_eq!(quad.face(), face, "{quad:?}");
+            assert_eq!(quad.block(), block, "{quad:?}");
+            assert_eq!(quad.facings(), expected_facings, "facings for {verts:?}");
+            let drawn = [0, 1, 2, 3].map(|id| facet_vertex(quad, id));
+            for (vi, v) in drawn.iter().enumerate() {
+                let k = vi.min(2);
+                let expected_place = [0, 1, 2].map(|a| (cell[a] * 4) as f32 + f32::from(verts[k][a]) / 64.0);
+                assert_eq!(v.place, expected_place, "vertex {vi}");
+                assert_eq!(v.light, [u32::from(lights[k] >> 4), u32::from(lights[k] & 15), 3], "light {vi}");
+                assert_eq!(v.block & 63, u32::from(block), "block {vi}");
+                assert_eq!(v.block >> 6 & 31, 0, "unfinished facet keeps tone and dirt zero {vi}");
+                assert_eq!(v.face & FACE_BITS, face as u32, "face {vi}");
+                if cut {
+                    assert_eq!(v.block & (INTERIOR | FACET_SURFACE), FACET_SURFACE, "cut face uses cardinal shade");
+                    assert_eq!(v.face, face as u32, "cut face keeps plain face word");
+                } else {
+                    assert_eq!(v.block & (INTERIOR | FACET_SURFACE), INTERIOR | FACET_SURFACE);
+                }
+            }
+            assert_eq!(drawn[2].place, drawn[3].place, "strip's second triangle is degenerate");
+            if !cut {
+                let share = f32::from_bits(drawn[2].face & !FACE_BITS);
+                if face == 2 && expected_facings == (1 << 2) {
+                    assert!((share - FACES[0][2]).abs() < 1e-5, "downward tunnel roof uses -y shade: {share}");
+                }
+                // Asymmetric hillside: normal proportional to (-2, 4, -1), weights (4, 16, 1) / 21.
+                if expected_facings == (1 << 0 | 1 << 3 | 1 << 4) {
+                    let expected = (4.0 * FACES[0][0] + 16.0 * FACES[0][3] + FACES[1][0]) / 21.0;
+                    assert!((share - expected).abs() < 1e-5, "asymmetric shade: got {share}, want {expected}");
+                    assert!((share - FACES[0][3]).abs() > 1e-3, "tilted shade differs from cardinal +y");
+                }
+            }
+        }
+        // Adjacent cells sharing a border vertex (256 in cell 0 vs 0 in cell 1) decode bit-identically.
+        let left = Quad::facet([0, 1, 2], [[256, 64, 128], [256, 128, 128], [256, 64, 192]], 1, 1, [0; 3], false);
+        let right = Quad::facet([1, 1, 2], [[0, 64, 128], [0, 128, 128], [0, 64, 192]], 1, 1, [0; 3], false);
+        for id in 0..3 {
+            assert_eq!(facet_vertex(left, id).place, facet_vertex(right, id).place, "cell border exact");
+        }
+        // Carried light across a 4-voxel natural facet never snaps by parity and stays >= the open voxel.
+        let corner = VoxelPos::new(-4, -4, -4);
+        let at = [corner.x, corner.y, corner.z];
+        let bytes = rough_grid(corner, 41, WHOLE);
+        let (reach, words) = (reach_of(&bytes, at), words(&bytes));
+        let quad = Quad::facet([0, 0, 0], [[0, 128, 0], [0, 128, 256], [256, 128, 0]], 1, 3, [0; 3], false);
+        let block = facet_vertex(quad, 2).block;
+        for x in 0..4 {
+            for z in 0..4 {
+                let p = [x as f32 + 0.5, 2.0, z as f32 + 0.5];
+                let drawn = pictured_carried(&words, &reach, at, 3, 0, block, p);
+                let sim = voxel_level(&words, at, [x, 2, z]);
+                assert!(drawn >= sim - 1e-4, "at {p:?}: {drawn} < {sim}");
+            }
+        }
+    }
+
+    /// Facet crack coordinates land inside the exact voxel on clipped cut faces (all 6 facings,
+    /// chunk borders, negative chunks) and inside the solid side of flat and sloped natural facets,
+    /// while `v_block`'s grid bits never collide with `FACET_SURFACE` or `INTERIOR`.
+    #[test]
+    fn facet_cracks_map_cut_faces_and_natural_facets_to_their_voxels_without_bit_collisions() {
+        for chunk in [[0, 0, 0], [-1, -2, -3]] {
+            let cuts_low = [
+                (0usize, [[0, 0, 0], [0, 0, 64], [0, 32, 0]]),
+                (2usize, [[0, 0, 0], [64, 0, 0], [0, 0, 32]]),
+                (4usize, [[0, 0, 0], [0, 64, 0], [32, 0, 0]]),
+            ];
+            for (face, verts) in cuts_low {
+                let q = Quad::facet([0, 0, 0], verts, 3, face, [0xf0; 3], true);
+                for id in 0..3 {
+                    let (vc, vb) = facet_crack(q, chunk, id, 128);
+                    let local = vc.map(|c| (c.floor() as u32) & 15);
+                    assert_eq!(local, [0, 0, 0], "low cut face {face} chunk {chunk:?} v{id}");
+                    let grid = (vb >> 11 & 31) | ((vb >> 18 & 7) << 5);
+                    assert_eq!(grid, 128, "max crack grid 128 unpacks intact");
+                    assert_eq!(vb & (INTERIOR | FACET_SURFACE), FACET_SURFACE);
+                }
+            }
+            let cuts_high = [
+                (1usize, [[256, 192, 192], [256, 256, 192], [256, 192, 224]]),
+                (3usize, [[192, 256, 192], [192, 256, 256], [224, 256, 192]]),
+                (5usize, [[192, 192, 256], [224, 192, 256], [192, 256, 256]]),
+            ];
+            for (face, verts) in cuts_high {
+                let q = Quad::facet([3, 3, 3], verts, 3, face, [0xf0; 3], true);
+                for id in 0..3 {
+                    let (vc, vb) = facet_crack(q, chunk, id, 97);
+                    let local = vc.map(|c| (c.floor() as u32) & 15);
+                    assert_eq!(local, [15, 15, 15], "high cut face {face} chunk {chunk:?} v{id}");
+                    let grid = (vb >> 11 & 31) | ((vb >> 18 & 7) << 5);
+                    assert_eq!(grid, 97);
+                }
+            }
+        }
+        let flat_top = Quad::facet([0, 0, 0], [[0, 256, 0], [0, 256, 64], [64, 256, 0]], 1, 3, [0xf0; 3], false);
+        let (vc, vb) = facet_crack(flat_top, [-1, 0, 0], 1, 128);
+        assert_eq!((vc[1].floor() as u32) & 15, 3, "flat top at y=4 reads voxel y=3");
+        assert_eq!((vb >> 11 & 31) | ((vb >> 18 & 7) << 5), 128, "natural facet grid 128 intact");
+        assert_eq!(vb & (INTERIOR | FACET_SURFACE), INTERIOR | FACET_SURFACE, "natural flags intact");
+
+        let roof = Quad::facet([0, 1, 0], [[0, 0, 0], [64, 0, 0], [0, 0, 64]], 2, 2, [0x00; 3], false);
+        let (vc, _) = facet_crack(roof, [0, 0, 0], 0, 5);
+        assert_eq!((vc[1].floor() as u32) & 15, 4, "tunnel roof at y=4 reads voxel y=4");
+    }
+
+    #[test]
+    fn tone_dirt_and_slides_round_trip_separately_on_ordinary_quads_and_cut_facets() {
+        let corners = [
+            Corner { light: 0xf3, ao: 3 },
+            Corner { light: 0x01, ao: 0 },
+            Corner { light: 0x7a, ao: 2 },
+            Corner { light: 0x55, ao: 1 },
+        ];
+        // Separate tone and dirt round-trips across fine and coarse ordinary quads.
+        for level in 0..=COARSE_LEVELS {
+            for block in [1u16, 31, 32, 45, 63] {
+                for tone in 0..=7u8 {
+                    let mut q = Quad::new(Grid::coarse(level), [12, 4, 8], 5, block, corners);
+                    q.with_finish(tone, 0, None);
+                    assert_eq!((q.block(), q.tone(), q.dirt(), q.is_slid(), q.level()), (block, tone, 0, false, level));
+                    let v = vertex(q, 0, false);
+                    assert_eq!(
+                        (v.block & 63, v.block >> 6 & 7, v.block >> 9 & 3),
+                        (u32::from(block), u32::from(tone), 0)
+                    );
+                    assert_eq!(coarse_of(v.block), level as u32);
+                }
+                for dirt in 0..=3u8 {
+                    let mut q = Quad::new(Grid::coarse(level), [12, 4, 8], 5, block, corners);
+                    q.with_finish(0, dirt, None);
+                    assert_eq!((q.block(), q.tone(), q.dirt(), q.is_slid(), q.level()), (block, 0, dirt, false, level));
+                    let v = vertex(q, 0, false);
+                    assert_eq!(
+                        (v.block & 63, v.block >> 6 & 7, v.block >> 9 & 3),
+                        (u32::from(block), 0, u32::from(dirt))
+                    );
+                }
+            }
+        }
+        // Slides across all 6 faces, full signed range -3..=3, keeping tone/dirt/corners intact.
+        let slides = [[-3, 3], [2, -2], [-1, 0], [0, 1]];
+        for face in 0..6 {
+            let (axis, ua, va) = AXES[face / 2];
+            let mut q = Quad::new(Grid::FINE, [5, 6, 7], face, 63, corners);
+            q.with_finish(6, 3, Some(slides));
+            assert!(q.is_slid(), "face {face}");
+            assert_eq!((q.block(), q.tone(), q.dirt(), q.face(), q.level()), (63, 6, 3, face, 0));
+            for k in 0..4 {
+                assert_eq!(q.slide(k), slides[k], "face {face} corner {k}");
+                assert_eq!(q.corner(k), corners[k], "face {face} corner {k}");
+            }
+            for id in 0..4 {
+                let mut k = [1, 2, 0, 3][id];
+                if face & 1 == 0 && k & 1 == 1 {
+                    k = 4 - k;
+                }
+                let v = vertex(q, id, false);
+                let mut expected = [0i8; 3];
+                expected[ua] = slides[k][0];
+                expected[va] = slides[k][1];
+                assert_eq!(v.slide, expected, "face {face} vertex {id}");
+                assert_eq!(v.slide[axis], 0, "never slides off its plane");
+                assert_eq!((v.block & 63, v.block >> 6 & 7, v.block >> 9 & 3), (63, 6, 3));
+            }
+            // Clearing slides resets SLID_BIT while keeping tone and dirt.
+            q.with_finish(5, 2, None);
+            assert!(!q.is_slid());
+            assert_eq!((q.tone(), q.dirt(), q.slide(0)), (5, 2, [0, 0]));
+        }
+        // Cut built facets store tone and dirt in w2[25..29] and land in the same v_block bits.
+        for block in [1u16, 31, 32, 45, 63] {
+            for tone in 0..=7u8 {
+                let mut q = Quad::facet(
+                    [2, 1, 3],
+                    [[256, 0, 0], [256, 64, 0], [256, 64, 64]],
+                    block,
+                    1,
+                    [0xab, 0xcd, 0xef],
+                    true,
+                );
+                q.with_facet_finish(tone, 0);
+                assert_eq!(
+                    (q.block(), q.tone(), q.dirt(), q.facet_cell(), q.facet_lights()),
+                    (block, tone, 0, [2, 1, 3], [0xab, 0xcd, 0xef])
+                );
+                let (_, vb) = facet_crack(q, [-1, 0, 2], 0, 128);
+                assert_eq!((vb & 63, vb >> 6 & 7, vb >> 9 & 3), (u32::from(block), u32::from(tone), 0));
+                assert_eq!((vb >> 11 & 31) | ((vb >> 18 & 7) << 5), 128, "crack grid intact");
+            }
+            for dirt in 0..=3u8 {
+                let mut q = Quad::facet(
+                    [2, 1, 3],
+                    [[256, 0, 0], [256, 64, 0], [256, 64, 64]],
+                    block,
+                    1,
+                    [0xab, 0xcd, 0xef],
+                    true,
+                );
+                q.with_facet_finish(0, dirt);
+                assert_eq!((q.block(), q.tone(), q.dirt()), (block, 0, dirt));
+                let v = facet_vertex(q, 1);
+                assert_eq!((v.block & 63, v.block >> 6 & 7, v.block >> 9 & 3), (u32::from(block), 0, u32::from(dirt)));
+            }
+        }
+    }
+
+    #[test]
+    fn finished_fragment_applies_dirt_and_tone_only_when_tone_is_nonzero() {
+        // Fragment `finished()` leaves tone == 0 untouched, applies dirt mix 0.55/0.725/0.90, and scales by tone.
+        let mut dirts = [[0.0f32; 4]; MORK_BLOCK_KINDS];
+        dirts[5] = [0.2, 0.1, 0.05, 0.30];
+        let base = [0.6, 0.5, 0.4];
+        assert_eq!(finished_colour(base, 5 | (3 << 9), &dirts), base, "tone 0 ignores dirt");
+        assert_eq!(finished_colour(base, 5 | (4 << 6), &dirts), base, "neutral tone 4 without dirt");
+        let dark = finished_colour(base, 5 | (1 << 6), &dirts);
+        let light = finished_colour(base, 5 | (7 << 6), &dirts);
+        for c in 0..3 {
+            assert!((dark[c] - base[c] * 0.7).abs() < 1e-6);
+            assert!((light[c] - base[c] * 1.3).abs() < 1e-6);
+        }
+        for (dirt, weight) in [(1u32, 0.55f32), (2, 0.725), (3, 0.90)] {
+            let soiled = finished_colour(base, 5 | (4 << 6) | (dirt << 9), &dirts);
+            for c in 0..3 {
+                let expected = mix_of(base[c], dirts[5][c], weight);
+                assert!((soiled[c] - expected).abs() < 1e-6, "dirt {dirt} channel {c}");
+            }
+        }
+    }
+
+    #[test]
+    fn slope_bit_27_natural_facets_and_ladders_never_trigger_slid_or_finished() {
+        let corners = [Corner { light: 0xf0, ao: 3 }; 4];
+        // Rise 64 on quad corner 3 sits at bits 21..28, setting bit 27 (SLID_BIT) in w1.
+        let slope = Quad::top([4, 5, 6], 45, Slope { rises: [0, 0, 64, 0], diagonal: Diagonal::Main }, corners);
+        assert_ne!(slope.0[1] & SLID_BIT, 0, "slope actually sets bit 27");
+        assert!(slope.is_sloped() && !slope.is_slid());
+        assert_eq!((slope.tone(), slope.dirt(), slope.slide(0)), (0, 0, [0, 0]));
+        let mut dirts = [[0.2, 0.1, 0.05, 0.5]; MORK_BLOCK_KINDS];
+        dirts[0] = [0.0; 4];
+        let base = [0.5, 0.4, 0.3];
+        for id in 0..4 {
+            let v = vertex(slope, id, false);
+            assert_eq!(v.slide, [0, 0, 0], "slope vertex {id} never slides");
+            assert_eq!(v.block >> 6 & 31, 0, "slope vertex {id} never carries tone/dirt");
+            assert_eq!(finished_colour(base, v.block, &dirts), base);
+        }
+        // Natural facet (cut = false) with max 6-bit block id keeps tone/dirt zero.
+        let natural = Quad::facet([1, 2, 3], [[0, 64, 0], [0, 64, 256], [256, 128, 0]], 63, 3, [0xf0; 3], false);
+        assert!(natural.is_facet() && !natural.is_slid());
+        assert_eq!((natural.tone(), natural.dirt()), (0, 0));
+        for id in 0..3 {
+            let v = facet_vertex(natural, id);
+            assert_eq!(v.block & 63, 63);
+            assert_eq!(v.block >> 6 & 31, 0, "natural facet vertex {id} never triggers finished()");
+            assert_eq!(finished_colour(base, v.block, &dirts), base);
+        }
+        // Ladder with join and rung bits set never slides or triggers finished().
+        let ladder = Quad::new(Grid::FINE, [4, 5, 6], 4, 45, corners)
+            .of_ladder(Facing::of_shape(MORK_SHAPE_LADDER_FIRST + 1).expect("facing"), [true, true]);
+        assert!(ladder.is_ladder() && !ladder.is_slid());
+        assert_eq!((ladder.tone(), ladder.dirt()), (0, 0));
+        for id in 0..4 {
+            let v = vertex(ladder, id, true);
+            assert_eq!(v.slide, [0, 0, 0]);
+            assert_eq!(v.block >> 6 & 31, 0);
+            assert_eq!(finished_colour(base, v.block, &dirts), base);
+        }
+    }
+
+    #[test]
+    fn slid_crack_point_stays_seamless_and_inside_chunk_at_borders() {
+        let corners = [Corner { light: 0xf0, ao: 3 }; 4];
+        let crack_point = |corner: [f32; 3], voxel: [usize; 3]| -> [f32; 3] {
+            std::array::from_fn(|a| mix_of(corner[a], voxel[a] as f32 + 0.5, 1.0 / 1024.0))
+        };
+        // Two adjacent slid faces on every facing agree to the bit along their shared slid edge
+        // (while the old centre-pulling crack_point would split them apart).
+        for face in 0..6 {
+            let (_, ua, va) = AXES[face / 2];
+            let v_a = [4, 5, 6];
+            let mut v_b = v_a;
+            v_b[ua] += 1;
+            let mut qa = Quad::new(Grid::FINE, v_a, face, 10, corners);
+            let mut qb = Quad::new(Grid::FINE, v_b, face, 10, corners);
+            // Shared edge: qa corners 1,2 == qb corners 0,3; give them nonzero slides.
+            qa.with_finish(3, 1, Some([[0, 0], [3, -2], [-2, 3], [0, 0]]));
+            qb.with_finish(4, 2, Some([[3, -2], [0, 0], [0, 0], [-2, 3]]));
+            for (ka, kb) in [(1usize, 0usize), (2, 3)] {
+                let find = |q: Quad, target_k: usize| {
+                    let id = (0..4)
+                        .find(|&id| {
+                            let mut k = [1, 2, 0, 3][id];
+                            if face & 1 == 0 && k & 1 == 1 {
+                                k = 4 - k;
+                            }
+                            k == target_k
+                        })
+                        .expect("corner in strip");
+                    place(&vertex(q, id, false))
+                };
+                let (pa, pb) = (find(qa, ka), find(qb, kb));
+                assert_eq!(pa, pb, "face {face} shared corner ({ka},{kb})");
+                assert_eq!(crack_slid(pa, face), crack_slid(pb, face), "face {face} slid crack seamless");
+                assert_ne!(crack_point(pa, v_a), crack_point(pb, v_b), "unslid pull would split shared edge");
+            }
+            // Also verify midpoint along the shared edge stays identical.
+            let mid_a = crack_slid(
+                std::array::from_fn(|a| {
+                    let mut p = v_a.map(|c| c as f32);
+                    p[face / 2] += f32::from(face as u8 & 1);
+                    p[ua] += 1.0 + 3.0 * SLIDE_STEP;
+                    p[va] += 0.5;
+                    p[a]
+                }),
+                face,
+            );
+            assert!(mid_a[ua] > v_a[ua] as f32 + 1.0, "slid point stays past the lattice line without recentering");
+        }
+        // Chunk border cells 0 and 15 on all 6 faces and negative/positive chunks never wrap across
+        // the chunk's 16-voxel grid (unclamped place == 16.0 would wrap local to 0).
+        for chunk in [[0, 0, 0], [-1, -2, -3], [3, -1, 2]] {
+            let chunk_off = chunk.map(|c| ((c & 3) * EDGE as i32) as f32);
+            for face in 0..6 {
+                let (axis, _, _) = AXES[face / 2];
+                for &edge_voxel in &[0usize, EDGE - 1] {
+                    let voxel = [edge_voxel; 3];
+                    let mut q = Quad::new(Grid::FINE, voxel, face, 10, corners);
+                    // Only interior corners (not on 0 or 16) slide, as Finisher enforces.
+                    let slides = if edge_voxel == 0 {
+                        [[0, 0], [0, 0], [2, -2], [0, 0]]
+                    } else {
+                        [[-2, 2], [0, 0], [0, 0], [0, 0]]
+                    };
+                    q.with_finish(4, 1, Some(slides));
+                    for id in 0..4 {
+                        let p = place(&vertex(q, id, false));
+                        let c = crack_slid(p, face);
+                        for a in 0..3 {
+                            assert!(
+                                c[a] >= 1.0 / 1024.0 && c[a] <= EDGE as f32 - 1.0 / 1024.0,
+                                "chunk {chunk:?} face {face} voxel {edge_voxel} v{id} axis {a}: {c:?}"
+                            );
+                        }
+                        let vc = std::array::from_fn::<f32, 3, _>(|a| c[a] + chunk_off[a]);
+                        let local = vc.map(|x| (x.floor() as u32) & 15);
+                        assert_eq!(local[axis], edge_voxel as u32, "face {face} stays in border layer {edge_voxel}");
+                        for (a, &cell) in local.iter().enumerate() {
+                            let low = if edge_voxel == 0 { 0 } else { 14 };
+                            let high = if edge_voxel == 0 { 1 } else { 15 };
+                            assert!(
+                                (low..=high).contains(&cell),
+                                "chunk {chunk:?} face {face} voxel {edge_voxel} axis {a} wrapped to {cell}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    mod slants {
+        //! What the picture's stages make of a slant's slope: which way it says it rises, what it is lit by, and where a beam
+        //! to it ends.
+
+        use super::*;
+        use crate::world::block::Facing;
+
+        /// Every way a slant rises, with its step.
+        fn ways() -> impl Iterator<Item = (Facing, [i32; 3])> {
+            (0..4).map(|turns| {
+                let facing = Facing::of_turns(turns).expect("a quarter");
+                let (axis, positive) = facing.direction();
+                let mut step = [0; 3];
+                step[axis] = if positive { 1 } else { -1 };
+                (facing, step)
+            })
+        }
+
+        /// Every voxel a slope can be lit from.
+        const ALL: u32 = 0xfff;
+
+        /// The slope of a slant of block 1 in the voxel `at` of its chunk, which rises toward `way` and is lit from the
+        /// voxels `reached`, whole.
+        fn whole(at: [usize; 3], way: Facing, reached: u32) -> Quad {
+            Quad::slope(at, 1, way, reached, [Corner { light: 0, ao: 3 }; 4])
+        }
+
+        /// The same slope as the two triangles of a cut one.
+        fn cut(at: [usize; 3], way: Facing, reached: u32) -> [Quad; 2] {
+            let of = triangles(whole(at, way, reached));
+            let cell = at.map(|c| c / 4);
+            of.map(|triangle| {
+                let place = |v: &Vertex| {
+                    let at = [v.at[0] * 4, v.at[1] * 4 + v.rise, v.at[2] * 4];
+                    std::array::from_fn(|k| at[k] as u16 - cell[k] as u16 * 256)
+                };
+                let [a, b, c] = triangle.each_ref().map(place);
+                // The strip's second triangle runs the other way round.
+                let up = |a: [u16; 3], b: [u16; 3], c: [u16; 3]| {
+                    let of = [a, b, c].map(|p| p.map(f32::from));
+                    normal_across(of[0], of[1], of[2])[1] > 0.0
+                };
+                let verts = if up(a, b, c) { [a, b, c] } else { [a, c, b] };
+                let piece = Quad::slope_piece(cell, verts, 1, (way, reached), [0; 3]);
+                assert_eq!(piece.facet_verts(), verts);
+                assert_eq!(piece.facings(), whole(at, way, reached).facings() & !(1 << 3) | 1 << 3);
+                piece
+            })
+        }
+
+        /// Drawn whole and cut, a slope says that it is a slant's, which way it rises and what voxel it is in, has the shade
+        /// of its own normal, and takes its crack from its own voxel; a flat top cut by the ground says none of it.
+        #[test]
+        fn a_slope_says_which_way_its_slant_rises() {
+            for (n, (way, step)) in (0..VOLUME).step_by(5).flat_map(|n| ways().map(move |way| (n, way))) {
+                let reached = (n as u32).wrapping_mul(0x9e37_79b1) >> 20;
+                let (x, y, z) = local_xyz(n);
+                let at = [x, y, z];
+                let normal = [-step[0], 1, -step[2]].map(|c| c as f32);
+                let judge = |block: u32, face: u32, p: [f32; 3]| {
+                    assert_eq!(block & (INTERIOR | SLANT | FACET_SURFACE), INTERIOR | SLANT, "{at:?} {step:?}");
+                    assert_eq!(uphill_of(block), step, "{at:?}");
+                    assert_eq!(held_inside(p, block).map(|c| c.floor() as usize), at, "{step:?} at {p:?}");
+                    assert_eq!(face & FACE_BITS, 3);
+                    assert_eq!(face >> 3, reached, "{at:?} {step:?}: what lights it");
+                    let down = ((4 - (block >> 21 & 4)) | block >> 24 & 1) as usize;
+                    let shade = 0.5 * (FACES[0][3] + FACES[down >> 2][down & 3]);
+                    assert!((shade - share_of(normal)).abs() < 1e-5, "{step:?}: {shade}");
+                    assert_eq!(block & 0xffff, 1, "its block, and room for a crack");
+                };
+                for triangle in triangles(whole(at, way, reached)) {
+                    for weight in weights() {
+                        judge(triangle[2].block, triangle[2].face, within(&triangle, weight));
+                    }
+                }
+                for quad in cut(at, way, reached) {
+                    let of = [0, 1, 2].map(|id| facet_vertex(quad, id));
+                    for v in &of {
+                        judge(v.block, v.face, v.place);
+                    }
+                    let (crack, _) = facet_crack(quad, [0; 3], 0, 0);
+                    assert_eq!(crack.map(|c| c.floor() as usize), at, "{step:?}: its crack");
+                }
+                let [a, b, c] = [[0, 64, 0], [0, 64, 64], [64, 64, 0]];
+                let flat = facet_vertex(Quad::facet([0; 3], [a, b, c], 1, 3, [0; 3], true), 0);
+                assert_eq!((flat.block, flat.face), (1 | FACET_SURFACE, 3), "a cut top");
+            }
+        }
+
+        /// What a slope is lit by: no darker than the brighter of the voxels it opens to, over it and before it, and without a
+        /// step where it meets the next course or the slope beside it.
+        #[test]
+        fn a_carried_light_lights_a_slope_from_over_and_before_it_without_a_step() {
+            const ACROSS: [f32; 5] = [0.0, 0.2, 0.5, 0.85, 1.0];
+            let corner = VoxelPos::new(-6, -6, -6);
+            let at = [corner.x, corner.y, corner.z];
+            let bytes = rough_grid(corner, 31, WHOLE);
+            let (reach, words) = (reach_of(&bytes, at), words(&bytes));
+            let level = |v: [i32; 3]| voxel_level(&words, at, v);
+            let moved = |v: [i32; 3], by: [i32; 3], n: i32| [0, 1, 2].map(|k| v[k] + n * by[k]);
+            let mut brighter = [0; 2];
+            for (n, (way, step)) in (0..VOLUME).step_by(3).flat_map(|n| ways().map(move |way| (n, way))) {
+                let (x, y, z) = local_xyz(n);
+                let voxel = [x, y, z].map(|c| c as i32);
+                let block = triangles(whole([x, y, z], way, ALL))[0][2].block;
+                let side = [step[2].abs(), 0, step[0].abs()];
+                // The point `up` of the way up the slope of `voxel` and `across` it.
+                let point = |voxel: [i32; 3], up: f32, across: f32| -> [f32; 3] {
+                    std::array::from_fn(|k| {
+                        let within = match (k, step[k]) {
+                            (1, _) | (_, 1) => up,
+                            (_, 0) => across,
+                            _ => 1.0 - up,
+                        };
+                        voxel[k] as f32 + within
+                    })
+                };
+                let drawn = |voxel: [i32; 3], up: f32, across: f32| {
+                    let odd = (0..3).fold(0, |bits, k| bits | (voxel[k] as u32 & 1) << k);
+                    let block = block & !(7 << 29) | odd << 29;
+                    pictured_carried(&words, &reach, at, ALL << 3 | 3, 0, block, point(voxel, up, across))
+                };
+                let (over, before) = (level(moved(voxel, [0, 1, 0], 1)), level(moved(voxel, step, -1)));
+                brighter[usize::from(over > before)] += 1;
+                for (up, across) in ACROSS.into_iter().flat_map(|up| ACROSS.map(|across| (up, across))) {
+                    let lit = drawn(voxel, up, across);
+                    assert!(
+                        lit >= over.max(before) - 0.02,
+                        "{step:?} {voxel:?} at {up} {across}: {lit} under {over}, {before}"
+                    );
+                }
+                for part in ACROSS {
+                    let next = [step[0], 1, step[2]];
+                    let (a, b) = (drawn(voxel, 1.0, part), drawn(moved(voxel, next, 1), 0.0, part));
+                    assert!((a - b).abs() < 0.02, "{step:?} {voxel:?}: {a} then {b} up the slope");
+                    let (a, b) = (drawn(voxel, part, 1.0), drawn(moved(voxel, side, 1), part, 0.0));
+                    assert!((a - b).abs() < 0.02, "{step:?} {voxel:?}: {a} then {b} along it");
+                }
+            }
+            assert!(brighter.iter().all(|&n| n > 1000), "{brighter:?}");
+        }
+
+        /// The point a beam's walk to a slope ends at, a 256th out along its normal, is over the solid, wherever on it.
+        #[test]
+        fn a_beam_ends_over_the_slope() {
+            for (way, step) in ways() {
+                let quad = whole([5, 6, 7], way, ALL);
+                for triangle in triangles(quad) {
+                    let uphill = uphill_of(triangle[2].block);
+                    let normal = [-uphill[0] as f32, 1.0, -uphill[2] as f32].map(|c| c * 0.5_f32.sqrt());
+                    for weight in weights() {
+                        let p = within(&triangle, weight);
+                        let out: [f32; 3] = std::array::from_fn(|k| p[k] + normal[k] / 256.0);
+                        let axis = if step[0] == 0 { 2 } else { 0 };
+                        let far = (out[axis] - [5.0, 6.0, 7.0][axis] - 0.5) * step[axis] as f32 + 0.5;
+                        let over = out[1] - 6.0 - far;
+                        assert!((over - 2.0_f32.sqrt() / 256.0).abs() < 1e-4, "{step:?} at {p:?}: {over}");
+                    }
+                }
             }
         }
     }
@@ -2404,7 +3798,8 @@ fn a_mesh_s_ladders_come_after_its_other_quads_and_page_apart() {
         let first = quads.iter().position(|quad| quad.is_ladder()).expect("the run's faces");
         assert!(first > 0 && quads[first..].iter().all(|quad| quad.is_ladder()), "facing {}: ladders last", facing.0);
         for page in paged(&quads) {
-            let ladders = page_header(ChunkPos::new(0, 0, 0), page)[3].cast_unsigned() & PAGE_LADDERS != 0;
+            let ladders =
+                page_header(ChunkPos::new(0, 0, 0), PageKind::of(page), page)[3].cast_unsigned() & PAGE_LADDERS != 0;
             assert!(page.iter().all(|quad| quad.is_ladder() == ladders), "facing {}: {page:?}", facing.0);
         }
     }
@@ -2425,10 +3820,10 @@ fn a_quad_keeps_what_it_was_made_of() {
     // A face of every voxel and coarse ones, of +z: its strip's vertices are corners 1, 2, 0, 3.
     for level in 0..=COARSE_LEVELS {
         let edge = 1 << level;
-        let quad = Quad::new(Grid::coarse(level), [12, 4, 8], 5, 1500, corners);
-        assert_eq!(quad.0, [0x31dd_c84c, 0x5000_0000 | level as u32, 0x007a_01f3]);
+        let quad = Quad::new(Grid::coarse(level), [12, 4, 8], 5, 44, corners);
+        assert_eq!(quad.0, [0x3182_c84c, 0x5000_0000 | level as u32, 0x007a_01f3, 0]);
         let made = (quad.origin(), quad.face(), quad.size(), quad.block(), quad.level());
-        assert_eq!(made, ([12, 4, 8 + edge], 5, (edge, edge), 1500, level));
+        assert_eq!(made, ([12, 4, 8 + edge], 5, (edge, edge), 44, level));
         assert_eq!((0..4).map(|k| quad.corner(k)).collect::<Vec<_>>(), corners);
         assert_eq!(quad.rungs_along(), None);
         for (vertex, k) in read(quad, false).into_iter().zip([1, 2, 0, 3]) {
@@ -2439,8 +3834,8 @@ fn a_quad_keeps_what_it_was_made_of() {
             assert_eq!(vertex.at, at.map(|c| c as u32 * 16), "level {level} corner {k}");
             let light = [sky(corner.light), block(corner.light), corner.ao].map(u32::from);
             assert_eq!(vertex.light, light, "level {level} corner {k}");
-            let said = (vertex.face, vertex.block & 0xffff, carried_picture::coarse_of(vertex.block));
-            assert_eq!(said, (5, 1500, level as u32));
+            let said = (vertex.face, vertex.block & 63, carried_picture::coarse_of(vertex.block));
+            assert_eq!(said, (5, 44, level as u32));
         }
     }
     // A sloped top and two risers over the voxel (12, 4, 8). Their vertices are the corners their
@@ -2448,10 +3843,10 @@ fn a_quad_keeps_what_it_was_made_of() {
     let voxel = [12, 4, 8];
     let model = |diagonal| Slope { rises: [0, 16, 32, 64], diagonal };
     let sloped = [
-        (Quad::top(voxel, 1500, model(Diagonal::Main), corners), [0x31dd_c84c, 0xb410_0800], 3, [1, 2, 0, 3]),
-        (Quad::top(voxel, 1500, model(Diagonal::Anti), corners), [0xb1dd_c84c, 0xb410_0800], 3, [2, 3, 1, 0]),
-        (Quad::riser(voxel, 1, 1500, [16, 64], corners), [0x31dd_c84c, 0x9010_0800], 1, [1, 2, 0, 3]),
-        (Quad::riser(voxel, 4, 1500, [16, 64], corners), [0x31dd_c84c, 0xc210_0000], 4, [3, 2, 0, 1]),
+        (Quad::top(voxel, 44, model(Diagonal::Main), corners), [0x3182_c84c, 0xb410_0800], 3, [1, 2, 0, 3]),
+        (Quad::top(voxel, 44, model(Diagonal::Anti), corners), [0xb182_c84c, 0xb410_0800], 3, [2, 3, 1, 0]),
+        (Quad::riser(voxel, 1, 44, [16, 64], corners), [0x3182_c84c, 0x9010_0800], 1, [1, 2, 0, 3]),
+        (Quad::riser(voxel, 4, 44, [16, 64], corners), [0x3182_c84c, 0xc210_0000], 4, [3, 2, 0, 1]),
     ];
     // Each corner's offset across and its rise, in the quad's corner order.
     let across = |face, k: usize| {
@@ -2463,8 +3858,8 @@ fn a_quad_keeps_what_it_was_made_of() {
         }
     };
     for (quad, [shape, field], face, strip) in sloped {
-        assert_eq!(quad.0, [shape, field, 0x007a_01f3], "{quad:?}");
-        assert_eq!((quad.face(), quad.size(), quad.block(), quad.level()), (face, (1, 1), 1500, 0), "{quad:?}");
+        assert_eq!(quad.0, [shape, field, 0x007a_01f3, 0], "{quad:?}");
+        assert_eq!((quad.face(), quad.size(), quad.block(), quad.level()), (face, (1, 1), 44, 0), "{quad:?}");
         assert_eq!((0..4).map(|k| quad.corner(k)).collect::<Vec<_>>(), corners);
         for (vertex, k) in read(quad, false).into_iter().zip(strip) {
             let (offset, rise) = across(face, k);
@@ -2486,15 +3881,15 @@ fn a_quad_keeps_what_it_was_made_of() {
     // face; a top, of +y, on its face's.
     let voxel = [13, 4, 9];
     for (face, origin) in [(4, [13, 4, 10]), (5, [13, 4, 9]), (3, [13, 5, 9])] {
-        let plain = Quad::new(Grid::FINE, voxel, face, 300, corners);
+        let plain = Quad::new(Grid::FINE, voxel, face, 44, corners);
         for (shape, along, bits) in [(MORK_SHAPE_LADDER_FIRST, 0, 0b0100), (MORK_SHAPE_LADDER_FIRST + 1, 2, 0b1100)] {
             let facing = Facing::of_shape(shape).expect("a ladder's shape");
             for (joined, joined_bits) in [([false, false], 0), ([true, false], 0x10), ([false, true], 0x20)] {
                 let ladder = plain.of_ladder(facing, joined);
-                assert_eq!(ladder.0, [plain.0[0], plain.0[1] | bits | joined_bits, plain.0[2]]);
+                assert_eq!(ladder.0, [plain.0[0], plain.0[1] | bits | joined_bits, plain.0[2], 0]);
                 assert_eq!(ladder.rungs_along(), Some(along));
                 let made = (ladder.origin(), ladder.face(), ladder.size(), ladder.block(), ladder.level());
-                assert_eq!(made, (origin, face, (1, 1), 300, 0));
+                assert_eq!(made, (origin, face, (1, 1), 44, 0));
                 for vertex in read(ladder, true) {
                     let axis = face / 2;
                     let gap = match (axis, face % 2) {

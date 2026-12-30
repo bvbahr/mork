@@ -52,9 +52,11 @@ use std::sync::atomic::{
 use crate::actors::arena::Arena;
 use crate::actors::position::MorkPosition;
 use crate::content::{MAX_PREDICTED_BUILDS, MAX_SLOTS};
+use crate::movement::facets::ChunkGround;
 use crate::replica::Tables;
 use crate::world::ChunkPos;
 use crate::world::block::MorkBlockTable;
+use crate::world::buildings::trim::{MAX_PLAN_TRIM, MAX_TRIMMED_IN_CHUNK};
 use crate::world::chunk::{self, SLOT_BYTES};
 use crate::world::cone::{
     BEAM_BOX_CHUNKS, BEAM_BOX_COLUMNS, BEAM_BOX_WORDS, Beam, ShadeActorPose, ShadeSnapshot, shade_words_for,
@@ -64,10 +66,16 @@ use crate::world::light::{
     ACTOR_BOX_CHUNKS, ACTOR_BOX_COLUMNS, ActorLight, Body, CARRIED_LIGHT_BYTES, ColumnTops, NEIGHBOUR_COLUMNS,
     NEIGHBOURS, NO_TOP,
 };
+use crate::world::mesh::trim::TrimTriangle;
 use crate::world::mesh::{JobGround, MAX_QUADS, Quad};
+use crate::world::plants::glow::{CHUNK_GLOWS, ChunkGlows, GLOWS};
 use crate::world::sky::Heights;
 use crate::world::voxel::Voxel;
 use crate::world::worldgen::MorkWorldgen;
+
+mod squares;
+use squares::SquareRoom;
+pub use squares::{SQUARE_SLOTS, SquareSource, square_slot};
 
 /// Block alignment the client must provide; the cache-line size covers every field.
 pub const BLOCK_ALIGNMENT: usize = 64;
@@ -87,16 +95,20 @@ pub const PAGE_RUNS: usize = PAGE_QUADS / RUN_QUADS;
 pub const SECTOR_CHUNKS: i32 = 4;
 /// The facings a quad can have, `world::mesh::Quad::face`.
 pub const FACES: usize = 6;
-/// The bits of a page header's last word below its runs' faces: its quad count, at most `PAGE_QUADS`.
-pub const PAGE_COUNT_BITS: u32 = 7;
+/// The bits of a page header's last word below its runs' faces: one less than its quads, which are 1 to
+/// `PAGE_QUADS` (`page_count`).
+pub const PAGE_COUNT_BITS: u32 = 6;
 /// The bit of a page header's last word, above its runs' faces, that says the page holds ladders'
 /// faces (`paged`).
 pub const PAGE_LADDERS: u32 = 1 << 31;
+/// The bit of a page's word that says it holds a building's trim, triangles of a form of their own
+/// (`world::mesh::trim`).
+pub const PAGE_TRIM: u32 = 1 << 30;
 const _: () = {
     assert!(PAGE_QUADS.is_multiple_of(RUN_QUADS));
-    assert!(PAGE_QUADS < 1 << PAGE_COUNT_BITS);
+    assert!(PAGE_QUADS <= 1 << PAGE_COUNT_BITS);
     assert!(
-        PAGE_COUNT_BITS as usize + PAGE_RUNS * FACES <= PAGE_LADDERS.trailing_zeros() as usize,
+        PAGE_COUNT_BITS as usize + PAGE_RUNS * FACES <= PAGE_TRIM.trailing_zeros() as usize,
         "the header's word holds the count, the faces and the ladders' bit"
     );
 };
@@ -180,6 +192,12 @@ pub struct MorkSessionSpec {
     /// Shown slots in the session block for drawing chunks with predicted builds, each with its
     /// own overlay record (`OverlayRecord`); 0 for none.
     pub predicted_slots: u32,
+    /// The slots for the map's squares: `SQUARE_SLOTS` on new ground, 0 on old.
+    pub squares: u32,
+    /// The room of each slot for the buildings of a square and for their doors, the most the map's content can
+    /// place in one (`world::ground::Room`); `with_squares_of` says all three.
+    pub square_buildings: u32,
+    pub square_doors: u32,
 }
 
 /// The box bound on how many chunks a player's reach sphere of `reach` metres can touch:
@@ -245,6 +263,8 @@ pub enum Task {
     Cone(u32),
     /// A light slot's flashlight-shading job, one of `LIGHT_SLOTS`.
     Shade(u32),
+    /// The making of a map square in a slot, one of `SQUARE_SLOTS`, one at a time.
+    Square(u32),
 }
 
 const TASK_KIND_SHIFT: u32 = 29;
@@ -260,6 +280,7 @@ impl Task {
             Self::Light(index) => 3 << TASK_KIND_SHIFT | index,
             Self::Cone(index) => 4 << TASK_KIND_SHIFT | index,
             Self::Shade(index) => 5 << TASK_KIND_SHIFT | index,
+            Self::Square(index) => 6 << TASK_KIND_SHIFT | index,
         }
     }
 
@@ -272,6 +293,7 @@ impl Task {
             3 => Self::Light(index),
             4 => Self::Cone(index),
             5 => Self::Shade(index),
+            6 => Self::Square(index),
             _ => unreachable!("a task word is one `encode` made"),
         }
     }
@@ -315,13 +337,17 @@ pub struct OverlayVoxel {
     pub voxel: Voxel,
 }
 
+/// The most voxels a single `JobKind::Overlay` job may write: up to `MAX_EDIT_VOXELS` per
+/// predicted build across `MAX_PREDICTED_BUILDS` entries (`plan-review.md` point 7).
+pub const MAX_OVERLAY_VOXELS: usize = MAX_PREDICTED_BUILDS as usize * crate::build::MAX_EDIT_VOXELS;
+
 /// The voxel list a `JobKind::Overlay` job lays over its source chunk: lives in the session block's
 /// overlay-record region, one record per shown slot, so `SlotHeader` does not widen.
 #[repr(C, align(64))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OverlayRecord {
     pub len: u32,
-    pub voxels: [OverlayVoxel; MAX_PREDICTED_BUILDS as usize],
+    pub voxels: [OverlayVoxel; MAX_OVERLAY_VOXELS],
 }
 
 /// The edits a `JobKind::Edit` job builds into its source chunk, in the order the server made them:
@@ -490,6 +516,8 @@ pub struct MeshOutput {
     pub quads: u32,
     /// A quad of it is a slope's, so what is around the chunk shapes it.
     pub sloped: bool,
+    /// How many of its pages hold buildings' trim.
+    pub trim_pages: u32,
 }
 
 #[repr(u32)]
@@ -557,6 +585,18 @@ struct Ticket {
     cancel: AtomicU32,
 }
 
+impl Ticket {
+    /// One no task has claimed yet, as a zeroed record's is.
+    fn free() -> Self {
+        Self {
+            state: AtomicU32::new(SlotState::Free as u32),
+            handoff: AtomicU32::new(Handoff::Free as u32),
+            requested_ns: AtomicU64::new(0),
+            cancel: AtomicU32::new(0),
+        }
+    }
+}
+
 /// Two cache lines per slot, so neighbouring slots' state never share a line.
 #[repr(C, align(64))]
 struct SlotHeader {
@@ -585,6 +625,10 @@ struct MeshHeader {
     ramp_cap: AtomicU32,
     /// The worker's output, as `MeshOutput::sloped`.
     sloped: AtomicU32,
+    /// The worker's output, as `ApiSide::mesh_glows`.
+    glows: [[AtomicU32; GLOWS]; CHUNK_GLOWS],
+    /// As `MeshOutput::trim_pages`.
+    trim_pages: AtomicU32,
 }
 
 #[repr(C, align(64))]
@@ -638,27 +682,60 @@ struct ShadeHeader {
 
 const _: () = assert!(size_of::<SlotHeader>() == 2 * BLOCK_ALIGNMENT);
 const _: () = assert!(size_of::<LightHeader>() == 7 * BLOCK_ALIGNMENT);
-const _: () = assert!(size_of::<MeshHeader>() == 4 * BLOCK_ALIGNMENT);
+const _: () = assert!(size_of::<MeshHeader>() == 6 * BLOCK_ALIGNMENT);
 const _: () = assert!(size_of::<ColumnHeader>() == BLOCK_ALIGNMENT);
 const _: () = assert!(size_of::<ShadeHeader>() == 2 * BLOCK_ALIGNMENT);
 
-/// A mesh page's header: the chunk's position, and a word of how many of the page's quads are its,
-/// `PAGE_COUNT_BITS` wide, above which each run has a bit for each facing its quads have, run by run,
-/// and above those `PAGE_LADDERS`.
+/// A mesh page's header: the chunk's position, and a word of one less than how many of the page's quads
+/// are its, `PAGE_COUNT_BITS` wide, above which each run has a bit for each facing its quads have, run by run,
+/// and above those `PAGE_TRIM` and `PAGE_LADDERS`.
 pub type PageHeader = [i32; 4];
 
-/// The header of a page of the chunk at `pos` holding `quads`, which are all ladders' faces or none.
-pub fn page_header(pos: ChunkPos, quads: &[Quad]) -> PageHeader {
-    assert!(quads.len() <= PAGE_QUADS, "a page holds {PAGE_QUADS} quads");
-    let ladders = quads.first().is_some_and(|quad| quad.is_ladder());
-    assert!(quads.iter().all(|quad| quad.is_ladder() == ladders), "a page holds ladders' faces alone or none");
+/// What a page holds, each kind on pages of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageKind {
+    Faces,
+    Ladders,
+    Trim,
+}
+
+impl PageKind {
+    /// The kind of a page that holds `quads`, which are all ladders' faces or none.
+    #[must_use]
+    pub fn of(quads: &[Quad]) -> Self {
+        let ladders = quads.iter().filter(|quad| quad.is_ladder()).count();
+        assert!(ladders == 0 || ladders == quads.len(), "a page holds ladders' faces alone or none");
+        if ladders == 0 { Self::Faces } else { Self::Ladders }
+    }
+
+    const fn bit(self) -> u32 {
+        match self {
+            Self::Faces => 0,
+            Self::Ladders => PAGE_LADDERS,
+            Self::Trim => PAGE_TRIM,
+        }
+    }
+
+    fn facings(self, quad: Quad) -> u32 {
+        if self == Self::Trim { TrimTriangle::unpack(quad).facings() } else { quad.facings() }
+    }
+}
+
+/// The header of a page of the chunk at `pos` holding `quads` of `kind`, at least one.
+pub fn page_header(pos: ChunkPos, kind: PageKind, quads: &[Quad]) -> PageHeader {
+    assert!((1..=PAGE_QUADS).contains(&quads.len()), "a page holds 1 to {PAGE_QUADS} quads, not {}", quads.len());
     let count = u32::try_from(quads.len()).expect("a page's quads");
-    let word = quads.chunks(RUN_QUADS).enumerate().fold(count, |word, (run, quads)| {
-        let facings = quads.iter().fold(0u32, |facings, quad| facings | quad.facings());
+    let word = quads.chunks(RUN_QUADS).enumerate().fold(count - 1, |word, (run, quads)| {
+        let facings = quads.iter().fold(0u32, |facings, &quad| facings | kind.facings(quad));
         word | facings << (PAGE_COUNT_BITS as usize + run * FACES)
     });
-    let word = if ladders { word | PAGE_LADDERS } else { word };
-    [pos.x, pos.y, pos.z, word.cast_signed()]
+    [pos.x, pos.y, pos.z, (word | kind.bit()).cast_signed()]
+}
+
+/// How many quads the page of `header` holds, as the client's vertex stage reads it.
+#[must_use]
+pub fn page_count(header: &PageHeader) -> usize {
+    (header[3].cast_unsigned() & ((1 << PAGE_COUNT_BITS) - 1)) as usize + 1
 }
 
 /// The quads of each page a mesh of `quads` takes, in order: its ladders' faces, which the mesher
@@ -673,10 +750,13 @@ pub fn paged(quads: &[Quad]) -> impl Iterator<Item = &[Quad]> {
     others.chunks(PAGE_QUADS).chain(ladders.chunks(PAGE_QUADS))
 }
 
-/// The most pages a chunk's mesh takes (`paged`), which a worker's scratch is sized to once
+/// The most triangles of trim a chunk's mesh holds: every building that can meet it at a plan's most.
+pub const MAX_TRIM: usize = MAX_TRIMMED_IN_CHUNK * MAX_PLAN_TRIM;
+
+/// The most pages a chunk's mesh takes, which a worker's scratch is sized to once
 /// (D-PSG42SGCEEZ762OS): its other quads and its ladders' faces each end on a page of their own
-/// that may be part full, so one more than the most quads fill.
-pub const MAX_PAGES_PER_MESH: usize = MAX_QUADS.div_ceil(PAGE_QUADS) + 1;
+/// that may be part full (`paged`), so one more than the most quads fill, and then its trim's.
+pub const MAX_PAGES_PER_MESH: usize = MAX_QUADS.div_ceil(PAGE_QUADS) + 1 + MAX_TRIM.div_ceil(PAGE_QUADS);
 
 #[repr(C, align(64))]
 pub struct Session {
@@ -702,6 +782,11 @@ pub struct Session {
 unsafe impl Sync for Session {}
 // SAFETY: as above; the session is handed to the workers by pointer and outlives their use of it.
 unsafe impl Send for Session {}
+
+const _: () = assert!(
+    !std::mem::needs_drop::<ChunkGround>() && align_of::<ChunkGround>() <= BLOCK_ALIGNMENT,
+    "per-slot ChunkGround lives directly in the session block without Drop"
+);
 
 #[derive(Clone, Copy)]
 struct Layout {
@@ -735,6 +820,9 @@ struct Layout {
     shade_output_words_stride: usize,
     tables_offset: usize,
     tables_bytes: usize,
+    /// One `ChunkGround` per chunk slot for faceted worlds, placed at the end of the session block.
+    grounds_offset: usize,
+    ground_stride: usize,
     total: usize,
 }
 
@@ -775,7 +863,13 @@ fn layout_with_shade(spec: &MorkSessionSpec, shade: ShadeSizing) -> Option<Layou
         Some(start)
     };
     let payload_stride = SLOT_BYTES.next_multiple_of(BLOCK_ALIGNMENT);
+    let ground_stride = size_of::<ChunkGround>().next_multiple_of(BLOCK_ALIGNMENT);
     let tables_bytes = Tables::bytes(spec)?;
+    let square_bytes = match spec.squares {
+        0 => 0,
+        SQUARE_SLOTS => SquareRoom::bytes(spec)?,
+        _ => return None,
+    };
     Some(Layout {
         slots_offset: region(slots * size_of::<SlotHeader>())?,
         payloads_offset: region(slots * payload_stride)?,
@@ -806,7 +900,13 @@ fn layout_with_shade(spec: &MorkSessionSpec, shade: ShadeSizing) -> Option<Layou
         shade_output_words_stride,
         tables_offset: region(tables_bytes)?,
         tables_bytes,
-        total: at,
+        grounds_offset: region(slots.checked_mul(ground_stride)?)?,
+        ground_stride,
+        // Last, and found from where the grounds end (`Session::square_room`).
+        total: {
+            region(square_bytes)?;
+            at
+        },
     })
 }
 
@@ -875,6 +975,11 @@ impl Session {
             block.add(layout.lights_offset).write_bytes(0, layout.light_buffers_offset - layout.lights_offset);
             block.add(layout.cones_offset).write_bytes(0, layout.beam_buffers_offset - layout.cones_offset);
             block.add(layout.overlays_offset).write_bytes(0, layout.tables_offset - layout.overlays_offset);
+            let squares = layout.grounds_offset + layout.ground_stride * spec.slots().expect("checked") as usize;
+            block.add(layout.grounds_offset).write_bytes(0, squares - layout.grounds_offset);
+            if layout.total > squares {
+                SquareRoom::fill(block.add(squares), layout.total - squares, spec);
+            }
             #[allow(clippy::cast_ptr_alignment)] // the region is 64-byte aligned
             let stack = block.add(layout.free_pages_offset).cast::<u32>();
             for (at, page) in (0..spec.mesh_pages).rev().enumerate() {
@@ -1039,6 +1144,7 @@ impl Session {
             Task::Light(light) => &self.light_header(light).ticket,
             Task::Cone(cone) => &self.cone_header(cone).ticket,
             Task::Shade(light) => &self.shade_header(light).ticket,
+            Task::Square(slot) => &self.square_room().expect("a making has room").jobs[slot as usize].ticket,
         }
     }
 
@@ -1069,6 +1175,15 @@ impl Session {
         assert!(slot < self.slots, "slot {slot} is outside the session");
         // SAFETY: init reserved this slot's payload inside the block.
         unsafe { self.base.add(self.layout.payloads_offset + slot as usize * self.layout.payload_stride) }
+    }
+
+    #[allow(clippy::cast_ptr_alignment)] // grounds_offset and ground_stride are 64-byte aligned
+    fn ground_ptr(&self, slot: u32) -> *mut ChunkGround {
+        assert!(slot < self.slots, "slot {slot} is outside the session");
+        // SAFETY: init reserved this slot's `ChunkGround` inside the block.
+        unsafe {
+            self.base.add(self.layout.grounds_offset + slot as usize * self.layout.ground_stride).cast::<ChunkGround>()
+        }
     }
 
     fn tops(&self, column: u32) -> *mut ColumnTops {
@@ -1314,7 +1429,7 @@ impl ApiSide {
     /// dedicated overlay record (`slot - regular_slots`); false when the slot is not free.
     pub fn request_overlay(&self, slot: u32, job: &Job, voxels: &[OverlayVoxel], now_ns: u64) -> bool {
         assert!(job.kind == JobKind::Overlay, "request_overlay requires JobKind::Overlay");
-        assert!(voxels.len() <= MAX_PREDICTED_BUILDS as usize, "overlay voxels fit in OverlayRecord");
+        assert!(voxels.len() <= MAX_OVERLAY_VOXELS, "overlay voxels fit in OverlayRecord");
         let record_ptr = self.overlay_record_for_slot(slot);
         let header = self.header(slot);
         self.request(Task::Chunk(slot), now_ns, || {
@@ -1329,7 +1444,7 @@ impl ApiSide {
             header.hash.store(0, Relaxed);
             let mut record = OverlayRecord {
                 len: u32::try_from(voxels.len()).expect("overlay len fits u32"),
-                voxels: [OverlayVoxel::default(); MAX_PREDICTED_BUILDS as usize],
+                voxels: [OverlayVoxel::default(); MAX_OVERLAY_VOXELS],
             };
             record.voxels[..voxels.len()].copy_from_slice(voxels);
             // SAFETY: the slot is the API thread's until the request is queued, and each shown
@@ -1354,6 +1469,10 @@ impl ApiSide {
             header.first_page.store(NO_PAGE, Relaxed);
             header.quads.store(0, Relaxed);
             header.sloped.store(0, Relaxed);
+            for glow in header.glows.as_flattened() {
+                glow.store(0, Relaxed);
+            }
+            header.trim_pages.store(0, Relaxed);
         })
     }
 
@@ -1461,6 +1580,12 @@ impl ApiSide {
             .expect("the region is aligned as every region is")
     }
 
+    /// Whether the task's job was requested and its completion not yet taken.
+    #[cfg(debug_assertions)]
+    pub(crate) fn is_requested(&self, task: Task) -> bool {
+        self.ticket(task).handoff.load(Relaxed) == Handoff::Requested as u32
+    }
+
     /// Marks the task's completion as taken from the queue: from here its result may be read.
     pub fn delivered(&self, task: Task) {
         self.ticket(task).handoff.store(Handoff::Delivered as u32, Relaxed);
@@ -1492,6 +1617,15 @@ impl ApiSide {
         self.payload(slot).cast_const()
     }
 
+    /// The slot's faceted ground, for the client to read on a faceted world; `None` while the slot
+    /// holds no chunk.
+    pub fn ground(&self, slot: u32) -> Option<&ChunkGround> {
+        // SAFETY: init zeroed the grounds region (all fields are plain integers), and a delivered
+        // Ready slot's ground is written whole before release-publishing Ready and untouched until
+        // this side releases the slot.
+        self.holds_chunk(slot).then(|| unsafe { &*self.ground_ptr(slot) })
+    }
+
     /// The voxel at `index` of the slot's chunk; `None` while the slot holds none.
     pub fn chunk_voxel(&self, slot: u32, index: usize) -> Option<Voxel> {
         self.held_chunk(slot).map(|bytes| chunk::voxel(bytes, index))
@@ -1499,12 +1633,15 @@ impl ApiSide {
 
     /// The slot's chunk; `None` while the slot holds none.
     pub fn held_chunk(&self, slot: u32) -> Option<&[u8]> {
-        let ticket = self.ticket(Task::Chunk(slot));
-        let holds = ticket.handoff.load(Relaxed) == Handoff::Delivered as u32
-            && self.state(Task::Chunk(slot)) == SlotState::Ready;
         // SAFETY: a delivered Ready slot's payload is a whole chunk, which no worker writes until
         // this side releases the slot.
-        holds.then(|| unsafe { std::slice::from_raw_parts(self.payload(slot), SLOT_BYTES) })
+        self.holds_chunk(slot).then(|| unsafe { std::slice::from_raw_parts(self.payload(slot), SLOT_BYTES) })
+    }
+
+    /// Whether the slot's chunk is this side's to read: built, its completion delivered, not released.
+    fn holds_chunk(&self, slot: u32) -> bool {
+        let task = Task::Chunk(slot);
+        self.ticket(task).handoff.load(Relaxed) == Handoff::Delivered as u32 && self.state(task) == SlotState::Ready
     }
 
     /// A column record's tops, read on this thread.
@@ -1619,7 +1756,13 @@ impl ApiSide {
             first_page: header.first_page.load(Relaxed),
             quads: header.quads.load(Relaxed),
             sloped: header.sloped.load(Relaxed) != 0,
+            trim_pages: header.trim_pages.load(Relaxed),
         }
+    }
+
+    /// What a delivered Ready mesh slot's chunk says of the block light over the plants that reach into it.
+    pub fn mesh_glows(&self, mesh: u32) -> ChunkGlows {
+        self.mesh_header(mesh).glows.each_ref().map(|plant| plant.each_ref().map(|glow| glow.load(Relaxed)))
     }
 
     /// The page after `page` in its mesh's chain, or `NO_PAGE`.
@@ -1692,6 +1835,24 @@ impl WorkerSide<'_> {
     pub unsafe fn payload(&self, slot: u32) -> &[u8] {
         // SAFETY: from the caller; the payload is `SLOT_BYTES` long inside the block.
         unsafe { std::slice::from_raw_parts(self.session.payload(slot), SLOT_BYTES) }
+    }
+
+    /// Writes the slot's faceted ground, for the worker that owns the slot.
+    ///
+    /// # Safety
+    /// The slot is Writing and owned by the calling worker, and nothing else reads or writes it.
+    pub unsafe fn write_ground(&self, slot: u32, ground: ChunkGround) {
+        // SAFETY: from the caller; `ChunkGround` has no Drop impl so overwriting is sound.
+        unsafe { self.session.ground_ptr(slot).write(ground) };
+    }
+
+    /// Another slot's faceted ground, for a job that builds on it or meshes beside it.
+    ///
+    /// # Safety
+    /// The slot is delivered and Ready, and the API thread leaves it alone until the job finishes.
+    pub unsafe fn ground(&self, slot: u32) -> &ChunkGround {
+        // SAFETY: from the caller.
+        unsafe { &*self.session.ground_ptr(slot) }
     }
 
     /// The column record's tops, for the worker that owns it to write.
@@ -1833,11 +1994,15 @@ impl WorkerSide<'_> {
         JobGround::new(job.pos, job.sources.map(held))
     }
 
-    /// Writes `quads` of the chunk at `pos` into free pages (`paged`) and makes them mesh slot `mesh`'s
-    /// output; false, with nothing taken, when there are not enough. `pages` is scratch with room for
+    /// Writes `quads` of the chunk at `pos`, and its `trim`, into free pages (`paged`) and makes them mesh slot
+    /// `mesh`'s output; false, with nothing taken, when there are not enough. `pages` is scratch with room for
     /// `MAX_PAGES_PER_MESH`: a plain slice, filled here, as the writes below trust its page numbers.
-    pub fn store_mesh(&self, mesh: u32, pos: ChunkPos, quads: &[Quad], pages: &mut [u32]) -> bool {
-        let needed = paged(quads).count();
+    pub fn store_mesh(&self, mesh: u32, pos: ChunkPos, quads: &[Quad], trim: &[Quad], pages: &mut [u32]) -> bool {
+        let held = || {
+            let faces = paged(quads).map(|page| (PageKind::of(page), page));
+            faces.chain(trim.chunks(PAGE_QUADS).map(|page| (PageKind::Trim, page)))
+        };
+        let needed = held().count();
         let pages = &mut pages[..needed];
         {
             let mut free = self.session.free_pages.lock().expect("a panic aborts, so the lock is never poisoned");
@@ -1849,20 +2014,29 @@ impl WorkerSide<'_> {
             }
             *free = u32::try_from(left).expect("below the page count");
         }
-        for (at, (&page, chunk)) in pages.iter().zip(paged(quads)).enumerate() {
+        for (at, (&page, (kind, chunk))) in pages.iter().zip(held()).enumerate() {
             // SAFETY: the pages were just taken from the free stack, so they are this worker's
             // alone until its mesh is delivered and later retired.
             unsafe {
-                self.session.page_header(page).write(page_header(pos, chunk));
+                self.session.page_header(page).write(page_header(pos, kind, chunk));
                 self.session.page(page).cast::<Quad>().copy_from_nonoverlapping(chunk.as_ptr(), chunk.len());
                 self.session.page_link(page).write(pages.get(at + 1).copied().unwrap_or(NO_PAGE));
             }
         }
         let header = self.session.mesh_header(mesh);
         header.first_page.store(pages.first().copied().unwrap_or(NO_PAGE), Relaxed);
-        header.quads.store(u32::try_from(quads.len()).expect("a chunk's quads"), Relaxed);
+        header.quads.store(u32::try_from(quads.len() + trim.len()).expect("a chunk's quads"), Relaxed);
         header.sloped.store(u32::from(quads.iter().any(|quad| quad.is_sloped())), Relaxed);
+        let trim_pages = trim.len().div_ceil(PAGE_QUADS);
+        header.trim_pages.store(u32::try_from(trim_pages).expect("a chunk's pages"), Relaxed);
         true
+    }
+
+    /// Stores the glows of the chunk whose mesh the job makes.
+    pub fn store_glows(&self, mesh: u32, glows: &ChunkGlows) {
+        for (cell, glow) in self.session.mesh_header(mesh).glows.as_flattened().iter().zip(glows.as_flattened()) {
+            cell.store(*glow, Relaxed);
+        }
     }
 
     /// Publishes the task's final state. Nothing of the session may be touched afterwards: the
@@ -1921,6 +2095,9 @@ pub(crate) mod tests_support {
     /// whether they fit.
     pub fn store_alone(quads: &[Quad]) -> bool {
         let spec = MorkSessionSpec {
+            squares: 0,
+            square_buildings: 0,
+            square_doors: 0,
             resident_chunks: 1,
             spare_slots: 1,
             actors: 0,
@@ -1933,7 +2110,7 @@ pub(crate) mod tests_support {
         let (api, block, memory) = session_of(&spec);
         // SAFETY: the caller plays the worker, holding the one mesh slot it writes.
         let worker = unsafe { api.worker_side(Task::Mesh(0)) };
-        let stored = worker.store_mesh(0, ChunkPos::new(0, 0, 0), quads, &mut [0; MAX_PAGES_PER_MESH]);
+        let stored = worker.store_mesh(0, ChunkPos::new(0, 0, 0), quads, &[], &mut [0; MAX_PAGES_PER_MESH]);
         worker.finish(Outcome::Built);
         // SAFETY: allocated by `session_of` with this layout, and nothing reads the session after.
         unsafe { std::alloc::dealloc(block, memory) };
@@ -1951,6 +2128,9 @@ mod tests {
     use std::alloc::{Layout as AllocLayout, dealloc};
 
     const SPEC: MorkSessionSpec = MorkSessionSpec {
+        squares: 0,
+        square_buildings: 0,
+        square_doors: 0,
         resident_chunks: 4,
         spare_slots: 1,
         actors: 0,
@@ -1990,7 +2170,10 @@ mod tests {
             EDIT_RECORDS as usize * 3 * BLOCK_ALIGNMENT,
             "and every edit job's record, however many slots there are"
         );
-        assert_eq!(BEAM_BUFFER_BYTES, 75_264, "a box of 84 a side, a bit a voxel and a bit a block of 4");
+        assert_eq!(
+            BEAM_BUFFER_BYTES, 119_936,
+            "a box of 84 a side: a bit a voxel, a bit a block of 4, its slants, and what lies clear ahead"
+        );
         for refused in [
             MorkSessionSpec { resident_chunks: 0, spare_slots: 0, ..SPEC },
             MorkSessionSpec { spare_slots: 0, ..SPEC },
@@ -2147,24 +2330,22 @@ mod tests {
 
     #[test]
     fn a_page_header_holds_the_count_and_each_runs_facings() {
-        let facing = |face: u32| Quad([0, face << 28, 0]);
+        let facing = |face: u32| Quad([0, face << 28, 0, 0]);
         // Two runs of -x faces, then one that turns to +y, and a last run of one +z face.
         let quads: Vec<_> = (0..2 * RUN_QUADS)
             .map(|_| facing(0))
             .chain((0..RUN_QUADS).map(|at| facing(if at < 3 { 0 } else { 3 })))
             .chain([facing(5)])
             .collect();
-        let [x, y, z, word] = page_header(ChunkPos::new(-1, 2, -3), &quads);
+        let [x, y, z, word] = page_header(ChunkPos::new(-1, 2, -3), PageKind::of(&quads), &quads);
         let word = word.cast_unsigned();
         let runs: Vec<_> = (0..PAGE_RUNS).map(|run| word >> (PAGE_COUNT_BITS as usize + run * FACES) & 0x3f).collect();
-        let count = u32::try_from(quads.len()).expect("a page's quads");
-        assert_eq!((x, y, z, word & ((1 << PAGE_COUNT_BITS) - 1)), (-1, 2, -3, count));
+        assert_eq!((x, y, z, page_count(&[x, y, z, word.cast_signed()])), (-1, 2, -3, quads.len()));
         assert_eq!(runs, [0b1, 0b1, 0b1001, 0b10_0000]);
         assert_eq!(word & PAGE_LADDERS, 0, "a page of no ladder");
-        assert_eq!(page_header(ChunkPos::new(0, 0, 0), &[])[3], 0, "an empty page has no run to draw");
         // A page of ladders' faces says so, above its count and its runs' facings, which stay as they were.
-        let ladders: Vec<_> = quads.iter().map(|quad| Quad([0, quad.0[1] | LADDER_BIT, 0])).collect();
-        let [.., ladders_word] = page_header(ChunkPos::new(-1, 2, -3), &ladders);
+        let ladders: Vec<_> = quads.iter().map(|quad| Quad([0, quad.0[1] | LADDER_BIT, 0, 0])).collect();
+        let [.., ladders_word] = page_header(ChunkPos::new(-1, 2, -3), PageKind::of(&ladders), &ladders);
         assert_eq!(ladders_word.cast_unsigned(), word | PAGE_LADDERS);
     }
 
@@ -2188,7 +2369,7 @@ mod tests {
             let diagonal = if roll(2) == 0 { Diagonal::Main } else { Diagonal::Anti };
             let voxel: [usize; 3] = std::array::from_fn(|_| roll(16) as usize);
             let quad = Quad::top(voxel, 1, Slope { rises, diagonal }, [Corner { light: 0, ao: 3 }; 4]);
-            let word = page_header(ChunkPos::new(0, 0, 0), &[quad])[3].cast_unsigned();
+            let word = page_header(ChunkPos::new(0, 0, 0), PageKind::of(&[quad]), &[quad])[3].cast_unsigned();
             let listed = word >> PAGE_COUNT_BITS & 0x3f;
             // The model's triangles, in the chunk's voxels.
             let corner = |u: usize, v: usize| {
@@ -2222,6 +2403,60 @@ mod tests {
         assert!(seen > 10_000 && under_the_floor > 100, "{seen} {under_the_floor}");
     }
 
+    /// Every faceted-ground triangle (slopes, cliffs, overhangs, downward tunnel roofs) sets every
+    /// normal-sign bit in its page header's run facings so `facing_eye` never culls a visible facet.
+    #[test]
+    #[allow(clippy::cast_precision_loss, clippy::many_single_char_names)]
+    fn a_run_says_every_way_its_facets_tilt() {
+        let mut state = 0x71e3_9b4d_u32;
+        let mut roll = move |below: u32| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state % below
+        };
+        let edge = EDGE as f32;
+        let [mut seen, mut downward] = [0, 0];
+        for _ in 0..2000 {
+            let cell = [roll(4) as usize, roll(4) as usize, roll(4) as usize];
+            let verts: [[u16; 3]; 3] =
+                std::array::from_fn(|_| std::array::from_fn(|_| u16::try_from(roll(9) * 32).expect("<= 256")));
+            let pts: [[f32; 3]; 3] =
+                verts.map(|v| std::array::from_fn(|k| (cell[k] * 4) as f32 + f32::from(v[k]) / 64.0));
+            let e1: [f32; 3] = std::array::from_fn(|k| pts[1][k] - pts[0][k]);
+            let e2: [f32; 3] = std::array::from_fn(|k| pts[2][k] - pts[0][k]);
+            let normal = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+            if normal.iter().map(|c| c * c).sum::<f32>() < 1e-3 {
+                continue;
+            }
+            let dom_axis = (0..3).max_by(|&a, &b| normal[a].abs().total_cmp(&normal[b].abs())).unwrap_or(1);
+            let face = 2 * dom_axis + usize::from(normal[dom_axis] > 0.0);
+            let quad = Quad::facet(cell, verts, 1, face, [0xf0; 3], false);
+            let word = page_header(ChunkPos::new(0, 0, 0), PageKind::of(&[quad]), &[quad])[3].cast_unsigned();
+            let listed = word >> PAGE_COUNT_BITS & 0x3f;
+            let expected_signs = (0..3).fold(0u32, |mask, k| {
+                mask | u32::from(normal[k] < -1e-6) << (2 * k) | u32::from(normal[k] > 1e-6) << (2 * k + 1)
+            });
+            assert_eq!(listed, expected_signs, "exact normal sign bits for {verts:?} n {normal:?}");
+            for _ in 0..20 {
+                let eye: [f32; 3] = std::array::from_fn(|_| roll(96) as f32 - 40.0 + 0.5);
+                if (0..3).map(|k| normal[k] * (eye[k] - pts[0][k])).sum::<f32>() <= 0.01 {
+                    continue;
+                }
+                let may_point = (0..3).fold(0, |facing, k| {
+                    facing | u32::from(eye[k] <= edge) << (2 * k) | u32::from(eye[k] >= 0.0) << (2 * k + 1)
+                });
+                assert!(
+                    listed & may_point != 0,
+                    "cell {cell:?} verts {verts:?} n {normal:?} from {eye:?}: {listed:#b}"
+                );
+                seen += 1;
+                downward += u32::from(normal[1] < -0.01);
+            }
+        }
+        assert!(seen > 10_000 && downward > 2000, "{seen} {downward}");
+    }
+
     /// The culler's test (`client/src/terrain_cull_test.c`) is told no quad, only a header: the floor
     /// slope it draws is the one the mesher makes, and the facings it gives the culler are the ones
     /// `page_header` gives that slope's run.
@@ -2231,9 +2466,9 @@ mod tests {
         let (voxel, rises) = ([15, 0, 15], [0, 16, 48, 64]);
         let slope = Slope { rises, diagonal: Diagonal::Main };
         let quad = Quad::top(voxel, 1, slope, [Corner { light: 0, ao: 3 }; 4]);
-        let word = page_header(ChunkPos::new(0, 0, 0), &[quad])[3].cast_unsigned();
+        let word = page_header(ChunkPos::new(0, 0, 0), PageKind::of(&[quad]), &[quad])[3].cast_unsigned();
         let facings = word >> PAGE_COUNT_BITS & 0x3f;
-        assert_eq!(word, 1 | facings << PAGE_COUNT_BITS, "the word the culler's test builds");
+        assert_eq!(word, facings << PAGE_COUNT_BITS, "the word the culler's test builds");
         let listed = |values: &[usize]| values.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
         for line in [
             format!("static const int32_t floor_slope_voxel[3] = {{ {} }};\n", listed(&voxel)),
@@ -2245,16 +2480,95 @@ mod tests {
         }
     }
 
+    /// The count reads back from one quad to a full page, here and as the vertex stage tests a slot against it, and
+    /// leaves the runs' facings alone.
+    #[test]
+    fn a_page_s_count_reads_back_from_one_quad_to_the_most() {
+        let shader = include_str!("../../client/src/terrain.c");
+        // The second in the vertex stage of the faces and in that of trim.
+        for (line, times) in [
+            ("const uint COUNT_MASK = (1u << \" GLSL_VALUE(MORK_PAGE_COUNT_BITS) \") - 1u;", 1),
+            ("if (slot > (uint(header.w) & COUNT_MASK)) {", 2),
+        ] {
+            let said = shader.matches(line).count();
+            assert_eq!(said, times, "how often client/src/terrain.c says `{line}`");
+        }
+        for count in 1..=PAGE_QUADS {
+            for ladder in [0, LADDER_BIT] {
+                let quads = vec![Quad([0, 5 << 28 | ladder, 0, 0]); count];
+                let header = page_header(ChunkPos::new(0, 0, 0), PageKind::of(&quads), &quads);
+                assert_eq!(page_count(&header), count);
+                let word = header[3].cast_unsigned();
+                let drawn = (0u32..).take(PAGE_QUADS).filter(|&slot| slot <= word & ((1 << PAGE_COUNT_BITS) - 1));
+                assert_eq!(drawn.count(), count, "the slots the vertex stage draws");
+                let runs = (0..PAGE_RUNS).filter(|run| word >> (PAGE_COUNT_BITS as usize + run * FACES) & 0x3f != 0);
+                assert_eq!(runs.count(), count.div_ceil(RUN_QUADS), "{count} quads' runs");
+                assert_eq!(word & PAGE_LADDERS != 0, ladder != 0, "{count} quads");
+            }
+        }
+    }
+
+    /// A page of trim says that it is, and of each run which ways its triangles face.
+    #[test]
+    fn a_page_of_trim_has_its_count_and_the_ways_its_triangles_face() {
+        // Toward each of the six ways alone.
+        let [low, high] = [260, 300];
+        let one = |corners| TrimTriangle {
+            corners,
+            cell: [15, 0, 7],
+            colour: 3,
+            tone: 5,
+            light: 200,
+            is_cracked: true,
+            reach: crate::world::mesh::trim::Reach::PastFine,
+            centre: [1, 0, -1],
+        };
+        let along = |axis: usize| {
+            let corner = |far: Option<usize>| std::array::from_fn(|i| if far == Some(i) { high } else { low });
+            let [u, v] = [(axis + 1) % 3, (axis + 2) % 3];
+            [corner(None), corner(Some(u)), corner(Some(v))]
+        };
+        let mut triangles = Vec::new();
+        for axis in 0..3 {
+            let [a, b, c] = along(axis);
+            triangles.extend([one([a, b, c]), one([a, c, b])]);
+        }
+        let ways: Vec<u32> = triangles.iter().map(TrimTriangle::facings).collect();
+        assert!(ways.iter().all(|way| way.is_power_of_two()), "{ways:?}");
+        assert_eq!(ways.iter().fold(0, |all, way| all | way), 0x3f, "the six ways");
+        for count in 1..=PAGE_QUADS {
+            // A run's triangles all face one way, and the next run's the next.
+            let quads: Vec<Quad> = (0..count).map(|n| triangles[(n / RUN_QUADS + count) % 6].pack()).collect();
+            let header = page_header(ChunkPos::new(-1, 2, -3), PageKind::Trim, &quads);
+            let word = header[3].cast_unsigned();
+            assert_eq!((page_count(&header), word & (PAGE_TRIM | PAGE_LADDERS)), (count, PAGE_TRIM));
+            for run in 0..PAGE_RUNS {
+                let wanted = if run * RUN_QUADS < count { ways[(run + count) % 6] } else { 0 };
+                assert_eq!(word >> (PAGE_COUNT_BITS as usize + run * FACES) & 0x3f, wanted, "run {run} of {count}");
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "a page holds 1 to 64 quads, not 0")]
+    fn a_page_of_nothing_is_refused() {
+        page_header(ChunkPos::new(0, 0, 0), PageKind::of(&[]), &[]);
+    }
+
     #[test]
     #[should_panic(expected = "a page holds ladders' faces alone or none")]
     fn a_page_of_ladders_and_other_faces_is_refused() {
-        page_header(ChunkPos::new(0, 0, 0), &[Quad([0, 0, 0]), Quad([0, LADDER_BIT, 0])]);
+        page_header(
+            ChunkPos::new(0, 0, 0),
+            PageKind::of(&[Quad([0, 0, 0, 0]), Quad([0, LADDER_BIT, 0, 0])]),
+            &[Quad([0, 0, 0, 0]), Quad([0, LADDER_BIT, 0, 0])],
+        );
     }
 
     #[test]
     fn a_mesh_s_ladders_take_pages_of_their_own_flagged_as_such() {
         let (api, block, memory) = session();
-        let (other, ladder) = (Quad([1, 2, 3]), Quad([1, LADDER_BIT | 2, 3]));
+        let (other, ladder) = (Quad([1, 2, 3, 0]), Quad([1, LADDER_BIT | 2, 3, 0]));
         // Other quads that fill their last page and that do not, each before ladders that fill
         // theirs and that do not, and a mesh of ladders alone.
         let meshes = [(PAGE_QUADS + 6, 5), (PAGE_QUADS, PAGE_QUADS + 1), (0, 3)];
@@ -2262,14 +2576,14 @@ mod tests {
             let quads: Vec<_> = [other].repeat(others).into_iter().chain([ladder].repeat(ladders)).collect();
             // SAFETY: the test plays the worker, holding the mesh slot it writes.
             let worker = unsafe { api.worker_side(Task::Mesh(mesh)) };
-            assert!(worker.store_mesh(mesh, ChunkPos::new(0, 0, 0), &quads, &mut [0; MAX_PAGES_PER_MESH]));
+            assert!(worker.store_mesh(mesh, ChunkPos::new(0, 0, 0), &quads, &[], &mut [0; MAX_PAGES_PER_MESH]));
             worker.finish(Outcome::Built);
             let (headers, stored) = api.page_regions();
             let (mut seen_others, mut seen_ladders) = (0, 0);
             for page in api.page_chain(api.mesh(mesh).first_page) {
                 // SAFETY: the pages were written above.
-                let word = unsafe { headers.add(page as usize).read() }[3].cast_unsigned();
-                let count = (word & ((1 << PAGE_COUNT_BITS) - 1)) as usize;
+                let header = unsafe { headers.add(page as usize).read() };
+                let (word, count) = (header[3].cast_unsigned(), page_count(&header));
                 // SAFETY: as above; a page holds `PAGE_QUADS` quads, its header's count of them its own.
                 let held = unsafe { std::slice::from_raw_parts(stored.add(page as usize * PAGE_QUADS), count) };
                 let flagged = word & PAGE_LADDERS != 0;
@@ -2293,24 +2607,25 @@ mod tests {
         let (api, block, memory) = session();
         // SAFETY: the test plays the worker, holding the mesh slots it writes.
         let worker = unsafe { api.worker_side(Task::Mesh(0)) };
-        let quads = vec![Quad([1, 2, 3]); 2 * PAGE_QUADS + 1];
+        let quads = vec![Quad([1, 2, 3, 0]); 2 * PAGE_QUADS + 1];
         let mut pages = [0; MAX_PAGES_PER_MESH];
-        assert!(worker.store_mesh(0, ChunkPos::new(1, 2, 3), &quads, &mut pages));
+        assert!(worker.store_mesh(0, ChunkPos::new(1, 2, 3), &quads, &[], &mut pages));
         assert_eq!(pages[..3], [0, 1, 2]);
-        assert_eq!(api.mesh(0), MeshOutput { first_page: 0, quads: 129, sloped: false });
+        assert_eq!(api.mesh(0), MeshOutput { first_page: 0, quads: 129, sloped: false, trim_pages: 0 });
         assert_eq!([api.next_page(0), api.next_page(1), api.next_page(2)], [1, 2, NO_PAGE]);
         // SAFETY: the pages were written above.
-        assert_eq!(unsafe { api.page_regions().0.add(2).read() }, page_header(ChunkPos::new(1, 2, 3), &quads[..1]));
+        let third = unsafe { api.page_regions().0.add(2).read() };
+        assert_eq!(third, page_header(ChunkPos::new(1, 2, 3), PageKind::of(&quads[..1]), &quads[..1]));
         worker.finish(Outcome::Built);
         // SAFETY: the test alone holds the next mesh slot.
         let worker = unsafe { api.worker_side(Task::Mesh(1)) };
-        assert!(!worker.store_mesh(1, ChunkPos::new(0, 0, 0), &vec![Quad::default(); 6 * PAGE_QUADS], &mut pages));
+        assert!(!worker.store_mesh(1, ChunkPos::new(0, 0, 0), &vec![Quad::default(); 6 * PAGE_QUADS], &[], &mut pages));
         api.free_pages(0);
-        assert!(worker.store_mesh(1, ChunkPos::new(0, 0, 0), &vec![Quad::default(); 8 * PAGE_QUADS], &mut pages));
+        assert!(worker.store_mesh(1, ChunkPos::new(0, 0, 0), &vec![Quad::default(); 8 * PAGE_QUADS], &[], &mut pages));
         worker.finish(Outcome::Built);
         // SAFETY: the test alone holds the last mesh slot.
         let worker = unsafe { api.worker_side(Task::Mesh(2)) };
-        assert!(worker.store_mesh(2, ChunkPos::new(0, 0, 0), &[], &mut pages), "an empty mesh takes no page");
+        assert!(worker.store_mesh(2, ChunkPos::new(0, 0, 0), &[], &[], &mut pages), "an empty mesh takes no page");
         worker.finish(Outcome::Built);
         assert_eq!(api.mesh(2).first_page, NO_PAGE);
         // SAFETY: allocated by `session` with this layout.

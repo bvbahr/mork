@@ -249,32 +249,38 @@ impl<'a> Gathered<'a> {
     /// as B256's and then until it has reached every player.
     pub fn raise(server: &'a Server) -> Self {
         let mut crowd = Crowd::start_full_view(server, PLAYERS);
-        crowd.seat();
-        let (centres, floors) = sites(REACH_VOXELS);
+        crowd.seat(NAME);
+        let (centres, floors) = phase("r256.besieged.sites", Kind::SetUp, || sites(REACH_VOXELS));
         let ([x, z], floor) = (centres[0], floors[0]);
         println!("{NAME}: the ring at voxel {x}, {z}, its ground laid at {floor}");
         // One ring, which B256's checks take as its first site's.
         let mut siege = Besieged::of(crowd, [[x, z]; SITES], [floor; SITES]);
         siege.shape = RING;
-        level_site(server, [x, z], floor, REACH_VOXELS);
-        land_by_the_sides(&mut siege, [x, z]);
-        siege.lay_rings(1);
-        siege.crowd.empty_hands();
-        siege.take_aim();
+        phase("r256.besieged.level", Kind::SetUp, || level_site(server, [x, z], floor, REACH_VOXELS));
+        phase("r256.besieged.fly", Kind::SetUp, || land_by_the_sides(&mut siege, [x, z]));
+        phase("r256.besieged.rings", Kind::SetUp, || siege.lay_rings(1));
+        phase("r256.besieged.hands", Kind::SetUp, || siege.crowd.empty_hands());
+        phase("r256.besieged.aim", Kind::SetUp, || siege.take_aim());
         for (n, player) in siege.crowd.players.iter_mut().enumerate() {
             let [dx, _, dz] = MorkPosition::of_voxel_centre([x, floor + 1, z]).to(&player.player().position);
             println!("{NAME}: player {n} stands {dx:.2} m, {dz:.2} m from the ring's middle");
         }
         let players: [ActorHandle; PLAYERS] = std::array::from_fn(|n| siege.player_handle(n));
-        let hunters = siege.raise_hunters([[x, z]], [players], HUNTERS, &raise_places());
-        for_ticks(server, blows().ticks, &mut siege.crowd.players, |_, player| {
-            player.walk_once_a_tick(MoveInput::neutral());
+        let hunters = phase("r256.besieged.hunt", Kind::SetUp, || {
+            let hunters = siege.raise_hunters([[x, z]], [players], HUNTERS, &raise_places());
+            for_ticks(server, blows().ticks, &mut siege.crowd.players, |_, player| {
+                player.walk_once_a_tick(MoveInput::neutral());
+            });
+            hunters
         });
         let own = std::array::from_fn(|n| actor_of(&mut siege.crowd.players[n]));
         let mut gathered = Self { siege, hunters, own, fifths: Vec::new(), dropped: 0, unreached: None };
-        gathered.await_siege();
-        let heard = gathered.siege.crowd.players[0].view().last_server_tick;
-        gathered.siege.buried_at_start = gathered.fresh_hunters(heard).and_then(|hunters| gathered.buried(&hunters));
+        phase("r256.besieged.await", Kind::Measuring, || {
+            gathered.await_siege();
+            let heard = gathered.siege.crowd.players[0].view().last_server_tick;
+            gathered.siege.buried_at_start =
+                gathered.fresh_hunters(heard).and_then(|hunters| gathered.buried(&hunters));
+        });
         gathered
     }
 

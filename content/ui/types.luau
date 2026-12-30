@@ -23,7 +23,7 @@ export type Patterns = {read [Text]: {read [number]: string}?}
 -- unless their launcher vouches for the key offered. No server can be judged while the player's known
 -- servers file cannot be read or written ("known-servers-unusable"), and no key forgotten. A join ends
 -- too when the game cannot use its content cache to hold the server's content ("cache-unusable"). One
--- that began ends when the player joins again from another client, which plays on ("replaced"), or
+-- that began ends when the player joins again from another client ("replaced"), or
 -- when the content the game holds is not that of the world the server announced ("other-content").
 -- Before any of it, the game may not start ("not-started").
 export type Stage = "connecting" | "declined" | "failed" | "trust" | "changed" | "untrusted" | "known-server" | "forgetting" | "forgotten" | "known-servers-unusable" | "cache-unusable" | "replaced" | "other-content" | "not-started" | "playing"

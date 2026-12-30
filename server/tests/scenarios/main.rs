@@ -7,6 +7,7 @@
 mod support;
 
 mod cache;
+mod dig_together;
 mod handshake;
 mod inputs;
 mod keys;

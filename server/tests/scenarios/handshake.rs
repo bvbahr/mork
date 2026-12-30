@@ -11,7 +11,7 @@ use crate::support::{
 use mork_capi::plan::MorkSessionLimits;
 use mork_capi::state::{MorkConnState, MorkDecline, MorkResult};
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::identity::BUILD_ID;
+use mork_core::identity::{BuildId, MORK_BUILD_ID_BYTES};
 use mork_core::net::client;
 use mork_core::net::test_peers::{connect_silently, decline_announced, join_and_vanish};
 use mork_core::net::trust::Credential;
@@ -40,8 +40,8 @@ fn hex(digest: u64) -> String {
 #[test]
 fn a_server_of_another_build_is_joined_all_the_same() {
     let mut announced = content_announcement();
-    announced.build_id = [b'f'; BUILD_ID.len()];
-    announced.build_id[BUILD_ID.len() - 1] = 0;
+    announced.build_id = [b'f'; MORK_BUILD_ID_BYTES];
+    announced.build_id[MORK_BUILD_ID_BYTES - 1] = 0;
     let server = start_server_announcing(&announced);
     let mut client = ScriptedClient::start(None);
 
@@ -162,11 +162,14 @@ fn a_client_that_declines_a_server_may_join_another_and_the_declined_server_coun
             .with_view_distance(server_content().world.view_distance),
         "the server adds the actor slots its table holds and the view distance it lets clients follow"
     );
-    assert_eq!(view.announcement.build_id, BUILD_ID);
+    assert_eq!(view.announcement.build_id, BuildId::UNSTAMPED.field());
     assert_eq!(view.decline, MorkDecline::None, "a join starts afresh");
     assert_eq!(view.decline_detail, MorkDeclineDetail::NONE);
     assert_eq!(right.stats().content_sent, 0, "nothing was fetched");
     client.begin_world(&MorkSessionSpec {
+        squares: 0,
+        square_buildings: 0,
+        square_doors: 0,
         resident_chunks: 4,
         spare_slots: 1,
         actors: 0,

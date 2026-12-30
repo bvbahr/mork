@@ -399,12 +399,29 @@ static bool look(Visit *visit)
         fail(visit, "the core gave an error for the view distance");
         return false;
     }
+    visit->looked = true;
     return true;
+}
+
+/* Whether the visit sees from its player's eyes and the server has yet to tell where the player stands, as at a
+   join and again at a rejoin: a look before then would ask for the ground about some other place. */
+static bool unplaced(const Visit *visit)
+{
+    if (!visit->from_eyes) {
+        return false;
+    }
+    const MorkView *view = mork_core_view(visit->core);
+    return view == nullptr || view->player.tick == 0;
 }
 
 void visit_look_from(Visit *visit, const int32_t chunk[3])
 {
-    if (visit->stage == VISIT_LISTEN && memcmp(visit->centre, chunk, sizeof visit->centre) != 0) {
+    if (visit->stage != VISIT_LISTEN || unplaced(visit)) {
+        return;
+    }
+    /* A session not yet told looks even from the chunk the visit holds already, the configured one or the one
+       looked from before a rejoin. */
+    if (!visit->looked || memcmp(visit->centre, chunk, sizeof visit->centre) != 0) {
         memcpy(visit->centre, chunk, sizeof visit->centre);
         look(visit);
     }
@@ -429,7 +446,8 @@ static void no_memory(Visit *visit, const char *reason)
 }
 
 /* Makes the client's own store of the planned session, gives the core a block for it, and looks from the
-   visit's centre. False, after failing the visit, on any error; a block given stays the visit's to free. */
+   visit's centre, unless it sees from its player's eyes (visit_look_from). False, after failing the visit, on any
+   error; a block given stays the visit's to free. */
 static bool open_session(Visit *visit)
 {
     const MorkSessionPlan *plan = &visit->plan;
@@ -454,6 +472,7 @@ static bool open_session(Visit *visit)
         return false;
     }
     visit->session_bytes = plan->footprint.bytes;
+    visit->looked = false;
     visit->opened_ms = now_ms();
     report_block_frozen("session", visit->session_bytes);
     report_actors_table(visit);
@@ -481,7 +500,7 @@ static bool open_session(Visit *visit)
                    " m, the player's %" PRIu32 " m by %" PRIu32 " m, kept short by %s",
                    in_use.horizontal, in_use.vertical, metres.horizontal, metres.vertical, asked.horizontal_m,
                    asked.vertical_m, KEPT_SHORT_BY[plan->bound]);
-    return look(visit);
+    return visit->from_eyes || look(visit);
 }
 
 static void listen_step(Visit *visit, const MorkView *view)
@@ -490,7 +509,9 @@ static void listen_step(Visit *visit, const MorkView *view)
         fail(visit, "the connection failed");
         return;
     }
-    if (view->world.wants_refused > 0) {
+    /* One that sees from its player's eyes may be a step ahead of where the server has the player, and asks again at
+     * its next look; one that looks from a viewpoint would be left without what it set out to see. */
+    if (view->world.wants_refused > 0 || (view->world.wants_far > 0 && !visit->from_eyes)) {
         fail(visit, "the server refused a chunk");
         return;
     }
@@ -508,6 +529,10 @@ static void listen_step(Visit *visit, const MorkView *view)
         && world->view_distance_resident >= world->view_distance_chunks) {
         visit->playable = true;
         mark(visit, "connect-to-playable", "rejoin-to-playable");
+        if (visit->rejoined) {
+            /* The join's own part of it, beside the time from the leaving. */
+            report_mark("rejoin-connect-to-playable", visit->connect_ns);
+        }
     }
     if (visit->settle && !visit->settled && settle_view_settled(view, visit->near_meshed, visit->playable)) {
         visit->settled = true;
@@ -548,6 +573,7 @@ void visit_rejoin(Visit *visit)
     visit_log_show(&visit->log, "rejoining the server for the view distance");
     visit->rejoining = true;
     visit->rejoined = true;
+    visit->block_given_back = false;
     visit->rejoin_ns = now_ns();
     if (mork_core_session_end(visit->core) != MorkResult_Ok) {
         fail(visit, "could not leave");
@@ -568,6 +594,8 @@ static void rejoin_step(Visit *visit, const MorkView *view)
     if ((view->state == MorkConnState_Closed || view->state == MorkConnState_Failed)
         && view->session == MorkSessionState_Absent) {
         visit_release(visit);
+        report_mark("rejoin-to-block-given-back", visit->rejoin_ns);
+        visit->block_given_back = true;
         begin_where_it_looks(visit);
         visit->rejoining = true;
     }
@@ -586,7 +614,7 @@ static bool ended_by_server(Visit *visit, const MorkView *view)
         visit->cause = VISIT_CAUSE_REPLACED;
         fail(visit, visit->stage == VISIT_LEAVE
                         ? "the player joined this server again from another client while this one left"
-                        : "the player joined this server again from another client, which plays on");
+                        : "the player joined this server again from another client");
         return true;
     }
     if (view->state == MorkConnState_Closed && (visit->stage == VISIT_JOIN || visit->stage == VISIT_LISTEN)) {

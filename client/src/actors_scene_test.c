@@ -7,6 +7,7 @@
 #include "actors_scene.h"
 #include "gpu.h"
 #include "gpu_errors.h"
+#include "made_up_gpu.h"
 #include "test_check.h"
 #include "unit_test.h"
 
@@ -25,6 +26,8 @@ typedef struct Content {
     uint32_t kinds;
     uint32_t bones[KINDS];
     uint32_t indices[KINDS];
+    /* Whether each kind's mesh at level 0 is drawn depth first. */
+    uint8_t depth_first[KINDS];
     /* The levels its meshes are derived at, which the client's own files state; LEVELS when 0. */
     uint32_t levels;
 } Content;
@@ -60,6 +63,13 @@ typedef struct Resource {
     int width, height;
     /* The index count an index buffer was made with. */
     size_t indices;
+    /* A shader's vertex stage. */
+    const char *vertex;
+    /* What a pipeline was made of. */
+    uint32_t shader;
+    sg_compare_func compare;
+    bool writes_depth;
+    sg_color_mask colours;
 } Resource;
 
 static struct {
@@ -73,6 +83,9 @@ static struct {
     unsigned error;
     /* The index counts of the draws since the last reset, and the instances each drew. */
     size_t drawn[KINDS * LEVELS];
+    /* The pipeline applied, and the one each draw was drawn by. */
+    uint32_t applied;
+    uint32_t drawn_by[KINDS * LEVELS];
     uint32_t draws;
     /* Writes to storage buffers (actor shades) since the last reset. */
     uint32_t shade_writes;
@@ -107,13 +120,15 @@ static struct {
     uint32_t coarser;
 } core;
 
+MadeUpDraws made_up_draws;
+
 static uint32_t make(ResourceKind kind, size_t bytes, int width, int height)
 {
     if (!check(gpu.count + 1 < MOST_RESOURCES, "the made-up GPU is out of room")) {
         return 0;
     }
     uint32_t id = ++gpu.count;
-    bool refused = gpu.refuses == id;
+    bool refused = gpu.refuses == id || (made_up_draws.refuses != 0 && --made_up_draws.refuses == 0);
     if (refused && gpu.refuses_storage) {
         gpu.error = GPU_OUT_OF_MEMORY;
     }
@@ -199,8 +214,9 @@ sg_sampler sg_make_sampler(const sg_sampler_desc *desc)
 
 sg_shader sg_make_shader(const sg_shader_desc *desc)
 {
-    (void)desc;
-    return (sg_shader){ make(SHADER, 0, 0, 0) };
+    uint32_t id = make(SHADER, 0, 0, 0);
+    gpu.made[id].vertex = desc->vertex_func.source;
+    return (sg_shader){ id };
 }
 
 sg_pipeline sg_make_pipeline(const sg_pipeline_desc *desc)
@@ -210,6 +226,10 @@ sg_pipeline sg_make_pipeline(const sg_pipeline_desc *desc)
     if (shader != nullptr && shader->failed) {
         gpu.made[pipeline.id].failed = true;
     }
+    gpu.made[pipeline.id].shader = desc->shader.id;
+    gpu.made[pipeline.id].compare = desc->depth.compare;
+    gpu.made[pipeline.id].writes_depth = desc->depth.write_enabled;
+    gpu.made[pipeline.id].colours = desc->colors[0].write_mask;
     return pipeline;
 }
 
@@ -304,6 +324,7 @@ void sg_write_buffer_transient(const sg_write_buffer_desc *desc)
 void sg_apply_pipeline(sg_pipeline pipeline)
 {
     live(pipeline.id, PIPELINE, "the pipeline applied");
+    gpu.applied = pipeline.id;
 }
 
 void sg_apply_uniforms(int slot, const sg_range *data)
@@ -314,23 +335,35 @@ void sg_apply_uniforms(int slot, const sg_range *data)
 
 void sg_apply_bindings(const sg_bindings *bindings)
 {
+    if (made_up_draws.kept) {
+        return;
+    }
     gpu.bindings = *bindings;
     for (int i = 0; i < 3; i++) {
         live(bindings->vertex_buffers[i].id, BUFFER, "a bound vertex buffer");
     }
     live(bindings->views[0].id, VIEW, "the bound palette");
-    live(bindings->views[3].id, VIEW, "the bound shades");
+    if (gpu.made[gpu.applied].colours != SG_COLORMASK_NONE) {
+        live(bindings->views[3].id, VIEW, "the bound shades");
+    }
     live(bindings->samplers[0].id, SAMPLER, "the bound sampler");
 }
 
 void sg_draw(int base_element, int num_elements, int num_instances)
 {
-    (void)base_element;
-    (void)num_instances;
+    if (made_up_draws.kept) {
+        if (check(made_up_draws.count < MADE_UP_DRAWS_KEPT, "more draws than are kept")) {
+            made_up_draws.drawn[made_up_draws.count].first = base_element;
+            made_up_draws.drawn[made_up_draws.count].elements = num_elements;
+            made_up_draws.drawn[made_up_draws.count++].instances = num_instances;
+        }
+        return;
+    }
     const Resource *indices = live(gpu.bindings.index_buffer.id, BUFFER, "the bound index buffer");
     if (indices != nullptr && gpu.draws < KINDS * LEVELS) {
         check(indices->indices == (size_t)num_elements, "a draw of %d indices from a mesh of %zu", num_elements,
               indices->indices);
+        gpu.drawn_by[gpu.draws] = gpu.applied;
         gpu.drawn[gpu.draws++] = indices->indices;
     }
 }
@@ -403,7 +436,8 @@ MorkResult mork_core_actor_mesh(struct MorkCore *handle, uint32_t kind, uint32_t
                             .vertex_count = VERTICES,
                             .indices = core.indices,
                             .index_count = core.held->indices[kind],
-                            .bones = core.held->bones[kind] };
+                            .bones = core.held->bones[kind],
+                            .depth_first = level == 0 ? core.held->depth_first[kind] : 0 };
     return MorkResult_Ok;
 }
 
@@ -538,6 +572,7 @@ MorkResult mork_core_actor_shades(struct MorkCore *handle, const MorkPosition *c
 /* The client as window_main.c drives it, one window over one session after another. */
 typedef struct Window {
     ActorsScene scene;
+    LightCheckShading check;
     bool opened;
     /* The ledger's frozen bytes before the window's first join. */
     uint64_t frozen_before;
@@ -565,7 +600,7 @@ static bool join(Window *window, const Content *content, uint32_t slots)
     if (!window->opened) {
         window->opened = true;
         window->frozen_before = unit_test_frozen_bytes();
-        if (!check(actors_scene_init(&window->scene, nullptr, 1, &core.content, &VIEW_SETTINGS, (LightCheckShading){}),
+        if (!check(actors_scene_init(&window->scene, nullptr, 1, &core.content, &VIEW_SETTINGS, window->check),
                    "the scene is initialised")) {
             return false;
         }
@@ -715,8 +750,8 @@ static void many_joins_leak_nothing(void)
     }
     check(session_resources() == first, "%u resources are alive after many joins, %u after one",
           (unsigned)session_resources(), (unsigned)first);
-    check(alive(PIPELINE) == 1 && alive(SAMPLER) == 1 && alive(SHADER) == 1,
-          "the pipeline, its shader and the sampler are not the one each that is kept");
+    check(alive(PIPELINE) == 3 && alive(SAMPLER) == 1 && alive(SHADER) == 2,
+          "the pipelines at once, of depth and of what is seen, their two shaders and the sampler are not what is kept");
     check(unit_test_frozen_bytes() - before == arrays_bytes(&FIRST, 5), "the arrays of one session are not frozen");
     close_window(&window);
     for (ResourceKind kind = BUFFER; kind < RESOURCE_KINDS; kind++) {
@@ -832,6 +867,46 @@ static void shades_upload_only_when_beams_are_live_and_zero_headers_when_core_re
         }
     }
     close_window(&window);
+}
+
+/* The actors of a kind drawn depth first are drawn after those drawn at once: their depth alone, then their light
+   where that very depth stands, by one vertex stage that puts a vertex at the same place in both; in a check run their
+   marks before it, which leave the depth alone. */
+static void a_kind_drawn_depth_first_lays_its_depth_and_then_its_light(void)
+{
+    static const Content MIXED = {
+        .identity = 6, .kinds = 2, .bones = { 4, 4 }, .indices = { 3, 6 }, .depth_first = { 1, 0 },
+    };
+    for (int checked = 0; checked < 2; checked++) {
+        memset(&gpu, 0, sizeof gpu);
+        Window window = { .check = { .on = checked != 0, .darken = 1.0f } };
+        uint32_t draws = checked != 0 ? 4 : 3;
+        if (check(join(&window, &MIXED, 5) && frame(&window), "the join plays")
+            && check(gpu.draws == draws, "%u draws, not %u", (unsigned)gpu.draws, (unsigned)draws)) {
+            const Resource *by[4] = {};
+            for (uint32_t i = 0; i < draws; i++) {
+                by[i] = &gpu.made[gpu.drawn_by[i]];
+                check(gpu.drawn[i] == (i == 0 ? 6 : 3), "draw %u is of %zu indices", (unsigned)i, gpu.drawn[i]);
+                const char *vertex = gpu.made[by[i]->shader].vertex;
+                check(vertex == gpu.made[by[0]->shader].vertex && strstr(vertex, "invariant gl_Position;") != nullptr,
+                      "draw %u places its vertices apart from the others", (unsigned)i);
+            }
+            const Resource *depth = by[draws - 2], *seen = by[draws - 1];
+            check(by[0]->compare == SG_COMPAREFUNC_LESS_EQUAL && by[0]->writes_depth
+                      && by[0]->colours != SG_COLORMASK_NONE,
+                  "the kind drawn at once is not drawn whole");
+            check(depth->compare == SG_COMPAREFUNC_LESS_EQUAL && depth->writes_depth
+                      && depth->colours == SG_COLORMASK_NONE,
+                  "the first draw of a kind drawn depth first lays more or less than its depth");
+            check(seen->compare == SG_COMPAREFUNC_EQUAL && !seen->writes_depth && seen->colours != SG_COLORMASK_NONE
+                      && seen->shader == by[0]->shader,
+                  "the last draw of a kind drawn depth first does not light what is seen of it");
+            check(checked == 0 || !by[1]->writes_depth, "a check run's marks lay depth");
+            check(actors_render_load(&window.scene.renderer).draws == 3, "the load counts %llu draws, not 3",
+                  (unsigned long long)actors_render_load(&window.scene.renderer).draws);
+        }
+        close_window(&window);
+    }
 }
 
 /* A horde has arrived once nine in ten of the drawn actors but the player's own have come. */
@@ -953,6 +1028,7 @@ void actors_scene_checks(void)
     a_join_that_fails_half_way_can_be_made_again();
     an_earlier_error_does_not_fail_a_join();
     shades_upload_only_when_beams_are_live_and_zero_headers_when_core_returns_none();
+    a_kind_drawn_depth_first_lays_its_depth_and_then_its_light();
     a_horde_has_arrived_with_nine_in_ten_come();
     a_window_holds_the_fewest_and_the_most_that_arrived();
     a_window_holds_the_fewest_and_the_most_carried_and_none_in_a_frame_without_a_pump();

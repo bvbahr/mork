@@ -67,7 +67,7 @@ static bool read_image(sg_image image, int width, int height, GLenum format, voi
     return ok;
 }
 
-/* Unpacks a non-negative integer carried as an RG32F component; any other value becomes UINT32_MAX
+/* Unpacks a non-negative integer carried as a float; any other value becomes UINT32_MAX
    so the core refuses it as BadSamples rather than turning it into undefined float-to-int conversion. */
 static uint32_t read_part_id(float value)
 {
@@ -83,7 +83,7 @@ bool light_check_judge(LightCheck *check, MorkCore *core, sg_image light_image, 
 {
     uint64_t pixels = (uint64_t)width * (uint64_t)height;
     if (pixels > check->pixels || !read_image(light_image, width, height, GL_RGBA, check->light)
-        || !read_image(part_image, width, height, GL_RG, check->part)) {
+        || !read_image(part_image, width, height, GL_RGBA, check->part)) {
         fprintf(stderr, "light check: the %dx%d target could not be read back\n", width, height);
         return false;
     }
@@ -92,13 +92,17 @@ bool light_check_judge(LightCheck *check, MorkCore *core, sg_image light_image, 
     for (uint64_t at = 0; at < pixels; at++) {
         float brightness = check->light[at][0];
         if (brightness != LIGHT_CHECK_NOTHING) {
-            bool actor =
-                brightness >= (float)MORK_LIGHT_SAMPLE_ACTOR && brightness < (float)MORK_LIGHT_SAMPLE_COARSE;
+            uint32_t surface = read_part_id(check->part[at][2]);
+            /* An actor's row and bone, or the way trim faces. */
+            bool told = surface == MORK_LIGHT_SAMPLE_ACTOR || surface == MORK_LIGHT_SAMPLE_TRIM;
             check->samples[count++] = (MorkLightSample){
                 .brightness = brightness,
                 .seen = { check->light[at][1], check->light[at][2], check->light[at][3] },
-                .actor_row = actor ? read_part_id(check->part[at][0]) : 0,
-                .actor_bone = actor ? read_part_id(check->part[at][1]) : 0,
+                .actor_row = told ? read_part_id(check->part[at][0]) : 0,
+                .actor_bone = told ? read_part_id(check->part[at][1]) : 0,
+                .surface = surface,
+                .ground = read_part_id(check->part[at][3]),
+                .place = (uint32_t)at,
             };
         }
     }

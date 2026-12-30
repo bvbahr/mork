@@ -13,7 +13,10 @@ use mork_core::movement::{
 use mork_core::world::block::Facing;
 use mork_core::world::coords::{EDGE, VOXEL_METRES};
 
-use super::{Bound, Crowd, DoorStep, Push, Spacing, SpacingTable, joined, joined_in_lane, moved, to_a_door};
+use super::{
+    Bound, Crowd, DoorStep, Push, Spacing, SpacingTable, door::going_along, joined, joined_in_lane, moved, to_a_door,
+    to_a_door_faceted,
+};
 use crate::block::test_shared;
 use crate::mobs::{Across, Sample, yaw_from_radians};
 
@@ -289,7 +292,7 @@ fn moved_joins_pushes_outside_and_in_the_lane_and_spares_only_before_the_lane() 
     assert_eq!(moved(wish, [0.0, 0.0], Push::default(), &four, None), (wish, false), "not bound and unpushed: wish");
 
     // 2. Bound and not in the lane: bound move unpushed, spared only when push is non-zero.
-    let at_mouth = Bound { input: by, lane: None };
+    let at_mouth = Bound { input: by, lane: None, across: None };
     assert_eq!(
         moved(wish, [0.0, 0.0], push, &four, Some(at_mouth)),
         (by, true),
@@ -301,15 +304,15 @@ fn moved_joins_pushes_outside_and_in_the_lane_and_spares_only_before_the_lane() 
         "bound before lane with no one in reach: unpushed and not spared"
     );
     assert_eq!(
-        moved(wish, [0.0, 0.0], Push::default(), &four, Some(Bound { input: wish, lane: None })),
+        moved(wish, [0.0, 0.0], Push::default(), &four, Some(Bound { input: wish, lane: None, across: None })),
         (wish, false),
         "routed bound with no one in reach: its wish, and not spared"
     );
 
     // 3. Bound and in the lane: plain push joined along the lane (not wish), and not spared.
     let lane = [1.0, 0.0];
-    let in_lane = Bound { input: by, lane: Some(lane) };
-    let pushed_bound = joined_in_lane(by, raw, 4.0, lane);
+    let in_lane = Bound { input: by, lane: Some(lane), across: None };
+    let pushed_bound = joined_in_lane(by, raw, 4.0, (lane, None));
     assert_ne!(pushed_bound, by, "the push changes the bound move");
     assert_ne!(pushed_bound, pushed_wish, "the push joins the bound move, not the wish");
     assert_eq!(
@@ -535,7 +538,7 @@ fn a_blocked_hunter_carries_its_commanded_move_across_ticks_and_resets_when_skip
         for (i, place) in fellows.iter().enumerate() {
             table.join(kind, u16::try_from(i + 1).expect("few"), place);
         }
-        table.separated(kind, 0, &state, wish, |_| None)
+        table.separated(kind, 0, &state, wish, |_, _| None)
     };
 
     let first = step_blocked(&mut table);
@@ -600,8 +603,17 @@ fn gives_way(aside: f32, risen: f32, solid: impl Fn([i32; 3]) -> bool) -> bool {
         .is_some()
 }
 
+/// How far before a wall the walk leaves a body's middle that it has pressed against it: the radius of the box it
+/// moves. `radius` in f32 can fall a unit short of that, which puts a body set there into the wall.
+#[allow(clippy::cast_precision_loss)] // within a metre
+fn flush(habitus: &MorkHabitus) -> f32 {
+    use mork_core::movement::facets::{BodyBox, METRE};
+
+    BodyBox::new(habitus.radius, habitus.height).radius as f32 / METRE as f32
+}
+
 /// A walker's body, as the tests below take it.
-fn body() -> MorkHabitus {
+pub(super) fn body() -> MorkHabitus {
     MorkHabitus { radius: 0.35, height: 1.8, ..test_shared().actors().player_habitus() }
 }
 
@@ -1350,7 +1362,7 @@ fn two_kinds_with_different_door_reach_m_differ_at_the_same_wall() {
     let (habitus, dt) = (body(), step_seconds(30));
 
     let mut short_step = None;
-    let short_move = table.separated(short_kind, 0, &state, wish, |kind_spacing| {
+    let short_move = table.separated(short_kind, 0, &state, wish, |kind_spacing, _| {
         short_step =
             to_a_door(&habitus, kind_spacing, dt, &state, (wish, &goal), &mut DoorStep::default(), &Ground(solid));
         short_step
@@ -1359,7 +1371,7 @@ fn two_kinds_with_different_door_reach_m_differ_at_the_same_wall() {
     assert_eq!(short_move, wish);
 
     let mut long_step = None;
-    let long_move = table.separated(long_kind, 1, &state, wish, |kind_spacing| {
+    let long_move = table.separated(long_kind, 1, &state, wish, |kind_spacing, _| {
         long_step =
             to_a_door(&habitus, kind_spacing, dt, &state, (wish, &goal), &mut DoorStep::default(), &Ground(solid));
         long_step
@@ -1401,7 +1413,7 @@ fn a_goal_moved_between_two_kinds_door_again_m_lets_only_one_step_again() {
     let ask =
         |table: &mut SpacingTable, kind: u8, id: u16, state: &ActorState, goal: &MorkPosition, mem: &mut DoorStep| {
             let mut out = None;
-            table.separated(kind, id, state, wish, |kind_spacing| {
+            table.separated(kind, id, state, wish, |kind_spacing, _| {
                 out = to_a_door(&habitus, kind_spacing, dt, state, (wish, goal), mem, &Ground(solid));
                 out
             });
@@ -1580,14 +1592,22 @@ fn joined_in_lane_keeps_at_least_044_walk_along_the_lane_and_keeps_unpushed_inpu
             let inputs: &[MoveInput] = if facing_along >= 0.5 { &[plain_wish, lane_move] } else { &[lane_move] };
 
             for &input in inputs {
-                assert_eq!(joined_in_lane(input, [0.0, 0.0], 4.0, lane), input, "no push keeps input bit for bit");
-                assert_eq!(joined_in_lane(input, [1.0, 0.0], 0.0, lane), input, "zero weight keeps input bit for bit");
+                assert_eq!(
+                    joined_in_lane(input, [0.0, 0.0], 4.0, (lane, None)),
+                    input,
+                    "no push keeps input bit for bit"
+                );
+                assert_eq!(
+                    joined_in_lane(input, [1.0, 0.0], 0.0, (lane, None)),
+                    input,
+                    "zero weight keeps input bit for bit"
+                );
 
                 for push_step in 0..24_i32 {
                     let rad = (push_step as f32 * 15.0).to_radians();
                     let push = [rad.cos(), rad.sin()];
                     for weight in [0.25_f32, 0.5, 1.0, 4.0, 8.0, 32.0, 64.0] {
-                        let out = joined_in_lane(input, push, weight, lane);
+                        let out = joined_in_lane(input, push, weight, (lane, None));
                         let dir = wish_direction(out);
                         let along = dir[0] * lane[0] + dir[1] * lane[1];
                         assert!(
@@ -1682,14 +1702,20 @@ fn joined_in_lane_matches_joined_above_half_pace_and_holds_the_floor_when_facing
     let zero = spacing_with(0.0);
     for (lane, yaw) in [([1.0_f32, 0.0], 16384_u16), ([-1.0, 0.0], 49152), ([0.0, 1.0], 0), ([0.0, -1.0], 32768)] {
         let input = MoveInput { yaw, forward: FULL_INPUT, ..MoveInput::default() };
-        assert_eq!(joined_in_lane(input, [0.0, 0.0], 4.0, lane), joined(input, [0.0, 0.0], Push::default(), &four));
-        assert_eq!(joined_in_lane(input, [1.0, 0.0], 0.0, lane), joined(input, [0.0, 0.0], bare([1.0, 0.0]), &zero));
+        assert_eq!(
+            joined_in_lane(input, [0.0, 0.0], 4.0, (lane, None)),
+            joined(input, [0.0, 0.0], Push::default(), &four)
+        );
+        assert_eq!(
+            joined_in_lane(input, [1.0, 0.0], 0.0, (lane, None)),
+            joined(input, [0.0, 0.0], bare([1.0, 0.0]), &zero)
+        );
 
         for push_step in 0..24_i32 {
             let rad = (push_step as f32 * 15.0).to_radians();
             let push = [rad.cos(), rad.sin()];
             for weight in [0.25_f32, 0.5, 1.0, 4.0, 8.0, 32.0, 64.0] {
-                let in_lane = joined_in_lane(input, push, weight, lane);
+                let in_lane = joined_in_lane(input, push, weight, (lane, None));
                 let plain = joined(input, [0.0, 0.0], bare(push), &spacing_with(weight));
                 assert_eq!(in_lane.yaw, plain.yaw);
                 let along = 1.0 + weight * (push[0] * lane[0] + push[1] * lane[1]);
@@ -1719,7 +1745,7 @@ fn bound_in_lane_move_uses_clamped_plain_push_and_ignores_stiffness_and_carried_
     let here = at(0.0, 0.0);
     let lane = [1.0_f32, 0.0];
     let wish = MoveInput { yaw: 16384, forward: FULL_INPUT, ..MoveInput::default() };
-    let bound = Bound { input: wish, lane: Some(lane) };
+    let bound = Bound { input: wish, lane: Some(lane), across: None };
 
     // Unsaturated, balanced, and densely saturated neighbour layouts: in a lane, `moved` uses the plain clamped sum
     // (`Push.raw`, clamped to `MOST_PUSH = 1.0`) with no stiffness damping and no carried-velocity blend.
@@ -1759,7 +1785,7 @@ fn bound_in_lane_move_uses_clamped_plain_push_and_ignores_stiffness_and_carried_
         if length > super::MOST_PUSH {
             main_push = [main_push[0] / length * super::MOST_PUSH, main_push[1] / length * super::MOST_PUSH];
         }
-        let expected = joined_in_lane(wish, main_push, sp.weight, lane);
+        let expected = joined_in_lane(wish, main_push, sp.weight, (lane, None));
 
         // Must match main bit for bit regardless of prior carried velocity.
         for velocity in [[0.0, 0.0], [3.0, 0.0], [-3.0, 2.5]] {
@@ -1788,7 +1814,7 @@ fn bound_ticks_remember_what_they_moved_by_and_hand_off_smoothly_at_lane_end() {
     let slide = MoveInput { yaw: 16384, forward: 0, strafe: FULL_INPUT, ..MoveInput::default() };
     table.gather();
     table.join(kind, 0, &here);
-    let out = table.separated(kind, 0, &state, wish, |_| Some(Bound { input: slide, lane: None }));
+    let out = table.separated(kind, 0, &state, wish, |_, _| Some(Bound { input: slide, lane: None, across: None }));
     assert_eq!(out, slide);
     table.gather();
     let carried = table.carried(0, walk_speed, [0.0, 0.0]);
@@ -1804,7 +1830,8 @@ fn bound_ticks_remember_what_they_moved_by_and_hand_off_smoothly_at_lane_end() {
     //    clears it.
     table.join(kind, 0, &here);
     table.join(kind, 1, &at(0.0, 0.25)); // pushes north (-z -> strafe +127 when facing east)
-    let in_lane_diag = table.separated(kind, 0, &state, wish, |_| Some(Bound { input: wish, lane: Some(lane) }));
+    let in_lane_diag =
+        table.separated(kind, 0, &state, wish, |_, _| Some(Bound { input: wish, lane: Some(lane), across: None }));
     assert_eq!((in_lane_diag.forward, in_lane_diag.strafe), (FULL_INPUT, FULL_INPUT));
     table.gather();
     let carried_diag = table.carried(0, walk_speed, [0.0, 0.0]);
@@ -1822,12 +1849,13 @@ fn bound_ticks_remember_what_they_moved_by_and_hand_off_smoothly_at_lane_end() {
     table.gather();
     table.join(kind, 0, &here);
     table.join(kind, 1, &ahead_fellow);
-    let last_in_lane = table.separated(kind, 0, &state, wish, |_| Some(Bound { input: wish, lane: Some(lane) }));
+    let last_in_lane =
+        table.separated(kind, 0, &state, wish, |_, _| Some(Bound { input: wish, lane: Some(lane), across: None }));
     assert_eq!(last_in_lane.forward, 64, "held at LEAST_LANE_PACE in lane: {last_in_lane:?}");
     table.gather();
     table.join(kind, 0, &here);
     table.join(kind, 1, &ahead_fellow);
-    let first_after_lane = table.separated(kind, 0, &state, wish, |_| None);
+    let first_after_lane = table.separated(kind, 0, &state, wish, |_, _| None);
     assert!(
         first_after_lane.forward > 0 && first_after_lane.forward < last_in_lane.forward,
         "lane exit damps smoothly from LEAST_LANE_PACE instead of snapping to zero: {first_after_lane:?}"
@@ -1838,9 +1866,2004 @@ fn bound_ticks_remember_what_they_moved_by_and_hand_off_smoothly_at_lane_end() {
     table.gather();
     table.join(kind, 0, &here);
     table.join(kind, 1, &at(0.0, 0.25));
-    let _ = table.separated(kind, 0, &state, wish, |_| Some(Bound { input: wish, lane: Some(lane) }));
+    let _ = table.separated(kind, 0, &state, wish, |_, _| Some(Bound { input: wish, lane: Some(lane), across: None }));
     table.gather();
     table.join(kind, 0, &here);
-    let clean_exit = table.separated(kind, 0, &state, wish, |_| None);
+    let clean_exit = table.separated(kind, 0, &state, wish, |_, _| None);
     assert_eq!(clean_exit, wish, "no stale lateral drag once cross-pushing fellow is gone: {clean_exit:?}");
+}
+
+pub(super) struct FacetGrid(
+    std::collections::BTreeMap<mork_core::world::ChunkPos, mork_core::movement::facets::ChunkGround>,
+);
+
+impl FacetGrid {
+    pub(super) fn from_depth(depth_fn: impl Fn(i32, i32, i32) -> i16) -> Self {
+        use mork_core::movement::facets::{CELL_VOXELS, ChunkGround, NODES, NODES_A_SIDE};
+        use mork_core::world::ChunkPos;
+
+        let mut map = std::collections::BTreeMap::new();
+        for cy in -1..=1 {
+            for cz in -1..=1 {
+                for cx in -1..=1 {
+                    let pos = ChunkPos::new(cx, cy, cz);
+                    let low = pos.voxel(0);
+                    let mut nodes = [0i16; NODES];
+                    for iy in 0..NODES_A_SIDE {
+                        for iz in 0..NODES_A_SIDE {
+                            for ix in 0..NODES_A_SIDE {
+                                let wx = low.x + i32::try_from(ix * CELL_VOXELS).expect("small");
+                                let wy = low.y + i32::try_from(iy * CELL_VOXELS).expect("small");
+                                let wz = low.z + i32::try_from(iz * CELL_VOXELS).expect("small");
+                                nodes[ix + NODES_A_SIDE * (iz + NODES_A_SIDE * iy)] = depth_fn(wx, wy, wz);
+                            }
+                        }
+                    }
+                    map.insert(pos, ChunkGround::new(nodes));
+                }
+            }
+        }
+        Self(map)
+    }
+
+    fn set_mark(&mut self, vx: i32, vy: i32, vz: i32, mark: Option<mork_core::movement::facets::Mark>) {
+        use mork_core::world::VoxelPos;
+        use mork_core::world::coords::local_xyz;
+
+        let pos = VoxelPos::new(vx, vy, vz);
+        let (lx, ly, lz) = local_xyz(pos.index());
+        self.0.get_mut(&pos.chunk()).expect("chunk in test grid").set_mark([lx, ly, lz], mark);
+    }
+}
+
+impl mork_core::movement::facets::Ground for FacetGrid {
+    fn chunk(&self, at: mork_core::world::ChunkPos) -> Option<&mork_core::movement::facets::ChunkGround> {
+        self.0.get(&at)
+    }
+}
+
+#[test]
+fn faceted_door_refuses_two_columns_that_do_not_fit_together_under_one_lintel() {
+    use mork_core::movement::facets::{Cells, Limit, Mark};
+
+    let (habitus, dt, sp) = (body(), step_seconds(30), spacing());
+    let wish = MoveInput { yaw: 16384, forward: FULL_INPUT, ..MoveInput::default() };
+    let mut cells = Cells::new(Limit::FIFTY_DEGREES);
+
+    // Part A: side-by-side columns in one doorway (vz = 9 and vz = 10 at wx = 8..=9):
+    // - vz = 9 has floor at wy = 6 (y = 3.5 m) and lintel at wy = 11 (y = 5.5 m): 2.0 m clear alone.
+    // - vz = 10 has floor at wy = 7 (y = 4.0 m) and lintel at wy = 12 (y = 6.0 m): 2.0 m clear alone.
+    // Together, a 1.8 m body has only [4.0, 5.5] = 1.5 m clear and cannot fit both columns under the lintel.
+    let mut grid = FacetGrid::from_depth(|_, _, _| -1024);
+    for vx in 4..=12 {
+        for vz in 4..=14 {
+            grid.set_mark(vx, 7, vz, Some(Mark::Whole));
+        }
+    }
+    // Solid wall at wx = 8 across vz = 4..=14, wy = 8..=13, leaving doorway at vz = 9..=10.
+    for vz in (4..=14).filter(|vz| !(9..=10).contains(vz)) {
+        for vy in 8..=13 {
+            grid.set_mark(8, vy, vz, Some(Mark::Whole));
+        }
+    }
+    for vx in 8..=9 {
+        // vz = 9: lower floor at y = 3.5 m, low lintel at y = 5.5 m.
+        grid.set_mark(vx, 6, 9, Some(Mark::Whole));
+        grid.set_mark(vx, 7, 9, Some(Mark::Nothing));
+        grid.set_mark(vx, 11, 9, Some(Mark::Whole));
+        // vz = 10: flat floor at y = 4.0 m, higher lintel at y = 6.0 m.
+        grid.set_mark(vx, 12, 10, Some(Mark::Whole));
+    }
+    let state = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [4.0 - flush(&habitus), 4.0, 4.0] },
+        grounded: true,
+        ..ActorState::default()
+    };
+    let goal = MorkPosition { chunk: [0, 0, 0], offset: [7.0, 4.0, 4.0] };
+    assert_eq!(
+        to_a_door_faceted(
+            &habitus,
+            &sp,
+            dt,
+            &state,
+            (wish, &goal),
+            &mut DoorStep::default(),
+            (&mut cells, &grid, [0.0, 0.0])
+        ),
+        None,
+        "two side-by-side columns with disjoint vertical openings under a lintel must be refused"
+    );
+
+    // Part B: front-and-back columns (wx = 8 and wx = 9) under one flat lintel at wx = 8, wy = 12 (y = 6.0 m)
+    // on a 26.6-degree uphill slope:
+    // - wx = 8 (x in [4.0, 4.5]) rises 3.90..4.15 m: 4.15 + 1.80 = 5.95 < 6.00 (fits alone).
+    // - wx = 9 (x in [4.5, 5.0]) rises 4.15..4.40 m with open sky above (fits alone).
+    // Together across wx = 8..=9, the 4.40 m floor pushes the 1.8 m body into the 6.00 m lintel (6.20 > 6.00).
+    let uphill = |wx: i32, wy: i32, _wz: i32| -> i16 {
+        let d = 3 * 256 + 205 + wx * 128 - wy * 256;
+        i16::try_from(d.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).expect("clamped")
+    };
+    let mut slope_grid = FacetGrid::from_depth(uphill);
+    for vz in (4..=14).filter(|vz| !(9..=10).contains(vz)) {
+        for vy in 8..=13 {
+            slope_grid.set_mark(8, vy, vz, Some(Mark::Whole));
+        }
+    }
+    for vz in 9..=10 {
+        slope_grid.set_mark(8, 12, vz, Some(Mark::Whole));
+    }
+    // At wx = 8 (x = 4.0 m), the slope sits at wy = (3 * 256 + 205 + 8 * 128) / 256 = 7.80 vox (3.90 m).
+    // Placing the hunter pressed against the wall (x = 4.0 - radius, right edge at x = 4.0 m) at y = 3.90 m
+    // leaves its body resting cleanly on the slope with zero overlap.
+    let pushed_to_wall = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [4.0 - habitus.radius - SKIN, 3.91, 4.0] },
+        grounded: true,
+        ..ActorState::default()
+    };
+    assert!(
+        !mork_core::movement::facets::overlaps_solid(&mut cells, &habitus, &pushed_to_wall.position, &slope_grid),
+        "fixture: hunter rests cleanly on slope before wall"
+    );
+    let slope_goal = MorkPosition { chunk: [0, 0, 0], offset: [7.0, 4.5, 4.0] };
+    assert_eq!(
+        to_a_door_faceted(
+            &habitus,
+            &sp,
+            dt,
+            &pushed_to_wall,
+            (wish, &slope_goal),
+            &mut DoorStep::default(),
+            (&mut cells, &slope_grid, [0.0, 0.0]),
+        ),
+        None,
+        "two depth columns under one lintel that do not fit a body together must be refused"
+    );
+}
+
+#[test]
+fn faceted_door_takes_flat_threshold_and_refuses_block_high_sill() {
+    use mork_core::movement::facets::Limit;
+
+    // A threshold the step climbs is one however gentle the slope the world walks up, down to the least.
+    for limit in [Limit::FIFTY_DEGREES, Limit::new(1).expect("the gentlest")] {
+        takes_flat_threshold_and_refuses_block_high_sill(limit);
+    }
+}
+
+#[allow(clippy::too_many_lines)] // the grids it builds
+fn takes_flat_threshold_and_refuses_block_high_sill(limit: mork_core::movement::facets::Limit) {
+    use mork_core::movement::facets::{Cells, Mark};
+
+    let (habitus, dt, sp) = (body(), step_seconds(30), spacing());
+    let wish = MoveInput { yaw: 16384, forward: FULL_INPUT, ..MoveInput::default() };
+    let mut cells = Cells::new(limit);
+
+    let mut grid = FacetGrid::from_depth(|_, _, _| -1024);
+    for vx in 4..=12 {
+        for vz in 4..=14 {
+            grid.set_mark(vx, 7, vz, Some(Mark::Whole));
+        }
+    }
+    for vz in (4..=14).filter(|vz| !(9..=10).contains(vz)) {
+        for vy in 8..=13 {
+            grid.set_mark(8, vy, vz, Some(Mark::Whole));
+        }
+    }
+    // Flat threshold at y = 4.0 m (wy = 7) with one lintel across vz = 9..=10 at wy = 12 (y = 6.0 m).
+    for vz in 9..=10 {
+        grid.set_mark(8, 12, vz, Some(Mark::Whole));
+    }
+
+    let goal = MorkPosition { chunk: [0, 0, 0], offset: [7.0, 4.0, 4.0] };
+    // Level approach and slightly above (descending from a lintel overlap onto the flat floor)
+    // must both take the doorway with a flat threshold.
+    for (label, feet_y) in [("level", 4.0_f32), ("slightly above", 4.25)] {
+        let state = ActorState {
+            position: MorkPosition { chunk: [0, 0, 0], offset: [4.0 - flush(&habitus), feet_y, 4.0] },
+            grounded: true,
+            ..ActorState::default()
+        };
+        let bound = to_a_door_faceted(
+            &habitus,
+            &sp,
+            dt,
+            &state,
+            (wish, &goal),
+            &mut DoorStep::default(),
+            (&mut cells, &grid, [0.0, 0.0]),
+        );
+        let bound = bound.unwrap_or_else(|| panic!("{limit:?}, {label}: flat-threshold doorway must be taken"));
+        assert!(wish_direction(bound.input)[1] > 0.5, "{label}: expected sidestep toward +z doorway, got {bound:?}");
+    }
+
+    // Approach from slightly below (0.15 m <= step_cap) on a clear lower pre-wall floor must also take the flat threshold.
+    let mut lower_approach = FacetGrid::from_depth(|_, _, _| -1024);
+    for vx in 4..=12 {
+        for vz in 4..=14 {
+            lower_approach.set_mark(vx, if vx < 8 { 6 } else { 7 }, vz, Some(Mark::Whole));
+        }
+    }
+    for vz in (4..=14).filter(|vz| !(9..=10).contains(vz)) {
+        for vy in 8..=13 {
+            lower_approach.set_mark(8, vy, vz, Some(Mark::Whole));
+        }
+    }
+    for vz in 9..=10 {
+        lower_approach.set_mark(8, 12, vz, Some(Mark::Whole));
+    }
+    let below_state = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [4.0 - flush(&habitus), 3.85, 4.0] },
+        grounded: true,
+        ..ActorState::default()
+    };
+    let bound = to_a_door_faceted(
+        &habitus,
+        &sp,
+        dt,
+        &below_state,
+        (wish, &goal),
+        &mut DoorStep::default(),
+        (&mut cells, &lower_approach, [0.0, 0.0]),
+    )
+    .unwrap_or_else(|| panic!("{limit:?}: slightly below, a flat-threshold doorway must be taken"));
+    assert!(wish_direction(bound.input)[1] > 0.5, "slightly below: expected sidestep toward +z doorway, got {bound:?}");
+
+    // Adding a one-block-high sill at wy = 8 (y = 4.5 m, lintel raised to wy = 13 = 6.5 m) must be refused, as on main.
+    for vx in 8..=9 {
+        for vz in 9..=10 {
+            grid.set_mark(vx, 8, vz, Some(Mark::Whole));
+            grid.set_mark(vx, 12, vz, Some(Mark::Nothing));
+            grid.set_mark(vx, 13, vz, Some(Mark::Whole));
+        }
+    }
+    let at_floor = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [4.0 - flush(&habitus), 4.0, 4.0] },
+        grounded: true,
+        ..ActorState::default()
+    };
+    assert_eq!(
+        to_a_door_faceted(
+            &habitus,
+            &sp,
+            dt,
+            &at_floor,
+            (wish, &goal),
+            &mut DoorStep::default(),
+            (&mut cells, &grid, [0.0, 0.0])
+        ),
+        None,
+        "a sill a block high must stay refused on facets, as on main"
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // the grids it builds
+fn faceted_door_ignores_plant_blocked_gap() {
+    use mork_core::content::Toughness;
+    use mork_core::movement::facets::{Cells, ChunkGround, Ground, Limit, Mark};
+    use mork_core::world::map::Q;
+    use mork_core::world::plants::{ColumnPlants, Plant, PlantKind, PlantRules, PlantShape};
+    use mork_core::world::{ChunkPos, ColumnPos};
+
+    struct PlantedGrid {
+        grid: FacetGrid,
+        rules: PlantRules,
+        plants: ColumnPlants,
+    }
+
+    impl Ground for PlantedGrid {
+        fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
+            self.grid.chunk(at)
+        }
+
+        fn plant_rules(&self) -> Option<&PlantRules> {
+            Some(&self.rules)
+        }
+
+        fn plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+            if at == ColumnPos::new(0, 0) { Some(self.plants) } else { Some(ColumnPlants::EMPTY) }
+        }
+    }
+
+    let (habitus, dt, sp) = (body(), step_seconds(30), spacing());
+    let wish = MoveInput { yaw: 16384, forward: FULL_INPUT, ..MoveInput::default() };
+    let mut cells = Cells::new(Limit::FIFTY_DEGREES);
+
+    // Flat floor at y = 4.0 m (wy = 7) with a solid wall at vx = 8 and a 2-voxel doorway at vz = 9..=10.
+    let mut grid = FacetGrid::from_depth(|_, _, _| -1024);
+    for vx in 4..=12 {
+        for vz in 4..=15 {
+            grid.set_mark(vx, 7, vz, Some(Mark::Whole));
+        }
+    }
+    for vz in (4..=15).filter(|vz| !(9..=10).contains(vz)) {
+        for vy in 8..=13 {
+            grid.set_mark(8, vy, vz, Some(Mark::Whole));
+        }
+    }
+
+    let rules = PlantRules {
+        kinds: vec![PlantKind {
+            shape: PlantShape::PineLow,
+            radius_mm: 500,
+            height_mm: 6_000,
+            tree: true,
+            toughness: Toughness { threshold: 6, durability: 80 },
+        }],
+        countries: Vec::new(),
+    };
+    let mut trunk_col = ColumnPlants::EMPTY;
+    // Trunk centred right in the doorway gap (vx = 8 -> x = 4.25 m, vz = 9..=10 -> z = 5.0 m).
+    trunk_col.plants[0] =
+        Some(Plant { at: [17 * Q / 2, 10 * Q], height: 8 * Q, steep: 0, kind: 0, large: false, look: 0 });
+
+    let state = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [4.0 - flush(&habitus), 4.0, 4.0] },
+        grounded: true,
+        ..ActorState::default()
+    };
+    let goal = MorkPosition { chunk: [0, 0, 0], offset: [7.0, 4.0, 4.0] };
+
+    // Control: open doorway without a trunk is taken.
+    let open = PlantedGrid { grid: FacetGrid(grid.0.clone()), rules: rules.clone(), plants: ColumnPlants::EMPTY };
+    let taken = to_a_door_faceted(
+        &habitus,
+        &sp,
+        dt,
+        &state,
+        (wish, &goal),
+        &mut DoorStep::default(),
+        (&mut cells, &open, [0.0, 0.0]),
+    )
+    .expect("open doorway without trunk must be taken");
+    assert!(wish_direction(taken.input)[1] > 0.5, "open doorway sidesteps toward +z: {taken:?}");
+
+    // With a standing trunk in the doorway, DoorProbe must refuse the plant-blocked gap.
+    let blocked = PlantedGrid { grid, rules: rules.clone(), plants: trunk_col };
+    assert_eq!(
+        to_a_door_faceted(
+            &habitus,
+            &sp,
+            dt,
+            &state,
+            (wish, &goal),
+            &mut DoorStep::default(),
+            (&mut cells, &blocked, [0.0, 0.0])
+        ),
+        None,
+        "DoorProbe must ignore a doorway gap blocked by a standing trunk"
+    );
+
+    // Add a second clear doorway on the opposite side (vz = 5..=6): DoorProbe skips the trunk-blocked
+    // gap at vz = 9..=10 and steps toward the clear doorway at -z instead.
+    let mut two_doors = blocked.grid;
+    for vz in 5..=6 {
+        for vy in 8..=13 {
+            two_doors.set_mark(8, vy, vz, Some(Mark::Nothing));
+        }
+    }
+    let mixed = PlantedGrid { grid: two_doors, rules, plants: trunk_col };
+    let detoured = to_a_door_faceted(
+        &habitus,
+        &sp,
+        dt,
+        &state,
+        (wish, &goal),
+        &mut DoorStep::default(),
+        (&mut cells, &mixed, [0.0, 0.0]),
+    )
+    .expect("clear second doorway must be chosen when nearer gap is blocked by a trunk");
+    assert!(
+        wish_direction(detoured.input)[1] < -0.5,
+        "must sidestep toward -z clear doorway, not the +z trunk-blocked gap: {detoured:?}"
+    );
+}
+
+/// A wall across one level axis with a hunter before it, told in voxels of its own: `d` is the depth, the wall's near
+/// face at 0 and the hunter before it at negative `d`, and `c` runs along the wall from the hunter's middle. Turned to
+/// either axis and either sign, it lies over chunk borders, at voxel 16 both ways.
+#[derive(Clone, Copy, Debug)]
+struct Turned {
+    axis: usize,
+    step: i32,
+    mirror: i32,
+}
+
+/// Where a [`Turned`] layout's `d` and `c` are 0, in world voxels: a chunk's edge.
+const TURNED_AT: i32 = 16;
+
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::many_single_char_names)] // a few voxels
+impl Turned {
+    fn each() -> impl Iterator<Item = Self> {
+        [0, 2].into_iter().flat_map(|axis| {
+            [1, -1].into_iter().flat_map(move |step| [1, -1].map(|mirror| Self { axis, step, mirror }))
+        })
+    }
+
+    /// The world voxel of the layout's `(d, y, c)`.
+    fn voxel(self, d: i32, y: i32, c: i32) -> [i32; 3] {
+        let turn = |local: i32, sign: i32| if sign > 0 { TURNED_AT + local } else { TURNED_AT - 1 - local };
+        let mut at = [0, y, 0];
+        (at[self.axis], at[2 - self.axis]) = (turn(d, self.step), turn(c, self.mirror));
+        at
+    }
+
+    /// The place `d` and `c` metres into the layout, `y` metres up.
+    fn position(self, d: f32, y: f32, c: f32) -> MorkPosition {
+        let edge = TURNED_AT as f32 * VOXEL_METRES;
+        let mut at = [0.0, f64::from(y), 0.0];
+        at[self.axis] = f64::from(edge + self.step as f32 * d);
+        at[2 - self.axis] = f64::from(edge + self.mirror as f32 * c);
+        MorkPosition::at_metres(at).expect("in the world")
+    }
+
+    /// The layout's `[d, c]` of `position`, in metres.
+    fn metres(self, position: &MorkPosition) -> [f32; 2] {
+        let by = self.position(0.0, 0.0, 0.0).to(position);
+        [self.step as f32 * by[self.axis], self.mirror as f32 * by[2 - self.axis]]
+    }
+
+    /// The wish straight ahead into the wall.
+    fn ahead(self) -> MoveInput {
+        let mut way = [0.0; 2];
+        way[self.axis / 2] = self.step as f32;
+        MoveInput { yaw: yaw_from_radians(way[0].atan2(way[1])), forward: FULL_INPUT, ..MoveInput::default() }
+    }
+
+    fn mark(self, grid: &mut FacetGrid, [d, y, c]: [i32; 3], mark: mork_core::movement::facets::Mark) {
+        let [x, y, z] = self.voxel(d, y, c);
+        grid.set_mark(x, y, z, Some(mark));
+    }
+
+    /// Natural ground whose surface, in voxels, is `surface` of the depth.
+    fn ground(self, surface: impl Fn(f32) -> f32) -> FacetGrid {
+        self.ground_of(|d, _| surface(d))
+    }
+
+    /// As [`Turned::ground`], with `surface` of the depth and the place along the wall.
+    fn ground_of(self, surface: impl Fn(f32, f32) -> f32) -> FacetGrid {
+        FacetGrid::from_depth(|x, y, z| {
+            let [a, b] = if self.axis == 0 { [x, z] } else { [z, x] };
+            let d = if self.step > 0 { a - TURNED_AT } else { TURNED_AT - a };
+            let c = if self.mirror > 0 { b - TURNED_AT } else { TURNED_AT - b };
+            #[allow(clippy::cast_possible_truncation)]
+            let depth = ((surface(d as f32, c as f32) - y as f32) * 256.0).round() as i32;
+            i16::try_from(depth.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).expect("clamped")
+        })
+    }
+
+    /// A wall a voxel thick at depth 0 from `y` 8 up, open in the columns `door`.
+    fn wall(self, grid: &mut FacetGrid, door: &std::ops::RangeInclusive<i32>) {
+        for c in (-6..=8).filter(|c| !door.contains(c)) {
+            for y in 8..=15 {
+                self.mark(grid, [0, y, c], mork_core::movement::facets::Mark::Whole);
+            }
+        }
+    }
+}
+
+/// The door of these layouts, to one side of the hunter.
+const SIDE_DOOR: std::ops::RangeInclusive<i32> = 1..=2;
+
+#[test]
+fn faceted_door_refuses_a_way_past_a_lintel_behind_and_a_floor_before_that_leave_no_room_together() {
+    use mork_core::movement::facets::{Cells, Limit, Mark};
+
+    let (habitus, dt, sp) = (body(), step_seconds(30), spacing());
+    let mut cells = Cells::new(Limit::FIFTY_DEGREES);
+    for turned in Turned::each() {
+        for slope in [false, true] {
+            // A lintel at y = 6.0 m in the layer behind (d = -2), over the first column the hunter has not reached.
+            // Before it (d = -1), a floor at y = 4.5 m: a flat sill in the one layout, and in the other ground that
+            // rises 26.6 degrees to the wall. Each layer leaves 1.8 m on its own; both together do not.
+            let mut grid = if slope { turned.ground(|d| 8.8 + 0.5 * d) } else { turned.ground(|_| -100.0) };
+            if !slope {
+                for d in -6..=6 {
+                    for c in -6..=8 {
+                        turned.mark(&mut grid, [d, 7, c], Mark::Whole);
+                    }
+                }
+            }
+            turned.wall(&mut grid, &SIDE_DOOR);
+            let feet = if slope { 4.41 } else { 4.01 };
+            let state = ActorState {
+                position: turned.position(-habitus.radius - SKIN, feet, 0.0),
+                grounded: true,
+                ..ActorState::default()
+            };
+            let goal = turned.position(3.0, feet, 0.0);
+            let mut door = |grid: &FacetGrid| {
+                let mut memory = DoorStep::default();
+                to_a_door_faceted(
+                    &habitus,
+                    &sp,
+                    dt,
+                    &state,
+                    (turned.ahead(), &goal),
+                    &mut memory,
+                    (&mut cells, grid, [0.0, 0.0]),
+                )
+            };
+            let case = format!("{turned:?}, slope {slope}");
+            assert!(door(&grid).is_some(), "{case}: the door is taken with its way clear");
+
+            turned.mark(&mut grid, [-2, 12, 1], Mark::Whole);
+            if !slope {
+                assert!(door(&grid).is_some(), "{case}: the lintel alone leaves room");
+                turned.mark(&mut grid, [-1, 8, 1], Mark::Whole);
+            }
+            assert_eq!(door(&grid), None, "{case}: no room past the lintel and the floor together");
+        }
+    }
+}
+
+#[test]
+fn faceted_door_keeps_its_hold_over_a_built_floor_a_step_above_the_ground() {
+    use mork_core::movement::facets::{self, Cells, Limit, Mark};
+
+    let (habitus, dt, sp) = (body(), step_seconds(30), spacing());
+    let reach = facets::walks_on_facets("zombie", &habitus, 30, Limit::FIFTY_DEGREES).expect("walks on facets");
+    let mut cells = Cells::new(Limit::FIFTY_DEGREES);
+    for turned in Turned::each() {
+        // A floor of whole blocks, its top at y = 4.0 m, from the wall's near face on. Before it natural ground, flat
+        // at y = 3.8 m in the one layout and in the other rising 14 degrees to the wall. A lintel at y = 6.0 m leaves
+        // the body less than a whole step over its head before it has climbed.
+        for (grade, lintel) in [(0.0, false), (0.25, false), (0.0, true), (0.25, true)] {
+            let mut grid = turned.ground(|d| 7.6 + grade * d.min(0.0));
+            for d in 0..=8 {
+                for c in -6..=8 {
+                    turned.mark(&mut grid, [d, 7, c], Mark::Whole);
+                }
+            }
+            turned.wall(&mut grid, &SIDE_DOOR);
+            for c in SIDE_DOOR.filter(|_| lintel) {
+                turned.mark(&mut grid, [0, 12, c], Mark::Whole);
+            }
+            let mut state = ActorState {
+                position: turned.position(-habitus.radius - SKIN, 3.81, 0.0),
+                grounded: true,
+                ..ActorState::default()
+            };
+            let goal = turned.position(3.0, 4.0, 0.0);
+            let mut memory = DoorStep::default();
+            let case = format!("{turned:?}, grade {grade}, lintel {lintel}");
+            let through = (0..120).any(|tick| {
+                let [d, c] = turned.metres(&state.position);
+                // Toward the goal, as a hunter wishes: back toward its own column once it is in.
+                let wish = turned.ahead();
+                let input = to_a_door_faceted(
+                    &habitus,
+                    &sp,
+                    dt,
+                    &state,
+                    (wish, &goal),
+                    &mut memory,
+                    (&mut cells, &grid, [0.0, 0.0]),
+                )
+                .map(|by| by.input);
+                let through = d - habitus.radius > VOXEL_METRES;
+                assert!(through || memory.is_holding(), "{case}: let go at tick {tick}, {d} m in and {c} m along");
+                state = facets::step(&mut cells, &reach, &state, input.unwrap_or(wish), &grid, &mut ());
+                through
+            });
+            assert!(through, "{case}: never through, at {:?}", turned.metres(&state.position));
+        }
+    }
+}
+
+/// Ground flat at y = 3.6 m, a wall with its door in the columns 2 and 3, and a hunter before it whose middle is at the
+/// border of the columns -1 and 0: it fills those two, and on its way the door's, two or three at once.
+fn way_to_a_far_door(turned: Turned, blocks: &[[i32; 3]]) -> (MorkHabitus, FacetGrid, ActorState, MorkPosition) {
+    let habitus = body();
+    let mut grid = turned.ground(|_| 7.2);
+    turned.wall(&mut grid, &(2..=3));
+    for &at in blocks {
+        turned.mark(&mut grid, at, mork_core::movement::facets::Mark::Whole);
+    }
+    let position = turned.position(-habitus.radius - SKIN, 3.61, 0.0);
+    let state = ActorState { position, grounded: true, ..ActorState::default() };
+    (habitus, grid, state, turned.position(3.0, 3.61, 0.0))
+}
+
+fn takes_the_far_door(turned: Turned, blocks: &[[i32; 3]]) -> bool {
+    use mork_core::movement::facets::{Cells, Limit};
+
+    let (habitus, grid, state, goal) = way_to_a_far_door(turned, blocks);
+    let (mut cells, mut memory) = (Cells::new(Limit::FIFTY_DEGREES), DoorStep::default());
+    let wish = (turned.ahead(), &goal);
+    let dt = step_seconds(30);
+    to_a_door_faceted(&habitus, &spacing(), dt, &state, wish, &mut memory, (&mut cells, &grid, [0.0, 0.0])).is_some()
+}
+
+/// A lintel whose underside is at 5.5 m, before the wall, over the column `c`.
+const fn lintel(c: i32) -> [i32; 3] {
+    [-1, 11, c]
+}
+
+/// A built floor whose top is at 4 m, before the wall, in the column `c`.
+const fn raised(c: i32) -> [i32; 3] {
+    [-1, 7, c]
+}
+
+#[test]
+fn faceted_door_judges_the_way_along_the_wall_by_the_columns_the_body_fills_at_once() {
+    for turned in Turned::each() {
+        for blocks in [&[lintel(0)], &[raised(2)]] {
+            assert!(takes_the_far_door(turned, blocks), "{turned:?}: {blocks:?} alone leaves room");
+        }
+        // Its leading edge is in the column 2 before its trailing edge is out of the column 0.
+        assert!(!takes_the_far_door(turned, &[lintel(0), raised(2)]), "{turned:?}: no room over three columns");
+        // It is out of the column -1 before it is in the column 2: it steps up once its rear is clear.
+        assert!(takes_the_far_door(turned, &[lintel(-1), raised(2)]), "{turned:?}: room by turns");
+    }
+}
+
+#[test]
+fn faceted_door_judges_the_approach_and_the_opening_together_where_the_body_straddles_the_near_face() {
+    use mork_core::movement::facets::{Cells, Limit, Mark};
+
+    let (habitus, dt, sp) = (body(), step_seconds(30), spacing());
+    let mut cells = Cells::new(Limit::FIFTY_DEGREES);
+    for turned in Turned::each() {
+        // Ground flat at 3.6 m. A threshold in the doorway, its top at 4 m, and a lintel at 5.5 m before it, in the
+        // layer against the wall or the one before that: the body is still under either with its front on the threshold.
+        let mut taken = |lintel: Option<i32>, threshold: bool| {
+            let mut grid = turned.ground(|_| 7.2);
+            turned.wall(&mut grid, &SIDE_DOOR);
+            for c in SIDE_DOOR {
+                if let Some(d) = lintel {
+                    turned.mark(&mut grid, [d, 11, c], Mark::Whole);
+                }
+                if threshold {
+                    turned.mark(&mut grid, [0, 7, c], Mark::Whole);
+                }
+            }
+            let position = turned.position(-habitus.radius - SKIN, 3.61, 0.0);
+            let state = ActorState { position, grounded: true, ..ActorState::default() };
+            let (goal, mut memory) = (turned.position(3.0, 3.61, 0.0), DoorStep::default());
+            let wish = (turned.ahead(), &goal);
+            to_a_door_faceted(&habitus, &sp, dt, &state, wish, &mut memory, (&mut cells, &grid, [0.0, 0.0])).is_some()
+        };
+        assert!(taken(None, true), "{turned:?}: the threshold alone");
+        for d in [-1, -2] {
+            assert!(taken(Some(d), false), "{turned:?}: the lintel at {d} alone");
+            assert!(!taken(Some(d), true), "{turned:?}: the lintel at {d} over the step up");
+        }
+        assert!(taken(Some(-3), true), "{turned:?}: the body is past the lintel before it has to step up");
+    }
+}
+
+/// Ground that slopes by a half under a lintel at 5.5 m, on the way to a door where the body fits and the whole voxels
+/// it comes into do not.
+#[derive(Clone, Copy, Debug)]
+struct Pinch {
+    /// The door's columns.
+    door: [i32; 2],
+    /// The voxels of surface gained with each voxel of depth, and along the wall.
+    grade: [f32; 2],
+    /// The surface in voxels at depth 0 in the column `level_at` along the wall, before it is raised.
+    base: f32,
+    level_at: f32,
+    /// The lintel's `[d, c]`.
+    lintel: [i32; 2],
+}
+
+/// Uphill to the wall with the lintel over the rear, downhill with it over the front inside the wall, along the wall
+/// uphill with it over the rear and downhill with it over the front, and downhill with it beside the way along the
+/// wall, where only the ground behind the body is higher than it has room for.
+const PINCHES: [Pinch; 5] = [
+    Pinch { door: [1, 2], grade: [0.5, 0.0], base: 7.0, level_at: 0.0, lintel: [-2, 1] },
+    Pinch { door: [1, 2], grade: [-0.5, 0.0], base: 7.0, level_at: 0.0, lintel: [1, 1] },
+    Pinch { door: [3, 4], grade: [0.0, 0.5], base: 7.0, level_at: 2.0, lintel: [-1, 0] },
+    Pinch { door: [3, 4], grade: [0.0, -0.5], base: 7.0, level_at: 2.0, lintel: [-1, 3] },
+    Pinch { door: [3, 4], grade: [-0.5, 0.0], base: 6.6, level_at: 0.0, lintel: [-1, 2] },
+];
+
+#[allow(clippy::cast_precision_loss)] // a few voxels
+impl Pinch {
+    /// The layout with its ground raised by `up` metres, and a hunter on it against the wall beside the door.
+    fn lay(self, turned: Turned, up: f32) -> (FacetGrid, ActorState) {
+        use mork_core::movement::facets::{self, Cells, Limit, Mark};
+
+        let habitus = body();
+        let mut grid = turned
+            .ground_of(|d, c| self.base + up / VOXEL_METRES + self.grade[0] * d + self.grade[1] * (c - self.level_at));
+        let [first, last] = self.door;
+        turned.wall(&mut grid, &(first..=last));
+        let [d, c] = self.lintel;
+        for c in if d == 1 || d == -2 { c..=c + 1 } else { c..=c } {
+            turned.mark(&mut grid, [d, 11, c], Mark::Whole);
+        }
+        // Set down from a little over the ground.
+        let reach = facets::walks_on_facets("zombie", &habitus, 30, Limit::FIFTY_DEGREES).expect("walks on facets");
+        let mut cells = Cells::new(Limit::FIFTY_DEGREES);
+        let mut state =
+            ActorState { position: turned.position(-habitus.radius - SKIN, 4.1 + up, 0.7), ..ActorState::default() };
+        let still = MoveInput { forward: 0, ..turned.ahead() };
+        for _ in 0..30 {
+            state = facets::step(&mut cells, &reach, &state, still, &grid, &mut ());
+        }
+        assert!(state.grounded, "{self:?} {turned:?}: set down");
+        (grid, state)
+    }
+
+    fn door_is_taken(self, turned: Turned, up: f32) -> bool {
+        use mork_core::movement::facets::{Cells, Limit};
+
+        let (grid, state) = self.lay(turned, up);
+        let goal = turned.position(3.0, 4.0 + up, 0.7);
+        let (mut cells, mut memory) = (Cells::new(Limit::FIFTY_DEGREES), DoorStep::default());
+        let wish = (turned.ahead(), &goal);
+        let dt = step_seconds(30);
+        to_a_door_faceted(&body(), &spacing(), dt, &state, wish, &mut memory, (&mut cells, &grid, [0.0, 0.0])).is_some()
+    }
+
+    /// Whether the walk itself brings the body through: along the wall until it is lined up, then ahead until its
+    /// front is two voxels past the near face.
+    fn walks_through(self, turned: Turned, up: f32) -> bool {
+        use mork_core::movement::facets::{self, Cells, Limit};
+
+        let habitus = body();
+        let (grid, mut state) = self.lay(turned, up);
+        let reach = facets::walks_on_facets("zombie", &habitus, 30, Limit::FIFTY_DEGREES).expect("walks on facets");
+        let mut cells = Cells::new(Limit::FIFTY_DEGREES);
+        let lined_up = self.door[0] as f32 * VOXEL_METRES + habitus.radius + 2.0 * SKIN;
+        let mut along = turned.ahead();
+        let mut way = [0.0; 2];
+        way[1 - turned.axis / 2] = turned.mirror as f32;
+        along.yaw = yaw_from_radians(way[0].atan2(way[1]));
+        (0..200).any(|_| {
+            let [d, c] = turned.metres(&state.position);
+            let wish = if c < lined_up { along } else { turned.ahead() };
+            state = facets::step(&mut cells, &reach, &state, wish, &grid, &mut ());
+            d + habitus.radius >= 2.0 * VOXEL_METRES
+        })
+    }
+}
+
+#[test]
+fn faceted_door_is_taken_where_the_body_fits_and_the_voxels_it_comes_into_do_not() {
+    for turned in Turned::each() {
+        for pinch in PINCHES {
+            assert!(pinch.walks_through(turned, 0.0), "{pinch:?} {turned:?}: fixture: the walk gets through");
+            assert!(pinch.door_is_taken(turned, 0.0), "{pinch:?} {turned:?}: refused");
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::cast_precision_loss)] // a few steps
+fn faceted_door_agrees_with_the_walk_as_the_lintel_comes_down() {
+    // How far the ground may be raised under the lintel, in steps of 5 mm, and still `pass`.
+    let highest = |pass: &dyn Fn(f32) -> bool| {
+        let steps = (0..80).take_while(|&n| pass(n as f32 * 0.005)).count();
+        assert!((1..80).contains(&steps), "the lintel is never, or always, too low: {steps}");
+        (steps - 1) as f32 * 0.005
+    };
+    for turned in Turned::each() {
+        for pinch in PINCHES {
+            let walk = highest(&|up| pinch.walks_through(turned, up));
+            let door = highest(&|up| pinch.door_is_taken(turned, up));
+            assert!((walk - door).abs() <= MARGIN_M, "{pinch:?} {turned:?}: walk {walk}, door {door}");
+        }
+    }
+}
+
+/// How closely a door's judgement and the walk are asked to agree on how low a lintel may come.
+const MARGIN_M: f32 = 0.01;
+
+#[test]
+#[allow(clippy::cast_precision_loss)] // unit steps
+fn faceted_door_is_not_refused_for_a_wall_the_body_is_pressed_against() {
+    use mork_core::movement::facets::{self, Cells, Limit, Mark};
+
+    let (habitus, dt, sp) = (body(), step_seconds(30), spacing());
+    let reach = facets::walks_on_facets("zombie", &habitus, 30, Limit::FIFTY_DEGREES).expect("walks on facets");
+    let mut cells = Cells::new(Limit::FIFTY_DEGREES);
+    for turned in Turned::each() {
+        let mut grid = turned.ground(|_| 8.0);
+        turned.wall(&mut grid, &SIDE_DOOR);
+        // A wall along the way in, on the side away from the door.
+        for d in -4..0 {
+            for y in 8..=15 {
+                turned.mark(&mut grid, [d, y, -2], Mark::Whole);
+            }
+        }
+        // Walked into that wall and the wall ahead, to where the walk leaves a body.
+        let mut into = turned.ahead();
+        let mut way = [0.0; 2];
+        (way[turned.axis / 2], way[1 - turned.axis / 2]) = (turned.step as f32, -turned.mirror as f32);
+        into.yaw = yaw_from_radians(way[0].atan2(way[1]));
+        let mut state =
+            ActorState { position: turned.position(-0.6, 4.0 + SKIN, 0.0), grounded: true, ..ActorState::default() };
+        for _ in 0..30 {
+            state = facets::step(&mut cells, &reach, &state, into, &grid, &mut ());
+        }
+        let [d, c] = turned.metres(&state.position);
+        assert!((d + habitus.radius).abs() < 1e-5, "{turned:?}: fixture: against the wall ahead, {d}");
+        assert!((c - habitus.radius + VOXEL_METRES).abs() < 1e-5, "{turned:?}: fixture: against the side wall, {c}");
+        let goal = turned.position(3.0, 4.0, c);
+        let mut memory = DoorStep::default();
+        let wish = (turned.ahead(), &goal);
+        let taken = to_a_door_faceted(&habitus, &sp, dt, &state, wish, &mut memory, (&mut cells, &grid, [0.0, 0.0]));
+        assert!(taken.is_some(), "{turned:?}: refused for a touch of the wall beside it");
+    }
+}
+
+/// The content's zombie, which the bestiary pack gives its own walk.
+fn zombie_habitus() -> MorkHabitus {
+    use mork_core::content::SharedContent;
+
+    let shared = SharedContent::load(&mork_test_support::content::compiled("new-ground")).expect("new-ground shared");
+    shared.actors().kinds["mork.bestiary:zombie_1"].habitus
+}
+
+/// How much higher the ground before the doors under a lintel lies than the heights the tests state for it, which leave
+/// a body of 1.8 m its room under the lintel to the centimetre: with this the content's zombie has the same. Natural
+/// ground lies in these 512ths of a metre.
+fn raised_for_the_zombie() -> f32 {
+    static RAISED: std::sync::LazyLock<f32> =
+        std::sync::LazyLock::new(|| ((1.8 - zombie_habitus().height) * 512.0).round() / 512.0);
+    *RAISED
+}
+
+/// The content's zombie, its height to the 512th of a metre that [`raised_for_the_zombie`] is of, so that no room under
+/// a lintel is off by the rest.
+fn zombie_under_a_lintel() -> MorkHabitus {
+    MorkHabitus { height: 1.8 - raised_for_the_zombie(), ..zombie_habitus() }
+}
+
+#[test]
+#[allow(clippy::cast_precision_loss)] // a few units
+fn faceted_door_is_taken_by_a_hunter_a_hair_into_either_jamb() {
+    use mork_core::movement::facets::{self, Cells, Limit, METRE};
+
+    let (dt, sp) = (step_seconds(30), spacing());
+    // How far the body's side is past the jamb's plane: every unit about it, and every tenth of a millimetre from
+    // half a millimetre clear to two millimetres in.
+    let into: Vec<f32> =
+        (-2..=3).map(|unit| unit as f32 / METRE as f32).chain((-5..=20).map(|tenth| tenth as f32 * 1e-4)).collect();
+    let mut cells = Cells::new(Limit::FIFTY_DEGREES);
+    for (who, habitus) in [("the test body", body()), ("the content's zombie", zombie_habitus())] {
+        let reach = facets::walks_on_facets("zombie", &habitus, 30, Limit::FIFTY_DEGREES).expect("walks on facets");
+        for turned in Turned::each() {
+            let mut grid = turned.ground(|_| 8.0);
+            turned.wall(&mut grid, &SIDE_DOOR);
+            // The jambs' planes are at c = 0.5 m and 1.5 m.
+            for (plane, side) in [(0.5, 1.0), (1.5, -1.0)] {
+                for &deep in &into {
+                    let c = plane + side * (flush(&habitus) - deep);
+                    let goal = turned.position(3.0, 4.0, c);
+                    let mut state = ActorState {
+                        position: turned.position(-flush(&habitus), 4.0, c),
+                        grounded: true,
+                        ..ActorState::default()
+                    };
+                    let mut memory = DoorStep::default();
+                    let through = (0..150).any(|_| {
+                        let [d, _] = turned.metres(&state.position);
+                        let wish = turned.ahead();
+                        let by = to_a_door_faceted(
+                            &habitus,
+                            &sp,
+                            dt,
+                            &state,
+                            (wish, &goal),
+                            &mut memory,
+                            (&mut cells, &grid, [0.0, 0.0]),
+                        );
+                        state =
+                            facets::step(&mut cells, &reach, &state, by.map_or(wish, |by| by.input), &grid, &mut ());
+                        d - habitus.radius > VOXEL_METRES
+                    });
+                    let at = turned.metres(&state.position);
+                    assert!(through, "{who}, {turned:?}, {deep} m into the jamb at {plane}: stays at {at:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::cast_precision_loss)] // a few centimetres
+fn faceted_door_holding_judges_at_most_seventeen_boxes() {
+    use super::door::JUDGED;
+    use mork_core::movement::facets::{Cells, Limit};
+
+    let (habitus, dt, sp) = (body(), step_seconds(30), spacing());
+    let mut cells = Cells::new(Limit::FIFTY_DEGREES);
+    let mut most = 0;
+    // Both ways along the wall: the door is taken on one side, then the hunter is put up to 1.5 m off it on either.
+    for turned in Turned::each().filter(|turned| turned.axis == 0 && turned.step == 1) {
+        let mut grid = turned.ground(|_| 8.0);
+        turned.wall(&mut grid, &SIDE_DOOR);
+        let at = |d: f32, c: f32| ActorState {
+            position: turned.position(d, 4.0, c),
+            grounded: true,
+            ..ActorState::default()
+        };
+        let goal = turned.position(3.0, 4.0, 0.25);
+        let wish = (turned.ahead(), &goal);
+        let mut memory = DoorStep::default();
+        let beside = at(-habitus.radius - SKIN, 0.25);
+        to_a_door_faceted(&habitus, &sp, dt, &beside, wish, &mut memory, (&mut cells, &grid, [0.0, 0.0]))
+            .expect("taken");
+        // Over offsets within a voxel and beyond: every centimetre in depth that keeps the hold, and along the wall.
+        for d in 0..=50 {
+            for c in -100..=300 {
+                let state = at(-habitus.radius - SKIN - d as f32 * 0.01, c as f32 * 0.01);
+                let mut held = memory;
+                JUDGED.set(0);
+                if to_a_door_faceted(&habitus, &sp, dt, &state, wish, &mut held, (&mut cells, &grid, [0.0, 0.0]))
+                    .is_some()
+                {
+                    most = most.max(JUDGED.get());
+                }
+            }
+        }
+    }
+    assert_eq!(most, 17, "the bound `to_a_door` states");
+}
+
+#[test]
+#[allow(clippy::cast_possible_truncation)] // a few metres
+fn faceted_door_holding_sees_a_crown_over_its_rear_at_a_threshold() {
+    use mork_core::movement::facets::{Cells, ChunkGround, Ground, Limit, Mark};
+    use mork_core::world::plants::{ColumnPlants, Plant, PlantKind, PlantRules, PlantShape};
+    use mork_core::world::{ChunkPos, ColumnPos};
+
+    struct Crowned {
+        grid: FacetGrid,
+        rules: PlantRules,
+        at: ColumnPos,
+        plants: ColumnPlants,
+    }
+
+    impl Ground for Crowned {
+        fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
+            self.grid.chunk(at)
+        }
+
+        fn plant_rules(&self) -> Option<&PlantRules> {
+            Some(&self.rules)
+        }
+
+        fn plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+            Some(if at == self.at { self.plants } else { ColumnPlants::EMPTY })
+        }
+    }
+
+    let (habitus, dt, sp) = (body(), step_seconds(30), spacing());
+    let toughness = mork_core::content::Toughness { threshold: 6, durability: 80 };
+    let kind = PlantKind { shape: PlantShape::PineLow, radius_mm: 500, height_mm: 6_000, tree: true, toughness };
+    for turned in Turned::each() {
+        // Ground at 3.8 m and a floor in the doorway at 4.0 m: a threshold of 0.2 m.
+        let mut grid = turned.ground(|_| 7.6);
+        turned.wall(&mut grid, &SIDE_DOOR);
+        for d in 0..=3 {
+            for c in SIDE_DOOR {
+                turned.mark(&mut grid, [d, 7, c], Mark::Whole);
+            }
+        }
+        // A crown from 5.7 m up, over a head at 5.6 m and under one at 5.8 m, on the grid plants stand on.
+        let crown = -614.0 / 512.0;
+        let at = turned.position(crown, 0.0, 1.0);
+        let q =
+            |axis: usize| ((f64::from(at.chunk[axis] * 16) * 0.5 + f64::from(at.offset[axis])) * 512.0).round() as i64;
+        let mut plants = ColumnPlants::EMPTY;
+        plants.plants[0] = Some(Plant { at: [q(0), q(2)], height: 3046, steep: 0, kind: 0, large: false, look: 0 });
+        let rules = PlantRules { kinds: vec![kind], countries: Vec::new() };
+        let column = ColumnPos::new(at.chunk[0], at.chunk[2]);
+        let crowned = Crowned { grid: FacetGrid(grid.0.clone()), rules: rules.clone(), at: column, plants };
+        let bare = Crowned { grid, rules, at: column, plants: ColumnPlants::EMPTY };
+
+        let goal = turned.position(3.0, 4.0, 1.0);
+        let wish = (turned.ahead(), &goal);
+        let stand = |d: f32, c: f32| ActorState {
+            position: turned.position(d, 3.8 + SKIN, c),
+            grounded: true,
+            ..ActorState::default()
+        };
+        let mut cells = Cells::new(Limit::FIFTY_DEGREES);
+        let mut memory = DoorStep::default();
+        let beside = stand(-habitus.radius - SKIN, 0.25);
+        to_a_door_faceted(&habitus, &sp, dt, &beside, wish, &mut memory, (&mut cells, &bare, [0.0, 0.0]))
+            .expect("taken");
+
+        // Half a skin short of the threshold. Brought to it, its rear is under the crown by less than a skin.
+        let under = stand(-habitus.radius - 0.5 * SKIN, 1.0);
+        let mut held = memory;
+        let on = to_a_door_faceted(&habitus, &sp, dt, &under, wish, &mut held, (&mut cells, &bare, [0.0, 0.0]));
+        assert!(on.is_some(), "{turned:?}: fixture: without the crown the hold goes on");
+        let mut held = memory;
+        let on = to_a_door_faceted(&habitus, &sp, dt, &under, wish, &mut held, (&mut cells, &crowned, [0.0, 0.0]));
+        assert_eq!(on, None, "{turned:?}: the crown over its rear leaves no room to climb");
+    }
+}
+
+#[test]
+fn faceted_door_judges_the_way_with_the_part_of_the_body_past_the_near_face() {
+    use mork_core::movement::facets::{Cells, Limit, Mark};
+
+    let (habitus, dt, sp) = (body(), step_seconds(30), spacing());
+    for turned in Turned::each() {
+        // The wall is a bank too steep to walk, with the body's front over its foot; a level way is cut through it.
+        let mut grid = turned.ground(|d| 8.0 + 1.7 * d.max(0.0));
+        for d in 0..=3 {
+            for c in 3..=4 {
+                turned.mark(&mut grid, [d, 7, c], Mark::Whole);
+                for y in 8..=15 {
+                    turned.mark(&mut grid, [d, y, c], Mark::Nothing);
+                }
+            }
+        }
+        // The hunter's front is a fifth of a voxel past the foot of the bank, on the ground there.
+        let state = ActorState {
+            position: turned.position(-habitus.radius + 0.1, 4.0 + 0.17 + SKIN, 0.55),
+            grounded: true,
+            ..ActorState::default()
+        };
+        let goal = turned.position(3.0, 4.0, 0.55);
+        let wish = (turned.ahead(), &goal);
+        let taken = |grid: &FacetGrid| {
+            let (mut cells, mut memory) = (Cells::new(Limit::FIFTY_DEGREES), DoorStep::default());
+            to_a_door_faceted(&habitus, &sp, dt, &state, wish, &mut memory, (&mut cells, grid, [0.0, 0.0]))
+        };
+        assert!(taken(&grid).is_some(), "{turned:?}: fixture: the level way through the bank is taken");
+
+        // A block in the face's layer on the way, which only the part of the body past the near face runs into.
+        let mut blocked = grid;
+        for y in 8..=15 {
+            turned.mark(&mut blocked, [0, y, 2], Mark::Whole);
+        }
+        assert_eq!(taken(&blocked), None, "{turned:?}: a block on the way of the body's front");
+    }
+}
+
+#[test]
+fn faceted_door_is_not_started_in_the_air() {
+    use mork_core::movement::facets::{Cells, Limit, Mark};
+
+    let (habitus, dt, sp) = (body(), step_seconds(30), spacing());
+    for turned in Turned::each() {
+        // A floor at 4.0 m and a way through the wall over a sill a block high: too high from the floor, and within
+        // a step of a body a little over it.
+        let mut grid = turned.ground(|_| 8.0);
+        turned.wall(&mut grid, &SIDE_DOOR);
+        for c in SIDE_DOOR {
+            turned.mark(&mut grid, [0, 8, c], Mark::Whole);
+        }
+        let goal = turned.position(3.0, 4.0, 0.25);
+        let taken = |feet: f32, grounded: bool| {
+            let position = turned.position(-habitus.radius - SKIN, feet, 0.25);
+            let state = ActorState { position, grounded, ..ActorState::default() };
+            let (mut cells, mut memory) = (Cells::new(Limit::FIFTY_DEGREES), DoorStep::default());
+            let wish = (turned.ahead(), &goal);
+            let by = to_a_door_faceted(&habitus, &sp, dt, &state, wish, &mut memory, (&mut cells, &grid, [0.0, 0.0]));
+            (by.is_some(), memory.is_holding())
+        };
+        assert_eq!(taken(4.1, true), (true, true), "{turned:?}: fixture: from this height the sill is a step");
+        assert_eq!(taken(4.1, false), (false, false), "{turned:?}: in the air");
+        assert_eq!(taken(4.0, true), (false, false), "{turned:?}: standing, the sill is too high");
+    }
+}
+
+/// How a hunter is off the floor before the wall: it has just hopped, it hops on every tick it can, or a blow has
+/// thrown it back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Off {
+    Hop,
+    Hopping,
+    Knocked,
+}
+
+#[test]
+#[allow(clippy::cast_precision_loss)]
+fn faceted_door_is_taken_on_landing_after_a_hop_or_a_blow() {
+    use mork_core::movement::facets::{self, Cells, Limit};
+
+    let (habitus, dt, sp) = (body(), step_seconds(30), spacing());
+    let reach = facets::walks_on_facets("zombie", &habitus, 30, Limit::FIFTY_DEGREES).expect("walks on facets");
+    let mut cells = Cells::new(Limit::FIFTY_DEGREES);
+    for turned in Turned::each() {
+        let mut grid = turned.ground(|_| 8.0);
+        turned.wall(&mut grid, &SIDE_DOOR);
+        let goal = turned.position(3.0, 4.0, 0.0);
+        for off in [Off::Hop, Off::Hopping, Off::Knocked] {
+            let case = format!("{turned:?}, {off:?}");
+            let mut state = ActorState {
+                position: turned.position(-habitus.radius - SKIN, 4.0 + SKIN, 0.0),
+                grounded: true,
+                ..ActorState::default()
+            };
+            if off == Off::Knocked {
+                state.velocity = [0.0, 4.0, 0.0];
+                state.velocity[turned.axis] = -5.0 * turned.step as f32;
+                state.grounded = false;
+            } else {
+                let jump = MoveInput { jump: true, ..turned.ahead() };
+                state = facets::step(&mut cells, &reach, &state, jump, &grid, &mut ());
+                assert!(!state.grounded, "{case}: fixture: off the floor");
+            }
+            let mut memory = DoorStep::default();
+            let (mut in_the_air, mut farthest) = (0, 0.0_f32);
+            let through = (0..150).any(|_| {
+                let [d, _] = turned.metres(&state.position);
+                farthest = farthest.min(d);
+                let held = memory.is_holding();
+                let wish = MoveInput { jump: off == Off::Hopping, ..turned.ahead() };
+                let by = to_a_door_faceted(
+                    &habitus,
+                    &sp,
+                    dt,
+                    &state,
+                    (wish, &goal),
+                    &mut memory,
+                    (&mut cells, &grid, [0.0, 0.0]),
+                );
+                if !state.grounded && !held {
+                    in_the_air += 1;
+                    assert!(!memory.is_holding(), "{case}: a door started in the air");
+                }
+                let input = by.map_or(wish, |by| by.input);
+                state = facets::step(&mut cells, &reach, &state, input, &grid, &mut ());
+                d - habitus.radius > VOXEL_METRES
+            });
+            assert!(in_the_air > 0, "{case}: fixture: it was in the air");
+            assert!(off != Off::Knocked || farthest < -1.0, "{case}: fixture: thrown back, {farthest}");
+            assert!(through, "{case}: never through, at {:?}", turned.metres(&state.position));
+        }
+    }
+}
+
+#[test]
+fn faceted_door_held_is_kept_off_the_ground() {
+    use mork_core::movement::facets::{self, Cells, Limit, Mark};
+
+    let (habitus, dt, sp) = (body(), step_seconds(30), spacing());
+    let reach = facets::walks_on_facets("zombie", &habitus, 30, Limit::FIFTY_DEGREES).expect("walks on facets");
+    let mut cells = Cells::new(Limit::FIFTY_DEGREES);
+    for turned in Turned::each() {
+        // Ground at 3.5 m, and before the wall beside the door a floor at 4.0 m, which the way to the door steps off.
+        let mut grid = turned.ground(|_| 7.0);
+        turned.wall(&mut grid, &SIDE_DOOR);
+        for c in (-6..=8).filter(|c| !SIDE_DOOR.contains(c)) {
+            turned.mark(&mut grid, [0, 7, c], Mark::Whole);
+        }
+        for d in -4..0 {
+            for c in -4..=0 {
+                turned.mark(&mut grid, [d, 7, c], Mark::Whole);
+            }
+        }
+        let goal = turned.position(3.0, 3.5, 0.0);
+        let mut state = ActorState {
+            position: turned.position(-habitus.radius - SKIN, 4.0 + SKIN, 0.0),
+            grounded: true,
+            ..ActorState::default()
+        };
+        let mut memory = DoorStep::default();
+        let mut in_the_air = 0;
+        let through = (0..150).any(|tick| {
+            let [d, _] = turned.metres(&state.position);
+            let wish = turned.ahead();
+            let by = to_a_door_faceted(
+                &habitus,
+                &sp,
+                dt,
+                &state,
+                (wish, &goal),
+                &mut memory,
+                (&mut cells, &grid, [0.0, 0.0]),
+            );
+            let through = d - habitus.radius > VOXEL_METRES;
+            assert!(through || by.is_some(), "{turned:?}: no door at tick {tick}, grounded {}", state.grounded);
+            in_the_air += u32::from(!state.grounded);
+            state = facets::step(&mut cells, &reach, &state, by.map_or(wish, |by| by.input), &grid, &mut ());
+            through
+        });
+        assert!(in_the_air > 0, "{turned:?}: fixture: it left the ground on its way");
+        assert!(through, "{turned:?}: never through, at {:?}", turned.metres(&state.position));
+    }
+}
+
+/// Natural ground `height(c)` metres high along a wall with `door` in it, and a lintel at 5.5 m over that door in the
+/// layer `lintel` voxels into the wall.
+fn lay_across(
+    turned: Turned,
+    height: impl Fn(f32) -> f32,
+    door: std::ops::RangeInclusive<i32>,
+    lintel: Option<i32>,
+) -> FacetGrid {
+    use mork_core::movement::facets::Mark;
+
+    let mut grid = turned.ground_of(|_, c| height(c * VOXEL_METRES) / VOXEL_METRES);
+    turned.wall(&mut grid, &door);
+    for c in (-6..=8).filter(|c| !door.contains(c)) {
+        for y in 0..8 {
+            turned.mark(&mut grid, [0, y, c], Mark::Whole);
+        }
+    }
+    if let Some(d) = lintel {
+        for c in door {
+            turned.mark(&mut grid, [d, 11, c], Mark::Whole);
+        }
+    }
+    grid
+}
+
+/// What a ticked hunt at a door came to.
+struct Hunt {
+    through: bool,
+    taken: bool,
+    /// Whether a door once held was held up to the end.
+    kept: bool,
+    /// Ticks from taking the door to going into the wall.
+    turned_in: Option<u32>,
+    swings: u32,
+    at: [f32; 2],
+}
+
+/// The content's zombie and its walk on faceted ground, loaded once for a test's runs.
+struct Walker {
+    habitus: MorkHabitus,
+    reach: mork_core::movement::facets::Reach,
+    cells: mork_core::movement::facets::Cells,
+}
+
+impl Walker {
+    fn new() -> Self {
+        use mork_core::movement::facets::{self, Cells, Limit};
+
+        let habitus = zombie_under_a_lintel();
+        let reach = facets::walks_on_facets("zombie", &habitus, 30, Limit::FIFTY_DEGREES).expect("walks on facets");
+        Self { habitus, reach, cells: Cells::new(Limit::FIFTY_DEGREES) }
+    }
+
+    fn step(&mut self, state: &ActorState, input: MoveInput, grid: &FacetGrid) -> ActorState {
+        mork_core::movement::facets::step(&mut self.cells, &self.reach, state, input, grid, &mut ())
+    }
+}
+
+/// Ticks the content's zombie at the door from `state`, wishing `wish`, until its rear is `past` metres beyond the
+/// near face. `each` is told where it is before every tick. A door dropped before the wall fails.
+fn hunt(
+    walker: &mut Walker,
+    turned: Turned,
+    grid: &FacetGrid,
+    start: (ActorState, DoorStep),
+    wish: MoveInput,
+    past: f32,
+    mut each: impl FnMut([f32; 2]),
+) -> Hunt {
+    let (habitus, dt, sp) = (walker.habitus, step_seconds(30), spacing());
+    let radius = flush(&habitus);
+    let (mut state, mut memory) = start;
+    let [_, from] = turned.metres(&state.position);
+    let goal = turned.position(3.0, state.position.offset[1], from);
+    let (mut taken, mut first, mut turned_in, mut swings, mut way) = (false, None, None, 0, 0.0_f32);
+    let mut kept = true;
+    let through = (0..90_u32).any(|tick| {
+        let [d, c] = turned.metres(&state.position);
+        each([d, c]);
+        let held = memory.is_holding();
+        let by = to_a_door_faceted(
+            &habitus,
+            &sp,
+            dt,
+            &state,
+            (wish, &goal),
+            &mut memory,
+            (&mut walker.cells, grid, [0.0, 0.0]),
+        );
+        if memory.is_holding() {
+            taken = true;
+            first.get_or_insert(tick);
+        }
+        // Past the far side of a wall a voxel thick the hold ends by itself.
+        kept &= !held || memory.is_holding() || d - radius >= 2.0 * VOXEL_METRES - SKIN;
+        assert!(!held || memory.is_holding() || d + radius > 0.01, "{turned:?}: dropped before the wall, at {d}, {c}");
+        if d + radius > 0.01 {
+            turned_in = turned_in.or(first.map(|first| tick - first));
+        }
+        state = walker.step(&state, by.map_or(wish, |by| by.input), grid);
+        let moved = turned.metres(&state.position)[1] - c;
+        if moved.abs() > 1e-4 {
+            swings += u32::from(way * moved < 0.0);
+            way = moved;
+        }
+        d - radius > past
+    });
+    Hunt { through, taken, kept, turned_in, swings, at: turned.metres(&state.position) }
+}
+
+/// Ground sloping along the wall, `rise` metres down (`sign` 1) or up for each metre of c, at `base` metres under the
+/// middle of `SIDE_DOOR`, and all of it raised for the zombie.
+#[derive(Clone, Copy, Debug)]
+struct Aslant {
+    rise: f32,
+    sign: f32,
+    base: f32,
+}
+
+impl Aslant {
+    fn height(self, c: f32) -> f32 {
+        raised_for_the_zombie() + self.base - self.sign * self.rise * (c.clamp(-2.0, 4.0) - 1.0)
+    }
+
+    /// Every centimetre of `base` from where each place of the opening lets a body of 0.35 m through to
+    /// where none does, for the three slopes, both ways.
+    fn all() -> impl Iterator<Item = Self> {
+        [0.25_f32, 0.5, 1.0].into_iter().flat_map(|rise| {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // a few centimetres
+            let bases = (0..=(30.0 * rise).ceil() as i32 + 4).map(move |cm| 3.68 - rise * 0.5 + cm as f32 * 0.01);
+            bases.flat_map(move |base| [1.0, -1.0].map(|sign| Self { rise, sign, base }))
+        })
+    }
+
+    fn lay(self, turned: Turned, lintel: Option<i32>) -> FacetGrid {
+        lay_across(turned, |c| self.height(c), SIDE_DOOR, lintel)
+    }
+
+    /// A body of `radius` standing `back` metres before the wall with its middle at `c`, on the highest ground under it.
+    fn stand(self, turned: Turned, radius: f32, back: f32, c: f32) -> ActorState {
+        let position = turned.position(-back, self.height(c - self.sign * radius) + SKIN, c);
+        ActorState { position, grounded: true, ..ActorState::default() }
+    }
+}
+
+/// Every slope of [`Aslant::all`] with the lintel in the layer `lintel`, a hunter from beside the door and from just
+/// off it on either side, against where the walk itself passes.
+#[allow(clippy::cast_precision_loss)] // a few centimetres
+fn sweep_cross_slopes(lintel: i32, facings: impl Fn(Turned) -> bool) -> u32 {
+    let mut walker = Walker::new();
+    let radius = flush(&walker.habitus);
+    // Through is with the rear past the lintel's layer.
+    let past = (lintel + 1) as f32 * VOXEL_METRES;
+    let mut cases = 0;
+    for aslant in Aslant::all() {
+        // Where the walk itself passes: up to three of the places a centimetre apart in the opening, which is three
+        // centimetres of its width, told once for every facing.
+        let mut places = None;
+        // A mirrored facing on one sign is the plain one on the other.
+        for turned in Turned::each().filter(|&turned| turned.mirror > 0 && facings(turned)) {
+            let grid = aslant.lay(turned, Some(lintel));
+            let places = *places.get_or_insert_with(|| {
+                (0..=30)
+                    .filter(|&cm| {
+                        let c = (0.5 + radius + cm as f32 * 0.01).min(1.5 - radius);
+                        let mut state = aslant.stand(turned, radius, radius, c);
+                        (0..90).any(|_| {
+                            state = walker.step(&state, turned.ahead(), &grid);
+                            turned.metres(&state.position)[0] - radius > past
+                        })
+                    })
+                    .take(3)
+                    .count()
+            });
+            for from in [0.25, 0.749, 1.251, 1.75] {
+                cases += 1;
+                let case = format!("{aslant:?}, {turned:?}, from {from}, {places} places");
+                let state = aslant.stand(turned, radius, radius, from);
+                let got = hunt(&mut walker, turned, &grid, (state, DoorStep::default()), turned.ahead(), past, |_| ());
+                assert!(places < 3 || got.through, "{case}: stays outside, at {:?}", got.at);
+                assert!(places > 0 || got.through || !got.taken, "{case}: taken and can't be passed");
+                let turned_in = got.turned_in.map_or(!got.through, |ticks| ticks <= 23);
+                assert!(got.swings <= 1 && turned_in, "{case}: {} swings, {:?}", got.swings, got.turned_in);
+            }
+        }
+    }
+    cases
+}
+
+#[test]
+fn faceted_door_on_a_cross_slope_is_turned_into_where_there_is_room() {
+    assert_eq!(sweep_cross_slopes(0, |_| true), 2_176, "cases run");
+}
+
+#[test]
+fn faceted_door_under_a_recessed_lintel_is_turned_into_where_there_is_room() {
+    assert_eq!(sweep_cross_slopes(1, |turned| turned.step > 0), 1_088, "cases run");
+}
+
+/// Going to where the way in is free, under a lintel a layer into the wall, the body stays before the wall whichever
+/// way it faces. Where the input's rounding is left to fall either way, it goes in at -32 and 37 degrees off the wall.
+#[test]
+fn faceted_door_is_not_pressed_into_before_there_is_room() {
+    let mut walker = Walker::new();
+    let radius = flush(&walker.habitus);
+    // The ground, where along the wall its way in comes free, and where the hunter starts.
+    for (base, free_at, from) in [(3.470_703, 1.12, 0.749), (3.498_047, 1.1479, 0.25)] {
+        let aslant = Aslant { rise: 1.0, sign: 1.0, base };
+        for turned in Turned::each() {
+            let grid = aslant.lay(turned, Some(1));
+            for off in [0.0_f32, 20.0, -20.0, -32.0, 37.0, 45.0, -45.0, 70.0, -70.0] {
+                let mut wish = turned.ahead();
+                wish.yaw = wish.yaw.wrapping_add(yaw_from_radians(off.to_radians()));
+                let state = aslant.stand(turned, radius, radius, from);
+                let mut free = false;
+                let got = hunt(
+                    &mut walker,
+                    turned,
+                    &grid,
+                    (state, DoorStep::default()),
+                    wish,
+                    2.0 * VOXEL_METRES,
+                    |[d, c]| {
+                        let front = d + radius;
+                        free |= c >= free_at;
+                        assert!(free || (-0.006..0.002).contains(&front), "{turned:?}, facing {off}: {front} at {c}");
+                    },
+                );
+                // A facing far off the wall's axis walks into a jamb once inside.
+                assert!(off != 0.0 || got.through, "{turned:?}: stays at {:?}", got.at);
+                assert!(got.turned_in.is_some(), "{turned:?}, facing {off}: never turned in, at {:?}", got.at);
+            }
+        }
+    }
+}
+
+/// The last millimetre to the place that is free is walked: an input rounded to nothing would leave it standing.
+#[test]
+fn faceted_door_is_reached_from_a_millimetre_short_of_the_place() {
+    let mut walker = Walker::new();
+    let radius = flush(&walker.habitus);
+    let aslant = Aslant { rise: 1.0, sign: 1.0, base: 3.498_047 };
+    for turned in Turned::each() {
+        let grid = aslant.lay(turned, Some(0));
+        let state = aslant.stand(turned, radius, radius, 1.1479);
+        let got = hunt(&mut walker, turned, &grid, (state, DoorStep::default()), turned.ahead(), VOXEL_METRES, |_| ());
+        assert!(got.through, "{turned:?}: stays at {:?}", got.at);
+    }
+}
+
+/// A gully along the wall, two sides of 45 degrees, is freest over its bottom. Natural ground turns only at its nodes,
+/// every four voxels, so the bottom stays at c = 2 m and the door moves over it: its middle, then its low and high
+/// jamb.
+#[test]
+#[allow(clippy::cast_precision_loss)] // a few voxels
+fn faceted_door_over_a_gully_is_taken_wherever_the_bottom_lies() {
+    let mut walker = Walker::new();
+    let radius = flush(&walker.habitus);
+    for (door, base) in [(3..=4, 3.281_25), (4..=5, 2.95), (2..=3, 2.95)] {
+        let height = |c: f32| raised_for_the_zombie() + base + (c - 2.0).abs().min(2.0);
+        let low = *door.start() as f32 * VOXEL_METRES;
+        for turned in Turned::each() {
+            let grid = lay_across(turned, height, door.clone(), Some(0));
+            for from in [low + 0.249, low + 0.751] {
+                let under = height(from - radius).max(height(from + radius));
+                let position = turned.position(-radius, under + SKIN, from);
+                let state = ActorState { position, grounded: true, ..ActorState::default() };
+                let got = hunt(
+                    &mut walker,
+                    turned,
+                    &grid,
+                    (state, DoorStep::default()),
+                    turned.ahead(),
+                    VOXEL_METRES,
+                    |_| (),
+                );
+                assert!(got.through, "{turned:?}, door {door:?}, from {from}: stays at {:?}", got.at);
+            }
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::cast_precision_loss)] // a few centimetres
+fn faceted_door_on_a_cross_slope_judges_a_bounded_number_of_boxes() {
+    use super::door::JUDGED;
+    use mork_core::movement::facets::{Cells, Limit};
+
+    let (habitus, dt, sp) = (zombie_under_a_lintel(), step_seconds(30), spacing());
+    let mut cells = Cells::new(Limit::FIFTY_DEGREES);
+    let radius = flush(&habitus);
+    let (mut held_most, mut search_most) = (0, 0);
+    for turned in Turned::each().filter(|turned| turned.axis == 0 && turned.step == 1) {
+        for aslant in Aslant::all().step_by(3) {
+            let (open, shut) = (aslant.lay(turned, None), aslant.lay(turned, Some(0)));
+            let goal = turned.position(3.0, aslant.height(1.0), 1.0);
+            let wish = (turned.ahead(), &goal);
+            for from in [0.25, 0.749, 1.0, 1.251, 1.75] {
+                let beside = aslant.stand(turned, radius, radius, from);
+                JUDGED.set(0);
+                let mut memory = DoorStep::default();
+                to_a_door_faceted(&habitus, &sp, dt, &beside, wish, &mut memory, (&mut cells, &shut, [0.0, 0.0]));
+                search_most = search_most.max(JUDGED.get());
+                // Taken with nothing overhead, then held under the lintel from places along the wall.
+                let mut taken = DoorStep::default();
+                to_a_door_faceted(&habitus, &sp, dt, &beside, wish, &mut taken, (&mut cells, &open, [0.0, 0.0]));
+                if !taken.is_holding() {
+                    continue;
+                }
+                // And in the wall, with a push across it either way and none.
+                for place in 0..30 {
+                    for (back, push) in [(0.0, 0.0), (0.1, 0.0), (-0.45, -1.0), (-0.45, 1.0)] {
+                        let there = aslant.stand(turned, radius, radius + back, -0.9 + place as f32 * 0.12);
+                        let mut memory = taken;
+                        JUDGED.set(0);
+                        to_a_door_faceted(
+                            &habitus,
+                            &sp,
+                            dt,
+                            &there,
+                            wish,
+                            &mut memory,
+                            (&mut cells, &shut, [0.0, push]),
+                        );
+                        held_most = held_most.max(JUDGED.get());
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!((held_most, search_most), (18, 26), "boxes: held, searched");
+}
+
+/// A way in towards high coordinates is judged from its far end as the mirrored one, so the stretches are to be the
+/// same ones, whichever end they are counted from.
+#[test]
+fn a_way_s_stretches_are_the_same_from_either_end() {
+    use super::door::filled;
+    use mork_core::movement::facets::VOXEL;
+
+    let half = VOXEL / 2;
+    let starts = (-7..=7).map(|part| part * VOXEL / 7).chain([-half, half, -1, 1]);
+    for from in starts {
+        for radius in [1, half - 1, half, half + 1, VOXEL * 7 / 10, VOXEL - 1, VOXEL, VOXEL + 1] {
+            // Lengths that end short of, on and past where an edge crosses a border, too.
+            let borders = (-3..=3).flat_map(|k| [k * VOXEL - radius, k * VOXEL + radius]);
+            let ends = borders.flat_map(|at| [at - 1, at, at + 1]).chain([from, from + 1, from + 3 * VOXEL]);
+            for to in ends.filter(|&to| to >= from) {
+                let near: Vec<_> = filled(from..=to, radius).collect();
+                let mut far: Vec<_> = filled(-to..=-from, radius).map(|deep| -deep.end..-deep.start).collect();
+                far.reverse();
+                assert_eq!(near, far, "{from}..={to}, radius {radius}");
+            }
+        }
+    }
+}
+
+/// The memory of a hunter that took `SIDE_DOOR` from beside it, with nothing overhead.
+fn holding(walker: &mut Walker, turned: Turned, aslant: Aslant) -> DoorStep {
+    let (habitus, radius) = (walker.habitus, flush(&walker.habitus));
+    let open = aslant.lay(turned, None);
+    let beside = aslant.stand(turned, radius, radius, 0.25);
+    let goal = turned.position(3.0, aslant.height(1.0), 0.25);
+    let (mut memory, wish) = (DoorStep::default(), (turned.ahead(), &goal));
+    let (dt, sp) = (step_seconds(30), spacing());
+    to_a_door_faceted(&habitus, &sp, dt, &beside, wish, &mut memory, (&mut walker.cells, &open, [0.0, 0.0]));
+    memory
+}
+
+/// A hunter that holds a door is given a speed along the wall, up to its whole walk, before the wall and at several
+/// depths in the opening. It comes through and never lets the door go.
+#[test]
+#[allow(clippy::cast_precision_loss)] // a few facings
+fn faceted_door_pushed_sideways_is_come_through() {
+    let mut walker = Walker::new();
+    let radius = flush(&walker.habitus);
+    // The walk's own speed is the most: a pack's push in a lane gives 0.89 of it across.
+    let most = walker.habitus.walk_speed;
+    let turned = Turned { axis: 0, step: 1, mirror: 1 };
+    let mut cases = 0;
+    for aslant in Aslant::all().step_by(9) {
+        let memory = holding(&mut walker, turned, aslant);
+        assert!(memory.is_holding(), "{aslant:?}: takes no door");
+        // How far the body is under the lintel's height as it stands, a skin over the highest ground under it.
+        let tall = walker.habitus.height;
+        let room = |c: f32| 5.5 - (aslant.height(c - aslant.sign * radius) + tall);
+        let places = [0.5 + radius + SKIN, 1.0, 1.5 - radius - SKIN];
+        for lintel in [0, 1] {
+            let grid = aslant.lay(turned, Some(lintel));
+            let low = lintel as f32 * VOXEL_METRES;
+            for front in [-0.25_f32, 0.0, 0.25, 0.45] {
+                for c in places {
+                    let d = front - radius;
+                    let under_lintel = front > low && d - radius < low + VOXEL_METRES;
+                    // No place of the opening has room, or the body can't stand where it would be pushed from.
+                    if room(places[0]).max(room(places[2])) < SKIN || under_lintel && room(c) < SKIN {
+                        continue;
+                    }
+                    for share in [0.1, 0.35, 0.7, 1.0] {
+                        for speed in [share * most, -share * most] {
+                            cases += 1;
+                            let mut state = aslant.stand(turned, radius, -d, c);
+                            state.velocity[2] = speed;
+                            let case = format!("{aslant:?}, lintel {lintel}, front {front}, c {c}, speed {speed}");
+                            let got = hunt(&mut walker, turned, &grid, (state, memory), turned.ahead(), 1.0, |_| ());
+                            assert!(got.through && got.kept, "{case}: kept {}, at {:?}", got.kept, got.at);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(cases, 2_416, "cases run");
+}
+
+/// A push of a metre a second carries a body nowhere, and in the wall a hunter can only go on: it keeps the door it
+/// has room to pass, though it wishes mostly along the wall.
+#[test]
+#[allow(clippy::cast_precision_loss)] // a mirror of one or less one
+fn faceted_door_keeps_its_hold_in_the_wall_after_a_push() {
+    let mut walker = Walker::new();
+    let radius = flush(&walker.habitus);
+    let aslant = Aslant { rise: 1.0, sign: -1.0, base: 3.359_375 };
+    for turned in Turned::each() {
+        let memory = holding(&mut walker, turned, aslant);
+        let grid = aslant.lay(turned, Some(1));
+        let mut state = aslant.stand(turned, radius, 0.25, 0.983_33);
+        state.velocity[2 - turned.axis] = turned.mirror as f32;
+        // Mostly up the slope along the wall, a quarter of it into the wall.
+        let wish = [75.5_f32, -75.5]
+            .map(|off| {
+                let mut wish = turned.ahead();
+                wish.yaw = wish.yaw.wrapping_add(yaw_from_radians(off.to_radians()));
+                wish
+            })
+            .into_iter()
+            .find(|&wish| wish_direction(wish)[1 - turned.axis / 2] * turned.mirror as f32 > 0.9)
+            .expect("one side is up");
+        let got = hunt(&mut walker, turned, &grid, (state, memory), wish, 1.0, |_| ());
+        assert!(got.through && got.kept, "{turned:?}: kept {}, at {:?}", got.kept, got.at);
+    }
+}
+
+/// Pushed in the wall to where a recessed lintel leaves no room ahead, a hunter goes along to where it does.
+#[test]
+fn faceted_door_goes_along_in_the_wall_to_where_there_is_room() {
+    let mut walker = Walker::new();
+    let radius = flush(&walker.habitus);
+    let aslant = Aslant { rise: 1.0, sign: -1.0, base: 3.359_375 };
+    for turned in Turned::each() {
+        let memory = holding(&mut walker, turned, aslant);
+        let grid = aslant.lay(turned, Some(1));
+        let state = aslant.stand(turned, radius, radius - 0.25, 1.1);
+        let got = hunt(&mut walker, turned, &grid, (state, memory), turned.ahead(), 1.0, |_| ());
+        assert!(got.through && got.kept, "{turned:?}: kept {}, at {:?}", got.kept, got.at);
+    }
+}
+
+/// A speed along the wall toward where there is no room costs a hunter nothing where the walk sheds it in time: before
+/// the wall a metre a second carries it nowhere, and in the wall, where it can only go on, the carry isn't asked.
+#[test]
+fn faceted_door_waits_before_the_wall_only_for_a_speed_that_carries_it_from_the_room() {
+    let mut walker = Walker::new();
+    let (habitus, radius) = (walker.habitus, flush(&walker.habitus));
+    let (dt, sp) = (step_seconds(30), spacing());
+    let aslant = Aslant { rise: 1.0, sign: -1.0, base: 3.359_375 };
+    let turned = Turned { axis: 0, step: 1, mirror: 1 };
+    let grid = aslant.lay(turned, Some(1));
+    // The last would be carried 0.1 m on, under the lintel.
+    for (back, speed, at_once) in [(radius, 1.0, true), (radius - 0.25, 2.1, true), (radius, 3.0, false)] {
+        let mut memory = holding(&mut walker, turned, aslant);
+        let mut state = aslant.stand(turned, radius, back, 0.975);
+        state.velocity[2] = speed;
+        let goal = turned.position(3.0, aslant.height(1.0), 0.975);
+        let wish = turned.ahead();
+        let by = to_a_door_faceted(
+            &habitus,
+            &sp,
+            dt,
+            &state,
+            (wish, &goal),
+            &mut memory,
+            (&mut walker.cells, &grid, [0.0, 0.0]),
+        );
+        let input = by.expect("it holds the door").input;
+        assert_eq!(input == wish, at_once, "{back} m back at {speed} m/s: {input:?}");
+        assert!(at_once || input.forward.abs().max(input.strafe.abs()) <= 1, "it brakes: {input:?}");
+    }
+}
+
+/// Hunters of a pack, ticked together, each moved by `moved` with the push the crowd has on it, up to when all are
+/// through the wall. Gives whether each came through holding any door it took to the end, and how far from `c` = 2 m the
+/// widest of them went before that.
+fn pack_hunt(
+    walker: &mut Walker,
+    turned: Turned,
+    grid: &FacetGrid,
+    pack: &mut [(ActorState, DoorStep)],
+    wishes: &[MoveInput],
+) -> (bool, f32) {
+    let (habitus, dt, sp) = (walker.habitus, step_seconds(30), spacing_with(4.0));
+    let radius = flush(&habitus);
+    let mut crowd = Crowd::new(pack.len(), sp.distance_m);
+    let goals: Vec<MorkPosition> = pack
+        .iter()
+        .map(|(state, _)| turned.position(3.0, state.position.offset[1], turned.metres(&state.position)[1]))
+        .collect();
+    let (mut through, mut kept, mut widest) = (vec![false; pack.len()], true, 0.0_f32);
+    for _ in 0..150 {
+        crowd.clear();
+        for (id, (state, _)) in (0_u16..).zip(pack.iter()) {
+            crowd.join(id, state.position);
+        }
+        for (i, (state, memory)) in pack.iter_mut().enumerate() {
+            let id = u16::try_from(i).expect("a few");
+            // Till it has its door a hunter wishes straight on, or one askew would walk by it.
+            let wish = if memory.is_holding() { wishes[i] } else { turned.ahead() };
+            let push = crowd.push(id, &state.position, &sp);
+            let held = memory.is_holding();
+            let cells = (&mut walker.cells, grid, push.raw);
+            let by = to_a_door_faceted(&habitus, &sp, dt, state, (wish, &goals[i]), memory, cells);
+            let velocity = crowd.carried(id, sp.walk_speed, [state.velocity[0], state.velocity[2]]);
+            let (input, _) = moved(wish, velocity, push, &sp, by);
+            crowd.remember(id, input);
+            through[i] |= turned.metres(&state.position)[0] - radius >= 2.0 * VOXEL_METRES - SKIN;
+            kept &= !held || memory.is_holding() || through[i];
+            *state = walker.step(state, input, grid);
+            if !through[i] {
+                widest = widest.max((turned.metres(&state.position)[1] - 2.0).abs());
+            }
+        }
+        if through.iter().all(|&through| through) {
+            break;
+        }
+    }
+    (kept && through.iter().all(|&through| through), widest)
+}
+
+/// A hunter standing with its middle `front - radius` from the near face and `c` along it, on the highest ground under
+/// it, holding no door.
+fn hunter_on(turned: Turned, height: impl Fn(f32) -> f32, radius: f32, front: f32, c: f32) -> (ActorState, DoorStep) {
+    // The highest is at an edge of the body or at the kink of the ground.
+    let y = [c - radius, 2.0_f32.clamp(c - radius, c + radius), c + radius].map(height).into_iter().fold(0.0, f32::max);
+    let position = turned.position(front - radius, y + SKIN, c);
+    (ActorState { position, grounded: true, ..ActorState::default() }, DoorStep::default())
+}
+
+/// The memory of a hunter that took the opening two voxels wide at `c` = 2 m from beside it, with nothing overhead.
+fn held_beside(walker: &mut Walker, turned: Turned, height: impl Fn(f32) -> f32) -> DoorStep {
+    let radius = flush(&walker.habitus);
+    let open = lay_across(turned, &height, 3..=4, None);
+    let (beside, mut memory) = hunter_on(turned, &height, radius, 0.0, 1.25);
+    let goal = turned.position(3.0, beside.position.offset[1], 1.25);
+    let (dt, sp) = (step_seconds(30), spacing());
+    let cells = (&mut walker.cells, &open, [0.0, 0.0]);
+    to_a_door_faceted(&walker.habitus, &sp, dt, &beside, (turned.ahead(), &goal), &mut memory, cells);
+    assert!(memory.is_holding(), "{turned:?}: takes no door");
+    memory
+}
+
+/// A wish `degrees` to one side of straight through.
+fn askew(turned: Turned, degrees: f32) -> MoveInput {
+    let mut wish = turned.ahead();
+    wish.yaw = wish.yaw.wrapping_add(yaw_from_radians(degrees.to_radians()));
+    wish
+}
+
+/// Two abreast in a gully under a recessed lintel, with room for both only in the middle: each asks for the middle and
+/// their push asks them apart.
+#[test]
+fn faceted_door_two_abreast_are_not_pushed_out_of_its_room() {
+    let mut walker = Walker::new();
+    let radius = flush(&walker.habitus);
+    let gully = |c: f32| raised_for_the_zombie() + 3.281_25 + (c - 2.0).abs();
+    // Flush with each jamb, and both already in the room.
+    for (turned, apart) in Turned::each().flat_map(|turned| [(turned, 0.5 - radius), (turned, 0.05)]) {
+        let grid = lay_across(turned, gully, 3..=4, Some(1));
+        let memory = held_beside(&mut walker, turned, gully);
+        let mut pack = [2.0 - apart, 2.0 + apart].map(|c| (hunter_on(turned, gully, radius, 0.45, c).0, memory));
+        let (came, widest) = pack_hunt(&mut walker, turned, &grid, &mut pack, &[turned.ahead(); 2]);
+        let at = pack.map(|(state, _)| turned.metres(&state.position));
+        assert!(came, "{turned:?}: at {at:?}");
+        // One that has room isn't pushed out of it.
+        assert!(apart > 0.05 || widest <= apart + SKIN, "{turned:?}: went {widest} m from the middle");
+    }
+}
+
+/// Two and three abreast, one behind another and both, over ground that slopes either way along the wall, dips or
+/// crests in the opening, with a flush and a recessed lintel.
+#[test]
+#[allow(clippy::cast_precision_loss)]
+fn faceted_door_a_pack_comes_through_together() {
+    let mut walker = Walker::new();
+    let radius = flush(&walker.habitus);
+    let grounds: [fn(f32) -> f32; 4] = [
+        |c| raised_for_the_zombie() + 3.281_25 + (c - 2.0).abs(),
+        |c| raised_for_the_zombie() + 3.687_5 - 0.5 * (c - 2.0).abs(),
+        |c| raised_for_the_zombie() + 3.5 + 0.5 * (c - 2.0),
+        |c| raised_for_the_zombie() + 3.5 - 0.5 * (c - 2.0),
+    ];
+    let mut cases = 0;
+    for (which, height) in grounds.into_iter().enumerate() {
+        // Every facing over the gully, one over the rest.
+        for turned in Turned::each().take(if which == 0 { 8 } else { 1 }) {
+            for lintel in [0, 1] {
+                let grid = lay_across(turned, height, 3..=4, Some(lintel));
+                // Before the wall and as deep as a body not yet under this lintel can be.
+                for front in [-0.25, if lintel == 0 { 0.0 } else { 0.45 }] {
+                    let flush_apart = 0.5 - radius;
+                    let apart = if front > 0.0 { flush_apart } else { 0.4 };
+                    let two = [(front, 2.0 - flush_apart), (front, 2.0 + flush_apart)];
+                    let three = [(front, 2.0 - apart), (front, 2.0), (front, 2.0 + apart)];
+                    let file = [(front, 2.0), (front - 0.4, 2.0)];
+                    let wedge = [two[0], two[1], (front - 0.5, 2.0)];
+                    for formation in [&two[..], &three, &file, &wedge] {
+                        cases += 1;
+                        // One already past the near face has its door.
+                        let held = held_beside(&mut walker, turned, height);
+                        let mut pack: Vec<_> = formation
+                            .iter()
+                            .map(|&(front, c)| {
+                                let (state, none) = hunter_on(turned, height, radius, front, c);
+                                (state, if front > 0.0 { held } else { none })
+                            })
+                            .collect();
+                        // Every other pack wishes askew at its door, each the other way from the one before.
+                        let wishes: Vec<_> = (0..pack.len())
+                            .map(|i| askew(turned, if cases % 2 == 0 { [55.0, -55.0][i % 2] } else { 0.0 }))
+                            .collect();
+                        let (came, _) = pack_hunt(&mut walker, turned, &grid, &mut pack, &wishes);
+                        let at: Vec<_> = pack.iter().map(|(state, _)| turned.metres(&state.position)).collect();
+                        assert!(came, "ground {which}, {turned:?}, lintel {lintel}, {formation:?}: at {at:?}");
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(cases, 176, "cases run");
+}
+
+/// A body flush with the uphill jamb has a skin less room than one lined up beside it, and the room's border may lie
+/// between the two.
+#[test]
+fn faceted_door_flush_with_a_jamb_without_room_goes_along() {
+    let mut walker = Walker::new();
+    let radius = flush(&walker.habitus);
+    for (rise, base) in [(511.0 / 512.0, 1639.0 / 512.0), (0.5, 3.45)] {
+        for sign in [-1.0, 1.0] {
+            let aslant = Aslant { rise, sign, base };
+            for turned in Turned::each() {
+                let memory = holding(&mut walker, turned, aslant);
+                let grid = aslant.lay(turned, Some(1));
+                let state = aslant.stand(turned, radius, radius - 0.45, 1.0 - sign * (0.5 - radius));
+                let got = hunt(&mut walker, turned, &grid, (state, memory), turned.ahead(), 1.0, |_| ());
+                assert!(got.through && got.kept, "{aslant:?}, {turned:?}: kept {}, at {:?}", got.kept, got.at);
+            }
+        }
+    }
+}
+
+/// Just inside the wall a hunter that goes along to its place never backs out, whatever it faces.
+#[test]
+#[allow(clippy::cast_precision_loss)]
+fn faceted_door_never_backs_out_of_the_wall() {
+    let mut walker = Walker::new();
+    let (habitus, radius) = (walker.habitus, flush(&walker.habitus));
+    let (dt, sp) = (step_seconds(30), spacing());
+    let aslant = Aslant { rise: 1.0, sign: -1.0, base: 3.359_375 };
+    for turned in Turned::each() {
+        let held = holding(&mut walker, turned, aslant);
+        let grid = aslant.lay(turned, Some(1));
+        let state = aslant.stand(turned, radius, radius - 0.002_5, 1.1);
+        let goal = turned.position(3.0, aslant.height(1.0), 1.1);
+        for facing in 0..360 {
+            let mut wish = turned.ahead();
+            wish.yaw = wish.yaw.wrapping_add(yaw_from_radians((facing as f32).to_radians()));
+            let mut memory = held;
+            let cells = (&mut walker.cells, &grid, [0.0, 0.0]);
+            let by = to_a_door_faceted(&habitus, &sp, dt, &state, (wish, &goal), &mut memory, cells).expect("held");
+            let (lane, way) = (by.lane.expect("in the wall"), wish_direction(by.input));
+            assert!(way[0] * lane[0] + way[1] * lane[1] >= 0.0, "{turned:?}, facing {facing}: {:?}", by.input);
+        }
+    }
+}
+
+/// In the wall a hunter that goes along to its place is moved towards it and on, whatever it faces and however the pack
+/// pushes it: what `moved` gives is rounded to the facing once.
+#[test]
+#[allow(clippy::cast_precision_loss)]
+fn faceted_door_move_in_the_wall_keeps_its_way_in_every_facing() {
+    let sp = spacing_with(4.0);
+    for (axis, step) in [(0, 1), (0, -1), (2, 1), (2, -1)] {
+        // To the place: from the least part to the whole.
+        for off in [0.000_1, 10.0, -0.000_1, -10.0] {
+            for yaw in 0..=u16::MAX {
+                let wish = MoveInput { yaw, forward: FULL_INPUT, ..MoveInput::default() };
+                let bound = going_along(axis, step, off, 0.1, wish);
+                let lane = bound.lane.expect("in the wall");
+                let mut place = [0.0; 2];
+                place[1 - axis / 2] = f32::copysign(1.0, off);
+                // None, straight on, across both ways, and the most there is, back and away from the place.
+                let away = [-(lane[0] + place[0]) * 0.707, -(lane[1] + place[1]) * 0.707];
+                for push in [[0.0; 2], lane, [0.6 * place[0], 0.6 * place[1]], [-0.6 * place[0], -0.6 * place[1]], away]
+                {
+                    let (input, _) = moved(wish, [0.0; 2], bare(push), &sp, Some(bound));
+                    let way = wish_direction(input);
+                    let along = way[0] * place[0] + way[1] * place[1];
+                    let on = way[0] * lane[0] + way[1] * lane[1];
+                    assert!(along > 0.0 && on > 0.0, "{axis}, {step}, {off}, yaw {yaw}, push {push:?}: {input:?}");
+                }
+            }
+        }
+    }
+}
+
+/// Two abreast that wish askew, each in a facing where a move rounded twice lost its way along to the place.
+#[test]
+fn faceted_door_two_abreast_askew_come_through() {
+    let mut walker = Walker::new();
+    let radius = flush(&walker.habitus);
+    let gully = |c: f32| raised_for_the_zombie() + 1639.0 / 512.0 + (511.0 / 512.0) * (c - 2.0).abs();
+    let turned = Turned { axis: 0, step: 1, mirror: 1 };
+    let grid = lay_across(turned, gully, 3..=4, Some(1));
+    let memory = held_beside(&mut walker, turned, gully);
+    let apart = 0.5 - radius;
+    let mut pack = [2.0 - apart, 2.0 + apart].map(|c| (hunter_on(turned, gully, radius, 0.5, c).0, memory));
+    let wishes = [25_863, 6_905].map(|yaw| MoveInput { yaw, ..turned.ahead() });
+    let (came, _) = pack_hunt(&mut walker, turned, &grid, &mut pack, &wishes);
+    let at = pack.map(|(state, _)| turned.metres(&state.position));
+    assert!(came, "at {at:?}");
+}
+
+/// A hunter that stands beside a shut wall looks along it on every third tick, at once when something first stops it,
+/// and takes a door that opens there at its next look.
+#[test]
+fn faceted_door_not_found_is_looked_for_again_on_every_third_tick() {
+    use super::door::{JUDGED, LOOK_EVERY};
+
+    let (dt, sp) = (step_seconds(30), spacing());
+    let mut walker = Walker::new();
+    let (habitus, radius) = (walker.habitus, flush(&walker.habitus));
+    let turned = Turned { axis: 0, step: 1, mirror: 1 };
+    let aslant = Aslant::all().next().expect("a slope");
+    // Under the lintel's lowest there is no way in.
+    let (open, shut) = (aslant.lay(turned, None), aslant.lay(turned, Some(-2)));
+    let beside = aslant.stand(turned, radius, radius, 0.25);
+    let goal = turned.position(3.0, aslant.height(1.0), 0.25);
+    let wish = (turned.ahead(), &goal);
+    let mut look = |memory: &mut DoorStep, grid: &FacetGrid, state: &ActorState| {
+        JUDGED.set(0);
+        let by = to_a_door_faceted(&habitus, &sp, dt, state, wish, memory, (&mut walker.cells, grid, [0.0, 0.0]));
+        (JUDGED.get() > 0, by.is_some())
+    };
+
+    // Nothing stops it out on the field, so it hasn't used up its look when it comes to the wall.
+    let mut memory = DoorStep::default();
+    let away = aslant.stand(turned, radius, radius + 2.0, 0.25);
+    assert_eq!(look(&mut memory, &shut, &away), (false, false), "on the field");
+    for tick in 0..3 * LOOK_EVERY {
+        assert_eq!(look(&mut memory, &shut, &beside), (tick % LOOK_EVERY == 0, false), "shut, tick {tick}");
+    }
+    // It has just looked, so the door that opens now is found at the third tick from that look.
+    assert_eq!(look(&mut memory, &shut, &beside), (true, false));
+    for tick in 1..LOOK_EVERY {
+        assert_eq!(look(&mut memory, &open, &beside), (false, false), "open, tick {tick}");
+    }
+    assert_eq!(look(&mut memory, &open, &beside), (true, true), "the door that opened");
+    assert!(memory.is_holding());
+    // Held on to, it is judged on every tick.
+    assert_eq!(look(&mut memory, &open, &beside), (true, true), "held");
+}
+
+/// Whose goal lies on this side of the wall keeps its wish on the ticks between its looks too, so that its pack's push
+/// doesn't come and go. Once the goal lies past the wall it takes the door at its next look, and at once if the goal
+/// went far or it stood without a wish meanwhile.
+#[test]
+fn a_hunter_before_a_door_past_its_goal_keeps_its_wish_between_looks() {
+    let solid = |[x, y, z]: [i32; 3]| y <= 0 || x == WALL && !(4..6).contains(&z);
+    let wish = MoveInput { yaw: 16384, forward: FULL_INPUT, ..MoveInput::default() };
+    let (habitus, dt, sp) = (body(), step_seconds(30), spacing());
+    let at_wall = standing(10.0 - CLEAR, 2.5);
+    // Just before the wall's near face, behind it, and behind it by more than the goal may move, 2 m.
+    let [short, past, far] = [9.9, 13.0, 14.0].map(|x| standing(x, 2.5).position);
+    let ask = |mem: &mut DoorStep, wish: MoveInput, goal: &MorkPosition| {
+        to_a_door(&habitus, &sp, dt, &at_wall, (wish, goal), mem, &Ground(solid))
+    };
+    let before = Some(Bound::before(wish));
+    let mut looked = DoorStep::NONE;
+    for tick in 0..7 {
+        assert_eq!(ask(&mut looked, wish, &short), before, "tick {tick}");
+    }
+    // The seventh was a look.
+    let mut mem = looked;
+    assert_eq!([(); 2].map(|()| ask(&mut mem, wish, &past)), [before; 2], "between looks");
+    assert!(ask(&mut mem, wish, &past).is_some() && mem.is_holding(), "takes the door at its next look");
+    let mut mem = looked;
+    assert!(ask(&mut mem, wish, &far).is_some() && mem.is_holding(), "takes it at once for a goal that went far");
+    let mut mem = looked;
+    assert_eq!(ask(&mut mem, MoveInput { forward: 0, ..wish }, &past), None, "no wish");
+    assert!(ask(&mut mem, wish, &past).is_some() && mem.is_holding(), "takes it at once after standing without a wish");
 }

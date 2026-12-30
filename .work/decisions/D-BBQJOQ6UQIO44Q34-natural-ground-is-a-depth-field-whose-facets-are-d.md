@@ -42,14 +42,14 @@ The owner wants the shapes they chose, and feet and shots on the ground that is 
 ## Consequences
 - A new generator, so every world starts anew: one change with the relief, trees and rocks of D-EMEOATUI2UBTABFN. Every generator, a mod's too, has to answer a depth.
 - When the new ground lands, slopes derived from neighbouring blocks go, and D-QZISIUP3SJF32466 and D-BS55ZLRSLFWP4UP5 with them. That each material slopes by its own amount goes too.
-- One block up is walked and two are a wall (D-4DJW22T654YXHX4K) between cut or built faces. A block placed on natural ground stands 0.25 to 0.75 m up, and on gentle ground players and zombies are to walk up it all the same (sheet rough-ground). No height of step keeps both rules, so the step is to count blocks. That has to be tried, and the owner is asked again if it does not hold.
+- One block up is walked and two are a wall (D-4DJW22T654YXHX4K) between cut or built faces. A block placed on natural ground stands 0.25 to 0.75 m up, and on gentle ground players and zombies are to walk up it all the same (sheet rough-ground). No height of step keeps both rules, so the step counts blocks (D-MFMGBNQYWUHHQKIB).
+- How a body meets the facets is D-J3CV5RMLEPKLVQIS, and what bears it, how fast it climbs and when it slides is D-6ADMZFXJIZQU42TI.
 - What is seen in dug ground can be about 10 cm off what feet and shots meet.
 - Our reading for the horde's straight walk (D-4CAVBY52XNUR55NB), to be tried with the body's box: near players a mob stands on the same ground as a player, by the same step. It is blocked by a rise above its step height, by natural ground too steep on the way up, or by no room for its body, and slides along each as along a wall.
 
 Open:
 - worldgen bit-exact on every platform (D-276Z5EFVMZJ73CIW), which the trial does not hold to: it works out the hills in floating point, and no hash was compared between two platforms. The depth at a node has to come from integer or owned maths. From there on the trial is exact already: a node's depth is rounded to a 256th of a voxel, and a block's middle weighs its nodes in eighths
 - the surface far mobs stand on: ground nobody holds is read a block at a time, within a bound of reads, and the field needs nodes and marks
-- whether a body slides on ground past the limit, and what jumping up it or going down it does
 - how far facets show large diggings and buildings, which the field does not know, and how the seams between near and far lattices close
 - how a player builds a slope for a car
 - edits of several voxels with several players, and what the ground costs to run: neither is shown

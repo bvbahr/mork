@@ -28,6 +28,9 @@ use crate::storage::SavedHerds;
 
 #[cfg(feature = "test-hooks")]
 pub mod bench;
+pub(crate) use super::cost;
+#[cfg(test)]
+mod facet_tests;
 mod fold;
 #[cfg(test)]
 mod fold_tests;
@@ -39,6 +42,7 @@ mod unfold;
 mod unfold_tests;
 
 pub(crate) use fold::within_join_radius;
+use unfold::HeldTry;
 pub(crate) use unfold::MAX_TRIES_PER_TICK;
 
 /// Whole-number horizontal coordinate units per metre (micrometres).
@@ -218,8 +222,9 @@ impl Herd {
     /// Exact serialized width of one herd line in the save format, in bytes.
     pub(crate) const ENCODED_BYTES: usize = 79;
 
-    /// Resets unfolding wait, search progress, and quiet timer back to the start.
-    pub(super) fn reset_unfold(&mut self) {
+    /// Resets unfolding wait, search progress, and quiet timer back to the start. A caller with the
+    /// table calls [`Herds::reset_unfold`].
+    fn reset_unfold(&mut self) {
         self.wait_ticks = 0;
         self.search = SearchProgress::ZERO;
         self.quiet_ticks = 0;
@@ -360,6 +365,10 @@ pub(crate) struct Herds {
     refused: HerdRefusals,
     folds: HerdFolds,
     trips_completed: u64,
+    /// The one try the faceted pass carries to its next tick; never saved.
+    held: Option<HeldTry>,
+    /// What a tick of the faceted pass may spend, `cost::TICK_CAP` but where a test sets it.
+    facet_cap: u32,
 }
 
 impl Herds {
@@ -396,6 +405,18 @@ impl Herds {
             refused: HerdRefusals::default(),
             folds: HerdFolds::default(),
             trips_completed: 0,
+            held: None,
+            facet_cap: cost::TICK_CAP,
+        }
+    }
+
+    /// Resets the unfolding of the herd at row `at`, and marks a try held for it, whose end is then
+    /// to leave the new search alone.
+    pub(super) fn reset_unfold(&mut self, at: usize) {
+        let herd = &mut self.rows[at];
+        herd.reset_unfold();
+        if let Some(held) = self.held.as_mut().filter(|held| held.horde == herd.id) {
+            held.reset = true;
         }
     }
 
@@ -403,6 +424,12 @@ impl Herds {
     /// wrapping to 0 when none follows or nothing has been served yet.
     pub(super) fn start_index(&self) -> usize {
         self.last_served.and_then(|last| self.rows.iter().position(|herd| herd.id > last)).unwrap_or(0)
+    }
+
+    /// Whether the faceted pass holds a try for its next tick.
+    #[cfg(test)]
+    pub(crate) fn holds(&self) -> bool {
+        self.held.is_some()
     }
 
     /// Cumulative unfolding spot refusals by reason since the server started.
@@ -558,6 +585,7 @@ impl Herds {
         self.rows.clear();
         self.rows.extend_from_slice(&saved.rows);
         self.next_id = saved.next_id;
+        self.held = None;
         self.last_served = saved.last_served;
         self.look_phase = 0;
     }
@@ -591,8 +619,13 @@ mod tests {
         herd_seeds: &[HerdSeed],
     ) -> (WorldFile, Block) {
         let shared_content = herding_test_shared();
-        let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
-        let (file, store) = WorldFile::open(folder, shared_content, room, || Seeds {
+        let room = Room::new(
+            &options.content,
+            options.spawn_kit.slots(),
+            options.herd_table.any(),
+            options.worldgen.is_faceted(),
+        );
+        let (file, store, plants) = WorldFile::open(folder, shared_content, room, || Seeds {
             terrain: options.content.world.terrain_seed,
             secret: options.secret_seed,
         })
@@ -603,6 +636,7 @@ mod tests {
             spawns,
             herd_seeds,
             store,
+            plants,
             (!file.created).then_some(&file.image),
         )
         .expect("from_world");

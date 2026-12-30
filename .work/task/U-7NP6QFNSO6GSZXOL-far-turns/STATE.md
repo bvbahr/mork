@@ -49,5 +49,5 @@ Built, reviewed and in task/building-plans' branch (49a4ae460). Left: the third 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: a fall is charged some three times what it takes on warm ground (504 falls 0.60 ms at p99, charged 1900 of 850 units), so a crowd that falls far from everyone comes down at under half speed
-- [ ] backlog: a zombie put down by a join or a spawn (`actors.rs`, `StoreFacetGround`) still asks the store for ladders, as does a chunk with more than eight runs of them; the test that shared and single steps agree has no climbing
+- [x] backlog (recorded with the other small leftovers of zombies on the new ground): a fall is charged some three times what it takes on warm ground (504 falls 0.60 ms at p99, charged 1900 of 850 units), so a crowd that falls far from everyone comes down at under half speed
+- [x] backlog (recorded with the other small leftovers of zombies on the new ground): a zombie put down by a join or a spawn (`actors.rs`, `StoreFacetGround`) still asks the store for ladders, as does a chunk with more than eight runs of them; the test that shared and single steps agree has no climbing

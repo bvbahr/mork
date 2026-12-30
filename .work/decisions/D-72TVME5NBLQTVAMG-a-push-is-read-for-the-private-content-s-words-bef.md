@@ -9,6 +9,7 @@ refs:
   - .githooks/pre-push
   - mise-tasks/hooks
   - scripts/private-content-test.sh
+  - scripts/pre-push-test.sh
 ---
 
 # D-72TVME5NBLQTVAMG A push is read for the private content's words before it leaves, and is refused when it cannot be read

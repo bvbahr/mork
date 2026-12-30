@@ -15,6 +15,7 @@ use mork_core::predict::{
 use mork_core::protocol::{ActorsHeader, BuildOutcome, ChunkEntry};
 use mork_core::replica::{ChunkHeld, Replica};
 use mork_core::world::ChunkPos;
+use mork_core::world::block::MorkBlockTable;
 
 /// What the walk's inputs and predicted builds came to, as the view shows it.
 #[repr(C)]
@@ -97,10 +98,10 @@ impl Walking {
         self.shown_tick = None;
     }
 
-    /// A world is held, in which the player's builds are predicted up to `predicted_builds` at once
+    /// A world of `table`'s blocks is held, in which the player's builds are predicted up to `predicted_builds` at once
     /// (`MorkSessionSpec::predicted_builds`).
-    pub fn begin_world(&mut self, predicted_builds: u32) {
-        self.predictor.begin_world(predicted_builds);
+    pub fn begin_world(&mut self, predicted_builds: u32, table: &MorkBlockTable) {
+        self.predictor.begin_world(predicted_builds, table);
         self.replica_shown_waits = 0;
         self.replica_shown_wait_ns_total = 0;
         self.replica_overlay_jobs = 0;
@@ -235,6 +236,11 @@ impl Walking {
     /// The chunk of the tracked build `seq`, if any.
     pub fn build_chunk(&self, seq: u32) -> Option<ChunkPos> {
         self.predictor.entry(seq).map(|entry| entry.build.at().chunk())
+    }
+
+    /// Active 4-bit speculative plant removal mask for `column` (`Predictor::predicted_plant_mask`).
+    pub fn predicted_plant_mask(&self, column: mork_core::world::ColumnPos) -> u8 {
+        self.predictor.predicted_plant_mask(column)
     }
 
     /// Syncs the replica's shown slots with the entries currently writing the view, and updates the

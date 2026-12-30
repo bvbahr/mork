@@ -12,11 +12,13 @@
 use super::block::{MorkBlockId, MorkBlockTable};
 use super::chunk::Blocks;
 use super::coords::{AREA, ColumnPos, EDGE, MAX_Y, SHIFT, VoxelPos};
+use super::ground::map_column_top;
 use super::hash::{OFFSET_BASIS, fnv1a_step};
 use super::light::NO_TOP;
 use super::store::{ChunkState, ChunkStore};
 use super::table::PosTable;
-use super::worldgen::{Generator, MorkWorldgen, column_top};
+use super::worldgen::{Generator, MorkWorldgen};
+use crate::world::map::square_of_voxel;
 
 /// What a chunk column is at a moment, as a chunk is: how many times its heights changed, and the
 /// hash of what the edits made of them.
@@ -50,9 +52,81 @@ pub fn heights_hash(heights: &Heights) -> u64 {
     heights.iter().flat_map(|top| top.to_le_bytes()).fold(OFFSET_BASIS, fnv1a_step)
 }
 
+/// The hash of an untouched (`[SEEDED; AREA]`) heights array, precomputed for O(1) hashing of
+/// plants-only columns (`DESIGN-obstacles.md` §4).
+pub const SEEDED_HEIGHTS_HASH: u64 = {
+    let bytes = SEEDED.to_le_bytes();
+    let mut hash = OFFSET_BASIS;
+    let mut i = 0;
+    while i < AREA {
+        hash = fnv1a_step(hash, bytes[0]);
+        hash = fnv1a_step(hash, bytes[1]);
+        hash = fnv1a_step(hash, bytes[2]);
+        hash = fnv1a_step(hash, bytes[3]);
+        i += 1;
+    }
+    hash
+};
+
+/// Combined hash of a column's heights and 4-bit standing-plant removal mask (`DESIGN-obstacles.md`
+/// §4). When `plant_mask == 0`, returns `heights_hash(heights)` unchanged so non-faceted worlds
+/// (and columns with no removed plants) keep the exact same hash to the bit.
+pub fn column_hash(heights: &Heights, plant_mask: u8) -> u64 {
+    let base = heights_hash(heights);
+    if plant_mask == 0 { base } else { fnv1a_step(base, plant_mask) }
+}
+
 /// The most bytes the heights of a column take on the wire: a mask of the voxel columns that are
 /// not the seed's, and sixteen bits for each of them.
 pub const MAX_HEIGHTS_BYTES: usize = AREA / 8 + AREA * size_of::<i16>();
+
+/// The most bytes a `ColumnState` answer payload takes on the wire: an optional leading 1-byte
+/// standing-plant removal mask followed by the encoded heights.
+pub const MAX_COLUMN_PAYLOAD_BYTES: usize = 1 + MAX_HEIGHTS_BYTES;
+
+/// Writes a `ColumnState` answer payload (`DESIGN-obstacles.md` §4):
+/// - untouched (`heights == None && plant_mask == 0`): empty `[]` (0 B),
+/// - plants-only (`heights == None && plant_mask != 0`): `[plant_mask]` (1 B),
+/// - sky-only (`heights == Some && plant_mask == 0`): `encode_heights` (even length >= 32 B,
+///   bit-exact on non-faceted worlds),
+/// - both (`heights == Some && plant_mask != 0`): `[plant_mask, heights...]` (odd length >= 33 B).
+pub fn encode_column_payload(heights: Option<&Heights>, plant_mask: u8, out: &mut Vec<u8>) {
+    out.clear();
+    if plant_mask != 0 {
+        out.push(plant_mask);
+    }
+    if let Some(heights) = heights {
+        encode_heights(heights, out);
+    }
+}
+
+/// Reads a `ColumnState` answer payload into `out` and returns its 4-bit plant removal mask
+/// (`0` when absent). Length parity makes the four shapes unambiguous without inspecting worldgen:
+/// 0 B (untouched), 1 B (plants-only), even >= 32 B (sky-only), odd >= 33 B (mask + heights).
+pub fn decode_column_payload(bytes: &[u8], out: &mut Heights) -> Result<u8, BadHeights> {
+    if bytes.is_empty() {
+        *out = [SEEDED; AREA];
+        return Ok(0);
+    }
+    if bytes.len() == 1 {
+        let mask = bytes[0];
+        if mask == 0 || (mask & !0x0f) != 0 {
+            return Err(BadHeights);
+        }
+        *out = [SEEDED; AREA];
+        return Ok(mask);
+    }
+    if bytes.len().is_multiple_of(2) {
+        decode_heights(bytes, out)?;
+        return Ok(0);
+    }
+    let mask = bytes[0];
+    if mask == 0 || (mask & !0x0f) != 0 {
+        return Err(BadHeights);
+    }
+    decode_heights(&bytes[1..], out)?;
+    Ok(mask)
+}
 
 /// Writes the heights as the mask of those the edits changed, then those, for a message to carry.
 pub fn encode_heights(heights: &Heights, out: &mut Vec<u8>) {
@@ -97,8 +171,6 @@ struct Record {
 /// column holds a record once an edit has changed one of its heights; that edit's chunk is stored,
 /// so the store's capacity for edited chunks is room enough for the records. The sim thread's alone.
 pub struct SkyStore {
-    terrain_seed: u64,
-    worldgen: MorkWorldgen,
     table: MorkBlockTable,
     /// Where each column's record is in `records`.
     index: PosTable<u32>,
@@ -110,15 +182,9 @@ pub struct SkyStore {
 impl SkyStore {
     /// A store with room for `capacity` columns, all allocated now.
     pub fn new(terrain_seed: u64, worldgen: MorkWorldgen, table: MorkBlockTable, capacity: usize) -> Self {
+        let _ = (terrain_seed, worldgen);
         let record = || Record { column: ColumnPos::new(0, 0), version: 0, hash: 0, heights: Box::new([SEEDED; AREA]) };
-        Self {
-            terrain_seed,
-            worldgen,
-            table,
-            index: PosTable::new(capacity),
-            records: (0..capacity).map(|_| record()).collect(),
-            used: 0,
-        }
+        Self { table, index: PosTable::new(capacity), records: (0..capacity).map(|_| record()).collect(), used: 0 }
     }
 
     /// The bytes a store of `capacity` columns allocates.
@@ -165,7 +231,7 @@ impl SkyStore {
         let slot = self.index.get(column.key()).map(|slot| slot as usize);
         let current = match slot.map(|slot| self.records[slot].heights[index]) {
             Some(top) if top != SEEDED => top,
-            _ => column_top(&self.worldgen, self.terrain_seed, at.x, at.z, |block| self.table.opaque(block)),
+            _ => world.seed_top(at.x, at.z, |block| self.table.opaque(block)),
         };
         let top = if opaque {
             current.max(at.y)
@@ -206,9 +272,25 @@ impl SkyStore {
         if edited.is_empty() {
             return;
         }
-        let seed_tops =
-            generator.column_tops(&self.worldgen, self.terrain_seed, column.x, column.z, &self.table, scratch);
         let opaque = |block| self.table.opaque(block);
+        let seed_tops = if world.worldgen().is_faceted() {
+            let mut tops = [NO_TOP; AREA];
+            let (low_x, low_z) = column.voxel_column(0);
+            let sq = square_of_voxel(low_x, low_z);
+            if let Some(built_tops) = world.with_square(sq, |map, built, seed| {
+                let mut col_tops = [NO_TOP; AREA];
+                for (index, slot) in col_tops.iter_mut().enumerate() {
+                    let (x, z) = column.voxel_column(index);
+                    *slot = map_column_top(world.worldgen(), map, built, seed, x, z, opaque);
+                }
+                col_tops
+            }) {
+                tops = built_tops;
+            }
+            tops
+        } else {
+            generator.column_tops(world.worldgen(), world.terrain_seed(), column.x, column.z, &self.table, scratch)
+        };
         let mut changed = false;
         // The next free record is the scratch: it only becomes the column's if a height differs.
         let spare = self.records.get_mut(self.used).expect("every column with a record holds an edited chunk");
@@ -266,8 +348,10 @@ mod tests {
     use crate::world::block::AIR;
     use crate::world::chunk::air;
     use crate::world::coords::MIN_Y;
+    use crate::world::ground::TestSquares;
+    use crate::world::map::square_of_voxel;
     use crate::world::voxel::RampMode;
-    use crate::world::worldgen::{Generator, surface_height};
+    use crate::world::worldgen::{Generator, column_top, surface_height};
 
     const SEED: u64 = 9;
 
@@ -330,7 +414,7 @@ mod tests {
         fn new() -> Self {
             let table = test_shared().table();
             Self {
-                world: ChunkStore::new(SEED, worldgen(), table.kinds, 16),
+                world: ChunkStore::new(SEED, worldgen(), &table, 16),
                 sky: SkyStore::new(SEED, worldgen(), table, 16),
                 table,
                 generator: Generator::new(),
@@ -498,5 +582,128 @@ mod tests {
             let got = if height == SEEDED { seed } else { height };
             assert_eq!(got, want, "at ({vx}, {vz})");
         }
+    }
+
+    #[test]
+    fn restore_column_on_faceted_ground_uses_map_tops_for_roofs_and_dug_columns() {
+        use crate::content::{ServerLocal, SharedContent};
+        use crate::world::ground::generate_map_chunk;
+
+        let folder = mork_test_support::content::compiled("new-ground");
+        let shared = SharedContent::load(&folder).expect("new-ground shared content loads");
+        let local = ServerLocal::load(&folder, &shared).expect("new-ground server content loads");
+        let wg = shared.worldgen();
+        assert!(wg.is_faceted());
+        let table = shared.table();
+        let seed = local.server.world.terrain_seed;
+        let squares = TestSquares::new(shared.map().expect("new-ground map").clone(), seed);
+        let (sx, sz) = (local.server.players.spawn_x, local.server.players.spawn_z);
+        let sq = square_of_voxel(sx, sz);
+        squares.make(sq);
+
+        let mut store = ChunkStore::new(seed, wg, &table, 16);
+        squares.attach(&mut store, &[sq]);
+        let col = VoxelPos::new(sx, 0, sz).chunk().column();
+        let (x1, z1) = col.voxel_column(0);
+        let (x2, z2) = col.voxel_column(1);
+        let top1 = store.seed_top(x1, z1, |b| table.opaque(b));
+        let top2 = store.seed_top(x2, z2, |b| table.opaque(b));
+        assert_ne!(top1, NO_TOP);
+        assert_ne!(top2, NO_TOP);
+
+        // Place a roof over (x1, z1) and dig completely through the seed_top chunk at (x2, z2).
+        let edit_at = |store: &mut ChunkStore, at: VoxelPos, block: MorkBlockId| {
+            store
+                .edit(at, block, RampMode::Off, |blocks| {
+                    squares.read(sq, |built| {
+                        generate_map_chunk(&wg, &table, squares.map(), built, seed, at.chunk(), blocks);
+                    });
+                })
+                .expect("room");
+        };
+        let roof = VoxelPos::new(x1, top1 + 20, z1);
+        edit_at(&mut store, roof, wg.slab);
+        let low2 = (top2 >> SHIFT) << SHIFT;
+        for y in low2..low2 + i32::try_from(EDGE).expect("edge") {
+            edit_at(&mut store, VoxelPos::new(x2, y, z2), AIR);
+        }
+
+        // Restore into a fresh SkyStore and verify heights match a full scan of every voxel column.
+        let mut restored = SkyStore::new(seed, wg, table, 16);
+        let mut generator = Generator::new();
+        let mut scratch = air();
+        restored.restore_column(col, &store, &mut generator, &mut scratch);
+        let heights = restored.heights(col).expect("faceted column has a record");
+        assert_eq!(heights[roof.column_index()], roof.y, "roof height restored");
+        for (index, &height) in heights.iter().enumerate() {
+            let (vx, vz) = col.voxel_column(index);
+            let want = scanned(&store, &table, vx, vz);
+            let seed_y = store.seed_top(vx, vz, |b| table.opaque(b));
+            let got = if height == SEEDED { seed_y } else { height };
+            assert_eq!(got, want, "at ({vx}, {vz})");
+        }
+        // Also ensure that a store the edits are restored into yields the same state.
+        let mut restore_store = ChunkStore::new(seed, wg, &table, 16);
+        squares.attach(&mut restore_store, &[sq]);
+        let mut img = vec![crate::world::store::SavedChunk::empty(); store.edited_chunks()];
+        store.capture(&mut img);
+        for saved in &img {
+            restore_store.restore(saved).expect("restore chunk");
+        }
+        let mut restored_again = SkyStore::new(seed, wg, table, 16);
+        restored_again.restore_column(col, &restore_store, &mut generator, &mut scratch);
+        assert_eq!(restored_again.state(col), restored.state(col), "the edits restored into another store");
+    }
+
+    #[test]
+    fn column_payload_and_seeded_hash_round_trip() {
+        let seeded = [SEEDED; AREA];
+        assert_eq!(SEEDED_HEIGHTS_HASH, heights_hash(&seeded));
+        assert_eq!(column_hash(&seeded, 0), SEEDED_HEIGHTS_HASH);
+        assert_eq!(column_hash(&seeded, 0b0101), fnv1a_step(SEEDED_HEIGHTS_HASH, 0b0101));
+
+        let mut buf = Vec::new();
+        let mut out = [0; AREA];
+
+        // Untouched: 0 bytes.
+        encode_column_payload(None, 0, &mut buf);
+        assert_eq!(buf, [0u8; 0]);
+        assert_eq!(decode_column_payload(&buf, &mut out), Ok(0));
+        assert_eq!(out, seeded);
+
+        // Plants-only: 1 byte.
+        encode_column_payload(None, 0b1010, &mut buf);
+        assert_eq!(buf, [0b1010]);
+        assert_eq!(decode_column_payload(&buf, &mut out), Ok(0b1010));
+        assert_eq!(out, seeded);
+
+        // Sky-only: even length >= 32, bit-identical to `encode_heights`.
+        let mut heights = seeded;
+        heights[3] = 42;
+        heights[200] = -12;
+        let mut plain = Vec::new();
+        encode_heights(&heights, &mut plain);
+        encode_column_payload(Some(&heights), 0, &mut buf);
+        assert_eq!(buf, plain);
+        assert_eq!(buf.len() % 2, 0);
+        assert_eq!(decode_column_payload(&buf, &mut out), Ok(0));
+        assert_eq!(out, heights);
+
+        // Combined sky + plants: odd length >= 33, leading mask byte.
+        encode_column_payload(Some(&heights), 0b0011, &mut buf);
+        assert_eq!(buf.len(), 1 + plain.len());
+        assert_eq!(buf[0], 0b0011);
+        assert_eq!(decode_column_payload(&buf, &mut out), Ok(0b0011));
+        assert_eq!(out, heights);
+
+        // Malformed payloads rejected without mutating `out` on bad mask.
+        for bad in [&[0x00][..], &[0x10][..], &[0x21][..]] {
+            assert_eq!(decode_column_payload(bad, &mut out), Err(BadHeights));
+        }
+        let mut bad_combined = buf.clone();
+        bad_combined[0] = 0x00;
+        assert_eq!(decode_column_payload(&bad_combined, &mut out), Err(BadHeights));
+        bad_combined[0] = 0x11;
+        assert_eq!(decode_column_payload(&bad_combined, &mut out), Err(BadHeights));
     }
 }

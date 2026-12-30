@@ -8,18 +8,18 @@ created: 2026-12-24
 success_criteria:
   - The shipped client draws the sun from the day cycle, shade by facing, a sky, haze in the sky's colour and the tone curve, by day, dusk and night, and the owner has judged it in play
   - The picture is never darker than the sim's light where the never-darker check looks, and the owner finds zombies in a played night at the distances where they matter
-  - On the reference machine at the measured view terrain with the sky stays within 7 ms GPU p99, UI and post within 1 ms and the whole frame within 14 ms with the horde's crowd in view, and the shipped view's figures are reported beside it
+  - On the reference machine at the measured view terrain with the sky stays within 7 ms GPU p99, the window's pass within 2.5 ms in a 1920x1080 window and the whole frame within 14 ms with the horde's crowd in view, and the shipped view's figures are reported beside it
   - The warm, halfway and cold states of the look's ambience are content, and a mod adds a state without a code change
 ---
 
 # task/air-and-sun
 
 ## Purpose
-Give the shipped game the look's light: a sun that follows the day, shade by facing, a sky with clouds and stars, haze in the sky's colour and a tone curve, by day, dusk and night. It is the first part of the chosen look, waits for neither the new ground nor the models, and everything after it is judged in it.
+Give the shipped game the look's light: a sun that follows the day, shade by facing, a sky with clouds and stars, haze in the sky's colour and a tone curve, by day, dusk and night. It goes to main together with the houses, after the new ground (D-T6FSI57Y5MLYEZMS).
 
 ## Scope
 In:
-- the sun's and the moon's direction from the day cycle, shade by facing on terrain and actors
+- the sun's and the moon's direction from the day cycle, shade by facing on everything drawn: ground, blocks, slanted blocks, trim, trees and rocks, figures
 - a sky with a gradient, clouds and stars, and haze in the sky's colour in place of today's fog
 - the tone curve, inside the draw that scales the world to the window
 - the ambience's states as content, and one of them shown at a time
@@ -28,20 +28,33 @@ In:
 Out:
 - what drives the ambience in play, and how it moves between states: a call of its own for the owner, once the states can be seen in play
 - surfaces, sun shadow, grass, bloom and the models, which come after in task/look-study's order
-- the new ground, which stays off main until bashing's first version (owner, 2026-12-23)
+- the dark strip beside walls (B-X5YOHU53PHIWSSTY), shade where things meet the ground (B-OWPXBYD46VLIJD76) and the backdrop of hills (B-3VLDGTE35C5JTYEF): after the trial, PLAN.md, part C
+- the landscape's and the houses' colours, which the owner chooses apart: the rock is sandy, and the trial shows today's grass, dirt and trees and the dry ones (D-VXNGHFJ6V2PGBVJN)
 - any change of what a zombie sees: the sim's light stays as it is
 
 ## Context & constraints
 - The look is chosen (D-CY5FH4CY3BX7P2ZV): faceted shapes, with warm, halfway and cold as states of one ambience. How each part was drawn and what it cost is in task/look-study's DESIGN.md (U-KZHVP37SBDUUYH37); its code is on `origin/task/look-ground`, a trial that is never merged.
 - The study's light took 1.3 ms of terrain's time and 3.4 ms outside it, at the median. With 1.3 ms of the latter being bloom, which is not in this unit. Some of the rest is waste named there: tone in a pass of its own, day and night both worked out for every pixel, stars at noon.
-- Terrain holds 6.72 of its 7 ms at the shipped view already, and mork-lead-1's cracks draw with the same shader. What they add is measured before this unit's figures are judged.
+- What is tightest is the street at night with a flashlight: 1.37 ms of terrain's 7 are free there, and slates, trim and far slopes need some of it. All figures are in DESIGN.md.
 - Never-darker (D-DN5S2O3ILYK6OQWP), what fog may do (D-UHPLHWSKSBGO7K5L), the night's curve (D-POPK6KKQKG2YHS3Z) and its floor (D-XYRAJCMSOPZD7246) stand. A part of the look that cannot keep one of them goes to the owner and is not built round it.
 
 ## Next
-DESIGN.md is the design of a trial that is not merged. First the timers, which wait on nothing since the cracks' drawing is on main (dbffe653e), then the trial, which waits for the horde's shadows by the limb to be on main (task/rough-crowd; chosen by the owner on 2026-12-25). Its pictures and its build carry the questions under "For the owner". What lands after it is thought out in CARRIED.md, and each step gets a short design and a review of its own. mork-lead-1 is told which lines of the terrain's shader it means to change, since the cracks are drawn there.
+The design was redone on 2026-12-27 for the branch where new ground, trees and houses stand together (435599294). It answers milestone/own-art's "The light's trial" point by point. Steps 1 and 2 are built and their proofs run (Evidence). Of the light itself nothing is built.
+
+A review the same day had ten points (`gpc21:/opt/coding/share/mork/air-and-sun/design-review-2.md`). All ten were checked in the code. A second look (`design-verify-2.md`, beside it) found six of them settled and four in part, and asked for five corrections: the crown rule, the shade test on figures, the tone curve under other exponents, the haze's end colour, and the check's fail flags. They are in DESIGN.md and PLAN.md since, and the lead has yet to read them. The owner has six questions to answer.
+
+1. The window's span is within its limit since the owner moved it from 1 ms to 2.5, in a window of 1920×1080 (2026-12-29, D-CBCY4M2MH23FPM7A). There it takes 2.14 ms p99 in the town's street, nearly all of it the copy of the world's picture, so step 7 has about 0.36 for the tone. `town-street-walk-1080` judges it.
+2. Step 3, the views, waits for the owner's colours and task/roof-shape's part 1. The light, step 4 on, waits for the lead's word on the settled design.
+3. For the lead: the dark strip needs a unit of its own before houses and light go to main, and shade where things meet the ground another right after (PLAN.md, part C). task/roof-shape has to know, before it builds trim, that trim is shaded by its triangle's own direction.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Step 1, timers (`a9c7db38f`). Reference machine, 9d88741ed and 3514cd60d in turn, five visits each. Rule fixed before: the new build's median of each old span lies within the old build's five. It does. Street at night, p99 in µs: frame 7190 to 7265, new 7227; terrain 5631 to 5695, new 5631; upload 60 to 62, new 61. Wood at night: frame 7679 to 7807, new 7743; terrain 3800 to 3903, new 3870; upload 50 to 52, new 51.
+- New spans, p99 in ms, land and window: street at night 5.68 to 5.76 and 1.46 to 1.49; wood at night 6.34 to 6.40 and 1.36. One run each: street by day 3.69 and 1.46; street walked 4.16 and 1.49; wood by day 3.62 and 1.36; wood struck by day 4.22 and 1.36, by night 7.08 and 1.36; wall of cracks 4.03 and 1.33; the same wall uncracked 3.58 and 1.33 (frame 4.93); horde 2.75 and 1.34; shipped view 5.50 and 1.47. In a window of 1280×720. Frames are all under 14, the horde's 12.3. Two spans that are only reported are over: the wood struck by night, 7.08 beside 7, and the horde's figures with upload, 8.62 beside 4.
+- New spans, p99 in ms, actors: none drawn in street and wood by night, 0; street walked 0.22; horde 8.45. Trees: street 0.06 by night and by day, walked 0.03; wood 2.53 by night, 0.94 by day; wood struck 1.55 by day and 3.23 by night; horde 0.55. The old build printed no span of trees, and its actors' span was 0 in every visit of the pairs, so for these two the comparison says nothing.
+- Step 2, the trees' mark (`683ed6d61`, `3514cd60d`): `wood-light` judges 498,275 pixels of trees, 1,519 of them where nothing is held, none darker. `wood-light-beam` has 40,196 in the beam, none darker. `darkened-plants` and `darkened-plants-beam` fail the check, the latter for just those 40,196. Drawn in software here, at the measured view.
+- The review of steps 1 and 2 (`gpc21:/opt/coding/share/mork/air-and-sun/steps-1-2-review.md`), all six points answered: a darkened run needs what its good run needs, and every darker pixel must be of the darkened part, with no other fault (`fe1fcec98`; the two older ones, terrain and actors, had the same hole); the mark is a word of its own beside the brightness (`11f4b37ef`); a tree in a chunk the server refused as far from the player is held to the open sky and counted by itself (`208831674`). With 315a29ff7 merged in, in software at the measured view: `wood-light`, `wood-light-beam`, `sky-day`, `glow`, `glow-roof` and `glow-beam-own-coarse` pass with no pixel darker, the woods with the figures above. The four darkened runs fail for their own part alone: 498,275 darker pixels of trees, 40,196 of trees in the beam, 2,636,508 of terrain, 13,913 of actors.
+- The window's step, measured on throwaway builds of the client, never merged (reference machine, street at night, 1280×720, one visit each, one way throughout, p50 in ms: window, land, frame). Shipped 1.44, 5.68, 7.18; without UI 0.98, 6.10, 7.13; empty pass 0.01, 5.70, 5.77; scaled into a target of our own, no UI, 0.96, 6.13, 7.14; that and the window, no UI, 1.95, 6.18, 8.18. Shipped at 1920×1080: 2.10, 5.68, 7.85. So the step costs the frame 1.4 ms, nearly all of it the scaling, and the window's own buffer is not the slow part. Without UI some 0.5 ms moves into the trees' span, cause unknown: compare on and off by the whole frame. Twenty visits that changed the way from frame to frame, street and wood: nearest texel saves nothing, a tone curve in the scaling's shader adds at most 0.03 ms, at 1920×1080 too.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -50,3 +63,5 @@ DESIGN.md is the design of a trial that is not merged. First the timers, which w
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [x] backlog: a tree or rock beside a standing lamp is drawn darker than the sim → B-NAHSDQL2HVUIB2QZ, and woods-and-rocks' "Before main"
+- [x] backlog: the window's upload, scaling and UI take 1.33 to 1.49 ms p99 of the 1 ms they had on the reference machine → the owner's limit is 2.5 ms now (D-CBCY4M2MH23FPM7A)

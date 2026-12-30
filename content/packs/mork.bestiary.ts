@@ -1,5 +1,5 @@
-// The monsters, each drawn as a model of an asset pack, with a habitus of the size its model is drawn
-// at and the speed its model's run is drawn for.
+// The monsters, each drawn as a model of an asset pack or as a figure of mork's own, with a habitus of the
+// size its model is drawn at and the speed its model's run is drawn for.
 export default {
   actors: {
     bogling: {
@@ -35,7 +35,7 @@ export default {
       },
     },
     zombie_1: {
-      model: 'skelly.bestiary/shambler',
+      model: 'mork.figures/zombie_1',
       habitus: {
         walk_speed: 3.0,
         ground_acceleration: 30.0,
@@ -45,8 +45,9 @@ export default {
         terminal_speed: 50.0,
         step_height: 0.6,
         radius: 0.35,
-        height: 1.8,
-        eye_height: 1.6,
+        // Of its stooped stance.
+        height: 1.48,
+        eye_height: 1.34,
         reach: 1.5,
       },
       sight: { range_m: 12.0, field_of_view_deg: 120.0 },
@@ -57,7 +58,7 @@ export default {
       // A hit a second strong enough to damage wood and softer blocks while brick, concrete and stone hold, leaving
       // room for stronger kinds to break tougher walls first. The wind-up is how far into its clip the model's attack
       // hits, so that a swing is seen from its first key and lands as it looks to.
-      bash: { strength: 10, interval_s: 1.0, windup_s: 0.45 },
+      bash: { strength: 10, interval_s: 1.0, windup_s: 0.4 },
       // A pack keeps half a metre apart (bodies are 0.7 m wide and soft, so they overlap a little), each pushed by
       // the others it reads, at most 24, so a pack in one spot costs 24 reads a zombie: some 23 stand about one in
       // the cells read at half a metre apart, and a crowd read short of that piles up. A push of strength 4 is what

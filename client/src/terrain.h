@@ -15,7 +15,9 @@
 /* Draws the terrain the session holds in one draw (D-ZS43UVPNS5JBWJAV), and the pages of ladders' faces
    in a second, with a pipeline of their own that cuts their rails and rungs out, only when any is
    listed: the rest is drawn by a pipeline that never discards (terrain.c). The pages of chunks with
-   cracked blocks are drawn in a third, by a pipeline that draws cracks, only when any is listed. The
+   cracked blocks are drawn in a third, by a pipeline that draws cracks, only when any is listed, and
+   buildings' trim in a fourth, whose pages hold triangles in place of quads, that of chunks with cracks
+   in a fifth. The
    GPU mirrors the core's
    mesh pages one to one in storage buffers, quads and headers alike, copying only the pages the
    core says changed. Each frame the client lists the runs of the live pages whose chunk the camera
@@ -37,9 +39,15 @@ typedef struct TerrainLight {
     LightCurve curve;
     /* Each face's share, by face; two vec4s. */
     float faces[8];
+} TerrainLight;
+
+/* The colours of the blocks. */
+typedef struct TerrainPaint {
     /* Each block kind's colour, in linear terms. */
     float colours[MORK_BLOCK_KINDS][4];
-} TerrainLight;
+    /* Each block kind's dirt colour in linear terms, and its tone spread in w. */
+    float dirts[MORK_BLOCK_KINDS][4];
+} TerrainPaint;
 
 /* How cracks are drawn (MorkCrackLook), laid out as the fragment stage of their pipelines takes it:
    the colour, in linear terms, and each stage's opacity, half line width in voxels and density. */
@@ -48,7 +56,12 @@ typedef struct TerrainCracks {
     float stages[MORK_CRACK_STAGES][4];
 } TerrainCracks;
 
-/* What a frame's draw drew of cracks: the runs drawn by their pipeline apart from the ladders', and
+/* The colours of buildings' trim, by number, in linear terms. */
+typedef struct TerrainTrim {
+    float colours[MORK_TRIM_COLOURS][4];
+} TerrainTrim;
+
+/* What a frame's draw drew of cracks: the runs drawn by their pipelines apart from the ladders', and
    the chunks with cracks it drew runs of. The cracked blocks in the grids are told whether or not a
    run was drawn, a ladder's crack showing nowhere else. */
 typedef struct TerrainCracked {
@@ -71,9 +84,9 @@ void terrain_cracked_count(TerrainCrackedSpread *spread, TerrainCracked drawn);
    over <frames> frames`, when any frame was counted. */
 void terrain_cracked_report(const TerrainCrackedSpread *spread);
 
-/* The GPU buffers the mirror holds: quads, headers, drawn runs, drawn cracked runs, drawn ladder runs
-   and the grids of cracks, each with its staging buffer. */
-constexpr int TERRAIN_GPU_BUFFERS = 12;
+/* The GPU buffers the mirror holds: quads, headers, drawn runs, drawn cracked runs, drawn ladder runs,
+   drawn trim runs, drawn cracked trim runs and the grids of cracks, each with its staging buffer. */
+constexpr int TERRAIN_GPU_BUFFERS = 16;
 
 typedef struct TerrainRenderer {
     /* The GPU's copies, which the draw reads, and the staging buffers each frame's changes are
@@ -83,23 +96,31 @@ typedef struct TerrainRenderer {
     sg_buffer drawn;
     sg_buffer cracked_drawn;
     sg_buffer ladder_drawn;
+    sg_buffer trim_drawn;
+    sg_buffer cracked_trim_drawn;
     sg_buffer crack_grids;
     sg_buffer quads_staging;
     sg_buffer headers_staging;
     sg_buffer drawn_staging;
     sg_buffer cracked_drawn_staging;
     sg_buffer ladder_drawn_staging;
+    sg_buffer trim_drawn_staging;
+    sg_buffer cracked_trim_drawn_staging;
     sg_buffer crack_grids_staging;
     sg_view quads_view;
     sg_view headers_view;
     sg_view drawn_view;
     sg_view cracked_drawn_view;
     sg_view ladder_drawn_view;
+    sg_view trim_drawn_view;
+    sg_view cracked_trim_drawn_view;
     sg_view crack_grids_view;
-    /* The pipeline of every page but those of chunks with cracks and of ladders' faces, and theirs. */
+    /* The pipeline of every page but those of chunks with cracks and of ladders' faces or trim, and theirs. */
     sg_pipeline pipeline;
     sg_pipeline cracked_pipeline;
     sg_pipeline ladder_pipeline;
+    sg_pipeline trim_pipeline;
+    sg_pipeline cracked_trim_pipeline;
     /* The cracks as the core last filled them, and each grid as last copied to the GPU, which holds
        none of them while `grids_fresh`. */
     MorkCrackGrids cracks;
@@ -118,6 +139,8 @@ typedef struct TerrainRenderer {
     /* The frame's changed pages, sorted so neighbours copy as one. */
     uint32_t *changed;
     TerrainLight light;
+    TerrainPaint paint;
+    TerrainTrim trim;
 } TerrainRenderer;
 
 /* Makes what draws terrain whatever a session's size, drawn as `view` says in the colours of `content`'s

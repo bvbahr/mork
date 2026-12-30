@@ -56,9 +56,13 @@ impl Content for BlocksContent {
                     "block {name}: ramp_length {ramp_length} is not open yet, as no slope is drawn before every consumer meets it",
                 ));
             }
-            MorkBlock::from(block)
+            let mork_block = MorkBlock::from(block);
+            mork_block
                 .validate()
                 .and_then(|()| block.block.toughness.map_or(Ok(()), Toughness::validate))
+                .and_then(|()| {
+                    block.block.finish.map_or(Ok(()), |finish| finish.of_block(name).validate_stated(&mork_block))
+                })
                 .map_err(|why| format!("block {name}: {why}"))
         })
     }

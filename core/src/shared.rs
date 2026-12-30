@@ -1,6 +1,6 @@
-//! What the API thread and the runtime share: two fixed rings, a wake-up, the inbox that carries
-//! chunks across, and the telemetry the runtime publishes without queueing. It lives in the process
-//! block, so neither side allocates to talk to the other.
+//! What the API thread and the runtime share: fixed rings for commands, inputs and events, their
+//! wake-ups, the inbox that carries chunks across, and the telemetry the runtime publishes without
+//! queueing. It lives in the process block, so neither side allocates to talk to the other.
 
 use std::net::SocketAddr;
 use std::sync::Mutex;
@@ -17,7 +17,8 @@ use crate::movement::{MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveI
 use crate::net::MorkFailure;
 use crate::net::trust::{Fingerprint, Offer, Verdict};
 use crate::protocol::{
-    ActorWire, ActorsHeader, BuildOutcome, CrackWord, Decline, Departure, EditsRecord, MorkDeclineDetail, Part, Refusal,
+    ActorWire, ActorsHeader, BuildOutcome, DamageWord, Decline, Departure, EditsRecord, MorkDeclineDetail, Part,
+    Refusal,
 };
 use crate::ring::Ring;
 use crate::world::sky::ColumnState;
@@ -57,17 +58,20 @@ pub enum Command {
     Unwant(ChunkPos),
     /// Tell the server a chunk column's heights are let go.
     UnwantColumn(ColumnPos),
-    /// Tell the server what the player wants for a tick, made for the placement of its actor the
-    /// client last heard (`Message::Input`).
-    Input {
-        seq: u32,
-        placement: u32,
-        tick: u64,
-        input: MoveInput,
-        hand: Option<u8>,
-        build: Option<Build>,
-        mode: Option<MorkMovementMode>,
-    },
+}
+
+/// What the player wants for a tick, made for the placement of its actor the client last heard
+/// (`Message::Input`). API thread to runtime, on a queue apart from the commands, as it has a
+/// stream apart too: requests that wait for the server's credit hold no input back.
+#[derive(Clone, Copy)]
+pub struct QueuedInput {
+    pub seq: u32,
+    pub placement: u32,
+    pub tick: u64,
+    pub input: MoveInput,
+    pub hand: Option<u8>,
+    pub build: Option<Build>,
+    pub mode: Option<MorkMovementMode>,
 }
 
 /// The two texts of a decline or a failure: what this side logs, and what the peer is sent of it, or was to be, as a
@@ -111,6 +115,7 @@ pub enum Event {
         expiry_ticks: u8,
         /// The game time at the sim's tick 0 (`Message::Welcome`).
         game_time_at_start_ms: u64,
+        /// Seconds after the last strike until plant damage wears off (`Message::Welcome`); 0 where none.
         /// Whether the server admits each movement mode for the player (`Message::Welcome`).
         admissions: [MorkModeAdmission; MOVEMENT_MODES],
     },
@@ -144,7 +149,8 @@ pub enum Event {
     Trust(Verdict),
     /// The session ended in an orderly way, by either side.
     Closed,
-    /// The server ended the session for a later join of the same player, from another client.
+    /// The server ended the session, or the join still waiting, for a later join of the same player, from another
+    /// client.
     Replaced,
     /// The key pinned to the address a `Command::Forget` named is forgotten, if there was one.
     Forgotten,
@@ -157,10 +163,10 @@ pub enum Event {
     },
     /// A piece of an `Edits` datagram: a section's head, then its entries, each a record.
     Edits(EditsRecord),
-    /// One crack of a `Cracks` datagram, said as of the server tick `tick`.
+    /// What a `Cracks` datagram says of one block or plant, said as of the server tick `tick`.
     Crack {
         tick: u64,
-        word: CrackWord,
+        word: DamageWord,
     },
     /// What the server says a chunk is now, to be compared with what the client holds.
     Digest {
@@ -203,11 +209,21 @@ impl Event {
 /// refused to the caller, who pumps and asks again; an event waits for room, so none is lost.
 pub const COMMAND_SLOTS: usize = 256;
 pub const EVENT_SLOTS: usize = 512;
+/// A second of inputs at 60 a second: an older one would be of no use. One that finds the ring full
+/// is refused to the caller.
+pub const INPUT_SLOTS: usize = 64;
 
 pub struct Shared {
+    /// Each ring has one producer and one consumer. The API thread alone pushes commands and inputs,
+    /// and the runtime's driver task (`net::client::drive`) alone pops them, in the sessions it runs
+    /// too; that task alone pushes events, and the API thread pops them.
     commands: Ring<Command, COMMAND_SLOTS>,
+    inputs: Ring<QueuedInput, INPUT_SLOTS>,
     events: Ring<Event, EVENT_SLOTS>,
+    /// Wakes the driver for a command.
     wake: Notify,
+    /// Wakes the driver for an input.
+    input_wake: Notify,
     /// How many tick datagrams arrived and the highest tick among them, one value so that a read
     /// never takes the count of one moment and the tick of a later one.
     ticks: Mutex<(u64, u64)>,
@@ -250,8 +266,10 @@ impl Shared {
     pub fn new() -> Self {
         Self {
             commands: Ring::new(),
+            inputs: Ring::new(),
             events: Ring::new(),
             wake: Notify::new(),
+            input_wake: Notify::new(),
             ticks: Mutex::new((0, 0)),
             rtt_ns: AtomicU64::new(0),
             #[cfg(feature = "test-hooks")]
@@ -329,6 +347,13 @@ impl Shared {
         sent
     }
 
+    /// API thread: false when the ring is full. Wakes the runtime without allocating.
+    pub fn send_input(&self, input: QueuedInput) -> bool {
+        let sent = self.inputs.push(input);
+        self.input_wake.notify_one();
+        sent
+    }
+
     /// API thread.
     pub fn poll_event(&self) -> Option<Event> {
         self.events.pop()
@@ -375,6 +400,21 @@ impl Shared {
     /// Runtime: the next queued command, if one is already waiting.
     pub fn try_next_command(&self) -> Option<Command> {
         self.commands.pop()
+    }
+
+    /// Runtime: the next input, waiting for one.
+    pub async fn next_input(&self) -> QueuedInput {
+        loop {
+            if let Some(input) = self.inputs.pop() {
+                return input;
+            }
+            self.input_wake.notified().await;
+        }
+    }
+
+    /// Runtime: the next queued input, if one is already waiting.
+    pub fn try_next_input(&self) -> Option<QueuedInput> {
+        self.inputs.pop()
     }
 
     /// Runtime, the session task alone (the ring has one producer): queues an event, waiting while

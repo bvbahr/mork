@@ -8,6 +8,8 @@ mod layout;
 #[allow(dead_code)] // The folder is used as its path, never by `path`.
 #[path = "../../../test-support/src/scratch.rs"]
 mod scratch;
+#[path = "checkout/terrain_corners.rs"]
+mod terrain_corners;
 #[allow(dead_code)] // checkout.rs reads only the content root, as the suite's tests do through `compiled`.
 #[path = "../../../test-support/src/content.rs"]
 mod test_support_content;

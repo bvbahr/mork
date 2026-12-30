@@ -8,7 +8,8 @@ use super::view::Overlaid;
 use super::{Builds, Crowd, Judgement, Other, ReplicaTerrain};
 use crate::build::{Build, Look};
 use crate::crack_grids::tests::{empty, read};
-use crate::protocol::CrackWord;
+use crate::cracks::AsOf;
+use crate::protocol::{CrackWord, DamageWord};
 use crate::replica::tests::{
     ORIGIN, SPEC, advance_until, exhaust_edit_pool, generated_at_origin, hold_jobs, release_jobs, replica_and_pool,
     send_chunk, serve,
@@ -17,7 +18,7 @@ use crate::replica::{Collision, Replica};
 use crate::shared::Event;
 use crate::workers::Pool;
 use crate::world::VoxelPos;
-use crate::world::block::{AIR, MorkBlockId};
+use crate::world::block::{AIR, MorkBlockId, MorkBlockTable};
 use crate::world::chunk::Blocks;
 use crate::world::codec::chunk_hash;
 use crate::world::coords::local_xyz;
@@ -148,7 +149,7 @@ fn placing(index: usize) -> Build {
 /// The player's place of block 1 at `index`, sent and judged to land.
 fn pending(index: usize) -> Builds {
     let mut builds = Builds::new();
-    builds.open(1);
+    builds.open(1, &MorkBlockTable::default());
     assert!(builds.insert(1, placing(index), None));
     builds.judge(1, Judgement::Landed);
     builds
@@ -157,7 +158,7 @@ fn pending(index: usize) -> Builds {
 /// The player's place of block 1 at `index`, landed at `version`.
 fn landed(index: usize, version: u32) -> Builds {
     let mut builds = Builds::new();
-    builds.open(1);
+    builds.open(1, &MorkBlockTable::default());
     assert!(builds.insert(1, placing(index), None));
     assert!(builds.land(1, version));
     builds
@@ -320,7 +321,7 @@ fn a_break_heard_before_the_place_is_said_to_have_landed_hides_it() {
 fn a_place_under_a_landed_break_stays_broken_after_the_break_has_left() {
     let mut told = Told::held();
     let (at, _) = voxels(&told.blocks);
-    told.builds.open(2);
+    told.builds.open(2, &MorkBlockTable::default());
     assert!(told.builds.insert(1, placing(at), None));
     told.builds.judge(1, Judgement::Landed);
     assert!(told.builds.insert(2, Build::Break { at: position(at), look: look() }, None));
@@ -390,7 +391,7 @@ fn a_crack_marks_the_voxel_over_it_only_while_that_is_drawn_as_air() {
     let mut told = told;
     for index in [open, buried] {
         let word = CrackWord { at: position(index), stage: 2, version: told.version };
-        told.replica.on_crack(1, word, position(index));
+        told.replica.on_crack(AsOf::end_of(1), DamageWord::Block(word), position(index));
     }
     let mut grids = empty();
     let mut over = |builds: &Builds, index: usize| {
@@ -400,7 +401,7 @@ fn a_crack_marks_the_voxel_over_it_only_while_that_is_drawn_as_air() {
     assert_eq!((over(&Builds::new(), open), over(&Builds::new(), buried)), ((2, 2), (2, 0)), "as the server says");
     assert_eq!(over(&pending(open + layer), open), (2, 0), "a block the player put there is no air");
     let mut dug = Builds::new();
-    dug.open(1);
+    dug.open(1, &MorkBlockTable::default());
     assert!(dug.insert(1, Build::Break { at: position(buried + layer), look: look() }, None));
     dug.judge(1, Judgement::Landed);
     assert_eq!(over(&dug, buried), (2, 2), "a block the player dug away is");

@@ -40,6 +40,8 @@ pub mod besieged;
 pub mod hordes;
 pub mod pursuit;
 
+pub use mork_test_support::account::{Kind, phase};
+
 use super::{
     FloorWindows, PeakRate, ScriptedClient, StagedOverrides, busiest, report_uplink, start_server_staged_custom,
     wait_for,
@@ -339,14 +341,6 @@ impl Checks {
             println!("check failed: {failed}");
         }
     }
-}
-
-/// Runs the phase `name` and reports its seconds, `phase.<name>.seconds`.
-pub fn phase<T>(name: &str, run: impl FnOnce() -> T) -> T {
-    let took = Stopwatch::start();
-    let done = run();
-    took.wall().report(&format!("phase.{name}.seconds"));
-    done
 }
 
 /// A server for the world: its players spawn close together.
@@ -907,7 +901,8 @@ fn check_builds(
 /// A run that passes reads its busiest player's downlink too low by no more than this. Over 300 ticks, 10 s, it may
 /// leave 5 builds a player unanswered and 40 of the crowd's unlanded, and that player is then not sent, at most:
 ///
-/// - 5 outcomes of its own of 36 B: 9 B (`BUILD_OUTCOME_BYTES`), 4 ticks running (`BUILD_OUTCOME_REPEATS`);
+/// - 5 outcomes of its own of 36 B: 9 B of one that names no other chunk (`MIN_BUILD_OUTCOME_BYTES`), as a build of
+///   one chunk's, which the edits below are reckoned as too, 4 ticks running (`BUILD_OUTCOME_REPEATS`);
 /// - 40 landed builds' edits of 30 B: a chunk section of 12 B with an entry of 4, a column section of 11 B with an
 ///   entry of 3;
 /// - 5 `Edits` whole: the 40 gone from the same 5 ticks, and no desk edit in them, leave those nothing to say, and
@@ -1009,17 +1004,30 @@ impl<'a> Crowd<'a> {
     }
 
     /// The players join at once as players the server has not met, and open the crowd's view: a
-    /// crowd to stand and hunt with, whose joins and opening are no measurement.
-    pub fn seat(&mut self) {
-        join_together(self.server, &mut self.players);
-        self.open_unreported();
+    /// crowd to stand and hunt with, whose joins and opening are no measurement. `group` names the
+    /// phases of the join, with the session's beginning, and of the opening.
+    pub fn seat(&mut self, group: &str) {
+        phase(&format!("{group}.join"), Kind::SetUp, || {
+            join_together(self.server, &mut self.players);
+            self.begin_worlds();
+        });
+        phase(&format!("{group}.open"), Kind::SetUp, || self.open_begun());
     }
 
     fn open_unreported(&mut self) -> Wall {
-        let (spec, start, view_distance) = self.view;
+        self.begin_worlds();
+        self.open_begun()
+    }
+
+    fn begin_worlds(&mut self) {
+        let (spec, ..) = self.view;
         for player in &mut self.players {
             player.begin_world(&spec);
         }
+    }
+
+    fn open_begun(&mut self) -> Wall {
+        let (_, start, view_distance) = self.view;
         open_together(&mut self.players, start, view_distance)
     }
 
@@ -1434,13 +1442,11 @@ impl<'a> Crowd<'a> {
     /// `SITE_HUNTERS` hunters are spawned through the desk at the centres of a `SITE_COLUMNS` by `SITE_ROWS` grid
     /// over the `SITE_SIDE_M` metres square about its centre, each facing the centre. A hunter the desk finds no
     /// place for is tried a metre further along its cell. The players pace about their sites from then on.
-    #[allow(clippy::cast_precision_loss)] // a few cells and sites
     pub fn raise_sites(&mut self) -> Sites {
         let midpoint = self.midpoint();
         let centres = SITE_CENTRES.map(|[x, z]| midpoint.moved([x, 0.0, z]).expect("in the world"));
         let places: Vec<MorkPosition> = (0..self.players.len()).map(|n| centres[n / 2 % centres.len()]).collect();
-        self.fly_through_to(&places);
-        self.settle();
+        self.fly_to_sites("l512.fly", &places);
         let players = self.player_identities();
         let count = SITE_CENTRES.len() * SITE_HUNTERS;
         let mut horde = Horde {
@@ -1452,16 +1458,31 @@ impl<'a> Crowd<'a> {
             pace: Pace::new(self.players.len(), false),
             held_retries: 0,
         };
+        // Keeps where the server placed each hunter, which the placement's check reads.
+        phase("l512.spawn", Kind::Measuring, || self.spawn_sites(&mut horde, centres));
+        Sites { horde, centres, players }
+    }
+
+    /// The players flown to their sites' `places` and settled there, as the leaf `name`.
+    fn fly_to_sites(&mut self, name: &str, places: &[MorkPosition]) {
+        phase(name, Kind::SetUp, || {
+            self.fly_through_to(places);
+            self.settle();
+        });
+    }
+
+    /// `raise_sites`' grid of hunters about each of `centres`.
+    #[allow(clippy::cast_precision_loss)] // a few cells and sites
+    fn spawn_sites(&mut self, horde: &mut Horde, centres: [MorkPosition; 4]) {
         let cell = [SITE_SIDE_M / SITE_COLUMNS as f32, SITE_SIDE_M / SITE_ROWS as f32];
         for centre in centres {
             for n in 0..SITE_HUNTERS {
                 let at = |share: usize, side: f32| (share as f32 + 0.5) * side - SITE_SIDE_M / 2.0;
                 let [dx, dz] = [at(n % SITE_COLUMNS, cell[0]), at(n / SITE_COLUMNS, cell[1])];
-                let fits = SITE_PLACE_OFFSETS.iter().any(|&off| self.place_at(&mut horde, &centre, [dx + off, dz]));
+                let fits = SITE_PLACE_OFFSETS.iter().any(|&off| self.place_at(horde, &centre, [dx + off, dz]));
                 assert!(fits, "no place for a hunter {dx} m and {dz} m from a site's centre");
             }
         }
-        Sites { horde, centres, players }
     }
 
     /// Checks L512's placement once raised, before warm-up: the server has room for exactly 528 actors
@@ -1572,11 +1593,9 @@ impl<'a> Crowd<'a> {
     /// (see `Pace`) and raising four sites in turn is long. `horde.pace` stays moving (`still = false`) so
     /// `wanted_from_players_pace` still checks the pacing legs and `hold_sites` paces all eight players through
     /// warm-up and the measured phase.
-    #[allow(clippy::cast_possible_truncation)] // metres to voxels
     pub fn raise_sites_close(&mut self, centres: [MorkPosition; 4]) -> Sites {
         let places: Vec<MorkPosition> = (0..self.players.len()).map(|n| centres[n / 2 % centres.len()]).collect();
-        self.fly_through_to(&places);
-        self.settle();
+        self.fly_to_sites("l512.close.fly", &places);
         let players = self.player_identities();
         let count = SITE_CENTRES.len() * SITE_HUNTERS;
         let mut horde = Horde {
@@ -1588,6 +1607,13 @@ impl<'a> Crowd<'a> {
             pace: Pace::new(self.players.len(), false),
             held_retries: 0,
         };
+        phase("l512.close.spawn", Kind::Measuring, || self.spawn_close_groups(&mut horde, centres));
+        Sites { horde, centres, players }
+    }
+
+    /// `raise_sites_close`'s hunters within the sim's reach of each site's two players.
+    #[allow(clippy::cast_possible_truncation)] // metres to voxels
+    fn spawn_close_groups(&mut self, horde: &mut Horde, centres: [MorkPosition; 4]) {
         let held_ticks = u64::from(
             super::server_content()
                 .world
@@ -1671,7 +1697,6 @@ impl<'a> Crowd<'a> {
             }
             println!("l512.close.raise: site {site} placed {site_kept} of {SITE_HUNTERS} in {place_idx} places");
         }
-        Sites { horde, centres, players }
     }
 
     /// Takes each player to its own of `places`, horizontally, over whatever ground lies between: up through

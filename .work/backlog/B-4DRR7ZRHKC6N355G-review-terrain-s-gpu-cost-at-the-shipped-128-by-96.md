@@ -11,4 +11,4 @@ At 128 by 96 the shipped default's base visit on the reference machine holds gpu
 <!-- Optional. Write one observable outcome per line, starting each with "- ". -->
 
 ## Notes
-TODO
+- 2026-12-28: on task/building-plans (6f79981de) the same view takes 5.50 to 5.56 ms of 7 at p99, three runs on the reference machine, with four words a quad. That is a margin of a fifth, so the review asked for here is no longer pressing; the item can go once that branch is on main and the view has been timed there.

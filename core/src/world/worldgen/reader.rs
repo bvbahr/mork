@@ -66,6 +66,7 @@ impl PointReader {
     /// ground floor slab inside a building (never its roof), or the open-land terrain transition
     /// (ignoring caves and edits, so a later ground check rejects cave mouths and overhangs).
     pub fn ground_height(&mut self, x: i32, z: i32) -> i32 {
+        debug_assert!(!self.worldgen.is_faceted(), "a faceted world's ground is its map's, not this noise");
         if let Some(top) = self.worldgen.stepped.top(x, z) {
             return top;
         }
@@ -98,6 +99,7 @@ impl PointReader {
 
     /// The generated block at `v`, `block_at`'s.
     pub fn block(&mut self, v: VoxelPos) -> MorkBlockId {
+        debug_assert!(!self.worldgen.is_faceted(), "a faceted world's blocks are its map's, not this noise");
         if self.worldgen.stepped.fills(v) {
             return self.worldgen.slab;
         }

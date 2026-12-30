@@ -16,12 +16,19 @@ mod remotes;
 pub mod settings;
 pub mod sky;
 pub mod state;
+#[cfg(test)]
+mod tests_support;
 pub mod timings;
 pub mod told;
 pub mod walk_report;
 pub mod walking;
 
 pub use ffi::*;
+
+/// The build this library tells of (`mork_core_build_id`, the profile), read here and nowhere else in it, so that
+/// a new commit compiles this library and not the core below it (`identity::BuildId`).
+pub(crate) const BUILD: mork_core::identity::BuildId =
+    mork_core::identity::BuildId::stamped(option_env!("MORK_BUILD_ID"));
 
 // The Rust heap of the client's process, counted into the frames' rows (`timings`): the C client has
 // no Rust allocator of its own to install, so the library it links installs it. The C side's own

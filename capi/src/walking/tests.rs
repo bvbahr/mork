@@ -3,12 +3,11 @@
 use std::cell::Cell;
 
 use mork_core::build::Build;
-use mork_core::content::SharedContent;
 use mork_core::movement::{Action, Ladders, MoveInput, Solids};
 use mork_core::predict::State;
 use mork_core::protocol::{ActorWire, ActorsHeader, ExactBody, Message, told_position};
 use mork_core::replica::{ChunkHeld, Collision};
-use mork_core::world::block::{AIR, MorkBlockId, MorkBlockTable};
+use mork_core::world::block::{AIR, MorkBlockId};
 use mork_core::world::block::{Facing, MORK_SHAPE_LADDER_FIRST};
 use mork_core::world::voxel::Voxel;
 use mork_core::world::{ChunkPos, VoxelPos};
@@ -131,7 +130,7 @@ fn a_build_after_actors_overtake_the_schedule_horizon_is_judged() {
     use mork_core::build::Build;
     use mork_core::movement::MoveInput;
 
-    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
+    let shared = crate::tests_support::base_shared();
     let habitus = shared.actors().habitus_table();
     let player_kind = shared.actors().player_kind();
     let table = shared.table();
@@ -146,7 +145,7 @@ fn a_build_after_actors_overtake_the_schedule_horizon_is_judged() {
     let mut walking = Walking::new(0);
     walking.begin_session(8);
     walking.hear_kind(player_kind);
-    walking.begin_world(8);
+    walking.begin_world(8, &MorkBlockTable::default());
     let rules = walking.rules(&habitus, 30).expect("player rules");
 
     let header = |tick, applied_seq| ActorsHeader {
@@ -182,7 +181,7 @@ fn a_build_after_actors_overtake_the_schedule_horizon_is_judged() {
 
 #[test]
 fn aim_uses_the_heard_actor_kinds_habitus_and_falls_back_to_player() {
-    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
+    let shared = crate::tests_support::base_shared();
     let habitus = shared.actors().habitus_table();
     let player_kind = shared.actors().player_kind();
     let other_kind = (0..shared.actors().kinds.len())
@@ -237,8 +236,7 @@ const HELD: MoveInput = MoveInput { grabbing: true, ..MoveInput::neutral() };
 
 impl Scene {
     fn new() -> Self {
-        let shared =
-            SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
+        let shared = crate::tests_support::base_shared();
         let table = shared.table();
         let stone = (1..table.kinds)
             .map(|id| MorkBlockId::try_from(id).expect("block id fits"))
@@ -247,7 +245,7 @@ impl Scene {
         let mut walking = Walking::new(12);
         walking.begin_session(8);
         walking.hear_kind(shared.actors().player_kind());
-        walking.begin_world(8);
+        walking.begin_world(8, &MorkBlockTable::default());
         let rung = (1..table.kinds)
             .map(|id| MorkBlockId::try_from(id).expect("block id fits"))
             .find(|&id| table.ladder(id) == Facing::of_shape(MORK_SHAPE_LADDER_FIRST))

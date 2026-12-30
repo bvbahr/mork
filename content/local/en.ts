@@ -72,7 +72,7 @@ export default keyed(ids.ui, {
   known_servers_advice: 'Repair the file, or remove it to trust each server afresh, then try again:',
   cache_unusable: "The game could not use its cache folder to keep this server's content. Its output says which folder or file, and why; free some space or fix its permissions, then try again.",
   replaced:
-    'You joined this server again from another copy of the game, which now plays your character. This copy was disconnected.',
+    'You joined this server again from another copy of the game, so this copy was disconnected.',
   other_content:
     "The content your game loaded is not the content this server announced, so the game could not begin the session. Start the game again and join afresh; if it happens again, tell the server's host.",
   not_started: 'The game did not start',

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# The named suite: the tests ignored under ope_0401 (EXEMPTIONS.md), run unchanged by name, one at a
-# time, each reporting pass or fail with its time. `mise run suite-named`; the triggers that call for it
-# are EXEMPTIONS.md's. Not part of `mise run test`, so the ordinary suite's time and test set stay as
-# they are.
+# The named suite: tests the ordinary suite ignores that must still be run (EXEMPTIONS.md: those under
+# ope_0401, and the dig-together scenario, which takes too long for the suite), run unchanged by name,
+# one at a time, each reporting pass or fail with its time. `mise run suite-named`; the triggers that
+# call for it are EXEMPTIONS.md's. Not part of `mise run test`, so the ordinary suite's time and test set
+# stay as they are.
 set -euo pipefail
 shopt -s inherit_errexit
 . "$(dirname "$0")/env.sh"
@@ -16,6 +17,7 @@ named=(
     'binary_id(mork-server::world) & test(=crowd)'
     'binary_id(mork-server::night) & test(=every_client_sees_the_glowstick_wielded_and_night_hunt)'
     'binary_id(mork-server::night) & test(=a_watchers_frames_allocate_nothing_while_a_carrier_walks_across_a_load_and_a_release)'
+    'binary_id(mork-server::scenarios) & test(=dig_together::three_players_dig_and_build_where_chunks_meet_and_it_lasts)'
 )
 filter=
 for each in "${named[@]}"; do filter=${filter:+$filter | }"($each)"; done

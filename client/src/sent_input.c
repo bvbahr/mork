@@ -22,11 +22,14 @@ MorkResult mork_core_walk(struct MorkCore *core, int8_t forward, int8_t strafe, 
     sent.mode = mode != nullptr;
     *out = (MorkWalked){ .outcome = sent.outcome };
     if (sent.outcome == MorkWalkOutcome_Sent) {
-        sent.actions[sent.calls] = action;
-        sent.levels[sent.calls] = grabbing;
+        if (sent.calls < SENT_INPUTS_KEPT) {
+            sent.actions[sent.calls] = action;
+            sent.levels[sent.calls] = grabbing;
+        }
         sent.calls++;
         sent.seq++;
         out->seq = sent.seq;
+        out->tick = ++sent.tick;
     }
     return MorkResult_Ok;
 }

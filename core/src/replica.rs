@@ -30,6 +30,7 @@
 //! Everything here runs on the API thread. The tables are laid in the session block when a
 //! session begins (D-VJ4AJBXXRDPTBKNA), which is loading, not play: playing allocates nothing.
 
+use std::ops::RangeInclusive;
 use std::time::Duration;
 
 mod beams;
@@ -37,13 +38,18 @@ mod check;
 mod collision;
 #[cfg(test)]
 mod crack_tests;
+mod glow;
 mod lights;
 mod queue;
 mod shade;
 mod shown;
+#[cfg(test)]
+mod square_waits;
+mod squares;
 pub use beams::{BeamBox, BeamLight, BeamView};
 pub use check::{
-    ACTOR_SAMPLE, BadSamples, COARSE_SAMPLE, LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample, SLOPE_SAMPLE,
+    ACTOR_SAMPLE, BadSamples, COARSE_SAMPLE, GROUND_LEANS, LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample,
+    PLANT_SAMPLE, SLANT_SAMPLE, SLOPE_SAMPLE, TRIM_FACING, TRIM_SAMPLE,
 };
 pub(crate) use collision::ChunkCollision;
 pub use collision::{ChunkHeld, Collision};
@@ -57,17 +63,18 @@ use shown::{BuildingPhase, NO_SHOWN, ShownState};
 use crate::actors::arena::{Arena, Full};
 use crate::clock;
 use crate::content::{MAX_HELD_CHANGES_PER_PUMP, MAX_PREDICTED_BUILDS, MorkPumpLimits, RAMPS_OPEN};
-use crate::cracks::{Crack, CrackTable};
+use crate::cracks::{AsOf, Crack, CrackTable};
 use crate::inbox::Parcel;
 use crate::metrics::Histogram;
 use crate::pages::{PageList, PagesView};
 use crate::predict::Builds;
 use crate::protocol::{
-    ChunkEntry, ChunkSection, ColumnSection, CrackWord, EditsRecord, MAX_SECTION_EDITS, Refusal, fold_check,
+    ChunkEntry, ChunkSection, ColumnSection, DamageWord, EditsRecord, MAX_SECTION_EDITS, PlantSection, PlantWord,
+    Refusal, fold_check,
 };
 use crate::session::{
     ApiSide, ColumnJob, ColumnMode, EDIT_RECORDS, Job, JobKind, LIGHT_SLOTS, MAX_RUN_EDITS, MeshJob, MorkSessionSpec,
-    NO_SLOT, OverlayVoxel, PageHeader, SlotState, Task, TopsChanged,
+    NO_SLOT, OverlayVoxel, PageHeader, SlotState, SquareSource, Task, TopsChanged,
 };
 use crate::shared::{Command, Event, Shared};
 use crate::stack::{Stack, Worklist};
@@ -77,14 +84,19 @@ use crate::world::coords::{AREA, SHIFT};
 use crate::world::light::{
     MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour, neighbour_column_offset, neighbour_offset,
 };
+use crate::world::map::SQUARE;
 use crate::world::mesh::{COARSE_LEVELS, Quad};
-use crate::world::sky::{ColumnState, Heights, SEEDED, decode_heights, heights_hash};
+use crate::world::plants::PlantId;
+#[cfg(test)]
+use crate::world::sky::heights_hash;
+use crate::world::sky::{ColumnState, Heights, SEEDED, column_hash, decode_column_payload};
 use crate::world::store::ChunkState;
 use crate::world::table::{self, PosTable};
 use crate::world::voxel::Voxel;
 use crate::world::{ChunkPos, ColumnPos, VoxelPos};
 
 const NO_ENTRY: u32 = u32::MAX;
+const DIRTY_PLANT_COLUMNS: usize = 64;
 const _: () = assert!(MAX_SECTION_EDITS <= MAX_RUN_EDITS, "one job builds a whole section");
 
 /// The server's word on a chunk or a column, as the replica keeps it: the version, and the hash
@@ -173,7 +185,34 @@ pub struct MorkWorldStats {
     pub column_refetches: u64,
     /// Columns the server refused to serve.
     pub columns_refused: u32,
+    /// Wants of chunks within the view distance that the server refused as lying far from this client's player
+    /// and that wait for the next look or placement: the client looks from where the server does not have it.
+    pub wants_far: u32,
+    /// What the client's own map squares have done; all zero on old ground.
+    pub squares: MorkSquareStats,
 }
+
+/// What a replica's four square slots have done since the session began, for a run that measures what squares cost
+/// the frames. By slot where it says so, the slot of a square being its parity in x plus twice its parity in z.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkSquareStats {
+    /// 1 while a worker makes a square.
+    pub making: u32,
+    /// Chunks let go because the view no longer touches their square.
+    pub let_go: u64,
+    /// By slot, the passes that listed what waited for its square, and the time the last one took.
+    pub wakes: [u32; 4],
+    pub wake_ns: [u32; 4],
+    /// By slot, the squares to be made of which a chunk has been drawn, and the time the last one took from when
+    /// the view distance itself, without the column more, first reached the square to that chunk. The design's
+    /// limit is held against it.
+    pub drawn: [u32; 4],
+    pub drawn_us: [u32; 4],
+    /// By slot, of the last of those, the time from the view's first touch of the square until it was whole.
+    pub whole_us: [u32; 4],
+}
+const _: () = assert!(crate::session::SQUARE_SLOTS == 4, "the statistics hold one figure for each slot");
 
 #[derive(Clone, Copy)]
 struct Resident {
@@ -294,8 +333,10 @@ struct Column {
     lit: (i32, i32),
     /// The newest state the server has told this client of.
     server: Option<Word>,
-    /// The state of the heights the client holds; `None` until the server's answer is taken.
+    /// The state of the heights and plant removals the client holds; `None` until the server's answer is taken.
     held: Option<ColumnState>,
+    /// 4-bit mask of removed standing plants in this column (`0` on non-faceted worlds).
+    plant_mask: u8,
     fetch: Fetch,
     /// The heights are not what the tops show, and how the tops are found anew.
     pending: Option<ColumnMode>,
@@ -319,6 +360,7 @@ impl Column {
             lit: (y, y),
             server: None,
             held: None,
+            plant_mask: 0,
             fetch: Fetch::Idle,
             pending: None,
             inflight: false,
@@ -391,6 +433,8 @@ struct Entry {
     loose: LooseEdits,
     /// The server will not serve this chunk.
     refused: Option<Refusal>,
+    /// The number of the look (`Replica::looks`) the last want of the chunk was sent in.
+    asked_in: u32,
     /// The entries of the neighbouring chunks, by `light::neighbour`, this one's own at the
     /// centre; `NO_ENTRY` for a chunk not wanted.
     neighbours: [u32; NEIGHBOURS],
@@ -430,6 +474,7 @@ impl Entry {
             queued: EditQueue::EMPTY,
             loose: LooseEdits::EMPTY,
             refused: None,
+            asked_in: 0,
             neighbours: [NO_ENTRY; NEIGHBOURS],
             columns: [NO_ENTRY; NEIGHBOUR_COLUMNS],
             drawing: Drawing {
@@ -528,11 +573,26 @@ pub enum WantError {
     Full,
     /// The runtime's queue is full; pump and try again.
     QueueFull,
+    /// On new ground, the chunk's own map square or one of its nine columns' is not among those the view touches,
+    /// or the client has not said where it looks from.
+    OutsideView,
 }
 
 /// The view distance asked for is more than the session was sized to hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TooWide;
+
+/// The chunks a map square's side holds.
+const SQUARE_CHUNKS: i64 = SQUARE >> SHIFT;
+/// A map square's side in chunks, for a client that tells which square its player stands in.
+pub const MORK_SQUARE_CHUNKS: u32 = 128;
+const _: () = assert!(MORK_SQUARE_CHUNKS as i64 == SQUARE_CHUNKS);
+
+/// Whether a view distance of `horizontal` chunks, with one more each way for the columns that light it, is no wider
+/// than a map square, so that it touches two squares a side at most.
+fn fits_a_square(horizontal: u32) -> bool {
+    2 * i64::from(horizontal) + 3 <= SQUARE_CHUNKS
+}
 
 /// `COARSE_LEVELS`, by the name the C API's header gives it.
 pub const MORK_COARSE_LEVELS: usize = COARSE_LEVELS;
@@ -666,6 +726,26 @@ impl Within {
 
     fn holds(&self, pos: ChunkPos) -> bool {
         Span::around(self.centre, self.horizontal, self.vertical).holds(pos)
+    }
+
+    /// Whether the view distance itself has a chunk of `square`.
+    fn view_reaches(&self, square: crate::world::map::Square) -> bool {
+        let reach = i64::from(self.horizontal);
+        [self.centre.x, self.centre.z].into_iter().zip(square).all(|(centre, square)| {
+            let low = square * SQUARE_CHUNKS;
+            i64::from(centre) - reach < low + SQUARE_CHUNKS && i64::from(centre) + reach >= low
+        })
+    }
+
+    /// The chunks a client on new ground may hold, by their x and their z: those whose own map square and nine
+    /// columns' squares are all among the squares that the view distance and one chunk more each way touch. A mesh job
+    /// waits for the squares of all nine (`squares::mesh_squares`), so its wait rests on that margin of one column.
+    fn held_ground(&self) -> [RangeInclusive<i64>; 2] {
+        let reach = i64::from(self.horizontal) + 1;
+        [self.centre.x, self.centre.z].map(|centre| {
+            let [low, high] = [-reach, reach].map(|by| (i64::from(centre) + by).div_euclid(SQUARE_CHUNKS));
+            low * SQUARE_CHUNKS + 1..=(high + 1) * SQUARE_CHUNKS - 2
+        })
     }
 
     /// The view distance's chunks not walked before, from where the walk of them stands, nearest
@@ -885,12 +965,21 @@ pub struct Replica {
     /// check: each is checked once after the last recentring, a bounded few each pump.
     next_held_check: usize,
     held_checks_left: usize,
+    /// How many times the client has looked from elsewhere or its player was placed, which names the look a want was
+    /// sent in.
+    looks: u32,
+    /// The entry `after_look` comes to next, and how many it has still to come to since the last of `looks`.
+    next_after_look: usize,
+    after_look_left: usize,
     /// The next of `meshing` to check.
     next_to_mesh: usize,
     /// Pages were given back since a mesh last found none.
     pages_freed: bool,
     /// Column records the server was told are let go, which jobs still read or write.
     dying_columns: usize,
+    /// What the squares are made from, on new ground once `attach_map` has said it.
+    map: Option<SquareSource>,
+    squares: squares::SquareRecords,
     /// Column records whose heights wait for their tops (`Column::pending`): counted, as every
     /// pump asks whether the replica is at rest, which would otherwise scan every column.
     pending_columns: u32,
@@ -933,8 +1022,12 @@ pub struct Replica {
     /// How long each edit took from its arrival to being held: how soon a build shows in what the
     /// player aims at, which a build aimed before it shows is judged against the old world by.
     edits_shown: &'static Histogram,
-    /// The cracks in damaged blocks the server has told of.
+    /// The cracks in damaged blocks and plants the server has told of.
     cracks: CrackTable,
+    /// Columns whose standing-plant removal mask changed since the client renderer last drained them.
+    dirty_plant_columns: [ColumnPos; DIRTY_PLANT_COLUMNS],
+    dirty_plant_len: usize,
+    dirty_plant_overflow: bool,
 }
 
 /// Why a chunk is not meshed now.
@@ -974,9 +1067,14 @@ impl Replica {
             recentrings: 0,
             next_held_check: 0,
             held_checks_left: 0,
+            looks: 0,
+            next_after_look: 0,
+            after_look_left: 0,
             next_to_mesh: 0,
             pages_freed: false,
             dying_columns: 0,
+            map: None,
+            squares: Default::default(),
             pending_columns: 0,
             ending: false,
             shown_slot_base: spec.regular_slots().expect("the session's layout checked the spec"),
@@ -1003,21 +1101,41 @@ impl Replica {
             staged: Staged::Nothing,
             edits_shown,
             cracks: CrackTable::new(),
+            dirty_plant_columns: [ColumnPos::new(0, 0); DIRTY_PLANT_COLUMNS],
+            dirty_plant_len: 0,
+            dirty_plant_overflow: false,
         }
     }
 
-    /// Takes a crack said as of the server tick `tick`, for a player in the voxel `from`. One of a
+    /// Takes a crack said as of `as_of`, for a player in the voxel `from`. One of a
     /// chunk not held as the server had it then is refused, whether the client is behind the server
-    /// or ahead of the word.
-    pub fn on_crack(&mut self, tick: u64, word: CrackWord, from: VoxelPos) {
-        if self.is_current_at(word.at.chunk(), word.version) {
-            self.cracks.take(word, tick, from);
+    /// or ahead of the word, and one of a plant whose column is not followed.
+    pub fn on_crack(&mut self, as_of: AsOf, word: DamageWord, from: VoxelPos) {
+        let known = match word {
+            DamageWord::Block(word) => self.is_current_at(word.at.chunk(), word.version),
+            DamageWord::Plant(word) => self.column_is_followed(word.plant.column),
+        };
+        if known {
+            self.with_cracks(|cracks, changed| cracks.take(word, as_of, from, changed));
         }
+    }
+
+    /// Lets `change` change the cracks, and has the columns drawn anew whose plants show something else
+    /// for it.
+    fn with_cracks(&mut self, change: impl FnOnce(&mut CrackTable, &mut dyn FnMut(ColumnPos))) {
+        let mut cracks = std::mem::take(&mut self.cracks);
+        change(&mut cracks, &mut |column| self.note_plant_column_dirty(column));
+        self.cracks = cracks;
+    }
+
+    /// The damage the server has told of `plant`; `None` for one not known to have any.
+    pub fn plant_damage(&self, plant: PlantId) -> Option<PlantWord> {
+        self.cracks.plant(plant)
     }
 
     /// Drops the cracks the server has said no more of by its tick `now` for `CRACK_TICKS`.
     pub fn expire_cracks(&mut self, now: u64) {
-        self.cracks.expire(now);
+        self.with_cracks(|cracks, changed| cracks.expire(now, changed));
     }
 
     /// The cracks to show: all held but those of blocks a predicted build of `builds` writes, which
@@ -1031,7 +1149,9 @@ impl Replica {
     /// chunk is checked: it is never more than what is within it.
     pub fn stats(&self) -> MorkWorldStats {
         let (view_distance_chunks, near_chunks) = self.within.map_or((0, 0), |within| (within.chunks, within.near));
+        let making = self.squares.iter().any(|record| record.making.is_some());
         MorkWorldStats {
+            squares: MorkSquareStats { making: making.into(), ..self.stats.squares },
             pages_live: u32::try_from(self.tables.pages.live_count()).expect("pages are u32"),
             view_distance_chunks,
             near_chunks,
@@ -1067,6 +1187,9 @@ impl Replica {
         if !pos.in_world() {
             return Err(WantError::OutOfWorld);
         }
+        if self.breaks_rule(pos) {
+            return Err(WantError::OutsideView);
+        }
         if self.entry_of(pos).is_some() {
             return Ok(());
         }
@@ -1097,7 +1220,8 @@ impl Replica {
         self.tables.by_pos.insert(pos, index).expect("the index has room for every entry");
         self.tables.places[index as usize] = Some(pos);
         let entry = &mut self.tables.entries[index as usize];
-        *entry = Entry { pos, neighbours, columns, ask: Ask::Owed, ..Entry::vacant(entry.drawing) };
+        *entry =
+            Entry { pos, neighbours, columns, ask: Ask::Owed, asked_in: self.looks, ..Entry::vacant(entry.drawing) };
         self.stats.chunks_wanted += 1;
         Ok(())
     }
@@ -1145,6 +1269,7 @@ impl Replica {
             if mesh.shown {
                 self.shown_meshes -= 1;
             }
+            self.glows_changed(pos, Some(mesh.slot), None);
             self.retire_mesh(mesh.slot, pos);
             self.stats.chunks_meshed -= 1;
         }
@@ -1212,11 +1337,12 @@ impl Replica {
     /// Says where the client looks from, and how many chunks each way it sees: the held volume
     /// follows,
     /// a bounded part of the way each pump. A client that looks from somewhere leaves wanting and
-    /// letting go to the replica.
+    /// letting go to the replica. On new ground, a view distance wider than a map square is too wide, and the
+    /// parcels of chunks whose squares the view no longer touches are freed at once.
     pub fn look_from(&mut self, centre: ChunkPos, view_distance: MorkViewDistance) -> Result<(), TooWide> {
         let fits = view_distance.room().is_some_and(|(chunks, columns)| {
             chunks <= self.tables.entries.len() as u64 && columns <= self.tables.columns.len() as u64
-        });
+        }) && (!self.is_faceted() || fits_a_square(view_distance.horizontal));
         let reach = |chunks: u32| i32::try_from(chunks).ok().filter(|_| fits).ok_or(TooWide);
         let (horizontal, vertical) = (reach(view_distance.horizontal)?, reach(view_distance.vertical)?);
         let coarse_beyond = view_distance.coarse_beyond;
@@ -1237,15 +1363,56 @@ impl Replica {
                 (from.horizontal, from.vertical, from.coarse_beyond) == (horizontal, vertical, coarse_beyond)
             })
             .map_or(Span::NONE, |from| from.walked_from(centre));
-        self.within =
-            Some(Within { centre, horizontal, vertical, coarse_beyond, chunks, near, ring: 0, at: 0, walked });
+        let ground = self.within.map(|from| from.held_ground());
+        let within = Within { centre, horizontal, vertical, coarse_beyond, chunks, near, ring: 0, at: 0, walked };
+        self.within = Some(within);
+        self.want_squares();
+        // With no look before this one, nothing is wanted on new ground.
+        if self.is_faceted() && ground.is_some_and(|ground| ground != within.held_ground()) {
+            self.free_parcels_off_the_views_squares();
+        }
         // Each entry's count is of the centre before until it is checked.
         self.recentrings = self.recentrings.wrapping_add(1);
         let stats = &mut self.stats;
         (stats.view_distance_resident, stats.view_distance_meshed, stats.near_resident, stats.near_meshed) =
             (0, 0, 0, 0);
         self.held_checks_left = self.tables.entries.len();
+        self.look_again();
         Ok(())
+    }
+
+    /// The server put the client's player somewhere: what it refused as far from the player may be judged otherwise
+    /// now, by the same look.
+    pub fn placed_anew(&mut self) {
+        self.look_again();
+    }
+
+    /// Counts a new look for the wants sent, and starts `after_look` over every entry.
+    fn look_again(&mut self) {
+        self.looks = self.looks.wrapping_add(1);
+        self.after_look_left = self.tables.entries.len();
+    }
+
+    /// Whether the chunk at `pos` may neither be asked for nor hold a parcel nor be built: on new ground, unless its
+    /// own map square and its nine columns' squares are all among those the view touches.
+    fn breaks_rule(&self, pos: ChunkPos) -> bool {
+        self.is_faceted()
+            && !self.within.is_some_and(|within| {
+                let [x, z] = within.held_ground();
+                x.contains(&i64::from(pos.x)) && z.contains(&i64::from(pos.z))
+            })
+    }
+
+    /// Frees the server's parcels for chunks the rule no longer lets the client hold, as nothing is built on them.
+    /// What was said of them was heard when they came.
+    fn free_parcels_off_the_views_squares(&mut self) {
+        for index in 0..self.tables.entries.len() {
+            if self.tables.places[index].is_some_and(|pos| self.breaks_rule(pos))
+                && let Some((parcel, _)) = self.tables.entries[index].parcel.take()
+            {
+                self.shared.inbox.free(parcel.buffer);
+            }
+        }
     }
 
     /// Checks the next of the chunks held since the held volume was centred anew, as many as a
@@ -1263,6 +1430,62 @@ impl Replica {
             }
         }
         self.held_checks_left -= checks;
+    }
+
+    /// What a chunk the server refused as far from the player gets, by the look of now: it stays refused while it
+    /// lies outside the view distance, or was asked for in this look; else it is asked for again. False where the
+    /// want found no room among the commands, to be tried again.
+    fn answer_refusal(&mut self, index: usize) -> bool {
+        let entry = &self.tables.entries[index];
+        if entry.refused != Some(Refusal::FarFromPlayer)
+            || entry.asked_in == self.looks
+            || !self.within.is_some_and(|within| within.holds(entry.pos))
+        {
+            return true;
+        }
+        let (pos, full) = (entry.pos, entry.needs_full || entry.server.is_some());
+        if !self.shared.send_command(Command::Want { pos, full }) {
+            return false;
+        }
+        let entry = &mut self.tables.entries[index];
+        (entry.refused, entry.ask, entry.asked_in) = (None, Ask::Owed, self.looks);
+        true
+    }
+
+    /// Looks at the next of the chunks since the last look or placement, as many as a pump may. One the rule no longer
+    /// lets the client hold is let go; one refused as far from the player is asked for again where the look wants it;
+    /// any other gets what it needs to be as the server said. It stops at one whose command finds no room, or that is
+    /// to be let go when the pump's `held_changes` are spent, `spent` of them already, and goes on from there.
+    fn after_look(&mut self, spent: u32) {
+        if self.after_look_left == 0 {
+            return;
+        }
+        let mut changes = spent;
+        for _ in 0..self.after_look_left.min(self.limits.held_checks as usize) {
+            let index = self.next_after_look;
+            if let Some(pos) = self.tables.places[index] {
+                if self.breaks_rule(pos) {
+                    debug_assert!(self.tables.entries[index].parcel.is_none(), "{pos:?} is on its way out");
+                    if changes == self.limits.held_changes || self.unwant(pos).is_err() {
+                        break;
+                    }
+                    changes += 1;
+                    self.stats.squares.let_go += 1;
+                } else if self.tables.entries[index].refused == Some(Refusal::FarFromPlayer) {
+                    if !self.answer_refusal(index) {
+                        break;
+                    }
+                } else if !self.reconcile(index) {
+                    break;
+                }
+            }
+            self.next_after_look = (index + 1) % self.tables.entries.len();
+            self.after_look_left -= 1;
+        }
+        debug_assert!(
+            self.after_look_left > 0 || self.tables.places.iter().flatten().all(|&pos| !self.breaks_rule(pos)),
+            "a chunk off the view's squares is wanted still"
+        );
     }
 
     /// The chunk at `index` is due a mesh if its mesh is of another level than `within`
@@ -1285,9 +1508,10 @@ impl Replica {
     }
 
     /// Takes the held volume a bounded step towards the view distance: wants the nearest chunks of
-    /// it not yet wanted, and makes room for them by letting go the chunk farthest outside it.
-    fn follow_view_distance(&mut self) {
-        let Some(mut within) = self.within else { return };
+    /// it not yet wanted, and makes room for them by letting go the chunk farthest outside it. Returns how many it
+    /// wanted or let go.
+    fn follow_view_distance(&mut self) -> u32 {
+        let Some(mut within) = self.within else { return 0 };
         let (mut changes, mut checks) = (0, 0);
         let mut outside = None;
         while changes < self.limits.held_changes && checks < self.limits.view_distance_checks {
@@ -1315,13 +1539,14 @@ impl Replica {
                     }
                     changes += 1;
                 }
-                Err(WantError::QueueFull | WantError::OutOfWorld) => {
+                Err(WantError::QueueFull | WantError::OutOfWorld | WantError::OutsideView) => {
                     within.back();
                     break;
                 }
             }
         }
         self.within = Some(within);
+        changes
     }
 
     /// The wanted chunks farthest outside the view distance, as many as a pump may let go.
@@ -1358,7 +1583,8 @@ impl Replica {
         if record.life != Life::Leaving {
             return;
         }
-        if !self.shared.send_command(Command::UnwantColumn(record.pos)) {
+        let pos = record.pos;
+        if !self.shared.send_command(Command::UnwantColumn(pos)) {
             self.tables.retry_columns.put(column);
             return;
         }
@@ -1372,8 +1598,12 @@ impl Replica {
         if record.inflight {
             self.api.cancel(Task::Column(column));
         }
-        self.tables.column_of.remove(record.pos.key());
+        self.tables.column_of.remove(pos.key());
         self.bury_column(column);
+        self.cracks.drop_column(pos);
+        if self.is_faceted() {
+            self.note_plant_column_dirty(pos);
+        }
     }
 
     /// Frees the record of a column let go, if no job reads or writes its tops any more.
@@ -1411,6 +1641,11 @@ impl Replica {
             return;
         };
         let mode = if column.topped { pending } else { ColumnMode::Fresh };
+        let at = ChunkPos::new(column.pos.x, 0, column.pos.z);
+        // An edit's tops are those held. Without its square a column waits as it is, for the square's waking.
+        if mode != ColumnMode::Edit && !self.ground_there(at) {
+            return;
+        }
         let job = ColumnJob { seed: self.terrain_seed, x: column.pos.x, z: column.pos.z, mode };
         let record = u32::try_from(index).expect("columns are u32");
         let task = Task::Column(record);
@@ -1419,15 +1654,61 @@ impl Replica {
             let column = &mut self.tables.columns[index];
             (column.pending, column.inflight) = (None, true);
             self.pending_columns -= 1;
+            if mode != ColumnMode::Edit {
+                self.read_begins(at);
+            }
         } else {
             self.api.unrequest(task);
             self.tables.retry_columns.put(record);
         }
     }
 
-    /// The state of the column's heights as held, once the server's answer for them is taken.
+    /// The state of the column's heights and plants as held, once the server's answer for them is taken.
     pub fn column_state(&self, pos: ColumnPos) -> Option<ColumnState> {
         self.tables.columns[self.column_index(pos)?].held
+    }
+
+    /// Whether `pos` is currently followed by this replica.
+    pub fn column_is_followed(&self, pos: ColumnPos) -> bool {
+        self.column_index(pos).is_some()
+    }
+
+    /// The held 4-bit standing-plant removal mask of `pos`, or `None` if `pos` is not followed or
+    /// its initial `ColumnState` answer has not arrived yet.
+    pub fn column_plant_mask(&self, pos: ColumnPos) -> Option<u8> {
+        let column = &self.tables.columns[self.column_index(pos)?];
+        column.held.map(|_| column.plant_mask)
+    }
+
+    /// Drains columns whose standing-plant removal mask changed since the last drain.
+    /// Returns `(written, overflow)` where `overflow` means the caller should reset its whole
+    /// plant column cache.
+    pub fn drain_dirty_plant_columns(&mut self, out: &mut [ColumnPos]) -> (usize, bool) {
+        let len = self.dirty_plant_len;
+        let overflow = self.dirty_plant_overflow || len > out.len();
+        let written = len.min(out.len());
+        out[..written].copy_from_slice(&self.dirty_plant_columns[..written]);
+        self.dirty_plant_len = 0;
+        self.dirty_plant_overflow = false;
+        (written, overflow)
+    }
+
+    pub fn note_plant_column_dirty(&mut self, pos: ColumnPos) {
+        self.redraw_plants(pos);
+        self.light_plant_column_changed(pos);
+    }
+
+    /// What the plants of `pos` are drawn by changed, and nothing else of them.
+    fn redraw_plants(&mut self, pos: ColumnPos) {
+        if !self.dirty_plant_columns[..self.dirty_plant_len].contains(&pos) {
+            if self.dirty_plant_len < DIRTY_PLANT_COLUMNS {
+                self.dirty_plant_columns[self.dirty_plant_len] = pos;
+                self.dirty_plant_len += 1;
+            } else {
+                self.dirty_plant_overflow = true;
+            }
+        }
+        self.unsettle();
     }
 
     /// The version of the chunk the resident mesh drawn of it is of, if one is (a mesh built from
@@ -1448,9 +1729,11 @@ impl Replica {
             "every column waiting for its tops is counted"
         );
         !self.pool.has_tasks_out()
+            && self.squares_at_rest()
             && self.tables.to_mesh.is_empty()
             && self.next_to_mesh == self.tables.meshing.len()
             && self.held_checks_left == 0
+            && self.after_look_left == 0
             && self.tables.retry_entries.is_empty()
             && self.tables.retry_shown.is_empty()
             && self.tables.retry_columns.is_empty()
@@ -1509,6 +1792,53 @@ impl Replica {
         }
         let resident = self.tables.entries[self.entry_of(pos)?].resident?;
         Some(ChunkView { state: resident.state, data: self.api.chunk_bytes(resident.slot) })
+    }
+
+    /// Whether the current world uses map-driven faceted ground.
+    pub fn is_faceted(&self) -> bool {
+        self.api.worldgen().is_faceted()
+    }
+
+    /// The steepest ground that is walked up on the current world's faceted ground, `None` where it has none.
+    pub fn walk_limit(&self) -> Option<crate::movement::facets::Limit> {
+        let worldgen = self.api.worldgen();
+        worldgen.walk_limit().filter(|_| worldgen.is_faceted())
+    }
+
+    /// What each block in the session's world is.
+    pub fn table(&self) -> &crate::world::block::MorkBlockTable {
+        self.api.table()
+    }
+
+    /// The faceted ground for resident chunk `at`, or `None` when not held, ending, or on
+    /// non-faceted worlds.
+    pub fn chunk_ground(&self, at: ChunkPos) -> Option<&crate::movement::facets::ChunkGround> {
+        if self.ending || !self.api.worldgen().is_faceted() {
+            return None;
+        }
+        let resident = self.tables.entries[self.entry_of(at)?].resident?;
+        self.api.ground(resident.slot)
+    }
+
+    /// The faceted ground matching what is currently drawn for chunk `at`: the ready shown
+    /// overlay slot once a mesh built from it has been drawn (so predicted digs and placements
+    /// take effect at once under drawn actors), else the authoritative resident slot. `None` when
+    /// not held, ending, or on non-faceted worlds.
+    pub fn drawn_chunk_ground(&self, at: ChunkPos) -> Option<&crate::movement::facets::ChunkGround> {
+        if self.ending || !self.api.worldgen().is_faceted() {
+            return None;
+        }
+        let entry = &self.tables.entries[self.entry_of(at)?];
+        if entry.shown != shown::NO_SHOWN {
+            let state = &self.tables.shown_states[entry.shown as usize];
+            if state.drawn
+                && let Some(slot) = state.current
+            {
+                return self.api.ground(slot);
+            }
+        }
+        let resident = entry.resident?;
+        self.api.ground(resident.slot)
     }
 
     /// The voxel at `at` in the world as the server last said, which what the player aims at reads,
@@ -1615,28 +1945,44 @@ impl Replica {
         }
     }
 
-    /// Takes the server's answer: the heights it sent, which replace what is held unless that is
-    /// newer, and which must be the state it said they are.
+    /// Takes the server's answer: the heights and plant removal mask it sent, which replace what
+    /// is held unless that is newer, and which must be the state it said they are.
     fn on_column_state(&mut self, pos: ColumnPos, state: ColumnState, parcel: Option<Parcel>) {
         let mut sent = [SEEDED; AREA];
-        let decoded =
-            parcel.map_or(Ok(()), |parcel| self.shared.inbox.consume(parcel, |bytes| decode_heights(bytes, &mut sent)));
+        let decoded = parcel.map_or(Ok(0_u8), |parcel| {
+            self.shared.inbox.consume(parcel, |bytes| decode_column_payload(bytes, &mut sent))
+        });
         let Some(index) = self.column_index(pos) else { return };
         let column = &mut self.tables.columns[index];
-        let genuine = decoded.is_ok() && (state.version == 0 || heights_hash(&sent) == state.hash);
+        let genuine = matches!(
+            decoded,
+            Ok(plant_mask) if (state.version == 0 && plant_mask == 0) || column_hash(&sent, plant_mask) == state.hash
+        );
         column.fetch = if genuine { Fetch::Idle } else { Fetch::Failed };
         if genuine && column.server.is_none_or(|known| state.version >= known.version) {
             column.server = Some(Word::of(state.version, state.hash));
         }
-        // An answer older than what is held would take the heights back in time; one of the same
+        // An answer older than what is held would take the column back in time; one of the same
         // version with another hash is the server's word against ours.
+        let mut plant_dirty = false;
         if genuine && column.held.is_none_or(|held| state.version >= held.version && state != held) {
-            if column.held.replace(state).is_none() {
+            let new_mask = decoded.expect("genuine answer decoded");
+            let was_none = column.held.replace(state).is_none();
+            if was_none {
                 self.stats.columns_held += 1;
             }
-            self.tables.heights[index] = sent;
-            self.heights_changed(index, ColumnMode::Reseed);
-            self.retop(index);
+            let heights_changed = was_none || self.tables.heights[index] != sent;
+            let mask_changed = column.plant_mask != new_mask;
+            column.plant_mask = new_mask;
+            if heights_changed {
+                self.tables.heights[index] = sent;
+                self.heights_changed(index, ColumnMode::Reseed);
+                self.retop(index);
+            }
+            plant_dirty = mask_changed;
+        }
+        if plant_dirty {
+            self.note_plant_column_dirty(pos);
         }
         self.reconcile_column(index);
     }
@@ -1675,7 +2021,8 @@ impl Replica {
     ///
     /// `taken` is then told each edit of a chunk's section, whatever the replica made of it: what
     /// hears of an edit beside the replica must not do so before the replica reads it, and a pump
-    /// may end with a section part heard.
+    /// may end with a section part heard. Of a section with a word the world cannot hold
+    /// (`Voxel::legal`) nobody is told a thing: not of its other edits either, as none is applied.
     pub fn on_edits(&mut self, record: EditsRecord, mut taken: impl FnMut(&ChunkEntry)) {
         if self.ending {
             return;
@@ -1698,7 +2045,12 @@ impl Replica {
                 if *len == usize::from(section.count) {
                     let (section, len, entries) = (*section, *len, *entries);
                     self.staged = Staged::Nothing;
-                    self.on_chunk_section(section, &entries[..len]);
+                    let (table, faceted) = (self.api.table(), self.api.worldgen().is_faceted());
+                    let legal = entries[..len].iter().all(|(_, voxel)| voxel.legal(table, faceted));
+                    self.on_chunk_section(section, &entries[..len], legal);
+                    if !legal {
+                        return;
+                    }
                     let first = section.last - (u32::from(section.count) - 1);
                     for (&(index, voxel), version) in entries[..len].iter().zip(first..=section.last) {
                         self.cracks.drop_edited(section.pos.voxel(usize::from(index)), version);
@@ -1718,6 +2070,9 @@ impl Replica {
                     self.staged = Staged::Nothing;
                     self.on_column_section(section, &entries[..len]);
                 }
+            }
+            EditsRecord::Plant(section) => {
+                self.on_plant_section(section);
             }
         }
     }
@@ -1741,7 +2096,7 @@ impl Replica {
             for &(at, top) in &changes[had..] {
                 heights[usize::from(at)] = top;
             }
-            let hash = heights_hash(heights);
+            let hash = column_hash(heights, column.plant_mask);
             if fold_check(hash) == section.check {
                 column.held = Some(ColumnState { version: section.last, hash });
                 self.heights_changed(index, ColumnMode::Edit);
@@ -1750,6 +2105,35 @@ impl Replica {
             } else {
                 *heights = before;
             }
+        }
+        self.reconcile_column(index);
+    }
+
+    /// Applies one live standing-plant removal run (`DESIGN-obstacles.md` §4) when it follows the
+    /// unified column version held and matches `section.check`. Any gap or hash mismatch turns
+    /// into a `WantColumn` refetch via `reconcile_column`. Skylight and terrain meshes are never
+    /// dirtied (`D-DN5S2O3ILYK6OQWP`).
+    fn on_plant_section(&mut self, section: PlantSection) {
+        let Some(index) = self.column_index(section.column) else { return };
+        let column = &mut self.tables.columns[index];
+        if column.server.is_none_or(|known| section.last > known.version) {
+            column.server = Some(Word { version: section.last, check: section.check });
+        }
+        let first = section.last - (u32::from(section.count) - 1);
+        let follows = |held: &ColumnState| held.version < section.last && held.version >= first - 1;
+        let mut plant_dirty = false;
+        if let Some(held) = column.held.filter(follows) {
+            let new_mask = column.plant_mask | section.mask;
+            let hash = column_hash(&self.tables.heights[index], new_mask);
+            if fold_check(hash) == section.check {
+                plant_dirty = column.plant_mask != new_mask;
+                column.plant_mask = new_mask;
+                column.held = Some(ColumnState { version: section.last, hash });
+                self.stats.column_edits_applied += u64::from(section.last - held.version);
+            }
+        }
+        if plant_dirty {
+            self.note_plant_column_dirty(section.column);
         }
         self.reconcile_column(index);
     }
@@ -1779,10 +2163,22 @@ impl Replica {
         let Some(index) = self.entry_of(pos) else { return };
         let entry = &mut self.tables.entries[index];
         entry.ask = Ask::Open;
-        if entry.refused.replace(reason).is_none() {
-            self.stats.wants_refused += 1;
+        let first = entry.refused.replace(reason).is_none();
+        // One refused as far is asked for again after a look, so it is no chunk the client goes without.
+        let far = reason == Refusal::FarFromPlayer;
+        if first {
+            self.stats.wants_refused += u32::from(!far);
             // Its neighbours waited for it to arrive; they are meshed without it now.
             self.touch(index);
+        }
+        self.reconcile(index);
+        if far {
+            let entry = &self.tables.entries[index];
+            let near = self.within.is_some_and(|within| within.holds(entry.pos));
+            // Still refused though it was asked for from where the client looks now.
+            if entry.refused.is_some() && near && entry.asked_in == self.looks {
+                self.stats.wants_far += 1;
+            }
         }
     }
 
@@ -1793,12 +2189,21 @@ impl Replica {
             }
             return;
         };
+        let leaving = self.breaks_rule(pos);
         let entry = &mut self.tables.entries[index];
         entry.ask = Ask::Open;
         // A refusal the chunk had was of a want before the one this answers.
         entry.refused = None;
         if entry.server.is_none_or(|known| state.version >= known.version) {
             entry.hear(state);
+        }
+        // Nothing is built for a chunk on its way out: its parcel is not kept, and its queued edits stay as they are.
+        // If the view turns back first, `after_look` finds it by what was heard here.
+        if leaving {
+            if let Some(parcel) = parcel {
+                self.shared.inbox.free(parcel.buffer);
+            }
+            return;
         }
         // An answer older than what is held or under way would take the chunk back in time. One
         // older than the edits queued is no use either, unless the chunk needs a whole one to reach
@@ -1862,14 +2267,13 @@ impl Replica {
     /// A section that follows the newest version heard of or under way is queued behind it, the
     /// edits it holds of versions already there skipped. One past a gap starts the queue over:
     /// what the server's state then brings, a whole chunk, may reach it, and it is built on top of
-    /// that. A section with a block the palette lacks is not queued, since what waits in the queue
-    /// is read as the world, and one the full pool has no room for is dropped with what was queued
+    /// that. A section that is not `legal`, for a word of it that the world cannot hold, is neither
+    /// queued nor kept loose, since what waits there is read as the world, and one the full pool has no room for is dropped with what was queued
     /// before it: either leaves a gap, which the server's state turns into a refetch. A run let go
     /// for a gap, and what of a section is not queued for being no newer than the head, is kept
     /// loose.
-    fn on_chunk_section(&mut self, section: ChunkSection, edits: &[(u16, Voxel)]) {
+    fn on_chunk_section(&mut self, section: ChunkSection, edits: &[(u16, Voxel)], legal: bool) {
         let Some(index) = self.entry_of(section.pos) else { return };
-        let known = edits.iter().all(|&(_, voxel)| self.api.table().knows(voxel.block()));
         // What the player aims at reads it at once (`voxel`), before a job builds it in.
         self.unsettle();
         let entry = &mut self.tables.entries[index];
@@ -1881,7 +2285,7 @@ impl Replica {
         let head = entry.head();
         let held_version = entry.held_version();
         let mut filled = false;
-        if unseen && known && head.is_none_or(|head| section.last > head) {
+        if unseen && legal && head.is_none_or(|head| section.last > head) {
             // Ahead of the head by more than one: what is between was missed.
             if head.is_some_and(|head| head + 1 < first) {
                 self.tables.edits.let_go(
@@ -1918,7 +2322,7 @@ impl Replica {
         if filled && entry.is_current() {
             self.placed_epoch += 1;
         }
-        if known {
+        if legal {
             self.keep_unqueued(index, section, edits);
         } else {
             self.tables.loose_edits.go_without(&mut entry.loose, held_version, section.last);
@@ -1971,16 +2375,47 @@ impl Replica {
         self.reconcile(index);
     }
 
+    /// Gives up what a refused chunk was still to be built from, the server's parcel and the edits heard: the
+    /// server follows it no longer, so none of it is built, and it holds a buffer of the inbox and places in
+    /// pools that other chunks share. What is resident stays, and what is under way gives its own back when done.
+    /// The edits count as heard and not kept, so that an older one that comes late does not stand for them.
+    fn give_up_waiting(&mut self, index: usize) {
+        let entry = &mut self.tables.entries[index];
+        let loose = self.tables.loose_edits.loose(entry.loose).map(|queued| queued.version);
+        let newest = loose.chain(entry.queued.last().map(|last| last.version)).max();
+        if let Some((parcel, _)) = entry.parcel.take() {
+            self.shared.inbox.free(parcel.buffer);
+        }
+        self.tables.edits.clear(&mut entry.queued);
+        if let Some(newest) = newest {
+            let held = entry.held_version();
+            self.tables.loose_edits.go_without(&mut entry.loose, held, newest);
+            self.tables.loose_edits.forget_loose(&mut entry.loose, |_| true);
+            // What the aim reads of the chunk may have changed.
+            self.unsettle();
+        }
+    }
+
     /// Does the next thing a chunk needs to be what the server says, if it is idle. A chunk whose
     /// server state is ahead of its contiguous chain (a missed edit, a full edit pool or a
     /// mismatched hash) lets go of the queued edits from before the gap and asks for a whole chunk at
     /// once, without waiting for an in-flight job. Those heard past the gap stay queued for what it
-    /// brings.
-    fn reconcile(&mut self, index: usize) {
-        let entry = &mut self.tables.entries[index];
-        if entry.refused.is_some() {
-            return;
+    /// brings. False where a want it had to send found no room among the commands; the entry is then listed to be
+    /// tried again.
+    fn reconcile(&mut self, index: usize) -> bool {
+        if self.breaks_rule(self.tables.entries[index].pos) {
+            return true;
         }
+        if self.tables.entries[index].refused.is_some() {
+            self.give_up_waiting(index);
+            let told = self.answer_refusal(index);
+            if !told {
+                self.retry(index);
+            }
+            return told;
+        }
+        let mut told = true;
+        let entry = &mut self.tables.entries[index];
         if let Some(server) = entry.server {
             if let Some(held) = entry.resident.filter(|held| Word::from(held.state) == server) {
                 // Where the whole hashes are known to differ, only a chunk installed, or the held
@@ -2006,20 +2441,20 @@ impl Replica {
                         );
                     }
                     if entry.ask == Ask::Open {
-                        self.ask_full(index);
+                        told = self.ask_full(index);
                     }
                     if self.tables.entries[index].parcel.is_none() {
-                        return;
+                        return told;
                     }
                 }
             }
         }
         let entry = &self.tables.entries[index];
         if entry.inflight.is_some() {
-            return;
+            return told;
         }
         if entry.parcel.is_none() && self.start_queued_edit(index) {
-            return;
+            return told;
         }
         let entry = &self.tables.entries[index];
         if let Some((parcel, state)) = entry.parcel {
@@ -2036,18 +2471,19 @@ impl Replica {
             if self.request(index, &job, state.into(), &[]) {
                 self.tables.entries[index].parcel = None;
             }
-            return;
+            return told;
         }
-        let Some(server) = entry.server else { return };
+        let Some(server) = entry.server else { return told };
         if entry.resident.is_some_and(|held| Word::from(held.state) == server) {
-            return;
+            return told;
         }
         if server.version == 0 && !entry.needs_full {
             let hash = entry.told_whole.expect("only an answer or a digest says version 0").hash;
             self.generate(index, hash);
         } else if entry.ask == Ask::Open {
-            self.ask_full(index);
+            told = self.ask_full(index);
         }
+        told
     }
 
     /// Builds the run of queued edits that follows the chunk as held, as many as one job takes;
@@ -2096,16 +2532,20 @@ impl Replica {
         true
     }
 
-    fn ask_full(&mut self, index: usize) {
+    /// Asks for the whole chunk; false, with the entry listed to be tried again, where the want found no room.
+    fn ask_full(&mut self, index: usize) -> bool {
         let pos = self.tables.entries[index].pos;
         // What is held of the chunk is in doubt, and so is what was said of its blocks.
         self.cracks.drop_chunk(pos);
-        if self.shared.send_command(Command::Want { pos, full: true }) {
-            self.tables.entries[index].ask = Ask::Owed;
+        let sent = self.shared.send_command(Command::Want { pos, full: true });
+        if sent {
+            let entry = &mut self.tables.entries[index];
+            (entry.ask, entry.asked_in) = (Ask::Owed, self.looks);
             self.stats.refetches += 1;
         } else {
             self.retry(index);
         }
+        sent
     }
 
     /// Lists the entry's work, which found no room, to be tried again.
@@ -2122,6 +2562,11 @@ impl Replica {
     /// work listed to be tried again, when there is no slot or the queue is full. `run` is the
     /// edits of an edit job, empty for others.
     fn request(&mut self, index: usize, job: &Job, target: Word, run: &[OverlayVoxel]) -> bool {
+        let reads = matches!(job.kind, JobKind::Generate | JobKind::Install);
+        // Not listed to be tried again: the parcel or the word waits as it is, for the square's waking.
+        if reads && !self.ground_there(job.pos) {
+            return false;
+        }
         let Some(slot) = self.tables.free_slots.pop() else {
             self.retry(index);
             return false;
@@ -2137,6 +2582,9 @@ impl Replica {
             self.retry(index);
             return false;
         }
+        if reads {
+            self.read_begins(job.pos);
+        }
         if job.kind == JobKind::Edit {
             // The job reads the chunk it edits, which may be let go before it is done.
             self.tables.pins[job.source as usize] += 1;
@@ -2149,6 +2597,11 @@ impl Replica {
     /// Takes what the workers have finished, tries again what found no room, follows the view
     /// distance and meshes what is due, each as far as a pump may.
     pub fn advance(&mut self) {
+        self.advance_at(clock::now_ns());
+    }
+
+    /// `advance` with the time given that the beams' boxes wait by.
+    fn advance_at(&mut self, now: u64) {
         while let Some(light) = self.pool.next_shade_done() {
             self.complete_shade(light);
         }
@@ -2161,20 +2614,25 @@ impl Replica {
                 Task::Light(light) => self.complete_light(light),
                 Task::Cone(cone) => self.complete_cone(cone),
                 Task::Shade(light) => self.complete_shade(light),
+                Task::Square(slot) => self.complete_square(slot),
             }
         }
+        self.follow_squares();
         self.try_again();
         self.wake_out_of_pages();
-        self.follow_view_distance();
+        let spent = self.follow_view_distance();
+        self.after_look(spent);
         self.check_again();
         self.mesh_listed();
         self.light_due();
-        self.beam_due();
+        self.beam_due(now);
         self.merge_lights();
         match self.shade.mode() {
             ShadeMode::InStep => self.shade_in_step_due(),
             ShadeMode::Workers => self.shade_due(),
         }
+        #[cfg(debug_assertions)]
+        self.check_readers();
     }
 
     /// Tries again the work that found no slot or no room in a queue. Work that finds none again
@@ -2271,6 +2729,10 @@ impl Replica {
         let Some(held) = entry.resident.filter(|_| entry.drawing.due && entry.drawing.job.is_none()) else {
             return Err(NotMeshed::Waiting);
         };
+        // It stays due, for the square's waking to list it.
+        if !self.mesh_ground_there(entry.pos) {
+            return Err(NotMeshed::Waiting);
+        }
         let mut sources = [NO_SLOT; NEIGHBOURS];
         for (n, &neighbour_idx) in entry.neighbours.iter().enumerate() {
             if neighbour_idx == NO_ENTRY {
@@ -2339,6 +2801,7 @@ impl Replica {
         for column in job.columns {
             self.tables.columns[column as usize].pins += 1;
         }
+        self.mesh_read_begins(job.pos);
         self.tables.mesh_owner[mesh as usize] = u32::try_from(index).expect("the held volume is small");
         let drawing = &mut self.tables.entries[index].drawing;
         (drawing.job, drawing.due, drawing.level, drawing.lost_neighbour) = (Some(mesh), false, level, false);
@@ -2374,6 +2837,7 @@ impl Replica {
         self.unsettle();
         let owner = std::mem::replace(&mut self.tables.mesh_owner[mesh as usize], NO_ENTRY);
         let job = self.api.mesh_job(mesh);
+        self.mesh_read_ends(job.pos);
         for source in job.sources.into_iter().filter(|&source| source != NO_SLOT) {
             self.unpin(source);
         }
@@ -2465,9 +2929,13 @@ impl Replica {
     fn draw(&mut self, index: usize, mesh: Mesh) {
         let pos = self.tables.entries[index].pos;
         let made = self.api.mesh(mesh.slot);
-        self.tables.pages.show(pos, self.api.page_chain(made.first_page));
+        self.tables.pages.show(pos, self.api.page_chain(made.first_page), made.trim_pages);
         if mesh.shown {
             self.shown_meshes += 1;
+        }
+        self.glows_changed(pos, self.tables.entries[index].drawing.mesh.map(|old| old.slot), Some(mesh.slot));
+        if made.quads > 0 {
+            self.square_drawn(pos);
         }
         let drawing = &mut self.tables.entries[index].drawing;
         // As `unwant` marks a mesh drawn: this one was still being made then.
@@ -2485,7 +2953,8 @@ impl Replica {
 
     /// Stops drawing the mesh of the chunk at `pos` and gives back what it holds.
     fn retire_mesh(&mut self, mesh: u32, pos: ChunkPos) {
-        self.tables.pages.hide(pos, self.api.page_chain(self.api.mesh(mesh).first_page));
+        let shown = self.api.mesh(mesh);
+        self.tables.pages.hide(pos, self.api.page_chain(shown.first_page), shown.trim_pages);
         self.free_pages(mesh);
         assert!(self.api.release(Task::Mesh(mesh)), "a mesh slot given back had its completion delivered");
         self.tables.free_meshes.push(mesh);
@@ -2515,6 +2984,10 @@ impl Replica {
         self.api.delivered(task);
         let ready = self.api.state(task) == SlotState::Ready;
         let changed = self.api.column_changed(column);
+        let job = self.api.column_job(column);
+        if job.mode != ColumnMode::Edit {
+            self.read_ends(ChunkPos::new(job.x, 0, job.z));
+        }
         assert!(self.api.release(task), "a column record given back had its completion delivered");
         let record = &mut self.tables.columns[column as usize];
         record.inflight = false;
@@ -2565,6 +3038,9 @@ impl Replica {
         self.api.delivered(Task::Chunk(slot));
         let owner = self.tables.owner[slot as usize];
         let job = self.api.job(slot);
+        if matches!(job.kind, JobKind::Generate | JobKind::Install) {
+            self.read_ends(job.pos);
+        }
         match job.kind {
             JobKind::Install => self.shared.inbox.free(job.source),
             JobKind::Edit => {
@@ -2716,6 +3192,7 @@ impl Replica {
         while let Some(light) = self.pool.next_shade_done() {
             self.retire_shade(light);
         }
+        self.detach_map();
         true
     }
 }
@@ -2728,9 +3205,10 @@ pub(crate) mod tests {
     use super::*;
     use crate::content::tests_support::base_pump;
     use crate::session::{
-        BLOCK_ALIGNMENT, MorkSessionSpec, OverlayVoxel, PAGE_COUNT_BITS, PAGE_QUADS, Session, footprint, page_header,
+        BLOCK_ALIGNMENT, MorkSessionSpec, OverlayVoxel, PAGE_QUADS, PageKind, Session, footprint, page_count,
+        page_header,
     };
-    use crate::world::block::{AIR, MorkBlockId};
+    use crate::world::block::{AIR, MorkBlockId, MorkBlockTable};
     use crate::world::chunk::Blocks;
     use crate::world::coords::{VOLUME, local_index, local_xyz};
     use crate::world::light::{MAX_LIGHT, SkyLevels, carried_corner};
@@ -2745,6 +3223,9 @@ pub(crate) mod tests {
     use std::collections::BTreeSet;
 
     pub(crate) const SPEC: MorkSessionSpec = MorkSessionSpec {
+        squares: 0,
+        square_buildings: 0,
+        square_doors: 0,
         resident_chunks: 12,
         spare_slots: 1,
         actors: 0,
@@ -2764,6 +3245,9 @@ pub(crate) mod tests {
 
     /// Room for a held volume that reaches one chunk each way, with three chunks kept behind it.
     const VIEW_DISTANCE_SPEC: MorkSessionSpec = MorkSessionSpec {
+        squares: 0,
+        square_buildings: 0,
+        square_doors: 0,
         resident_chunks: 30,
         spare_slots: 1,
         actors: 0,
@@ -2774,11 +3258,11 @@ pub(crate) mod tests {
         predicted_slots: 0,
     };
 
-    fn replica_of(spec: &MorkSessionSpec) -> Replica {
+    pub(super) fn replica_of(spec: &MorkSessionSpec) -> Replica {
         replica_and_pool(spec).0
     }
 
-    fn bare(block: MorkBlockId) -> Voxel {
+    pub(super) fn bare(block: MorkBlockId) -> Voxel {
         Voxel::bare(block).expect("it fits")
     }
 
@@ -2808,26 +3292,56 @@ pub(crate) mod tests {
     /// The longest run the server of these replicas has told of.
     const SERVER_CAP: u8 = 5;
 
-    // The session lives in a block the test allocates, as the client lends it one.
-    #[allow(unsafe_code)]
     pub(crate) fn replica_and_pool(spec: &MorkSessionSpec) -> (Replica, &'static Pool) {
         let world = crate::content::tests_support::test_shared();
-        let table = world.table();
+        replica_and_pool_of(spec, &world.table(), &world.worldgen())
+    }
+
+    /// `replica_and_pool` in a world of `table`'s blocks, made by `worldgen`.
+    pub(super) fn replica_and_pool_of(
+        spec: &MorkSessionSpec,
+        table: &MorkBlockTable,
+        worldgen: &crate::world::worldgen::MorkWorldgen,
+    ) -> (Replica, &'static Pool) {
+        let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
+        (replica_on(shared, pool, spec, table, worldgen), pool)
+    }
+
+    /// A session of its own on `shared` and `pool`, as a client that joins again has.
+    // The session lives in a block the test allocates, as the client lends it one.
+    #[allow(unsafe_code)]
+    pub(super) fn replica_on(
+        shared: &'static Shared,
+        pool: &'static Pool,
+        spec: &MorkSessionSpec,
+        table: &MorkBlockTable,
+        worldgen: &crate::world::worldgen::MorkWorldgen,
+    ) -> Replica {
+        let map = (worldgen.faceted != 0).then(new_ground_map);
+        let spec = &spec.with_squares_of(map.as_deref());
         let size = footprint(spec).expect("accepted");
         let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
         // SAFETY: a non-zero size.
         let block = unsafe { alloc_zeroed(memory) };
         // SAFETY: the block is `size` bytes, aligned, and never freed.
-        let session = unsafe { Session::init(block, size, spec, &table, &world.worldgen()) };
+        let session = unsafe { Session::init(block, size, spec, table, worldgen) };
         let session = session.expect("fits");
         // SAFETY: the one handle, and the block outlives it.
         let api = unsafe { ApiSide::new(session) };
-        let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
         // SAFETY: the session is never freed. No worker serves it unless a test starts one.
         pool.attach(unsafe { session.as_ref() });
         let edits_shown = Box::leak(Box::new(Histogram::default()));
         let welcomed = Welcomed { terrain_seed: 1, ramp_cap: SERVER_CAP };
-        (Replica::new(shared, pool, api, welcomed, spec, base_pump(), edits_shown, ShadeMode::Workers), &*pool)
+        let mut replica = Replica::new(shared, pool, api, welcomed, spec, base_pump(), edits_shown, ShadeMode::Workers);
+        if let Some(map) = map {
+            replica.attach_map(map, std::sync::Arc::default());
+        }
+        replica
+    }
+
+    /// The base content's map, which the replicas on new ground make their squares of.
+    pub(super) fn new_ground_map() -> std::sync::Arc<crate::world::map::Map> {
+        std::sync::Arc::new(crate::content::tests_support::base_shared().map().expect("base map"))
     }
 
     /// A replica that wants the chunk at the home column's origin, and so every column around it.
@@ -2989,7 +3503,7 @@ pub(crate) mod tests {
     }
 
     /// Makes the chunks at (`x`, each of `ys`, `z`) held, with no mesh due.
-    fn hold(replica: &mut Replica, x: i32, z: i32, ys: &[i32]) {
+    pub(super) fn hold(replica: &mut Replica, x: i32, z: i32, ys: &[i32]) {
         for &y in ys {
             let pos = ChunkPos::new(x, y, z);
             replica.want(pos).expect("room");
@@ -3007,7 +3521,7 @@ pub(crate) mod tests {
     }
 
     /// Asks a mesh of the chunk at `pos`.
-    fn ask_mesh(replica: &mut Replica, pos: ChunkPos) -> u32 {
+    pub(super) fn ask_mesh(replica: &mut Replica, pos: ChunkPos) -> u32 {
         let index = replica.entry_of(pos).expect("held");
         replica.tables.entries[index].drawing.due = true;
         assert!(replica.mesh(index).is_ok(), "a mesh of {pos:?}");
@@ -3016,13 +3530,13 @@ pub(crate) mod tests {
 
     /// The worker's part of the job `mesh`, which makes one quad, a slope's or a square one.
     #[allow(unsafe_code)]
-    fn make_mesh(replica: &mut Replica, mesh: u32, sloped: bool) {
+    pub(super) fn make_mesh(replica: &mut Replica, mesh: u32, sloped: bool) {
         let slope = Slope { rises: [64, 64, 0, 0], diagonal: Diagonal::Main };
         let quad = if sloped { Quad::top([0; 3], 1, slope, [Corner { light: 0, ao: 3 }; 4]) } else { Quad::default() };
         let pos = replica.api.mesh_job(mesh).pos;
         // SAFETY: no worker thread started in `replica_of`.
         let worker = unsafe { replica.api.worker_side(Task::Mesh(mesh)) };
-        assert!(worker.store_mesh(mesh, pos, &[quad], &mut [0]), "a page");
+        assert!(worker.store_mesh(mesh, pos, &[quad], &[], &mut [0]), "a page");
         worker.finish(crate::session::Outcome::Built);
         replica.complete_mesh(mesh);
     }
@@ -3131,6 +3645,9 @@ pub(crate) mod tests {
     /// Room for a view distance that reaches six chunks on the ground and two up and down, the ring
     /// kept around it, and the columns of both.
     const WALKED_SPEC: MorkSessionSpec = MorkSessionSpec {
+        squares: 0,
+        square_buildings: 0,
+        square_doors: 0,
         resident_chunks: 15 * 15 * 5,
         spare_slots: 1,
         actors: 0,
@@ -3162,6 +3679,24 @@ pub(crate) mod tests {
         let wanted = u64::from(after.chunks_wanted) + let_go - u64::from(before.chunks_wanted);
         assert!(wanted + let_go <= u64::from(replica.limits.held_changes), "{wanted} wanted, {let_go} let go");
         while replica.shared.try_next_command().is_some() {}
+    }
+
+    #[test]
+    fn a_leap_to_other_squares_changes_no_more_a_pump_than_a_pump_may() {
+        let mut replica = on_new_ground(&TALL_SPEC);
+        replica.limits.held_changes = 4;
+        let view_distance = MorkViewDistance { horizontal: 1, ..MorkViewDistance::cube(0) };
+        replica.look_from(ChunkPos::new(64, 0, 64), view_distance).expect("the view distance fits");
+        for _ in 0..3 {
+            pump_walking(&mut replica);
+        }
+        assert_eq!(replica.stats().chunks_wanted, 9);
+        // Both the following of the view and the letting go of what left its squares have work from here.
+        replica.look_from(ChunkPos::new(1000, 0, 1000), view_distance).expect("the view distance fits");
+        for _ in 0..8 {
+            pump_walking(&mut replica);
+        }
+        assert!(!replica.tables.places.iter().flatten().any(|&pos| replica.breaks_rule(pos)), "all are let go");
     }
 
     #[test]
@@ -3286,6 +3821,11 @@ pub(crate) mod tests {
         }
         assert_eq!(replica.held_checks_left, 0, "each entry is checked once after the recentring");
         assert_eq!((replica.stats().view_distance_resident, replica.stats().near_resident), (3, 3));
+        // A placement is no new centre: a chunk counted anew after it, as a mesh of it has it counted, is not
+        // counted twice.
+        replica.placed_anew();
+        replica.recount(0);
+        assert_eq!((replica.stats().view_distance_resident, replica.stats().near_resident), (3, 3));
     }
 
     pub(crate) const ORIGIN: ChunkPos = ChunkPos::new(0, 0, 0);
@@ -3368,6 +3908,364 @@ pub(crate) mod tests {
         replica.on_event(Event::ChunkState { pos: ORIGIN, state: ChunkState { version: 0, hash: 0 }, parcel: None });
         let entry = &replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
         assert!(entry.refused.is_none() && entry.inflight.is_some(), "the chunk is being built");
+    }
+
+    /// Takes the commands queued and counts the wants of `ORIGIN` among them.
+    fn asked_for_origin(replica: &Replica) -> usize {
+        std::iter::from_fn(|| replica.shared.try_next_command())
+            .filter(|command| matches!(command, Command::Want { pos: ORIGIN, .. }))
+            .count()
+    }
+
+    /// Room for twenty chunks above one another, which share their columns.
+    const TALL_SPEC: MorkSessionSpec = MorkSessionSpec { resident_chunks: 24, ..SPEC };
+
+    fn refuse_as_far(replica: &mut Replica, pos: ChunkPos) {
+        replica.on_event(Event::Refused { pos, reason: Refusal::FarFromPlayer });
+    }
+
+    #[test]
+    fn a_refused_chunk_keeps_no_parcel_that_waits_behind_a_job() {
+        let mut replica = replica_of(&TALL_SPEC);
+        let mut bytes = Vec::new();
+        crate::world::codec::encode(&crate::world::chunk::air(), &mut bytes);
+        for y in 0..i32::try_from(crate::inbox::INBOX_BUFFERS).expect("a handful") + 4 {
+            let pos = ChunkPos::new(0, y, 0);
+            replica.want(pos).expect("room");
+            // Never edited: it is generated, by a job no worker here ever finishes.
+            replica.on_event(Event::ChunkState { pos, state: ChunkState { version: 0, hash: 0 }, parcel: None });
+            let parcel = replica.shared.inbox.put(&bytes).expect("every buffer of a refused chunk is free again");
+            let state = ChunkState { version: 1, hash: 1 };
+            replica.on_event(Event::ChunkState { pos, state, parcel: Some(parcel) });
+            let entry = &replica.tables.entries[replica.entry_of(pos).expect("wanted")];
+            assert!(entry.inflight.is_some() && entry.parcel.is_some(), "the parcel waits behind the job");
+            refuse_as_far(&mut replica, pos);
+        }
+    }
+
+    #[test]
+    fn a_refused_chunk_gives_up_what_waits_for_it_and_comes_back_whole() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&VIEW_DISTANCE_SPEC);
+        let worker = serve(&replica, pool);
+        let mut blocks = generated_at_origin();
+        replica.want(ORIGIN).expect("room");
+        send_chunk(&mut replica, chunk_at(0, &blocks), &blocks);
+        advance_until(&mut replica, "the chunk to be held", |replica| held_at(replica, chunk_at(0, &blocks)));
+        let pools = |replica: &Replica| (free_nodes(replica), free_loose(replica), replica.tables.free_records.len());
+        let whole = pools(&replica);
+
+        // A job under way when the refusal comes gives back what it holds when it is done.
+        replica.hear_edit(next_edit(&mut blocks, 1, along_x(1)));
+        refuse_as_far(&mut replica, ORIGIN);
+        advance_until(&mut replica, "the job under way", |replica| pools(replica) == whole);
+
+        // Heard while nothing can start: queued edits, loose ones behind a gap, and a whole chunk.
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: chunk_at(1, &blocks), parcel: None });
+        advance_until(&mut replica, "the edit to be held", |replica| held_at(replica, chunk_at(1, &blocks)));
+        let resident = chunk_at(1, &blocks);
+        let held = hold_jobs(&mut replica);
+        replica.hear_edit(next_edit(&mut blocks, 2, along_x(2)));
+        replica.hear_edit(next_edit(&mut blocks, 3, along_x(3)));
+        replica.hear_edit(next_edit(&mut blocks, 5, along_x(5)));
+        let parcel = replica.shared.inbox.put(&[0]).expect("a free buffer");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: chunk_at(4, &blocks), parcel: Some(parcel) });
+        let (queued, loose, _) = pools(&replica);
+        assert!(queued < whole.0 && loose < whole.1, "both pools hold edits of the chunk");
+        replica.hear_edit(next_edit(&mut blocks, 7, along_x(7)));
+        refuse_as_far(&mut replica, ORIGIN);
+        assert_eq!(pools(&replica), whole, "nothing waits for a refused chunk");
+        // One that comes after the refusal is not kept either.
+        replica.hear_edit(next_edit(&mut blocks, 8, along_x(8)));
+        assert_eq!(pools(&replica), whole);
+        release_jobs(&mut replica, held);
+        assert!(held_at(&replica, resident), "what is resident stays");
+        while replica.shared.try_next_command().is_some() {}
+
+        replica.look_from(ORIGIN, MorkViewDistance::cube(1)).expect("the view distance fits");
+        advance_until(&mut replica, "the walk", |replica| replica.after_look_left == 0);
+        let asked = std::iter::from_fn(|| replica.shared.try_next_command())
+            .filter(|command| matches!(command, Command::Want { pos: ORIGIN, full: true }))
+            .count();
+        assert_eq!(asked, 1, "asked for whole, once");
+        // One older than those given up, of a voxel a newer of them changed, comes late.
+        let late = next_edit(&mut blocks.clone(), 6, along_x(7));
+        replica.hear_edit(late);
+        assert_eq!(replica.heard(along_x(7)), None, "it does not stand for the newer one given up");
+        send_chunk(&mut replica, chunk_at(8, &blocks), &blocks);
+        advance_until(&mut replica, "the chunk again", |replica| held_at(replica, chunk_at(8, &blocks)));
+        assert_eq!(replica.voxel(along_x(7)), Some(blocks[along_x(7).index()]));
+        assert_eq!(pools(&replica), whole);
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    #[test]
+    fn a_refusal_is_judged_by_the_look_of_now() {
+        // With the command queue full, a want that is due waits for room.
+        for pressed in [false, true] {
+            let mut replica = replica_of(&VIEW_DISTANCE_SPEC);
+            let look = |replica: &mut Replica, x| {
+                let centre = ChunkPos::new(x, 0, 0);
+                replica.look_from(centre, MorkViewDistance::cube(1)).expect("the view distance fits");
+            };
+            let refuse = |replica: &mut Replica| {
+                replica.on_event(Event::Refused { pos: ORIGIN, reason: Refusal::FarFromPlayer });
+            };
+            // How often the chunk is asked for once `what` happened and the replica had its pumps.
+            let after = |replica: &mut Replica, what: &dyn Fn(&mut Replica)| {
+                if pressed {
+                    while replica.shared.send_command(Command::Disconnect) {}
+                }
+                what(replica);
+                replica.try_again();
+                replica.after_look(0);
+                let early = if pressed { asked_for_origin(replica) } else { 0 };
+                assert_eq!(early, 0, "nothing fits a full queue");
+                replica.try_again();
+                while replica.after_look_left > 0 {
+                    replica.after_look(0);
+                }
+                asked_for_origin(replica)
+            };
+            let said = |replica: &Replica| (replica.stats().wants_far, replica.stats().wants_refused);
+            look(&mut replica, 0);
+            replica.want(ORIGIN).expect("room");
+            assert_eq!(asked_for_origin(&replica), 1);
+
+            assert_eq!(after(&mut replica, &refuse), 0, "refused in the look it was asked in");
+            assert_eq!(said(&replica), (1, 0));
+            assert_eq!(after(&mut replica, &|r| look(r, 1)), 1, "asked again at the next look");
+            assert_eq!(after(&mut replica, &refuse), 0, "refused twice");
+            assert_eq!(said(&replica), (2, 0));
+            assert_eq!(after(&mut replica, &|r| look(r, 5)), 0, "outside the view it stays refused");
+            assert_eq!(after(&mut replica, &|r| look(r, 0)), 1, "and is asked for once inside");
+            assert_eq!(after(&mut replica, &|r| look(r, 1)), 0, "its want is on its way");
+            assert_eq!(after(&mut replica, &refuse), 1, "the client came back since: asked at once");
+            assert_eq!(after(&mut replica, &|r| look(r, 5)), 0);
+            assert_eq!(after(&mut replica, &refuse), 0, "refused outside the view");
+            assert_eq!(after(&mut replica, &|r| look(r, 0)), 1);
+            assert_eq!(said(&replica), (2, 0), "counted only where refused for the look of now");
+
+            // Placed anew with the look as it was, as after a leap away and back: asked for again, once.
+            assert_eq!(after(&mut replica, &refuse), 0);
+            assert_eq!(after(&mut replica, &Replica::placed_anew), 1, "a placement asks again");
+            assert_eq!(after(&mut replica, &refuse), 0, "refused again, it is asked for no third time");
+            assert_eq!(said(&replica), (4, 0), "and is counted");
+            // A first want and one for the whole chunk, sent since the placement, are of this look too.
+            replica.unwant(ORIGIN).expect("queue room");
+            replica.want(ORIGIN).expect("room");
+            assert_eq!(asked_for_origin(&replica), 1);
+            assert_eq!(after(&mut replica, &refuse), 0, "a first want since the placement");
+            let state = ChunkState { version: 1, hash: 1 };
+            replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: None });
+            assert_eq!(asked_for_origin(&replica), 1, "asked for whole");
+            assert_eq!(after(&mut replica, &refuse), 0, "a whole chunk asked for since the placement");
+        }
+    }
+
+    /// A replica on new ground, whose map squares bound what it may hold.
+    fn on_new_ground(spec: &MorkSessionSpec) -> Replica {
+        let world = crate::content::tests_support::test_shared();
+        let mut worldgen = world.worldgen();
+        worldgen.faceted = 1;
+        replica_and_pool_of(spec, &world.table(), &worldgen).0
+    }
+
+    /// The prediction and the drawing walk up what the session's world says, where it is faceted.
+    #[test]
+    fn a_replica_names_the_walk_slope_of_faceted_ground_alone() {
+        let world = crate::content::tests_support::test_shared();
+        let mut worldgen = world.worldgen();
+        worldgen.walk_slope_sq = 21_846;
+        for (faceted, walk) in [(0, None), (1, crate::movement::facets::Limit::new(21_846))] {
+            worldgen.faceted = faceted;
+            let replica = replica_and_pool_of(&TALL_SPEC, &world.table(), &worldgen).0;
+            assert_eq!(replica.walk_limit(), walk);
+        }
+    }
+
+    /// Looks from the chunk at `(x, 0, z)`, one chunk far: from 0 on an axis the view touches the two squares that
+    /// meet there, from 64 the one at its side, and from 1000 one far off. The view's squares are there after it.
+    fn look_at(replica: &mut Replica, x: i32, z: i32) {
+        replica.look_from(ChunkPos::new(x, 0, z), MorkViewDistance::cube(0)).expect("the view distance fits");
+        make_squares(replica);
+    }
+
+    /// Makes on this thread each square the pump hands out, until all the view's are there. Other jobs stay queued.
+    #[allow(unsafe_code)]
+    fn make_squares(replica: &mut Replica) {
+        loop {
+            replica.follow_squares();
+            let (mut others, mut made) = (Vec::new(), false);
+            while let Some(task) = replica.pool.pop_work_for_test() {
+                let Task::Square(slot) = task else {
+                    others.push(task);
+                    continue;
+                };
+                // SAFETY: popped from the pool, so the slot is this thread's.
+                let side = unsafe { replica.api.worker_side(task) };
+                let outcome = side.make_square();
+                side.finish(outcome);
+                replica.complete_square(slot);
+                made = true;
+            }
+            for task in others.into_iter().rev() {
+                assert!(replica.pool.submit(task), "it was queued before");
+            }
+            if !made {
+                return;
+            }
+        }
+    }
+
+    /// The inbox's buffers no one holds.
+    fn free_buffers(replica: &Replica) -> usize {
+        let taken: Vec<_> = std::iter::from_fn(|| replica.shared.inbox.put(&[0])).collect();
+        for parcel in &taken {
+            replica.shared.inbox.free(parcel.buffer);
+        }
+        taken.len()
+    }
+
+    /// The chunk at `pos` answered at `version` with a hash of 1, with a parcel where it was ever edited.
+    fn answer_chunk(replica: &mut Replica, pos: ChunkPos, version: u32) {
+        let parcel = (version > 0).then(|| replica.shared.inbox.put(&[0]).expect("a free buffer"));
+        replica.on_event(Event::ChunkState { pos, state: ChunkState { version, hash: 1 }, parcel });
+    }
+
+    /// Takes the commands queued: the chunks wanted, and whether whole.
+    pub(super) fn asked(replica: &Replica) -> Vec<(ChunkPos, bool)> {
+        let mut asked: Vec<_> = std::iter::from_fn(|| replica.shared.try_next_command())
+            .filter_map(|command| match command {
+                Command::Want { pos, full } => Some((pos, full)),
+                _ => None,
+            })
+            .collect();
+        asked.sort_by_key(|&(pos, _)| (pos.x, pos.y, pos.z));
+        asked
+    }
+
+    fn walk_after_look(replica: &mut Replica) {
+        while replica.after_look_left > 0 {
+            replica.after_look(0);
+        }
+    }
+
+    #[test]
+    fn a_chunk_outside_the_views_squares_is_refused_at_the_call() {
+        let mut replica = on_new_ground(&SPEC);
+        assert_eq!(replica.want(ORIGIN), Err(WantError::OutsideView), "nothing is looked from yet");
+        // The squares are -1 and 0 on both axes, chunks -128 to 127: a chunk at their border is lit from columns
+        // past it.
+        look_at(&mut replica, 0, 0);
+        for (x, z) in [(126, 126), (-127, -127)] {
+            assert_eq!(replica.want(ChunkPos::new(x, 0, z)), Ok(()), "({x}, {z})");
+        }
+        for (x, z) in [(127, 0), (0, 127), (-128, 0), (0, -128)] {
+            assert_eq!(replica.want(ChunkPos::new(x, 0, z)), Err(WantError::OutsideView), "({x}, {z})");
+        }
+        assert!(fits_a_square(62) && !fits_a_square(63), "a view of 127 chunks with its margin fits a square of 128");
+    }
+
+    #[test]
+    fn what_leaves_the_views_squares_is_let_go_without_need_of_room() {
+        let mut replica = on_new_ground(&TALL_SPEC);
+        look_at(&mut replica, 128, 0);
+        hold_jobs(&mut replica);
+        // Sixteen parcels, as many as the inbox has, of three squares: none can be installed, so all wait.
+        for (x, z, chunks) in [(10, -10, 6), (200, -10, 5), (10, 10, 5)] {
+            for y in 0..chunks {
+                let pos = ChunkPos::new(x, y, z);
+                replica.want(pos).expect("room");
+                answer_chunk(&mut replica, pos, 1);
+            }
+        }
+        // And a chunk of the square at 0 that is lit from columns of the one past it.
+        replica.want(ChunkPos::new(127, 0, 10)).expect("room");
+        assert_eq!(free_buffers(&replica), 0);
+
+        // One square is left in view. The parcels of the others are freed at the look, before any pump.
+        look_at(&mut replica, 64, 64);
+        assert_eq!(free_buffers(&replica), 11);
+        while replica.shared.send_command(Command::Disconnect) {}
+        replica.after_look(0);
+        assert_eq!(replica.stats().chunks_wanted, 17, "the server cannot be told, so nothing is let go yet");
+        while replica.shared.try_next_command().is_some() {}
+        replica.limits.held_changes = 5;
+        for left in [12, 7, 5] {
+            replica.after_look(0);
+            assert_eq!(replica.stats().chunks_wanted, left, "five a pump");
+        }
+        assert!(replica.entry_of(ChunkPos::new(127, 0, 10)).is_none(), "its columns' squares left the view");
+
+        look_at(&mut replica, 1000, 1000);
+        assert_eq!(free_buffers(&replica), crate::inbox::INBOX_BUFFERS);
+        walk_after_look(&mut replica);
+        assert_eq!(replica.stats().chunks_wanted, 0);
+        assert_eq!(replica.stats().squares.let_go, 17, "each chunk let go for its square is counted");
+    }
+
+    /// Also: a chunk still owed an answer at the return, a parcel freed by the look, a chunk that stayed held and
+    /// one at version 0.
+    #[test]
+    fn an_answer_that_came_while_its_chunk_was_on_its_way_out_is_asked_for_again() {
+        let mut replica = on_new_ground(&TALL_SPEC);
+        look_at(&mut replica, 0, 0);
+        let at = |y| ChunkPos::new(10, y, 10);
+        let [edited, owed, unedited, parcelled, held] = [0, 1, 2, 3, 4].map(at);
+        for pos in [edited, owed, unedited, parcelled] {
+            replica.want(pos).expect("room");
+        }
+        hold(&mut replica, 10, 10, &[held.y]);
+        answer_chunk(&mut replica, held, 0);
+        let entry = &mut replica.tables.entries[replica.tables.by_pos.get(held).expect("wanted") as usize];
+        (entry.server, entry.told_whole) = (Some(Word::of(0, 0)), None);
+        let slots = hold_jobs(&mut replica);
+        answer_chunk(&mut replica, parcelled, 1);
+        asked(&replica);
+
+        look_at(&mut replica, 1000, 1000);
+        assert_eq!(free_buffers(&replica), crate::inbox::INBOX_BUFFERS, "the parcel that waited");
+        // Jobs could start now, were one asked for.
+        for slot in slots {
+            replica.tables.free_slots.push(slot);
+        }
+        answer_chunk(&mut replica, edited, 1);
+        answer_chunk(&mut replica, unedited, 0);
+        replica.hear_edit(EditEvent { pos: edited, version: 2, index: 0, voxel: bare(1), hash: 2 });
+        let building =
+            |replica: &Replica, pos| replica.tables.entries[replica.entry_of(pos).expect("wanted")].inflight.is_some();
+        assert_eq!(free_buffers(&replica), crate::inbox::INBOX_BUFFERS, "the answer's parcel is not kept");
+        assert_eq!(asked(&replica), [], "nothing is asked for a chunk on its way out");
+        assert!(!building(&replica, unedited), "nor built");
+
+        look_at(&mut replica, 0, 0);
+        while replica.shared.send_command(Command::Disconnect) {}
+        replica.after_look(0);
+        assert!(replica.after_look_left > 0, "the walk stops where the server cannot be told");
+        asked(&replica);
+        walk_after_look(&mut replica);
+        assert_eq!(asked(&replica), [(edited, true), (parcelled, true)]);
+        replica.try_again();
+        assert_eq!(asked(&replica), [], "each is asked for once");
+        assert!(building(&replica, unedited), "generated");
+        answer_chunk(&mut replica, owed, 1);
+        assert!(building(&replica, owed), "the answer on its way is taken");
+        assert_eq!(asked(&replica), []);
+    }
+
+    #[test]
+    fn a_version_0_answer_overtaken_by_edits_builds_nothing_on_its_way_out() {
+        let mut replica = on_new_ground(&SPEC);
+        look_at(&mut replica, 0, 0);
+        replica.want(ORIGIN).expect("room");
+        replica.hear_edit(EditEvent { pos: ORIGIN, version: 1, index: 0, voxel: bare(1), hash: 1 });
+        look_at(&mut replica, 1000, 1000);
+        answer_chunk(&mut replica, ORIGIN, 0);
+        let entry = &replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+        assert!(entry.inflight.is_none(), "nothing is built for a chunk on its way out");
+        assert_eq!(entry.queued.first_version(), Some(1), "its edits are left alone");
     }
 
     /// A view distance from (5, 0, -5) that has not been walked.
@@ -3736,6 +4634,85 @@ pub(crate) mod tests {
         // The aim still reads the ground held; the chunk, now behind, is not ready to be stood on.
         assert_eq!(replica.voxel(at), Some(blocks[usize::from(index)]));
         assert!(matches!(replica.collision(at), Collision::Unready));
+    }
+
+    /// The section of `edits`, the last of which makes the chunk's version `last`; what `taken` is told of it.
+    fn told_of_section(replica: &mut Replica, last: u32, edits: &[(usize, Voxel)]) -> Vec<(u32, u16, Voxel)> {
+        let count = u8::try_from(edits.len()).expect("a section is short");
+        let mut told = Vec::new();
+        let section = ChunkSection { pos: ORIGIN, count, last, check: last };
+        replica.on_edits(EditsRecord::Chunk(section), |_| panic!("no edit yet"));
+        for (version, &(index, voxel)) in (last + 1 - u32::from(count)..).zip(edits) {
+            let index = u16::try_from(index).expect("a voxel index");
+            let entry = ChunkEntry { pos: ORIGIN, version, index, voxel };
+            replica.on_edits(EditsRecord::Voxel(entry), |edit| told.push((edit.version, edit.index, edit.voxel)));
+        }
+        told
+    }
+
+    /// A word that the ground cannot hold is read by nobody, for no moment: it is not in the queue and not among the
+    /// loose edits, and the prediction does not hear of it, nor of the section's other edits.
+    #[test]
+    fn no_word_the_ground_cannot_hold_is_read_or_told_before_a_worker_judges_it() {
+        use crate::content::tests_support::{illegal_words, shaped_blocks};
+        use crate::world::block::Facing;
+        clock::start();
+        let (table, [slant, ..]) = shaped_blocks();
+        let turned = Voxel::new(slant, RampMode::Faced(Facing::of_turns(1).expect("a quarter turn"))).expect("it fits");
+        let stone = Voxel::new(crate::content::tests_support::test_block("stone"), RampMode::Off).expect("it fits");
+        let past = Voxel::bare(MorkBlockId::try_from(table.kinds).expect("small")).expect("it fits");
+        for faceted in [false, true] {
+            let mut worldgen = crate::content::tests_support::test_shared().worldgen();
+            worldgen.faceted = faceted.into();
+            let (mut replica, pool) = replica_and_pool_of(&SPEC, &table, &worldgen);
+            let worker = serve(&replica, pool);
+            replica.look_from(ORIGIN, MorkViewDistance::cube(0)).expect("fits");
+            replica.want(ORIGIN).expect("room");
+            let blocks = crate::world::chunk::air();
+            let held = ChunkState { version: 1, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+            send_chunk(&mut replica, held, &blocks);
+            advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
+            // No job can run from here, so what is read is what hearing the edits alone did.
+            pool.stop();
+            worker.join().expect("the worker ends");
+
+            let [bad, beside, far] = [[3, 4, 5], [4, 4, 5], [9, 9, 9]].map(|[x, y, z]| VoxelPos::new(x, y, z));
+            let mut version = 1;
+            let mut illegal = illegal_words(faceted);
+            illegal.push(past);
+            for (nth, word) in illegal.into_iter().enumerate() {
+                let what = format!("{word:?}, faceted {faceted}");
+                // Newer than all that was heard, amid a section whose other edits are legal.
+                version += 3;
+                let section = [(beside.index(), stone), (bad.index(), word), (beside.index(), stone)];
+                assert_eq!(told_of_section(&mut replica, version, &section), [], "{what}");
+                let read = |replica: &Replica| [bad, beside].map(|at| (replica.voxel(at), replica.heard(at)));
+                assert_eq!(read(&replica), [(Some(blocks[0]), None); 2], "{what}, queued");
+                assert_eq!(replica.collision(bad), Collision::Unready, "{what}: the chunk is behind");
+                if nth == 0 {
+                    assert_eq!(replica.stats().refetches, 1, "{what}: a gap, for which the chunk is asked whole");
+                }
+                // Older than what is heard next, where a legal section is kept loose.
+                version += 2;
+                let _ = told_of_section(&mut replica, version, &[(far.index(), stone)]);
+                assert_eq!(replica.voxel(far), Some(stone), "{what}: a legal edit is read at once");
+                assert_eq!(told_of_section(&mut replica, version - 1, &[(bad.index(), word)]), [], "{what}");
+                assert_eq!(read(&replica), [(Some(blocks[0]), None); 2], "{what}, loose");
+            }
+            // A legal edit of the same voxel after it is read and told, and does not make the chunk current.
+            version += 1;
+            let index = u16::try_from(bad.index()).expect("a voxel index");
+            assert_eq!(told_of_section(&mut replica, version, &[(bad.index(), stone)]), [(version, index, stone)]);
+            assert_eq!((replica.voxel(bad), replica.collision(bad)), (Some(stone), Collision::Unready));
+            // A slant that lies as it says is a word like another where the ground holds it. Where it does not, what
+            // was heard before the gap is let go too, and the chunk held is read until the whole one comes.
+            version += 1;
+            let told = told_of_section(&mut replica, version, &[(bad.index(), turned)]);
+            assert_eq!(
+                (told.len(), replica.voxel(bad)),
+                if faceted { (1, Some(turned)) } else { (0, Some(blocks[0])) }
+            );
+        }
     }
 
     #[test]
@@ -5041,6 +6018,112 @@ pub(crate) mod tests {
         assert_eq!((replica.stats().column_edits_applied, replica.stats().column_refetches), (0, 1));
     }
 
+    /// Must fail without unified column version+hash and `PlantSection` handling (`DESIGN-obstacles.md`
+    /// §4, commit 4a): `ColumnAnswer` carries `[mask]` and `[mask, heights]`, interleaved
+    /// `ColumnSection` + `PlantSection` stay in step with zero refetches, a gap/mismatch triggers
+    /// refetch, and dirty plant columns drain cleanly.
+    #[test]
+    fn plant_column_answers_and_interleaved_sections_stay_in_step() {
+        use crate::protocol::{EditsEncoder, PlantSection, fold_check};
+        use crate::world::sky::{SEEDED, column_hash, encode_column_payload};
+
+        let send_answer = |replica: &mut Replica, version: u32, heights: Option<&Heights>, mask: u8| {
+            let mut bytes = Vec::new();
+            encode_column_payload(heights, mask, &mut bytes);
+            let h = heights.copied().unwrap_or([SEEDED; AREA]);
+            let state = ColumnState { version, hash: column_hash(&h, mask) };
+            let parcel = (!bytes.is_empty()).then(|| replica.shared.inbox.put(&bytes).expect("free buffer"));
+            replica.on_event(Event::ColumnState { column: HOME, state, parcel });
+        };
+
+        // 1. Plants-only ColumnAnswer (`[mask]`) sets plant mask and marks column dirty.
+        let mut replica = wanting();
+        assert!(replica.column_is_followed(HOME));
+        assert_eq!(replica.column_plant_mask(HOME), None, "unanswered followed column is cold");
+        send_answer(&mut replica, 1, None, 0b0001);
+        assert_eq!(replica.column_plant_mask(HOME), Some(0b0001));
+        let mut dirty = [ColumnPos::new(0, 0); 8];
+        let (n, overflow) = replica.drain_dirty_plant_columns(&mut dirty);
+        assert_eq!((n, overflow, dirty[0]), (1, false, HOME));
+
+        // 2. Interleaved sky + plant edits in one datagram (`ColumnSection` v=2 then `PlantSection` v=3).
+        let mut h2 = [SEEDED; AREA];
+        h2[5] = 40;
+        let hash2 = column_hash(&h2, 0b0001);
+        let hash3 = column_hash(&h2, 0b0101);
+        let mut enc = EditsEncoder::new();
+        assert!(enc.column_run(&[ColumnEdit { column: HOME, version: 2, index: 5, top: 40, hash: hash2 }]));
+        assert!(enc.plant(PlantSection { column: HOME, count: 1, last: 3, check: fold_check(hash3), mask: 0b0101 }));
+        replica.hear_datagram(&mut enc);
+        assert_eq!(replica.column_state(HOME), Some(ColumnState { version: 3, hash: hash3 }));
+        assert_eq!(replica.column_plant_mask(HOME), Some(0b0101));
+        assert_eq!(replica.stats().column_refetches, 0);
+        let (n, overflow) = replica.drain_dirty_plant_columns(&mut dirty);
+        assert_eq!((n, overflow, dirty[0]), (1, false, HOME));
+
+        // 3. Reverse order across two datagrams (`PlantSection` v=4, then `ColumnSection` v=5).
+        let hash4 = column_hash(&h2, 0b1101);
+        let mut enc_p = EditsEncoder::new();
+        assert!(enc_p.plant(PlantSection { column: HOME, count: 1, last: 4, check: fold_check(hash4), mask: 0b1101 }));
+        replica.hear_datagram(&mut enc_p);
+        let mut h5 = h2;
+        h5[6] = 25;
+        let hash5 = column_hash(&h5, 0b1101);
+        let mut enc_c = EditsEncoder::new();
+        assert!(enc_c.column_run(&[ColumnEdit { column: HOME, version: 5, index: 6, top: 25, hash: hash5 }]));
+        replica.hear_datagram(&mut enc_c);
+        assert_eq!(replica.column_state(HOME), Some(ColumnState { version: 5, hash: hash5 }));
+        assert_eq!(replica.column_plant_mask(HOME), Some(0b1101));
+        assert_eq!(replica.stats().column_refetches, 0);
+
+        // 4. Gap in PlantSection triggers WantColumn refetch and combined `[mask, heights]` repairs it.
+        let hash7 = column_hash(&h5, 0b1111);
+        let mut enc_gap = EditsEncoder::new();
+        assert!(enc_gap.plant(PlantSection {
+            column: HOME,
+            count: 1,
+            last: 7,
+            check: fold_check(hash7),
+            mask: 0b1111,
+        }));
+        replica.hear_datagram(&mut enc_gap);
+        assert_eq!(replica.stats().column_refetches, 1, "version gap triggers refetch");
+        assert_eq!(replica.column_plant_mask(HOME), Some(0b1101), "gap did not partially apply");
+        send_answer(&mut replica, 7, Some(&h5), 0b1111);
+        assert_eq!(replica.column_state(HOME), Some(ColumnState { version: 7, hash: hash7 }));
+        assert_eq!(replica.column_plant_mask(HOME), Some(0b1111));
+    }
+
+    /// The last felling in a column has no section after it that would show the gap: once every copy of it is lost, only
+    /// the digest of the column tells the client that a tree it draws is gone.
+    #[test]
+    fn a_felling_whose_every_copy_was_lost_is_repaired_by_the_columns_digest() {
+        let answer_with = |replica: &mut Replica, version: u32, mask: u8| {
+            let mut bytes = Vec::new();
+            crate::world::sky::encode_column_payload(None, mask, &mut bytes);
+            let state = ColumnState { version, hash: column_hash(&[SEEDED; AREA], mask) };
+            let parcel = Some(replica.shared.inbox.put(&bytes).expect("free buffer"));
+            replica.on_event(Event::ColumnState { column: HOME, state, parcel });
+            state
+        };
+        let mut replica = wanting();
+        let held = answer_with(&mut replica, 1, 0b0001);
+        replica.on_event(Event::ColumnDigest { column: HOME, state: held });
+        assert_eq!(replica.stats().column_refetches, 0, "a digest of what is held asks for nothing");
+
+        let felled = ColumnState { version: 2, hash: column_hash(&[SEEDED; AREA], 0b0011) };
+        replica.on_event(Event::ColumnDigest { column: HOME, state: felled });
+        assert_eq!(replica.stats().column_refetches, 1);
+        assert_eq!(replica.column_plant_mask(HOME), Some(0b0001), "what is held stands until the answer");
+        let mut dirty = [ColumnPos::new(0, 0); 8];
+        replica.drain_dirty_plant_columns(&mut dirty);
+
+        assert_eq!(answer_with(&mut replica, 2, 0b0011), felled);
+        assert_eq!((replica.column_state(HOME), replica.column_plant_mask(HOME)), (Some(felled), Some(0b0011)));
+        let (count, overflow) = replica.drain_dirty_plant_columns(&mut dirty);
+        assert_eq!((count, overflow, dirty[0]), (1, false, HOME), "the tree is drawn anew, as gone");
+    }
+
     /// Edits that pile up while a chunk has no slot to be built in are built by one job, as many as
     /// it takes, and the rest by the next.
     #[test]
@@ -5638,10 +6721,14 @@ pub(crate) mod tests {
             let page = page as usize;
             // SAFETY: the page is of a delivered mesh, which its worker wrote whole before then.
             let header = unsafe { headers.add(page).read() };
-            let count = (header[3].cast_unsigned() & ((1 << PAGE_COUNT_BITS) - 1)) as usize;
+            let count = page_count(&header);
             // SAFETY: as above; a page holds `PAGE_QUADS` quads, its header's count of them its own.
             let held = unsafe { std::slice::from_raw_parts(pages.add(page * PAGE_QUADS), count) };
-            assert_eq!(header, page_header(ORIGIN, held), "a page's header tells of the quads it holds");
+            assert_eq!(
+                header,
+                page_header(ORIGIN, PageKind::of(held), held),
+                "a page's header tells of the quads it holds"
+            );
             quads.extend_from_slice(held);
         }
         assert_eq!(quads.len(), output.quads as usize);
@@ -5910,7 +6997,7 @@ pub(crate) mod tests {
         bone: u32,
     ) -> MorkLightSample {
         let sample = pixel_at(eye, at, level);
-        MorkLightSample { brightness: sample.brightness + ACTOR_SAMPLE, actor_row: row, actor_bone: bone, ..sample }
+        MorkLightSample { surface: ACTOR_SAMPLE, actor_row: row, actor_bone: bone, ..sample }
     }
 
     /// A check run's pixel showing an actor's surface at `at`, in voxels, on row 0, bone 0.
@@ -5930,7 +7017,7 @@ pub(crate) mod tests {
         frame(&mut replica, &[walker]);
         advance_until(&mut replica, "the light settled", Replica::settled);
         let eye = crate::actors::position::MorkPosition::of_voxel_centre([walker.eye.x, walker.eye.y, walker.eye.z]);
-        let drawn = MorkLightFrame { eye, settle_epoch: replica.settle_epoch(), clock_tick: 0 };
+        let drawn = MorkLightFrame { eye, settle_epoch: replica.settle_epoch(), clock_tick: 0, width: 0 };
         (replica, pool, worker, walker, drawn, VoxelPos::new(walker.eye.x + 1, walker.eye.y, walker.eye.z))
     }
 
@@ -5951,6 +7038,55 @@ pub(crate) mod tests {
         samples: &[MorkLightSample],
     ) -> Result<MorkLightCheck, BadSamples> {
         replica.check_light(check, frame, samples, MIDNIGHT, CURVE)
+    }
+
+    /// A step in the light between two pixels side by side is found where they show one surface of the ground, past the level
+    /// a voxel that light loses, and nowhere else.
+    #[test]
+    fn a_step_in_the_light_of_the_ground_is_found_between_neighbouring_pixels() {
+        let (replica, pool, worker, _, drawn, beside) = settled_carrier();
+        let mut block = light_check(4);
+        let mut check = laid(&mut block, 4);
+        // Out of the carrier's light, in a picture two pixels wide.
+        let far = [f64::from(beside.x) + 20.5, f64::from(beside.y) + 0.5, f64::from(beside.z) + 0.5];
+        let picture = MorkLightFrame { width: 2, ..drawn };
+        let on = |place: u32, along: f64, level: f32| MorkLightSample {
+            surface: SLOPE_SAMPLE,
+            ground: 3,
+            place,
+            ..pixel_at(&drawn.eye, [far[0] + along, far[1], far[2]], level)
+        };
+        let mut steps = |samples: &[MorkLightSample]| {
+            let out = judged_at_midnight(&replica, &mut check, &picture, samples).expect("a picture the core can read");
+            (out.ground_pairs, out.edges, (out.most_step * 100.0).round())
+        };
+        assert_eq!(steps(&[on(0, 0.0, 9.0), on(1, 0.25, 6.0)]), (1, 1, 275.0), "side by side");
+        assert_eq!(steps(&[on(0, 0.0, 6.0), on(2, 0.25, 9.0)]), (1, 1, 275.0), "one under the other");
+        assert_eq!(steps(&[on(0, 0.0, 9.0), on(1, 0.0, 9.0), on(2, 0.0, 9.0), on(3, 0.0, 7.0)]), (4, 2, 200.0));
+        assert_eq!(steps(&[on(0, 0.0, 9.0), on(1, 0.5, 8.5)]), (1, 0, 0.0), "as light falls");
+        assert_eq!(
+            steps(&[on(1, 0.0, 9.0), on(2, 0.0, 6.0)]),
+            (0, 0, 0.0),
+            "the end of a row and the start of the next"
+        );
+        assert_eq!(steps(&[on(0, 0.0, 9.0), on(1, 1.5, 6.0)]), (0, 0, 0.0), "past an edge of the shape");
+        let other = MorkLightSample { ground: 4, ..on(1, 0.0, 6.0) };
+        assert_eq!(steps(&[on(0, 0.0, 9.0), other]), (0, 0, 0.0), "of another block");
+        let wall = MorkLightSample { ground: 0, ..on(1, 0.0, 6.0) };
+        assert_eq!(steps(&[on(0, 0.0, 9.0), wall]), (0, 0, 0.0), "no ground");
+        assert_eq!(steps(&[on(0, -20.5, 9.0), on(1, -20.5, 6.0)]), (0, 0, 0.0), "in a carried light");
+        // The carrier's light is 8, so its last lit voxel is six past `beside`: the next takes a blend of it.
+        assert_eq!(steps(&[on(0, -13.5, 9.0), on(1, -13.5, 6.0)]), (0, 0, 0.0), "beside a carried light");
+        assert_eq!(steps(&[on(0, -12.5, 9.0), on(1, -12.5, 6.0)]), (1, 1, 300.0), "a voxel farther");
+        let last = [MorkLightSample { place: u32::MAX, ..on(0, 0.0, 9.0) }];
+        assert_eq!(judged_at_midnight(&replica, &mut check, &picture, &last), Err(BadSamples), "no place under it");
+        let turned = [on(1, 0.0, 9.0), on(0, 0.0, 9.0)];
+        assert_eq!(judged_at_midnight(&replica, &mut check, &picture, &turned), Err(BadSamples), "out of order");
+        let face = MorkLightSample { ground: 3, place: 0, ..pixel_at(&drawn.eye, far, 9.0) };
+        assert_eq!(judged_at_midnight(&replica, &mut check, &picture, &[face]), Err(BadSamples), "a face is no ground");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
     }
 
     /// The check judges a pixel against the sim's light found afresh, the carried light's grid
@@ -5988,7 +7124,7 @@ pub(crate) mod tests {
         // of the two voxels, level 7 beside the carrier's 8, it is darker than the sim; at the brighter it is not.
         let coarse_at = |level: f32| {
             let drawn = pixel(&drawn.eye, beside, level);
-            MorkLightSample { brightness: drawn.brightness + COARSE_SAMPLE, ..on_side }
+            MorkLightSample { brightness: drawn.brightness, surface: COARSE_SAMPLE, ..on_side }
         };
         let dimmer = judged(&mut check, &[coarse_at(7.0), coarse_at(8.0)]);
         assert_eq!((dimmer.judged, dimmer.darker, dimmer.coarse), (2, 1, 2));
@@ -6043,7 +7179,7 @@ pub(crate) mod tests {
         assert!(clear_level > 0, "the open-air point is lit by the beam");
         let clear_sim = f32::from(clear_level);
 
-        let drawn = MorkLightFrame { eye, settle_epoch: replica.settle_epoch(), clock_tick: 0 };
+        let drawn = MorkLightFrame { eye, settle_epoch: replica.settle_epoch(), clock_tick: 0, width: 0 };
         let mut storage = light_check(4);
         let mut check = laid(&mut storage, 4);
 
@@ -6266,7 +7402,7 @@ pub(crate) mod tests {
         assert_eq!(gens[1], 1, "behind-wall actor has a shade record");
         assert_eq!(rec_words[wpr] & 1, 0, "wall-shadowed bone is legitimately 0");
 
-        let drawn = MorkLightFrame { eye, settle_epoch: replica.settle_epoch(), clock_tick: 0 };
+        let drawn = MorkLightFrame { eye, settle_epoch: replica.settle_epoch(), clock_tick: 0, width: 0 };
         let mut storage = light_check(4);
         let mut check = laid(&mut storage, 4);
         // The straddling bone's middle is clear, so a black surface pixel in the cone fails, while
@@ -6297,6 +7433,243 @@ pub(crate) mod tests {
             "cleared bit on clear outside-cone bone reported as a record"
         );
         assert!(bad.worst <= LEVEL_TOLERANCE, "pixel worst untouched: {}", bad.worst);
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A check run's pixel showing a plant's surface at `at`, in voxels. It names a row and a bone no picture has: they
+    /// are whatever was drawn there before the plant, which writes neither.
+    fn plant_pixel(eye: &crate::actors::position::MorkPosition, at: [f64; 3], level: f32) -> MorkLightSample {
+        let sample = pixel_at(eye, at, level);
+        MorkLightSample { surface: PLANT_SAMPLE, actor_row: u32::MAX, actor_bone: u32::MAX, ..sample }
+    }
+
+    /// The replica of the wall's chunk alone, a lamp at `lamp` in it, settled with `actors`.
+    fn settled_wall_chunk(
+        actors: &[LitActor],
+        lamp: Option<VoxelPos>,
+    ) -> (Replica, &'static Pool, std::thread::JoinHandle<()>) {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&MorkSessionSpec { mesh_pages: 64, ..SPEC });
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        install_wall_chunk(&mut replica);
+        if let Some(lamp) = lamp {
+            let mut blocks = wall_chunk_blocks();
+            blocks[lamp.index()] = bare(crate::content::tests_support::test_block("lamp"));
+            let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
+            let index = u16::try_from(lamp.index()).expect("a chunk's voxel");
+            replica.hear_edit(EditEvent { pos: ORIGIN, version: 1, index, voxel: blocks[lamp.index()], hash });
+        }
+        frame(&mut replica, actors);
+        let lit = |replica: &Replica| published(replica).len() + beams(replica).len() == actors.len();
+        advance_until(&mut replica, "the chunk settled", |replica| replica.settled() && lit(replica));
+        (replica, pool, worker)
+    }
+
+    /// Has `replica` see `horizontal` chunks each way on the ground from `centre`, none of them asked for.
+    fn sees_from(replica: &mut Replica, centre: ChunkPos, horizontal: u32) {
+        let view = MorkViewDistance { horizontal, vertical: 0, coarse_beyond: [u32::MAX; COARSE_LEVELS] };
+        replica.within = Some(Within { centre, ..within_of(view) });
+    }
+
+    /// The frame a check run would draw of `replica` from the middle of voxel `eye`.
+    fn drawn_from(replica: &Replica, eye: [i32; 3]) -> MorkLightFrame {
+        let eye = crate::actors::position::MorkPosition::of_voxel_centre(eye);
+        MorkLightFrame { eye, settle_epoch: replica.settle_epoch(), clock_tick: 0, width: 0 }
+    }
+
+    /// Past the view distance, where nothing is held, a crown is held to what is known without the chunk: the sky as
+    /// open as it can be, a carried light and a beam.
+    #[test]
+    fn a_crown_past_the_held_land_is_held_to_the_open_sky_carried_lights_and_beams() {
+        // Over all ground: what isn't held is ground up to its column's top.
+        let carried = carrier(3, 1, VoxelPos::new(13, 20, 8), 10);
+        let beamed = beam_carrier(4, VoxelPos::new(9, 20, 8), [0.0; 3], 0);
+        let (mut replica, pool, worker) = settled_wall_chunk(&[carried, beamed], None);
+        sees_from(&mut replica, ORIGIN, 0);
+        let drawn = drawn_from(&replica, [8, 10, 8]);
+        let mut storage = light_check(4);
+        let mut check = laid(&mut storage, 4);
+        let mut judged = |at: [f64; 3], level: f32, sky: SkyLevels| {
+            replica.check_light(&mut check, &drawn, &[plant_pixel(&drawn.eye, at, level)], sky, CURVE).expect("a pixel")
+        };
+
+        let far = [30.5, 40.5, 30.5];
+        let noon = SkyLevels { level: 15, floor: 4 };
+        let open = judged(far, 15.0, noon);
+        assert_eq!((open.judged, open.plants, open.plants_unheld, open.outside), (1, 1, 1, 0));
+        assert_eq!((open.lit, open.actors, open.darker), (1, 0, 0));
+        assert_eq!(judged(far, 14.9, noon).darker, 1, "darker than the open sky");
+        assert_eq!(judged(far, 0.0, MIDNIGHT).darker, 0, "nothing known lights it");
+
+        // Four voxels from the carrier's eye, in the next chunk, and out of the beam.
+        let beside = [17.5, 23.5, 8.5];
+        let by_carried = judged(beside, 6.0, MIDNIGHT);
+        assert_eq!((by_carried.plants_unheld, by_carried.carried, by_carried.darker), (1, 1, 0));
+        assert_eq!(judged(beside, 5.9, MIDNIGHT).darker, 1, "darker than the carried light");
+
+        let ahead = [9.5, 23.5, 18.5];
+        let beam = beams(&replica)[0].pose.beam;
+        let there = crate::actors::position::MorkPosition::of_voxel_centre([9, 23, 18]);
+        let level = f32::from(beam.light_at(beam.point(&there), |_| false));
+        assert!(level > 0.0, "the beam reaches the next chunk");
+        let by_beam = judged(ahead, level, MIDNIGHT);
+        assert_eq!((by_beam.plants_unheld, by_beam.plants_beamed, by_beam.beamed, by_beam.darker), (1, 1, 1, 0));
+        let darker = judged(ahead, level - 0.1, MIDNIGHT);
+        assert_eq!((darker.darker, darker.darker_plants_beamed), (1, 1), "darker than the beam");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// The crown that first made a frame unreadable (B-X5YOHU53PHIWSSTY): 187 m off on the ground, under the measured
+    /// view distance of 128 m, two chunks past it one way.
+    #[test]
+    fn a_crown_187_m_off_is_judged_under_the_measured_view() {
+        let (mut replica, pool, worker) = settled_wall_chunk(&[], None);
+        sees_from(&mut replica, ORIGIN, 128 / crate::world::coords::CHUNK_EDGE_METRES);
+        let drawn = drawn_from(&replica, [8, 10, 8]);
+        let mut storage = light_check(4);
+        let mut check = laid(&mut storage, 4);
+        let crown = |level: f32| plant_pixel(&drawn.eye, [289.0, 60.5, 255.9], level);
+        let [x, _, z] = crown(15.0).seen;
+        assert!((x.hypot(z) - 187.0).abs() < 0.1, "{} m off", x.hypot(z));
+        let noon = SkyLevels { level: 15, floor: 4 };
+        let mut judged = |level: f32| {
+            let out = replica.check_light(&mut check, &drawn, &[crown(level)], noon, CURVE).expect("a pixel it reads");
+            (out.judged, out.plants_unheld, out.outside, out.darker_plants)
+        };
+        assert_eq!(judged(15.0), (1, 1, 0, 0));
+        assert_eq!(judged(14.9), (1, 1, 0, 1), "darker than the open sky");
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// Near by, a plant is judged by the sim's light at its own point and by the beam walked there, whatever figure was
+    /// drawn behind it: one a broken flashlight leaves dark fails, and one behind a wall is asked nothing.
+    #[test]
+    fn a_plant_in_a_beam_is_judged_at_its_own_point() {
+        let beamed = beam_carrier(4, VoxelPos::new(5, 5, 2), [0.0; 3], 0);
+        let (replica, pool, worker) = settled_wall_chunk(&[beamed], None);
+        let drawn = drawn_from(&replica, [8, 10, 8]);
+        let mut storage = light_check(4);
+        let mut check = laid(&mut storage, 4);
+        let mut judged = |sample| judged_at_midnight(&replica, &mut check, &drawn, &[sample]).expect("a pixel");
+
+        let open = [7.5, 7.5, 10.5];
+        let beam = beams(&replica)[0].pose.beam;
+        let there = crate::actors::position::MorkPosition::of_voxel_centre([7, 7, 10]);
+        let level = f32::from(beam.light_at(beam.point(&there), |_| false));
+        assert!(level > 0.0, "the point is in the beam");
+        let lit = judged(plant_pixel(&drawn.eye, open, level));
+        assert_eq!((lit.judged, lit.plants, lit.plants_beamed, lit.plants_unheld, lit.actors), (1, 1, 1, 0, 0));
+        assert_eq!(lit.darker, 0);
+        let broken = plant_pixel(&drawn.eye, open, 0.0);
+        let dark = judged(broken);
+        assert_eq!((dark.darker, dark.darker_plants, dark.darker_plants_beamed), (1, 1, 1));
+        for (actor_row, actor_bone) in [(0, 0), (7, 3)] {
+            assert_eq!(judged(MorkLightSample { actor_row, actor_bone, ..broken }), judged(broken));
+        }
+        assert_eq!(judged(plant_pixel(&drawn.eye, [5.5, 8.5, 7.5], 0.0)).darker, 0, "behind the wall");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A chunk kept past the view distance is asked for its light like any other, a lamp's in it too; one missing within
+    /// the view distance is a fault, a plant's pixel or not.
+    #[test]
+    fn a_plant_is_judged_by_what_is_held_and_never_excused_within_the_view() {
+        let lamp = VoxelPos::new(8, 5, 8);
+        let (mut replica, pool, worker) = settled_wall_chunk(&[], Some(lamp));
+        let mut storage = light_check(4);
+        let mut check = laid(&mut storage, 4);
+
+        sees_from(&mut replica, ChunkPos::new(3, 0, 0), 1);
+        assert!(!replica.within.expect("seen from there").holds(ORIGIN), "kept, though past the view distance");
+        let drawn = drawn_from(&replica, [40, 10, 8]);
+        let over = [8.5, 7.5, 8.5];
+        let dark = judged_at_midnight(&replica, &mut check, &drawn, &[plant_pixel(&drawn.eye, over, 0.0)]).expect("ok");
+        assert_eq!((dark.judged, dark.plants, dark.plants_unheld, dark.outside, dark.darker), (1, 1, 0, 0, 1));
+        assert!(dark.worst > 5.0, "the lamp's light is asked of it: {}", dark.worst);
+        let lit =
+            judged_at_midnight(&replica, &mut check, &drawn, &[plant_pixel(&drawn.eye, over, dark.worst)]).expect("ok");
+        assert_eq!((lit.plants, lit.darker), (1, 0));
+
+        sees_from(&mut replica, ORIGIN, 1);
+        let drawn = drawn_from(&replica, [8, 10, 8]);
+        let missing = plant_pixel(&drawn.eye, [24.5, 8.5, 8.5], 15.0);
+        let missed = judged_at_midnight(&replica, &mut check, &drawn, &[missing]).expect("ok");
+        assert_eq!((missed.outside, missed.judged, missed.plants_unheld), (1, 0, 0));
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A chunk within the view distance that the server refused as far from the player is no missing chunk, and no land
+    /// past the view either: a plant's pixel in it is held to what is known without the chunk and counted by itself.
+    /// Terrain's there is a fault still, as is a plant's in a chunk refused for another reason or one not answered yet.
+    #[test]
+    fn a_plant_in_a_chunk_refused_as_far_is_held_to_the_open_sky_and_counted_by_itself() {
+        let (mut replica, pool, worker) = settled_wall_chunk(&[], None);
+        sees_from(&mut replica, ORIGIN, 1);
+        let beside = ChunkPos::new(1, 0, 0);
+        replica.want(beside).expect("room");
+        let mut storage = light_check(4);
+        let mut check = laid(&mut storage, 4);
+        let noon = SkyLevels { level: 15, floor: 4 };
+        let mut judged = |replica: &Replica, plant: bool, level: f32| {
+            let drawn = drawn_from(replica, [8, 10, 8]);
+            let at = [24.5, 8.5, 8.5];
+            let sample = if plant { plant_pixel(&drawn.eye, at, level) } else { pixel_at(&drawn.eye, at, level) };
+            let out = replica.check_light(&mut check, &drawn, &[sample], noon, CURVE).expect("a pixel it reads");
+            assert_eq!(out.settled, 1);
+            assert_eq!(out.plants_unheld, 0, "it is no land past the view");
+            (out.plants_refused, out.judged, out.outside, out.darker_plants)
+        };
+        let settled = |replica: &mut Replica, reason: Option<Refusal>| {
+            if let Some(reason) = reason {
+                replica.on_event(Event::Refused { pos: beside, reason });
+            }
+            advance_until(replica, "the refusal is answered", Replica::settled);
+        };
+
+        settled(&mut replica, None);
+        assert_eq!(judged(&replica, true, 15.0), (0, 0, 1, 0), "not answered yet");
+        settled(&mut replica, Some(Refusal::FarFromPlayer));
+        assert_eq!(judged(&replica, true, 15.0), (1, 1, 0, 0));
+        assert_eq!(judged(&replica, true, 14.9), (1, 1, 0, 1), "darker than the open sky");
+        assert_eq!(judged(&replica, false, 15.0), (0, 0, 1, 0), "terrain is drawn of held chunks alone");
+        settled(&mut replica, Some(Refusal::TooManyFollowed));
+        assert_eq!(judged(&replica, true, 15.0), (0, 0, 1, 0), "the client goes without it for good");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// How far out a pixel is read is counted from the eye's chunk, which is a chunk from the centre the replica follows
+    /// while a border is crossed: a plant's to two chunks past the view distance and at any height, terrain's to one.
+    #[test]
+    fn a_plant_s_pixel_reaches_two_chunks_past_the_view_from_the_eye_s_chunk() {
+        let (mut replica, pool, worker) = settled_wall_chunk(&[], None);
+        sees_from(&mut replica, ORIGIN, 1);
+        let mut storage = light_check(4);
+        let mut check = laid(&mut storage, 4);
+        let middle = |chunk: i32| f64::from(chunk * 16 + 8) + 0.5;
+        for (eye, toward) in [(0, 1), (1, 1), (-1, -1)] {
+            let drawn = drawn_from(&replica, [eye * 16 + 8, 10, 8]);
+            let mut at = |past: i32, up: i32, plant: bool| {
+                let point = [middle(eye + toward * (1 + past)), middle(up), 8.5];
+                let sample = if plant { plant_pixel(&drawn.eye, point, 0.0) } else { pixel_at(&drawn.eye, point, 0.0) };
+                judged_at_midnight(&replica, &mut check, &drawn, &[sample]).map(|out| (out.plants_unheld, out.outside))
+            };
+            assert_eq!(at(2, 0, true), Ok((1, 0)), "a crown over the chunk past the last column");
+            assert_eq!(at(2, 3, true), Ok((1, 0)), "at any height");
+            assert_eq!(at(3, 0, true), Err(BadSamples));
+            assert_eq!(at(1, 0, false), Ok((0, 1)), "terrain is drawn of held chunks alone");
+            assert_eq!(at(2, 0, false), Err(BadSamples));
+        }
 
         pool.stop();
         worker.join().expect("the worker ends");
@@ -6350,10 +7723,24 @@ pub(crate) mod tests {
             |samples: &[MorkLightSample]| judged_at_midnight(&replica, &mut roomy, &drawn, samples) == Err(BadSamples);
         assert!(refused(&[MorkLightSample { brightness: 1.5, ..good }]));
         assert!(refused(&[MorkLightSample { brightness: -0.1, ..good }]));
-        assert!(refused(&[MorkLightSample { brightness: ACTOR_SAMPLE + 1.5, ..good }]));
-        assert!(!refused(&[MorkLightSample { brightness: ACTOR_SAMPLE + 0.5, ..good }]), "an actor's surface");
-        assert!(refused(&[MorkLightSample { brightness: COARSE_SAMPLE + 1.5, ..good }]));
-        assert!(!refused(&[MorkLightSample { brightness: COARSE_SAMPLE + 0.5, ..good }]), "a coarse face");
+        for surface in
+            [0, ACTOR_SAMPLE, COARSE_SAMPLE, SLOPE_SAMPLE, SLANT_SAMPLE, SLANT_SAMPLE + 6, PLANT_SAMPLE, TRIM_SAMPLE]
+        {
+            assert!(refused(&[MorkLightSample { surface, brightness: 1.5, ..good }]), "{surface}");
+            // Trim tells the way it faces where an actor tells its row and bone.
+            let facing = if surface == TRIM_SAMPLE { [TRIM_FACING, 2 * TRIM_FACING] } else { [0; 2] };
+            let sample = MorkLightSample { surface, actor_row: facing[0], actor_bone: facing[1], ..good };
+            assert!(!refused(&[sample]), "{surface}");
+        }
+        for [actor_row, actor_bone] in [[0, 0], [2 * TRIM_FACING, 4 * TRIM_FACING], [u32::MAX; 2]] {
+            let sample = MorkLightSample { surface: TRIM_SAMPLE, actor_row, actor_bone, ..good };
+            assert!(refused(&[sample]), "[{actor_row}, {actor_bone}] is no direction");
+        }
+        for surface in
+            [1, 3, SLANT_SAMPLE + 1, SLANT_SAMPLE + 7, PLANT_SAMPLE + 1, TRIM_SAMPLE + 1, TRIM_SAMPLE + 2, u32::MAX]
+        {
+            assert!(refused(&[MorkLightSample { surface, ..good }]), "{surface} is no stage's mark");
+        }
         assert!(refused(&[MorkLightSample { brightness: f32::NAN, ..good }]));
         assert!(refused(&[MorkLightSample { seen: [f32::INFINITY, 0.0, 0.0], ..good }]));
         assert!(!refused(&[good]));
@@ -6594,6 +7981,182 @@ pub(crate) mod tests {
 
         pool.stop();
         worker.join().expect("the worker ends");
+    }
+
+    /// Two others' boxes hold every job there is while a long queue of meshes waits. The own box, asked for only once
+    /// one of them is done, comes within a few turns all the same.
+    #[test]
+    fn the_own_beams_box_comes_soon_though_others_were_asked_for_first_and_many_meshes_wait() {
+        clock::start();
+        // No worker: the test takes the jobs. The meshes are none of the replica's, and go nowhere.
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        for _ in 0..500 {
+            assert!(pool.submit(Task::Mesh(0)));
+        }
+        let far = VoxelPos::new(100, 20, -100);
+        let beamers = [1, 2, 3].map(|id| beam_carrier(id, far, [0.0; 3], 0));
+        replica.light_own(3);
+        frame(&mut replica, &beamers[..2]);
+        replica.advance();
+        let asked: Vec<_> = replica.lights.cones.iter().flatten().map(|out| out.light).collect();
+        assert_eq!(asked, [0, 1], "every job there is");
+        frame(&mut replica, &beamers);
+        replica.advance();
+        let mut taken = Vec::new();
+        crate::workers::by_hand(|work| {
+            while !beams(&replica).iter().any(|view| view.id == 3) {
+                let task = pool.take_for_test().expect("work waits");
+                taken.push(task);
+                assert!(taken.len() <= 5, "{taken:?}");
+                if !matches!(task, Task::Mesh(_)) {
+                    work(pool, &replica.shared.inbox, task);
+                }
+                replica.advance();
+            }
+        });
+    }
+
+    /// Past the own, the boxes are asked for by turns, so that a beam always due keeps none waiting.
+    #[test]
+    fn the_beam_whose_box_was_asked_for_longest_ago_goes_first() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let far = VoxelPos::new(100, 20, -100);
+        let told = |replica: &mut Replica, step: i32| {
+            let at = VoxelPos::new(far.x + step, far.y, far.z);
+            frame(replica, &[1, 2, 3, 4].map(|id| beam_carrier(id, at, [0.0; 3], 0)));
+            replica.advance();
+            replica.lights.cones.map(|out| out.expect("both jobs are out").light)
+        };
+        crate::workers::by_hand(|work| {
+            let mut asked = Vec::new();
+            for step in 0..4 {
+                asked.push(told(&mut replica, step));
+                while let Some(task) = pool.take_for_test() {
+                    work(pool, &replica.shared.inbox, task);
+                }
+            }
+            assert_eq!(asked, [[0, 1], [2, 3], [0, 1], [2, 3]]);
+        });
+    }
+
+    /// Lights switched on and off by turns, each new when it is asked for, keep out neither a beam that has
+    /// been due longer nor one another.
+    #[test]
+    fn beams_just_switched_on_wait_behind_one_already_due() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let far = VoxelPos::new(100, 20, -100);
+        crate::workers::by_hand(|work| {
+            let mut asked = Vec::new();
+            for step in 0..4 {
+                let at = VoxelPos::new(far.x + step, far.y, far.z);
+                // The one always due has the last slot, which no tie favours.
+                let told = [1, 2, 3, 4, 5].map(|id| {
+                    let actor = beam_carrier(id, at, [0.0; 3], 0);
+                    let lit = id == 5 || (id <= 2) == (step % 2 == 0);
+                    if lit { actor } else { LitActor { beam: None, ..actor } }
+                });
+                frame(&mut replica, &told);
+                replica.advance();
+                asked.push(replica.lights.cones.map(|out| out.expect("both jobs are out").light));
+                while let Some(task) = pool.take_for_test() {
+                    work(pool, &replica.shared.inbox, task);
+                }
+            }
+            assert_eq!(asked, [[0, 1], [4, 2], [4, 0], [4, 2]]);
+        });
+    }
+
+    /// Beams told by hand, on a pool without workers, at times the test gives in ms.
+    struct BeamsByTheMs {
+        replica: Replica,
+        pool: &'static Pool,
+    }
+
+    const NONE: [u8; 0] = [];
+
+    impl BeamsByTheMs {
+        fn new() -> Self {
+            clock::start();
+            let (replica, pool) = replica_and_pool(&SPEC);
+            Self { replica, pool }
+        }
+
+        /// The slots boxes are out for once beams `ids` are told, `step` voxels on, and a pump runs at `ms`.
+        fn asked(&mut self, ids: std::ops::RangeInclusive<u16>, step: i32, ms: u64) -> Vec<u8> {
+            let at = VoxelPos::new(100 + step, 20, -100);
+            self.replica.light_told(ids.map(|id| beam_carrier(id, at, [0.0; 3], 0)));
+            self.replica.advance_at(ms * 1_000_000);
+            self.replica.lights.cones.iter().flatten().map(|out| out.light).collect()
+        }
+
+        /// Much ordinary work, none of it the replica's.
+        fn queue_meshes(&self) {
+            for _ in 0..beams::MUCH_WAITS {
+                assert!(self.pool.submit(Task::Mesh(0)));
+            }
+        }
+
+        /// Does all that is queued but the meshes, which go nowhere.
+        fn work_off(&mut self) {
+            crate::workers::by_hand(|work| {
+                while let Some(task) = self.pool.take_for_test() {
+                    if !matches!(task, Task::Mesh(_)) {
+                        work(self.pool, &self.replica.shared.inbox, task);
+                    }
+                }
+            });
+        }
+    }
+
+    /// While much waits, another's drawn beam is asked for a quarter of a second after its last box and no sooner;
+    /// the own at once, and a light's first box. With nothing waiting all are at once.
+    #[test]
+    fn anothers_beam_waits_a_quarter_second_for_its_next_box_only_while_much_work_waits() {
+        let mut beams = BeamsByTheMs::new();
+        beams.replica.light_own(1);
+        assert_eq!(beams.asked(1..=2, 0, 1000), [0, 1], "each its first");
+        beams.work_off();
+        assert_eq!(beams.asked(1..=2, 0, 1001), NONE, "both drawn");
+
+        beams.queue_meshes();
+        assert_eq!(beams.asked(1..=2, 1, 1249), [0], "the own alone");
+        assert_eq!(beams.asked(1..=2, 1, 1250), [0, 1]);
+        beams.work_off();
+        assert_eq!(beams.asked(1..=2, 1, 1251), NONE);
+
+        assert_eq!(beams.asked(1..=2, 2, 1252), [0, 1], "nothing waits");
+        beams.work_off();
+        assert_eq!(beams.asked(1..=2, 2, 1253), NONE);
+
+        beams.queue_meshes();
+        assert_eq!(beams.asked(1..=3, 2, 1254), [2], "a light just switched on");
+    }
+
+    /// A beam held back is as old as it was: it comes a quarter of a second after its last box, and before one whose
+    /// last is later.
+    #[test]
+    fn a_beam_held_back_keeps_its_place() {
+        let mut beams = BeamsByTheMs::new();
+        assert_eq!(beams.asked(1..=3, 0, 1000), [0, 1]);
+        beams.work_off();
+        assert_eq!(beams.asked(1..=3, 0, 1010), [2]);
+        beams.work_off();
+        beams.queue_meshes();
+        assert_eq!(beams.asked(1..=3, 1, 1249), NONE);
+        assert_eq!(beams.asked(1..=3, 1, 1250), [0, 1]);
+        beams.work_off();
+        beams.queue_meshes();
+        assert_eq!(beams.asked(1..=3, 1, 1259), NONE);
+        assert_eq!(beams.asked(1..=3, 1, 1260), [2]);
+        beams.work_off();
+        beams.queue_meshes();
+        assert_eq!(beams.asked(1..=3, 2, 1300), NONE, "all three due and held back");
+        assert_eq!(beams.asked(1..=3, 2, 1500), [0, 1]);
+        beams.work_off();
+        beams.queue_meshes();
+        assert_eq!(beams.asked(1..=3, 3, 1800), [2, 0], "all three may go, the longest without a new box first");
     }
 
     /// What a cone job's box is given of the chunks and columns it meets: a chunk
@@ -7570,7 +9133,7 @@ pub(crate) mod tests {
         resident.state.version = 12;
 
         let mut predictor = Predictor::new();
-        predictor.begin_world(8);
+        predictor.begin_world(8, &MorkBlockTable::default());
         let build =
             Build::Place { at: VoxelPos::new(1, 2, 3), block: 2, look: Look::along([0.0, -1.0, 0.0]).expect("unit") };
         predictor.record(Sent { seq: 1, stamp: 1, input: crate::movement::MoveInput::default(), build: Some(build) });
@@ -9381,6 +10944,9 @@ pub(crate) mod tests {
     #[test]
     fn another_players_edit_into_a_predicted_chunk_rebuilds_shown_slot_over_new_resident() {
         let spec = MorkSessionSpec {
+            squares: 0,
+            square_buildings: 0,
+            square_doors: 0,
             resident_chunks: 4,
             spare_slots: 2,
             actors: 0,
@@ -9453,6 +11019,208 @@ pub(crate) mod tests {
         worker.join().expect("worker stops");
     }
 
+    /// `Replica::chunk_ground` returns `None` on non-faceted worlds, `Some(&ChunkGround)` for a
+    /// resident chunk on a faceted world (reflecting edits), and `None` once `begin_end` runs.
+    #[allow(unsafe_code)]
+    #[test]
+    fn replica_chunk_ground_returns_ground_only_on_faceted_worlds() {
+        use crate::movement::facets::Mark;
+        use std::sync::Arc;
+
+        let spec = MorkSessionSpec {
+            squares: 0,
+            square_buildings: 0,
+            square_doors: 0,
+            resident_chunks: 2,
+            spare_slots: 1,
+            actors: 0,
+            remote_actors: 0,
+            columns: 9,
+            mesh_pages: 32,
+            predicted_builds: 0,
+            predicted_slots: 0,
+        };
+        // Non-faceted world always returns None even when ORIGIN is resident.
+        let (mut plain, plain_pool) = replica_and_pool(&spec);
+        let plain_worker = crate::workers::spawn(0, plain_pool, &plain.shared.inbox);
+        let plain_blocks = generated_at_origin();
+        let plain_state =
+            ChunkState { version: 0, hash: crate::world::codec::chunk_hash(plain_blocks.iter().copied()) };
+        plain.want(ORIGIN).expect("fits");
+        plain.on_event(Event::ChunkState { pos: ORIGIN, state: plain_state, parcel: None });
+        advance_until(&mut plain, "plain resident", |r| r.chunk(ORIGIN).is_some());
+        assert!(plain.chunk_ground(ORIGIN).is_none(), "non-faceted world returns None");
+        plain_pool.stop();
+        plain_worker.join().expect("plain worker stops");
+
+        // Faceted world exposes resident slot's ChunkGround, reflects edits, and hides it on begin_end.
+        let world = crate::content::tests_support::base_shared();
+        let table = world.table();
+        let mut wg = world.worldgen();
+        wg.faceted = 1;
+        let map = Arc::new(world.map().expect("base map"));
+        let spec = spec.with_squares_of(Some(&map));
+        let size = footprint(&spec).expect("accepted");
+        let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("layout");
+        // SAFETY: Non-zero aligned layout; leaked intentionally for the duration of the unit test
+        // alongside the static-lifetime `Shared`/`Pool` handles, matching sibling replica tests.
+        let block = unsafe { alloc_zeroed(memory) };
+        // SAFETY: `block` holds `size` zeroed bytes aligned to `BLOCK_ALIGNMENT`.
+        let session = unsafe { Session::init(block, size, &spec, &table, &wg) }.expect("fits");
+        // SAFETY: `session` was initialised above and lives for the duration of the test.
+        let api = unsafe { ApiSide::new(session) };
+        let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
+        // SAFETY: `session` is initialised and remains pinned at `block` while `pool` is attached.
+        pool.attach(unsafe { session.as_ref() });
+        let edits_shown = Box::leak(Box::new(Histogram::default()));
+        let welcomed = Welcomed { terrain_seed: 1, ramp_cap: 0 };
+        let mut replica =
+            Replica::new(shared, pool, api, welcomed, &spec, base_pump(), edits_shown, ShadeMode::Workers);
+        replica.attach_map(map, std::sync::Arc::default());
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+
+        assert!(replica.chunk_ground(ORIGIN).is_none(), "not held yet");
+        let mut blocks = crate::world::chunk::air();
+        let wall_pos = VoxelPos::new(4, 4, 4);
+        let wall = Voxel::new(wg.slab, crate::world::voxel::RampMode::Off).expect("fits");
+        blocks[wall_pos.index()] = wall;
+        let mut encoded = Vec::new();
+        crate::world::codec::encode(&blocks, &mut encoded);
+        let parcel = replica.shared.inbox.put(&encoded).expect("parcel");
+        let state = ChunkState { version: 1, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+        replica.look_from(ORIGIN, MorkViewDistance::cube(0)).expect("fits");
+        replica.want(ORIGIN).expect("fits");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+        advance_until(&mut replica, "faceted resident", |r| r.chunk(ORIGIN).is_some());
+
+        let ground = replica.chunk_ground(ORIGIN).expect("faceted resident exposes ChunkGround");
+        assert_eq!(ground.mark([4, 4, 4]), Some(Mark::Whole));
+        assert_eq!(ground.mark([0, 0, 0]), None);
+
+        replica.begin_end();
+        assert!(replica.chunk_ground(ORIGIN).is_none(), "ending replica returns None");
+        assert!(replica.drawn_chunk_ground(ORIGIN).is_none(), "ending replica drawn_chunk_ground returns None");
+        pool.stop();
+        worker.join().expect("faceted worker stops");
+    }
+
+    /// `Replica::drawn_chunk_ground` serves the ready shown overlay slot's `ChunkGround` once its
+    /// mesh is drawn (so a predicted floor dug a moment ago takes effect immediately under remote
+    /// actors' drawn feet), while `chunk_ground` keeps the authoritative resident slot, and reverts
+    /// once the overlay is released.
+    #[allow(unsafe_code)]
+    #[test]
+    fn replica_drawn_chunk_ground_reflects_drawn_shown_overlay_and_reverts() {
+        use crate::movement::facets::Mark;
+        use crate::session::OverlayVoxel;
+        use std::sync::Arc;
+
+        clock::start();
+        let spec = MorkSessionSpec {
+            squares: 0,
+            square_buildings: 0,
+            square_doors: 0,
+            resident_chunks: 2,
+            spare_slots: 2,
+            actors: 0,
+            remote_actors: 0,
+            columns: 9,
+            mesh_pages: 64,
+            predicted_builds: 2,
+            predicted_slots: 2,
+        };
+        let world = crate::content::tests_support::base_shared();
+        let table = world.table();
+        let mut wg = world.worldgen();
+        wg.faceted = 1;
+        let map = Arc::new(world.map().expect("base map"));
+        let spec = spec.with_squares_of(Some(&map));
+        let size = footprint(&spec).expect("accepted");
+        let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("layout");
+        // SAFETY: Non-zero aligned layout; leaked intentionally for the duration of the unit test
+        // alongside the static-lifetime `Shared`/`Pool` handles, matching sibling replica tests.
+        let block = unsafe { alloc_zeroed(memory) };
+        // SAFETY: `block` holds `size` zeroed bytes aligned to `BLOCK_ALIGNMENT`.
+        let session = unsafe { Session::init(block, size, &spec, &table, &wg) }.expect("fits");
+        // SAFETY: `session` was initialised above and lives for the duration of the test.
+        let api = unsafe { ApiSide::new(session) };
+        let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
+        // SAFETY: `session` is initialised and remains pinned at `block` while `pool` is attached.
+        pool.attach(unsafe { session.as_ref() });
+        let edits_shown = Box::leak(Box::new(Histogram::default()));
+        let welcomed = Welcomed { terrain_seed: 1, ramp_cap: 0 };
+        let mut replica =
+            Replica::new(shared, pool, api, welcomed, &spec, base_pump(), edits_shown, ShadeMode::Workers);
+        replica.attach_map(map, std::sync::Arc::default());
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+
+        let mut blocks = crate::world::chunk::air();
+        let floor_pos = VoxelPos::new(4, 4, 4);
+        blocks[floor_pos.index()] = Voxel::new(wg.slab, crate::world::voxel::RampMode::Off).expect("fits");
+        let mut encoded = Vec::new();
+        crate::world::codec::encode(&blocks, &mut encoded);
+        let parcel = replica.shared.inbox.put(&encoded).expect("parcel");
+        let state = ChunkState { version: 1, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+        replica.look_from(ORIGIN, MorkViewDistance::cube(0)).expect("fits");
+        replica.want(ORIGIN).expect("fits");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                let col = ColumnPos::new(cx, cz);
+                if replica.column_index(col).is_some() {
+                    let heights = [SEEDED; AREA];
+                    let mut bytes = Vec::new();
+                    encode_heights(&heights, &mut bytes);
+                    let p = replica.shared.inbox.put(&bytes).expect("column buffer");
+                    replica.on_event(Event::ColumnState {
+                        column: col,
+                        state: ColumnState { version: 0, hash: heights_hash(&heights) },
+                        parcel: Some(p),
+                    });
+                }
+            }
+        }
+        advance_until(&mut replica, "resident meshed", |r| r.mesh_version(ORIGIN) == Some(1));
+        assert_eq!(replica.chunk_ground(ORIGIN).expect("resident").mark([4, 4, 4]), Some(Mark::Whole));
+        assert_eq!(replica.drawn_chunk_ground(ORIGIN).expect("drawn").mark([4, 4, 4]), Some(Mark::Whole));
+
+        // Predict digging the floor voxel: once the shown mesh is drawn, `drawn_chunk_ground`
+        // reflects `Mark::Nothing` while authoritative `chunk_ground` stays `Mark::Whole`.
+        let dug = OverlayVoxel {
+            index: u16::try_from(floor_pos.index()).expect("index"),
+            voxel: Voxel::new(AIR, crate::world::voxel::RampMode::Off).expect("dug air"),
+        };
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[dug], 0);
+        replica.finish_overlay_sync();
+        advance_until(&mut replica, "shown mesh drawn", |r| r.drawn_checks().shown_meshes_drawn >= 1);
+
+        assert_eq!(
+            replica.chunk_ground(ORIGIN).expect("resident").mark([4, 4, 4]),
+            Some(Mark::Whole),
+            "authoritative resident ground stays untouched",
+        );
+        assert_eq!(
+            replica.drawn_chunk_ground(ORIGIN).expect("drawn").mark([4, 4, 4]),
+            Some(Mark::Nothing),
+            "drawn_chunk_ground reflects the predicted dug floor at once",
+        );
+
+        // Clearing the overlay reverts `drawn_chunk_ground` once the resident mesh is redrawn.
+        replica.begin_overlay_sync();
+        replica.clear_unwritten_overlays(|_, _| false);
+        replica.finish_overlay_sync();
+        advance_until(&mut replica, "shown slot released", |r| r.shown_slots_in_use() == 0);
+        assert_eq!(
+            replica.drawn_chunk_ground(ORIGIN).expect("reverted").mark([4, 4, 4]),
+            Some(Mark::Whole),
+            "drawn_chunk_ground reverts to resident once shown slot releases",
+        );
+
+        pool.stop();
+        worker.join().expect("worker stops");
+    }
+
     #[allow(unsafe_code)]
     fn replica_and_pool_with_shade(
         spec: &MorkSessionSpec,
@@ -9501,8 +11269,9 @@ pub(crate) mod tests {
         (replica, pool, worker)
     }
 
-    /// Installs a chunk with flat stone floor at `y <= 4` and a stone wall at `x = 5, z = 6, y = 5..=8`.
-    fn install_wall_chunk(replica: &mut Replica) {
+    /// The voxels of `install_wall_chunk`'s chunk: a flat stone floor at `y <= 4` and a stone wall at
+    /// `x = 5, z = 6, y = 5..=8`.
+    fn wall_chunk_blocks() -> Box<[Voxel; VOLUME]> {
         let stone = bare(crate::content::tests_support::test_block("stone"));
         let mut blocks = crate::world::chunk::air();
         for x in 0..16 {
@@ -9515,6 +11284,12 @@ pub(crate) mod tests {
         for y in 5..=8 {
             blocks[local_index(5, y, 6)] = stone;
         }
+        blocks
+    }
+
+    /// Installs `wall_chunk_blocks` at the origin.
+    fn install_wall_chunk(replica: &mut Replica) {
+        let blocks = wall_chunk_blocks();
         let mut bytes = Vec::new();
         crate::world::codec::encode(&blocks, &mut bytes);
         let state = ChunkState { version: 0, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
@@ -10214,5 +11989,375 @@ pub(crate) mod tests {
             replica.tables.lights[other as usize].shade.published.is_none(),
             "shutdown does not publish waiting job"
         );
+    }
+
+    /// What the tests of shading on faceted ground hold.
+    const FACETED_SHADE: crate::session::ShadeSizing = crate::session::ShadeSizing { actors: 4, max_bones: 8 };
+
+    /// A replica on the faceted ground of `map` that holds `blocks` at the origin, meshed and settled.
+    #[allow(unsafe_code)]
+    fn faceted_origin(
+        table: &MorkBlockTable,
+        wg: &crate::world::worldgen::MorkWorldgen,
+        map: &std::sync::Arc<crate::world::map::Map>,
+        shade_mode: ShadeMode,
+        blocks: &Blocks,
+    ) -> (Replica, &'static Pool, std::thread::JoinHandle<()>) {
+        let spec = MorkSessionSpec { mesh_pages: 64, ..SPEC }.with_squares_of(Some(map));
+        let size = crate::session::footprint_with_shade(&spec, FACETED_SHADE).expect("accepted");
+        let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("layout");
+        // SAFETY: non-zero aligned layout leaked for the unit test alongside static handles.
+        let block = unsafe { alloc_zeroed(memory) };
+        // SAFETY: `block` holds `size` zeroed bytes aligned to `BLOCK_ALIGNMENT`.
+        let session = unsafe { Session::init_with_shade(block, size, &spec, FACETED_SHADE, table, wg) }.expect("fits");
+        // SAFETY: `session` was initialised above and lives for the test.
+        let api = unsafe { ApiSide::new(session) };
+        let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
+        // SAFETY: `session` stays pinned at `block` while `pool` is attached.
+        pool.attach(unsafe { session.as_ref() });
+        let edits_shown = Box::leak(Box::new(Histogram::default()));
+        let welcomed = Welcomed { terrain_seed: 1, ramp_cap: 0 };
+        let mut replica = Replica::new(shared, pool, api, welcomed, &spec, base_pump(), edits_shown, shade_mode);
+        replica.attach_map(std::sync::Arc::clone(map), std::sync::Arc::default());
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+
+        let mut encoded = Vec::new();
+        crate::world::codec::encode(blocks, &mut encoded);
+        let parcel = replica.shared.inbox.put(&encoded).expect("parcel");
+        let state = ChunkState { version: 1, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+        replica.look_from(ORIGIN, MorkViewDistance::cube(0)).expect("fits");
+        replica.want(ORIGIN).expect("fits");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                let col = ColumnPos::new(cx, cz);
+                if replica.column_index(col).is_some() {
+                    let heights = [SEEDED; AREA];
+                    let mut bytes = Vec::new();
+                    encode_heights(&heights, &mut bytes);
+                    let p = replica.shared.inbox.put(&bytes).expect("column buffer");
+                    replica.on_event(Event::ColumnState {
+                        column: col,
+                        state: ColumnState { version: 0, hash: heights_hash(&heights) },
+                        parcel: Some(p),
+                    });
+                }
+            }
+        }
+        advance_until(&mut replica, "faceted origin meshed", |r| r.mesh_version(ORIGIN) == Some(1) && r.settled());
+        (replica, pool, worker)
+    }
+
+    /// A snapshot is shaded with a foot on a slant, lit over its slope; then the slant is made a cube under that foot
+    /// and the shade is asked again of the snapshot as it was, no pose having changed: the foot is dark, and a limb past
+    /// it that the walk reaches clear of the voxel stays lit. In step and by workers.
+    #[test]
+    fn a_foot_on_a_slant_goes_dark_when_the_slant_is_made_a_cube() {
+        use crate::actors::position::MorkPosition;
+        use crate::actors::table::MorkActorHandle;
+        use crate::world::block::Facing;
+        use crate::world::cone::{MorkBounds, ShadeActorPose};
+
+        clock::start();
+        let world = crate::content::tests_support::base_shared();
+        let (table, [slant, ..]) = crate::content::tests_support::with_shapes(world.table());
+        let mut wg = world.worldgen();
+        wg.faceted = 1;
+        let map = std::sync::Arc::new(world.map().expect("base map"));
+        // The lamp is at [8.5, 8.5, 4.5] and looks along z. The slant rises away from it.
+        let foot = VoxelPos::new(8, 7, 10);
+        let mut blocks = crate::world::chunk::air();
+        blocks[foot.index()] =
+            Voxel::new(slant, RampMode::Faced(Facing::of_turns(0).expect("a quarter"))).expect("a word");
+        let carrier = beam_carrier(3, VoxelPos::new(8, 5, 4), [0.0; 3], 0);
+
+        let cam = MorkPosition { chunk: [0; 3], offset: [0.0; 3] };
+        let mut middles = [[f32::NAN; 3]; 8];
+        // Voxels by half metres: just over the slope, and over the voxel.
+        middles[0] = [4.25, 3.9, 5.2];
+        middles[1] = [4.25, 4.4, 5.2];
+        let limbs = |bounds| [ShadeActorPose { handle: MorkActorHandle { slot: 0, generation: 1 }, bounds, bones: 2 }];
+        let actors = limbs(MorkBounds { low: [4.0, 3.8, 5.0], high: [4.5, 4.6, 5.4] });
+
+        for mode in [ShadeMode::InStep, ShadeMode::Workers] {
+            let (mut replica, pool, worker) = faceted_origin(&table, &wg, &map, mode, &blocks);
+            frame(&mut replica, &[carrier]);
+            advance_until(&mut replica, "the beam's box", |r| !beams(r).is_empty() && r.settled());
+            replica.update_shade_poses_test(1, cam, &actors, &middles);
+            // Whether the shade of the box as it is now says the foot and the limb over it lit.
+            let lit = |replica: &mut Replica| {
+                advance_until(replica, "the shade of the newest box", |r| {
+                    let light = &r.tables.lights[0];
+                    r.settled() && light.shade.published.is_some_and(|shade| shade.box_rev == light.beam.box_rev)
+                });
+                let input = ShadePackInput {
+                    camera: &cam,
+                    handles: &actors.map(|actor| actor.handle),
+                    bounds: &actors.map(|actor| actor.bounds),
+                    placements: None,
+                    submitted: &[1],
+                    drawn_pump: 1,
+                };
+                let mut words = [0; 4];
+                replica.pack_shades(&input, &mut words).expect("room");
+                assert_eq!(words[0], 1, "one beam's record");
+                let bits = words[(words[1] & 0x00ff_ffff) as usize];
+                (bits & 1 != 0, bits & 2 != 0)
+            };
+            assert_eq!(lit(&mut replica), (true, true), "{mode:?}: over the slope");
+            let mut now = blocks.clone();
+            let cube = Voxel::new(wg.slab, RampMode::Off).expect("a word");
+            let poses = replica.shade.pose_rev;
+            // Three in turn over the two buffers of a beam, so that each box is also built where another one lay.
+            let turn = [cube, Voxel::default(), blocks[foot.index()]];
+            for (version, voxel) in (2..).zip(turn.into_iter().cycle().take(7)) {
+                let before = replica.tables.lights[0].beam.box_rev;
+                now[foot.index()] = voxel;
+                replica.hear_edit(EditEvent {
+                    pos: ORIGIN,
+                    version,
+                    index: u16::try_from(foot.index()).expect("a voxel index"),
+                    voxel,
+                    hash: crate::world::codec::chunk_hash(now.iter().copied()),
+                });
+                advance_until(&mut replica, "the box after the edit", |r| r.tables.lights[0].beam.box_rev > before);
+                assert_eq!(lit(&mut replica), (voxel != cube, true), "{mode:?}: version {version}");
+            }
+            assert_eq!(replica.shade.pose_rev, poses, "no pose changed");
+            pool.stop();
+            worker.join().expect("the worker ends");
+        }
+    }
+
+    /// Trim that lies on a slant's slope in a beam, its point a hair inside the slant, is held to the beam's light, no
+    /// brighter and no darker: the shader walks to it from off its face. Deeper in the slant the beam does not reach.
+    #[test]
+    fn trim_on_a_slope_in_a_beam_is_held_to_its_light_and_none_inside_the_slant() {
+        clock::start();
+        let world = crate::content::tests_support::base_shared();
+        let (table, [slant, ..]) = crate::content::tests_support::with_shapes(world.table());
+        let mut wg = world.worldgen();
+        wg.faceted = 1;
+        let map = std::sync::Arc::new(world.map().expect("base map"));
+        // The lamp is at [8.5, 8.5, 4.5] and looks along z. The slant rises away from it.
+        let mut blocks = crate::world::chunk::air();
+        blocks[VoxelPos::new(8, 7, 10).index()] =
+            Voxel::new(slant, RampMode::Faced(crate::world::block::Facing::of_turns(0).expect("a quarter")))
+                .expect("a word");
+        let (mut replica, pool, worker) = faceted_origin(&table, &wg, &map, ShadeMode::InStep, &blocks);
+        frame(&mut replica, &[beam_carrier(3, VoxelPos::new(8, 5, 4), [0.0; 3], 0)]);
+        advance_until(&mut replica, "the beam's box", |r| !beams(r).is_empty() && r.settled());
+
+        let drawn = drawn_from(&replica, [8, 10, 8]);
+        let mut storage = light_check(4);
+        let mut check = laid(&mut storage, 4);
+        let beam = beams(&replica)[0].pose.beam;
+        let wrong = [-1.0 / 1024.0, 1.0 / 1024.0, 0.006, 1.0 / 16.0].map(|deep| {
+            let at = [8.5, 7.5 - deep, 10.5];
+            #[allow(clippy::cast_possible_truncation)] // near the frame
+            let level = f32::from(beam.light_at(at.map(|v| v as f32), |_| false));
+            assert!(level > 2.0, "the beam would reach it but for the slant");
+            // It faces up and back along z, as the slope does: a 256th of a voxel out along that is 0.0055 of one down.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // whole, and above nought
+            let actor_bone = 2 * (f64::from(TRIM_FACING) * (1.0 - std::f64::consts::FRAC_1_SQRT_2)).round() as u32;
+            let [lit, dark] = [level, 0.0].map(|level| {
+                let trim = MorkLightSample {
+                    surface: TRIM_SAMPLE,
+                    actor_row: TRIM_FACING,
+                    actor_bone,
+                    ..pixel_at(&drawn.eye, at, level)
+                };
+                let out = judged_at_midnight(&replica, &mut check, &drawn, &[trim]).expect("a pixel");
+                assert_eq!(out.bounded, 1, "judged");
+                (out.brighter, out.darker_trims)
+            });
+            (lit, dark)
+        });
+        let [reached, shut] = [((0, 0), (0, 1)), ((1, 0), (0, 0))];
+        assert_eq!(wrong, [reached, reached, shut, shut], "drawn in the beam's light, and dark");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// On faceted ground, worker shading and in-step shading agree bit-for-bit on a limb inside a
+    /// naturally filled straddling slope voxel (lit) and a limb behind a `Mark::Whole` wall (dark),
+    /// and `Replica::check_light` rebuilds the same faceted box in `light_beams` and still judges
+    /// each bone by the walk to its own middle.
+    #[test]
+    #[allow(unsafe_code, clippy::too_many_lines)]
+    fn faceted_replica_check_light_and_in_step_agree_with_worker_shading() {
+        use crate::actors::position::MorkPosition;
+        use crate::actors::table::MorkActorHandle;
+        use crate::movement::facets::{CELL_VOXELS, ChunkGround, Mark, NODES, NODES_A_SIDE};
+        use crate::session::Outcome;
+        use crate::world::cone::{MorkBounds, ShadeActorPose, shade_words_for};
+        use crate::world::coords::EDGE;
+        use std::sync::Arc;
+
+        clock::start();
+        let world = crate::content::tests_support::base_shared();
+        let table = world.table();
+        let mut wg = world.worldgen();
+        wg.faceted = 1;
+        let map = Arc::new(world.map().expect("base map"));
+
+        // 45-degree natural slope `y_surf(z) = 4.3 + (z - 8)` plus a `Mark::Whole` stone wall at
+        // `x = 5..=7, y = 6..=10, z = 9`. Voxel `[8, 7, 11]` is naturally filled and straddling
+        // over solid earth `[8, 6, 11]`.
+        let mut nodes = [0_i16; NODES];
+        for iy in 0..NODES_A_SIDE {
+            for iz in 0..NODES_A_SIDE {
+                for ix in 0..NODES_A_SIDE {
+                    let wy = i32::try_from(iy * CELL_VOXELS).expect("small");
+                    let wz = i32::try_from(iz * CELL_VOXELS).expect("small");
+                    let d = (4 * 256 + 77 + (wz - 8) * 256 - wy * 256).clamp(i32::from(i16::MIN), i32::from(i16::MAX));
+                    nodes[ix + NODES_A_SIDE * (iz + NODES_A_SIDE * iy)] = i16::try_from(d).expect("clamped");
+                }
+            }
+        }
+        let mut ground = ChunkGround::new(nodes);
+        let mut blocks = crate::world::chunk::air();
+        let natural_rock = bare(wg.rock);
+        for y in 0..EDGE {
+            for z in 0..EDGE {
+                for x in 0..EDGE {
+                    if ground.filled([x, y, z]) {
+                        blocks[local_index(x, y, z)] = natural_rock;
+                    }
+                }
+            }
+        }
+        let wall_vox = Voxel::new(wg.slab, RampMode::Off).expect("wall fits");
+        for y in 6..=10 {
+            for x in 5..=7 {
+                blocks[local_index(x, y, 9)] = wall_vox;
+                ground.set_mark([x, y, 9], Some(Mark::Whole));
+            }
+        }
+        assert!(ground.filled([8, 7, 11]) && !ground.wholly_ground([8, 7, 11]) && ground.wholly_ground([8, 6, 11]));
+
+        let max_bones = FACETED_SHADE.max_bones as usize;
+        let wpr = shade_words_for(max_bones);
+        let carrier = beam_carrier(3, VoxelPos::new(8, 5, 4), [0.0; 3], 0);
+        let make_faceted = |shade_mode: ShadeMode| {
+            let (mut replica, pool, worker) = faceted_origin(&table, &wg, &map, shade_mode, &blocks);
+            let slot = replica.tables.entries[replica.entry_of(ORIGIN).expect("origin")].resident.expect("held").slot;
+            // SAFETY: replica is settled and no job reads `slot` before the beam frame below.
+            unsafe {
+                let writer = replica.api.worker_side(Task::Chunk(slot));
+                crate::world::chunk::store(&blocks, writer.payload_mut(slot));
+                writer.write_ground(slot, ground.clone());
+                writer.finish(Outcome::Built);
+            }
+            replica.api.delivered(Task::Chunk(slot));
+            frame(&mut replica, &[carrier]);
+            advance_until(&mut replica, "faceted beam settled", |r| !beams(r).is_empty() && r.settled());
+            (replica, pool, worker)
+        };
+
+        let (mut async_r, async_pool, async_worker) = make_faceted(ShadeMode::Workers);
+        let (mut step_r, step_pool, step_worker) = make_faceted(ShadeMode::InStep);
+
+        let cam = MorkPosition { chunk: [0; 3], offset: [0.0; 3] };
+        let actors = [
+            ShadeActorPose {
+                handle: MorkActorHandle { slot: 0, generation: 1 },
+                bounds: MorkBounds { low: [4.0, 3.7, 5.3], high: [4.5, 4.7, 5.8] },
+                bones: 2,
+            },
+            ShadeActorPose {
+                handle: MorkActorHandle { slot: 1, generation: 1 },
+                bounds: MorkBounds { low: [3.0, 3.7, 5.3], high: [3.5, 4.7, 5.8] },
+                bones: 2,
+            },
+        ];
+        let mut middles = [[f32::NAN; 3]; 16];
+        // Actor 0 bone 0 sits at `[8.5, 7.75, 11.1]` voxels (inside naturally filled straddling
+        // `[8, 7, 11]`, above `y_surf(11.1) = 7.40`); actor 1 bone 0 sits behind the stone wall.
+        middles[0] = [4.25, 3.875, 5.55];
+        middles[max_bones] = [3.25, 3.875, 5.55];
+
+        step_r.update_shade_poses_test(1, cam, &actors, &middles);
+        assert!(!step_pool.has_shade_out(), "in-step submits no shade jobs");
+        async_r.update_shade_poses_test(1, cam, &actors, &middles);
+        advance_until(&mut async_r, "async shade finished", |r| r.tables.lights[0].shade.published.is_some());
+
+        let handles = [actors[0].handle, actors[1].handle];
+        let bounds = [actors[0].bounds, actors[1].bounds];
+        let submitted = [1_u32; 2];
+        let input = ShadePackInput {
+            camera: &cam,
+            handles: &handles,
+            bounds: &bounds,
+            placements: None,
+            submitted: &submitted,
+            drawn_pump: 1,
+        };
+        let mut async_words = vec![0_u32; 2 * (2 + wpr)];
+        let mut step_words = vec![0_u32; 2 * (2 + wpr)];
+        assert_eq!(async_r.pack_shades(&input, &mut async_words), step_r.pack_shades(&input, &mut step_words));
+        assert_eq!(async_words, step_words, "worker and in-step faceted shading match bit-for-bit");
+        let bit = |row: usize, bone: usize| -> bool {
+            let first = (step_words[2 * row + 1] & 0x00ff_ffff) as usize;
+            ((step_words[first + bone / 32] >> (bone % 32)) & 1) != 0
+        };
+        assert!(bit(0, 0), "limb inside straddling slope voxel above drawn ground is lit");
+        assert!(!bit(1, 0), "limb behind Mark::Whole stone wall stays dark");
+
+        // `check_light` rebuilds the faceted box in `light_beams` and judges each actor pixel by
+        // the walk to its part's middle while checking published records apart in `bad_records`:
+        // actor 0 bone 0 (middle in cleared straddling slope voxel `[8, 7, 11]`) requires beam
+        // light, actor 1 bone 0 (behind the stone wall) passes dark, and clearing actor 0's
+        // published bit reports `bad_records = 1` apart from pixel `darker`.
+        let eye = MorkPosition::of_voxel_centre([carrier.eye.x, carrier.eye.y, carrier.eye.z]);
+        let drawn = MorkLightFrame { eye, settle_epoch: step_r.settle_epoch(), clock_tick: 0, width: 0 };
+        let beam = beams(&step_r)[0].pose.beam;
+        let sample_at = [8.5, 8.5, 6.5];
+        let sim = f32::from(beam.light_at([8.5, 8.5, 6.5], |_| false));
+        assert!(sim > 0.0, "sample point lies in the open beam");
+        let mut storage = light_check(4);
+        let mut check = laid(&mut storage, 4);
+
+        let lit_slope = [actor_part_pixel(&drawn.eye, sample_at, sim, 0, 0)];
+        let clean = judged_at_midnight(&step_r, &mut check, &drawn, &lit_slope).expect("ok");
+        assert_eq!(
+            (clean.settled, clean.judged, clean.actors, clean.beamed, clean.darker, clean.bad_records),
+            (1, 1, 1, 1, 0, 0)
+        );
+        let dark_slope =
+            judged_at_midnight(&step_r, &mut check, &drawn, &[actor_part_pixel(&drawn.eye, sample_at, 0.0, 0, 0)])
+                .expect("ok");
+        assert_eq!(
+            (dark_slope.settled, dark_slope.judged, dark_slope.actors, dark_slope.beamed, dark_slope.darker),
+            (1, 1, 1, 1, 1),
+            "black pixel on clear limb in straddling slope voxel fails"
+        );
+        assert_eq!(dark_slope.bad_records, 0);
+        let blocked_dark =
+            judged_at_midnight(&step_r, &mut check, &drawn, &[actor_part_pixel(&drawn.eye, sample_at, 0.0, 1, 0)])
+                .expect("ok");
+        assert_eq!(
+            (blocked_dark.settled, blocked_dark.judged, blocked_dark.actors, blocked_dark.beamed, blocked_dark.darker),
+            (1, 1, 1, 0, 0),
+            "dark pixel on wall-blocked limb on slope passes"
+        );
+        assert_eq!(blocked_dark.bad_records, 0);
+
+        let pub_out = step_r.tables.lights[0].shade.published.expect("shaded in step").output;
+        // SAFETY: in-step mode has no shade workers touching `pub_out`.
+        let (_, rec_words) = unsafe { step_r.api.shade_output_mut(0, pub_out) };
+        rec_words[0] = 0;
+        let bad = judged_at_midnight(&step_r, &mut check, &drawn, &lit_slope).expect("ok");
+        assert_eq!(
+            (bad.settled, bad.darker, bad.bad_records),
+            (1, 0, 1),
+            "check_light catches cleared lit bone in straddling voxel as a bad record"
+        );
+
+        async_pool.stop();
+        async_worker.join().expect("async worker stops");
+        step_pool.stop();
+        step_worker.join().expect("step worker stops");
     }
 }

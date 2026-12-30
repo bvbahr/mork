@@ -25,6 +25,9 @@ const FORWARD: MoveInput =
     MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false, ..MoveInput::neutral() };
 const STILL: MoveInput = MoveInput { forward: 0, ..FORWARD };
 const SPEC: MorkSessionSpec = MorkSessionSpec {
+    squares: 0,
+    square_buildings: 0,
+    square_doors: 0,
     resident_chunks: 4,
     spare_slots: 2,
     actors: 0,
@@ -90,17 +93,17 @@ fn lift_into_pitched_flight(client: &mut ScriptedClient, ground: &MorkPlayer, fa
     assert!(dx.abs() < 1e-3 && dz.abs() < 1e-3, "vertical flight drifted horizontally: ({dx}, {dz})");
 }
 
-/// Walks the player away from where it stood facing `facing`, stops on the ground, then lifts straight up in Fly
+/// Walks the player away from where it stood facing `facing`, stops at rest on the ground, then lifts straight up in Fly
 /// with a nonzero pitch and upward velocity so nothing of pitch, mode or momentum may survive into the next session;
 /// returns the ground pose beneath it (exact horizontal x, z and saved yaw).
 fn walk_away(client: &mut ScriptedClient, facing: u16) -> MorkPlayer {
     let stood = standing(client);
     hold(client, MoveInput { yaw: facing, ..FORWARD }, 30);
-    hold(client, MoveInput { yaw: facing, ..STILL }, 10);
-    let ground = client.player();
+    // The way goes over ledges, and an input that comes a tick late carries the player on over one more: how long it
+    // falls is not the test's to say.
+    let ground = landed_at_rest(client, facing);
     assert!(distance(&stood.position, &ground.position) > 2.0, "the player did not walk away");
     assert_eq!(ground.yaw, facing, "the player was left facing the way it walked");
-    assert!(ground.grounded != 0, "stopped on the ground before lifting off");
     lift_into_pitched_flight(client, &ground, facing);
     ground
 }
@@ -126,10 +129,10 @@ fn restored(client: &mut ScriptedClient, left: &MorkPlayer) {
     );
 }
 
-/// Stands still in Walk until the returning player has landed at rest on the ground beneath where it was left.
+/// Stands still in Walk until the player has landed at rest on the ground.
 fn landed_at_rest(client: &mut ScriptedClient, yaw: u16) -> MorkPlayer {
     let rest = client.walk(MoveInput { yaw, ..STILL });
-    client.pump_until("the returning player to land at rest", |view| {
+    client.pump_until("the player to land at rest", |view| {
         view.player.applied_seq >= rest
             && view.player.grounded != 0
             && view.player.velocity.iter().all(|s| s.abs() < 1e-3)

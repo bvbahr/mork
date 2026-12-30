@@ -101,6 +101,15 @@ pub struct CracksDrawn {
     pub frames: u64,
 }
 
+/// `struck: <fewest> to <most> plants, one aimed at in <aimed> of <frames> frames` (`client/src/plants_render.c`): the
+/// fewest and the most plants a counted frame drew struck, and how many frames drew one as aimed at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StruckDrawn {
+    pub plants: (u64, u64),
+    pub aimed: u64,
+    pub frames: u64,
+}
+
 /// The client workers' queue pressure over the whole run (`client/src/report.c`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Queue {
@@ -234,6 +243,34 @@ pub struct Settled {
     pub heard: u64,
 }
 
+/// What the lines of a shuttling walk say of it and of the client's squares (`stretch: …`, `square frames: …`);
+/// all zero where there are none. Both are of the frames of the walk alone, after the join.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shuttle {
+    pub turned_back: bool,
+    /// Frames of its stretches a square was being made in, and chunks of a left square let go in them.
+    pub made_in: u64,
+    pub let_go: u64,
+    /// Frames filed under a square being made, and under a left square's chunks being let go.
+    pub making_frames: u64,
+    pub letting_frames: u64,
+}
+
+impl Shuttle {
+    /// Adds one stretch's line, without its `stretch: leg `.
+    fn stretch(&mut self, rest: &str) -> Option<()> {
+        let mut cursor = Cursor(rest);
+        self.turned_back |= cursor.count(" along ")? > 0;
+        if let Some((_, squares)) = rest.split_once("; a square made in ") {
+            let mut cursor = Cursor(squares);
+            self.made_in += cursor.count(" frames, ")?;
+            self.let_go += cursor.count(" chunks let go")?;
+            cursor.finished()?;
+        }
+        Some(())
+    }
+}
+
 /// All client report lines parsed from a client log.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClientReport {
@@ -263,7 +300,11 @@ pub struct ClientReport {
     pub builds_predicted: Option<BuildsReport>,
     /// The `builds: <n> asked of the server` line (`client/src/window_main.c`).
     pub builds_asked: Option<u64>,
+    /// The rejoins whose old session's block the client said it gave back (`rejoin: … to the block given back`).
+    pub rejoins: u64,
+    pub shuttle: Shuttle,
     pub cracks_drawn: Option<CracksDrawn>,
+    pub struck_drawn: Option<StruckDrawn>,
 }
 
 /// A line read piece by piece: literal words and the whole numbers between them.
@@ -394,6 +435,16 @@ pub fn parse_builds_asked(rest: &str) -> Option<u64> {
     let asked = cursor.count(" asked of the server")?;
     cursor.finished()?;
     Some(asked)
+}
+
+/// Parses the rest of a `struck: ` line after its prefix.
+pub fn parse_struck_drawn(rest: &str) -> Option<StruckDrawn> {
+    let mut cursor = Cursor(rest);
+    let plants = (cursor.count(" to ")?, cursor.count(" plants, one aimed at in ")?);
+    let aimed = cursor.count(" of ")?;
+    let frames = cursor.count(" frames")?;
+    cursor.finished()?;
+    Some(StruckDrawn { plants, aimed, frames })
 }
 
 /// Parses the rest of a `cracks: ` line after its prefix.
@@ -682,6 +733,14 @@ impl ClientReport {
             } else if line.starts_with("mark ") {
                 let (name, span) = parse_mark(line).ok_or_else(|| broken(line))?;
                 report.marks.insert(name.to_owned(), span);
+            } else if line.starts_with("rejoin: ") && line.contains(" frames to the block given back, ") {
+                report.rejoins += 1;
+            } else if let Some(rest) = line.strip_prefix("stretch: leg ") {
+                report.shuttle.stretch(rest).ok_or_else(|| broken(line))?;
+            } else if let Some(rest) = line.strip_prefix("square frames: while a square was being made: ") {
+                report.shuttle.making_frames = Cursor(rest).count(" frames, ").ok_or_else(|| broken(line))?;
+            } else if let Some(rest) = line.strip_prefix("square frames: while a left square's chunks were let go: ") {
+                report.shuttle.letting_frames = Cursor(rest).count(" frames, ").ok_or_else(|| broken(line))?;
             } else if line.starts_with("memory at exit: ") {
                 report.memory = Some(parse_memory_at_exit(line).ok_or_else(|| broken(line))?);
             } else if line.starts_with("memory session actors: ") {
@@ -713,6 +772,9 @@ impl ClientReport {
             } else if let Some(rest) = line.strip_prefix("cracks: ") {
                 let parsed = parse_cracks_drawn(rest).ok_or_else(|| broken(line))?;
                 report.cracks_drawn.get_or_insert(parsed);
+            } else if let Some(rest) = line.strip_prefix("struck: ") {
+                let parsed = parse_struck_drawn(rest).ok_or_else(|| broken(line))?;
+                report.struck_drawn.get_or_insert(parsed);
             } else if let Some(rest) = line.strip_prefix("walk moving: ") {
                 let parsed = parse_walk_moving(rest).ok_or_else(|| broken(line))?;
                 report.walk_moving.get_or_insert(parsed);
@@ -752,6 +814,21 @@ impl ClientReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_lines_of_a_shuttling_walk_are_added_up() {
+        let report = ClientReport::read(
+            "stretch: leg 0 along 16 to 32 m, z 1.0 m, at 2.0 s: 9 frames, 1 over 14000 us, worst 15000 us; \
+             a square made in 4 frames, 7 chunks let go\n\
+             stretch: leg 1 along 0 to 16 m, z 1.0 m, at 9.0 s: 9 frames, 0 over 14000 us, worst 5000 us; \
+             a square made in 2 frames, 0 chunks let go\n\
+             square frames: while a square was being made: 6 frames, p50 8 us, p99 9 us, worst 9 us\n\
+             square frames: while a left square's chunks were let go: 3 frames, p50 8 us, p99 9 us, worst 9 us\n",
+        )
+        .expect("read");
+        let seen = Shuttle { turned_back: true, made_in: 6, let_go: 7, making_frames: 6, letting_frames: 3 };
+        assert_eq!(report.shuttle, seen);
+    }
 
     #[test]
     fn parses_frozen_memory_untimed_shots_display_checks_and_builds() {

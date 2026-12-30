@@ -13,14 +13,14 @@ use mork_core::content::ServerCapacityContent;
 use mork_core::net::server::{Input, Ticker, Traffic};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
-    ActorWire, ActorsHeader, BuildOutcome, ChunkDigest, ColumnDigest, CrackWord, Departure, EditsEncoder,
+    ActorWire, ActorsHeader, BuildOutcome, ChunkDigest, ColumnDigest, DamageWord, Departure, EditsEncoder,
     MAX_DATAGRAM_BYTES, Message, Part, Refusal, encode_actors, encode_actors_part, encode_builds,
     encode_column_digests, encode_cracks, encode_digests,
 };
 use mork_core::ring::Spsc;
 use mork_core::world::chunk::{Blocks, air};
 use mork_core::world::codec::MAX_ENCODED_BYTES;
-use mork_core::world::sky::MAX_HEIGHTS_BYTES;
+use mork_core::world::sky::MAX_COLUMN_PAYLOAD_BYTES;
 use mork_core::world::store::ChunkState;
 use mork_core::world::{ChunkPos, ColumnPos};
 use tokio::sync::Notify;
@@ -91,7 +91,7 @@ impl Datagram {
     }
 
     /// A `Cracks` message of `cracks` as of `tick`, their chunks told from `origin`.
-    pub(crate) fn of_cracks(tick: u64, origin: ChunkPos, cracks: &[CrackWord]) -> Self {
+    pub(crate) fn of_cracks(tick: u64, origin: ChunkPos, cracks: &[DamageWord]) -> Self {
         Self::encoded(|out| encode_cracks(out, tick, origin, cracks))
     }
 
@@ -151,8 +151,9 @@ impl Handoff {
 /// What an answer is to say, and so what to do to make it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AnswerKind {
-    /// An unedited chunk: generate it and hash it, and encode it when asked for whole.
-    Generate { full: bool },
+    /// An unedited chunk: generate it and hash it, and encode it when asked for whole. On new ground, from
+    /// the square held in `slot` of the table's when the want was taken.
+    Generate { full: bool, slot: Option<u16> },
     /// An edited chunk, copied from the store at this state, to encode.
     Edited,
     /// The want was refused; nothing to build, and it is delivered at once.
@@ -217,14 +218,14 @@ impl AnswerSlot {
                 pos: ChunkPos::new(0, 0, 0),
                 kind: AnswerKind::Edited,
                 state: ChunkState { version: 0, hash: 0 },
-                heights: Vec::with_capacity(MAX_HEIGHTS_BYTES),
+                heights: Vec::with_capacity(MAX_COLUMN_PAYLOAD_BYTES),
                 chunk: None,
             }),
         }
     }
 
     const fn bytes() -> usize {
-        size_of::<Self>() + MAX_HEIGHTS_BYTES
+        size_of::<Self>() + MAX_COLUMN_PAYLOAD_BYTES
     }
 
     pub(crate) fn phase(&self) -> Phase {

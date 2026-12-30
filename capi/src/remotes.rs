@@ -11,9 +11,11 @@
 //! The way an actor walks on is asked of the ground the client holds, a part at a time as the carry comes to it
 //! (`Carry`): a wall stops it, a step is walked up and past an edge it falls. Ground is built right before a
 //! walker, so what was walked ahead of its body is looked at again when a block is put down. One told in the air
-//! on foot takes its height from where its word, falling through that ground, has it (`carry_fallen`), or a word
-//! told just above the ground would draw it under it until the next. The body itself is where the easing has it,
-//! and is held by the ground only on its way down onto it (`come_down`).
+//! on foot is drawn where the server's ticks take its word through that ground (`Fall`), across as much as down, or a
+//! word told just above the ground would draw it under it until the next, and one flying at a wall through that. One
+//! whose first word this is is put there at once, as far on as the word is old. The body itself is where the easing
+//! has it: on its way to the fall it may lead through a corner or a wall between the two, which only on cubes keeps a
+//! walker on its way down from going into it (`come_down`).
 //!
 //! The player's own actor is told alike, but for two things. Its build plays from its first
 //! judgement (`start_own_action`), so the server's word on it is not heard, which would play it
@@ -50,9 +52,14 @@ use mork_core::actors::rigs::Rigs;
 use mork_core::actors::table::{MorkActorHandle, MorkActorLight, Table};
 use mork_core::build::BuildKind;
 use mork_core::content::{HuntTable, MS_PER_SECOND, MorkHabitus, MorkHabitusTable, MorkRemoteEasing};
-use mork_core::movement::{ActorState, Collider, Ladders, MorkMovementMode, Solids, heading_radians, ladder_seen};
+use mork_core::movement::facets;
+use mork_core::movement::{
+    self, ActorState, Collider, Ladders, MorkMovementMode, MoveInput, Solids, heading_radians, ladder_seen,
+};
+use mork_core::predict::{Crowd, ReplicaTerrain, Terrain};
 use mork_core::protocol::{ActorWire, ActorsHeader, Deed, LastDeed};
 use mork_core::told::floor_interval;
+use mork_core::world::ChunkPos;
 use mork_core::world::block::Facing;
 use mork_core::world::coords::VOXEL_METRES;
 use mork_core::world::light::ActorLight;
@@ -62,6 +69,38 @@ use crate::told::ToldActor;
 
 #[cfg(test)]
 mod tests;
+
+/// World terrain read by [`Remotes`] for climbing ladders, falling remote actors, and grounded
+/// faceted walker placement.
+pub trait RemoteTerrain: Solids + Ladders + facets::Ground {
+    /// The steepest ground that is walked up where this world uses faceted ground, `None` where it has none
+    /// (`Terrain::walk_limit`).
+    fn walk_limit(&self) -> Option<facets::Limit> {
+        None
+    }
+
+    /// Drawn faceted ground read exclusively by grounded walker placement; airborne falls and
+    /// ladders read [`facets::Ground::chunk`] directly (`ReplicaTerrain`).
+    fn drawn_chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
+        facets::Ground::chunk(self, at)
+    }
+}
+
+/// Exposes only [`RemoteTerrain::drawn_chunk`] as [`facets::Ground`] so grounded walker placement
+/// reads drawn ground while falls and ladders stay on `ReplicaTerrain`.
+struct DrawnOnly<'a, S: ?Sized>(&'a S);
+
+impl<S: RemoteTerrain + ?Sized> facets::Ground for DrawnOnly<'_, S> {
+    fn chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
+        self.0.drawn_chunk(at)
+    }
+}
+
+impl<C: Crowd> RemoteTerrain for ReplicaTerrain<'_, C> {
+    fn walk_limit(&self) -> Option<facets::Limit> {
+        Terrain::walk_limit(self)
+    }
+}
 
 /// How the drawn actors follow the server's words, from the client's content.
 #[derive(Clone, Copy)]
@@ -119,36 +158,415 @@ impl StepLag {
 /// fraction of a millimetre (`protocol::OFFSET_STEPS_PER_METRE`), not a distance of the game's.
 const MOVE_ROUNDING_METRES: f32 = 1e-3;
 
+/// The part of a tick a carry may be short of one and have passed it all the same: what the frames' times are out by in
+/// adding up, and the carry's end in `f32`.
+const TICK_ROUNDING: f32 = 1e-4;
+
 /// Whether an actor told as `state` is in the air on foot, whose height alone the ground has a say in.
 fn airborne(state: &ActorState) -> bool {
     state.mode == MorkMovementMode::Walk && !state.grounded
 }
 
-/// Carries `remote.fallen` on by `dt` seconds from the velocity last told, falling as the server's ticks of `tick`
-/// seconds take it, through the world `terrain` holds as the core moves a step, for no longer than `limit` seconds from
-/// the word.
-fn carry_fallen<S: Solids + Ladders>(
-    remote: &mut Remote,
+/// Where the word of one told in the air on foot has it: stepped on through the ground in whole ticks of the server, as
+/// the core steps the actor that was told, and drawn between the last tick and the next by the time passed, so that
+/// where it comes down does not hang on how the frames cut its time.
+#[derive(Clone, Copy)]
+struct Fall {
+    /// The actor as the last whole tick since the word left it. The tick after is worked out from it at each frame, so
+    /// that a block put down or broken takes hold at once.
+    state: ActorState,
+    /// The ticks from the word to `state`.
+    ticks: u32,
+    /// Seconds of the word that `at` has been carried.
+    seconds: f32,
+    /// Where those seconds have it.
+    at: MorkPosition,
+    /// Whether the way across is the fall's. Not for one told buried in the ground (`buried`), as one in a chunk that
+    /// is not held is: the ground has no say in its way across, as in a walker's told in it (`Carry::through`).
+    across: bool,
+}
+
+impl Fall {
+    /// Not yet carried from where the actor was told, as `told`.
+    const fn from(told: &ActorState) -> Self {
+        Self { state: *told, ticks: 0, seconds: 0.0, at: told.position, across: false }
+    }
+
+    /// Where the actor is drawn to, for one the straight carry of its word has at `straight`.
+    fn goal(&self, straight: MorkPosition) -> MorkPosition {
+        if self.across { self.at } else { at_height(straight, self.at, 0.0) }
+    }
+
+    /// Carries it on by `dt` seconds, for no longer than `limit` seconds from the word, where `step` takes an actor on
+    /// by a tick of `tick` seconds. Returns where the ground as it is now has it at the time before them: `at` as it
+    /// was, unless the ground has changed within the tick. A carry that has run out is over, whatever the ground does.
+    fn carry(
+        &mut self,
+        dt: f32,
+        [limit, tick]: [f32; 2],
+        mut step: impl FnMut(&ActorState) -> ActorState,
+    ) -> MorkPosition {
+        let was = self.seconds;
+        self.seconds = (was + dt).min(limit);
+        let slack = tick * TICK_ROUNDING;
+        #[allow(clippy::cast_precision_loss)] // the ticks of a floor interval, a few dozen
+        let start_of = |ticks: u32| ticks as f32 * tick;
+        if start_of(self.ticks) >= limit - slack {
+            self.at = self.state.position;
+            return self.at;
+        }
+        // Where the word has it `into` seconds past the tick of `from`, on the way to the tick after, `to`.
+        let between = |from: &ActorState, to: &ActorState, into: f32| {
+            let part = (into / tick).max(0.0);
+            let from = from.position;
+            from.moved(from.to(&to.position).map(|metres| metres * part)).unwrap_or(from)
+        };
+        let mut next = step(&self.state);
+        let before = between(&self.state, &next, was - start_of(self.ticks));
+        while self.seconds - start_of(self.ticks) >= tick - slack {
+            (self.state, self.ticks) = (next, self.ticks + 1);
+            if start_of(self.ticks) >= limit - slack {
+                break;
+            }
+            next = step(&self.state);
+        }
+        self.at = between(&self.state, &next, self.seconds - start_of(self.ticks));
+        before
+    }
+}
+
+/// Carries `fall` on by `dt` seconds through the world `terrain` holds, faceted where the session has `cells`, by the
+/// core's own step of an actor of `habitus`, for no longer than `limit` seconds from the word, at `tick_hz`. The wire
+/// does not tell what the actor's input is: it is taken to keep the speed it has across, so nothing speeds it up or
+/// brakes it, and to ask no jump. What stops it, stops it until the next word, as it does the server's actor before
+/// its input takes it on again. Returns what `Fall::carry` does.
+fn carry_fallen<S: RemoteTerrain>(
+    cells: Option<&mut facets::Cells>,
+    fall: &mut Fall,
     habitus: &MorkHabitus,
+    terrain: &S,
     dt: f32,
     [limit, tick]: [f32; 2],
+    tick_hz: u32,
+) -> MorkPosition {
+    // The rest is the server's: `jump_speed` also caps the rise a body has already (`facets::Reach`).
+    let kept = MorkHabitus { ground_acceleration: 0.0, air_acceleration: 0.0, ..*habitus };
+    let input = |state: &ActorState| MoveInput { yaw: state.yaw, pitch: state.pitch, ..MoveInput::neutral() };
+    if let Some(cells) = cells {
+        let reach = facets::Reach::of(&kept, tick_hz, cells.limit());
+        fall.carry(dt, [limit, tick], |state| facets::step_actor(cells, &reach, state, input(state), terrain).state)
+    } else {
+        fall.carry(dt, [limit, tick], |state| movement::step(&kept, tick, state, input(state), terrain))
+    }
+}
+
+/// Carries the fall of `remote`, one in the air, on by the frame's `dt` seconds, and returns what `Fall::carry` does.
+/// One told buried whose ground has come in since falls anew first, from the word, as far as it had come.
+fn carry_on<S: RemoteTerrain>(
+    mut cells: Option<&mut facets::Cells>,
+    remote: &mut Remote,
+    (terrain, habitus): (&S, &MorkHabitus),
+    dt: f32,
+    times: [f32; 2],
+    tick_hz: u32,
+) -> MorkPosition {
+    if !remote.fall.across && !buried(cells.as_deref_mut(), habitus, terrain, remote.told.position) {
+        let seconds = remote.fall.seconds;
+        remote.fall = Fall { across: true, ..Fall::from(&remote.told) };
+        carry_fallen(cells.as_deref_mut(), &mut remote.fall, habitus, terrain, seconds, times, tick_hz);
+    }
+    carry_fallen(cells, &mut remote.fall, habitus, terrain, dt, times, tick_hz)
+}
+
+/// Whether the middle of the box of an actor of `habitus` at `position` is in the ground `terrain` holds, which a chunk
+/// that is not held is. One that only reaches into it, as far as the wire rounds or a straight line cuts, is not.
+fn buried<S: RemoteTerrain>(
+    cells: Option<&mut facets::Cells>,
+    habitus: &MorkHabitus,
     terrain: &S,
+    position: MorkPosition,
+) -> bool {
+    let Some(middle) = position.moved([0.0, habitus.height / 2.0, 0.0]) else { return false };
+    let Some(cells) = cells else { return terrain.solid(middle.voxel()) };
+    let at = facets::feet_of(&middle);
+    let point = facets::Aabb { low: at, high: at.map(|unit| unit + 1) };
+    let origin = ChunkPos::new(middle.chunk[0], middle.chunk[1], middle.chunk[2]);
+    cells.gather(terrain, origin, &point).is_err() || cells.overlaps(&point)
+}
+
+/// The tangent of the steepest walkable slope, for how the drawn boxes follow the ground. Rooted here: the tangent the limit
+/// holds is rounded down for the sweeps, and the search below a box needs one that is not too small.
+fn walk_tangent(limit: facets::Limit) -> f64 {
+    #[allow(clippy::cast_precision_loss, reason = "at most 2^31, exact in f64")]
+    let squared = limit.squared_tangent() as f64;
+    (squared / 65_536.0).sqrt()
+}
+/// Vertical slack added to the rise of a way at the walk limit when anchoring slope probes to `told.position.y`.
+const TOLD_ANCHOR_SLACK_M: f32 = 0.15;
+/// Maximum vertical offset from `told.position.y` that a continuous-slope probe may chase.
+const MAX_TOLD_ANCHOR_M: f32 = 2.0;
+/// Vertical slack added to the rise of a frame's step at the walk limit when checking frame-to-frame slope continuity.
+const STEP_CONTINUITY_SLACK_M: f32 = 0.15;
+/// The least rate (m/s) at which rendered box height tracks or relaxes (`7.0 cm/frame` at 60 fps).
+const MIN_GROUND_SPEED: f32 = 4.2;
+/// The walking speed (m/s) whose climb at the walk limit the rendered box height keeps up with, so that continuous
+/// slopes track with zero lag.
+const TRACKED_WALK_MPS: f32 = 3.5;
+/// Decay rate (1/s) pulling `ground_correction` back toward zero when no walkable slope supports
+/// the actor (doorstep, cliff rim, low roof, cold chunk).
+const GROUND_CORR_DECAY_PER_S: f32 = 4.0;
+/// Exponential time constant (seconds) for easing the centre-of-body slope lowering in and out
+/// on landing, takeoff, and slope transitions.
+const SLOPE_DROP_TAU: f32 = 0.10;
+/// Maximum rate (m/s) at which `slope_drop` changes (`2.0 cm/frame` at 60 fps), so that no figure jumps over a ridge
+/// or the edge of a hole in a roof; combined with `max_ground_speed` (`7.0 cm/frame` at 50 degrees), every grounded
+/// 60 Hz frame there moves at most `9.0 cm < 12 cm`.
+const MAX_DROP_SPEED: f32 = 1.2;
+/// Slack (in movement units, ~3.1 cm) allowed above the single-plane drop estimate for slight
+/// tetrahedron curvature on a continuous slope, still far below any voxel ledge or pit.
+const CONTINUOUS_DROP_SLACK_U: i32 = facets::METRE / 32;
+
+/// Maximum rate (m/s) at which rendered box height tracks or relaxes where `limit` is walked up.
+fn max_ground_speed(limit: facets::Limit) -> f32 {
+    #[allow(clippy::cast_possible_truncation, reason = "a tangent below 2^8, rounded as any f32")]
+    let tan = walk_tangent(limit) as f32;
+    MIN_GROUND_SPEED.max(TRACKED_WALK_MPS * tan)
+}
+
+/// Maximum centre-of-body lowering under a walkable faceted slope: `√2 × radius × tan` of the walk limit.
+fn max_centre_drop_units(radius: i32, limit: facets::Limit) -> i32 {
+    let tan_walk = walk_tangent(limit);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "bounded non-negative drop <= 1 m")]
+    let cap = (f64::from(radius) * std::f64::consts::SQRT_2 * tan_walk).floor() as i32;
+    cap.max(0)
+}
+
+/// Drop from the uphill corner of a square footprint of half-width `radius` to its centre on a
+/// single plane with depth gradient `[gx, gy, gz]` (`gy < 0`).
+fn plane_drop_units([gx, gy, gz]: [i32; 3], radius: i32) -> i32 {
+    if gy >= 0 {
+        return 0;
+    }
+    let num = (i64::from(gx).abs() + i64::from(gz).abs()) * i64::from(radius);
+    let den = i64::from(gy).abs();
+    i32::try_from((num + den - 1) / den).unwrap_or(i32::MAX)
+}
+
+/// Eases `current` toward `target` over `dt` with exponential time constant `SLOPE_DROP_TAU`,
+/// capped at `MAX_DROP_SPEED * dt`.
+fn ease_slope_drop(current: f32, target: f32, dt: f32) -> f32 {
+    if dt <= 0.0 {
+        return current;
+    }
+    let alpha = 1.0 - (-dt / SLOPE_DROP_TAU).exp();
+    let step = ((target - current) * alpha).clamp(-MAX_DROP_SPEED * dt, MAX_DROP_SPEED * dt);
+    (current + step).max(0.0)
+}
+
+/// Continuous walkable natural slope support under a grounded walker: the box's uphill support
+/// position (same X/Z as the walker) and how far to lower the rendered row so its middle rests on
+/// the natural slanted facet below (`0.0` on flat ground, roofs, ledges, or pit rims).
+struct FacetSupport {
+    support: MorkPosition,
+    target_drop: f32,
+}
+
+/// Probes drawn faceted ground (`DrawnOnly(terrain)`) for continuous walkable natural slope
+/// support under `probe`'s X/Z near `probe.y`, anchored to `told_pos` and bounded by `max_step`
+/// from `prev_box` (when `Some`). Reuses one `Cells::gather` for both the box support and the thin
+/// centre sweep. Returns `None` on cubes (doorsteps, roofs), cuts (dug pits, ledges), steep
+/// slopes, unheld chunks, ceilings that cannot fit the body, or height discontinuities. Allocates
+/// nothing.
+fn probe_faceted_walker<S: RemoteTerrain>(
+    cells: &mut facets::Cells,
+    habitus: &MorkHabitus,
+    terrain: &S,
+    probe: MorkPosition,
+    told_pos: MorkPosition,
+    max_told_delta: f32,
+    prev_box_and_step: Option<(MorkPosition, f32)>,
+) -> Option<FacetSupport> {
+    if !probe.is_valid() {
+        return None;
+    }
+    let limit = cells.limit();
+    let feet = facets::feet_of(&probe);
+    let body = facets::BodyBox::new(habitus.radius, habitus.height);
+    let max_drop_u = max_centre_drop_units(body.radius, limit);
+    #[allow(clippy::cast_possible_truncation, reason = "bounded search window <= 2 voxels")]
+    let search_u = prev_box_and_step.map_or(facets::VOXEL, |(_, max_step)| {
+        ((f64::from(max_step) * f64::from(facets::METRE)).ceil() as i32).clamp(facets::VOXEL / 2, 2 * facets::VOXEL)
+    });
+    let bounds = facets::Aabb {
+        low: [
+            feet[0] - body.radius,
+            feet[1].saturating_sub(search_u).saturating_sub(max_drop_u),
+            feet[2] - body.radius,
+        ],
+        high: [
+            feet[0] + body.radius,
+            feet[1].saturating_add(search_u).saturating_add(body.height),
+            feet[2] + body.radius,
+        ],
+    };
+    let origin = ChunkPos::new(probe.chunk[0], probe.chunk[1], probe.chunk[2]);
+    let drawn = DrawnOnly(terrain);
+    if cells.gather(&drawn, origin, &bounds).is_err() {
+        return None;
+    }
+
+    let slab_at = |y: i32| facets::Aabb {
+        low: [feet[0] - body.radius, y, feet[2] - body.radius],
+        high: [feet[0] + body.radius, y + 1, feet[2] + body.radius],
+    };
+
+    let (support_y, box_face) = if cells.overlaps(&slab_at(feet[1])) {
+        // Rising slope: find the lowest open footprint slab above `feet[1]` within `search_u`,
+        // never jumping past a ceiling onto a roof, then sweep down onto the slope surface.
+        const STEPS: [i32; 6] = [
+            facets::VOXEL / 8,
+            facets::VOXEL / 4,
+            facets::VOXEL / 2,
+            facets::VOXEL,
+            facets::VOXEL + facets::VOXEL / 2,
+            2 * facets::VOXEL,
+        ];
+        let mut found = None;
+        for step_y in STEPS {
+            let step = step_y.min(search_u);
+            let y_air = feet[1] + step;
+            let slab = slab_at(y_air);
+            if !cells.overlaps(&slab) {
+                let down = cells.sweep(&slab, facets::Axis::Y, -step);
+                if let Some(face) = down.met {
+                    found = Some((y_air + down.moved, face));
+                }
+                break;
+            }
+            if step >= search_u {
+                break;
+            }
+        }
+        found?
+    } else {
+        let down = cells.sweep(&slab_at(feet[1]), facets::Axis::Y, -search_u);
+        (feet[1] + down.moved, down.met?)
+    };
+
+    // Only walkable natural facets carry continuous slope placement; cubes (doorsteps, roofs),
+    // cuts (dug pits, ledges), steep slopes, and unheld chunks wait for the server's word.
+    let facets::Face::Facet(box_g) = box_face else {
+        return None;
+    };
+    if !limit.holds(box_g) {
+        return None;
+    }
+
+    let support = facets::position_of(probe.chunk, [feet[0], support_y, feet[2]]);
+    if told_pos.to(&support)[1].abs() > max_told_delta {
+        return None;
+    }
+    if let Some((prev_box, max_step)) = prev_box_and_step
+        && prev_box.to(&support)[1].abs() > max_step
+    {
+        return None;
+    }
+    if cells.overlaps(&body.at([feet[0], support_y, feet[2]])) {
+        return None;
+    }
+
+    let target_drop = centre_slope_drop(cells, feet, support_y, box_g, body.radius, max_drop_u);
+    Some(FacetSupport { support, target_drop })
+}
+
+/// Thin sweep under the body's centre on the already-gathered cells, lowering the rendered row
+/// only when both footprint support and centre contact are walkable inclined natural facets on
+/// the same continuous stretch of ground.
+fn centre_slope_drop(
+    cells: &facets::Cells,
+    feet: [i32; 3],
+    support_y: i32,
+    box_g: [i32; 3],
+    radius: i32,
+    max_drop_u: i32,
+) -> f32 {
+    if box_g[0] == 0 && box_g[2] == 0 {
+        return 0.0;
+    }
+    let limit = cells.limit();
+    let centre_slab =
+        facets::Aabb { low: [feet[0] - 1, support_y, feet[2] - 1], high: [feet[0] + 1, support_y + 1, feet[2] + 1] };
+    let mid = cells.sweep(&centre_slab, facets::Axis::Y, -max_drop_u);
+    let drop_u = match mid.met {
+        Some(facets::Face::Facet(mid_g)) if limit.holds(mid_g) && (mid_g[0] != 0 || mid_g[2] != 0) => {
+            let drop_u = -mid.moved;
+            let expected = plane_drop_units(box_g, radius)
+                .max(plane_drop_units(mid_g, radius))
+                .saturating_add(CONTINUOUS_DROP_SLACK_U);
+            if drop_u <= expected { drop_u.min(max_drop_u) } else { 0 }
+        }
+        _ => 0,
+    };
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a drop of at most the capped few metres, exact to sub-micrometre in f32"
+    )]
+    let target_drop = drop_u as f32 / facets::METRE as f32;
+    target_drop
+}
+
+/// Decays a remote's `ground_correction` smoothly toward zero without leaping, keeping the
+/// rendered box height within `speed * dt` of `prev_box` (`max_ground_speed`).
+fn decay_ground_correction(remote: &mut Remote, prev_box: MorkPosition, shown: MorkPosition, speed: f32, dt: f32) {
+    let decay = 1.0 - (-GROUND_CORR_DECAY_PER_S * dt).exp();
+    let desired_box = shown.moved([0.0, remote.ground_correction * (1.0 - decay), 0.0]).unwrap_or(shown);
+    let box_step = prev_box.to(&desired_box)[1].clamp(-speed * dt, speed * dt);
+    let new_box = prev_box.moved([0.0, box_step, 0.0]).unwrap_or(desired_box);
+    remote.ground_correction = shown.to(&new_box)[1];
+}
+
+/// Updates `remote`'s separate eased faceted height correction and centre-of-body slope lowering
+/// without altering the carried body-box position `next`.
+#[allow(clippy::too_many_arguments)]
+fn update_faceted_walker<S: RemoteTerrain>(
+    cells: &mut facets::Cells,
+    remote: &mut Remote,
+    habitus: &MorkHabitus,
+    terrain: &S,
+    here: MorkPosition,
+    next: MorkPosition,
+    ahead: [f32; 3],
+    dt: f32,
 ) {
-    let step = dt.min(limit - remote.fallen_seconds).max(0.0);
-    // The speed half way through the step, half a tick's gravity on: what the ticks add up to, however it is cut.
-    let since = remote.fallen_seconds + f32::midpoint(step, tick);
-    remote.fallen_seconds += step;
-    let [x, y, z] = remote.told.velocity;
-    let y = (y - habitus.gravity * since).max(-habitus.terminal_speed);
-    let [x, y, z] = [x, y, z].map(|speed| speed * step);
-    let from = remote.fallen;
-    let collider = Collider::of(habitus, from.chunk, terrain);
-    let mut offset = from.offset;
-    collider.slide(&mut offset, 0, x);
-    collider.slide(&mut offset, 2, z);
-    collider.fall(&mut offset, y);
-    let to = MorkPosition { chunk: from.chunk, offset: collider.carried(offset) };
-    remote.fallen = to.moved([0.0; 3]).unwrap_or(from);
+    let shown = next.moved(ahead).unwrap_or(next);
+    let prev_box = here.moved([0.0, remote.ground_correction, 0.0]).unwrap_or(here);
+    #[allow(clippy::cast_possible_truncation, reason = "a tangent below 2^8, rounded as any f32")]
+    let tan = walk_tangent(cells.limit()) as f32;
+    let speed = max_ground_speed(cells.limit());
+    let told_delta = remote.told.position.to(&shown);
+    let max_told_delta = (told_delta[0].hypot(told_delta[2]) * tan + TOLD_ANCHOR_SLACK_M).min(MAX_TOLD_ANCHOR_M);
+    let step_delta = here.to(&shown);
+    let max_step = (step_delta[0].hypot(step_delta[2]) * tan + STEP_CONTINUITY_SLACK_M).min(2.0 * VOXEL_METRES);
+    let anchored_y = remote.told.position.to(&prev_box)[1].clamp(-max_told_delta, max_told_delta);
+    let probe_y = remote.told.position.moved([0.0, anchored_y, 0.0]).unwrap_or(prev_box);
+    let probe = at_height(shown, probe_y, 0.0);
+    if let Some(found) = probe_faceted_walker(
+        cells,
+        habitus,
+        terrain,
+        probe,
+        remote.told.position,
+        max_told_delta,
+        Some((prev_box, max_step)),
+    ) {
+        let box_step = prev_box.to(&found.support)[1].clamp(-speed * dt, speed * dt);
+        let new_box = prev_box.moved([0.0, box_step, 0.0]).unwrap_or(found.support);
+        remote.ground_correction = shown.to(&new_box)[1];
+        remote.slope_drop = ease_slope_drop(remote.slope_drop, found.target_drop, dt);
+    } else {
+        decay_ground_correction(remote, prev_box, shown, speed, dt);
+        remote.slope_drop = ease_slope_drop(remote.slope_drop, 0.0, dt);
+    }
 }
 
 /// `body`, at `above` metres over the height of `of`: its place across is kept to the bit.
@@ -462,11 +880,22 @@ fn metres_between(from: &MorkPosition, to: &MorkPosition) -> f32 {
 /// fastest (`highest_speed`), whatever its mode: a flier that lands coasts at its flight's speed until the air slows
 /// it. The fastest counts the climb speeds too, which only loosens the test: a teleport it lets through is eased, and
 /// none exists yet. The wire carries no mark of a teleport: the words tell where an actor is, not how it came there.
-fn teleported(habitus: &MorkHabitus, from: &ActorState, to: &ActorState, seconds: f32, steps: u64) -> bool {
+fn teleported(
+    habitus: &MorkHabitus,
+    from: &ActorState,
+    to: &ActorState,
+    seconds: f32,
+    steps: u64,
+    faceted: bool,
+) -> bool {
     let [x, rise, z] = from.position.to(&to.position);
-    let moved = x.hypot(z) <= habitus.highest_speed() * seconds + MOVE_ROUNDING_METRES;
+    let across =
+        if faceted { habitus.highest_speed().max(habitus.terminal_speed / 2.0) } else { habitus.highest_speed() };
+    let moved = x.hypot(z) <= across * seconds + MOVE_ROUNDING_METRES;
+    let step_rise =
+        if faceted && habitus.step_height >= VOXEL_METRES { 2.0 * VOXEL_METRES } else { habitus.step_height };
     #[allow(clippy::cast_precision_loss)]
-    let climbable = habitus.step_height * steps as f32;
+    let climbable = step_rise * steps as f32;
     !moved || (from.grounded && to.grounded && rise > climbable)
 }
 
@@ -488,9 +917,7 @@ struct Remote {
     /// Whether its words come in turns: farther apart than half a floor interval.
     in_turn: bool,
     /// Where `told` has been carried to through the ground, for one told in the air on foot.
-    fallen: MorkPosition,
-    /// Seconds of `told` that `fallen` has been carried.
-    fallen_seconds: f32,
+    fall: Fall,
     /// The round of `follow` that last found it in the told set.
     followed: u64,
     /// Whether it is the player's own.
@@ -507,6 +934,13 @@ struct Remote {
     /// The ladder its body faces while it climbs: the player's own, the one it is shown holding; another's, the one
     /// read around it when it was last told. `None` faces the body the way it looks.
     ladder: Option<Facing>,
+    /// Separate eased vertical correction (metres) from carried body-box height to continuous
+    /// drawn faceted slope support, kept apart from the carried position so non-slope drops and
+    /// rises wait for the server's word without snapping.
+    ground_correction: f32,
+    /// Rendered lowering (metres, >= 0) from the body box's uphill slope support down to the
+    /// natural walkable slope plane under the figure's middle, eased in and out over ~0.1 s.
+    slope_drop: f32,
 }
 
 /// Whose word `Remotes::tell` hears.
@@ -515,8 +949,9 @@ struct Remote {
 enum Word {
     /// The player's own: its build is not heard, its step lag follows the move, and its ladder is the one shown.
     Own,
-    /// Another's, `age` seconds old, climbing `ladder` as read around it, and carried on as `carry` says.
-    Other { age: f32, ladder: Option<Facing>, carry: Carry },
+    /// Another's, `age` seconds old, climbing `ladder` as read around it, and carried on as `carry` says; `fall` is
+    /// that of one in the air on foot, carried as far as the word is old, where the ground is held.
+    Other { age: f32, ladder: Option<Facing>, carry: Carry, fall: Option<Fall> },
 }
 
 impl Remote {
@@ -544,10 +979,11 @@ impl Remote {
         to: &ActorState,
         seconds: f32,
         step_seconds: f32,
+        faceted: bool,
     ) {
         let rise = from.position.to(&to.position)[1];
         let grounded = from.grounded && to.grounded;
-        if teleported(habitus, from, to, seconds, 1) {
+        if teleported(habitus, from, to, seconds, 1, faceted) {
             self.step = StepLag::default();
         } else if grounded && rise > 0.0 {
             self.step = StepLag { metres: self.step.metres + rise, seconds_left: step_seconds };
@@ -572,6 +1008,7 @@ pub struct Remotes<'a> {
     hunt: HuntTable,
     /// Seconds a tick of the server takes, which a deed's age is told in.
     tick_seconds: f64,
+    tick_hz: u32,
     /// The floor interval of the server (`told::floor_interval`): how many ticks it issues between one turn of a
     /// member of the floor and the next.
     floor_ticks: u64,
@@ -581,6 +1018,9 @@ pub struct Remotes<'a> {
     heard: ActorsHeader,
     /// Sequence number of the own build currently swinging while awaiting its server outcome.
     own_build: Option<u32>,
+    /// Pre-allocated scratch for the sweeps over faceted ground, which holds the world's walk limit; `Some` exactly
+    /// where the session's world is faceted, allocated once (`set_walk`).
+    cells: Option<Box<facets::Cells>>,
     /// The replica's `placed_epoch` when last told, and whether it has moved since the last `advance`.
     placed_epoch: u64,
     placed: bool,
@@ -609,14 +1049,26 @@ impl<'a> Remotes<'a> {
             habitus: *habitus,
             hunt: *hunt,
             tick_seconds: 1.0 / f64::from(tick_hz),
+            tick_hz,
             floor_ticks: u64::from(floor_interval(tick_hz)),
             expecting: 0,
             heard: ActorsHeader::default(),
             own_build: None,
+            cells: None,
             placed_epoch: 0,
             placed: false,
             carried: 0,
         })
+    }
+
+    /// Configures faceted-ground handling for this session, where `walk` is the steepest ground walked up, and
+    /// pre-allocates `facets::Cells` once so `follow` and `advance` never allocate.
+    pub fn set_walk(&mut self, walk: Option<facets::Limit>) {
+        match (walk, self.cells.as_mut()) {
+            (Some(walk), Some(cells)) => cells.set_limit(walk),
+            (Some(walk), None) => self.cells = Some(Box::new(facets::Cells::new(walk))),
+            (None, _) => self.cells = None,
+        }
     }
 
     /// How many of the actors but the players the last `advance` carried over the ground: those whose way it walks
@@ -672,16 +1124,16 @@ impl<'a> Remotes<'a> {
         if wire.id != own {
             return None;
         }
-        self.tell(rigs, table, wire, self.heard.tick, Word::Own);
+        self.tell(rigs, table, wire, self.heard.tick, &Word::Own);
         Some(wire.state)
     }
 
     /// Draws the others as the told set `told` says, as of its `newest` tick: each actor in it, by the word of its
     /// tick; none that is not, which the server's silence or its departure has let go. The player's own is the frame's,
     /// and stays. An actor's word that is no newer than the one it is drawn by changes nothing. A climber's ladder is
-    /// read from `terrain` as its word is heard, where a world is held, a falling actor's word is carried through it by
-    /// the word's age, and a falling body put somewhere at once is put at the height that has it.
-    pub fn follow<S: Solids + Ladders>(
+    /// read from `terrain` as its word is heard, where a world is held, and a falling actor's word is carried through
+    /// it by the word's age (`Fall`), where a body put somewhere at once, a new one among them, is put.
+    pub fn follow<S: RemoteTerrain>(
         &mut self,
         rigs: &Rigs<'_>,
         table: &mut Table<'_>,
@@ -690,41 +1142,80 @@ impl<'a> Remotes<'a> {
         own: u16,
         terrain: Option<&S>,
     ) {
+        if let Some(walk) = terrain.and_then(RemoteTerrain::walk_limit) {
+            self.set_walk(Some(walk));
+        }
         self.round += 1;
         let tick_seconds = self.tick_seconds;
-        let (seconds, tick_length) = (self.carry_seconds(), self.tick_length());
+        let (seconds, tick_length, tick_hz) = (self.carry_seconds(), self.tick_length(), self.tick_hz);
+        let faceted = self.cells.is_some();
         for actor in told.iter().filter(|actor| actor.wire.id != own) {
             let wire = &actor.wire;
             let tick = newest - actor.silent;
             // Borrowed, as every told actor's is looked at every frame and an entry holds its whole way.
             let held = self.entries.get(usize::from(wire.id)).and_then(Option::as_ref);
-            let newer = held.is_none_or(|held| !held.is_the_actor_of(wire) || tick > held.told_tick);
+            let is_new = held.is_none_or(|held| !held.is_the_actor_of(wire));
+            let newer = is_new || held.is_some_and(|held| tick > held.told_tick);
             if newer {
                 // Ticks silent, a few dozen at most.
                 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
                 let age = (actor.silent as f64 * tick_seconds) as f32;
                 let habitus = self.habitus.of(wire.kind).copied();
                 let seen = terrain.zip(habitus.as_ref());
-                let ladder = seen.and_then(|(terrain, habitus)| ladder_seen(habitus, &wire.state, terrain));
-                let mut carry = seen.map_or_else(
+                let ladder = seen.and_then(|(terrain, habitus)| {
+                    if faceted {
+                        facets::ladder_seen(habitus, &wire.state, terrain)
+                    } else {
+                        ladder_seen(habitus, &wire.state, terrain)
+                    }
+                });
+                // On facets, only airborne actors are held against the slope; walking actors carry straight between
+                // words rather than stepping through cube `Solids`.
+                let cube_seen = (!faceted).then_some(seen).flatten();
+                let mut carry = cube_seen.map_or_else(
                     || Carry::straight(&wire.state, seconds),
                     |(terrain, habitus)| Carry::through(habitus, &wire.state, seconds, terrain),
                 );
                 // As far as the word is old, which is where it puts an actor at once.
-                carry.walk_to(seen, &wire.state, seconds, age.min(seconds) / seconds);
-                let put = self.tell(rigs, table, wire, tick, Word::Other { age, ladder, carry });
-                let mut fallen = None;
-                if let Some((terrain, habitus)) = seen
-                    && airborne(&wire.state)
-                    && let Some(Some(remote)) = self.entries.get_mut(usize::from(wire.id))
-                {
-                    carry_fallen(remote, habitus, age, [seconds, tick_length], terrain);
-                    fallen = Some(remote.fallen);
-                }
+                carry.walk_to(cube_seen, &wire.state, seconds, age.min(seconds) / seconds);
+                let fall = seen.filter(|_| airborne(&wire.state)).map(|(terrain, habitus)| {
+                    let mut cells = self.cells.as_deref_mut();
+                    let mut fall = Fall::from(&wire.state);
+                    fall.across = !buried(cells.as_deref_mut(), habitus, terrain, fall.at);
+                    carry_fallen(cells, &mut fall, habitus, terrain, age, [seconds, tick_length], tick_hz);
+                    fall
+                });
+                let put = self.tell(rigs, table, wire, tick, &Word::Other { age, ladder, carry, fall });
                 if let Some((handle, goal)) = put {
-                    let goal = fallen.map_or(goal, |fallen| at_height(goal, fallen, 0.0));
                     // The handle is the table's own, and the position comes of the wire's finite numbers.
                     let _ = table.place_at_once(handle, goal);
+                }
+                if (is_new || put.is_some())
+                    && let Some(Some(remote)) = self.entries.get_mut(usize::from(wire.id))
+                {
+                    remote.ground_correction = 0.0;
+                    remote.slope_drop = 0.0;
+                    if faceted
+                        && fall.is_none()
+                        && wire.state.mode == MorkMovementMode::Walk
+                        && wire.state.grounded
+                        && let Some((terrain, habitus)) = seen
+                    {
+                        let anchor = put.map_or(wire.state.position, |(_, goal)| goal);
+                        let cells = self.cells.as_mut().expect("a faceted session has its cells");
+                        if let Some(found) = probe_faceted_walker(
+                            cells,
+                            habitus,
+                            terrain,
+                            anchor,
+                            wire.state.position,
+                            TOLD_ANCHOR_SLACK_M,
+                            None,
+                        ) {
+                            remote.slope_drop = found.target_drop;
+                        }
+                    }
+                    let _ = table.set_render_y_offset(remote.handle, -remote.slope_drop);
                 }
             }
             if let Some(Some(remote)) = self.entries.get_mut(usize::from(wire.id)) {
@@ -757,11 +1248,12 @@ impl<'a> Remotes<'a> {
     /// body turns to the ladder it holds.
     pub fn show_own(&mut self, table: &mut Table<'_>, pose: &ActorState, seconds: f32) {
         let step_seconds = self.easing.step_seconds;
+        let faceted = self.cells.is_some();
         let Some(remote) = self.entries[..self.reach].iter_mut().flatten().find(|remote| remote.own) else { return };
         let Some(habitus) = self.habitus.of(remote.kind) else { return };
         let placed = remote.shown.is_none();
         let from = remote.shown.unwrap_or(remote.told);
-        remote.hear_step(habitus, &from, pose, seconds, step_seconds);
+        remote.hear_step(habitus, &from, pose, seconds, step_seconds, faceted);
         remote.shown = Some(*pose);
         remote.ladder = pose.ladder;
         // The handle is the table's own and the numbers are finite: the wire and the step made them.
@@ -869,8 +1361,7 @@ impl<'a> Remotes<'a> {
             carry: Carry::default(),
             carried: wire.state.position,
             in_turn: false,
-            fallen: wire.state.position,
-            fallen_seconds: 0.0,
+            fall: Fall::from(&wire.state),
             followed: 0,
             own: false,
             step,
@@ -878,6 +1369,8 @@ impl<'a> Remotes<'a> {
             swung: None,
             chasing,
             ladder,
+            ground_correction: 0.0,
+            slope_drop: 0.0,
         });
         self.reach = self.reach.max(at + 1);
         Some(at)
@@ -891,7 +1384,7 @@ impl<'a> Remotes<'a> {
         table: &mut Table<'_>,
         wire: &ActorWire,
         tick: u64,
-        word: Word,
+        word: &Word,
     ) -> Option<(MorkActorHandle, MorkPosition)> {
         let at = self.entry_for(rigs, table, wire, tick)?;
         let (tick_seconds, step_seconds) = (self.tick_seconds, self.easing.step_seconds);
@@ -904,21 +1397,23 @@ impl<'a> Remotes<'a> {
         let seconds = (elapsed as f64 * tick_seconds) as f32;
         let from = remote.told;
         let own = matches!(word, Word::Own);
-        let (age, carry) = match word {
-            Word::Own => (0.0, Carry::straight(&wire.state, carry_seconds)),
-            Word::Other { age, ladder, carry } => {
+        let (age, carry, fall) = match *word {
+            Word::Own => (0.0, Carry::straight(&wire.state, carry_seconds), None),
+            Word::Other { age, ladder, carry, fall } => {
                 remote.ladder = ladder;
-                (age, carry)
+                (age, carry, fall)
             }
         };
         let mut put = None;
+        let faceted = self.cells.is_some();
         // A word older than its carry stands at its end.
         let carried_for = age.min(carry_seconds);
         let goal = goal(&wire.state, &carry, carried_for, carry_seconds).unwrap_or(wire.state.position);
+        let goal = fall.map_or(goal, |fall| fall.goal(goal));
         match (self.habitus.of(wire.kind), own) {
             // The climb was shown as the core predicted it, which the step lag follows (`show_own`).
             (Some(_), true) if remote.shown.is_some() => {}
-            (Some(habitus), true) => remote.hear_step(habitus, &from, &wire.state, seconds, step_seconds),
+            (Some(habitus), true) => remote.hear_step(habitus, &from, &wire.state, seconds, step_seconds, faceted),
             (Some(habitus), false) => {
                 remote.step = StepLag::default();
                 // Judged by the ticks between two words, not whether a turn was lost: two intervals apart is a
@@ -930,7 +1425,10 @@ impl<'a> Remotes<'a> {
                     && table
                         .position_of(remote.handle)
                         .is_ok_and(|drawn| metres_between(&drawn, &goal) > self.easing.snap_metres);
-                if far || teleported(habitus, &from, &wire.state, seconds, elapsed.max(1)) {
+                // No ticks have passed for an actor whose first word this is: it has no drawn place to ease from, and in
+                // the air it has left where it was told since an old word was made.
+                let first = elapsed == 0 && fall.is_some();
+                if far || first || teleported(habitus, &from, &wire.state, seconds, elapsed.max(1), faceted) {
                     put = Some((remote.handle, goal));
                 }
             }
@@ -944,8 +1442,7 @@ impl<'a> Remotes<'a> {
         remote.carry = carry;
         remote.carried = goal;
         remote.in_turn = elapsed * 2 > self.floor_ticks;
-        remote.fallen = wire.state.position;
-        remote.fallen_seconds = 0.0;
+        remote.fall = fall.unwrap_or(Fall::from(&wire.state));
         // The handle is the table's own and the numbers are finite: the wire decoded them.
         let _ = table.set_motion(remote.handle, remote.motion());
         if own {
@@ -1008,24 +1505,29 @@ impl<'a> Remotes<'a> {
 
     /// Eases every actor toward where its last word puts it now, along the way it carries it, over `dt` seconds; the
     /// player's own, when it is seen `from_its_eyes`, goes where the server last said, lagging below it by its step
-    /// lag, as the eye does over it this frame, and the lag then falls by `dt`. Where the world `terrain` is held, the
-    /// height of another falling closes on where its word has it through that world, as that moves this frame.
+    /// lag, as the eye does over it this frame, and the lag then falls by `dt`. Where the world `terrain` is held,
+    /// another falling closes on where its word has it through that world (`Fall`), as that moves this frame.
     ///
     /// Another's body moves as its carry does, and closes what is left of its gap on the way: an actor told in turn
     /// over the time to its next word, one told more often as quickly as the content says.
-    pub fn advance<S: Solids + Ladders>(
+    pub fn advance<S: RemoteTerrain>(
         &mut self,
         table: &mut Table<'_>,
         dt: f32,
         from_its_eyes: bool,
         terrain: Option<&S>,
     ) {
+        if let Some(walk) = terrain.and_then(RemoteTerrain::walk_limit) {
+            self.set_walk(Some(walk));
+        }
         let placed = std::mem::take(&mut self.placed);
         let ease = 1.0 - (-self.easing.blend_per_second * dt).exp();
         let carry_seconds = self.carry_seconds();
         let tick = self.tick_length();
+        let tick_hz = self.tick_hz;
         let turn = 1.0 - self.easing.turn_left.powf(dt / carry_seconds);
         let fast_left = (-self.easing.blend_per_second * carry_seconds).exp();
+        let faceted = self.cells.is_some();
         self.carried = 0;
         for remote in self.entries[..self.reach].iter_mut().flatten() {
             // A frame that begins before the carry's end is carried whole, by a part of the way at most; a beginning
@@ -1037,23 +1539,20 @@ impl<'a> Remotes<'a> {
                 remote.age = (remote.age + dt).min(carry_seconds * longest);
             }
             if remote.own && from_its_eyes {
-                // A lag that would take it out of the world's numbers, which a few steps' never does, is not drawn.
-                let pose = remote.shown.unwrap_or(remote.told).position;
-                let lagging = pose.moved([0.0, -remote.step.metres, 0.0]);
-                let _ = table.place(remote.handle, lagging.unwrap_or(pose));
-                remote.step.advance(dt);
+                advance_own_first_person(table, remote, dt);
                 continue;
             }
             remote.step.advance(dt);
             // What is shown is the pose at the horizon already: it is not carried on by its velocity.
             let shown = remote.shown.map(|shown| shown.position);
             let ground = terrain.zip(self.habitus.of(remote.kind));
+            let cube_ground = (!faceted).then_some(ground).flatten();
             // Up to a tick before the carry comes there: none the body needs is missing.
             let early = (f32::from(remote.id % ASKING_MOMENTS) + 0.5) / f32::from(ASKING_MOMENTS) * tick;
             // None is asked early past the carry's end, which only a frame across it goes beyond.
             let asked = (remote.age + early).min(carry_seconds.max(remote.age));
             if placed
-                && let Some(ground) = ground
+                && let Some(ground) = cube_ground
                 && let Ok(body) = table.position_of(remote.handle)
             {
                 let left = if remote.in_turn && !remote.own { self.easing.turn_left } else { fast_left };
@@ -1066,10 +1565,16 @@ impl<'a> Remotes<'a> {
                     left,
                 );
             }
-            remote.carry.walk_to(ground, &remote.told, carry_seconds, asked / carry_seconds);
+            remote.carry.walk_to(cube_ground, &remote.told, carry_seconds, asked / carry_seconds);
+            let falling = ground.filter(|_| !remote.own && airborne(&remote.told));
+            let before = falling.map_or(remote.fall.at, |seen| {
+                let cells = self.cells.as_deref_mut();
+                carry_on(cells, remote, seen, dt, [carry_seconds, tick], tick_hz)
+            });
             let Some(goal) = shown.or_else(|| goal(&remote.told, &remote.carry, remote.age, carry_seconds)) else {
                 continue;
             };
+            let goal = if falling.is_some() { remote.fall.goal(goal) } else { goal };
             let was = std::mem::replace(&mut remote.carried, goal);
             if remote.carry.stepped && remote.kind != self.habitus.player_kind() {
                 let [x, _, z] = was.to(&goal);
@@ -1093,29 +1598,110 @@ impl<'a> Remotes<'a> {
             let mut next = here.moved(by).unwrap_or(goal);
             let ahead = remote.told.velocity.map(|speed| speed * dt);
             if from.is_some() {
-                next = remote.carry.held(ground, &remote.told, carry_seconds, [here, next], ahead);
+                next = remote.carry.held(cube_ground, &remote.told, carry_seconds, [here, next], ahead);
             }
-            let mut next = match ground {
-                Some((terrain, habitus)) if !remote.own && airborne(&remote.told) => {
-                    let (before, gap) = (remote.fallen, remote.fallen.to(&here)[1]);
-                    carry_fallen(remote, habitus, dt, [carry_seconds, tick], terrain);
-                    let mut over = gap * (1.0 - ease);
-                    if gap < 0.0 {
-                        // Under `fallen` it never goes down, or what is left of the gap takes it through the floor.
-                        over = over.max((gap - before.to(&remote.fallen)[1]).min(0.0));
-                    }
-                    // The table's pump carries the body on by its velocity after this, so it is put that far short.
-                    at_height(next, remote.fallen, over - remote.told.velocity[1] * dt)
-                }
-                _ => next,
+            let mut next = match falling {
+                Some(_) => advance_airborne_remote(remote, faceted, before, [here, next], [dt, ease]),
+                None => next,
             };
             if from.is_some()
                 && remote.told.mode == MorkMovementMode::Walk
-                && let Some((terrain, habitus)) = ground
+                && let Some((terrain, habitus)) = cube_ground
             {
                 next = come_down(habitus, terrain, [here, next, goal], ahead);
             }
             let _ = table.place(remote.handle, next);
+            if let Some(cells) = self.cells.as_deref_mut() {
+                update_faceted_render_offset(cells, remote, ground, from.is_some(), [here, next, goal], ahead, dt);
+                let _ = table.set_render_y_offset(remote.handle, remote.ground_correction - remote.slope_drop);
+            }
         }
+    }
+}
+
+/// Places the own actor from its first-person eyes with any slope render offset cleared.
+fn advance_own_first_person(table: &mut Table<'_>, remote: &mut Remote, dt: f32) {
+    // A lag that would take it out of the world's numbers, which a few steps' never does, is not drawn.
+    let pose = remote.shown.unwrap_or(remote.told).position;
+    let lagging = pose.moved([0.0, -remote.step.metres, 0.0]);
+    let _ = table.place(remote.handle, lagging.unwrap_or(pose));
+    remote.ground_correction = 0.0;
+    remote.slope_drop = 0.0;
+    let _ = table.set_render_y_offset(remote.handle, 0.0);
+    remote.step.advance(dt);
+}
+
+/// Draws an airborne remote after its fall against authoritative ground (`ReplicaTerrain`), closing what it is off it by,
+/// across and down, without passing under it. The gap is from `before`, where the ground as it is now has the fall a
+/// frame ago, so that what a change of ground moves it by is eased out like the rest. Eases any prior faceted height
+/// correction and slope drop out without jumping.
+fn advance_airborne_remote(
+    remote: &mut Remote,
+    faceted: bool,
+    before: MorkPosition,
+    [here, next]: [MorkPosition; 2],
+    [dt, ease]: [f32; 2],
+) -> MorkPosition {
+    let [gap_x, gap, gap_z] = before.to(&here);
+    let gap_visual = gap + remote.ground_correction;
+    let fell_y = before.to(&remote.fall.at)[1];
+    let mut over = gap * (1.0 - ease);
+    if gap < 0.0 {
+        // Under the fall it never goes down, or what is left of the gap takes it through the floor.
+        over = over.max((gap - fell_y).min(0.0));
+    }
+    if faceted {
+        let mut over_visual = gap_visual * (1.0 - ease);
+        if gap_visual < 0.0 {
+            over_visual = over_visual.max((gap_visual - fell_y).min(0.0));
+        }
+        remote.ground_correction = over_visual - over;
+        remote.slope_drop = ease_slope_drop(remote.slope_drop, 0.0, dt);
+    }
+    // The table's pump carries the body on by its velocity after this, so it is put that far short.
+    let [vx, vy, vz] = remote.told.velocity.map(|speed| speed * dt);
+    let left = [gap_x * (1.0 - ease) - vx, over - vy, gap_z * (1.0 - ease) - vz];
+    match remote.fall.at.moved(left) {
+        Some(drawn) if remote.fall.across => drawn,
+        _ => at_height(next, remote.fall.at, over - vy),
+    }
+}
+
+/// Updates `remote`'s separate faceted height correction and slope-lowering render offset for one
+/// frame, sparing airborne remotes (already updated in the falling branch) and keeping carried
+/// body boxes unchanged.
+fn update_faceted_render_offset<S: RemoteTerrain>(
+    cells: &mut facets::Cells,
+    remote: &mut Remote,
+    ground: Option<(&S, &MorkHabitus)>,
+    walking_carry: bool,
+    [here, next, goal]: [MorkPosition; 3],
+    ahead: [f32; 3],
+    dt: f32,
+) {
+    if walking_carry
+        && remote.told.mode == MorkMovementMode::Walk
+        && remote.told.grounded
+        && let Some((terrain, habitus)) = ground
+    {
+        update_faceted_walker(cells, remote, habitus, terrain, here, next, ahead, dt);
+    } else if remote.own {
+        remote.ground_correction = 0.0;
+        let own_state = remote.shown.unwrap_or(remote.told);
+        let target_drop = if own_state.mode == MorkMovementMode::Walk
+            && own_state.grounded
+            && let Some((terrain, habitus)) = ground
+        {
+            probe_faceted_walker(cells, habitus, terrain, goal, goal, TOLD_ANCHOR_SLACK_M, None)
+                .map_or(0.0, |found| found.target_drop)
+        } else {
+            0.0
+        };
+        remote.slope_drop = ease_slope_drop(remote.slope_drop, target_drop, dt);
+    } else if !airborne(&remote.told) && (remote.ground_correction != 0.0 || remote.slope_drop != 0.0) {
+        let shown = next.moved(ahead).unwrap_or(next);
+        let prev_box = here.moved([0.0, remote.ground_correction, 0.0]).unwrap_or(here);
+        decay_ground_correction(remote, prev_box, shown, max_ground_speed(cells.limit()), dt);
+        remote.slope_drop = ease_slope_drop(remote.slope_drop, 0.0, dt);
     }
 }

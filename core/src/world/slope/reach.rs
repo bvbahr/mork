@@ -3,8 +3,8 @@
 //! A cell's slope depends on the blocks within its run's reach, and everything that stands on or looks at
 //! ground reads slopes at the far end of its own reach. So the reads add: a read at the farthest voxel a
 //! consumer may reach needs the slope there, and the slope needs a run's more blocks sideways and
-//! `READS_ABOVE_GROUND` above, none below. They are counted against the ring a player's step holds
-//! (D-7ZSMOGYIDFXYGOEJ), which is not widened for them, so what a run may be is what an actor kind's own
+//! `READS_ABOVE_GROUND` above, none below. They are counted against the ring a player's step holds on this
+//! ground (D-FS4X2H567FP33TL3), which is not widened for them, so what a run may be is what an actor kind's own
 //! reads leave of it: they come from its habitus at the server's tick, not from the most any habitus may
 //! state. A mob's step waits for less than the ring, only the box it can read (`StepBox`), which carries
 //! the longest run the content has, so that the slopes under its farthest reads are held too.
@@ -30,11 +30,12 @@
 
 use crate::actors::position::MorkPosition;
 use crate::content::{MorkHabitus, STEP_REACH_CHUNKS};
+use crate::movement::facets::{self, BodyBox, Room};
 use crate::movement::{
     MAX_JUMP_NEIGHBOURHOOD_M, SKIN, fastest_across, fastest_down, fastest_up, jump_apex_y, rows_read, step_seconds,
 };
-use crate::world::ChunkPos;
 use crate::world::coords::{CHUNK_EDGE_METRES, EDGE, VOXEL_METRES, VOXELS_PER_METRE};
+use crate::world::{ChunkPos, ColumnPos};
 
 /// A chunk's edge in voxels.
 const CHUNK: u32 = EDGE as u32;
@@ -65,7 +66,7 @@ pub struct Consumer {
 #[allow(clippy::cast_sign_loss, reason = "STEP_REACH_CHUNKS is a small positive chunk count")]
 const HELD_BEYOND_CHUNK: u32 = STEP_REACH_CHUNKS as u32 * CHUNK;
 
-/// What a step waits for: the chunks within `STEP_REACH_CHUNKS` of the actor's own.
+/// What a player's step on this ground waits for: the chunks within `STEP_REACH_CHUNKS` of the actor's own.
 pub const HELD_BY_A_STEP: Beyond = Beyond::all(HELD_BEYOND_CHUNK);
 
 /// The voxels a box enters that reaches `metres` past a face: any part of a voxel is one.
@@ -175,6 +176,43 @@ impl StepBox {
         read
     }
 
+    /// The box of a kind stepping on faceted ground at `tick_hz`, sized from `reach.most`,
+    /// `reach.ray` and climbing rungs so every chunk `facets::step_jumping_actor` or
+    /// `facets::step_actor` can read is held before the mob steps.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, reason = "reach is a few metres in 2^-20 m units")]
+    pub fn of_faceted(reach: &facets::Reach, tick_hz: u32) -> Self {
+        let habitus = reach.habitus();
+        let body = BodyBox::new(habitus.radius, habitus.height);
+        let Room { side, below, above } = reach.most;
+        let mut side_u = body.radius + side[0].max(side[1]);
+        let mut below_u = below;
+        let mut above_u = body.height + above;
+        if let Some(ray) = reach.ray {
+            side_u = side_u.max(ray.sideways);
+            below_u = below_u.max(ray.below);
+            above_u = above_u.max(body.height + ray.above);
+        }
+        if let Some(part) = habitus.climbing() {
+            let dt = step_seconds(tick_hz);
+            let reach_u = (part.reach * facets::METRE as f32).ceil() as i32;
+            let rows = rows_read(part, dt);
+            // Match `facets::Reach::rung_bounds` (+2 grid units for slide rounding).
+            side_u = side_u.max(body.radius + reach_u);
+            below_u = below_u.max(reach_u.max((rows + 1) * facets::VOXEL + 2));
+            above_u = above_u.max((body.height + reach_u).max((rows + 1) * facets::VOXEL));
+        }
+        // +1 grid unit covers the 0.5-unit snap when `feet_of` rounds `offset` onto the grid.
+        let to_metres = |units: i32| units.saturating_add(1) as f32 / facets::METRE as f32;
+        Self {
+            sideways_m: to_metres(side_u),
+            above_m: to_metres(above_u),
+            probe_m: 0.0,
+            below_m: to_metres(below_u),
+            slope_above_m: 0.0,
+        }
+    }
+
     /// The lowest and the highest corner of the box of feet standing at `offset` within their chunk, in
     /// metres from that chunk's low corner.
     #[must_use]
@@ -201,6 +239,23 @@ impl StepBox {
             ChunkPos::new(x, y, z)
         };
         (chunk(low), chunk(high))
+    }
+
+    /// The lowest and highest chunk columns, each inclusive, whose standing plants may reach a
+    /// body stepping at `position`: `sideways_m` widened by `facets::R_PLANT_MAX` (`1.5 m`) on x
+    /// and z without widening [`Self::chunks`].
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, reason = "a few columns either way of the body's own")]
+    pub fn plant_columns(&self, position: &MorkPosition) -> (ColumnPos, ColumnPos) {
+        let extra = facets::R_PLANT_MAX as f32 / facets::METRE as f32;
+        let [x, _, z] = position.offset;
+        let low_side = self.sideways_m + SKIN + extra;
+        let high_side = self.sideways_m + extra;
+        let col = |axis: usize, edge_m: f32| position.chunk[axis] + (edge_m / CHUNK_EDGE_METRES as f32).floor() as i32;
+        (
+            ColumnPos::new(col(0, x - low_side), col(2, z - low_side)),
+            ColumnPos::new(col(0, x + high_side), col(2, z + high_side)),
+        )
     }
 }
 

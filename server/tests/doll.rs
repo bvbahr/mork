@@ -26,6 +26,9 @@ use support::{ScriptedClient, start_server_with, wait_for};
 
 const TICK_HZ: u32 = 30;
 const SPEC: MorkSessionSpec = MorkSessionSpec {
+    squares: 0,
+    square_buildings: 0,
+    square_doors: 0,
     resident_chunks: 4,
     spare_slots: 2,
     actors: 0,

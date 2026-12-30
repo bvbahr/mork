@@ -1,6 +1,7 @@
 /* The terrain's sector cull against the page-by-page cull it replaced, over a scripted view of a held
    volume of the base set's shape (unit_test.h): both list the same runs in every ring, nearest ring
-   first, those of the pages of ladders' faces apart, and every run in the list its page's flag says;
+   first, those of the pages of ladders' faces and of trim apart, and every run in the list its page's flag
+   says, trim by a box wider than its chunk's;
    with cracks in some chunks, each of their runs is listed once, with its chunk's grid, and apart
    from the rest but for ladders';
    pages added in sectors behind the camera add none to the pages the sector cull examines;
@@ -23,8 +24,8 @@ constexpr float ASPECT = 16.0f / 9.0f;
 /* The base set's held volume (content/local/client.ts): 35 by 13 by 35 chunks around the
    eye's, of three pages a chunk out to 48 m, two out to 96 m and one beyond, with about a quarter of
    the chunks, air or solid, holding none, and one chunk in LADDER_CHUNKS of the rest ending in a page
-   of ladders' faces. */
-enum { HALF_WIDTH = 17, HALF_HEIGHT = 6, NEAR_CHUNKS = 6, MIDDLE_CHUNKS = 12, LADDER_CHUNKS = 8 };
+   of ladders' faces, and one in TRIM_CHUNKS of those that do not in one of trim. */
+enum { HALF_WIDTH = 17, HALF_HEIGHT = 6, NEAR_CHUNKS = 6, MIDDLE_CHUNKS = 12, LADDER_CHUNKS = 8, TRIM_CHUNKS = 8 };
 enum { HELD_CHUNKS = (2 * HALF_WIDTH + 1) * (2 * HALF_WIDTH + 1) * (2 * HALF_HEIGHT + 1) };
 /* Room for the volume's pages and those added behind the camera. */
 enum { PAGES = 3 * HELD_CHUNKS + 4096 };
@@ -48,13 +49,15 @@ typedef struct TestWorld {
     /* The chunks with cracks, in their positions' order, as the core lists them. */
     MorkCrackedChunk cracked[MORK_CRACKED_CHUNKS];
     uint32_t cracked_chunks;
-    /* The oracle's lists, the runs of the pages of ladders' faces apart and those of chunks with
-       cracks apart, and how many such chunks the runs listed are of. */
+    /* The oracle's lists, the runs of the pages of ladders' faces apart, those of trim and those of
+       chunks with cracks, and how many such chunks the runs listed are of. */
     TerrainSeenPage seen_pages[PAGES];
     uint32_t seen_order[PAGES];
     uint32_t runs[PAGES * TERRAIN_PAGE_RUNS];
     uint32_t cracked_runs[PAGES * TERRAIN_PAGE_RUNS];
     uint32_t ladder_runs[PAGES * TERRAIN_PAGE_RUNS];
+    uint32_t trim_runs[PAGES * TERRAIN_PAGE_RUNS];
+    uint32_t cracked_trim_runs[PAGES * TERRAIN_PAGE_RUNS];
     bool grid_listed[MORK_CRACKED_CHUNKS + 1];
 } TestWorld;
 
@@ -95,9 +98,9 @@ static void world_init(TestWorld *world)
 }
 
 /* Makes `count` pages of a mesh of `chunk` live, as the core does: together at the head of their
-   sector's chain. Each run holds faces of facings drawn at random, and the last page, when
-   `ladders`, is of ladders' faces, as a mesh's ladders are paged last. */
-static void show(TestWorld *world, const int32_t chunk[3], uint32_t count, bool ladders)
+   sector's chain. Each run holds faces of facings drawn at random, and the last page has
+   the flag `last`: MORK_PAGE_LADDERS, MORK_PAGE_TRIM or 0, as a mesh's ladders and trim are paged last. */
+static void show(TestWorld *world, const int32_t chunk[3], uint32_t count, uint32_t last)
 {
     int32_t key[3];
     for (int axis = 0; axis < 3; axis++) {
@@ -123,8 +126,8 @@ static void show(TestWorld *world, const int32_t chunk[3], uint32_t count, bool 
         header[0] = chunk[0];
         header[1] = chunk[1];
         header[2] = chunk[2];
-        uint32_t flag = ladders && made == count - 1 ? MORK_PAGE_LADDERS : 0;
-        header[3] = (int32_t)(MORK_PAGE_QUADS | facings << MORK_PAGE_COUNT_BITS | flag);
+        uint32_t flag = made == count - 1 ? last : 0;
+        header[3] = (int32_t)((MORK_PAGE_QUADS - 1) | facings << MORK_PAGE_COUNT_BITS | flag);
         if (after == MORK_NO_PAGE) {
             world->next_live[page] = sector->first;
             sector->first = page;
@@ -134,6 +137,7 @@ static void show(TestWorld *world, const int32_t chunk[3], uint32_t count, bool 
         }
         after = page;
         sector->pages++;
+        sector->trim_pages += flag == MORK_PAGE_TRIM ? 1 : 0;
         world->live[world->live_count++] = page;
     }
 }
@@ -149,7 +153,10 @@ static void hold_volume(TestWorld *world)
                 }
                 int32_t across = abs(x) > abs(z) ? abs(x) : abs(z);
                 uint32_t pages = across <= NEAR_CHUNKS ? 3 : across <= MIDDLE_CHUNKS ? 2 : 1;
-                show(world, (const int32_t[3]){ x, y, z }, pages, random_below(world, LADDER_CHUNKS) == 0);
+                uint32_t last = random_below(world, LADDER_CHUNKS) == 0 ? MORK_PAGE_LADDERS
+                              : random_below(world, TRIM_CHUNKS) == 0  ? MORK_PAGE_TRIM
+                                                                       : 0;
+                show(world, (const int32_t[3]){ x, y, z }, pages, last);
             }
         }
     }
@@ -185,10 +192,13 @@ static uint32_t facing_eye(const float low[3], const float high[3])
    from the flat list, every live page's box tested in that list's order. It is kept here,
    not in the client, so the game has one cull. It repeats the cull's ring, facing and run rules, so
    a change to how the cull lists runs changes this with it. Lists in `runs`, `cracked_runs` for
-   chunks with cracks and `ladder_runs` for the pages of ladders' faces, marks their grids in
-   `grid_listed`, and says how many in `count`, `cracked_count` and `ladder_count`. */
-static void oracle_list(TestWorld *world, const Camera *camera, float aspect, uint32_t *count,
-                        uint32_t *cracked_count, uint32_t *ladder_count)
+   chunks with cracks, `ladder_runs` for the pages of ladders' faces and `trim_runs` for those of trim,
+   or `cracked_trim_runs` in chunks with cracks, marks their grids in `grid_listed`, and says how many in `counts`. */
+typedef struct ListCounts {
+    uint32_t others, cracked, ladders, trim, cracked_trim;
+} ListCounts;
+
+static void oracle_list(TestWorld *world, const Camera *camera, float aspect, ListCounts *counts)
 {
     Frustum frustum;
     camera_frustum(camera, aspect, &frustum);
@@ -205,6 +215,10 @@ static void oracle_list(TestWorld *world, const Camera *camera, float aspect, ui
             high[axis] = low[axis] + (float)MORK_CHUNK_EDGE_METRES;
             uint32_t across = (uint32_t)(chunks < 0 ? -chunks : chunks);
             ring = across > ring ? across : ring;
+            if (((uint32_t)header[3] & MORK_PAGE_TRIM) != 0) {
+                low[axis] -= TERRAIN_TRIM_METRES;
+                high[axis] += TERRAIN_TRIM_METRES;
+            }
         }
         if (!frustum_may_see(&frustum, low, high)) {
             continue;
@@ -219,9 +233,7 @@ static void oracle_list(TestWorld *world, const Camera *camera, float aspect, ui
     for (uint32_t at = 0; at < seen; at++) {
         world->seen_order[starts[world->seen_pages[at].ring]++] = at;
     }
-    *count = 0;
-    *cracked_count = 0;
-    *ladder_count = 0;
+    *counts = (ListCounts){ 0 };
     memset(world->grid_listed, 0, sizeof world->grid_listed);
     for (uint32_t at = 0; at < seen; at++) {
         const TerrainSeenPage *seen_page = &world->seen_pages[world->seen_order[at]];
@@ -241,11 +253,15 @@ static void oracle_list(TestWorld *world, const Camera *camera, float aspect, ui
                 uint32_t listed = (page * TERRAIN_PAGE_RUNS + run) | grid << TERRAIN_GRID_SHIFT;
                 world->grid_listed[grid] = true;
                 if (ladders) {
-                    world->ladder_runs[(*ladder_count)++] = listed;
+                    world->ladder_runs[counts->ladders++] = listed;
+                } else if ((word & MORK_PAGE_TRIM) != 0 && grid != 0) {
+                    world->cracked_trim_runs[counts->cracked_trim++] = listed;
+                } else if ((word & MORK_PAGE_TRIM) != 0) {
+                    world->trim_runs[counts->trim++] = listed;
                 } else if (grid != 0) {
-                    world->cracked_runs[(*cracked_count)++] = listed;
+                    world->cracked_runs[counts->cracked++] = listed;
                 } else {
-                    world->runs[(*count)++] = listed;
+                    world->runs[counts->others++] = listed;
                 }
             }
         }
@@ -292,10 +308,10 @@ static uint64_t sector_keys[PAGES * TERRAIN_PAGE_RUNS];
 static uint64_t oracle_keys[PAGES * TERRAIN_PAGE_RUNS];
 
 /* Checks the sector cull's `runs` and the oracle's `oracle_runs`, the `kind` of `what`'s view, are
-   the same runs in every ring, nearest first, each of a page whose ladders' flag is `ladders`. */
+   the same runs in every ring, nearest first, each of a page whose flag is `flag`. */
 static void same_list(const TestWorld *world, const Camera *camera, const char *what, const char *kind,
                       const uint32_t *runs, uint32_t count, const uint32_t *oracle_runs, uint32_t oracle_count,
-                      bool ladders)
+                      uint32_t flag)
 {
     bool ordered = ring_keys(world, camera, runs, count, sector_keys);
     bool oracle_ordered = ring_keys(world, camera, oracle_runs, oracle_count, oracle_keys);
@@ -307,24 +323,28 @@ static void same_list(const TestWorld *world, const Camera *camera, const char *
     uint32_t misplaced = 0;
     for (uint32_t at = 0; at < count; at++) {
         uint32_t word = (uint32_t)world->headers[(size_t)page_of(runs[at]) * TERRAIN_HEADER_INTS + 3];
-        misplaced += ((word & MORK_PAGE_LADDERS) != 0) != ladders;
+        misplaced += (word & (MORK_PAGE_LADDERS | MORK_PAGE_TRIM)) != flag;
     }
     check(misplaced == 0, "%s, %s: every run is of a page its flag puts there: %u are not", what, kind,
           (unsigned)misplaced);
 }
 
 /* Culls `camera`'s view both ways and checks the two list the same runs in every ring, nearest
-   first, those of the pages of ladders' faces apart; `what` names the view. */
+   first, those of the pages of ladders' faces and of trim apart; `what` names the view. */
 static void same_runs(TestWorld *world, TerrainCull *cull, const Camera *camera, const char *what)
 {
     terrain_cull_list(cull, camera, ASPECT);
-    uint32_t count = 0, cracked_count = 0, ladder_count = 0;
-    oracle_list(world, camera, ASPECT, &count, &cracked_count, &ladder_count);
-    same_list(world, camera, what, "other runs", cull->drawn_runs, cull->drawn_count, world->runs, count, false);
+    ListCounts counts;
+    oracle_list(world, camera, ASPECT, &counts);
+    same_list(world, camera, what, "other runs", cull->drawn_runs, cull->drawn_count, world->runs, counts.others, 0);
     same_list(world, camera, what, "cracked runs", cull->cracked_runs, cull->cracked_count, world->cracked_runs,
-              cracked_count, false);
+              counts.cracked, 0);
     same_list(world, camera, what, "ladder runs", cull->ladder_runs, cull->ladder_count, world->ladder_runs,
-              ladder_count, true);
+              counts.ladders, MORK_PAGE_LADDERS);
+    same_list(world, camera, what, "trim runs", cull->trim_runs, cull->trim_count, world->trim_runs, counts.trim,
+              MORK_PAGE_TRIM);
+    same_list(world, camera, what, "cracked trim runs", cull->cracked_trim_runs, cull->cracked_trim_count,
+              world->cracked_trim_runs, counts.cracked_trim, MORK_PAGE_TRIM);
     uint32_t grids = 0;
     for (uint32_t grid = 1; grid <= MORK_CRACKED_CHUNKS; grid++) {
         grids += world->grid_listed[grid];
@@ -384,9 +404,11 @@ static void cracked_chunks_are_listed_apart(TestWorld *world, TerrainCull *cull)
     turn_around(world, cull, "with cracks, from afar", (const int32_t[3]){ -9, 1, -9 }, (const float[3]){ 0 }, 8);
     Camera camera = camera_at((const int32_t[3]){ -9, 0, -9 }, (const float[3]){ 0 }, 45.0f, 0.0f);
     terrain_cull_list(cull, &camera, ASPECT);
-    check(cull->cracked_count > 100 && cull->cracked_listed > 20 && cull->drawn_count > 100,
-          "a view draws %u runs of %u chunks with cracks and %u of the rest", (unsigned)cull->cracked_count,
-          (unsigned)cull->cracked_listed, (unsigned)cull->drawn_count);
+    check(cull->cracked_count > 100 && cull->cracked_trim_count > 10 && cull->cracked_listed > 20
+              && cull->drawn_count > 100 && cull->trim_count > 10,
+          "a view draws %u runs and %u of trim of %u chunks with cracks and %u and %u of the rest",
+          (unsigned)cull->cracked_count, (unsigned)cull->cracked_trim_count, (unsigned)cull->cracked_listed,
+          (unsigned)cull->drawn_count, (unsigned)cull->trim_count);
     world->cracked_chunks = 0;
     terrain_cull_crack(cull, world->cracked, 0);
     same_runs(world, cull, &camera, "with the cracks gone");
@@ -404,11 +426,12 @@ static void behind_adds_nothing(TestWorld *world, TerrainCull *cull)
     check(terrain_cull_take(cull, &terrain), "the volume is taken");
     terrain_cull_list(cull, &camera, ASPECT);
     uint32_t examined = cull->examined, drawn = terrain_cull_runs(cull), live = world->live_count;
-    check(cull->drawn_count > 0 && cull->ladder_count > 0, "the view draws %u runs and %u of ladders",
-          (unsigned)cull->drawn_count, (unsigned)cull->ladder_count);
+    check(cull->drawn_count > 0 && cull->ladder_count > 0 && cull->trim_count > 0,
+          "the view draws %u runs, %u of ladders and %u of trim", (unsigned)cull->drawn_count,
+          (unsigned)cull->ladder_count, (unsigned)cull->trim_count);
     for (int32_t z = -16; z < 0; z++) {
         for (int32_t x = -24; x <= 24; x += 2) {
-            show(world, (const int32_t[3]){ x, z % 5, z - 12 }, 3, x % 3 == 0);
+            show(world, (const int32_t[3]){ x, z % 5, z - 12 }, 3, x % 3 == 0 ? MORK_PAGE_LADDERS : 0);
         }
     }
     terrain = terrain_of(world);
@@ -519,7 +542,7 @@ static void a_floor_slope_is_seen_at_a_frustum_s_and_a_sector_s_edge(TerrainCull
     const int32_t chunk[3] = { MORK_SECTOR_CHUNKS - 1, 0, MORK_SECTOR_CHUNKS - 1 };
     show(&alone, chunk, 1, false);
     alone.headers[(size_t)alone.live[0] * TERRAIN_HEADER_INTS + 3] =
-        (int32_t)(1u | FLOOR_SLOPE_FACINGS << MORK_PAGE_COUNT_BITS);
+        (int32_t)(FLOOR_SLOPE_FACINGS << MORK_PAGE_COUNT_BITS);
     MorkTerrain terrain = terrain_of(&alone);
     check(terrain_cull_take(cull, &terrain), "the floor slope's page is taken");
 

@@ -1,26 +1,26 @@
 //! Real-palette, real-codec measurement of how far a zombie's drawn feet wander over the ground.
 //!
 //! Run by name (`cargo nextest run -p mork-capi -- --ignored drawn_feet`). Prints every figure first
-//! and asserts on both `demo-zombie-own` and `base`:
+//! and asserts on both zombies of `demo-zombie-own`, `own` (the game's) and `shambler`:
 //! - the exported traces folder exists and holds every required trace (naming the exporter if not),
-//! - B4 (`demo-zombie-own`): `50 mm` planted-foot limit on straight walks (`+Z`, east, west, slant;
+//! - B4 (`own`): `50 mm` planted-foot limit on straight walks (`+Z`, east, west, slant;
 //!   near and far posed anew; bit-for-bit Piece 1 match on every heading), steady `+-10 deg`, and
 //!   slow `0.1 Hz +-10 deg` (printing fast `0.5 Hz +-10 deg` beside `main`), plus `<= 2 mm` posed
 //!   real-vs-synth agreement,
-//! - B1 (`demo-zombie-own`): `50 mm` planted-foot limit on doorway wall stays aligned within `4 deg`
+//! - B1 (`own`): `50 mm` planted-foot limit on doorway wall stays aligned within `4 deg`
 //!   with `<= 4 deg` hips world-heading span (`b1_covered > 0`, printing the covered share),
-//! - B2(a) & B2(b) (`demo-zombie-own`): judged trace by trace across all 10 uncadenced and 3 cadenced
+//! - B2(a) & B2(b) (`own`): judged trace by trace across all 10 uncadenced and 3 cadenced
 //!   traces (with `main`'s reference starting at the same gait phase, seed, and idle clock); traces
 //!   known over the bound stand in named lists (`B2A_KNOWN_OVER`, `B2B_KNOWN_OVER`), each with its
 //!   own ceiling rounded up to the next hundredth so any unlisted miss or listed regression fails,
-//! - B3 (`demo-zombie-own`): in any 1 s standing window (`< 0.1 m` drawn span) across the 3 cadenced
+//! - B3 (`own`): in any 1 s standing window (`< 0.1 m` drawn span) across the 3 cadenced
 //!   32-hunter crowds (classified per window by that second's cadence) and `pack8_wall`/`flush_pair`,
 //!   at most `1` `> 30 deg` L<->R leg flip and at most `+1` walk-share `0.5`-crossing above Piece 1,
-//! - B5 (both sets): from one drawn frame to the next, legs turn in world by at most
+//! - B5 (both): from one drawn frame to the next, legs turn in world by at most
 //!   `B5_MAX_RATE_RAD * dt` (plus `|delta_facing|` when the figure has no `lower_body`) and chest
 //!   and head each turn by at most `B5_MAX_RATE_RAD * dt + |delta_facing|`, across all 10 traces and
 //!   three dedicated jump tests (reviewer points 1 to 3),
-//! - `base` (Rule A bounds, never moved after the run): straight-walk worst planted foot over the
+//! - `shambler` (Rule A bounds, never moved after the run): straight-walk worst planted foot over the
 //!   walks on time and up to 35 ms late `<= main`'s worst over the same walks, B2(b) longest still
 //!   stretch on every trace (cadenced too) `<= max(0.30 m, main's)`, B2(a) 10-trace mean `< main's`
 //!   and every trace `<= main's + 0.02 m/m`, B3 flips and crossings/s on each cadenced crowd
@@ -153,36 +153,36 @@ fn known_ceiling(list: &[(&str, f64)], label: &str) -> Option<f64> {
 }
 
 fn check_b2_trace(
-    set: &str,
+    who: &str,
     label: &str,
     (b2a_new, b2a_main): (f64, f64),
     (still_m, main_still_m): (f64, f64),
     failures: &mut Vec<String>,
 ) {
-    if set == "base" {
+    if who == "shambler" {
         if b2a_new > b2a_main + BASE_B2A_MAX_OVER_MAIN {
             failures.push(format!(
-                "{set} B2(a) {label}: {b2a_new:.3} m/m > main {b2a_main:.3} + {BASE_B2A_MAX_OVER_MAIN:.2} m/m"
+                "{who} B2(a) {label}: {b2a_new:.3} m/m > main {b2a_main:.3} + {BASE_B2A_MAX_OVER_MAIN:.2} m/m"
             ));
         }
         let still_limit = B2B_STILL_STRETCH_LIMIT_M.max(main_still_m);
         if still_m > still_limit {
             failures.push(format!(
-                "{set} B2(b) {label}: still stretch {still_m:.3} m > {still_limit:.3} m \
+                "{who} B2(b) {label}: still stretch {still_m:.3} m > {still_limit:.3} m \
                  (max of {B2B_STILL_STRETCH_LIMIT_M:.2} m, main {main_still_m:.3} m)"
             ));
         }
         return;
     }
-    if set != "demo-zombie-own" {
+    if who != "own" {
         return;
     }
     if b2a_new >= b2a_main {
         match known_ceiling(B2A_KNOWN_OVER, label) {
             None => failures
-                .push(format!("{set} B2(a) {label}: {b2a_new:.3} m/m did not beat main {b2a_main:.3} m/m (unlisted)")),
+                .push(format!("{who} B2(a) {label}: {b2a_new:.3} m/m did not beat main {b2a_main:.3} m/m (unlisted)")),
             Some(ceiling) if b2a_new > ceiling => failures.push(format!(
-                "{set} B2(a) {label}: listed {b2a_new:.3} m/m > ceiling {ceiling:.2} m/m (main {b2a_main:.3} m/m)"
+                "{who} B2(a) {label}: listed {b2a_new:.3} m/m > ceiling {ceiling:.2} m/m (main {b2a_main:.3} m/m)"
             )),
             Some(_) => {}
         }
@@ -190,10 +190,10 @@ fn check_b2_trace(
     if still_m > B2B_STILL_STRETCH_LIMIT_M {
         match known_ceiling(B2B_KNOWN_OVER, label) {
             None => failures.push(format!(
-                "{set} B2(b) {label}: still stretch {still_m:.3} m > {B2B_STILL_STRETCH_LIMIT_M:.2} m (unlisted)"
+                "{who} B2(b) {label}: still stretch {still_m:.3} m > {B2B_STILL_STRETCH_LIMIT_M:.2} m (unlisted)"
             )),
             Some(ceiling) if still_m > ceiling => failures
-                .push(format!("{set} B2(b) {label}: listed still stretch {still_m:.3} m > ceiling {ceiling:.2} m")),
+                .push(format!("{who} B2(b) {label}: listed still stretch {still_m:.3} m > ceiling {ceiling:.2} m")),
             Some(_) => {}
         }
     }
@@ -424,6 +424,14 @@ impl Ladders for TraceGround {
     }
 }
 
+impl facets::Ground for TraceGround {
+    fn chunk(&self, _: ChunkPos) -> Option<&facets::ChunkGround> {
+        None
+    }
+}
+
+impl RemoteTerrain for TraceGround {}
+
 fn origin() -> MorkPosition {
     MorkPosition { offset: [0.0; 3], ..CAMERA }
 }
@@ -508,7 +516,7 @@ fn stays(down: &[bool]) -> impl Iterator<Item = (usize, usize)> + '_ {
 
 /// Encodes `actors` through the real wire codec (`encode_actors` + `encode_actors_part`), decodes them back
 /// (`actors_in` + `actors_part_in`), and delivers them directly to `Remotes::follow`.
-fn send_wire<S: Solids + Ladders>(
+fn send_wire<S: RemoteTerrain>(
     remotes: &mut Remotes<'_>,
     rigs: &Rigs<'_>,
     table: &mut Table<'_>,
@@ -1013,7 +1021,7 @@ fn run_straight_once(
 }
 
 fn check_straight_summary(
-    set: &str,
+    who: &str,
     tag: &str,
     enforced_limit: bool,
     summary: &mut StraightSummary,
@@ -1037,19 +1045,19 @@ fn check_straight_summary(
         summary.posed_real.len(),
         summary.min_stall_w,
     );
-    if set == "base" && enforced_limit {
+    if who == "shambler" && enforced_limit {
         base_worst.0 = base_worst.0.max(real_max);
         base_worst.1 = base_worst.1.max(main_max);
     }
-    if set == "demo-zombie-own" && enforced_limit && real_max > STRAIGHT_LIMIT_MM {
-        failures.push(format!("{set} {tag}: max {real_max:.1} mm > {STRAIGHT_LIMIT_MM:.1} mm"));
+    if who == "own" && enforced_limit && real_max > STRAIGHT_LIMIT_MM {
+        failures.push(format!("{who} {tag}: max {real_max:.1} mm > {STRAIGHT_LIMIT_MM:.1} mm"));
     }
     if syn_diff > SYNTH_TOL_MM {
-        failures.push(format!("{set} {tag}: posed |real-synth| {syn_diff:.2} mm > {SYNTH_TOL_MM:.1} mm"));
+        failures.push(format!("{who} {tag}: posed |real-synth| {syn_diff:.2} mm > {SYNTH_TOL_MM:.1} mm"));
     }
-    if set == "demo-zombie-own" && summary.straight_bit_diffs > 0 {
+    if who == "own" && summary.straight_bit_diffs > 0 {
         failures.push(format!(
-            "{set} {tag}: B4 straight walk differed from Piece 1 on {} frames",
+            "{who} {tag}: B4 straight walk differed from Piece 1 on {} frames",
             summary.straight_bit_diffs
         ));
     }
@@ -1108,7 +1116,7 @@ fn run_wander_case(
 }
 
 fn measure_wandering_walks(
-    set: &str,
+    who: &str,
     ctx: &MobContext<'_>,
     table: &mut Table<'_>,
     scratch: &mut Scratch<'_>,
@@ -1140,12 +1148,12 @@ fn measure_wandering_walks(
          0.1 Hz +-10 deg {sin01_new:.1} mm (main {sin01_main:.1}, bound <= {STRAIGHT_LIMIT_MM:.0}); \
          0.5 Hz +-10 deg {sin05_new:.1} mm (main {sin05_main:.1}, info only)"
     );
-    if set == "demo-zombie-own" {
+    if who == "own" {
         if st10_new > STRAIGHT_LIMIT_MM {
-            failures.push(format!("{set} B4 steady +-10 deg: {st10_new:.1} mm > {STRAIGHT_LIMIT_MM:.1} mm"));
+            failures.push(format!("{who} B4 steady +-10 deg: {st10_new:.1} mm > {STRAIGHT_LIMIT_MM:.1} mm"));
         }
         if sin01_new > STRAIGHT_LIMIT_MM {
-            failures.push(format!("{set} B4 slow 0.1 Hz +-10 deg: {sin01_new:.1} mm > {STRAIGHT_LIMIT_MM:.1} mm"));
+            failures.push(format!("{who} B4 slow 0.1 Hz +-10 deg: {sin01_new:.1} mm > {STRAIGHT_LIMIT_MM:.1} mm"));
         }
     }
 }
@@ -1209,14 +1217,14 @@ fn run_b5_case(
 /// Tests B5 (no jumps) directly on the real `zombie_1` palette for reviewer points 1, 2, and 3
 /// (each red with `5dcb14419`'s rule).
 fn measure_b5_jump_cases(
-    set: &str,
+    who: &str,
     ctx: &MobContext<'_>,
     table: &mut Table<'_>,
     scratch: &mut Scratch<'_>,
     failures: &mut Vec<String>,
 ) {
     let Some(bones) = b5_bones(ctx.humanoid) else {
-        failures.push(format!("{set} B5: could not resolve (legs, chest, head) bone indices"));
+        failures.push(format!("{who} B5: could not resolve (legs, chest, head) bone indices"));
         return;
     };
     let dt = 1.0 / 60.0_f64;
@@ -1262,23 +1270,21 @@ fn measure_b5_jump_cases(
         e3[1],
         e3[2],
     );
-    if matches!(set, "base" | "demo-zombie-own") {
-        for (name, ex) in [("P1 (+179->-179)", e1), ("P2 (backward osc)", e2), ("P3 (90 facing jump)", e3)] {
-            if ex.iter().any(|&v| v > B5_TOL_DEG) {
-                failures.push(format!(
-                    "{set} B5 {name}: excess deg legs {:.2} / chest {:.2} / head {:.2} > {B5_TOL_DEG:.2}",
-                    ex[0], ex[1], ex[2]
-                ));
-            }
+    for (name, ex) in [("P1 (+179->-179)", e1), ("P2 (backward osc)", e2), ("P3 (90 facing jump)", e3)] {
+        if ex.iter().any(|&v| v > B5_TOL_DEG) {
+            failures.push(format!(
+                "{who} B5 {name}: excess deg legs {:.2} / chest {:.2} / head {:.2} > {B5_TOL_DEG:.2}",
+                ex[0], ex[1], ex[2]
+            ));
         }
-        if ctx.humanoid.lower_body.is_some() && leg_jump_3 > 0.1 {
-            failures.push(format!("{set} B5 P3 (90 facing jump): legs jumped {leg_jump_3:.2} deg > 0.10 deg"));
-        }
+    }
+    if ctx.humanoid.lower_body.is_some() && leg_jump_3 > 0.1 {
+        failures.push(format!("{who} B5 P3 (90 facing jump): legs jumped {leg_jump_3:.2} deg > 0.10 deg"));
     }
 }
 
 fn measure_straight_walks(
-    set: &str,
+    who: &str,
     ctx: &MobContext<'_>,
     table: &mut Table<'_>,
     runner: &mut Runner<'_, '_, '_>,
@@ -1309,14 +1315,14 @@ fn measure_straight_walks(
                             delivery,
                             camera: CAMERA,
                             base_tick: *runner.tick_base,
-                            track_main: set == "base" && enforced,
+                            track_main: who == "shambler" && enforced,
                         };
                         run_straight_once(ctx, table, runner, &params, &mut summary);
                         *runner.tick_base += 1000;
                     }
                 }
                 check_straight_summary(
-                    set,
+                    who,
                     &format!("near {speed} m/s {label}, {fps} fps"),
                     enforced,
                     &mut summary,
@@ -1341,14 +1347,14 @@ fn measure_straight_walks(
                         delivery,
                         camera: CAMERA,
                         base_tick: *runner.tick_base,
-                        track_main: set == "base",
+                        track_main: who == "shambler",
                     };
                     run_straight_once(ctx, table, runner, &params, &mut summary);
                     *runner.tick_base += 1000;
                 }
             }
             check_straight_summary(
-                set,
+                who,
                 &format!("near {heading_label} 3.0 m/s {label}, 60 fps"),
                 true,
                 &mut summary,
@@ -1360,7 +1366,7 @@ fn measure_straight_walks(
 }
 
 fn measure_far_walks(
-    set: &str,
+    who: &str,
     rigs: &Rigs<'_>,
     ctx: &MobContext<'_>,
     runner: &mut Runner<'_, '_, '_>,
@@ -1390,14 +1396,14 @@ fn measure_far_walks(
                                 delivery,
                                 camera: far_camera,
                                 base_tick: *runner.tick_base,
-                                track_main: set == "base",
+                                track_main: who == "shambler",
                             };
                             run_straight_once(&far_ctx, &mut table_far, runner, &params, &mut summary);
                             *runner.tick_base += 1000;
                         }
                     }
                     check_straight_summary(
-                        set,
+                        who,
                         &format!("far every={every} {speed} m/s {label}, {fps} fps"),
                         true,
                         &mut summary,
@@ -2486,7 +2492,7 @@ fn select_cadenced_wires(
 
 #[allow(clippy::too_many_lines)]
 fn print_cadenced_summary(
-    set: &str,
+    who: &str,
     trace_name: &str,
     cadence: ToldCadence,
     series: &mut [HunterSeries],
@@ -2546,9 +2552,9 @@ fn print_cadenced_summary(
         let b3_bad = stats.max_b3_flips > B3_MAX_FLIPS || stats.max_b3_excess_cross > B3_MAX_EXCESS_CROSSINGS;
         if b3_bad {
             b3_failed += 1;
-            if set == "demo-zombie-own" {
+            if who == "own" {
                 failures.push(format!(
-                    "{set} B3 cadenced {trace_name} hunter {idx}: flips {} (<= {B3_MAX_FLIPS}), \
+                    "{who} B3 cadenced {trace_name} hunter {idx}: flips {} (<= {B3_MAX_FLIPS}), \
                      p2-p1 excess cross +{}/s (<= {B3_MAX_EXCESS_CROSSINGS})",
                     stats.max_b3_flips, stats.max_b3_excess_cross
                 ));
@@ -2587,20 +2593,20 @@ fn print_cadenced_summary(
         real_cross_by_regime[2],
     );
     if matches!(trace_name, "crowd32_standing" | "crowd32_hold_release") && standing_hunters == 0 {
-        failures.push(format!("{set} cadenced {trace_name}: observed 0 standing 1s windows"));
+        failures.push(format!("{who} cadenced {trace_name}: observed 0 standing 1s windows"));
     }
-    if set == "base" {
+    if who == "shambler" {
         if worst_b3_flips > 0 {
-            failures.push(format!("{set} B3 cadenced {trace_name}: flips {worst_b3_flips} > main 0"));
+            failures.push(format!("{who} B3 cadenced {trace_name}: flips {worst_b3_flips} > main 0"));
         }
         if worst_real_raw_cross > worst_leg_raw_cross {
             failures.push(format!(
-                "{set} B3 cadenced {trace_name}: crossings {worst_real_raw_cross}/s > main {worst_leg_raw_cross}/s"
+                "{who} B3 cadenced {trace_name}: crossings {worst_real_raw_cross}/s > main {worst_leg_raw_cross}/s"
             ));
         }
     }
     let cad_label = format!("{trace_name}[cad]");
-    check_b2_trace(set, &cad_label, (b2a_new, b2a_main), (max_still_m, main_max_still_m), failures);
+    check_b2_trace(who, &cad_label, (b2a_new, b2a_main), (max_still_m, main_max_still_m), failures);
 }
 
 /// Spawns `trace`'s mobs into a zero-delay reference `Table` at their initial server positions.
@@ -2825,7 +2831,7 @@ fn traces_dir() -> PathBuf {
 
 #[allow(clippy::too_many_lines)]
 fn measure_exported_traces(
-    set: &str,
+    who: &str,
     ctx: &MobContext<'_>,
     table: &mut Table<'_>,
     runner: &mut Runner<'_, '_, '_>,
@@ -2835,7 +2841,7 @@ fn measure_exported_traces(
     let dir = traces_dir();
     let Ok(entries) = std::fs::read_dir(&dir) else {
         failures.push(format!(
-            "{set}: exported traces folder {} is missing; export them first with `{EXPORT_TRACES_CMD}`",
+            "{who}: exported traces folder {} is missing; export them first with `{EXPORT_TRACES_CMD}`",
             dir.display()
         ));
         return;
@@ -2848,7 +2854,7 @@ fn measure_exported_traces(
     paths.sort();
     if paths.is_empty() {
         failures.push(format!(
-            "{set}: exported traces folder {} is empty; export them first with `{EXPORT_TRACES_CMD}`",
+            "{who}: exported traces folder {} is empty; export them first with `{EXPORT_TRACES_CMD}`",
             dir.display()
         ));
         return;
@@ -2858,7 +2864,7 @@ fn measure_exported_traces(
     let missing: Vec<&str> = REQUIRED_TRACES.iter().copied().filter(|&req| !found_names.contains(req)).collect();
     if !missing.is_empty() {
         failures.push(format!(
-            "{set}: exported traces folder {} misses [{}]; export them with `{EXPORT_TRACES_CMD}`",
+            "{who}: exported traces folder {} misses [{}]; export them with `{EXPORT_TRACES_CMD}`",
             dir.display(),
             missing.join(", ")
         ));
@@ -2875,7 +2881,7 @@ fn measure_exported_traces(
         let trace = load_trace(&path);
         match trace.kind.as_str() {
             "doorway" => {
-                let eighths = if set == "demo-zombie-own" { 8 } else { 1 };
+                let eighths = if who == "own" { 8 } else { 1 };
                 let (
                     mut entry_mm,
                     mut slide_mm,
@@ -2920,7 +2926,7 @@ fn measure_exported_traces(
                      B2(b) still {still_m:.3} (main {main_still_m:.3}) m; side {side_m:.2} m, side-gait {side_gait:.4} rad",
                     trace.name,
                 );
-                check_b2_trace(set, &trace.name, (b2a_new, b2a_main), (still_m, main_still_m), failures);
+                check_b2_trace(who, &trace.name, (b2a_new, b2a_main), (still_m, main_still_m), failures);
             }
             "hold_release" => {
                 let metrics = replay_trace(ctx, table, runner.remotes, runner.scratch, &trace, 0, runner.tick_base);
@@ -2946,7 +2952,7 @@ fn measure_exported_traces(
                     metrics.main_b2b_still_stretch_m,
                 );
                 check_b2_trace(
-                    set,
+                    who,
                     &trace.name,
                     (b2a_new, b2a_main),
                     (metrics.b2b_still_stretch_m, metrics.main_b2b_still_stretch_m),
@@ -2977,19 +2983,19 @@ fn measure_exported_traces(
                     metrics.tail_walk_pct,
                 );
                 check_b2_trace(
-                    set,
+                    who,
                     &trace.name,
                     (b2a_new, b2a_main),
                     (metrics.b2b_still_stretch_m, metrics.main_b2b_still_stretch_m),
                     failures,
                 );
-                if set == "demo-zombie-own"
+                if who == "own"
                     && matches!(trace.name.as_str(), "pack8_wall" | "flush_pair")
                     && (metrics.b3_max_flips > B3_MAX_FLIPS
                         || metrics.b3_max_p2_over_p1_cross > B3_MAX_EXCESS_CROSSINGS)
                 {
                     failures.push(format!(
-                        "{set} B3 {}: flips {} (<= {B3_MAX_FLIPS}), p2-p1 +{}/s (<= +{B3_MAX_EXCESS_CROSSINGS})",
+                        "{who} B3 {}: flips {} (<= {B3_MAX_FLIPS}), p2-p1 +{}/s (<= +{B3_MAX_EXCESS_CROSSINGS})",
                         trace.name, metrics.b3_max_flips, metrics.b3_max_p2_over_p1_cross
                     ));
                 }
@@ -2998,42 +3004,39 @@ fn measure_exported_traces(
         if matches!(trace.name.as_str(), "crowd32_standing" | "crowd32_walking" | "crowd32_hold_release") {
             let mut series =
                 replay_trace_cadenced(ctx, table, runner.remotes, runner.scratch, &trace, cadence, runner.tick_base);
-            print_cadenced_summary(set, &trace.name, cadence, &mut series, failures);
+            print_cadenced_summary(who, &trace.name, cadence, &mut series, failures);
         }
     }
     let cov_pct = if b1_wall_total > 0 { 100.0 * b1_covered as f64 / b1_wall_total as f64 } else { 0.0 };
     let b2a_mean = if b2a_count > 0 { b2a_sum / b2a_count as f64 } else { 0.0 };
     let b2a_main_mean = if b2a_count > 0 { b2a_main_sum / b2a_count as f64 } else { 0.0 };
     println!(
-        "  Piece 2 summary ({set}): B1 wall stays {b1_max_mm:.1} mm (<= {STRAIGHT_LIMIT_MM:.0}), \
+        "  Piece 2 summary ({who}): B1 wall stays {b1_max_mm:.1} mm (<= {STRAIGHT_LIMIT_MM:.0}), \
          covered {b1_covered}/{b1_wall_total} ({cov_pct:.1}%) | \
          B2(a) 10-trace mean {b2a_mean:.3} vs main {b2a_main_mean:.3} m/m | \
          B2(b) worst still {b2b_worst_m:.3} m (bound <= {B2B_STILL_STRETCH_LIMIT_M:.2}) | \
          B5 10-trace max {:.1}/{:.1}/{:.1} deg, excess {:.2}/{:.2}/{:.2} deg",
         b5_step_deg[0], b5_step_deg[1], b5_step_deg[2], b5_excess_deg[0], b5_excess_deg[1], b5_excess_deg[2],
     );
-    if set == "demo-zombie-own" {
+    if who == "own" {
         if b1_wall_total == 0 {
-            failures.push(format!("{set} B1: observed 0 wall stays across doorway traces"));
+            failures.push(format!("{who} B1: observed 0 wall stays across doorway traces"));
         } else if b1_covered == 0 {
             failures.push(format!(
-                "{set} B1: 0/{b1_wall_total} doorway wall stays qualified (<= 4 deg align and hip yaw span)"
+                "{who} B1: 0/{b1_wall_total} doorway wall stays qualified (<= 4 deg align and hip yaw span)"
             ));
         } else if b1_max_mm > STRAIGHT_LIMIT_MM {
-            failures.push(format!("{set} B1 wall stays: {b1_max_mm:.1} mm > {STRAIGHT_LIMIT_MM:.1} mm"));
+            failures.push(format!("{who} B1 wall stays: {b1_max_mm:.1} mm > {STRAIGHT_LIMIT_MM:.1} mm"));
         }
     }
-    if matches!(set, "base" | "demo-zombie-own") {
-        if b2a_mean >= b2a_main_mean {
-            failures
-                .push(format!("{set} B2(a) 10-trace mean {b2a_mean:.3} m/m did not beat main {b2a_main_mean:.3} m/m"));
-        }
-        if b5_excess_deg.iter().any(|&v| v > B5_TOL_DEG) {
-            failures.push(format!(
-                "{set} B5 10-trace excess deg: legs {:.2} / chest {:.2} / head {:.2} > {B5_TOL_DEG:.2}",
-                b5_excess_deg[0], b5_excess_deg[1], b5_excess_deg[2]
-            ));
-        }
+    if b2a_mean >= b2a_main_mean {
+        failures.push(format!("{who} B2(a) 10-trace mean {b2a_mean:.3} m/m did not beat main {b2a_main_mean:.3} m/m"));
+    }
+    if b5_excess_deg.iter().any(|&v| v > B5_TOL_DEG) {
+        failures.push(format!(
+            "{who} B5 10-trace excess deg: legs {:.2} / chest {:.2} / head {:.2} > {B5_TOL_DEG:.2}",
+            b5_excess_deg[0], b5_excess_deg[1], b5_excess_deg[2]
+        ));
     }
 }
 
@@ -3042,8 +3045,9 @@ fn measure_exported_traces(
 fn drawn_feet() {
     let mut failures = Vec::new();
     let mut tick_base = 1_u64;
-    for set in ["base", "demo-zombie-own"] {
-        let content = mork_test_support::content::compiled(set);
+    // The game's zombie and the one it took the place of, both in the set where they stand side by side.
+    for (who, name) in [("shambler", "mork.bestiary:shambler"), ("own", "mork.bestiary:zombie_1")] {
+        let content = mork_test_support::content::compiled("demo-zombie-own");
         let assets = mork_test_support::assets::unpacked(STAMP_FILE);
         let shared = SharedContent::load(&content).expect("content loads");
         let server = ServerContent::load(&content).expect("server content loads");
@@ -3058,7 +3062,6 @@ fn drawn_feet() {
         let rigs = Rigs::load(&rigs_block.arena(), &files, &[]).expect("rigs");
         let mut table_block = OwnedBlock::new(Table::footprint(TABLE_CAP, &rigs).expect("table footprint"));
         let mut table = Table::new(&table_block.arena(), TABLE_CAP, &rigs, 1).expect("table");
-        let name = if set == "base" { "mork.bestiary:zombie_1" } else { "mork.bestiary:zombie_own" };
         let kind = shared.actors().kind_number(name).expect("zombie kind");
         let kind_def = &rigs.kinds[usize::from(kind)];
         let Figure::Mob { humanoid, stride_metres, gait_period, .. } = &kind_def.figure else {
@@ -3076,7 +3079,7 @@ fn drawn_feet() {
                 .expect("remotes");
         let ground = flat_ground();
         println!(
-            "{set}: {} ({} bones, stride {stride_metres} m, idleBlendSpeed {v_b} m/s)",
+            "{who}: {} ({} bones, stride {stride_metres} m, idleBlendSpeed {v_b} m/s)",
             kind_def.name,
             humanoid.body.bones.len(),
         );
@@ -3094,27 +3097,27 @@ fn drawn_feet() {
         let mut runner =
             Runner { remotes: &mut remotes, ground: &ground, scratch: &mut scratch, tick_base: &mut tick_base };
         let mut base_straight_worst = (0.0_f64, 0.0_f64);
-        measure_straight_walks(set, &ctx, &mut table, &mut runner, &mut base_straight_worst, &mut failures);
-        measure_wandering_walks(set, &ctx, &mut table, runner.scratch, &mut failures);
-        measure_b5_jump_cases(set, &ctx, &mut table, runner.scratch, &mut failures);
-        measure_far_walks(set, &rigs, &ctx, &mut runner, &mut base_straight_worst, &mut failures);
-        if set == "base" {
+        measure_straight_walks(who, &ctx, &mut table, &mut runner, &mut base_straight_worst, &mut failures);
+        measure_wandering_walks(who, &ctx, &mut table, runner.scratch, &mut failures);
+        measure_b5_jump_cases(who, &ctx, &mut table, runner.scratch, &mut failures);
+        measure_far_walks(who, &rigs, &ctx, &mut runner, &mut base_straight_worst, &mut failures);
+        if who == "shambler" {
             let (real_worst, main_worst) = base_straight_worst;
             println!(
-                "  base straight walks (on time..35 ms late, near & far): \
+                "  shambler straight walks (on time..35 ms late, near & far): \
                  worst real {real_worst:.1} mm vs main {main_worst:.1} mm"
             );
             if main_worst <= 0.0 {
-                failures.push(format!("{set} straight walks: observed no main reference stays"));
+                failures.push(format!("{who} straight walks: observed no main reference stays"));
             } else if real_worst > main_worst {
                 failures.push(format!(
-                    "{set} straight walks (on time..35 ms late): worst {real_worst:.1} mm > main {main_worst:.1} mm"
+                    "{who} straight walks (on time..35 ms late): worst {real_worst:.1} mm > main {main_worst:.1} mm"
                 ));
             }
         }
         measure_whole_stop(&ctx, &mut table, &mut runner);
         measure_pack_hold_and_release(&ctx, &mut table);
-        measure_exported_traces(set, &ctx, &mut table, &mut runner, cadence, &mut failures);
+        measure_exported_traces(who, &ctx, &mut table, &mut runner, cadence, &mut failures);
     }
     assert!(failures.is_empty(), "drawn_feet measurement checks failed:\n{}", failures.join("\n"));
 }

@@ -1,7 +1,6 @@
 //! A chunk's voxels, and how a client's slot keeps them: one word per voxel everywhere, two bytes of
 //! it in a slot, low byte first, so that the client's C reads a slot alike on any machine.
 
-use super::block::MorkBlockId;
 use super::coords::VOLUME;
 use super::voxel::Voxel;
 
@@ -31,11 +30,10 @@ pub fn voxels(bytes: &[u8]) -> impl Iterator<Item = Voxel> + '_ {
     bytes.as_chunks::<2>().0.iter().map(|&pair| read(pair))
 }
 
-/// The blocks alone of a slot's voxels, in voxel order, which is all a mesh job reads. It reads
-/// every voxel of up to `NEIGHBOURS` chunks, and judging each mode, which `store` wrote from a
-/// checked word, costs it several percent of the job.
-pub fn blocks(bytes: &[u8]) -> impl Iterator<Item = MorkBlockId> + '_ {
-    bytes.as_chunks::<2>().0.iter().map(|&pair| Voxel::block_of(u16::from_le_bytes(pair)))
+/// The words of a slot's voxels as they are stored, in voxel order, no mode judged: `store` wrote each from a checked
+/// word.
+pub fn words(bytes: &[u8]) -> impl Iterator<Item = u16> + '_ {
+    bytes.as_chunks::<2>().0.iter().map(|&pair| u16::from_le_bytes(pair))
 }
 
 /// The voxel at `index` of a slot. `bytes` holds `SLOT_BYTES`.

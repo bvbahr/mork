@@ -10,18 +10,22 @@
 //! The same module stamps the inputs: an input is stamped to arrive before the tick it is for, by a
 //! lead that covers a round trip, once for each clock the client hears.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use crate::actors::position::MorkPosition;
-use crate::build::{Aim, Build, BuildKind, Look};
+use crate::build::{Aim, Build, BuildKind, Look, MAX_EDIT_CHUNKS, MAX_EDIT_VOXELS};
 use crate::content::{MAX_INPUT_LEAD_TICKS, MAX_PREDICTED_BUILDS, MorkHabitus};
 use crate::held::{Held, applied_at};
+use crate::movement::facets::{self, ChunkGround};
 use crate::movement::{Action, ActorState, Ladders, MoveInput, Solids, step};
 use crate::protocol::{BuildOutcome, ChunkEntry, OFFSET_QUANTUM_METRES, told_position};
 use crate::replica::{ChunkCollision, ChunkHeld, Collision, Replica};
 use crate::world::block::{Facing, MorkBlockTable};
+use crate::world::coords::EDGE;
+use crate::world::map::square_of;
+use crate::world::plants::{ColumnPlants, PlantId, PlantRules};
 use crate::world::voxel::Voxel;
-use crate::world::{ChunkPos, VoxelPos};
+use crate::world::{ChunkPos, ColumnPos, VoxelPos};
 
 mod builds;
 pub mod evidence;
@@ -30,10 +34,13 @@ mod view;
 pub use builds::{
     BuildReportLine, Builds, Cause, DENIED_REASONS, Entry, Judgement, MorkBuildCounts, MorkBuildRollup, State,
 };
-use view::Overlaid;
+use view::{FacetedOverlaid, Overlaid, ReplayPlants, ServerPlant};
+pub use view::{MAX_PATCHED_GROUND_CHUNKS, MAX_PATCHED_PLANTS, PatchedGrounds, PatchedPlants};
 
 #[cfg(test)]
 mod build_tests;
+#[cfg(test)]
+mod faceted_tests;
 #[cfg(test)]
 mod view_tests;
 
@@ -189,6 +196,18 @@ pub trait Terrain: Solids + Ladders {
     /// answered as solid.
     fn gap(&self) -> bool;
     fn clear_gap(&self);
+    /// Notes that a query read data the client cannot vouch for (such as a cold or unready chunk on
+    /// faceted ground).
+    fn note_gap(&self) {}
+    /// The steepest ground that is walked up where this world uses map-driven faceted ground, or `None` on legacy
+    /// cube/slope ground (`Replica::walk_limit`).
+    fn walk_limit(&self) -> Option<facets::Limit> {
+        None
+    }
+    /// Whether this world uses map-driven faceted ground.
+    fn is_faceted(&self) -> bool {
+        self.walk_limit().is_some()
+    }
     /// What the blocks are.
     fn table(&self) -> &MorkBlockTable;
     /// What a prediction may read of the voxel (`Replica::collision`).
@@ -204,6 +223,29 @@ pub trait Terrain: Solids + Ladders {
     fn has_shown_slot(&self, _chunk: ChunkPos) -> bool {
         true
     }
+    /// Whether predicted builds spanning all distinct chunks in `chunks` can be drawn at once.
+    /// Implementors with a finite shown-slot pool must override this to count distinct chunks
+    /// together against available slots and states (`Replica::can_show_chunks`).
+    fn has_shown_slots(&self, chunks: &[ChunkPos]) -> bool {
+        chunks.iter().all(|&chunk| self.has_shown_slot(chunk))
+    }
+    /// The resident faceted ground for `chunk`, or `None` when not held or on non-faceted worlds.
+    fn chunk_ground(&self, _chunk: ChunkPos) -> Option<&ChunkGround> {
+        None
+    }
+    /// Standing-plant rules for faceted worlds, or `None` on non-faceted worlds.
+    fn plant_rules(&self) -> Option<&PlantRules> {
+        None
+    }
+    /// Standing plants owned by chunk column `at`, or `None` when the owning map square is cold on
+    /// a faceted world.
+    fn plant_column(&self, _at: ColumnPos) -> Option<ColumnPlants> {
+        Some(ColumnPlants::EMPTY)
+    }
+    /// Visits every voxel in a resident chunk that has an authoritative edit queued ahead of its
+    /// resident [`ChunkGround`] marks (`Replica::for_each_queued_edit`). `include_loose` is `true`
+    /// for aiming and `false` for replay and judging.
+    fn for_each_queued_edit(&self, _include_loose: bool, _visit: &mut dyn FnMut(VoxelPos)) {}
 }
 
 /// One of the actors the player builds among, as the server last told of it.
@@ -230,6 +272,7 @@ pub struct ReplicaTerrain<'a, C> {
     replica: &'a Replica,
     table: &'a MorkBlockTable,
     crowd: &'a C,
+    plants: Option<&'a PlantRules>,
     gap: Cell<bool>,
     /// The chunk read last: a walk asks many voxels of one, and the replica borrowed cannot change under it.
     last: Cell<Option<ChunkCollision<'a>>>,
@@ -237,7 +280,16 @@ pub struct ReplicaTerrain<'a, C> {
 
 impl<'a, C: Crowd> ReplicaTerrain<'a, C> {
     pub fn new(replica: &'a Replica, table: &'a MorkBlockTable, crowd: &'a C) -> Self {
-        Self { replica, table, crowd, gap: Cell::new(false), last: Cell::new(None) }
+        Self { replica, table, crowd, plants: None, gap: Cell::new(false), last: Cell::new(None) }
+    }
+
+    pub fn with_plants(
+        replica: &'a Replica,
+        table: &'a MorkBlockTable,
+        crowd: &'a C,
+        plants: Option<&'a PlantRules>,
+    ) -> Self {
+        Self { replica, table, crowd, plants, gap: Cell::new(false), last: Cell::new(None) }
     }
 }
 
@@ -278,6 +330,14 @@ impl<C: Crowd> Terrain for ReplicaTerrain<'_, C> {
         self.gap.set(false);
     }
 
+    fn note_gap(&self) {
+        self.gap.set(true);
+    }
+
+    fn walk_limit(&self) -> Option<facets::Limit> {
+        self.replica.walk_limit()
+    }
+
     fn table(&self) -> &MorkBlockTable {
         self.table
     }
@@ -304,6 +364,48 @@ impl<C: Crowd> Terrain for ReplicaTerrain<'_, C> {
 
     fn has_shown_slot(&self, chunk: ChunkPos) -> bool {
         self.replica.can_show_chunk(chunk)
+    }
+
+    fn has_shown_slots(&self, chunks: &[ChunkPos]) -> bool {
+        self.replica.can_show_chunks(chunks)
+    }
+
+    fn chunk_ground(&self, chunk: ChunkPos) -> Option<&ChunkGround> {
+        self.replica.chunk_ground(chunk)
+    }
+
+    fn plant_rules(&self) -> Option<&PlantRules> {
+        self.replica.is_faceted().then_some(self.plants).flatten()
+    }
+
+    fn plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+        if !at.in_chunk_world() {
+            return Some(ColumnPlants::EMPTY);
+        }
+        let Some(rules) = self.plant_rules() else {
+            return Some(ColumnPlants::EMPTY);
+        };
+        let mask = if self.replica.column_is_followed(at) { self.replica.column_plant_mask(at)? } else { 0 };
+        let sq = square_of(at.key());
+        self.replica.read_square(sq, |built, source| ColumnPlants::of(&source.map, rules, built, source.seed, at, mask))
+    }
+
+    fn for_each_queued_edit(&self, include_loose: bool, visit: &mut dyn FnMut(VoxelPos)) {
+        self.replica.for_each_queued_edit(include_loose, visit);
+    }
+}
+
+impl<C: Crowd> facets::Ground for ReplicaTerrain<'_, C> {
+    fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
+        self.replica.chunk_ground(at)
+    }
+
+    fn plant_rules(&self) -> Option<&PlantRules> {
+        <Self as Terrain>::plant_rules(self)
+    }
+
+    fn plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+        <Self as Terrain>::plant_column(self, at)
     }
 }
 
@@ -482,6 +584,11 @@ struct Cursor {
     held: Held,
     taken: usize,
     base: ActorState,
+    /// Standing-plant masks of up to 4 plant-owner columns overlapping the actor's `+R_PLANT_MAX`
+    /// horizontal footprint on the previous faceted step, used to detect live or speculative plant
+    /// removals for the pre-step `facets::bears` grounding recheck (`DESIGN-obstacles.md` §3).
+    plant_snap: [(ColumnPos, u8); 4],
+    plant_snap_len: u8,
 }
 
 /// The pose shown last, and the tick it is at.
@@ -489,6 +596,120 @@ struct Cursor {
 struct Horizon {
     tick: u64,
     state: ActorState,
+}
+
+/// What a completed rebase replay produced: the pose matching the last shown horizon (if any) and
+/// the step counts of the two legs.
+struct RebaseOutcome {
+    matched: Option<(Horizon, ActorState)>,
+    stepped: u32,
+    more: u32,
+}
+
+/// Recovers the server's integer tick rate from `step_seconds(tick_hz)` (`1.0 / tick_hz as f32`).
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "valid tick rate fits u16")]
+fn tick_hz_of(step_seconds: f32) -> u32 {
+    (1.0 / step_seconds).round().clamp(1.0, f32::from(u16::MAX)) as u32
+}
+
+/// Lists the distinct in-world plant-owner columns within `+R_PLANT_MAX` horizontally of an
+/// actor's body at `state` (at most `2×2 = 4` columns, since actor diameter + `2 * R_PLANT_MAX`
+/// is well under one 8 m chunk edge).
+fn plant_columns_for(reach: &facets::Reach, state: &ActorState) -> ([ColumnPos; 4], usize) {
+    let mut out = [ColumnPos::new(0, 0); 4];
+    if !state.position.is_valid() {
+        return (out, 0);
+    }
+    let habitus = reach.habitus();
+    let body = facets::BodyBox::new(habitus.radius, habitus.height).at(facets::feet_of(&state.position));
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "chunk edge in facet units")]
+    let chunk_u = EDGE as i32 * facets::VOXEL;
+    let Some(low_x) =
+        state.position.chunk[0].checked_add(body.low[0].saturating_sub(facets::R_PLANT_MAX).div_euclid(chunk_u))
+    else {
+        return (out, 0);
+    };
+    let Some(high_x) =
+        state.position.chunk[0].checked_add((body.high[0].saturating_add(facets::R_PLANT_MAX) - 1).div_euclid(chunk_u))
+    else {
+        return (out, 0);
+    };
+    let Some(low_z) =
+        state.position.chunk[2].checked_add(body.low[2].saturating_sub(facets::R_PLANT_MAX).div_euclid(chunk_u))
+    else {
+        return (out, 0);
+    };
+    let Some(high_z) =
+        state.position.chunk[2].checked_add((body.high[2].saturating_add(facets::R_PLANT_MAX) - 1).div_euclid(chunk_u))
+    else {
+        return (out, 0);
+    };
+    let mut len = 0usize;
+    for cx in low_x..=high_x {
+        for cz in low_z..=high_z {
+            let col = ColumnPos::new(cx, cz);
+            if col.in_chunk_world() && len < out.len() {
+                out[len] = col;
+                len += 1;
+            }
+        }
+    }
+    (out, len)
+}
+
+/// Whether the client holds every in-world chunk that the faceted step of `reach` at `state` may
+/// read ([`facets::Reach::step_chunks`], which the server waits for too), with current resident data and a loaded
+/// [`ChunkGround`], plus every in-world plant-owner column within `+R_PLANT_MAX` horizontally when standing plants
+/// are active.
+fn holds_faceted_box<T: Terrain>(
+    reach: &facets::Reach,
+    state: &ActorState,
+    terrain: &T,
+    plants: &RefCell<ReplayPlants>,
+) -> bool {
+    let Some((low, high)) = reach.step_chunks(&state.position) else {
+        return false;
+    };
+    let chunks_held = (low.x..=high.x).all(|x| {
+        (low.y..=high.y).all(|y| {
+            (low.z..=high.z).all(|z| {
+                let chunk = ChunkPos::new(x, y, z);
+                !chunk.in_world()
+                    || (matches!(terrain.chunk_held(chunk), ChunkHeld::Resident(_))
+                        && terrain.chunk_ground(chunk).is_some()
+                        && matches!(terrain.collision(chunk.voxel(0)), Collision::Voxel(_)))
+            })
+        })
+    });
+    if !chunks_held {
+        return false;
+    }
+    if terrain.plant_rules().is_some() {
+        let habitus = reach.habitus();
+        let body = facets::BodyBox::new(habitus.radius, habitus.height).at(facets::feet_of(&state.position));
+        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "chunk edge in facet units")]
+        let chunk_u = EDGE as i32 * facets::VOXEL;
+        // The columns along x and along z whose plants may stand in the body's way, past what its step reads.
+        let span = |axis: usize, side: i32| {
+            let past = side.saturating_add(facets::R_PLANT_MAX);
+            let low = body.low[axis].saturating_sub(past).div_euclid(chunk_u);
+            let high = (body.high[axis].saturating_add(past) - 1).div_euclid(chunk_u);
+            Some(state.position.chunk[axis].checked_add(low)?..=state.position.chunk[axis].checked_add(high)?)
+        };
+        let (Some(columns_x), Some(columns_z)) = (span(0, reach.most.side[0]), span(2, reach.most.side[1])) else {
+            return false;
+        };
+        for cx in columns_x {
+            for cz in columns_z.clone() {
+                let col = ColumnPos::new(cx, cz);
+                if col.in_chunk_world() && plants.borrow_mut().get_or_fetch(terrain, col).is_none() {
+                    terrain.note_gap();
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 /// Whether the client holds every chunk of the world that the box of an actor of `habitus` at `state` touches,
@@ -540,6 +761,18 @@ pub struct Predictor {
     seeding: bool,
     /// The builds sent and not yet settled, which a replay lays over the replica.
     builds: Builds,
+    /// Owned copies of resident faceted grounds touched by predicted edits (`PatchedGrounds`).
+    patched: RefCell<PatchedGrounds>,
+    /// Speculative plant removals derived from predicted digs' cleared voxels (`PatchedPlants`).
+    patched_plants: PatchedPlants,
+    /// Fixed-size per-replay cache of `ColumnPlants`, cleared at every `rebase_faceted`/`extend`.
+    replay_plants: RefCell<ReplayPlants>,
+    /// Authoritative standing-plant masks around the actor from the last faceted replay, used to
+    /// catch live removals arriving before the next `Actors` frame for the pre-step grounding check.
+    last_live_plant_snap: [(ColumnPos, u8); 4],
+    last_live_plant_snap_len: u8,
+    /// Reusable facet cell scratch buffer for prediction replays, allocated once per world.
+    cells: Option<Box<facets::Cells>>,
     /// The newest build whose first judgement lets the own strike play, drained by the caller.
     strike_to_start: Option<(u32, BuildKind)>,
     /// The tick of the newest frame heard, which the other actors are as of.
@@ -570,6 +803,12 @@ impl Predictor {
             published: None,
             seeding: true,
             builds: Builds::new(),
+            patched: RefCell::new(PatchedGrounds::new()),
+            patched_plants: PatchedPlants::new(),
+            replay_plants: RefCell::new(ReplayPlants::new()),
+            last_live_plant_snap: [(ColumnPos::new(0, 0), 0); 4],
+            last_live_plant_snap_len: 0,
+            cells: None,
             strike_to_start: None,
             frame_tick: 0,
             counts: MorkPredictionCounts::NONE,
@@ -610,11 +849,29 @@ impl Predictor {
         self.strike_to_start.take()
     }
 
-    /// A world is held, in which at most `capacity` builds are kept an account of
+    /// Active 4-bit speculative plant removal mask for `column` (`PatchedPlants::active_mask`).
+    pub fn predicted_plant_mask(&self, column: ColumnPos) -> u8 {
+        self.patched_plants.active_mask(column)
+    }
+
+    /// Number of speculative plant removals currently held (`PatchedPlants::len`).
+    pub fn patched_plants_len(&self) -> usize {
+        self.patched_plants.len()
+    }
+
+    /// A world of `table`'s blocks is held, in which at most `capacity` builds are kept an account of
     /// (`MorkSessionSpec::predicted_builds`, at most `MAX_PREDICTED_BUILDS`).
-    pub fn begin_world(&mut self, capacity: u32) {
+    pub fn begin_world(&mut self, capacity: u32, table: &MorkBlockTable) {
         assert!(capacity <= MAX_PREDICTED_BUILDS, "the session spec holds the table's ceiling");
-        self.builds.open(capacity as usize);
+        self.builds.open(capacity as usize, table);
+        self.patched.borrow_mut().open(capacity as usize * MAX_EDIT_CHUNKS);
+        self.patched_plants.open(capacity as usize);
+        self.replay_plants.borrow_mut().open();
+        self.last_live_plant_snap_len = 0;
+        if self.cells.is_none() {
+            // Room for the replays, each of which sets the limit of its world (`Terrain::walk_limit`).
+            self.cells = Some(Box::new(facets::Cells::new(facets::Limit::LEVEL)));
+        }
     }
 
     /// The account kept of the build of `seq`, if it is kept.
@@ -625,28 +882,37 @@ impl Predictor {
     /// The server said the build of `seq` landed, making its chunk's version `version`; whether the build is
     /// kept an account of.
     pub fn land(&mut self, seq: u32, version: u32) -> bool {
-        self.builds.land(seq, version)
+        let landed = self.builds.land(seq, version);
+        if landed {
+            self.patched_plants.land(seq, version);
+        }
+        landed
     }
 
     /// An edit the session's stream told of (`Builds::hear`): the replica takes it, and the entries of its
     /// voxel note it.
     pub fn hear(&mut self, edit: &ChunkEntry) {
-        self.builds.hear(edit.pos.voxel(usize::from(edit.index)), edit.version);
+        let at = edit.pos.voxel(usize::from(edit.index));
+        self.builds.hear(at, edit.version);
+        self.patched_plants.hear(at, edit.voxel);
     }
 
     /// Lets go of entries whose chunk the replica no longer tracks, and of landed ones whose version
     /// the replica now holds resident (`Builds::leave`).
-    pub fn leave(&mut self, held: impl FnMut(ChunkPos) -> ChunkHeld) {
-        self.builds.leave(held);
+    pub fn leave(&mut self, mut held: impl FnMut(ChunkPos) -> ChunkHeld) {
+        self.builds.leave(&mut held);
+        self.patched_plants.leave_absent(held);
     }
 
     /// Lets go of every entry belonging to `chunk` (`Builds::leave_chunk`).
     pub fn leave_chunk(&mut self, chunk: ChunkPos) {
         self.builds.leave_chunk(chunk);
+        self.patched_plants.leave_chunk(chunk);
     }
 
-    /// Syncs the replica's shown slots with the entries currently writing the view.
-    pub fn sync_overlays(&self, replica: &mut Replica) {
+    /// Syncs the replica's shown slots and dirty plant columns with the entries currently writing
+    /// the view.
+    pub fn sync_overlays(&mut self, replica: &mut Replica) {
         replica.begin_overlay_sync();
         replica.clear_unwritten_overlays(|chunk, resident| self.builds.has_writing_entries(chunk, resident));
         self.builds.for_each_written_chunk(
@@ -655,6 +921,28 @@ impl Predictor {
             Replica::set_overlay,
         );
         replica.finish_overlay_sync();
+        if replica.is_faceted() {
+            let table = replica.table();
+            let frame_tick = self.frame_tick;
+            self.patched_plants.reconcile(
+                table,
+                frame_tick,
+                |chunk| replica.chunk_held(chunk),
+                |chunk| replica.heard_version(chunk),
+                |at| replica.voxel(at),
+                |id| {
+                    if !replica.column_is_followed(id.column) {
+                        return ServerPlant::Unfollowed;
+                    }
+                    match replica.column_plant_mask(id.column) {
+                        None => ServerPlant::Cold,
+                        Some(mask) if (mask & (1u8 << id.cell)) != 0 => ServerPlant::Removed,
+                        Some(_) => ServerPlant::Standing,
+                    }
+                },
+            );
+            self.patched_plants.sync_dirty_columns(replica);
+        }
     }
 
     /// Updates the shown-slot high-water mark, wait counts/durations, and overlay/remesh job counts
@@ -693,7 +981,22 @@ impl Predictor {
         } else {
             self.shown.map_or(*server_pose, |shown| told_position(&shown.state.position))
         };
-        view::aim(&Overlaid { terrain, builds: &self.builds }, habitus, look, &pose)
+        let overlaid = Overlaid { terrain, builds: &self.builds };
+        if terrain.is_faceted() {
+            let mut patched = self.patched.borrow_mut();
+            let _ = view::sync_patched(&overlaid, &mut patched, false);
+            drop(patched);
+            let patched = self.patched.borrow();
+            let view = FacetedOverlaid {
+                overlaid,
+                patched: &patched,
+                patched_plants: &self.patched_plants,
+                plants: None,
+                strict_ground: false,
+            };
+            return view::aim_faceted(&view, habitus, look, &pose);
+        }
+        view::aim(&overlaid, habitus, look, &pose)
     }
 
     /// The tick of the pose shown last, if that was an unfenced replay: a target never goes back before it.
@@ -718,6 +1021,8 @@ impl Predictor {
     /// apart). The sequence goes on, as the connection's does.
     pub fn reset(&mut self) {
         self.builds.drop_pending();
+        self.patched_plants.drop_pending();
+        self.last_live_plant_snap_len = 0;
         self.first = 0;
         self.len = 0;
         self.last_stamp = None;
@@ -741,6 +1046,11 @@ impl Predictor {
     /// `refused_seen`, as the server's `Pilot` keeps echoing the connection's last `refused_seq`.
     pub fn end_world(&mut self) {
         self.builds.close();
+        self.patched.borrow_mut().close();
+        self.patched_plants.close();
+        self.replay_plants.borrow_mut().close();
+        self.last_live_plant_snap_len = 0;
+        self.cells = None;
         self.first = 0;
         self.len = 0;
         self.last_seq = 0;
@@ -766,22 +1076,28 @@ impl Predictor {
         self.last_seq = sent.seq;
         self.last_stamp = Some(sent.stamp);
         if let Some(build) = sent.build {
-            self.build_counts.sent = self.build_counts.sent.saturating_add(1);
-            // Judged where the replay takes it, which a build with no live unfenced replay to go on from, or one
-            // that is lost to it, is not.
-            let replayed = self.live() && !hole;
-            let initial = (!replayed).then_some(Judgement::Unjudged(Cause::Fallback));
-            if self.builds.insert_with_gap(sent.seq, build, initial, after_stamp_gap) {
-                let len = u32::try_from(self.builds.len()).expect("table length fits u32");
-                self.build_counts.entries_high_water = self.build_counts.entries_high_water.max(len);
-                if initial.is_some() {
-                    self.build_counts.unjudged_fallback = self.build_counts.unjudged_fallback.saturating_add(1);
+            if matches!(build, Build::StrikePlant { .. }) {
+                // Plant strikes are server-authoritative only: no HP or felling prediction,
+                // no voxel overlay, no speculative plant removal; play the break swing only.
+                self.offer_strike(sent.seq, build.kind());
+            } else {
+                self.build_counts.sent = self.build_counts.sent.saturating_add(1);
+                // Judged where the replay takes it, which a build with no live unfenced replay to go on from, or one
+                // that is lost to it, is not.
+                let replayed = self.live() && !hole;
+                let initial = (!replayed).then_some(Judgement::Unjudged(Cause::Fallback));
+                if self.builds.insert_with_gap(sent.seq, build, initial, after_stamp_gap) {
+                    let len = u32::try_from(self.builds.len()).expect("table length fits u32");
+                    self.build_counts.entries_high_water = self.build_counts.entries_high_water.max(len);
+                    if initial.is_some() {
+                        self.build_counts.unjudged_fallback = self.build_counts.unjudged_fallback.saturating_add(1);
+                        self.offer_strike(sent.seq, build.kind());
+                    }
+                } else {
+                    self.build_counts.unjudged_table_full = self.build_counts.unjudged_table_full.saturating_add(1);
+                    // Untracked: its strike plays on as before this slice.
                     self.offer_strike(sent.seq, build.kind());
                 }
-            } else {
-                self.build_counts.unjudged_table_full = self.build_counts.unjudged_table_full.saturating_add(1);
-                // Untracked: its strike plays on as before this slice.
-                self.offer_strike(sent.seq, build.kind());
             }
         }
         if hole {
@@ -817,10 +1133,11 @@ impl Predictor {
     /// publication until the end of the pump if no fresh `rebase` arrives).
     pub fn on_build_outcome(&mut self, outcome: BuildOutcome) -> bool {
         match outcome {
-            BuildOutcome::Landed { seq, version } => {
-                let Some(prior) = self.builds.land_unresolved(seq, version) else {
+            BuildOutcome::Landed { seq, version, others } => {
+                let Some(prior) = self.builds.land_unresolved(seq, version, others) else {
                     return false;
                 };
+                self.patched_plants.land(seq, version);
                 self.build_counts.outcomes_landed = self.build_counts.outcomes_landed.saturating_add(1);
                 match prior.judgement {
                     Some(Judgement::Denied(_)) => {
@@ -838,6 +1155,7 @@ impl Predictor {
                 let Some(entry) = self.builds.remove_unresolved(seq) else {
                     return false;
                 };
+                self.patched_plants.remove_seq(seq);
                 let slot = &mut self.build_counts.outcomes_denied[reason.index()];
                 *slot = slot.saturating_add(1);
                 if entry.after_stamp_gap {
@@ -858,6 +1176,7 @@ impl Predictor {
                 let Some(entry) = self.builds.remove_unresolved(seq) else {
                     return false;
                 };
+                self.patched_plants.remove_seq(seq);
                 self.build_counts.outcomes_unstored = self.build_counts.outcomes_unstored.saturating_add(1);
                 if self.strike_to_start.is_some_and(|(s, _)| s == seq) {
                     self.strike_to_start = None;
@@ -867,6 +1186,7 @@ impl Predictor {
             }
             BuildOutcome::Dropped { first, last } => self.on_build_span(first, last, false),
             BuildOutcome::Refused { first, last } => self.on_build_span(first, last, true),
+            BuildOutcome::Struck { .. } | BuildOutcome::Felled { .. } => false,
         }
     }
 
@@ -899,6 +1219,7 @@ impl Predictor {
             }
             account_removed(build_counts, entry);
         });
+        self.patched_plants.remove_unresolved_in(first, last);
         max_pending_refused != 0 && self.note_refusal(max_pending_refused)
     }
 
@@ -919,11 +1240,9 @@ impl Predictor {
         self.cursor = None;
     }
 
-    /// Replays from `base` to `target`, the tick the pose is for, and says what to show. A `target`
-    /// before the pose shown last is taken as that, so that a lead that shrinks does not move the player
-    /// back, and a `target` the base has passed is the base's own tick (a replay of no steps). Each fresh
-    /// base is replayed once; `extend` takes a later target on the same base.
-    pub fn rebase<T: Terrain + Crowd>(&mut self, base: &Base, target: u64, rules: &Rules<'_>, terrain: &T) -> Shown {
+    /// Retires acknowledged inputs, builds, and speculative plant removals up to `base`, and
+    /// reconciles held plant patches against the live replica.
+    fn retire_for_base<T: Terrain>(&mut self, base: &Base, terrain: &T) {
         self.note_refusal(base.refused_seq);
         self.strip_stalled(base.applied_seq, base.stalled_seq);
         while self.len > 0 && self.ring[self.first].seq <= base.applied_seq {
@@ -932,13 +1251,27 @@ impl Predictor {
         }
         // What the server has applied is its world at the base, and what the replica holds has no need of a guess.
         let (unjudged, retired_strike) = self.builds.retire(base.applied_seq);
+        self.patched_plants.retire(base.applied_seq);
         self.build_counts.unjudged_fallback = self.build_counts.unjudged_fallback.saturating_add(unjudged);
         if let Some((seq, kind)) = retired_strike {
             self.offer_strike(seq, kind);
         }
-        self.builds.cover_and_expire(base.tick, base.applied_seq, base.refused_seq, &mut self.build_counts);
+        let patched_plants = &mut self.patched_plants;
+        self.builds.cover_and_expire(base.tick, base.applied_seq, base.refused_seq, &mut self.build_counts, |seq| {
+            patched_plants.remove_seq(seq);
+        });
         self.builds.leave(|chunk| terrain.chunk_held(chunk));
+        self.patched_plants.leave_absent(|chunk| terrain.chunk_held(chunk));
+        self.reconcile_plants(terrain, base.tick);
         self.frame_tick = base.tick;
+    }
+
+    /// Replays from `base` to `target`, the tick the pose is for, and says what to show. A `target`
+    /// before the pose shown last is taken as that, so that a lead that shrinks does not move the player
+    /// back, and a `target` the base has passed is the base's own tick (a replay of no steps). Each fresh
+    /// base is replayed once; `extend` takes a later target on the same base.
+    pub fn rebase<T: Terrain + Crowd>(&mut self, base: &Base, target: u64, rules: &Rules<'_>, terrain: &T) -> Shown {
+        self.retire_for_base(base, terrain);
         let seed = std::mem::take(&mut self.seeding);
         if seed {
             self.counts.seeds = self.counts.seeds.saturating_add(1);
@@ -958,37 +1291,63 @@ impl Predictor {
             self.counts.too_far = self.counts.too_far.saturating_add(1);
             return self.authority(base, Why::TooFar);
         }
-        let mut cursor = Cursor { tick: base.tick, state: base.state, held: base.held, taken: 0, base: base.state };
+        let mut cursor = Cursor {
+            tick: base.tick,
+            state: base.state,
+            held: base.held,
+            taken: 0,
+            base: base.state,
+            plant_snap: [(ColumnPos::new(0, 0), 0); 4],
+            plant_snap_len: 0,
+        };
         // The pending builds are in the replay's world only as it takes them, each at its own step.
         // Keep their judgements to put back if the replay gives up over a gap.
-        let saved = self.builds.start_replay(self.untaken_seq(cursor.taken));
-        let mut stepped = 0u32;
-        // Through what was shown first, to see how the server's word and the replay differ.
-        let matched = match shown {
-            Some(shown) if shown.tick >= base.tick => {
-                let Some(taken) = self.advance(&mut cursor, shown.tick, rules, terrain) else {
+        let untaken = self.untaken_seq(cursor.taken);
+        let saved = self.builds.start_replay(untaken);
+        self.patched_plants.start_replay(untaken);
+        let RebaseOutcome { matched, stepped, more } = if terrain.is_faceted() {
+            match self.rebase_faceted(shown, seed, &mut cursor, target, rules, terrain) {
+                Ok(ok) => ok,
+                Err(done) => {
                     self.builds.restore_pending(&saved);
-                    return self.missing(base, 0);
-                };
-                stepped = taken;
-                Some((shown, cursor.state))
-            }
-            Some(_) => {
-                self.counts.unmatched_overtaken = self.counts.unmatched_overtaken.saturating_add(1);
-                None
-            }
-            None => {
-                if !seed {
-                    self.counts.unmatched_unshown = self.counts.unmatched_unshown.saturating_add(1);
+                    self.patched_plants.restore_pending();
+                    return self.missing(base, done);
                 }
-                None
             }
+        } else {
+            let mut stepped = 0u32;
+            // Through what was shown first, to see how the server's word and the replay differ.
+            let matched = match shown {
+                Some(shown) if shown.tick >= base.tick => {
+                    let Some(taken) = self.advance(&mut cursor, shown.tick, rules, terrain) else {
+                        self.builds.restore_pending(&saved);
+                        self.patched_plants.restore_pending();
+                        return self.missing(base, 0);
+                    };
+                    stepped = taken;
+                    Some((shown, cursor.state))
+                }
+                Some(_) => {
+                    self.counts.unmatched_overtaken = self.counts.unmatched_overtaken.saturating_add(1);
+                    None
+                }
+                None => {
+                    if !seed {
+                        self.counts.unmatched_unshown = self.counts.unmatched_unshown.saturating_add(1);
+                    }
+                    None
+                }
+            };
+            let Some(more) = self.advance(&mut cursor, target, rules, terrain) else {
+                self.builds.restore_pending(&saved);
+                self.patched_plants.restore_pending();
+                return self.missing(base, stepped);
+            };
+            RebaseOutcome { matched, stepped, more }
         };
-        let Some(more) = self.advance(&mut cursor, target, rules, terrain) else {
-            self.builds.restore_pending(&saved);
-            return self.missing(base, stepped);
-        };
-        self.builds.restore_untaken(self.untaken_seq(cursor.taken));
+        let remaining = self.untaken_seq(cursor.taken);
+        self.builds.restore_untaken(remaining);
+        self.patched_plants.restore_untaken(remaining);
         if let Some((seq, kind)) = self.builds.commit_first_judgements(&saved, &mut self.build_counts) {
             self.offer_strike(seq, kind);
         }
@@ -1018,12 +1377,15 @@ impl Predictor {
             }
         }
         self.builds.stall(applied_seq, stalled_seq);
+        self.patched_plants.stall(applied_seq, stalled_seq);
     }
 
     /// Takes the same base on to a later `target`, with the inputs sent since; no new base, so nothing
     /// is compared. `None` for no replay to go on from, whose pose is the server's.
     pub fn extend<T: Terrain + Crowd>(&mut self, target: u64, rules: &Rules<'_>, terrain: &T) -> Option<Shown> {
         self.builds.leave(|chunk| terrain.chunk_held(chunk));
+        self.patched_plants.leave_absent(|chunk| terrain.chunk_held(chunk));
+        self.reconcile_plants(terrain, self.frame_tick);
         if self.fence != 0 {
             self.cursor = None;
             self.shown = None;
@@ -1040,14 +1402,39 @@ impl Predictor {
             self.counts.too_far = self.counts.too_far.saturating_add(1);
             return Some(self.fall_back(cursor.base, Why::TooFar));
         }
-        let saved = self.builds.start_replay(self.untaken_seq(cursor.taken));
-        let Some(steps) = self.advance(&mut cursor, target, rules, terrain) else {
+        let untaken = self.untaken_seq(cursor.taken);
+        let saved = self.builds.start_replay(untaken);
+        self.patched_plants.start_replay(untaken);
+        let steps = if let Some(walk) = terrain.walk_limit() {
+            let mut cells = self.cells.take().unwrap_or_else(|| Box::new(facets::Cells::new(walk)));
+            cells.set_limit(walk);
+            let (reach, out) = {
+                let mut replay = facets::Replay::new(&mut cells);
+                if let Some(reach) = self.start_faceted_replay(rules, terrain, &mut cursor, &mut replay) {
+                    let out = self.advance_faceted(&mut replay, &reach, &mut cursor, target, rules, terrain);
+                    (Some(reach), out)
+                } else {
+                    (None, None)
+                }
+            };
+            self.cells = Some(cells);
+            if let (Some(reach), Some(_)) = (reach, out) {
+                self.record_plant_snaps(&reach, &mut cursor, terrain);
+            }
+            out
+        } else {
+            self.advance(&mut cursor, target, rules, terrain)
+        };
+        let Some(steps) = steps else {
             self.builds.restore_pending(&saved);
+            self.patched_plants.restore_pending();
             self.shown = None;
             self.counts.stalls = self.counts.stalls.saturating_add(1);
             return Some(self.fall_back(cursor.base, Why::Missing));
         };
-        self.builds.restore_untaken(self.untaken_seq(cursor.taken));
+        let remaining = self.untaken_seq(cursor.taken);
+        self.builds.restore_untaken(remaining);
+        self.patched_plants.restore_untaken(remaining);
         if let Some((seq, kind)) = self.builds.commit_first_judgements(&saved, &mut self.build_counts) {
             self.offer_strike(seq, kind);
         }
@@ -1100,6 +1487,399 @@ impl Predictor {
         Some(steps)
     }
 
+    /// Reconciles speculative plant removals against the server's current state of each plant and
+    /// its support voxel (`PatchedPlants::reconcile`). No-op when empty or non-faceted.
+    fn reconcile_plants<T: Terrain>(&mut self, terrain: &T, frame_tick: u64) {
+        if self.patched_plants.is_empty() || !terrain.is_faceted() {
+            return;
+        }
+        self.patched_plants.reconcile(
+            terrain.table(),
+            frame_tick,
+            |chunk| terrain.chunk_held(chunk),
+            |chunk| terrain.heard_version(chunk),
+            |at| terrain.voxel(at),
+            |id| match terrain.plant_column(id.column) {
+                None => ServerPlant::Cold,
+                Some(col) if col.plants[usize::from(id.cell)].is_none() => ServerPlant::Removed,
+                Some(_) => ServerPlant::Standing,
+            },
+        );
+    }
+
+    /// Snapshots both effective (predicted) and authoritative standing-plant masks of the `<= 4`
+    /// plant-owner columns overlapping `cursor.state` using `self.replay_plants`, so a removal
+    /// arriving before the next `extend` or `rebase` triggers the pre-step grounding recheck.
+    fn record_plant_snaps<T: Terrain>(&mut self, reach: &facets::Reach, cursor: &mut Cursor, terrain: &T) {
+        if terrain.plant_rules().is_none() {
+            return;
+        }
+        let (cols, col_len) = plant_columns_for(reach, &cursor.state);
+        cursor.plant_snap_len = 0;
+        self.last_live_plant_snap_len = 0;
+        for &col in &cols[..col_len] {
+            if let Some(raw) = self.replay_plants.borrow_mut().get_or_fetch(terrain, col) {
+                let live = raw.standing_mask();
+                let eff = self.patched_plants.apply(col, raw).standing_mask();
+                cursor.plant_snap[usize::from(cursor.plant_snap_len)] = (col, eff);
+                cursor.plant_snap_len += 1;
+                self.last_live_plant_snap[usize::from(self.last_live_plant_snap_len)] = (col, live);
+                self.last_live_plant_snap_len += 1;
+            }
+        }
+    }
+
+    /// Prepares faceted replay caches (dropping any cached plant columns so live removals arriving
+    /// since the previous replay take effect, syncing patched chunks, and rechecking `grounded`
+    /// via `facets::bears` once before stepping so a player never jumps off a rock that was
+    /// removed) and returns the actor's reach, or `None` if patched storage is full or replay
+    /// sweeps run out. Shared by [`Self::rebase_faceted`] and [`Self::extend`].
+    fn start_faceted_replay<T: Terrain + Crowd>(
+        &mut self,
+        rules: &Rules<'_>,
+        terrain: &T,
+        cursor: &mut Cursor,
+        replay: &mut facets::Replay<'_>,
+    ) -> Option<facets::Reach> {
+        let reach = facets::Reach::of(rules.habitus, tick_hz_of(rules.step_seconds), replay.limit());
+        self.replay_plants.borrow_mut().clear();
+        let synced = {
+            let overlaid = Overlaid { terrain, builds: &self.builds };
+            let mut patched = self.patched.borrow_mut();
+            view::sync_patched(&overlaid, &mut patched, true)
+        };
+        if !synced {
+            return None;
+        }
+        if cursor.state.grounded && terrain.plant_rules().is_some() {
+            terrain.clear_gap();
+            if holds_faceted_box(&reach, &cursor.state, terrain, &self.replay_plants) {
+                let patched = self.patched.borrow();
+                let world = FacetedOverlaid {
+                    overlaid: Overlaid { terrain, builds: &self.builds },
+                    patched: &patched,
+                    patched_plants: &self.patched_plants,
+                    plants: Some(&self.replay_plants),
+                    strict_ground: true,
+                };
+                let borne = replay.bears(&reach, &cursor.state, &world);
+                drop(patched);
+                let borne = borne?;
+                if !terrain.gap() {
+                    cursor.state.grounded = borne;
+                }
+            }
+        }
+        Some(reach)
+    }
+
+    /// Runs the faceted replay legs for [`Self::rebase`] under one shared [`facets::Replay`]
+    /// sweep budget. Returns `Err(steps_done)` if a chunk is missing, patched ground storage is
+    /// full, or the replay exhausts `REPLAY_SWEEPS`.
+    fn rebase_faceted<T: Terrain + Crowd>(
+        &mut self,
+        shown: Option<Horizon>,
+        seed: bool,
+        cursor: &mut Cursor,
+        target: u64,
+        rules: &Rules<'_>,
+        terrain: &T,
+    ) -> Result<RebaseOutcome, u32> {
+        let walk = terrain.walk_limit().expect("a faceted replay is of faceted ground");
+        let mut cells = self.cells.take().unwrap_or_else(|| Box::new(facets::Cells::new(walk)));
+        cells.set_limit(walk);
+        let (reach, outcome) = {
+            let mut replay = facets::Replay::new(&mut cells);
+            let Some(reach) = self.start_faceted_replay(rules, terrain, cursor, &mut replay) else {
+                drop(replay);
+                self.cells = Some(cells);
+                return Err(0);
+            };
+            let mut stepped = 0u32;
+            let matched = match shown {
+                Some(shown) if shown.tick >= cursor.tick => {
+                    match self.advance_faceted(&mut replay, &reach, cursor, shown.tick, rules, terrain) {
+                        Some(taken) => {
+                            stepped = taken;
+                            Ok(Some((shown, cursor.state)))
+                        }
+                        None => Err(0),
+                    }
+                }
+                Some(_) => {
+                    self.counts.unmatched_overtaken = self.counts.unmatched_overtaken.saturating_add(1);
+                    Ok(None)
+                }
+                None => {
+                    if !seed {
+                        self.counts.unmatched_unshown = self.counts.unmatched_unshown.saturating_add(1);
+                    }
+                    Ok(None)
+                }
+            };
+            let outcome = match matched {
+                Ok(matched) => match self.advance_faceted(&mut replay, &reach, cursor, target, rules, terrain) {
+                    Some(more) => Ok(RebaseOutcome { matched, stepped, more }),
+                    None => Err(stepped),
+                },
+                Err(done) => Err(done),
+            };
+            (reach, outcome)
+        };
+        self.cells = Some(cells);
+        if outcome.is_ok() {
+            self.record_plant_snaps(&reach, cursor, terrain);
+        }
+        outcome
+    }
+
+    /// Checks whether any standing plant near `cursor` disappeared since the last snapshot, and
+    /// seeds `cursor.plant_snap` on the first step of a replay.
+    fn plant_removed_before_step<T: Terrain>(&self, reach: &facets::Reach, cursor: &mut Cursor, terrain: &T) -> bool {
+        let mut removed = false;
+        let (cols, col_len) = plant_columns_for(reach, &cursor.state);
+        let mut pre_snap = [(ColumnPos::new(0, 0), 0u8); 4];
+        let mut pre_len = 0u8;
+        for &col in &cols[..col_len] {
+            if let Some(raw) = self.replay_plants.borrow_mut().get_or_fetch(terrain, col) {
+                let live_mask = raw.standing_mask();
+                let eff_mask = self.patched_plants.apply(col, raw).standing_mask();
+                if cursor.plant_snap_len == 0 {
+                    if let Some(&(_, prev_live)) = self.last_live_plant_snap
+                        [..usize::from(self.last_live_plant_snap_len)]
+                        .iter()
+                        .find(|&&(c, _)| c == col)
+                        && (prev_live & !live_mask) != 0
+                    {
+                        removed = true;
+                    }
+                    if (live_mask & self.patched_plants.active_mask(col)) != 0 {
+                        removed = true;
+                    }
+                } else if let Some(&(_, prev_eff)) =
+                    cursor.plant_snap[..usize::from(cursor.plant_snap_len)].iter().find(|&&(c, _)| c == col)
+                    && (prev_eff & !eff_mask) != 0
+                {
+                    removed = true;
+                }
+                pre_snap[usize::from(pre_len)] = (col, eff_mask);
+                pre_len += 1;
+            }
+        }
+        if cursor.plant_snap_len == 0 {
+            cursor.plant_snap = pre_snap;
+            cursor.plant_snap_len = pre_len;
+        }
+        removed
+    }
+
+    /// Checks whether a speculative build on this tick cleared any standing plant near `cursor`.
+    fn plant_removed_by_build<T: Terrain>(&self, reach: &facets::Reach, cursor: &Cursor, terrain: &T) -> bool {
+        let (cols, col_len) = plant_columns_for(reach, &cursor.state);
+        for &col in &cols[..col_len] {
+            if let Some(&(_, prev_eff)) =
+                cursor.plant_snap[..usize::from(cursor.plant_snap_len)].iter().find(|&&(c, _)| c == col)
+                && let Some(raw) = self.replay_plants.borrow_mut().get_or_fetch(terrain, col)
+            {
+                let cur_eff = self.patched_plants.apply(col, raw).standing_mask();
+                if (prev_eff & !cur_eff) != 0 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Snapshots the effective standing plant masks around `cursor` after a step.
+    fn record_plant_snap<T: Terrain>(&self, reach: &facets::Reach, cursor: &mut Cursor, terrain: &T) {
+        let (cols, col_len) = plant_columns_for(reach, &cursor.state);
+        cursor.plant_snap_len = 0;
+        for &col in &cols[..col_len] {
+            if let Some(raw) = self.replay_plants.borrow_mut().get_or_fetch(terrain, col) {
+                let eff = self.patched_plants.apply(col, raw).standing_mask();
+                cursor.plant_snap[usize::from(cursor.plant_snap_len)] = (col, eff);
+                cursor.plant_snap_len += 1;
+            }
+        }
+    }
+
+    /// Steps `cursor` to `to` on faceted ground under the shared `replay` sweep budget, judging
+    /// builds via [`view::judge_faceted`], updating `patched` and `patched_plants` mid-replay when
+    /// a build lands, and rechecking `grounded` via `facets::bears` before stepping whenever a
+    /// live or speculative plant removal overlapped the grounded actor.
+    fn advance_faceted<T: Terrain + Crowd>(
+        &mut self,
+        replay: &mut facets::Replay<'_>,
+        reach: &facets::Reach,
+        cursor: &mut Cursor,
+        to: u64,
+        rules: &Rules<'_>,
+        terrain: &T,
+    ) -> Option<u32> {
+        let mut steps = 0;
+        let has_plants = terrain.plant_rules().is_some();
+        while cursor.tick < to {
+            let tick = cursor.tick + 1;
+            let mut check_grounding =
+                has_plants && cursor.state.grounded && self.plant_removed_before_step(reach, cursor, terrain);
+            let waiting = (cursor.taken..self.len).map(|at| self.kept(at)).map(|sent| (sent.stamp, sent.keeps_place()));
+            let taken = applied_at(waiting, tick);
+            let intent = if taken > 0 {
+                let last = *self.kept(cursor.taken + taken - 1);
+                let applied = cursor.held.apply(last.input);
+                cursor.taken += taken;
+                if let Some(build) = last.build
+                    && !self.judge_faceted(last.seq, build, tick, &cursor.state, rules, terrain)
+                {
+                    return None;
+                }
+                applied
+            } else {
+                cursor.held.go_quiet(rules.stale_after_ticks);
+                cursor.held.intent()
+            };
+            terrain.clear_gap();
+            if !holds_faceted_box(reach, &cursor.state, terrain, &self.replay_plants) {
+                return None;
+            }
+            if has_plants && cursor.state.grounded {
+                if !check_grounding {
+                    check_grounding = self.plant_removed_by_build(reach, cursor, terrain);
+                }
+                if check_grounding {
+                    let patched = self.patched.borrow();
+                    let world = FacetedOverlaid {
+                        overlaid: Overlaid { terrain, builds: &self.builds },
+                        patched: &patched,
+                        patched_plants: &self.patched_plants,
+                        plants: Some(&self.replay_plants),
+                        strict_ground: true,
+                    };
+                    let borne = replay.bears(reach, &cursor.state, &world);
+                    drop(patched);
+                    let borne = borne?;
+                    if terrain.gap() {
+                        return None;
+                    }
+                    cursor.state.grounded = borne;
+                }
+            }
+            let patched = self.patched.borrow();
+            let world = FacetedOverlaid {
+                overlaid: Overlaid { terrain, builds: &self.builds },
+                patched: &patched,
+                patched_plants: &self.patched_plants,
+                plants: Some(&self.replay_plants),
+                strict_ground: true,
+            };
+            let next = replay.step_actor(reach, &cursor.state, intent, &world);
+            drop(patched);
+            let next = next?;
+            if terrain.gap() || !holds_faceted_box(reach, &next, terrain, &self.replay_plants) {
+                return None;
+            }
+            cursor.state = next;
+            cursor.tick = tick;
+            if has_plants {
+                self.record_plant_snap(reach, cursor, terrain);
+            }
+            steps += 1;
+        }
+        Some(steps)
+    }
+
+    /// Judges the faceted build of `seq` at `tick` using [`view::judge_faceted`], deriving any
+    /// speculative plant removals from cleared support voxels into `self.patched_plants` and
+    /// patching `self.patched` immediately if it lands so subsequent ticks step over it.
+    /// Returns `false` if a plant column is cold or reserved patched storage is full.
+    fn judge_faceted<T: Terrain + Crowd>(
+        &mut self,
+        seq: u32,
+        build: Build,
+        tick: u64,
+        own: &ActorState,
+        rules: &Rules<'_>,
+        terrain: &T,
+    ) -> bool {
+        if matches!(build, Build::StrikePlant { .. }) {
+            return true;
+        }
+        let Some(entry @ Entry { state: State::Pending, judgement, .. }) = self.builds.get(seq) else { return true };
+        if matches!(judgement, Some(Judgement::Unjudged(_))) {
+            return true;
+        }
+        let verdict = {
+            let patched = self.patched.borrow();
+            let view = FacetedOverlaid {
+                overlaid: Overlaid { terrain, builds: &self.builds },
+                patched: &patched,
+                patched_plants: &self.patched_plants,
+                plants: Some(&self.replay_plants),
+                strict_ground: true,
+            };
+            view::judge_faceted(&view, rules, build, own, tick.saturating_sub(self.frame_tick))
+        };
+        let judged = match (judgement, verdict.cause) {
+            (None, Some(cause)) => Judgement::Unjudged(cause),
+            (Some(kept), Some(_)) => kept,
+            (_, None) => {
+                verdict.result.as_ref().map_or_else(|&reason| Judgement::Denied(reason), |_| Judgement::Landed)
+            }
+        };
+        let plan = if judged == Judgement::Landed { verdict.result.ok() } else { None };
+        // Derive speculative plant removals against the pre-`seq` terrain before applying `seq`'s
+        // edits to `self.builds` and `self.patched`.
+        let mut derived: [Option<(PlantId, VoxelPos, bool)>; MAX_EDIT_VOXELS] = [None; MAX_EDIT_VOXELS];
+        let mut derived_len = 0usize;
+        if judged == Judgement::Landed && verdict.cause.is_none() && terrain.plant_rules().is_some() {
+            let active_plan = plan.unwrap_or_else(|| entry.plan());
+            let patched = self.patched.borrow();
+            let view = FacetedOverlaid {
+                overlaid: Overlaid { terrain, builds: &self.builds },
+                patched: &patched,
+                patched_plants: &self.patched_plants,
+                plants: Some(&self.replay_plants),
+                strict_ground: true,
+            };
+            for edit in active_plan.iter() {
+                if let Some(was_sliver) = view::clears_plant_support(&view, edit.at, edit.voxel) {
+                    let col = edit.at.chunk().column();
+                    let Some(plants) = facets::Ground::plant_column(&view, col) else {
+                        return false;
+                    };
+                    if let Some((id, _)) = plants.iter(col).find(|(_, plant)| plant.support_voxel() == edit.at) {
+                        derived[derived_len] = Some((id, edit.at, was_sliver));
+                        derived_len += 1;
+                    }
+                }
+            }
+        }
+        if verdict.cause.is_none() {
+            self.patched_plants.remove_pending_seq(seq);
+            let primary_chunk = entry.build.at().chunk();
+            for &(id, support_voxel, was_sliver) in derived[..derived_len].iter().flatten() {
+                if !self.patched_plants.insert_pending(seq, id, support_voxel, primary_chunk, was_sliver) {
+                    return false;
+                }
+            }
+        } else if judged == Judgement::Landed {
+            self.patched_plants.activate_pending_seq(seq);
+        } else {
+            self.patched_plants.remove_pending_seq(seq);
+        }
+        self.builds.judge_plan(seq, judged, plan);
+        if judged == Judgement::Landed {
+            let mut patched = self.patched.borrow_mut();
+            let active_plan = plan.unwrap_or_else(|| entry.plan());
+            for edit in active_plan.iter() {
+                if !view::patch_edit(terrain, &mut patched, edit.at, edit.voxel) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     /// Judges the build of `seq` that the step at `tick` takes, the player's state at its start being `own`.
     /// Only a pending entry is judged, and one that was never guessed is never: it keeps what it was sent as. A
     /// guess that is not to be taken for one now, because the client cannot see what the server does, keeps the
@@ -1113,6 +1893,9 @@ impl Predictor {
         rules: &Rules<'_>,
         terrain: &T,
     ) {
+        if matches!(build, Build::StrikePlant { .. }) {
+            return;
+        }
         let Some(Entry { state: State::Pending, judgement, .. }) = self.builds.get(seq) else { return };
         if matches!(judgement, Some(Judgement::Unjudged(_))) {
             return;
@@ -2137,7 +2920,7 @@ mod tests {
         let (habitus, scene) = (crate::content::tests_support::test_habitus(), Scene::new());
         let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
         let mut predictor = Predictor::new();
-        predictor.begin_world(16);
+        predictor.begin_world(16, &MorkBlockTable::default());
 
         // 1. Before the seed: live is false, and a build sent then is Unjudged(Fallback).
         assert!(!predictor.live(), "not live before seed");

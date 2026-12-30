@@ -58,6 +58,8 @@ pub const REPORTED_TIMINGS: &[&str] = &[
     "gpu-upload",
     "gpu-actors",
     "gpu-terrain",
+    "gpu-land",
+    "gpu-window",
     "terrain-upload",
     "terrain-pages",
     "terrain-cull",
@@ -75,6 +77,10 @@ pub const REPORTED_TIMINGS: &[&str] = &[
 /// Timings taken only when there is work for them: a whole-visit run always has some (meshing,
 /// worker jobs and UI script loading), while a measured window held on a still view may not.
 pub const REPORTED_ON_WORK_TIMINGS: &[&str] = &["mesh-job", "worker-job", "ui-script"];
+
+/// Timings echoed in the run summary whenever the client logged them, without requiring them on
+/// runs that do no work of that kind (such as daytime runs with no flashlight beam box).
+pub const REPORTED_OPTIONAL_TIMINGS: &[&str] = &["cone-job"];
 
 /// Beam exposure lines required of a run whose definition asks for them (`beam_exposure`).
 pub const REPORTED_EXPOSURE: &[&str] = &["beam-exposure all", "beam-exposure gpu-terrain", "beam-exposure gpu p99"];
@@ -106,6 +112,8 @@ pub struct JudgeOptions<'a> {
     pub eyes: bool,
     pub check: bool,
     pub check_needs: &'a [&'a str],
+    /// The least pixels of a kind that every viewpoint must have judged.
+    pub check_floors: &'a [(&'a str, u64)],
     pub on_work_timings: &'a [&'a str],
     /// Whether the run's flashlights are judged by what they cost: it reports `REPORTED_EXPOSURE`.
     pub beam_exposure: bool,
@@ -233,6 +241,7 @@ fn is_reported_line(line: &str, on_work_timings: &[&str]) -> bool {
     {
         return REPORTED_TIMINGS.contains(&name)
             || REPORTED_ON_WORK_TIMINGS.contains(&name)
+            || REPORTED_OPTIONAL_TIMINGS.contains(&name)
             || on_work_timings.contains(&name);
     }
     false
@@ -322,7 +331,7 @@ pub fn gates(
 
     check_held(&report, options.eyes)?;
     if options.check {
-        check_light(&report, options.check_needs)?;
+        check_light(&report, options.check_needs, options.check_floors)?;
     }
     Ok(())
 }
@@ -345,13 +354,34 @@ pub fn check_held(report: &ClientReport, eyes: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Checks that the light check judged every viewpoint shot and covered every required pixel kind
+/// Checks that the light check judged every viewpoint shot, each by its name and once, covered every required pixel kind in some viewpoint, and
+/// judged in each of them at least what `floors` asks of a kind
 /// (`D-XDQ52J3CWCCNGQVL`).
-pub fn check_light(report: &ClientReport, needs: &[&str]) -> Result<(), String> {
-    let shots = report.shots.iter().filter(|shot| matches!(shot, Shot::Viewpoint { .. })).count();
-    let judged = report.checks.iter().filter(|check| matches!(check, CheckViewpoint::Judged { .. })).count();
+pub fn check_light(report: &ClientReport, needs: &[&str], floors: &[(&str, u64)]) -> Result<(), String> {
+    let mut shots: Vec<&str> = report
+        .shots
+        .iter()
+        .filter_map(|shot| match shot {
+            Shot::Viewpoint { name, .. } => Some(name.as_str()),
+            Shot::Eyes { .. } | Shot::Ui { .. } => None,
+        })
+        .collect();
+    let mut judged: Vec<&str> = report
+        .checks
+        .iter()
+        .filter_map(|check| match check {
+            CheckViewpoint::Judged { name, .. } => Some(name.as_str()),
+            CheckViewpoint::Unjudged { .. } => None,
+        })
+        .collect();
+    shots.sort_unstable();
+    judged.sort_unstable();
     if judged != shots {
-        return Err(format!("the light check judged {judged} of the {shots} viewpoints shot"));
+        return Err(format!(
+            "the light check judged the viewpoints [{}], and those shot are [{}]",
+            judged.join(", "),
+            shots.join(", ")
+        ));
     }
     for &need in needs {
         let total: u64 = report
@@ -364,6 +394,17 @@ pub fn check_light(report: &ClientReport, needs: &[&str]) -> Result<(), String> 
             .sum();
         if total == 0 {
             return Err(format!("the light check judged no {need} pixel in any viewpoint"));
+        }
+    }
+    for check in &report.checks {
+        let CheckViewpoint::Judged { name, counts } = check else { continue };
+        for &(kind, floor) in floors {
+            let judged = counts.get(kind).copied().unwrap_or(0);
+            if judged < floor {
+                return Err(format!(
+                    "the light check judged {judged} {kind} pixels in viewpoint {name}, under {floor}"
+                ));
+            }
         }
     }
     Ok(())
@@ -485,6 +526,7 @@ mod tests {
             eyes: case.eyes,
             check: false,
             check_needs: &[],
+            check_floors: &[],
             on_work_timings: &[],
             beam_exposure: false,
         };
@@ -757,6 +799,7 @@ shot: viewpoint near, 10 runs of 64 quads drawn, session held
             eyes: false,
             check: false,
             check_needs: &[],
+            check_floors: &[],
             on_work_timings: REPORTED_ON_WORK_TIMINGS,
             beam_exposure: false,
         };
@@ -798,6 +841,7 @@ shot: viewpoint near, 10 runs of 64 quads drawn, session held
             eyes: false,
             check: false,
             check_needs: &[],
+            check_floors: &[],
             on_work_timings: REPORTED_ON_WORK_TIMINGS,
             beam_exposure: false,
         };
@@ -830,6 +874,7 @@ shot: viewpoint near, 10 runs of 64 quads drawn, session held
             eyes: false,
             check: false,
             check_needs: &[],
+            check_floors: &[],
             on_work_timings: REPORTED_ON_WORK_TIMINGS,
             beam_exposure: false,
         };
@@ -849,23 +894,36 @@ shot: viewpoint near, 10 runs of 64 quads drawn, session held
         let log = "\
 shot: viewpoint a, 10 runs of 64 quads drawn, session held
 shot: viewpoint b, 10 runs of 64 quads drawn, session held
-check: viewpoint a, 100 samples, 90 judged, 40 lit, 10 carried, 0 beamed, 5 actors, 0 coarse, 0 coarse-beamed, 10 skipped, 0 outside, 0 darker, 0 bad-records, worst 0.000 levels at voxel (0, 0, 0), 1.0 ms over 2 frames
-check: viewpoint b, 100 samples, 90 judged, 40 lit, 0 carried, 12 beamed, 0 actors, 3 coarse, 2 coarse-beamed, 10 skipped, 0 outside, 0 darker, 0 bad-records, worst 0.000 levels at voxel (0, 0, 0), 1.0 ms over 2 frames
+check: viewpoint a, 100 samples, 90 judged, 40 lit, 10 carried, 0 beamed, 5 actors, 0 coarse, 0 coarse-beamed, 10 skipped, 0 outside, 0 darker, 0 bad-records, 7 bounded, 0 brighter, 0 slopes, worst 0.000 levels at voxel (0, 0, 0), 1.0 ms over 2 frames
+check: viewpoint b, 100 samples, 90 judged, 40 lit, 0 carried, 12 beamed, 0 actors, 3 coarse, 2 coarse-beamed, 10 skipped, 0 outside, 0 darker, 0 bad-records, 7 bounded, 0 brighter, 0 slopes, worst 0.000 levels at voxel (0, 0, 0), 1.0 ms over 2 frames
 ";
         let report = ClientReport::read(log).unwrap();
-        check_light(&report, &["carried", "beamed", "coarse-beamed", "actors"]).unwrap();
+        check_light(&report, &["carried", "beamed", "coarse-beamed", "actors"], &[]).unwrap();
 
-        let missing_need = check_light(&report, &["carried", "bogus"]).unwrap_err();
+        let missing_need = check_light(&report, &["carried", "bogus"], &[]).unwrap_err();
         assert_eq!(missing_need, "the light check judged no bogus pixel in any viewpoint");
+        // A floor is asked of each viewpoint, not of all together: `a` alone has the ten carried ones.
+        check_light(&report, &[], &[("judged", 90), ("bounded", 7)]).unwrap();
+        let too_few = check_light(&report, &[], &[("carried", 10)]).unwrap_err();
+        assert_eq!(too_few, "the light check judged 0 carried pixels in viewpoint b, under 10");
+        // As a frame meant to show a roof of slants, and showing walls beside them alone.
+        let none_shown = check_light(&report, &["carried"], &[("slopes", 1)]).unwrap_err();
+        assert_eq!(none_shown, "the light check judged 0 slopes pixels in viewpoint a, under 1");
 
         let unjudged = ClientReport::read(&log.replace(
-            "check: viewpoint b, 100 samples, 90 judged, 40 lit, 0 carried, 12 beamed, 0 actors, 3 coarse, 2 coarse-beamed, 10 skipped, 0 outside, 0 darker, 0 bad-records, worst 0.000 levels at voxel (0, 0, 0), 1.0 ms over 2 frames",
+            "check: viewpoint b, 100 samples, 90 judged, 40 lit, 0 carried, 12 beamed, 0 actors, 3 coarse, 2 coarse-beamed, 10 skipped, 0 outside, 0 darker, 0 bad-records, 7 bounded, 0 brighter, 0 slopes, worst 0.000 levels at voxel (0, 0, 0), 1.0 ms over 2 frames",
             "check: viewpoint b never settled in 60 frames",
         ))
         .unwrap();
         assert_eq!(
-            check_light(&unjudged, &["carried"]).unwrap_err(),
-            "the light check judged 1 of the 2 viewpoints shot"
+            check_light(&unjudged, &["carried"], &[]).unwrap_err(),
+            "the light check judged the viewpoints [a], and those shot are [a, b]"
+        );
+        // As many judged as shot, but one of them twice and the other never.
+        let twice = ClientReport::read(&log.replace("check: viewpoint b", "check: viewpoint a")).unwrap();
+        assert_eq!(
+            check_light(&twice, &["carried"], &[]).unwrap_err(),
+            "the light check judged the viewpoints [a, a], and those shot are [a, b]"
         );
     }
 
@@ -886,6 +944,7 @@ check: viewpoint b, 100 samples, 90 judged, 40 lit, 0 carried, 12 beamed, 0 acto
             eyes: false,
             check: false,
             check_needs: &[],
+            check_floors: &[],
             on_work_timings: &[],
             beam_exposure: false,
         };
@@ -901,5 +960,37 @@ check: viewpoint b, 100 samples, 90 judged, 40 lit, 0 carried, 12 beamed, 0 acto
         let over_counted = frames_log(Some("window: 1200 frames over 20000 ms, 60 fps"), 95, mem, shot);
         let err = gates(&options, &over_counted, "", &|_| None, &mut Vec::new()).unwrap_err();
         assert_eq!(err, "the GPU timed 10 frames and left 95 untimed, of only 100");
+    }
+
+    #[test]
+    fn optional_timings_are_echoed_when_present_and_not_required_when_absent() {
+        let cone =
+            "timing cone-job [thread cpu]: p50 400..420 p95 400..420 p99 400..420 max 410 mean 410 us, 1 counted";
+        let mem = Some("memory at exit: resident 123 bytes; gpu memory unknown");
+        let shot = "shot: viewpoint near, 10 runs of 64 quads drawn, session held\n";
+        let with_cone =
+            frames_log(Some("window: 1200 frames over 20000 ms, 60 fps"), 2, mem, &format!("{cone}\n{shot}"));
+        let without_cone = frames_log(Some("window: 1200 frames over 20000 ms, 60 fps"), 2, mem, shot);
+        let mut echoed = Vec::new();
+        write_summary_lines(&with_cone, &[], &mut echoed).unwrap();
+        assert!(String::from_utf8(echoed).unwrap().lines().any(|line| line == cone));
+        let options = JudgeOptions {
+            name: "frame",
+            stamp: Path::new("unused"),
+            client_status: 0,
+            client_log: Path::new("unused"),
+            server_log: Path::new("unused"),
+            mode: Mode::Window,
+            sync: Sync::Unsynced,
+            render_path: "",
+            eyes: false,
+            check: false,
+            check_needs: &[],
+            check_floors: &[],
+            on_work_timings: &[],
+            beam_exposure: false,
+        };
+        gates(&options, &with_cone, "", &|_| None, &mut Vec::new()).unwrap();
+        gates(&options, &without_cone, "", &|_| None, &mut Vec::new()).unwrap();
     }
 }

@@ -1,6 +1,7 @@
 // The base set's content packs, in load order, as the content files they compile to.
 import { ids } from '../packs.ts';
 import { keyed, merged } from '../lib/pack.ts';
+import buildings from './mork.deadvox.buildings.ts';
 import siteGeneration from './mork.deadvox.site-generation.ts';
 import dayCycle from './mork.day-cycle.ts';
 import naturalWorld from './mork.natural-world.ts';
@@ -45,4 +46,5 @@ export default {
     kit_slots: 4,
     spawn_kit: [`${ids.chemicalLights}:glowstick`, `${ids.lightSources}:flashlight`],
   },
+  'buildings.json': buildings,
 };

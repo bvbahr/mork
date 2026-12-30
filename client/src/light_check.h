@@ -8,8 +8,8 @@
 
 /* The never-darker check (D-YFHP4XFISQ2KNXGW, D-3X5JCTHQJTKKMLS6). In a check run the world's
    fragment stages also write, to a target of their own, the light each pixel's colour is built from,
-   before the shading by facing and occlusion, and the point it shows; the actor stage writes each
-   pixel's drawn row and bone to a third target so a flashlight is judged where the walk to that
+   before the shading by facing and occlusion, and the point it shows, and to a third what
+   it is on; the actor stage writes each pixel's drawn row and bone there too, so a flashlight is judged where the walk to that
    part's middle is clear and excused where it is blocked. At each viewpoint's shot the client reads
    both back and hands them to the core (`mork_core_check_light`), which judges each pixel against
    the sim's light found afresh and checks the published limb-shade records apart. What it judges is
@@ -22,12 +22,13 @@
    in that run's `lit_surface` alone passes every check. The client reads back; the rule is the
    core's (D-WAITJHUJJGGWCIPM). */
 
-/* The check's two targets: light and camera-relative point (RGBA32F), and for actors the drawn row
-   and bone (RG32F, exact for integers up to 2^24, leaving terrain's shader untouched). */
+/* The check's two targets: light and camera-relative point, and for actors the drawn row and bone,
+   then the mark of what the pixel is on, and natural ground's block and one (all exact for integers up to 2^24). The mark stays apart from
+   the light, whose last digits it would cost: under a steep light curve a dim level has no others. */
 constexpr sg_pixel_format LIGHT_CHECK_FORMAT = SG_PIXELFORMAT_RGBA32F;
-constexpr sg_pixel_format LIGHT_CHECK_PART_FORMAT = SG_PIXELFORMAT_RG32F;
-static_assert(sizeof(MorkLightSample) == 4 * sizeof(float) + 2 * sizeof(uint32_t),
-              "a sample holds light, point, row and bone");
+constexpr sg_pixel_format LIGHT_CHECK_PART_FORMAT = SG_PIXELFORMAT_RGBA32F;
+static_assert(sizeof(MorkLightSample) == 4 * sizeof(float) + 5 * sizeof(uint32_t),
+              "a sample holds light, point, row, bone, mark, ground and place");
 
 /* What a pixel no world surface covers holds: a brightness no light has. */
 #define LIGHT_CHECK_NOTHING (-1.0f)
@@ -44,26 +45,33 @@ typedef struct LightCheckShading {
    content's factors `occlusion` and `facing`, in a light of linear brightness `bright`; `lit_hue`
    lays a hue on that encoded colour; `lit_checked` ends it, the point the pixel shows being `seen`, and
    `mark` what it is on: CHECK_FINE or CHECK_COARSE terrain, which the check judges on a side, the
-   latter by the brightest of the cells it stands for, CHECK_SLOPE, a slope inside its voxel, or
-   CHECK_ACTOR, the last two judged at the point as it is.
+   latter by the brightest of the cells it stands for, CHECK_SLOPE, a slope inside its voxel, CHECK_SLANT
+   and 2 more for each quarter turn, a slant's slope, CHECK_TRIM, a building's trim, CHECK_ACTOR, or CHECK_PLANT,
+   a tree or a rock, the last five judged at the point as it is.
    A run that does not check takes one power of the surface and its light together and lays the hue
    on it, in terrain's product as it was before the check, so it pays nothing for the check: on the
    reference machine the same product grouped otherwise cost terrain 0.13 ms (task/check, measured).
    A check run (CHECK_LIGHT) takes the light's power apart and keeps the light factor the colour is
    built from, its hue laid on too, whose brightest channel is the light's encoded brightness: the
    same picture, the light darkened by CHECK_DARKEN, and that factor written, in linear terms, with
-   the point to the second colour. Rounding may carry a full light a hair past 1, which is taken as
+   the point to the second colour, and the mark to the third, whose first two an actor's stage and trim's fill after. Rounding may carry a full light a hair past 1, which is taken as
    1: lowering a brightness never hides a darker one. */
 #define LIGHT_CHECK_TEXT(x) #x
 #define LIGHT_CHECK_VALUE(x) LIGHT_CHECK_TEXT(x)
 #define LIGHT_CHECK_GLSL                                                                                               \
-    /* What a stage adds to its pixel's brightness for what it draws, as MorkLightSample says. */                     \
+    /* What a stage marks its pixel with for what it draws, as MorkLightSample says. */                               \
     "const float CHECK_FINE = 0.0;\n"                                                                                  \
     "const float CHECK_COARSE = float(" LIGHT_CHECK_VALUE(MORK_LIGHT_SAMPLE_COARSE) ");\n"                             \
     "const float CHECK_ACTOR = float(" LIGHT_CHECK_VALUE(MORK_LIGHT_SAMPLE_ACTOR) ");\n"                               \
     "const float CHECK_SLOPE = float(" LIGHT_CHECK_VALUE(MORK_LIGHT_SAMPLE_SLOPE) ");\n"                               \
+    "const float CHECK_SLANT = float(" LIGHT_CHECK_VALUE(MORK_LIGHT_SAMPLE_SLANT) ");\n"                               \
+    "const float CHECK_PLANT = float(" LIGHT_CHECK_VALUE(MORK_LIGHT_SAMPLE_PLANT) ");\n"                               \
+    "const float CHECK_TRIM = float(" LIGHT_CHECK_VALUE(MORK_LIGHT_SAMPLE_TRIM) ");\n"                                 \
+    "const float CHECK_FACING = float(" LIGHT_CHECK_VALUE(MORK_LIGHT_SAMPLE_FACING) ");\n"                             \
+    "const float CHECK_LEANS = float(" LIGHT_CHECK_VALUE(MORK_LIGHT_SAMPLE_LEANS) ");\n"                               \
     "#ifdef CHECK_LIGHT\n"                                                                                             \
     "layout(location = 1) out vec4 check_light;\n"                                                                     \
+    "layout(location = 2) out vec4 check_part;\n"                                                                      \
     "vec3 light_factor;\n"                                                                                             \
     "vec3 lit_surface(vec3 albedo, float bright, float occlusion, float facing) {\n"                                   \
     "  light_factor = vec3(pow(bright, 1.0 / GAMMA) * CHECK_DARKEN);\n"                                                \
@@ -75,7 +83,8 @@ typedef struct LightCheckShading {
     "}\n"                                                                                                              \
     "vec3 lit_checked(vec3 lit, vec3 seen, float mark) {\n"                                                            \
     "  float brightest = max(light_factor.r, max(light_factor.g, light_factor.b));\n"                                  \
-    "  check_light = vec4(min(pow(brightest, GAMMA), 1.0) + mark, seen);\n"                                            \
+    "  check_light = vec4(min(pow(brightest, GAMMA), 1.0), seen);\n"                                                   \
+    "  check_part = vec4(0.0, 0.0, mark, 0.0);\n"                                                                      \
     "  return lit;\n"                                                                                                  \
     "}\n"                                                                                                              \
     "#else\n"                                                                                                          \
@@ -100,7 +109,7 @@ const char *light_check_head(char *out, size_t capacity, const char *head, Light
    samples handed to the core. */
 typedef struct LightCheck {
     float (*light)[4];
-    float (*part)[2];
+    float (*part)[4];
     MorkLightSample *samples;
     uint32_t pixels;
 } LightCheck;

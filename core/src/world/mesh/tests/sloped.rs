@@ -80,6 +80,14 @@ struct Scene<'a> {
     tops: BTreeMap<[i32; 2], ColumnTops>,
 }
 
+/// The chunks of a mesh job centred on `centre`, by `neighbour`.
+fn around(centre: ChunkPos) -> [[i32; 3]; NEIGHBOURS] {
+    std::array::from_fn(|n| {
+        let [dx, dy, dz] = neighbour_offset(n);
+        [centre.x + dx, centre.y + dy, centre.z + dz]
+    })
+}
+
 /// The rows a scene has anything in.
 const ROWS: std::ops::Range<i32> = -48..64;
 
@@ -130,30 +138,43 @@ impl<'a> Scene<'a> {
     /// The volume and slopes of a mesh job centred on `chunk`, as `workers::mesh_chunk` makes them,
     /// with the chunks `absent` not held.
     fn job(&mut self, chunk: [i32; 3], cap: u8, absent: Option<[i32; 3]>) -> (LightVolume, Slopes) {
+        let volume = self.volume(chunk, absent);
+        let slopes = self.slopes(&volume, cap, absent);
+        (volume, slopes)
+    }
+
+    /// The job's volume, laid and not lit.
+    fn volume(&mut self, chunk: [i32; 3], absent: Option<[i32; 3]>) -> LightVolume {
         let columns: [[i32; 2]; NEIGHBOUR_COLUMNS] =
             std::array::from_fn(|c| [chunk[0] + (c % 3) as i32 - 1, chunk[2] + (c / 3) as i32 - 1]);
-        let around: [[i32; 3]; NEIGHBOURS] = std::array::from_fn(|n| {
-            let offset = neighbour_offset(n);
-            std::array::from_fn(|k| chunk[k] + offset[k])
-        });
         for column in columns {
             self.column(column);
         }
-        for chunk in around {
+        let centre = ChunkPos::new(chunk[0], chunk[1], chunk[2]);
+        for chunk in around(centre) {
             self.slot(chunk);
         }
-        let sources = around.map(|chunk| (absent != Some(chunk)).then(|| self.slots[&chunk].as_slice()));
-        let centre = ChunkPos::new(chunk[0], chunk[1], chunk[2]);
         let mut volume = LightVolume::new();
         volume.begin(centre, std::array::from_fn(|c| &self.tops[&columns[c]]));
-        for (n, source) in sources.iter().enumerate() {
+        for (n, source) in self.sources(centre, absent).into_iter().enumerate() {
             if let Some(source) = source {
-                volume.lay(n, blocks(source), &self.table);
+                volume.lay_slot(n, source, &self.table);
             }
         }
+        volume
+    }
+
+    /// The slots of the chunks round `centre`, which are made.
+    fn sources(&self, centre: ChunkPos, absent: Option<[i32; 3]>) -> [Option<&[u8]>; NEIGHBOURS] {
+        around(centre).map(|chunk| (absent != Some(chunk)).then(|| self.slots[&chunk].as_slice()))
+    }
+
+    /// The slopes of the job whose volume is `volume`.
+    fn slopes(&self, volume: &LightVolume, cap: u8, absent: Option<[i32; 3]>) -> Slopes {
         let mut slopes = Slopes::default();
-        slopes.derive(&volume, &JobGround::new(centre, sources), &self.table, cap);
-        (volume, slopes)
+        let centre = volume.centre();
+        slopes.derive(volume, &JobGround::new(centre, self.sources(centre, absent)), &self.table, cap);
+        slopes
     }
 
     /// The mesh of the job, lit, `level` steps coarser than every voxel.
@@ -168,6 +189,25 @@ impl<'a> Scene<'a> {
             }
         }
         quads
+    }
+
+    /// `mesh` of every voxel at each of `caps`, in one volume: what light reaches a chunk goes by its blocks alone.
+    fn mesh_at_each<const CAPS: usize>(
+        &mut self,
+        chunk: [i32; 3],
+        caps: [u8; CAPS],
+        absent: Option<[i32; 3]>,
+    ) -> [Vec<Quad>; CAPS] {
+        let mut volume = self.volume(chunk, absent);
+        let slopes = caps.map(|cap| self.slopes(&volume, cap, absent));
+        volume.flood(&self.table);
+        slopes.map(|slopes| {
+            let mut quads = Vec::new();
+            if Mesher::has_faces(&volume, &slopes) {
+                Mesher::new().mesh(&volume, &slopes, &mut quads);
+            }
+            quads
+        })
     }
 }
 
@@ -630,25 +670,25 @@ fn sloped_ground_leaves_no_edge_open() {
     let mut scene = Scene::new(broken(16));
     let chunks: [[i32; 3]; 8] = std::array::from_fn(|n| std::array::from_fn(|k| (n >> k & 1) as i32));
     let flat: usize = made(&mut scene, eight([0; 3]), 0, None).iter().map(|made| side_faces(&made.quads)).sum();
-    for run in RUNS {
-        let mut count = Count::default();
-        let full: [Vec<Quad>; 8] = std::array::from_fn(|i| scene.mesh(chunks[i], run, 0, None));
-        // Every neighbour of the first chunk absent in turn, the chunk itself standing for none.
-        for n in 0..NEIGHBOURS {
-            let offset = neighbour_offset(n);
-            let absent = (offset != [0; 3]).then_some(offset);
+    let mut counts = RUNS.map(|_| Count::default());
+    let full = chunks.map(|chunk| scene.mesh_at_each(chunk, RUNS, None));
+    // Every neighbour of the first chunk absent in turn, the chunk itself standing for none.
+    for n in 0..NEIGHBOURS {
+        let offset = neighbour_offset(n);
+        let absent = (offset != [0; 3]).then_some(offset);
+        // A chunk's mesh job only reads its 3x3x3 neighbourhood, so an absent chunk outside it cannot change the mesh.
+        let without = chunks.map(|chunk| {
+            let near = absent.is_some_and(|abs| (0..3).all(|k| (chunk[k] - abs[k]).abs() <= 1));
+            (near && absent != Some(chunk)).then(|| scene.mesh_at_each(chunk, RUNS, absent))
+        });
+        for (r, (run, count)) in RUNS.into_iter().zip(&mut counts).enumerate() {
             let meshes: Vec<Made<'_>> = chunks
                 .iter()
                 .enumerate()
                 .filter(|&(_, &chunk)| absent != Some(chunk))
                 .map(|(i, &chunk)| {
-                    // A chunk's mesh job only reads its 3x3x3 neighbourhood, so an absent chunk outside it cannot change the mesh.
-                    let quads = if absent.is_some_and(|abs| (0..3).all(|k| (chunk[k] - abs[k]).abs() <= 1)) {
-                        Cow::Owned(scene.mesh(chunk, run, 0, absent))
-                    } else {
-                        Cow::Borrowed(full[i].as_slice())
-                    };
-                    Made { chunk, level: 0, quads }
+                    let quads = &without[i].as_ref().unwrap_or(&full[i])[r];
+                    Made { chunk, level: 0, quads: Cow::Borrowed(quads.as_slice()) }
                 })
                 .collect();
             if absent.is_none() {
@@ -666,6 +706,8 @@ fn sloped_ground_leaves_no_edge_open() {
             let split = drawn.split_edges();
             assert!(split.is_empty(), "{what}: {} split edges, first {:?}", split.len(), split.first());
         }
+    }
+    for (run, count) in RUNS.into_iter().zip(counts) {
         let Count { tops, floor_tops, risers, sides_left_out } = count;
         assert!(tops > 300 && floor_tops > 20 && risers > 20 && sides_left_out > 50, "run {run}: {count:?}");
     }
@@ -831,9 +873,9 @@ fn meshes_of_two_ages_leave_no_hole() {
     let mut ages = [Scene::new(marked(1)), Scene::new(marked(2))];
     let chunks: [[i32; 3]; 8] = std::array::from_fn(|n| std::array::from_fn(|k| (n >> k & 1) as i32));
     let [mut crossing, mut ends] = [0; 2];
-    for run in [5, MAX_RUN] {
-        let by_age: [[Vec<Quad>; 8]; 2] =
-            std::array::from_fn(|age| std::array::from_fn(|i| ages[age].mesh(chunks[i], run, 0, None)));
+    let runs = [5, MAX_RUN];
+    let by_age = ages.each_mut().map(|scene| chunks.map(|chunk| scene.mesh_at_each(chunk, runs, None)));
+    for (r, run) in runs.into_iter().enumerate() {
         for (split, newer) in NEWER.into_iter().enumerate() {
             for flip in 0..2 {
                 let meshes: Vec<Made<'_>> = chunks
@@ -841,7 +883,7 @@ fn meshes_of_two_ages_leave_no_hole() {
                     .enumerate()
                     .map(|(i, &chunk)| {
                         let age = usize::from(newer(chunk) != flip);
-                        Made { chunk, level: 0, quads: Cow::Borrowed(by_age[age][i].as_slice()) }
+                        Made { chunk, level: 0, quads: Cow::Borrowed(by_age[age][i][r].as_slice()) }
                     })
                     .collect();
                 // The newer mesh's blocks are the older's, so either scene says what is solid.
@@ -902,8 +944,9 @@ fn a_slope_meets_a_chunk_of_any_level() {
     // Coarse meshes ignore `run` (`cap` is 0 for `level > 0`), so compute each level once.
     let coarse_meshes: Vec<[Vec<Quad>; 8]> =
         (1..=COARSE_LEVELS).map(|level| std::array::from_fn(|i| scene.mesh(chunks[i], 0, level, None))).collect();
-    for run in [5, MAX_RUN] {
-        let fine_meshes: [Vec<Quad>; 8] = std::array::from_fn(|i| scene.mesh(chunks[i], run, 0, None));
+    let runs = [5, MAX_RUN];
+    let fine_meshes = chunks.map(|chunk| scene.mesh_at_each(chunk, runs, None));
+    for (r, run) in runs.into_iter().enumerate() {
         for level in 1..=COARSE_LEVELS {
             for coarse in &coarse {
                 let meshes: Vec<Made<'_>> = chunks
@@ -914,7 +957,7 @@ fn a_slope_meets_a_chunk_of_any_level() {
                         let (level, quads) = if is_coarse {
                             (level, Cow::Borrowed(coarse_meshes[level - 1][i].as_slice()))
                         } else {
-                            (0, Cow::Borrowed(fine_meshes[i].as_slice()))
+                            (0, Cow::Borrowed(fine_meshes[i][r].as_slice()))
                         };
                         Made { chunk, level, quads }
                     })

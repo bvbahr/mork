@@ -25,7 +25,7 @@ use mork_test_support::Scratch;
 use mork_test_support::wall::{HangGuard, report};
 
 use super::{
-    CROWD, Checks, SPAWN_SPACING_VOXELS, TICK_HZ, View, crowd_view, for_ticks, is_drawn, join_together, phase,
+    CROWD, Checks, Kind, SPAWN_SPACING_VOXELS, TICK_HZ, View, crowd_view, for_ticks, is_drawn, join_together, phase,
 };
 use crate::support::{ScriptedClient, Server, StagedOverrides, wait_for};
 
@@ -365,6 +365,7 @@ pub fn judge_no_ground_ticks(recorded: &[TickStages], tick_p99_limit: Duration, 
         r.in_block += t.in_block;
         r.reads += t.reads;
         r.no_slot += t.no_slot;
+        r.held += t.held;
     }
     checks.check("hordes.no_ground", total_tries > 0 && r.total() == total_tries, || {
         format!("refusals {} do not match total tries {total_tries}", r.total())
@@ -372,11 +373,11 @@ pub fn judge_no_ground_ticks(recorded: &[TickStages], tick_p99_limit: Duration, 
     checks.check("hordes.no_ground", r.no_ground + r.in_block == total_tries, || {
         format!("ground refusals ({} + {}) do not account for all {total_tries} tries", r.no_ground, r.in_block)
     });
-    let non_ground = r.reads + r.player + r.body + r.changed_ground + r.no_slot;
+    let non_ground = r.reads + r.player + r.body + r.changed_ground + r.no_slot + r.held;
     checks.check("hordes.no_ground", non_ground == 0, || {
         format!(
-            "non-ground refusals in window (reads {}, player {}, body {}, changed_ground {}, no_slot {})",
-            r.reads, r.player, r.body, r.changed_ground, r.no_slot
+            "non-ground refusals in window (reads {}, player {}, body {}, changed_ground {}, no_slot {}, held {})",
+            r.reads, r.player, r.body, r.changed_ground, r.no_slot, r.held
         )
     });
     let min_reads = budget_spent.iter().map(|t| t.herds.reads).min().unwrap_or(0);
@@ -1121,11 +1122,14 @@ fn report_and_judge_table(recorded: &[TickStages], herds_after: HerdStats, check
 fn run_table_and_kill(checks: &mut Checks) {
     let (zombie_kind, zombie_key) = crate::support::herding_kind();
     let mut terrain = Terrain::for_kind(zombie_kind);
-    let spots = table_herd_spots(&mut terrain);
-    let server = start_herd_server(TABLE_STAGE_CAPACITY, StagedOverrides::default(), |c| {
-        configure_table_content(c, &zombie_key, &spots);
+    let spots = phase("hordes.table.search", Kind::SetUp, || table_herd_spots(&mut terrain));
+    let server = phase("hordes.table.start", Kind::SetUp, || {
+        start_herd_server(TABLE_STAGE_CAPACITY, StagedOverrides::default(), |c| {
+            configure_table_content(c, &zombie_key, &spots);
+        })
     });
-    let (mut players, mut last_chunks, view_distance) = seat_flying_crowd(&server);
+    let (mut players, mut last_chunks, view_distance) =
+        phase("hordes.table.join", Kind::SetUp, || seat_flying_crowd(&server));
     let kill_scratch = Arc::new(Scratch::new("hordes-kill"));
     // Group 1 starts half a herd spacing (24 m Chebyshev) past its top vertex to interleave the two fold waves.
     let starts: Vec<(f64, f64)> = (0..CROWD)
@@ -1139,7 +1143,9 @@ fn run_table_and_kill(checks: &mut Checks) {
         })
         .collect();
     let goal = FlyGoal { clearance_m: 6.0, tol_m: 6.0, max_ticks: 2_400, view_distance, what: "hordes.table starts" };
-    fly_to_targets(&server, &mut players, &starts, &mut last_chunks, &mut terrain, &goal, || {});
+    phase("hordes.table.fly", Kind::SetUp, || {
+        fly_to_targets(&server, &mut players, &starts, &mut last_chunks, &mut terrain, &goal, || {});
+    });
     let mut shuttle = TableShuttle {
         players: &mut players,
         last_chunks: &mut last_chunks,
@@ -1147,14 +1153,14 @@ fn run_table_and_kill(checks: &mut Checks) {
         terrain: &mut terrain,
         legs: [1, 1],
     };
-    shuttle.warm_up(&server);
+    phase("hordes.table.warm_up", Kind::SetUp, || shuttle.warm_up(&server));
     let (recorded, captured) =
-        phase("hordes.table", || record_table_churn(&server, &mut shuttle, &kill_scratch, checks));
+        phase("hordes.table", Kind::Measuring, || record_table_churn(&server, &mut shuttle, &kill_scratch, checks));
     let herds_after = server.stats().herds;
-    close_and_stop(server, players);
+    phase("hordes.table.stop", Kind::SetUp, || close_and_stop(server, players));
     report_and_judge_table(&recorded, herds_after, checks);
 
-    phase("hordes.kill", || {
+    phase("hordes.kill", Kind::Measuring, || {
         checks.check("hordes.kill", captured, || "no periodic checkpoint committed mid-churn".to_owned());
         if !captured {
             return;
@@ -1237,30 +1243,38 @@ fn judge_no_ground_run(recorded: &[TickStages], herds: HerdStats, live: (u64, u6
 fn run_no_ground(checks: &mut Checks) {
     let (zombie_kind, zombie_key) = crate::support::herding_kind();
     let max_coord_m = MAX_SPAWN_VOXELS / 2 - 400;
-    let blocked =
-        find_blocked_herds_within(&crate::support::content_folder(), zombie_kind, 1, 8, 1, 112..=144, max_coord_m);
+    let blocked = phase("hordes.no_ground.search", Kind::SetUp, || {
+        find_blocked_herds_within(&crate::support::content_folder(), zombie_kind, 1, 8, 1, 112..=144, max_coord_m)
+    });
     let (px, pz) = blocked.players[0];
     let max_vox = i64::from(MAX_SPAWN_VOXELS);
     assert!(i64::from(px.abs() + 400) * 2 <= max_vox, "blocked player x {px} m exceeds spawn bounds");
     assert!(i64::from(pz.abs() + 400) * 2 <= max_vox, "blocked player z {pz} m exceeds spawn bounds");
     let centres = [(px, pz), (px + 260, pz), (px, pz + 260), (px + 260, pz + 260)];
     let mut terrain = Terrain::for_kind(zombie_kind);
-    let SiteColumns { primary: mob_cols, backups } = collect_site_open_columns(&mut terrain, centres);
-    let server = start_herd_server(600, StagedOverrides::default(), |c| {
-        c.capacity.players = u32::try_from(CROWD).expect("crowd fits u32");
-        c.capacity.actors = 512;
-        c.players.spawn_x = px * 2 - 14;
-        c.players.spawn_z = pz * 2;
-        c.players.spawn_spacing_voxels = SPAWN_SPACING_VOXELS;
-        let herds = c.world.herds.as_mut().expect("herds content present");
-        (herds.near_radius_m, herds.widen_after_s, herds.fold_after_s) = (1, 3_600, 3_600);
-        for (i, &(mx, mz)) in mob_cols.iter().enumerate() {
-            let spawn = MobSpawnContent { kind: zombie_key.clone(), x: mx * 2, z: mz * 2, heading_deg: 0.0 };
-            assert!(c.world.mobs.insert(format!("mork.gate:ng_{i:03}"), spawn).is_none());
-        }
-        seed_fixed_herds(c, "ng", &zombie_key, 32, &blocked.herds);
+    let SiteColumns { primary: mob_cols, backups } =
+        phase("hordes.no_ground.columns", Kind::SetUp, || collect_site_open_columns(&mut terrain, centres));
+    let start = || {
+        start_herd_server(600, StagedOverrides::default(), |c| {
+            c.capacity.players = u32::try_from(CROWD).expect("crowd fits u32");
+            c.capacity.actors = 512;
+            c.players.spawn_x = px * 2 - 14;
+            c.players.spawn_z = pz * 2;
+            c.players.spawn_spacing_voxels = SPAWN_SPACING_VOXELS;
+            let herds = c.world.herds.as_mut().expect("herds content present");
+            (herds.near_radius_m, herds.widen_after_s, herds.fold_after_s) = (1, 3_600, 3_600);
+            for (i, &(mx, mz)) in mob_cols.iter().enumerate() {
+                let spawn = MobSpawnContent { kind: zombie_key.clone(), x: mx * 2, z: mz * 2, heading_deg: 0.0 };
+                assert!(c.world.mobs.insert(format!("mork.gate:ng_{i:03}"), spawn).is_none());
+            }
+            seed_fixed_herds(c, "ng", &zombie_key, 32, &blocked.herds);
+        })
+    };
+    let server = phase("hordes.no_ground.start", Kind::SetUp, || {
+        let server = start();
+        wait_for("hordes.no_ground first server tick", || server.stats().ticks, |&ticks| ticks >= 1);
+        server
     });
-    wait_for("hordes.no_ground first server tick", || server.stats().ticks, |&ticks| ticks >= 1);
     let mut live_start = count_live_mobs_now(&server);
     if live_start < NO_GROUND_LIVE_MOBS {
         let mut needed = NO_GROUND_LIVE_MOBS - live_start;
@@ -1274,7 +1288,8 @@ fn run_no_ground(checks: &mut Checks) {
         }
         live_start = count_live_mobs_now(&server);
     }
-    let (mut players, mut last_chunks, view_distance) = seat_flying_crowd(&server);
+    let (mut players, mut last_chunks, view_distance) =
+        phase("hordes.no_ground.join", Kind::SetUp, || seat_flying_crowd(&server));
     let targets: Vec<(f64, f64)> = (0..CROWD)
         .map(|i| {
             let (sx, sz) = centres[i / 2];
@@ -1282,9 +1297,11 @@ fn run_no_ground(checks: &mut Checks) {
         })
         .collect();
     let goal = FlyGoal { clearance_m: 2.0, tol_m: 4.0, max_ticks: 1_500, view_distance, what: "no_ground sites" };
-    fly_to_targets(&server, &mut players, &targets, &mut last_chunks, &mut terrain, &goal, || {});
+    phase("hordes.no_ground.fly", Kind::SetUp, || {
+        fly_to_targets(&server, &mut players, &targets, &mut last_chunks, &mut terrain, &goal, || {});
+    });
     let spec = ChunkSpec { phase: "hordes.no_ground", chunk_ticks: 300, capacity: 600, max_elapsed: 1_500 };
-    let recorded = phase("hordes.no_ground", || {
+    let recorded = phase("hordes.no_ground", Kind::Measuring, || {
         record_chunks(
             &server,
             &spec,
@@ -1299,7 +1316,7 @@ fn run_no_ground(checks: &mut Checks) {
     });
     let herds_after = server.stats().herds;
     let live_end = recorded.last().map_or(0, live_mobs_on_tick);
-    close_and_stop(server, players);
+    phase("hordes.no_ground.stop", Kind::SetUp, || close_and_stop(server, players));
     judge_no_ground_run(&recorded, herds_after, (live_start, live_end), checks);
 }
 
@@ -1396,7 +1413,7 @@ fn fly_and_collect_sightings(
 
 fn run_crossing_edge(checks: &mut Checks, impaired: bool) {
     let name = if impaired { "hordes.edge.rtt100" } else { "hordes.edge.clean" };
-    phase(name, || {
+    phase(name, Kind::Measuring, || {
         let (zombie_kind, zombie_key) = crate::support::herding_kind();
         let mut terrain = Terrain::for_kind(zombie_kind);
         let (base_x, base_z, flight_y_m, places) = find_edge_corridor(&mut terrain);
@@ -1461,7 +1478,7 @@ fn find_opposite_corridor(terrain: &mut Terrain) -> (i32, i32, f32) {
 }
 
 fn run_opposite_sides(checks: &mut Checks) {
-    phase("hordes.opposite", || {
+    phase("hordes.opposite", Kind::Measuring, || {
         let (zombie_kind, zombie_key) = crate::support::herding_kind();
         let mut terrain = Terrain::for_kind(zombie_kind);
         let (cx, cz, flight_y_m) = find_opposite_corridor(&mut terrain);
@@ -1584,7 +1601,7 @@ fn judge_join_run(admit: u64, pos: &MorkPosition, drawn: usize, refused: u64, lo
 }
 
 fn run_join_beside_live(checks: &mut Checks) {
-    phase("hordes.join", || {
+    phase("hordes.join", Kind::Measuring, || {
         let (zombie_kind, zombie_key) = crate::support::herding_kind();
         let mut terrain = Terrain::for_kind(zombie_kind);
         let (cx, cz) = find_join_corridor(&mut terrain);
@@ -1678,7 +1695,7 @@ fn find_table_full_site(terrain: &mut Terrain) -> (i32, i32, Vec<(i32, i32)>) {
 }
 
 fn run_table_full_then_free(checks: &mut Checks) {
-    phase("hordes.table_full", || {
+    phase("hordes.table_full", Kind::Measuring, || {
         let (zombie_kind, zombie_key) = crate::support::herding_kind();
         let mut terrain = Terrain::for_kind(zombie_kind);
         let (cx, cz, spawn_cols) = find_table_full_site(&mut terrain);

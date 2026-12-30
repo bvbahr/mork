@@ -95,18 +95,19 @@ bool carried_upload(CarriedLights *lights, BeamLights *beams, MorkCore *core)
     return true;
 }
 
-void carried_reach(const uint8_t *bytes, const int32_t corner[3], int32_t reach[7])
+void carried_reach(const uint8_t *bytes, const int32_t corner[3], int32_t reach[8])
 {
     constexpr int32_t SIDE = MORK_CARRIED_GRID_SIDE;
     constexpr int32_t CENTRE = MORK_CARRIED_GRID_SIDE / 2;
     constexpr int32_t BLOCKS = MORK_POOLED_SIDE_1;
-    int32_t low[3] = { SIDE, SIDE, SIDE }, high[3] = {}, radius = -1;
+    int32_t low[3] = { SIDE, SIDE, SIDE }, high[3] = {}, radius = -1, peak = 0;
     for (int32_t y = 0; y < BLOCKS; y++) {
         for (int32_t z = 0; z < BLOCKS; z++) {
             for (int32_t x = 0; x < BLOCKS; x++) {
                 const uint8_t *block = bytes + (size_t)4 * (size_t)(x + BLOCKS * (z + BLOCKS * y));
                 for (int32_t in = 0; in < 8; in++) {
-                    if ((block[in >> 1] >> 4 * (in & 1) & 15) == 0) {
+                    int32_t level = block[in >> 1] >> 4 * (in & 1) & 15;
+                    if (level == 0) {
                         continue;
                     }
                     /* Blocks start at the world's even voxels, so the first is a voxel before an odd corner. */
@@ -119,6 +120,7 @@ void carried_reach(const uint8_t *bytes, const int32_t corner[3], int32_t reach[
                         along += at[axis] > CENTRE ? at[axis] - CENTRE : CENTRE - at[axis];
                     }
                     radius = along > radius ? along : radius;
+                    peak = level + along > peak ? level + along : peak;
                 }
             }
         }
@@ -126,6 +128,7 @@ void carried_reach(const uint8_t *bytes, const int32_t corner[3], int32_t reach[
     memcpy(reach, low, sizeof low);
     memcpy(reach + 3, high, sizeof high);
     reach[6] = radius;
+    reach[7] = peak;
 }
 
 /* Whether listed light `a` goes after `b`: by colour, red then green then blue. */
@@ -196,6 +199,7 @@ CarriedUniforms carried_seen(const CarriedLights *lights, const Camera *camera, 
             seen.reach[count][axis] = (float)(at[axis] + MORK_CARRIED_GRID_SIDE / 2) + 0.5f;
         }
         seen.reach[count][3] = (float)reach[6];
+        seen.colour[count][3] = (float)reach[7];
         count++;
     }
     /* Lights of one colour next to one another, so that the shaders gather each colour once, at its

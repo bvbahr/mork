@@ -2,6 +2,8 @@
 
 How a world is laid out from its seed: countries, places, roads, tunnels, lone buildings, and what the generator has to hold to. It was designed in task/map-design (U-B3DYJFH5EUPAZBQV). Its last review said sound with findings, and the claims it found too wide are narrowed here. That task's SURVEY.md, in git's history once the task is closed, says where the methods come from.
 
+Three limits below were tightened when it was built, and the figures reckoned from them with it: a square has 12 roads at most and not 25, and a road tries 300 m of tunnel and not 500, with two bores and not four (D-FYDN4WUOT3WVKDJ5).
+
 "The sketch" is a throwaway program, described under "What the sketch showed". "The first draft" is the layout before the owner's answers, and "the round before" the one between that and this.
 
 ## What the owner answered
@@ -265,14 +267,19 @@ A square's roads take milliseconds to find, 24 for the slowest known. The sim, t
   2. *Building*: handed out at tick D. It cannot be called back. If all let go it is finished all the same, and dropped at D+K. If someone asks for it again meanwhile, it is simply kept, and not sent twice.
   3. *There*, from D+K, until nobody wants it. Asked for after that, it waits anew.
 - **The slot is held through all three.** So the table needs four for each body, and one for each square still building that nobody wants: 4 × (players + mobs) + K/P. With 8 players and 256 mobs that is 1059.
-- **A square's list outlives its slot** until the last chunk job that was given it has ended. Jobs in flight are bounded, so this adds one list for each at most.
+- **A square's list is written into its slot,** which has room for the fullest square from the start (`core/src/world/ground.rs#SquareSlots`). A slot given up may still be read by a chunk job. Then the thread that is to write the next square there waits for that reader. On the reference machine no such wait was seen with eight players and 256 bodies.
 - **The gap between asking and letting go,** 32 m and 16 m, keeps a body that turns back and forth at a border from asking anew each time.
 - **Until it is there:**
-  - No chunk in it is asked for, so the ground there is solid, as it is today.
+  - The sim takes up no chunk in it, so the ground there is solid, as it is today.
+  - A client's want of a chunk in it waits, if the square is one its own player asks for. A want in any other square is refused at once, at most 64 a tick for each player, so no client can have squares made where it isn't.
   - A mob in it stands, notices nothing, and if falling hangs and keeps its speed. A far hunter whose read would cross into it stands at the edge.
   - Someone who joins, respawns or is moved is not placed yet.
   - An edit waits with its chunk.
-- **The client** builds its own squares, and its chunks wait for them. Its prediction already has a case for ground it does not hold. The server alone decides, so a slow client sees land late and changes nothing.
+- **The client** makes its own squares, and its chunks wait for them. Its prediction already has a case for ground it does not hold. The server alone decides, so a slow client sees land late and changes nothing. In detail (`core/src/replica/squares.rs`, `core/src/session/squares.rs`):
+  - *Four slots,* laid with the session on new ground. The volume it holds touches two squares a side at most, and no two of those four agree in whether each of their numbers is odd, so that names the slot.
+  - *What is wanted follows the view.* One square is made at a time, the nearest first, by the threads that make its chunks. A slot is written anew only once no job reads it, and the frame never waits for one.
+  - *What waits is found by what it is still owed.* A chunk, a column or a mesh whose square isn't there is left as it is. When the square is there, one pass lists all that wait for it. So no wait hangs on an event that could be missed.
+  - *What it costs* (reference machine, 2026-12-28, without the looks lead's light by the lamp): the longest frame in which a square was made is 7.7 ms, in which the chunks behind were let go 5.4 ms, and the pass that wakes the waiting takes 0.17 ms at most.
 - **Never** bare land instead, a skipped move, or an answer when a worker happens to be done. Each would let the worker's speed into the world.
 
 **How long a player waits** has two parts, and only the first is proven.
@@ -294,9 +301,9 @@ A model of the queue, with no engine in it, bears this out in nine scenes: eight
 **The owner does not accept that wait,** however unlikely. So the bound itself has to fit the pace, 67 ms a square and 200 until it is there, by less work or by tighter limits on roads and tunnels, before the generator is built (task/map-squares). "What the generator has to do" lists what else must hold first.
 
 **Storage is of three kinds,** each sized at load:
-- *Finished squares*: 1059, by the count above.
+- *Finished squares*: 1059, by the count above, and one for each square round the spawn, which the server keeps for good; four in a client's session.
 - *Waiting ones*: the same slots, each held from the ask on.
-- *A worker's scratch*: the places, links and ways of one build. A build starts from nothing and keeps nothing. The sketch's saving between neighbouring squares is left out, because what it saves depends on the order.
+- *A maker's scratch*, two on the server and one in a session: the places, links and ways of one build. A build starts from nothing and keeps nothing. The sketch's saving between neighbouring squares is left out, because what it saves depends on the order.
 
 ## The bound
 The counts come from the sketch. Times are medians on the build host, which is always loaded, alternated with today's generator. They compare the two and judge no budget.
@@ -449,7 +456,7 @@ Windows are 16.384 km a side, but the span's are 32.768 km and the lone building
      - **The farthest read.** 16 m from where the turn began, by the rule in "When a square is not ready".
    - *What has to be measured there first, in this order:* on the reference machine, cold squares that take much work, beside normal chunk generation; then whole chunks with a tunnel in them; then 256 mobs far apart that clear whole turns, some of them near an edited tunnel, against what the tier may read in a tick.
 2. **Squares follow the chunks' rule,** as in "When a square is not ready", with the three kinds of storage sized at load. Tests: eight joins at once and far apart through the server's own deadlines, one of them given up while it waits, dispersed hunters after a restart, a body that falls where four squares meet, one that turns back and forth at a border, and a replay with slow workers.
-3. **Two workers make squares and nothing else (one does not fit the worst square's time, task/map-squares, step 4), and at least one other makes chunks,** since a chunk has two ticks and a square may take many. The squares' pace is measured that way.
+3. **Two workers make squares and nothing else, and at least one other makes chunks,** since a chunk has two ticks and a square may take many. One wasn't enough for the worst square (D-U34ZZSUJOSCJPX7D). A client's squares are made by its ordinary workers, one at a time.
 4. **What yields to what is one function,** as in "What yields where they meet", and a test walks every facet of every tread, both triangles, where roads merge too.
 5. **Caves and overhangs keep off** roads and places, a tunnel's strip, and a place's reserve at any depth. This is new: today a building only replaces the terrain where it has a block.
 6. **Buildings stand at places, and a few alone,** by kinds that content names. Today they are on half of all plots.
@@ -459,7 +466,7 @@ Windows are 16.384 km a side, but the span's are 32.768 km and the lone building
 10. **Content is checked at load** against the ranges the proofs need.
 11. **A body fits a tunnel.** The slice's first criterion names low tunnels. The body's trial gets one of these as well: 6 m high, on a slope, in a bend, and through both mouths.
 12. **A tunnel is seen and lit.** Its inside is dark by the columns over it, and daylight has to fade in from the mouths. In a bend the far mouth may be out of sight.
-13. **A square's list lives until the last chunk job that uses it has ended,** though its slot is free by then.
+13. **A square's list lives until the last chunk job that uses it has ended:** its slot isn't written before.
 14. **Every tunnel's cover and floor are tested on the final field,** and a bore whose cover fails is refused by the generator itself.
 
 **What must hold before the generator relies on the pace** of a square every 2 ticks, there after 6. The first four hold on task/map-squares, but for the bound's size in the first:

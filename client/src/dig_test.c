@@ -19,6 +19,7 @@ constexpr float STEPS = 1000.0f;
 static struct {
     int calls;
     bool nothing;
+    bool plant;
     MorkResult result;
 } aims;
 
@@ -35,17 +36,32 @@ static MorkAim aim_along(const float direction[3])
     return aim;
 }
 
+static MorkAim plant_aim_along(const float direction[3])
+{
+    MorkAim aim = { .hits_plant = 1, .plant_col = { -3, 7 }, .plant_cell = 2 };
+    for (int axis = 0; axis < 3; axis++) {
+        aim.look[axis] = (int16_t)lrintf(direction[axis] * STEPS);
+    }
+    return aim;
+}
+
 MorkResult mork_core_aim(struct MorkCore *core, const float *direction, struct MorkAim *out)
 {
     (void)core;
     aims.calls++;
     if (aims.result == MorkResult_Ok) {
-        *out = aims.nothing ? (MorkAim){} : aim_along(direction);
+        *out = aims.nothing ? (MorkAim){} : (aims.plant ? plant_aim_along(direction) : aim_along(direction));
     }
     return aims.result;
 }
 
-static const MorkContent CONTENT = { .kit_slots = 9, .place_block = 5 };
+static const MorkContent CONTENT = {
+    .kit_slots = 9,
+    .place_block = 5,
+    .strike_after_break_ms = 500,
+};
+
+constexpr uint64_t STRIKE_TICKS = 15;
 
 typedef struct Player {
     Dig dig;
@@ -56,7 +72,9 @@ typedef struct Player {
 /* A player the server has placed, which has taken a step and been shown what it looks at. */
 static Player shown_player(void)
 {
-    Player player = { .view = { .state = MorkConnState_Connected, .clock_tick = 1 } };
+    Player player = { .view = {
+        .state = MorkConnState_Connected, .clock_tick = 1, .strike_interval_ticks = STRIKE_TICKS,
+    } };
     player.view.player = (MorkPlayer){ .tick = 1, .yaw = 8192, .grounded = 1 };
     walk_init(&player.walk, 0.5f, 500);
     memset(&sent, 0, sizeof sent);
@@ -66,10 +84,15 @@ static Player shown_player(void)
     return player;
 }
 
-static bool step(Player *player, Turn asked)
+static bool step_at(Player *player, Turn asked, uint64_t now_ms)
 {
     player->view.clock_tick++;
-    return dig_step(&player->dig, &player->walk, nullptr, &player->view, &CONTENT, asked, 0.0f, 0);
+    return dig_step(&player->dig, &player->walk, nullptr, &player->view, &CONTENT, asked, 0.0f, now_ms);
+}
+
+static bool step(Player *player, Turn asked)
+{
+    return step_at(player, asked, 0);
 }
 
 /* What the walk's facing now, which the frame's camera takes, aims at. */
@@ -179,6 +202,162 @@ static void check_refused(void)
     check(!step(&player, (Turn){}) && !player.dig.aim.hits, "a core that gives an error for the aim fails the step");
 }
 
+static void check_strike_plant(void)
+{
+    Player player = shown_player();
+    aims.plant = true;
+    check(step(&player, (Turn){}) && !player.dig.aim.hits && player.dig.aim.hits_plant,
+          "aiming at a standing plant reports hits_plant without hits");
+    MorkAim shown = player.dig.aim;
+
+    dig_want(&player.dig, DIG_PLACE);
+    check(step(&player, (Turn){}) && !sent.build, "right-click on a standing plant sends no build");
+
+    dig_want(&player.dig, DIG_BREAK);
+    check(step(&player, (Turn){}) && sent.build && player.dig.asked == 1,
+          "left-click on a standing plant sends a strike build");
+    check(sent.built.place == 2 && sent.built.at[0] == shown.plant_col[0] && sent.built.at[1] == shown.plant_cell
+              && sent.built.at[2] == shown.plant_col[1]
+              && memcmp(sent.built.look, shown.look, sizeof shown.look) == 0,
+          "plant strike encodes place=2, [col.x, cell, col.z] and the shown look");
+    check(step(&player, (Turn){}) && !sent.build && player.dig.asked == 1, "plant strike is sent once");
+}
+
+/* Steps with nothing sent of a build, up to the input before the next strike falls due. */
+static void check_waits(Player *player, uint64_t now_ms)
+{
+    for (uint64_t tick = 1; tick < STRIKE_TICKS; tick++) {
+        check(step_at(player, (Turn){}, now_ms) && !sent.build, "the held press waits: tick %" PRIu64, tick);
+    }
+}
+
+/* Must fail without rule: a strike whose input goes late is followed by one its interval after it went, not after it
+   was asked for, else the server, which counts from the first's tick, refuses the second. */
+static void check_held_break_counts_from_what_was_sent(void)
+{
+    Player player = shown_player();
+    aims.plant = true;
+    check(step(&player, (Turn){}) && player.dig.aim.hits_plant, "aiming at a standing plant");
+    dig_break_press(&player.dig, true);
+    sent.outcome = MorkWalkOutcome_Full;
+    for (uint64_t frame = 0; frame < 2 * STRIKE_TICKS; frame++) {
+        check(step_at(&player, (Turn){}, 1000 * frame) && sent.build && player.dig.asked == 1,
+              "the strike waits for room in the queue, and is asked for once");
+    }
+    sent.outcome = MorkWalkOutcome_Sent;
+    check(step(&player, (Turn){}) && sent.build && player.dig.asked == 1, "the strike goes");
+    uint64_t struck = sent.tick;
+    check_waits(&player, 100000);
+    check(step(&player, (Turn){}) && sent.build && sent.tick == struck + STRIKE_TICKS,
+          "the next goes %" PRIu64 " ticks after it", sent.tick - struck);
+}
+
+/* Must fail without rule: once a panel has taken the input or the window has lost its focus, no break and no placing
+   is sent, be it asked for since the last step or waiting for room in the queue; a break let go of in play still is. */
+static void check_what_is_cancelled_is_not_sent(void)
+{
+    for (int plant = 0; plant < 2; plant++) {
+        Player player = shown_player();
+        aims.plant = plant != 0;
+        check(step(&player, (Turn){}), "aiming");
+        dig_break_press(&player.dig, true);
+        dig_cancel(&player.dig, &player.walk);
+        check(step(&player, (Turn){}) && !sent.build && player.dig.asked == 0, "a press no step has taken up is dropped");
+
+        sent.outcome = MorkWalkOutcome_Full;
+        dig_break_press(&player.dig, true);
+        check(step(&player, (Turn){}) && sent.build && player.dig.asked == 1, "a break waits for room in the queue");
+        dig_cancel(&player.dig, &player.walk);
+        sent.outcome = MorkWalkOutcome_Sent;
+        for (uint64_t tick = 0; tick < 2 * STRIKE_TICKS; tick++) {
+            check(step(&player, (Turn){}) && !sent.build && player.dig.asked == 1, "it is dropped, and so is its hold");
+        }
+
+        sent.outcome = MorkWalkOutcome_Full;
+        dig_break_press(&player.dig, true);
+        dig_break_press(&player.dig, false);
+        check(step(&player, (Turn){}) && sent.build && player.dig.asked == 2, "a click waits for room too");
+        sent.outcome = MorkWalkOutcome_Sent;
+        check(step(&player, (Turn){}) && sent.build && step(&player, (Turn){}) && !sent.build,
+              "let go of in play, it is sent, once");
+    }
+
+    Player player = shown_player();
+    check(step(&player, (Turn){}), "aiming");
+    dig_want(&player.dig, DIG_PLACE);
+    dig_cancel(&player.dig, &player.walk);
+    check(step(&player, (Turn){}) && !sent.build && player.dig.asked == 0, "a placing no step has taken up is dropped");
+    sent.outcome = MorkWalkOutcome_Full;
+    dig_want(&player.dig, DIG_PLACE);
+    check(step(&player, (Turn){}) && sent.build && sent.built.place == 1, "a placing waits for room");
+    dig_cancel(&player.dig, &player.walk);
+    sent.outcome = MorkWalkOutcome_Sent;
+    check(step(&player, (Turn){}) && !sent.build && player.dig.asked == 1, "it is dropped too");
+
+    Player scripted = shown_player();
+    dig_script(&scripted.dig, &scripted.walk, 10, 0);
+    sent.outcome = MorkWalkOutcome_Full;
+    for (int tick = 0; tick < 20 && scripted.dig.asked == 0; tick++) {
+        check(step(&scripted, (Turn){}), "the script's break falls due");
+    }
+    dig_cancel(&scripted.dig, &scripted.walk);
+    sent.outcome = MorkWalkOutcome_Sent;
+    check(step(&scripted, (Turn){}) && sent.build && scripted.dig.asked == 1, "a script's break that waits stays");
+}
+
+static void check_held_break_pauses_after_plant_breaks(void)
+{
+    Player player = shown_player();
+    aims.plant = true;
+    check(step_at(&player, (Turn){}, 900) && player.dig.aim.hits_plant, "aiming at a standing plant");
+
+    dig_break_press(&player.dig, true);
+    check(step_at(&player, (Turn){}, 1000) && sent.build && sent.built.place == 2 && player.dig.asked == 1,
+          "initial press strikes the plant at once");
+    check_waits(&player, 1499);
+    check(step_at(&player, (Turn){}, 1500) && sent.build && sent.built.place == 2 && player.dig.asked == 2,
+          "held press repeats on the plant once its interval is over");
+    check_waits(&player, 1550);
+
+    /* Server confirms the plant broke; the ground behind comes into aim while the same press stays held. */
+    player.view.player.plants_felled = 1;
+    aims.plant = false;
+    check(step_at(&player, (Turn){}, 1600) && !sent.build && player.dig.aim.hits,
+          "no build when the plant breaks under a held press");
+    check(step_at(&player, (Turn){}, 2000) && !sent.build,
+          "held press strikes nothing though its interval is over inside strike_after_break_ms");
+    check(step_at(&player, (Turn){}, 2099) && !sent.build,
+          "held press still strikes nothing 1 ms before strike_after_break_ms ends");
+    check(step_at(&player, (Turn){}, 2100) && sent.build && sent.built.place == 0 && player.dig.asked == 3,
+          "held press resumes onto the ground behind once strike_after_break_ms has elapsed");
+
+    dig_break_press(&player.dig, false);
+    check(step_at(&player, (Turn){}, 2700) && !sent.build, "releasing stops held repeats");
+}
+
+static void check_new_press_strikes_at_once_after_plant_breaks(void)
+{
+    Player player = shown_player();
+    aims.plant = true;
+    check(step_at(&player, (Turn){}, 900) && player.dig.aim.hits_plant, "aiming at a standing plant");
+
+    dig_break_press(&player.dig, true);
+    check(step_at(&player, (Turn){}, 1000) && sent.build && sent.built.place == 2 && player.dig.asked == 1,
+          "initial press strikes the plant");
+
+    /* Plant breaks under the held press, starting the 500 ms hold pause. */
+    player.view.player.plants_felled = 1;
+    aims.plant = false;
+    check(step_at(&player, (Turn){}, 1100) && !sent.build && player.dig.aim.hits,
+          "held press pauses as the plant breaks");
+
+    /* Releasing and pressing again well inside strike_after_break_ms strikes the ground behind at once. */
+    dig_break_press(&player.dig, false);
+    dig_break_press(&player.dig, true);
+    check(step_at(&player, (Turn){}, 1120) && sent.build && sent.built.place == 0 && player.dig.asked == 2,
+          "a new press strikes the ground behind at once without waiting out the post-break pause");
+}
+
 void dig_checks(void)
 {
     check_facing_heard();
@@ -188,6 +367,11 @@ void dig_checks(void)
     check_built(DIG_PLACE);
     check_nothing_in_reach();
     check_rests();
+    check_held_break_counts_from_what_was_sent();
+    check_what_is_cancelled_is_not_sent();
     check_script();
     check_refused();
+    check_strike_plant();
+    check_held_break_pauses_after_plant_breaks();
+    check_new_press_strikes_at_once_after_plant_breaks();
 }

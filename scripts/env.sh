@@ -102,8 +102,8 @@ linux_target=x86_64-linux-gnu.$glibc_floor
 windows_target=x86_64-windows-gnu
 
 # Pinned third-party code and what is compiled from it, shared by every checkout on the host and
-# cached on CI: its sources (deps.sh), files written as C sources (embed.sh), its objects (vendor.sh)
-# and Luau's analyzer (ui-analyze.sh).
+# cached on CI: its sources (deps.sh), files written as C sources (embed.sh), the plants' meshes
+# (plants.sh), its objects (vendor.sh) and Luau's analyzer (ui-analyze.sh).
 # Each folder in it is named by a key of everything it was made from, is made whole beside its
 # place and renamed into it (store_put), and is never changed after: a different input is a new
 # key and a new folder, so one checkout's build never changes what another is using.
@@ -121,7 +121,9 @@ store_put() {
 compiler_identity() {
     case "$1" in
         zig) compiler_version=$(zig version) || return 1; echo "zig $compiler_version" ;;
-        *) compiler_version=$("$1" --version) || return 1; printf '%s\n' "$compiler_version" | head -n 1 ;;
+        # The first line, taken without a pipe: `head` ends after one line, and now and then bash was
+        # killed for writing the next, with no word said (141).
+        *) compiler_version=$("$1" --version) || return 1; echo "${compiler_version%%$'\n'*}" ;;
     esac
 }
 # A dependency's commit, as client/deps.pin names it, and the folder its sources are in: named by the

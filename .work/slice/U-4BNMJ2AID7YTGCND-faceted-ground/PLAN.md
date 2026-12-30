@@ -19,7 +19,7 @@
    - Joiners get the six chunks a tick, or a share set aside. Otherwise the times until one stands do not hold.
    - Eight who join a real server show the pace again under its own load.
 
-   **What made the worst square smaller** (task/map-squares, DESIGN.md): at most 25 roads can shape a square, by an octagon round each link, and a link tries 500 m of tunnel at most. A store of roads that squares share is left out. It does nothing for a square asked for first, and a table of whole squares is 21 MB.
+   **What made the worst square smaller** (task/map-squares, DESIGN.md): at most 12 roads can shape a square, by an octagon round each link, and a link tries 300 m of tunnel at most (D-FYDN4WUOT3WVKDJ5). A store of roads that squares share is left out. It does nothing for a square asked for first, and a table of whole squares is 21 MB.
 
    **Measured on the reference machine, in this order,** each with its bound written before:
    1. cold squares that take much work, beside normal chunk generation (done by task/map-squares)

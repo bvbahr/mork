@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use mork_core::content::MorkExtent;
-use mork_core::identity::{MorkContentIdentity, build_id_text};
+use mork_core::identity::MorkContentIdentity;
 use mork_core::machine;
 use mork_core::replica::MorkViewDistanceMetres;
 use mork_core::workers::Pool;
@@ -96,7 +96,7 @@ pub fn text(maker: &Maker, timings: &Timings, pool: &Pool) -> String {
 fn write_text(text: &mut String, maker: &Maker, timings: &Timings, pool: &Pool) -> fmt::Result {
     let unknown = || "unknown".to_owned();
     writeln!(text, "profile play, no measurement")?;
-    writeln!(text, "build {}", build_id_text())?;
+    writeln!(text, "build {}", crate::BUILD.text())?;
     match maker.content {
         Some(content) => writeln!(text, "content {:016x} {:016x}", content.structural, content.full)?,
         None => writeln!(text, "content none")?,

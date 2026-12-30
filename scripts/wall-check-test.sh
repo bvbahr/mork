@@ -99,6 +99,13 @@ expect declared-modules fail "core/src/checks.rs:1 $unmarked" "core/src/helpers.
 not_said declared-modules "lib.rs:4 "
 not_said declared-modules "lib.rs:8 "
 
+plant under-a-test-module core/src/walk.rs '#[cfg(test)]' 'mod tests;'
+plant under-a-test-module core/src/walk/tests.rs 'mod faceted;'
+plant under-a-test-module core/src/walk/tests/faceted.rs 'mod shapes;'
+plant under-a-test-module core/src/walk/tests/faceted/shapes.rs 'fn wait() { std::thread::sleep(WINDOW); }'
+expect under-a-test-module fail "core/src/walk/tests/faceted/shapes.rs:1 $unmarked"
+not_said under-a-test-module "cannot find"
+
 plant a-module-not-found core/src/lib.rs '#[cfg(test)]' 'mod gone;'
 expect a-module-not-found fail "core/src/lib.rs:2 declares a test module the wall check cannot find"
 

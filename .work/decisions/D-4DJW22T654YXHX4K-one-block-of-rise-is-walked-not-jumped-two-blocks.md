@@ -18,6 +18,7 @@ The owner (2026-12-09): a single block of elevation change is walkable, so a nor
 
 ## Decision
 - A rise of one voxel is walked, not jumped: a normal walking kind's step_height is at least one voxel and below two, so one block is a step and two are a wall.
+- On faceted ground such a kind's step counts blocks and not height, since a block placed on a slope stands higher or lower than one voxel (D-MFMGBNQYWUHHQKIB, 2026-12-28). The rule stays: one is walked, two are a wall.
 - A kind below that is the exception content names on purpose (a small critter), not a default.
 - Real stairs are specialised blocks, not a taller step: a 0.5 m stair block holds two steps of its own (B-M2JZ2DIJE4SPQOWB), so step_height never grows to make a staircase of whole blocks walkable.
 

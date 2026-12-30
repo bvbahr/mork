@@ -30,6 +30,8 @@ pub struct MorkTerrainSector {
     pub low: [i32; 3],
     pub first: u32,
     pub pages: u32,
+    /// How many of them hold buildings' trim, which reaches out of its chunk.
+    pub trim_pages: u32,
 }
 
 /// Where a page stands with the client's copy.
@@ -90,7 +92,7 @@ impl<'a> PageList<'a> {
     /// The lists of a session of `pages` pages and `chunks` chunks held, laid in the arena's block.
     pub fn new(arena: &Arena<'a>, pages: u32, chunks: u32) -> Result<Self, Full> {
         let (pages, chunks) = (pages as usize, chunks as usize);
-        let empty = MorkTerrainSector { low: [0; 3], first: NO_PAGE, pages: 0 };
+        let empty = MorkTerrainSector { low: [0; 3], first: NO_PAGE, pages: 0, trim_pages: 0 };
         Ok(Self {
             sectors: Stack::new(arena, chunks, empty)?,
             sector_at: PosTable::in_arena(arena, chunks)?,
@@ -106,14 +108,15 @@ impl<'a> PageList<'a> {
         self.live
     }
 
-    /// Makes the pages of a mesh of `chunk` live, together at the head of its sector's chain, and
-    /// due to be copied.
-    pub fn show(&mut self, chunk: ChunkPos, pages: impl IntoIterator<Item = u32>) {
+    /// Makes the pages of a mesh of `chunk` live, `trim_pages` of them of trim, together at the head of its
+    /// sector's chain, and due to be copied.
+    pub fn show(&mut self, chunk: ChunkPos, pages: impl IntoIterator<Item = u32>, trim_pages: u32) {
         let mut pages = pages.into_iter().peekable();
         if pages.peek().is_none() {
             return;
         }
         let at = self.sector(chunk);
+        self.sectors.get_mut(at).trim_pages += trim_pages;
         let mut after = NO_PAGE;
         for page in pages {
             let sector = self.sectors.get_mut(at);
@@ -140,20 +143,22 @@ impl<'a> PageList<'a> {
         }
         let at = self.sectors.len();
         let low = [key.x, key.y, key.z].map(|axis| axis * SECTOR_CHUNKS);
-        self.sectors.push(MorkTerrainSector { low, first: NO_PAGE, pages: 0 });
+        self.sectors.push(MorkTerrainSector { low, first: NO_PAGE, pages: 0, trim_pages: 0 });
         let place = u32::try_from(at).expect("the chunks held are u32");
         self.sector_at.insert(key, place).expect("a sector is held only while a chunk of it is");
         at
     }
 
-    /// Stops drawing the pages of a mesh of `chunk`; call before they are freed.
-    pub fn hide(&mut self, chunk: ChunkPos, pages: impl IntoIterator<Item = u32>) {
+    /// Stops drawing the pages of a mesh of `chunk`, shown with as many of trim; call before they are freed.
+    pub fn hide(&mut self, chunk: ChunkPos, pages: impl IntoIterator<Item = u32>, trim_pages: u32) {
         let mut pages = pages.into_iter().peekable();
         if pages.peek().is_none() {
             return;
         }
         let key = sector_of(chunk);
         let at = self.sector_at.get(key).expect("a live page's sector is held") as usize;
+        let trim = &mut self.sectors.get_mut(at).trim_pages;
+        *trim = trim.checked_sub(trim_pages).expect("the trim hidden was live in its chunk's sector");
         for page in pages {
             let previous = std::mem::replace(&mut self.previous[page as usize], NO_PAGE);
             let next = std::mem::replace(&mut self.next[page as usize], NO_PAGE);
@@ -228,10 +233,10 @@ mod tests {
         let mut block = OwnedBlock::new(ROOM);
         let mut list = PageList::new(&block.arena(), PAGES, CHUNKS).expect("room");
         for _ in 0..3 {
-            list.show(ORIGIN, [1, 2]);
-            list.hide(ORIGIN, [1, 2]);
+            list.show(ORIGIN, [1, 2], 0);
+            list.hide(ORIGIN, [1, 2], 0);
         }
-        list.show(ORIGIN, [1, 2]);
+        list.show(ORIGIN, [1, 2], 0);
         let view = list.view();
         let mut dirty = view.dirty.to_vec();
         dirty.sort_unstable();
@@ -244,13 +249,13 @@ mod tests {
     fn a_page_hidden_before_it_is_taken_is_not_listed() {
         let mut block = OwnedBlock::new(ROOM);
         let mut list = PageList::new(&block.arena(), PAGES, CHUNKS).expect("room");
-        list.show(ORIGIN, [0]);
-        list.show(ORIGIN, [3]);
-        list.hide(ORIGIN, [0]);
+        list.show(ORIGIN, [0], 0);
+        list.show(ORIGIN, [3], 0);
+        list.hide(ORIGIN, [0], 0);
         assert_eq!(list.view().dirty, [3]);
         list.taken();
         // Once dropped from the list, the page is listed again when it is next shown.
-        list.show(ORIGIN, [0]);
+        list.show(ORIGIN, [0], 0);
         assert_eq!(list.view().dirty, [0]);
     }
 
@@ -259,7 +264,7 @@ mod tests {
     fn a_mesh_of_no_pages_holds_no_sector() {
         let mut block = OwnedBlock::new(ROOM);
         let mut list = PageList::new(&block.arena(), PAGES, CHUNKS).expect("room");
-        list.show(ORIGIN, []);
+        list.show(ORIGIN, [], 0);
         assert_eq!(list.view().sectors, []);
     }
 
@@ -304,13 +309,13 @@ mod tests {
                 (0..random(4)).filter_map(|_| free.pop()).collect()
             };
             shown_again_untaken += fresh.iter().filter(|page| hidden_untaken.contains(*page)).count();
-            list.show(chunk, fresh.iter().copied());
+            list.show(chunk, fresh.iter().copied(), trim_of(&fresh));
             for &page in &fresh {
                 chunk_of[page as usize] = Some(chunk);
             }
             let old = std::mem::replace(&mut meshes[at], fresh);
             let sectors = list.view().sectors.len();
-            list.hide(chunk, old.iter().copied());
+            list.hide(chunk, old.iter().copied(), trim_of(&old));
             sectors_emptied += usize::from(list.view().sectors.len() < sectors);
             for &page in &old {
                 chunk_of[page as usize] = None;
@@ -325,6 +330,11 @@ mod tests {
             holds_the_contract(&mut list, &chunk_of, &meshes);
         }
         assert!(shown_again_untaken > 0 && sectors_emptied > 0, "the churn reached the cases it is for");
+    }
+
+    /// How many of a mesh's pages the churn says are trim.
+    fn trim_of(mesh: &[u32]) -> u32 {
+        u32::try_from(mesh.len() / 2).expect("small")
     }
 
     fn holds_the_contract(list: &mut PageList<'_>, chunk_of: &[Option<ChunkPos>], meshes: &[Vec<u32>]) {
@@ -349,6 +359,12 @@ mod tests {
                 page = view.next_live[page as usize];
             }
             assert_eq!(walked, sector.pages, "a chain is as long as its count");
+            let is_here = |mesh: &&Vec<u32>| {
+                let first = mesh.first().and_then(|&page| chunk_of[page as usize]);
+                first.is_some_and(|chunk| sector_of(chunk) == key_of(sector.low))
+            };
+            let trim: u32 = meshes.iter().filter(is_here).map(|mesh| trim_of(mesh)).sum();
+            assert_eq!(sector.trim_pages, trim, "a sector counts the trim of its meshes");
             sum += walked as usize;
         }
         assert_eq!(sum, view.live_count, "the counts add up to the live pages");
@@ -375,12 +391,12 @@ mod tests {
         let apart = |at: u32| ChunkPos::new(i32::try_from(at).expect("small") * SECTOR_CHUNKS - 8, -1, 5);
         let mut chunk_of = vec![None; PAGES as usize];
         for page in 0..CHUNKS {
-            list.show(apart(page), [page]);
+            list.show(apart(page), [page], 0);
             chunk_of[page as usize] = Some(apart(page));
         }
         assert_eq!(list.view().sectors.len(), CHUNKS as usize);
         for page in [1, 3, 0, 2] {
-            list.hide(apart(page), [page]);
+            list.hide(apart(page), [page], 0);
             chunk_of[page as usize] = None;
             holds_the_contract(&mut list, &chunk_of, &[]);
         }

@@ -14,7 +14,7 @@
 
 /* The runs of a page, and the ints of its header: its chunk's position, and its quad count with its
    runs' facings above it, a run's facings in the bits of this mask, and above those whether it is a
-   page of ladders' faces (MORK_PAGE_LADDERS). */
+   page of buildings' trim (MORK_PAGE_TRIM) or of ladders' faces (MORK_PAGE_LADDERS). */
 enum {
     TERRAIN_PAGE_RUNS = MORK_PAGE_QUADS / MORK_RUN_QUADS,
     TERRAIN_HEADER_INTS = 4,
@@ -35,8 +35,11 @@ static_assert(MORK_CRACK_GRIDS <= 1 << (32 - TERRAIN_GRID_SHIFT), "a grid's numb
    reach, share the last ring and lose only their order among themselves. */
 enum { TERRAIN_RINGS = MORK_WORLD_HEIGHT_METRES / MORK_CHUNK_EDGE_METRES + 1 };
 
-/* A page the camera may see: its ring, the facings of the faces in its chunk that may point at
-   the camera, and its chunk's grid of cracks, 0 for none. */
+/* How far trim may reach out of the chunk that draws it: 4 voxels (core/src/world/mesh/trim.rs). */
+constexpr float TERRAIN_TRIM_METRES = 2.0f;
+
+/* A page the camera may see: its ring, the facings of the faces in its chunk, or of the trim that
+   may lie round it, that may point at the camera, and its chunk's grid of cracks, 0 for none. */
 typedef struct TerrainSeenPage {
     uint32_t page;
     uint32_t ring;
@@ -63,14 +66,18 @@ typedef struct TerrainCull {
     uint32_t cracked_chunk_count;
     /* The runs drawn, as last culled, each a page's number times its runs plus the run's, with its
        chunk's grid above (TERRAIN_GRID_SHIFT), and how many: those of the pages of ladders' faces
-       apart from the rest, and of the rest those of chunks with cracks apart, as each is drawn apart
-       (terrain.h). */
+       and those of trim apart from the rest, and of trim and of the rest those of chunks with cracks
+       apart, as each is drawn apart (terrain.h). */
     uint32_t *drawn_runs;
     uint32_t drawn_count;
     uint32_t *cracked_runs;
     uint32_t cracked_count;
     uint32_t *ladder_runs;
     uint32_t ladder_count;
+    uint32_t *trim_runs;
+    uint32_t trim_count;
+    uint32_t *cracked_trim_runs;
+    uint32_t cracked_trim_count;
     /* How many chunks with cracks the runs last culled are of. */
     uint32_t cracked_listed;
     /* How many live pages the last cull examined: those of the sectors it may see. */
@@ -100,10 +107,12 @@ void terrain_cull_crack(TerrainCull *cull, const MorkCrackedChunk *chunks, uint3
 void terrain_chunk_box(const MorkPosition *eye, const int32_t chunk[3], float low[3], float high[3]);
 void terrain_sector_box(const MorkPosition *eye, const int32_t sector[3], float low[3], float high[3]);
 
-/* Lists in `drawn_runs`, those of chunks with cracks in `cracked_runs` and those of the pages of
-   ladders' faces in `ladder_runs`, the runs of the live pages whose chunk `camera` may see in a
-   picture `aspect` times as wide as it is tall and that hold a face that may point at it, nearest
-   ring of chunks first, each in one list. */
+/* Lists in `drawn_runs`, those of chunks with cracks in `cracked_runs`, those of the pages of
+   ladders' faces in `ladder_runs` and those of trim in `trim_runs`, or in `cracked_trim_runs` where
+   the chunk has cracks, the runs of the live pages whose
+   chunk, or for trim what lies within TERRAIN_TRIM_METRES of it, `camera` may see in a picture `aspect`
+   times as wide as it is tall and that hold a face that may point at it, nearest ring of chunks first,
+   each in one list. */
 void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect);
 
 /* The runs last culled, every list: what terrain's draws cost the GPU follows them. */

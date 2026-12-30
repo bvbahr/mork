@@ -3,6 +3,7 @@
 //! temporary `-data` folder on drop, and joining a headless player.
 
 use std::fs;
+use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -13,6 +14,19 @@ use crate::process::{LineWait, Process, WaitOutcome, read_log};
 
 /// How long a server has to print its `listening <addr>` line.
 pub const SERVER_START_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// A loopback address for a server that another is to follow at the same one: a free port below those the kernel
+/// hands out by itself (from 32768 on, `ip_local_port_range`), so nothing that starts between the two is given it.
+/// Processes with neighbouring ids begin their search far from one another.
+pub fn kept_address() -> Result<String, Exit> {
+    const FIRST: u32 = 20_000;
+    const PORTS: u32 = 12_000;
+    let begin = std::process::id() % PORTS * 7919;
+    (0..PORTS)
+        .map(|n| format!("127.0.0.1:{}", FIRST + (begin + n) % PORTS))
+        .find(|address| UdpSocket::bind(address).is_ok())
+        .ok_or_else(|| Exit::fail(format!("FAIL: no port from {FIRST} on is free for {PORTS} ports")))
+}
 
 /// Expected session counts on a server's `sessions:` summary line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,6 +262,19 @@ mod tests {
     use super::*;
     use crate::scratch::Scratch;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_kept_address_is_free_and_below_the_ports_the_kernel_hands_out() {
+        let first = kept_address().unwrap();
+        let held = UdpSocket::bind(&first).unwrap();
+        let second = kept_address().unwrap();
+        assert_ne!(first, second, "a port that is taken is passed over");
+        for address in [first, second] {
+            let port: u32 = address.strip_prefix("127.0.0.1:").unwrap().parse().unwrap();
+            assert!((20_000..32_000).contains(&port), "{address}");
+        }
+        drop(held);
+    }
 
     #[test]
     fn temporary_server_data_dir_has_data_suffix_and_is_removed_on_drop() {

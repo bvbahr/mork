@@ -94,7 +94,7 @@ pub enum SessionEnd {
     Declined(Decline),
     /// The connection broke or the client broke the protocol.
     Lost,
-    /// A later session of the same player took its place.
+    /// A later join of the same player took its place, while it played or while its join waited.
     Replaced,
 }
 
@@ -240,6 +240,13 @@ impl Session {
             Message::Hello { protocol_digest } => Ok(protocol_digest),
             _ => Err(Failure(MorkFailure::Protocol)),
         }
+    }
+
+    /// How many frames of stream data, and how many datagrams, the connection has put on the wire.
+    #[cfg(test)]
+    pub(crate) fn frames_sent(&self) -> [u64; 2] {
+        let sent = self.connection.stats();
+        [sent.frame_tx.stream, sent.udp_tx.datagrams]
     }
 
     /// Sends `message` on the control stream, and returns how many bytes it took.

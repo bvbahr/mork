@@ -34,7 +34,7 @@ use crate::stats::SpacingStats;
 
 mod door;
 
-pub(crate) use door::{DoorStep, to_a_door};
+pub(crate) use door::{DoorStep, to_a_door, to_a_door_faceted};
 
 /// How far past its minimum a push is felt, in minimums. A push falls linearly from a whole at no distance to
 /// nothing at this reach, so at the minimum it is a third strong (`1 - 1 / PUSH_REACH`), and a pair whose wishes
@@ -49,6 +49,17 @@ const PUSH_REACH: f32 = 1.5;
 pub(crate) struct Bound {
     pub(crate) input: MoveInput,
     pub(crate) lane: Option<[f32; 2]>,
+    /// In the lane, the part across it that the move is to have in place of the input's and the push's, in walks along
+    /// `[-lane.z, lane.x]`: where the push would take the body out of the room it has at the door, or keep it from
+    /// getting there. `None` joins the push.
+    pub(crate) across: Option<f32>,
+}
+
+impl Bound {
+    /// `input` as a move not in a door's lane.
+    pub(crate) fn before(input: MoveInput) -> Self {
+        Self { input, lane: None, across: None }
+    }
 }
 
 /// What a kind asks of its pack, from its `spacing` entry, its body and the tick's length.
@@ -156,14 +167,14 @@ impl SpacingTable {
         id: u16,
         state: &ActorState,
         wish: MoveInput,
-        bound: impl FnOnce(&Spacing) -> Option<Bound>,
+        bound: impl FnOnce(&Spacing, [f32; 2]) -> Option<Bound>,
     ) -> MoveInput {
         let Some(spacing) = self.of_kind(kind).filter(|spacing| spacing.weight > 0.0) else {
             return wish;
         };
         let push = self.crowd.push(id, &state.position, &spacing);
         let velocity = self.crowd.carried(id, spacing.walk_speed, [state.velocity[0], state.velocity[2]]);
-        let (input, spared) = moved(wish, velocity, push, &spacing, bound(&spacing));
+        let (input, spared) = moved(wish, velocity, push, &spacing, bound(&spacing, push.raw));
         self.crowd.remember(id, input);
         if spared {
             self.spared += 1;
@@ -495,16 +506,22 @@ const LEAST_LANE_PACE: f32 = 0.5;
 /// wall) is clamped to `LEAST_LANE_PACE..=1.0` so a push never stops a hunter or sends it back out, and the part across
 /// `lane` is clamped to `-1.0..=1.0` so that a cross push the door's walls swallow costs little headway along the lane.
 /// Turned into the facing's frame, any component past `1.0` scales both by the larger so clamping never turns the move.
-/// With no push or zero weight, returns `input` bit for bit.
-pub(crate) fn joined_in_lane(input: MoveInput, push: [f32; 2], weight: f32, lane: [f32; 2]) -> MoveInput {
+/// With no push or zero weight, returns `input` bit for bit. Where `across` is given it is the part across, and the
+/// push joins only along `lane`; the two are rounded to the facing once.
+pub(crate) fn joined_in_lane(
+    input: MoveInput,
+    push: [f32; 2],
+    weight: f32,
+    (lane, across): ([f32; 2], Option<f32>),
+) -> MoveInput {
     if weight <= 0.0 || (push[0] == 0.0 && push[1] == 0.0) {
         return input;
     }
     let moved = wish_direction(input);
     let sum = [moved[0] + weight * push[0], moved[1] + weight * push[1]];
-    let cross = [-lane[1], lane[0]];
     let along = (sum[0] * lane[0] + sum[1] * lane[1]).clamp(LEAST_LANE_PACE, 1.0);
-    let across = (sum[0] * cross[0] + sum[1] * cross[1]).clamp(-1.0, 1.0);
+    let cross = [-lane[1], lane[0]];
+    let across = across.unwrap_or_else(|| across_of(sum, lane)).clamp(-1.0, 1.0);
     let world = [along * lane[0] + across * cross[0], along * lane[1] + across * cross[1]];
     let (sin, cos) = heading_sin_cos(input.yaw);
     let mut ahead = world[0] * sin + world[1] * cos;
@@ -516,6 +533,11 @@ pub(crate) fn joined_in_lane(input: MoveInput, push: [f32; 2], weight: f32, lane
     }
     let full = f32::from(FULL_INPUT);
     MoveInput { forward: quantised(ahead * full), strafe: quantised(aside * full), ..input }
+}
+
+/// The part of `way` across `lane`, along `[-lane.z, lane.x]`.
+fn across_of([x, z]: [f32; 2], lane: [f32; 2]) -> f32 {
+    z * lane[0] - x * lane[1]
 }
 
 /// What a pursuer moves by, and whether a push was left out: not `bound`, the push joined to `wish` via `joined`;
@@ -532,8 +554,10 @@ pub(crate) fn moved(
 ) -> (MoveInput, bool) {
     match bound {
         None => (joined(wish, velocity, push, spacing), false),
-        Some(Bound { input, lane: None }) => (input, push.raw != [0.0, 0.0]),
-        Some(Bound { input, lane: Some(lane) }) => (joined_in_lane(input, push.raw, spacing.weight, lane), false),
+        Some(Bound { input, lane: None, .. }) => (input, push.raw != [0.0, 0.0]),
+        Some(Bound { input, lane: Some(lane), across }) => {
+            (joined_in_lane(input, push.raw, spacing.weight, (lane, across)), false)
+        }
     }
 }
 

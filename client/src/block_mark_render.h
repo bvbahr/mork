@@ -4,10 +4,11 @@
 #include "block_mark.h"
 #include "sokol_gfx.h"
 
-/* Draws the mark on the block aimed at (block_mark.h): one draw of a cube its vertex stage makes, so it
-   holds no buffer. sg_shutdown releases it. */
+/* Draws the mark on the block aimed at (block_mark.h): one draw of a box its vertex stage makes, so it
+   holds no buffer, plus an outline-only buried pass when `mark->over_ground` is set. sg_shutdown releases them. */
 typedef struct BlockMarkRenderer {
     sg_pipeline pipeline;
+    sg_pipeline hidden_pipeline;
 } BlockMarkRenderer;
 
 /* False, after saying why on stderr, when the GPU refuses the pipeline. */

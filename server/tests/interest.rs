@@ -36,6 +36,9 @@ const VIEW_DISTANCE_COLUMNS: u32 = (2 * RADIUS + 3).pow(2);
 const VIEW_DISTANCE: MorkViewDistance = MorkViewDistance { coarse_beyond: [1, 2], ..MorkViewDistance::cube(RADIUS) };
 /// The walk's session: the view distance, a slab of chunks kept behind it, and the columns of both.
 const SPEC: MorkSessionSpec = MorkSessionSpec {
+    squares: 0,
+    square_buildings: 0,
+    square_doors: 0,
     resident_chunks: VIEW_DISTANCE_CHUNKS + (2 * RADIUS + 1).pow(2),
     spare_slots: 16,
     actors: 0,

@@ -131,7 +131,7 @@ pub(super) struct Course {
 impl Course {
     pub(super) fn begin(habitus: MorkHabitus, start: ActorState) -> Self {
         let mut predictor = Predictor::new();
-        predictor.begin_world(8);
+        predictor.begin_world(8, &MorkBlockTable::default());
         Self { predictor, habitus, server: start, held: Held::facing(0, 0), ticks: 0 }
     }
 
@@ -266,7 +266,7 @@ fn a_base_inside_a_build_the_replay_has_yet_to_take_is_shown_as_it_was_told() {
     let point = from.moved(from.to(&to).map(|part| part * 0.49)).expect("near");
     let look = Look::along(eye.to(&point)).expect("a direction");
     let mut predictor = Predictor::new();
-    predictor.begin_world(8);
+    predictor.begin_world(8, &MorkBlockTable::default());
     let held = Held::facing(0, 0);
     predictor.rebase(&base(FIRST, standing, held, 0), FIRST, &rules, &world);
     let place = Build::Place { at: VoxelPos::new(4, 8, 7), block: test_block("stone"), look };
@@ -292,7 +292,7 @@ fn a_base_inside_a_voxel_the_client_cannot_vouch_for_is_shown_as_it_was_told() {
     let habitus = habitus();
     let overlapping = stood_at([2.0011 - habitus.radius, 4.0, 3.75]);
     let mut predictor = Predictor::new();
-    predictor.begin_world(8);
+    predictor.begin_world(8, &MorkBlockTable::default());
     let shown =
         predicted(predictor.rebase(&base(FIRST, overlapping, Held::facing(0, 0), 0), FIRST, &rules(&habitus), &world));
     assert_eq!(shown, overlapping, "the base is shown as it was told");
@@ -307,7 +307,7 @@ fn a_base_flying_through_a_solid_is_shown_as_it_was_told() {
     let habitus = habitus();
     let flying = ActorState { mode: MorkMovementMode::FlyThrough, ..stood_at([2.0011 - habitus.radius, 4.0, 3.75]) };
     let mut predictor = Predictor::new();
-    predictor.begin_world(8);
+    predictor.begin_world(8, &MorkBlockTable::default());
     let shown =
         predicted(predictor.rebase(&base(FIRST, flying, Held::facing(0, 0), 0), FIRST, &rules(&habitus), &world));
     assert_eq!(shown, flying, "the base is shown as it was told");

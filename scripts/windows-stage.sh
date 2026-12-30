@@ -8,4 +8,7 @@ stage=$1
 "$here/scripts/content.sh"
 mkdir -p "$stage/content"
 cp "$(server_binary windows)" "$(client_binary windows)" "$(variant_dir windows)/core-test.exe" "$stage/"
-cp -R "$(content_dir base)" "$(content_dir short-view-distance)" "$stage/content/"
+# The visit's sets, and the ones the ground's pin reads.
+for set in base short-view-distance new-ground trial-slate-house; do
+    cp -R "$(content_dir "$set")" "$stage/content/"
+done

@@ -16,6 +16,8 @@ int main(void)
     mouse_checks();
     press_hold_checks();
     walk_checks();
+    stretches_checks();
+    squares_watch_checks();
     dig_checks();
     terrain_cull_checks();
     actors_cull_checks();
@@ -30,5 +32,6 @@ int main(void)
     gpu_errors_checks();
     visit_checks();
     crack_pattern_checks();
+    plants_scene_checks();
     return check_summary("unit-test", "");
 }

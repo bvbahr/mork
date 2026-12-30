@@ -6,6 +6,8 @@
 //! chosen.
 
 use std::collections::{HashSet, VecDeque};
+use std::sync::atomic::AtomicUsize;
+use std::thread::Scope;
 
 use mork_core::content::MorkHabitus;
 use mork_core::movement::{Solids, overlaps_solid};
@@ -38,7 +40,7 @@ const SIGHT_WITHIN_TICKS: u64 = 4;
 const FLY_OVER_VOXELS: i32 = 24;
 /// The callers that queue a burst ahead: between them they have two ticks' requests out at once, so that the desk
 /// holds a tick's worth after each tick has taken its own.
-const BURST_CALLERS: usize = 4;
+const BURST_CALLERS: u32 = 4;
 /// The layers over its column's ground a wall stands in.
 const WALL_VOXELS: i32 = 3;
 /// The walls' grid: a column is in it where its x or its z, counted from its site's centre, is a multiple of the
@@ -200,9 +202,9 @@ impl<'a> Pursuers<'a> {
     /// The players, seated and empty-handed, flown in pairs to the four sites, and the hunters raised about them.
     pub fn raise(server: &'a Server) -> Self {
         let mut crowd = Crowd::start_full_view(server, PLAYERS);
-        crowd.seat();
-        crowd.empty_hands();
-        let centres = sites();
+        crowd.seat("p256");
+        phase("p256.hands", Kind::SetUp, || crowd.empty_hands());
+        let centres = phase("p256.sites", Kind::SetUp, sites);
         for (site, [x, z]) in centres.iter().enumerate() {
             println!("pursuit: site {site} at voxel {x}, {z}, its ground at {}", ground(*x, *z));
         }
@@ -211,12 +213,16 @@ impl<'a> Pursuers<'a> {
             centres,
             pace: HomePace { homes: [MorkPosition::of_voxel_centre([0; 3]); PLAYERS], sent: [0; PLAYERS] },
         };
-        pursuers.fly();
+        phase("p256.fly", Kind::SetUp, || pursuers.fly());
+        phase("p256.held", Kind::SetUp, || {
+            pursuers.all_held();
+            pursuers.crowd.settle();
+        });
         for (home, player) in pursuers.pace.homes.iter_mut().zip(&mut pursuers.crowd.players) {
             *home = player.player().position;
         }
         for site in 0..SITES {
-            pursuers.hunt_at(site);
+            phase(&format!("p256.hunt.site{site}"), Kind::SetUp, || pursuers.hunt_at(site));
         }
         pursuers
     }
@@ -254,8 +260,6 @@ impl<'a> Pursuers<'a> {
             let [x, y, z] = player.player().position.chunk;
             player.look_from(ChunkPos::new(x, y, z), view_distance);
         }
-        self.all_held();
-        self.crowd.settle();
     }
 
     /// Pumps the players until each holds every chunk of its view. Not until each has drawn them: the client's mesh
@@ -430,39 +434,23 @@ impl<'a> Pursuers<'a> {
     /// The players pace for `ticks` while `voxels` are edited as `asking` says.
     pub fn edit(&mut self, asking: Asking, voxels: &[VoxelPos], ticks: u64) {
         let (server, rock) = (self.crowd.server, crate::support::rock());
-        let window = 2 * crate::support::laying_desk_requests_per_tick() as usize / BURST_CALLERS;
-        let stop = AtomicBool::new(false);
+        let (stop, next) = (AtomicBool::new(false), AtomicUsize::new(0));
+        let asked = || next.fetch_add(1, Ordering::Relaxed);
         std::thread::scope(|scope| {
             let _stop = StopOnDrop(&stop);
-            let stop = &stop;
+            let (stop, asked) = (&stop, &asked);
             match asking {
                 Asking::Together => {
                     scope.spawn(move || crate::support::lay(server, voxels, rock));
                 }
-                Asking::Queued | Asking::EveryTick => {
-                    let on = move || asking == Asking::Queued || !stop.load(Ordering::Relaxed);
-                    for caller in 0..BURST_CALLERS {
-                        scope.spawn(move || {
-                            let mut out = VecDeque::<EditAsked<'_>>::with_capacity(window);
-                            for block in [rock, AIR].into_iter().cycle() {
-                                let share = voxels.iter().skip(caller).step_by(BURST_CALLERS);
-                                for &at in share.take_while(|_| on()) {
-                                    if out.len() == window {
-                                        let asked = out.pop_front().expect("a full window");
-                                        asked.reply().expect("the edit is allowed");
-                                    }
-                                    out.push_back(server.ask_edit(at, block));
-                                }
-                                if asking == Asking::Queued || !on() {
-                                    break;
-                                }
-                            }
-                            for asked in out {
-                                asked.reply().expect("the edit is allowed");
-                            }
-                        });
-                    }
+                Asking::Queued => {
+                    queue_ahead(scope, server, || voxels.get(asked()).map(|&at| (at, rock)));
                 }
+                Asking::EveryTick => queue_ahead(scope, server, || {
+                    let nth = asked();
+                    let block = if (nth / voxels.len()).is_multiple_of(2) { rock } else { AIR };
+                    (!stop.load(Ordering::Relaxed)).then(|| (voxels[nth % voxels.len()], block))
+                }),
             }
             self.pace(ticks);
         });
@@ -482,8 +470,8 @@ impl<'a> Pursuers<'a> {
 
     /// Reports under `name` what the phase's edits, asked as `asking`, came to, tick by tick and in all, with the
     /// ticks' CPU beside the spin and the hunt over the span since `before`; and checks that the burst's volume was
-    /// all asked, and in the judged phase that the desk had a full tick's work at each tick of its edits but the
-    /// first and the last, that each edit changed a voxel, and that every tick told every client.
+    /// all asked, and in the judged phase that the desk was short of work on no tick of it (`short_ticks`), that each
+    /// edit changed a voxel, and that every tick told every client.
     pub fn report(
         &mut self,
         name: &str,
@@ -512,7 +500,7 @@ impl<'a> Pursuers<'a> {
                 tick.spin.as_micros(),
             );
         }
-        let short = short_ticks(&ticks);
+        let short = short_ticks(&taken(&ticks));
         for (figure, count) in
             [("edits.attempted", all.attempted), ("edits.applied", all.applied), ("edits.changed", all.changed)]
         {
@@ -520,7 +508,7 @@ impl<'a> Pursuers<'a> {
         }
         report(&format!("{name}.edits.on"), edited.len() as u64, "ticks");
         report(&format!("{name}.edits.short"), short as u64, "ticks");
-        // `short` looks between the first edit and the last: this takes in the whole phase, its ends too.
+        // `short` leaves out the first tick with edits and those after the last: this takes in the whole phase.
         report(&format!("{name}.edits.off"), (ticks.len() - edited.len()) as u64, "ticks");
         report_times(name, &ticks);
         report_times(&format!("{name}.edits"), &edited);
@@ -546,17 +534,50 @@ impl<'a> Pursuers<'a> {
     }
 }
 
-/// The ticks between the first of `ticks` with edits and the last whose desk took fewer than the laying desk's cap.
-fn short_ticks(ticks: &[&TickStages]) -> usize {
-    let cap = crate::support::laying_desk_requests_per_tick();
-    // Ticks one after another, so that a tick that took none counts as short too.
-    let at_edits = |tick: &&TickStages| tick.edits.attempted > 0;
-    match (ticks.iter().position(at_edits), ticks.iter().rposition(at_edits)) {
-        (Some(first), Some(last)) if last > first => {
-            ticks[first + 1..last].iter().filter(|tick| tick.edits.attempted < cap).count()
-        }
-        _ => 0,
+/// Asks `server` for the edits `next` gives until it gives none, from `BURST_CALLERS` threads of `scope` that queue
+/// them ahead. A caller takes the next edit there is once it has a place for it: with a share of its own, one that
+/// fell behind the others would keep the burst's last edits back from a tick that had room for them.
+pub fn queue_ahead<'scope>(
+    scope: &'scope Scope<'scope, '_>,
+    server: &'scope Server,
+    next: impl Fn() -> Option<(VoxelPos, MorkBlockId)> + Copy + Send + 'scope,
+) {
+    let window = (2 * crate::support::laying_desk_requests_per_tick() / BURST_CALLERS) as usize;
+    for _ in 0..BURST_CALLERS {
+        scope.spawn(move || {
+            let mut out = VecDeque::<EditAsked<'_>>::with_capacity(window);
+            loop {
+                if out.len() == window {
+                    out.pop_front().expect("a full window").reply().expect("the edit is allowed");
+                }
+                let Some((at, block)) = next() else { break };
+                out.push_back(server.ask_edit(at, block));
+            }
+            for asked in out {
+                asked.reply().expect("the edit is allowed");
+            }
+        });
     }
+}
+
+/// The edits the desk took on each of `ticks`.
+fn taken(ticks: &[&TickStages]) -> Vec<u32> {
+    ticks.iter().map(|tick| tick.edits.attempted).collect()
+}
+
+/// Of the ticks that took `taken` edits each, those after the first with edits that took fewer than the desk could
+/// have: the laying desk's cap, or all that was left where that is less. One edit for each caller is let off what was
+/// left, since a caller held up between taking an edit and asking it (`queue_ahead`) has that one in hand.
+pub fn short_ticks(taken: &[u32]) -> usize {
+    let cap = crate::support::laying_desk_requests_per_tick();
+    let mut left = taken.iter().sum::<u32>();
+    let mut short = 0;
+    // Ticks one after another, so that a tick that took none counts as short too.
+    for (nth, &edits) in taken.iter().skip_while(|&&edits| edits == 0).enumerate() {
+        short += usize::from(nth > 0 && edits < cap.min(left.saturating_sub(BURST_CALLERS)));
+        left -= edits;
+    }
+    short
 }
 
 /// Checks under `name` that a burst of `volume` voxels queued ahead (`Asking::Queued`) over `ticks` was the work a
@@ -565,7 +586,7 @@ fn short_ticks(ticks: &[&TickStages]) -> usize {
 pub fn check_queued_burst(name: &str, ticks: &[&TickStages], volume: usize, dropped: u64, checks: &mut Checks) {
     let changed = ticks.iter().map(|tick| u64::from(tick.edits.changed)).sum::<u64>();
     checks.check(name, changed == volume as u64, || format!("{changed} edits changed a voxel of the burst's {volume}"));
-    let short = short_ticks(ticks);
+    let short = short_ticks(&taken(ticks));
     checks.check(name, short == 0, || format!("the desk was short of work on {short} ticks of its edits"));
     // A client counts as told though its full outbox dropped what it was told, so none may be dropped.
     checks.check(name, dropped == 0, || format!("{dropped} datagrams dropped at a full outbox"));

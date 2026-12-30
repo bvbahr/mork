@@ -30,8 +30,10 @@ export default {
       outline_px: 2,
       side: { colour: [0, 0, 0], opacity_percent: 10 },
     },
+    // On a tree or rock (the owner, D-W534LTJ5CJ2BDDWG): a thin pale line, no tint.
+    plant_mark: { shown: true, line_colour: [224, 214, 186], line_px: 2 },
   },
-  // The cracks of a damaged block, over every block alike, by stage.
+  // The cracks of a damaged block, over every block alike, by stage; a struck rock's are of the same look.
   cracks: {
     colour: [8, 6, 5],
     stages: [

@@ -805,13 +805,8 @@ fn an_attack_played_part_way_in_goes_on_from_there() {
 /// and one a millisecond longer is refused.
 #[test]
 fn a_mobs_attack_clip_longer_than_an_age_is_told_for_is_refused() {
-    let mob = files()
-        .into_iter()
-        .find_map(|files| match files {
-            KindFiles::Mob(mob) if mob.name == "shambler" => Some(mob),
-            _ => None,
-        })
-        .expect("the shambler, whose clips name one attack");
+    // The shambler, whose clips name one attack.
+    let mob = MobFiles::flat(&fixtures::mobs(), "shambler");
     let lasting = |seconds: f64| {
         let scratch = Folder::new("mob-attack-span");
         let text = std::fs::read_to_string(&mob.clips).expect("the clips");
@@ -970,16 +965,25 @@ fn an_actor_is_drawn_by_the_level_its_distance_gives_and_each_pair_is_one_range(
         (0..kinds).all(|kind| table.ranges()[kind * level_count + 2].rows == 0),
         "nothing is left at the farthest level"
     );
-    for kind in rigs.kinds {
+    for (at, kind) in rigs.kinds.iter().enumerate() {
         let triangles: Vec<_> =
-            (0..level_count).map(|level| kind.mesh_view(level).expect("a level").index_count).collect();
+            (0..level_count).map(|level| rigs.mesh_view(at, level).expect("a level").index_count).collect();
         assert!(
             triangles.windows(2).all(|pair| pair[1] < pair[0]),
             "{}: each level is coarser: {triangles:?}",
             kind.name
         );
-        assert!(kind.mesh_view(level_count).is_none(), "{}: no level past the last", kind.name);
+        assert!(rigs.mesh_view(at, level_count).is_none(), "{}: no level past the last", kind.name);
+        // Depth first goes by the vertices of the kind's own mesh, and its derived ones are never drawn so.
+        let vertices = rigs.mesh_view(at, 0).expect("its own mesh").vertex_count;
+        let depth_first = |most: u32| -> Vec<u8> {
+            let rigs = rigs.with_depth_first(most);
+            (0..level_count).map(|level| rigs.mesh_view(at, level).expect("a level").depth_first).collect()
+        };
+        assert_eq!(depth_first(vertices), [1, 0, 0], "{}: as many vertices as may be", kind.name);
+        assert_eq!(depth_first(vertices - 1), [0, 0, 0], "{}: one more than may be", kind.name);
     }
+    assert!(rigs.mesh_view(kinds, 0).is_none(), "no kind past the last");
 }
 
 /// Checks that the table's ranges are one for each kind and level in that order, each over exactly the rows of the
@@ -1619,4 +1623,63 @@ fn shade_poses_use_drawn_transform_including_first_person_doll_and_omit_first_pe
     let finite_bone = doll_fp_middles.iter().position(|m| m[1].is_finite()).expect("at least one vertex-bearing bone");
     middles[doll_fp_row * rigs.max_bones + finite_bone][0] += 1e-5;
     assert!(!table.shade_poses_match(&rigs, &actors[..fp_count], &middles));
+}
+
+#[test]
+fn shade_poses_follow_render_y_offset() {
+    use mork_core::world::cone::ShadeActorPose;
+
+    let files = files();
+    let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files, &[]).expect("measured"));
+    let rigs = Rigs::load(&rigs_block.arena(), &files, &[]).expect("the kinds fit");
+    let doll_kind = rigs.kinds.iter().position(|k| matches!(k.figure, Figure::Doll(_))).expect("doll");
+    let mob_kind = rigs.kinds.iter().position(|k| matches!(k.figure, Figure::Mob { .. })).expect("mob");
+    let mut table_block = OwnedBlock::new(Table::footprint(4, &rigs).expect("measured"));
+    let mut table = Table::new(&table_block.arena(), 4, &rigs, 1).expect("table fits");
+    let doll = table.spawn(&rigs, u32::try_from(doll_kind).expect("kind"), 1, FAR, 0.0).expect("room");
+    let mob = table.spawn(&rigs, u32::try_from(mob_kind).expect("kind"), 2, FAR, 0.0).expect("room");
+
+    table.pump(&rigs, 0.0, FAR, None).expect("pumped");
+    let mut base_actors = vec![ShadeActorPose::default(); 4];
+    let mut base_middles = vec![[f32::NAN; 3]; 4 * rigs.max_bones];
+    let base_count = table.write_shade_poses(&rigs, &mut base_actors, &mut base_middles);
+    assert_eq!(base_count, 2);
+
+    let (mob_shift, doll_shift) = (-0.35_f32, 0.25_f32);
+    table.set_render_y_offset(mob, mob_shift).expect("live");
+    table.set_render_y_offset(doll, doll_shift).expect("live");
+    table.pump(&rigs, 0.0, FAR, None).expect("pumped");
+    let mut actors = vec![ShadeActorPose::default(); 4];
+    let mut middles = vec![[f32::NAN; 3]; 4 * rigs.max_bones];
+    let count = table.write_shade_poses(&rigs, &mut actors, &mut middles);
+    assert_eq!(count, 2);
+    assert!(table.shade_poses_match(&rigs, &actors[..count], &middles));
+    assert!(!table.shade_poses_match(&rigs, &base_actors[..base_count], &base_middles));
+
+    for (handle, shift) in [(mob, mob_shift), (doll, doll_shift)] {
+        let base_row = (0..base_count).find(|&r| base_actors[r].handle == handle).expect("base row");
+        let row = (0..count).find(|&r| actors[r].handle == handle).expect("row");
+        assert_eq!(actors[row].bounds.low[1].to_bits(), table.placements()[row].offset[1].to_bits());
+        assert!((actors[row].bounds.low[1] - (base_actors[base_row].bounds.low[1] + shift)).abs() < 1e-5);
+        assert!((actors[row].bounds.high[1] - (base_actors[base_row].bounds.high[1] + shift)).abs() < 1e-5);
+        for b in 0..actors[row].bones as usize {
+            let before = base_middles[base_row * rigs.max_bones + b];
+            let after = middles[row * rigs.max_bones + b];
+            if before[1].is_finite() {
+                assert!((after[0] - before[0]).abs() < 1e-5);
+                assert!((after[1] - (before[1] + shift)).abs() < 1e-5);
+                assert!((after[2] - before[2]).abs() < 1e-5);
+            } else {
+                assert!(!after[1].is_finite());
+            }
+        }
+    }
+
+    // First-person doll ignores render_y_offset, and its shade pose follows its drawn placement.
+    let eye = MorkFirstPersonEye { position: FAR.moved([0.0, 1.6, 0.0]).expect("short"), yaw: 0.0, pitch: 0.0 };
+    table.pump(&rigs, 0.0, FAR, Some(FirstPerson { actor: doll, eye })).expect("pumped");
+    let fp_count = table.write_shade_poses(&rigs, &mut actors, &mut middles);
+    let doll_row = (0..fp_count).find(|&r| actors[r].handle == doll).expect("doll row");
+    assert_eq!(actors[doll_row].bounds.low[1].to_bits(), table.placements()[doll_row].offset[1].to_bits());
+    assert_eq!(actors[doll_row].bounds.low[1].to_bits(), 0.0_f32.to_bits());
 }

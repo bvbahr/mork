@@ -8,12 +8,16 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 
+use mork_core::protocol::Refusal;
 use mork_core::thread_cpu;
+use mork_core::world::ChunkPos;
 use mork_core::world::chunk::{Blocks, air};
 use mork_core::world::codec;
 use mork_core::world::codec::chunk_hash;
+use mork_core::world::ground::{SquareView, generate_map_chunk};
+use mork_core::world::map::square_of;
 use mork_core::world::store::ChunkState;
-use mork_core::world::worldgen::{Generator, MorkWorldgen};
+use mork_core::world::worldgen::Generator;
 
 use crate::block::Shared;
 use crate::lane::{Answer, AnswerKind, AnswerSlot, Lane, Phase};
@@ -87,7 +91,7 @@ impl Jobs {
     }
 
     /// The next job, if one waits.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-hooks"))]
     pub(crate) fn take(&self) -> Option<Job> {
         self.lock().pop()
     }
@@ -162,8 +166,7 @@ pub(crate) fn work(shared: &Arc<Shared>, mut workshop: Workshop) {
 /// Builds the answer in `slot`, one of `lane`'s. With `pass_on`, all a thread does for an answer: apart, so that a
 /// test can do it when it wants to.
 pub(crate) fn build_answer(workshop: &mut Workshop, shared: &Shared, lane: &Lane, slot: &AnswerSlot) {
-    let (worldgen, seed) = (&shared.options.worldgen, shared.options.content.world.terrain_seed);
-    build(workshop, worldgen, seed, &mut slot.answer(), lane);
+    build(workshop, shared, &mut slot.answer(), lane);
 }
 
 /// Hands an answer on to the wire; the sim learns what it needs when the slot comes back to it.
@@ -172,11 +175,35 @@ pub(crate) fn pass_on(lane: &Lane, slot: &AnswerSlot) {
     lane.wake.notify_one();
 }
 
+/// Generates the chunk at `pos` of the new ground into the workshop's blocks, from its square in the table's
+/// `slot`; whether the square is still held there.
+fn build_faceted(workshop: &mut Workshop, shared: &Shared, pos: ChunkPos, slot: Option<u16>) -> bool {
+    let (Some(squares), Some(map), Some(slot)) = (&shared.square_table, &shared.options.map, slot) else {
+        return false;
+    };
+    let (worldgen, seed) = (&shared.options.worldgen, shared.options.content.world.terrain_seed);
+    let generate = |built: SquareView<'_>| {
+        let blocks = &shared.options.blocks;
+        let _ = generate_map_chunk(worldgen, blocks, map, built, seed, pos, &mut workshop.blocks);
+    };
+    squares.read(slot.into(), square_of(pos), generate).is_some()
+}
+
 /// Makes the answer's state, and the encoding of the blocks it carries, as its kind says.
-fn build(workshop: &mut Workshop, worldgen: &MorkWorldgen, seed: u64, answer: &mut Answer, lane: &Lane) {
+fn build(workshop: &mut Workshop, shared: &Shared, answer: &mut Answer, lane: &Lane) {
     match answer.kind {
-        AnswerKind::Generate { full } => {
-            workshop.generator.generate_chunk(worldgen, seed, answer.pos, &mut workshop.blocks);
+        AnswerKind::Generate { full, slot } => {
+            if shared.options.worldgen.is_faceted() {
+                // The square may have been given up since the want was taken: the thread neither makes it nor
+                // waits for it.
+                if !build_faceted(workshop, shared, answer.pos, slot) {
+                    answer.kind = AnswerKind::Refused(Refusal::FarFromPlayer);
+                    return;
+                }
+            } else {
+                let (worldgen, seed) = (&shared.options.worldgen, shared.options.content.world.terrain_seed);
+                workshop.generator.generate_chunk(worldgen, seed, answer.pos, &mut workshop.blocks);
+            }
             answer.state = ChunkState { version: 0, hash: chunk_hash(workshop.blocks.iter().copied()) };
             if full {
                 let mut chunk = lane.chunk(answer.chunk.expect("an answer that carries blocks has a buffer"));

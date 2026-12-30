@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use mork_capi::state::{MorkConnState, MorkDecline};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{ContentCache, ContentOrigin, MAX_CONTENT_PATIENCE_MS, MAX_SHARED_CONTENT_BYTES};
-use mork_core::identity::MorkContentIdentity;
+use mork_core::identity::{BuildId, MorkContentIdentity};
 use mork_core::net::MorkFailure;
 use mork_core::net::test_peers::{connect_silently, hello_taking_nothing, want_content, want_content_unread};
 use mork_core::net::trust::Credential;
@@ -434,7 +434,7 @@ fn two_clients_placing_one_entry_at_once_both_reach_the_join_and_the_cache_holds
     // A server that answers neither until both have asked, so that both miss the cache they share,
     // both fetch, and both place the one entry.
     let set = start_server_of(OTHER, |content| content);
-    let announcement = MorkAnnouncement::of_this_build(set.served);
+    let announcement = MorkAnnouncement::of_this_build(set.served, BuildId::UNSTAMPED);
     let server = ScriptedServer::start_answering_together(announcement, set.served.payload().to_vec(), 2);
     let mut one = ScriptedClient::start(None);
     let mut other = ScriptedClient::start_sharing_cache(&one);

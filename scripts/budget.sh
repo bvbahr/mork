@@ -38,6 +38,131 @@ step() { run_step step "$@"; }
 # that have nothing to do with how fast the suite is, so the budget does not count it.
 prepare() { run_step prepare "$@"; }
 
+# steps_at_once <name> <program> [<argument>...] [-- <name> <program> [<argument>...]]...: counted
+# steps that run beside one another, each a program of its own and no shell function, which writes
+# nothing another of them reads or writes, but what the tool that writes it locks itself. Each one's
+# output, stdout and stderr, is kept and shown whole, in the order given, as soon as it and those
+# before it have ended. A step that fails is named with its status, and once all have ended and been
+# shown, the script ends with the first such status. What the budget counts is the time that passed,
+# from the first start to the last end, not the sum of the steps' own times.
+# Each step is a process group of its own, which Ctrl-C and any other signal to the script's group
+# miss: a step's background jobs ignore SIGINT, and a step that died of one would leave them running
+# where nothing can find them. So the caller traps HUP, INT, TERM and EXIT and ends the steps with
+# steps_end before it ends, EXIT for an error in here while steps still run. What a step that has
+# ended left running in its group is ended with it; what a step puts in a session of its own is the
+# step's to end, and one that is killed outright leaves that running.
+steps_pids=()
+# The last background process noted in steps_pids, or the last before any step.
+steps_last=""
+steps_names=()
+steps_shown=0
+steps_out=""
+steps_at_once() {
+    local names=() words pids=() statuses=() lasted=() began now took ended status i failed=0 left
+    mkdir -p "${run_dir:?}"
+    steps_shown=0
+    steps_last=${!:-}
+    steps_out=$(mktemp -d "$run_dir/steps.XXXXXX")
+    began=$(date +%s)
+    while [ "$#" -gt 0 ]; do
+        names+=("$1")
+        steps_names+=("$1")
+        shift
+        words=()
+        while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+            words+=("$1")
+            shift
+        done
+        [ "$#" = 0 ] || shift
+        # A background command of a shell without job control starts with SIGINT and SIGQUIT ignored,
+        # which its own traps cannot undo: env gives them back. setsid forks no further here, so $! is
+        # the step and names its group.
+        env --default-signal=INT,QUIT setsid "${words[@]}" > "$steps_out/${#pids[@]}" 2>&1 &
+        steps_pids+=($!)
+        steps_last=$!
+        pids+=($!)
+    done
+    left=${#pids[@]}
+    while [ "$left" -gt 0 ]; do
+        local unended=()
+        for i in "${!pids[@]}"; do
+            [ -n "${statuses[i]:-}" ] || unended+=("${pids[i]}")
+        done
+        # `wait -n` can miss a step that ended before it was called: bash 5.2.21 (Ubuntu 24.04, CI's
+        # runner) then knows no such job, while a wait for that step alone still tells its status, 127
+        # if it were lost. So a step whose process is gone is waited for alone, and so is the first
+        # where `wait -n` knows none of them.
+        ended=""
+        status=0
+        for i in "${unended[@]}"; do
+            kill -0 "$i" 2> /dev/null || { ended=$i; break; }
+        done
+        if [ -n "$ended" ]; then
+            wait "$ended" || status=$?
+        else
+            wait -n -p ended "${unended[@]}" 2> /dev/null || status=$?
+            if [ -z "${ended:-}" ]; then
+                ended=${unended[0]}
+                status=0
+                wait "$ended" || status=$?
+            fi
+        fi
+        kill -- "-$ended" 2> /dev/null || true
+        now=$(date +%s)
+        for i in "${!pids[@]}"; do
+            [ "${pids[i]}" = "$ended" ] || continue
+            statuses[i]=$status
+            unset "steps_pids[i]"
+            lasted[i]=$((now - began))
+        done
+        left=$((left - 1))
+        while [ -n "${statuses[steps_shown]:-}" ]; do
+            echo "--- ${names[steps_shown]}"
+            cat "$steps_out/$steps_shown"
+            if [ "${statuses[steps_shown]}" = 0 ]; then
+                echo "--- ${names[steps_shown]}: ${lasted[steps_shown]} s"
+            else
+                echo "--- ${names[steps_shown]}: failed with status ${statuses[steps_shown]} after ${lasted[steps_shown]} s"
+                [ "$failed" != 0 ] || failed=${statuses[steps_shown]}
+            fi
+            steps_shown=$((steps_shown + 1))
+        done
+    done
+    took=$(($(date +%s) - began))
+    echo "--- the $steps_shown steps above ran at once: $took s"
+    rm -rf -- "$steps_out"
+    steps_pids=()
+    steps_names=()
+    steps_out=""
+    [ "$failed" = 0 ] || exit "$failed"
+    budget_spent=$((budget_spent + took))
+}
+
+# steps_end: ends the steps of steps_at_once that still run, with what they started: their tree
+# (env.sh's kill_tree), then what is left in their group. Waits for them and shows what each step not
+# yet shown had said, under its name.
+steps_end() {
+    local pid i
+    [ -n "$steps_out" ] || return 0
+    # A signal between a step's start and its noting: the shell's last background process is that step.
+    [ "${!:-}" = "$steps_last" ] || steps_pids+=("$!")
+    for pid in "${steps_pids[@]}"; do
+        kill_tree "$pid"
+        kill -- "-$pid" 2> /dev/null || true
+    done
+    [ "${#steps_pids[@]}" = 0 ] || wait "${steps_pids[@]}" 2> /dev/null || true
+    for i in "${!steps_names[@]}"; do
+        [ "$i" -ge "$steps_shown" ] || continue
+        # Said where it can be: an output that takes nothing more may be why the steps are ended, and
+        # the caller's own ending comes after this.
+        { echo "--- ${steps_names[i]}: stopped" && cat "$steps_out/$i"; } || true
+    done
+    rm -rf -- "$steps_out"
+    steps_pids=()
+    steps_names=()
+    steps_out=""
+}
+
 # budget_hold <what> <seconds spent> <limit in seconds>: says what the run took of its budget, and
 # ends the script when it took more.
 budget_hold() { harness budget "$@" || exit $?; }

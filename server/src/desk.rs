@@ -39,6 +39,8 @@ pub enum SpawnMobError {
     Held,
     /// No place to stand within the stand search, or a column outside the world.
     NoPlace(SearchTally),
+    /// The server has no square of the map at the place: a mob is put only where players or mobs are.
+    NoSquare,
 }
 
 /// Why a desk request to remove a mob was refused.

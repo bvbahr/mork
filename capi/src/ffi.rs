@@ -47,18 +47,18 @@ use mork_core::actors::table::{MorkActorMesh, MorkActorsView, MorkFirstPersonEye
 use mork_core::content::{CacheNotes, MorkSessionTuning};
 use mork_core::crack_grids::MorkCrackGrids;
 use mork_core::folders;
-use mork_core::identity::{MorkContentIdentity, build_id_text};
+use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{Action, MorkMovementMode, MoveInput, pitch_is_valid};
 use mork_core::panic_hook;
 use mork_core::replica::{MorkLightCheck, MorkLightFrame, MorkLightSample};
 use mork_core::view_choice::{MorkViewSetting, ViewSaid};
-use mork_core::world::ChunkPos;
 use mork_core::world::cone::MorkBounds;
+use mork_core::world::{ChunkPos, ColumnPos};
 
 use crate::actors::{Actors, ContentFailure, MorkContent};
 use crate::beams::MorkBeams;
-use crate::cracks::{MORK_CRACKS_SHOWN, MorkCrack};
+use crate::cracks::{MORK_CRACKS_SHOWN, MorkCrack, MorkStruckPlant};
 use crate::lights::MorkLightSlots;
 use crate::plan::{MorkSessionLimits, MorkSessionPlan, Unplanned};
 use crate::profile::MorkProfileCause;
@@ -66,8 +66,9 @@ use crate::settings::{
     MORK_BUILD_ID_BYTES, MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings,
 };
 use crate::state::{
-    self, Controls, CoreApi, MORK_ACTION_GRAB, MORK_ACTION_LET_GO, MORK_ACTION_NONE, MorkAim, MorkBuild, MorkChunk,
-    MorkConfig, MorkCore, MorkDecline, MorkFootprint, MorkResult, MorkTerrain, MorkView, MorkWalked,
+    self, Controls, CoreApi, MORK_ACTION_GRAB, MORK_ACTION_LET_GO, MORK_ACTION_NONE, MORK_COLUMN_PLANTS, MorkAim,
+    MorkBuild, MorkChunk, MorkColumnPos, MorkConfig, MorkCore, MorkDecline, MorkFootprint, MorkPlantInstance,
+    MorkResult, MorkTerrain, MorkView, MorkWalked,
 };
 use crate::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap};
 use crate::walk_report::{MORK_BUILDS_REPORT_BYTES, MORK_WALK_REPORT_BYTES};
@@ -612,7 +613,7 @@ pub unsafe extern "C" fn mork_core_build_id(out: *mut c_char, capacity: usize) -
         return MorkResult::BadArgument;
     }
     // SAFETY: from the caller.
-    unsafe { write_text(build_id_text(), out, capacity) }
+    unsafe { write_text(crate::BUILD.text(), out, capacity) }
 }
 
 /// Leaves the session in an orderly way; the view shows `MorkConnState_Closed` once it is done. A
@@ -1276,6 +1277,8 @@ pub unsafe extern "C" fn mork_core_session_end(core: *mut MorkCore) -> MorkResul
 }
 
 /// Asks the server for the chunk at chunk coordinates (x, y, z), and for its edits from then on.
+/// On new ground, `MorkResult_OutsideView` before `mork_core_look_from`, and for a chunk whose own map square or one
+/// of its nine columns' is not among those the view distance touches.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
@@ -1303,7 +1306,8 @@ pub unsafe extern "C" fn mork_core_unwant_chunk(core: *mut MorkCore, x: i32, y: 
 /// pump: the nearest that are missing are asked for first, and when the session has no room for one, the chunk
 /// farthest outside the view distance is let go. The view's world stats say how much of it is held. A client that
 /// looks from somewhere leaves `mork_core_want_chunk` and `mork_core_unwant_chunk` alone. `MorkResult_BadState`
-/// without an open session; `MorkResult_NoRoom` when the session was sized for less.
+/// without an open session; `MorkResult_NoRoom` when the session was sized for less, or on new ground when the view
+/// distance is wider than a map square.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
@@ -1649,6 +1653,110 @@ pub unsafe extern "C" fn mork_core_show_cracks(
     }
 }
 
+/// Takes the damage of `count` plants into the client's table as `mork_core_show_cracks` takes cracks.
+/// One of a column not followed is passed over. `MorkResult_BadArgument`, and none taken, for a `count`
+/// over `MORK_CRACKS_SHOWN`, a stage outside 1 to `MORK_CRACK_STAGES`, a side from `MORK_PLANT_SIDES` on
+/// or a cell from `MORK_COLUMN_PLANTS` on; `MorkResult_BadState` while no session's world is held.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `plants` null or valid for `count` reads.
+#[must_use = "an error means no plant was taken"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_show_struck_plants(
+    core: *mut MorkCore,
+    plants: *const MorkStruckPlant,
+    count: u32,
+) -> MorkResult {
+    // SAFETY: the caller guarantees the handle, and `plants` null or valid for `count` reads.
+    unsafe {
+        enter(core, |api| {
+            if count == 0 {
+                return MorkResult::Ok;
+            }
+            if plants.is_null() || count as usize > MORK_CRACKS_SHOWN {
+                return MorkResult::BadArgument;
+            }
+            api.show_struck_plants(std::slice::from_raw_parts(plants, count as usize))
+        })
+    }
+}
+
+/// Standing trees and loose rocks in faceted chunk column `(cx, cz)`, stored in
+/// `out[0..*out_count]` (at most `MORK_COLUMN_PLANTS` entries), with `*out_ready = 1` when the
+/// owning map square is built and `0` when it was queued for a worker thread and the caller should
+/// ask again on a later frame. On non-faceted worlds writes `*out_count = 0` and `*out_ready = 1`.
+/// Zero allocation on warm squares. `MorkResult_BadArgument` when any out-pointer is null;
+/// `MorkResult_BadState` while no session's world is held.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` null or valid for writes of
+/// `MORK_COLUMN_PLANTS` entries; `out_count` and `out_ready` null or valid for a write.
+#[must_use = "an error means `out`, `out_count` and `out_ready` were not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_column_plants(
+    core: *mut MorkCore,
+    cx: i32,
+    cz: i32,
+    out: *mut MorkPlantInstance,
+    out_count: *mut u32,
+    out_ready: *mut u8,
+) -> MorkResult {
+    if out.is_null() || out_count.is_null() || out_ready.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, and that `out`, `out_count` and `out_ready` are valid for writes.
+    unsafe {
+        enter(core, |api| {
+            let mut plants = [MorkPlantInstance::default(); MORK_COLUMN_PLANTS];
+            match api.column_plants(ColumnPos::new(cx, cz), &mut plants) {
+                Ok((count, ready)) => {
+                    std::ptr::copy_nonoverlapping(plants.as_ptr(), out, count as usize);
+                    out_count.write(count);
+                    out_ready.write(u8::from(ready));
+                    MorkResult::Ok
+                }
+                Err(error) => error,
+            }
+        })
+    }
+}
+
+/// Drains chunk columns whose standing-plant removal mask changed since the last call into `out`
+/// (up to `cap` entries), writing the number written to `out_count` and setting `*out_overflow`
+/// to 1 when the dirty list overflowed so the caller should reset its plant cache.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` valid for writes of `cap` entries
+/// when `cap > 0`; `out_count` and `out_overflow` non-null and valid for writes.
+#[must_use = "an error means `out`, `out_count` and `out_overflow` were not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_drain_dirty_plant_columns(
+    core: *mut MorkCore,
+    out: *mut MorkColumnPos,
+    cap: u32,
+    out_count: *mut u32,
+    out_overflow: *mut u8,
+) -> MorkResult {
+    if out_count.is_null() || out_overflow.is_null() || (cap > 0 && out.is_null()) {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, and that `out` (`cap` entries), `out_count`, and
+    // `out_overflow` are valid for writes.
+    unsafe {
+        enter(core, |api| {
+            let slice = if cap == 0 { &mut [] } else { std::slice::from_raw_parts_mut(out, cap as usize) };
+            match api.drain_dirty_plant_columns(slice) {
+                Ok((count, overflow)) => {
+                    out_count.write(count);
+                    out_overflow.write(u8::from(overflow));
+                    MorkResult::Ok
+                }
+                Err(error) => error,
+            }
+        })
+    }
+}
+
 /// The light slots (`MorkLightSlots`), stored in `out`: each actor's published carried light and
 /// which slots changed since `mork_core_light_slots_taken` last said they were copied. It names the
 /// same changes again at every call until then. Valid until the next pump.
@@ -1877,8 +1985,7 @@ pub unsafe extern "C" fn mork_core_light_slots_taken(core: *mut MorkCore, throug
 /// before actors are pumped again, as the window client does.
 /// `MorkResult_BadArgument` for a null `frame` or `out`, a null `samples` with `count > 0`, more
 /// pixels than `MorkConfig::check_pixels`, a core started without them, or a sample whose brightness
-/// is not within 0 to 1 (a fine terrain face's), 2 to 3 (an actor's surface, 2 added to its
-/// brightness), 4 to 5 (a coarse face's, 4 added) or 6 to 7 (a slope's, 6 added), whose point is
+/// is not within 0 to 1, whose `surface` is no mark a stage writes (`MORK_LIGHT_SAMPLE_*`), whose point is
 /// not finite or lies past the view distance, or an actor sample under a live beam naming a row or
 /// bone not in the frame's poses; `MorkResult_BadState` while no connected session's world is held.
 /// Either leaves `out` untouched.

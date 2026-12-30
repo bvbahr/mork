@@ -77,7 +77,7 @@ fn the_sim_s_size_counts_the_spacing_table_whether_or_not_a_kind_routes() {
             let hunt = hunt_table(routed, spaced);
             let plan = Sim::nav_plan(&options.content, &options.habitus_table, &hunt).expect("the routes are sized");
             assert_eq!(plan.is_some(), routed);
-            Sim::heap_bytes(&options.content, 0, &hunt, &options.herd_table, plan.as_ref())
+            Sim::heap_bytes(&options.content, 0, &hunt, &options.herd_table, plan.as_ref(), false)
         };
         assert_eq!(bytes(&[STEERER]) - bytes(&[]), Crowd::bytes(actors), "routed {routed}");
     }

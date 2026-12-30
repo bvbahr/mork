@@ -5,7 +5,7 @@ read_if:
   - you log or expose the build id on the client
 refs:
   - client/src/visit_log.c#visit_log_client
-  - core/src/identity/build_id.rs#build_id_text
+  - core/src/identity/build_id.rs#BuildId
 ---
 
 # L-5IBUCLRMEBEAQX35 A record's claim about the code can run ahead of it: the client did not log its own build id

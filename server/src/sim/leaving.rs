@@ -7,15 +7,16 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 
 use mork_core::build::{Look, eyes, judge};
-use mork_core::content::{BashContent, Toughness};
+use mork_core::content::{BashContent, Content, ServerLocal, Toughness};
 use mork_core::movement::MoveInput;
 use mork_core::net::MorkLinkStats;
 use mork_core::net::server::Input;
 use mork_core::protocol::Message;
+use mork_test_support::content::compiled;
 
 use super::tests::customize_hunter;
 use super::*;
-use crate::block::{Block, test_options};
+use crate::block::{Block, test_options, test_shared};
 use crate::characters::{Character, SavedCharacters};
 use crate::desk::{Reply, Request, SpawnMobError};
 use crate::gate::{Full, Gate, Outcome};
@@ -24,6 +25,21 @@ use crate::generation::{Workshop, build_answer, pass_on};
 const A: Fingerprint = Fingerprint([1; 32]);
 const B: Fingerprint = Fingerprint([2; 32]);
 const STRANGER: Fingerprint = Fingerprint([3; 32]);
+
+/// Panics unless a server would start on `options`: by the content's own validation, and, on new ground, by the
+/// squares' check, neither of which a test's sim is built through.
+pub(super) fn assert_a_server_takes(options: &ServerOptions) {
+    let content = &options.content;
+    let mut file = ServerLocal::load(&compiled("test"), test_shared()).expect("the test content loads").server;
+    (file.tick_hz, file.join_patience_ms) = (content.tick_hz, content.join_patience_ms);
+    (file.capacity, file.players) = (content.capacity, content.players);
+    file.world.chunk_loads_per_tick = content.world.chunk_loads_per_tick;
+    assert_eq!(file.config(), *content, "what is validated is what the test runs");
+    file.validate().expect("a server would load it");
+    if options.worldgen.faceted != 0 {
+        squares::check(content).expect("and start on a new ground");
+    }
+}
 
 /// A sim whose loads are built as soon as they are asked for, and whose answers wait for the test.
 struct World {
@@ -34,13 +50,20 @@ struct World {
     answers: Vec<(usize, usize)>,
 }
 
-fn answered(gate: &Gate) -> Poll<Outcome> {
+pub(super) fn answered(gate: &Gate) -> Poll<Outcome> {
     pin!(gate.answer()).poll(&mut Context::from_waker(Waker::noop()))
 }
 
 impl World {
     fn new(tune: impl FnOnce(&mut ServerConfig)) -> Self {
         Self::of(&test_options(tune))
+    }
+
+    /// [`World::new`] on content a server would start on.
+    fn startable(tune: impl FnOnce(&mut ServerConfig)) -> Self {
+        let options = test_options(tune);
+        assert_a_server_takes(&options);
+        Self::of(&options)
     }
 
     fn of(options: &ServerOptions) -> Self {
@@ -334,48 +357,189 @@ fn of_two_seats_held_the_longer_held_takes_the_slot_that_comes_free() {
 }
 
 /// A join given up, as the network task gives it up between two ticks.
-fn give_up(gate: &Gate) {
+pub(super) fn give_up(gate: &Gate) {
     let given = pin!(gate.give_up()).poll(&mut Context::from_waker(Waker::noop()));
     assert_eq!(given, Poll::Ready(None), "the join was waiting");
 }
 
-/// One seat, one actor's slot, and a player who leaves it while knocking at two gates, the first of them
-/// `gives_up` halfway through the wait or not. Returns which of the two is let in when the slot comes free.
-fn rejoin_through_two_gates(gives_up: bool) -> [bool; 2] {
-    let mut world = World::new(|content| {
+/// One seat, one actor's slot, and a player who leaves it while their join knocks, and joins again halfway through
+/// the wait at another gate, the older join given up on that very tick or not.
+fn rejoin_through_two_gates(gives_up: bool) {
+    let mut world = World::startable(|content| {
         content.capacity.players = 1;
         content.capacity.actors = 1;
         content.capacity.pending_joins = 2;
     });
     let hold = world.hold_ticks();
     assert_eq!(world.join(0, A), 0);
-    let mut leaves = world.tick + 1;
-    while !comes_before(2, leaves + hold + 1, 0, 1) {
-        world.step();
-        leaves += 1;
-    }
+    let leaves = world.tick + 1;
     world.claim(0, A);
-    world.claim(1, A);
     world.shared.lanes[0].leave();
     world.step();
     world.step_to(leaves + hold / 2);
+    world.claim(1, A);
     if gives_up {
         give_up(&world.shared.gates[0]);
     }
+    world.step();
+    if !gives_up {
+        assert_eq!(answered(&world.shared.gates[0]), Poll::Ready(Outcome::Replaced), "the older");
+    }
+    let waited = Seat::Held { player: A, since: leaves };
+    assert!(world.sim.clients[0].seat == waited, "the seat passes to the newer with the wait so far");
     world.step_to(leaves + hold + 1);
-    assert!(world.sim.clients[0].seat != Seat::Vacant, "the seat is held while one of the two knocks");
+    assert!(world.sim.clients[0].seat == waited, "and is held while it knocks");
     let taken = || world.shared.stats.snapshot(MorkLinkStats::default(), Vec::new()).seats_taken;
     assert_eq!(taken(), 1, "a held seat counts as taken");
     world.step();
     let taken = world.shared.stats.snapshot(MorkLinkStats::default(), Vec::new()).seats_taken;
     assert_eq!(taken, 1, "and is counted once when its player is back");
-    [0, 1].map(|gate| !(gives_up && gate == 0) && world.admitted(gate).is_some())
+    assert_eq!(world.admitted(1), Some(0), "the newer is let in");
 }
 
 #[test]
-fn two_gates_of_one_player_let_one_in_and_the_hold_lasts_while_either_knocks() {
-    assert_eq!(rejoin_through_two_gates(false), [true, false], "the first in the gates' order");
-    assert_eq!(rejoin_through_two_gates(true), [false, true], "the one still knocking");
+fn of_two_gates_of_one_player_the_newer_is_let_in_and_the_hold_outlasts_the_older() {
+    rejoin_through_two_gates(false);
+    rejoin_through_two_gates(true);
+}
+
+#[test]
+fn of_two_and_three_joins_the_newest_is_let_in_whichever_gate_it_stands_at_and_is_asked_first() {
+    let mut world = World::startable(|content| {
+        content.capacity.players = 1;
+        content.capacity.actors = 1;
+        content.capacity.pending_joins = 3;
+    });
+    let hold = world.hold_ticks();
+    assert_eq!(world.join(0, A), 0);
+    // The gates in the order their joins claim them: two joins, then three.
+    let orders: [&[usize]; 12] = [
+        &[0, 1],
+        &[1, 0],
+        &[0, 2],
+        &[2, 0],
+        &[1, 2],
+        &[2, 1],
+        &[0, 1, 2],
+        &[0, 2, 1],
+        &[1, 0, 2],
+        &[1, 2, 0],
+        &[2, 0, 1],
+        &[2, 1, 0],
+    ];
+    // Which gate the tick asks first turns with its number, so each order is tried at each turn.
+    for (order, turn) in orders.into_iter().flat_map(|order| (0..3).map(move |turn| (order, turn))) {
+        while (world.tick + 1) % 3 != turn {
+            world.step();
+        }
+        let (&newest, older) = order.split_last().expect("two or three");
+        world.shared.lanes[0].leave();
+        for &gate in order {
+            world.claim(gate, A);
+        }
+        let knocked = world.tick + 1;
+        world.step();
+        for &gate in older {
+            let answer = answered(&world.shared.gates[gate]);
+            assert_eq!(answer, Poll::Ready(Outcome::Replaced), "gate {gate} of {order:?}, turn {turn}");
+        }
+        world.step_to(knocked + hold + 1);
+        assert_eq!(world.admitted(newest), None, "{order:?}, turn {turn}: no slot yet");
+        world.step();
+        assert_eq!(world.admitted(newest), Some(0), "{order:?}, turn {turn}");
+    }
+}
+
+#[test]
+fn a_newer_join_that_knocks_on_the_tick_the_older_would_be_let_in_is_the_one_let_in() {
+    let mut world = World::startable(|content| {
+        content.capacity.players = 1;
+        content.capacity.actors = 1;
+        content.capacity.pending_joins = 2;
+    });
+    let hold = world.hold_ticks();
+    assert_eq!(world.join(0, A), 0);
+    let leaves = world.tick + 1;
+    world.claim(0, A);
+    world.shared.lanes[0].leave();
+    world.step();
+    world.step_to(leaves + hold + 1);
+    assert_eq!(world.admitted(0), None, "the older waits, to be let in on the next tick");
+    world.claim(1, A);
+    world.step();
+    assert_eq!(answered(&world.shared.gates[0]), Poll::Ready(Outcome::Replaced));
+    assert_eq!(world.admitted(1), Some(0));
+}
+
+/// A player the server has no character for waits for a slot on main's ground, in no held seat.
+#[test]
+fn two_joins_of_a_player_new_to_the_server_make_one_character_for_the_newer() {
+    let mut world = World::startable(|content| {
+        content.capacity.players = 1;
+        content.capacity.actors = 1;
+        content.capacity.characters = 2;
+        content.capacity.pending_joins = 2;
+    });
+    let hold = world.hold_ticks();
+    assert_eq!(world.join(0, B), 0);
+    let leaves = world.tick + 1;
+    world.shared.lanes[0].leave();
+    world.step();
+    world.claim(1, A);
+    world.claim(0, A);
+    world.step();
+    assert_eq!(answered(&world.shared.gates[1]), Poll::Ready(Outcome::Replaced));
+    assert_eq!(world.sim.characters.find(A), None, "no character while it waits");
+    world.step_to(leaves + hold + 1);
+    assert_eq!(world.admitted(0), None);
+    world.step();
+    assert_eq!(world.admitted(0), Some(0));
+    assert_eq!(world.saved_characters().iter().filter(|character| character.player == A).count(), 1);
+}
+
+#[test]
+fn the_newer_of_a_held_player_s_joins_loses_no_turn_to_another_player() {
+    let mut world = World::startable(|content| {
+        content.capacity.players = 2;
+        content.capacity.actors = 2;
+        content.capacity.characters = 2;
+        content.capacity.pending_joins = 3;
+    });
+    let hold = world.hold_ticks();
+    assert_eq!(world.join(0, A), 0);
+    assert_eq!(world.join(0, B), 1);
+    // A leaves first and B a tick later, each with a join knocking.
+    let leaves = world.tick + 1;
+    world.claim(0, A);
+    world.shared.lanes[0].leave();
+    world.step();
+    world.claim(1, B);
+    world.shared.lanes[1].leave();
+    world.step();
+    world.claim(2, A);
+    world.step();
+    assert_eq!(answered(&world.shared.gates[0]), Poll::Ready(Outcome::Replaced));
+    world.step_to(leaves + hold + 1);
+    world.step();
+    assert_eq!(world.admitted(2), Some(0), "A's seat is still the longest held, and takes the first slot free");
+    assert_eq!(world.admitted(1), None);
+    world.step();
+    assert_eq!(world.admitted(1), Some(1));
+}
+
+/// Two joins claim their gates in one order and knock in the other, the newer let in before the older knocks.
+#[test]
+fn a_join_that_knocks_only_after_a_later_one_was_let_in_is_replaced_and_does_not_end_its_session() {
+    let mut world = World::startable(|content| {
+        content.capacity.players = 1;
+        content.capacity.pending_joins = 2;
+    });
+    assert!(world.shared.gates[0].hold(A));
+    let seat = world.join(1, A);
+    world.shared.gates[0].knock();
+    world.step();
+    assert_eq!(answered(&world.shared.gates[0]), Poll::Ready(Outcome::Replaced));
+    assert!(pin!(world.shared.lanes[seat].superseded()).poll(&mut Context::from_waker(Waker::noop())).is_pending());
 }
 
 #[test]
@@ -464,6 +628,31 @@ fn the_desk_is_refused_as_held_while_a_seat_is_held_after_its_other_refusals() {
     let after = world.shared.stats.snapshot(MorkLinkStats::default(), Vec::new()).spawns_held;
     assert_eq!(after - before, 1, "only the refusal as held is counted");
     assert_eq!(world.admitted(0), Some(0), "and the player is let in with the slot the desk did not get");
+}
+
+#[test]
+fn on_old_ground_the_desk_is_refused_while_a_seat_is_held_however_many_slots_are_free() {
+    let mut world = World::new(|content| {
+        content.capacity.players = 1;
+        content.capacity.actors = 2;
+    });
+    let hold = world.hold_ticks();
+    assert_eq!(world.join(0, A), 0);
+    let mob = world.sim.spawn_mob(&world.shared, hunter(), 40, 0, 0.0).expect("room for one mob").handle;
+    // The mob's slot and the player's are freed on one tick.
+    let frees = world.tick + 1;
+    world.claim(0, A);
+    world.shared.lanes[0].leave();
+    world.shared.desk.enqueue_batch_for_test(&[Request::DespawnMob { handle: mob }]);
+    world.step();
+    world.step_to(frees + hold + 1);
+    assert_eq!(world.admitted(0), None, "waiting");
+    let spawn = Request::SpawnMob { kind: hunter(), x: 40, z: 0, heading_deg: 0.0 };
+    let ids = world.shared.desk.enqueue_batch_for_test(&[spawn]);
+    world.step();
+    let replies = world.shared.desk.take_replies_for_test(&ids);
+    assert!(matches!(replies[0], Reply::SpawnMob(Err(SpawnMobError::Held))), "{replies:?}");
+    assert_eq!(world.admitted(0), Some(0));
 }
 
 /// The cracks a client back in the seat it left is told, tick by tick, `told_before` saying whether it had been

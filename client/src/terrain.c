@@ -39,16 +39,18 @@ static bool gpu_ran_out(void)
 constexpr int CRACKS_VIEW = 5;
 constexpr int CRACK_FACES_VIEW = 6;
 constexpr int CRACKS_UNIFORMS = 5;
+/* Where a pipeline takes its colours: the blocks', or the trim's. */
+constexpr int PAINT_UNIFORMS = 6;
 static_assert(CARRIED_BINDING < GL_NEEDS_BINDINGS && BEAMS_BINDING < GL_NEEDS_BINDINGS
                   && CRACKS_BINDING < GL_NEEDS_BINDINGS,
               "gl_needs.h asks for every storage binding the shaders name");
 constexpr size_t PAGE_BYTES = (size_t)MORK_PAGE_QUADS * MORK_QUAD_WORDS * sizeof(uint32_t);
 constexpr size_t HEADER_BYTES = TERRAIN_HEADER_INTS * sizeof(int32_t);
-/* A page's runs in one of the three lists drawn. */
+/* A page's runs in one of the five lists drawn. */
 constexpr size_t LISTED_BYTES = TERRAIN_PAGE_RUNS * sizeof(uint32_t);
 /* A page on the GPU: in its storage buffers, and in their staging buffers, which sokol gives a slot for each
    frame in flight. */
-constexpr size_t GPU_PAGE_BYTES = (PAGE_BYTES + HEADER_BYTES + 3 * LISTED_BYTES) * (1 + SG_NUM_INFLIGHT_FRAMES);
+constexpr size_t GPU_PAGE_BYTES = (PAGE_BYTES + HEADER_BYTES + 5 * LISTED_BYTES) * (1 + SG_NUM_INFLIGHT_FRAMES);
 constexpr size_t GRID_BYTES = MORK_CRACK_GRID_WORDS * sizeof(uint32_t);
 constexpr size_t GRIDS_BYTES = MORK_CRACK_GRIDS * GRID_BYTES;
 /* The grids of cracks, which every session holds alike, and their staging, and the cracks' lines. */
@@ -59,7 +61,10 @@ static_assert((uint64_t)MORK_MAX_MESH_PAGES * GPU_PAGE_BYTES + GPU_GRIDS_BYTES <
    corner, so the vertex stage runs once a corner. What terrain costs the GPU is how often that
    stage runs (L-GD2FKL5WRNUN7H5R). */
 constexpr int QUAD_VERTICES = 4;
+constexpr int TRIM_VERTICES = 3;
 static_assert(MORK_CHUNK_EDGE_VOXELS % 2 == 0, "the ladders' cut tells a voxel by its parity across chunks");
+static_assert(MORK_BLOCK_KINDS <= 64 && MORK_CRACK_GRIDS <= (1 << 8),
+              "v_block holds a 6-bit block kind beside tone, dirt and an 8-bit crack grid");
 
 /* The header's constants, spelled into the shaders' source. */
 #define GLSL_TEXT(x) #x
@@ -69,7 +74,7 @@ static_assert(MORK_CHUNK_EDGE_VOXELS % 2 == 0, "the ladders' cut tells a voxel b
    stage's block uploads. */
 #define FACES_GLSL "uniform vec4 faces[2];\n"
 
-/* The stages' sources are one source built three times: for the pages of ladders' faces
+/* The stages' sources are one source built five times: for the pages of ladders' faces
    (MORK_PAGE_LADDERS) with LADDERS defined, which draws a panel off its wall and cuts its rails and
    rungs out with a `discard`, and for every other page without, which can never discard. A fragment
    stage that can discard keeps the GPU from writing depth before it shades, for every fragment it
@@ -77,7 +82,10 @@ static_assert(MORK_CHUNK_EDGE_VOXELS % 2 == 0, "the ladders' cut tells a voxel b
    reference machine with no ladder in sight. CRACKS draws the cracks of damaged blocks: for the pages
    of chunks that have any, in place of the plain source and not over it, so that each face is drawn
    once and plain terrain without cracks pays nothing for them; ladders always define CRACKS (reading
-   the empty grid when uncracked), rather than adding a fourth pipeline to save a read on few pixels.
+   the empty grid when uncracked), rather than adding a pipeline to save a read on few pixels. TRIM
+   draws buildings' trim (MORK_PAGE_TRIM): an instance is one triangle, whose own direction shades it
+   and which the light carried and beamed meets by. With CRACKS beside it, it draws the trim of the
+   chunks that have any, so that all other trim pays nothing for them either.
    Each source follows its version line (`versioned`). */
 static const char *const TERRAIN_VS =
     "const uint PAGE_QUADS = " GLSL_VALUE(MORK_PAGE_QUADS) "u;\n"
@@ -93,6 +101,16 @@ static const char *const TERRAIN_VS =
     /* A quad's bit (core/src/world/mesh.rs) that says its field holds a slope's rises, which set the
        bits that hold a level and a ladder's elsewhere. */
     "const uint SLOPED = 1u << 31u;\n"
+    /* Marks an ordinary fine quad whose corners carry packed 3-bit slides along its face plane. */
+    "const uint SLID_BIT = 1u << 27u;\n"
+    "const float SLIDE_STEP = float(" GLSL_VALUE(MORK_MAX_SLIDE_MM) ") / (3000.0 * VOXEL_METRES);\n"
+    "#ifndef LADDERS\n"
+    "vec3 corner_slide(uint look, uint k, uint axis) {\n"
+    "  int code = int(look >> (3u + 6u * k));\n"
+    "  vec3 shift = vec3(0.0, float(bitfieldExtract(code, 0, 3)), float(bitfieldExtract(code, 3, 3))) * SLIDE_STEP;\n"
+    "  return axis == 0u ? shift : axis == 1u ? shift.zxy : shift.yzx;\n"
+    "}\n"
+    "#endif\n"
     /* The bits of one corner's rise, and every corner's rise at a whole voxel, 64 of its 64ths. */
     "const uint RISE_BITS = 127u;\n"
     "const float RISE_ONE = 64.0;\n"
@@ -109,8 +127,9 @@ static const char *const TERRAIN_VS =
        the panel and the wall's face never meet at one depth. */
     "const float PANEL_GAP = 1.0 / 16.0;\n"
     "#endif\n"
-    "#ifdef CRACKS\n"
+    /* Where a drawn run's grid of cracks stands above it. */
     "const uint GRID_SHIFT = 20u;\n"
+    "#ifdef CRACKS\n"
     /* The point a face looks its crack up at, in voxels from its chunk's corner, moved on by the
        chunk's place among four along each axis so that the pattern differs between neighbours: `corner`
        as it lies before any shift, pulled toward the middle of the quad's own voxel, so that between
@@ -119,6 +138,13 @@ static const char *const TERRAIN_VS =
     "out vec3 v_crack;\n"
     "vec3 crack_point(vec3 corner, uvec3 voxel) {\n"
     "  return mix(corner, vec3(voxel) + 0.5, 1.0 / 1024.0);\n"
+    "}\n"
+    /* On a slid face, pulling toward each block's middle would split cracks across a shared slid
+       edge; pulling straight inward and clamping inside the chunk keeps both neighbours aligned and
+       stops chunk-border cells from wrapping across the grid. */
+    "vec3 crack_slid(vec3 place, uint face) {\n"
+    "  place[face >> 1] += (face & 1u) == 1u ? -1.0 / 1024.0 : 1.0 / 1024.0;\n"
+    "  return clamp(place, vec3(1.0 / 1024.0), vec3(float(" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) ") - 1.0 / 1024.0));\n"
     "}\n"
     "#endif\n"
     "layout(std430, binding = 0) readonly buffer Quads { uint quads[]; };\n"
@@ -134,10 +160,99 @@ static const char *const TERRAIN_VS =
     /* Relative to the camera, which with the camera's offset in its chunk is the world voxel's place:
        no varying more (L-Q3SNOLQFDSZW5XB5). */
     "out vec3 v_seen;\n"
+    /* One place for a corner that two chunks, or two of the programs, each name from their own side: the
+       sums are done as written, whose every step but the last is exact, or single pixels of a border show
+       the sky (tools/harness/tests/checkout/terrain_corners.rs). */
+    "precise v_seen;\n"
+    "precise gl_Position;\n"
     /* The block, above it the steps coarser than every voxel the quad was meshed at, and at bit 24 on
        a ladder's RUNGS_ALONG_Z, joined sides and parity, so that no varying is added. */
     "flat out uint v_block;\n"
     "flat out uint v_face;\n";
+/* Faceted-ground triangle unpacking (core/src/world/mesh.rs, Quad::facet). Kept in its own
+   string literal so every stage literal stays under C's 4095-byte minimum limit. */
+static const char *const TERRAIN_VS_FACET =
+    "#ifndef LADDERS\n"
+    "const uint FACET = 1u << 31u;\n"
+    "const uint FACET_SURFACE = 1u << 21u;\n"
+    "const uint FACET_CUT = 1u << 27u;\n"
+    /* A slope's quad's bit of its fourth word that says it is a slant's (core/src/world/mesh.rs). */
+    "const uint SLANT_QUAD = 1u << 30u;\n"
+    /* Two bits of a piece's second corner's height, which say it is a slant's slope's. */
+    "const uint SLOPE_PIECE = 3u << 16u;\n"
+    /* The bits of a slope's word (core/src/world/mesh.rs, slope_word) that say which voxels round it light it,
+       which `v_face` takes above the facing. Above them stand the quarter turns it rises toward, from +z by way
+       of +x. */
+    "const uint REACHED_BITS = 12u;\n"
+    "uint reached_face(uint word, uint face) {\n"
+    "  return (word & (1u << REACHED_BITS) - 1u) << 3 | face;\n"
+    "}\n"
+    /* The bits of `v_block` of a slant's slope in `voxel`, `word` its own: an interior's, SLANT and above it the
+       turns. */
+    "const uint SLANT = 1u << 22u;\n"
+    "uint slant_bits(uint word, uvec3 voxel) {\n"
+    "  return INTERIOR | SLANT | (word >> REACHED_BITS & 3u) << 23 | ((voxel.x & 1u) | (voxel.y & 1u) << 1 | (voxel.z & 1u) << 2) << 29;\n"
+    "}\n"
+    /* Tells the fragment stage of a whole slope, if the fourth word says the top is one. */
+    "void slant_slope(uint word, uint shape, uint face, inout uint interior) {\n"
+    "  if ((word & SLANT_QUAD) != 0u) {\n"
+    "    interior = slant_bits(word, uvec3(shape, shape >> 4, shape >> 8));\n"
+    "    v_face = reached_face(word, face);\n"
+    "  }\n"
+    "}\n"
+    "void draw_facet(ivec4 header, uint shape, uint look, uint light, uint extra, uint face) {\n"
+    "  uint vi = min(uint(gl_VertexID), 2u);\n"
+    "  vec3 cell_at = vec3(uvec3(extra >> 27u & 3u, extra >> 29u & 3u, light >> 30u & 3u) * 4u);\n"
+    "  vec3 p0 = cell_at + vec3(uvec3(shape, shape >> 9u, shape >> 18u) & 511u) / 64.0;\n"
+    "  vec3 p1 = cell_at + vec3(uvec3(look, look >> 9u, look >> 18u) & 511u) / 64.0;\n"
+    "  vec3 p2 = cell_at + vec3(uvec3(extra, extra >> 9u, extra >> 18u) & 511u) / 64.0;\n"
+    /* A piece of a slant's slope, cut where natural ground crosses its edges, says its slope's word in place of the
+       heights of its second and third corner, which lie on the slope through the first. */
+    "  bool is_slope = (look & SLOPE_PIECE) == SLOPE_PIECE;\n"
+    "  uint word = (look >> 9u & 127u) | (extra >> 9u & 127u) << 7u;\n"
+    "  if (is_slope) {\n"
+    "    uint turns = word >> REACHED_BITS;\n"
+    "    vec2 way = ((turns & 1u) == 1u ? vec2(1.0, 0.0) : vec2(0.0, 1.0)) * (turns < 2u ? 1.0 : -1.0);\n"
+    "    p1.y = p0.y + dot(p1.xz - p0.xz, way);\n"
+    "    p2.y = p0.y + dot(p2.xz - p0.xz, way);\n"
+    "  }\n"
+    "  vec3 place = vi == 0u ? p0 : vi == 1u ? p1 : p2;\n"
+    "  v_seen = vec3(header.xyz - eye_chunk.xyz) * CHUNK_METRES + place * VOXEL_METRES - eye_offset.xyz;\n"
+    "  uint lit = light >> (8u * vi);\n"
+    "  v_light = vec3(float(lit >> 4 & 15u), float(lit & 15u), 3.0);\n"
+    "  uint block = (shape >> 27u) | ((light >> 24u & 63u) << 5u);\n"
+    "  bool is_cut = (look & FACET_CUT) != 0u;\n"
+    /* A cut face says so by FACET_SURFACE without INTERIOR: ground may shut the voxel before it (`carried_light`). */
+    "  v_block = is_cut ? block | FACET_SURFACE : block;\n"
+    "  v_face = face;\n"
+    "  vec3 n = cross(p1 - p0, p2 - p0);\n"
+    "  vec3 middle = (p0 + p1 + p2) / 3.0;\n"
+    "  if (is_slope) {\n"
+    "    v_face = reached_face(word, face);\n"
+    "    v_block = block | slant_bits(word, uvec3(middle));\n"
+    "  } else if (!is_cut) {\n"
+    "    float n2 = dot(n, n);\n"
+    "    vec3 side = vec3(n.x > 0.0 ? faces[0].y : faces[0].x, n.y > 0.0 ? faces[0].w : faces[0].z, n.z > 0.0 ? faces[1].y : faces[1].x);\n"
+    "    float share = n2 > 0.0 ? dot(n * n, side) / n2 : faces[face >> 2][face & 3u];\n"
+    "    v_face = (floatBitsToUint(share) & ~FACE_BITS) | face;\n"
+    "    v_block |= INTERIOR | FACET_SURFACE;\n"
+    "  }\n"
+    "#ifdef CRACKS\n"
+    "  vec3 chunk_off = vec3(header.xyz & 3) * float(" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) ");\n"
+    "  if (is_cut) {\n"
+    "    vec3 normal = vec3(0.0);\n"
+    "    normal[face >> 1] = is_slope ? 0.0 : (face & 1u) == 1u ? 1.0 : -1.0;\n"
+    "    uvec3 voxel = uvec3(clamp(floor(middle - normal * 0.25), vec3(0.0), vec3(15.0)));\n"
+    "    v_crack = crack_point(place, voxel) + chunk_off;\n"
+    "  } else {\n"
+    "    float nlen = length(n);\n"
+    "    vec3 inward = nlen > 0.0 ? n / nlen * (1.0 / 512.0) : vec3(0.0);\n"
+    "    v_crack = clamp(place - inward, vec3(1.0 / 1024.0), vec3(float(" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) ") - 1.0 / 1024.0)) + chunk_off;\n"
+    "  }\n"
+    "#endif\n"
+    "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
+    "}\n"
+    "#endif\n";
 /* The vertex stage past its declarations, joined to them at init, each within the longest string C
    promises to take. */
 static const char *const TERRAIN_VS_MAIN =
@@ -156,8 +271,8 @@ static const char *const TERRAIN_VS_MAIN =
     "  v_seen = vec3(0.0);\n"
     "  v_block = 0u;\n"
     "  v_face = 0u;\n"
-    /* Past the page's quads: every vertex of the quad lands on one point, so nothing is drawn. */
-    "  if (slot >= (uint(header.w) & COUNT_MASK)) {\n"
+    /* Past the page's quads, of which the header holds one less than there are: every vertex of the quad lands on one point, so nothing is drawn. */
+    "  if (slot > (uint(header.w) & COUNT_MASK)) {\n"
     "    gl_Position = vec4(0.0, 0.0, 0.0, 1.0);\n"
     "    return;\n"
     "  }\n"
@@ -166,6 +281,18 @@ static const char *const TERRAIN_VS_MAIN =
     "  uint look = quads[at + 1u];\n"
     "  uint light = quads[at + 2u];\n"
     "  uint face = look >> 28 & 7u;\n"
+    "#ifndef LADDERS\n"
+    "  if ((look & SLOPED) != 0u) {\n"
+    "    uint extra = quads[at + 3u];\n"
+    "    if ((extra & FACET) != 0u) {\n"
+    "      draw_facet(header, shape, look, light, extra, face);\n"
+    "#ifdef CRACKS\n"
+    "      v_block |= (grid & 31u) << 11 | (grid >> 5) << 18;\n"
+    "#endif\n"
+    "      return;\n"
+    "    }\n"
+    "  }\n"
+    "#endif\n"
     "  uint axis = face >> 1;\n"
     "  uint level = look & 3u;\n"
     "  uint k = CORNERS[gl_VertexID];\n"
@@ -191,7 +318,11 @@ static const char *const TERRAIN_VS_MAIN =
        and lies above the facing in `v_face`. The normal is (-dh/dx, 1, -dh/dz): the rise lost along
        the triangle's edge on each axis, the corners in order at (x, z) (0, 0), (0, 1), (1, 1) and
        (1, 0). From the rises it is exact at a triangle's edge too, where the fragment stage's
-       derivatives are not. */
+       derivatives are not.
+
+       A slant's slope and its cut sides (SLANT_QUAD) are drawn as a top and as risers are, in the slant's own
+       voxel. Its slope always rises from 0 to 64, so each of its triangles is an interior. In place of the
+       share, which its turns give, `v_face` takes the voxels round it that light it. */
     "  uint interior = 0u;\n"
     "  float height = -1.0;\n"
     "  v_face = face;\n"
@@ -215,6 +346,7 @@ static const char *const TERRAIN_VS_MAIN =
     "        vec3 n = vec3(near_z ? rise.x - rise.w : rise.y - rise.z, RISE_ONE, own < 2u ? rise.x - rise.y : rise.w - rise.z);\n"
     "        float share = dot(n * n, vec3(n.x > 0.0 ? faces[0].y : faces[0].x, faces[0].w, n.z > 0.0 ? faces[1].y : faces[1].x)) / dot(n, n);\n"
     "        v_face = floatBitsToUint(share) & ~FACE_BITS | face;\n"
+    "        slant_slope(quads[at + 3u], shape, face, interior);\n"
     "      }\n"
     "    }\n"
     "    height = float(shape >> 4 & 15u) + float(look >> 7u * k & RISE_BITS) / RISE_ONE;\n"
@@ -241,6 +373,12 @@ static const char *const TERRAIN_VS_MAIN =
        two chunks that share a corner round it to one point. */
     "  vec3 place = vec3(corner);\n"
     "  place.y = height < 0.0 ? place.y : height;\n"
+    "#ifndef LADDERS\n"
+    "  bool slid = (look & (SLOPED | SLID_BIT)) == SLID_BIT;\n"
+    "  if (slid) {\n"
+    "    place += corner_slide(look, k, axis);\n"
+    "  }\n"
+    "#endif\n"
     "  v_seen = vec3(header.xyz - eye_chunk.xyz) * CHUNK_METRES + place * VOXEL_METRES - eye_offset.xyz;\n"
     "#ifdef LADDERS\n"
     /* A ladder's face that stands is its panel, on its wall's plane, and is drawn off it toward the
@@ -259,11 +397,92 @@ static const char *const TERRAIN_VS_MAIN =
     "#endif\n"
     "  v_block |= interior;\n"
     "#ifdef CRACKS\n"
-    "  v_crack = crack_point(place, voxel) + vec3(header.xyz & 3) * float(" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) ");\n"
+    "#ifdef LADDERS\n"
+    "  vec3 crack = crack_point(place, voxel);\n"
+    "#else\n"
+    "  vec3 crack = slid ? crack_slid(place, face) : crack_point(place, voxel);\n"
+    "#endif\n"
+    "  v_crack = crack + vec3(header.xyz & 3) * float(" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) ");\n"
     /* The grid's number rides in bits of `v_block` nothing else holds. A coarse face spans several
        blocks and names one of them, so a crack on it would lie on the wrong ones: it takes the empty
        grid. */
     "  v_block |= level == 0u ? (grid & 31u) << 11 | (grid >> 5) << 18 : 0u;\n"
+    "#endif\n"
+    "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
+    "}\n";
+/* The vertex stage of trim in place of TERRAIN_VS_FACET and TERRAIN_VS_MAIN: a triangle of
+   core/src/world/mesh/trim.rs, the header and the run told as there, its share of the light told as a natural
+   facet's is. */
+static const char *const TERRAIN_VS_TRIM =
+    "const uint FACET_SURFACE = 1u << 21u;\n"
+    "flat out vec3 v_normal;\n"
+    "flat out ivec3 v_home;\n"
+    "#ifdef CRACKS\n"
+    /* The voxel that draws the piece, whose cracks it shows, in the coordinates of `v_crack`, which here runs from
+       that voxel's corner. */
+    "flat out uvec3 v_cracked;\n"
+    "const uint CRACKED_BIT = 1u << 14u;\n"
+    "#endif\n"
+    /* What is too narrow to show from there is not drawn (`mesh::trim::Reach`). */
+    "const float REACHES[5] = float[5](1.0e9, float(" GLSL_VALUE(MORK_TRIM_EDGE_METRES) "), float(" GLSL_VALUE(MORK_TRIM_FINE_METRES) "), float("
+    GLSL_VALUE(MORK_TRIM_SMALL_METRES) "), float(" GLSL_VALUE(MORK_TRIM_WIDE_METRES) "));\n"
+    "vec3 trim_corner(uint word) {\n"
+    "  return vec3(ivec3(uvec3(word, word >> 9, word >> 18) & 511u) - 256) / 64.0;\n"
+    "}\n"
+    "void main() {\n"
+    "  uint triangle = uint(gl_InstanceID);\n"
+    "  uint run = drawn[triangle / RUN_QUADS];\n"
+    "#ifdef CRACKS\n"
+    "  uint grid = run >> GRID_SHIFT;\n"
+    "  run &= (1u << GRID_SHIFT) - 1u;\n"
+    "  v_crack = vec3(0.0);\n"
+    "  v_cracked = uvec3(0u);\n"
+    "#endif\n"
+    "  uint page = run / PAGE_RUNS;\n"
+    "  uint slot = run % PAGE_RUNS * RUN_QUADS + triangle % RUN_QUADS;\n"
+    "  ivec4 header = headers[page];\n"
+    "  v_light = vec3(0.0);\n"
+    "  v_seen = vec3(0.0);\n"
+    "  v_block = 0u;\n"
+    "  v_face = 0u;\n"
+    "  v_normal = vec3(0.0);\n"
+    "  v_home = ivec3(0);\n"
+    "  if (slot > (uint(header.w) & COUNT_MASK)) {\n"
+    "    gl_Position = vec4(0.0, 0.0, 0.0, 1.0);\n"
+    "    return;\n"
+    "  }\n"
+    "  uint at = (page * PAGE_QUADS + slot) * QUAD_WORDS;\n"
+    "  uvec4 words = uvec4(quads[at], quads[at + 1u], quads[at + 2u], quads[at + 3u]);\n"
+    "  uint spare = words.x >> 27 | words.y >> 27 << 5 | words.z >> 27 << 10;\n"
+    "  ivec3 cell = ivec3(uvec3(spare, spare >> 4, spare >> 8) & 15u);\n"
+    "  vec3 p0 = trim_corner(words.x), p1 = trim_corner(words.y), p2 = trim_corner(words.z);\n"
+    "  vec3 place = vec3(cell) + (gl_VertexID == 0 ? p0 : gl_VertexID == 1 ? p1 : p2);\n"
+    "  ivec3 chunk = header.xyz - eye_chunk.xyz;\n"
+    "  ivec3 centre = cell + ivec3(uvec3(words.w >> 18, words.w >> 22, words.w >> 26) & 15u) - 8;\n"
+    "  vec3 off = vec3(chunk) * CHUNK_METRES + (vec3(centre) + 0.5) * VOXEL_METRES - eye_offset.xyz;\n"
+    "  uint reaches = words.w >> 15 & 7u;\n"
+    "  bool past_fine = reaches == 5u;\n"
+    "  float reach = REACHES[past_fine ? 2u : reaches];\n"
+    "  if (dot(off, off) > reach * reach != past_fine) {\n"
+    "    gl_Position = vec4(0.0, 0.0, 0.0, 1.0);\n"
+    "    return;\n"
+    "  }\n"
+    "  v_home = chunk * " GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) " + cell;\n"
+    "  v_seen = vec3(chunk) * CHUNK_METRES + place * VOXEL_METRES - eye_offset.xyz;\n"
+    "  v_light = vec3(float(words.w >> 10 & 15u), float(words.w >> 6 & 15u), 3.0);\n"
+    "  v_block = (words.w & 63u) | spare >> 12 << 6 | INTERIOR | FACET_SURFACE;\n"
+    /* As a natural facet's, the share of each axis's side by the square of the direction's along it. */
+    "  vec3 n = normalize(cross(p1 - p0, p2 - p0));\n"
+    "  v_normal = n;\n"
+    "  v_face = ~7u & floatBitsToUint(dot(n * n, vec3(n.x > 0.0 ? faces[0].y : faces[0].x, n.y > 0.0 ? faces[0].w : faces[0].z, n.z > 0.0 ? faces[1].y : faces[1].x)));\n"
+    "#ifdef CRACKS\n"
+    /* A slate leans as much up as out, and takes its lines from above. What shows none takes the empty grid. */
+    "  vec3 lean = abs(n);\n"
+    "  uint axis = lean.y > 0.999 * max(lean.x, lean.z) ? 1u : lean.x > lean.z ? 0u : 2u;\n"
+    "  v_face |= axis << 1 | (n[axis] > 0.0 ? 1u : 0u);\n"
+    "  v_crack = place - vec3(cell);\n"
+    "  v_cracked = uvec3((header.xyz & 3) * " GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) " + cell);\n"
+    "  v_block |= (words.w & CRACKED_BIT) != 0u ? (grid & 31u) << 11 | (grid >> 5) << 18 : 0u;\n"
     "#endif\n"
     "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
     "}\n";
@@ -284,7 +503,7 @@ static const char *const TERRAIN_VS_MAIN =
    brightness by content's factors, which shade the face without changing the level; the light and
    its hue are laid on by `lit_surface` and `lit_hue`, whose light factor the light check reads
    (light_check.h). A place of no light is black, and fog leaves it black (SKY_GLSL's `fade`). Block
-   colours are given in linear terms, converted once (`light_of`); the target is sRGB.
+   colours are given in linear terms, converted once (`paint_of`); the target is sRGB.
 
    Each carried light whose grid meets the view is a source of its own, at its level and in its
    colour (D-POPK6KKQKG2YHS3Z). A face of every voxel lights each corner of
@@ -342,10 +561,22 @@ static const char *const TERRAIN_FS_HEAD =
     "  return !rail && !rung;\n"
     "}\n"
     "#endif\n"
-    /* The bits of `v_face` that hold the facing; an interior's shade lies above them. */
+    /* The bits of `v_face` that hold the facing; above them lie an interior's shade, and for a slant's slope the
+       voxels round it that light it. */
     "const uint FACE_BITS = 7u;\n"
     /* A slope's bit of `v_block` that says the triangle is inside its voxel. */
     "const uint INTERIOR = 1u << 28u;\n"
+    /* A multi-voxel natural facet triangle, lit from its own position nudged along `face` rather
+       than clamped by one voxel's parity (`held_inside`). Without INTERIOR, a voxel's face that natural ground cuts. */
+    "const uint FACET_SURFACE = 1u << 21u;\n"
+    /* A slant's slope, whose voxel is shut to light and which is lit from the open ones over and before it; the two
+       bits above say which way it rises. */
+    "const uint SLANT = 1u << 22u;\n"
+    /* The way the slant of `v_block` `block` rises, a voxel's step. */
+    "ivec3 uphill_of(uint block) {\n"
+    "  int way = (block >> 24 & 1u) == 0u ? 1 : -1;\n"
+    "  return (block >> 23 & 1u) == 1u ? ivec3(way, 0, 0) : ivec3(0, 0, way);\n"
+    "}\n"
     /* How far inside its voxel an interior's point is held to choose what carried light reads, in
        voxels: past the rounding of a point counted from the eye's chunk, and under the light check's
        margin, a 1024th. A beam's walk ends at the point unheld, as the sim's and the check's do: moved,
@@ -364,107 +595,351 @@ static const char *const TERRAIN_FS_HEAD =
     "  return int(block >> 16 & 3u);\n"
     "}\n"
     /* The outward normal of a face of `face`: its axis, then its side. */
+    "#ifndef TRIM\n"
     "vec3 normal_of(uint face) {\n"
     "  vec3 normal = vec3(0.0);\n"
     "  normal[face >> 1] = (face & 1u) == 1u ? 1.0 : -1.0;\n"
     "  return normal;\n"
     "}\n"
+    "#endif\n"
     SKY_GLSL;
-/* The fragment stage past the beams' and carried lights' declarations, in two parts joined at init,
-   each within the longest string C promises to take. */
-static const char *const TERRAIN_FS_CARRIED =
+/* The fragment stage past the beams' and carried lights' declarations, in parts joined at init, each within the
+   longest string C promises to take. */
+/* Light `i`'s level at the point `p`, held inside its voxel `voxel`, of the slope of a slant that rises toward
+   `uphill`. As on a face of every voxel each corner takes the brightest of the open voxels it sees and the four are
+   blended. A course's upper corners are the next one's lower ones, and both look at the same: over the edge between
+   the two lie, along the slope, the voxel before the lower one, the one over it, which is before the upper one, and
+   the one over that. So a slope in its middle row reads four voxels, two for each edge and one on, in three rows from
+   side to side, and is never darker than the brighter of the two its own slope opens to, over it and before it.
+   `reached` has a bit for each of the twelve, by `k`: the mesher's word on which of them see the slope
+   (core/src/world/mesh/facets/shapes.rs, slope_reach), as a lamp's levels say nothing of a wall between. */
+static const char *const TERRAIN_FS_SLANT =
+    "float slant_level(int i, vec3 p, ivec3 voxel, ivec3 uphill, uint reached) {\n"
+    "  ivec3 side = abs(uphill.zyx);\n"
+    "  ivec3 corner = carried_at[i].xyz;\n"
+    "  vec3 low = vec3(0.0), high = vec3(0.0);\n"
+    "  for (int k = 0; k < 12; k++) {\n"
+    "    if ((reached >> k & 1u) == 0u) {\n"
+    "      continue;\n"
+    "    }\n"
+    "    int row = k >> 2, along = (k & 3) - 2;\n"
+    "    ivec3 at = voxel + uphill * along + ivec3(0, along + 1, 0) + side * (row - 1);\n"
+    "    float level = carried_level(carried_block(i, (at >> 1) - (corner >> 1)), carried_shift(at));\n"
+    "    low[row] = max(low[row], along < 1 ? level : 0.0);\n"
+    "    high[row] = max(high[row], along > -2 ? level : 0.0);\n"
+    "  }\n"
+    "  vec3 in_it = p - vec3(voxel);\n"
+    "  vec2 edges = mix(max(low.xy, low.yz), max(high.xy, high.yz), in_it.y);\n"
+    "  return mix(edges.x, edges.y, dot(in_it, vec3(side)));\n"
+    "}\n";
+/* How the ground's rule reads a carried light's voxels: a layer of four blocks at a time, the ones around the point,
+   and from three such layers the levels of a column of four voxels, four bits each, the lowest first. `odd` says on
+   which axes the lowest voxel is the second of its block, and `way` which column it is, from the lowest corner. */
+static const char *const TERRAIN_FS_LAYERS =
+    "uvec4 carried_blocks(int i, ivec3 at) {\n"
+    "  return uvec4(carried_block(i, at), carried_block(i, at + ivec3(1, 0, 0)),\n"
+    "               carried_block(i, at + ivec3(0, 0, 1)), carried_block(i, at + ivec3(1, 0, 1)));\n"
+    "}\n"
+    "uint carried_column(uvec4 b0, uvec4 b1, uvec4 b2, ivec3 odd, ivec2 way) {\n"
+    "  ivec2 at = way + odd.xz;\n"
+    "  int word = (at.x >> 1) + (at.y >> 1) * 2;\n"
+    "  int shift = (at.x & 1) << 2 | (at.y & 1) << 3;\n"
+    "  uvec3 up = uvec3(b0[word], b1[word], b2[word]) >> shift;\n"
+    "  uvec3 pairs = up & 15u | up >> 12 & 240u;\n"
+    "  uint column = pairs.x | pairs.y << 8 | pairs.z << 16;\n"
+    "  return odd.y == 0 ? column & 65535u : column >> 4 & 65535u;\n"
+    "}\n"
+    /* Which corners of the middle column's square the column at `way` of three by three touches. */
+    "bvec4 corners_by(ivec2 way) {\n"
+    "  return bvec4(way.x < 2 && way.y < 2, way.x > 0 && way.y < 2, way.x < 2 && way.y > 0, way.x > 0 && way.y > 0);\n"
+    "}\n";
+/* How lit carried light `i` draws natural ground at `p`, from the voxels in the ground's own layer, the one under it
+   and the two over it, three by three around the point, whichever way the facet faces. A light's grid says 0 of a
+   voxel the ground shuts, though the ground may end anywhere in it: such a voxel takes the level of the one over it,
+   as the baked light has it, and so the ground is never darker than its voxel. Between two layers the level goes
+   over by the height, the brighter side of a layer's edge counting on both sides of it, so that a slope has no step
+   where it leaves a layer. A roof keeps a light under it off the ground on top, and the ground itself may be that
+   roof: of two layers the lower one's level counts in a column only where it is at most one over the upper one's, as
+   it is wherever light goes from one to the other, and so what shines under a roof fades toward the layer over it.
+   The point's own voxel always counts: it is in the layer under for a point looked at from a hair over it. On steep
+   ground and in a hollow the ground may shut the layer over the point's too, and the light is in the one over that:
+   a column takes it where the facet's plane, which faces `outward`, passes over the middle of the voxel, by which
+   the ground fills it. The grid alone cannot tell such a voxel from a floor lying on the ground: where the plane
+   leaves the one over the point open, yet it is dark under one lit past a level, as no open voxel is, a floor is
+   there, and no column takes the light over it.
+
+   Ground that leans out has a rule of its own, as what is over it is behind it: each voxel has one level, which the
+   voxel and the facet's plane alone tell. One the plane goes through has the sim's for ground in it: its own, or where
+   that is dark the one over it. One before the plane has its own, and one behind it none, as it is in the ground.
+
+   Whichever way the ground leans, it is lit by no more than twice the brightest voxel before the plane or, if that is
+   more, the sim's level for the point. So a lamp in a tunnel under a thin crust, all of whose light is behind the
+   plane, lights nothing outside, and a light that is seen from both sides of an edge shows no step there.
+
+   The nine columns are gone through one by one, and each is done with before the next, so that few values are held at
+   once: the GPU keeps room for the most a stage ever holds in every pixel it draws, and draws the fewer at once the
+   more that is, whether or not they come here. */
+static const char *const TERRAIN_FS_GROUND =
+    "float ground_level(int i, vec3 p, vec3 outward) {\n"
+    "  bool leans = outward.y <= -1.0 / 64.0;\n"
+    "  vec3 r = p + vec3(0.0, leans ? 0.0 : 1.0 / 256.0, 0.0);\n"
+    "  ivec3 voxel = ivec3(floor(r)), lowest = voxel - 1;\n"
+    "  vec3 in_it = r - vec3(voxel);\n"
+    "  ivec3 at = (lowest >> 1) - (carried_at[i].xyz >> 1);\n"
+    "  ivec3 odd = lowest & 1;\n"
+    /* How far the middle of the voxel over the point's lies past the plane, and whether the layer over that one may
+       count: where the ground fills any of the nine around it, as on steep ground and in a hollow, or leans out. */
+    "  float past = dot(outward, vec3(0.5, 1.5, 0.5) - in_it);\n"
+    "  bool climbs = leans || past - abs(outward.x) - abs(outward.z) < 1.0 / 128.0;\n"
+    /* Four layers from an even one lie in two layers of blocks, from an odd one in three. */
+    "  uvec4 b0 = carried_blocks(i, at), b1 = carried_blocks(i, at + ivec3(0, 1, 0));\n"
+    "  if (!climbs && (b0 | b1) == uvec4(0u)) {\n"
+    "    return 0.0;\n"
+    "  }\n"
+    "  uvec4 b2 = climbs && odd.y == 1 ? carried_blocks(i, at + ivec3(0, 2, 0)) : uvec4(0u);\n"
+    /* The nine columns, two in a word, as the blocks take more room. */
+    "  uint columns[5] = uint[5](0u, 0u, 0u, 0u, 0u);\n"
+    "  for (int k = 0; k < 9; k++) {\n"
+    "    columns[k >> 1] |= carried_column(b0, b1, b2, odd, ivec2(k % 3, k / 3)) << 16 * (k & 1);\n"
+    "  }\n"
+    "  uvec4 middle = uvec4(columns[2]) >> uvec4(0u, 4u, 8u, 12u) & 15u;\n"
+    /* Whether no floor lies on the ground over the point. */
+    "  bool bare = past < 1.0 / 128.0 || middle.z > 0u || middle.w <= 1u;\n"
+    "  float within = in_it.y < 1.0 / 256.0 ? 15.0 : 1.0;\n"
+    /* The corners of the square in the layer under the point's middle and in the one over it, and the brightest voxel
+       before the plane, those of the fourth layer apart: they count only where some column asks for that layer. */
+    "  vec4 low = vec4(0.0), high = vec4(0.0);\n"
+    "  float before = 0.0, fourth = 0.0;\n"
+    "  bool asks = false;\n"
+    "  for (int k = 0; k < 9; k++) {\n"
+    "    ivec2 way = ivec2(k % 3, k / 3);\n"
+    "    vec4 levels = vec4(uvec4(columns[k >> 1]) >> uvec4(0u, 4u, 8u, 12u) + 16u * uint(k & 1) & 15u);\n"
+    "    float off = past + outward.x * float(way.x - 1) + outward.z * float(way.y - 1);\n"
+    "    vec2 column;\n"
+    "    if (leans) {\n"
+    /* The plane goes through a voxel whose middle is no farther from it than `reach`. Past that its part fades out over a
+       32nd of a voxel, so that where the plane only touches a voxel, rounding tells no two pixels apart. */
+    "      float reach = dot(abs(outward), vec3(0.5)) + 1.0 / 128.0;\n"
+    "      for (int layer = 0; layer < 4; layer++) {\n"
+    "        float past_it = off + outward.y * float(layer - 2);\n"
+    "        float level = levels[layer];\n"
+    "        before = max(before, past_it >= -1.0 / 128.0 ? level : 0.0);\n"
+    "        if (layer < 3) {\n"
+    "          float cut = clamp((reach - abs(past_it)) * 32.0 + 1.0, 0.0, 1.0);\n"
+    "          float seen = level > 0.0 ? level * (past_it >= 0.0 ? 1.0 : cut) : levels[layer + 1] * cut;\n"
+    "          column.x = layer == 0 ? seen : layer == 1 ? max(column.x, seen) : column.x;\n"
+    "          column.y = layer == 1 ? seen : layer == 2 ? max(column.y, seen) : 0.0;\n"
+    "        }\n"
+    "      }\n"
+    "    } else {\n"
+    "      bool shut = levels.y + levels.z == 0.0;\n"
+    "      vec2 more = k == 4 ? vec2(within, 15.0) : vec2(1.0);\n"
+    "      column.x = max(levels.x <= levels.y + more.x ? levels.x : 0.0, levels.y > 0.0 ? levels.y : levels.z);\n"
+    "      column.y = max(levels.y <= levels.z + more.y ? levels.y : 0.0, levels.z);\n"
+    "      column.y = shut && climbs && bare && off < 1.0 / 128.0 ? levels.w : column.y;\n"
+    "      asks = asks || climbs && shut;\n"
+    "      vec3 fore = levels.xyz * step(outward.y * vec3(2.0, 1.0, 0.0), vec3(off + 1.0 / 128.0));\n"
+    "      before = max(before, max(fore.x, max(fore.y, fore.z)));\n"
+    "      fourth = max(fourth, levels.w * step(-1.0 / 128.0, off + outward.y));\n"
+    "    }\n"
+    "    bvec4 by = corners_by(way);\n"
+    "    low = max(low, mix(vec4(0.0), vec4(column.x), by));\n"
+    "    high = max(high, mix(vec4(0.0), vec4(column.y), by));\n"
+    "  }\n"
+    "  vec4 corners = mix(low, high, in_it.y);\n"
+    "  vec2 ends = mix(corners.xy, corners.zw, in_it.z);\n"
+    "  float most = max(max(before, asks ? fourth : 0.0), float(middle.y > 0u ? middle.y : middle.z));\n"
+    "  return min(mix(ends.x, ends.y, in_it.x), most * 2.0);\n"
+    "}\n";
+static const char *const TERRAIN_FS_LOOK =
     "uniform vec4 fog;\n"
     "uniform vec4 curve;\n"
     FACES_GLSL
-    "uniform vec4 colours[KINDS];\n"
     "layout(location = 0) out vec4 frag;\n"
-    /* The carried lights' brightest level at the face, their colours gathered into `tint` and `most`. */
-    "float carried_light(inout vec3 tint, inout float most) {\n"
+    "#ifndef TRIM\n"
+    "uniform vec4 colours[KINDS];\n"
+    "uniform vec4 dirts[KINDS];\n"
+    "#endif\n";
+static const char *const TERRAIN_FS_CARRIED =
+    "#ifndef TRIM\n"
+    /* Light `i`'s `level` at `voxel` or, where that is 0, the one it gives the voxel over that. */
+    "float level_or_over(int i, ivec3 voxel, float level) {\n"
+    "  ivec3 over = voxel + ivec3(0, 1, 0);\n"
+    "  ivec3 at = (over >> 1) - (carried_at[i].xyz >> 1);\n"
+    "  return level > 0.0 ? level : carried_level(carried_block(i, at), carried_shift(over));\n"
+    "}\n"
+    /* Half a voxel out of the face. */
+    "vec3 out_of_face() {\n"
     "  uint axis = (v_face & FACE_BITS) >> 1;\n"
-    "  uint ua = (axis + 1u) % 3u, va = (axis + 2u) % 3u;\n"
-    /* Half a voxel out of the face, and the face's normal. */
     "  vec3 out_of = vec3(0.0);\n"
     "  out_of[axis] = (v_face & 1u) == 1u ? 0.5 : -0.5;\n"
+    "  return out_of;\n"
+    "}\n"
+    /* Light `i`'s level at `r`, a point of the layer of voxels a face of every voxel is lit from: the square it is in
+       blends its four corners, each the brightest of the four voxels around it, from the nine around the square. */
+    "float square_level(int i, vec3 r) {\n"
+    "  uint axis = (v_face & FACE_BITS) >> 1;\n"
+    "  uint ua = (axis + 1u) % 3u, va = (axis + 2u) % 3u;\n"
+    "  ivec3 square = ivec3(floor(r));\n"
+    "  float gu = r[ua] - float(square[ua]), gv = r[va] - float(square[va]);\n"
+    "  ivec3 du = ivec3(0), dv = ivec3(0);\n"
+    "  du[ua] = 1;\n"
+    "  dv[va] = 1;\n"
+    "  ivec3 lowest = square - du - dv;\n"
+    /* A face that natural ground cuts. The ground may shut the voxel before it and leave a strip of the face to be
+       seen, which is lit from the voxel over that, as the ground itself is: only where the voxel over the one before the
+       face is lit, so that no light comes over what stands on the ground there; then those beside it are open to that
+       one, whatever shuts the voxels under them. */
+    "  bool strip = (v_block & (INTERIOR | FACET_SURFACE)) == FACET_SURFACE && level_or_over(i, square, 0.0) > 0.0;\n"
+    /* The nine voxels go from `lowest`, three along each side of the square, and three in a row meet two blocks. */
+    "  ivec3 at = (lowest >> 1) - (carried_at[i].xyz >> 1);\n"
+    "  uint blocks[4] = uint[4](carried_block(i, at), carried_block(i, at + du),\n"
+    "                           carried_block(i, at + dv), carried_block(i, at + du + dv));\n"
+    "  int odd_u = lowest[ua] & 1, odd_v = lowest[va] & 1;\n"
+    "  vec4 corners = vec4(0.0);\n"
+    "  for (int k = 0; k < 9; k++) {\n"
+    "    ivec2 way = ivec2(k % 3, k / 3);\n"
+    "    ivec3 voxel = lowest + du * way.x + dv * way.y;\n"
+    "    uint block = blocks[(way.x + odd_u >> 1) + 2 * (way.y + odd_v >> 1)];\n"
+    "    float level = carried_level(block, carried_shift(voxel));\n"
+    "    if (strip) {\n"
+    "      level = level_or_over(i, voxel, level);\n"
+    "    }\n"
+    "    corners = max(corners, mix(vec4(0.0), vec4(level), corners_by(way)));\n"
+    "  }\n"
+    "  vec2 ends = mix(corners.xz, corners.yw, gu);\n"
+    "  return mix(ends.x, ends.y, gv);\n"
+    "}\n"
+    /* Light `i`'s level at the point `p` of a face of cells `coarse` steps coarser than every voxel. */
+    "float coarse_level(int i, vec3 p, int coarse) {\n"
+    "  uint axis = (v_face & FACE_BITS) >> 1;\n"
+    "  uint ua = (axis + 1u) % 3u, va = (axis + 2u) % 3u;\n"
+    "  vec3 out_of = out_of_face();\n"
     "  ivec3 normal = ivec3(sign(out_of));\n"
-    "  vec3 p = v_seen / VOXEL_METRES + carried_eye.xyz;\n"
     /* The voxel in front, from either side of the point along the face: a point on the edge between two
        squares, as where a floor meets a wall, takes both, so it is never lit from the wrong one alone. */
     "  vec3 nudge = vec3(1.0 / 256.0);\n"
     "  nudge[axis] = 0.0;\n"
     "  ivec3 front = ivec3(floor(p + out_of - nudge));\n"
     "  ivec3 beyond = ivec3(floor(p + out_of + nudge));\n"
-    "  int coarse = coarse_of(v_block);\n"
-    "  int edge = 1 << coarse;\n"
-    /* The voxel in front of the face's square the point is in, and how far across the square it is:
-       a square of every voxel blends its four corners from the nine voxels in front around it. */
-    "  vec3 r = p + out_of;\n"
-    /* An interior is lit from the layer of its own voxel: the square is that voxel's. */
-    "  if ((v_block & INTERIOR) != 0u) {\n"
-    "    r = held_inside(p, v_block);\n"
+    /* The cells pooled at the face's step that hold the voxels in front, and those behind them. */
+    "  ivec3 first = carried_at[i].xyz >> coarse;\n"
+    "  ivec3 cell = (front >> coarse) - first;\n"
+    "  ivec3 across = (beyond >> coarse) - first;\n"
+    "  ivec3 behind = ((front - normal) >> coarse) - first - cell;\n"
+    "  float level = max(carried_cell(i, coarse, cell), carried_cell(i, coarse, cell + behind));\n"
+    "  if (cell != across) {\n"
+    "    ivec3 cell_u = cell, cell_v = cell;\n"
+    "    cell_u[ua] = across[ua];\n"
+    "    cell_v[va] = across[va];\n"
+    "    level = max(level, max(carried_cell(i, coarse, cell_u), carried_cell(i, coarse, cell_u + behind)));\n"
+    "    level = max(level, max(carried_cell(i, coarse, cell_v), carried_cell(i, coarse, cell_v + behind)));\n"
+    "    level = max(level, max(carried_cell(i, coarse, across), carried_cell(i, coarse, across + behind)));\n"
     "  }\n"
-    "  ivec3 square = ivec3(floor(r));\n"
-    "  float gu = r[ua] - float(square[ua]), gv = r[va] - float(square[va]);\n"
-    "  ivec3 du = ivec3(0), dv = ivec3(0);\n"
-    "  du[ua] = 1;\n"
-    "  dv[va] = 1;\n"
-    /* The nine voxels go from `lowest`, three along each side of the square. Three in a row meet two
-       blocks, the middle one in the second when the row starts odd; the first and the third are at one
-       place in theirs. */
-    "  ivec3 lowest = square - du - dv;\n"
-    "  bool odd_u = (lowest[ua] & 1) == 1, odd_v = (lowest[va] & 1) == 1;\n"
-    "  int s00 = carried_shift(lowest), s10 = carried_shift(lowest + du);\n"
-    "  int s01 = carried_shift(lowest + dv), s11 = carried_shift(lowest + du + dv);\n"
+    "  return level;\n"
+    "}\n";
+/* The carried lights one by one. What a kind of face is lit by is worked out in its own function, for each light anew:
+   worked out before, it would be held for every kind (TERRAIN_FS_GROUND). */
+static const char *const TERRAIN_FS_CARRIED_EACH =
+    /* The carried lights' brightest level at the face, their colours gathered into `tint` and `most`. */
+    "float carried_light(inout vec3 tint, inout float most) {\n"
+    "  int coarse = coarse_of(v_block);\n"
+    /* The facet's own normal, toward the eye, which is at the origin. */
+    "  vec3 outward = cross(dFdx(v_seen), dFdy(v_seen));\n"
+    "  outward = normalize(faceforward(outward, v_seen, outward));\n"
     /* The voxels a face reads lie within three cell edges of the voxel in front along the axes
-       together, and the middle of that voxel within two voxels of the point. */
-    "  float margin = float(3 * edge) + 2.5;\n"
+       together, and the middle of that voxel within two voxels of the point; those natural ground reads, one along
+       each side and two up, are no farther. */
+    "  float margin = float(3 << coarse) + 2.5;\n"
+    /* Natural ground has a rule of its own, and the light any face can take is from no nearer the light than the
+       point by `nearer`. */
+    "  bool blends = coarse == 0 && (v_block & (INTERIOR | FACET_SURFACE)) == (INTERIOR | FACET_SURFACE);\n"
+    "  float nearer = blends ? 2.5 + 1.0 / 32.0 : margin;\n"
     "  float brightest = 0.0, run = 0.0;\n"
     /* The light's index, the same in every fragment, so a light's uniforms are read once for many;
        a run's end is the light before it of another colour, gathered at nothing where nothing lit. */
     "  for (int i = 0; i < carried_count.x; i++) {\n"
-    "    if (i > 0 && carried_colour[i] != carried_colour[i - 1]) {\n"
+    "    if (i > 0 && carried_colour[i].rgb != carried_colour[i - 1].rgb) {\n"
     "      carried_tint(tint, most, curve, run, carried_colour[i - 1].rgb);\n"
     "      run = 0.0;\n"
     "    }\n"
-    "    vec3 off = abs(p - carried_reach[i].xyz);\n"
-    "    if (off.x + off.y + off.z > carried_reach[i].w + margin) {\n"
+    "    vec3 p = v_seen / VOXEL_METRES + carried_eye.xyz;\n"
+    "    float away = dot(abs(p - carried_reach[i].xyz), vec3(1.0));\n"
+    "    if (away > carried_reach[i].w + margin) {\n"
     "      continue;\n"
     "    }\n"
-    "    ivec3 corner = carried_at[i].xyz;\n"
+    /* Nor one that can add nothing to what is gathered: a light's level falls by one a voxel at least. Natural ground
+       blends levels, each voxel by how near it is, so together they are nearer the light than the point by no more
+       than half a voxel along each side and one and a half up, and a hair for the way the point is looked at. Where
+       some of them are past the light's end, at 0 and not under it, none is lit by 3. */
+    "    float at_most = max(carried_colour[i].w + nearer - away, blends ? 3.0 : 0.0);\n"
+    "    if (at_most <= run || !carried_shows(tint, curve, at_most, carried_colour[i].rgb)) {\n"
+    "      continue;\n"
+    "    }\n"
     "    float level;\n"
-    "    if (coarse == 0) {\n"
-    "      ivec3 at = (lowest >> 1) - (corner >> 1);\n"
-    "      uint w00 = carried_block(i, at), w10 = carried_block(i, at + du);\n"
-    "      uint w01 = carried_block(i, at + dv), w11 = carried_block(i, at + du + dv);\n"
-    "      float m0 = carried_level(w00, s00), m1 = carried_level(odd_u ? w10 : w00, s10);\n"
-    "      float m2 = carried_level(w10, s00), m3 = carried_level(odd_v ? w01 : w00, s01);\n"
-    "      float m4 = carried_level(odd_v ? (odd_u ? w11 : w01) : (odd_u ? w10 : w00), s11);\n"
-    "      float m5 = carried_level(odd_v ? w11 : w10, s01), m6 = carried_level(w01, s00);\n"
-    "      float m7 = carried_level(odd_u ? w11 : w01, s10), m8 = carried_level(w11, s00);\n"
-    "      float c00 = max(max(m0, m1), max(m3, m4)), c10 = max(max(m1, m2), max(m4, m5));\n"
-    "      float c01 = max(max(m3, m4), max(m6, m7)), c11 = max(max(m4, m5), max(m7, m8));\n"
-    "      level = mix(mix(c00, c10, gu), mix(c01, c11, gu), gv);\n"
+    "    if ((v_block & SLANT) != 0u) {\n"
+    "      vec3 r = held_inside(p, v_block);\n"
+    "      level = slant_level(i, r, ivec3(floor(r)), uphill_of(v_block), v_face >> 3);\n"
+    "    } else if (blends) {\n"
+    "      level = ground_level(i, p, outward);\n"
+    "    } else if (coarse == 0) {\n"
+    /* An interior is lit from the layer of its own voxel, a face from the one in front. */
+    "      level = square_level(i, (v_block & INTERIOR) != 0u ? held_inside(p, v_block) : p + out_of_face());\n"
     "    } else {\n"
-    /* The cells pooled at the face's step that hold the voxels in front, and those behind them. */
-    "      ivec3 first = corner >> coarse;\n"
-    "      ivec3 cell = (front >> coarse) - first;\n"
-    "      ivec3 across = (beyond >> coarse) - first;\n"
-    "      ivec3 behind = ((front - normal) >> coarse) - first - cell;\n"
-    "      level = max(carried_cell(i, coarse, cell), carried_cell(i, coarse, cell + behind));\n"
-    "      if (cell != across) {\n"
-    "        ivec3 cell_u = cell, cell_v = cell;\n"
-    "        cell_u[ua] = across[ua];\n"
-    "        cell_v[va] = across[va];\n"
-    "        level = max(level, max(carried_cell(i, coarse, cell_u), carried_cell(i, coarse, cell_u + behind)));\n"
-    "        level = max(level, max(carried_cell(i, coarse, cell_v), carried_cell(i, coarse, cell_v + behind)));\n"
-    "        level = max(level, max(carried_cell(i, coarse, across), carried_cell(i, coarse, across + behind)));\n"
-    "      }\n"
+    "      level = coarse_level(i, p, coarse);\n"
     "    }\n"
     "    run = max(run, level);\n"
     "    brightest = max(brightest, level);\n"
     "  }\n"
     "  carried_tint(tint, most, curve, run, carried_colour[carried_count.x - 1].rgb);\n"
     "  return brightest;\n"
-    "}\n";
+    "}\n"
+    "#endif\n";
+/* What trim draws by in place of a face: its light, read as the mesh read the sky's and the lamps' for it, from
+   the voxel it is drawn from, the next ones the way it faces, the point's own and the one over that, of which a
+   shut one holds none, and its colour. */
+static const char *const TERRAIN_FS_TRIM =
+    "#ifdef TRIM\n"
+    "flat in vec3 v_normal;\n"
+    "flat in ivec3 v_home;\n"
+    "uniform vec4 trim_colours[" GLSL_VALUE(MORK_TRIM_COLOURS) "];\n"
+    "float carried_light(inout vec3 tint, inout float most) {\n"
+    "  vec3 off = abs(v_normal);\n"
+    "  ivec3 way = ivec3(sign(v_normal));\n"
+    "  ivec3 over = off.y >= max(off.x, off.z) ? ivec3(0, way.y, 0) : off.x >= off.z ? ivec3(way.x, 0, 0) : ivec3(0, 0, way.z);\n"
+    /* Beside an upright one, the voxel over it: what stands in a row is lit from there. */
+    "  ivec3 beside = over.y == 0 ? ivec3(0, 1, 0) : off.x >= off.z ? ivec3(way.x, 0, 0) : ivec3(0, 0, way.z);\n"
+    "  ivec3 here = ivec3(floor(v_seen / VOXEL_METRES + carried_eye.xyz + v_normal / 512.0));\n"
+    /* A slate laps over the next block's slant, whose voxel is shut: it is lit from over that, unless it is an
+       underside. */
+    "  ivec3 over_here = here + ivec3(0, -v_normal.y > 2.0 * max(off.x, off.z) ? 0 : 1, 0);\n"
+    "  float brightest = 0.0;\n"
+    "  for (int i = 0; i < carried_count.x; i++) {\n"
+    "    vec3 apart = abs(vec3(v_home) + 0.5 - carried_reach[i].xyz);\n"
+    /* A piece lies within 4 voxels of its home on each axis, and most by it. */
+    "    if (apart.x + apart.y + apart.z > carried_reach[i].w + 12.0) {\n"
+    "      continue;\n"
+    "    }\n"
+    "    ivec3 first = carried_at[i].xyz >> 1;\n"
+    "    float level = 0.0;\n"
+    "    for (int k = 0; k < 5; k++) {\n"
+    "      ivec3 at = k == 3 ? here : k == 4 ? over_here : v_home + (k == 0 ? ivec3(0) : k == 1 ? over : beside);\n"
+    "      level = max(level, carried_level(carried_block(i, (at >> 1) - first), carried_shift(at)));\n"
+    "    }\n"
+    "    carried_tint(tint, most, curve, level, carried_colour[i].rgb);\n"
+    "    brightest = max(brightest, level);\n"
+    "  }\n"
+    "  return brightest;\n"
+    "}\n"
+    /* A triangle has its own, so what the face's word says is not read. */
+    "vec3 normal_of(uint face) {\n"
+    "  return v_normal;\n"
+    "}\n"
+    /* Eight steps of tone, from 0.79 to 1.20. */
+    "vec3 trim_colour(uint block) {\n"
+    "  return trim_colours[block & 63u].rgb * (0.79 + 0.41 / 7.0 * float(block >> 6 & 7u));\n"
+    "}\n"
+    "#endif\n";
 
 /* The cracks of a damaged block, which darken its own colour, before light, hue and fog, so that a
    crack is dark by night and fades with the fog. The lines come from a texture made once
@@ -472,6 +947,9 @@ static const char *const TERRAIN_FS_CARRIED =
 static const char *const TERRAIN_FS_CRACKS =
     "#ifdef CRACKS\n"
     "in vec3 v_crack;\n"
+    "#ifdef TRIM\n"
+    "flat in uvec3 v_cracked;\n"
+    "#endif\n"
     "layout(std430, binding = " GLSL_VALUE(CRACKS_BINDING) ") readonly buffer Cracks { uint crack_grids[]; };\n"
     "uniform sampler2DArray crack_faces;\n"
     "uniform vec4 crack_colour;\n"
@@ -494,7 +972,14 @@ static const char *const TERRAIN_FS_CRACKS =
     /* `footprint` is the point's reach across a pixel. */
     "vec3 cracked(vec3 albedo, float footprint) {\n"
     "  uint grid = v_block >> 11 & 31u | (v_block >> 18 & 7u) << 5;\n"
+    "#ifdef TRIM\n"
+    /* Past its voxel's sides, where a slate laps over the next, the lines go back the way they came. */
+    "  uvec3 voxel = v_cracked;\n"
+    "  vec3 p = 1.0 - abs(1.0 - mod(v_crack, 2.0));\n"
+    "#else\n"
     "  uvec3 voxel = uvec3(v_crack);\n"
+    "  vec3 p = v_crack - vec3(voxel);\n"
+    "#endif\n"
     "  uvec3 local = voxel & 15u;\n"
     "  uint index = local.x + 16u * local.z + 256u * local.y;\n"
     "  uint stage = crack_grids[grid * GRID_WORDS + index / 16u] >> (index % 16u * 2u) & 3u;\n"
@@ -502,7 +987,7 @@ static const char *const TERRAIN_FS_CRACKS =
     "    return albedo;\n"
     "  }\n"
     "  vec4 look = crack_stages[stage - 1u];\n"
-    "  float away = crack_away(v_crack - vec3(voxel), voxel, stage);\n"
+    "  float away = crack_away(p, voxel, stage);\n"
     /* A line covers no more of a pixel wider than it than its width over the pixel's: without the
        cap a face far off or seen along itself comes near to half dark all over. */
     "  float pixel = max(footprint, 1e-6);\n"
@@ -512,6 +997,21 @@ static const char *const TERRAIN_FS_CRACKS =
     "#endif\n";
 
 static const char *const TERRAIN_FS_MAIN =
+    "#ifndef TRIM\n"
+    /* Applies panel dirt and tone variation before cracks and lighting; tone 0 leaves unfinished
+       blocks, slopes, ladders and natural facets untouched. */
+    "vec3 finished(vec3 colour, uint block) {\n"
+    "  uint tone = block >> 6 & 7u, dirt = block >> 9 & 3u;\n"
+    "  if (tone == 0u) {\n"
+    "    return colour;\n"
+    "  }\n"
+    "  vec4 soil = dirts[min(block & 63u, KINDS - 1u)];\n"
+    "  if (dirt != 0u) {\n"
+    "    colour = mix(colour, soil.rgb, 0.375 + 0.175 * float(dirt));\n"
+    "  }\n"
+    "  return colour * (1.0 + soil.a * (float(tone) - 4.0) / 3.0);\n"
+    "}\n"
+    "#endif\n"
     "void main() {\n"
     /* Before the discard: past one that a neighbouring pixel did not take, GLSL promises no derivative. */
     "#ifdef CRACKS\n"
@@ -526,33 +1026,50 @@ static const char *const TERRAIN_FS_MAIN =
     "  float sky_level = sky_lit(v_light.x);\n"
     "  vec3 tint = vec3(0.0);\n"
     "  float most = 0.0;\n"
-    "  float carried = carried_count.x > 0 ? carried_light(tint, most) : 0.0;\n"
+    "  float carried = 0.0;\n"
+    /* The dearest light last, as it is read only where it can add to the others. A carried light asks for them at each
+       pixel; with beams alone the sky's and the blocks' hues are taken where a beam reaches (`beam_at`). */
+    "  if (carried_count.x > 0) {\n"
+    "    carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"
+    "    carried_tint(tint, most, curve, v_light.y, vec3(1.0));\n"
+    "  }\n"
     "  if (beam_count.x > 0) {\n"
     "    vec3 p = v_seen / VOXEL_METRES + carried_eye.xyz;\n"
     "    vec3 normal = normal_of(v_face & FACE_BITS);\n"
-    /* An interior's walk ends at the point itself, with no nudge out of a face. */
-    "    if ((v_block & INTERIOR) != 0u) {\n"
+    /* A slant's slope is left along its own normal, and an interior's walk on the ground's slopes ends at the
+       point itself, with no nudge out of a face. */
+    "    if ((v_block & SLANT) != 0u) {\n"
+    "      normal = (vec3(0.0, 1.0, 0.0) - vec3(uphill_of(v_block))) * sqrt(0.5);\n"
+    "    } else if ((v_block & INTERIOR) != 0u && (v_block & FACET_SURFACE) == 0u) {\n"
     "      normal = vec3(0.0);\n"
     "    }\n"
-    "    carried = max(carried, beam_light(p, normal, coarse > 0, curve, tint, most));\n"
+    "    carried = beam_light(p, normal, coarse > 0, curve, vec2(sky_level, v_light.y), sky_light.rgb, tint, most);\n"
+    "  }\n"
+    "  if (carried_count.x > 0) {\n"
+    "    carried = max(carried, carried_light(tint, most));\n"
     "  }\n"
     "  float level = max(max(sky_level, v_light.y), carried);\n"
     "  float bright = brightness(curve, level);\n"
     "  float open = mix(curve.y, 1.0, v_light.z / OPEN);\n"
     "  float face = faces[(v_face & FACE_BITS) >> 2][v_face & 3u];\n"
-    /* An interior's share is the vertex stage's, from its triangle's own normal, in the bits above
-       the facing. */
-    "  if ((v_block & INTERIOR) != 0u) {\n"
+    /* A slant's slope faces up and downhill alike. Another interior's share is the vertex stage's, from its
+       triangle's own normal, in the bits above the facing. */
+    "  if ((v_block & SLANT) != 0u) {\n"
+    "    uint down = 4u - (v_block >> 21 & 4u) | v_block >> 24 & 1u;\n"
+    "    face = 0.5 * (faces[0].w + faces[down >> 2][down & 3u]);\n"
+    "  } else if ((v_block & INTERIOR) != 0u) {\n"
     "    face = uintBitsToFloat(v_face & ~FACE_BITS);\n"
     "  }\n"
-    "  vec3 albedo = colours[min(v_block & 2047u, KINDS - 1u)].rgb;\n"
+    "#ifdef TRIM\n"
+    "  vec3 albedo = trim_colour(v_block);\n"
+    "#else\n"
+    "  vec3 albedo = finished(colours[min(v_block & 63u, KINDS - 1u)].rgb, v_block);\n"
+    "#endif\n"
     "#ifdef CRACKS\n"
     "  albedo = cracked(albedo, footprint);\n"
     "#endif\n"
     "  vec3 lit = lit_surface(albedo, bright, open, face);\n"
     "  if (carried > 0.0) {\n"
-    "    carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"
-    "    carried_tint(tint, most, curve, v_light.y, vec3(1.0));\n"
     "    lit = lit_hue(lit, tint / most);\n"
     "  } else if (v_light.y < sky_level) {\n"
     "    vec3 hue = sky_light.rgb;\n"
@@ -561,7 +1078,27 @@ static const char *const TERRAIN_FS_MAIN =
     "    }\n"
     "    lit = lit_hue(lit, hue);\n"
     "  }\n"
-    "  frag = vec4(fade(curve, fog, lit_checked(lit, v_seen, (v_block & INTERIOR) != 0u ? CHECK_SLOPE : coarse > 0 ? CHECK_COARSE : CHECK_FINE), level, v_light.x, length(v_seen)), 1.0);\n"
+    "  float mark = coarse > 0 ? CHECK_COARSE : CHECK_FINE;\n"
+    "  if ((v_block & INTERIOR) != 0u) {\n"
+    "    mark = (v_block & SLANT) != 0u ? CHECK_SLANT + 2.0 * float(v_block >> 23 & 3u) : CHECK_SLOPE;\n"
+    "  }\n"
+    "#ifdef TRIM\n"
+    "  mark = CHECK_TRIM;\n"
+    "#endif\n"
+    "  frag = vec4(fade(curve, fog, lit_checked(lit, v_seen, mark), level, v_light.x, length(v_seen)), 1.0);\n"
+    "#ifdef CHECK_LIGHT\n"
+    "  bool ground = mark == CHECK_SLOPE && (v_block & FACET_SURFACE) != 0u;\n"
+    "  vec3 outward = cross(dFdx(v_seen), dFdy(v_seen));\n"
+    "  bool leans = normalize(faceforward(outward, v_seen, outward)).y <= -1.0 / 64.0;\n"
+    "  check_part.w = ground ? 1.0 + float(v_block & 63u) + (leans ? CHECK_LEANS : 0.0) : 0.0;\n"
+    "#endif\n"
+    /* The way it faces, which it is walked to along, as MorkLightSample says. */
+    "#ifdef TRIM\n"
+    "#ifdef CHECK_LIGHT\n"
+    "  check_part.xy = floor((v_normal.xz + 1.0) * CHECK_FACING + 0.5) * vec2(1.0, 2.0);\n"
+    "  check_part.y += v_normal.y < 0.0 ? 1.0 : 0.0;\n"
+    "#endif\n"
+    "#endif\n"
     "}\n";
 
 /* The vertex stage's uniforms: the camera, its chunk apart from its offset in it. */
@@ -572,7 +1109,7 @@ typedef struct TerrainPlacement {
 } TerrainPlacement;
 
 /* Room for a stage's source, joined at init (`versioned`, `carried_shader`). */
-constexpr size_t TERRAIN_SOURCE_CAPACITY = 32768;
+constexpr size_t TERRAIN_SOURCE_CAPACITY = 40960;
 
 /* `first`, `second` and `third` as one, written into `out`, `capacity` bytes long. Null, after saying
    why on stderr, when they do not fit. */
@@ -591,6 +1128,8 @@ typedef enum TerrainPipeline {
     PIPELINE_PLAIN,
     PIPELINE_CRACKED,
     PIPELINE_LADDERS,
+    PIPELINE_TRIM,
+    PIPELINE_CRACKED_TRIM,
 } TerrainPipeline;
 
 /* `source` after the version line and `pipeline`'s definitions (`joined`). */
@@ -600,6 +1139,8 @@ static const char *versioned(char *out, size_t capacity, const char *source, Ter
         [PIPELINE_PLAIN] = "",
         [PIPELINE_CRACKED] = "#define CRACKS\n",
         [PIPELINE_LADDERS] = "#define LADDERS\n#define CRACKS\n",
+        [PIPELINE_TRIM] = "#define TRIM\n",
+        [PIPELINE_CRACKED_TRIM] = "#define TRIM\n#define CRACKS\n",
     };
     return joined(out, capacity, "#version 430\n", definitions[pipeline], source);
 }
@@ -608,7 +1149,15 @@ static const char *versioned(char *out, size_t capacity, const char *source, Ter
    assembled, can discard. */
 static sg_pipeline make_pipeline(LightCheckShading check, TerrainPipeline pipeline, ShaderDiscards *discards)
 {
-    bool cracks = pipeline != PIPELINE_PLAIN;
+    bool trim = pipeline == PIPELINE_TRIM || pipeline == PIPELINE_CRACKED_TRIM;
+    bool cracks = pipeline != PIPELINE_PLAIN && pipeline != PIPELINE_TRIM;
+    static const char *const names[][2] = {
+        [PIPELINE_PLAIN] = { "terrain shader", "terrain pipeline" },
+        [PIPELINE_CRACKED] = { "terrain cracked shader", "terrain cracked pipeline" },
+        [PIPELINE_LADDERS] = { "terrain ladders shader", "terrain ladders pipeline" },
+        [PIPELINE_TRIM] = { "terrain trim shader", "terrain trim pipeline" },
+        [PIPELINE_CRACKED_TRIM] = { "terrain cracked trim shader", "terrain cracked trim pipeline" },
+    };
     *discards = SHADER_DISCARDS_UNKNOWN;
     static char vertex[TERRAIN_SOURCE_CAPACITY];
     static char version[TERRAIN_SOURCE_CAPACITY];
@@ -616,13 +1165,22 @@ static sg_pipeline make_pipeline(LightCheckShading check, TerrainPipeline pipeli
     static char fragment[TERRAIN_SOURCE_CAPACITY];
     static char after[TERRAIN_SOURCE_CAPACITY];
     static char vertex_body[TERRAIN_SOURCE_CAPACITY];
-    const char *vertex_stage = joined(vertex_body, sizeof vertex_body, TERRAIN_VS, TERRAIN_VS_MAIN, "");
+    const char *vertex_stage = 
+        joined(vertex_body, sizeof vertex_body, TERRAIN_VS, trim ? "" : TERRAIN_VS_FACET, trim ? TERRAIN_VS_TRIM : TERRAIN_VS_MAIN);
     const char *vertex_source =
         vertex_stage == nullptr ? nullptr : versioned(vertex, sizeof vertex, vertex_stage, pipeline);
     const char *head_source = versioned(version, sizeof version, TERRAIN_FS_HEAD, pipeline);
     const char *checked = head_source == nullptr ? nullptr : light_check_head(head, sizeof head, head_source, check);
     static char body[TERRAIN_SOURCE_CAPACITY];
-    const char *stage = joined(body, sizeof body, TERRAIN_FS_CARRIED, TERRAIN_FS_CRACKS, TERRAIN_FS_MAIN);
+    static char lights[TERRAIN_SOURCE_CAPACITY];
+    static char rules[TERRAIN_SOURCE_CAPACITY];
+    const char *ruled = joined(rules, sizeof rules, TERRAIN_FS_LOOK, TERRAIN_FS_SLANT, TERRAIN_FS_LAYERS);
+    const char *lit =
+        ruled == nullptr ? nullptr : joined(lights, sizeof lights, ruled, TERRAIN_FS_GROUND, TERRAIN_FS_CARRIED);
+    static char paints[TERRAIN_SOURCE_CAPACITY];
+    const char *painted =
+        lit == nullptr ? nullptr : joined(paints, sizeof paints, lit, TERRAIN_FS_CARRIED_EACH, TERRAIN_FS_CRACKS);
+    const char *stage = painted == nullptr ? nullptr : joined(body, sizeof body, painted, TERRAIN_FS_TRIM, TERRAIN_FS_MAIN);
     const char *beamed = stage == nullptr ? nullptr : beams_shader(after, sizeof after, false, stage);
     const char *source =
         checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
@@ -649,7 +1207,6 @@ static sg_pipeline make_pipeline(LightCheckShading check, TerrainPipeline pipeli
                 [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "fog" },
                 [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "curve" },
                 [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = 2, .glsl_name = "faces" },
-                [3] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_BLOCK_KINDS, .glsl_name = "colours" },
             },
         },
         .uniform_blocks[2] = {
@@ -681,9 +1238,7 @@ static sg_pipeline make_pipeline(LightCheckShading check, TerrainPipeline pipeli
                 .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = BEAMS_BINDING,
             },
         },
-        .label = pipeline == PIPELINE_LADDERS ? "terrain ladders shader"
-                 : cracks                     ? "terrain cracked shader"
-                                              : "terrain shader",
+        .label = names[pipeline][0],
     };
     if (cracks) {
         description.uniform_blocks[CRACKS_UNIFORMS] = (sg_shader_uniform_block){
@@ -714,6 +1269,24 @@ static sg_pipeline make_pipeline(LightCheckShading check, TerrainPipeline pipeli
             .glsl_name = "crack_faces",
         };
     }
+    if (trim) {
+        description.uniform_blocks[PAINT_UNIFORMS] = (sg_shader_uniform_block){
+            .stage = SG_SHADERSTAGE_FRAGMENT,
+            .size = sizeof(TerrainTrim),
+            .glsl_uniforms = {
+                [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_TRIM_COLOURS, .glsl_name = "trim_colours" },
+            },
+        };
+    } else {
+        description.uniform_blocks[PAINT_UNIFORMS] = (sg_shader_uniform_block){
+            .stage = SG_SHADERSTAGE_FRAGMENT,
+            .size = sizeof(TerrainPaint),
+            .glsl_uniforms = {
+                [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_BLOCK_KINDS, .glsl_name = "colours" },
+                [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_BLOCK_KINDS, .glsl_name = "dirts" },
+            },
+        };
+    }
     sg_shader shader = sg_make_shader(&description);
     /* Strictly nearer: drawn after the actors, the terrain leaves them in front where the two lie at
        one depth, and its own faces never overlap at one. In a check run the third attachment holds
@@ -724,19 +1297,14 @@ static sg_pipeline make_pipeline(LightCheckShading check, TerrainPipeline pipeli
         .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
         .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS, .write_enabled = true },
         .sample_count = 1,
-        .primitive_type = SG_PRIMITIVETYPE_TRIANGLE_STRIP,
+        .primitive_type = trim ? SG_PRIMITIVETYPE_TRIANGLES : SG_PRIMITIVETYPE_TRIANGLE_STRIP,
         .cull_mode = SG_CULLMODE_BACK,
         .face_winding = SG_FACEWINDING_CCW,
-        .label = pipeline == PIPELINE_LADDERS ? "terrain ladders pipeline"
-                 : cracks                     ? "terrain cracked pipeline"
-                                              : "terrain pipeline",
+        .label = names[pipeline][1],
     };
     if (check.on) {
         pip.colors[1].pixel_format = LIGHT_CHECK_FORMAT;
-        pip.colors[2] = (sg_color_target_state){
-            .pixel_format = LIGHT_CHECK_PART_FORMAT,
-            .write_mask = SG_COLORMASK_NONE,
-        };
+        pip.colors[2].pixel_format = LIGHT_CHECK_PART_FORMAT;
     }
     return sg_make_pipeline(&pip);
 }
@@ -761,25 +1329,46 @@ static sg_buffer make_staging(size_t bytes, const char *label)
     });
 }
 
-static TerrainLight light_of(const MorkViewSettings *view, const MorkContent *content)
+static TerrainLight light_of(const MorkViewSettings *view)
 {
     TerrainLight light = {
         .curve = light_curve(view, view->light_occluded),
     };
     memcpy(light.faces, view->light_faces, sizeof view->light_faces);
-    /* In linear terms, once, as the fragment stage lights them. */
+    return light;
+}
+
+/* The blocks' colours in linear terms, converted once, as the fragment stage lights them. */
+static TerrainPaint paint_of(const MorkContent *content)
+{
+    TerrainPaint paint = {};
     for (size_t kind = 0; kind < MORK_BLOCK_KINDS; kind++) {
         for (size_t channel = 0; channel < 3; channel++) {
-            light.colours[kind][channel] = linear(content->block_colours[kind][channel]);
+            paint.colours[kind][channel] = linear(content->block_colours[kind][channel]);
+            paint.dirts[kind][channel] = linear((float)content->blocks.finish[kind].dirt_colour[channel] / 255.0f);
         }
-        light.colours[kind][3] = content->block_colours[kind][3];
+        paint.colours[kind][3] = content->block_colours[kind][3];
+        paint.dirts[kind][3] = (float)content->blocks.finish[kind].tone_percent / 100.0f;
     }
-    return light;
+    return paint;
+}
+
+static TerrainTrim trim_of(const MorkContent *content)
+{
+    TerrainTrim trim = {};
+    for (size_t colour = 0; colour < MORK_TRIM_COLOURS; colour++) {
+        for (size_t channel = 0; channel < 3; channel++) {
+            trim.colours[colour][channel] = linear(content->trim_colours[colour][channel]);
+        }
+    }
+    return trim;
 }
 
 void terrain_recolour(TerrainRenderer *renderer, const MorkViewSettings *view, const MorkContent *content)
 {
-    renderer->light = light_of(view, content);
+    renderer->light = light_of(view);
+    renderer->paint = paint_of(content);
+    renderer->trim = trim_of(content);
 }
 
 uint32_t terrain_most_pages(void)
@@ -820,7 +1409,8 @@ static TerrainCracks cracks_of(const MorkCrackLook *look)
 static void drop_store(TerrainRenderer *renderer)
 {
     sg_view *views[] = { &renderer->quads_view,         &renderer->headers_view,      &renderer->drawn_view,
-                         &renderer->cracked_drawn_view, &renderer->ladder_drawn_view, &renderer->crack_grids_view };
+                         &renderer->cracked_drawn_view, &renderer->ladder_drawn_view, &renderer->trim_drawn_view,
+                         &renderer->cracked_trim_drawn_view, &renderer->crack_grids_view };
     for (size_t i = 0; i < sizeof views / sizeof *views; i++) {
         sg_destroy_view(*views[i]);
         *views[i] = (sg_view){};
@@ -831,12 +1421,16 @@ static void drop_store(TerrainRenderer *renderer)
         &renderer->drawn,
         &renderer->cracked_drawn,
         &renderer->ladder_drawn,
+        &renderer->trim_drawn,
+        &renderer->cracked_trim_drawn,
         &renderer->crack_grids,
         &renderer->quads_staging,
         &renderer->headers_staging,
         &renderer->drawn_staging,
         &renderer->cracked_drawn_staging,
         &renderer->ladder_drawn_staging,
+        &renderer->trim_drawn_staging,
+        &renderer->cracked_trim_drawn_staging,
         &renderer->crack_grids_staging,
     };
     for (size_t i = 0; i < sizeof buffers / sizeof *buffers; i++) {
@@ -877,12 +1471,16 @@ static bool make_store(TerrainRenderer *renderer, const MorkSessionSpec *session
     renderer->headers = make_storage(header_bytes, "terrain page headers");
     renderer->drawn = make_storage(drawn_bytes, "terrain drawn runs");
     renderer->ladder_drawn = make_storage(drawn_bytes, "terrain drawn ladder runs");
+    renderer->trim_drawn = make_storage(drawn_bytes, "terrain drawn trim runs");
+    renderer->cracked_trim_drawn = make_storage(drawn_bytes, "terrain drawn cracked trim runs");
     renderer->cracked_drawn = make_storage(drawn_bytes, "terrain drawn cracked runs");
     renderer->crack_grids = make_storage(GRIDS_BYTES, "terrain crack grids");
     renderer->quads_staging = make_staging(quad_bytes, "terrain quads staging");
     renderer->headers_staging = make_staging(header_bytes, "terrain page headers staging");
     renderer->drawn_staging = make_staging(drawn_bytes, "terrain drawn runs staging");
     renderer->ladder_drawn_staging = make_staging(drawn_bytes, "terrain drawn ladder runs staging");
+    renderer->trim_drawn_staging = make_staging(drawn_bytes, "terrain drawn trim runs staging");
+    renderer->cracked_trim_drawn_staging = make_staging(drawn_bytes, "terrain drawn cracked trim runs staging");
     renderer->cracked_drawn_staging = make_staging(drawn_bytes, "terrain drawn cracked runs staging");
     renderer->crack_grids_staging = make_staging(GRIDS_BYTES, "terrain crack grids staging");
     /* A buffer just made holds nothing told: the next upload copies every grid, the empty one too. */
@@ -891,6 +1489,9 @@ static bool make_store(TerrainRenderer *renderer, const MorkSessionSpec *session
     renderer->headers_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->headers });
     renderer->drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->drawn });
     renderer->ladder_drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->ladder_drawn });
+    renderer->trim_drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->trim_drawn });
+    renderer->cracked_trim_drawn_view =
+        sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->cracked_trim_drawn });
     renderer->cracked_drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->cracked_drawn });
     renderer->crack_grids_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->crack_grids });
     if (gpu_ran_out()) {
@@ -904,12 +1505,16 @@ static bool make_store(TerrainRenderer *renderer, const MorkSessionSpec *session
         renderer->drawn,
         renderer->cracked_drawn,
         renderer->ladder_drawn,
+        renderer->trim_drawn,
+        renderer->cracked_trim_drawn,
         renderer->crack_grids,
         renderer->quads_staging,
         renderer->headers_staging,
         renderer->drawn_staging,
         renderer->cracked_drawn_staging,
         renderer->ladder_drawn_staging,
+        renderer->trim_drawn_staging,
+        renderer->cracked_trim_drawn_staging,
         renderer->crack_grids_staging,
     };
     for (size_t i = 0; i < sizeof buffers / sizeof *buffers; i++) {
@@ -977,21 +1582,28 @@ bool terrain_init(TerrainRenderer *renderer, const MorkViewSettings *view, const
                   const MorkCrackLook *cracks, LightCheckShading check)
 {
     memset(renderer, 0, sizeof *renderer);
-    renderer->light = light_of(view, content);
+    renderer->light = light_of(view);
+    renderer->paint = paint_of(content);
+    renderer->trim = trim_of(content);
     renderer->crack_look = cracks_of(cracks);
-    ShaderDiscards discards, cracked_discards, ladders_discard;
+    ShaderDiscards discards, cracked_discards, ladders_discard, trim_discards, cracked_trim_discards;
     renderer->pipeline = make_pipeline(check, PIPELINE_PLAIN, &discards);
     renderer->cracked_pipeline = make_pipeline(check, PIPELINE_CRACKED, &cracked_discards);
     renderer->ladder_pipeline = make_pipeline(check, PIPELINE_LADDERS, &ladders_discard);
+    renderer->trim_pipeline = make_pipeline(check, PIPELINE_TRIM, &trim_discards);
+    renderer->cracked_trim_pipeline = make_pipeline(check, PIPELINE_CRACKED_TRIM, &cracked_trim_discards);
     if (sg_query_pipeline_state(renderer->pipeline) != SG_RESOURCESTATE_VALID
         || sg_query_pipeline_state(renderer->cracked_pipeline) != SG_RESOURCESTATE_VALID
-        || sg_query_pipeline_state(renderer->ladder_pipeline) != SG_RESOURCESTATE_VALID) {
+        || sg_query_pipeline_state(renderer->ladder_pipeline) != SG_RESOURCESTATE_VALID
+        || sg_query_pipeline_state(renderer->trim_pipeline) != SG_RESOURCESTATE_VALID
+        || sg_query_pipeline_state(renderer->cracked_trim_pipeline) != SG_RESOURCESTATE_VALID) {
         fprintf(stderr, "terrain: the GPU refused a pipeline\n");
         return false;
     }
     /* What the split is for: only the ladders' pipeline cuts its faces with a discard, which costs
        every fragment a pipeline draws (the comment above TERRAIN_VS). */
-    if (discards != SHADER_DISCARDS_NEVER || cracked_discards != SHADER_DISCARDS_NEVER) {
+    if (discards != SHADER_DISCARDS_NEVER || cracked_discards != SHADER_DISCARDS_NEVER
+        || trim_discards != SHADER_DISCARDS_NEVER || cracked_trim_discards != SHADER_DISCARDS_NEVER) {
         fprintf(stderr, "terrain: the terrain's fragment stage may discard\n");
         return false;
     }
@@ -1153,6 +1765,10 @@ void terrain_cull(TerrainRenderer *renderer, const Camera *camera, float aspect)
                 renderer->cull.cracked_count);
     upload_runs(renderer->ladder_drawn_staging, renderer->ladder_drawn, renderer->cull.ladder_runs,
                 renderer->cull.ladder_count);
+    upload_runs(renderer->trim_drawn_staging, renderer->trim_drawn, renderer->cull.trim_runs,
+                renderer->cull.trim_count);
+    upload_runs(renderer->cracked_trim_drawn_staging, renderer->cracked_trim_drawn, renderer->cull.cracked_trim_runs,
+                renderer->cull.cracked_trim_count);
 }
 
 static uint32_t fewer(uint32_t a, uint32_t b)
@@ -1205,18 +1821,23 @@ TerrainCracked terrain_draw(const TerrainRenderer *renderer, const Camera *camer
         .eye_offset = { camera->eye.offset[0], camera->eye.offset[1], camera->eye.offset[2] },
     };
     camera_view_projection(camera, aspect, placement.view_proj);
-    /* The chunks with cracks first: a cracked wall is mostly near, and hides what lies behind it
-       before that is shaded. The ladders after the rest, so that their cut fragments are shaded only
-       where nothing nearer hides them. */
+    /* The trim first: a slate or a board covers the block it hangs on, whose face behind it a beam's
+       walk would else light for nothing. Of the trim and of the blocks, the chunks with cracks first:
+       a cracked wall is mostly near, and hides what lies behind it before that is shaded. The ladders
+       last, so that their cut fragments are shaded only where nothing nearer hides them. */
     const struct {
         sg_pipeline pipeline;
         sg_view drawn;
         uint32_t runs;
         bool cracks;
+        bool trim;
     } passes[] = {
-        { renderer->cracked_pipeline, renderer->cracked_drawn_view, renderer->cull.cracked_count, true },
-        { renderer->pipeline, renderer->drawn_view, renderer->cull.drawn_count, false },
-        { renderer->ladder_pipeline, renderer->ladder_drawn_view, renderer->cull.ladder_count, true },
+        { renderer->cracked_trim_pipeline, renderer->cracked_trim_drawn_view, renderer->cull.cracked_trim_count, true,
+          true },
+        { renderer->trim_pipeline, renderer->trim_drawn_view, renderer->cull.trim_count, false, true },
+        { renderer->cracked_pipeline, renderer->cracked_drawn_view, renderer->cull.cracked_count, true, false },
+        { renderer->pipeline, renderer->drawn_view, renderer->cull.drawn_count, false, false },
+        { renderer->ladder_pipeline, renderer->ladder_drawn_view, renderer->cull.ladder_count, true, false },
     };
     for (size_t pass = 0; pass < sizeof passes / sizeof *passes; pass++) {
         if (passes[pass].runs == 0) {
@@ -1241,10 +1862,11 @@ TerrainCracked terrain_draw(const TerrainRenderer *renderer, const Camera *camer
         if (passes[pass].cracks) {
             sg_apply_uniforms(CRACKS_UNIFORMS, &SG_RANGE(renderer->crack_look));
         }
-        sg_draw(0, QUAD_VERTICES, (int)(passes[pass].runs * MORK_RUN_QUADS));
+        sg_apply_uniforms(PAINT_UNIFORMS, passes[pass].trim ? &SG_RANGE(renderer->trim) : &SG_RANGE(renderer->paint));
+        sg_draw(0, passes[pass].trim ? TRIM_VERTICES : QUAD_VERTICES, (int)(passes[pass].runs * MORK_RUN_QUADS));
     }
-    if (renderer->cull.cracked_count > 0) {
-        drawn.runs = renderer->cull.cracked_count;
+    drawn.runs = renderer->cull.cracked_count + renderer->cull.cracked_trim_count;
+    if (drawn.runs > 0) {
         drawn.chunks = renderer->cull.cracked_listed;
     }
     return drawn;

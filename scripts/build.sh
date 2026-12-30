@@ -41,10 +41,10 @@ ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_mod
 # What unit-test tests of the windowed client, compiled once and linked into both; the headless
 # client also lists those of them it runs. The camera's view is apart from its placing (camera.c),
 # which calls the core, so the terrain's cull is tested without the core library.
-unit_tested_sources="platform budget display_line visit visit_log admission kit_keys panels figures mouse press_hold walk dig camera_view sky block_mark terrain_cull actors_cull actors_render actors_scene beam_exposure settle shader_discards gpu_errors gl_needs crack_pattern"
+unit_tested_sources="platform budget display_line visit visit_log admission kit_keys panels figures mouse press_hold walk stretches squares_watch dig camera_view sky block_mark terrain_cull actors_cull actors_render actors_scene beam_exposure settle shader_discards gpu_errors gl_needs crack_pattern plants_scene plants_render"
 # The client's tests that need no display and no server (unit_test.h): the runner and each subject's
 # checks, linked with the sources they test.
-unit_sources="unit_test_main display_line_test visit_log_test admission_test kit_keys_test panels_test figures_test mouse_test press_hold_test walk_test dig_test sent_input terrain_cull_test actors_cull_test actors_scene_test beam_exposure_test settle_test shader_discards_test budget_test sky_test block_mark_test gpu_errors_test gl_needs_test visit_test crack_pattern_test"
+unit_sources="unit_test_main display_line_test visit_log_test admission_test kit_keys_test panels_test figures_test mouse_test press_hold_test walk_test stretches_test squares_watch_test dig_test sent_input terrain_cull_test actors_cull_test actors_scene_test beam_exposure_test settle_test shader_discards_test budget_test sky_test block_mark_test gpu_errors_test gl_needs_test visit_test crack_pattern_test plants_scene_test"
 # The checks every test binary counts (test_check.h), ui-test's and unit-test's.
 check_sources="test_check"
 build_window=yes
@@ -115,7 +115,8 @@ build_lock_take build
 # identity is sampled once, here: the build id the core announces and the identity files it leaves
 # are both this one.
 built_from=$(harness stamp identity)
-# The build announces the name of the identity it records as its build id (core/build.rs).
+# What the build ships announces the name of the identity it records as its build id: the server and
+# the client's library each read MORK_BUILD_ID for themselves (core/src/identity/build_id.rs).
 build_id=$(printf '%s\n' "$built_from" | harness stamp part - name)
 # A build that fails part way leaves no identity to be mistaken for the one before it, and one
 # without --bundle leaves no world-test identity, so a world-test left from an earlier build fails
@@ -160,7 +161,7 @@ rm -f "$(client_identity "$variant")" "$(server_identity "$variant")" "$(world_i
 )
 
 dir=$(variant_dir "$variant")
-mkdir -p "$dir/obj"
+mkdir -p "$dir"
 # The files at the top of the variant's folder are this build's alone: one an earlier build made and
 # this one no longer does would otherwise ship in a bundle (bundle.sh) under this build's identity.
 find "$dir" -maxdepth 1 -type f -exec rm -f {} +
@@ -179,37 +180,55 @@ imgui_defines="-DIMGUI_DISABLE_DEMO_WINDOWS -DIMGUI_DISABLE_DEFAULT_ALLOCATORS -
 # The client's one font, which every binary that draws text carries: Dear ImGui reads it in place.
 font=$(dep_dir intel-one-mono)/fonts/intel-one-mono-ttf
 font_source=$("$here/scripts/embed.sh" "$font/IntelOneMono-Regular.ttf" ui_font_ttf)
+# Procedural tree and rock meshes embedded in both unit-test and client-window.
+plants_meshes=$("$here/scripts/plants.sh")
+plants_source=$("$here/scripts/embed.sh" "$plants_meshes" plants_meshes_bin)
+# shellcheck disable=SC2086 # the command is words
+plants_object=$("$here/scripts/vendor.sh" "$variant" plants "$(cksum < "$plants_meshes")" \
+    "$cc -std=c23 -w $opt" "$plants_source")
 luau_config=$here/client/vendor/luau_config.h
+# Each in an assignment of its own: one that holds several takes the last one's status alone, and a build
+# would go on without the objects of another that failed.
 # shellcheck disable=SC2086 # the sources are paths without spaces, the commands are words
-vendor_objects="$("$here/scripts/vendor.sh" "$variant" luau "$(dep_identity luau) $(cksum < "$luau_config")" \
+luau_objects=$("$here/scripts/vendor.sh" "$variant" luau "$(dep_identity luau) $(cksum < "$luau_config")" \
     "$cxx -std=c++17 -w $opt $vendor_sanitize -include $luau_config $luau_includes" $luau_sources)
-$("$here/scripts/vendor.sh" "$variant" imgui "$(dep_identity dcimgui)" \
+# shellcheck disable=SC2086 # the commands are words
+imgui_objects=$("$here/scripts/vendor.sh" "$variant" imgui "$(dep_identity dcimgui)" \
     "$cxx -std=c++17 -w $opt $vendor_sanitize $imgui_defines" \
     "$dcimgui"/src/imgui.cpp "$dcimgui"/src/imgui_draw.cpp "$dcimgui"/src/imgui_tables.cpp \
     "$dcimgui"/src/imgui_widgets.cpp "$dcimgui"/src/imgui_demo.cpp "$dcimgui"/src/cimgui.cpp)
-$("$here/scripts/vendor.sh" "$variant" tlsf "$(dep_identity tlsf)" "$cc -std=gnu17 -w $opt" "$tlsf"/tlsf.c)
-$("$here/scripts/vendor.sh" "$variant" font "$(dep_identity intel-one-mono)" "$cc -std=c23 -w $opt" "$font_source")"
+tlsf_objects=$("$here/scripts/vendor.sh" "$variant" tlsf "$(dep_identity tlsf)" "$cc -std=gnu17 -w $opt" "$tlsf"/tlsf.c)
+font_object=$("$here/scripts/vendor.sh" "$variant" font "$(dep_identity intel-one-mono)" "$cc -std=c23 -w $opt" "$font_source")
+vendor_objects="$luau_objects $imgui_objects $tlsf_objects $font_object"
 # Its licence asks to travel with it: beside the binaries that carry it.
 cp "$font/OFL.txt" "$dir/IntelOneMono-OFL.txt"
 # Third-party headers are system headers to the strict warnings.
 ui_includes="-isystem $luau/VM/include -isystem $luau/Compiler/include -isystem $dcimgui/src -isystem $tlsf"
 
-# compile <source> <object name> <flags...>: first-party code, held to the strict warnings.
-compile() {
-    src=$1 name=$2
+# The client's own C sources are queued here and then compiled together (objects.sh): several at
+# once, and only those whose inputs changed. A source that two sets of flags compile has an object
+# in each set's folder, obj/<set>/, which is what each program links.
+jobs=""
+# queue <set> <source> <flags...>: a compile of the source into the set.
+queue() {
+    local set=$1 source=$2 name=${2##*/}
     shift 2
-    # shellcheck disable=SC2086
-    $cc -std=c23 -Wall -Wextra -Wpedantic -Werror $cflags "$@" -I"$include_dir" -I"$here/client/src" \
-        -c "$src" -o "$dir/obj/$name.o"
+    jobs+="$dir/obj/$set/${name%.c}.o $source $cc $*"$'\n'
 }
+# compile <set> <names> <flags...>: first-party code, held to the strict warnings.
+compile() {
+    local set=$1 names=$2 name
+    shift 2
+    for name in $names; do
+        # shellcheck disable=SC2086 # the flags are words
+        queue "$set" "$here/client/src/$name.c" -std=c23 -Wall -Wextra -Wpedantic -Werror $cflags "$@" \
+            -I"$include_dir" -I"$here/client/src"
+    done
+}
+# objects <set> <names...>: prints the object paths.
+objects() { local set=$1 name; shift; for name in "$@"; do printf '%s ' "$dir/obj/$set/$name.o"; done; }
 
-# objects <names...>: prints the object paths.
-objects() { for name in "$@"; do printf '%s ' "$dir/obj/$name.o"; done; }
-
-for name in $headless_sources; do compile "$here/client/src/$name.c" "$name"; done
-# shellcheck disable=SC2046,SC2086
-$cc $cflags -o "$dir/client$exe_suffix" $(objects $headless_sources) "$target_dir/libmork_capi.a" $ldflags
-built="$dir/client$exe_suffix"
+compile headless "$headless_sources"
 
 # The headless client again, against a copy of the header that carries another digest, linked with
 # the same core: `harness run client-test` shows that it stops before the core writes anything.
@@ -222,52 +241,64 @@ if cmp -s "$include_dir/mork_core.h" "$other_include/mork_core.h"; then
     echo "build: the header's copy for the other digest carries the same one" >&2
     exit 1
 fi
-for name in $headless_sources; do compile "$here/client/src/$name.c" "other-digest-$name" -I"$other_include"; done
-# shellcheck disable=SC2046,SC2086
-$cc $cflags -o "$(other_digest_client_binary "$variant")" $(objects $(printf 'other-digest-%s ' $headless_sources)) \
-    "$target_dir/libmork_capi.a" $ldflags
-built="$built, $(other_digest_client_binary "$variant")"
+compile other-digest "$headless_sources" -I"$other_include"
 
-for name in $check_sources; do compile "$here/client/src/$name.c" "$name"; done
-
+compile check "$check_sources"
 # The renderer and its test name sokol's types, whose calls the test stands in for.
 # visit_test reads the screen an ended visit is shown; ui_view_model is also ui_sources', which the window links.
-for name in $unit_tested_sources $unit_sources ui_view_model; do compile "$here/client/src/$name.c" "$name" -isystem "$sokol"; done
-# shellcheck disable=SC2046,SC2086
-$cc $cflags -o "$dir/unit-test$exe_suffix" $(objects $unit_sources $check_sources $unit_tested_sources ui_view_model) $ldflags
-built="$built, $dir/unit-test$exe_suffix"
-
-# shellcheck disable=SC2086
-for name in $ui_sources ui_test_main; do compile "$here/client/src/$name.c" "$name" $ui_includes; done
-# Linked as C++, which Luau and Dear ImGui are written in.
-# shellcheck disable=SC2046,SC2086
-$cxx $cflags -o "$dir/ui-test$exe_suffix" $(objects ui_test_main $check_sources platform core_digest panels $ui_sources) \
-    $vendor_objects "$target_dir/libmork_capi.a" $ldflags
-built="$built, $dir/ui-test$exe_suffix"
+compile unit "$unit_tested_sources $unit_sources ui_view_model" -isystem "$sokol"
+# shellcheck disable=SC2086 # the flags are words
+compile ui "$ui_sources ui_test_main" $ui_includes
 
 if [ "$build_window" = yes ]; then
-    # sokol is third-party: its own relaxed flags, compiled once, never with -Werror, and its
-    # headers are system headers to the strict warnings.
+    # sokol is third-party: its own relaxed flags, never with -Werror, and its headers are system
+    # headers to the strict warnings.
     # shellcheck disable=SC2086
-    $cc -std=gnu17 -w $cflags $window_cflags -I"$sokol" -I"$sokol/util" -I"$dcimgui/src" \
-        -c "$here/client/vendor/sokol_impl.c" -o "$dir/obj/sokol_impl.o"
-    for name in $window_sources; do
-        # shellcheck disable=SC2086
-        compile "$here/client/src/$name.c" "$name" -isystem "$sokol" -isystem "$sokol/util" $ui_includes $window_cflags
-    done
-    # shellcheck disable=SC2046,SC2086
-    $cxx $cflags -o "$dir/client-window$exe_suffix" $(objects $window_sources $unit_tested_sources $ui_sources) \
-        "$dir/obj/sokol_impl.o" $vendor_objects "$target_dir/libmork_capi.a" $ldflags $window_ldflags
-    built="$built and $dir/client-window$exe_suffix"
+    queue sokol "$here/client/vendor/sokol_impl.c" -std=gnu17 -w $cflags $window_cflags \
+        -I"$sokol" -I"$sokol/util" -I"$dcimgui/src"
+    # shellcheck disable=SC2086
+    compile window "$window_sources" -isystem "$sokol" -isystem "$sokol/util" $ui_includes $window_cflags
 fi
 
 # The window's close as a window manager sends it, for the scripts that end a played window the way
 # its player does: X's, so Linux's alone.
+# shellcheck disable=SC2086
+[ "$variant" != linux ] || compile x11 window_close_main $x11_cflags
+
+printf %s "$jobs" | "$here/scripts/objects.sh"
+
+# shellcheck disable=SC2046,SC2086
+$cc $cflags -o "$dir/client$exe_suffix" $(objects headless $headless_sources) "$target_dir/libmork_capi.a" $ldflags
+built="$dir/client$exe_suffix"
+
+# shellcheck disable=SC2046,SC2086
+$cc $cflags -o "$(other_digest_client_binary "$variant")" $(objects other-digest $headless_sources) \
+    "$target_dir/libmork_capi.a" $ldflags
+built="$built, $(other_digest_client_binary "$variant")"
+
+# shellcheck disable=SC2046,SC2086
+$cc $cflags -o "$dir/unit-test$exe_suffix" $(objects unit $unit_sources) $(objects check $check_sources) \
+    $(objects unit $unit_tested_sources ui_view_model) "$plants_object" $ldflags
+built="$built, $dir/unit-test$exe_suffix"
+
+# Linked as C++, which Luau and Dear ImGui are written in.
+# shellcheck disable=SC2046,SC2086
+$cxx $cflags -o "$dir/ui-test$exe_suffix" $(objects ui ui_test_main) $(objects check $check_sources) \
+    $(objects unit platform) $(objects headless core_digest) $(objects unit panels) $(objects ui $ui_sources) \
+    $vendor_objects "$target_dir/libmork_capi.a" $ldflags
+built="$built, $dir/ui-test$exe_suffix"
+
+if [ "$build_window" = yes ]; then
+    # shellcheck disable=SC2046,SC2086
+    $cxx $cflags -o "$dir/client-window$exe_suffix" $(objects window $window_sources) \
+        $(objects unit $unit_tested_sources) $(objects ui $ui_sources) $(objects sokol sokol_impl) \
+        "$plants_object" $vendor_objects "$target_dir/libmork_capi.a" $ldflags $window_ldflags
+    built="$built and $dir/client-window$exe_suffix"
+fi
+
 if [ "$variant" = linux ]; then
-    # shellcheck disable=SC2086
-    compile "$here/client/src/window_close_main.c" window_close_main $x11_cflags
-    # shellcheck disable=SC2086
-    $cc $cflags -o "$dir/window-close" "$dir/obj/window_close_main.o" $x11_ldflags
+    # shellcheck disable=SC2046,SC2086
+    $cc $cflags -o "$dir/window-close" $(objects x11 window_close_main) $x11_ldflags
     built="$built, $dir/window-close"
 fi
 

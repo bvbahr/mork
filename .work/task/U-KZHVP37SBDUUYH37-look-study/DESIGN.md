@@ -122,7 +122,7 @@ What the medians' differences say, as medians do not carry a slow frame's chance
 | ramps, grass, warm light | 0.5 ms | 1.4 ms: grass |
 | texture | 0.8 ms | none |
 
-Timed apart, by the same medians (`sun,shadow,haze,sky`, then with `tone`: the whole frame takes 7.84 and 8.77 ms, the terrain 4.96 in both), the 3.4 ms are **the sky's 1.2, the full-size tone pass's 0.9 and the bloom's 1.3**. So tone and bloom together are at twice the 1 ms that UI and post may take, and the dearest of the three matters least to the feel. Folding tone into the scaling draw wins back at most 0.9 and dropping the glow 1.3; with both, the whole look and today's distant crowd would just fit by day at the measured view, if the medians' savings hold at p99.
+Timed apart, by the same medians (`sun,shadow,haze,sky`, then with `tone`: the whole frame takes 7.84 and 8.77 ms, the terrain 4.96 in both), the 3.4 ms are **the sky's 1.2, the full-size tone pass's 0.9 and the bloom's 1.3**. So tone and bloom together are at twice the 1 ms that UI and post had then (2.5 since 2026-12-29, of which copying the world into a 1920x1080 window and the UI take 2.14), and the dearest of the three matters least to the feel. Folding tone into the scaling draw wins back at most 0.9 and dropping the glow 1.3; with both, the whole look and today's distant crowd would just fit by day at the measured view, if the medians' savings hold at p99.
 
 What is behind those figures is read from the code and not measured:
 - *Waste*: tone has a pass and a target of its own at world size, which the draw that scales the world to the window then reads again. The glow is blurred twice over, in a format of 8 bytes a pixel where 4 would do. Sky and haze work out both day and night for every pixel, and the sky its stars at noon.
@@ -147,7 +147,7 @@ Every part is measured at the same build with its switch off and on, by day and 
 | Sun, sky, haze, surfaces, shadow | `frame`, `frame-walk`, and `frame-beam-night` for carried lights over them | terrain with the sky over 7 ms p99, or the whole GPU frame over 14 ms p99 |
 | The shadow's sweep and the ramps' meshing | `frame-walk` and `scenario-world` | any system on the main thread over 3 ms in a frame, or its p99 over 8 ms |
 | Grass, with a timer of its own | `frame` with a viewpoint in a meadow, which has to be added | terrain and grass over 7 ms p99 together, unless the owner gives grass some of the free 2 ms |
-| Bloom and tone, with a timer of its own | `frame` and `frame-beam-glow` | UI and post over 1 ms p99 |
+| Bloom and tone, with a timer of its own | `frame` and `frame-beam-glow` | the window's pass over 2.5 ms p99 in a 1920x1080 window |
 | The new zombie_1 | `crowd-d256` and `crowd-d256-night`, the horde milestone's workload, with every zombie drawn as the new kind | the actors' and upload's p99 over 4 ms summed, main-thread p99 over 8 ms, or any system over 3 ms in a frame |
 | All together | `frame`, `frame-players`, `crowd-d256` | any row above, or over 1 GiB of GPU memory |
 

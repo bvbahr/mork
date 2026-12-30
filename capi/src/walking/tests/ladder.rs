@@ -248,7 +248,7 @@ fn a_rejoin_after_a_pending_grab_leaves_nothing_of_it_to_the_replay() {
     after_a_pending_grab_and_an_outstanding_one(|scene| {
         scene.walking.end_session();
         scene.walking.begin_session(8);
-        scene.walking.begin_world(8);
+        scene.walking.begin_world(8, &MorkBlockTable::default());
         scene.walking.hear_kind(scene.kind);
     });
 }

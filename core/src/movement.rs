@@ -25,6 +25,7 @@ use crate::world::coords::{CHUNK_EDGE_METRES, EDGE, MAX_Y, MIN_Y, VOXEL_METRES};
 mod climb;
 #[cfg(test)]
 mod edge_tests;
+pub mod facets;
 
 pub(crate) use climb::rows_read;
 
@@ -38,8 +39,8 @@ pub const SKIN: f32 = 1e-3;
 pub const FULL_INPUT: i8 = 127;
 
 /// Top of the `STEP_REACH_CHUNKS` resident neighbourhood above the actor's chunk, in metres from
-/// the actor chunk's low corner: `jump_clears_step` caps its lift here so it never probes chunks
-/// residency does not guarantee held.
+/// the actor chunk's low corner: `jump_clears_step` caps its lift here so it never probes past
+/// the chunks a step may wait for.
 #[allow(clippy::cast_sign_loss, reason = "STEP_REACH_CHUNKS is a small positive chunk count")]
 #[allow(clippy::cast_precision_loss, reason = "a few chunk edges in metres are exact in f32")]
 pub(crate) const MAX_JUMP_NEIGHBOURHOOD_M: f32 = ((STEP_REACH_CHUNKS as u32 + 1) * CHUNK_EDGE_METRES) as f32;
@@ -658,6 +659,22 @@ pub fn walking(habitus: &MorkHabitus, dt: f32, state: &ActorState, input: MoveIn
     velocity
 }
 
+/// The way, in metres, that a walker of `habitus` goes on along one axis from `speed` along it, met by nothing,
+/// while its input asks nothing along that axis: what `walking` gives, tick by tick. Each tick sheds a tick's braking
+/// before the body moves, so a speed under it carries nowhere. Endless off the ground for a kind that loses no speed
+/// there.
+#[must_use]
+pub fn coasting(habitus: &MorkHabitus, dt: f32, grounded: bool, speed: f32) -> f32 {
+    let acceleration = if grounded { habitus.ground_acceleration } else { habitus.air_acceleration };
+    let shed = acceleration * dt;
+    if shed <= 0.0 {
+        return if speed == 0.0 { 0.0 } else { f32::INFINITY.copysign(speed) };
+    }
+    // The ticks that still move it, at `speed` less one, two, … `ticks` times what a tick sheds.
+    let ticks = (speed.abs() / shed).floor();
+    (dt * ticks * (speed.abs() - shed * (ticks + 1.0) / 2.0)).copysign(speed)
+}
+
 /// The velocity a flier of `flight` takes on toward what `input` asks over `dt` seconds: across at
 /// its speed, up for the jump and down for the descend at its climb speed, all at its acceleration.
 fn flying(flight: &MorkFlight, dt: f32, state: &ActorState, input: MoveInput) -> [f32; 3] {
@@ -1190,6 +1207,38 @@ mod tests {
         let walked = metres(&state)[Z] - 1.0;
         let ramp = habitus.walk_speed * habitus.walk_speed / (2.0 * habitus.ground_acceleration);
         assert!((walked - (habitus.walk_speed - ramp)).abs() < 0.2, "walked {walked} m in a second");
+    }
+
+    #[test]
+    fn coasting_is_the_way_walking_goes_on_with_nothing_asked_along() {
+        for (ground, air) in [(30.0, 4.0), (40.0, 8.0), (1000.0, 0.5)] {
+            let habitus = MorkHabitus { ground_acceleration: ground, air_acceleration: air, ..habitus() };
+            for tick_hz in [1, 2, 10, 20, 30, 60, 144, 1000] {
+                let dt = step_seconds(tick_hz);
+                for grounded in [true, false] {
+                    for speed in [0.0, 0.02, 0.5, 1.0, 1.5, 2.999, 3.0, 5.7, 12.0_f32] {
+                        for speed in [speed, -speed] {
+                            let mut state =
+                                ActorState { velocity: [speed, 0.0, 0.0], grounded, ..ActorState::default() };
+                            let mut way = 0.0;
+                            while state.velocity[X] != 0.0 {
+                                state.velocity = walking(&habitus, dt, &state, MoveInput::default());
+                                way += state.velocity[X] * dt;
+                            }
+                            let said = coasting(&habitus, dt, grounded, speed);
+                            assert!(
+                                (said - way).abs() <= 1e-6 + 5e-4 * way.abs(),
+                                "{ground} and {air} at {tick_hz} Hz, grounded {grounded}, {speed}: {said}, walked {way}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // A kind that loses no speed off the ground never comes to rest there.
+        let floating = MorkHabitus { air_acceleration: 0.0, ..habitus() };
+        assert_eq!(coasting(&floating, 0.1, false, -1.0), f32::NEG_INFINITY);
+        assert_eq!(coasting(&floating, 0.1, false, 0.0).to_bits(), 0.0_f32.to_bits());
     }
 
     #[test]

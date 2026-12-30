@@ -36,4 +36,4 @@ A second reading, from ladder's aborts (2026-12-18, mork-2-c; reviewed by astra)
 - To close the cause, capture one failing run with the evicted chunk, its tick, the residency centres and the accepted hunter.
 Evidence: gpc21:/scratch/agent2/mork/ladder/horde-diag/ (logs, diag.patch, stale.py, review.md).
 - Seen on the build host too (2026-12-22, a loaded one): 69 of 128 hunters on one run of the world scenario at ee4073af, in full on the next.
-- The first two points of Done-when hold since tiers' step 6 (2026-12-22): a hunter is placed only where it is wanted and beside a player, and is judged by its own wait (D-7ZSMOGYIDFXYGOEJ). Two runs on the reference machine raised in full (20261222T063624Z, 20261222T074711Z). Drop this once ten of its runs in a row have.
+- The first two points of Done-when hold since tiers' step 6 (2026-12-22): a hunter is placed only where it is wanted and beside a player, and is judged by its own wait (D-FS4X2H567FP33TL3). Two runs on the reference machine raised in full (20261222T063624Z, 20261222T074711Z). Drop this once ten of its runs in a row have.

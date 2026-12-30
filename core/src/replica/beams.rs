@@ -5,7 +5,7 @@
 //! (`world::cone::OpacityBox`), is built by a cone job when the eye enters another voxel or a chunk
 //! or column under the box changes, the job pinning the box's chunk slots and columns as a light
 //! job does; `MAX_CONE_JOBS_OUT` are out at once, the client's own beam first,
-//! then the beams nearest the held volume's centre.
+//! then the beam that has waited longest for its turn.
 //!
 //! The pose is published only with an eye inside the published box's centre voxel, so the walk
 //! never leaves its box: while the eye has left it and the new box is out, the beam keeps the
@@ -26,6 +26,14 @@ use crate::world::cone::{
 use crate::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use super::Replica;
+
+/// How long another player's beam goes without a new box while much ordinary work waits. Each box takes a
+/// worker as long as many meshes, and eight players on the move ask for some ninety a second: with all of
+/// them asked for at once, new ground was there 1.6 to 1.75 times as late (D-AHGQ7ATNXARUGNTS).
+const OTHERS_BOX_EVERY_NS: u64 = 250_000_000;
+/// How many ordinary tasks waiting are much work. At about half a millisecond each they keep two workers
+/// busy for some 60 ms.
+pub(super) const MUCH_WAITS: usize = 256;
 
 /// A cone light an actor wields, posed as the frame told, and its colour, sRGB of full value.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,6 +61,9 @@ pub(super) struct BeamSlot {
     pub(super) pose: Option<BeamLight>,
     /// The beam the job under way was asked for, its eye in the job's centre voxel.
     pub(super) asked: Option<BeamLight>,
+    /// Since when it waits for its turn (`clock::now_ns`): since its last box was asked for, and before
+    /// its first since that fell due, 0 until then.
+    waits_from: u64,
     /// Monotonic revision bumped whenever a new box is published for this beam.
     pub(super) box_rev: u64,
     /// Monotonic revision bumped whenever `pose` changes for this beam.
@@ -175,25 +186,45 @@ impl Replica {
         }
     }
 
-    /// Asks for the boxes due, own first then nearest the held volume's centre, as many as
-    /// cone jobs may be out; a beam whose box cannot be built yet waits for what it lacks.
-    pub(super) fn beam_due(&mut self) {
+    /// Standing plants in `pos` changed: every beam whose cone box crosses `pos` is due.
+    pub(super) fn beam_plant_column_changed(&mut self, pos: ColumnPos) {
+        for slot in self.tables.lights.iter_mut() {
+            let Some(wielded) = slot.actor.and_then(|actor| actor.beam) else { continue };
+            let (first, last) = box_chunks(wielded.beam.eye_voxel());
+            if (first.x..=last.x).contains(&pos.x) && (first.z..=last.z).contains(&pos.z) {
+                slot.beam.due = true;
+            }
+        }
+    }
+
+    /// Asks for the boxes due, as many as cone jobs may be out: the own first, then the one that has waited
+    /// longest. A beam just switched on begins to wait then, behind those already due, so that none is
+    /// passed over for good. A beam whose box cannot be built yet waits for what it lacks, and keeps its
+    /// place. While much ordinary work waits (`MUCH_WAITS`), another player's beam that is drawn already is
+    /// asked for only every `OTHERS_BOX_EVERY_NS`: its light trails it by that much, and the ground is not
+    /// kept waiting. The own is never held back, nor is a light's first box.
+    pub(super) fn beam_due(&mut self, now: u64) {
         if self.ending {
             return;
         }
-        let centre = self.within.map_or(ChunkPos::new(0, 0, 0), |within| within.centre);
+        let much_waits = self.pool.waiting() >= MUCH_WAITS;
         let mut due = [None; LIGHT_SLOTS as usize];
-        for (at, slot) in self.tables.lights.iter().enumerate() {
-            let Some(actor) = slot.actor.filter(|_| slot.beam.due) else { continue };
-            let Some(wielded) = actor.beam else { continue };
-            if self.cone_out(at).is_none() {
-                let eye = wielded.beam.eye_voxel().chunk();
-                let apart = [eye.x - centre.x, eye.y - centre.y, eye.z - centre.z].map(|d| i64::from(d).pow(2));
-                due[at] = Some((u32::from(actor.id) != self.lights.own, apart.iter().sum::<i64>(), at));
+        for (at, due) in due.iter_mut().enumerate() {
+            let slot = &mut self.tables.lights[at];
+            let Some(actor) = slot.actor.filter(|actor| slot.beam.due && actor.beam.is_some()) else { continue };
+            if slot.beam.waits_from == 0 {
+                slot.beam.waits_from = now;
+            }
+            let (waits_from, others) = (slot.beam.waits_from, u32::from(actor.id) != self.lights.own);
+            let drawn = slot.beam.published.is_some();
+            let held_back = much_waits && others && drawn && now.saturating_sub(waits_from) < OTHERS_BOX_EVERY_NS;
+            if !held_back && self.cone_out(at).is_none() {
+                // One passed over in the pump that served another is as old as that one, and goes before it.
+                *due = Some((others, waits_from, drawn, at));
             }
         }
         due.sort_unstable();
-        for (_, _, at) in due.into_iter().flatten() {
+        for (_, _, _, at) in due.into_iter().flatten() {
             let Some(cone) = (0..MAX_CONE_JOBS_OUT).find(|&cone| {
                 self.lights.cones[cone as usize].is_none() && self.api.state(Task::Cone(cone)) == SlotState::Free
             }) else {
@@ -216,7 +247,7 @@ impl Replica {
             self.lights.cones[cone as usize] =
                 Some(ConeOut { light: at as u8, tenancy: slot.tenancy, beam_life: slot.beam_life });
             let beam = &mut self.tables.lights[at].beam;
-            (beam.due, beam.asked) = (false, Some(wielded));
+            (beam.due, beam.asked, beam.waits_from) = (false, Some(wielded), now);
         }
     }
 

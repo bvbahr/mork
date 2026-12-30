@@ -62,6 +62,13 @@ impl<'a> Arena<'a> {
 
     /// `count` copies of `value`. `Copy` types have no drop, so the block can simply be let go.
     pub fn slice<T: Copy>(&self, count: usize, value: T) -> Result<&'a mut [T], Full> {
+        self.slice_with(count, || Ok(value))
+    }
+
+    /// `count` values, each as `make` gives it in turn, which may place more in the arena, behind them. Nothing in
+    /// the block is ever dropped, so a value that holds the heap would leak it.
+    pub fn slice_with<T>(&self, count: usize, mut make: impl FnMut() -> Result<T, Full>) -> Result<&'a mut [T], Full> {
+        const { assert!(size_of::<T>() > 0, "a value without a size would never be made") };
         let layout = Layout::array::<T>(count).map_err(|_| Full)?;
         assert!(layout.align() <= BLOCK_ALIGNMENT, "a piece aligned past the block");
         if layout.size() == 0 {
@@ -90,7 +97,7 @@ impl<'a> Arena<'a> {
         // SAFETY: the memory holds `count` Ts, is aligned for them and is handed out once.
         unsafe {
             for n in 0..count {
-                pieces.add(n).write(value);
+                pieces.add(n).write(make()?);
             }
             Ok(std::slice::from_raw_parts_mut(pieces, count))
         }

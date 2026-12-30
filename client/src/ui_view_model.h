@@ -29,7 +29,7 @@ typedef enum : uint8_t {
     /* the client's content cache could not be written or read during the join; its output says which
        folder or file, and the system's error */
     UI_STAGE_CACHE_UNUSABLE,
-    UI_STAGE_REPLACED,      /* the player joined the server again from another client, which plays on */
+    UI_STAGE_REPLACED,      /* the player joined the server again from another client */
     UI_STAGE_OTHER_CONTENT, /* the content the client holds is not the content the server announced */
     UI_STAGE_NOT_STARTED, /* the game did not start, for `start_failure` */
 } UiStage;

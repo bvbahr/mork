@@ -26,6 +26,8 @@ macro_rules! in_load {
 mod actors;
 mod assets;
 mod blocks;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+mod buildings;
 mod cache;
 mod client;
 mod crowd;
@@ -51,6 +53,11 @@ mod worldgen;
 pub use actors::*;
 pub use assets::*;
 pub use blocks::*;
+pub use buildings::*;
+#[cfg(test)]
+pub(crate) use buildings::{
+    CheckError, DoorInstance, GateOpening, LadderRun, StairFlight, VariantSummary, validate_all, validate_variant,
+};
 pub use cache::*;
 pub use client::*;
 pub use crowd::*;
@@ -306,7 +313,10 @@ pub(crate) mod tests_support {
     use std::sync::OnceLock;
 
     use super::{ClientContent, Local, MorkHabitus, MorkPumpLimits, SharedContent};
-    use crate::world::block::{MorkBlockId, MorkBlockTable};
+    use crate::world::block::{
+        Facing, MORK_SHAPE_PANEL, MORK_SHAPE_POST, MORK_SHAPE_SLANT, MorkBlock, MorkBlockId, MorkBlockTable,
+    };
+    use crate::world::voxel::{RampMode, Voxel};
 
     pub fn base_server() -> super::ServerConfig {
         super::ServerContent::load(&base()).expect("base server content").config()
@@ -326,6 +336,52 @@ pub(crate) mod tests_support {
         })
     }
 
+    /// The test content pack's palette with a slant, a post and a panel after its own blocks, and their ids.
+    pub fn shaped_blocks() -> (MorkBlockTable, [MorkBlockId; 3]) {
+        with_shapes(test_shared().table())
+    }
+
+    /// `table` with a slant, a post and a panel after its own blocks, and their ids.
+    pub fn with_shapes(mut table: MorkBlockTable) -> (MorkBlockTable, [MorkBlockId; 3]) {
+        let thin =
+            MorkBlock { opaque: 0, emission: 0, solid: 1, shape: MORK_SHAPE_POST, ramp_length: 0, own_slopes: 0 };
+        let shapes = [
+            MorkBlock { opaque: 1, shape: MORK_SHAPE_SLANT, ..thin },
+            thin,
+            MorkBlock { shape: MORK_SHAPE_PANEL, ..thin },
+        ];
+        let ids = shapes.map(|block| {
+            let id = table.kinds;
+            table.blocks[id as usize] = block;
+            table.kinds += 1;
+            MorkBlockId::try_from(id).expect("a palette is small")
+        });
+        table.validate().expect("the shapes are blocks");
+        (table, ids)
+    }
+
+    /// Words of `shaped_blocks` that no world of such ground may hold, written out by hand, so that no test of a way
+    /// into a world asks the function that the way asks.
+    pub fn illegal_words(faceted: bool) -> Vec<Voxel> {
+        let (_, [slant, post, panel]) = shaped_blocks();
+        let word = |block, mode| Voxel::new(block, mode).expect("it fits");
+        let mut words = vec![word(post, RampMode::Default), word(post, RampMode::On(1))];
+        for directed in [slant, panel] {
+            words.extend([RampMode::Default, RampMode::Off, RampMode::On(1)].map(|mode| word(directed, mode)));
+        }
+        for facing in Facing::all() {
+            let undirected = [0, test_block("stone"), test_ladder(0), post];
+            words.extend(undirected.map(|block| word(block, RampMode::Faced(facing))));
+            if !faceted {
+                words.extend([slant, panel].map(|block| word(block, RampMode::Faced(facing))));
+            }
+        }
+        if !faceted {
+            words.push(word(post, RampMode::Off));
+        }
+        words
+    }
+
     /// The habitus of the test content pack's player.
     pub fn test_habitus() -> MorkHabitus {
         test_shared().actors.player_habitus()
@@ -341,13 +397,16 @@ pub(crate) mod tests_support {
         test_shared().blocks.facing_id("mork.test:ladder", facing).expect("the test content pack has a ladder")
     }
 
+    /// The base set's shared content, read once: a test may ask for it for every walk it takes.
     pub fn base_shared() -> SharedContent {
-        SharedContent::load(&base()).expect("the base shared content loads")
+        static SHARED: OnceLock<SharedContent> = OnceLock::new();
+        SHARED.get_or_init(|| SharedContent::load(&base()).expect("the base shared content loads")).clone()
     }
 
-    /// The habitus of the base set's player.
+    /// The habitus of the base set's player, read once: a test may ask for it at every block it lays.
     pub fn base_habitus() -> MorkHabitus {
-        base_shared().actors.player_habitus()
+        static HABITUS: std::sync::OnceLock<MorkHabitus> = std::sync::OnceLock::new();
+        *HABITUS.get_or_init(|| base_shared().actors.player_habitus())
     }
 
     pub fn base_blocks() -> MorkBlockTable {

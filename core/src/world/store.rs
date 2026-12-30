@@ -5,16 +5,26 @@
 //! allocates.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
-use super::block::MorkBlockId;
+use super::block::{MorkBlockId, MorkBlockTable};
 use super::chunk::{Blocks, air};
 use super::codec::chunk_hash;
 use super::coords::{CHUNK_EDGE_METRES, ChunkPos, ColumnPos, MAX_CHUNK_Y, MIN_CHUNK_Y, MIN_Y, SHIFT, VOLUME, VoxelPos};
+use super::ground::{
+    HeldSides, SquareSlots, SquareView, generated_sliver_block, map_column_top, map_land_top, map_voxel_at,
+};
 use super::light::NO_TOP;
+use super::map::{Map, Square};
 use super::table::PosTable;
-use super::voxel::{RampMode, Voxel};
+use super::voxel::{RampMode, Voxel, all_legal};
 use super::worldgen::{Generator, MorkWorldgen, block_at, column_top};
 use crate::actors::position::MorkPosition;
+use crate::world::map::square_of_voxel;
+
+mod squares;
+
+pub use squares::{SquareRef, TableSquares};
 
 const _: () = assert!(VOLUME <= 1 << 16, "an edit names its voxel in sixteen bits");
 
@@ -42,10 +52,14 @@ pub enum EditError {
     UnknownBlock,
     /// The mode names a run that is none, or longer than a word holds.
     BadRun,
+    /// The block's shape does not lie as the mode says, or this world's ground holds no such shape (`Voxel::legal`).
+    IllegalWord,
     /// Every buffer holds an edited chunk already; the edit is refused, never the store grown.
     StoreFull,
     /// A successor would wrap to the reserved version of untouched terrain.
     VersionExhausted,
+    /// The server has no square of the map at the voxel: the ground is edited only where players or mobs are.
+    NoSquare,
 }
 
 thread_local! {
@@ -123,6 +137,8 @@ pub enum RestoreError {
     DuplicatePosition,
     ZeroVersion,
     UnknownBlock,
+    /// A voxel no world of this palette and this ground may have (`Voxel::legal`).
+    IllegalWord,
     StoreFull,
 }
 
@@ -137,8 +153,10 @@ struct Edited {
 pub struct ChunkStore {
     terrain_seed: u64,
     worldgen: MorkWorldgen,
-    /// How many block ids the palette has: an edit to one past them is refused.
-    kinds: u32,
+    /// The squares of the server's table: on faceted worlds only, adding no heap allocation elsewhere.
+    table_squares: Option<TableSquares>,
+    /// The palette, which says what may be in the world (`Voxel::legal`).
+    table: MorkBlockTable,
     /// Where each edited chunk is in `chunks`.
     index: PosTable<u32>,
     /// Columns holding at least one edited chunk, so horizontal proximity checks probe only nearby
@@ -151,12 +169,13 @@ pub struct ChunkStore {
 
 impl ChunkStore {
     /// A store with room for `capacity` edited chunks, all allocated now, of the world `worldgen`
-    /// makes from `terrain_seed` out of a palette of `kinds` ids.
-    pub fn new(terrain_seed: u64, worldgen: MorkWorldgen, kinds: u32, capacity: usize) -> Self {
+    /// makes from `terrain_seed` out of `table`'s palette.
+    pub fn new(terrain_seed: u64, worldgen: MorkWorldgen, table: &MorkBlockTable, capacity: usize) -> Self {
         Self {
             terrain_seed,
             worldgen,
-            kinds,
+            table_squares: None,
+            table: *table,
             index: PosTable::new(capacity),
             columns: PosTable::new(capacity),
             chunks: (0..capacity)
@@ -166,11 +185,61 @@ impl ChunkStore {
         }
     }
 
+    /// Gives the store the squares of a table of `capacity` slots, which it reads from now on. The thread that
+    /// owns the table says which are there ([`Self::table_squares_mut`]).
+    pub fn attach_table(&mut self, slots: Arc<SquareSlots<'static>>, map: Arc<Map>, capacity: usize) {
+        self.table_squares = Some(TableSquares::new(slots, map, self.terrain_seed, capacity));
+    }
+
+    pub fn table_squares(&self) -> Option<&TableSquares> {
+        self.table_squares.as_ref()
+    }
+
+    pub fn table_squares_mut(&mut self) -> Option<&mut TableSquares> {
+        self.table_squares.as_mut()
+    }
+
+    /// Whether `square` can be read now. A store without a table is of the old ground, which needs none.
+    pub fn square_there(&self, square: Square) -> bool {
+        self.table_squares.as_ref().is_none_or(|table| table.is_there(square))
+    }
+
+    /// [`Self::square_there`] for one who is to change something: a square that is not there is counted as a
+    /// fault ([`TableSquares::require`]).
+    #[must_use]
+    #[track_caller]
+    pub fn require_square(&self, square: Square) -> bool {
+        self.table_squares.as_ref().is_none_or(|table| table.require(square))
+    }
+
+    /// `f` of the map, `square` and the seed, from the table, where the square must be there
+    /// ([`TableSquares::read`]). `None` without a table.
+    pub fn with_square<R>(&self, square: Square, f: impl FnOnce(&Map, SquareView<'_>, u64) -> R) -> Option<R> {
+        self.table_squares.as_ref()?.read(square, f)
+    }
+
+    /// Whether this is a store of new ground: one that reads its squares from a table.
+    pub fn on_new_ground(&self) -> bool {
+        self.table_squares.is_some()
+    }
+
     /// The bytes a store of `capacity` edited chunks allocates.
     pub const fn bytes(capacity: usize) -> usize {
         PosTable::<u32>::bytes(capacity)
             + PosTable::<()>::bytes(capacity)
             + capacity * (size_of::<Edited>() + size_of::<Blocks>())
+    }
+
+    /// What the sliver at `v` is of whose owner does not say ([`generated_sliver_block`]): the world's surface where
+    /// there is no map, and `None` while the map square is not built. The ground of a chunk comes from its square, so
+    /// for a sliver of a chunk that is held it is.
+    pub fn sliver_block(&self, v: VoxelPos, held: &HeldSides<'_>) -> Option<MorkBlockId> {
+        if !self.on_new_ground() {
+            return Some(self.worldgen.surface);
+        }
+        self.with_square(square_of_voxel(v.x, v.z), |map, built, seed| {
+            generated_sliver_block(&self.worldgen, map, built, seed, v, held)
+        })
     }
 
     pub fn terrain_seed(&self) -> u64 {
@@ -183,6 +252,22 @@ impl ChunkStore {
 
     pub fn edited_chunks(&self) -> usize {
         self.used
+    }
+
+    /// Maximum number of edited chunks this store can hold.
+    pub fn capacity(&self) -> usize {
+        self.chunks.len()
+    }
+
+    /// Whether an edit may write `voxel` in this world.
+    pub fn allows(&self, voxel: Voxel) -> Result<(), EditError> {
+        if !self.table.knows(voxel.block()) {
+            Err(EditError::UnknownBlock)
+        } else if !voxel.legal(&self.table, self.worldgen.is_faceted()) {
+            Err(EditError::IllegalWord)
+        } else {
+            Ok(())
+        }
     }
 
     /// Refresh the one reusable image in store order. Slots never move. After transfer, edits
@@ -213,8 +298,9 @@ impl ChunkStore {
         if saved.version == 0 {
             return Err(RestoreError::ZeroVersion);
         }
-        if saved.blocks.iter().any(|&voxel| u32::from(voxel.block()) >= self.kinds) {
-            return Err(RestoreError::UnknownBlock);
+        if !all_legal(&saved.blocks[..], &self.table, self.worldgen.is_faceted()) {
+            let known = saved.blocks.iter().all(|voxel| self.table.knows(voxel.block()));
+            return Err(if known { RestoreError::IllegalWord } else { RestoreError::UnknownBlock });
         }
         let chunk = self.chunks.get_mut(self.used).ok_or(RestoreError::StoreFull)?;
         let slot = u32::try_from(self.used).map_err(|_| RestoreError::StoreFull)?;
@@ -240,6 +326,12 @@ impl ChunkStore {
         self.index.get(pos).map(|at| &self.chunks[at as usize])
     }
 
+    /// Whether at least one chunk in `column` has been edited (chunks never leave the store once
+    /// edited, so this holds permanently once any voxel in the column is modified).
+    pub fn has_edited_column(&self, column: ColumnPos) -> bool {
+        self.columns.get(column.key()).is_some()
+    }
+
     /// The state of `pos` when it has been edited; `None` when it is the terrain seed's own.
     pub fn edited_state(&self, pos: ChunkPos) -> Option<ChunkState> {
         self.edited(pos).map(|chunk| ChunkState { version: chunk.version, hash: chunk.hash })
@@ -255,9 +347,24 @@ impl ChunkStore {
         self.edited_voxel(at).unwrap_or_else(|| self.seeded(at))
     }
 
+    /// The voxel at `at` as the terrain seed makes it, or `None` when a faceted world's map square
+    /// is not there.
+    fn seeded_if_ready(&self, at: VoxelPos) -> Option<Voxel> {
+        if self.worldgen.is_faceted() {
+            let sq = square_of_voxel(at.x, at.z);
+            return self.with_square(sq, |map, built, seed| map_voxel_at(&self.worldgen, map, built, seed, at));
+        }
+        Some(
+            Voxel::bare(block_at(&self.worldgen, self.terrain_seed, at)).expect("worldgen places the palette's blocks"),
+        )
+    }
+
     /// The voxel at `at` as the terrain seed makes it.
     fn seeded(&self, at: VoxelPos) -> Voxel {
-        Voxel::bare(block_at(&self.worldgen, self.terrain_seed, at)).expect("worldgen places the palette's blocks")
+        // A read of the table that finds no square has been counted as a fault, and is not taken for air.
+        let fault =
+            || self.table_squares.as_ref().map(|_| Voxel::bare(self.worldgen.surface).expect("the palette's block"));
+        self.seeded_if_ready(at).or_else(fault).unwrap_or_default()
     }
 
     /// The topmost voxel of the voxel column below `at` whose block `is` holds, as the world has it,
@@ -270,7 +377,23 @@ impl ChunkStore {
     /// left out: what `topmost_below_seeded` takes, so that a caller searching one column again and
     /// again finds it once.
     pub fn seed_top(&self, x: i32, z: i32, is: impl Fn(MorkBlockId) -> bool) -> i32 {
+        if self.worldgen.is_faceted() {
+            let sq = square_of_voxel(x, z);
+            return self
+                .with_square(sq, |map, built, seed| map_column_top(&self.worldgen, map, built, seed, x, z, is))
+                .unwrap_or(NO_TOP);
+        }
         column_top(&self.worldgen, self.terrain_seed, x, z, is)
+    }
+
+    /// On a faceted world, the land of the voxel column (`x`, `z`) that a body may be set on, never a
+    /// roof ([`map_land_top`]), edits left out. `NO_TOP` where there is none, as at a chimney. Read as
+    /// [`Self::with_square`] reads, `NO_TOP` where that finds no square too: who has a table asks [`Self::square_there`] first.
+    pub fn land_top(&self, x: i32, z: i32, is: impl Fn(MorkBlockId) -> bool) -> i32 {
+        debug_assert!(self.worldgen.is_faceted(), "land_top is asked of a faceted world only");
+        let sq = square_of_voxel(x, z);
+        self.with_square(sq, |map, built, seed| map_land_top(&self.worldgen, map, built, seed, [x, z], is))
+            .unwrap_or(NO_TOP)
     }
 
     /// `topmost_below`, given the column's `seed_top` for the same `is`.
@@ -369,17 +492,18 @@ impl ChunkStore {
         if !pos.in_world() {
             return Err(EditError::OutOfWorld);
         }
-        if u32::from(block) >= self.kinds {
+        if !self.table.knows(block) {
             return Err(EditError::UnknownBlock);
         }
         // A palette's ids all have a word, so what `new` can still refuse is the run.
         let voxel = Voxel::new(block, mode).ok_or(EditError::BadRun)?;
+        self.allows(voxel)?;
         let index = at.index();
         // A chunk joins the edited ones only when an edit changes it, so a no-op takes no buffer.
         let slot = if let Some(slot) = self.index.get(pos) {
             slot as usize
         } else {
-            if self.seeded(at) == voxel {
+            if self.seeded_if_ready(at) == Some(voxel) {
                 return Ok(None);
             }
             let slot = self.used;
@@ -411,8 +535,9 @@ impl ChunkStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::tests_support::{test_block, test_shared};
+    use crate::content::tests_support::{illegal_words, shaped_blocks, test_block, test_shared};
     use crate::world::block::AIR;
+    use crate::world::block::Facing;
     use crate::world::codec;
 
     const SEED: u64 = 9;
@@ -426,7 +551,7 @@ mod tests {
     }
 
     fn store(capacity: usize) -> ChunkStore {
-        ChunkStore::new(SEED, worldgen(), kinds(), capacity)
+        ChunkStore::new(SEED, worldgen(), &test_shared().table(), capacity)
     }
 
     fn bare(block: MorkBlockId) -> Voxel {
@@ -471,6 +596,33 @@ mod tests {
         // The block is what is said of an edit that is wrong in both.
         assert_eq!(set(&mut store, at, past, RampMode::On(0)), Err(EditError::UnknownBlock));
         assert_eq!((store.edited_chunks(), store.edited_state(at.chunk())), (0, None));
+    }
+
+    #[test]
+    fn no_edit_and_no_save_brings_a_word_the_ground_cannot_hold() {
+        let (table, [slant, ..]) = shaped_blocks();
+        let at = VoxelPos::new(3, 4, 5);
+        for faceted in [false, true] {
+            let ground = MorkWorldgen { faceted: faceted.into(), ..worldgen() };
+            let mut store = ChunkStore::new(SEED, ground, &table, 2);
+            let mut saved = SavedChunk::empty();
+            saved.version = 1;
+            for word in illegal_words(faceted) {
+                let edited = store.edit(at, word.block(), word.mode(), |_| panic!("refused before the chunk is made"));
+                assert_eq!(edited, Err(EditError::IllegalWord), "{word:?} faceted {faceted}");
+                for index in [0, at.index(), VOLUME - 1] {
+                    saved.blocks[index] = word;
+                    let restored = store.restore(&saved);
+                    assert_eq!(restored, Err(RestoreError::IllegalWord), "{word:?} at {index}, faceted {faceted}");
+                    saved.blocks[index] = Voxel::CLEARED;
+                }
+            }
+            assert_eq!((store.edited_chunks(), store.edited_state(at.chunk())), (0, None));
+            let turned = marked(slant, RampMode::Faced(Facing::of_turns(1).expect("a quarter turn")));
+            saved.blocks[at.index()] = turned;
+            assert_eq!(store.restore(&saved).is_ok(), faceted, "a slant that lies as it says");
+            assert_eq!(store.allows(turned).is_ok(), faceted);
+        }
     }
 
     #[test]

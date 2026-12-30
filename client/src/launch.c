@@ -89,10 +89,10 @@ static bool pitch_flag(int argc, char **argv, int *i, float *out)
     return true;
 }
 
-/* The four numbers of one crack, commas between, each within 32 bits: what follows them, or nullptr. */
-static const char *crack_numbers(const char *at, long long numbers[4])
+/* The `count` numbers of one entry, commas between, each within 32 bits: what follows them, or nullptr. */
+static const char *entry_numbers(const char *at, long long *numbers, int count)
 {
-    for (int number = 0; number < 4; number++) {
+    for (int number = 0; number < count; number++) {
         if (number > 0 && *at++ != ',') {
             return nullptr;
         }
@@ -119,7 +119,7 @@ static bool cracks_flag(int argc, char **argv, int *i, Options *options)
     options->crack_count = 0;
     for (const char *at = text;; at++) {
         long long numbers[4] = {};
-        at = options->crack_count == MORK_CRACKS_SHOWN ? nullptr : crack_numbers(at, numbers);
+        at = options->crack_count == MORK_CRACKS_SHOWN ? nullptr : entry_numbers(at, numbers, 4);
         if (at == nullptr || numbers[3] < 1 || numbers[3] > MORK_CRACK_STAGES) {
             break;
         }
@@ -137,6 +137,66 @@ static bool cracks_flag(int argc, char **argv, int *i, Options *options)
     fprintf(stderr, "%s needs at most %d cracks X,Y,Z,STAGE of stages 1 to %d, semicolons between, not '%s'\n", flag,
             MORK_CRACKS_SHOWN, MORK_CRACK_STAGES, text);
     return false;
+}
+
+/* Struck plants as --struck takes them, `CX,CZ,CELL,STAGE,SIDE` each: a plant by its chunk column and its cell in
+   that, the stage of its damage, from 1 to MORK_CRACK_STAGES, and the side it shows it on, semicolons between: at
+   most as many as a player is shown. */
+static bool struck_flag(int argc, char **argv, int *i, Options *options)
+{
+    const char *flag = argv[*i];
+    const char *text = flag_value(argc, argv, i);
+    if (text == nullptr) {
+        return false;
+    }
+    options->struck_count = 0;
+    for (const char *at = text;; at++) {
+        long long numbers[5] = {};
+        at = options->struck_count == MORK_CRACKS_SHOWN ? nullptr : entry_numbers(at, numbers, 5);
+        if (at == nullptr || numbers[2] < 0 || numbers[2] >= MORK_COLUMN_PLANTS || numbers[3] < 1
+            || numbers[3] > MORK_CRACK_STAGES || numbers[4] < 0 || numbers[4] >= MORK_PLANT_SIDES) {
+            break;
+        }
+        options->struck[options->struck_count++] = (MorkStruckPlant){
+            .cx = (int32_t)numbers[0],
+            .cz = (int32_t)numbers[1],
+            .cell = (uint8_t)numbers[2],
+            .stage = (uint8_t)numbers[3],
+            .side = (uint8_t)numbers[4],
+        };
+        if (*at == '\0') {
+            return true;
+        }
+        if (*at != ';') {
+            break;
+        }
+    }
+    fprintf(stderr,
+            "%s needs at most %d plants CX,CZ,CELL,STAGE,SIDE of cells 0 to %d, stages 1 to %d and sides 0 to %d, "
+            "semicolons between, not '%s'\n",
+            flag, MORK_CRACKS_SHOWN, MORK_COLUMN_PLANTS - 1, MORK_CRACK_STAGES, MORK_PLANT_SIDES - 1, text);
+    return false;
+}
+
+/* The plant to show as aimed at, as --aimed-plant takes it, `CX,CZ,CELL`. */
+static bool aimed_plant_flag(int argc, char **argv, int *i, Options *options)
+{
+    const char *flag = argv[*i];
+    const char *text = flag_value(argc, argv, i);
+    if (text == nullptr) {
+        return false;
+    }
+    long long numbers[3] = {};
+    const char *rest = entry_numbers(text, numbers, 3);
+    if (rest == nullptr || *rest != '\0' || numbers[2] < 0 || numbers[2] >= MORK_COLUMN_PLANTS) {
+        fprintf(stderr, "%s needs a plant CX,CZ,CELL of cells 0 to %d, not '%s'\n", flag, MORK_COLUMN_PLANTS - 1, text);
+        return false;
+    }
+    options->has_aimed_plant = true;
+    options->aimed_plant = (PlantPlace){
+        .cx = (int32_t)numbers[0], .cz = (int32_t)numbers[1], .cell = (uint8_t)numbers[2],
+    };
+    return true;
 }
 
 /* A share of the way, above 0 and at most 1, as --pace takes it. */
@@ -215,8 +275,14 @@ static bool darken_flag(int argc, char **argv, int *i, CheckDarken *out)
         *out = CHECK_DARKEN_TERRAIN;
     } else if (strcmp(text, "actors") == 0) {
         *out = CHECK_DARKEN_ACTORS;
+    } else if (strcmp(text, "plants") == 0) {
+        *out = CHECK_DARKEN_PLANTS;
+    } else if (strcmp(text, "plants-beam") == 0) {
+        *out = CHECK_DARKEN_PLANTS_BEAM;
+    } else if (strcmp(text, "plants-lamp") == 0) {
+        *out = CHECK_DARKEN_PLANTS_LAMP;
     } else {
-        fprintf(stderr, "%s needs terrain or actors, not '%s'\n", flag, text);
+        fprintf(stderr, "%s needs terrain, actors, plants, plants-beam or plants-lamp, not '%s'\n", flag, text);
         return false;
     }
     return true;
@@ -324,6 +390,18 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
                 return false;
             }
             options->walks = true;
+        } else if (strcmp(argv[i], "--shuttle") == 0) {
+            if (!u32_flag(argc, argv, &i, &options->shuttle_m)) {
+                return false;
+            }
+        } else if (strcmp(argv[i], "--stretch-over-us") == 0) {
+            if (!u32_flag(argc, argv, &i, &options->stretch_over_us)) {
+                return false;
+            }
+        } else if (strcmp(argv[i], "--rejoins") == 0) {
+            if (!u32_flag(argc, argv, &i, &options->rejoins)) {
+                return false;
+            }
         } else if (strcmp(argv[i], "--pace") == 0) {
             if (!pace_flag(argc, argv, &i, &options->pace)) {
                 return false;
@@ -345,6 +423,14 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if (!cracks_flag(argc, argv, &i, options)) {
                 return false;
             }
+        } else if (strcmp(argv[i], "--struck") == 0) {
+            if (!struck_flag(argc, argv, &i, options)) {
+                return false;
+            }
+        } else if (strcmp(argv[i], "--aimed-plant") == 0) {
+            if (!aimed_plant_flag(argc, argv, &i, options)) {
+                return false;
+            }
         } else if (strcmp(argv[i], "--settle") == 0) {
             options->settle = true;
         } else if (strcmp(argv[i], "--shade-async") == 0) {
@@ -358,10 +444,11 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     }
     if (options->address == nullptr) {
         fprintf(stderr, "usage: %s [--content DIR] [--player DIR] [--cache DIR] [--trust-key KEY] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
+                        "[--shuttle METRES] [--stretch-over-us US] [--rejoins N (windowed)] "
                         "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB|key:KEY|stand[@FRAMES],...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] [--refuse-store (windowed)] "
                         "[--pitch TURNS] [--hold KEY,...] [--pace SHARE] [--hand SLOT] [--eyes PATH (windowed)] "
-                        "[--check-light (windowed)] [--check-darken terrain|actors] [--settle] [--shade-async (windowed)] [--actors N] [--cracks X,Y,Z,STAGE;... (windowed)] ADDRESS\n",
+                        "[--check-light (windowed)] [--check-darken terrain|actors|plants|plants-beam|plants-lamp] [--settle] [--shade-async (windowed)] [--actors N] [--cracks X,Y,Z,STAGE;... (windowed)] [--struck CX,CZ,CELL,STAGE,SIDE;... (windowed)] [--aimed-plant CX,CZ,CELL (windowed)] ADDRESS\n",
                 argv[0]);
         return false;
     }
@@ -373,6 +460,18 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     if (options->eyes_shot_path != nullptr && (options_for_play(options) || options->viewpoint_shots_dir != nullptr)) {
         fprintf(stderr, "--eyes needs --shot or --ticks and no --viewpoint-shots: it sees a scripted run from the "
                         "player's eyes, as a run for play always does, and flies no viewpoints\n");
+        return false;
+    }
+    if (options->shuttle_m != 0 && (options->held_keys & (1u << WALK_FORWARD)) == 0) {
+        fprintf(stderr, "--shuttle needs --hold forward: it turns the keys of a player that walks on\n");
+        return false;
+    }
+    if (options->stretch_over_us != 0 && options->shuttle_m == 0) {
+        fprintf(stderr, "--stretch-over-us needs --shuttle: its lines are by the stretches of that walk\n");
+        return false;
+    }
+    if (options->rejoins != 0 && (!options->settle || options->eyes_shot_path == nullptr)) {
+        fprintf(stderr, "--rejoins needs --settle and --eyes: it leaves from where a settled player stands\n");
         return false;
     }
     if (options->check_light && options->viewpoint_shots_dir == nullptr) {
@@ -580,10 +679,8 @@ bool host_load_content(Host *host, const Options *options, const char *assets_di
     return true;
 }
 
-bool host_hold_content(Host *host, const Options *options, const char *assets_dir, MorkContentIdentity identity,
-                       MorkDecline *decline, char *why, size_t why_bytes)
+bool host_release_content(Host *host, char *why, size_t why_bytes)
 {
-    *decline = MorkDecline_None;
     if (host->content != nullptr) {
         if (mork_core_content_release(host->core) != MorkResult_Ok) {
             snprintf(why, why_bytes, "the core would not give the content block back");
@@ -595,6 +692,16 @@ bool host_hold_content(Host *host, const Options *options, const char *assets_di
     block_free(host->content_block);
     host->content_block = nullptr;
     host->content_bytes = 0;
+    return true;
+}
+
+bool host_hold_content(Host *host, const Options *options, const char *assets_dir, MorkContentIdentity identity,
+                       MorkDecline *decline, char *why, size_t why_bytes)
+{
+    *decline = MorkDecline_None;
+    if (!host_release_content(host, why, why_bytes)) {
+        return false;
+    }
     MorkFootprint footprint = {};
     uint64_t sizing_ns = now_ns();
     /* The content held before is given back above, so the budget leaves this one what it took. */

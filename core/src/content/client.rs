@@ -7,6 +7,7 @@ use super::{
     MAX_INPUT_LEAD_TICKS, MAX_KIT_SLOTS, MAX_THREADS, MIN_RENDERED_VIEW_METRES, MORK_MAX_ACTOR_KINDS, MorkHeldKey,
     SharedContent, at_least, between, columns_lighting, held_key, key_code, reach_chunks, validate_entry_key, within,
 };
+use crate::build::may_place;
 use crate::movement::MorkMovementMode;
 use crate::replica::MORK_COARSE_LEVELS;
 use crate::replica::{MorkViewDistance, MorkViewDistanceMetres};
@@ -396,6 +397,10 @@ pub struct ClientWorldContent {
     pub actor_lod: Vec<ActorLodLevel>,
     /// How much less often the actors far from the camera are posed. The client's own tuning, as the levels are.
     pub actor_pose: ActorPoseRate,
+    /// The most vertices a kind's own mesh may have for its actors to be drawn depth first where they are drawn by
+    /// that mesh, the light laid on what is seen of them alone (`MorkActorMesh::depth_first`); 0 draws none so. The
+    /// client's own tuning, as the levels are.
+    pub actor_depth_first_vertices: u32,
     /// Slots beyond the view distance's chunks, in which a chunk's next version is built while its
     /// current one is still in use.
     pub spare_slots: u32,
@@ -563,6 +568,10 @@ impl MorkSessionTuning {
             mesh_pages: self.mesh_pages(view),
             predicted_builds: self.predicted_builds,
             predicted_slots: self.predicted_slots,
+            // The map's to say (`MorkSessionSpec::with_squares_of`), which tuning doesn't hold.
+            squares: 0,
+            square_buildings: 0,
+            square_doors: 0,
         }
     }
 
@@ -781,7 +790,8 @@ pub struct MorkPumpLimits {
     pub events: u32,
     /// Jobs the workers finished, taken.
     pub completions: u32,
-    /// Chunks wanted or let go as the held volume follows the view distance.
+    /// Chunks wanted or let go in a pump: as the held volume follows the view distance, and, of what that leaves, as
+    /// chunks off the view's squares are let go.
     pub held_changes: u32,
     /// Chunks within the view distance checked, whether wanted then or found held. Once the held
     /// volume is centred anew, the walk from its centre goes past what a walk before it was given,
@@ -1143,8 +1153,12 @@ impl ClientContent {
     /// The client's references in `shared`; fails naming one that `shared` lacks, which makes
     /// `shared` content this client cannot run.
     pub fn resolve(&self, shared: &SharedContent) -> Result<ClientReferences, String> {
+        let place_block = self.place_block(shared.blocks())?;
+        if !may_place(&shared.table(), place_block, shared.worldgen().is_faceted()) {
+            return Err(format!("controls.place_block {} lies only on faceted ground", self.controls.place_block));
+        }
         Ok(ClientReferences {
-            place_block: self.place_block(shared.blocks())?,
+            place_block,
             actor_kind: self.actor_kind(shared.actors())?,
             actor_counts: self.actor_counts(shared.actors())?,
         })
@@ -1206,7 +1220,7 @@ mod tests {
                 "world": {{"view_distance": {{"offers": [{view}], "default": {view},
                                      "coarse": [{shares}], "default_coarse": {shares},
                                      "fog_starts": [0.625], "default_fog_start": 0.625}},
-                           "actor_lod": [], "actor_pose": {{"far_from_m": 35, "every": 2}}, "spare_slots": {spare}, "actors": 0, "actor_kind": null, "actor_counts": {{}},
+                           "actor_lod": [], "actor_pose": {{"far_from_m": 35, "every": 2}}, "actor_depth_first_vertices": 0, "spare_slots": {spare}, "actors": 0, "actor_kind": null, "actor_counts": {{}},
                            "crowd_bands": {{"percent": [], "nearest_m": 2, "depth_m": 15, "front_percent": 80, "front_degrees": 90}},
                            "remote_actors": 0,
                            "remote_easing": {{"blend_per_s": 12, "turn_left_percent": 5, "step_ms": 200, "snap_m": 3}},
@@ -1377,6 +1391,7 @@ mod tests {
             ramp_length: 0,
             slopes_from: super::super::SlopesFrom::Any,
             toughness: None,
+            finish: None,
         };
         let blocks = BlocksContent::try_from(
             [("t:brick", solid), ("t:mist", BlockContent { solid: false, opaque: false, ..solid })]

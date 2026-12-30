@@ -111,6 +111,9 @@ pub(crate) struct Pilot {
     /// The newest input of any stall's due prefix in this placement: every input at or below it that is not applied
     /// lost its build and its action to the stall.
     stalled_seq: u32,
+    /// Whether what bears the player's actor may have gone without the actor being judged: its step waited, or a
+    /// removal left it for its next step. Unlike `stalled_seq`, it is raised where no input is due too.
+    unjudged: bool,
     /// The seat's recent build outcomes; survives `restart`, cleared by `reset`.
     outcomes: OutcomeRing,
     /// Whether a refused build this tick may extend the newest `Refused` span in `outcomes`.
@@ -175,6 +178,7 @@ impl Pilot {
             applied_tick: 0,
             refused_seq: 0,
             stalled_seq: 0,
+            unjudged: false,
             outcomes: OutcomeRing::new(),
             refusal_open: false,
         }
@@ -222,6 +226,7 @@ impl Pilot {
         self.applied_tick = 0;
         self.refused_seq = 0;
         self.stalled_seq = 0;
+        self.unjudged = false;
         self.refusal_open = false;
     }
 
@@ -347,6 +352,12 @@ impl Pilot {
         Due { intent, hand, build, mode }
     }
 
+    /// Whether what `apply_due` would take at `tick` builds, asked before the tick is taken.
+    pub(crate) fn build_due(&self, tick: u64) -> bool {
+        let taken = applied_at(self.waiting[..self.len].iter().map(|input| (input.tick, input.keeps_place())), tick);
+        self.waiting[..taken].iter().any(|input| input.build.is_some())
+    }
+
     /// What the player does while no input applies, for a client that replays the step from here:
     /// as the last step left it.
     pub(crate) fn held(&self, stale_after: u32) -> HeldIntent {
@@ -361,6 +372,7 @@ impl Pilot {
     /// `stalled_seq` to the newest input it took, which a replay reads to drop the same of its own. The levels and
     /// the choices it made wait with the newest input.
     pub(crate) fn stall(&mut self, tick: u64) -> Stalled {
+        self.leave_unjudged();
         let due = self.due(tick);
         if let Some(newest) = self.waiting[..due].last() {
             self.stalled_seq = self.stalled_seq.max(newest.seq);
@@ -391,6 +403,16 @@ impl Pilot {
         dropped
     }
 
+    /// Has the actor's ground judged at the next step it takes.
+    pub(crate) fn leave_unjudged(&mut self) {
+        self.unjudged = true;
+    }
+
+    /// Whether the actor's ground is to be judged now, at a step it takes; asked once.
+    pub(crate) fn take_unjudged(&mut self) -> bool {
+        std::mem::take(&mut self.unjudged)
+    }
+
     pub(crate) fn acknowledgement(&self) -> Acknowledgement {
         Acknowledgement {
             applied_seq: self.applied_seq,
@@ -415,6 +437,7 @@ fn folded(inputs: &[Input]) -> Input {
 mod tests {
     use mork_core::build::Look;
     use mork_core::content::MAX_PREDICTED_BUILDS;
+    use mork_core::protocol::ChunkVersions;
     use mork_core::world::VoxelPos;
 
     use super::*;
@@ -929,7 +952,7 @@ mod tests {
     #[test]
     fn outcome_ring_repeats_for_r_ticks_and_evicts_oldest_on_overflow() {
         let mut pilot = Pilot::new(8);
-        let landed = BuildOutcome::Landed { seq: 1, version: 7 };
+        let landed = BuildOutcome::Landed { seq: 1, version: 7, others: ChunkVersions::NONE };
         pilot.record_outcome(10, landed);
         for tick in 10..10 + u64::from(BUILD_OUTCOME_REPEATS) {
             assert_eq!(active(&mut pilot, tick), vec![landed], "active at tick {tick}");
@@ -939,9 +962,10 @@ mod tests {
         // Overflow evicts the oldest entries in FIFO order.
         let total = u32::try_from(BUILD_OUTCOME_RING).expect("small") + 2;
         for seq in 1..=total {
-            pilot.record_outcome(20, BuildOutcome::Landed { seq, version: seq });
+            pilot.record_outcome(20, BuildOutcome::Landed { seq, version: seq, others: ChunkVersions::NONE });
         }
-        let expected: Vec<_> = (3..=total).map(|seq| BuildOutcome::Landed { seq, version: seq }).collect();
+        let expected: Vec<_> =
+            (3..=total).map(|seq| BuildOutcome::Landed { seq, version: seq, others: ChunkVersions::NONE }).collect();
         assert_eq!(active(&mut pilot, 20), expected);
     }
 
@@ -1000,7 +1024,7 @@ mod tests {
     #[test]
     fn outcome_ring_survives_restart_and_is_cleared_by_reset() {
         let mut pilot = Pilot::new(8);
-        let outcome = BuildOutcome::Landed { seq: 4, version: 2 };
+        let outcome = BuildOutcome::Landed { seq: 4, version: 2, others: ChunkVersions::NONE };
         pilot.record_outcome(10, outcome);
         assert_eq!(pilot.receive(breaking(5, 20), 10, LEAD), Received::Refused);
 

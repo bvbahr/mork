@@ -9,19 +9,21 @@
 
 use serde::Deserialize;
 
-use super::block::{AIR, Facing, MORK_SHAPE_LADDER_FIRST, MorkBlockId, MorkBlockTable};
+use super::block::{AIR, Facing, MORK_SHAPE_CUBE, MORK_SHAPE_LADDER_FIRST, MorkBlockId, MorkBlockTable};
 use super::chunk::Blocks;
 use super::coords::{AREA, ChunkPos, EDGE, MAX_Y, MIN_Y, SHIFT, VoxelPos, column_index, local_index};
 use super::light::{ColumnTops, Heap, NO_TOP, Store};
+use super::map::Layers;
 use super::voxel::Voxel;
 use crate::actors::arena::Full;
 use crate::content::{between, within};
+use crate::movement::facets::Limit;
 
 /// Which terrain this code makes from a seed. A server and a client that differ here disagree on
 /// every untouched chunk, so the handshake declines them, and a save is to record it
-/// (D-D6P6OYIFXHKOTV7Z). Raise it with every change of the terrain, and so with the value
-/// `worldgen_is_pinned_across_builds` pins.
-pub const WORLDGEN_VERSION: u32 = 3;
+/// (D-D6P6OYIFXHKOTV7Z). Raise it with every change of the terrain, and so with the values
+/// `worldgen_is_pinned_across_builds` and the map's `the_map_is_pinned_across_builds` pin.
+pub const WORLDGEN_VERSION: u32 = 9;
 
 /// Building plots are 128 voxels (64 m) square; at most one building per plot. A chunk's plots
 /// are cached on the assumption that it touches at most four, so this is mechanism, not content.
@@ -58,6 +60,12 @@ pub struct MorkWorldgen {
     pub shape: MorkShape,
     /// Ground laid over the seed's for a bench to stand its crowd on; none in play.
     pub stepped: MorkSteppedGround,
+    /// Non-zero (1) when this set uses map-driven faceted ground; 0 for the existing voxel ground.
+    /// Crosses the C API as `uint8_t`, 0 or 1.
+    pub faceted: u8,
+    /// The steepest natural ground that is walked up: the squared tangent of its slope in 65536ths, 0 where content
+    /// names none, which only a set without faceted ground may do (`walk_limit`).
+    pub walk_slope_sq: u32,
 }
 
 /// Ground of one-voxel steps, in voxels: within `reach` of (`x`, `z`) on either axis, each square of `tile` voxels a
@@ -173,18 +181,66 @@ impl MorkShape {
     }
 }
 
+/// Fails with the reason when `squared_tangent` is no slope to walk up: at 0 a body that walks on faceted ground
+/// climbs nothing, and past [`Limit::MOST_SQUARED_TANGENT`] a fixed window read for the content's greatest body is
+/// more than a gather holds. Short of that, each kind of body is held to what its step can gather at the slope
+/// (`walks_on_facets`).
+pub(crate) fn walk_slope(squared_tangent: u32) -> Result<(), String> {
+    between("walk_slope_sq", squared_tangent, 1, Limit::MOST_SQUARED_TANGENT)
+}
+
 impl MorkWorldgen {
+    /// Whether this set generates and plays on map-driven faceted ground.
+    pub const fn is_faceted(&self) -> bool {
+        self.faceted != 0
+    }
+
+    /// The steepest natural ground that is walked up, or `None` where content names no slope.
+    pub const fn walk_limit(&self) -> Option<Limit> {
+        if self.walk_slope_sq == 0 { None } else { Limit::new(self.walk_slope_sq) }
+    }
+
+    /// What a country's ground is made of that names nothing itself.
+    pub const fn layers(&self) -> Layers {
+        Layers { surface: self.surface, subsoil: self.subsoil }
+    }
+
     /// Fails with the reason when generating cannot place what this names: a role that is no block
     /// of `table`'s, walls to choose from that are none or more than are held, or a shape out of
     /// bounds.
     pub fn validate_against_blocks(&self, table: &MorkBlockTable) -> Result<(), String> {
-        let Self { surface, subsoil, rock, slab, ladder, window, lamp, walls, wall_kinds, shape, stepped } = *self;
+        let Self {
+            surface,
+            subsoil,
+            rock,
+            slab,
+            ladder,
+            window,
+            lamp,
+            walls,
+            wall_kinds,
+            shape,
+            stepped,
+            faceted,
+            walk_slope_sq,
+        } = *self;
+        if faceted > 1 {
+            return Err(format!("faceted {faceted} is outside 0..=1"));
+        }
+        if faceted != 0 || walk_slope_sq != 0 {
+            walk_slope(walk_slope_sq)?;
+        }
         let wall_kinds = usize::try_from(wall_kinds).unwrap_or(usize::MAX);
         within("wall_kinds", wall_kinds, MORK_MAX_WALLS)?;
         let mut placed =
             [surface, subsoil, rock, slab, window, lamp].into_iter().chain(walls[..wall_kinds].iter().copied());
-        if let Some(id) = placed.find(|&id| !table.knows(id)) {
+        if let Some(id) = placed.clone().find(|&id| !table.knows(id)) {
             return Err(format!("block {id} is not in the palette"));
+        }
+        // The generators write their blocks bare, which leaves a shape without the way it lies, and make ground and
+        // walls of them, which a ladder is not.
+        if let Some(id) = placed.find(|&id| table.shape(id) != MORK_SHAPE_CUBE) {
+            return Err(format!("block {id} is a slant, a post, a panel or a ladder, which only a building lays"));
         }
         if table.ladder(ladder) != Facing::of_shape(MORK_SHAPE_LADDER_FIRST) {
             return Err(format!("block {ladder} is not a ladder facing +z"));
@@ -212,7 +268,7 @@ const OVERHANG_SHIFT: u32 = 4;
 const TUNNEL_SHIFT: u32 = 4;
 const CAVERN_SHIFT: u32 = 5;
 
-fn mix(seed: u64, salt: u64, x: i32, y: i32, z: i32) -> u64 {
+pub(super) fn mix(seed: u64, salt: u64, x: i32, y: i32, z: i32) -> u64 {
     let mut h = seed ^ salt.wrapping_mul(0x9e37_79b9_7f4a_7c15);
     for v in [x, y, z] {
         h = (h ^ u64::from(v as u32)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -1043,7 +1099,7 @@ mod tests {
         let shaft_top = VoxelPos::new(building.max_x - 3, building.roof, building.max_z - 3);
         assert_eq!(
             (WORLDGEN_VERSION, digest(door), digest(shaft_top)),
-            (3, 12_492_253_861_653_831_957, 3_529_017_126_671_395_146)
+            (9, 12_492_253_861_653_831_957, 3_529_017_126_671_395_146)
         );
     }
 }

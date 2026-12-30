@@ -456,6 +456,23 @@ static void a_placement_and_a_session_end_with_firings_queued_send_none_of_them(
           "a session that ended with it queued sends none of it, in the next: %u", (unsigned)sent.actions[0]);
 }
 
+static void a_barred_script_walks_once_it_is_let(void)
+{
+    Walk walk;
+    walk_init(&walk, 0.5f, HOLD_MS);
+    walk_script(&walk, 1u << WALK_FORWARD);
+    walk_bar_script(&walk, true);
+    MorkView view = connected(10, 0);
+    memset(&sent, 0, sizeof sent);
+    step(&walk, &view, 1);
+    view.player.applied_seq = sent.seq;
+    step(&walk, &view, 2);
+    check(walk.script_waits && sent.forward == 0, "applied and standing, and barred: it stands: forward %d", sent.forward);
+    walk_bar_script(&walk, false);
+    step(&walk, &view, 3);
+    check(!walk.script_waits && sent.forward == 127, "let, it walks: forward %d", sent.forward);
+}
+
 /* Every key the core says the client holds, the one that frees the pointer among them. */
 static const MorkHeldKey HELD_KEYS[] = {
     MorkHeldKey_W,    MorkHeldKey_A,     MorkHeldKey_S,    MorkHeldKey_D,  MorkHeldKey_Left, MorkHeldKey_Right,
@@ -471,6 +488,38 @@ static void each_of_the_cores_held_keys_has_exactly_one_row(void)
         check(rows == wanted, "key %u has %zu rows, wanted %zu", (unsigned)HELD_KEYS[at], rows, wanted);
     }
     check(walk_key_rows(0) == 0 && walk_key_rows('Q') == 0, "a key the client does not hold has none");
+}
+
+/* Facing +x, a quarter turn: the shuttle measures along the way it set out, walks back with the back key
+   once it has gone its length, and forward again at where it set out. */
+static void a_shuttling_script_turns_back_at_its_length_and_again_at_its_start(void)
+{
+    Walk walk;
+    walk_init(&walk, 0.5f, HOLD_MS);
+    walk_script(&walk, 1u << WALK_FORWARD);
+    walk_shuttle(&walk, 20.0f);
+    MorkView view = connected(10, 16384);
+    view.player.position = (MorkPosition){ .chunk = { -6, 0, 3 } };
+    memset(&sent, 0, sizeof sent);
+    step(&walk, &view, 1);
+    view.player.applied_seq = sent.seq;
+    step(&walk, &view, 2);
+    check(sent.forward == 127, "let go, it walks forward: %d", sent.forward);
+    view.player.position = (MorkPosition){ .chunk = { -4, 0, 3 }, .offset = { 3.0f, 0.0f, 5.0f } };
+    step(&walk, &view, 3);
+    check(sent.forward == 127 && near(walk.along_m, 19.0f), "short of its length it goes on: %g m",
+          (double)walk.along_m);
+    view.player.position.offset[0] = 4.5f;
+    step(&walk, &view, 4);
+    check(sent.forward == -127 && walk.leg == 1 && near(walk.turns, 0.25f),
+          "at its length it walks back, facing as it did: %d, leg %u", sent.forward, (unsigned)walk.leg);
+    view.player.position = (MorkPosition){ .chunk = { -6, 0, 3 }, .offset = { 0.5f, 0.0f, 0.0f } };
+    step(&walk, &view, 5);
+    check(sent.forward == -127, "short of its start it goes on back: %d", sent.forward);
+    view.player.position.chunk[0] = -7;
+    step(&walk, &view, 6);
+    check(sent.forward == 127 && walk.leg == 2, "at its start it walks forward again: %d, leg %u", sent.forward,
+          (unsigned)walk.leg);
 }
 
 void walk_checks(void)
@@ -489,8 +538,10 @@ void walk_checks(void)
     what_a_skipped_or_full_attempt_would_have_carried_waits_for_the_next_input();
     a_newer_placement_bars_the_walk_until_it_is_published();
     a_script_waiting_on_its_first_input_is_not_gated_by_an_acknowledgement_heard_while_barred();
+    a_barred_script_walks_once_it_is_let();
     a_published_placement_starts_the_walk_over_once();
     a_join_after_a_session_begins_as_the_first_did();
     a_focus_loss_lets_go_of_every_held_key();
     a_focus_loss_leaves_a_script_to_its_course();
+    a_shuttling_script_turns_back_at_its_length_and_again_at_its_start();
 }

@@ -76,9 +76,14 @@ typedef struct Walk {
        and it stands (walk_script), while `script_waits`. */
     uint32_t scripted_keys;
     bool script_waits;
+    /* Whether a script that waits waits on whatever the server applied (walk_bar_script). */
+    bool script_barred;
     /* The block to break or place that the next input carries, while `building`. */
     MorkBuild build;
     bool building;
+    /* The ticks the last input sent and the last sent with a build are stamped for, 0 before one. */
+    uint64_t sent_tick;
+    uint64_t built_tick;
     /* The kit slot the next input takes into the hand, while `choosing`. */
     uint8_t hand;
     bool choosing;
@@ -93,6 +98,16 @@ typedef struct Walk {
     WalkAction firings[WALK_FIRINGS];
     uint8_t firings_queued;
     uint32_t firings_dropped;
+    /* A shuttling script (walk_shuttle): how far it goes before it turns back, 0 for none. From the step
+       its keys are let go on, `shuttling` holds: where it set out from, the way it set out (x and z, from
+       the facing), how far along that way the player stands, and the leg it walks, even outward and odd
+       on its way back. */
+    float shuttle_m;
+    bool shuttling;
+    MorkPosition shuttle_from;
+    float shuttle_way[2];
+    float along_m;
+    uint32_t leg;
 } Walk;
 
 /* A walk with no key held, facing +z and looking level, turning at `turn_rate` turns a second and
@@ -149,14 +164,26 @@ float walk_pitch_radians(const Walk *walk);
 
 /* Has a scripted player hold `keys`, a bit for each WalkKey, from once the server steps it, which an
    input of its applied says, and it stands: a new player stands where it is put from the first word
-   of it and is stepped once the chunks around it are held, and one whose character was left in the
+   of it and is stepped once the chunks its step reads are held, and one whose character was left in the
    air stands once down, so that it walks from the ground, not on its way down, and its first keys
    are not spent while it waits for its chunks. No keys leaves the keys as a player holds them. */
 void walk_script(Walk *walk, uint32_t keys);
 
+/* Has a script that holds forward walk forward until it stands `metres` from where its keys were let go,
+   along the way it faced then, walk back with the back key, still facing as it did, until it is at that
+   place again, and so on. 0 for none. A new placement starts it over, at the leg the script began with. */
+void walk_shuttle(Walk *walk, float metres);
+
+/* Has a script that waits wait on while `barred`, whatever the server applied: a run that settles walks, as
+   it builds, only once its view has settled, so that the settled window holds the walk whole. */
+void walk_bar_script(Walk *walk, bool barred);
+
 /* Has the next input carry `build`, in place of one still waiting: an input goes once a tick, and
    a tick takes one build. */
 void walk_build(Walk *walk, const MorkBuild *build);
+
+/* Drops the build that still waits for its input, if any. */
+void walk_drop_build(Walk *walk);
 
 /* Has the next input take the kit's `slot` into the hand, in place of a choice still waiting. The
    choice waits for the player to be in the world, as the hand is its character's and nothing of the

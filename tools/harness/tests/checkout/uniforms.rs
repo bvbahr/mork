@@ -5,6 +5,7 @@
 
 const TERRAIN: &str = include_str!("../../../../client/src/terrain.c");
 const ACTORS: &str = include_str!("../../../../client/src/actors_render.c");
+const PLANTS: &str = include_str!("../../../../client/src/plants_render.c");
 const BLOCK_MARK: &str = include_str!("../../../../client/src/block_mark_render.c");
 const SKY: &str = include_str!("../../../../client/src/sky.h");
 const CARRIED: &str = include_str!("../../../../client/src/carried.h");
@@ -93,13 +94,13 @@ fn check_block(block: &str, header: &str, renderer: &str, upload: &str) {
 
 #[test]
 fn each_shader_takes_the_uniforms_in_the_layout_the_client_uploads() {
-    for source in [TERRAIN, ACTORS, BLOCK_MARK, SKY, CARRIED, BEAMS] {
+    for source in [TERRAIN, ACTORS, PLANTS, BLOCK_MARK, SKY, CARRIED, BEAMS] {
         let declared = source.matches("\"uniform ").count();
         let described = source.matches("SG_UNIFORMTYPE_").count() + source.matches(".texture_sampler_pairs[").count();
-        // Both renderers describe the sky uniforms from the shared header.
+        // World renderers describe the sky uniforms from the shared header.
         let sky = SKY.matches("\"uniform ").count();
         match source {
-            TERRAIN | ACTORS => assert_eq!(declared + sky, described),
+            TERRAIN | ACTORS | PLANTS => assert_eq!(declared + sky, described),
             SKY => (),
             _ => assert_eq!(declared, described),
         }
@@ -109,19 +110,26 @@ fn each_shader_takes_the_uniforms_in_the_layout_the_client_uploads() {
     assert!(TERRAIN.contains("const uint KINDS = \" GLSL_VALUE(MORK_BLOCK_KINDS) \"u;"));
     let terrain = include_str!("../../../../client/src/terrain.h");
     let actors = include_str!("../../../../client/src/actors_render.h");
+    let plants = include_str!("../../../../client/src/plants_render.h");
     check_block("TerrainPlacement", TERRAIN, TERRAIN, "SG_RANGE(placement)");
     check_block("TerrainLight", terrain, TERRAIN, "SG_RANGE(renderer->light)");
     check_block("TerrainCracks", terrain, TERRAIN, "SG_RANGE(renderer->crack_look)");
     check_block("ActorUniforms", ACTORS, ACTORS, "SG_RANGE(uniforms)");
     check_block("ActorLighting", actors, ACTORS, "SG_RANGE(renderer->lighting)");
-    for renderer in [TERRAIN, ACTORS] {
+    check_block("PlantUniforms", PLANTS, PLANTS, "SG_RANGE(uniforms)");
+    check_block("PlantCrackUniforms", PLANTS, PLANTS, "SG_RANGE(cracks)");
+    check_block("PlantLineUniforms", PLANTS, PLANTS, "SG_RANGE(line)");
+    check_block("PlantLighting", plants, PLANTS, "SG_RANGE(renderer->lighting)");
+    for renderer in [TERRAIN, ACTORS, PLANTS] {
         check_block("SkyUniforms", SKY, renderer, "(sg_range){ sky, sizeof *sky }");
         check_block("CarriedUniforms", CARRIED, renderer, "(sg_range){ seen, sizeof *seen }");
     }
     let mark = include_str!("../../../../client/src/block_mark.h");
     check_block("BlockMarkPlacement", mark, BLOCK_MARK, "SG_RANGE(mark->placement)");
     check_block("BlockMarkShade", mark, BLOCK_MARK, "SG_RANGE(mark->shade)");
-    check_block("BeamUniforms", BEAMS, TERRAIN, "(sg_range){ beamed, sizeof *beamed }");
+    for renderer in [TERRAIN, PLANTS] {
+        check_block("BeamUniforms", BEAMS, renderer, "(sg_range){ beamed, sizeof *beamed }");
+    }
 }
 
 #[test]
@@ -133,7 +141,7 @@ fn the_actor_sampler_reads_the_bound_palette() {
     assert!(ACTORS.contains(&format!("\"uniform sampler2D {name};\\n\"")), "actor shader lacks {name}");
     assert!(pair.contains(".stage = SG_SHADERSTAGE_VERTEX, .view_slot = 0, .sampler_slot = 0,"));
     assert!(ACTORS.contains(".views[0].texture = {"));
-    assert!(ACTORS.contains(".views = { renderer->palette_view,"));
+    assert!(ACTORS.contains(".views[0] = renderer->palette_view,"));
     assert!(ACTORS.contains(".samplers[0] = { .stage = SG_SHADERSTAGE_VERTEX,"));
     assert!(ACTORS.contains(".samplers[0] = renderer->nearest,"));
 }
@@ -164,13 +172,14 @@ fn constant(source: &str, name: &str) -> usize {
 #[test]
 fn gl_needs_states_the_storage_blocks_the_world_shaders_read() {
     for (stage, name) in [("VERTEX", "GL_NEEDS_VERTEX_BLOCKS"), ("FRAGMENT", "GL_NEEDS_FRAGMENT_BLOCKS")] {
-        let most = [TERRAIN, ACTORS].map(|renderer| storage_blocks(renderer, stage)).into_iter().max();
+        let most = [TERRAIN, ACTORS, PLANTS].map(|renderer| storage_blocks(renderer, stage)).into_iter().max();
         assert_eq!(most, Some(needed(name)), "{name}");
     }
 }
 
 const LIGHTS: &str = include_str!("../../../../capi/src/lights.rs");
 const SETTINGS: &str = include_str!("../../../../capi/src/settings.rs");
+const CONTENT: &str = include_str!("../../../../capi/src/actors.rs");
 
 /// The uniform components `source` declares outside blocks: four to a scalar or a vector, as each takes a
 /// vector's slot at worst, sixteen to a matrix, none to a sampler.
@@ -194,6 +203,7 @@ fn components(source: &str) -> usize {
                     "\" CARRIED_VALUE(MORK_LIGHT_SLOTS) \"" | "\" BEAMS_VALUE(MORK_LIGHT_SLOTS) \"" => {
                         constant(LIGHTS, "MORK_LIGHT_SLOTS: u32")
                     }
+                    "\" GLSL_VALUE(MORK_TRIM_COLOURS) \"" => constant(CONTENT, "MORK_TRIM_COLOURS: usize"),
                     number => number.parse().unwrap_or_else(|_| panic!("unknown array: {declared}")),
                 },
             };
@@ -202,8 +212,42 @@ fn components(source: &str) -> usize {
         .sum()
 }
 
-/// The components of `renderer`'s vertex and fragment stages, its vertex stage being what it writes from
-/// `vertex` up to `fragment`. The fragment stage takes the rest and the shared headers'.
+/// What of a shader's `source` a program is made of that defines TRIM, or that does not: the lines under
+/// its `#ifdef TRIM` and `#ifndef TRIM`, one or the other. Under any other condition all are kept.
+fn of_program(source: &str, trim: bool) -> String {
+    let mut kept = String::new();
+    // For each condition open, whether its lines are kept, and whether TRIM is what it asks.
+    let mut open: Vec<(bool, bool)> = Vec::new();
+    for line in source.lines() {
+        let directive = line.trim().strip_prefix("\"#").and_then(|rest| rest.split_once("\\n\"")).map(|(word, _)| word);
+        match directive {
+            Some("ifdef TRIM") => open.push((trim, true)),
+            Some("ifndef TRIM") => open.push((!trim, true)),
+            Some(word) if word.starts_with("if") => {
+                assert!(!word.contains("TRIM"), "a condition this count does not read: {word}");
+                open.push((true, false));
+            }
+            Some("else") => {
+                let (keeps, asks_trim) = open.last_mut().expect("an open condition");
+                *keeps ^= *asks_trim;
+            }
+            Some("endif") => {
+                open.pop().expect("an open condition");
+            }
+            _ if open.iter().all(|(keeps, _)| *keeps) => {
+                kept.push_str(line);
+                kept.push('\n');
+            }
+            _ => (),
+        }
+    }
+    assert!(open.is_empty(), "a condition left open");
+    kept
+}
+
+/// The components of `renderer`'s vertex and fragment stages, its vertex stages being what it writes from
+/// `vertex` up to `fragment`, each from its own version line on: the most of any. The fragment stage takes the
+/// rest and the shared headers', with trim's colours or with the blocks', whichever are more.
 fn stage_components(renderer: &str, vertex: &str, fragment: &str) -> (usize, usize) {
     let renderer = without_comments(renderer);
     let (before, rest) = renderer.split_once(vertex).unwrap_or_else(|| panic!("missing {vertex}"));
@@ -214,8 +258,10 @@ fn stage_components(renderer: &str, vertex: &str, fragment: &str) -> (usize, usi
     let (_, faces) = TERRAIN.split_once("#define FACES_GLSL ").expect("the faces' uniform");
     let faces = faces.lines().next().expect("its line");
     let stage = stage.replace("FACES_GLSL", faces);
-    let fragment = [before, after, SKY, CARRIED, BEAMS].into_iter().map(components).sum();
-    (components(&stage), fragment)
+    let own = [before, after].concat();
+    let own = [true, false].map(|trim| components(&of_program(&own, trim))).into_iter().max().unwrap_or_default();
+    let shared: usize = [SKY, CARRIED, BEAMS].into_iter().map(components).sum();
+    (stage.split("#version").map(components).max().unwrap_or_default(), own + shared)
 }
 
 /// Windows refuses a GL that offers fewer uniform components than `gl_needs.h` states, so it must state
@@ -225,6 +271,7 @@ fn gl_needs_states_the_uniform_components_the_world_shaders_declare() {
     let stages = [
         stage_components(TERRAIN, "const TERRAIN_VS =", "const TERRAIN_FS_HEAD ="),
         stage_components(ACTORS, "const ACTOR_VS =", "const ACTOR_FS_HEAD ="),
+        stage_components(PLANTS, "const PLANT_VS =", "const PLANT_FS_HEAD ="),
         stage_components(BLOCK_MARK, "const MARK_VS =", "const MARK_FS ="),
     ];
     let vertex = stages.iter().map(|(vertex, _)| *vertex).max();

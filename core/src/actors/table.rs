@@ -144,6 +144,8 @@ pub struct MorkActorMesh {
     pub indices: *const u32,
     pub index_count: u32,
     pub bones: u32,
+    /// 1 when the actors drawn by it are drawn depth first: their depth, then their light where they are seen; else 0.
+    pub depth_first: u8,
 }
 
 /// A bone's 3x4 transform in the palette.
@@ -174,6 +176,9 @@ struct Actor {
     kind: usize,
     seed: u32,
     position: MorkPosition,
+    /// Rendered vertical offset in metres, applied to non-first-person placements only so the
+    /// carried `position` stays untouched.
+    render_y_offset: f32,
     motion: Motion,
     idle_time: f64,
     figure: FigureState,
@@ -760,6 +765,7 @@ impl<'a> Table<'a> {
             kind,
             seed,
             position,
+            render_y_offset: 0.0,
             motion: Motion::walking(0.0, heading, false).expect("the heading was checked"),
             idle_time: 0.0,
             figure: FigureState::of(&rigs.kinds[kind].figure, position),
@@ -870,6 +876,17 @@ impl<'a> Table<'a> {
             return Err(ActorError::BadArgument);
         }
         self.actor_mut(handle)?.position = position;
+        Ok(())
+    }
+
+    /// Shifts where the actor is drawn vertically by `metres` without changing its carried
+    /// `position`: applied only to non-first-person rows so the own camera and view-model stay
+    /// untouched.
+    pub fn set_render_y_offset(&mut self, handle: MorkActorHandle, metres: f32) -> Result<(), ActorError> {
+        if !metres.is_finite() {
+            return Err(ActorError::BadArgument);
+        }
+        self.actor_mut(handle)?.render_y_offset = metres;
         Ok(())
     }
 
@@ -1033,7 +1050,6 @@ impl<'a> Table<'a> {
             let floats = xforms.len() * FLOATS_PER_BONE;
             for slot in order.iter().map(|placed| placed.slot as usize) {
                 let entry = &mut self.slots[slot];
-                let generation = entry.generation;
                 let Some(actor) = entry.actor.as_mut().filter(|actor| (actor.kind, actor.level) == (index, level))
                 else {
                     continue;
@@ -1073,8 +1089,11 @@ impl<'a> Table<'a> {
                     }
                     posed += 1;
                 }
+                if seen.is_none() {
+                    offset[1] += actor.render_y_offset;
+                }
                 self.placements[row] = MorkPlacement { offset, yaw };
-                self.handles[row] = MorkActorHandle { slot: slot as u32, generation };
+                self.handles[row] = MorkActorHandle { slot: slot as u32, generation: entry.generation };
                 self.wielded[row] = actor.wielded;
                 self.lights[row] = actor.light;
                 row += 1;
@@ -1211,6 +1230,8 @@ impl<'a> Table<'a> {
     }
 }
 
+/// Packs composed bone transforms into a placement row's bone palette.
+#[allow(clippy::cast_possible_truncation)] // palette floats are f32 shader matrices
 /// Transforms every bone's rest sphere centre by `palette_row` and `placement` (the exact draw
 /// transform of the vertex stage), calling `visit(bone, middle)` with `[f32::NAN; 3]` for
 /// vertexless bones, and returns the actor's bounding box with `low[1]` at its feet.
@@ -1264,24 +1285,6 @@ fn pose_actor_with(
 /// for a caller to refuse before it moves anything of its own.
 pub fn pump_arguments_valid(dt: f32, camera: MorkPosition, eye: Option<MorkFirstPersonEye>) -> bool {
     dt.is_finite() && dt >= 0.0 && camera.is_valid() && eye.is_none_or(|eye| eye.is_valid())
-}
-
-impl Kind<'_> {
-    /// The mesh of level `level`: 0 is the kind's own, each next one derived from it. `None` past the last.
-    #[allow(clippy::cast_possible_truncation)] // a loaded mesh's counts fit u32
-    pub fn mesh_view(&self, level: usize) -> Option<MorkActorMesh> {
-        let mesh = match level.checked_sub(1) {
-            None => &self.mesh,
-            Some(derived) => self.lods.levels.get(derived)?,
-        };
-        Some(MorkActorMesh {
-            vertices: mesh.vertices.as_ptr(),
-            vertex_count: mesh.vertices.len() as u32,
-            indices: mesh.indices.as_ptr(),
-            index_count: mesh.indices.len() as u32,
-            bones: self.figure.body().bones.len() as u32,
-        })
-    }
 }
 
 #[cfg(test)]

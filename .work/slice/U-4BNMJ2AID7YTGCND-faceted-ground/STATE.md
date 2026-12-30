@@ -48,12 +48,21 @@ Out:
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-None of the criteria is met. What the car spike has shown (task/look-ground at ba7b8dfd, Rapier 0.36.1; one 1.9 t 4x4 on cast wheels, tuned on flat ground and then frozen; no driver's skill), over the same 71 gentle lines of 40 m and 102 climbs of 30 to 35 degrees:
+Criterion by criterion, on task/building-plans at afaa9ffc3 (2026-12-29). The figures and their commits stand in the tasks named; what is still to do before main is in `new-ground/before-main.md` on the shelf.
+
+1. **Bodies walk, land, stand and jump without sticking, sinking in or passing through: met.** task/facet-body: every named fault was seen red in its test; roaming bodies stay clear of the ground in every tick asked (`roaming_bodies_stay_clear_of_the_ground…`), and of 1.31 million walks on the game's own ground 365 are held for 5 s with a way open at an angle (B-CS47RJHDLV6YOIJP; the owner left the narrow gullies as they are, 2026-12-28). The server's step and the prediction's replay agree, over edits too (`predict/faceted_tests`), and the client guesses only what the server will do since task/guess-agrees (D-UV44YD77AUGKZZXN).
+2. **One block is walked up and two are a wall: met,** as the owner amended it on 2026-12-25: a hanging block counts as two (D-MFMGBNQYWUHHQKIB). Under 28 degrees all single blocks on calm ground and 99.9 % on rough are walked up, the rest being hanging ones; two blocks stood before, never. Slid along, a row of twos is got over at 0 to 2 % on calm ground and 0.4 to 6 % on rough.
+3. **One surface: met but for what is listed.** Drawing, body, rays, digging and placing read the same depth field (D-BBQJOQ6UQIO44Q34); tests hold the drawn surface closed, near and far, dug or built on. A client walked 57.5 m with no correction and 71.9 m with six digs. The known specks (a thin sliver's tip, very narrow openings, the aim's box on a slope) are in before-main.md.
+4. **The steepness limit: met.** Players and zombies share one rule (D-6ADMZFXJIZQU42TI), and the shared content names it: `walk_slope_sq`, compiled from 50 degrees, at most 64. On one hillside a player, a near and a far zombie climb at 50 and stop at its foot at 30 (server/src/sim/walk_slope_tests.rs).
+5. **Far mobs stand on the same ground: met.** A zombie near a player and one far from any, promoted on its way, end within 15 cm of each other among trees, and take the same way over roofs and porches (`sim/plants_tests.rs`, `shaped_tests.rs`, `porch_tests.rs`); hordes come out on that ground (D-4QEZNISSYN2OVJCL).
+6. **The same ground everywhere, and the owner's judgement: met.** The map's places, roads, tunnels and depths, and finished chunks with their plants at a border, two tunnels' mouths, a porch and a wood, are pinned and checked on CI's Windows as well (`the_ground_is_pinned_across_builds`, U-UXPCUMYHEOROTCVJ, 5704b651d). The owner played it in the real client on 2026-12-26 (sheet new-looks): moving, digging and building feel right, and yes to bends, spacing, tunnels and floors; crags and mountains became rock on their word (D-NUPQAH6Q7KKYPVIN).
+7. **Several players dig and build at once: met.** Three players, one on a bad link, dig and build over a corner and an edge of chunks in four rounds: every build lands whole or is refused, all three hold, draw and walk the same ground, and find it again after a restart (`scenarios::dig_together`, in the named suite). Three builds of one tick do what they do one after another, and a save never holds a build in part (`sim/torn_build_tests.rs`). No fault of the game was found (U-2BXAJTDY42O36JUX, 51147f943). Not shown over sockets: one build over four chunks, for which the ground there has no place.
+8. **The cost: met, but for flashlights in three views.** The body's step, a siege at steep ground, a chase, the shipped view and the squares of the map hold their limits on the reference machine, and the whole load scenario, the lit horde at arm's length in it, holds all 20 budgets on the code that goes to main, 507250ae8 (2026-12-30, `20261230T003552Z-scenarios` in the shelf's store): worst tick p99 4.35 of 8 ms, GPU p99 9.1 of 14, join 2.81 s of 5, a player's edits 496 of 500 kbit/s. One flashlight before a house and at its porch is within terrain's 7 ms (D-MWGTGN6IT2ARCEVZ). Zombies at arm's length by night take 3.1 ms of their 4 since the new figure (77982174c). Over a limit, of terrain's 7 ms: a friend's flashlight from behind by 0.02, one flashlight under a building's overhang with the body out of the picture, 8.0 (6.9 with it), and two flashlights at a porch, 7.6 (the whole frame there 9.2 of 14). The owner lets them stand while the whole frame stays within 14 ms (the shelf's sheet `graphics-limits`).
+
+**The car spike, before the slice's own work** (task/look-ground at ba7b8dfd, Rapier 0.36.1; one 1.9 t 4x4 on cast wheels, tuned on flat ground and then frozen; no driver's skill), over the same 71 gentle lines of 40 m and 102 climbs of 30 to 35 degrees:
 
 | Ground | Finished at 5 / 10 / 15 m/s | Ride, median g RMS | Climbs made at 5 / 10 m/s |
 |---|---|---|---|
@@ -75,6 +84,8 @@ None of the criteria is met. What the car spike has shown (task/look-ground at b
 - `calm` loses the knolls and the bare rock of the trial's hill near by; `mixed` looks like it there and keeps the lumps of the steep hills.
 
 What the spike says of Rapier is milestone/vehicles' evidence (U-PCVPSGR2BQ3ZLP6E).
+- CI at 507250ae8, run 52642304328, 2026-12-30: Linux, Windows and the run on Windows pass. The suite on deb19 at 77982174c, whose code is the same: 3,634 tests in 139 s of 158. The named suite at dc0943e42, which differs in the harness alone: 4 of 4.
+- The owner on the damage marks on trees and rocks as built, 2026-12-30: "yes, the marks are okay".
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

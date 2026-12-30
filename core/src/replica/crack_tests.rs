@@ -3,15 +3,16 @@
 use super::tests::{ORIGIN, along_x, hold_jobs, holding_one, next_edit, release_jobs, repair, wanting};
 use super::*;
 use crate::build::{Build, Denied, Look};
+use crate::cracks::AsOf;
 use crate::predict::{Builds, Judgement};
-use crate::protocol::CrackWord;
+use crate::protocol::{CrackWord, DamageWord};
 
-fn word(at: VoxelPos, stage: u8, version: u32) -> CrackWord {
-    CrackWord { at, stage, version }
+fn word(at: VoxelPos, stage: u8, version: u32) -> DamageWord {
+    DamageWord::Block(CrackWord { at, stage, version })
 }
 
 fn take(replica: &mut Replica, tick: u64, at: VoxelPos, stage: u8, version: u32) {
-    replica.on_crack(tick, word(at, stage, version), along_x(0));
+    replica.on_crack(AsOf::end_of(tick), word(at, stage, version), along_x(0));
 }
 
 /// The stage shown at `at`, with what `builds` predict.
@@ -132,7 +133,7 @@ fn a_predicted_dig_hides_its_crack_until_it_is_refused_or_its_edit_is_heard() {
     take(&mut replica, 10, beside, 1, 1);
     let dig = Build::Break { at, look: Look::new([0, 0, 1]).expect("a look") };
     let mut builds = Builds::new();
-    builds.open(4);
+    builds.open(4, &crate::world::block::MorkBlockTable::default());
 
     assert!(builds.insert(1, dig, None));
     builds.judge(1, Judgement::Landed);

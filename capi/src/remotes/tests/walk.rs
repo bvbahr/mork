@@ -265,7 +265,7 @@ struct Walk {
 
 /// The zombie's table and rigs, its kind's number and its habitus.
 fn with_zombie(run: impl FnOnce(&Rigs<'_>, &mut Table<'_>, u8, &MorkHabitus)) {
-    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
+    let shared = crate::tests_support::base_shared();
     let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("the zombie");
     let habitus = *shared.actors().habitus_table().of(kind).expect("its habitus");
     with_tables(|rigs, table, _, _| run(rigs, table, kind, &habitus));
@@ -399,7 +399,7 @@ fn a_walker_told_often_is_shown_as_before() {
 /// Walkers told on one tick do not all ask for the next part of their way in the same frame.
 #[test]
 fn walkers_told_on_one_tick_ask_for_their_way_in_both_its_frames() {
-    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
+    let shared = crate::tests_support::base_shared();
     let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("the zombie");
     with_tables_of(8, |rigs, table, _, _| {
         let told: Vec<_> = (0..8_u8)
@@ -724,6 +724,14 @@ impl Ladders for SolidBox {
     }
 }
 
+impl facets::Ground for SolidBox {
+    fn chunk(&self, _: ChunkPos) -> Option<&facets::ChunkGround> {
+        None
+    }
+}
+
+impl RemoteTerrain for SolidBox {}
+
 fn told_walker(id: u16, kind: u8, at: [f32; 3], velocity: [f32; 3]) -> ToldActor {
     let position = origin().moved(at).expect("near");
     let state = ActorState { position, velocity, grounded: true, ..ActorState::default() };
@@ -866,7 +874,7 @@ fn a_block_put_before_an_off_line_walker_stops_it() {
 
 #[test]
 fn a_block_put_behind_a_walker_does_not_draw_it_back() {
-    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
+    let shared = crate::tests_support::base_shared();
     let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("the zombie");
     let habitus = *shared.actors().habitus_table().of(kind).expect("its habitus");
     // Told at 5.6 m, walked 26 frames at 60 Hz (1.3 m) to 6.9 m: the voxel [6.0, 6.5] is clear of both ends and fills
@@ -1023,8 +1031,7 @@ fn a_mob_counts_as_carried_by_its_own_walk_over_the_ground_and_not_by_how_it_is_
         assert!(carried == 1 && moved < 0.0, "one that walks on, drawn back to its way: {carried}, {moved} m");
         assert_eq!(frame(kind, 0.0, 0.21, Some(&floor)).0, 1, "as slow as the crowd's slowest walker");
         assert_eq!(frame(kind, 0.0, 0.19, Some(&floor)).0, 0, "slower than any of them");
-        let shared =
-            SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
+        let shared = crate::tests_support::base_shared();
         assert_eq!(frame(shared.actors().player_kind(), 0.0, 1.0, Some(&floor)).0, 0, "a player");
     });
 }

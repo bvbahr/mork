@@ -4,7 +4,10 @@
 //! one colour that fit one grid are drawn as one (D-DM4OXZNMGQ7R2LQA): the slot that draws
 //! them holds their merged grid and says which it draws, and the others are not live.
 
-use mork_core::replica::{ACTOR_SAMPLE, COARSE_SAMPLE, Replica, SLOPE_SAMPLE};
+use mork_core::replica::{
+    ACTOR_SAMPLE, COARSE_SAMPLE, GROUND_LEANS, PLANT_SAMPLE, Replica, SLANT_SAMPLE, SLOPE_SAMPLE, TRIM_FACING,
+    TRIM_SAMPLE,
+};
 use mork_core::session::LIGHT_SLOTS;
 use mork_core::world::light::{
     CARRIED_BLOCKS_SIDE, CARRIED_GRID_SIDE, CARRIED_LIGHT_BYTES, POOLED_EDGES, POOLED_OFFSETS, pooled_side,
@@ -32,20 +35,35 @@ pub const MORK_POOLED_OFFSET_1: u32 = 13500;
 pub const MORK_POOLED_EDGE_2: u32 = 4;
 pub const MORK_POOLED_SIDE_2: u32 = 8;
 pub const MORK_POOLED_OFFSET_2: u32 = 16875;
-/// What an actor's fragment stage adds to the brightness it writes to the never-darker check's target,
-/// to mark a surface inside a voxel (`MorkLightSample`).
+/// What an actor's fragment stage writes to the never-darker check's target beside its brightness,
+/// to mark a surface inside a voxel (`MorkLightSample::surface`).
 pub const MORK_LIGHT_SAMPLE_ACTOR: u32 = 2;
-/// What terrain's fragment stage adds to it where the face is meshed coarse (`MorkLightSample`).
+/// What terrain's fragment stage writes there where the face is meshed coarse (`MorkLightSample`).
 pub const MORK_LIGHT_SAMPLE_COARSE: u32 = 4;
-/// What terrain's fragment stage adds to it where the pixel is of a slope inside its voxel
+/// What terrain's fragment stage writes there where the pixel is of a slope inside its voxel
 /// (`MorkLightSample`).
 pub const MORK_LIGHT_SAMPLE_SLOPE: u32 = 6;
+/// What terrain's fragment stage writes there where the pixel is of a slant's slope that rises toward +z,
+/// two more for each quarter turn (`MorkLightSample`).
+pub const MORK_LIGHT_SAMPLE_SLANT: u32 = 8;
+/// What the plants' fragment stage writes there, for a tree's or a rock's surface (`MorkLightSample`).
+pub const MORK_LIGHT_SAMPLE_PLANT: u32 = 16;
+/// What terrain's writes there for a building's trim (`MorkLightSample`).
+pub const MORK_LIGHT_SAMPLE_TRIM: u32 = 18;
+/// The steps from 0 to 1 that a trim pixel's direction is told in (`MorkLightSample`).
+pub const MORK_LIGHT_SAMPLE_FACING: u32 = 32768;
+/// What it adds to what it says of natural ground where that leans out (`MorkLightSample`).
+pub const MORK_LIGHT_SAMPLE_LEANS: u32 = 64;
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // small constants, compared whole
 const _: () = {
-    assert!(MORK_LIGHT_SAMPLE_ACTOR as f32 == ACTOR_SAMPLE);
-    assert!(MORK_LIGHT_SAMPLE_COARSE as f32 == COARSE_SAMPLE);
-    assert!(MORK_LIGHT_SAMPLE_SLOPE as f32 == SLOPE_SAMPLE);
+    assert!(MORK_LIGHT_SAMPLE_ACTOR == ACTOR_SAMPLE);
+    assert!(MORK_LIGHT_SAMPLE_COARSE == COARSE_SAMPLE);
+    assert!(MORK_LIGHT_SAMPLE_SLOPE == SLOPE_SAMPLE);
+    assert!(MORK_LIGHT_SAMPLE_SLANT == SLANT_SAMPLE);
+    assert!(MORK_LIGHT_SAMPLE_PLANT == PLANT_SAMPLE);
+    assert!(MORK_LIGHT_SAMPLE_TRIM == TRIM_SAMPLE);
+    assert!(MORK_LIGHT_SAMPLE_FACING == TRIM_FACING);
+    assert!(MORK_LIGHT_SAMPLE_LEANS == GROUND_LEANS);
     assert!(MORK_LIGHT_SLOTS == LIGHT_SLOTS);
     assert!(MORK_LIGHT_SLOTS as usize <= u64::BITS as usize, "a slot is a bit of the masks");
     assert!(MORK_CARRIED_GRID_SIDE as usize == CARRIED_GRID_SIDE);

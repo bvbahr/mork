@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "mork_core.h"
+#include "plants_scene.h"
 
 /* What both clients do before the first frame: read the command line and the content, and give the
    core the block it lives in. */
@@ -18,6 +19,11 @@ typedef enum CheckDarken {
     CHECK_DARKEN_NONE,
     CHECK_DARKEN_TERRAIN,
     CHECK_DARKEN_ACTORS,
+    CHECK_DARKEN_PLANTS,
+    /* The plants again, by leaving a flashlight's light off them alone. */
+    CHECK_DARKEN_PLANTS_BEAM,
+    /* And by leaving the light of the world's blocks off them. */
+    CHECK_DARKEN_PLANTS_LAMP,
 } CheckDarken;
 
 typedef struct Options {
@@ -90,6 +96,13 @@ typedef struct Options {
     float pitch_turns;
     uint32_t held_keys;
     float pace;
+    /* How far a player that holds forward goes before it walks back, and back again at its start
+       (walk_shuttle), 0 for no turning; and the frame interval above which the windowed client counts a
+       frame over in the lines it prints for each stretch of that walk (stretches.h), 0 for no lines. */
+    uint32_t shuttle_m;
+    uint32_t stretch_over_us;
+    /* The times the window's client leaves and joins again, each once its view has settled; 0 for none. */
+    uint32_t rejoins;
     uint8_t hand;
     bool hand_given;
     bool walks;
@@ -108,9 +121,10 @@ typedef struct Options {
     uint32_t actors;
     bool actors_given;
     /* With --check-light the windowed client judges each viewpoint's shot by the never-darker check
-       (light_check.h), and fails the run where a pixel is darker than the sim, a limb-shade record
-       is wrong, or no frame at the viewpoint settles; it needs --viewpoint-shots. --check-darken
-       terrain|actors darkens that part's light on purpose, so that a test sees the check fail. */
+       (light_check.h), and fails the run where a pixel is darker than the sim, one in front of a slant is
+       brighter than any light that reaches it, a limb-shade record is wrong, or no frame at the viewpoint settles; it needs --viewpoint-shots. --check-darken
+       terrain|actors|plants|plants-beam|plants-lamp darkens that part's light on purpose, or leaves a flashlight's or
+       the world's blocks' off the plants, so that a test sees the check fail. */
     bool check_light;
     CheckDarken check_darken;
     /* With --settle a scripted visit waits for its view to settle (settle.h) before builders
@@ -123,6 +137,11 @@ typedef struct Options {
        shoots them has them, the first `crack_count`. */
     MorkCrack cracks[MORK_CRACKS_SHOWN];
     uint32_t crack_count;
+    /* --struck: damaged plants, likewise, the first `struck_count`; --aimed-plant: the one plant drawn as aimed at. */
+    MorkStruckPlant struck[MORK_CRACKS_SHOWN];
+    uint32_t struck_count;
+    bool has_aimed_plant;
+    PlantPlace aimed_plant;
 } Options;
 
 /* Returns false, after saying why on stderr, when the command line is not usable. */
@@ -175,6 +194,9 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
    or the core gives an error; `failure` says MorkStartFailure_CacheUnusable when the cache cannot
    be written, which the player is shown, and MorkStartFailure_None for any other. */
 bool host_load_content(Host *host, const Options *options, const char *assets_dir, HostFailure *failure);
+/* Gives back the content the core holds and its block, if any. False, with the words in `why`, when the core refuses,
+   which leaves the host holding it. */
+bool host_release_content(Host *host, char *why, size_t why_bytes);
 /* Releases the content the core holds, if any, and loads the content `identity` from the cache in its
    place, into a content block of its own, as a join's content stage asks: the client's own files
    from its --content folder, the actor kinds from `assets_dir` or none. False when it cannot, with

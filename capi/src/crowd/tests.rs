@@ -12,7 +12,7 @@ use mork_core::actors::manifest::Manifest;
 use mork_core::actors::rigs::Figure;
 use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::content::{
-    ActorLodLevel, ActorPoseRate, ClientContent, CrowdBandsContent, Local, ServerContent, SharedContent, ViewContent,
+    ActorLodLevel, ActorPoseRate, ClientContent, CrowdBandsContent, Local, ServerContent, ViewContent,
 };
 
 const CORNER: MorkPosition = MorkPosition { chunk: [100_000, 0, -50_000], offset: [4.0, 0.0, 4.0] };
@@ -32,10 +32,9 @@ fn with_drawn_table(
     pose: Option<ActorPoseRate>,
     run: impl FnOnce(&Rigs<'_>, &mut Table<'_>, &mut Crowd<'_>, u32),
 ) {
-    let content = mork_test_support::content::compiled("base");
     let assets = mork_test_support::assets::unpacked(STAMP_FILE);
-    let shared = SharedContent::load(&content).expect("the base shared content loads");
-    let files = Manifest::load(&assets).expect("manifest").kind_files(&assets, &shared).expect("kind files");
+    let shared = crate::tests_support::base_shared();
+    let files = Manifest::load(&assets).expect("manifest").kind_files(&assets, shared).expect("kind files");
     let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files, lods).expect("rig footprint"));
     let rigs = Rigs::load(&rigs_block.arena(), &files, lods).expect("rigs");
     let rigs = match pose {
@@ -445,7 +444,7 @@ fn standing_and_scripting_a_counted_crowd_allocate_nothing() {
 /// milestone's mobs and the one crowd doll by day, and by night the mobs alone, the second player being the doll.
 #[test]
 fn the_workload_sets_stand_the_crowd_the_milestone_counts() {
-    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base shared content");
+    let shared = crate::tests_support::base_shared();
     let kind_of = |key: &str| usize::from(shared.actors().kind_number(key).expect("a kind of the set"));
     let (zombie, doll) = (kind_of("mork.bestiary:zombie_1"), kind_of(&shared.actors().player));
     for (set, zombies, dolls) in [

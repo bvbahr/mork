@@ -46,5 +46,5 @@ Reviewed, checked, and in task/building-plans since 2891b7259, together with the
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] backlog: a body as wide as the opening less a skin never lines up with it (`Span::aligned`'s tight branch): one of 0.5 m radius stays before a 1 m door. No kind that looks for doors is that wide today
-- [ ] backlog: a tree behind a hunter can veto a clear door: the first box of the way is asked against its trunk with corners that the body doesn't fill
+- [x] backlog (recorded with the other small leftovers of zombies on the new ground): a body as wide as the opening less a skin never lines up with it (`Span::aligned`'s tight branch): one of 0.5 m radius stays before a 1 m door. No kind that looks for doors is that wide today
+- [x] backlog (recorded with the other small leftovers of zombies on the new ground): a tree behind a hunter can veto a clear door: the first box of the way is asked against its trunk with corners that the body doesn't fill

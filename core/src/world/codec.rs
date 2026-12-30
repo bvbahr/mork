@@ -86,6 +86,7 @@ pub fn chunk_hash(voxels: impl IntoIterator<Item = Voxel>) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::block::Facing;
     use crate::world::chunk::air;
     use crate::world::voxel::RampMode;
 
@@ -124,6 +125,10 @@ mod tests {
         assert!(round_trip(&blocks) < 64);
     }
 
+    fn facing(turns: u8) -> Facing {
+        Facing::of_turns(turns).expect("one of the four")
+    }
+
     fn marked(mode: RampMode) -> Voxel {
         Voxel::new(3, mode).expect("it fits")
     }
@@ -137,7 +142,7 @@ mod tests {
         blocks[VOLUME / 2..].fill(marked(RampMode::On(15)));
         blocks[17] = marked(RampMode::On(1));
         assert!(round_trip(&blocks) < 64);
-        let modes = [RampMode::Default, RampMode::Off, RampMode::On(5)];
+        let modes = [RampMode::Default, RampMode::Off, RampMode::On(5), RampMode::Faced(facing(0))];
         for (i, voxel) in blocks.iter_mut().enumerate() {
             *voxel = marked(modes[i % modes.len()]);
         }
@@ -146,15 +151,15 @@ mod tests {
 
     #[test]
     fn a_word_with_no_such_mode_is_refused() {
-        // Mode 16, on with a run of 15, is the last there is; 17 is none. Block 1 in both.
-        let (last, past) = (0x8001_u16, 0x8801_u16);
+        // Mode 20, off and facing -X, is the last there is; 21 is none. Block 1 in both.
+        let (last, past) = (0xa001_u16, 0xa801_u16);
         let one_run = |word: u16| {
             let count = u16::try_from(VOLUME).expect("a chunk's voxels").to_le_bytes();
             [&[RUNS][..], &word.to_le_bytes(), &count].concat()
         };
         let mut out = air();
         assert_eq!(decode(&one_run(last), 16, &mut out), Ok(()));
-        assert_eq!(out[0], Voxel::new(1, RampMode::On(15)).expect("it fits"));
+        assert_eq!(out[0], Voxel::new(1, RampMode::Faced(facing(3))).expect("it fits"));
         assert_eq!(decode(&one_run(past), 16, &mut out), Err(CodecError::Malformed));
         let raw: Vec<u8> =
             std::iter::once(RAW).chain(past.to_le_bytes().into_iter().cycle().take(VOLUME * 2)).collect();

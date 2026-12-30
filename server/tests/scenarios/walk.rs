@@ -4,7 +4,7 @@
 //! of it add up to a player that walks.
 
 use crate::support::Server;
-use crate::support::{self, ScriptedClient, start_server, start_server_with, wait_for};
+use crate::support::{self, ScriptedClient, check_drawn, settle_chunks, start_server, start_server_with, wait_for};
 use mork_capi::state::{MorkConnState, MorkPlayer, MorkWalkOutcome, MorkWalked};
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Build, Denied};
@@ -28,6 +28,9 @@ const FORWARD: MoveInput =
     MoveInput { forward: 127, strafe: 0, yaw: 0, pitch: 0, jump: false, descend: false, ..MoveInput::neutral() };
 const STILL: MoveInput = MoveInput { forward: 0, ..FORWARD };
 const SPEC: MorkSessionSpec = MorkSessionSpec {
+    squares: 0,
+    square_buildings: 0,
+    square_doors: 0,
     resident_chunks: 4,
     spare_slots: 2,
     actors: 0,
@@ -39,6 +42,9 @@ const SPEC: MorkSessionSpec = MorkSessionSpec {
 };
 /// The session of a player that walks the wall's way ahead of the server's word: room for the chunks it walks in.
 const WAY_SPEC: MorkSessionSpec = MorkSessionSpec {
+    squares: 0,
+    square_buildings: 0,
+    square_doors: 0,
     resident_chunks: 16,
     spare_slots: 4,
     actors: 0,
@@ -783,6 +789,9 @@ fn a_player_predicted_over_an_impaired_link_walks_to_the_wall_and_settles_where_
 
 /// Session spec for the two-player predicted-building phase on the impaired server.
 const IMPAIRED_BUILD_SPEC: MorkSessionSpec = MorkSessionSpec {
+    squares: 0,
+    square_buildings: 0,
+    square_doors: 0,
     resident_chunks: 27,
     spare_slots: 8,
     actors: 0,
@@ -792,13 +801,6 @@ const IMPAIRED_BUILD_SPEC: MorkSessionSpec = MorkSessionSpec {
     predicted_builds: 32,
     predicted_slots: 16,
 };
-
-fn check_drawn_impaired(client: &mut ScriptedClient, phase: &str) {
-    if let Some(checks) = client.drawn_checks() {
-        assert_eq!(checks.resident_source_while_writing, 0, "{phase}: meshed writing chunk from resident: {checks:?}");
-        assert_eq!(checks.resident_drawn_below_landed, 0, "{phase}: drew resident below landed version: {checks:?}");
-    }
-}
 
 /// Pumps until both clients reach a fresh clock tick.
 fn wait_fresh_tick_pair(client1: &mut ScriptedClient, client2: &mut ScriptedClient, what: &str) {
@@ -819,12 +821,12 @@ fn play_build_pair(
     phase: &str,
 ) {
     wait_fresh_tick_pair(client1, client2, phase);
-    check_drawn_impaired(client1, phase);
-    check_drawn_impaired(client2, phase);
+    check_drawn(client1, phase);
+    check_drawn(client2, phase);
     let w1 = client1.play_build(STILL, build1);
     let w2 = client2.play_build(STILL, build2);
-    check_drawn_impaired(client1, phase);
-    check_drawn_impaired(client2, phase);
+    check_drawn(client1, phase);
+    check_drawn(client2, phase);
     assert_eq!((w1.outcome, w2.outcome), (MorkWalkOutcome::Sent, MorkWalkOutcome::Sent), "{phase}: not sent");
 }
 
@@ -874,47 +876,6 @@ fn aim_break(client: &mut ScriptedClient, at: VoxelPos) -> Option<Build> {
     if aim.hit == at { Some(Build::Break { at, look: aim.look }) } else { None }
 }
 
-fn settle_impaired_chunks(
-    server: &Server,
-    c1: &mut ScriptedClient,
-    c2: &mut ScriptedClient,
-    chunks: &[ChunkPos],
-    what: &str,
-) {
-    let guard = HangGuard::start();
-    loop {
-        let mut ready = true;
-        for c in [&mut *c1, &mut *c2] {
-            let view = c.view();
-            let settled = view.settled != 0 && view.prediction.pending_builds == 0;
-            check_drawn_impaired(c, what);
-            if !settled || !chunks.iter().all(|&pos| c.held(pos).is_some() && c.mesh_version(pos).is_some()) {
-                ready = false;
-            }
-        }
-        if ready {
-            let truth = support::read_together(chunks, |&pos| (pos, server.chunk_state(pos)));
-            let mut all_ok = true;
-            for c in [&mut *c1, &mut *c2] {
-                let view = c.view();
-                let settled = view.settled != 0 && view.prediction.pending_builds == 0;
-                check_drawn_impaired(c, what);
-                let chunks_match = truth.iter().all(|&(pos, state)| {
-                    c.held(pos) == Some((state, state.hash)) && c.mesh_version(pos) == Some(state.version)
-                });
-                if !settled || !chunks_match {
-                    all_ok = false;
-                }
-            }
-            if all_ok {
-                break;
-            }
-        }
-        guard.check(what);
-        std::thread::sleep(Duration::from_millis(2)); // wall: pace
-    }
-}
-
 /// Sends `build` now, without pumping, and says how the client judged it: the counters it moved, or `None` when it
 /// abstained. On a lossy link a part of the told window may be missing, and a build sent then is rightly left
 /// unjudged for that cause alone (`unjudged_full_frame`, the set incomplete at the send). It abstains exactly then:
@@ -923,7 +884,7 @@ fn send_build(client: &mut ScriptedClient, build: Build, what: &str) -> Option<M
     let complete = client.told_complete();
     let before = client.core().view().prediction.builds;
     let walked = client.play_build(STILL, build);
-    check_drawn_impaired(client, what);
+    check_drawn(client, what);
     assert_eq!(walked.outcome, MorkWalkOutcome::Sent, "{what}: the build was not sent");
     let moved = client.core().view().prediction.builds.since(&before);
     let others = moved.unjudged() - moved.unjudged_full_frame;
@@ -1009,7 +970,7 @@ fn pillar_attempt(client: &mut ScriptedClient, placed: MorkBlockId, name: &str, 
     for _ in 0..20 {
         let heard = client.view().clock_tick;
         client.pump_until("pillar jump tick", |v| v.clock_tick > heard);
-        check_drawn_impaired(client, "pillar jump");
+        check_drawn(client, "pillar jump");
         if metres(&client.core().view().player.position)[1] >= clear_y {
             let air_aim = client.aim([0.0, -1.0, 0.0]).expect("aims straight down at floor while airborne");
             assert_eq!(air_aim.before, Some(feet_voxel), "{name}: airborne straight-down aim hits floor under feet");
@@ -1025,14 +986,14 @@ fn pillar_attempt(client: &mut ScriptedClient, placed: MorkBlockId, name: &str, 
             break;
         }
         let _ = client.play(jump_in);
-        check_drawn_impaired(client, "pillar jump");
+        check_drawn(client, "pillar jump");
     }
     assert!(placed_base, "{name}: pillar jump never cleared own feet voxel");
 
     for _ in 0..30 {
         let heard = client.view().clock_tick;
         client.pump_until("pillar chain jump tick", |v| v.clock_tick > heard);
-        check_drawn_impaired(client, "pillar chain jump");
+        check_drawn(client, "pillar chain jump");
         if metres(&client.core().view().player.position)[1] >= chain_clear_y {
             let down = client.aim([0.0, -1.0, 0.0]).expect("aims straight down while airborne");
             if down.hit != feet_voxel {
@@ -1064,7 +1025,7 @@ fn pillar_attempt(client: &mut ScriptedClient, placed: MorkBlockId, name: &str, 
             return true;
         }
         let _ = client.play(jump_in);
-        check_drawn_impaired(client, "pillar chain jump");
+        check_drawn(client, "pillar chain jump");
     }
     panic!("{name}: pillar jump never cleared chain voxel above feet");
 }
@@ -1136,10 +1097,9 @@ fn impaired_contested_place(
         "{name}: both clients must predict Landed on the contested voxel; c1={d1:?}, c2={d2:?}"
     );
 
-    settle_impaired_chunks(
+    settle_chunks(
         server,
-        client1,
-        client2,
+        &mut [client1, client2],
         chunks,
         "both impaired clients settle after building and contested place",
     );
@@ -1193,10 +1153,9 @@ fn two_players_build_over_impaired_link(
     client1.look_from(mid, MorkViewDistance::cube(1));
     client2.begin_world(&IMPAIRED_BUILD_SPEC);
     client2.look_from(mid, MorkViewDistance::cube(1));
-    settle_impaired_chunks(
+    settle_chunks(
         server,
-        client1,
-        &mut client2,
+        &mut [client1, &mut client2],
         &chunks,
         "both impaired clients hold and mesh the building arena",
     );
@@ -1240,10 +1199,9 @@ fn two_players_build_over_impaired_link(
         expected_sent[1] += 1;
     }
 
-    settle_impaired_chunks(
+    settle_chunks(
         server,
-        client1,
-        &mut client2,
+        &mut [client1, &mut client2],
         &chunks,
         "settle standing break and place builds before contested place",
     );
@@ -1251,10 +1209,9 @@ fn two_players_build_over_impaired_link(
     expected_sent[0] += 1;
     expected_sent[1] += 1;
     expected_sent[0] += impaired_pillar_jump(client1, placed, name);
-    settle_impaired_chunks(
+    settle_chunks(
         server,
-        client1,
-        &mut client2,
+        &mut [client1, &mut client2],
         &chunks,
         "both impaired clients settle after pillar jump and chain place",
     );
@@ -1312,7 +1269,7 @@ fn verify_impaired_builds(
         );
         total_landed_heard += delta.outcomes_landed;
         total_rollbacks += delta.rollbacks;
-        check_drawn_impaired(client, "impaired build end");
+        check_drawn(client, "impaired build end");
         let checks = client.drawn_checks().expect("session open");
         assert_eq!(checks.shown_slots_in_use, 0, "{name} seat {seat}: no shown slot left: {checks:?}");
         assert!(checks.shown_slots_high_water >= 1, "{name} seat {seat}: used at least one shown slot: {checks:?}");

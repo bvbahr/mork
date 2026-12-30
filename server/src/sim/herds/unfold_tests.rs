@@ -18,6 +18,7 @@ use mork_core::net::trust::Fingerprint;
 use mork_core::world::block::AIR;
 use mork_core::world::chunk::air;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, SHIFT, VOXEL_METRES};
+use mork_core::world::map::square_of_voxel;
 use mork_core::world::store::{ChunkStore, SavedChunk};
 use mork_core::world::voxel::Voxel;
 use mork_core::world::worldgen::{MorkWorldgen, PointReader, block_at, building_at};
@@ -32,6 +33,9 @@ use crate::block::{Block, herding_test_shared, options_of};
 use crate::characters::SavedCharacters;
 use crate::gate::{Full, Gate, Outcome};
 use crate::generation::Job;
+use crate::handover::Building;
+use crate::sim::Seat;
+use crate::sim::worker_speeds::ticking;
 use crate::stages::Stage;
 use crate::stats::{HerdRefusals, HerdStats};
 use crate::storage::{Cut, Room, Seeds, WorldFile};
@@ -161,8 +165,10 @@ pub(super) fn build_options(shared: &SharedContent, change: impl FnOnce(&mut Ser
 pub(super) fn new_block(shared: &SharedContent, options: &ServerOptions, seeds: &[HerdSeed]) -> Block {
     let world = &options.content.world;
     let store =
-        ChunkStore::new(world.terrain_seed, options.worldgen, options.blocks.kinds, world.max_edited_chunks as usize);
-    Block::from_world(options, shared.payload(), &[], seeds, store, None).expect("new block")
+        ChunkStore::new(world.terrain_seed, options.worldgen, &options.blocks, world.max_edited_chunks as usize);
+    let plant_room = crate::storage::PlantRoom::of(&options.content, options.worldgen.is_faceted());
+    let plants = mork_core::world::plants::PlantRemovalStore::new(plant_room.dig, plant_room.fell);
+    Block::from_world(options, shared.payload(), &[], seeds, store, plants, None).expect("new block")
 }
 
 pub(super) fn open_saved(
@@ -171,14 +177,16 @@ pub(super) fn open_saved(
     options: &ServerOptions,
     seeds: &[HerdSeed],
 ) -> (WorldFile, Block) {
-    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
-    let (file, store) = WorldFile::open(folder, shared, room, || Seeds {
+    let room =
+        Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any(), options.worldgen.is_faceted());
+    let (file, store, plants) = WorldFile::open(folder, shared, room, || Seeds {
         terrain: options.content.world.terrain_seed,
         secret: options.secret_seed,
     })
     .expect("open world");
-    let block = Block::from_world(options, shared.payload(), &[], seeds, store, (!file.created).then_some(&file.image))
-        .expect("from_world");
+    let block =
+        Block::from_world(options, shared.payload(), &[], seeds, store, plants, (!file.created).then_some(&file.image))
+            .expect("from_world");
     (file, block)
 }
 
@@ -1576,5 +1584,240 @@ fn assert_demo_way(
             pos.voxel()
         );
         assert!((floor..=floor + 1).contains(&top), "{what}: zombie ground {top} must lie on stepped slab");
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines, reason = "end-to-end cold/warm faceted slope unfold verification")]
+fn faceted_unfold_uses_faceted_standing_check() {
+    use mork_core::movement::MoveInput;
+    use mork_core::movement::facets::{self, Limit, Reach};
+    use mork_core::world::map::Q;
+
+    let folder = mork_test_support::content::compiled("new-ground");
+    let shared = SharedContent::load(&folder).expect("new-ground shared");
+    let local = ServerLocal::load(&folder, &shared).expect("new-ground server");
+    let seed = local.server.config().world.terrain_seed;
+    let wg = shared.worldgen();
+    let map = shared.map().expect("new-ground map");
+    let zombie = shared.actors().kind_number("mork.bestiary:zombie_1").expect("zombie");
+
+    let mut options = build_options(&shared, |content| {
+        content.world.terrain_seed = seed;
+        content.world.herds = Some(base_herds_limits());
+        content.world.interest.horizontal_m = 96;
+        content.world.interest.vertical_m = 48;
+        content.world.max_edited_chunks = 8;
+        content.capacity.actors = 32;
+    });
+    options.worldgen = wg;
+
+    // Sample on a ~28° open-land slope in `new-ground` where legacy `PointReader::ground_height`
+    // disagrees with the faceted surface (+9.5 m).
+    let (vx, vz) = (-446, 4218);
+    let (x_m, z_m) = (vx / 2, vz / 2);
+    let store = ChunkStore::new(seed, wg, &options.blocks, options.content.world.max_edited_chunks as usize);
+    let plant_room = crate::storage::PlantRoom::of(&options.content, options.worldgen.is_faceted());
+    let plants = mork_core::world::plants::PlantRemovalStore::new(plant_room.dig, plant_room.fell);
+    let mut block =
+        Block::from_world(&options, shared.payload(), &[], &[place_seed(zombie, 4, x_m, z_m)], store, plants, None)
+            .expect("faceted block");
+
+    // 1. The table has no square there: `try_unfold_one` refuses nonblockingly instead of blocking or
+    // placing against legacy voxel ground.
+    spawn_player_at(&mut block, MorkPosition::at_metres([f64::from(x_m - 120), 32.0, f64::from(z_m)]).expect("pos"));
+    assert_eq!(block.sim.step_herds(&block.shared).placed, 0, "cold map square must not unfold");
+    assert!(herd_stats(&block).refused.no_ground > 0, "cold square refusal is counted");
+
+    // 2. Warm square: settle a zombie onto the ~28° faceted slope and verify `check_standing_faceted`
+    // classifies borne, buried and floating heights accurately.
+    let table = block.sim.store.table_squares().expect("new ground");
+    assert_eq!(table.faults(), 0, "a square that is not there is no fault");
+    let sq = square_of_voxel(vx, vz);
+    let squares = crate::block::surveyed_squares(&block.shared.options);
+    squares.make(sq);
+    // The player's own ask puts it in the table in play; no tick of this rig hands one out.
+    block.sim.hold_square(&block.shared, sq);
+    let drawn_m = f64::from(squares.read(sq, |built| {
+        let f00 = built.list.foot(&map, seed, i64::from(vx - 2), i64::from(vz - 2));
+        let f11 = built.list.foot(&map, seed, i64::from(vx + 2), i64::from(vz + 2));
+        i32::try_from((f00.ground + f11.ground).div_euclid(4 * Q)).expect("ground metres")
+    }));
+
+    let habitus = options.habitus_table.of(zombie).expect("zombie habitus");
+    let reach = Reach::of(habitus, options.content.tick_hz, Limit::FIFTY_DEGREES);
+    let mut state = ActorState {
+        position: MorkPosition::at_metres([f64::from(vx) * 0.5, drawn_m + 2.0, f64::from(vz) * 0.5]).expect("pos"),
+        velocity: [0.0; 3],
+        grounded: false,
+        yaw: 0,
+        pitch: 0,
+        mode: MorkMovementMode::Walk,
+        grab_pending: false,
+        ladder: None,
+    };
+    let step_box = block.sim.step_boxes[usize::from(zombie)].expect("step box");
+    let mut cells = facets::Cells::new(Limit::FIFTY_DEGREES);
+    for _ in 0..40 {
+        let (low, high) = step_box.chunks(&state.position);
+        let plant_cols = step_box.plant_columns(&state.position);
+        let faceted = block.sim.reduced.faceted_mut().expect("faceted");
+        let crate::sim::reduced::Prepared::Ready { view, .. } = faceted.prepare(
+            low,
+            high,
+            plant_cols,
+            &block.sim.residency,
+            &block.sim.store,
+            &options.blocks,
+            options.plants.as_deref(),
+            &block.sim.plant_removals,
+            false,
+        ) else {
+            panic!("the squares of the box are there")
+        };
+        state = facets::step_actor(&mut cells, &reach, &state, MoveInput::default(), &view).state;
+        if state.grounded {
+            break;
+        }
+    }
+    assert!(state.grounded, "zombie settles onto the ~28° faceted slope");
+
+    let (low, high) = step_box.chunks(&state.position);
+    let plant_cols = step_box.plant_columns(&state.position);
+    let faceted = block.sim.reduced.faceted_mut().expect("faceted");
+    let crate::sim::reduced::Prepared::Ready { view, .. } = faceted.prepare(
+        low,
+        high,
+        plant_cols,
+        &block.sim.residency,
+        &block.sim.store,
+        &options.blocks,
+        options.plants.as_deref(),
+        &block.sim.plant_removals,
+        false,
+    ) else {
+        panic!("the squares of the box are there")
+    };
+    let mut check = |dy: f32| {
+        let moved = ActorState { position: state.position.moved([0.0, dy, 0.0]).expect("in world"), ..state };
+        crate::sim::reduced::check_standing_faceted(&mut cells, &reach, &moved, &view)
+    };
+    assert_eq!(check(0.0), crate::sim::reduced::GroundCheck::Clear, "settled zombie passes");
+    assert_eq!(check(-0.15), crate::sim::reduced::GroundCheck::InBlock, "buried zombie refused");
+    assert_eq!(check(0.10), crate::sim::reduced::GroundCheck::NoGround, "floating zombie refused");
+
+    // 3. With warm square, `step_herds` unfolds onto the ~28° faceted slope using `seed_top` +
+    // `stand_faceted`, and every placed zombie stands clear on the slope (never buried or airborne).
+    assert_eq!(block.sim.step_herds(&block.shared).placed, 4, "warm faceted square unfolds herd onto the ~28° slope");
+    let mut placed_mobs = 0usize;
+    for (handle, actor) in block.sim.actors.iter() {
+        if !block.sim.mobs.is_mob(handle.id) {
+            continue;
+        }
+        placed_mobs += 1;
+        let (low, high) = step_box.chunks(&actor.state.position);
+        let plant_cols = step_box.plant_columns(&actor.state.position);
+        let faceted = block.sim.reduced.faceted_mut().expect("faceted");
+        let crate::sim::reduced::Prepared::Ready { view, .. } = faceted.prepare(
+            low,
+            high,
+            plant_cols,
+            &block.sim.residency,
+            &block.sim.store,
+            &options.blocks,
+            options.plants.as_deref(),
+            &block.sim.plant_removals,
+            false,
+        ) else {
+            panic!("the squares of the box are there")
+        };
+        assert_eq!(
+            crate::sim::reduced::check_standing_faceted(&mut cells, &reach, &actor.state, &view),
+            crate::sim::reduced::GroundCheck::Clear,
+            "unfolded zombie must stand clear on the faceted slope"
+        );
+        assert!(
+            !facets::overlaps_solid(&mut cells, habitus, &actor.state.position, &view),
+            "unfolded zombie must not overlap terrain or plants"
+        );
+    }
+    assert_eq!(placed_mobs, 4, "all four herd zombies unfolded");
+}
+
+/// The old ground counts voxel reads and is not touched by the faceted pass's cost and held try: these
+/// are the tries, reads and places of three hordes on flat stepped ground as they were before both.
+#[test]
+fn the_old_ground_keeps_its_reads_and_every_placed_position() {
+    let shared = flat_herding_shared();
+    let hunter = hunter_kind(shared);
+    let options = build_options(shared, |_| {});
+    let seeds = [place_seed(hunter, 30, 120, 0), place_seed(hunter, 20, 100, 6), place_seed(hunter, 9, -90, -40)];
+    let mut block = new_block(shared, &options, &seeds);
+    spawn_player_at(&mut block, flat_pos(0.0, 0.0));
+    // FNV-1a over each tick's counts, then over each placed body.
+    let mut digest = 0xcbf2_9ce4_8422_2325_u64;
+    let mut mix = |value: u32| digest = (digest ^ u64::from(value)).wrapping_mul(0x0100_0000_01b3);
+    let (mut tries, mut reads, mut placed) = (0, 0, 0);
+    for _ in 0..12 {
+        let out = block.sim.step_herds(&block.shared);
+        for value in [out.tries, out.reads, out.placed] {
+            mix(value);
+        }
+        (tries, reads, placed) = (tries + out.tries, reads + out.reads, placed + out.placed);
+    }
+    for (herd, position, yaw) in live_herded_snapshot(&block) {
+        mix(herd);
+        mix(u32::from(yaw));
+        for axis in 0..3 {
+            mix(position.chunk[axis].cast_unsigned());
+            mix(position.offset[axis].to_bits());
+        }
+    }
+    assert_eq!((tries, reads, placed, digest), (188, 1281, 59, 16_664_943_987_754_368_200));
+}
+
+/// What a tick left: every actor, and the herds' counts.
+type Unfolded = (Vec<(ActorHandle, Actor)>, HerdStats);
+
+/// A horde comes out 120 m from a player on new ground, where no square is there as it begins: what each tick left.
+fn a_horde_comes_out(building: Building) -> Vec<Unfolded> {
+    let folder = mork_test_support::content::compiled("new-ground");
+    let shared = SharedContent::load(&folder).expect("new-ground shared");
+    let local = ServerLocal::load(&folder, &shared).expect("new-ground server");
+    let zombie = shared.actors().kind_number("mork.bestiary:zombie_1").expect("zombie");
+    let mut options = build_options(&shared, |content| {
+        content.world.terrain_seed = local.server.config().world.terrain_seed;
+        content.world.herds = Some(base_herds_limits());
+        content.world.interest.horizontal_m = 96;
+        content.world.interest.vertical_m = 48;
+        content.world.max_edited_chunks = 8;
+        content.capacity.actors = 32;
+    });
+    options.worldgen = shared.worldgen();
+    let (x_m, z_m) = (-223, 2109);
+    let mut block = new_block(&shared, &options, &[place_seed(zombie, 6, x_m, z_m)]);
+    let at = MorkPosition::at_metres([f64::from(x_m - 120), 32.0, f64::from(z_m)]).expect("pos");
+    let player = spawn_player_at(&mut block, at);
+    (block.sim.clients[0].seat, block.sim.clients[0].actor) = (Seat::Occupied, Some(player));
+    let Block { shared, mut sim, .. } = block;
+    ticking(&shared, &mut sim, building, |sim, step| {
+        (0..200)
+            .map(|_| {
+                step(sim);
+                let actors = sim.actors.iter().map(|(handle, actor)| (handle, *actor)).collect();
+                (actors, shared.stats.snapshot(MorkLinkStats::default(), Vec::new()).herds)
+            })
+            .collect()
+    })
+}
+
+#[test]
+fn a_horde_comes_out_the_same_however_fast_its_squares_are_made() {
+    let prompt = a_horde_comes_out(Building::Promptly);
+    let slow = a_horde_comes_out(Building::Behind);
+    let (actors, herds) = prompt.last().expect("ticks");
+    assert!(actors.len() > 1 && herds.refused.no_ground > 0, "came out after refusals: {herds:?}");
+    for (tick, (prompt, slow)) in prompt.iter().zip(&slow).enumerate() {
+        assert_eq!(prompt, slow, "tick {}", tick + 1);
     }
 }

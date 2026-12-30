@@ -81,6 +81,7 @@ int main(int argc, char **argv)
     }
     walk_pace(&walk, options.pace);
     walk_script(&walk, options.held_keys);
+    walk_shuttle(&walk, (float)options.shuttle_m);
     if (options.hand_given) {
         walk_hand(&walk, options.hand);
     }
@@ -106,6 +107,7 @@ int main(int argc, char **argv)
             CpuScope walking = cpu_scope_begin();
             /* No mouse: the keys held are all that turn a scripted player. */
             bool stepped;
+            walk_bar_script(&walk, options.settle && !visit.settled);
             if (builds && view->player.tick != 0 && (!options.settle || visit.settled)) {
                 stepped = dig_step(&dig, &walk, host.core, view, host.content, (Turn){}, dt, now_ms());
             } else {

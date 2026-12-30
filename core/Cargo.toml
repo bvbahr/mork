@@ -41,3 +41,5 @@ test-hooks = []
 mork-test-support = { path = "../test-support" }
 # Connection ids of the longest length, which quinn does not re-export, for the datagram ceiling's test.
 quinn-proto = { version = "0.11", default-features = false }
+# Pass a timeout of the client's own under a paused clock, without waiting it out.
+tokio = { version = "1", features = ["test-util"] }

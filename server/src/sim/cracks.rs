@@ -1,18 +1,18 @@
-//! Which damaged blocks each client is told of, and when (slice/bashing, section 6). A client has a set of
-//! `CRACKS_SHOWN` places, chosen anew from the damaged blocks every `CHOICE_TICKS`, and a turn every
-//! `TURN_TICKS` that tells up to `CRACKS_A_TURN` of them. Half of a turn's places are kept for blocks told
+//! Which damaged blocks and plants each client is told of, and when (slice/bashing, section 6). A client has a set of
+//! `CRACKS_SHOWN` places, chosen anew from what is damaged every `CHOICE_TICKS`, and a turn every
+//! `TURN_TICKS` that tells up to `CRACKS_A_TURN` of them. Half of a turn's places are kept for what was told
 //! before, or a steady flow of new stages would starve them; the rest go to whoever has waited longest to be
-//! told. So a block that stays in the set is told again within 32 ticks, and the last of a full set that is
+//! told. So a block or a plant that stays in the set is told again within 32 ticks, and the last of a full set that is
 //! new at once is told 37 ticks after its hit at the latest.
 //!
 //! All of it goes by the ticks run and the seat, never by a tick's number, which skipped periods keep, so a
 //! run of the same inputs tells the same.
 
-use mork_core::cracks::{CRACKS_SHOWN, nearness};
-use mork_core::protocol::{CRACKS_A_MESSAGE, CrackWord};
-use mork_core::world::{ChunkPos, VoxelPos};
+use mork_core::cracks::{CRACKS_SHOWN, DamageAt, nearness};
+use mork_core::protocol::{CRACKS_A_MESSAGE, CrackWord, DamageWord, PlantWord};
+use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
-use super::damage::Damage;
+use super::damage::{Damage, PlantDamage};
 
 /// The most cracks one turn tells: those one datagram carries.
 pub(super) const CRACKS_A_TURN: usize = CRACKS_A_MESSAGE;
@@ -36,18 +36,70 @@ pub(super) fn has_turn(seat: u64, ran: u64) -> bool {
     (ran + seat).is_multiple_of(TURN_TICKS)
 }
 
-/// Whether a player in the voxel `from` can be told of a block at `at`.
-fn within_offsets(from: VoxelPos, at: VoxelPos) -> bool {
-    let (own, its): (ChunkPos, ChunkPos) = (from.chunk(), at.chunk());
-    [(own.x, its.x), (own.y, its.y), (own.z, its.z)].iter().all(|&(own, its)| own.abs_diff(its) <= FARTHEST_CHUNKS)
+/// Whether a player in the voxel `from` can be told of what is at `at`.
+fn within_offsets(from: VoxelPos, at: DamageAt) -> bool {
+    let own: ChunkPos = from.chunk();
+    let (its, level) = match at {
+        DamageAt::Block(at) => (at.chunk().column(), at.chunk().y),
+        DamageAt::Plant(plant) => (plant.column, own.y),
+    };
+    [(own.x, its.x), (own.y, level), (own.z, its.z)].iter().all(|&(own, its)| own.abs_diff(its) <= FARTHEST_CHUNKS)
 }
 
-/// One block of a client's set.
+/// What the sim knows to be damaged: blocks where a kind bashes, plants where they grow.
+#[derive(Clone, Copy)]
+pub(super) struct Damaged<'a> {
+    pub(super) blocks: Option<&'a Damage>,
+    pub(super) plants: Option<&'a PlantDamage>,
+}
+
+impl Damaged<'_> {
+    /// All that has damage on the tick `ran`.
+    fn all(&self, ran: u64) -> impl Iterator<Item = DamageAt> {
+        let blocks = self.blocks.into_iter().flat_map(move |blocks| blocks.damaged(ran)).map(DamageAt::Block);
+        blocks.chain(self.plants.into_iter().flat_map(move |plants| plants.damaged(ran)).map(DamageAt::Plant))
+    }
+
+    /// What `at` shows on the tick `ran`; `None` for what is whole.
+    fn shown(&self, at: DamageAt, ran: u64) -> Option<Shown> {
+        match at {
+            DamageAt::Block(at) => Some(Shown { stage: self.blocks?.stage(at, ran)?, side: 0 }),
+            DamageAt::Plant(at) => {
+                let plants = self.plants?;
+                Some(Shown { stage: plants.stage(at, ran)?, side: plants.side(at, ran)? })
+            }
+        }
+    }
+}
+
+/// What a client follows, and so can be told of.
+pub(super) struct Follows<C, D> {
+    pub(super) chunk: C,
+    pub(super) column: D,
+}
+
+impl<C: Fn(ChunkPos) -> bool, D: Fn(ColumnPos) -> bool> Follows<C, D> {
+    fn holds(&self, at: DamageAt) -> bool {
+        match at {
+            DamageAt::Block(at) => (self.chunk)(at.chunk()),
+            DamageAt::Plant(plant) => (self.column)(plant.column),
+        }
+    }
+}
+
+/// How something damaged looks: its stage, and of a plant the side. A block has none, and says 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Shown {
+    stage: u8,
+    side: u8,
+}
+
+/// One block or plant of a client's set.
 #[derive(Clone, Copy)]
 struct Place {
-    at: VoxelPos,
-    /// The stage the client was last told, 0 for one never told.
-    told: u8,
+    at: DamageAt,
+    /// What the client was last told it shows, `None` for one never told.
+    told: Option<Shown>,
     /// The tick it was last told on.
     told_at: u64,
     /// The tick it was first seen to show what the client has not been told, while it does.
@@ -55,30 +107,43 @@ struct Place {
 }
 
 impl Place {
-    const EMPTY: Self = Self { at: VoxelPos { x: 0, y: 0, z: 0 }, told: 0, told_at: 0, new_since: None };
+    const EMPTY: Self =
+        Self { at: DamageAt::Block(VoxelPos { x: 0, y: 0, z: 0 }), told: None, told_at: 0, new_since: None };
 
-    fn new(at: VoxelPos, ran: u64) -> Self {
+    fn new(at: DamageAt, ran: u64) -> Self {
         Self { at, new_since: Some(ran), ..Self::EMPTY }
     }
 }
 
 /// What one client is told on one tick.
 pub(super) struct Telling {
-    words: [CrackWord; CRACKS_A_TURN],
+    words: [DamageWord; CRACKS_A_TURN],
     len: usize,
     /// Whether its set was chosen anew.
     pub(super) chose: bool,
 }
 
 impl Telling {
-    /// The cracks, those of one chunk together.
-    pub(super) fn words(&self) -> &[CrackWord] {
+    /// The cracks as a `Cracks` has them: blocks before plants, those of one chunk or column together.
+    pub(super) fn words(&self) -> &[DamageWord] {
         &self.words[..self.len]
     }
 
-    /// The chunks they are of.
+    /// The chunks and columns they are of.
     pub(super) fn chunks(&self) -> usize {
-        self.words().chunk_by(|a, b| a.at.chunk() == b.at.chunk()).count()
+        self.words().chunk_by(|a, b| run_of(*a) == run_of(*b)).count()
+    }
+}
+
+/// Where the run of a word stands among those of a `Cracks`: the blocks' first, by chunk, then the
+/// plants', by column.
+fn run_of(word: DamageWord) -> (bool, [i32; 3]) {
+    match word {
+        DamageWord::Block(word) => {
+            let chunk = word.at.chunk();
+            (false, [chunk.x, chunk.y, chunk.z])
+        }
+        DamageWord::Plant(word) => (true, [word.plant.column.x, 0, word.plant.column.z]),
     }
 }
 
@@ -98,43 +163,43 @@ impl CrackSet {
     }
 
     /// The tick `ran` of the client in `seat`, whose player is in the voxel `from`: its set chosen anew
-    /// and its turn taken where it is the time for either. It is told of blocks of the chunks it
-    /// `follows`, each with its chunk's `version` as of now.
+    /// and its turn taken where it is the time for either. It is told of `damaged` things in the chunks
+    /// and columns it `follows`, a block with its chunk's `version` as of now.
     pub(super) fn tell(
         &mut self,
         (seat, ran): (u64, u64),
         from: VoxelPos,
-        damage: &Damage,
-        follows: impl Fn(ChunkPos) -> bool,
+        damaged: Damaged,
+        follows: &Follows<impl Fn(ChunkPos) -> bool, impl Fn(ColumnPos) -> bool>,
         version: impl Fn(ChunkPos) -> u32,
     ) -> Telling {
-        let empty = CrackWord { at: from, stage: 0, version: 0 };
+        let empty = DamageWord::Block(CrackWord { at: from, stage: 0, version: 0 });
         let mut telling = Telling { words: [empty; CRACKS_A_TURN], len: 0, chose: chooses(seat, ran) };
         if telling.chose {
-            self.choose(from, damage.damaged(ran).filter(|at| follows(at.chunk())), ran);
+            self.choose(from, damaged.all(ran).filter(|&at| follows.holds(at)), ran);
         }
         if !has_turn(seat, ran) {
             return telling;
         }
-        let mut told = [(from, 0); CRACKS_A_TURN];
-        let stage_of = |at: VoxelPos| damage.stage(at, ran).filter(|_| follows(at.chunk()));
-        telling.len = self.turn(from, ran, stage_of, &mut told);
-        for (word, &(at, stage)) in telling.words.iter_mut().zip(&told[..telling.len]) {
-            *word = CrackWord { at, stage, version: version(at.chunk()) };
+        let mut told = [(DamageAt::Block(from), Shown { stage: 0, side: 0 }); CRACKS_A_TURN];
+        let shown = |at| damaged.shown(at, ran).filter(|_| follows.holds(at));
+        telling.len = self.turn(from, ran, shown, &mut told);
+        for (word, &(at, Shown { stage, side })) in telling.words.iter_mut().zip(&told[..telling.len]) {
+            *word = match at {
+                DamageAt::Block(at) => DamageWord::Block(CrackWord { at, stage, version: version(at.chunk()) }),
+                DamageAt::Plant(plant) => DamageWord::Plant(PlantWord { plant, stage, side }),
+            };
         }
-        telling.words[..telling.len].sort_unstable_by_key(|word| {
-            let chunk = word.at.chunk();
-            (chunk.x, chunk.y, chunk.z)
-        });
+        telling.words[..telling.len].sort_unstable_by_key(|&word| run_of(word));
         telling
     }
 
     /// Chooses the set anew, for a player in the voxel `from`, on the tick `ran` ticks into the run: of
-    /// `damaged`, the blocks the client can be told of that are nearest. One that stays keeps what it was
+    /// `damaged`, the ones the client can be told of that are nearest. One that stays keeps what it was
     /// last told.
-    pub(super) fn choose(&mut self, from: VoxelPos, damaged: impl Iterator<Item = VoxelPos>, ran: u64) {
+    pub(super) fn choose(&mut self, from: VoxelPos, damaged: impl Iterator<Item = DamageAt>, ran: u64) {
         // The nearest so far, the nearer first.
-        let mut nearest = [(0, [0; 3]); CRACKS_SHOWN];
+        let mut nearest = [(0, Place::EMPTY.at); CRACKS_SHOWN];
         let mut len = 0;
         for at in damaged.filter(|&at| within_offsets(from, at)) {
             let rank = nearness(from, at);
@@ -147,8 +212,7 @@ impl CrackSet {
             nearest[place] = rank;
         }
         let mut chosen = [Place::EMPTY; CRACKS_SHOWN];
-        for (place, &(_, [x, y, z])) in chosen.iter_mut().zip(&nearest[..len]) {
-            let at = VoxelPos { x, y, z };
+        for (place, &(_, at)) in chosen.iter_mut().zip(&nearest[..len]) {
             let kept = self.places[..self.len].iter().find(|kept| kept.at == at);
             *place = kept.copied().unwrap_or_else(|| Place::new(at, ran));
         }
@@ -156,23 +220,23 @@ impl CrackSet {
     }
 
     /// One turn of the client, whose player is in the voxel `from`, on the tick `ran` ticks into the run:
-    /// writes the cracks to tell into `out`, each with its stage of now, and returns how many. `stage_of`
-    /// says the stage a block of the set shows, `None` for one the client is no longer to be told of; that
-    /// block leaves the set, as one the player has moved too far from does, and is not counted as told.
+    /// writes the cracks to tell into `out`, each with what it shows now, and returns how many. `shown_by`
+    /// says what a thing of the set shows, `None` for one the client is no longer to be told of; that one
+    /// leaves the set, as one the player has moved too far from does, and is not counted as told.
     pub(super) fn turn(
         &mut self,
         from: VoxelPos,
         ran: u64,
-        mut stage_of: impl FnMut(VoxelPos) -> Option<u8>,
-        out: &mut [(VoxelPos, u8); CRACKS_A_TURN],
+        mut shown_by: impl FnMut(DamageAt) -> Option<Shown>,
+        out: &mut [(DamageAt, Shown); CRACKS_A_TURN],
     ) -> usize {
-        let mut stages = [0; CRACKS_SHOWN];
+        let mut looks = [Shown { stage: 0, side: 0 }; CRACKS_SHOWN];
         let mut at = 0;
         while at < self.len {
             let place = &mut self.places[at];
-            if let Some(stage) = stage_of(place.at).filter(|_| within_offsets(from, place.at)) {
-                stages[at] = stage;
-                place.new_since = (stage != place.told).then(|| place.new_since.unwrap_or(ran));
+            if let Some(shown) = shown_by(place.at).filter(|_| within_offsets(from, place.at)) {
+                looks[at] = shown;
+                place.new_since = (Some(shown) != place.told).then(|| place.new_since.unwrap_or(ran));
                 at += 1;
             } else {
                 self.len -= 1;
@@ -182,7 +246,7 @@ impl CrackSet {
         let places = &self.places[..self.len];
         let rank = |place: usize| nearness(from, places[place].at);
         let mut before = [0; CRACKS_SHOWN];
-        let before = gather(&mut before, places, |place| place.told > 0);
+        let before = gather(&mut before, places, |place| place.told.is_some());
         before.sort_unstable_by_key(|&place| (places[place].told_at, rank(place)));
         let mut new = [0; CRACKS_SHOWN];
         let new = gather(&mut new, places, |place| place.new_since.is_some());
@@ -196,9 +260,9 @@ impl CrackSet {
                 break;
             }
             if !std::mem::replace(&mut taken[place], true) {
-                out[count] = (self.places[place].at, stages[place]);
+                out[count] = (self.places[place].at, looks[place]);
                 let told = &mut self.places[place];
-                (told.told, told.told_at, told.new_since) = (stages[place], ran, None);
+                (told.told, told.told_at, told.new_since) = (Some(looks[place]), ran, None);
                 count += 1;
             }
         }
@@ -225,8 +289,10 @@ mod tests {
     use std::collections::BTreeMap;
 
     use mork_core::content::Toughness;
-    use mork_core::cracks::CrackTable;
+    use mork_core::cracks::{AsOf, CrackTable};
+    use mork_core::world::plants::PlantId;
 
+    use super::super::damage::PlantBlow;
     use super::*;
 
     const HOME: VoxelPos = VoxelPos { x: 8, y: 8, z: 8 };
@@ -238,18 +304,37 @@ mod tests {
         VoxelPos { x, y, z }
     }
 
+    fn block(at: [i32; 3]) -> DamageAt {
+        DamageAt::Block(voxel(at))
+    }
+
+    fn voxel_of(at: DamageAt) -> VoxelPos {
+        let DamageAt::Block(at) = at else { panic!("{at:?} is no block") };
+        at
+    }
+
+    /// A block's look at `stage`.
+    fn at_stage(stage: u8) -> Shown {
+        Shown { stage, side: 0 }
+    }
+
     /// The tick of the client in `seat`, its set chosen and its turn taken where it is the time for either:
     /// what it is told.
     fn tick(client: &mut CrackSet, seat: u64, ran: u64, blocks: &Blocks) -> Vec<([i32; 3], u8)> {
         if chooses(seat, ran) {
-            client.choose(HOME, blocks.keys().map(|&at| voxel(at)), ran);
+            client.choose(HOME, blocks.keys().map(|&at| block(at)), ran);
         }
         if !has_turn(seat, ran) {
             return Vec::new();
         }
-        let mut out = [(HOME, 0); CRACKS_A_TURN];
-        let count = client.turn(HOME, ran, |at| blocks.get(&[at.x, at.y, at.z]).copied(), &mut out);
-        out[..count].iter().map(|&(at, stage)| ([at.x, at.y, at.z], stage)).collect()
+        let mut out = [(DamageAt::Block(HOME), at_stage(0)); CRACKS_A_TURN];
+        let shown = |at| {
+            let VoxelPos { x, y, z } = voxel_of(at);
+            blocks.get(&[x, y, z]).copied().map(at_stage)
+        };
+        let count = client.turn(HOME, ran, shown, &mut out);
+        let told = out[..count].iter().map(|&(at, shown)| (voxel_of(at), shown.stage));
+        told.map(|(at, stage)| ([at.x, at.y, at.z], stage)).collect()
     }
 
     /// `count` blocks in a row from `from` voxels off along x, all at stage 1.
@@ -345,19 +430,20 @@ mod tests {
         let followed = |at: VoxelPos| at.y.rem_euclid(4) != 0;
         let now = LASTS;
         let mut set = CrackSet::new();
-        set.choose(HOME, damage.damaged(now).filter(|&at| followed(at)), now);
-        let mut plain: Vec<(u64, [i32; 3])> = (0..729)
+        set.choose(HOME, damage.damaged(now).filter(|&at| followed(at)).map(DamageAt::Block), now);
+        let mut plain: Vec<(u64, DamageAt)> = (0..729)
             .map(cube)
             .filter(|&at| followed(at) && damage.stage(at, now).is_some())
-            .map(|at| nearness(HOME, at))
+            .map(|at| nearness(HOME, DamageAt::Block(at)))
             .collect();
         plain.sort_unstable();
         plain.truncate(CRACKS_SHOWN);
         let chosen: Vec<_> = set.places[..set.len].iter().map(|place| nearness(HOME, place.at)).collect();
         assert_eq!(chosen, plain);
         let farthest = plain.last().expect("a full set").0;
-        let left_out =
-            |why: &dyn Fn(VoxelPos) -> bool| (0..729).map(cube).any(|at| why(at) && nearness(HOME, at).0 < farthest);
+        let left_out = |why: &dyn Fn(VoxelPos) -> bool| {
+            (0..729).map(cube).any(|at| why(at) && nearness(HOME, DamageAt::Block(at)).0 < farthest)
+        };
         assert!(left_out(&|at| !followed(at)), "a nearer block of a chunk not followed was there to leave out");
         assert!(left_out(&|at| followed(at) && damage.stage(at, now).is_none()), "and a nearer one worn off");
         let ties = plain.windows(2).filter(|pair| pair[0].0 == pair[1].0).count();
@@ -385,19 +471,20 @@ mod tests {
                 lost += 1;
             } else {
                 for (at, stage) in turn {
-                    client.take(CrackWord { at: voxel(at), stage, version: 0 }, ran, HOME);
+                    let word = DamageWord::Block(CrackWord { at: voxel(at), stage, version: 0 });
+                    client.take(word, AsOf::end_of(ran), HOME, |_| {});
                 }
             }
-            client.expire(ran);
+            client.expire(ran, |_| {});
             let held: Vec<_> = client.iter().map(|crack| crack.at).collect();
-            let ours = |at: &VoxelPos| set.places[..set.len].iter().any(|place| place.at == *at);
+            let ours = |at: &VoxelPos| set.places[..set.len].iter().any(|place| place.at == DamageAt::Block(*at));
             for at in before.iter().filter(|at| !held.contains(at)) {
                 assert!(!ours(at), "tick {ran}: the client lost a block of its set");
                 crowded_out += u32::from(blocks.contains_key(&[at.x, at.y, at.z]));
             }
             if ran >= 140 {
                 assert!(
-                    set.places[..set.len].iter().all(|place| held.contains(&place.at)),
+                    set.places[..set.len].iter().all(|place| held.contains(&voxel_of(place.at))),
                     "tick {ran}: all of the set"
                 );
             }
@@ -410,18 +497,64 @@ mod tests {
     fn a_block_too_far_for_an_offset_is_neither_chosen_nor_counted_as_told() {
         // The player in the last voxel of its chunk along x, and blocks 127 and 128 chunks on.
         let from = voxel([15, 8, 8]);
-        let [near, far] = [127, 128].map(|chunks| voxel([chunks * 16, 8, 8]));
+        let [near, far] = [127, 128].map(|chunks| block([chunks * 16, 8, 8]));
         let mut set = CrackSet::new();
-        let mut out = [(HOME, 0); CRACKS_A_TURN];
+        let mut out = [(DamageAt::Block(HOME), at_stage(0)); CRACKS_A_TURN];
         set.choose(from, [near, far].into_iter(), 0);
-        assert_eq!(set.turn(from, 0, |_| Some(1), &mut out), 1, "one is in reach");
-        assert_eq!(out[0], (near, 1));
+        assert_eq!(set.turn(from, 0, |_| Some(at_stage(1)), &mut out), 1, "one is in reach");
+        assert_eq!(out[0], (near, at_stage(1)));
         // The player steps a chunk back between the choice and its turn, and on again after.
         set.choose(from, [near].into_iter(), 8);
         let back = voxel([-1, 8, 8]);
-        assert_eq!(set.turn(back, 8, |_| Some(2), &mut out), 0, "no longer in reach when told");
-        assert_eq!(set.turn(from, 10, |_| Some(2), &mut out), 0, "it has left the set");
+        assert_eq!(set.turn(back, 8, |_| Some(at_stage(2)), &mut out), 0, "no longer in reach when told");
+        assert_eq!(set.turn(from, 10, |_| Some(at_stage(2)), &mut out), 0, "it has left the set");
         set.choose(from, [near].into_iter(), 16);
-        assert_eq!(set.turn(from, 16, |_| Some(2), &mut out), 1, "and is chosen anew");
+        assert_eq!(set.turn(from, 16, |_| Some(at_stage(2)), &mut out), 1, "and is chosen anew");
+    }
+
+    #[test]
+    fn plants_are_told_with_their_side_after_the_blocks_and_only_in_columns_followed() {
+        const TOUGH: Option<Toughness> = Some(Toughness { threshold: 0, durability: 30 });
+        let (mut blocks, mut plants) = (Damage::new(8, 60), PlantDamage::new(8, 60));
+        let plant = |x, cell| PlantId::new(ColumnPos::new(x, 0), cell);
+        let east = |strength| PlantBlow { strength, from: [1, 0], look: 0 };
+        plants.hit_from(plant(1, 3), east(5), TOUGH, 0);
+        plants.hit_from(plant(1, 0), PlantBlow { from: [0, 1], ..east(15) }, TOUGH, 0);
+        plants.hit_from(plant(2, 0), east(5), TOUGH, 0);
+        blocks.hit(voxel([40, 8, 8]), 25, TOUGH, 0);
+        let told = |set: &mut CrackSet, ran, with_blocks: bool| {
+            let damaged = Damaged { blocks: with_blocks.then_some(&blocks), plants: Some(&plants) };
+            let follows = Follows { chunk: |_| true, column: |column: ColumnPos| column.x != 2 };
+            let telling = set.tell((0, ran), HOME, damaged, &follows, |_| 4);
+            (telling.words().to_vec(), telling.chunks())
+        };
+        let word = |cell, stage, side| DamageWord::Plant(PlantWord { plant: plant(1, cell), stage, side });
+        let in_order = |mut words: Vec<DamageWord>| {
+            words.sort_by_key(|word| word.at());
+            words
+        };
+        let (words, chunks) = told(&mut CrackSet::new(), 0, true);
+        assert_eq!(words[0], DamageWord::Block(CrackWord { at: voxel([40, 8, 8]), stage: 3, version: 4 }));
+        assert_eq!(in_order(words[1..].to_vec()), [word(0, 2, 2), word(3, 1, 0)]);
+        assert_eq!(chunks, 2, "a chunk and a column");
+        // Where nothing bashes, the plants are told all the same.
+        let (words, _) = told(&mut CrackSet::new(), 0, false);
+        assert_eq!(in_order(words), [word(0, 2, 2), word(3, 1, 0)]);
+    }
+
+    #[test]
+    fn a_plant_that_turns_its_damage_is_new_again_before_its_time() {
+        let mut set = CrackSet::new();
+        let mut out = [(DamageAt::Block(HOME), at_stage(0)); CRACKS_A_TURN];
+        let plants: Vec<_> = (0..12).map(|x| DamageAt::Plant(PlantId::new(ColumnPos::new(x, 0), 0))).collect();
+        set.choose(HOME, plants.iter().copied(), 0);
+        let side = |turned: Option<DamageAt>| move |at| Some(Shown { stage: 1, side: u8::from(turned == Some(at)) });
+        for ran in [0, 2] {
+            set.turn(HOME, ran, side(None), &mut out);
+        }
+        // Of the last four told, which would wait for two more turns.
+        let last = out[7].0;
+        let count = set.turn(HOME, 4, side(Some(last)), &mut out);
+        assert!(out[..count].contains(&(last, Shown { stage: 1, side: 1 })), "{:?}", &out[..count]);
     }
 }

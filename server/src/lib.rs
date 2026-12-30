@@ -19,6 +19,8 @@ mod gate;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod generation;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+mod handover;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod hearing;
 mod lane;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
@@ -37,6 +39,8 @@ mod session;
 mod sim;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod spacing;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+mod squares;
 pub mod stages;
 pub mod stats;
 mod storage;
@@ -46,11 +50,17 @@ mod told;
 pub use actors::{ActorHandle, SearchTally};
 pub use desk::{DespawnMobError, EditAsked, PerceptionReply, PerceptionState, SpawnMobError, SpawnedMob};
 pub use mobs::MobIdle;
+#[cfg(feature = "test-hooks")]
+pub use residency::recorder as residency_record;
 pub use server::{Server, ServerOptions, block_bytes};
 #[cfg(feature = "test-hooks")]
 pub use sim::herds::bench as herd_bench;
+#[cfg(feature = "test-hooks")]
+pub use sim::reduced::bench as far_bench;
+#[cfg(feature = "test-hooks")]
+pub use sim::siege_bench;
 
-/// The names of the threads the server starts, as prefixes: the generation threads are numbered.
+/// The names of the threads the server starts, as prefixes: the generation and squares' threads are numbered.
 /// A test that judges what each kind of thread allocates tells the allocator these.
 pub mod threads {
     pub const WRITER: &str = "mork-save";
@@ -58,6 +68,8 @@ pub mod threads {
     pub const SUPERVISOR: &str = "mork-watch";
     pub const SIM: &str = "mork-sim";
     pub const GENERATION: &str = "mork-gen";
+    /// There only on new ground, and numbered as the generation's are.
+    pub const SQUARES: &str = "mork-squares";
     /// Not the client core's runtime's name, so that a process that holds both can tell them apart.
     pub const NETWORK: &str = "mork-server-net";
 }

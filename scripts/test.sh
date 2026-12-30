@@ -86,9 +86,18 @@ prepare "content and actor fixtures" scripts/fixtures.sh
 prepare "unpack assets" assets_unpack
 # The harness, which the steps call through env.sh's `harness`, built here under the builds' hold. The
 # lock queries above may have built it before that hold, as env.sh's `harness` says.
+# Every later call runs a copy of it, without asking cargo again (env.sh's `harness`): cargo puts
+# another build of it at its own path with the workspace's tests, and puts this one back when a step
+# runs it through cargo (measure-test.sh), while the steps beside that one run it. The copy is in a
+# folder of this run's own, as two suites of one checkout may run at once, and every end of the run
+# below removes it, after the last call of the harness.
 prepare "build harness" cargo build --quiet -p mork-harness
-# Built, so every later call runs it without asking cargo again (env.sh's `harness`).
-export MORK_HARNESS=$cargo_dir/debug/mork-harness
+mkdir -p "$run_dir"
+suite_harness=$(mktemp -d "$run_dir/suite-harness.XXXXXX")
+harness_remove() { rm -rf -- "$suite_harness"; }
+trap harness_remove EXIT
+cp "$cargo_dir/debug/mork-harness" "$suite_harness/mork-harness"
+export MORK_HARNESS=$suite_harness/mork-harness
 prepare "build rust tests" cargo nextest run --workspace --cargo-quiet --no-run
 prepare "build linux" scripts/build.sh linux
 prepare "build asan" scripts/build.sh asan
@@ -112,16 +121,31 @@ tests_stamp=
 # A failure that was not measured is its tests' alone, so its stamp is not ended for a judgement. Any
 # failure to end the stamp but the machine's fails the suite.
 suite_judge() {
+    local verdict=0
     trap - EXIT
-    suite_status=$1
-    [ "$suite_status" -eq 0 ] || [ "$measured" = yes ] || exit "$suite_status"
-    suite_render_path=$(harness xvfb-render-path) || exit $?
-    harness stamp-end "$suite_stamp" $$ "$suite_status" "$suite_gpu_log" "$suite_render_path" || exit $?
+    # Steps are left only where running them went wrong, and what is judged is a host without them.
+    steps_end
+    suite_verdict "$1" || verdict=$?
+    # Here, as bash runs no EXIT trap that is set while one runs.
+    harness_remove
+    exit "$verdict"
+}
+# suite_verdict <status>: what suite_judge exits with.
+suite_verdict() {
+    local suite_status=$1 suite_render_path
+    [ "$suite_status" -eq 0 ] || [ "$measured" = yes ] || return "$suite_status"
+    suite_render_path=$(harness xvfb-render-path) || return $?
+    harness stamp-end "$suite_stamp" $$ "$suite_status" "$suite_gpu_log" "$suite_render_path" || return $?
     harness judge "the suite" "$whole_budget" "$budget_spent" "$suite_stamp" "$others_percent" "$measure_lock" \
-        "$suite_status" "$tests_stamp" || exit $?
-    exit 0
+        "$suite_status" "$tests_stamp"
 }
 
+# The steps that run at once are process groups of their own (budget.sh), so a signal ends them here,
+# and so does an error; off CI the judgement, below, ends them then.
+trap 'steps_end; harness_remove' EXIT
+trap 'steps_end; exit 129' HUP
+trap 'steps_end; exit 130' INT
+trap 'steps_end; exit 143' TERM
 if [ "${MORK_CI:-0}" != 1 ]; then
     others_percent=${TEST_OTHERS_PERCENT:?TEST_OTHERS_PERCENT is set in mise.toml}
     quiet_wait=${TEST_QUIET_WAIT_SECONDS:?TEST_QUIET_WAIT_SECONDS is set in mise.toml}
@@ -137,15 +161,20 @@ if [ "${MORK_CI:-0}" != 1 ]; then
     trap 'suite_judge $?' EXIT
     # A run that a signal ends is not judged (D-4DCUEZRCVRYPM5K4). bash runs the EXIT trap for a
     # signal too, so each signal lets go of the judgement first.
-    trap 'trap - EXIT; exit 129' HUP
-    trap 'trap - EXIT; exit 130' INT
-    trap 'trap - EXIT; exit 143' TERM
+    trap 'trap - EXIT; steps_end; harness_remove; exit 129' HUP
+    trap 'trap - EXIT; steps_end; harness_remove; exit 130' INT
+    trap 'trap - EXIT; steps_end; harness_remove; exit 143' TERM
 fi
-step "measurement glue" scripts/measure-test.sh
-step "prune builds" scripts/prune-builds-test.sh
-step "wall check" scripts/wall-check-test.sh
-step "private content" scripts/private-content-test.sh
-step "integrate" scripts/integrate-test.sh
+# The scripts' own tests run at once: each is one shell that mostly waits on the processes it starts,
+# and writes only in folders of its own under run_dir, beside cargo's tree, which cargo locks itself.
+steps_at_once \
+    "measurement glue" scripts/measure-test.sh -- \
+    "prune builds" scripts/prune-builds-test.sh -- \
+    "wall check" scripts/wall-check-test.sh -- \
+    "private content" scripts/private-content-test.sh -- \
+    "push guard" scripts/pre-push-test.sh -- \
+    "integrate" scripts/integrate-test.sh -- \
+    "client objects" scripts/objects-test.sh
 # The ledger of the tests that start a server names only tests there are (D-XZPKTZAKR3B25SHE).
 server_ledger() {
     cargo nextest list --workspace --cargo-quiet -E 'package(mork-server) & (kind(test) | kind(lib))' --run-ignored all \
@@ -175,19 +204,23 @@ step "rust tests" rust_tests
 # here and voids a measured run when it is judged (suite_judge).
 harness stamp-end "$run_dir/rust-tests.stamp" $$ 0 || exit $?
 tests_stamp=$run_dir/rust-tests.stamp
-# nextest runs no doc tests; these are the code that must not compile (`content::Content`'s).
-step "rust doc tests" cargo test --doc --workspace --quiet
-step "client linux" harness run client-test linux
-step "unit linux" scripts/unit-test.sh linux
-step "ui analyze" scripts/ui-analyze.sh
-step "ui linux" scripts/ui-test.sh linux
+# What opens no window runs at once: each variant's client test has a folder of its own, its servers take
+# ports of their own, and the others write a log each. nextest runs no doc tests; these are the code that must not
+# compile (`content::Content`'s).
+steps_at_once \
+    "rust doc tests" cargo test --doc --workspace --quiet -- \
+    "client linux" scripts/client-test.sh linux -- \
+    "unit linux" scripts/unit-test.sh linux -- \
+    "ui analyze" scripts/ui-analyze.sh -- \
+    "ui linux" scripts/ui-test.sh linux -- \
+    "client asan" scripts/client-test.sh asan -- \
+    "unit asan" scripts/unit-test.sh asan -- \
+    "ui asan" scripts/ui-test.sh asan
+# The windows are drawn in software, which takes every core, and wait on real time: one after another.
 step "window without assets" harness run window-smoke
 step "window ui" harness run window-ui
 step "window play" harness run window-play
-step "client asan" harness run client-test asan
-step "unit asan" scripts/unit-test.sh asan
-step "ui asan" scripts/ui-test.sh asan
-[ "${MORK_WINE:-0}" != 1 ] || step "client windows" harness run client-test windows
+[ "${MORK_WINE:-0}" != 1 ] || step "client windows" scripts/client-test.sh windows
 [ "${MORK_WINE:-0}" != 1 ] || step "unit windows" scripts/unit-test.sh windows
 [ "${MORK_WINE:-0}" != 1 ] || step "ui windows" scripts/ui-test.sh windows
 

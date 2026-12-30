@@ -29,6 +29,8 @@ enum Joined {
     Admitted { seat: usize, tick: u64, actor: u16 },
     /// Declined for this reason, by the server or by the client, before it took a seat.
     Declined(Decline),
+    /// A later join of the same player took its place while it waited for a seat.
+    Replaced,
     /// The client left cleanly during the content stage before asking for a seat.
     Left,
     /// Neither joined nor declined within `content_patience_ms`: of its arrival for the hello and
@@ -68,6 +70,7 @@ pub(crate) async fn serve_session(pending: Pending, active: Active, in_flight: I
             end
         }
         Ok(Joined::Declined(reason)) => SessionEnd::Declined(reason),
+        Ok(Joined::Replaced) => SessionEnd::Replaced,
         Ok(Joined::Left) => SessionEnd::Clean,
         Ok(Joined::GivenUp) | Err(_) => SessionEnd::Lost,
     };
@@ -125,6 +128,13 @@ async fn join(session: &mut Session, shared: &Shared, hello_by: Instant) -> Resu
     let full = match seat_asked(session.player(), shared).await {
         Some(Outcome::Admitted { seat, tick, actor }) => return Ok(Joined::Admitted { seat, tick, actor }),
         Some(Outcome::Full(full)) => full_detail(full, capacity),
+        Some(Outcome::Replaced) => {
+            (shared.options.log)(format_args!(
+                "join of {} replaced by a later join of the same player",
+                session.player()
+            ));
+            return Ok(Joined::Replaced);
+        }
         // A join the sim did not take in time is told what a full server says: there is no place
         // for the player now, and there may be later.
         None => MorkDeclineDetail::of(format_args!(
@@ -392,10 +402,10 @@ async fn deliver(session: &mut Session, lane: &Lane, at: usize) -> Result<Option
         let message = match answer.kind {
             AnswerKind::Refused(reason) => Message::Refused { pos: answer.pos, reason },
             AnswerKind::ColumnRefused(reason) => Message::ColumnRefused { column: answer.pos.column(), reason },
-            AnswerKind::Generate { full: false } => {
+            AnswerKind::Generate { full: false, .. } => {
                 Message::ChunkState { pos: answer.pos, state: answer.state, payload: Vec::new() }
             }
-            AnswerKind::Generate { full: true } | AnswerKind::Edited => Message::ChunkState {
+            AnswerKind::Generate { full: true, .. } | AnswerKind::Edited => Message::ChunkState {
                 pos: answer.pos,
                 state: answer.state,
                 payload: std::mem::take(&mut lane.chunk(answer.chunk.expect("it carries blocks")).encoded),

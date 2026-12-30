@@ -19,9 +19,12 @@ bool terrain_cull_init(TerrainCull *cull, uint32_t page_count, uint32_t chunks)
     cull->drawn_runs = malloc((size_t)page_count * TERRAIN_PAGE_RUNS * sizeof *cull->drawn_runs);
     cull->cracked_runs = malloc((size_t)page_count * TERRAIN_PAGE_RUNS * sizeof *cull->cracked_runs);
     cull->ladder_runs = malloc((size_t)page_count * TERRAIN_PAGE_RUNS * sizeof *cull->ladder_runs);
+    cull->trim_runs = malloc((size_t)page_count * TERRAIN_PAGE_RUNS * sizeof *cull->trim_runs);
+    cull->cracked_trim_runs = malloc((size_t)page_count * TERRAIN_PAGE_RUNS * sizeof *cull->cracked_trim_runs);
     if (cull->page_headers == nullptr || cull->next_live == nullptr || cull->sectors == nullptr
         || cull->seen_pages == nullptr || cull->seen_order == nullptr || cull->drawn_runs == nullptr
-        || cull->cracked_runs == nullptr || cull->ladder_runs == nullptr) {
+        || cull->cracked_runs == nullptr || cull->ladder_runs == nullptr || cull->trim_runs == nullptr
+        || cull->cracked_trim_runs == nullptr) {
         fprintf(stderr, "terrain: no memory for the cull's copy of %u pages in %u sectors\n", (unsigned)page_count,
                 (unsigned)chunks);
         return false;
@@ -35,7 +38,8 @@ uint32_t terrain_cull_page_bytes(void)
     return (uint32_t)(TERRAIN_HEADER_INTS * sizeof *cull->page_headers + sizeof *cull->next_live
                       + sizeof *cull->seen_pages + sizeof *cull->seen_order
                       + TERRAIN_PAGE_RUNS
-                            * (sizeof *cull->drawn_runs + sizeof *cull->cracked_runs + sizeof *cull->ladder_runs));
+                            * (sizeof *cull->drawn_runs + sizeof *cull->cracked_runs + sizeof *cull->ladder_runs
+                               + sizeof *cull->trim_runs + sizeof *cull->cracked_trim_runs));
 }
 
 uint32_t terrain_cull_chunk_bytes(void)
@@ -54,6 +58,8 @@ void terrain_cull_shutdown(TerrainCull *cull)
     free(cull->drawn_runs);
     free(cull->cracked_runs);
     free(cull->ladder_runs);
+    free(cull->trim_runs);
+    free(cull->cracked_trim_runs);
     memset(cull, 0, sizeof *cull);
 }
 
@@ -140,6 +146,16 @@ static uint32_t facing_eye(const float low[3], const float high[3])
     return facings;
 }
 
+/* Moves a box's corners out by what trim may reach past its chunk. The subtraction and the addition
+   are monotone, so a widened chunk's box lies inside its sector's widened. */
+static void widen(float low[3], float high[3])
+{
+    for (int axis = 0; axis < 3; axis++) {
+        low[axis] -= TERRAIN_TRIM_METRES;
+        high[axis] += TERRAIN_TRIM_METRES;
+    }
+}
+
 void terrain_cull_crack(TerrainCull *cull, const MorkCrackedChunk *chunks, uint32_t count)
 {
     cull->cracked_chunk_count = count <= MORK_CRACKED_CHUNKS ? count : MORK_CRACKED_CHUNKS;
@@ -171,8 +187,8 @@ static uint32_t grid_of(const TerrainCull *cull, const int32_t chunk[3])
 
 /* Lists the runs of the seen pages that hold a face that may point at the camera, nearest ring
    first, so that the depth test hides a face behind a nearer one before its fragments are shaded,
-   those of the pages of ladders' faces apart, and those of chunks with cracks. A count of each ring
-   orders them in two passes, which a comparison sort of thousands of pages each frame would not. */
+   those of the pages of ladders' faces and of trim apart, and those of chunks with cracks, trim's apart
+   from the rest. A count of each ring orders them in two passes, which a comparison sort of thousands of pages each frame would not. */
 static void list_runs(TerrainCull *cull, uint32_t seen, uint32_t starts[TERRAIN_RINGS + 1])
 {
     for (uint32_t ring = 0; ring < TERRAIN_RINGS; ring++) {
@@ -184,16 +200,26 @@ static void list_runs(TerrainCull *cull, uint32_t seen, uint32_t starts[TERRAIN_
     cull->drawn_count = 0;
     cull->cracked_count = 0;
     cull->ladder_count = 0;
+    cull->trim_count = 0;
+    cull->cracked_trim_count = 0;
     /* The grids, by number, that some run listed is of. */
     uint64_t grids[(MORK_CRACK_GRIDS + 63) / 64] = { 0 };
     for (uint32_t at = 0; at < seen; at++) {
         const TerrainSeenPage *seen_page = &cull->seen_pages[cull->seen_order[at]];
         uint32_t page = seen_page->page, facing = seen_page->facing;
         uint32_t word = (uint32_t)cull->page_headers[(size_t)page * TERRAIN_HEADER_INTS + 3];
-        bool ladders = (word & MORK_PAGE_LADDERS) != 0;
+        bool ladders = (word & MORK_PAGE_LADDERS) != 0, trim = (word & MORK_PAGE_TRIM) != 0;
         uint32_t grid = seen_page->grid;
-        uint32_t *runs = ladders ? cull->ladder_runs : grid != 0 ? cull->cracked_runs : cull->drawn_runs;
-        uint32_t *count = ladders ? &cull->ladder_count : grid != 0 ? &cull->cracked_count : &cull->drawn_count;
+        uint32_t *runs = ladders             ? cull->ladder_runs
+                         : trim && grid != 0 ? cull->cracked_trim_runs
+                         : trim              ? cull->trim_runs
+                         : grid != 0         ? cull->cracked_runs
+                                             : cull->drawn_runs;
+        uint32_t *count = ladders             ? &cull->ladder_count
+                          : trim && grid != 0 ? &cull->cracked_trim_count
+                          : trim              ? &cull->trim_count
+                          : grid != 0         ? &cull->cracked_count
+                                              : &cull->drawn_count;
         uint32_t facings = word >> MORK_PAGE_COUNT_BITS;
         for (uint32_t run = 0; run < TERRAIN_PAGE_RUNS; run++) {
             if ((facings >> (run * MORK_FACES) & TERRAIN_FACINGS_MASK & facing) != 0) {
@@ -223,7 +249,10 @@ static void list_runs(TerrainCull *cull, uint32_t seen, uint32_t starts[TERRAIN_
    inlined into both, each call could contract its arithmetic differently. The core's word that each page's chunk
    lies in its sector (MorkTerrain) is what makes this hold; the walk is bounded by the counts
    whatever the chains hold, so a core that broke it could list wrong runs but never write past the
-   lists. */
+   lists.
+
+   Trim reaches out of its chunk, so the box of a sector that holds any is tested widened, and its
+   chunks' twice: as they are for their blocks, and widened for their trim. */
 void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect)
 {
     Frustum frustum;
@@ -236,14 +265,18 @@ void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect)
         const MorkTerrainSector *sector = &cull->sectors[at];
         float low[3], high[3];
         terrain_sector_box(eye, sector->low, low, high);
+        bool has_trim = sector->trim_pages > 0;
+        if (has_trim) {
+            widen(low, high);
+        }
         if (!frustum_may_see(&frustum, low, high)) {
             continue;
         }
         /* The chunk tested last, and what its test found: its ring, whether it may be seen, and
-           the facings that may point at the eye. */
+           the facings that may point at the eye; and the last two for its trim. */
         const int32_t *chunk = nullptr;
-        uint32_t ring = 0, facing = 0, grid = 0;
-        bool chunk_seen = false;
+        uint32_t ring = 0, facing = 0, trim_facing = 0, grid = 0;
+        bool chunk_seen = false, trim_seen = false;
         uint32_t left = cull->live_count - examined;
         left = sector->pages < left ? sector->pages : left;
         for (uint32_t page = sector->first; left > 0 && page < cull->page_count; left--) {
@@ -262,12 +295,20 @@ void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect)
                 /* The last ring catches every page past it (TERRAIN_RINGS). */
                 ring = farthest < TERRAIN_RINGS ? (uint32_t)farthest : TERRAIN_RINGS - 1;
                 facing = facing_eye(low, high);
-                grid = chunk_seen && cull->cracked_chunk_count > 0 ? grid_of(cull, header) : 0;
+                if (has_trim) {
+                    widen(low, high);
+                    trim_seen = frustum_may_see(&frustum, low, high);
+                    trim_facing = facing_eye(low, high);
+                }
+                bool any_seen = chunk_seen || trim_seen;
+                grid = any_seen && cull->cracked_chunk_count > 0 ? grid_of(cull, header) : 0;
             }
-            if (chunk_seen) {
+            bool trim = ((uint32_t)header[3] & MORK_PAGE_TRIM) != 0;
+            if (trim ? trim_seen : chunk_seen) {
                 starts[ring + 1]++;
-                cull->seen_pages[seen++] =
-                    (TerrainSeenPage){ .page = page, .ring = ring, .facing = facing, .grid = grid };
+                cull->seen_pages[seen++] = (TerrainSeenPage){
+                    .page = page, .ring = ring, .facing = trim ? trim_facing : facing, .grid = grid,
+                };
             }
             page = cull->next_live[page];
         }
@@ -278,5 +319,6 @@ void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect)
 
 uint32_t terrain_cull_runs(const TerrainCull *cull)
 {
-    return cull->drawn_count + cull->cracked_count + cull->ladder_count;
+    return cull->drawn_count + cull->cracked_count + cull->ladder_count + cull->trim_count
+           + cull->cracked_trim_count;
 }

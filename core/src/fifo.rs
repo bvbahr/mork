@@ -13,6 +13,10 @@ impl<T: Copy, const N: usize> Fifo<T, N> {
         Self { items: [filler; N], head: 0, len: 0 }
     }
 
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+
     /// False when full.
     pub fn push(&mut self, item: T) -> bool {
         if self.len == N {

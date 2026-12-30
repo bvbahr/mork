@@ -19,7 +19,7 @@ type PlainRecord = Record<string, unknown>;
 export type Changes<T> = {
   [K in keyof T]?: T[K] extends readonly unknown[]
     ? T[K] | Added<unknown>
-    : T[K] extends PlainRecord
+    : T[K] extends object
       ? Changes<T[K]> | Added<unknown>
       : T[K] | Added<unknown>;
 } & (string extends keyof T ? Record<string, unknown> : Record<never, never>);

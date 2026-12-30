@@ -9,7 +9,7 @@ workspace = true
 
 [features]
 # Direct sim harnesses for integration benchmarks, left out of shipped mork-server builds.
-test-hooks = []
+test-hooks = ["mork-core/test-hooks"]
 
 [dependencies]
 mork-core = { path = "../core" }

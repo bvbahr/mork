@@ -171,8 +171,9 @@ two copies of it that drift apart (owner, 2026-12-08).
   review makes directly to a record or a doc is held to the same cost and pull rules as any finding
 - named suite (owner, 2026-12-18, suite-coverage): the tests the ordinary suite ignores under ope_0401 carry checks
   of light, allocation and the crowd's hunt, so the lead runs `mise run suite-named` before each overarching review
-  and on a merge touching light, allocation or the crowd's hunt; a failure blocks the next counted merge until it
-  passes or the owner rules (EXEMPTIONS.md)
+  and on a merge touching light, allocation or the crowd's hunt, or how builds are taken, applied, sent, guessed or
+  saved (the dig-together scenario, ignored for its time); a failure blocks the next counted merge until it passes
+  or the owner rules (EXEMPTIONS.md)
 - after a tracer merges: it goes on the demo server for the owner's play, with the client manual updated; a note "what
   this taught about the big picture" goes beside the milestone; then a direction review runs through pi (how far each
   milestone criterion is; what the frontier taught; what in the plan is now wrong; what backlog nothing pulls any

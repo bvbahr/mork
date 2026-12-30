@@ -188,10 +188,57 @@ void walk_script(Walk *walk, uint32_t keys)
     walk->script_waits = keys != 0;
 }
 
+void walk_shuttle(Walk *walk, float metres)
+{
+    walk->shuttle_m = metres;
+}
+
+/* How far `at` lies from `from` along x and along z, in metres. */
+static float metres_between(const MorkPosition *from, const MorkPosition *at, int axis)
+{
+    constexpr int32_t CHUNK_M = 8;
+    return (float)((at->chunk[axis] - from->chunk[axis]) * CHUNK_M) + (at->offset[axis] - from->offset[axis]);
+}
+
+/* Turns a shuttling script's keys for where the player stands: back at the far end, forward again at the
+   near one. */
+static void shuttle(Walk *walk, const MorkPosition *at)
+{
+    if (walk->shuttle_m <= 0.0f || walk->script_waits || (walk->scripted_keys & (1u << WALK_FORWARD)) == 0) {
+        return;
+    }
+    if (!walk->shuttling) {
+        walk->shuttling = true;
+        walk->shuttle_from = *at;
+        walk->shuttle_way[0] = sinf(walk_yaw_radians(walk));
+        walk->shuttle_way[1] = cosf(walk_yaw_radians(walk));
+        walk->leg = 0;
+    }
+    walk->along_m = metres_between(&walk->shuttle_from, at, 0) * walk->shuttle_way[0]
+                  + metres_between(&walk->shuttle_from, at, 2) * walk->shuttle_way[1];
+    bool outward = walk->leg % 2 == 0;
+    if (outward ? walk->along_m >= walk->shuttle_m : walk->along_m <= 0.0f) {
+        walk->leg++;
+        outward = !outward;
+    }
+    walk->held[WALK_FORWARD] = outward;
+    walk->held[WALK_BACK] = !outward;
+}
+
+void walk_bar_script(Walk *walk, bool barred)
+{
+    walk->script_barred = barred;
+}
+
 void walk_build(Walk *walk, const MorkBuild *build)
 {
     walk->build = *build;
     walk->building = true;
+}
+
+void walk_drop_build(Walk *walk)
+{
+    walk->building = false;
 }
 
 void walk_hand(Walk *walk, uint8_t slot)
@@ -243,6 +290,7 @@ static void await_first_input(Walk *walk)
         memset(walk->held, 0, sizeof walk->held);
         walk->script_waits = true;
     }
+    walk->shuttling = false;
 }
 
 /* Starts the walk over for the player's new placement: it faces and looks as the server has it, and
@@ -295,12 +343,13 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
         return true;
     }
     bool stepped = walk->first_seq != 0 && view->player.applied_seq >= walk->first_seq;
-    if (walk->script_waits && stepped && view->player.grounded != 0) {
+    if (walk->script_waits && !walk->script_barred && stepped && view->player.grounded != 0) {
         for (int key = 0; key < WALK_KEYS; key++) {
             walk->held[key] = (walk->scripted_keys & (1u << key)) != 0;
         }
         walk->script_waits = false;
     }
+    shuttle(walk, &view->player.position);
     if (walk->choosing && walk->hand >= content->kit_slots) {
         fprintf(stderr, "walk: slot %u is past this world's kit of %u slots: the hand stays\n", (unsigned)walk->hand,
                 (unsigned)content->kit_slots);
@@ -327,6 +376,10 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
        that frame. */
     if (walked.outcome != MorkWalkOutcome_Sent) {
         return true;
+    }
+    walk->sent_tick = walked.tick;
+    if (walk->building) {
+        walk->built_tick = walked.tick;
     }
     walk->building = false;
     walk->choosing = false;

@@ -4,8 +4,8 @@
 //! the sim was not deciding the join. A client that has not asked to join holds no gate, and one
 //! that asks while every gate is claimed waits for one to be freed.
 //!
-//! Nothing here locks: the sim reads a gate's player only once it has taken the gate, which the
-//! network task's knock publishes.
+//! Nothing here locks: the sim reads a gate's player, and the join's place in the order of
+//! arrival, only once it has taken the gate, which the network task's knock publishes.
 
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU64, AtomicUsize};
@@ -20,6 +20,8 @@ pub(crate) enum Outcome {
     Admitted { seat: usize, tick: u64, actor: u16 },
     /// No place was left of what `Full` names.
     Full(Full),
+    /// A later join of the same player took this one's place.
+    Replaced,
 }
 
 /// What a full server had no place left for, so that its log can say which capacity to raise.
@@ -56,6 +58,11 @@ const KNOCKING: u8 = 2;
 const ANSWERING: u8 = 3;
 const ADMITTED: u8 = 4;
 const FULL: u8 = 5;
+const REPLACED: u8 = 6;
+
+/// The joins that have claimed a gate, at any gate, so that of two of them it can be told which came last. A gate's
+/// place says nothing about that. It starts past zero, so that no join is as early as none.
+static ARRIVALS: AtomicU64 = AtomicU64::new(1);
 
 /// A fingerprint's bytes as words that are written and read whole.
 const PLAYER_WORDS: usize = size_of::<Fingerprint>() / size_of::<u64>();
@@ -65,6 +72,8 @@ pub(crate) struct Gate {
     state: AtomicU8,
     /// Who joins, written by the network task before it knocks.
     player: [AtomicU64; PLAYER_WORDS],
+    /// The join's place in the order of arrival, written as `player` is.
+    arrival: AtomicU64,
     seat: AtomicUsize,
     tick: AtomicU64,
     actor: AtomicU16,
@@ -79,6 +88,7 @@ impl Gate {
         Self {
             state: AtomicU8::new(FREE),
             player: std::array::from_fn(|_| AtomicU64::new(0)),
+            arrival: AtomicU64::new(0),
             seat: AtomicUsize::new(0),
             tick: AtomicU64::new(0),
             actor: AtomicU16::new(0),
@@ -89,14 +99,29 @@ impl Gate {
 
     /// Network side: takes the gate for `player`'s join, false when another join holds it.
     pub(crate) fn claim(&self, player: Fingerprint) -> bool {
+        let claimed = self.hold(player);
+        if claimed {
+            self.knock();
+        }
+        claimed
+    }
+
+    /// `claim` up to the knock: the gate is `player`'s join's, which has its place in the order of arrival, and the
+    /// sim does not see it yet.
+    pub(crate) fn hold(&self, player: Fingerprint) -> bool {
         if self.state.compare_exchange(FREE, CLAIMED, AcqRel, Relaxed).is_err() {
             return false;
         }
         for (word, bytes) in self.player.iter().zip(player.0.as_chunks::<8>().0) {
             word.store(u64::from_ne_bytes(*bytes), Relaxed);
         }
-        self.state.store(KNOCKING, Release);
+        // Relaxed: one counter's numbers are in one order, and the knock publishes this one.
+        self.arrival.store(ARRIVALS.fetch_add(1, Relaxed), Relaxed);
         true
+    }
+
+    pub(crate) fn knock(&self) {
+        self.state.store(KNOCKING, Release);
     }
 
     /// Network side: waits for the sim's answer to the join the gate was claimed for, and frees the
@@ -135,6 +160,7 @@ impl Gate {
                 actor: self.actor.load(Relaxed),
             },
             FULL => Outcome::Full(Full::from_byte(self.full.load(Relaxed))),
+            REPLACED => Outcome::Replaced,
             _ => return None,
         };
         self.state.store(FREE, Release);
@@ -150,6 +176,11 @@ impl Gate {
             *bytes = word.load(Relaxed).to_ne_bytes();
         }
         Some(player)
+    }
+
+    /// Sim side: the taken join's place in the order of arrival: the later it came, the greater.
+    pub(crate) fn arrival(&self) -> u64 {
+        self.arrival.load(Relaxed)
     }
 
     /// Sim side: the join taken waits on, to be taken again at a later tick, unless its network
@@ -171,6 +202,12 @@ impl Gate {
     pub(crate) fn decline(&self, full: Full) {
         self.full.store(full as u8, Relaxed);
         self.state.store(FULL, Release);
+        self.settled.notify_one();
+    }
+
+    /// Sim side: ends the join, for a later one of the same player.
+    pub(crate) fn replace(&self) {
+        self.state.store(REPLACED, Release);
         self.settled.notify_one();
     }
 }
@@ -235,6 +272,34 @@ mod tests {
         assert_eq!(poll_once(giving_up), Poll::Ready(None), "the join is given up at the put-back");
         assert_eq!(gate.take(), None, "and the sim does not take it again");
         assert!(gate.claim(player(5)), "and the gate is free for the next");
+    }
+
+    #[test]
+    fn a_replaced_join_is_answered_so_also_to_one_giving_it_up_and_frees_the_gate() {
+        let gate = Gate::new();
+        assert!(gate.claim(player(1)));
+        assert_eq!(gate.take(), Some(player(1)));
+        let mut answering = pin!(gate.answer());
+        assert_eq!(poll_once(answering.as_mut()), Poll::Pending);
+        gate.replace();
+        assert_eq!(poll_once(answering), Poll::Ready(Outcome::Replaced));
+
+        assert!(gate.claim(player(2)), "the gate is free for the next");
+        assert_eq!(gate.take(), Some(player(2)));
+        let mut giving_up = pin!(gate.give_up());
+        assert_eq!(poll_once(giving_up.as_mut()), Poll::Pending);
+        gate.replace();
+        assert_eq!(poll_once(giving_up), Poll::Ready(Some(Outcome::Replaced)));
+        assert_eq!(gate.take(), None);
+        assert!(gate.claim(player(3)), "and free again");
+    }
+
+    #[test]
+    fn of_two_joins_the_one_that_claimed_its_gate_later_has_the_later_place() {
+        let [first, second] = [Gate::new(), Gate::new()];
+        assert!(second.claim(player(1)) && first.claim(player(1)));
+        assert_eq!((first.take(), second.take()), (Some(player(1)), Some(player(1))));
+        assert!(first.arrival() > second.arrival(), "by when each claimed, not by its gate");
     }
 
     #[test]

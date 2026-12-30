@@ -36,8 +36,11 @@
 #include "measure.h"
 #include "mork_core.h"
 #include "mouse.h"
+#include "plants_render.h"
 #include "platform.h"
 #include "report.h"
+#include "squares_watch.h"
+#include "stretches.h"
 #include "screen_text.h"
 #include "shot.h"
 #include "sky.h"
@@ -106,9 +109,12 @@ static struct {
     TerrainRenderer terrain;
     /* What the counted frames drew of cracks. */
     TerrainCrackedSpread cracked;
+    /* What the counted frames drew of struck and aimed-at plants. */
+    PlantsMarkedSpread marked;
     CarriedLights carried;
     BeamLights beams;
     BlockMarkRenderer block_mark;
+    PlantsRenderer plants;
     BeamExposure exposure;
     BeamCounts drawn_beams;
     CameraPath path;
@@ -122,6 +128,10 @@ static struct {
     /* The unpacked assets the content's actor kinds are loaded from, or nullptr for none. */
     const char *assets_dir;
     Walk walk;
+    /* The lines a shuttling walk prints for each stretch of its way (--stretch-over-us). */
+    Stretches stretches;
+    /* What the walk's frames showed of the client's own squares, watched where the lines are asked for. */
+    SquaresWatch squares;
     /* The mode the player moves in as last said (say_mode). */
     MorkMovementMode mode_said;
     /* The turn the mouse asked for since the last frame, which the walk spends on the next. */
@@ -178,6 +188,14 @@ static struct {
         bool held;
         bool count_anew;
         MorkMovementMode mode;
+        /* Those `--rejoins` asks for that are not begun yet, and of the one under way the frames since its
+           session ended, `watching` until the block is given back: what a frame waited for it shows in them. */
+        uint32_t left;
+        bool watching;
+        uint32_t frames;
+        uint64_t worst_ns;
+        /* When the ending session's profile had been written, which the first of those frames waited for too. */
+        uint64_t written_ns;
     } rejoin;
     /* Whether the player asked for a profile, which the frame writes once it is counted. */
     bool profile_asked;
@@ -215,6 +233,8 @@ static bool open_world(void)
         && terrain_init(&app.terrain, view, app.host.content, &app.ui.look.cracks,
                         check_shading(CHECK_DARKEN_TERRAIN))
         && carried_init(&app.carried) && beams_init(&app.beams) && block_mark_init(&app.block_mark)
+        && plants_render_init(&app.plants, view, &app.ui.look, check_shading(CHECK_DARKEN_PLANTS),
+                              app.host.content != nullptr && app.host.content->worldgen.faceted != 0)
         && (!checked || light_check_init(&app.check.readback, view->render_width * view->render_height));
 }
 
@@ -227,8 +247,16 @@ static bool hold_content(void *context, MorkContentIdentity identity, MorkDeclin
     if (!host_hold_content(&app.host, &app.options, app.assets_dir, identity, decline, why, why_bytes)) {
         return false;
     }
+    if (app.host.content->worldgen.faceted != 0 && !plants_render_open(&app.plants)) {
+        /* Given back, or the next join would find it held and not ask for its plants. */
+        if (host_release_content(&app.host, why, why_bytes)) {
+            snprintf(why, why_bytes, "its plants cannot be drawn here");
+        }
+        return false;
+    }
     terrain_recolour(&app.terrain, &app.settings.view, app.host.content);
     actors_scene_rekind(&app.actors, app.host.content);
+    plants_render_reset(&app.plants);
     return true;
 }
 
@@ -272,7 +300,7 @@ constexpr int UI_GPU_BUFFERS = 3;
 /* The GPU buffer pool the client's renderers need at most, which sokol's default of 128 does not hold
    once the actors have all their kinds at all their levels. */
 constexpr int GPU_BUFFER_POOL = ACTORS_GPU_BUFFERS + TERRAIN_GPU_BUFFERS + BEAMS_GPU_BUFFERS + CARRIED_GPU_BUFFERS
-                              + UI_GPU_BUFFERS;
+                              + PLANTS_GPU_BUFFERS + UI_GPU_BUFFERS;
 
 /* Tells the player, in the log and once they hold a session, when their view settings file could not be read. */
 static void say_view_settings_fault(MorkCore *core)
@@ -368,6 +396,9 @@ static void init(void)
     }
     walk_pace(&app.walk, app.options.pace);
     walk_script(&app.walk, app.options.held_keys);
+    walk_shuttle(&app.walk, (float)app.options.shuttle_m);
+    app.rejoin.left = app.options.rejoins;
+    app.stretches.over_ns = (uint64_t)app.options.stretch_over_us * 1000;
     if (app.options.hand_given) {
         walk_hand(&app.walk, app.options.hand);
     }
@@ -405,8 +436,9 @@ static void draw_state(ScreenText *text, const MorkView *view)
                      sky->level_thousandths / 1000, sky->level_thousandths % 1000);
     screen_text_line(text, "chunks     : %" PRIu32 " held of %" PRIu32 " wanted", view->world.chunks_resident,
                      view->world.chunks_wanted);
-    screen_text_line(text, "terrain    : %" PRIu32 " runs drawn, %" PRIu64 " meshes found no pages",
-                     terrain_cull_runs(&app.terrain.cull), view->workers.out_of_pages);
+    screen_text_line(text, "terrain    : %" PRIu32 " runs drawn, %" PRIu64 " meshes found no pages, %" PRIu64
+                     " slants shut to beams", terrain_cull_runs(&app.terrain.cull), view->workers.out_of_pages,
+                     view->workers.slants_shut);
     screen_text_line(text, "actors     : %" PRIu32, app.actors.crowd_count);
     screen_text_line(text, "link       : %" PRIu64 " bytes sent, %" PRIu64 " received, %" PRIu64 " dropped",
                      view->link.bytes_sent, view->link.bytes_received, view->link.datagrams_dropped);
@@ -564,7 +596,8 @@ static bool place_camera(const MorkView *view, int32_t *ended)
    world. A run that asks for no viewpoint shots ends its visit as before. */
 static bool stays_for_path(void)
 {
-    return app.options.viewpoint_shots_dir != nullptr && (draws_actors() || app.options.check_light)
+    bool faceted = app.host.content != nullptr && app.host.content->worldgen.faceted != 0;
+    return app.options.viewpoint_shots_dir != nullptr && (draws_actors() || app.options.check_light || faceted)
         && (!camera_path_done(&app.path) || app.check.waiting);
 }
 
@@ -626,6 +659,7 @@ static void free_pointer(void)
 {
     sapp_lock_mouse(false);
     app.pointer.asked = false;
+    dig_cancel(&app.dig, &app.walk);
 }
 
 /* The pointer in a run for play. A click takes it for the world, and does nothing else, so that the
@@ -739,13 +773,17 @@ static void hand_event(const sapp_event *event)
    once the world holds the pointer (pointer_event). */
 static void dig_event(const sapp_event *event)
 {
-    if (event->type != SAPP_EVENTTYPE_MOUSE_DOWN || !for_play()) {
+    if (!for_play()) {
         return;
     }
-    if (event->mouse_button == SAPP_MOUSEBUTTON_LEFT) {
-        dig_want(&app.dig, DIG_BREAK);
-    } else if (event->mouse_button == SAPP_MOUSEBUTTON_RIGHT) {
-        dig_want(&app.dig, DIG_PLACE);
+    if (event->type == SAPP_EVENTTYPE_MOUSE_DOWN) {
+        if (event->mouse_button == SAPP_MOUSEBUTTON_LEFT) {
+            dig_break_press(&app.dig, true);
+        } else if (event->mouse_button == SAPP_MOUSEBUTTON_RIGHT) {
+            dig_want(&app.dig, DIG_PLACE);
+        }
+    } else if (event->type == SAPP_EVENTTYPE_MOUSE_UP && event->mouse_button == SAPP_MOUSEBUTTON_LEFT) {
+        dig_break_press(&app.dig, false);
     }
 }
 
@@ -757,6 +795,7 @@ static bool play_controls(MorkCore *core, const MorkView *view)
     app.asked_turn = (Turn){};
     float dt = (float)sapp_frame_duration();
     uint64_t now = now_ms();
+    walk_bar_script(&app.walk, app.options.settle && !app.settle_cleared);
     if (!playing(view) || (app.options.settle && !app.settle_cleared)) {
         dig_rest(&app.dig);
         return walk_step(&app.walk, core, view, app.host.content, turn, dt, now);
@@ -802,6 +841,14 @@ static bool upload_world(MorkCore *core)
             fprintf(stderr, "the core would not take the run's cracks\n");
             uploaded = false;
         }
+        if (app.options.struck_count > 0
+            && mork_core_show_struck_plants(core, app.options.struck, app.options.struck_count) != MorkResult_Ok) {
+            fprintf(stderr, "the core would not take the run's struck plants\n");
+            uploaded = false;
+        }
+        app.plants.scene.has_shown_aim = app.options.has_aimed_plant;
+        app.plants.scene.shown_aim = app.options.aimed_plant;
+        app.plants.scene.leave_out_glow = app.options.check_darken == CHECK_DARKEN_PLANTS_LAMP;
         CpuScope pages = cpu_scope_begin();
         uploaded = terrain_upload(&app.terrain, core) && uploaded;
         cpu_scope_end(core, MorkTiming_TerrainPages, pages);
@@ -811,6 +858,10 @@ static bool upload_world(MorkCore *core)
     terrain_cull(&app.terrain, &app.camera, world_aspect());
     cpu_scope_end(core, MorkTiming_TerrainCull, cull);
     cpu_scope_end(core, MorkTiming_TerrainUpload, terrain);
+    bool faceted = app.host.content != nullptr && app.host.content->worldgen.faceted != 0;
+    uploaded = plants_render_upload(&app.plants, core, &app.camera, world_aspect(), faceted,
+                                    app.visit.stage == VISIT_LISTEN)
+            && uploaded;
     CpuScope actors = cpu_scope_begin();
     uploaded = actors_scene_upload(&app.actors, &app.camera, world_aspect(), app.beams.live) && uploaded;
     cpu_scope_end(core, MorkTiming_ActorsUpload, actors);
@@ -832,14 +883,20 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
     SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
     float aspect = world_aspect();
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
-    app.terrain.light.fog = app.actors.renderer.lighting.fog = app.fog;
+    app.terrain.light.fog = app.actors.renderer.lighting.fog = app.plants.lighting.fog = app.fog;
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
     actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
+    static const BeamUniforms NO_BEAMS;
+    const BeamUniforms *on_plants = app.options.check_darken == CHECK_DARKEN_PLANTS_BEAM ? &NO_BEAMS : beamed;
+    gpu_span_begin(GPU_SPAN_LAND);
+    plants_marked_count(&app.marked, plants_render_draw(&app.plants, &app.camera, aspect, (float)app.target.height, &sky,
+                                                        &app.carried, &carried, &app.beams, on_plants));
     gpu_span_begin(GPU_SPAN_TERRAIN);
     terrain_cracked_count(&app.cracked,
                           terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams,
                                        beamed));
     gpu_span_end(GPU_SPAN_TERRAIN);
+    gpu_span_end(GPU_SPAN_LAND);
     BlockMark mark;
     if (aiming(view) && block_mark_of(&app.ui.look.crosshair, &app.dig.aim, &app.camera, aspect, &mark)) {
         block_mark_draw(&app.block_mark, &mark);
@@ -854,6 +911,9 @@ static void report_gpu(MorkCore *core, const GpuTimes *gpu)
         [GPU_SPAN_UPLOAD] = MorkTiming_GpuUpload,
         [GPU_SPAN_ACTORS] = MorkTiming_GpuActors,
         [GPU_SPAN_TERRAIN] = MorkTiming_GpuTerrain,
+        [GPU_SPAN_PLANTS] = MorkTiming_GpuPlants,
+        [GPU_SPAN_LAND] = MorkTiming_GpuLand,
+        [GPU_SPAN_WINDOW] = MorkTiming_GpuWindow,
     };
     for (int span = 0; span < GPU_SPANS; span++) {
         if (gpu->timed[span]) {
@@ -900,20 +960,28 @@ static void check_wait(int32_t ended)
 }
 
 /* Why a judged frame fails its viewpoint, or null when it passes: a pixel drawn darker than the
-   sim, a published limb-shade record wrong, or a frame that proves too little to pass, judging none
-   of its pixels, more than CHECK_MOST_SKIPPED_PERCENT of them skipped, or any in a chunk the client
-   does not hold, which a settled frame never draws. */
+   sim, or one in front of a slant brighter than any light that reaches it, a slope drawn where no slant lies so, a
+   face drawn with a cube right before it, a published limb-shade record wrong, or a frame that proves too little to
+   pass, judging none of its pixels, more than CHECK_MOST_SKIPPED_PERCENT of them skipped, or any in a chunk the client
+   does not hold. A settled frame draws none of those but trees and rocks: they are drawn for each column up to one past
+   the view distance, where no chunk need be held, and in one the server refused as far from the player; the core judges
+   them there by what it knows without the chunk. A darker
+   pixel is named last: a run darkened on purpose is to fail for that alone (map_darkened, tools/harness), so whatever
+   else is wrong is told first. */
 static const char *check_failure(const MorkLightCheck *judged)
 {
-    uint32_t samples = judged->judged + judged->skipped + judged->outside;
-    if (judged->darker > 0 && judged->bad_records > 0) {
-        return "a pixel drawn darker than the sim and a shade record wrong";
+    uint32_t samples = judged->judged + judged->skipped + judged->outside + judged->no_slant + judged->buried;
+    if (judged->brighter > 0) {
+        return "a pixel drawn brighter than any light that reaches it";
     }
-    if (judged->darker > 0) {
-        return "a pixel drawn darker than the sim";
+    if (judged->no_slant > 0) {
+        return "a slope drawn where no slant lies so";
     }
-    if (judged->bad_records > 0) {
-        return "a shade record wrong";
+    if (judged->buried > 0) {
+        return "a face drawn with a cube right before it";
+    }
+    if (judged->edges > 0) {
+        return "an edge in the light of the ground";
     }
     if (judged->judged == 0) {
         return "no pixel judged";
@@ -924,7 +992,13 @@ static const char *check_failure(const MorkLightCheck *judged)
     if (judged->outside > 0) {
         return "a pixel in a chunk not held";
     }
-    return nullptr;
+    if (judged->darker > 0 && judged->bad_records > 0) {
+        return "a pixel drawn darker than the sim and a shade record wrong";
+    }
+    if (judged->bad_records > 0) {
+        return "a shade record wrong";
+    }
+    return judged->darker > 0 ? "a pixel drawn darker than the sim" : nullptr;
 }
 
 /* In a check run waiting at a viewpoint, once the world's pass has ended: has the core judge the
@@ -945,6 +1019,7 @@ static int32_t check_frame(MorkCore *core, const MorkView *view)
             .eye = app.camera.eye,
             .settle_epoch = view->settle_epoch,
             .clock_tick = view->clock_tick,
+            .width = (uint32_t)app.target.width,
         };
         ran = light_check_judge(&app.check.readback, core, app.target.check, app.target.check_part, app.target.width,
                                 app.target.height, &frame, &judged);
@@ -970,16 +1045,32 @@ static int32_t check_frame(MorkCore *core, const MorkView *view)
         printf("check: viewpoint %s %s in %" PRIu32 " frames\n", name, failure, app.check.frames);
     } else {
         failure = check_failure(&judged);
-        uint32_t samples = judged.judged + judged.skipped + judged.outside;
+        uint32_t samples = judged.judged + judged.skipped + judged.outside + judged.no_slant + judged.buried;
         printf("check: viewpoint %s, %" PRIu32 " samples, %" PRIu32 " judged, %" PRIu32 " lit, %" PRIu32
                " carried, %" PRIu32 " beamed, %" PRIu32 " actors, %" PRIu32 " coarse, %" PRIu32
-               " coarse-beamed, %" PRIu32 " skipped, %" PRIu32 " outside, %" PRIu32 " darker, %" PRIu32
-               " bad-records, worst %.3f levels at voxel (%" PRId32 ", %" PRId32 ", %" PRId32 "), %.1f ms over %" PRIu32
+               " coarse-beamed, %" PRIu32 " plants, %" PRIu32 " plants-beamed, %" PRIu32
+               " plants-unheld, %" PRIu32 " plants-refused, %" PRIu32 " skipped, %" PRIu32 " skipped-by-edge, %" PRIu32 " skipped-edge-on, %" PRIu32
+               " skipped-shut, %" PRIu32 " outside, %" PRIu32 " darker, %" PRIu32 " darker-terrain, %" PRIu32
+               " darker-actors, %" PRIu32 " darker-plants, %" PRIu32 " darker-plants-beamed, %" PRIu32 " darker-trims, %" PRIu32
+               " bad-records, %" PRIu32 " bounded, %" PRIu32 " brighter, %" PRIu32 " slopes, %" PRIu32 " slopes-carried, %" PRIu32 " trims, %" PRIu32 " strips, %" PRIu32 " strips-carried, %" PRIu32 " leans, %" PRIu32 " leans-carried, %" PRIu32 " no-slant, %" PRIu32
+               " buried, %" PRIu32 " ground-pairs, %" PRIu32 " edges, worst %.3f levels at voxel (%" PRId32 ", %" PRId32 ", %" PRId32 "), most over %.3f at (%" PRId32 ", %" PRId32
+               ", %" PRId32 "), first of no slant at (%" PRId32 ", %" PRId32 ", %" PRId32 "), first of buried at (%" PRId32 ", %" PRId32
+               ", %" PRId32 "), most step %.3f at (%" PRId32 ", %" PRId32 ", %" PRId32
+               "), %.1f ms over %" PRIu32
                " frames%s%s\n",
                name, samples, judged.judged, judged.lit, judged.carried, judged.beamed, judged.actors, judged.coarse,
-               judged.coarse_beamed, judged.skipped, judged.outside, judged.darker, judged.bad_records,
-               (double)judged.worst, judged.worst_voxel[0], judged.worst_voxel[1], judged.worst_voxel[2],
-               (double)app.check.judging_ns / 1e6, app.check.frames, failure != nullptr ? ": fails, " : "",
+               judged.coarse_beamed, judged.plants, judged.plants_beamed, judged.plants_unheld, judged.plants_refused,
+               judged.skipped, judged.skipped_by_edge, judged.skipped_edge_on,
+               judged.skipped_shut, judged.outside, judged.darker, judged.darker_terrain,
+               judged.darker_actors, judged.darker_plants, judged.darker_plants_beamed, judged.darker_trims, judged.bad_records,
+               judged.bounded, judged.brighter, judged.slopes, judged.slopes_carried, judged.trims, judged.strips, judged.strips_carried, judged.leans, judged.leans_carried, judged.no_slant, judged.buried,
+               judged.ground_pairs, judged.edges,
+               (double)judged.worst, judged.worst_voxel[0], judged.worst_voxel[1],
+               judged.worst_voxel[2], (double)judged.most_over, judged.over_voxel[0], judged.over_voxel[1],
+               judged.over_voxel[2], judged.no_slant_voxel[0], judged.no_slant_voxel[1], judged.no_slant_voxel[2],
+               judged.buried_voxel[0], judged.buried_voxel[1], judged.buried_voxel[2],
+               (double)judged.most_step, judged.step_voxel[0], judged.step_voxel[1],
+               judged.step_voxel[2], (double)app.check.judging_ns / 1e6, app.check.frames, failure != nullptr ? ": fails, " : "",
                failure != nullptr ? failure : "");
     }
     app.shot_failed = app.shot_failed || failure != nullptr;
@@ -1193,12 +1284,22 @@ static void write_profile(MorkProfileCause cause)
     fflush(stdout);
 }
 
+/* What the player held down is over as the UI takes the input, before the next frame's play, and so is a build not
+   yet sent: it would else be made under the panel. */
+static void cancel_presses(void)
+{
+    walk_cancel_presses(&app.walk);
+    dig_cancel(&app.dig, &app.walk);
+}
+
 static void event(const sapp_event *event)
 {
     if (event->type == SAPP_EVENTTYPE_UNFOCUSED) {
         /* No key-up comes for a key held through the loss, whatever the screen up: the walk lets go
-           of the keyboard's keys, in every run, before the pointer's own part of it. */
+           of the keyboard's keys, in every run, before the pointer's own part of it, and no build
+           goes out for a player who has looked away. */
         walk_release_keys(&app.walk);
+        dig_cancel(&app.dig, &app.walk);
     }
     /* The debug text's key and the profile key are theirs alone: neither the UI nor the walk sees
        them go down or up. A client whose core did not start has no frames to write. */
@@ -1223,10 +1324,12 @@ static void event(const sapp_event *event)
     if (ui_window_event(&app.ui, event)) {
         /* A key the panel took the press of, which this release must not count as one the walk saw. */
         if (ui_window_holds_input(&app.ui)) {
-            walk_cancel_presses(&app.walk);
+            cancel_presses();
         }
         if (event->type == SAPP_EVENTTYPE_KEY_UP) {
             walk_event(event);
+        } else if (event->type == SAPP_EVENTTYPE_MOUSE_UP && event->mouse_button == SAPP_MOUSEBUTTON_LEFT) {
+            dig_break_press(&app.dig, false);
         }
         return;
     }
@@ -1331,6 +1434,8 @@ static void count_from_here(MorkCore *core)
     gpu_timer_restart();
     memset(&app.exposure, 0, sizeof app.exposure);
     app.cracked = (TerrainCrackedSpread){};
+    app.marked = (PlantsMarkedSpread){};
+    plants_scene_clear_stats(&app.plants.scene);
     app.counted_from = app.frames;
 }
 
@@ -1381,9 +1486,12 @@ static bool settle_frame_begin(MorkCore *core)
 static void report_window(MorkCore *core, const MorkView *view)
 {
     actors_scene_report(&app.actors);
+    plants_scene_report(&app.plants.scene);
     report_timings(core);
+    measure_report_pre_window(&app.measure, core);
     printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.measure.frames);
     terrain_cracked_report(&app.cracked);
+    plants_marked_report(&app.marked);
     beam_exposure_report(&app.exposure);
     report_queue(&view->workers);
     report_builds(core);
@@ -1430,6 +1538,34 @@ static void debug_text_step(MorkCore *core, uint64_t start)
     }
     figures_compact(&window, &app.debug.compact);
     figures_table(&window, &app.debug.table);
+}
+
+/* The process's resident bytes and the Rust heap's, where the walk crossed into a square, at each rejoin and at the
+   end, so that growth over the run shows. What C, the driver and Luau take shows in the resident bytes alone. A
+   figure the system or the core refuses is said to be unknown. */
+static void say_squares_memory(MorkCore *core, const char *where)
+{
+    uint64_t resident = 0;
+    MorkRecentHeap heap = {};
+    bool resident_known = resident_bytes(&resident);
+    bool heap_known = mork_core_recent_heap(core, app.settings.profiling.window_ms, &heap) == MorkResult_Ok;
+    printf("square memory: %s: resident %" PRIu64 " bytes%s, the Rust heap %" PRId64 " bytes%s\n", where, resident,
+           resident_known ? "" : " (unknown)", heap.live_bytes, heap_known ? "" : " (unknown)");
+}
+
+/* Watches the client's squares after a frame's pump, where the walk's lines are asked for. */
+static void squares_step(MorkCore *core, const MorkView *view)
+{
+    if (app.stretches.over_ns == 0) {
+        return;
+    }
+    const MorkPosition *player = view->player.tick != 0 ? &view->player.position : nullptr;
+    if (squares_watch_frame(&app.squares, &view->world.squares, player)) {
+        char where[64];
+        snprintf(where, sizeof where, "in square [%" PRId32 ", %" PRId32 "]", app.squares.square[0],
+                 app.squares.square[1]);
+        say_squares_memory(core, where);
+    }
 }
 
 /* What the player's walk came to over the visit, on the log's lines (`mork_core_walk_report`). */
@@ -1484,9 +1620,46 @@ static void begin_rejoin(MorkCore *core, const MorkView *view)
     say_position("rejoin: left at", &view->player.position);
     report_walk(core);
     write_profile(MorkProfileCause_Rejoin);
+    app.rejoin.written_ns = now_ns();
     app.rejoin.count_anew = true;
     actors_scene_new_session(&app.actors);
+    plants_render_reset(&app.plants);
     visit_rejoin(&app.visit);
+    app.rejoin.watching = true;
+    app.rejoin.frames = 0;
+    app.rejoin.worst_ns = 0;
+}
+
+/* The interval of the frame before, while a rejoin's old session is given back: its frames are counted from the
+   one that left, of it only what came after its figures and profile were written, through the one that gave the
+   block back. */
+static void watch_rejoin(uint64_t interval_ns)
+{
+    if (!app.rejoin.watching) {
+        return;
+    }
+    app.rejoin.frames++;
+    app.rejoin.worst_ns = interval_ns > app.rejoin.worst_ns ? interval_ns : app.rejoin.worst_ns;
+    if (!app.visit.block_given_back) {
+        return;
+    }
+    app.rejoin.watching = false;
+    printf("rejoin: %" PRIu32 " frames to the block given back, the longest %.3f ms\n", app.rejoin.frames,
+           (double)app.rejoin.worst_ns / 1e6);
+}
+
+/* Begins the next of the rejoins `--rejoins` asks for, once the session's view has settled, saying the memory of
+   the session it leaves, so that growth over them shows. */
+static void next_rejoin(MorkCore *core)
+{
+    if (app.rejoin.left > 0 && !app.rejoin.due && !app.rejoin.held && app.visit.stage == VISIT_LISTEN
+        && app.visit.settled) {
+        char where[48];
+        snprintf(where, sizeof where, "settled, %" PRIu32 " rejoins left", app.rejoin.left);
+        say_squares_memory(core, where);
+        app.rejoin.left--;
+        app.rejoin.due = true;
+    }
 }
 
 /* Once a rejoined player is placed, the camera is their eyes again, and the mode they moved in is asked for:
@@ -1522,12 +1695,24 @@ static void frame(void)
     if (opened) {
         memset(&app.exposure, 0, sizeof app.exposure);
         app.cracked = (TerrainCrackedSpread){};
+        app.marked = (PlantsMarkedSpread){};
+        plants_scene_clear_stats(&app.plants.scene);
     }
     bool settled_opened = settle_frame_begin(core);
     bool rejoin_counts = rejoin_frame_begin(core);
     CpuScope whole = cpu_scope_begin();
+    if (app.frames > 0) {
+        uint64_t waited_from =
+            app.rejoin.written_ns > app.frame_start_ns ? app.rejoin.written_ns : app.frame_start_ns;
+        watch_rejoin(start - waited_from);
+    }
     if (app.frames > 0 && !opened && !settled_opened && !rejoin_counts) {
         report_timing(core, MorkTiming_FrameInterval, start - app.frame_start_ns);
+        stretches_frame(&app.stretches, &app.walk, start - app.frame_start_ns, start);
+        if (app.stretches.over_ns != 0 && app.walk.shuttling) {
+            squares_watch_interval(&app.squares, start - app.frame_start_ns);
+            stretches_mark(&app.stretches, app.squares.making, app.squares.let_go);
+        }
     }
     if (app.frames == 1) {
         /* The first frame is on the screen once the second begins: sokol presents after each. */
@@ -1567,16 +1752,19 @@ static void frame(void)
     }
     CpuScope visit = cpu_scope_begin();
     app.visit.for_play = for_play();
+    app.visit.from_eyes = sees_from_eyes();
     app.visit.stays = for_play() || measure_holds(&app.measure) || stays_for_path() || stays_for_eyes()
-                   || ui_window_steps_left(&app.ui);
+                   || ui_window_steps_left(&app.ui) || app.rejoin.left > 0 || app.rejoin.due;
     visit_step(&app.visit);
     cpu_scope_end(core, MorkTiming_Visit, visit);
+    squares_step(core, view);
     if (!play_step(core, view)) {
         app.core_failed = true;
         sapp_request_quit();
         return;
     }
     finish_rejoin(view);
+    next_rejoin(core);
     say_mode(view);
     const MorkView *in_world = playing(view) ? view : nullptr;
     act(ui_window_update(&app.ui, core, &app.visit, in_world), in_world);
@@ -1593,7 +1781,7 @@ static void frame(void)
     /* The panel or a screen can take the input here with no event of the window's, as a scripted key opens
        it: a press under it must not run on into a hold. */
     if (ui_window_holds_input(&app.ui)) {
-        walk_cancel_presses(&app.walk);
+        cancel_presses();
     }
     free_pointer_for_ui();
     watch_pointer();
@@ -1641,6 +1829,7 @@ static void frame(void)
     if (aiming(view)) {
         draw_crosshair();
     }
+    gpu_span_begin(GPU_SPAN_WINDOW);
     ui_window_flush(&app.ui);
     sg_begin_pass(&(sg_pass){
         .action.colors[0].load_action = SG_LOADACTION_LOAD,
@@ -1650,6 +1839,7 @@ static void frame(void)
     world_target_blit(&app.target, sapp_width(), sapp_height());
     ui_window_draw(&app.ui);
     sg_end_pass();
+    gpu_span_end(GPU_SPAN_WINDOW);
     cpu_scope_end(core, MorkTiming_Draw, draw);
     gpu_span_end(GPU_SPAN_FRAME);
     gpu_timer_end();
@@ -1674,11 +1864,18 @@ static void cleanup(void)
     /* Shut down first, so that the frames whose results were never read count as untimed. A window
        that closed printed the figures it covers (report_window); any other run prints the whole run's. */
     gpu_timer_shutdown();
+    stretches_end(&app.stretches);
+    if (app.stretches.over_ns != 0 && app.host.core != nullptr) {
+        squares_watch_end(&app.squares);
+        say_squares_memory(app.host.core, "at the end");
+    }
     if (app.host.core != nullptr && app.measure.stage != MEASURE_CLOSED) {
+        plants_scene_report(&app.plants.scene);
         report_timings(app.host.core);
         uint64_t timed_frames = app.frames >= app.counted_from ? app.frames - app.counted_from : 0;
         printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), timed_frames);
         terrain_cracked_report(&app.cracked);
+        plants_marked_report(&app.marked);
         beam_exposure_report(&app.exposure);
         const MorkView *view = mork_core_view(app.host.core);
         if (view != nullptr) {
@@ -1721,6 +1918,7 @@ static void cleanup(void)
         actors_scene_release(&app.actors);
     }
     ui_window_close(&app.ui);
+    plants_render_shutdown(&app.plants);
     terrain_shutdown(&app.terrain);
     light_check_shutdown(&app.check.readback);
     sg_shutdown();

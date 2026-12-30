@@ -77,19 +77,22 @@ use crate::world::block::{Facing, MORK_SHAPE_LADDER_LAST};
 use crate::world::codec::MAX_ENCODED_BYTES;
 use crate::world::coords::{ChunkPos, ColumnPos, VoxelPos};
 use crate::world::hash::source_digest;
-use crate::world::sky::{ColumnState, MAX_HEIGHTS_BYTES};
+use crate::world::sky::{ColumnState, MAX_COLUMN_PAYLOAD_BYTES};
 use crate::world::slope::MAX_RUN;
 use crate::world::store::ChunkState;
 
+mod chunk_versions;
 mod cracks;
 mod edits;
 
+pub use chunk_versions::{ChunkVersions, MAX_OTHER_CHUNKS};
 pub use cracks::{
-    CRACK_STAGES, CRACKS_A_MESSAGE, CrackWord, MAX_CRACKS_BYTES, cracks_in, digests_given_way, encode_cracks,
+    CRACK_STAGES, CRACKS_A_MESSAGE, CrackWord, DamageWord, MAX_CRACKS_BYTES, PLANT_SIDES, PlantWord, cracks_in,
+    digests_given_way, encode_cracks,
 };
 pub use edits::{
     ChunkEntry, ChunkSection, ColumnEntry, ColumnSection, EditsEncoder, EditsRecord, MAX_SECTION_EDITS,
-    chunk_section_bytes, column_section_bytes, edits_in, fold_check,
+    PLANT_SECTION_BYTES, PlantSection, chunk_section_bytes, column_section_bytes, edits_in, fold_check,
 };
 
 /// Which protocol this core speaks: a digest of the source that lays its messages out, derived by
@@ -106,8 +109,9 @@ pub const PROTOCOL_DIGEST: u64 = source_digest(&PROTOCOL_SOURCES);
 /// voxel is in them and the hashes their digests compare; and the shared content, which is a payload too: its one load, how
 /// it is identified, and each shared file's schema, so that two builds that read it otherwise
 /// decline each other at the hello rather than on what it holds.
-const PROTOCOL_SOURCES: [&[u8]; 17] = [
+const PROTOCOL_SOURCES: [&[u8]; 19] = [
     include_bytes!("protocol.rs"),
+    include_bytes!("protocol/chunk_versions.rs"),
     include_bytes!("protocol/cracks.rs"),
     include_bytes!("protocol/edits.rs"),
     include_bytes!("told.rs"),
@@ -120,6 +124,7 @@ const PROTOCOL_SOURCES: [&[u8]; 17] = [
     include_bytes!("content/actors.rs"),
     include_bytes!("content/assets.rs"),
     include_bytes!("content/blocks.rs"),
+    include_bytes!("content/buildings.rs"),
     include_bytes!("content/dolls.rs"),
     include_bytes!("content/items.rs"),
     include_bytes!("content/time.rs"),
@@ -175,7 +180,7 @@ const DIGEST_BYTES: usize = CHUNK_POS_BYTES + STATE_BYTES;
 const COLUMN_DIGEST_BYTES: usize = COLUMN_POS_BYTES + STATE_BYTES;
 /// A column state's payload length: the heights are far fewer bytes than a chunk, so sixteen bits.
 const HEIGHTS_LEN_BYTES: usize = 2;
-const _: () = assert!(MAX_HEIGHTS_BYTES <= u16::MAX as usize);
+const _: () = assert!(MAX_COLUMN_PAYLOAD_BYTES <= u16::MAX as usize);
 
 /// The most digests one `Digests` carries: what fits a datagram. A `ColumnDigests` carries as many,
 /// its digests being no larger.
@@ -270,9 +275,22 @@ const _: () = assert!(MAX_PART_ACTORS <= u8::MAX as usize, "an actor count is a 
 
 /// The bytes of a `Builds` before its outcomes: the tag and the count.
 const BUILDS_HEADER_BYTES: usize = 1 + 1;
-/// One build outcome in a `Builds`: its sequence number (or span start), outcome code, and value
-/// (chunk version when landed, span end for a dropped or refused span, 0 otherwise).
-const BUILD_OUTCOME_BYTES: usize = 4 + 1 + 4;
+/// The least bytes of one build outcome in a `Builds`: its sequence number (or span start) as a `u32`, its outcome
+/// byte, and its value as a `u32` (chunk version when landed, span end for a dropped or refused span, column version
+/// when felled, stage, side and tick when struck, 0 otherwise).
+///
+/// The outcome byte holds the outcome code in its low six bits, and in its top two how many other chunks a landed
+/// build changed, 0 for every other outcome. The step code and `u32` version of each of them follow the value.
+const MIN_BUILD_OUTCOME_BYTES: usize = 4 + 1 + 4;
+/// The bytes of each other chunk a landed outcome names.
+const OTHER_CHUNK_BYTES: usize = 1 + 4;
+/// The most bytes of one build outcome, which the bounds of a `Builds` are reckoned by.
+const MAX_BUILD_OUTCOME_BYTES: usize = MIN_BUILD_OUTCOME_BYTES + MAX_OTHER_CHUNKS * OTHER_CHUNK_BYTES;
+
+/// Where the outcome byte holds the count of other chunks, above the code.
+const OUTCOME_OTHERS_SHIFT: u32 = 6;
+const OUTCOME_CODE_MASK: u8 = (1 << OUTCOME_OTHERS_SHIFT) - 1;
+const _: () = assert!(MAX_OTHER_CHUNKS <= (u8::MAX >> OUTCOME_OTHERS_SHIFT) as usize, "the count has its bits");
 
 /// How many ticks' `Builds` datagrams carry each build outcome: the tick it was made and the next
 /// `R - 1` ticks'. Both ends agree on it so a client knows when a silent outcome was missed.
@@ -284,7 +302,7 @@ pub const BUILD_OUTCOME_REPEATS: u32 = 4;
 pub const BUILD_OUTCOME_RING: usize = 2 * BUILD_OUTCOME_REPEATS as usize;
 
 /// The most build outcomes one `Builds` datagram carries: what fits a datagram.
-pub const MAX_BUILD_OUTCOMES: usize = (MAX_DATAGRAM_BYTES - BUILDS_HEADER_BYTES) / BUILD_OUTCOME_BYTES;
+pub const MAX_BUILD_OUTCOMES: usize = (MAX_DATAGRAM_BYTES - BUILDS_HEADER_BYTES) / MAX_BUILD_OUTCOME_BYTES;
 const _: () = assert!(MAX_BUILD_OUTCOMES <= u8::MAX as usize, "a build outcome count is a byte");
 const _: () = assert!(BUILD_OUTCOME_REPEATS >= 1, "each build outcome rides at least its own tick");
 const _: () = assert!(BUILD_OUTCOME_RING <= MAX_BUILD_OUTCOMES, "a seat's outcome ring fits one Builds datagram");
@@ -328,11 +346,14 @@ pub enum Refusal {
     OutOfWorld = 1,
     /// The client already follows as many chunks, or as many columns, as the server allows one client.
     TooManyFollowed = 2,
+    /// On new ground: the chunk's square of the map is not among those the client's own player asks for, from
+    /// where the server has that player stand.
+    FarFromPlayer = 3,
 }
 
 impl Refusal {
     fn from_byte(byte: u8) -> Option<Self> {
-        [Self::OutOfWorld, Self::TooManyFollowed].into_iter().find(|reason| *reason as u8 == byte)
+        [Self::OutOfWorld, Self::TooManyFollowed, Self::FarFromPlayer].into_iter().find(|reason| *reason as u8 == byte)
     }
 }
 
@@ -529,8 +550,9 @@ pub struct ColumnDigest {
 /// which `PROTOCOL_DIGEST` covers (unlike `build.rs`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BuildOutcome {
-    /// The build changed the world; the edited chunk is at `version` after it.
-    Landed { seq: u32, version: u32 },
+    /// The build changed the world; the chunk of its `Build::at` is at `version` after it, and each other chunk it
+    /// changed at its version in `others`.
+    Landed { seq: u32, version: u32, others: ChunkVersions },
     /// The build rules denied the build.
     Denied { seq: u32, reason: Denied },
     /// The build rules allowed the build, but the chunk store refused the edit.
@@ -541,6 +563,12 @@ pub enum BuildOutcome {
     /// Every build of seq `first..=last` that the pilot held was refused on receipt and is not
     /// built.
     Refused { first: u32, last: u32 },
+    /// An unarmed strike damaged a standing plant without felling it: the stage and the side it now
+    /// shows, as a `Cracks` tells everyone, and the tick of the blow (`struck_tick`), as this and the
+    /// `Cracks` overtake each other. Carries no chunk version and no predicted removal.
+    Struck { seq: u32, stage: u8, side: u8, tick: u32 },
+    /// An unarmed strike felled a standing plant; its column is at `column_version` after it.
+    Felled { seq: u32, column_version: u32 },
 }
 
 /// One actor as the server tells it.
@@ -829,12 +857,12 @@ pub enum Message {
     },
     /// A tick's edits (`edits`), as `edits_in` reads them.
     Edits(Vec<EditsRecord>),
-    /// How far some damaged blocks are cracked as of `tick` (`cracks`), as `cracks_in` reads them,
+    /// How far some damaged blocks and plants are cracked as of `tick` (`cracks`), as `cracks_in` reads them,
     /// their chunks told from `origin`.
     Cracks {
         tick: u64,
         origin: ChunkPos,
-        cracks: Vec<CrackWord>,
+        cracks: Vec<DamageWord>,
     },
     Digests(Vec<ChunkDigest>),
     ColumnDigests(Vec<ColumnDigest>),
@@ -956,8 +984,8 @@ impl Tag {
             Self::ChunkState => CHUNK_POS_BYTES + STATE_BYTES + 4,
             // The origin and the two section counts; what follows them is a datagram's to bound.
             Self::Edits => CHUNK_POS_BYTES + 2,
-            // The tick and the origin; the runs after them end with the datagram.
-            Self::Cracks => 8 + CHUNK_POS_BYTES,
+            // The tick, the origin and the counts; the runs after them end with the datagram.
+            Self::Cracks => 8 + CHUNK_POS_BYTES + 1,
         }
     }
 
@@ -972,7 +1000,7 @@ impl Tag {
             Self::ColumnState => {
                 let at = Self::ColumnState.fixed_body_len() - HEIGHTS_LEN_BYTES;
                 let len = usize::from(u16::from_le_bytes(body.get(at..at + HEIGHTS_LEN_BYTES)?.try_into().ok()?));
-                (len <= MAX_HEIGHTS_BYTES).then_some(len)
+                (len <= MAX_COLUMN_PAYLOAD_BYTES).then_some(len)
             }
             Self::Digests => {
                 let count = usize::from(*body.first()?);
@@ -989,13 +1017,9 @@ impl Tag {
                 let len = actors * ACTOR_BYTES + departures * DEPARTURE_BYTES;
                 (1 + self.fixed_body_len() + len <= MAX_DATAGRAM_BYTES).then_some(len)
             }
-            Self::Builds => {
-                let count = usize::from(*body.first()?);
-                (count <= MAX_BUILD_OUTCOMES).then_some(count * BUILD_OUTCOME_BYTES)
-            }
-            // Only a datagram carries either (`edits_in`, `cracks_in`), so no stream can say what
-            // follows.
-            Self::Edits | Self::Cracks => None,
+            // Only a datagram carries any of them (`builds_in`, `edits_in`, `cracks_in`), so no stream can say
+            // what follows.
+            Self::Builds | Self::Edits | Self::Cracks => None,
             Self::SharedContent => {
                 let len = u32::from_le_bytes(body.get(..SHARED_CONTENT_LEN_BYTES)?.try_into().ok()?);
                 usize::try_from(len).ok().filter(|len| *len <= MAX_SHARED_CONTENT_BYTES)
@@ -1090,6 +1114,12 @@ impl<'a> Reader<'a> {
         match kind {
             BREAK if block == 0 => Some(Some(Build::Break { at, look })),
             PLACE => Some(Some(Build::Place { at, block, look })),
+            STRIKE_PLANT if block == 0 => {
+                let cell =
+                    u8::try_from(at.y).ok().filter(|&c| usize::from(c) < crate::world::plants::CELLS_PER_COLUMN)?;
+                let plant = crate::world::plants::PlantId { column: ColumnPos::new(at.x, at.z), cell };
+                Some(Some(Build::StrikePlant { plant, look }))
+            }
             _ => None,
         }
     }
@@ -1269,18 +1299,29 @@ impl<'a> Reader<'a> {
         Some(ChunkState { version: self.u32()?, hash: self.u64()? })
     }
 
-    /// One build outcome entry: `seq` counts from 1, a landed `version` is non-zero, unused
-    /// `value` bytes are zero, and a span's end is at least its start.
+    /// One build outcome entry: `seq` counts from 1, a landed `version` is non-zero, only a landed one names other
+    /// chunks, unused `value` bytes are zero, and a span's end is at least its start.
     fn build_outcome(&mut self) -> Option<BuildOutcome> {
-        let (seq, code, value) = (self.u32()?, self.u8()?, self.u32()?);
-        if seq == 0 {
+        let (seq, byte, value) = (self.u32()?, self.u8()?, self.u32()?);
+        let (code, named) = (byte & OUTCOME_CODE_MASK, byte >> OUTCOME_OTHERS_SHIFT);
+        let mut others = ChunkVersions::NONE;
+        for _ in 0..named {
+            others.push_wire(self.u8()?, self.u32()?).then_some(())?;
+        }
+        if seq == 0 || (code != OUTCOME_LANDED && named != 0) {
             return None;
         }
         match code {
-            OUTCOME_LANDED => (value != 0).then_some(BuildOutcome::Landed { seq, version: value }),
+            OUTCOME_LANDED => (value != 0).then_some(BuildOutcome::Landed { seq, version: value, others }),
             OUTCOME_UNSTORED => (value == 0).then_some(BuildOutcome::Unstored { seq }),
             OUTCOME_DROPPED => (value >= seq).then_some(BuildOutcome::Dropped { first: seq, last: value }),
             OUTCOME_REFUSED => (value >= seq).then_some(BuildOutcome::Refused { first: seq, last: value }),
+            OUTCOME_STRUCK => {
+                let below_tick = u8::try_from(value & ((1 << STRUCK_TICK_SHIFT) - 1)).expect("five bits");
+                let (stage, side) = (below_tick & STRUCK_STAGE_MASK, below_tick >> STRUCK_SIDE_SHIFT);
+                (stage != 0).then_some(BuildOutcome::Struck { seq, stage, side, tick: value >> STRUCK_TICK_SHIFT })
+            }
+            OUTCOME_FELLED => (value != 0).then_some(BuildOutcome::Felled { seq, column_version: value }),
             other => {
                 let reason = denied_of_code(other)?;
                 (value == 0).then_some(BuildOutcome::Denied { seq, reason })
@@ -1361,6 +1402,8 @@ const BREAK: u8 = 1;
 const PLACE: u8 = 2;
 /// A swing at a block, which an actor's last deed alone may be: an input asks for builds only.
 const BASH: u8 = 3;
+/// An unarmed strike against a standing plant in `Input::build`; broadcast as `BREAK` on `ActorWire`.
+const STRIKE_PLANT: u8 = 4;
 /// The top bit of an actor's last deed kind byte: the actor is chasing (D-WVI7RZ4E2DOVIKAN). Its other five idle
 /// bits stay zero.
 const CHASE_FLAG: u8 = 1 << 7;
@@ -1412,6 +1455,9 @@ fn put_build(out: &mut impl BufMut, build: Option<Build>) {
         None => (NO_BUILD, VoxelPos::new(0, 0, 0), 0, [0; 3]),
         Some(Build::Break { at, look }) => (BREAK, at, 0, look.parts()),
         Some(Build::Place { at, block, look }) => (PLACE, at, block, look.parts()),
+        Some(Build::StrikePlant { plant, look }) => {
+            (STRIKE_PLANT, VoxelPos::new(plant.column.x, i32::from(plant.cell), plant.column.z), 0, look.parts())
+        }
     };
     out.put_u8(kind);
     for axis in [at.x, at.y, at.z] {
@@ -1467,7 +1513,7 @@ pub fn column_answer_in(bytes: &[u8]) -> Option<ColumnAnswer<'_>> {
     (Tag::from_byte(reader.u8()?)? == Tag::ColumnState).then_some(())?;
     let (column, state) = (reader.column()?, reader.state()?);
     let len = usize::from(reader.u16()?);
-    (len <= MAX_HEIGHTS_BYTES).then_some(())?;
+    (len <= MAX_COLUMN_PAYLOAD_BYTES).then_some(())?;
     let payload = reader.take(len)?;
     reader.0.is_empty().then_some(ColumnAnswer { column, state, payload })
 }
@@ -1677,6 +1723,9 @@ const OUTCOME_DENIED_TAKEN: u8 = 9;
 const OUTCOME_DENIED_OCCUPIED: u8 = 10;
 const OUTCOME_DENIED_FLOATING: u8 = 11;
 const OUTCOME_DENIED_UNSEEN: u8 = 12;
+const OUTCOME_STRUCK: u8 = 13;
+const OUTCOME_FELLED: u8 = 14;
+const _: () = assert!(OUTCOME_FELLED <= OUTCOME_CODE_MASK, "the highest code leaves the count's bits free");
 
 const fn denied_code(reason: Denied) -> u8 {
     match reason {
@@ -1705,17 +1754,59 @@ const fn denied_of_code(code: u8) -> Option<Denied> {
     }
 }
 
+/// Where a `Struck` outcome's value has the side; the stage is below it.
+const STRUCK_SIDE_SHIFT: u32 = 2;
+const STRUCK_STAGE_MASK: u8 = (1 << STRUCK_SIDE_SHIFT) - 1;
+const _: () = assert!(CRACK_STAGES <= STRUCK_STAGE_MASK);
+/// A struck outcome's tick takes the bits over the side, all of the word that is left.
+const STRUCK_TICK_SHIFT: u32 = STRUCK_SIDE_SHIFT + PLANT_SIDES.trailing_zeros();
+const _: () = assert!(PLANT_SIDES.is_power_of_two());
+const STRUCK_TICKS: u64 = 1 << (u32::BITS - STRUCK_TICK_SHIFT);
+
+/// What a struck outcome says of the server tick `tick`: its low bits.
+pub fn struck_tick(tick: u64) -> u32 {
+    u32::try_from(tick % STRUCK_TICKS).expect("fewer bits than a word")
+}
+
+/// How far past the newest server tick heard a struck outcome's may be: it can overtake the datagrams that
+/// say the ticks, and some of those can be lost. About a second. A blow further ahead is read as one long
+/// past, which costs little, as the next `Cracks` tell of it; and none that is made up can lie so far ahead
+/// that it holds off what is said after it for longer than this.
+const STRUCK_TICKS_AHEAD: u64 = 32;
+
+/// The server tick a struck outcome says as `said`, to who has heard of the server's tick `newest`: of all
+/// it can mean, the latest that is at most `STRUCK_TICKS_AHEAD` past that. `None` when all of those would
+/// be before the server's first.
+pub const fn struck_tick_said(said: u32, newest: u64) -> Option<u64> {
+    let latest = newest.saturating_add(STRUCK_TICKS_AHEAD);
+    latest.checked_sub(latest.wrapping_sub(said as u64) % STRUCK_TICKS)
+}
+
 fn put_build_outcome(out: &mut impl BufMut, outcome: BuildOutcome) {
+    let mut chunks = ChunkVersions::NONE;
     let (seq, code, value) = match outcome {
-        BuildOutcome::Landed { seq, version } => (seq, OUTCOME_LANDED, version),
+        BuildOutcome::Landed { seq, version, others } => {
+            chunks = others;
+            (seq, OUTCOME_LANDED, version)
+        }
         BuildOutcome::Denied { seq, reason } => (seq, denied_code(reason), 0),
         BuildOutcome::Unstored { seq } => (seq, OUTCOME_UNSTORED, 0),
         BuildOutcome::Dropped { first, last } => (first, OUTCOME_DROPPED, last),
         BuildOutcome::Refused { first, last } => (first, OUTCOME_REFUSED, last),
+        BuildOutcome::Struck { seq, stage, side, tick } => {
+            debug_assert!(u64::from(tick) < STRUCK_TICKS, "tick {tick} is not of struck_tick");
+            (seq, OUTCOME_STRUCK, u32::from(stage | side << STRUCK_SIDE_SHIFT) | tick << STRUCK_TICK_SHIFT)
+        }
+        BuildOutcome::Felled { seq, column_version } => (seq, OUTCOME_FELLED, column_version),
     };
+    let named = u8::try_from(chunks.wire().count()).expect("MAX_OTHER_CHUNKS at most");
     out.put_u32_le(seq);
-    out.put_u8(code);
+    out.put_u8(code | named << OUTCOME_OTHERS_SHIFT);
     out.put_u32_le(value);
+    for (step, version) in chunks.wire() {
+        out.put_u8(step);
+        out.put_u32_le(version);
+    }
 }
 
 /// Writes a `Builds` message of `outcomes`, which must not be more than `MAX_BUILD_OUTCOMES`.
@@ -1732,10 +1823,11 @@ pub fn builds_in(bytes: &[u8]) -> Option<impl ExactSizeIterator<Item = BuildOutc
     let mut reader = Reader(bytes);
     (Tag::from_byte(reader.u8()?)? == Tag::Builds).then_some(())?;
     let count = usize::from(reader.u8()?);
-    (count <= MAX_BUILD_OUTCOMES && reader.0.len() == count * BUILD_OUTCOME_BYTES).then_some(())?;
+    (count <= MAX_BUILD_OUTCOMES).then_some(())?;
     // Checked whole before any is read, so that what is returned never ends in the middle.
-    let mut check = Reader(reader.0);
+    let mut check = reader;
     (0..count).try_for_each(|_| check.build_outcome().map(drop))?;
+    check.0.is_empty().then_some(())?;
     Some((0..count).map(move |_| reader.build_outcome().expect("the outcomes were checked")))
 }
 
@@ -2244,6 +2336,18 @@ mod tests {
                 }),
                 mode: Some(MorkMovementMode::Walk),
             },
+            Message::Input {
+                seq: 4,
+                placement: 5,
+                tick: 5,
+                input: MoveInput::default(),
+                hand: Some(0),
+                build: Some(Build::StrikePlant {
+                    plant: crate::world::plants::PlantId::new(ColumnPos::new(-3, 7), 2),
+                    look: Look::new([1, 0, 0]).expect("a look"),
+                }),
+                mode: None,
+            },
             actors_of(actors_header(), vec![actor(1); MAX_ACTORS]),
             actors_of(ActorsHeader::default(), Vec::new()),
             Message::Actors {
@@ -2269,6 +2373,7 @@ mod tests {
             Message::ChunkState { pos: pos(), state, payload: Vec::new() },
             Message::Refused { pos: pos(), reason: Refusal::OutOfWorld },
             Message::Refused { pos: pos(), reason: Refusal::TooManyFollowed },
+            Message::Refused { pos: pos(), reason: Refusal::FarFromPlayer },
             Message::Tick { tick: 7 },
             Message::Edits(edits_of_both_kinds()),
             Message::Cracks { tick: u64::MAX, origin: ChunkPos::new(0, 0, 0), cracks: cracks_apart() },
@@ -2277,7 +2382,7 @@ mod tests {
             Message::WantColumn { column: column() },
             Message::Unwant { pos: pos() },
             Message::UnwantColumn { column: column() },
-            Message::ColumnState { column: column(), state, payload: vec![0; MAX_HEIGHTS_BYTES] },
+            Message::ColumnState { column: column(), state, payload: vec![0; MAX_COLUMN_PAYLOAD_BYTES] },
             Message::ColumnState { column: column(), state, payload: Vec::new() },
             Message::ColumnRefused { column: column(), reason: Refusal::TooManyFollowed },
             Message::ColumnDigests(vec![ColumnDigest { column: column(), state }; MAX_DIGESTS]),
@@ -2287,17 +2392,140 @@ mod tests {
         ]
     }
 
+    /// As many other chunks as an outcome tells of, round the origin's.
+    fn three_others() -> ChunkVersions {
+        let mut others = ChunkVersions::NONE;
+        let told = [(ChunkPos::new(-1, 0, 0), 1), (ChunkPos::new(0, 1, 1), 2), (ChunkPos::new(1, -1, 1), u32::MAX)];
+        for (chunk, version) in told {
+            assert!(others.note(ChunkPos::new(0, 0, 0), chunk, version));
+        }
+        others
+    }
+
+    /// The other chunks of a landed outcome are told as they are, and a malformed list of them is refused.
+    #[test]
+    fn a_landed_builds_other_chunks_go_there_and_back_and_malformed_ones_are_refused() {
+        let of = ChunkPos::new(7, -3, 0);
+        let mut others = ChunkVersions::NONE;
+        assert!(others.note(of, ChunkPos::new(8, -3, 0), 4) && others.note(of, ChunkPos::new(6, -4, -1), 9));
+        assert!(others.note(of, ChunkPos::new(8, -3, 0), 3), "an older version of one held");
+        assert!(!others.note(of, of, 1), "the chunk of the build is no other");
+        assert!(!others.note(of, ChunkPos::new(9, -3, 0), 1), "two chunks away");
+        let landed = BuildOutcome::Landed { seq: 1, version: 2, others };
+        let bytes = Message::Builds(vec![landed]).encode();
+        let decoded: Vec<_> = builds_in(&bytes).expect("valid").collect();
+        assert_eq!(decoded, [landed]);
+        let told: Vec<_> = others.iter(of).collect();
+        assert_eq!(told, [(ChunkPos::new(8, -3, 0), 4), (ChunkPos::new(6, -4, -1), 9)]);
+        assert_eq!(others.version(of, ChunkPos::new(6, -4, -1)), Some(9));
+        assert_eq!(others.version(of, ChunkPos::new(7, -2, 0)), None);
+        assert!(others.note(of, ChunkPos::new(7, -2, 0), 1));
+        assert!(!others.note(of, ChunkPos::new(7, -4, 0), 1), "a fourth chunk");
+
+        // A step code and a version of each, after the tag, the count and the nine bytes of the outcome.
+        let slot = |at: usize| 11 + 5 * at;
+        let refused = |edit: &dyn Fn(&mut Vec<u8>), why: &str| {
+            let mut bad = bytes.clone();
+            edit(&mut bad);
+            assert!(builds_in(&bad).is_none(), "{why}");
+        };
+        refused(&|bad| bad[slot(0)] = 14, "the step to the build's own chunk");
+        refused(&|bad| bad[slot(0)] = 28, "a step code past the last");
+        refused(&|bad| bad[slot(1)] = bad[slot(0)], "a chunk twice");
+        refused(&|bad| bad[slot(1) + 1..slot(2)].fill(0), "a chunk with no version");
+        refused(&|bad| bad[slot(0)] = 0, "a step code of no chunk");
+        refused(&|bad| bad[6] -= 1 << OUTCOME_OTHERS_SHIFT, "fewer chunks named than told");
+        refused(&|bad| bad[6] += 1 << OUTCOME_OTHERS_SHIFT, "more chunks named than told");
+        refused(&|bad| bad.truncate(bad.len() - 1), "cut short in the last chunk");
+        refused(&|bad| bad.push(0), "a byte past the last chunk");
+    }
+
+    /// Only a landed outcome may name other chunks, though what follows is a sound one.
+    #[test]
+    fn a_count_of_other_chunks_is_refused_on_every_outcome_but_a_landed_one() {
+        for outcome in all_build_outcomes() {
+            let mut bytes = Message::Builds(vec![outcome]).encode();
+            if matches!(outcome, BuildOutcome::Landed { .. }) {
+                continue;
+            }
+            assert!(builds_in(&bytes).is_some(), "{outcome:?}");
+            bytes[6] |= 1 << OUTCOME_OTHERS_SHIFT;
+            bytes.extend_from_slice(&[13, 1, 0, 0, 0]);
+            assert!(builds_in(&bytes).is_none(), "{outcome:?} names another chunk");
+        }
+    }
+
+    #[test]
+    fn an_outcome_takes_room_only_for_the_other_chunks_it_names() {
+        let mut one = ChunkVersions::NONE;
+        assert!(one.note(ChunkPos::new(0, 0, 0), ChunkPos::new(1, 0, 0), 0x0d0e_0f10));
+        let landed = |others| BuildOutcome::Landed { seq: 0x0102_0304, version: 0x0506_0708, others };
+        let head = [24, 1, 4, 3, 2, 1];
+        let version = [8, 7, 6, 5];
+        let none = [head.as_slice(), &[OUTCOME_LANDED], &version].concat();
+        assert_eq!(Message::Builds(vec![landed(ChunkVersions::NONE)]).encode(), none);
+        let of_one = [head.as_slice(), &[0x41], &version, &[15, 0x10, 0x0f, 0x0e, 0x0d]].concat();
+        assert_eq!(Message::Builds(vec![landed(one)]).encode(), of_one);
+        let of_three =
+            [head.as_slice(), &[0xc1], &version, &[13, 1, 0, 0, 0], &[26, 2, 0, 0, 0], &[21, 0xff, 0xff, 0xff, 0xff]];
+        assert_eq!(Message::Builds(vec![landed(three_others())]).encode(), of_three.concat());
+
+        let plain = [landed(ChunkVersions::NONE), BuildOutcome::Unstored { seq: 1 }];
+        for count in 0..=MAX_BUILD_OUTCOMES {
+            let outcomes: Vec<_> = plain.into_iter().cycle().take(count).collect();
+            let bytes = Message::Builds(outcomes.clone()).encode();
+            assert_eq!(bytes.len(), 2 + 9 * count, "{count} outcomes");
+            let read = builds_in(&bytes).expect("valid");
+            assert_eq!(read.len(), count);
+            assert_eq!(read.collect::<Vec<_>>(), outcomes);
+        }
+    }
+
+    /// One encoding for each value: whatever one changed byte, or another length, makes of a message is refused or is
+    /// read as what encodes back to exactly those bytes.
+    #[test]
+    fn a_changed_builds_message_is_refused_or_is_the_one_encoding_of_what_it_reads_as() {
+        let mut one = ChunkVersions::NONE;
+        assert!(one.note(ChunkPos::new(0, 0, 0), ChunkPos::new(1, 0, 0), 1));
+        let bytes = Message::Builds(vec![
+            BuildOutcome::Landed { seq: 1, version: 2, others: three_others() },
+            BuildOutcome::Landed { seq: 2, version: 3, others: one },
+            BuildOutcome::Struck { seq: 3, stage: 1, side: 1, tick: 7 },
+            BuildOutcome::Dropped { first: 4, last: 5 },
+        ])
+        .encode();
+        let one_encoding = |bad: &[u8]| {
+            if let Some(read) = builds_in(bad) {
+                assert_eq!(Message::Builds(read.collect()).encode(), bad);
+            }
+        };
+        for at in 0..bytes.len() {
+            let mut bad = bytes.clone();
+            for byte in 0..=u8::MAX {
+                bad[at] = byte;
+                one_encoding(&bad);
+            }
+            assert!(builds_in(&bytes[..at]).is_none(), "cut to {at} bytes");
+        }
+        for byte in 0..=u8::MAX {
+            assert!(builds_in(&[bytes.as_slice(), &[byte]].concat()).is_none(), "{byte} past the end");
+        }
+    }
+
     /// One sample of every `BuildOutcome` variant, including every `Denied` reason, so the wire
     /// digest pin covers each explicit code.
     fn all_build_outcomes() -> Vec<BuildOutcome> {
         let mut outcomes = vec![
-            BuildOutcome::Landed { seq: 1, version: u32::MAX },
+            BuildOutcome::Landed { seq: 1, version: u32::MAX, others: three_others() },
+            BuildOutcome::Landed { seq: 9, version: 1, others: ChunkVersions::NONE },
             BuildOutcome::Unstored { seq: 2 },
             BuildOutcome::Dropped { first: 3, last: 5 },
             BuildOutcome::Refused { first: 6, last: u32::MAX },
+            BuildOutcome::Struck { seq: 7, stage: 2, side: 5, tick: struck_tick(u64::MAX) },
+            BuildOutcome::Felled { seq: 8, column_version: 9 },
         ];
         for (at, reason) in Denied::all().into_iter().enumerate() {
-            let seq = u32::try_from(at).expect("few reasons") + 7;
+            let seq = u32::try_from(at).expect("few reasons") + 9;
             outcomes.push(BuildOutcome::Denied { seq, reason });
         }
         outcomes
@@ -2307,10 +2535,18 @@ mod tests {
         ColumnPos::new(-3, i32::MAX)
     }
 
-    /// The most cracks a message carries, each in a chunk of its own, up to the offsets' ends.
-    fn cracks_apart() -> Vec<CrackWord> {
-        let chunks = [-128, -1, 0, 1, 2, 3, 4, 127].map(|x| ChunkPos::new(x, 0, 0));
-        chunks.map(|chunk| CrackWord { at: chunk.voxel(4095), stage: CRACK_STAGES, version: u32::MAX }).to_vec()
+    /// The most cracks a message carries, each of a chunk or a column of its own, up to the offsets'
+    /// ends.
+    fn cracks_apart() -> Vec<DamageWord> {
+        let block = |x| {
+            let at = ChunkPos::new(x, 0, 0).voxel(4095);
+            DamageWord::Block(CrackWord { at, stage: CRACK_STAGES, version: u32::MAX })
+        };
+        let plant = |z| {
+            let plant = crate::world::plants::PlantId::new(ColumnPos::new(127, z), 3);
+            DamageWord::Plant(PlantWord { plant, stage: CRACK_STAGES, side: PLANT_SIDES - 1 })
+        };
+        [-128, -1, 0, 1, 127].map(block).into_iter().chain([-128, 0, 127].map(plant)).collect()
     }
 
     /// A chunk section of two edits and a column section of two changes, each at its bounds.
@@ -2384,9 +2620,9 @@ mod tests {
             let bytes = message.encode();
             let tag = Tag::from_byte(bytes[0]).expect("a known tag");
             let body = &bytes[1..];
-            // Only a datagram carries `Edits` or `Cracks`, so no stream asks their tags how much
+            // Only a datagram carries `Builds`, `Edits` or `Cracks`, so no stream asks their tags how much
             // follows.
-            if matches!(tag, Tag::Edits | Tag::Cracks) {
+            if matches!(tag, Tag::Builds | Tag::Edits | Tag::Cracks) {
                 assert_eq!(tag.trailing_len(body), None);
                 continue;
             }
@@ -2682,7 +2918,10 @@ mod tests {
             Message::Edits(lone_edits(32)),
             Message::Digests(vec![ChunkDigest { pos: pos(), state }; MAX_DIGESTS]),
             Message::ColumnDigests(vec![ColumnDigest { column: column(), state }; MAX_DIGESTS]),
-            Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 2 }; MAX_BUILD_OUTCOMES]),
+            Message::Builds(vec![
+                BuildOutcome::Landed { seq: 1, version: 2, others: three_others() };
+                MAX_BUILD_OUTCOMES
+            ]),
         ];
         for message in fullest {
             let bytes = message.encode();
@@ -2697,7 +2936,10 @@ mod tests {
                 departures: Vec::new(),
             },
             Message::Digests(vec![ChunkDigest { pos: pos(), state }; MAX_DIGESTS + 1]),
-            Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 2 }; MAX_BUILD_OUTCOMES + 1]),
+            Message::Builds(vec![
+                BuildOutcome::Landed { seq: 1, version: 2, others: three_others() };
+                MAX_BUILD_OUTCOMES + 1
+            ]),
         ];
         for message in one_more {
             assert!(message.encode().len() > MAX_DATAGRAM_BYTES, "a datagram would carry one more: {message:?}");
@@ -2710,7 +2952,8 @@ mod tests {
         let bytes = Message::Builds(all.clone()).encode();
         assert_eq!(bytes[0], 24, "Builds tag");
         assert_eq!(usize::from(bytes[1]), all.len());
-        assert_eq!(bytes.len(), 2 + all.len() * 9);
+        // Nine bytes each, and fifteen more of the one that names three other chunks.
+        assert_eq!(bytes.len(), 2 + all.len() * 9 + 15);
         assert_eq!(builds_in(&bytes).expect("valid builds").collect::<Vec<_>>(), all);
         assert!(builds_in(&bytes[..bytes.len() - 1]).is_none(), "truncated");
         assert!(builds_in(&[bytes.as_slice(), &[0]].concat()).is_none(), "trailing byte");
@@ -2718,7 +2961,7 @@ mod tests {
 
         // Pin exact wire bytes for a landed entry, a denied entry, and a dropped span.
         let pin = Message::Builds(vec![
-            BuildOutcome::Landed { seq: 0x0102_0304, version: 0x0506_0708 },
+            BuildOutcome::Landed { seq: 0x0102_0304, version: 0x0506_0708, others: ChunkVersions::NONE },
             BuildOutcome::Denied { seq: 9, reason: Denied::Taken },
             BuildOutcome::Dropped { first: 10, last: 12 },
         ])
@@ -2731,24 +2974,25 @@ mod tests {
         assert_eq!(pin, expected);
 
         // Full datagram and malformed count pins.
-        let full = Message::Builds(vec![BuildOutcome::Unstored { seq: 1 }; MAX_BUILD_OUTCOMES]).encode();
-        assert_eq!((MAX_BUILD_OUTCOMES, full.len()), (127, 2 + 127 * 9));
+        let largest = BuildOutcome::Landed { seq: 1, version: 2, others: three_others() };
+        let full = Message::Builds(vec![largest; MAX_BUILD_OUTCOMES]).encode();
+        assert_eq!((MAX_BUILD_OUTCOMES, full.len()), (47, 2 + 47 * 24));
         assert!(full.len() <= MAX_DATAGRAM_BYTES);
         assert!(builds_in(&full).is_some());
-        let mut too_many = Message::Builds(Vec::new()).encode();
-        too_many[1] = u8::try_from(MAX_BUILD_OUTCOMES + 1).expect("fits u8");
-        assert_eq!(Tag::Builds.trailing_len(&too_many[1..]), None);
+        // One more is refused for its count, however small its outcomes are.
+        let too_many = Message::Builds(vec![BuildOutcome::Unstored { seq: 1 }; MAX_BUILD_OUTCOMES + 1]).encode();
+        assert!(too_many.len() <= MAX_DATAGRAM_BYTES);
         assert!(builds_in(&too_many).is_none());
         assert_eq!(Message::decode(&too_many), None);
-        let over_full = Message::Builds(vec![BuildOutcome::Unstored { seq: 1 }; MAX_BUILD_OUTCOMES + 1]).encode();
-        assert!(over_full.len() > MAX_DATAGRAM_BYTES);
-        assert!(builds_in(&over_full).is_none());
-        assert_eq!(Message::decode(&over_full), None);
 
-        // Every unknown outcome code (0 and 13..=255) is refused.
-        let valid_codes = OUTCOME_LANDED..=OUTCOME_DENIED_UNSEEN;
+        // Every unknown outcome code (0 and 15..=63) is refused, and so is a byte that tells of other chunks (64 and up)
+        // where none follow.
+        let valid_codes = OUTCOME_LANDED..=OUTCOME_FELLED;
         for byte in 0..=u8::MAX {
-            let value = u32::from(matches!(byte, OUTCOME_LANDED | OUTCOME_DROPPED | OUTCOME_REFUSED));
+            let value = u32::from(matches!(
+                byte,
+                OUTCOME_LANDED | OUTCOME_DROPPED | OUTCOME_REFUSED | OUTCOME_STRUCK | OUTCOME_FELLED
+            ));
             let mut raw = vec![24, 1];
             raw.extend_from_slice(&1u32.to_le_bytes());
             raw.push(byte);
@@ -2756,13 +3000,27 @@ mod tests {
             assert_eq!(builds_in(&raw).is_some(), valid_codes.contains(&byte), "outcome code {byte}");
         }
 
+        // Struck with no stage is refused, whatever its side and tick; Felled with column_version 0 is refused.
+        for bad in [0u32, 4, 32, !3] {
+            let mut raw = vec![24, 1];
+            raw.extend_from_slice(&1u32.to_le_bytes());
+            raw.push(OUTCOME_STRUCK);
+            raw.extend_from_slice(&bad.to_le_bytes());
+            assert!(builds_in(&raw).is_none(), "struck value {bad} is refused");
+        }
+        let mut zero_felled = Message::Builds(vec![BuildOutcome::Felled { seq: 1, column_version: 1 }]).encode();
+        zero_felled[7..11].fill(0);
+        assert!(builds_in(&zero_felled).is_none(), "felled column_version 0 is refused");
+
         // seq == 0 is refused.
-        let mut zero_seq = Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 1 }]).encode();
+        let mut zero_seq =
+            Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 1, others: ChunkVersions::NONE }]).encode();
         zero_seq[2..6].fill(0);
         assert!(builds_in(&zero_seq).is_none(), "seq 0 is refused");
 
         // Landed with version == 0 is refused (version 0 is reserved for untouched seed terrain).
-        let mut zero_version = Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 1 }]).encode();
+        let mut zero_version =
+            Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 1, others: ChunkVersions::NONE }]).encode();
         zero_version[7..11].fill(0);
         assert!(builds_in(&zero_version).is_none(), "landed version 0 is refused");
 
@@ -2899,8 +3157,6 @@ mod tests {
         assert!(Message::decode(&welcome(MAX_STALE_AFTER_TICKS + 1)).is_none());
     }
 
-    /// The bound is the one `told::check` holds both sides to, so a client refuses what a server must not say:
-    /// each bound it names, at the tick rate the Welcome gives.
     #[test]
     fn a_welcome_that_says_an_expiry_not_past_the_floor_interval_is_refused() {
         let welcome = |tick_hz, expiry_ticks| {
@@ -3254,6 +3510,10 @@ mod tests {
             Message::Input { seq: 1, placement: 0, tick: 1, input, hand: None, build, mode: None }.encode()
         };
         let breaking = Some(Build::Break { at: VoxelPos::new(0, 0, 0), look: Look::new([0, 0, 1]).expect("a look") });
+        let striking = Some(Build::StrikePlant {
+            plant: crate::world::plants::PlantId::new(ColumnPos::new(0, 0), 3),
+            look: Look::new([0, 0, 1]).expect("a look"),
+        });
         // The last six bytes are the look, the two before them the block, and the four before
         // those the voxel's z.
         for (what, mut bytes, from_end) in [
@@ -3261,10 +3521,18 @@ mod tests {
             ("a block without a build", input(None), 7),
             ("a look without a build", input(None), 1),
             ("a block that a break places", input(breaking), 7),
+            ("a block that a plant strike places", input(striking), 7),
         ] {
             let at = bytes.len() - from_end;
             bytes[at] = 1;
             assert_eq!(Message::decode(&bytes), None, "{what}");
+        }
+        // Cell coordinate (`at.y`, bytes `end - 16..end - 12`) must be in `0..PLANTS_PER_COLUMN`.
+        for (what, cell_bytes) in [("cell >= 4", [4, 0, 0, 4]), ("negative cell", [0xFF; 4])] {
+            let mut bad_cell = input(striking);
+            let end = bad_cell.len();
+            bad_cell[end - 16..end - 12].copy_from_slice(&cell_bytes);
+            assert_eq!(Message::decode(&bad_cell), None, "plant strike with {what}");
         }
         let mut nowhere = input(breaking);
         let end = nowhere.len();
@@ -3467,7 +3735,45 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 4_018_972_286_473_991_606, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 12_584_113_673_957_552_777, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+    }
+
+    #[test]
+    fn a_struck_outcomes_tick_is_the_latest_that_can_have_been() {
+        let (wrap, ahead, last) = (STRUCK_TICKS, STRUCK_TICKS_AHEAD, u64::MAX);
+        for (tick, newest) in [
+            (0, 0),
+            (7, 7),
+            (7, 9),
+            (9, 7),
+            // About a wrap of the bits said.
+            (wrap - 1, wrap + 2),
+            (wrap + 2, wrap - 1),
+            (5 * wrap, 5 * wrap),
+            // As far ahead as it may be, and as far back as can be told.
+            (ahead, 0),
+            (wrap + ahead, wrap),
+            (3 * wrap + ahead + 1, 4 * wrap),
+            // At the last tick there can be.
+            (last - 1, last),
+            (last, last),
+            (last, last - 1),
+            (last - ahead - 1, last - 1),
+        ] {
+            assert_eq!(struck_tick_said(struck_tick(tick), newest), Some(tick), "{tick} heard at {newest}");
+        }
+        assert_eq!(
+            struck_tick_said(struck_tick(2 * wrap + ahead + 1), 2 * wrap),
+            Some(wrap + ahead + 1),
+            "too far ahead"
+        );
+        for (tick, newest) in [(ahead + 1, 0), (wrap - 1, 0), (wrap - 1, wrap - 2 - ahead)] {
+            assert_eq!(
+                struck_tick_said(struck_tick(tick), newest),
+                None,
+                "{tick} at {newest}: none is before the first"
+            );
+        }
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a
@@ -3499,6 +3805,7 @@ mod tests {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let layout = [
             "protocol.rs",
+            "protocol/chunk_versions.rs",
             "protocol/cracks.rs",
             "protocol/edits.rs",
             "told.rs",

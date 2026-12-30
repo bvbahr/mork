@@ -3,7 +3,9 @@
 // packs stay private. It depends on no other content pack.
 import { ids } from '../packs.ts';
 import type { Block } from '../lib/blocks.ts';
+import type { BuildingsContent } from '../lib/buildings.ts';
 import { keyed } from '../lib/pack.ts';
+import { walkSlope } from '../lib/slope.ts';
 
 const test = (name: string) => `${ids.test}:${name}`;
 const block = (
@@ -19,6 +21,7 @@ const block = (
   ramp_length: 0,
   slopes_from: 'any',
   toughness,
+  finish: null,
 });
 const tough = (threshold: number, durability: number) => ({ threshold, durability });
 
@@ -49,8 +52,9 @@ const habitus = {
   } | null,
 };
 
-// The body, sight and stuck values of the base set's zombie, for the kinds a course runs with: they differ only in
-// which of routes, spacing and hearing they have. A memory of five seconds ends a course soon.
+// The girth, walk, sight and stuck values of the base set's zombie, for the kinds a course runs with: they differ only
+// in which of routes, spacing and hearing they have. They stand as high as the shambler they are drawn as, 0.32 m over
+// the base set's zombie, for the courses are laid for a body of four voxels. A memory of five seconds ends a course soon.
 const pursuer = {
   habitus: {
     ...habitus,
@@ -120,6 +124,8 @@ export default {
       door_height: 4,
       roof_wall_rise: 2,
     },
+    // Asked only where a test turns faceted ground on over this set.
+    walk_slope_sq: walkSlope(50),
   },
   'actors.json': {
     kinds: keyed(ids.test, {
@@ -215,4 +221,100 @@ export default {
     kit_slots: 4,
     spawn_kit: [test('glowstick'), test('candle'), test('flashlight')],
   },
+  'buildings.json': {
+    capacities: {
+      plans: 16,
+      storeys: 64,
+      layouts: 32,
+      looks: 32,
+      letters_per_plan: 48,
+      max_footprint: 32,
+      max_storeys: 8,
+      max_doors: 32,
+      max_variants_per_plan: 256,
+      max_placed_buildings: 4096,
+    },
+    plans: keyed(ids.test, {
+      hut: {
+        width: 8,
+        depth: 8,
+        storey_height: 6,
+        allow_mirror: true,
+        front: 'pz',
+        slab: { depth: 1, role: 'slab' },
+        foundation: { max_depth: 8, role: 'foundation' },
+        stretches: {},
+        letters: {
+          '#': { column: { bands: [{ from: 0, to: 6, role: 'outer' }] } },
+          '.': { column: { bands: [] } },
+          'w': {
+            column: {
+              bands: [
+                { from: 0, to: 2, role: 'sill' },
+                { from: 2, to: 4, role: 'window' },
+                { from: 4, to: 6, role: 'outer' },
+              ],
+            },
+          },
+          'D': {
+            door: {
+              height: 4,
+              open_toward: 'nz',
+              hinge_toward: 'px',
+              role: 'door',
+              above: [{ from: 4, to: 6, role: 'outer' }],
+            },
+          },
+        },
+        storeys: {
+          ground: {
+            rows: [
+              '########',
+              '#......#',
+              '#......w',
+              '#......w',
+              '#......#',
+              '#......#',
+              '#......#',
+              '##DD####',
+            ],
+          },
+        },
+        layouts: {
+          single: {
+            weight: 1,
+            storeys: ['ground'],
+            roof: {
+              pitched: {
+                ridge_along: 'x',
+                rise: 1,
+                run: 1,
+                overhang: 1,
+                roof_role: 'roof',
+                gable_role: 'gable',
+                eave_role: 'outer',
+                accessible: false,
+                loft_windows: {},
+              },
+            },
+          },
+        },
+        looks: {
+          timber: {
+            weight: 1,
+            blocks: {
+              outer: test('wood'),
+              sill: test('wood'),
+              slab: test('stone'),
+              foundation: test('stone'),
+              roof: test('wood'),
+              gable: test('wood'),
+              window: test('glass'),
+              door: test('wood'),
+            },
+          },
+        },
+      },
+    }),
+  } satisfies BuildingsContent,
 };

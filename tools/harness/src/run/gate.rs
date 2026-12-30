@@ -365,6 +365,7 @@ mod tests {
                         eyes: false,
                         check: false,
                         check_needs: &[],
+                        check_floors: &[],
                         on_work_timings: frames::REPORTED_ON_WORK_TIMINGS,
                         beam_exposure: false,
                     };

@@ -26,25 +26,26 @@ use mork_capi::settings::{
 #[cfg(feature = "test-inputs")]
 use mork_capi::state::CoreApi;
 use mork_capi::state::{
-    MORK_API_DIGEST, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState, MorkCore, MorkDecline,
-    MorkFootprint, MorkResult, MorkSessionState, MorkTrustVerdict, MorkView, MorkWalkOutcome, MorkWalked,
+    MORK_API_DIGEST, MORK_COLUMN_PLANTS, MORK_MAX_PITCH, MorkAim, MorkBuild, MorkChunk, MorkConfig, MorkConnState,
+    MorkCore, MorkDecline, MorkFootprint, MorkPlantInstance, MorkResult, MorkSessionState, MorkTrustVerdict, MorkView,
+    MorkWalkOutcome, MorkWalked,
 };
 use mork_capi::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming};
 use mork_capi::walk_report::{MORK_BUILDS_REPORT_BYTES, MORK_WALK_REPORT_BYTES};
 use mork_capi::{
     mork_core_actor_kinds, mork_core_actor_levels, mork_core_actor_mesh, mork_core_actor_shades, mork_core_actors_pump,
     mork_core_actors_view, mork_core_aim, mork_core_build_id, mork_core_builds_report, mork_core_cache_folder,
-    mork_core_check_digest, mork_core_check_light, mork_core_choose_view, mork_core_chunk, mork_core_connect,
-    mork_core_content, mork_core_content_footprint, mork_core_content_load, mork_core_content_release,
-    mork_core_content_seed, mork_core_crowd_stand, mork_core_crowd_stand_counts, mork_core_decline_join,
-    mork_core_decline_join_for_actors, mork_core_decline_join_for_view_distance, mork_core_disconnect,
-    mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join, mork_core_keep_view_settings,
-    mork_core_known_servers, mork_core_light_slots, mork_core_light_slots_taken, mork_core_load_settings,
-    mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input,
-    mork_core_session_begin, mork_core_session_end, mork_core_session_plan, mork_core_show_cracks, mork_core_shutdown,
-    mork_core_timing_line, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view,
-    mork_core_view_settings_fault, mork_core_walk, mork_core_walk_report, mork_core_want_chunk, mork_position_moved,
-    mork_position_to,
+    mork_core_check_digest, mork_core_check_light, mork_core_choose_view, mork_core_chunk, mork_core_column_plants,
+    mork_core_connect, mork_core_content, mork_core_content_footprint, mork_core_content_load,
+    mork_core_content_release, mork_core_content_seed, mork_core_crowd_stand, mork_core_crowd_stand_counts,
+    mork_core_decline_join, mork_core_decline_join_for_actors, mork_core_decline_join_for_view_distance,
+    mork_core_disconnect, mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join,
+    mork_core_keep_view_settings, mork_core_known_servers, mork_core_light_slots, mork_core_light_slots_taken,
+    mork_core_load_settings, mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump,
+    mork_core_send_input, mork_core_session_begin, mork_core_session_end, mork_core_session_plan,
+    mork_core_show_cracks, mork_core_shutdown, mork_core_timing_line, mork_core_timing_summary, mork_core_trust,
+    mork_core_unwant_chunk, mork_core_view, mork_core_view_settings_fault, mork_core_walk, mork_core_walk_report,
+    mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_capi::{
     mork_core_frame_begin, mork_core_frame_resident, mork_core_prediction_counts_clear, mork_core_recent_frames,
@@ -60,7 +61,7 @@ use mork_core::content::{
     SharedContent,
 };
 use mork_core::folders;
-use mork_core::identity::{self, MorkContentIdentity};
+use mork_core::identity::{BuildId, MorkContentIdentity};
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{ActorState, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode};
 use mork_core::net::MorkFailure;
@@ -98,7 +99,7 @@ const ANNOUNCED_ACTORS: u32 = 256;
 
 /// What the test content announces: what this client is, and what the stub server says.
 fn announcement() -> MorkAnnouncement {
-    MorkAnnouncement::of_this_build(shared()).with_actors(ANNOUNCED_ACTORS)
+    MorkAnnouncement::of_this_build(shared(), BuildId::UNSTAMPED).with_actors(ANNOUNCED_ACTORS)
 }
 
 /// A player of their own for a test that joins a server: a key, and the pins it is asked to
@@ -413,7 +414,8 @@ impl StubServer {
                     }
                 };
                 session.receive_hello().await.expect("a hello");
-                let announced = MorkAnnouncement::of_this_build(shared).with_actors(ANNOUNCED_ACTORS);
+                let announced =
+                    MorkAnnouncement::of_this_build(shared, BuildId::UNSTAMPED).with_actors(ANNOUNCED_ACTORS);
                 session.announce(&announced).await.expect("an announcement");
                 // Close the session on `Declined` or `Bye` so the client's close-wait completes.
                 loop {
@@ -769,6 +771,9 @@ fn session_plan(
     let unwritten = MorkFootprint { bytes: SENTINEL, alignment: SENTINEL };
     let mut out = MorkSessionPlan {
         spec: MorkSessionSpec {
+            squares: 0,
+            square_buildings: 0,
+            square_doors: 0,
             resident_chunks: 0,
             spare_slots: 0,
             actors: 0,
@@ -1222,10 +1227,12 @@ fn a_new_placement_bars_input_from_its_header_until_its_own_actor_publishes_it_a
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
-/// Sends inputs of no use until the queue to a server that does not read stays full: how many it took.
+/// Sends inputs of no use until the queue to a server that does not read stays full: how many it took. A refusal
+/// is followed by a pause, so that the thread that empties the queue into the link has its turn: refusals alone,
+/// however many, pass before it wakes on a loaded host.
 fn send_until_the_queue_stays_full(core: *mut MorkCore) -> u32 {
     let (mut sent_count, mut refused_in_a_row) = (0u32, 0u32);
-    while refused_in_a_row < 5000 {
+    while refused_in_a_row < 100 {
         assert!(sent_count < 5_000_000, "the link never backed up");
         let mut seq = 0;
         // SAFETY: the handle is live; the pointers are null or references.
@@ -1233,6 +1240,7 @@ fn send_until_the_queue_stays_full(core: *mut MorkCore) -> u32 {
             unsafe { mork_core_send_input(core, 1, 0, 0, 0, 0, 0, 0, 0, 0, null(), null(), null(), &raw mut seq) };
         if sent == MorkResult::QueueFull {
             refused_in_a_row += 1;
+            std::thread::sleep(Duration::from_millis(1)); // wall: pace
         } else {
             assert_eq!(sent, MorkResult::Ok);
             (sent_count, refused_in_a_row) = (sent_count + 1, 0);
@@ -2002,7 +2010,23 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     let _content = hold_content(core);
 
     let ahead = [0.0f32, 0.0, 1.0];
-    let untouched = MorkAim { hits: 1, hit: [7; 3], places: 1, before: [7; 3], side: [7; 3], look: [7; 3] };
+    let untouched = MorkAim {
+        hits: 1,
+        hit: [7; 3],
+        places: 1,
+        before: [7; 3],
+        side: [7; 3],
+        look: [7; 3],
+        marks: 1,
+        mark: [7; 3],
+        mark_over: 1,
+        hits_plant: 1,
+        plant_col: [7; 2],
+        plant_cell: 7,
+        mark_low: [7.0; 3],
+        mark_size: [7.0; 3],
+        mark_lean: [7.0; 2],
+    };
     let aim = |core: *mut MorkCore, direction: *const f32| {
         let mut out = untouched;
         // SAFETY: the handle is null or live; the pointers are null or references.
@@ -2052,7 +2076,8 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     for (what, build) in [
         ("a block the world has not", place(u16::MAX, 1)),
         ("air placed", place(0, 1)),
-        ("neither a break nor a placing", place(placed, 2)),
+        ("neither a break, a placing nor a plant strike", place(placed, 3)),
+        ("a plant strike past the column's cells", MorkBuild { at: [1, 4, 3], ..place(placed, 2) }),
         ("a look that is none", MorkBuild { look: [0; 3], ..place(placed, 0) }),
     ] {
         assert_eq!(send(&raw const build), (MorkResult::BadArgument, 0), "{what}");
@@ -2170,7 +2195,7 @@ fn the_build_id_crosses_whole_or_not_at_all() {
     assert_eq!(named, [1 as c_char; MORK_BUILD_ID_BYTES], "an error writes nothing");
     // SAFETY: as above.
     assert_eq!(unsafe { mork_core_build_id(named.as_mut_ptr(), MORK_BUILD_ID_BYTES) }, MorkResult::Ok);
-    assert_eq!(text_of(&named), identity::build_id_text());
+    assert_eq!(text_of(&named), BuildId::stamped(option_env!("MORK_BUILD_ID")).text());
 }
 
 #[test]
@@ -2454,7 +2479,9 @@ fn content_with(
     let read = |file: &str| -> serde_json::Value {
         serde_json::from_str(&std::fs::read_to_string(content.join(file)).expect("reads the file")).expect("JSON")
     };
-    for file in ["blocks.json", "worldgen.json", "dolls.json", "client.json", "time.json", "items.json"] {
+    for file in
+        ["blocks.json", "worldgen.json", "dolls.json", "client.json", "time.json", "items.json", "buildings.json"]
+    {
         std::fs::write(scratch.path().join(file), read(file).to_string()).expect("writes a file");
     }
     let mut assets = read("assets.json");
@@ -2884,8 +2911,16 @@ fn a_kind_whose_eye_is_off_its_dolls_fails_at_load_naming_both_heights() {
 fn doll_clip_content_is_validated_through_the_content_footprint() {
     let scratch = mork_test_support::Scratch::new("capi-doll-clips");
     let base = mork_test_support::content::compiled("base");
-    for file in ["blocks.json", "worldgen.json", "actors.json", "assets.json", "client.json", "time.json", "items.json"]
-    {
+    for file in [
+        "blocks.json",
+        "worldgen.json",
+        "actors.json",
+        "assets.json",
+        "client.json",
+        "time.json",
+        "items.json",
+        "buildings.json",
+    ] {
         std::fs::copy(base.join(file), scratch.path().join(file)).expect("copy the content");
     }
     let actors: serde_json::Value =
@@ -3516,7 +3551,8 @@ fn actors_live_in_the_content_and_session_blocks_through_the_c_api() {
     assert_eq!(unsafe { mork_core_actor_kinds(core, &raw mut kinds) }, MorkResult::Ok);
     let shared = shared();
     assert_eq!(kinds as usize, shared.actors().kinds.len());
-    let mut mesh = MorkActorMesh { vertices: null(), vertex_count: 0, indices: null(), index_count: 0, bones: 0 };
+    let mut mesh =
+        MorkActorMesh { vertices: null(), vertex_count: 0, indices: null(), index_count: 0, bones: 0, depth_first: 0 };
     // SAFETY: as above.
     assert_eq!(unsafe { mork_core_actor_mesh(core, 0, 0, &raw mut mesh) }, MorkResult::Ok);
     assert!(mesh.vertex_count > 0 && mesh.index_count.is_multiple_of(3) && mesh.bones > 0);
@@ -3712,5 +3748,61 @@ fn prediction_counts_clear_checks_handle_and_zeroes_counts() {
     let after = unsafe { &*mork_core_view(core) }.prediction.counts;
     assert_eq!(after, mork_core::predict::MorkPredictionCounts::default(), "counts must be zeroed after clear");
 
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+#[test]
+fn column_plants_checks_arguments_session_state_and_non_faceted_noop() {
+    let mut out = [MorkPlantInstance::default(); MORK_COLUMN_PLANTS];
+    let mut count = 99_u32;
+    let mut ready = 99_u8;
+    // SAFETY: null handle or null out-pointer must be rejected with BadArgument without writing.
+    unsafe {
+        assert_eq!(
+            mork_core_column_plants(null_mut(), 0, 0, out.as_mut_ptr(), &raw mut count, &raw mut ready),
+            MorkResult::BadArgument
+        );
+    }
+
+    let server = StubServer::start();
+    let process_block = Block::new();
+    let player = Player::new();
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let _content = hold_content(core);
+
+    // SAFETY: live core, valid or intentionally null out pointers; no session yet.
+    unsafe {
+        assert_eq!(
+            mork_core_column_plants(core, 0, 0, null_mut(), &raw mut count, &raw mut ready),
+            MorkResult::BadArgument
+        );
+        assert_eq!(
+            mork_core_column_plants(core, 0, 0, out.as_mut_ptr(), null_mut(), &raw mut ready),
+            MorkResult::BadArgument
+        );
+        assert_eq!(
+            mork_core_column_plants(core, 0, 0, out.as_mut_ptr(), &raw mut count, null_mut()),
+            MorkResult::BadArgument
+        );
+        assert_eq!(
+            mork_core_column_plants(core, 0, 0, out.as_mut_ptr(), &raw mut count, &raw mut ready),
+            MorkResult::BadState
+        );
+    }
+    assert_eq!((count, ready), (99, 99), "errors must not write out params");
+
+    server.join(core);
+    let session = planned_block(core, &tuning());
+    assert_eq!(begin(core, &session), MorkResult::Ok);
+
+    // SAFETY: live core with open non-faceted session and valid out-params.
+    unsafe {
+        assert_eq!(
+            mork_core_column_plants(core, 0, 0, out.as_mut_ptr(), &raw mut count, &raw mut ready),
+            MorkResult::Ok
+        );
+    }
+    assert_eq!((count, ready), (0, 1), "non-faceted world returns zero plants and ready=1");
     assert_eq!(shutdown(core), MorkResult::Ok);
 }

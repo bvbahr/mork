@@ -10,7 +10,8 @@ use quinn::{Connection, ConnectionError, Endpoint, RecvStream, SendStream, Trans
 use super::tls::{SERVER_NAME, client_config};
 use super::trust::Credential;
 use super::{Failure, MorkFailure, read_message, socket, write_message};
-use crate::protocol::{CloseCode, Decline, Message, MorkDeclineDetail, PROTOCOL_DIGEST, actors_in};
+use crate::movement::ActorState;
+use crate::protocol::{ActorsHeader, CloseCode, Decline, Message, MorkDeclineDetail, PROTOCOL_DIGEST, actors_in};
 use crate::world::ChunkPos;
 
 /// A session whose client asked for chunks and reads its control stream no more: the server's
@@ -278,6 +279,8 @@ struct Welcomed {
     bytes: Vec<u8>,
     /// The tick the server said the client joins on.
     tick: u64,
+    /// The actor the server said the player is.
+    actor: u16,
 }
 
 /// Connects to the server at `address` as `player`, on a connection with `transport`, and says
@@ -350,17 +353,128 @@ async fn welcome_on(
     player: &Credential,
     transport: TransportConfig,
 ) -> Result<Welcomed, Failure> {
-    let (connection, mut send, mut recv, endpoint) =
+    let mut announced = announce_on(endpoint, address, player, transport).await?;
+    announced.ask_to_join().await?;
+    announced.welcomed().await
+}
+
+/// A client of a load: it asks and moves as a player's does, and makes nothing of what it is sent,
+/// so that a server is measured beside clients that cost little. It is past the server's
+/// announcement and has not asked for a place, so that several may ask at once.
+pub struct Announced {
+    connection: Connection,
+    send: SendStream,
+    recv: RecvStream,
+    endpoint: Endpoint,
+    bytes: Vec<u8>,
+}
+
+/// Connects to the server at `address` as `player` and waits for its announcement.
+pub async fn announce(address: SocketAddr, player: &Credential) -> Result<Announced, Failure> {
+    announce_on(open_endpoint()?, address, player, TransportConfig::default()).await
+}
+
+async fn announce_on(
+    endpoint: Endpoint,
+    address: SocketAddr,
+    player: &Credential,
+    transport: TransportConfig,
+) -> Result<Announced, Failure> {
+    let (connection, send, mut recv, endpoint) =
         hello_on(endpoint, address, player, transport, PROTOCOL_DIGEST).await?;
     let mut bytes = Vec::new();
     let Message::Announce { .. } = read_message(&mut recv, &mut bytes).await? else {
         return Err(Failure(MorkFailure::Protocol));
     };
-    write_message(&mut send, &Message::Join, &mut bytes).await?;
-    let Message::Welcome { tick, .. } = read_message(&mut recv, &mut bytes).await? else {
-        return Err(Failure(MorkFailure::Protocol));
-    };
-    Ok(Welcomed { connection, send, recv, endpoint, bytes, tick })
+    Ok(Announced { connection, send, recv, endpoint, bytes })
+}
+
+impl Announced {
+    /// Asks for a place.
+    pub async fn ask_to_join(&mut self) -> Result<(), Failure> {
+        write_message(&mut self.send, &Message::Join, &mut self.bytes).await.map(drop)
+    }
+
+    /// The session the server admits, once `ask_to_join` asked for it: its halves, each for a
+    /// task of its own.
+    pub async fn joined(self) -> Result<Load, Failure> {
+        let welcomed = self.welcomed().await?;
+        let inputs = welcomed.connection.open_uni().await?;
+        Ok(Load {
+            joined_tick: welcomed.tick,
+            asks: Writes { stream: welcomed.send, bytes: welcomed.bytes },
+            answers: Reads { stream: welcomed.recv, bytes: Vec::new() },
+            inputs: Writes { stream: inputs, bytes: Vec::new() },
+            told: Told { connection: welcomed.connection, actor: welcomed.actor, _endpoint: welcomed.endpoint },
+        })
+    }
+
+    async fn welcomed(mut self) -> Result<Welcomed, Failure> {
+        let Message::Welcome { tick, actor, .. } = read_message(&mut self.recv, &mut self.bytes).await? else {
+            return Err(Failure(MorkFailure::Protocol));
+        };
+        let Self { connection, send, recv, endpoint, bytes } = self;
+        Ok(Welcomed { connection, send, recv, endpoint, bytes, tick, actor })
+    }
+}
+
+/// A load client's session.
+pub struct Load {
+    /// The tick the server said the client joins on.
+    pub joined_tick: u64,
+    /// The control stream, for wants.
+    pub asks: Writes,
+    /// The control stream's answers, which the server waits on unless they are read.
+    pub answers: Reads,
+    pub inputs: Writes,
+    pub told: Told,
+}
+
+/// A stream a load client writes.
+pub struct Writes {
+    stream: SendStream,
+    bytes: Vec<u8>,
+}
+
+impl Writes {
+    pub async fn send(&mut self, message: &Message) -> Result<(), Failure> {
+        write_message(&mut self.stream, message, &mut self.bytes).await.map(drop)
+    }
+}
+
+/// A stream a load client reads.
+pub struct Reads {
+    stream: RecvStream,
+    bytes: Vec<u8>,
+}
+
+impl Reads {
+    pub async fn next(&mut self) -> Result<Message, Failure> {
+        read_message(&mut self.stream, &mut self.bytes).await
+    }
+}
+
+/// The datagrams the server tells a session by; the session lasts as long as this does.
+pub struct Told {
+    connection: Connection,
+    /// The client's own actor.
+    actor: u16,
+    _endpoint: Endpoint,
+}
+
+impl Told {
+    /// The header of the next tick's `Actors` with the client's own actor as the server has it, `None` once
+    /// the connection has ended.
+    pub async fn next_actors(&self) -> Option<(ActorsHeader, ActorState)> {
+        loop {
+            let datagram = self.connection.read_datagram().await.ok()?;
+            if let Some((header, records)) = actors_in(&datagram)
+                && let Some(own) = records.actors().find(|told| told.id == self.actor)
+            {
+                return Some((header, own.state));
+            }
+        }
+    }
 }
 
 /// A welcomed session that writes its input stream as a test tells it to, bytes no client of this

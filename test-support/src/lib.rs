@@ -15,6 +15,8 @@
 //!
 //! `sources` reads the workspace's Rust sources as Rust, for the tests that hold which files a digest of source covers.
 //!
+//! `account` is where a long run's wall time went, phase by phase.
+//!
 //! `perf` is a thread's own cycle and instruction counts, for the diagnostics that ask why a stretch of work was slow.
 //!
 //! `wall` is the wall time a test may measure, and the one limit it may put on it.
@@ -22,6 +24,7 @@
 // An allocator is unsafe by its trait's contract; it only counts, and hands every call to the system's.
 #![allow(unsafe_code)]
 
+pub mod account;
 pub mod assets;
 pub mod content;
 pub mod perf;
@@ -76,6 +79,8 @@ thread_local! {
     /// The bytes this thread allocated less those it freed, so the other tests running meanwhile
     /// do not show in what one thread's stretch of code left allocated.
     static THREAD_LIVE_BYTES: Cell<i64> = const { Cell::new(0) };
+    /// The bytes this thread asked for, freed or not, so a copy made and dropped again still shows.
+    static THREAD_BYTES: Cell<u64> = const { Cell::new(0) };
     static THREAD_GROUP: Cell<u8> = const { Cell::new(UNKNOWN) };
 }
 
@@ -121,8 +126,14 @@ fn group_of_this_thread() -> usize {
         .map_or(OTHER as usize, usize::from)
 }
 
+fn count_thread_bytes(bytes: usize) {
+    let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+    let _ = THREAD_BYTES.try_with(|asked| asked.set(asked.get().saturating_add(bytes)));
+}
+
 fn count_allocation(bytes: usize) {
     mork_heap::count_allocation(bytes);
+    count_thread_bytes(bytes);
     record_allocation(signed(bytes));
 }
 
@@ -178,6 +189,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
         if !moved.is_null() {
             mork_heap::count_free(layout.size());
             mork_heap::count_allocation(new_size);
+            count_thread_bytes(new_size);
             record_allocation(signed(new_size) - signed(layout.size()));
         }
         moved
@@ -212,6 +224,11 @@ pub fn live_bytes() -> i64 {
 /// Allocations the calling thread has made since it started.
 pub fn thread_allocations() -> u64 {
     THREAD_ALLOCATIONS.with(Cell::get)
+}
+
+/// The bytes the calling thread has asked for since it started, freed or not.
+pub fn thread_allocated_bytes() -> u64 {
+    THREAD_BYTES.with(Cell::get)
 }
 
 /// The bytes the calling thread has allocated and freed again itself, net: a stretch of code on

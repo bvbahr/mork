@@ -541,6 +541,19 @@ impl Replica {
         self.beam_column_changed(pos, low, high);
     }
 
+    /// Standing plants in `pos` changed: invalidate overlapping actor body lights and beam cones
+    /// without disturbing terrain meshes or skylight (`D-DN5S2O3ILYK6OQWP`).
+    pub(super) fn light_plant_column_changed(&mut self, pos: ColumnPos) {
+        for slot in self.tables.lights.iter_mut() {
+            let Some(actor) = slot.actor else { continue };
+            let (first, last) = box_chunks(actor.body);
+            if (first.x..=last.x).contains(&pos.x) && (first.z..=last.z).contains(&pos.z) {
+                slot.due = true;
+            }
+        }
+        self.beam_plant_column_changed(pos);
+    }
+
     /// Asks for the slots due whose boxes are there to be lit, each when no job of it is under way.
     pub(super) fn light_due(&mut self) {
         if self.ending {

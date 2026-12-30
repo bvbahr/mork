@@ -12,7 +12,12 @@ use std::sync::atomic::Ordering::{Acquire, Release};
 use mork_core::content::{
     HerdSeed, HerdTable, HuntTable, MobSpawn, MorkHabitusTable, ServerConfig, ServerWorldConfig, SpawnKit,
 };
+use mork_core::world::ground::SquareMaker;
+#[cfg(any(test, feature = "test-hooks"))]
+use mork_core::world::ground::TestSquares;
+use mork_core::world::map::Map;
 use mork_core::world::perception::sight_reach;
+use mork_core::world::plants::PlantRemovalStore;
 use tokio::sync::{Notify, Semaphore};
 
 use crate::desk::Desk;
@@ -22,6 +27,7 @@ use crate::lane::Lane;
 use crate::residency::Loads;
 use crate::server::ServerOptions;
 use crate::sim::Sim;
+use crate::squares::{self, Squares};
 use crate::stages::StageLog;
 use crate::stats::Counters;
 
@@ -76,6 +82,8 @@ pub(crate) struct Shared {
     pub(crate) jobs: Jobs,
     /// The slots the sim's pool of chunks is generated in.
     pub(crate) loads: Loads,
+    /// The slots the squares' table is written in, on new ground.
+    pub(crate) square_table: Option<Squares>,
     pub(crate) stats: Counters,
     pub(crate) saves: crate::storage::writer::Exchange,
     stopping: AtomicBool,
@@ -88,8 +96,13 @@ impl Shared {
         let answers = capacity.players as usize * capacity.answers_in_flight as usize;
         // Made shared now, so that the clone of each answer allocates nothing.
         let payload = Bytes::from_owner(Box::<[u8]>::from(payload));
+        let loads = if options.worldgen.is_faceted() {
+            Loads::new_faceted(capacity.loads_in_flight as usize)
+        } else {
+            Loads::new(capacity.loads_in_flight as usize)
+        };
         Self {
-            options: *options,
+            options: options.clone(),
             lanes: (0..capacity.players).map(|_| Lane::new(capacity)).collect(),
             gates: (0..capacity.pending_joins).map(|_| Gate::new()).collect(),
             joining: Semaphore::new(capacity.pending_joins as usize),
@@ -99,7 +112,8 @@ impl Shared {
             mob_spawns: MobSpawns::new(capacity.mob_room(), spawns),
             desk: Desk::new(capacity.operator_requests as usize),
             jobs: Jobs::new(answers + capacity.loads_in_flight as usize),
-            loads: Loads::new(capacity.loads_in_flight as usize),
+            loads,
+            square_table: options.new_ground().map(|map| Squares::new(&options.content, map)),
             stats: Counters::with_stage_room(
                 StageLog::new(options.stage_ticks as usize, capacity.actors as usize)
                     .telling(options.stage_ticks as usize, capacity.players as usize),
@@ -112,7 +126,7 @@ impl Shared {
 
     /// The heap of a `Shared` made for `content` and a payload of `payload_bytes`, and the `Arc`
     /// around it.
-    fn bytes(content: &ServerConfig, payload_bytes: usize, stage_ticks: u32) -> usize {
+    fn bytes(content: &ServerConfig, new_ground: Option<&Map>, payload_bytes: usize, stage_ticks: u32) -> usize {
         let capacity = &content.capacity;
         let answers = capacity.players as usize * capacity.answers_in_flight as usize;
         2 * size_of::<usize>()
@@ -125,6 +139,8 @@ impl Shared {
             + Desk::bytes(capacity.operator_requests as usize)
             + Jobs::bytes(answers + capacity.loads_in_flight as usize)
             + Loads::bytes(capacity.loads_in_flight as usize)
+            + new_ground
+                .map_or(0, |map| Loads::ground_bytes(capacity.loads_in_flight as usize) + Squares::bytes(content, map))
             + StageLog::bytes(stage_ticks as usize, capacity.actors as usize, capacity.players as usize)
     }
 
@@ -142,6 +158,9 @@ impl Shared {
     pub(crate) fn stop(&self) {
         self.signal_stop();
         self.jobs.wake_all();
+        if let Some(table) = &self.square_table {
+            table.wake();
+        }
     }
 
     /// Resolves once the server has been asked to stop.
@@ -162,11 +181,19 @@ impl Shared {
 /// boxed payload's pointer and length, beside its reference count (bytes 1.x's `Owned`).
 const PAYLOAD_OWNER_BYTES: usize = size_of::<std::sync::atomic::AtomicUsize>() + size_of::<Box<[u8]>>();
 
+/// A store of the new ground's squares of a test's own, to survey the map by: the server holds none.
+#[cfg(any(test, feature = "test-hooks"))]
+pub(crate) fn surveyed_squares(options: &ServerOptions) -> TestSquares {
+    TestSquares::new(options.map.clone().expect("new ground has a map"), options.content.world.terrain_seed)
+}
+
 /// What the capacities allocate, before the threads that use it exist.
 pub(crate) struct Block {
     pub(crate) shared: Arc<Shared>,
     pub(crate) sim: Sim,
     pub(crate) workshops: Vec<Workshop>,
+    /// What the squares' threads make squares with, where there are any.
+    pub(crate) mapmakers: Option<squares::Makers>,
 }
 
 impl Block {
@@ -178,10 +205,12 @@ impl Block {
         let store = mork_core::world::store::ChunkStore::new(
             world.terrain_seed,
             options.worldgen,
-            options.blocks.kinds,
+            &options.blocks,
             world.max_edited_chunks as usize,
         );
-        Self::from_world(options, payload, spawns, &[], store, None).expect("new world")
+        let plant_room = crate::storage::PlantRoom::of(&options.content, options.worldgen.is_faceted());
+        let plants = PlantRemovalStore::new(plant_room.dig, plant_room.fell);
+        Self::from_world(options, payload, spawns, &[], store, plants, None).expect("new world")
     }
 
     pub(crate) fn from_world(
@@ -189,29 +218,57 @@ impl Block {
         payload: &[u8],
         spawns: &[MobSpawn],
         herd_seeds: &[HerdSeed],
-        store: mork_core::world::store::ChunkStore,
+        mut store: mork_core::world::store::ChunkStore,
+        plants: PlantRemovalStore,
         saved: Option<&crate::storage::Image>,
     ) -> std::io::Result<Self> {
         let content = &options.content;
+        if options.worldgen.is_faceted() && options.map.is_none() {
+            let why = "worldgen: faceted is set without map";
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, why));
+        }
         let shared = Arc::new(Shared::new(options, payload, spawns));
+        if let (Some(slots), Some(map)) = (&shared.square_table, &options.map) {
+            store.attach_table(slots.slots(), Arc::clone(map), crate::squares::slots_of(content));
+        }
         let navigation = Sim::nav_plan(content, &options.habitus_table, &options.hunt_table)
             .map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("navigation: {why:?}")))?;
         let reach = sight_reach(&options.day, options.sight_table.seen_from_level());
-        let mut sim = Sim::new(options, store, navigation.as_ref(), reach);
+        let mut sim = Sim::new(options, store, plants, navigation.as_ref(), reach);
+        // The first squares are made here, before any tick, with what the first of the squares' threads takes over.
+        let mut mapmakers: Option<squares::Makers> =
+            options.new_ground().map(|_| std::array::from_fn(|_| SquareMaker::new()));
+        let mut start = crate::sim::Start { maker: mapmakers.as_mut().map(|makers| &mut *makers[0]), made: 0 };
+        #[allow(
+            clippy::disallowed_methods,
+            clippy::disallowed_types,
+            reason = "the clock is read for the log line alone"
+        )]
+        let began = std::time::Instant::now();
+        sim.make_spawn_squares(&shared, &mut start);
         if let Some(image) = saved {
-            sim.restore(&shared, image)?;
+            sim.restore(&shared, image, &mut start)?;
         } else {
-            sim.spawn_content_mobs(&shared);
+            sim.spawn_content_mobs(&shared, &mut start);
             sim.seed_herds(&shared, herd_seeds);
         }
+        if options.new_ground().is_some() {
+            eprintln!(
+                "mork-server: {} squares of the map made before the first tick, in {} ms",
+                start.made,
+                began.elapsed().as_millis()
+            );
+        }
         sim.publish_herds(&shared);
-        Ok(Self { shared, sim, workshops: (0..content.world.generation_threads).map(|_| Workshop::new()).collect() })
+        let workshops = (0..content.world.generation_threads).map(|_| Workshop::new()).collect();
+        Ok(Self { shared, sim, workshops, mapmakers })
     }
 
     /// The bytes `allocate` takes from the heap for `content`, kits of `spawn_kit`'s slots, a payload of
     /// `payload_bytes` and room for `stage_ticks` ticks' stages: a function of their capacities, the payload's
     /// length and that room alone.
     /// A navigation the content cannot size has no block to count: it is 0 here, and the server refuses it.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn bytes(
         content: &ServerConfig,
         habitus: &MorkHabitusTable,
@@ -220,11 +277,15 @@ impl Block {
         spawn_kit: &SpawnKit,
         payload_bytes: usize,
         stage_ticks: u32,
+        new_ground: Option<&Map>,
     ) -> usize {
+        let has_plants = new_ground.is_some();
         let navigation = Sim::nav_plan(content, habitus, hunt).ok().flatten();
-        Shared::bytes(content, payload_bytes, stage_ticks)
-            + Sim::heap_bytes(content, spawn_kit.slots(), hunt, herd, navigation.as_ref())
+        let mapmakers = if has_plants { squares::MAKERS * SquareMaker::bytes() } else { 0 };
+        Shared::bytes(content, new_ground, payload_bytes, stage_ticks)
+            + Sim::heap_bytes(content, spawn_kit.slots(), hunt, herd, navigation.as_ref(), has_plants)
             + workshops_bytes(&content.world)
+            + mapmakers
     }
 }
 
@@ -336,6 +397,7 @@ pub(crate) fn options_of(
     ramp_cap: u8,
 ) -> ServerOptions {
     use mork_core::announcement::MorkAnnouncement;
+    use mork_core::identity::BuildId;
 
     ServerOptions {
         listen: ([127, 0, 0, 1], 0).into(),
@@ -343,12 +405,15 @@ pub(crate) fn options_of(
         blocks: shared.table(),
         toughness: shared.toughness(),
         worldgen: shared.worldgen(),
+        map: shared.map().map(Arc::new),
+        plants: shared.plants().map(Arc::new),
         habitus_table: shared.actors().habitus_table(),
         sight_table: shared.actors().sight_table(),
         hunt_table: shared.actors().hunt_table(),
         wander_table: shared.actors().wander_table(),
         hearing_table: shared.actors().hearing_table(),
         herd_table: shared.actors().herd_table(),
+        player_strike: shared.actors().player_strike(),
         game_time_at_start_ms: u64::from(shared.time().day().start_ms()),
         day: shared.time().day(),
         item_lights: shared.items().wielded_lights(),
@@ -358,7 +423,7 @@ pub(crate) fn options_of(
         link: None,
         stop_after_sessions: None,
         secret_seed: 0,
-        announcement: MorkAnnouncement::of_this_build(shared),
+        announcement: MorkAnnouncement::of_this_build(shared, BuildId::UNSTAMPED),
         // The tests that read the log are the scenarios, against a whole server.
         log: |_| {},
     }
@@ -370,8 +435,13 @@ mod tests {
     use mork_core::world::coords::CHUNK_EDGE_METRES;
     use mork_test_support::{CountingAllocator, thread_live_bytes};
 
+    use mork_core::world::map::{Map, costliest};
+
     use super::test_options as options;
     use super::*;
+    use crate::actors::PlacingRoom;
+    use crate::squares::Table;
+    use mork_core::world::store::TableSquares;
 
     #[global_allocator]
     static COUNTING: CountingAllocator = CountingAllocator;
@@ -395,13 +465,14 @@ mod tests {
             &options.spawn_kit,
             payload_bytes,
             options.stage_ticks,
+            options.new_ground(),
         )
     }
 
     #[test]
     fn room_for_stages_is_in_the_declared_bytes_and_the_block_follows_it() {
         let plain = options(|_| {});
-        let staged = ServerOptions { stage_ticks: 100, ..plain };
+        let staged = ServerOptions { stage_ticks: 100, ..plain.clone() };
         let payload = test_shared().payload().len();
         let (without, with) = (declared_by(&plain, payload), declared_by(&staged, payload));
         assert!(with > without, "the room is in the bytes");
@@ -488,6 +559,71 @@ mod tests {
         }
     }
 
+    /// Every new ground has the squares' table, its slots and what the threads make them with, one whose map has no
+    /// places too. Main's ground has none of it, nor the threads that would be started to make them,
+    /// with a map at hand or without.
+    #[test]
+    fn new_ground_has_the_squares_parts_with_places_or_without_and_main_s_ground_none() {
+        let payload = test_shared().payload().len();
+        for actors in [8, 256] {
+            let plain = options(|content| content.capacity.actors = actors);
+            let map = || costliest::Content::PLAIN.map();
+            let unused = ServerOptions { map: Some(Arc::new(map())), ..plain.clone() };
+            let mut placed = unused.clone();
+            placed.worldgen.faceted = 1;
+            let unplaced = ServerOptions { map: Some(Arc::new(Map { places: None, ..map() })), ..placed.clone() };
+            assert_eq!(declared_by(&unused, payload), declared_by(&plain, payload));
+            assert_eq!(declared_by(&unplaced, payload), declared_by(&placed, payload));
+            for options in [&plain, &unused] {
+                assert_eq!(allocated(options, &[]), declared_by(options, payload), "actors {actors}");
+            }
+            // The squares' parts by themselves, so that a part that is wrong is named.
+            let before = thread_live_bytes();
+            let ground = placed.map.as_deref().expect("a map");
+            let makers: squares::Makers = std::array::from_fn(|_| SquareMaker::new());
+            let parts = (Squares::new(&plain.content, ground), Table::new(&plain.content), makers);
+            let taken = usize::try_from(thread_live_bytes() - before).expect("making takes bytes");
+            drop(parts);
+            assert_eq!(
+                taken,
+                Squares::bytes(&plain.content, ground)
+                    + Table::bytes(&plain.content)
+                    + squares::MAKERS * SquareMaker::bytes()
+            );
+            // The room placements on new ground work in, set aside by the sim.
+            let before = thread_live_bytes();
+            let room = PlacingRoom::new();
+            let taken = usize::try_from(thread_live_bytes() - before).expect("making takes bytes");
+            drop(room);
+            assert_eq!(taken, PlacingRoom::bytes());
+            for (options, has) in [(&plain, false), (&unused, false), (&placed, true), (&unplaced, true)] {
+                let block = Block::allocate(options, test_shared().payload(), &[]);
+                assert_eq!((block.shared.square_table.is_some(), block.mapmakers.is_some()), (has, has));
+            }
+        }
+    }
+
+    /// The whole block of a server of the new ground, with everything its content turns on, so that a part that is
+    /// left out of the count is seen whichever it is.
+    #[test]
+    fn a_new_ground_block_takes_exactly_the_bytes_it_declares() {
+        let folder = mork_test_support::content::compiled("new-ground");
+        let shared = mork_core::content::SharedContent::load(&folder).expect("the new ground's shared content loads");
+        let ServerLocal { server, ramp_cap, .. } = ServerLocal::load(&folder, &shared).expect("its content loads");
+        let mut content = server.config();
+        content.world.sim_reach.horizontal_m = CHUNK_EDGE_METRES;
+        content.world.sim_reach.vertical_m = CHUNK_EDGE_METRES;
+        let options = options_of(&shared, &content, ramp_cap);
+        let payload = shared.payload();
+        let declared = declared_by(&options, payload.len());
+        let block = Block::allocate(&options, payload, &[]);
+        // Measured by what dropping it gives back: making new ground also logs a line, whose room stays taken.
+        let before = thread_live_bytes();
+        drop(block);
+        let taken = usize::try_from(before - thread_live_bytes()).expect("dropping frees bytes");
+        assert_eq!(taken, declared, "{} over", taken.wrapping_sub(declared).cast_signed());
+    }
+
     /// The kit table is a row of `kit_slots` and a wielded slot for every character the block keeps.
     #[test]
     fn the_kits_slots_change_the_declared_bytes_by_a_byte_a_character_each_and_the_block_follows_them() {
@@ -496,7 +632,7 @@ mod tests {
         let more = 2;
         let mut items = test_shared().items().clone();
         items.kit_slots += more;
-        let other = ServerOptions { spawn_kit: items.spawn_kit(), ..plain };
+        let other = ServerOptions { spawn_kit: items.spawn_kit(), ..plain.clone() };
         let more = usize::from(more);
         let payload = test_shared().payload().len();
         let (plain_bytes, other_bytes) = (declared_by(&plain, payload), declared_by(&other, payload));
@@ -535,6 +671,7 @@ mod tests {
             &herding.spawn_kit,
             h_payload.len(),
             herding.stage_ticks,
+            herding.new_ground(),
         );
         let full_after = crate::block_bytes(
             &herding_more.content,
@@ -544,7 +681,102 @@ mod tests {
             &herding_more.spawn_kit,
             h_payload.len(),
             herding_more.stage_ticks,
+            herding_more.new_ground(),
         );
         assert_eq!(full_after - full_before, 10 * 2 * size_of::<Herd>());
+    }
+
+    #[test]
+    fn plant_removal_store_sizes_the_block_only_when_faceted() {
+        use mork_core::world::plants::{PlantRemovalStore, SavedPlantRemoval};
+
+        // Non-faceted world: changing `max_felled_columns` adds 0 bytes to block and image.
+        let plain = options(|_| {});
+        let more_felled = options(|content| content.world.max_felled_columns += 128);
+        let payload = test_shared().payload();
+        assert_eq!(declared_by(&more_felled, payload.len()), declared_by(&plain, payload.len()));
+        assert_eq!(allocated(&more_felled, &[]), declared_by(&plain, payload.len()));
+        assert_eq!(
+            crate::block_bytes(
+                &more_felled.content,
+                &more_felled.habitus_table,
+                &more_felled.hunt_table,
+                &more_felled.herd_table,
+                &more_felled.spawn_kit,
+                payload.len(),
+                more_felled.stage_ticks,
+                None,
+            ),
+            crate::block_bytes(
+                &plain.content,
+                &plain.habitus_table,
+                &plain.hunt_table,
+                &plain.herd_table,
+                &plain.spawn_kit,
+                payload.len(),
+                plain.stage_ticks,
+                None,
+            )
+        );
+
+        // When faceted, `block_bytes` includes `PlantRemovalStore`, its `Image` mirror, held-column
+        // plant cache, `ReducedFaceted` plant ring and removal boxes, `TickEdits` plant edits (at
+        // the faceted edit bound), and `PlantDamage`.
+        let dig = plain.content.world.max_edited_chunks as usize;
+        let fell = plain.content.world.max_felled_columns as usize;
+        let plain_total = crate::block_bytes(
+            &plain.content,
+            &plain.habitus_table,
+            &plain.hunt_table,
+            &plain.herd_table,
+            &plain.spawn_kit,
+            payload.len(),
+            plain.stage_ticks,
+            None,
+        );
+        let ground = costliest::Content::PLAIN.map();
+        let faceted_total = crate::block_bytes(
+            &plain.content,
+            &plain.habitus_table,
+            &plain.hunt_table,
+            &plain.herd_table,
+            &plain.spawn_kit,
+            payload.len(),
+            plain.stage_ticks,
+            Some(&ground),
+        );
+        let (removals, held_plants, reduced_extra, tick_edits_extra, plant_damage, placing_room, grounds) =
+            Sim::faceted_extra_parts(&plain.content, &plain.hunt_table);
+        assert_eq!(removals, PlantRemovalStore::bytes(dig, fell));
+        assert!(held_plants > 0, "held-column plant cache is counted");
+        assert!(reduced_extra > 0, "reduced plant ring, boxes, and faceted edit bound are counted");
+        assert!(tick_edits_extra > 0, "plant edits and faceted edit bound are counted");
+        assert!(plant_damage > 0, "plant damage table is counted");
+        // The map's squares come with the new ground: the table, the slots and what the two threads make them with.
+        let slots = crate::squares::slots_of(&plain.content);
+        let squares = Squares::bytes(&plain.content, &ground)
+            + Table::bytes(&plain.content)
+            + TableSquares::bytes(slots)
+            + 2 * SquareMaker::bytes();
+        assert_eq!(
+            faceted_total - plain_total,
+            squares
+                + removals
+                + held_plants
+                + reduced_extra
+                + tick_edits_extra
+                + plant_damage
+                + placing_room
+                + grounds
+                + Loads::ground_bytes(plain.content.capacity.loads_in_flight as usize)
+                + (dig + fell) * size_of::<SavedPlantRemoval>()
+        );
+
+        // Increasing players raises the faceted edit bound by `MAX_EDIT_VOXELS` per player, not 1.
+        let more_players = options(|content| content.capacity.players += 1);
+        let (_, _, reduced_more, tick_more, ..) =
+            Sim::faceted_extra_parts(&more_players.content, &more_players.hunt_table);
+        assert!(reduced_more > reduced_extra, "faceted Reduced edit bound scales with players");
+        assert!(tick_more > tick_edits_extra, "faceted TickEdits edit bound scales with players");
     }
 }

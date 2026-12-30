@@ -433,6 +433,13 @@ impl Way {
     pub(crate) fn bounds(&self, at: [i32; 3]) -> bool {
         (0..3).all(|axis| (self.low[axis]..=self.high[axis]).contains(&at[axis]))
     }
+
+    /// Whether the inclusive voxel box `[low, high]` overlaps this way's box (empty box never overlaps).
+    pub(crate) fn overlaps(&self, low: [i32; 3], high: [i32; 3]) -> bool {
+        (0..3).all(|axis| {
+            self.low[axis] <= self.high[axis] && self.low[axis] <= high[axis] && low[axis] <= self.high[axis]
+        })
+    }
 }
 
 /// Which tier has a mob's tick: one at a time.
@@ -614,12 +621,17 @@ impl Across {
         }))
     }
 
-    /// Squared horizontal distance in metres to `other`, exact for places within half the wrapping span.
-    pub(crate) fn distance_sq(self, other: Self) -> f32 {
+    /// The metres along x and z from this place to `other`, exact as [`Across::distance_sq`] is.
+    fn to(self, other: Self) -> [f32; 2] {
         #[allow(clippy::cast_precision_loss)] // metres apart, or far past any threshold
         let per_metre = SAMPLE_UNITS_PER_METRE as f32;
         #[allow(clippy::cast_precision_loss)]
-        let [dx, dz] = [0, 1].map(|axis| other.0[axis].wrapping_sub(self.0[axis]) as f32 / per_metre);
+        [0, 1].map(|axis| other.0[axis].wrapping_sub(self.0[axis]) as f32 / per_metre)
+    }
+
+    /// Squared horizontal distance in metres to `other`, exact for places within half the wrapping span.
+    pub(crate) fn distance_sq(self, other: Self) -> f32 {
+        let [dx, dz] = self.to(other);
         dx * dx + dz * dz
     }
 
@@ -637,9 +649,13 @@ impl Across {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Sample {
     at: Across,
-    /// The tick of the sim it was taken on; `u64::MAX` where there is none.
+    /// The tick of the sim it was taken on, with [`FLOWN`] set where the hunter has been in the air since;
+    /// `u64::MAX` where there is none.
     since: u64,
 }
+
+/// No tick of the sim gets this far.
+const FLOWN: u64 = 1 << 63;
 
 const _: () = assert!(size_of::<Sample>() == 16);
 
@@ -654,6 +670,44 @@ impl Sample {
             *self = Self { at: here, since: now };
         }
         now - self.since
+    }
+
+    /// [`Sample::stood_for`] on faceted ground, asked only where the hunter stands on ground. One that has stayed on it
+    /// since the sample has got on where it is `ahead_m` from it, whichever way: along a wall too. One that has flown
+    /// since ([`Sample::flew`]) may have bounced off a face, and comes down about where it rose: it has got on only
+    /// where it is `ahead_m` further along its `wish`, a unit way or none, than the sample, or `away_m` from it any way
+    /// at all.
+    pub(crate) fn stood_on_ground(
+        &mut self,
+        position: &MorkPosition,
+        wish: [f32; 2],
+        now: u64,
+        ahead_m: f32,
+        away_m: f32,
+    ) -> u64 {
+        let here = Across::of(position);
+        let [dx, dz] = self.at.to(here);
+        let got_on = if self.since & FLOWN == 0 {
+            self.at.distance_sq(here) >= ahead_m * ahead_m
+        } else {
+            dx * wish[0] + dz * wish[1] >= ahead_m || self.at.distance_sq(here) >= away_m * away_m
+        };
+        if self.since == u64::MAX || got_on {
+            *self = Self { at: here, since: now };
+        }
+        self.stood(now)
+    }
+
+    /// Marks that the hunter has been in the air since the sample, if it has one.
+    pub(crate) fn flew(&mut self) {
+        if self.since != u64::MAX {
+            self.since |= FLOWN;
+        }
+    }
+
+    /// The ticks since the sample was taken, as of `now`: none where there is no sample.
+    pub(crate) fn stood(self, now: u64) -> u64 {
+        if self.since == u64::MAX { 0 } else { now - (self.since & !FLOWN) }
     }
 }
 

@@ -6,7 +6,8 @@
 //! The ground about each site is laid level, so that every hunter comes to the wall at its foot and none is stopped
 //! by a hill on the way there.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::BTreeSet;
+use std::sync::atomic::AtomicUsize;
 
 use mork_core::content::MorkHabitus;
 use mork_core::movement::{SKIN, duration_ticks};
@@ -15,9 +16,9 @@ use mork_core::world::coords::ChunkPos;
 use mork_core::world::perception::Verdict;
 use mork_core::world::worldgen::block_at;
 use mork_server::stages::ToldTick;
-use mork_server::{EditAsked, PerceptionState, SpawnedMob};
+use mork_server::{PerceptionState, SpawnedMob};
 
-use super::pursuit::{check_queued_burst, grid_columns};
+use super::pursuit::{check_queued_burst, grid_columns, queue_ahead};
 use super::*;
 
 pub mod downlink;
@@ -62,8 +63,6 @@ const SIGHT_WITHIN_TICKS: u64 = 4;
 /// How far before its feet along z a player builds, and every how many ticks: it lays a block and digs it in turn.
 const BUILD_AHEAD_VOXELS: i32 = 2;
 const BUILD_EVERY_TICKS: u64 = 2 * TICK_HZ as u64;
-/// The callers that queue the burst ahead, as P256's judged burst's do.
-const BURST_CALLERS: usize = 4;
 /// The layers over its column's ground a post of the burst stands in.
 const POST_VOXELS: i32 = 3;
 /// The run is judged by fifths of its ticks, and the design's floors for each.
@@ -376,31 +375,40 @@ impl<'a> Besieged<'a> {
     /// then the hunters raised between each ring and the edge of their reach.
     pub fn raise(server: &'a Server) -> Self {
         let mut crowd = Crowd::start_full_view(server, PLAYERS);
-        crowd.seat();
-        let (centres, floors) = sites(FLOOR_REACH_VOXELS);
+        crowd.seat("b256");
+        let (centres, floors) = phase("b256.sites", Kind::SetUp, || sites(FLOOR_REACH_VOXELS));
         for (site, ([x, z], floor)) in centres.iter().zip(floors).enumerate() {
             println!("besieged: site {site} at voxel {x}, {z}, its ground laid at {floor}");
         }
         let mut besieged = Self::of(crowd, centres, floors);
         // Laid before the players come, so that each is let down onto its site's.
-        for (&centre, floor) in centres.iter().zip(floors) {
-            level_site(server, centre, floor, FLOOR_REACH_VOXELS);
-        }
-        besieged.fly();
-        besieged.crowd.settle();
-        besieged.lay_rings(SITES);
+        phase("b256.level", Kind::SetUp, || {
+            for (&centre, floor) in centres.iter().zip(floors) {
+                level_site(server, centre, floor, FLOOR_REACH_VOXELS);
+            }
+        });
+        phase("b256.fly", Kind::SetUp, || {
+            besieged.fly();
+            besieged.crowd.settle();
+        });
+        phase("b256.rings", Kind::SetUp, || besieged.lay_rings(SITES));
         // As P256's, so that no light in a hand changes what a hunter sees or what a tick lights.
-        besieged.crowd.empty_hands();
-        besieged.take_aim();
-        besieged.hunt();
+        phase("b256.hands", Kind::SetUp, || besieged.crowd.empty_hands());
+        // Keeps the tick the raising began, which `raise.under_attack` counts from.
+        phase("b256.hunt", Kind::Measuring, || {
+            besieged.take_aim();
+            besieged.hunt();
+        });
         // For as long as one hunter takes over a block, so that what is judged is a siege that stands, and not hunters
         // still arriving at its walls.
-        for_ticks(server, blows().ticks, &mut besieged.crowd.players, |_, player| {
-            player.walk_once_a_tick(MoveInput::neutral());
+        phase("b256.stand", Kind::Measuring, || {
+            for_ticks(server, blows().ticks, &mut besieged.crowd.players, |_, player| {
+                player.walk_once_a_tick(MoveInput::neutral());
+            });
+            let heard = besieged.crowd.players.iter_mut().map(|player| player.view().last_server_tick).max();
+            let hunters = besieged.fresh_hunters(heard.expect("players"));
+            besieged.buried_at_start = hunters.and_then(|hunters| besieged.buried(&hunters));
         });
-        let heard = besieged.crowd.players.iter_mut().map(|player| player.view().last_server_tick).max();
-        let hunters = besieged.fresh_hunters(heard.expect("players"));
-        besieged.buried_at_start = hunters.and_then(|hunters| besieged.buried(&hunters));
         besieged
     }
 
@@ -769,7 +777,7 @@ impl<'a> Besieged<'a> {
         let voxels = self.burst(volume);
         assert_eq!(voxels.len(), volume, "the burst's volume");
         let (server, rock, placed) = (self.crowd.server, crate::support::rock(), crate::support::placed_block());
-        let window = 2 * crate::support::laying_desk_requests_per_tick() as usize / BURST_CALLERS;
+        let next = AtomicUsize::new(0);
         let before = server.stats();
         self.at_start = self.walls();
         let kind = crate::support::hunting_kind();
@@ -777,21 +785,7 @@ impl<'a> Besieged<'a> {
         let (centres, builders) = (self.centres, &mut self.builders);
         let (breached, deepest) = (&mut self.breached, &mut self.deepest);
         std::thread::scope(|scope| {
-            for caller in 0..BURST_CALLERS {
-                let voxels = &voxels;
-                scope.spawn(move || {
-                    let mut out = VecDeque::<EditAsked<'_>>::with_capacity(window);
-                    for &at in voxels.iter().skip(caller).step_by(BURST_CALLERS) {
-                        if out.len() == window {
-                            out.pop_front().expect("a full window").reply().expect("the edit is allowed");
-                        }
-                        out.push_back(server.ask_edit(at, rock));
-                    }
-                    for asked in out {
-                        asked.reply().expect("the edit is allowed");
-                    }
-                });
-            }
+            queue_ahead(scope, server, || voxels.get(next.fetch_add(1, Ordering::Relaxed)).map(|&at| (at, rock)));
             for_ticks(server, ticks, &mut self.crowd.players, |n, player| {
                 player.build_once_a_tick(|player, tick| builders[n].build(player, tick, placed));
                 if n % PLAYERS_A_SITE == 0 {

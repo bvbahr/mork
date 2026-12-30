@@ -14,6 +14,7 @@ use super::glb::Mesh;
 use super::lod::{self, Lods};
 use super::manifest::{FigureFiles, KindFiles, MobFiles};
 use super::rig::{Body, Humanoid, Idle, LoadError, positive};
+use super::table::MorkActorMesh;
 use crate::content::{ActorLodLevel, ActorPoseRate, within};
 use crate::protocol::LONGEST_DEED_CLIP_SECONDS;
 
@@ -80,6 +81,8 @@ pub struct Rigs<'a> {
     lod_from_m: &'a [f64],
     /// How often an actor far from the eye is posed (`with_far_pose`).
     far_pose: ActorPoseRate,
+    /// The most vertices of a mesh drawn depth first (`with_depth_first`).
+    depth_first_vertices: u32,
 }
 
 impl<'a> Kind<'a> {
@@ -302,6 +305,34 @@ impl Rigs<'_> {
     pub const fn with_far_pose(self, rate: ActorPoseRate) -> Self {
         Self { far_pose: rate, ..self }
     }
+
+    /// These rigs, their kinds of at most `vertices` vertices drawn depth first by their own mesh
+    /// (`ClientWorldContent::actor_depth_first_vertices`). None is until it is given.
+    #[must_use]
+    pub const fn with_depth_first(self, vertices: u32) -> Self {
+        Self { depth_first_vertices: vertices, ..self }
+    }
+
+    /// Kind `kind`'s mesh at level `level`: 0 is the kind's own, each next one derived from it. `None` for no such
+    /// kind, and past the last level.
+    #[allow(clippy::cast_possible_truncation)] // a loaded mesh's counts fit u32
+    pub fn mesh_view(&self, kind: usize, level: usize) -> Option<MorkActorMesh> {
+        let kind = self.kinds.get(kind)?;
+        let mesh = match level.checked_sub(1) {
+            None => &kind.mesh,
+            Some(derived) => kind.lods.levels.get(derived)?,
+        };
+        let vertex_count = mesh.vertices.len() as u32;
+        Some(MorkActorMesh {
+            vertices: mesh.vertices.as_ptr(),
+            vertex_count,
+            indices: mesh.indices.as_ptr(),
+            index_count: mesh.indices.len() as u32,
+            bones: kind.figure.body().bones.len() as u32,
+            // A derived mesh stands for a far actor, which covers few pixels and so has little light to save.
+            depth_first: u8::from(level == 0 && vertex_count <= self.depth_first_vertices),
+        })
+    }
 }
 
 /// The square of the length of `offset`, in f64.
@@ -322,6 +353,7 @@ impl<'a> Rigs<'a> {
             max_extents: kinds.iter().map(|kind| kind.figure.body().extents.len()).max().unwrap_or(0),
             lod_from_m,
             far_pose: EVERY_PUMP,
+            depth_first_vertices: 0,
         })
     }
 
@@ -335,6 +367,7 @@ impl<'a> Rigs<'a> {
             max_extents: kinds.iter().map(|kind| kind.figure.body().extents.len()).max().unwrap_or(0),
             lod_from_m: &[],
             far_pose: EVERY_PUMP,
+            depth_first_vertices: 0,
         }
     }
 }

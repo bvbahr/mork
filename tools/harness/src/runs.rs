@@ -84,9 +84,15 @@ impl Run {
 /// an unlit tunnel then; `glow` and `glow-unlit` of a player by night with
 /// the glowstick and without, `glow-cave` and `glow-cave-unlit` the same in a hollow under rock,
 /// `glow-cave-day` `glow-cave` by day in fog, `glow-hand` of a player that took a dimmer glowstick
-/// into its hand, `glow-beam` one that took the flashlight (`glow-beam-own` the windowed client's
-/// own, both also over coarser terrain); `darkened-terrain` and `darkened-actors` of the
-/// never-darker check failing a shader darkened on purpose; and `coarse-look-48` and
+/// into its hand, `glow-roof` of one with the glowstick on a roof of slants and `glow-slates` of one on
+/// its trim, `glow-beam` one that took the
+/// flashlight (`glow-beam-own` the windowed client's own, both also over coarser terrain);
+/// `wood-light` and `wood-light-beam` of a wood by day and by night in a flashlight, and `wood-light-lamp` of a tree
+/// and a rock beside a standing lamp by night, and `yard-light`, `yard-light-night` and `yard-light-lamp` of the ground
+/// along a house's walls by day, by night and by a glowstick, and `tunnel-lamp` of a road's tunnel by one, their light
+/// judged by the never-darker check; `darkened-terrain`, `darkened-actors`, `darkened-plants`,
+/// `darkened-plants-beam` and `darkened-plants-lamp` of that check failing a picture darkened on purpose, the last two
+/// by a flashlight and by lamps that leave the plants dark; and `coarse-look-48` and
 /// `coarse-look-32` of the terrain by day with its coarse rings from 48 and 96 m and from 32 and
 /// 64 m.
 pub const TABLE: &[Run] = &[
@@ -110,8 +116,13 @@ pub const TABLE: &[Run] = &[
     Run::measured_frames("frame-wall", &frame_run::FRAME_WALL),
     Run::measured_frames("frame-cracks-wall", &frame_run::FRAME_CRACKS_WALL),
     Run::measured_frames("frame-cracks-scattered", &frame_run::FRAME_CRACKS_SCATTERED),
+    Run::measured_frames("frame-struck-near", &frame_run::FRAME_STRUCK_NEAR),
+    Run::measured_frames("frame-struck-near-night", &frame_run::FRAME_STRUCK_NEAR_NIGHT),
+    Run::measured_frames("frame-struck-wood", &frame_run::FRAME_STRUCK_WOOD),
+    Run::measured_frames("frame-struck-wood-night", &frame_run::FRAME_STRUCK_WOOD_NIGHT),
     Run::measured_frames("horde-d256-night-lit", &frame_run::HORDE_D256_NIGHT_LIT),
     Run::measured_frames("crowd", &frame_run::CROWD),
+    Run::measured_frames("chase", &frame_run::CHASE),
     Run::measured_frames("crowd-d128", &frame_run::CROWD_D128),
     Run::measured_frames("crowd-d128-night", &frame_run::CROWD_D128_NIGHT),
     Run::measured_frames("crowd-d256", &frame_run::CROWD_D256),
@@ -120,8 +131,14 @@ pub const TABLE: &[Run] = &[
     Run::measured_frames("crowd-d256-night-near", &frame_run::CROWD_D256_NIGHT_NEAR),
     Run::measured_frames("crowd-d256-night-near-lit", &frame_run::CROWD_D256_NIGHT_NEAR_LIT),
     Run::measured_frames("crowd-d128-told", &frame_run::CROWD_D128_TOLD),
+    Run::measured_frames("new-ground-d256-night-lit", &frame_run::NEW_GROUND_D256_NIGHT_LIT),
     Run::measured_frames("crowd-d256-told-near", &frame_run::CROWD_D256_TOLD_NEAR),
     Run::measured_frames("crowd-d256-told-night-near-lit", &frame_run::CROWD_D256_TOLD_NIGHT_NEAR_LIT),
+    Run::measured_frames("town-street-night-lit", &frame_run::TOWN_STREET_NIGHT_LIT),
+    Run::measured_frames("town-street-walk", &frame_run::TOWN_STREET_WALK),
+    Run::measured_frames("town-street-walk-1080", &frame_run::TOWN_STREET_WALK_1080),
+    Run::measured_frames("border-walk", &frame_run::BORDER_WALK),
+    Run::measured_frames("join-quit", &frame_run::JOIN_QUIT),
     // Drawn evidence and checks.
     Run::frames("doll-grounded", &frame_run::DOLL_GROUNDED),
     Run::frames("pitch", &frame_run::PITCH),
@@ -138,6 +155,8 @@ pub const TABLE: &[Run] = &[
     Run::frames("glow-cave-unlit", &frame_run::GLOW_CAVE_UNLIT),
     Run::frames("glow-cave-day", &frame_run::GLOW_CAVE_DAY),
     Run::frames("glow-hand", &frame_run::GLOW_HAND),
+    Run::frames("glow-roof", &frame_run::GLOW_ROOF),
+    Run::frames("glow-slates", &frame_run::GLOW_SLATES),
     Run::frames("glow-beam", &frame_run::GLOW_BEAM),
     Run::frames("glow-beam-own", &frame_run::GLOW_BEAM_OWN),
     Run::frames("glow-beam-coarse", &frame_run::GLOW_BEAM_COARSE),
@@ -146,8 +165,18 @@ pub const TABLE: &[Run] = &[
     Run::frames("cracks-look-night", &frame_run::CRACKS_LOOK_NIGHT),
     Run::frames("coarse-look-48", &frame_run::COARSE_LOOK_48),
     Run::frames("coarse-look-32", &frame_run::COARSE_LOOK_32),
+    Run::frames("wood-light", &frame_run::WOOD_LIGHT),
+    Run::frames("wood-light-beam", &frame_run::WOOD_LIGHT_BEAM),
+    Run::frames("wood-light-lamp", &frame_run::WOOD_LIGHT_LAMP),
+    Run::frames("yard-light", &frame_run::YARD_LIGHT),
+    Run::frames("yard-light-night", &frame_run::YARD_LIGHT_NIGHT),
+    Run::frames("yard-light-lamp", &frame_run::YARD_LIGHT_LAMP),
+    Run::frames("tunnel-lamp", &frame_run::TUNNEL_LAMP),
     Run::frames("darkened-terrain", &frame_run::DARKENED_TERRAIN),
     Run::frames("darkened-actors", &frame_run::DARKENED_ACTORS),
+    Run::frames("darkened-plants", &frame_run::DARKENED_PLANTS),
+    Run::frames("darkened-plants-beam", &frame_run::DARKENED_PLANTS_BEAM),
+    Run::frames("darkened-plants-lamp", &frame_run::DARKENED_PLANTS_LAMP),
     // Other drawn measurements.
     Run::measured_frames("dig", &frame_run::DIG),
     Run::measured_visits("ui-screen", &visit_run::UI_SCREEN),

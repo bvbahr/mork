@@ -7,6 +7,8 @@ owner:
 created: 2026-12-23
 success_criteria:
   - Ground that digging leaves with nothing under or beside it does not stay hanging in the air
+awaiting: owner
+awaiting_since: 2026-12-29
 ---
 
 # slice/hanging-ground
@@ -32,8 +34,8 @@ Out:
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Hold: Deferred by the owner on 2026-12-29. It was asked for on 2026-12-23; taken up again when something in the game really digs, or when the owner says so
+
 Not started: it waits for the faceted ground. First is a sheet with pictures of what may become of a hanging piece, small and large.
 
 ## Evidence

@@ -19,7 +19,7 @@ use crate::run::guards::{
     ClientTiming, SLOWEST_UI_REFRESH_HZ, ServerTiming, client_guard, no_join_client_guard, read_json, server_guard,
     session_slots, ticks_span, visit_attempts, visit_span,
 };
-use crate::server::{DataDir, Server, ServerOptions, Sessions};
+use crate::server::{DataDir, Server, ServerOptions, Sessions, kept_address};
 use crate::window::{Assets, DisplayTarget, PlayerFolder, WindowClient, WindowOptions};
 use crate::{Done, Exit, sys};
 
@@ -48,6 +48,14 @@ const RESTART_CLICKS: &str = "key:devtools,key:F,key:devtools,key:view,key:tab,k
 const RESTART_WALKED_METRES: f64 = 2.0;
 /// The most they go on, in metres, from standing to leaving: a flyer glides on to a stop.
 const RESTART_STOPPING_METRES: f64 = 2.0;
+/// The most the rejoined player is from where they left, in metres, across and upwards: a voxel.
+const REJOIN_OFF_METRES: f64 = 0.5;
+/// The most they are below it. A character comes back walking, so one who left in flight falls until the client
+/// first shows them and asks for flight again, the further the slower the host. The script's flight ends at a step
+/// 26 m out, over ground 2 m below the height it sets out at.
+const REJOIN_FALL_METRES: f64 = 2.0;
+/// The height of that ground, on the base set's seed: nobody is put below it, however high they left.
+const REJOIN_FLOOR_METRES: f64 = -16.5;
 /// The restart's joins of the server: the first, and the rejoin's leave and join.
 const RESTART_WAITS: u32 = 3;
 const CHANGED_CLICKS: &str = "quit";
@@ -288,10 +296,7 @@ fn check_rejoin(log: &str, slots: u64) -> Result<(), String> {
     if walked < RESTART_WALKED_METRES {
         return Err(format!("the player walked {walked:.2} m from {started:?} before rejoining at {left:?}"));
     }
-    // A voxel is half a metre.
-    if left.iter().zip(&placed).any(|(left, placed)| (left - placed).abs() > 0.5) {
-        return Err(format!("the player left at {left:?} and was placed at {placed:?}"));
-    }
+    check_placed(left, placed)?;
     let count = |text: &str, prefix: &str| text.lines().filter(|line| line.starts_with(prefix)).count();
     if count(before, "movement: mode fly") != 1 || count(after, "movement: mode fly") != 1 {
         return Err("the player did not fly before the rejoin and again after it".into());
@@ -305,6 +310,17 @@ fn check_rejoin(log: &str, slots: u64) -> Result<(), String> {
         {
             return Err(format!("the rejoin's time to {mark} is not marked apart from the join's"));
         }
+    }
+    Ok(())
+}
+
+/// Whether the rejoin put the player where they left, or below it by no more than they can have fallen since.
+fn check_placed(left: [f64; 3], placed: [f64; 3]) -> Result<(), String> {
+    let across = [0, 2].iter().any(|&axis| (placed[axis] - left[axis]).abs() > REJOIN_OFF_METRES);
+    let rose = placed[1] - left[1] > REJOIN_OFF_METRES;
+    let fell = left[1] - placed[1] > REJOIN_FALL_METRES || placed[1] < REJOIN_FLOOR_METRES;
+    if across || rose || fell {
+        return Err(format!("the player left at {left:?} and was placed at {placed:?}"));
     }
     Ok(())
 }
@@ -540,7 +556,7 @@ impl Context<'_> {
     /// the keyboard alone, switches flight and then noclip on and off, and closes it. Returns `(address,
     /// trusting_player)` for the changed-key phases.
     fn phase_trusted(&mut self) -> Result<(String, PathBuf), Exit> {
-        let server = self.serve("trusted", 5, "127.0.0.1:0", &self.base, self.guards.trusted_server)?;
+        let server = self.serve("trusted", 5, &kept_address()?, &self.base, self.guards.trusted_server)?;
         let address = server.address().to_owned();
         let shot_path = self.layout.run_dir.join("window-ui-trusted.png");
         let shot_arg = shot_path.to_string_lossy().into_owned();
@@ -1078,6 +1094,22 @@ fn run_supervised(out: &mut dyn Write) -> Done {
 mod tests {
     use super::*;
     use crate::run::guards::GUARD_MARGIN;
+
+    #[test]
+    fn a_rejoined_player_may_have_fallen_a_little_and_nothing_else() {
+        let left = [0.25, -15.22, 25.7];
+        let at = |x: f64, y: f64, z: f64| check_placed(left, [x, y, z]);
+        assert_eq!(at(0.25, -15.22, 25.7), Ok(()));
+        assert_eq!(at(0.25, -15.97, 25.7), Ok(()), "fell while the client was not yet showing the world");
+        assert_eq!(at(0.25, -16.5, 25.7), Ok(()), "landed");
+        assert_eq!(at(0.75, -15.22, 25.2), Ok(()), "a voxel off");
+        assert!(at(0.85, -15.22, 25.7).is_err(), "to the side");
+        assert!(at(0.25, -15.22, 26.3).is_err(), "further on");
+        assert!(at(0.25, -14.62, 25.7).is_err(), "up");
+        assert!(at(0.25, -16.6, 25.7).is_err(), "under the ground");
+        let high = [0.25, -12.0, 25.7];
+        assert!(check_placed(high, [0.25, -14.1, 25.7]).is_err(), "further down than the fall");
+    }
 
     #[test]
     fn guards_derive_every_client_and_server_deadline_with_one_margin() {

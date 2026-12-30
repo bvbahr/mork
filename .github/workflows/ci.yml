@@ -30,10 +30,10 @@ env:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    # The cold bound binds: 1.5× a ~25 min cold run, rounded up — cold run 51950092285 of
-    # 2026-12-26 used 19.4 min before the scenarios, which take 5.3 min warm on main (run
-    # 51942068460).
-    timeout-minutes: 38
+    # The bound on any run binds: 1.5× the 26.7 min of run 52597480895 (2026-12-29), rounded up. Its
+    # Rust cache was of older code, so it built the workspace, on a runner that took 1.6× as long as
+    # others over each step of the check.
+    timeout-minutes: 41
     # Reading main's runs and their kept test times takes actions: read (scripts/suite-times.sh).
     permissions:
       contents: read
@@ -61,6 +61,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> ${{ env.CARGO_TARGET_RELATIVE }}"
+          # Named for the check's own folder for the client's library, as a full hit on an older cache,
+          # which lacks it, would save nothing and leave it cold in every run
+          key: client-library
       # Making the actor fixtures fetches and prepares skelly and skelly-assets, about four minutes on a
       # runner, so a set is cached under the key scripts/fixtures.sh keeps one on, which reads the
       # content it compiles and the release pin, not the unpacked assets, which the test step makes.
@@ -178,9 +181,10 @@ jobs:
 
   windows:
     runs-on: ubuntu-24.04
-    # The warm bound binds: 2× 4m22s with the core tests and content (48988989370), plus
-    # a minute of margin. Before those additions a cold run took 3.1 min.
-    timeout-minutes: 10
+    # The cold bound binds: 1.5× the 11m24s of a run without a cache (52545125900, 2026-12-29).
+    # The slowest warm run so far took 7m46s (52389206428); one with a cache of older
+    # dependencies was killed at the former 10 min (52539425232).
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
@@ -218,9 +222,9 @@ jobs:
         shell: bash
         run: |
           export MORK_OUT="$GITHUB_WORKSPACE"
-          ./core-test.exe worldgen_is_pinned_across_builds the_step_is_pinned_across_builds folders::tests:: | tee tests.log
+          ./core-test.exe worldgen_is_pinned_across_builds the_map_is_pinned_across_builds the_ground_is_pinned_across_builds the_step_is_pinned_across_builds the_facet_step_is_pinned_across_builds folders::tests:: | tee tests.log
           # libtest succeeds when a filter matches nothing.
-          for test in worldgen_is_pinned_across_builds the_step_is_pinned_across_builds the_player_folder_is_under_appdata the_cache_folder_is_under_localappdata; do
+          for test in worldgen_is_pinned_across_builds the_map_is_pinned_across_builds the_ground_is_pinned_across_builds the_step_is_pinned_across_builds the_facet_step_is_pinned_across_builds the_player_folder_is_under_appdata the_cache_folder_is_under_localappdata; do
             grep -F "::$test ... ok" tests.log
           done
       - name: Headless visit over Quinn with non-ASCII APPDATA

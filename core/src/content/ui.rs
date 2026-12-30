@@ -154,8 +154,8 @@ pub const MORK_CROSSHAIR_GLYPH_BYTES: usize = 16;
 
 /// The mark at the middle of the screen, where the player's eyes aim, while the player plays:
 /// whether it is drawn, the text it is drawn as in the client's font, with no backing, its
-/// colour while a block is in reach and while none is, and the mark on that block, which is drawn
-/// only with the crosshair.
+/// colour while a block is in reach and while none is, and the marks on that block and on a tree or rock,
+/// which are drawn only with the crosshair.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct CrosshairContent {
@@ -164,6 +164,7 @@ pub struct CrosshairContent {
     pub aimed: [u8; 3],
     pub unaimed: [u8; 3],
     pub block_mark: BlockMarkContent,
+    pub plant_mark: PlantMarkContent,
 }
 
 /// The widest outline of the mark on a block: wider, a block at arm's length is all outline.
@@ -194,6 +195,22 @@ impl BlockMarkContent {
     }
 }
 
+/// The mark in the world on the tree or rock the player's eyes aim at: whether it is drawn, and the line about
+/// its outline, lit as the world is, and how many pixels of the world's picture it is wide.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PlantMarkContent {
+    pub shown: bool,
+    pub line_colour: [u8; 3],
+    pub line_px: u32,
+}
+
+impl PlantMarkContent {
+    fn validate(self) -> Result<(), String> {
+        within("line_px", self.line_px, MAX_BLOCK_OUTLINE_PX)
+    }
+}
+
 impl CrosshairContent {
     fn validate(&self) -> Result<(), String> {
         // A crosshair that is not drawn says so by `shown`, never by a glyph that draws nothing.
@@ -205,7 +222,8 @@ impl CrosshairContent {
                 self.glyph
             ));
         }
-        self.block_mark.validate().map_err(|why| format!("block_mark.{why}"))
+        self.block_mark.validate().map_err(|why| format!("block_mark.{why}"))?;
+        self.plant_mark.validate().map_err(|why| format!("plant_mark.{why}"))
     }
 }
 
@@ -478,6 +496,24 @@ mod tests {
         assert!(mark(&["width"], 1.into()).is_err(), "a field nobody reads is a mistake");
         let without = changed(|values| {
             values["look"]["crosshair"].as_object_mut().expect("the crosshair").remove("block_mark");
+        });
+        assert!(without.is_err(), "a mark left out is not a default");
+    }
+
+    #[test]
+    fn the_mark_on_a_plant_has_a_line_of_a_width_that_draws() {
+        let mark = |field: &str, value: serde_json::Value| {
+            changed(|values| values["look"]["crosshair"]["plant_mark"][field] = value)
+        };
+        assert!(mark("line_px", MAX_BLOCK_OUTLINE_PX.into()).is_ok());
+        for wrong in [0, MAX_BLOCK_OUTLINE_PX + 1] {
+            let why = format!("look.crosshair.plant_mark.line_px {wrong} is outside 1..=16");
+            assert_eq!(mark("line_px", wrong.into()), Err(why));
+        }
+        assert!(mark("shown", false.into()).is_ok_and(|ui| !ui.look.crosshair.plant_mark.shown));
+        assert!(mark("width", 1.into()).is_err(), "a field nobody reads is a mistake");
+        let without = changed(|values| {
+            values["look"]["crosshair"].as_object_mut().expect("the crosshair").remove("plant_mark");
         });
         assert!(without.is_err(), "a mark left out is not a default");
     }

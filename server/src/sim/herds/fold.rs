@@ -200,9 +200,8 @@ impl Sim {
             if dist_sq_within_m(&candidate.pos, &own_place, limits.join_radius_m).is_some() {
                 {
                     let herds = self.herds.as_mut().expect("herds present");
-                    let row = &mut herds.rows[idx];
-                    row.folded += 1;
-                    row.reset_unfold();
+                    herds.rows[idx].folded += 1;
+                    herds.reset_unfold(idx);
                     herds.folds.own += 1;
                 }
                 self.despawn_mob_checked(candidate.handle, old_live_after).expect("folding mob despawns");
@@ -224,9 +223,8 @@ impl Sim {
             // `target_idx`.
             {
                 let herds = self.herds.as_mut().expect("herds present");
-                let target = &mut herds.rows[target_idx];
-                target.folded += 1;
-                target.reset_unfold();
+                herds.rows[target_idx].folded += 1;
+                herds.reset_unfold(target_idx);
                 herds.folds.near += 1;
             }
             self.despawn_and_update_ledger(candidate.handle, own_idx, old_live_after, own_empties, ledger);

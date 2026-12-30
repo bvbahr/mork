@@ -28,6 +28,11 @@ bool measure_frame_begin(Measure *measure, MorkCore *core, uint64_t now_ns)
     if (measure->stage != MEASURE_OPENING) {
         return false;
     }
+    measure->pre_window_cone = (MorkText){};
+    MorkText cone = {};
+    if (mork_core_timing_line(core, (uint32_t)MorkTiming_ConeJob, &cone) == MorkResult_Ok) {
+        measure->pre_window_cone = cone;
+    }
     if (mork_core_timings_clear(core) != MorkResult_Ok) {
         fprintf(stderr, "the core gave an error when asked to clear its timings\n");
     }
@@ -123,4 +128,18 @@ bool measure_frame_end(Measure *measure, bool at_viewpoint, const MorkView *view
         measure->open_chunks = world->view_distance_chunks;
     }
     return false;
+}
+
+void measure_report_pre_window(const Measure *measure, MorkCore *core)
+{
+    if (measure->pre_window_cone.chars[0] == '\0') {
+        return;
+    }
+    MorkText in_window = {};
+    if (mork_core_timing_line(core, (uint32_t)MorkTiming_ConeJob, &in_window) == MorkResult_Ok
+        && in_window.chars[0] != '\0') {
+        return;
+    }
+    printf("%s\n", measure->pre_window_cone.chars);
+    fflush(stdout);
 }

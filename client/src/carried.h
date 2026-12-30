@@ -31,7 +31,8 @@ typedef struct CarriedUniforms {
     /* Each listed light's grid's lowest corner, in voxels from the camera's chunk's lowest corner,
        and its slot. */
     int32_t at[MORK_LIGHT_SLOTS][4];
-    /* Each listed light's colour, sRGB, of full value. */
+    /* Each listed light's colour, sRGB, of full value, and the most a lit voxel's level comes to with the
+       voxels it is from the centre one, counted along the axes: no voxel is lit past that less its way. */
     float colour[MORK_LIGHT_SLOTS][4];
     /* Each listed light's reach: the middle of its grid's centre voxel, in voxels from the camera's
        chunk's lowest corner, and the most voxels any lit one is from the centre voxel, counted along
@@ -63,7 +64,9 @@ typedef struct CarriedUniforms {
    another's where it is brighter in that channel. Every colour has a full channel, so the hue never
    darkens the brightest level: the picture takes the sources' brightest light channel by channel. The
    listed lights come by colour, so a shader gathers a run of one colour once, at the run's brightest
-   level: brightness rises with the level, so that is what gathering each light gives. */
+   level: brightness rises with the level, so that is what gathering each light gives. `carried_shows` says
+   whether a source of at most `level` can add to what `tint` holds, in any channel: one that cannot need
+   not be read. */
 #define CARRIED_GLSL                                                                                                   \
     "const int CARRIED_BLOCKS = " CARRIED_VALUE(MORK_POOLED_SIDE_1) ";\n"                                              \
     "const uint CARRIED_WORDS = " CARRIED_VALUE(MORK_CARRIED_LIGHT_BYTES) "u / 4u;\n"                                             \
@@ -78,7 +81,7 @@ typedef struct CarriedUniforms {
     "uniform vec4 carried_colour[" CARRIED_VALUE(MORK_LIGHT_SLOTS) "];\n"                                              \
     "uniform vec4 carried_reach[" CARRIED_VALUE(MORK_LIGHT_SLOTS) "];\n"                                              \
     "uint carried_block(int light, ivec3 block) {\n"                                                                   \
-    "  if (any(lessThan(block, ivec3(0))) || any(greaterThanEqual(block, ivec3(CARRIED_BLOCKS)))) {\n"                 \
+    "  if (any(greaterThanEqual(uvec3(block), uvec3(CARRIED_BLOCKS)))) {\n"                                            \
     "    return 0u;\n"                                                                                                 \
     "  }\n"                                                                                                            \
     "  uint at = uint(block.x + CARRIED_BLOCKS * (block.z + CARRIED_BLOCKS * block.y));\n"                             \
@@ -99,9 +102,15 @@ typedef struct CarriedUniforms {
     "  uint word = carried[uint(carried_at[light].w) * CARRIED_WORDS + (at >> 2)];\n"                                  \
     "  return float(word >> (8u * (at & 3u)) & 255u);\n"                                                               \
     "}\n"                                                                                                              \
+    "float encoded_light(vec4 curve, float level) {\n"                                                                 \
+    "  return pow(brightness(curve, level), 1.0 / GAMMA);\n"                                                           \
+    "}\n"                                                                                                              \
+    "bool carried_shows(vec3 tint, vec4 curve, float level, vec3 colour) {\n"                                          \
+    "  return any(greaterThan(colour * encoded_light(curve, level), tint));\n"                                         \
+    "}\n"                                                                                                              \
     "void carried_tint(inout vec3 tint, inout float most, vec4 curve, float level, vec3 colour) {\n"                   \
     "  if (level > 0.0) {\n"                                                                                           \
-    "    float encoded = pow(brightness(curve, level), 1.0 / GAMMA);\n"                                                \
+    "    float encoded = encoded_light(curve, level);\n"                                                               \
     "    tint = max(tint, colour * encoded);\n"                                                                        \
     "    most = max(most, encoded);\n"                                                                                 \
     "  }\n"                                                                                                            \
@@ -113,11 +122,12 @@ typedef struct CarriedLights {
     sg_view grids_view;
     /* Each slot as last uploaded: the live ones, and their corners, colours and reach (`carried_reach`):
        the box of the grid's lit voxels from its corner, low then past high, and the most voxels a lit
-       one is from the grid's centre along the axes, -1 when none is lit. */
+       one is from the grid's centre along the axes, -1 when none is lit, then the most a lit one's level
+       and that way come to together. */
     uint64_t live;
     int32_t corners[MORK_LIGHT_SLOTS][3];
     float colours[MORK_LIGHT_SLOTS][3];
-    int32_t reach[MORK_LIGHT_SLOTS][7];
+    int32_t reach[MORK_LIGHT_SLOTS][8];
 } CarriedLights;
 
 /* Makes room on the GPU for every slot's light. False, after saying why on stderr, when the GPU
@@ -136,7 +146,7 @@ bool carried_upload(CarriedLights *lights, BeamLights *beams, MorkCore *core);
 const char *carried_shader(char *out, size_t capacity, const char *before, const char *after);
 
 /* A grid's reach, as CarriedLights keeps it, from its light's bytes and its lowest corner. */
-void carried_reach(const uint8_t *bytes, const int32_t corner[3], int32_t reach[7]);
+void carried_reach(const uint8_t *bytes, const int32_t corner[3], int32_t reach[8]);
 
 /* The lights whose grid `camera` may see in a picture `aspect` times as wide as it is tall. */
 CarriedUniforms carried_seen(const CarriedLights *lights, const Camera *camera, float aspect);

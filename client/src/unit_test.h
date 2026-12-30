@@ -24,6 +24,10 @@ void figures_checks(void);
 void mouse_checks(void);
 /* The walk's inputs through a placement the server changes, and a rejoin (walk_test.c). */
 void walk_checks(void);
+/* The lines of a shuttling walk's stretches: which frames count where (stretches_test.c). */
+void stretches_checks(void);
+/* Which frames a square was made or left in, and the borders crossed (squares_watch_test.c). */
+void squares_watch_checks(void);
 /* The aim after a turn, and the build a click makes at what it was shown (dig_test.c). */
 void dig_checks(void);
 /* The bind a key that pairs a press with a hold fires, by how long it stays down (press_hold_test.c). */
@@ -56,6 +60,9 @@ void gpu_errors_checks(void);
 void visit_checks(void);
 /* The cracks' lines: kept stage to stage, across every face, meeting at a block's edges (crack_pattern_test.c). */
 void crack_pattern_checks(void);
+/* Faceted-ground plants: procedural mesh skirts, cold-column retry, LOD hysteresis and damage/aim shading
+   (plants_scene_test.c). */
+void plants_scene_checks(void);
 /* The bytes the made-up ledger of visit_test.c has frozen, less those it has been told are freed. */
 uint64_t unit_test_frozen_bytes(void);
 

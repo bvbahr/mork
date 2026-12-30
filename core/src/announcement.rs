@@ -4,7 +4,7 @@
 //! that comparison, so one function judges both.
 
 use crate::content::{ExtentContent, MAX_SERVER_ACTORS, MAX_SUBSCRIPTIONS, SharedContent};
-use crate::identity::{BUILD_ID, MORK_BUILD_ID_BYTES, MorkContentIdentity};
+use crate::identity::{BuildId, MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::protocol::{Decline, MorkDeclineDetail, PROTOCOL_DIGEST};
 use crate::world::worldgen::WORLDGEN_VERSION;
 
@@ -14,8 +14,9 @@ use crate::world::worldgen::WORLDGEN_VERSION;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MorkAnnouncement {
-    /// The announcing build's stamp name (`identity::BUILD_ID`): its commit, marked when the tree
-    /// differed from it, NUL-padded; informational, never compared.
+    /// The announcing build's stamp name (`identity::BuildId`): its commit, marked when the tree
+    /// differed from it, NUL-padded; informational, never compared. Empty for a client's own record,
+    /// which announces nothing.
     pub build_id: [u8; MORK_BUILD_ID_BYTES],
     pub worldgen_version: u32,
     /// Which protocol the build speaks (`protocol::PROTOCOL_DIGEST`); after the `u32`, so that it
@@ -58,11 +59,11 @@ fn padded_text(field: &[u8]) -> Option<&str> {
 }
 
 impl MorkAnnouncement {
-    /// What this build announces with `shared` content, of no actor slots and no view distance: a server says its own
-    /// (`with_actors`, `with_view_distance`).
-    pub fn of_this_build(shared: &SharedContent) -> Self {
+    /// What the server of `build` announces with `shared` content, of no actor slots and no view distance: a server
+    /// says its own (`with_actors`, `with_view_distance`).
+    pub fn of_this_build(shared: &SharedContent, build: BuildId) -> Self {
         Self {
-            build_id: BUILD_ID,
+            build_id: build.field(),
             worldgen_version: WORLDGEN_VERSION,
             protocol_digest: PROTOCOL_DIGEST,
             content: MorkContentIdentity::of(shared),
@@ -89,13 +90,13 @@ impl MorkAnnouncement {
         Self { actors, ..self }
     }
 
-    /// What a client of this core is, to hold a server against: the protocol digest, the worldgen
-    /// version and the build are the code's, so that no caller can speak for the core. The content is
-    /// not judged: the client takes the server's.
+    /// What a client of this core is, to hold a server against: the protocol digest and the worldgen
+    /// version are the code's, so that no caller can speak for the core. The content is not judged:
+    /// the client takes the server's. Nor is the build, so it carries none.
     #[must_use]
     pub fn of_this_core() -> Self {
         Self {
-            build_id: BUILD_ID,
+            build_id: [0; MORK_BUILD_ID_BYTES],
             worldgen_version: WORLDGEN_VERSION,
             protocol_digest: PROTOCOL_DIGEST,
             content: MorkContentIdentity::default(),
@@ -123,7 +124,7 @@ impl MorkAnnouncement {
 
     /// Why a client that holds `self` cannot play on a server that announces `server`, with what
     /// differed: the first that applies, in the order a peer can still be understood: what the
-    /// wire means, then what the terrain is. Neither the build id (`identity::BUILD_ID`) nor the
+    /// wire means, then what the terrain is. Neither the build id (`identity::BuildId`) nor the
     /// content is compared: the client takes the server's content.
     pub fn disagreement(&self, server: &Self) -> Option<(Decline, MorkDeclineDetail)> {
         let client = self;
@@ -160,7 +161,7 @@ mod tests {
     use crate::world::coords::WORLD_HEIGHT_METRES;
 
     fn base() -> MorkAnnouncement {
-        MorkAnnouncement::of_this_build(&crate::content::tests_support::base_shared())
+        MorkAnnouncement::of_this_build(&crate::content::tests_support::base_shared(), BuildId::UNSTAMPED)
     }
 
     #[test]

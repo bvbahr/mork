@@ -33,7 +33,7 @@ constexpr int GPU_TIMER_RING = 4;
 void gpu_timer_init(void);
 void gpu_timer_shutdown(void);
 
-/* The parts of a frame the timer tells apart. The frame starts just after a pass that only clears
+/* The parts of a frame the timer tells apart, some of them inside another. The frame starts just after a pass that only clears
    the screen and ends with its last pass: a driver waits for the screen in the first call that
    draws to it, and a stamp taken before that wait would count the GPU's idling through it. All of
    the frame's GPU work, its uploads included, comes after that clear, so the frame holds all of
@@ -43,6 +43,13 @@ typedef enum {
     GPU_SPAN_UPLOAD,
     GPU_SPAN_ACTORS,
     GPU_SPAN_TERRAIN,
+    GPU_SPAN_PLANTS,
+    /* What stands in the world and doesn't move: the plants' span and the terrain's, and whatever is
+       drawn between them. Its p99 is a figure of its own, which theirs don't add up to. */
+    GPU_SPAN_LAND,
+    /* What turns the world's picture into the window's: the UI's upload, the world drawn into the
+       window, and the UI over it. */
+    GPU_SPAN_WINDOW,
     GPU_SPANS
 } GpuSpan;
 

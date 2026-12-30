@@ -32,7 +32,7 @@ Out:
 - After each step the readers not yet moved go on with the old store (the design's table in section 8).
 
 ## Next
-All steps are built, reviewed and checked, and the branch is in task/building-plans at 61dad0938. Then what is left under Harvest, and the unit closes with the new ground's merge to main. Placement that allocates in play is B-TWSXOT5KOSO4GAW2, owed before main.
+All steps are built, reviewed and checked, and the branch is in task/building-plans at 61dad0938. Then what is left under Harvest, and the unit closes with the new ground's merge to main. Placement allocates nothing in play since task/placing-room (8d5afd1b4, once B-TWSXOT5KOSO4GAW2).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

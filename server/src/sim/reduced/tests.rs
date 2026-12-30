@@ -5,6 +5,7 @@ use mork_core::movement::{ActorState, Ladders, MoveInput, Solids, step};
 use mork_core::world::VoxelPos;
 use mork_core::world::block::{AIR, MorkBlockId, MorkBlockTable};
 use mork_core::world::coords::{MAX_Y, MIN_Y, VOXEL_METRES};
+use mork_core::world::map::square_of_voxel;
 use mork_core::world::store::ChunkStore;
 use mork_core::world::voxel::Voxel;
 use mork_core::world::worldgen::block_at;
@@ -498,4 +499,104 @@ fn ticks_of_falls_far_from_every_player_allocate_nothing() {
     assert!(falling > 20, "ticks with a fall: {falling}");
     assert!(state(&arena, far).grounded && state(&arena, edited).grounded);
     assert!(arena.stats().reduced_reads > 0);
+}
+
+#[test]
+fn faceted_far_mob_falls_and_walks_on_the_table_s_square() {
+    use mork_core::actors::position::MorkPosition;
+    use mork_core::content::{ServerLocal, SharedContent};
+    use mork_core::movement::facets::{self, Limit, Reach};
+
+    let folder = mork_test_support::content::compiled("new-ground");
+    let shared_content = SharedContent::load(&folder).expect("new-ground loads");
+    let ServerLocal { server, ramp_cap, .. } = ServerLocal::load(&folder, &shared_content).expect("server config");
+    let mut cfg = server.config();
+    cfg.capacity.players = 2;
+    cfg.capacity.actors = 8;
+    cfg.capacity.characters = 4;
+    cfg.world.max_edited_chunks = 8;
+    cfg.world.generation_threads = 1;
+    cfg.world.sim_reach.horizontal_m = 16;
+    cfg.world.sim_reach.vertical_m = 16;
+    cfg.world.load_ticks = 1;
+    let options = crate::block::options_of(&shared_content, &cfg, ramp_cap);
+    let block = crate::block::Block::allocate(&options, &[], &[]);
+    let mut arena = Arena::on(&options, block);
+
+    // Spawn a mob at spawn, then relocate it far from the players, where nobody has asked for a square.
+    let zombie_kind = shared_content.actors().kind_number("mork.bestiary:zombie_1").expect("zombie_1");
+    let spawned = arena
+        .sim
+        .spawn_mob(&arena.shared, zombie_kind, cfg.players.spawn_x, cfg.players.spawn_z, 0.0)
+        .expect("spawns zombie");
+    let mob = spawned.handle;
+
+    // Mid-air.
+    let cold_x = 3 * 512 + 64;
+    let cold_z = 3 * 512 + 64;
+    let cold_pos = MorkPosition { chunk: [cold_x >> 4, 6, cold_z >> 4], offset: [0.5, 4.0, 0.5] };
+    {
+        let actor = arena.sim.actors.get_mut(mob).expect("mob");
+        actor.state.position = cold_pos;
+        actor.state.grounded = false;
+        actor.state.velocity = [0.0; 3];
+    }
+
+    // With its square in the table it falls at once.
+    arena.sim.warm_square(&arena.shared, square_of_voxel(cold_x, cold_z));
+    arena.step_tick();
+    assert_ne!(state(&arena, mob).position, cold_pos, "the far mob falls");
+
+    // It lands on the faceted ChunkGround surface.
+    for _ in 0..LANDS_WITHIN {
+        arena.step_tick();
+        if state(&arena, mob).grounded {
+            break;
+        }
+    }
+    let landed = state(&arena, mob);
+    assert!(landed.grounded, "far mob landed");
+
+    // Step far-mob reduced walk for a few ticks (hunting a distant point across the slope) so
+    // `walk::clear_faceted` steps waypoints along `ChunkGround`.
+    let goal = landed.position.moved([6.0, 0.0, 4.0]).expect("in world");
+    if let Some(hunt) = arena.sim.mobs.get_mut(mob).and_then(|m| m.hunt.as_mut()) {
+        hunt.target = Some(crate::mobs::Target { handle: mob, last_seen: goal, ticks_unseen: 0 });
+    }
+    for _ in 0..10 {
+        arena.step_tick();
+    }
+    let walked = state(&arena, mob);
+    let [dx, _, dz] = landed.position.to(&walked.position);
+    assert!(dx.hypot(dz) > 0.1, "far mob advanced along faceted slope in reduced tier");
+
+    // Verify walked position matches ChunkGround (overlaps == false, bears == true) and does not drop on promotion.
+    let habitus = options.habitus_table.of(zombie_kind).expect("zombie habitus");
+    let reach = Reach::of(habitus, cfg.tick_hz, Limit::FIFTY_DEGREES);
+    let mut cells = facets::Cells::new(Limit::FIFTY_DEGREES);
+    // Move a player near the walked mob so residency holds its StepBox and promotes it to Tier::Full.
+    let player = arena.add_player(0, 0.0, 0.0);
+    arena.sim.actors.get_mut(player).expect("player").state.position = walked.position;
+    let mut last_reduced = walked;
+    for _ in 0..40 {
+        arena.step_tick();
+        assert!(state(&arena, mob).grounded, "falls on its way to the full tier");
+        if tier_of(&arena, mob) == Tier::Full {
+            break;
+        }
+        last_reduced = state(&arena, mob);
+    }
+    let promoted = state(&arena, mob);
+    assert_eq!(tier_of(&arena, mob), Tier::Full, "far mob promotes cleanly to full tier");
+    // Both ends of the change stand on the ground that is held, and it is not once off it, on the way or after: a drop
+    // that lands again would be over before anything looked later.
+    for at in [last_reduced, promoted] {
+        assert!(at.grounded);
+        assert!(!facets::overlaps_solid(&mut cells, habitus, &at.position, &arena.sim.residency));
+        assert!(facets::bears(&mut cells, &reach, &at, &arena.sim.residency));
+    }
+    for tick in 0..5 {
+        arena.step_tick();
+        assert!(state(&arena, mob).grounded, "leaves the ground {tick} ticks after the change");
+    }
 }

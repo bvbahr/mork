@@ -14,6 +14,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::world::VoxelPos;
 
 use crate::actors::ActorHandle;
+use crate::squares::IN_FLIGHT;
 use crate::stats::{HerdRefusals, MobStates};
 
 /// The ticks, by the sim's numbers, on which the obstructions of blocked hunters are kept: as far apart as a hunter
@@ -125,7 +126,8 @@ pub struct BashCounts {
     pub breaks: u32,
 }
 
-/// What one tick's herd pass did: spots tried, voxels read for them, mobs placed, live
+/// What one tick's herd pass did: spots tried, what it spent on them (voxels read, or on faceted
+/// ground units of `herds::cost`), mobs placed, live
 /// members folded, and unfolding spot tries refused by reason.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HerdCounts {
@@ -145,6 +147,33 @@ pub struct HerdPlacement {
     pub position: MorkPosition,
 }
 
+/// What one tick did with the squares of the map.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SquareTick {
+    /// The square handed to the squares' threads on the tick, in squares along x and z.
+    pub handed: Option<[i64; 2]>,
+    /// The squares that waited for a hand-out once the tick's was made.
+    pub waiting: u32,
+    /// The squares somebody asked for on the tick, whether there, being built or waiting.
+    pub wanted: u32,
+    /// The squares that were due and were taken in, in the order they were handed out.
+    pub taken: [Option<TakenSquare>; IN_FLIGHT],
+}
+
+/// A square taken in, with what its thread took over it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TakenSquare {
+    pub square: [i64; 2],
+    /// From its hand-out until the thread was done with it.
+    pub done_after: Duration,
+    /// What the thread took over it by itself.
+    pub took: Duration,
+    /// Whether the sim waited for it: the thread was not done with it when it was due.
+    pub waited: bool,
+    /// Whether somebody still asked for it: else it was let go as it was taken in.
+    pub wanted: bool,
+}
+
 /// One tick's figures.
 #[derive(Clone, Copy, Debug)]
 pub struct TickStages {
@@ -162,6 +191,11 @@ pub struct TickStages {
     /// The clients the tick told of their actors.
     pub told: u32,
     pub edits: EditCounts,
+    /// The answers the tick started for what clients want.
+    pub answers_started: u32,
+    /// The chunks the tick sent to the generation threads for the sim to hold.
+    pub chunks_sent: u32,
+    pub squares: SquareTick,
     pub bashes: BashCounts,
     pub herds: HerdCounts,
     /// Mobs of the reduced tier checked for promotion to full care on this tick.
@@ -398,6 +432,10 @@ pub(crate) struct Laps {
     told: u32,
     herd_placements: [(ActorHandle, MorkPosition); MAX_HERD_PLACEMENTS_IN_TICK],
     herd_placements_len: usize,
+    pub(crate) answers_started: u32,
+    pub(crate) chunks_sent: u32,
+    /// Written whether or not the tick is recorded, and so emptied on every tick.
+    pub(crate) squares: SquareTick,
 }
 
 impl Default for Laps {
@@ -416,6 +454,9 @@ impl Default for Laps {
             told: 0,
             herd_placements: [(ActorHandle::NONE, MorkPosition::default()); MAX_HERD_PLACEMENTS_IN_TICK],
             herd_placements_len: 0,
+            answers_started: 0,
+            chunks_sent: 0,
+            squares: SquareTick::default(),
         }
     }
 }
@@ -425,6 +466,7 @@ impl Laps {
     pub(crate) fn start(&mut self, recording: Option<u64>) {
         self.recording = recording;
         self.at = None;
+        (self.answers_started, self.chunks_sent, self.squares) = (0, 0, SquareTick::default());
         #[cfg(test)]
         {
             self.lapped = [0; Stage::COUNT];
@@ -588,6 +630,9 @@ mod tests {
             lit: 0,
             told: 0,
             edits: EditCounts::default(),
+            answers_started: 0,
+            chunks_sent: 0,
+            squares: SquareTick::default(),
             bashes: BashCounts::default(),
             herds: HerdCounts::default(),
             full_care_checks: 0,
@@ -680,8 +725,16 @@ mod tests {
     fn unrecorded_ticks_leave_lap_counters_zero_and_do_not_bleed_into_a_recording() {
         let mut laps = Laps::default();
         {
-            let ignored_refused =
-                HerdRefusals { player: 1, body: 2, changed_ground: 3, no_ground: 4, in_block: 5, reads: 6, no_slot: 7 };
+            let ignored_refused = HerdRefusals {
+                player: 1,
+                body: 2,
+                changed_ground: 3,
+                no_ground: 4,
+                in_block: 5,
+                reads: 6,
+                no_slot: 7,
+                held: 8,
+            };
             let ignored_herds = HerdCounts { tries: 20, reads: 100, placed: 3, folded: 4, refused: ignored_refused };
             let ignored_routes = RouteAges { routed: 5, age_sum: 50, age_max: 20 };
             let ignored_mob = ActorHandle { id: 9, generation: 2 };
@@ -707,8 +760,16 @@ mod tests {
         assert_eq!(laps.routes(), RouteAges::default());
         assert_eq!(laps.herd_placements(), []);
 
-        let expected_refused =
-            HerdRefusals { player: 2, body: 1, changed_ground: 4, no_ground: 3, in_block: 6, reads: 5, no_slot: 8 };
+        let expected_refused = HerdRefusals {
+            player: 2,
+            body: 1,
+            changed_ground: 4,
+            no_ground: 3,
+            in_block: 6,
+            reads: 5,
+            no_slot: 8,
+            held: 9,
+        };
         let expected_herds = HerdCounts { tries: 9, reads: 72, placed: 1, folded: 2, refused: expected_refused };
         let expected_routes = RouteAges { routed: 3, age_sum: 21, age_max: 10 };
         let expected_mob = ActorHandle { id: 4, generation: 1 };
@@ -749,7 +810,7 @@ mod tests {
         assert_eq!(kept.edits, EditCounts { attempted: 3, applied: 2, changed: 1 });
         assert_eq!(kept.bashes, BashCounts { hits: 3, breaks: 1 });
         assert_eq!(kept.herds, expected_herds);
-        assert_eq!(kept.herds.refused.total(), 29);
+        assert_eq!(kept.herds.refused.total(), 38);
         assert_eq!(kept.full_care_checks, 7);
         assert_eq!(kept.routes, expected_routes);
         assert_eq!(

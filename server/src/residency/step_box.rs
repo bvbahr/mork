@@ -6,7 +6,7 @@ use std::cell::RefCell;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{MorkClimbing, MorkFlight, MorkHabitus};
-use mork_core::movement::{Action, ActorState, Ladders, MorkMovementMode, MoveInput, Solids};
+use mork_core::movement::{Action, ActorState, Ladders, MAX_PITCH, MorkMovementMode, MoveInput, Solids};
 use mork_core::movement::{jump_clears_step, step, step_seconds};
 use mork_core::world::VoxelPos;
 use mork_core::world::block::{Facing, MorkBlock, MorkBlockTable};
@@ -323,4 +323,149 @@ fn the_box_of_a_content_with_ramps_holds_what_the_slope_under_its_farthest_read_
             }
         }
     }
+}
+
+/// Faceted ground that records every chunk and ladder voxel asked during a step.
+struct FacetRecorder<L> {
+    chunk: mork_core::movement::facets::ChunkGround,
+    chunks: RefCell<Vec<mork_core::world::ChunkPos>>,
+    ladders: L,
+}
+
+impl<L> mork_core::movement::facets::Ground for FacetRecorder<L> {
+    fn chunk(&self, at: mork_core::world::ChunkPos) -> Option<&mork_core::movement::facets::ChunkGround> {
+        self.chunks.borrow_mut().push(at);
+        Some(&self.chunk)
+    }
+}
+
+impl<L: Fn([i32; 3]) -> Option<Facing>> Ladders for FacetRecorder<L> {
+    fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
+        self.chunks.borrow_mut().push(VoxelPos::new(voxel[0], voxel[1], voxel[2]).chunk());
+        (self.ladders)(voxel)
+    }
+}
+
+/// `ground` with a floor under a body that starts at `voxel`, and a wall just ahead of it that no jump clears.
+fn walled(
+    mut ground: mork_core::movement::facets::ChunkGround,
+    voxel: i32,
+) -> mork_core::movement::facets::ChunkGround {
+    use mork_core::movement::facets::Mark;
+
+    for a in 0..16 {
+        for b in 0..16 {
+            ground.set_mark([a, usize::try_from((voxel + 15) % 16).expect("in a chunk"), b], Some(Mark::Whole));
+            ground.set_mark([a, b, usize::try_from((voxel + 2) % 16).expect("in a chunk")], Some(Mark::Whole));
+        }
+    }
+    ground
+}
+
+#[test]
+fn faceted_step_box_covers_every_chunk_read_by_facet_step() {
+    use mork_core::movement::facets::{self, ChunkGround, Limit, NODES, Reach};
+
+    let open = ChunkGround::new([-256; NODES]);
+    // A realistic zombie-speed walker whose terminal fall slides sideways faster than its walk.
+    let walker = MorkHabitus {
+        walk_speed: 4.0,
+        ground_acceleration: 30.0,
+        air_acceleration: 8.0,
+        gravity: 24.0,
+        jump_speed: 8.0,
+        terminal_speed: 40.0,
+        step_height: 0.5,
+        radius: 0.35,
+        height: 1.8,
+        eye_height: 1.6,
+        reach: 3.0,
+        flight: NO_FLIGHT,
+        fly_through: NO_FLIGHT,
+        climbing: NO_CLIMBING,
+    };
+    let mut cells = facets::Cells::new(Limit::FIFTY_DEGREES);
+    // Every half metre, so that some start has each side of the box just over a chunk's edge.
+    let (mut blocked, mut climbed) = (0, 0);
+    let mut stays_inside = |habitus: &MorkHabitus, state: ActorState, input, chunk: ChunkGround, run: Option<i32>| {
+        assert!(state.position.is_valid(), "a start within its chunk: {:?}", state.position);
+        let reach = Reach::of(habitus, HZ, Limit::FIFTY_DEGREES);
+        let read = StepBox::of_faceted(&reach, HZ);
+        let world = FacetRecorder {
+            chunk,
+            chunks: RefCell::new(Vec::new()),
+            ladders: move |at: [i32; 3]| Facing::of_shape(1).filter(|_| run == Some(at[2])),
+        };
+        let after = facets::step_jumping_actor(&mut cells, &reach, &state, input, &world).state;
+        let (low, high) = read.chunks(&state.position);
+        for asked in world.chunks.into_inner() {
+            assert!(
+                (low.x..=high.x).contains(&asked.x)
+                    && (low.y..=high.y).contains(&asked.y)
+                    && (low.z..=high.z).contains(&asked.z),
+                "facet step (state={state:?}) read chunk {asked:?} outside StepBox {low:?}..={high:?}"
+            );
+        }
+        after
+    };
+    for chunk in CHUNKS {
+        for voxel in 0..16_u8 {
+            let (place, voxel) = (f32::from(voxel) * VOXEL_METRES, i32::from(voxel));
+            let position = MorkPosition { chunk, offset: [place; 3] };
+            for habitus in [walker, climber()] {
+                let falling = ActorState {
+                    position,
+                    velocity: [0.0, -habitus.terminal_speed, 0.0],
+                    grounded: false,
+                    ..ActorState::default()
+                };
+                stays_inside(&habitus, falling, MoveInput::neutral(), open.clone(), None);
+                let walking = ActorState {
+                    position,
+                    velocity: [habitus.walk_speed, 0.0, habitus.walk_speed],
+                    grounded: true,
+                    ..ActorState::default()
+                };
+                let diagonal = MoveInput { forward: 127, yaw: 1 << 13, ..MoveInput::neutral() };
+                stays_inside(&habitus, walking, diagonal, open.clone(), None);
+                // Along the level, straight up and straight down: the eyes' ray reads farthest past the body each way.
+                for pitch in [0, MAX_PITCH, -MAX_PITCH] {
+                    let grab =
+                        MoveInput { action: Action::Grab, grabbing: true, yaw: 1 << 14, pitch, ..MoveInput::neutral() };
+                    stays_inside(&habitus, ActorState { position, ..ActorState::default() }, grab, open.clone(), None);
+                }
+            }
+
+            let wall = walled(open.clone(), voxel);
+            // The last starts carry over into the next chunk along z.
+            let position = position.moved([0.0, 0.0, 0.6]).expect("a short way");
+            let at_wall = ActorState {
+                position,
+                velocity: [0.0, 0.0, walker.walk_speed],
+                grounded: true,
+                ..ActorState::default()
+            };
+            let ahead = MoveInput { forward: 127, ..MoveInput::neutral() };
+            let after = stays_inside(&walker, at_wall, ahead, wall, None);
+            blocked += u32::from(after.velocity[2] == 0.0 && after.grounded);
+
+            // Held on a ladder that runs on above and below.
+            let held = ActorState {
+                position,
+                mode: MorkMovementMode::Climb,
+                ladder: Facing::of_shape(1),
+                velocity: [0.0, 0.0, 0.5],
+                ..ActorState::default()
+            };
+            // The voxel the body's far side along z is in.
+            let run = Some((chunk[2] << 4) + voxel + 1);
+            for forward in [127, -127] {
+                let input = MoveInput { forward, ..MoveInput::neutral() };
+                let after = stays_inside(&climber(), held, input, open.clone(), run);
+                climbed +=
+                    u32::from(after.mode == MorkMovementMode::Climb && position.to(&after.position)[1].abs() > 0.01);
+            }
+        }
+    }
+    assert_eq!((blocked, climbed), (32, 64), "walls that stop a jump and ladders that are climbed");
 }

@@ -41,7 +41,7 @@ pub struct ChunkPos {
 
 /// A chunk column: the chunks that share an `x` and a `z`, whose voxel columns have one summary of
 /// their heights (`sky`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ColumnPos {
     pub x: i32,
     pub z: i32,
@@ -58,6 +58,11 @@ impl ColumnPos {
         self.x.unsigned_abs() <= MAX_CHUNK_XZ + 1 && self.z.unsigned_abs() <= MAX_CHUNK_XZ + 1
     }
 
+    /// Whether the column holds chunks of the world (excluding the outer lighting ring).
+    pub const fn in_chunk_world(self) -> bool {
+        self.x.unsigned_abs() <= MAX_CHUNK_XZ && self.z.unsigned_abs() <= MAX_CHUNK_XZ
+    }
+
     /// The column as a table key: the positions tables are keyed by are chunks'.
     pub const fn key(self) -> ChunkPos {
         ChunkPos::new(self.x, 0, self.z)
@@ -70,7 +75,7 @@ impl ColumnPos {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct VoxelPos {
     pub x: i32,
     pub y: i32,

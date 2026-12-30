@@ -5,12 +5,15 @@
 //! | Bits | Hold |
 //! |---|---|
 //! | 0 to 10 | the block id |
-//! | 11 to 15 | the mode: 0 default, 1 off, `n + 1` on with a run of `n`; past that is no mode |
+//! | 11 to 15 | the mode: 0 default, 1 off, `n + 1` on with a run of `n`, 17 to 20 off with a facing; past that is no mode |
 //!
 //! A word is made only by the checked constructors, and nothing masks an id or a mode into range.
-//! A word says nothing of the palette: an id from outside is judged by it before it is packed.
+//! A word says nothing of the palette: an id from outside is judged by it before it is packed, and a word by
+//! `Voxel::legal`.
 
-use super::block::{MORK_BLOCK_KINDS, MorkBlockId};
+use super::block::{
+    AIR, Facing, MORK_BLOCK_KINDS, MORK_SHAPE_PANEL, MORK_SHAPE_POST, MORK_SHAPE_SLANT, MorkBlockId, MorkBlockTable,
+};
 use super::slope::MAX_RUN;
 
 const ID_BITS: u32 = 11;
@@ -18,7 +21,9 @@ const IDS: u16 = 1 << ID_BITS;
 const OFF_CODE: u16 = 1;
 /// The longest run a mode names.
 const LONGEST_ON: u8 = 15;
-const LAST_CODE: u16 = OFF_CODE + LONGEST_ON as u16;
+const LAST_ON: u16 = OFF_CODE + LONGEST_ON as u16;
+const FIRST_FACED: u16 = LAST_ON + 1;
+const LAST_CODE: u16 = LAST_ON + Facing::COUNT as u16;
 
 const _: () = assert!(MORK_BLOCK_KINDS <= IDS as usize, "every block of a palette has a word");
 const _: () = assert!(LONGEST_ON == MAX_RUN, "a mode names every run a mesh holds, and no other");
@@ -40,6 +45,29 @@ pub enum RampMode {
     /// Eases over a run of this many cells, whatever the block says. One longer than the loaded
     /// content's cap (`slope::reach::run_allowed`) is kept, and drawn at the cap.
     On(u8),
+    /// Held square as `Off`, of a block whose shape lies one of four ways (`world::shape`): uphill for a slant, and
+    /// the side it stands against for a panel.
+    Faced(Facing),
+}
+
+impl RampMode {
+    /// Whether the voxel is held square whatever the block says, so that on faceted ground it is a mark.
+    pub const fn is_off(self) -> bool {
+        matches!(self, Self::Off | Self::Faced(_))
+    }
+
+    /// The mode a word's mode bits name (`Voxel::code_of`); `None` where they name none.
+    pub const fn of_code(code: u8) -> Option<Self> {
+        match code as u16 {
+            0 => Some(Self::Default),
+            OFF_CODE => Some(Self::Off),
+            on @ ..=LAST_ON => Some(Self::On((on - OFF_CODE) as u8)),
+            faced => match Facing::of_turns((faced - FIRST_FACED) as u8) {
+                Some(facing) => Some(Self::Faced(facing)),
+                None => None,
+            },
+        }
+    }
 }
 
 /// A block and the ramp mode on it. The default is bare air.
@@ -56,8 +84,17 @@ impl Voxel {
             RampMode::Off => OFF_CODE,
             RampMode::On(run @ 1..=LONGEST_ON) => OFF_CODE + run as u16,
             RampMode::On(_) => return None,
+            RampMode::Faced(facing) => FIRST_FACED + facing.turns() as u16,
         };
         if block < IDS { Some(Self(code << ID_BITS | block)) } else { None }
+    }
+
+    /// Air held square: on faceted ground a hole, where a bare word's air is only what the ground left open.
+    pub const CLEARED: Self = Self::square(AIR).expect("air fits a word");
+
+    /// The word of `block` held square as a cube or a post is, or `None` past the word's ids.
+    pub const fn square(block: MorkBlockId) -> Option<Self> {
+        Self::new(block, RampMode::Off)
     }
 
     /// The word of a block nobody marked.
@@ -83,22 +120,51 @@ impl Voxel {
         bits % IDS
     }
 
-    pub const fn mode(self) -> RampMode {
-        match self.0 >> ID_BITS {
-            0 => RampMode::Default,
-            OFF_CODE => RampMode::Off,
-            // `from_bits` and `new` let no code past `LAST_CODE` in, which a byte holds.
-            code => RampMode::On((code - OFF_CODE) as u8),
-        }
+    /// The mode of a stored word as its bits have it, for `RampMode::of_code`; neither read nor judged.
+    pub const fn code_of(bits: u16) -> u8 {
+        (bits >> ID_BITS) as u8
     }
+
+    pub const fn mode(self) -> RampMode {
+        // `from_bits` and `new` let no code past `LAST_CODE` in.
+        RampMode::of_code(Self::code_of(self.0)).expect("a word's mode bits name a mode")
+    }
+
+    /// Whether the voxel may be in a world of `table`'s palette: the one question every way into a world asks. Its
+    /// block is known; a slant or a panel lies one of the four ways, a post stands as `Off`, and no other block has a
+    /// facing. The three shapes are for faceted ground alone.
+    pub fn legal(self, table: &MorkBlockTable, faceted: bool) -> bool {
+        table.knows(self.block())
+            && match (table.shape(self.block()), self.mode()) {
+                (MORK_SHAPE_SLANT | MORK_SHAPE_PANEL, RampMode::Faced(_)) | (MORK_SHAPE_POST, RampMode::Off) => faceted,
+                (MORK_SHAPE_SLANT | MORK_SHAPE_PANEL | MORK_SHAPE_POST, _) | (_, RampMode::Faced(_)) => false,
+                _ => true,
+            }
+    }
+}
+
+/// Whether every one of `voxels` is legal in the world (`Voxel::legal`). A chunk is mostly runs of one word, which is
+/// asked about once a run.
+pub fn all_legal(voxels: &[Voxel], table: &MorkBlockTable, faceted: bool) -> bool {
+    let mut last = None;
+    voxels.iter().all(|&voxel| {
+        let known = last == Some(voxel);
+        last = Some(voxel);
+        known || voxel.legal(table, faceted)
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::block::{MORK_SHAPE_LADDER_FIRST, MorkBlock};
+    use super::super::shape::SolidShape;
     use super::*;
 
     fn modes() -> impl Iterator<Item = RampMode> {
-        [RampMode::Default, RampMode::Off].into_iter().chain((1..=15).map(RampMode::On))
+        [RampMode::Default, RampMode::Off]
+            .into_iter()
+            .chain((1..=15).map(RampMode::On))
+            .chain(Facing::all().map(RampMode::Faced))
     }
 
     #[test]
@@ -113,6 +179,7 @@ mod tests {
             }
             assert_eq!(Voxel::new(block, RampMode::Default).expect("it fits").bits(), block);
         }
+        assert_eq!(words.len(), 2048 * 21);
         for bits in 0..=u16::MAX {
             assert_eq!(Voxel::from_bits(bits).is_some(), words.contains(&bits), "word {bits:#06x}");
         }
@@ -132,6 +199,40 @@ mod tests {
         }
         for run in [1, 15] {
             assert_eq!(Voxel::new(1, RampMode::On(run)).map(Voxel::mode), Some(RampMode::On(run)));
+        }
+    }
+
+    #[test]
+    fn a_word_is_legal_where_its_mode_is_its_shapes_and_the_ground_can_hold_it() {
+        let mut table = MorkBlockTable { kinds: 9, ..MorkBlockTable::default() };
+        let cube = MorkBlock { opaque: 1, solid: 1, ..MorkBlock::default() };
+        let thin = MorkBlock { opaque: 0, ..cube };
+        for (id, block) in [cube, thin, MorkBlock { solid: 0, ..thin }].into_iter().enumerate() {
+            table.blocks[id + 1] = block;
+        }
+        table.blocks[4] = MorkBlock { shape: MORK_SHAPE_LADDER_FIRST, ..MorkBlock::default() };
+        table.blocks[5] = MorkBlock { shape: MORK_SHAPE_SLANT, ..cube };
+        table.blocks[6] = MorkBlock { shape: MORK_SHAPE_PANEL, ..thin };
+        table.blocks[7] = MorkBlock { shape: MORK_SHAPE_POST, ..thin };
+        table.blocks[8] = cube;
+        assert_eq!(table.validate(), Ok(()));
+        for faceted in [false, true] {
+            for mode in modes() {
+                let faced = matches!(mode, RampMode::Faced(_));
+                for block in 0..16 {
+                    let legal = match block {
+                        5 | 6 => faceted && faced,
+                        7 => faceted && mode == RampMode::Off,
+                        0..9 => !faced,
+                        _ => false,
+                    };
+                    let voxel = Voxel::new(block, mode).expect("it fits");
+                    assert_eq!(voxel.legal(&table, faceted), legal, "{block} {mode:?} faceted {faceted}");
+                    // What the marks make a shape of is legal, and each legal word of a shape's block is one.
+                    let shaped = SolidShape::of(voxel, &table).is_some();
+                    assert_eq!(shaped && faceted, legal && (5..=7).contains(&block), "{block} {mode:?}");
+                }
+            }
         }
     }
 }

@@ -2,9 +2,11 @@
 //! into QUIC sessions and session traffic into events.
 //!
 //! One task, the session's, writes the event ring, which has a single producer, and both streams
-//! the client writes: the control stream, and the input stream it opens once welcomed. The control
-//! stream is read by a task of its own, because a message is read in several awaits that `select!`
-//! could cancel in the middle; it hands what it read to the session task over a bounded channel.
+//! the client writes: the control stream, and the input stream it opens once welcomed. Once joined
+//! it writes each a piece at a time (`Outgoing`), so that a stream the server gives no credit holds
+//! back neither the other nor the datagrams. The control stream is read by a task of its own,
+//! because a message is read in several awaits that `select!` could cancel in the middle; it hands
+//! what it read to the session task over a bounded channel.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -18,6 +20,7 @@ use tokio::time::timeout;
 
 use super::conditioner::LinkConditions;
 use super::counters::LinkCounters;
+use super::outgoing::Outgoing;
 use super::tls::{SERVER_NAME, client_config};
 use super::trust::{Credential, Fingerprint, Judgement, Offer, Pins, Verdict};
 use super::{Failure, MorkFailure, close, read_frame, read_frame_if, socket, write_message};
@@ -29,7 +32,7 @@ use crate::protocol::{
     actors_part_in, builds_in, chunk_answer_in, column_answer_in, column_digests_in, cracks_in, digests_in, edits_in,
     shared_content_in,
 };
-use crate::shared::{Command, DeclineDetails, Event, Shared};
+use crate::shared::{Command, DeclineDetails, Event, QueuedInput, Shared};
 
 /// How long the client waits for the server to close an ending connection, or retries a
 /// connection refusal right after a trust probe or cancelled join while its place is freed.
@@ -619,9 +622,29 @@ fn connected(welcome: &Message, slots: u32) -> Option<Event> {
     })
 }
 
-/// Reads the server's answer to a join: its welcome, after which the session goes on, or its
-/// decline where it would have welcomed.
+/// The code the server closed `connection` with, if it is the server that ended it.
+fn closed_as(connection: &quinn::Connection) -> Option<CloseCode> {
+    match connection.close_reason()? {
+        ConnectionError::ApplicationClosed(closed) => CloseCode::from_code(closed.error_code.into_inner()),
+        _ => None,
+    }
+}
+
+/// Takes the join to its session, as `answered_join` says, or to the server's close for a later join of the same
+/// player. That close may come before the welcome or right behind it, and then whichever step meets it first fails.
 async fn welcome(shared: &Shared, staged: &mut Staged) -> Result<Option<quinn::SendStream>, Failure> {
+    match answered_join(shared, staged).await {
+        Err(Failure(MorkFailure::Transport)) if closed_as(&staged.connection) == Some(CloseCode::Replaced) => {
+            shared.emit(Event::Replaced).await;
+            Ok(None)
+        }
+        outcome => outcome,
+    }
+}
+
+/// Reads the server's answer to a join: its welcome, after which the session goes on, or its decline where it would
+/// have welcomed. Says `Connected` last, when nothing is left that can fail.
+async fn answered_join(shared: &Shared, staged: &mut Staged) -> Result<Option<quinn::SendStream>, Failure> {
     let Staged { connection, send, recv, scratch, .. } = staged;
     read_frame(recv, scratch).await?;
     let connected = match Message::decode(scratch) {
@@ -643,6 +666,9 @@ async fn welcome(shared: &Shared, staged: &mut Staged) -> Result<Option<quinn::S
     // before the goodbye arrives is a broken client.
     let inputs = connection.open_uni().await?;
     shared.publish_rtt(connection.rtt());
+    // What is queued is a session's that has ended: the API thread queues none for this one
+    // before it hears it is connected.
+    while shared.try_next_input().is_some() {}
     shared.emit(connected).await;
     Ok(Some(inputs))
 }
@@ -863,6 +889,9 @@ async fn serve(
     scratch: &mut Vec<u8>,
 ) -> Result<Event, Failure> {
     let mut parts = Parts::of(shared.announced().actors);
+    // Each stream's message on its way. No branch waits for more than a piece of one, and the next
+    // is taken only once it is through, so a full stream holds back its own messages alone.
+    let (mut control, mut upstream) = (Outgoing::default(), Outgoing::default());
     loop {
         select! {
             datagram = connection.read_datagram() => match datagram {
@@ -891,35 +920,55 @@ async fn serve(
                 // A task that panicked is the core's bug, and ends the session like a broken stream.
                 finished.map_err(|_| Failure(MorkFailure::Transport))??;
             }
-            command = shared.next_command() => match command {
+            written = control.write_some(send), if !control.is_through() => written?,
+            written = upstream.write_some(inputs), if !upstream.is_through() => written?,
+            command = shared.next_command(), if control.is_through() => match command {
                 Command::Disconnect => {
+                    send_queued_inputs(shared, inputs, &mut upstream).await?;
                     say_goodbye(connection, send, scratch).await;
                     return Ok(Event::Closed);
                 }
-                Command::Want { pos, full } => {
-                    write_message(send, &Message::Want { pos, full }, scratch).await?;
-                }
-                Command::WantColumn(column) => {
-                    write_message(send, &Message::WantColumn { column }, scratch).await?;
-                }
-                Command::Unwant(pos) => {
-                    write_message(send, &Message::Unwant { pos }, scratch).await?;
-                }
-                Command::UnwantColumn(column) => {
-                    write_message(send, &Message::UnwantColumn { column }, scratch).await?;
-                }
-                Command::Input { seq, placement, tick, input, hand, build, mode } => {
-                    let input = Message::Input { seq, placement, tick, input, hand, build, mode };
-                    write_message(inputs, &input, scratch).await?;
-                }
+                Command::Want { pos, full } => control.put(&Message::Want { pos, full }),
+                Command::WantColumn(column) => control.put(&Message::WantColumn { column }),
+                Command::Unwant(pos) => control.put(&Message::Unwant { pos }),
+                Command::UnwantColumn(column) => control.put(&Message::UnwantColumn { column }),
                 Command::Connect { .. }
                 | Command::Trust(_)
                 | Command::Forget(_)
                 | Command::Join
                 | Command::DeclineJoin(_) => {}
-            }
+            },
+            input = shared.next_input(), if upstream.is_through() => upstream.put(&input_message(input)),
         }
     }
+}
+
+fn input_message(queued: QueuedInput) -> Message {
+    let QueuedInput { seq, placement, tick, input, hand, build, mode } = queued;
+    Message::Input { seq, placement, tick, input, hand, build, mode }
+}
+
+/// Writes the inputs queued before the player left, what it last did among them, before the
+/// goodbye is written. That is no promise of the order they are read in: they are on another
+/// stream, so the network, or the server, which reads the two apart, may take the goodbye first,
+/// and the last of them are then lost.
+///
+/// A server that gives them no credit holds the player no longer than `GOODBYE_TIMEOUT`, and the
+/// leaving goes on. A write that fails ends the session with that failure.
+async fn send_queued_inputs(
+    shared: &Shared,
+    stream: &mut quinn::SendStream,
+    upstream: &mut Outgoing,
+) -> Result<(), Failure> {
+    let all = async {
+        loop {
+            upstream.flush(stream).await?;
+            let Some(input) = shared.try_next_input() else { return Ok::<(), Failure>(()) };
+            upstream.put(&input_message(input));
+        }
+    };
+    // Only the time running out is let pass.
+    timeout(GOODBYE_TIMEOUT, all).await.unwrap_or(Ok(()))
 }
 
 /// Leaves in a way the server can tell from a lost connection: the goodbye is reliable, so loss
@@ -950,6 +999,9 @@ async fn await_server_close(connection: &quinn::Connection) {
         close(connection, CloseCode::Done);
     }
 }
+
+#[cfg(test)]
+mod stall_tests;
 
 #[cfg(test)]
 mod probe_hook {
@@ -1099,6 +1151,7 @@ mod probe_hook {
 
 #[cfg(test)]
 mod tests {
+    use crate::protocol::ChunkVersions;
     use mork_test_support::content::compiled;
     use mork_test_support::{Scratch, thread_live_bytes};
 
@@ -1221,7 +1274,7 @@ mod tests {
         };
 
         let expected = [
-            BuildOutcome::Landed { seq: 9999, version: 3 },
+            BuildOutcome::Landed { seq: 9999, version: 3, others: ChunkVersions::NONE },
             BuildOutcome::Denied { seq: 10000, reason: Denied::Taken },
             BuildOutcome::Dropped { first: 10001, last: 10005 },
         ];
@@ -1241,7 +1294,8 @@ mod tests {
         assert!(matches!(run(&malformed, &mut newest_actors), Err(Failure(MorkFailure::Protocol))));
         assert!(shared.poll_event().is_none(), "malformed count emits nothing");
 
-        let mut zero_seq = Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 1 }]).encode();
+        let mut zero_seq =
+            Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 1, others: ChunkVersions::NONE }]).encode();
         zero_seq[2..6].fill(0);
         assert!(matches!(run(&zero_seq, &mut newest_actors), Err(Failure(MorkFailure::Protocol))));
         assert!(shared.poll_event().is_none(), "malformed entry emits nothing");
@@ -1450,17 +1504,17 @@ mod tests {
         assert!(matches!(reading.part(10, 3, 3, &[], &[]), Err(Failure(MorkFailure::Protocol))));
     }
 
-    fn test_server_config() -> crate::content::ServerConfig {
+    pub(super) fn test_server_config() -> crate::content::ServerConfig {
         use crate::content::Local;
         crate::content::ServerContent::load(&compiled("test")).expect("test server config loads").config()
     }
 
-    fn test_announcement(shared_content: &SharedContent) -> MorkAnnouncement {
+    pub(super) fn test_announcement(shared_content: &SharedContent) -> MorkAnnouncement {
         MorkAnnouncement { content: MorkContentIdentity::of(shared_content), ..MorkAnnouncement::of_this_core() }
             .with_actors(SLOTS)
     }
 
-    fn test_link(folder: &Scratch, shared_content: &SharedContent) -> Link {
+    pub(super) fn test_link(folder: &Scratch, shared_content: &SharedContent) -> Link {
         let cache = ContentCache::new(&folder.path().join("cache"), 4);
         let mut notes = CacheNotes::default();
         cache.place(ContentOrigin::Install, shared_content, &mut notes).expect("install content placed");
@@ -1474,7 +1528,7 @@ mod tests {
         }
     }
 
-    async fn next_event(shared: &Shared) -> Event {
+    pub(super) async fn next_event(shared: &Shared) -> Event {
         const HANG_GUARD: Duration = Duration::from_secs(5);
         // wall: guard
         timeout(HANG_GUARD, async {
@@ -2125,7 +2179,7 @@ mod tests {
         timeout(HANG_GUARD, notify.notified()).await.unwrap_or_else(|_| panic!("timed out waiting for {what}"));
     }
 
-    fn test_welcome() -> super::super::server::Welcome {
+    pub(super) fn test_welcome() -> super::super::server::Welcome {
         use crate::movement::{MOVEMENT_MODES, MorkModeAdmission};
         super::super::server::Welcome {
             tick_hz: 30,

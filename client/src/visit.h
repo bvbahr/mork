@@ -9,7 +9,8 @@
 /* A visit is the whole of what this client does with a server so far: connect, hold a session's
    chunks while listening to some ticks, leave in an orderly way, unless the client that drives it
    says it `stays`. Both mains drive it; call visit_step after every pump. The chunks it holds are
-   those around where it looks from, which is the content's centre until it is told otherwise. */
+   those around where it looks from, which is the content's centre until it is told otherwise; one that
+   sees from its player's eyes holds none until it is told, once the player is placed. */
 
 /* Room for a path in the player's folder, wherever --player puts it. */
 constexpr int VISIT_PATH_BYTES = 1024;
@@ -64,7 +65,7 @@ typedef enum {
    each in content's words of its own. */
 typedef enum {
     VISIT_CAUSE_NONE,
-    /* The player joined the server again from another client, which plays on. */
+    /* The player joined the server again from another client. */
     VISIT_CAUSE_REPLACED,
     /* The content the client holds is not the announced world's. */
     VISIT_CAUSE_OTHER_CONTENT,
@@ -103,8 +104,15 @@ typedef struct Visit {
        when it began, or when a retry of it did; the marks of the first join are a run's only ones. */
     bool rejoined;
     uint64_t rejoin_ns;
+    /* Whether the rejoin under way has given its old session's block back. */
+    bool block_given_back;
     /* The chunk the visit looks from. */
     int32_t centre[3];
+    /* Set by the client that drives the visit, before its session opens, when it sees from its player's eyes: it
+       then looks from nowhere until the server has told where the player stands. */
+    bool from_eyes;
+    /* Whether the open session has been told where the visit looks from. */
+    bool looked;
     uint64_t deadline_ms;
     /* Set by a client opened to play, from before it joins: once joined, the limit is on the time without a chunk
        taken in, not on the whole wait for the view. `chunks_taken_in` is the session's count of those
@@ -193,7 +201,8 @@ bool visit_can_forget(const Visit *visit);
    `forgotten`, or failed for the known servers file (MorkFailure_Pins), which is left as it was. */
 void visit_forget(Visit *visit);
 /* Says which chunk the client looks from now: the chunks the session holds follow it. Nothing
-   while the visit holds no session. An error fails the visit. */
+   while the visit holds no session, or sees from its player's eyes and the player is not yet placed.
+   An error fails the visit. */
 void visit_look_from(Visit *visit, const int32_t chunk[3]);
 /* Leaves the server and joins it again, for a session sized for the player's view distance as it now is:
    the session ends and the connection closes, then the visit is done again from the connect, looking from

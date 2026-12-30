@@ -9,24 +9,30 @@
 //! name or count is written. Its layout is the protocol's (`protocol::PROTOCOL_SOURCES`).
 
 use std::path::Path;
+use std::sync::Arc;
 
 use super::{
-    ActorsContent, AssetsContent, BlocksContent, Content, ContentError, DollsContent, Identified, ItemsContent,
-    TimeContent, ToughnessTable, WorldgenContent, named,
+    ActorsContent, AssetsContent, BlocksContent, BuildingsContent, Content, ContentError, DollsContent, Identified,
+    ItemsContent, MAX_TRIM_LIBRARY_BYTES, TimeContent, ToughnessTable, WorldgenContent, named,
 };
 use crate::world::block::MorkBlockTable;
+use crate::world::buildings::CompiledLibrary;
+use crate::world::buildings::trim::TrimLibrary;
+use crate::world::map::Map;
+use crate::world::plants::PlantRules;
 use crate::world::worldgen::MorkWorldgen;
 
-/// The most bytes a payload holds: a bound of the mechanism, the base set's few kilobytes with room
-/// for content that names every block and actor kind it may (`MORK_BLOCK_KINDS`, `MORK_MAX_ACTOR_KINDS`),
-/// each kind a doll. A test holds the base set under a quarter of it.
-pub const MAX_SHARED_CONTENT_BYTES: usize = 256 * 1024;
+/// The most bytes a payload holds: a bound of the mechanism, room for dozens of building plans
+/// (the base set's largest part) and mods' plans beside the blocks, actor kinds and dolls they
+/// may name (`MORK_BLOCK_KINDS`, `MORK_MAX_ACTOR_KINDS`). Only a client receives a payload, one
+/// at a time. A test holds the base set under a quarter of it.
+pub const MAX_SHARED_CONTENT_BYTES: usize = 1024 * 1024;
 
 /// The width of a shared file's length, before its text.
 const LENGTH_BYTES: usize = size_of::<u32>();
 
 /// The shared files, in the payload's order.
-pub(super) const FILES: [&str; 7] = [
+pub(super) const FILES: [&str; 8] = [
     BlocksContent::FILE,
     WorldgenContent::FILE,
     ActorsContent::FILE,
@@ -34,6 +40,7 @@ pub(super) const FILES: [&str; 7] = [
     DollsContent::FILE,
     TimeContent::FILE,
     ItemsContent::FILE,
+    BuildingsContent::FILE,
 ];
 
 /// The content a server and its clients share, one field per `Identified` file, every rule between
@@ -48,6 +55,7 @@ pub struct SharedContent {
     pub(crate) dolls: DollsContent,
     pub(crate) time: TimeContent,
     pub(crate) items: ItemsContent,
+    pub(crate) buildings: BuildingsContent,
     /// The bytes it was loaded from, which a server sends and a cache keeps as they are.
     pub(crate) payload: Vec<u8>,
 }
@@ -60,6 +68,7 @@ in_load!(SharedContent {
     dolls: DollsContent,
     time: TimeContent,
     items: ItemsContent,
+    buildings: BuildingsContent,
 });
 
 /// The next shared file of the payload's `rest`, parsed and validated, its errors named by its file.
@@ -109,15 +118,28 @@ impl SharedContent {
         let dolls: DollsContent = next(&mut rest)?;
         let time: TimeContent = next(&mut rest)?;
         let items: ItemsContent = next(&mut rest)?;
+        let buildings: BuildingsContent = next(&mut rest)?;
         if !rest.is_empty() {
             return Err(ContentError::Invalid(format!("{} bytes follow the shared files", rest.len())));
         }
         let rule =
             |file: &str, held: Result<(), String>| held.map_err(|why| ContentError::Invalid(format!("{file}: {why}")));
-        rule(WorldgenContent::FILE, worldgen.resolve(&blocks).map(|_| ()))?;
+        let generating = worldgen
+            .resolve(&blocks)
+            .map_err(|why| ContentError::Invalid(format!("{}: {why}", WorldgenContent::FILE)))?;
+        let (roles, walk) = (generating.layers(), generating.walk_limit());
         rule(ActorsContent::FILE, actors.validate_against_assets(&assets))?;
         rule(DollsContent::FILE, dolls.validate_against_actors(&actors))?;
-        Ok(Self { blocks, worldgen, actors, assets, dolls, time, items, payload: payload.to_vec() })
+        rule(BuildingsContent::FILE, buildings.validate_against_blocks(&blocks))?;
+        if !worldgen.faceted {
+            rule(BuildingsContent::FILE, buildings.validate_square(&blocks))?;
+        }
+        let library = Arc::new(CompiledLibrary::compile(&buildings, &blocks));
+        rule(
+            WorldgenContent::FILE,
+            worldgen.map.iter().try_for_each(|map| map.resolve(&blocks, Arc::clone(&library), roles, walk).map(|_| ())),
+        )?;
+        Ok(Self { blocks, worldgen, actors, assets, dolls, time, items, buildings, payload: payload.to_vec() })
     }
 
     /// Reads the shared files of the content folder `folder` into a payload, and loads that
@@ -170,6 +192,16 @@ impl SharedContent {
         &self.items
     }
 
+    pub fn buildings(&self) -> &BuildingsContent {
+        &self.buildings
+    }
+
+    /// What the houses of `library`, compiled of this content (`map`), wear over their blocks.
+    pub fn trim(&self, library: &CompiledLibrary) -> TrimLibrary {
+        TrimLibrary::try_compile(&self.buildings, &self.blocks, library, MAX_TRIM_LIBRARY_BYTES)
+            .expect("the one load compiled it")
+    }
+
     /// The palette by id.
     pub fn table(&self) -> MorkBlockTable {
         self.blocks.table()
@@ -183,6 +215,31 @@ impl SharedContent {
     /// Worldgen's roles as block ids, and its shape: what generating is handed.
     pub fn worldgen(&self) -> MorkWorldgen {
         self.worldgen.resolve(&self.blocks).expect("the one load resolved worldgen's roles")
+    }
+
+    /// The map content asks for, its surfaces as block ids and building plans compiled, or `None`
+    /// where it has none.
+    pub fn map(&self) -> Option<Map> {
+        let map = self.worldgen.map.as_ref()?;
+        let library = Arc::new(CompiledLibrary::compile(&self.buildings, &self.blocks));
+        let worldgen = self.worldgen();
+        let resolved = map.resolve(&self.blocks, library, worldgen.layers(), worldgen.walk_limit());
+        Some(resolved.expect("the one load resolved the map"))
+    }
+
+    /// Whether this world has standing plants (`worldgen.faceted` with `map` and `plants`).
+    pub fn has_plants(&self) -> bool {
+        self.worldgen.faceted && self.worldgen.map.is_some() && self.worldgen.plants.is_some()
+    }
+
+    /// The resolved plant rules content asks for, or `None` when non-faceted or omitted.
+    pub fn plants(&self) -> Option<PlantRules> {
+        if !self.worldgen.faceted {
+            return None;
+        }
+        let map = self.worldgen.map.as_ref()?;
+        let plants = self.worldgen.plants.as_ref()?;
+        Some(plants.resolve(map))
     }
 
     /// Every block's name by id, air's first.

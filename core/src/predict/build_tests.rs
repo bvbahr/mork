@@ -2,6 +2,7 @@
 //! `Field` stands for the world a replay reads, with a floor at 4 m, blocks that tests add, a seam
 //! past which the client cannot vouch for what it reads, and the other actors of the newest frame.
 
+use crate::protocol::ChunkVersions;
 use std::cell::Cell;
 
 use super::*;
@@ -236,7 +237,7 @@ fn placing(at: [i32; 3], against: [i32; 3]) -> Build {
 /// A predictor in a world of room for `capacity` builds, in the middle of a replay that began at `S`.
 fn started(capacity: u32, field: &Field, rules: &Rules<'_>) -> Predictor {
     let mut predictor = Predictor::new();
-    predictor.begin_world(capacity);
+    predictor.begin_world(capacity, &MorkBlockTable::default());
     predictor.rebase(&base(S, standing(), 0), S, rules, field);
     predictor
 }
@@ -438,7 +439,7 @@ fn the_players_own_box_is_where_the_replay_has_it_exactly_and_a_placing_in_it_is
         "the exact replay pose overlaps the voxel"
     );
     let mut predictor = Predictor::new();
-    predictor.begin_world(8);
+    predictor.begin_world(8, &MorkBlockTable::default());
     predictor.rebase(&base(S, exact, 0), S, &rules, &field);
     send(&mut predictor, 1, S + 1, build);
     predictor.rebase(&base(S, exact, 0), S + 1, &rules, &field);
@@ -524,7 +525,7 @@ fn the_staleness_is_counted_from_the_newest_frame_to_the_step_that_takes_the_bui
     // The same build, taken at the same step, from a frame that is older or newer.
     for (frame, expected) in [(S + 3, Judgement::Landed), (S - 3, Judgement::Unjudged(Cause::Crowded))] {
         let mut predictor = Predictor::new();
-        predictor.begin_world(8);
+        predictor.begin_world(8, &MorkBlockTable::default());
         predictor.rebase(&base(frame, standing(), 0), frame, &rules, &field);
         send(&mut predictor, 1, S + 4, placing([4, 8, 7], [4, 7, 7]));
         predictor.rebase(&base(frame, standing(), 0), S + 4, &rules, &field);
@@ -574,7 +575,7 @@ fn a_build_sent_while_the_server_is_shown_or_lost_to_the_ring_is_never_judged() 
     let (habitus, field) = (habitus(), Field::new());
     let rules = rules(&habitus);
     let mut fresh = Predictor::new();
-    fresh.begin_world(8);
+    fresh.begin_world(8, &MorkBlockTable::default());
     send(&mut fresh, 1, S + 1, placing([4, 8, 7], [4, 7, 7]));
     assert_eq!(judgement(&fresh, 1), Some(Judgement::Unjudged(Cause::Fallback)), "no replay to judge it in");
     fresh.rebase(&base(S, standing(), 0), S + 2, &rules, &field);
@@ -678,7 +679,7 @@ fn a_placement_change_clears_the_pending_entries_and_a_world_ending_every_one() 
     assert_eq!((1..=3).filter_map(|seq| predictor.entry(seq)).count(), 0);
     send(&mut predictor, 4, S + 5, breaking([4, 7, 7]));
     assert_eq!(predictor.entry(4), None, "no world, no room");
-    predictor.begin_world(8);
+    predictor.begin_world(8, &MorkBlockTable::default());
     send(&mut predictor, 5, S + 6, breaking([4, 7, 7]));
     predictor.begin_session();
     assert_eq!(predictor.entry(5), None, "a new session starts with nothing");
@@ -703,7 +704,7 @@ fn the_aim_is_from_the_position_the_server_is_told_at_the_horizon() {
     });
     let z = found.expect("a pose whose told position aims at another voxel than it");
     let mut predictor = Predictor::new();
-    predictor.begin_world(8);
+    predictor.begin_world(8, &MorkBlockTable::default());
     let shown = predicted(predictor.rebase(&base(S, standing_at(z), 0), S + 1, &rules, &field));
     assert_eq!(shown.position, horizon(z));
     let told = told_position(&shown.position);
@@ -806,7 +807,7 @@ fn a_loading_chunk_keeps_its_entries_until_it_arrives_or_leaves() {
     let below = [4, 7, 16];
     field.loading.push(ChunkPos::new(0, 0, 1));
     let mut predictor = Predictor::new();
-    predictor.begin_world(8);
+    predictor.begin_world(8, &MorkBlockTable::default());
     predictor.rebase(&base(S, near_edge, 0), S, &rules, &field);
     let build = Build::Place {
         at: voxel(target),
@@ -970,9 +971,9 @@ fn every_outcome_kind_against_a_landed_judgement_matches_counts_and_ignores_repe
     predictor.rebase(&base(S + 5, standing(), 5), S + 5, &rules, &field);
 
     // 1: Landed -> stays writing, repeat ignored.
-    assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 3 }));
+    assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 3, others: ChunkVersions::NONE }));
     assert_eq!(predictor.entry(1).map(|e| (e.state, e.writes())), Some((State::Landed { version: 3 }, true)));
-    assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 3 }));
+    assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 3, others: ChunkVersions::NONE }));
     assert_eq!(predictor.build_counts().outcomes_landed, 1);
 
     // 2: Denied -> entry removed, misprediction + rollback counted, repeat ignored.
@@ -1156,7 +1157,7 @@ fn a_covered_build_with_no_outcome_is_missed_at_strictly_cover_plus_repeats_plus
 
         let cover = S + 2;
         predictor.rebase(&base(cover, standing(), 1), cover, &rules, &field);
-        assert_eq!(predictor.entry(1).and_then(|e| e.cover_tick), Some(cover));
+        assert_eq!(predictor.entry(1).and_then(|e| e.cover_tick()), u32::try_from(cover).ok());
         assert_eq!(predictor.build_counts().missed, 0);
 
         // Through cover + R: still held.
@@ -1179,7 +1180,7 @@ fn a_covered_build_with_no_outcome_is_missed_at_strictly_cover_plus_repeats_plus
         let cover = S + 2;
         let refused_base = |tick| Base { refused_seq: 1, ..base(tick, standing(), 0) };
         predictor.rebase(&refused_base(cover), cover, &rules, &field);
-        assert_eq!(predictor.entry(1).and_then(|e| e.cover_tick), Some(cover));
+        assert_eq!(predictor.entry(1).and_then(|e| e.cover_tick()), u32::try_from(cover).ok());
 
         predictor.rebase(&refused_base(cover + repeats), cover + repeats, &rules, &field);
         assert!(predictor.entry(1).is_some(), "still held at cover + R");
@@ -1206,7 +1207,7 @@ fn strike_follows_first_judgement_and_denials_after_stamp_gap_and_mispredicted_l
     assert_eq!(predictor.build_counts().judged_denied[Denied::Empty.index()], 1);
 
     // Server says seq 1 actually landed (misprediction): entry writes, mispredicted_landed counted.
-    assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 2 }));
+    assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 2, others: ChunkVersions::NONE }));
     assert_eq!(predictor.entry(1).map(|e| (e.state, e.writes())), Some((State::Landed { version: 2 }, true)));
     assert_eq!(predictor.build_counts().mispredicted_landed, 1);
 
@@ -1248,7 +1249,7 @@ fn placement_reset_clears_pending_entries_while_applied_entries_still_resolve_on
     assert_eq!(predictor.entry(1).map(|e| e.state), Some(State::Applied), "applied entry kept");
 
     // Outcome for applied seq 1 still resolves after the reset.
-    assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 4 }));
+    assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 4, others: ChunkVersions::NONE }));
     assert_eq!(predictor.entry(1).map(|e| e.state), Some(State::Landed { version: 4 }));
 }
 
@@ -1262,7 +1263,7 @@ fn a_build_sent_after_an_overtaking_base_is_judged() {
     let pose = ActorState { position: quantised, grounded: true, ..ActorState::default() };
 
     let mut predictor = Predictor::new();
-    predictor.begin_world(8);
+    predictor.begin_world(8, &MorkBlockTable::default());
     predictor.rebase(&base(S, pose, 0), S, &rules, &field);
     // Overtaking base: target S < base.tick S + 5.
     let shown = predictor.rebase(&base(S + 5, pose, 0), S, &rules, &field);
@@ -1337,7 +1338,7 @@ fn end_world_keeps_refused_seen_across_world_sessions() {
 
     // World session ends while the connection stays up; Pilot keeps echoing refused_seq = 5.
     predictor.end_world();
-    predictor.begin_world(8);
+    predictor.begin_world(8, &MorkBlockTable::default());
     let next_world_base = Base { refused_seq: 5, ..base(S + 10, standing(), 4) };
     let shown = predictor.rebase(&next_world_base, S + 10, &rules, &field);
     assert_eq!(predictor.counts().refusals, 1, "end_world must not double-count an old refusal");
@@ -1378,7 +1379,7 @@ fn a_build_first_judged_unjudged_fallback_on_retire_or_outcome_still_starts_its_
     field.seam_z = Some(3);
     assert_eq!(predictor.extend(S + 1, &rules, &field), Some(Shown::Authority(Why::Missing)));
     assert_eq!(predictor.take_strike(), None);
-    predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 2 });
+    predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 2, others: ChunkVersions::NONE });
     assert_eq!(predictor.entry(1).and_then(|e| e.judgement), Some(Judgement::Unjudged(Cause::Fallback)));
     assert_eq!(
         predictor.take_strike(),
@@ -1467,7 +1468,7 @@ fn every_outcome_against_every_judgement_matrix() {
             assert_eq!(judgement(&predictor, seq), Some(Judgement::Denied(Denied::Taken)));
         }
         // Landed against Denied -> mispredicted_landed, entry becomes Landed { version } and writes!
-        assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 5 }));
+        assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 5, others: ChunkVersions::NONE }));
         assert_eq!(predictor.entry(1).map(|e| e.state), Some(builds::State::Landed { version: 5 }));
         assert!(writes(&predictor, 1), "server Landed overrules Denied judgement and writes");
         // Denied against Denied -> removed, no rollback, no misprediction.
@@ -1507,7 +1508,7 @@ fn every_outcome_against_every_judgement_matrix() {
             assert!(!writes(&predictor, seq));
         }
         // Landed against Unjudged -> becomes Landed { version } and writes; NOT mispredicted.
-        assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 3 }));
+        assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 3, others: ChunkVersions::NONE }));
         assert_eq!(predictor.entry(1).map(|e| e.state), Some(builds::State::Landed { version: 3 }));
         assert!(writes(&predictor, 1));
         // Denied, Unstored, Dropped, Refused against Unjudged -> removed, no misprediction, no rollback.
@@ -1538,7 +1539,7 @@ fn every_unjudged_cause_is_counted_separately_and_writes_nothing() {
     // Capacity 5 so the 6th build hits unjudged_table_full.
     let mut field = Field::new();
     let mut predictor = Predictor::new();
-    predictor.begin_world(5);
+    predictor.begin_world(5, &MorkBlockTable::default());
 
     // 1. Cause::Fallback: build sent while no horizon (server pose shown), then retired on rebase.
     send(&mut predictor, 1, S + 1, placing([4, 8, 6], [4, 7, 6]));
@@ -1709,9 +1710,9 @@ fn fence_and_fallback_keep_existing_entries_and_send_new_builds_unjudged() {
     assert!(matches!(shown, Shown::Predicted(_)));
     assert_eq!(judgement(&predictor, 3), Some(Judgement::Unjudged(Cause::Fallback)));
     assert_eq!(predictor.build_counts().unjudged_fallback, 1);
-    assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 2 }));
+    assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: 2, others: ChunkVersions::NONE }));
     assert!(!predictor.on_build_outcome(BuildOutcome::Denied { seq: 2, reason: Denied::Taken }));
-    assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 3, version: 3 }));
+    assert!(!predictor.on_build_outcome(BuildOutcome::Landed { seq: 3, version: 3, others: ChunkVersions::NONE }));
     assert_eq!(predictor.build_counts().rollbacks, 1);
 }
 
@@ -1885,7 +1886,7 @@ fn a_jump_replayed_after_a_predicted_placement_over_its_rung_is_a_plain_let_go()
     };
     let replay = |build: Option<Build>| {
         let mut predictor = Predictor::new();
-        predictor.begin_world(8);
+        predictor.begin_world(8, &MorkBlockTable::default());
         predictor.rebase(&base(S, held, 0), S, &rules, &field);
         predictor.record(Sent { seq: 1, stamp: S + 1, input: jump, build });
         let shown = predictor.rebase(&base(S, held, 0), S + 1, &rules, &field);

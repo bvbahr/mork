@@ -1,23 +1,22 @@
-// mork's own zombie figure (`mork.figures/zombie_1`) standing beside `zombie_1` (the shambler) by day on
-// the flat roof stage (`walkers.content.ts`: voxels x 36..67, z -204..-177 on the base terrain seed), so
-// both are met side by side at once while the base set keeps `zombie_1` on the shambler until the owner
-// judges the finished figure.
+// The game's zombie (`mork.bestiary:zombie_1`, mork's own figure) standing beside the one it took the place of, drawn as
+// the shambler with the body and the wind-up it had, by day on the flat roof stage (`walkers.content.ts`: voxels
+// x 36..67, z -204..-177 on the base terrain seed), so that both are met side by side at once.
 import { added, change } from '../lib/overlay.ts';
 import { ids } from '../packs.ts';
 import bestiary from '../packs/mork.bestiary.ts';
 import base from './base.content.ts';
 
-const zombieOwn = `${ids.bestiary}:zombie_own`;
+const shambler = `${ids.bestiary}:shambler`;
 
 export default change(base, {
   'actors.json': {
     kinds: {
-      [zombieOwn]: added(
+      [shambler]: added(
         change(bestiary.actors.zombie_1, {
-          model: 'mork.figures/zombie_1',
-          // Stoop body and eyes; strike hits 0.40 s into its clip, matching windup_s.
-          habitus: { height: 1.48, eye_height: 1.34 },
-          bash: { windup_s: 0.4 },
+          model: 'skelly.bestiary/shambler',
+          // It stands upright, and its strike hits 0.45 s into its clip.
+          habitus: { height: 1.8, eye_height: 1.6 },
+          bash: { windup_s: 0.45 },
         }),
       ),
     },
@@ -28,13 +27,13 @@ export default change(base, {
         // Both stand 8 m ahead of spawn, 4 m apart, turned just outside sight so they stand for inspection
         // first and then wander or chase as soon as the player steps in.
         'demo:shambler': added({
-          kind: `${ids.bestiary}:zombie_1`,
+          kind: shambler,
           x: 52,
           z: -190,
           heading_deg: 265,
         }),
         'demo:own': added({
-          kind: zombieOwn,
+          kind: `${ids.bestiary}:zombie_1`,
           x: 48,
           z: -190,
           heading_deg: 95,

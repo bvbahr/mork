@@ -9,8 +9,8 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::content::{
     BlockMarkContent, ClientLocal, ClientUi, ContentError, CrackStageContent, CracksContent, CrosshairContent,
     DevtoolsContent, MS_PER_SECOND, MorkDebugText, MorkMemoryBudget, MorkProfiling, MorkPumpLimits, MorkRemoteEasing,
-    MorkSessionTuning, MorkViewOffers, MouseContent, OPAQUE_UI_PERCENT, StartFailure, TextContent, UiColourContent,
-    UiLookContent, ViewContent, WindowColoursContent,
+    MorkSessionTuning, MorkViewOffers, MouseContent, OPAQUE_UI_PERCENT, PlantMarkContent, StartFailure, TextContent,
+    UiColourContent, UiLookContent, ViewContent, WindowColoursContent,
 };
 use mork_core::movement::MorkMovementMode;
 use mork_core::protocol::{CRACK_STAGES, Decline};
@@ -33,12 +33,20 @@ pub const MORK_DECLINE_TEXTS: usize = 11;
 /// the entry 0 of `MorkStartFailure::None`.
 pub const MORK_START_FAILURE_TEXTS: usize = 10;
 pub const MORK_BLOCK_KINDS: usize = 64;
+/// The farthest a wall finish may slide a corner along any axis, in millimetres (`world::block::MAX_SLIDE_MM`).
+pub const MORK_MAX_SLIDE_MM: u8 = 70;
 /// `MorkBlock::shape` of a cube.
 pub const MORK_SHAPE_CUBE: u8 = 0;
 /// `MorkBlock::shape` of a ladder facing 0; the others follow, to `MORK_SHAPE_LADDER_LAST`.
 pub const MORK_SHAPE_LADDER_FIRST: u8 = 1;
 /// `MorkBlock::shape` of a ladder facing 3.
 pub const MORK_SHAPE_LADDER_LAST: u8 = 4;
+/// `MorkBlock::shape` of a 45° wedge, which lies the way its voxel's word says.
+pub const MORK_SHAPE_SLANT: u8 = 5;
+/// `MorkBlock::shape` of an upright bar in the middle of its voxel.
+pub const MORK_SHAPE_POST: u8 = 6;
+/// `MorkBlock::shape` of a board against the side of its voxel that its voxel's word says.
+pub const MORK_SHAPE_PANEL: u8 = 7;
 pub const MORK_MAX_WALLS: usize = 4;
 /// The most actors a session's table may be declared for, the crowd and the server's actors together.
 pub const MORK_MAX_DRAWN_ACTORS: u32 = 4096;
@@ -87,9 +95,13 @@ const _: () = {
     assert!(MORK_KEY_NAME_BYTES == mork_core::content::MORK_KEY_NAME_BYTES);
     assert!(MORK_HELD_KEYS == mork_core::content::HELD_KEYS.len());
     assert!(MORK_BLOCK_KINDS == mork_core::world::block::MORK_BLOCK_KINDS);
+    assert!(MORK_MAX_SLIDE_MM == mork_core::world::block::MAX_SLIDE_MM);
     assert!(MORK_SHAPE_CUBE == mork_core::world::block::MORK_SHAPE_CUBE);
     assert!(MORK_SHAPE_LADDER_FIRST == mork_core::world::block::MORK_SHAPE_LADDER_FIRST);
     assert!(MORK_SHAPE_LADDER_LAST == mork_core::world::block::MORK_SHAPE_LADDER_LAST);
+    assert!(MORK_SHAPE_SLANT == mork_core::world::block::MORK_SHAPE_SLANT);
+    assert!(MORK_SHAPE_POST == mork_core::world::block::MORK_SHAPE_POST);
+    assert!(MORK_SHAPE_PANEL == mork_core::world::block::MORK_SHAPE_PANEL);
     assert!(MORK_MAX_WALLS == mork_core::world::worldgen::MORK_MAX_WALLS);
     assert!(MORK_MAX_DRAWN_ACTORS == mork_core::content::MAX_DRAWN_ACTORS);
     assert!(MORK_MAX_VIEWPOINTS == mork_core::content::MORK_MAX_VIEWPOINTS);
@@ -571,6 +583,7 @@ pub struct MorkCrosshair {
     pub aimed: [f32; 3],
     pub unaimed: [f32; 3],
     pub block_mark: MorkBlockMark,
+    pub plant_mark: MorkPlantMark,
 }
 
 /// The mark on the block the player's eyes aim at (`content::BlockMarkContent`), drawn only with the
@@ -586,6 +599,18 @@ pub struct MorkBlockMark {
     pub outline_px: f32,
     /// The tint over the side aimed at, its opacity last.
     pub side: [f32; 4],
+}
+
+/// The mark on the tree or rock the player's eyes aim at (`content::PlantMarkContent`), drawn only with the
+/// crosshair.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MorkPlantMark {
+    /// 1 when it is drawn, 0 when it is not.
+    pub shown: u8,
+    /// The colour of the line about it in full light, sRGB, and how many pixels wide it is.
+    pub line_colour: [f32; 3],
+    pub line_px: f32,
 }
 
 /// How cracks in damaged blocks are drawn (`content::CracksContent`).
@@ -677,6 +702,7 @@ impl MorkCrosshair {
             aimed: srgb(content.aimed),
             unaimed: srgb(content.unaimed),
             block_mark: MorkBlockMark::from_content(&content.block_mark),
+            plant_mark: MorkPlantMark::from_content(content.plant_mark),
         }
     }
 }
@@ -690,6 +716,13 @@ impl MorkBlockMark {
             outline_px: content.outline_px as f32,
             side: tinted(content.side.colour, content.side.opacity_percent),
         }
+    }
+}
+
+impl MorkPlantMark {
+    #[expect(clippy::cast_precision_loss, reason = "the content bounds the width to an f32's exact range")]
+    fn from_content(content: PlantMarkContent) -> Self {
+        Self { shown: u8::from(content.shown), line_colour: srgb(content.line_colour), line_px: content.line_px as f32 }
     }
 }
 
@@ -855,6 +888,12 @@ mod tests {
         assert_eq!(handed(&content), wanted);
         content.crosshair.block_mark.shown = false;
         assert_eq!(handed(&content), MorkBlockMark { shown: 0, ..wanted });
+
+        content.crosshair.plant_mark = PlantMarkContent { shown: true, line_colour: [255, 0, 51], line_px: 3 };
+        assert_eq!(
+            MorkUiLook::from_content(&content).crosshair.plant_mark,
+            MorkPlantMark { shown: 1, line_colour: [1.0, 0.0, 0.2], line_px: 3.0 }
+        );
     }
 
     #[test]

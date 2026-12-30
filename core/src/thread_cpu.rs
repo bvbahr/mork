@@ -58,9 +58,11 @@ pub fn used() -> Option<Duration> {
 
 /// The CPU the calling thread has used since `started`, its own earlier reading of `used`: the one
 /// way a span of a thread's work is timed. `None` when either reading is missing or the clock ran
-/// back; a scope timed so is then not counted, rather than counted on another clock.
+/// back; a scope timed so is then not counted, rather than counted on another clock. A span that
+/// was never started costs no reading: one takes a microsecond on the reference machine.
 pub fn since(started: Option<Duration>) -> Option<Duration> {
-    used()?.checked_sub(started?)
+    let started = started?;
+    used()?.checked_sub(started)
 }
 
 #[cfg(test)]

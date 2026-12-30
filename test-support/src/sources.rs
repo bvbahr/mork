@@ -45,14 +45,16 @@ pub fn implementing(text: &str, traits: &[&str]) -> Result<Vec<String>, String> 
 
 /// Whether `listed`, the texts a digest covers, is exactly the files of `files` that `required` names
 /// and those that implement one of `traits` (`implementing`), each once; `files` as `rust_files`
-/// gives them.
+/// gives them. A file that names none of `traits` is not read as Rust.
 pub fn agree(listed: &[&[u8]], files: &[(PathBuf, String)], required: &[&str], traits: &[&str]) -> Result<(), String> {
     let mut covered = Vec::new();
     for name in required {
         let file = files.iter().find(|(path, _)| path == Path::new(name)).ok_or(format!("{name} is no source"))?;
         covered.push(file);
     }
-    for file in files {
+    // Only a text that names one of the traits can implement one, rename one or hand one to a macro, and reading a
+    // text as Rust costs far more than looking for a name in it.
+    for file in files.iter().filter(|file| traits.iter().any(|name| file.1.contains(name))) {
         let types = implementing(&file.1, traits).map_err(|why| format!("{}: {why}", file.0.display()))?;
         if !types.is_empty() && !covered.contains(&file) {
             covered.push(file);

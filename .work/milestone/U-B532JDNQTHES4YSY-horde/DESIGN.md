@@ -13,7 +13,7 @@ This inventory is the pre-told baseline (plan drafted 2026-12-15), kept as the e
   - Mobs keep their brain in tables beside it (`server/src/mobs.rs#Mobs`: `Mob`, `WanderState`, `LightCache`). `server/src/mobs.rs#Verdicts` is `capacity.actors` squared.
   - `server/src/sim.rs#Sim::step_mobs` steps every mob each tick in id order. `Sim::perceive_targets` scans the whole actor capacity for players, per mob, and floods a target's light only on a cache miss, which a moved target causes. Then come steering (`server/src/mobs.rs#steer_towards`), the shared `core/src/movement.rs#step`, and a jump when `jump_clears_step` says a blocked chaser clears a ledge.
   - A chaser that loses sight walks to the last seen position until it gives up (5 s for zombie_1).
-  - A mob stands while the ground its step reads is not wanted or not held (D-7ZSMOGYIDFXYGOEJ). The sim holds ground only within its reach of players: 16 m each way in `content/local/server.ts`.
+  - A mob stands while the ground its step reads is not wanted or not held (D-FS4X2H567FP33TL3). The sim holds ground only within its reach of players: 16 m each way in `content/local/server.ts`.
 - **Replication.**
   - `server/src/actors.rs#Interest::select` keeps the nearest `MAX_ACTORS` (31) of a client's interest: ±96 m on each horizontal axis and ±48 m vertically, the own actor always included.
   - `Sim::tell` sends them as one `Actors` datagram a tick. Each record is 36 bytes (`core/src/protocol.rs#ACTOR_BYTES`).
@@ -143,7 +143,7 @@ Regression tests for every consumer, the lights' included, come before the sende
      - **Candidates.** The generator says at which heights ground may bear something. That proves nothing: not support, and not the clearance a body needs (gorehorn is 1 m wide and 2.2 m tall). The topmost block of a column is no candidate, since it may be a roof.
      - **Verification.** A member becomes a placed actor only after the reduced tier's own check of the real ground, edits included: something under its feet that bears it, and its whole body box free of solids. The reads a tick may spend are bounded, and which member is asked next is fixed by the tick.
      - **Failure.** A candidate that fails moves to the next in order. With none left within the permitted displacement, or no reads left on the tick, the member stays pending.
-     - **Promotion is another matter.** A reduced-tier actor moves only between places it can stand at. Before it takes a full step, support and clearance are checked against held blocks, or it stays reduced and is counted: no actor takes a full step against ground that is not held (D-7ZSMOGYIDFXYGOEJ).
+     - **Promotion is another matter.** A reduced-tier actor moves only between places it can stand at. Before it takes a full step, support and clearance are checked against held blocks, or it stays reduced and is counted: no actor takes a full step against ground that is not held (D-FS4X2H567FP33TL3).
 4. **Priorities.** Covered above. Plus the verdict on prediction, which compared remote error by refresh class with the easing: no client predicts a zombie (D-RCY6ZJRXVPRCO5TQ). One told in turn is carried on at its told velocity until its next turn is due (D-HKFKA4OYWIGSJOTG).
 
 ## Risks, and what is measured first
