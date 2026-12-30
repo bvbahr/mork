@@ -171,12 +171,18 @@ fn depth(judge: &mut Judge<'_>, scene: &Scene, kind: Kind, state: &State) -> f64
     if inside > 0.0 && clear == most { f64::INFINITY } else { clear }
 }
 
-/// Whether a body whose middle has just gone past the obstacle's, along the way, went through it: moved back along the
-/// way to beside it, the two overlap by more than 2 cm.
-fn went_through(run: &Run, obstacle: &Obstacle, state: &State) -> bool {
+/// Whether a body whose middle has gone past the obstacle's between `last` and `now` went through it: where it was beside
+/// it, turned as it was there, the two overlap by more than 2 cm.
+fn went_through(run: &Run, obstacle: &Obstacle, way: V, last: &State, now: &State) -> bool {
     let (middle, core) = obstacle.core(0.02);
-    let back = dot(sub(middle, state.at), run.way);
-    gap(run.kind, add(state.at, mul(run.way, back)), state.turn, &core) < 1e-6
+    let [before, after] = [last, now].map(|s| dot(sub(middle, s.at), way));
+    let share = (before / (before - after)).clamp(0.0, 1.0);
+    let at = add(last.at, mul(sub(now.at, last.at), share));
+    // The two turns are at most a few degrees apart, so the straight line between them, made whole again, will do.
+    let same = if (0..4).map(|k| last.turn[k] * now.turn[k]).sum::<f64>() < 0.0 { -1.0 } else { 1.0 };
+    let turn = [0, 1, 2, 3].map(|k| last.turn[k] + (same * now.turn[k] - last.turn[k]) * share);
+    let long = turn.iter().map(|c| c * c).sum::<f64>().sqrt();
+    gap(run.kind, at, turn.map(|c| c / long), &core) < 1e-6
 }
 
 /// A run that has failed rule 2, stepped on until the body of that rule is out: its greatest depth, the ticks from the
@@ -429,7 +435,7 @@ pub(super) fn judge(
             && run.passes
         {
             let past = |at: V| dot(sub(at, obstacle.core(0.0).0), way) > 0.0;
-            if past(now.at) && !past(last.at) && went_through(run, obstacle, &now) {
+            if past(now.at) && !past(last.at) && went_through(run, obstacle, way, &last, &now) {
                 let why = format!("went through the obstacle, at {} speed {speed:.3}", rounded(now.at));
                 return fail(1, why);
             }
@@ -517,9 +523,15 @@ pub(super) fn judge(
         }
         last = now;
         let ended = if rules.met.is_some() {
-            // A strike is over a second after it, or once the body is well off from where it was.
+            // A strike is over a second after it, or once the body is well off from where it was: all of its length and more
+            // where it may pass, as its middle comes last to where it is judged.
+            let off = if run.passes { OFF + 2.0 * run.kind.reach(run.turn, way) } else { OFF };
             met_at.is_some_and(|met| {
-                if rules.rest { rested } else { step >= met + second || norm(sub(now.at, met_where)) >= OFF }
+                if rules.rest {
+                    rested
+                } else {
+                    (step >= met + second && !(run.passes && speed > 0.1)) || norm(sub(now.at, met_where)) >= off
+                }
             })
         } else if rules.rest {
             rested && still_for >= 2 * second
