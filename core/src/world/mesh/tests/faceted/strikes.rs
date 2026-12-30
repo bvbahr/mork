@@ -81,6 +81,8 @@ struct Options {
     /// The speck that forces the sweep: its radius in metres (a step longer than half of it is swept), and whether it
     /// touches nothing and is swept by nobody.
     speck: f64,
+    /// The speck's radius as a share of its body's thinnest half, in its stead.
+    speck_part: Option<f64>,
     mute: bool,
     /// The speed below which the engine takes a body to be at rest, where it isn't its own 0.05 m/s (the loads only).
     rest: Option<f64>,
@@ -108,6 +110,7 @@ const STOCK: Options = Options {
     wheel_hull: false,
     forced_sweep: false,
     speck: 0.001,
+    speck_part: None,
     mute: false,
     rest: None,
     passes: None,
@@ -218,6 +221,13 @@ fn told(failure: &run::Failure) -> String {
     format!("step {} rule {}: {}", failure.step, failure.rule, failure.why)
 }
 
+impl Options {
+    /// The speck's radius in a body whose thinnest half is `thinnest`.
+    fn speck_in(&self, thinnest: f64) -> f64 {
+        self.speck_part.map_or(self.speck, |part| part * thinnest)
+    }
+}
+
 /// The ways out named in `STRIKES_WAY`, joined by commas.
 fn options() -> Options {
     let ways = std::env::var("STRIKES_WAY").unwrap_or_default();
@@ -245,6 +255,10 @@ fn options() -> Options {
             passes if passes.starts_with("passes-") => options.passes = Some(passes[7..].parse().expect("passes")),
             // Millimetres a second.
             rest if rest.starts_with("rest-") => options.rest = Some(rest[5..].parse::<f64>().expect("mm/s") / 1000.0),
+            // Hundredths of the thinnest half.
+            part if part.starts_with("part-") => {
+                options.speck_part = Some(part[5..].parse::<f64>().expect("hundredths") / 100.0);
+            }
             // The speck's radius in millimetres.
             speck if speck.starts_with("speck-") => options.speck = speck[6..].parse::<f64>().expect("mm") / 1000.0,
             other => panic!("no way out named {other}"),

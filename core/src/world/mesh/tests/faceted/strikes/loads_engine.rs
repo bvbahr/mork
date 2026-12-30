@@ -163,8 +163,12 @@ impl Many for World {
         }
         self.world.insert_collider(made, Some(handle));
         if self.options.forced_sweep {
+            let thinnest = match kind {
+                Kind::Car => CAR_HALF.into_iter().fold(Real::INFINITY, Real::min),
+                Kind::Crate => CRATE_HALF as Real,
+            } as f64;
             let groups = if self.options.mute { InteractionGroups::none() } else { InteractionGroups::all() };
-            let speck = ColliderBuilder::ball(self.options.speck as Real).density(0.0).collision_groups(groups);
+            let speck = ColliderBuilder::ball(self.options.speck_in(thinnest) as Real).density(0.0).collision_groups(groups);
             let speck = speck.user_data(self.bodies.len() as u128 + 1);
             self.world.insert_collider(speck, Some(handle));
         }
