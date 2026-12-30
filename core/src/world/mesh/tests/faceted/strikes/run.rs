@@ -1,6 +1,7 @@
 //! One run of one body, and the six rules that judge it.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use super::geom::{Kind, LEVEL, Obstacle, Quat, V, add, dot, gap, mul, norm, sub, unit};
@@ -444,6 +445,7 @@ pub(super) fn judge(
         let along = dot(gone, way);
         let speed = dot(now.velocity, way);
         if let Some(path) = path.as_deref_mut() {
+            let judged = depth(&mut judge, &run.scene, run.kind, &now);
             path.push(format!(
                 "step {step} t {:.4} at {} v {} turn ({:.3}, {:.3}, {:.3}, {:.3}){}",
                 f64::from(step) / f64::from(second),
@@ -455,6 +457,12 @@ pub(super) fn judge(
                 now.turn[3],
                 if now.swept { " swept" } else { "" },
             ));
+            if let Some(line) = path.last_mut() {
+                let _ = write!(line, " deep {judged:.4}");
+                for (n, deep) in sim.touching() {
+                    let _ = write!(line, " | n ({:.3}, {:.3}, {:.3}) {deep:.4}", n[0], n[1], n[2]);
+                }
+            }
         }
         if left_the_scene(run, now.at) {
             return fail(0, format!("left the scene at {}, speed {}", rounded(now.at), rounded(now.velocity)));

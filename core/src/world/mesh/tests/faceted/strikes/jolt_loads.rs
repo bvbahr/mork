@@ -1,0 +1,257 @@
+//! Jolt behind `Many`, for the loads test: the ground's chunks and many bodies, the cars on four rays each. The springs
+//! and tyres are those of `loads_engine.rs`, ours, here over Jolt's ray cast.
+
+use jolt_probe::World;
+use mork_test_support::{thread_allocated_bytes, thread_live_bytes};
+
+use super::geom::{self, V, add, cross, dot, mul, sub};
+use super::jolt_engine::{config, flat, told};
+use super::loads::{Body, Contacts, Kind, Many};
+use super::{Options, Triangles};
+
+const CAR_HALF: V = [2.2, 0.6, 0.9];
+const CAR_MASS: f64 = 1200.0;
+const CRATE_HALF: f64 = 0.25;
+const CRATE_MASS: f64 = 30.0;
+const FRICTION: f64 = 0.5;
+/// Where the rays begin on the body, and their length with a wheel hanging free.
+const MOUNT: V = [1.5, -0.3, 0.75];
+const RAY: f64 = 0.7;
+/// The springs' own frequency, Hz, and the share of the critical damping.
+const SPRING_HZ: f64 = 1.5;
+const DAMPING: f64 = 0.35;
+const GRIP: f64 = 0.8;
+/// Ground that faces further from the body's up than this holds no wheel up.
+const WALL: f64 = 0.35;
+/// Jolt's room, given at the start: bodies, the ground's chunks among them; pairs and contacts; the stack of a step.
+const MAX_BODIES: u32 = 512;
+const ROOM: u32 = 4096;
+const TEMP: u32 = 10 << 20;
+/// The most pairs of bodies a step's contacts are told for.
+const PAIRS: usize = 4096;
+
+struct Car {
+    body: u32,
+    /// The speed it is driven at along its heading; `None` while it is parked.
+    speed: Option<f64>,
+    /// How far each tread is bent while parked, along and across.
+    tread: [[f64; 2]; 4],
+}
+
+struct Loaded {
+    world: World,
+    bodies: Vec<u32>,
+    cars: Vec<Car>,
+    options: Options,
+    pairs: Vec<[u64; 2]>,
+    /// How many pairs the last step left.
+    told: usize,
+    dt: f64,
+    /// What Jolt holds for its capacities alone.
+    capacities: i64,
+    /// What it holds for the ground, in bytes.
+    ground: i64,
+}
+
+pub(super) fn new(double: bool, options: Options) -> Box<dyn Many> {
+    let pairs = vec![[0; 2]; PAIRS];
+    let before = jolt_probe::memory().1;
+    let mut settings = config(options, true, MAX_BODIES, ROOM, TEMP);
+    settings.listen = 1;
+    let world = World::new(double, &settings);
+    let capacities = jolt_probe::memory().1 - before;
+    Box::new(Loaded {
+        world,
+        bodies: Vec::with_capacity(128),
+        cars: Vec::with_capacity(16),
+        options,
+        pairs,
+        told: 0,
+        dt: 1.0 / 30.0 / f64::from(options.substeps),
+        capacities,
+        ground: 0,
+    })
+}
+
+/// `v` of length one, or nothing.
+fn unit_or_zero(v: V) -> V {
+    let long = geom::norm(v);
+    if long > 1e-12 { mul(v, 1.0 / long) } else { [0.0; 3] }
+}
+
+impl Loaded {
+    fn ray_down(&self, from: V, way: V, most: f64) -> Option<(f64, V)> {
+        self.world.ray(from, mul(way, most)).map(|(share, normal)| (share * most, normal))
+    }
+
+    /// The springs, dampers and tyres of car `c` over a step.
+    fn car_wheels(&mut self, c: usize) {
+        let car = &self.cars[c];
+        let (id, speed) = (car.body, car.speed);
+        let body = self.world.state(id);
+        // A parked car that sleeps is left to sleep.
+        if speed.is_none() && body.asleep != 0 {
+            return;
+        }
+        let [ahead, up, side] = geom::axes(body.turn);
+        let at = |p: V| add(body.at, add(add(mul(ahead, p[0]), mul(up, p[1])), mul(side, p[2])));
+        let omega = std::f64::consts::TAU * SPRING_HZ;
+        let carried = CAR_MASS / 4.0;
+        let (rate, damper) = (carried * omega * omega, 2.0 * DAMPING * carried * omega);
+        let mut pushes = [([0.0; 3], [0.0; 3]); 4];
+        let mut tread = car.tread;
+        for (i, (push, tread)) in pushes.iter_mut().zip(&mut tread).enumerate() {
+            let mount =
+                [if i < 2 { MOUNT[0] } else { -MOUNT[0] }, MOUNT[1], if i % 2 == 0 { MOUNT[2] } else { -MOUNT[2] }];
+            let from = at(mount);
+            let down = mul(up, -1.0);
+            let Some((far, normal)) = self.ray_down(from, down, RAY).filter(|(_, normal)| dot(*normal, up) >= WALL)
+            else {
+                *tread = [0.0; 2];
+                continue;
+            };
+            let point = sub(from, mul(up, far));
+            let load = (rate * (RAY - far) - damper * dot(self.world.point_velocity(id, from), up)).max(0.0);
+            let along = unit_or_zero(sub(ahead, mul(normal, dot(ahead, normal))));
+            let left = cross(normal, along);
+            let v = self.world.point_velocity(id, point);
+            let v = [dot(v, along), dot(v, left)];
+            let grip = GRIP * load;
+            let mut force = if let Some(speed) = speed {
+                // Across, the tyre holds the car to its course; along, it is pulled to its speed.
+                *tread = [0.0; 2];
+                [(speed - v[0]) * carried / 0.2, -v[1] * carried / 0.05]
+            } else {
+                // A parked tyre's tread is a spring, so that the car stands on a slope and can sleep.
+                let hold = std::f64::consts::TAU * 1.5;
+                let (bend, damp) = (carried * hold * hold, 2.0 * carried * hold);
+                std::array::from_fn(|k| {
+                    tread[k] += v[k] * self.dt;
+                    -bend * tread[k] - damp * v[k]
+                })
+            };
+            let whole = force[0].hypot(force[1]);
+            if whole > grip {
+                force = force.map(|f| if whole > 0.0 { f * grip / whole } else { 0.0 });
+                if speed.is_none() {
+                    *tread = [0.0; 2];
+                }
+            }
+            *push = (add(mul(up, load), add(mul(along, force[0]), mul(left, force[1]))), point);
+        }
+        self.cars[c].tread = tread;
+        let wake = speed.is_some();
+        for (force, point) in pushes {
+            if force != [0.0; 3] {
+                self.world.force(id, force, point, wake);
+            }
+        }
+    }
+}
+
+impl Many for Loaded {
+    fn ground(&mut self, mesh: &Triangles) {
+        let before = jolt_probe::memory().1;
+        let (points, indices) = flat(mesh, self.options);
+        self.world.mesh(&points, &indices, [0.0; 3], FRICTION);
+        self.ground += jolt_probe::memory().1 - before;
+    }
+
+    fn seal(&mut self) {
+        self.world.optimize();
+    }
+
+    fn height(&self, x: f64, z: f64) -> Option<f64> {
+        self.ray_down([x, 60.0, z], [0.0, -1.0, 0.0], 100.0).map(|(far, _)| 60.0 - far)
+    }
+
+    fn add(&mut self, kind: Kind, at: V) {
+        let (half, mass) = match kind {
+            Kind::Car => (CAR_HALF, CAR_MASS),
+            Kind::Crate => ([CRATE_HALF; 3], CRATE_MASS),
+        };
+        let mut body = told(self.options, 0, half, at, geom::LEVEL, mass, FRICTION);
+        body.user = self.bodies.len() as u64 + 1;
+        let id = self.world.body(&body);
+        if matches!(kind, Kind::Car) {
+            self.cars.push(Car { body: id, speed: None, tread: [[0.0; 2]; 4] });
+        }
+        self.bodies.push(id);
+    }
+
+    fn put(&mut self, id: usize, at: V, yaw: f64, velocity: V) {
+        let turn = geom::about([0.0, 1.0, 0.0], yaw);
+        self.world.place(self.bodies[id], at, turn, velocity);
+        if let Some(car) = self.cars.get_mut(id) {
+            car.tread = [[0.0; 2]; 4];
+        }
+    }
+
+    fn drive(&mut self, car: usize, speed: Option<f64>) {
+        self.cars[car].speed = speed;
+        self.world.activate(self.cars[car].body);
+    }
+
+    fn wheels(&mut self) {
+        for c in 0..self.cars.len() {
+            self.car_wheels(c);
+        }
+    }
+
+    fn step(&mut self) {
+        self.world.step(self.dt as f32);
+    }
+
+    fn body(&self, id: usize) -> Body {
+        let now = self.world.state(self.bodies[id]);
+        Body {
+            at: now.at,
+            turn: now.turn,
+            axes: geom::axes(now.turn),
+            velocity: now.velocity,
+            sleeping: now.asleep != 0,
+        }
+    }
+
+    fn contacts(&mut self) -> Contacts {
+        let mut out = Contacts::default();
+        self.told = self.world.contacts(&mut self.pairs);
+        for &pair in &self.pairs[..self.told] {
+            out.pairs += 1;
+            let [a, b] = pair.map(|user| (user as usize).checked_sub(1));
+            let car = |id: Option<usize>| id.filter(|&id| id < self.cars.len());
+            for id in [car(a), car(b)].into_iter().flatten() {
+                out.cars |= 1 << id;
+            }
+            if let (Some(a), Some(b)) = (a, b) {
+                let awake = |id: usize| self.world.state(self.bodies[id]).asleep == 0;
+                out.moving |= awake(a) || awake(b);
+                // A car against a body that is none.
+                for (one, other) in [(a, b), (b, a)] {
+                    if one < self.cars.len() && other >= self.cars.len() {
+                        out.cars_on_crates |= 1 << one;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn asked(&self) -> u64 {
+        thread_allocated_bytes() + jolt_probe::memory().0
+    }
+
+    fn live(&self) -> i64 {
+        thread_live_bytes() + jolt_probe::memory().1
+    }
+
+    fn own_memory(&self) -> Option<String> {
+        let kib = |bytes: i64| bytes as f64 / 1024.0;
+        Some(format!(
+            "Jolt holds: for its capacities {:.0} KiB, for the ground {:.0} KiB; its step's stack at its fullest {:.0} KiB",
+            kib(self.capacities),
+            kib(self.ground),
+            kib(i64::from(self.world.temp_peak()))
+        ))
+    }
+}

@@ -249,6 +249,21 @@ impl Sim for World {
         self.world.step();
     }
 
+    fn touching(&self) -> Vec<(V, f64)> {
+        let mine = |c: ColliderHandle| self.body.is_some() && self.world.colliders[c].parent() == self.body;
+        let mut out = Vec::new();
+        for pair in self.world.contact_pairs().filter(|pair| pair.has_any_active_contact()) {
+            for manifold in pair.manifolds() {
+                let Some(deepest) = manifold.points.iter().map(|p| p.dist).reduce(Real::min) else {
+                    continue;
+                };
+                let towards = if mine(pair.collider1) { -1.0 } else { 1.0 };
+                out.push((wide(manifold.data.normal).map(|c| c * towards), -(deepest as f64)));
+            }
+        }
+        out
+    }
+
     fn state(&self) -> State {
         let body = &self.world.bodies[self.body.expect("a body")];
         let p = body.position();

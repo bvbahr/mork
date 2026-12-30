@@ -226,7 +226,7 @@ impl Many for World {
         }
     }
 
-    fn contacts(&self) -> Contacts {
+    fn contacts(&mut self) -> Contacts {
         let mut told = Contacts::default();
         for pair in self.world.contact_pairs().filter(|pair| pair.has_any_active_contact()) {
             told.pairs += 1;

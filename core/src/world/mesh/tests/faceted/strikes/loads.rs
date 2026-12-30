@@ -69,7 +69,19 @@ pub(super) trait Many {
     fn wheels(&mut self);
     fn step(&mut self);
     fn body(&self, id: usize) -> Body;
-    fn contacts(&self) -> Contacts;
+    fn contacts(&mut self) -> Contacts;
+    /// Bytes asked of any allocator the engine uses, on this thread, ever.
+    fn asked(&self) -> u64 {
+        thread_allocated_bytes()
+    }
+    /// Bytes held now.
+    fn live(&self) -> i64 {
+        thread_live_bytes()
+    }
+    /// What the engine's own allocator holds, where it has one.
+    fn own_memory(&self) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -493,6 +505,8 @@ struct Lived {
     fastest: (f64, usize, usize, V),
     highest: (f64, usize, usize, V),
     peak_bytes: i64,
+    /// Every bit of every body's way, folded together: two runs alike have the same.
+    bits: u64,
 }
 
 struct Run<'a> {
@@ -660,13 +674,13 @@ impl Run<'_> {
         let mut told = Tick::default();
         let began = thread_cpu::used().expect("the thread's CPU clock reads");
         for _ in 0..self.steps {
-            let before = thread_allocated_bytes();
+            let before = self.world.asked();
             self.world.wheels();
-            let between = thread_allocated_bytes();
+            let between = self.world.asked();
             self.world.step();
             told.wheels += between - before;
-            told.step += thread_allocated_bytes() - between;
-            self.lived.peak_bytes = self.lived.peak_bytes.max(thread_live_bytes() - self.base_bytes);
+            told.step += self.world.asked() - between;
+            self.lived.peak_bytes = self.lived.peak_bytes.max(self.world.live() - self.base_bytes);
         }
         told.ms = thread_cpu::since(Some(began)).expect("the thread's CPU clock reads").as_secs_f64() * 1000.0;
         told
@@ -686,6 +700,10 @@ impl Run<'_> {
         }
         for id in 0..BODIES {
             let body = self.world.body(id);
+            for value in body.at.into_iter().chain(body.turn).chain(body.velocity) {
+                // FNV-1a over the bits.
+                self.lived.bits = (self.lived.bits ^ value.to_bits()).wrapping_mul(0x0100_0000_01b3);
+            }
             told.awake += u32::from(!body.sleeping);
             if body.sleeping {
                 continue;
@@ -886,7 +904,13 @@ fn print(case: Case, ticks: &[Tick], lived: &Lived) -> Vec<String> {
 }
 
 fn run(case: Case, double: bool, options: Options, patch: &Patch) -> Vec<String> {
-    let mut world = if double { double::many(options) } else { single::many(options) };
+    let mut world = if options.jolt {
+        jolt_loads::new(double, options)
+    } else if double {
+        double::many(options)
+    } else {
+        single::many(options)
+    };
     for mesh in &patch.meshes {
         world.ground(mesh);
     }
@@ -910,7 +934,7 @@ fn run(case: Case, double: bool, options: Options, patch: &Patch) -> Vec<String>
     let (round, rounds) = case.length();
     let mut ticks = Vec::with_capacity(round * rounds);
     let judge = Judge::new(&patch.ground);
-    let base_bytes = thread_live_bytes();
+    let base_bytes = world.live();
     for home in &places.cars {
         world.add(Kind::Car, home.at);
     }
@@ -945,6 +969,10 @@ fn run(case: Case, double: bool, options: Options, patch: &Patch) -> Vec<String>
             .collect();
         println!("  bodies that were awake, for how long, and how far they got: {awake:?}");
     }
+    if let Some(own) = run.world.own_memory() {
+        println!("  {own}");
+    }
+    println!("  the bits of every body's way, folded: {:016x}", run.lived.bits);
     print(case, &ticks, &run.lived)
 }
 
@@ -953,7 +981,9 @@ fn run(case: Case, double: bool, options: Options, patch: &Patch) -> Vec<String>
 fn loads() {
     let ways = std::env::var("STRIKES_WAY").unwrap_or_default();
     let mut options = options();
-    (options.parted, options.stiff) = (Some(false), Some(240.0));
+    if !options.jolt {
+        (options.parted, options.stiff) = (Some(false), Some(240.0));
+    }
     if ways.is_empty() {
         (options.no_reuse, options.forced_sweep) = (true, true);
     }
@@ -979,8 +1009,9 @@ fn loads() {
         for &double in precisions {
             let precision = if double { "f64" } else { "f32" };
             println!(
-                "{} | {precision} | no-reuse {}, forced-sweep {}, {} steps",
+                "{} | {precision} | jolt {}, no-reuse {}, forced-sweep {}, {} steps",
                 case.name(),
+                options.jolt,
                 options.no_reuse,
                 options.forced_sweep,
                 options.substeps

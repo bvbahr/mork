@@ -15,6 +15,9 @@ pub(super) fn mul(a: V, s: f64) -> V {
 pub(super) fn dot(a: V, b: V) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
+pub(super) fn cross(a: V, b: V) -> V {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
 pub(super) fn norm(a: V) -> f64 {
     dot(a, a).sqrt()
 }

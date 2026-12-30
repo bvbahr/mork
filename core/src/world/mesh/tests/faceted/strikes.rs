@@ -34,6 +34,8 @@ mod cases;
 mod edits;
 mod figures;
 mod geom;
+mod jolt_engine;
+mod jolt_loads;
 mod judge;
 mod loads;
 mod run;
@@ -109,6 +111,18 @@ struct Options {
     far: f64,
     /// The ground's points are from its chunks' own place, which their colliders have; else from the world's corner.
     placed: bool,
+    /// Jolt in Rapier's place. Its bodies are swept and their inner edges removed; of the fields above it takes
+    /// `substeps`, `rest`, `parted`, `seen`, `far` and `placed`.
+    jolt: bool,
+    /// Every step of a Jolt body swept, however short: its threshold for sweeping at 0.
+    swept_all: bool,
+    /// How deep Jolt leaves bodies in one another, where it isn't its own 0.02 m.
+    slop: Option<f64>,
+    /// Jolt's own damping of 0.05 a second and bound on spin of 47 radians a second, which Rapier has neither of.
+    damped: bool,
+    /// Jolt's boxes and cylinders with sharp edges, where it rounds them by 0.05 m of its own: a look, not a setting
+    /// on the list.
+    sharp: bool,
 }
 
 const STOCK: Options = Options {
@@ -131,6 +145,11 @@ const STOCK: Options = Options {
     seen: false,
     far: 0.0,
     placed: false,
+    jolt: false,
+    swept_all: false,
+    slop: None,
+    damped: false,
+    sharp: false,
 };
 
 #[derive(Clone, Copy)]
@@ -153,9 +172,14 @@ trait Sim {
     fn launch(&mut self, velocity: V, spin: V);
     fn step(&mut self);
     fn state(&self) -> State;
+    /// Each contact of the body in the last step: the normal that pushes it, and how deep, negative where apart.
+    fn touching(&self) -> Vec<(V, f64)>;
 }
 
 fn engine(double: bool, options: Options, friction: f64, gravity: bool) -> Box<dyn Sim> {
+    if options.jolt {
+        return jolt_engine::new(double, options, friction, gravity);
+    }
     if double { double::new(options, friction, gravity) } else { single::new(options, friction, gravity) }
 }
 
@@ -244,6 +268,12 @@ fn options() -> Options {
     let mut options = STOCK;
     for way in ways.split(',').filter(|w| !w.is_empty()) {
         match way {
+            "jolt" => options.jolt = true,
+            "swept-all" => options.swept_all = true,
+            "damped" => options.damped = true,
+            "sharp" => options.sharp = true,
+            // Millimetres.
+            slop if slop.starts_with("slop-") => options.slop = Some(slop[5..].parse::<f64>().expect("mm") / 1000.0),
             "two-sided" => options.two_sided = true,
             "8-steps" => options.substeps = 8,
             "2-steps" => options.substeps = 2,
@@ -622,5 +652,92 @@ fn places() {
     for ((rule, case, body, double, speed, label), (n, why)) in &rows {
         let precision = if *double { "f64" } else { "f32" };
         println!("R{rule} | {case} | {body} | {precision} | {speed} | {label} | {n} | {why}");
+    }
+}
+
+/// Both engines on flat triangles, where the right answer is known by hand.
+#[test]
+#[ignore = "a throwaway probe, run by name"]
+fn flat() {
+    let dt = |o: Options| 1.0 / f64::from(30 * o.substeps);
+    let ground = scene::Triangles::plane(0.0, -50.0, 50.0);
+    let mut under = ground.clone();
+    under.indices.iter_mut().for_each(|t| t.swap(1, 2));
+    // A wall at x = 5 that faces -x.
+    let wall = scene::Triangles {
+        points: vec![[5.0, 0.0, -5.0], [5.0, 0.0, 5.0], [5.0, 5.0, 5.0], [5.0, 5.0, -5.0]],
+        indices: vec![[0, 1, 2], [0, 2, 3]],
+    };
+    let ways: [(&str, Options); 4] = [
+        ("rapier", STOCK),
+        ("jolt", Options { jolt: true, ..STOCK }),
+        ("jolt, sharp", Options { jolt: true, sharp: true, ..STOCK }),
+        ("jolt, damped", Options { jolt: true, damped: true, ..STOCK }),
+    ];
+    let half = std::f64::consts::FRAC_PI_8;
+    for (name, o) in ways {
+        for double in [false, true] {
+            let precision = if double { "f64" } else { "f32" };
+            let made = |mesh: &scene::Triangles, gravity: bool, at: V, turn: Quat, velocity: V| {
+                let mut sim = engine(double, o, 0.5, gravity);
+                sim.mesh(mesh);
+                sim.body(geom::Kind::Crate, at, turn);
+                sim.launch(velocity, [0.0; 3]);
+                sim
+            };
+            let ran = |sim: &mut Box<dyn Sim>, seconds: f64| {
+                for _ in 0..(seconds / dt(o)).round() as u32 {
+                    sim.step();
+                }
+                sim.state()
+            };
+            let said = |what: &str| println!("{name} | {precision} | {what}");
+
+            let end = ran(&mut made(&ground, true, [0.0, 0.75, 0.0], geom::LEVEL, [0.0; 3]), 3.0);
+            said(&format!("dropped 0.5 m, rests with its middle at {:.4} (by hand 0.2500)", end.at[1]));
+
+            // Friction 0.5: it slows by 4.905 m/s each second, so from 5 m/s it goes 2.548 m in 1.019 s.
+            let mut sim = made(&ground, true, [-3.0, 0.25, 0.3], geom::LEVEL, [5.0, 0.0, 0.0]);
+            let (mut stopped, mut up) = (0.0, 0.0_f64);
+            for step in 1..=(3.0 / dt(o)) as u32 {
+                sim.step();
+                let now = sim.state();
+                up = up.max(now.velocity[1].abs());
+                if now.velocity[0] > 0.01 {
+                    stopped = f64::from(step) * dt(o);
+                }
+            }
+            let end = sim.state();
+            said(&format!(
+                "slid from 5 m/s: {:.3} m in {stopped:.3} s (by hand 2.548 m in 1.019 s), across the diagonal, at most {up:.3} m/s up",
+                end.at[0] + 3.0
+            ));
+
+            // On an edge, turned 45 degrees about z, going down at 0.3 m/s with no gravity: a sharp edge stops at
+            // 0.3536 m, one rounded by 0.05 m at 0.3328.
+            let turn = [0.0, 0.0, half.sin(), half.cos()];
+            let end = ran(&mut made(&ground, false, [0.0, 0.5, 0.0], turn, [0.0, -0.3, 0.0]), 2.0);
+            said(&format!("edge down, stops with its middle at {:.4} (sharp 0.3536)", end.at[1]));
+
+            for speed in [5.0, 20.0, 40.0] {
+                let mut sim = made(&wall, false, [0.0, 2.0, 0.3], geom::LEVEL, [speed, 0.0, 0.0]);
+                let mut far = 0.0_f64;
+                for _ in 0..(2.0 / dt(o)) as u32 {
+                    sim.step();
+                    far = far.max(sim.state().at[0]);
+                }
+                let end = sim.state();
+                said(&format!(
+                    "wall at {speed} m/s: middle at most {far:.4}, ends at {:.4} with {:.3} m/s (by hand stops at 4.7500)",
+                    end.at[0], end.velocity[0]
+                ));
+            }
+
+            let end = ran(&mut made(&under, true, [0.0, 0.75, 0.0], geom::LEVEL, [0.0; 3]), 1.0);
+            said(&format!(
+                "on the ground wound the other way: middle at {:.2} after 1 s (one-sided: falls through)",
+                end.at[1]
+            ));
+        }
     }
 }
