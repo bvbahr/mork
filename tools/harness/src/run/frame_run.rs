@@ -422,6 +422,33 @@ pub const YARD_LIGHT_LAMP: FrameRun = FrameRun {
     ..BASE
 };
 
+/// One still view under the never-darker check, `still-light [content set]`: the sets of `content/sets/stills.ts`, each
+/// a place at an hour, on which the light's look is compared (task/air-and-sun). Each ends in a measured viewpoint, so
+/// that `frame-unsynced` times the very view this run checks. It asks only that pixels were judged, as the dark places
+/// among them have none lit.
+pub const STILL_LIGHT: FrameRun = FrameRun {
+    set: "still-farm-noon",
+    length: Length::Window,
+    arguments: Arguments::TicksOrSet,
+    check: Some(Check { needs: &["judged"], floors: &[], darken: None }),
+    ..BASE
+};
+
+/// The marks of damage in the `marks` view of `content/sets/stills.ts`, which must stand out in any light: cracks of all
+/// three stages on the wood of the hut's two walls and on its stone foot, the pine and the boulder beside it struck on
+/// the side of the eye, and the pine aimed at.
+const STILL_MARKS_AT: &[&str] = &[
+    "--cracks",
+    "4186,80,7870,1;4184,80,7870,2;4182,80,7870,3;4187,80,7872,1;4187,80,7874,2;4187,80,7876,3;4185,76,7870,3",
+    "--struck",
+    "262,491,2,3,0;261,492,1,3,5",
+    "--aimed-plant",
+    "262,491,2",
+];
+/// `STILL_LIGHT` with marks of damage in the view: `still-marks [content set]`, by day or, with `still-marks-lit`, by
+/// night.
+pub const STILL_MARKS: FrameRun = FrameRun { set: "still-marks-noon", client_args: STILL_MARKS_AT, ..STILL_LIGHT };
+
 /// What the view of `TUNNEL_LAMP` judges at least, about half of its pixels of ground that leans out in the glowstick's
 /// light, and of its pairs of ground beside each other (442,040).
 const TUNNEL_LAMP_FLOORS: &[(&str, u64)] = &[("leans-carried", 6_000), ("ground-pairs", 200_000)];
@@ -865,6 +892,10 @@ pub const TOWN_STREET_WALK: FrameRun = FrameRun {
     budget: Some(Budgeted { sets: &["trial-town-street-walk"], most: PICTURE }),
     ..BASE
 };
+
+/// A walk from the fields down into a village (`content/sets/trial-village-walk.content.ts`), which draws nearer from
+/// afar to its first houses. It has no budget: its figures are set against another build's.
+pub const VILLAGE_WALK: FrameRun = FrameRun { set: "trial-village-walk", budget: None, ..TOWN_STREET_WALK };
 
 /// `TOWN_STREET_WALK` in a 1920x1080 window over a world still drawn at 1280x720
 /// (`content/sets/trial-town-street-walk-1080.content.ts`), the size that the owner's limit of the window's pass is for.
@@ -1746,6 +1777,22 @@ mod tests {
                 &[],
                 Some(Check { needs: &["carried", "actors"], floors: TUNNEL_LAMP_FLOORS, darken: None }),
             ),
+            ExpectedRun {
+                name: "still-light",
+                def: FrameRun {
+                    length: Length::Window,
+                    arguments: Arguments::TicksOrSet,
+                    ..row("still-light", "still-farm-noon", 300, &[], &[], chk(&["judged"], None)).def
+                },
+            },
+            ExpectedRun {
+                name: "still-marks",
+                def: FrameRun {
+                    length: Length::Window,
+                    arguments: Arguments::TicksOrSet,
+                    ..row("still-marks", "still-marks-noon", 300, &[], STILL_MARKS_AT, chk(&["judged"], None)).def
+                },
+            },
             row(
                 "darkened-plants",
                 "wood-light",
@@ -2387,6 +2434,19 @@ mod tests {
                     gates: RunGates::Walk { least_path_m: 50 },
                     budget: Some((&["trial-town-street-walk"], PICTURE_US, Window::Small)),
                     ..Spelled::standing("trial-town-street-walk")
+                },
+            ),
+            (
+                "village-walk",
+                Spelled {
+                    length: Length::Ticks(540),
+                    sync: Sync::Unsynced,
+                    shots: Shots::Eyes,
+                    client_args: "--settle --hold forward".into(),
+                    settle: true,
+                    on_work: OnWork::Only(&["mesh-job", "worker-job"]),
+                    gates: RunGates::Walk { least_path_m: 50 },
+                    ..Spelled::standing("trial-village-walk")
                 },
             ),
             (

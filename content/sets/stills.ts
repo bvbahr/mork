@@ -1,0 +1,109 @@
+// Still views of the slate house's world on which the game's light is compared, without a change of it and with it
+// (task/air-and-sun): each set `still-<place>-<hour>` is one place at one hour. `harness run still-light <set>` holds
+// its picture to the never-darker check, and `harness run frame-unsynced <set>` times it.
+// The places were picked by looking at them, and stand where the terrain's seed and the map put them: a change to
+// either moves them.
+import { added, change, type Changes } from '../lib/overlay.ts';
+import { ids } from '../packs.ts';
+import type base from './base.content.ts';
+import house from './trial-slate-house.content.ts';
+import { trialSet } from './trial.ts';
+
+type Metres = [x: number, y: number, z: number];
+
+interface Place {
+  name: string;
+  // Where the player stands. It joins on the top of its column: for a place inside a building, on the roof over it.
+  feet_m: Metres;
+  // What the eyes look at. The beam of a flashlight in the hand goes along +z, so that is where most places look.
+  target_m: Metres;
+  // What the place needs that the world does not have.
+  changes?: Changes<typeof base>;
+}
+
+const flashlight = `${ids.lightSources}:flashlight`;
+
+// The evening is as late as the study's pictures of it, with the sun low. The base set's kit would put a glowstick in
+// the hand, so the hours without a light have none.
+const HOURS = {
+  noon: { start_hour: 12, spawn_kit: [] },
+  evening: { start_hour: 18.75, spawn_kit: [] },
+  night: { start_hour: 0, spawn_kit: [] },
+  lit: { start_hour: 0, spawn_kit: [flashlight, flashlight] },
+};
+
+// A player's eyes over its feet, half a metre ahead of it, so that its own doll stays behind the near plane.
+const eyesOf = ([x, y, z]: Metres): Metres => [x + 0.25, y + 1.6, z + 0.75];
+
+// The slate house's world with its player joining at `feet_m`, and no crowd.
+export const joinedAt = (feet_m: Metres) =>
+  change(house, {
+    'client.json': {
+      visit: { centre: eyesOf(feet_m).map((metres) => Math.floor(metres / 8)) },
+      world: { actors: 0 },
+    },
+    'server.json': { players: { spawn_x: 2 * feet_m[0], spawn_z: 2 * feet_m[2] } },
+  });
+
+export function still({ name, feet_m, target_m, changes = {} }: Place, hour: keyof typeof HOURS) {
+  const { start_hour, spawn_kit } = HOURS[hour];
+  const place = change(joinedAt(feet_m), changes);
+  const viewpoint = { name: `${name}-${hour}`, eye_m: eyesOf(feet_m), target_m };
+  return trialSet(viewpoint, { 'time.json': { day: { start_hour } }, 'items.json': { spawn_kit } }, place);
+}
+
+// A village's yard: a loft house with a porch, plaster under slates, and one of brick, near enough
+// for a flashlight, and a timber barn behind.
+export const farm: Place = { name: 'farm', feet_m: [3428, -1, 1427], target_m: [3428, 1.6, 1445] };
+
+// The town: along the asphalt of town-street.ts, with some thirty houses ahead; a crossroads with a block, shops and a
+// row of loft houses, the most kinds of building in one picture; and between two high walls, where shade falls.
+export const street: Place = { name: 'street', feet_m: [-8561.5, -1.34, 1262], target_m: [-8561.25, 0.26, 1462.75] };
+export const cross: Place = { name: 'cross', feet_m: [-8553, -1.34, 1341], target_m: [-8572, 1.5, 1375] };
+export const lane: Place = { name: 'lane', feet_m: [-8589, -1, 1292], target_m: [-8589, 1, 1340] };
+
+// The pine stand of wood.ts, trunks near and far.
+export const wood: Place = { name: 'wood', feet_m: [-624.5, 11.6, 1577.5], target_m: [-624.25, 13.2, 1778] };
+
+// The foot of the crags: a boulder at arm's length, pines and dead trees on bare ground, and stones up the slope.
+export const crags: Place = { name: 'crags', feet_m: [-1792, 37.5, -4352], target_m: [-1792, 45.5, -4300] };
+
+// A hillside with a hamlet: pines on both slopes, a road up between them, and the houses' shingles from below.
+export const slope: Place = { name: 'slope', feet_m: [-1640, 39.5, 2243], target_m: [-1668, 48.5, 2290] };
+
+// A height: wooded slopes that run out into the distance, under a sky that takes more than half of the picture.
+// It has no `lit` hour: a flashlight reaches nothing from there.
+export const height: Place = { name: 'height', feet_m: [-244, 64, 2212], target_m: [-244, 50, 2312] };
+
+// The mouth of a road's tunnel, on its road: by day the daylight ends a few metres in and the far mouth shows, and by
+// night a flashlight falls on the rock round the mouth.
+export const mouth: Place = { name: 'mouth', feet_m: [-229, 31, 2125], target_m: [-214, 32, 2147] };
+
+// The marks of damage side by side, at arm's length: a hut's wall for cracks, a pine and a boulder for wounds, and the
+// pine aimed at. The run gives the client the marks (`harness run still-marks`).
+export const marks: Place = { name: 'marks', feet_m: [2097.5, 36.5, 3930], target_m: [2095, 38.5, 3937] };
+
+// A room on an upper storey of a block in the town, looking from its far corner to its doorway. No building has a room
+// without a window, so the blocks' windows are boarded up; the doorways, which have no doors, lead to rooms as dark.
+const boarded = { window: `${ids.buildingBlocks}:wood` };
+const roomOf = (name: string, plan: Record<string, unknown>, blocks: Changes<Record<string, string>>): Place => ({
+  name,
+  feet_m: [-8583, 2, 1328],
+  target_m: [-8578, 3, 1333],
+  changes: {
+    'buildings.json': {
+      plans: { 'mork.deadvox:block': { ...plan, looks: { brick: { blocks }, concrete: { blocks } } } },
+    },
+  },
+});
+export const room = roomOf('room', {}, boarded);
+
+// The same room by the light of a lamp in the lintel of a doorway across the hall, which stands in for a torch: no
+// kind of block is one, and a player cannot join inside a house to carry a light. Part of the room stays dark.
+const lamp = { role: 'lamp', from: 4, to: 5 };
+const floor = { role: 'floor', from: 5, to: 6 };
+export const lampRoom = roomOf(
+  'lamp-room',
+  { letters: { p: { door: { above: [lamp, floor] } } } },
+  { ...boarded, lamp: added(`${ids.structures}:lamp`) },
+);

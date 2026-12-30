@@ -89,12 +89,12 @@ impl Run {
 /// flashlight (`glow-beam-own` the windowed client's own, both also over coarser terrain);
 /// `wood-light` and `wood-light-beam` of a wood by day and by night in a flashlight, and `wood-light-lamp` of a tree
 /// and a rock beside a standing lamp by night, and `yard-light`, `yard-light-night` and `yard-light-lamp` of the ground
-/// along a house's walls by day, by night and by a glowstick, and `tunnel-lamp` of a road's tunnel by one, their light
-/// judged by the never-darker check; `darkened-terrain`, `darkened-actors`, `darkened-plants`,
-/// `darkened-plants-beam` and `darkened-plants-lamp` of that check failing a picture darkened on purpose, the last two
-/// by a flashlight and by lamps that leave the plants dark; and `coarse-look-48` and
-/// `coarse-look-32` of the terrain by day with its coarse rings from 48 and 96 m and from 32 and
-/// 64 m.
+/// along a house's walls by day, by night and by a glowstick, `tunnel-lamp` of a road's tunnel by one, and `still-light`
+/// of the still view it is given and `still-marks` of one with marks of damage, their light judged by the never-darker
+/// check; `darkened-terrain`, `darkened-actors`, `darkened-plants`, `darkened-plants-beam` and
+/// `darkened-plants-lamp` of that check failing a picture darkened on purpose, the last two by a
+/// flashlight and by lamps that leave the plants dark; and `coarse-look-48` and `coarse-look-32` of
+/// the terrain by day with its coarse rings from 48 and 96 m and from 32 and 64 m.
 pub const TABLE: &[Run] = &[
     // Measured scenarios, kept in the results store (scenarios-store.sh).
     Run::entry("scenarios", true, true, true),
@@ -137,6 +137,7 @@ pub const TABLE: &[Run] = &[
     Run::measured_frames("town-street-night-lit", &frame_run::TOWN_STREET_NIGHT_LIT),
     Run::measured_frames("town-street-walk", &frame_run::TOWN_STREET_WALK),
     Run::measured_frames("town-street-walk-1080", &frame_run::TOWN_STREET_WALK_1080),
+    Run::measured_frames("village-walk", &frame_run::VILLAGE_WALK),
     Run::measured_frames("border-walk", &frame_run::BORDER_WALK),
     Run::measured_frames("join-quit", &frame_run::JOIN_QUIT),
     // Drawn evidence and checks.
@@ -172,6 +173,8 @@ pub const TABLE: &[Run] = &[
     Run::frames("yard-light-night", &frame_run::YARD_LIGHT_NIGHT),
     Run::frames("yard-light-lamp", &frame_run::YARD_LIGHT_LAMP),
     Run::frames("tunnel-lamp", &frame_run::TUNNEL_LAMP),
+    Run::frames("still-light", &frame_run::STILL_LIGHT),
+    Run::frames("still-marks", &frame_run::STILL_MARKS),
     Run::frames("darkened-terrain", &frame_run::DARKENED_TERRAIN),
     Run::frames("darkened-actors", &frame_run::DARKENED_ACTORS),
     Run::frames("darkened-plants", &frame_run::DARKENED_PLANTS),
