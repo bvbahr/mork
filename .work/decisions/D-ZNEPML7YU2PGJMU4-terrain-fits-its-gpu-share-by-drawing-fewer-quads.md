@@ -20,7 +20,7 @@ The 128 m by 48 m view distance (D-CBCY4M2MH23FPM7A) drew terrain far over its 7
 
 ## Decision
 - Chunks past the coarse step in use are meshed coarser. A step is content's shares of the view distance in use (client world.view_distance.coarse), so a session the server or the machine keeps short has its steps nearer. What coarser means depends on the ground:
-  - Faceted ground, the base game's, has no cells from afar. Its natural facets are the near ones, unchanged, and only built faces are joined (D-CBKJF3XGFVBKONXB). Both far levels show the same surface.
+  - Faceted ground, which the base set takes with U-TFPB65PGNLOFQHSQ, has no cells from afar. Its natural facets are the near ones, unchanged, and only built faces are joined (D-CBKJF3XGFVBKONXB). Both far levels show the same surface.
   - The old blocky ground, which some sets still use, is meshed in cells of several voxels. A cell is drawn if any voxel in it is solid, and a face towards another chunk is left out only where that chunk's own voxels hide it, so chunks at any two levels meet without a crack.
 - A page's quads are grouped in runs; the page header carries, for each run, the facings its quads have. The client lists for drawing only the runs of a seen chunk that hold a face that may point at the eye.
 - The session's mesh pages are derived from the view distance, the finest coarse step offered and content's pages per column at each level, not stated beside it: a player may turn to that step without joining again.
