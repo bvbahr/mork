@@ -64,6 +64,8 @@ Out:
   - A character is removed at once when its player leaves, always, also out of a fight. "If it turns out it's a problem,
     we'll revisit."
   - Of 40 dead mobs that lie about the oldest goes when another falls, even while a player is near.
+- The owner answered on vehicles on 2026-12-30 (milestone/vehicles' STATE.md has all of it). What binds slice 13: the
+  first version has no two-wheeled vehicles, which follow as a step of their own after the first car.
 
 ## Next
 

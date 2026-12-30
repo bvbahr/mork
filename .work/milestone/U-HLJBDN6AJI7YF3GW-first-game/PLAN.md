@@ -269,8 +269,14 @@ Done when:
   look neither knows it.
 - A person drives a road seen and unseen, and arrives at the same time within the slice's bounds.
 - A car nobody saw comes into sight on its road, at speed, with its load.
-- As many vehicles as the first version has, with their collisions, keep the tick within 8 ms on the reference machine.
+- Four players driving and eight cars moving in all, with their collisions, keep the tick within the limit that
+  milestone/vehicles has for it on the reference machine.
+- No vehicle vanishes to make room, an empty one that nobody owns included: that rule is for loose things.
 - **The owner has played the third step.**
+
+The first version has four-wheeled vehicles only (the owner, 2026-12-30). Two-wheeled ones are a step of their own after
+the first car, and whoever has one in content goes on foot until then. Far from every player a vehicle has no physics,
+and a person's trip in one goes on by the rules for what nobody sees.
 
 Steps: begun when milestone/vehicles has decided the physics engine and tried two cars over a bad link.
 
