@@ -34,7 +34,7 @@ In:
 Out:
 - goods, money and property (slice 2), reasons to break a plan (slice 4), being spoken to (slice 6)
 - spots and ways out of buildings' plans and the map's roads (slice 7); here they are placed by hand
-- a character that stays when its player leaves (slice 10), being hurt or killed (slice 12), vehicles (slice 13)
+- what holds while a player is away (slice 10), being hurt or killed (slice 12), vehicles (slice 13)
 - how a person looks: milestone/own-art
 
 ## Context & constraints

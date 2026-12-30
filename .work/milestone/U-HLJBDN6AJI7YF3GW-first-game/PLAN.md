@@ -26,7 +26,7 @@ cleared its own list of faults.
 | 17 | rivals | frontier | 9 | 2 | none |
 | 11 | second-step | frontier | 8, 10, 17 | 1, 3 | none |
 | 12 | harm | frontier | 10 | 1, 2 | shares its rule of death with milestone/survival-loop |
-| 13 | wheels | frontier | 11 | 1, 2, 3 | milestone/vehicles: the engine decision, a car that drives |
+| 13 | wheels | frontier | 11 | 1, 2, 3 | milestone/vehicles: the engine decision, a car that drives, two cars tried over a bad link |
 | 14 | sides | frontier | 12, 13 | 1, 2 | none |
 | 15 | making | depth | 10, 17. Its sixth step is played after 14 | 1, 2 | none |
 | 16 | whole-version | frontier | 14, 15 | 1, 2, 3 | none |
@@ -245,9 +245,10 @@ Done when:
   for content's time and then goes, with a restart in the middle of that time too. A person's and a mob's go by a time
   of their own each. The 41st mob's takes the place of the oldest, after a restart too.
 - With as many bodies as rows, nobody new comes, a player who died is told to wait and gets in when a body goes.
-- **No character ends while its player is away,** over thirty days of the long run, for whoever left wounded, down or
-  hungry. Each is also timed to end on the tick before the leaving, on that tick and on the one after: only the first
-  does. A server on which that time runs on fails it.
+- **Nobody dies, and no need or wound gets worse, while the player is away,** over thirty days of the long run, for
+  whoever left wounded, down or hungry. Each is also timed to die on the tick before the leaving, on that tick and on
+  the one after: only the first does. A server on which that time runs on fails it. A character can still be replaced
+  by a newcomer when the table is full, or removed by the operator, as slice/harm's and slice/away's designs have it.
 - A player who leaves while hunted, held or down is out of the world on that tick, and comes back as they left. A link
   that moves to a new session is a departure and a return. The hunters lose them, and find them as anybody.
 - The same fight, seen and unseen, ends alike within bounds set before.
@@ -269,14 +270,16 @@ Done when:
   look neither knows it.
 - A person drives a road seen and unseen, and arrives at the same time within the slice's bounds.
 - A car nobody saw comes into sight on its road, at speed, with its load.
-- Four players driving and eight cars moving in all, with their collisions, keep the tick within the limit that
-  milestone/vehicles has for it on the reference machine.
+- What the first version puts on the road at once, with its collisions, keeps the whole tick on the reference machine
+  within the owner's limit: 8 ms, or what the owner allows where the worst siege and the most cars meet, on the
+  conditions in milestone/vehicles' STATE.md. How much that is comes out of the engine's test. Its load, four players
+  driving and eight cars moving in all, is what is tested and no promise, and its share of the tick is an aim.
 - No vehicle vanishes to make room, an empty one that nobody owns included: that rule is for loose things.
 - **The owner has played the third step.**
 
 The first version has four-wheeled vehicles only (the owner, 2026-12-30). Two-wheeled ones are a step of their own after
-the first car, and whoever has one in content goes on foot until then. Far from every player a vehicle has no physics,
-and a person's trip in one goes on by the rules for what nobody sees.
+the first car, and whoever has one in content goes on foot until then. Far from every player a vehicle has no physics
+and nobody can crash into it, and a person's trip in one goes on by the rules for what nobody sees.
 
 Steps: begun when milestone/vehicles has decided the physics engine and tried two cars over a bad link.
 
