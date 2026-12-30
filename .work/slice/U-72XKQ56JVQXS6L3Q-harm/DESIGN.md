@@ -359,9 +359,9 @@ slots, 16 more in the first game. An actor there with a seat is a player, and on
   first, a tie by the seat. If one of those is missing again, they begin at the end. So nobody who waits for a row holds
   up those who only want a slot. Whoever no longer knocks, or whose link goes, is out of the queue on that tick.
   `end_holds` then frees a seat that has no character too.
-- *Making room:* while one waits no body comes out, and as many fold as wait, beyond the slots already held back: only
-  those that have been out for longer than a freed slot is held, the farthest from every seated player first. If there
-  are too few, the next goes as its time is over.
+- *Making room:* only those count who lack the slot and nothing else. While there is one no body comes out, and as many
+  fold as there are, beyond the slots already held back: only those that have been out for longer than a freed slot is
+  held, the farthest from every seated player first. If there are too few, the next goes as its time is over.
 - *How long:* a slot freed on tick 0 can be had on tick 49, where a hold is 48. A body stays out for 49 ticks at least.
   With the tick on which each is seen that is 100 ticks at most *for each who waits, from when only the slot is
   missing*. How long somebody waits for a row, goods or ground is not in it. Eight leave and eight come: 49. Eight die
@@ -484,12 +484,13 @@ Others work out its line from yaw and pitch, only to be seen.
 **A seat without an actor.** Today the welcome names an actor, and every word of actors hangs on one. Four things on the
 control stream, which loses nothing and keeps its order, make the rest:
 - *The welcome* names an actor or none. With none `Ended` follows it.
-- *`Ended`:* on which tick, and how. From then on the client foresees nothing, sends no input, and leaves out any word
-  of actors for that tick or a later one. The server sends it none. What it sees meanwhile is the client's own, a dark
-  screen with the choice.
-- *`Begin`,* from the client, once. Asked again while one waits or plays it changes nothing. The answer is `Waits` with
-  what is missing, a row, goods, ground or a slot, and again when that changes. If the link goes the ask goes with it,
-  and whoever is back asks anew.
+- *`Ended`:* on which tick, how, and the number of the person who ended, which is never used again. From then on the
+  client foresees nothing, sends no input, and leaves out any word of actors for that tick or a later one. The server
+  sends it none. What it sees meanwhile is the client's own, a dark screen with the choice.
+- *`Begin`,* from the client, once, with that number. One that names another than the account's last to end is dropped,
+  so a late one can't end the choice after the next death. Asked again while one waits or plays it changes nothing. The
+  answer is `Waits` with what is missing, a row, goods, ground or a slot, and again when that changes. If the link goes
+  the ask goes with it, and whoever is back asks anew.
 - *`Begun`:* the actor, the tick, where they stand, and the *placement*. That number goes on counting in the seat and
   never begins again, so inputs made for the old actor are dropped as after any relocation. A word of actors with a
   placement the client hasn't been told of yet is left out until `Begun` is there. The old slot is the body's, and told
@@ -568,12 +569,14 @@ person who would begin one runs instead. The stacks, and a taking is refused as 
   whose link moves to a new session, and find them again.
 - **The front,** with eight rows and their goods free: 16 bodies out and all seats taken, all leave and eight others
   join on one tick, and again as soon as those are in; and all eight die on one tick beside 16 bodies. Each is in within
-  100 ticks of asking, in the order they came, and nobody is declined. One gives up waiting, one loses the link, one
-  waits for a row meanwhile: the others are no later. The bodies come out again as they were. *With all 272 rows taken*
-  eight die: all are told to wait, none is in, and each row that goes lets the first in.
+  100 ticks of asking, in the queue's order, and nobody is declined. One gives up waiting, one loses the link, one waits
+  for a row meanwhile: the others are no later. The bodies come out again as they were. *With all 272 rows taken* eight
+  die: all are told to wait, none is in, and each row that goes lets the first in. Meanwhile another player there still
+  sees the bodies come out.
 - **Anew:** a cut and a lost link at each boundary between dying and standing there again: one kit, one character, and
-  the client shows the same as the server has. `Begin` sent twice, words of actors before and after `Begun`, inputs for
-  the old actor. As many bodies as rows, the last one emptied, all players dead, a full table of stacks.
+  the client shows the same as the server has. `Begin` sent twice, and once more after the next death, words of actors
+  before and after `Begun`, inputs for the old actor. As many bodies as rows, the last one emptied, all players dead, a
+  full table of stacks.
 - **Bodies:** two who take one good on one tick; theft, rescue and death at once over the last medicine; a restart in
   the middle of the day after; a mob's body that is loaded lies there still. The 41st falls with all 40 near players,
   before and after a restart, and three on one tick: the oldest go.

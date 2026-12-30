@@ -4,7 +4,7 @@
 it, kills it or comes on it are taken out, and nothing else is changed: the others stand as they were written, with
 their numbers. "In its own room" and "Elsewhere" now say where the player left. Where a row says "from the character or
 the room", only the room is left to try. DESIGN.md has settled since: U1 as a, so nothing is taken in case 7, and U2 as
-b, so in case 10 it can be taken. Both are to be tried as cases 2 and 12 are.
+b, so in case 10 it can be taken. The third table's rows 7, 10 and 12 are changed to that.
 
 Written on 2026-12-27 from the owner's answer of 2026-12-26 (`while-away`, option `locked-room`) and nothing else, by
 somebody who hadn't seen the design. How the second table's cases come out is DESIGN.md's to say.
@@ -65,10 +65,10 @@ How to read the tables:
 | 2 | A real try at each kind of place a thing can be in the room; all refused, all things still there | Only loose things were tried, and things inside boxes can still be taken |
 | 4 | The taker picks up the outside thing and keeps it; it is still gone when the player returns | It seems gone but comes back on the owner's return |
 | 5 | The taker gets the vehicle and can use or move it; the owner does not have it on return | It can be moved a little or emptied, but not really taken |
-| 7 | Nothing to pass until U1 is answered | A test written now would fix one reading without the owner |
+| 7 | As case 2, with the owner gone from somewhere else | It was only tried with the owner gone from inside the room |
 | 9 | The thing and the vehicle are both taken and stay taken | Only one of the two was tried |
-| 10 | Nothing to pass until U2 is answered | The door looks open but the game still treats it as locked, or the reverse |
-| 12 | A theft from the character and from the room both succeed | The game counts every owned room as protected, but the test only took from the character in a place that is not the room |
+| 10 | A theft from the room succeeds | The door looks open but the game still treats it as locked, or the reverse |
+| 12 | A theft from the room succeeds | The game counts every owned room as protected, but the test only took from a place that is not the room |
 | 15 | The thing is taken and stays taken | It vanished through clean-up or decay, not theft |
 | 16 | The vehicle is taken and stays taken | It vanished or was reset by the server, not taken by anybody |
 | 18 | A try made at once after leaving is refused | The test waited before trying, and there is a gap right after leaving |

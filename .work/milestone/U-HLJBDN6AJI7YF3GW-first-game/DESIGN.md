@@ -459,8 +459,8 @@ player who is there.
 
 - *The claim and the lock decide,* not whether the walls are whole: a broken wall or door lets others in and gives them
   nothing. It is simple to say and to test, and an absent player can't mend a wall.
-- *Needs and health stand still,* and nothing else of theirs, so time never kills whoever is away. The end by death
-  refuses them, and counts it, as no path should lead there.
+- *Needs and health stand still,* so time never kills whoever is away. So does the count of how long a rent has been
+  late. Everything else runs on. The end by death refuses them, and counts it, as no path should lead there.
 - *Leaving in a fight* saves whoever does it, with all they have. The owner knows that.
 - *What ends by itself still ends.* The exchange asks whether something is left alone, a settlement doesn't: that is
   about being taken from, not about a debt or a job of one's own. No settlement takes anything out of a protected room
