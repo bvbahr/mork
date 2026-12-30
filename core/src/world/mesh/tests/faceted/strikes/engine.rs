@@ -185,6 +185,10 @@ impl Sim for World {
         }
         self.hull = matches!(kind, Kind::Hull).then(|| Vector::new(half[0], half[1], half[2]));
         self.look = Look::default();
+        // The look asks the engine's tree, which holds no ground before a first pass.
+        if self.options.clear {
+            self.world.detect_collisions(&(), &());
+        }
         self.body = Some(handle);
     }
 
