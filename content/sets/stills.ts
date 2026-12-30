@@ -36,6 +36,7 @@ const HOURS = {
   },
   night: { start_hour: 0, spawn_kit: [] },
   lit: { start_hour: 0, spawn_kit: [flashlight, flashlight] },
+  'noon-lit': { start_hour: 12, spawn_kit: [flashlight, flashlight] },
 };
 
 // A player's eyes over its feet, half a metre ahead of it, so that its own doll stays behind the near plane.
