@@ -63,6 +63,9 @@ pub(in super::super) fn new(options: Options, friction: f64, gravity: bool) -> B
     if options.no_reuse {
         world.integration_parameters.normalized_contact_recycle_distance = 0.0;
     }
+    if let Some(passes) = options.passes {
+        world.integration_parameters.num_solver_iterations = passes;
+    }
     world.integration_parameters.dt = (1.0 / 30.0 / f64::from(options.substeps)) as Real;
     Box::new(World { world, body: None, fixed: Vec::new(), options, friction })
 }

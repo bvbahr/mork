@@ -67,8 +67,6 @@ pub(super) trait Many {
     fn drive(&mut self, car: usize, speed: Option<f64>);
     fn wheels(&mut self);
     fn step(&mut self);
-    /// Puts to sleep what has hardly moved for 3 s, once a tick.
-    fn doze(&mut self);
     fn body(&self, id: usize) -> Body;
     fn contacts(&self) -> Contacts;
 }
@@ -663,7 +661,6 @@ impl Run<'_> {
             told.step += thread_allocated_bytes() - between;
             self.lived.peak_bytes = self.lived.peak_bytes.max(thread_live_bytes() - self.base_bytes);
         }
-        self.world.doze();
         told.ms = thread_cpu::since(Some(began)).expect("the thread's CPU clock reads").as_secs_f64() * 1000.0;
         told
     }

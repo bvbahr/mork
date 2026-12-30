@@ -35,8 +35,6 @@ struct World {
     world: PhysicsWorld,
     bodies: Vec<RigidBodyHandle>,
     cars: Vec<Car>,
-    /// Where each body was when it last had moved 5 cm or 3 degrees, and for how many ticks it has not since.
-    still: Vec<(Pose, u32)>,
     options: Options,
 }
 
@@ -49,8 +47,11 @@ pub(in super::super) fn new(options: Options) -> Box<dyn Many> {
     if options.no_reuse {
         world.integration_parameters.normalized_contact_recycle_distance = 0.0;
     }
+    if let Some(passes) = options.passes {
+        world.integration_parameters.num_solver_iterations = passes;
+    }
     world.integration_parameters.dt = (1.0 / 30.0 / f64::from(options.substeps)) as Real;
-    Box::new(World { world, bodies: Vec::new(), cars: Vec::new(), still: Vec::new(), options })
+    Box::new(World { world, bodies: Vec::new(), cars: Vec::new(), options })
 }
 
 /// Which body a collider is of, counted from one; the ground's are zero.
@@ -157,6 +158,9 @@ impl Many for World {
         };
         let made = made.friction(FRICTION).restitution(0.0).user_data(self.bodies.len() as u128 + 1);
         let handle = self.world.insert_body(body);
+        if let Some(rest) = self.options.rest {
+            self.world.bodies[handle].activation_mut().normalized_linear_threshold = rest as Real;
+        }
         self.world.insert_collider(made, Some(handle));
         if self.options.forced_sweep {
             let groups = if self.options.mute { InteractionGroups::none() } else { InteractionGroups::all() };
@@ -168,7 +172,6 @@ impl Many for World {
             self.cars.push(Car { body: handle, speed: None, tread: [[0.0; 2]; 4] });
         }
         self.bodies.push(handle);
-        self.still.push((pose(at, [0.0, 0.0, 0.0, 1.0]), 0));
     }
 
     fn put(&mut self, id: usize, at: V, yaw: f64, velocity: V) {
@@ -198,31 +201,6 @@ impl Many for World {
 
     fn step(&mut self) {
         self.world.step();
-    }
-
-    fn doze(&mut self) {
-        if !self.options.own_sleep {
-            return;
-        }
-        for (id, (&handle, (was, ticks))) in self.bodies.iter().zip(&mut self.still).enumerate() {
-            let body = &mut self.world.bodies[handle];
-            if body.is_sleeping() || self.cars.get(id).is_some_and(|car| car.speed.is_some()) {
-                *ticks = 0;
-                continue;
-            }
-            let at = *body.position();
-            let turned = [Vector::X, Vector::Y].map(|a| (at.rotation * a).dot(was.rotation * a));
-            if (at.translation - was.translation).length() > 0.05 || turned.iter().any(|&t| t < 0.9986) {
-                (*was, *ticks) = (at, 0);
-                continue;
-            }
-            *ticks += 1;
-            if *ticks >= 90 {
-                // The engine's own word for putting a body to rest: no clock is read, the ticks above are counted.
-                body.sleep(); // wall: count
-                *ticks = 0;
-            }
-        }
     }
 
     fn body(&self, id: usize) -> Body {

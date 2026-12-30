@@ -82,8 +82,10 @@ struct Options {
     /// touches nothing and is swept by nobody.
     speck: f64,
     mute: bool,
-    /// Bodies that have hardly moved for 3 s are put to sleep by us (the loads only).
-    own_sleep: bool,
+    /// The speed below which the engine takes a body to be at rest, where it isn't its own 0.05 m/s (the loads only).
+    rest: Option<f64>,
+    /// The solver's passes within a step, where they aren't the engine's own 4.
+    passes: Option<usize>,
     /// Meshes whose corners are parted: at hollow and level edges, or (true) at every edge.
     parted: Option<bool>,
     /// The contacts' natural frequency, where it isn't the engine's own.
@@ -107,7 +109,8 @@ const STOCK: Options = Options {
     forced_sweep: false,
     speck: 0.001,
     mute: false,
-    own_sleep: false,
+    rest: None,
+    passes: None,
     parted: None,
     stiff: None,
     soft_sweep: 0.0,
@@ -226,7 +229,6 @@ fn options() -> Options {
             "2-steps" => options.substeps = 2,
             "3-steps" => options.substeps = 3,
             "mute" => options.mute = true,
-            "own-sleep" => options.own_sleep = true,
             "wheel-hull" => options.wheel_hull = true,
             // The extra rows' setting, to see a path of theirs.
             "forced-sweep" => options.forced_sweep = true,
@@ -240,6 +242,9 @@ fn options() -> Options {
             // So many metres from the world's corner, both ways: the ground's points there, or its colliders.
             far if far.starts_with("far-") => options.far = far[4..].parse().expect("metres"),
             "placed" => options.placed = true,
+            passes if passes.starts_with("passes-") => options.passes = Some(passes[7..].parse().expect("passes")),
+            // Millimetres a second.
+            rest if rest.starts_with("rest-") => options.rest = Some(rest[5..].parse::<f64>().expect("mm/s") / 1000.0),
             // The speck's radius in millimetres.
             speck if speck.starts_with("speck-") => options.speck = speck[6..].parse::<f64>().expect("mm") / 1000.0,
             other => panic!("no way out named {other}"),
