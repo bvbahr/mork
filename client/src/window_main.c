@@ -1001,6 +1001,30 @@ static const char *check_failure(const MorkLightCheck *judged)
     return judged->darker > 0 ? "a pixel drawn darker than the sim" : nullptr;
 }
 
+/* Keeps what the check of viewpoint `name` read back in the folder MORK_CHECK_DUMP names, when it names one. */
+static bool check_dump(const char *name, const MorkView *view)
+{
+    const char *folder = getenv("MORK_CHECK_DUMP");
+    if (folder == nullptr) {
+        return true;
+    }
+    char path[SHOT_PATH_CAPACITY];
+    int written = snprintf(path, sizeof path, "%s/%s.light", folder, name);
+    if (written < 0 || (size_t)written >= sizeof path) {
+        fprintf(stderr, "the dump of viewpoint %s has too long a path\n", name);
+        return false;
+    }
+    LightDumpHead head = {
+        .width = (float)app.target.width,
+        .height = (float)app.target.height,
+        .ms_of_day = (float)view->sky.ms_of_day,
+        .max_light = (float)app.settings.view.max_light,
+        .exponent = app.settings.view.light_exponent,
+    };
+    memcpy(head.shares, app.settings.view.light_faces, sizeof head.shares);
+    return light_check_dump(&app.check.readback, path, &head);
+}
+
 /* In a check run waiting at a viewpoint, once the world's pass has ended: has the core judge the
    frame just drawn of `view`, when the view says it is settled. Returns the viewpoint once a frame of
    it is judged, or once it has waited content's frames for one, whose shot is then due; -1 while it
@@ -1033,6 +1057,7 @@ static int32_t check_frame(MorkCore *core, const MorkView *view)
     const char *name = app.settings.view.viewpoints[viewpoint].name;
     app.check.waiting = false;
     camera_path_keep(&app.path, false, now_ms());
+    ran = ran && (!judged.settled || check_dump(name, view));
     const char *failure = nullptr;
     if (!ran) {
         failure = "could not be judged";

@@ -125,4 +125,21 @@ void light_check_shutdown(LightCheck *check);
 bool light_check_judge(LightCheck *check, MorkCore *core, sg_image light_image, sg_image part_image, int width,
                        int height, const MorkLightFrame *frame, MorkLightCheck *out);
 
+/* What a dump says of its frame before the pixels, each a float. */
+typedef struct LightDumpHead {
+    float width;
+    float height;
+    float ms_of_day;
+    float max_light;
+    /* Content's light curve: a level's share of the brightest, to this, is its light. */
+    float exponent;
+    /* Content's shares by facing, in `-x, +x, -y, +y, -z, +z` order. */
+    float shares[6];
+} LightDumpHead;
+
+/* Writes what `light_check_judge` last read back to `path`, for a script to lay beside another build's: `head`, then
+   all of the light target and all of the part target, four floats a pixel, from the picture's lowest row up. False,
+   after saying why on stderr, when it cannot. */
+bool light_check_dump(const LightCheck *check, const char *path, const LightDumpHead *head);
+
 #endif

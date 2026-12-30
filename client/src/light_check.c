@@ -114,3 +114,21 @@ bool light_check_judge(LightCheck *check, MorkCore *core, sg_image light_image, 
     }
     return true;
 }
+
+bool light_check_dump(const LightCheck *check, const char *path, const LightDumpHead *head)
+{
+    size_t pixels = (size_t)head->width * (size_t)head->height;
+    FILE *file = fopen(path, "wb");
+    if (file == nullptr) {
+        fprintf(stderr, "light check: %s could not be opened\n", path);
+        return false;
+    }
+    bool written = fwrite(head, sizeof *head, 1, file) == 1
+                && fwrite(check->light, sizeof *check->light, pixels, file) == pixels
+                && fwrite(check->part, sizeof *check->part, pixels, file) == pixels;
+    written = fclose(file) == 0 && written;
+    if (!written) {
+        fprintf(stderr, "light check: %s could not be written\n", path);
+    }
+    return written;
+}
