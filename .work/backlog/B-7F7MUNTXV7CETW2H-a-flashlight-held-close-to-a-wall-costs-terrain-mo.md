@@ -34,3 +34,4 @@ friend's light from 11 m behind the camera, not one's own. Three views stay over
 - L-PHS43FAQOWGSQ7D2, L-VCKWO74LT757ZCNY and L-2FLNQGNOOXHDRXEO tell what has failed and what registers cost.
 - 2026-12-30: the two views left are asked of the owner on the shelf's sheet drive-calls/2026-12-30-vehicles-and-light.ask.json,
   question two-more-lights. If the answer is yes, the whole frame is measured in both views first.
+- Owner, 2026-12-30 (sheet vehicles-and-light, two-more-lights = both): both views may stay, if the whole frame holds its 14 ms there too, the same rule as at the porch. Not accepted until the whole frame is measured in both views; every other view keeps its limit.

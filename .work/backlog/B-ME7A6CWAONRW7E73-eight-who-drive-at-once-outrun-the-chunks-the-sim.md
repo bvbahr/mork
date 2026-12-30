@@ -13,4 +13,4 @@ Levers, none built: the step's box holds the look for a ladder, 5 m each way, th
 - It is decided how many who drive at once the game is made for, and that many wait on no tick in `driver_halts::bench`, with the tick inside its budget on the reference machine
 
 ## Notes
-TODO
+- Owner, 2026-12-30 (sheet vehicles-and-light, how-many = four-eight): the aim is four players who drive at once. Two were fine; four were never measured, so driver_halts::bench with four comes first. It has to be done before the first car closes.

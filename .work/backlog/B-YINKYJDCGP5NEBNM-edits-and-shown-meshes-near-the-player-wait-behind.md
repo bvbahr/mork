@@ -1,6 +1,5 @@
 ---
 created: 2026-12-14
-needs: owner
 ---
 
 # B-YINKYJDCGP5NEBNM Edits and shown meshes near the player wait behind streaming
@@ -26,3 +25,4 @@ Proposed by U-QHM4TBWF5HEOY3EL: an urgent band in the worker pool, an urgent mes
 - Before building: no run shows the wait. frame-build settles first (settle: true, tools/harness/src/run/frame_run.rs), so it needs a variant that builds while the view loads, measured before and after. workers.rs is mork-looks-2's until their round is in task/new-ground.
 - held: the owner has the size now and says whether to build it; the lead recommends yes but without hurry, after the horde's night, as only the drawing is late and only while the view loads
 - 2026-12-30: asked on the shelf's sheet drive-calls/2026-12-30-vehicles-and-light.ask.json, question nearby-first.
+- Owner, 2026-12-30 (sheet vehicles-and-light, nearby-first = yes): build it, without hurry; first a test that shows the wait, then the change.

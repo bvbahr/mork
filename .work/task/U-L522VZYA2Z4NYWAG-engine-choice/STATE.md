@@ -31,17 +31,18 @@ Out:
 - The first plan had a ground of our own inside the engine's collision code. Its review and the check after it turned that down
   (`briefs/engine-choice-verify-astra.md` on the shelf), so the ground is now the drawn surface as Rapier's own triangle meshes.
 - What the earlier spike measured is in the milestone's Evidence.
-- The founding decision names Rapier with 64-bit numbers (D-EXHBTKQYWWCHTYMC), so another precision is the owner's word.
+- The founding decision names Rapier with 64-bit numbers (D-EXHBTKQYWWCHTYMC). The owner allows 32-bit ones only if they do no worse in any of the crashes, meetings and restarts, and Jolt only if Rapier misses a limit (2026-12-30; all six answers are in the milestone's STATE.md).
 - Rapier allocates in every step: allowed only as a named and measured exception (D-PSG42SGCEEZ762OS, D-NQZOY45L24TQMRQ7).
 
 
 ## Next
-The loads (`vehicles/loads.md` and `briefs/engine-loads-coder.md` on the shelf): what the chosen settings cost a tick with 8 cars and 80 crates; being built on branch task/engine-choice, then run three times on the reference machine in both precisions. It decides whether Rapier goes on. Then building colliders off the tick, saving and loading, a car on wheels over the strikes' shapes; then the milestone's PLAN.md. The owner's sheet is out since 2026-12-30 (`drive-calls/2026-12-30-vehicles-and-light.ask.json` on the shelf): six of its eight questions are this milestone's (how-many, server-time, small-numbers, jolt, car-slope, four-wheels), and the loads wait for none of them.
+The owner has answered (the milestone's STATE.md). The mended probe's costs are being measured three times on the reference machine; the shoves run again with the same build. Then the judgement page is corrected, astra verifies the fixes once, and a decision names engine and precision by the owner's two rules. Then building colliders off the tick, saving and loading, a car on wheels over the strikes' shapes, and the milestone's PLAN.md (draft `vehicles/milestone-PLAN.md` on the shelf).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - The strikes (2026-12-30, `vehicles/strikes-judgement.md` on the shelf; probe on branch task/engine-choice, its last mend on task/engine-judge): 18,643 strikes in each precision. Rapier 0.36.1 as it comes has 899 wrong in f32 and 946 in f64, 123 and 121 of them bodies through thin panels. With hollow edges parted, contacts found anew and every step swept, 33 and 28, none through or sunk past the bound; the rest are brakes of a body that passes a rim by 1 cm, and two wheels slow to rest. f64 is the better: no hops at the foot of a slope, no dead stops far out (f32 has them from 8 km). Reviewed (`briefs/strikes-judgement-review-astra.md`); the verification left two findings open (`briefs/strikes-judgement-verify-astra.md`), mended after it, runs anew, no third review. Not shown: a car on wheels.
 - Building a chunk's collider with parted edges, deb19, one thread: calm ground 0.27 ms at the median and 0.50 at most, town 0.81 and 2.9, high-rise 7.5 and 9.2, against a limit of 0.5 ms and 256 KB. Not in a tick, then, or in smaller parts.
+- The loads, first judgement (`vehicles/loads-judgement.md` on the shelf) reviewed with "holds: no" (`briefs/engine-loads-review-astra.md`): the ground was left out of the checks by a rule that could miss a body coming in, laying the heap missed its limit, and rims, near-threshold speeds and an enforced cap were not asked. Mended on the branch since (5776526b8): a car's ground is left out only while nothing is within 5 cm of it, as the engine looks for contacts only at a step's start and 2 cm out. With it, 3 steps: 84 strikes of 18,643 wrong in f32 and 88 in f64, 4 steps 38 and 29; rims 0 of 3,072; near the sweep's threshold and with spinning or capped wheels nothing through; at 40 m/s a wheel in f32 goes through a trunk's corner in 5 of 268,580 dense places. Costs of the mended rule are being measured.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
