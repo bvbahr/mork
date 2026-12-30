@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-4BNMJ2AID7YTGCND
 owner:
   - BR
@@ -26,7 +26,7 @@ Out:
 - Nothing is allocated after the start (D-PSG42SGCEEZ762OS).
 
 ## Next
-All six steps are in building-plans (step 6 at 91d5186e2), measured, and DESIGN-map.md and D-KFVSEX4SLQPSYIIH say what is built. Nothing is left to build. It closes when the new ground goes to main, with the harvest below.
+-
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -38,6 +38,7 @@ All six steps are in building-plans (step 6 at 91d5186e2), measured, and DESIGN-
   - Holds: no frame over 14 ms that the old side hasn't too, at most 7.7 ms while a square is made; the pass that wakes what waits takes 0.17 ms at most; over sixty rejoins a side a player is let in after 2145 ms at the median (2329 before) and all is settled after 2772 (3189); resident memory grows by at most 0.08 MB from the tenth rejoin to the twentieth. On the server a player who asks far off, or for its own ground anew, costs the others nothing.
   - Missed: a square's first chunk was to be drawn within 200 ms of the view distance reaching it, and 3 of 20 took up to 201.5. Any row of chunks at the edge takes as long (rows that begin a square differ by -5 and +9 ms at the median from the others), and the old side took 22 to 25 ms more, so the limit asked the wrong thing.
   - Missed by the letter: resident memory over one walk grows by 4 to 14 MB at its last crossing. The rule was ill made, as that memory also takes the pages and chunks the walk still fills; the rejoins show that a session levels off, the walk alone doesn't show it.
+- On main since d8aeb9d69 (2026-12-30), with the new ground. Its code is that of 507250ae8, where CI, the suite on deb19 and the whole load scenario pass (slice/faceted-ground, Evidence).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

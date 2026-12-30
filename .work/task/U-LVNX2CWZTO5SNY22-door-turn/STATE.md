@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-4BNMJ2AID7YTGCND
 owner:
   - BR
@@ -29,11 +29,12 @@ Out:
 - The rules of doors: D-DWQJH3EAM7R2VTTS.
 
 ## Next
-In task/building-plans since 55677cdc5, together with task/door-lane, which closed its open finding. It is closed when the new ground goes to main.
+-
 
 ## Evidence
 - 7a42e956f, 2026-12-27, before the last finding is mended: 2405 tests of core and server. Of 2176 walls and lintels on ground sloping along the wall, and 1088 with a recessed lintel, no hunter stays outside; it turns back at most once and takes at most 23 ticks more. At most 37 boxes are judged by one that holds a door and 35 by one that seeks (31 and 20 met). Level ground is the same over 404 670 choices. The siege's six counts are unchanged, 1028 sweeps for doors a tick (at most 1470). The reviews: `briefs/door-fit-turn-review-astra.md` and `door-fit-turn-fixes-review-astra.md` on the shelf.
 - f6c2c98dc, 2026-12-27: 2414 tests of core and server. The sweeps of 2176, 1088 and 2416 cases hold, and 176 of two and three hunters ticked together all come through, at least 0.69 m apart 30 ticks after. At most 37 boxes are judged by one that holds a door before the wall and 35 by one that seeks; in the wall 43 and 41, and 6 more under a push across (31 and 20 met). Level ground gives the same moves over 404 670 calls. The siege's six counts are unchanged, 1029.7 sweeps for doors a tick. The review found two medium and one low, the check of the fixes closed all but the pack's push (`briefs/door-turn-review-astra.md`, `door-turn-check-astra.md` on the shelf).
+- On main since d8aeb9d69 (2026-12-30), with the new ground. Its code is that of 507250ae8, where CI, the suite on deb19 and the whole load scenario pass (slice/faceted-ground, Evidence).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

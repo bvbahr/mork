@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-4BNMJ2AID7YTGCND
 owner:
   - BR
@@ -32,7 +32,7 @@ Out:
 - After each step the readers not yet moved go on with the old store (the design's table in section 8).
 
 ## Next
-All steps are built, reviewed and checked, and the branch is in task/building-plans at 61dad0938. Then what is left under Harvest, and the unit closes with the new ground's merge to main. Placement allocates nothing in play since task/placing-room (8d5afd1b4, once B-TWSXOT5KOSO4GAW2).
+-
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -41,6 +41,8 @@ All steps are built, reviewed and checked, and the branch is in task/building-pl
 - Step 5b (loads read the table, and a dropped square takes its ground with it), 2026-12-27: 2833 tests of core, server and capi, check and analysis pass at 54600a7fa. The review found nothing to change at medium or above; its two low findings are fixed (`briefs/squares-step5b-review-astra.md` on the shelf, with the lead's ruling). In a place built up all over, a player waits 7 ticks for the ground they step on (5 before), eight at once 36 to 38 (34 to 36). Giving up a square's ground takes at most 75 µs on deb15.
 - Step 5c (far mobs and hordes read the table, and the sim has no old store), 2026-12-27: 2859 tests of core, server and capi, check and analysis pass at 3e33d041d. A prompt and a slow worker leave the same far world. The review found one high, one medium and one low fault, all closed by the check (`briefs/squares-step5c-review-astra.md`, `squares-step5c-verify-astra.md` on the shelf): among them, the start now refuses a kind that can't walk on facets. On rob1 the work of `far_turns::bench` is line for line as before at 09a2ad38a and every price covers its cost; a square found missing costs 0.10 µs (2.06 before); `siege_ground::bench` p99 4.55 ms of 8.
 - The whole branch, 2026-12-27: the gate passes at 85b84d332 with task/building-plans at 435599294 merged in, 3295 tests on the suite's own view (128 m by 48 m). Six tests of the server had failed there first: they put players, trees or a mob by hand on squares that only the longer view's start makes. The server was right in all six, the tests now make the squares they stand on, and each still fails with its fault put back on both views.
+- Criterion by criterion. 1: server/src/sim/worker_speeds.rs runs players and far mobs with prompt and slow makers, step 5c's herds with it, and `sim_thread::check_maker` panics where a square is made on the sim's thread. 2: task/squares-for-clients' run on the reference machine at ecce57594: eight at once beside 256 bodies, the last let in 67 ticks after all asked, of 70, and no square of 32 late in five passes. 3: a fall where four squares meet (worker_speeds.rs), a join given up while it waits (map_squares.rs), a restart and a border in the tests of 5a to 5c.
+- On main since d8aeb9d69 (2026-12-30), with the new ground. Its code is that of 507250ae8, where CI, the suite on deb19 and the whole load scenario pass (slice/faceted-ground, Evidence).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -51,4 +53,4 @@ All steps are built, reviewed and checked, and the branch is in task/building-pl
 -->
 - [x] backlog: settled by step 5b, which gives up a square's chunks with the square. It was: ChunkStore::sliver_block (task/rock-ground) reads the map square when a hunter strikes a sliver whose owner is gone, and counts on the square of a held chunk being ready. Once squares can leave the table, it answers None there and the hunter finds nothing to strike: keep the square as long as its chunks are held, or test that case.
 - [x] backlog: recorded as B-Q2NVPTUBRWFJIX64. It was: a second join of one player may run out of patience: someone else takes the free slot while its squares are missing, and it then waits for a slot twice (108 ticks where the start allows 100). A host at half its rate isn't covered either. It takes 4 x players x P + K ticks and twice the slot's wait, or a slot kept for whoever waits for squares
-- [ ] decision: written on the new ground's branch, where the code is (tick it off when that is on main): D-G7T6KRHCL4YTRXLC gets the new ground's part: a seat is held for whoever waits for squares or for a slot held back, and the desk gets a slot while more are free than seats are held; on the old ground any held seat refuses it
+- [x] decision: on main since d8aeb9d69: D-G7T6KRHCL4YTRXLC gets the new ground's part: a seat is held for whoever waits for squares or for a slot held back, and the desk gets a slot while more are free than seats are held; on the old ground any held seat refuses it

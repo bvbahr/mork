@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-4BNMJ2AID7YTGCND
 owner:
   - BR
@@ -25,13 +25,14 @@ Out: where a hunter turns in, how long it holds a door, which boxes are judged (
 - The branch stands on task/door-turn. The two go into task/building-plans together, once this has a review of its own.
 
 ## Next
-In task/building-plans since 55677cdc5. It is closed when the new ground goes to main.
+-
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 5ddca5b54, 2026-12-27: the move is rounded once. For all 65,536 facings, four lanes, both sides, five pushes and the least and the full share, it goes towards the place and on; read back from the rounded input again, that test and the review's pair fail. The pair (yaws 25863 and 6905) comes through, and so do 176 packs of two and three, half of them wishing 55 degrees askew. Level ground gives the same moves over 404 670 calls, the siege's counts and the boxes judged are the same.
 - The review found no fault in how hunters move, and one low remark on a test, which stays (`briefs/door-lane-review-astra.md` on the shelf).
 - On the merge with the rock ground (d63a33938) 2473 tests of core and server, `check` and `analysis` pass.
+- On main since d8aeb9d69 (2026-12-30), with the new ground. Its code is that of 507250ae8, where CI, the suite on deb19 and the whole load scenario pass (slice/faceted-ground, Evidence).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

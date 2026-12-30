@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-4BNMJ2AID7YTGCND
 owner:
   - BR
@@ -36,10 +36,7 @@ Out:
 - The horde's lead changes the server's tick and the residency's neighbours on main meanwhile (milestone/horde). This unit adds two calls to the tick and moves nothing.
 
 ## Next
-Built, reviewed, mended, checked and in task/building-plans, with a bench beside it in which one player asks for its own ground anew (task/own-asker, measured on 2026-12-28, see Evidence).
-The suite has the room it needs before main (Evidence, 2026-12-29); task/mesh-test-time makes the tests of the mesh, the ground and the cone cheaper still. What is left to look at if it is ever short again: beside `viewer` only one place of six is used for the first 12 s, the hunt's allocation test waits on ticks for 27 s, the window steps take some 32 s in a row.
-Whatever is made cheaper is seen red with its fault put back (L-47SSAV2HZOWR7GQS); the limit stays (D-4DCUEZRCVRYPM5K4). The allowance that was kept for this is B-OYF7E2E7LV7L2ODN.
-It goes to main with the rest of the new ground, after a counted run of its last state, and closes then; its harvest is settled.
+-
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -90,6 +87,7 @@ Step 3, on 2026-12-27, a square with its houses, whole and in the table, at b393
 - Main (b111a5479) counted on deb19 on 2026-12-29, third try: 150 s of 158 (other processes 2.6 %, 2,610 tests; Rust tests 74 s). The new ground's 163 s come from 1,001 more tests, 173 s of test time over six places, none of them over 7.1 s, and 23 s that tests of both take longer. More places beside `viewer` would give some 4 s, so most of the 15 s wanted has to come from cheaper tests. With plan-limits in (2521e7e55): 3,624 tests and every client and window step pass, 164 s of 158 (other processes 2.6 %).
 - Room made (task/suite-room, 2026-12-29), counted on deb19, performance: 158 s of 158 at ac4f4e1fd, with capi's library tests on one load of the content a process (53.3 to 32.9 s together) and the buildings' check 2.5 times as fast (17.7 to 6.9 ms for the base plans; core's library tests 151.7 to 136.5 s together); 146 s at 3d966737f, with the server's scenario binaries two at a time beside the rest, as they mostly wait on ticks (Rust tests 103 to 91 s); 145 s at the last commit, 365ac42c9 (3,629 tests, other processes 2.5 %). No test was taken out and none checks less. New tests hold the check to its rule cell by cell, and the order of its refusals; each was seen red with a planted fault. The review found one low fault and two nits, all mended (`briefs/suite-room-review-astra.md` on the shelf).
 - task/mesh-test-time (mork-looks-2), merged at 4a7e71e73: the mesh, ground and cone tests of core take 50.9 and 51.2 test-seconds, from 74.6 and 80.7 (deb19, two rounds by turns, 229 tests, at 09d65b111). No test is gone and no bound changed. 24 faults were planted, of which 17 also ran against the old tests and turned the same ones red; three were caught by nothing, before or after, and are a backlog item. Gate at 066e77e8c: 3,630 tests. The whole suite isn't counted on deb19 with it yet.
+- On main since d8aeb9d69 (2026-12-30), with the new ground. Its code is that of 507250ae8, where CI, the suite on deb19 and the whole load scenario pass (slice/faceted-ground, Evidence).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

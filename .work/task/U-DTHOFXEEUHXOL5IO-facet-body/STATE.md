@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-4BNMJ2AID7YTGCND
 owner:
   - BR
@@ -39,31 +39,11 @@ Out:
 
 
 ## Next
-**Built and measured:** steps 1 to 7 (PLAN.md), and the cure for walks that stand beside an open way: a walk goes along whatever stops it (`facet-body/slide.md` on the shelf; in task/building-plans since 8dbc212a9). Reviewed by astra, mended in one round and checked once; the climb's limit for a way off the ground was taken out after that check and is a backlog item of its own.
-
-**Now:** nothing is left to build or measure here. The unit closes when the new ground goes to main.
-
-**Settled (owner, sheet `narrow-gullies`, 2026-12-28): step 4c2, the cure for a body held between two steep sides, is dropped and kept as a backlog item (B-PBPNAPI6NS5TVLIL).** Over 43,491 places of the game's ground the cap held no body fast, and one capped tick in 247 million lay in a gully. Against it: in the made-up gullies 18 of 19,968 walks still stand after 4 s. All of the trial is on the shelf (`facet-body/step4c2-branch.diff` and its report).
-
-**Settled (owner, sheet `hanging-blocks`, 2026-12-25): a block that hangs in the air, with nothing under it, counts as two and is not walked up.** That matches `cube_level` in `cells.rs` as built, so no code changed; hanging blocks A and B are criterion 2's accepted exception and no longer open (DESIGN.md, section 3). At 30 Hz a jump reaches 1.20 m (player), 0.65 m (bogling, zombie_1), and 0.27 m (gorehorn), so from where the walk stopped, a jump gets every mob onto A from its high side (0.08–0.32 m), only the player onto A from its low side (0.66–0.73 m), and no kind onto B (1.27 m). On the rough field itself (`U-DTHOFXEEUHXOL5IO-step4c-block-a-jumps.txt`), from A's high side a player who holds forward vaults clean over A at +0.800 m above its top and lands past it (`[-64.04, 9.78, 218.2]`), and releasing forward over A lands and stands on A (`aimed_on=true`).
-
-**Open, for slice/faceted-ground:**
-- a crowd in a gully: 256 hunters there still take 29 ms a tick with the cap (step 7);
-- a crowd that presses at one steep bank: a body at the cap of 384 sweeps costs 167 µs a tick (step 7, the gully's), so a tick has room for a few of them, not for a siege. In a siege of 256 at seven kinds of steep ground no body came to the cap, and the whole tick kept its 8 ms, the slanted bank nearest at 7.62 (Evidence). What eight players add isn't in it;
-- in such a gully a replay's 5,200 sweeps hold 13 whole steps with step 4c's 384-sweep cap (8 to 9 without it, 12–13 in tests): beyond that the client shows the server's word;
-- whether content's longest lead and the limit on stale input stay as they are, now that a replay is bounded by its work.
-
-**For the owner to feel, too:** a walk against steep pieces parts from today's by millimetres to centimetres a tick (step 3b). Now and then, pressed at an angle against ground too steep to climb, it stands still where one would expect to slide along: 33 walks of 38,400 in pairs with today's step, 58 with the new one, until one turns. Nobody has felt it, as nothing can be played yet.
-
-**For the owner to feel once the ground can be walked:** a body that lands faster than it walks brakes at once, where today it takes some ticks. A flier whose flight is revoked is the case in play.
-
-**A body can be held fast between a floor and a roof.** In the bench's gully, with 1.5 mm to spare, a body let fall 0.01 mm comes to rest 1.5 mm off the crease and against the roof, and walking moves it neither way: a climb has no room to begin. The step up does not change that, as nothing there is marked and a step needs room for the head too. The cap holds walks there too: of 720 walks in the bench's gully one (seed 11, zombie_1, walk 30, yaw 13124 from `[5.1215, 5.62151, 2.0]`) moves `0.036 m` in 30 s against `28.066 m` without the cap, and the 12-gully owner probe at own sizes (`/opt/coding/share/mork/facet-body/step4c-held-probe.txt`) found `8/14,080` held at `>= 10 mm` spare (`1` held all 30 s at `200 mm` on `player s=60° l=15°`) and `7/5,888` at `< 10 mm` on standing grounds, disproving recommending that the cap stay as-is (all 10 checked cases free on a `0.5°–2.5°` turn, `7/10` under `±2° @ 2 Hz` sway). Freeing them is B-PBPNAPI6NS5TVLIL.
-
-**The worst sweep is 0.283 µs, over the bound of 0.19 and clear of the stop at 0.38** (PLAN.md, step 1). A hunter's turn of 15 pieces, as far mobs now walk, is far more sweeps than the count that decision rests on; step 3 weighs it.
+-
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-No criterion is met whole. What a throwaway prototype showed of the design stands in DESIGN.md beside each claim. Its source, results and the traces of its failures are on gpc21 in `/scratch/agent1/mork/facet-body/`, and go when this task closes.
+All five criteria are met: 1 and 2 as slice/faceted-ground's Evidence judges them (its points 1 and 2, with the hanging block as the owner ruled it), 3 by the one rule of D-6ADMZFXJIZQU42TI and the tests of step 2 to 4, 4 by `predict/faceted_tests` and D-UV44YD77AUGKZZXN, 5 by step 7's table below and DESIGN.md's table of choices. What a throwaway prototype showed of the design stands in DESIGN.md beside each claim. Its source, results and the traces of its failures are on gpc21 in `/scratch/agent1/mork/facet-body/`, and go when this task closes.
 
 The cost limits were committed (42f7f013) before the prototype first ran, and the bound for a sweep before any bench.
 
@@ -366,6 +346,7 @@ All within. The gully under a roof is held to no limit: 28.8 ms, 1,657 µs and 1
 
 **The step with the cure is the same on Windows** (CI run 52289125933 on 8dbc212a9, all jobs green, 2026-12-28): `movement::facets::pinned_tests::the_facet_step_is_pinned_across_builds ... ok` in the job `windows-run`, against the digest that the Linux build gives.
 - The whole tick with a full siege at steep ground (`siege_ground::bench`, reference machine, 2026-12-28, 462c868b6; the rule was written before the runs): p99 of 256 hunters and one player at most 7.62 ms of 8, both runs of each of seven fields, each tick scaled up for hunters that strayed. A face straight across took 8.63 before the door search asked first for what bars the way. The bank rose from 7.11 to 7.62 with the same work done; the cause isn't known. Figures: `new-ground/before-main.md` and `new-ground/timing/siege-steep.txt` on the shelf.
+- On main since d8aeb9d69 (2026-12-30), with the new ground. Its code is that of 507250ae8, where CI, the suite on deb19 and the whole load scenario pass (slice/faceted-ground, Evidence).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

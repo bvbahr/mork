@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-4BNMJ2AID7YTGCND
 owner:
   - BR
@@ -28,7 +28,7 @@ Out: the old ground, where nothing may change; zombies in full care; how the squ
 - Taken from the backlog item B-2CS5FBT3EPCWPOAA.
 
 ## Next
-Built, reviewed and in task/building-plans' branch (49a4ae460). Left: the third criterion, which can't hold here alone, as which squares of the map are there still follows from the workers' speed until task/squares-in-sim. This unit goes to main only with that one, and is closed after it.
+-
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -41,6 +41,8 @@ Built, reviewed and in task/building-plans' branch (49a4ae460). Left: the third 
 - 1ecf9ce22, 2026-12-27, the code's review and its fix round: a fall pays for its look, a removed plant is never read from the cache, a way that cold ground ends goes on when its places are taken; the check of the fixes found nothing open but the workers' speed (far-turns-code-review-astra.md and far-turns-code-fixes-review-astra.md on the shelf). 2393 tests of core and server.
 - 1ecf9ce22, 2026-12-27, reference machine, two valid runs (far-turns-fixes-rob1.txt on the shelf), the first two criteria: every capped case at most 0.81 ms at p99, but one of 0.96 in one run, from a single burst of 24 ticks that the other run lacks at the same work; taking the faster run of each tick, no case over 0.80. 504 zombies falling at once over warm ground: 225 a tick, 0.24 to 0.29 ms at p99.
 - 49a4ae460: 2417 tests of core and server and the analysis on the merge with the roof's step 1b.
+- The third criterion, with task/squares-in-sim in the same tree: the sim reads squares from the table alone, and a prompt and a slow worker give the same turns (`a_far_mob_s_turns_are_the_same_however_fast_its_squares_are_made`, server/src/sim/worker_speeds.rs).
+- On main since d8aeb9d69 (2026-12-30), with the new ground. Its code is that of 507250ae8, where CI, the suite on deb19 and the whole load scenario pass (slice/faceted-ground, Evidence).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -43,13 +43,14 @@ The review that stopped the first start is `briefs/burst-callers-result.md` on t
 
 
 ## Next
-The gate, then into `task/building-plans`. Closes when that branch goes to main.
+-
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criterion 1 (p256 alone on gpc21, base content, 2026-12-28, one caller asleep 400 ms): with the fixed quarters 5 short ticks and the check fails (the last ticks took 23, 22 five times and 3); with the shared counter none, asleep at its 500th edit or its 1,000th (there the desk took 3, and the held edit 8 ticks later). All 4,096 edits changed a voxel each time.
 - Criterion 2: `a_tick_of_a_burst_is_short_where_the_desk_took_fewer_edits_than_the_callers_could_have_asked`, eleven bursts (febf098c3).
 - Criterion 3: `besieged.rs` hands its burst out with `queue_ahead` and is judged by `check_queued_burst`; b256 alone passes with a caller asleep at its 200th edit. Astra's review: nothing at medium or above, its one low mended (`briefs/burst-ends-result.md` on the shelf).
+- On main since d8aeb9d69 (2026-12-30), with the new ground. Its code is that of 507250ae8, where CI, the suite on deb19 and the whole load scenario pass (slice/faceted-ground, Evidence).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

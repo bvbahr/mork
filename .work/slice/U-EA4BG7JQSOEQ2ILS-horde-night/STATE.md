@@ -23,13 +23,11 @@ Out: harm in either direction between players and zombies (survival-loop's), a h
 
 ## Context & constraints
 - When the slice began, every night run of a crowd drew the client's own crowd, and the one run of a crowd the server tells was `crowd-d128-told`, by day, seen from 52 m. The near horde told by day and by night is on main since 5fc980b6a.
-- A told horde that hunts a standing player closes in to arm's length, which is denser than the near framing. Whether that holds the actors' 4 ms is B-P7NVUMM65PAO6QLC's to measure, and the owner's to rule on if it does not.
+- A told horde that hunts a standing player closes in to arm's length, which is denser than the near framing. With the new zombie it holds the actors' 4 ms (Evidence, step 3).
 - A client plays sets of 256 actors at most, players and zombies together (D-PAK4L33SHA4XJCYR). The frame's D256 is 254 zombies and two players, as the milestone's workloads have it; the night to play keeps eight seats.
 
 ## Next
-The nights to play and to measure are on main (20fad1144, 901c445d, 5fc980b6a), and every full run of the load scenario judges the two told runs (9ef265077). What is left:
-1. The owner plays the night with a second player on a demo server, and says what they found.
-2. It goes to main with the new ground, whose branch holds the new zombie and the scenario's part at arm's length.
+All of it is on main, the last with the new ground (d8aeb9d69): the nights to play and to measure, the new zombie, and the load scenario's parts that judge the told horde. What is left: the owner plays the night with a second player on a demo server, and says what they found.
 
 ## Evidence
 - Step 1, the night to play: the set `demo-horde-night`, merged as 20fad1144, main's CI run 52027038814. The layout tests hold it as they hold demo-hordes. Two reviews: the first's findings are mended; the second found that the texts promised a horde at a home walked to at once, which is false, and they were rewritten to what was measured.
