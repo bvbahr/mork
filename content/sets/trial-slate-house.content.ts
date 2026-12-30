@@ -14,12 +14,15 @@ const WOOD = 'mork.building-blocks:wood';
 const BRICK = 'mork.building-blocks:brick';
 const POST = 'mork.building-blocks:wood_post';
 
+// Of the slates laid over the roof near by and of the roof's own blocks, which are what is seen of it from afar.
+const slateColour: [number, number, number] = [77, 80, 84];
+
 const slate: Block = {
   opaque: true,
   emission: 0,
   solid: true,
   shape: 'slant',
-  colour: [86, 92, 102],
+  colour: slateColour,
   ramp_length: 0,
   slopes_from: 'any',
   toughness: { threshold: 9, durability: 80 },
@@ -40,7 +43,7 @@ const post: Block = {
 
 // The colours the study's house wears (D-PYB3BRO67XFTAJRG).
 const trimColours: Record<string, [number, number, number]> = {
-  slate: [77, 80, 84],
+  slate: slateColour,
   rust: [111, 74, 55],
   white: [169, 163, 146],
   shade: [111, 98, 81],

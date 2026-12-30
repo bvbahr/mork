@@ -22,6 +22,9 @@ const ROW_SPAN: i32 = 4;
 /// The range a hash is spread over, either way, before it is scaled to a kind's slide.
 const UNIT: i32 = 1000;
 
+/// The tone and dirt of every finished face seen from afar: the middle one of the seven tones, and none.
+const FAR_FINISH: (u8, u8) = (4, 0);
+
 /// What kind of ground was meshed into the chunk, so the finisher pins corners that touch a slope
 /// or unmarked natural ground without altering `Mesher` or `Gather`.
 pub enum FinishGround<'a, S: Store = Heap> {
@@ -61,7 +64,8 @@ impl<S: Store> Finisher<S> {
     }
 
     /// Applies tone, dirt and (at `level == 0`) corner slides to finished quads in place. Chunks
-    /// with no eligible finished quad return before touching `pinned`.
+    /// with no eligible finished quad return before touching `pinned`. From afar faceted ground's faces are joined over
+    /// many panels, so all have the middle tone and no dirt (`FAR_FINISH`).
     pub fn finish(
         &mut self,
         volume: &LightVolume<S>,
@@ -79,6 +83,8 @@ impl<S: Store> Finisher<S> {
         }
         if level == 0 {
             self.pin_corners(quads);
+        } else if let FinishGround::Faceted(chunk_ground) = ground {
+            return finish_far(chunk_ground, table, quads);
         }
         for quad in quads {
             if quad.is_facet() {
@@ -156,6 +162,18 @@ impl<S: Store> Finisher<S> {
     }
 }
 
+/// Gives every finished face of faceted ground's far mesh one look, joined or not, so that none stands out as a patch.
+fn finish_far(ground: &ChunkGround, table: &MorkBlockTable, quads: &mut [Quad]) {
+    let (tone, dirt) = FAR_FINISH;
+    for quad in quads.iter_mut().filter(|quad| table.finish(quad.block()).is_stated()) {
+        if quad.is_built() {
+            quad.with_finish(tone, dirt, None);
+        } else if quad.is_facet() && built_facet_owner(ground, *quad).is_some() {
+            quad.with_facet_finish(tone, dirt);
+        }
+    }
+}
+
 /// Paints tone and dirt onto a cut built facet so wall faces clipped by faceted ground keep the
 /// same panel look as adjoining ordinary faces; natural facets stay unfinished.
 fn paint_cut_facet<S: Store>(
@@ -164,9 +182,6 @@ fn paint_cut_facet<S: Store>(
     table: &MorkBlockTable,
     quad: &mut Quad,
 ) {
-    if !quad.facet_cut() {
-        return;
-    }
     let FinishGround::Faceted(chunk_ground) = ground else {
         return;
     };
@@ -174,14 +189,17 @@ fn paint_cut_facet<S: Store>(
     if !finish.is_stated() {
         return;
     }
-    let Some(owner) = cut_facet_owner(*quad) else {
+    let Some(owner) = built_facet_owner(chunk_ground, *quad) else {
         return;
     };
-    if chunk_ground.mark(owner).is_none() {
-        return;
-    }
     let (tone, dirt) = face_tone_dirt(finish, quad.face(), world(volume, owner));
     quad.with_facet_finish(tone, dirt);
+}
+
+/// The voxel a cut facet is of, if something built stands there.
+fn built_facet_owner(ground: &ChunkGround, quad: Quad) -> Option<[usize; 3]> {
+    let owner = if quad.facet_cut() { cut_facet_owner(quad) } else { None };
+    owner.filter(|&owner| ground.mark(owner).is_some())
 }
 
 /// Recovers the chunk-local owner voxel `[x, y, z]` of a cut facet (`Quad::facet_cut`): all three

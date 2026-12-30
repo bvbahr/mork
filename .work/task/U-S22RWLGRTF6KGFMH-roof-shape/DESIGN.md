@@ -1,6 +1,6 @@
 # The slanted roof block, its slates, posts and doors: design
 
-For criterion 2. The owner chose slanted blocks as the solid shape, the study's slates and trim on top, and all trim built (D-PYB3BRO67XFTAJRG). Lines are of `task/building-plans` at f241d5062. *Counted* is from `count.mjs` beside this file (`node count.mjs`), *read* from the code, *guess* is a guess. Nothing here has been timed.
+For criterion 2. The owner chose slanted blocks as the solid shape, the study's slates and trim on top, and all trim built (D-PYB3BRO67XFTAJRG). Lines are of `task/building-plans` at f241d5062. *Counted* is from a script of this design's rules, gone since the mesher's own tests hold the counts; *read* from the code, *guess* is a guess. Nothing here has been timed.
 
 ## The design in short
 
@@ -17,9 +17,9 @@ Counted on the study's house (loft layout, 8 × 6 m) on level ground. From afar:
 | Roof blocks | 252 | 250 |
 | Near by, blocks alone | 2,210 | 1,958; 2,057 with deck and chimney; posts and leaves 190 more |
 | Near by, trim and window panes | none | 4,510 triangles in 659 pieces; slates 1,252 of them |
-| At the 1 m level | 563 | 827, 987, 1,071, and 24 to 48 for posts |
+| At the 1 m level | 563 | 819, 985, 1,075, posts and all (*built*) |
 | At the 2 m level | 99, 133, 149 | the same mesh as at 1 m |
-| Trim at both far levels | none | 204, 216, 232 triangles |
+| Trim at both far levels | none | 286, 294, 300 triangles (*built*) |
 | Block ids | 16 in use | 22 |
 
 ## 1. The shapes
@@ -93,7 +93,7 @@ A sweep stops at a slant in whole units:
 The slope reports equal parts down and uphill, so `bears`, `climb`, `fall` and the 50° limit work as on natural slopes.
 
 - **What bears the feet.** `Cells::levels` (`cells.rs:482`) counts every marked voxel under the footprint, and none for feet between voxel planes; `step_up` admits or refuses by its least and most (`step.rs:1086`). A shape counts only if its solid shares volume with the thinnest slab under the feet, one unit high, whatever their height; then as the cube it replaces. So a post beside the feet or a slope below them does not count, and from a slope one steps to a chimney's shoulder. Cubes and natural ground count as today.
-- **Zombies** near and far walk by the same step (`sim.rs:1474`, `sim/reduced/walk.rs:227`). The flow field asks the old collider of cubes (`server/src/nav/graph.rs:317`) until `task/hordes-on-facets`. A slant, post or leaf is a cube to it. That a zombie still finds its cell on a slope was a *guess*. Step 1a tried it, and it is wrong: 28 to 30 % of the places on a slope over a loft are taken for the floor under it (452 to 480 of 1,600, each way it can rise). The graph's cell rests on the cube, a layer over feet that stand between two, and `find_cell` (`nav/routes.rs`) looks at their layer and below. Steps are right, near and far; ways are wrong up there until step 3, whose task has to look one layer up for feet between layers. It is not done here, as it would change the ways of zombies on today's ground.
+- **Zombies** near and far walk by the same step (`sim.rs:1474`, `sim/reduced/walk.rs:227`). The flow field asks the old collider of cubes (`server/src/nav/graph.rs:317`) until `task/hordes-on-facets`. A slant, post or leaf is a cube to it. That a zombie still finds its cell on a slope was a *guess*. Step 1a tried it, and it is wrong: 28 to 30 % of the places on a slope over a loft are taken for the floor under it (452 to 480 of 1,600, each way it can rise). The graph's cell rests on the cube, a layer over feet that stand between two, and `find_cell` (`nav/routes.rs`) looks at their layer and below. Steps are right, near and far; ways would be wrong up there, but nothing that routes is allowed on this ground yet, so it waits for whoever brings routes to it (B-JOONKFKBSZCR7FMO).
 - **The feet one sees.** On 45° the box stands 0.30 to 0.35 m clear in the middle. The client already lowers the figure on slopes (`centre_slope_drop`, `capi/src/remotes.rs:395`), and a slant reports as one. *Measured in step 1a* at 60 frames a second, beyond the slope's own rise: 2.0 cm a frame at a ridge, 2.1 on to a flat roof, 4.0 at a hole, which is the easing's cap (`MAX_DROP_SPEED`). So for 2 cm that cap had to halve, on natural slopes too. *As built in step 1c:* the cap is a speed, 1.2 m a second, which is 2 cm a frame at 60 frames a second and 4 cm at 30. What it costs shows where a figure falls on a steep slope: it lands with its body's uphill side, so it is drawn 0.35 m over its place and is down after 0.37 s, at 60 frames a second as at 30 (`a_figure_that_lands_on_a_slope_is_soon_drawn_on_it`).
 
 **Tests**, each made to fail once by the fault it names:
@@ -170,11 +170,11 @@ From four places in the loft no point of the closed roof is lit.
 
 So no corner lies in the middle of another face's edge, within a chunk, across a border or between levels, and shared corners are the same whole numbers. No hole, gable or opening is filled or shifted.
 
-**A record for it.** Rectangles alone would be 578 to 640; the splits make them polygons of `n` corners, `n - 2` triangles. So a new form of quad holds four free corners in one plane, each by two numbers of 0 to 16, with their light, in 96 of the 128 bits. It draws two triangles, so a polygon takes half of `n - 2`, rounded up (with today's facets, some 1,480 records). *Counted:* whole 827 to 1,071, one block out 833 to 1,080, 32 out 808 to 1,059, every second roof block out 1,287 to 1,507.
+**A record for it.** Rectangles alone would be 578 to 640; the splits make them polygons of `n` corners, `n - 2` triangles. So a new form of quad holds four free corners in one plane, each by two numbers of 0 to 16, with their light, in 96 of the 128 bits. It draws two triangles, so a polygon takes half of `n - 2`, rounded up (with today's facets, some 1,480 records). *Counted by the mesher, under even light* (2026-12-30; `from_afar.rs` holds the counts): whole 819 to 1,075, one block out 834 to 1,092, a hole of 4 by 4 815 to 1,062, every second roof block out 1,280 to 1,491.
 
-Light is taken at the corners, so a lamp's pool amid a long wall is lost; that nobody sees it at 48 m is a *guess* for step 2.
+Light is taken at the corners, and faces join only where it lies in one plane, so a lamp's pool amid a long wall is kept. A slope joins along its course only between slopes that the same light can reach, and a carried light is held inside the course's two ends.
 
-Posts are a box of up to four blocks. Leaves are left out from afar, and glass is a cube.
+Posts are a box of up to four blocks, its four sides split alike. Leaves are left out from afar, and glass is a cube.
 
 **The solid mesh is never cut short.** Today `push` stops in silence at 6 records a voxel (`mesh.rs:38`, `facets.rs:274`). The worst voxel (*read*, worked out by hand):
 
@@ -191,7 +191,7 @@ So the list holds 36 × 4,096 = 147,456 records, 2.25 MB instead of 384 KB, for 
 |---|---|
 | Cubes of a metre and two, as today | Steps and filled holes come back |
 
-**Cost.** 1.8 times today's quads at 1 m and 7 times at 2 m. A far chunk costs more to mesh than a near one.
+**Cost.** 1.8 times the quads of the cubes at 1 m and 7 times at 2 m; the time is in STATE, Evidence.
 **Tests.** On random chunks of all shapes, ladders and natural ground: every open edge of the near mesh is met by its neighbour, and in the far mesh by one with the same two ends; both cover the same area; records never pass the table. Chunks full of posts, of panels, and of cubes in every second voxel: all drawn. Two chunks at every pair of levels, all offsets, whole and with holes: the same corners on the border. A picture test: a closed house with white behind it, camera moving, shows no white pixel. The mesher's counts equal the script's.
 
 ## 6. Slates and trim
@@ -247,7 +247,9 @@ Broken slates end straight, not jagged. Bricks in plaster and stains wait for `t
 
 **Room.** Static: content load counts each variant in every place on the chunk's grid, each piece with both its ends bare, which no breaking exceeds, and refuses a plan with more than 5,120 triangles in one chunk (the house: 4,478 at most, 3,458 whole) or less than 4.5 m wide or deep with trim (4 m would let four stand in a row at one chunk), or with a piece too long for its corners' bits, as the cap of a chimney over 4 blocks wide. A beam is cut into lengths, so its posts may stand at a deck's ends alone. The house's trim lies beside the map in what a session's mesh jobs read squares from (`SquareSource`). At most 9 such houses can meet a chunk, so a worker's list of 46,080 (0.7 MB) is never too short. The pieces, some 100 KB a variant (*guess*), lie in a block sized at load, with a limit beside the plans' own (`MAX_BUILDING_LIBRARY_BYTES`).
 
-**From afar** (step 2): barge, gutter, soffit, tin, beams and shutters as plain plates; in one chunk, each stretch of a run without a gap is joined by up to four. No slates: the slope has their colour. A window is a dark pane there too: today a house past the first ring turns to bare blocks, its roof stepped and its glass light, which shows as one walks up.
+**From afar** (step 2): barge, gutter, soffit, tin, beams and shutters as plain plates; in one chunk, each stretch of a run without a gap is joined by up to four. No slates: the slope has their colour, so the slate block's own colour has to be the slates'. A window is a dark pane there too: today a house past the first ring turns to bare blocks, its roof stepped and its glass light, which shows as one walks up.
+
+*As built* (2026-12-30): a pane has a back as well, since both faces of its glass go. Plates join only under one light. Beside the plates above there are the porch's posts up to the beam, a slate plate to the gutter's front, and the dark band under the barge boards. Left out from afar: door leaves, ladders, slates, ridge caps, lintels, sills, frames, pipes, chimney crowns, the porch's spars and braces. Seen in the pictures and left so: the gutter goes at 80 m, the dark band breaks into dots past 60 m, and a doorway looks open.
 
 | Alternative | Why it loses |
 |---|---|
@@ -343,7 +345,7 @@ Each step is reviewed before the next. **The shaped house is a plan in a playabl
      *A square's room.* The lists of a square get fixed room (client-squares, step 3), and a push past it ends the program. Whoever makes `place_buildings` place more than `max_buildings` and `MAX_LONE` allow, or gives a plan more outside doors than `most_entrances` says, changes `Room::of` with it. Porch and chimney do neither: a porch lies at a door the plan already had. `what_stands_in_a_square_with_porches_and_chimneys_is_within_its_room` holds real squares of the trial's set to it.
 
    **The owner's gate:** the loft house alone on the new ground, in the client, by noon and by torch. They walk in, climb to the roof, break blocks and put them back, and see another body do it.
-2. **From afar.** The joined mesh with its new quad, the seam test at all pairs of levels, the far trim. The house at 30, 60 and 120 m, whole, with holes, and with a lamp on its wall. Then the street again, dressed. Then the shipped plans may take the roof.
+2. **From afar.** *Built and reviewed, 2026-12-30 (sections 5 and 6, STATE).* The joined mesh with its new quad, the seam test at all pairs of levels, the far trim. The house at 30, 60 and 120 m, whole, with holes, and with a lamp on its wall. Then the street again, dressed. Then the shipped plans may take the roof.
    - **Before shipped plans take porches,** settle whether a house goes without one where it does not fit; until then there is no such rule. Counted with a porch and a chimney on every plan (STATE, Evidence): farms lose 7.0 % of their houses and squares without a settlement 5.4 %, over the mark of 1 in 20; villages 2.6 % and towns 1.0 %, under it. A town's cap on its buildings hides some: later plots fill in for those given up.
      - *And in time:* with both words on every shipped plan the game's slowest square takes 8.98 ms at the median and its 20 dearest 7.71, against 7.79 and 6.22 to 6.25 without (2026-12-28), as more spots are tried.
      - *Count the houses again then, with the words each plan really gets.* In that run five of the dearest squares lost 15 to 21 % of their houses, more than the count above. The run gives every plan the same deck, past its wall's end or before another door too, which a load would refuse, so neither figure is that of real plans.

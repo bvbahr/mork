@@ -1,13 +1,13 @@
 //! Tests of the zero-alloc faceted-ground mesher (`Mesher::mesh_faceted` and
 //! `Mesher::has_faces_faceted`) on hand-crafted scenes: slope, crest with mixed road/turf blocks,
 //! dug hole through a chunk border, house wall in a hill, tunnel roof, sliver-only chunk, and
-//! coarse buildings.
+//! buildings from afar.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use super::carried_picture::{facet_vertex, vertex};
+use super::carried_picture::{facet_vertex, joined_vertex, vertex};
 use super::*;
 use crate::actors::position::MorkPosition;
 use crate::build::{EditPlan, Look, aim_faceted, expand_dig_faceted, plan_faceted};
@@ -27,6 +27,7 @@ use crate::world::map::{square_of, square_of_voxel};
 use crate::world::worldgen::MorkWorldgen;
 use mork_test_support::thread_allocations;
 
+mod from_afar;
 mod hand_light;
 mod shapes;
 mod soft_light;
@@ -126,6 +127,12 @@ fn world_triangles(chunk: ChunkPos, quads: &[Quad]) -> Vec<[[i32; 3]; 3]> {
         if q.is_facet() {
             let v = [0, 1, 2].map(|id| quant(facet_vertex(q, id).place));
             tris.push(v);
+        } else if q.is_joined() {
+            let v = [0, 1, 2, 3].map(|id| quant(joined_vertex(q, id).place));
+            // A triangle alone leaves the other without an area.
+            tris.extend(
+                [[v[0], v[1], v[2]], [v[2], v[1], v[3]]].into_iter().filter(|[a, b, c]| a != b && b != c && a != c),
+            );
         } else {
             // Strip of 4 vertices: triangle (0, 1, 2) and triangle (2, 1, 3) (same winding as OpenGL strip!).
             let v = [0, 1, 2, 3].map(|id| {
@@ -578,34 +585,27 @@ fn a_sliver_only_chunk_has_faces_and_falls_back_to_surface_colour_when_owner_is_
     assert!(quads.iter().all(|q| q.block() == ROAD), "a cleared owner uses the surface fallback");
 }
 
-/// Coarse meshes (`level > 0`) keep natural facets at cell resolution while coarsening
-/// `Mark::Whole` buildings into coarse cubes.
+/// Far meshes (`level > 0`) keep natural facets as they are near by while they join the faces of `Mark::Whole` buildings.
 #[test]
-fn coarse_faceted_mesh_keeps_natural_facets_and_coarsens_buildings() {
+fn a_far_faceted_mesh_keeps_natural_facets_and_joins_buildings() {
     let one = [ChunkPos::new(0, 0, 0)];
     let depth = |_x: i32, y: i32, _z: i32| ((4 - y) * Q) as i16;
     let tower = |x: i32, y: i32, z: i32| {
         ((4..12).contains(&x) && (4..12).contains(&z) && (4..12).contains(&y))
             .then(|| Voxel::new(WALL, RampMode::Off).expect("fits"))
     };
-    let [fine, coarse1, coarse2] = Land::grass(&depth, &tower).mesh_levels(&one, [0, 1, 2]);
-    assert_eq!((coarse1.allocs, coarse2.allocs), (0, 0), "coarse mesh allocates nothing");
-    let wall_quads = |q: &[Quad]| q.iter().filter(|q| q.block() == WALL).count();
-    let facet_quads = |q: &[Quad]| q.iter().filter(|q| q.is_facet()).count();
-    assert!(
-        facet_quads(&coarse1.per_chunk[0].1) > 0 && facet_quads(&coarse2.per_chunk[0].1) > 0,
-        "facets remain at every level"
-    );
-    assert!(coarse1.per_chunk[0].1.iter().any(|q| q.level() == 1), "level 1 emits level-1 coarse cubes");
-    assert!(coarse2.per_chunk[0].1.iter().any(|q| q.level() == 2), "level 2 emits level-2 coarse cubes");
-    assert!(
-        wall_quads(&coarse2.per_chunk[0].1) < wall_quads(&coarse1.per_chunk[0].1)
-            && wall_quads(&coarse1.per_chunk[0].1) < wall_quads(&fine.per_chunk[0].1),
-        "coarse levels shrink building quad count: fine={} l1={} l2={}",
-        wall_quads(&fine.per_chunk[0].1),
-        wall_quads(&coarse1.per_chunk[0].1),
-        wall_quads(&coarse2.per_chunk[0].1)
-    );
+    let [fine, far1, far2] = Land::grass(&depth, &tower).mesh_levels(&one, [0, 1, 2]);
+    assert_eq!((far1.allocs, far2.allocs), (0, 0), "a far mesh allocates nothing");
+    let [fine, far1, far2] = [fine, far1, far2].map(|scene| scene.per_chunk[0].1.clone());
+    assert_eq!(far1, far2, "both far levels show one surface");
+    let facets = |quads: &[Quad]| quads.iter().copied().filter(|q| q.is_facet()).collect::<Vec<_>>();
+    assert_ne!(facets(&fine), []);
+    assert_eq!(facets(&fine), facets(&far1), "facets remain at every level");
+    let joined = |quads: &[Quad]| quads.iter().filter(|q| q.is_joined()).count();
+    let whole = |quads: &[Quad]| quads.iter().filter(|q| q.is_face()).count();
+    assert_eq!((joined(&fine), whole(&far1)), (0, 0));
+    // The light over the open ground falls off nowhere, and no other face ends on the tower's edges but at its foot.
+    assert!(joined(&far1) < whole(&fine) / 4, "{} faces near by, {} from afar", whole(&fine), joined(&far1));
 }
 
 /// Ground cut open shows the same sides through glass as it does in the open, near by and at both coarse
@@ -634,6 +634,10 @@ fn ground_behind_glass_shows_its_cut_sides_at_every_level() {
         drawn.sort_unstable();
         drawn
     };
+    // A little way along a face's normal, outward.
+    let outward = |face: usize| -> [i32; 3] {
+        std::array::from_fn(|k| if k == face / 2 { if face % 2 == 1 { 8 } else { -8 } } else { 0 })
+    };
     // The whole sides of blocks in the shaft, each by its place, the way it faces and its block.
     let at = |x: u32, y: u32, z: u32| x | y << 4 | z << 8;
     let around = |y: u32, block: MorkBlockId| {
@@ -645,9 +649,17 @@ fn ground_behind_glass_shows_its_cut_sides_at_every_level() {
     let [open, glazed] = [AIR, GLASS].map(ground);
     for (level, (open, glazed)) in open.into_iter().zip(glazed).enumerate() {
         for (quads, how) in [(&open, "left open"), (&glazed, "with glass in it")] {
-            let whole = quads.iter().filter(|q| !q.is_facet());
-            let mut sides: Vec<_> = whole.map(|q| (q.0[0] & 0xfff, q.face(), q.block())).collect();
+            // By the triangles, as from afar a side may be in several pieces.
+            let mut sides: Vec<_> = Vec::new();
+            for quad in quads.iter().filter(|q| !q.is_facet()) {
+                for corners in world_triangles(one[0], &[*quad]) {
+                    let middle = |k: usize| corners.iter().map(|p| p[k]).sum::<i32>() - 3 * outward(quad.face())[k];
+                    let [x, y, z] = [0, 1, 2].map(|k| (middle(k) / 3 / 64) as u32);
+                    sides.push((at(x, y, z), quad.face(), quad.block()));
+                }
+            }
             sides.sort_unstable();
+            sides.dedup();
             assert_eq!(sides, expected, "the shaft {how}, at level {level}");
         }
         assert_eq!(drawn(&glazed), drawn(&open), "with the slivers round its top, at level {level}");
@@ -1098,12 +1110,7 @@ struct Drawn(BTreeMap<(usize, [i32; 2]), Vec<Triangle>>);
 impl Drawn {
     fn of(meshes: &[(ChunkPos, Vec<Quad>)]) -> Self {
         let mut out = Self(BTreeMap::new());
-        // Whole blocks, that is buildings and what is placed, are merged far away into cubes of a higher
-        // level, each of which shows one of its blocks. The ground and its holes stay as they are near by.
         for (chunk, quad) in meshes.iter().flat_map(|(chunk, quads)| quads.iter().map(move |&quad| (*chunk, quad))) {
-            if quad.level() > 0 {
-                continue;
-            }
             for triangle in world_triangles(chunk, &[quad]) {
                 let corners = triangle.map(|corner| corner.map(|n| f64::from(n) / 64.0));
                 for axis in 0..3 {
@@ -1293,12 +1300,11 @@ struct Judged {
     too_many: Vec<Face>,
 }
 
-/// Compares what is drawn of `patch` at `level` with the faces there are to be, `wanted`, both ways.
+/// Compares what is drawn of `patch` in `meshes` with the faces there are to be, `wanted`, both ways.
 #[allow(clippy::float_arithmetic)]
 fn judge_drawn(
     patch: &RealPatch<'_>,
     wanted: &[(Line, Vec<Wanted>)],
-    level: usize,
     meshes: &[(ChunkPos, Vec<Quad>)],
     skin: &impl Fn(VoxelPos) -> MorkBlockId,
 ) -> Judged {
@@ -1309,8 +1315,7 @@ fn judge_drawn(
         let beside = [[-1.0, 0.0], [1.0, 0.0], [0.0, -1.0], [0.0, 1.0]]
             .map(|off| Line { across: [0, 1].map(|i| line.across[i] + off[i] * 1.5 / 64.0), ..*line });
         let seen = drawn.along(*line);
-        let shown = |wanted: &&Wanted| level == 0 || wanted.side != Side::Built;
-        for one in wanted.iter().filter(shown).filter(|wanted| wanted.face.seen_well()) {
+        for one in wanted.iter().filter(|wanted| wanted.face.seen_well()) {
             if !one.face.is_in(&seen) && !beside.iter().any(|&line| one.face.is_in(&drawn.along(line))) {
                 judged.missing.push(*one);
                 continue;
@@ -1325,7 +1330,7 @@ fn judge_drawn(
             }
         }
         for face in seen.iter().filter(|face| face.seen_well()) {
-            let is_there = |wanted: &[Wanted]| wanted.iter().filter(shown).any(|wanted| face.is_in(&[wanted.face]));
+            let is_there = |wanted: &[Wanted]| wanted.iter().any(|wanted| face.is_in(&[wanted.face]));
             if !is_there(wanted) && !beside.iter().any(|&line| is_there(&patch.faces_along(line, skin))) {
                 judged.too_many.push(*face);
             }
@@ -1458,7 +1463,7 @@ fn judge_each(wg: &MorkWorldgen, patch: &RealPatch<'_>) -> [Judged; 3] {
     };
     let meshes = patch.meshes([0, 1, 2], guess);
     [0, 1, 2].map(|level| {
-        let judged = judge_drawn(patch, &wanted, level, &meshes[level], &skin);
+        let judged = judge_drawn(patch, &wanted, &meshes[level], &skin);
         let (missing, too_many) = (&judged.missing, &judged.too_many);
         assert!(
             missing.is_empty() && too_many.is_empty(),
@@ -1546,9 +1551,8 @@ fn natural_ground_is_drawn_as_the_block_it_is_near_and_far_dug_or_built_on() {
     let judged = judge(&patch);
     for judged in &judged {
         assert!(layers.iter().all(|layer| judged.cut.get(layer).is_some_and(|&n| n > 100)), "{judged:?}");
+        assert!([wall, window].iter().all(|block| judged.built.get(block).is_some_and(|&n| n > 100)), "{judged:?}");
     }
-    let [near, ..] = judged;
-    assert!([wall, window].iter().all(|block| near.built.get(block).is_some_and(|&n| n > 100)), "{near:?}");
 }
 
 /// The same where the ground changes: at the border of two countries, on patches of each in the other, and at the edge

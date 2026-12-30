@@ -99,10 +99,11 @@ fn each_shader_takes_the_uniforms_in_the_layout_the_client_uploads() {
         let described = source.matches("SG_UNIFORMTYPE_").count() + source.matches(".texture_sampler_pairs[").count();
         // World renderers describe the sky uniforms from the shared header.
         let sky = SKY.matches("\"uniform ").count();
-        match source {
-            TERRAIN | ACTORS | PLANTS => assert_eq!(declared + sky, described),
-            SKY => (),
-            _ => assert_eq!(declared, described),
+        // Compared and not matched, as rustc takes no pattern over 100,000 bytes long.
+        if [TERRAIN, ACTORS, PLANTS].contains(&source) {
+            assert_eq!(declared + sky, described);
+        } else if source != SKY {
+            assert_eq!(declared, described);
         }
     }
     assert_eq!(fields(SKY, "Fog"), ["float fog[4]"]);

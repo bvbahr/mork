@@ -3,9 +3,10 @@
 //! is neither opaque nor the same block, with per-corner sky light, block light and ambient
 //! occlusion. A ladder draws no face of its own cube but a panel on its wall and, atop its run, a top
 //! (`Mesher::ladders`), and ground that slopes draws what `slopes` says in place of its flat faces.
-//! Every face is a quad of its own, never merged with a neighbour's: a long merged edge would pass
-//! the corners of the smaller quads beside it, and where the rasteriser snaps the two apart a sliver
-//! of the clear colour shows between them.
+//! Near by every face is a quad of its own, never merged with a neighbour's: a long merged edge would
+//! pass the corners of the smaller quads beside it, and where the rasteriser snaps the two apart a
+//! sliver of the clear colour shows between them. From afar faceted ground's faces are joined, and
+//! each joined edge keeps a corner wherever another face has one on it (`facets::joined`).
 //!
 //! A corner's light is the brightest of the open voxels in front of the face around that corner,
 //! never their average. Every corner of a face is so at least as bright as the voxel in front of
@@ -37,7 +38,8 @@ use crate::movement::facets::ChunkGround;
 /// facets a voxel shows six faces at most.
 pub const MAX_VOXEL_QUADS: usize = 36;
 
-/// The most quads a chunk's mesh can have. A coarse mesh has fewer cells than the chunk has voxels, so no more quads.
+/// The most quads a chunk's mesh can have. A coarse mesh has fewer cells than the chunk has voxels, so no more quads, and
+/// a face joined from `w * h` voxels' takes `w + h - 1` with every edge split at every voxel, so no more than they do.
 ///
 /// The bound is what the meshers can draw rather than a cap they enforce: a worker's scratch is sized from it once
 /// (D-PSG42SGCEEZ762OS), at 16 bytes a quad 2.25 MiB a worker, while a cap would leave holes in a chunk content can
@@ -75,6 +77,14 @@ pub const MAX_QUADS: usize = VOLUME * MAX_VOXEL_QUADS;
 /// says the same in place of the heights of its second and third corner, which its first and its plane give
 /// (`Quad::slope_piece`).
 ///
+/// A piece of a face joined from several voxels', as far chunks draw them (`facets::joined`), sets `SLOPED` and `JOINED`,
+/// and is two triangles of one plane that share the edge from its first corner to its third. Its corners go
+/// counter-clockwise as it is seen, each by two numbers `0..=16`, 5 bits each: along the plane's own axes, or on a
+/// slant's slope along the course and up. Two stand in word 1's low bits and two in word 3's. The block, finish,
+/// occlusion and light lie as an ordinary face's do, and in place of the voxel word 0 says in 5 bits where along its
+/// axis the plane lies, or a slope's height where its course's uphill axis begins. A slope's, `SLANT` set too, has its
+/// slope word in the bits left, 7 above the plane's and 7 in word 1 above the corners.
+///
 /// Two quads are sloped on ground that slopes, and both are of the open voxel over the ground, in which the slope lies
 /// whole, with the ground's block. Each corner stands its rise above that voxel's floor, in
 /// `RISE_ONE`ths, 7 bits a corner in the quad's own corner order. A top (`+y`) is the ground's top
@@ -111,6 +121,17 @@ pub const FACET: u32 = 1 << 31;
 /// Bit in word 3 of a `SLOPED` quad that is the slope or a cut side of a slant (`world::shape`), which lies in its own
 /// voxel, and not in the open one over the ground.
 const SLANT: u32 = 1 << 30;
+/// Bit in word 3 of a `SLOPED` quad that is a piece of a joined face (`Quad::joined`).
+const JOINED: u32 = 1 << 29;
+/// The bits of one of a joined quad's numbers, and of one of its corners.
+const JOINED_BITS: u32 = 5;
+const JOINED_CORNER_BITS: u32 = 2 * JOINED_BITS;
+/// Where the two halves of a joined slope's word stand: in word 0 above the plane, in word 1 above the corners.
+const JOINED_WORD_HALF: u32 = SLOPE_WORD_BITS / 2;
+const JOINED_WORD_SHIFTS: [u32; 2] = [JOINED_BITS, 2 * JOINED_CORNER_BITS];
+/// What is added to the height at which the plane of a joined slope meets the start of its uphill axis: from -15, for
+/// one that rises along the axis, to 31, for one against it, in the 5 bits.
+const JOINED_RISING_OFFSET: i32 = 15;
 /// The bits a slope says of itself: which of the voxels round it light it, a bit each (`facets::shapes::slope_reach`),
 /// and above them its slant's facing's turns.
 const SLOPE_WORD_BITS: u32 = REACHED_BITS + 2;
@@ -148,6 +169,9 @@ const _: () = {
     assert!(SLIDE_SHIFT + 4 * 6 == 27 && (1u32 << 27) == SLID_BIT);
     assert!(1 << SLOPE_WORD_BITS <= SLANT && SLOPE_WORD_BITS == 14, "two corners' heights hold a slope's word");
     assert!(FACET_TONE_SHIFT + 3 == FACET_DIRT_SHIFT && FACET_DIRT_SHIFT + 2 == 30);
+    assert!(EDGE < 1 << JOINED_BITS, "a joined quad's number holds a whole chunk's edge");
+    assert!(2 * JOINED_WORD_HALF == SLOPE_WORD_BITS && JOINED_WORD_SHIFTS[0] + JOINED_WORD_HALF == BLOCK_SHIFT);
+    assert!(JOINED_WORD_SHIFTS[1] + JOINED_WORD_HALF <= FACE_SHIFT && 1 << (2 * JOINED_CORNER_BITS) <= JOINED);
 };
 
 /// Marks a ladder's face, its panel or its run's top, which is paged apart (`session::paged`) for
@@ -180,6 +204,10 @@ enum Field {
     },
     /// A faceted-ground triangle (`FACET` set in word 3).
     Facet,
+    /// A piece of a joined face (`JOINED` set in word 3), of a slant's slope or of whole faces.
+    Joined {
+        slope: bool,
+    },
 }
 
 /// Each face's normal axis and the two axes it spans, u × v along the normal.
@@ -189,6 +217,13 @@ pub const AXES: [(usize, usize, usize); 3] = [(0, 1, 2), (1, 2, 0), (2, 0, 1)];
 pub struct Corner {
     pub light: u8,
     pub ao: u8,
+}
+
+/// A corner of a piece of a joined face: its two numbers (`Quad`) and its light.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct JoinedCorner {
+    at: [usize; 2],
+    light: u8,
 }
 
 impl Quad {
@@ -337,6 +372,87 @@ impl Quad {
         Self([top.0[0], top.0[1], top.0[2], top.0[3] | Self::slope_word(uphill, reached)])
     }
 
+    /// A piece of a joined face toward `face`, in the plane at `plane` along its axis: two triangles, over the corners
+    /// 0, 1, 2 and 0, 2, 3, counter-clockwise as they are seen. For a lone triangle one of the two is empty.
+    fn joined(face: usize, plane: usize, block: MorkBlockId, corners: [JoinedCorner; 4]) -> Self {
+        debug_assert!(plane <= EDGE, "joined plane out of range: {plane}");
+        Self::joined_in(plane as u32, face, block, corners)
+    }
+
+    /// The same of the slopes of one course of slants, whose lower edge lies at `foot`: the height, then the place along
+    /// the way `uphill` goes. `reached` is what `Quad::slope` takes.
+    fn joined_slope(
+        foot: [usize; 2],
+        block: MorkBlockId,
+        (uphill, reached): (Facing, u32),
+        corners: [JoinedCorner; 4],
+    ) -> Self {
+        let [height, along] = foot.map(|at| at as i32);
+        let plane = if uphill.direction().1 { height - along + JOINED_RISING_OFFSET } else { height + along };
+        debug_assert!((0..1 << JOINED_BITS).contains(&plane), "joined slope out of range: {foot:?}");
+        let word = Self::slope_word(uphill, reached);
+        let half = (1 << JOINED_WORD_HALF) - 1;
+        let [w0, w1, w2, w3] = Self::joined_in(plane as u32, 3, block, corners).0;
+        Self([
+            w0 | (word & half) << JOINED_WORD_SHIFTS[0],
+            w1 | (word >> JOINED_WORD_HALF) << JOINED_WORD_SHIFTS[1],
+            w2,
+            w3 | SLANT,
+        ])
+    }
+
+    fn joined_in(plane: u32, face: usize, block: MorkBlockId, corners: [JoinedCorner; 4]) -> Self {
+        debug_assert!(
+            corners.iter().flat_map(|c| c.at).all(|at| at <= EDGE),
+            "joined corner out of range: {corners:?}"
+        );
+        let at = |k: usize| (corners[k].at[0] | corners[k].at[1] << JOINED_BITS) as u32;
+        let pair = |k: usize| at(k) | at(k + 1) << JOINED_CORNER_BITS;
+        // Open at every corner: what shades one voxel's corner would shade the whole of a joined face.
+        let lit = corners.map(|corner| Corner { light: corner.light, ao: 3 });
+        let flat = Self::new(Grid::FINE, [0; 3], face, block, lit).0;
+        Self([flat[0] | plane, flat[1] | SLOPED | pair(0), flat[2], pair(2) | JOINED])
+    }
+
+    /// Whether the quad is a piece of a joined face.
+    pub fn is_joined(self) -> bool {
+        matches!(self.field(), Field::Joined { .. })
+    }
+
+    /// The corners of a piece of a joined face on the chunk's voxel lattice.
+    pub fn joined_corners(self) -> [[usize; 3]; 4] {
+        debug_assert!(self.is_joined());
+        let plane = (self.0[0] & ((1 << JOINED_BITS) - 1)) as usize;
+        std::array::from_fn(|k| {
+            let pair = self.0[if k < 2 { 1 } else { 3 }] >> (JOINED_CORNER_BITS * (k as u32 % 2));
+            let [a, b] = [0, JOINED_BITS].map(|shift| (pair >> shift) as usize & ((1 << JOINED_BITS) - 1));
+            let mut at = [0; 3];
+            if let Some((uphill, _)) = self.joined_uphill() {
+                let (axis, positive) = uphill.direction();
+                at[axis] = if positive { b + JOINED_RISING_OFFSET as usize - plane } else { plane - b };
+                at[2 - axis] = a;
+                at[1] = b;
+            } else {
+                let (axis, ua, va) = AXES[self.face() / 2];
+                [at[axis], at[ua], at[va]] = [plane, a, b];
+            }
+            at
+        })
+    }
+
+    /// Which way the slope of a joined slope's piece rises, and the voxels that light it (`Quad::slope`).
+    fn joined_uphill(self) -> Option<(Facing, u32)> {
+        let Field::Joined { slope: true } = self.field() else { return None };
+        let half = |k: usize| self.0[k] >> JOINED_WORD_SHIFTS[k] & ((1 << JOINED_WORD_HALF) - 1);
+        Some(Self::of_slope_word(half(0) | half(1) << JOINED_WORD_HALF))
+    }
+
+    /// The way a slope rises and the voxels that light it, by its word.
+    fn of_slope_word(word: u32) -> (Facing, u32) {
+        let turns = word >> REACHED_BITS & 3;
+        (Facing::of_turns(turns as u8).expect("a quarter"), word & ((1 << REACHED_BITS) - 1))
+    }
+
     /// The faces the quad is seen from, a bit each: its own, for a sloped top each side either of
     /// its triangles tilts toward, and for a faceted-ground triangle every direction its outward
     /// normal `(v1 - v0) × (v2 - v0)` points toward.
@@ -370,6 +486,10 @@ impl Quad {
                     mask | toward(x, 0) | toward(z, 4)
                 })
             }
+            Field::Joined { slope: true } => {
+                let (uphill, _) = self.joined_uphill().expect("a slope's");
+                1 << self.face() | 1 << (uphill.face() ^ 1)
+            }
             _ => 1 << self.face(),
         }
     }
@@ -388,7 +508,9 @@ impl Quad {
             return Field::Facet;
         }
         let bits = self.0[1];
-        if bits & SLOPED != 0 {
+        if bits & SLOPED != 0 && self.0[3] & JOINED != 0 {
+            Field::Joined { slope: self.0[3] & SLANT != 0 }
+        } else if bits & SLOPED != 0 {
             let rise = |k| (bits >> (RISE_BITS * k as u32) & ((1 << RISE_BITS) - 1)) as u8;
             Field::Slope { rises: std::array::from_fn(rise) }
         } else if bits & LADDER_BIT != 0 {
@@ -413,10 +535,10 @@ impl Quad {
         matches!(self.field(), Field::Face { .. })
     }
 
-    /// Whether the quad takes a finish as a whole face does: a cube's face or a slant's, not a slope's of the ground, a
-    /// ladder's or a triangle.
+    /// Whether the quad takes a finish as a whole face does: a cube's face or a slant's, or such faces joined, not a
+    /// slope's of the ground, a ladder's or a triangle.
     pub fn is_built(self) -> bool {
-        matches!(self.field(), Field::Face { .. }) || self.is_slant()
+        matches!(self.field(), Field::Face { .. } | Field::Joined { .. }) || self.is_slant()
     }
 
     /// Whether the quad is a faceted-ground triangle ([`FACET`] set in word 3).
@@ -433,13 +555,14 @@ impl Quad {
     pub fn rungs_along(self) -> Option<usize> {
         match self.field() {
             Field::Ladder { rungs_along } => Some(rungs_along),
-            Field::Face { .. } | Field::Slope { .. } | Field::Facet => None,
+            Field::Face { .. } | Field::Slope { .. } | Field::Facet | Field::Joined { .. } => None,
         }
     }
 
     /// Corner 0's chunk-local position on the voxel lattice, a sloped top's at its voxel's floor,
     /// which its rise is counted from.
     pub fn origin(self) -> [usize; 3] {
+        debug_assert!(!self.is_joined(), "a joined face's piece has corners of its own");
         let bits = self.0[0] as usize;
         let mut origin = [bits & 15, bits >> 4 & 15, bits >> 8 & 15];
         let (axis, positive) = (self.face() / 2, self.face() % 2 == 1);
@@ -484,8 +607,8 @@ impl Quad {
         debug_assert!(u32::from(dirt) <= DIRT_MASK, "dirt out of range: {dirt}");
         let clear_w0 = (TONE_MASK << TONE_SHIFT) | (DIRT_MASK << DIRT_SHIFT);
         self.0[0] = (self.0[0] & !clear_w0) | u32::from(tone) << TONE_SHIFT | u32::from(dirt) << DIRT_SHIFT;
-        if self.is_slant() {
-            debug_assert!(slides.is_none(), "slides on a slant, whose rises stand there");
+        if self.is_slant() || self.is_joined() {
+            debug_assert!(slides.is_none(), "slides on a slant or a joined face, whose own bits stand there");
             return;
         }
         let clear_w1 = ((1u32 << 24) - 1) << SLIDE_SHIFT | SLID_BIT;
@@ -550,7 +673,7 @@ impl Quad {
     pub fn level(self) -> usize {
         match self.field() {
             Field::Face { level } => level,
-            Field::Ladder { .. } | Field::Slope { .. } | Field::Facet => 0,
+            Field::Ladder { .. } | Field::Slope { .. } | Field::Facet | Field::Joined { .. } => 0,
         }
     }
 
@@ -588,6 +711,8 @@ impl Ground for JobGround<'_> {
 pub struct Mesher<S: Store = Heap> {
     /// A coarse mesh's cells: the chunk's own and those around them.
     cells: List<Cell, S>,
+    /// The faces of faceted ground's far mesh that are to be joined.
+    faces: facets::Faces<S>,
 }
 
 /// How many steps coarser than every voxel a chunk can be meshed, each doubling a cell's edge.
@@ -689,7 +814,7 @@ impl Mesher {
 impl<S: Store> Mesher<S> {
     pub fn made_in(store: &S) -> Result<Self, Full> {
         let blank = Cell { block: AIR, uniform: true, full: true, light: 0 };
-        Ok(Self { cells: List::made_in(store, MAX_CELLS, blank)? })
+        Ok(Self { cells: List::made_in(store, MAX_CELLS, blank)?, faces: facets::Faces::made_in(store)? })
     }
 
     /// Meshes the centre chunk of `volume`, lit, on faceted ground `ground` (with its six
@@ -697,8 +822,9 @@ impl<S: Store> Mesher<S> {
     /// clears first. Natural ground is drawn as the block it is of, a sliver as its owner's;
     /// `surface_at(sliver, held)` is asked only for a sliver that no block owns, or air, or none in a chunk held.
     ///
-    /// `level` is `0` for fine voxels or `1..=COARSE_LEVELS` for coarse buildings while natural
-    /// facets stay at cell resolution.
+    /// `level` is `0` for every face on its own, or `1..=COARSE_LEVELS` for the same surface from
+    /// afar, both levels alike: its whole faces and slopes joined, and without ladders and panels
+    /// (`facets::joined`).
     pub fn mesh_faceted(
         &mut self,
         volume: &LightVolume<S>,
@@ -708,7 +834,21 @@ impl<S: Store> Mesher<S> {
         level: usize,
         out: &mut impl Gather<Quad>,
     ) {
-        facets::mesh(self, volume, ground, adj, surface_at, level, out);
+        facets::mesh(self, volume, ground, adj, surface_at, (level > 0).then_some(&|_| false), out);
+    }
+
+    /// The same from afar, without the faces that `is_bared`, which something else is drawn in place of. It is asked
+    /// before they are joined.
+    pub fn mesh_faceted_afar(
+        &mut self,
+        volume: &LightVolume<S>,
+        ground: &ChunkGround,
+        adj: [Option<&ChunkGround>; 6],
+        surface_at: impl Fn(VoxelPos, &HeldSides<'_>) -> MorkBlockId,
+        is_bared: impl Fn(Quad) -> bool,
+        out: &mut impl Gather<Quad>,
+    ) {
+        facets::mesh(self, volume, ground, adj, surface_at, Some(&is_bared), out);
     }
 
     /// Meshes the centre chunk of `volume`, lit, with its `slopes`, derived for that chunk, into

@@ -298,16 +298,26 @@ fn meshed(
     (mesh, pages)
 }
 
+/// From afar there is less of it, and a pane stands for its glass, whose faces are left out as they are near by.
 #[test]
-fn a_mesh_job_lays_its_house_s_trim_near_by_and_none_from_afar() {
+fn a_mesh_job_lays_its_house_s_trim_near_by_and_as_plates_from_afar() {
     on_the_slate_house_s_world(|client, server, slant| {
-        let [(pos, _), ..] = chunks_of_one_roof(&server.squares, slant);
-        join_columns(client, pos);
-        let (blocks, _) = server.generated(pos);
-        client.generate(0, pos, chunk_hash(blocks.iter().copied()));
-        let [near, afar] = [0, 1].map(|level| meshed(client, alone(0), pos, level).0);
-        assert!(near.trim_pages > 0, "near by: {near:?}");
-        assert!(afar.quads > 0 && afar.trim_pages == 0, "from afar: {afar:?}");
+        let content = SharedContent::load(&mork_test_support::content::compiled("trial-slate-house")).expect("the set");
+        let glass = content.blocks().id("mork.structures:glass").expect("the panes' block");
+        // Of the chunks at the roof's corner and those under them.
+        let near = chunks_of_one_roof(&server.squares, slant);
+        let mut round = near.iter().flat_map(|(at, _)| [0, 1].map(|down| ChunkPos::new(at.x, at.y - down, at.z)));
+        let has_glass = |pos: &ChunkPos| server.generated(*pos).0.iter().any(|voxel| voxel.block() == glass);
+        let pos = round.find(has_glass).expect("a chunk with a window");
+        let sources = generate_round(client, server, pos);
+        let [near, afar, farther] = [0, 1, 2].map(|level| meshed(client, sources, pos, level));
+        assert!(near.0.trim_pages > afar.0.trim_pages && afar.0.trim_pages > 0, "{:?}, {:?}", near.0, afar.0);
+        assert!(afar.1 == farther.1, "both far levels show one surface");
+        for (what, (_, pages)) in [("near by", &near), ("from afar", &afar)] {
+            let blocks = pages.iter().filter(|(is_trim, _)| !is_trim).flat_map(|(_, quads)| quads);
+            let left = blocks.filter(|quad| quad.block() == glass).count();
+            assert_eq!(left, 0, "faces of the glass are left {what}");
+        }
     });
 }
 

@@ -12,15 +12,18 @@
 use std::cmp::Ordering;
 
 mod ground_light;
+mod joined;
 mod shapes;
 
 use super::super::block::{AIR, MorkBlockId};
 use super::super::coords::{ChunkPos, EDGE, VOLUME, VoxelPos, local_xyz};
 use super::super::ground::{AdjacentGround, HeldSide, HeldSides, sliver_block, sliver_owner};
 use super::super::light::{CENTRE, Gather, LightVolume, Store, volume_index};
-use super::{AXES, Cell, Grid, Mesher, Quad, STEP, brighter, corners, face_light};
+use super::{AXES, Grid, Mesher, Quad, STEP, brighter, corners};
 use crate::movement::facets::{CELL_VOXELS, CELLS, CHUNK_CELLS, ChunkGround, Mark};
 use ground_light::GroundLight;
+pub(super) use joined::Faces;
+use joined::Joiner;
 use shapes::{covers_whole, face_corners, front_light, shows_whole};
 pub(crate) use shapes::{face_seen, slant_light, slope_seen};
 
@@ -244,6 +247,11 @@ const fn cell_index(cx: usize, cy: usize, cz: usize) -> usize {
     cx + CHUNK_CELLS * (cz + CHUNK_CELLS * cy)
 }
 
+/// And the cell at such an index.
+const fn cell_at(index: usize) -> [usize; 3] {
+    [index % CHUNK_CELLS, index / (CHUNK_CELLS * CHUNK_CELLS), index / CHUNK_CELLS % CHUNK_CELLS]
+}
+
 /// Reads the mark at chunk-relative voxel `[x, y, z]` (`-1..=16`, at most one axis outside `0..16`).
 fn mark_at(ground: &ChunkGround, adj: &[Option<&ChunkGround>; 6], p: [i32; 3]) -> (bool, Option<Mark>) {
     if (0..16).contains(&p[0]) && (0..16).contains(&p[1]) && (0..16).contains(&p[2]) {
@@ -279,6 +287,8 @@ struct Ctx<'a, S: Store, F: Fn(VoxelPos, &HeldSides<'_>) -> MorkBlockId> {
     surface_at: F,
     /// The light of natural ground.
     ground_light: GroundLight<'a, S>,
+    /// Whether the mesh is to be seen from afar: with posts joined, and without panels and ladders.
+    far: bool,
 }
 
 impl<S: Store, F: Fn(VoxelPos, &HeldSides<'_>) -> MorkBlockId> Ctx<'_, S, F> {
@@ -693,7 +703,7 @@ impl<S: Store, F: Fn(VoxelPos, &HeldSides<'_>) -> MorkBlockId> Ctx<'_, S, F> {
 
     /// Whether unmarked natural ground shows its cut side toward the voxel beside it, which has the mark
     /// `beside`: it is dug, or what stands there does not cover the side, by `covered`. That is a block one sees
-    /// through, such as a window, and near by a shape too. The one rule for it near by and far away.
+    /// through, such as a window, or a shape.
     fn shows_a_cut(beside: Option<Mark>, covered: impl FnOnce() -> bool) -> bool {
         match beside {
             Some(Mark::Nothing) => true,
@@ -1008,49 +1018,27 @@ impl<S: Store, F: Fn(VoxelPos, &HeldSides<'_>) -> MorkBlockId> Ctx<'_, S, F> {
         }
     }
 
-    /// Emits natural-ground cut faces at coarse levels so dug holes stay watertight from afar, and ground
-    /// behind a window doesn't go missing.
-    fn emit_coarse_cuts(&self, out: &mut impl Gather<Quad>) {
-        for cy in 0..CHUNK_CELLS {
-            for cz in 0..CHUNK_CELLS {
-                for cx in 0..CHUNK_CELLS {
-                    let ci = cell_index(cx, cy, cz);
-                    let cell_d = self.ground.cell_depths(ci);
-                    for ly in 0..CELL_VOXELS {
-                        for lz in 0..CELL_VOXELS {
-                            for lx in 0..CELL_VOXELS {
-                                let v = [cx * 4 + lx, cy * 4 + ly, cz * 4 + lz];
-                                if self.ground.mark(v).is_some() {
-                                    continue;
-                                }
-                                let vol_v = volume_index(CENTRE + v[0], CENTRE + v[1], CENTRE + v[2]);
-                                for (face, dir) in FACE_DIR.iter().enumerate() {
-                                    let beside = [v[0] as i32 + dir[0], v[1] as i32 + dir[1], v[2] as i32 + dir[2]];
-                                    let (_, beside_mark) = mark_at(self.ground, &self.adj, beside);
-                                    let step = STEP[face / 2];
-                                    let front = vol_v.wrapping_add_signed(if face % 2 == 1 { step } else { -step });
-                                    // A shape is drawn far away as the cube it replaces.
-                                    if Self::shows_a_cut(beside_mark, || self.volume.opaque(front)) {
-                                        let blk = self.natural_block(v);
-                                        if blk != AIR {
-                                            self.emit_clipped_face(
-                                                [cx, cy, cz],
-                                                &cell_d,
-                                                v,
-                                                vol_v,
-                                                face,
-                                                blk,
-                                                true,
-                                                out,
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    /// Emits the ground that the masks tell of and all that stands in it.
+    fn emit_all(
+        &self,
+        mixed: u64,
+        split_mask: u64,
+        uniform_blocks: &[MorkBlockId; CELLS],
+        out: &mut impl Gather<Quad>,
+    ) {
+        for ci in (0..CELLS).filter(|ci| mixed >> ci & 1 != 0) {
+            let cell = cell_at(ci);
+            let d = self.ground.cell_depths(ci);
+            if split_mask >> ci & 1 != 0 {
+                self.emit_split_cell(cell, &d, out);
+            } else if uniform_blocks[ci] != AIR {
+                self.emit_unsplit_cell(cell, &d, uniform_blocks[ci], split_faces(cell, split_mask), out);
             }
+        }
+        self.emit_fine_faces(out);
+        if !self.far {
+            // Ladders come LAST so `session::paged` separates them onto `PAGE_LADDERS`.
+            self.emit_ladders(out);
         }
     }
 }
@@ -1613,149 +1601,21 @@ fn uniform_cell_block<S: Store, F: Fn(VoxelPos, &HeldSides<'_>) -> MorkBlockId>(
     found
 }
 
-/// Coarse `Mark::Whole` building cell sampler (ignoring unmarked natural ground and ladders, which
-/// are drawn by the natural facets at cell resolution). A cell of another chunk is asked with `toward`, its voxels' face
-/// toward this one: that chunk may be drawn fine, so a shape there is full only where it covers that face whole, and the
-/// face it leaves open is seen in the light over it.
-fn whole_cell<S: Store>(
-    volume: &LightVolume<S>,
-    ground: &ChunkGround,
-    adj: &[Option<&ChunkGround>; 6],
-    spans: [std::ops::Range<usize>; 3],
-    toward: Option<usize>,
-) -> Cell {
-    let mut cell = Cell { block: AIR, uniform: true, full: true, light: 0 };
-    let mut first: Option<MorkBlockId> = None;
-    let mut topmost_opaque = None;
-    let mut topmost = None;
-    let [xs, ys, zs] = spans;
-    for y in ys.rev() {
-        for z in zs.clone() {
-            for x in xs.clone() {
-                let voxel = volume_index(x, y, z);
-                let rel = [x as i32 - CENTRE as i32, y as i32 - CENTRE as i32, z as i32 - CENTRE as i32];
-                let is_whole = matches!(mark_at(ground, adj, rel), (true, Some(Mark::Whole | Mark::Shaped(_))));
-                let block = if is_whole && volume.ladder(voxel).is_none() { volume.id(voxel) } else { AIR };
-                let opaque = is_whole && volume.opaque(voxel);
-                let f = *first.get_or_insert(block);
-                let open = volume.shape(voxel).is_some()
-                    && toward.is_some_and(|face| !shapes::cover(volume, voxel, face).is_whole());
-                cell.uniform &= block == f && !open;
-                cell.full &= opaque && !open;
-                if open && let Some(light) = shapes::front_light(volume, voxel) {
-                    cell.light = brighter(cell.light, light);
-                }
-                if !volume.opaque(voxel) {
-                    cell.light = brighter(cell.light, volume.light(voxel));
-                }
-                if block != AIR {
-                    topmost = topmost.or(Some(block));
-                    topmost_opaque = topmost_opaque.or(opaque.then_some(block));
-                }
-            }
-        }
-    }
-    cell.block = topmost_opaque.or(topmost).unwrap_or(AIR);
-    cell
-}
-
-/// Emits coarse `Grid::coarse(level)` quads for `Mark::Whole` buildings in the chunk, reusing
-/// `mesher.cells` with zero allocations.
-fn emit_coarse_buildings<S: Store>(
-    mesher: &mut Mesher<S>,
-    volume: &LightVolume<S>,
-    ground: &ChunkGround,
-    adj: &[Option<&ChunkGround>; 6],
-    level: usize,
-    out: &mut impl Gather<Quad>,
-) {
-    if (0..CELLS).all(|c| ground.whole_mask(c) == 0) {
-        return;
-    }
-    let grid = Grid::coarse(level);
-    mesher.cells.clear();
-    let around = grid.cells + 2;
-    let span = |cell: usize| match cell {
-        0 => CENTRE - 1..CENTRE,
-        last if last == around - 1 => CENTRE + EDGE..CENTRE + EDGE + 1,
-        own => CENTRE + (own - 1) * grid.edge..CENTRE + own * grid.edge,
-    };
-    // A cell past this chunk's side is drawn against, and past two or three of them only darkens.
-    let toward = |at: [usize; 3]| {
-        let mut faces = (0..3).filter(|&k| at[k] == 0 || at[k] == around - 1).map(|k| 2 * k + usize::from(at[k] == 0));
-        faces.next().filter(|_| faces.next().is_none())
-    };
-    for y in 0..around {
-        for z in 0..around {
-            for x in 0..around {
-                let cell = whole_cell(volume, ground, adj, [span(x), span(y), span(z)], toward([x, y, z]));
-                mesher.cells.push(cell);
-            }
-        }
-    }
-    let step = [1, around * around, around].map(usize::cast_signed);
-    for (axis, ua, va) in AXES {
-        for positive in [false, true] {
-            let face = 2 * axis + usize::from(positive);
-            let normal = if positive { step[axis] } else { -step[axis] };
-            let (du, dv) = (step[ua], step[va]);
-            for layer in 0..grid.cells {
-                let front_is_outside = layer == if positive { grid.cells - 1 } else { 0 };
-                for v in 0..grid.cells {
-                    for u in 0..grid.cells {
-                        let mut c = [1; 3];
-                        c[axis] += layer;
-                        c[ua] += u;
-                        c[va] += v;
-                        let own_at = c[0] + around * (c[2] + around * c[1]);
-                        let front_at = own_at.wrapping_add_signed(normal);
-                        let (own, front) = (mesher.cells[own_at], mesher.cells[front_at]);
-                        let hidden = if front_is_outside { front.hides(own.block) } else { front.block != AIR };
-                        if own.block == AIR || hidden {
-                            continue;
-                        }
-                        let mut lit = front.light;
-                        if !own.full && brighter(own.light, lit) != lit {
-                            let cell = [c[0] - 1, c[1] - 1, c[2] - 1];
-                            lit = brighter(lit, face_light(volume, grid, cell, (axis, ua, va), positive));
-                        }
-                        let corner = |(cu, cv): (isize, isize)| {
-                            let side_u = mesher.cells[front_at.wrapping_add_signed(cu * du)];
-                            let side_v = mesher.cells[front_at.wrapping_add_signed(cv * dv)];
-                            let diagonal = mesher.cells[front_at.wrapping_add_signed(cu * du + cv * dv)];
-                            let (ou, ov, od) = (side_u.block != AIR, side_v.block != AIR, diagonal.block != AIR);
-                            let ao = if ou && ov { 0 } else { 3 - u8::from(ou) - u8::from(ov) - u8::from(od) };
-                            let seen = [(side_u, !ou), (side_v, !ov), (diagonal, !(od || ou && ov))];
-                            let light = seen
-                                .into_iter()
-                                .filter(|(_, open)| *open)
-                                .fold(lit, |light, (q, _)| brighter(light, q.light));
-                            super::Corner { light, ao }
-                        };
-                        let quad_corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(corner);
-                        let at = grid.cell_low(axis, layer, (ua, u), (va, v));
-                        out.push(Quad::new(grid, at, face, own.block, quad_corners));
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Entry point called by `Mesher::mesh_faceted`.
+/// Entry point called by `Mesher::mesh_faceted` and `Mesher::mesh_faceted_afar`: `afar` tells the faces it leaves out.
 pub(super) fn mesh<S: Store>(
     mesher: &mut Mesher<S>,
     volume: &LightVolume<S>,
     ground: &ChunkGround,
     adj: [Option<&ChunkGround>; 6],
     surface_at: impl Fn(VoxelPos, &HeldSides<'_>) -> MorkBlockId,
-    level: usize,
+    afar: Option<&dyn Fn(Quad) -> bool>,
     out: &mut impl Gather<Quad>,
 ) {
     out.clear();
     let centre = volume.centre();
     let adj_ground = AdjacentGround { centre, ground, adj };
-    let ctx = Ctx { centre, volume, ground, adj, adj_ground, surface_at, ground_light: GroundLight::new(volume) };
+    let ground_light = GroundLight::new(volume);
+    let ctx = Ctx { centre, volume, ground, adj, adj_ground, surface_at, ground_light, far: afar.is_some() };
 
     // Pass 1: classify each mixed cell as unsplit (uniform block, unmarked) or voxel-split.
     let mixed = !(ground.solid_cells() | ground.open_cells());
@@ -1785,7 +1645,7 @@ pub(super) fn mesh<S: Store>(
     while again {
         again = false;
         for ci in (0..CELLS).filter(|ci| mixed >> ci & 1 != 0) {
-            let cell = [ci % CHUNK_CELLS, ci / (CHUNK_CELLS * CHUNK_CELLS), ci / CHUNK_CELLS % CHUNK_CELLS];
+            let cell = cell_at(ci);
             if ctx.ground_light.is_even(cell) {
                 continue;
             }
@@ -1802,37 +1662,11 @@ pub(super) fn mesh<S: Store>(
         }
     }
 
-    // Pass 2: emit natural facets for all mixed cells.
-    for cy in 0..CHUNK_CELLS {
-        for cz in 0..CHUNK_CELLS {
-            for cx in 0..CHUNK_CELLS {
-                let ci = cell_index(cx, cy, cz);
-                if mixed >> ci & 1 == 0 {
-                    continue;
-                }
-                let d = ground.cell_depths(ci);
-                if split_mask >> ci & 1 != 0 {
-                    ctx.emit_split_cell([cx, cy, cz], &d, out);
-                } else {
-                    let blk = uniform_blocks[ci];
-                    if blk == AIR {
-                        continue;
-                    }
-                    let faces = split_faces([cx, cy, cz], split_mask);
-                    ctx.emit_unsplit_cell([cx, cy, cz], &d, blk, faces, out);
-                }
-            }
-        }
-    }
-
-    // Pass 3: fine voxel faces (built cubes, cut faces, lamps) at level 0, or coarse buildings +
-    // dug cut faces at level > 0.
-    if level == 0 {
-        ctx.emit_fine_faces(out);
-        // Ladders come LAST so `session::paged` separates them onto `PAGE_LADDERS`.
-        ctx.emit_ladders(out);
+    if let Some(is_bared) = afar {
+        let mut joiner = Joiner::new(&mut mesher.faces, is_bared, out);
+        ctx.emit_all(mixed, split_mask, &uniform_blocks, &mut joiner);
+        joiner.finish();
     } else {
-        ctx.emit_coarse_cuts(out);
-        emit_coarse_buildings(mesher, volume, ground, &adj, level, out);
+        ctx.emit_all(mixed, split_mask, &uniform_blocks, out);
     }
 }

@@ -2,6 +2,8 @@
 //! what hangs on it and no more, where the windows' pieces stand, that the gables' overhang is
 //! closed, and that a porch's roof clears who walks under it.
 
+mod afar;
+
 use super::super::roof_tests::{refused, slate_house, slate_set};
 use super::*;
 use crate::content::{Identified, SharedContent, Structural};
@@ -664,22 +666,33 @@ fn no_face_of_the_glass_is_left_where_a_pane_stands() {
 }
 
 #[test]
-fn a_gable_s_overhang_shows_no_block_from_the_side() {
+fn a_gable_s_overhang_shows_no_block_from_the_side_near_by_or_from_afar() {
     let set = slate_set();
     let mut site = Site::new(&set);
     let placed = site.place(false, 0, [0; 3]);
-    let drawn = site.whole(&placed, &[]).drawn;
+    let near: Vec<_> = site.whole(&placed, &[]).drawn.into_iter().map(|(corners, _)| corners).collect();
+    let mut afar = Vec::new();
+    for pos in chunks_round(&placed) {
+        site.lay(&placed, &[], pos);
+        afar.extend(site.drawn_afar(&placed, pos).0.into_iter().map(|laid| laid.corners));
+    }
+    for drawn in [near, afar] {
+        hides_the_overhang(&site, &placed, &drawn);
+    }
+}
+
+fn hides_the_overhang(site: &Site<'_>, placed: &PlacedBuilding, drawn: &[[Point; 3]]) {
     let mut looked = 0;
     for (x, way) in [(-1, 1), (i32::from(placed.stretched_w), -1)] {
         let stands =
-            |y, z| site.library.sample_voxel(&placed, x, y, z, i32::MIN / 2).is_some_and(|word| word.bits() != 0);
+            |y, z| site.library.sample_voxel(placed, x, y, z, i32::MIN / 2).is_some_and(|word| word.bits() != 0);
         let cells = (0..i32::from(placed.roof_max_y))
             .flat_map(|y| (-2..i32::from(placed.stretched_d) + 2).map(move |z| (y, z)));
         for (y, z) in cells.filter(|&(y, z)| stands(y, z) && !stands(y - 1, z)) {
             for at in [2, VOXEL / 2, VOXEL - 2] {
                 // Just under the block, looked at along the ridge from out in the open.
                 let point = [y * VOXEL - 1, z * VOXEL + at];
-                let is_hidden = drawn.iter().any(|(corners, _)| {
+                let is_hidden = drawn.iter().any(|corners| {
                     let is_out = corners
                         .iter()
                         .all(|corner| if way > 0 { corner[0] < x * VOXEL } else { corner[0] > (x + 1) * VOXEL });

@@ -6,6 +6,9 @@
 //! a hole never grows an eave, and a block put back brings its pieces back. What runs along several blocks is cut to
 //! one block a piece, and the end between two of them shows only when the other is gone.
 //!
+//! From afar the larger pieces are plates: flat faces that come and go with their piece, those of one run joined by up to
+//! four where none between them is gone, and in place of a window's glass, bars and frame one dark pane.
+//!
 //! Places are in the plan stretched but not turned, in 64ths of a voxel, and all of it is integers.
 
 mod chimney;
@@ -71,6 +74,11 @@ impl std::fmt::Display for TrimRefusal {
         }
     }
 }
+
+/// How many plates of a run are joined into one at most.
+const JOINED: usize = 4;
+/// The step of tone that plates are drawn in, a board's middle one.
+const PLATE_TONE: i8 = 3;
 
 /// The odds of a piece that every house has.
 const ALWAYS: [u8; 2] = [0, 100];
@@ -152,6 +160,36 @@ struct Triangle {
     hidden_by: Option<u32>,
 }
 
+/// A flat face that stands for a part of a piece from afar.
+#[derive(Clone, Copy, Debug)]
+struct Plate {
+    /// Its corners, counter-clockwise as it is seen: the first two are its end toward the plate before it in its run,
+    /// and the last two the other.
+    corners: [Point; 4],
+    paint: Paint,
+    /// Steps of tone from `PLATE_TONE`, of the two triangles of `Plate::HALVES`.
+    tones: [i8; 2],
+    reach: Reach,
+    /// Where it lies in the run of plates it is joined along, if any.
+    place: Option<Place>,
+    /// Its piece's number.
+    piece: u32,
+}
+
+impl Plate {
+    /// The corners of its two triangles.
+    const HALVES: [[usize; 3]; 2] = [[0, 1, 3], [1, 2, 3]];
+
+    /// Whether `next` lies beside it in its run and goes on from its end in the same look.
+    fn goes_on_in(&self, next: &Self) -> bool {
+        let is_next =
+            self.place.zip(next.place).is_some_and(|((run, n), (next_run, next))| run == next_run && next == n + 1);
+        is_next
+            && (self.corners[3], self.corners[2]) == (next.corners[0], next.corners[1])
+            && (self.paint, self.tones, self.reach) == (next.paint, next.tones, next.reach)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Piece {
     /// The voxel that draws it.
@@ -170,6 +208,13 @@ struct Piece {
     is_pane: bool,
     /// Whether it shows the cracks of its home, which it then hangs on alone.
     is_cracked: bool,
+}
+
+impl Piece {
+    /// Whether a house has it that drew `roll` for it.
+    fn is_had(&self, roll: u64) -> bool {
+        (self.odds[0]..self.odds[1]).contains(&((roll >> 16) % 100).to_le_bytes()[0])
+    }
 }
 
 /// How a piece's tone is drawn.
@@ -200,6 +245,8 @@ struct Variant {
     pieces: Vec<Piece>,
     triangles: Vec<Triangle>,
     needs: Vec<Cell>,
+    /// Those of a run beside each other, in its order.
+    plates: Vec<Plate>,
 }
 
 /// A piece as the rules lay it, before its neighbours are known.
@@ -217,6 +264,8 @@ struct Laid {
     is_cracked: bool,
     /// Each with the place of the piece that hides it.
     triangles: Vec<(Triangle, Option<Place>)>,
+    /// What is drawn of it from afar, never more than near by.
+    plates: Vec<Plate>,
 }
 
 impl Laid {
@@ -233,17 +282,26 @@ impl Laid {
             is_pane: false,
             is_cracked: false,
             triangles: Vec::new(),
+            plates: Vec::new(),
         }
     }
 
     /// What [`Variant::memory_bytes`] counts for it.
     const fn memory_bytes(&self) -> usize {
-        size_of::<Piece>() + self.triangles.len() * size_of::<Triangle>() + self.needs.len() * size_of::<Cell>()
+        size_of::<Piece>()
+            + self.triangles.len() * size_of::<Triangle>()
+            + self.needs.len() * size_of::<Cell>()
+            + self.plates.len() * size_of::<Plate>()
     }
 
     /// A flat face of three or four corners, counter-clockwise as it is seen.
     fn face(&mut self, corners: &[Point], paint: Paint, tone: i8) {
         self.end(corners, paint, tone, None);
+    }
+
+    /// A plate of the piece as it is now, joined along the run that `place` is in: its corners as `Plate` has them.
+    fn plate(&mut self, place: Option<Place>, corners: [Point; 4], paint: Paint, tones: [i8; 2]) {
+        self.plates.push(Plate { corners, paint, tones, reach: self.reach, place, piece: 0 });
     }
 
     /// The same, hidden while the piece at `behind` stands.
@@ -282,6 +340,7 @@ impl Pile {
         if self.is_full() {
             return;
         }
+        debug_assert!(2 * piece.plates.len() <= piece.triangles.len(), "more from afar than near by: {:?}", piece.home);
         self.bytes += piece.memory_bytes();
         if !self.is_full() {
             self.laid.push(piece);
@@ -422,6 +481,7 @@ impl Variant {
             pieces: Vec::with_capacity(laid.len()),
             triangles: Vec::with_capacity(laid.iter().map(|piece| piece.triangles.len()).sum()),
             needs: Vec::with_capacity(laid.iter().map(|piece| piece.needs.len()).sum()),
+            plates: Vec::with_capacity(laid.iter().map(|piece| piece.plates.len()).sum()),
         };
         let count = |len: usize| u32::try_from(len).expect("a building's trim");
         for piece in laid {
@@ -431,6 +491,8 @@ impl Variant {
                 ..triangle
             }));
             out.needs.extend(piece.needs);
+            let number = count(out.pieces.len());
+            out.plates.extend(piece.plates.into_iter().map(|plate| Plate { piece: number, ..plate }));
             out.pieces.push(Piece {
                 home: piece.home,
                 centre: piece.centre,
@@ -443,6 +505,7 @@ impl Variant {
                 is_cracked: piece.is_cracked,
             });
         }
+        out.plates.sort_by_key(|plate| plate.place);
         out
     }
 
@@ -456,15 +519,20 @@ impl Variant {
     fn check(&self, placed: &PlacedBuilding) -> Result<(), TrimRefusal> {
         Self::check_width(placed)?;
         // On x and z either way round, as the building may be turned.
-        let is_far = |piece: &Piece| {
-            self.triangles_of(piece).iter().flat_map(|triangle| triangle.corners).any(|corner| {
-                let [x, y, z] = [0, 1, 2].map(|axis| corner[axis] - piece.home[axis] * VOXEL);
-                let holds = |at: i32| (-REACH..REACH).contains(&at);
-                !(holds(y) && [x, z].into_iter().all(|at| holds(at) && holds(VOXEL - at)))
-            })
+        let is_far = |home: Cell, corner: Point| {
+            let [x, y, z] = [0, 1, 2].map(|axis| corner[axis] - home[axis] * VOXEL);
+            let holds = |at: i32| (-REACH..REACH).contains(&at);
+            !(holds(y) && [x, z].into_iter().all(|at| holds(at) && holds(VOXEL - at)))
         };
-        if let Some(piece) = self.pieces.iter().find(|piece| is_far(piece)) {
-            return Err(TrimRefusal::Long(piece.home));
+        let near = self.pieces.iter().flat_map(|piece| {
+            self.triangles_of(piece).iter().flat_map(|triangle| triangle.corners).map(|corner| (piece.home, corner))
+        });
+        let afar = self
+            .plates
+            .iter()
+            .flat_map(|plate| plate.corners.into_iter().map(|corner| (self.pieces[plate.piece as usize].home, corner)));
+        if let Some((home, _)) = near.chain(afar).find(|&(home, corner)| is_far(home, corner)) {
+            return Err(TrimRefusal::Long(home));
         }
         match self.most_in_a_chunk() {
             most if most > MAX_PLAN_TRIM => Err(TrimRefusal::Crowded(most)),
@@ -512,6 +580,50 @@ impl Variant {
         self.pieces.capacity() * size_of::<Piece>()
             + self.triangles.capacity() * size_of::<Triangle>()
             + self.needs.capacity() * size_of::<Cell>()
+            + self.plates.capacity() * size_of::<Plate>()
+    }
+}
+
+/// Plates of one run that are drawn as one, as far as they are known.
+struct Stretch {
+    /// The first plate with the last one's far end.
+    plate: Plate,
+    last: Plate,
+    homes: [Cell; JOINED],
+    long: usize,
+    lights: [u8; 2],
+}
+
+impl Stretch {
+    const fn new(plate: Plate, home: Cell, lights: [u8; 2]) -> Self {
+        Self { plate, last: plate, homes: [home; JOINED], long: 1, lights }
+    }
+
+    /// Takes in the plate `next`, drawn from `home` in `lights`, if it goes on from the last one in one light and the
+    /// whole still lies within the reach of the voxel that then draws it.
+    fn take(&mut self, next: &Plate, home: Cell, lights: [u8; 2], laying: &Laying<'_>) -> bool {
+        if self.long == JOINED
+            || !self.last.goes_on_in(next)
+            || [self.lights[1], lights[0], lights[1]] != [self.lights[0]; 3]
+        {
+            return false;
+        }
+        let [a, b, ..] = self.plate.corners;
+        let corners = [a, b, next.corners[2], next.corners[3]];
+        let mut homes = self.homes;
+        homes[self.long] = home;
+        let middle = homes[self.long.div_ceil(2)];
+        if corners.iter().any(|&corner| laying.place_from(corner, middle).is_none()) {
+            return false;
+        }
+        self.plate.corners = corners;
+        (self.last, self.homes, self.long) = (*next, homes, self.long + 1);
+        true
+    }
+
+    /// The voxel that draws it.
+    const fn home(&self) -> Cell {
+        self.homes[self.long / 2]
     }
 }
 
@@ -544,6 +656,16 @@ impl Laying<'_> {
             _ => (d - z, x),
         };
         [x, y, z]
+    }
+
+    /// The point as a triangle drawn by the voxel at `home` in the world holds it, if it can.
+    fn place_from(&self, corner: Point, home: Cell) -> Option<[u16; 3]> {
+        let laid = self.point(corner);
+        let [x, y, z] = [0, 1, 2].map(|axis| {
+            let at = laid[axis] - (home[axis] - self.placed.origin[axis]) * VOXEL + REACH;
+            u16::try_from(at).ok().filter(|&at| i32::from(at) < 2 * REACH)
+        });
+        Some([x?, y?, z?])
     }
 }
 
@@ -651,9 +773,12 @@ impl TrimNear<'_> {
     fn homed(&self) -> impl Iterator<Item = (&Piece, Cell)> {
         self.variant.pieces.iter().filter_map(|piece| {
             let home = self.laying.cell(piece.home);
-            let [x, y, z] = home;
-            (VoxelPos::new(x, y, z).chunk() == self.pos).then_some((piece, home))
+            self.is_homed(home).then_some((piece, home))
         })
+    }
+
+    fn is_homed(&self, [x, y, z]: Cell) -> bool {
+        VoxelPos::new(x, y, z).chunk() == self.pos
     }
 
     /// Whether each block `piece` hangs on is still the word its plan gives there.
@@ -683,42 +808,23 @@ impl TrimNear<'_> {
         bared: &mut Bared,
         mut put: impl FnMut(Quad),
     ) {
-        let origin = self.laying.placed.origin;
-        let house = origin.into_iter().fold(0, |seed, at| mix64(seed ^ u64::from(at.cast_unsigned())));
         for (piece, home) in self.homed().filter(|(piece, _)| self.stands(library, volume, table, piece)) {
-            let roll = mix64(house ^ u64::from(piece.whole));
-            if !(piece.odds[0]..piece.odds[1]).contains(&((roll >> 16) % 100).to_le_bytes()[0]) {
+            let roll = self.roll(piece);
+            if !piece.is_had(roll) {
                 continue;
             }
             let (is_mended, own_tone) = piece.tones.draw(roll);
-            let cell = home.map(|at| (at & (EDGE as i32 - 1)) as u8);
             let centre = self.laying.cell(piece.centre);
             // Of an opening wider than its bits hold, the parts past them go by themselves.
             let centre = [0, 1, 2].map(|axis| (centre[axis] - home[axis]).clamp(-CENTRE_REACH, CENTRE_REACH - 1) as i8);
-            let least = [0, 1, 2].map(|axis| (home[axis] - origin[axis]) * VOXEL - REACH);
             for triangle in self.variant.triangles_of(piece) {
                 let hides = |other: u32| self.stands(library, volume, table, &self.variant.pieces[other as usize]);
                 if triangle.hidden_by.is_some_and(hides) {
                     continue;
                 }
                 let paint = if is_mended && triangle.paint == Paint::Slate { Paint::Mended } else { triangle.paint };
-                let mut corners = triangle.corners.map(|corner| {
-                    let laid = self.laying.point(corner);
-                    [0, 1, 2].map(|axis| u16::try_from(laid[axis] - least[axis]).expect("within a piece's reach"))
-                });
-                if self.laying.placed.mirror_x {
-                    corners.swap(1, 2);
-                }
-                let mut packed = TrimTriangle {
-                    corners,
-                    cell,
-                    colour: self.colours[paint as usize],
-                    tone: (own_tone + triangle.tone).clamp(0, 7).unsigned_abs(),
-                    light: 0,
-                    is_cracked: piece.is_cracked,
-                    reach: triangle.reach,
-                    centre,
-                };
+                let laid = self.triangle(triangle.corners, home, paint, own_tone + triangle.tone, triangle.reach);
+                let mut packed = TrimTriangle { is_cracked: piece.is_cracked, centre, ..laid };
                 packed.light = light_on(volume, home, &packed);
                 if piece.is_pane {
                     bared.add(&packed);
@@ -726,6 +832,75 @@ impl TrimNear<'_> {
                 put(packed.pack());
             }
         }
+    }
+
+    /// The same from afar: the plates of the pieces, each stretch of a run without a gap joined by up to `JOINED` where
+    /// one light lies on all of it, so that it is lit as its plates are.
+    pub fn draw_afar<S: Store>(
+        &self,
+        library: &CompiledLibrary,
+        volume: &LightVolume<S>,
+        table: &MorkBlockTable,
+        bared: &mut Bared,
+        mut put: impl FnMut(Quad),
+    ) {
+        let halves = |plate: &Plate, home: Cell| {
+            let [first, second] = Plate::HALVES.map(|half| half.map(|corner| plate.corners[corner]));
+            [(first, plate.tones[0]), (second, plate.tones[1])]
+                .map(|(corners, tone)| self.triangle(corners, home, plate.paint, PLATE_TONE + tone, plate.reach))
+        };
+        let mut draw = |stretch: Stretch| {
+            for (half, light) in halves(&stretch.plate, stretch.home()).into_iter().zip(stretch.lights) {
+                put(TrimTriangle { light, ..half }.pack());
+            }
+        };
+        let mut held: Option<Stretch> = None;
+        for plate in &self.variant.plates {
+            let piece = &self.variant.pieces[plate.piece as usize];
+            let home = self.laying.cell(piece.home);
+            if !self.is_homed(home) || !self.stands(library, volume, table, piece) || !piece.is_had(self.roll(piece)) {
+                continue;
+            }
+            let own = halves(plate, home);
+            if piece.is_pane {
+                bared.add(&own[0]);
+            }
+            let lights = own.map(|half| light_on(volume, home, &half));
+            if held.as_mut().is_some_and(|stretch| stretch.take(plate, home, lights, &self.laying)) {
+                continue;
+            }
+            if let Some(stretch) = held.replace(Stretch::new(*plate, home, lights)) {
+                draw(stretch);
+            }
+        }
+        if let Some(stretch) = held {
+            draw(stretch);
+        }
+    }
+
+    /// The triangle with its corners at `corners` in the plan, as the voxel at `home` in the world draws it, unlit.
+    fn triangle(&self, corners: [Point; 3], home: Cell, paint: Paint, tone: i8, reach: Reach) -> TrimTriangle {
+        let mut corners = corners.map(|corner| self.laying.place_from(corner, home).expect("within a piece's reach"));
+        if self.laying.placed.mirror_x {
+            corners.swap(1, 2);
+        }
+        TrimTriangle {
+            corners,
+            cell: home.map(|at| (at & (EDGE as i32 - 1)) as u8),
+            colour: self.colours[paint as usize],
+            tone: tone.clamp(0, 7).unsigned_abs(),
+            light: 0,
+            is_cracked: false,
+            reach,
+            centre: [0; 3],
+        }
+    }
+
+    /// The chance this house drew for the thing `piece` is of.
+    fn roll(&self, piece: &Piece) -> u64 {
+        let origin = self.laying.placed.origin;
+        let house = origin.into_iter().fold(0, |seed, at| mix64(seed ^ u64::from(at.cast_unsigned())));
+        mix64(house ^ u64::from(piece.whole))
     }
 }
 

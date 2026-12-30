@@ -10,7 +10,9 @@
 //! as a cube's are.
 
 use super::super::{AXES, Corner, Quad, STEP, brighter, corners};
+use super::joined::{Lights, SQUARE};
 use super::{Ctx, FACE_DIR, Vert, corner_depth, corner_vert, cross_int, face_quad_pts, mark_at};
+use crate::movement::facets::{CELL_VOXELS, Mark};
 use crate::world::block::{AIR, Facing, MorkBlockId};
 use crate::world::coords::VoxelPos;
 use crate::world::ground::HeldSides;
@@ -282,6 +284,8 @@ impl<S: Store, F: Fn(VoxelPos, &HeldSides<'_>) -> MorkBlockId> Ctx<'_, S, F> {
                     self.emit_cut_side(cell, cell_d, (v, vol_v), uphill, face, out);
                 }
             }
+            // The leaf of a door: too thin to be seen from afar, and nothing behind it is left out for it.
+            SolidShape::Panel(_) if self.far => {}
             SolidShape::Post | SolidShape::Panel(_) => self.emit_thin(cell, cell_d, (v, vol_v), shape, out),
         }
     }
@@ -405,6 +409,45 @@ impl<S: Store, F: Fn(VoxelPos, &HeldSides<'_>) -> MorkBlockId> Ctx<'_, S, F> {
         }
     }
 
+    /// The lights of the side `face` of the post at `v`, at `vol_v` in the volume, which is seen in its own voxel.
+    fn post_lights(&self, vol_v: usize, face: usize) -> u32 {
+        let (_, ua, va) = AXES[face / 2];
+        u32::from_le_bytes(corners(self.volume, vol_v, (STEP[ua], STEP[va])).map(|corner| corner.light))
+    }
+
+    /// How many posts, from the one at `v` up, a far mesh draws as one: those of one block in one cell, as a facet spans
+    /// no more, where the lights of all four sides go on straight, so that a corner is on both sides of an edge or on
+    /// neither. None if a post below has this one's sides drawn.
+    fn post_run(&self, v: [usize; 3], vol_v: usize) -> Option<usize> {
+        const SIDES: [usize; 4] = [0, 1, 4, 5];
+        let own = v[1] % CELL_VOXELS;
+        let at = |k: usize| vol_v.wrapping_add_signed((k as isize - own as isize) * STEP[1]);
+        let is_alike = |k: usize| {
+            let voxel = [v[0], v[1] - own + k, v[2]];
+            matches!(self.ground.mark(voxel), Some(Mark::Shaped(SolidShape::Post)))
+                && self.volume.id(at(k)) == self.volume.id(vol_v)
+        };
+        let mut first = 0;
+        loop {
+            let planes = SIDES.map(|face| is_alike(first).then(|| Lights::of(self.post_lights(at(first), face)))?);
+            let goes_on = |len: usize| {
+                is_alike(first + len)
+                    && SIDES.into_iter().zip(planes).all(|(face, planes)| {
+                        let above = if AXES[face / 2].2 == 1 { [0, len] } else { [len, 0] };
+                        planes.is_some_and(|planes| planes.go_on(above, self.post_lights(at(first + len), face)))
+                    })
+            };
+            let len = 1 + (1..CELL_VOXELS - first).take_while(|&len| goes_on(len)).count();
+            if first == own {
+                return Some(len);
+            }
+            first += len;
+            if first > own {
+                return None;
+            }
+        }
+    }
+
     /// The box of a post or a panel. A side on its voxel's own is left out where what is across covers it.
     fn emit_thin(
         &self,
@@ -416,6 +459,8 @@ impl<S: Store, F: Fn(VoxelPos, &HeldSides<'_>) -> MorkBlockId> Ctx<'_, S, F> {
     ) {
         let Some([low, high]) = shape.thin() else { return };
         let block = self.volume.id(vol_v);
+        let is_joined = self.far && matches!(shape, SolidShape::Post);
+        let run = if is_joined { self.post_run(v, vol_v) } else { Some(1) };
         for face in 0..6 {
             let (axis, ua, va) = AXES[face / 2];
             let positive = face % 2 == 1;
@@ -437,7 +482,16 @@ impl<S: Store, F: Fn(VoxelPos, &HeldSides<'_>) -> MorkBlockId> Ctx<'_, S, F> {
                     seen_from = front;
                 }
             }
-            let lit = corners(self.volume, seen_from, (STEP[ua], STEP[va])).map(|corner| corner.light);
+            let mut lit = corners(self.volume, seen_from, (STEP[ua], STEP[va])).map(|corner| corner.light);
+            let mut high = high;
+            if is_joined && axis != 1 {
+                let Some(posts) = run else { continue };
+                if let Some(lights) = Lights::of(u32::from_le_bytes(lit)) {
+                    let up = [ua, va].map(|k| if k == 1 { posts } else { 1 });
+                    lit = SQUARE.map(|[u, w]| lights.at([u * up[0], w * up[1]]));
+                }
+                high[1] += PARTS * (posts as i32 - 1);
+            }
             let at = [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(u, w)| {
                 let mut part = [0; 3];
                 part[axis] = plane;

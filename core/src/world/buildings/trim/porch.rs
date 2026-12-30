@@ -34,6 +34,8 @@ const SPAR: [i32; 2] = [6, 17];
 const SPAR_IN: i32 = 38;
 /// What tells a length of beam from what else is told by its place, and the porch's things from the others' numbers.
 const RUN: u32 = 1 << 30;
+/// The same of the tin from afar, over and under it.
+const TIN_RUNS: [u32; 2] = [RUN | 1, RUN | 2];
 const WHOLE: u32 = 1 << 25;
 
 /// The middle of the row of posts, out from the wall.
@@ -87,9 +89,12 @@ impl Porch<'_> {
         self.wall.level(self.corner, u, VOXEL + v, self.high * VOXEL + y)
     }
 
+    /// Lays `slab`'s faces on `sides`, near by and from afar alike.
     fn faces(&self, piece: &mut Laid, slab: Slab, paint: Paint, sides: &[(Side, i8)]) {
         for &(side, tone) in sides {
-            piece.face(&slab.face(side, |point| self.at(point)), paint, tone);
+            let face = slab.face(side, |point| self.at(point));
+            piece.face(&face, paint, tone);
+            piece.plate(None, face, paint, [tone; 2]);
         }
     }
 
@@ -118,6 +123,11 @@ impl Porch<'_> {
             let paint = if n == mended { Paint::Mended } else { Paint::Tin };
             let on = |u: i32, v: i32, over: i32| self.at([u, v, TIN_HIGH - v / FALL + over]);
             piece.face(&[on(ends[0], 0, 0), on(ends[1], 0, 0), on(ends[1], edge, 0), on(ends[0], edge, 0)], paint, -2);
+            // Flat from afar.
+            let [near, far] = ends.map(|u| [on(u, 0, 0), on(u, edge, 0)]);
+            let [over, under] = TIN_RUNS.map(|run| Some((run, n)));
+            piece.plate(over, [near[0], near[1], far[1], far[0]], paint, [0; 2]);
+            piece.plate(under, [near[1], near[0], far[0], far[1]], paint, [-2; 2]);
             let waves = ((ends[1] - ends[0] + WAVE / 2) / WAVE).max(1);
             let crossing = |half: i32| ends[0] + (ends[1] - ends[0]) * half / (2 * waves);
             for wave in 0..waves {
@@ -176,7 +186,9 @@ impl Porch<'_> {
                 let slab = Slab { u, v: [POSTS_OUT - BEAM_DEEP, POSTS_OUT + BEAM_DEEP], y: BEAM };
                 self.faces(&mut piece, slab, Paint::Timber, &[(Side::Front, 0), (Side::Back, 0), (Side::Under, -2)]);
                 for (side, by) in [(Side::Left, -1), (Side::Right, 1)] {
-                    piece.end(&slab.face(side, |point| self.at(point)), Paint::Timber, -1, Some((RUN, place + by)));
+                    let end = slab.face(side, |point| self.at(point));
+                    piece.end(&end, Paint::Timber, -1, Some((RUN, place + by)));
+                    piece.plate(None, end, Paint::Timber, [-1; 2]);
                 }
                 self.out.push(piece);
                 place += 1;

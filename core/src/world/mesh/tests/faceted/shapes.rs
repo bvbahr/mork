@@ -13,13 +13,13 @@ use crate::world::block::Facing;
 use crate::world::coords::VOXEL_METRES;
 use crate::world::shape::SolidShape;
 
-type Triangle = [[i32; 3]; 3];
+pub(super) type Triangle = [[i32; 3]; 3];
 
 /// 64ths of a voxel, in which the meshes' corners are told here, to a chunk's edge.
-const SPAN: i32 = 16 * 64;
+pub(super) const SPAN: i32 = 16 * 64;
 
 /// A number by a voxel's place, unlike its neighbours'.
-fn dice([x, y, z]: [i32; 3], salt: u32) -> u32 {
+pub(super) fn dice([x, y, z]: [i32; 3], salt: u32) -> u32 {
     let word = (x as u32).wrapping_mul(0x9E37_79B9)
         ^ (y as u32).wrapping_mul(0x85EB_CA6B)
         ^ (z as u32).wrapping_mul(0xC2B2_AE35);
@@ -27,20 +27,20 @@ fn dice([x, y, z]: [i32; 3], salt: u32) -> u32 {
     (word ^ word >> 15).wrapping_mul(0xC2B2_AE35) >> 12
 }
 
-fn facing(turns: u32) -> Facing {
+pub(super) fn facing(turns: u32) -> Facing {
     Facing::of_turns(turns as u8 % 4).expect("a quarter")
 }
 
-fn of(block: MorkBlockId) -> Voxel {
+pub(super) fn of(block: MorkBlockId) -> Voxel {
     Voxel::square(block).expect("fits")
 }
 
-fn faced(block: MorkBlockId, way: Facing) -> Voxel {
+pub(super) fn faced(block: MorkBlockId, way: Facing) -> Voxel {
     Voxel::new(block, RampMode::Faced(way)).expect("fits")
 }
 
 /// One of the solids, any way it lies.
-fn solid(n: u32) -> Voxel {
+pub(super) fn solid(n: u32) -> Voxel {
     match n % 8 {
         0..=3 => faced(SLANT, facing(n / 8)),
         4 => of(POST),
@@ -51,12 +51,12 @@ fn solid(n: u32) -> Voxel {
 }
 
 /// Whole ground far under what is built.
-fn far_below(_: i32, y: i32, _: i32) -> i16 {
+pub(super) fn far_below(_: i32, y: i32, _: i32) -> i16 {
     ((-40 - y) * Q).clamp(-20_000, 20_000) as i16
 }
 
 /// Ground that slopes through the chunks both ways.
-fn hillside(x: i32, y: i32, z: i32) -> i16 {
+pub(super) fn hillside(x: i32, y: i32, z: i32) -> i16 {
     ((7 - y) * Q + (x - 8) * (Q / 3) + (z - 5) * (Q / 5)) as i16
 }
 
@@ -147,14 +147,14 @@ fn scene(depth: &impl Fn(i32, i32, i32) -> i16, voxel: &impl Fn(i32, i32, i32) -
     Scene { ground: World(ground), chunks, tris: Clump::all(out.tris.into_iter().filter(area)), whole, quads }
 }
 
-fn cross(t: &Triangle) -> [i64; 3] {
+pub(super) fn cross(t: &Triangle) -> [i64; 3] {
     let edge = |k: usize| [0, 1, 2].map(|i| i64::from(t[k][i] - t[0][i]));
     let (a, b) = (edge(1), edge(2));
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
 /// How far along `toward` from `from` the ray meets the front of `t`, whose `cross` is `n`, by the length of `toward`.
-fn meets(&(t, n): &(Triangle, [f64; 3]), from: [f64; 3], toward: [f64; 3]) -> Option<f64> {
+pub(super) fn meets(&(t, n): &(Triangle, [f64; 3]), from: [f64; 3], toward: [f64; 3]) -> Option<f64> {
     let dot = |a: [f64; 3], b: [f64; 3]| (0..3).map(|k| a[k] * b[k]).sum::<f64>();
     let down = dot(n, toward);
     if down >= 0.0 {
@@ -218,7 +218,7 @@ fn looks(scene: &Scene, salt: u32, count: usize) -> Vec<([f64; 3], [i16; 3], f64
 }
 
 /// Edges that no other face of theirs meets, each with the way it is walked.
-fn unmet(tris: &[Triangle]) -> Vec<([i32; 3], [i32; 3])> {
+pub(super) fn unmet(tris: &[Triangle]) -> Vec<([i32; 3], [i32; 3])> {
     let mut walked: BTreeMap<([i32; 3], [i32; 3]), i32> = BTreeMap::new();
     for t in tris {
         for k in 0..3 {
@@ -238,7 +238,7 @@ type Edge = ([i32; 3], [i32; 3]);
 /// Pairs of unmet edges along one line that run opposite ways past each other, with their ends apart: one is split
 /// where the other is not, and the rasteriser may leave the sky between the two. A crossing a 64th from a corner is
 /// split from it on some faces and rounded to it on others, among cubes too, which leaves no more than that hair.
-fn split_unalike(edges: &[Edge]) -> Vec<[Edge; 2]> {
+pub(super) fn split_unalike(edges: &[Edge]) -> Vec<[Edge; 2]> {
     let mut lines: BTreeMap<(usize, i32, i32), Vec<Edge>> = BTreeMap::new();
     for &(a, b) in edges {
         let across: Vec<usize> = (0..3).filter(|&k| a[k] == b[k]).collect();
@@ -328,7 +328,7 @@ fn shapes_in_a_hillside_are_drawn_as_a_ray_meets_them() {
 
 /// A loft: a floor, two gable walls of cubes and a roof of slants one course thick that rises from both eaves to a
 /// ridge, two courses of cubes under the eaves. `gone` is broken out.
-fn loft(gone: Option<[i32; 3]>) -> impl Fn(i32, i32, i32) -> Option<Voxel> {
+pub(super) fn loft(gone: Option<[i32; 3]>) -> impl Fn(i32, i32, i32) -> Option<Voxel> {
     move |x, y, z| {
         if gone == Some([x, y, z]) || !(3..13).contains(&z) || !(3..13).contains(&x) {
             return None;
@@ -785,10 +785,10 @@ fn a_slant_s_quads_are_no_slope_of_the_ground() {
     assert_eq!(SolidShape::all().count(), 9);
 }
 
-/// A chunk drawn coarse beside one drawn fine: its wall keeps the faces that the shapes over there leave open, lit as
-/// what stands there is, and drops those a slant's bottom or back covers.
+/// A chunk drawn far beside one drawn near: its wall keeps the faces that the shapes over there leave open, lit as what
+/// stands there is, and drops those a slant's bottom or back covers.
 #[test]
-fn a_coarse_wall_shows_against_shapes_that_leave_it_open() {
+fn a_far_wall_shows_against_shapes_that_leave_it_open() {
     let origin = [ChunkPos::new(0, 0, 0)];
     // Four voxels a side against each of the chunk's sides.
     let patch = |out: usize, positive: bool, depth: i32, at: [i32; 3]| {
@@ -798,59 +798,40 @@ fn a_coarse_wall_shows_against_shapes_that_leave_it_open() {
     let mut shown = 0;
     for face in 0..6 {
         let (out, positive) = (face / 2, face % 2 == 1);
-        // At both coarse levels, each with the faces that the patch would show of its cells.
-        let faces_of = |own: Voxel, beside: Option<Voxel>| {
+        // From afar, how many voxels' faces the wall shows that way, and whether light falls on some corner of them.
+        let faces_of = |beside: Option<Voxel>| {
             let voxel = |x: i32, y: i32, z: i32| {
                 let at = [x, y, z];
                 // Nothing is built past the voxels beside the chunk.
                 if at.iter().any(|c| !(-1..=16).contains(c)) {
                     None
                 } else if (-3..=0).any(|depth| patch(out, positive, depth, at)) {
-                    Some(own)
+                    Some(of(WALL))
                 } else {
                     beside.filter(|_| patch(out, positive, 1, at))
                 }
             };
-            let levels = [1, 2];
-            let meshes = Land::grass(&far_below, &voxel).mesh_levels(&origin, levels);
-            levels.into_iter().zip(meshes).map(move |(level, mesh)| {
+            Land::grass(&far_below, &voxel).mesh_levels(&origin, [1, 2]).map(|mesh| {
                 assert_eq!(mesh.allocs, 0);
-                let toward = |q: &Quad| !q.is_facet() && q.level() == level && q.face() == face;
                 let quads = mesh.per_chunk[0].1.iter().copied();
-                let faces: Vec<_> = quads.filter(|q| q.block() == own.block() && toward(q)).collect();
-                (level, faces, (4 >> level) * (4 >> level))
+                let faces: Vec<_> = quads.filter(|q| q.is_joined() && q.block() == WALL && q.face() == face).collect();
+                let twice: i64 = world_triangles(origin[0], &faces).iter().map(|t| cross(t)[out].abs()).sum();
+                let is_lit = faces.iter().any(|&q| (0..4).any(|id| joined_vertex(q, id).light[0] > 0));
+                (twice / (2 * 64 * 64), is_lit)
             })
         };
-        for own in [of(WALL), faced(SLANT, facing(1))] {
-            for (level, faces, cells) in faces_of(own, None) {
-                assert_eq!(faces.len(), cells, "open air past face {face} at level {level}");
-            }
-            for (level, faces, _) in faces_of(own, Some(of(STONE))) {
-                assert_eq!(faces.len(), 0, "stone past face {face} at level {level}");
-            }
-            for (level, faces, cells) in faces_of(own, Some(of(POST))) {
-                assert_eq!(faces.len(), cells, "posts past face {face} at level {level}");
-            }
-            for uphill in (0..4).map(facing) {
-                // The slant's bottom lies over what is under it, its back against what is behind it.
-                let covers = face == 3 || uphill.direction() == (out, !positive);
-                for (level, faces, cells) in faces_of(own, Some(faced(SLANT, uphill))) {
-                    assert_eq!(faces.len(), if covers { 0 } else { cells }, "{uphill:?} past face {face}, {level}");
-                    let sky = |q: &Quad| (0..4).all(|id| vertex(*q, id, false).light[0] > 0);
-                    // Slants within the patch close each other in; those at its rim light reaches.
-                    assert!(
-                        covers || faces.iter().any(sky),
-                        "{uphill:?} past face {face} at level {level} is drawn black"
-                    );
-                    shown += faces.len();
-                }
-            }
-        }
-        // Posts of one kind leave each other's coarse cubes open too.
-        for (level, faces, cells) in faces_of(of(POST), Some(of(POST))) {
-            assert_eq!(faces.len(), cells, "posts past posts, face {face} at level {level}");
+        assert_eq!(faces_of(None), [(16, true); 2], "open air past face {face}");
+        assert_eq!(faces_of(Some(of(STONE))), [(0, false); 2], "stone past face {face}");
+        assert_eq!(faces_of(Some(of(POST))).map(|(area, _)| area), [16; 2], "posts past face {face}");
+        for uphill in (0..4).map(facing) {
+            // The slant's bottom lies over what is under it, its back against what is behind it.
+            let covers = face == 3 || uphill.direction() == (out, !positive);
+            // Slants within the patch close each other in; those at its rim light reaches.
+            let expected = if covers { (0, false) } else { (16, true) };
+            assert_eq!(faces_of(Some(faced(SLANT, uphill))), [expected; 2], "{uphill:?} past face {face}");
+            shown += usize::from(!covers);
         }
     }
-    // Past each of the four sides three ways of four leave it open, and from below all four, five cells each.
-    assert_eq!(shown, 2 * 5 * (4 * 3 + 4));
+    // Past each of the four sides three ways of four leave it open, and from below all four.
+    assert_eq!(shown, 4 * 3 + 4);
 }

@@ -36,7 +36,7 @@ use crate::world::codec::{self, chunk_hash};
 use crate::world::cone::{BeamChunk, OpacityBox, OpacityBoxWriter, shade_beam_snapshot};
 use crate::world::coords::{AREA, ChunkPos, EDGE, VOLUME, column_index, local_xyz};
 use crate::world::finish::{FinishGround, Finisher};
-use crate::world::ground::{self, SquareView};
+use crate::world::ground::{self, HeldSides, SquareView};
 use crate::world::light::{ActorBox, ColumnTops, Gather, LightVolume, List, NO_TOP, neighbour};
 use crate::world::map::{Square, square_of, square_of_voxel};
 use crate::world::mesh::{MAX_QUADS, Mesher, Quad, Slopes};
@@ -471,6 +471,8 @@ struct Scratch<'a> {
     finisher: Finisher<Arena<'a>>,
     quads: List<Quad, Arena<'a>>,
     trim: List<Quad, Arena<'a>>,
+    /// The faces that a chunk's trim stands in the place of.
+    bared: Bared,
     pages: &'a mut [u32],
 }
 
@@ -487,6 +489,7 @@ impl<'a> Scratch<'a> {
             finisher: Finisher::made_in(arena)?,
             quads: List::made_in(arena, MAX_QUADS, Quad::default())?,
             trim: List::made_in(arena, MAX_TRIM, Quad::default())?,
+            bared: Bared::default(),
             pages: arena.slice(MAX_PAGES_PER_MESH, 0)?,
         })
     }
@@ -791,53 +794,71 @@ unsafe fn mesh_faceted_chunk(
     let ground = |source| unsafe { side.ground(source) };
     let centre_ground = ground(job.sources[neighbour(0, 0, 0)]);
     let has_faces = Mesher::has_faces_faceted(&scratch.volume, centre_ground);
+    scratch.bared = Bared::default();
+    let mut is_flooded = has_faces;
+    if has_faces {
+        scratch.volume.flood(table);
+    }
+    // From afar the trim goes first, as faces are joined only once it is known which of them a pane stands for.
+    if level > 0 {
+        is_flooded = read_square(session, square, |built, source| {
+            lay_trim(built, source, job.pos, table, true, is_flooded, scratch)
+        })?;
+    }
     if has_faces {
         let adj =
             ADJ.map(|[dx, dy, dz]| Some(job.sources[neighbour(dx, dy, dz)]).filter(|&s| s != NO_SLOT).map(ground));
-        scratch.volume.flood(table);
         let meshed = read_square(session, square, |built, source| {
-            scratch.mesher.mesh_faceted(
-                &scratch.volume,
-                centre_ground,
-                adj,
-                |v, held| ground::generated_sliver_block(wg, &source.map, built, source.seed, v, held),
-                level,
-                &mut scratch.quads,
-            );
+            let Scratch { mesher, volume, quads, bared, .. } = &mut *scratch;
+            let sliver =
+                |v, held: &HeldSides<'_>| ground::generated_sliver_block(wg, &source.map, built, source.seed, v, held);
+            if level > 0 {
+                mesher.mesh_faceted_afar(volume, centre_ground, adj, sliver, |quad| bared.hides(quad), quads);
+            } else {
+                mesher.mesh_faceted(volume, centre_ground, adj, sliver, 0, quads);
+            }
         });
         meshed?;
         let ground = FinishGround::Faceted(centre_ground);
         scratch.finisher.finish(&scratch.volume, ground, table, level, &mut scratch.quads);
     }
-    // From afar a house has its blocks alone.
-    if level > 0 {
-        return Some(has_faces);
+    if level == 0 {
+        is_flooded = read_square(session, square, |built, source| {
+            lay_trim(built, source, job.pos, table, false, is_flooded, scratch)
+        })?;
+        let Scratch { quads, bared, .. } = scratch;
+        if bared.any() {
+            quads.retain(|&quad| !bared.hides(quad));
+        }
     }
-    read_square(session, square, |built, source| lay_trim(built, source, job.pos, table, has_faces, scratch))
+    Some(is_flooded)
 }
 
-/// Lays the trim that the buildings near the chunk at `pos` draw in it, and takes away the faces that panes stand in
-/// the place of; its light is flooded only if there is any, where no face had it flooded already. Whether it now is.
+/// Lays the trim that the buildings near the chunk at `pos` draw in it, near by or `afar`, and tells `Scratch::bared` the faces
+/// that panes stand in the place of; its light is flooded only if there is any, where that `is_flooded` not yet.
+/// Whether it now is.
 fn lay_trim(
     built: SquareView<'_>,
     source: &SquareSource,
     pos: ChunkPos,
     table: &MorkBlockTable,
+    afar: bool,
     mut is_flooded: bool,
     scratch: &mut Scratch,
 ) -> bool {
     if source.trim.is_empty() {
         return is_flooded;
     }
-    let mut bared = Bared::default();
     for near in built.buildings.iter().filter_map(|building| source.trim.near(&building.placed, pos)) {
         if !std::mem::replace(&mut is_flooded, true) {
             scratch.volume.flood(table);
         }
-        near.draw(&source.map.buildings, &scratch.volume, table, &mut bared, |triangle| scratch.trim.push(triangle));
-    }
-    if bared.any() {
-        scratch.quads.retain(|&quad| !bared.hides(quad));
+        let put = |triangle| scratch.trim.push(triangle);
+        if afar {
+            near.draw_afar(&source.map.buildings, &scratch.volume, table, &mut scratch.bared, put);
+        } else {
+            near.draw(&source.map.buildings, &scratch.volume, table, &mut scratch.bared, put);
+        }
     }
     is_flooded
 }

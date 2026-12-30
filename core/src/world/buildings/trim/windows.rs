@@ -56,6 +56,11 @@ const FALLEN: [i32; 2] = [4, 6];
 const WHOLE: u32 = 1 << 24;
 /// What tells a run of theirs from the roof's, in a piece's place.
 const RUN: u32 = 1 << 31;
+/// The same of a row of panes from afar, over the bits that the window's number and the row take.
+const PANE_RUN: u32 = 1 << 30 | 1 << 29;
+/// And of their backs.
+const BACK_RUN: u32 = 1 << 31 | 1 << 29;
+const ROW_BITS: u32 = 8;
 
 /// A full rectangle of panes in one outer wall: its lower left block, and how many it is wide and high.
 #[derive(Clone, Copy)]
@@ -188,6 +193,11 @@ impl Window<'_> {
             }
             piece.reach = Reach::All;
             piece.face(&[high_right, low_right, low_left, high_left], Paint::Pane, 0);
+            let row = (self.whole - WHOLE) << ROW_BITS | u32::try_from(y).expect("over the window's foot");
+            let [front, back] = [PANE_RUN, BACK_RUN].map(|run| Some((run | row, a)));
+            piece.plate(front, [high_left, low_left, low_right, high_right], Paint::PaneAfar, [2, -1]);
+            // The glass's own faces go both ways, so the pane is seen from inside too, through a hole or a doorway.
+            piece.plate(back, [low_left, high_left, high_right, low_right], Paint::Pane, [0; 2]);
             self.out.push(piece);
         }
     }
@@ -361,6 +371,7 @@ impl Window<'_> {
             self.wall.level(foot, u, v, y)
         };
         let slab = Slab { u, v: SHUTTER_OUT, y: [SHUTTER_FREE, high * VOXEL - SHUTTER_FREE] };
+        piece.plate(None, slab.face(Side::Front, at), Paint::Shutter, [0; 2]);
         for (side, tone) in [(Side::Front, 0), (Side::Left, -1), (Side::Right, -1), (Side::Top, 0), (Side::Under, -2)] {
             piece.face(&slab.face(side, at), Paint::Shutter, tone);
         }

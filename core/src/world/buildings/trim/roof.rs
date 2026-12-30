@@ -52,6 +52,10 @@ enum Run {
     Barge,
     Gutter,
     Cap,
+    /// From afar: the boards under the eaves, what closes a gable under its board, and the roof's edge over a gutter.
+    Soffit,
+    Verge,
+    Edge,
 }
 
 /// The point `u` to the right and `v` down the slope of `slope` from the block's upper left corner that lies `h` over
@@ -339,6 +343,16 @@ impl Roof<'_> {
                     self.slope.level(cell, us[end] - start, v, y)
                 };
                 piece.face(&[at(0, 1, 1), at(0, 1, -1), at(1, 1, -1), at(1, 1, 1)], Paint::Gutter, 0);
+                // From afar none hangs loose, and a plate goes on from the slope in place of the slates' foot.
+                let level = |end: usize, up: i32| {
+                    let v = VOXEL + EAVE + GUTTER_OUT + GUTTER_WIDE;
+                    self.slope.level(cell, us[end] - start, v, -EAVE - 6 + up * GUTTER_HIGH)
+                };
+                let foot = |end: usize| self.slope.level(cell, us[end] - start, VOXEL, 0);
+                let front = [level(0, 1), level(0, -1), level(1, -1), level(1, 1)];
+                piece.plate(Some(place(along)), front, Paint::Gutter, [0; 2]);
+                let edge = Some(self.place(Run::Edge, line, along));
+                piece.plate(edge, [foot(0), level(0, 1), level(1, 1), foot(1)], Paint::Slate, [0; 2]);
                 piece.face(&[at(1, -1, 1), at(1, -1, -1), at(0, -1, -1), at(0, -1, 1)], Paint::Gutter, 0);
                 piece.face(&[at(0, -1, -1), at(1, -1, -1), at(1, 1, -1), at(0, 1, -1)], Paint::Gutter, -1);
                 // As dark as the slates' lip over it: from afar the two share a row of pixels.
@@ -388,7 +402,24 @@ impl Roof<'_> {
             // As one looks at the board from beside the roof, `near` lies left.
             let (near, far) = if by < 0 { (0, long) } else { (long, 0) };
             let at = |out: usize, v: i32, up: usize| on(self.slope, cell, edge + by * BOARD_OUT[out], v, BOARD_UP[up]);
-            piece.face(&[at(1, near, 1), at(1, near, 0), at(1, far, 0), at(1, far, 1)], Paint::Boards, 0);
+            let front = [at(1, near, 1), at(1, near, 0), at(1, far, 0), at(1, far, 1)];
+            piece.face(&front, Paint::Boards, 0);
+            // The runs go up the slope.
+            let upward = |[a, b, c, d]: [Point; 4]| if by < 0 { [c, d, a, b] } else { [a, b, c, d] };
+            piece.plate(Some(place(0)), upward(front), Paint::Boards, [0; 2]);
+            if self.has_soffit(cell) {
+                // Behind the board and under it, down to the soffit, or the blocks' steps would show there.
+                let goes_on = self.goes_on(cell);
+                let at = |v: i32, is_low: bool| match is_low {
+                    false => on(self.slope, cell, edge + by, v, 0),
+                    true if goes_on => on(self.slope, cell, edge + by, v, -VOXEL - BENEATH),
+                    true => self.slope.level(cell, edge + by, v, -BENEATH),
+                };
+                let (near, far) = if by < 0 { (0, VOXEL) } else { (VOXEL, 0) };
+                let run = goes_on.then(|| self.place(Run::Verge, side.cast_signed(), cell[1]));
+                let band = [at(near, false), at(near, true), at(far, true), at(far, false)];
+                piece.plate(run, upward(band), Paint::Under, [0; 2]);
+            }
             piece.reach = Reach::Fine;
             piece.face(&[at(0, far, 1), at(0, far, 0), at(0, near, 0), at(0, near, 1)], Paint::Boards, -1);
             piece.face(&[at(0, near, 1), at(1, near, 1), at(1, far, 1), at(0, far, 1)], Paint::Boards, 0);
@@ -408,6 +439,11 @@ impl Roof<'_> {
         }
     }
 
+    /// Whether boards lie under the block at `cell`, as it hangs out past the walls.
+    fn has_soffit(&self, cell: Cell) -> bool {
+        self.house.is_outside(cell) && !self.house.stands(Frame::beside(self.slope.right, cell, 0, -1))
+    }
+
     /// The boards under the blocks of a course that hang out past the walls: level at the roof's foot, and else along
     /// the slope, over the steps that the blocks make there.
     fn soffits(&mut self, Course { first, long }: Course) {
@@ -415,7 +451,7 @@ impl Roof<'_> {
         for n in 0..long {
             let cell = Frame::beside(self.slope.right, first, n, 0);
             let home = Frame::beside(self.slope.right, cell, 0, -1);
-            if !self.house.is_outside(cell) || self.house.stands(home) {
+            if !self.has_soffit(cell) {
                 continue;
             }
             let is_level = !self.goes_on(cell);
@@ -436,6 +472,9 @@ impl Roof<'_> {
                 }
             };
             piece.face(&[low(ends[0], 0), low(ends[1], 0), low(ends[1], VOXEL), low(ends[0], VOXEL)], Paint::Under, 0);
+            let run = is_level.then(|| self.place(Run::Soffit, first[1], Frame::along(self.slope.right, cell)));
+            let plate = [low(ends[0], VOXEL), low(ends[0], 0), low(ends[1], 0), low(ends[1], VOXEL)];
+            piece.plate(run, plate, Paint::Under, [0; 2]);
             // Up to the block's underside, which would show over the board from the side.
             for (by, u, is_open) in [(-1, -1, ends[0] < 0), (1, VOXEL + 1, ends[1] > VOXEL)] {
                 if is_open {

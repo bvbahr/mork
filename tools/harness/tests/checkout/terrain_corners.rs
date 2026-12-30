@@ -43,7 +43,7 @@ fn every_terrain_program_places_a_corner_by_one_precise_sum() {
         let closed = head[..at].iter().filter(|line| line.starts_with("#endif")).count();
         assert_eq!(opened, closed, "`{said}` is said to some of the terrain's programs only");
     }
-    for name in ["TERRAIN_VS", "TERRAIN_VS_FACET", "TERRAIN_VS_MAIN", "TERRAIN_VS_TRIM"] {
+    for name in ["TERRAIN_VS", "TERRAIN_VS_FACET", "TERRAIN_VS_JOINED", "TERRAIN_VS_MAIN", "TERRAIN_VS_TRIM"] {
         let lines = stage(name);
         let mut placed = 0;
         for line in &lines {

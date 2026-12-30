@@ -253,6 +253,52 @@ static const char *const TERRAIN_VS_FACET =
     "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
     "}\n"
     "#endif\n";
+/* A piece of a joined face (core/src/world/mesh.rs, Quad::joined): two triangles over four corners of one plane,
+   counter-clockwise as they are seen, so that no face is turned here. */
+static const char *const TERRAIN_VS_JOINED =
+    "#ifndef LADDERS\n"
+    "const uint JOINED = 1u << 29u;\n"
+    /* The bit of `v_block` of a joined slope: the parity along its course is none, as it goes on over several voxels.
+       Where it begins, counted from the eye's chunk and by 32, and how many voxels it spans stand in `v_face` above
+       what lights a slope (`held_on_course`). */
+    "const uint COURSE = 1u << 25u;\n"
+    /* The bits of one of its numbers, and what is added to the height at which a slope that rises with its axis would
+       meet the axis's start. */
+    "const uint NUMBER = 31u;\n"
+    "const uint RISING_OFFSET = 15u;\n"
+    "void draw_joined(ivec4 header, uint shape, uint look, uint light, uint extra, uint face) {\n"
+    "  uint k = CORNERS[gl_VertexID];\n"
+    "  uint pair = (k < 2u ? look : extra) >> 10u * (k & 1u);\n"
+    "  uint plane = shape & NUMBER, a = pair & NUMBER, b = pair >> 5 & NUMBER;\n"
+    "  uvec3 along = uvec3(plane, a, b);\n"
+    "  uvec3 corner = face < 2u ? along : face < 4u ? along.zxy : along.yzx;\n"
+    "  v_block = shape >> 12 & 2047u;\n"
+    "  v_face = face;\n"
+    "  if ((extra & SLANT_QUAD) != 0u) {\n"
+    "    uint word = (shape >> 5 & 127u) | (look >> 20 & 127u) << 7;\n"
+    "    uint turns = word >> REACHED_BITS;\n"
+    "    bool along_x = (turns & 1u) == 1u, rising = turns < 2u;\n"
+    "    uint uphill = rising ? b + RISING_OFFSET - plane : plane - b;\n"
+    "    corner = along_x ? uvec3(uphill, b, a) : uvec3(a, b, uphill);\n"
+    /* The voxels of the course lie at the lowest of its corners. */
+    "    uvec4 heights = uvec4(look >> 5, look >> 15, extra >> 5, extra >> 15) & NUMBER;\n"
+    "    uint low = min(min(heights.x, heights.y), min(heights.z, heights.w));\n"
+    "    uint first = rising ? low + RISING_OFFSET - plane : plane - low - 1u;\n"
+    "    v_block |= slant_bits(word, along_x ? uvec3(first, low, 0u) : uvec3(0u, low, first)) | COURSE;\n"
+    "    uvec4 ends = uvec4(look, look >> 10, extra, extra >> 10) & NUMBER;\n"
+    "    uint from = min(min(ends.x, ends.y), min(ends.z, ends.w)), to = max(max(ends.x, ends.y), max(ends.z, ends.w));\n"
+    "    ivec3 chunk = header.xyz - eye_chunk.xyz;\n"
+    "    uint start = uint(int(from) + (along_x ? chunk.z : chunk.x) * " GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) ") & 31u;\n"
+    "    v_face = reached_face(word, face) | start << 15 | to - from << 20;\n"
+    "  }\n"
+    "  vec3 place = vec3(corner);\n"
+    "  v_seen = vec3(header.xyz - eye_chunk.xyz) * CHUNK_METRES + place * VOXEL_METRES - eye_offset.xyz;\n"
+    "  uint lit = light >> (8u * k);\n"
+    /* Open at every corner (`OPEN`). A crack would lie on many voxels: it takes the empty grid, as a coarse face does. */
+    "  v_light = vec3(float(lit >> 4 & 15u), float(lit & 15u), 3.0);\n"
+    "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
+    "}\n"
+    "#endif\n";
 /* The vertex stage past its declarations, joined to them at init, each within the longest string C
    promises to take. */
 static const char *const TERRAIN_VS_MAIN =
@@ -289,6 +335,10 @@ static const char *const TERRAIN_VS_MAIN =
     "#ifdef CRACKS\n"
     "      v_block |= (grid & 31u) << 11 | (grid >> 5) << 18;\n"
     "#endif\n"
+    "      return;\n"
+    "    }\n"
+    "    if ((extra & JOINED) != 0u) {\n"
+    "      draw_joined(header, shape, look, light, extra, face);\n"
     "      return;\n"
     "    }\n"
     "  }\n"
@@ -410,7 +460,7 @@ static const char *const TERRAIN_VS_MAIN =
     "#endif\n"
     "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
     "}\n";
-/* The vertex stage of trim in place of TERRAIN_VS_FACET and TERRAIN_VS_MAIN: a triangle of
+/* The vertex stage of trim in place of TERRAIN_VS_FACET, TERRAIN_VS_JOINED and TERRAIN_VS_MAIN: a triangle of
    core/src/world/mesh/trim.rs, the header and the run told as there, its share of the light told as a natural
    facet's is. */
 static const char *const TERRAIN_VS_TRIM =
@@ -572,6 +622,8 @@ static const char *const TERRAIN_FS_HEAD =
     /* A slant's slope, whose voxel is shut to light and which is lit from the open ones over and before it; the two
        bits above say which way it rises. */
     "const uint SLANT = 1u << 22u;\n"
+    /* One of a course of them drawn as one, which has no parity along the course (`held_on_course`). */
+    "const uint COURSE = 1u << 25u;\n"
     /* The way the slant of `v_block` `block` rises, a voxel's step. */
     "ivec3 uphill_of(uint block) {\n"
     "  int way = (block >> 24 & 1u) == 0u ? 1 : -1;\n"
@@ -589,6 +641,14 @@ static const char *const TERRAIN_FS_HEAD =
     "  vec3 parity = vec3(uvec3(block >> 29, block >> 30, block >> 31) & 1u);\n"
     "  vec3 low = parity + 2.0 * floor((p - parity + 0.5) * 0.5);\n"
     "  return clamp(p, low + HOLD, low + 1.0 - HOLD);\n"
+    "}\n"
+    /* The same along a course of `v_face` `face`, whose place on that axis is `p`: held inside its two ends, past
+       which other voxels light another slope. Where two of its voxels meet, either lights it alike. It names its
+       first voxel by 32, two chunks, and is a chunk long at most, so the one near `p` is the one meant. */
+    "float held_on_course(float p, uint face) {\n"
+    "  float first = float(face >> 15 & 31u);\n"
+    "  first += 32.0 * floor((p - first + 8.0) / 32.0);\n"
+    "  return clamp(p, first + HOLD, first + float(face >> 20) - HOLD);\n"
     "}\n"
     /* The steps coarser than every voxel a quad of `v_block` `block` was meshed at. */
     "int coarse_of(uint block) {\n"
@@ -879,6 +939,8 @@ static const char *const TERRAIN_FS_CARRIED_EACH =
     "    float level;\n"
     "    if ((v_block & SLANT) != 0u) {\n"
     "      vec3 r = held_inside(p, v_block);\n"
+    "      vec3 course = vec3(abs(uphill_of(v_block).zyx));\n"
+    "      r = (v_block & COURSE) != 0u ? mix(r, vec3(held_on_course(dot(p, course), v_face)), course) : r;\n"
     "      level = slant_level(i, r, ivec3(floor(r)), uphill_of(v_block), v_face >> 3);\n"
     "    } else if (blends) {\n"
     "      level = ground_level(i, p, outward);\n"
@@ -1164,9 +1226,11 @@ static sg_pipeline make_pipeline(LightCheckShading check, TerrainPipeline pipeli
     static char head[TERRAIN_SOURCE_CAPACITY];
     static char fragment[TERRAIN_SOURCE_CAPACITY];
     static char after[TERRAIN_SOURCE_CAPACITY];
+    static char placed[TERRAIN_SOURCE_CAPACITY];
     static char vertex_body[TERRAIN_SOURCE_CAPACITY];
-    const char *vertex_stage = 
-        joined(vertex_body, sizeof vertex_body, TERRAIN_VS, trim ? "" : TERRAIN_VS_FACET, trim ? TERRAIN_VS_TRIM : TERRAIN_VS_MAIN);
+    const char *forms = joined(placed, sizeof placed, TERRAIN_VS, trim ? "" : TERRAIN_VS_FACET, trim ? "" : TERRAIN_VS_JOINED);
+    const char *vertex_stage =
+        forms == nullptr ? nullptr : joined(vertex_body, sizeof vertex_body, forms, trim ? TERRAIN_VS_TRIM : TERRAIN_VS_MAIN, "");
     const char *vertex_source =
         vertex_stage == nullptr ? nullptr : versioned(vertex, sizeof vertex, vertex_stage, pipeline);
     const char *head_source = versioned(version, sizeof version, TERRAIN_FS_HEAD, pipeline);

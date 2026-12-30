@@ -744,6 +744,8 @@ mod carried_picture {
     pub(super) const FACET_SURFACE: u32 = 1 << 21;
     /// And for a slant's slope, the two bits above it the quarter turns it rises toward.
     pub(super) const SLANT: u32 = 1 << 22;
+    /// And for the slopes of a course drawn as one.
+    pub(super) const COURSE: u32 = 1 << 25;
     const HOLD: f32 = 1.0 / 4096.0;
     const INTERIOR_BLOCKS_GLSL: [&str; 12] = [
         "  float face = faces[(v_face & FACE_BITS) >> 2][v_face & 3u];\n  if ((v_block & SLANT) != 0u) {\n    \
@@ -752,6 +754,7 @@ mod carried_picture {
              } else if ((v_block & INTERIOR) != 0u) {\n    \
              face = uintBitsToFloat(v_face & ~FACE_BITS);\n  }\n",
         "const uint INTERIOR = 1u << 28u;\nconst uint FACET_SURFACE = 1u << 21u;\nconst uint SLANT = 1u << 22u;\n\
+             const uint COURSE = 1u << 25u;\n\
              ivec3 uphill_of(uint block) {\n  \
              int way = (block >> 24 & 1u) == 0u ? 1 : -1;\n  \
              return (block >> 23 & 1u) == 1u ? ivec3(way, 0, 0) : ivec3(0, 0, way);\n}\n\
@@ -759,7 +762,11 @@ mod carried_picture {
              vec3 held_inside(vec3 p, uint block) {\n  \
              vec3 parity = vec3(uvec3(block >> 29, block >> 30, block >> 31) & 1u);\n  \
              vec3 low = parity + 2.0 * floor((p - parity + 0.5) * 0.5);\n  \
-             return clamp(p, low + HOLD, low + 1.0 - HOLD);\n}\n",
+             return clamp(p, low + HOLD, low + 1.0 - HOLD);\n}\n\
+             float held_on_course(float p, uint face) {\n  \
+             float first = float(face >> 15 & 31u);\n  \
+             first += 32.0 * floor((p - first + 8.0) / 32.0);\n  \
+             return clamp(p, first + HOLD, first + float(face >> 20) - HOLD);\n}\n",
         "  vec3 outward = cross(dFdx(v_seen), dFdy(v_seen));\n  \
              outward = normalize(faceforward(outward, v_seen, outward));\n",
         "  bool blends = coarse == 0 && \
@@ -796,6 +803,8 @@ mod carried_picture {
              return mix(edges.x, edges.y, dot(in_it, vec3(side)));\n}\n",
         "    if ((v_block & SLANT) != 0u) {\n      \
              vec3 r = held_inside(p, v_block);\n      \
+             vec3 course = vec3(abs(uphill_of(v_block).zyx));\n      \
+             r = (v_block & COURSE) != 0u ? mix(r, vec3(held_on_course(dot(p, course), v_face)), course) : r;\n      \
              level = slant_level(i, r, ivec3(floor(r)), uphill_of(v_block), v_face >> 3);\n    \
              } else if (blends) {\n      level = ground_level(i, p, outward);\n    \
              } else if (coarse == 0) {\n      \
@@ -845,6 +854,13 @@ mod carried_picture {
             let low = parity + 2.0 * ((p[k] - parity + 0.5) * 0.5).floor();
             p[k].clamp(low + HOLD, low + 1.0 - HOLD)
         })
+    }
+
+    /// `terrain.c`'s `held_on_course`.
+    fn held_on_course(p: f32, face: u32) -> f32 {
+        let first = (face >> 15 & 31) as f32;
+        let first = first + 32.0 * ((p - first + 8.0) / 32.0).floor();
+        p.clamp(first + HOLD, first + (face >> 20) as f32 - HOLD)
     }
 
     /// The levels of the nine voxels around the voxel `square` in the plane of `ua` and `va`, `ua` fastest,
@@ -1135,7 +1151,11 @@ float ground_level(int i, vec3 p, vec3 outward) {
                 return ground_level(|block| carried_block(words, block), corner, seen);
             }
             let inside = block & INTERIOR != 0;
-            let r = if inside { held_inside(p, block) } else { std::array::from_fn(|k| p[k] + out_of[k]) };
+            let mut r = if inside { held_inside(p, block) } else { std::array::from_fn(|k| p[k] + out_of[k]) };
+            if block & SLANT != 0 && block & COURSE != 0 {
+                let along = if uphill_of(block)[0] == 0 { 0 } else { 2 };
+                r[along] = held_on_course(p[along], said);
+            }
             let square = r.map(|c| c.floor() as i32);
             if block & SLANT != 0 {
                 return slant_level(|at| voxel_level(words, corner, at), r, square, uphill_of(block), said >> 3);
@@ -1855,6 +1875,91 @@ float ground_level(int i, vec3 p, vec3 outward) {
             v_block |= INTERIOR | FACET_SURFACE;
         }
         FacetVertex { place, light: v_light, block: v_block, face: v_face }
+    }
+
+    /// `terrain.c`'s way to draw a piece of a joined face (`TERRAIN_VS_JOINED`), and where it is taken. The chunk's edge,
+    /// a value of C's between two of its strings, is left out as `shader_text` has it.
+    const JOINED_BLOCKS_GLSL: [&str; 2] = [
+        "#ifndef LADDERS\nconst uint JOINED = 1u << 29u;\nconst uint COURSE = 1u << 25u;\nconst uint NUMBER = 31u;\n\
+             const uint RISING_OFFSET = 15u;\n\
+             void draw_joined(ivec4 header, uint shape, uint look, uint light, uint extra, uint face) {\n  \
+             uint k = CORNERS[gl_VertexID];\n  \
+             uint pair = (k < 2u ? look : extra) >> 10u * (k & 1u);\n  \
+             uint plane = shape & NUMBER, a = pair & NUMBER, b = pair >> 5 & NUMBER;\n  \
+             uvec3 along = uvec3(plane, a, b);\n  \
+             uvec3 corner = face < 2u ? along : face < 4u ? along.zxy : along.yzx;\n  \
+             v_block = shape >> 12 & 2047u;\n  v_face = face;\n  \
+             if ((extra & SLANT_QUAD) != 0u) {\n    \
+             uint word = (shape >> 5 & 127u) | (look >> 20 & 127u) << 7;\n    \
+             uint turns = word >> REACHED_BITS;\n    \
+             bool along_x = (turns & 1u) == 1u, rising = turns < 2u;\n    \
+             uint uphill = rising ? b + RISING_OFFSET - plane : plane - b;\n    \
+             corner = along_x ? uvec3(uphill, b, a) : uvec3(a, b, uphill);\n    \
+             uvec4 heights = uvec4(look >> 5, look >> 15, extra >> 5, extra >> 15) & NUMBER;\n    \
+             uint low = min(min(heights.x, heights.y), min(heights.z, heights.w));\n    \
+             uint first = rising ? low + RISING_OFFSET - plane : plane - low - 1u;\n    \
+             v_block |= slant_bits(word, along_x ? uvec3(first, low, 0u) : uvec3(0u, low, first)) | COURSE;\n    \
+             uvec4 ends = uvec4(look, look >> 10, extra, extra >> 10) & NUMBER;\n    \
+             uint from = min(min(ends.x, ends.y), min(ends.z, ends.w)), \
+             to = max(max(ends.x, ends.y), max(ends.z, ends.w));\n    \
+             ivec3 chunk = header.xyz - eye_chunk.xyz;\n    \
+             uint start = uint(int(from) + (along_x ? chunk.z : chunk.x) * ) & 31u;\n    \
+             v_face = reached_face(word, face) | start << 15 | to - from << 20;\n  }\n  \
+             vec3 place = vec3(corner);\n  \
+             v_seen = vec3(header.xyz - eye_chunk.xyz) * CHUNK_METRES + place * VOXEL_METRES - eye_offset.xyz;\n  \
+             uint lit = light >> (8u * k);\n  \
+             v_light = vec3(float(lit >> 4 & 15u), float(lit & 15u), 3.0);\n  \
+             gl_Position = view_proj * vec4(v_seen, 1.0);\n}\n#endif\n",
+        "    if ((extra & JOINED) != 0u) {\n      \
+             draw_joined(header, shape, look, light, extra, face);\n      return;\n    }\n",
+    ];
+
+    /// Mirror of `draw_joined` in `client/src/terrain.c`, for the corner `k` of a joined quad in the eye's chunk.
+    pub(super) fn joined_corner(quad: Quad, k: usize) -> FacetVertex {
+        joined_corner_in([0; 3], quad, k)
+    }
+
+    /// The same in the chunk that lies `chunk` from the eye's, its place still by its own.
+    fn joined_corner_in(chunk: [i32; 3], quad: Quad, k: usize) -> FacetVertex {
+        let [shape, look, light, extra] = quad.0;
+        assert!(quad.is_joined() && look & SLOPED != 0 && extra >> 31 == 0, "drawn as another form: {quad:?}");
+        let face = look >> 28 & 7;
+        let pair = if k < 2 { look } else { extra } >> (10 * (k & 1));
+        let (plane, a, b) = (shape & 31, pair & 31, pair >> 5 & 31);
+        let mut corner = match face >> 1 {
+            0 => [plane, a, b],
+            1 => [b, plane, a],
+            _ => [a, b, plane],
+        };
+        let (mut v_block, mut v_face) = (shape >> 12 & 2047, face);
+        if extra & 1 << 30 != 0 {
+            let word = shape >> 5 & 127 | (look >> 20 & 127) << 7;
+            let turns = word >> 12;
+            let (along_x, rising) = (turns & 1 == 1, turns < 2);
+            let uphill = if rising { b + 15 - plane } else { plane - b };
+            corner = if along_x { [uphill, b, a] } else { [a, b, uphill] };
+            let low = [look >> 5, look >> 15, extra >> 5, extra >> 15].map(|height| height & 31).into_iter().min();
+            let low = low.expect("four corners");
+            let first = if rising { low + 15 - plane } else { plane - low - 1 };
+            v_block |= slant_bits(word, if along_x { [first, low, 0] } else { [0, low, first] }) | COURSE;
+            let ends = [look, look >> 10, extra, extra >> 10].map(|end| end & 31);
+            let from = ends.into_iter().min().expect("four corners");
+            let to = ends.into_iter().max().expect("four corners");
+            let start = (from as i32 + if along_x { chunk[2] } else { chunk[0] } * EDGE as i32).cast_unsigned() & 31;
+            v_face = reached_face(word, face) | start << 15 | (to - from) << 20;
+        }
+        let lit = light >> (8 * k);
+        FacetVertex {
+            place: corner.map(|c| c as f32),
+            light: [lit >> 4 & 15, lit & 15, 3],
+            block: v_block,
+            face: v_face,
+        }
+    }
+
+    /// The joined quad's vertex `id` as it is drawn.
+    pub(super) fn joined_vertex(quad: Quad, id: usize) -> FacetVertex {
+        joined_corner(quad, [1, 2, 0, 3][id])
     }
 
     /// `terrain.c`'s vertex stage.
@@ -2895,7 +3000,7 @@ float ground_level(int i, vec3 p, vec3 outward) {
         let (vertex, fragment) = (shader_text(vertex), shader_text(fragment));
         let rise = format!("const float RISE_ONE = {RISE_ONE}.0;\n");
         assert!(vertex.contains(&rise), "client/src/terrain.c counts a rise otherwise than `{rise}`");
-        let blocks = VERTEX_BLOCKS_GLSL.iter().map(|block| (&vertex, block));
+        let blocks = VERTEX_BLOCKS_GLSL.iter().chain(&JOINED_BLOCKS_GLSL).map(|block| (&vertex, block));
         for (stage, block) in blocks.chain(INTERIOR_BLOCKS_GLSL.iter().map(|block| (&fragment, block))) {
             assert!(stage.contains(block), "client/src/terrain.c no longer says `{block}`: change its copy here");
         }
@@ -3416,6 +3521,61 @@ float ground_level(int i, vec3 p, vec3 outward) {
         }
     }
 
+    /// `Quad::joined` and `Quad::joined_slope` pack four corners of one plane, each with its light, from one border of the
+    /// chunk to the other; `draw_joined` unpacks the same, finished or not.
+    #[test]
+    fn a_joined_quad_round_trips_and_unpacks_as_drawn() {
+        use crate::world::block::Facing;
+        const LIGHTS: [u8; 4] = [0xf0, 0x0f, 0x5a, 0xa5];
+        let judge = |quad: Quad, at: [[usize; 3]; 4], face: usize| {
+            let mut finished = quad;
+            finished.with_finish(4, 1, None);
+            assert_eq!((finished.tone(), finished.dirt()), (4, 1), "{quad:?}");
+            for quad in [quad, finished] {
+                assert!(quad.is_joined() && quad.is_built(), "{quad:?}");
+                assert!(!quad.is_sloped() && !quad.is_facet() && !quad.is_ladder() && !quad.is_face(), "{quad:?}");
+                assert_eq!((quad.block(), quad.face(), quad.level(), quad.is_slid()), (63, face, 0, false), "{quad:?}");
+                assert_eq!(quad.joined_corners(), at, "{quad:?}");
+                for k in 0..4 {
+                    let drawn = joined_corner(quad, k);
+                    assert_eq!(drawn.place, at[k].map(|c| c as f32), "{quad:?}");
+                    let light = [u32::from(LIGHTS[k] >> 4), u32::from(LIGHTS[k] & 15), 3];
+                    assert_eq!((drawn.light, drawn.block & 63), (light, 63), "{quad:?}");
+                    assert_eq!(drawn.block >> 6 & 31, quad.0[0] >> 18 & 31, "its tone and dirt");
+                }
+            }
+        };
+        let of = |places: [[usize; 2]; 4]| std::array::from_fn(|k| JoinedCorner { at: places[k], light: LIGHTS[k] });
+        let places = [[0, 0], [EDGE, 0], [EDGE, EDGE], [3, EDGE]];
+        for (face, plane) in (0..6).flat_map(|face| [0, 7, EDGE].map(|plane| (face, plane))) {
+            let (axis, ua, va) = AXES[face / 2];
+            let at = places.map(|[u, v]| {
+                let mut at = [0; 3];
+                [at[axis], at[ua], at[va]] = [plane, u, v];
+                at
+            });
+            judge(Quad::joined(face, plane, 63, of(places)), at, face);
+        }
+        for (turns, reached) in (0..4).flat_map(|turns| [0, 0x5a5, 0xfff].map(|reached| (turns, reached))) {
+            let way = Facing::of_turns(turns).expect("a quarter");
+            let (axis, positive) = way.direction();
+            for (y, n) in (0..EDGE).flat_map(|y| (0..EDGE).map(move |n| (y, n))) {
+                let places = [[0, y], [EDGE, y], [EDGE, y + 1], [3, y + 1]];
+                let at = places.map(|[along, height]| {
+                    let mut at = [0, height, 0];
+                    at[2 - axis] = along;
+                    at[axis] = if positive { n + height - y } else { n + 1 - (height - y) };
+                    at
+                });
+                let quad = Quad::joined_slope([y, n + usize::from(!positive)], 63, (way, reached), of(places));
+                judge(quad, at, 3);
+                let said = joined_vertex(quad, 0).face >> 3;
+                assert_eq!(said & 0xfff, reached, "{quad:?}: what lights it");
+                assert_eq!(said >> 12, (EDGE as u32) << 5, "{quad:?}: from the chunk's edge over all of it");
+            }
+        }
+    }
+
     mod slants {
         //! What the picture's stages make of a slant's slope: which way it says it rises, what it is lit by, and where a beam
         //! to it ends.
@@ -3556,6 +3716,107 @@ float ground_level(int i, vec3 p, vec3 outward) {
                 }
             }
             assert!(brighter.iter().all(|&n| n > 1000), "{brighter:?}");
+        }
+
+        /// The slopes of the course of slants from `at` on over `long` voxels, which the voxels `reached` light, joined to
+        /// one quad, with its corners in the order they are seen in.
+        fn course(at: [usize; 3], way: Facing, long: usize, reached: u32) -> Quad {
+            let (axis, positive) = way.direction();
+            let along = 2 - axis;
+            let foot = [at[1], at[axis] + usize::from(!positive)];
+            let corner = |[x, y]: [usize; 2]| JoinedCorner { at: [at[along] + x * long, at[1] + y], light: 0x31 };
+            let [a, b, c, d] = [[0, 0], [1, 0], [1, 1], [0, 1]].map(corner);
+            let seen = if (axis == 0) == positive { [a, b, c, d] } else { [a, d, c, b] };
+            Quad::joined_slope(foot, 1, (way, reached), seen)
+        }
+
+        /// A course joined to one quad covers its slants' slopes, is seen from where they are, and is lit by a carried light
+        /// as each of them is.
+        #[test]
+        fn a_joined_course_is_lit_as_its_slopes_are() {
+            const LONG: usize = 5;
+            let corner = VoxelPos::new(-6, -6, -6);
+            let at = [corner.x, corner.y, corner.z];
+            let bytes = rough_grid(corner, 31, WHOLE);
+            let (reach, words) = (reach_of(&bytes, at), words(&bytes));
+            let mut lit = 0;
+            for (way, step) in ways() {
+                let (axis, _) = way.direction();
+                let along = 2 - axis;
+                for (x, y, z) in (0..VOLUME).map(local_xyz).filter(|&(x, _, z)| [x, 0, z][along] + LONG <= EDGE) {
+                    let first = [x, y, z];
+                    let quad = course(first, way, LONG, ALL);
+                    let vertices = [0, 1, 2, 3].map(|id| joined_vertex(quad, id));
+                    let places = vertices.each_ref().map(|v| v.place);
+                    assert!(quad.is_joined() && quad.is_built() && !quad.is_sloped() && !quad.is_ladder(), "{first:?}");
+                    assert_eq!(quad.facings(), whole(first, way, ALL).facings(), "{step:?}");
+                    let normal = normal_across(places[0], places[1], places[2]);
+                    let outward = [-step[0], 1, -step[2]].map(|c| c as f32);
+                    assert!((0..3).all(|k| normal[k] * outward[k] >= 0.0), "{step:?}: turned away, {normal:?}");
+                    for nth in 0..LONG {
+                        let mut voxel = first;
+                        voxel[along] += nth;
+                        for triangle in triangles(whole(voxel, way, ALL)) {
+                            let p = within(&triangle, [0.2, 0.3, 0.5]);
+                            let off: f32 = (0..3).map(|k| (p[k] - places[0][k]) * outward[k]).sum();
+                            assert!(off.abs() < 1e-4, "{step:?} {voxel:?}: {off} off the plane");
+                            let drawn = |block: u32, face: u32| {
+                                pictured_carried(&words, &reach, at, face, (block >> 16 & 3) as usize, block, p)
+                            };
+                            let own = drawn(triangle[2].block, triangle[2].face);
+                            let joined = drawn(vertices[0].block, vertices[0].face);
+                            assert!((own - joined).abs() < 0.01, "{step:?} {voxel:?}: {own} alone, {joined} joined");
+                            lit += usize::from(own > 1.0);
+                        }
+                    }
+                }
+            }
+            assert!(lit > 10_000, "{lit}");
+        }
+
+        /// A point at a course's end that rounding puts on the end or past it is lit as the slope it is on is, and not
+        /// as one in the voxel past it, whose own word would say what lights it: from any place to any other, in
+        /// chunks odd and even and before the eye's.
+        #[test]
+        fn a_joined_course_is_lit_as_its_slopes_are_up_to_its_ends() {
+            // What a point counted from the eye's chunk may be off by.
+            const OFF: f32 = 1.0 / 8192.0;
+            let mut told = 0;
+            for (n, (way, step)) in (0..).zip(ways()) {
+                let along = 2 - way.direction().0;
+                for chunk in [-2, -1, 0, 1] {
+                    let mut from_eye = [0; 3];
+                    from_eye[along] = chunk;
+                    let mut corner = [-6; 3];
+                    corner[along] += chunk * EDGE as i32;
+                    let bytes = rough_grid(VoxelPos::new(corner[0], corner[1], corner[2]), 31 + n, WHOLE);
+                    let (reach, words) = (reach_of(&bytes, corner), words(&bytes));
+                    for (from, to) in (0..EDGE).flat_map(|from| (from + 1..=EDGE).map(move |to| (from, to))) {
+                        let mut first = [(3 * from + to) % EDGE, (from + 5 * to) % EDGE, (7 * from + to) % EDGE];
+                        first[along] = from;
+                        // Lit from over it and before it, and past one of its sides or neither.
+                        let reached = [0x060, 0x066, 0x660][(from + to) % 3];
+                        let joined = joined_corner_in(from_eye, course(first, way, to - from, reached), 0);
+                        for (nth, off) in
+                            [(from, 0.0), (from, -OFF), (to - 1, 1.0 + OFF), (to - 1, 1.0), ((from + to) / 2, 0.5)]
+                        {
+                            let mut voxel = first;
+                            voxel[along] = nth;
+                            let own = &triangles(whole(voxel, way, reached))[0][2];
+                            let mut p = voxel.map(|c| c as f32 + 0.5);
+                            p[along] = (nth as i32 + chunk * EDGE as i32) as f32 + off;
+                            let drawn = |face, block| pictured_carried(&words, &reach, corner, face, 0, block, p);
+                            let (own, joined) = (drawn(own.face, own.block), drawn(joined.face, joined.block));
+                            assert!(
+                                (own - joined).abs() < 0.02,
+                                "{step:?}, {from} to {to} in chunk {chunk}, at {p:?}: {own} alone, {joined} joined"
+                            );
+                            told += usize::from(own > 1.0);
+                        }
+                    }
+                }
+            }
+            assert!(told > 5000, "{told}");
         }
 
         /// The point a beam's walk to a slope ends at, a 256th out along its normal, is over the solid, wherever on it.
