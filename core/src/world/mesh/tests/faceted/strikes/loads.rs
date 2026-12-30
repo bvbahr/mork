@@ -517,7 +517,13 @@ struct Run<'a> {
 
 impl Run<'_> {
     fn speed(&self) -> f64 {
-        if self.case == Case::Village { 8.0 } else { 15.0 }
+        // `STRIKES_SPEED`, in m/s, drives `road` faster than the plan has it: it judges nothing, it tells what speed costs.
+        let faster = || std::env::var("STRIKES_SPEED").ok().map(|s| s.parse().expect("m/s"));
+        match self.case {
+            Case::Village => 8.0,
+            Case::Road => faster().unwrap_or(15.0),
+            _ => 15.0,
+        }
     }
 
     /// Puts a car at its start, going if it drives.
