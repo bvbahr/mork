@@ -546,7 +546,14 @@ impl Run<'_> {
             self.world.put(CARS + i, self.places.moving[i].at, 0.0, [0.0; 3]);
         }
         for i in 0..RESTING {
-            self.world.put(FIRST_RESTING + i, self.places.resting[i], 0.0, [0.0; 3]);
+            // One that still lies asleep where it was laid is left so: woken by hand it would cost what no crash does.
+            let (id, home) = (FIRST_RESTING + i, self.places.resting[i]);
+            let body = self.world.body(id);
+            let off = sub(body.at, home);
+            if self.case == Case::PileUp && body.sleeping && super::geom::dot(off, off) < 0.01 {
+                continue;
+            }
+            self.world.put(id, home, 0.0, [0.0; 3]);
         }
     }
 
@@ -801,6 +808,13 @@ fn print(case: Case, ticks: &[Tick], lived: &Lived) -> Vec<String> {
         "  ticks in which moving things touch: {touched} | ms over them p99 {:.4}, longest {:.4}",
         touching[1], touching[2]
     );
+    if case == Case::PileUp {
+        // The cars need 1 s to the middle; the first ticks of a round pay for the bodies put back by hand.
+        let round = case.length().0;
+        let later = ticks.iter().enumerate().filter(|(t, tick)| t % round >= 15 && tick.moving);
+        let later = three(later.map(|(_, tick)| tick.ms).collect());
+        println!("  the same without a round's first 15 ticks: p99 {:.4}, longest {:.4}", later[1], later[2]);
+    }
     let told: Vec<String> = lived.distance.iter().map(|d| format!("{d:.0}")).collect();
     println!("  cars went, m: {}", told.join(" "));
     println!("  ticks each car touched something: {:?} | a crate: {:?}", lived.touched, lived.hit_crates);
@@ -844,6 +858,13 @@ fn print(case: Case, ticks: &[Tick], lived: &Lived) -> Vec<String> {
             let count = after.len();
             let after = three(after);
             println!("  ticks from the start to the hit: {hits:?}");
+            // The heap set up by hand and coming to rest is told apart from the car's strike.
+            let part = |from: usize, to: usize| {
+                three((0..rounds).flat_map(|k| &ticks[k * round + from..k * round + to]).map(|t| t.ms).collect())
+            };
+            let (laid, struck) = (part(0, START), part(START, round));
+            println!("  while the heap is laid and settles: ms p99 {:.4}, longest {:.4}", laid[1], laid[2]);
+            println!("  from the car's start on: ms p99 {:.4}, longest {:.4}", struck[1], struck[2]);
             println!(
                 "  from 5 s after the hit, {count} ticks: ms median {:.4}, p99 {:.4}, longest {:.4}",
                 after[0], after[1], after[2]
