@@ -235,6 +235,70 @@ pub(super) fn on_the_flat(
     most
 }
 
+/// Whether a strike goes through its obstacle or into the solid with its middle, followed to its end whatever other rule
+/// it breaks on the way: the first such place, or that it stopped, or that the strike names nothing to go through.
+pub(super) fn goes_through(run: &Run, double: bool, options: Options) -> String {
+    let mut sim = build(run, double, options, &run.scene.chunks, true);
+    for _ in 0..run.settle * options.substeps {
+        sim.step();
+    }
+    sim.launch(mul(run.way, run.speed), run.spin);
+    let mut judge = Judge::new(&run.scene.ground);
+    let way = if run.speed > 0.0 { unit(run.way) } else { [0.0; 3] };
+    let obstacle = run.rules.met.as_ref().filter(|_| run.passes);
+    if !run.rules.through && obstacle.is_none() {
+        return "END unasked".to_owned();
+    }
+    let mut last = sim.state();
+    for step in 1..=5 * 30 * options.substeps {
+        sim.step();
+        let now = sim.state();
+        if left_the_scene(run, now.at) {
+            break;
+        }
+        if run.rules.through {
+            let gone = sub(now.at, last.at);
+            let parts = (norm(gone) / 0.01).ceil().max(1.0) as u32;
+            for i in 1..=parts {
+                let p = add(last.at, mul(gone, f64::from(i) / f64::from(parts)));
+                if solid(&mut judge, &run.scene, p) || run.rules.beyond.is_some_and(|b| b.holds(p)) {
+                    return format!("END THROUGH, step {step}: the middle at {}", rounded(p));
+                }
+            }
+        }
+        if let Some(obstacle) = obstacle {
+            let past = |at: V| dot(sub(at, obstacle.core(0.0).0), way) > 0.0;
+            if past(now.at) && !past(last.at) && went_through(run, obstacle, way, &last, &now) {
+                return format!("END THROUGH, step {step}: past the obstacle at {}", rounded(now.at));
+            }
+        }
+        last = now;
+    }
+    "END stopped".to_owned()
+}
+
+/// A strike's way whatever the rules say of it: each step's pose, speed and depth, for `ticks`.
+pub(super) fn all_the_way(run: &Run, double: bool, options: Options, ticks: u32) -> Vec<String> {
+    let mut sim = build(run, double, options, &run.scene.chunks, true);
+    for _ in 0..run.settle * options.substeps {
+        sim.step();
+    }
+    sim.launch(mul(run.way, run.speed), run.spin);
+    let mut judge = Judge::new(&run.scene.ground);
+    let mut out = Vec::new();
+    for step in 1..=ticks * options.substeps {
+        sim.step();
+        let now = sim.state();
+        let deep = depth(&mut judge, &run.scene, run.kind, &now) * 100.0;
+        let swept = if now.swept { " swept" } else { "" };
+        out.push(format!("on {step} at {} v {} {deep:.1} cm deep{swept}", rounded(now.at), rounded(now.velocity)));
+        if left_the_scene(run, now.at) {
+            break;
+        }
+    }
+    out
+}
+
 /// A strike's worst, whatever the rules say of it: how deep in metres, and for how many ticks over 2 cm on end.
 pub(super) fn worst(run: &Run, double: bool, options: Options) -> [f64; 2] {
     let mut sim = build(run, double, options, &run.scene.chunks, true);

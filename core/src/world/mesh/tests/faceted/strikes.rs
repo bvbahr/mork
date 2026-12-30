@@ -374,6 +374,11 @@ fn table() {
                     println!("{line}");
                 }
                 println!("{}", verdict.map_or_else(|f| told(&f), |()| "right".to_owned()));
+                // `STRIKES_ON=<ticks>` goes on past the first wrong step.
+                if let Ok(ticks) = std::env::var("STRIKES_ON") {
+                    let way = run::all_the_way(run, double, options, ticks.parse().expect("ticks"));
+                    println!("{}", way.join("\n"));
+                }
             }
         }
         return;
@@ -518,7 +523,12 @@ fn places() {
         if run::begins_sunk(&run) {
             return Err((9, "begins in the solid".to_owned()));
         }
-        run::judge(&run, i % 2 == 1, options, false, None).map_err(|f| (f.rule, told(&f)))
+        run::judge(&run, i % 2 == 1, options, false, None).map_err(|f| {
+            // The first wrong step ends a run, so a strike that breaks another rule first is followed to its end.
+            let end = run::goes_through(&run, i % 2 == 1, options);
+            println!("followed | {} | place {} | rule {} | {end}", run.name(i % 2 == 1), i / 2 % 16, f.rule);
+            (f.rule, told(&f))
+        })
     });
     let mut rows: BTreeMap<(u8, u32, &str, bool, u32, &str), (usize, String)> = BTreeMap::new();
     let mut count = [0_usize; 2];
