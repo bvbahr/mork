@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-5CYSGGUJYWKSCQW2
 owner:
   - BR
@@ -41,13 +41,7 @@ Out:
 ## Next
 Piece 1 of `DESIGN-obstacles.md` is on main with the new ground (d8aeb9d69, 2026-12-30). Trees and boulders stop players and zombies, near and far, are struck and felled by both, and stay felled. A struck tree breaks open on the side the blows come from, a struck rock cracks, a thin pale line marks the one aimed at, and everyone near sees everyone's blows (D-W534LTJ5CJ2BDDWG). The owner on the damage marks as built, 2026-12-30: "yes, the marks are okay".
 
-What is left: overarching review 101 reads this code, and its findings on trees and rocks are mended here. Then each point of the list below goes to the backlog or is dropped, the Harvest is settled, and the task closes.
-
-## Left after main
-- Flashlight on trees costs 1.6 ms (2.55 ms vs 0.97 ms day), worked out for every pixel; first try what the actors do, one walk from the lamp to each part.
-- A pine's far form is much darker than its near one, so every tree changes colour at 26 m, not only a struck one. To be settled with the landscape's colours (U-H34GKYZNO6ATJNU3).
-- The line about the plant aimed at stops some 10 cm above the ground. It is the plant drawn again 0.30 m behind itself, which at the foot is under the ground. Pushing the corners less there moved its end by a pixel or two; a push for each pixel would follow the ground, but gives up rejecting hidden pixels early for eight lit copies of the plant.
-- A held break button lives on over a player put elsewhere by the server. Nothing does that to a living player yet; whoever adds a respawn or a teleport lets go of the button there.
+Overarching review 101 read this code and found nothing on trees or rocks (2026-12-30). What was left is in the backlog and the records, so the task closes.
 
 ## Evidence
 - The trial: `trial/woods` at `6fff852e9` (mended round 3 under `MORK_LOOK_WOOD=round3`, un-offset control under `MORK_LOOK_WOOD=round3-hard`; round 2 stays the default of `play.sh woods` from `0435ea392`, never merged). `client/look/play.sh woods list` names its places. Round-2 pictures and films: `woods-and-rocks/`; mended round-3 warm-day comparisons (7 PNGs): `woods-and-rocks/round-3/`; exact rule: `woods-and-rocks/rule.rs.txt`.
@@ -90,8 +84,8 @@ What is left: overarching review 101 reads this code, and its findings on trees 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: plants come from the seed and are not stored; a world keeps only which of them are gone
-- [ ] decision: trees have bare trunks, and zombies and players both break trees and rocks from the start (the owner, 2026-12-25)
-- [ ] learning: a crowd that walks straight sticks on square trunks and flows past round ones
-- [ ] decision: a struck plant's shapes are made at build time and the client only picks one; the server tells stage and side, and saves neither (PLAN-damage-look.md, with what was turned down)
-- [ ] perf: 64 struck trees in full shape cost 0.6 ms of GPU p99 over the same wood unhurt, day and night (Evidence); a blow costs no frame anything
+- [x] decision: plants come from the seed and are not stored; a world keeps only which of them are gone
+- [x] decision: trees have bare trunks, and zombies and players both break trees and rocks from the start (the owner, 2026-12-25)
+- [x] learning: a crowd that walks straight sticks on square trunks and flows past round ones
+- [x] decision: a struck plant's shapes are made at build time and the client only picks one; the server tells stage and side, and saves neither (PLAN-damage-look.md, with what was turned down)
+- [x] perf: 64 struck trees in full shape cost 0.6 ms of GPU p99 over the same wood unhurt, day and night (Evidence); a blow costs no frame anything

@@ -22,4 +22,6 @@ The tree's bite reads from 8 m off. A boulder stops shots with its full shape un
 
 ## Consequences
 - The server tells everyone the stage and the side of the blows, late joiners too, and the client cuts the tree's shape.
-- Nothing of it is timed. The owner asked whether it is, so the build is timed on the reference machine before it goes to main (task/woods-and-rocks, "Before main").
+- The struck shapes are made at build time and the client only picks one. The server tells stage and side, and saves neither.
+- Timed on the reference machine (2026-12-27): 64 struck trees in full shape cost 0.6 ms of GPU time at p99 over the same wood unhurt, by day and by night; a blow costs no frame anything.
+- The owner on it as built, 2026-12-30: "yes, the marks are okay".
