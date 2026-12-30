@@ -32,7 +32,7 @@ Out:
 - The owner's direction is D-CY5FH4CY3BX7P2ZV, amended on 2026-12-23: Valheim is the reference for air and light, Deep Rock Galactic for shapes, and nothing of either is used.
 - The look stays the owner's to judge; a study's shots are evidence, never approval.
 - The picture is never darker than the sim's light (D-DN5S2O3ILYK6OQWP), and night keeps its look (D-POPK6KKQKG2YHS3Z) unless the owner rules otherwise.
-- Terrain's GPU time has 4 % headroom at the shipped view on the reference machine (B-4DRR7ZRHKC6N355G).
+- Terrain takes 5.44 to 5.46 of its 7 ms at p99 at the shipped view on the reference machine (main at d8aeb9d69, 2026-12-30, the base set's old ground), so about 1.5 ms is free there. Along the new ground's horizon it took 1.5 (2026-12-28).
 - A mod's model gets the look by the same mechanism as the game's (D-3POLEMZNRYHNLS6C).
 
 

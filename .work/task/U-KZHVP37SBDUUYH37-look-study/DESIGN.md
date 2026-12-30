@@ -75,7 +75,7 @@ So the reviewed encoding contract that opens step 3 has to settle them together:
 | View | Terrain p99 | Of the 7 ms |
 |---|---|---|
 | measured, 128 × 48, where budgets are judged | 4.35 to 4.42 ms | about 2.6 ms free |
-| shipped, 128 × 96 (B-4DRR7ZRHKC6N355G) | 6.72 ms | about 0.3 ms free |
+| shipped, 128 × 96 (d8aeb9d69, 2026-12-30) | 5.44 to 5.46 ms | about 1.5 ms free |
 
 The budget does not judge the shipped view, but the player sees it. Each part is therefore judged at the measured view and reported at both.
 
@@ -135,7 +135,7 @@ Cheaper first, since it costs the picture little: tone folded into the scaling d
 If it still does not fit, parts go in this order: **the glow, then grass beyond a few metres, then the surface textures**, which leaves the flat look. Sun, haze, tone and slopes stay, for without them the feel is gone. Flat is thus where the whole look falls back to and no way out by itself: it saves about 0.6 ms, and with a crowd it is over too until the rest is cheaper.
 
 ### Where more room could come from
-1. Coarse ground nearer in the shipped view, which cuts the quad slots terrain pays for (L-GD2FKL5WRNUN7H5R). It is content, and B-4DRR7ZRHKC6N355G's review. The measured view already begins it at 48 m, so this helps the player and no budget.
+1. Coarse ground nearer in the shipped view, which cuts the quad slots terrain pays for (L-GD2FKL5WRNUN7H5R). It is content. The measured view already begins it at 48 m, so this helps the player and no budget.
 2. The 2 ms of the 14 that no part owns. The prototype has spent them already; whether the look may keep any is the owner's call.
 3. A world drawn below 1280 × 720. This style is said to bear it, but the size is the owner's frame.
 

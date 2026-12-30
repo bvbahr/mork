@@ -48,7 +48,7 @@ What mork draws today does not read as one style. Measured at skelly-assets v0.1
 ### Notes
 The lead's first take, not yet reviewed: skelly-assets keeps shape, rigs and clips, so the composer's fixtures still hold; mork owns a style stage (grain, palette, surface) and makes its own block surfaces. A full pipeline of our own would replace generators of about 70,000 lines. mobgen already takes a voxel size as an override; whether its shapes hold at a coarser grain is untested.
 
-Terrain's GPU time has 4 % headroom at the shipped view (B-4DRR7ZRHKC6N355G), so a look that adds cost per terrain pixel needs that room found first.
+Terrain has about 1.5 of its 7 ms free at the shipped view (5.46 at p99 on main at d8aeb9d69, 2026-12-30). A look that adds cost per terrain pixel has to fit in that, and in the closer views by flashlight, which have less.
 
 If the stage runs at load, a mod's model gets the look too, as actor LOD does (D-R37EWRSJYI4E3JIJ); if it runs at build, start-up pays nothing.
 
