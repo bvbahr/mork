@@ -74,13 +74,15 @@ impl Look {
     pub(super) fn step(&mut self, world: &mut PhysicsWorld, handle: RigidBodyHandle, half: Vector, options: &Options) {
         let steps = options.substeps;
         let body = &world.bodies[handle];
-        // One that sleeps is asked for the ground, as whatever wakes it may push it in the same step.
+        let at = *body.position();
+        // Changing what a sleeper is asked for wakes it, so that waits until another body is at it.
         if body.is_sleeping() {
             self.steps_left = 0;
-            self.set(world, handle, false);
+            if self.clear && !options.untouched && Self::is_touched(world, handle, at, half) {
+                self.set(world, handle, false);
+            }
             return;
         }
-        let at = *body.position();
         let tick = world.integration_parameters.dt * steps as Real;
         let (velocity, spin) = (body.linvel(), body.angvel());
         // What a push adds to the way within the tick is within half the margin, or it is looked again.
@@ -92,11 +94,14 @@ impl Look {
             (self.steps_left, self.velocity, self.spin) = (steps - 1, velocity, spin);
             self.free = Self::is_free(world, at, velocity, spin, half, tick);
         }
-        let touched = self.free && !options.untouched && {
-            let others = world.query_pipeline_with_filter(QueryFilter::only_dynamic().exclude_rigid_body(handle));
-            others.intersect_shape(at, &Cuboid::new(half + Vector::splat(TOUCH))).next().is_some()
-        };
+        let touched = self.free && !options.untouched && Self::is_touched(world, handle, at, half);
         self.set(world, handle, self.free && !touched);
+    }
+
+    /// Whether another body is at the box.
+    fn is_touched(world: &PhysicsWorld, handle: RigidBodyHandle, at: Pose, half: Vector) -> bool {
+        let others = world.query_pipeline_with_filter(QueryFilter::only_dynamic().exclude_rigid_body(handle));
+        others.intersect_shape(at, &Cuboid::new(half + Vector::splat(TOUCH))).next().is_some()
     }
 
     /// Whether the box stays clear of the ground over a tick.
