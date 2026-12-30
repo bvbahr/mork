@@ -37,4 +37,4 @@ In that order of passes a square that one body leaves as another comes keeps its
 - When a joiner stands on chunks is bounded only if joiners get enough of the chunks sent each tick, which players who move also draw on.
 - A request for a seat has a deadline (`join_patience_ms`) that is shorter than some of these waits. So a seat is given before its square is there, or the pace brings the wait under the deadline. A longer patience is the owner's to say.
 - A slow host waits and counts an overrun. The levers are the pace and the work of a square, and not a cap on the wait.
-- The generator relies on the pace, so a square's work is bounded by caps and the worst batch is measured on the reference machine (D-U34ZZSUJOSCJPX7D).
+- The generator relies on the pace, so the work of a square's list is bounded by caps, and its worst batch is measured on the reference machine (D-U34ZZSUJOSCJPX7D). Placing buildings has no such bound yet for content other than the base game's (B-OYF7E2E7LV7L2ODN): there the sim waits.

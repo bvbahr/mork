@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-28
 read_if:
   - you change how natural ground is lit or cut into facets

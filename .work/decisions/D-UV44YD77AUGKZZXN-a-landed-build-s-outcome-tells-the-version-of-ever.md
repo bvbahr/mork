@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-29
 read_if:
   - you change what BuildOutcome::Landed tells, or how many chunks one build may change
