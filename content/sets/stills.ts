@@ -23,11 +23,17 @@ interface Place {
 
 const flashlight = `${ids.lightSources}:flashlight`;
 
-// The evening is as late as the study's pictures of it, with the sun low. The base set's kit would put a glowstick in
-// the hand, so the hours without a light have none.
+// The evening is as late as the study's pictures of it, with the sun low, and its sky stands still, as noon's and
+// midnight's do anyway: the sky of 18:45 to a whole level, so that two builds are lit alike however long each takes to
+// its picture. The base set's kit would put a glowstick in the hand, so the hours without a light have none.
+const DUSK = { sky_level: 12, sky_floor: 1, sky_colour: [108, 133, 163], light_colour: [236, 243, 255] };
 const HOURS = {
   noon: { start_hour: 12, spawn_kit: [] },
-  evening: { start_hour: 18.75, spawn_kit: [] },
+  evening: {
+    start_hour: 18.75,
+    phases: { [`${ids.dayCycle}:dusk`]: DUSK, [`${ids.dayCycle}:night`]: DUSK },
+    spawn_kit: [],
+  },
   night: { start_hour: 0, spawn_kit: [] },
   lit: { start_hour: 0, spawn_kit: [flashlight, flashlight] },
 };
@@ -46,10 +52,10 @@ export const joinedAt = (feet_m: Metres) =>
   });
 
 export function still({ name, feet_m, target_m, changes = {} }: Place, hour: keyof typeof HOURS) {
-  const { start_hour, spawn_kit } = HOURS[hour];
+  const { spawn_kit, ...day } = HOURS[hour];
   const place = change(joinedAt(feet_m), changes);
   const viewpoint = { name: `${name}-${hour}`, eye_m: eyesOf(feet_m), target_m };
-  return trialSet(viewpoint, { 'time.json': { day: { start_hour } }, 'items.json': { spawn_kit } }, place);
+  return trialSet(viewpoint, { 'time.json': { day }, 'items.json': { spawn_kit } }, place);
 }
 
 // A village's yard: a loft house with a porch, plaster under slates, and one of brick, near enough
