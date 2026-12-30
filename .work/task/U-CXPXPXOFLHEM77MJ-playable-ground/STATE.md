@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-4BNMJ2AID7YTGCND
 owner:
   - BR
@@ -42,13 +42,7 @@ Out:
     - What follows today: the generator knows one top material, grass, for all five kinds of country, so steep ground comes out as grass too, for want of any other. Asked whether crags and mountains should have real rock as their ground, flat or steep, the owner said yes (2026-12-26). They were told that pictures of both come before it goes in. `PLAN.md`, "Rock as a country's own ground".
 
 ## Next
-The first version is whole, played by the owner, and feels right (Context, 2026-12-26): `mise run play-new-ground --fresh` from task/new-ground, `2` for a second player. The round of fixes after that play is in task/new-ground at 7aae58cb2, with main as of 901c445db: the aim mark follows what is drawn, and the ground looks like the block it is, however steep (D-A5UPBR5U7245ETQY; three reviews, `gpc21:/opt/coding/share/mork/ground-fixes/`, the last says ready).
-
-Left here: rock as the ground of crags and mountains is in task/building-plans. On task/rock-border (`ROCK-BORDER.md`) soil round farms and villages on it is reviewed, mended and merged into task/building-plans (3238ec5ba; `gpc21:/opt/coding/share/mork/rock-border/soil-review.md`). The patches at the borders come after it, in 8daa40ea6: built, reviewed, and on the ground with the map's bends (`WORLDGEN_VERSION` 8 then), and the owner chose the medium width on 2026-12-29, `fray` 6 (`WORLDGEN_VERSION` 9). Merged into task/building-plans with that. Then `PLAN.md`'s steps, and hordes on this ground, which mork-core-2 builds from 06b1d4970 on.
-
-Settled by the new zombie: 256 lit zombies near the player take the graphics card 3.1 ms of 4 (p99) on this ground on the reference machine, and the whole frame 6.8 of 14 (`new-ground-d256-night-lit`, 77982174c; 7.5 and 11.2 before).
-
-The drawing stays with milestone/own-art's session and the rest goes to the horde's (the owner, 2026-12-26: "this session should focus 100% on the new looks").
+-
 
 ## Evidence
 All at 1a69a8ff1, on the build host unless it says otherwise:
@@ -72,6 +66,7 @@ All at 1a69a8ff1, on the build host unless it says otherwise:
 - The view the game ships with (128 by 96 m), reference machine, three runs each at 6f79981de's code, p99: the ground takes 1.48 to 1.49 ms of 7 along the horizon and 3.84 to 3.87 in the wood by night with a flashlight, the whole picture 3.2 and 7.7 of 14; the old ground 5.50 to 5.56 with four words a quad (`gpc21:/opt/coding/share/mork/new-ground/timing/shipped-view.md`).
 - A chase, 248 zombies after one player who runs 24 m over a border of squares and back for a minute (`harness run chase`), reference machine at 155b0cca6, three runs, p99: the tick 3.5 to 3.6 ms of 8, the ground 2.5 of 7, the whole picture 9.6 to 9.7 of 14, the client's frame 2.6 to 2.8 of 8. On the ground before: 2.1 to 2.2, 5.2, 12.2 to 12.3 and 2.3 to 2.4. The zombies take 6.3 ms of their 4 on both. Rules written first, and six earlier runs void by them (`gpc21:/opt/coding/share/mork/new-ground/timing/chase.md`).
 - Pinholes (fe9c12e6c, cf1358760): 64 views of open ground at 5120 by 2880 show 0 single clear pixels on the reference machine, 17 before, and 0 with the software driver, 24 before. 120 patches of 32 m with houses hold 0 corners on an unsplit edge, 41 before, and 0 with 8 holes dug in each, 42 before. Reference machine, two visits a side, mean of the ground's GPU time in ms: open ground 1.45 (1.45 before), town street 3.32 (3.34 and 3.41), town street walked 3.29 (3.29), lit porch 5.59 and 5.63 (5.67 and 5.70). The mesher's street bench: 66,186 quads as before, mean 349 and 344 µs (354 and 353). `gpc21:/opt/coding/share/mork/terrain-pinholes/new-ground/`.
+- Criterion by criterion, on main since d8aeb9d69 (2026-12-30). 1: `mise run play-new-ground`, played by the owner on 2026-12-26. 2: 57.5 m walked in the real client without a correction. 3: hordes hunt and besiege on it (task/hunters-on-facets, the load scenario's parts). 4: three players dig and build at once and all see the same (`scenarios::dig_together`). 5: the list 'Before main' is worked off; what is left of it are backlog items, B-D7GWINOID3YRTAQA, B-5TCQSXT2QNONU7R4, B-HGZFMUDSAIBXUTBX, B-JEGJ4RHX6N3UJAHS, B-RHH4NYZRVQJAPZZH and B-PZGGUBA2H4EBOI2P for the drawing, B-TMYWVZJIDGW5XSVL, B-DYAGMTW2Q5IUPEZ4, B-L2PHOOSIO5SQLYKP and the item on two thin margins for the rest.
 
 ## Harvest
 - [x] perf: what the ground costs in play on the reference machine, beside today's, before anything of it comes to main: a player's eyes, a flashlight at night, a full siege and a chase are timed, and each holds its limit but for the zombies' own share at arm's length (B-P7NVUMM65PAO6QLC). Figures under Evidence
