@@ -76,7 +76,8 @@ export const slope: Place = { name: 'slope', feet_m: [-1640, 39.5, 2243], target
 export const height: Place = { name: 'height', feet_m: [-244, 64, 2212], target_m: [-244, 50, 2312] };
 
 // The mouth of a road's tunnel, on its road: by day the daylight ends a few metres in and the far mouth shows, and by
-// night a flashlight falls on the rock round the mouth.
+// night a flashlight falls on the rock round the mouth. `still-light` fails here, with no pixel too dark: the daylight
+// has edges on the ground at the tunnel's foot.
 export const mouth: Place = { name: 'mouth', feet_m: [-229, 31, 2125], target_m: [-214, 32, 2147] };
 
 // The marks of damage side by side, at arm's length: a hut's wall for cracks, a pine and a boulder for wounds, and the
