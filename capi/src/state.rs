@@ -3442,7 +3442,7 @@ mod tests {
         use std::ptr::null;
 
         use mork_core::build::{Build, Look};
-        use mork_core::content::{ClientContent, Local};
+        use mork_core::content::{ClientContent, Local, SharedContent};
         use mork_core::movement::MoveInput;
         use mork_core::predict::Sent;
         use mork_core::world::VoxelPos;
@@ -3453,9 +3453,9 @@ mod tests {
             // SAFETY: non-zero layout.
             (unsafe { alloc_zeroed(layout) }, layout)
         };
-        let content_dir = mork_test_support::content::compiled("base");
-        let shared = crate::tests_support::base_shared();
-        let client = ClientContent::load(&content_dir).expect("the base client content loads");
+        let content_dir = mork_test_support::content::compiled("test");
+        let shared = &SharedContent::load(&content_dir).expect("the content loads");
+        let client = ClientContent::load(&content_dir).expect("the client content loads");
         let (player_dir, cache_dir) = (Scratch::new("state-unwant-player"), Scratch::new("state-unwant-cache"));
         let player_c = CString::new(player_dir.path().to_str().expect("utf8")).expect("no nul");
         let cache_c = CString::new(cache_dir.path().to_str().expect("utf8")).expect("no nul");
@@ -3587,7 +3587,9 @@ mod tests {
         }
 
         fn start_with_mode(predicted_builds: u32, predicted_slots: u32, with_actors: bool) -> Self {
-            Self::start_with_set("base", predicted_builds, predicted_slots, with_actors, true)
+            // A fixture that draws actors draws its player as the game does, as a doll.
+            let set = if with_actors { "test-doll" } else { "test" };
+            Self::start_with_set(set, predicted_builds, predicted_slots, with_actors, true)
         }
 
         fn start_faceted() -> Self {
@@ -3617,8 +3619,8 @@ mod tests {
             let content_dir = mork_test_support::content::compiled(set);
             let assets_dir = with_actors.then(|| mork_test_support::assets::unpacked(STAMP_FILE));
             let assets_path = assets_dir.as_deref();
-            let shared = SharedContent::load(&content_dir).expect("the base content loads");
-            let client = ClientContent::load(&content_dir).expect("the base client content loads");
+            let shared = SharedContent::load(&content_dir).expect("the content loads");
+            let client = ClientContent::load(&content_dir).expect("the client content loads");
             let dirs = (Scratch::new("state-strike-player"), Scratch::new("state-strike-cache"));
             let player_c = CString::new(dirs.0.path().to_str().expect("utf8")).expect("no nul");
             let cache_c = CString::new(dirs.1.path().to_str().expect("utf8")).expect("no nul");
@@ -3719,7 +3721,7 @@ mod tests {
                     break;
                 }
             }
-            let surface_y = surface_y.expect("solid surface in base worldgen");
+            let surface_y = surface_y.expect("solid surface in the set's worldgen");
             let base_cy = surface_y.div_euclid(16);
             let around = [
                 ChunkPos::new(0, base_cy - 1, 0),
@@ -4637,7 +4639,7 @@ mod tests {
         let rung = (1..table.kinds)
             .map(|id| mork_core::world::block::MorkBlockId::try_from(id).expect("block id fits"))
             .find(|&id| table.ladder(id) == Some(toward_z))
-            .expect("base content has a ladder facing +z");
+            .expect("the content has a ladder facing +z");
         // The player stands on the ground of the voxel column (4, 4), within reach of a run of six put up in the column
         // (4, 5) before it.
         let surface = fx.surface_y;
@@ -5098,12 +5100,12 @@ mod tests {
         use std::ffi::CString;
         use std::ptr::null;
 
-        use mork_core::content::{ClientContent, Local};
+        use mork_core::content::{ClientContent, Local, SharedContent};
         use mork_test_support::Scratch;
 
-        let content_dir = mork_test_support::content::compiled("base");
-        let shared_content = crate::tests_support::base_shared();
-        let mut client = ClientContent::load(&content_dir).expect("the base client content loads");
+        let content_dir = mork_test_support::content::compiled("test");
+        let shared_content = &SharedContent::load(&content_dir).expect("the content loads");
+        let mut client = ClientContent::load(&content_dir).expect("the client content loads");
         // Two events per pump splits a 2-actor frame (header + 2 actors = 3 events) before its trailing actor.
         client.pump.events = 2;
         let player_kind = shared_content.actors().player_kind();

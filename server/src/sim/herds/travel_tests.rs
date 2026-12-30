@@ -1352,7 +1352,7 @@ fn measure_stepped_clearance(
     let mut solid_at = (0, 0);
     for vz in north_vz..=south_vz {
         for vx in west_vx..=east_vx {
-            let surface = surface_height(seed, vx, vz);
+            let surface = surface_height(&plain, seed, vx, vz);
             let ceiling = surface + overhang;
             if ceiling <= max_solid_y && ceiling <= solid_needed {
                 continue;

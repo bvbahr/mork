@@ -7,7 +7,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::frames::{self, Sync};
+use crate::frames::{self, Pictured, Sync};
 use crate::layout::{Layout, Variant};
 use crate::process::Supervisor;
 use crate::report::ClientReport;
@@ -402,11 +402,11 @@ pub fn check_ui_screen(text: &str) -> Result<(), String> {
 }
 
 /// The first-person run's own gate, on each visit's client log: it shot from its eyes while its
-/// session held. A visit's failure is told with its name and its log.
+/// session held, and the picture holds terrain and the doll. A visit's failure is told with its name and its log.
 pub fn check_first_person(visits: &[(&str, &str)]) -> Result<(), String> {
     for &(visit, text) in visits {
         ClientReport::read(text)
-            .and_then(|report| frames::check_held(&report, true))
+            .and_then(|report| frames::check_held(&report, true, Pictured::Actors, &[]))
             .map_err(|why| format!("{visit}: {why}\n{}", text.trim_end()))?;
     }
     Ok(())
@@ -758,7 +758,9 @@ mod tests {
     }
 
     fn eyes_log(session: &str) -> String {
-        format!("shot: eyes, 10 runs of 64 quads drawn, 0 builds asked, the last 100 ms before, session {session}\n")
+        format!(
+            "shot: eyes, 10 runs of 64 quads drawn, 1 actors submitted, 0 builds asked, the last 100 ms before, session {session}\n"
+        )
     }
 
     #[test]

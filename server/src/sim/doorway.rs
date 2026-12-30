@@ -30,7 +30,7 @@ use super::tests::*;
 use super::*;
 use crate::block::{test_options, test_shared};
 
-const SET: &str = "demo-doorway";
+const SET: &str = "test-doorway";
 
 const ZOMBIE: &str = "mork.bestiary:zombie_1";
 

@@ -1476,6 +1476,18 @@ fn placing_a_player_and_a_mob_on_new_ground_allocates_nothing_on_the_sim_and_gen
     place_on_new_ground(&server);
     let after = owned_threads_allocations();
     assert_eq!(after, before, "a placement allocated on a thread that owns the world");
+
+    // The old generator panics when a faceted world asks it, in every build: a server of the new ground that has
+    // taken a player, sent the chunk they stand in and stopped has nowhere asked it. `--release` runs this too.
+    let mut client = join_new_ground(&server, &Player::new());
+    let [x, y, z] = client.player().position.chunk;
+    client.look_from(ChunkPos::new(x, y, z), mork_core::replica::MorkViewDistance::cube(1));
+    client.pump_until("the chunks about the player", |view| {
+        view.world.view_distance_chunks > 0 && view.world.chunks_resident == view.world.view_distance_chunks
+    });
+    leave_new_ground(&server, client);
+    // A thread that panics aborts the process, so a server that stops had none that did.
+    server.stop();
 }
 
 /// A stream window that takes the welcome but no chunk's answer after it.

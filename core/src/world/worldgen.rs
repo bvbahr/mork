@@ -230,6 +230,11 @@ impl MorkWorldgen {
         if faceted != 0 || walk_slope_sq != 0 {
             walk_slope(walk_slope_sq)?;
         }
+        // As the content's own check does, for a worldgen that was changed after its load: a server and a session
+        // are started on it through this, and a faceted world's floor would not be laid.
+        if faceted != 0 && stepped.is_laid() {
+            return Err("faceted is set with stepped, whose floor only the noise ground is laid over".to_owned());
+        }
         let wall_kinds = usize::try_from(wall_kinds).unwrap_or(usize::MAX);
         within("wall_kinds", wall_kinds, MORK_MAX_WALLS)?;
         let mut placed =
@@ -399,9 +404,17 @@ impl<'a> Lattice<'a> {
     }
 }
 
+/// Fails where a faceted world asks this generator for its ground. That world's ground is its map's, and what the
+/// noise answers instead is ground that no peer holds, which looks like any other: so this is checked in every build.
+#[track_caller]
+fn refuse_faceted(worldgen: &MorkWorldgen) {
+    assert!(!worldgen.is_faceted(), "a faceted world's ground is its map's, not this generator's noise");
+}
+
 /// Ground height in voxels: broad rolling land, hills, bumps, and mountains where a slow field
 /// passes a threshold.
-pub fn surface_height(seed: u64, x: i32, z: i32) -> i32 {
+pub fn surface_height(worldgen: &MorkWorldgen, seed: u64, x: i32, z: i32) -> i32 {
+    refuse_faceted(worldgen);
     surface_of(|salt, shift| noise2(seed, salt, x, z, shift))
 }
 
@@ -499,6 +512,7 @@ impl Building {
 /// The building on plot (`px`, `pz`), if any: about half the plots have one, a quarter of those a
 /// tower.
 pub fn plot_building(worldgen: &MorkWorldgen, seed: u64, px: i32, pz: i32) -> Option<Building> {
+    refuse_faceted(worldgen);
     let &MorkWorldgen { walls, wall_kinds, shape: MorkShape { plot_margin, storey, roof_wall_rise, .. }, .. } =
         worldgen;
     let h = mix(seed, SALT_PLOT, px, 0, pz);
@@ -511,7 +525,7 @@ pub fn plot_building(worldgen: &MorkWorldgen, seed: u64, px: i32, pz: i32) -> Op
     let storeys = if (h >> 24).is_multiple_of(4) { 10 + ((h >> 28) % 21) as i32 } else { 1 + ((h >> 28) % 4) as i32 };
     let min_x = (px << PLOT_SHIFT) + plot_margin + ((h >> 36) % (plot - 2 * plot_margin - width) as u64) as i32;
     let min_z = (pz << PLOT_SHIFT) + plot_margin + ((h >> 46) % (plot - 2 * plot_margin - depth) as u64) as i32;
-    let base = surface_height(seed, min_x + width / 2, min_z + depth / 2);
+    let base = surface_height(worldgen, seed, min_x + width / 2, min_z + depth / 2);
     let roof = base + storeys * storey;
     Some(Building {
         min_x,
@@ -528,6 +542,7 @@ pub fn plot_building(worldgen: &MorkWorldgen, seed: u64, px: i32, pz: i32) -> Op
 }
 
 pub fn building_at(worldgen: &MorkWorldgen, seed: u64, x: i32, z: i32) -> Option<Building> {
+    refuse_faceted(worldgen);
     plot_building(worldgen, seed, x >> PLOT_SHIFT, z >> PLOT_SHIFT).filter(|b| b.contains_column(x, z))
 }
 
@@ -584,6 +599,7 @@ fn terrain(
 
 /// The generated block at `v`: the definition every other path must agree with.
 pub fn block_at(worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> MorkBlockId {
+    refuse_faceted(worldgen);
     if worldgen.stepped.fills(v) {
         return worldgen.slab;
     }
@@ -593,7 +609,7 @@ pub fn block_at(worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> MorkBlockId 
     terrain(
         worldgen,
         v,
-        surface_height(seed, v.x, v.z),
+        surface_height(worldgen, seed, v.x, v.z),
         || noise3(seed, SALT_OVERHANG, v, OVERHANG_SHIFT),
         || {
             (
@@ -695,6 +711,8 @@ struct Columns {
 impl Columns {
     /// Fills the per-column fields for the chunk column (`cx`, `cz`); plots are looked up once each.
     fn fill(&mut self, worldgen: &MorkWorldgen, seed: u64, cx: i32, cz: i32) {
+        // Here, where generating a chunk and finding a column's tops meet.
+        refuse_faceted(worldgen);
         let key = (seed, cx, cz, *worldgen);
         if self.filled == Some(key) {
             return;
@@ -712,7 +730,7 @@ impl Columns {
                     plots[slot] = (plot.0, plot.1, plot_building(worldgen, seed, plot.0, plot.1));
                 }
                 let building = plots[slot].2.filter(|b| b.contains_column(wx, wz));
-                let surface = surface_height(seed, wx, wz);
+                let surface = surface_height(worldgen, seed, wx, wz);
                 let c = column_index(x, z);
                 self.surface[c] = surface;
                 self.building[c] = building;
@@ -814,16 +832,17 @@ impl Work<'_> {
 /// The topmost generated voxel of one voxel column whose block `is` holds, found voxel by voxel, or
 /// `NO_TOP` where there is none: for the opaque blocks, the definition `column_tops` must agree with.
 pub fn column_top(worldgen: &MorkWorldgen, seed: u64, x: i32, z: i32, is: impl Fn(MorkBlockId) -> bool) -> i32 {
+    refuse_faceted(worldgen);
     let building = building_at(worldgen, seed, x, z);
     let stepped = worldgen.stepped.top(x, z).unwrap_or(MIN_Y);
-    let highest = column_bound(worldgen, surface_height(seed, x, z), building).max(stepped).min(MAX_Y - 1);
+    let highest = column_bound(worldgen, surface_height(worldgen, seed, x, z), building).max(stepped).min(MAX_Y - 1);
     (MIN_Y..=highest).rev().find(|&y| is(block_at(worldgen, seed, VoxelPos::new(x, y, z)))).unwrap_or(NO_TOP)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::tests_support::{base_blocks, base_shared};
+    use crate::content::tests_support::test_shared;
     use crate::world::chunk::air;
     use crate::world::hash::{OFFSET_BASIS, fnv1a_step};
 
@@ -835,7 +854,7 @@ mod tests {
 
     #[test]
     fn chunk_path_matches_voxel_path() {
-        let worldgen = base_shared().worldgen();
+        let worldgen = test_shared().worldgen();
         let seed = 11;
         for pos in [ChunkPos::new(0, 0, 0), ChunkPos::new(-1, -1, 2), ChunkPos::new(3, -2, -5)] {
             let blocks = chunk(&worldgen, seed, pos);
@@ -848,7 +867,7 @@ mod tests {
 
     #[test]
     fn generator_column_cache_invalidates_across_column_seed_and_worldgen() {
-        let base = base_shared().worldgen();
+        let plain = test_shared().worldgen();
         // Stepped ground placed above the seed's terrain bound so a stale `bound` skips laying it.
         let stepped = MorkWorldgen {
             stepped: MorkSteppedGround {
@@ -861,23 +880,23 @@ mod tests {
                 flat_z: 0,
                 flat_reach: 0,
             },
-            ..base
+            ..plain
         };
-        let cy = surface_height(5, 0, 0) >> SHIFT;
+        let cy = surface_height(&plain, 5, 0, 0) >> SHIFT;
         let high = ChunkPos::new(0, 12, 0);
         let mut reused = Generator::new();
         let mut actual = air();
         let mut expected = air();
         let mut prev = air();
         for (label, worldgen, seed, pos, must_alter) in [
-            ("initial", &base, 5, ChunkPos::new(0, cy - 1, 0), false),
-            ("same column cache hit", &base, 5, ChunkPos::new(0, cy, 0), false),
-            ("change cx", &base, 5, ChunkPos::new(1, cy, 0), true),
-            ("change cz", &base, 5, ChunkPos::new(1, cy, 1), true),
-            ("change seed", &base, 9, ChunkPos::new(1, cy, 1), true),
-            ("prime above base bound", &base, 9, high, false),
+            ("initial", &plain, 5, ChunkPos::new(0, cy - 1, 0), false),
+            ("same column cache hit", &plain, 5, ChunkPos::new(0, cy, 0), false),
+            ("change cx", &plain, 5, ChunkPos::new(1, cy, 0), true),
+            ("change cz", &plain, 5, ChunkPos::new(1, cy, 1), true),
+            ("change seed", &plain, 9, ChunkPos::new(1, cy, 1), true),
+            ("prime above plain bound", &plain, 9, high, false),
             ("change worldgen to stepped", &stepped, 9, high, true),
-            ("change worldgen back to base", &base, 9, high, true),
+            ("change worldgen back to plain", &plain, 9, high, true),
         ] {
             reused.generate_chunk(worldgen, seed, pos, &mut actual);
             Generator::new().generate_chunk(worldgen, seed, pos, &mut expected);
@@ -891,11 +910,11 @@ mod tests {
 
     #[test]
     fn stepped_ground_fills_its_squares_in_either_path_and_keeps_its_flat_one() {
-        let base = base_shared().worldgen();
+        let plain = test_shared().worldgen();
         // A floor on a chunk's edge, far over the seed's ground, so that its raised squares are in the chunk above.
         let stepped =
             MorkSteppedGround { x: 0, z: 0, reach: 12, floor: 191, tile: 4, flat_x: 2, flat_z: 2, flat_reach: 3 };
-        let worldgen = MorkWorldgen { stepped, ..base };
+        let worldgen = MorkWorldgen { stepped, ..plain };
         let (mut low, mut high) = (0, 0);
         let mut reader = PointReader::new(worldgen, 11);
         for pos in [ChunkPos::new(0, 11, 0), ChunkPos::new(0, 12, 0), ChunkPos::new(-1, 12, -1)] {
@@ -916,7 +935,7 @@ mod tests {
 
     #[test]
     fn column_tops_match_the_voxel_scan() {
-        let (table, worldgen) = (base_blocks(), base_shared().worldgen());
+        let (table, worldgen) = (test_shared().table(), test_shared().worldgen());
         let seed = 5;
         let mut scratch = air();
         // A plain column, and one under the first plot's building.
@@ -947,7 +966,7 @@ mod tests {
     /// Every voxel of the shaft's column pair, from the foundation to the top, by what the building makes of it.
     #[test]
     fn a_shaft_runs_the_height_of_a_one_storey_building_and_of_a_tower() {
-        let worldgen = base_shared().worldgen();
+        let worldgen = test_shared().worldgen();
         let storey = worldgen.shape.storey;
         for wanted in [|b: &Building| b.storeys == 1, |b: &Building| b.storeys >= 10] {
             let (seed, b) = find_building(&worldgen, wanted);
@@ -988,7 +1007,7 @@ mod tests {
     /// `Building::top` and a hatch column at the ground slab, in the voxel scan and in the chunks a column-top search
     /// reads, and the chunks agree with the voxel path at the roof wall's lowest and highest voxels.
     fn assert_shaft_corner_agrees(worldgen: &MorkWorldgen, seed: u64, b: &Building) {
-        let table = base_blocks();
+        let table = test_shared().table();
         let edge = EDGE as i32;
         let columns: Vec<_> =
             (b.max_x - 3..b.max_x).flat_map(|x| (b.max_z - 3..b.max_z).map(move |z| (x, z))).collect();
@@ -1023,7 +1042,7 @@ mod tests {
                 let b = plot_building(worldgen, seed, px, pz)?;
                 let clear = (b.max_x - 3..b.max_x)
                     .flat_map(|x| (b.max_z - 3..b.max_z).map(move |z| (x, z)))
-                    .all(|(x, z)| surface_height(seed, x, z) + reach < b.roof);
+                    .all(|(x, z)| surface_height(worldgen, seed, x, z) + reach < b.roof);
                 (clear && wanted(&b)).then_some((seed, b))
             })
             .expect("some seed has such a tall building")
@@ -1031,14 +1050,14 @@ mod tests {
 
     #[test]
     fn a_raised_roof_wall_agrees_across_an_x_chunk_edge() {
-        let worldgen = base_shared().worldgen();
+        let worldgen = test_shared().worldgen();
         let (seed, b) = find_tall_building(&worldgen, |b| (b.max_x - 3) >> SHIFT != (b.max_x - 1) >> SHIFT);
         assert_shaft_corner_agrees(&worldgen, seed, &b);
     }
 
     #[test]
     fn a_raised_roof_wall_agrees_across_a_z_chunk_edge() {
-        let worldgen = base_shared().worldgen();
+        let worldgen = test_shared().worldgen();
         let (seed, b) = find_tall_building(&worldgen, |b| (b.max_z - 3) >> SHIFT != (b.max_z - 1) >> SHIFT);
         assert_shaft_corner_agrees(&worldgen, seed, &b);
     }
@@ -1047,10 +1066,52 @@ mod tests {
     /// chunk above, which a bound at the roof would leave unread.
     #[test]
     fn a_raised_roof_wall_agrees_when_the_roof_is_under_a_chunk_edge() {
-        let worldgen = base_shared().worldgen();
+        let worldgen = test_shared().worldgen();
         let (seed, b) = find_tall_building(&worldgen, |b| (b.roof + 1) % EDGE as i32 == 0);
         assert_ne!(b.roof >> SHIFT, b.top >> SHIFT);
         assert_shaft_corner_agrees(&worldgen, seed, &b);
+    }
+
+    /// Every way this generator answers for ground, asked of a faceted world. The check is in every build, since what
+    /// the noise would answer there is ground that looks like any other; `--release` shows it is no debug assertion.
+    #[test]
+    fn every_way_of_asking_refuses_a_faceted_world() {
+        let world = test_shared();
+        let (table, worldgen) = (world.table(), MorkWorldgen { faceted: 1, ..world.worldgen() });
+        let origin = VoxelPos::new(0, 0, 0);
+        let refused = |entry: &str, ask: &dyn Fn()| {
+            let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(ask))
+                .expect_err(&format!("{entry} answered for a faceted world"));
+            let why = panic.downcast_ref::<&str>().copied().expect("a fixed message");
+            assert!(why.contains("a faceted world's ground is its map's"), "{entry}: {why}");
+        };
+        refused("generate_chunk", &|| {
+            Generator::new().generate_chunk(&worldgen, 5, origin.chunk(), &mut air());
+        });
+        refused("column_tops", &|| {
+            Generator::new().column_tops(&worldgen, 5, 0, 0, &table, &mut air());
+        });
+        refused("PointReader::ground_height", &|| {
+            PointReader::new(worldgen, 5).ground_height(0, 0);
+        });
+        refused("PointReader::block", &|| {
+            PointReader::new(worldgen, 5).block(origin);
+        });
+        refused("plot_building", &|| {
+            plot_building(&worldgen, 5, 0, 0);
+        });
+        refused("building_at", &|| {
+            building_at(&worldgen, 5, 0, 0);
+        });
+        refused("block_at", &|| {
+            block_at(&worldgen, 5, origin);
+        });
+        refused("column_top", &|| {
+            column_top(&worldgen, 5, 0, 0, |block| table.solid(block));
+        });
+        refused("surface_height", &|| {
+            surface_height(&worldgen, 5, 0, 0);
+        });
     }
 
     /// Boxes of 64 voxels a side, one around the door of the first plot's building and one around the top of its
@@ -1062,7 +1123,7 @@ mod tests {
     fn worldgen_is_pinned_across_builds() {
         const SIDE: i32 = 64;
         let seed = 5;
-        let world_content = base_shared();
+        let world_content = test_shared();
         let worldgen = world_content.worldgen();
         let building = plot_building(&worldgen, seed, 0, 0).expect("plot 0 0 has a building with seed 5");
         let digest = |centre: VoxelPos| {
@@ -1099,7 +1160,7 @@ mod tests {
         let shaft_top = VoxelPos::new(building.max_x - 3, building.roof, building.max_z - 3);
         assert_eq!(
             (WORLDGEN_VERSION, digest(door), digest(shaft_top)),
-            (9, 12_492_253_861_653_831_957, 3_529_017_126_671_395_146)
+            (9, 6_259_156_171_389_762_760, 1_811_591_351_082_794_606)
         );
     }
 }

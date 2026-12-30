@@ -38,6 +38,26 @@ const XVFB_DISPLAY_FD: libc::c_int = 3;
 /// The title `client-window` sets on its X11 window (`client/src/window_main.c`).
 const WINDOW_TITLE: &str = "mork";
 
+/// The names of the viewpoints of the compiled set in `content_dir`, in the order its camera flies them.
+pub fn viewpoint_names(content_dir: &Path) -> Result<Vec<String>, String> {
+    let view_path = content_dir.join("view.json");
+    let view: Value = serde_json::from_str(
+        &fs::read_to_string(&view_path)
+            .map_err(|error| format!("harness: reading {}: {error}", view_path.display()))?,
+    )
+    .map_err(|error| format!("harness: parsing {}: {error}", view_path.display()))?;
+    let (_, viewpoints, _) = camera_path_span(&view, &view_path)?;
+    viewpoints
+        .iter()
+        .map(|vp| {
+            vp.get("name")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .ok_or_else(|| format!("harness: viewpoint missing or non-string name in {}", view_path.display()))
+        })
+        .collect()
+}
+
 /// Camera and measurement spans read from a compiled content set's `view.json`, fed into
 /// `run::guards` alongside `ClientTiming` and `ServerTiming`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -491,7 +491,7 @@ mod tests {
         let mut touched = Vec::new();
         for _ in 0..300 {
             let (x, z) = (next(20), next(20));
-            let y = surface_height(SEED, x, z) + next(9) - 4;
+            let y = surface_height(&worldgen(), SEED, x, z) + next(9) - 4;
             let block = [AIR, test_block("stone"), test_block("glass")][next(3) as usize];
             rig.set(VoxelPos::new(x, y, z), block);
             touched.push((x, z));
@@ -511,14 +511,14 @@ mod tests {
     fn restore_column_rebuilds_roofs_across_chunks_and_leaves_unchanged_columns_untouched() {
         let mut rig = Rig::new();
         let roof_voxels = [
-            VoxelPos::new(-1, surface_height(SEED, -1, -1) + 40, -1),
-            VoxelPos::new(0, surface_height(SEED, 0, -1) + 40, -1),
-            VoxelPos::new(-1, surface_height(SEED, -1, 0) + 40, 0),
-            VoxelPos::new(0, surface_height(SEED, 0, 0) + 40, 0),
+            VoxelPos::new(-1, surface_height(&worldgen(), SEED, -1, -1) + 40, -1),
+            VoxelPos::new(0, surface_height(&worldgen(), SEED, 0, -1) + 40, -1),
+            VoxelPos::new(-1, surface_height(&worldgen(), SEED, -1, 0) + 40, 0),
+            VoxelPos::new(0, surface_height(&worldgen(), SEED, 0, 0) + 40, 0),
         ];
         // Also place a lower solid block in one roofed column and a non-opaque edit in a separate column.
-        let lower = VoxelPos::new(0, surface_height(SEED, 0, 0) + 20, 0);
-        let glass = VoxelPos::new(20, surface_height(SEED, 20, 20) + 20, 20);
+        let lower = VoxelPos::new(0, surface_height(&worldgen(), SEED, 0, 0) + 20, 0);
+        let glass = VoxelPos::new(20, surface_height(&worldgen(), SEED, 20, 20) + 20, 20);
         let stone = test_block("stone");
         for at in roof_voxels {
             rig.set(at, stone);

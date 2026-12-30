@@ -3,8 +3,8 @@
 
 use super::{
     Building, CAVERN_SHIFT, MorkWorldgen, OVERHANG_SHIFT, PLOT_SHIFT, SALT_CAVERN, SALT_OVERHANG, SALT_TUNNEL_A,
-    SALT_TUNNEL_B, TUNNEL_SHIFT, blend2, blend3, corners2, corners3, open_land_solid, plot_building, surface_of,
-    terrain,
+    SALT_TUNNEL_B, TUNNEL_SHIFT, blend2, blend3, corners2, corners3, open_land_solid, plot_building, refuse_faceted,
+    surface_of, terrain,
 };
 use crate::world::block::MorkBlockId;
 use crate::world::coords::VoxelPos;
@@ -66,7 +66,7 @@ impl PointReader {
     /// ground floor slab inside a building (never its roof), or the open-land terrain transition
     /// (ignoring caves and edits, so a later ground check rejects cave mouths and overhangs).
     pub fn ground_height(&mut self, x: i32, z: i32) -> i32 {
-        debug_assert!(!self.worldgen.is_faceted(), "a faceted world's ground is its map's, not this noise");
+        refuse_faceted(&self.worldgen);
         if let Some(top) = self.worldgen.stepped.top(x, z) {
             return top;
         }
@@ -99,7 +99,7 @@ impl PointReader {
 
     /// The generated block at `v`, `block_at`'s.
     pub fn block(&mut self, v: VoxelPos) -> MorkBlockId {
-        debug_assert!(!self.worldgen.is_faceted(), "a faceted world's blocks are its map's, not this noise");
+        refuse_faceted(&self.worldgen);
         if self.worldgen.stepped.fills(v) {
             return self.worldgen.slab;
         }
@@ -149,7 +149,7 @@ fn kept<const AXES: usize, const CORNERS: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::content::tests_support::base_shared;
+    use crate::content::tests_support::test_shared;
     use crate::world::coords::{MAX_Y, MIN_Y};
     use crate::world::worldgen::{block_at, building_at, mix};
 
@@ -162,7 +162,7 @@ mod tests {
     /// somewhere else, so that a reader also comes from far away. Half are started in a building.
     #[test]
     fn a_reader_gives_block_at_s_block_across_the_edges_of_cells_and_plots() {
-        let worldgen = base_shared().worldgen();
+        let worldgen = test_shared().worldgen();
         let seed = 11;
         let mut reader = PointReader::new(worldgen, seed);
         let (mut n, mut in_buildings, mut crossed_plots) = (0u64, 0, 0);
@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn ground_height_gives_stepped_ground_building_floor_and_open_land_transition() {
-        let mut worldgen = base_shared().worldgen();
+        let mut worldgen = test_shared().worldgen();
         let seed = 11;
         let mut reader = PointReader::new(worldgen, seed);
 

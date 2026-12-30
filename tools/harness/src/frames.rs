@@ -99,6 +99,14 @@ pub enum Sync {
     Unsynced,
 }
 
+/// What each picture of a run must hold, beside the terrain that every one must.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pictured {
+    Terrain,
+    /// `needs: actors`: the run's pictures are of actors.
+    Actors,
+}
+
 /// Options for judging a finished frame run.
 pub struct JudgeOptions<'a> {
     pub name: &'a str,
@@ -110,6 +118,9 @@ pub struct JudgeOptions<'a> {
     pub sync: Sync,
     pub render_path: &'a str,
     pub eyes: bool,
+    pub pictured: Pictured,
+    /// The names of the viewpoints of the run's content set, none of a run that shoots from its eyes.
+    pub viewpoints: &'a [String],
     pub check: bool,
     pub check_needs: &'a [&'a str],
     /// The least pixels of a kind that every viewpoint must have judged.
@@ -329,7 +340,7 @@ pub fn gates(
         }
     }
 
-    check_held(&report, options.eyes)?;
+    check_held(&report, options.eyes, options.pictured, options.viewpoints)?;
     if options.check {
         check_light(&report, options.check_needs, options.check_floors)?;
     }
@@ -337,16 +348,37 @@ pub fn gates(
 }
 
 /// Checks that the client shot its viewpoints (or from its eyes when `eyes` is true) while its
-/// session was held.
-pub fn check_held(report: &ClientReport, eyes: bool) -> Result<(), String> {
+/// session was held, and that none of the pictures is of nothing: each by itself draws terrain, and where the run's
+/// are `Pictured::Actors` an actor, so that no good picture hides an empty one. `viewpoints` are those of the
+/// content set the run was on: each was shot, as a picture that is missing says nothing of what it would hold.
+pub fn check_held(report: &ClientReport, eyes: bool, pictured: Pictured, viewpoints: &[String]) -> Result<(), String> {
+    for shot in &report.shots {
+        let (of, drawn) = match shot {
+            Shot::Viewpoint { name, drawn, .. } => (format!("viewpoint {name}"), drawn),
+            Shot::Eyes { drawn, .. } => ("the shot from the eyes".to_owned(), drawn),
+            Shot::Ui { .. } => continue,
+        };
+        if drawn.terrain_runs == 0 {
+            return Err(format!("{of} drew no terrain"));
+        }
+        if pictured == Pictured::Actors && drawn.actors == 0 {
+            return Err(format!("{of} drew no actor, in a run whose pictures are of actors"));
+        }
+    }
     if eyes {
-        if !report.shots.iter().any(|shot| matches!(shot, Shot::Eyes { session: SessionState::Held })) {
+        if !report.shots.iter().any(|shot| matches!(shot, Shot::Eyes { session: SessionState::Held, .. })) {
             return Err("the client did not shoot from its eyes while its session held".into());
         }
         return Ok(());
     }
     if !report.shots.iter().any(|shot| matches!(shot, Shot::Viewpoint { .. })) {
         return Err("the client shot no viewpoint".into());
+    }
+    let shot = |wanted: &String| {
+        report.shots.iter().any(|shot| matches!(shot, Shot::Viewpoint { name, .. } if name == wanted))
+    };
+    if let Some(missing) = viewpoints.iter().find(|wanted| !shot(wanted)) {
+        return Err(format!("viewpoint {missing} was not shot"));
     }
     if report.shots.iter().any(|shot| matches!(shot, Shot::Viewpoint { session: SessionState::Ended, .. })) {
         return Err("a viewpoint was shot after the session ended, its actors placed about an earlier eye".into());
@@ -455,6 +487,7 @@ pub fn unsynced_gates(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::report::Drawn;
     use crate::stamp::tests::{RADEON, with, work};
     use crate::verdict::VOID;
     use crate::verdict::tests::judged_stamp;
@@ -524,6 +557,8 @@ mod tests {
             sync: Sync::Unsynced,
             render_path: "window on X display :0",
             eyes: case.eyes,
+            pictured: Pictured::Terrain,
+            viewpoints: &[],
             check: false,
             check_needs: &[],
             check_floors: &[],
@@ -649,7 +684,12 @@ mod tests {
         let win = Some("window: 1200 frames over 20000 ms, 60 fps");
         let whole = frames_log(win, 50, mem, "");
         let short = frames_log(Some("window: 900 frames over 60000 ms, 15 fps; short of 300 frames"), 50, mem, "");
-        let held = frames_log(win, 2, mem, "shot: viewpoint near, 10 runs of 64 quads drawn, session held\n");
+        let held = frames_log(
+            win,
+            2,
+            mem,
+            "shot: viewpoint near, 10 runs of 64 quads drawn, 1 actors submitted, session held\n",
+        );
 
         let cases = [
             ("evidence-loaded-fails-gate", 1, "the GPU left 50 of 100 frames untimed", &busy, &whole, 0, ":0"),
@@ -685,6 +725,38 @@ mod tests {
         }
     }
 
+    /// Each picture is judged by itself: one empty picture among good ones fails the run, and is named.
+    #[test]
+    fn a_picture_of_nothing_fails_whatever_the_others_hold() {
+        let shot = |name: &str, terrain_runs, actors| {
+            let drawn = Drawn { terrain_runs, actors };
+            Shot::Viewpoint { name: name.into(), session: SessionState::Held, drawn }
+        };
+        let judged = |shots: Vec<Shot>, pictured| {
+            check_held(&ClientReport { shots, ..ClientReport::default() }, false, pictured, &[])
+        };
+        let good = || shot("near", 10, 1);
+        assert_eq!(judged(vec![good(), shot("far", 10, 0)], Pictured::Terrain), Ok(()));
+        assert_eq!(
+            judged(vec![good(), shot("sky", 0, 1), good()], Pictured::Terrain),
+            Err("viewpoint sky drew no terrain".to_owned())
+        );
+        assert_eq!(
+            judged(vec![good(), shot("bare", 10, 0), good()], Pictured::Actors),
+            Err("viewpoint bare drew no actor, in a run whose pictures are of actors".to_owned())
+        );
+        let two = ["near".to_owned(), "far".to_owned()];
+        let report = ClientReport { shots: vec![good()], ..ClientReport::default() };
+        assert_eq!(check_held(&report, false, Pictured::Actors, &two[..1]), Ok(()));
+        assert_eq!(check_held(&report, false, Pictured::Actors, &two), Err("viewpoint far was not shot".to_owned()));
+        let eyes = |terrain_runs| Shot::Eyes { session: SessionState::Held, drawn: Drawn { terrain_runs, actors: 1 } };
+        let report = ClientReport { shots: vec![eyes(10), eyes(0)], ..ClientReport::default() };
+        assert_eq!(
+            check_held(&report, true, Pictured::Actors, &[]),
+            Err("the shot from the eyes drew no terrain".to_owned())
+        );
+    }
+
     /// Every counted frame run must report its resident memory at exit and shoot its viewpoints
     /// (or from its eyes when `eyes` is set) while its session is held.
     #[test]
@@ -693,7 +765,7 @@ mod tests {
         let counts = judged_stamp(&folder, "counts.stamp", "performance", 6.8);
         let mem = Some("memory at exit: resident 123 bytes; gpu memory unknown");
         let win = Some("window: 1200 frames over 20000 ms, 60 fps");
-        let held_shot = "shot: viewpoint near, 10 runs of 64 quads drawn, session held\n";
+        let held_shot = "shot: viewpoint near, 10 runs of 64 quads drawn, 1 actors submitted, session held\n";
 
         let unshot = frames_log(win, 2, mem, "");
         let held = frames_log(win, 2, mem, held_shot);
@@ -701,7 +773,7 @@ mod tests {
             win,
             2,
             mem,
-            &format!("{held_shot}shot: viewpoint far, 10 runs of 64 quads drawn, session ended\n"),
+            &format!("{held_shot}shot: viewpoint far, 10 runs of 64 quads drawn, 1 actors submitted, session ended\n"),
         );
         let silent = frames_log(win, 2, None, held_shot);
         let unread = frames_log(win, 2, Some("memory at exit: resident unknown; gpu memory 5 bytes"), held_shot);
@@ -709,13 +781,13 @@ mod tests {
             win,
             2,
             mem,
-            "shot: eyes, 6539 runs of 16 quads drawn, 1 builds asked, the last 210 ms before, session held\n",
+            "shot: eyes, 6539 runs of 16 quads drawn, 1 actors submitted, 1 builds asked, the last 210 ms before, session held\n",
         );
         let eyes_ended = frames_log(
             win,
             2,
             mem,
-            "shot: eyes, 6539 runs of 16 quads drawn, 1 builds asked, the last 210 ms before, session ended\n",
+            "shot: eyes, 6539 runs of 16 quads drawn, 1 actors submitted, 1 builds asked, the last 210 ms before, session ended\n",
         );
 
         let cases = [
@@ -785,7 +857,7 @@ mod tests {
 timing mesh-job [thread cpu]: p50 10..20 p95 20..30 p99 30..40 max 50 mean 15 us, 10 counted
 timing worker-job [thread cpu]: p50 10..20 p95 20..30 p99 30..40 max 50 mean 15 us, 10 counted
 timing ui-script [thread cpu]: p50 10..20 p95 20..30 p99 30..40 max 50 mean 15 us, 10 counted
-shot: viewpoint near, 10 runs of 64 quads drawn, session held
+shot: viewpoint near, 10 runs of 64 quads drawn, 1 actors submitted, session held
 ";
         let options = JudgeOptions {
             name: "frame-players",
@@ -797,6 +869,8 @@ shot: viewpoint near, 10 runs of 64 quads drawn, session held
             sync: Sync::Unsynced,
             render_path: "",
             eyes: false,
+            pictured: Pictured::Terrain,
+            viewpoints: &[],
             check: false,
             check_needs: &[],
             check_floors: &[],
@@ -821,7 +895,7 @@ shot: viewpoint near, 10 runs of 64 quads drawn, session held
 timing mesh-job [thread cpu]: p50 10..20 p95 20..30 p99 30..40 max 50 mean 15 us, 10 counted
 timing worker-job [thread cpu]: p50 10..20 p95 20..30 p99 30..40 max 50 mean 15 us, 10 counted
 timing ui-script [thread cpu]: p50 10..20 p95 20..30 p99 30..40 max 50 mean 15 us, 10 counted
-shot: viewpoint near, 10 runs of 64 quads drawn, session held
+shot: viewpoint near, 10 runs of 64 quads drawn, 1 actors submitted, session held
 ";
         let without = frames_log(None, 2, mem, work_timings);
         let with = format!(
@@ -839,6 +913,8 @@ shot: viewpoint near, 10 runs of 64 quads drawn, session held
             sync: Sync::Unsynced,
             render_path: "",
             eyes: false,
+            pictured: Pictured::Terrain,
+            viewpoints: &[],
             check: false,
             check_needs: &[],
             check_floors: &[],
@@ -859,7 +935,7 @@ shot: viewpoint near, 10 runs of 64 quads drawn, session held
         let extra = "\
 timing mesh-job [thread cpu]: p50 10..20 p95 20..30 p99 30..40 max 50 mean 15 us, 10 counted
 timing worker-job [thread cpu]: p50 10..20 p95 20..30 p99 30..40 max 50 mean 15 us, 10 counted
-shot: viewpoint near, 10 runs of 64 quads drawn, session held
+shot: viewpoint near, 10 runs of 64 quads drawn, 1 actors submitted, session held
 ";
         let log = frames_log(None, 2, mem, extra);
         let default_options = JudgeOptions {
@@ -872,6 +948,8 @@ shot: viewpoint near, 10 runs of 64 quads drawn, session held
             sync: Sync::Unsynced,
             render_path: "",
             eyes: false,
+            pictured: Pictured::Terrain,
+            viewpoints: &[],
             check: false,
             check_needs: &[],
             check_floors: &[],
@@ -892,8 +970,8 @@ shot: viewpoint near, 10 runs of 64 quads drawn, session held
     #[test]
     fn light_check_requires_every_viewpoint_judged_and_each_needed_kind_present() {
         let log = "\
-shot: viewpoint a, 10 runs of 64 quads drawn, session held
-shot: viewpoint b, 10 runs of 64 quads drawn, session held
+shot: viewpoint a, 10 runs of 64 quads drawn, 1 actors submitted, session held
+shot: viewpoint b, 10 runs of 64 quads drawn, 1 actors submitted, session held
 check: viewpoint a, 100 samples, 90 judged, 40 lit, 10 carried, 0 beamed, 5 actors, 0 coarse, 0 coarse-beamed, 10 skipped, 0 outside, 0 darker, 0 bad-records, 7 bounded, 0 brighter, 0 slopes, worst 0.000 levels at voxel (0, 0, 0), 1.0 ms over 2 frames
 check: viewpoint b, 100 samples, 90 judged, 40 lit, 0 carried, 12 beamed, 0 actors, 3 coarse, 2 coarse-beamed, 10 skipped, 0 outside, 0 darker, 0 bad-records, 7 bounded, 0 brighter, 0 slopes, worst 0.000 levels at voxel (0, 0, 0), 1.0 ms over 2 frames
 ";
@@ -930,7 +1008,7 @@ check: viewpoint b, 100 samples, 90 judged, 40 lit, 0 carried, 12 beamed, 0 acto
     #[test]
     fn synced_gate_and_gpu_count_bounds_reject_violations() {
         let mem = Some("memory at exit: resident 123 bytes; gpu memory unknown");
-        let shot = "shot: viewpoint near, 10 runs of 64 quads drawn, session held\n";
+        let shot = "shot: viewpoint near, 10 runs of 64 quads drawn, 1 actors submitted, session held\n";
         let log = frames_log(Some("window: 1200 frames over 20000 ms, 60 fps"), 2, mem, shot);
         let options = JudgeOptions {
             name: "frame",
@@ -942,6 +1020,8 @@ check: viewpoint b, 100 samples, 90 judged, 40 lit, 0 carried, 12 beamed, 0 acto
             sync: Sync::Synced,
             render_path: "window on X display :0",
             eyes: false,
+            pictured: Pictured::Terrain,
+            viewpoints: &[],
             check: false,
             check_needs: &[],
             check_floors: &[],
@@ -967,7 +1047,7 @@ check: viewpoint b, 100 samples, 90 judged, 40 lit, 0 carried, 12 beamed, 0 acto
         let cone =
             "timing cone-job [thread cpu]: p50 400..420 p95 400..420 p99 400..420 max 410 mean 410 us, 1 counted";
         let mem = Some("memory at exit: resident 123 bytes; gpu memory unknown");
-        let shot = "shot: viewpoint near, 10 runs of 64 quads drawn, session held\n";
+        let shot = "shot: viewpoint near, 10 runs of 64 quads drawn, 1 actors submitted, session held\n";
         let with_cone =
             frames_log(Some("window: 1200 frames over 20000 ms, 60 fps"), 2, mem, &format!("{cone}\n{shot}"));
         let without_cone = frames_log(Some("window: 1200 frames over 20000 ms, 60 fps"), 2, mem, shot);
@@ -984,6 +1064,8 @@ check: viewpoint b, 100 samples, 90 judged, 40 lit, 0 carried, 12 beamed, 0 acto
             sync: Sync::Unsynced,
             render_path: "",
             eyes: false,
+            pictured: Pictured::Terrain,
+            viewpoints: &[],
             check: false,
             check_needs: &[],
             check_floors: &[],

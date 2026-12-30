@@ -938,8 +938,11 @@ static bool save_viewpoint_shot(int32_t viewpoint)
         fprintf(stderr, "the shot of viewpoint %s failed\n", app.settings.view.viewpoints[viewpoint].name);
         return false;
     }
-    printf("shot: viewpoint %s, %" PRIu32 " runs of %d quads drawn, session %s\n",
+    /* What the picture holds is said for the harness, which fails a picture of nothing: the exit status of a client
+       that drew only sky says nothing of it. */
+    printf("shot: viewpoint %s, %" PRIu32 " runs of %d quads drawn, %" PRIu64 " actors submitted, session %s\n",
            app.settings.view.viewpoints[viewpoint].name, terrain_cull_runs(&app.terrain.cull), MORK_RUN_QUADS,
+           actors_render_load(&app.actors.renderer).submitted,
            app.visit.stage == VISIT_LISTEN ? "held" : "ended");
     fflush(stdout);
     return true;
@@ -1137,9 +1140,11 @@ static bool save_eyes_shot(void)
         fprintf(stderr, "the shot from the eyes failed\n");
         return false;
     }
-    printf("shot: eyes, %" PRIu32 " runs of %d quads drawn, %" PRIu64 " builds asked, the last %" PRIu64
-           " ms before, session %s\n",
-           terrain_cull_runs(&app.terrain.cull), MORK_RUN_QUADS, app.dig.asked, app.dig.asked > 0 ? now_ms() - app.built_ms : 0,
+    printf("shot: eyes, %" PRIu32 " runs of %d quads drawn, %" PRIu64 " actors submitted, %" PRIu64
+           " builds asked, the last %" PRIu64 " ms before, session %s\n",
+           terrain_cull_runs(&app.terrain.cull), MORK_RUN_QUADS,
+           actors_render_load(&app.actors.renderer).submitted, app.dig.asked,
+           app.dig.asked > 0 ? now_ms() - app.built_ms : 0,
            app.visit.stage == VISIT_LISTEN ? "held" : "ended");
     fflush(stdout);
     return true;

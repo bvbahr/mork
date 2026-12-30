@@ -1349,7 +1349,7 @@ mod tests {
         };
 
         // The chunk the ground's surface runs through, so that its mesh has faces at every level.
-        let pos = ChunkPos::new(0, crate::world::worldgen::surface_height(1, 8, 8) >> SHIFT, 0);
+        let pos = ChunkPos::new(0, crate::world::worldgen::surface_height(&worldgen, 1, 8, 8) >> SHIFT, 0);
         let mut ground = air();
         Generator::new().generate_chunk(&worldgen, 1, pos, &mut ground);
         let ground_hash = chunk_hash(ground.iter().copied());

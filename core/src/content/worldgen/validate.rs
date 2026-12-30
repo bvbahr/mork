@@ -18,6 +18,11 @@ impl Content for WorldgenContent {
         if self.faceted && self.map.is_none() {
             return Err("faceted is set without map".to_owned());
         }
+        // A faceted world's ground is its map's, so the floor `stepped` asks for would not be laid: a set would run on
+        // other ground than the one it names, with nothing to say so.
+        if self.faceted && self.stepped.is_laid() {
+            return Err("faceted is set with stepped, whose floor only the noise ground is laid over".to_owned());
+        }
         match self.walk_slope_sq {
             None if self.faceted => return Err("faceted is set without walk_slope_sq".to_owned()),
             Some(squared) => walk_slope(squared)?,

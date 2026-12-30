@@ -1842,7 +1842,7 @@ mod tests {
         for seat in 0..16 {
             let state = spawn_state(players, habitus_table.player(), seat, &world, &table).expect("room");
             let [x, feet, z] = state.position.voxel();
-            let surface = surface_height(seed, x, z);
+            let surface = surface_height(&worldgen, seed, x, z);
             #[allow(clippy::cast_possible_truncation)]
             let from = surface + (6.0 * voxels_per_metre) as i32;
             let landed = covered(habitus_table.player(), x, z)

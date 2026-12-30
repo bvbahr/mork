@@ -107,7 +107,7 @@ pub fn run_stamped<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frames::{self, JudgeOptions, Mode, Sync};
+    use crate::frames::{self, JudgeOptions, Mode, Pictured, Sync};
     use crate::runs;
     use crate::stamp::tests::{begun, work};
     use std::cell::RefCell;
@@ -363,6 +363,8 @@ mod tests {
                         sync: Sync::Synced,
                         render_path: &shot.render_path,
                         eyes: false,
+                        pictured: Pictured::Terrain,
+                        viewpoints: &[],
                         check: false,
                         check_needs: &[],
                         check_floors: &[],

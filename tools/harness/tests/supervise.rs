@@ -338,7 +338,7 @@ fn standin_content(out: &Path, set: &str) {
     fs::write(content.join("server.json"), r#"{"tick_hz":30,"idle_timeout_ms":10000}"#).expect("server.json");
     fs::write(
         content.join("view.json"),
-        r#"{"camera":{"travel_ms":2500,"check_settle_frames":120,"viewpoints":[{"hold_ms":1500}]}}"#,
+        r#"{"camera":{"travel_ms":2500,"check_settle_frames":120,"viewpoints":[{"name":"near","hold_ms":1500}]}}"#,
     )
     .expect("view.json");
 }

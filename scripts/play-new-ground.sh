@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Serves the `new-ground` faceted content set on loopback and opens 1 or 2 windowed clients against it:
+# Serves the `play-new-ground` content set, `new-ground` with two zombies, on loopback and opens 1 or 2 windowed
+# clients against it:
 #   play-new-ground.sh [--fresh] [1|2] [wood|crags]
 # Without a place it starts at the road spawn; `wood` starts in the hill wood (-1249, 3155) and `crags`
 # at the boulders (-3584, -8704). Each place keeps its own world under $MORK_OUT/play-new-ground so
@@ -32,7 +33,7 @@ for arg in "$@"; do
     esac
 done
 
-set_dir=$(content_dir new-ground)
+set_dir=$(content_dir play-new-ground)
 server_bin=$(server_binary linux)
 client_bin=$(variant_dir linux)/client-window
 [ -x "$server_bin" ] || { echo "play-new-ground: missing $server_bin (run mise run build)" >&2; exit 1; }

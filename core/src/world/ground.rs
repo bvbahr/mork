@@ -2631,6 +2631,8 @@ mod column_tests;
 #[cfg(test)]
 mod pinned_tests;
 #[cfg(test)]
+mod places_tests;
+#[cfg(test)]
 mod porch_tests;
 
 #[cfg(test)]
@@ -2939,9 +2941,9 @@ mod tests {
     fn new_ground_set_spawns_on_open_road_clear_of_houses() {
         use crate::content::{ServerLocal, SharedContent};
 
-        let folder = mork_test_support::content::compiled("new-ground");
-        let shared = SharedContent::load(&folder).expect("new-ground shared content loads");
-        let local = ServerLocal::load(&folder, &shared).expect("new-ground server content loads");
+        let folder = mork_test_support::content::compiled("play-new-ground");
+        let shared = SharedContent::load(&folder).expect("shared content loads");
+        let local = ServerLocal::load(&folder, &shared).expect("server content loads");
         let wg = shared.worldgen();
         assert!(wg.is_faceted(), "new-ground must enable faceted ground");
         let map = shared.map().expect("new-ground keeps the map");
@@ -2951,7 +2953,7 @@ mod tests {
         let players = &local.server.players;
         // Two zombies a player sees on joining: ahead up the road, within 30 degrees of the default heading, +z.
         let zombie = shared.actors().kind_number("mork.bestiary:zombie_1").expect("zombie_1");
-        assert_eq!(local.mob_spawns.len(), 2, "new-ground places two zombies");
+        assert_eq!(local.mob_spawns.len(), 2, "play-new-ground places two zombies");
         for mob in &local.mob_spawns {
             let (right, ahead) = (mob.x - players.spawn_x, mob.z - players.spawn_z);
             assert_eq!(mob.kind, zombie);
@@ -3007,8 +3009,8 @@ mod tests {
         use crate::content::{ServerLocal, SharedContent};
 
         let folder = mork_test_support::content::compiled("new-ground");
-        let shared = SharedContent::load(&folder).expect("new-ground shared content loads");
-        let local = ServerLocal::load(&folder, &shared).expect("new-ground server content loads");
+        let shared = SharedContent::load(&folder).expect("shared content loads");
+        let local = ServerLocal::load(&folder, &shared).expect("server content loads");
         let map = shared.map().expect("new-ground keeps the map");
         let table = shared.table();
         let seed = local.server.world.terrain_seed;

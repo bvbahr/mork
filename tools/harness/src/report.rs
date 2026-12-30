@@ -125,11 +125,20 @@ pub enum SessionState {
     Ended,
 }
 
+/// What a picture of the world held, as its `shot:` line says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Drawn {
+    /// Runs of terrain quads drawn.
+    pub terrain_runs: u64,
+    /// Actors submitted as the view may see them, the client's own among them where the view is not from its eyes.
+    pub actors: u64,
+}
+
 /// One `shot:` line (`client/src/window_main.c`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shot {
-    Viewpoint { name: String, session: SessionState },
-    Eyes { session: SessionState },
+    Viewpoint { name: String, session: SessionState, drawn: Drawn },
+    Eyes { session: SessionState, drawn: Drawn },
     Ui { name: String },
 }
 
@@ -568,16 +577,18 @@ pub fn parse_shot(line: &str) -> Option<Shot> {
     if let Some(eyes) = rest.strip_prefix("eyes, ") {
         let (before_session, session) = eyes.rsplit_once(", session ")?;
         let session = parse_session_state(session)?;
-        // Validate `<runs> runs of <quads> quads drawn, <asked> builds asked, the last <ms> ms before`.
+        // Validate `<runs> runs of <quads> quads drawn, <actors> actors submitted, <asked> builds asked, the last <ms> ms before`.
         let (runs_part, rest) = before_session.split_once(" runs of ")?;
-        let _: u64 = runs_part.parse().ok()?;
+        let terrain_runs = runs_part.parse().ok()?;
         let (quads_part, rest) = rest.split_once(" quads drawn, ")?;
         let _: u64 = quads_part.parse().ok()?;
+        let (actors_part, rest) = rest.split_once(" actors submitted, ")?;
+        let actors = actors_part.parse().ok()?;
         let (asked_part, rest) = rest.split_once(" builds asked, the last ")?;
         let _: u64 = asked_part.parse().ok()?;
         let ms_part = rest.strip_suffix(" ms before")?;
         let _: u64 = ms_part.parse().ok()?;
-        return Some(Shot::Eyes { session });
+        return Some(Shot::Eyes { session, drawn: Drawn { terrain_runs, actors } });
     }
     if let Some(vp) = rest.strip_prefix("viewpoint ") {
         let (name, rest) = vp.split_once(", ")?;
@@ -587,10 +598,12 @@ pub fn parse_shot(line: &str) -> Option<Shot> {
         let (before_session, session) = rest.rsplit_once(", session ")?;
         let session = parse_session_state(session)?;
         let (runs_part, quads_part) = before_session.split_once(" runs of ")?;
-        let _: u64 = runs_part.parse().ok()?;
-        let quads_part = quads_part.strip_suffix(" quads drawn")?;
+        let terrain_runs = runs_part.parse().ok()?;
+        let (quads_part, actors_part) = quads_part.split_once(" quads drawn, ")?;
         let _: u64 = quads_part.parse().ok()?;
-        return Some(Shot::Viewpoint { name: name.to_owned(), session });
+        let actors = actors_part.strip_suffix(" actors submitted")?.parse().ok()?;
+        let drawn = Drawn { terrain_runs, actors };
+        return Some(Shot::Viewpoint { name: name.to_owned(), session, drawn });
     }
     None
 }
@@ -839,8 +852,8 @@ mark launch-to-init: unknown, the system does not say when the process started
 memory process frozen: block 1024 bytes, footprints 1024 bytes, resident 4096 bytes
 memory ui frozen: block 512 bytes, footprints 1536 bytes, resident unknown
 memory session actors: 16 slots, 103296 bytes over a session of none
-shot: viewpoint near, 10 runs of 64 quads drawn, session held
-shot: eyes, 6539 runs of 16 quads drawn, 1 builds asked, the last 210 ms before, session ended
+shot: viewpoint near, 10 runs of 64 quads drawn, 1 actors submitted, session held
+shot: eyes, 6539 runs of 16 quads drawn, 1 actors submitted, 1 builds asked, the last 210 ms before, session ended
 shot: ui main
 check: viewpoint near, 120 samples, 110 judged, 50 lit, 10 carried, 20 beamed, 5 actors, 3 coarse, 2 coarse-beamed, 10 skipped, 0 outside, 0 darker, 1 bad-records, worst 0.000 levels at voxel (0, 0, 0), 1.2 ms over 3 frames
 check: viewpoint dark never settled in 60 frames
@@ -875,8 +888,12 @@ memory at exit: resident 123 bytes; gpu memory unknown
         assert_eq!(
             report.shots,
             vec![
-                Shot::Viewpoint { name: "near".into(), session: SessionState::Held },
-                Shot::Eyes { session: SessionState::Ended },
+                Shot::Viewpoint {
+                    name: "near".into(),
+                    session: SessionState::Held,
+                    drawn: Drawn { terrain_runs: 10, actors: 1 },
+                },
+                Shot::Eyes { session: SessionState::Ended, drawn: Drawn { terrain_runs: 6539, actors: 1 } },
                 Shot::Ui { name: "main".into() },
             ]
         );

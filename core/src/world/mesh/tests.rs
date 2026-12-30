@@ -84,7 +84,7 @@ fn scenes() -> Vec<(u64, ChunkPos)> {
     let seed = 5;
     let building = crate::world::worldgen::plot_building(&test_shared().worldgen(), seed, 0, 0).expect("a building");
     let inside = ChunkPos::new(building.min_x >> SHIFT, (building.base + 3) >> SHIFT, building.min_z >> SHIFT);
-    let surface = crate::world::worldgen::surface_height(seed, 40, 40);
+    let surface = crate::world::worldgen::surface_height(&test_shared().worldgen(), seed, 40, 40);
     vec![
         (seed, inside),
         (seed, ChunkPos::new(2, surface >> SHIFT, 2)),
@@ -1278,7 +1278,7 @@ float ground_level(int i, vec3 p, vec3 outward) {
         let (mut voxels, mut bytes) = (vec![0; CARRIED_GRID_VOXELS], vec![0; CARRIED_LIGHT_BYTES]);
         // How many lights of each parity of the corner, x's bit first, light anything.
         let (mut shone, mut negative) = ([0; 8], 0);
-        let elsewhere = ChunkPos::new(-3, crate::world::worldgen::surface_height(5, -40, -40) >> SHIFT, -3);
+        let elsewhere = ChunkPos::new(-3, crate::world::worldgen::surface_height(&worldgen, 5, -40, -40) >> SHIFT, -3);
         for (seed, centre) in scenes().into_iter().chain([(5, elsewhere)]) {
             // A body of the most voxels, so that eyes of every parity in it stand in the open.
             let low = VoxelPos::new((centre.x << SHIFT) + 3, (centre.y << SHIFT) + 3, (centre.z << SHIFT) + 3);

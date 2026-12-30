@@ -687,7 +687,7 @@ fn moved(state: ActorState, by: [f32; 3]) -> MorkPosition {
     state.position.moved(by).expect("a place")
 }
 
-/// The base set's generated world in the columns of one building, and ground flat at the level of its floor around it.
+/// The test set's generated world in the columns of one building, and ground flat at the level of its floor around it.
 struct Generated {
     table: crate::world::block::MorkBlockTable,
     worldgen: crate::world::worldgen::MorkWorldgen,
@@ -717,10 +717,10 @@ impl Ladders for Generated {
 }
 
 impl Generated {
-    /// The first building with `storeys` storeys that the base set's plots have.
+    /// The first building with `storeys` storeys that the test set's plots have.
     fn with_storeys(storeys: i32) -> Self {
-        use crate::content::tests_support::{base_blocks, base_shared};
-        let worldgen = base_shared().worldgen();
+        use crate::content::tests_support::test_shared;
+        let worldgen = test_shared().worldgen();
         let (seed, building) = (1..200)
             .flat_map(|seed| (-2..2).flat_map(move |pz| (-2..2).map(move |px| (seed, px, pz))))
             .find_map(|(seed, px, pz)| {
@@ -729,7 +729,7 @@ impl Generated {
                     .map(|b| (seed, b))
             })
             .expect("some seed has such a building");
-        Self { table: base_blocks(), worldgen, seed, building }
+        Self { table: test_shared().table(), worldgen, seed, building }
     }
 
     /// The y of the top face of floor `k`, the ground slab being 0.

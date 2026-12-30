@@ -75,14 +75,14 @@ impl Region {
 #[test]
 #[ignore = "a measurement, run by hand: nav::tests::price::a_graph_step_costs_what_graph_unit_says -- --ignored --nocapture"]
 fn a_graph_step_costs_what_graph_unit_says() {
-    let folder = mork_test_support::content::compiled("demo-zombie");
+    let folder = mork_test_support::content::compiled("test-doorway");
     let shared = SharedContent::load(&folder).expect("the demo set loads");
     let table = shared.table();
     let seed = 1_618_033_988_749;
     let worldgen = shared.worldgen();
     let class = super::zombie_class();
     let edge = i32::try_from(EDGE).expect("an edge");
-    let surface = surface_height(seed, 40, 40);
+    let surface = surface_height(&worldgen, seed, 40, 40);
     let region = Region { origin: ChunkPos::new(0, (surface - 16).div_euclid(edge), 0), extent: [5, 4, 5] };
     let chunks = region.chunks().map(|chunk| generated_chunk(&worldgen, seed, chunk)).collect();
     let terrain = Held { table, region: &region, chunks };

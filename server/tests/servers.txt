@@ -14,7 +14,7 @@ allocation::serving_content_allocates_nothing_on_the_sim_and_generation_threads
 allocation::steady_ticks_allocate_nothing_on_the_sim_and_generation_threads
 allocation::steady_ticks_that_repeat_the_words_of_close_hunters_allocate_nothing_on_the_sim_and_generation_threads a server that tells one other every tick, so that a few hunters are past those told, which no shared world is
 allocation::the_clients_pumps_allocate_nothing_while_its_chunks_are_meshed
-allocation::placing_a_player_and_a_mob_on_new_ground_allocates_nothing_on_the_sim_and_generation_threads a server of the new ground, a content set no shared scenario runs on, counted by allocation
+allocation::placing_a_player_and_a_mob_on_new_ground_allocates_nothing_on_the_sim_and_generation_threads a server of the new ground, a content set no shared scenario runs on, counted by allocation and, in a release build too, held to asking the old generator nothing
 doll::a_watcher_derives_the_walkers_doll_through_idle_walk_run_jump_back_and_its_pitch
 interest::a_view_distance_walked_in_a_straight_line_stays_within_its_session_and_allocates_nothing
 night::a_character_taken_up_again_keeps_its_kit_and_hand

@@ -826,7 +826,12 @@ fn a_block_a_full_store_keeps_stays_and_each_refusal_is_counted() {
     });
     // Deep in the ground, a corridor that ends at a chunk's edge, so the rock at its end is as generated.
     let end = boundary_offset(&arena);
-    let surface = surface_height(arena.sim.store.terrain_seed(), arena.centre.0 + end, arena.centre.1);
+    let surface = surface_height(
+        &arena.shared.options.worldgen,
+        arena.sim.store.terrain_seed(),
+        arena.centre.0 + end,
+        arena.centre.1,
+    );
     arena.floor_y = surface - 20;
     arena.lay([end - 6, 1, -2], [end - 1, 5, 2], |_| AIR);
     arena.lay([end - 6, 1, 6], [end - 4, 5, 8], |_| AIR);

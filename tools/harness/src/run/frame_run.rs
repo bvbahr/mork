@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::frame_gates;
-use crate::frames::{self, JudgeOptions, Mode, Sync};
+use crate::frames::{self, JudgeOptions, Mode, Pictured, Sync};
 use crate::layout::{Layout, Variant};
 use crate::process::{self, Supervisor};
 use crate::report::{CheckViewpoint, ClientReport};
@@ -181,6 +181,9 @@ pub struct FrameRun {
     /// Whether the client waits on the display's refresh.
     pub sync: Sync,
     pub shots: Shots,
+    /// What each picture must hold. It is said here and not read from the seats, as a run may seat a player and
+    /// look away from them.
+    pub pictured: Pictured,
     /// Each headless player that joins before the windowed client, as its client arguments.
     pub seats: &'static [&'static [&'static str]],
     /// Arguments of the server beyond those the harness builds.
@@ -242,6 +245,7 @@ const BASE: FrameRun = FrameRun {
     length: Length::Ticks(300),
     sync: Sync::Synced,
     shots: Shots::Viewpoints,
+    pictured: Pictured::Terrain,
     seats: &[],
     server_args: &[],
     client_args: &[],
@@ -254,15 +258,20 @@ const BASE: FrameRun = FrameRun {
     check: None,
 };
 
-pub const DOLL_GROUNDED: FrameRun = FrameRun { set: "doll-grounded", seats: &[IDLE], ..BASE };
+pub const DOLL_GROUNDED: FrameRun =
+    FrameRun { set: "doll-grounded", pictured: Pictured::Actors, seats: &[IDLE], ..BASE };
 
 // The evidence of the doll as others see it. Each seat is a headless player joining in turn, so that it
 // takes the next seat its set frames; the windowed client, the last to join, flies the set's viewpoints
 // and shoots them.
 //
 // Three players hold a pitch each, up, level and down.
-pub const PITCH: FrameRun =
-    FrameRun { set: "pitch", seats: &[&["--pitch", "0.2"], &["--pitch", "0"], &["--pitch", "-0.2"]], ..BASE };
+pub const PITCH: FrameRun = FrameRun {
+    set: "pitch",
+    pictured: Pictured::Actors,
+    seats: &[&["--pitch", "0.2"], &["--pitch", "0"], &["--pitch", "-0.2"]],
+    ..BASE
+};
 
 // (D-CASPI7AZT5UZOQAZ) Six players, each holding the keys of one way of moving: standing, stepping sideways, walking, backing
 // away, jumping where it stands and running. A walk is 0.3 of the way, about the doll's walk gait's 1.5 m/s
@@ -271,6 +280,7 @@ pub const PITCH: FrameRun =
 // does. The jumper stays where it stands, as a jump's way in the air is not held to a circle.
 pub const WALKERS: FrameRun = FrameRun {
     set: "walkers",
+    pictured: Pictured::Actors,
     seats: &[
         IDLE,
         &["--hold", "right,turn-left", "--pace", "0.3"],
@@ -286,6 +296,7 @@ pub const WALKERS: FrameRun = FrameRun {
 // a third who stands by.
 pub const ACTION: FrameRun = FrameRun {
     set: "action",
+    pictured: Pictured::Actors,
     seats: &[
         &["--break-every", "7", "--place-every", "11"],
         &["--pitch", "0"],
@@ -295,29 +306,34 @@ pub const ACTION: FrameRun = FrameRun {
 };
 
 pub const GLOW: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
     set: "glow",
     seats: &[IDLE],
     check: Some(Check { needs: &["carried", "actors"], floors: &[], darken: None }),
     ..BASE
 };
 pub const GLOW_UNLIT: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
     set: "glow-unlit",
     seats: &[IDLE],
     check: Some(Check { needs: &["actors"], floors: &[], darken: None }),
     ..BASE
 };
 pub const GLOW_CAVE: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
     set: "glow-cave",
     seats: &[CAVE_WALK],
     check: Some(Check { needs: &["carried", "actors"], floors: &[], darken: None }),
     ..BASE
 };
 pub const GLOW_CAVE_UNLIT: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
     set: "glow-cave-unlit",
     seats: &[CAVE_WALK],
     check: Some(Check { needs: &["actors"], floors: &[], darken: None }),
     ..BASE
 };
+// Not `Pictured::Actors`: its viewpoint `open` looks across the basin, away from the carrier.
 pub const GLOW_CAVE_DAY: FrameRun = FrameRun {
     set: "glow-cave-day",
     length: Length::Ticks(600),
@@ -326,6 +342,7 @@ pub const GLOW_CAVE_DAY: FrameRun = FrameRun {
     ..BASE
 };
 pub const GLOW_HAND: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
     set: "glow-hand",
     seats: &[HAND_1],
     check: Some(Check { needs: &["carried", "actors"], floors: &[], darken: None }),
@@ -339,6 +356,7 @@ const GLOW_SLATES_FLOORS: &[(&str, u64)] = &[("trims", 300_000)];
 // On a roof of slants, close by, which the glowstick on it lights: a view that shows few of their slopes, or few that
 // the carried light reaches, proves little of them.
 pub const GLOW_ROOF: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
     set: "glow-roof",
     seats: &[IDLE],
     check: Some(Check { needs: &["carried", "actors"], floors: GLOW_ROOF_FLOORS, darken: None }),
@@ -352,24 +370,28 @@ pub const GLOW_SLATES: FrameRun = FrameRun {
 };
 // Two seats: the first holds the flashlight and the second stands in its cone so actor pixels are beamed.
 pub const GLOW_BEAM: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
     set: "glow-beam",
     seats: &[HAND_1, IDLE],
     check: Some(Check { needs: &["beamed", "actors"], floors: &[], darken: None }),
     ..BASE
 };
 pub const GLOW_BEAM_COARSE: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
     set: "glow-beam-coarse",
     seats: &[HAND_1, IDLE],
     check: Some(Check { needs: &["beamed", "coarse-beamed", "actors"], floors: &[], darken: None }),
     ..BASE
 };
 pub const GLOW_BEAM_OWN: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
     set: "glow-beam-own",
     client_args: HAND_1,
     check: Some(Check { needs: &["beamed", "actors"], floors: &[], darken: None }),
     ..BASE
 };
 pub const GLOW_BEAM_OWN_COARSE: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
     set: "glow-beam-coarse",
     client_args: HAND_1,
     check: Some(Check { needs: &["beamed", "coarse-beamed", "actors"], floors: &[], darken: None }),
@@ -416,6 +438,7 @@ pub const YARD_LIGHT_NIGHT: FrameRun = FrameRun { set: "yard-light-night", ..YAR
 const YARD_LIGHT_LAMP_FLOORS: &[(&str, u64)] = &[("strips-carried", 2_000), ("ground-pairs", 45_000)];
 // A player with a glowstick stands before a wall, where the ground shuts the voxels before a strip of its foot.
 pub const YARD_LIGHT_LAMP: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
     set: "yard-light-lamp",
     seats: &[IDLE],
     check: Some(Check { needs: &["carried", "actors"], floors: YARD_LIGHT_LAMP_FLOORS, darken: None }),
@@ -427,6 +450,7 @@ pub const YARD_LIGHT_LAMP: FrameRun = FrameRun {
 const TUNNEL_LAMP_FLOORS: &[(&str, u64)] = &[("leans-carried", 6_000), ("ground-pairs", 200_000)];
 // A player with a glowstick stands before a wall of a road's tunnel, natural ground that leans out in part.
 pub const TUNNEL_LAMP: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
     set: "tunnel-lamp",
     seats: &[IDLE],
     check: Some(Check { needs: &["carried", "actors"], floors: TUNNEL_LAMP_FLOORS, darken: None }),
@@ -757,6 +781,7 @@ const PICTURE: frame_gates::GpuBudget = frame_gates::GpuBudget {
 /// outgrows the refresh would be held to it, which would hide how far past it the crowd is, so the
 /// run does not wait for the refresh.
 pub const CROWD: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
     set: "trial-actors",
     length: Length::Window,
     sync: Sync::Unsynced,
@@ -910,6 +935,7 @@ pub const BORDER_WALK: FrameRun = FrameRun {
 /// A horde that hunts a player who runs to and fro before it, for a minute (`trial-chase.content.ts`), seen from the
 /// player's eyes: its face is to the horde on each way back. Given ticks and a set, on that set for so long.
 pub const CHASE: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
     set: "trial-chase",
     length: Length::Ticks(1_800),
     sync: Sync::Unsynced,
@@ -940,12 +966,19 @@ pub const JOIN_QUIT: FrameRun = FrameRun {
 /// The eight players' frame seen from the one viewpoint that frames all eight dolls. It does not
 /// judge the join, as frame-unsynced does: the windowed client joins as the seven seats load the same
 /// world on the same machine, so its join measures their load as much as its own.
-pub const FRAME_PLAYERS: FrameRun =
-    FrameRun { set: "frame-players", length: STANDING, sync: Sync::Unsynced, seats: PLAYERS_SEATS, ..BASE };
+pub const FRAME_PLAYERS: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
+    set: "frame-players",
+    length: STANDING,
+    sync: Sync::Unsynced,
+    seats: PLAYERS_SEATS,
+    ..BASE
+};
 
 /// The eight players' world seen from the eyes of the one looking down at the roof it builds at, its
 /// own striking arm in view, so that the frame holds the own body's fill.
 pub const FRAME_EYES: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
     set: "frame-eyes",
     length: STANDING,
     sync: Sync::Unsynced,
@@ -960,6 +993,7 @@ pub const FRAME_EYES: FrameRun = FrameRun {
 /// in `pump`. It is a measurement of the prediction's cost with no budget of its own, which no
 /// scenario holds: the walk gate rejects a run whose player did not walk.
 pub const FRAME_WALK: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
     set: "frame-eyes",
     length: STANDING,
     sync: Sync::Unsynced,
@@ -976,6 +1010,7 @@ pub const FRAME_WALK: FrameRun = FrameRun {
 /// and `builds predicted:` counts cover the settled window alone. `ui-script` runs at load before the
 /// settle, so the judge does not want it; the mesh and worker jobs still have work in the window.
 pub const FRAME_BUILD: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
     set: "frame-eyes",
     length: STANDING,
     sync: Sync::Unsynced,
@@ -991,8 +1026,15 @@ pub const FRAME_BUILD: FrameRun = FrameRun {
 
 /// Glow's midnight viewpoints watch one player with the spawn kit's glowstick, while the windowed
 /// client takes the flashlight but waits on the refresh as play does.
-pub const FRAME_BEAM_NIGHT: FrameRun =
-    FrameRun { set: "glow", length: STANDING, seats: &[IDLE], client_args: HAND_1, beam_exposure: true, ..BASE };
+pub const FRAME_BEAM_NIGHT: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
+    set: "glow",
+    length: STANDING,
+    seats: &[IDLE],
+    client_args: HAND_1,
+    beam_exposure: true,
+    ..BASE
+};
 
 // The beam runs are `FRAME_EYES` on the frame-eyes set, in which the windowed client wields the kit's
 // flashlight, its beam over the roof it builds at beside the seven's glowsticks, or the glowstick as
@@ -1001,6 +1043,7 @@ pub const FRAME_BEAM_NIGHT: FrameRun =
 // flashlights too, the most beams a set carries, and `beams-coarse` that over terrain coarse from 8 m
 // out, so that the seven's beams, watched, reach coarse faces.
 pub const FRAME_BEAM: FrameRun = FrameRun {
+    pictured: Pictured::Actors,
     set: "frame-eyes",
     length: STANDING,
     sync: Sync::Unsynced,
@@ -1497,6 +1540,12 @@ fn run_supervised(entry: runs::Run, def: &FrameRun, visit: &Visit, out: &mut dyn
 
     let judge = |shot: &Shot, out: &mut dyn Write| -> Done {
         let mode = visit.length.mode();
+        let viewpoints = match def.shots {
+            Shots::Viewpoints => {
+                window::viewpoint_names(&layout.content_dir(&visit.set).map_err(Exit::fail)?).map_err(Exit::fail)?
+            }
+            Shots::Eyes => Vec::new(),
+        };
         let options = JudgeOptions {
             name,
             stamp: &stamp,
@@ -1507,6 +1556,8 @@ fn run_supervised(entry: runs::Run, def: &FrameRun, visit: &Visit, out: &mut dyn
             sync: def.sync,
             render_path: &shot.render_path,
             eyes: def.shots == Shots::Eyes,
+            pictured: def.pictured,
+            viewpoints: &viewpoints,
             check: def.check.is_some(),
             check_needs: def.check.map_or(&[], |c| c.needs),
             check_floors: def.check.map_or(&[], |c| c.floors),
@@ -1582,6 +1633,14 @@ mod tests {
                 length: Length::Ticks(ticks),
                 sync: Sync::Synced,
                 shots: Shots::Viewpoints,
+                pictured: if matches!(name, "doll-grounded" | "pitch" | "walkers" | "action" | "darkened-actors")
+                    || matches!(name, "yard-light-lamp" | "tunnel-lamp")
+                    || name.starts_with("glow") && name != "glow-cave-day"
+                {
+                    Pictured::Actors
+                } else {
+                    Pictured::Terrain
+                },
                 seats,
                 server_args: &[],
                 client_args,
@@ -2615,6 +2674,8 @@ mod tests {
             sync: Sync::Synced,
             render_path: "",
             eyes: false,
+            pictured: Pictured::Terrain,
+            viewpoints: &[],
             check: true,
             check_needs: &[],
             check_floors: &[],
@@ -2634,7 +2695,7 @@ mod tests {
             "fails, a pixel drawn darker than the sim",
         ] {
             let log = valid_darkened_log(&format!(
-                "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
+                "shot: viewpoint a, 10 runs of 64 quads drawn, 1 actors submitted, session held\n\
                  check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, 3 darker-actors, 1 bad-records, worst -0.2: {verdict}\n",
             ));
             let mut out = Vec::new();
@@ -2655,7 +2716,7 @@ mod tests {
         let refresh = |_: &str| Some("60".to_owned());
         let mapped = |darken: &str, needs: &[&str], counts: &str| {
             let log = valid_darkened_log(&format!(
-                "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
+                "shot: viewpoint a, 10 runs of 64 quads drawn, 1 actors submitted, session held\n\
                  check: viewpoint a, 100 samples, 100 judged, {counts}, worst 2.0: \
                  fails, a pixel drawn darker than the sim\n",
             ));
@@ -2710,7 +2771,7 @@ mod tests {
 
         // Status 1 with 0 darker fails.
         let zero_darker = valid_darkened_log(
-            "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
+            "shot: viewpoint a, 10 runs of 64 quads drawn, 1 actors submitted, session held\n\
              check: viewpoint a, 100 samples, 100 judged, 0 skipped, 0 darker, 0 bad-records, worst 0.0\n",
         );
         let mut out = Vec::new();
@@ -2722,7 +2783,7 @@ mod tests {
 
         // Status 1 with 3 darker, 3 darker-actors, 0 bad-records, gates passing, visit-result OK, cause Client -> Ok.
         let good = valid_darkened_log(
-            "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
+            "shot: viewpoint a, 10 runs of 64 quads drawn, 1 actors submitted, session held\n\
              check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, 3 darker-actors, 0 bad-records, worst -0.2: fails, a pixel drawn darker than the sim\n",
         );
         let mut out = Vec::new();
@@ -2735,8 +2796,8 @@ mod tests {
 
         // Second viewpoint failing for another reason -> fails.
         let other_reason = valid_darkened_log(
-            "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
-             shot: viewpoint b, 10 runs of 64 quads drawn, session held\n\
+            "shot: viewpoint a, 10 runs of 64 quads drawn, 1 actors submitted, session held\n\
+             shot: viewpoint b, 10 runs of 64 quads drawn, 1 actors submitted, session held\n\
              check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, 3 darker-actors, 0 bad-records, worst -0.2: fails, a pixel drawn darker than the sim\n\
              check: viewpoint b, 100 samples, 0 judged, 100 skipped, 0 darker, 0 bad-records, worst 0.0: fails, no pixel judged\n",
         );
@@ -2757,8 +2818,8 @@ mod tests {
 
         // Second viewpoint Unjudged (fails check_light in gates) -> fails.
         let unjudged = valid_darkened_log(
-            "shot: viewpoint a, 10 runs of 64 quads drawn, session held\n\
-             shot: viewpoint b, 10 runs of 64 quads drawn, session held\n\
+            "shot: viewpoint a, 10 runs of 64 quads drawn, 1 actors submitted, session held\n\
+             shot: viewpoint b, 10 runs of 64 quads drawn, 1 actors submitted, session held\n\
              check: viewpoint a, 100 samples, 100 judged, 0 skipped, 3 darker, 3 darker-actors, worst -0.2: fails, a pixel drawn darker than the sim\n\
              check: viewpoint b never settled in 120 frames\n",
         );

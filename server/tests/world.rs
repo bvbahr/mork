@@ -4699,7 +4699,7 @@ mod mesh_job {
         let centres: Vec<ChunkPos> = (-REACH..=REACH)
             .flat_map(|x| (-REACH..=REACH).map(move |z| (x, z)))
             .flat_map(|(x, z)| {
-                let surface = surface_height(SEED, (x << SHIFT) + middle, (z << SHIFT) + middle) >> SHIFT;
+                let surface = surface_height(&worldgen, SEED, (x << SHIFT) + middle, (z << SHIFT) + middle) >> SHIFT;
                 (surface - BELOW..=surface + ABOVE).map(move |y| ChunkPos::new(x, y, z))
             })
             .collect();
@@ -5299,7 +5299,7 @@ mod cone_query {
         let mut generator = Generator::new();
         let mut scratch = air();
         // The eye stands in the air a voxel and a half above the surface at the origin.
-        let eye_voxel = VoxelPos::new(0, surface_height(SEED, 0, 0) + 2, 0);
+        let eye_voxel = VoxelPos::new(0, surface_height(&worldgen, SEED, 0, 0) + 2, 0);
         let first = beam_box_origin(eye_voxel).chunk();
         let mut tops: Vec<ColumnTops> = Vec::with_capacity(BEAM_BOX_COLUMNS);
         for dz in 0..BEAM_BOX_CHUNKS_A_SIDE as i32 {

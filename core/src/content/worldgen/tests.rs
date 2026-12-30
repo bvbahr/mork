@@ -4,7 +4,7 @@ use super::*;
 use crate::content::Content;
 use crate::content::tests_support::base_shared;
 use crate::world::map::Layers;
-use crate::world::worldgen::{MORK_MAX_WALLS, MorkWorldgen};
+use crate::world::worldgen::{MORK_MAX_WALLS, MorkSteppedGround, MorkWorldgen};
 
 #[test]
 fn every_role_names_a_block_and_every_shape_is_bounded() {
@@ -54,6 +54,18 @@ fn every_role_names_a_block_and_every_shape_is_bounded() {
     let faceted_with_map = WorldgenContent { faceted: true, ..base.clone() };
     assert_eq!(faceted_with_map.validate(), Ok(()));
     assert!(faceted_with_map.resolve(blocks).expect("resolves").is_faceted());
+    let floor = MorkSteppedGround { reach: 16, tile: 8, ..MorkSteppedGround::default() };
+    // The same refusal of a resolved worldgen, patched into the state that the content's check keeps out.
+    let patched = MorkWorldgen { stepped: floor, ..faceted_with_map.resolve(blocks).expect("resolves") };
+    assert_eq!(
+        patched.validate_against_blocks(&blocks.table()),
+        Err("faceted is set with stepped, whose floor only the noise ground is laid over".to_owned())
+    );
+    assert_eq!(WorldgenContent { stepped: floor, ..base.clone() }.validate(), Ok(()));
+    assert_eq!(
+        WorldgenContent { stepped: floor, ..faceted_with_map.clone() }.validate(),
+        Err("faceted is set with stepped, whose floor only the noise ground is laid over".to_owned())
+    );
     assert_eq!(
         MorkWorldgen { faceted: 2, ..resolved }.validate_against_blocks(&blocks.table()),
         Err("faceted 2 is outside 0..=1".to_owned())

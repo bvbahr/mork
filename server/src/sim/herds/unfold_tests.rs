@@ -1448,7 +1448,7 @@ fn assert_way_and_circle_walkable(what: &str, shared: &SharedContent, config: &S
             );
         }
         // Any generated overhang or solid voxel above `h` lies at or below `surface + overhang`.
-        let ceiling = surface_height(seed, vx, vz) + overhang;
+        let ceiling = surface_height(&worldgen, seed, vx, vz) + overhang;
         for y in (h + 1)..=ceiling.max(h + 4) {
             assert!(
                 !blocks.solid(reader.block(VoxelPos::new(vx, y, vz))),

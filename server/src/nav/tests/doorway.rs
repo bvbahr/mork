@@ -82,8 +82,8 @@ fn from_outside(terrain: &Terrain, building: &Building, class: BodyClass) -> Opt
 #[test]
 #[ignore = "a search, run by hand: nav::tests::doorway -- --ignored --nocapture"]
 fn search_a_door_the_graph_walks_through() {
-    let folder = mork_test_support::content::compiled("demo-zombie");
-    let shared = SharedContent::load(&folder).expect("the demo set loads");
+    let folder = mork_test_support::content::compiled("test-doorway");
+    let shared = SharedContent::load(&folder).expect("the set loads");
     let table = shared.table();
     let worldgen = shared.worldgen();
     let zombie = super::zombie_class();
@@ -95,7 +95,12 @@ fn search_a_door_the_graph_walks_through() {
             let mid_x = i32::midpoint(building.min_x, building.max_x);
             // The ground at the door within a step of the sill: cheap, before a graph is built.
             let level = (1..=3).all(|d| {
-                (building.base - 1..=building.base + 1).contains(&surface_height(seed, mid_x, building.min_z - d))
+                (building.base - 1..=building.base + 1).contains(&surface_height(
+                    &worldgen,
+                    seed,
+                    mid_x,
+                    building.min_z - d,
+                ))
             });
             if !level {
                 continue;

@@ -1034,7 +1034,7 @@ pub fn stand(
 mod tests {
     use super::*;
     use crate::content::MorkClimbing;
-    use crate::content::tests_support::{base_blocks, base_habitus, base_shared};
+    use crate::content::tests_support::{base_habitus, base_shared, test_shared};
     use crate::world::block::{MORK_SHAPE_LADDER_FIRST, MorkBlockTable};
     use crate::world::coords::VoxelPos;
     use crate::world::hash::{OFFSET_BASIS, fnv1a_step};
@@ -1927,7 +1927,7 @@ mod tests {
         assert_eq!(stepping(MorkMovementMode::FlyThrough), MorkMovementMode::FlyThrough);
     }
 
-    /// The base set's generated world in the columns of one building, and ground flat at the level
+    /// The test set's generated world in the columns of one building, and ground flat at the level
     /// of its floor around it, so that a walk meets the building and not the terrain beside it.
     struct OnFlatGround {
         table: MorkBlockTable,
@@ -1957,7 +1957,7 @@ mod tests {
     fn walked_through_the_door(worldgen: MorkWorldgen) -> f32 {
         let seed = 5;
         let building = plot_building(&worldgen, seed, 0, 0).expect("plot 0 0 has a building with seed 5");
-        let ground = OnFlatGround { table: base_blocks(), worldgen, seed, building };
+        let ground = OnFlatGround { table: test_shared().table(), worldgen, seed, building };
         // The door is the voxel either side of the middle of the wall facing -z.
         let metres = |voxels: i32| f64::from(voxels) * f64::from(VOXEL_METRES);
         let start = [
@@ -1976,7 +1976,7 @@ mod tests {
 
     #[test]
     fn the_player_walks_through_a_generated_door() {
-        let worldgen = base_shared().worldgen();
+        let worldgen = test_shared().worldgen();
         let player = base_habitus();
         assert!(player.height > 3.0 * VOXEL_METRES, "the player is taller than a door of 3 voxels");
         let past = walked_through_the_door(worldgen);

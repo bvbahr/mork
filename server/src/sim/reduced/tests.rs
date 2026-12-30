@@ -108,7 +108,7 @@ fn the_tier_reads_a_chunk_the_same_held_edited_and_generated() {
     let (x, z) = (arena.centre.0 + 200, arena.centre.1);
     let worldgen = arena.shared.options.worldgen;
     let seed = arena.shared.options.content.world.terrain_seed;
-    let low = VoxelPos::new(x, mork_core::world::worldgen::surface_height(seed, x, z) - 2, z);
+    let low = VoxelPos::new(x, mork_core::world::worldgen::surface_height(&worldgen, seed, x, z) - 2, z);
     let chunk = low.chunk();
     let cells: Vec<VoxelPos> =
         (0..4).flat_map(|up| (0..4).map(move |along| VoxelPos::new(x + along, low.y + up, z))).collect();
@@ -483,7 +483,7 @@ fn ticks_of_falls_far_from_every_player_allocate_nothing() {
     let far = in_the_air(&mut arena, HUNTER, [500.0, 0.0, 0.0], [0.0; 3]);
     let [x, _, z] = state(&arena, far).position.voxel();
     let seed = arena.shared.options.content.world.terrain_seed;
-    let ground = mork_core::world::worldgen::surface_height(seed, x, z);
+    let ground = mork_core::world::worldgen::surface_height(&arena.shared.options.worldgen, seed, x, z);
     let position = &mut arena.sim.actors.get_mut(far).expect("mob").state.position;
     #[allow(clippy::cast_precision_loss)] // voxels within the world
     let up = (ground + 40 - position.voxel()[1]) as f32 * VOXEL_METRES;
