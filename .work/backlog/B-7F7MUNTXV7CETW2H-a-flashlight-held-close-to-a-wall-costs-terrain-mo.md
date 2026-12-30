@@ -32,3 +32,5 @@ friend's light from 11 m behind the camera, not one's own. Three views stay over
   the beam: 0x8000 is added to the yaw given to `Beam::new`, on the client in `core/src/replica/lights.rs` and on the
   server in `server/src/sim.rs`. Look at the picture before trusting the time.
 - L-PHS43FAQOWGSQ7D2, L-VCKWO74LT757ZCNY and L-2FLNQGNOOXHDRXEO tell what has failed and what registers cost.
+- 2026-12-30: the two views left are asked of the owner on the shelf's sheet drive-calls/2026-12-30-vehicles-and-light.ask.json,
+  question two-more-lights. If the answer is yes, the whole frame is measured in both views first.
