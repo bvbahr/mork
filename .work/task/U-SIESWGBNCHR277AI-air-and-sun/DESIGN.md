@@ -123,7 +123,7 @@ Halfway's air is 5 m, 200 m, 1.2. For all: lower sky light at night F, contrast 
 | Shade on figures and trees | their own | about 0: from pixels to corners |
 | Haze on trees; on figures | their own | 0.1 to 0.2 in the wood; 0.2 to 0.4 in a horde at arm's length |
 
-**The mark: at most 0.7 ms more for terrain and sky together, in every view.** It is an aim: the town's earlier place would go over 7. The horde at arm's length is over its 4 ms already (B-P7NVUMM65PAO6QLC), so there the light may add nothing to figures. If haze does, it is worked out by the figure and not by the pixel.
+**The mark: at most 0.7 ms more for terrain and sky together, in every view.** It is an aim: the town's earlier place would go over 7. The lit horde at arm's length takes 3.09 of its 4 ms with the new zombie (2026-12-30), and the actual model wants some of the 0.9 that is left. So the light adds as little to figures as it can, and haze on them is worked out by the figure and not by the pixel.
 
 **Dropped first,** if the mark or a limit is missed: the clouds' second layer; the glow in the haze, short of that last stretch; for the window's part, saturation and tint. Anything more goes only on the owner's word.
 

@@ -39,20 +39,14 @@ Out:
   - Everyone sees the damage that zombies and other players do to a plant, not only their own blows.
 
 ## Next
-Piece 1 of `DESIGN-obstacles.md` stands on this branch and can be played: `mise run play-new-ground --fresh wood`, or `--fresh crags`. Trees and boulders stop players and zombies, near and far, are struck and felled by both, and stay felled. A struck tree breaks open on the side the blows come from, a struck rock cracks, a thin pale line marks the one aimed at, and everyone near sees everyone's blows (`PLAN-damage-look.md`).
+Piece 1 of `DESIGN-obstacles.md` is on main with the new ground (d8aeb9d69, 2026-12-30). Trees and boulders stop players and zombies, near and far, are struck and felled by both, and stay felled. A struck tree breaks open on the side the blows come from, a struck rock cracks, a thin pale line marks the one aimed at, and everyone near sees everyone's blows (D-W534LTJ5CJ2BDDWG). The owner on the damage marks as built, 2026-12-30: "yes, the marks are okay".
 
-1. The fix round after the owner's walk is built, all six findings of the code review of the damage look are repaired (`gpc21:/opt/coding/share/mork/damage-marks/built/code-review.md`), and so are the four small things the check of those repairs left. What is left of it: the owner's word on the pictures (`gpc21:/opt/coding/share/mork/damage-marks/built/pictures.md`).
-2. Hordes come out on this ground (`task/hordes-on-facets`, in `task/building-plans` since e152b428e). One more test is wanted here: a horde over a wood, no member overlapping a plant.
-3. `task/building-plans` has this branch at aedafa6b6: trees, houses and hordes stand in one world there, and work on trees goes on from it.
-4. The list below, then piece 2 of `DESIGN-obstacles.md`, before main.
+What is left: overarching review 101 reads this code, and its findings on trees and rocks are mended here. Then each point of the list below goes to the backlog or is dropped, the Harvest is settled, and the task closes.
 
-## Before main
-- P7: the light check takes plants for actors, so a broken flashlight shader on trees slips through.
-- Siege on facets with trees near timed on the reference machine (needs a set of its own and `MORK_WORLD_ALONE` passed on by `scripts/deploy.sh`).
+## Left after main
 - Flashlight on trees costs 1.6 ms (2.55 ms vs 0.97 ms day), worked out for every pixel; first try what the actors do, one walk from the lamp to each part.
 - A pine's far form is much darker than its near one, so every tree changes colour at 26 m, not only a struck one. To be settled with the landscape's colours (U-H34GKYZNO6ATJNU3).
 - The line about the plant aimed at stops some 10 cm above the ground. It is the plant drawn again 0.30 m behind itself, which at the foot is under the ground. Pushing the corners less there moved its end by a pixel or two; a push for each pixel would follow the ground, but gives up rejecting hidden pixels early for eight lit copies of the plant.
-- A tree or rock beside a standing lamp is drawn without the lamp's light, darker than the sim, against D-DN5S2O3ILYK6OQWP. To be mended before the new trees go to main (B-NAHSDQL2HVUIB2QZ).
 - A held break button lives on over a player put elsewhere by the server. Nothing does that to a living player yet; whoever adds a respawn or a teleport lets go of the button there.
 
 ## Evidence

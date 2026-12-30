@@ -35,6 +35,8 @@ Out:
   - A tall block's roof stays breakable, with the ladder and wooden deck as built (DESIGN.md, section 9, is settled).
 
 ## Next
+**All of this is on main** (d8aeb9d69, 2026-12-30), squashed with the new ground, so `task/building-plans` shares no history with it: new work starts from main. The five plans' houses stand there as they were, without the new roof and trim; the finished house goes to main with the new light (D-T6FSI57Y5MLYEZMS). Where the points below say "before main", they mean that second merge, unless `gpc21:/opt/coding/share/mork/new-ground/before-main.md` has them as done.
+
 **The tests of meshes, ground and cone are cheaper** (2026-12-29, task/mesh-test-time at 066e77e8c, 3,630 tests on its gate): about 24 test-seconds less on deb19 with every case and bound kept. Its shipped code gives the same results in fewer steps (`ground.rs`, `depth.rs`, `derive.rs`, `light.rs`, `cone.rs`, `shapes.rs`) and is for the overarching review to read. Three faults in how ground is lit turn no test red, before or after; they are in the backlog.
 
 **The window's pass is held to 2.5 ms** (2026-12-29, task/window-limit; the owner's `two-and-a-half`, D-CBCY4M2MH23FPM7A): `town-street-walk-1080` draws the town's street in a 1920x1080 window over a 1280x720 world and took 2.05 ms on the reference machine, whose desktop leaves 1029 of the lines; with all of them it was 2.14. Runs in a small window are held to the same limit and say what they took beside 1.5 ms, which fails nothing.
