@@ -53,6 +53,8 @@ void budget_checks(void);
 void sky_checks(void);
 /* The light's trial: its words, and its shade over every minute, state and direction (daylight_test.c). */
 void daylight_checks(void);
+/* The trial's sky: no jump over a day, its hours' colours, and its clouds' lattice (dome_test.c). */
+void dome_checks(void);
 /* The mark on the block aimed at: its place, its side, its look, and when there is none (block_mark_test.c). */
 void block_mark_checks(void);
 /* A lost context and a GPU out of memory, as GL reports them (gpu_errors_test.c). */

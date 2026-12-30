@@ -165,6 +165,9 @@ static void word_checks(void)
     check(daylight_parse(&look, "shade,cold") && look.shade && look.state == DAYLIGHT_COLD && !look.proof,
           "the words name a part and a state");
     check(!daylight_parse(&look, "shade,colder"), "an unknown word is refused");
+    check(daylight_parse(&look, "sky,cold") && look.sky && !look.clouds && !look.shade && daylight_defines(&look)[0] == '\0',
+          "the sky goes without the shade, and puts nothing into the world's own stages");
+    check(!daylight_parse(&look, "shade,clouds"), "clouds are refused without the sky they lie on");
     check(!daylight_parse(&look, "half-sun"), "a fault in the shade is refused without the shade");
     check(daylight_parse(&look, "shade") && look.state == DAYLIGHT_WARM, "the shade alone is warm");
     static char source[16384];

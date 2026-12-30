@@ -24,7 +24,7 @@ use mork_heap::HeapCounts;
 /// How many timing codes there are: a client reads every timing by asking for codes 0 up to it.
 /// Named as a literal because the header takes constants as literals; `MorkTiming::ALL`'s type
 /// holds it to the list.
-pub const MORK_TIMINGS: usize = 27;
+pub const MORK_TIMINGS: usize = 28;
 
 /// What the GPU's timings count by, as a report names it: the GPU's own timer queries.
 const GPU_TIMER: &str = "gpu timer";
@@ -123,6 +123,8 @@ pub enum MorkTiming {
     /// The GPU's time on the frame's window, from timer queries: the UI's upload, the world's picture drawn
     /// into the window, and the UI over it.
     GpuWindow = 26,
+    /// The GPU's time on the sky the light's trial draws, from timer queries: part of `GpuTerrain`.
+    GpuSky = 27,
 }
 
 impl MorkTiming {
@@ -155,6 +157,7 @@ impl MorkTiming {
         Self::GpuPlants,
         Self::GpuLand,
         Self::GpuWindow,
+        Self::GpuSky,
     ];
 
     /// The timing a code from C names; `None` for a code that names none.
@@ -192,6 +195,7 @@ impl MorkTiming {
             Self::GpuPlants => "gpu-plants",
             Self::GpuLand => "gpu-land",
             Self::GpuWindow => "gpu-window",
+            Self::GpuSky => "gpu-sky",
         }
     }
 
@@ -223,7 +227,8 @@ impl MorkTiming {
             | Self::GpuTerrain
             | Self::GpuPlants
             | Self::GpuLand
-            | Self::GpuWindow => GPU_TIMER,
+            | Self::GpuWindow
+            | Self::GpuSky => GPU_TIMER,
         }
     }
 }
@@ -608,6 +613,7 @@ pub struct Timings {
     gpu_plants: Histogram,
     gpu_land: Histogram,
     gpu_window: Histogram,
+    gpu_sky: Histogram,
     terrain_upload: Histogram,
     terrain_pages: Histogram,
     terrain_cull: Histogram,
@@ -752,6 +758,7 @@ impl Timings {
             MorkTiming::GpuPlants => &self.gpu_plants,
             MorkTiming::GpuLand => &self.gpu_land,
             MorkTiming::GpuWindow => &self.gpu_window,
+            MorkTiming::GpuSky => &self.gpu_sky,
             MorkTiming::TerrainUpload => &self.terrain_upload,
             MorkTiming::TerrainPages => &self.terrain_pages,
             MorkTiming::TerrainCull => &self.terrain_cull,
@@ -822,6 +829,7 @@ impl Timings {
             MorkTiming::GpuPlants => Place::Own(&self.gpu_plants),
             MorkTiming::GpuLand => Place::Own(&self.gpu_land),
             MorkTiming::GpuWindow => Place::Own(&self.gpu_window),
+            MorkTiming::GpuSky => Place::Own(&self.gpu_sky),
             MorkTiming::TerrainUpload => Place::Own(&self.terrain_upload),
             MorkTiming::TerrainPages => Place::Own(&self.terrain_pages),
             MorkTiming::TerrainCull => Place::Own(&self.terrain_cull),

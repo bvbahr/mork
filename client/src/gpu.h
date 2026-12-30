@@ -43,6 +43,8 @@ typedef enum {
     GPU_SPAN_UPLOAD,
     GPU_SPAN_ACTORS,
     GPU_SPAN_TERRAIN,
+    /* The sky the light's trial draws (dome_render.h), inside the terrain's: part of it, and none without that sky. */
+    GPU_SPAN_SKY,
     GPU_SPAN_PLANTS,
     /* What stands in the world and doesn't move: the plants' span and the terrain's, and whatever is
        drawn between them. Its p99 is a figure of its own, which theirs don't add up to. */

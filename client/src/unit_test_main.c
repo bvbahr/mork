@@ -29,6 +29,7 @@ int main(void)
     budget_checks();
     sky_checks();
     daylight_checks();
+    dome_checks();
     block_mark_checks();
     gpu_errors_checks();
     visit_checks();

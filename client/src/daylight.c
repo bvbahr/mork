@@ -118,6 +118,19 @@ constexpr float SUN_BEARING = 162.0f;
 constexpr float SUN_NOON = 12.5f;
 constexpr float SUN_TURN = 15.0f;
 
+DaylightSun daylight_sun(uint32_t ms_of_day)
+{
+    float height = daylight_sun_height(ms_of_day);
+    float bearing = (SUN_BEARING + SUN_TURN * ((float)ms_of_day / MS_AN_HOUR - SUN_NOON)) * DEGREES;
+    return (DaylightSun){
+        .toward = { cosf(height * DEGREES) * cosf(bearing), sinf(height * DEGREES),
+                    cosf(height * DEGREES) * sinf(bearing) },
+        .height = height,
+        .day = between(0.0f, 1.0f, (height - SUN_NIGHT) / (SUN_LOW - SUN_NIGHT)),
+        .high = between(0.0f, 1.0f, (height - SUN_LOW) / (SUN_HIGH - SUN_LOW)),
+    };
+}
+
 void shade_of(const ShadeUniforms *shade, const float n[static 3], float out[static 4])
 {
     float up = 0.5f + 0.5f * n[1], facing = 0.0f, shut = 0.0f;
@@ -160,24 +173,20 @@ ShadeUniforms daylight_shade(const DaylightLook *look, uint32_t ms_of_day, const
                              uint32_t max_light)
 {
     DaylightTable table = table_of(look->state);
-    float height = daylight_sun_height(ms_of_day);
-    float day = (height - SUN_NIGHT) / (SUN_LOW - SUN_NIGHT), high = (height - SUN_LOW) / (SUN_HIGH - SUN_LOW);
-    float strength = fminf(fabsf(height) / SUN_WHOLE, 1.0f) * (look->half_sun ? 0.5f : 1.0f);
-    bool sun = height > 0.0f;
-    float bearing = (SUN_BEARING + SUN_TURN * ((float)ms_of_day / MS_AN_HOUR - SUN_NOON)) * DEGREES;
-    /* The moon stands opposite the sun. */
-    float way = sun ? 1.0f : -1.0f;
+    DaylightSun at = daylight_sun(ms_of_day);
+    float strength = fminf(fabsf(at.height) / SUN_WHOLE, 1.0f) * (look->half_sun ? 0.5f : 1.0f);
+    bool sun = at.height > 0.0f;
     ShadeUniforms shade = {};
     ShadeUniforms *to = &shade;
-    to->toward[0] = way * cosf(height * DEGREES) * cosf(bearing);
-    to->toward[1] = way * sinf(height * DEGREES);
-    to->toward[2] = way * cosf(height * DEGREES) * sinf(bearing);
+    for (size_t axis = 0; axis < 3; axis++) {
+        to->toward[axis] = sun ? at.toward[axis] : -at.toward[axis];
+    }
     to->toward[3] = 2.0f / (float)max_light;
     for (size_t channel = 0; channel < 3; channel++) {
-        to->upper[channel] = between(table.upper_night[channel], table.upper_day[channel], day);
-        to->lower[channel] = between(table.lower_night[channel], table.lower_day[channel], day);
+        to->upper[channel] = between(table.upper_night[channel], table.upper_day[channel], at.day);
+        to->lower[channel] = between(table.lower_night[channel], table.lower_day[channel], at.day);
         to->beam[channel] =
-            strength * (sun ? between(table.sun_low[channel], table.sun_high[channel], high) : table.moon[channel]);
+            strength * (sun ? between(table.sun_low[channel], table.sun_high[channel], at.high) : table.moon[channel]);
     }
     memcpy(to->sides, sides, 6 * sizeof *sides);
     constexpr float SLANT = 0.70710678118654752f;
@@ -204,6 +213,8 @@ bool daylight_parse(DaylightLook *out, const char *words)
         bool *flag;
     } flags[] = {
         { "shade", &out->shade },
+        { "sky", &out->sky },
+        { "clouds", &out->clouds },
         { "proof", &out->proof },
         { "low-shade", &out->low_shade },
         { "half-sun", &out->half_sun },
@@ -240,6 +251,10 @@ bool daylight_parse(DaylightLook *out, const char *words)
     }
     if (!out->shade && (out->proof || out->low_shade || out->half_sun || out->sun_indoors)) {
         fprintf(stderr, "MORK_LIGHT asks for a proof of the shade without 'shade'\n");
+        return false;
+    }
+    if (out->clouds && !out->sky) {
+        fprintf(stderr, "MORK_LIGHT asks for 'clouds' without 'sky'\n");
         return false;
     }
     return true;

@@ -14,7 +14,9 @@
 
    The part `shade` shades a surface by the way it faces the sky and the sun or the moon, in place of content's one share
    for each side. Shade is a factor to a surface's own colour and never to its light: the light check judges the light
-   alone, and the floor below keeps the shade itself from hiding what the sim lights. */
+   alone, and the floor below keeps the shade itself from hiding what the sim lights.
+
+   The part `sky` draws a sky that goes with the sun in place of content's one colour, and `clouds` its clouds (dome.h). */
 
 /* How the day looks: DESIGN.md's three, and the study's own light, which goes below the floor and over the ceiling and
    is there to be compared with. */
@@ -28,6 +30,9 @@ typedef enum DaylightState {
 
 typedef struct DaylightLook {
     bool shade;
+    bool sky;
+    /* Over the sky, and only with it. */
+    bool clouds;
     DaylightState state;
     /* In a check run, the shade and the direction it is of in place of the light and the surface (`SHADE_PROOF`). */
     bool proof;
@@ -77,6 +82,19 @@ constexpr int SHADE_SLANTS = 6;
    at most `max_light`. */
 ShadeUniforms daylight_shade(const DaylightLook *look, uint32_t ms_of_day, const float sides[static 6],
                              uint32_t max_light);
+
+/* The sun at a time of day, by which every part of the trial goes. */
+typedef struct DaylightSun {
+    /* The way toward it, of length 1, over the horizon or under it; the moon stands opposite. */
+    float toward[3];
+    /* Its height in degrees over the horizon. */
+    float height;
+    /* How much of the day's look there is and not the night's, from 0 to 1; and how much of the high sun's and not the
+       low one's. */
+    float day;
+    float high;
+} DaylightSun;
+DaylightSun daylight_sun(uint32_t ms_of_day);
 
 /* The sun's height at `ms_of_day`, in degrees over the horizon. */
 float daylight_sun_height(uint32_t ms_of_day);

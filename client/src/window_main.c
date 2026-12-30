@@ -28,6 +28,7 @@
 #include "daylight.h"
 #include "dig.h"
 #include "display.h"
+#include "dome_render.h"
 #include "figures.h"
 #include "gl.h"
 #include "gpu.h"
@@ -115,6 +116,8 @@ static struct {
     CarriedLights carried;
     BeamLights beams;
     BlockMarkRenderer block_mark;
+    /* Made only where the light's trial has a sky. */
+    DomeRenderer dome;
     PlantsRenderer plants;
     BeamExposure exposure;
     BeamCounts drawn_beams;
@@ -238,6 +241,7 @@ static bool open_world(void)
         && terrain_init(&app.terrain, view, app.host.content, &app.ui.look.cracks,
                         check_shading(CHECK_DARKEN_TERRAIN))
         && carried_init(&app.carried) && beams_init(&app.beams) && block_mark_init(&app.block_mark)
+        && (!app.light.sky || dome_init(&app.dome, app.light.clouds, checked))
         && plants_render_init(&app.plants, view, &app.ui.look, check_shading(CHECK_DARKEN_PLANTS),
                               app.host.content != nullptr && app.host.content->worldgen.faceted != 0)
         && (!checked || light_check_init(&app.check.readback, view->render_width * view->render_height));
@@ -882,7 +886,7 @@ static bool upload_world(MorkCore *core)
    often than behind it, so that the depth test hides the terrain behind them before its fragments,
    the dearer ones under a carried light, are shaded; the terrain's depth test keeps the actors in
    front where the two meet, as drawing them last did. The mark on the block aimed at goes last, over
-   the block. */
+   the block. The trial's sky comes right after the terrain, behind all of it. */
 static void draw_world(const MorkView *view, const BeamUniforms *beamed)
 {
     const MorkViewSettings *settings = &app.settings.view;
@@ -906,6 +910,12 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
     terrain_cracked_count(&app.cracked,
                           terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams,
                                        beamed, shade));
+    if (app.light.sky) {
+        gpu_span_begin(GPU_SPAN_SKY);
+        Dome dome = dome_at(app.light.state, view->sky.ms_of_day);
+        dome_draw(&app.dome, &dome, &app.camera, aspect);
+        gpu_span_end(GPU_SPAN_SKY);
+    }
     gpu_span_end(GPU_SPAN_TERRAIN);
     gpu_span_end(GPU_SPAN_LAND);
     BlockMark mark;
@@ -922,6 +932,7 @@ static void report_gpu(MorkCore *core, const GpuTimes *gpu)
         [GPU_SPAN_UPLOAD] = MorkTiming_GpuUpload,
         [GPU_SPAN_ACTORS] = MorkTiming_GpuActors,
         [GPU_SPAN_TERRAIN] = MorkTiming_GpuTerrain,
+        [GPU_SPAN_SKY] = MorkTiming_GpuSky,
         [GPU_SPAN_PLANTS] = MorkTiming_GpuPlants,
         [GPU_SPAN_LAND] = MorkTiming_GpuLand,
         [GPU_SPAN_WINDOW] = MorkTiming_GpuWindow,
