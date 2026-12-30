@@ -8,7 +8,6 @@
 // what a screen can show.
 import { readDump } from './read.mjs';
 
-const APART = 0.003 + 1 / 255;
 const FLOOR = 0.75 ** 2.2;
 
 /** @typedef {[number, number, number]} Colour */
@@ -91,6 +90,10 @@ if (path === undefined) {
 }
 const { width, height: rows, hour, maxLight, sides, light, part } = readDump(path);
 const height = sunHeight(hour);
+// Half a packed step at the darkest shade, and what a screen can show. The study's light goes down to a quarter, in
+// steps of a forty-second.
+const packed = state === 'study' ? (0.25 + 1 / 84) ** (1 / 2.2) - 0.25 ** (1 / 2.2) : 0.003;
+const within = packed + 1 / 255;
 const channels = lightIn(state, height);
 const strength = share(Math.abs(height), 0, 5);
 const [up, round] = [(height * Math.PI) / 180, ((162 + 15 * (hour - 12.5)) * Math.PI) / 180];
@@ -122,7 +125,7 @@ for (let at = 0; at < light.length; at += 4) {
   open += outside === 1 ? 1 : 0;
   shut += outside === 0 ? 1 : 0;
   sum += apart;
-  off += apart > APART ? 1 : 0;
+  off += apart > within ? 1 : 0;
   if (apart > most) {
     [most, mostAt] = [apart, at / 4];
   }
@@ -130,14 +133,14 @@ for (let at = 0; at < light.length; at += 4) {
   const kind = kinds.get(mark) ?? { pixels: 0, off: 0, most: 0 };
   kinds.set(mark, {
     pixels: kind.pixels + 1,
-    off: kind.off + (apart > APART ? 1 : 0),
+    off: kind.off + (apart > within ? 1 : 0),
     most: Math.max(kind.most, apart),
   });
 }
 const where = `(${mostAt % width}, ${rows - 1 - Math.floor(mostAt / width)})`;
 console.log(
   `${state} at ${hour.toFixed(2)}: ${pixels} pixels, ${open} open, ${shut} without sky; ${off} off by more than ` +
-    `${APART.toFixed(4)} on the screen, mean ${(sum / pixels).toFixed(5)}, most ${most.toFixed(4)} at ${where}`,
+    `${within.toFixed(4)} on the screen, mean ${(sum / pixels).toFixed(5)}, most ${most.toFixed(4)} at ${where}`,
 );
 for (const [mark, kind] of [...kinds].sort(([a], [b]) => a - b)) {
   console.log(`  mark ${mark}: ${kind.pixels} pixels, ${kind.off} off, most ${kind.most.toFixed(4)}`);
