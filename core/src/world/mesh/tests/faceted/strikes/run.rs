@@ -134,6 +134,13 @@ fn sunk(judge: &mut Judge<'_>, scene: &Scene, kind: Kind, by: f64, surface: &[V]
     placed.into_iter().find(|&p| solid(judge, scene, p))
 }
 
+/// Whether a run's body begins in the solid, by more than 2 cm.
+pub(super) fn begins_sunk(run: &Run) -> bool {
+    let state = State { at: run.start, turn: run.turn, velocity: [0.0; 3], sleeping: false, swept: false };
+    sunk(&mut Judge::new(&run.scene.ground), &run.scene, run.kind, 0.02, &run.kind.surface(0.02, 0.05), &state)
+        .is_some()
+}
+
 /// Whether a body's middle is well outside the room of its run, where the judge holds no ground.
 fn left_the_scene(run: &Run, at: V) -> bool {
     let [low, high] = run.scene.room;
@@ -201,6 +208,72 @@ pub(super) fn on_the_flat(
         most = [most[0].max(now.velocity[1]), most[1].max(run.speed - dot(now.velocity, run.way))];
     }
     most
+}
+
+/// A strike's worst, whatever the rules say of it: how deep in metres, and for how many ticks over 2 cm on end.
+pub(super) fn worst(run: &Run, double: bool, options: Options) -> [f64; 2] {
+    let mut sim = build(run, double, options, &run.scene.chunks, true);
+    for _ in 0..run.settle * options.substeps {
+        sim.step();
+    }
+    sim.launch(mul(run.way, run.speed));
+    let mut judge = Judge::new(&run.scene.ground);
+    let surface = run.kind.surface(0.005, 0.05);
+    let (mut deepest, mut on_end, mut longest) = (0.0_f64, 0_u32, 0_u32);
+    for _ in 0..45 * options.substeps {
+        sim.step();
+        let now = sim.state();
+        if left_the_scene(run, now.at) {
+            break;
+        }
+        let deep = match sunk(&mut judge, &run.scene, run.kind, 0.005, &surface, &now) {
+            Some(_) => depth(&mut judge, &run.scene, run.kind, &now),
+            None => 0.0,
+        };
+        deepest = deepest.max(deep);
+        on_end = if deep > 0.02 { on_end + 1 } else { 0 };
+        longest = longest.max(on_end);
+    }
+    [deepest, f64::from(longest) / f64::from(options.substeps)]
+}
+
+/// Case 5 against the same meshes as one, at the same places along the way, not at the same steps: the largest
+/// difference in height (m), in speed along the way and upward (m/s), and in speed at the end; the two times to it; and each one's largest speed upward.
+pub(super) fn beside_one(run: &Run, double: bool, options: Options) -> [f64; 8] {
+    let one: BTreeMap<_, _> = [(ChunkPos::new(0, 0, 0), run.scene.joined())].into();
+    let per_metre = 50.0;
+    let path = |meshes: &BTreeMap<ChunkPos, Triangles>| {
+        let mut sim = build(run, double, options, meshes, true);
+        sim.launch(mul(run.way, run.speed));
+        let mut last = sim.state();
+        let (from, mut out) = (last.at, Vec::new());
+        for step in 1..=5 * 30 * options.substeps {
+            sim.step();
+            let now = sim.state();
+            let (a, b) = (dot(sub(last.at, from), run.way), dot(sub(now.at, from), run.way));
+            // The places passed in this step, each at its share of it.
+            while b > a && (out.len() as f64) / per_metre <= b && (out.len() as f64) / per_metre < run.rules.travel {
+                let t = ((out.len() as f64 / per_metre - a) / (b - a)).clamp(0.0, 1.0);
+                let mid = |p: f64, q: f64| p + (q - p) * t;
+                out.push([
+                    mid(last.at[1], now.at[1]),
+                    mid(last.velocity[0], now.velocity[0]),
+                    mid(last.velocity[1], now.velocity[1]),
+                    (f64::from(step) - 1.0 + t) / f64::from(30 * options.substeps),
+                ]);
+            }
+            last = now;
+        }
+        out
+    };
+    let (chunks, whole) = (path(&run.scene.chunks), path(&one));
+    let most = |k: usize| chunks.iter().zip(&whole).map(|(a, b)| (a[k] - b[k]).abs()).fold(0.0, f64::max);
+    let n = chunks.len().min(whole.len()) - 1;
+    // Unequal lengths: one of the two went less far, so its end is told by its time.
+    let ends = |p: &[[f64; 4]]| p[n][3];
+    let up = |p: &[[f64; 4]]| p.iter().map(|a| a[2]).fold(f64::MIN, f64::max);
+    let end = (chunks[n][1] - whole[n][1]).abs();
+    [most(0), most(1), most(2), end, ends(&chunks), ends(&whole), up(&chunks), up(&whole)]
 }
 
 /// How far from where it met its obstacle a body has left it, in metres.
@@ -316,7 +389,17 @@ pub(super) fn judge(
                         came_at = norm(last.velocity);
                     }
                     sunk_for += 1;
-                    if sunk_for > 3 {
+                    if options.seen {
+                        // The bound by what a player sees: the way of one step and 1 cm, and three ticks over 2 cm.
+                        let deep = depth(&mut judge, &run.scene, run.kind, &now);
+                        let most = came_at.max(run.speed) / f64::from(30 * per_tick) + 0.01;
+                        if deep > most || sunk_for > 3 * per_tick {
+                            let ticks = f64::from(sunk_for) / f64::from(per_tick);
+                            let why =
+                                format!("{:.1} cm deep of {:.1}, for {ticks:.1} ticks", deep * 100.0, most * 100.0);
+                            return fail(2, format!("{why}; came at {came_at:.3} m/s, {}", rounded(now.at)));
+                        }
+                    } else if sunk_for > 3 {
                         let why = format!(
                             "sunk for {sunk_for} steps, {} in the solid, middle {}",
                             rounded(p),

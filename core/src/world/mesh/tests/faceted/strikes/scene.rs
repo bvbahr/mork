@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::geom::V;
+use super::geom::{V, dot, sub};
 use super::judge::Held;
 use super::*;
 
@@ -49,6 +49,63 @@ impl Triangles {
             let base = out.points.len() as u32;
             out.points.extend_from_slice(&mesh.points);
             out.indices.extend(mesh.indices.iter().map(|t| t.map(|i| i + base)));
+        }
+        out
+    }
+
+    /// The same triangles, whose corners are one point only across an edge that bends outward, or, with `none`, never.
+    /// Points in one place are set apart by 1/65536 m each, as the engine makes one of those that are equal.
+    pub(super) fn parted(&self, none: bool) -> Self {
+        fn root(up: &mut [usize], mut i: usize) -> usize {
+            while up[i] != i {
+                up[i] = up[up[i]];
+                i = up[i];
+            }
+            i
+        }
+        let at = |i: u32| self.points[i as usize];
+        // By place, as the chunks of a joined mesh bring their own points.
+        let key = |i: u32| at(i).map(|c| (c * 128.0).round() as i64);
+        let mut up: Vec<usize> = (0..self.indices.len() * 3).collect();
+        if !none {
+            let mut edges: BTreeMap<[[i64; 3]; 2], Vec<[usize; 2]>> = BTreeMap::new();
+            for (t, tri) in self.indices.iter().enumerate() {
+                for k in 0..3 {
+                    let next = (k + 1) % 3;
+                    let (a, b) = (key(tri[k]), key(tri[next]));
+                    let ends = if a < b { [t * 3 + k, t * 3 + next] } else { [t * 3 + next, t * 3 + k] };
+                    edges.entry([a.min(b), a.max(b)]).or_default().push(ends);
+                }
+            }
+            for beside in edges.values().filter(|b| b.len() == 2) {
+                let [one, two] = [beside[0], beside[1]];
+                let tri = self.indices[one[0] / 3].map(at);
+                let (a, b) = (sub(tri[1], tri[0]), sub(tri[2], tri[0]));
+                let normal = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+                let far = (0..3).map(|k| at(self.indices[two[0] / 3][k]));
+                let above = far.map(|p| dot(sub(p, tri[0]), normal)).fold(f64::MIN, f64::max);
+                if above <= 1e-9 {
+                    for k in 0..2 {
+                        let (a, b) = (root(&mut up, one[k]), root(&mut up, two[k]));
+                        up[a] = b;
+                    }
+                }
+            }
+        }
+        let mut here: BTreeMap<[i64; 3], u32> = BTreeMap::new();
+        let mut made: BTreeMap<usize, u32> = BTreeMap::new();
+        let mut out = Self::default();
+        for (t, tri) in self.indices.iter().enumerate() {
+            let corners = [0, 1, 2].map(|k| {
+                let group = root(&mut up, t * 3 + k);
+                *made.entry(group).or_insert_with(|| {
+                    let nth = here.entry(key(tri[k])).or_default();
+                    out.points.push(at(tri[k]).map(|c| c + f64::from(*nth) / 65536.0));
+                    *nth += 1;
+                    out.points.len() as u32 - 1
+                })
+            });
+            out.indices.push(corners);
         }
         out
     }

@@ -69,9 +69,29 @@ struct Options {
     wheel_hull: bool,
     /// Not a way out: CCD at every speed, for the extra rows.
     forced_sweep: bool,
+    /// Meshes whose corners are parted: at hollow and level edges, or (true) at every edge.
+    parted: Option<bool>,
+    /// The contacts' natural frequency, where it isn't the engine's own.
+    stiff: Option<f64>,
+    /// How far ahead a body looks for contacts, at most, in metres (soft CCD).
+    soft_sweep: f64,
+    /// Contacts are found anew every step, never kept from the last one.
+    no_reuse: bool,
+    /// Rule 2 by depth and time, as a player sees it, not by steps.
+    seen: bool,
 }
 
-const STOCK: Options = Options { two_sided: false, substeps: 4, wheel_hull: false, forced_sweep: false };
+const STOCK: Options = Options {
+    two_sided: false,
+    substeps: 4,
+    wheel_hull: false,
+    forced_sweep: false,
+    parted: None,
+    stiff: None,
+    soft_sweep: 0.0,
+    no_reuse: false,
+    seen: false,
+};
 
 #[derive(Clone, Copy)]
 struct State {
@@ -181,6 +201,13 @@ fn options() -> Options {
             "wheel-hull" => options.wheel_hull = true,
             // The extra rows' setting, to see a path of theirs.
             "forced-sweep" => options.forced_sweep = true,
+            "hollows-parted" => options.parted = Some(false),
+            "all-parted" => options.parted = Some(true),
+            "no-reuse" => options.no_reuse = true,
+            "seen" => options.seen = true,
+            "soft-sweep" => options.soft_sweep = 0.5,
+            "120-hertz" => options.stiff = Some(120.0),
+            "240-hertz" => options.stiff = Some(240.0),
             other => panic!("no way out named {other}"),
         }
     }
@@ -275,11 +302,14 @@ fn table() {
     if let Ok(part) = std::env::var("STRIKES_RUN") {
         let every: usize = std::env::var("STRIKES_EVERY").map_or(1, |n| n.parse().expect("a number"));
         let removed = std::env::var("STRIKES_REMOVED").is_ok();
+        // Which of the sixteen places `places` strikes from.
+        let place: u32 = std::env::var("STRIKES_PLACE").map_or(0, |n| n.parse().expect("a number"));
         for run in &runs {
             for double in [false, true] {
                 if !run.name(double).contains(&part) {
                     continue;
                 }
+                let run = &moved_back(run, options, place);
                 let mut path = Vec::new();
                 let verdict = run::judge(run, double, options, removed, Some(&mut path));
                 println!("== {} from {:?}", run.name(double), run.start);
@@ -318,4 +348,104 @@ fn table() {
     print_flats(&runs, options);
     // wall: measure
     println!("\n{:.0} s", began.elapsed().as_secs_f64());
+}
+
+/// How deep strikes on the wall of cases 1 and 3 sink, by speed, over 16 places within a step's way.
+#[test]
+#[ignore = "a throwaway probe, run by name"]
+fn sinks() {
+    let options = options();
+    let mut runs: Vec<run::Run> =
+        cases::wall().into_iter().filter(|r| r.speed == 5.0 && r.label.contains("1 m")).collect();
+    runs.extend(cases::floor_and_wall().into_iter().filter(|r| r.speed == 5.0));
+    println!("case, body, precision | m/s: deepest cm / ticks over 2 cm on end");
+    for run in &runs {
+        for double in [false, true] {
+            let speeds = [1.0, 2.0, 3.0, 5.0, 7.0, 10.0, 12.0, 14.0, 16.0, 20.0, 25.0, 30.0, 35.0, 40.0];
+            let found = over_threads(speeds.len() * 16, |i| {
+                let mut run = run.clone();
+                run.speed = speeds[i / 16];
+                let back = run.speed / 120.0 * (i % 16) as f64 / 16.0;
+                run.start = geom::add(run.start, geom::mul(run.way, -back));
+                run::worst(&run, double, options)
+            });
+            let told = speeds.iter().zip(found.chunks(16)).map(|(speed, each)| {
+                let most = |k: usize| each.iter().map(|e| e[k]).fold(0.0, f64::max);
+                format!("{speed}: {:.1}/{:.1}", most(0) * 100.0, most(1))
+            });
+            println!("{} | {}", run.name(double), told.collect::<Vec<_>>().join(" | "));
+        }
+    }
+}
+
+/// Case 5 in chunks beside the same as one mesh, by place.
+#[test]
+#[ignore = "a throwaway probe, run by name"]
+fn borders() {
+    let options = options();
+    let runs: Vec<run::Run> = cases::slopes();
+    println!(
+        "run | height, m | speed along, up, m/s | speed at the end | seconds to it, chunks and one | most upward, chunks and one"
+    );
+    let found = over_threads(runs.len() * 2, |i| run::beside_one(&runs[i / 2], i % 2 == 1, options));
+    for (i, f) in found.iter().enumerate() {
+        let name = runs[i / 2].name(i % 2 == 1);
+        let [height, along, up, end, here, there, rise, one] = f;
+        println!("{name} | {height:.4} | {along:.3} {up:.3} | {end:.3} | {here:.3} {there:.3} | {rise:.3} {one:.3}");
+    }
+}
+
+/// `run` begun further back, by `place` sixteenths of the way of one step.
+fn moved_back(run: &run::Run, options: Options, place: u32) -> run::Run {
+    let mut run = run.clone();
+    let back = run.speed / f64::from(30 * options.substeps) * f64::from(place) / 16.0;
+    run.start = geom::add(run.start, geom::mul(run.way, -back));
+    run.rules.travel += back;
+    if run.rules.free > 0.0 {
+        run.rules.free += back;
+    }
+    run
+}
+
+/// Every strike from sixteen places within the way of one step. Case 5's comparison is `borders`.
+#[test]
+#[ignore = "a throwaway probe, run by name"]
+fn places() {
+    let options = options();
+    prove_the_judge();
+    let mut runs = every_run();
+    for run in &mut runs {
+        run.rules.as_one = false;
+    }
+    let found = over_threads(runs.len() * 32, |i| {
+        let run = moved_back(&runs[i / 32], options, (i / 2 % 16) as u32);
+        if run::begins_sunk(&run) {
+            return Err((9, "begins in the solid".to_owned()));
+        }
+        run::judge(&run, i % 2 == 1, options, false, None).map_err(|f| (f.rule, told(&f)))
+    });
+    let mut rows: BTreeMap<(u8, u32, &str, bool, u32, &str), (usize, String)> = BTreeMap::new();
+    let mut count = [0_usize; 2];
+    let mut sunk = 0;
+    for (i, verdict) in found.iter().enumerate() {
+        let run = &runs[i / 32];
+        if let Err((rule, why)) = verdict {
+            if *rule == 9 {
+                sunk += 1;
+                continue;
+            }
+            let case = run.case.parse().expect("a number");
+            let key = (*rule, case, run.kind.name(), i % 2 == 1, run.speed as u32, run.label.as_str());
+            let row = rows.entry(key).or_insert_with(|| (0, format!("place {}: {why}", i / 2 % 16)));
+            row.0 += 1;
+            count[i % 2] += 1;
+        }
+    }
+    let all = runs.len() * 16 - sunk / 2;
+    println!("{all} runs in each precision; wrong: f32 {}, f64 {}", count[0], count[1]);
+    println!("rule | case | body | precision | m/s | strike | places wrong of 16 | the first");
+    for ((rule, case, body, double, speed, label), (n, why)) in &rows {
+        let precision = if *double { "f64" } else { "f32" };
+        println!("R{rule} | {case} | {body} | {precision} | {speed} | {label} | {n} | {why}");
+    }
 }

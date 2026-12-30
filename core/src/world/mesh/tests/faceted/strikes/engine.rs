@@ -28,6 +28,14 @@ fn flags(options: Options) -> TriMeshFlags {
 }
 
 fn shape(mesh: &Triangles, options: Options) -> SharedShape {
+    let parted;
+    let mesh = match options.parted {
+        None => mesh,
+        Some(none) => {
+            parted = mesh.parted(none);
+            &parted
+        }
+    };
     let points: Vec<Vector> = mesh.points.iter().map(|&p| vector(p)).collect();
     SharedShape::trimesh_with_flags(points, mesh.indices.clone(), flags(options)).expect("a mesh with triangles")
 }
@@ -43,6 +51,12 @@ struct World {
 pub(in super::super) fn new(options: Options, friction: f64, gravity: bool) -> Box<dyn Sim> {
     let mut world = PhysicsWorld::new();
     world.gravity = Vector::new(0.0, if gravity { -9.81 } else { 0.0 }, 0.0);
+    if let Some(hertz) = options.stiff {
+        world.integration_parameters.static_contact_softness.natural_frequency = hertz as Real;
+    }
+    if options.no_reuse {
+        world.integration_parameters.normalized_contact_recycle_distance = 0.0;
+    }
     world.integration_parameters.dt = (1.0 / 30.0 / f64::from(options.substeps)) as Real;
     Box::new(World { world, body: None, fixed: Vec::new(), options, friction })
 }
@@ -76,7 +90,10 @@ impl Sim for World {
     }
 
     fn body(&mut self, kind: Kind, at: V, q: Quat) {
-        let body = RigidBodyBuilder::dynamic().pose(pose(at, q)).ccd_enabled(true);
+        let body = RigidBodyBuilder::dynamic()
+            .pose(pose(at, q))
+            .ccd_enabled(true)
+            .soft_ccd_prediction(self.options.soft_sweep as Real);
         let half = kind.half().map(|h| h as Real);
         let made = match kind {
             Kind::Wheel if self.options.wheel_hull => {
