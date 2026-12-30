@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-30
 read_if:
   - you change how trees and rocks are placed, broken, saved or sent

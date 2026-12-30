@@ -10,15 +10,15 @@ cheaper (D-MWGTGN6IT2ARCEVZ, with every view before and after): at 1.5 m, at 4.5
 its p99 is 4.86, 5.63 and 5.76 ms at most with one flashlight. The first "1.5 m" figure here, about 11 ms, was a
 friend's light from 11 m behind the camera, not one's own. Three views stay over 7 at p99:
 - two flashlights at the porch, 7.58 (13.02 before)
-- a friend's light from 11 m behind, the camera close to the wall, 7.02 (11.22 before): good enough for the lead, and not the lead's to accept
+- a friend's light from 11 m behind, the camera close to the wall, 7.02 (11.22 before)
 - under a building's overhang, the body out of sight, 8.00 (10.34 before); with the body in the picture 6.91
 
 ## Done-when
-- What the overhang costs without any light is explained, or the owner accepts the view as it is
-- The owner accepts the friend's light from behind at 7.02, or it is brought under 7
+- The whole frame is measured on the reference machine in both views, the friend's light from behind and the overhang, and holds its 14 ms at p99: then both stay as they are, by the owner's word (2026-12-30)
+- A view that misses the 14 ms is made cheaper, or goes back to the owner; for the overhang that begins with why its ground is dear without any light
 
 ## Notes
-- Only the porch with two flashlights has the owner's word. The merge message of d8aeb9d69 says it of all three views, which is wrong (review 101:1).
+- Of the three, only the porch had the owner's word when the ground went to main. The merge message of d8aeb9d69 says it of all three views, which is wrong (review 101:1).
 - The porch with two flashlights is settled: the owner lets its 7.6 ms stay as long as the whole frame holds its 14 ms
   (2026-12-29, sheet graphics-limits; D-CBCY4M2MH23FPM7A), and in a large window it takes 9.80 at p99, terrain 7.62, on
   two visits alike (rob1, b97361fd0's code). That machine's desktop cut the window to 1920x1029.

@@ -3,8 +3,9 @@
 What is left after the new ground: bodies that tumble, a car, a slope a player builds, and lying prone. The numbers 1 to 6 are the milestone's
 success criteria in STATE.md, in their order. Criterion 1 is done but for slice/faceted-ground's last task.
 
-The owner's numbers (2026-12-30): four players driving, eight cars moving in all, 16 things tumbling, 64 lying about, all in 1.5 ms of the tick. Below, **the full
-load** means all of these at once. The other answers are in STATE.md, Context.
+The load to test with (the owner, 2026-12-30): four players driving, eight cars moving in all, 16 things tumbling, 64 lying about. Below, **the full load** means all of
+these at once. It is no promise yet of what the game will hold. The 1.5 ms of the tick for it is the lead's aim, not a limit of the owner's: the owner's are 8 ms for 99 of
+100 whole ticks, and 10 in the dearest case. If the aim is missed, the owner hears what does fit. The other answers are in STATE.md, Context.
 
 A run is `mise run deploy <unit> world --ignored --exact <name>::bench` on the reference machine. Names marked *new* don't exist yet. A slice writes its
 limits into its own DESIGN.md before it measures.
@@ -39,7 +40,7 @@ Every slice of lane A also passes one whole `scenarios` run with its bodies or c
 - 16 moving and 64 at rest, on calm, rough and dug ground, within the stage's limit
 - *Colliders are this slice's:* built off the tick, put in, and replaced after an edit. The run counts bodies that waited for one, and none may move without its ground.
   They are up to 9 ms dear in a high-rise in the probe
-- *Too many:* one more than fits. The one that has lain longest unseen goes; not one that is seen, owned or holds something; if none may go, the new one is refused and the player told
+- *Too many:* one more than fits. Of those that nobody sees now, that nobody owns and that hold nothing, the one that has lain longest goes; if none may go, the new one is refused and the player told
 - *Far away:* every player leaves and comes back. No physics meanwhile, and everything lies where it lay
 - *Restart:* saved asleep and tumbling, and taken up again
 - *What others see:* a body at rest is told only when it changes, and actors are told by datagram. So the run loses the last update before sleep, loses the
@@ -49,7 +50,7 @@ Every slice of lane A also passes one whole `scenarios` run with its bodies or c
 
 **A2, First car.**
 - the full load together, on road and field, on a server that loads its chunks, each car held by the reach of a real one, and
-  each driver asking for the ground of its own real view; the physics stage timed by itself, 1.5 ms
+  each driver asking for the ground of its own real view; the physics stage timed by itself against the aim of 1.5 ms, and the whole tick against its limit
 - *the full load colliding:* cars into each other, into what tumbles and into what lies, all in one place, within the same limit
 - no halt for chunks and none for colliders, counted apart
 - cars seen by a second client, as in A1: late join, coming back, a lost last update, lost first ones
