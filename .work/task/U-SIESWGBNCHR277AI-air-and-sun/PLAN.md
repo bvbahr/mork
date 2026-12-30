@@ -3,7 +3,7 @@
 The trial is designed in DESIGN.md. What is thought out for landing is in CARRIED.md. Each step is a commit or a few, and the next one starts when its proof is there.
 
 ## A. The build without the light
-These three change no picture. They may go into task/building-plans by themselves. Their last commit is the pin; its id is written here before the first run.
+These three change no picture. They may go into task/building-plans by themselves. Their last commit is the pin: `a45b00543`.
 
 1. **Timers.** Two new spans, each around what it holds, since p99s can't be added. Spans may nest (`client/src/gpu.c:8`).
    - *The land:* trees and rocks, terrain, and later the sky, so that either answer to the owner's question about trees can be judged.

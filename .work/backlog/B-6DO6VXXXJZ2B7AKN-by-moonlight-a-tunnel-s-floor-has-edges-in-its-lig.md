@@ -18,3 +18,4 @@ The old baked light had 114 such pairs, up to 1.6 levels, in the same view, but 
 ## Notes
 - Found by U-7V2OKNSWCIXDXU2T (0ccab535f). The set and the picture are on the shelf: `never-darker/tunnel-moonlight.content.ts` in place of `content/sets/tunnel-lamp.content.ts`, then `harness run tunnel-lamp`, viewpoint `mouth`; and `never-darker/tunnel-floor-moonlight.png`.
 - `split_cell_poly_on_faces` and the ear clipping in `emit_natural_poly` (core/src/world/mesh/facets.rs) choose the triangles. They go by area, not by light.
+- By daylight too (task/air-and-sun, 3c4b145d2): `still-light still-mouth-noon` has 306 such pairs on a road tunnel's floor at the foot of its wall, `still-mouth-lit` 111, and a second tunnel near (1353, 4896) m 57. In that view 27 % of the samples are left unjudged, over the 10 % allowed, likely walls that lean out with no open voxel over them (inferred).
