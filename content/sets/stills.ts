@@ -27,11 +27,18 @@ const flashlight = `${ids.lightSources}:flashlight`;
 // midnight's do anyway: the sky of 18:45 to a whole level, so that two builds are lit alike however long each takes to
 // its picture. The base set's kit would put a glowstick in the hand, so the hours without a light have none.
 const DUSK = { sky_level: 12, sky_floor: 1, sky_colour: [108, 133, 163], light_colour: [236, 243, 255] };
+// The dusk is the sun's setting, half past seven, the sky six tenths of the way into the night: it stands still too.
+const SUNSET = { sky_level: 8, sky_floor: 2, sky_colour: [66, 82, 101], light_colour: [216, 230, 255] };
 const HOURS = {
   noon: { start_hour: 12, spawn_kit: [] },
   evening: {
     start_hour: 18.75,
     phases: { [`${ids.dayCycle}:dusk`]: DUSK, [`${ids.dayCycle}:night`]: DUSK },
+    spawn_kit: [],
+  },
+  dusk: {
+    start_hour: 19.5,
+    phases: { [`${ids.dayCycle}:dusk`]: SUNSET, [`${ids.dayCycle}:night`]: SUNSET },
     spawn_kit: [],
   },
   night: { start_hour: 0, spawn_kit: [] },
