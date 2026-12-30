@@ -8,6 +8,7 @@ const ACTORS: &str = include_str!("../../../../client/src/actors_render.c");
 const PLANTS: &str = include_str!("../../../../client/src/plants_render.c");
 const BLOCK_MARK: &str = include_str!("../../../../client/src/block_mark_render.c");
 const SKY: &str = include_str!("../../../../client/src/sky.h");
+const DAYLIGHT: &str = include_str!("../../../../client/src/daylight.h");
 const CARRIED: &str = include_str!("../../../../client/src/carried.h");
 const BEAMS: &str = include_str!("../../../../client/src/beams.h");
 
@@ -36,6 +37,10 @@ fn check_block(block: &str, header: &str, renderer: &str, upload: &str) {
     let apply = format!("sg_apply_uniforms({index}, &{upload});");
     assert!(renderer.lines().any(|line| line.trim() == apply), "{block} needs {apply}");
     let desc = desc.split(".uniform_blocks[").next().expect("uniform block");
+    if block == "ShadeUniforms" {
+        assert!(desc.contains("SHADE_UNIFORMS"));
+        return;
+    }
     let (shader, prefix, members) = match block {
         "CarriedUniforms" => {
             assert!(desc.contains("CARRIED_UNIFORMS(0)"));
@@ -94,7 +99,7 @@ fn check_block(block: &str, header: &str, renderer: &str, upload: &str) {
 
 #[test]
 fn each_shader_takes_the_uniforms_in_the_layout_the_client_uploads() {
-    for source in [TERRAIN, ACTORS, PLANTS, BLOCK_MARK, SKY, CARRIED, BEAMS] {
+    for source in [TERRAIN, ACTORS, PLANTS, BLOCK_MARK, SKY, DAYLIGHT, CARRIED, BEAMS] {
         let declared = source.matches("\"uniform ").count();
         let described = source.matches("SG_UNIFORMTYPE_").count() + source.matches(".texture_sampler_pairs[").count();
         // World renderers describe the sky uniforms from the shared header.
@@ -124,6 +129,8 @@ fn each_shader_takes_the_uniforms_in_the_layout_the_client_uploads() {
     for renderer in [TERRAIN, ACTORS, PLANTS] {
         check_block("SkyUniforms", SKY, renderer, "(sg_range){ sky, sizeof *sky }");
         check_block("CarriedUniforms", CARRIED, renderer, "(sg_range){ seen, sizeof *seen }");
+        // One array, whose length daylight.h itself holds to the block.
+        check_block("ShadeUniforms", DAYLIGHT, renderer, "(sg_range){ shade, sizeof *shade }");
     }
     let mark = include_str!("../../../../client/src/block_mark.h");
     check_block("BlockMarkPlacement", mark, BLOCK_MARK, "SG_RANGE(mark->placement)");
@@ -261,8 +268,11 @@ fn stage_components(renderer: &str, vertex: &str, fragment: &str) -> (usize, usi
     let stage = stage.replace("FACES_GLSL", faces);
     let own = [before, after].concat();
     let own = [true, false].map(|trim| components(&of_program(&own, trim))).into_iter().max().unwrap_or_default();
-    let shared: usize = [SKY, CARRIED, BEAMS].into_iter().map(components).sum();
-    (stage.split("#version").map(components).max().unwrap_or_default(), own + shared)
+    let shared: usize = [SKY, DAYLIGHT, CARRIED, BEAMS].into_iter().map(components).sum();
+    let most = stage.split("#version").map(components).max().unwrap_or_default();
+    // Every stage takes the light's trial where a part of it is on, and the need is stated for that.
+    let trial = if renderer.contains("daylight_vertex(") { components(DAYLIGHT) } else { 0 };
+    (most + trial, own + shared)
 }
 
 /// Windows refuses a GL that offers fewer uniform components than `gl_needs.h` states, so it must state

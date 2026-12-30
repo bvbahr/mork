@@ -178,9 +178,9 @@ bool terrain_culled_for(const TerrainRenderer *renderer, const Camera *camera, f
 
 /* Inside the world's pass: the pages last culled, under the frame's sky, lit by the carried lights
    `seen` lists from `carried` and the beams `beamed` lists from `beams`; says what it drew of
-   cracks. */
+   cracks. `shade` is null but where the shaders were made to take it (daylight.h). */
 TerrainCracked terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect,
                             const SkyUniforms *sky, const CarriedLights *carried, const CarriedUniforms *seen,
-                            const BeamLights *beams, const BeamUniforms *beamed);
+                            const BeamLights *beams, const BeamUniforms *beamed, const ShadeUniforms *shade);
 
 #endif

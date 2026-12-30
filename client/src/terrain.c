@@ -41,6 +41,8 @@ constexpr int CRACK_FACES_VIEW = 6;
 constexpr int CRACKS_UNIFORMS = 5;
 /* Where a pipeline takes its colours: the blocks', or the trim's. */
 constexpr int PAINT_UNIFORMS = 6;
+/* Where it takes what the trial's shade is worked out of, in both stages (daylight.h). */
+constexpr int SHADE_BLOCK = 7;
 static_assert(CARRIED_BINDING < GL_NEEDS_BINDINGS && BEAMS_BINDING < GL_NEEDS_BINDINGS
                   && CRACKS_BINDING < GL_NEEDS_BINDINGS,
               "gl_needs.h asks for every storage binding the shaders name");
@@ -232,9 +234,13 @@ static const char *const TERRAIN_VS_FACET =
     "    v_block = block | slant_bits(word, uvec3(middle));\n"
     "  } else if (!is_cut) {\n"
     "    float n2 = dot(n, n);\n"
+    "#ifdef SHADE\n"
+    "    v_face = (n2 > 0.0 ? shade_packed(n / sqrt(n2)) : shade_ready(face)) << 3 | face;\n"
+    "#else\n"
     "    vec3 side = vec3(n.x > 0.0 ? faces[0].y : faces[0].x, n.y > 0.0 ? faces[0].w : faces[0].z, n.z > 0.0 ? faces[1].y : faces[1].x);\n"
     "    float share = n2 > 0.0 ? dot(n * n, side) / n2 : faces[face >> 2][face & 3u];\n"
     "    v_face = (floatBitsToUint(share) & ~FACE_BITS) | face;\n"
+    "#endif\n"
     "    v_block |= INTERIOR | FACET_SURFACE;\n"
     "  }\n"
     "#ifdef CRACKS\n"
@@ -394,14 +400,20 @@ static const char *const TERRAIN_VS_MAIN =
     "        vec4 rise = vec4(uvec4(look, look >> 7, look >> 14, look >> 21) & RISE_BITS);\n"
     "        bool near_z = own == 0u || own == 3u;\n"
     "        vec3 n = vec3(near_z ? rise.x - rise.w : rise.y - rise.z, RISE_ONE, own < 2u ? rise.x - rise.y : rise.w - rise.z);\n"
+    "#ifdef SHADE\n"
+    "        v_face = shade_packed(normalize(n)) << 3 | face;\n"
+    "#else\n"
     "        float share = dot(n * n, vec3(n.x > 0.0 ? faces[0].y : faces[0].x, faces[0].w, n.z > 0.0 ? faces[1].y : faces[1].x)) / dot(n, n);\n"
     "        v_face = floatBitsToUint(share) & ~FACE_BITS | face;\n"
+    "#endif\n"
     "        slant_slope(quads[at + 3u], shape, face, interior);\n"
     "      }\n"
     "    }\n"
     "    height = float(shape >> 4 & 15u) + float(look >> 7u * k & RISE_BITS) / RISE_ONE;\n"
     "  }\n"
-    "#endif\n"
+    "#endif\n";
+/* Where the quad's corner lies, and what of it the fragment stage takes. */
+static const char *const TERRAIN_VS_CORNER =
     "  uint size = 1u << level;\n"
     /* The quad lies on the side of its voxel, or coarse cell, that its face points to. */
     "  uvec3 corner = uvec3(shape & 15u, shape >> 4 & 15u, shape >> 8 & 15u);\n"
@@ -524,7 +536,11 @@ static const char *const TERRAIN_VS_TRIM =
     /* As a natural facet's, the share of each axis's side by the square of the direction's along it. */
     "  vec3 n = normalize(cross(p1 - p0, p2 - p0));\n"
     "  v_normal = n;\n"
+    "#ifdef SHADE\n"
+    "  v_face = shade_packed(n) << 3;\n"
+    "#else\n"
     "  v_face = ~7u & floatBitsToUint(dot(n * n, vec3(n.x > 0.0 ? faces[0].y : faces[0].x, n.y > 0.0 ? faces[0].w : faces[0].z, n.z > 0.0 ? faces[1].y : faces[1].x)));\n"
+    "#endif\n"
     "#ifdef CRACKS\n"
     /* A slate leans as much up as out, and takes its lines from above. What shows none takes the empty grid. */
     "  vec3 lean = abs(n);\n"
@@ -1113,6 +1129,18 @@ static const char *const TERRAIN_FS_MAIN =
     "  float level = max(max(sky_level, v_light.y), carried);\n"
     "  float bright = brightness(curve, level);\n"
     "  float open = mix(curve.y, 1.0, v_light.z / OPEN);\n"
+    "#ifdef SHADE\n"
+    /* The packed shade of a slant's slope or a side is ready, any other interior's is the vertex stage's, in the bits
+       above the facing. Picked first and unpacked once, and only now: while the lights are gathered it takes no room. */
+    "  uint told = (v_block & SLANT) != 0u ? shade_ready(6u + (v_block >> 23 & 3u))\n"
+    "            : (v_block & INTERIOR) != 0u ? v_face >> 3 : shade_ready(v_face & FACE_BITS);\n"
+    "  vec3 face = shade_unpacked(told, v_light.x);\n"
+    "#ifdef SHADE_PROOF\n"
+    "  vec3 looks = cross(dFdx(v_seen), dFdy(v_seen));\n"
+    "  proof_way = (v_block & INTERIOR) != 0u ? normalize(faceforward(looks, v_seen, looks)) : normal_of(v_face & FACE_BITS);\n"
+    "  proof_raw = v_light.x;\n"
+    "#endif\n"
+    "#else\n"
     "  float face = faces[(v_face & FACE_BITS) >> 2][v_face & 3u];\n"
     /* A slant's slope faces up and downhill alike. Another interior's share is the vertex stage's, from its
        triangle's own normal, in the bits above the facing. */
@@ -1122,6 +1150,7 @@ static const char *const TERRAIN_FS_MAIN =
     "  } else if ((v_block & INTERIOR) != 0u) {\n"
     "    face = uintBitsToFloat(v_face & ~FACE_BITS);\n"
     "  }\n"
+    "#endif\n"
     "#ifdef TRIM\n"
     "  vec3 albedo = trim_colour(v_block);\n"
     "#else\n"
@@ -1149,16 +1178,20 @@ static const char *const TERRAIN_FS_MAIN =
     "#endif\n"
     "  frag = vec4(fade(curve, fog, lit_checked(lit, v_seen, mark), level, v_light.x, length(v_seen)), 1.0);\n"
     "#ifdef CHECK_LIGHT\n"
+    "#ifndef SHADE_PROOF\n"
     "  bool ground = mark == CHECK_SLOPE && (v_block & FACET_SURFACE) != 0u;\n"
     "  vec3 outward = cross(dFdx(v_seen), dFdy(v_seen));\n"
     "  bool leans = normalize(faceforward(outward, v_seen, outward)).y <= -1.0 / 64.0;\n"
     "  check_part.w = ground ? 1.0 + float(v_block & 63u) + (leans ? CHECK_LEANS : 0.0) : 0.0;\n"
     "#endif\n"
+    "#endif\n"
     /* The way it faces, which it is walked to along, as MorkLightSample says. */
     "#ifdef TRIM\n"
     "#ifdef CHECK_LIGHT\n"
+    "#ifndef SHADE_PROOF\n"
     "  check_part.xy = floor((v_normal.xz + 1.0) * CHECK_FACING + 0.5) * vec2(1.0, 2.0);\n"
     "  check_part.y += v_normal.y < 0.0 ? 1.0 : 0.0;\n"
+    "#endif\n"
     "#endif\n"
     "#endif\n"
     "}\n";
@@ -1230,9 +1263,12 @@ static sg_pipeline make_pipeline(LightCheckShading check, TerrainPipeline pipeli
     static char vertex_body[TERRAIN_SOURCE_CAPACITY];
     const char *forms = joined(placed, sizeof placed, TERRAIN_VS, trim ? "" : TERRAIN_VS_FACET, trim ? "" : TERRAIN_VS_JOINED);
     const char *vertex_stage =
-        forms == nullptr ? nullptr : joined(vertex_body, sizeof vertex_body, forms, trim ? TERRAIN_VS_TRIM : TERRAIN_VS_MAIN, "");
+        forms == nullptr ? nullptr : joined(vertex_body, sizeof vertex_body, forms, trim ? TERRAIN_VS_TRIM : TERRAIN_VS_MAIN,
+                                            trim ? "" : TERRAIN_VS_CORNER);
     const char *vertex_source =
         vertex_stage == nullptr ? nullptr : versioned(vertex, sizeof vertex, vertex_stage, pipeline);
+    static char shaded[TERRAIN_SOURCE_CAPACITY];
+    vertex_source = vertex_source == nullptr ? nullptr : daylight_vertex(shaded, sizeof shaded, &check.look, vertex_source);
     const char *head_source = versioned(version, sizeof version, TERRAIN_FS_HEAD, pipeline);
     const char *checked = head_source == nullptr ? nullptr : light_check_head(head, sizeof head, head_source, check);
     static char body[TERRAIN_SOURCE_CAPACITY];
@@ -1304,6 +1340,13 @@ static sg_pipeline make_pipeline(LightCheckShading check, TerrainPipeline pipeli
         },
         .label = names[pipeline][0],
     };
+    if (check.look.shade) {
+        description.uniform_blocks[SHADE_BLOCK] = (sg_shader_uniform_block){
+            .stage = SG_SHADERSTAGE_VERTEX,
+            .size = sizeof(ShadeUniforms),
+            .glsl_uniforms = { SHADE_UNIFORMS },
+        };
+    }
     if (cracks) {
         description.uniform_blocks[CRACKS_UNIFORMS] = (sg_shader_uniform_block){
             .stage = SG_SHADERSTAGE_FRAGMENT,
@@ -1876,7 +1919,7 @@ bool terrain_culled_for(const TerrainRenderer *renderer, const Camera *camera, f
 
 TerrainCracked terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect,
                             const SkyUniforms *sky, const CarriedLights *carried, const CarriedUniforms *seen,
-                            const BeamLights *beams, const BeamUniforms *beamed)
+                            const BeamLights *beams, const BeamUniforms *beamed, const ShadeUniforms *shade)
 {
     /* The grids' cracks whatever is listed: a ladder's is drawn with no cracked run. */
     TerrainCracked drawn = { .cracks = renderer->cracks.cracks };
@@ -1923,6 +1966,9 @@ TerrainCracked terrain_draw(const TerrainRenderer *renderer, const Camera *camer
         sg_apply_uniforms(2, &(sg_range){ sky, sizeof *sky });
         sg_apply_uniforms(3, &(sg_range){ seen, sizeof *seen });
         sg_apply_uniforms(4, &(sg_range){ beamed, sizeof *beamed });
+        if (shade != nullptr) {
+            sg_apply_uniforms(SHADE_BLOCK, &(sg_range){ shade, sizeof *shade });
+        }
         if (passes[pass].cracks) {
             sg_apply_uniforms(CRACKS_UNIFORMS, &SG_RANGE(renderer->crack_look));
         }

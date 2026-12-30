@@ -28,6 +28,7 @@ int main(void)
     gl_needs_checks();
     budget_checks();
     sky_checks();
+    daylight_checks();
     block_mark_checks();
     gpu_errors_checks();
     visit_checks();

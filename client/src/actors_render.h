@@ -130,7 +130,7 @@ bool actors_render_cull(ActorsRenderer *renderer, MorkCore *core, const Camera *
    and the beams `beamed` lists from `beams`. */
 void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky,
                         const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
-                        const BeamUniforms *beamed);
+                        const BeamUniforms *beamed, const ShadeUniforms *shade);
 
 /* The load last uploaded and culled: the actors there are to draw, in all, of each kind and at each
    level, and the bones posed; of those, the actors submitted as the view may see them, in all and at

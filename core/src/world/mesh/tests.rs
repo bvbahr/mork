@@ -747,12 +747,17 @@ mod carried_picture {
     /// And for the slopes of a course drawn as one.
     pub(super) const COURSE: u32 = 1 << 25;
     const HOLD: f32 = 1.0 / 4096.0;
-    const INTERIOR_BLOCKS_GLSL: [&str; 12] = [
-        "  float face = faces[(v_face & FACE_BITS) >> 2][v_face & 3u];\n  if ((v_block & SLANT) != 0u) {\n    \
+    const INTERIOR_BLOCKS_GLSL: [&str; 13] = [
+        // The light's trial picks the packed shade, held to its rule by the tests of the trial's shade below.
+        "#ifdef SHADE\n  \
+             uint told = (v_block & SLANT) != 0u ? shade_ready(6u + (v_block >> 23 & 3u))\n            \
+             : (v_block & INTERIOR) != 0u ? v_face >> 3 : shade_ready(v_face & FACE_BITS);\n  \
+             vec3 face = shade_unpacked(told, v_light.x);\n",
+        "#else\n  float face = faces[(v_face & FACE_BITS) >> 2][v_face & 3u];\n  if ((v_block & SLANT) != 0u) {\n    \
              uint down = 4u - (v_block >> 21 & 4u) | v_block >> 24 & 1u;\n    \
              face = 0.5 * (faces[0].w + faces[down >> 2][down & 3u]);\n  \
              } else if ((v_block & INTERIOR) != 0u) {\n    \
-             face = uintBitsToFloat(v_face & ~FACE_BITS);\n  }\n",
+             face = uintBitsToFloat(v_face & ~FACE_BITS);\n  }\n#endif\n",
         "const uint INTERIOR = 1u << 28u;\nconst uint FACET_SURFACE = 1u << 21u;\nconst uint SLANT = 1u << 22u;\n\
              const uint COURSE = 1u << 25u;\n\
              ivec3 uphill_of(uint block) {\n  \
@@ -1722,7 +1727,7 @@ float ground_level(int i, vec3 p, vec3 outward) {
     ];
 
     /// `terrain.c`'s facet vertex dispatch (`TERRAIN_VS_MAIN`) and helper (`TERRAIN_VS_FACET`).
-    const FACET_VERTEX_GLSL: [&str; 28] = [
+    const FACET_VERTEX_GLSL: [&str; 29] = [
         "const uint FACET = 1u << 31u;",
         "const uint FACET_SURFACE = 1u << 21u;",
         "const uint FACET_CUT = 1u << 27u;",
@@ -1743,6 +1748,7 @@ float ground_level(int i, vec3 p, vec3 outward) {
         "v_block = is_cut ? block | FACET_SURFACE : block;",
         "v_block = block | slant_bits(word, uvec3(middle));",
         "vec3 n = cross(p1 - p0, p2 - p0);",
+        "v_face = (n2 > 0.0 ? shade_packed(n / sqrt(n2)) : shade_ready(face)) << 3 | face;",
         "vec3 side = vec3(n.x > 0.0 ? faces[0].y : faces[0].x, n.y > 0.0 ? faces[0].w : faces[0].z, n.z > 0.0 ? faces[1].y : faces[1].x);",
         "float share = n2 > 0.0 ? dot(n * n, side) / n2 : faces[face >> 2][face & 3u];",
         "v_face = (floatBitsToUint(share) & ~FACE_BITS) | face;",
@@ -2055,10 +2061,14 @@ float ground_level(int i, vec3 p, vec3 outward) {
              vec4 rise = vec4(uvec4(look, look >> 7, look >> 14, look >> 21) & RISE_BITS);\n        \
              bool near_z = own == 0u || own == 3u;\n        \
              vec3 n = vec3(near_z ? rise.x - rise.w : rise.y - rise.z, RISE_ONE, \
-             own < 2u ? rise.x - rise.y : rise.w - rise.z);\n        \
+             own < 2u ? rise.x - rise.y : rise.w - rise.z);\n\
+             #ifdef SHADE\n        \
+             v_face = shade_packed(normalize(n)) << 3 | face;\n\
+             #else\n        \
              float share = dot(n * n, vec3(n.x > 0.0 ? faces[0].y : faces[0].x, faces[0].w, \
              n.z > 0.0 ? faces[1].y : faces[1].x)) / dot(n, n);\n        \
-             v_face = floatBitsToUint(share) & ~FACE_BITS | face;\n        \
+             v_face = floatBitsToUint(share) & ~FACE_BITS | face;\n\
+             #endif\n        \
              slant_slope(quads[at + 3u], shape, face, interior);\n      }\n    }\n    \
              height = float(shape >> 4 & 15u) + float(look >> 7u * k & RISE_BITS) / RISE_ONE;\n  }\n\
              #endif\n  uint size = 1u << level;\n",
@@ -3003,6 +3013,90 @@ float ground_level(int i, vec3 p, vec3 outward) {
         let blocks = VERTEX_BLOCKS_GLSL.iter().chain(&JOINED_BLOCKS_GLSL).map(|block| (&vertex, block));
         for (stage, block) in blocks.chain(INTERIOR_BLOCKS_GLSL.iter().map(|block| (&fragment, block))) {
             assert!(stage.contains(block), "client/src/terrain.c no longer says `{block}`: change its copy here");
+        }
+    }
+
+    const DAYLIGHT_H: &str = include_str!("../../../../client/src/daylight.h");
+    const DAYLIGHT_C: &str = include_str!("../../../../client/src/daylight.c");
+    /// The one rule the trial's shade is packed and unpacked by (`daylight.h`), its two numbers put in.
+    const SHADE_PACKED_GLSL: [&str; 3] = [
+        "#else\nconst float SHADE_BASE = SHADE_FLOOR, SHADE_STEPS = .0;\n#endif\n",
+        "uint shade_packed(vec3 n) {\n  \
+             vec4 steps = (vec4(shade_open(n), shade_shut(n)) - SHADE_BASE) / (1.0 - SHADE_BASE) * SHADE_STEPS;\n  \
+             uvec4 s = uvec4(clamp(floor(steps + 0.5), 0.0, .0));\n  \
+             return s.x | s.y << 7 | s.z << 14 | s.w << 21;\n}\n",
+        "vec3 shade_unpacked(uint packed_shade, float raw) {\n  \
+             vec4 steps = vec4(uvec4(packed_shade, packed_shade >> 7, packed_shade >> 14, packed_shade >> 21) & 127u);\n  \
+             vec4 s = SHADE_BASE + (1.0 - SHADE_BASE) * (steps / SHADE_STEPS);\n  \
+             return shade_between(s.rgb, s.w, raw);\n}\n",
+    ];
+
+    /// The number a line of `daylight.h` defines `name` to.
+    fn shade_number(name: &str) -> f32 {
+        let (_, after) = DAYLIGHT_H.split_once(&format!("#define {name} ")).unwrap_or_else(|| panic!("no {name}"));
+        after.lines().next().expect("its value").parse().expect("a number")
+    }
+
+    /// The trial's shade as `terrain.c` hands it on in `v_face`, over the facing, and takes it out again.
+    #[test]
+    fn the_trial_s_shade_is_packed_over_the_facing_by_its_rule() {
+        let text = shader_text(DAYLIGHT_H);
+        for block in SHADE_PACKED_GLSL {
+            assert!(text.contains(block), "client/src/daylight.h no longer says `{block}`: change its copy here");
+        }
+        let floor = shade_number("SHADE_FLOOR_SHOWN").powf(2.2);
+        let [steps, most] = [shade_number("SHADE_STEPS"), shade_number("SHADE_MOST")];
+        let pack = |shade: f32| ((shade - floor) / (1.0 - floor) * steps + 0.5).floor().clamp(0.0, most) as u32;
+        let unpack = |step: u32| floor + (1.0 - floor) * (step as f32 / steps);
+        assert_eq!([pack(floor), pack(1.0)], [0, steps as u32]);
+        assert_eq!([unpack(0), unpack(steps as u32)], [floor, 1.0]);
+        for step in 0..=most as u32 {
+            assert_eq!(pack(unpack(step)), step, "a step is packed to itself");
+        }
+        // The four numbers and the facing keep off each other, the highest bit left over.
+        for (place, face) in (0..4).flat_map(|place| (0..6).map(move |face| (place, face))) {
+            let steps: [u32; 4] = std::array::from_fn(|k| if k == place { most as u32 } else { 0 });
+            let packed = steps[0] | steps[1] << 7 | steps[2] << 14 | steps[3] << 21;
+            let v_face = packed << 3 | face;
+            assert_eq!((v_face & FACE_BITS, v_face >> 31), (face, 0));
+            assert_eq!([0, 7, 14, 21].map(|shift| v_face >> 3 >> shift & 127), steps);
+        }
+    }
+
+    /// The ready shades are of the six ways a face looks and of the ways the four slants' slopes look, by the numbers
+    /// the fragment stage asks for them by.
+    #[test]
+    fn the_trial_s_ready_shades_are_of_the_faces_and_slants_they_are_asked_for() {
+        let (_, table) = DAYLIGHT_C.split_once("FACINGS[SHADE_READY][3] = {").expect("the ready shades' directions");
+        let (table, _) = table.split_once("};").expect("its end");
+        let slant = std::f32::consts::FRAC_1_SQRT_2;
+        let number = |word: &str| match word.trim() {
+            "SLANT" => slant,
+            "-SLANT" => -slant,
+            word => word.trim_end_matches('f').parse().expect("a number"),
+        };
+        let ways: Vec<Vec<f32>> = table
+            .split('{')
+            .skip(1)
+            .map(|row| row.split_once('}').expect("a row").0.split(',').map(number).collect())
+            .collect();
+        assert_eq!(ways.len(), 10);
+        for (face, way) in ways.iter().enumerate().take(6) {
+            let looks: [f32; 3] = std::array::from_fn(|c| {
+                if c != face >> 1 {
+                    0.0
+                } else if face & 1 == 1 {
+                    1.0
+                } else {
+                    -1.0
+                }
+            });
+            assert_eq!(*way, looks, "face {face}");
+        }
+        for turns in 0..4 {
+            let uphill = uphill_of(turns << 23);
+            let looks: [f32; 3] = std::array::from_fn(|c| (if c == 1 { 1.0 } else { 0.0 } - uphill[c] as f32) * slant);
+            assert_eq!(ways[6 + turns as usize], looks, "a slant that rises {uphill:?}");
         }
     }
 

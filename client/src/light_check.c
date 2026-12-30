@@ -9,10 +9,11 @@
 
 const char *light_check_head(char *out, size_t capacity, const char *head, LightCheckShading shading)
 {
+    const char *defines = daylight_defines(&shading.look);
     int written = shading.on
-                    ? snprintf(out, capacity, "%s#define CHECK_LIGHT\nconst float CHECK_DARKEN = %.9g;\n%s", head,
-                               (double)shading.darken, LIGHT_CHECK_GLSL)
-                    : snprintf(out, capacity, "%s%s", head, LIGHT_CHECK_GLSL);
+                    ? snprintf(out, capacity, "%s%s#define CHECK_LIGHT\nconst float CHECK_DARKEN = %.9g;\n%s", head,
+                               defines, (double)shading.darken, LIGHT_CHECK_GLSL)
+                    : snprintf(out, capacity, "%s%s%s", head, defines, LIGHT_CHECK_GLSL);
     if (written < 0 || (size_t)written >= capacity) {
         fprintf(stderr, "light check: a shader's head is past its %zu bytes\n", capacity);
         return nullptr;
@@ -79,7 +80,7 @@ static uint32_t read_part_id(float value)
 }
 
 bool light_check_judge(LightCheck *check, MorkCore *core, sg_image light_image, sg_image part_image, int width,
-                       int height, const MorkLightFrame *frame, MorkLightCheck *out)
+                       int height, const MorkLightFrame *frame, bool proof, MorkLightCheck *out)
 {
     uint64_t pixels = (uint64_t)width * (uint64_t)height;
     if (pixels > check->pixels || !read_image(light_image, width, height, GL_RGBA, check->light)
@@ -89,10 +90,15 @@ bool light_check_judge(LightCheck *check, MorkCore *core, sg_image light_image, 
     }
     /* The sky's pixels show no surface, and are left out. */
     uint32_t count = 0;
-    for (uint64_t at = 0; at < pixels; at++) {
+    check->low_shades = 0;
+    for (uint64_t at = 0; at < pixels && !proof; at++) {
         float brightness = check->light[at][0];
         if (brightness != LIGHT_CHECK_NOTHING) {
             uint32_t surface = read_part_id(check->part[at][2]);
+            if (surface != UINT32_MAX && (surface & LIGHT_CHECK_LOW_SHADE) != 0) {
+                surface &= ~(uint32_t)LIGHT_CHECK_LOW_SHADE;
+                check->low_shades++;
+            }
             /* An actor's row and bone, or the way trim faces. */
             bool told = surface == MORK_LIGHT_SAMPLE_ACTOR || surface == MORK_LIGHT_SAMPLE_TRIM;
             check->samples[count++] = (MorkLightSample){

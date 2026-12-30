@@ -111,6 +111,6 @@ bool plants_render_upload(PlantsRenderer *renderer, MorkCore *core, const Camera
    without touching the GPU when no plants are visible. Says which marks it drew. */
 PlantsMarked plants_render_draw(const PlantsRenderer *renderer, const Camera *camera, float aspect, float height_px,
                                 const SkyUniforms *sky, const CarriedLights *carried, const CarriedUniforms *seen,
-                                const BeamLights *beams, const BeamUniforms *beamed);
+                                const BeamLights *beams, const BeamUniforms *beamed, const ShadeUniforms *shade);
 
 #endif

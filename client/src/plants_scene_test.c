@@ -515,7 +515,7 @@ static PlantsMarked drawn_frame(PlantsRenderer *renderer, const Camera *camera)
     BeamLights beams = {};
     BeamUniforms beamed = {};
     made_up_draws = (MadeUpDraws){ .kept = true };
-    return plants_render_draw(renderer, camera, 16.0f / 9.0f, 720.0f, &sky, &carried, &seen, &beams, &beamed);
+    return plants_render_draw(renderer, camera, 16.0f / 9.0f, 720.0f, &sky, &carried, &seen, &beams, &beamed, nullptr);
 }
 
 /* Must fail without rule: a frame says of the struck plants and of the one aimed at what it drew, not what was

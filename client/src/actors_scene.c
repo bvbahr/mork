@@ -312,13 +312,13 @@ bool actors_scene_window_frame(ActorsScene *scene, const MorkPosition *eye)
 
 void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float aspect, const SkyUniforms *sky,
                        const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
-                       const BeamUniforms *beamed)
+                       const BeamUniforms *beamed, const ShadeUniforms *shade)
 {
     if (!made(scene)) {
         return;
     }
     gpu_span_begin(GPU_SPAN_ACTORS);
-    actors_render_draw(&scene->renderer, camera, aspect, sky, carried, seen, beams, beamed);
+    actors_render_draw(&scene->renderer, camera, aspect, sky, carried, seen, beams, beamed, shade);
     gpu_span_end(GPU_SPAN_ACTORS);
 }
 

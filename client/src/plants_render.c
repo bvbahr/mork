@@ -48,10 +48,13 @@
     "  }\n"                                                                                                            \
     "  return level;\n"                                                                                                \
     "}\n"                                                                                                              \
+    /* `n` is the way the surface faces, or, with the trial's shade, the shade the vertex stage worked out of it. */     \
     "vec3 plant_lit(vec3 albedo, vec3 n, vec3 seen) {\n"                                                               \
     "  float sky_light_level = curve.z;\n"                                                                             \
+    "#ifndef SHADE\n"                                                                                                  \
     "  float direct = max(dot(n, sun.xyz), 0.0);\n"                                                                    \
     "  float hemi = 0.5 + 0.5 * n.y;\n"                                                                                \
+    "#endif\n"                                                                                                         \
     "  float sky_level = sky_lit(sky_light_level);\n"                                                                  \
     "  vec3 tint = vec3(0.0);\n"                                                                                       \
     "  float most = 0.0;\n"                                                                                            \
@@ -81,7 +84,11 @@
     "    level = max(level, carried);\n"                                                                               \
     "  }\n"                                                                                                            \
     "  carried_tint(tint, most, curve, run, carried_colour[max(carried_count.x - 1, 0)].rgb);\n"                       \
+    "#ifndef SHADE\n"                                                                                                  \
     "  float shade = shares.x * direct + mix(shares.y, shares.z, hemi);\n"                                             \
+    "#else\n"                                                                                                          \
+    "  vec3 shade = n;\n"                                                                                              \
+    "#endif\n"                                                                                                         \
     "  vec3 hue = most > 0.0 ? tint / most : vec3(0.0);\n"                                                             \
     "  vec3 lit = lit_hue(lit_surface(albedo, brightness(curve, level), 1.0, shade), hue);\n"                          \
     "  return fade(curve, fog, lit_checked(lit, seen, CHECK_PLANT), level, sky_light_level, length(seen));\n"          \
@@ -91,6 +98,29 @@ constexpr int PLANT_LIGHTING_BLOCK = 1;
 constexpr int PLANT_SKY_BLOCK = 2;
 constexpr int PLANT_CARRIED_BLOCK = 3;
 constexpr int PLANT_BEAM_BLOCK = 4;
+/* The vertex stage's, with the trial's shade. */
+constexpr int PLANT_SHADE_BLOCK = 5;
+
+/* What a vertex stage hands on of the way it faces, and how the fragment stage takes it: the direction itself or, with
+   the trial's shade, the shade of it under the open sky, which a plant always stands in. */
+#define PLANT_FACING_OUT "#ifdef SHADE\n" SHADE_OUT "#else\nout vec3 v_normal;\n#endif\n"
+#define PLANT_FACING                                                                                                   \
+    "void hand_facing(vec3 way) {\n"                                                                                   \
+    "#ifdef SHADE\n"                                                                                                   \
+    "  v_shade = shade_open(normalize(way));\n"                                                                        \
+    "#ifdef SHADE_PROOF\n"                                                                                             \
+    "  v_turned = normalize(way);\n"                                                                                   \
+    "#endif\n"                                                                                                         \
+    "#else\n"                                                                                                          \
+    "  v_normal = way;\n"                                                                                              \
+    "#endif\n"                                                                                                         \
+    "}\n"
+#define PLANT_FACING_IN                                                                                                \
+    "#ifdef SHADE\n" SHADE_IN "#define PLANT_FACING_HERE v_shade\n"                                                    \
+    "#else\n"                                                                                                          \
+    "in vec3 v_normal;\n"                                                                                              \
+    "#define PLANT_FACING_HERE normalize(v_normal)\n"                                                                  \
+    "#endif\n"
 
 /* Hands the fragment stage the light of the world's blocks over the plant whose foot is at `foot` from the eye, as
    `PlantInstanceGpu` has it. */
@@ -120,9 +150,9 @@ static const char *const PLANT_VS = "#version 430\n"
                                     "layout(location = 4) in vec4 style;\n"
                                     "layout(location = 5) in ivec4 glow_a;\n"
                                     "layout(location = 6) in ivec4 glow_b;\n"
-                                    "out vec3 v_normal;\n"
+                                    PLANT_FACING_OUT
                                     "out vec3 v_color;\n"
-                                    "out vec3 v_seen;\n" PLANT_GLOW PLANT_YAW
+                                    "out vec3 v_seen;\n" PLANT_GLOW PLANT_YAW PLANT_FACING
                                     "void main() {\n"
                                     "  hand_glow(0, place.xyz, glow_a);\n"
                                     "  hand_glow(1, place.xyz, glow_b);\n"
@@ -131,7 +161,7 @@ static const char *const PLANT_VS = "#version 430\n"
                                     /* What lies about the foot follows the ground. */
                                     "  from_foot.y += (1.0 - color.a) * dot(from_foot.xz, style.yz);\n"
                                     "  vec3 seen = from_foot + place.xyz;\n"
-                                    "  v_normal = yaw * normal.xyz;\n"
+                                    "  hand_facing(yaw * normal.xyz);\n"
                                     "  v_color = color.rgb;\n"
                                     "  v_seen = seen;\n"
                                     "  gl_Position = view_proj * vec4(seen, 1.0);\n"
@@ -155,11 +185,11 @@ static const char *const CRACK_VS =
     "layout(location = 4) in vec4 style;\n"
     "layout(location = 5) in ivec4 glow_a;\n"
     "layout(location = 6) in ivec4 glow_b;\n"
-    "out vec3 v_normal;\n"
+    PLANT_FACING_OUT
     "out vec3 v_seen;\n"
     "out float v_off;\n"
     "flat out vec3 v_colour;\n"
-    "out vec2 v_line;\n" PLANT_GLOW PLANT_YAW
+    "out vec2 v_line;\n" PLANT_GLOW PLANT_YAW PLANT_FACING
     "void main() {\n"
     "  hand_glow(0, place.xyz, glow_a);\n"
     "  hand_glow(1, place.xyz, glow_b);\n"
@@ -171,7 +201,7 @@ static const char *const CRACK_VS =
     /* Half a pixel more on each side, over which its edge fades. */
     "  float drawn_px = max(half_px, 0.5) + 0.5;\n"
     "  vec3 seen = (middle + yaw * across.xyz * (drawn_px / to_px)) * " PLANT_GLSL_VALUE(PLANT_CRACK_NEARER) ";\n"
-    "  v_normal = yaw * normal.xyz;\n"
+    "  hand_facing(yaw * normal.xyz);\n"
     "  v_seen = seen;\n"
     "  v_off = sign(across.w) * drawn_px;\n"
     "  v_colour = colour.rgb;\n"
@@ -192,9 +222,9 @@ static const char *const LINE_VS =
     "uniform ivec4 glow_b;\n"
     "layout(location = 0) in vec3 position;\n"
     "layout(location = 1) in vec4 color;\n"
-    "out vec3 v_normal;\n"
+    PLANT_FACING_OUT
     "out vec3 v_color;\n"
-    "out vec3 v_seen;\n" PLANT_GLOW PLANT_YAW
+    "out vec3 v_seen;\n" PLANT_GLOW PLANT_YAW PLANT_FACING
     /* How far behind the plant it lies, in metres: past every part of a trunk that is not its edge. */
     "const float BEHIND = 0.30;\n"
     "void main() {\n"
@@ -203,7 +233,7 @@ static const char *const LINE_VS =
     "  vec3 seen = plant_yaw(at.w) * (position * line.x) + at.xyz;\n"
     "  seen *= 1.0 + BEHIND / max(length(seen), 0.01);\n"
     "  float turn = float(gl_InstanceID) * (6.28318530718 / 8.0);\n"
-    "  v_normal = vec3(0.0, 1.0, 0.0);\n"
+    "  hand_facing(vec3(0.0, 1.0, 0.0));\n"
     "  v_color = look.rgb;\n"
     "  v_seen = seen;\n"
     "  gl_Position = view_proj * vec4(seen, 1.0);\n"
@@ -215,14 +245,18 @@ static const char *const LINE_VS =
     "}\n";
 
 static const char *const PLANT_FS_HEAD = "#version 430\n" SKY_GLSL;
-static const char *const PLANT_FS = PLANT_LIGHTING "in vec3 v_normal;\n"
+static const char *const PLANT_FS = PLANT_LIGHTING PLANT_FACING_IN
                                     "in vec3 v_color;\n"
                                     "in vec3 v_seen;\n"
                                     "layout(location = 0) out vec4 frag;\n"
                                     "void main() {\n"
-                                    "  frag = vec4(plant_lit(v_color, normalize(v_normal), v_seen), 1.0);\n"
+                                    "#ifdef SHADE_PROOF\n"
+                                    "  proof_way = v_turned;\n"
+                                    "  proof_raw = curve.z;\n"
+                                    "#endif\n"
+                                    "  frag = vec4(plant_lit(v_color, PLANT_FACING_HERE, v_seen), 1.0);\n"
                                     "}\n";
-static const char *const CRACK_FS = PLANT_LIGHTING "in vec3 v_normal;\n"
+static const char *const CRACK_FS = PLANT_LIGHTING PLANT_FACING_IN
                                     "in vec3 v_seen;\n"
                                     "in float v_off;\n"
                                     "flat in vec3 v_colour;\n"
@@ -230,7 +264,7 @@ static const char *const CRACK_FS = PLANT_LIGHTING "in vec3 v_normal;\n"
                                     "layout(location = 0) out vec4 frag;\n"
                                     "void main() {\n"
                                     "  float edge = clamp(v_line.x - abs(v_off), 0.0, 1.0);\n"
-                                    "  frag = vec4(plant_lit(v_colour, normalize(v_normal), v_seen), edge * v_line.y);\n"
+                                    "  frag = vec4(plant_lit(v_colour, PLANT_FACING_HERE, v_seen), edge * v_line.y);\n"
                                     "}\n";
 
 static_assert(MORK_PLANT_GLOWS == 2, "the stages take a plant's glows by name");
@@ -281,8 +315,17 @@ static void make_pass(PlantPass *pass, LightCheckShading check, const char *body
 {
     *pass = (PlantPass){};
     shader.fragment_func.source = lit_fragment(check, body);
-    if (shader.fragment_func.source == nullptr) {
+    static char vertex[PLANT_FS_CAPACITY];
+    shader.vertex_func.source = daylight_vertex(vertex, sizeof vertex, &check.look, shader.vertex_func.source);
+    if (shader.fragment_func.source == nullptr || shader.vertex_func.source == nullptr) {
         return;
+    }
+    if (check.look.shade) {
+        shader.uniform_blocks[PLANT_SHADE_BLOCK] = (sg_shader_uniform_block){
+            .stage = SG_SHADERSTAGE_VERTEX,
+            .size = sizeof(ShadeUniforms),
+            .glsl_uniforms = { SHADE_UNIFORMS },
+        };
     }
     shader.uniform_blocks[PLANT_LIGHTING_BLOCK] = (sg_shader_uniform_block){
         .stage = SG_SHADERSTAGE_FRAGMENT,
@@ -579,6 +622,7 @@ typedef struct PlantSurroundings {
     const CarriedUniforms *seen;
     const BeamLights *beams;
     const BeamUniforms *beamed;
+    const ShadeUniforms *shade;
 } PlantSurroundings;
 
 static void apply_pass(const PlantsRenderer *renderer, const PlantPass *pass, const PlantSurroundings *around)
@@ -586,11 +630,15 @@ static void apply_pass(const PlantsRenderer *renderer, const PlantPass *pass, co
     const SkyUniforms *sky = around->sky;
     const CarriedUniforms *seen = around->seen;
     const BeamUniforms *beamed = around->beamed;
+    const ShadeUniforms *shade = around->shade;
     sg_apply_pipeline(pass->pipeline);
     sg_apply_uniforms(PLANT_LIGHTING_BLOCK, &SG_RANGE(renderer->lighting));
     sg_apply_uniforms(PLANT_SKY_BLOCK, &(sg_range){ sky, sizeof *sky });
     sg_apply_uniforms(PLANT_CARRIED_BLOCK, &(sg_range){ seen, sizeof *seen });
     sg_apply_uniforms(PLANT_BEAM_BLOCK, &(sg_range){ beamed, sizeof *beamed });
+    if (shade != nullptr) {
+        sg_apply_uniforms(PLANT_SHADE_BLOCK, &(sg_range){ shade, sizeof *shade });
+    }
 }
 
 /* Binds the meshes, and the instances from the `first` on. */
@@ -699,13 +747,13 @@ static uint32_t draw_cracks(const PlantsRenderer *renderer, const PlantUniforms 
 
 PlantsMarked plants_render_draw(const PlantsRenderer *renderer, const Camera *camera, float aspect, float height_px,
                                 const SkyUniforms *sky, const CarriedLights *carried, const CarriedUniforms *seen,
-                                const BeamLights *beams, const BeamUniforms *beamed)
+                                const BeamLights *beams, const BeamUniforms *beamed, const ShadeUniforms *shade)
 {
     if (!renderer->gpu_ready || renderer->scene.frame_instances == 0u) {
         return (PlantsMarked){};
     }
     gpu_span_begin(GPU_SPAN_PLANTS);
-    PlantSurroundings around = { sky, carried, seen, beams, beamed };
+    PlantSurroundings around = { sky, carried, seen, beams, beamed, shade };
     PlantUniforms placed = {};
     camera_view_projection(camera, aspect, placed.view_proj);
     PlantsMarked drawn = { .struck = draw_solids(renderer, &placed, &around) };

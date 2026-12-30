@@ -43,7 +43,14 @@ fn every_terrain_program_places_a_corner_by_one_precise_sum() {
         let closed = head[..at].iter().filter(|line| line.starts_with("#endif")).count();
         assert_eq!(opened, closed, "`{said}` is said to some of the terrain's programs only");
     }
-    for name in ["TERRAIN_VS", "TERRAIN_VS_FACET", "TERRAIN_VS_JOINED", "TERRAIN_VS_MAIN", "TERRAIN_VS_TRIM"] {
+    for name in [
+        "TERRAIN_VS",
+        "TERRAIN_VS_FACET",
+        "TERRAIN_VS_JOINED",
+        "TERRAIN_VS_MAIN",
+        "TERRAIN_VS_CORNER",
+        "TERRAIN_VS_TRIM",
+    ] {
         let lines = stage(name);
         let mut placed = 0;
         for line in &lines {
@@ -60,6 +67,8 @@ fn every_terrain_program_places_a_corner_by_one_precise_sum() {
                 "{name} places a vertex by `{line}`: see this file's head"
             );
         }
-        assert_eq!(placed, usize::from(name != "TERRAIN_VS"), "{name}'s sums of a vertex's place");
+        // The head has none yet, and a block's quad is placed by what is joined to TERRAIN_VS_MAIN.
+        let sums = usize::from(!["TERRAIN_VS", "TERRAIN_VS_MAIN"].contains(&name));
+        assert_eq!(placed, sums, "{name}'s sums of a vertex's place");
     }
 }

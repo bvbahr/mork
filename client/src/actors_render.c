@@ -59,9 +59,12 @@ static_assert(SHADES_BINDING < GL_NEEDS_BINDINGS, "the shades binding fits gl_ne
     "  ivec3 in_it = ivec3(floor(p)) - b;\n"                                                                          \
     "  return max(c[in_it.x + 4 * in_it.y + 2 * in_it.z], mix(low, high, f.y));\n"                                        \
     "}\n"                                                                                                              \
+    /* `n` is the way the surface faces, or, with the trial's shade, the shade the vertex stage worked out of it. */     \
     "vec3 lit(vec3 albedo, vec3 n, vec3 seen, float sky_light_level, float block_level) {\n"                           \
+    "#ifndef SHADE\n"                                                                                                  \
     "  float direct = max(dot(n, sun.xyz), 0.0);\n"                                                                    \
     "  float hemi = 0.5 + 0.5 * n.y;\n"                                                                                \
+    "#endif\n"                                                                                                         \
     "  float sky_level = sky_lit(sky_light_level);\n"                                                                  \
     "  vec3 tint = vec3(0.0);\n"                                                                                       \
     "  float most = 0.0;\n"                                                                                            \
@@ -92,7 +95,11 @@ static_assert(SHADES_BINDING < GL_NEEDS_BINDINGS, "the shades binding fits gl_ne
     "    level = max(level, carried);\n"                                                                               \
     "  }\n"                                                                                                            \
     "  carried_tint(tint, most, curve, run, carried_colour[max(carried_count.x - 1, 0)].rgb);\n"                     \
+    "#ifndef SHADE\n"                                                                                                  \
     "  float shade = shares.x * direct + mix(shares.y, shares.z, hemi);\n"                                             \
+    "#else\n"                                                                                                          \
+    "  vec3 shade = n;\n"                                                                                              \
+    "#endif\n"                                                                                                         \
     "  vec3 hue = most > 0.0 ? tint / most : vec3(0.0);\n"                                                             \
     "  vec3 lit = lit_hue(lit_surface(albedo, brightness(curve, level), 1.0, shade), hue);\n"                         \
     "  return fade(curve, fog, lit_checked(lit, seen, CHECK_ACTOR), level, sky_light_level, length(seen));\n"                 \
@@ -103,6 +110,8 @@ constexpr int LIGHTING_BLOCK = 1;
 constexpr int SKY_BLOCK = 2;
 constexpr int CARRIED_BLOCK = 3;
 constexpr int BEAM_BLOCK = 4;
+/* And the vertex stage's, with the trial's shade. */
+constexpr int SHADE_BLOCK = 5;
 
 /* One text for every pipeline: an actor drawn depth first is lit only where the depth of its first draw and of its
    second are the same to the last bit, which `invariant` holds two programs to whatever else each computes. */
@@ -120,7 +129,10 @@ static const char *const ACTOR_VS = "#version 430\n"
                                     "layout(location = 5) in vec2 light;\n"
                                     /* The actor's row of the palette and of the flashlight-shade header table. */
                                     "layout(location = 6) in uint row;\n"
+                                    "#ifdef SHADE\n" SHADE_OUT
+                                    "#else\n"
                                     "out vec3 v_normal;\n"
+                                    "#endif\n"
                                     "out vec3 v_color;\n"
                                     "out vec3 v_seen;\n"
                                     "flat out float v_sky;\n"
@@ -138,7 +150,15 @@ static const char *const ACTOR_VS = "#version 430\n"
                                     "  float c = cos(placement.w), s = sin(placement.w);\n"
                                     "  mat3 yaw = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);\n"
                                     "  vec3 seen = yaw * body + placement.xyz;\n"
+                                    "#ifdef SHADE\n"
+                                    "  vec3 way = normalize(yaw * n);\n"
+                                    "  v_shade = shade_between(shade_open(way), shade_shut(way), light.x);\n"
+                                    "#ifdef SHADE_PROOF\n"
+                                    "  v_turned = way;\n"
+                                    "#endif\n"
+                                    "#else\n"
                                     "  v_normal = yaw * n;\n"
+                                    "#endif\n"
                                     "  v_color = color.rgb;\n"
                                     "  v_seen = seen;\n"
                                     "  v_sky = light.x;\n"
@@ -152,9 +172,9 @@ static const char *const ACTOR_VS = "#version 430\n"
    keep ACTOR_FS verbatim; check runs swap in ACTOR_FS_CHECK, sharing ACTOR_FS_BODY so both run one
    shade lookup while the check copy also writes the vertex's own row and bone to the part target. */
 static const char *const ACTOR_FS_HEAD = "#version 430\n" SKY_GLSL;
+#define ACTOR_FACING_IN "#ifdef SHADE\n" SHADE_IN "#else\nin vec3 v_normal;\n#endif\n"
 #define ACTOR_FS_INPUTS                                                                                                \
-    LIGHTING "in vec3 v_normal;\n"                                                                                     \
-             "in vec3 v_color;\n"                                                                                      \
+    LIGHTING ACTOR_FACING_IN "in vec3 v_color;\n"                                                                      \
              "in vec3 v_seen;\n"                                                                                       \
              "flat in float v_sky;\n"                                                                                  \
              "flat in float v_block;\n"                                                                                \
@@ -165,10 +185,20 @@ static const char *const ACTOR_FS_HEAD = "#version 430\n" SKY_GLSL;
     "  if (beam_count.x > 0) {\n"                                                                                      \
     "    beam_shade_begin(v_row, v_bone);\n"                                                                           \
     "  }\n"                                                                                                            \
-    "  frag = vec4(lit(v_color, normalize(v_normal), v_seen, v_sky, v_block), 1.0);\n"
+    "#ifdef SHADE_PROOF\n"                                                                                             \
+    "  proof_way = v_turned;\n"                                                                                        \
+    "  proof_raw = v_sky;\n"                                                                                           \
+    "#endif\n"                                                                                                         \
+    "#ifdef SHADE\n"                                                                                                   \
+    "  frag = vec4(lit(v_color, v_shade, v_seen, v_sky, v_block), 1.0);\n"                                             \
+    "#else\n"                                                                                                          \
+    "  frag = vec4(lit(v_color, normalize(v_normal), v_seen, v_sky, v_block), 1.0);\n"                                 \
+    "#endif\n"
 static const char *const ACTOR_FS = ACTOR_FS_INPUTS "void main() {\n" ACTOR_FS_BODY "}\n";
 static const char *const ACTOR_FS_CHECK = ACTOR_FS_INPUTS "void main() {\n" ACTOR_FS_BODY
+                                                          "#ifndef SHADE_PROOF\n"
                                                           "  check_part.xy = vec2(float(v_row), float(v_bone));\n"
+                                                          "#endif\n"
                                                           "}\n";
 
 /* The stage that lays an actor's depth, which the pipeline writes without it. */
@@ -191,11 +221,12 @@ typedef struct ActorUniforms {
 /* Room for the fragment stage's source, joined as the pipeline is made (`carried_shader`). */
 constexpr size_t ACTOR_FS_CAPACITY = 24576;
 
-/* The shader of ACTOR_VS and `fragment`, with what the vertex stage takes; `lit` adds what LIGHTING's takes. */
-static sg_shader make_actor_shader(const char *fragment, bool lit, const char *label)
+/* The shader of `vertex`, which is ACTOR_VS, and `fragment`, with what the vertex stage takes; `lit` adds what
+   LIGHTING's takes. */
+static sg_shader make_actor_shader(const char *vertex, const char *fragment, bool lit, const char *label)
 {
     sg_shader_desc desc = {
-        .vertex_func.source = ACTOR_VS,
+        .vertex_func.source = vertex,
         .fragment_func.source = fragment,
         .attrs = {
             [0] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "position" },
@@ -255,6 +286,13 @@ static sg_shader make_actor_shader(const char *fragment, bool lit, const char *l
         .size = sizeof(BeamUniforms),
         .glsl_uniforms = { BEAM_UNIFORMS },
     };
+    if (vertex != ACTOR_VS) {
+        desc.uniform_blocks[SHADE_BLOCK] = (sg_shader_uniform_block){
+            .stage = SG_SHADERSTAGE_VERTEX,
+            .size = sizeof(ShadeUniforms),
+            .glsl_uniforms = { SHADE_UNIFORMS },
+        };
+    }
     desc.views[1] = (sg_shader_view){
         .storage_buffer = {
             .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = CARRIED_BINDING,
@@ -322,17 +360,20 @@ static bool make_actor_pipelines(ActorsRenderer *renderer, LightCheckShading che
     const char *beamed = beams_shader(after, sizeof after, true, check.on ? ACTOR_FS_CHECK : ACTOR_FS);
     const char *source =
         checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
-    if (source == nullptr) {
+    /* The other programs lay depth and marks, and shade nothing. */
+    static char shaded[ACTOR_FS_CAPACITY];
+    const char *vertex = check.look.shade ? daylight_vertex(shaded, sizeof shaded, &check.look, ACTOR_VS) : ACTOR_VS;
+    if (source == nullptr || vertex == nullptr) {
         return false;
     }
-    renderer->lit_shader = make_actor_shader(source, true, "actor shader");
+    renderer->lit_shader = make_actor_shader(vertex, source, true, "actor shader");
     sg_pipeline_desc at_once = actor_pipeline_desc(renderer->lit_shader, check, "actor pipeline");
     renderer->at_once = sg_make_pipeline(&at_once);
     sg_pipeline_desc seen = actor_pipeline_desc(renderer->lit_shader, check, "seen actor pipeline");
     seen.depth.compare = SG_COMPAREFUNC_EQUAL;
     seen.depth.write_enabled = false;
     renderer->seen = sg_make_pipeline(&seen);
-    renderer->depth_shader = make_actor_shader(ACTOR_FS_DEPTH, false, "actor depth shader");
+    renderer->depth_shader = make_actor_shader(ACTOR_VS, ACTOR_FS_DEPTH, false, "actor depth shader");
     sg_pipeline_desc depth = actor_pipeline_desc(renderer->depth_shader, check, "actor depth pipeline");
     for (int i = 0; i < depth.color_count; i++) {
         depth.colors[i].write_mask = SG_COLORMASK_NONE;
@@ -346,7 +387,7 @@ static bool make_actor_pipelines(ActorsRenderer *renderer, LightCheckShading che
         fprintf(stderr, "actors: the check's marks do not fit their stage\n");
         return false;
     }
-    renderer->marked_shader = make_actor_shader(fragment, false, "actor mark shader");
+    renderer->marked_shader = make_actor_shader(ACTOR_VS, fragment, false, "actor mark shader");
     sg_pipeline_desc marked = actor_pipeline_desc(renderer->marked_shader, check, "actor mark pipeline");
     marked.colors[0].write_mask = SG_COLORMASK_NONE;
     marked.depth.write_enabled = false;
@@ -781,7 +822,7 @@ static void draw_submitted(const ActorsRenderer *renderer, bool depth_first, con
 
 void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky,
                         const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
-                        const BeamUniforms *beamed)
+                        const BeamUniforms *beamed, const ShadeUniforms *shade)
 {
     ActorUniforms uniforms = {};
     camera_view_projection(camera, aspect, uniforms.view_proj);
@@ -815,6 +856,9 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
         sg_apply_uniforms(SKY_BLOCK, &(sg_range){ sky, sizeof *sky });
         sg_apply_uniforms(CARRIED_BLOCK, &(sg_range){ seen, sizeof *seen });
         sg_apply_uniforms(BEAM_BLOCK, &(sg_range){ beamed, sizeof *beamed });
+        if (shade != nullptr) {
+            sg_apply_uniforms(SHADE_BLOCK, &(sg_range){ shade, sizeof *shade });
+        }
         draw_submitted(renderer, depth_first != 0, &lit);
     }
 }

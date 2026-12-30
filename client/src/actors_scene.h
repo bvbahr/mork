@@ -144,7 +144,7 @@ bool actors_scene_window_frame(ActorsScene *scene, const MorkPosition *eye);
    `seen` lists from `carried` and the beams `beamed` lists from `beams`. */
 void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float aspect, const SkyUniforms *sky,
                        const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
-                       const BeamUniforms *beamed);
+                       const BeamUniforms *beamed, const ShadeUniforms *shade);
 
 /* Prints the load the last upload drew, as `actors: <n> drawn, <v> vertices, <t> triangles, <d> draws,
    <b> bones`, the vertices, triangles and draws being those submitted, and `actors: <n> submitted`,

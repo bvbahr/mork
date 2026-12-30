@@ -640,7 +640,7 @@ static bool frame_with_beams(Window *window, uint64_t beams_live)
         return false;
     }
     gpu.draws = 0;
-    actors_scene_draw(&window->scene, &camera, 1.0f, &sky, &carried, &seen, &beams, &beamed);
+    actors_scene_draw(&window->scene, &camera, 1.0f, &sky, &carried, &seen, &beams, &beamed, nullptr);
     return true;
 }
 

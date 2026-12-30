@@ -25,6 +25,7 @@
 #include "camera.h"
 #include "core_digest.h"
 #include "crash_log.h"
+#include "daylight.h"
 #include "dig.h"
 #include "display.h"
 #include "figures.h"
@@ -197,6 +198,8 @@ static struct {
         /* When the ending session's profile had been written, which the first of those frames waited for too. */
         uint64_t written_ns;
     } rejoin;
+    /* The parts of the light's trial that are on, as MORK_LIGHT says. */
+    DaylightLook light;
     /* Whether the player asked for a profile, which the frame writes once it is counted. */
     bool profile_asked;
     /* The debug text: what it shows, when its cadence last came round (0 before) and whether it is
@@ -218,7 +221,9 @@ static struct {
 static LightCheckShading check_shading(CheckDarken part)
 {
     bool darkened = app.options.check_darken == part;
-    return (LightCheckShading){ .on = app.options.check_light, .darken = darkened ? CHECK_DARKENED : 1.0f };
+    return (LightCheckShading){
+        .on = app.options.check_light, .darken = darkened ? CHECK_DARKENED : 1.0f, .look = app.light,
+    };
 }
 
 /* The world's target, terrain and camera, in the colours of the held content's blocks. False, after
@@ -880,21 +885,27 @@ static bool upload_world(MorkCore *core)
    the block. */
 static void draw_world(const MorkView *view, const BeamUniforms *beamed)
 {
-    SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
+    const MorkViewSettings *settings = &app.settings.view;
+    SkyUniforms sky = sky_uniforms(&view->sky, settings->max_light);
+    ShadeUniforms day = {};
+    if (app.light.shade) {
+        day = daylight_shade(&app.light, view->sky.ms_of_day, settings->light_faces, settings->max_light);
+    }
+    const ShadeUniforms *shade = app.light.shade ? &day : nullptr;
     float aspect = world_aspect();
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
     app.terrain.light.fog = app.actors.renderer.lighting.fog = app.plants.lighting.fog = app.fog;
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
-    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
+    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed, shade);
     static const BeamUniforms NO_BEAMS;
     const BeamUniforms *on_plants = app.options.check_darken == CHECK_DARKEN_PLANTS_BEAM ? &NO_BEAMS : beamed;
     gpu_span_begin(GPU_SPAN_LAND);
     plants_marked_count(&app.marked, plants_render_draw(&app.plants, &app.camera, aspect, (float)app.target.height, &sky,
-                                                        &app.carried, &carried, &app.beams, on_plants));
+                                                        &app.carried, &carried, &app.beams, on_plants, shade));
     gpu_span_begin(GPU_SPAN_TERRAIN);
     terrain_cracked_count(&app.cracked,
                           terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams,
-                                       beamed));
+                                       beamed, shade));
     gpu_span_end(GPU_SPAN_TERRAIN);
     gpu_span_end(GPU_SPAN_LAND);
     BlockMark mark;
@@ -967,9 +978,12 @@ static void check_wait(int32_t ended)
    the view distance, where no chunk need be held, and in one the server refused as far from the player; the core judges
    them there by what it knows without the chunk. A darker
    pixel is named last: a run darkened on purpose is to fail for that alone (map_darkened, tools/harness), so whatever
-   else is wrong is told first. */
-static const char *check_failure(const MorkLightCheck *judged)
+   else is wrong is told first. With the light's trial, neither may any of its `low_shades` be under the floor. */
+static const char *check_failure(const MorkLightCheck *judged, uint32_t low_shades)
 {
+    if (low_shades > 0) {
+        return "a pixel shaded under the floor";
+    }
     uint32_t samples = judged->judged + judged->skipped + judged->outside + judged->no_slant + judged->buried;
     if (judged->brighter > 0) {
         return "a pixel drawn brighter than any light that reaches it";
@@ -1046,7 +1060,7 @@ static int32_t check_frame(MorkCore *core, const MorkView *view)
             .width = (uint32_t)app.target.width,
         };
         ran = light_check_judge(&app.check.readback, core, app.target.check, app.target.check_part, app.target.width,
-                                app.target.height, &frame, &judged);
+                                app.target.height, &frame, app.light.proof, &judged);
     }
     app.check.judging_ns += now_ns() - start;
     app.check.frames++;
@@ -1069,7 +1083,7 @@ static int32_t check_frame(MorkCore *core, const MorkView *view)
         failure = "never settled";
         printf("check: viewpoint %s %s in %" PRIu32 " frames\n", name, failure, app.check.frames);
     } else {
-        failure = check_failure(&judged);
+        failure = check_failure(&judged, app.check.readback.low_shades);
         uint32_t samples = judged.judged + judged.skipped + judged.outside + judged.no_slant + judged.buried;
         printf("check: viewpoint %s, %" PRIu32 " samples, %" PRIu32 " judged, %" PRIu32 " lit, %" PRIu32
                " carried, %" PRIu32 " beamed, %" PRIu32 " actors, %" PRIu32 " coarse, %" PRIu32
@@ -1097,6 +1111,9 @@ static int32_t check_frame(MorkCore *core, const MorkView *view)
                (double)judged.most_step, judged.step_voxel[0], judged.step_voxel[1],
                judged.step_voxel[2], (double)app.check.judging_ns / 1e6, app.check.frames, failure != nullptr ? ": fails, " : "",
                failure != nullptr ? failure : "");
+    }
+    if (app.light.shade && ran && judged.settled) {
+        printf("shade: viewpoint %s, %" PRIu32 " pixels under the floor\n", name, app.check.readback.low_shades);
     }
     app.shot_failed = app.shot_failed || failure != nullptr;
     fflush(stdout);
@@ -2002,6 +2019,9 @@ sapp_desc sokol_main(int argc, char *argv[])
     if (app.options.walks && app.options.eyes_shot_path == nullptr && !posed) {
         fprintf(stderr, "--hold and --pace are the headless client's, or need --eyes; --pitch too, but for a run "
                         "given --shot or --ticks, and --hand, but for one that flies viewpoints\n");
+        exit(2);
+    }
+    if (!daylight_parse(&app.light, getenv("MORK_LIGHT"))) {
         exit(2);
     }
     crash_log_install(app.options.crash_log);

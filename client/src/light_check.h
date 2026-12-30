@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+#include "daylight.h"
 #include "mork_core.h"
 #include "sokol_gfx.h"
 
@@ -34,11 +35,17 @@ static_assert(sizeof(MorkLightSample) == 4 * sizeof(float) + 5 * sizeof(uint32_t
 #define LIGHT_CHECK_NOTHING (-1.0f)
 
 /* How a world pipeline is made: for a check run, writing the check's target as a second colour,
-   and its light scaled by `darken`, which is 1 but where a test darkens it on purpose. */
+   and its light scaled by `darken`, which is 1 but where a test darkens it on purpose; and under which parts of the
+   light's trial. */
 typedef struct LightCheckShading {
     bool on;
     float darken;
+    DaylightLook look;
 } LightCheckShading;
+
+/* Added to a pixel's mark, over every mark there is, where a channel of its shade is under the floor (daylight.h):
+   `light_check_judge` counts it and takes it off. */
+#define LIGHT_CHECK_LOW_SHADE 1024
 
 /* A world fragment stage's light, after SKY_GLSL, whose GAMMA it uses, in three steps a stage takes
    in turn: `lit_surface` gives the encoded colour of a surface of linear colour `albedo`, shaded by
@@ -59,7 +66,7 @@ typedef struct LightCheckShading {
 #define LIGHT_CHECK_TEXT(x) #x
 #define LIGHT_CHECK_VALUE(x) LIGHT_CHECK_TEXT(x)
 #define LIGHT_CHECK_GLSL                                                                                               \
-    /* What a stage marks its pixel with for what it draws, as MorkLightSample says. */                               \
+    /* What a stage marks its pixel with for what it draws, as MorkLightSample says. */                                \
     "const float CHECK_FINE = 0.0;\n"                                                                                  \
     "const float CHECK_COARSE = float(" LIGHT_CHECK_VALUE(MORK_LIGHT_SAMPLE_COARSE) ");\n"                             \
     "const float CHECK_ACTOR = float(" LIGHT_CHECK_VALUE(MORK_LIGHT_SAMPLE_ACTOR) ");\n"                               \
@@ -69,11 +76,30 @@ typedef struct LightCheckShading {
     "const float CHECK_TRIM = float(" LIGHT_CHECK_VALUE(MORK_LIGHT_SAMPLE_TRIM) ");\n"                                 \
     "const float CHECK_FACING = float(" LIGHT_CHECK_VALUE(MORK_LIGHT_SAMPLE_FACING) ");\n"                             \
     "const float CHECK_LEANS = float(" LIGHT_CHECK_VALUE(MORK_LIGHT_SAMPLE_LEANS) ");\n"                               \
+    "#ifdef SHADE\n"                                                                                                   \
+    "#define FACING_SHADE vec3\n"                                                                                      \
+    "const float CHECK_LOW_SHADE = float(" LIGHT_CHECK_VALUE(LIGHT_CHECK_LOW_SHADE) ");\n"                             \
+    "#else\n"                                                                                                          \
+    "#define FACING_SHADE float\n"                                                                                     \
+    "#endif\n"                                                                                                         \
     "#ifdef CHECK_LIGHT\n"                                                                                             \
     "layout(location = 1) out vec4 check_light;\n"                                                                     \
     "layout(location = 2) out vec4 check_part;\n"                                                                      \
+    "#ifdef SHADE\n"                                                                                                   \
+    "vec3 check_shade;\n"                                                                                              \
+    "#endif\n"                                                                                                         \
+    "#ifdef SHADE_PROOF\n"                                                                                             \
+    "vec3 proof_way;\n"                                                                                                \
+    "float proof_raw;\n"                                                                                               \
+    "#endif\n"                                                                                                         \
     "vec3 light_factor;\n"                                                                                             \
-    "vec3 lit_surface(vec3 albedo, float bright, float occlusion, float facing) {\n"                                   \
+    "vec3 lit_surface(vec3 albedo, float bright, float occlusion, FACING_SHADE facing) {\n"                            \
+    "#ifdef SHADE_LOW\n"                                                                                               \
+    "  facing *= 0.9;\n"                                                                                               \
+    "#endif\n"                                                                                                         \
+    "#ifdef SHADE\n"                                                                                                   \
+    "  check_shade = facing;\n"                                                                                        \
+    "#endif\n"                                                                                                         \
     "  light_factor = vec3(pow(bright, 1.0 / GAMMA) * CHECK_DARKEN);\n"                                                \
     "  return pow(albedo * (occlusion * facing), vec3(1.0 / GAMMA)) * light_factor;\n"                                 \
     "}\n"                                                                                                              \
@@ -84,11 +110,25 @@ typedef struct LightCheckShading {
     "vec3 lit_checked(vec3 lit, vec3 seen, float mark) {\n"                                                            \
     "  float brightest = max(light_factor.r, max(light_factor.g, light_factor.b));\n"                                  \
     "  check_light = vec4(min(pow(brightest, GAMMA), 1.0), seen);\n"                                                   \
+    /* The floor itself, mixed between a triangle's corners, comes out some 2e-5 of it lower. A thousandth of it is    \
+       under a tenth of a step of 255 on the screen. */                                                                \
+    "#ifdef SHADE\n"                                                                                                   \
+    "  mark += any(lessThan(check_shade, vec3(SHADE_FLOOR * (1.0 - 1e-3)))) ? CHECK_LOW_SHADE : 0.0;\n"                \
+    "#endif\n"                                                                                                         \
+    "#ifdef LIGHT_LOW_SPOT\n"                                                                                          \
+    "  if (all(lessThan(abs(gl_FragCoord.xy - vec2(640.0, 200.0)), vec2(20.0)))) {\n"                                  \
+    "    check_light.x = pow(max(pow(check_light.x, 1.0 / GAMMA) - 0.01 / 15.0, 0.0), GAMMA);\n"                       \
+    "  }\n"                                                                                                            \
+    "#endif\n"                                                                                                         \
     "  check_part = vec4(0.0, 0.0, mark, 0.0);\n"                                                                      \
+    "#ifdef SHADE_PROOF\n"                                                                                             \
+    "  check_light = vec4(check_shade, proof_raw);\n"                                                                  \
+    "  check_part = vec4(proof_way, mark);\n"                                                                          \
+    "#endif\n"                                                                                                         \
     "  return lit;\n"                                                                                                  \
     "}\n"                                                                                                              \
     "#else\n"                                                                                                          \
-    "vec3 lit_surface(vec3 albedo, float bright, float occlusion, float facing) {\n"                                   \
+    "vec3 lit_surface(vec3 albedo, float bright, float occlusion, FACING_SHADE facing) {\n"                            \
     "  return pow(albedo * (bright * occlusion * facing), vec3(1.0 / GAMMA));\n"                                       \
     "}\n"                                                                                                              \
     "vec3 lit_hue(vec3 lit, vec3 hue) {\n"                                                                             \
@@ -112,6 +152,8 @@ typedef struct LightCheck {
     float (*part)[4];
     MorkLightSample *samples;
     uint32_t pixels;
+    /* Pixels of the last picture judged with a shade under the floor. */
+    uint32_t low_shades;
 } LightCheck;
 
 /* Makes room for `pixels`. False, after saying why on stderr, when there is no memory for them. */
@@ -121,9 +163,10 @@ void light_check_shutdown(LightCheck *check);
 /* Reads back `light_image` and `part_image`, the check's targets, `width` by `height`, once the
    world's pass that drew them has ended, and has the core judge the pixels a world surface covers as
    a picture of `frame`, into `out`. False, after saying why on stderr, when the readback or the core
-   fails. */
+   fails. A proof of the shade (DaylightLook) has the shade there and not the light: nothing of it is judged, and it
+   is there to be kept (`light_check_dump`). */
 bool light_check_judge(LightCheck *check, MorkCore *core, sg_image light_image, sg_image part_image, int width,
-                       int height, const MorkLightFrame *frame, MorkLightCheck *out);
+                       int height, const MorkLightFrame *frame, bool proof, MorkLightCheck *out);
 
 /* What a dump says of its frame before the pixels, each a float. */
 typedef struct LightDumpHead {
