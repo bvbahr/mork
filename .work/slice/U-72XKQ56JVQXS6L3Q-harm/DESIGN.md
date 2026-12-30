@@ -355,17 +355,21 @@ slots, 16 more in the first game. An actor there with a seat is a player, and on
 - *One queue, in the seats.* Today only who comes back waits in a held seat, and a newcomer waits at the gate in no
   order. Here everybody who waits has a seat: a join takes a free one and holds it, also for a player without a
   character yet, and one who asks to begin anew has theirs. Without a free seat a join is declined, as today. Each seat
-  has the tick since when nothing but the slot is missing: ground, a row and goods are there. The earliest is served
-  first, a tie by the seat. If one of those is missing again, they begin at the end. So nobody who waits for a row holds
-  up those who only want a slot. Whoever no longer knocks, or whose link goes, is out of the queue on that tick.
-  `end_holds` then frees a seat that has no character too.
-- *Making room:* only those count who lack the slot and nothing else. While there is one no body comes out, and as many
-  fold as there are, beyond the slots already held back: only those that have been out for longer than a freed slot is
-  held, the farthest from every seated player first. If there are too few, the next goes as its time is over.
+  has the tick since when a row and goods are there for it. The earliest is served first, a tie by the seat. If one of
+  those is missing again, they begin at the end. *The ground is waited for side by side,* as today, and a slot that is
+  due to a seat is kept for it until the ground is there too. There are as many slots as seats and bodies out, so one
+  that is kept takes none from anybody. So nobody who waits for a row holds up those who only want a slot. Whoever no
+  longer knocks, or whose link goes, is out of the queue on that tick. `end_holds` then frees a seat that has no
+  character too.
+- *Making room:* only those count who have a row and goods and no slot yet. While there is one no body comes out, and as
+  many fold as there are, beyond the slots already held back: only those that have been out for longer than a freed slot
+  is held, the farthest from every seated player first. If there are too few, the next goes as its time is over.
 - *How long:* a slot freed on tick 0 can be had on tick 49, where a hold is 48. A body stays out for 49 ticks at least.
-  With the tick on which each is seen that is 100 ticks at most *for each who waits, from when only the slot is
-  missing*. How long somebody waits for a row, goods or ground is not in it. Eight leave and eight come: 49. Eight die
-  and begin anew, all bodies new: 98.
+  With the tick on which each is seen that is 100 ticks at most *for each who waits, from when row and goods are there*.
+  How long somebody waits for those is not in it. With the ground beside it the longer of the two counts, and not their
+  sum. A join has to be in within `join_patience_ms`, 150 ticks, or it is turned away. One without a row or goods is
+  declined at once, so only who has a seat already waits for those. Eight leave and eight come: 49. Eight die and begin
+  anew, all bodies new: 98.
 
 This was designed and reviewed in slice/away for characters that stay, and moved here on 2026-12-30.
 
@@ -568,11 +572,13 @@ person who would begin one runs instead. The stacks, and a taking is refused as 
   would have ended: nothing of it comes to pass, and nothing can be done sooner than by staying. Hunters have lost one
   whose link moves to a new session, and find them again.
 - **The front,** with eight rows and their goods free: 16 bodies out and all seats taken, all leave and eight others
-  join on one tick, and again as soon as those are in; and all eight die on one tick beside 16 bodies. Each is in within
-  100 ticks of asking, in the queue's order, and nobody is declined. One gives up waiting, one loses the link, one waits
-  for a row meanwhile: the others are no later. The bodies come out again as they were. *With all 272 rows taken* eight
-  die: all are told to wait, none is in, and each row that goes lets the first in. Meanwhile another player there still
-  sees the bodies come out.
+  join on one tick, and again as soon as those are in; and all eight die on one tick beside 16 bodies. Each has a slot
+  within 100 ticks of asking, in the queue's order, and nobody is declined. Once more on ground that has to be made
+  first: all are in before `join_patience_ms` is over. And eight without a character join a fresh server at once: all
+  stand on their ground as soon as they do today, some 110 ticks, as the queue adds nothing while slots are free. One
+  gives up waiting, one loses the link, one waits for a row meanwhile: the others are no later. The bodies come out
+  again as they were. *With all 272 rows taken* eight die: all are told to wait, none is in, and each row that goes lets
+  the first in. Meanwhile another player there still sees the bodies come out.
 - **Anew:** a cut and a lost link at each boundary between dying and standing there again: one kit, one character, and
   the client shows the same as the server has. `Begin` sent twice, and once more after the next death, words of actors
   before and after `Begun`, inputs for the old actor. As many bodies as rows, the last one emptied, all players dead, a

@@ -54,8 +54,8 @@ the looks stay open until step 6 measures them, and they see the diffs of steps 
   tests, lines in a tick. Whoever briefs a step has its share of them checked first.
 - On 2026-12-30 the owner's last two answers were worked in: "Somebody who leaves" is one case instead of three, and the
   front of the actors' table with its joins that wait moved here from slice/away, into step 1. Both were
-  reviewed that day: 13 points for the two slices, one fix round, one check. The check left six small ones. They are
-  worked in, and nobody has checked those six.
+  reviewed that day: 13 points for the two slices, one fix round, one check. The check left six small ones, and the
+  engine's lead one more, that ground and slot are waited for side by side. Nobody has checked those seven.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
