@@ -4,7 +4,7 @@
 use super::super::geom::V;
 use super::super::loads::{Body, Contacts, Kind, Many};
 use super::super::{Options, Triangles};
-use super::engine::{pose, shape, vector, wide};
+use super::engine::{Look, of_the_ground, pose, shape, vector, wide};
 use super::rapier::math::{Real, Vector};
 use super::rapier::prelude::*;
 
@@ -29,6 +29,7 @@ struct Car {
     speed: Option<Real>,
     /// How far each tread is bent while parked, along and across.
     tread: [[Real; 2]; 4],
+    look: Look,
 }
 
 struct World {
@@ -137,7 +138,7 @@ impl World {
 
 impl Many for World {
     fn ground(&mut self, mesh: &Triangles) {
-        let made = ColliderBuilder::new(shape(mesh, self.options)).friction(FRICTION).restitution(0.0);
+        let made = ColliderBuilder::new(shape(mesh, self.options)).friction(FRICTION).restitution(0.0).collision_groups(of_the_ground());
         self.world.insert_collider(made, None);
     }
 
@@ -173,7 +174,7 @@ impl Many for World {
             self.world.insert_collider(speck, Some(handle));
         }
         if matches!(kind, Kind::Car) {
-            self.cars.push(Car { body: handle, speed: None, tread: [[0.0; 2]; 4] });
+            self.cars.push(Car { body: handle, speed: None, tread: [[0.0; 2]; 4], look: Look::default() });
         }
         self.bodies.push(handle);
     }
@@ -204,6 +205,12 @@ impl Many for World {
     }
 
     fn step(&mut self) {
+        if self.options.clear {
+            let half = Vector::new(CAR_HALF[0], CAR_HALF[1], CAR_HALF[2]);
+            for car in &mut self.cars {
+                car.look.step(&mut self.world, car.body, half, self.options.substeps);
+            }
+        }
         self.world.step();
     }
 

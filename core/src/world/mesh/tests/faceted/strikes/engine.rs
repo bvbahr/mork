@@ -46,8 +46,64 @@ pub(super) fn shape(mesh: &Triangles, options: Options) -> SharedShape {
     SharedShape::trimesh_with_flags(points, mesh.indices.clone(), flags(options)).expect("a mesh with triangles")
 }
 
+/// The group the ground is of, so that a car's box can leave it out.
+pub(super) const GROUND: Group = Group::GROUP_1;
+
+/// How far from the ground a car's box, moved as far as a tick takes it, must stay to be clear of it, in metres.
+const CLEAR: Real = 0.1;
+
+/// Whether each car's box is clear of the ground, asked once a tick, and again when a push has changed its way.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Look {
+    steps_left: u32,
+    velocity: Vector,
+    clear: bool,
+}
+
+impl Look {
+    /// Before a step: leaves the ground out for the box of `handle`, of `half`, as long as it stays clear of it.
+    pub(super) fn step(&mut self, world: &mut PhysicsWorld, handle: RigidBodyHandle, half: Vector, steps: u32) {
+        let body = &world.bodies[handle];
+        if body.is_sleeping() {
+            return;
+        }
+        let tick = world.integration_parameters.dt * steps as Real;
+        let (velocity, spin) = (body.linvel(), body.angvel());
+        // What a push adds to the way within the tick is within half the margin, or it is looked again.
+        let pushed = self.clear && (velocity - self.velocity).length() * tick > CLEAR / 2.0;
+        if self.steps_left > 0 && !pushed {
+            self.steps_left -= 1;
+            return;
+        }
+        let at = *body.position();
+        let way = velocity * tick;
+        let along = at.rotation.inverse() * way;
+        let turned = spin.length() * tick * half.length();
+        let grown = half + along.abs() * 0.5 + Vector::splat(CLEAR + turned);
+        let made = Cuboid::new(grown);
+        let middle = Pose::from_parts(at.translation + way * 0.5, at.rotation);
+        let queries = world.query_pipeline_with_filter(QueryFilter::only_fixed());
+        let clear = queries.intersect_shape(middle, &made).next().is_none();
+        (self.steps_left, self.velocity) = (steps - 1, velocity);
+        if clear != self.clear {
+            self.clear = clear;
+            let hull = world.bodies[handle].colliders()[0];
+            let filter = if clear { Group::ALL.difference(GROUND) } else { Group::ALL };
+            let groups = InteractionGroups::new(Group::ALL, filter, InteractionTestMode::And);
+            world.colliders[hull].set_collision_groups(groups);
+        }
+    }
+}
+
+pub(super) fn of_the_ground() -> InteractionGroups {
+    InteractionGroups::new(GROUND, Group::ALL, InteractionTestMode::And)
+}
+
 struct World {
     world: PhysicsWorld,
+    /// The body's box, where it is a car's.
+    hull: Option<Vector>,
+    look: Look,
     body: Option<RigidBodyHandle>,
     fixed: Vec<ColliderHandle>,
     options: Options,
@@ -67,12 +123,12 @@ pub(in super::super) fn new(options: Options, friction: f64, gravity: bool) -> B
         world.integration_parameters.num_solver_iterations = passes;
     }
     world.integration_parameters.dt = (1.0 / 30.0 / f64::from(options.substeps)) as Real;
-    Box::new(World { world, body: None, fixed: Vec::new(), options, friction })
+    Box::new(World { world, hull: None, look: Look::default(), body: None, fixed: Vec::new(), options, friction })
 }
 
 impl World {
     fn fixed(&mut self, collider: ColliderBuilder) -> usize {
-        let made = collider.friction(self.friction as Real).restitution(0.0);
+        let made = collider.friction(self.friction as Real).restitution(0.0).collision_groups(of_the_ground());
         self.fixed.push(self.world.insert_collider(made, None));
         self.fixed.len() - 1
     }
@@ -127,6 +183,8 @@ impl Sim for World {
             let speck = ColliderBuilder::ball(self.options.speck_in(thinnest) as Real).density(0.0).collision_groups(groups);
             self.world.insert_collider(speck, Some(handle));
         }
+        self.hull = matches!(kind, Kind::Hull).then(|| Vector::new(half[0], half[1], half[2]));
+        self.look = Look::default();
         self.body = Some(handle);
     }
 
@@ -137,6 +195,9 @@ impl Sim for World {
     }
 
     fn step(&mut self) {
+        if let (true, Some(half), Some(body)) = (self.options.clear, self.hull, self.body) {
+            self.look.step(&mut self.world, body, half, self.options.substeps);
+        }
         self.world.step();
     }
 

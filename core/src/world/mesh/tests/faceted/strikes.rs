@@ -84,6 +84,8 @@ struct Options {
     /// The speck's radius as a share of its body's thinnest half, in its stead.
     speck_part: Option<f64>,
     mute: bool,
+    /// A car's box is asked for no contact with the ground, nor swept through it, in a tick in which it stays clear.
+    clear: bool,
     /// The speed below which the engine takes a body to be at rest, where it isn't its own 0.05 m/s (the loads only).
     rest: Option<f64>,
     /// The solver's passes within a step, where they aren't the engine's own 4.
@@ -112,6 +114,7 @@ const STOCK: Options = Options {
     speck: 0.001,
     speck_part: None,
     mute: false,
+    clear: false,
     rest: None,
     passes: None,
     parted: None,
@@ -239,6 +242,7 @@ fn options() -> Options {
             "2-steps" => options.substeps = 2,
             "3-steps" => options.substeps = 3,
             "mute" => options.mute = true,
+            "clear" => options.clear = true,
             "wheel-hull" => options.wheel_hull = true,
             // The extra rows' setting, to see a path of theirs.
             "forced-sweep" => options.forced_sweep = true,
