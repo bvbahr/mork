@@ -27,6 +27,7 @@ Near by, and on natural ground everywhere, a face stays a quad of its own. What 
 - Unjoined, a house's near surface would be about twice the quads.
 
 ## Consequences
+- Natural facets, and block faces that the ground cuts, are the same near and far. Two things are left out from afar on purpose: ladders, and thin panels such as a door's leaf. Nothing behind a panel is left out for it. So a new shape need not look the same from afar, but what it leaves out has to be chosen and tested.
 - It costs more than the cubes did: the terrain's GPU time is 0.2 to 0.4 ms higher at the mean in the town's street, and 0.4 to 0.6 ms with the slate house at every place, on the reference machine (2026-12-30).
 - Faces join only where their light lies in one plane, so lamps and corners' shade cost faces. A count under even light is a least one.
 - Whatever draws a new shape from afar has to give its corners to the same split, or the pixels of sky come back.

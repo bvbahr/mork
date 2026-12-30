@@ -163,7 +163,7 @@ From four places in the loft no point of the closed roof is lit.
 - Slants are not slid by the finish, and `pin_corners` (`finish.rs:98`) holds every corner they share. Tone and dirt apply.
 - A slope is one quad (`Quad::top`), a cut side one (`Quad::riser`), drawn by the chunk that holds its block.
 
-**From afar: the same faces, joined.** One rule for both far levels; `whole_cell` and `emit_coarse_buildings` (`facets.rs:1430`, `:1468`) go.
+**From afar: the same faces, joined.** One rule for both far levels. It is on main since 1abc2a63 (D-CBKJF3XGFVBKONXB) and took the place of cubes of one and two metres.
 1. Inside a chunk, faces in one plane and of one kind of block are joined to the largest rectangles a scan finds, wherever they lie. A slope joins along its course only. Faces that natural ground crosses, and cut sides, stay as they are.
 2. On a chunk's border every corner of every half-metre block is kept. The near mesh has them too, and so has natural ground (`facets.rs:613`, `:1597`).
 3. Inside, an edge is split wherever another face's corner lies on it.
@@ -176,7 +176,7 @@ Light is taken at the corners, and faces join only where it lies in one plane, s
 
 Posts are a box of up to four blocks, its four sides split alike. Leaves are left out from afar, and glass is a cube.
 
-**The solid mesh is never cut short.** Today `push` stops in silence at 6 records a voxel (`mesh.rs:38`, `facets.rs:274`). The worst voxel (*read*, worked out by hand):
+**The solid mesh is never cut short.** `push` used to stop in silence at 6 records a voxel; the bound is now 36 (`MAX_VOXEL_QUADS`, `core/src/world/mesh.rs`). The worst voxel (*read*, worked out by hand):
 
 | Voxel | Records |
 |---|---|
@@ -185,13 +185,13 @@ Posts are a box of up to four blocks, its four sides split alike. Leaves are lef
 | Slant; post, panel, ladder | fewer than a cube; 12 |
 | Joined faces, every edge split at every block: `w + h - 1` for `w × h` blocks | never more than the faces it joins |
 
-So the list holds 36 × 4,096 = 147,456 records, 2.25 MB instead of 384 KB, for each of the two workers, and the page list to match, with one page more for the ladders' tail. When the shared pages are out, such a chunk (2,304) keeps its old mesh and is tried again, as today (`replica.rs:2598`).
+So the list holds 36 × 4,096 = 147,456 records, 2.25 MB where it was 384 KB, for each of the two workers, and the page list to match, with one page more for the ladders' tail. When the shared pages are out, such a chunk (2,304) keeps its old mesh and is tried again, as today (`replica.rs:2598`).
 
 | Alternative | Why it loses |
 |---|---|
-| Cubes of a metre and two, as today | Steps and filled holes come back |
+| Cubes of a metre and two, as before 1abc2a63 | Steps and filled holes come back |
 
-**Cost.** 1.8 times the quads of the cubes at 1 m and 7 times at 2 m; the time is in STATE, Evidence.
+**Cost.** 1.8 times the quads the cubes had at 1 m and 7 times at 2 m; the time is in STATE, Evidence.
 **Tests.** On random chunks of all shapes, ladders and natural ground: every open edge of the near mesh is met by its neighbour, and in the far mesh by one with the same two ends; both cover the same area; records never pass the table. Chunks full of posts, of panels, and of cubes in every second voxel: all drawn. Two chunks at every pair of levels, all offsets, whole and with holes: the same corners on the border. A picture test: a closed house with white behind it, camera moving, shows no white pixel. The mesher's counts equal the script's.
 
 ## 6. Slates and trim

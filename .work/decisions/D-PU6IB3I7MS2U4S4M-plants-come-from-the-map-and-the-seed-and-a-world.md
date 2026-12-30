@@ -15,9 +15,10 @@ refs:
 The new map's trees, bushes and rocks stop bodies, hide people and can be felled. There are far too many of them to store or send one by one.
 
 ## Decision
-- Plants come from the map and the seed, on the server and on each client by itself. A world keeps, saves and sends only which of them are gone.
+- Plants come from the map and the seed, on the server and on each client by itself. The only lasting change to them is which are gone: a world saves that and nothing else, and a client needs no more to know which plants stand.
 - Trees have bare round trunks, and zombies and players both break trees and rocks from the start (the owner, 2026-12-25). An ordinary zombie doesn't break a boulder (the owner, 2026-12-26).
 - What is felled stays felled.
+- A standing plant can be damaged too. The server tells clients the stage and the side of the blows (`Cracks`, and `Struck` to whoever struck), and saves neither (D-W534LTJ5CJ2BDDWG).
 
 ## Why
 A wood costs nothing to save or send until somebody fells a part of it. Both ends must then agree on every plant, which the pinned digests of the map hold across platforms. Turned down: storing plants as blocks, which would make square trunks and a store that grows with the land seen.
