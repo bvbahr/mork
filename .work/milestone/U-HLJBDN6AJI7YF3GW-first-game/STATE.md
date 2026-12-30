@@ -37,7 +37,7 @@ Out:
 - The owner answered the private plan's second sheet on 2026-12-26. What binds the engine:
   - The first version keeps its full size from the start, and the owner plays it after each of its first three steps.
   - Game time stays as D-ACRGUUGY43XFEXGW has it: nobody pauses, skips or hastens it. A game may set a `game_time_factor` of its own, so no mechanism may lean on one length of day.
-  - On a running server a character stays in the world while its player is away. In a room that is locked, it and what is in the room are left alone. Elsewhere it can be robbed, and what it left outside can be taken. It is never killed while its player is away. This is more than task/leave-and-rejoin (U-UGJG5DT4R5HDMPDT) covers, which takes a leaving player out of the world cleanly, and it is designed together with the save's shapes for property.
+    - On a running server, what is in a player's locked room is left alone while they are away, and what they left outside can be taken. That their character stays in the world meanwhile was answered here too, and taken back on 2026-12-28 (below).
 - The owner answered seven more questions on 2026-12-26. What binds the engine:
   - A player's character has the needs that persons have. An unmet one weakens and doesn't kill, and what that means is tried in play.
   - What somebody can carry goes by size, for players, persons and load beds alike.
@@ -60,7 +60,10 @@ Out:
   - Needs stand still while a player is away. Strangers can get into a locked room and take nothing. What a holder of
     deposits can't pay is owed for as long as it takes.
   - slice/rules waits for milestone/horde.
-  - Whether a character stays in the world while its player is away is open again, and asked (slice/away).
+  - The owner answered two more on 2026-12-28. What binds the engine:
+  - A character is removed at once when its player leaves, always, also out of a fight. "If it turns out it's a problem,
+    we'll revisit."
+  - Of 40 dead mobs that lie about the oldest goes when another falls, even while a player is near.
 
 ## Next
 

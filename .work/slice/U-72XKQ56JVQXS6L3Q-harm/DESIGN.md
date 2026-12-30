@@ -57,12 +57,12 @@ other lines. So whoever's time is over is dead before a rescue on the same tick,
 
 **An end** is called once, on the tick or millisecond that decides it, however many there are. None waits.
 
-**An absent character** has its floor in `hurt`: `wounded` is the lowest it goes, for every cause, counted by cause. One
-who is left alone (slice/away) isn't touched. `end` itself asks again and refuses one whose player is away, so time that
-runs out and giving up go through the same check. As somebody down leaves, `until` becomes *what is left* and stands
-still, at the departure as at a cut, and at the return it is a moment again. Two checks stand one behind the other, so
-each is tested by itself. With the floor taken out of `hurt`, the test has to notice a step below `wounded`, and `end`
-still refuses. With the check taken out of `end`, an end asked for directly goes through, and the test has to fail.
+**Whoever has left** is out of the world, at once and always (the owner, 2026-12-28), so nothing strikes, holds or hunts
+them. Only time could reach them, and it stands still (slice/away): as somebody down leaves, `until` becomes *what is
+left*, at the departure as at a cut, and at the return it is a moment again. A wound's time does the same. `hurt` and
+`end` ask besides whether the player is there, refuse if not, and count it, as no path should lead there. The two are
+tested apart. With the time running on, the test has to notice an `end` that was refused. With the check taken out of
+`end`, one asked for directly goes through, and the test has to fail.
 
 **Mobs** have a count of blows and no states: a kind's `bears`, 2 as a first guess, where an arm's-length weapon counts
 1 and a gun 2. The count stops at `bears`, whatever a volley adds, and there the mob is dead. It lies in the mob's own
@@ -142,8 +142,8 @@ elsewhere, or has another weapon in hand by then.
 
 **The ground along the line.** This is built for the new ground, whose reader for places far from players is
 `ReducedFaceted` (`server/src/sim/reduced.rs` has the old ground's until it goes). There whole chunks cost, not reads:
-12 units to ready one in open land and 172 with a part of a house (`server/src/sim/cost.rs`; a unit is about a
-microsecond on the reference machine). A line of 60 m crosses some 8 to 15, so a cold one down a street is about 1.4 ms.
+12 units to ready one in open land and 147 with a part of a house (`server/src/sim/cost.rs`; a unit is about a
+microsecond on the reference machine). A line of 60 m crosses some 8 to 15, so a cold one down a street is about 1.2 ms.
 So while somebody aims, the chunks along their look are made ready, for 200 units a tick at most, shared by all who aim,
 the nearest chunks first (first guess). If a line still comes to one that isn't, it ends there as *unread*: no hit, no
 wall, counted, and told as a miss. Somebody who turns and fires at once is the usual case, and a silent miss is felt. So
@@ -321,8 +321,10 @@ pays, saved, cleared as the day turns and when either ends.
   function gets them up. Of two helpers on one tick the lower number does it, and the other keeps theirs.
 - **After it** they are wounded with a new time, and weak for four minutes of play. Weak means no strike, no demand and
   no push. Nobody gets themselves up.
-- **Being robbed:** whoever is at hand opens them as they would a sleeper (slice/away) and takes by the same exchange,
-  up to what they can carry. That asks no demand, as nobody can answer.
+- **Being robbed:** whoever is at hand opens them, and the view has a page of their goods, as a thing's. A person's
+  goods can be opened only while they are down or dead, which is one more check beside slice/use-and-ask's. Taking is
+  slice/word-of-mouth's, with its deed, mark and witnesses, up to what one can carry. That asks no demand, as nobody can
+  answer.
 - **An opening is for one person in one state.** As they get up or die it shuts, with whatever was being done in it, and
   every taking asks slice/use-and-ask's four checks anew. The body is opened by an opening of its own. By then its goods
   are under slice/rivals' marks: they have no living owner, so a taking there leaves no mark that names one.
@@ -338,8 +340,23 @@ characters and the body. Here too go the open demand, the bits of "left alone", 
   and cleared when one is back, so a restart changes nothing.
 - *Then* goods go by the way `gone`, and the row is free.
 - *Its actor* stays and lies down. A person's has the person's slot. A character's has the slot at the front that its
-  player had, and counts among slice/away's 16. If they are too many the nearest to a player are out, and the others
-  keep their rows and their time.
+  player had.
+
+**The front of the actors' table** is one range for players and these bodies, `capacity.players` + `capacity.lying`
+slots, 16 more in the first game. An actor there with a seat is a player, and one without is a body.
+- *Which are out:* those within the interest and `come_out_margin_m` of a seated player, the nearest first, a tie by the
+  person's number. No more come out once `capacity.lying` are. Whoever has just died counts too, so for a moment there
+  may be more, up to the whole range. They fold by slice/one-day's `fold_margin_m`. Without an actor a body can't be
+  seen or opened. Its row, its goods and its time go on alike.
+- *If no slot is free,* a join waits, as it does today for a slot that is held back, and so does a new character. It
+  isn't declined as long as the range has a body. While one waits no body comes out, and as many fold as wait, beyond
+  the slots already held back: only those that have been out for longer than a freed slot is held, the farthest from
+  every seated player first. If there are too few, the next goes as its time is over.
+- *How long:* a stay is one hold and a tick, and the freed slot is held as long again. With the tick on which each is
+  seen that is 100 ticks at most, where a hold is 48. Freed slots go to who has waited longest, and nothing else takes
+  one. So the bound holds however many come and go.
+
+This was designed and reviewed in slice/away for characters that stay, and moved here on 2026-12-30.
 
 **The player is let go of the dead one in that same step.** The account is the player's row in the characters' table,
 which the milestone's DESIGN.md splits from the person it plays: key, time played, and whom. There "whom" then says
@@ -356,34 +373,30 @@ Then in one step the row, the actor, the kit and the account's word are written,
 nobody gets a kit twice, and none is lost: a cut has all of it or nothing.
 
 Without a row the player is told to wait, as bodies lie in all places, and gets in as one goes. Without a slot they wait
-as a join does by slice/away, 100 ticks at most. Without room for goods they are told that. Who waits longest is first,
-together with those who join. **Rows beyond one for each character: 16** (`capacity.bodies`, ours), so 272 rows, and 16
-more holders in slice/goods. The facing is the one the client's walk takes from its spawn (B-W4TQ5CVEYA62KRNH).
+as a join does, 100 ticks at most. Without room for goods they are told that. Who waits longest is first, together with
+those who join. **Rows beyond one for each character: 16** (`capacity.bodies`, ours), so 272 rows, and 16 more holders
+in slice/goods. The facing is the one the client's walk takes from its spawn (B-W4TQ5CVEYA62KRNH).
 
 **Mobs' bodies** are actors that lie there and do nothing, for ten game minutes by the same rule (owner): 75 s of play
 in the base game, 38 at a factor of 16. They never fold into a herd. They hold a mob's slot, so they are bounded: 40 in
-the first game, and then the oldest goes, even while a player is near (ours). Of 256 slots, 8 players, 16 absent and 64
-persons leave 168 for mobs. With 40 bodies 128 are left alive, which is the first game's load of hunters. Herds
-come out into free slots, so each body is one mob fewer where the fight was. While they lie they are no neighbours in
-the spacing, hear and see nothing, are looked at by none, and don't count among the living as herds come out. The loader
-works this sum out.
+the first game, and then the oldest goes, even while a player is near (the owner, 2026-12-28). Of 256 slots, 8 players,
+16 characters' bodies and 64 persons leave 168 for mobs. With 40 bodies 128 are left alive, which is the first game's
+load of hunters. Herds come out into free slots, so each body is one mob fewer where the fight was. While they lie they
+are no neighbours in the spacing, hear and see nothing, are looked at by none, and don't count among the living as herds
+come out. The loader works this sum out.
 
 ## Somebody who leaves
 
-Whether a character stays is open and with the owner. It is asked in **one place, the departure**
-(`server/src/sim.rs#vacate_seat`), which calls one function with three answers. `hurt` and `end` keep the floor in every
-case, for they ask only whether the player is there. The default here is the first, as slice/away is written so.
+They are gone at once, also out of a fight, a grip or a robbery, and lying on the ground (the owner, 2026-12-28). It is
+done in **one place, the departure** (`server/src/sim.rs#vacate_seat`):
+- *Held:* the hold ends, and the mob's rest begins.
+- *Threatened, or threatening:* the demand is over, without an answer.
+- *Down:* `until` stands still, and nobody can reach them. They come back lying there, with the time that was left.
+- *Hunted:* the hunters lose them, as today.
+- *A dropped link that the server hasn't noticed* is still a player: struck, held, killed.
 
-| | Stays | Removed at once | Removed a minute after a fight |
-|---|---|---|---|
-| A dropped link, not yet noticed | still a player: struck, held, killed | the same | the same |
-| Held | the hold ends, hunters let go of one at the floor | gone, the hold ends | stays held, and can die for that minute |
-| Down | `until` stands still, and runs on at the return. Can be robbed and got up | `until` stands still, and nobody can reach them | dies if it runs out in the minute, else stands still |
-| In a fight | can be struck down to wounded, and robbed | gone, a way to escape | struck like a player for the minute |
-| PLAN.md's check over 30 days | valid | trivially true | valid after the minute; the minute is played, not away |
-
-In a fight means: a blow, a grip or an open demand within the last minute of play. The third answer keeps that moment, 8
-bytes in the actor. Somebody down who stays is not killed by a further blow, by the floor, and stays down.
+A blow of an earlier tick stands. One of the same tick comes too late, as departures are first. That one can escape like
+this the owner knows, and revisits if play shows it. A minute in which one stays would begin in that one place.
 
 ## Fights nobody sees
 
@@ -433,11 +446,11 @@ names the piece of a way it lies on.
 ## The wire
 
 **An actor's record stays at 36 bytes** (`core/src/protocol.rs#ACTOR_BYTES`). The kind's byte of the last deed has five
-idle bits (D-WVI7RZ4E2DOVIKAN), and this takes them all, with the one that slice/away wanted for itself. Four say one of
-12: whole or wounded, each with nothing, aiming, hands up or held; down; dead; away whole or wounded. One makes room for
-more tags of a deed: `strike`, `reach`, `push` and `flinch` beside the four there are. A shot is a `strike` with a gun
-in hand, which the record tells too. A flinch is a deed of whoever was struck. That others are weak isn't told: they
-look wounded. Bodies of the dead rank last (`server/src/actors.rs#rank`).
+idle bits (D-WVI7RZ4E2DOVIKAN), and this takes them all. Four say one of 10: whole or wounded, each with nothing,
+aiming, hands up or held; down; dead. Six are left over. One makes room for more tags of a deed: `strike`, `reach`,
+`push` and `flinch` beside the four there are. A shot is a `strike` with a gun in hand, which the record tells too. A
+flinch is a deed of whoever was struck. That others are weak isn't told: they look wounded. Bodies of the dead rank last
+(`server/src/actors.rs#rank`).
 
 **One's own state is 4 bytes in the header:** health with weak 3 bits, hands 2, the change to come 3, ticks until it 4,
 push in ticks 7, ticks until the next act 8. That is 27, and five are left for a reload. The loader refuses a content
@@ -462,8 +475,9 @@ Others work out its line from yaw and pitch, only to be seen.
 | getting somebody up | a knee on the ground, the hands at their chest | 4 s | 2 m |
 | hands up | nothing. Both open hands above the shoulders, to be told from reaching at 15 m | to 10 s | 3 to 15 m |
 
-Until then today's clips stand in. A horde at arm's length is over its limit on screen until a new mob comes
-(B-P7NVUMM65PAO6QLC). Flash, blood or dust there come on top, and are agreed first.
+Until then today's clips stand in. A horde at arm's length by night takes 3.1 ms of the 4 that actors have, with the new
+mob on the new ground (slice/horde-night, 2026-12-30). Flash, blood or dust there come out of what is left, and are
+agreed first.
 
 ## Budgets
 
@@ -516,8 +530,11 @@ instead. The stacks, and a taking is refused as anywhere.
   one tick, before and after a cut. Medicine twice on one wound.
 - **The end** with every table full, for giver, taker, debtor, creditor, target of a job and holder of a post, and 72 at
   once. The book balances, and slice/rivals' walk over every table passes.
-- **Never while away:** thirty days, each cause, time that runs out and giving up among them, and the tick before, on
-  and after the departure. A hunted one comes back alive; one whose link moves to a new session is still hunted.
+- **Never while away:** thirty days, down and wounded, with cuts, and the tick before, on and after the departure. The
+  same time is left as on leaving. One whose link moves to a new session is still hunted.
+- **The front:** 16 bodies out and all seats taken, all leave and eight others join on one tick, and again as soon as
+  those are in; and all eight die on one tick beside 16 bodies. All are in within 100 ticks, in the order they came, and
+  nobody is declined. The bodies come out again as they were.
 - **Anew:** a cut and a lost link at each boundary between dying and standing there again: one kit, one character. As
   many bodies as rows, the last one emptied, all players dead, a full table of stacks.
 - **Bodies:** two who take one good on one tick; theft, rescue and death at once over the last medicine; a restart in
@@ -549,16 +566,14 @@ the bounds; or if the tick grows by more than 0.5 ms.
 Each is one merge that builds and passes, with its own part of the save. The owner plays the third, fourth and fifth.
 
 1. **health-and-end:** the row, `hurt`, healing, down, the end for characters, bodies, the new character. An operator's
-   command strikes. After slice/goods, slice/one-day, slice/rivals' step 3, and these parts of slice/away's step 1: the
-   range at the front, a slot's hold and the joins that wait, the one function for a departure, and the cut that writes
-   who is seated as departed. Not the character that rests in the world: if the owner has them removed at once, step 1
-   still stands, and the range holds bodies only. *Seen:* one is struck down, dies, lies there, and comes in anew.
+   command strikes. The range at the front with its joins that wait, and what ends at a departure, are here too. After
+   slice/goods, slice/one-day and slice/rivals' step 3. *Seen:* one is struck down, dies, lies there, and comes in anew.
 2. **strikes:** weapons, rounds, the act, the places kept, mobs and players as targets, mobs' bodies. After 1. *Seen:* a
    shooting ground with moving targets and a slow link.
 3. **holds:** the reach, the grip in the shared step, pushing off, the clock. After 1 and 2, as blows make mobs let go.
    *Seen:* thirty in a yard and one in a doorway.
-4. **got-up-and-robbed:** medicine, the opening on somebody down or dead, taking. After slice/use-and-ask,
-   slice/word-of-mouth and slice/away's step 4.
+4. **got-up-and-robbed:** medicine, the opening on somebody down or dead, taking. After slice/use-and-ask and
+   slice/word-of-mouth.
 5. **demands:** the key, the player's choice, `Threatened`, yielding and running, the day's bit. After 2 and
    slice/reasons.
 6. **persons-fight:** persons who strike, seen and unseen, meetings, mobs that hunt persons. After 3 and 5.
@@ -571,17 +586,16 @@ Each is one merge that builds and passes, with its own part of the save. The own
   bytes and the last idle bits, the rank of a reaching mob, planted mobs, mobs' bodies in slots and the 8 ticks back.
   Open: persons among the looks. They see the diffs of steps 2, 3 and 6 before a merge.
 - *The looks lead:* the poses, in the order reaching, holding, lying, hands up; a reaching clip of 0.6 s at least.
-- *Slice/away:* the parts that step 1 names, one function at the departure, its bit as a value of ours, and hunters that
-  stop at the floor, as PLAN.md's section 10 has it.
+- *Slice/away:* that time stands still in the row of somebody who is gone. Whichever comes first builds it.
 - *Slice/one-day:* a body that lies, a leg that ends where somebody is held. *Slice/use-and-ask:* pointing at one who
   lies. *Slice/goods:* 16 more holders, and `die` for played persons. *Slice/making:* a blow ends being at a work.
 - *Slice/reasons:* the envelope `Threatened`, asked out of turn, the ask `down`, and health's deadlines first in a
   millisecond.
 - *Slice/word-of-mouth:* the deeds `demand`, `blow` and `killing`. Whoever is struck and lives has a word of it.
 
-**Records that change** with their step: D-HQ4LCC5R2F3YULII (the times, the bound on mobs' bodies), D-PEN2IMC2LDAPWBO2
-(the floor), D-WVI7RZ4E2DOVIKAN (the idle bits are used up). New: the 8 ticks back, the grip in the shared step, one
-health.
+**Records that change** with their step: D-HQ4LCC5R2F3YULII (the times, the bound on mobs' bodies), D-G7T6KRHCL4YTRXLC
+(a join waits where it was declined), D-SRAKWAAKX66M42PW (the mobs' room), D-PLHL4VJV6T22U665 (who holds a slot),
+D-WVI7RZ4E2DOVIKAN (the idle bits are used up). New: the 8 ticks back, the grip in the shared step, one health.
 
 ## What was weighed and turned down
 

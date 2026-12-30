@@ -128,8 +128,8 @@ Done when:
 - The private content for this step loads at its full size and runs a day without a full table.
 - With every person it has, eight players and the horde's 128 hunters in one place, the tick, the downlink and the frame
   hold their standing budgets on the reference machine. The numbers of this load are fixed before the first run. A
-  client draws at most 256 actors (D-PAK4L33SHA4XJCYR), so 120 are left for persons and absent characters. Everybody run
-  by rules has a slot of their own, near or not (U-F2JVAWLZO5JJKX42).
+  client draws at most 256 actors (D-PAK4L33SHA4XJCYR), so 120 are left for persons and the bodies of characters.
+  Everybody run by rules has a slot of their own, near or not (U-F2JVAWLZO5JJKX42).
 - The long run of the private content holds those of its limits that concern what is built so far. Which these are is
   written down before the run.
 - **The owner has played the first step,** and what they say is worked in or laid down as work.
@@ -172,43 +172,28 @@ Done when:
 Steps: stock in steps and prices. Allowances. Posts and firms. Debts. Jobs with their fee set aside, and the mark on
 what is entrusted. The trade, board and debt screens.
 
-## 10. away: the character stays when its player leaves [2]
+## 10. away: what holds while a player is gone [2]
 
-Goal: what the owner answered on 2026-12-26, and nothing beyond it.
+Goal: what the owner answered on 2026-12-26, 27 and 28, and nothing beyond it.
 
 Done when:
-- A table of cases comes out as the owner's answer says, where it says something. It is written from the answer's
-  words, before the code, by somebody other than who builds it: in a locked room of one's own, one lying elsewhere with
-  a locked room, a room left open, no room, a thing left outside. In each a person run by rules takes, and a player
-  does.
-- The cases the answer leaves open come out as DESIGN.md has them and are named to the owner as ours: a guest in
-  somebody's locked room, others' goods in one's own, and somebody else inside it, who isn't protected.
-- A player who leaves and rejoins at every step of a tick, onto the old seat, another seat, and beside another player,
-  has one body, and the same one if it was out.
-- After a restart the character is where it was, with what it had, before anybody has joined.
-- A player builds at, over and around one who lies there, away and with nobody near in between: it doesn't move. The
-  same with as many bodies out as there may be, so that it has none.
-- With a job, a debt and a claim running out meanwhile, nothing leaves the locked room or the character. Goods for a job
-  that its taker left in the room of somebody who is away can't be handed over while they lie there, and lie there still
-  when the job has lapsed.
-- What a need does while the player is away is settled first: whether it runs on, and in what state they come back.
-  The owner was asked on 2026-12-27 and hasn't answered yet.
-- At the return the player is told what was taken off the character, up to the bound, and how much more there was. They
-  are not told who it was, nor of anything that happened elsewhere.
-- With every seat taken, absent characters take none, and neither the actors' table nor a tick pays for one nobody is
-  near. No horde comes out or stays out for one. Others walk through one that lies in a doorway.
-- Hunters beside a wooden wall with an absent character behind it leave it and the wall alone. With its player back they
-  go for both.
+- A table of cases comes out as the owner's answers say, where they say something. It is written from their words,
+  before the code, by somebody other than who builds it: things in a locked room of one's own, in one left open, and
+  left outside. In each a person run by rules takes, and a player does.
+- The cases the answers leave open come out as DESIGN.md has them and are named to the owner as ours: others' goods in
+  one's own room, and a player who comes back in a room that was locked meanwhile.
+- A player who leaves is out of the world on that tick, and comes back in the same place with what they had, also after
+  a restart. Tried at every step of a tick, onto the old seat and another.
+- What a need and a wound had left as the player went is left at the return, whatever the cuts between.
+- With a job, a debt and a claim running out meanwhile, nothing leaves the locked room or the player's row. Goods for a
+  job that its taker left in the room of somebody who is away can't be handed over while they lie there, and lie there
+  still when the job has lapsed.
 - A shut door of a locked room opens for who has the right or is inside, and for nobody else. Persons run by rules
   without the right stop before any that isn't broken. Whoever gets in all the same, behind somebody else or through a
-  broken door, can take nothing that is left alone. That one can get in that way is
-  what the owner chose (2026-12-27).
+  broken door, can take nothing that is left alone. That one can get in that way is what the owner chose (2026-12-27).
 
-Steps: the slot of an absent character settled first. A slot of its own for each character, as persons run by rules
-have, is the first way to weigh. Claims, locks and rooms placed by hand. The one question whether something is left
-alone, asked by the exchange. The body that stays, and is taken over again. The telling at the return. Hunters leave
-every absent character alone here, since without health a hunt would never end. From slice 12 on blows and hunters ask
-the same question as the exchange, and hunt one that isn't left alone until it is at its lowest health.
+Steps: slice/away's DESIGN.md (U-BSFZIUVCDQV5RBOO) has four: doors, rooms and locks, what is left alone, and the
+measuring.
 
 ## 17. rivals: others who learn, follow and step in [2]
 
@@ -259,11 +244,11 @@ Done when:
   however long and however many others there are. After the last one leaves it stays for content's time and then goes,
   with a restart in the middle of that time too. A person's and a mob's go by a time of their own each.
 - With as many bodies as rows, nobody new comes, a player who died is told to wait and gets in when a body goes.
-- **No character ends while its player is away,** over thirty days of the long run, for each cause there is: a blow, a
-  wound got before the leaving, hunger, a fall. Each is also timed to end it on the tick before the leaving, on that
-  tick and on the one after: only the first does. A server with the check taken out fails it.
-- A player who leaves while hunted comes back alive, at the lowest health if it came to that. One whose link moves to a
-  new session within the hold is still hunted.
+- **No character ends while its player is away,** over thirty days of the long run, for whoever left wounded, down or
+  hungry. Each is also timed to end on the tick before the leaving, on that tick and on the one after: only the first
+  does. A server on which that time runs on fails it.
+- A player who leaves while hunted, held or down is out of the world on that tick, and comes back as they left. One
+  whose link moves to a new session within the hold is still hunted.
 - The same fight, seen and unseen, ends alike within bounds set before.
 - A person gives up, runs or fights by content's rule, and says why.
 - A thing across a way holds up whom content says, here by role and on foot, and lets the others pass. Who knows of it

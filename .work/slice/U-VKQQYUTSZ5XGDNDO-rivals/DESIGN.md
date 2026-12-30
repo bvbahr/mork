@@ -127,9 +127,8 @@ nobody knows them by sight. If anything is wanting nobody comes, and it is asked
   actors' table holds a freed slot (`actors.rs`), in game time at content's factor, and 10 game minutes are plenty. So
   whoever is there has a body wherever a player could see one, from the first moment on, and a cut changes nothing about
   it. Slice/one-day comes out again at once because it is the same person then.
-- **What is kept by place goes with the person:** their two bits in every deed, the bit slice/away keeps of who has
-  tried in an absence, and the moment slice/use-and-ask has of when they last spoke up. Otherwise somebody new would
-  never be told of what the one before them knew.
+- **What is kept by place goes with the person:** their two bits in every deed, and the moment slice/use-and-ask has of
+  when they last spoke up. Otherwise somebody new would never be told of what the one before them knew.
 - **The save has each person's place,** as these bits go by it. Rows are still written by number. Slice/one-day's reader
   put them side by side in that order, which was the same thing as long as nobody came after somebody else had gone.
 

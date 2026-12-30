@@ -68,9 +68,8 @@ which jobs are about whom, who is next to choose, what a thing costs, whether a 
 ### Persons, and what becomes of the characters' table
 
 The characters' table keeps what belongs to the *player*: the key's fingerprint, the time played, and now the person
-it plays, when its player left, and what was done to it since (see "While a player is away"). Place, facing, kit and
-hand move to the person. So a rule that robs, feeds or remembers somebody is written once and holds for players too,
-which D-PEN2IMC2LDAPWBO2 asks for.
+it plays. Place, facing, kit and hand move to the person. So a rule that robs, feeds or remembers somebody is written
+once and holds for players too, which D-PEN2IMC2LDAPWBO2 asks for.
 
 A character's place in its table is used again when a newcomer replaces it. That's why nothing may point at a
 character, only at a person.
@@ -126,25 +125,24 @@ people up by its claim and not by its ground. A wall that somebody builds across
 **Coming out follows a rule of its own, not the hordes'.** A horde looks for a spot that no player can see, away from
 ground anybody changed (`server/src/sim/herds/unfold.rs`). A person has one place and must be there, before a player is
 near enough to be told of it, and on the tick of a join right beside it. It takes the place its row says and looks for
-no other. An absent player's character is not moved at all (see "While a player is away"). Everybody run by rules but
-the firms has a slot of their own in the actors' table, so there always is one, and the hordes and the players share
-the rest as they do today.
+no other. Everybody run by rules but the firms has a slot of their own in the actors' table, so there always is one, and
+the hordes and the players share the rest as they do today.
 
 U-F2JVAWLZO5JJKX42's DESIGN.md has how a trip is counted, how a way is looked at and when a body comes and goes.
 
 **A body is neither a mob nor a player.** The cut saves every mob, and a body isn't saved. And a player is whoever has a
-seat. Three places on main go by something else, and would take bodies and absent characters for players:
+seat. Three places on main go by something else, and would take bodies for players:
 - which players a horde comes out and folds for goes by the actor's kind (`PlayerPositions::gather`), and stops the
   server above 64 of them
 - whom the mobs look at goes by the kind too (`take_looks`), with one entry for each seat, so bodies could take a seated
   player's
 - whom a client is told of first goes by not being a mob (`Stance::Player`), so bodies near by would push out hunters
 
-All three are to go by the slot, as persons run by rules have slots of their own. Absent characters share the players'
-range, and there it goes by the seat (U-BSFZIUVCDQV5RBOO's DESIGN.md).
+All three are to go by the slot, as persons run by rules have slots of their own. The bodies of dead characters share
+the players' range, and there it goes by the seat (U-72XKQ56JVQXS6L3Q's DESIGN.md).
 
-**One person, one body.** A player who leaves gives up the seat and not the body: the actor goes on as the person's.
-A player who comes back takes over the body that stands there, and only if there is none is one made.
+**One person, one body.** A player who leaves takes the body along, and gets one again at the row's place as they come
+back.
 
 ### What a person does, and why
 
@@ -416,9 +414,9 @@ one tick, by settlements only:
 
 **The body** is the person's row and goes when D-HQ4LCC5R2F3YULII says so: it stays while a player holds its chunk, and
 content's time after that, in game time. Persons, players' characters among them, may have another time there than mobs
-(the owner, 2026-12-26). The row keeps since when nobody has held the chunk, so a restart neither ends
-that time nor begins it anew. Then what is left on it goes by a named way, and so does the row. No other body ever
-pushes it out. For the body of a mob slice/harm proposes a bound, as it holds a slot, and the owner is asked.
+(the owner, 2026-12-26). The row keeps since when nobody has held the chunk, so a restart neither ends that time nor
+begins it anew. Then what is left on it goes by a named way, and so does the row. No other body ever pushes it out. A
+mob's body holds a slot, so there are 40 at most, and the oldest goes when another falls (the owner, 2026-12-28).
 
 So a death changes the number of rows not at all, and **room is asked for when somebody comes, never when somebody
 goes**:
@@ -442,51 +440,36 @@ and every "deed it came from". The loader refuses a broken one of the first kind
 
 ## While a player is away
 
-A character whose player has left is a person nobody runs. It stays where it is, and has a body when somebody is near.
+A player who leaves is taken out of the world at once, always, with all they carry. They come back in the same place
+(the owner, 2026-12-28: "if it turns out it's a problem, we'll revisit"). Their person's row stays, and nobody runs it.
 
 **From when to when.** The player is away from the step of the tick in which their departure is taken
-(D-G7T6KRHCL4YTRXLC), whether the seat is held for them or free, until a join of theirs is
-answered. A blow of an earlier tick has been settled by then and stands. A link that has dropped without the server
-knowing yet is still a player who is there. Today the actor is taken out on that tick. Slice 10 leaves it standing.
+(D-G7T6KRHCL4YTRXLC), whether the seat is held for them or free, until a join of theirs is answered. A blow of an
+earlier tick has been settled by then and stands. A link that has dropped without the server knowing yet is still a
+player who is there.
 
 **Left alone**, by everybody, players included:
 
 | | Left alone | From where |
 |---|---|---|
-| The character, and what is on it | while it is in a locked room of its own | the owner's answer |
-| The same | while it is in somebody else's locked room | ours: the answer says "a room with a lock" and not whose |
-| What is in a room that it has a claim on and has locked | wherever the character itself is. All goods and things there count, whoever's they are, as nobody can tell by looking | the answer says "what is in it"; that it needn't lie there is ours |
-| Anybody else in that room | no | the answer is about the one who is away |
+| The character, and what is on it | always: nobody can meet it | the owner's answer |
+| What is in a room that it has a claim on and has locked | wherever its player left. All goods and things there count, whoever's they are, as nobody can tell by looking | the answer of 2026-12-26 says "what is in it"; that one needn't have left there is ours |
 | Everything else of theirs | no | the owner's answer |
 
 - *The claim and the lock decide,* not whether the walls are whole: a broken wall or door lets others in and gives them
   nothing. It is simple to say and to test, and an absent player can't mend a wall.
-- *Never killed.* Health changes in one function, whatever the cause: a blow, a wound that goes on, hunger, a fall. For
-  a character whose player is away it stops at content's lowest health. The end by death refuses such a character, and
-  counts it, as no path should lead there. Nothing hunts it at its lowest health. Otherwise a crowd would stand round it
-  for days. Nor does anything hunt one that is left alone, or hunters would break the walls to get to it, as they do for
-  a player.
-- *Leaving in a fight* needs no rule of its own: who pulls the plug can be struck down and robbed, and keeps their life.
-- *It stays exactly where it is.* Others pass through the body, so it bars no way. Nobody can build into its place,
-  which today they could. An edit asks the rows for that and not the bodies, as there may be more characters near than
-  may have one. And coming out never moves it. So nothing can shift it out of its room. Only a door's leaf may shut over
-  it, or it could keep somebody's room open.
+- *Needs and health stand still,* so time never kills whoever is away. The end by death refuses them, and counts it, as
+  no path should lead there.
+- *Leaving in a fight* saves whoever does it, with all they have. The owner knows that.
 - *What ends by itself still ends.* The exchange asks whether something is left alone, a settlement doesn't: that is
   about being taken from, not about a debt or a job of one's own. No settlement takes anything out of a protected room
-  or off an absent character. A job is done only with goods its taker has at hand, and any other ending leaves them
+  or off somebody who is away. A job is done only with goods its taker has at hand, and any other ending leaves them
   where they lie, under another mark. The one exception is replacement at a full table, which ends the whole character
   by the owner's earlier rule (D-U5OHKI2VEOLJ6MUD).
 - *Debts and rent run on,* and are owed at the return. A claim doesn't lapse while its player is away: the answer sets
   no limit in time. What rent is late costs the room only by time its player was there. Content bounds how many rooms
   one character may have, so an absent one can't hold more.
-- *What was done to it* is told at the return: what was taken off it, and blows. The characters' row keeps the newest
-  eight, each with kind, item, amount and time, and counts the rest. Not by whom, as it slept. It is a page of its own
-  and no note. What it left elsewhere it must go and see, and ask about (D-FM5HROUS7T3JWQNK).
-
-D-PEN2IMC2LDAPWBO2 says there is no special case for players. The owner's answer makes this one. It is recorded as a
-decision with the slice that builds it, bounded to absence.
-
-On a server that stops when its player leaves, no time passes, and none of this comes up.
+- *What they left elsewhere* they must go and see, and ask about (D-FM5HROUS7T3JWQNK). Nobody tells them.
 
 ## Nothing twice
 
@@ -595,6 +578,9 @@ counts for its keeper is content's to say. They are read where content puts them
   bound and needs a second commit point beside the one image.
 - **A free table of names and values for each person.** Flexible for mods. Nothing could check it at load, and its size
   has no bound. The 16 named `numbers` give the useful part.
+- **A character that stays in the world while its player is away.** The owner's first answer (2026-12-26), taken back on
+  2026-12-28. It would treat players more like everybody else. It is much more to build: slots for sleepers, hunters
+  that must let go of them, thefts off them and telling of those.
 - **Protect an absent player's room by its walls.** Closer to a world where everything breaks. It turns "left alone"
   into a question about every block, asked while the one who could mend it is away.
 

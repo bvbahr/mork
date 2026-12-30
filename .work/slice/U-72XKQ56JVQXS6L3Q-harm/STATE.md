@@ -40,7 +40,8 @@ Out:
   players forward from there (B-YHDP2UFC2B7ZGML2).
 - What aiming at a moving body over a slow link needs is decided here: no record covers it.
 - The engine's lead reviews what touches movement, actors and hordes, and sees the design before any code.
-- What becomes of somebody who leaves while down or in a fight waits for the owner (slice/away).
+- The owner answered on 2026-12-28: whoever leaves is gone at once, also out of a fight, and it is looked at again if it
+  turns out a problem. The oldest of 40 mobs' bodies goes when another falls, even while a player is near.
 
 
 ## Next
@@ -52,8 +53,9 @@ the looks stay open until step 6 measures them, and they see the diffs of steps 
   jump. *Nobody has checked the other eight changes:* the account of one who died, a late act's picture, demands when
   either goes down, how many answers wait, blows between one with and one without a body, a mob's count, the two floors'
   tests, lines in a tick. Whoever briefs a step has its share of them checked first.
-- Two things are with the owner: what becomes of somebody who leaves, and whether the oldest mob's body may go while a
-  player is near. The design works with every answer to the first; the second changes one number and what fills up.
+- On 2026-12-30 the owner's last two answers were worked in: "Somebody who leaves" is one case instead of three, and the
+  front of the actors' table with its joins that wait moved here from slice/away, into step 1. *Nobody has
+  reviewed either in its new place yet.*
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
