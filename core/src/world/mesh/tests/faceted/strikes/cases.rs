@@ -57,7 +57,7 @@ fn turned(kind: Kind, way: V) -> Quat {
 }
 
 /// Where a body starts to be `gap` short of touching the obstacle, going `way` through `aim`.
-fn short_of(kind: Kind, turn: Quat, aim: V, way: V, obstacle: &Obstacle, gap: f64) -> V {
+pub(super) fn short_of(kind: Kind, turn: Quat, aim: V, way: V, obstacle: &Obstacle, gap: f64) -> V {
     let apart = |t: f64| geom::gap(kind, add(aim, mul(way, t)), turn, obstacle);
     let (mut clear, mut touching) = (-20.0, 0.0);
     assert!(apart(clear) > 1e-5 && apart(touching) <= 1e-5, "{aim:?} {way:?} meets the obstacle: {}", apart(touching));

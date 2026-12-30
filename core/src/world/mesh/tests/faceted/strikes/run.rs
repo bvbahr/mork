@@ -119,12 +119,19 @@ fn rounded(p: V) -> String {
 }
 
 /// Whether a place is in the solid: the ground, or a trunk.
-fn solid(judge: &mut Judge<'_>, scene: &Scene, p: V) -> bool {
+pub(super) fn solid(judge: &mut Judge<'_>, scene: &Scene, p: V) -> bool {
     judge.solid(p) || scene.trunks.iter().any(|t| t.holds(p))
 }
 
 /// The first place of the shrunk body that is in the solid.
-fn sunk(judge: &mut Judge<'_>, scene: &Scene, kind: Kind, by: f64, surface: &[V], state: &State) -> Option<V> {
+pub(super) fn sunk(
+    judge: &mut Judge<'_>,
+    scene: &Scene,
+    kind: Kind,
+    by: f64,
+    surface: &[V],
+    state: &State,
+) -> Option<V> {
     let a = geom::axes(state.turn);
     let shrunk = |k: usize| {
         let mut dir = [0.0; 3];
@@ -151,13 +158,13 @@ pub(super) fn begins_sunk(run: &Run) -> bool {
 }
 
 /// Whether a body's middle is well outside the room of its run, where the judge holds no ground.
-fn left_the_scene(run: &Run, at: V) -> bool {
+pub(super) fn left_the_scene(run: &Run, at: V) -> bool {
     let [low, high] = run.scene.room;
     (0..3).any(|k| at[k] < low[k] - 4.0 || at[k] > high[k] + 4.0)
 }
 
 /// How far the true body is in the solid: by how much a side it has to be made smaller to be clear of it.
-fn depth(judge: &mut Judge<'_>, scene: &Scene, kind: Kind, state: &State) -> f64 {
+pub(super) fn depth(judge: &mut Judge<'_>, scene: &Scene, kind: Kind, state: &State) -> f64 {
     let most = kind.half().into_iter().fold(f64::MAX, f64::min) - 0.005;
     let (mut inside, mut clear) = (0.0, most);
     for _ in 0..10 {
@@ -173,7 +180,7 @@ fn depth(judge: &mut Judge<'_>, scene: &Scene, kind: Kind, state: &State) -> f64
 
 /// Whether a body whose middle has gone past the obstacle's between `last` and `now` went through it: where it was beside
 /// it, turned as it was there, the two overlap by more than 2 cm.
-fn went_through(run: &Run, obstacle: &Obstacle, way: V, last: &State, now: &State) -> bool {
+pub(super) fn went_through(run: &Run, obstacle: &Obstacle, way: V, last: &State, now: &State) -> bool {
     let (middle, core) = obstacle.core(0.02);
     let [before, after] = [last, now].map(|s| dot(sub(middle, s.at), way));
     let share = (before / (before - after)).clamp(0.0, 1.0);
@@ -512,8 +519,10 @@ pub(super) fn judge(
                 (met_at, met_where) = (Some(step), now.at);
                 let apart = gap(run.kind, now.at, now.turn, obstacle);
                 if apart > 0.05 {
+                    // A step before, a sweep may have stopped it at the obstacle, and it has bounced since.
+                    let was = gap(run.kind, last.at, last.turn, obstacle);
                     let why = format!(
-                        "slowed {before:.3} to {speed:.3} m/s {apart:.3} m from the obstacle, at {}",
+                        "slowed {before:.3} to {speed:.3} m/s {apart:.3} m from the obstacle, {was:.3} m a step before, at {}",
                         rounded(now.at)
                     );
                     return fail(3, why);

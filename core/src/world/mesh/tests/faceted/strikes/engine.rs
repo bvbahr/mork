@@ -2,7 +2,7 @@
 
 use super::super::geom::{Kind, Quat, V, WHEEL};
 use super::super::{Options, Sim, State, Triangles};
-use super::rapier::math::{Pose, Real, Rotation, Vector};
+use super::rapier::math::{AngVector, Pose, Real, Rotation, Vector};
 use super::rapier::prelude::*;
 
 pub(super) fn vector(v: V) -> Vector {
@@ -52,11 +52,17 @@ pub(super) const GROUND: Group = Group::GROUP_1;
 /// How far from the ground a car's box, moved as far as a tick takes it, must stay to be clear of it, in metres.
 const CLEAR: Real = 0.1;
 
-/// Whether each car's box is clear of the ground, asked once a tick, and again when a push has changed its way.
+/// How far another body can come within a tick, in metres: 40 m/s. One nearer than this may push the car by more than
+/// the margin within a single step, before it is looked again.
+const REACH: Real = 1.35;
+
+/// Whether each car's box is clear of the ground and of every other body, asked once a tick, and again when a push has
+/// changed its way.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Look {
     steps_left: u32,
     velocity: Vector,
+    spin: AngVector,
     clear: bool,
 }
 
@@ -64,13 +70,17 @@ impl Look {
     /// Before a step: leaves the ground out for the box of `handle`, of `half`, as long as it stays clear of it.
     pub(super) fn step(&mut self, world: &mut PhysicsWorld, handle: RigidBodyHandle, half: Vector, steps: u32) {
         let body = &world.bodies[handle];
+        // One that sleeps is asked for the ground, as whatever wakes it may push it in the same step.
         if body.is_sleeping() {
+            self.steps_left = 0;
+            self.set(world, handle, false);
             return;
         }
         let tick = world.integration_parameters.dt * steps as Real;
         let (velocity, spin) = (body.linvel(), body.angvel());
         // What a push adds to the way within the tick is within half the margin, or it is looked again.
-        let pushed = self.clear && (velocity - self.velocity).length() * tick > CLEAR / 2.0;
+        let turned_by = (spin - self.spin).length() * half.length();
+        let pushed = self.clear && ((velocity - self.velocity).length() + turned_by) * tick > CLEAR / 2.0;
         if self.steps_left > 0 && !pushed {
             self.steps_left -= 1;
             return;
@@ -80,11 +90,18 @@ impl Look {
         let along = at.rotation.inverse() * way;
         let turned = spin.length() * tick * half.length();
         let grown = half + along.abs() * 0.5 + Vector::splat(CLEAR + turned);
-        let made = Cuboid::new(grown);
         let middle = Pose::from_parts(at.translation + way * 0.5, at.rotation);
         let queries = world.query_pipeline_with_filter(QueryFilter::only_fixed());
-        let clear = queries.intersect_shape(middle, &made).next().is_none();
-        (self.steps_left, self.velocity) = (steps - 1, velocity);
+        let clear = queries.intersect_shape(middle, &Cuboid::new(grown)).next().is_none() && {
+            let others = world.query_pipeline_with_filter(QueryFilter::only_dynamic().exclude_rigid_body(handle));
+            others.intersect_shape(middle, &Cuboid::new(grown + Vector::splat(REACH))).next().is_none()
+        };
+        (self.steps_left, self.velocity, self.spin) = (steps - 1, velocity, spin);
+        self.set(world, handle, clear);
+    }
+
+    /// Leaves the ground out for the box of `handle`, or not.
+    fn set(&mut self, world: &mut PhysicsWorld, handle: RigidBodyHandle, clear: bool) {
         if clear != self.clear {
             self.clear = clear;
             let hull = world.bodies[handle].colliders()[0];
@@ -103,6 +120,7 @@ struct World {
     world: PhysicsWorld,
     /// The body's box, where it is a car's.
     hull: Option<Vector>,
+    kind: Kind,
     look: Look,
     body: Option<RigidBodyHandle>,
     fixed: Vec<ColliderHandle>,
@@ -123,7 +141,7 @@ pub(in super::super) fn new(options: Options, friction: f64, gravity: bool) -> B
         world.integration_parameters.num_solver_iterations = passes;
     }
     world.integration_parameters.dt = (1.0 / 30.0 / f64::from(options.substeps)) as Real;
-    Box::new(World { world, hull: None, look: Look::default(), body: None, fixed: Vec::new(), options, friction })
+    Box::new(World { world, hull: None, kind: Kind::Crate, look: Look::default(), body: None, fixed: Vec::new(), options, friction })
 }
 
 impl World {
@@ -183,6 +201,10 @@ impl Sim for World {
             let speck = ColliderBuilder::ball(self.options.speck_in(thinnest) as Real).density(0.0).collision_groups(groups);
             self.world.insert_collider(speck, Some(handle));
         }
+        if let Some(rest) = self.options.rest {
+            self.world.bodies[handle].activation_mut().normalized_linear_threshold = rest as Real;
+        }
+        self.kind = kind;
         self.hull = matches!(kind, Kind::Hull).then(|| Vector::new(half[0], half[1], half[2]));
         self.look = Look::default();
         // The look asks the engine's tree, which holds no ground before a first pass.
@@ -201,6 +223,13 @@ impl Sim for World {
     fn step(&mut self) {
         if let (true, Some(half), Some(body)) = (self.options.clear, self.hull, self.body) {
             self.look.step(&mut self.world, body, half, self.options.substeps);
+        }
+        if let (Some(cap), Kind::Wheel, Some(body)) = (self.options.cap, self.kind, self.body) {
+            let body = &mut self.world.bodies[body];
+            let (velocity, cap) = (body.linvel(), cap as Real);
+            if velocity.length() > cap {
+                body.set_linvel(velocity * (cap / velocity.length()), true);
+            }
         }
         self.world.step();
     }

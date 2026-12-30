@@ -219,6 +219,7 @@ impl Many for World {
         let at = body.position();
         Body {
             at: wide(at.translation),
+            turn: [at.rotation.x as f64, at.rotation.y as f64, at.rotation.z as f64, at.rotation.w as f64],
             axes: [Vector::X, Vector::Y, Vector::Z].map(|a| wide(at.rotation * a)),
             velocity: wide(body.linvel()),
             sleeping: body.is_sleeping(),

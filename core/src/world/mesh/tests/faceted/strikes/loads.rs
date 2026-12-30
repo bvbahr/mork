@@ -39,6 +39,7 @@ pub(super) struct Body {
     pub(super) at: V,
     /// Where its own x, y and z point.
     pub(super) axes: [V; 3],
+    pub(super) turn: Quat,
     pub(super) velocity: V,
     pub(super) sleeping: bool,
 }

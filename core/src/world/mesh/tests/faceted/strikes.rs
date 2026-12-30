@@ -38,6 +38,7 @@ mod judge;
 mod loads;
 mod run;
 mod scene;
+mod shove;
 
 use geom::{Kind, Quat, V};
 use scene::Triangles;
@@ -86,7 +87,9 @@ struct Options {
     mute: bool,
     /// A car's box is asked for no contact with the ground, nor swept through it, in a tick in which it stays clear.
     clear: bool,
-    /// The speed below which the engine takes a body to be at rest, where it isn't its own 0.05 m/s (the loads only).
+    /// The speed no wheel keeps into a step, in m/s.
+    cap: Option<f64>,
+    /// The speed below which the engine takes a body to be at rest, where it isn't its own 0.05 m/s.
     rest: Option<f64>,
     /// The solver's passes within a step, where they aren't the engine's own 4.
     passes: Option<usize>,
@@ -115,6 +118,7 @@ const STOCK: Options = Options {
     speck_part: None,
     mute: false,
     clear: false,
+    cap: None,
     rest: None,
     passes: None,
     parted: None,
@@ -257,6 +261,7 @@ fn options() -> Options {
             far if far.starts_with("far-") => options.far = far[4..].parse().expect("metres"),
             "placed" => options.placed = true,
             passes if passes.starts_with("passes-") => options.passes = Some(passes[7..].parse().expect("passes")),
+            cap if cap.starts_with("cap-") => options.cap = Some(cap[4..].parse().expect("m/s")),
             // Millimetres a second.
             rest if rest.starts_with("rest-") => options.rest = Some(rest[5..].parse::<f64>().expect("mm/s") / 1000.0),
             // Hundredths of the thinnest half.
@@ -522,12 +527,7 @@ fn dense() {
     let places: usize = std::env::var("STRIKES_PLACES").expect("a number").parse().expect("a number");
     let mut runs = every_run();
     runs.retain(|run| run.name(false).contains(&part) || run.name(true).contains(&part));
-    // Another speed for each, in place of its own.
-    if let Ok(speed) = std::env::var("STRIKES_AT") {
-        for run in &mut runs {
-            run.speed = speed.parse().expect("m/s");
-        }
-    }
+    otherwise(&mut runs);
     let found = over_threads(runs.len() * places * 2, |i| {
         let run = moved_by(&runs[i / places / 2], options, (i / 2 % places) as f64 / places as f64);
         if run::begins_sunk(&run) {
@@ -547,7 +547,29 @@ fn dense() {
     }
 }
 
-/// Every strike from sixteen places within the way of one step. Case 5's comparison is `borders`.
+/// Another speed for each strike in place of its own, and a wheel's turning about its axle: `STRIKES_AT` in m/s,
+/// `STRIKES_SPIN` in radians a second.
+fn otherwise(runs: &mut Vec<run::Run>) {
+    if let Ok(speed) = std::env::var("STRIKES_AT") {
+        // The three speeds of a strike are now one.
+        let mut seen = BTreeSet::new();
+        runs.retain(|run| {
+            run.rules.met.is_some() && run.speed > 0.0 && seen.insert((run.case, run.kind.name(), run.label.clone()))
+        });
+        for run in runs.iter_mut() {
+            run.speed = speed.parse().expect("m/s");
+        }
+    }
+    if let Ok(spin) = std::env::var("STRIKES_SPIN") {
+        runs.retain(|run| run.kind == geom::Kind::Wheel);
+        for run in runs {
+            run.spin = geom::mul(geom::axes(run.turn)[1], spin.parse().expect("radians a second"));
+        }
+    }
+}
+
+/// Every strike from sixteen places, or `STRIKES_PLACES`, within the way of one step; `STRIKES_RUN` names those wanted.
+/// Case 5's comparison is `borders`.
 #[test]
 #[ignore = "a throwaway probe, run by name"]
 fn places() {
@@ -557,15 +579,20 @@ fn places() {
     for run in &mut runs {
         run.rules.as_one = false;
     }
-    let found = over_threads(runs.len() * 32, |i| {
-        let run = moved_back(&runs[i / 32], options, (i / 2 % 16) as u32);
+    if let Ok(part) = std::env::var("STRIKES_RUN") {
+        runs.retain(|run| run.name(false).contains(&part) || run.name(true).contains(&part));
+    }
+    otherwise(&mut runs);
+    let places: usize = std::env::var("STRIKES_PLACES").map_or(16, |n| n.parse().expect("a number"));
+    let found = over_threads(runs.len() * 2 * places, |i| {
+        let run = moved_by(&runs[i / 2 / places], options, (i / 2 % places) as f64 / places as f64);
         if run::begins_sunk(&run) {
             return Err((9, "begins in the solid".to_owned()));
         }
         run::judge(&run, i % 2 == 1, options, false, None).map_err(|f| {
             // The first wrong step ends a run, so a strike that breaks another rule first is followed to its end.
             let end = run::goes_through(&run, i % 2 == 1, options);
-            println!("followed | {} | place {} | rule {} | {end}", run.name(i % 2 == 1), i / 2 % 16, f.rule);
+            println!("followed | {} | place {} | {} | {end}", run.name(i % 2 == 1), i / 2 % places, told(&f));
             (f.rule, told(&f))
         })
     });
@@ -573,7 +600,7 @@ fn places() {
     let mut count = [0_usize; 2];
     let mut sunk = 0;
     for (i, verdict) in found.iter().enumerate() {
-        let run = &runs[i / 32];
+        let run = &runs[i / 2 / places];
         if let Err((rule, why)) = verdict {
             if *rule == 9 {
                 sunk += 1;
@@ -581,14 +608,14 @@ fn places() {
             }
             let case = run.case.parse().expect("a number");
             let key = (*rule, case, run.kind.name(), i % 2 == 1, run.speed as u32, run.label.as_str());
-            let row = rows.entry(key).or_insert_with(|| (0, format!("place {}: {why}", i / 2 % 16)));
+            let row = rows.entry(key).or_insert_with(|| (0, format!("place {}: {why}", i / 2 % places)));
             row.0 += 1;
             count[i % 2] += 1;
         }
     }
-    let all = runs.len() * 16 - sunk / 2;
+    let all = runs.len() * places - sunk / 2;
     println!("{all} runs in each precision; wrong: f32 {}, f64 {}", count[0], count[1]);
-    println!("rule | case | body | precision | m/s | strike | places wrong of 16 | the first");
+    println!("rule | case | body | precision | m/s | strike | places wrong of {places} | the first");
     for ((rule, case, body, double, speed, label), (n, why)) in &rows {
         let precision = if *double { "f64" } else { "f32" };
         println!("R{rule} | {case} | {body} | {precision} | {speed} | {label} | {n} | {why}");
