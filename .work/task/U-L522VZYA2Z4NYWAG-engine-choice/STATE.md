@@ -36,15 +36,12 @@ Out:
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-- The strike test (`vehicles/strikes.md`) is being built on branch task/engine-choice. It was reviewed, and may be built since the
-  corrections its check named are in.
-- The owner's sheet is out since 2026-12-30: `drive-calls/2026-12-30-vehicles-and-light.ask.json` on the shelf, eight questions. Six of them are
-  this milestone's (how-many, server-time, small-numbers, jolt, car-slope, four-wheels). The strike test waits for none of them.
+The loads (`vehicles/loads.md` and `briefs/engine-loads-coder.md` on the shelf): what the chosen settings cost a tick with 8 cars and 80 crates; being built on branch task/engine-choice, then run three times on the reference machine in both precisions. It decides whether Rapier goes on. Then building colliders off the tick, saving and loading, a car on wheels over the strikes' shapes; then the milestone's PLAN.md. The owner's sheet is out since 2026-12-30 (`drive-calls/2026-12-30-vehicles-and-light.ask.json` on the shelf): six of its eight questions are this milestone's (how-many, server-time, small-numbers, jolt, car-slope, four-wheels), and the loads wait for none of them.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- The strikes (2026-12-30, `vehicles/strikes-judgement.md` on the shelf; probe on branch task/engine-choice, its last mend on task/engine-judge): 18,643 strikes in each precision. Rapier 0.36.1 as it comes has 899 wrong in f32 and 946 in f64, 123 and 121 of them bodies through thin panels. With hollow edges parted, contacts found anew and every step swept, 33 and 28, none through or sunk past the bound; the rest are brakes of a body that passes a rim by 1 cm, and two wheels slow to rest. f64 is the better: no hops at the foot of a slope, no dead stops far out (f32 has them from 8 km). Reviewed (`briefs/strikes-judgement-review-astra.md`); the verification left two findings open (`briefs/strikes-judgement-verify-astra.md`), mended after it, runs anew, no third review. Not shown: a car on wheels.
+- Building a chunk's collider with parted edges, deb19, one thread: calm ground 0.27 ms at the median and 0.50 at most, town 0.81 and 2.9, high-rise 7.5 and 9.2, against a limit of 0.5 ms and 256 KB. Not in a tick, then, or in smaller parts.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -53,3 +50,6 @@ Out:
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: Rapier keeps the last step's contacts while a pair has moved little, so a body that a sweep stopped just before a thin panel can go through it; contacts found anew (normalized_contact_recycle_distance = 0) and a sweep in every step stop that, at a price
+- [ ] learning: Rapier's fix for inner edges pushes the wrong way where two faces of a mesh meet in a hollow; a mesh that shares no corner across a hollow edge has no such false stops
+- [ ] backlog: for the owner to file upstream, if they like: the fix for inner edges at hollow edges; contacts kept after a sweep has stopped a body; a cylinder's thickness taken as its radius when it is swept; a sweep that hangs in f32 far from the origin
