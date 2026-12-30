@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-5CYSGGUJYWKSCQW2
 owner:
   - BR
@@ -28,7 +28,7 @@ In:
 Out:
 - what drives the ambience in play, and how it moves between states: a call of its own for the owner, once the states can be seen in play
 - surfaces, sun shadow, grass, bloom and the models, which come after in task/look-study's order
-- the dark strip beside walls (B-X5YOHU53PHIWSSTY), shade where things meet the ground (B-OWPXBYD46VLIJD76) and the backdrop of hills (B-3VLDGTE35C5JTYEF): after the trial, PLAN.md, part C
+- shade where things meet the ground (B-OWPXBYD46VLIJD76) and the backdrop of hills (B-3VLDGTE35C5JTYEF): after the trial, PLAN.md, part C
 - the landscape's and the houses' colours, which the owner chooses apart: the rock is sandy, and the trial shows today's grass, dirt and trees and the dry ones (D-VXNGHFJ6V2PGBVJN)
 - any change of what a zombie sees: the sim's light stays as it is
 
@@ -43,9 +43,14 @@ The design was redone on 2026-12-27 for the branch where new ground, trees and h
 
 A review the same day had ten points (`gpc21:/opt/coding/share/mork/air-and-sun/design-review-2.md`). All ten were checked in the code. A second look (`design-verify-2.md`, beside it) found six of them settled and four in part, and asked for five corrections: the crown rule, the shade test on figures, the tone curve under other exponents, the haze's end colour, and the check's fail flags. They are in DESIGN.md and PLAN.md since, and the lead has yet to read them. The owner has six questions to answer.
 
-1. The window's span is within its limit since the owner moved it from 1 ms to 2.5, in a window of 1920×1080 (2026-12-29, D-CBCY4M2MH23FPM7A). There it takes 2.14 ms p99 in the town's street, nearly all of it the copy of the world's picture, so step 7 has about 0.36 for the tone. `town-street-walk-1080` judges it.
-2. Step 3, the views, waits for the owner's colours and task/roof-shape's part 1. The light, step 4 on, waits for the lead's word on the settled design.
-3. For the lead: the dark strip needs a unit of its own before houses and light go to main, and shade where things meet the ground another right after (PLAN.md, part C). task/roof-shape has to know, before it builds trim, that trim is shaded by its triangle's own direction.
+The lead has read the settled design (2026-12-30): it stands, but it was written against 435599294, before the ground and the far houses went to main. So:
+
+1. DESIGN.md and PLAN.md are checked against today's code, above all where shade is packed (`v_face` holds more since task/roof-shape's step 2) and what the views cost now. What no longer holds is corrected before step 4.
+2. Step 3, the views, is built on `new-ground` with the slate house. It waits for nothing any more: the rock is sandy, the grass stays as today (D-VXNGHFJ6V2PGBVJN), and the far houses are on main (1abc2a63).
+3. Then the pin, and the light on `trial/light`, steps 4 to 8. The house's door leaf isn't waited for: it changes no light.
+4. Shade where things meet the ground (B-OWPXBYD46VLIJD76) needs a unit of its own right after.
+
+The window's span has 2.5 ms in a window of 1920×1080 (D-CBCY4M2MH23FPM7A) and takes 2.14 there in the town's street, so step 7 has about 0.36 for the tone.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

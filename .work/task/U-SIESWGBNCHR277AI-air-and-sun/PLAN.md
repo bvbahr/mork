@@ -19,8 +19,8 @@ These three change no picture. They may go into task/building-plans by themselve
    - *A chunk the server refused as far from the player* is no missing chunk, even within the view: a client that looks from its player's eyes can be a step ahead of the server, and goes without it until its next look or placement. A tree there is judged like one past the view and counted apart (`plants-refused`). Refused for another reason, or not answered yet, it is `outside`.
    - *How far out a pixel is believed at all:* two chunks past the view distance on the ground, counted from the eye's chunk and not from the followed centre, since the columns to draw are counted from the eye (`plants_scene.c:253`). One is the column's, one the crown's. The two centres can be a chunk apart while a border is crossed. Any other surface stays at one chunk, as today. Beyond that the picture is refused.
    - *Proof, tests in the core:* the crown 187 m off passes, and fails when it is drawn darker than the open sky or than a beam on it; a tree near by with a broken flashlight fails; a lamp in a chunk kept outside the view distance is asked of a tree there; with the eye a chunk past the followed centre the farthest crown still counts, and one a chunk farther is refused; a tree in a missing chunk inside the view fails; terrain past the view stays a bad sample; a tree's pixel is judged the same whatever figure was drawn behind it.
-   - *Proof, runs:* `wood-light` by day and `wood-light-beam` with a flashlight at night pass, and must show trees judged, and trees in the beam. `darkened-plants`, with the trees' light halved, and `darkened-plants-beam`, with the flashlight left off the trees alone, fail the check. Both look up into the trees: the check leaves about half of the natural ground unjudged, as its points lie in shut voxels, and fails a frame when over a tenth of it is left out (B-X5YOHU53PHIWSSTY). Step 3's views with much ground in them will fail for that until it is mended.
-3. **Views,** each at noon, in the evening (18:45, sun at 7.5°), and at night without and with a flashlight. It waits for the owner's colours and task/roof-shape's part 1.
+   - *Proof, runs:* `wood-light` by day and `wood-light-beam` with a flashlight at night pass, and must show trees judged, and trees in the beam. `darkened-plants`, with the trees' light halved, and `darkened-plants-beam`, with the flashlight left off the trees alone, fail the check. Both look up into the trees: the check leaves about half of the natural ground unjudged, as its points lie in shut voxels, and fails a frame when over a tenth of it is left out. Since D-SCEBTDIM2QP6WKIN the check also judges a yard (`yard-light`).
+3. **Views,** each at noon, in the evening (18:45, sun at 7.5°), and at night without and with a flashlight.
 
    | View | Set | Beside it |
    |---|---|---|
@@ -38,7 +38,7 @@ Branch `trial/light` from the pin, each part on its switch. The switch for haze 
 
 **After each step, two comparisons with the pin:**
 - *All switches off:* the pictures are the same, pixel for pixel.
-- *Switches on:* the light check writes out what it read for each pixel (light, point, surface), and a script lays both builds' side by side. Surface and point are the same. The light differs by at most .002 of a level, a tenth of what the check itself lets pass. So the pin's own failures, in the yard, must come back at the same pixels by the same amount. Whether the check fails a pixel is compared by itself, and must be the same for each: two values within .002 can lie on both sides of its limit. Scenes stand still, and a pixel whose surface differs is a fault. *It must fail* with the light at one place lowered by .01 of a level.
+- *Switches on:* the light check writes out what it read for each pixel (light, point, surface), and a script lays both builds' side by side. Surface and point are the same. The light differs by at most .002 of a level, a tenth of what the check itself lets pass. So a failure of the pin's own must come back at the same pixels by the same amount. Whether the check fails a pixel is compared by itself, and must be the same for each: two values within .002 can lie on both sides of its limit. Scenes stand still, and a pixel whose surface differs is a fault. *It must fail* with the light at one place lowered by .01 of a level.
 - Runs that don't check draw another product (`light_check.h:84`). For one view by day and one by night, with and without a flashlight, the ordinary picture and the checked one are within 2 of 255.
 
 4. **Sun, moon and shade,** in all of DESIGN.md's shaders at once.
@@ -79,15 +79,14 @@ Branch `trial/light` from the pin, each part on its switch. The switch for haze 
    - *Proof:* their answers recorded with the values. Then the branch goes.
 
 ## C. After the trial
-Each has a design and a review of its own. The first two aren't this unit's: the lead gives them a place. They come in this order.
-1. **The dark strip beside walls,** by splitting the facets whose light is wrong. It must be in before houses and light go to main.
-2. **Shade where things meet the ground,** which the owner named. The strip's split doesn't do for it, as it leaves facets alone beside a tree, a rock or an evenly lit wall. What its design has to settle:
+Each has a design and a review of its own. The first isn't this unit's: the lead gives it a place. They come in this order.
+1. **Shade where things meet the ground,** which the owner named. What its design has to settle:
    - *Which facets get corners:* every natural facet within a metre of the foot of a wall, a trunk or a rock, whatever its light, with corners at the foot and at the shade's end. How many triangles that adds in the street and the wood is counted first.
    - *When a thing goes:* felled, dug or broken, it takes its shade along in the same picture as itself. The ground's mesh is made anew there, over a chunk's border too, for up to four chunks at a corner. Tests: a tree felled at a border, a wall broken at a corner, a bank dug under a rock, each against ground where the thing never stood.
    - *How deep:* corner darkening as blocks have it, never on the light at the place, so the check judges as before.
    - Then seeing and time are taken again as in step 8, since shade adds to shade.
-3. **The backdrop of hills,** once the owner has chosen the haze and the join has been shown and timed.
-4. **The last comparison,** after 1 and 2: the colours the owner chose and the dressed house, in pairs as in step 8, with a list of what still differs from the study. Only then does the look count as settled.
+2. **The backdrop of hills,** once the owner has chosen the haze and the join has been shown and timed.
+3. **The last comparison,** after 1 and 2: the colours the owner chose and the dressed house, in pairs as in step 8, with a list of what still differs from the study. Only then does the look count as settled.
 
 ## D. What lands, together with the houses
 Built anew in small reviewed steps and timed on the build it lands in:

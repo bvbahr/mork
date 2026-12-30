@@ -50,13 +50,10 @@ One GLSL text in `sky.h` holds shade and haze. The processor works out one block
 
 **Trees get a mark of their own** (P7). They say "figure" today (`plants_render.c:73`) and write no row or bone (`:292`), so they are judged by whichever figure was drawn there before (`check.rs:629`), and a broken flashlight on trees slips through. The mark goes into both builds first. A crown where no land is held is judged by the open sky, carried light and beam at its point (PLAN.md, step 2).
 
-## The dark strip beside walls (B-X5YOHU53PHIWSSTY)
-**Not mended here, but before houses and light go to main.** A natural facet is up to four voxels wide and has light at its corners only (`facets.rs:312`). Between them it is drawn up to 0.75 of a level too dark. The fault is in the light at a place, which this unit doesn't touch.
-- The light makes the strip a little plainer: at noon, flat neutral ground loses .7 % more of the screen's brightness, on top of 5 % (*worked out*).
-- The check fails in any yard until it is mended. In the trial the same pixels must fail in both builds.
-- *Recommended:* a unit of its own that splits only the facets concerned.
+## Where things meet the ground
+The dark strip beside walls is mended: natural ground takes a soft light that is never under the sim's (D-SCEBTDIM2QP6WKIN), and the light check stands in a yard (`yard-light`).
 
-**Shade where things meet the ground** (B-OWPXBYD46VLIJD76, first step) isn't in the trial. Natural ground has no corner darkening (`terrain.c:210`), and its corners lie up to 2 m apart. Mending the strip adds none beside a tree or an evenly lit wall, so this is a later step (PLAN.md, part C). The owner named these shadows, so the look waits for it.
+**Shade where things meet the ground** (B-OWPXBYD46VLIJD76, first step) isn't in the trial. Natural ground has no corner darkening (`terrain.c:210`), and its corners lie up to 2 m apart. So this is a later step (PLAN.md, part C). The owner named these shadows, so the look waits for it.
 
 ## Sun, moon and sky
 **Heights,** straight lines between: −10° at 5:00, 15° at 7:00, 50° at 12:30, 15° at 18:00, −10° at 20:30, −50° at midnight. The bearing is the study's 162° at 12:30 (x its cosine, z its sine) and moves 15° an hour. The moon stands opposite. Each grows from nothing at the horizon to its whole at 5° up, so there is one at a time and no jump. The sun sets at 19:30.
