@@ -1,6 +1,8 @@
 // Jolt behind shim.h's functions. One world is used by one thread.
 #include <Jolt/Jolt.h>
 
+#include <Jolt/ConfigurationString.h>
+
 #include <Jolt/Core/Factory.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/TempAllocator.h>
@@ -18,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <mutex>
+#include <string>
 #include <stdio.h>
 #include <stdlib.h>
 #include <utility>
@@ -431,4 +434,9 @@ const JwApi kApi = {make,      destroy,     mesh,     reshape,  remove,         
 extern "C" const JwApi* jwd_api(void) { return &kApi; }
 #else
 extern "C" const JwApi* jw_api(void) { return &kApi; }
+// The level asked of the build, and what Jolt's own macros say it was built with.
+extern "C" const char* jw_built(void) {
+    static const std::string built = std::string("level " MORK_JOLT_LEVEL ": ") + GetConfigurationString();
+    return built.c_str();
+}
 #endif

@@ -1,14 +1,28 @@
 //! Compiles Jolt, from the unpacked release `MORK_JOLT_SOURCE` names, and the shim, twice: places in single and in
 //! double precision, the second with the namespace renamed so that both link into one program.
 //!
-//! The features are the reference machine's (i5-7500: AVX2, FMA, no AVX-512). `MORK_JOLT_DETERMINISTIC=0` or `1` says
-//! whether Jolt is built to step the same on every platform, which leaves fused multiply-add out.
+//! `MORK_JOLT_LEVEL` names the processors the build may ask for: `avx2`, the default and the reference machine's
+//! (i5-7500: AVX2, FMA, no AVX-512), `sse42`, or `plain`, which is any 64-bit x86. `MORK_JOLT_DETERMINISTIC=0` or `1`
+//! says whether Jolt is built to step the same on every platform, which leaves fused multiply-add out.
 
 use std::env;
 use std::path::{Path, PathBuf};
 
 /// Whether Jolt is deterministic across platforms where `MORK_JOLT_DETERMINISTIC` doesn't say.
 const DETERMINISTIC: bool = true;
+
+/// A level's compiler flags and the `JPH_USE_*` names that go with them: one without the other builds something else.
+fn level(name: &str) -> (&'static [&'static str], &'static [&'static str]) {
+    match name {
+        "avx2" => (
+            &["-mavx2", "-mbmi", "-mpopcnt", "-mlzcnt", "-mf16c"],
+            &["AVX2", "AVX", "SSE4_1", "SSE4_2", "LZCNT", "TZCNT", "F16C"],
+        ),
+        "sse42" => (&["-msse4.2", "-mpopcnt"], &["SSE4_1", "SSE4_2"]),
+        "plain" => (&["-march=x86-64"], &[]),
+        other => panic!("MORK_JOLT_LEVEL names no level: {other}"),
+    }
+}
 
 fn sources(folder: &Path, out: &mut Vec<PathBuf>) {
     let entries = std::fs::read_dir(folder).unwrap_or_else(|e| panic!("{}: {e}", folder.display()));
@@ -28,6 +42,7 @@ fn sources(folder: &Path, out: &mut Vec<PathBuf>) {
 fn main() {
     println!("cargo:rerun-if-env-changed=MORK_JOLT_SOURCE");
     println!("cargo:rerun-if-env-changed=MORK_JOLT_DETERMINISTIC");
+    println!("cargo:rerun-if-env-changed=MORK_JOLT_LEVEL");
     for ours in ["shim.h", "shim.cpp", "alloc.cpp"] {
         println!("cargo:rerun-if-changed={ours}");
     }
@@ -36,6 +51,8 @@ fn main() {
     );
     assert!(source.join("Jolt/Jolt.h").is_file(), "no Jolt/Jolt.h in {}", source.display());
     let deterministic = env::var("MORK_JOLT_DETERMINISTIC").map_or(DETERMINISTIC, |v| v != "0");
+    let name = env::var("MORK_JOLT_LEVEL").unwrap_or_else(|_| "avx2".to_owned());
+    let (flags, sets) = level(&name);
     let windows = env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows");
     let mut jolt = Vec::new();
     sources(&source.join("Jolt"), &mut jolt);
@@ -45,19 +62,19 @@ fn main() {
         let mut build = cc::Build::new();
         build.cpp(true).std("c++17").opt_level(3).debug(false).warnings(false).include(&source).include(".");
         build.files(&jolt).file("shim.cpp").define("NDEBUG", None);
-        for flag in ["-fno-exceptions", "-fno-rtti", "-mavx2", "-mbmi", "-mpopcnt", "-mlzcnt", "-mf16c", "-mfpmath=sse"]
-        {
+        for flag in ["-fno-exceptions", "-fno-rtti", "-mfpmath=sse"].iter().chain(flags) {
             build.flag(flag);
         }
+        build.define("MORK_JOLT_LEVEL", format!("\"{name}\"").as_str());
         if !windows {
             build.flag("-pthread");
         }
-        for set in ["AVX2", "AVX", "SSE4_1", "SSE4_2", "LZCNT", "TZCNT", "F16C"] {
+        for set in sets {
             build.define(&format!("JPH_USE_{set}"), None);
         }
         if deterministic {
             build.define("JPH_CROSS_PLATFORM_DETERMINISTIC", None).flag("-ffp-contract=off");
-        } else {
+        } else if name == "avx2" {
             build.define("JPH_USE_FMADD", None).flag("-mfma").flag("-ffp-contract=fast");
         }
         if double {

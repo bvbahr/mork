@@ -90,6 +90,7 @@ extern "C" {
 const JwApi* jw_api(void);
 const JwApi* jwd_api(void);
 // What Jolt's allocator hooks have seen on the calling thread: bytes asked for ever, and bytes held now.
+const char* jw_built(void);
 uint64_t jw_asked(void);
 int64_t jw_live(void);
 

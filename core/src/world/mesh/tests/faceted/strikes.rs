@@ -391,6 +391,7 @@ fn print_flats(runs: &[run::Run], options: Options) {
 #[test]
 #[ignore = "a throwaway probe, run by name"]
 fn table() {
+    println!("Jolt {}", jolt_probe::built());
     // wall: measure
     let began = std::time::Instant::now();
     let options = options();
@@ -559,6 +560,7 @@ fn moved_by(run: &run::Run, options: Options, part: f64) -> run::Run {
 #[test]
 #[ignore = "a throwaway probe, run by name"]
 fn dense() {
+    println!("Jolt {}", jolt_probe::built());
     let options = options();
     let part = std::env::var("STRIKES_RUN").expect("a part of a name");
     let places: usize = std::env::var("STRIKES_PLACES").expect("a number").parse().expect("a number");
@@ -610,6 +612,7 @@ fn otherwise(runs: &mut Vec<run::Run>) {
 #[test]
 #[ignore = "a throwaway probe, run by name"]
 fn places() {
+    println!("Jolt {}", jolt_probe::built());
     let options = options();
     prove_the_judge();
     let mut runs = every_run();
@@ -782,6 +785,7 @@ fn flat() {
 #[test]
 #[ignore = "a throwaway probe, run by name"]
 fn drift() {
+    println!("Jolt {}", jolt_probe::built());
     let options = options();
     let marks = [5.0, 10.0, 20.0];
     for run in every_run() {

@@ -1088,6 +1088,7 @@ fn loads() {
     };
     let calm = cases.iter().any(|&c| c != Case::Village).then(|| patch(false));
     let village = cases.contains(&Case::Village).then(|| patch(true));
+    println!("Jolt {}", jolt_probe::built());
     println!("ways: {ways}");
     let mut void = Vec::new();
     for case in cases {

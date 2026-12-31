@@ -85,8 +85,14 @@ struct Api {
 unsafe extern "C" {
     fn jw_api() -> *const Api;
     fn jwd_api() -> *const Api;
+    fn jw_built() -> *const std::ffi::c_char;
     fn jw_asked() -> u64;
     fn jw_live() -> i64;
+}
+
+/// The processor level this build of Jolt was asked for, and what Jolt says it was built with.
+pub fn built() -> &'static str {
+    unsafe { std::ffi::CStr::from_ptr(jw_built()) }.to_str().expect("plain letters")
 }
 
 /// The bytes Jolt has asked its allocator for on this thread, and those it holds now.
