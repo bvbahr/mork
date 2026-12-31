@@ -29,9 +29,9 @@ Every slice of lane A also passes one whole `scenarios` run with its bodies or c
 
 ## What each run must show, and can fail on
 
-**A0, the last gate.** Strikes and loads don't settle an engine by themselves. The decision waits for these too, for the engine and precision that lead:
-- the same meetings, and the same restarts from a save, in 32 and 64 bits, against bounds written beforehand; the owner's two rules (32 bits, Jolt) are applied to
-  the whole of it
+**A0, the last gate.** Strikes and loads don't settle an engine by themselves. The owner chose Jolt in 64 bits on 2026-12-31 (D-SELCD3GEJU4FD2IF);
+before anything is built on it, it passes these too, and if one fails the owner chooses again:
+- meetings of two cars, and restarts from a save, in 64 bits, against bounds written beforehand; 32 bits run beside them for comparison alone
 - what it holds and asks for in memory, for the named exception
 - a chunk's colliders built off the tick, and put in within a limit
 - a server built with it for every platform we ship
@@ -94,6 +94,6 @@ One driver needs 3.2 chunks a tick, and 6 are taken in for everybody; that four 
 ## What can upset it
 
 - *The tick.* The dearest siege alone takes 7.5 to 7.8 of 8 ms, so physics doesn't fit beside it without the 10 ms, and those hang on A2's dearest case.
-- *The engine.* Rapier misses its limits by little; Jolt is tried. If neither holds, the owner hears what fits: fewer cars, simpler crashes or more time.
+- *The engine.* Jolt is chosen with faults known; what is left of A0's gate can still turn it down. Then the owner hears what fits: Rapier, fewer cars or simpler crashes.
 - *slice/hanging-ground* is deferred. If its pieces are to fall one day, they are A1's bodies.
 - *Not in this plan:* people who drive by themselves, what a crash breaks, trailers, and vehicles with neither four wheels nor two.
