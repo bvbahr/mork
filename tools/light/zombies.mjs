@@ -7,10 +7,11 @@
 //
 // The places file, zombies-places.json where none is named, holds the cameras (`eye`, and `yaw` in degrees from +z to
 // +x), each with the zombies that count in it and how far they are, and which cameras share a session: `day` is run at
-// noon and in the evening, `night` with a flashlight in the hand of a player who stands at the first camera of each,
-// `dark` at night with none. A view's zombies look to -z, at a camera that looks to +z, or by its `heading` in degrees.
-// With `only`, a pattern, no other sessions are run than those whose names it fits. A session shoots each camera twice,
-// the second time without its actors.
+// noon and in the evening, `dusk` as the sun sets, `night` with a flashlight in the hand of a player who stands at
+// the first camera of each, `dark` at night with none. A view's zombies look to -z, at a camera that looks to +z, or
+// by its `heading` in degrees. With `only`, a pattern, no other sessions are run than those whose names it fits:
+// `warm+figures` is the warm light with the word `figures`, which shades figures as it does the world. A session
+// shoots each camera twice, the second time without its actors.
 //
 // D is the mean over a zombie's pixels of |l with it - l without it|, in steps of 255, l the brightness of the encoded
 // colour. Its pixels are those the check run marks as that figure's, whether they differ or not. A zombie of which no
@@ -31,7 +32,7 @@ import { readDump, readPng } from './read.mjs';
 
 /** @typedef {{ metres: number, x: number, z: number }} Zombie x and z in voxels */
 /** @typedef {{ kind: 'wood' | 'wall', eye: number[], yaw: number, player: number[], heading?: number, zombies: Zombie[] }} View */
-/** @typedef {{ views: Record<string, View>, sessions: { day: string[][], night: string[][], dark: string[][] }, only?: string }} Places */
+/** @typedef {{ views: Record<string, View>, sessions: { day: string[][], night: string[][], dark: string[][], dusk?: string[][] }, only?: string }} Places */
 /** @typedef {{ name: string, set: string, light: string, palette: string, hour: string, lit: boolean, views: string[] }} Session */
 /**
  * @typedef {object} Weighed
@@ -58,8 +59,10 @@ const CLIENTS = 4;
 const TRIES = 3;
 const [BASES, LIGHTS] = [
   { wood: 'still-wood', wall: 'still-street' },
-  { pin: '', warm: 'warm', halfway: 'halfway', cold: 'cold' },
+  { pin: '', warm: 'warm', halfway: 'halfway', cold: 'cold', 'warm+figures': 'warm', 'halfway+figures': 'halfway', 'cold+figures': 'cold' },
 ];
+/** The state of a light, whose name may end in a word that is on beside those of all. @param {string} light */
+const stateOf = (light) => LIGHTS[/** @type {keyof typeof LIGHTS} */ (light)];
 const WORDS = 'shade,sky,clouds,haze,dither';
 // The landscape colours' trial's, for the blocks whose colour it changes.
 /** @type {Record<string, number[]>} */
@@ -197,11 +200,10 @@ function whyNot(folder) {
 async function shoot(session, folder) {
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(join(folder, 'dump'), { recursive: true });
-  const state = LIGHTS[/** @type {keyof typeof LIGHTS} */ (session.light)];
   const env = {
     ...process.env,
     MORK_CHECK_DUMP: join(folder, 'dump'),
-    MORK_LIGHT: state === '' ? '' : `${WORDS},${state}`,
+    MORK_LIGHT: session.light === 'pin' ? '' : `${WORDS},${session.light.replace('+', ',')}`,
     MORK_LOOK_PLANTS: session.palette === 'dry' ? join(work, 'dry-plants.bin') : '',
     MORK_SOFTWARE_RENDER: '1',
     MORK_MEASURED_VIEW: 'reference-machine',
@@ -286,7 +288,7 @@ function weigh(session, folder) {
         if (session.light !== 'pin') {
           for (const [key, noDarker] of /** @type {const} */ ([['toned', false], ['noDarker', true]])) {
             const [a = 0, b = 0] = [with_, without].map((colour) =>
-              bright(toned(colour, session.light, noDarker).map((value) => Math.round(255 * value))),
+              bright(toned(colour, stateOf(session.light), noDarker).map((value) => Math.round(255 * value))),
             );
             sums[key] += Math.abs(a - b);
           }
@@ -331,10 +333,11 @@ execFileSync('node', [join(import.meta.dirname, '../plants/gen.mjs'), join(work,
 });
 /** @type {Session[]} */
 const sessions = [];
-const { day, night, dark } = places.sessions;
+const { day, night, dark, dusk = [] } = places.sessions;
 for (const [group, hour, lit] of /** @type {[string[][], string, boolean][]} */ ([
   [night, 'lit', true],
   [dark, 'night', false],
+  [dusk, 'dusk', false],
   [day, 'evening', false],
   [day, 'noon', false],
 ])) {
@@ -439,7 +442,7 @@ for (const one of all) {
   // Beyond the beam a pair is one of the night's without it, which another session weighs.
   if (one.lit && one.metres > BEAM) continue;
   if (one.light === 'pin' || !pin || pin.pixels === 0) continue;
-  const mark = MARKS[one.light]?.[one.metres] ?? 1;
+  const mark = MARKS[stateOf(one.light)]?.[one.metres] ?? 1;
   // Worst first is by how far under its mark a pair is with the tone, which is how the light is offered.
   const [plain = 0, tone = 0, noDarker = 0] = [one.d, one.dToned ?? 0, one.dNoDarker ?? 0].map((d) => d / (pin.d * mark));
   const shown = one.pixels * one.metres ** 2 / WHOLE;
