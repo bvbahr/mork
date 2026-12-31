@@ -1402,10 +1402,11 @@ pub unsafe extern "C" fn mork_core_view_settings_fault(
 /// to 127 along and across the facing `yaw`, in 65536ths of a turn, looking `pitch` of those steps
 /// above level (below it when negative), at most `MORK_MAX_PITCH` either way, and a jump if `jump`
 /// is 1 (0 for none). A pitch past straight up or down, or a jump that is neither, is
-/// `MorkResult_BadArgument`. `action` is what the player does with a ladder on this tick alone,
-/// `MORK_ACTION_NONE`, `MORK_ACTION_GRAB` or `MORK_ACTION_LET_GO`, and `grabbing` is 1 while the key that
-/// grabs is held, which keeps a grab that found no ladder waiting for one; any other value of either is
-/// `MorkResult_BadArgument`. An input that carries an action is applied on a tick of its own. A positive `strafe` is to the player's left, a negative one to its
+/// `MorkResult_BadArgument`. `action` is what the player wants on this tick alone: `MORK_ACTION_NONE`,
+/// `MORK_ACTION_GRAB` or `MORK_ACTION_LET_GO` on a ladder, `MORK_ACTION_LIE_DOWN` or `MORK_ACTION_GET_UP` of its
+/// stance; `grabbing` is 1 while the key that grabs is held, which keeps a grab that found no ladder waiting for
+/// one; any other value of either is `MorkResult_BadArgument`. An input that carries an action is applied on a tick
+/// of its own. A positive `strafe` is to the player's left, a negative one to its
 /// right; a quarter turn of `yaw` turns the facing from +z toward +x. Others see the player's body
 /// bend to its pitch.
 /// The server holds an input until its tick, applies a late one at its next, and refuses one more

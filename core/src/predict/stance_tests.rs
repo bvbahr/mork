@@ -270,7 +270,7 @@ fn a_replay_drops_the_wish_a_stall_took_and_counts_on_from_the_server_after_a_pl
     let stall = START + 6;
     for (label, mut ground, start) in grounds(0.1) {
         let trouble = Trouble { stall_at: Some(stall), ..Trouble::default() };
-        let ran = run(label, &mut ground, start, trouble, stall..stall + DELAY + LEAD + 1);
+        let ran = run(label, &mut ground, start, trouble, stall..stall + DELAY + LEAD);
         assert!(ran.compared > 80, "{label}: {} ticks compared", ran.compared);
     }
     // A placement in the middle of the crawl stands the player up.
