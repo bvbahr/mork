@@ -33,16 +33,19 @@ crouch (only what must stay open for it); aiming while lying (harm); swimming; m
 - The base game stands on the ground of blocks and moves to the faceted one soon: it holds on both, and nothing is
   built that only the old one needs.
 - The step is shared and replayed: the stance is entered by the step, never by a mode asked for (as climbing is).
-- No byte free on the wire (L-ZAUYVHHOCIK5VDFF): mode and action take bits. The mode's third bit revises
-  D-WVI7RZ4E2DOVIKAN.
+- No byte free on the wire (L-ZAUYVHHOCIK5VDFF): mode and action take bits, and the ticks left of a change take seven of
+  the pitch's in the two changing modes. The mode's third bit revises D-WVI7RZ4E2DOVIKAN.
+- The body along the ground is a function of the state and the ground, with no memory and no easing.
+- Having a lying body (`lying`) is apart from lying down by choice (`prone`): harm lays the down and the dead.
 - The worst siege stands at 7.5 to 7.8 of 8 ms on the reference machine: nothing may be added for each hunter.
 - There is one lying pose for the player and no crawl clip.
 - Beside it: harm (U-72XKQ56JVQXS6L3Q), the moving zombie (U-47SFLRCQGVHL33H7), air and sun (U-SIESWGBNCHR277AI).
   DESIGN.md ends with where they meet.
 
 ## Next
-The reviewer reads the fixes in DESIGN.md and PLAN.md. Step 1 needs none of the owner's three answers. The pose is
-shown to the owner in step 2, before the key ships in step 3.
+The lead checks DESIGN.md and PLAN.md; then step 1 is built. It needs none of the owner's three answers, which are asked
+in `vehicles/prone/prone.ask.json` on the shelf. Each step's code gets its own review. The pose is shown to the owner in
+step 2, before the key ships in step 3.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
