@@ -476,6 +476,47 @@ fn a_build_in_a_change_is_denied_for_certain_whatever_the_client_cannot_see_of_o
     }
 }
 
+/// A change that ends on a tick with no input leaves the client the short pitch its base told, and the server its
+/// exact one: the next word, which tells the exact one, is no correction. After an input the pitch is exact again.
+#[test]
+fn the_short_pitch_of_a_base_is_no_correction_until_an_input_brings_an_exact_one() {
+    use MorkMovementMode::{GettingUp, LyingDown, Prone, Walk};
+    let habitus = crawler();
+    let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+    let heard = |tick, state: ActorState| {
+        let header = ActorsHeader { tick, exact: ExactBody::of(&state), ..ActorsHeader::default() };
+        base_of(&told(header, state)).1
+    };
+    for (mode, ends) in [(LyingDown, Prone), (GettingUp, Walk)] {
+        for (label, mut ground, start) in grounds(0.0) {
+            let what = format!("{label}: {mode:?}");
+            let server = ActorState { mode, changing: 1, pitch: 1, ..start };
+            let looking = MoveInput { pitch: 1, ..MoveInput::neutral() };
+            let mut predictor = Predictor::new();
+            let base = heard(START, server);
+            assert_eq!(base.state.pitch, 0, "{what}: told on the short grid");
+            ground.rebase(&mut predictor, &base, START, &rules);
+            ground.extend(&mut predictor, START + 1, &rules);
+            let after = ground.step(&habitus, &server, looking);
+            assert_eq!((after.mode, after.pitch), (ends, 1), "{what}");
+            ground.rebase(&mut predictor, &heard(START + 1, after), START + 1, &rules);
+            let counts = *predictor.counts();
+            assert_eq!((counts.comparable, counts.state_corrections), (1, 0), "{what}: {counts:?}");
+
+            // From a base in the change again, then an input: what differs by one now is a correction.
+            let mut predictor = Predictor::new();
+            ground.rebase(&mut predictor, &heard(START, server), START, &rules);
+            predictor.record(Sent { seq: 1, stamp: START + 1, input: looking, build: None });
+            ground.extend(&mut predictor, START + 1, &rules);
+            let other = ActorState { pitch: 2, ..after };
+            let base = Base { applied_seq: 1, ..heard(START + 1, other) };
+            ground.rebase(&mut predictor, &base, START + 1, &rules);
+            let counts = *predictor.counts();
+            assert_eq!((counts.comparable, counts.state_corrections), (1, 1), "{what}: {counts:?}");
+        }
+    }
+}
+
 #[test]
 fn what_is_told_of_a_change_is_its_mode_and_ticks_left_also_turned_back_stalled_or_seen_first() {
     use MorkMovementMode::LyingDown;

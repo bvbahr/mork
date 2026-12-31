@@ -585,6 +585,9 @@ struct Cursor {
     held: Held,
     taken: usize,
     base: ActorState,
+    /// Whether `state.pitch` is still the short-grid one of a base told in a change of stance
+    /// (`protocol::on_short_pitch`): no input has brought an exact one since.
+    coarse_pitch: bool,
     /// Standing-plant masks of up to 4 plant-owner columns overlapping the actor's `+R_PLANT_MAX`
     /// horizontal footprint on the previous faceted step, used to detect live or speculative plant
     /// removals for the pre-step `facets::bears` grounding recheck (`DESIGN-obstacles.md` §3).
@@ -597,12 +600,14 @@ struct Cursor {
 struct Horizon {
     tick: u64,
     state: ActorState,
+    /// As `Cursor::coarse_pitch` was of this pose.
+    coarse_pitch: bool,
 }
 
 /// What a completed rebase replay produced: the pose matching the last shown horizon (if any) and
 /// the step counts of the two legs.
 struct RebaseOutcome {
-    matched: Option<(Horizon, ActorState)>,
+    matched: Option<(Horizon, ActorState, bool)>,
     stepped: u32,
     more: u32,
 }
@@ -1293,6 +1298,7 @@ impl Predictor {
             held: base.held,
             taken: 0,
             base: base.state,
+            coarse_pitch: base.state.mode.changes(),
             plant_snap: [(ColumnPos::new(0, 0), 0); 4],
             plant_snap_len: 0,
         };
@@ -1321,7 +1327,7 @@ impl Predictor {
                         return self.missing(base, 0);
                     };
                     stepped = taken;
-                    Some((shown, cursor.state))
+                    Some((shown, cursor.state, cursor.coarse_pitch))
                 }
                 Some(_) => {
                     self.counts.unmatched_overtaken = self.counts.unmatched_overtaken.saturating_add(1);
@@ -1348,11 +1354,11 @@ impl Predictor {
             self.offer_strike(seq, kind);
         }
         self.count_steps(stepped + more);
-        if let Some((shown, replayed)) = matched {
-            self.compare(&shown.state, &replayed, base.state.mode.changes());
+        if let Some((shown, replayed, coarse_pitch)) = matched {
+            self.compare(&shown.state, &replayed, shown.coarse_pitch || coarse_pitch);
         }
         self.cursor = Some(cursor);
-        self.show(cursor.state, target)
+        self.show(cursor.state, cursor.coarse_pitch, target)
     }
 
     /// The server's stalls dropped the action and the build of every input they took, and a stall takes a prefix of
@@ -1436,7 +1442,7 @@ impl Predictor {
         }
         self.count_steps(steps);
         self.cursor = Some(cursor);
-        Some(self.show(cursor.state, target))
+        Some(self.show(cursor.state, cursor.coarse_pitch, target))
     }
 
     /// Steps `cursor` to `to`, each tick taking the inputs due as the server's pilot does: the newest
@@ -1461,6 +1467,7 @@ impl Predictor {
                 let last = *self.kept(cursor.taken + taken - 1);
                 let applied = cursor.held.apply(last.input);
                 cursor.taken += taken;
+                cursor.coarse_pitch = false;
                 if let Some(build) = last.build {
                     self.judge(last.seq, build, tick, &cursor.state, rules, terrain);
                 }
@@ -1597,7 +1604,7 @@ impl Predictor {
                     match self.advance_faceted(&mut replay, &reach, cursor, shown.tick, rules, terrain) {
                         Some(taken) => {
                             stepped = taken;
-                            Ok(Some((shown, cursor.state)))
+                            Ok(Some((shown, cursor.state, cursor.coarse_pitch)))
                         }
                         None => Err(0),
                     }
@@ -1724,6 +1731,7 @@ impl Predictor {
                 let last = *self.kept(cursor.taken + taken - 1);
                 let applied = cursor.held.apply(last.input);
                 cursor.taken += taken;
+                cursor.coarse_pitch = false;
                 if let Some(build) = last.build
                     && !self.judge_faceted(last.seq, build, tick, &cursor.state, rules, terrain)
                 {
@@ -1922,10 +1930,9 @@ impl Predictor {
     }
 
     /// Notes how far the replay is from what was shown at its tick. A base told in a change of stance holds the look
-    /// on the short grid alone (`protocol::on_short_pitch`), which a replay keeps while no input brings an exact one:
-    /// from such a base, or between states in a change, the pitch is compared on that grid.
-    fn compare(&mut self, shown: &ActorState, replayed: &ActorState, coarse_base: bool) {
-        let coarse = coarse_base || shown.mode.changes() || replayed.mode.changes();
+    /// on the short grid alone, which a replay keeps while no input brings an exact one, also past the change's end:
+    /// where either pose's pitch is such a one (`coarse`), the two are compared on that grid.
+    fn compare(&mut self, shown: &ActorState, replayed: &ActorState, coarse: bool) {
         let look = |state: &ActorState| if coarse { on_short_pitch(state.pitch) } else { state.pitch };
         let differs = ActorState { pitch: look(shown), ..*shown } != ActorState { pitch: look(replayed), ..*replayed };
         self.counts.comparable = self.counts.comparable.saturating_add(1);
@@ -1966,8 +1973,8 @@ impl Predictor {
         Shown::Authority(why)
     }
 
-    fn show(&mut self, state: ActorState, tick: u64) -> Shown {
-        self.shown = Some(Horizon { tick, state });
+    fn show(&mut self, state: ActorState, coarse_pitch: bool, tick: u64) -> Shown {
+        self.shown = Some(Horizon { tick, state, coarse_pitch });
         self.publish(state, false);
         Shown::Predicted(state)
     }
