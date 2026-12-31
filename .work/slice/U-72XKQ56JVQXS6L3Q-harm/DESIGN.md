@@ -496,13 +496,13 @@ and a tick rate that don't fit: 0.2 s of notice in 15 ticks holds up to 75 a sec
 
 **What fits.** A datagram has 1,150 bytes (`core/src/protocol.rs#MAX_DATAGRAM_BYTES`), and the headers are 66 and 12.
 With 70 the first part still holds 30 records and a later one 31, as today. *Then the first part is full to the last
-byte.* Slice/prone plans a byte more in the record of whoever is lying down or getting up. While there is one, the first
-part holds 29, so whoever fills it has to count bytes and not records. How is slice/prone's to settle. Of 1,536 bytes a
-tick, two parts' headers and envelopes and the 17 records of every tick take 794, up from 790. The 742 left are 20
-records of the floor's turn, as before, so *the floor doesn't fall*: 20 × 15 ticks are 300 slots for 256. The next bit
-costs a 37th byte: 19 a turn, and 29 in the first part, under the code's own bound of 30. Moments ("whole again in two
-hours") go on the control stream when they change. A shot's result is told to the shooter alone, as a build's outcome:
-nothing, ground, or a body. Others work out its line from yaw and pitch, only to be seen.
+byte.* So slice/prone keeps the record at 36 bytes too: only while somebody lies down or gets up, the ticks left take
+bits of their pitch. No shot reads that pitch, as an act brings its own look, and nobody aims during a change. Of 1,536
+bytes a tick, two parts' headers and envelopes and the 17 records of every tick take 794, up from 790. The 742 left are
+20 records of the floor's turn, as before, so *the floor doesn't fall*: 20 × 15 ticks are 300 slots for 256. The next
+bit costs a 37th byte: 19 a turn, and 29 in the first part, under the code's own bound of 30. Moments ("whole again in
+two hours") go on the control stream when they change. A shot's result is told to the shooter alone, as a build's
+outcome: nothing, ground, or a body. Others work out its line from yaw and pitch, only to be seen.
 
 **A seat without an actor.** Today the welcome names an actor, and every word of actors hangs on one. Four things on the
 control stream, which loses nothing and keeps its order, make the rest:
