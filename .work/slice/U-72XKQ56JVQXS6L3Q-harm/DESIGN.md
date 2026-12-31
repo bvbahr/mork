@@ -44,11 +44,11 @@ and when a body goes, or "not yet" while its chunk is held. Weak is no fifth sta
   wound clears it. First guess: a wound takes six hours of play, medicine leaves an hour and a half. Using it is an
   exchange by the way "used up".
 
-**Blows on one tick** are settled together, in the harm step, in the order of the victim's number. Every strike in
-which *either* side has a body belongs there, by who has one as the tick begins. All strikes of a tick
-are judged on the state before any of them, so two who shoot each other on one tick both hit. Together they take each
-victim *one* step on, whatever hits. On every later tick a blow takes it one more, from down to dead too (owner: whoever
-goes on hitting kills).
+**Blows on one tick** are settled together, in the harm step, in the order of the victim's number. Every strike at
+somebody who has a body as the tick begins belongs there, whoever strikes. One at somebody without is settled in
+`advance`, at its own millisecond ("Fights nobody sees"). All strikes of a tick are judged on the state before any of
+them, so two who shoot each other on one tick both hit. Together they take each victim *one* step on, whatever hits. On
+every later tick a blow takes it one more, from down to dead too (owner: whoever goes on hitting kills).
 
 **In the order of a tick:** departures, joins, inputs with their acts, `advance` to the tick's ms, the mobs' step, the
 harm step, bodies, what is told. The harm step casts the shots and lands the strikes, settles health, completes rescues,
@@ -295,11 +295,13 @@ judged as a shot without spread. It is a deed, `demand`, seen and told on as eve
 **One open demand for each victim,** 24 bytes: its number, who asks, the amount, and until when. A second asker is
 refused with `busy` and makes no deed. On every tick it is asked again whether *both* are up and there, and whether the
 asker has the same weapon in hand and the key down, faces the victim within 10 degrees by their ordinary look, and has
-them in range. Whether the line is clear is asked every sixth tick: a demand gets the one of the six turns with the
-fewest as it opens, so none has more than 12 of the 72. If not, it is over. All of it is asked once more in the step
-that pays. So whoever goes down has no demand open, and is robbed as one who is down. *When somebody last asked anybody*
-is kept beside the asker, 8 bytes, and they can't ask again for `again_ms`, a minute of play. For who has just come in,
-and for all after a load, that minute begins anew. So leaving shortens nothing, and nothing of it is saved.
+them in range. *Whoever a mob holds is asked for nothing* (ours): a new demand is refused with `busy`, and a hand that
+closes ends an open one, also in the second before it is paid. So nobody is told as held and with their hands up.
+Whether the line is clear is asked every sixth tick: a demand gets the one of the six turns with the fewest as it opens,
+so none has more than 12 of the 72. If not, it is over. All of it is asked once more in the step that pays. So whoever
+goes down has no demand open, and is robbed as one who is down. *When somebody last asked anybody* is kept beside the
+asker, 8 bytes, and they can't ask again for `again_ms`, a minute of play. For who has just come in, and for all after a
+load, that minute begins anew. So leaving shortens nothing, and nothing of it is saved.
 
 **What it asks for** is the purse only (owner): all of the item `money` the victim carries, by one exchange, witnessed
 and marked as slice/word-of-mouth's `taking`. Money has size 0, so it always fits. An answer names the demand's number
@@ -310,9 +312,10 @@ closes the demand as paid (ours), without an exchange, as that refuses a leg of 
 seconds off. A demand, a blow, a change of the own health and a mob that reaches all set one bit, "asked", with its
 tick. A second cause changes nothing, so at most 64 wait. Four are answered in a tick, the longest waiting first, by how
 things stand *then*. Nothing is asked if by then no cause is left. It is done at the end of the harm step, so a cause
-from that tick counts already. All 64 at once take 16 ticks, 0.53 s at 30 a second for the last of them. What the person
-was doing goes on until the answer. Their role has rules in an envelope of its own, `Threatened`. It is what `Willing`
-reads, and also both weapons, both healths, how many stand by each side, and the distance.
+from that tick counts already. All 64 at once take 16 ticks, so the last is answered 15 ticks after the first, 0.5 s at
+30 a second. What the person was doing goes on until the answer. Their role has rules in an envelope of its own,
+`Threatened`. It is what `Willing` reads, and also both weapons, both healths, how many stand by each side, and the
+distance.
 - `yields`: hands up, and the purse goes over one second after the answer if the demand still stands.
 - `runs`: along the ways, away from the asker, to the nearest place content calls safe.
 - `fights`: stands and strikes with what they carry, or goes nearer first if it doesn't reach that far.
@@ -374,10 +377,14 @@ legs drawn up, inside the width one stands on, a pose and boxes of this slice's 
   somebody struck in the air does when they land (ours). A load, a return and a placement are a fall anew, from the yaw
   that was kept. Nobody is in it twice.
 - *250 looks a tick* are a first guess, 50 headings. The most who can fall on one tick are 50: 26 whom a strike hits and
-  24 who are held. That is 2,000 looks and 8 ticks, 0.27 s, if each needs all its headings, and a tick or two as a rule.
-  250 cost 0.15 to 0.58 ms, and the worst siege leaves 0.2 to 0.5, so the run beside the siege decides. If it doesn't
-  fit, this number goes down first.
-- *Meanwhile* whoever has just fallen is slumped, from the first tick, and whoever lay already keeps their form.
+  24 who are held. That is 2,000 looks and 8 ticks, 0.27 s, if each needs all its headings and nobody else waits, and a
+  tick or two as a rule. It is no bound. Persons whom somebody unseen strikes come on top, and so do those who lay
+  already and come out together, 64 at most as a player joins, or everybody at a load. The line has one place for each
+  of the 512 slots. 250 cost 0.15 to 0.58 ms, and the worst siege leaves 0.2 to 0.5, so the run beside the siege
+  decides. If it doesn't fit, this number goes down first.
+- *Meanwhile* whoever has just fallen is slumped, from the first tick, and whoever lay already keeps their form. *But if
+  an edit puts something where that form lies,* they are slumped on that very tick, before it is told: the pieces' boxes
+  against the box of what changed, which reads no ground. So no form goes through a new wall.
 - *A search that is cut off* goes on at the heading where it stopped. A heading counts only on the tick on which it was
   asked, so none is taken by ground that has gone. An edit begins nothing anew. Who finds none, and had the ground
   changed meanwhile, goes to the end of the line once more. So edits without end hold up nobody but those beside them.
@@ -385,9 +392,11 @@ legs drawn up, inside the width one stands on, a pose and boxes of this slice's 
 **Ground that nobody holds.** Persons have bodies up to some 100 m from a player, and the sim holds 16 m. There the same
 pieces ask the reader for places far off (`ReducedFaceted`, whose view is a `facets::Ground` as any other).
 - The box to be made ready is 1.85 m to each side of the feet, 3.2 under and 2.7 over, once for all headings: 8 chunks
-  and 4 columns of plants at most. It is paid out of the 200 units a tick that lines of aim have, after those.
-- Cold that is 124 units in open land and 1,204 with parts of a house in all eight: some 8 ticks, and longer while
-  somebody aims.
+  and 4 columns of plants at most. It is paid out of the 200 units a tick that lines of aim have. While somebody waits
+  here the two take turns at being first, tick by tick. The dearest chunk is 147 units and a build that isn't covered
+  isn't begun, so whoever came second each time might never get one.
+- Cold that is 124 units in open land and 1,204 with parts of a house in all eight: some 8 ticks, and 16 at most while
+  somebody aims, for the first in line.
 - *Not read yet is no wall.* They stay slumped and in line, and the others go on past them.
 - That reader keeps two boxes from being dropped today, `kept` and `turn`, and both are taken. This needs a third, until
   the search is done.
@@ -406,8 +415,10 @@ bytes hold the form. The reader keeps the two bytes and reads them last, after t
   to 0.75 m under them, and what is over them is told as 0, as is a place without ground. Both sides lower it from the
   uphill corner by the same sum, with the told yaw, pitch and roll (WALLS.md, section 1).
 - Slopes come from a table by these bits, never from a tangent worked out anew. Both sides share one list of examples.
-- The server rounds first, and draws, hits and keeps the rounded numbers. That moves a body by 4 cm at the feet at most,
-  and up or down alone, so no leg gets into a wall by it.
+- The server rounds first, and draws, hits and keeps the rounded numbers. That moves a body up or down alone, so no leg
+  gets into a wall by it. How far is reckoned, not shown: at the feet 2.5 cm by the pivot, and by pitch and roll 1.2 and
+  1.7 on level ground, 2.9 and 3.8 on slopes near 50°. That is 5 to 9 cm if all meet, and lowering it from the uphill
+  corner adds to that. The step's test finds the true bound.
 - *The picture heads for the told form from its first tick.* While the clip of a fall runs, picture and hit differ, for
   everybody who falls and by no more than that clip.
 
@@ -425,7 +436,8 @@ and others see nothing of it. The first input after standing sends the look agai
 - *The form* they were told in is kept while they rise, tilted by the rise's share, for the hit as for the picture. The
   two bytes hold the ticks left and a short pitch then, as in every change, and the short pitch -256, refused today,
   says slumped. Only an edit that takes the room makes it so, and the rise goes on. Who first hears of them midway works
-  the form out, for 1 s at most.
+  the form out. If the ground under them changed without taking the room, that can differ from the kept one until they
+  stand, `lying.up_s` at most, 1 s in the first game.
 - *A blow meanwhile* sets down and `Prone` together too, and is a fall anew.
 - `GetUp` by a kind without `prone` stays refused.
 
@@ -526,12 +538,13 @@ this the owner knows, and revisits if play shows it. A minute in which one stays
 clock of slice/reasons runs it. A strike has its own millisecond, and its spread is drawn from the secret seed, the
 person and that moment. So it comes out alike however often `advance` is called. When one is due:
 - *Both have a body:* it goes into that tick's harm step, and can hit whoever stands there.
-- *One has:* hit or miss is worked out as for two without, but the blow is settled in the harm step with the others of
-  that tick. So nobody goes two steps on in one tick, and nobody is gone before a shot of the same tick. *If somebody
-  without a body strikes the same victim, also without one, in that tick's `advance`,* that blow has made its step
-  already, and the harm step makes none for them. One bit for each of the 336 rows says so, 42 bytes, cleared as a tick
-  begins and read by the harm step alone. Unseen blows among themselves go by their milliseconds as ever, so it is the
-  same however often `advance` is called.
+- *Only the one who is struck has:* hit or miss is worked out as for two without, but the blow is settled in the harm
+  step with the others of that tick. So they are not gone before a shot of the same tick.
+- *Only the one who strikes has:* as if neither had. No line of a player or a mob can meet somebody without a body, so
+  the harm step has nothing for them.
+- So each victim has one place where all blows of a tick are settled, and who can be seen among the strikers changes
+  nothing. Against a health deadline it goes by the millisecond in `advance`, and in the harm step the deadline is
+  first.
 - *Neither has:* it is settled in `advance` at its own millisecond, together with others of that millisecond, by **the
   same function without the ground.** It takes the places of the two rows, the shooter's spread as it is by then,
   `aims_deg`, and the target's own box, draws the one direction as a seen shot does, and asks whether it meets the box.
@@ -637,14 +650,15 @@ let in is done on that tick, and ends have no bound.
 | players' acts | 8 seats | 8, one each |
 | persons' strikes with a body | 8 persons with a body may fight at a time; a ninth runs | 2; a further one is due a tick later, before it is drawn |
 | blows at arm's length that land | one under way for each of 8 players and 8 persons, since `windup_s` is below `interval_s` (the loader sees to it) | 16, of 1.6 m |
+| persons' demands that are opened | 64 persons | 2, of 15 m; a further one is due a tick later. A player's is their act |
 | demands whose line is asked again | 72 open at most, spread evenly over six ticks | 12, of 15 m |
 | demands that are paid, asked once more | 8 players who hand over, and 4 persons, as 4 answer in a tick | 12, of 15 m |
 | reaches that ask for a line of 1.5 m | 3 for each of 8 players and 16 persons | 72, a few reads each |
-| looks for room for the fallen | 50 who fall on one tick, and those near an edit | 250 looks, a first guess; the rest wait |
+| looks for room for the fallen | 50 who fall on one tick, those near an edit, those who come out lying | 250 looks, a first guess; the rest wait |
 | answers to a threat | one bit for each of 64 persons, whatever the causes | 4, the longest waiting first; no blow waits for them |
 
 8 persons with a gun of 0.4 s are 20 strikes a second against 60 let in, so nothing piles up. Lines are counted when
-they are cast: 10 of 60 m at most in a tick, 16 of 1.6 m, 24 of 15 m and 72 of 1.5 m. The most is rare. 8 players and 8
+they are cast: 10 of 60 m at most in a tick, 16 of 1.6 m, 26 of 15 m and 72 of 1.5 m. The most is rare. 8 players and 8
 persons who fire each 0.4 s, and not in step, come to 1.3 long lines a tick, and to five or fewer in about 99 ticks of
 100. What a line costs on the new ground nobody has measured, warm or cold. Step 2's bench says it, and until then this
 table bounds numbers and not time.
@@ -706,11 +720,12 @@ person who would begin one runs instead. The stacks, and a taking is refused as 
 - **Lying:** a shot at one who lies on a slope and turns, crawls, lies down or gets up is judged by where the body was
   on the picture's tick; it fails if yaw or slope are today's. Held while lying, and on every tick of both changes:
   pushed off alone, up again before the next reach. Down and dead on a slope, and down after a load.
-- **What the third review asked for:** a seen and an unseen attacker on one victim in one tick, in both orders, with a
-  health deadline between: one step. 72 demands opened on one tick, and 12 paid on another: no more lines than the
-  table says. The last of 64 answers. Back after the body and the row of the ended are gone: `Ended` names the number,
-  and a `Begin` for an earlier death does nothing. Pushed off while lying, C held from the first tick it counts, and a
-  press too early: up before the hands close.
+- **What the third review asked for:** a seen and an unseen attacker on one victim in one tick, with a health deadline
+  between, the victim with a body and without: the same health when the two change places. All demands wanted on one
+  tick, until 72 are open, and 12 paid on another: no more lines than the table says. The last of 64 answers, 15 ticks
+  after the first. A mob's hand that closes in the second before a purse goes over: nothing is paid. Back after the body
+  and the row of the ended are gone: `Ended` names the number, and a `Begin` for an earlier death does nothing. Pushed
+  off while lying, C held from the first tick it counts, and a press too early: up before the hands close.
 - **Fallen,** each with what makes it fail:
   - down with no room at one's own yaw, on the test link, slumped first and turned by 180° a tick later, with that word
     lost: one yaw on both sides after the next word, and no old look turns the body back. Fails if the yaw is taken
@@ -721,15 +736,19 @@ person who would begin one runs instead. The stacks, and a taking is refused as 
   - a wall gone, or put there, before a delayed shot, and the last in the line: drawn, told, kept and hit are one form.
     Shot at on each of a fall's first ticks: the hit goes by the form told on that tick.
   - a search cut off after seven headings, then an edit that shuts the eighth and opens the first: laid at the first.
+    A block through the legs of a dead one while the line is long: slumped on that tick, drawn and hit so.
     Edits on every tick beside more bodies than a tick can serve: whoever has none near is laid when their turn comes.
+  - 64 dead who come out as one player joins, and 50 who fall on that tick: all are laid, in the order of the line.
+  - how far rounding moves the feet's lower edge, over all pitches, rolls and pivots at once: the number for this page.
   - every word of 16 bits is read or refused, and told again alike. The list of examples, on both sides, with halves,
     both ends, and a slope across the body for each sign.
   - silence, then a word, all through a rescue, the camera looking up: no replay differs. Fails with the look last held.
-  - an edit under one who is helped up: hit and picture alike; who comes then sees them apart for 1 s at most.
+  - an edit under one who is helped up: hit and picture alike; who comes then sees them apart until they stand at most.
   - a kind with `lying` alone is helped up and stands after `up_s`, the eyes without a jump. `GetUp` is refused.
   - down in a mob's hold: lies or slumps, and never gets up by itself. Helped up under a low roof: refused, the medicine
     still there. Struck in a jump: laid where they land.
   - a person dies at 90 m, by a house and in the open, ground cold: slumped, then laid, and never by ground not read.
+    The same while eight aim without a pause over cold ground, by a house in all eight chunks: laid all the same.
   - *the bench,* on the reference machine: 50 fall on one tick at walls beside the siege, near and at 90 m. The tick
     stays under 8 ms, or the 250 go down.
 - **Hold:** the five cases, and every change of the table above at lead 4 and 6 with each of its words dropped in turn:
