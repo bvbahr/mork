@@ -578,7 +578,8 @@ fn valid(start: &Start, alone: &Alone) -> bool {
 }
 
 /// Runs a meeting: the drive is cut two ticks before the step `touch`, and the run goes to `end`, or where there is a
-/// judge, to the end it names. It sees every step. Returns the last step run and the bits of the cars' last states.
+/// judge, to the end it names. It sees every step. Returns the last step run and a hash of the run: of both cars'
+/// state after every step.
 fn meet(
     shared: &Shared,
     double: bool,
@@ -592,6 +593,7 @@ fn meet(
     let mut world = world(shared, double, far, start, &[0, 1], fault == Fault::NoHull);
     let see = |world: &Loaded| [read(world, 0, far), read(world, 1, far)];
     let mut over = referee.as_deref_mut().is_some_and(|r| r.step(0, &see(&world)));
+    let mut hash = fold(0xcbf2_9ce4_8422_2325, &world);
     let mut i = 0;
     while !over && i < end {
         i += 1;
@@ -607,19 +609,26 @@ fn meet(
         if fault == Fault::Sped && i == touch + 450 {
             world.sped(0, 1.05);
         }
+        hash = fold(hash, &world);
         if let Some(referee) = referee.as_deref_mut() {
             over = referee.step(i, &see(&world));
             end = referee.end();
         }
     }
-    let mut bits = 0xcbf2_9ce4_8422_2325_u64;
+    (i, hash)
+}
+
+/// Both cars' state folded into `hash`, each number by all its bits: place, turn, both speeds and the tyres' bend.
+fn fold(hash: u64, world: &Loaded) -> u64 {
+    let mut hash = hash;
     for c in 0..2 {
         let now = world.state(c);
-        for value in now.at.into_iter().chain(now.turn).chain(now.velocity).chain(now.spin) {
-            bits = (bits ^ value.to_bits()).wrapping_mul(0x0100_0000_01b3);
+        let body = now.at.into_iter().chain(now.turn).chain(now.velocity).chain(now.spin);
+        for value in body.chain(world.tread(c).into_iter().flatten()) {
+            hash = (hash ^ value.to_bits()).wrapping_mul(0x0100_0000_01b3);
         }
     }
-    (i, bits)
+    hash
 }
 
 /// What one start of one group came to.
@@ -640,8 +649,10 @@ struct Met {
     drawn: f64,
     touch: usize,
     verdict: Verdict,
-    /// Whether an unwatched run had the same bits, where asked.
+    /// Whether an unwatched run had the same hash, where asked.
     same: Option<bool>,
+    /// The run's hash, as `meet` gives it.
+    hash: u64,
 }
 
 fn run_start(
@@ -678,8 +689,8 @@ fn run_start(
         }
         let touch = by_itself.touch;
         let mut referee = Referee::new(built.site, &built.held, touch, touch - CUT);
-        let (ran, bits) = meet(shared, double, far, &start, touch, touch + WATCHED, fault, Some(&mut referee));
-        let same = check.then(|| meet(shared, double, far, &start, touch, ran, fault, None).1 == bits);
+        let (ran, hash) = meet(shared, double, far, &start, touch, touch + WATCHED, fault, Some(&mut referee));
+        let same = check.then(|| meet(shared, double, far, &start, touch, ran, fault, None).1 == hash);
         return Ok(Met {
             group,
             start: k,
@@ -694,6 +705,7 @@ fn run_start(
             touch,
             verdict: referee.verdict(),
             same,
+            hash,
         });
     }
     Err(format!("{} start {k}: no start in {DRAWS} draws, the last: {refused}", group.name()))
@@ -719,14 +731,14 @@ fn told_found(verdict: &Verdict) -> String {
 const HEAD: &str = "group | start | draw | seed | m/s a tick before | side drawn, m | off by, mm | drift, mm | touch step | \
 contact step | closest, cm | deepest, cm | over 5 cm, steps | closing before, after | rise, J | above, J | \
 beside the speed moved by, past the speeds, mm | pushed past the depth, mm | steps pushed over 5 mm, the largest, mm | \
-pushed in a second, mm: over 5 mm, all | wall touched, step | still first, s | still at end | end m/s | bits | found";
+pushed in a second, mm: over 5 mm, all | wall touched, step | still first, s | still at end | end m/s | watched | run hash | found";
 
 fn row(met: &Met) -> String {
     let v = &met.verdict;
     let still = v.still.zip(v.contact).map_or("never".to_owned(), |(s, c)| format!("{:.1}", (s - c) as f64 * STEP));
     format!(
         "{} | {} | {} | {:016x} | {:.2} {:.2} | {:.2} | {:.1} | {:.1} | {} | {} | {:.1} | {:.1} | {} | {:.2}, {:.2} | \
-         {:.0} | {:.0} | {:.2} {:.2} | {:.1} | {}, {:.1} | {:.1}, {:.1} | {} | {still} | {} | {:.2} {:.2} | {} | {}",
+         {:.0} | {:.0} | {:.2} {:.2} | {:.1} | {}, {:.1} | {:.1}, {:.1} | {} | {still} | {} | {:.2} {:.2} | {} | {:016x} | {}",
         met.group.name(),
         met.start,
         met.draw,
@@ -757,6 +769,7 @@ fn row(met: &Met) -> String {
         v.end_speeds[0],
         v.end_speeds[1],
         met.same.map_or("-", |same| if same { "same" } else { "DIFFER" }),
+        met.hash,
         told_found(v),
     )
 }
