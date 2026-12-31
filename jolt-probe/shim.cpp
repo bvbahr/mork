@@ -291,6 +291,16 @@ void part(JwWorld* world, const double* points, uint32_t n_points, const uint32_
     wake_at(world, part_bounds(world, uint32_t(world->part_at.size() - 1)));
 }
 
+// The ground of another world as this one's: the same shape, which neither may change from now on.
+void share_ground(JwWorld* world, const JwWorld* from, double friction) {
+    if (from->ground == nullptr || world->ground != nullptr) abort();
+    world->ground = from->ground;
+    BodyCreationSettings body(world->ground, RVec3::sZero(), Quat::sIdentity(), EMotionType::Static, kStill);
+    body.mFriction = float(friction);
+    body.mRestitution = 0.0f;
+    world->ground_body = BodyID(add(world, body, EActivation::DontActivate));
+}
+
 void prepare(JwWorld* world, const double* points, uint32_t n_points, const uint32_t* indices, uint32_t n_triangles) {
     world->prepared = mesh_shape(points, n_points, indices, n_triangles);
 }
@@ -330,6 +340,11 @@ uint32_t body(JwWorld* world, const JwBody* told) {
     BodyCreationSettings settings(shape, place_of(told->at), turn_of(told->turn), EMotionType::Dynamic, kMoving);
     settings.mMotionQuality = EMotionQuality::LinearCast;
     settings.mEnhancedInternalEdgeRemoval = true;
+    // Kind 2 is a box whose hull is left out: it meets nothing, and only what is put on it by force holds it.
+    if (told->kind == 2) {
+        settings.mIsSensor = true;
+        settings.mMotionQuality = EMotionQuality::Discrete;
+    }
     settings.mFriction = float(told->friction);
     settings.mRestitution = 0.0f;
     settings.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
@@ -426,7 +441,7 @@ uint32_t touching(const JwWorld* world, double* out, uint32_t capacity) {
 
 const JwApi kApi = {make,      destroy,     mesh,     reshape,  remove,         part,     prepare,   swap_part,
                     remove_part, trunk,     body,     velocity, place,          activate, state,     point_velocity,
-                    force,     ray,         optimize, step,     contacts,       temp_peak, touching};
+                    force,     ray,         optimize, step,     contacts,       temp_peak, touching,  share_ground};
 
 }  // namespace
 

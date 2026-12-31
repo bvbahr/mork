@@ -81,6 +81,8 @@ typedef struct {
     uint32_t (*temp_peak)(const JwWorld*);
     // Four numbers a contact of the last step: the normal that pushes the moving body, and the depth.
     uint32_t (*touching)(const JwWorld*, double* out, uint32_t capacity);
+    // The ground of `from` as `world`'s, the shape shared.
+    void (*share_ground)(JwWorld* world, const JwWorld* from, double friction);
 } JwApi;
 
 #ifdef __cplusplus

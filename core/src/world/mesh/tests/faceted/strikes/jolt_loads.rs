@@ -9,20 +9,20 @@ use super::jolt_engine::{config, flat, told};
 use super::loads::{Body, Contacts, Kind, Many};
 use super::{Options, Triangles};
 
-const CAR_HALF: V = [2.2, 0.6, 0.9];
-const CAR_MASS: f64 = 1200.0;
+pub(super) const CAR_HALF: V = [2.2, 0.6, 0.9];
+pub(super) const CAR_MASS: f64 = 1200.0;
 const CRATE_HALF: f64 = 0.25;
 const CRATE_MASS: f64 = 30.0;
-const FRICTION: f64 = 0.5;
+pub(super) const FRICTION: f64 = 0.5;
 /// Where the rays begin on the body, and their length with a wheel hanging free.
-const MOUNT: V = [1.5, -0.3, 0.75];
-const RAY: f64 = 0.7;
+pub(super) const MOUNT: V = [1.5, -0.3, 0.75];
+pub(super) const RAY: f64 = 0.7;
 /// The springs' own frequency, Hz, and the share of the critical damping.
-const SPRING_HZ: f64 = 1.5;
+pub(super) const SPRING_HZ: f64 = 1.5;
 const DAMPING: f64 = 0.35;
 const GRIP: f64 = 0.8;
 /// Ground that faces further from the body's up than this holds no wheel up.
-const WALL: f64 = 0.35;
+pub(super) const WALL: f64 = 0.35;
 /// Jolt's room, given at the start: bodies, the ground's chunks among them; pairs and contacts; the stack of a step.
 const MAX_BODIES: u32 = 512;
 const ROOM: u32 = 4096;
@@ -36,9 +36,11 @@ struct Car {
     speed: Option<f64>,
     /// How far each tread is bent while parked, along and across.
     tread: [[f64; 2]; 4],
+    /// The drive cut: the wheels roll free along and still hold across. `speed` is then `None`.
+    coasts: bool,
 }
 
-struct Loaded {
+pub(super) struct Loaded {
     world: World,
     bodies: Vec<u32>,
     cars: Vec<Car>,
@@ -54,13 +56,17 @@ struct Loaded {
 }
 
 pub(super) fn new(double: bool, options: Options) -> Box<dyn Many> {
+    Box::new(loaded(double, options))
+}
+
+pub(super) fn loaded(double: bool, options: Options) -> Loaded {
     let pairs = vec![[0; 2]; PAIRS];
     let before = jolt_probe::memory().1;
     let mut settings = config(options, true, MAX_BODIES, ROOM, TEMP);
     settings.listen = 1;
     let world = World::new(double, &settings);
     let capacities = jolt_probe::memory().1 - before;
-    Box::new(Loaded {
+    Loaded {
         world,
         bodies: Vec::with_capacity(128),
         cars: Vec::with_capacity(16),
@@ -70,7 +76,7 @@ pub(super) fn new(double: bool, options: Options) -> Box<dyn Many> {
         dt: 1.0 / 30.0 / f64::from(options.substeps),
         capacities,
         ground: 0,
-    })
+    }
 }
 
 /// `v` of length one, or nothing.
@@ -117,7 +123,7 @@ impl Loaded {
     /// The springs, dampers and tyres of car `c` over a step.
     fn car_wheels(&mut self, c: usize) {
         let car = &self.cars[c];
-        let (id, speed) = (car.body, car.speed);
+        let (id, speed, coasts) = (car.body, car.speed, car.coasts);
         let body = self.world.state(id);
         // A parked car that sleeps is left to sleep.
         if speed.is_none() && body.asleep != 0 {
@@ -151,6 +157,9 @@ impl Loaded {
                 // Across, the tyre holds the car to its course; along, it is pulled to its speed.
                 *tread = [0.0; 2];
                 [(speed - v[0]) * carried / 0.2, -v[1] * carried / 0.05]
+            } else if coasts {
+                *tread = [0.0; 2];
+                [0.0, -v[1] * carried / 0.05]
             } else {
                 // A parked tyre's tread is a spring, so that the car stands on a slope and can sleep.
                 let hold = std::f64::consts::TAU * 1.5;
@@ -176,6 +185,71 @@ impl Loaded {
                 self.world.force(id, force, point, wake);
             }
         }
+    }
+}
+
+/// What the meetings ask beyond `Many`.
+impl Loaded {
+    /// The world kept for its ground, the meshes as parts at their places.
+    pub(super) fn ground_of<'a>(
+        double: bool,
+        options: Options,
+        parts: impl Iterator<Item = (&'a Triangles, V)>,
+    ) -> jolt_probe::Ground {
+        let mut world = World::new(double, &config(options, true, 4, 64, 1 << 20));
+        for (mesh, at) in parts {
+            let (points, indices) = flat(mesh, options);
+            world.part(&points, &indices, at, FRICTION);
+        }
+        jolt_probe::Ground::of(world)
+    }
+
+    pub(super) fn share(&mut self, ground: &jolt_probe::Ground) {
+        self.world.share_ground(ground, FRICTION);
+    }
+
+    /// A car, whose hull `left_out` leaves out of every contact.
+    pub(super) fn car(&mut self, at: V, turn: geom::Quat, left_out: bool) {
+        let kind = if left_out { 2 } else { 0 };
+        let mut body = told(self.options, kind, CAR_HALF, at, turn, CAR_MASS, FRICTION);
+        body.user = self.bodies.len() as u64 + 1;
+        let id = self.world.body(&body);
+        self.cars.push(Car { body: id, speed: None, tread: [[0.0; 2]; 4], coasts: false });
+        self.bodies.push(id);
+    }
+
+    /// Sends a car on its way: the speed it has at once and is driven at.
+    pub(super) fn go(&mut self, car: usize, velocity: V, speed: f64) {
+        self.world.velocity(self.cars[car].body, velocity, [0.0; 3]);
+        self.drive(car, Some(speed));
+    }
+
+    /// Cuts a car's drive, if it has one: a parked car stays parked.
+    pub(super) fn cut(&mut self, car: usize) {
+        if self.cars[car].speed.take().is_some() {
+            self.cars[car].coasts = true;
+        }
+    }
+
+    pub(super) fn state(&self, car: usize) -> jolt_probe::State {
+        self.world.state(self.cars[car].body)
+    }
+
+    /// Our tyres' own: how far each tread is bent.
+    pub(super) fn tread(&self, car: usize) -> [[f64; 2]; 4] {
+        self.cars[car].tread
+    }
+
+    /// For the judge's faults: a car somewhere else, and another speed, between two steps.
+    pub(super) fn moved(&mut self, car: usize, by: V) {
+        let now = self.state(car);
+        self.world.place(self.cars[car].body, add(now.at, by), now.turn, now.velocity);
+        self.world.velocity(self.cars[car].body, now.velocity, now.spin);
+    }
+
+    pub(super) fn sped(&mut self, car: usize, times: f64) {
+        let now = self.state(car);
+        self.world.velocity(self.cars[car].body, mul(now.velocity, times), now.spin);
     }
 }
 
@@ -208,7 +282,7 @@ impl Many for Loaded {
         body.user = self.bodies.len() as u64 + 1;
         let id = self.world.body(&body);
         if matches!(kind, Kind::Car) {
-            self.cars.push(Car { body: id, speed: None, tread: [[0.0; 2]; 4] });
+            self.cars.push(Car { body: id, speed: None, tread: [[0.0; 2]; 4], coasts: false });
         }
         self.bodies.push(id);
     }
@@ -223,6 +297,7 @@ impl Many for Loaded {
 
     fn drive(&mut self, car: usize, speed: Option<f64>) {
         self.cars[car].speed = speed;
+        self.cars[car].coasts = false;
         self.world.activate(self.cars[car].body);
     }
 

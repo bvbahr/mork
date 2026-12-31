@@ -80,6 +80,7 @@ struct Api {
     contacts: unsafe extern "C" fn(*mut c_void, *mut u64, u32) -> u32,
     temp_peak: unsafe extern "C" fn(*const c_void) -> u32,
     touching: unsafe extern "C" fn(*const c_void, *mut f64, u32) -> u32,
+    share_ground: unsafe extern "C" fn(*mut c_void, *const c_void, f64),
 }
 
 unsafe extern "C" {
@@ -140,6 +141,11 @@ impl World {
     pub fn part(&mut self, points: &[f64], indices: &[u32], at: [f64; 3], friction: f64) {
         let (p, t) = count(points, indices);
         unsafe { (self.api.part)(self.raw, points.as_ptr(), p, indices.as_ptr(), t, at.as_ptr(), friction) }
+    }
+
+    /// Takes `ground`'s parts as this world's ground, sharing the shape. No part may be added or changed after.
+    pub fn share_ground(&mut self, ground: &Ground, friction: f64) {
+        unsafe { (self.api.share_ground)(self.raw, ground.0.raw, friction) }
     }
 
     /// Builds a mesh's shape for the next [`Self::swap_part`].
@@ -229,6 +235,19 @@ impl World {
         unsafe { (self.api.temp_peak)(self.raw) }
     }
 }
+
+/// A world kept only for its ground, which other worlds share, on any thread.
+pub struct Ground(World);
+
+impl Ground {
+    pub fn of(world: World) -> Self {
+        Self(world)
+    }
+}
+
+// Sharing reads the shape and counts its holders, which Jolt does atomically; nothing changes it once it is a `Ground`.
+unsafe impl Send for Ground {}
+unsafe impl Sync for Ground {}
 
 impl Drop for World {
     fn drop(&mut self) {

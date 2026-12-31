@@ -1,9 +1,8 @@
 //! Compiles Jolt, from the unpacked release `MORK_JOLT_SOURCE` names, and the shim, twice: places in single and in
 //! double precision, the second with the namespace renamed so that both link into one program.
 //!
-//! `MORK_JOLT_LEVEL` names the processors the build may ask for: `avx2`, the default and the reference machine's
-//! (i5-7500: AVX2, FMA, no AVX-512), `sse42`, or `plain`, which is any 64-bit x86. `MORK_JOLT_DETERMINISTIC=0` or `1`
-//! says whether Jolt is built to step the same on every platform, which leaves fused multiply-add out.
+//! `MORK_JOLT_LEVEL` names the processors the build may ask for: `plain`, the default and any 64-bit x86, which the
+//! server is built for, `sse42`, or `avx2`. `MORK_JOLT_DETERMINISTIC=0` or `1` says whether Jolt is built to step the same on every platform, which leaves fused multiply-add out.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -51,7 +50,7 @@ fn main() {
     );
     assert!(source.join("Jolt/Jolt.h").is_file(), "no Jolt/Jolt.h in {}", source.display());
     let deterministic = env::var("MORK_JOLT_DETERMINISTIC").map_or(DETERMINISTIC, |v| v != "0");
-    let name = env::var("MORK_JOLT_LEVEL").unwrap_or_else(|_| "avx2".to_owned());
+    let name = env::var("MORK_JOLT_LEVEL").unwrap_or_else(|_| "plain".to_owned());
     let (flags, sets) = level(&name);
     let windows = env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows");
     let mut jolt = Vec::new();
