@@ -5,7 +5,7 @@
 // either moves them.
 import { added, change, type Changes } from '../lib/overlay.ts';
 import { ids } from '../packs.ts';
-import type base from './base.content.ts';
+import base from './base.content.ts';
 import house from './trial-slate-house.content.ts';
 import { trialSet } from './trial.ts';
 
@@ -17,6 +17,10 @@ interface Place {
   feet_m: Metres;
   // What the eyes look at. The beam of a flashlight in the hand goes along +z, so that is where most places look.
   target_m: Metres;
+  // Where the camera is, if not at the player's own eyes: the light in the player's hand is then a friend's.
+  eye_m?: Metres;
+  // The world the place is in, if not the slate house's.
+  world?: typeof base;
   // What the place needs that the world does not have.
   changes?: Changes<typeof base>;
 }
@@ -49,9 +53,9 @@ const HOURS = {
 // A player's eyes over its feet, half a metre ahead of it, so that its own doll stays behind the near plane.
 const eyesOf = ([x, y, z]: Metres): Metres => [x + 0.25, y + 1.6, z + 0.75];
 
-// The slate house's world with its player joining at `feet_m`, and no crowd.
-export const joinedAt = (feet_m: Metres) =>
-  change(house, {
+// `world`, the slate house's by default, with its player joining at `feet_m`, and no crowd.
+export const joinedAt = (feet_m: Metres, world: typeof base = house) =>
+  change(world, {
     'client.json': {
       visit: { centre: eyesOf(feet_m).map((metres) => Math.floor(metres / 8)) },
       world: { actors: 0 },
@@ -59,16 +63,38 @@ export const joinedAt = (feet_m: Metres) =>
     'server.json': { players: { spawn_x: 2 * feet_m[0], spawn_z: 2 * feet_m[2] } },
   });
 
-export function still({ name, feet_m, target_m, changes = {} }: Place, hour: keyof typeof HOURS) {
+export function still({ name, feet_m, target_m, eye_m = eyesOf(feet_m), world, changes = {} }: Place, hour: keyof typeof HOURS) {
   const { spawn_kit, ...day } = HOURS[hour];
-  const place = change(joinedAt(feet_m), changes);
-  const viewpoint = { name: `${name}-${hour}`, eye_m: eyesOf(feet_m), target_m };
+  const place = change(joinedAt(feet_m, world), changes);
+  const viewpoint = { name: `${name}-${hour}`, eye_m, target_m };
   return trialSet(viewpoint, { 'time.json': { day }, 'items.json': { spawn_kit } }, place);
 }
 
 // A village's yard: a loft house with a porch, plaster under slates, and one of brick, near enough
 // for a flashlight, and a timber barn behind.
 export const farm: Place = { name: 'farm', feet_m: [3428, -1, 1427], target_m: [3428, 1.6, 1445] };
+
+// The views before a dressed house that cost terrain the most by a flashlight (D-MWGTGN6IT2ARCEVZ), `lit` alone. They
+// were first timed with the beam turned by hand; here each looks along +z, as the beam goes, at a wall that faces it.
+// The porch: the farm's loft house, from as far as it was timed from.
+export const porch: Place = { name: 'porch', feet_m: [3431.5, -1, 1430], target_m: [3431.75, 1.1, 1439.25] };
+
+// A friend's light from 11 m behind, the camera 1.5 m from the wall: the loft house of yard.ts's village, from its back.
+export const friend: Place = {
+  name: 'friend',
+  feet_m: [-417.5, 6.6, 269.5],
+  eye_m: [-417.25, 8.2, 280.75],
+  target_m: [-417.25, 8.2, 290],
+};
+
+// Under a building's overhang, on the base set's ground of cubes: its wall over the eyes, and below it the hillside that
+// runs on down under the building.
+export const overhang: Place = {
+  name: 'overhang',
+  feet_m: [-37, 1, -46.5],
+  target_m: [-36.75, 2.6, -36],
+  world: base,
+};
 
 // The town: along the asphalt of town-street.ts, with some thirty houses ahead; a crossroads with a block, shops and a
 // row of loft houses, the most kinds of building in one picture; and between two high walls, where shade falls.
