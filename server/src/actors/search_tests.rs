@@ -1,6 +1,9 @@
 //! The search for a place on faceted ground, which asks its shaft first, against the facets alone: the same places.
 #![allow(clippy::cast_precision_loss, reason = "a place within a chunk")]
 
+use std::collections::VecDeque;
+use std::thread::ScopedJoinHandle;
+
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{MAX_BODY_METRES, ServerPlayersContent};
 use mork_core::movement::ActorState;
@@ -118,82 +121,115 @@ fn number(name: &str, or: u32) -> u32 {
     std::env::var(name).ok().map_or(or, |n| n.parse().expect("a number"))
 }
 
+/// A number below `n`, as an index.
+fn few(n: u32, draw: &mut Draw) -> usize {
+    usize::try_from(draw.below(n)).expect("small")
+}
+
+/// One drawn build near a site: the ground with it, the place searched and the state an asker left there in.
+fn drawn(fixture: &Fixture, draw: &mut Draw, [sx, sz]: [i32; 2], build: u32) -> (ChunkStore, [i32; 2], ActorState) {
+    let dug = fixture.words[1];
+    let [x, z] = [sx + draw.below(200) - 100, sz + draw.below(200) - 100];
+    let mut store = fixture.land.store(sx, sz);
+    // In a wood, the first of each site, and among whatever else.
+    let tree = fixture.plants_about(&store, [x, z], 2).first().map(|(_, p)| p.centre_units());
+    let [x, z] = match tree {
+        Some(at) if build.is_multiple_of(2) => at.map(|v| i32::try_from(v / i64::from(facets::VOXEL)).expect("near")),
+        _ => [x, z],
+    };
+    let ground = fixture.surface(&store, x, z);
+    let to_the_top = draw.below(4) == 0;
+    let low = (ground - draw.below(30)).max(MIN_Y);
+    let up = if to_the_top { MAX_Y } else { (ground + draw.below(40)).min(MAX_Y) };
+    let kinds: Vec<Voxel> = (0..=draw.below(4)).map(|_| fixture.words[few(11, draw)]).collect();
+    let apart = 1 + draw.below(if to_the_top { 5 } else { 6 });
+    let strewn = !to_the_top && draw.below(2) == 0;
+    let share = 1 + draw.below(100);
+    let whole = to_the_top || draw.below(2) == 0;
+    // Bare ground now and then.
+    let bare = draw.below(8) == 0;
+    let pockets: Vec<[i32; 6]> = (0..draw.below(4))
+        .map(|_| {
+            let rows = u32::try_from((up - low).max(1)).expect("over");
+            let at = [draw.below(13) - 6, low + draw.below(rows), draw.below(13) - 6];
+            let size = [1 + draw.below(3), 2 + draw.below(5), 1 + draw.below(3)];
+            [at[0], at[1], at[2], at[0] + size[0], at[1] + size[1], at[2] + size[2]]
+        })
+        .collect();
+    let digging = draw.below(3) == 0;
+    let mut voxels = Vec::new();
+    for y in low..if bare { low } else { up } {
+        for vz in z - 9..=z + 9 {
+            for vx in x - 9..=x + 9 {
+                let at = [vx - x, y, vz - z];
+                let voxel = if pockets.iter().any(|p| (0..3).all(|i| p[i] <= at[i] && at[i] < p[i + 3])) {
+                    Some(dug)
+                } else if if strewn {
+                    draw.below(100) < share && draw.below(3) == 0
+                } else {
+                    (y - low) % apart == 0 && (whole || draw.below(100) <= 97)
+                } {
+                    Some(kinds[few(u32::try_from(kinds.len()).expect("few"), draw)])
+                } else {
+                    (digging && y <= ground).then_some(dug)
+                };
+                voxels.extend(voxel.map(|voxel| (VoxelPos::new(vx, y, vz), voxel)));
+            }
+        }
+    }
+    fixture.land.lay(&mut store, voxels);
+    let rows = u32::try_from((up - low).max(1)).expect("over");
+    let left = standing(x, low + draw.below(rows), z);
+    (store, [x, z], left)
+}
+
+/// How many builds the facets alone may be asked about at once, which bounds what a longer run holds.
+const AT_ONCE: usize = 8;
+
+/// Counts of askers, of those given a place and of those given one elsewhere than they were.
+type Counts = [usize; 3];
+
 /// Builds of every sort round places all over the map, pockets in them that a body may just fit in: every asker is
 /// given what the facets alone give. `MORK_SEARCH_SEED`, `MORK_SEARCH_SITES` and `MORK_SEARCH_BUILDS` set a longer run.
+///
+/// Asking the facets alone is nearly all of the time, most of it over the few builds that reach the world's top, so
+/// each build is asked so on a thread of its own. The search under test is asked in turn, of one room.
 #[test]
 fn the_search_answers_as_the_facets_alone_do() {
     let fixture = Fixture::load();
-    let table = &fixture.land.table;
-    let dug = fixture.words[1];
     let (sites, builds) = (number("MORK_SEARCH_SITES", 3), number("MORK_SEARCH_BUILDS", 6));
     let seed = number("MORK_SEARCH_SEED", 1);
     let mut draw = Draw(u64::from(seed) << 32);
     // One room for every search, so that what one leaves in it meets the next.
-    let (mut room, mut alone) = (fixture.room(), fixture.alone());
-    let (mut asked, mut found, mut moved) = (0, 0, 0);
-    let few = |n: u32, draw: &mut Draw| usize::try_from(draw.below(n)).expect("small");
-    for site in 0..sites {
-        let [sx, sz] = [draw.below(4000) - 2000, draw.below(4000) - 2000];
-        for build in 0..builds {
-            let [x, z] = [sx + draw.below(200) - 100, sz + draw.below(200) - 100];
-            let mut store = fixture.land.store(sx, sz);
-            // In a wood, the first of each site, and among whatever else.
-            let tree = fixture.plants_about(&store, [x, z], 2).first().map(|(_, p)| p.centre_units());
-            let [x, z] = match tree {
-                Some(at) if build % 2 == 0 => at.map(|v| i32::try_from(v / i64::from(facets::VOXEL)).expect("near")),
-                _ => [x, z],
-            };
-            let ground = fixture.surface(&store, x, z);
-            let to_the_top = draw.below(4) == 0;
-            let low = (ground - draw.below(30)).max(MIN_Y);
-            let up = if to_the_top { MAX_Y } else { (ground + draw.below(40)).min(MAX_Y) };
-            let kinds: Vec<Voxel> = (0..=draw.below(4)).map(|_| fixture.words[few(11, &mut draw)]).collect();
-            let apart = 1 + draw.below(if to_the_top { 5 } else { 6 });
-            let strewn = !to_the_top && draw.below(2) == 0;
-            let share = 1 + draw.below(100);
-            let whole = to_the_top || draw.below(2) == 0;
-            // Bare ground now and then.
-            let bare = draw.below(8) == 0;
-            let pockets: Vec<[i32; 6]> = (0..draw.below(4))
-                .map(|_| {
-                    let rows = u32::try_from((up - low).max(1)).expect("over");
-                    let at = [draw.below(13) - 6, low + draw.below(rows), draw.below(13) - 6];
-                    let size = [1 + draw.below(3), 2 + draw.below(5), 1 + draw.below(3)];
-                    [at[0], at[1], at[2], at[0] + size[0], at[1] + size[1], at[2] + size[2]]
-                })
-                .collect();
-            let digging = draw.below(3) == 0;
-            let mut voxels = Vec::new();
-            for y in low..if bare { low } else { up } {
-                for vz in z - 9..=z + 9 {
-                    for vx in x - 9..=x + 9 {
-                        let at = [vx - x, y, vz - z];
-                        let voxel = if pockets.iter().any(|p| (0..3).all(|i| p[i] <= at[i] && at[i] < p[i + 3])) {
-                            Some(dug)
-                        } else if if strewn {
-                            draw.below(100) < share && draw.below(3) == 0
-                        } else {
-                            (y - low) % apart == 0 && (whole || draw.below(100) <= 97)
-                        } {
-                            Some(kinds[few(u32::try_from(kinds.len()).expect("few"), &mut draw)])
-                        } else {
-                            (digging && y <= ground).then_some(dug)
-                        };
-                        voxels.extend(voxel.map(|voxel| (VoxelPos::new(vx, y, vz), voxel)));
-                    }
+    let mut room = fixture.room();
+    let mut counts: Counts = [0; 3];
+    std::thread::scope(|scope| {
+        let mut add = |of: ScopedJoinHandle<'_, Counts>| match of.join() {
+            Ok(of) => counts.iter_mut().zip(of).for_each(|(sum, n)| *sum += n),
+            Err(panic) => std::panic::resume_unwind(panic),
+        };
+        let mut at_once = VecDeque::new();
+        for site in 0..sites {
+            let [sx, sz] = [draw.below(4000) - 2000, draw.below(4000) - 2000];
+            for build in 0..builds {
+                let (store, [x, z], left) = drawn(&fixture, &mut draw, [sx, sz], build);
+                let given = fixture.all(&mut room, &store, [x, z], left);
+                if at_once.len() == AT_ONCE {
+                    add(at_once.pop_front().expect("full"));
                 }
+                let fixture = &fixture;
+                at_once.push_back(scope.spawn(move || {
+                    let as_alone = fixture.all(&mut fixture.alone(), &store, [x, z], left);
+                    let kinds = fixture.land.table.kinds;
+                    assert_eq!(given, as_alone, "seed {seed} site {site} build {build} at {x} {z}, table {kinds}");
+                    let moved = given.iter().flatten().filter(|state| state.position != left.position).count();
+                    [given.len(), given.iter().flatten().count(), moved]
+                }));
             }
-            fixture.land.lay(&mut store, voxels);
-            let rows = u32::try_from((up - low).max(1)).expect("over");
-            let left = standing(x, low + draw.below(rows), z);
-            let given = fixture.all(&mut room, &store, [x, z], left);
-            let as_alone = fixture.all(&mut alone, &store, [x, z], left);
-            assert_eq!(given, as_alone, "seed {seed} site {site} build {build} at {x} {z}, table {}", table.kinds);
-            asked += given.len();
-            found += given.iter().flatten().count();
-            moved += given.iter().flatten().filter(|state| state.position != left.position).count();
         }
-    }
+        at_once.into_iter().for_each(add);
+    });
+    let [asked, found, moved] = counts;
     println!("asked {asked}, found a place {found}, of them moved {moved}");
     assert!(found * 4 > asked && moved > 0, "the builds leave places to find: {asked} {found} {moved}");
 }

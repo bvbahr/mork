@@ -526,6 +526,14 @@ impl Entry {
             .or_else(|| self.resident.map(|held| held.state.version))
     }
 
+    /// Whether edits wait for the chunk, `loose` being the pool of its loose ones: queued, in the run of the job under
+    /// way, or loose.
+    fn has_edits(&self, loose: &EditPool<'_>) -> bool {
+        self.queued.first_version().is_some()
+            || self.inflight.is_some_and(|job| job.run.first_version().is_some())
+            || loose.loose(self.loose).next().is_some()
+    }
+
     /// The newest version heard of or under way, which an edit must be one past to follow.
     fn head(&self) -> Option<u32> {
         self.queued.last().map(|last| last.version).or_else(|| self.base())
@@ -842,6 +850,10 @@ pub struct Tables<'a> {
     /// which the entries themselves are too large to be read through for.
     places: &'a mut [Option<ChunkPos>],
     free_entries: Stack<'a, u32>,
+    /// The entries that may have edits waiting, in ascending order, so that what reads the edits visits these and not
+    /// every chunk held. An entry is put here as a section is heard for it (`on_chunk_section`), which is the only way
+    /// an edit reaches one, and taken off by a pump that finds it with none.
+    editing: Stack<'a, u32>,
     by_pos: Index<'a>,
     /// The entry each slot belongs to, while it does; `NO_ENTRY` for a slot whose job is an orphan.
     owner: &'a mut [u32],
@@ -902,6 +914,7 @@ impl<'a> Tables<'a> {
             entries: arena.slice(chunks, Entry::vacant(Drawing::default()))?,
             places: arena.slice(chunks, None)?,
             free_entries: Stack::of(arena, numbers(chunks), 0)?,
+            editing: Stack::new(arena, chunks, 0)?,
             by_pos: PosTable::in_arena(arena, chunks)?,
             owner: arena.slice(slots, NO_ENTRY)?,
             free_slots: Stack::of(arena, numbers(regular_slots), 0)?,
@@ -1028,6 +1041,9 @@ pub struct Replica {
     dirty_plant_columns: [ColumnPos; DIRTY_PLANT_COLUMNS],
     dirty_plant_len: usize,
     dirty_plant_overflow: bool,
+    /// The entries `for_each_queued_edit` has visited, which a test counts to see that it visits the listed ones only.
+    #[cfg(test)]
+    walked: std::cell::Cell<usize>,
 }
 
 /// Why a chunk is not meshed now.
@@ -1104,6 +1120,8 @@ impl Replica {
             dirty_plant_columns: [ColumnPos::new(0, 0); DIRTY_PLANT_COLUMNS],
             dirty_plant_len: 0,
             dirty_plant_overflow: false,
+            #[cfg(test)]
+            walked: std::cell::Cell::new(0),
         }
     }
 
@@ -2276,6 +2294,8 @@ impl Replica {
         let Some(index) = self.entry_of(section.pos) else { return };
         // What the player aims at reads it at once (`voxel`), before a job builds it in.
         self.unsettle();
+        // Before any of it is kept. An entry listed and given nothing is taken off by the next pump.
+        self.tables.editing.insert_ascending(u32::try_from(index).expect("the held volume is small"));
         let entry = &mut self.tables.entries[index];
         entry.heard_again();
         let target = Word { version: section.last, check: section.check };
@@ -2631,8 +2651,16 @@ impl Replica {
             ShadeMode::InStep => self.shade_in_step_due(),
             ShadeMode::Workers => self.shade_due(),
         }
+        self.unlist_edited();
         #[cfg(debug_assertions)]
         self.check_readers();
+    }
+
+    /// Takes off the list of entries with edits those that have none left: built in, given up or let go. It costs by
+    /// what is listed.
+    fn unlist_edited(&mut self) {
+        let Tables { editing, entries, loose_edits, .. } = &mut self.tables;
+        editing.retain(|index| entries[index as usize].has_edits(loose_edits));
     }
 
     /// Tries again the work that found no slot or no room in a queue. Work that finds none again
@@ -5232,12 +5260,12 @@ pub(crate) mod tests {
 
     /// Takes every node of the loose edits' pool but `left`, to be given back with
     /// `give_back_loose`.
-    fn drain_loose(replica: &mut Replica, left: usize) -> Vec<u32> {
+    pub(super) fn drain_loose(replica: &mut Replica, left: usize) -> Vec<u32> {
         let free = &mut replica.tables.loose_edits.free;
         std::iter::from_fn(|| (free.len() > left).then(|| free.pop()).flatten()).collect()
     }
 
-    fn give_back_loose(replica: &mut Replica, nodes: Vec<u32>) {
+    pub(super) fn give_back_loose(replica: &mut Replica, nodes: Vec<u32>) {
         for node in nodes {
             replica.tables.loose_edits.free.push(node);
         }
@@ -5450,10 +5478,10 @@ pub(crate) mod tests {
     }
 
     /// splitmix64: a seed is an order of events, the same on every run.
-    struct Orders(u64);
+    pub(super) struct Orders(pub(super) u64);
 
     impl Orders {
-        fn below(&mut self, bound: u32) -> u32 {
+        pub(super) fn below(&mut self, bound: u32) -> u32 {
             self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
             let mut z = self.0;
             z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);

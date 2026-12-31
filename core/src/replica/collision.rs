@@ -166,7 +166,8 @@ impl Replica {
 
     /// Visits every voxel in a resident chunk that has an authoritative server edit queued or in
     /// flight ahead of the chunk's resident slot and [`ChunkGround`] marks (and loose edits when
-    /// `include_loose` is true, for aiming). Returns in O(1) when no edits are queued.
+    /// `include_loose` is true, for aiming). Returns in O(1) when no edits are queued, and else visits the entries
+    /// listed as having edits (`Tables::editing`), in their order, not every chunk held.
     pub fn for_each_queued_edit(&self, include_loose: bool, mut visit: impl FnMut(VoxelPos)) {
         if self.ending {
             return;
@@ -176,28 +177,44 @@ impl Replica {
         if runs_empty && loose_empty {
             return;
         }
-        for entry in self.tables.entries.iter() {
-            let Some(held) = entry.resident else { continue };
-            let resident_ver = held.state.version;
-            if include_loose || entry.is_current() {
-                if let Some(job) = entry.inflight {
-                    for edit in self.tables.edits.iter(job.run) {
-                        if edit.version > resident_ver {
-                            visit(entry.pos.voxel(usize::from(edit.index)));
-                        }
-                    }
-                }
-                for edit in self.tables.edits.iter(entry.queued) {
+        // An entry with edits that is not listed would have a prediction read older ground than was heard.
+        #[cfg(test)]
+        for (index, entry) in (0..).zip(self.tables.entries.iter()) {
+            assert!(
+                !entry.has_edits(&self.tables.loose_edits) || self.tables.editing.as_slice().contains(&index),
+                "entry {index}, of {:?}, has edits waiting and is not listed",
+                entry.pos
+            );
+        }
+        for &index in self.tables.editing.as_slice() {
+            #[cfg(test)]
+            self.walked.set(self.walked.get() + 1);
+            self.visit_queued_edits(&self.tables.entries[index as usize], include_loose, &mut visit);
+        }
+    }
+
+    /// What `for_each_queued_edit` visits of one entry.
+    fn visit_queued_edits(&self, entry: &Entry, include_loose: bool, visit: &mut impl FnMut(VoxelPos)) {
+        let Some(held) = entry.resident else { return };
+        let resident_ver = held.state.version;
+        if include_loose || entry.is_current() {
+            if let Some(job) = entry.inflight {
+                for edit in self.tables.edits.iter(job.run) {
                     if edit.version > resident_ver {
                         visit(entry.pos.voxel(usize::from(edit.index)));
                     }
                 }
             }
-            if include_loose {
-                for edit in self.tables.loose_edits.loose(entry.loose) {
-                    if edit.version > resident_ver {
-                        visit(entry.pos.voxel(usize::from(edit.index)));
-                    }
+            for edit in self.tables.edits.iter(entry.queued) {
+                if edit.version > resident_ver {
+                    visit(entry.pos.voxel(usize::from(edit.index)));
+                }
+            }
+        }
+        if include_loose {
+            for edit in self.tables.loose_edits.loose(entry.loose) {
+                if edit.version > resident_ver {
+                    visit(entry.pos.voxel(usize::from(edit.index)));
                 }
             }
         }
@@ -208,12 +225,286 @@ impl Replica {
 mod tests {
     use super::*;
     use crate::replica::Event;
-    use crate::replica::tests::{SPEC, generated_at_origin, replica_and_pool};
+    use crate::replica::tests::{
+        Orders, SPEC, bare, drain_loose, exhaust_edit_pool, generated_at_origin, give_back_loose, replica_and_pool,
+    };
     use crate::session::{Outcome, Task};
     use crate::world::block::AIR;
+    use crate::world::chunk::Blocks;
     use crate::world::codec::chunk_hash;
     use crate::world::store::{ChunkState, EditEvent};
     use crate::world::voxel::{PLAYER_WORK, Voxel};
+    use mork_test_support::thread_allocations;
+
+    /// What the walk over every entry visits, which the walk over the listed ones must give, in its order.
+    fn over_every_entry(replica: &Replica, include_loose: bool) -> Vec<VoxelPos> {
+        let mut seen = Vec::new();
+        for entry in replica.tables.entries.iter() {
+            replica.visit_queued_edits(entry, include_loose, &mut |at| seen.push(at));
+        }
+        seen
+    }
+
+    fn walked(replica: &Replica, include_loose: bool) -> Vec<VoxelPos> {
+        let mut seen = Vec::new();
+        replica.for_each_queued_edit(include_loose, |at| seen.push(at));
+        seen
+    }
+
+    fn with_edits(replica: &Replica) -> Vec<u32> {
+        let entries = (0..).zip(replica.tables.entries.iter());
+        entries.filter(|(_, entry)| entry.has_edits(&replica.tables.loose_edits)).map(|(index, _)| index).collect()
+    }
+
+    const PLACES: [ChunkPos; 5] = [
+        ChunkPos::new(0, 0, 0),
+        ChunkPos::new(1, 0, 0),
+        ChunkPos::new(0, 1, 0),
+        ChunkPos::new(0, 0, 1),
+        ChunkPos::new(1, 0, 1),
+    ];
+    const VERSIONS: u32 = 20;
+
+    /// The server's edits of one chunk and the chunk after each of them, and the newest it has sent.
+    struct Served {
+        chunks: Vec<Box<Blocks>>,
+        edits: Vec<EditEvent>,
+        newest: u32,
+    }
+
+    impl Served {
+        fn new(pos: ChunkPos, orders: &mut Orders) -> Self {
+            let worldgen = crate::content::tests_support::test_shared().worldgen();
+            let mut blocks = crate::world::chunk::air();
+            crate::world::worldgen::Generator::new().generate_chunk(&worldgen, 1, pos, &mut blocks);
+            let (mut chunks, mut edits) = (vec![blocks.clone()], Vec::new());
+            for version in 1..=VERSIONS {
+                let index = u16::try_from(orders.below(64)).expect("a voxel index");
+                let held = blocks[usize::from(index)];
+                let voxel = bare(if held.block() == 1 { 2 } else { 1 });
+                blocks[usize::from(index)] = voxel;
+                chunks.push(blocks.clone());
+                let hash = chunk_hash(blocks.iter().copied());
+                edits.push(EditEvent { pos, version, index, voxel, hash });
+            }
+            Self { chunks, edits, newest: 0 }
+        }
+
+        fn state(&self, version: u32) -> ChunkState {
+            ChunkState { version, hash: chunk_hash(self.chunks[version as usize].iter().copied()) }
+        }
+
+        /// Answers a want with the chunk at `version`, whole unless it was never edited; nothing where the inbox is
+        /// full.
+        fn answer(&self, replica: &mut Replica, version: u32) {
+            let (pos, state) = (self.edits[0].pos, self.state(version));
+            let mut parcel = None;
+            if version > 0 {
+                let mut bytes = Vec::new();
+                crate::world::codec::encode(&self.chunks[version as usize], &mut bytes);
+                let Some(put) = replica.shared.inbox.put(&bytes) else { return };
+                parcel = Some(put);
+            }
+            replica.on_event(Event::ChunkState { pos, state, parcel });
+        }
+    }
+
+    /// Edits heard in turn, late, twice and past gaps, jobs that finish out of order, chunks let go and wanted again,
+    /// refusals, pools that run out and loose edits: after each, the walk over the listed entries visits what the walk
+    /// over all of them does, and after a pump the list holds exactly those with edits.
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "one drawn run, its events side by side")]
+    fn the_listed_entries_are_visited_as_every_entry_would_be() {
+        crate::clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let mut orders = Orders(7);
+        let mut served: Vec<Served> = PLACES.iter().map(|&pos| Served::new(pos, &mut orders)).collect();
+        // Visits from queued runs, from jobs' runs and of loose edits; chunks let go with edits; jobs run before one
+        // taken earlier.
+        let (mut queued, mut in_jobs, mut loose_met, mut let_go, mut overtaken) = (0, 0, 0, 0, 0);
+        crate::workers::by_hand(|hand| {
+            for round in 0..120 {
+                for place in &mut served {
+                    let pos = place.edits[0].pos;
+                    replica.unwant(pos).expect("queue room");
+                    replica.want(pos).expect("room");
+                    place.newest = 0;
+                    place.answer(&mut replica, 0);
+                }
+                let (mut jobs, mut spent, mut kept) = (Vec::new(), Vec::new(), Vec::new());
+                for step in 0..120 {
+                    while replica.shared.try_next_command().is_some() {}
+                    let at = orders.below(5) as usize;
+                    let place = &mut served[at];
+                    let pos = place.edits[0].pos;
+                    let what = format!("round {round} step {step}");
+                    match orders.below(20) {
+                        // A section near the newest: in turn, late, again or past a gap.
+                        0..=6 => {
+                            let first = (place.newest + orders.below(7)).saturating_sub(3).clamp(1, VERSIONS);
+                            let last = (first + orders.below(3)).min(VERSIONS);
+                            place.newest = place.newest.max(last);
+                            let mut encoder = crate::protocol::EditsEncoder::new();
+                            assert!(encoder.chunk_run(&place.edits[first as usize - 1..last as usize]));
+                            replica.hear_datagram(&mut encoder);
+                        }
+                        7 => {
+                            if replica.entry_of(pos).is_some() {
+                                let entry = &replica.tables.entries[replica.entry_of(pos).expect("wanted")];
+                                let_go += usize::from(entry.has_edits(&replica.tables.loose_edits));
+                                replica.unwant(pos).expect("queue room");
+                            } else {
+                                replica.want(pos).expect("room");
+                                place.answer(&mut replica, place.newest);
+                            }
+                        }
+                        8 => {
+                            let version = orders.below(place.newest + 1);
+                            place.answer(&mut replica, version);
+                        }
+                        9 => {
+                            let state = place.state(orders.below(place.newest + 1));
+                            replica.on_event(Event::Digest { pos, state });
+                        }
+                        10 if orders.below(3) == 0 => {
+                            replica.on_event(Event::Refused { pos, reason: crate::protocol::Refusal::TooManyFollowed });
+                        }
+                        11 => {
+                            for node in spent.drain(..) {
+                                replica.tables.edits.free.push(node);
+                            }
+                            give_back_loose(&mut replica, std::mem::take(&mut kept));
+                            match orders.below(6) {
+                                0 => spent = exhaust_edit_pool(&mut replica),
+                                1 => kept = drain_loose(&mut replica, orders.below(3) as usize),
+                                _ => {}
+                            }
+                        }
+                        // Some of the jobs under way, in any order: one in eight comes out wrong.
+                        12..=15 => {
+                            jobs.extend(std::iter::from_fn(|| pool.take_for_test()));
+                            for _ in 0..orders.below(3) {
+                                if jobs.is_empty() {
+                                    break;
+                                }
+                                let which = orders.below(u32::try_from(jobs.len()).expect("few")) as usize;
+                                overtaken += usize::from(which > 0);
+                                let task: Task = jobs.remove(which);
+                                if let Task::Chunk(slot) = task
+                                    && orders.below(8) == 0
+                                {
+                                    // SAFETY: the job was taken from the queue, so no worker has it.
+                                    #[allow(unsafe_code, reason = "a failed job, which no worker here makes")]
+                                    unsafe { replica.api.worker_side(Task::Chunk(slot)) }
+                                        .finish(Outcome::Mismatch { hash: 0 });
+                                    pool.finish_for_test(task);
+                                } else {
+                                    hand(pool, &replica.shared.inbox, task);
+                                }
+                            }
+                        }
+                        _ => {
+                            replica.advance();
+                            assert_eq!(replica.tables.editing.as_slice(), with_edits(&replica), "{what}: after a pump");
+                        }
+                    }
+                    for include_loose in [false, true] {
+                        let seen = walked(&replica, include_loose);
+                        assert_eq!(seen, over_every_entry(&replica, include_loose), "{what}: loose {include_loose}");
+                    }
+                    for entry in replica.tables.entries.iter().filter(|entry| entry.resident.is_some()) {
+                        queued += usize::from(entry.queued.first_version().is_some() && entry.is_current());
+                        in_jobs += usize::from(entry.inflight.is_some_and(|job| job.run.first_version().is_some()));
+                        loose_met += usize::from(replica.tables.loose_edits.loose(entry.loose).next().is_some());
+                    }
+                }
+                for node in spent {
+                    replica.tables.edits.free.push(node);
+                }
+                give_back_loose(&mut replica, kept);
+                for task in jobs {
+                    hand(pool, &replica.shared.inbox, task);
+                }
+                replica.advance();
+            }
+        });
+        let met = [queued, in_jobs, loose_met, let_go, overtaken];
+        assert!(met.iter().all(|&times| times > 100), "each state is met: {met:?}");
+    }
+
+    /// Holds `PLACES`, as the server made them, without a worker's thread.
+    fn holding_places() -> (Replica, Vec<Served>) {
+        crate::clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let mut orders = Orders(3);
+        let served: Vec<Served> = PLACES.iter().map(|&pos| Served::new(pos, &mut orders)).collect();
+        crate::workers::by_hand(|hand| {
+            for place in &served {
+                replica.want(place.edits[0].pos).expect("room");
+                place.answer(&mut replica, 0);
+                while let Some(task) = pool.take_for_test() {
+                    hand(pool, &replica.shared.inbox, task);
+                }
+                replica.advance();
+            }
+        });
+        for &pos in &PLACES {
+            assert_eq!(replica.chunk_held(pos), ChunkHeld::Resident(0));
+        }
+        (replica, served)
+    }
+
+    /// An aim visits the chunks with edits, however many are held.
+    #[test]
+    fn a_walk_visits_the_listed_entries_only() {
+        let (mut replica, served) = holding_places();
+        let visits = |replica: &Replica| {
+            let before = replica.walked.get();
+            walked(replica, true);
+            replica.walked.get() - before
+        };
+        assert_eq!(visits(&replica), 0);
+        // No pump between them, so the edits stay waiting.
+        replica.hear_edit(served[3].edits[0]);
+        assert_eq!(visits(&replica), 1, "one of five held");
+        replica.hear_edit(served[1].edits[0]);
+        replica.hear_edit(served[1].edits[1]);
+        assert_eq!(visits(&replica), 2, "each once");
+        replica.unwant(PLACES[3]).expect("queue room");
+        replica.advance();
+        assert_eq!(visits(&replica), 1, "one let go is visited no more after a pump");
+    }
+
+    /// Listing, walking and unlisting allocate nothing, with as many listed as the replica holds chunks.
+    #[test]
+    fn the_list_of_entries_with_edits_allocates_nothing() {
+        let (mut replica, served) = holding_places();
+        let mut seen = 0;
+        let before = thread_allocations();
+        for place in served.iter().rev() {
+            replica.hear_edit(place.edits[0]);
+        }
+        replica.for_each_queued_edit(true, |_| seen += 1);
+        replica.unlist_edited();
+        assert_eq!(thread_allocations() - before, 0);
+        assert_eq!((seen, replica.tables.editing.len()), (PLACES.len(), PLACES.len()));
+
+        // As many as the replica has entries for, each with an edit, one of them past a gap: room for all.
+        let mut blocks = generated_at_origin();
+        blocks[0] = Voxel::new(AIR, PLAYER_WORK).expect("dug air");
+        let edit = served[0].edits[4];
+        let more: Vec<ChunkPos> =
+            (2..).map(|x| ChunkPos::new(x, 0, 0)).take(SPEC.resident_chunks as usize - 5).collect();
+        for &pos in &more {
+            replica.want(pos).expect("room");
+        }
+        let before = thread_allocations();
+        for &pos in &more {
+            replica.hear_edit(EditEvent { pos, ..edit });
+        }
+        assert_eq!(thread_allocations() - before, 0);
+        assert_eq!(replica.tables.editing.len(), SPEC.resident_chunks as usize);
+    }
 
     /// Guards `c2-review.md` point 2 on a real `Replica`: contiguous queued/in-flight server
     /// edits ahead of the resident slot are visited by `for_each_queued_edit` while the chunk is
