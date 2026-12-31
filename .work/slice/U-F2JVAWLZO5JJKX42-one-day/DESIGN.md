@@ -220,10 +220,11 @@ is gained by it. A slot of one's own needs neither.
 ticks in the base content, so that no late word of the old actor is taken for the new one (D-PLHL4VJV6T22U665). Somebody
 whom a joining player stands beside can't wait for that. Folding can: so *a body stays out for longer than that
 horizon*, whatever content sets it to. The hordes' lead and I read the rest on both sides of the wire:
-- Within one horizon a slot then has two bodies at most. The wire tells 32 incarnations apart.
+- Within one horizon a slot then has two bodies at most. The wire tells 16 incarnations apart
+  (`core/src/protocol.rs#INCARNATIONS`).
 - A late word or departure of the old body has a tick at or below the slot's newest, and the client drops it.
 - If every departure was lost, the client still sees another incarnation and draws the new body for the old one. For the
-  same number to come round unseen, a client would have to take in 32 stays at once, over 50 s of words. Even then it
+  same number to come round unseen, a client would have to miss 16 stays in a row, some 26 s of words. Even then it
   would mix up the same person with themselves.
 - Folding is the only thing that ends a body in this slice, so no other way round the stay exists. Slice 12, where
   people die, has to keep to it.

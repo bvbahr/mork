@@ -50,8 +50,10 @@ A join is today's: an actor in a free slot, at the row's place, walking (D-O6BDO
 - *One door's leaf and nothing else is in it:* the door turns to its other place, as if they had pressed. That is done
   only if their box is clear afterwards, no other player is in the way, theirs counting too, and the edit has room.
 - *Anything else is in it,* a block, two leaves, or a leaf that can't turn: D-O6BDOCIVQ4Z5N5CU holds. They stand at the
-  nearest clear place it finds, whichever room that is in or none. Doors stay as they are. If it finds none they are
-  back in the old place, inside whatever is there, and break their way out.
+  highest clear place on the same column. *Open:* the new ground tries the columns around too, which can put them in
+  another room, a locked one too. Nobody has ruled on that, and the owner is asked before the base set takes that ground
+  (review 103). Nothing here leans on it. Doors stay as they are. If it finds none they are back in the old place,
+  inside whatever is there, and break their way out.
 - *All of it in one step,* with the actor. The place is looked for last, once seat, slot and ground are there, and
   nothing is changed for a join that still waits. A held seat asks for the ground of both places of the leaf as for the
   map round it, so what comes out doesn't hang on who else is near.
