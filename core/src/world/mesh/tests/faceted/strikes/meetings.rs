@@ -109,7 +109,7 @@ impl Place {
 }
 
 /// The grounds the places stand on.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Terrain {
     Calm,
     Slope,
@@ -197,13 +197,14 @@ impl Site {
         (xs[0] + 8.0..xs[1] - 8.0).contains(&p[0]) && (zs[0] + 8.0..zs[1] - 8.0).contains(&p[2])
     }
 
-    /// The ground's reach along x and z, in metres: further than a car gets in 20 s.
+    /// The ground's reach along x and z, in metres: a bound on where a car can be 20 s after contact, not a guess
+    /// from where cars went. A car touches within 3 m of the meeting place and no car is faster than 45 m/s, so 20 s
+    /// take it no further than 903 m from there. On the slope g·sin 8° for those 20 s adds up to 273 m, in any level
+    /// direction but up it: 1176 m. `built_at` keeps 8 m free at an edge, so the ground reaches 952 and 1200 m.
     fn reach(self) -> [[f64; 2]; 2] {
         match self.land {
-            Terrain::Slope => [[-96.0, 560.0], [-320.0, 96.0]],
-            Terrain::SlopeAcross => [[-192.0, 96.0], [-320.0, 224.0]],
-            Terrain::WallAcross | Terrain::WallNear => [[-96.0, 32.0], [-160.0, 256.0]],
-            _ => [[-96.0, 560.0], [-96.0, 128.0]],
+            Terrain::Slope | Terrain::SlopeAcross => [[-1208.0, 1208.0], [-1208.0, 960.0]],
+            _ => [[-960.0, 960.0], [-960.0, 960.0]],
         }
     }
 }
@@ -864,6 +865,31 @@ fn run(
     })
 }
 
+/// As `run`, one land after another, so that only one ground of this size is held at a time. The meetings come back
+/// group by group, in the order of `groups`.
+fn run_by_land(double: bool, groups: &[Group], starts: u32, one: Option<u32>, check: bool) -> Vec<Result<Met, String>> {
+    let lands: BTreeSet<Terrain> = groups.iter().map(|g| land_of(g.way, g.place)).collect();
+    let mut by_group: Vec<Vec<Result<Met, String>>> = groups.iter().map(|_| Vec::new()).collect();
+    for land in lands {
+        let (at, here): (Vec<usize>, Vec<Group>) =
+            groups.iter().copied().enumerate().filter(|(_, g)| land_of(g.way, g.place) == land).unzip();
+        let wanted: Vec<(Way, Place, bool)> = here.iter().map(|g| (g.way, g.place, double)).collect();
+        // wall: measure
+        let began = std::time::Instant::now();
+        let ground = Ground::new(&wanted);
+        // wall: measure
+        eprintln!("{} {land:?}: ground built in {:.0} s", name_of(double), began.elapsed().as_secs_f64());
+        let mut met = run(&ground, double, &here, starts, one, check).into_iter();
+        let each = met.len() / here.len();
+        for i in at {
+            by_group[i] = met.by_ref().take(each).collect();
+        }
+        // wall: measure
+        eprintln!("{} {land:?}: done after {:.0} s", name_of(double), began.elapsed().as_secs_f64());
+    }
+    by_group.into_iter().flatten().collect()
+}
+
 /// Prints every meeting and the groups' table, and returns what broke a bound.
 fn told(met: &[Result<Met, String>], double: bool) -> Vec<String> {
     println!("\n== {}", name_of(double));
@@ -1022,16 +1048,10 @@ fn groups() {
             only.as_ref().is_none_or(|o| name.starts_with(&format!("{o},")))
         })
         .collect();
-    let precisions = precisions();
-    let wanted: Vec<(Way, Place, bool)> =
-        groups.iter().flat_map(|g| precisions.iter().map(|&d| (g.way, g.place, d))).collect();
     // wall: measure
     let began = std::time::Instant::now();
-    let ground = Ground::new(&wanted);
-    // wall: measure
-    eprintln!("grounds built in {:.0} s", began.elapsed().as_secs_f64());
-    for &double in &precisions {
-        let met = run(&ground, double, &groups, starts, one, check);
+    for double in precisions() {
+        let met = run_by_land(double, &groups, starts, one, check);
         told(&met, double);
         if one.is_some() {
             for met in met.iter().flatten() {
@@ -1045,21 +1065,30 @@ fn groups() {
 
 /// The full run: 64 starts of each of the 80 groups and of the extra four. It fails, after it has printed everything,
 /// where a start is missing or invalid, a rule that allows none is broken, or the passing depths are too many.
+/// `MEET_LANDS` names the lands of one part of it, so that a run can be split: the passing depths in all are then to be
+/// summed over the parts.
 #[test]
 #[ignore = "a throwaway probe, run by name"]
 fn full() {
     println!("Jolt {}", jolt_probe::built());
-    let groups: Vec<Group> = Group::all().into_iter().chain(Group::extra()).collect();
-    let precisions = precisions();
-    let wanted: Vec<(Way, Place, bool)> =
-        groups.iter().flat_map(|g| precisions.iter().map(|&d| (g.way, g.place, d))).collect();
+    let lands = std::env::var("MEET_LANDS").ok();
+    let groups: Vec<Group> = Group::all()
+        .into_iter()
+        .chain(Group::extra())
+        .filter(|g| {
+            let land = format!("{:?}", land_of(g.way, g.place));
+            lands.as_ref().is_none_or(|l| l.split(',').any(|one| one == land))
+        })
+        .collect();
+    if lands.is_none() {
+        assert_eq!(groups.len(), 84, "every group");
+    }
     // wall: measure
     let began = std::time::Instant::now();
-    let ground = Ground::new(&wanted);
     let mut broken = Vec::new();
-    for &double in &precisions {
-        let met = run(&ground, double, &groups, 64, None, false);
-        assert_eq!(met.len(), 84 * 64, "every start of every group");
+    for double in precisions() {
+        let met = run_by_land(double, &groups, 64, None, false);
+        assert_eq!(met.len(), groups.len() * 64, "every start of every group");
         broken.extend(told(&met, double));
         // wall: measure
         eprintln!("{} done after {:.0} s", name_of(double), began.elapsed().as_secs_f64());
