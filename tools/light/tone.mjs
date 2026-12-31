@@ -9,21 +9,10 @@
 // The sun moves between two runs, and [apart] is how far the pictures of two like runs may lie from each other for that,
 // in steps: 0 where it is not said, which holds of the words alone, without the sun's shade and sky, beside none.
 //
-// EXPONENT and LEVELS are the light curve's where they are not the shipped ones. The rule and the values are PLAN.md's
-// and DESIGN.md's, and not taken from the client's. Leaves with 1 where a pixel is off.
+// The curve is curve.mjs's. Leaves with 1 where a pixel is off.
+import { START, TONES, bright, toned } from './curve.mjs';
 import { readPng } from './read.mjs';
 
-/** @type {Record<string, { contrast: number, saturation: number, tint: number[] }>} */
-const TONES = {
-  warm: { contrast: 0.4, saturation: 0.8, tint: [255, 250, 242] },
-  halfway: { contrast: 0.4, saturation: 0.76, tint: [249.5, 250, 248.5] },
-  cold: { contrast: 0.4, saturation: 0.72, tint: [244, 250, 255] },
-  study: { contrast: 0.45, saturation: 0.8, tint: [255, 250, 242] },
-};
-const EXPONENT = Number(process.env['EXPONENT'] ?? 2.2);
-const LEVELS = Number(process.env['LEVELS'] ?? 15);
-// Moonlit white, and never lower than as shipped.
-const START = Math.max(0.267, (4 / LEVELS) ** (EXPONENT / 2.2));
 // Of a step of 255, for the arithmetic of the GPU: a value this near the middle of two may be rounded either way.
 const NEAR = 0.02;
 
@@ -32,9 +21,9 @@ const between = Number(apart);
 const said = words.split(',').filter((word) => word !== '');
 const noDarker = said.includes('no-darker');
 const states = said.filter((word) => word in TONES);
-const tone = TONES[states[0] ?? 'warm'];
+const state = states[0] ?? 'warm';
 const known = said.every((word) => word in TONES || ['tone', 'no-darker'].includes(word));
-if (!plainPath || !shownPath || !tone || !known || states.length > 1 || !said.includes('tone')) {
+if (!plainPath || !shownPath || !known || states.length > 1 || !said.includes('tone')) {
   console.error('tone: a picture without, one with, and the words tone[,no-darker][,<state>] are needed');
   process.exit(2);
 }
@@ -45,20 +34,7 @@ if (plain.width !== shown.width || plain.height !== shown.height || plain.channe
 }
 
 /** @param {number[]} c of 1 */
-const bright = ([r = 0, g = 0, b = 0]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
-/** @param {number[]} c of 1 @returns {number[]} */
-function curve(c) {
-  if (!tone) return c;
-  const l = bright(c);
-  const up = Math.min(Math.max((l - START) / 0.18, 0), 1);
-  const w = up * up * (3 - 2 * up);
-  const k = 1 + tone.contrast * (l * (3 - 2 * l) - 1);
-  return c.map((value, i) => {
-    const s = (l + (value - l) * tone.saturation) * k * (((tone.tint[i] ?? 0) * 1.02) / 255);
-    const out = Math.min(Math.max(value + (s - value) * w, 0), 1);
-    return noDarker ? Math.max(out, value) : out;
-  });
-}
+const curve = (c) => toned(c, state, noDarker);
 
 /** How far the curve carries a difference of so many steps on each channel of `own`, of which it makes `right`.
  * @param {number[]} own @param {number[]} right @returns {number[]} in steps */

@@ -1,4 +1,4 @@
 {
   "extends": "../content/tsconfig.json",
-  "files": ["compare.mjs", "shade.mjs"]
+  "files": ["compare.mjs", "curve.mjs", "dither.mjs", "haze.mjs", "read.mjs", "shade.mjs", "skies.mjs", "sky.mjs", "tone.mjs", "zombies.mjs"]
 }

@@ -1,0 +1,370 @@
+// Weighs how well a zombie stands out from what is behind it, by the trial's light and by the pin's (task/air-and-sun).
+//
+//   node tools/light/zombies.mjs <content root> <work folder> [<places>.json]
+//
+// The content root is a compiled one that holds the still views (scripts/content.sh); the sets made here go beside
+// them, each a copy of a still view with zombies and cameras of its own, and the next compile takes them away.
+//
+// The places file, zombies-places.json where none is named, holds the cameras (`eye`, and `yaw` in degrees from +z to
+// +x), each with the zombies that count in it and how far they are, and which cameras share a session: `day` is run at
+// noon and in the evening, `night` with a flashlight in the hand of a player who stands at the first camera of each,
+// `dark` at night with none. A session shoots each camera twice, the second time without its actors.
+//
+// D is the mean over a zombie's pixels of |l with it - l without it|, in steps of 255, l the brightness of the encoded
+// colour. Its pixels are those the check run marks as that figure's, whether they differ or not. A zombie of which no
+// pixel is marked is hidden: it has no D, it is told by name, and the tool leaves with 1. So it does where a session
+// gives no picture, or where the beam falls in a picture meant to be without it or misses one meant to have it.
+//
+// The tone is worked out from the pictures without it (curve.mjs), which is all the client does (tone.mjs).
+//
+// Four clients run at once. What is judged is kept in the work folder, and a run begun again goes on from there.
+import { execFileSync, spawn } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { bright, toned } from './curve.mjs';
+import { readDump, readPng } from './read.mjs';
+
+/** @typedef {{ metres: number, x: number, z: number }} Zombie x and z in voxels */
+/** @typedef {{ kind: 'wood' | 'wall', eye: number[], yaw: number, player: number[], zombies: Zombie[] }} View */
+/** @typedef {{ views: Record<string, View>, sessions: { day: string[][], night: string[][], dark: string[][] } }} Places */
+/** @typedef {{ name: string, set: string, light: string, palette: string, hour: string, lit: boolean, views: string[] }} Session */
+/**
+ * @typedef {object} Weighed
+ * @property {string} view
+ * @property {string} kind
+ * @property {number} metres
+ * @property {string} hour
+ * @property {string} palette
+ * @property {boolean} lit
+ * @property {string} light
+ * @property {number} pixels 0 for one that is hidden
+ * @property {number[]} box of its pixels: left, top, right, bottom
+ * @property {number} own its mean brightness, in steps of 255
+ * @property {number} behind that of the same pixels without it
+ * @property {number} d
+ * @property {number | null} dToned null for the pin, which has no tone
+ * @property {number | null} dNoDarker
+ */
+
+const CLIENTS = 4;
+const TRIES = 3;
+const [BASES, LIGHTS] = [
+  { wood: 'still-wood', wall: 'still-street' },
+  { pin: '', warm: 'warm', halfway: 'halfway', cold: 'cold' },
+];
+const WORDS = 'shade,sky,clouds,haze,dither';
+// The landscape colours' trial's, for the blocks whose colour it changes.
+/** @type {Record<string, number[]>} */
+const DRY = { grass: [131, 131, 86], dirt: [106, 76, 54], stone: [140, 139, 135] };
+// The figure is 1.48 m high: at a metre it would cover about so many pixels.
+const WHOLE = 170_000;
+// The ratio of D to the pin's under which a pair is marked for the owner (PLAN.md), by distance.
+/** @type {Record<string, Record<string, number>>} */
+const MARKS = {
+  warm: { 4.8: 1, 12: 0.99, 24: 0.96, 48: 0.89, 96: 1.12 },
+  halfway: { 4.8: 1, 12: 0.98, 24: 0.94, 48: 0.85, 96: 1.02 },
+  cold: { 4.8: 1, 12: 0.97, 24: 0.91, 48: 0.8, 96: 0.88 },
+};
+
+const [contentPath, workPath, placesPath = join(import.meta.dirname, 'zombies-places.json')] = process.argv.slice(2);
+if (!contentPath || !workPath) {
+  console.error('zombies: a compiled content root and a work folder are needed');
+  process.exit(2);
+}
+const [content, work] = [resolve(contentPath), resolve(workPath)];
+/** @param {string} path */
+const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
+/** @type {Places} */
+const places = readJson(placesPath);
+/** @param {string} name @returns {View} */
+function viewOf(name) {
+  const view = places.views[name];
+  if (!view) throw new Error(`no view ${name}`);
+  return view;
+}
+
+/** @param {string} path @param {(json: any) => void} change */
+function edit(path, change) {
+  const json = readJson(path);
+  change(json);
+  writeFileSync(path, JSON.stringify(json));
+}
+
+/** Writes the compiled set of one session.
+ * @param {string} set @param {string} hour @param {string} palette @param {string[]} names */
+function makeSet(set, hour, palette, names) {
+  const first = viewOf(names[0] ?? '');
+  const folder = join(content, set);
+  rmSync(folder, { recursive: true, force: true });
+  cpSync(join(content, `${BASES[first.kind]}-${hour}`), folder, { recursive: true });
+  edit(join(folder, 'view.json'), ({ camera }) => {
+    const { measure } = camera.viewpoints.at(-1);
+    camera.travel_ms = 100;
+    camera.viewpoints = names.flatMap((name) => {
+      const { eye, yaw } = viewOf(name);
+      const [x = 0, y = 0, z = 0] = eye;
+      const turned = (yaw * Math.PI) / 180;
+      const target_m = [x + 200 * Math.sin(turned), y, z + 200 * Math.cos(turned)];
+      return [name, `${name}-bare`].map((shot) => ({ name: shot, eye_m: eye, target_m, hold_ms: 300 }));
+    });
+    camera.viewpoints.at(-1).measure = measure;
+  });
+  edit(join(folder, 'client.json'), ({ visit }) => {
+    visit.timeout_ms = 600_000;
+    visit.centre = first.eye.map((metres) => Math.floor(metres / 8));
+  });
+  const mobs = new Map(names.flatMap((name) => viewOf(name).zombies.map(({ x, z }) => [`${x},${z}`, { x, z }])));
+  edit(join(folder, 'server.json'), ({ players, world, capacity }) => {
+    [players.spawn_x, players.spawn_z] = first.player.map((metres) => Math.round(2 * metres));
+    world.mobs = Object.fromEntries(
+      [...mobs.values()].map((at, i) => [
+        `mork.light:z${i}`,
+        { kind: 'mork.bestiary:zombie_1', ...at, heading_deg: 180 },
+      ]),
+    );
+    world.interest.horizontal_m = 128;
+    capacity.actors = 8 + mobs.size;
+  });
+  // They stand where they are put.
+  edit(join(folder, 'actors.json'), ({ kinds }) => {
+    const zombie = kinds['mork.bestiary:zombie_1'];
+    zombie.sight.range_m = 0.1;
+    zombie.hearing.range_scale = 0.01;
+    [zombie.wander.pause_min_s, zombie.wander.pause_max_s] = [590, 600];
+  });
+  if (palette === 'dry') {
+    edit(join(folder, 'blocks.json'), (json) => {
+      const blocks = json.blocks ?? json;
+      for (const [name, colour] of Object.entries(DRY)) blocks[`mork.natural-world:${name}`].colour = colour;
+    });
+  }
+}
+
+/** The processes under `pid`, with their names. @param {number} pid @returns {{ pid: number, name: string }[]} */
+function under(pid) {
+  const all = execFileSync('ps', ['-eo', 'pid=,ppid=,comm='], { encoding: 'utf8' })
+    .trim()
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/));
+  /** @param {number} parent @returns {{ pid: number, name: string }[]} */
+  const below = (parent) =>
+    all
+      .filter(([, ppid]) => Number(ppid) === parent)
+      .flatMap(([child, , name = '']) => [{ pid: Number(child), name }, ...below(Number(child))]);
+  return below(pid);
+}
+
+/** @param {number} ms */
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+
+/** What the client said of a view's check, or '' before it has. @param {string} folder @param {string} shot */
+function saidOf(folder, shot) {
+  const path = join(folder, 'still-light-client.log');
+  const log = existsSync(path) ? readFileSync(path, 'utf8') : '';
+  return log.split('\n').find((line) => line.startsWith(`check: viewpoint ${shot},`)) ?? '';
+}
+
+/** Runs a session once; says whether it shot every picture and kept every dump. @param {Session} session @param {string} folder */
+async function shoot(session, folder) {
+  rmSync(folder, { recursive: true, force: true });
+  mkdirSync(join(folder, 'dump'), { recursive: true });
+  const state = LIGHTS[/** @type {keyof typeof LIGHTS} */ (session.light)];
+  const env = {
+    ...process.env,
+    MORK_CHECK_DUMP: join(folder, 'dump'),
+    MORK_LIGHT: state === '' ? '' : `${WORDS},${state}`,
+    MORK_LOOK_PLANTS: session.palette === 'dry' ? join(work, 'dry-plants.bin') : '',
+    MORK_SOFTWARE_RENDER: '1',
+    MORK_MEASURED_VIEW: 'reference-machine',
+    MORK_RUN_DIR: folder,
+  };
+  const run = spawn('mise', ['run', 'harness', 'run', 'still-light', session.set], { env, stdio: 'ignore' });
+  let over = false;
+  const ended = new Promise((done) => run.on('close', () => done((over = true))));
+  const shots = session.views.flatMap((name) => [name, `${name}-bare`]);
+  const shot = () => shots.every((name) => existsSync(join(folder, 'still-light-viewpoints', `${name}.png`)));
+  const start = Date.now();
+  while (!over && !shot() && Date.now() - start < 900_000) await pause(500);
+  // The last picture is written whole.
+  await pause(500);
+  // The measured window after the last shot is of no use here.
+  for (const { pid, name } of run.pid && !over ? under(run.pid) : []) {
+    if (name.startsWith('client-window')) process.kill(pid, 'SIGINT');
+  }
+  await ended;
+  return shot() && session.views.every((name) => existsSync(join(folder, 'dump', `${name}.light`)));
+}
+
+/** @param {Session} session @param {string} folder @returns {{ zombies: Weighed[], faults: string[] }} */
+function weigh(session, folder) {
+  /** @type {Weighed[]} */
+  const zombies = [];
+  const faults = [];
+  for (const [at, name] of session.views.entries()) {
+    const view = viewOf(name);
+    const lit = session.lit && at === 0;
+    const dump = readDump(join(folder, 'dump', `${name}.light`));
+    const [shown, bare] = ['', '-bare'].map((end) => readPng(join(folder, 'still-light-viewpoints', `${name}${end}.png`)));
+    if (!shown || !bare) throw new Error('two pictures');
+    const beamed = Number(/ (\d+) beamed,/.exec(saidOf(folder, name))?.[1] ?? NaN);
+    if (!(lit ? beamed > 0 : beamed === 0)) faults.push(`${session.name} ${name}: ${beamed} pixels in the beam`);
+    // The pixels of each drawn figure, and where they are over the ground from the eye.
+    /** @type {Map<number, { pixels: number[], x: number, z: number }>} */
+    const figures = new Map();
+    for (let y = 0; y < dump.height; y++) {
+      for (let x = 0; x < dump.width; x++) {
+        const from = 4 * ((dump.height - 1 - y) * dump.width + x);
+        if ((dump.light[from] ?? 0) < 0 || ((dump.part[from + 2] ?? 0) & 1023) !== 2) continue;
+        const row = dump.part[from] ?? 0;
+        const figure = figures.get(row) ?? { pixels: [], x: 0, z: 0 };
+        figures.set(row, figure);
+        figure.pixels.push(y * dump.width + x);
+        figure.x += dump.light[from + 1] ?? 0;
+        figure.z += dump.light[from + 3] ?? 0;
+      }
+    }
+    for (const { metres, x, z } of view.zombies) {
+      const [east, north] = [(x + 0.5) / 2 - (view.eye[0] ?? 0), (z + 0.5) / 2 - (view.eye[2] ?? 0)];
+      const own = [...figures.values()].find(
+        ({ pixels, x: sumX, z: sumZ }) => Math.hypot(sumX / pixels.length - east, sumZ / pixels.length - north) < 1,
+      );
+      const pixels = own?.pixels ?? [];
+      const sums = { own: 0, behind: 0, d: 0, toned: 0, noDarker: 0 };
+      const box = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const pixel of pixels) {
+        const [with_, without] = [shown, bare].map((picture) =>
+          [0, 1, 2].map((c) => (picture.pixels[pixel * picture.channels + c] ?? 0) / 255),
+        );
+        if (!with_ || !without) continue;
+        sums.own += 255 * bright(with_);
+        sums.behind += 255 * bright(without);
+        sums.d += 255 * Math.abs(bright(with_) - bright(without));
+        if (session.light !== 'pin') {
+          for (const [key, noDarker] of /** @type {const} */ ([['toned', false], ['noDarker', true]])) {
+            const [a = 0, b = 0] = [with_, without].map((colour) =>
+              bright(toned(colour, session.light, noDarker).map((value) => Math.round(255 * value))),
+            );
+            sums[key] += Math.abs(a - b);
+          }
+        }
+        const [px, py] = [pixel % dump.width, Math.floor(pixel / dump.width)];
+        box[0] = Math.min(box[0] ?? 0, px);
+        box[1] = Math.min(box[1] ?? 0, py);
+        box[2] = Math.max(box[2] ?? 0, px);
+        box[3] = Math.max(box[3] ?? 0, py);
+      }
+      /** @param {number} sum */
+      const mean = (sum) => sum / pixels.length;
+      zombies.push({
+        view: name,
+        kind: view.kind,
+        metres,
+        hour: session.hour,
+        palette: session.palette,
+        lit,
+        light: session.light,
+        pixels: pixels.length,
+        box,
+        own: mean(sums.own),
+        behind: mean(sums.behind),
+        d: mean(sums.d),
+        dToned: session.light === 'pin' ? null : mean(sums.toned),
+        dNoDarker: session.light === 'pin' ? null : mean(sums.noDarker),
+      });
+    }
+  }
+  return { zombies, faults };
+}
+
+mkdirSync(work, { recursive: true });
+execFileSync('node', [join(import.meta.dirname, '../plants/gen.mjs'), join(work, 'dry-plants.bin')], {
+  env: { ...process.env, MORK_PLANTS_PALETTE: 'tuned' },
+  stdio: 'ignore',
+});
+/** @type {Session[]} */
+const sessions = [];
+const { day, night, dark } = places.sessions;
+for (const [group, hour, lit] of /** @type {[string[][], string, boolean][]} */ ([
+  [night, 'lit', true],
+  [dark, 'night', false],
+  [day, 'evening', false],
+  [day, 'noon', false],
+])) {
+  for (const [i, views] of group.entries()) {
+    for (const palette of ['today', 'dry']) {
+      const set = `zz-z-${hour}-${palette}-${i}`;
+      makeSet(set, hour, palette, views);
+      for (const light of Object.keys(LIGHTS)) {
+        sessions.push({ name: `${set}-${light}`, set, light, palette, hour: lit ? 'night' : hour, lit, views });
+      }
+    }
+  }
+}
+console.log(`${sessions.length} sessions, ${sessions.reduce((sum, { views }) => sum + 2 * views.length, 0)} pictures`);
+
+const waiting = sessions.filter(({ name }) => !existsSync(join(work, name, 'weighed.json')));
+let done = sessions.length - waiting.length;
+/** @type {string[]} */
+const faults = [];
+await Promise.all(
+  Array.from({ length: CLIENTS }, async () => {
+    for (let session = waiting.shift(); session; session = waiting.shift()) {
+      const folder = join(work, session.name);
+      const start = Date.now();
+      let tries = 1;
+      while (!(await shoot(session, folder)) && tries < TRIES) tries++;
+      const whole = session.views.every((name) => existsSync(join(folder, 'dump', `${name}.light`)));
+      if (whole) writeFileSync(join(folder, 'weighed.json'), JSON.stringify(weigh(session, folder)));
+      // Thirty megabytes a view.
+      if (whole) rmSync(join(folder, 'dump'), { recursive: true, force: true });
+      const seconds = ((Date.now() - start) / 1000).toFixed(0);
+      console.log(`${++done} of ${sessions.length}: ${session.name} ${whole ? 'weighed' : 'FAILED'}, ${tries} tries, ${seconds} s`);
+    }
+  }),
+);
+
+/** @type {Weighed[]} */
+const all = [];
+for (const { name } of sessions) {
+  const path = join(work, name, 'weighed.json');
+  if (!existsSync(path)) {
+    faults.push(`${name}: no picture`);
+    continue;
+  }
+  const one = readJson(path);
+  all.push(...one.zombies);
+  faults.push(...one.faults);
+}
+/** @param {Weighed} one */
+const keyOf = ({ view, metres, hour, palette, lit }) => [view, metres, hour, palette, lit].join(' ');
+const pins = new Map(all.filter(({ light }) => light === 'pin').map((one) => [keyOf(one), one]));
+/** @typedef {Weighed & { pin: number, pinOwn: number, pinBehind: number, mark: number, plain: number, tone: number, noDarker: number, shown: number }} Row */
+/** @type {Row[]} */
+const rows = [];
+for (const one of all) {
+  const about = `${one.view} ${one.metres} m ${one.hour}${one.lit ? ' lit' : ''} ${one.palette} ${one.light}`;
+  if (one.pixels === 0) {
+    faults.push(`${about}: HIDDEN`);
+    continue;
+  }
+  const pin = pins.get(keyOf(one));
+  if (one.light === 'pin' || !pin || pin.pixels === 0) continue;
+  const mark = MARKS[one.light]?.[one.metres] ?? 1;
+  // Worst first is by how far under its mark a pair is with the tone, which is how the light is offered.
+  const [plain = 0, tone = 0, noDarker = 0] = [one.d, one.dToned ?? 0, one.dNoDarker ?? 0].map((d) => d / (pin.d * mark));
+  const shown = one.pixels * one.metres ** 2 / WHOLE;
+  rows.push({ ...one, pin: pin.d, pinOwn: pin.own, pinBehind: pin.behind, mark, plain, tone, noDarker, shown });
+}
+rows.sort((a, b) => a.tone - b.tone);
+const columns = ['view', 'kind', 'metres', 'hour', 'lit', 'palette', 'light', 'pixels', 'shown', 'pin', 'd', 'dToned', 'dNoDarker', 'mark', 'plain', 'tone', 'noDarker', 'own', 'behind', 'pinOwn', 'pinBehind'];
+const cell = (/** @type {unknown} */ value) => (typeof value === 'number' ? String(Math.round(value * 1000) / 1000) : String(value));
+writeFileSync(
+  join(work, 'zombies.csv'),
+  [columns.join(','), ...rows.map((row) => columns.map((column) => cell(row[/** @type {keyof Row} */ (column)])).join(','))].join('\n') + '\n',
+);
+writeFileSync(join(work, 'rows.json'), JSON.stringify(rows));
+for (const fault of faults) console.log(fault);
+/** @param {'plain' | 'tone' | 'noDarker'} of */
+const under1 = (of) => rows.filter((row) => row[of] < 1).length;
+console.log(`${rows.length} pairs; under their mark ${under1('plain')} without tone, ${under1('tone')} with it, ${under1('noDarker')} with no-darker; ${faults.length} faults`);
+process.exit(faults.length === 0 ? 0 : 1);
