@@ -59,7 +59,7 @@ fn rules(habitus: &MorkHabitus) -> Rules<'_> {
 /// Faceted world of resident `(ChunkGround, Blocks)` chunks built from a depth field in voxel
 /// coordinates (`depth > 0` is solid).
 #[derive(Clone)]
-struct FacetScene {
+pub(super) struct FacetScene {
     table: MorkBlockTable,
     stone: MorkBlockId,
     chunks: BTreeMap<ChunkPos, (ChunkGround, Box<Blocks>)>,
@@ -151,7 +151,7 @@ impl FacetScene {
         }
     }
 
-    fn from_height(low: [i32; 3], high: [i32; 3], height: impl Fn(f64, f64) -> f64) -> Self {
+    pub(super) fn from_height(low: [i32; 3], high: [i32; 3], height: impl Fn(f64, f64) -> f64) -> Self {
         Self::from_field(low, high, |[x, y, z]| height(x, z) - y)
     }
 
@@ -168,7 +168,7 @@ impl FacetScene {
     }
 
     /// Drops a standing actor from `from` (metres) straight onto the faceted surface below.
-    fn stand_at(&self, habitus: &MorkHabitus, from: [f32; 3]) -> ActorState {
+    pub(super) fn stand_at(&self, habitus: &MorkHabitus, from: [f32; 3]) -> ActorState {
         let mut cells = Cells::new(self.walk);
         let start = MorkPosition::default().moved(from).expect("valid start");
         let body = BodyBox::new(habitus.radius, habitus.height).at(facets::feet_of(&start));

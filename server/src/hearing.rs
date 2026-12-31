@@ -139,6 +139,16 @@ mod tests {
     }
 
     #[test]
+    fn a_crawl_and_a_change_of_stance_are_silent_at_any_speed_and_a_build_lying_is_not() {
+        let still = moving(true, 0.0);
+        for mode in [MorkMovementMode::LyingDown, MorkMovementMode::Prone, MorkMovementMode::GettingUp] {
+            let lying = ActorState { mode, ..moving(true, 5.0) };
+            assert_eq!(loudest(&NOISE, &still, &lying, false), None, "{mode:?}");
+            assert_eq!(loudest(&NOISE, &lying, &lying, true), Some(14.0), "{mode:?}: a build");
+        }
+    }
+
+    #[test]
     fn a_landing_and_a_build_make_their_noises_whatever_the_speed() {
         let (still, falling) = (moving(true, 0.0), moving(false, 0.0));
         assert_eq!(loudest(&NOISE, &falling, &still, false), Some(10.0), "a landing, standing where it fell");

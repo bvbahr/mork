@@ -41,6 +41,8 @@ mod build_tests;
 #[cfg(test)]
 mod faceted_tests;
 #[cfg(test)]
+mod stance_tests;
+#[cfg(test)]
 mod view_tests;
 
 /// The inputs a client keeps for replay: one longest lead and one longest run of missing actor frames.
@@ -2003,7 +2005,7 @@ mod tests {
 
     /// A floor whose top face is at 4 m, everywhere, which can be taken away whole (`absent`) or from a
     /// spatial seam onward (`seam_z`): a world or neighbour chunk the client has not got, where any query is a gap.
-    struct Scene {
+    pub(super) struct Scene {
         absent: Cell<bool>,
         seam_z: Cell<Option<i32>>,
         gap: Cell<bool>,
@@ -2014,7 +2016,7 @@ mod tests {
     }
 
     impl Scene {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             Self {
                 absent: Cell::new(false),
                 seam_z: Cell::new(None),

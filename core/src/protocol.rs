@@ -3423,6 +3423,55 @@ mod tests {
         assert_eq!(Message::decode(&bytes), None, "mode 7 is no mode");
     }
 
+    /// In a change of stance the pitch's two bytes hold the ticks left above a short pitch: every count of ticks with
+    /// every short pitch there and back, no ticks and the one short pitch past the quarter turn refused. Every other
+    /// mode's pitch is as it was.
+    #[test]
+    fn a_change_of_stance_tells_its_ticks_left_above_a_short_pitch() {
+        let frame = |mode, changing, pitch| {
+            let mut one = actor(0);
+            (one.state.mode, one.state.changing, one.state.pitch) = (mode, changing, pitch);
+            actors_of(ActorsHeader::default(), vec![one]).encode()
+        };
+        let heard =
+            |bytes: &[u8]| actors_in(bytes).map(|(_, records)| records.actors().next().expect("an actor").state);
+        let longest = u8::try_from(MAX_CHANGE_TICKS).expect("127");
+        let still = [MorkMovementMode::Walk, MorkMovementMode::Fly, MorkMovementMode::Prone];
+        for mode in [MorkMovementMode::LyingDown, MorkMovementMode::GettingUp] {
+            for ticks in 1..=longest {
+                for short in -255..=255 {
+                    let pitch = of_short_pitch(short);
+                    let state = heard(&frame(mode, ticks, pitch)).expect("a change");
+                    assert_eq!((state.mode, state.changing, state.pitch), (mode, ticks, pitch), "{short}");
+                }
+            }
+            for pitch in -MAX_PITCH..=MAX_PITCH {
+                let state = heard(&frame(mode, 1, pitch)).expect("a change");
+                assert!(state.pitch.abs_diff(pitch) <= 33, "{pitch} told as {}: over 0.18 degrees", state.pitch);
+            }
+            for end in [-MAX_PITCH, MAX_PITCH] {
+                assert_eq!(heard(&frame(mode, 1, end)).expect("a change").pitch, end, "straight up and down");
+            }
+            // Where the two bytes are: what a change tells that differs in its ticks and pitch alone.
+            let mut bytes = frame(mode, 1, 0);
+            let other = frame(mode, 3, MAX_PITCH);
+            let at = bytes.iter().zip(&other).position(|(a, b)| a != b).expect("the pitch");
+            let word = |ticks: u16, short: i16| ticks << SHORT_PITCH_BITS | short.cast_unsigned() & SHORT_PITCH_MASK;
+            for (ticks, short, what) in [(0, 0, "no ticks left"), (5, -256, "a pitch past straight down")] {
+                bytes[at..at + 2].copy_from_slice(&word(ticks, short).to_le_bytes());
+                assert_eq!(heard(&bytes), None, "{what}");
+            }
+        }
+        for mode in still {
+            for pitch in -MAX_PITCH..=MAX_PITCH {
+                let state = heard(&frame(mode, 0, pitch)).expect("no change");
+                assert_eq!((state.pitch, state.changing), (pitch, 0), "{mode:?}");
+            }
+        }
+        assert_eq!(ACTOR_BYTES, 36, "a record stays as long as it was");
+        const { assert!(MAX_ACTORS >= 30, "part 0 carries as many as before") };
+    }
+
     /// The admissions are `MorkModeAdmission`'s (core/src/movement.rs), named here by value: it judges
     /// which bytes decode from outside the protocol's source, so a reason appended to it fails here,
     /// and the fix, in this file, moves `PROTOCOL_DIGEST`.
