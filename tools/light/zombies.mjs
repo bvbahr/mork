@@ -415,8 +415,9 @@ for (const { name } of sessions) {
   faults.push(...one.faults);
   unjudged += (one.unjudged ?? []).length;
 }
+// Two zombies of a view may stand equally far: it is their place in the picture that tells them apart.
 /** @param {Weighed} one */
-const keyOf = ({ view, metres, hour, palette, lit }) => [view, metres, hour, palette, lit].join(' ');
+const keyOf = ({ view, metres, hour, palette, lit, box }) => [view, metres, hour, palette, lit, box].join(' ');
 const pins = new Map(all.filter(({ light }) => light === 'pin').map((one) => [keyOf(one), one]));
 /** @typedef {Weighed & { pin: number, pinOwn: number, pinBehind: number, mark: number, plain: number, tone: number, noDarker: number, shown: number }} Row */
 /** @type {Row[]} */
