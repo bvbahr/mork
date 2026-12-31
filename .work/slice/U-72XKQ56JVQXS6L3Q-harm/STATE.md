@@ -55,9 +55,7 @@ the looks stay open until step 6 measures them, and they see the diffs of steps 
   reviewed that day: 13 points for the two slices, one fix round, one check. The check left six small ones, and the
   engine's lead one more, that ground and slot are waited for side by side. Those seven were checked on 2026-12-31.
 - On 2026-12-31 lying by choice and "How a fallen body lies" came in from slice/prone. A third review looked at them and
-  at the fifteen changes: 14 points, six of them high. The six about the rest of the page are worked in. The eight about
-  the fallen body are with the engine's lead, and that section isn't to be built from before they are settled. One check
-  of all of it follows then.
+  at the fifteen changes: 14 points, six of them high. The six about the rest of the page are worked in. The eight about the fallen body were settled with the engine's lead, and the section is written anew. One check of all 14 follows.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

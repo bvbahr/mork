@@ -360,35 +360,77 @@ pays, saved, cleared as the day turns and when either ends.
 
 ## How a fallen body lies
 
-Taken over from slice/prone (2026-12-31), whose WALLS.md has the body, its room and what a look for room costs. Whoever
-is down or dead, of any kind, lies by that body, and nobody's legs go into a wall (the owner, 2026-12-31).
-- *Which way.* Health changes at once, whatever the room, and nobody is moved to find some. The server alone looks for
-  room, in the harm step, after health is settled: at the yaw they have, then 45° left, 45° right, 90° left and so on, 8
-  in all. On slice/prone's trial each of 11,420 falls found one of them.
-- *Slumped* is who finds none: legs drawn up, inside the width one stands on, a pose and boxes of this slice's own.
-- *After that nobody turns or crawls.* The server looks again if the ground near them changed, or if they come to rest
-  somewhere else, as somebody struck in the air does when they land (ours). The search begins at the yaw they lie at. A
-  load, a return and a placement are a fall anew, from the yaw that was kept.
-- *At most 250 looks a tick,* some 30 to 50 bodies: players, persons, mobs, then those near whom the ground changed.
-  Whoever waits is slumped from the first tick, and that is told and kept. A search that is cut off goes on at the
-  heading where it stopped. The most who can fall on one tick by strikes are 38, so that is a tick or two as a rule, and
-  0.4 s if each needs all its headings. The picture shows no slumped pose in a fall's first 0.4 s, so nobody sees it.
-- *It is told, not worked out by each side.* Whoever is down or dead aims at nothing, so in `Prone` their pitch's two
-  bytes hold slumped 1 bit, pitch 7, roll 4 and pivot 4: off by 0.4°, 3.6° and 2.5 cm at most. The reader keeps the two
-  bytes and reads them last, after the four bits of health. The server rounds first, and draws, hits and keeps the
-  rounded numbers. While one rises they hold the ticks left and a short pitch as for everybody, and there the short
-  pitch -256, refused today, says slumped.
-- *Their look is level,* pitch 0 on both sides, from the tick they go down until they stand. The step and `Held::accept`
-  set it, and `Held::from_wire` reads it so. Their own client takes the told yaw as its look, once. Its camera keeps its
-  own pitch and turns freely; others see nothing of that. The first input after standing sends the look again.
-- *Getting up is begun by health, never by an action.* The rescue counts in the harm step, and the rise begins before
-  the actor's next step. It takes the kind's `lying.up_s`, which is the time for getting up by choice too. The loader
-  refuses a kind that can be helped up without it. `GetUp` by a kind without `prone` stays refused.
-- *While they rise* they keep the form they were told in, tilted by the rise's share, for the hit as for the picture.
-  Only an edit that takes the room changes it, to slumped, and the rise goes on. Who first sees them during the rise
-  works the form out, for 1 s at most.
-- *Building:* no block goes where the down lie or would stand. The dead stop none. One who is built over lies there
-  slumped, and is reached again when it is dug away.
+Taken over from slice/prone (2026-12-31), whose WALLS.md has the body, its room and what a look costs. Whoever is down
+or dead, of any kind, lies by that body, and nobody's legs go into a wall (the owner, 2026-12-31). The engine's lead
+agreed to this section on that day; what is named as code they have read, the prices are reckoned.
+
+**Which way.** Health changes at once, whatever the room, and nobody is moved to find some. The server alone looks for
+room, in the harm step, after health is settled: at the yaw they have, then 45° left, 45° right, 90° left and so on, 8
+in all. A heading is five looks. On slice/prone's trial each of 11,420 falls found one. *Slumped* is who finds none:
+legs drawn up, inside the width one stands on, a pose and boxes of this slice's own. After that nobody turns or crawls.
+
+**One line, first come first served,** by the tick on which they joined it, and within a tick players, persons, mobs.
+- *Who joins:* whoever falls. Whoever lies and has the ground changed near them, or comes to rest somewhere else, as
+  somebody struck in the air does when they land (ours). A load, a return and a placement are a fall anew, from the yaw
+  that was kept. Nobody is in it twice.
+- *250 looks a tick* are a first guess, 50 headings. The most who can fall on one tick are 50: 26 whom a strike hits and
+  24 who are held. That is 2,000 looks and 8 ticks, 0.27 s, if each needs all its headings, and a tick or two as a rule.
+  250 cost 0.15 to 0.58 ms, and the worst siege leaves 0.2 to 0.5, so the run beside the siege decides. If it doesn't
+  fit, this number goes down first.
+- *Meanwhile* whoever has just fallen is slumped, from the first tick, and whoever lay already keeps their form.
+- *A search that is cut off* goes on at the heading where it stopped. A heading counts only on the tick on which it was
+  asked, so none is taken by ground that has gone. An edit begins nothing anew. Who finds none, and had the ground
+  changed meanwhile, goes to the end of the line once more. So edits without end hold up nobody but those beside them.
+
+**Ground that nobody holds.** Persons have bodies up to some 100 m from a player, and the sim holds 16 m. There the same
+pieces ask the reader for places far off (`ReducedFaceted`, whose view is a `facets::Ground` as any other).
+- The box to be made ready is 1.85 m to each side of the feet, 3.2 under and 2.7 over, once for all headings: 8 chunks
+  and 4 columns of plants at most. It is paid out of the 200 units a tick that lines of aim have, after those.
+- Cold that is 124 units in open land and 1,204 with parts of a house in all eight: some 8 ticks, and longer while
+  somebody aims.
+- *Not read yet is no wall.* They stay slumped and in line, and the others go on past them.
+- That reader keeps two boxes from being dropped today, `kept` and `turn`, and both are taken. This needs a third, until
+  the search is done.
+
+**It is told, not worked out by each side.** Whoever is down or dead aims at nothing, so in `Prone` their pitch's two
+bytes hold the form. The reader keeps the two bytes and reads them last, after the four bits of health.
+
+| Bits | What | Steps | Refused |
+|---|---|---|---|
+| 1, the highest | slumped | | with any other bit set |
+| 7, signed | pitch, positive where the ground rises along (-sin yaw, -cos yaw), towards the legs | 50/63 of a degree | -64 |
+| 4, signed | roll, positive where it rises along (cos yaw, -sin yaw) | 50/7 of a degree | -8 |
+| 4 | the pivot as found, downwards from the height of the feet | 5 cm, 0 to 0.75 m | |
+
+- Halves round away from zero, and what is out of range is held to the end. The pivot is found from 0.02 m over the feet
+  to 0.75 m under them, and what is over them is told as 0, as is a place without ground. Both sides lower it from the
+  uphill corner by the same sum, with the told yaw, pitch and roll (WALLS.md, section 1).
+- Slopes come from a table by these bits, never from a tangent worked out anew. Both sides share one list of examples.
+- The server rounds first, and draws, hits and keeps the rounded numbers. That moves a body by 4 cm at the feet at most,
+  and up or down alone, so no leg gets into a wall by it.
+- *The picture heads for the told form from its first tick.* While the clip of a fall runs, picture and hit differ, for
+  everybody who falls and by no more than that clip.
+
+**Yaw and look.** While somebody is down, dead or being helped up the step takes no yaw from the input, on either side.
+Each told yaw is the yaw, in `Held` too, so a word that came late or was lost leaves nothing behind. Their look is
+level, pitch 0: the step and `Held::accept` set it, and `Held::from_wire` reads it so. The camera is free all that time,
+and others see nothing of it. The first input after standing sends the look again.
+
+**Getting up** is begun by health, never by an action.
+- *On the tick of the rescue* the harm step sets all of it together: health, `GettingUp`, and the full number of ticks,
+  and so it is told. The next step counts the first one down. So `lying.up_s` is 127 ticks at most, what the word can
+  say. It is the time for getting up by choice too. The loader refuses a kind that can be helped up without it.
+- *Being helped up* is a word of its own in health, free or held. So whoever hears of them midway knows the rules: no
+  turning, no moving, no lying down again. The step gets it with health, and there is no new mode.
+- *The form* they were told in is kept while they rise, tilted by the rise's share, for the hit as for the picture. The
+  two bytes hold the ticks left and a short pitch then, as in every change, and the short pitch -256, refused today,
+  says slumped. Only an edit that takes the room makes it so, and the rise goes on. Who first hears of them midway works
+  the form out, for 1 s at most.
+- *A blow meanwhile* sets down and `Prone` together too, and is a fall anew.
+- `GetUp` by a kind without `prone` stays refused.
+
+**Building:** no block goes where the down lie or would stand. The dead stop none. One who is built over lies there
+slumped, and is reached again when it is dug away.
 
 ## The end
 
@@ -530,20 +572,20 @@ names the piece of a way it lies on.
 ## The wire
 
 **An actor's record stays at 36 bytes** (`core/src/protocol.rs#ACTOR_BYTES`). The kind's byte of the last deed has five
-idle bits (D-WVI7RZ4E2DOVIKAN), and this takes them all. Four say one of 12: whole or wounded, each with nothing,
-aiming, hands up, held, or held and aiming; down; dead. Four are left over. One makes room for more tags of a deed:
-`strike`, `reach`, `push` and `flinch` beside the four there are. A shot is a `strike` with a gun in hand, which the
-record tells too. A flinch is a deed of whoever was struck. That others are weak isn't told: they look wounded. Bodies
-of the dead rank last (`server/src/actors.rs#rank`).
+idle bits (D-WVI7RZ4E2DOVIKAN), and this takes them all. Four say one of 14: whole or wounded, each with nothing,
+aiming, hands up, held, or held and aiming; being helped up, free or held; down; dead. Two are left over. One makes room
+for more tags of a deed: `strike`, `reach`, `push` and `flinch` beside the four there are. A shot is a `strike` with a
+gun in hand, which the record tells too. A flinch is a deed of whoever was struck. That others are weak isn't told: they
+look wounded. Bodies of the dead rank last (`server/src/actors.rs#rank`).
 
-**One's own state is 4 bytes in the header:** health with weak 3 bits, hands 2, the change to come 3, ticks until it 4,
-push in ticks 7, ticks until the next act 8. That is 27, and five are left for a reload. The loader refuses a content
-and a tick rate that don't fit: 0.2 s of notice in 15 ticks holds up to 75 a second.
+**One's own state is 4 bytes in the header:** health with weak and being helped up 3 bits, hands 2, the change to come
+3, ticks until it 4, push in ticks 7, ticks until the next act 8. That is 27, and five are left for a reload. The loader
+refuses a content and a tick rate that don't fit: 0.2 s of notice in 15 ticks holds up to 75 a second.
 
 **What fits.** A datagram has 1,150 bytes (`core/src/protocol.rs#MAX_DATAGRAM_BYTES`), and the headers are 66 and 12.
 With 70 the first part still holds 30 records and a later one 31, as today. *Then the first part is full to the last
 byte.* So slice/prone keeps the record at 36 bytes too: while somebody lies down or gets up the ticks left take bits of
-their pitch, and for the down and dead the form takes all of it. No shot reads that pitch, as an act brings its own
+their pitch, and for the down and dead the form takes all of them. No shot reads that pitch, as an act brings its own
 look, and nobody aims then. Of 1,536 bytes a tick, two parts' headers and envelopes and the 17 records of every tick
 take 794, up from 790. The 742 left are 20 records of the floor's turn, as before, so *the floor doesn't fall*: 20 × 15
 ticks are 300 slots for 256. The next bit costs a 37th byte: 19 a turn, and 29 in the first part, under the code's own
@@ -598,7 +640,7 @@ let in is done on that tick, and ends have no bound.
 | demands whose line is asked again | 72 open at most, spread evenly over six ticks | 12, of 15 m |
 | demands that are paid, asked once more | 8 players who hand over, and 4 persons, as 4 answer in a tick | 12, of 15 m |
 | reaches that ask for a line of 1.5 m | 3 for each of 8 players and 16 persons | 72, a few reads each |
-| looks for room for the fallen | 38 who fall by strikes, and those near an edit | 250 looks, the rest wait slumped |
+| looks for room for the fallen | 50 who fall on one tick, and those near an edit | 250 looks, a first guess; the rest wait |
 | answers to a threat | one bit for each of 64 persons, whatever the causes | 4, the longest waiting first; no blow waits for them |
 
 8 persons with a gun of 0.4 s are 20 strikes a second against 60 let in, so nothing piles up. Lines are counted when
@@ -670,18 +712,26 @@ person who would begin one runs instead. The stacks, and a taking is refused as 
   and a `Begin` for an earlier death does nothing. Pushed off while lying, C held from the first tick it counts, and a
   press too early: up before the hands close.
 - **Fallen,** each with what makes it fail:
-  - down with no room at one's own yaw, on the test link: after one round trip inputs count and nothing is corrected any
-    more. Fails if the client keeps its look.
-  - a wall gone, or put there, before a delayed shot, and the last in line of the 250: drawn, told, kept and hit are one
-    form. Fails if it is worked out anew.
-  - a search cut off finds the last heading on the next tick. Fails if it begins at the first again.
-  - every word of 16 bits is read or refused, and told again alike.
+  - down with no room at one's own yaw, on the test link, slumped first and turned by 180° a tick later, with that word
+    lost: one yaw on both sides after the next word, and no old look turns the body back. Fails if the yaw is taken
+    once.
+  - the longest rise the loader lets in, with the word of the rescue's tick lost, and the one after it: the same ticks
+    left on both sides. Struck in the middle of it: down, and laid anew. Fails if health and mode change on two ticks.
+  - somebody helped up and somebody wounded who gets up by choice, each first heard of midway: only the second can turn.
+  - a wall gone, or put there, before a delayed shot, and the last in the line: drawn, told, kept and hit are one form.
+    Shot at on each of a fall's first ticks: the hit goes by the form told on that tick.
+  - a search cut off after seven headings, then an edit that shuts the eighth and opens the first: laid at the first.
+    Edits on every tick beside more bodies than a tick can serve: whoever has none near is laid when their turn comes.
+  - every word of 16 bits is read or refused, and told again alike. The list of examples, on both sides, with halves,
+    both ends, and a slope across the body for each sign.
   - silence, then a word, all through a rescue, the camera looking up: no replay differs. Fails with the look last held.
   - an edit under one who is helped up: hit and picture alike; who comes then sees them apart for 1 s at most.
   - a kind with `lying` alone is helped up and stands after `up_s`, the eyes without a jump. `GetUp` is refused.
   - down in a mob's hold: lies or slumps, and never gets up by itself. Helped up under a low roof: refused, the medicine
     still there. Struck in a jump: laid where they land.
-  - 38 fall on one tick at walls, on the reference machine: the tick stays under 8 ms.
+  - a person dies at 90 m, by a house and in the open, ground cold: slumped, then laid, and never by ground not read.
+  - *the bench,* on the reference machine: 50 fall on one tick at walls beside the siege, near and at 90 m. The tick
+    stays under 8 ms, or the 250 go down.
 - **Hold:** the five cases, and every change of the table above at lead 4 and 6 with each of its words dropped in turn:
   a holder who dies during the notice, a second mob during a push, a friend's blow on the tick a push is through. In a
   doorway, on stairs, on a ladder, in the air. On the ground the corrections are no larger than the table's; in a jump,
