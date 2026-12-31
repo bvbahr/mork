@@ -976,6 +976,24 @@ fn run(case: Case, double: bool, options: Options, patch: &Patch) -> Vec<String>
     print(case, &ticks, &run.lived)
 }
 
+/// One chunk's part replaced in the village's ground, 200 times: what the edit costs beside the building of its shape.
+#[test]
+#[ignore = "a throwaway probe, run by name"]
+fn edit_cost() {
+    let options = options();
+    let village = patch(true);
+    let meshes = &village.meshes;
+    println!("{} parts, edited in turn", meshes.len());
+    for double in [false, true] {
+        let precision = if double { "f64" } else { "f32" };
+        let costs = jolt_loads::edit_costs(double, options, meshes, 200);
+        for (what, ms) in ["shape built", "part replaced"].into_iter().zip(&costs) {
+            let median = f64::midpoint(ms[99], ms[100]);
+            println!("E | {precision} | {what} | ms median {median:.4}, longest {:.4}", ms[199]);
+        }
+    }
+}
+
 #[test]
 #[ignore = "a throwaway probe, run by name"]
 fn loads() {

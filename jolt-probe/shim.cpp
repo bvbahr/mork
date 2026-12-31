@@ -11,6 +11,7 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/MutableCompoundShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
 
@@ -169,6 +170,11 @@ struct JwWorld {
     PhysicsSystem system;
     Listener listener;
     bool listens = false;
+    // The ground as one body, where its meshes are parts.
+    Ref<MutableCompoundShape> ground;
+    BodyID ground_body;
+    std::vector<Vec3> part_at;
+    ShapeRefC prepared;
 };
 
 namespace {
@@ -244,6 +250,62 @@ void remove(JwWorld* world, uint32_t id) {
     AABox before = held(world, id).GetWorldSpaceBounds();
     bodies_of(world).RemoveBody(BodyID(id));
     bodies_of(world).DestroyBody(BodyID(id));
+    wake_at(world, before);
+}
+
+AABox part_bounds(const JwWorld* world, uint32_t index) {
+    AABox bounds = world->ground->GetSubShape(index).mShape->GetLocalBounds();
+    bounds.Translate(world->part_at[index]);
+    return bounds;
+}
+
+// A compound of meshes has no mass, so its centre stays at its origin, where the body is.
+void changed(JwWorld* world) {
+    if (world->ground->GetCenterOfMass() != Vec3::sZero()) abort();
+    bodies_of(world).NotifyShapeChanged(world->ground_body, Vec3::sZero(), false, EActivation::DontActivate);
+}
+
+void part(JwWorld* world, const double* points, uint32_t n_points, const uint32_t* indices, uint32_t n_triangles,
+          const double* at, double friction) {
+    ShapeRefC shape = mesh_shape(points, n_points, indices, n_triangles);
+    Vec3 where = way_of(at);
+    world->part_at.push_back(where);
+    if (world->ground == nullptr) {
+        MutableCompoundShapeSettings settings;
+        settings.SetEmbedded();
+        settings.AddShape(where, Quat::sIdentity(), shape);
+        ShapeSettings::ShapeResult made = settings.Create();
+        if (made.HasError()) abort();
+        world->ground = static_cast<MutableCompoundShape*>(made.Get().GetPtr());
+        BodyCreationSettings body(world->ground, RVec3::sZero(), Quat::sIdentity(), EMotionType::Static, kStill);
+        body.mFriction = float(friction);
+        body.mRestitution = 0.0f;
+        world->ground_body = BodyID(add(world, body, EActivation::DontActivate));
+    } else {
+        world->ground->AddShape(where, Quat::sIdentity(), shape);
+        changed(world);
+    }
+    wake_at(world, part_bounds(world, uint32_t(world->part_at.size() - 1)));
+}
+
+void prepare(JwWorld* world, const double* points, uint32_t n_points, const uint32_t* indices, uint32_t n_triangles) {
+    world->prepared = mesh_shape(points, n_points, indices, n_triangles);
+}
+
+void swap_part(JwWorld* world, uint32_t index) {
+    AABox before = part_bounds(world, index);
+    world->ground->ModifyShape(index, world->part_at[index], Quat::sIdentity(), world->prepared);
+    world->prepared = nullptr;
+    changed(world);
+    wake_at(world, before);
+    wake_at(world, part_bounds(world, index));
+}
+
+void remove_part(JwWorld* world, uint32_t index) {
+    AABox before = part_bounds(world, index);
+    world->ground->RemoveShape(index);
+    world->part_at.erase(world->part_at.begin() + index);
+    changed(world);
     wake_at(world, before);
 }
 
@@ -359,8 +421,9 @@ uint32_t touching(const JwWorld* world, double* out, uint32_t capacity) {
     return n;
 }
 
-const JwApi kApi = {make,  destroy,  mesh,  reshape,        remove, trunk, body,     velocity, place,
-                    activate, state, point_velocity, force, ray,    optimize, step,  contacts, temp_peak, touching};
+const JwApi kApi = {make,      destroy,     mesh,     reshape,  remove,         part,     prepare,   swap_part,
+                    remove_part, trunk,     body,     velocity, place,          activate, state,     point_velocity,
+                    force,     ray,         optimize, step,     contacts,       temp_peak, touching};
 
 }  // namespace
 

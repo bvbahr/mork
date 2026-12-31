@@ -79,6 +79,36 @@ fn unit_or_zero(v: V) -> V {
     if long > 1e-12 { mul(v, 1.0 / long) } else { [0.0; 3] }
 }
 
+/// What `count` edits of a ground in one body cost, a chunk's part each in turn: the shape's building, and the part's
+/// replacing with what goes with it, each in ms, sorted.
+pub(super) fn edit_costs(double: bool, options: Options, meshes: &[Triangles], count: usize) -> [Vec<f64>; 2] {
+    let mut world = World::new(double, &config(options, true, MAX_BODIES, ROOM, TEMP));
+    let flats: Vec<_> = meshes.iter().map(|mesh| flat(mesh, options)).collect();
+    for (points, indices) in &flats {
+        world.part(points, indices, [0.0; 3], FRICTION);
+    }
+    world.optimize();
+    let mut costs = [Vec::with_capacity(count), Vec::with_capacity(count)];
+    for i in 0..count {
+        let part = i % flats.len();
+        let (points, indices) = &flats[part];
+        // wall: measure
+        let began = std::time::Instant::now();
+        world.prepare(points, indices);
+        // wall: measure
+        costs[0].push(began.elapsed().as_secs_f64() * 1000.0);
+        // wall: measure
+        let began = std::time::Instant::now();
+        world.swap_part(part);
+        // wall: measure
+        costs[1].push(began.elapsed().as_secs_f64() * 1000.0);
+    }
+    for c in &mut costs {
+        c.sort_by(f64::total_cmp);
+    }
+    costs
+}
+
 impl Loaded {
     fn ray_down(&self, from: V, way: V, most: f64) -> Option<(f64, V)> {
         self.world.ray(from, mul(way, most)).map(|(share, normal)| (share * most, normal))
@@ -153,7 +183,11 @@ impl Many for Loaded {
     fn ground(&mut self, mesh: &Triangles) {
         let before = jolt_probe::memory().1;
         let (points, indices) = flat(mesh, self.options);
-        self.world.mesh(&points, &indices, [0.0; 3], FRICTION);
+        if self.options.one_body {
+            self.world.part(&points, &indices, [0.0; 3], FRICTION);
+        } else {
+            self.world.mesh(&points, &indices, [0.0; 3], FRICTION);
+        }
         self.ground += jolt_probe::memory().1 - before;
     }
 

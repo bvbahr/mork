@@ -62,6 +62,8 @@ struct One {
     world: World,
     body: Option<u32>,
     fixed: Vec<u32>,
+    /// With `one_body`: the ids of `fixed` that are parts of the ground's body, in the parts' order.
+    parts: Vec<usize>,
     options: Options,
     friction: f64,
     dt: f32,
@@ -74,13 +76,17 @@ pub(super) fn new(double: bool, options: Options, friction: f64, gravity: bool) 
     settings.listen = if std::env::var_os("STRIKES_CONTACTS").is_some() { 2 } else { 0 };
     let world = World::new(double, &settings);
     let dt = (1.0 / 30.0 / f64::from(options.substeps)) as f32;
-    Box::new(One { world, body: None, fixed: Vec::new(), options, friction, dt, optimized: false })
+    Box::new(One { world, body: None, fixed: Vec::new(), parts: Vec::new(), options, friction, dt, optimized: false })
 }
 
 impl One {
     fn fixed(&mut self, id: u32) -> usize {
         self.fixed.push(id);
         self.fixed.len() - 1
+    }
+
+    fn part_of(&self, id: usize) -> Option<usize> {
+        self.parts.iter().position(|&p| p == id)
     }
 }
 
@@ -93,17 +99,36 @@ impl Sim for One {
             let far = self.options.far;
             points.as_chunks_mut::<3>().0.iter_mut().for_each(|p| (p[0], p[2]) = (p[0] + far, p[2] + far));
         }
+        if self.options.one_body {
+            self.world.part(&points, &indices, at, self.friction);
+            // No body of its own.
+            let id = self.fixed(u32::MAX);
+            self.parts.push(id);
+            return id;
+        }
         let id = self.world.mesh(&points, &indices, at, self.friction);
         self.fixed(id)
     }
 
     fn reshape(&mut self, id: usize, mesh: &Triangles) {
         let (points, indices) = flat(mesh, self.options);
-        self.world.reshape(self.fixed[id], &points, &indices);
+        match self.part_of(id) {
+            Some(part) => {
+                self.world.prepare(&points, &indices);
+                self.world.swap_part(part);
+            }
+            None => self.world.reshape(self.fixed[id], &points, &indices),
+        }
     }
 
     fn remove(&mut self, id: usize) {
-        self.world.remove(self.fixed[id]);
+        match self.part_of(id) {
+            Some(part) => {
+                self.parts.remove(part);
+                self.world.remove_part(part);
+            }
+            None => self.world.remove(self.fixed[id]),
+        }
     }
 
     fn trunk(&mut self, centre: V, half: f64, radius: f64) -> usize {

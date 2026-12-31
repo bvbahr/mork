@@ -62,6 +62,10 @@ struct Api {
     mesh: unsafe extern "C" fn(*mut c_void, *const f64, u32, *const u32, u32, *const f64, f64) -> u32,
     reshape: unsafe extern "C" fn(*mut c_void, u32, *const f64, u32, *const u32, u32),
     remove: unsafe extern "C" fn(*mut c_void, u32),
+    part: unsafe extern "C" fn(*mut c_void, *const f64, u32, *const u32, u32, *const f64, f64),
+    prepare: unsafe extern "C" fn(*mut c_void, *const f64, u32, *const u32, u32),
+    swap_part: unsafe extern "C" fn(*mut c_void, u32),
+    remove_part: unsafe extern "C" fn(*mut c_void, u32),
     trunk: unsafe extern "C" fn(*mut c_void, *const f64, f64, f64, f64) -> u32,
     body: unsafe extern "C" fn(*mut c_void, *const Body) -> u32,
     velocity: unsafe extern "C" fn(*mut c_void, u32, *const f64, *const f64),
@@ -124,6 +128,27 @@ impl World {
 
     pub fn remove(&mut self, id: u32) {
         unsafe { (self.api.remove)(self.raw, id) }
+    }
+
+    /// Another part of the ground's one body: a mesh at `at`.
+    pub fn part(&mut self, points: &[f64], indices: &[u32], at: [f64; 3], friction: f64) {
+        let (p, t) = count(points, indices);
+        unsafe { (self.api.part)(self.raw, points.as_ptr(), p, indices.as_ptr(), t, at.as_ptr(), friction) }
+    }
+
+    /// Builds a mesh's shape for the next [`Self::swap_part`].
+    pub fn prepare(&mut self, points: &[f64], indices: &[u32]) {
+        let (p, t) = count(points, indices);
+        unsafe { (self.api.prepare)(self.raw, points.as_ptr(), p, indices.as_ptr(), t) }
+    }
+
+    /// Puts the prepared shape in the place of part `index`, which wakes what lies by it.
+    pub fn swap_part(&mut self, index: usize) {
+        unsafe { (self.api.swap_part)(self.raw, u32::try_from(index).expect("a part")) }
+    }
+
+    pub fn remove_part(&mut self, index: usize) {
+        unsafe { (self.api.remove_part)(self.raw, u32::try_from(index).expect("a part")) }
     }
 
     pub fn trunk(&mut self, centre: [f64; 3], half: f64, radius: f64, friction: f64) -> u32 {

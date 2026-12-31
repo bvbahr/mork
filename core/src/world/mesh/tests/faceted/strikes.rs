@@ -120,6 +120,8 @@ struct Options {
     slop: Option<f64>,
     /// Jolt's own damping of 0.05 a second and bound on spin of 47 radians a second, which Rapier has neither of.
     damped: bool,
+    /// The ground's meshes as the parts of one static body of Jolt's, in place of a body each.
+    one_body: bool,
     /// Jolt's boxes and cylinders with sharp edges, where it rounds them by 0.05 m of its own: a look, not a setting
     /// on the list.
     sharp: bool,
@@ -150,6 +152,7 @@ const STOCK: Options = Options {
     slop: None,
     damped: false,
     sharp: false,
+    one_body: false,
 };
 
 #[derive(Clone, Copy)]
@@ -272,6 +275,7 @@ fn options() -> Options {
             "swept-all" => options.swept_all = true,
             "damped" => options.damped = true,
             "sharp" => options.sharp = true,
+            "one-body" => options.one_body = true,
             // Millimetres.
             slop if slop.starts_with("slop-") => options.slop = Some(slop[5..].parse::<f64>().expect("mm") / 1000.0),
             "two-sided" => options.two_sided = true,
@@ -652,6 +656,37 @@ fn places() {
     for ((rule, case, body, double, speed, label), (n, why)) in &rows {
         let precision = if *double { "f64" } else { "f32" };
         println!("R{rule} | {case} | {body} | {precision} | {speed} | {label} | {n} | {why}");
+    }
+}
+
+/// The strikes whose name holds `STRIKES_RUN`, from `STRIKES_PLACES` places within a step's way, with the obstacle and
+/// with it taken out: how deep the body gets into the obstacle's place, for how many steps on end, and the verdict.
+#[test]
+#[ignore = "a throwaway probe, run by name"]
+fn obstacle_place() {
+    let options = options();
+    let part = std::env::var("STRIKES_RUN").expect("a part of a name");
+    let places: usize = std::env::var("STRIKES_PLACES").expect("a number").parse().expect("a number");
+    let mut runs = every_run();
+    runs.retain(|run| run.name(false).contains(&part));
+    println!("strike | place | obstacle | deepest cm | steps in it on end | steps over 2 cm on end | verdict");
+    for run in &runs {
+        let found = over_threads(places * 2, |i| {
+            let run = moved_by(run, options, (i / 2) as f64 / places as f64);
+            let removed = i % 2 == 1;
+            let verdict = run::judge(&run, false, options, removed, None);
+            let [deepest, any, over] = run::in_obstacle(&run, false, options, removed);
+            (deepest, any, over, verdict.map_or_else(|f| format!("rule {}", f.rule), |()| "right".to_owned()))
+        });
+        for (i, (deepest, any, over, verdict)) in found.iter().enumerate() {
+            let there = if i % 2 == 1 { "removed" } else { "there" };
+            println!(
+                "P | {} | {} | {there} | {:.2} | {any} | {over} | {verdict}",
+                run.name(false),
+                i / 2,
+                deepest * 100.0
+            );
+        }
     }
 }
 

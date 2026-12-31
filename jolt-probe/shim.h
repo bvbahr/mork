@@ -55,6 +55,14 @@ typedef struct {
     void (*reshape)(JwWorld*, uint32_t id, const double* points, uint32_t n_points, const uint32_t* indices,
                     uint32_t n_triangles);
     void (*remove)(JwWorld*, uint32_t id);
+    // The ground as one static body whose compound shape has a part for each mesh, in the order they came.
+    void (*part)(JwWorld*, const double* points, uint32_t n_points, const uint32_t* indices, uint32_t n_triangles,
+                 const double* at, double friction);
+    // A mesh's shape, built and kept for the next `swap_part`.
+    void (*prepare)(JwWorld*, const double* points, uint32_t n_points, const uint32_t* indices, uint32_t n_triangles);
+    // The prepared shape takes the place of part `index`, which wakes what lies by the old one and by the new.
+    void (*swap_part)(JwWorld*, uint32_t index);
+    void (*remove_part)(JwWorld*, uint32_t index);
     uint32_t (*trunk)(JwWorld*, const double* centre, double half, double radius, double friction);
     uint32_t (*body)(JwWorld*, const JwBody*);
     void (*velocity)(JwWorld*, uint32_t id, const double* linear, const double* angular);

@@ -307,6 +307,51 @@ pub(super) fn all_the_way(run: &Run, double: bool, options: Options, ticks: u32)
     out
 }
 
+/// Over two seconds of a strike, how deep the body gets into its obstacle's place, which is a block: by how much a side it
+/// has to be made smaller to be clear of it, in metres; and the most steps on end in it at all, and over 2 cm.
+pub(super) fn in_obstacle(run: &Run, double: bool, options: Options, removed: bool) -> [f64; 3] {
+    let Some(Obstacle::Block { low, high }) = run.rules.met else { panic!("a block to be struck") };
+    let inside = |state: &State, by: f64| {
+        let a = geom::axes(state.turn);
+        run.kind.surface(by, 0.01).into_iter().any(|p| {
+            let p = (0..3).fold(state.at, |out, k| add(out, mul(a[k], p[k])));
+            (0..3).all(|k| p[k] > low[k] && p[k] < high[k])
+        })
+    };
+    let meshes = if removed { &*run.without } else { &run.scene.chunks };
+    let mut sim = build(run, double, options, meshes, !removed);
+    for _ in 0..run.settle * options.substeps {
+        sim.step();
+    }
+    sim.launch(mul(run.way, run.speed), run.spin);
+    let most = run.kind.half().into_iter().fold(f64::MAX, f64::min) - 0.005;
+    let mut deepest = 0.0_f64;
+    let (mut on_end, mut longest) = ([0_u32; 2], [0_u32; 2]);
+    for _ in 0..2 * 30 * options.substeps {
+        sim.step();
+        let now = sim.state();
+        let mut deep = 0.0;
+        if inside(&now, 0.0) {
+            let (mut within, mut clear) = (0.0, most);
+            for _ in 0..10 {
+                let middle = f64::midpoint(within, clear);
+                if inside(&now, middle) {
+                    within = middle;
+                } else {
+                    clear = middle;
+                }
+            }
+            deep = clear;
+        }
+        deepest = deepest.max(deep);
+        for (k, past) in [deep > 0.0, deep > 0.02].into_iter().enumerate() {
+            on_end[k] = if past { on_end[k] + 1 } else { 0 };
+            longest[k] = longest[k].max(on_end[k]);
+        }
+    }
+    [deepest, f64::from(longest[0]), f64::from(longest[1])]
+}
+
 /// A strike's worst, whatever the rules say of it: how deep in metres, and for how many ticks over 2 cm on end.
 pub(super) fn worst(run: &Run, double: bool, options: Options) -> [f64; 2] {
     let mut sim = build(run, double, options, &run.scene.chunks, true);
