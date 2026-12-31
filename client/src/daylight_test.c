@@ -171,9 +171,10 @@ static void word_checks(void)
     check(!daylight_parse(&look, "haze,shade"), "the haze is refused without the sky whose colours it takes");
     check(daylight_parse(&look, "haze,sky") && strncmp(daylight_defines(&look), "#define HAZE\n", 13) == 0,
           "with it the haze goes into the world's stages, without the shade and the clouds");
-    check(daylight_parse(&look, "tone,no-darker") && look.tone && look.no_darker && daylight_defines(&look)[0] == '\0',
-          "the tone is of the window's draw, and in no shader of the world");
-    check(!daylight_parse(&look, "no-darker"), "a tone that takes nothing is refused without the tone");
+    check(daylight_parse(&look, "tone,no-darker,dither") && look.tone && look.no_darker && look.dither
+              && daylight_defines(&look)[0] == '\0',
+          "the tone and the dither are of the window's draw, and in no shader of the world");
+    check(!daylight_parse(&look, "no-darker,dither"), "a tone that takes nothing is refused without the tone");
     check(!daylight_parse(&look, "half-sun"), "a fault in the shade is refused without the shade");
     check(daylight_parse(&look, "shade") && look.state == DAYLIGHT_WARM, "the shade alone is warm");
     static char source[16384];

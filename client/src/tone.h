@@ -30,7 +30,9 @@ void toned(const ToneUniforms *tone, bool no_darker, const float of[static 3], f
 #define TONE_GREEN 0.7152
 #define TONE_BLUE 0.0722
 
-/* `toned` is the tone over an encoded colour. */
+/* `toned` is the tone over an encoded colour. `dithered` is MORK_LIGHT's `dither`: it moves a colour by less than one
+   step of 255 either way, by the pixel `at` alone, so that a picture that stands still does not flicker; what would be
+   shown black stays black, and nothing else becomes so. */
 #define TONE_GLSL                                                                                                      \
     "vec3 toned(vec4 grade, vec4 tint, vec3 c) {\n"                                                                    \
     "  float l = dot(c, vec3(" TONE_VALUE(TONE_RED) ", " TONE_VALUE(TONE_GREEN) ", " TONE_VALUE(TONE_BLUE) "));\n"     \
@@ -43,6 +45,11 @@ void toned(const ToneUniforms *tone, bool no_darker, const float of[static 3], f
     "#else\n"                                                                                                          \
     "  return shown;\n"                                                                                                \
     "#endif\n"                                                                                                         \
+    "}\n"                                                                                                              \
+    "vec3 dithered(vec3 c, vec2 at) {\n"                                                                               \
+    "  const float STEP = 1.0 / 255.0;\n"                                                                              \
+    "  float noise = fract(52.9829189 * fract(dot(floor(at), vec2(0.06711056, 0.00583715)))) * 2.0 - 1.0;\n"           \
+    "  return mix(c, max(c + noise * STEP, STEP), greaterThan(c, vec3(0.5 * STEP)));\n"                                \
     "}\n"
 
 #endif

@@ -14,7 +14,7 @@ static const char *const BLIT_VS = "#version 410\n"
                                    "  gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);\n"
                                    "}\n";
 
-/* The tone of the light's trial (tone.h) is defined where it is on. */
+/* The tone and the dither of the light's trial (tone.h) are defined where they are on. */
 static const char *const BLIT_FS = "uniform sampler2D world;\n"
                                    "in vec2 v_uv;\n"
                                    "out vec4 frag;\n"
@@ -27,14 +27,19 @@ static const char *const BLIT_FS = "uniform sampler2D world;\n"
                                    "#ifdef TONE\n"
                                    "  frag.rgb = toned(grade, tint, frag.rgb);\n"
                                    "#endif\n"
+                                   "#ifdef DITHER\n"
+                                   "  frag.rgb = dithered(frag.rgb, gl_FragCoord.xy);\n"
+                                   "#endif\n"
                                    "}\n";
 
 /* The blit's shader with what `look` puts over the world, or none, after saying why. */
 static sg_shader make_blit_shader(const DaylightLook *look)
 {
     static char fragment[4096];
-    int written = snprintf(fragment, sizeof fragment, "#version 410\n%s%s%s%s", look->tone ? "#define TONE\n" : "",
-                           look->no_darker ? "#define TONE_NO_DARKER\n" : "", look->tone ? TONE_GLSL : "", BLIT_FS);
+    bool changes = look->tone || look->dither;
+    int written = snprintf(fragment, sizeof fragment, "#version 410\n%s%s%s%s%s", look->tone ? "#define TONE\n" : "",
+                           look->no_darker ? "#define TONE_NO_DARKER\n" : "", look->dither ? "#define DITHER\n" : "",
+                           changes ? TONE_GLSL : "", BLIT_FS);
     if (written < 0 || (size_t)written >= sizeof fragment) {
         fprintf(stderr, "world: the blit's fragment stage is past its %zu bytes\n", sizeof fragment);
         return (sg_shader){ SG_INVALID_ID };
@@ -124,7 +129,7 @@ bool world_target_init(WorldTarget *target, const MorkViewSettings *view, const 
     if (sg_query_image_state(target->colour) != SG_RESOURCESTATE_VALID
         || sg_query_image_state(target->depth) != SG_RESOURCESTATE_VALID
         || sg_query_pipeline_state(target->blit) != SG_RESOURCESTATE_VALID
-        || (look->tone && !make_shown(target, blit))) {
+        || ((look->tone || look->dither) && !make_shown(target, blit))) {
         fprintf(stderr, "world: the GPU refused the %dx%d target or its blit\n", width, height);
         return false;
     }

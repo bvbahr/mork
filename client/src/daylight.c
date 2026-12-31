@@ -220,6 +220,7 @@ bool daylight_parse(DaylightLook *out, const char *words)
         { "haze", &out->haze },
         { "tone", &out->tone },
         { "no-darker", &out->no_darker },
+        { "dither", &out->dither },
         { "proof", &out->proof },
         { "low-shade", &out->low_shade },
         { "half-sun", &out->half_sun },

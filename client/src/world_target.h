@@ -39,7 +39,7 @@ typedef struct WorldTarget {
     sg_view check_part_attachment;
 } WorldTarget;
 
-/* The target at the size `view` has the world drawn at, its blit with the tone of `look`, and with the
+/* The target at the size `view` has the world drawn at, its blit with the tone and the dither of `look`, and with the
    check's target too when `checked`. False, after saying why on stderr, when the GPU refuses the target or its blit. */
 bool world_target_init(WorldTarget *target, const MorkViewSettings *view, const DaylightLook *look, bool checked);
 
