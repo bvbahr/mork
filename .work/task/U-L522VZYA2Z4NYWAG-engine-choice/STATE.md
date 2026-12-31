@@ -36,7 +36,7 @@ Out:
 
 
 ## Next
-The rest of A0's gate in the milestone's PLAN.md, on Jolt in 64 bits, from task/engine-jolt. Its bounds are written and reviewed twice (`vehicles/jolt-gate.md` on the shelf, third version); they don't move after a run. First part 0: whether a server for any 64-bit x86 is fast enough with it, or only one for newer processors (`briefs/engine-jolt-processor.md`), as everything after is built by its answer; if only newer ones do, the owner is asked. Then two cars that meet, restarts from a save, the same inputs giving the same world, the ground built beside the tick, memory, and a server for every platform. The three accepted faults aren't looked into again. A bound that is missed goes back to the owner. It waits for a free slot.
+The rest of A0's gate in the milestone's PLAN.md, on Jolt in 64 bits, from task/engine-jolt. Its bounds are written and reviewed twice (`vehicles/jolt-gate.md` on the shelf, third version); they don't move after a run. First part 0: whether a server for any 64-bit x86 is fast enough with it, or only one for newer processors (`briefs/engine-jolt-processor.md`), as everything after is built by its answer; if only newer ones do, the owner is asked. Then two cars that meet, restarts from a save, the same inputs giving the same world, the ground built beside the tick, memory, and a server for every platform. The three accepted faults aren't looked into again. A bound that is missed goes back to the owner. Part 0 runs since 2026-12-31.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

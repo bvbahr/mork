@@ -7,7 +7,7 @@ owner:
 created: 2026-12-31
 success_criteria:
   - A press of C held lays the player down along the ground beneath them, on flat ground and on slopes of known angle, and a tap and flight keep their keys (D-Q444HUINPIEZKE4O)
-  - A prone player crawls on both grounds, predicted by the client as the server steps it, and gets up only where there is room
+  - A prone player crawls on both grounds, predicted by the client as the server steps it, wherever they could stand and their legs have room, and can get up at any time
   - 'Eyes, hit box and what the hordes see are the lying body''s: a hit lands on the body that is drawn, and a second player sees the same pose'
   - 'prone::bench: eight prone players crawl on rough ground among 256 hunters within the tick''s standing budget on the reference machine'
   - The owner has seen the pose in a picture and accepted it
@@ -30,9 +30,10 @@ crouch (only what must stay open for it); aiming while lying (harm); swimming; m
 - The owner's answers of 2026-12-31 (sheet `vehicles/prone/prone.ask.json` on the shelf): low gaps are decided after playing
   the first version, so part two waits for that; the body may glide in a still pose while we play among ourselves, and the
   crawl is made before anybody else plays it; **no legs in walls: you can't lie down where a wall is too close behind, and
-  turning beside a wall is stopped as well**. DESIGN.md's "it keeps its whole length, at a wall too" gives way to the last one.
-- What collides stays the standing box, always. So there is no safe place, no room to ask for and nothing to save.
-- What is drawn is what is hit, at a wall too. One function in the core lays the body, for picture, hits, sight, light.
+  turning beside a wall is stopped as well**. `WALLS.md` is the design for the last one.
+- What collides stays the standing box, always. So there is no safe place and nothing to save, and room is asked for the
+  legs alone.
+- What is drawn is what is hit. One function in the core lays the body, for picture, hits, sight, light.
 - The shipped player gets `prone` in the last step alone, when all of that is there.
 - The base game stands on the ground of blocks and moves to the faceted one soon: it holds on both, and nothing is
   built that only the old one needs.
@@ -47,7 +48,7 @@ crouch (only what must stay open for it); aiming while lying (harm); swimming; m
   DESIGN.md ends with where they meet.
 
 ## Next
-Walls come before the body: the owner chose that no legs may be in a wall (2026-12-31), and the planner is making that design (`vehicles/prone/walls.md` on the shelf; the part for the downed and the dead goes to slice/harm). Once it holds, it goes into DESIGN.md and PLAN.md as a step of its own, and the second criterion is worded by it. The engine's gate (task/engine-choice) goes before that step when a slot is free. For step 3: a blow sent just as a getting up ends may miss its own swing on the screen, as the gate goes by the pose last published (`Predictor::lies_by`, astra, low); the blow itself lands.
+Step 2 of PLAN.md, no legs in walls, by `WALLS.md`, from main, when a slot is free: the engine's gate (task/engine-choice) and task/base-on-facets have the two there are. Its code gets the normal review; the design had two rounds with astra, and what the second left open was mended and tried by brute force on `trial/prone-walls` (0c2097039, never merged). Open until step 2 has run: whether eight who flick round on strewn ground fit beside the worst siege. Step 3 is graphical and settles how a sight point learns its ground; mork-looks-2 is told before it starts. For step 4: a blow sent just as a getting up ends may miss its own swing on the screen, as the gate goes by the pose last published (`Predictor::lies_by`, astra, low); the blow itself lands.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

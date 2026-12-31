@@ -69,7 +69,7 @@ until then (the owner, 2026-12-17), and first-game's own slice on vehicles waits
 
 **A5, Motorbike.** It stays upright where it should, and falls where it should.
 
-**B1, Prone.** Eight prone players crawl on rough ground among 256 hunters. On slopes of known angle: the body lies along the ground, eyes and hit box are down, rising needs room, a hit
+**B1, Prone.** Eight prone players crawl on rough ground among 256 hunters. On slopes of known angle: the body lies along the ground, eyes and hit box are down, rising always has room and lying down needs it for the legs, a hit
 lands on the body that is drawn. One picture of the pose. Tap, hold and flight keep their keys (D-Q444HUINPIEZKE4O).
 
 **B2, Ground ahead.** Its bench has one, two and eight drivers today, and its players fly without asking for a view: it proves the queue, and A2 proves the car.

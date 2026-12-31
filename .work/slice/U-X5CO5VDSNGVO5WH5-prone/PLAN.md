@@ -1,8 +1,8 @@
 # Plan: a player lies down
 
-The design is `DESIGN.md`; "section n" is a section of it. Three steps, one after another. Each builds, passes the gate
-and merges alone, and after the first two the shipped game is what it was: no shipped kind has `prone`, so the key does
-nothing.
+The design is `DESIGN.md`; "section n" is a section of it. Four steps, one after another; the first is on main. Each
+builds, passes the gate and merges alone, and after the first three the shipped game is what it was: no shipped kind
+has `prone`, so the key does nothing.
 
 **The tests' content, the same for both peers.** Step 1 adds the set `content/sets/test-prone.content.ts`: `test-doll`
 (the test world, its player drawn as the shipped doll, which has the pose) with the player's `lying` and `prone` added.
@@ -64,10 +64,25 @@ parts.
 - **Must not change**: walking, climbing and flight replays bit for bit; the numbers of the modes there are; the sweeps
   of a step.
 
-## 2. The one body: ground, pose, hits, sight, light
+## 2. No legs in walls: the four pieces, the turn, the way
 
-- **Files**: new `core/src/movement/lie.rs` (slope and pivot, the six boxes, the ten points; the body's measures are an
-  argument), `core/src/content/{habitus,actors}.rs` (`lying`'s boxes),
+`WALLS.md` is its design; section 7 there has the files, the tests and what is given up first. The body's measures are
+an argument from the start. Beside those tests:
+
+- *planes of 0, 10, 20, 30, 45 and 50 degrees at eight headings, each rising along an axis and along the diagonal: the
+  body's plane is on the ground under the eye to 2 cm, its roll is right to 1 degree, and its pitch never under the
+  ground's and over it by no more than `WALLS.md` says*; fails on the wrong sign, and where the pivot isn't brought down
+  from the uphill corner;
+- *a ridge, a gully, a ledge, a block before and behind, a wall 0.6 m behind, no ground at all: numbers written out*.
+- **Before the merge** the worst siege runs on the reference machine with eight players at walls, and with eight who flick
+  round on strewn ground on every tick. If that misses 8 ms, `WALLS.md` says what goes first.
+- **Must not change**: a step, a turn and an edit of anybody who doesn't lie.
+
+## 3. The one body: pose, hits, sight, light
+
+- **Files**: `core/src/movement/lie.rs` (the six boxes, the ten points and how each learns its ground),
+  `core/src/content/{habitus,actors}.rs` (`lying`'s boxes; **`up_s` moves from `prone` to `lying`**, for a kind that can
+  only be helped up, with `Changes::of`, the loader's checks, the content's identity and the C side),
   `core/src/actors/{compose,doll,rigs,manifest,table}.rs` (the pose, and the lying eye held to it within 1 cm,
   D-2A5WZM4ZFZPHHUAU), `capi/src/remotes.rs` (others' changes), `core/src/world/{light,perception,cone}.rs`,
   `core/src/replica/lights.rs`, `server/src/sim.rs`, the sets.
@@ -82,11 +97,7 @@ parts.
 | forearm and hand | from .45 .38 .05 −.32 −.51, to .92 .69 .39 .24 .09 | from −.11 .04 .15 .15 .06, to .35 .63 .73 .54 .24 | from .16 .14 .10 .08 .08, to .38 .37 .35 .34 .33 |
 
 - **Tests**:
-  - *planes of 0, 10, 20, 30, 45 and 50 degrees at eight headings, each rising along an axis and along the diagonal of
-    the box: both rails have ground, pitch and roll within 1 degree, the pivot on the plane, the eye over it by what
-    section 2 says*; fails on the wrong reference point or sign, and on 45° along the diagonal, where a rail is 0.62 m
-    under the feet, with a first search of 0.5 m;
-  - *a ridge, a gully, a ledge, a block before and behind, a wall 0.6 m behind, no ground at all: numbers written out*;
+  - *on the planes of step 2 the eye is over the ground by what section 2 says*;
   - *the same state on the same ground gives the same body, whatever came before*: over an edge and back, first seen
     after a change of height, with lost records in between, from decoded words;
   - *hit*: from standing, the vertices of the drawn doll lie in the six boxes on every tick of both changes and lying,
@@ -109,10 +120,10 @@ parts.
 - **Must not change**: what is seen and lit of the upright; the poses there are (the composer's fixtures).
 - **Shown**, from the tests' content: pictures from the side, from above and in first person, flat, on 20 and 40
   degrees, on stairs and at a wall, and a clip of crawling over an edge, where the body turns at once. **The owner
-  accepts the pose here**, and step 3 waits for that.
+  accepts the pose here**, and step 4 waits for that.
 - **Harm** takes the boxes from here. If it is in first, its own lying box goes in this step.
 
-## 3. It ships: the key, the camera, the player's `prone`, the bench
+## 4. It ships: the key, the camera, the player's `prone`, the bench
 
 - **Files**: `client/src/walk.{c,h}`, `client/src/walk_test.c`, `client/src/window_main.c`, `client/src/camera.c` and
   `capi/src/remotes.rs` (the step lag's cut), `content/packs/mork.body.ts`, `server/tests/world/prone.rs`,
@@ -130,5 +141,5 @@ parts.
     the siege of record before and after.
 - **Must not change**: the keys there are, a tap of C, the siege's figures.
 
-Step 2 is the largest. If it must be cut, ground and pose go first and hits, sight and light second. That is honest too,
-as nothing is shipped before step 3.
+Step 3 is the largest. If it must be cut, the pose goes first and hits, sight and light second. That is honest too, as
+nothing is shipped before step 4.

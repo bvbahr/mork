@@ -5,9 +5,11 @@ trials that are never merged: `trial/prone-crawl` (the ground under a body) and 
 
 - **What collides stays the standing box, always.** Lying changes eyes, speed, pose, hits, sight and light. So one lies
   only where one could stand, a zombie comes as near as to somebody standing, and getting up always has room.
+- **No legs in walls** (the owner, 2026-12-31): the ground and what is built must also leave room for the legs. Without
+  it one doesn't lie down, turn or crawl that way. `WALLS.md` is that design, and where the two differ it holds.
 - **Lying down, lying and getting up are three movement modes**, so others are told each and the client predicts them.
 - **One function lays the body along the ground**, from its state and the ground alone. Picture, hits, sight and light
-  all take it from there. It keeps its whole length, at a wall too.
+  all take it from there, always at its whole length.
 - **The shipped player can lie only once all of that is there.** Low gaps and crawling zombies are part two (section 7).
 
 ## 1. The stance
@@ -52,6 +54,8 @@ neither until let go.
 | What happens | What follows |
 |---|---|
 | lying down on a ladder, in flight, in the air | refused; a grab that is pending is given up |
+| lying down without room for the legs | refused, with a notice |
+| lying where the ground or a block leaves no room any more | gets up by itself |
 | jump or grab in any of the three | nothing |
 | a fall, or ground too steep (D-6ADMZFXJIZQU42TI) | the mode stays and a change runs on; the body is level in the air |
 | flight granted and asked for (devtools) | flies at once, `changing` 0; there is always room |
@@ -92,14 +96,9 @@ stall. From there a client counts on itself. So it can be wrong only by what hap
 
 `core/src/movement/lie.rs`, whole-number sweeps on facets, reckoned by server and client and never sent.
 
-1. Two rails, 0.2 m left and right of the player's position, with samples at 0, 0.4, 0.8, 1.2 and 1.6 m behind.
-2. A sample looks for ground from 0.65 m over the last one found to 0.5 m under it. The first starts from the feet and
-   looks `(√2 × radius + 0.2 m) × tan 50°` under them, 0.75 m: the box rests on its uphill corner, and a rail may lie
-   on the downhill side. With none there, or ground that starts higher (a wall), it is left out.
-3. The *pivot* is the mean height of the two samples at 0 m, or the one there is, or the feet.
-4. Pitch: for each distance with ground, its mean height less the pivot's, over the distance, with its sign. The
-   greatest is taken: on a plane all are the same, elsewhere the body rests on what stands highest and bridges the rest.
-5. Roll: the mean of right less left over 0.4 m, where both are there. Both stop at 50°; in the air both are 0.
+Four pieces find the ground behind the eye and say whether the body has room, one box under the eye gives the *pivot*,
+and two samples give the roll: `WALLS.md`, section 1. The pitch is the greatest slope found, so the body rests on what
+stands highest and bridges the rest. Both stop at 50°; in the air both are 0.
 
 **The body hangs on that**, eyes 0.29 m over the pivot, back along pitch and roll. The eyes that see and aim are at
 `position` + 0.29 m, on the box's uphill corner: higher than the drawn head by 0.11 m at 20°, 0.17 m at 30° and 0.36 m
@@ -110,27 +109,29 @@ the tilt's share. The composer picks its blend from standing to `prone` by the e
 body's turn and the bend by pitch fade out in the first quarter of the way down and come back in the last quarter up.
 
 **Six boxes are the hit volume**: head, trunk with legs, each upper arm, each forearm with its hand. Their bounds follow
-the tilt; `PLAN.md`, step 2, has the numbers. In the trial, from standing, every bone's box lay inside them on every
+the tilt; `PLAN.md`, step 3, has the numbers. In the trial, from standing, every bone's box lay inside them on every
 tick of both changes, and no point in them was further from a drawn bone than 0.21 m lying and 0.28 m in a change; in
 today's standing box it is 0.36 m. So **a shot that passes every drawn bone by more than 0.22 m lying, 0.30 m changing,
 must miss.** One box for both arms was the option; it takes in 0.47 m. Somebody who runs into it has a foot up to 0.44 m
 outside for three ticks, as today some 0.6 m outside the standing box. In `Walk` the kind's box counts.
 
-**At a wall** legs go in, and what comes out behind is drawn and can be hit there; a shot still ends at the wall. **In a
-change with the feet uphill** they pass through the ground, in picture and boxes alike: 0.24 m deep at most on 20°,
-0.42 m on 30°, 0.85 m on 45°. Only a clip that bends the knees mends that.
+**At a wall** the legs have room or one doesn't lie there. Only one who has to get up because the room went has them in
+it, for a second at most. **In a change with the feet uphill** they pass through the ground, in picture and boxes
+alike: 0.24 m deep at most on 20°, 0.42 m on 30°, 0.85 m on 45°. Only a clip that bends the knees mends that.
 
 **Nothing is eased, and nothing remembered.** Picture and judgement can differ only by the place and yaw told, and the
 picture asks the same function for the place it shows between ticks. So over an edge the body turns at once. In 17,000
 ticks of crawling on each ground, 99 of 100 turned by less than 4.5° on natural ground and 31° on built-up ground, and
-the most was 50° and 87°. If that looks abrupt, the owner sees it in step 2's pictures.
+the most was 50° and 87° (counted with the samples used before the four pieces). If that looks abrupt, the owner sees it
+in step 3's pictures.
 
 **Any body can be laid.** The function takes the body's measures as an argument: the eye's height, the six boxes, the
 length its samples cover. They are the kind's `lying`, apart from `prone`, which lets it lie down by choice. A kind may
 have the first without the second; the step then leaves it in `Prone`, and it can't move or get up by an action.
 
-**Yaw** turns with the look at once. Somebody told in turn who turns by 90° is drawn with the feet 2.4 m off for up to
-0.5 s; within 64 m it is a tick. Limiting the turn is what to try if that is disliked, but it makes the mouse slow. On
+**Yaw** turns with the look, 60° a tick at most and only as far as the legs have room; the state holds the yaw reached.
+Somebody told in turn who turns by 90° is drawn with the feet 2.4 m off for up to
+0.5 s; within 64 m it is a tick. On
 blocks `lie` reads voxel tops through `Solids`, and that reader goes with them.
 
 ## 3. Eyes, building, sight, light
@@ -143,19 +144,20 @@ constant of the kind stays right. **The camera** sinks by the step lag, 0.5 m an
 to the eye height less 0.15 m, for camera and own body; standing never reaches that.
 
 **Building** is allowed while lying and refused while changing, as the eyes move. No block goes where the standing box
-is, so none low over a lying body's head. **Striking is refused** in all three: there is no clip, so nobody would see
-the blow coming. The server answers with a reason of its own in `Denied`, asked before whether anybody can strike,
-the cooldown and what is hit. The client plays no swing of its own while lying or changing, also not for a build it
-may make lying, and none for a build sent behind a lying down that is still on its way. Aiming a gun is harm's to
-decide.
+is, so none low over a lying body's head, and none where its legs are (`WALLS.md`, section 5). **Striking is refused**
+in all three: there is no clip, so nobody would see the blow coming. The server answers with a reason of its own in
+`Denied`, asked before whether anybody can strike, the cooldown and what is hit. The client plays no swing of its own
+while lying or changing, also not for a build it may make lying, and none for a build sent behind a lying down that is
+still on its way. Aiming a gun is harm's to decide.
 
 **Sight** (D-U2CWQ3O45F3ORF2F): ten points on the same body, on the line from eye to feet, 0.2 m to each side, at 0 to
-1.6 m. Each counts as its voxel. **It is lifted by one voxel only where its own voxel is the one in which its sample
-found the ground**, and that voxel is opaque: there the ground's voxel is taller than the ground. A point in a wall, in
-another block, or deeper in the ground is never lifted, and one whose voxel is opaque in the end is unseen. The question
-is `opaque`, as `cone.rs#line_of_sight_clear` asks it, not `solid`: behind glass one is seen. So a kerb hides whoever
-lies. **Noise** (D-TDBHLMSH64FG3TOK): a step is heard by its speed, whoever takes it, so a crawl is silent for being
-slow and who runs into lying down is heard until as slow (section 1); landing and building make theirs, as today.
+1.6 m. Each counts as its voxel. **It is lifted by one voxel only where its own voxel is the one in which the ground
+under it lies** (how a point learns that is open since the samples went; the body's step settles it), and that voxel is
+opaque: there the ground's voxel is taller than the ground. A point in a wall, in another block, or deeper in the
+ground is never lifted, and one whose voxel is opaque in the end is unseen. The question is `opaque`, as
+`cone.rs#line_of_sight_clear` asks it, not `solid`: behind glass one is seen. So a kerb hides whoever lies. **Noise**
+(D-TDBHLMSH64FG3TOK): a step is heard by its speed, whoever takes it, so a crawl is silent for being slow and who runs
+into lying down is heard until as slow (section 1); landing and building make theirs, as today.
 
 **Light** (D-4OTYUR435IV4DNRU): the voxels are listed once a tick for each target. Every pass goes over the list, not
 over a box, and the list helps tell whether a kept light still holds. The *lit* box holds the list **and the eye's
@@ -181,12 +183,14 @@ The eye's height goes into `MorkHabitus`, as the client asks for it; the boxes s
 | `lying.eye_height` | 0.29 m | 0.25 m or less, so that it is never in the ground's voxel; over the standing one; 1 cm off the pose |
 | `lying`'s boxes and length | section 2 | a lower bound over its upper one |
 | `prone.speed`, `acceleration` | 0.8 m/s, 10 m/s² | 0; a speed over `walk_speed` |
-| `prone.down_s`, `up_s` | 0.5 s, 1.0 s | under 1 or over 128 ticks at the server's own rate (`validate_against_tick`) |
+| `prone.down_s`, `lying.up_s` (in `prone` until step 3) | 0.5 s, 1.0 s | under 1 or over 128 ticks at the server's own rate (`validate_against_tick`) |
 
 ## 6. What it costs
 
 The worst siege stands at 7.5 to 7.8 of 8 ms, so nothing is added for each hunter: ten voxels to look at, not 16 to 20.
-A lying player costs one `lie` a tick, 8 to 10 sweeps, about a walker's step, and one flood of light over a longer box.
+A lying player costs what `WALLS.md`, section 6, says, and one flood of light over a longer box. Eight who crawl or lie
+at walls fit beside that siege by reckoning; eight who flick round on strewn ground may not. It is run before step 2
+merges.
 
 **`prone::bench`** (`server/tests/world/prone.rs`, on `support/world/pursuit.rs`): rough natural ground, eight players
 with lamps, 256 hunters, four sites; 3,000 ticks upright, then 3,000 lying on the same tracks at 0.8 m/s. Each gets up
@@ -209,13 +213,14 @@ If the owner wants low gaps: the box that collides goes down to about 0.6 m, in 
 
 ## 8. For the owner
 
-Three questions, on low gaps, the gliding pose and legs in walls: `vehicles/prone/prone.ask.json` on the shelf.
+Low gaps, the gliding pose and legs in walls are answered (`vehicles/prone/prone.ask.json` on the shelf; `STATE.md` has
+the answers). To know: in a house four of ten places and looks refuse lying down, and one turn in three stops at a wall.
 
 ## 9. Where it meets others' work
 
 | With | What |
 |---|---|
-| harm | `lie` and the six boxes for whoever lies, is down or dead, in place of its box 0.5 m high. **Its history of poses must keep yaw, mode and ticks left**; slope and pivot follow from the ground. Push-off stays action 3 and gets through in all three modes; a free key bit is left for aiming |
+| harm | `lie` and the six boxes for whoever lies, is down or dead, in place of its box 0.5 m high. **Its history of poses must keep yaw, mode, ticks left, slope and pivot**: a shot goes by the numbers of its tick (`WALLS.md`, section 4). Push-off stays action 3 and gets through in all three modes; a free key bit is left for aiming |
 | harm brings | for each kind that can be down or dead without `prone`: the pose, its `lying`, and setting the mode |
 | moving zombie | a gait that follows the way drawn, for the player's crawl; in part two the zombie's |
 | air and sun, light | eyes and lamp at 0.29 m: long flat light over the ground; the listed voxels in `LitActor` |
