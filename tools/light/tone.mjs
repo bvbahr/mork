@@ -3,9 +3,8 @@
 //   node tools/light/tone.mjs <plain>.png <shown>.png <words> [apart]
 //
 // Two pictures of one still view: of a run without the words, and of one with them on top. <words> are MORK_LIGHT's of
-// the second that matter here: `tone`, `no-darker`, `dither` and the state, warm where none is named. Each channel is
-// held to what the curve makes of the first picture's, to the nearest step of 255; under the dither it may be a step
-// further off, but where the curve leaves black it is black, and nowhere else. Then what the tone took and gave.
+// the second that matter here: `tone`, `no-darker` and the state, warm where none is named. Each channel is held to what
+// the curve makes of the first picture's, to the nearest step of 255. Then what the tone took and gave.
 //
 // The sun moves between two runs, and [apart] is how far the pictures of two like runs may lie from each other for that,
 // in steps: 0 where it is not said, which holds of the words alone, without the sun's shade and sky, beside none.
@@ -31,14 +30,12 @@ const NEAR = 0.02;
 const [plainPath, shownPath, words = '', apart = '0'] = process.argv.slice(2);
 const between = Number(apart);
 const said = words.split(',').filter((word) => word !== '');
-const toned = said.includes('tone');
 const noDarker = said.includes('no-darker');
-const dither = said.includes('dither');
 const states = said.filter((word) => word in TONES);
 const tone = TONES[states[0] ?? 'warm'];
-const known = said.every((word) => word in TONES || ['tone', 'no-darker', 'dither'].includes(word));
-if (!plainPath || !shownPath || !tone || !known || states.length > 1 || !(toned || dither)) {
-  console.error('tone: a picture without, one with, and the words tone[,no-darker][,dither][,<state>] are needed');
+const known = said.every((word) => word in TONES || ['tone', 'no-darker'].includes(word));
+if (!plainPath || !shownPath || !tone || !known || states.length > 1 || !said.includes('tone')) {
+  console.error('tone: a picture without, one with, and the words tone[,no-darker][,<state>] are needed');
   process.exit(2);
 }
 const [plain, shown] = [readPng(plainPath), readPng(shownPath)];
@@ -51,7 +48,7 @@ if (plain.width !== shown.width || plain.height !== shown.height || plain.channe
 const bright = ([r = 0, g = 0, b = 0]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 /** @param {number[]} c of 1 @returns {number[]} */
 function curve(c) {
-  if (!toned || !tone) return c;
+  if (!tone) return c;
   const l = bright(c);
   const up = Math.min(Math.max((l - START) / 0.18, 0), 1);
   const w = up * up * (3 - 2 * up);
@@ -80,7 +77,7 @@ function carriedBy(own, right) {
 }
 
 const pixels = plain.width * plain.height;
-let [off, most, mostAt, under, moved, dithered, blacked, least, lost, gained] = [0, 0, 0, 0, 0, 0, 0, 1, 0, 0];
+let [off, most, mostAt, under, moved, least, lost, gained] = [0, 0, 0, 0, 0, 1, 0, 0];
 for (let pixel = 0; pixel < pixels; pixel++) {
   const at = pixel * plain.channels;
   const own = [0, 1, 2].map((c) => (plain.pixels[at + c] ?? 0) / 255);
@@ -91,16 +88,14 @@ for (let pixel = 0; pixel < pixels; pixel++) {
   let worst = 0;
   for (const [c, value] of right.entries()) {
     const [is, exact] = [here[c] ?? 0, 255 * value];
-    // Farther from the exact value than rounding takes it, or, with the dither, than that and a step.
-    worst = Math.max(worst, Math.abs(is - exact) - (dither ? 1.5 : 0.5) - (carried[c] ?? 0));
-    dithered += dither && is !== Math.round(exact) ? 1 : 0;
-    blacked += between > 0 ? 0 : exact < 0.5 - NEAR ? (is === 0 ? 0 : 1) : exact > 0.5 + NEAR && is === 0 ? 1 : 0;
+    // Farther from the exact value than rounding takes it.
+    worst = Math.max(worst, Math.abs(is - exact) - 0.5 - (carried[c] ?? 0));
     lost = Math.max(lost, (own[c] ?? 0) * 255 - is);
     gained = Math.max(gained, is - (own[c] ?? 0) * 255);
   }
   if (bright(own) <= START) {
     under++;
-    moved += here.some((is, c) => Math.abs(is - 255 * (own[c] ?? 0)) > between + (dither ? 1.01 : 0.01)) ? 1 : 0;
+    moved += here.some((is, c) => Math.abs(is - 255 * (own[c] ?? 0)) > between + 0.01) ? 1 : 0;
   } else {
     least = Math.min(least, bright(right) / bright(own));
   }
@@ -111,9 +106,6 @@ console.log(
   `${said.join(',')}: ${pixels} pixels, ${off} off the curve, most ${most.toFixed(2)} steps past rounding at ` +
     `(${mostAt % plain.width}, ${Math.floor(mostAt / plain.width)}); ${under} no brighter than ${START.toFixed(3)}, ` +
     `of them ${moved} changed; above it the least left of a brightness is ${least.toFixed(4)}; a channel lost up to ` +
-    `${lost.toFixed(0)} and gained up to ${gained.toFixed(0)} of 255` +
-    (dither ? `; the dither moved ${((100 * dithered) / (3 * pixels)).toFixed(1)} % of the channels` : '') +
-    `; ${blacked} black or lit against the rule`,
+    `${lost.toFixed(0)} and gained up to ${gained.toFixed(0)} of 255`,
 );
-// A dither that moves nothing is none.
-process.exit(off === 0 && moved === 0 && blacked === 0 && (!dither || dithered > 0) ? 0 : 1);
+process.exit(off === 0 && moved === 0 ? 0 : 1);

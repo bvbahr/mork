@@ -242,7 +242,7 @@ static bool open_world(void)
         && terrain_init(&app.terrain, view, app.host.content, &app.ui.look.cracks,
                         check_shading(CHECK_DARKEN_TERRAIN))
         && carried_init(&app.carried) && beams_init(&app.beams) && block_mark_init(&app.block_mark)
-        && (!app.light.sky || dome_init(&app.dome, app.light.clouds, checked))
+        && (!app.light.sky || dome_init(&app.dome, &app.light, checked))
         && plants_render_init(&app.plants, view, &app.ui.look, check_shading(CHECK_DARKEN_PLANTS),
                               app.host.content != nullptr && app.host.content->worldgen.faceted != 0)
         && (!checked || light_check_init(&app.check.readback, view->render_width * view->render_height));

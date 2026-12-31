@@ -32,7 +32,10 @@ static const char *const DOME_VS = "#version 430\n"
 /* Stars: one square in 125 of a lattice over the sky has one, and none near the horizon. The clouds: two
    layers of the lattice's thickness, each beginning where there is more of it than the last, brighter toward the sun and
    where they are thin; an edge is as soft as a pixel is wide, or it would show steps. A cloud lets some of the sky behind
-   it through, but of a star only as much as it leaves uncovered: `stars` comes out as what is left of them. */
+   it through, but of a star only as much as it leaves uncovered: `stars` comes out as what is left of them.
+
+   The dither, against bands: up to half a step of 255 either way before the target rounds the colour, by the pixel alone,
+   so that a sky that stands still does not flicker. What would be shown black stays black, and nothing else becomes so. */
 static const char *const DOME_FS =
     "in vec3 v_way;\n"
     "flat in float v_stars;\n"
@@ -77,6 +80,11 @@ static const char *const DOME_FS =
     "  colour = clouded(colour, way, stars);\n"
     "#endif\n"
     "  colour += vec3(0.40, 0.46, 0.55) * stars;\n"
+    "#ifdef DITHER\n"
+    "  const float STEP = 1.0 / 255.0;\n"
+    "  float noise = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715)))) - 0.5;\n"
+    "  colour = mix(colour, max(colour + noise * STEP, STEP), greaterThan(colour, vec3(0.5 * STEP)));\n"
+    "#endif\n"
     "  frag = vec4(colour, 1.0);\n"
     "}\n";
 
@@ -101,15 +109,16 @@ static bool make_lattice(DomeRenderer *renderer)
     return true;
 }
 
-bool dome_init(DomeRenderer *renderer, bool clouds, bool checked)
+bool dome_init(DomeRenderer *renderer, const DaylightLook *look, bool checked)
 {
+    bool clouds = look->clouds;
     *renderer = (DomeRenderer){ .clouds = clouds };
     if (clouds && !make_lattice(renderer)) {
         return false;
     }
     static char fragment[8192];
-    int written = snprintf(fragment, sizeof fragment, "#version 430\n%s" DOME_GLSL "%s", clouds ? "#define CLOUDS\n" : "",
-                           DOME_FS);
+    int written = snprintf(fragment, sizeof fragment, "#version 430\n%s%s" DOME_GLSL "%s", clouds ? "#define CLOUDS\n" : "",
+                           look->dither ? "#define DITHER\n" : "", DOME_FS);
     if (written < 0 || (size_t)written >= sizeof fragment) {
         fprintf(stderr, "dome: its fragment stage is past its %zu bytes\n", sizeof fragment);
         return false;

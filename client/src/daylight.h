@@ -19,7 +19,7 @@
    The part `sky` draws a sky that goes with the sun in place of content's one colour, and `clouds` its clouds (dome.h).
    The part `haze` is the air before all of the world, which ends in that sky (haze.h).
 
-   The parts `tone` and `dither` work on the finished picture as it is scaled to the window (tone.h). */
+   The part `tone` works on the finished picture as it is scaled to the window (tone.h). */
 
 /* How the day looks: DESIGN.md's three, and the study's own light, which goes below the floor and over the ceiling and
    is there to be compared with. */
@@ -38,11 +38,11 @@ typedef struct DaylightLook {
     bool clouds;
     /* In the sky's colours, and only with it. */
     bool haze;
+    /* Half a step of noise in the sky, against bands in steps of 255, and only with it. */
+    bool dither;
     /* The tone over the finished picture; and, only with it, that it takes nothing from any channel. */
     bool tone;
     bool no_darker;
-    /* Less than a step of noise in the finished picture, against the bands of a sky in steps of 255. */
-    bool dither;
     DaylightState state;
     /* In a check run, the shade and the direction it is of in place of the light and the surface (`SHADE_PROOF`). */
     bool proof;
