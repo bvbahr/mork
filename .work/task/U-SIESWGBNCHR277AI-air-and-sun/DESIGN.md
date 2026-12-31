@@ -70,6 +70,8 @@ Looks go in straight lines too: high sun from 35° up, low sun at 10°, night fr
 
 **A flaw to show the owner:** a hill at the view's edge that reaches higher than the clouds' lower limit shows as a cloudless patch. The study had it too; to mend it, three shaders would have to draw clouds. Below that limit there must be no edge.
 
+**Another, from before the light:** the haze goes by distance only, while the view also ends downwards, 48 m under the eye at the measured view and 96 m at the shipped one. Ground cut there, some 110 m off, is not yet hidden, and the sky shows through as a pale patch, blue without the light. It stays: hiding it by depth would also hide what stands near in a valley. The owner's pictures are taken at the shipped view.
+
 What is left of a surface is the fog's share times exp(−((d − from) / thickness)^power), nothing taken before `from`. The fog begins at three quarters of the view, not at five eighths.
 
 | Metres | 12 | 24 | 48 | 80 | 96 | 112 |
