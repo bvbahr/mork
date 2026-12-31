@@ -640,12 +640,14 @@ impl Plot {
     /// before aims at the block no longer there, which the server denies as unseen. A voxel an actor it is told of
     /// stands in is passed over.
     fn build(&mut self, client: &mut ScriptedClient, placed: MorkBlockId) -> Option<Build> {
-        let habitus = super::player_habitus();
+        let kinds = super::shared().actors().habitus_table();
         let (_, told) = client.told_actors();
+        // Each by its own kind's box, as the server asks: a hunter is wider than a player.
+        let box_of = |kind| kinds.of(kind).expect("a kind of the content");
         for _ in 0..self.targets.len() {
             let (at, look) = self.targets[self.next];
             self.next = (self.next + 1) % self.targets.len();
-            if told.iter().any(|(_, actor)| stands_in(&habitus, &actor.state.position, at)) {
+            if told.iter().any(|(_, actor)| stands_in(box_of(actor.kind), &actor.state.position, at)) {
                 continue;
             }
             let Some(aim) = client.aim(look) else { continue };

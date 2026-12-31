@@ -368,6 +368,13 @@ impl Pool {
         Some(task)
     }
 
+    /// Says of a task taken with `take_for_test`, which the test has finished itself, that it is done.
+    #[cfg(test)]
+    pub(crate) fn finish_for_test(&self, task: Task) {
+        assert!(self.done.lock().expect("a panic aborts, so the lock is never poisoned").push(task.encode()));
+        self.in_flight.fetch_sub(1, Relaxed);
+    }
+
     /// API thread: ends the workers once the queue has drained.
     pub fn stop(&self) {
         let jobs = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned");

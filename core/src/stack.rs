@@ -45,6 +45,17 @@ impl<'a, T: Copy> Stack<'a, T> {
         self.len += 1;
     }
 
+    /// Puts `item` in its place in a stack whose items ascend, unless it is among them.
+    pub fn insert_ascending(&mut self, item: T)
+    where
+        T: Ord,
+    {
+        if let Err(at) = self.as_slice().binary_search(&item) {
+            self.push(item);
+            self.items[at..self.len].rotate_right(1);
+        }
+    }
+
     pub fn pop(&mut self) -> Option<T> {
         self.len = self.len.checked_sub(1)?;
         Some(self.items[self.len])
@@ -149,6 +160,18 @@ mod tests {
         stack.push(9);
         stack.clear();
         assert!(stack.is_empty() && stack.pop().is_none());
+    }
+
+    #[test]
+    fn items_put_in_their_places_ascend_and_stand_once() {
+        let mut block = OwnedBlock::new(256);
+        let arena = block.arena();
+        let mut stack = Stack::new(&arena, 4, 0u32).expect("room");
+        for item in [5, 2, 9, 5, 2, 7, 9] {
+            stack.insert_ascending(item);
+        }
+        assert_eq!(stack.as_slice(), [2, 5, 7, 9], "full, and what stands already takes no room");
+        stack.insert_ascending(7);
     }
 
     #[test]
