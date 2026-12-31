@@ -1,0 +1,13 @@
+# A trial (task/engine-choice), thrown away with the probe: a plain and an AVX2 Jolt in one program, chosen at start.
+# Linux with GNU ld, objcopy and nm. `TWO_LEVELS` names a folder with plain/ and avx2/, each holding the two
+# archives a build of jolt-probe at that `MORK_JOLT_LEVEL` leaves.
+[package]
+name = "two-levels"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[profile.release]
+debug = 0
+
+[workspace]
