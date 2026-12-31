@@ -26,7 +26,7 @@ void haze_put(SkyUniforms *sky, const DaylightLook *look, const DomeUniforms *do
 {
     static_assert(sizeof sky->dome == sizeof *dome, "the block has room for the dome's colours");
     memcpy(sky->dome, dome, sizeof sky->dome);
-    Air air = AIRS[look->state];
+    Air air = AIRS[daylight_haze_state(look)];
     sky->air[0] = air.from;
     sky->air[1] = 1.0f / air.thickness;
     sky->air[2] = air.power;
@@ -35,7 +35,7 @@ void haze_put(SkyUniforms *sky, const DaylightLook *look, const DomeUniforms *do
 
 float haze_fog_start(const DaylightLook *look, uint32_t seen_m, float fog_start_m)
 {
-    return look->haze && look->state != DAYLIGHT_STUDY ? FOG_FROM * (float)seen_m : fog_start_m;
+    return look->haze && daylight_haze_state(look) != DAYLIGHT_STUDY ? FOG_FROM * (float)seen_m : fog_start_m;
 }
 
 sg_shader_uniform_block sky_block(bool hazed)

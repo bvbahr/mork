@@ -174,7 +174,8 @@ void shade_unpacked(uint32_t packed, float out[static 4])
 ShadeUniforms daylight_shade(const DaylightLook *look, uint32_t ms_of_day, const float sides[static 6],
                              uint32_t max_light)
 {
-    DaylightTable table = table_of(look->state);
+    DaylightState state = daylight_shade_state(look);
+    DaylightTable table = table_of(state);
     DaylightSun at = daylight_sun(ms_of_day);
     float strength = fminf(fabsf(at.height) / SUN_WHOLE, 1.0f) * (look->half_sun ? 0.5f : 1.0f);
     bool sun = at.height > 0.0f;
@@ -201,10 +202,19 @@ ShadeUniforms daylight_shade(const DaylightLook *look, uint32_t ms_of_day, const
     for (size_t entry = 0; entry < SHADE_READY; entry++) {
         float of[4];
         shade_of(to, FACINGS[entry], of);
-        to->ready[entry] = look->state == DAYLIGHT_STUDY ? packed_by(of, 0.0f, (float)SHADE_STUDY_STEPS)
-                                                         : shade_packed(of);
+        to->ready[entry] = state == DAYLIGHT_STUDY ? packed_by(of, 0.0f, (float)SHADE_STUDY_STEPS) : shade_packed(of);
     }
     return shade;
+}
+
+DaylightState daylight_shade_state(const DaylightLook *look)
+{
+    return look->study_shade ? DAYLIGHT_STUDY : look->state;
+}
+
+DaylightState daylight_haze_state(const DaylightLook *look)
+{
+    return look->study_haze ? DAYLIGHT_STUDY : look->state;
 }
 
 bool daylight_parse(DaylightLook *out, const char *words)
@@ -222,6 +232,8 @@ bool daylight_parse(DaylightLook *out, const char *words)
         { "dither", &out->dither },
         { "tone", &out->tone },
         { "no-darker", &out->no_darker },
+        { "study-shade", &out->study_shade },
+        { "study-haze", &out->study_haze },
         { "proof", &out->proof },
         { "low-shade", &out->low_shade },
         { "half-sun", &out->half_sun },
@@ -271,6 +283,14 @@ bool daylight_parse(DaylightLook *out, const char *words)
                             : "dither");
         return false;
     }
+    if (out->study_shade && !out->shade) {
+        fprintf(stderr, "MORK_LIGHT asks for 'study-shade' without 'shade'\n");
+        return false;
+    }
+    if (out->study_haze && !out->haze) {
+        fprintf(stderr, "MORK_LIGHT asks for 'study-haze' without 'haze'\n");
+        return false;
+    }
     if (out->no_darker && !out->tone) {
         fprintf(stderr, "MORK_LIGHT asks for 'no-darker' without 'tone'\n");
         return false;
@@ -283,7 +303,7 @@ const char *daylight_defines(const DaylightLook *look)
     static char defines[12288];
     int written = snprintf(defines, sizeof defines, "%s%s%s%s%s%s%s%s%s", look->low_spot ? "#define LIGHT_LOW_SPOT\n" : "",
                            look->shade ? "#define SHADE\n" : "", look->figures ? "#define SHADE_FIGURES\n" : "",
-                           look->state == DAYLIGHT_STUDY ? "#define SHADE_STUDY\n" : "",
+                           daylight_shade_state(look) == DAYLIGHT_STUDY ? "#define SHADE_STUDY\n" : "",
                            look->proof ? "#define SHADE_PROOF\n" : "", look->low_shade ? "#define SHADE_LOW\n" : "",
                            look->sun_indoors ? "#define SHADE_INDOORS\n" : "", look->shade ? DAYLIGHT_GLSL : "",
                            look->haze ? "#define HAZE\n" HAZE_GLSL : "");

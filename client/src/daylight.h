@@ -48,6 +48,9 @@ typedef struct DaylightLook {
     bool tone;
     bool no_darker;
     DaylightState state;
+    /* The study's shade alone, or its haze alone, with all else as `state` has it: only with the part it is of. */
+    bool study_shade;
+    bool study_haze;
     /* In a check run, the shade and the direction it is of in place of the light and the surface (`SHADE_PROOF`). */
     bool proof;
     /* Faults a proof must find: every shade a tenth too dark, half the sun, the sun where no sky light is, and the light
@@ -61,6 +64,10 @@ typedef struct DaylightLook {
 /* The look `words` asks for: words parted by commas, or null for none. False, after saying why on stderr, when one is
    unknown. */
 bool daylight_parse(DaylightLook *out, const char *words);
+
+/* The state the shade is of, and the haze. */
+DaylightState daylight_shade_state(const DaylightLook *look);
+DaylightState daylight_haze_state(const DaylightLook *look);
 
 /* The share of full brightness on the screen no shade goes below, whose power SKY_GAMMA is the floor, F. */
 #define SHADE_FLOOR_SHOWN 0.75

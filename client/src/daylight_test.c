@@ -177,6 +177,16 @@ static void word_checks(void)
     check(daylight_parse(&look, "tone,no-darker") && look.tone && look.no_darker && daylight_defines(&look)[0] == '\0',
           "the tone is of the window's draw, and in no shader of the world");
     check(!daylight_parse(&look, "no-darker"), "a tone that takes nothing is refused without the tone");
+    check(daylight_parse(&look, "shade,sky,haze,study-shade") && daylight_shade_state(&look) == DAYLIGHT_STUDY
+              && daylight_haze_state(&look) == DAYLIGHT_WARM && look.state == DAYLIGHT_WARM
+              && strstr(daylight_defines(&look), "#define SHADE_STUDY\n") != nullptr,
+          "the study's shade goes alone into the light of another state");
+    check(daylight_parse(&look, "shade,sky,haze,study-haze") && daylight_haze_state(&look) == DAYLIGHT_STUDY
+              && daylight_shade_state(&look) == DAYLIGHT_WARM
+              && strstr(daylight_defines(&look), "#define SHADE_STUDY\n") == nullptr,
+          "and so does its haze");
+    check(!daylight_parse(&look, "study-shade"), "the study's shade is refused without the shade");
+    check(!daylight_parse(&look, "sky,study-haze"), "the study's haze is refused without the haze");
     check(!daylight_parse(&look, "half-sun"), "a fault in the shade is refused without the shade");
     check(!daylight_parse(&look, "figures"), "the shade of figures is refused without the shade");
     check(daylight_parse(&look, "figures,shade") && strstr(daylight_defines(&look), "#define SHADE_FIGURES\n") != nullptr,

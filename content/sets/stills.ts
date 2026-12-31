@@ -79,6 +79,15 @@ export const farm: Place = { name: 'farm', feet_m: [3428, -1, 1427], target_m: [
 // The porch: the farm's loft house, from as far as it was timed from.
 export const porch: Place = { name: 'porch', feet_m: [3431.5, -1, 1430], target_m: [3431.75, 1.1, 1439.25] };
 
+// The same house from nearer, looking up at its roof, whose slates are red: no roof of today's is, and red is what a tone
+// that takes colour away shows on the most.
+export const redRoof: Place = {
+  name: 'red-roof',
+  feet_m: [3431.5, -1, 1431],
+  target_m: [3431.75, 3.6, 1439.25],
+  changes: { 'blocks.json': { 'mork.building-blocks:slate_slant': { colour: [178, 54, 38] } } },
+};
+
 // A friend's light from 11 m behind, the camera 1.5 m from the wall: the loft house of yard.ts's village, from its back.
 export const friend: Place = {
   name: 'friend',
@@ -102,6 +111,35 @@ export const street: Place = { name: 'street', feet_m: [-8561.5, -1.34, 1262], t
 export const cross: Place = { name: 'cross', feet_m: [-8553, -1.34, 1341], target_m: [-8572, 1.5, 1375] };
 export const lane: Place = { name: 'lane', feet_m: [-8589, -1, 1292], target_m: [-8589, 1, 1340] };
 
+// The street with forty zombies across it, 93 to 99 m off, where a view of 128 m is hazed the most it is before the fog.
+// They stand still, seeing and hearing nobody, and look at the player.
+const HORDE = { across: 20, apart: 2, nearest: 93 };
+const horde = Object.fromEntries(
+  Array.from({ length: 2 * HORDE.across }, (_, n) => {
+    const row = Math.floor(n / HORDE.across);
+    const x = 2 * -8561 + (n % HORDE.across - HORDE.across / 2) * HORDE.apart;
+    // No two of a row in line, so that it is a crowd and no parade.
+    const z = 2 * (1262 + HORDE.nearest) + 6 * row + ((5 * n) % 7);
+    return [`mork.light:horde_${n}`, added({ kind: `${ids.bestiary}:zombie_1`, x, z, heading_deg: 180 })];
+  }),
+);
+export const streetHorde: Place = {
+  ...street,
+  name: 'street-horde',
+  changes: {
+    'server.json': { capacity: { actors: 8 + 2 * HORDE.across }, world: { mobs: horde } },
+    'actors.json': {
+      kinds: {
+        [`${ids.bestiary}:zombie_1` as const]: {
+          sight: { range_m: 0.1 },
+          hearing: { range_scale: 0.01 },
+          wander: { pause_min_s: 590, pause_max_s: 600 },
+        },
+      },
+    },
+  },
+};
+
 // The pine stand of wood.ts, trunks near and far.
 export const wood: Place = { name: 'wood', feet_m: [-624.5, 11.6, 1577.5], target_m: [-624.25, 13.2, 1778] };
 
@@ -119,6 +157,9 @@ export const height: Place = { name: 'height', feet_m: [-244, 64, 2212], target_
 // night a flashlight falls on the rock round the mouth. `still-light` fails here, with no pixel too dark: the daylight
 // has edges on the ground at the tunnel's foot.
 export const mouth: Place = { name: 'mouth', feet_m: [-229, 31, 2125], target_m: [-214, 32, 2147] };
+
+// A cave: from the pit of glow-cave.content.ts, open to the sky, into the tunnel under the rock.
+export const cave: Place = { name: 'cave', feet_m: [-155.5, -18, 180], target_m: [-155.25, -17, 190.7], world: base };
 
 // The marks of damage side by side, at arm's length: a hut's wall for cracks, a pine and a boulder for wounds, and the
 // pine aimed at. The run gives the client the marks (`harness run still-marks`).
