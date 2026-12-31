@@ -47,11 +47,12 @@ crouch (only what must stay open for it); aiming while lying (harm); swimming; m
   DESIGN.md ends with where they meet.
 
 ## Next
-astra reviews step 1's diff, then the gate and the merge; nothing shipped can lie down by it. Beside it the planner works the owner's answer about walls into the design (`vehicles/prone/walls.md` on the shelf), for a step of its own before the body's. In step 3 also: the client plays its swing at a plant while lying, though the blow is denied.
+Step 1 is in its gate, then it merges; nothing shipped can lie down by it. Beside it the planner works the owner's answer about walls into the design (`vehicles/prone/walls.md` on the shelf), for a step of its own before the body's. For step 3: a blow sent just as a getting up ends may miss its own swing on the screen, as the gate goes by the pose last published (`Predictor::lies_by`, astra, low); the blow itself lands.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Step 1, the stance, is built on task/prone (0baea6714, 2026-12-31): 3,284 tests of core, capi and server on both views, 330 of the harness, the client's 48,630 checks. Each new test was seen to fail on a planted break. Not reviewed yet, not merged.
+- astra reviewed step 1 (`vehicles/prone/step-1-review-astra.md` on the shelf: four medium, two low), and all are mended in one round (4d9367843 to 50dca8ea4, 2026-12-31); its verification says it may merge (`step-1-verify-astra.md`). A change may last 128 ticks; a step is heard by its speed, lying or not; a pitch is compared on the short grid only where it came from a change's word.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
