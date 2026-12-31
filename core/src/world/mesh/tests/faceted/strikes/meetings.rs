@@ -709,14 +709,14 @@ fn told_found(verdict: &Verdict) -> String {
 
 const HEAD: &str = "group | start | draw | seed | m/s a tick before | side drawn, m | off by, mm | drift, mm | touch step | \
 contact step | closest, cm | deepest, cm | over 5 cm, steps | closing before, after | rise, J | above, J | \
-past what's allowed, cm | wall touched, step | still first, s | still at end | end m/s | bits | found";
+past the pushing sum, cm | steps told, 5 mm to 2 cm | gained in a second, mm: all, told | wall touched, step | still first, s | still at end | end m/s | bits | found";
 
 fn row(met: &Met) -> String {
     let v = &met.verdict;
     let still = v.still.zip(v.contact).map_or("never".to_owned(), |(s, c)| format!("{:.1}", (s - c) as f64 * STEP));
     format!(
         "{} | {} | {} | {:016x} | {:.2} {:.2} | {:.2} | {:.1} | {:.1} | {} | {} | {:.1} | {:.1} | {} | {:.2}, {:.2} | \
-         {:.0} | {:.0} | {:.2} | {} | {still} | {} | {:.2} {:.2} | {} | {}",
+         {:.0} | {:.0} | {:.2} | {} | {:.1}, {:.1} | {} | {still} | {} | {:.2} {:.2} | {} | {}",
         met.group.name(),
         met.start,
         met.draw,
@@ -736,6 +736,9 @@ fn row(met: &Met) -> String {
         v.rise,
         v.above,
         100.0 * v.past,
+        v.told_steps,
+        1000.0 * v.gained,
+        1000.0 * v.gained_told,
         v.wall_touched.map_or("-".to_owned(), |s| s.to_string()),
         if v.still_at_end { "yes" } else { "no" },
         v.end_speeds[0],
@@ -894,6 +897,42 @@ fn told(met: &[Result<Met, String>], double: bool) -> Vec<String> {
     broken
 }
 
+/// What is told and breaks nothing: the steps in which a car near something went 5 mm to 2 cm past its way, and what
+/// one car gained past its way within a second.
+fn told_past(by_group: &BTreeMap<String, Vec<&Met>>) {
+    println!("\ngroup | steps 5 mm to 2 cm | largest, mm, and where | most gained in a second, mm: all, told");
+    let (mut steps, mut most, mut gained, mut gained_told) = (0, 0.0_f64, 0.0_f64, 0.0_f64);
+    for (name, met) in by_group {
+        let count: usize = met.iter().map(|m| m.verdict.told_steps).sum();
+        let largest = met.iter().max_by(|a, b| a.verdict.told_most.total_cmp(&b.verdict.told_most)).expect("a meeting");
+        let of = |f: fn(&Verdict) -> f64| met.iter().map(|m| f(&m.verdict)).fold(0.0, f64::max);
+        let (all, within) = (of(|v| v.gained), of(|v| v.gained_told));
+        let at = if count == 0 {
+            "-".to_owned()
+        } else {
+            format!(
+                "{:.1}: MEET_ONLY='{}' MEET_START={} seed {:016x}, step {}",
+                1000.0 * largest.verdict.told_most,
+                largest.group.key(),
+                largest.start,
+                largest.seed,
+                largest.verdict.told_at
+            )
+        };
+        println!("{name} | {count} | {at} | {:.1}, {:.1}", 1000.0 * all, 1000.0 * within);
+        steps += count;
+        most = most.max(largest.verdict.told_most);
+        (gained, gained_told) = (gained.max(all), gained_told.max(within));
+    }
+    println!(
+        "over all: {steps} steps 5 mm to 2 cm, the largest {:.1} mm; the most one car gained in a second {:.1} mm, in \
+         told steps {:.1} mm",
+        1000.0 * most,
+        1000.0 * gained,
+        1000.0 * gained_told
+    );
+}
+
 /// The groups' table. Returns each group's count of the passing depths, and the count of the 80 together.
 fn summary(met: &[Result<Met, String>]) -> (BTreeMap<String, usize>, usize) {
     let mut by_group: BTreeMap<String, Vec<&Met>> = BTreeMap::new();
@@ -943,6 +982,7 @@ fn summary(met: &[Result<Met, String>]) -> (BTreeMap<String, usize>, usize) {
             deep += counted;
         }
     }
+    told_past(&by_group);
     let draws: u32 = met.iter().flatten().map(|m| m.draw + 1).sum();
     let without = met.iter().filter(|m| m.is_err()).count();
     let invalid = met.iter().flatten().filter(|m| m.verdict.invalid.is_some()).count();

@@ -4,6 +4,8 @@
 //!
 //! The rules are those of the gate's part 1. A step's number is the number of steps run when the state was read.
 
+use std::collections::VecDeque;
+
 use super::geom::{self, Quat, V, add, cross, dot, mul, norm, sub, unit};
 use super::jolt_loads::{CAR_HALF, CAR_MASS, MOUNT, RAY, SPRING_HZ, WALL};
 use super::judge::{Held, Judge};
@@ -23,8 +25,18 @@ pub(super) const MET: f64 = 0.05;
 const SAMPLE: f64 = 0.05;
 const GRAVITY: f64 = 9.81;
 
-/// What a car may move past its speed where its hull is in nothing, m.
+/// What a car may move past its speed, beside the pushing apart, where its hull is near nothing, m.
 const OVER: f64 = 0.005;
+/// The distance at which the engine takes things for touching, m: Jolt's `mSpeculativeContactDistance`, 0.02 by
+/// default, which the shim leaves alone. A hull this near to ground, wall or car, before a step or after it, is near
+/// something.
+const TOUCHING: f64 = 0.02;
+/// What a car may move past its speed, beside the pushing apart, where its hull is near something, m: that same
+/// distance. The engine pushes by the contacts it found at a step's start, which a rolling car may have left by its
+/// end, and it moves a swept car by a speed that can't be read afterwards. A step past `OVER` and within this is told.
+const OVER_NEAR: f64 = TOUCHING;
+/// The steps of a second, over which what a car gains past its way is summed.
+const SECOND: usize = 90;
 /// Jolt's pushing apart, worked out from its source (5.7.0, `ContactConstraintManager::sSolvePositionConstraint`,
 /// `AxisConstraintPart::SolvePositionConstraint`, `PhysicsSettings`) and the settings of these runs, before any figure:
 ///
@@ -193,6 +205,19 @@ impl<'a> Under<'a> {
         !clear && places.iter().any(|&p| solid(&mut self.hulls[c], self.site, hull.world(p)))
     }
 
+    /// Whether the hull, its radius round it, is within `TOUCHING` of the ground or of a wall.
+    fn near(&self, hull: &Hull, places: &[V]) -> bool {
+        let wall = self.site.wall();
+        hull.corners().into_iter().chain(places.iter().map(|&p| hull.world(p))).any(|p| {
+            let over = (p[1] - self.site.height(p[0], p[2])) * self.site.normal_of_ground(p)[1];
+            over - ROUND <= TOUCHING
+                || wall.is_some_and(|(axis, face)| {
+                    let beside = (face - p[axis]).max(p[axis] - face - 0.5).max(0.0);
+                    beside.hypot((p[1] - WALL_TOP).max(0.0)) - ROUND <= TOUCHING
+                })
+        })
+    }
+
     /// How deep a hull that is in the solid is in it, m: `ROUND` at least.
     fn depth(&self, hull: &Hull) -> f64 {
         let [ground, wall] = self.depths(hull);
@@ -352,8 +377,16 @@ pub(super) struct Verdict {
     /// The largest rise from one step to the next, J, and the most the energy stood above where it was before, J.
     pub(super) rise: f64,
     pub(super) above: f64,
-    /// The furthest a middle went past what its speed and the pushing apart allow, m.
+    /// The furthest a middle went past its speed and the pushing apart, m, what is allowed beside them not taken off.
     pub(super) past: f64,
+    /// The steps in which a car near something went past them by more than `OVER` and no more than `OVER_NEAR`, the
+    /// largest such in m, and its step.
+    pub(super) told_steps: usize,
+    pub(super) told_most: f64,
+    pub(super) told_at: usize,
+    /// The most that one car went past them within any second, m: all steps, and the told ones alone.
+    pub(super) gained: f64,
+    pub(super) gained_told: f64,
     /// The step from which both were still for a second, the first time, and whether they are at the end.
     pub(super) still: Option<usize>,
     pub(super) still_at_end: bool,
@@ -391,6 +424,8 @@ pub(super) struct Referee<'a> {
     last_way: V,
     episode: Option<Episode>,
     over: usize,
+    /// What each car went past its way in each of the last second's steps: all of it, and where it was told.
+    lately: [VecDeque<[f64; 2]>; 2],
     still_from: Option<usize>,
     out: Verdict,
 }
@@ -408,6 +443,7 @@ impl<'a> Referee<'a> {
             last_way: [1.0, 0.0, 0.0],
             episode: None,
             over: 0,
+            lately: Default::default(),
             still_from: None,
             out: Verdict { closest: f64::MAX, ..Verdict::default() },
         }
@@ -473,6 +509,7 @@ impl<'a> Referee<'a> {
     /// How far each middle ended from the way its speed would take it, a way the engine's sweep may shorten, past what
     /// the pushing apart can add; with the speed after the step or before it, whichever fits better.
     fn jumped(&mut self, i: usize, was: &[Car; 2], now: &[Car; 2]) {
+        let mut told = None::<f64>;
         for c in 0..2 {
             let other = 1 - c;
             let went = sub(now[c].at, was[c].at);
@@ -483,11 +520,13 @@ impl<'a> Referee<'a> {
                 let off = norm(sub(went, mul(reach, share)));
                 // What the step's mending sees: the hulls where the speeds alone have taken them. Those are the speeds
                 // after the step, or where the sweep has changed them since, nearer those before it, so the other
-                // car is asked at both, and the hulls as they were besides.
+                // car is asked at both, where it ended, which is short of both where the sweep held it back, and the
+                // hulls as they were besides.
                 let mine = Hull::of(add(was[c].at, reach), now[c].turn);
                 let car = [was[other].velocity, now[other].velocity]
                     .map(|v| -between(&mine, &Hull::of(add(was[other].at, mul(v, STEP)), now[other].turn)).0)
                     .into_iter()
+                    .chain([-between(&mine, &now[other].hull()).0])
                     .fold(-between(&was[c].hull(), &was[other].hull()).0, f64::max);
                 let [ground, wall] = self.under.depths(&mine);
                 let [ground_was, wall_was] = self.under.depths(&was[c].hull());
@@ -495,10 +534,41 @@ impl<'a> Referee<'a> {
             });
             let past = past[0].min(past[1]);
             self.out.past = self.out.past.max(past);
+            let mut within = 0.0;
             if past > OVER {
-                self.find(Rule::Jumped, i, past);
+                if past <= OVER_NEAR && self.near_something(c, was, now) {
+                    within = past;
+                    told = Some(told.map_or(past, |most: f64| most.max(past)));
+                } else {
+                    self.find(Rule::Jumped, i, past);
+                }
+            }
+            self.gain(c, [past.max(0.0), within]);
+        }
+        if let Some(most) = told {
+            self.out.told_steps += 1;
+            if most > self.out.told_most {
+                (self.out.told_most, self.out.told_at) = (most, i);
             }
         }
+    }
+
+    /// Whether car `c`'s hull is within `TOUCHING` of the other, of the ground or of a wall, before the step or after.
+    fn near_something(&self, c: usize, was: &[Car; 2], now: &[Car; 2]) -> bool {
+        [was, now].into_iter().any(|cars| {
+            between(&cars[0].hull(), &cars[1].hull()).0 <= TOUCHING || self.under.near(&cars[c].hull(), &self.places)
+        })
+    }
+
+    fn gain(&mut self, c: usize, step: [f64; 2]) {
+        let lately = &mut self.lately[c];
+        lately.push_back(step);
+        if lately.len() > SECOND {
+            lately.pop_front();
+        }
+        let sum = |k: usize| lately.iter().map(|s| s[k]).sum::<f64>();
+        self.out.gained = self.out.gained.max(sum(0));
+        self.out.gained_told = self.out.gained_told.max(sum(1));
     }
 
     /// The rules of the way from one step to the next.

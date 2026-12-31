@@ -42,6 +42,8 @@ struct Plant {
     tweak: Box<dyn Fn(usize, &mut [Car; 2])>,
     /// What must be found, and nothing else.
     finds: &'static [Rule],
+    /// The steps that must be told as 5 mm to 2 cm past the way.
+    told: usize,
 }
 
 /// Two cars `x` m from the middle, closing at `speed` each, and stopped `gap` m apart in step `MEET`.
@@ -111,7 +113,8 @@ fn none() -> Box<dyn Fn(usize, &mut [Car; 2])> {
 }
 
 fn plants() -> Vec<Plant> {
-    let plant = |name, keys, finds| Plant { name, land: Terrain::Level, keys, meet: MEET, tweak: none(), finds };
+    let plant =
+        |name, keys, finds| Plant { name, land: Terrain::Level, keys, meet: MEET, tweak: none(), finds, told: 0 };
     // 9 cm to the side in each of ten steps, told without any speed.
     let mut creeps = plant(
         "9 cm a step sideways without speed",
@@ -123,8 +126,30 @@ fn plants() -> Vec<Plant> {
             cars[0].velocity = [0.0; 3];
         }
     });
+    // A step to the side that the speed knows nothing of, taken where both are at rest: with the cars 29 cm over the
+    // ground and far apart, or with their hulls 1 cm over it.
+    let stepped = |name, height: f64, by: f64, finds, told| {
+        let mut keys = bounce();
+        for key in keys.iter_mut().flatten() {
+            key.1[1] = height;
+        }
+        let rest = keys[0].last().expect("a key").1;
+        keys[0].extend([(199, rest), (200, add(rest, [0.0, 0.0, by]))]);
+        let mut stepped = plant(name, keys, finds);
+        stepped.tweak = Box::new(|i, cars| {
+            if i == 200 {
+                cars[0].velocity = [0.0; 3];
+            }
+        });
+        stepped.told = told;
+        stepped
+    };
+    let on_ground = 4.0 + 0.6 + 0.01;
     let mut out = vec![
         creeps,
+        stepped("1.5 cm in a step near nothing", RIDE, 0.015, &[Rule::Jumped], 0),
+        stepped("2.5 cm in a step on the ground", on_ground, 0.025, &[Rule::Jumped], 0),
+        stepped("told: 1.5 cm in a step on the ground", on_ground, 0.015, &[], 1),
         plant("clean: stop at 1 cm", stop(10.0, 0.01), &[]),
         plant("clean: there and back", bounce(), &[]),
         plant("missed: stop at 6 cm", stop(10.0, 0.06), &[Rule::Missed]),
@@ -274,7 +299,7 @@ fn every_rule() {
     for narrow in [false, true] {
         let precision = if narrow { "f32" } else { "f64" };
         println!(
-            "\n== {precision}\nplant | contact step | closest, cm | found (first step, worst step, value) | must find"
+            "\n== {precision}\nplant | contact step | closest, cm | found (first step, worst step, value) | must find | steps told, largest mm"
         );
         for plant in plants() {
             let verdict = judged(ground(plant.land), &plant, narrow, 4);
@@ -287,15 +312,17 @@ fn every_rule() {
                 .collect();
             let expected: Vec<&str> = must.iter().map(|r| r.name()).collect();
             println!(
-                "{} | {} | {:.1} | {}{} | {}",
+                "{} | {} | {:.1} | {}{} | {} | {}, {:.1}",
                 plant.name,
                 verdict.contact.map_or("none".to_owned(), |c| c.to_string()),
                 100.0 * verdict.closest,
                 if told.is_empty() { "nothing".to_owned() } else { told.join("; ") },
                 verdict.invalid.as_ref().map_or_else(String::new, |why| format!(" INVALID: {why}")),
                 if expected.is_empty() { "nothing".to_owned() } else { expected.join(", ") },
+                verdict.told_steps,
+                1000.0 * verdict.told_most,
             );
-            if found != must || verdict.invalid.is_some() {
+            if found != must || verdict.invalid.is_some() || verdict.told_steps != plant.told {
                 wrong.push(format!("{precision} {}", plant.name));
             }
             shown.extend(found);
