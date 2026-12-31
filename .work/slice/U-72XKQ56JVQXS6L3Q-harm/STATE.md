@@ -49,14 +49,15 @@ engine's lead read DESIGN.md on 2026-12-28 and holds nothing against step 1. The
 the looks stay open until step 6 measures them, and they see the diffs of steps 2, 3 and 6 before a merge.
 - DESIGN.md had one review, one fix round and one check, which left ten points open, four of them high. All ten were
   changed after it. The engine's lead settled one, the lost warning, and wants a measurement for a grip that breaks off a
-  jump. *Nobody has checked the other eight changes:* the account of one who died, a late act's picture, demands when
-  either goes down, how many answers wait, blows between one with and one without a body, a mob's count, the two floors'
-  tests, lines in a tick. Whoever briefs a step has its share of them checked first.
+  jump. The other eight were checked on 2026-12-31, see below.
 - On 2026-12-30 the owner's last two answers were worked in: "Somebody who leaves" is one case instead of three, and the
   front of the actors' table with its joins that wait moved here from slice/away, into step 1. Both were
   reviewed that day: 13 points for the two slices, one fix round, one check. The check left six small ones, and the
-  engine's lead one more, that ground and slot are waited for side by side. Nobody has checked those
-  seven, nor what lying by choice brought on 2026-12-31 (slice/prone), nor "How a fallen body lies", which came from there that day.
+  engine's lead one more, that ground and slot are waited for side by side. Those seven were checked on 2026-12-31.
+- On 2026-12-31 lying by choice and "How a fallen body lies" came in from slice/prone. A third review looked at them and
+  at the fifteen changes: 14 points, six of them high. The six about the rest of the page are worked in. The eight about
+  the fallen body are with the engine's lead, and that section isn't to be built from before they are settled. One check
+  of all of it follows then.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
