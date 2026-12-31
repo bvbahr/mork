@@ -285,6 +285,33 @@ pub(super) fn goes_through(run: &Run, double: bool, options: Options) -> String 
     "END stopped".to_owned()
 }
 
+/// How far off its line a strike is, in metres, when it first has gone each of `marks` along it, and the most it has
+/// been off at any step up to then.
+pub(super) fn off_line(run: &Run, double: bool, options: Options, marks: [f64; 3]) -> [Option<[f64; 2]>; 3] {
+    let mut sim = build(run, double, options, &run.scene.chunks, true);
+    for _ in 0..run.settle * options.substeps {
+        sim.step();
+    }
+    sim.launch(mul(run.way, run.speed), run.spin);
+    let way = unit(run.way);
+    let from = sim.state();
+    let mut out = [None; 3];
+    let mut most = 0.0_f64;
+    for _ in 0..5 * 30 * options.substeps {
+        sim.step();
+        let gone = sub(sim.state().at, from.at);
+        let along = dot(gone, way);
+        let now = norm(sub(gone, mul(way, along)));
+        most = most.max(now);
+        for (mark, off) in marks.iter().zip(&mut out) {
+            if off.is_none() && along >= *mark {
+                *off = Some([now, most]);
+            }
+        }
+    }
+    out
+}
+
 /// A strike's way whatever the rules say of it: each step's pose, speed and depth, for `ticks`.
 pub(super) fn all_the_way(run: &Run, double: bool, options: Options, ticks: u32) -> Vec<String> {
     let mut sim = build(run, double, options, &run.scene.chunks, true);

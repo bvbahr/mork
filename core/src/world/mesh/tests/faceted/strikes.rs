@@ -776,3 +776,39 @@ fn flat() {
         }
     }
 }
+
+/// The loose wheel of case 4 at 10 m/s over flat ground, from 16 places within a step's way: how far off its line it is
+/// after 5, 10 and 20 m, the median and the worst. Figures only.
+#[test]
+#[ignore = "a throwaway probe, run by name"]
+fn drift() {
+    let options = options();
+    let marks = [5.0, 10.0, 20.0];
+    for run in every_run() {
+        if !(run.case == "4" && run.kind.name() == "wheel" && run.speed > 9.5 && run.speed < 10.5) {
+            continue;
+        }
+        for double in [false, true] {
+            let found = over_threads(16, |place| {
+                let run = moved_by(&run, options, place as f64 / 16.0);
+                run::off_line(&run, double, options, marks)
+            });
+            for (k, mark) in marks.iter().enumerate() {
+                let mut off: Vec<f64> = found.iter().filter_map(|f| f[k].map(|f| f[0])).collect();
+                let most = found.iter().filter_map(|f| f[k].map(|f| f[1])).fold(0.0, f64::max);
+                off.sort_by(f64::total_cmp);
+                if off.is_empty() {
+                    println!("O | {} | after {mark} m | no place got there", run.name(double));
+                    continue;
+                }
+                let median = f64::midpoint(off[(off.len() - 1) / 2], off[off.len() / 2]);
+                println!(
+                    "O | {} | after {mark} m | {} places | median {median:.4} m, worst {:.4} m | on the way there at most {most:.4} m",
+                    run.name(double),
+                    off.len(),
+                    off[off.len() - 1]
+                );
+            }
+        }
+    }
+}

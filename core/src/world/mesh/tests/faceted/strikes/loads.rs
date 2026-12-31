@@ -9,6 +9,7 @@
 //! `STRIKES_PRECISION=f32` or `f64` runs one.
 
 use mork_test_support::{thread_allocated_bytes, thread_live_bytes};
+use std::fmt::Write as _;
 
 use super::geom::{V, add, mul, sub};
 use super::judge::{Held, Judge};
@@ -727,6 +728,73 @@ impl Run<'_> {
                 continue;
             }
             let half = if id < CARS { [2.2, 0.6, 0.9] } else { [0.25; 3] };
+            // `STRIKES_TRACE` names a body and `STRIKES_TICKS` ticks as `from..to`: what it lies in, told tick by tick.
+            // With either set, every body tick over 15 cm is told too. Neither touches the run.
+            let traced = std::env::var("STRIKES_TRACE").ok().map(|s| s.parse::<usize>().expect("a body"));
+            if traced.is_some() {
+                let (judge, corner_at) = (&mut self.judge, self.patch.corner);
+                let corner = |n: usize, by: f64| {
+                    (0..3).fold(at, |p, k| {
+                        let sign = if n >> k & 1 == 1 { 1.0 } else { -1.0 };
+                        add(p, mul(body.axes[k], sign * (half[k] - by)))
+                    })
+                };
+                let mut corner_in = |by: f64| (0..8).any(|n| judge.solid(add(corner(n, by), corner_at)));
+                // How far the body must be drawn in for its corners to be clear.
+                let (mut low, mut high) = (0.0, if corner_in(0.0) { half[1] } else { 0.0 });
+                if high > 0.0 {
+                    for _ in 0..12 {
+                        let mid = f64::midpoint(low, high);
+                        if corner_in(mid) { low = mid } else { high = mid }
+                    }
+                }
+                if corner_in(0.15) {
+                    println!("deep | tick {t} | body {id} | {:.1} cm", high * 100.0);
+                }
+                let span = std::env::var("STRIKES_TICKS").expect("ticks");
+                let (from, to) = span.split_once("..").expect("from..to");
+                let span = from.parse::<usize>().expect("a tick")..to.parse::<usize>().expect("a tick");
+                if traced == Some(id) && span.contains(&t) {
+                    let mut inside = String::new();
+                    for n in 0..8 {
+                        let p = corner(n, 0.0);
+                        if self.judge.solid(add(p, self.patch.corner)) {
+                            let _ = write!(inside, " c{n} ({:.2}, {:.2}, {:.2})", p[0], p[1], p[2]);
+                        }
+                    }
+                    println!(
+                        "at | tick {t} | ({:.3}, {:.3}, {:.3}) v {speed:.3} | deep {:.1} cm | up of its axes ({:.2}, {:.2}, {:.2}) | corners in:{inside}",
+                        at[0],
+                        at[1],
+                        at[2],
+                        high * 100.0,
+                        body.axes[0][1],
+                        body.axes[1][1],
+                        body.axes[2][1]
+                    );
+                    // The bodies about it, by the distance of their middles.
+                    let near: Vec<String> = (0..BODIES)
+                        .filter(|&other| other != id)
+                        .filter_map(|other| {
+                            let o = self.world.body(other);
+                            let d = sub(o.at, at);
+                            let far = super::geom::dot(d, d).sqrt();
+                            let reach = if other < CARS { 2.6 } else { 0.9 };
+                            let v = super::geom::dot(o.velocity, o.velocity).sqrt();
+                            let nose = o.axes[0];
+                            let ahead = if other < CARS {
+                                format!(", nose toward ({:.2}, {:.2}, {:.2})", nose[0], nose[1], nose[2])
+                            } else {
+                                String::new()
+                            };
+                            (far < reach).then(|| {
+                                format!("{other} at ({:.2}, {:.2}, {:.2}) from it, v {v:.2}{ahead}", d[0], d[1], d[2])
+                            })
+                        })
+                        .collect();
+                    println!("near | tick {t} | {}", near.join("; "));
+                }
+            }
             // Whether a corner, drawn in by `by` along each side, is in the solid.
             let (judge, corner_at) = (&mut self.judge, self.patch.corner);
             let mut corner_in = |by: f64| {
