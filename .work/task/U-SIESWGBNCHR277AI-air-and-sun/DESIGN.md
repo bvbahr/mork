@@ -62,9 +62,9 @@ The dark strip beside walls is mended: natural ground takes a soft light that is
 ## Sun, moon and sky
 **Heights,** straight lines between: −10° at 5:00, 15° at 7:00, 50° at 12:30, 15° at 18:00, −10° at 20:30, −50° at midnight. The bearing is the study's 162° at 12:30 (x its cosine, z its sine) and moves 15° an hour. The moon stands opposite. Each grows from nothing at the horizon to its whole at 5° up, so there is one at a time and no jump. The sun sets at 19:30.
 
-Looks go in straight lines too: high sun from 35° up, low sun at 10°, night from −5° down.
+Looks go in straight lines too: high sun from 35° up, low sun at 10°, night from −5° down. The sky's own colours, its glow and its clouds go over more slowly: the day's from 10° up, the night's from −10°, at 20:30 and 5:00. Content's light lasts on the ground until then, and a sky that went with the shade stood dark over lit ground at eight.
 
-**The sky** is one triangle drawn after the terrain, so only pixels that show sky pay. Today it is the clear colour (`window_main.c:887`). A low colour goes smoothly into an upper one from the horizon to seven tenths of the way up. A glow is added toward the sun by the square of the turn, and fades with height. Clouds have two of the study's three layers, stars cost nothing by day.
+**The sky** is one triangle drawn after the terrain, so only pixels that show sky pay. Today it is the clear colour (`window_main.c:887`). A low colour goes smoothly into an upper one from the horizon to seven tenths of the way up. A glow is added toward the sun by the square of the turn, and fades with height. Clouds have two of the study's three layers and stand still. Stars come out between −5° and −10°, a cloud dims the ones behind it, and by day they cost nothing. Neither sun nor moon has a disc: the owner's page says so. The gradient shows faint bands, one step of 255 apart; step 7 tries whether a dither in the window's draw takes them away.
 
 **Haze** takes the horizon's colour in the direction of the look, as bright as the place's own sky light, before the hour. A place no light reaches is black, and a lit place without sky light fades to black. Elsewhere the haze becomes, over the fog's last stretch, the colour of the sky right behind it, gradient and glow included, but without clouds.
 
@@ -93,6 +93,7 @@ Linear light, red, green, blue. F is never written rounded. The study's sky ligh
 | Sky by day: low, upper, glow | b2aa9a, 6d8598, e8c896 | 9fa7ad, 858f98, c4cacd |
 | Glow, high and low sun | .75, .90 | .35, .50 |
 | Clouds: light, dark, amount, lower limit | e6d2ae, 8b9092, .60, .12 | b4bbc0, 79838c, .80, .10 |
+| Clouds at night, light and dark alike | 151a22 | 161c23 |
 | Upper sky light and moon, night | .65 and .35 | .75 and .25 |
 | Air: from, thickness, power | 6 m, 240 m, 1.25 | 4 m, 160 m, 1.15 |
 | Saturation, tint | .80, fffaf2 | .72, f4faff |
