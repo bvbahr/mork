@@ -375,3 +375,41 @@ fn a_crawl_steps_up_a_voxel_and_is_stopped_where_it_could_not_stand() {
         assert!(metres(&state)[2] > 4.5, "{ground}: having crawled up to it: {state:?}");
     }
 }
+
+/// The sweeps each tick of an upright script makes: up a ledge, over a wall, off a drop, idle, and into a wall too high.
+fn upright_sweeps(habitus: &MorkHabitus) -> Vec<u32> {
+    let mut ground = WorldWithLadders::new(under(|_, _| 8.0));
+    // Across the way along +z: a ledge of a voxel, a wall of two to jump, and one past the reach of a jump.
+    for (low, high) in [([0, 8, 8], [24, 9, 14]), ([0, 8, 18], [24, 10, 19]), ([0, 8, 28], [24, 16, 29])] {
+        ground.set_cubes(low, high, Some(Mark::Whole));
+    }
+    let mut cells = Cells::new(LIMIT);
+    let reach = Reach::of(habitus, HZ, LIMIT);
+    let mut state = ActorState { position: position([6.0, 4.0 + SKIN, 2.0]), grounded: true, ..ActorState::default() };
+    let mut sweeps = Vec::new();
+    for tick in 0..150 {
+        let forward = if (90..100).contains(&tick) { 0 } else { 127 };
+        let jump = (40..70).contains(&tick) || tick > 120;
+        let input = MoveInput { forward, jump, ..MoveInput::neutral() };
+        state = step_actor(&mut cells, &reach, &state, input, &ground).state;
+        sweeps.push(cells.sweeps());
+    }
+    sweeps
+}
+
+/// The counts of that script as they were before there was a stance: an upright body's step makes no sweep more, also
+/// one whose kind can lie down.
+#[test]
+fn a_step_of_the_upright_makes_the_sweeps_it_made_before() {
+    #[rustfmt::skip]
+    const BEFORE: [u32; 150] = [
+        2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 7, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+        2, 2, 2, 6, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2,
+        2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3,
+        1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+        3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
+    ];
+    for habitus in [player(), crawler()] {
+        assert_eq!(upright_sweeps(&habitus), BEFORE);
+    }
+}

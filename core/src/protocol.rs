@@ -3402,7 +3402,7 @@ mod tests {
     #[test]
     fn an_actor_s_mode_is_told_beside_its_grounding_and_incarnation() {
         for mode in MorkMovementMode::all() {
-            for (grounded, incarnation) in [(false, 0), (true, INCARNATIONS - 1), (true, 5)] {
+            for (grounded, incarnation) in (0..INCARNATIONS).flat_map(|n| [(false, n), (true, n)]) {
                 let mut one = actor(0);
                 one.state.mode = mode;
                 one.state.grounded = grounded;
@@ -3437,7 +3437,6 @@ mod tests {
         let heard =
             |bytes: &[u8]| actors_in(bytes).map(|(_, records)| records.actors().next().expect("an actor").state);
         let longest = u8::try_from(MAX_CHANGE_TICKS_LEFT).expect("127");
-        let still = [MorkMovementMode::Walk, MorkMovementMode::Fly, MorkMovementMode::Prone];
         for mode in [MorkMovementMode::LyingDown, MorkMovementMode::GettingUp] {
             for ticks in 1..=longest {
                 for short in -255..=255 {
@@ -3463,7 +3462,7 @@ mod tests {
                 assert_eq!(heard(&bytes), None, "{what}");
             }
         }
-        for mode in still {
+        for mode in MorkMovementMode::all().into_iter().filter(|mode| !mode.changes()) {
             for pitch in -MAX_PITCH..=MAX_PITCH {
                 let state = heard(&frame(mode, 0, pitch)).expect("no change");
                 assert_eq!((state.pitch, state.changing), (pitch, 0), "{mode:?}");
