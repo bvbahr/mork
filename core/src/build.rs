@@ -9,7 +9,7 @@ use crate::actors::position::MorkPosition;
 use crate::content::MorkHabitus;
 use crate::movement::facets::Mark;
 use crate::movement::facets::ray::{self, CombinedCast, HitKind};
-use crate::movement::{ActorState, facets};
+use crate::movement::{ActorState, facets, resting_eye_height};
 use crate::world::block::{AIR, Facing, MORK_SHAPE_PANEL, MORK_SHAPE_SLANT, MorkBlockId, MorkBlockTable};
 use crate::world::coords::{CHUNK_EDGE_METRES, ChunkPos, ColumnPos, EDGE, VOXEL_METRES, VoxelPos, local_xyz};
 use crate::world::ground::{self, SLIVER_SIDES, SliverOwner};
@@ -132,11 +132,14 @@ pub enum Denied {
     /// The look the build was aimed along does not meet the block to break, or the face of the one
     /// a placed block would rest against, before anything else.
     Unseen,
+    /// The actor's stance does not allow it: a build while lying down or getting up, when the eyes move, and a strike
+    /// while lying too, as nobody would see the blow coming.
+    Stance,
 }
 
 impl Denied {
     /// Every reason, a function and not a constant so that it names its count where it is used.
-    pub const fn all() -> [Self; 8] {
+    pub const fn all() -> [Self; 9] {
         [
             Self::Unplaceable,
             Self::OutOfReach,
@@ -146,6 +149,7 @@ impl Denied {
             Self::Occupied,
             Self::Floating,
             Self::Unseen,
+            Self::Stance,
         ]
     }
 
@@ -160,10 +164,19 @@ fn to_centre(feet: &MorkPosition, at: VoxelPos) -> [f32; 3] {
     feet.to(&MorkPosition::of_voxel_centre([at.x, at.y, at.z]))
 }
 
+/// Whether the stance of `actor` refuses `build`, the first thing asked of one.
+#[must_use]
+pub fn stance_refuses(actor: &ActorState, build: Build) -> bool {
+    match build {
+        Build::Break { .. } | Build::Place { .. } => actor.mode.changes(),
+        Build::StrikePlant { .. } => actor.mode.lies(),
+    }
+}
+
 /// Whether the nearest point of the voxel is within the reach of the eyes of an actor of `habitus`.
 pub fn reaches(habitus: &MorkHabitus, actor: &ActorState, at: VoxelPos) -> bool {
     let [x, y, z] = to_centre(&actor.position, at);
-    let gap = [x, y - habitus.eye_height, z].map(|centre| (centre.abs() - HALF_VOXEL).max(0.0));
+    let gap = [x, y - resting_eye_height(habitus, actor), z].map(|centre| (centre.abs() - HALF_VOXEL).max(0.0));
     gap.iter().map(|gap| gap * gap).sum::<f32>() <= habitus.reach * habitus.reach
 }
 
@@ -181,10 +194,10 @@ pub fn stands_within(habitus: &MorkHabitus, feet: &MorkPosition, at: VoxelPos, m
     x.abs() < across && z.abs() < across && y + HALF_VOXEL + margin > 0.0 && y - HALF_VOXEL - margin < habitus.height
 }
 
-/// Where the eyes of an actor of `habitus` whose feet are at `feet` are; `None` past the world's last
-/// chunk.
-pub fn eyes(habitus: &MorkHabitus, feet: &MorkPosition) -> Option<MorkPosition> {
-    feet.moved([0.0, habitus.eye_height, 0.0])
+/// Where eyes `eye_height` above the feet at `feet` are; `None` past the world's last chunk. The height is of
+/// whoever looks, as it stands (`movement::eye_height`).
+pub fn eyes(feet: &MorkPosition, eye_height: f32) -> Option<MorkPosition> {
+    feet.moved([0.0, eye_height, 0.0])
 }
 
 /// What an actor of `habitus` whose feet are at `feet` aims at, looking along `look` from its eyes as
@@ -195,10 +208,11 @@ pub fn aim_from(
     habitus: &MorkHabitus,
     table: &MorkBlockTable,
     feet: &MorkPosition,
+    eye_height: f32,
     look: Look,
     block: impl Fn(VoxelPos) -> Option<MorkBlockId>,
 ) -> Option<Aim> {
-    let aimed = aim(&eyes(habitus, feet)?, look, habitus.reach, table, block)?;
+    let aimed = aim(&eyes(feet, eye_height)?, look, habitus.reach, table, block)?;
     Some(Aim { before: aimed.before.filter(|&at| !stands_in(habitus, feet, at)), ..aimed })
 }
 
@@ -252,6 +266,9 @@ pub fn judge<'a>(
     block: impl Fn(VoxelPos) -> Option<MorkBlockId>,
     mut actors: impl Iterator<Item = (&'a MorkHabitus, &'a ActorState)>,
 ) -> Result<MorkBlockId, Denied> {
+    if stance_refuses(actor, build) {
+        return Err(Denied::Stance);
+    }
     if matches!(build, Build::StrikePlant { .. }) {
         return Err(Denied::Empty);
     }
@@ -265,7 +282,8 @@ pub fn judge<'a>(
     }
     let is_solid = |id| table.solid(id);
     let current = block(at).ok_or_else(|| unless_too_far(Denied::NotHeld))?;
-    let aimed = || aim_from(habitus, table, &actor.position, build.look(), &block);
+    let eye_height = resting_eye_height(habitus, actor);
+    let aimed = || aim_from(habitus, table, &actor.position, eye_height, build.look(), &block);
     match build {
         Build::Break { .. } if !is_solid(current) => Err(Denied::Empty),
         Build::Break { .. } if aimed().is_some_and(|aim| aim.hit == at) => Ok(AIR),
@@ -668,11 +686,12 @@ pub fn aim_faceted(
     habitus: &MorkHabitus,
     table: &MorkBlockTable,
     feet: &MorkPosition,
+    eye_height: f32,
     look: Look,
     ground: &impl facets::Ground,
     voxel: impl Fn(VoxelPos) -> Option<Voxel>,
 ) -> Option<Aim> {
-    let eye = eyes(habitus, feet)?;
+    let eye = eyes(feet, eye_height)?;
     let hit = match ray::cast_with_plants(&eye, look.parts(), habitus.reach, ground, |at| {
         voxel(at).map(|v| ground::voxel_mark(v, table))
     }) {
@@ -805,6 +824,9 @@ pub fn plan_faceted<'a>(
     voxel: impl Fn(VoxelPos) -> Option<Voxel>,
     actors: impl Iterator<Item = (&'a MorkHabitus, &'a ActorState)>,
 ) -> Result<EditPlan, Denied> {
+    if stance_refuses(actor, build) {
+        return Err(Denied::Stance);
+    }
     if matches!(build, Build::StrikePlant { .. }) {
         return Err(Denied::Unseen);
     }
@@ -825,7 +847,7 @@ pub fn plan_faceted<'a>(
     };
 
     let cast = || {
-        let Some(eye) = eyes(habitus, &actor.position) else {
+        let Some(eye) = eyes(&actor.position, resting_eye_height(habitus, actor)) else {
             return CombinedCast::Miss;
         };
         ray::cast_with_plants(&eye, build.look().parts(), habitus.reach, ground, |p| {
@@ -916,10 +938,13 @@ pub fn judge_strike_plant(
     ground: &impl facets::Ground,
     voxel: impl Fn(VoxelPos) -> Option<Voxel>,
 ) -> Result<Plant, Denied> {
+    if stance_refuses(actor, Build::StrikePlant { plant, look }) {
+        return Err(Denied::Stance);
+    }
     let Some(rules) = ground.plant_rules() else {
         return Err(Denied::Empty);
     };
-    let Some(eye) = eyes(habitus, &actor.position) else {
+    let Some(eye) = eyes(&actor.position, resting_eye_height(habitus, actor)) else {
         return Err(Denied::OutOfReach);
     };
     if !reaches_plant_column(habitus, &eye, plant.column, rules) {
@@ -1132,7 +1157,7 @@ mod tests {
     /// The look from the eyes of the actor standing at the origin toward the point `towards` of the
     /// way from the middle of the voxel `from` to the middle of `to`.
     fn toward(from: [i32; 3], to: [i32; 3], towards: f32) -> Look {
-        let eye = eyes(&habitus(), &standing_at([0, 0, 0]).position).expect("in the world");
+        let eye = eyes(&standing_at([0, 0, 0]).position, habitus().eye_height).expect("in the world");
         let (from, to) = (MorkPosition::of_voxel_centre(from), MorkPosition::of_voxel_centre(to));
         let point = from.moved(from.to(&to).map(|part| part * towards)).expect("near");
         look(eye.to(&point))
@@ -1267,12 +1292,26 @@ mod tests {
     #[test]
     fn an_aim_offers_no_room_to_place_where_the_actor_stands() {
         let actor = standing_at([0, 0, 0]);
-        let down = aim_from(&habitus(), &table(), &actor.position, look([0.0, -1.0, 0.0]), world(&[[0, -1, 0]]));
+        let down = aim_from(
+            &habitus(),
+            &table(),
+            &actor.position,
+            habitus().eye_height,
+            look([0.0, -1.0, 0.0]),
+            world(&[[0, -1, 0]]),
+        );
         let down = down.expect("the ground");
         assert_eq!((down.hit, down.before), (voxel([0, -1, 0]), None));
         assert_eq!(down.placing(brick()), None);
         let floor: Vec<[i32; 3]> = (0..8).map(|z| [0, -1, z]).collect();
-        let ahead = aim_from(&habitus(), &table(), &actor.position, look([0.0, -1.0, 2.0]), world(&floor));
+        let ahead = aim_from(
+            &habitus(),
+            &table(),
+            &actor.position,
+            habitus().eye_height,
+            look([0.0, -1.0, 2.0]),
+            world(&floor),
+        );
         assert_eq!(ahead.and_then(|aim| aim.before), Some(voxel([0, 0, 6])), "clear of its box");
     }
 
@@ -1335,7 +1374,9 @@ mod tests {
         let looks = (-6..=6_i16).flat_map(|x| (-6..=3_i16).map(move |y| [0.2 * f32::from(x), 0.2 * f32::from(y), 1.0]));
         let mut aimed = 0;
         for direction in looks.chain([[0.3, -1.0, 0.1], [-0.5, -1.0, -0.4], [0.0, -1.0, 0.0]]) {
-            let Some(hit) = aim_from(&habitus, &table(), &actor.position, look(direction), world(&solid)) else {
+            let Some(hit) =
+                aim_from(&habitus, &table(), &actor.position, habitus.eye_height, look(direction), world(&solid))
+            else {
                 continue;
             };
             aimed += 1;
@@ -1356,7 +1397,8 @@ mod tests {
         let feet = MorkPosition::of_voxel_centre([0, 0, 0]).moved([0.15, -HALF_VOXEL, 0.0]).expect("near");
         let actor = ActorState { position: feet, ..ActorState::default() };
         let solid = [[-1, 3, 6], [0, 3, 3]];
-        let aimed = aim_from(&habitus, &table(), &feet, look([-0.89, 0.15, 2.75]), world(&solid)).expect("a block");
+        let aimed = aim_from(&habitus, &table(), &feet, habitus.eye_height, look([-0.89, 0.15, 2.75]), world(&solid))
+            .expect("a block");
         assert_eq!(aimed.hit, voxel([-1, 3, 6]));
         let judged =
             |build| judge(&habitus, &table(), build, &actor, world(&solid), std::iter::once((&habitus, &actor)));
@@ -1407,7 +1449,8 @@ mod tests {
         }
         // The ground under the actor's own feet has its side, though no room for a block.
         let feet = MorkPosition::of_voxel_centre([0, 0, 0]).moved([0.0, -HALF_VOXEL, 0.0]).expect("near");
-        let under = aim_from(&habitus(), &table(), &feet, look([0.0, -1.0, 0.0]), world(&[[0, -1, 0]]));
+        let under =
+            aim_from(&habitus(), &table(), &feet, habitus().eye_height, look([0.0, -1.0, 0.0]), world(&[[0, -1, 0]]));
         let under = under.expect("the ground");
         assert_eq!((under.before, under.side), (None, Some([0, 1, 0])));
     }
@@ -1428,13 +1471,19 @@ mod tests {
         let habitus = habitus();
         let wall: Vec<[i32; 3]> = (-12..=12).flat_map(|x| (-12..=12).map(move |y| [x, y, 7])).collect();
         for (x, y) in [(0.0, 0.0), (0.4, 0.2), (-0.9, 0.5), (0.7, -0.6), (1.2, 0.1)] {
-            if let Some(aimed) = aim_from(&habitus, &table(), &actor.position, look([x, y, 1.0]), world(&wall)) {
+            if let Some(aimed) =
+                aim_from(&habitus, &table(), &actor.position, habitus.eye_height, look([x, y, 1.0]), world(&wall))
+            {
                 assert!(reaches(&habitus, &actor, aimed.hit), "the block hit along ({x}, {y}, 1)");
                 assert!(reaches(&habitus, &actor, aimed.before.expect("seen from outside")));
             }
         }
-        assert!(aim_from(&habitus, &table(), &actor.position, look([0.0, 0.0, 1.0]), world(&wall)).is_some());
-        let slant = aim_from(&habitus, &table(), &actor.position, look([1.2, 0.1, 1.0]), world(&wall));
+        assert!(
+            aim_from(&habitus, &table(), &actor.position, habitus.eye_height, look([0.0, 0.0, 1.0]), world(&wall))
+                .is_some()
+        );
+        let slant =
+            aim_from(&habitus, &table(), &actor.position, habitus.eye_height, look([1.2, 0.1, 1.0]), world(&wall));
         assert_eq!(slant, None, "too far along the slant");
     }
 
@@ -1591,7 +1640,8 @@ mod tests {
             let h = habitus();
             let actor = standing_at([4, 2, 4]);
             let down = look([0.0, -1.0, 0.0]);
-            let aimed = aim_faceted(&h, &tbl, &actor.position, down, &world, |p| world.voxel(p)).expect("hits sliver");
+            let aimed = aim_faceted(&h, &tbl, &actor.position, h.eye_height, down, &world, |p| world.voxel(p))
+                .expect("hits sliver");
             assert_eq!(aimed.hit, sliver);
             assert_eq!(aimed.before, Some(sliver));
 
@@ -1653,8 +1703,10 @@ mod tests {
 
             let h = habitus();
             let actor = standing_at([4, 2, 4]);
-            let aimed =
-                aim_faceted(&h, &tbl, &actor.position, look([0.0, -1.0, 0.0]), &world, |p| world.voxel(p)).unwrap();
+            let aimed = aim_faceted(&h, &tbl, &actor.position, h.eye_height, look([0.0, -1.0, 0.0]), &world, |p| {
+                world.voxel(p)
+            })
+            .unwrap();
             assert_eq!(aimed.hit, sliver);
             let plan = plan_faceted(
                 &h,
@@ -1683,11 +1735,12 @@ mod tests {
             let owner = VoxelPos::new(6, -1, 4);
             let h = habitus();
             let actor = standing_at([2, 1, 4]); // standing clear of x=6
-            let eye = eyes(&h, &actor.position).unwrap();
+            let eye = eyes(&actor.position, h.eye_height).unwrap();
             let aim_pt = MorkPosition::of_voxel_centre([6, 0, 4]).moved([0.0, -0.2, 0.0]).unwrap();
             let dir = look(eye.to(&aim_pt));
 
-            let aimed = aim_faceted(&h, &tbl, &actor.position, dir, &world, |p| world.voxel(p)).expect("hits sliver");
+            let aimed = aim_faceted(&h, &tbl, &actor.position, h.eye_height, dir, &world, |p| world.voxel(p))
+                .expect("hits sliver");
             assert_eq!(aimed.hit, sliver);
             assert_eq!(aimed.before, Some(sliver));
             let build = aimed.placing(brick()).expect("room to place");
@@ -1723,10 +1776,11 @@ mod tests {
             // Stand at [2, 5, 4] and aim at [6, 4, 4]'s sloped top facet.
             let h = habitus();
             let actor = standing_at([2, 5, 4]);
-            let eye = eyes(&h, &actor.position).unwrap();
+            let eye = eyes(&actor.position, h.eye_height).unwrap();
             let target_pt = MorkPosition::of_voxel_centre([6, 4, 4]).moved([0.0, 0.1, 0.0]).unwrap();
             let dir = look(eye.to(&target_pt));
-            let aimed = aim_faceted(&h, &tbl, &actor.position, dir, &world, |p| world.voxel(p)).expect("hits slope");
+            let aimed = aim_faceted(&h, &tbl, &actor.position, h.eye_height, dir, &world, |p| world.voxel(p))
+                .expect("hits slope");
             assert_eq!(aimed.hit, ground_v);
             assert_eq!(aimed.before, Some(above_v));
             assert_eq!(aimed.side, Some([0, 1, 0]));
@@ -1750,8 +1804,10 @@ mod tests {
                 position: MorkPosition { chunk: [0, 0, 0], offset: [1.75, 0.6, 2.25] }, // eyes at x=3.5, y=4.4, z=4.5
                 ..ActorState::default()
             };
-            let cut_aim = aim_faceted(&h, &tbl, &in_pit.position, look([1.0, 0.0, 0.0]), &world, |p| world.voxel(p))
-                .expect("hits cut face");
+            let cut_aim = aim_faceted(&h, &tbl, &in_pit.position, h.eye_height, look([1.0, 0.0, 0.0]), &world, |p| {
+                world.voxel(p)
+            })
+            .expect("hits cut face");
             assert_eq!(cut_aim.hit, ground_v);
             assert_eq!(cut_aim.before, Some(VoxelPos::new(5, 4, 4)));
             assert_eq!(cut_aim.side, Some([-1, 0, 0]));
@@ -1815,7 +1871,9 @@ mod tests {
             for ix in -5..=5_i16 {
                 for iy in -8..=1_i16 {
                     let dir = look([0.2 * f32::from(ix), 0.2 * f32::from(iy), 1.0]);
-                    let Some(aimed) = aim_faceted(&h, &tbl, &actor.position, dir, &world, |p| world.voxel(p)) else {
+                    let Some(aimed) =
+                        aim_faceted(&h, &tbl, &actor.position, h.eye_height, dir, &world, |p| world.voxel(p))
+                    else {
                         continue;
                     };
                     hits += 1;
@@ -1860,7 +1918,10 @@ mod tests {
             for iy in -10..=4_i16 {
                 for iz in -6..=6_i16 {
                     let dir = look([1.0, 0.15 * f32::from(iy), 0.1 * f32::from(iz)]);
-                    let Some(aimed) = aim_faceted(&h, &tbl, &feet, dir, &world, |p| world.voxel(p)) else { continue };
+                    let Some(aimed) = aim_faceted(&h, &tbl, &feet, h.eye_height, dir, &world, |p| world.voxel(p))
+                    else {
+                        continue;
+                    };
                     let Ok(plan) = expand_dig_faceted(aimed.hit, &tbl, &world, |p| world.voxel(p)) else {
                         assert_eq!(aimed.mark, None);
                         continue;
@@ -1895,14 +1956,14 @@ mod tests {
         }
 
         fn aimed_at(world: &TestGround, feet: &MorkPosition, dir: Look) -> Option<Aim> {
-            aim_faceted(&habitus(), &world.table, feet, dir, world, |p| world.voxel(p))
+            aim_faceted(&habitus(), &world.table, feet, habitus().eye_height, dir, world, |p| world.voxel(p))
         }
 
         /// Whether the look along `aimed` from the eyes over `feet` meets its mark, where the mark is slid to.
         fn crosshair_on_mark(aimed: &Aim, feet: &MorkPosition) -> bool {
             const ROUNDING: f32 = 0.002;
             let mark = aimed.mark.expect("a mark");
-            let eye = eyes(&habitus(), feet).expect("near");
+            let eye = eyes(feet, habitus().eye_height).expect("near");
             let middle = eye.to(&MorkPosition::of_voxel_centre([mark.x, mark.y, mark.z]));
             let along = aimed.look.direction();
             let (mut from, mut to) = (0.0_f32, f32::INFINITY);
@@ -2050,7 +2111,7 @@ mod tests {
         #[test]
         fn a_mark_is_not_slid_where_no_ground_lies_over_its_block() {
             let feet = MorkPosition::of_voxel_centre([4, 5, 4]);
-            let eye = eyes(&habitus(), &feet).unwrap();
+            let eye = eyes(&feet, habitus().eye_height).unwrap();
             let toward = |[x, y, z]: [i32; 3], up: f32| {
                 look(eye.to(&MorkPosition::of_voxel_centre([x, y, z]).moved([0.0, up, 0.0]).unwrap()))
             };
@@ -2134,11 +2195,13 @@ mod tests {
             let h = habitus();
             // 1. Aiming at the sliver on the slope marks its owner alone and draws over ground.
             let actor = standing_at([4, 5, 4]);
-            let eye = eyes(&h, &actor.position).unwrap();
+            let eye = eyes(&actor.position, h.eye_height).unwrap();
             let on_sliver = MorkPosition::of_voxel_centre([6, 4, 4]).moved([0.0, -0.2, 0.0]).unwrap();
             let aimed_sliver =
-                aim_faceted(&h, &tbl, &actor.position, look(eye.to(&on_sliver)), &world, |p| world.voxel(p))
-                    .expect("hits sliver");
+                aim_faceted(&h, &tbl, &actor.position, h.eye_height, look(eye.to(&on_sliver)), &world, |p| {
+                    world.voxel(p)
+                })
+                .expect("hits sliver");
             assert_eq!(aimed_sliver.hit, sliver);
             let plan = expand_dig_faceted(sliver, &tbl, &world, |p| world.voxel(p)).unwrap();
             assert!(plan.len >= 2, "sliver dig takes owner too");
@@ -2152,6 +2215,7 @@ mod tests {
                 &h,
                 &tbl,
                 &actor.position,
+                h.eye_height,
                 look(eye.to(&MorkPosition::of_voxel_centre([5, 5, 4]))),
                 &world,
                 |p| world.voxel(p),
@@ -2171,8 +2235,9 @@ mod tests {
             // Place eyes directly inside [4, 2, 4] looking +x at [6, 2, 4]'s vertical cut face (y=2 is deep underground, no slivers).
             let deep_eye_feet = MorkPosition::of_voxel_centre([4, 2, 4]).moved([0.0, -h.eye_height, 0.0]).unwrap();
             let _ = pit_actor;
-            let cut_aim = aim_faceted(&h, &tbl, &deep_eye_feet, look([1.0, 0.0, 0.0]), &world, |p| world.voxel(p))
-                .expect("hits vertical cut");
+            let cut_aim =
+                aim_faceted(&h, &tbl, &deep_eye_feet, h.eye_height, look([1.0, 0.0, 0.0]), &world, |p| world.voxel(p))
+                    .expect("hits vertical cut");
             assert_eq!(cut_aim.hit, VoxelPos::new(6, 2, 4));
             assert_eq!(cut_aim.mark, Some(cut_aim.hit));
             assert!(!cut_aim.mark_over, "deep cut without slivers keeps plain box");
@@ -2181,8 +2246,9 @@ mod tests {
             //    hitting `owner`'s cut face digs both, and marks `owner` alone.
             world.set_voxel(VoxelPos::new(5, 3, 4), Voxel::new(AIR, PLAYER_WORK).unwrap());
             let owner_eye_feet = MorkPosition::of_voxel_centre([5, 3, 4]).moved([0.0, -h.eye_height, 0.0]).unwrap();
-            let owner_cut = aim_faceted(&h, &tbl, &owner_eye_feet, look([1.0, 0.0, 0.0]), &world, |p| world.voxel(p))
-                .expect("hits owner cut face");
+            let owner_cut =
+                aim_faceted(&h, &tbl, &owner_eye_feet, h.eye_height, look([1.0, 0.0, 0.0]), &world, |p| world.voxel(p))
+                    .expect("hits owner cut face");
             assert_eq!(owner_cut.hit, owner);
             let owner_plan = expand_dig_faceted(owner, &tbl, &world, |p| world.voxel(p)).unwrap();
             assert!(owner_plan.iter().any(|edit| edit.at == sliver), "the dig still takes the sliver");
@@ -2200,8 +2266,10 @@ mod tests {
             );
             let border_eye_feet = MorkPosition::of_voxel_centre([14, 2, 4]).moved([0.0, -h.eye_height, 0.0]).unwrap();
             let refused_aim =
-                aim_faceted(&h, &tbl, &border_eye_feet, look([1.0, 0.0, 0.0]), &world, |p| world.voxel(p))
-                    .expect("still hits border voxel");
+                aim_faceted(&h, &tbl, &border_eye_feet, h.eye_height, look([1.0, 0.0, 0.0]), &world, |p| {
+                    world.voxel(p)
+                })
+                .expect("still hits border voxel");
             assert_eq!(refused_aim.hit, border);
             assert_eq!(refused_aim.mark, None, "a refused dig marks nothing");
             assert!(!refused_aim.mark_over, "refused dig does not draw over ground");
@@ -2230,7 +2298,7 @@ mod tests {
 
             let h = habitus();
             let actor = standing_at([2, 2, 4]); // feet at x = 1.25 m, y = 1.0 m, z = 2.25 m
-            let eye = eyes(&h, &actor.position).unwrap();
+            let eye = eyes(&actor.position, h.eye_height).unwrap();
             #[allow(clippy::cast_possible_truncation, reason = "small test coordinates")]
             let eye_y_vox = (eye.offset[1] / 0.5).floor() as i32;
             let wall = VoxelPos::new(7, eye_y_vox, 4); // x = 3.5..4.0 m (2.25 m ahead of eye)
@@ -2255,8 +2323,8 @@ mod tests {
             let dir = look([1.0, 0.0, 0.0]);
 
             // 1. Aiming at the wall behind the trunk hits the trunk instead, with no voxel outline.
-            let aimed =
-                aim_faceted(&h, &tbl, &actor.position, dir, &world, |p| world.voxel(p)).expect("aims at nearer trunk");
+            let aimed = aim_faceted(&h, &tbl, &actor.position, h.eye_height, dir, &world, |p| world.voxel(p))
+                .expect("aims at nearer trunk");
             assert_eq!(aimed.plant, Some(trunk_id));
             assert_eq!(aimed.before, None);
             assert_eq!(aimed.side, None);

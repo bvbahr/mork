@@ -139,7 +139,7 @@ fn look_at(arena: &Arena, seat: usize, point: [f32; 3]) -> Look {
     let habitus = arena.shared.options.habitus_table.player();
     let actor = arena.sim.clients[seat].actor.expect("seated");
     let feet = arena.sim.actors.get(actor).expect("the player").state.position;
-    let eye = eyes(habitus, &feet).expect("in the world");
+    let eye = eyes(&feet, habitus.eye_height).expect("in the world");
     let aim = MorkPosition::default().moved(point.map(|voxel| voxel * VOXEL_METRES)).expect("near the origin");
     Look::along(eye.to(&aim)).expect("a direction")
 }

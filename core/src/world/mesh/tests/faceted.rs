@@ -837,7 +837,7 @@ impl<'a> RealPatch<'a> {
         let habitus = base_habitus();
         let position = MorkPosition::of_voxel_centre([from.x, from.y, from.z]);
         let voxel = |v| self.voxel(v);
-        let aim = aim_faceted(&habitus, self.table, &position, look, self, voxel);
+        let aim = aim_faceted(&habitus, self.table, &position, habitus.eye_height, look, self, voxel);
         if let Some(build) = aim.and_then(|aim| aim.placing(block)) {
             let actor = ActorState { position, ..ActorState::default() };
             let plan = plan_faceted(&habitus, self.table, build, &actor, self, voxel, std::iter::empty());

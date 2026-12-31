@@ -2545,7 +2545,7 @@ fn faceted_dig_by_a_player_over_a_chunk_s_border_answers_with_the_aimed_chunk_s_
     // The eyes stand out from the face, on a line square to it.
     let into = MorkPosition { chunk: [0, 0, 0], offset: [4.1, 7.82, 4.25] };
     let feet = MorkPosition { chunk: [0, 0, 0], offset: [2.76, 8.5 - habitus.eye_height, 4.25] };
-    let look = Look::along(eyes(&habitus, &feet).expect("in the world").to(&into)).expect("a direction");
+    let look = Look::along(eyes(&feet, habitus.eye_height).expect("in the world").to(&into)).expect("a direction");
     let actor = ActorState { position: feet, ..ActorState::default() };
     let answer = arena.sim.build(0, &habitus, &actor, 7, Build::Break { at: dug, look }, &arena.shared, arena.sim.ran);
 

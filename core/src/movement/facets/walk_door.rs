@@ -74,6 +74,7 @@ fn place_grounded(
         }
     }
     let mut state = ActorState {
+        changing: 0,
         position: start_pos?,
         velocity: [0.0; 3],
         grounded: false,

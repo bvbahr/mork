@@ -2,6 +2,7 @@
 //! ground is stepped on exactly as the server steps on the ground with the marks made.
 
 use super::*;
+use crate::actors::position::MorkPosition;
 
 /// How many ticks the act and the walk after it take.
 const TICKS: u32 = 24;

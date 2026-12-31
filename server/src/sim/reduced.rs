@@ -951,7 +951,7 @@ impl Sim {
                     || self.reduced.plant_boxes.iter().any(|&(low, high)| about.overlaps(low, high))
             };
             match mob.tier {
-                Tier::Full if actor.state.mode != MorkMovementMode::Walk || actor.state.grounded => {}
+                Tier::Full if !actor.state.mode.on_foot() || actor.state.grounded => {}
                 Tier::Standing { ref mut ask_at, .. } => {
                     looks += edits;
                     if touched(way) {
@@ -1209,7 +1209,10 @@ fn no_input(state: &ActorState) -> MoveInput {
 pub(super) fn bears<S: Solids + Ladders>(habitus: &MorkHabitus, dt: f32, state: &ActorState, ground: &S) -> bool {
     let held = || step(habitus, dt, state, no_input(state), ground).mode == MorkMovementMode::Climb;
     match state.mode {
-        MorkMovementMode::Walk => rests_on(habitus, &state.position, ground),
+        MorkMovementMode::Walk
+        | MorkMovementMode::LyingDown
+        | MorkMovementMode::Prone
+        | MorkMovementMode::GettingUp => rests_on(habitus, &state.position, ground),
         MorkMovementMode::Climb => held() || rests_on(habitus, &state.position, ground),
         MorkMovementMode::Fly | MorkMovementMode::FlyThrough => true,
     }

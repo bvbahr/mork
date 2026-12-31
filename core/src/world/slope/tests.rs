@@ -582,6 +582,8 @@ impl<'a> Spied<'a> {
 /// tallest body, the largest step it allows, and the fastest jump with what is left of the chunk's edge.
 fn the_highest_reaching_walker() -> MorkHabitus {
     let walker = MorkHabitus {
+        lying: crate::content::MorkLying::default(),
+        prone: crate::content::MorkProne::default(),
         walk_speed: 60.0,
         ground_acceleration: 1000.0,
         air_acceleration: 1000.0,

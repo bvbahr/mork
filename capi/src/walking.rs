@@ -270,17 +270,21 @@ impl Walking {
         );
     }
 
+    /// The habitus of the kind the server told the player is of, or of the content's player before it has.
+    pub fn habitus_of<'a>(&self, habitus: &'a MorkHabitusTable) -> &'a mork_core::content::MorkHabitus {
+        self.kind.and_then(|kind| habitus.of(kind)).unwrap_or_else(|| habitus.player())
+    }
+
     /// What the player aims at looking along `look` (`Predictor::aim`): from where the server will be told the
-    /// player stands at the horizon, and from `server_pose` where the server's own is what is shown.
+    /// player stands at the horizon, and from `server`, the player as told, where the server's own is what is shown.
     pub fn aim<T: Terrain>(
         &self,
         habitus: &MorkHabitusTable,
         look: Look,
-        server_pose: &MorkPosition,
+        server: &ActorState,
         terrain: &T,
     ) -> Option<Aim> {
-        let habitus = self.kind.and_then(|kind| habitus.of(kind)).unwrap_or_else(|| habitus.player());
-        self.predictor.aim(habitus, look, server_pose, terrain)
+        self.predictor.aim(self.habitus_of(habitus), look, server, terrain)
     }
 
     /// The pose `shown` says, from the server's word where it names none, at `tick` unless the replay is further.

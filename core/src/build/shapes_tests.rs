@@ -55,8 +55,10 @@ impl Scene {
     }
 
     fn aim(&self, look: Look) -> Aim {
-        aim_faceted(&habitus(), &self.table, &self.actor.position, look, &self.ground, |at| self.ground.voxel(at))
-            .expect("something is looked at")
+        aim_faceted(&habitus(), &self.table, &self.actor.position, habitus().eye_height, look, &self.ground, |at| {
+            self.ground.voxel(at)
+        })
+        .expect("something is looked at")
     }
 
     fn plan(&self, build: Build) -> Result<EditPlan, Denied> {
@@ -95,7 +97,7 @@ fn a_shape_is_placed_on_faceted_ground_alone() {
     let habitus = habitus();
     let look = Look::along([1.0, -1.0, 0.0]).expect("a way");
     let block = |at: VoxelPos| Some(if at.y < 4 { stone } else { AIR });
-    let aim = aim_from(&habitus, &table, &actor.position, look, block).expect("the floor");
+    let aim = aim_from(&habitus, &table, &actor.position, habitus.eye_height, look, block).expect("the floor");
     let judged = |id| {
         let build = aim.placing(id).expect("room");
         judge(&habitus, &table, build, &actor, block, std::iter::empty())
@@ -337,7 +339,9 @@ fn every_place_offered_is_taken(scene: &mut Scene, feet: [f32; 3], offered: &mut
         let look = scene.look(eye, [eye[0] + f32::from(ix), eye[1] + f32::from(iy), eye[2] + f32::from(iz)]);
         let habitus = habitus();
         let at = |p| scene.ground.voxel(p);
-        let Some(aim) = aim_faceted(&habitus, &scene.table, &scene.actor.position, look, &scene.ground, at) else {
+        let Some(aim) =
+            aim_faceted(&habitus, &scene.table, &scene.actor.position, habitus.eye_height, look, &scene.ground, at)
+        else {
             continue;
         };
         let Some(build) = aim.placing(scene.stone) else { continue };

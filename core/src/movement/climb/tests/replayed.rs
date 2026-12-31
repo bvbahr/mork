@@ -261,7 +261,7 @@ fn a_base_inside_a_build_the_replay_has_yet_to_take_is_shown_as_it_was_told() {
     let habitus = habitus();
     let rules = rules(&habitus);
     let standing = standing_at(2.0, 2.0);
-    let eye = build::eyes(&habitus, &standing.position).expect("in the world");
+    let eye = build::eyes(&standing.position, habitus.eye_height).expect("in the world");
     let (from, to) = (MorkPosition::of_voxel_centre([4, 7, 7]), MorkPosition::of_voxel_centre([4, 8, 7]));
     let point = from.moved(from.to(&to).map(|part| part * 0.49)).expect("near");
     let look = Look::along(eye.to(&point)).expect("a direction");

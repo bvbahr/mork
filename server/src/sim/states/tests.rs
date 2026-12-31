@@ -502,6 +502,8 @@ fn a_hunter_uses_its_kinds_arrive_m_to_stop_and_judge_under_or_over() {
 
 fn braking_habitus() -> MorkHabitus {
     MorkHabitus {
+        lying: mork_core::content::MorkLying::default(),
+        prone: mork_core::content::MorkProne::default(),
         radius: 0.35,
         height: 1.8,
         eye_height: 1.6,

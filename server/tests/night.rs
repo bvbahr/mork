@@ -499,8 +499,9 @@ fn every_client_sees_the_glowstick_wielded_and_night_hunt() {
     // chunk the watcher holds and level with the carrier's head, where nothing stands between, lights the
     // carrier's figure and not the watcher's own, a seat's spacing away.
     let standing = mork_core::movement::ActorState { position: carrier.player().position, ..Default::default() };
-    let body =
-        LitActor::of(0, 0, &support::player_habitus(), &standing, None).expect("the carrier stands in the world").body;
+    let body = LitActor::of(0, 0, &support::player_habitus(), &standing, 30, None)
+        .expect("the carrier stands in the world")
+        .body;
     let away = 3;
     let lamp = VoxelPos::new(body.high.x + away, body.high.y, body.low.z);
     watcher.want(lamp.chunk());

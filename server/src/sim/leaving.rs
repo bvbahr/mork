@@ -153,7 +153,7 @@ impl World {
         let habitus = self.shared.options.habitus_table.player();
         let state = self.actor_of(seat).state;
         let [x, y, z] = state.position.voxel();
-        let eye = eyes(habitus, &state.position).expect("in world");
+        let eye = eyes(&state.position, habitus.eye_height).expect("in world");
         let block = |at| Some(self.sim.store.voxel(at).block());
         (1..6)
             .flat_map(|down| (-2..=2).map(move |dx| (dx, down)))

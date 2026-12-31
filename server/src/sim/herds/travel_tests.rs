@@ -132,6 +132,7 @@ fn custom_herd_shared(kind_key: &str, wander: WanderContent, herd: HerdContent, 
 
 fn spawn_herded_mob_at(block: &mut Block, kind: u8, herd_id: HerdId, pos: MorkPosition) -> ActorHandle {
     let state = ActorState {
+        changing: 0,
         position: pos,
         velocity: [0.0; 3],
         grounded: true,
@@ -974,6 +975,7 @@ fn check_unherded_parity(shared_h: &SharedContent, shared_no_herd: &SharedConten
         let _ = admit_seat(&mut without_herds, &mut tick_b, 0, 4);
     }
     let state0 = ActorState {
+        changing: 0,
         position: flat_pos(2.0, 2.0),
         velocity: [0.0; 3],
         grounded: true,

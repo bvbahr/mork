@@ -66,9 +66,9 @@ use crate::settings::{
     MORK_BUILD_ID_BYTES, MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings,
 };
 use crate::state::{
-    self, Controls, CoreApi, MORK_ACTION_GRAB, MORK_ACTION_LET_GO, MORK_ACTION_NONE, MORK_COLUMN_PLANTS, MorkAim,
-    MorkBuild, MorkChunk, MorkColumnPos, MorkConfig, MorkCore, MorkDecline, MorkFootprint, MorkPlantInstance,
-    MorkResult, MorkTerrain, MorkView, MorkWalked,
+    self, Controls, CoreApi, MORK_ACTION_GET_UP, MORK_ACTION_GRAB, MORK_ACTION_LET_GO, MORK_ACTION_LIE_DOWN,
+    MORK_ACTION_NONE, MORK_COLUMN_PLANTS, MorkAim, MorkBuild, MorkChunk, MorkColumnPos, MorkConfig, MorkCore,
+    MorkDecline, MorkFootprint, MorkPlantInstance, MorkResult, MorkTerrain, MorkView, MorkWalked,
 };
 use crate::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap};
 use crate::walk_report::{MORK_BUILDS_REPORT_BYTES, MORK_WALK_REPORT_BYTES};
@@ -105,13 +105,16 @@ const fn flag(value: u8) -> Option<bool> {
     }
 }
 
-/// A ladder action from C, which crosses the API as a `u8` (`MORK_ACTION_NONE`, `MORK_ACTION_GRAB`,
-/// `MORK_ACTION_LET_GO`): `None` for any other, which the call returns `MorkResult_BadArgument` for.
+/// An action from C, which crosses the API as a `u8` (`MORK_ACTION_NONE`, `MORK_ACTION_GRAB`,
+/// `MORK_ACTION_LET_GO`, `MORK_ACTION_LIE_DOWN`, `MORK_ACTION_GET_UP`): `None` for any other, which the call
+/// returns `MorkResult_BadArgument` for.
 const fn action_of(value: u8) -> Option<Action> {
     match value {
         MORK_ACTION_NONE => Some(Action::None),
         MORK_ACTION_GRAB => Some(Action::Grab),
         MORK_ACTION_LET_GO => Some(Action::LetGo),
+        MORK_ACTION_LIE_DOWN => Some(Action::LieDown),
+        MORK_ACTION_GET_UP => Some(Action::GetUp),
         _ => None,
     }
 }
@@ -121,6 +124,9 @@ const _: () = assert!(
         && matches!(action_of(MORK_ACTION_GRAB), Some(Action::Grab))
         && matches!(action_of(MORK_ACTION_LET_GO), Some(Action::LetGo))
         && action_of(MORK_ACTION_LET_GO + 1).is_none()
+        && matches!(action_of(MORK_ACTION_LIE_DOWN), Some(Action::LieDown))
+        && matches!(action_of(MORK_ACTION_GET_UP), Some(Action::GetUp))
+        && action_of(MORK_ACTION_GET_UP + 1).is_none()
 );
 
 /// Writes `value` to `out`, when the call succeeded: a call that fails leaves `out` as it was.
@@ -1397,10 +1403,11 @@ pub unsafe extern "C" fn mork_core_view_settings_fault(
 /// to 127 along and across the facing `yaw`, in 65536ths of a turn, looking `pitch` of those steps
 /// above level (below it when negative), at most `MORK_MAX_PITCH` either way, and a jump if `jump`
 /// is 1 (0 for none). A pitch past straight up or down, or a jump that is neither, is
-/// `MorkResult_BadArgument`. `action` is what the player does with a ladder on this tick alone,
-/// `MORK_ACTION_NONE`, `MORK_ACTION_GRAB` or `MORK_ACTION_LET_GO`, and `grabbing` is 1 while the key that
-/// grabs is held, which keeps a grab that found no ladder waiting for one; any other value of either is
-/// `MorkResult_BadArgument`. An input that carries an action is applied on a tick of its own. A positive `strafe` is to the player's left, a negative one to its
+/// `MorkResult_BadArgument`. `action` is what the player wants on this tick alone: `MORK_ACTION_NONE`,
+/// `MORK_ACTION_GRAB` or `MORK_ACTION_LET_GO` on a ladder, `MORK_ACTION_LIE_DOWN` or `MORK_ACTION_GET_UP` of its
+/// stance; `grabbing` is 1 while the key that grabs is held, which keeps a grab that found no ladder waiting for
+/// one; any other value of either is `MorkResult_BadArgument`. An input that carries an action is applied on a tick
+/// of its own. A positive `strafe` is to the player's left, a negative one to its
 /// right; a quarter turn of `yaw` turns the facing from +z toward +x. Others see the player's body
 /// bend to its pitch.
 /// The server holds an input until its tick, applies a late one at its next, and refuses one more

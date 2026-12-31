@@ -785,6 +785,7 @@ impl Sim {
         let yaw = HerdStream::unfold_yaw(shared.options.secret_seed, herd_id, herd_trips, spot_search);
         let position = position_at_ground(&spot_xz, y_vox);
         let state = ActorState {
+            changing: 0,
             position,
             velocity: [0.0; 3],
             grounded: true,

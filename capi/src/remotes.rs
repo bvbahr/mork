@@ -53,9 +53,7 @@ use mork_core::actors::table::{MorkActorHandle, MorkActorLight, Table};
 use mork_core::build::BuildKind;
 use mork_core::content::{HuntTable, MS_PER_SECOND, MorkHabitus, MorkHabitusTable, MorkRemoteEasing};
 use mork_core::movement::facets;
-use mork_core::movement::{
-    self, ActorState, Collider, Ladders, MorkMovementMode, MoveInput, Solids, heading_radians, ladder_seen,
-};
+use mork_core::movement::{self, ActorState, Collider, Ladders, MoveInput, Solids, heading_radians, ladder_seen};
 use mork_core::predict::{Crowd, ReplicaTerrain, Terrain};
 use mork_core::protocol::{ActorWire, ActorsHeader, Deed, LastDeed};
 use mork_core::told::floor_interval;
@@ -164,7 +162,7 @@ const TICK_ROUNDING: f32 = 1e-4;
 
 /// Whether an actor told as `state` is in the air on foot, whose height alone the ground has a say in.
 fn airborne(state: &ActorState) -> bool {
-    state.mode == MorkMovementMode::Walk && !state.grounded
+    state.mode.on_foot() && !state.grounded
 }
 
 /// Where the word of one told in the air on foot has it: stepped on through the ground in whole ticks of the server, as
@@ -654,7 +652,7 @@ impl Carry {
     fn through<S: Solids + Ladders>(habitus: &MorkHabitus, state: &ActorState, seconds: f32, terrain: &S) -> Self {
         let offset = state.position.offset;
         let [x, _, z] = state.velocity;
-        let walking = state.mode == MorkMovementMode::Walk && state.grounded && (x != 0.0 || z != 0.0);
+        let walking = state.mode.on_foot() && state.grounded && (x != 0.0 || z != 0.0);
         if !walking || Collider::of(habitus, state.position.chunk, terrain).overlaps(offset) {
             return Self::straight(state, seconds);
         }
@@ -1197,7 +1195,7 @@ impl<'a> Remotes<'a> {
                     remote.slope_drop = 0.0;
                     if faceted
                         && fall.is_none()
-                        && wire.state.mode == MorkMovementMode::Walk
+                        && wire.state.mode.on_foot()
                         && wire.state.grounded
                         && let Some((terrain, habitus)) = seen
                     {
@@ -1589,7 +1587,7 @@ impl<'a> Remotes<'a> {
             if let Some(from) = from {
                 let [x, y, z] = from.to(&goal);
                 // A walker's climb is eased, as its goal takes a step all at once; a fall is followed.
-                let y = if remote.told.mode == MorkMovementMode::Walk { y.min(0.0) } else { y };
+                let y = if remote.told.mode.on_foot() { y.min(0.0) } else { y };
                 // The table's pump carries the body on by its velocity after this, so it is put that far short.
                 let [vx, vy, vz] = remote.told.velocity.map(|speed| speed * dt);
                 by = [by[0] + x - vx, by[1] + y - vy, by[2] + z - vz];
@@ -1605,7 +1603,7 @@ impl<'a> Remotes<'a> {
                 None => next,
             };
             if from.is_some()
-                && remote.told.mode == MorkMovementMode::Walk
+                && remote.told.mode.on_foot()
                 && let Some((terrain, habitus)) = cube_ground
             {
                 next = come_down(habitus, terrain, [here, next, goal], ahead);
@@ -1680,7 +1678,7 @@ fn update_faceted_render_offset<S: RemoteTerrain>(
     dt: f32,
 ) {
     if walking_carry
-        && remote.told.mode == MorkMovementMode::Walk
+        && remote.told.mode.on_foot()
         && remote.told.grounded
         && let Some((terrain, habitus)) = ground
     {
@@ -1688,7 +1686,7 @@ fn update_faceted_render_offset<S: RemoteTerrain>(
     } else if remote.own {
         remote.ground_correction = 0.0;
         let own_state = remote.shown.unwrap_or(remote.told);
-        let target_drop = if own_state.mode == MorkMovementMode::Walk
+        let target_drop = if own_state.mode.on_foot()
             && own_state.grounded
             && let Some((terrain, habitus)) = ground
         {

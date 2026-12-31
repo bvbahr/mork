@@ -2,6 +2,7 @@
 //! `Field` stands for the world a replay reads, with a floor at 4 m, blocks that tests add, a seam
 //! past which the client cannot vouch for what it reads, and the other actors of the newest frame.
 
+use crate::actors::position::MorkPosition;
 use crate::protocol::ChunkVersions;
 use std::cell::Cell;
 
@@ -218,7 +219,7 @@ fn voxel([x, y, z]: [i32; 3]) -> VoxelPos {
 /// The look from the eyes of the player standing at `feet` to the point `towards` of the way from the middle of
 /// the voxel `from` to the middle of `to`.
 fn look_from(feet: &ActorState, from: [i32; 3], to: [i32; 3], towards: f32) -> Look {
-    let eye = build::eyes(&habitus(), &feet.position).expect("in the world");
+    let eye = build::eyes(&feet.position, habitus().eye_height).expect("in the world");
     let (from, to) = (MorkPosition::of_voxel_centre(from), MorkPosition::of_voxel_centre(to));
     let point = from.moved(from.to(&to).map(|part| part * towards)).expect("near");
     Look::along(eye.to(&point)).expect("a direction")
@@ -690,8 +691,9 @@ fn the_aim_is_from_the_position_the_server_is_told_at_the_horizon() {
     let (habitus, field) = (habitus(), Field::new());
     let rules = rules(&habitus);
     let look = look_from(&standing(), [4, 7, 12], [4, 8, 12], 0.49);
-    let aimed_from =
-        |position: &MorkPosition| build::aim_from(&habitus, &field.table, position, look, |at| field.block(at));
+    let aimed_from = |position: &MorkPosition| {
+        build::aim_from(&habitus, &field.table, position, habitus.eye_height, look, |at| field.block(at))
+    };
     // The pose a replay of one step shows, which the one step the player takes standing may move off the floor by a
     // hair.
     let horizon = |z: f32| step(&habitus, DT, &standing_at(z), NO_INPUT, &field).position;
@@ -710,7 +712,7 @@ fn the_aim_is_from_the_position_the_server_is_told_at_the_horizon() {
     let told = told_position(&shown.position);
     assert_ne!(aimed_from(&shown.position), aimed_from(&told), "the two see different voxels");
     assert_eq!(
-        predictor.aim(&habitus, look, &MorkPosition::default(), &field),
+        predictor.aim(&habitus, look, &ActorState::default(), &field),
         aimed_from(&told),
         "not from the replay's own position, which no frame tells"
     );
@@ -721,8 +723,9 @@ fn the_aim_is_from_the_server_pose_while_that_is_what_is_shown() {
     let (habitus, field) = (habitus(), Field::new());
     let look = look_from(&standing(), [4, 7, 7], [4, 8, 7], 0.5);
     let predictor = Predictor::new();
-    let server = standing().position;
-    let expected = build::aim_from(&habitus, &field.table, &server, look, |at| field.block(at));
+    let server = standing();
+    let expected =
+        build::aim_from(&habitus, &field.table, &server.position, habitus.eye_height, look, |at| field.block(at));
     assert!(expected.is_some(), "the look meets the floor");
     assert_eq!(predictor.aim(&habitus, look, &server, &field), expected, "no horizon, no replay");
 }
@@ -734,7 +737,7 @@ fn the_aim_sees_what_the_replay_draws_a_block_placed_and_a_block_broken() {
     let mut predictor = started(8, &field, &rules);
     let (ahead, floor) = ([4, 8, 7], [4, 7, 7]);
     let down = look_from(&standing(), floor, ahead, 0.49);
-    let hit = |predictor: &Predictor| predictor.aim(&habitus, down, &standing().position, &field).map(|aim| aim.hit);
+    let hit = |predictor: &Predictor| predictor.aim(&habitus, down, &standing(), &field).map(|aim| aim.hit);
     assert_eq!(hit(&predictor), Some(voxel(floor)), "the floor, as the replica has it");
     send(&mut predictor, 1, S + 1, placing(ahead, floor));
     replayed(&mut predictor, &field, &habitus, S + 2);
@@ -743,7 +746,7 @@ fn the_aim_sees_what_the_replay_draws_a_block_placed_and_a_block_broken() {
     replayed(&mut predictor, &field, &habitus, S + 4);
     assert_eq!(judgement(&predictor, 2), Some(Judgement::Landed));
     assert_eq!(
-        predictor.aim(&habitus, down, &standing().position, &field).map(|aim| aim.hit),
+        predictor.aim(&habitus, down, &standing(), &field).map(|aim| aim.hit),
         Some(voxel(floor)),
         "and not once it is broken"
     );
@@ -767,7 +770,7 @@ fn a_replay_that_falls_back_keeps_pending_entries_last_judgement_and_writing() {
     assert!(writes(&predictor, 1), "entry stays writing while showing server's pose");
     let down = look_from(&standing(), floor, ahead, 0.49);
     assert_eq!(
-        predictor.aim(&habitus, down, &standing().position, &field).map(|aim| aim.hit),
+        predictor.aim(&habitus, down, &standing(), &field).map(|aim| aim.hit),
         Some(voxel(ahead)),
         "aim still sees the drawn guess during fallback"
     );
@@ -853,7 +856,7 @@ fn an_already_judged_overdue_build_keeps_writing_across_a_zero_step_rebase_and_a
     assert!(writes(&predictor, 1), "untaken landed build 1 must stay writing after a 0-step rebase");
     assert!(writes(&predictor, 2), "untaken landed build 2 must stay writing after a 0-step rebase");
     assert_eq!(
-        predictor.aim(&habitus, down, &standing().position, &field).map(|aim| aim.hit),
+        predictor.aim(&habitus, down, &standing(), &field).map(|aim| aim.hit),
         Some(voxel(closer)),
         "aim must still hit the predicted blocks after a 0-step rebase"
     );
@@ -902,7 +905,7 @@ fn a_landed_entry_does_not_overwrite_a_newer_heard_edit_while_the_resident_chunk
     assert_eq!(predictor.entry(1).map(|e| e.state), Some(State::Landed { version: 11 }));
     // ...but Overlaid must not clobber V = 12's AIR back to V = 11's stone for aim, collision, or judging.
     assert_eq!(
-        predictor.aim(&habitus, down, &standing().position, &field).map(|aim| aim.hit),
+        predictor.aim(&habitus, down, &standing(), &field).map(|aim| aim.hit),
         Some(voxel(floor)),
         "aim must see V = 12's AIR through the floor, not stale V = 11 stone"
     );
@@ -1271,9 +1274,10 @@ fn a_build_sent_after_an_overtaking_base_is_judged() {
 
     // Aim from the zero-step horizon equals aim from `server_pose`.
     let down = look_from(&pose, [4, 7, 6], [4, 8, 6], 0.49);
-    let expected_aim = build::aim_from(&habitus, field.table(), &quantised, down, |at| field.block(at));
+    let expected_aim =
+        build::aim_from(&habitus, field.table(), &quantised, habitus.eye_height, down, |at| field.block(at));
     assert!(expected_aim.is_some());
-    assert_eq!(predictor.aim(&habitus, down, &quantised, &field), expected_aim);
+    assert_eq!(predictor.aim(&habitus, down, &pose, &field), expected_aim);
 
     // A build sent after the overtaking base is judged by extend, not sent unjudged_fallback.
     let build = Build::Place { at: voxel([4, 8, 6]), block: test_block("stone"), look: down };
@@ -1309,8 +1313,9 @@ fn a_refused_outcome_without_an_actors_frame_fences_aim_record_and_extend() {
     // Aim reads server_pose rather than the fenced horizon.
     let server_pose = standing().position;
     let look = look_from(&standing(), [4, 7, 6], [4, 8, 6], 0.49);
-    let expected = build::aim_from(&habitus, field.table(), &server_pose, look, |at| field.block(at));
-    assert_eq!(predictor.aim(&habitus, look, &server_pose, &field), expected);
+    let expected =
+        build::aim_from(&habitus, field.table(), &server_pose, habitus.eye_height, look, |at| field.block(at));
+    assert_eq!(predictor.aim(&habitus, look, &standing(), &field), expected);
 
     // End of pump with no Actors frame publishes the fenced fallback once.
     assert_eq!(predictor.fall_back_fenced(standing()), Shown::Authority(Why::Fenced));
@@ -1527,7 +1532,7 @@ fn every_outcome_against_every_judgement_matrix() {
         assert_eq!(c.outcomes_dropped, 1);
         assert_eq!(c.outcomes_refused, 1);
         assert_eq!(c.mispredicted_landed, 0);
-        assert_eq!(c.mispredicted_denied, [0; 8]);
+        assert_eq!(c.mispredicted_denied, [0; 9]);
         assert_eq!(c.rollbacks, 0, "no Unjudged build ever rolls back");
     }
 }

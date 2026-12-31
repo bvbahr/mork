@@ -33,7 +33,7 @@ use mork_core::metrics::MorkSummary;
 use mork_core::movement::facets;
 use mork_core::movement::{
     ActorState, Ladders, MAX_PITCH, MODE_ADMISSIONS, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput,
-    Solids, YAW_STEPS,
+    Solids, YAW_STEPS, eye_height,
 };
 use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{
@@ -242,8 +242,12 @@ pub const MORK_MAX_PITCH: i16 = 16384;
 pub const MORK_ACTION_NONE: u8 = 0;
 pub const MORK_ACTION_GRAB: u8 = 1;
 pub const MORK_ACTION_LET_GO: u8 = 2;
+/// Lies down, or turns a getting up round.
+pub const MORK_ACTION_LIE_DOWN: u8 = 4;
+/// Gets up, or turns a lying down round.
+pub const MORK_ACTION_GET_UP: u8 = 5;
 /// How many movement modes there are, and so the entries of a table indexed by a mode's value.
-pub const MORK_MOVEMENT_MODES: usize = 4;
+pub const MORK_MOVEMENT_MODES: usize = 7;
 /// A map square's side in chunks. The header is made from this crate's constants alone.
 pub const MORK_SQUARE_CHUNKS: u32 = 128;
 const _: () = assert!(MORK_SQUARE_CHUNKS == mork_core::replica::MORK_SQUARE_CHUNKS);
@@ -835,6 +839,8 @@ pub struct MorkPlayer {
     /// Metres the player, seen from its eyes, is drawn below `position` while it rises up a step the server lifted
     /// it up at once: the camera's eye is lowered by as much, as its own body is. 0 when it stands where told.
     pub step_lag: f32,
+    /// How high above `position` the player's eyes are, in metres: by its kind and its stance, lower while it lies.
+    pub eye_height: f32,
     /// Metres a second.
     pub velocity: [f32; 3],
     /// 1 when the player stood on something at the end of the last step, else 0.
@@ -1121,6 +1127,8 @@ pub struct CoreApi {
     /// The newest word of the server on the player's own actor heard since the pump began, which the pose it is
     /// shown at is made from.
     own_word: Option<(ActorsHeader, ActorState)>,
+    /// The player's own actor as the server last told it, which the aim falls back to.
+    own_told: ActorState,
     /// Where the newest word of the server holds the player, exactly: what is shown where no replay is, which a
     /// session's end returns to (`MorkPlayer::position`).
     held_position: MorkPosition,
@@ -1363,6 +1371,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             walking: Walking::new(config.input_lead_margin_ticks),
             walk_report: WalkReport::new(),
             own_word: None,
+            own_told: ActorState::default(),
             held_position: MorkPosition::default(),
             outcome_fenced: false,
             skipping: 0,
@@ -2067,7 +2076,7 @@ impl CoreApi {
                 &bystanders,
                 self.actors.plants().map(Arc::as_ref),
             );
-            self.walking.aim(&content.habitus, look, &self.view.player.told_position, &terrain)
+            self.walking.aim(&content.habitus, look, &self.own_told, &terrain)
         };
         let next_plant = aimed.and_then(|hit| hit.plant);
         if next_plant != self.aimed_plant {
@@ -2905,6 +2914,11 @@ impl CoreApi {
         (player.tick, player.position, player.velocity, player.grounded, player.yaw, player.wielded) =
             (header.tick, self.held_position, state.velocity, u8::from(state.grounded), state.yaw, wire.wielded);
         player.told_position = state.position;
+        self.own_told = state;
+        if let Some(content) = self.actors.content() {
+            let habitus = self.walking.habitus_of(&content.habitus);
+            player.eye_height = eye_height(habitus, &state, self.view.server_tick_hz);
+        }
         // The pose it is shown at is made once for the pump, from the newest word (`show_own_word`), but each word's
         // stall is the replay's to take, as the next word may apply past what the stall dropped.
         if let Some((previous, _)) = self.own_word.replace((header, state)) {
@@ -3082,11 +3096,12 @@ impl CoreApi {
         // A session's replica needs the content held, and the content cannot be released under it.
         let content = self.actors.content().expect("a session holds its content");
         let lights = self.actors.wielded_lights().expect("a session holds its content");
+        let tick_hz = self.view.server_tick_hz;
         replica.light_own(self.view.player_actor);
         replica.light_told(told.told().1.iter().filter_map(|told| {
             let wire = &told.wire;
             let habitus = content.habitus.of(wire.kind)?;
-            LitActor::of(wire.id, wire.incarnation, habitus, &wire.state, lights.of(wire.wielded))
+            LitActor::of(wire.id, wire.incarnation, habitus, &wire.state, tick_hz, lights.of(wire.wielded))
         }));
     }
 
@@ -3190,6 +3205,10 @@ impl CoreApi {
     /// The player is shown at `showing`: by the camera and by its own body.
     fn show(&mut self, showing: &Showing) {
         self.view.player.position = showing.pose.position;
+        if let Some(content) = self.actors.content() {
+            let habitus = self.walking.habitus_of(&content.habitus);
+            self.view.player.eye_height = eye_height(habitus, &showing.pose, self.view.server_tick_hz);
+        }
         self.actors.show_own(&showing.pose, showing.seconds);
         self.view.player.step_lag = self.actors.own_step_lag();
     }
@@ -4198,7 +4217,14 @@ mod tests {
         let expected_server_aim = {
             let replica = fx.api().replica.as_ref().expect("open");
             let read = |at| replica.voxel(at).map(Voxel::block);
-            mork_core::build::aim_from(habitus.player(), &table, &standing, down_look, read)
+            mork_core::build::aim_from(
+                habitus.player(),
+                &table,
+                &standing,
+                habitus.player().eye_height,
+                down_look,
+                read,
+            )
         };
         assert_eq!(fx.api().aim(down_dir), Ok(expected_server_aim), "aim reads server_pose while fenced");
 
@@ -5673,7 +5699,7 @@ mod tests {
             colour: [255, 255, 255],
         };
         let carrier = ActorState { position: stage, ..ActorState::default() };
-        let lit = LitActor::of(1, 1, player_habitus, &carrier, Some(flashlight)).expect("lit actor");
+        let lit = LitActor::of(1, 1, player_habitus, &carrier, 30, Some(flashlight)).expect("lit actor");
         let api = fx.api();
         api.replica.as_mut().expect("replica").light_told(std::iter::once(lit));
         let guard = mork_test_support::wall::HangGuard::start();

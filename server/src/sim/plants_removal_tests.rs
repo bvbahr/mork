@@ -28,7 +28,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Build, Denied, EditPlan, Look, VoxelEdit, expand_dig_faceted, judge_strike_plant};
 use mork_core::content::{BashContent, ServerLocal, SharedContent, StrikeContent};
 use mork_core::movement::facets::{self, CELL_VOXELS, ChunkGround, NODES, NODES_A_SIDE};
-use mork_core::movement::{ActorState, MoveInput, duration_ticks};
+use mork_core::movement::{ActorState, MorkMovementMode, MoveInput, duration_ticks};
 use mork_core::net::MorkLinkStats;
 use mork_core::net::server::Input;
 use mork_core::net::trust::Fingerprint;
@@ -1150,63 +1150,65 @@ fn under_or_over_targets_both_rock_and_tree_perches_under_target_feet() {
 /// the 0.5 s cooldown (`Denied::Taken`), fells into `FellingPool` (`BuildOutcome::Felled`), returns
 /// `BuildOutcome::Unstored` without dropping accumulated damage when `FellingPool` is full, and
 /// evicting 513 damaged plants never evicts `bashing.damage`.
+/// A real standing plant in `new-ground` whose durability takes at least 3 player strikes, and a clear spot to stand
+/// and strike it from.
+fn find_strikeable(arena: &mut Arena, skip_col: Option<ColumnPos>) -> (PlantId, Plant, MorkPosition, Look) {
+    let rules = arena.sim.plants.as_deref().expect("plants rules").clone();
+    let player_kind = arena.shared.options.habitus_table.player_kind();
+    let hab = *arena.shared.options.habitus_table.of(player_kind).expect("player habitus");
+    let strength = arena.shared.options.player_strike.expect("a player strikes").strength;
+    let mut chosen = None;
+    let (id, plant) = find_plant(arena, 20, |arena, id, plant| {
+        if Some(id.column) == skip_col {
+            return false;
+        }
+        let kind = rules.kind(plant.kind);
+        if !kind.tree || kind.toughness.threshold >= strength || kind.toughness.durability <= 2 * strength {
+            return false;
+        }
+        let centre = plant.centre_units();
+        let base_y = plant.base_y_units(kind);
+        let r_p = i64::from(kind.radius_units());
+        let stand_dist = r_p + i64::from(facets::METRE); // 1 m outside trunk radius
+        let stand_pos = pos_from_units(centre[0] - stand_dist, base_y + i64::from(facets::METRE) / 4, centre[1]);
+        let support = plant.support_voxel();
+        load_real_chunks(arena, support.chunk(), 1);
+        load_real_chunks(arena, ChunkPos::new(stand_pos.chunk[0], stand_pos.chunk[1], stand_pos.chunk[2]), 1);
+        let st = ActorState { position: stand_pos, grounded: true, ..ActorState::default() };
+        let aim_y = base_y
+            + (i64::from(kind.height_mm) * i64::from(facets::METRE) / 1000).min(i64::from(facets::METRE) * 2) / 2;
+        let target_pos = pos_from_units(centre[0], aim_y, centre[1]);
+        let eye = MorkPosition::default().to(&stand_pos);
+        let eye_y = eye[1] + hab.eye_height;
+        let tgt = MorkPosition::default().to(&target_pos);
+        let Some(look) = Look::along([tgt[0] - eye[0], tgt[1] - eye_y, tgt[2] - eye[2]]) else {
+            return false;
+        };
+        let ground = FacetGround::new(&arena.sim.residency, &arena.sim.store, Some(&rules), &arena.sim.plant_removals);
+        if judge_strike_plant(&hab, &arena.shared.options.blocks, id, look, &st, &ground, |p| {
+            arena.sim.residency.voxel(p)
+        })
+        .is_ok()
+        {
+            chosen = Some((stand_pos, look));
+            true
+        } else {
+            false
+        }
+    });
+    let (pos, look) = chosen.expect("chosen");
+    (id, plant, pos, look)
+}
+
 #[test]
 fn player_unarmed_strike_returns_struck_obeys_cooldown_and_fells_to_felling_pool() {
     let opt = new_ground_options(32, 32);
     let mut arena = Arena::on(&opt, Block::allocate(&opt, &[], &[]));
     let rules = arena.sim.plants.as_deref().expect("plants rules").clone();
     let player_kind = arena.shared.options.habitus_table.player_kind();
-    let hab = *arena.shared.options.habitus_table.of(player_kind).expect("player habitus");
     let tick_hz = arena.shared.options.content.tick_hz;
+    let strength = arena.shared.options.player_strike.expect("a player strikes").strength;
     let cooldown_ticks = (0.5_f32 * tick_hz as f32).ceil() as u64;
-
-    // Helper: find a real standing plant in `new-ground` whose durability takes >= 3 player strikes
-    // and a clear spot to stand and strike it from.
-    let strength = new_ground_options(32, 32).player_strike.expect("a player strikes").strength;
-    let find_strikeable = |arena: &mut Arena, skip_col: Option<ColumnPos>| -> (PlantId, Plant, MorkPosition, Look) {
-        let mut chosen = None;
-        let (id, plant) = find_plant(arena, 20, |arena, id, plant| {
-            if Some(id.column) == skip_col {
-                return false;
-            }
-            let kind = rules.kind(plant.kind);
-            if !kind.tree || kind.toughness.threshold >= strength || kind.toughness.durability <= 2 * strength {
-                return false;
-            }
-            let centre = plant.centre_units();
-            let base_y = plant.base_y_units(kind);
-            let r_p = i64::from(kind.radius_units());
-            let stand_dist = r_p + i64::from(facets::METRE); // 1 m outside trunk radius
-            let stand_pos = pos_from_units(centre[0] - stand_dist, base_y + i64::from(facets::METRE) / 4, centre[1]);
-            let support = plant.support_voxel();
-            load_real_chunks(arena, support.chunk(), 1);
-            load_real_chunks(arena, ChunkPos::new(stand_pos.chunk[0], stand_pos.chunk[1], stand_pos.chunk[2]), 1);
-            let st = ActorState { position: stand_pos, grounded: true, ..ActorState::default() };
-            let aim_y = base_y
-                + (i64::from(kind.height_mm) * i64::from(facets::METRE) / 1000).min(i64::from(facets::METRE) * 2) / 2;
-            let target_pos = pos_from_units(centre[0], aim_y, centre[1]);
-            let eye = MorkPosition::default().to(&stand_pos);
-            let eye_y = eye[1] + hab.eye_height;
-            let tgt = MorkPosition::default().to(&target_pos);
-            let Some(look) = Look::along([tgt[0] - eye[0], tgt[1] - eye_y, tgt[2] - eye[2]]) else {
-                return false;
-            };
-            let ground =
-                FacetGround::new(&arena.sim.residency, &arena.sim.store, Some(&rules), &arena.sim.plant_removals);
-            if judge_strike_plant(&hab, &arena.shared.options.blocks, id, look, &st, &ground, |p| {
-                arena.sim.residency.voxel(p)
-            })
-            .is_ok()
-            {
-                chosen = Some((stand_pos, look));
-                true
-            } else {
-                false
-            }
-        });
-        let (pos, look) = chosen.expect("chosen");
-        (id, plant, pos, look)
-    };
 
     let (id, plant, stand_pos, look) = find_strikeable(&mut arena, None);
     let kind = *rules.kind(plant.kind);
@@ -2882,4 +2884,80 @@ fn a_rock_felled_leaves_the_mobs_that_something_else_bears_as_they_were() {
             assert_eq!(tier(&arena, mob), Tier::Full);
         }
     }
+}
+
+#[test]
+fn a_strike_by_one_who_lies_is_refused_for_the_stance_before_anything_else_is_asked() {
+    use MorkMovementMode::{GettingUp, LyingDown, Prone, Walk};
+    let opt = new_ground_options(32, 32);
+    let mut arena = Arena::on(&opt, Block::allocate(&opt, &[], &[]));
+    let player_kind = arena.shared.options.habitus_table.player_kind();
+    let (id, _, stand_pos, look) = find_strikeable(&mut arena, None);
+    let standing = ActorState { position: stand_pos, grounded: true, ..ActorState::default() };
+    let player = arena.sim.actors.spawn(Actor::new(player_kind, standing)).expect("spawn player");
+    arena.sim.clients[0].seat = super::Seat::Occupied;
+    arena.sim.clients[0].actor = Some(player);
+    let mut seq = 0u32;
+    let mut strike = |arena: &mut Arena, mode: MorkMovementMode, id: PlantId| -> BuildOutcome {
+        seq += 1;
+        arena.tick += 1;
+        let changing = if mode.changes() { 5 } else { 0 };
+        arena.sim.actors.get_mut(player).expect("player").state = ActorState { mode, changing, ..standing };
+        let input = Input {
+            seq,
+            placement: 0,
+            tick: arena.tick,
+            input: MoveInput::neutral(),
+            build: Some(Build::StrikePlant { plant: id, look }),
+            mode: None,
+            hand: None,
+        };
+        let lead = arena.shared.options.content.players.input_lead_ticks;
+        let _ = arena.sim.clients[0].pilot.receive(input, arena.tick, lead);
+        run_tick_sync(arena);
+        let outcomes = drain_builds(&arena.shared.lanes[0]);
+        // An earlier outcome is told again for a while, so this strike's is found by its number.
+        let own = outcomes.iter().find(|outcome| {
+            matches!(outcome, BuildOutcome::Denied { seq: of, .. } | BuildOutcome::Struck { seq: of, .. } if *of == seq)
+        });
+        *own.unwrap_or_else(|| panic!("{mode:?}: no outcome of {seq}: {outcomes:?}"))
+    };
+    let refused = |outcome| matches!(outcome, BuildOutcome::Denied { reason: Denied::Stance, .. });
+    let nowhere = PlantId::new(ColumnPos::new(id.column.x + 500, id.column.z), 0);
+    let first = strike(&mut arena, Walk, id);
+    assert!(matches!(first, BuildOutcome::Struck { .. }), "standing, it lands: {first:?}");
+    let taken = arena.sim.plant_damage.as_ref().expect("plant damage").taken(id, arena.sim.ran);
+    for mode in [LyingDown, Prone, GettingUp] {
+        let in_cooldown = strike(&mut arena, mode, id);
+        assert!(refused(in_cooldown), "{mode:?}, within the cooldown: {in_cooldown:?}");
+        let at_nothing = strike(&mut arena, mode, nowhere);
+        assert!(refused(at_nothing), "{mode:?}, at no plant: {at_nothing:?}");
+    }
+    assert_eq!(arena.sim.plant_damage.as_ref().expect("plant damage").taken(id, arena.sim.ran), taken, "no harm done");
+
+    // And in a game whose players have no strike at all.
+    let mut unarmed = new_ground_options(32, 32);
+    unarmed.player_strike = None;
+    let mut bare = Arena::on(&unarmed, Block::allocate(&unarmed, &[], &[]));
+    let kind = bare.shared.options.habitus_table.player_kind();
+    let [x, y, z] = stand_pos.chunk;
+    load_real_chunks(&mut bare, ChunkPos::new(x, y, z), 1);
+    let lying = ActorState { mode: Prone, ..standing };
+    let actor = bare.sim.actors.spawn(Actor::new(kind, lying)).expect("spawn player");
+    bare.sim.clients[0].seat = super::Seat::Occupied;
+    bare.sim.clients[0].actor = Some(actor);
+    bare.tick += 1;
+    let input = Input {
+        seq: 1,
+        placement: 0,
+        tick: bare.tick,
+        input: MoveInput::neutral(),
+        build: Some(Build::StrikePlant { plant: id, look }),
+        mode: None,
+        hand: None,
+    };
+    let lead = bare.shared.options.content.players.input_lead_ticks;
+    let _ = bare.sim.clients[0].pilot.receive(input, bare.tick, lead);
+    run_tick_sync(&mut bare);
+    assert_eq!(drain_builds(&bare.shared.lanes[0]), vec![BuildOutcome::Denied { seq: 1, reason: Denied::Stance }]);
 }

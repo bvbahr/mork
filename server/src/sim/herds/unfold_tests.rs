@@ -212,6 +212,7 @@ pub(super) fn flat_pos(x_m: f32, z_m: f32) -> MorkPosition {
 pub(super) fn spawn_player_at(block: &mut Block, pos: MorkPosition) -> ActorHandle {
     let player_kind = block.shared.options.habitus_table.player_kind();
     let state = ActorState {
+        changing: 0,
         position: pos,
         velocity: [0.0; 3],
         grounded: true,
@@ -1647,6 +1648,7 @@ fn faceted_unfold_uses_faceted_standing_check() {
     let habitus = options.habitus_table.of(zombie).expect("zombie habitus");
     let reach = Reach::of(habitus, options.content.tick_hz, Limit::FIFTY_DEGREES);
     let mut state = ActorState {
+        changing: 0,
         position: MorkPosition::at_metres([f64::from(vx) * 0.5, drawn_m + 2.0, f64::from(vz) * 0.5]).expect("pos"),
         velocity: [0.0; 3],
         grounded: false,

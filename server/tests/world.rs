@@ -4401,7 +4401,7 @@ mod dig {
         let clean = incomplete_places.is_some();
         let mut total_judged_landed = 0u64;
         let mut total_landed_heard = 0u64;
-        let mut total_denied_heard = [0u64; 8];
+        let mut total_denied_heard = [0u64; mork_core::predict::DENIED_REASONS];
         let mut total_unstored_heard = 0u64;
         let mut total_dropped_heard = 0u64;
         let mut total_refused_heard = 0u64;
@@ -6883,7 +6883,7 @@ mod facet_step {
                 let [heading, pitch] = turns.map(|turns| turns * std::f32::consts::TAU);
                 let level = pitch.cos();
                 let look = Look::along([heading.sin() * level, pitch.sin(), heading.cos() * level]).expect("a look");
-                let eyes = eyes(&player.habitus, &sample.state.position).expect("in the world");
+                let eyes = eyes(&sample.state.position, player.habitus.eye_height).expect("in the world");
                 let input =
                     MoveInput { yaw: yaw(turns[0]), pitch: yaw(turns[1]).cast_signed(), forward: 0, ..sample.input };
                 looks.push(Looks { sample: Sample { input, ..sample }, eyes, look });
@@ -6932,7 +6932,15 @@ mod facet_step {
                     let aims = timed(|| {
                         for Looks { sample, look, .. } in pass() {
                             let feet = &sample.state.position;
-                            let aim = aim_faceted(&cast.habitus, &table, feet, *look, &place.store, voxel);
+                            let aim = aim_faceted(
+                                &cast.habitus,
+                                &table,
+                                feet,
+                                cast.habitus.eye_height,
+                                *look,
+                                &place.store,
+                                voxel,
+                            );
                             met += usize::from(std::hint::black_box(aim).is_some());
                         }
                     });

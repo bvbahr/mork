@@ -6863,12 +6863,12 @@ pub(crate) mod tests {
         let feet = MorkPosition { chunk: [0, 1, -1], offset: [3.1, 0.0, 15.9] };
         let glow = LightContent { shape: LightShape::Point, level: 8, colour: [128, 255, 64] };
         let state = |position| ActorState { position, yaw: 900, pitch: -300, ..ActorState::default() };
-        let lit = LitActor::of(4, 2, &habitus, &state(feet), Some(glow)).expect("inside the world");
+        let lit = LitActor::of(4, 2, &habitus, &state(feet), 30, Some(glow)).expect("inside the world");
         assert_eq!(lit.beam, None, "a point light is no beam");
         // A cone light is a beam from the eyes along the look, and floods no grid.
         let cone = ConeContent { half_angle_degrees: 30, range_m: 20 };
         let torch = LightContent { shape: LightShape::Cone(cone), level: 15, colour: [255, 241, 216] };
-        let beamed = LitActor::of(4, 2, &habitus, &state(feet), Some(torch)).expect("inside the world");
+        let beamed = LitActor::of(4, 2, &habitus, &state(feet), 30, Some(torch)).expect("inside the world");
         let eyes = feet.moved([0.0, habitus.eye_height, 0.0]).expect("near");
         let beam = beamed.beam.expect("a beam");
         assert_eq!((beam.beam, beam.colour), (Beam::new(cone, 15, &eyes, 900, -300), [255, 241, 216]));
@@ -6884,10 +6884,10 @@ pub(crate) mod tests {
         assert_eq!(lit.eye, voxel(0.0, habitus.eye_height, 0.0));
         assert!(lit.body.fits() && lit.body.holds(lit.eye));
         assert_eq!((lit.id, lit.incarnation, lit.level, lit.colour), (4, 2, 8, [128, 255, 64]));
-        let unlit = LitActor::of(4, 2, &habitus, &state(feet), None);
+        let unlit = LitActor::of(4, 2, &habitus, &state(feet), 30, None);
         assert_eq!(unlit.map(|lit| (lit.level, lit.colour)), Some((0, [0; 3])));
         let edge = MorkPosition { chunk: [0, i32::MAX, 0], offset: [1.0, 15.9, 1.0] };
-        assert_eq!(LitActor::of(4, 2, &habitus, &state(edge), None), None, "its head past the world's last chunk");
+        assert_eq!(LitActor::of(4, 2, &habitus, &state(edge), 30, None), None, "its head past the world's last chunk");
     }
 
     /// The told set is `actors`, whole: those the replica held that it does not name are gone. No allocation, as the

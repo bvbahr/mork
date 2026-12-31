@@ -13,8 +13,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::content::MorkHabitus;
 use mork_core::movement::facets::{self, Aabb, Axis, BodyBox, Face, METRE, VOXEL};
 use mork_core::movement::{
-    ActorState, FULL_INPUT, MorkMovementMode, MoveInput, SKIN, Solids, coasting, heading_sin_cos, overlaps_solid,
-    wish_direction,
+    ActorState, FULL_INPUT, MoveInput, SKIN, Solids, coasting, heading_sin_cos, overlaps_solid, wish_direction,
 };
 use mork_core::world::ChunkPos;
 use mork_core::world::coords::{EDGE, VOXEL_METRES};
@@ -598,7 +597,7 @@ pub(crate) fn to_a_door_faceted<G: facets::Ground>(
     memory: &mut DoorStep,
     (cells, ground, push): (&mut facets::Cells, &G, [f32; 2]),
 ) -> Option<Bound> {
-    if state.mode == MorkMovementMode::Walk && !state.grounded && !memory.is_holding() {
+    if state.mode.on_foot() && !state.grounded && !memory.is_holding() {
         return None;
     }
     to_a_door_with(habitus, spacing, dt, state, wish_goal, memory, &mut FacetDoorProbe { cells, ground, dt, push })

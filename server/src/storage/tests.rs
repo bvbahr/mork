@@ -823,8 +823,8 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
         resign(&mut bad_footing);
         refuse(&bad_footing, room, "invalid mob footing");
     }
-    // 99 names no mode, and 3 names Climb, which is never saved.
-    for bad in [99_u32, 3] {
+    // 99 names no mode; 3 names Climb, and 4 to 6 the three of a stance, which only movement enters and no save holds.
+    for bad in [99_u32, 3, 4, 5, 6] {
         let mut bad_mode = baseline.clone();
         let mode_at = chars_end + 1 + 24 + 12 + 1 + 2 + 2;
         bad_mode[mode_at..mode_at + 4].copy_from_slice(&bad.to_le_bytes());

@@ -2,6 +2,7 @@
 //! breaks on the way.
 
 use super::*;
+use crate::actors::position::MorkPosition;
 use crate::content::tests_support::shaped_blocks;
 use crate::world::shape::SolidShape;
 use crate::world::voxel::RampMode;
@@ -60,7 +61,7 @@ fn a_client_on_a_roof_foretells_what_the_server_comes_to() {
                 let look =
                     Look::along([middle[0] - feet[0], middle[1] - feet[1] - habitus.eye_height, middle[2] - feet[2]])
                         .expect("a look");
-                let aim = h.predictor.aim(&habitus, look, &h.server_state.position, &h.client).expect("a slant");
+                let aim = h.predictor.aim(&habitus, look, &h.server_state, &h.client).expect("a slant");
                 assert_eq!(aim.hit, at, "{label}");
                 assert_eq!(h.client.voxel(at).map(Voxel::block), Some(slant));
                 tick += 1;
@@ -114,13 +115,13 @@ fn a_client_foretells_the_shapes_it_places_and_the_way_over_them() {
             let feet = MorkPosition::default().to(&stood.position);
             let [x, y, z] = middle.map(|c| c * VOXEL_METRES);
             let look = Look::along([x - feet[0], y - feet[1] - habitus.eye_height, z - feet[2]]).expect("a look");
-            let aim = h.predictor.aim(&habitus, look, &h.server_state.position, &h.client).expect("in reach");
+            let aim = h.predictor.aim(&habitus, look, &h.server_state, &h.client).expect("in reach");
             assert_eq!(aim.before, Some(at), "{label}: block {block} goes there");
             tick += 1;
             stood = h.step_tick(tick, MoveInput::neutral(), Some(Build::Place { at, block, look }));
             // Seen at once, and as what it is, before the server has heard of it.
             assert_eq!(h.client.voxel(at).map(Voxel::block), Some(AIR), "{label}: nothing heard yet");
-            let again = h.predictor.aim(&habitus, look, &h.server_state.position, &h.client).expect("in reach");
+            let again = h.predictor.aim(&habitus, look, &h.server_state, &h.client).expect("in reach");
             assert_eq!(again.hit, at, "{label}: block {block} is met");
             let shape = SolidShape::of(Voxel::new(block, mode).expect("it fits"), &h.client.table);
             assert_eq!(again.shape, shape, "{label}: block {block} and its side");

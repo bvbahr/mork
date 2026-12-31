@@ -891,6 +891,12 @@ pub(super) fn patch_edit<T: Terrain>(terrain: &T, patched: &mut PatchedGrounds, 
     true
 }
 
+/// Whether a build was denied for the stance of who builds, which no other actor and no chunk has a say in: the
+/// verdict is as certain as the replay's own state, whatever the client cannot see.
+fn stance_decides(denied: Option<&Denied>) -> bool {
+    denied == Some(&Denied::Stance)
+}
+
 /// What the client's judge made of a faceted build.
 pub(super) struct FacetedVerdict {
     pub result: Result<EditPlan, Denied>,
@@ -921,7 +927,9 @@ pub(super) fn judge_faceted<T: Terrain + Crowd>(
     let standing =
         std::iter::once((rules.habitus, own)).chain(terrain.others().map(|other| (other.habitus, other.state)));
     let result = build::plan_faceted(rules.habitus, terrain.table(), build, &told, view, read, standing);
-    let cause = if unready.get() || terrain.gap() {
+    let cause = if stance_decides(result.as_ref().err()) {
+        None
+    } else if unready.get() || terrain.gap() {
         Some(Cause::Unready)
     } else if let Some(crowd) = crowded_faceted(terrain, rules, build, &result, stale_ticks) {
         Some(crowd)
@@ -1002,15 +1010,17 @@ fn crowded_faceted<T: Terrain + Crowd>(
     terrain.others().any(near).then_some(Cause::Crowded)
 }
 
-/// What a player looking along `look` from the eyes of an actor of `habitus` whose feet are at
+/// What a player looking along `look` from eyes `eye_height` above the feet of an actor of `habitus` at
 /// `feet` aims at on faceted ground in `view`.
 pub(super) fn aim_faceted<T: Terrain>(
     view: &FacetedOverlaid<'_, T>,
     habitus: &MorkHabitus,
     look: Look,
     feet: &MorkPosition,
+    eye_height: f32,
 ) -> Option<Aim> {
-    build::aim_faceted(habitus, view.overlaid.terrain.table(), feet, look, view, |at| view.overlaid.voxel(at))
+    let table = view.overlaid.terrain.table();
+    build::aim_faceted(habitus, table, feet, eye_height, look, view, |at| view.overlaid.voxel(at))
 }
 
 /// What the client's judge made of a build.
@@ -1046,7 +1056,9 @@ pub(super) fn judge<T: Terrain + Crowd>(
     let standing =
         std::iter::once((rules.habitus, own)).chain(view.terrain.others().map(|other| (other.habitus, other.state)));
     let result = build::judge(rules.habitus, view.terrain.table(), build, &told, read, standing);
-    let cause = if unready.get() {
+    let cause = if stance_decides(result.as_ref().err()) {
+        None
+    } else if unready.get() {
         Some(Cause::Unready)
     } else if let Some(crowd) = crowded(view.terrain, rules, build, stale_ticks) {
         Some(crowd)
@@ -1077,15 +1089,17 @@ fn crowded<T: Terrain + Crowd>(terrain: &T, rules: &Rules<'_>, build: Build, sta
     terrain.others().any(near).then_some(Cause::Crowded)
 }
 
-/// What a player looking along `look` from the eyes of an actor of `habitus` whose feet are at `feet`
+/// What a player looking along `look` from eyes `eye_height` above the feet of an actor of `habitus` at `feet`
 /// aims at, in the world `view` shows.
 pub(super) fn aim<T: Terrain>(
     view: &Overlaid<'_, T>,
     habitus: &MorkHabitus,
     look: Look,
     feet: &MorkPosition,
+    eye_height: f32,
 ) -> Option<Aim> {
-    build::aim_from(habitus, view.terrain.table(), feet, look, |at| view.voxel(at).map(Voxel::block))
+    let table = view.terrain.table();
+    build::aim_from(habitus, table, feet, eye_height, look, |at| view.voxel(at).map(Voxel::block))
 }
 
 #[cfg(test)]
