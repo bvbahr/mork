@@ -47,12 +47,13 @@ crouch (only what must stay open for it); aiming while lying (harm); swimming; m
   DESIGN.md ends with where they meet.
 
 ## Next
-Step 1 is in its gate, then it merges; nothing shipped can lie down by it. Beside it the planner works the owner's answer about walls into the design (`vehicles/prone/walls.md` on the shelf), for a step of its own before the body's. For step 3: a blow sent just as a getting up ends may miss its own swing on the screen, as the gate goes by the pose last published (`Predictor::lies_by`, astra, low); the blow itself lands.
+Walls come before the body: the owner chose that no legs may be in a wall (2026-12-31), and the planner is making that design (`vehicles/prone/walls.md` on the shelf; the part for the downed and the dead goes to slice/harm). Once it holds, it goes into DESIGN.md and PLAN.md as a step of its own, and the second criterion is worded by it. The engine's gate (task/engine-choice) goes before that step when a slot is free. For step 3: a blow sent just as a getting up ends may miss its own swing on the screen, as the gate goes by the pose last published (`Predictor::lies_by`, astra, low); the blow itself lands.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Step 1, the stance, is built on task/prone (0baea6714, 2026-12-31): 3,284 tests of core, capi and server on both views, 330 of the harness, the client's 48,630 checks. Each new test was seen to fail on a planted break. Not reviewed yet, not merged.
 - astra reviewed step 1 (`vehicles/prone/step-1-review-astra.md` on the shelf: four medium, two low), and all are mended in one round (4d9367843 to 50dca8ea4, 2026-12-31); its verification says it may merge (`step-1-verify-astra.md`). A change may last 128 ticks; a step is heard by its speed, lying or not; a pitch is compared on the short grid only where it came from a change's word.
+- Step 1 is on main (55e584db5, 2026-12-31). Its gate at d780ea362: the whole suite on deb19, 3,699 tests in 150 of 158 s; CI run 52967217131, whose linux job went over the check's 60 s on a slow runner with every step passed and was green when run again (B-PXFAOHBA47WNWTTF); the load scenario on rob1 (`20261231T132138Z-scenarios`) within every budget, the dearest tick 4.35 of 8 ms as before. One figure is dearer than in the seven runs before: the reduced tier in `hunt128`, 8.2 µs a tick where it was 5.8 to 6.6. The scene's whole tick is as it was (2.43 ms at p99). The cause isn't known: its hunters turned more often than in any of those runs, but an earlier run with about as many ground reads was among the cheapest.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
