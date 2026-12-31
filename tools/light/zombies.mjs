@@ -13,9 +13,10 @@
 // D is the mean over a zombie's pixels of |l with it - l without it|, in steps of 255, l the brightness of the encoded
 // colour. Its pixels are those the check run marks as that figure's, whether they differ or not. A zombie of which no
 // pixel is marked is hidden: it has no D, it is told by name, and the tool leaves with 1. So it does where a session
-// gives no picture, where the beam falls in a picture meant to be without it or misses one meant to have it, and where
-// a zombie shows other pixels, or stands before something else, than in most sessions of the same cameras, as chunks
-// were still to come. Such a session is shot again first. The client holds the figures still in runs like these.
+// gives no picture, where a beam falls on a zombie or on what is behind it in a view meant to be without, where a view
+// meant to have the beam shows none of it, and where a zombie shows other pixels, or stands before something else, than
+// in most sessions of the same cameras, as chunks were still to come. Such a session is shot again first. The client
+// holds the figures still in runs like these.
 //
 // The tone is worked out from the pictures without it (curve.mjs), which is all the client does (tone.mjs).
 //
@@ -42,6 +43,7 @@ import { readDump, readPng } from './read.mjs';
  * @property {number} pixels 0 for one that is hidden
  * @property {number[]} box of its pixels: left, top, right, bottom
  * @property {number} own its mean brightness, in steps of 255
+ * @property {number} beamed how many of its pixels show a lamp's light, on it or behind it
  * @property {number} open how many of its pixels show the sky without it
  * @property {number} back how far what the others show then is from the eye, their mean in metres
  * @property {number} behind that of the same pixels without it
@@ -62,6 +64,8 @@ const WORDS = 'shade,sky,clouds,haze,dither';
 const DRY = { grass: [131, 131, 86], dirt: [106, 76, 54], stone: [140, 139, 135] };
 // The figure is 1.48 m high: at a metre it would cover about so many pixels.
 const WHOLE = 170_000;
+// The level of light under the open sky at night, as a check run keeps it, is 0.0546: what is over it is a lamp's.
+const MOON = 0.0549;
 // The ratio of D to the pin's under which a pair is marked for the owner (PLAN.md), by distance.
 /** @type {Record<string, Record<string, number>>} */
 const MARKS = {
@@ -230,7 +234,7 @@ function weigh(session, folder) {
     const beamed = Number(/ (\d+) beamed,/.exec(saidOf(folder, name))?.[1] ?? NaN);
     // A frame with a pixel out of the core's reach is not judged, but kept, and its beam not counted.
     if (Number.isNaN(beamed)) unjudged.push(`${session.name} ${name}`);
-    if (lit ? !(beamed > 0) : beamed > 0) faults.push(`${session.name} ${name}: ${beamed} pixels in the beam`);
+    if (lit && !(beamed > 0)) faults.push(`${session.name} ${name}: ${beamed} pixels in the beam`);
     // The pixels of each drawn figure, and where they are over the ground from the eye.
     /** @type {Map<number, { pixels: number[], x: number, z: number }>} */
     const figures = new Map();
@@ -256,7 +260,7 @@ function weigh(session, folder) {
         }))
         .sort((a, b) => a.off - b.off)[0];
       const pixels = near && near.off < 1.5 ? near.pixels : [];
-      const sums = { open: 0, back: 0, own: 0, behind: 0, d: 0, toned: 0, noDarker: 0 };
+      const sums = { beamed: 0, open: 0, back: 0, own: 0, behind: 0, d: 0, toned: 0, noDarker: 0 };
       const box = [Infinity, Infinity, -Infinity, -Infinity];
       for (const pixel of pixels) {
         const [with_, without] = [shown, bare].map((picture) =>
@@ -265,6 +269,7 @@ function weigh(session, folder) {
         if (!with_ || !without) continue;
         const from = 4 * ((dump.height - 1 - Math.floor(pixel / dump.width)) * dump.width + (pixel % dump.width));
         const [seen = 0, ...to] = empty.light.subarray(from, from + 4);
+        if (session.hour === 'night' && Math.max(seen, dump.light[from] ?? 0) > MOON) sums.beamed++;
         if (seen < 0) sums.open++;
         else sums.back += Math.hypot(...to);
         sums.own += 255 * bright(with_);
@@ -286,6 +291,7 @@ function weigh(session, folder) {
       }
       /** @param {number} sum */
       const mean = (sum) => sum / pixels.length;
+      if (!lit && sums.beamed > 0) faults.push(`${session.name} ${name} ${metres} m: ${sums.beamed} pixels in the beam`);
       zombies.push({
         view: name,
         kind: view.kind,
@@ -296,6 +302,7 @@ function weigh(session, folder) {
         light: session.light,
         pixels: pixels.length,
         box,
+        beamed: sums.beamed,
         open: sums.open,
         back: sums.back / Math.max(pixels.length - sums.open, 1),
         own: mean(sums.own),
