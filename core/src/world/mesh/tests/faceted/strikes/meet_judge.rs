@@ -1,6 +1,7 @@
-//! The judge of two cars that meet. It is told places, turns, speeds and spins after every step, and the bend of our
-//! own tyres, and it asks the engine nothing: the hulls are `meet_hulls`, its ground is our `ChunkGround`, and what the
-//! springs hold it finds by casting its own ray on our facets.
+//! The judge of two cars that meet. It is told places, turns, speeds and spins after every step, the bend of our own
+//! tyres, and how the engine says it moved each car (`Record`). It asks the engine nothing else: the hulls are
+//! `meet_hulls`, its ground is our `ChunkGround`, and what the springs hold it finds by casting its own ray on our
+//! facets.
 //!
 //! The rules are those of the gate's part 1. A step's number is the number of steps run when the state was read.
 
@@ -25,45 +26,27 @@ pub(super) const MET: f64 = 0.05;
 const SAMPLE: f64 = 0.05;
 const GRAVITY: f64 = 9.81;
 
-/// What a car may move past its speed, beside the pushing apart, where its hull is near nothing, m.
+/// How far a car's move may be beside the way of the speed it was moved by, and longer than the speeds before and after
+/// the step give, m.
 const OVER: f64 = 0.005;
-/// The distance at which the engine takes things for touching, m: Jolt's `mSpeculativeContactDistance`, 0.02 by
-/// default, which the shim leaves alone. A hull this near to ground, wall or car, before a step or after it, is near
-/// something.
-const TOUCHING: f64 = 0.02;
-/// What a car may move past its speed, beside the pushing apart, where its hull is near something, m: that same
-/// distance. The engine pushes by the contacts it found at a step's start, which a rolling car may have left by its
-/// end, and it moves a swept car by a speed that can't be read afterwards. A step past `OVER` and within this is told.
-const OVER_NEAR: f64 = TOUCHING;
-/// The steps of a second, over which what a car gains past its way is summed.
+/// How much further a car may be pushed apart than its hull is in something, m.
+const PUSH_ROOM: f64 = 0.02;
+/// A push over this is told, m.
+const TOLD: f64 = 0.005;
+/// The steps of a second, over which a car's pushes are summed.
 const SECOND: usize = 90;
-/// Jolt's pushing apart, worked out from its source (5.7.0, `ContactConstraintManager::sSolvePositionConstraint`,
-/// `AxisConstraintPart::SolvePositionConstraint`, `PhysicsSettings`) and the settings of these runs, before any figure:
-///
-/// - after the places are moved on by the speeds, the places are mended `mNumPositionSteps` = 2 times;
-/// - each time, a contact point's separation is its depth less `mPenetrationSlop` = 0.005 (the meetings' own setting),
-///   the depth taken as `mMaxPenetrationDistance` = 0.2 at most, and `mBaumgarte` = 0.2 of it is undone;
-/// - a manifold has 4 points at most, and all of them are told their depth from the places as they were when the
-///   manifold's turn began, so what they undo adds up: up to 4 × 0.2 of the depth a time;
-/// - between two cars of one mass each takes half; off the ground or a wall, which stand still, the car takes all.
-///   Turning takes part of what a point undoes, never adds to how far the middle goes.
-///
-/// So a car's middle moves past its speed by `share × Σ over the 2 times of min(4 × 0.2 × min(left, 0.2), left)`, with
-/// `left` the depth less the slop, less what the time before undid: 0.96 × share × (depth − 0.005) where the depth is
-/// under 0.2, and 0.32 × share m at most. The car's and the ground's parts add.
-fn pushed(depth: f64, share: f64) -> f64 {
-    let (slop, part, most, points) = (SLOP, 0.2, 0.2, 4.0);
-    let mut left = (depth - slop).max(0.0);
-    let mut moved = 0.0;
-    for _ in 0..2 {
-        let undone = (points * part * left.min(most)).min(left);
-        left -= undone;
-        moved += undone;
-    }
-    share * moved
-}
 /// The meetings' penetration slop, m.
 pub(super) const SLOP: f64 = 0.005;
+
+/// How the engine says one step moved a car.
+#[derive(Clone, Copy)]
+pub(super) struct Record {
+    /// The speed it was moved by.
+    pub(super) by: V,
+    /// Its pose after the move and the sweeps, before it was pushed out of what it was in.
+    pub(super) at: V,
+    pub(super) turn: Quat,
+}
 
 /// One car as it is after a step.
 #[derive(Clone, Copy)]
@@ -73,6 +56,8 @@ pub(super) struct Car {
     pub(super) velocity: V,
     pub(super) spin: V,
     pub(super) tread: [[f64; 2]; 4],
+    /// `None` where the step did not move it, as it slept.
+    pub(super) record: Option<Record>,
 }
 
 impl Car {
@@ -83,6 +68,7 @@ impl Car {
             .chain(&self.velocity)
             .chain(&self.spin)
             .chain(self.tread.iter().flatten())
+            .chain(self.record.iter().flat_map(|r| r.by.iter().chain(&r.at).chain(&r.turn)))
             .all(|v| v.is_finite())
     }
 
@@ -205,26 +191,13 @@ impl<'a> Under<'a> {
         !clear && places.iter().any(|&p| solid(&mut self.hulls[c], self.site, hull.world(p)))
     }
 
-    /// Whether the hull, its radius round it, is within `TOUCHING` of the ground or of a wall.
-    fn near(&self, hull: &Hull, places: &[V]) -> bool {
-        let wall = self.site.wall();
-        hull.corners().into_iter().chain(places.iter().map(|&p| hull.world(p))).any(|p| {
-            let over = (p[1] - self.site.height(p[0], p[2])) * self.site.normal_of_ground(p)[1];
-            over - ROUND <= TOUCHING
-                || wall.is_some_and(|(axis, face)| {
-                    let beside = (face - p[axis]).max(p[axis] - face - 0.5).max(0.0);
-                    beside.hypot((p[1] - WALL_TOP).max(0.0)) - ROUND <= TOUCHING
-                })
-        })
-    }
-
     /// How deep a hull that is in the solid is in it, m: `ROUND` at least.
     fn depth(&self, hull: &Hull) -> f64 {
         let [ground, wall] = self.depths(hull);
         ground.max(wall).max(ROUND)
     }
 
-    /// How deep the hull is in the ground, and in a wall below its top: what the pushing apart is told by.
+    /// How deep the hull is in the ground, and in a wall below its top.
     fn depths(&self, hull: &Hull) -> [f64; 2] {
         let corners = hull.corners();
         let low = corners
@@ -377,16 +350,19 @@ pub(super) struct Verdict {
     /// The largest rise from one step to the next, J, and the most the energy stood above where it was before, J.
     pub(super) rise: f64,
     pub(super) above: f64,
-    /// The furthest a middle went past its speed and the pushing apart, m, what is allowed beside them not taken off.
+    /// The furthest a car's move was beside the way of the speed it was moved by, and longer than the speeds before and
+    /// after the step give, m.
+    pub(super) beside: f64,
+    pub(super) longer: f64,
+    /// The furthest a car was pushed past how deep its hull was in something, m.
     pub(super) past: f64,
-    /// The steps in which a car near something went past them by more than `OVER` and no more than `OVER_NEAR`, the
-    /// largest such in m, and its step.
+    /// The steps in which a car was pushed over `TOLD`, the largest such push, m, and its step.
     pub(super) told_steps: usize,
     pub(super) told_most: f64,
     pub(super) told_at: usize,
-    /// The most that one car went past them within any second, m: all steps, and the told ones alone.
-    pub(super) gained: f64,
-    pub(super) gained_told: f64,
+    /// The most that one car was pushed within any second, m: the told pushes, and all.
+    pub(super) second_told: f64,
+    pub(super) second_all: f64,
     /// The step from which both were still for a second, the first time, and whether they are at the end.
     pub(super) still: Option<usize>,
     pub(super) still_at_end: bool,
@@ -405,10 +381,20 @@ struct Contact {
     moving_before: f64,
 }
 
+/// One overlap of the two hulls, along each axis of the second car.
 struct Episode {
-    /// The way from the first to the second as they came into one another, in the second's frame.
+    /// Where the first one's middle was as it began, and in the last sample, in the hulls' joint reaches.
     entry: V,
-    depth: f64,
+    last: V,
+    /// The deepest they were in a sample in which the middles had passed each other.
+    passing: V,
+}
+
+/// Where the first hull's middle is along each axis of the second, told from the second's, in the two hulls' joint
+/// reach along that axis.
+fn aside(hulls: &[Hull; 2]) -> V {
+    let l = hulls[1].local(hulls[0].at);
+    [0, 1, 2].map(|k| l[k] / (hulls[0].reach(hulls[1].axes[k]) + hulls[1].reach(hulls[1].axes[k])))
 }
 
 pub(super) struct Referee<'a> {
@@ -424,7 +410,7 @@ pub(super) struct Referee<'a> {
     last_way: V,
     episode: Option<Episode>,
     over: usize,
-    /// What each car went past its way in each of the last second's steps: all of it, and where it was told.
+    /// What each car was pushed in each of the last second's steps: where it was told, and all of it.
     lately: [VecDeque<[f64; 2]>; 2],
     still_from: Option<usize>,
     out: Verdict,
@@ -506,44 +492,36 @@ impl<'a> Referee<'a> {
         false
     }
 
-    /// How far each middle ended from the way its speed would take it, a way the engine's sweep may shorten, past what
-    /// the pushing apart can add; with the speed after the step or before it, whichever fits better.
+    /// Each car's move in the step: by the way the engine says it went, on the line of the speed it was moved by and no
+    /// longer than the speeds before and after give; then by how far it was pushed, no further than its hull was in
+    /// something where the way ended.
     fn jumped(&mut self, i: usize, was: &[Car; 2], now: &[Car; 2]) {
+        let still = |c: usize| Record { by: [0.0; 3], at: was[c].at, turn: was[c].turn };
+        let records = [0, 1].map(|c| now[c].record.unwrap_or_else(|| still(c)));
+        let moved = records.map(|r| Hull::of(r.at, r.turn));
+        let car = (-between(&moved[0], &moved[1]).0).max(0.0);
         let mut told = None::<f64>;
         for c in 0..2 {
-            let other = 1 - c;
-            let went = sub(now[c].at, was[c].at);
-            let past = [was[c].velocity, now[c].velocity].map(|v| {
-                let reach = mul(v, STEP);
-                let long = dot(reach, reach);
-                let share = if long > 0.0 { (dot(went, reach) / long).clamp(0.0, 1.0) } else { 0.0 };
-                let off = norm(sub(went, mul(reach, share)));
-                // What the step's mending sees: the hulls where the speeds alone have taken them. Those are the speeds
-                // after the step, or where the sweep has changed them since, nearer those before it, so the other
-                // car is asked at both, where it ended, which is short of both where the sweep held it back, and the
-                // hulls as they were besides.
-                let mine = Hull::of(add(was[c].at, reach), now[c].turn);
-                let car = [was[other].velocity, now[other].velocity]
-                    .map(|v| -between(&mine, &Hull::of(add(was[other].at, mul(v, STEP)), now[other].turn)).0)
-                    .into_iter()
-                    .chain([-between(&mine, &now[other].hull()).0])
-                    .fold(-between(&was[c].hull(), &was[other].hull()).0, f64::max);
-                let [ground, wall] = self.under.depths(&mine);
-                let [ground_was, wall_was] = self.under.depths(&was[c].hull());
-                off - pushed(car, 0.5) - pushed(ground.max(ground_was), 1.0) - pushed(wall.max(wall_was), 1.0)
-            });
-            let past = past[0].min(past[1]);
+            let went = sub(records[c].at, was[c].at);
+            let reach = mul(records[c].by, STEP);
+            let long = dot(reach, reach);
+            let share = if long > 0.0 { (dot(went, reach) / long).clamp(0.0, 1.0) } else { 0.0 };
+            let beside = norm(sub(went, mul(reach, share)));
+            let longer = norm(went) - norm(was[c].velocity).max(norm(now[c].velocity)) * STEP;
+            let push = norm(sub(now[c].at, records[c].at));
+            let [ground, wall] = self.under.depths(&moved[c]);
+            let past = push - (car + ground + wall);
+            self.out.beside = self.out.beside.max(beside);
+            self.out.longer = self.out.longer.max(longer);
             self.out.past = self.out.past.max(past);
-            let mut within = 0.0;
-            if past > OVER {
-                if past <= OVER_NEAR && self.near_something(c, was, now) {
-                    within = past;
-                    told = Some(told.map_or(past, |most: f64| most.max(past)));
-                } else {
-                    self.find(Rule::Jumped, i, past);
-                }
+            let excess = (beside - OVER).max(longer - OVER).max(past - PUSH_ROOM);
+            if excess > 0.0 {
+                self.find(Rule::Jumped, i, excess);
             }
-            self.gain(c, [past.max(0.0), within]);
+            if push > TOLD {
+                told = Some(told.map_or(push, |most: f64| most.max(push)));
+            }
+            self.gain(c, [if push > TOLD { push } else { 0.0 }, push]);
         }
         if let Some(most) = told {
             self.out.told_steps += 1;
@@ -553,13 +531,6 @@ impl<'a> Referee<'a> {
         }
     }
 
-    /// Whether car `c`'s hull is within `TOUCHING` of the other, of the ground or of a wall, before the step or after.
-    fn near_something(&self, c: usize, was: &[Car; 2], now: &[Car; 2]) -> bool {
-        [was, now].into_iter().any(|cars| {
-            between(&cars[0].hull(), &cars[1].hull()).0 <= TOUCHING || self.under.near(&cars[c].hull(), &self.places)
-        })
-    }
-
     fn gain(&mut self, c: usize, step: [f64; 2]) {
         let lately = &mut self.lately[c];
         lately.push_back(step);
@@ -567,8 +538,8 @@ impl<'a> Referee<'a> {
             lately.pop_front();
         }
         let sum = |k: usize| lately.iter().map(|s| s[k]).sum::<f64>();
-        self.out.gained = self.out.gained.max(sum(0));
-        self.out.gained_told = self.out.gained_told.max(sum(1));
+        self.out.second_told = self.out.second_told.max(sum(0));
+        self.out.second_all = self.out.second_all.max(sum(1));
     }
 
     /// The rules of the way from one step to the next.
@@ -580,18 +551,25 @@ impl<'a> Referee<'a> {
                 self.meet(i, was, &hulls, if gap > 0.0 { n } else { self.last_way }, energy_was);
             }
             if gap < 0.0 {
-                let entry = hulls[1].turned_in(self.last_way);
-                let episode = self.episode.get_or_insert(Episode { entry, depth: 0.0 });
-                episode.depth = episode.depth.max(-gap);
+                let at = aside(&hulls);
+                let episode = self.episode.get_or_insert(Episode { entry: at, last: at, passing: [0.0; 3] });
+                for ((deepest, &now), &was) in episode.passing.iter_mut().zip(&at).zip(&episode.last) {
+                    if (now < 0.0) != (was < 0.0) {
+                        *deepest = deepest.max(-gap);
+                    }
+                }
+                episode.last = at;
                 if hulls[0].holds(hulls[1].at) || hulls[1].holds(hulls[0].at) {
                     self.find(Rule::MiddleInside, i, -gap);
                 }
             } else if let Some(episode) = self.episode.take() {
-                // Out on the other side: the way that parts them is now nearer to the opposite of the way they came in
-                // than to square across it.
-                let exit = hulls[1].turned_in(n);
-                if episode.depth > 0.05 && dot(episode.entry, exit) < -std::f64::consts::FRAC_1_SQRT_2 {
-                    self.find(Rule::PassedThrough, i, episode.depth);
+                // Out on the other side than in: over half the joint reach away on one side as the overlap began and on
+                // the other as it ended, and deep as the middles passed.
+                let exit = aside(&hulls);
+                for ((from, to), deep) in episode.entry.into_iter().zip(exit).zip(episode.passing) {
+                    if from.abs() > 0.5 && to.abs() > 0.5 && from * to < 0.0 && deep > 0.05 {
+                        self.find(Rule::PassedThrough, i, deep);
+                    }
                 }
             }
             self.last_way = n;
@@ -626,7 +604,7 @@ impl<'a> Referee<'a> {
     }
 
     /// Whether the car's way crosses the solid itself: its middle under the ground or in the wall, or a place of its
-    /// hull out of the wall by the far face.
+    /// hull, its radius round it, out of the wall by the far face.
     fn through(&mut self, i: usize, c: usize, was: &Car, now: &Car) {
         let site = self.under.site;
         let moved = norm(sub(now.at, was.at)) + angle(was.turn, now.turn) * norm(CAR_HALF);
@@ -643,10 +621,12 @@ impl<'a> Referee<'a> {
             {
                 let out = self.places.iter().any(|&p| {
                     let (from, to) = (last.world(p), hull.world(p));
-                    from[axis] > face
-                        && from[axis] < face + 0.5
+                    // The place stands the radius inside the hull's surface.
+                    let (from_side, to_side) = (from[axis] + ROUND, to[axis] + ROUND);
+                    from_side > face
+                        && from_side <= face + 0.5
                         && from[1] < WALL_TOP
-                        && to[axis] >= face + 0.5
+                        && to_side > face + 0.5
                         && to[1] < WALL_TOP
                 });
                 if out {

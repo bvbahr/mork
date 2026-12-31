@@ -33,7 +33,7 @@ use super::jolt_loads::{Loaded, loaded};
 use super::judge::Held;
 use super::loads::Many;
 use super::meet_hulls::between;
-use super::meet_judge::{Car, Referee, Rule, SLOP, STEP, TICK, Verdict, WATCHED, way};
+use super::meet_judge::{Car, Record, Referee, Rule, SLOP, STEP, TICK, Verdict, WATCHED, way};
 use super::scene::{Triangles, under};
 use super::*;
 
@@ -340,9 +340,11 @@ impl Group {
         format!("{},{},{}", self.way.name(), self.speed, self.place.name())
     }
 
-    /// Whether the rule allows none here: in the extra groups the response is told.
-    fn never(self, rule: Rule) -> bool {
-        rule.never() && !(self.place == Place::WallNear && rule == Rule::NoResponse)
+    /// Whether the rule allows none in this meeting: in the extra groups the response is only told where the wall was
+    /// touched by the step judged.
+    fn never(self, rule: Rule, verdict: &Verdict) -> bool {
+        let two_impacts = self.place == Place::WallNear && rule == Rule::NoResponse && wall_by_then(verdict);
+        rule.never() && !two_impacts
     }
 
     fn name(self) -> String {
@@ -521,7 +523,8 @@ fn world(shared: &Shared, double: bool, far: f64, start: &Start, which: &[usize]
 fn read(world: &Loaded, c: usize, far: f64) -> Car {
     let now = world.state(c);
     let at = sub(now.at, [far, 0.0, far]);
-    Car { at, turn: now.turn, velocity: now.velocity, spin: now.spin, tread: world.tread(c) }
+    let record = world.record(c).map(|r| Record { by: r.by, at: sub(r.at, [far, 0.0, far]), turn: r.turn });
+    Car { at, turn: now.turn, velocity: now.velocity, spin: now.spin, tread: world.tread(c), record }
 }
 
 /// A start judged alone: the step in which the hulls would touch, by the judge's own geometry, and what each car has
@@ -695,6 +698,11 @@ fn run_start(
     Err(format!("{} start {k}: no start in {DRAWS} draws, the last: {refused}", group.name()))
 }
 
+/// Whether a hull was at the wall by the step in which the response is judged.
+fn wall_by_then(verdict: &Verdict) -> bool {
+    verdict.wall_touched.zip(verdict.contact).is_some_and(|(wall, contact)| wall <= contact + TICK)
+}
+
 fn told_found(verdict: &Verdict) -> String {
     let mut out = String::new();
     for f in &verdict.found {
@@ -709,14 +717,15 @@ fn told_found(verdict: &Verdict) -> String {
 
 const HEAD: &str = "group | start | draw | seed | m/s a tick before | side drawn, m | off by, mm | drift, mm | touch step | \
 contact step | closest, cm | deepest, cm | over 5 cm, steps | closing before, after | rise, J | above, J | \
-past the pushing sum, cm | steps told, 5 mm to 2 cm | gained in a second, mm: all, told | wall touched, step | still first, s | still at end | end m/s | bits | found";
+beside the speed moved by, past the speeds, mm | pushed past the depth, mm | steps pushed over 5 mm, the largest, mm | \
+pushed in a second, mm: over 5 mm, all | wall touched, step | still first, s | still at end | end m/s | bits | found";
 
 fn row(met: &Met) -> String {
     let v = &met.verdict;
     let still = v.still.zip(v.contact).map_or("never".to_owned(), |(s, c)| format!("{:.1}", (s - c) as f64 * STEP));
     format!(
         "{} | {} | {} | {:016x} | {:.2} {:.2} | {:.2} | {:.1} | {:.1} | {} | {} | {:.1} | {:.1} | {} | {:.2}, {:.2} | \
-         {:.0} | {:.0} | {:.2} | {} | {:.1}, {:.1} | {} | {still} | {} | {:.2} {:.2} | {} | {}",
+         {:.0} | {:.0} | {:.2} {:.2} | {:.1} | {}, {:.1} | {:.1}, {:.1} | {} | {still} | {} | {:.2} {:.2} | {} | {}",
         met.group.name(),
         met.start,
         met.draw,
@@ -735,10 +744,13 @@ fn row(met: &Met) -> String {
         v.closing[1],
         v.rise,
         v.above,
-        100.0 * v.past,
+        1000.0 * v.beside,
+        1000.0 * v.longer,
+        1000.0 * v.past,
         v.told_steps,
-        1000.0 * v.gained,
-        1000.0 * v.gained_told,
+        1000.0 * v.told_most,
+        1000.0 * v.second_told,
+        1000.0 * v.second_all,
         v.wall_touched.map_or("-".to_owned(), |s| s.to_string()),
         if v.still_at_end { "yes" } else { "no" },
         v.end_speeds[0],
@@ -806,12 +818,14 @@ fn judge_judges() {
             }
             let most = |of: fn(&Verdict) -> f64| met.iter().flatten().map(|m| of(&m.verdict)).fold(f64::MIN, f64::max);
             println!(
-                "over all: closest at most {:.1} cm, deepest {:.1} cm, largest rise {:.0} J, above {:.0} J, past what's allowed {:.2} cm",
+                "over all: closest at most {:.1} cm, deepest {:.1} cm, largest rise {:.0} J, above {:.0} J, beside the speed moved by {:.2} mm, past the speeds {:.2} mm, pushed past the depth {:.2} mm",
                 100.0 * most(|v| v.closest),
                 100.0 * most(|v| v.deepest),
                 most(|v| v.rise),
                 most(|v| v.above),
-                100.0 * most(|v| v.past)
+                1000.0 * most(|v| v.beside),
+                1000.0 * most(|v| v.longer),
+                1000.0 * most(|v| v.past)
             );
             let rule = match fault {
                 Fault::None => None,
@@ -870,11 +884,9 @@ fn told(met: &[Result<Met, String>], double: bool) -> Vec<String> {
         }
         println!("{}: {} | again: {}", met.group.name(), told_found(v), again(met, double));
         if met.group.place == Place::WallNear && v.found.iter().any(|f| f.rule == Rule::NoResponse) {
-            let by = v.contact.map(|c| c + TICK);
-            let touched = v.wall_touched.zip(by).is_some_and(|(wall, by)| wall <= by);
-            println!("  the wall touched by the judged step: {}", if touched { "yes" } else { "no" });
+            println!("  the wall touched by the judged step: {}", if wall_by_then(v) { "yes" } else { "no" });
         }
-        let never = v.found.iter().any(|f| met.group.never(f.rule));
+        let never = v.found.iter().any(|f| met.group.never(f.rule, v));
         if never || v.invalid.is_some() {
             broken.push(format!(
                 "{} {}: {} | {}",
@@ -897,16 +909,16 @@ fn told(met: &[Result<Met, String>], double: bool) -> Vec<String> {
     broken
 }
 
-/// What is told and breaks nothing: the steps in which a car near something went 5 mm to 2 cm past its way, and what
-/// one car gained past its way within a second.
-fn told_past(by_group: &BTreeMap<String, Vec<&Met>>) {
-    println!("\ngroup | steps 5 mm to 2 cm | largest, mm, and where | most gained in a second, mm: all, told");
-    let (mut steps, mut most, mut gained, mut gained_told) = (0, 0.0_f64, 0.0_f64, 0.0_f64);
+/// What is told and breaks nothing: the steps in which a car was pushed over 5 mm, and what one car was pushed within a
+/// second.
+fn told_pushes(by_group: &BTreeMap<String, Vec<&Met>>) {
+    println!("\ngroup | steps pushed over 5 mm | largest, mm, and where | most in a second, mm: over 5 mm, all");
+    let (mut steps, mut most, mut second_told, mut second_all) = (0, 0.0_f64, 0.0_f64, 0.0_f64);
     for (name, met) in by_group {
         let count: usize = met.iter().map(|m| m.verdict.told_steps).sum();
         let largest = met.iter().max_by(|a, b| a.verdict.told_most.total_cmp(&b.verdict.told_most)).expect("a meeting");
         let of = |f: fn(&Verdict) -> f64| met.iter().map(|m| f(&m.verdict)).fold(0.0, f64::max);
-        let (all, within) = (of(|v| v.gained), of(|v| v.gained_told));
+        let (told, all) = (of(|v| v.second_told), of(|v| v.second_all));
         let at = if count == 0 {
             "-".to_owned()
         } else {
@@ -919,17 +931,17 @@ fn told_past(by_group: &BTreeMap<String, Vec<&Met>>) {
                 largest.verdict.told_at
             )
         };
-        println!("{name} | {count} | {at} | {:.1}, {:.1}", 1000.0 * all, 1000.0 * within);
+        println!("{name} | {count} | {at} | {:.1}, {:.1}", 1000.0 * told, 1000.0 * all);
         steps += count;
         most = most.max(largest.verdict.told_most);
-        (gained, gained_told) = (gained.max(all), gained_told.max(within));
+        (second_told, second_all) = (second_told.max(told), second_all.max(all));
     }
     println!(
-        "over all: {steps} steps 5 mm to 2 cm, the largest {:.1} mm; the most one car gained in a second {:.1} mm, in \
-         told steps {:.1} mm",
+        "over all: {steps} steps pushed over 5 mm, the largest {:.1} mm; the most one car was pushed in a second \
+         {:.1} mm in pushes over 5 mm, {:.1} mm in all",
         1000.0 * most,
-        1000.0 * gained,
-        1000.0 * gained_told
+        1000.0 * second_told,
+        1000.0 * second_all
     );
 }
 
@@ -950,7 +962,7 @@ fn summary(met: &[Result<Met, String>]) -> (BTreeMap<String, usize>, usize) {
         let draws: Vec<u32> = met.iter().map(|m| m.draw + 1).collect();
         let mut broke: BTreeMap<Rule, u32> = BTreeMap::new();
         for m in met {
-            for f in m.verdict.found.iter().filter(|f| group.never(f.rule)) {
+            for f in m.verdict.found.iter().filter(|f| group.never(f.rule, &m.verdict)) {
                 *broke.entry(f.rule).or_default() += 1;
             }
         }
@@ -982,7 +994,7 @@ fn summary(met: &[Result<Met, String>]) -> (BTreeMap<String, usize>, usize) {
             deep += counted;
         }
     }
-    told_past(&by_group);
+    told_pushes(&by_group);
     let draws: u32 = met.iter().flatten().map(|m| m.draw + 1).sum();
     let without = met.iter().filter(|m| m.is_err()).count();
     let invalid = met.iter().flatten().filter(|m| m.verdict.invalid.is_some()).count();
@@ -1089,6 +1101,7 @@ fn geometry() {
         velocity: [0.0; 3],
         spin: [0.0; 3],
         tread: [[0.0; 2]; 4],
+        record: None,
     };
     let pressed = super::meet_judge::pressed(&built.held, &car);
     for (i, c) in pressed.into_iter().enumerate() {

@@ -55,6 +55,18 @@ pub struct State {
     pub asleep: i32,
 }
 
+/// The `JwMoved` of shim.h: how one step moved a body.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Moved {
+    /// The speed it was moved by.
+    pub by: [f64; 3],
+    /// Its pose after the move and the sweeps, before the first pass that pushes bodies apart.
+    pub at: [f64; 3],
+    pub turn: [f64; 4],
+    ran: i32,
+}
+
 #[repr(C)]
 struct Api {
     make: unsafe extern "C" fn(*const Config) -> *mut c_void,
@@ -81,6 +93,7 @@ struct Api {
     temp_peak: unsafe extern "C" fn(*const c_void) -> u32,
     touching: unsafe extern "C" fn(*const c_void, *mut f64, u32) -> u32,
     share_ground: unsafe extern "C" fn(*mut c_void, *const c_void, f64),
+    moved: unsafe extern "C" fn(*const c_void, u32, *mut Moved),
 }
 
 unsafe extern "C" {
@@ -146,6 +159,13 @@ impl World {
     /// Takes `ground`'s parts as this world's ground, sharing the shape. No part may be added or changed after.
     pub fn share_ground(&mut self, ground: &Ground, friction: f64) {
         unsafe { (self.api.share_ground)(self.raw, ground.0.raw, friction) }
+    }
+
+    /// How the last step moved a body; `None` where it did not, as the body slept.
+    pub fn moved(&self, id: u32) -> Option<Moved> {
+        let mut out = Moved::default();
+        unsafe { (self.api.moved)(self.raw, id, &raw mut out) };
+        (out.ran != 0).then_some(out)
     }
 
     /// Builds a mesh's shape for the next [`Self::swap_part`].

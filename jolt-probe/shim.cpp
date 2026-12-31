@@ -162,9 +162,51 @@ ShapeRefC mesh_shape(const double* points, uint32_t n_points, const uint32_t* in
 
 }  // namespace
 
+namespace {
+
+// What the last step's moves were: by body, and which bodies were moved.
+struct Record {
+    explicit Record(uint32_t bodies) : of(bodies) { ids.reserve(bodies); }
+    std::vector<JwMoved> of;
+    std::vector<BodyID> ids;
+};
+
+// The record of the world that is stepping on this thread: the job system runs every job on the caller's.
+thread_local Record* recording = nullptr;
+
+}  // namespace
+
+// The two calls of the patched PhysicsSystem.cpp. They only read the engine's own.
+namespace JPH {
+
+void JwRecordSpeed(const Body& body) {
+    if (recording == nullptr) return;
+    JwMoved& moved = recording->of[body.GetID().GetIndex()];
+    tell(body.GetLinearVelocity(), moved.by);
+    moved.moved = 1;
+    recording->ids.push_back(body.GetID());
+}
+
+void JwRecordPoses(const PhysicsSystem& system) {
+    if (recording == nullptr) return;
+    for (BodyID id : recording->ids) {
+        const Body* body = system.GetBodyLockInterfaceNoLock().TryGetBody(id);
+        if (body == nullptr) abort();
+        JwMoved& moved = recording->of[id.GetIndex()];
+        tell(body->GetPosition(), moved.at);
+        const Quat turn = body->GetRotation();
+        moved.turn[0] = turn.GetX();
+        moved.turn[1] = turn.GetY();
+        moved.turn[2] = turn.GetZ();
+        moved.turn[3] = turn.GetW();
+    }
+}
+
+}  // namespace JPH
+
 struct JwWorld {
     JPH_OVERRIDE_NEW_DELETE
-    explicit JwWorld(const JwConfig& config) : temp(config.temp_bytes), jobs(cMaxPhysicsJobs) {}
+    explicit JwWorld(const JwConfig& config) : temp(config.temp_bytes), jobs(cMaxPhysicsJobs), record(config.max_bodies) {}
     Layers layers;
     VersusBroad versus_broad;
     Versus versus;
@@ -178,6 +220,7 @@ struct JwWorld {
     BodyID ground_body;
     std::vector<Vec3> part_at;
     ShapeRefC prepared;
+    Record record;
 };
 
 namespace {
@@ -412,8 +455,15 @@ void optimize(JwWorld* world) { world->system.OptimizeBroadPhase(); }
 uint32_t step(JwWorld* world, float dt) {
     world->listener.pairs.clear();
     world->listener.touches.clear();
-    return uint32_t(world->system.Update(dt, 1, &world->temp, &world->jobs));
+    for (BodyID id : world->record.ids) world->record.of[id.GetIndex()] = JwMoved{};
+    world->record.ids.clear();
+    recording = &world->record;
+    const auto errors = world->system.Update(dt, 1, &world->temp, &world->jobs);
+    recording = nullptr;
+    return uint32_t(errors);
 }
+
+void moved(const JwWorld* world, uint32_t id, JwMoved* out) { *out = world->record.of[BodyID(id).GetIndex()]; }
 
 uint32_t contacts(JwWorld* world, uint64_t* pairs, uint32_t capacity) {
     auto& kept = world->listener.pairs;
@@ -441,7 +491,7 @@ uint32_t touching(const JwWorld* world, double* out, uint32_t capacity) {
 
 const JwApi kApi = {make,      destroy,     mesh,     reshape,  remove,         part,     prepare,   swap_part,
                     remove_part, trunk,     body,     velocity, place,          activate, state,     point_velocity,
-                    force,     ray,         optimize, step,     contacts,       temp_peak, touching,  share_ground};
+                    force,     ray,         optimize, step,     contacts,       temp_peak, touching,  share_ground, moved};
 
 }  // namespace
 

@@ -46,6 +46,17 @@ typedef struct {
     int32_t asleep;
 } JwState;
 
+// How one step moved a body, as the patched Jolt tells it (patches/moved.patch).
+typedef struct {
+    // The speed it was moved by.
+    double by[3];
+    // Its pose after the move and the sweeps, before the first pass that pushes bodies apart.
+    double at[3];
+    double turn[4];
+    // 0 where the step did not move it, as it slept: the rest then says nothing.
+    int32_t moved;
+} JwMoved;
+
 // Every function of one precision's build.
 typedef struct {
     JwWorld* (*make)(const JwConfig*);
@@ -83,6 +94,7 @@ typedef struct {
     uint32_t (*touching)(const JwWorld*, double* out, uint32_t capacity);
     // The ground of `from` as `world`'s, the shape shared.
     void (*share_ground)(JwWorld* world, const JwWorld* from, double friction);
+    void (*moved)(const JwWorld*, uint32_t id, JwMoved* out);
 } JwApi;
 
 #ifdef __cplusplus

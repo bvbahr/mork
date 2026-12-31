@@ -6,6 +6,7 @@
 
 use std::env;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// Whether Jolt is deterministic across platforms where `MORK_JOLT_DETERMINISTIC` doesn't say.
 const DETERMINISTIC: bool = true;
@@ -38,11 +39,35 @@ fn sources(folder: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The one file of Jolt the probe changes, and the patch that does it: it records by which speed each body is moved, and
+/// where it is before it is pushed out of what it is in. It only reads (`patches/moved.patch`).
+const PATCHED: &str = "Jolt/Physics/PhysicsSystem.cpp";
+const PATCH: &str = "patches/moved.patch";
+
+/// A patched copy of Jolt's file under the build's own folder; the release is left as it was unpacked.
+fn patched(source: &Path) -> PathBuf {
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets it")).join("patched");
+    let file = out.join(PATCHED);
+    std::fs::create_dir_all(file.parent().expect("a file in a folder")).expect("a folder for the patched file");
+    // Copied by its bytes, so that the copy of an earlier build is never patched twice.
+    std::fs::write(&file, std::fs::read(source.join(PATCHED)).expect("the file to patch")).expect("the copy");
+    let ours = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it")).join(PATCH);
+    let done = Command::new("patch")
+        .args(["-p1", "--fuzz=0", "--no-backup-if-mismatch", "-d"])
+        .arg(&out)
+        .arg("-i")
+        .arg(&ours)
+        .status()
+        .expect("the patch program");
+    assert!(done.success(), "{PATCH} does not apply to this Jolt");
+    file
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=MORK_JOLT_SOURCE");
     println!("cargo:rerun-if-env-changed=MORK_JOLT_DETERMINISTIC");
     println!("cargo:rerun-if-env-changed=MORK_JOLT_LEVEL");
-    for ours in ["shim.h", "shim.cpp", "alloc.cpp"] {
+    for ours in ["shim.h", "shim.cpp", "alloc.cpp", PATCH] {
         println!("cargo:rerun-if-changed={ours}");
     }
     let source = env::var_os("MORK_JOLT_SOURCE").map(PathBuf::from).expect(
@@ -56,6 +81,10 @@ fn main() {
     let mut jolt = Vec::new();
     sources(&source.join("Jolt"), &mut jolt);
     jolt.sort();
+    // In its own place in the order, so that the link is as it was.
+    let original = source.join(PATCHED);
+    let at = jolt.iter().position(|path| *path == original).expect("the file to patch is among the sources");
+    jolt[at] = patched(&source);
 
     for double in [false, true] {
         let mut build = cc::Build::new();

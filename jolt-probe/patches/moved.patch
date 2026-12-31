@@ -1,0 +1,29 @@
+--- a/Jolt/Physics/PhysicsSystem.cpp
++++ b/Jolt/Physics/PhysicsSystem.cpp
+@@ -39,6 +39,10 @@
+ 
+ JPH_NAMESPACE_BEGIN
+ 
++// jolt-probe: what the probe records of each body's move. Both only read (shim.cpp).
++void JwRecordSpeed(const Body &inBody);
++void JwRecordPoses(const PhysicsSystem &inSystem);
++
+ #ifdef JPH_DEBUG_RENDERER
+ bool PhysicsSystem::sDrawMotionQualityLinearCast = false;
+ #endif // JPH_DEBUG_RENDERER
+@@ -1649,6 +1653,7 @@
+ 
+ 			// Get delta position
+ 			Vec3 delta_pos = body.GetLinearVelocity() * delta_time;
++			JwRecordSpeed(body); // jolt-probe: the speed it is moved by
+ 
+ 			// If the position should be updated (or if it is delayed because of CCD)
+ 			bool update_position = true;
+@@ -2530,6 +2535,7 @@
+ 
+ void PhysicsSystem::JobSolvePositionConstraints(PhysicsUpdateContext *ioContext, PhysicsUpdateContext::Step *ioStep)
+ {
++	JwRecordPoses(*this); // jolt-probe: moved and swept, not yet pushed apart
+ #ifdef JPH_ENABLE_ASSERTS
+ 	// We fix up position errors
+ 	BodyAccess::Grant grant(BodyAccess::EAccess::None, BodyAccess::EAccess::ReadWrite);

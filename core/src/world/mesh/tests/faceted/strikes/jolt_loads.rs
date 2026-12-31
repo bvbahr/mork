@@ -235,6 +235,11 @@ impl Loaded {
         self.world.state(self.cars[car].body)
     }
 
+    /// How the engine says the last step moved a car.
+    pub(super) fn record(&self, car: usize) -> Option<jolt_probe::Moved> {
+        self.world.moved(self.cars[car].body)
+    }
+
     /// Our tyres' own: how far each tread is bent.
     pub(super) fn tread(&self, car: usize) -> [[f64; 2]; 4] {
         self.cars[car].tread

@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 
 use super::geom::{self, V, add, mul, sub};
-use super::meet_judge::{Car, Referee, Rule, STEP};
+use super::meet_judge::{Car, Record, Referee, Rule, STEP};
 use super::meetings::{Built, Terrain, build};
 
 /// The step in which the cars of most plants meet.
@@ -42,7 +42,7 @@ struct Plant {
     tweak: Box<dyn Fn(usize, &mut [Car; 2])>,
     /// What must be found, and nothing else.
     finds: &'static [Rule],
-    /// The steps that must be told as 5 mm to 2 cm past the way.
+    /// The steps that must be told as pushed over 5 mm.
     told: usize,
 }
 
@@ -108,6 +108,13 @@ fn scrape() -> (usize, [Keys; 2]) {
     (meet, [vec![(0, back(meet)), (meet + 2, touch), (meet + 92, gone)], vec![(0, [0.0, RIDE, 0.0])]])
 }
 
+/// The first car goes 20 cm into the other, is thrown aside until 5 mm of their widths are shared, and goes on past.
+fn aside_and_past() -> [Keys; 2] {
+    let deep = first(0.21);
+    let beside = add(deep, [0.0, 0.0, 1.795]);
+    then(&[(47, deep), (74, beside), (205, [6.7, RIDE, 1.795])])
+}
+
 fn none() -> Box<dyn Fn(usize, &mut [Car; 2])> {
     Box::new(|_, _| {})
 }
@@ -127,8 +134,8 @@ fn plants() -> Vec<Plant> {
         }
     });
     // A step to the side that the speed knows nothing of, taken where both are at rest: with the cars 29 cm over the
-    // ground and far apart, or with their hulls 1 cm over it.
-    let stepped = |name, height: f64, by: f64, finds, told| {
+    // ground and far apart, or with their hulls 1 cm over it. `push`: the engine records it as a push.
+    let stepped = |name, height: f64, by: f64, push: bool, finds, told| {
         let mut keys = bounce();
         for key in keys.iter_mut().flatten() {
             key.1[1] = height;
@@ -136,20 +143,36 @@ fn plants() -> Vec<Plant> {
         let rest = keys[0].last().expect("a key").1;
         keys[0].extend([(199, rest), (200, add(rest, [0.0, 0.0, by]))]);
         let mut stepped = plant(name, keys, finds);
-        stepped.tweak = Box::new(|i, cars| {
+        stepped.tweak = Box::new(move |i, cars| {
             if i == 200 {
                 cars[0].velocity = [0.0; 3];
+                if push {
+                    let before = sub(cars[0].at, [0.0, 0.0, by]);
+                    cars[0].record = Some(Record { by: [0.0; 3], at: before, turn: cars[0].turn });
+                }
             }
         });
         stepped.told = told;
         stepped
     };
     let on_ground = 4.0 + 0.6 + 0.01;
+    // At 10 m/s on the way in, one step goes twice as far, by a recorded speed of twice as much.
+    let mut twice = plant("a recorded speed twice the others", stop(10.0, 0.01), &[Rule::Jumped]);
+    twice.tweak = Box::new(|i, cars| {
+        if i == 30 {
+            let by = mul(cars[0].velocity, 2.0);
+            cars[0].at = add(cars[0].at, mul(cars[0].velocity, STEP));
+            cars[0].record = Some(Record { by, at: cars[0].at, turn: cars[0].turn });
+        }
+    });
     let mut out = vec![
         creeps,
-        stepped("1.5 cm in a step near nothing", RIDE, 0.015, &[Rule::Jumped], 0),
-        stepped("2.5 cm in a step on the ground", on_ground, 0.025, &[Rule::Jumped], 0),
-        stepped("told: 1.5 cm in a step on the ground", on_ground, 0.015, &[], 1),
+        twice,
+        stepped("1.5 cm in a step near nothing", RIDE, 0.015, false, &[Rule::Jumped], 0),
+        stepped("2.5 cm in a step on the ground", on_ground, 0.025, false, &[Rule::Jumped], 0),
+        stepped("1.5 cm in a step on the ground, not recorded", on_ground, 0.015, false, &[Rule::Jumped], 0),
+        stepped("told: 1.5 cm pushed on the ground", on_ground, 0.015, true, &[], 1),
+        stepped("3 cm pushed off nothing", RIDE, 0.03, true, &[Rule::Jumped], 1),
         plant("clean: stop at 1 cm", stop(10.0, 0.01), &[]),
         plant("clean: there and back", bounce(), &[]),
         plant("missed: stop at 6 cm", stop(10.0, 0.06), &[Rule::Missed]),
@@ -177,6 +200,13 @@ fn plants() -> Vec<Plant> {
             &[Rule::PassedThrough, Rule::NoResponse, Rule::Deep, Rule::Long, Rule::MiddleInside],
         ),
         plant("a 1 cm scrape that nothing answers", past(0.01, 10.0), &[Rule::NoResponse]),
+        // Side by side they are 1.748 m apart, so their widths share 5.2 cm from end to end.
+        plant(
+            "through the other, 5.2 cm deep",
+            past(0.052, 10.0),
+            &[Rule::PassedThrough, Rule::NoResponse, Rule::Long],
+        ),
+        plant("clean: 20 cm deep, thrown aside, past 5 mm deep", aside_and_past(), &[]),
     ];
     // The first ride in at 0.45 m/s each and go on for 4 steps after they are near.
     let mut slow = plant("no response: closing goes on for 4 steps", stop(0.45, 0.01), &[Rule::NoResponse]);
@@ -257,6 +287,21 @@ fn plants() -> Vec<Plant> {
     );
     through.land = Terrain::WallAlong;
     out.push(through);
+    // Turned across, its nose level, and driven at the wall until it stands 4 cm out of the far face; then back.
+    let back = add(first(0.0), [0.0, 0.0, -1.0]);
+    let out_by = add(first(0.0), [0.0, 0.0, -0.16]);
+    let mut nose = plant(
+        "a nose 4 cm out of the wall's far face",
+        then(&[(135, first(0.0)), (199, back), (300, out_by), (320, out_by), (420, back)]),
+        &[Rule::ThroughGround],
+    );
+    nose.land = Terrain::WallAlong;
+    nose.tweak = Box::new(|i, cars| {
+        if i >= 200 {
+            cars[0].turn = geom::about([0.0, 1.0, 0.0], std::f64::consts::FRAC_PI_2);
+        }
+    });
+    out.push(nose);
     out
 }
 
@@ -274,9 +319,14 @@ fn judged(built: &Built, plant: &Plant, narrow: bool, lead: usize) -> super::mee
                 velocity: mul(sub(now, before), 1.0 / STEP).map(told),
                 spin: [0.0; 3],
                 tread: [[0.0; 2]; 4],
+                record: None,
             }
         });
         (plant.tweak)(i, &mut cars);
+        // Where a plant records nothing else, the car was moved where it is, by the speed it is told with.
+        for car in &mut cars {
+            car.record.get_or_insert(Record { by: car.velocity, at: car.at, turn: car.turn });
+        }
         cars
     };
     let mut referee = Referee::new(built.site, &built.held, plant.meet + 1, plant.meet - lead);
