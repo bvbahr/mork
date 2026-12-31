@@ -625,6 +625,12 @@ static bool bare_viewpoint(void)
     return length >= sizeof END - 1 && strcmp(name + length - (sizeof END - 1), END) == 0;
 }
 
+/* Whether this is a check run that keeps what it reads (check_dump). */
+static bool keeps_checks(void)
+{
+    return app.options.check_light && getenv("MORK_CHECK_DUMP") != nullptr;
+}
+
 /* The actors while the visit's session holds them, standing on the visit's centre chunk. With the
    camera in the player's eyes, the player's own is drawn as seen from them: its body below the
    camera, facing and looking as the camera does. */
@@ -639,8 +645,10 @@ static bool update_actors(const MorkView *view)
     MorkFirstPersonEye eye = { .position = app.camera.eye,
                                .yaw = walk_yaw_radians(&app.walk),
                                .pitch = walk_pitch_radians(&app.walk) };
-    return actors_scene_update(&app.actors, corner, (float)sapp_frame_duration(), &app.camera.eye,
-                               in_eyes ? &eye : nullptr);
+    /* A check run that keeps what it reads holds the figures still, so that two such runs show the same ones (the light's
+       trial, never merged). */
+    float passed = keeps_checks() ? 0.0f : (float)sapp_frame_duration();
+    return actors_scene_update(&app.actors, corner, passed, &app.camera.eye, in_eyes ? &eye : nullptr);
 }
 
 static_assert((int)MorkHeldKey_W == SAPP_KEYCODE_W && (int)MorkHeldKey_A == SAPP_KEYCODE_A
@@ -900,7 +908,7 @@ static bool upload_world(MorkCore *core)
    settled one it waits for (the light's trial, never merged). Drawing without a GPU is most of such a run's work. */
 static bool world_unseen(const MorkView *view)
 {
-    return app.options.check_light && getenv("MORK_CHECK_DUMP") != nullptr && !(app.check.waiting && view->settled);
+    return keeps_checks() && !(app.check.waiting && view->settled);
 }
 
 /* The world under the sky of `view`'s clock: its backdrop, fog and light, and the carried lights

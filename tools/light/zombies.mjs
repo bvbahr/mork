@@ -14,8 +14,8 @@
 // colour. Its pixels are those the check run marks as that figure's, whether they differ or not. A zombie of which no
 // pixel is marked is hidden: it has no D, it is told by name, and the tool leaves with 1. So it does where a session
 // gives no picture, where the beam falls in a picture meant to be without it or misses one meant to have it, and where
-// a view shows less ground and walls than in another session of the same cameras, as chunks were still to come. Such a
-// session is shot again first.
+// a zombie shows other pixels, or stands before something else, than in most sessions of the same cameras, as chunks
+// were still to come. Such a session is shot again first. The client holds the figures still in runs like these.
 //
 // The tone is worked out from the pictures without it (curve.mjs), which is all the client does (tone.mjs).
 //
@@ -42,6 +42,8 @@ import { readDump, readPng } from './read.mjs';
  * @property {number} pixels 0 for one that is hidden
  * @property {number[]} box of its pixels: left, top, right, bottom
  * @property {number} own its mean brightness, in steps of 255
+ * @property {number} open how many of its pixels show the sky without it
+ * @property {number} back how far what the others show then is from the eye, their mean in metres
  * @property {number} behind that of the same pixels without it
  * @property {number} d
  * @property {number | null} dToned null for the pin, which has no tone
@@ -172,15 +174,6 @@ function saidOf(folder, shot) {
   return log.split('\n').find((line) => line.startsWith(`check: viewpoint ${shot},`)) ?? '';
 }
 
-/** How many pixels of a view show a surface, without its actors. @param {string} folder @param {string} view */
-function surfaceOf(folder, view) {
-  const log = readFileSync(join(folder, 'still-light-client.log'), 'utf8');
-  // One that is not judged is told in the two lines of its error.
-  const said = new RegExp(`viewpoint ${view}-bare, (\\d+) samples|for (\\d+) pixels [^\\n]*\\ncheck: viewpoint ${view}-bare could`);
-  const [, judged, unjudged] = said.exec(log) ?? [];
-  return Number(judged ?? unjudged ?? 0);
-}
-
 /** The last the harness said of a run that shot too little. @param {string} folder */
 function whyNot(folder) {
   const said = readFileSync(join(folder, 'harness.log'), 'utf8').split('\n');
@@ -218,7 +211,7 @@ async function shoot(session, folder) {
   }
   await ended;
   closeSync(log);
-  return shot() && session.views.every((name) => existsSync(join(folder, 'dump', `${name}.light`)));
+  return shot() && session.views.every((name) => existsSync(join(folder, 'dump', `${name}-bare.light`)));
 }
 
 /** @param {Session} session @param {string} folder @returns {{ zombies: Weighed[], faults: string[], unjudged: string[] }} */
@@ -231,6 +224,7 @@ function weigh(session, folder) {
     const view = viewOf(name);
     const lit = session.lit && at === 0;
     const dump = readDump(join(folder, 'dump', `${name}.light`));
+    const empty = readDump(join(folder, 'dump', `${name}-bare.light`));
     const [shown, bare] = ['', '-bare'].map((end) => readPng(join(folder, 'still-light-viewpoints', `${name}${end}.png`)));
     if (!shown || !bare) throw new Error('two pictures');
     const beamed = Number(/ (\d+) beamed,/.exec(saidOf(folder, name))?.[1] ?? NaN);
@@ -254,17 +248,25 @@ function weigh(session, folder) {
     }
     for (const { metres, x, z } of view.zombies) {
       const [east, north] = [(x + 0.5) / 2 - (view.eye[0] ?? 0), (z + 0.5) / 2 - (view.eye[2] ?? 0)];
-      const own = [...figures.values()].find(
-        ({ pixels, x: sumX, z: sumZ }) => Math.hypot(sumX / pixels.length - east, sumZ / pixels.length - north) < 1,
-      );
-      const pixels = own?.pixels ?? [];
-      const sums = { own: 0, behind: 0, d: 0, toned: 0, noDarker: 0 };
+      // What a trunk leaves of a figure may lie a metre from its middle.
+      const near = [...figures.values()]
+        .map(({ pixels, x: sumX, z: sumZ }) => ({
+          pixels,
+          off: Math.hypot(sumX / pixels.length - east, sumZ / pixels.length - north),
+        }))
+        .sort((a, b) => a.off - b.off)[0];
+      const pixels = near && near.off < 1.5 ? near.pixels : [];
+      const sums = { open: 0, back: 0, own: 0, behind: 0, d: 0, toned: 0, noDarker: 0 };
       const box = [Infinity, Infinity, -Infinity, -Infinity];
       for (const pixel of pixels) {
         const [with_, without] = [shown, bare].map((picture) =>
           [0, 1, 2].map((c) => (picture.pixels[pixel * picture.channels + c] ?? 0) / 255),
         );
         if (!with_ || !without) continue;
+        const from = 4 * ((dump.height - 1 - Math.floor(pixel / dump.width)) * dump.width + (pixel % dump.width));
+        const [seen = 0, ...to] = empty.light.subarray(from, from + 4);
+        if (seen < 0) sums.open++;
+        else sums.back += Math.hypot(...to);
         sums.own += 255 * bright(with_);
         sums.behind += 255 * bright(without);
         sums.d += 255 * Math.abs(bright(with_) - bright(without));
@@ -294,6 +296,8 @@ function weigh(session, folder) {
         light: session.light,
         pixels: pixels.length,
         box,
+        open: sums.open,
+        back: sums.back / Math.max(pixels.length - sums.open, 1),
         own: mean(sums.own),
         behind: mean(sums.behind),
         d: mean(sums.d),
@@ -344,7 +348,7 @@ async function weighAll(waiting) {
           console.log(`${session.name} once more after ${((Date.now() - start) / 1000).toFixed(0)} s: ${whyNot(folder)}`);
           tries++;
         }
-        const whole = session.views.every((name) => existsSync(join(folder, 'dump', `${name}.light`)));
+        const whole = session.views.every((name) => existsSync(join(folder, 'dump', `${name}-bare.light`)));
         if (whole) writeFileSync(join(folder, 'weighed.json'), JSON.stringify(weigh(session, folder)));
         // Thirty megabytes a view.
         if (whole) rmSync(join(folder, 'dump'), { recursive: true, force: true });
@@ -356,32 +360,37 @@ async function weighAll(waiting) {
 }
 
 const isWeighed = (/** @type {Session} */ { name }) => existsSync(join(work, name, 'weighed.json'));
-/** The sessions with a view that shows less than another session's picture of it, and those views. Only sessions of the
- * same cameras are held to each other: where the player stands settles what else is there at the rim of a view. */
-function shortOnes() {
-  const weighed = sessions.filter(isWeighed);
-  /** @type {Map<string, number>} */
-  const most = new Map();
-  const keyOf = (/** @type {Session} */ { views }, /** @type {string} */ view) => `${views.join()} ${view}`;
-  for (const session of weighed) {
-    for (const view of session.views) {
-      const key = keyOf(session, view);
-      most.set(key, Math.max(most.get(key) ?? 0, surfaceOf(join(work, session.name), view)));
+/** The sessions in which a zombie or what is behind it is not as in most sessions of the same cameras, and where. */
+function oddOnes() {
+  /** @type {Map<string, Map<string, { session: Session, view: string }[]>>} */
+  const seen = new Map();
+  for (const session of sessions.filter(isWeighed)) {
+    /** @type {{ zombies: Weighed[] }} */
+    const { zombies } = readJson(join(work, session.name, 'weighed.json'));
+    for (const [i, { view, pixels, open, back }] of zombies.entries()) {
+      const key = `${session.lit} ${session.views.join()} ${i}`;
+      const ways = seen.get(key) ?? new Map();
+      seen.set(key, ways);
+      const way = `${pixels} ${open} ${back.toFixed(1)}`;
+      ways.set(way, [...(ways.get(way) ?? []), { session, view }]);
     }
   }
-  return weighed.flatMap((session) => {
-    const views = session.views.filter((view) => surfaceOf(join(work, session.name), view) < (most.get(keyOf(session, view)) ?? 0));
-    return views.length ? [{ session, views }] : [];
-  });
+  /** @type {Map<Session, Set<string>>} */
+  const odd = new Map();
+  for (const ways of seen.values()) {
+    const [, ...others] = [...ways.values()].sort((a, b) => b.length - a.length);
+    for (const { session, view } of others.flat()) odd.set(session, (odd.get(session) ?? new Set()).add(view));
+  }
+  return [...odd].map(([session, views]) => ({ session, views: [...views] }));
 }
 
 await weighAll(sessions.filter((session) => !isWeighed(session)));
-for (let round = 1, short = shortOnes(); short.length && round < TRIES; round++, short = shortOnes()) {
-  console.log(`${short.length} sessions were shot with chunks still to come, and are shot again`);
-  await weighAll(short.map(({ session }) => session));
+for (let round = 1, odd = oddOnes(); odd.length && round < TRIES; round++, odd = oddOnes()) {
+  console.log(`${odd.length} sessions show a zombie otherwise than most do, and are shot again`);
+  await weighAll(odd.map(({ session }) => session));
 }
 /** @type {string[]} */
-const faults = shortOnes().map(({ session, views }) => `${session.name}: chunks still to come in ${views.join(', ')}`);
+const faults = oddOnes().map(({ session, views }) => `${session.name}: a zombie not as in most sessions in ${views.join(', ')}`);
 let unjudged = 0;
 
 /** @type {Weighed[]} */
