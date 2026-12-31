@@ -80,7 +80,8 @@ ever told.
 **Who reads a told pitch** (read): the drawing of others, whose bend is out in a change (section 2); their lamps; and
 the own replay, as the look held while no input applies, as no exact one is sent (`ExactBody`). No walk and no aim
 starts from it: a build brings its own look. The next input or record puts it right. `Predictor::compare`, which counts
-a replay that differs from what was shown, must compare it on that grid.
+a replay that differs from what was shown, must compare it on that grid: where either pose's pitch came from such a
+word with no input since, also past the change's end, and nowhere else.
 
 **What others see of a change** is what the word says: mode and ticks left, also at first sight, turned back or after a
 stall. From there a client counts on itself. So it can be wrong only by what happened since the last word: a tick within
