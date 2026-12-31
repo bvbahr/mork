@@ -168,6 +168,9 @@ static void word_checks(void)
     check(daylight_parse(&look, "sky,cold") && look.sky && !look.clouds && !look.shade && daylight_defines(&look)[0] == '\0',
           "the sky goes without the shade, and puts nothing into the world's own stages");
     check(!daylight_parse(&look, "shade,clouds"), "clouds are refused without the sky they lie on");
+    check(!daylight_parse(&look, "haze,shade"), "the haze is refused without the sky whose colours it takes");
+    check(daylight_parse(&look, "haze,sky") && strncmp(daylight_defines(&look), "#define HAZE\n", 13) == 0,
+          "with it the haze goes into the world's stages, without the shade and the clouds");
     check(!daylight_parse(&look, "half-sun"), "a fault in the shade is refused without the shade");
     check(daylight_parse(&look, "shade") && look.state == DAYLIGHT_WARM, "the shade alone is warm");
     static char source[16384];

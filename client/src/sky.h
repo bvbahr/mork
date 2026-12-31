@@ -11,7 +11,8 @@
 #define SKY_GAMMA 2.2f
 
 /* The sky of a frame (`MorkView::sky`) as the world's shaders take it: one uniform block, set each
-   frame, beside each pass's own, so the time of day moves the picture with no other upload. */
+   frame, beside each pass's own, so the time of day moves the picture with no other upload. The block
+   ends before `dome`, or with the light's trial's haze before `hazed` (haze.h). */
 typedef struct SkyUniforms {
     /* The sky's colour, sRGB, which fog fades lit places toward by their sky light short of its last
        stretch, and to the sky's own where sky light reaches over it (`fade`, D-UHPLHWSKSBGO7K5L); and
@@ -21,6 +22,12 @@ typedef struct SkyUniforms {
     /* The hue of sky light, of full value, sRGB: laid on the encoded colour last, which a power allows;
        and the sky's floor, the least level sky light is drawn at wherever any reaches, unrounded. */
     float sky_light[4];
+    /* The colours the haze takes, DomeUniforms' (dome.h); and the air: how many metres off it begins, 1 over its
+       thickness in metres, and its power. The fourth is free. */
+    float dome[12];
+    float air[4];
+    /* Whether the shaders have the haze, and these two are filled in (`haze_put`). */
+    bool hazed;
 } SkyUniforms;
 
 /* The light curve as `brightness` below takes it: its exponent, a pass's own value and the brightest

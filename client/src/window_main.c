@@ -32,6 +32,7 @@
 #include "figures.h"
 #include "gl.h"
 #include "gpu.h"
+#include "haze.h"
 #include "kit_keys.h"
 #include "launch.h"
 #include "light_check.h"
@@ -576,7 +577,8 @@ static bool place_camera(const MorkView *view, int32_t *ended)
 {
     *ended = -1;
     /* On either route the camera takes, before its cull. */
-    app.fog = see_to(&app.settings.view, view->view_distance_m.horizontal, view->fog_start_m, &app.camera);
+    uint32_t seen_m = view->view_distance_m.horizontal;
+    app.fog = see_to(&app.settings.view, seen_m, haze_fog_start(&app.light, seen_m, view->fog_start_m), &app.camera);
     /* A rejoining player's next session looks from here, where they are placed again. */
     if (app.rejoin.held) {
         return true;
@@ -891,6 +893,13 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
 {
     const MorkViewSettings *settings = &app.settings.view;
     SkyUniforms sky = sky_uniforms(&view->sky, settings->max_light);
+    Dome dome = {};
+    if (app.light.sky) {
+        dome = dome_at(app.light.state, view->sky.ms_of_day);
+    }
+    if (app.light.haze) {
+        haze_put(&sky, &app.light, &dome.uniforms);
+    }
     ShadeUniforms day = {};
     if (app.light.shade) {
         day = daylight_shade(&app.light, view->sky.ms_of_day, settings->light_faces, settings->max_light);
@@ -912,7 +921,6 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
                                        beamed, shade));
     if (app.light.sky) {
         gpu_span_begin(GPU_SPAN_SKY);
-        Dome dome = dome_at(app.light.state, view->sky.ms_of_day);
         dome_draw(&app.dome, &dome, &app.camera, aspect);
         gpu_span_end(GPU_SPAN_SKY);
     }

@@ -30,6 +30,7 @@ int main(void)
     sky_checks();
     daylight_checks();
     dome_checks();
+    haze_checks();
     block_mark_checks();
     gpu_errors_checks();
     visit_checks();

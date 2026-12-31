@@ -45,13 +45,23 @@ Dome dome_at(DaylightState state, uint32_t ms_of_day);
 
 /* `dome_colour` is the dome's colour, encoded, the way `way` looks, of length 1: its gradient and the glow, without
    clouds and stars, for whatever else is to end in the sky's colour. Under the horizon it is the horizon's. The glow goes
-   by the square of the turn between the look's bearing and the sun's, 1 toward it and 0 away, and fades with height. */
+   by the square of the turn between the look's bearing and the sun's, 1 toward it and 0 away, and fades with height.
+   Its parts are for what mixes two heights of one bearing: how far up the gradient a height is, the glow at the horizon
+   along a way of any length, and the colour of both. */
 #define DOME_GLSL                                                                                                      \
     "uniform vec4 dome[3];\n"                                                                                          \
-    "vec3 dome_colour(vec3 way) {\n"                                                                                   \
-    "  float up = smoothstep(0.0, " SHADE_VALUE(DOME_WHOLE) ", way.y);\n"                                              \
+    "float dome_up(float height) {\n"                                                                                  \
+    "  return smoothstep(0.0, " SHADE_VALUE(DOME_WHOLE) ", height);\n"                                                 \
+    "}\n"                                                                                                              \
+    "float dome_glow(vec3 way) {\n"                                                                                    \
     "  float turn = 0.5 + 0.5 * dot(way.xz, vec2(dome[0].w, dome[1].w)) / max(length(way.xz), 1e-4);\n"                \
-    "  return mix(mix(dome[0].rgb, dome[1].rgb, up), dome[2].rgb, dome[2].w * turn * turn * (1.0 - up));\n"            \
+    "  return dome[2].w * turn * turn;\n"                                                                              \
+    "}\n"                                                                                                              \
+    "vec3 dome_mixed(float up, float glow) {\n"                                                                        \
+    "  return mix(mix(dome[0].rgb, dome[1].rgb, up), dome[2].rgb, glow * (1.0 - up));\n"                               \
+    "}\n"                                                                                                              \
+    "vec3 dome_colour(vec3 way) {\n"                                                                                   \
+    "  return dome_mixed(dome_up(way.y), dome_glow(way));\n"                                                           \
     "}\n"
 
 /* The block as a shader's description has it. */

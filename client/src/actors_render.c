@@ -7,6 +7,7 @@
 
 #include "gl_needs.h"
 #include "gpu_errors.h"
+#include "haze.h"
 #include "world_target.h"
 
 #define GLSL_TEXT(x) #x
@@ -40,6 +41,10 @@ static_assert(SHADES_BINDING < GL_NEEDS_BINDINGS, "the shades binding fits gl_ne
     "uniform vec4 shares;\n"                                                                                           \
     /* The terrain's light curve (LightCurve), its own slot unused. */                                                \
     "uniform vec4 curve;\n"                                                                                            \
+    /* The haze before the figure as a whole (haze.h). */                                                              \
+    "#ifdef HAZE\n"                                                                                                   \
+    "flat in vec4 v_haze;\n"                                                                                          \
+    "#endif\n"                                                                                                        \
     "const float VOXEL_METRES = float(" GLSL_VALUE(MORK_CHUNK_EDGE_METRES) ") / float(" GLSL_VALUE(                   \
         MORK_CHUNK_EDGE_VOXELS) ");\n"                                                                                 \
     /* The level of light `i` at `p`, in voxels from its grid's lowest corner. The eight voxels lie in one to       \
@@ -102,7 +107,12 @@ static_assert(SHADES_BINDING < GL_NEEDS_BINDINGS, "the shades binding fits gl_ne
     "#endif\n"                                                                                                         \
     "  vec3 hue = most > 0.0 ? tint / most : vec3(0.0);\n"                                                             \
     "  vec3 lit = lit_hue(lit_surface(albedo, brightness(curve, level), 1.0, shade), hue);\n"                         \
-    "  return fade(curve, fog, lit_checked(lit, seen, CHECK_ACTOR), level, sky_light_level, length(seen));\n"                 \
+    "  lit = lit_checked(lit, seen, CHECK_ACTOR);\n"                                                                   \
+    "#ifdef HAZE\n"                                                                                                   \
+    "  return hazed(v_haze, lit, level);\n"                                                                           \
+    "#else\n"                                                                                                         \
+    "  return fade(curve, fog, lit, level, sky_light_level, length(seen));\n"                                         \
+    "#endif\n"                                                                                                        \
     "}\n"
 
 /* The fragment stage's uniform blocks: LIGHTING's from content, the frame's sky and its carried lights. */
@@ -139,6 +149,15 @@ static const char *const ACTOR_VS = "#version 430\n"
                                     "flat out float v_block;\n"
                                     "flat out uint v_row;\n"
                                     "flat out uint v_bone;\n"
+                                    /* The haze is the figure's and not a pixel's, a horde being so many pixels: that
+                                       before its middle, which stands so many metres over its feet. A uniform is of the
+                                       whole program, whose blocks for the lit stage hold these. */
+                                    "#ifdef HAZE\n"
+                                    "flat out vec4 v_haze;\n"
+                                    "uniform vec4 fog;\n"
+                                    "uniform vec4 curve;\n"
+                                    "const float MIDDLE = 0.9;\n"
+                                    "#endif\n"
                                     "void main() {\n"
                                     "  ivec2 at = ivec2(int(bone) * 3, int(row));\n"
                                     "  vec4 r0 = texelFetch(palette, at, 0);\n"
@@ -158,6 +177,9 @@ static const char *const ACTOR_VS = "#version 430\n"
                                     "#endif\n"
                                     "#else\n"
                                     "  v_normal = yaw * n;\n"
+                                    "#endif\n"
+                                    "#ifdef HAZE\n"
+                                    "  v_haze = haze_over(curve, fog, light.x, placement.xyz + vec3(0.0, MIDDLE, 0.0));\n"
                                     "#endif\n"
                                     "  v_color = color.rgb;\n"
                                     "  v_seen = seen;\n"
@@ -221,9 +243,9 @@ typedef struct ActorUniforms {
 /* Room for the fragment stage's source, joined as the pipeline is made (`carried_shader`). */
 constexpr size_t ACTOR_FS_CAPACITY = 24576;
 
-/* The shader of `vertex`, which is ACTOR_VS, and `fragment`, with what the vertex stage takes; `lit` adds what
-   LIGHTING's takes. */
-static sg_shader make_actor_shader(const char *vertex, const char *fragment, bool lit, const char *label)
+/* The shader of `vertex`, which is ACTOR_VS, and `fragment`, with what the vertex stage takes; `lit`, the look the lit
+   stages have, adds what LIGHTING's and that look take, or is null for a stage that is not lit. */
+static sg_shader make_actor_shader(const char *vertex, const char *fragment, const DaylightLook *lit, const char *label)
 {
     sg_shader_desc desc = {
         .vertex_func.source = vertex,
@@ -255,7 +277,7 @@ static sg_shader make_actor_shader(const char *vertex, const char *fragment, boo
         },
         .label = label,
     };
-    if (!lit) {
+    if (lit == nullptr) {
         return sg_make_shader(&desc);
     }
     desc.uniform_blocks[LIGHTING_BLOCK] = (sg_shader_uniform_block){
@@ -268,14 +290,7 @@ static sg_shader make_actor_shader(const char *vertex, const char *fragment, boo
             [3] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "curve" },
         },
     };
-    desc.uniform_blocks[SKY_BLOCK] = (sg_shader_uniform_block){
-        .stage = SG_SHADERSTAGE_FRAGMENT,
-        .size = sizeof(SkyUniforms),
-        .glsl_uniforms = {
-            [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky" },
-            [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky_light" },
-        },
-    };
+    desc.uniform_blocks[SKY_BLOCK] = sky_block(lit->haze);
     desc.uniform_blocks[CARRIED_BLOCK] = (sg_shader_uniform_block){
         .stage = SG_SHADERSTAGE_FRAGMENT,
         .size = sizeof(CarriedUniforms),
@@ -286,7 +301,7 @@ static sg_shader make_actor_shader(const char *vertex, const char *fragment, boo
         .size = sizeof(BeamUniforms),
         .glsl_uniforms = { BEAM_UNIFORMS },
     };
-    if (vertex != ACTOR_VS) {
+    if (lit->shade) {
         desc.uniform_blocks[SHADE_BLOCK] = (sg_shader_uniform_block){
             .stage = SG_SHADERSTAGE_VERTEX,
             .size = sizeof(ShadeUniforms),
@@ -362,18 +377,19 @@ static bool make_actor_pipelines(ActorsRenderer *renderer, LightCheckShading che
         checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
     /* The other programs lay depth and marks, and shade nothing. */
     static char shaded[ACTOR_FS_CAPACITY];
-    const char *vertex = check.look.shade ? daylight_vertex(shaded, sizeof shaded, &check.look, ACTOR_VS) : ACTOR_VS;
+    bool apart = check.look.shade || check.look.haze;
+    const char *vertex = apart ? daylight_vertex(shaded, sizeof shaded, &check.look, ACTOR_VS) : ACTOR_VS;
     if (source == nullptr || vertex == nullptr) {
         return false;
     }
-    renderer->lit_shader = make_actor_shader(vertex, source, true, "actor shader");
+    renderer->lit_shader = make_actor_shader(vertex, source, &check.look, "actor shader");
     sg_pipeline_desc at_once = actor_pipeline_desc(renderer->lit_shader, check, "actor pipeline");
     renderer->at_once = sg_make_pipeline(&at_once);
     sg_pipeline_desc seen = actor_pipeline_desc(renderer->lit_shader, check, "seen actor pipeline");
     seen.depth.compare = SG_COMPAREFUNC_EQUAL;
     seen.depth.write_enabled = false;
     renderer->seen = sg_make_pipeline(&seen);
-    renderer->depth_shader = make_actor_shader(ACTOR_VS, ACTOR_FS_DEPTH, false, "actor depth shader");
+    renderer->depth_shader = make_actor_shader(ACTOR_VS, ACTOR_FS_DEPTH, nullptr, "actor depth shader");
     sg_pipeline_desc depth = actor_pipeline_desc(renderer->depth_shader, check, "actor depth pipeline");
     for (int i = 0; i < depth.color_count; i++) {
         depth.colors[i].write_mask = SG_COLORMASK_NONE;
@@ -387,7 +403,7 @@ static bool make_actor_pipelines(ActorsRenderer *renderer, LightCheckShading che
         fprintf(stderr, "actors: the check's marks do not fit their stage\n");
         return false;
     }
-    renderer->marked_shader = make_actor_shader(ACTOR_VS, fragment, false, "actor mark shader");
+    renderer->marked_shader = make_actor_shader(ACTOR_VS, fragment, nullptr, "actor mark shader");
     sg_pipeline_desc marked = actor_pipeline_desc(renderer->marked_shader, check, "actor mark pipeline");
     marked.colors[0].write_mask = SG_COLORMASK_NONE;
     marked.depth.write_enabled = false;
@@ -834,6 +850,7 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
     lit.views[1] = carried->grids_view;
     lit.views[2] = beams->boxes_view;
     lit.views[3] = renderer->shades_view;
+    const sg_range sky_shown = sky_range(sky);
     /* Those drawn at once go first, so that they hide what stands behind them from the light of the others too. */
     for (int depth_first = 0; depth_first < 2; depth_first++) {
         if (!any_submitted(renderer, depth_first != 0)) {
@@ -853,7 +870,7 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
         sg_apply_pipeline(depth_first != 0 ? renderer->seen : renderer->at_once);
         sg_apply_uniforms(0, &SG_RANGE(uniforms));
         sg_apply_uniforms(LIGHTING_BLOCK, &SG_RANGE(renderer->lighting));
-        sg_apply_uniforms(SKY_BLOCK, &(sg_range){ sky, sizeof *sky });
+        sg_apply_uniforms(SKY_BLOCK, &sky_shown);
         sg_apply_uniforms(CARRIED_BLOCK, &(sg_range){ seen, sizeof *seen });
         sg_apply_uniforms(BEAM_BLOCK, &(sg_range){ beamed, sizeof *beamed });
         if (shade != nullptr) {

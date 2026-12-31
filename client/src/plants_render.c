@@ -8,6 +8,7 @@
 
 #include "gpu.h"
 #include "gpu_errors.h"
+#include "haze.h"
 #include "world_target.h"
 
 #define PLANT_GLSL_TEXT(x) #x
@@ -91,7 +92,12 @@
     "#endif\n"                                                                                                         \
     "  vec3 hue = most > 0.0 ? tint / most : vec3(0.0);\n"                                                             \
     "  vec3 lit = lit_hue(lit_surface(albedo, brightness(curve, level), 1.0, shade), hue);\n"                          \
-    "  return fade(curve, fog, lit_checked(lit, seen, CHECK_PLANT), level, sky_light_level, length(seen));\n"          \
+    "  lit = lit_checked(lit, seen, CHECK_PLANT);\n"                                                                   \
+    "#ifdef HAZE\n"                                                                                                   \
+    "  return hazed(haze_over(curve, fog, sky_light_level, seen), lit, level);\n"                                     \
+    "#else\n"                                                                                                         \
+    "  return fade(curve, fog, lit, level, sky_light_level, length(seen));\n"                                         \
+    "#endif\n"                                                                                                        \
     "}\n"
 
 constexpr int PLANT_LIGHTING_BLOCK = 1;
@@ -337,14 +343,7 @@ static void make_pass(PlantPass *pass, LightCheckShading check, const char *body
             [3] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "curve" },
         },
     };
-    shader.uniform_blocks[PLANT_SKY_BLOCK] = (sg_shader_uniform_block){
-        .stage = SG_SHADERSTAGE_FRAGMENT,
-        .size = sizeof(SkyUniforms),
-        .glsl_uniforms = {
-            [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky" },
-            [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky_light" },
-        },
-    };
+    shader.uniform_blocks[PLANT_SKY_BLOCK] = sky_block(check.look.haze);
     shader.uniform_blocks[PLANT_CARRIED_BLOCK] = (sg_shader_uniform_block){
         .stage = SG_SHADERSTAGE_FRAGMENT,
         .size = sizeof(CarriedUniforms),
@@ -627,13 +626,13 @@ typedef struct PlantSurroundings {
 
 static void apply_pass(const PlantsRenderer *renderer, const PlantPass *pass, const PlantSurroundings *around)
 {
-    const SkyUniforms *sky = around->sky;
+    const sg_range sky = sky_range(around->sky);
     const CarriedUniforms *seen = around->seen;
     const BeamUniforms *beamed = around->beamed;
     const ShadeUniforms *shade = around->shade;
     sg_apply_pipeline(pass->pipeline);
     sg_apply_uniforms(PLANT_LIGHTING_BLOCK, &SG_RANGE(renderer->lighting));
-    sg_apply_uniforms(PLANT_SKY_BLOCK, &(sg_range){ sky, sizeof *sky });
+    sg_apply_uniforms(PLANT_SKY_BLOCK, &sky);
     sg_apply_uniforms(PLANT_CARRIED_BLOCK, &(sg_range){ seen, sizeof *seen });
     sg_apply_uniforms(PLANT_BEAM_BLOCK, &(sg_range){ beamed, sizeof *beamed });
     if (shade != nullptr) {

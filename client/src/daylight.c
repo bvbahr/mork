@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "haze.h"
+
 constexpr float DEGREES = 0.017453292519943295f;
 constexpr float MS_AN_HOUR = 3600000.0f;
 
@@ -215,6 +217,7 @@ bool daylight_parse(DaylightLook *out, const char *words)
         { "shade", &out->shade },
         { "sky", &out->sky },
         { "clouds", &out->clouds },
+        { "haze", &out->haze },
         { "proof", &out->proof },
         { "low-shade", &out->low_shade },
         { "half-sun", &out->half_sun },
@@ -253,8 +256,8 @@ bool daylight_parse(DaylightLook *out, const char *words)
         fprintf(stderr, "MORK_LIGHT asks for a proof of the shade without 'shade'\n");
         return false;
     }
-    if (out->clouds && !out->sky) {
-        fprintf(stderr, "MORK_LIGHT asks for 'clouds' without 'sky'\n");
+    if ((out->clouds || out->haze) && !out->sky) {
+        fprintf(stderr, "MORK_LIGHT asks for '%s' without 'sky'\n", out->clouds ? "clouds" : "haze");
         return false;
     }
     return true;
@@ -262,12 +265,13 @@ bool daylight_parse(DaylightLook *out, const char *words)
 
 const char *daylight_defines(const DaylightLook *look)
 {
-    static char defines[8192];
-    int written = snprintf(defines, sizeof defines, "%s%s%s%s%s%s%s", look->low_spot ? "#define LIGHT_LOW_SPOT\n" : "",
+    static char defines[12288];
+    int written = snprintf(defines, sizeof defines, "%s%s%s%s%s%s%s%s", look->low_spot ? "#define LIGHT_LOW_SPOT\n" : "",
                            look->shade ? "#define SHADE\n" : "",
                            look->state == DAYLIGHT_STUDY ? "#define SHADE_STUDY\n" : "",
                            look->proof ? "#define SHADE_PROOF\n" : "", look->low_shade ? "#define SHADE_LOW\n" : "",
-                           look->sun_indoors ? "#define SHADE_INDOORS\n" : "", look->shade ? DAYLIGHT_GLSL : "");
+                           look->sun_indoors ? "#define SHADE_INDOORS\n" : "", look->shade ? DAYLIGHT_GLSL : "",
+                           look->haze ? "#define HAZE\n" HAZE_GLSL : "");
     /* Everything it writes is known here, and fits: a source cut short would not compile. */
     return written > 0 && (size_t)written < sizeof defines ? defines : "";
 }

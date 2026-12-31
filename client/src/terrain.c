@@ -10,6 +10,7 @@
 #include "gl.h"
 #include "gl_needs.h"
 #include "gpu_errors.h"
+#include "haze.h"
 #include "shader_discards.h"
 #include "world_target.h"
 
@@ -1176,7 +1177,12 @@ static const char *const TERRAIN_FS_MAIN =
     "#ifdef TRIM\n"
     "  mark = CHECK_TRIM;\n"
     "#endif\n"
-    "  frag = vec4(fade(curve, fog, lit_checked(lit, v_seen, mark), level, v_light.x, length(v_seen)), 1.0);\n"
+    "  lit = lit_checked(lit, v_seen, mark);\n"
+    "#ifdef HAZE\n"
+    "  frag = vec4(hazed(haze_over(curve, fog, v_light.x, v_seen), lit, level), 1.0);\n"
+    "#else\n"
+    "  frag = vec4(fade(curve, fog, lit, level, v_light.x, length(v_seen)), 1.0);\n"
+    "#endif\n"
     "#ifdef CHECK_LIGHT\n"
     "#ifndef SHADE_PROOF\n"
     "  bool ground = mark == CHECK_SLOPE && (v_block & FACET_SURFACE) != 0u;\n"
@@ -1309,14 +1315,7 @@ static sg_pipeline make_pipeline(LightCheckShading check, TerrainPipeline pipeli
                 [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = 2, .glsl_name = "faces" },
             },
         },
-        .uniform_blocks[2] = {
-            .stage = SG_SHADERSTAGE_FRAGMENT,
-            .size = sizeof(SkyUniforms),
-            .glsl_uniforms = {
-                [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky" },
-                [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "sky_light" },
-            },
-        },
+        .uniform_blocks[2] = sky_block(check.look.haze),
         .uniform_blocks[3] = {
             .stage = SG_SHADERSTAGE_FRAGMENT,
             .size = sizeof(CarriedUniforms),
@@ -1946,6 +1945,7 @@ TerrainCracked terrain_draw(const TerrainRenderer *renderer, const Camera *camer
         { renderer->pipeline, renderer->drawn_view, renderer->cull.drawn_count, false, false },
         { renderer->ladder_pipeline, renderer->ladder_drawn_view, renderer->cull.ladder_count, true, false },
     };
+    const sg_range sky_shown = sky_range(sky);
     for (size_t pass = 0; pass < sizeof passes / sizeof *passes; pass++) {
         if (passes[pass].runs == 0) {
             continue;
@@ -1963,7 +1963,7 @@ TerrainCracked terrain_draw(const TerrainRenderer *renderer, const Camera *camer
         sg_apply_bindings(&bindings);
         sg_apply_uniforms(0, &SG_RANGE(placement));
         sg_apply_uniforms(1, &SG_RANGE(renderer->light));
-        sg_apply_uniforms(2, &(sg_range){ sky, sizeof *sky });
+        sg_apply_uniforms(2, &sky_shown);
         sg_apply_uniforms(3, &(sg_range){ seen, sizeof *seen });
         sg_apply_uniforms(4, &(sg_range){ beamed, sizeof *beamed });
         if (shade != nullptr) {
