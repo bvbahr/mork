@@ -9,8 +9,6 @@ success_criteria:
   - 'milestone/vehicles has a PLAN.md: its slices in order, each with the run on the reference machine that judges it, reviewed'
   - 'A decision names the physics engine and its precision, after a probe on the new ground on the reference machine of what the spike left open: time, allocation and save, each against a limit written down first'
   - The calls that are the owner's are on one sheet, each with a recommendation
-awaiting: owner
-awaiting_since: 2026-12-31
 ---
 
 # task/engine-choice
@@ -38,9 +36,7 @@ Out:
 
 
 ## Next
-Hold: the owner chooses how the engine goes on: vehicles/engine/engine.ask.json on the shelf
-
-The owner's answer on the shelf's sheet `vehicles/engine/engine.ask.json`: one last round for Jolt in 64-bit (recommended; it looks for the cause of the crate through the panel and of the sliding wheel, then runs every test again; one miss and it is Rapier), Rapier now, or Jolt now in 64 or 32 bits. A choice of Jolt changes D-EXHBTKQYWWCHTYMC, which is the owner's. Then, for the engine that leads, the last gate of A0 in the milestone's PLAN.md: meetings and restarts in both precisions, memory, colliders built off the tick, a server for every platform; for Rapier also the first point under "Still to show" in `vehicles/loads-judgement.md`.
+The rest of A0's gate in the milestone's PLAN.md, on Jolt in 64 bits, from task/engine-jolt: bounds written first and reviewed; then meetings of two cars and restarts from a save (32 bits beside them for comparison), memory for the named exception, a chunk's colliders built off the tick and put in, a server linked with it for every platform that ships. The three accepted faults aren't looked into again. One that fails goes back to the owner.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -55,6 +51,7 @@ The owner's answer on the shelf's sheet `vehicles/engine/engine.ask.json`: one l
 - Jolt with the ground as one body (2026-12-31, branch task/engine-jolt at 43a16d926; the mark was written before, `briefs/engine-jolt-one-body.md` on the shelf): **it misses the mark, at 4 steps and at 3.** Counted anew by the lead from the logs. At 4 steps 47 strikes wrong in f32 and 54 in f64, where 38 and 29 are allowed, and 64 crates woken take 4.20 and 3.05 of 3 ms. At 3 steps it keeps every limit of the loads (driving's median 0.39 and 0.38 of 0.8 ms, longest tick of all 2.19 and 2.04 of 3) and is within the count (63 and 64 wrong, 84 and 88 allowed), but 5 in each are in case 4, where none may be: a loose wheel at 10 m/s leaves its line by more than the 5 mm allowed, up to 19 mm (measured afterwards; 8 mm, as first written here, was where the judge stopped). The coder reproduced that on flat floors with no border in them, so it isn't the port. Rapier at 3 steps has none wrong in cases 3 and 4 and misses the loads (driving's median 0.83 and 0.87; longest 3.37 and 8.08). At 3 steps Jolt's bodies are also deeper in one another in a pile-up: over 5 cm in 500 and 427 body ticks, Rapier 13 and 15. So neither engine passes all that was asked.
 - Jolt's missing tests at 3 steps (2026-12-31, task/engine-jolt at e17e95878, counted anew by the lead; both engines beside each other in `vehicles/two-engines.md` on the shelf): **a second miss, in f64 only: at 30 m/s a crate goes through a lone panel in 95 of 256 tries**, where the mark allows none; f32 and Rapier have none. Rims, spin and all speeds up to 40 m/s from 128 places: nothing through. Strikes wrong f32/f64 at 8.9 m/s 10/10 (Rapier 64/61), at 12 m/s 6/6 (27/25), at 30 m/s 11/27 (17/12). By single strikes f32 is worse than f64 in some rows for both engines, so by the owner's rule either would be f64.
 - Rapier's cost over all six runs at its setting (2026-12-31; three of them were left out before, a review found them): in f64 driving's median misses in six of six (0.87 of 0.8 ms in the usual run), a car into 64 crates in six of six (longest 3.9 of 3, at worst 8.1), the pile-up's longest tick in three (at worst 5.1), driving's p99 in two (1.63 of 1.5). Jolt misses no load in three runs. `vehicles/two-engines.md` on the shelf has both, with the reviews in `vehicles/engine/`.
+- The owner chose Jolt in 64 bits, faults and all, on 2026-12-31 (sheet `vehicles/engine/engine.ask.json` on the shelf). D-SELCD3GEJU4FD2IF has it, with the three faults they accepted by name; the founding decision's line about Rapier is changed with it, as the option said.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
