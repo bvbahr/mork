@@ -11,6 +11,8 @@ const SKY: &str = include_str!("../../../../client/src/sky.h");
 const DAYLIGHT: &str = include_str!("../../../../client/src/daylight.h");
 const DOME: &str = include_str!("../../../../client/src/dome.h");
 const DOME_RENDER: &str = include_str!("../../../../client/src/dome_render.c");
+const HAZE: &str = include_str!("../../../../client/src/haze.h");
+const HAZE_BLOCK: &str = include_str!("../../../../client/src/haze.c");
 const CARRIED: &str = include_str!("../../../../client/src/carried.h");
 const BEAMS: &str = include_str!("../../../../client/src/beams.h");
 
@@ -56,7 +58,6 @@ fn check_block(block: &str, header: &str, renderer: &str, upload: &str) {
             assert!(desc.contains("BEAM_UNIFORMS"));
             (BEAMS, "beam_", BEAMS)
         }
-        "SkyUniforms" => (SKY, "", desc),
         "TerrainCracks" => (renderer, "crack_", desc),
         _ => (renderer, "", desc),
     };
@@ -103,20 +104,45 @@ fn check_block(block: &str, header: &str, renderer: &str, upload: &str) {
     assert_eq!(slots.next(), None, "extra descriptor in {block}");
 }
 
+/// The sky's block is described once for every world renderer (`sky_block`): the sky's two vectors, and
+/// after them, with the haze, the dome's array and the air.
+fn check_sky_block() {
+    assert_eq!(
+        fields(SKY, "SkyUniforms"),
+        ["float sky[4]", "float sky_light[4]", "float dome[12]", "float air[4]", "bool hazed"]
+    );
+    let without_dome = HAZE_BLOCK.split_once(".size = offsetof(SkyUniforms, dome),").expect("the block without haze").1;
+    let (without_dome, hazed) = without_dome.split_once("if (hazed) {").expect("what the haze adds");
+    let vector = |name: &str| format!("{{ .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = \"{name}\" }}");
+    for (index, name) in ["sky", "sky_light"].into_iter().enumerate() {
+        assert!(without_dome.contains(&format!("[{index}] = {},", vector(name))), "the sky's block lacks {name}");
+        assert!(SKY.contains(&format!("\"uniform vec4 {name};\\n\"")), "the sky's shader lacks {name}");
+    }
+    let (hazed, _) = hazed.split_once("    }\n").expect("end of what the haze adds");
+    assert!(hazed.contains("block.size = offsetof(SkyUniforms, hazed);"));
+    assert!(hazed.contains("block.glsl_uniforms[2] = (sg_glsl_shader_uniform)DOME_UNIFORMS;"));
+    assert!(hazed.contains(&format!("block.glsl_uniforms[3] = (sg_glsl_shader_uniform){};", vector("air"))));
+    assert!(HAZE.contains("\"uniform vec4 air;\\n\""));
+    for (renderer, block) in [(TERRAIN, "2"), (ACTORS, "SKY_BLOCK"), (PLANTS, "PLANT_SKY_BLOCK")] {
+        assert!(renderer.contains(&format!(".uniform_blocks[{block}] = sky_block(")), "a renderer without the block");
+        let taken = ["sky_shown", "sky"].map(|range| format!("sg_apply_uniforms({block}, &{range});"));
+        assert!(taken.iter().any(|apply| renderer.contains(apply)), "a renderer that does not upload the sky");
+    }
+}
+
 #[test]
 fn each_shader_takes_the_uniforms_in_the_layout_the_client_uploads() {
-    for source in [TERRAIN, ACTORS, PLANTS, BLOCK_MARK, SKY, DAYLIGHT, DOME, DOME_RENDER, CARRIED, BEAMS] {
+    for source in [TERRAIN, ACTORS, PLANTS, BLOCK_MARK, DAYLIGHT, DOME, DOME_RENDER, CARRIED, BEAMS] {
         let declared = source.matches("\"uniform ").count();
         let described = source.matches("SG_UNIFORMTYPE_").count() + source.matches(".texture_sampler_pairs[").count();
-        // World renderers describe the sky uniforms from the shared header.
-        let sky = SKY.matches("\"uniform ").count();
-        // Compared and not matched, as rustc takes no pattern over 100,000 bytes long.
-        if [TERRAIN, ACTORS, PLANTS].contains(&source) {
-            assert_eq!(declared + sky, described);
-        } else if source != SKY {
-            assert_eq!(declared, described);
-        }
+        // The actors' vertex stage reads two of its fragment stage's uniforms, for the haze. Compared and
+        // not matched, as rustc takes no pattern over 100,000 bytes long.
+        let read_twice = if source == ACTORS { 2 } else { 0 };
+        assert_eq!(declared, described + read_twice);
     }
+    // The sky's two and the air, in headers of their own.
+    let declared = [SKY, HAZE].map(|source| source.matches("\"uniform ").count()).iter().sum::<usize>();
+    assert_eq!(declared, HAZE_BLOCK.matches("SG_UNIFORMTYPE_").count());
     assert_eq!(fields(SKY, "Fog"), ["float fog[4]"]);
     assert_eq!(fields(SKY, "LightCurve"), ["float curve[4]"]);
     assert!(TERRAIN.contains("const uint KINDS = \" GLSL_VALUE(MORK_BLOCK_KINDS) \"u;"));
@@ -133,11 +159,11 @@ fn each_shader_takes_the_uniforms_in_the_layout_the_client_uploads() {
     check_block("PlantLineUniforms", PLANTS, PLANTS, "SG_RANGE(line)");
     check_block("PlantLighting", plants, PLANTS, "SG_RANGE(renderer->lighting)");
     for renderer in [TERRAIN, ACTORS, PLANTS] {
-        check_block("SkyUniforms", SKY, renderer, "(sg_range){ sky, sizeof *sky }");
         check_block("CarriedUniforms", CARRIED, renderer, "(sg_range){ seen, sizeof *seen }");
         // One array, whose length daylight.h itself holds to the block.
         check_block("ShadeUniforms", DAYLIGHT, renderer, "(sg_range){ shade, sizeof *shade }");
     }
+    check_sky_block();
     let mark = include_str!("../../../../client/src/block_mark.h");
     check_block("BlockMarkPlacement", mark, BLOCK_MARK, "SG_RANGE(mark->placement)");
     check_block("BlockMarkShade", mark, BLOCK_MARK, "SG_RANGE(mark->shade)");
@@ -278,10 +304,12 @@ fn stage_components(renderer: &str, vertex: &str, fragment: &str) -> (usize, usi
     let stage = stage.replace("FACES_GLSL", faces);
     let own = [before, after].concat();
     let own = [true, false].map(|trim| components(&of_program(&own, trim))).into_iter().max().unwrap_or_default();
-    let shared: usize = [SKY, DAYLIGHT, CARRIED, BEAMS].into_iter().map(components).sum();
+    let shared: usize = [SKY, DAYLIGHT, DOME, HAZE, CARRIED, BEAMS].into_iter().map(components).sum();
     let most = stage.split("#version").map(components).max().unwrap_or_default();
     // Every stage takes the light's trial where a part of it is on, and the need is stated for that.
-    let trial = if renderer.contains("daylight_vertex(") { components(DAYLIGHT) } else { 0 };
+    let shade = if renderer.contains("daylight_vertex(") { components(DAYLIGHT) } else { 0 };
+    let haze = if stage.contains("haze_over(") { components(DOME) + components(HAZE) } else { 0 };
+    let trial = shade + haze;
     (most + trial, own + shared)
 }
 
