@@ -21,6 +21,8 @@ Everything drawn in the world gets its colour in this order:
 
 **The floor.** No channel of shade is under F = 0.75^2.2, which is three quarters of the brightness on the screen. Corner darkening comes on top: the darkest case of both is then .57 of the brightness; today it is .56, on undersides (*worked out*).
 
+**Figures** keep today's rule: a sun of their own that stands still, and a share from below to above (`actors_render.c`, `lit`), at every hour and for every figure. Lit by the shade they come up to the brightness of the wall behind them (STATE.md, step 8). So they are the one thing under the floor, at .46 of the brightness at the darkest, as today. In the wood it costs some of what it gains before walls. The actual model's colours are chosen with this in view. Haze and tone go over them as over all else.
+
 **The night's ceiling.** Upper sky light and moon together are at most 1 on each channel, so no surface looks better lit than a zombie finds it.
 
 ## Where it goes in each shader
@@ -31,7 +33,7 @@ One GLSL text in `sky.h` holds shade and haze. The processor works out one block
 | Blocks, dug and cut faces, coarse faces, far flat faces joined into one, ladders | one of six shares by facing (`terrain.c:1116`) | one of six ready entries: shade in the open, and the share without sky |
 | Slopes of slanted blocks, near ones and far ones joined into one | half up, half downhill (`terrain.c:1121`). The bits over the facing hold which voxels light them (`:187`), and on a joined slope where it begins and how long it is (`:292`) | one of four more ready entries, each for the slope's true direction, chosen by the turns in `v_block`. `v_face` stays as it is: a joined slope has only 7 bits free, and `held_on_course` (`:651`) reads all from bit 20 up |
 | Natural facets, and slopes inside a voxel | one share, worked out per triangle in the vertex stage and packed over the facing in `v_face` (`terrain.c:237`, `:398`) | the same place holds four numbers of 7 bits: three for the open, one for no sky |
-| Figures | a sun of their own, which also shines in caves, per pixel (`actors_render.c:95`) | the whole shade per corner. `v_shade` takes the place of `v_normal` |
+| Figures | a sun of their own, which also shines in caves, per pixel (`actors_render.c:95`) | as today. The trial can put the shade on them too (the word `figures`), to compare |
 | Trees and rocks, with cracks and aim line | the same formula again, always open (`plants_render.c:84`) | the same as figures, always open |
 | Slates and trim, near and far | one share from the triangle's own normal, packed as for facets (`terrain.c:527`). Tone is apart, in three bits of `v_block` | the facets' way: four numbers of 7 bits in the same place |
 
@@ -160,3 +162,4 @@ Asked with the pictures side by side and a build they can play.
 4. **Do trees count to terrain's 7 ms?** The budget doesn't say. *Recommended for now:* yes, by the span that holds both.
 5. **Does the shipped view get a limit of its own?** The budget holds at the measured view only. *Recommended:* yes, 14 ms for its whole frame, and none for terrain alone.
 6. **May the tone curve darken bright places a little?** By up to 4.9 %, and one channel of a strong colour by up to a fifth. The light check doesn't see it. *Recommended:* yes: it gives the study its contrast, and nothing up to moonlit white changes. Without the loss, middle tones are flatter and colours paler. Both are shown.
+7. **How are zombies lit?** *Recommended:* as today, darker than what is around them. Lit like the world they look more part of it, and are harder to see before a wall. Both are shown, also where the recommended one is worse.
