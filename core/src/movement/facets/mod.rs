@@ -74,7 +74,8 @@ pub use along::Along;
 pub use cells::{Cells, Gathered, MOST_CELLS, REPLAY_SWEEPS, TooLarge};
 pub use chunk::{BURIED_NEIGHBOURS, CELLS, CellCorners, ChunkGround, Mark, NODES, NODES_A_SIDE};
 pub use questions::{
-    bears, fits, held_to_speeds, ladder_seen, overlaps_solid, reach_columns, rests, stand, stepping_mode, tried,
+    bears, fits, held_to_speeds, ladder_seen, overlaps_solid, reach_columns, rests, stand, stand_where, stepping_mode,
+    tried,
 };
 pub use reach::{Ray, Reach, Room, least_speed, walks_on_facets};
 #[cfg(feature = "test-hooks")]
@@ -170,5 +171,13 @@ impl BodyBox {
     pub fn at(self, [x, y, z]: [i32; 3]) -> Aabb {
         let Self { radius, height } = self;
         Aabb { low: [x - radius, y, z - radius], high: [x + radius, y + height, z + radius] }
+    }
+
+    /// The voxel columns either side of its own that the box reaches into from the middle of a voxel column, with no
+    /// skin (touching does not overlap).
+    #[must_use]
+    pub const fn reach_columns(self) -> i32 {
+        let past = self.radius - VOXEL / 2;
+        if past <= 0 { 0 } else { (past - 1) / VOXEL + 1 }
     }
 }

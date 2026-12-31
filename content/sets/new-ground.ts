@@ -1,5 +1,5 @@
 // Playable faceted ground built from the map: the base set with `faceted` enabled, starting in daylight on
-// the gravel road 150 m south of the first village (at (-382, 302.5) m, heading -12 deg), without mobs.
+// the gravel road 150 m south of the first village (`places.ts`'s `road_spawn`, heading -12 deg), without mobs.
 import { added, change } from '../lib/overlay.ts';
 import base from './base.content.ts';
 import places from './places.ts';

@@ -469,6 +469,11 @@ impl ChunkStore {
         }
     }
 
+    /// The voxels of the chunk `pos` where it has been edited.
+    pub fn edited_blocks(&self, pos: ChunkPos) -> Option<&Blocks> {
+        self.edited(pos).map(|chunk| &*chunk.blocks)
+    }
+
     /// Copies the edited chunk `pos` into `out`, and says which state that is: the copy a worker
     /// encodes while the sim goes on editing the chunk.
     pub fn copy_edited(&self, pos: ChunkPos, out: &mut Blocks) -> Option<ChunkState> {

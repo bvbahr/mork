@@ -2275,6 +2275,41 @@ pub fn chunk_nodes(map: &Map, sq: SquareView<'_>, seed: u64, pos: ChunkPos) -> [
     nodes_from_feet(&feet, pos.voxel(0).y)
 }
 
+/// A bit for each voxel row of the world's height, from `MIN_Y` up.
+pub type WorldRows = [u64; (MAX_Y - MIN_Y) as usize / 64];
+
+/// The rows of each cell column of chunk column (`cx`, `cz`), x fastest, that lie in cells whose 8 corners are all
+/// under ground: the cells [`ChunkGround`] has as solid, over the world's height at once and with no chunk made.
+pub fn cell_rows(map: &Map, sq: SquareView<'_>, seed: u64, cx: i32, cz: i32) -> [WorldRows; 16] {
+    const HEIGHTS: usize = ((MAX_Y - MIN_Y) / CELL) as usize;
+    let feet = chunk_feet(map, sq, seed, ChunkPos::new(cx, 0, cz));
+    // Whether each node is under ground at each height a cell begins or ends at.
+    let mut under = [[false; HEIGHTS + 1]; 25];
+    for (under, foot) in under.iter_mut().zip(&feet) {
+        if foot.has_bores() {
+            for (n, under) in under.iter_mut().enumerate() {
+                *under = foot.depth(i64::from(MIN_Y + n as i32 * CELL)) > 0;
+            }
+        } else {
+            // The heights under the ground, without asking each.
+            let most = (foot.ground - 1).div_euclid(Q * i64::from(CELL)) - i64::from(MIN_Y / CELL) + 1;
+            under[..most.clamp(0, HEIGHTS as i64 + 1) as usize].fill(true);
+        }
+    }
+    let side = facets::NODES_A_SIDE;
+    std::array::from_fn(|cell| {
+        let first = cell % 4 + side * (cell / 4);
+        let corners = [first, first + 1, first + side, first + side + 1];
+        let mut rows: WorldRows = [0; _];
+        for n in 0..HEIGHTS {
+            if corners.iter().all(|&at| under[at][n] && under[at][n + 1]) {
+                rows[n / 16] |= 0xf << (n % 16 * 4);
+            }
+        }
+        rows
+    })
+}
+
 struct ChunkBuildings {
     indices: [usize; 16],
     len: usize,
@@ -2702,6 +2737,52 @@ mod tests {
         let table = base_blocks();
         let map = shared.map().expect("base content has a map");
         (wg, table, TestSquares::new(map, TEST_SEED))
+    }
+
+    /// Over the world's height, on slopes and through tunnels, the rows told at once are the cells the chunks have.
+    #[test]
+    fn cell_rows_are_the_solid_cells_of_the_chunks_over_the_world() {
+        let (_, _, squares) = base_squares();
+        squares.make([0, 0]);
+        let map = squares.map();
+        squares.read([0, 0], |sq| {
+            let mut columns = vec![[0, 0], [7, 3], [20, 11]];
+            // A column a tunnel passes through, where the square has one.
+            let bored = (0..32).flat_map(|z| (0..32).map(move |x| [x, z]));
+            columns.extend(
+                bored
+                    .filter(|&[cx, cz]| {
+                        chunk_feet(map, sq, TEST_SEED, ChunkPos::new(cx, 0, cz)).iter().any(|f| f.has_bores())
+                    })
+                    .take(2),
+            );
+            // The two steepest, where the corners of a cell lie at different heights.
+            let steep = |&[cx, cz]: &[i32; 2]| {
+                let feet = chunk_feet(map, sq, TEST_SEED, ChunkPos::new(cx, 0, cz));
+                let [low, high] = [feet.iter().map(|f| f.ground).min(), feet.iter().map(|f| f.ground).max()];
+                high.expect("nodes") - low.expect("nodes")
+            };
+            let mut all: Vec<[i32; 2]> = (0..32).flat_map(|z| (0..32).map(move |x| [x, z])).collect();
+            all.sort_by_key(steep);
+            columns.extend(all.into_iter().rev().take(2));
+            let mut solid = 0;
+            for [cx, cz] in columns {
+                let rows = cell_rows(map, sq, TEST_SEED, cx, cz);
+                for cy in MIN_Y.div_euclid(EDGE as i32)..MAX_Y.div_euclid(EDGE as i32) {
+                    let ground = ChunkGround::new(chunk_nodes(map, sq, TEST_SEED, ChunkPos::new(cx, cy, cz)));
+                    for cell in 0..facets::CELLS {
+                        let (column, layer) = (cell % 16, cell / 16);
+                        let low = (cy * EDGE as i32 - MIN_Y) as usize + layer * facets::CELL_VOXELS;
+                        for row in low..low + facets::CELL_VOXELS {
+                            let told = rows[column][row / 64] >> (row % 64) & 1;
+                            assert_eq!(told, ground.solid_cells() >> cell & 1, "{cx} {cy} {cz} cell {cell} row {row}");
+                        }
+                        solid += u32::from(ground.solid_cells() >> cell & 1 != 0);
+                    }
+                }
+            }
+            assert!(solid > 1000, "the columns hold ground: {solid}");
+        });
     }
 
     #[test]

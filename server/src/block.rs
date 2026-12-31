@@ -592,7 +592,7 @@ mod tests {
             );
             // The room placements on new ground work in, set aside by the sim.
             let before = thread_live_bytes();
-            let room = PlacingRoom::new();
+            let room = PlacingRoom::new(&plain.blocks);
             let taken = usize::try_from(thread_live_bytes() - before).expect("making takes bytes");
             drop(room);
             assert_eq!(taken, PlacingRoom::bytes());

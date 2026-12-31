@@ -1466,7 +1466,8 @@ fn placing_a_player_and_a_mob_on_new_ground_allocates_nothing_on_the_sim_and_gen
     name_server_groups();
     support::choose_content("new-ground");
     let server = start_server_with(TICK_HZ, None, |mut content| {
-        // The road's zombies would walk up and hit who is placed.
+        // `new-ground` has no mobs, the road's zombies being `play-new-ground`'s: none is to walk up and hit who is
+        // placed.
         content.world.mobs.clear();
         content
     });

@@ -105,9 +105,7 @@ pub fn ladder_seen(habitus: &MorkHabitus, state: &ActorState, ladders: &impl Lad
 /// into, with no skin (touching does not overlap): `movement::reach_columns` for faceted ground.
 #[must_use]
 pub fn reach_columns(habitus: &MorkHabitus) -> i32 {
-    let body = BodyBox::new(habitus.radius, habitus.height);
-    let past = body.radius - VOXEL / 2;
-    if past <= 0 { 0 } else { (past - 1) / VOXEL + 1 }
+    BodyBox::new(habitus.radius, habitus.height).reach_columns()
 }
 
 /// Horizontal column coordinates and vertical gather window for [`stand`].
@@ -248,6 +246,22 @@ pub fn stand(
     y_voxels: Range<i32>,
     ground: &impl Ground,
 ) -> Option<ActorState> {
+    stand_where(cells, reach, x, z, y_voxels, ground, Some)
+}
+
+/// [`stand`], asking `next` before each probe for the highest feet at or under the probe's height where nothing it knows
+/// of is in the body's way, in units from the world's y 0. The probe moves there, and none is left where `next` says
+/// none. It must claim only what `ground` has as solid, so that no place [`stand`] would give is passed over.
+#[must_use]
+pub fn stand_where(
+    cells: &mut Cells,
+    reach: &Reach,
+    x: i32,
+    z: i32,
+    y_voxels: Range<i32>,
+    ground: &impl Ground,
+    mut next: impl FnMut(i64) -> Option<i64>,
+) -> Option<ActorState> {
     let habitus = reach.habitus();
     let body = BodyBox::new(habitus.radius, habitus.height);
     let height = i64::from(body.height);
@@ -270,6 +284,10 @@ pub fn stand(
     // `>= height` strictly below the last obstruction contains the next probe, so zero-spare cavities are never missed.
     let mut probe = high_y - height;
     while probe >= low_y {
+        probe = next(probe)?;
+        if probe < low_y {
+            return None;
+        }
         if !col.slab_clear(cells, probe, ground) {
             probe -= height;
             continue;

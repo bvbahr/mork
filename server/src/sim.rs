@@ -1,8 +1,8 @@
 //! The sim: one thread that owns the world and ticks at the content's rate against a monotonic
 //! deadline (D-NQZOY45L24TQMRQ7). Everything that reaches the world is an input the sim takes at
-//! a tick boundary: operator requests, joins, then each client's wants, inputs and leave, clients
-//! in an order that rotates a place each tick so that none is always last, each client's in the
-//! order it made them. The actors then step, and each client is told what it may see. A period
+//! a tick boundary: operator requests, who leaves, joins, then each client's wants and inputs,
+//! clients in an order that rotates a place each tick so that none is always last, each client's in
+//! the order it made them. The actors then step, and each client is told what it may see. A period
 //! the sim overran is counted, not simulated, and the sim waits for no thread or task but one: a
 //! chunk it sent to be generated is held from a tick the content names, so the sim waits at that
 //! tick for a thread that is not done, which is counted, and a slow client costs only its own
@@ -939,7 +939,7 @@ impl Sim {
                 )
             },
             facet_cells: facets::Cells::new(walk),
-            placing: faceted.then(PlacingRoom::new),
+            placing: faceted.then(|| PlacingRoom::new(blocks)),
             facet_reaches,
             step_boxes,
             navigation: navigation.as_ref().map(|plan| Routes::new(plan, content.capacity.actors as usize)),

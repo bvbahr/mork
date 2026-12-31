@@ -1,8 +1,11 @@
 //! The actors the sim holds, the players and the mobs, and how they rank for one client. One table of a fixed capacity, whose slot numbers are the ids clients are told
 //! (D-PEN2IMC2LDAPWBO2): an actor is an actor whoever decides what it does.
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::cell::{OnceCell, RefCell};
 use std::iter;
+use std::ops::Range;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{MorkHabitus, ServerPlayersContent};
@@ -402,26 +405,65 @@ const MAX_REACH_COLUMNS: usize = MAX_BODY_VOXELS / 2;
 const MAX_SEARCH_COLUMNS: usize = 2 * MAX_REACH_COLUMNS + 1;
 const _: () = assert!(MAX_REACH_COLUMNS + ((facets::R_PLANT_MAX / facets::VOXEL) as usize) < MAX_SEARCH_COLUMNS);
 
+/// The voxel columns a search and a rejoin's rows may cover: their places either side of one, with the body's reach.
+const ROOM_COLUMNS: usize = (2 * (MAX_SEARCH_COLUMNS + MAX_REACH_COLUMNS) + 1).pow(2);
+
 /// The most chunks that `voxels` voxel columns in a row lie in.
 const fn chunks_touched(voxels: usize) -> usize {
     (voxels + EDGE - 2) / EDGE + 1
 }
 
-/// The chunk columns, along x and along z, that one search for a place may read: every voxel column it tries, which
-/// lie along x, with the body's reach and one voxel more either side of each ([`ground_columns`]).
-const SEARCH_CHUNKS: [usize; 2] = [
-    chunks_touched(2 * (MAX_SEARCH_COLUMNS + MAX_REACH_COLUMNS + 1) + 1),
-    chunks_touched(2 * (MAX_REACH_COLUMNS + 1) + 1),
-];
+/// The chunk columns each way, along x and along z, that one search for a place may read: every voxel column it tries,
+/// which lie along x, and along z too in a rejoin's rows, with the body's reach and one voxel more either side of each
+/// ([`ground_columns`]).
+const SEARCH_CHUNKS: usize = chunks_touched(2 * (MAX_SEARCH_COLUMNS + MAX_REACH_COLUMNS + 1) + 1);
 const WORLD_CHUNKS_HIGH: usize = ((MAX_Y - MIN_Y) >> SHIFT) as usize;
 /// The chunks a placement's room holds: those of a search's columns over the world's height.
-const ROOM_CHUNKS: usize = SEARCH_CHUNKS[0] * SEARCH_CHUNKS[1] * WORLD_CHUNKS_HIGH;
+const ROOM_CHUNKS: usize = SEARCH_CHUNKS * SEARCH_CHUNKS * WORLD_CHUNKS_HIGH;
+/// The chunk columns whose plants a search may read: those of its ground and one more each way.
+const ROOM_PLANTS: usize = (SEARCH_CHUNKS + 2) * (SEARCH_CHUNKS + 2);
 /// A rejoin's first look, three chunks each way, fits too.
-const _: () = assert!(3 * 3 * 3 <= ROOM_CHUNKS);
+const _: () = assert!(3 * 3 * 3 <= ROOM_CHUNKS && 3 <= SEARCH_CHUNKS);
 
 /// The room a placement on faceted ground works in, set aside once: the sim lends it to each in turn, so that
 /// standing a player or a mob allocates nothing (D-PSG42SGCEEZ762OS).
 pub(crate) struct PlacingRoom {
+    ground: GroundRoom,
+    shaft: shaft::Shaft,
+    tops: ColumnTops,
+}
+
+/// The seed's top and the topmost solid of the voxel columns a search covers, each pair found when first asked for and
+/// kept till the search ends: places share most of their columns, and a rejoin's many places spent more on finding
+/// them again than on the rest of its search.
+struct ColumnTops {
+    found: Box<[Option<[i32; 2]>]>,
+    /// The first voxel column held, and how many along x.
+    low: [i32; 2],
+    wide: i32,
+}
+
+impl ColumnTops {
+    fn new() -> Self {
+        Self { found: vec![None; ROOM_COLUMNS].into_boxed_slice(), low: [0; 2], wide: 0 }
+    }
+
+    /// Lets the pairs held go: the voxel columns from `low` on, `size` each way, are asked about next.
+    fn open(&mut self, low: [i32; 2], size: [i32; 2]) {
+        let held = usize::try_from(size[0] * size[1]).expect("sizes are not negative");
+        self.found[..held].fill(None);
+        (self.low, self.wide) = (low, size[0]);
+    }
+
+    /// The pair of the voxel column (`x`, `z`), from `find` the first time.
+    fn of(&mut self, x: i32, z: i32, find: impl FnOnce() -> [i32; 2]) -> [i32; 2] {
+        let at = x - self.low[0] + self.wide * (z - self.low[1]);
+        *self.found[usize::try_from(at).expect("within the columns held")].get_or_insert_with(find)
+    }
+}
+
+/// Where the ground a placement looks at is made and held.
+struct GroundRoom {
     /// Where a chunk's blocks are made or copied, for its ground to be taken from.
     blocks: RefCell<Box<Blocks>>,
     /// The ground of the chunks of the box from `low`, `size` chunks each way, by their places in it, each made when
@@ -429,27 +471,50 @@ pub(crate) struct PlacingRoom {
     slots: Box<[OnceCell<ChunkGround>]>,
     low: ChunkPos,
     size: [usize; 3],
+    /// The plants of the chunk columns of the box and one more each way, each derived when first asked for: a search
+    /// asks for them at every look, and deriving them costs more than the look.
+    plants: Box<[OnceCell<Option<ColumnPlants>>]>,
+    /// For a test: how often the ground was asked for a chunk.
+    #[cfg(test)]
+    asked: Cell<u32>,
+    /// For a test: searches ask the facets alone, over the land first, and keep no plants and no tops, to be compared
+    /// with.
+    #[cfg(test)]
+    alone: bool,
 }
 
 impl PlacingRoom {
-    pub(crate) fn new() -> Self {
-        Self {
+    pub(crate) fn new(table: &MorkBlockTable) -> Self {
+        let ground = GroundRoom {
             blocks: RefCell::new(air()),
             slots: iter::repeat_with(OnceCell::new).take(ROOM_CHUNKS).collect(),
             low: ChunkPos::new(0, 0, 0),
             size: [0; 3],
-        }
+            plants: iter::repeat_with(OnceCell::new).take(ROOM_PLANTS).collect(),
+            #[cfg(test)]
+            asked: Cell::new(0),
+            #[cfg(test)]
+            alone: false,
+        };
+        Self { ground, shaft: shaft::Shaft::new(table), tops: ColumnTops::new() }
     }
 
     /// The bytes `new` takes from the heap.
     pub(crate) const fn bytes() -> usize {
-        size_of::<Blocks>() + ROOM_CHUNKS * size_of::<OnceCell<ChunkGround>>()
+        size_of::<Blocks>()
+            + ROOM_CHUNKS * size_of::<OnceCell<ChunkGround>>()
+            + ROOM_PLANTS * size_of::<OnceCell<Option<ColumnPlants>>>()
+            + shaft::Shaft::bytes()
+            + ROOM_COLUMNS * size_of::<Option<[i32; 2]>>()
     }
+}
 
-    /// Lets the ground held go, and takes the box of chunks from `low` to `high`, both held.
+impl GroundRoom {
+    /// Lets the ground and the plants held go, and takes the box of chunks from `low` to `high`, both held.
     fn open(&mut self, low: ChunkPos, high: ChunkPos) {
         let held = self.size.iter().product();
         self.slots[..held].iter_mut().for_each(|slot| *slot = OnceCell::new());
+        self.plants.iter_mut().for_each(|slot| *slot = OnceCell::new());
         self.low = low;
         self.size = [high.x - low.x, high.y - low.y, high.z - low.z]
             .map(|past| usize::try_from(past + 1).expect("a box's high is not below its low"));
@@ -465,6 +530,16 @@ impl PlacingRoom {
         let z = within(at.z, self.low.z, deep)?;
         Some(&self.slots[x + wide * (z + deep * y)])
     }
+
+    /// The slot of the plants of the chunk column `at`, or none where it lies past the box and one more each way.
+    fn plant_slot(&self, at: ColumnPos) -> Option<&OnceCell<Option<ColumnPlants>>> {
+        let within =
+            |v: i32, low: i32, size: usize| usize::try_from(v.checked_sub(low - 1)?).ok().filter(|&n| n < size);
+        let [wide, _, deep] = self.size.map(|size| size + 2);
+        let x = within(at.x, self.low.x, wide)?;
+        let z = within(at.z, self.low.z, deep)?;
+        self.plants.get(x + wide * z)
+    }
 }
 
 /// On-demand [`facets::Ground`] + [`Ladders`] view over [`ChunkStore`] for discrete spawn and
@@ -474,7 +549,7 @@ struct StoreFacetGround<'a> {
     table: &'a MorkBlockTable,
     plants: Option<&'a PlantRules>,
     removals: Option<&'a PlantRemovalStore>,
-    room: &'a PlacingRoom,
+    room: &'a GroundRoom,
     /// The chunks looked at now, from the first to the second: the ground is held within them alone.
     looked: (ChunkPos, ChunkPos),
 }
@@ -483,7 +558,7 @@ impl<'a> StoreFacetGround<'a> {
     /// A view that may look anywhere in the box of chunks from `low` to `high`, and looks at all of it until
     /// [`Self::look`] says less.
     fn new(
-        room: &'a mut PlacingRoom,
+        room: &'a mut GroundRoom,
         (low, high): (ChunkPos, ChunkPos),
         world: &'a ChunkStore,
         table: &'a MorkBlockTable,
@@ -527,6 +602,8 @@ impl facets::Ground for StoreFacetGround<'_> {
         if !looked || !at.in_world() || !self.world.on_new_ground() {
             return None;
         }
+        #[cfg(test)]
+        self.room.asked.set(self.room.asked.get() + 1);
         let slot = self.room.slot(at)?;
         if let Some(ground) = slot.get() {
             return Some(ground);
@@ -547,9 +624,16 @@ impl facets::Ground for StoreFacetGround<'_> {
         let (true, Some(rules)) = (self.world.on_new_ground(), self.plants) else {
             return Some(ColumnPlants::EMPTY);
         };
-        let mask = self.removals.map_or(0, |r| r.mask(at));
-        let sq = square_of(at.key());
-        self.world.with_square(sq, |map, built, seed| ColumnPlants::of(map, rules, built, seed, at, mask))
+        let derive = || {
+            let mask = self.removals.map_or(0, |r| r.mask(at));
+            let sq = square_of(at.key());
+            self.world.with_square(sq, |map, built, seed| ColumnPlants::of(map, rules, built, seed, at, mask))
+        };
+        #[cfg(test)]
+        if self.room.alone {
+            return derive();
+        }
+        self.room.plant_slot(at).map_or_else(derive, |slot| *slot.get_or_init(derive))
     }
 }
 
@@ -624,6 +708,142 @@ const PLACEMENT_READ_VOXELS: usize = 2 * MAX_BODY_VOXELS + 8 + 2 * EDGE;
 const _: () =
     assert!(PLACEMENT_READ_VOXELS / (VOXELS_PER_METRE as usize) < MOB_ASK_M as usize && MOB_ASK_M < PLAYER_MARGIN_M);
 
+/// A search for a place on faceted ground, opened once for all the rows of places it may try, which share the ground
+/// made and what was read of it.
+struct PlaceSearch<'a> {
+    ground: StoreFacetGround<'a>,
+    shaft: &'a mut shaft::Shaft,
+    tops: &'a mut ColumnTops,
+    cells: facets::Cells,
+    reach: &'a facets::Reach,
+    /// The voxels over the highest solid of its columns at which a place's search begins.
+    head: i32,
+    x: i32,
+    search: i32,
+}
+
+impl<'a> PlaceSearch<'a> {
+    /// Of the places up to `search` columns either side of `x`, in rows up to `rows` either side of `z`.
+    #[allow(clippy::too_many_arguments, reason = "discrete spawn parameters mirror spawn_state_at plus plant context")]
+    fn open(
+        room: &'a mut PlacingRoom,
+        [x, z]: [i32; 2],
+        search: i32,
+        rows: i32,
+        reach: &'a facets::Reach,
+        world: &'a ChunkStore,
+        table: &'a MorkBlockTable,
+        plants: Option<&'a PlantRules>,
+        removals: Option<&'a PlantRemovalStore>,
+    ) -> Self {
+        let habitus = reach.habitus();
+        let reach_cols = facets::reach_columns(habitus);
+        #[allow(clippy::cast_possible_truncation, reason = "actor height is a handful of voxels")]
+        let body_voxels = (habitus.height / VOXEL_METRES).ceil() as i32 + 2;
+        let plant_head_voxels = plants.map_or(0, |rules| {
+            let max_mm = rules.kinds.iter().filter(|k| k.flat_top()).map(|k| k.height_mm).max().unwrap_or(0);
+            let voxels = u32::try_from(max_mm.max(0)).unwrap_or(0).div_ceil(500);
+            i32::try_from(voxels).unwrap_or(0)
+        });
+        let (west, east) = (x.saturating_sub(search), x.saturating_add(search));
+        let (north, south) = (z.saturating_sub(rows), z.saturating_add(rows));
+        // The chunks of every column the search may try, over the world's height.
+        let ([low_x, low_z], [high_x, high_z]) = ground_columns(reach_cols, [west, north], [east, south]);
+        let searched = (
+            ChunkPos::new(low_x >> SHIFT, MIN_Y >> SHIFT, low_z >> SHIFT),
+            ChunkPos::new(high_x >> SHIFT, (MAX_Y - 1) >> SHIFT, high_z >> SHIFT),
+        );
+        let PlacingRoom { ground, shaft, tops } = room;
+        let low = [west.saturating_sub(reach_cols), north.saturating_sub(reach_cols)];
+        let size = [search, rows].map(|either| 2 * (either + reach_cols) + 1);
+        shaft.open(low, size);
+        tops.open(low, size);
+        Self {
+            ground: StoreFacetGround::new(ground, searched, world, table, plants, removals),
+            shaft,
+            tops,
+            cells: facets::Cells::new(reach.limit()),
+            reach,
+            head: 2 + body_voxels + plant_head_voxels,
+            x,
+            search,
+        }
+    }
+
+    /// The place in the row at `z`, in the column nearest `x` that has one, up x before down it.
+    fn row(&mut self, z: i32, ground_kind: Ground) -> (Option<ActorState>, SearchTally) {
+        let (world, table) = (self.ground.world, self.ground.table);
+        let reach_cols = facets::reach_columns(self.reach.habitus());
+        let solid = |block| table.solid(block);
+        let mut tally = SearchTally::default();
+        let mut state = None;
+        for along in iter::once(0).chain((1..=self.search).flat_map(|d| [d, -d])) {
+            tally.places_tried += 1;
+            let col_x = self.x + along;
+            let mut min_seed = MAX_Y;
+            let mut max_top = MIN_Y;
+            for vz in (z - reach_cols)..=(z + reach_cols) {
+                for vx in (col_x - reach_cols)..=(col_x + reach_cols) {
+                    let find = || {
+                        let seed_top = world.seed_top(vx, vz, solid);
+                        [seed_top, world.topmost_below_seeded(VoxelPos::new(vx, MAX_Y, vz), seed_top, solid)]
+                    };
+                    #[cfg(test)]
+                    let anew = self.ground.room.alone;
+                    #[cfg(not(test))]
+                    let anew = false;
+                    let [seed_top, top] = if anew { find() } else { self.tops.of(vx, vz, find) };
+                    if seed_top != NO_TOP {
+                        min_seed = min_seed.min(seed_top);
+                    }
+                    if top != NO_TOP {
+                        max_top = max_top.max(top);
+                    }
+                    tally.steps += 1;
+                }
+            }
+            let y_end = (max_top.saturating_add(self.head)).min(MAX_Y);
+            let seed_start = if min_seed < MAX_Y { (min_seed - 2).max(MIN_Y) } else { MIN_Y };
+            // A search of the whole height goes from the top down too, so it comes by the places over the land first.
+            let y_start = match ground_kind {
+                Ground::Seed => seed_start,
+                Ground::Whole => MIN_Y,
+            };
+            #[cfg(test)]
+            if self.ground.room.alone && y_start < seed_start {
+                state = self.stand(col_x, z, seed_start..y_end);
+                if state.is_some() {
+                    break;
+                }
+            }
+            state = self.stand(col_x, z, y_start..y_end);
+            if state.is_some() {
+                break;
+            }
+        }
+        (state, tally)
+    }
+
+    /// The place in the voxel column (`x`, `z`) with its feet within `y`: the shaft says where a body has no room, and
+    /// the facets judge the rest.
+    fn stand(&mut self, x: i32, z: i32, y: Range<i32>) -> Option<ActorState> {
+        let habitus = self.reach.habitus();
+        let reach_cols = facets::reach_columns(habitus);
+        let ([west, north], [east, south]) = ground_columns(reach_cols, [x, z], [x, z]);
+        let low = ChunkPos::new(west >> SHIFT, (y.start - 1).max(MIN_Y) >> SHIFT, north >> SHIFT);
+        let high = ChunkPos::new(east >> SHIFT, (y.end + 1).min(MAX_Y - 1) >> SHIFT, south >> SHIFT);
+        self.ground.look(low, high);
+        #[cfg(test)]
+        if self.ground.room.alone {
+            return facets::stand(&mut self.cells, self.reach, x, z, y, &self.ground);
+        }
+        let body = facets::BodyBox::new(habitus.radius, habitus.height);
+        let world = self.ground.world;
+        let next = |feet| self.shaft.next(world, [x, z], body, feet);
+        facets::stand_where(&mut self.cells, self.reach, x, z, y, &self.ground, next)
+    }
+}
+
 /// Stands an actor of `reach`'s kind at `(x, z)` on faceted ground, searching up to `search`
 /// columns either side along x.
 #[allow(clippy::too_many_arguments, reason = "discrete spawn parameters mirror spawn_state_at plus plant context")]
@@ -643,65 +863,28 @@ pub(crate) fn spawn_state_at_faceted(
     if search_squares(x, z, search, reach, plants.is_some()).is_none() {
         return (None, SearchTally::default());
     }
-    let habitus = reach.habitus();
-    let reach_cols = facets::reach_columns(habitus);
-    #[allow(clippy::cast_possible_truncation, reason = "actor height is a handful of voxels")]
-    let body_voxels = (habitus.height / VOXEL_METRES).ceil() as i32 + 2;
-    let plant_head_voxels = plants.map_or(0, |rules| {
-        let max_mm = rules.kinds.iter().filter(|k| k.flat_top()).map(|k| k.height_mm).max().unwrap_or(0);
-        let voxels = u32::try_from(max_mm.max(0)).unwrap_or(0).div_ceil(500);
-        i32::try_from(voxels).unwrap_or(0)
-    });
-    let solid = |block| table.solid(block);
-    let mut cells = facets::Cells::new(reach.limit());
-    // The chunks of every column the search may try, over the world's height.
-    let ([west, north], [east, south]) =
-        ground_columns(reach_cols, [x.saturating_sub(search), z], [x.saturating_add(search), z]);
-    let searched = (
-        ChunkPos::new(west >> SHIFT, MIN_Y >> SHIFT, north >> SHIFT),
-        ChunkPos::new(east >> SHIFT, (MAX_Y - 1) >> SHIFT, south >> SHIFT),
-    );
-    let mut store_ground = StoreFacetGround::new(room, searched, world, table, plants, removals);
-    let mut tally = SearchTally::default();
-    let mut state = None;
-    for along in iter::once(0).chain((1..=search).flat_map(|d| [d, -d])) {
-        tally.places_tried += 1;
-        let col_x = x + along;
-        let mut min_seed = MAX_Y;
-        let mut max_top = MIN_Y;
-        for vz in (z - reach_cols)..=(z + reach_cols) {
-            for vx in (col_x - reach_cols)..=(col_x + reach_cols) {
-                let seed_top = world.seed_top(vx, vz, solid);
-                let top = world.topmost_below_seeded(VoxelPos::new(vx, MAX_Y, vz), seed_top, solid);
-                if seed_top != NO_TOP {
-                    min_seed = min_seed.min(seed_top);
-                }
-                if top != NO_TOP {
-                    max_top = max_top.max(top);
-                }
-                tally.steps += 1;
-            }
-        }
-        let y_end = (max_top.saturating_add(2 + body_voxels + plant_head_voxels)).min(MAX_Y);
-        let seed_start = if min_seed < MAX_Y { (min_seed - 2).max(MIN_Y) } else { MIN_Y };
-        let try_range = |store_ground: &mut StoreFacetGround<'_>, cells: &mut facets::Cells, y_start: i32| {
-            let ([west, north], [east, south]) = ground_columns(reach_cols, [col_x, z], [col_x, z]);
-            let low = ChunkPos::new(west >> SHIFT, (y_start - 1).max(MIN_Y) >> SHIFT, north >> SHIFT);
-            let high = ChunkPos::new(east >> SHIFT, (y_end + 1).min(MAX_Y - 1) >> SHIFT, south >> SHIFT);
-            store_ground.look(low, high);
-            facets::stand(cells, reach, col_x, z, y_start..y_end, store_ground)
-        };
-        let found = try_range(&mut store_ground, &mut cells, seed_start).or_else(|| {
-            (ground_kind == Ground::Whole && seed_start > MIN_Y)
-                .then(|| try_range(&mut store_ground, &mut cells, MIN_Y))
-                .flatten()
-        });
-        if let Some(found) = found {
-            state = Some(found);
-            break;
-        }
-    }
-    (state, tally)
+    PlaceSearch::open(room, [x, z], search, 0, reach, world, table, plants, removals).row(z, ground_kind)
+}
+
+/// Stands an actor on the highest place of the column nearest `(x, z)` that has one over the whole height: the rows up
+/// to `search` either side of z, up z before down it, and in each up to `search` columns either side of x.
+#[allow(clippy::too_many_arguments, reason = "discrete spawn parameters mirror spawn_state_at_faceted")]
+fn stand_in_rows(
+    room: &mut PlacingRoom,
+    [x, z]: [i32; 2],
+    search: i32,
+    reach: &facets::Reach,
+    world: &ChunkStore,
+    table: &MorkBlockTable,
+    plants: Option<&PlantRules>,
+    removals: Option<&PlantRemovalStore>,
+) -> Option<ActorState> {
+    let mut looking = PlaceSearch::open(room, [x, z], search, search, reach, world, table, plants, removals);
+    iter::once(0).chain((1..=search).flat_map(|d| [d, -d])).find_map(|dz| {
+        let z = z.saturating_add(dz);
+        let _inside_the_world = search_squares(x, z, search, reach, plants.is_some())?;
+        looking.row(z, Ground::Whole).0
+    })
 }
 
 /// Faceted-ground equivalent of [`spawn_mob_state`].
@@ -809,10 +992,7 @@ pub(crate) fn restore_mob_state_faceted(
     let search = search_columns_faceted(0, habitus)
         .max(facets::reach_columns(habitus) + facets::R_PLANT_MAX / facets::VOXEL + 1);
     let [vx, _, vz] = saved.position.voxel();
-    let found = iter::once(0).chain((1..=search).flat_map(|d| [d, -d])).find_map(|dz| {
-        let z = vz.saturating_add(dz);
-        spawn_state_at_faceted(room, vx, z, search, Ground::Whole, reach, world, table, plants, removals).0
-    });
+    let found = stand_in_rows(room, [vx, vz], search, reach, world, table, plants, removals);
     found.map_or(ActorState { velocity, ..saved }, |stood| ActorState { yaw: saved.yaw, pitch: saved.pitch, ..stood })
 }
 
@@ -849,7 +1029,7 @@ pub(crate) fn rejoin_state_faceted(
     let mut cells = facets::Cells::new(reach.limit());
     let [cx, cy, cz] = left.position.chunk;
     let round = (ChunkPos::new(cx - 1, cy - 1, cz - 1), ChunkPos::new(cx + 1, cy + 1, cz + 1));
-    let store_ground = StoreFacetGround::new(room, round, world, table, plants, removals);
+    let store_ground = StoreFacetGround::new(&mut room.ground, round, world, table, plants, removals);
     if !facets::overlaps_solid(&mut cells, habitus, &left.position, &store_ground) {
         return ActorState { grounded: facets::rests(&mut cells, reach, &left.position, &store_ground), ..left };
     }
@@ -859,10 +1039,7 @@ pub(crate) fn rejoin_state_faceted(
         0
     });
     let [x, _, z] = left.position.voxel();
-    let found = iter::once(0).chain((1..=search).flat_map(|d| [d, -d])).find_map(|dz| {
-        let z = z.saturating_add(dz);
-        spawn_state_at_faceted(room, x, z, search, Ground::Whole, reach, world, table, plants, removals).0
-    });
+    let found = stand_in_rows(room, [x, z], search, reach, world, table, plants, removals);
     found.map_or(left, |stood| ActorState { yaw: left.yaw, pitch: left.pitch, ..stood })
 }
 
@@ -1051,6 +1228,9 @@ impl Interest {
     }
 }
 
+#[cfg(test)]
+mod search_tests;
+mod shaft;
 #[cfg(test)]
 #[allow(clippy::cast_precision_loss)] // small counts and heights
 mod tests {
@@ -1879,7 +2059,7 @@ mod tests {
         assert_eq!(usize::try_from(search), Ok(MAX_SEARCH_COLUMNS));
         let past = search + facets::reach_columns(&widest) + 1;
         let edge = i32::try_from(EDGE).expect("a chunk is a handful of voxels");
-        let mut room = PlacingRoom::new();
+        let mut room = PlacingRoom::new(&table);
         // The spawn's chunk corner, and half a chunk along x from it, from which the columns tried lie in three
         // chunks along x and two along z: as many as a search can reach.
         let [cx, cz] = [content.players.spawn_x, content.players.spawn_z].map(|v| v.div_euclid(edge) * edge);
@@ -2011,7 +2191,7 @@ mod tests {
         TestSquares::new(map, seed).attach(&mut store, &squares_around(tx, tz));
         let removals = PlantRemovalStore::new(0, 0);
         let search = search_columns_faceted(0, player_habitus);
-        let mut room = PlacingRoom::new();
+        let mut room = PlacingRoom::new(&table);
         let mut spawn = |plants| {
             let ground = Ground::Seed;
             let (spawned, _) = spawn_state_at_faceted(
@@ -2039,7 +2219,7 @@ mod tests {
         // Verify the spawned state does not overlap any terrain or standing plant.
         let mut cells = facets::Cells::new(reach.limit());
         let check_ground =
-            StoreFacetGround::new(&mut room, round(&state), &store, &table, Some(&rules), Some(&removals));
+            StoreFacetGround::new(&mut room.ground, round(&state), &store, &table, Some(&rules), Some(&removals));
         assert!(
             !facets::overlaps_solid(&mut cells, player_habitus, &state.position, &check_ground),
             "spawned player at {:?} must not overlap any tree or rock",
@@ -2108,9 +2288,9 @@ mod tests {
 
         let left = ActorState { position: left_pos, yaw: 12_345, pitch: -678, grounded: true, ..ActorState::default() };
         let mut cells = facets::Cells::new(reach.limit());
-        let mut room = PlacingRoom::new();
+        let mut room = PlacingRoom::new(&table);
         let check_ground =
-            StoreFacetGround::new(&mut room, round(&left), &store, &table, Some(&rules), Some(&removals));
+            StoreFacetGround::new(&mut room.ground, round(&left), &store, &table, Some(&rules), Some(&removals));
         assert!(
             facets::overlaps_solid(&mut cells, player_habitus, &left.position, &check_ground),
             "saved position must start inside the tree trunk"
@@ -2122,7 +2302,7 @@ mod tests {
         assert!(rejoined.grounded && rejoined.position.is_valid());
 
         let check_ground =
-            StoreFacetGround::new(&mut room, round(&rejoined), &store, &table, Some(&rules), Some(&removals));
+            StoreFacetGround::new(&mut room.ground, round(&rejoined), &store, &table, Some(&rules), Some(&removals));
         assert!(
             !facets::overlaps_solid(&mut cells, player_habitus, &rejoined.position, &check_ground),
             "rejoined player at {:?} must stand clear of the tree",

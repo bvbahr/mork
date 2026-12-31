@@ -1877,7 +1877,7 @@ fn assert_rejoin_rescues_placed_block(
         ..ActorState::default()
     };
     let rescued = crate::actors::rejoin_state_faceted(
-        &mut crate::actors::PlacingRoom::new(),
+        &mut crate::actors::PlacingRoom::new(&arena.shared.options.blocks),
         trapped,
         &player_reach,
         &arena.sim.store,
