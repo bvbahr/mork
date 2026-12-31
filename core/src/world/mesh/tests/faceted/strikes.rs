@@ -39,6 +39,8 @@ mod jolt_engine;
 mod jolt_loads;
 mod judge;
 mod loads;
+mod meet_faults;
+mod meet_hulls;
 mod meet_judge;
 mod meetings;
 mod run;

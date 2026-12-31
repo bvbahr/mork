@@ -1,8 +1,11 @@
-//! Two cars meet: five ways, four closing speeds and four places, 80 groups of starts, in Jolt in 64 bits with 32
-//! beside. The car is the loads test's, on our springs and tyres; `meet_judge` judges every step.
+//! Two cars meet: five ways, four closing speeds and four places, 80 groups of starts, and four extra ones with the
+//! wall 0.7 m behind a car struck from the side; in Jolt in 64 bits with 32 beside. The car is the loads test's, on our springs and tyres; `meet_judge` judges every step.
 //!
 //! `cargo test --release -p mork-core --lib strikes::meetings::judge_judges -- --ignored --nocapture` shows the judge
-//! on level ground with its three planted faults and without. `... strikes::meetings::groups` runs the groups:
+//! on level ground with its three planted faults and without, and `... strikes::meet_faults::every_rule` shows every
+//! rule fail by a fault of its own. `... strikes::meetings::full` is the full run: 64 starts of every group, in both
+//! precisions unless `MEET_PRECISION` names one; it fails after it has printed everything, where a bound is broken.
+//! `... strikes::meetings::groups` runs single starts:
 //! `MEET_STARTS=<n>` starts of each (1), `MEET_PRECISION=f32` or `f64` one precision alone,
 //! `MEET_ONLY=<way>[,<m/s>[,<place>]]` some groups, `MEET_START=<k>` with one group one start alone, and `MEET_WATCH_CHECK=1` runs
 //! each meeting once more unwatched and compares the bits.
@@ -15,8 +18,10 @@
 //! - on the slope the cars drive along the contour, but for the one that strikes from the side, which comes up it;
 //! - the cars stand on their wheels for 2 s before a start runs;
 //! - each start draws where in a tick's way the hulls touch, and up to 10 cm to either side;
-//! - the drive is cut a tick before the hulls would touch: the wheel then rolls free along and still grips across.
-//!   A parked car stays parked.
+//! - the drive is cut two ticks before the cars alone would touch: the wheel then rolls free along and still grips
+//!   across. A parked car stays parked;
+//! - what a slope draws a car aside is found once for each group, from the start at the middle of the draw, and the
+//!   first car of every start of the group is set over by it; a start that still misses its overlap is drawn anew.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -27,14 +32,16 @@ use super::geom::{self, Quat, V, add, cross, dot, mul, norm, sub, unit};
 use super::jolt_loads::{Loaded, loaded};
 use super::judge::Held;
 use super::loads::Many;
-use super::meet_judge::{Car, Referee, Rule, STEP, Verdict, way};
+use super::meet_hulls::between;
+use super::meet_judge::{Car, Referee, Rule, SLOP, STEP, TICK, Verdict, WATCHED, way};
 use super::scene::{Triangles, under};
 use super::*;
 
 /// The steps a start runs before its hulls touch, without the part of a tick drawn.
 const RUN_UP: usize = 45;
-/// How long a meeting is watched after contact: 20 s.
-const WATCHED: usize = 1800;
+/// The drive is cut before the step this many steps ahead of the one in which the cars alone would touch: two ticks,
+/// the step itself counted.
+const CUT: usize = 2 * TICK - 1;
 /// The steps the cars stand on their wheels before a start runs: a parked car has long been parked.
 const SETTLE: usize = 180;
 /// A car's middle over flat ground on its springs at rest.
@@ -76,6 +83,8 @@ pub(super) enum Place {
     Slope,
     Wall,
     Far,
+    /// The extra groups' place: the wall as near behind a car struck from the side as 0.7 m.
+    WallNear,
     /// Not of the groups: where the judge is judged.
     Level,
 }
@@ -89,6 +98,7 @@ impl Place {
             Self::Slope => "slope",
             Self::Wall => "wall",
             Self::Far => "8 km",
+            Self::WallNear => "wall 0.7",
             Self::Level => "level",
         }
     }
@@ -100,15 +110,17 @@ impl Place {
 
 /// The grounds the places stand on.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Terrain {
+pub(super) enum Terrain {
     Calm,
     Slope,
     /// The same slope for a car struck from the side: the striker comes up it, the struck one crosses along the contour.
     SlopeAcross,
     /// A house wall along x, beside the cars.
     WallAlong,
-    /// A house wall along z, beyond the car that is struck from the side.
+    /// A house wall along z, beyond the car that is struck from the side: 1.7 m clear of its far side.
     WallAcross,
+    /// The same, 0.7 m clear.
+    WallNear,
     Level,
 }
 
@@ -119,6 +131,7 @@ fn land_of(way: Way, place: Place) -> Terrain {
         Place::Slope => Terrain::Slope,
         Place::Wall if way == Way::Side => Terrain::WallAcross,
         Place::Wall => Terrain::WallAlong,
+        Place::WallNear => Terrain::WallNear,
         Place::Level => Terrain::Level,
     }
 }
@@ -129,7 +142,10 @@ const FLOOR: f64 = 4.0;
 const RISE: f64 = 0.140_540_834_702_391_5;
 /// The house wall's near face, half a metre thick and three high.
 const ALONG: f64 = 1.5;
-const ACROSS: f64 = 2.5;
+const ACROSS: f64 = 3.5;
+const NEAR: f64 = 2.5;
+/// The height a wall's top is at.
+pub(super) const WALL_TOP: f64 = FLOOR + 3.0;
 
 /// One ground, as the judge knows it.
 #[derive(Clone, Copy)]
@@ -148,23 +164,23 @@ impl Site {
         }
     }
 
-    /// How far over the ground anything solid reaches.
-    pub(super) fn above(self) -> f64 {
+    /// The wall's axis and its near face, where the site has one.
+    pub(super) fn wall(self) -> Option<(usize, f64)> {
         match self.land {
-            Terrain::WallAlong | Terrain::WallAcross => 3.5,
-            _ => 0.3,
+            Terrain::WallAlong => Some((2, ALONG)),
+            Terrain::WallAcross => Some((0, ACROSS)),
+            Terrain::WallNear => Some((0, NEAR)),
+            _ => None,
         }
     }
 
-    /// The way the surface at `p` faces: the ground's, or a wall's near face.
-    pub(super) fn normal(self, p: V) -> V {
-        if p[1] > self.height(p[0], p[2]) + 0.1 {
-            match self.land {
-                Terrain::WallAlong if p[2] > ALONG - 0.1 => return [0.0, 0.0, -1.0],
-                Terrain::WallAcross if p[0] > ACROSS - 0.1 => return [-1.0, 0.0, 0.0],
-                _ => {}
-            }
-        }
+    /// How far over the ground anything solid reaches.
+    pub(super) fn above(self) -> f64 {
+        if self.wall().is_some() { 3.5 } else { 0.3 }
+    }
+
+    /// The way the ground's surface faces under `p`.
+    pub(super) fn normal_of_ground(self, p: V) -> V {
         let by = 0.25;
         let dx = (self.height(p[0] + by, p[2]) - self.height(p[0] - by, p[2])) / (2.0 * by);
         let dz = (self.height(p[0], p[2] + by) - self.height(p[0], p[2] - by)) / (2.0 * by);
@@ -172,60 +188,42 @@ impl Site {
     }
 
     pub(super) fn clear_of_wall(self, p: V) -> bool {
-        match self.land {
-            Terrain::WallAlong => p[2] < ALONG - 0.1,
-            Terrain::WallAcross => p[0] < ACROSS - 0.1,
-            _ => true,
-        }
+        self.wall().is_none_or(|(axis, face)| p[axis] < face - 0.1)
     }
 
-    /// Whether the place is past the wall's far face, below its top.
-    pub(super) fn beyond_wall(self, p: V) -> bool {
-        p[1] < FLOOR + 3.0
-            && match self.land {
-                Terrain::WallAlong => p[2] > ALONG + 0.5,
-                Terrain::WallAcross => p[0] > ACROSS + 0.5,
-                _ => false,
-            }
-    }
-
-    /// The ground's reach along x and z, in metres: further than a car gets in 20 s.
     /// Whether the place is over ground that was built.
-    fn built_at(self, p: V) -> bool {
+    pub(super) fn built_at(self, p: V) -> bool {
         let [xs, zs] = self.reach();
         (xs[0] + 8.0..xs[1] - 8.0).contains(&p[0]) && (zs[0] + 8.0..zs[1] - 8.0).contains(&p[2])
     }
 
+    /// The ground's reach along x and z, in metres: further than a car gets in 20 s.
     fn reach(self) -> [[f64; 2]; 2] {
         match self.land {
             Terrain::Slope => [[-96.0, 560.0], [-320.0, 96.0]],
             Terrain::SlopeAcross => [[-192.0, 96.0], [-320.0, 224.0]],
-            Terrain::WallAcross => [[-96.0, 32.0], [-160.0, 256.0]],
+            Terrain::WallAcross | Terrain::WallNear => [[-96.0, 32.0], [-160.0, 256.0]],
             _ => [[-96.0, 560.0], [-96.0, 128.0]],
         }
     }
 }
 
 /// A site with its drawn surface and its ground.
-struct Built {
-    site: Site,
-    held: Held,
+pub(super) struct Built {
+    pub(super) site: Site,
+    pub(super) held: Held,
     /// Each chunk's mesh, told from the chunk's own corner, and that corner.
     parts: Vec<(Triangles, V)>,
 }
 
-fn build(land: Terrain) -> Built {
+pub(super) fn build(land: Terrain) -> Built {
     let site = Site { land };
     let voxels = |m: f64| m * 2.0;
     let height = |x: i32, z: i32| voxels(site.height(f64::from(x) * 0.5, f64::from(z) * 0.5));
     let depth = |x, y, z| under(height(x, z), y);
     let wall = move |x: i32, y: i32, z: i32| {
         let base = (FLOOR * 2.0) as i32;
-        let there = match land {
-            Terrain::WallAlong => z == (ALONG * 2.0) as i32,
-            Terrain::WallAcross => x == (ACROSS * 2.0) as i32,
-            _ => false,
-        };
+        let there = site.wall().is_some_and(|(axis, face)| [x, y, z][axis] == (face * 2.0) as i32);
         (there && (base..base + 6).contains(&y)).then(|| Voxel::new(WALL, RampMode::Off).expect("fits"))
     };
     let block = |_, _, _| GRASS;
@@ -277,7 +275,7 @@ fn settings() -> Options {
         seen: true,
         one_body: true,
         swept_all: true,
-        slop: Some(0.005),
+        slop: Some(SLOP),
         parted: Some(false),
         substeps: 3,
         ..STOCK
@@ -330,6 +328,21 @@ impl Group {
             }
         }
         out
+    }
+
+    /// The four beyond the 80.
+    fn extra() -> Vec<Self> {
+        SPEEDS.iter().map(|&speed| Self { way: Way::Side, speed, place: Place::WallNear }).collect()
+    }
+
+    /// What `MEET_ONLY` and `MEET_START` name it by.
+    fn key(self) -> String {
+        format!("{},{},{}", self.way.name(), self.speed, self.place.name())
+    }
+
+    /// Whether the rule allows none here: in the extra groups the response is told.
+    fn never(self, rule: Rule) -> bool {
+        rule.never() && !(self.place == Place::WallNear && rule == Rule::NoResponse)
     }
 
     fn name(self) -> String {
@@ -399,21 +412,34 @@ fn flat(v: V) -> V {
     unit([v[0], 0.0, v[2]])
 }
 
-/// Where a start misses its overlap alone, the first car is set over by what it missed, once, and the start judged
-/// again: a slope draws every car downhill as far as its springs and tyres give. How far, m.
-fn aim(site: Site, start: &mut Start, alone: &Alone) -> f64 {
-    let off = alone.lateral - start.lateral;
-    let across = [-alone.closing[2], 0.0, alone.closing[0]];
-    let car = &mut start.cars[0];
-    let to = add(car.at, mul(across, off));
-    car.at = [to[0], to[1] + site.height(to[0], to[2]) - site.height(car.at[0], car.at[2]), to[2]];
-    off
+/// What a group's cars are drawn aside, as the start at the middle of the draw shows it: how far, m, and the way they
+/// close.
+#[derive(Clone, Copy)]
+struct Drift {
+    off: f64,
+    closing: V,
 }
 
-fn start(group: Group, site: Site, seed: u64) -> Start {
+/// Sets the first car over by the group's drift.
+fn set_over(site: Site, start: &mut Start, drift: Drift) {
+    let across = [-drift.closing[2], 0.0, drift.closing[0]];
+    let car = &mut start.cars[0];
+    let to = add(car.at, mul(across, drift.off));
+    car.at = [to[0], to[1] + site.height(to[0], to[2]) - site.height(car.at[0], car.at[2]), to[2]];
+}
+
+fn drift(ground: &Ground, double: bool, group: Group) -> Result<Drift, String> {
+    let land = land_of(group.way, group.place);
+    let site = ground.built[&land].site;
+    let shared = &ground.shared[&(land, double, group.place == Place::Far)];
+    let middle = start(group, site, 0.5, 0.0);
+    let alone = alone(shared, double, group.place.far(), &middle)
+        .map_err(|why| format!("{}: no drift: {why}", group.name()))?;
+    Ok(Drift { off: alone.lateral - middle.lateral, closing: alone.closing })
+}
+
+fn start(group: Group, site: Site, phase: f64, aside: f64) -> Start {
     let v = f64::from(group.speed);
-    let phase = share(seed, 0);
-    let aside = 0.2 * share(seed, 1) - 0.1;
     let (long, wide) = (2.2, 0.9);
     // Where each is as the hulls touch, its way and its speed.
     let east = [1.0, 0.0];
@@ -433,7 +459,7 @@ fn start(group: Group, site: Site, seed: u64) -> Start {
     let lead = (RUN_UP as f64 + 3.0 * phase) * STEP;
     let begin = |p: [f64; 2], way: [f64; 2], speed: f64, parked: bool| {
         let at = [p[0] - way[0] * speed * lead, 0.0, p[1] - way[1] * speed * lead];
-        let normal = site.normal([at[0], site.height(at[0], at[2]), at[2]]);
+        let normal = site.normal_of_ground(at);
         let yaw = (-way[1]).atan2(way[0]);
         let turn = times(geom::y_onto(normal), geom::about([0.0, 1.0, 0.0], yaw));
         let ahead = geom::axes(turn)[0];
@@ -499,7 +525,7 @@ fn read(world: &Loaded, c: usize, far: f64) -> Car {
 }
 
 /// A start judged alone: the step in which the hulls would touch, by the judge's own geometry, and what each car has
-/// a tick before it. `None` if they never would.
+/// a tick before it.
 struct Alone {
     touch: usize,
     speeds: [f64; 2],
@@ -508,7 +534,7 @@ struct Alone {
     closing: V,
 }
 
-fn alone(shared: &Shared, double: bool, far: f64, start: &Start) -> Option<Alone> {
+fn alone(shared: &Shared, double: bool, far: f64, start: &Start) -> Result<Alone, String> {
     let paths = [0, 1].map(|c| {
         let mut world = world(shared, double, far, start, &[c], false);
         let mut path = vec![read(&world, 0, far)];
@@ -519,11 +545,18 @@ fn alone(shared: &Shared, double: bool, far: f64, start: &Start) -> Option<Alone
         }
         path
     });
+    if let Some(i) = paths.iter().find_map(|path| path.iter().position(|c| !c.finite())) {
+        return Err(format!("not a number in step {i} of a car alone"));
+    }
     let pair = |i: usize| [paths[0][i], paths[1][i]];
     let touch = (1..paths[0].len())
-        .find(|&i| way(&pair(i - 1), &pair(i)).any(|hulls| super::meet_judge::parted(&hulls[0], &hulls[1]).0 <= 0.0))?;
-    let [a, b] = pair(touch.checked_sub(3)?);
-    Some(Alone {
+        .find(|&i| way(&pair(i - 1), &pair(i)).any(|hulls| between(&hulls[0], &hulls[1]).0 <= 0.0))
+        .ok_or("the hulls would never touch")?;
+    if touch < CUT + 3 {
+        return Err(format!("the hulls touch in step {touch}, too soon to cut the drive"));
+    }
+    let [a, b] = pair(touch - TICK);
+    Ok(Alone {
         touch,
         speeds: [norm(a.velocity), norm(b.velocity)],
         lateral: lateral(a.at, b.at, a.velocity, b.velocity),
@@ -540,46 +573,39 @@ fn valid(start: &Start, alone: &Alone) -> bool {
     speeds && (alone.lateral - start.lateral).abs() <= 0.05
 }
 
-/// Runs a meeting; the drive is cut a tick before the step `touch`. The judge sees every step, where there is one.
-/// Returns the bits of the cars' last states.
+/// Runs a meeting: the drive is cut two ticks before the step `touch`, and the run goes to `end`, or where there is a
+/// judge, to the end it names. It sees every step. Returns the last step run and the bits of the cars' last states.
 fn meet(
-    site: Site,
     shared: &Shared,
     double: bool,
     far: f64,
     start: &Start,
     touch: usize,
+    mut end: usize,
     fault: Fault,
     mut referee: Option<&mut Referee<'_>>,
-) -> u64 {
+) -> (usize, u64) {
     let mut world = world(shared, double, far, start, &[0, 1], fault == Fault::NoHull);
     let see = |world: &Loaded| [read(world, 0, far), read(world, 1, far)];
-    if let Some(referee) = referee.as_deref_mut() {
-        referee.step(0, &see(&world));
-    }
-    for i in 1..=touch + WATCHED {
-        // Step `touch - 2` is the first of the tick before the one that touches.
-        if i == touch - 2 {
+    let mut over = referee.as_deref_mut().is_some_and(|r| r.step(0, &see(&world)));
+    let mut i = 0;
+    while !over && i < end {
+        i += 1;
+        if i == touch - CUT {
             world.cut(0);
             world.cut(1);
         }
         world.wheels();
         world.step();
-        let off = [0, 1].iter().any(|&c| {
-            let at = sub(world.state(c).at, [far, 0.0, far]);
-            referee.is_some() && !site.built_at(at)
-        });
-        assert!(!off, "void: a car has left the ground built for it, step {i}");
         if fault == Fault::Moved && i == touch + 90 {
             world.moved(0, [0.0, 0.0, -1.0]);
         }
         if fault == Fault::Sped && i == touch + 450 {
             world.sped(0, 1.05);
         }
-        if let Some(referee) = referee.as_deref_mut()
-            && referee.step(i, &see(&world))
-        {
-            break;
+        if let Some(referee) = referee.as_deref_mut() {
+            over = referee.step(i, &see(&world));
+            end = referee.end();
         }
     }
     let mut bits = 0xcbf2_9ce4_8422_2325_u64;
@@ -589,7 +615,7 @@ fn meet(
             bits = (bits ^ value.to_bits()).wrapping_mul(0x0100_0000_01b3);
         }
     }
-    bits
+    (i, bits)
 }
 
 /// What one start of one group came to.
@@ -604,8 +630,8 @@ struct Met {
     /// A tick before touch, each alone: the speeds, and how far the measured side offset is from the drawn one.
     speeds: [f64; 2],
     off: f64,
-    /// How far the first car's start was set over to have its overlap.
-    aimed: f64,
+    /// How far the group's drift set the first car over.
+    drift: f64,
     /// The overlap drawn, as the second's middle to the side of the way they close, m.
     drawn: f64,
     touch: usize,
@@ -614,7 +640,15 @@ struct Met {
     same: Option<bool>,
 }
 
-fn run_start(ground: &Ground, double: bool, group: Group, k: u32, fault: Fault, check: bool) -> Result<Met, String> {
+fn run_start(
+    ground: &Ground,
+    double: bool,
+    group: Group,
+    aimed: Drift,
+    k: u32,
+    fault: Fault,
+    check: bool,
+) -> Result<Met, String> {
     let land = land_of(group.way, group.place);
     let built = &ground.built[&land];
     let far = group.place.far();
@@ -622,20 +656,15 @@ fn run_start(ground: &Ground, double: bool, group: Group, k: u32, fault: Fault, 
     let mut refused = String::new();
     for draw in 0..DRAWS {
         let seed = group.seed(k, draw);
-        let mut start = start(group, built.site, seed);
-        let Some(mut by_itself) = alone(shared, double, far, &start) else {
-            refused = "the hulls would never touch".to_owned();
-            continue;
-        };
-        let mut aimed = 0.0;
-        if (by_itself.lateral - start.lateral).abs() > 0.05 {
-            aimed = aim(built.site, &mut start, &by_itself);
-            let Some(again) = alone(shared, double, far, &start) else {
-                refused = "the hulls would never touch, aimed".to_owned();
+        let mut start = start(group, built.site, share(seed, 0), 0.2 * share(seed, 1) - 0.1);
+        set_over(built.site, &mut start, aimed);
+        let by_itself = match alone(shared, double, far, &start) {
+            Ok(by_itself) => by_itself,
+            Err(why) => {
+                refused = why;
                 continue;
-            };
-            by_itself = again;
-        }
+            }
+        };
         if !valid(&start, &by_itself) {
             refused = format!(
                 "speeds {:.3} and {:.3}, side {:.3} for {:.3}",
@@ -643,9 +672,10 @@ fn run_start(ground: &Ground, double: bool, group: Group, k: u32, fault: Fault, 
             );
             continue;
         }
-        let mut referee = Referee::new(&built.site, &built.held, by_itself.touch + WATCHED);
-        let bits = meet(built.site, shared, double, far, &start, by_itself.touch, fault, Some(&mut referee));
-        let same = check.then(|| meet(built.site, shared, double, far, &start, by_itself.touch, fault, None) == bits);
+        let touch = by_itself.touch;
+        let mut referee = Referee::new(built.site, &built.held, touch, touch - CUT);
+        let (ran, bits) = meet(shared, double, far, &start, touch, touch + WATCHED, fault, Some(&mut referee));
+        let same = check.then(|| meet(shared, double, far, &start, touch, ran, fault, None).1 == bits);
         return Ok(Met {
             group,
             start: k,
@@ -654,10 +684,10 @@ fn run_start(ground: &Ground, double: bool, group: Group, k: u32, fault: Fault, 
             phase: start.phase,
             aside: start.aside,
             speeds: by_itself.speeds,
-            aimed,
+            drift: aimed.off,
             drawn: start.lateral,
             off: by_itself.lateral - start.lateral,
-            touch: by_itself.touch,
+            touch,
             verdict: referee.verdict(),
             same,
         });
@@ -668,21 +698,25 @@ fn run_start(ground: &Ground, double: bool, group: Group, k: u32, fault: Fault, 
 fn told_found(verdict: &Verdict) -> String {
     let mut out = String::new();
     for f in &verdict.found {
-        write!(out, "{} (step {}, {:.3}); ", f.rule.name(), f.step, f.value).expect("a string");
+        write!(out, "{} (first step {}, worst step {}, {:.3}); ", f.rule.name(), f.step, f.worst, f.value)
+            .expect("a string");
+    }
+    if let Some(why) = &verdict.invalid {
+        write!(out, "INVALID: {why}; ").expect("a string");
     }
     if out.is_empty() { "clean".to_owned() } else { out }
 }
 
-const HEAD: &str = "group | start | draw | seed | m/s a tick before | side drawn, m | off by, mm | set over, mm | touch step | contact step | \
-closest, cm | deepest, cm | over 5 cm, steps | closing before, after | rise, J | above, J | past speed, cm | still, s | \
-end m/s | bits | found";
+const HEAD: &str = "group | start | draw | seed | m/s a tick before | side drawn, m | off by, mm | drift, mm | touch step | \
+contact step | closest, cm | deepest, cm | over 5 cm, steps | closing before, after | rise, J | above, J | \
+past what's allowed, cm | wall touched, step | still first, s | still at end | end m/s | bits | found";
 
 fn row(met: &Met) -> String {
     let v = &met.verdict;
-    let still = v.still.zip(v.contact).map_or("no".to_owned(), |(s, c)| format!("{:.1}", (s - c) as f64 * STEP));
+    let still = v.still.zip(v.contact).map_or("never".to_owned(), |(s, c)| format!("{:.1}", (s - c) as f64 * STEP));
     format!(
-        "{} | {} | {} | {:016x} | {:.2} {:.2} | {:.2} | {:.1} | {:.0} | {} | {} | {:.1} | {:.1} | {} | {:.2}, {:.2} | {:.0} | {:.0} | {:.1} | \
-         {still} | {:.2} {:.2} | {} | {}",
+        "{} | {} | {} | {:016x} | {:.2} {:.2} | {:.2} | {:.1} | {:.1} | {} | {} | {:.1} | {:.1} | {} | {:.2}, {:.2} | \
+         {:.0} | {:.0} | {:.2} | {} | {still} | {} | {:.2} {:.2} | {} | {}",
         met.group.name(),
         met.start,
         met.draw,
@@ -691,7 +725,7 @@ fn row(met: &Met) -> String {
         met.speeds[1],
         met.drawn,
         1000.0 * met.off,
-        1000.0 * met.aimed,
+        1000.0 * met.drift,
         met.touch,
         v.contact.map_or("none".to_owned(), |c| c.to_string()),
         100.0 * v.closest,
@@ -702,10 +736,24 @@ fn row(met: &Met) -> String {
         v.rise,
         v.above,
         100.0 * v.past,
+        v.wall_touched.map_or("-".to_owned(), |s| s.to_string()),
+        if v.still_at_end { "yes" } else { "no" },
         v.end_speeds[0],
         v.end_speeds[1],
         met.same.map_or("-", |same| if same { "same" } else { "DIFFER" }),
         told_found(v),
+    )
+}
+
+/// The line that runs a start again.
+fn again(met: &Met, double: bool) -> String {
+    format!(
+        "MEET_ONLY='{}' MEET_START={} MEET_PRECISION={} (seed {:016x}, draw {})",
+        met.group.key(),
+        met.start,
+        name_of(double),
+        met.seed,
+        met.draw
     )
 }
 
@@ -727,10 +775,13 @@ fn judge_judges() {
     println!("Jolt {}", jolt_probe::built());
     let starts: u32 = std::env::var("MEET_STARTS").map_or(64, |n| n.parse().expect("a number"));
     let group = Group { way: Way::Behind, speed: 20, place: Place::Level };
+    let mut wrong = Vec::new();
     for double in precisions() {
         let ground = Ground::new(&[(group.way, group.place, double)]);
+        let aimed = drift(&ground, double, group).expect("the middle start");
         for fault in [Fault::None, Fault::NoHull, Fault::Moved, Fault::Sped] {
-            let met = over_threads(starts as usize, |k| run_start(&ground, double, group, k as u32, fault, false));
+            let met =
+                over_threads(starts as usize, |k| run_start(&ground, double, group, aimed, k as u32, fault, false));
             println!("\n== {} {}: {}, {starts} starts", name_of(double), group.name(), fault.name());
             let mut rules: BTreeMap<Rule, u32> = BTreeMap::new();
             let mut broke = 0;
@@ -740,7 +791,7 @@ fn judge_judges() {
                     *rules.entry(f.rule).or_default() += 1;
                 }
             }
-            let ran = met.iter().flatten().count();
+            let ran = met.iter().flatten().filter(|m| m.verdict.invalid.is_none()).count();
             let told: Vec<String> = rules.iter().map(|(rule, n)| format!("{} {n}", rule.name())).collect();
             println!("found in {broke} of {ran}: {}", told.join(", "));
             println!("{HEAD}");
@@ -752,17 +803,157 @@ fn judge_judges() {
             }
             let most = |of: fn(&Verdict) -> f64| met.iter().flatten().map(|m| of(&m.verdict)).fold(f64::MIN, f64::max);
             println!(
-                "over all: closest at most {:.1} cm, deepest {:.1} cm, largest rise {:.0} J, above {:.0} J, past speed {:.1} cm",
+                "over all: closest at most {:.1} cm, deepest {:.1} cm, largest rise {:.0} J, above {:.0} J, past what's allowed {:.2} cm",
                 100.0 * most(|v| v.closest),
                 100.0 * most(|v| v.deepest),
                 most(|v| v.rise),
                 most(|v| v.above),
                 100.0 * most(|v| v.past)
             );
+            let rule = match fault {
+                Fault::None => None,
+                Fault::NoHull => Some(Rule::PassedThrough),
+                Fault::Moved => Some(Rule::Jumped),
+                Fault::Sped => Some(Rule::EnergyStep),
+            };
+            let right = met.iter().flatten().filter(|m| match rule {
+                None => m.verdict.found.is_empty() && m.verdict.invalid.is_none(),
+                Some(rule) => m.verdict.found.iter().any(|f| f.rule == rule),
+            });
+            if right.count() != starts as usize {
+                wrong.push(format!("{} {}", name_of(double), fault.name()));
+            }
         }
     }
+    assert!(wrong.is_empty(), "the judge did not answer as it must: {wrong:?}");
 }
 
+/// Runs `starts` starts of each group, or the one start `one`, in one precision.
+fn run(
+    ground: &Ground,
+    double: bool,
+    groups: &[Group],
+    starts: u32,
+    one: Option<u32>,
+    check: bool,
+) -> Vec<Result<Met, String>> {
+    let drifts = over_threads(groups.len(), |i| drift(ground, double, groups[i]));
+    let starting: Vec<(usize, u32)> =
+        (0..groups.len()).flat_map(|g| one.map_or(0..starts, |k| k..k + 1).map(move |k| (g, k))).collect();
+    over_threads(starting.len(), |i| {
+        let (g, k) = starting[i];
+        let aimed = drifts[g].clone()?;
+        run_start(ground, double, groups[g], aimed, k, Fault::None, check)
+    })
+}
+
+/// Prints every meeting and the groups' table, and returns what broke a bound.
+fn told(met: &[Result<Met, String>], double: bool) -> Vec<String> {
+    println!("\n== {}", name_of(double));
+    println!("{HEAD}");
+    for met in met {
+        match met {
+            Ok(met) => println!("{}", row(met)),
+            Err(miss) => println!("{miss}"),
+        }
+    }
+    let mut broken: Vec<String> =
+        met.iter().filter_map(|m| m.as_ref().err()).map(|m| format!("{}: {m}", name_of(double))).collect();
+    println!("\nfindings:");
+    for met in met.iter().flatten() {
+        let v = &met.verdict;
+        if v.found.is_empty() && v.invalid.is_none() {
+            continue;
+        }
+        println!("{}: {} | again: {}", met.group.name(), told_found(v), again(met, double));
+        if met.group.place == Place::WallNear && v.found.iter().any(|f| f.rule == Rule::NoResponse) {
+            let by = v.contact.map(|c| c + TICK);
+            let touched = v.wall_touched.zip(by).is_some_and(|(wall, by)| wall <= by);
+            println!("  the wall touched by the judged step: {}", if touched { "yes" } else { "no" });
+        }
+        let never = v.found.iter().any(|f| met.group.never(f.rule));
+        if never || v.invalid.is_some() {
+            broken.push(format!(
+                "{} {}: {} | {}",
+                name_of(double),
+                met.group.name(),
+                told_found(v),
+                again(met, double)
+            ));
+        }
+    }
+    let (by_group, deep) = summary(met);
+    for (name, counted) in by_group {
+        if counted > 2 {
+            broken.push(format!("{} {name}: {counted} of the passing depths, over 2", name_of(double)));
+        }
+    }
+    if deep > 51 {
+        broken.push(format!("{}: {deep} of the passing depths in all, over 51", name_of(double)));
+    }
+    broken
+}
+
+/// The groups' table. Returns each group's count of the passing depths, and the count of the 80 together.
+fn summary(met: &[Result<Met, String>]) -> (BTreeMap<String, usize>, usize) {
+    let mut by_group: BTreeMap<String, Vec<&Met>> = BTreeMap::new();
+    for met in met.iter().flatten() {
+        by_group.entry(met.group.name()).or_default().push(met);
+    }
+    println!(
+        "\ngroup | meetings | draws, mean and most | broke a rule that allows none | middle inside | over 25 cm or long | \
+         first still, median s | not still at the end, on flat"
+    );
+    let mut counts = BTreeMap::new();
+    let (mut all, mut deep, mut moving_all, mut flat_all) = (0, 0, 0, 0);
+    for (name, met) in &by_group {
+        let group = met[0].group;
+        let draws: Vec<u32> = met.iter().map(|m| m.draw + 1).collect();
+        let mut broke: BTreeMap<Rule, u32> = BTreeMap::new();
+        for m in met {
+            for f in m.verdict.found.iter().filter(|f| group.never(f.rule)) {
+                *broke.entry(f.rule).or_default() += 1;
+            }
+        }
+        let broke: Vec<String> =
+            Rule::ALL.iter().filter_map(|r| broke.get(r).map(|n| format!("{} {n}", r.name()))).collect();
+        let with = |of: fn(Rule) -> bool| met.iter().filter(|m| m.verdict.found.iter().any(|f| of(f.rule))).count();
+        let counted = with(Rule::counted);
+        let mut still: Vec<f64> = met
+            .iter()
+            .filter_map(|m| m.verdict.still.zip(m.verdict.contact).map(|(s, c)| (s - c) as f64 * STEP))
+            .collect();
+        still.sort_by(f64::total_cmp);
+        let flat = group.place != Place::Slope;
+        let moving = if flat { met.iter().filter(|m| !m.verdict.still_at_end).count() } else { 0 };
+        println!(
+            "{name} | {} | {:.2}, {} | {} | {} | {counted} | {} | {moving}",
+            met.len(),
+            f64::from(draws.iter().sum::<u32>()) / met.len() as f64,
+            draws.iter().max().copied().unwrap_or(0),
+            if broke.is_empty() { "-".to_owned() } else { broke.join(", ") },
+            with(|r| r == Rule::MiddleInside),
+            still.get(still.len() / 2).map_or("-".to_owned(), |s| format!("{s:.1} ({} still)", still.len())),
+        );
+        counts.insert(name.clone(), counted);
+        all += met.len();
+        moving_all += moving;
+        flat_all += if flat { met.len() } else { 0 };
+        if group.place != Place::WallNear {
+            deep += counted;
+        }
+    }
+    let draws: u32 = met.iter().flatten().map(|m| m.draw + 1).sum();
+    let without = met.iter().filter(|m| m.is_err()).count();
+    let invalid = met.iter().flatten().filter(|m| m.verdict.invalid.is_some()).count();
+    println!(
+        "meetings {all}, draws {draws}, starts not found {without}, invalid {invalid}; over 25 cm or long, of the 80 \
+         groups: {deep}; not still at the end on flat: {moving_all} of {flat_all}"
+    );
+    (counts, deep)
+}
+
+/// Single starts, or as many as `MEET_STARTS`: the 80 groups and the extra four.
 #[test]
 #[ignore = "a throwaway probe, run by name"]
 fn groups() {
@@ -773,8 +964,9 @@ fn groups() {
     let one: Option<u32> = std::env::var("MEET_START").ok().map(|k| k.parse().expect("a number"));
     let groups: Vec<Group> = Group::all()
         .into_iter()
+        .chain(Group::extra())
         .filter(|g| {
-            let name = format!("{},{},{},", g.way.name(), g.speed, g.place.name());
+            let name = format!("{},", g.key());
             only.as_ref().is_none_or(|o| name.starts_with(&format!("{o},")))
         })
         .collect();
@@ -787,22 +979,8 @@ fn groups() {
     // wall: measure
     eprintln!("grounds built in {:.0} s", began.elapsed().as_secs_f64());
     for &double in &precisions {
-        let starting: Vec<(Group, u32)> =
-            groups.iter().flat_map(|&g| one.map_or(0..starts, |k| k..k + 1).map(move |k| (g, k))).collect();
-        let met = over_threads(starting.len(), |i| {
-            let (group, k) = starting[i];
-            run_start(&ground, double, group, k, Fault::None, check)
-        });
-        println!("\n== {}", name_of(double));
-        println!("{HEAD}");
-        for met in &met {
-            match met {
-                Ok(met) if starts == 1 || one.is_some() || !met.verdict.found.is_empty() => println!("{}", row(met)),
-                Ok(_) => {}
-                Err(miss) => println!("{miss}"),
-            }
-        }
-        summary(&met);
+        let met = run(&ground, double, &groups, starts, one, check);
+        told(&met, double);
         if one.is_some() {
             for met in met.iter().flatten() {
                 println!("phase {:.3} of a tick, aside {:.3} m", met.phase, met.aside);
@@ -813,65 +991,68 @@ fn groups() {
     eprintln!("{:.0} s", began.elapsed().as_secs_f64());
 }
 
-fn summary(met: &[Result<Met, String>]) {
-    let mut by_group: BTreeMap<String, Vec<&Met>> = BTreeMap::new();
-    for met in met.iter().flatten() {
-        by_group.entry(met.group.name()).or_default().push(met);
+/// The full run: 64 starts of each of the 80 groups and of the extra four. It fails, after it has printed everything,
+/// where a start is missing or invalid, a rule that allows none is broken, or the passing depths are too many.
+#[test]
+#[ignore = "a throwaway probe, run by name"]
+fn full() {
+    println!("Jolt {}", jolt_probe::built());
+    let groups: Vec<Group> = Group::all().into_iter().chain(Group::extra()).collect();
+    let precisions = precisions();
+    let wanted: Vec<(Way, Place, bool)> =
+        groups.iter().flat_map(|g| precisions.iter().map(|&d| (g.way, g.place, d))).collect();
+    // wall: measure
+    let began = std::time::Instant::now();
+    let ground = Ground::new(&wanted);
+    let mut broken = Vec::new();
+    for &double in &precisions {
+        let met = run(&ground, double, &groups, 64, None, false);
+        assert_eq!(met.len(), 84 * 64, "every start of every group");
+        broken.extend(told(&met, double));
+        // wall: measure
+        eprintln!("{} done after {:.0} s", name_of(double), began.elapsed().as_secs_f64());
     }
-    println!(
-        "\ngroup | meetings | draws, mean and most | broke a never, by rule | over 25 cm or long | still, median s | \
-              not still at 20 s on flat"
-    );
-    let mut all = 0;
-    let mut deep = 0;
-    for (name, met) in &by_group {
-        let draws: Vec<u32> = met.iter().map(|m| m.draw + 1).collect();
-        let mut never: BTreeMap<Rule, u32> = BTreeMap::new();
-        for m in met {
-            for f in m.verdict.found.iter().filter(|f| f.rule.never()) {
-                *never.entry(f.rule).or_default() += 1;
-            }
-        }
-        let never: Vec<String> =
-            Rule::ALL.iter().filter_map(|r| never.get(r).map(|n| format!("{} {n}", r.name()))).collect();
-        let counted = met.iter().filter(|m| m.verdict.found.iter().any(|f| !f.rule.never())).count();
-        let mut still: Vec<f64> = met
-            .iter()
-            .filter_map(|m| m.verdict.still.zip(m.verdict.contact).map(|(s, c)| (s - c) as f64 * STEP))
-            .collect();
-        still.sort_by(f64::total_cmp);
-        let flat = met[0].group.place != Place::Slope;
-        let moving = if flat { met.iter().filter(|m| m.verdict.still.is_none()).count() } else { 0 };
-        println!(
-            "{name} | {} | {:.2}, {} | {} | {counted} | {} | {moving}",
-            met.len(),
-            f64::from(draws.iter().sum::<u32>()) / met.len() as f64,
-            draws.iter().max().copied().unwrap_or(0),
-            if never.is_empty() { "-".to_owned() } else { never.join(", ") },
-            still.get(still.len() / 2).map_or("-".to_owned(), |s| format!("{s:.1} ({} still)", still.len())),
-        );
-        all += met.len();
-        deep += counted;
+    println!("\nbroken: {}", broken.len());
+    for line in &broken {
+        println!("{line}");
     }
-    let draws: u32 = met.iter().flatten().map(|m| m.draw + 1).sum();
-    let without = met.iter().filter(|m| m.is_err()).count();
-    let aimed = met.iter().flatten().filter(|m| m.aimed != 0.0).count();
-    println!("starts set over: {aimed}");
-    println!("meetings {all}, draws {draws}, starts not found {without}; over 25 cm or long: {deep} of {all}");
+    assert!(broken.is_empty(), "{} bounds broken, listed above", broken.len());
 }
 
 /// The judge's own geometry, on boxes placed by hand.
 #[test]
 #[ignore = "a throwaway probe, run by name"]
 fn geometry() {
-    use super::meet_judge::{Hull, parted};
+    use super::meet_hulls::{Hull, shadows_overlap};
     let at = |x: f64, z: f64, yaw: f64| Hull::of([x, 0.0, z], geom::about([0.0, 1.0, 0.0], yaw));
     let base = at(0.0, 0.0, 0.0);
-    assert!((parted(&base, &at(4.5, 0.0, 0.0)).0 - 0.1).abs() < 1e-9, "nose to nose, 10 cm apart");
-    assert!((parted(&base, &at(4.3, 0.0, 0.0)).0 + 0.1).abs() < 1e-9, "10 cm in");
-    assert!((parted(&base, &at(0.0, 1.9, 0.0)).0 - 0.1).abs() < 1e-9, "side by side");
+    let far = |other: &Hull| between(&base, other).0;
+    assert!((far(&at(4.5, 0.0, 0.0)) - 0.1).abs() < 1e-9, "nose to nose, 10 cm apart");
+    assert!((far(&at(4.3, 0.0, 0.0)) + 0.1).abs() < 1e-9, "10 cm in");
+    assert!((far(&at(0.0, 1.9, 0.0)) - 0.1).abs() < 1e-9, "side by side");
     let quarter = std::f64::consts::FRAC_PI_2;
-    assert!((parted(&base, &at(3.2, 0.0, quarter)).0 - 0.1).abs() < 1e-9, "a nose before a side");
-    let n = parted(&base, &at(-4.5, 0.0, 0.0)).1;
+    assert!((far(&at(3.2, 0.0, quarter)) - 0.1).abs() < 1e-9, "a nose before a side");
+    // 4 cm clear on both level axes: the rounded edges stand 0.14 m from one another's inner box each way.
+    let corner = 0.14_f64.hypot(0.14) - 0.1;
+    assert!((far(&at(4.44, 1.84, 0.0)) - corner).abs() < 1e-9, "corner to corner: {}", far(&at(4.44, 1.84, 0.0)));
+    let n = between(&base, &at(-4.5, 0.0, 0.0)).1;
     assert!(dot(n, [-1.0, 0.0, 0.0]) > 0.999, "from the first to the second: {n:?}");
+    let along = [1.0, 0.0, 0.0];
+    assert!(shadows_overlap(&[base, at(9.0, 1.79, 0.0)], along), "1 cm of one another's width");
+    assert!(!shadows_overlap(&[base, at(9.0, 1.81, 0.0)], along), "1 cm clear");
+
+    // A spring over a wall's top is held up by the top.
+    let built = build(Terrain::WallAlong);
+    let car = Car {
+        at: [0.0, WALL_TOP + 0.7, 1.0],
+        turn: geom::LEVEL,
+        velocity: [0.0; 3],
+        spin: [0.0; 3],
+        tread: [[0.0; 2]; 4],
+    };
+    let pressed = super::meet_judge::pressed(&built.held, &car);
+    for (i, c) in pressed.into_iter().enumerate() {
+        let over_wall = i % 2 == 0;
+        assert!((c - if over_wall { 0.3 } else { 0.0 }).abs() < 1e-3, "wheel {i}: {pressed:?}");
+    }
 }
