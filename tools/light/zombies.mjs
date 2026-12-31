@@ -66,6 +66,8 @@ const DRY = { grass: [131, 131, 86], dirt: [106, 76, 54], stone: [140, 139, 135]
 const WHOLE = 170_000;
 // The level of light under the open sky at night, as a check run keeps it, is 0.0546: what is over it is a lamp's.
 const MOON = 0.0549;
+// How far a flashlight reaches, in metres.
+const BEAM = 20;
 // The ratio of D to the pin's under which a pair is marked for the owner (PLAN.md), by distance.
 /** @type {Record<string, Record<string, number>>} */
 const MARKS = {
@@ -426,6 +428,8 @@ for (const one of all) {
     continue;
   }
   const pin = pins.get(keyOf(one));
+  // Beyond the beam a pair is one of the night's without it, which another session weighs.
+  if (one.lit && one.metres > BEAM) continue;
   if (one.light === 'pin' || !pin || pin.pixels === 0) continue;
   const mark = MARKS[one.light]?.[one.metres] ?? 1;
   // Worst first is by how far under its mark a pair is with the tone, which is how the light is offered.
