@@ -13,7 +13,8 @@
 // D is the mean over a zombie's pixels of |l with it - l without it|, in steps of 255, l the brightness of the encoded
 // colour. Its pixels are those the check run marks as that figure's, whether they differ or not. A zombie of which no
 // pixel is marked is hidden: it has no D, it is told by name, and the tool leaves with 1. So it does where a session
-// gives no picture, or where the beam falls in a picture meant to be without it or misses one meant to have it.
+// gives no picture, where a view shows less ground and walls than in another session of it, as chunks were still to come
+// (such a session is shot again first), or where the beam falls in a picture meant to be without it or misses one meant to have it.
 //
 // The tone is worked out from the pictures without it (curve.mjs), which is all the client does (tone.mjs).
 //
@@ -106,7 +107,8 @@ function makeSet(set, hour, palette, names) {
       const [x = 0, y = 0, z = 0] = eye;
       const turned = (yaw * Math.PI) / 180;
       const target_m = [x + 200 * Math.sin(turned), y, z + 200 * Math.cos(turned)];
-      return [name, `${name}-bare`].map((shot) => ({ name: shot, eye_m: eye, target_m, hold_ms: 300 }));
+      // The chunks this camera brings into reach have the first hold to arrive in: a view is settled without them.
+      return [name, `${name}-bare`].map((shot, i) => ({ name: shot, eye_m: eye, target_m, hold_ms: i ? 300 : 2000 }));
     });
     camera.viewpoints.at(-1).measure = measure;
   });
@@ -169,10 +171,20 @@ function saidOf(folder, shot) {
   return log.split('\n').find((line) => line.startsWith(`check: viewpoint ${shot},`)) ?? '';
 }
 
+/** How many pixels of a view show a surface, without its actors. @param {string} folder @param {string} view */
+function surfaceOf(folder, view) {
+  const log = readFileSync(join(folder, 'still-light-client.log'), 'utf8');
+  // One that is not judged is told in the two lines of its error.
+  const said = new RegExp(`viewpoint ${view}-bare, (\\d+) samples|for (\\d+) pixels [^\\n]*\\ncheck: viewpoint ${view}-bare could`);
+  const [, judged, unjudged] = said.exec(log) ?? [];
+  return Number(judged ?? unjudged ?? 0);
+}
+
 /** The last the harness said of a run that shot too little. @param {string} folder */
 function whyNot(folder) {
   const said = readFileSync(join(folder, 'harness.log'), 'utf8').split('\n');
-  return said.filter((line) => /FAIL|could not|never settled|gave an error|unusable|timed out/.test(line)).join('; ') || said.slice(-3).join('; ');
+  const told = said.filter((line) => /FAIL|could not|never settled|gave an error|unusable|timed out/.test(line));
+  return (told.length ? told : said.slice(-3)).join('; ');
 }
 
 /** Runs a session once; says whether it shot every picture and kept every dump. @param {Session} session @param {string} folder */
@@ -318,30 +330,53 @@ for (const [group, hour, lit] of /** @type {[string[][], string, boolean][]} */ 
 }
 console.log(`${sessions.length} sessions, ${sessions.reduce((sum, { views }) => sum + 2 * views.length, 0)} pictures`);
 
-const waiting = sessions.filter(({ name }) => !existsSync(join(work, name, 'weighed.json')));
-let done = sessions.length - waiting.length;
-/** @type {string[]} */
-const faults = [];
-let unjudged = 0;
-await Promise.all(
-  Array.from({ length: CLIENTS }, async () => {
-    for (let session = waiting.shift(); session; session = waiting.shift()) {
-      const folder = join(work, session.name);
-      const start = Date.now();
-      let tries = 1;
-      while (!(await shoot(session, folder)) && tries < TRIES) {
-        console.log(`${session.name} once more after ${((Date.now() - start) / 1000).toFixed(0)} s: ${whyNot(folder)}`);
-        tries++;
+/** Shoots and weighs these, some at once. @param {Session[]} waiting */
+async function weighAll(waiting) {
+  let left = waiting.length;
+  await Promise.all(
+    Array.from({ length: CLIENTS }, async () => {
+      for (let session = waiting.shift(); session; session = waiting.shift()) {
+        const folder = join(work, session.name);
+        const start = Date.now();
+        let tries = 1;
+        while (!(await shoot(session, folder)) && tries < TRIES) {
+          console.log(`${session.name} once more after ${((Date.now() - start) / 1000).toFixed(0)} s: ${whyNot(folder)}`);
+          tries++;
+        }
+        const whole = session.views.every((name) => existsSync(join(folder, 'dump', `${name}.light`)));
+        if (whole) writeFileSync(join(folder, 'weighed.json'), JSON.stringify(weigh(session, folder)));
+        // Thirty megabytes a view.
+        if (whole) rmSync(join(folder, 'dump'), { recursive: true, force: true });
+        const seconds = ((Date.now() - start) / 1000).toFixed(0);
+        console.log(`${session.name} ${whole ? 'weighed' : 'FAILED'}, ${tries} tries, ${seconds} s; ${--left} left`);
       }
-      const whole = session.views.every((name) => existsSync(join(folder, 'dump', `${name}.light`)));
-      if (whole) writeFileSync(join(folder, 'weighed.json'), JSON.stringify(weigh(session, folder)));
-      // Thirty megabytes a view.
-      if (whole) rmSync(join(folder, 'dump'), { recursive: true, force: true });
-      const seconds = ((Date.now() - start) / 1000).toFixed(0);
-      console.log(`${++done} of ${sessions.length}: ${session.name} ${whole ? 'weighed' : 'FAILED'}, ${tries} tries, ${seconds} s`);
-    }
-  }),
-);
+    }),
+  );
+}
+
+const isWeighed = (/** @type {Session} */ { name }) => existsSync(join(work, name, 'weighed.json'));
+/** The sessions with a view that shows less than another session's picture of it, and those views. */
+function shortOnes() {
+  const weighed = sessions.filter(isWeighed);
+  /** @type {Map<string, number>} */
+  const most = new Map();
+  for (const { name, views } of weighed) {
+    for (const view of views) most.set(view, Math.max(most.get(view) ?? 0, surfaceOf(join(work, name), view)));
+  }
+  return weighed.flatMap((session) => {
+    const views = session.views.filter((view) => surfaceOf(join(work, session.name), view) < (most.get(view) ?? 0));
+    return views.length ? [{ session, views }] : [];
+  });
+}
+
+await weighAll(sessions.filter((session) => !isWeighed(session)));
+for (let round = 1, short = shortOnes(); short.length && round < TRIES; round++, short = shortOnes()) {
+  console.log(`${short.length} sessions were shot with chunks still to come, and are shot again`);
+  await weighAll(short.map(({ session }) => session));
+}
+/** @type {string[]} */
+const faults = shortOnes().map(({ session, views }) => `${session.name}: chunks still to come in ${views.join(', ')}`);
+let unjudged = 0;
 
 /** @type {Weighed[]} */
 const all = [];
