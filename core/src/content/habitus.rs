@@ -155,8 +155,12 @@ impl MorkLying {
     }
 }
 
-/// The most ticks a change of stance may take: the wire tells the ticks left in seven bits.
-pub const MAX_CHANGE_TICKS: u32 = 127;
+/// The most ticks left of a change of stance that are ever told: the wire has seven bits for them.
+pub const MAX_CHANGE_TICKS_LEFT: u32 = 127;
+
+/// The most ticks a change of stance may take: one more than is told, as the step counts a tick off a change in the
+/// tick that begins it, and turning one back takes no longer than the whole change.
+pub const MAX_CHANGE_TICKS: u32 = MAX_CHANGE_TICKS_LEFT + 1;
 
 /// How a kind lies down, crawls and gets up, in metres and seconds: plain data, as the habitus crosses the C API, so a
 /// kind that may not has `able` 0 and every value 0.
@@ -214,7 +218,7 @@ impl MorkProne {
         }
     }
 
-    /// Fails with the reason when a change takes under one tick at `tick_hz`, or more than the wire can tell.
+    /// Fails with the reason when a change takes under one tick at `tick_hz`, or over `MAX_CHANGE_TICKS`.
     fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
         if self.able == 0 {
             return Ok(());
@@ -223,7 +227,7 @@ impl MorkProne {
         let rate = tick_hz as f32;
         for (name, seconds) in [("prone.down_s", self.down_s), ("prone.up_s", self.up_s)] {
             let ticks = seconds * rate;
-            #[allow(clippy::cast_precision_loss)] // 127
+            #[allow(clippy::cast_precision_loss)] // 128
             let most = MAX_CHANGE_TICKS as f32;
             if !(ticks >= 1.0 && ticks.round() <= most) {
                 return Err(format!("{name} {seconds} is not from 1 to {MAX_CHANGE_TICKS} ticks at {tick_hz} Hz"));
@@ -688,11 +692,11 @@ mod tests {
         assert!(lies(body(0.29), MorkProne::default()).validate().is_ok(), "and may lie without choosing to");
         let player = lies(body(0.29), crawls());
         assert!(player.validate().is_ok());
-        for rate in [30, 127] {
+        for rate in [30, 128] {
             assert!(player.validate_against_tick(rate).is_ok(), "{rate}");
         }
-        let refused = player.validate_against_tick(128);
-        assert!(refused.is_err_and(|why| why.starts_with("prone.up_s")), "1 s is 128 of its ticks, one more than told");
+        let refused = player.validate_against_tick(129);
+        assert!(refused.is_err_and(|why| why.starts_with("prone.up_s")), "1 s is 129 of its ticks");
         let eye = |height| lies(body(height), crawls()).validate().is_err_and(|why| why.starts_with("lying.eye_h"));
         assert!(eye(0.25), "0.25 m is in the ground's voxel");
         assert!(!eye(0.2501), "over it is not");
@@ -715,7 +719,7 @@ mod tests {
     }
 
     #[test]
-    fn a_change_of_stance_takes_from_1_to_127_of_the_servers_ticks() {
+    fn a_change_of_stance_takes_from_1_to_128_of_the_servers_ticks() {
         for rate in [30_u16, 128] {
             let tick = 1.0 / f32::from(rate);
             let refused = |down_s, up_s| {
@@ -726,8 +730,8 @@ mod tests {
             for (name, seconds, fine) in [
                 ("under one tick", 0.9 * tick, false),
                 ("one tick", tick, true),
-                ("127", 127.0 * tick, true),
-                ("128", 128.0 * tick, false),
+                ("128", 128.0 * tick, true),
+                ("129", 129.0 * tick, false),
             ] {
                 let down = refused(seconds, 0.5);
                 let up = refused(0.5, seconds);

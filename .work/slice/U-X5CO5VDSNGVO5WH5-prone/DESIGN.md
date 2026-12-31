@@ -73,7 +73,9 @@ whoever runs into it slows down, and is heard until under 2 m/s, some 0.3 s. Tha
 **Every record stays 36 bytes.** Actions: 0 none, 1 grab, 2 let go, 3 harm's push-off, 4 `LieDown`, 5 `GetUp`, 6 and 7
 free. Mode 7 is the last one. The short pitch is −255 to 255 for a quarter turn either way, 0.35° a step, so at most
 0.18° off. The reader refuses −256, the one value past the limit, and 0 ticks; over 127 can't be written. A change
-with 0 ticks left has ended, so a step leaves none; an encoder handed one writes 1.
+with 0 ticks left has ended, so a step leaves none; an encoder handed one writes 1. **A change may last 128 ticks**:
+the tick that begins it counts one off, and turning one back takes no longer than the whole change, so 127 is the most
+ever told.
 
 **Who reads a told pitch** (read): the drawing of others, whose bend is out in a change (section 2); their lamps; and
 the own replay, as the look held while no input applies, as no exact one is sent (`ExactBody`). No walk and no aim
@@ -173,7 +175,7 @@ The eye's height goes into `MorkHabitus`, as the client asks for it; the boxes s
 | `lying.eye_height` | 0.29 m | 0.25 m or less, so that it is never in the ground's voxel; over the standing one; 1 cm off the pose |
 | `lying`'s boxes and length | section 2 | a lower bound over its upper one |
 | `prone.speed`, `acceleration` | 0.8 m/s, 10 m/s² | 0; a speed over `walk_speed` |
-| `prone.down_s`, `up_s` | 0.5 s, 1.0 s | under 1 or over 127 ticks at the server's own rate (`validate_against_tick`) |
+| `prone.down_s`, `up_s` | 0.5 s, 1.0 s | under 1 or over 128 ticks at the server's own rate (`validate_against_tick`) |
 
 ## 6. What it costs
 

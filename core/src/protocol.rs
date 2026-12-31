@@ -68,7 +68,7 @@ use crate::actors::position::MorkPosition;
 use crate::announcement::MorkAnnouncement;
 use crate::build::{Build, BuildKind, Denied, Look};
 use crate::content::{
-    MAX_CHANGE_TICKS, MAX_SERVER_ACTORS, MAX_SHARED_CONTENT_BYTES, MAX_STALE_AFTER_TICKS, MAX_TICK_HZ,
+    MAX_CHANGE_TICKS_LEFT, MAX_SERVER_ACTORS, MAX_SHARED_CONTENT_BYTES, MAX_STALE_AFTER_TICKS, MAX_TICK_HZ,
 };
 use crate::identity::{MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::movement::{
@@ -1561,7 +1561,8 @@ pub const INCARNATIONS: u8 = 1 << (8 - INCARNATION_SHIFT);
 const SHORT_PITCH_BITS: u32 = 9;
 const SHORT_PITCH_STEPS: i32 = (1 << (SHORT_PITCH_BITS - 1)) - 1;
 const SHORT_PITCH_MASK: u16 = (1 << SHORT_PITCH_BITS) - 1;
-const _: () = assert!(MAX_CHANGE_TICKS < 1 << (u16::BITS - SHORT_PITCH_BITS), "a change's ticks fit above the pitch");
+const _: () =
+    assert!(MAX_CHANGE_TICKS_LEFT < 1 << (u16::BITS - SHORT_PITCH_BITS), "a change's ticks fit above the pitch");
 
 /// `value * to / from`, to the nearest.
 fn rescaled(value: i16, from: i32, to: i32) -> i16 {
@@ -1590,7 +1591,7 @@ fn pitch_word(state: &ActorState) -> u16 {
         return state.pitch.cast_unsigned();
     }
     // A change that has nothing left has ended, so the step leaves none; one that did would be told as its last tick.
-    let ticks = u16::from(state.changing).clamp(1, u16::try_from(MAX_CHANGE_TICKS).expect("127"));
+    let ticks = u16::from(state.changing).clamp(1, u16::try_from(MAX_CHANGE_TICKS_LEFT).expect("127"));
     ticks << SHORT_PITCH_BITS | to_short_pitch(state.pitch).cast_unsigned() & SHORT_PITCH_MASK
 }
 
@@ -3435,7 +3436,7 @@ mod tests {
         };
         let heard =
             |bytes: &[u8]| actors_in(bytes).map(|(_, records)| records.actors().next().expect("an actor").state);
-        let longest = u8::try_from(MAX_CHANGE_TICKS).expect("127");
+        let longest = u8::try_from(MAX_CHANGE_TICKS_LEFT).expect("127");
         let still = [MorkMovementMode::Walk, MorkMovementMode::Fly, MorkMovementMode::Prone];
         for mode in [MorkMovementMode::LyingDown, MorkMovementMode::GettingUp] {
             for ticks in 1..=longest {

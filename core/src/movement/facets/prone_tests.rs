@@ -264,12 +264,16 @@ fn a_runner_that_lies_down_slows_by_the_crawls_acceleration_and_never_at_once() 
         let mut input = MoveInput { action: Action::LieDown, ..forward() };
         for tick in 0..30 {
             let next = world.step(&habitus, state, input);
-            let lost = speed(&state) - speed(&next);
-            assert!(lost < CRAWL.acceleration * DT + 1e-3, "{ground}, tick {tick}: {lost} m/s lost at once");
-            assert!(speed(&next) > CRAWL.speed - 1e-3, "{ground}, tick {tick}: {next:?}");
+            #[allow(clippy::cast_precision_loss)] // 30 ticks
+            let braked = run - (tick + 1) as f32 * CRAWL.acceleration * DT;
+            let expected = braked.max(CRAWL.speed);
+            assert!(
+                (speed(&next) - expected).abs() < 1e-3,
+                "{ground}, tick {tick}: {} m/s, not {expected}",
+                speed(&next)
+            );
             (state, input) = (next, forward());
         }
-        assert!((speed(&state) - CRAWL.speed).abs() < 1e-3, "{ground}: crawls at {}", speed(&state));
     }
 }
 
@@ -304,6 +308,29 @@ fn a_change_turned_back_on_any_tick_never_moves_the_eyes_by_more_than_a_ticks_sh
         }
     }
     assert!((eyes(&in_mode(standing(4.0, 4.0), Prone)) - LYING_EYE).abs() < 1e-6);
+}
+
+/// A change may take one tick more than is ever told of it, as the step counts one off in the tick that begins it.
+#[test]
+fn a_change_of_128_ticks_has_127_left_after_the_tick_that_begins_it_also_turned_back_at_once() {
+    #[allow(clippy::cast_precision_loss)]
+    let seconds = 128.0 / HZ as f32;
+    let habitus = MorkHabitus { prone: MorkProne { down_s: seconds, up_s: seconds, ..CRAWL }, ..crawler() };
+    assert_eq!(habitus.validate_against_tick(HZ), Ok(()));
+    let share = (habitus.eye_height - LYING_EYE) / 128.0;
+    let ways = [(Walk, Action::LieDown, LyingDown, Action::GetUp), (Prone, Action::GetUp, GettingUp, Action::LieDown)];
+    for mut world in worlds(&[], None) {
+        let ground = world.name();
+        for (from, first, mode, back) in ways {
+            let start = in_mode(standing(4.0, 4.0), from);
+            let begun = world.step(&habitus, start, wish(first));
+            assert_eq!(stance_of(&begun), (mode, 127), "{ground}");
+            let moved = (eye_height(&habitus, &begun, HZ) - eye_height(&habitus, &start, HZ)).abs();
+            assert!((moved - share).abs() < 1e-5, "{ground} {mode:?}: the eyes moved {moved}, one share is {share}");
+            let turned = world.step(&habitus, begun, wish(back));
+            assert_eq!(stance_of(&turned), (from, 0), "{ground}: one tick there, one tick back");
+        }
+    }
 }
 
 #[test]
