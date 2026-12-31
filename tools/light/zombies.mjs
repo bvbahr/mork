@@ -13,8 +13,9 @@
 // D is the mean over a zombie's pixels of |l with it - l without it|, in steps of 255, l the brightness of the encoded
 // colour. Its pixels are those the check run marks as that figure's, whether they differ or not. A zombie of which no
 // pixel is marked is hidden: it has no D, it is told by name, and the tool leaves with 1. So it does where a session
-// gives no picture, where a view shows less ground and walls than in another session of it, as chunks were still to come
-// (such a session is shot again first), or where the beam falls in a picture meant to be without it or misses one meant to have it.
+// gives no picture, where the beam falls in a picture meant to be without it or misses one meant to have it, and where
+// a view shows less ground and walls than in another session of the same cameras, as chunks were still to come. Such a
+// session is shot again first.
 //
 // The tone is worked out from the pictures without it (curve.mjs), which is all the client does (tone.mjs).
 //
@@ -355,16 +356,21 @@ async function weighAll(waiting) {
 }
 
 const isWeighed = (/** @type {Session} */ { name }) => existsSync(join(work, name, 'weighed.json'));
-/** The sessions with a view that shows less than another session's picture of it, and those views. */
+/** The sessions with a view that shows less than another session's picture of it, and those views. Only sessions of the
+ * same cameras are held to each other: where the player stands settles what else is there at the rim of a view. */
 function shortOnes() {
   const weighed = sessions.filter(isWeighed);
   /** @type {Map<string, number>} */
   const most = new Map();
-  for (const { name, views } of weighed) {
-    for (const view of views) most.set(view, Math.max(most.get(view) ?? 0, surfaceOf(join(work, name), view)));
+  const keyOf = (/** @type {Session} */ { views }, /** @type {string} */ view) => `${views.join()} ${view}`;
+  for (const session of weighed) {
+    for (const view of session.views) {
+      const key = keyOf(session, view);
+      most.set(key, Math.max(most.get(key) ?? 0, surfaceOf(join(work, session.name), view)));
+    }
   }
   return weighed.flatMap((session) => {
-    const views = session.views.filter((view) => surfaceOf(join(work, session.name), view) < (most.get(view) ?? 0));
+    const views = session.views.filter((view) => surfaceOf(join(work, session.name), view) < (most.get(keyOf(session, view)) ?? 0));
     return views.length ? [{ session, views }] : [];
   });
 }
