@@ -1,7 +1,7 @@
 # No legs in walls
 
 The owner's choice of 2026-12-31 for the living, built in PLAN.md's step 2. The down, the dead and the helped up are in
-`fallen.md` on the shelf (`vehicles/prone/`), for harm; the reviews and the trial's code lie beside it. It answers
+harm's DESIGN.md, "How a fallen body lies"; the reviews and the trial's code are on the shelf (`vehicles/prone/`). It answers
 `walls-review-astra.md` and `walls-verify-astra.md`. Counted on `trial/prone-walls`: 88 real houses of 5 plans, two
 natural fields, these strewn with blocks. "Read" means in the code; "reckoned", that nothing was run for it.
 
@@ -79,7 +79,7 @@ they draw in, 1 s at most. A mob's hold doesn't stop it.
 **The living who lie by choice stay derived**, by both sides at the *told* place; step 1's wire stays. Until an edit or
 the ground has arrived, picture and hit differ in slope alone: a voxel dug from under the toes is 0.5 m there, one right
 behind the hips up to 1.9 m. **A shot goes by the server's numbers of its tick**, kept in the history. **Left open for
-`fallen.md`:** the pitch's two bytes for the down and dead, −256 in a change, each kind's measures (arguments).
+harm:** the pitch's two bytes for the down and dead, −256 in a change, each kind's measures (arguments).
 
 ## 5. Ground nobody has read, and building
 - **No third answer is needed.** The server steps nobody whose chunks aren't held, and a replay that meets such a chunk

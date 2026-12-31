@@ -220,7 +220,7 @@ the answers). To know: in a house four of ten places and looks refuse lying down
 
 | With | What |
 |---|---|
-| harm | `lie` and the six boxes for whoever lies, is down or dead, in place of its box 0.5 m high. **Its history of poses must keep yaw, mode, ticks left, slope and pivot**: a shot goes by the numbers of its tick (`WALLS.md`, section 4). Push-off stays action 3 and gets through in all three modes; a free key bit is left for aiming |
+| harm | `lie` and this body's boxes for whoever lies, is down or dead (its DESIGN.md, "How a fallen body lies"). **Its history keeps the yaw and the form of everybody who lay**, in 28 bytes: a shot goes by the numbers of its tick (`WALLS.md`, section 4). Push-off stays action 3 and gets through in all three modes; a free key bit is left for aiming |
 | harm brings | for each kind that can be down or dead without `prone`: the pose, its `lying`, and setting the mode |
 | moving zombie | a gait that follows the way drawn, for the player's crawl; in part two the zombie's |
 | air and sun, light | eyes and lamp at 0.29 m: long flat light over the ground; the listed voxels in `LitActor` |
