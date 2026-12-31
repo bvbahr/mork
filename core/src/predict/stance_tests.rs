@@ -57,6 +57,18 @@ struct Trouble {
     stall_at: Option<u64>,
     /// The server puts the player elsewhere, standing, before this tick's step.
     place_at: Option<u64>,
+    /// What befalls the input stamped this many ticks after `START`.
+    input: Option<(u64, Fate)>,
+}
+
+/// The inputs travel an ordered stream, so one that is late holds up every one behind it, and the server takes none
+/// it has seen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fate {
+    Lost,
+    /// Arrives this many ticks after it was sent: in time up to `LEAD`.
+    Late(u64),
+    Twice,
 }
 
 enum Ground {
@@ -95,7 +107,7 @@ fn grounds(slope: f64) -> [(&'static str, Ground, ActorState); 2] {
     let habitus = crawler();
     let at = MorkPosition { chunk: [0, 0, 0], offset: [6.0, 4.0, 2.0] };
     let on_blocks = ActorState { position: at, grounded: true, ..ActorState::default() };
-    let facets = FacetScene::from_height([-1, 0, -1], [1, 1, 1], |x, _| 8.0 + slope * (x - 12.0));
+    let facets = FacetScene::from_height([-1, 0, -1], [1, 1, 2], |x, _| 8.0 + slope * (x - 12.0));
     let on_facets = facets.stand_at(&habitus, [6.0, 6.0, 2.0]);
     [
         ("blocks", Ground::Blocks(Box::new(Scene::new())), on_blocks),
@@ -130,13 +142,9 @@ fn base_of(bytes: &[u8]) -> (ActorsHeader, Base) {
     (header, base)
 }
 
-fn agrees(label: &str, tick: u64, server: &ActorState, client: &ActorState) {
-    assert_eq!(
-        (server.mode, server.changing, server.position),
-        (client.mode, client.changing, client.position),
-        "{label}: tick {tick}"
-    );
-    assert!(server.pitch.abs_diff(client.pitch) <= PITCH_TOLERANCE, "{label}: tick {tick}: the pitch");
+fn agrees(server: &ActorState, client: &ActorState) -> bool {
+    (server.mode, server.changing, server.position) == (client.mode, client.changing, client.position)
+        && server.pitch.abs_diff(client.pitch) <= PITCH_TOLERANCE
 }
 
 /// What a run shows: the ticks compared, the modes passed through and the client's counts.
@@ -144,11 +152,98 @@ struct Ran {
     compared: u64,
     modes: Vec<MorkMovementMode>,
     counts: MorkPredictionCounts,
+    /// The ticks on which the client's pose was not the server's, all of them among the unsettled.
+    off: Vec<u64>,
+    /// The tick the first replay from a word of a stall was for.
+    after_stall: Option<u64>,
 }
 
-/// A server and a client in step for `ticks`: the server applies the script's inputs as its pilot does, and every tick
-/// it steps, the client's pose for that tick is held against its own. `unsettled` are the ticks a stall or a placement
-/// leaves the client with no way to know yet.
+/// The server of a run: what is on the way to it, what it has of the player and what it tells.
+#[derive(Default)]
+struct Served {
+    state: ActorState,
+    held: Held,
+    applied: u32,
+    stalled: u32,
+    placement: u32,
+    /// Inputs on the stream, each with the tick it arrives and the placement it was made for.
+    wire: Vec<(u64, u32, Sent)>,
+    last_arrival: u64,
+    newest: u32,
+    queue: Vec<(u32, Sent)>,
+}
+
+impl Served {
+    /// Puts `sent`, made at `tick` for the placement `made_for`, on the stream.
+    fn send(&mut self, tick: u64, made_for: u32, sent: Sent, fate: Option<Fate>) {
+        let delay = if let Some(Fate::Late(delay)) = fate { delay } else { 0 };
+        self.last_arrival = self.last_arrival.max(tick + delay);
+        let copies = match fate {
+            Some(Fate::Lost) => 0,
+            Some(Fate::Twice) => 2,
+            _ => 1,
+        };
+        for _ in 0..copies {
+            self.wire.push((self.last_arrival, made_for, sent));
+        }
+    }
+
+    /// One tick of the server, which applies the inputs as its pilot does, and the frame that tells of it.
+    fn tick(&mut self, tick: u64, trouble: &Trouble, ground: &mut Ground, start: &ActorState) -> Vec<u8> {
+        let (arrived, waiting) = std::mem::take(&mut self.wire).into_iter().partition(|(at, ..)| *at <= tick);
+        self.wire = waiting;
+        let arrived: Vec<_> = arrived;
+        for (_, made_for, sent) in arrived {
+            if sent.seq > self.newest {
+                self.newest = sent.seq;
+                self.queue.push((made_for, sent));
+            }
+        }
+        if trouble.place_at == Some(tick) {
+            self.placement += 1;
+            self.state =
+                ActorState { position: start.position, velocity: [0.0; 3], grounded: true, ..ActorState::default() };
+            (self.held, self.applied, self.stalled) = (Held::default(), 0, 0);
+        }
+        // An input made for an earlier placement is not applied to this one.
+        let placement = self.placement;
+        self.queue.retain(|(made_for, _)| *made_for == placement);
+        let due = applied_at(self.queue.iter().map(|(_, sent)| (sent.stamp, sent.keeps_place())), tick);
+        if trouble.stall_at == Some(tick) {
+            // The tick takes no step, and what is due loses its action.
+            for (_, sent) in self.queue.iter_mut().filter(|(_, sent)| sent.stamp <= tick) {
+                sent.input.action = Action::None;
+                self.stalled = sent.seq;
+            }
+        } else {
+            let intent = if due > 0 {
+                let last = self.queue[due - 1].1;
+                self.queue.drain(..due);
+                self.applied = last.seq;
+                self.held.apply(last.input)
+            } else {
+                self.held.go_quiet(STALE);
+                self.held.intent()
+            };
+            self.state = ground.step(&crawler(), &self.state, intent);
+        }
+        let header = ActorsHeader {
+            tick,
+            exact: ExactBody::of(&self.state),
+            placement,
+            applied_seq: self.applied,
+            stalled_seq: self.stalled,
+            held: self.held.to_wire(STALE),
+            grab_pending: self.state.grab_pending,
+            ..ActorsHeader::default()
+        };
+        told(header, self.state)
+    }
+}
+
+/// A server and a client in step, both walking the script. Every tick the server steps, the client's pose for that
+/// tick is held against its own. `unsettled` are the ticks on which what befell the run leaves the client with no way
+/// to know yet.
 fn run(label: &str, ground: &mut Ground, start: ActorState, trouble: Trouble, unsettled: std::ops::Range<u64>) -> Ran {
     let habitus = crawler();
     let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
@@ -156,64 +251,37 @@ fn run(label: &str, ground: &mut Ground, start: ActorState, trouble: Trouble, un
     let seed =
         Base { tick: START, state: start, held: Held::default(), applied_seq: 0, refused_seq: 0, stalled_seq: 0 };
     ground.rebase(&mut predictor, &seed, START, &rules);
-    let (mut server, mut held, mut applied, mut stalled, mut placement) = (start, Held::default(), 0, 0, 0u32);
-    let (mut queue, mut frames) = (Vec::<(u32, Sent)>::new(), Vec::<(u64, Vec<u8>)>::new());
+    let mut served = Served { state: start, ..Served::default() };
+    let mut frames = Vec::<(u64, Vec<u8>)>::new();
     let mut predicted = std::collections::BTreeMap::new();
     let (mut heard_tick, mut heard_placement) = (START, 0);
-    let mut ran = Ran { compared: 0, modes: Vec::new(), counts: MorkPredictionCounts::default() };
+    let mut ran = Ran {
+        compared: 0,
+        modes: Vec::new(),
+        counts: MorkPredictionCounts::default(),
+        off: Vec::new(),
+        after_stall: None,
+    };
     for (seq, tick) in (1..).zip(START + 1..START + 110) {
         let stamp = tick + LEAD;
         let sent = Sent { seq, stamp, input: input_at(stamp), build: None };
         predictor.record(sent);
-        queue.push((heard_placement, sent));
+        let fate = trouble.input.filter(|&(at, _)| START + at == stamp).map(|(_, fate)| fate);
+        served.send(tick, heard_placement, sent, fate);
         if let Some(Shown::Predicted(pose)) = ground.extend(&mut predictor, stamp, &rules) {
             predicted.insert(stamp, pose);
         }
 
-        if trouble.place_at == Some(tick) {
-            placement += 1;
-            server =
-                ActorState { position: start.position, velocity: [0.0; 3], grounded: true, ..ActorState::default() };
-            (held, applied, stalled) = (Held::default(), 0, 0);
-        }
-        // An input made for an earlier placement is not applied to this one.
-        queue.retain(|(made_for, _)| *made_for == placement);
-        let due = applied_at(queue.iter().map(|(_, sent)| (sent.stamp, sent.keeps_place())), tick);
-        if trouble.stall_at == Some(tick) {
-            // The tick takes no step, and what is due loses its action.
-            for (_, sent) in queue.iter_mut().filter(|(_, sent)| sent.stamp <= tick) {
-                sent.input.action = Action::None;
-                stalled = sent.seq;
+        let bytes = served.tick(tick, &trouble, ground, &start);
+        ran.modes.push(served.state.mode);
+        if let Some(client) = predicted.get(&tick) {
+            if !agrees(&served.state, client) {
+                assert!(unsettled.contains(&tick), "{label}: tick {tick}: {:?}, shown {client:?}", served.state);
+                ran.off.push(tick);
             }
-        } else {
-            let intent = if due > 0 {
-                let last = queue[due - 1].1;
-                queue.drain(..due);
-                applied = last.seq;
-                held.apply(last.input)
-            } else {
-                held.go_quiet(STALE);
-                held.intent()
-            };
-            server = ground.step(&habitus, &server, intent);
-        }
-        ran.modes.push(server.mode);
-        if let Some(client) = predicted.get(&tick).filter(|_| !unsettled.contains(&tick)) {
-            agrees(label, tick, &server, client);
             ran.compared += 1;
         }
 
-        let header = ActorsHeader {
-            tick,
-            exact: ExactBody::of(&server),
-            placement,
-            applied_seq: applied,
-            stalled_seq: stalled,
-            held: held.to_wire(STALE),
-            grab_pending: server.grab_pending,
-            ..ActorsHeader::default()
-        };
-        let bytes = told(header, server);
         let every = |n: u64| n != 0 && tick % n == 0;
         if !every(trouble.lose_every) {
             frames.push((tick + DELAY, bytes.clone()));
@@ -235,6 +303,9 @@ fn run(label: &str, ground: &mut Ground, start: ActorState, trouble: Trouble, un
                 heard_placement = header.placement;
                 predictor.reset();
                 predicted.clear();
+            }
+            if header.stalled_seq != 0 {
+                ran.after_stall.get_or_insert(stamp);
             }
             if let Shown::Predicted(pose) = ground.rebase(&mut predictor, &base, stamp, &rules) {
                 predicted.insert(stamp, pose);
@@ -266,20 +337,59 @@ fn a_replay_of_the_stance_agrees_with_the_server_through_late_lost_and_repeated_
 
 #[test]
 fn a_replay_drops_the_wish_a_stall_took_and_counts_on_from_the_server_after_a_placement() {
-    // The stall takes the first lying down, so that the player walks on until the second.
+    // The stall takes the first lying down, so that the player walks on until the second. The client hears of it with
+    // the word of that tick, and its replay from that word is right.
     let stall = START + 6;
+    let unheard = stall..stall + DELAY + LEAD;
     for (label, mut ground, start) in grounds(0.1) {
         let trouble = Trouble { stall_at: Some(stall), ..Trouble::default() };
-        let ran = run(label, &mut ground, start, trouble, stall..stall + DELAY + LEAD);
-        assert!(ran.compared > 80, "{label}: {} ticks compared", ran.compared);
+        let ran = run(label, &mut ground, start, trouble, unheard.clone());
+        assert_eq!(ran.off, unheard.clone().collect::<Vec<_>>(), "{label}");
+        assert_eq!(ran.after_stall, Some(unheard.end), "{label}: the first replay from the stalled word");
+        assert!(ran.compared > 100, "{label}: {} ticks compared", ran.compared);
+        let counts = ran.counts;
+        assert_eq!((counts.corrections, counts.state_corrections, counts.stalls), (1, 0, 0), "{label}: {counts:?}");
     }
-    // A placement in the middle of the crawl stands the player up.
+    // A placement in the middle of the crawl stands the player up. Until the client hears of it, it crawls on; then it
+    // starts over, which is no correction.
     let place = START + 55;
+    let unheard = place..place + DELAY + 1;
     for (label, mut ground, start) in grounds(0.1) {
         let trouble = Trouble { place_at: Some(place), ..Trouble::default() };
-        let ran = run(label, &mut ground, start, trouble, place..place + DELAY + LEAD + 2);
+        let ran = run(label, &mut ground, start, trouble, unheard.clone());
         assert_eq!(ran.modes[usize::try_from(place - START).expect("short") - 1], MorkMovementMode::Walk);
-        assert!(ran.compared > 70, "{label}: {} ticks compared", ran.compared);
+        assert_eq!(ran.off, unheard.clone().collect::<Vec<_>>(), "{label}");
+        assert!(ran.compared > 100, "{label}: {} ticks compared", ran.compared);
+        let counts = ran.counts;
+        assert_eq!((counts.corrections, counts.state_corrections, counts.resets), (0, 0, 1), "{label}: {counts:?}");
+    }
+}
+
+#[test]
+fn the_two_actions_late_lost_and_repeated_are_put_right_by_the_next_words() {
+    // The inputs that lie down and get up, by the tick each is stamped for.
+    for (at, action) in [(6, Action::LieDown), (13, Action::GetUp), (35, Action::LieDown), (60, Action::GetUp)] {
+        assert_eq!(wish_at(START + at), action);
+        for fate in [Fate::Twice, Fate::Late(LEAD), Fate::Late(LEAD + 2), Fate::Lost] {
+            for (label, mut ground, start) in grounds(0.1) {
+                let what = format!("{label}: {action:?} at {at}, {fate:?}");
+                // One that comes in time, or twice, is nothing. One that does not is wrong on the client from its tick
+                // until the word of the next is in. A lying down shows in the position; a getting up, which changes
+                // the mode and nothing else at first, in the state.
+                let missed = !matches!(fate, Fate::Twice | Fate::Late(LEAD));
+                let unheard = START + at..START + at + if missed { 1 + DELAY + LEAD } else { 0 };
+                let trouble = Trouble { input: Some((at, fate)), ..Trouble::default() };
+                let ran = run(&what, &mut ground, start, trouble, unheard.clone());
+                assert_eq!(ran.off, unheard.collect::<Vec<_>>(), "{what}");
+                let expected = match (missed, action) {
+                    (false, _) => (0, 0),
+                    (true, Action::LieDown) => (2, 0),
+                    (true, _) => (0, 2),
+                };
+                let counts = ran.counts;
+                assert_eq!((counts.corrections, counts.state_corrections), expected, "{what}: {counts:?}");
+            }
+        }
     }
 }
 
