@@ -56,7 +56,7 @@ the looks stay open until step 6 measures them, and they see the diffs of steps 
   front of the actors' table with its joins that wait moved here from slice/away, into step 1. Both were
   reviewed that day: 13 points for the two slices, one fix round, one check. The check left six small ones, and the
   engine's lead one more, that ground and slot are waited for side by side. Nobody has checked those
-  seven, nor what lying by choice brought on 2026-12-31 (slice/prone).
+  seven, nor what lying by choice brought on 2026-12-31 (slice/prone), nor "How a fallen body lies", which came from there that day.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

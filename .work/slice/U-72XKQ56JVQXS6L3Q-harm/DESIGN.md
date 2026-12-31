@@ -111,9 +111,9 @@ no other rule for hits).
 for a build), along the act's look, turned by the spread. It ends at the ground, a block, a trunk or a rock, whichever
 is first: on the new ground that is `core/src/movement/facets/ray.rs#cast_with_plants`, as trees and rocks aren't blocks
 there. Of the bodies before that, the nearest is hit, a friend too (owner). A body is its habitus's box, 0.7 by 1.8 m
-for a zombie. No place on it counts more than another. *Whoever lies,* by choice, down or dead, has the three boxes of
-slice/prone (U-X5CO5VDSNGVO5WH5), which follow the drawn body along the ground. If this slice is there first, a box 0.5
-m high stands in for them (ours).
+for a zombie. No place on it counts more than another. *Whoever lies,* by choice, down or dead, has the boxes of
+slice/prone's body (U-X5CO5VDSNGVO5WH5), by the kind's own measures, which follow the drawn body along the ground. If
+this slice is there first, a box 0.5 m high stands in for them (ours).
 
 **One admission tick.** An act counts on the tick whose step takes its input, or not at all. There the server asks who
 the actor is, its placement, health, weapon, interval and rounds, and fixes how far back it looks. All shots let in on a
@@ -139,12 +139,13 @@ person, so it is over with a departure, even if they are back before it would la
 - *What a client may claim:* no more than the lead that the server works out from its own measure of that link's round
   trip, and 2 ticks, and never more than 8. More is cut to that. So a lying client chooses among few ticks and gains no
   line through a wall. On a worse link one has to aim ahead, and a sign says so.
-- *What is kept* of each slot and tick is 32 bytes: chunk and offsets as told 18, the slot's full generation 4
-  (`server/src/actors.rs#ActorHandle`), the mode 1, the ticks left of a change of stance 1, the yaw 2, the slope the
-  body lay on 4, and the height of its pivot over the feet 2. 9 ticks of 512 slots are 147,456 bytes, 144 KiB. The last
-  three are read only for one who lay or was on the way: that body is 1.8 m long, and where it was depends on them.
-  Slope and pivot follow from place, yaw and ground alone, and are kept all the same: the ground may have been dug
-  since, and a shot then needs no sweeps. A slot that had another actor then is no target.
+- *What is kept* of each slot and tick is 28 bytes: chunk and offsets as told 18, the slot's full generation 4
+  (`server/src/actors.rs#ActorHandle`), the mode 1, the ticks left of a change of stance 1, the yaw 2, and the form 2:
+  slumped, pitch, roll and pivot, rounded as they are told of the fallen ("How a fallen body lies"). 9 ticks of 512
+  slots are 129,024 bytes, 126 KiB. Yaw and form are read only for one who lay or was on the way: that body is 1.8 m
+  long, and where it was depends on them. For one who lies by choice the form isn't told and is kept all the same, in
+  the same two bytes: the ground may have been dug since, and a shot then needs no sweeps. A slot that had another actor
+  then is no target.
 - *Blocks and doors aren't put back.* A door that was shut meanwhile stops the shot, and one that was broken lets it
   through.
 - *Somebody who is hit* may have got behind a corner already, by 1.33 m at the most. They are told from where.
@@ -250,10 +251,11 @@ for each of the three, and the owner sees it. Without notice each grip would cos
   holds and one isn't weak. It then runs by itself for 0.6 s, whatever is pressed. Two hands stop it and set it back to
   nothing. The mob then stays planted for `rest_s`. It isn't moved, so the pile behind it stays at rest.
 - **Whoever lies by choice** (slice/prone) is held as they are, and all of this is ours. While a hand holds, a wish to
-  lie down or get up does nothing, and a change already begun runs to its end. Pushing off works lying too: else a
-  single mob would be the end of anybody who can't strike there. The mob then rests for 1.5 s and getting up takes 1 s,
-  so one is on one's feet before it reaches again. Pinned and lying, only friends help. The loader refuses a content
-  whose `rest_s` is below its `up_s`.
+  lie down or get up does nothing, and a change already begun runs to its end. Getting up because an edit took the room
+  is no wish: it goes through, and the hold stays. The down never get up so, they slump. Pushing off works lying too:
+  else a single mob would be the end of anybody who can't strike there. The mob then rests for 1.5 s and getting up
+  takes 1 s, so one is on one's feet before it reaches again. Pinned and lying, only friends help. The loader refuses a
+  content whose `rest_s` is below a `lying.up_s` in it.
 - **Pinned** one can't push. Every blow that lands on a holding mob makes it let go: the held one's own, or a friend's,
   with bare hands too. With one left, pushing works again.
 - **How far apart.** In the 6 ticks of notice and the stopping after it the victim gets 1.0 + 0.3 m on at most. The
@@ -331,14 +333,17 @@ pays, saved, cleared as the day turns and when either ends.
 - **Lying there** is slice/prone's mode `Prone`, set at once with the health: the same eyes, boxes, sight and light. No
   wish to move and no action gets through, and once got up one rises by `GettingUp`. That mode isn't saved, so health
   sets it again at a load, a return and a placement. Dead ones lie by the same function, mobs too. *It needs the lying
-  body for every kind that can be down or dead,* also one that can't lie down by choice.
+  body for every kind that can be down or dead,* also one that can't lie down by choice. Which way they lie: "How a
+  fallen body lies".
 - **How long:** five minutes of play as a first guess.
 - **What one can do:** look round, call for help aloud, and give up, which ends it at once (ours). A further blow kills,
   whoever strikes it (owner).
 - **Getting up:** anybody at hand uses medicine on them (owner): `get_up` at the opening one gets by pointing at them, 4
   s, over if either is struck or moves. *It counts at its end:* both are still the actors they were, in reach and in
-  sight, the one still down and the other up, and the medicine is there. Then one exchange uses it up and one call of
-  the health's function gets them up. Of two helpers on one tick the lower number does it, and the other keeps theirs.
+  sight, the one still down and the other up, there is room to stand, and the medicine is there. If there is no room it
+  is refused with that reason, at the beginning too, and nothing is used up. Then one exchange uses it up and one call
+  of the health's function gets them up. Of two helpers on one tick the lower number does it, and the other keeps
+  theirs.
 - **After it** they are wounded with a new time, and weak for four minutes of play. Weak means no strike, no demand and
   no push. Nobody gets themselves up.
 - **Being robbed:** whoever is at hand opens them, and the view has a page of their goods, as a thing's. A person's
@@ -349,6 +354,38 @@ pays, saved, cleared as the day turns and when either ends.
   every taking asks slice/use-and-ask's four checks anew. The body is opened by an opening of its own. By then its goods
   are under slice/rivals' marks: they have no living owner, so a taking there leaves no mark that names one.
 - **Persons help too:** a look about has the ask `down`, and a stop `get_up`. Whether anybody does is their role's rule.
+
+## How a fallen body lies
+
+Taken over from slice/prone (2026-12-31), whose WALLS.md has the body, its room and what a look for room costs. Whoever
+is down or dead, of any kind, lies by that body, and nobody's legs go into a wall (the owner, 2026-12-31).
+- *Which way.* Health changes at once, whatever the room, and nobody is moved to find some. The server alone looks for
+  room, in the harm step, after health is settled: at the yaw they have, then 45° left, 45° right, 90° left and so on, 8
+  in all. On slice/prone's trial each of 11,420 falls found one of them.
+- *Slumped* is who finds none: legs drawn up, inside the width one stands on, a pose and boxes of this slice's own.
+- *After that nobody turns or crawls.* The server looks again if the ground near them changed, or if they come to rest
+  somewhere else, as somebody struck in the air does when they land (ours). The search begins at the yaw they lie at. A
+  load, a return and a placement are a fall anew, from the yaw that was kept.
+- *At most 250 looks a tick,* some 30 to 50 bodies: players, persons, mobs, then those near whom the ground changed.
+  Whoever waits is slumped from the first tick, and that is told and kept. A search that is cut off goes on at the
+  heading where it stopped. The most who can fall on one tick by strikes are 38, so that is a tick or two as a rule, and
+  0.4 s if each needs all its headings. The picture shows no slumped pose in a fall's first 0.4 s, so nobody sees it.
+- *It is told, not worked out by each side.* Whoever is down or dead aims at nothing, so in `Prone` their pitch's two
+  bytes hold slumped 1 bit, pitch 7, roll 4 and pivot 4: off by 0.4°, 3.6° and 2.5 cm at most. The reader keeps the two
+  bytes and reads them last, after the four bits of health. The server rounds first, and draws, hits and keeps the
+  rounded numbers. While one rises they hold the ticks left and a short pitch as for everybody, and there the short
+  pitch -256, refused today, says slumped.
+- *Their look is level,* pitch 0 on both sides, from the tick they go down until they stand. The step and `Held::accept`
+  set it, and `Held::from_wire` reads it so. Their own client takes the told yaw as its look, once. Its camera keeps its
+  own pitch and turns freely; others see nothing of that. The first input after standing sends the look again.
+- *Getting up is begun by health, never by an action.* The rescue counts in the harm step, and the rise begins before
+  the actor's next step. It takes the kind's `lying.up_s`, which is the time for getting up by choice too. The loader
+  refuses a kind that can be helped up without it. `GetUp` by a kind without `prone` stays refused.
+- *While they rise* they keep the form they were told in, tilted by the rise's share, for the hit as for the picture.
+  Only an edit that takes the room changes it, to slumped, and the rise goes on. Who first sees them during the rise
+  works the form out, for 1 s at most.
+- *Building:* no block goes where the down lie or would stand. The dead stop none. One who is built over lies there
+  slumped, and is reached again when it is dug away.
 
 ## The end
 
@@ -496,13 +533,14 @@ and a tick rate that don't fit: 0.2 s of notice in 15 ticks holds up to 75 a sec
 
 **What fits.** A datagram has 1,150 bytes (`core/src/protocol.rs#MAX_DATAGRAM_BYTES`), and the headers are 66 and 12.
 With 70 the first part still holds 30 records and a later one 31, as today. *Then the first part is full to the last
-byte.* So slice/prone keeps the record at 36 bytes too: only while somebody lies down or gets up, the ticks left take
-bits of their pitch. No shot reads that pitch, as an act brings its own look, and nobody aims during a change. Of 1,536
-bytes a tick, two parts' headers and envelopes and the 17 records of every tick take 794, up from 790. The 742 left are
-20 records of the floor's turn, as before, so *the floor doesn't fall*: 20 × 15 ticks are 300 slots for 256. The next
-bit costs a 37th byte: 19 a turn, and 29 in the first part, under the code's own bound of 30. Moments ("whole again in
-two hours") go on the control stream when they change. A shot's result is told to the shooter alone, as a build's
-outcome: nothing, ground, or a body. Others work out its line from yaw and pitch, only to be seen.
+byte.* So slice/prone keeps the record at 36 bytes too: while somebody lies down or gets up the ticks left take bits of
+their pitch, and for the down and dead the form takes all of it. No shot reads that pitch, as an act brings its own
+look, and nobody aims then. Of 1,536 bytes a tick, two parts' headers and envelopes and the 17 records of every tick
+take 794, up from 790. The 742 left are 20 records of the floor's turn, as before, so *the floor doesn't fall*: 20 × 15
+ticks are 300 slots for 256. The next bit costs a 37th byte: 19 a turn, and 29 in the first part, under the code's own
+bound of 30. Moments ("whole again in two hours") go on the control stream when they change. A shot's result is told to
+the shooter alone, as a build's outcome: nothing, ground, or a body. Others work out its line from yaw and pitch, only
+to be seen.
 
 **A seat without an actor.** Today the welcome names an actor, and every word of actors hangs on one. Four things on the
 control stream, which loses nothing and keeps its order, make the rest:
@@ -526,7 +564,8 @@ control stream, which loses nothing and keeps its order, make the rest:
 | reaching | nothing yet: both hands forward at the height of the chest, open to 1.5 m | 0.6 s and 0.4 s open | 1.5 to 5 m, from the front, by the one it is meant for |
 | holding | the hands on the victim's upper arms, from any side, up to three at once | until pushed off, seconds | the victim's own eyes, under 1 m |
 | being held, pushing off | the forearms against the holder's chest | 0.6 s | own eyes, and a friend at 2 m |
-| lying, down or dead | the ground, on a slope too. Who is down has a head that turns | minutes, or a game day | 0.5 m, by who helps or opens it |
+| lying, down or dead | the ground, on a slope too | minutes, or a game day | 0.5 m, by who helps or opens it |
+| slumped, down or dead | the ground, inside the width one stands on, the legs drawn up | the same, seldom | the same |
 | holding one who lies | the hands on their back or shoulders, the holder bent or on its knees | until pushed off, seconds | a friend at 2 m |
 | lying and aiming | the elbows on the ground, the gun ahead, to be told from only lying at 15 m | as long as they aim | 3 to 15 m |
 | getting somebody up | a knee on the ground, the hands at their chest | 4 s | 2 m |
@@ -548,6 +587,7 @@ let in is done on that tick, and ends have no bound.
 | blows at arm's length that land | one under way for each of 8 players and 8 persons, since `windup_s` is below `interval_s` (the loader sees to it) | 16, of 1.6 m |
 | demands whose line is asked again | 72 open at most, each every sixth tick | 12, of 15 m |
 | reaches that ask for a line of 1.5 m | 3 for each of 8 players and 16 persons | 72, a few reads each |
+| looks for room for the fallen | 38 who fall by strikes, and those near an edit | 250 looks, the rest wait slumped |
 | answers to a threat | one bit for each of 64 persons, whatever the causes | 4, the longest waiting first; no blow waits for them |
 
 8 persons with a gun of 0.4 s are 20 strikes a second against 60 let in, so nothing piles up. Lines are counted when
@@ -570,7 +610,7 @@ themselves, and each has to stay under 8 ms in all.
 | fights between persons | 32 of 32 | 1,024 | yes |
 | what is known of things across ways | 64 × 32 bits | 256 | yes |
 | | | **13,536** | |
-| places kept | 512 × 9 of 32 | 147,456 | no |
+| places kept | 512 × 9 of 28 | 129,024 | no |
 | open demands | 72 of 24 | 1,728 | no |
 | when somebody last asked | 72 of 8 | 576 | no |
 
@@ -613,6 +653,19 @@ person who would begin one runs instead. The stacks, and a taking is refused as 
 - **Lying:** a shot at one who lies on a slope and turns, crawls, lies down or gets up is judged by where the body was
   on the picture's tick; it fails if yaw or slope are today's. Held while lying, and on every tick of both changes:
   pushed off alone, up again before the next reach. Down and dead on a slope, and down after a load.
+- **Fallen,** each with what makes it fail:
+  - down with no room at one's own yaw, on the test link: after one round trip inputs count and nothing is corrected any
+    more. Fails if the client keeps its look.
+  - a wall gone, or put there, before a delayed shot, and the last in line of the 250: drawn, told, kept and hit are one
+    form. Fails if it is worked out anew.
+  - a search cut off finds the last heading on the next tick. Fails if it begins at the first again.
+  - every word of 16 bits is read or refused, and told again alike.
+  - silence, then a word, all through a rescue, the camera looking up: no replay differs. Fails with the look last held.
+  - an edit under one who is helped up: hit and picture alike; who comes then sees them apart for 1 s at most.
+  - a kind with `lying` alone is helped up and stands after `up_s`, the eyes without a jump. `GetUp` is refused.
+  - down in a mob's hold: lies or slumps, and never gets up by itself. Helped up under a low roof: refused, the medicine
+    still there. Struck in a jump: laid where they land.
+  - 38 fall on one tick at walls, on the reference machine: the tick stays under 8 ms.
 - **Hold:** the five cases, and every change of the table above at lead 4 and 6 with each of its words dropped in turn:
   a holder who dies during the notice, a second mob during a push, a friend's blow on the tick a push is through. In a
   doorway, on stairs, on a ladder, in the air. On the ground the corrections are no larger than the table's; in a jump,
@@ -659,11 +712,12 @@ Each is one merge that builds and passes, with its own part of the save. The own
   Open: persons among the looks. They see the diffs of steps 2, 3 and 6 before a merge.
 - *The looks lead:* the poses, in the order reaching, holding, lying, hands up; a reaching clip of 0.6 s at least. A
   lying pose for each kind that can be down or dead and has none, the zombie first. This slice brings its measures for
-  slice/prone's boxes, in step 1 for persons and in step 2 for mobs.
+  slice/prone's boxes, in step 1 for persons and in step 2 for mobs, and the slumped pose with its boxes for each.
 - *Slice/away:* that time stands still in the row of somebody who is gone. Whichever comes first builds it.
 - *Slice/one-day:* a body that lies, a leg that ends where somebody is held. *Slice/use-and-ask:* pointing at one who
-  lies. *Slice/prone:* the boxes and the lying body for whoever is down or dead, of any kind, and value 3 of the action.
-  *Slice/goods:* 16 more holders, and `die` for played persons. *Slice/making:* a blow ends being at a work.
+  lies. *Slice/prone:* the boxes and the lying body for whoever is down or dead, of any kind, the time to rise in
+  `lying`, and value 3 of the action. *Slice/goods:* 16 more holders, and `die` for played persons. *Slice/making:* a
+  blow ends being at a work.
 - *Slice/reasons:* the envelope `Threatened`, asked out of turn, the ask `down`, and health's deadlines first in a
   millisecond.
 - *Slice/word-of-mouth:* the deeds `demand`, `blow` and `killing`. Whoever is struck and lives has a word of it.
