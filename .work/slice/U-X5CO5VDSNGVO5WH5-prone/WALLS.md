@@ -31,7 +31,8 @@ at the feet. Shoulders, arms and hands are the standing box's. So the pieces are
 and half width add up alike, so aslant none is the largest. Each kind has its own measures (`lying`).
 1. **Each piece is asked by the smallest upright box round it as it lies turned**, 0.25 mm more on each side. Along a
    wall that is the piece itself; aslant, up to 0.26 m more at its corners.
-2. One box more, under the eye, comes down onto the ground: the pivot.
+2. One box more, under the eye, comes down onto the ground: the pivot, from 0.02 m over the feet to 0.75 m under them,
+   and level with them where there is no ground. Harm tells it of the fallen in that range.
 3. Each piece's box, 0.1 m high, starts 0.75 m over the line laid so far and comes down to 0.5 m under it: **one look,
    no second question. What it meets in the first 0.1 m is a wall.** What it meets below raises the line, up to 50°;
    over that by more than 0.12 m is a wall too.

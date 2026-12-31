@@ -82,7 +82,7 @@ an argument from the start. Beside those tests:
 
 - **Files**: `core/src/movement/lie.rs` (the six boxes, the ten points and how each learns its ground),
   `core/src/content/{habitus,actors}.rs` (`lying`'s boxes; **`up_s` moves from `prone` to `lying`**, for a kind that can
-  only be helped up, with `Changes::of`, the loader's checks, the content's identity and the C side),
+  only be helped up, 127 ticks at most, as a rise that health starts is told before its first tick is counted; with `Changes::of`, the loader's checks, the content's identity and the C side),
   `core/src/actors/{compose,doll,rigs,manifest,table}.rs` (the pose, and the lying eye held to it within 1 cm,
   D-2A5WZM4ZFZPHHUAU), `capi/src/remotes.rs` (others' changes), `core/src/world/{light,perception,cone}.rs`,
   `core/src/replica/lights.rs`, `server/src/sim.rs`, the sets.
