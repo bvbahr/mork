@@ -1113,6 +1113,8 @@ mod tests {
         let tick_hz = MAX_TICK_HZ;
         let dt = step_seconds(tick_hz);
         let habitus = MorkHabitus {
+            lying: mork_core::content::MorkLying::default(),
+            prone: mork_core::content::MorkProne::default(),
             radius: 0.3,
             height: 1.8,
             eye_height: 1.6,

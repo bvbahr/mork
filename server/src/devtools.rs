@@ -14,7 +14,10 @@ pub(crate) fn admission(grant: DevtoolsGrant, habitus: &MorkHabitus, mode: MorkM
         MorkMovementMode::Walk => MorkModeAdmission::Admitted,
         MorkMovementMode::Fly => granted(grant, habitus.flight().is_some()),
         MorkMovementMode::FlyThrough => granted(grant, habitus.fly_through().is_some()),
-        MorkMovementMode::Climb => MorkModeAdmission::ByMovement,
+        MorkMovementMode::Climb
+        | MorkMovementMode::LyingDown
+        | MorkMovementMode::Prone
+        | MorkMovementMode::GettingUp => MorkModeAdmission::ByMovement,
     }
 }
 
@@ -47,14 +50,29 @@ mod tests {
         let flier = MorkHabitus { fly_through: MorkFlight::default(), ..both };
         let phaser = MorkHabitus { flight: MorkFlight::default(), ..both };
         let walker = MorkHabitus { flight: MorkFlight::default(), fly_through: MorkFlight::default(), ..both };
-        assert_eq!(admissions(DevtoolsGrant::Everyone, &both), [Admitted, Admitted, Admitted, ByMovement]);
-        assert_eq!(admissions(DevtoolsGrant::Everyone, &flier), [Admitted, Admitted, KindCannot, ByMovement]);
-        assert_eq!(admissions(DevtoolsGrant::Everyone, &phaser), [Admitted, KindCannot, Admitted, ByMovement]);
-        assert_eq!(admissions(DevtoolsGrant::Everyone, &walker), [Admitted, KindCannot, KindCannot, ByMovement]);
-        assert_eq!(admissions(DevtoolsGrant::Nobody, &both), [Admitted, NotGranted, NotGranted, ByMovement]);
+        assert_eq!(
+            admissions(DevtoolsGrant::Everyone, &both),
+            [Admitted, Admitted, Admitted, ByMovement, ByMovement, ByMovement, ByMovement]
+        );
+        assert_eq!(
+            admissions(DevtoolsGrant::Everyone, &flier),
+            [Admitted, Admitted, KindCannot, ByMovement, ByMovement, ByMovement, ByMovement]
+        );
+        assert_eq!(
+            admissions(DevtoolsGrant::Everyone, &phaser),
+            [Admitted, KindCannot, Admitted, ByMovement, ByMovement, ByMovement, ByMovement]
+        );
+        assert_eq!(
+            admissions(DevtoolsGrant::Everyone, &walker),
+            [Admitted, KindCannot, KindCannot, ByMovement, ByMovement, ByMovement, ByMovement]
+        );
+        assert_eq!(
+            admissions(DevtoolsGrant::Nobody, &both),
+            [Admitted, NotGranted, NotGranted, ByMovement, ByMovement, ByMovement, ByMovement]
+        );
         assert_eq!(
             admissions(DevtoolsGrant::Nobody, &walker),
-            [Admitted, NotGranted, NotGranted, ByMovement],
+            [Admitted, NotGranted, NotGranted, ByMovement, ByMovement, ByMovement, ByMovement],
             "the grant is said first"
         );
     }

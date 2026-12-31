@@ -165,7 +165,7 @@ fn a_predicted_placement_over_the_rung_held_lets_go_of_it_where_the_server_s_wor
     let header = climbing(at(100, 0));
     scene.hears(header, from);
     let look = Look::along([0.0, -1.0, 0.16]).expect("a look");
-    let aim = scene.walking.aim(&scene.habitus, look, &from.position, &scene.floor).expect("aims at the wall");
+    let aim = scene.walking.aim(&scene.habitus, look, &from, &scene.floor).expect("aims at the wall");
     assert_eq!(aim.before, Some(VoxelPos::new(8, 9, 8)), "the line leaves the top rung's voxel to meet the wall");
     let build = Build::Place { at: VoxelPos::new(8, 9, 8), block: scene.stone, look: aim.look };
     scene.walking.record(Sent { seq: 1, stamp: 101, input: MoveInput::neutral(), build: Some(build) });

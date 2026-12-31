@@ -32,6 +32,8 @@ const NO_CLIMBING: MorkClimbing = MorkClimbing { able: 0, speed: 0.0, climb_spee
 /// to its speeds, so that a tick keeps the velocity it starts with.
 fn brute() -> MorkHabitus {
     MorkHabitus {
+        lying: mork_core::content::MorkLying::default(),
+        prone: mork_core::content::MorkProne::default(),
         walk_speed: 60.0,
         ground_acceleration: f32::MIN_POSITIVE,
         air_acceleration: f32::MIN_POSITIVE,
@@ -369,6 +371,8 @@ fn faceted_step_box_covers_every_chunk_read_by_facet_step() {
     let open = ChunkGround::new([-256; NODES]);
     // A realistic zombie-speed walker whose terminal fall slides sideways faster than its walk.
     let walker = MorkHabitus {
+        lying: mork_core::content::MorkLying::default(),
+        prone: mork_core::content::MorkProne::default(),
         walk_speed: 4.0,
         ground_acceleration: 30.0,
         air_acceleration: 8.0,

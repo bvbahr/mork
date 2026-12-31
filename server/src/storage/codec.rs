@@ -415,7 +415,8 @@ fn read_mob(input: &mut Stream<impl Read>, shared: &SharedContent, herd_table: &
     }
     // Climb is never saved: a restore re-enters walking, and a mob restored in Climb would walk in a mode no ladder holds.
     let mode = MorkMovementMode::of(u32::from_le_bytes(input.take()?))
-        .filter(|mode| *mode != MorkMovementMode::Climb)
+        // Modes only movement enters are never saved: a mob is written standing (`ActorState::unattached`).
+        .filter(|mode| *mode != MorkMovementMode::Climb && !mode.lies())
         .ok_or_else(|| invalid("invalid mob mode"))?;
     let herd = HerdId::from_raw(u32::from_le_bytes(input.take()?));
     if herd.is_some() && herd_table.of(kind).is_none() {

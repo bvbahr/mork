@@ -652,6 +652,7 @@ fn herd_pos([x_m, z_m]: [f64; 2]) -> HerdPos {
 
 fn standing_state(position: MorkPosition) -> ActorState {
     ActorState {
+        changing: 0,
         position,
         velocity: [0.0; 3],
         grounded: true,

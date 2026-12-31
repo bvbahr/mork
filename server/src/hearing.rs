@@ -31,11 +31,12 @@ impl Noise {
 
 /// The loudest noise a player makes in a tick in which it moved from `before` to `after` and `built`, if it makes
 /// one: a step on the ground at or above the content's speed, or on a ladder at it in all three axes together, a
-/// landing from the air, a build whatever the speed. A climber stepping off a ladder is no landing: it never fell.
+/// landing from the air, a build whatever the speed. One lying, or changing to or from it, makes no step. A climber stepping off a ladder is no landing: it never fell.
 pub(crate) fn loudest(noise: &NoiseContent, before: &ActorState, after: &ActorState, built: bool) -> Option<f32> {
     let [x, y, z] = after.velocity;
     let climbing = after.mode == MorkMovementMode::Climb && x.hypot(y).hypot(z) >= noise.step_min_speed_m_per_s;
-    let walking = after.grounded && x.hypot(z) >= noise.step_min_speed_m_per_s;
+    // A crawl and a change of stance are silent at any speed (D-TDBHLMSH64FG3TOK).
+    let walking = after.grounded && !after.mode.lies() && x.hypot(z) >= noise.step_min_speed_m_per_s;
     let landing = !before.grounded && after.grounded && before.mode != MorkMovementMode::Climb;
     [(walking || climbing, noise.step_radius_m), (landing, noise.land_radius_m), (built, noise.build_radius_m)]
         .into_iter()

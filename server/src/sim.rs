@@ -23,7 +23,7 @@ use mork_core::content::{
 };
 use mork_core::movement::facets;
 use mork_core::movement::{
-    ActorState, Ladders, MorkModeAdmission, MorkMovementMode, MoveInput, duration_ticks, held_to_speeds,
+    ActorState, Ladders, MorkModeAdmission, MorkMovementMode, MoveInput, duration_ticks, eye_height, held_to_speeds,
     jump_clears_step, overlaps_solid, step, step_seconds, stepping_mode, walking,
 };
 use mork_core::net::trust::Fingerprint;
@@ -513,8 +513,8 @@ pub(crate) struct Sight {
 }
 
 /// The look a mob of `sight` takes from where it stands; `None` where its eye is out of the world.
-fn viewer_of(sight: KindSight, habitus: &MorkHabitus, state: &ActorState) -> Option<Viewer> {
-    let eye = state.position.moved([0.0, habitus.eye_height, 0.0])?;
+fn viewer_of(sight: KindSight, habitus: &MorkHabitus, state: &ActorState, tick_hz: u32) -> Option<Viewer> {
+    let eye = state.position.moved([0.0, eye_height(habitus, state, tick_hz), 0.0])?;
     Some(Viewer { eye, yaw: state.yaw, field_of_view_deg: sight.field_of_view_deg, ranges: sight.ranges })
 }
 
@@ -1528,7 +1528,7 @@ impl Sim {
         let was_ready = std::mem::replace(&mut mob.ready, ready);
         if !ready {
             // A climber holds its ladder with no input, and a flier hangs: only a walker off the ground falls.
-            let falls = state.mode == MorkMovementMode::Walk && !state.grounded;
+            let falls = state.mode.on_foot() && !state.grounded;
             match mob.tier {
                 Tier::Falling(_) => {}
                 _ if falls => {
@@ -1604,7 +1604,11 @@ impl Sim {
         let mob_copy = self.mobs.get(handle).copied()?;
         let &Actor { kind, mut state, .. } = self.actors.get(handle)?;
         let habitus = shared.options.habitus_table.of(kind).expect("a mob is only spawned of a kind the content has");
-        let viewer = mob_copy.sight.map(|sight| viewer_of(sight, habitus, &state).ok_or(())).transpose().ok()?;
+        let viewer = mob_copy
+            .sight
+            .map(|sight| viewer_of(sight, habitus, &state, shared.options.content.tick_hz).ok_or(()))
+            .transpose()
+            .ok()?;
         let held = self.held_by_a_block(handle, kind, habitus, &mut state);
         self.laps.lap(Stage::Stepping);
         let senses = self.sense(handle, &mob_copy, &state.position, kind, viewer.as_ref(), shared, tick);
@@ -3872,7 +3876,8 @@ fn compute_body_light_parts(
         let Some(light) = shared.options.item_lights.of(actor.wielded) else { continue };
         let habitus =
             shared.options.habitus_table.of(actor.kind).expect("an actor is only spawned of a kind the content has");
-        let Some(eyes) = actor.state.position.moved([0.0, habitus.eye_height, 0.0]) else { continue };
+        let eye_height = eye_height(habitus, &actor.state, shared.options.content.tick_hz);
+        let Some(eyes) = actor.state.position.moved([0.0, eye_height, 0.0]) else { continue };
         match light {
             LightContent { shape: LightShape::Point, level, .. } => {
                 let [ex, ey, ez] = eyes.voxel();
@@ -4606,7 +4611,8 @@ mod tests {
         /// The look from the first player's eyes toward the point `towards` of the way from the
         /// middle of `from` to the middle of `to`.
         fn toward(&self, from: VoxelPos, to: VoxelPos, towards: f32) -> Look {
-            let eye = eyes(self.shared.options.habitus_table.player(), &self.first().position).expect("in the world");
+            let eye = eyes(&self.first().position, self.shared.options.habitus_table.player().eye_height)
+                .expect("in the world");
             let centre = |at: VoxelPos| MorkPosition::of_voxel_centre([at.x, at.y, at.z]);
             let point = centre(from).moved(centre(from).to(&centre(to)).map(|part| part * towards)).expect("near");
             Look::along(eye.to(&point)).expect("a direction")
@@ -5157,7 +5163,14 @@ mod tests {
                 let told = told_position(&exact);
                 let options = &builders.shared.options;
                 let read = |at| residency.voxel(at).map(Voxel::block);
-                let aimed = aim_from(options.habitus_table.player(), &options.blocks, &told, look, read);
+                let aimed = aim_from(
+                    options.habitus_table.player(),
+                    &options.blocks,
+                    &told,
+                    options.habitus_table.player().eye_height,
+                    look,
+                    read,
+                );
                 let aimed = aimed.expect("the floor is in reach");
                 builders.run(Some(aimed.breaking()));
                 sent += 1;
@@ -7535,7 +7548,7 @@ mod tests {
         let far = VoxelPos::new(target.x + 40 * 16, target.y, target.z);
         assert!(sim.edit(far, block("brick"), &shared).expect("first edited chunk").is_some());
         assert_eq!(sim.store.edited_state(target.chunk()), None);
-        let eye = eyes(options.habitus_table.player(), &feet).expect("in world");
+        let eye = eyes(&feet, options.habitus_table.player().eye_height).expect("in world");
         let centre = MorkPosition::of_voxel_centre([target.x, target.y, target.z]);
         let look = Look::along(eye.to(&centre)).expect("a direction");
         tick += 1;
@@ -7774,7 +7787,7 @@ mod tests {
             assert_eq!(bashing.damage.hit(beside, 1, toughness, sim.ran), damage::Hit::Damaged);
         }
 
-        let eye = eyes(options.habitus_table.player(), &feet).expect("in world");
+        let eye = eyes(&feet, options.habitus_table.player().eye_height).expect("in world");
         let centre = MorkPosition::of_voxel_centre([ground.x, ground.y, ground.z]);
         let look = Look::along(eye.to(&centre)).expect("a direction");
         tick += 1;

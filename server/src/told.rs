@@ -47,6 +47,7 @@ const NOBODY: ActorWire = ActorWire {
     incarnation: 0,
     kind: 0,
     state: ActorState {
+        changing: 0,
         position: MorkPosition { chunk: [0; 3], offset: [0.0; 3] },
         velocity: [0.0; 3],
         grounded: false,

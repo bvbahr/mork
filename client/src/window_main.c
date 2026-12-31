@@ -578,8 +578,7 @@ static bool place_camera(const MorkView *view, int32_t *ended)
             printf("camera: the player's eyes\n");
             say_position("player: first placed at", &view->player.position);
         }
-        const MorkHabitus *habitus = &app.host.content->habitus.habitus[app.host.content->habitus.player];
-        return camera_on_player(&app.camera, &view->player, habitus->eye_height, walk_yaw_radians(&app.walk),
+        return camera_on_player(&app.camera, &view->player, view->player.eye_height, walk_yaw_radians(&app.walk),
                                 walk_pitch_radians(&app.walk));
     }
     uint64_t now = now_ms();
@@ -1168,6 +1167,9 @@ static const char *const MODE_NAMES[MORK_MOVEMENT_MODES] = {
     [MorkMovementMode_Fly] = "fly",
     [MorkMovementMode_FlyThrough] = "fly_through",
     [MorkMovementMode_Climb] = "climb",
+    [MorkMovementMode_LyingDown] = "lying_down",
+    [MorkMovementMode_Prone] = "prone",
+    [MorkMovementMode_GettingUp] = "getting_up",
 };
 
 /* Asks the server to move the player in the mode of the devtool at `tool` in content's list, or

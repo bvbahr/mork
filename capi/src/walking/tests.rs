@@ -169,7 +169,8 @@ fn a_build_after_actors_overtake_the_schedule_horizon_is_judged() {
     let clock = first_stamp + 10;
     let Stamp::At(build_stamp) = walking.claim(clock, 8, 30, None) else { panic!("build claim") };
     let look = Look::along([0.0, -0.5, 1.0]).expect("a downward look");
-    let aim = walking.aim(&habitus, look, &feet, &floor).expect("aims at floor");
+    let there = ActorState { position: feet, ..standing };
+    let aim = walking.aim(&habitus, look, &there, &floor).expect("aims at floor");
     let build = Build::Place { at: aim.before.expect("placeable"), block: stone, look: aim.look };
     walking.record(Sent { seq: 2, stamp: build_stamp, input: MoveInput::default(), build: Some(build) });
     assert!(walking.extend(build_stamp, &rules, &floor).is_some());
@@ -205,13 +206,16 @@ fn aim_uses_the_heard_actor_kinds_habitus_and_falls_back_to_player() {
 
     let mut walking = Walking::new(0);
     let read = |at| Some(floor.at(at));
-    let expected_player = mork_core::build::aim_from(habitus.player(), &floor.table, &feet, look, read);
-    let expected_other =
-        mork_core::build::aim_from(habitus.of(other_kind).expect("other kind exists"), &floor.table, &feet, look, read);
+    let aimed = |habitus: &mork_core::content::MorkHabitus| {
+        mork_core::build::aim_from(habitus, &floor.table, &feet, habitus.eye_height, look, read)
+    };
+    let expected_player = aimed(habitus.player());
+    let expected_other = aimed(habitus.of(other_kind).expect("other kind exists"));
+    let there = ActorState { position: feet, ..ActorState::default() };
     assert_ne!(expected_player, expected_other, "the two kinds aim at different floor voxels along this look");
-    assert_eq!(walking.aim(&habitus, look, &feet, &floor), expected_player, "falls back to player when unset");
+    assert_eq!(walking.aim(&habitus, look, &there, &floor), expected_player, "falls back to player when unset");
     walking.hear_kind(other_kind);
-    assert_eq!(walking.aim(&habitus, look, &feet, &floor), expected_other, "uses the heard kind's habitus");
+    assert_eq!(walking.aim(&habitus, look, &there, &floor), expected_other, "uses the heard kind's habitus");
 }
 
 /// What the tests of the server's stalls and refusals stand on: the base content's world, a floor and a ladder, and
@@ -371,7 +375,8 @@ fn a_rebase_during_a_stall_does_not_attach_on_the_stripped_grab_and_a_later_acti
 /// A placing of stone on the floor ahead of the body at `feet`, as the walk aims it.
 fn placing_ahead(scene: &Scene, feet: &MorkPosition) -> Build {
     let look = Look::along([0.0, -0.8, 0.6]).expect("a downward look");
-    let aim = scene.walking.aim(&scene.habitus, look, feet, &scene.floor).expect("aims at the floor");
+    let there = ActorState { position: *feet, ..ActorState::default() };
+    let aim = scene.walking.aim(&scene.habitus, look, &there, &scene.floor).expect("aims at the floor");
     Build::Place { at: aim.before.expect("placeable"), block: scene.stone, look: aim.look }
 }
 

@@ -66,9 +66,9 @@ use crate::settings::{
     MORK_BUILD_ID_BYTES, MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings,
 };
 use crate::state::{
-    self, Controls, CoreApi, MORK_ACTION_GRAB, MORK_ACTION_LET_GO, MORK_ACTION_NONE, MORK_COLUMN_PLANTS, MorkAim,
-    MorkBuild, MorkChunk, MorkColumnPos, MorkConfig, MorkCore, MorkDecline, MorkFootprint, MorkPlantInstance,
-    MorkResult, MorkTerrain, MorkView, MorkWalked,
+    self, Controls, CoreApi, MORK_ACTION_GET_UP, MORK_ACTION_GRAB, MORK_ACTION_LET_GO, MORK_ACTION_LIE_DOWN,
+    MORK_ACTION_NONE, MORK_COLUMN_PLANTS, MorkAim, MorkBuild, MorkChunk, MorkColumnPos, MorkConfig, MorkCore,
+    MorkDecline, MorkFootprint, MorkPlantInstance, MorkResult, MorkTerrain, MorkView, MorkWalked,
 };
 use crate::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap};
 use crate::walk_report::{MORK_BUILDS_REPORT_BYTES, MORK_WALK_REPORT_BYTES};
@@ -105,13 +105,15 @@ const fn flag(value: u8) -> Option<bool> {
     }
 }
 
-/// A ladder action from C, which crosses the API as a `u8` (`MORK_ACTION_NONE`, `MORK_ACTION_GRAB`,
-/// `MORK_ACTION_LET_GO`): `None` for any other, which the call returns `MorkResult_BadArgument` for.
+/// An action from C, which crosses the API as a `u8` (`MORK_ACTION_NONE`, `MORK_ACTION_GRAB`,
+/// `MORK_ACTION_LET_GO`, `MORK_ACTION_LIE_DOWN`, `MORK_ACTION_GET_UP`): `None` for any other, which the call returns `MorkResult_BadArgument` for.
 const fn action_of(value: u8) -> Option<Action> {
     match value {
         MORK_ACTION_NONE => Some(Action::None),
         MORK_ACTION_GRAB => Some(Action::Grab),
         MORK_ACTION_LET_GO => Some(Action::LetGo),
+        MORK_ACTION_LIE_DOWN => Some(Action::LieDown),
+        MORK_ACTION_GET_UP => Some(Action::GetUp),
         _ => None,
     }
 }
@@ -121,6 +123,9 @@ const _: () = assert!(
         && matches!(action_of(MORK_ACTION_GRAB), Some(Action::Grab))
         && matches!(action_of(MORK_ACTION_LET_GO), Some(Action::LetGo))
         && action_of(MORK_ACTION_LET_GO + 1).is_none()
+        && matches!(action_of(MORK_ACTION_LIE_DOWN), Some(Action::LieDown))
+        && matches!(action_of(MORK_ACTION_GET_UP), Some(Action::GetUp))
+        && action_of(MORK_ACTION_GET_UP + 1).is_none()
 );
 
 /// Writes `value` to `out`, when the call succeeded: a call that fails leaves `out` as it was.

@@ -101,7 +101,7 @@ pub(super) fn placing_against(
     let feet = position_of(arena, player);
     let centre = |voxel: VoxelPos| MorkPosition::of_voxel_centre([voxel.x, voxel.y, voxel.z]);
     let point = centre(against).moved(centre(against).to(&centre(at)).map(|part| part * 0.49)).expect("near");
-    let eye = eyes(arena.shared.options.habitus_table.player(), &feet).expect("in the world");
+    let eye = eyes(&feet, arena.shared.options.habitus_table.player().eye_height).expect("in the world");
     let look = Look::along(eye.to(&point)).expect("a direction");
     Build::Place { at, block: block(name), look }
 }

@@ -863,6 +863,7 @@ fn a_zombie_is_let_down_on_a_deck_beside_its_posts_and_never_on_one_or_on_a_chim
                 world.block.shared.options.blocks.blocks[usize::from(stands.block())].shape == MORK_SHAPE_POST;
             let from = world.block.sim.unfold_ground_y(&middle(at, floor), &habitus, &world.block.shared);
             let state = ActorState {
+                changing: 0,
                 position: middle(at, from.expect("the deck is land")),
                 velocity: [0.0; 3],
                 grounded: true,
