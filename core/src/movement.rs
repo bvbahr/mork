@@ -780,8 +780,8 @@ pub(crate) fn tick_hz_of(step_seconds: f32) -> u32 {
 /// it asked for, except that an actor flying through blocks whose box overlaps a solid voxel stays in
 /// that mode until the box is clear, as no other mode can move it out of the blocks it is in, and an
 /// actor climbing or lying, or on the way there or back, stays in that mode while walking is asked, as the step
-/// alone ends those; only a flight asked for takes it off. Entering a mode, and leaving fly-through outside blocks, take effect
-/// at once. A kind with no fly-through part is never held, as it never flies through blocks. `asked` is
+/// alone ends those; only a flight asked for takes it off. Entering a mode, and leaving fly-through outside
+/// blocks, take effect at once. A kind with no fly-through part is never held, as it never flies through blocks. `asked` is
 /// an admitted ask, so never a mode of `MorkModeAdmission::ByMovement`: the server denies those asks.
 pub fn stepping_mode<S: Solids>(
     habitus: &MorkHabitus,

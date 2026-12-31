@@ -1,6 +1,7 @@
-//! The stance: lying down, lying and getting up, for both grounds. It belongs to the one deterministic step, as climbing
-//! does, so that a client's replay of its own player changes where the server's step did. It runs before climbing is
-//! admitted, and takes the two actions that say what is wanted; what a body collides with is the standing box always.
+//! The stance: lying down, lying and getting up, for both grounds. It belongs to the one deterministic step, as
+//! climbing does, so that a client's replay of its own player changes where the server's step did. It runs before
+//! climbing is admitted, and takes the two actions that say what is wanted; what a body collides with is the standing
+//! box always.
 
 use super::{Action, ActorState, MorkMovementMode, MoveInput, duration_ticks};
 use crate::content::MorkHabitus;

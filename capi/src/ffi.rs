@@ -106,7 +106,8 @@ const fn flag(value: u8) -> Option<bool> {
 }
 
 /// An action from C, which crosses the API as a `u8` (`MORK_ACTION_NONE`, `MORK_ACTION_GRAB`,
-/// `MORK_ACTION_LET_GO`, `MORK_ACTION_LIE_DOWN`, `MORK_ACTION_GET_UP`): `None` for any other, which the call returns `MorkResult_BadArgument` for.
+/// `MORK_ACTION_LET_GO`, `MORK_ACTION_LIE_DOWN`, `MORK_ACTION_GET_UP`): `None` for any other, which the call
+/// returns `MorkResult_BadArgument` for.
 const fn action_of(value: u8) -> Option<Action> {
     match value {
         MORK_ACTION_NONE => Some(Action::None),

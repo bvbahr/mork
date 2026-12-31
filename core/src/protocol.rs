@@ -3054,8 +3054,8 @@ mod tests {
         assert!(builds_in(&too_many).is_none());
         assert_eq!(Message::decode(&too_many), None);
 
-        // Every unknown outcome code (0 and 16..=63) is refused, and so is a byte that tells of other chunks (64 and up)
-        // where none follow.
+        // Every unknown outcome code (0 and 16..=63) is refused, and so is a byte that tells of other chunks (64 and
+        // up) where none follow.
         let valid_codes = OUTCOME_LANDED..=OUTCOME_DENIED_STANCE;
         for byte in 0..=u8::MAX {
             let value = u32::from(matches!(
