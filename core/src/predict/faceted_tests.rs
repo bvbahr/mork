@@ -82,6 +82,9 @@ pub(super) struct FacetScene {
     gap: Cell<bool>,
     /// The steepest ground walked up in this world.
     walk: Limit,
+    /// Another actor of the told set, and whether that set may have left one out.
+    pub(super) bystander: Option<(MorkHabitus, ActorState)>,
+    pub(super) incomplete: bool,
 }
 
 impl FacetScene {
@@ -148,6 +151,8 @@ impl FacetScene {
             plant_column_calls: Cell::new(0),
             gap: Cell::new(false),
             walk: Limit::FIFTY_DEGREES,
+            bystander: None,
+            incomplete: false,
         }
     }
 
@@ -325,11 +330,11 @@ impl Terrain for FacetScene {
 
 impl Crowd for FacetScene {
     fn others(&self) -> impl Iterator<Item = Other<'_>> {
-        std::iter::empty()
+        self.bystander.iter().map(|(habitus, state)| Other { habitus, state, silent_ticks: 0 })
     }
 
     fn told_incomplete(&self) -> bool {
-        false
+        self.incomplete
     }
 }
 

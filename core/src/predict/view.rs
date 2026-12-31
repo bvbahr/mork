@@ -891,6 +891,12 @@ pub(super) fn patch_edit<T: Terrain>(terrain: &T, patched: &mut PatchedGrounds, 
     true
 }
 
+/// Whether a build was denied for the stance of who builds, which no other actor and no chunk has a say in: the
+/// verdict is as certain as the replay's own state, whatever the client cannot see.
+fn stance_decides(denied: Option<&Denied>) -> bool {
+    denied == Some(&Denied::Stance)
+}
+
 /// What the client's judge made of a faceted build.
 pub(super) struct FacetedVerdict {
     pub result: Result<EditPlan, Denied>,
@@ -921,7 +927,9 @@ pub(super) fn judge_faceted<T: Terrain + Crowd>(
     let standing =
         std::iter::once((rules.habitus, own)).chain(terrain.others().map(|other| (other.habitus, other.state)));
     let result = build::plan_faceted(rules.habitus, terrain.table(), build, &told, view, read, standing);
-    let cause = if unready.get() || terrain.gap() {
+    let cause = if stance_decides(result.as_ref().err()) {
+        None
+    } else if unready.get() || terrain.gap() {
         Some(Cause::Unready)
     } else if let Some(crowd) = crowded_faceted(terrain, rules, build, &result, stale_ticks) {
         Some(crowd)
@@ -1048,7 +1056,9 @@ pub(super) fn judge<T: Terrain + Crowd>(
     let standing =
         std::iter::once((rules.habitus, own)).chain(view.terrain.others().map(|other| (other.habitus, other.state)));
     let result = build::judge(rules.habitus, view.terrain.table(), build, &told, read, standing);
-    let cause = if unready.get() {
+    let cause = if stance_decides(result.as_ref().err()) {
+        None
+    } else if unready.get() {
         Some(Cause::Unready)
     } else if let Some(crowd) = crowded(view.terrain, rules, build, stale_ticks) {
         Some(crowd)

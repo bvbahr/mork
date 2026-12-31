@@ -2013,6 +2013,9 @@ mod tests {
         stone: MorkBlockId,
         /// Whether a run of ladder stands in the voxel column (8, 8), facing +z, from the floor up eight voxels.
         ladder: bool,
+        /// Another actor of the told set, and whether that set may have left one out.
+        pub(super) bystander: Option<(MorkHabitus, ActorState)>,
+        pub(super) incomplete: bool,
     }
 
     impl Scene {
@@ -2024,6 +2027,8 @@ mod tests {
                 table: crate::content::tests_support::test_shared().table(),
                 stone: crate::content::tests_support::test_block("stone"),
                 ladder: false,
+                bystander: None,
+                incomplete: false,
             }
         }
 
@@ -2095,11 +2100,11 @@ mod tests {
 
     impl Crowd for Scene {
         fn others(&self) -> impl Iterator<Item = Other<'_>> {
-            std::iter::empty()
+            self.bystander.iter().map(|(habitus, state)| Other { habitus, state, silent_ticks: 0 })
         }
 
         fn told_incomplete(&self) -> bool {
-            false
+            self.incomplete
         }
     }
 

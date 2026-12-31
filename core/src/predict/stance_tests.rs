@@ -322,6 +322,12 @@ impl Ground {
         }
     }
 
+    /// The voxel `look` meets from where `actor` stands.
+    fn hit(&mut self, habitus: &MorkHabitus, look: Look, actor: &ActorState) -> VoxelPos {
+        let unheard = predicting(self, *actor, None);
+        self.aim(&unheard, habitus, look, actor).expect("the floor below")
+    }
+
     fn aim(&self, predictor: &Predictor, habitus: &MorkHabitus, look: Look, server: &ActorState) -> Option<VoxelPos> {
         match self {
             Self::Blocks(scene) => predictor.aim(habitus, look, server, scene.as_ref()),
@@ -408,6 +414,65 @@ fn one_lying_builds_and_in_a_change_or_striking_it_is_denied_by_the_server_and_t
                 assert_eq!((counts.judged_landed, denied), (u64::from(allowed), u64::from(!allowed)), "{what}");
             }
         }
+    }
+}
+
+impl Ground {
+    /// Sets what the client is told of the others: a bystander, and whether the told set is whole.
+    fn crowd(&mut self, bystander: Option<(MorkHabitus, ActorState)>, incomplete: bool) {
+        match self {
+            Self::Blocks(scene) => (scene.bystander, scene.incomplete) = (bystander, incomplete),
+            Self::Facets(scene, _) => (scene.bystander, scene.incomplete) = (bystander, incomplete),
+        }
+    }
+}
+
+/// A placing that might be another's to refuse is a guess, but not one refused for the stance of who places.
+#[test]
+fn a_build_in_a_change_is_denied_for_certain_whatever_the_client_cannot_see_of_others() {
+    use MorkMovementMode::{GettingUp, LyingDown};
+    for (label, mut ground, start) in grounds(0.0) {
+        let habitus = crawler();
+        let (floor, look) = far_floor(&habitus, &ground, &start);
+        let on_it = VoxelPos::new(floor.x, floor.y + 1, floor.z);
+        let block = ground.voxel(floor).expect("the floor").block();
+        let place = Build::Place { at: on_it, block, look };
+        let position = MorkPosition::of_voxel_centre([on_it.x, on_it.y, on_it.z]);
+        let near = (habitus, ActorState { position, ..start });
+        for (who, bystander, incomplete) in [("a bystander", Some(near), false), ("a full frame", None, true)] {
+            ground.crowd(bystander, incomplete);
+            let standing = predicting(&mut ground, start, Some(place));
+            let counts = standing.build_counts();
+            assert_eq!((counts.judged_landed, counts.judged_denied), (0, [0; 9]), "{label}: {who}: a guess");
+            for mode in [LyingDown, GettingUp] {
+                for build in [place, Build::Break { at: floor, look }] {
+                    let predictor = predicting(&mut ground, lying_at(start, mode), Some(build));
+                    let denied = predictor.build_counts().judged_denied[Denied::Stance.index()];
+                    assert_eq!(denied, 1, "{label}: {who}: {mode:?}: {build:?}");
+                }
+            }
+        }
+        // A placing guessed to land is taken back once the server's word has its player in a change.
+        ground.crowd(None, false);
+        let aim = Look::along([1.0, -1.0, 0.0]).expect("a direction");
+        let under = ground.hit(&habitus, aim, &start);
+        let dug = Build::Break { at: under, look: aim };
+        let mut predictor = predicting(&mut ground, start, Some(dug));
+        assert_eq!(predictor.build_counts().judged_landed, 1, "{label}: standing, it digs");
+        assert!(predictor.builds().iter().any(super::builds::Entry::writes), "{label}");
+        ground.crowd(Some(near), true);
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let base = Base {
+            tick: START,
+            state: lying_at(start, GettingUp),
+            held: Held::default(),
+            applied_seq: 0,
+            refused_seq: 0,
+            stalled_seq: 0,
+        };
+        ground.rebase(&mut predictor, &base, START + 1, &rules);
+        assert!(!predictor.builds().iter().any(super::builds::Entry::writes), "{label}: and it writes no more");
+        ground.crowd(None, false);
     }
 }
 
