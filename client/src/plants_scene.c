@@ -122,6 +122,24 @@ bool plants_mesh_table_read(const unsigned char *bytes, size_t len, PlantMeshTab
 
 bool plants_mesh_table_embedded(PlantMeshTable *out)
 {
+    /* The light's trial (never merged): the plants of another palette, as tools/plants/gen.mjs writes them. The table
+       reads its bytes in place, so they stay for as long as the client runs. */
+    static unsigned char *other = nullptr;
+    const char *path = getenv("MORK_LOOK_PLANTS");
+    if (path != nullptr && path[0] != '\0') {
+        FILE *file = fopen(path, "rb");
+        size_t room = plants_meshes_bin_bytes + 1;
+        other = other == nullptr ? malloc(room) : other;
+        size_t len = file != nullptr && other != nullptr ? fread(other, 1, room, file) : 0;
+        if (file != nullptr) {
+            (void)fclose(file);
+        }
+        bool read = len > 0 && plants_mesh_table_read(other, len, out);
+        if (!read) {
+            fprintf(stderr, "plants: MORK_LOOK_PLANTS' %s holds no plants\n", path);
+        }
+        return read;
+    }
     return plants_mesh_table_read(plants_meshes_bin, plants_meshes_bin_bytes, out);
 }
 

@@ -612,6 +612,19 @@ static bool stays_for_path(void)
         && (!camera_path_done(&app.path) || app.check.waiting);
 }
 
+/* Whether the camera is at a viewpoint that shows the world without its actors, for the picture beside it that has them
+   (the light's trial, never merged): one whose name ends so. */
+static bool bare_viewpoint(void)
+{
+    constexpr char END[] = "-bare";
+    if (!app.path.started || app.path.at >= app.settings.view.viewpoint_count) {
+        return false;
+    }
+    const char *name = app.settings.view.viewpoints[app.path.at].name;
+    size_t length = strlen(name);
+    return length >= sizeof END - 1 && strcmp(name + length - (sizeof END - 1), END) == 0;
+}
+
 /* The actors while the visit's session holds them, standing on the visit's centre chunk. With the
    camera in the player's eyes, the player's own is drawn as seen from them: its body below the
    camera, facing and looking as the camera does. */
@@ -909,7 +922,9 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
     app.terrain.light.fog = app.actors.renderer.lighting.fog = app.plants.lighting.fog = app.fog;
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
-    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed, shade);
+    if (!bare_viewpoint()) {
+        actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed, shade);
+    }
     static const BeamUniforms NO_BEAMS;
     const BeamUniforms *on_plants = app.options.check_darken == CHECK_DARKEN_PLANTS_BEAM ? &NO_BEAMS : beamed;
     gpu_span_begin(GPU_SPAN_LAND);

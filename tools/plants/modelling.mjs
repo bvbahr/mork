@@ -1,6 +1,8 @@
 // Procedural low-poly geometry builder for static plant meshes (trees and rocks).
 // Metres, y up, vertex colours in linear RGB, flat face normals, counter-clockwise from outside.
 
+import { painted } from './palettes.mjs';
+
 /** @typedef {[number, number, number]} Vec3 */
 /** @typedef {[number, number, number]} Rgb */
 /** @typedef {[Vec3, number]} Plane */
@@ -28,8 +30,9 @@ export function elem(list, index) {
   return value;
 }
 
-/** @param {number} hex @returns {Rgb} */
-export function linear(hex) {
+/** @param {number} study the study's colour, drawn as the palette paints it @returns {Rgb} */
+export function linear(study) {
+  const hex = painted(study);
   return [
     (((hex >> 16) & 255) / 255) ** 2.2,
     (((hex >> 8) & 255) / 255) ** 2.2,

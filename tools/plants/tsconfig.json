@@ -12,5 +12,5 @@
     "target": "es2024",
     "types": ["node"]
   },
-  "files": ["modelling.mjs", "shapes.mjs", "damage.mjs", "gen.mjs"]
+  "files": ["palettes.mjs", "modelling.mjs", "shapes.mjs", "damage.mjs", "gen.mjs"]
 }

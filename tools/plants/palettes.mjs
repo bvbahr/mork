@@ -1,0 +1,56 @@
+// The landscape colours' trial (never merged): what trunks, crowns and rocks are painted in each palette, by the study's
+// own sRGB hex. A colour a palette does not name is the study's, which is what the game has today.
+
+/** @type {Record<string, Record<number, number>>} */
+const palettes = {
+  study: {},
+  tuned: {
+    0x51453a: 0x7a634c,
+    0x55483a: 0x7f6750,
+    0x6a6055: 0x857867,
+    0x453c32: 0x5c5042,
+    0x9a8a6c: 0xae9c79,
+    0x46523c: 0x6c7d50,
+    0x4d5940: 0x76875a,
+    0x56513f: 0x81774f,
+    0x2b3126: 0x48533a,
+    0x5d6b3b: 0x84934f,
+    0x6b6638: 0x91874a,
+    0x3a4428: 0x57643a,
+    0x4a5138: 0x70794e,
+    0x5e5740: 0x837853,
+    0x2b3024: 0x485038,
+    0x8b8a80: 0x9e9d94,
+    0x78766e: 0x8a8982,
+    0x67655f: 0x75736d,
+    0x4f4a3e: 0x5f584b,
+  },
+  greener: {
+    0x51453a: 0x7a634c,
+    0x55483a: 0x7f6750,
+    0x6a6055: 0x857867,
+    0x453c32: 0x5c5042,
+    0x9a8a6c: 0xae9c79,
+    0x46523c: 0x597d44,
+    0x4d5940: 0x63874c,
+    0x56513f: 0x6d7547,
+    0x2b3126: 0x3c5430,
+    0x5d6b3b: 0x719247,
+    0x6b6638: 0x7d8842,
+    0x3a4428: 0x4c6633,
+    0x4a5138: 0x607c47,
+    0x5e5740: 0x757a4d,
+    0x2b3024: 0x3c5230,
+    0x8b8a80: 0x9e9d94,
+    0x78766e: 0x8a8982,
+    0x67655f: 0x75736d,
+    0x4f4a3e: 0x5f584b,
+  },
+};
+
+const name = process.env.MORK_PLANTS_PALETTE ?? 'study';
+const palette = palettes[name];
+if (palette === undefined) throw new Error(`no palette ${name}`);
+
+/** @param {number} hex @returns {number} */
+export const painted = (hex) => palette[hex] ?? hex;
