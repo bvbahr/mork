@@ -942,7 +942,8 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
         return;
     }
     if (!bare_viewpoint()) {
-        actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed, shade);
+        actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed,
+                          app.light.figures ? shade : nullptr);
     }
     static const BeamUniforms NO_BEAMS;
     const BeamUniforms *on_plants = app.options.check_darken == CHECK_DARKEN_PLANTS_BEAM ? &NO_BEAMS : beamed;
@@ -1113,7 +1114,7 @@ static int32_t check_frame(MorkCore *core, const MorkView *view)
             .width = (uint32_t)app.target.width,
         };
         ran = light_check_judge(&app.check.readback, core, app.target.check, app.target.check_part, app.target.width,
-                                app.target.height, &frame, app.light.proof, &judged);
+                                app.target.height, &frame, &app.light, &judged);
     }
     app.check.judging_ns += now_ns() - start;
     app.check.frames++;
@@ -1169,7 +1170,11 @@ static int32_t check_frame(MorkCore *core, const MorkView *view)
                failure != nullptr ? failure : "");
     }
     if (app.light.shade && ran && judged.settled) {
-        printf("shade: viewpoint %s, %" PRIu32 " pixels under the floor\n", name, app.check.readback.low_shades);
+        printf("shade: viewpoint %s, %" PRIu32 " pixels under the floor", name, app.check.readback.low_shades);
+        if (!app.light.figures) {
+            printf(", and %" PRIu32 " of figures, not held to it: content's shares shade them", app.check.readback.low_figures);
+        }
+        printf("\n");
     }
     app.shot_failed = app.shot_failed || failure != nullptr;
     fflush(stdout);

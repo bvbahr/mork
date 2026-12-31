@@ -64,9 +64,15 @@ static_assert(SHADES_BINDING < GL_NEEDS_BINDINGS, "the shades binding fits gl_ne
     "  ivec3 in_it = ivec3(floor(p)) - b;\n"                                                                          \
     "  return max(c[in_it.x + 4 * in_it.y + 2 * in_it.z], mix(low, high, f.y));\n"                                        \
     "}\n"                                                                                                              \
-    /* `n` is the way the surface faces, or, with the trial's shade, the shade the vertex stage worked out of it. */     \
+    /* The shade as `lit_surface` takes it: with the trial's shade on the world three channels, here all one. */       \
+    "#if defined(SHADE) && !defined(SHADE_FIGURES)\n"                                                                  \
+    "#define SHADED vec3(shade)\n"                                                                                     \
+    "#else\n"                                                                                                          \
+    "#define SHADED shade\n"                                                                                           \
+    "#endif\n"                                                                                                         \
+    /* `n` is the way the surface faces, or, with the trial's shade on figures, the shade the vertex stage made of it. */ \
     "vec3 lit(vec3 albedo, vec3 n, vec3 seen, float sky_light_level, float block_level) {\n"                           \
-    "#ifndef SHADE\n"                                                                                                  \
+    "#ifndef SHADE_FIGURES\n"                                                                                          \
     "  float direct = max(dot(n, sun.xyz), 0.0);\n"                                                                    \
     "  float hemi = 0.5 + 0.5 * n.y;\n"                                                                                \
     "#endif\n"                                                                                                         \
@@ -100,13 +106,13 @@ static_assert(SHADES_BINDING < GL_NEEDS_BINDINGS, "the shades binding fits gl_ne
     "    level = max(level, carried);\n"                                                                               \
     "  }\n"                                                                                                            \
     "  carried_tint(tint, most, curve, run, carried_colour[max(carried_count.x - 1, 0)].rgb);\n"                     \
-    "#ifndef SHADE\n"                                                                                                  \
+    "#ifndef SHADE_FIGURES\n"                                                                                          \
     "  float shade = shares.x * direct + mix(shares.y, shares.z, hemi);\n"                                             \
     "#else\n"                                                                                                          \
     "  vec3 shade = n;\n"                                                                                              \
     "#endif\n"                                                                                                         \
     "  vec3 hue = most > 0.0 ? tint / most : vec3(0.0);\n"                                                             \
-    "  vec3 lit = lit_hue(lit_surface(albedo, brightness(curve, level), 1.0, shade), hue);\n"                         \
+    "  vec3 lit = lit_hue(lit_surface(albedo, brightness(curve, level), 1.0, SHADED), hue);\n"                         \
     "  lit = lit_checked(lit, seen, CHECK_ACTOR);\n"                                                                   \
     "#ifdef HAZE\n"                                                                                                   \
     "  return hazed(v_haze, lit, level);\n"                                                                           \
@@ -120,7 +126,7 @@ constexpr int LIGHTING_BLOCK = 1;
 constexpr int SKY_BLOCK = 2;
 constexpr int CARRIED_BLOCK = 3;
 constexpr int BEAM_BLOCK = 4;
-/* And the vertex stage's, with the trial's shade. */
+/* And the vertex stage's, with the trial's shade on figures. */
 constexpr int SHADE_BLOCK = 5;
 
 /* One text for every pipeline: an actor drawn depth first is lit only where the depth of its first draw and of its
@@ -139,7 +145,7 @@ static const char *const ACTOR_VS = "#version 430\n"
                                     "layout(location = 5) in vec2 light;\n"
                                     /* The actor's row of the palette and of the flashlight-shade header table. */
                                     "layout(location = 6) in uint row;\n"
-                                    "#ifdef SHADE\n" SHADE_OUT
+                                    "#ifdef SHADE_FIGURES\n" SHADE_OUT
                                     "#else\n"
                                     "out vec3 v_normal;\n"
                                     "#endif\n"
@@ -169,7 +175,7 @@ static const char *const ACTOR_VS = "#version 430\n"
                                     "  float c = cos(placement.w), s = sin(placement.w);\n"
                                     "  mat3 yaw = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);\n"
                                     "  vec3 seen = yaw * body + placement.xyz;\n"
-                                    "#ifdef SHADE\n"
+                                    "#ifdef SHADE_FIGURES\n"
                                     "  vec3 way = normalize(yaw * n);\n"
                                     "  v_shade = shade_between(shade_open(way), shade_shut(way), light.x);\n"
                                     "#ifdef SHADE_PROOF\n"
@@ -194,7 +200,7 @@ static const char *const ACTOR_VS = "#version 430\n"
    keep ACTOR_FS verbatim; check runs swap in ACTOR_FS_CHECK, sharing ACTOR_FS_BODY so both run one
    shade lookup while the check copy also writes the vertex's own row and bone to the part target. */
 static const char *const ACTOR_FS_HEAD = "#version 430\n" SKY_GLSL;
-#define ACTOR_FACING_IN "#ifdef SHADE\n" SHADE_IN "#else\nin vec3 v_normal;\n#endif\n"
+#define ACTOR_FACING_IN "#ifdef SHADE_FIGURES\n" SHADE_IN "#else\nin vec3 v_normal;\n#endif\n"
 #define ACTOR_FS_INPUTS                                                                                                \
     LIGHTING ACTOR_FACING_IN "in vec3 v_color;\n"                                                                      \
              "in vec3 v_seen;\n"                                                                                       \
@@ -208,10 +214,14 @@ static const char *const ACTOR_FS_HEAD = "#version 430\n" SKY_GLSL;
     "    beam_shade_begin(v_row, v_bone);\n"                                                                           \
     "  }\n"                                                                                                            \
     "#ifdef SHADE_PROOF\n"                                                                                             \
+    "#ifdef SHADE_FIGURES\n"                                                                                           \
     "  proof_way = v_turned;\n"                                                                                        \
+    "#else\n"                                                                                                          \
+    "  proof_way = normalize(v_normal);\n"                                                                             \
+    "#endif\n"                                                                                                         \
     "  proof_raw = v_sky;\n"                                                                                           \
     "#endif\n"                                                                                                         \
-    "#ifdef SHADE\n"                                                                                                   \
+    "#ifdef SHADE_FIGURES\n"                                                                                           \
     "  frag = vec4(lit(v_color, v_shade, v_seen, v_sky, v_block), 1.0);\n"                                             \
     "#else\n"                                                                                                          \
     "  frag = vec4(lit(v_color, normalize(v_normal), v_seen, v_sky, v_block), 1.0);\n"                                 \
@@ -301,7 +311,7 @@ static sg_shader make_actor_shader(const char *vertex, const char *fragment, con
         .size = sizeof(BeamUniforms),
         .glsl_uniforms = { BEAM_UNIFORMS },
     };
-    if (lit->shade) {
+    if (lit->figures) {
         desc.uniform_blocks[SHADE_BLOCK] = (sg_shader_uniform_block){
             .stage = SG_SHADERSTAGE_VERTEX,
             .size = sizeof(ShadeUniforms),

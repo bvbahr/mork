@@ -80,7 +80,7 @@ static uint32_t read_part_id(float value)
 }
 
 bool light_check_judge(LightCheck *check, MorkCore *core, sg_image light_image, sg_image part_image, int width,
-                       int height, const MorkLightFrame *frame, bool proof, MorkLightCheck *out)
+                       int height, const MorkLightFrame *frame, const DaylightLook *look, MorkLightCheck *out)
 {
     uint64_t pixels = (uint64_t)width * (uint64_t)height;
     if (pixels > check->pixels || !read_image(light_image, width, height, GL_RGBA, check->light)
@@ -90,14 +90,15 @@ bool light_check_judge(LightCheck *check, MorkCore *core, sg_image light_image, 
     }
     /* The sky's pixels show no surface, and are left out. */
     uint32_t count = 0;
-    check->low_shades = 0;
-    for (uint64_t at = 0; at < pixels && !proof; at++) {
+    check->low_shades = check->low_figures = 0;
+    for (uint64_t at = 0; at < pixels && !look->proof; at++) {
         float brightness = check->light[at][0];
         if (brightness != LIGHT_CHECK_NOTHING) {
             uint32_t surface = read_part_id(check->part[at][2]);
             if (surface != UINT32_MAX && (surface & LIGHT_CHECK_LOW_SHADE) != 0) {
                 surface &= ~(uint32_t)LIGHT_CHECK_LOW_SHADE;
-                check->low_shades++;
+                bool held = surface != MORK_LIGHT_SAMPLE_ACTOR || look->figures;
+                *(held ? &check->low_shades : &check->low_figures) += 1;
             }
             /* An actor's row and bone, or the way trim faces. */
             bool told = surface == MORK_LIGHT_SAMPLE_ACTOR || surface == MORK_LIGHT_SAMPLE_TRIM;

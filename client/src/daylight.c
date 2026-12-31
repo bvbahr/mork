@@ -215,6 +215,7 @@ bool daylight_parse(DaylightLook *out, const char *words)
         bool *flag;
     } flags[] = {
         { "shade", &out->shade },
+        { "figures", &out->figures },
         { "sky", &out->sky },
         { "clouds", &out->clouds },
         { "haze", &out->haze },
@@ -259,6 +260,10 @@ bool daylight_parse(DaylightLook *out, const char *words)
         fprintf(stderr, "MORK_LIGHT asks for a proof of the shade without 'shade'\n");
         return false;
     }
+    if (out->figures && !out->shade) {
+        fprintf(stderr, "MORK_LIGHT asks for 'figures' without 'shade'\n");
+        return false;
+    }
     if ((out->clouds || out->haze || out->dither) && !out->sky) {
         fprintf(stderr, "MORK_LIGHT asks for '%s' without 'sky'\n",
                 out->clouds ? "clouds"
@@ -276,8 +281,8 @@ bool daylight_parse(DaylightLook *out, const char *words)
 const char *daylight_defines(const DaylightLook *look)
 {
     static char defines[12288];
-    int written = snprintf(defines, sizeof defines, "%s%s%s%s%s%s%s%s", look->low_spot ? "#define LIGHT_LOW_SPOT\n" : "",
-                           look->shade ? "#define SHADE\n" : "",
+    int written = snprintf(defines, sizeof defines, "%s%s%s%s%s%s%s%s%s", look->low_spot ? "#define LIGHT_LOW_SPOT\n" : "",
+                           look->shade ? "#define SHADE\n" : "", look->figures ? "#define SHADE_FIGURES\n" : "",
                            look->state == DAYLIGHT_STUDY ? "#define SHADE_STUDY\n" : "",
                            look->proof ? "#define SHADE_PROOF\n" : "", look->low_shade ? "#define SHADE_LOW\n" : "",
                            look->sun_indoors ? "#define SHADE_INDOORS\n" : "", look->shade ? DAYLIGHT_GLSL : "",

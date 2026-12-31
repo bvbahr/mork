@@ -1,14 +1,17 @@
 // Works the shade of a picture out for itself and lays it over what the shaders drew (task/air-and-sun).
 //
-//   node tools/light/shade.mjs <view>.light <warm|halfway|cold|study>
+//   node tools/light/shade.mjs <view>.light <warm|halfway|cold|study> [figures]
 //
 // The dump is one of a check run under MORK_LIGHT=shade,<state>,proof: each pixel's shade with its raw sky level, and
 // the way its surface looks. The rule and the values below are DESIGN.md's, written again and not taken from the
-// client's; all they share is the picture. Leaves with 1 where a channel is further off than half a packed step and
-// what a screen can show.
+// client's; all they share is the picture. Figures are left out, and named with how many pixels they are, but with
+// `figures`, for a run with that word: without it content's shares shade them and not this rule. Leaves with 1 where
+// a channel is further off than half a packed step and what a screen can show.
 import { readDump } from './read.mjs';
 
 const FLOOR = 0.75 ** 2.2;
+// What a figure's pixels are marked with: MORK_LIGHT_SAMPLE_ACTOR (capi/src/lights.rs).
+const ACTOR = 2;
 
 /** @typedef {[number, number, number]} Colour */
 /** @typedef {{ sky: Colour, ground: Colour, high: Colour, low: Colour, nightSky: number, moon: number }} Look */
@@ -83,9 +86,13 @@ function lightIn(state, height) {
   });
 }
 
-const [path, state = 'warm'] = process.argv.slice(2);
+const [path, state = 'warm', figures] = process.argv.slice(2);
 if (path === undefined) {
   console.error('shade: a dump is needed');
+  process.exit(2);
+}
+if (figures !== undefined && figures !== 'figures') {
+  console.error(`shade: no word ${figures}`);
   process.exit(2);
 }
 const { width, height: rows, hour, maxLight, sides, light, part } = readDump(path);
@@ -101,11 +108,16 @@ const [up, round] = [(height * Math.PI) / 180, ((162 + 15 * (hour - 12.5)) * Mat
 const over = height > 0 ? 1 : -1;
 const toward = [Math.cos(up) * Math.cos(round), Math.sin(up), Math.cos(up) * Math.sin(round)].map((c) => c * over);
 
-let [pixels, off, open, shut, sum, most, mostAt] = [0, 0, 0, 0, 0, 0, 0];
+let [pixels, off, open, shut, sum, most, mostAt, leftOut] = [0, 0, 0, 0, 0, 0, 0, 0];
 /** @type {Map<number, { pixels: number, off: number, most: number }>} */
 const kinds = new Map();
 for (let at = 0; at < light.length; at += 4) {
   if ((light[at] ?? 0) < 0) {
+    continue;
+  }
+  const mark = (part[at + 3] ?? 0) % 1024;
+  if (mark === ACTOR && figures === undefined) {
+    leftOut++;
     continue;
   }
   const n = [part[at] ?? 0, part[at + 1] ?? 0, part[at + 2] ?? 0];
@@ -129,7 +141,6 @@ for (let at = 0; at < light.length; at += 4) {
   if (apart > most) {
     [most, mostAt] = [apart, at / 4];
   }
-  const mark = (part[at + 3] ?? 0) % 1024;
   const kind = kinds.get(mark) ?? { pixels: 0, off: 0, most: 0 };
   kinds.set(mark, {
     pixels: kind.pixels + 1,
@@ -144,5 +155,8 @@ console.log(
 );
 for (const [mark, kind] of [...kinds].sort(([a], [b]) => a - b)) {
   console.log(`  mark ${mark}: ${kind.pixels} pixels, ${kind.off} off, most ${kind.most.toFixed(4)}`);
+}
+if (leftOut > 0) {
+  console.log(`  figures left out: ${leftOut} pixels, which without \`figures\` content's shares shade`);
 }
 process.exit(pixels > 0 && off === 0 ? 0 : 1);

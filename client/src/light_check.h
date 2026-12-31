@@ -44,7 +44,7 @@ typedef struct LightCheckShading {
 } LightCheckShading;
 
 /* Added to a pixel's mark, over every mark there is, where a channel of its shade is under the floor (daylight.h):
-   `light_check_judge` counts it and takes it off. */
+   `light_check_judge` counts it and takes it off. A figure's is held to the floor only where the trial shades figures. */
 #define LIGHT_CHECK_LOW_SHADE 1024
 
 /* A world fragment stage's light, after SKY_GLSL, whose GAMMA it uses, in three steps a stage takes
@@ -154,6 +154,9 @@ typedef struct LightCheck {
     uint32_t pixels;
     /* Pixels of the last picture judged with a shade under the floor. */
     uint32_t low_shades;
+    /* And a figure's, which are no fault: content's shares shade figures without the part `figures` (daylight.h), and go
+       below the floor. */
+    uint32_t low_figures;
 } LightCheck;
 
 /* Makes room for `pixels`. False, after saying why on stderr, when there is no memory for them. */
@@ -163,10 +166,10 @@ void light_check_shutdown(LightCheck *check);
 /* Reads back `light_image` and `part_image`, the check's targets, `width` by `height`, once the
    world's pass that drew them has ended, and has the core judge the pixels a world surface covers as
    a picture of `frame`, into `out`. False, after saying why on stderr, when the readback or the core
-   fails. A proof of the shade (DaylightLook) has the shade there and not the light: nothing of it is judged, and it
-   is there to be kept (`light_check_dump`). */
+   fails. `look` is what drew it: a proof of the shade has the shade there and not the light, so nothing of it is judged,
+   and it is there to be kept (`light_check_dump`). */
 bool light_check_judge(LightCheck *check, MorkCore *core, sg_image light_image, sg_image part_image, int width,
-                       int height, const MorkLightFrame *frame, bool proof, MorkLightCheck *out);
+                       int height, const MorkLightFrame *frame, const DaylightLook *look, MorkLightCheck *out);
 
 /* What a dump says of its frame before the pixels, each a float. */
 typedef struct LightDumpHead {

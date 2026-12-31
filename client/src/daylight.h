@@ -14,7 +14,9 @@
 
    The part `shade` shades a surface by the way it faces the sky and the sun or the moon, in place of content's one share
    for each side. Shade is a factor to a surface's own colour and never to its light: the light check judges the light
-   alone, and the floor below keeps the shade itself from hiding what the sim lights.
+   alone, and the floor below keeps the shade itself from hiding what the sim lights. Figures it leaves as they are
+   without the trial, shaded by content's shares and one sun that stands still, whose darkest side is under that floor:
+   by day more of them stand out from what is behind them. The part `figures` shades them as it does all else.
 
    The part `sky` draws a sky that goes with the sun in place of content's one colour, and `clouds` its clouds (dome.h).
    The part `haze` is the air before all of the world, which ends in that sky (haze.h).
@@ -33,6 +35,8 @@ typedef enum DaylightState {
 
 typedef struct DaylightLook {
     bool shade;
+    /* On figures too, and only with it. */
+    bool figures;
     bool sky;
     /* Over the sky, and only with it. */
     bool clouds;

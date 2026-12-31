@@ -178,7 +178,11 @@ static void word_checks(void)
           "the tone is of the window's draw, and in no shader of the world");
     check(!daylight_parse(&look, "no-darker"), "a tone that takes nothing is refused without the tone");
     check(!daylight_parse(&look, "half-sun"), "a fault in the shade is refused without the shade");
+    check(!daylight_parse(&look, "figures"), "the shade of figures is refused without the shade");
+    check(daylight_parse(&look, "figures,shade") && strstr(daylight_defines(&look), "#define SHADE_FIGURES\n") != nullptr,
+          "with it figures are shaded as all else is");
     check(daylight_parse(&look, "shade") && look.state == DAYLIGHT_WARM, "the shade alone is warm");
+    check(strstr(daylight_defines(&look), "SHADE_FIGURES") == nullptr, "and leaves figures as they are");
     static char source[16384];
     const char *with = daylight_vertex(source, sizeof source, &look, "#version 430\nbody");
     check(with != nullptr && strncmp(with, "#version 430\n#define SHADE\n", 27) == 0 && strstr(with, "}\nbody") != nullptr,
