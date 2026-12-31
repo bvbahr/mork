@@ -96,6 +96,150 @@ pub struct MorkHabitus {
     /// How an actor of the kind climbs ladders, if it may (`MorkMovementMode::Climb`): a part of its own, so that a
     /// kind climbs only by content's saying so, whatever its input asks.
     pub climbing: MorkClimbing,
+    /// The body an actor of the kind has lying on the ground (`MorkMovementMode::Prone`): a part apart from `prone`,
+    /// as one that never lies down by choice can still be laid there.
+    pub lying: MorkLying,
+    /// How an actor of the kind lies down by choice, crawls and gets up, if it may; needs `lying`.
+    pub prone: MorkProne,
+}
+
+/// A kind's body lying, in metres: plain data, as the habitus crosses the C API, so a kind without it has `able` 0
+/// and every value 0.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(from = "Option<LyingContent>")]
+pub struct MorkLying {
+    /// 1 when the kind can lie, else 0: no `bool` crosses the C API.
+    pub able: u8,
+    /// How high above its feet the eyes of one lying are.
+    pub eye_height: f32,
+}
+
+/// A habitus's `lying` part as content writes it.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct LyingContent {
+    eye_height: f32,
+}
+
+impl From<Option<LyingContent>> for MorkLying {
+    fn from(lying: Option<LyingContent>) -> Self {
+        lying.map_or_else(Self::default, |LyingContent { eye_height }| Self { able: 1, eye_height })
+    }
+}
+
+/// The eyes of one lying are above this, so that they are never in the ground's voxel.
+const LEAST_LYING_EYE_METRES: f32 = VOXEL_METRES / 2.0;
+
+impl MorkLying {
+    /// Fails with the reason when a value is outside what the code can run, `standing` being the standing eye height.
+    fn validate(self, standing: f32) -> Result<(), String> {
+        match self.able {
+            0 if self == Self::default() => Ok(()),
+            0 => Err("lying of a kind that may not lie has values".to_string()),
+            1 => {
+                if self.eye_height <= LEAST_LYING_EYE_METRES {
+                    return Err(format!("lying.eye_height {} is not over {LEAST_LYING_EYE_METRES} m", self.eye_height));
+                }
+                between("lying.eye_height", self.eye_height, LEAST_LYING_EYE_METRES, standing)
+            }
+            able => Err(format!("lying.able {able} is neither 0 nor 1")),
+        }
+    }
+
+    /// Feeds every value, each a tunable, into an identity; destructured without `..`.
+    fn feed_tunable(self, into: &mut IdentityHasher) {
+        let Self { able, eye_height } = self;
+        into.u32(u32::from(able));
+        into.f32(eye_height);
+    }
+}
+
+/// The most ticks a change of stance may take: the wire tells the ticks left in seven bits.
+pub const MAX_CHANGE_TICKS: u32 = 127;
+
+/// How a kind lies down, crawls and gets up, in metres and seconds: plain data, as the habitus crosses the C API, so a
+/// kind that may not has `able` 0 and every value 0.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(from = "Option<ProneContent>")]
+pub struct MorkProne {
+    /// 1 when the kind may lie down by choice, else 0: no `bool` crosses the C API.
+    pub able: u8,
+    /// Top speed crawling, lying down or getting up.
+    pub speed: f32,
+    /// How fast the speed approaches the wanted one, in metres a second each second.
+    pub acceleration: f32,
+    /// How long lying down takes.
+    pub down_s: f32,
+    /// How long getting up takes.
+    pub up_s: f32,
+}
+
+/// A habitus's `prone` part as content writes it.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct ProneContent {
+    speed: f32,
+    acceleration: f32,
+    down_s: f32,
+    up_s: f32,
+}
+
+impl From<Option<ProneContent>> for MorkProne {
+    fn from(prone: Option<ProneContent>) -> Self {
+        prone.map_or_else(Self::default, |ProneContent { speed, acceleration, down_s, up_s }| Self {
+            able: 1,
+            speed,
+            acceleration,
+            down_s,
+            up_s,
+        })
+    }
+}
+
+impl MorkProne {
+    /// Fails with the reason when a value is outside what the code can run, `walk_speed` being the kind's.
+    fn validate(&self, walk_speed: f32) -> Result<(), String> {
+        match self.able {
+            0 if *self == Self::default() => Ok(()),
+            0 => Err("prone of a kind that may not lie down has values".to_string()),
+            1 => {
+                between("prone.speed", self.speed, LEAST_RATE, walk_speed)?;
+                between("prone.acceleration", self.acceleration, LEAST_RATE, MAX_ACCELERATION_METRES)?;
+                between("prone.down_s", self.down_s, LEAST_RATE, f32::MAX)?;
+                between("prone.up_s", self.up_s, LEAST_RATE, f32::MAX)
+            }
+            able => Err(format!("prone.able {able} is neither 0 nor 1")),
+        }
+    }
+
+    /// Fails with the reason when a change takes under one tick at `tick_hz`, or more than the wire can tell.
+    fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
+        if self.able == 0 {
+            return Ok(());
+        }
+        #[allow(clippy::cast_precision_loss)] // a rate of at most MAX_TICK_HZ
+        let rate = tick_hz as f32;
+        for (name, seconds) in [("prone.down_s", self.down_s), ("prone.up_s", self.up_s)] {
+            let ticks = seconds * rate;
+            #[allow(clippy::cast_precision_loss)] // 127
+            let most = MAX_CHANGE_TICKS as f32;
+            if !(ticks >= 1.0 && ticks.round() <= most) {
+                return Err(format!("{name} {seconds} is not from 1 to {MAX_CHANGE_TICKS} ticks at {tick_hz} Hz"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Feeds every value, each a tunable, into an identity; destructured without `..`.
+    fn feed_tunable(&self, into: &mut IdentityHasher) {
+        let Self { able, speed, acceleration, down_s, up_s } = self;
+        into.u32(u32::from(*able));
+        for value in [speed, acceleration, down_s, up_s] {
+            into.f32(*value);
+        }
+    }
 }
 
 /// A kind's flight, in metres and seconds: plain data, as the habitus crosses the C API, so a kind
@@ -293,7 +437,7 @@ impl MorkHabitus {
                 self.gravity, self.terminal_speed
             ));
         }
-        Ok(())
+        self.prone.validate_against_tick(tick_hz)
     }
 
     /// Fails with the reason when a value is outside what the code can run.
@@ -313,7 +457,13 @@ impl MorkHabitus {
         between("step_height", self.step_height, 0.0, self.height / 2.0)?;
         self.flight.validate("flight")?;
         self.fly_through.validate("fly_through")?;
-        self.climbing.validate()
+        self.climbing.validate()?;
+        self.lying.validate(self.eye_height)?;
+        self.prone.validate(self.walk_speed)?;
+        if self.prone.able != 0 && self.lying.able == 0 {
+            return Err("prone of a kind with no lying body".to_string());
+        }
+        Ok(())
     }
 
     /// The fastest the kind moves in any of its movement modes, in metres a second: walking, or flying
@@ -336,6 +486,16 @@ impl MorkHabitus {
     /// How the kind climbs; `None` for a kind that may not.
     pub fn climbing(&self) -> Option<&MorkClimbing> {
         (self.climbing.able != 0).then_some(&self.climbing)
+    }
+
+    /// The kind's body lying; `None` for a kind that cannot lie.
+    pub fn lying(&self) -> Option<&MorkLying> {
+        (self.lying.able != 0).then_some(&self.lying)
+    }
+
+    /// How the kind lies down by choice; `None` for a kind that may not.
+    pub fn prone(&self) -> Option<&MorkProne> {
+        (self.prone.able != 0).then_some(&self.prone)
     }
 
     /// How the kind flies; `None` for a kind that may not.
@@ -367,6 +527,8 @@ impl MorkHabitus {
             flight,
             fly_through,
             climbing,
+            lying,
+            prone,
         } = self;
         for value in [
             walk_speed,
@@ -386,6 +548,8 @@ impl MorkHabitus {
         flight.feed_tunable(into);
         fly_through.feed_tunable(into);
         climbing.feed_tunable(into);
+        lying.feed_tunable(into);
+        prone.feed_tunable(into);
     }
 }
 
@@ -504,5 +668,74 @@ mod tests {
         assert!(with(far).validate().is_err_and(|why| why.starts_with("climbing.reach")));
         assert!(with(MorkClimbing { able: 0, ..climber(1.5, 2.0) }).validate().is_err(), "no values without the part");
         assert!(with(MorkClimbing { able: 2, ..climber(1.5, 2.0) }).validate().is_err(), "a flag is 0 or 1");
+    }
+
+    fn lies(lying: MorkLying, prone: MorkProne) -> MorkHabitus {
+        MorkHabitus { lying, prone, ..walker(4.0) }
+    }
+
+    fn body(eye_height: f32) -> MorkLying {
+        MorkLying { able: 1, eye_height }
+    }
+
+    fn crawls() -> MorkProne {
+        MorkProne { able: 1, speed: 0.8, acceleration: 10.0, down_s: 0.5, up_s: 1.0 }
+    }
+
+    #[test]
+    fn a_lying_or_prone_part_is_held_to_the_designs_values_and_named_in_its_refusals() {
+        assert!(lies(MorkLying::default(), MorkProne::default()).validate().is_ok(), "a kind may not lie");
+        assert!(lies(body(0.29), MorkProne::default()).validate().is_ok(), "and may lie without choosing to");
+        let player = lies(body(0.29), crawls());
+        assert!(player.validate().is_ok());
+        for rate in [30, 127] {
+            assert!(player.validate_against_tick(rate).is_ok(), "{rate}");
+        }
+        let refused = player.validate_against_tick(128);
+        assert!(refused.is_err_and(|why| why.starts_with("prone.up_s")), "1 s is 128 of its ticks, one more than told");
+        let eye = |height| lies(body(height), crawls()).validate().is_err_and(|why| why.starts_with("lying.eye_h"));
+        assert!(eye(0.25), "0.25 m is in the ground's voxel");
+        assert!(!eye(0.2501), "over it is not");
+        assert!(eye(walker(4.0).eye_height + 0.01), "over the standing eye");
+        assert!(eye(f32::NAN));
+        let with = |prone| lies(body(0.29), prone).validate();
+        assert!(with(MorkProne { speed: 0.0, ..crawls() }).is_err_and(|why| why.starts_with("prone.speed")));
+        assert!(with(MorkProne { speed: 4.01, ..crawls() }).is_err_and(|why| why.starts_with("prone.speed")));
+        let still = MorkProne { acceleration: 0.0, ..crawls() };
+        assert!(with(still).is_err_and(|why| why.starts_with("prone.acceleration")));
+        assert!(with(MorkProne { down_s: 0.0, ..crawls() }).is_err_and(|why| why.starts_with("prone.down_s")));
+        assert!(with(MorkProne { up_s: f32::NAN, ..crawls() }).is_err_and(|why| why.starts_with("prone.up_s")));
+        assert!(
+            lies(MorkLying::default(), crawls()).validate().is_err_and(|why| why.contains("no lying body")),
+            "prone needs lying"
+        );
+        assert!(lies(MorkLying { able: 0, ..body(0.29) }, MorkProne::default()).validate().is_err());
+        assert!(with(MorkProne { able: 0, ..crawls() }).is_err());
+        assert!(with(MorkProne { able: 2, ..crawls() }).is_err());
+    }
+
+    #[test]
+    fn a_change_of_stance_takes_from_1_to_127_of_the_servers_ticks() {
+        for rate in [30_u16, 128] {
+            let tick = 1.0 / f32::from(rate);
+            let refused = |down_s, up_s| {
+                let kind = lies(body(0.29), MorkProne { down_s, up_s, ..crawls() });
+                kind.validate().expect("the values themselves are sound");
+                kind.validate_against_tick(u32::from(rate)).err()
+            };
+            for (name, seconds, fine) in [
+                ("under one tick", 0.9 * tick, false),
+                ("one tick", tick, true),
+                ("127", 127.0 * tick, true),
+                ("128", 128.0 * tick, false),
+            ] {
+                let down = refused(seconds, 0.5);
+                let up = refused(0.5, seconds);
+                assert_eq!(down.is_none(), fine, "down_s {name} at {rate}: {down:?}");
+                assert_eq!(up.is_none(), fine, "up_s {name} at {rate}: {up:?}");
+                assert!(down.is_none_or(|why| why.starts_with("prone.down_s")));
+                assert!(up.is_none_or(|why| why.starts_with("prone.up_s")));
+            }
+        }
     }
 }
