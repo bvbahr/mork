@@ -41,7 +41,8 @@ Also, where the table and the text say nothing:
   passes.
 - In the air a lying body steers with `air_acceleration`; on the ground with `prone.acceleration`. One with no `prone`
   wants no speed and gets there by `ground_acceleration`.
-- *Striking* is the unarmed strike at somebody (`Build::StrikePlant`). Breaking and placing are *building*.
+- *Striking* is the unarmed strike, today at a standing plant alone (`Build::StrikePlant`): nobody can be struck yet.
+  Breaking and placing are *building*.
 
 **The key** (D-Q444HUINPIEZKE4O, D-OEGZ4WQCFBBA256A): C held for 0.5 s (`hold_ms`) lies down, held again gets up; the
 client picks the action from its predicted mode. A tap does nothing yet. In flight C descends, so a row of `KEYS[]` in
@@ -143,7 +144,10 @@ to the eye height less 0.15 m, for camera and own body; standing never reaches t
 
 **Building** is allowed while lying and refused while changing, as the eyes move. No block goes where the standing box
 is, so none low over a lying body's head. **Striking is refused** in all three: there is no clip, so nobody would see
-the blow coming. The server answers with a reason of its own in `Denied`. Aiming a gun is harm's to decide.
+the blow coming. The server answers with a reason of its own in `Denied`, asked before whether anybody can strike,
+the cooldown and what is hit. The client plays no swing of its own while lying or changing, also not for a build it
+may make lying, and none for a build sent behind a lying down that is still on its way. Aiming a gun is harm's to
+decide.
 
 **Sight** (D-U2CWQ3O45F3ORF2F): ten points on the same body, on the line from eye to feet, 0.2 m to each side, at 0 to
 1.6 m. Each counts as its voxel. **It is lifted by one voxel only where its own voxel is the one in which its sample

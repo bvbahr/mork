@@ -847,9 +847,21 @@ impl Predictor {
         self.builds.len()
     }
 
-    /// Takes the newest build whose first judgement allows the own strike to play, if any.
+    /// Takes the newest build whose first judgement allows the own strike to play, if any: none for one who lies or
+    /// is on the way, who has no such swing.
     pub fn take_strike(&mut self) -> Option<(u32, BuildKind)> {
-        self.strike_to_start.take()
+        let (seq, kind) = self.strike_to_start.take()?;
+        (!self.lies_by(seq)).then_some((seq, kind))
+    }
+
+    /// Whether the player lies as far as the client knows as input `seq` is taken: as the pose published has it, or
+    /// for a lying down sent before it that no replay has taken yet.
+    fn lies_by(&self, seq: u32) -> bool {
+        let taken = self.cursor.as_ref().map_or(0, |cursor| cursor.taken);
+        self.published.is_some_and(|(state, _)| state.mode.lies())
+            || (taken..self.len)
+                .map(|at| self.kept(at))
+                .any(|sent| sent.seq < seq && sent.input.action == Action::LieDown)
     }
 
     /// Active 4-bit speculative plant removal mask for `column` (`PatchedPlants::active_mask`).

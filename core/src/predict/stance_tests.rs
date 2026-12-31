@@ -518,6 +518,40 @@ fn the_short_pitch_of_a_base_is_no_correction_until_an_input_brings_an_exact_one
 }
 
 #[test]
+fn the_prediction_offers_no_swing_while_one_lies_or_changes() {
+    use MorkMovementMode::{GettingUp, LyingDown, Prone, Walk};
+    for (label, mut ground, start) in grounds(0.0) {
+        let habitus = crawler();
+        let rules = Rules { habitus: &habitus, step_seconds: DT, stale_after_ticks: STALE };
+        let (floor, look) = far_floor(&habitus, &ground, &start);
+        let strike = Build::StrikePlant { plant: PlantId { column: ColumnPos::new(0, 0), cell: 0 }, look };
+        let dig = Build::Break { at: floor, look };
+        for mode in [Walk, LyingDown, Prone, GettingUp] {
+            let actor = lying_at(start, mode);
+            let mut predictor = predicting(&mut ground, actor, Some(strike));
+            let offered = (mode == Walk).then_some((1, strike.kind()));
+            assert_eq!(predictor.take_strike(), offered, "{label}: {mode:?}: a strike");
+        }
+        // One lying digs, with no swing: the far floor is within the lying eye's reach alone.
+        let mut predictor = predicting(&mut ground, lying_at(start, Prone), Some(dig));
+        assert_eq!(predictor.build_counts().judged_landed, 1, "{label}: it digs");
+        assert_eq!(predictor.take_strike(), None, "{label}: and swings at nothing");
+
+        // Sent after a lying down that no replay has taken yet, and with one in the same input, which the server
+        // judges standing.
+        let mut predictor = predicting(&mut ground, start, None);
+        let down = MoveInput { action: Action::LieDown, ..MoveInput::neutral() };
+        predictor.record(Sent { seq: 1, stamp: START + 1, input: down, build: Some(strike) });
+        assert_eq!(predictor.take_strike(), Some((1, strike.kind())), "{label}: as it lies down");
+        predictor.record(Sent { seq: 2, stamp: START + 2, input: MoveInput::neutral(), build: Some(strike) });
+        assert_eq!(predictor.take_strike(), None, "{label}: behind a lying down on its way");
+        ground.extend(&mut predictor, START + 2, &rules);
+        predictor.record(Sent { seq: 3, stamp: START + 3, input: MoveInput::neutral(), build: Some(strike) });
+        assert_eq!(predictor.take_strike(), None, "{label}: and once it is shown");
+    }
+}
+
+#[test]
 fn what_is_told_of_a_change_is_its_mode_and_ticks_left_also_turned_back_stalled_or_seen_first() {
     use MorkMovementMode::LyingDown;
     let wishes = |tick| match tick {

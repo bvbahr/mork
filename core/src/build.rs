@@ -165,7 +165,8 @@ fn to_centre(feet: &MorkPosition, at: VoxelPos) -> [f32; 3] {
 }
 
 /// Whether the stance of `actor` refuses `build`, the first thing asked of one.
-fn stance_refuses(actor: &ActorState, build: Build) -> bool {
+#[must_use]
+pub fn stance_refuses(actor: &ActorState, build: Build) -> bool {
     match build {
         Build::Break { .. } | Build::Place { .. } => actor.mode.changes(),
         Build::StrikePlant { .. } => actor.mode.lies(),

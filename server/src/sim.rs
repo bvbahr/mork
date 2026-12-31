@@ -16,7 +16,9 @@ use std::time::Duration;
 use std::time::Instant;
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::build::{Build, Denied, EditPlan, MAX_EDIT_VOXELS, judge, judge_strike_plant, plan_faceted};
+use mork_core::build::{
+    Build, Denied, EditPlan, MAX_EDIT_VOXELS, judge, judge_strike_plant, plan_faceted, stance_refuses,
+};
 use mork_core::content::{
     HerdSeed, HerdTable, HuntTable, KindSight, LightContent, LightShape, MAX_PLAYERS, MAX_PREDICTED_BUILDS,
     MORK_MAX_ACTOR_KINDS, MorkHabitus, MorkHabitusTable, ServerConfig, ServerWorldConfig,
@@ -3292,6 +3294,11 @@ impl Sim {
         tick: u64,
     ) -> BuildOutcome {
         let options = &shared.options;
+        // The stance first: one who lies is told that, whatever else would be said of the strike.
+        if stance_refuses(actor, build) {
+            shared.stats.build_denied(Denied::Stance);
+            return BuildOutcome::Denied { seq, reason: Denied::Stance };
+        }
         let Some(strike) = options.player_strike else {
             shared.stats.build_denied(Denied::Empty);
             return BuildOutcome::Denied { seq, reason: Denied::Empty };
