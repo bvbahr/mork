@@ -384,7 +384,12 @@ legs drawn up, inside the width one stands on, a pose and boxes of this slice's 
   decides. If it doesn't fit, this number goes down first.
 - *Meanwhile* whoever has just fallen is slumped, from the first tick, and whoever lay already keeps their form. *But if
   an edit puts something where that form lies,* they are slumped on that very tick, before it is told: the pieces' boxes
-  against the box of what changed, which reads no ground. So no form goes through a new wall.
+  against the 0.5 m cube of each changed voxel, which reads no ground. So no form goes through a new wall. An edit
+  changes the ground in its own cube alone, so there is no margin. The engine's lead read the code for this: the edits
+  are those of `Sim::edits.chunks` (`TickEdits`), not `reduced.notes`, which is empty again before mobs break things.
+  One that puts nothing there (`Mark::Nothing`) is left out. Only an overlap counts, not faces that touch. By a post or
+  a panel somebody is slumped without need now and then, until their turn. When that list was full (`TickEdits::keep`
+  says no) every lying body counts as touched.
 - *A search that is cut off* goes on at the heading where it stopped. A heading counts only on the tick on which it was
   asked, so none is taken by ground that has gone. An edit begins nothing anew. Who finds none, and had the ground
   changed meanwhile, goes to the end of the line once more. So edits without end hold up nobody but those beside them.
@@ -415,10 +420,11 @@ bytes hold the form. The reader keeps the two bytes and reads them last, after t
   to 0.75 m under them, and what is over them is told as 0, as is a place without ground. Both sides lower it from the
   uphill corner by the same sum, with the told yaw, pitch and roll (WALLS.md, section 1).
 - Slopes come from a table by these bits, never from a tangent worked out anew. Both sides share one list of examples.
-- The server rounds first, and draws, hits and keeps the rounded numbers. That moves a body up or down alone, so no leg
-  gets into a wall by it. How far is reckoned, not shown: at the feet 2.5 cm by the pivot, and by pitch and roll 1.2 and
-  1.7 on level ground, 2.9 and 3.8 on slopes near 50°. That is 5 to 9 cm if all meet, and lowering it from the uphill
-  corner adds to that. The step's test finds the true bound.
+- The server rounds first, and draws, hits and keeps the rounded numbers. That moves a body up or down, and with the
+  pitch its legs reach up to 0.9 cm more or less far. That stays inside the pieces, which are asked at their full length
+  on the level, so no leg gets into a wall by it. How far is reckoned, not shown: at the feet 2.5 cm by the pivot, and
+  by pitch and roll 1.2 and 1.7 on level ground, 2.9 and 3.8 on slopes near 50°. That is 5 to 9 cm if all meet, and
+  lowering it from the uphill corner adds to that. The step's test finds the true bound.
 - *The picture heads for the told form from its first tick.* While the clip of a fall runs, picture and hit differ, for
   everybody who falls and by no more than that clip.
 
@@ -735,9 +741,10 @@ person who would begin one runs instead. The stacks, and a taking is refused as 
   - somebody helped up and somebody wounded who gets up by choice, each first heard of midway: only the second can turn.
   - a wall gone, or put there, before a delayed shot, and the last in the line: drawn, told, kept and hit are one form.
     Shot at on each of a fall's first ticks: the hit goes by the form told on that tick.
-  - a search cut off after seven headings, then an edit that shuts the eighth and opens the first: laid at the first.
-    A block through the legs of a dead one while the line is long: slumped on that tick, drawn and hit so.
-    Edits on every tick beside more bodies than a tick can serve: whoever has none near is laid when their turn comes.
+  - a search cut off after seven headings, then an edit that shuts the eighth and opens the first: laid at the first. A
+    block through the legs of a dead one while the line is long: slumped on that tick, drawn and hit so. One laid flush
+    against them, or dug away: they keep their form. More edits than the tick's list holds: all who lie are asked. Edits
+    on every tick beside more bodies than a tick can serve: whoever has none near is laid when their turn comes.
   - 64 dead who come out as one player joins, and 50 who fall on that tick: all are laid, in the order of the line.
   - how far rounding moves the feet's lower edge, over all pitches, rolls and pivots at once: the number for this page.
   - every word of 16 bits is read or refused, and told again alike. The list of examples, on both sides, with halves,
