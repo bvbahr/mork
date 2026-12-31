@@ -27,6 +27,10 @@ Out: low gaps, the lower box that collides, and zombies that crawl (part two, DE
 crouch (only what must stay open for it); aiming while lying (harm); swimming; making clips.
 
 ## Context & constraints
+- The owner's answers of 2026-12-31 (sheet `vehicles/prone/prone.ask.json` on the shelf): low gaps are decided after playing
+  the first version, so part two waits for that; the body may glide in a still pose while we play among ourselves, and the
+  crawl is made before anybody else plays it; **no legs in walls: you can't lie down where a wall is too close behind, and
+  turning beside a wall is stopped as well**. DESIGN.md's "it keeps its whole length, at a wall too" gives way to the last one.
 - What collides stays the standing box, always. So there is no safe place, no room to ask for and nothing to save.
 - What is drawn is what is hit, at a wall too. One function in the core lays the body, for picture, hits, sight, light.
 - The shipped player gets `prone` in the last step alone, when all of that is there.
@@ -43,10 +47,11 @@ crouch (only what must stay open for it); aiming while lying (harm); swimming; m
   DESIGN.md ends with where they meet.
 
 ## Next
-Step 1 of PLAN.md, the stance, by a coder; then astra reviews its diff, the gate, the merge. Two reviews of the design are on the shelf in `vehicles/prone/`; what the second left open was re-scoped (no easing, ticks left on the wire) and checked by the lead. The owner's three questions are in `vehicles/prone/prone.ask.json` there; none holds up step 1.
+astra reviews step 1's diff, then the gate and the merge; nothing shipped can lie down by it. Beside it the planner works the owner's answer about walls into the design (`vehicles/prone/walls.md` on the shelf), for a step of its own before the body's. In step 3 also: the client plays its swing at a plant while lying, though the blow is denied.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Step 1, the stance, is built on task/prone (0baea6714, 2026-12-31): 3,284 tests of core, capi and server on both views, 330 of the harness, the client's 48,630 checks. Each new test was seen to fail on a planted break. Not reviewed yet, not merged.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
