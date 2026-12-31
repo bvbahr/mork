@@ -143,7 +143,8 @@ person, so it is over with a departure, even if they are back before it would la
   (`server/src/actors.rs#ActorHandle`), the mode 1, the ticks left of a change of stance 1, the yaw 2, the slope the
   body lay on 4, and the height of its pivot over the feet 2. 9 ticks of 512 slots are 147,456 bytes, 144 KiB. The last
   three are read only for one who lay or was on the way: that body is 1.8 m long, and where it was depends on them.
-  Slope and pivot are the eased ones, as the picture has them. A slot that had another actor then is no target.
+  Slope and pivot follow from place, yaw and ground alone, and are kept all the same: the ground may have been dug
+  since, and a shot then needs no sweeps. A slot that had another actor then is no target.
 - *Blocks and doors aren't put back.* A door that was shut meanwhile stops the shot, and one that was broken lets it
   through.
 - *Somebody who is hit* may have got behind a corner already, by 1.33 m at the most. They are told from where.
@@ -494,12 +495,14 @@ push in ticks 7, ticks until the next act 8. That is 27, and five are left for a
 and a tick rate that don't fit: 0.2 s of notice in 15 ticks holds up to 75 a second.
 
 **What fits.** A datagram has 1,150 bytes (`core/src/protocol.rs#MAX_DATAGRAM_BYTES`), and the headers are 66 and 12.
-With 70 the first part still holds 30 records and a later one 31, as today. Of 1,536 bytes a tick, two parts' headers
-and envelopes and the 17 records of every tick take 794, up from 790. The 742 left are 20 records of the floor's turn,
-as before, so *the floor doesn't fall*: 20 × 15 ticks are 300 slots for 256. The next bit costs a 37th byte: 19 a turn,
-and 29 in the first part, under the code's own bound of 30. Moments ("whole again in two hours") go on the control
-stream when they change. A shot's result is told to the shooter alone, as a build's outcome: nothing, ground, or a body.
-Others work out its line from yaw and pitch, only to be seen.
+With 70 the first part still holds 30 records and a later one 31, as today. *Then the first part is full to the last
+byte.* Slice/prone plans a byte more in the record of whoever is lying down or getting up. While there is one, the first
+part holds 29, so whoever fills it has to count bytes and not records. How is slice/prone's to settle. Of 1,536 bytes a
+tick, two parts' headers and envelopes and the 17 records of every tick take 794, up from 790. The 742 left are 20
+records of the floor's turn, as before, so *the floor doesn't fall*: 20 × 15 ticks are 300 slots for 256. The next bit
+costs a 37th byte: 19 a turn, and 29 in the first part, under the code's own bound of 30. Moments ("whole again in two
+hours") go on the control stream when they change. A shot's result is told to the shooter alone, as a build's outcome:
+nothing, ground, or a body. Others work out its line from yaw and pitch, only to be seen.
 
 **A seat without an actor.** Today the welcome names an actor, and every word of actors hangs on one. Four things on the
 control stream, which loses nothing and keeps its order, make the rest:
@@ -654,7 +657,9 @@ Each is one merge that builds and passes, with its own part of the save. The own
 - *The engine's lead* has read this page and agreed (2026-12-28) to the grip and the pace in the shared step, the 4
   bytes and the last idle bits, the rank of a reaching mob, planted mobs, mobs' bodies in slots and the 8 ticks back.
   Open: persons among the looks. They see the diffs of steps 2, 3 and 6 before a merge.
-- *The looks lead:* the poses, in the order reaching, holding, lying, hands up; a reaching clip of 0.6 s at least.
+- *The looks lead:* the poses, in the order reaching, holding, lying, hands up; a reaching clip of 0.6 s at least. A
+  lying pose for each kind that can be down or dead and has none, the zombie first. This slice brings its measures for
+  slice/prone's boxes, in step 1 for persons and in step 2 for mobs.
 - *Slice/away:* that time stands still in the row of somebody who is gone. Whichever comes first builds it.
 - *Slice/one-day:* a body that lies, a leg that ends where somebody is held. *Slice/use-and-ask:* pointing at one who
   lies. *Slice/prone:* the boxes and the lying body for whoever is down or dead, of any kind, and value 3 of the action.
