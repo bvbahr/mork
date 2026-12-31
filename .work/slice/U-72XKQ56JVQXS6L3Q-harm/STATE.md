@@ -55,7 +55,8 @@ the looks stay open until step 6 measures them, and they see the diffs of steps 
 - On 2026-12-30 the owner's last two answers were worked in: "Somebody who leaves" is one case instead of three, and the
   front of the actors' table with its joins that wait moved here from slice/away, into step 1. Both were
   reviewed that day: 13 points for the two slices, one fix round, one check. The check left six small ones, and the
-  engine's lead one more, that ground and slot are waited for side by side. Nobody has checked those seven.
+  engine's lead one more, that ground and slot are waited for side by side. Nobody has checked those
+  seven, nor what lying by choice brought on 2026-12-31 (slice/prone).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
