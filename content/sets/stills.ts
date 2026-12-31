@@ -85,7 +85,7 @@ export const redRoof: Place = {
   name: 'red-roof',
   feet_m: [3431.5, -1, 1431],
   target_m: [3431.75, 3.6, 1439.25],
-  changes: { 'blocks.json': { 'mork.building-blocks:slate_slant': { colour: [178, 54, 38] } } },
+  changes: { 'buildings.json': { trim_colours: { slate: [168, 44, 32] } } },
 };
 
 // A friend's light from 11 m behind, the camera 1.5 m from the wall: the loft house of yard.ts's village, from its back.

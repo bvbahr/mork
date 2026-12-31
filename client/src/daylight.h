@@ -51,6 +51,8 @@ typedef struct DaylightLook {
     /* The study's shade alone, or its haze alone, with all else as `state` has it: only with the part it is of. */
     bool study_shade;
     bool study_haze;
+    /* The haze without its air: only the fog in the last stretch of the view, which ends in the sky as the haze does. */
+    bool clear_air;
     /* In a check run, the shade and the direction it is of in place of the light and the surface (`SHADE_PROOF`). */
     bool proof;
     /* Faults a proof must find: every shade a tenth too dark, half the sun, the sun where no sky light is, and the light

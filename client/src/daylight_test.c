@@ -187,6 +187,7 @@ static void word_checks(void)
           "and so does its haze");
     check(!daylight_parse(&look, "study-shade"), "the study's shade is refused without the shade");
     check(!daylight_parse(&look, "sky,study-haze"), "the study's haze is refused without the haze");
+    check(!daylight_parse(&look, "sky,clear-air"), "clear air is refused without the haze whose fog it keeps");
     check(!daylight_parse(&look, "half-sun"), "a fault in the shade is refused without the shade");
     check(!daylight_parse(&look, "figures"), "the shade of figures is refused without the shade");
     check(daylight_parse(&look, "figures,shade") && strstr(daylight_defines(&look), "#define SHADE_FIGURES\n") != nullptr,

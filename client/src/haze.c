@@ -28,7 +28,7 @@ void haze_put(SkyUniforms *sky, const DaylightLook *look, const DomeUniforms *do
     memcpy(sky->dome, dome, sizeof sky->dome);
     Air air = AIRS[daylight_haze_state(look)];
     sky->air[0] = air.from;
-    sky->air[1] = 1.0f / air.thickness;
+    sky->air[1] = look->clear_air ? 0.0f : 1.0f / air.thickness;
     sky->air[2] = air.power;
     sky->hazed = true;
 }

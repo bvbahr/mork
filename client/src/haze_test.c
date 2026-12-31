@@ -51,6 +51,10 @@ void haze_checks(void)
     check(alone.air[0] == whole.air[0] && alone.air[1] == whole.air[1] && alone.air[2] == whole.air[2]
               && haze_fog_start(&only, 128, 80.0f) == 80.0f,
           "the study's haze alone is as thick as in the study's light, and leaves the fog where the view has it");
+    const DaylightLook clear = { .haze = true, .clear_air = true };
+    haze_put(&alone, &clear, &dome);
+    check(alone.air[1] == 0.0f && haze_fog_start(&clear, 128, 80.0f) == 96.0f,
+          "clear air takes nothing before the fog, which begins where it does under the haze");
     check(sky.dome[0] == dome.low[0] && sky.dome[3] == dome.low[3] && sky.dome[4] == dome.upper[0]
               && sky.dome[11] == dome.glow[3],
           "the haze takes the dome's own colours");

@@ -234,6 +234,7 @@ bool daylight_parse(DaylightLook *out, const char *words)
         { "no-darker", &out->no_darker },
         { "study-shade", &out->study_shade },
         { "study-haze", &out->study_haze },
+        { "clear-air", &out->clear_air },
         { "proof", &out->proof },
         { "low-shade", &out->low_shade },
         { "half-sun", &out->half_sun },
@@ -287,8 +288,8 @@ bool daylight_parse(DaylightLook *out, const char *words)
         fprintf(stderr, "MORK_LIGHT asks for 'study-shade' without 'shade'\n");
         return false;
     }
-    if (out->study_haze && !out->haze) {
-        fprintf(stderr, "MORK_LIGHT asks for 'study-haze' without 'haze'\n");
+    if ((out->study_haze || out->clear_air) && !out->haze) {
+        fprintf(stderr, "MORK_LIGHT asks for '%s' without 'haze'\n", out->study_haze ? "study-haze" : "clear-air");
         return false;
     }
     if (out->no_darker && !out->tone) {
