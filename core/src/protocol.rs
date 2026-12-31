@@ -67,10 +67,12 @@ use bytes::BufMut;
 use crate::actors::position::MorkPosition;
 use crate::announcement::MorkAnnouncement;
 use crate::build::{Build, BuildKind, Denied, Look};
-use crate::content::{MAX_SERVER_ACTORS, MAX_SHARED_CONTENT_BYTES, MAX_STALE_AFTER_TICKS, MAX_TICK_HZ};
+use crate::content::{
+    MAX_CHANGE_TICKS, MAX_SERVER_ACTORS, MAX_SHARED_CONTENT_BYTES, MAX_STALE_AFTER_TICKS, MAX_TICK_HZ,
+};
 use crate::identity::{MORK_BUILD_ID_BYTES, MorkContentIdentity};
 use crate::movement::{
-    Action, ActorState, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, pitch_is_valid,
+    Action, ActorState, MAX_PITCH, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, pitch_is_valid,
 };
 use crate::told;
 use crate::world::block::{Facing, MORK_SHAPE_LADDER_LAST};
@@ -247,18 +249,21 @@ const _: () =
 /// otherwise than the server's did.
 const EXACT_BODY_BYTES: usize = 3 * 4 + 3 * 4;
 
-/// An input's keys, one byte: the jump, the descend and the grabbing, then the action in two bits.
+/// An input's keys, one byte: the jump, the descend and the grabbing, then the action in three bits.
 const KEYS_BYTES: usize = 1;
 const KEYS_JUMP_BIT: u8 = 1;
 const KEYS_DESCEND_BIT: u8 = 1 << 1;
 const KEYS_GRABBING_BIT: u8 = 1 << 2;
 const KEYS_ACTION_SHIFT: u32 = 3;
-const KEYS_ACTION_MASK: u8 = 0b11;
+const KEYS_ACTION_MASK: u8 = 0b111;
 const KEYS_NAMED: u8 = KEYS_JUMP_BIT | KEYS_DESCEND_BIT | KEYS_GRABBING_BIT | KEYS_ACTION_MASK << KEYS_ACTION_SHIFT;
-/// What the action's two bits say; the fourth value is none the wire names.
+/// What the action's three bits say; 3 is kept for a push off whatever holds the body, and no other value past
+/// `ACTION_GET_UP` is named either.
 const ACTION_NONE: u8 = 0;
 const ACTION_GRAB: u8 = 1;
 const ACTION_LET_GO: u8 = 2;
+const ACTION_LIE_DOWN: u8 = 4;
+const ACTION_GET_UP: u8 = 5;
 
 /// One actor in an `Actors`: its id, kind and flags, its chunk, its offset and velocity in
 /// fixed point, its facing and its pitch, its last deed's kind (with its chase bit) and age, and the item it wields.
@@ -1082,6 +1087,20 @@ impl<'a> Reader<'a> {
         self.i16().filter(|&pitch| pitch_is_valid(pitch))
     }
 
+    /// An actor's pitch and the ticks left of its change of stance, as its `mode` says the two bytes hold them
+    /// (`pitch_word`): a change with no ticks left is malformed, and so is a short pitch past a quarter turn.
+    fn pitch_and_changing(&mut self, mode: MorkMovementMode) -> Option<(i16, u8)> {
+        if !mode.changes() {
+            return Some((self.pitch()?, 0));
+        }
+        let word = self.u16()?;
+        let ticks = u8::try_from(word >> SHORT_PITCH_BITS).expect("seven bits");
+        // The short pitch's sign bit carried up to the `i16`'s.
+        let unused = u16::BITS - SHORT_PITCH_BITS;
+        let short = (word << unused).cast_signed() >> unused;
+        (ticks != 0 && i32::from(short) >= -SHORT_PITCH_STEPS).then(|| (of_short_pitch(short), ticks))
+    }
+
     /// An input's mode, `None` within when it chooses none; a mode the wire does not name is malformed.
     // The outer `None` is the reader's malformed, as every read's is.
     #[allow(clippy::option_option)]
@@ -1165,14 +1184,16 @@ impl<'a> Reader<'a> {
         Some((byte & CLIMB_PENDING_BIT != 0, ladder))
     }
 
-    /// An input's keys and its action: what its bits that are not named hold is zero, and the action's fourth value
-    /// is none the wire names.
+    /// An input's keys and its action: what its bits that are not named hold is zero, and so is no action value the
+    /// wire names.
     fn keys(&mut self) -> Option<(bool, bool, bool, Action)> {
         let byte = self.u8()?;
         let action = match (byte >> KEYS_ACTION_SHIFT) & KEYS_ACTION_MASK {
             ACTION_NONE => Action::None,
             ACTION_GRAB => Action::Grab,
             ACTION_LET_GO => Action::LetGo,
+            ACTION_LIE_DOWN => Action::LieDown,
+            ACTION_GET_UP => Action::GetUp,
             _ => return None,
         };
         (byte & !KEYS_NAMED == 0).then_some((
@@ -1250,12 +1271,13 @@ impl<'a> Reader<'a> {
         for value in &mut velocity {
             *value = velocity_of_steps(self.i16()?);
         }
-        let (yaw, pitch, (last_deed, chasing), wielded) = (self.u16()?, self.pitch()?, self.last_deed()?, self.u8()?);
+        let mode = MorkMovementMode::of(((flags & MODE_MASK) >> MODE_SHIFT).into())?;
+        let (yaw, (pitch, changing)) = (self.u16()?, self.pitch_and_changing(mode)?);
+        let ((last_deed, chasing), wielded) = (self.last_deed()?, self.u8()?);
         let position = MorkPosition { chunk, offset };
         let grounded = flags & GROUNDED_FLAG != 0;
-        let mode = MorkMovementMode::of(((flags & MODE_MASK) >> MODE_SHIFT).into())?;
         let incarnation = flags >> INCARNATION_SHIFT;
-        let state = ActorState { position, velocity, grounded, yaw, pitch, mode, ..ActorState::default() };
+        let state = ActorState { position, velocity, grounded, yaw, pitch, mode, changing, ..ActorState::default() };
         Some(ActorWire { id, incarnation, kind, state, last_deed, chasing, wielded })
     }
 
@@ -1429,6 +1451,8 @@ fn keys_byte(input: &MoveInput) -> u8 {
         Action::None => ACTION_NONE,
         Action::Grab => ACTION_GRAB,
         Action::LetGo => ACTION_LET_GO,
+        Action::LieDown => ACTION_LIE_DOWN,
+        Action::GetUp => ACTION_GET_UP,
     };
     (u8::from(input.jump) * KEYS_JUMP_BIT)
         | (u8::from(input.descend) * KEYS_DESCEND_BIT)
@@ -1524,12 +1548,51 @@ pub fn column_answer_in(bytes: &[u8]) -> Option<ColumnAnswer<'_>> {
 /// bits (D-WVI7RZ4E2DOVIKAN); a mode value the bits hold that no mode has is malformed.
 const GROUNDED_FLAG: u8 = 1;
 const MODE_SHIFT: u32 = 1;
-const MODE_BITS: u32 = 2;
+const MODE_BITS: u32 = 3;
 const MODE_MASK: u8 = ((1 << MODE_BITS) - 1) << MODE_SHIFT;
 const _: () = assert!(MOVEMENT_MODES <= 1 << MODE_BITS, "every mode fits an actor's mode bits");
 const INCARNATION_SHIFT: u32 = MODE_SHIFT + MODE_BITS;
 /// How many incarnations of an id the wire tells apart.
 pub const INCARNATIONS: u8 = 1 << (8 - INCARNATION_SHIFT);
+
+/// In a change of stance alone (`MorkMovementMode::changes`), the two bytes of an actor's pitch hold the ticks left
+/// of it above a short pitch, so that a record stays as long as it was. The short pitch counts
+/// `SHORT_PITCH_STEPS` either way for a quarter turn, in two's complement.
+const SHORT_PITCH_BITS: u32 = 9;
+const SHORT_PITCH_STEPS: i32 = (1 << (SHORT_PITCH_BITS - 1)) - 1;
+const SHORT_PITCH_MASK: u16 = (1 << SHORT_PITCH_BITS) - 1;
+const _: () = assert!(MAX_CHANGE_TICKS < 1 << (u16::BITS - SHORT_PITCH_BITS), "a change's ticks fit above the pitch");
+
+/// `value * to / from`, to the nearest.
+fn rescaled(value: i16, from: i32, to: i32) -> i16 {
+    let value = i32::from(value);
+    let rounded = (value.abs() * to + from / 2) / from;
+    i16::try_from(rounded * value.signum()).expect("a pitch, long or short, fits i16")
+}
+
+fn to_short_pitch(pitch: i16) -> i16 {
+    rescaled(pitch, i32::from(MAX_PITCH), SHORT_PITCH_STEPS)
+}
+
+fn of_short_pitch(short: i16) -> i16 {
+    rescaled(short, SHORT_PITCH_STEPS, i32::from(MAX_PITCH))
+}
+
+/// `pitch` as an `Actors` record tells it in a change of stance, on a coarser grid. A client that holds what it
+/// shows against what it was told in one compares it on this.
+pub fn on_short_pitch(pitch: i16) -> i16 {
+    of_short_pitch(to_short_pitch(pitch))
+}
+
+/// An actor's pitch bytes: the pitch, or in a change of stance the ticks left and the short pitch.
+fn pitch_word(state: &ActorState) -> u16 {
+    if !state.mode.changes() {
+        return state.pitch.cast_unsigned();
+    }
+    // A change that has nothing left has ended, so the step leaves none; one that did would be told as its last tick.
+    let ticks = u16::from(state.changing).clamp(1, u16::try_from(MAX_CHANGE_TICKS).expect("127"));
+    ticks << SHORT_PITCH_BITS | to_short_pitch(state.pitch).cast_unsigned() & SHORT_PITCH_MASK
+}
 
 /// An offset in steps, rounded to the nearest and held to what the field can say.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped to the field first
@@ -1579,7 +1642,7 @@ fn put_actor(out: &mut impl BufMut, actor: &ActorWire) {
         out.put_i16_le(to_steps_i16(velocity));
     }
     out.put_u16_le(actor.state.yaw);
-    out.put_i16_le(actor.state.pitch);
+    out.put_u16_le(pitch_word(&actor.state));
     let (kind, age) = actor.last_deed.map_or((NO_BUILD, 0), |last| (deed_tag(last.deed), last.age));
     out.put_u8(kind | if actor.chasing { CHASE_FLAG } else { 0 });
     out.put_u16_le(age);
@@ -1725,7 +1788,8 @@ const OUTCOME_DENIED_FLOATING: u8 = 11;
 const OUTCOME_DENIED_UNSEEN: u8 = 12;
 const OUTCOME_STRUCK: u8 = 13;
 const OUTCOME_FELLED: u8 = 14;
-const _: () = assert!(OUTCOME_FELLED <= OUTCOME_CODE_MASK, "the highest code leaves the count's bits free");
+const OUTCOME_DENIED_STANCE: u8 = 15;
+const _: () = assert!(OUTCOME_DENIED_STANCE <= OUTCOME_CODE_MASK, "the highest code leaves the count's bits free");
 
 const fn denied_code(reason: Denied) -> u8 {
     match reason {
@@ -1737,6 +1801,7 @@ const fn denied_code(reason: Denied) -> u8 {
         Denied::Occupied => OUTCOME_DENIED_OCCUPIED,
         Denied::Floating => OUTCOME_DENIED_FLOATING,
         Denied::Unseen => OUTCOME_DENIED_UNSEEN,
+        Denied::Stance => OUTCOME_DENIED_STANCE,
     }
 }
 
@@ -1750,6 +1815,7 @@ const fn denied_of_code(code: u8) -> Option<Denied> {
         OUTCOME_DENIED_OCCUPIED => Some(Denied::Occupied),
         OUTCOME_DENIED_FLOATING => Some(Denied::Floating),
         OUTCOME_DENIED_UNSEEN => Some(Denied::Unseen),
+        OUTCOME_DENIED_STANCE => Some(Denied::Stance),
         _ => None,
     }
 }
@@ -2281,6 +2347,9 @@ mod tests {
                     MorkModeAdmission::Admitted,
                     MorkModeAdmission::KindCannot,
                     MorkModeAdmission::NotGranted,
+                    MorkModeAdmission::ByMovement,
+                    MorkModeAdmission::ByMovement,
+                    MorkModeAdmission::ByMovement,
                     MorkModeAdmission::ByMovement,
                 ],
             },
@@ -2985,9 +3054,9 @@ mod tests {
         assert!(builds_in(&too_many).is_none());
         assert_eq!(Message::decode(&too_many), None);
 
-        // Every unknown outcome code (0 and 15..=63) is refused, and so is a byte that tells of other chunks (64 and up)
+        // Every unknown outcome code (0 and 16..=63) is refused, and so is a byte that tells of other chunks (64 and up)
         // where none follow.
-        let valid_codes = OUTCOME_LANDED..=OUTCOME_FELLED;
+        let valid_codes = OUTCOME_LANDED..=OUTCOME_DENIED_STANCE;
         for byte in 0..=u8::MAX {
             let value = u32::from(matches!(
                 byte,
@@ -3254,18 +3323,22 @@ mod tests {
             (1 << 3, key(false, false, false, Action::Grab)),
             (2 << 3, key(false, false, false, Action::LetGo)),
             (7 | 2 << 3, key(true, true, true, Action::LetGo)),
+            (4 << 3, key(false, false, false, Action::LieDown)),
+            (5 << 3, key(false, false, false, Action::GetUp)),
         ] {
             assert_eq!(keyed(&input, byte), Some(want), "keys byte {byte:#010b}");
         }
         for byte in 0..=u8::MAX {
-            let named = byte & !KEYS_NAMED == 0 && (byte >> KEYS_ACTION_SHIFT) & KEYS_ACTION_MASK != 3;
+            // Action 3 is kept for a push-off, 6 and 7 are free.
+            let action = (byte >> KEYS_ACTION_SHIFT) & KEYS_ACTION_MASK;
+            let named = byte & !KEYS_NAMED == 0 && matches!(action, 0 | 1 | 2 | 4 | 5);
             assert_eq!(keyed(&input, byte).is_some(), named, "keys byte {byte:#010b}");
         }
     }
 
     #[test]
     fn an_input_s_keys_survive_the_wire_each_way_and_a_build_that_is_not_one_is_refused() {
-        for action in [Action::None, Action::Grab, Action::LetGo] {
+        for action in [Action::None, Action::Grab, Action::LetGo, Action::LieDown, Action::GetUp] {
             for (jump, descend, grabbing) in
                 [(false, false, false), (true, false, true), (false, true, false), (true, true, true)]
             {
@@ -3314,14 +3387,17 @@ mod tests {
                 Some(Some(MorkMovementMode::Walk)),
                 Some(Some(MorkMovementMode::Fly)),
                 Some(Some(MorkMovementMode::FlyThrough)),
-                Some(Some(MorkMovementMode::Climb))
+                Some(Some(MorkMovementMode::Climb)),
+                Some(Some(MorkMovementMode::LyingDown)),
+                Some(Some(MorkMovementMode::Prone)),
+                Some(Some(MorkMovementMode::GettingUp))
             ]
         );
         assert!(past.iter().all(Option::is_none), "every byte past the last mode is refused");
     }
 
-    /// An actor's mode shares its flags byte with its grounding and incarnation, each told apart. The mode's two
-    /// bits are all named, so no value of them is malformed (`MOVEMENT_MODES`'s assertion holds that).
+    /// An actor's mode shares its flags byte with its grounding and incarnation, each told apart. The one value of
+    /// its three bits that names no mode is refused.
     #[test]
     fn an_actor_s_mode_is_told_beside_its_grounding_and_incarnation() {
         for mode in MorkMovementMode::all() {
@@ -3335,6 +3411,16 @@ mod tests {
                 assert_eq!((heard.state.mode, heard.state.grounded, heard.incarnation), (mode, grounded, incarnation));
             }
         }
+        // Where the flags are: the one byte that an actor in the air is told apart by.
+        let told = |grounded| {
+            let mut one = actor(0);
+            one.state.grounded = grounded;
+            actors_of(ActorsHeader::default(), vec![one]).encode()
+        };
+        let mut bytes = told(false);
+        let at = bytes.iter().zip(told(true)).position(|(&air, ground)| air != ground).expect("the flags");
+        bytes[at] |= MODE_MASK;
+        assert_eq!(Message::decode(&bytes), None, "mode 7 is no mode");
     }
 
     /// The admissions are `MorkModeAdmission`'s (core/src/movement.rs), named here by value: it judges
@@ -3735,7 +3821,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 12_584_113_673_957_552_777, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 4_976_624_367_905_935_102, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     #[test]
