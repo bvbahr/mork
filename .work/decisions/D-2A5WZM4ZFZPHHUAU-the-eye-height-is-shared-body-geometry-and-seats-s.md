@@ -13,6 +13,7 @@ refs:
   - core/src/world/store.rs#ChunkStore::topmost_below_seeded
   - core/src/world/store.rs#ChunkStore::seed_top
   - server/src/actors.rs#search_columns
+  - server/src/actors.rs#stand_in_rows
   - server/src/sim.rs#Sim::admit
   - server/src/gate.rs#Full::Walled
 ---
@@ -31,5 +32,5 @@ The eye height is body geometry: the server measures dig and place reach from th
 ## Consequences
 - Changing the eye height changes the full digest, so server and client must agree on it.
 - Since task/spawn-standing (2026-12-10) a new player stands on the highest solid ground over the columns its box covers, buildings and edits included, with headroom for its box, found at the join: it never lands in solid ground nor falls to its first footing. A spawn column is a function of the seat unless the seat's column is walled to the world's top: then the nearest column with room within the seat's search; a seat with none stays vacant and the join takes the next vacant seat with room, or is declined when no vacant seat has any (told as ServerFull), at most capacity.players searches (task/spawn-next-column). Which surface to stand on stays the highest (owner, spawn-fetch: keep-highest, revisit in a real world).
-- A walled seat costs a search per vacant seat tried, about 1.5 ms each in a loaded debug build; its bound under the tick budget is B-YIFTV4QNLUXLC2ON's.
+- A walled seat costs a search per vacant seat tried. On the old ground that is about 1.5 ms each in a loaded debug build, and its bound under the tick budget is B-YIFTV4QNLUXLC2ON's. On facets `stand_in_rows` searches, rows as well as columns, and asks the voxels first: all eight seats walled took 2.47 ms on deb19.
 - The eye height is no longer free tuning for a kind drawn as a doll: it must lie within 1 cm of the doll's standing eye, or the kind fails at load (2026-12-08, slice/avatar).

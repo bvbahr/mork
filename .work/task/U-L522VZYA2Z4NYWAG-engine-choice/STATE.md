@@ -31,8 +31,8 @@ Out:
 - The first plan had a ground of our own inside the engine's collision code. Its review and the check after it turned that down
   (`briefs/engine-choice-verify-astra.md` on the shelf), so the ground is now the drawn surface as Rapier's own triangle meshes.
 - What the earlier spike measured is in the milestone's Evidence.
-- The founding decision names Rapier with 64-bit numbers (D-EXHBTKQYWWCHTYMC). The owner allows 32-bit ones only if they do no worse in any of the crashes, meetings and restarts, and Jolt only if Rapier misses a limit (2026-12-30; all six answers are in the milestone's STATE.md).
-- Rapier allocates in every step: allowed only as a named and measured exception (D-PSG42SGCEEZ762OS, D-NQZOY45L24TQMRQ7).
+- The founding decision named Rapier with 64-bit numbers until the owner chose Jolt (D-SELCD3GEJU4FD2IF, 2026-12-31). For that choice the owner allowed 32-bit ones only if they do no worse in any of the crashes, meetings and restarts, and Jolt only if Rapier missed a limit (2026-12-30; all six answers are in the milestone's STATE.md).
+- An engine that allocates while it steps is allowed only as a named and measured exception (D-PSG42SGCEEZ762OS, D-NQZOY45L24TQMRQ7).
 
 
 ## Next

@@ -28,12 +28,12 @@ Out:
 
 ## Context & constraints
 - Main stays playable at each step, and each step is a merge of its own: sets first, removal last.
-- The removal came after step 2 of task/roof-shape (U-S22RWLGRTF6KGFMH; far chunks drawn from the near mesh's faces), as both change `core/src/world/mesh`; that step is on main (1abc2a63a). The looks' lead sees the design before any code.
+- The removal comes after step 2 of task/roof-shape (U-S22RWLGRTF6KGFMH; far chunks drawn from the near mesh's faces), as both change `core/src/world/mesh`; that step is on main (1abc2a63a). The looks' lead sees the design before any code.
 - Saved worlds of the base set start anew, as they do with every change of the generator.
 - The figures of the load scenario are not comparable across the change, so a first run on it becomes the new one to compare with.
 
 ## Next
-Merge 2b: the load scenario on `new-ground`, as section 6 of the design (`new-ground/base-on-facets.md` on the shelf) lists it, with `desk.spawns` judged and a failing desk spawn on the same tick as a return into walls, the whole tick within its 8 ms. It also shows what merge 2a's list saves: the burst's answers on the new ground, and the cost of the walk before and after on the reference machine. The builders ask by `stands_in_faceted` there, as the server does (astra on 2a). `server/tests/support/world.rs` is changed by task/shorter-scenario too: one after the other. Then pictures, demos and windows; the base set; the removal. Before merge 4 the owner is asked three things on a sheet: a new game's start hour, where a new player stands, and that worlds saved on the old ground can't be opened.
+Merge 2b: the load scenario on `new-ground`, as section 6 of the design (`new-ground/base-on-facets.md` on the shelf) lists it, with `desk.spawns` judged and a failing desk spawn on the same tick as a return into walls, the whole tick within its 8 ms. It also shows what merge 2a's list saves: the burst's answers on the new ground, and the cost of the walk before and after on the reference machine. The builders ask by `stands_in_faceted` there, as the server does (astra on 2a). `server/tests/support/world.rs` is changed by task/shorter-scenario too: one after the other. Then pictures, demos and windows; the base set; the removal. Before merge 4 the owner is asked four things on a sheet: a new game's start hour, where a new player stands, that worlds saved on the old ground can't be opened, and where a returning player stands whose own column has no clear place: in a column near by, as the new ground does, or at the saved place, as D-O6BDOCIVQ4Z5N5CU has it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

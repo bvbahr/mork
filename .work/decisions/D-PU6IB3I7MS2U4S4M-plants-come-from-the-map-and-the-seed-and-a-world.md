@@ -21,7 +21,7 @@ The new map's trees, bushes and rocks stop bodies, hide people and can be felled
 - A standing plant can be damaged too. The server tells clients the stage and the side of the blows (`Cracks`, and `Struck` to whoever struck), and saves neither (D-W534LTJ5CJ2BDDWG).
 
 ## Why
-A wood costs nothing to save or send until somebody fells a part of it. Both ends must then agree on every plant, which the pinned digests of the map hold across platforms. Turned down: storing plants as blocks, which would make square trunks and a store that grows with the land seen.
+Where plants stand is never saved or sent, and a wood adds nothing to a save until somebody fells a part of it. What is sent of a standing one is its damage, while somebody strikes it. Both ends must then agree on every plant, which the pinned digests of the map hold across platforms. Turned down: storing plants as blocks, which would make square trunks and a store that grows with the land seen.
 
 ## Consequences
 - A change of the rule that places plants makes other woods, so it needs a new `WORLDGEN_VERSION`, and worlds start anew.

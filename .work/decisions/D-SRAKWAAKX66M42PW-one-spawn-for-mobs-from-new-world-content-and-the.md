@@ -33,7 +33,7 @@ The desk's requests keep the desk's queue and budget, return typed errors, and r
 ## Why
 One way in means that no caller can forget the room, a slot still held back, or what a mob carries besides its body. One way out does the same for what must be let go, and for a horde whose last member is gone. One search for all would be wrong: a horde comes out where no ground is held, which the content's search reads.
 
-A keyed map is what D-KXNRJ3JUHPPXMNEZ asks of entries a patch can target, and sorted keys are a deterministic order. Matching the full generation of the handle keeps a stale handle from removing the slot's new occupant; the wire's five-bit incarnation is only a projection of it and is not this guard (D-WVI7RZ4E2DOVIKAN). And refusing players means the desk can never unseat one. The room bound means a mob never takes the place a joining player needs.
+A keyed map is what D-KXNRJ3JUHPPXMNEZ asks of entries a patch can target, and sorted keys are a deterministic order. Matching the full generation of the handle keeps a stale handle from removing the slot's new occupant; the wire's short incarnation is only a projection of it and is not this guard (D-WVI7RZ4E2DOVIKAN). And refusing players means the desk can never unseat one. The room bound means a mob never takes the place a joining player needs.
 
 ## Consequences
 A game spawn rule (B-P4QVZO3FSG7XQSKZ) and any further spawner go through the same way in and the same room, and bring a search of their own only where none of these fits. Any kind but the player's can be spawned, one that only wanders too: the spawn, the restore of a save and the server's start ask one rule, `ServerOptions::mob_habitus`.

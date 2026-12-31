@@ -25,7 +25,7 @@ A replay starts from the server's post-step state of the own actor and steps the
 
 ## Why
 - A stalled server keeps one pose through many ticks, so the age of the last acknowledgement does not tell how often the pilot held or went quiet, and a held jump cannot be read back from velocity.
-- The actor's incarnation tells a new actor in an old slot, not the same actor moved; it has five bits (D-WVI7RZ4E2DOVIKAN) and changes on no relocation.
+- The actor's incarnation tells a new actor in an old slot, not the same actor moved; it has a few bits (D-WVI7RZ4E2DOVIKAN) and changes on no relocation.
 - A distance threshold misses a turn in place and takes a loss or a ledge for a teleport.
 - The eight bytes this costs ride part zero's header alone, once a tick, where per actor they would cost every part's capacity and the told budget.
 

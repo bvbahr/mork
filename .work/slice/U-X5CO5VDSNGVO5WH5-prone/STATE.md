@@ -38,7 +38,7 @@ crouch (only what must stay open for it); aiming while lying (harm); swimming; m
   built that only the old one needs.
 - The step is shared and replayed: the stance is entered by the step, never by a mode asked for (as climbing is).
 - No byte free on the wire (L-ZAUYVHHOCIK5VDFF): mode and action take bits, and the ticks left of a change take seven of
-  the pitch's in the two changing modes. The mode's third bit revises D-WVI7RZ4E2DOVIKAN.
+  the pitch's in the two changing modes. D-WVI7RZ4E2DOVIKAN has both.
 - The body along the ground is a function of the state and the ground, with no memory and no easing.
 - Having a lying body (`lying`) is apart from lying down by choice (`prone`): harm lays the down and the dead.
 - The worst siege stands at 7.5 to 7.8 of 8 ms on the reference machine: nothing may be added for each hunter.

@@ -85,7 +85,7 @@ E_t ticks. E_t is derived from the trace: (L + 1) × the maximum age + the delay
 - **Lifetime.** The watermark outlives removal. It lives in a static array of the session block, sized by the announced actor capacity, and resets only with the session.
 - **Ticks** are the header's u64 and do not wrap.
 
-**Identity: a reuse bound on the server.** Incarnations are five bits and wrap (`server/src/actors.rs#ActorTable::spawn`), and the record has no byte to widen them. So identity is protected by time, not by width:
+**Identity: a reuse bound on the server.** Incarnations are four bits (D-WVI7RZ4E2DOVIKAN) and wrap (`server/src/actors.rs#ActorTable::spawn`), and the record has no byte to widen them. So identity is protected by time, not by width:
 - A despawned slot is held back from reuse for more than E_t ticks. The table is sized with headroom for the slots held back, and the footprint is stated at freeze.
 - Any word of a new occupant is therefore sent more than E_t after the old occupant's last word.
 - **The receiver retires on arrival.** The client may have heard nothing since the old occupant, so its clock has not advanced. Before it compares incarnations or refreshes any state, it checks the incoming word's tick against the held actor's last heard tick. If the word's tick exceeds that last tick plus E_t, the held actor and its light are retired first, and the watermark is raised to its horizon. The word is then applied as a new actor. The boundary stays inclusive: a word at exactly the last tick plus E_t refreshes the held actor. With the server's hold, the new occupant is always taken as a new actor, however many replacements the client missed and however long it heard nothing.

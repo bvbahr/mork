@@ -9,6 +9,6 @@ The owner (sheet drive-calls/2026-12-15-horde-and-backlog.ask.json, horde-7): zo
 
 ## Notes
 - Mechanism: a body ability selected in content (D-ZCXI4AUT53R6AEKI), the movement mode it needs, and vault edges per body class in horde's walkability graph.
-- The mode's two wire bits are full since climbing took the last value (D-WVI7RZ4E2DOVIKAN), so a vault is either a kind of climb or needs a bit found elsewhere.
+- One value of the mode's three wire bits is left since lying down took three (D-WVI7RZ4E2DOVIKAN): a vault can have it, or be a kind of climb.
 - Horde builds no wall-climbing test kind (owner, 2026-12-16, drive-calls/2026-12-16-followups, horde-ladder-slice = drop-test), so proving a wall climber is this item's, with the first kind that vaults.
 - Which kinds vault, and how high, is the owner's content call before a unit opens.

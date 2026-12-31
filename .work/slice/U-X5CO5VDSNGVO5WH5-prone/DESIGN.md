@@ -62,7 +62,7 @@ neither until let go.
 through `Aim::of`. The reach stays the standing one: with 0.8 m/s in it, `Reach::hold` would clamp a runner at once. So
 whoever runs into it slows down, and is heard until under 2 m/s, some 0.3 s. That is meant.
 
-**On the wire** (revises D-WVI7RZ4E2DOVIKAN, which names the incarnation as what can give a bit; four are enough):
+**On the wire** (D-WVI7RZ4E2DOVIKAN has it since):
 
 | Where | Now | Then |
 |---|---|---|

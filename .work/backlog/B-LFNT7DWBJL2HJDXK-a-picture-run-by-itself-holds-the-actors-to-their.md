@@ -12,4 +12,4 @@ A picture run started by itself says what the actors and uploads took of the gra
 - `frame_gates.rs` and `scripts/scenarios.sh` say what each of the two checks, and the reason that is gone is not named
 
 ## Notes
-- With the same change, two comments that are out of date: the place of the spawn at the top of `content/sets/new-ground.ts` is not the one `NEW_GROUND_SPAWN_VOXELS` gives at half a metre a voxel, (-352.5, 165.5) m; and the parser of the actor slots in `tools/harness/src/report.rs` stays with B-SXHALN4DDARU5RS5.
+- The parser of the actor slots in `tools/harness/src/report.rs` stays with B-SXHALN4DDARU5RS5.
