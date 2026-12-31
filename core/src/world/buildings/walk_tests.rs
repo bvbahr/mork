@@ -47,6 +47,7 @@ fn world_metres(pos: &MorkPosition) -> [f64; 3] {
 
 fn state_at(metres: [f64; 3], yaw: u16) -> ActorState {
     ActorState {
+        changing: 0,
         position: MorkPosition::at_metres(metres).expect("valid metres"),
         velocity: [0.0; 3],
         grounded: true,

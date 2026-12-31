@@ -12,7 +12,7 @@ use super::walls::{Line, Walls, across};
 use super::{Aabb, Axis, BodyBox, Cells, Face, Ground, Limit, METRE, REPLAY_SWEEPS, Sweep, VOXEL};
 use crate::actors::position::MorkPosition;
 use crate::content::MorkHabitus;
-use crate::movement::{ActorState, Ladders, MorkMovementMode, MoveInput, walking};
+use crate::movement::{ActorState, Ladders, MorkMovementMode, MoveInput, prone, tick_hz_of, walking};
 use crate::world::ChunkPos;
 use crate::world::coords::EDGE;
 use crate::world::plants::PlantId;
@@ -1910,7 +1910,8 @@ fn step_actor_gathering(
 ) -> StepResult {
     debug_assert_eq!(cells.limit, reach.limit);
     cells.sweeps.set(0);
-    let entered = climb::enter(cells, how, reach, state, input, ground);
+    let (state, input) = prone::stance(&reach.habitus, tick_hz_of(reach.dt), state, input);
+    let entered = climb::enter(cells, how, reach, &state, input, ground);
     let mut current = entered.state;
     if current.mode == MorkMovementMode::Climb {
         match climb::hold(cells, how, reach, &entered, input, ground) {
@@ -2051,7 +2052,8 @@ pub fn step_jumping_actor(
 ) -> StepResult {
     debug_assert_eq!(cells.limit, reach.limit);
     cells.sweeps.set(0);
-    let entered = climb::enter(cells, &mut EachStep, reach, state, input, ground);
+    let (state, input) = prone::stance(&reach.habitus, tick_hz_of(reach.dt), state, input);
+    let entered = climb::enter(cells, &mut EachStep, reach, &state, input, ground);
     let mut current = entered.state;
     if current.mode == MorkMovementMode::Climb {
         match climb::hold(cells, &mut EachStep, reach, &entered, input, ground) {

@@ -15,7 +15,8 @@
 //! game's kinds may have (D-3POLEMZNRYHNLS6C), named for what they do; which kinds have them is
 //! content (`MorkHabitus::flight`, `MorkHabitus::fly_through`), and whether an actor takes one is the
 //! server's to grant. Every mode but flying through blocks collides through the one box. Climbing is
-//! entered and left by the step itself (`climb`).
+//! entered and left by the step itself (`climb`), and so are lying down, lying and getting up (`prone`): what
+//! collides stays the standing box in all three.
 
 use crate::actors::position::MorkPosition;
 use crate::content::{MorkFlight, MorkHabitus, STEP_REACH_CHUNKS};
@@ -26,6 +27,7 @@ mod climb;
 #[cfg(test)]
 mod edge_tests;
 pub mod facets;
+mod prone;
 
 pub(crate) use climb::rows_read;
 
@@ -84,6 +86,13 @@ pub enum MorkMovementMode {
     /// Held to a ladder's run and moved along it. The step enters and leaves it by what the body does, never
     /// by a mode asked for, so that a replay, which applies no mode asks, predicts it.
     Climb = 3,
+    /// On the way down to lying, the eyes sinking evenly. The step enters and leaves this and the two modes after it
+    /// by the actions that say what is wanted, never by a mode asked for.
+    LyingDown = 4,
+    /// Lying on the ground: moving at a crawl, until an action says to get up.
+    Prone = 5,
+    /// On the way up from lying, the eyes rising evenly.
+    GettingUp = 6,
 }
 
 /// How many movement modes there are: a table with an entry for each mode has this many, indexed by
@@ -92,8 +101,32 @@ pub const MOVEMENT_MODES: usize = MorkMovementMode::all().len();
 
 impl MorkMovementMode {
     /// Every mode, by its value.
-    pub const fn all() -> [Self; 4] {
-        [Self::Walk, Self::Fly, Self::FlyThrough, Self::Climb]
+    pub const fn all() -> [Self; 7] {
+        [Self::Walk, Self::Fly, Self::FlyThrough, Self::Climb, Self::LyingDown, Self::Prone, Self::GettingUp]
+    }
+
+    /// Whether the mode is one of the three of a body that is down or on the way there or back.
+    pub const fn lies(self) -> bool {
+        match self {
+            Self::LyingDown | Self::Prone | Self::GettingUp => true,
+            Self::Walk | Self::Fly | Self::FlyThrough | Self::Climb => false,
+        }
+    }
+
+    /// Whether the ground bears the body and gravity pulls it down: walking or lying, and no flight or ladder.
+    pub const fn on_foot(self) -> bool {
+        match self {
+            Self::Walk | Self::LyingDown | Self::Prone | Self::GettingUp => true,
+            Self::Fly | Self::FlyThrough | Self::Climb => false,
+        }
+    }
+
+    /// Whether the mode is a change of stance that ends by itself, so that `ActorState::changing` counts it down.
+    pub const fn changes(self) -> bool {
+        match self {
+            Self::LyingDown | Self::GettingUp => true,
+            Self::Walk | Self::Fly | Self::FlyThrough | Self::Climb | Self::Prone => false,
+        }
     }
 
     /// The mode of a value; `None` for a value no mode has.
@@ -114,7 +147,8 @@ pub enum MorkModeAdmission {
     /// The player's kind has no such movement (its habitus has no `flight` for flying, no `fly_through`
     /// for flying through blocks).
     KindCannot = 2,
-    /// The mode is entered by movement and never asked for (`Climb`), so an ask for it is denied.
+    /// The mode is entered by movement and never asked for (`Climb` and the three of `MorkMovementMode::lies`), so
+    /// an ask for it is denied.
     ByMovement = 3,
 }
 
@@ -146,8 +180,10 @@ pub struct ActorState {
     pub yaw: u16,
     /// How far above level the actor looks, in the same steps; at most `MAX_PITCH` either way.
     pub pitch: i16,
-    /// How it moves; the step keeps it, and only the server changes it.
+    /// How it moves. The step keeps the mode it was given, but for climbing and the changes of stance.
     pub mode: MorkMovementMode,
+    /// The ticks left of a change of stance (`MorkMovementMode::changes`), else 0.
+    pub changing: u8,
     /// Whether a grab of a ladder is waiting for one in reach: it tries again each tick the grab's key is held.
     pub grab_pending: bool,
     /// The facing of the ladder the actor holds, in the `Climb` mode and only there.
@@ -155,12 +191,18 @@ pub struct ActorState {
 }
 
 impl ActorState {
-    /// The state as a placement leaves it: not holding a ladder, nor waiting to take hold of one, so that a
-    /// player put somewhere by the server never climbs on from where it was.
+    /// The state as a placement leaves it: standing, not holding a ladder, nor waiting to take hold of one, so that
+    /// a player put somewhere by the server never climbs or lies on from where it was.
     #[must_use]
     pub fn unattached(self) -> Self {
-        let mode = if self.mode == MorkMovementMode::Climb { MorkMovementMode::Walk } else { self.mode };
-        Self { mode, grab_pending: false, ladder: None, ..self }
+        let mode = match self.mode {
+            MorkMovementMode::Climb
+            | MorkMovementMode::LyingDown
+            | MorkMovementMode::Prone
+            | MorkMovementMode::GettingUp => MorkMovementMode::Walk,
+            mode @ (MorkMovementMode::Walk | MorkMovementMode::Fly | MorkMovementMode::FlyThrough) => mode,
+        };
+        Self { mode, changing: 0, grab_pending: false, ladder: None, ..self }
     }
 }
 
@@ -213,6 +255,10 @@ pub enum Action {
     Grab,
     /// Lets go of the ladder held, and gives up a grab that waits.
     LetGo,
+    /// Wants to lie, so that one that comes twice does nothing.
+    LieDown,
+    /// Wants to stand.
+    GetUp,
 }
 
 /// An axis index into a position or a velocity.
@@ -643,13 +689,32 @@ pub fn held_to_speeds(habitus: &MorkHabitus, velocity: [f32; 3]) -> [f32; 3] {
     [x.clamp(-across, across), y.clamp(-down, up), z.clamp(-across, across)]
 }
 
+/// How high above its feet the eyes of an actor of `habitus` in `state` are, in metres, on a server of `tick_hz`: the
+/// one function that reads the state for it. Everyone who reads the eyes of an actor that is there takes it, so that
+/// they sink and rise together. In a change they move evenly, a tick's share each tick.
+#[must_use]
+pub fn eye_height(habitus: &MorkHabitus, state: &ActorState, tick_hz: u32) -> f32 {
+    prone::eye_height(habitus, state, tick_hz)
+}
+
+/// `eye_height` of an actor that is in no change of stance, which no tick rate is needed for. A build is judged from
+/// it, as one in a change is refused before its eyes are asked for.
+#[must_use]
+pub fn resting_eye_height(habitus: &MorkHabitus, state: &ActorState) -> f32 {
+    match habitus.lying() {
+        Some(lying) if state.mode == MorkMovementMode::Prone => lying.eye_height,
+        _ => habitus.eye_height,
+    }
+}
+
 /// The velocity a walker of `habitus` takes on toward what `input` asks over `dt` seconds, under gravity: what
-/// `step` then moves it by, before any block is met.
+/// `step` then moves it by, before any block is met. One lying asks for a crawl.
 #[must_use]
 pub fn walking(habitus: &MorkHabitus, dt: f32, state: &ActorState, input: MoveInput) -> [f32; 3] {
     let mut velocity = state.velocity;
-    let wanted = wanted_velocity(habitus.walk_speed, input);
-    let acceleration = if state.grounded { habitus.ground_acceleration } else { habitus.air_acceleration };
+    let (speed, ground_acceleration) = prone::gait(habitus, state.mode);
+    let wanted = wanted_velocity(speed, input);
+    let acceleration = if state.grounded { ground_acceleration } else { habitus.air_acceleration };
     velocity[X] = approach(velocity[X], wanted[0], acceleration * dt);
     velocity[Z] = approach(velocity[Z], wanted[1], acceleration * dt);
     if state.grounded && input.jump {
@@ -705,13 +770,19 @@ pub fn duration_ticks(seconds: f32, tick_hz: u32) -> u64 {
     (seconds * tick_hz as f32).round().max(1.0) as u64
 }
 
+/// The server's integer tick rate that `step_seconds` of it came from.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "valid tick rate fits u16")]
+pub(crate) fn tick_hz_of(step_seconds: f32) -> u32 {
+    (1.0 / step_seconds).round().clamp(1.0, f32::from(u16::MAX)) as u32
+}
+
 /// The mode an actor of `habitus` in `state`, asking for the mode `asked`, steps in this tick: the one
 /// it asked for, except that an actor flying through blocks whose box overlaps a solid voxel stays in
 /// that mode until the box is clear, as no other mode can move it out of the blocks it is in, and an
-/// actor climbing stays in that mode while walking is asked, as the step alone lets go of a ladder; only
-/// a flight asked for takes it off. Entering a mode, and leaving fly-through outside blocks, take effect
+/// actor climbing or lying, or on the way there or back, stays in that mode while walking is asked, as the step
+/// alone ends those; only a flight asked for takes it off. Entering a mode, and leaving fly-through outside blocks, take effect
 /// at once. A kind with no fly-through part is never held, as it never flies through blocks. `asked` is
-/// an admitted ask, so never `Climb`: the server denies that ask (`MorkModeAdmission::ByMovement`).
+/// an admitted ask, so never a mode of `MorkModeAdmission::ByMovement`: the server denies those asks.
 pub fn stepping_mode<S: Solids>(
     habitus: &MorkHabitus,
     state: &ActorState,
@@ -722,7 +793,10 @@ pub fn stepping_mode<S: Solids>(
         MorkMovementMode::FlyThrough => {
             asked != state.mode && habitus.fly_through().is_some() && overlaps_solid(habitus, &state.position, solids)
         }
-        MorkMovementMode::Climb => asked == MorkMovementMode::Walk,
+        MorkMovementMode::Climb
+        | MorkMovementMode::LyingDown
+        | MorkMovementMode::Prone
+        | MorkMovementMode::GettingUp => asked == MorkMovementMode::Walk,
         MorkMovementMode::Walk | MorkMovementMode::Fly => false,
     };
     if held { state.mode } else { asked }
@@ -847,8 +921,9 @@ pub fn step<S: Solids + Ladders>(
     input: MoveInput,
     solids: &S,
 ) -> ActorState {
+    let (state, input) = prone::stance(habitus, tick_hz_of(dt), state, input);
     let collider = Collider::of(habitus, state.position.chunk, solids);
-    let entered = climb::enter(habitus, dt, &collider, state, input);
+    let entered = climb::enter(habitus, dt, &collider, &state, input);
     let mut state = entered.state;
     if state.mode == MorkMovementMode::Climb {
         match climb::hold(habitus, dt, &entered, input, &collider) {
@@ -2042,6 +2117,8 @@ mod tests {
     /// An explicit habitus, so that no edit to the content's player moves the pin below.
     fn pinned_habitus() -> MorkHabitus {
         MorkHabitus {
+            lying: crate::content::MorkLying::default(),
+            prone: crate::content::MorkProne::default(),
             walk_speed: 5.0,
             ground_acceleration: 60.0,
             air_acceleration: 20.0,

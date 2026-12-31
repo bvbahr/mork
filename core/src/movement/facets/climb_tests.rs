@@ -20,17 +20,17 @@ use crate::world::ChunkPos;
 use crate::world::block::{Facing, MORK_SHAPE_LADDER_FIRST};
 
 /// A facet ground store paired with ladder voxels.
-struct WorldWithLadders {
+pub(super) struct WorldWithLadders {
     ground: Store,
     ladders: Vec<([i32; 3], Facing)>,
 }
 
 impl WorldWithLadders {
-    fn new(ground: Store) -> Self {
+    pub(super) fn new(ground: Store) -> Self {
         Self { ground, ladders: Vec::new() }
     }
 
-    fn set_cubes(&mut self, low: [i32; 3], high: [i32; 3], mark: Option<Mark>) {
+    pub(super) fn set_cubes(&mut self, low: [i32; 3], high: [i32; 3], mark: Option<Mark>) {
         for x in low[0]..high[0] {
             for y in low[1]..high[1] {
                 for z in low[2]..high[2] {
@@ -40,7 +40,7 @@ impl WorldWithLadders {
         }
     }
 
-    fn add_run(&mut self, x: i32, z: i32, rows: std::ops::RangeInclusive<i32>, facing: Facing) {
+    pub(super) fn add_run(&mut self, x: i32, z: i32, rows: std::ops::RangeInclusive<i32>, facing: Facing) {
         for y in rows {
             self.ladders.push(([x, y, z], facing));
         }
@@ -59,7 +59,7 @@ impl Ladders for WorldWithLadders {
     }
 }
 
-fn facing(turns: u8) -> Facing {
+pub(super) fn facing(turns: u8) -> Facing {
     Facing::of_shape(MORK_SHAPE_LADDER_FIRST + turns).expect("ladder facing")
 }
 

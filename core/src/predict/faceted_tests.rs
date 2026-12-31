@@ -14,6 +14,7 @@
 mod edits;
 mod roofs;
 
+use crate::actors::position::MorkPosition;
 use crate::protocol::ChunkVersions;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -613,15 +614,13 @@ fn run_dug_pit_scenario(habitus: MorkHabitus, chunk_low: [i32; 3], chunk_high: [
         let target =
             [(v.x as f32 + 0.5) * VOXEL_METRES, (v.y as f32 + 0.9) * VOXEL_METRES, (v.z as f32 + 0.5) * VOXEL_METRES];
         let look = look_at(&cur_pose, target);
-        let aim = h.predictor.aim(&habitus, look, &h.server_state.position, &h.client).expect("aim hits pit voxel");
+        let aim = h.predictor.aim(&habitus, look, &h.server_state, &h.client).expect("aim hits pit voxel");
         assert_eq!(aim.hit, v, "aim hits expected pit voxel {v:?}");
         cur_pose =
             h.step_tick(START_TICK + 1 + idx as u64, MoveInput::neutral(), Some(Build::Break { at: aim.hit, look }));
         if idx == 0 {
-            let after = h
-                .predictor
-                .aim(&habitus, look, &h.server_state.position, &h.client)
-                .expect("aim hits floor below dug voxel");
+            let after =
+                h.predictor.aim(&habitus, look, &h.server_state, &h.client).expect("aim hits floor below dug voxel");
             assert_ne!(after.hit, v, "aim reflects predicted dig immediately before server reply");
         }
     }
@@ -677,7 +676,7 @@ fn run_dug_pit_scenario(habitus: MorkHabitus, chunk_low: [i32; 3], chunk_high: [
         let floor_top =
             [(v.x as f32 + 0.5) * VOXEL_METRES, v.y as f32 * VOXEL_METRES, (v.z as f32 + 0.5) * VOXEL_METRES];
         let look = look_at(&cur_pose, floor_top);
-        let aim = h.predictor.aim(&habitus, look, &h.server_state.position, &h.client).expect("aim hits pit floor");
+        let aim = h.predictor.aim(&habitus, look, &h.server_state, &h.client).expect("aim hits pit floor");
         let place_at = aim.before.expect("pit offers room to place");
         assert_eq!(place_at, v, "aim before lands back in dug pit voxel {v:?} (x={})", metres_x(&cur_pose.position));
         let seq = h.next_seq;
@@ -685,8 +684,7 @@ fn run_dug_pit_scenario(habitus: MorkHabitus, chunk_low: [i32; 3], chunk_high: [
         cur_pose = h.step_tick(tick, MoveInput::neutral(), Some(Build::Place { at: place_at, block: stone, look }));
         if idx == 0 {
             let entry = h.predictor.entry(seq);
-            let after =
-                h.predictor.aim(&habitus, look, &h.server_state.position, &h.client).expect("aim hits placed block");
+            let after = h.predictor.aim(&habitus, look, &h.server_state, &h.client).expect("aim hits placed block");
             assert_eq!(
                 after.hit, place_at,
                 "aim reflects predicted place immediately (entry={entry:?}, pose={cur_pose:?})"
@@ -1048,7 +1046,7 @@ fn whole_plan_persists_across_replay_aim_abort_late_confirmation_refusal_and_exp
         Look::along([15.9 * VOXEL_METRES - eye[0], 16.05 * VOXEL_METRES - eye[1], 15.9 * VOXEL_METRES - eye[2]])
             .expect("sliver look");
     assert_eq!(
-        predictor.aim(&habitus, sliver_look, &start.position, &scene).map(|a| a.hit),
+        predictor.aim(&habitus, sliver_look, &start, &scene).map(|a| a.hit),
         Some(sliver),
         "before digging primary, aiming at the cross-border sliver hits it"
     );
@@ -1075,7 +1073,7 @@ fn whole_plan_persists_across_replay_aim_abort_late_confirmation_refusal_and_exp
     // Subsequent `extend` and `aim` still see every secondary sliver cleared (never reappearing).
     assert!(matches!(predictor.extend(START_TICK + 3, &r, &scene), Some(Shown::Predicted(_))));
     assert!(
-        predictor.aim(&habitus, sliver_look, &start.position, &scene).is_none_or(|a| a.hit != sliver),
+        predictor.aim(&habitus, sliver_look, &start, &scene).is_none_or(|a| a.hit != sliver),
         "aim after extend does not re-hit cleared cross-border sliver"
     );
     let overlays = written_overlays(&predictor, &scene);
@@ -1091,7 +1089,7 @@ fn whole_plan_persists_across_replay_aim_abort_late_confirmation_refusal_and_exp
     scene.cold_ground.remove(&cold);
     assert_eq!(written_overlays(&predictor, &scene).len(), 4, "aborted replay keeps all 4 chunks of the pending plan");
     assert!(
-        predictor.aim(&habitus, sliver_look, &start.position, &scene).is_none_or(|a| a.hit != sliver),
+        predictor.aim(&habitus, sliver_look, &start, &scene).is_none_or(|a| a.hit != sliver),
         "aim after aborted replay still sees cleared sliver"
     );
 
@@ -1212,7 +1210,7 @@ fn assert_retired_on_refusal_and_expiry(
             assert_eq!(p.build_counts().missed, 1, "unanswered build expires and counts missed");
         }
         assert!(written_overlays(&p, &scene_fresh).is_empty(), "{mode}: all 4 chunks cleared");
-        let after_aim = p.aim(habitus, look, &start.position, &scene_fresh).expect("aim restores original ground");
+        let after_aim = p.aim(habitus, look, &start, &scene_fresh).expect("aim restores original ground");
         assert_eq!(after_aim.hit, primary, "{mode}: aim sees original primary ground again");
     }
 }
@@ -1274,7 +1272,7 @@ fn queued_server_edit_updates_faceted_movement_and_aim_before_resident_marks_cat
 
     // Aiming straight down also passes through the queued dug voxel and hits the pit floor (y = 6).
     let look_down = Look::along([0.0, -1.0, 0.0]).expect("down");
-    let aim = predictor.aim(&habitus, look_down, &start.position, &scene).expect("hits pit floor");
+    let aim = predictor.aim(&habitus, look_down, &start, &scene).expect("hits pit floor");
     assert_eq!(aim.hit.y, 6, "aim reads through queued dig to pit floor, got {:?}", aim.hit);
 }
 
@@ -2093,7 +2091,7 @@ fn patched_plants_client_grounding_recheck_prevents_midair_jump_on_dug_rock() {
         let mut p = Predictor::new();
         p.begin_world(16, &MorkBlockTable::default());
         assert_eq!(p.rebase(&base, START_TICK, &r, &scene), Shown::Predicted(start));
-        assert_eq!(p.aim(&habitus, look, &start.position, &scene).map(|a| a.hit), Some(support));
+        assert_eq!(p.aim(&habitus, look, &start, &scene).map(|a| a.hit), Some(support));
         p.record(Sent {
             seq: 1,
             stamp: START_TICK + 1,

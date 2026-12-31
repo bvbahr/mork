@@ -12,13 +12,12 @@
 
 use std::cell::{Cell, RefCell};
 
-use crate::actors::position::MorkPosition;
 use crate::build::{Aim, Build, BuildKind, Look, MAX_EDIT_CHUNKS, MAX_EDIT_VOXELS};
 use crate::content::{MAX_INPUT_LEAD_TICKS, MAX_PREDICTED_BUILDS, MorkHabitus};
 use crate::held::{Held, applied_at};
 use crate::movement::facets::{self, ChunkGround};
-use crate::movement::{Action, ActorState, Ladders, MoveInput, Solids, step};
-use crate::protocol::{BuildOutcome, ChunkEntry, OFFSET_QUANTUM_METRES, told_position};
+use crate::movement::{Action, ActorState, Ladders, MoveInput, Solids, eye_height, step, tick_hz_of};
+use crate::protocol::{BuildOutcome, ChunkEntry, OFFSET_QUANTUM_METRES, on_short_pitch, told_position};
 use crate::replica::{ChunkCollision, ChunkHeld, Collision, Replica};
 use crate::world::block::{Facing, MorkBlockTable};
 use crate::world::coords::EDGE;
@@ -606,12 +605,6 @@ struct RebaseOutcome {
     more: u32,
 }
 
-/// Recovers the server's integer tick rate from `step_seconds(tick_hz)` (`1.0 / tick_hz as f32`).
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "valid tick rate fits u16")]
-fn tick_hz_of(step_seconds: f32) -> u32 {
-    (1.0 / step_seconds).round().clamp(1.0, f32::from(u16::MAX)) as u32
-}
-
 /// Lists the distinct in-world plant-owner columns within `+R_PLANT_MAX` horizontally of an
 /// actor's body at `state` (at most `2×2 = 4` columns, since actor diameter + `2 * R_PLANT_MAX`
 /// is well under one 8 m chunk edge).
@@ -777,6 +770,8 @@ pub struct Predictor {
     strike_to_start: Option<(u32, BuildKind)>,
     /// The tick of the newest frame heard, which the other actors are as of.
     frame_tick: u64,
+    /// The server's tick rate as the last replay was handed it, which the eyes of one in a change of stance need.
+    tick_hz: u32,
     counts: MorkPredictionCounts,
     build_counts: MorkBuildCounts,
 }
@@ -811,6 +806,7 @@ impl Predictor {
             cells: None,
             strike_to_start: None,
             frame_tick: 0,
+            tick_hz: 1,
             counts: MorkPredictionCounts::NONE,
             build_counts: MorkBuildCounts::NONE,
         }
@@ -968,19 +964,16 @@ impl Predictor {
     /// What a player looking along `look` aims at, with an actor of `habitus`: from where the server will be
     /// told the player stands at the horizon, in the world the entries that write make with `terrain` (aim,
     /// replay collision and the drawn overlay each read the replica by rules of their own). While the server's
-    /// pose is shown (or the replay is fenced) there is no horizon, and the aim is from `server_pose`.
-    pub fn aim<T: Terrain>(
-        &self,
-        habitus: &MorkHabitus,
-        look: Look,
-        server_pose: &MorkPosition,
-        terrain: &T,
-    ) -> Option<Aim> {
-        let pose = if self.fence != 0 {
-            *server_pose
-        } else {
-            self.shown.map_or(*server_pose, |shown| told_position(&shown.state.position))
+    /// pose is shown (or the replay is fenced) there is no horizon, and the aim is from `server`, the player as the
+    /// server told it. The eyes are those of the stance of whichever is aimed from.
+    pub fn aim<T: Terrain>(&self, habitus: &MorkHabitus, look: Look, server: &ActorState, terrain: &T) -> Option<Aim> {
+        let from = match self.shown {
+            Some(shown) if self.fence == 0 => {
+                ActorState { position: told_position(&shown.state.position), ..shown.state }
+            }
+            _ => *server,
         };
+        let (pose, eye) = (from.position, eye_height(habitus, &from, self.tick_hz));
         let overlaid = Overlaid { terrain, builds: &self.builds };
         if terrain.is_faceted() {
             let mut patched = self.patched.borrow_mut();
@@ -994,9 +987,9 @@ impl Predictor {
                 plants: None,
                 strict_ground: false,
             };
-            return view::aim_faceted(&view, habitus, look, &pose);
+            return view::aim_faceted(&view, habitus, look, &pose, eye);
         }
-        view::aim(&overlaid, habitus, look, &pose)
+        view::aim(&overlaid, habitus, look, &pose, eye)
     }
 
     /// The tick of the pose shown last, if that was an unfenced replay: a target never goes back before it.
@@ -1271,6 +1264,7 @@ impl Predictor {
     /// back, and a `target` the base has passed is the base's own tick (a replay of no steps). Each fresh
     /// base is replayed once; `extend` takes a later target on the same base.
     pub fn rebase<T: Terrain + Crowd>(&mut self, base: &Base, target: u64, rules: &Rules<'_>, terrain: &T) -> Shown {
+        self.tick_hz = tick_hz_of(rules.step_seconds);
         self.retire_for_base(base, terrain);
         let seed = std::mem::take(&mut self.seeding);
         if seed {
@@ -1353,7 +1347,7 @@ impl Predictor {
         }
         self.count_steps(stepped + more);
         if let Some((shown, replayed)) = matched {
-            self.compare(&shown.state, &replayed);
+            self.compare(&shown.state, &replayed, base.state.mode.changes());
         }
         self.cursor = Some(cursor);
         self.show(cursor.state, target)
@@ -1925,8 +1919,13 @@ impl Predictor {
         self.counts.steps_high_water = self.counts.steps_high_water.max(steps);
     }
 
-    /// Notes how far the replay is from what was shown at its tick.
-    fn compare(&mut self, shown: &ActorState, replayed: &ActorState) {
+    /// Notes how far the replay is from what was shown at its tick. A base told in a change of stance holds the look
+    /// on the short grid alone (`protocol::on_short_pitch`), which a replay keeps while no input brings an exact one:
+    /// from such a base, or between states in a change, the pitch is compared on that grid.
+    fn compare(&mut self, shown: &ActorState, replayed: &ActorState, coarse_base: bool) {
+        let coarse = coarse_base || shown.mode.changes() || replayed.mode.changes();
+        let look = |state: &ActorState| if coarse { on_short_pitch(state.pitch) } else { state.pitch };
+        let differs = ActorState { pitch: look(shown), ..*shown } != ActorState { pitch: look(replayed), ..*replayed };
         self.counts.comparable = self.counts.comparable.saturating_add(1);
         if shown.position != replayed.position {
             let [x, y, z] = shown.position.to(&replayed.position).map(f64::from);
@@ -1941,7 +1940,7 @@ impl Predictor {
             if told_position(&shown.position) != told_position(&replayed.position) {
                 self.counts.corrections_on_wire = self.counts.corrections_on_wire.saturating_add(1);
             }
-        } else if shown != replayed {
+        } else if differs {
             self.counts.state_corrections = self.counts.state_corrections.saturating_add(1);
         }
     }
@@ -1991,6 +1990,7 @@ impl Predictor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::actors::position::MorkPosition;
     use crate::content::{MAX_STALE_AFTER_TICKS, MAX_TICK_HZ};
     use crate::movement::MorkMovementMode;
     use crate::world::block::MorkBlockId;
@@ -2629,9 +2629,9 @@ mod tests {
             ..state
         };
         assert_eq!(told_position(&state.position), told_position(&nudged.position), "below what the wire tells");
-        predictor.compare(&state, &nudged);
+        predictor.compare(&state, &nudged, false);
         let flown = ActorState { velocity: [0.0, 1.0, 0.0], ..state };
-        predictor.compare(&state, &flown);
+        predictor.compare(&state, &flown, false);
         let counts = predictor.counts();
         assert_eq!((counts.comparable, counts.corrections, counts.corrections_on_wire), (2, 1, 0));
         assert_eq!(counts.state_corrections, 1, "a change of velocity alone is apart");

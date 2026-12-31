@@ -46,7 +46,10 @@ pub fn rests(cells: &mut Cells, reach: &Reach, position: &MorkPosition, ground: 
 pub fn bears(cells: &mut Cells, reach: &Reach, state: &ActorState, ground: &(impl Ground + Ladders)) -> bool {
     let habitus = reach.habitus();
     match state.mode {
-        MorkMovementMode::Walk => rests(cells, reach, &state.position, ground),
+        MorkMovementMode::Walk
+        | MorkMovementMode::LyingDown
+        | MorkMovementMode::Prone
+        | MorkMovementMode::GettingUp => rests(cells, reach, &state.position, ground),
         MorkMovementMode::Fly => habitus.flight().is_some() || rests(cells, reach, &state.position, ground),
         MorkMovementMode::FlyThrough => habitus.fly_through().is_some() || rests(cells, reach, &state.position, ground),
         MorkMovementMode::Climb => {
@@ -58,7 +61,8 @@ pub fn bears(cells: &mut Cells, reach: &Reach, state: &ActorState, ground: &(imp
 
 /// The mode an actor of `habitus` in `state`, asking for `asked`, steps in this tick: `movement::stepping_mode` for
 /// faceted ground. A body in `FlyThrough` that overlaps solid ground stays in `FlyThrough` until clear; a climber
-/// stays in `Climb` while `Walk` is asked; any other ask takes effect at once.
+/// stays in `Climb`, and one who lies or is on the way in its mode, while `Walk` is asked; any other ask takes effect
+/// at once.
 #[must_use]
 pub fn stepping_mode(
     cells: &mut Cells,
@@ -71,7 +75,10 @@ pub fn stepping_mode(
         MorkMovementMode::FlyThrough => {
             asked != state.mode && habitus.fly_through().is_some() && overlaps(cells, habitus, &state.position, ground)
         }
-        MorkMovementMode::Climb => asked == MorkMovementMode::Walk,
+        MorkMovementMode::Climb
+        | MorkMovementMode::LyingDown
+        | MorkMovementMode::Prone
+        | MorkMovementMode::GettingUp => asked == MorkMovementMode::Walk,
         MorkMovementMode::Walk | MorkMovementMode::Fly => false,
     };
     if held { state.mode } else { asked }

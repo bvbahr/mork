@@ -1002,15 +1002,17 @@ fn crowded_faceted<T: Terrain + Crowd>(
     terrain.others().any(near).then_some(Cause::Crowded)
 }
 
-/// What a player looking along `look` from the eyes of an actor of `habitus` whose feet are at
+/// What a player looking along `look` from eyes `eye_height` above the feet of an actor of `habitus` at
 /// `feet` aims at on faceted ground in `view`.
 pub(super) fn aim_faceted<T: Terrain>(
     view: &FacetedOverlaid<'_, T>,
     habitus: &MorkHabitus,
     look: Look,
     feet: &MorkPosition,
+    eye_height: f32,
 ) -> Option<Aim> {
-    build::aim_faceted(habitus, view.overlaid.terrain.table(), feet, look, view, |at| view.overlaid.voxel(at))
+    let table = view.overlaid.terrain.table();
+    build::aim_faceted(habitus, table, feet, eye_height, look, view, |at| view.overlaid.voxel(at))
 }
 
 /// What the client's judge made of a build.
@@ -1077,15 +1079,17 @@ fn crowded<T: Terrain + Crowd>(terrain: &T, rules: &Rules<'_>, build: Build, sta
     terrain.others().any(near).then_some(Cause::Crowded)
 }
 
-/// What a player looking along `look` from the eyes of an actor of `habitus` whose feet are at `feet`
+/// What a player looking along `look` from eyes `eye_height` above the feet of an actor of `habitus` at `feet`
 /// aims at, in the world `view` shows.
 pub(super) fn aim<T: Terrain>(
     view: &Overlaid<'_, T>,
     habitus: &MorkHabitus,
     look: Look,
     feet: &MorkPosition,
+    eye_height: f32,
 ) -> Option<Aim> {
-    build::aim_from(habitus, view.terrain.table(), feet, look, |at| view.voxel(at).map(Voxel::block))
+    let table = view.terrain.table();
+    build::aim_from(habitus, table, feet, eye_height, look, |at| view.voxel(at).map(Voxel::block))
 }
 
 #[cfg(test)]

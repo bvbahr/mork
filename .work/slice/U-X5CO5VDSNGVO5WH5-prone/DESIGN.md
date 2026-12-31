@@ -32,6 +32,17 @@ which takes one in `Walk` alone (read). Both `stepping_mode`s keep the three whi
 **Turned back halfway**, the new change has `ceil(new × (old − left) / old)` ticks left, of the two changes' whole
 ticks. Down in 15 with 5 left becomes up in 30 with 20 left: the eyes are a third of the way up in both, and never jump.
 
+Also, where the table and the text say nothing:
+
+- A kind with no `lying` that is set to one of the three walks: it has no body to lie with.
+- Lying down is refused whenever not grounded, so also turning a getting up round in the air.
+- `LieDown` gives up a pending grab whether or not it lies down.
+- The jump is held back where the mode is one of the three *after* the stance code, so on the tick a getting up ends it
+  passes.
+- In the air a lying body steers with `air_acceleration`; on the ground with `prone.acceleration`. One with no `prone`
+  wants no speed and gets there by `ground_acceleration`.
+- *Striking* is the unarmed strike at somebody (`Build::StrikePlant`). Breaking and placing are *building*.
+
 **The key** (D-Q444HUINPIEZKE4O, D-OEGZ4WQCFBBA256A): C held for 0.5 s (`hold_ms`) lies down, held again gets up; the
 client picks the action from its predicted mode. A tap does nothing yet. In flight C descends, so a row of `KEYS[]` in
 `client/src/walk.c` gets a level and a hold, each in its own context. A C that is down as the context changes counts for
@@ -61,7 +72,8 @@ whoever runs into it slows down, and is heard until under 2 m/s, some 0.3 s. Tha
 
 **Every record stays 36 bytes.** Actions: 0 none, 1 grab, 2 let go, 3 harm's push-off, 4 `LieDown`, 5 `GetUp`, 6 and 7
 free. Mode 7 is the last one. The short pitch is −255 to 255 for a quarter turn either way, 0.35° a step, so at most
-0.18° off. The reader refuses −256, the one value past the limit, and 0 ticks; over 127 can't be written.
+0.18° off. The reader refuses −256, the one value past the limit, and 0 ticks; over 127 can't be written. A change
+with 0 ticks left has ended, so a step leaves none; an encoder handed one writes 1.
 
 **Who reads a told pitch** (read): the drawing of others, whose bend is out in a change (section 2); their lamps; and
 the own replay, as the look held while no input applies, as no exact one is sent (`ExactBody`). No walk and no aim
@@ -119,7 +131,9 @@ blocks `lie` reads voxel tops through `Solids`, and that reader goes with them.
 
 ## 3. Eyes, building, sight, light
 
-**Eyes**: `eye_height(habitus, state)` in `core/src/movement.rs` is the one function that takes the state. Whoever reads
+**Eyes**: `eye_height(habitus, state, tick_hz)` in `core/src/movement.rs` is the one function that takes the state; the
+rate gives a change's length, which the state doesn't hold. Judging an edit needs no rate (`resting_eye_height`), as
+one in a change is refused before its eyes are asked. Whoever reads
 the field for an actor that is there takes it instead; `PLAN.md`, step 1, names them. Whoever reads the *box* as a
 constant of the kind stays right. **The camera** sinks by the step lag, 0.5 m and more (`camera_on_player`). It is cut
 to the eye height less 0.15 m, for camera and own body; standing never reaches that.

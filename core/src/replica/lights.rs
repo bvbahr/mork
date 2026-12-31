@@ -31,6 +31,7 @@
 use crate::clock;
 use crate::content::{LightContent, LightShape, MorkHabitus};
 use crate::movement::ActorState;
+use crate::movement::eye_height;
 use crate::session::MERGED_BUFFER;
 use crate::session::{BEAM_BUFFERS, LIGHT_SLOTS, LightJob, MAX_CONE_JOBS_OUT, NO_SLOT, SlotState, Task};
 use crate::world::cone::Beam;
@@ -64,7 +65,8 @@ pub struct LitActor {
 }
 
 impl LitActor {
-    /// Actor `id`, `incarnation` of a kind of `habitus`, as `state` says, carrying `light`: its body
+    /// Actor `id`, `incarnation` of a kind of `habitus`, as `state` says on a server of `tick_hz`, carrying
+    /// `light`: its body
     /// the voxels its habitus's box meets, its eye the voxel its eyes are in, and a cone light's
     /// pose its eyes and its look. `None` for one so near the world's last chunk that its box does
     /// not fit in the world.
@@ -73,11 +75,12 @@ impl LitActor {
         incarnation: u8,
         habitus: &MorkHabitus,
         state: &ActorState,
+        tick_hz: u32,
         light: Option<LightContent>,
     ) -> Option<Self> {
         let feet = &state.position;
         let body = Body::of_actor(habitus, feet)?;
-        let eyes = feet.moved([0.0, habitus.eye_height, 0.0])?;
+        let eyes = feet.moved([0.0, eye_height(habitus, state, tick_hz), 0.0])?;
         let [ex, ey, ez] = eyes.voxel();
         let eye = VoxelPos::new(ex, ey, ez);
         let (mut level, mut colour, mut beam) = (0, [0; 3], None);

@@ -27,7 +27,7 @@ const TABLE: usize = MAX_PREDICTED_BUILDS as usize;
 const MAX_TOUCHED_CHUNKS: usize = TABLE * (MAX_EDIT_CHUNKS + MAX_OTHER_CHUNKS);
 
 /// How many `Denied` reasons there are, for the per-reason tables in `MorkBuildCounts`.
-pub const DENIED_REASONS: usize = 8;
+pub const DENIED_REASONS: usize = 9;
 const _: () = assert!(DENIED_REASONS == Denied::all().len());
 
 /// Nanoseconds in a microsecond, for reporting wait durations.
@@ -102,7 +102,7 @@ pub struct MorkBuildCounts {
     /// Builds whose first judgement was landed.
     pub judged_landed: u64,
     /// Builds whose first judgement was denied, indexed by `Denied::index`.
-    pub judged_denied: [u64; 8],
+    pub judged_denied: [u64; 9],
     /// Builds sent without a guess, by cause.
     pub unjudged_fallback: u64,
     pub unjudged_unready: u64,
@@ -112,12 +112,12 @@ pub struct MorkBuildCounts {
     pub unjudged_table_full: u64,
     /// Server outcomes matched to tracked builds.
     pub outcomes_landed: u64,
-    pub outcomes_denied: [u64; 8],
+    pub outcomes_denied: [u64; 9],
     pub outcomes_unstored: u64,
     pub outcomes_dropped: u64,
     pub outcomes_refused: u64,
     /// Mispredictions: judged landed but server denied (by reason), or judged denied but server landed.
-    pub mispredicted_denied: [u64; 8],
+    pub mispredicted_denied: [u64; 9],
     pub mispredicted_landed: u64,
     /// Server denials of builds whose stamp followed the previous input's stamp by more than one tick.
     pub denials_after_stamp_gap: u64,
@@ -242,7 +242,9 @@ impl MorkBuildCounts {
     #[must_use]
     pub fn since(&self, earlier: &Self) -> Self {
         let by = |now: u64, before: u64| now.saturating_sub(before);
-        let by_reason = |now: &[u64; 8], before: &[u64; 8]| std::array::from_fn(|i| by(now[i], before[i]));
+        let by_reason = |now: &[u64; DENIED_REASONS], before: &[u64; DENIED_REASONS]| {
+            std::array::from_fn(|i| by(now[i], before[i]))
+        };
         Self {
             sent: by(self.sent, earlier.sent),
             judged_landed: by(self.judged_landed, earlier.judged_landed),
@@ -1522,14 +1524,14 @@ mod tests {
         let counts = MorkBuildCounts {
             sent: 14,
             judged_landed: 10,
-            judged_denied: [1, 2, 0, 0, 0, 0, 0, 0],
+            judged_denied: [1, 2, 0, 0, 0, 0, 0, 0, 0],
             unjudged_crowded: 1,
             outcomes_landed: 9,
-            outcomes_denied: [1, 1, 1, 0, 0, 0, 0, 0],
+            outcomes_denied: [1, 1, 1, 0, 0, 0, 0, 0, 0],
             outcomes_unstored: 1,
             outcomes_dropped: 0,
             outcomes_refused: 1,
-            mispredicted_denied: [0, 1, 0, 0, 0, 0, 0, 0],
+            mispredicted_denied: [0, 1, 0, 0, 0, 0, 0, 0, 0],
             mispredicted_landed: 1,
             rollbacks: 2,
             missed: 0,
