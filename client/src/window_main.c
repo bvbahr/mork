@@ -896,6 +896,13 @@ static bool upload_world(MorkCore *core)
     return uploaded;
 }
 
+/* Whether a check run that keeps what it reads has no use for this frame's world, as it judges and shoots none but a
+   settled one it waits for (the light's trial, never merged). Drawing without a GPU is most of such a run's work. */
+static bool world_unseen(const MorkView *view)
+{
+    return app.options.check_light && getenv("MORK_CHECK_DUMP") != nullptr && !(app.check.waiting && view->settled);
+}
+
 /* The world under the sky of `view`'s clock: its backdrop, fog and light, and the carried lights
    this frame's camera may see. The actors go first, as they stand in front of the terrain far more
    often than behind it, so that the depth test hides the terrain behind them before its fragments,
@@ -922,6 +929,10 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
     app.terrain.light.fog = app.actors.renderer.lighting.fog = app.plants.lighting.fog = app.fog;
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
+    if (world_unseen(view)) {
+        sg_end_pass();
+        return;
+    }
     if (!bare_viewpoint()) {
         actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed, shade);
     }
@@ -1105,7 +1116,10 @@ static int32_t check_frame(MorkCore *core, const MorkView *view)
     const char *name = app.settings.view.viewpoints[viewpoint].name;
     app.check.waiting = false;
     camera_path_keep(&app.path, false, now_ms());
-    ran = ran && (!judged.settled || check_dump(name, view));
+    /* The light's trial (never merged) keeps what it read of a frame the core would not judge too: a settled one with a
+       pixel out of the core's reach somewhere still says which are a figure's. */
+    bool kept = !(judged.settled || (!ran && view->settled)) || check_dump(name, view);
+    ran = ran && kept;
     const char *failure = nullptr;
     if (!ran) {
         failure = "could not be judged";

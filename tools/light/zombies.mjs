@@ -19,7 +19,7 @@
 //
 // Four clients run at once. What is judged is kept in the work folder, and a run begun again goes on from there.
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { bright, toned } from './curve.mjs';
 import { readDump, readPng } from './read.mjs';
@@ -100,6 +100,7 @@ function makeSet(set, hour, palette, names) {
   edit(join(folder, 'view.json'), ({ camera }) => {
     const { measure } = camera.viewpoints.at(-1);
     camera.travel_ms = 100;
+    camera.check_settle_frames = 1200;
     camera.viewpoints = names.flatMap((name) => {
       const { eye, yaw } = viewOf(name);
       const [x = 0, y = 0, z = 0] = eye;
@@ -109,7 +110,10 @@ function makeSet(set, hour, palette, names) {
     });
     camera.viewpoints.at(-1).measure = measure;
   });
-  edit(join(folder, 'client.json'), ({ visit }) => {
+  // A join is most of a session on a loaded host: nothing here is timed, so the chunks come as fast as they can.
+  edit(join(folder, 'client.json'), (json) => {
+    json.worker_threads = 4;
+    const { visit } = json;
     visit.timeout_ms = 600_000;
     visit.centre = first.eye.map((metres) => Math.floor(metres / 8));
   });
@@ -122,6 +126,7 @@ function makeSet(set, hour, palette, names) {
         { kind: 'mork.bestiary:zombie_1', ...at, heading_deg: 180 },
       ]),
     );
+    Object.assign(world, { generation_threads: 4, chunk_loads_per_tick: 32, stream_kbit_per_s: 100_000 });
     world.interest.horizontal_m = 128;
     capacity.actors = 8 + mobs.size;
   });
@@ -164,6 +169,12 @@ function saidOf(folder, shot) {
   return log.split('\n').find((line) => line.startsWith(`check: viewpoint ${shot},`)) ?? '';
 }
 
+/** The last the harness said of a run that shot too little. @param {string} folder */
+function whyNot(folder) {
+  const said = readFileSync(join(folder, 'harness.log'), 'utf8').split('\n');
+  return said.filter((line) => /FAIL|could not|never settled|gave an error|unusable|timed out/.test(line)).join('; ') || said.slice(-3).join('; ');
+}
+
 /** Runs a session once; says whether it shot every picture and kept every dump. @param {Session} session @param {string} folder */
 async function shoot(session, folder) {
   rmSync(folder, { recursive: true, force: true });
@@ -178,7 +189,8 @@ async function shoot(session, folder) {
     MORK_MEASURED_VIEW: 'reference-machine',
     MORK_RUN_DIR: folder,
   };
-  const run = spawn('mise', ['run', 'harness', 'run', 'still-light', session.set], { env, stdio: 'ignore' });
+  const log = openSync(join(folder, 'harness.log'), 'w');
+  const run = spawn('mise', ['run', 'harness', 'run', 'still-light', session.set], { env, stdio: ['ignore', log, log] });
   let over = false;
   const ended = new Promise((done) => run.on('close', () => done((over = true))));
   const shots = session.views.flatMap((name) => [name, `${name}-bare`]);
@@ -192,14 +204,16 @@ async function shoot(session, folder) {
     if (name.startsWith('client-window')) process.kill(pid, 'SIGINT');
   }
   await ended;
+  closeSync(log);
   return shot() && session.views.every((name) => existsSync(join(folder, 'dump', `${name}.light`)));
 }
 
-/** @param {Session} session @param {string} folder @returns {{ zombies: Weighed[], faults: string[] }} */
+/** @param {Session} session @param {string} folder @returns {{ zombies: Weighed[], faults: string[], unjudged: string[] }} */
 function weigh(session, folder) {
   /** @type {Weighed[]} */
   const zombies = [];
   const faults = [];
+  const unjudged = [];
   for (const [at, name] of session.views.entries()) {
     const view = viewOf(name);
     const lit = session.lit && at === 0;
@@ -207,7 +221,9 @@ function weigh(session, folder) {
     const [shown, bare] = ['', '-bare'].map((end) => readPng(join(folder, 'still-light-viewpoints', `${name}${end}.png`)));
     if (!shown || !bare) throw new Error('two pictures');
     const beamed = Number(/ (\d+) beamed,/.exec(saidOf(folder, name))?.[1] ?? NaN);
-    if (!(lit ? beamed > 0 : beamed === 0)) faults.push(`${session.name} ${name}: ${beamed} pixels in the beam`);
+    // A frame with a pixel out of the core's reach is not judged, but kept, and its beam not counted.
+    if (Number.isNaN(beamed)) unjudged.push(`${session.name} ${name}`);
+    if (lit ? !(beamed > 0) : beamed > 0) faults.push(`${session.name} ${name}: ${beamed} pixels in the beam`);
     // The pixels of each drawn figure, and where they are over the ground from the eye.
     /** @type {Map<number, { pixels: number[], x: number, z: number }>} */
     const figures = new Map();
@@ -273,7 +289,7 @@ function weigh(session, folder) {
       });
     }
   }
-  return { zombies, faults };
+  return { zombies, faults, unjudged };
 }
 
 mkdirSync(work, { recursive: true });
@@ -306,13 +322,17 @@ const waiting = sessions.filter(({ name }) => !existsSync(join(work, name, 'weig
 let done = sessions.length - waiting.length;
 /** @type {string[]} */
 const faults = [];
+let unjudged = 0;
 await Promise.all(
   Array.from({ length: CLIENTS }, async () => {
     for (let session = waiting.shift(); session; session = waiting.shift()) {
       const folder = join(work, session.name);
       const start = Date.now();
       let tries = 1;
-      while (!(await shoot(session, folder)) && tries < TRIES) tries++;
+      while (!(await shoot(session, folder)) && tries < TRIES) {
+        console.log(`${session.name} once more after ${((Date.now() - start) / 1000).toFixed(0)} s: ${whyNot(folder)}`);
+        tries++;
+      }
       const whole = session.views.every((name) => existsSync(join(folder, 'dump', `${name}.light`)));
       if (whole) writeFileSync(join(folder, 'weighed.json'), JSON.stringify(weigh(session, folder)));
       // Thirty megabytes a view.
@@ -334,6 +354,7 @@ for (const { name } of sessions) {
   const one = readJson(path);
   all.push(...one.zombies);
   faults.push(...one.faults);
+  unjudged += (one.unjudged ?? []).length;
 }
 /** @param {Weighed} one */
 const keyOf = ({ view, metres, hour, palette, lit }) => [view, metres, hour, palette, lit].join(' ');
@@ -366,5 +387,5 @@ writeFileSync(join(work, 'rows.json'), JSON.stringify(rows));
 for (const fault of faults) console.log(fault);
 /** @param {'plain' | 'tone' | 'noDarker'} of */
 const under1 = (of) => rows.filter((row) => row[of] < 1).length;
-console.log(`${rows.length} pairs; under their mark ${under1('plain')} without tone, ${under1('tone')} with it, ${under1('noDarker')} with no-darker; ${faults.length} faults`);
+console.log(`${rows.length} pairs; under their mark ${under1('plain')} without tone, ${under1('tone')} with it, ${under1('noDarker')} with no-darker; ${unjudged} pictures the core did not judge; ${faults.length} faults`);
 process.exit(faults.length === 0 ? 0 : 1);
