@@ -31,13 +31,13 @@ impl Noise {
 
 /// The loudest noise a player makes in a tick in which it moved from `before` to `after` and `built`, if it makes
 /// one: a step on the ground at or above the content's speed, or on a ladder at it in all three axes together, a
-/// landing from the air, a build whatever the speed. One lying, or changing to or from it, makes no step. A
-/// climber stepping off a ladder is no landing: it never fell.
+/// landing from the air, a build whatever the speed. A step is judged by the speed alone, whether one walks or lies:
+/// a crawl is silent for being slow, and who runs into lying down is heard until as slow as a walker who is not.
+/// A climber stepping off a ladder is no landing: it never fell.
 pub(crate) fn loudest(noise: &NoiseContent, before: &ActorState, after: &ActorState, built: bool) -> Option<f32> {
     let [x, y, z] = after.velocity;
     let climbing = after.mode == MorkMovementMode::Climb && x.hypot(y).hypot(z) >= noise.step_min_speed_m_per_s;
-    // A crawl and a change of stance are silent at any speed (D-TDBHLMSH64FG3TOK).
-    let walking = after.grounded && !after.mode.lies() && x.hypot(z) >= noise.step_min_speed_m_per_s;
+    let walking = after.grounded && x.hypot(z) >= noise.step_min_speed_m_per_s;
     let landing = !before.grounded && after.grounded && before.mode != MorkMovementMode::Climb;
     [(walking || climbing, noise.step_radius_m), (landing, noise.land_radius_m), (built, noise.build_radius_m)]
         .into_iter()
@@ -90,7 +90,9 @@ impl Noises {
 
 #[cfg(test)]
 mod tests {
-    use mork_core::movement::ActorState;
+    use mork_core::content::SharedContent;
+    use mork_core::movement::{Action, ActorState, Ladders, MoveInput, Solids, step};
+    use mork_core::world::block::Facing;
 
     use super::*;
 
@@ -139,13 +141,53 @@ mod tests {
         assert_eq!(loudest(&NOISE, &moving(false, 0.0), &stood, false), Some(10.0), "a walker's landing is as before");
     }
 
+    /// A floor whose top is at 4 m.
+    struct Floor;
+
+    impl Solids for Floor {
+        fn solid(&self, [_, y, _]: [i32; 3]) -> bool {
+            y < 8
+        }
+    }
+
+    impl Ladders for Floor {
+        fn ladder(&self, _: [i32; 3]) -> Option<Facing> {
+            None
+        }
+    }
+
     #[test]
-    fn a_crawl_and_a_change_of_stance_are_silent_at_any_speed_and_a_build_lying_is_not() {
-        let still = moving(true, 0.0);
+    fn a_runner_that_lies_down_is_heard_on_each_tick_as_fast_as_a_step_and_on_none_slower() {
+        let folder = mork_test_support::content::compiled("test-prone");
+        let shared = SharedContent::load(&folder).expect("the set with a player that lies loads");
+        let habitus = *shared.actors().habitus_table().player();
+        let dt = 1.0 / 30.0;
+        let position = MorkPosition::of_voxel_centre([0, 8, 0]);
+        let mut state = ActorState { position, grounded: true, ..ActorState::default() };
+        let run = MoveInput { forward: 127, ..MoveInput::neutral() };
+        for _ in 0..30 {
+            state = step(&habitus, dt, &state, run, &Floor);
+        }
+        let mut input = MoveInput { action: Action::LieDown, ..run };
+        let (mut heard, mut silent) = (0, 0);
+        for tick in 0..30 {
+            let next = step(&habitus, dt, &state, input, &Floor);
+            assert!(next.mode.lies(), "tick {tick}");
+            let fast = next.velocity[0].hypot(next.velocity[2]) >= NOISE.step_min_speed_m_per_s;
+            let noise = loudest(&NOISE, &state, &next, false);
+            assert_eq!(noise, fast.then_some(NOISE.step_radius_m), "tick {tick}: {next:?}");
+            (heard, silent) = (heard + u32::from(fast), silent + u32::from(!fast));
+            (state, input) = (next, run);
+        }
+        assert!(heard > 1 && silent > 1, "it ran into the crawl: {heard} ticks heard, {silent} silent");
+    }
+
+    #[test]
+    fn a_crawl_is_silent_and_a_build_lying_is_not() {
         for mode in [MorkMovementMode::LyingDown, MorkMovementMode::Prone, MorkMovementMode::GettingUp] {
-            let lying = ActorState { mode, ..moving(true, 5.0) };
-            assert_eq!(loudest(&NOISE, &still, &lying, false), None, "{mode:?}");
-            assert_eq!(loudest(&NOISE, &lying, &lying, true), Some(14.0), "{mode:?}: a build");
+            let crawling = ActorState { mode, ..moving(true, 0.8) };
+            assert_eq!(loudest(&NOISE, &crawling, &crawling, false), None, "{mode:?}");
+            assert_eq!(loudest(&NOISE, &crawling, &crawling, true), Some(14.0), "{mode:?}: a build");
         }
     }
 

@@ -56,7 +56,8 @@ parts.
     the same edit alike*; fails where a caller still reads the habitus;
   - *lying one builds; in a change a build, and in all three a strike, is denied with the new reason in `Denied`
     (`core/src/build.rs`), by the server and in the prediction*;
-  - *a crawl and a change make no noise, building while lying does*;
+  - *a crawl makes no noise, building while lying does, and a runner who lies down is heard on each tick as fast as a
+    step and on none slower*;
   - *join, lie down, leave, join, then neutral ticks: stands*; *a mob saved in one of the three is refused*;
   - *each cell "Refused" in section 5 but the pose's and the boxes', at 30 and at 128 ticks a second*;
   - *a place one can't stand in is not entered lying, and a block one can climb standing is climbed lying*.

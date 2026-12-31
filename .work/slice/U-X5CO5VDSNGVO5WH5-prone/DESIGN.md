@@ -149,7 +149,8 @@ the blow coming. The server answers with a reason of its own in `Denied`. Aiming
 found the ground**, and that voxel is opaque: there the ground's voxel is taller than the ground. A point in a wall, in
 another block, or deeper in the ground is never lifted, and one whose voxel is opaque in the end is unseen. The question
 is `opaque`, as `cone.rs#line_of_sight_clear` asks it, not `solid`: behind glass one is seen. So a kerb hides whoever
-lies. **Noise** (D-TDBHLMSH64FG3TOK): crawling and changing make none; landing and building do, as today.
+lies. **Noise** (D-TDBHLMSH64FG3TOK): a step is heard by its speed, whoever takes it, so a crawl is silent for being
+slow and who runs into lying down is heard until as slow (section 1); landing and building make theirs, as today.
 
 **Light** (D-4OTYUR435IV4DNRU): the voxels are listed once a tick for each target. Every pass goes over the list, not
 over a box, and the list helps tell whether a kept light still holds. The *lit* box holds the list **and the eye's
