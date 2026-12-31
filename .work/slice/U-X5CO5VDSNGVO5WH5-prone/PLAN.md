@@ -1,125 +1,77 @@
 # Plan: a player lies down
 
-2026-12-31. The design is `DESIGN.md`; "section n" is a section of it. Each step builds, passes the gate and can merge
-alone.
+The design is `DESIGN.md`; "section n" is a section of it. Three steps, one after another. Each builds, passes the gate
+and merges alone, and after the first two the shipped game is what it was: no shipped kind has `prone`, so the key does
+nothing. Tests get it from a helper in the test support that gives the *shipped* player `prone` in memory, as
+`laying_desk` changes its content; that one is a doll with the pose, so it passes every check of the loader.
+`content/packs/mork.test.ts` stays as it is.
 
-Two things differ from the milestone's order (flat, slope, crawl, hit and zombie). The crawl's *speed* is in the step
-from the start, as the walk takes a speed anyway and forbidding it would be code to throw away; step 5 is what makes
-it a crawl that holds. And steps 1 and 2 come before anything is seen, because box, eyes, wire and save must be right
-on the day the key exists.
+## 1. The stance: step, input, wire, prediction, eyes
 
-## Steps
+- **Files**: `core/src/content/habitus.rs` (`prone`, its checks), `core/src/movement.rs` (three modes, `changing`, two
+  actions, `eye_height`, `stepping_mode`), new `core/src/movement/prone.rs`, `core/src/protocol.rs`,
+  `core/src/{build,held}.rs`, `core/src/predict.rs`, `core/src/predict/view.rs`, `core/src/replica/lights.rs`,
+  `server/src/{sim,pilot,devtools}.rs`, `server/src/storage/codec.rs` (`read_mob`), `capi/src/{ffi,state,walking,
+  actors,remotes}.rs`, `client/src/{window_main,camera}.c` (they are given the eye height).
+- **Tests**, on both grounds where it moves:
+  - *a case for each row of "What happens" in section 1*; fails if a second wish turns a change round, or a fall ends
+    the mode;
+  - *turned back on every tick of both changes: the eyes never move by more than a tick's share*; fails on a rounding
+    that jumps or ends early;
+  - *replay from acknowledgements that went through the encoder and decoder, late, twice, lost, with a stall, and with
+    a placement in between: mode, `changing` and place are the server's on every tick*; fails if the header drops the
+    ticks;
+  - *the wire*: every mode and incarnation there and back; the climb byte with 1 to 127; 0 and 128 ticks, a grab or a
+    ladder beside a change refused; the record 36 bytes;
+  - *lying, the aim starts 0.29 m over the feet, also from the server's word while fenced, and server and client judge
+    the same edit alike*; fails where a caller still reads the habitus;
+  - *join, lie down, leave, join, then neutral ticks: stands*; *a mob saved in one of the three is refused*;
+  - *each cell "Refused" in section 5, at 30 and at 128 ticks a second*;
+  - *a place one can't stand in is not entered lying, and a block one can climb standing is climbed lying*.
+- **Must not change**: walking, climbing and flight replays bit for bit; the numbers of the modes there are; the sweeps
+  of a step.
 
-### 1. Box and eyes are asked by state
-Nothing changes in play.
-- **Files**: `core/src/content/habitus.rs` (`posed`, `eye_height`), `core/src/movement.rs`, `core/src/predict.rs`,
-  `core/src/build.rs`, `core/src/replica/lights.rs`, `core/src/world/light.rs`, `server/src/sim.rs`,
-  `capi/src/{actors,remotes}.rs`, `client/src/{window_main,camera}.c`: the table in section 1.
-- **Tests**: the ones there are. New: the eye height that the C API gives for a standing own player is the habitus's;
-  fails if a caller reads another state.
-- **Must not change**: any figure of the step's replays and of the siege; no byte on the wire.
+## 2. The one body: ground, pose, hits, sight, light
 
-### 2. The stance in the step, the input, the wire and the save
-No shipped kind has `prone` yet; the test pack's player does.
-- **Files**: `core/src/content/habitus.rs` (`ProneContent`, `MorkProne`, `validate`, `feed_tunable`),
-  `core/src/content/actors.rs` (the hunters' rule, section 5), `core/src/movement.rs` (`Prone = 4`,
-  `ActorState.changing`, `Action::{LieDown, GetUp}`), new `core/src/movement/prone.rs` (enter, change, leave),
-  `core/src/movement/facets/{mod,questions,step}.rs`, `core/src/build.rs` (strikes, and builds while changing,
-  refused), `core/src/protocol.rs`, `core/src/predict.rs`, `core/src/held.rs`,
-  `server/src/{sim,actors,characters,devtools,told}.rs`, `server/src/storage/codec.rs` (`FORMAT` 7),
-  `capi/src/{ffi,walking,state}.rs`, `content/packs/mork.test.ts`.
-- **Tests**, each on both grounds where it moves:
-  - *the table of section 2, a case a row*; fails if a change ends early, a second wish turns it back, or a fall or
-    slide ends the mode;
-  - *under a roof of 1.5 m one lies, crawls and can't get up; a step further one can*; fails if the low box is not
-    used, or room is asked against it;
-  - *turned back halfway up, under a roof that was built meanwhile*; fails if a change needs a second test;
-  - *a low box crawls up single blocks* (the trial's stairs); fails if the step height is cut with the height;
-  - *10,000 random inputs with the two actions, replayed from every acknowledged state, end where the server does*;
-    fails if `changing` is lost in the header;
-  - *wire*: every mode and incarnation there and back, the climb byte with 1 to 127 ticks, unnamed values refused, the
-    record 36 bytes, a full header in its budget;
-  - *save*: left lying under a low roof, back in the same place, lying; left halfway, back standing; a mob saved lying
-    whose kind can't, refused;
-  - *content*: one refusal for each cell "refused" in section 7, and a hunter taller than `prone.height`.
-- **Must not change**: climbing and flight tests; `MorkMovementMode`'s numbers so far.
-
-### 3. Flat ground: the key, the eyes, the pose
-The first step one can play. The shipped player gets `prone` with 1.5 m.
-- **Files**: `client/src/walk.{c,h}` (a level and a hold on one row), `client/src/walk_test.c`,
-  `client/src/window_main.c`, `core/src/actors/{compose,doll,rigs,manifest,table}.rs` (the `prone` weight, the pose's
-  eye), `capi/src/remotes.rs`, `content/packs/mork.body.ts`, `content/local/en.ts` and the notice line, the client
-  manual.
+- **Files**: new `core/src/movement/lie.rs` (the slope, its easing, the three boxes, the ten points),
+  `core/src/actors/{compose,doll,rigs,manifest,table}.rs`, `capi/src/remotes.rs` (others' changes, the easing),
+  `core/src/world/{light,perception,cone}.rs`, `core/src/replica/lights.rs`, `server/src/sim.rs`.
 - **Tests**:
-  - *`walk_test`: C held lies down once, held again gets up once, a tap sends nothing, in flight C is the descend
-    level and no action*;
-  - *the posed eye stays on the camera's vertical, within 1 cm, on every tick of both changes*
-    (`core/tests/first_person.rs`); fails if eye and pose move at different speeds;
-  - *a second player's drawn bones equal the own ones for the same state* (`capi/src/remotes/tests.rs`);
-  - *nothing of the own body is nearer than the clearance, looking all round while lying*;
-  - *a refused `GetUp` shows the notice, a lying down refused does not*.
-- **Shown**: a picture from the side, from above and in first person, flat, for the owner.
-- **Must not change**: the walking, climbing and airborne poses (the composer's fixtures).
+  - *planes of 0, 10, 20, 30 and 45 degrees at eight headings: pitch and roll within 1 degree, the pivot on the plane,
+    the eye over it by what section 2 says*; fails on the wrong reference point or sign;
+  - *a ridge, a gully, a ledge, a block before and behind, a wall 0.6 m behind, no ground at all: numbers written out*;
+  - *the vertices of the drawn doll lie in the three boxes, on every tick of both changes, from standing, walking and
+    running, through a turn, at a wall, over a gully*; fails if picture and boxes part. Rays at drawn hands, head and
+    feet hit;
+  - *a client that lost words and one that sees the player first in the middle of a change: apart by no more than, and
+    no longer than, sections 1 and 2 say*, from decoded words;
+  - *the posed eye is within 1.5 cm of the state's on every tick of both changes* (`core/tests/first_person.rs`);
+  - *seen on open lit ground at every height of the ground within a voxel; not seen behind a block 0.5 m high; a point
+    in a wall gives nothing*;
+  - *a lamp carried while lying stays told, across the seams between voxels and on slopes*; fails if the lit box leaves
+    the eye's voxel out;
+  - *looks at a lying target go over ten voxels at most, and the list is made once a tick*: counted, not timed;
+  - *the real hunt comes as near to whoever lies as to one who stands there*, on both grounds, on a few chosen places.
+- **Must not change**: what is seen and lit of the upright; the poses there are (the composer's fixtures).
+- **Shown**, from the test's content: pictures from the side, from above and in first person, flat, on 20 and 40
+  degrees, on stairs and at a wall. **The owner accepts the pose here**, and step 3 waits for that.
+- **Harm** takes the boxes from here. If it is in first, its own lying box goes in this step.
 
-### 4. Along the ground
-- **Files**: new `core/src/movement/lie.rs` with its readers for facets and blocks,
-  `core/src/actors/{compose,table}.rs` (root's turn, culling box), `capi/src/remotes.rs` (easing).
-- **Tests**:
-  - *planes of 0, 10, 20, 30 and 45 degrees, eight headings: pitch and roll within 1 degree of the plane's*;
-  - *a ridge, a gully, a ledge, a block's step up behind and in front, a wall 0.6 m behind: the numbers written out*;
-    the wall fails if `length` isn't cut;
-  - *no sampled ground stands over the line by more than 5 cm, on the rough patches*; fails on a wrong first height,
-    as the trial had it at first;
-  - *server and client reckon the same bits from the same state*;
-  - *the drawn bones lie inside the culling box on 45 degrees, head uphill and downhill*.
-- **Shown**: the picture again, on 20 and 40 degrees, over a ridge, on stairs. **The owner's acceptance is of this
-  one.**
-- **Must not change**: where a player stands or goes: movement never reads `lie`.
+## 3. It ships: the key, the camera, the player's `prone`, the bench
 
-### 5. Crawling that holds
-- **Files**: `core/src/movement/facets/` and `core/src/movement/` tests, `server/tests/world/prone.rs` (new),
-  `core/src/actors/compose.rs` (the crawl's gait once there is a clip, by the way drawn), content.
+- **Files**: `client/src/walk.{c,h}`, `client/src/walk_test.c`, `client/src/window_main.c`, `client/src/camera.c` and
+  `capi/src/remotes.rs` (the step lag's cut), `content/packs/mork.body.ts`, `server/tests/world/prone.rs`,
+  `server/tests/servers.txt`, `server/src/stats.rs` (the counters), the client's manual.
 - **Tests**:
-  - *the trial's crawls as a test, 200 on each patch: the lying make at least 95 % of the way the upright make at that
-    speed*; fails on a box that catches;
-  - *eight clients crawl rough ground, lie down and get up, over a link with loss and 150 ms: no difference after the
-    replay, none beyond the walk's own tolerance in what is drawn*;
-  - *an edit takes the ground away under one who lies, and puts a block on the way of one who is getting up*.
-- **Must not change**: `facet_step`'s sweeps for the upright.
-
-### 6. What a hit and a zombie make of it
-- **Files**: `core/src/movement/lie.rs` (the hit volume, the ten voxels), `core/src/world/{light,perception,cone}.rs`
-  (`Body`'s mask), `core/src/replica/lights.rs`, `server/src/sim.rs` (`perceive_targets`, `compute_body_light_into`),
-  `server/tests/world/prone.rs` (`bench`).
-- **Tests**:
-  - *every drawn bone's middle lies in the hit volume, and the volume is nowhere more than 0.15 m from a bone*, over
-    the pictures' grounds; fails if pose and volume part;
-  - *seen on open lit ground from 10 m at every height of the ground within a voxel*; fails if a sample falls into a
-    solid voxel;
-  - *behind a block 0.5 m high not seen lying, seen standing; in one voxel of light, seen by that voxel*;
-  - *client and server light the same voxels*;
-  - *a zombie sent at whoever lies comes within its reach wherever it does for one who stands there* (the trial's
-    `hunters_come`), at the shipped height;
+  - *C held lies down once and held again gets up once; a tap sends nothing; in flight C only descends; a C held while
+    flight begins or ends does nothing until it is let go*;
+  - *crawling up a flight of blocks, and changing on it, the camera is never under the ground nor nearer than the
+    clearance to the own body*; fails if the step lag isn't cut;
+  - *a second client sees lying down, crawling and getting up, in a phase of a shared scenario*;
+  - *the shipped player's eye fits the pose*, as for standing;
   - `mise run deploy U-X5CO5VDSNGVO5WH5 world --ignored --exact prone::bench` (the name as the harness gives it), and
     the siege of record before and after.
-- **Must not change**: verdicts on the upright: the sight and light tests stand as they are.
-- **Harm** takes the volume when it builds its blows. If harm is there first, its box 0.5 m high is replaced here.
+- **Must not change**: the keys there are, a tap of C, the siege's figures.
 
-### 7. Under things, with zombies after you
-Only on the owner's yes to question 1, and with the zombie's crawl and lying pose there. Without it the slice ends at
-6.
-- **Files**: `content/packs/mork.body.ts` and the zombie's kind (`prone`; the player's 0.6 m),
-  `server/src/sim/states.rs` (lies down when the low box fits ahead and the standing one doesn't, gets up when it fits
-  for 1 s), `server/src/nav/class.rs` (a class for the lying box), `server/src/spacing/door.rs`,
-  `server/src/storage/codec.rs`.
-- **Tests**:
-  - *a player 3 m into a gap one metre high is reached, on both grounds, and so round a corner in it*; fails if only
-    the step crawls and the search doesn't;
-  - *a herd at the gap goes in one after another, and none stays lying outside it*;
-  - *the content rule lets 0.6 m in only because the zombie has `prone`*: take it away and load refuses;
-  - `prone::bench` and the siege of record again. A second nav class is this step's risk: count its cells before
-    building the rest.
-
-## Order and size
-1 to 6 one after another; 4 can start beside 3. The largest is 2. 7 is planned anew when 6 is in, since the ground of
-blocks may be gone by then.
+Step 2 is the largest. If it must be cut, ground and pose go first and hits, sight and light second. That is honest too,
+as nothing is shipped before step 3.

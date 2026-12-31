@@ -21,26 +21,28 @@ is lane B's step B1 of the vehicles milestone, and the first stance beside stand
 
 ## Scope
 In: lying down, crawling and getting up on both grounds; the lying body along the slope, for the picture, hits, sight
-and light; the key (C held); what a save keeps; `prone::bench`. On the owner's yes, zombies that crawl in after a player
-(PLAN.md, step 7).
+and light; the key (C held); `prone::bench`.
 
-Out: crouch (only what must stay open for it); striking and aiming while lying (harm); swimming; making clips: the
-missing ones are named in DESIGN.md, section 6.
+Out: low gaps, the lower box that collides, and zombies that crawl (part two, DESIGN.md, section 7, on the owner's yes);
+crouch (only what must stay open for it); aiming while lying (harm); swimming; making clips.
 
 ## Context & constraints
+- What collides stays the standing box, always. So there is no safe place, no room to ask for and nothing to save.
+- What is drawn is what is hit, at a wall too. One function in the core lays the body, for picture, hits, sight, light.
+- The shipped player gets `prone` in the last step alone, when all of that is there.
 - The base game stands on the ground of blocks and moves to the faceted one soon: it holds on both, and nothing is
   built that only the old one needs.
 - The step is shared and replayed: the stance is entered by the step, never by a mode asked for (as climbing is).
 - No byte free on the wire (L-ZAUYVHHOCIK5VDFF): mode and action take bits. The mode's third bit revises
   D-WVI7RZ4E2DOVIKAN.
 - The worst siege stands at 7.5 to 7.8 of 8 ms on the reference machine: nothing may be added for each hunter.
-- There is one lying pose for the player and no crawl clip, for player or zombie.
-- Lying must not be a way to be safe: no hunter that can't lie may be taller than the gap a player can lie in.
+- There is one lying pose for the player and no crawl clip.
 - Beside it: harm (U-72XKQ56JVQXS6L3Q), the moving zombie (U-47SFLRCQGVHL33H7), air and sun (U-SIESWGBNCHR277AI).
   DESIGN.md ends with where they meet.
 
 ## Next
-A review of DESIGN.md and PLAN.md, and the owner's answers to its three questions. Steps 1 and 2 need neither answer.
+The reviewer reads the fixes in DESIGN.md and PLAN.md. Step 1 needs none of the owner's three answers. The pose is
+shown to the owner in step 2, before the key ships in step 3.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
