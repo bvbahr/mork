@@ -31,6 +31,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::*;
 
 mod cases;
+mod costs;
 mod edits;
 mod figures;
 mod geom;

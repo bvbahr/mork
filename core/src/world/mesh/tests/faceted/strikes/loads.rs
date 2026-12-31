@@ -14,7 +14,6 @@ use std::fmt::Write as _;
 use super::geom::{V, add, mul, sub};
 use super::judge::{Held, Judge};
 use super::*;
-use crate::thread_cpu;
 
 const CARS: usize = 8;
 const MOVING: usize = 16;
@@ -482,6 +481,7 @@ struct Tick {
     moving: bool,
     /// Whether a body was put somewhere by hand before it.
     put: bool,
+    cost: costs::Cost,
 }
 
 /// What happened, beside what a tick cost.
@@ -529,6 +529,7 @@ struct Run<'a> {
     /// Whether the car of wake-all has gone through the heap and brakes.
     braked: bool,
     base_bytes: i64,
+    kernel: costs::Kernel,
 }
 
 impl Run<'_> {
@@ -673,17 +674,18 @@ impl Run<'_> {
     /// A tick: only the wheels and the engine's steps are timed and counted.
     fn tick(&mut self) -> Tick {
         let mut told = Tick::default();
-        let began = thread_cpu::used().expect("the thread's CPU clock reads");
-        for _ in 0..self.steps {
-            let before = self.world.asked();
-            self.world.wheels();
-            let between = self.world.asked();
-            self.world.step();
-            told.wheels += between - before;
-            told.step += self.world.asked() - between;
-            self.lived.peak_bytes = self.lived.peak_bytes.max(self.world.live() - self.base_bytes);
-        }
-        told.ms = thread_cpu::since(Some(began)).expect("the thread's CPU clock reads").as_secs_f64() * 1000.0;
+        told.cost = self.kernel.time(|| {
+            for _ in 0..self.steps {
+                let before = self.world.asked();
+                self.world.wheels();
+                let between = self.world.asked();
+                self.world.step();
+                told.wheels += between - before;
+                told.step += self.world.asked() - between;
+                self.lived.peak_bytes = self.lived.peak_bytes.max(self.world.live() - self.base_bytes);
+            }
+        });
+        told.ms = told.cost.ms;
         told
     }
 
@@ -1024,6 +1026,7 @@ fn run(case: Case, double: bool, options: Options, patch: &Patch) -> Vec<String>
         awake_for: [0; BODIES],
         began_at: [[0.0; 3]; BODIES],
         base_bytes,
+        kernel: costs::Kernel::new(),
     };
     run.reset(false);
     run.go(&mut ticks);
@@ -1041,6 +1044,7 @@ fn run(case: Case, double: bool, options: Options, patch: &Patch) -> Vec<String>
         println!("  {own}");
     }
     println!("  the bits of every body's way, folded: {:016x}", run.lived.bits);
+    costs::write(case.name(), ticks.iter().map(|t| t.cost));
     print(case, &ticks, &run.lived)
 }
 
