@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-PCVPSGR2BQ3ZLP6E
 owner:
   - BR
@@ -43,9 +43,7 @@ crouch (only what must stay open for it); aiming while lying (harm); swimming; m
   DESIGN.md ends with where they meet.
 
 ## Next
-The lead checks DESIGN.md and PLAN.md; then step 1 is built. It needs none of the owner's three answers, which are asked
-in `vehicles/prone/prone.ask.json` on the shelf. Each step's code gets its own review. The pose is shown to the owner in
-step 2, before the key ships in step 3.
+Step 1 of PLAN.md, the stance, by a coder; then astra reviews its diff, the gate, the merge. Two reviews of the design are on the shelf in `vehicles/prone/`; what the second left open was re-scoped (no easing, ticks left on the wire) and checked by the lead. The owner's three questions are in `vehicles/prone/prone.ask.json` there; none holds up step 1.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
