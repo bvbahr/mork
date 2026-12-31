@@ -48,7 +48,8 @@ The lead has read the settled design (2026-12-30): it stands, but it was written
 1. DESIGN.md and PLAN.md were checked against main at 1abc2a63 and corrected (2026-12-30, `gpc21:/opt/coding/share/mork/air-and-sun/design-check-3.md`). What the haze costs is still a guess.
 2. Step 3, the views, is built (Evidence). **The pin is `a45b00543`**, before task/base-on-facets changes the base ground. Its own timed visits are taken in pairs with the light's build in step 8.
 3. The light, steps 4 to 8, on `trial/light` from the pin, in a worktree of its own (`.claude/worktrees/light`). Never merged. The house's door leaf isn't waited for: it changes no light.
-4. Shade where things meet the ground (B-OWPXBYD46VLIJD76) needs a unit of its own right after.
+4. The light isn't shown to the owner while zombies stand out this much less than today. A factor of its own for figures is weighed first on the pictures there are, by hour, then built, then weighed again. A figure under the shade's floor is a change of DESIGN.md's rule and goes on the owner's page.
+5. Shade where things meet the ground (B-OWPXBYD46VLIJD76) needs a unit of its own right after.
 
 The window's span has 2.5 ms in a window of 1920×1080 (D-CBCY4M2MH23FPM7A) and takes 2.14 there in the town's street, so step 7 has about 0.36 for the tone.
 
@@ -76,6 +77,7 @@ The window's span has 2.5 ms in a window of 1920×1080 (D-CBCY4M2MH23FPM7A) and 
 - What the tone costs on the reference machine (2026-12-31, `e626ec49e`, two visits a way, others' processor time at most 1.1 %, and near 12 % in two visits whose figures agree with their pair's): in the town's street walked at 1920×1080 the window's span goes from 1.85 to 1.87 ms on the mean, 1.90 of 2.5 at p99, and to 1.88 with `no-darker`; the frame from 6.36 to 6.38. In the street at noon at 1280×720 nothing is to be seen.
 - The dither (`c61370cdf`, the word `dither`, which needs `sky`) stands in the sky's own draw, half a step. No pixel but the sky's changes, none by more than one step of 255, and no edge shows where the haze ends in the sky.
 - Step 8's views (`a4b6dd2d5`): `still-porch-lit`, `still-overhang-lit` and `still-friend-lit`, before a dressed house. They aren't the spots the records name, where the beam had to be turned by a change of the code: their times aren't to be set beside the old ones. The town's two further places at night are lane and cross.
+- Step 8, how zombies stand out (`trial/light` to `953a88194`, `tools/light/zombies.mjs`; in software, by its coder and not repeated by the lead). 1,632 pairs of a zombie and what is behind it, none hidden. With the tone 918 are under their mark (noon 318 of 480, evening 293 of 480, night 265 of 480, flashlight 42 of 192), 410 of them under three quarters of it and 69 under half. Without the tone 901, with `no-darker` 886: the tone isn't the cause. In five night pairs looked at word by word, `shade` is: it lights a figure nearly as a wall, where the pin holds a figure's side to the camera at about .28 against a wall's .65, so the figure comes up to the brightness of what is behind it. By day the same is likely and not proven. The measure sees brightness only, and near zombies were seen along +z only. Table and pictures: `gpc21:/opt/coding/share/mork/air-and-sun/step-8/`.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
