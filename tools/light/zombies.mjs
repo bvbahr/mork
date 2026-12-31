@@ -8,7 +8,9 @@
 // The places file, zombies-places.json where none is named, holds the cameras (`eye`, and `yaw` in degrees from +z to
 // +x), each with the zombies that count in it and how far they are, and which cameras share a session: `day` is run at
 // noon and in the evening, `night` with a flashlight in the hand of a player who stands at the first camera of each,
-// `dark` at night with none. A session shoots each camera twice, the second time without its actors.
+// `dark` at night with none. A view's zombies look to -z, at a camera that looks to +z, or by its `heading` in degrees.
+// With `only`, a pattern, no other sessions are run than those whose names it fits. A session shoots each camera twice,
+// the second time without its actors.
 //
 // D is the mean over a zombie's pixels of |l with it - l without it|, in steps of 255, l the brightness of the encoded
 // colour. Its pixels are those the check run marks as that figure's, whether they differ or not. A zombie of which no
@@ -28,8 +30,8 @@ import { bright, toned } from './curve.mjs';
 import { readDump, readPng } from './read.mjs';
 
 /** @typedef {{ metres: number, x: number, z: number }} Zombie x and z in voxels */
-/** @typedef {{ kind: 'wood' | 'wall', eye: number[], yaw: number, player: number[], zombies: Zombie[] }} View */
-/** @typedef {{ views: Record<string, View>, sessions: { day: string[][], night: string[][], dark: string[][] } }} Places */
+/** @typedef {{ kind: 'wood' | 'wall', eye: number[], yaw: number, player: number[], heading?: number, zombies: Zombie[] }} View */
+/** @typedef {{ views: Record<string, View>, sessions: { day: string[][], night: string[][], dark: string[][] }, only?: string }} Places */
 /** @typedef {{ name: string, set: string, light: string, palette: string, hour: string, lit: boolean, views: string[] }} Session */
 /**
  * @typedef {object} Weighed
@@ -128,13 +130,17 @@ function makeSet(set, hour, palette, names) {
     visit.timeout_ms = 600_000;
     visit.centre = first.eye.map((metres) => Math.floor(metres / 8));
   });
-  const mobs = new Map(names.flatMap((name) => viewOf(name).zombies.map(({ x, z }) => [`${x},${z}`, { x, z }])));
+  const mobs = new Map(
+    names.map(viewOf).flatMap(({ zombies, heading = 180 }) =>
+      zombies.map(({ x, z }) => [`${x},${z}`, { x, z, heading_deg: heading }]),
+    ),
+  );
   edit(join(folder, 'server.json'), ({ players, world, capacity }) => {
     [players.spawn_x, players.spawn_z] = first.player.map((metres) => Math.round(2 * metres));
     world.mobs = Object.fromEntries(
       [...mobs.values()].map((at, i) => [
         `mork.light:z${i}`,
-        { kind: 'mork.bestiary:zombie_1', ...at, heading_deg: 180 },
+        { kind: 'mork.bestiary:zombie_1', ...at },
       ]),
     );
     Object.assign(world, { generation_threads: 4, chunk_loads_per_tick: 32, stream_kbit_per_s: 100_000 });
@@ -335,8 +341,9 @@ for (const [group, hour, lit] of /** @type {[string[][], string, boolean][]} */ 
   for (const [i, views] of group.entries()) {
     for (const palette of ['today', 'dry']) {
       const set = `zz-z-${hour}-${palette}-${i}`;
-      makeSet(set, hour, palette, views);
-      for (const light of Object.keys(LIGHTS)) {
+      const lights = Object.keys(LIGHTS).filter((light) => new RegExp(places.only ?? '').test(`${set}-${light}`));
+      if (lights.length > 0) makeSet(set, hour, palette, views);
+      for (const light of lights) {
         sessions.push({ name: `${set}-${light}`, set, light, palette, hour: lit ? 'night' : hour, lit, views });
       }
     }

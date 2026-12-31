@@ -1,0 +1,22 @@
+{
+  "only": "(noon|night)-today-.*-(pin|warm)$",
+  "views": {
+    "wall-back16": {"kind": "wall", "eye": [-8586.25, 1.0, 1311.25], "yaw": 180, "player": [-8586.25, 1311.75], "heading": 0, "zombies": [{"metres": 4.8, "x": -17170, "z": 2613}]},
+    "wall-back14": {"kind": "wall", "eye": [-8569.25, 0.82, 1309.25], "yaw": 180, "player": [-8569.25, 1309.75], "heading": 0, "zombies": [{"metres": 12, "x": -17146, "z": 2595}]},
+    "wall-back19": {"kind": "wall", "eye": [-8535.25, 1.0, 1317.25], "yaw": 180, "player": [-8535.25, 1317.75], "heading": 0, "zombies": [{"metres": 12, "x": -17074, "z": 2610}]},
+    "wall-back27": {"kind": "wall", "eye": [-8547.25, 0.56, 1328.25], "yaw": 180, "player": [-8547.25, 1328.75], "heading": 0, "zombies": [{"metres": 4.8, "x": -17095, "z": 2646}]},
+    "wall-back25": {"kind": "wall", "eye": [-8609.25, 0.99, 1324.25], "yaw": 180, "player": [-8609.25, 1324.75], "heading": 0, "zombies": [{"metres": 4.8, "x": -17221, "z": 2639}]},
+    "wall-back34": {"kind": "wall", "eye": [-8613.25, 1.02, 1342.25], "yaw": 180, "player": [-8613.25, 1342.75], "heading": 0, "zombies": [{"metres": 4.8, "x": -17226, "z": 2674}]},
+    "wall-back29": {"kind": "wall", "eye": [-8570.25, 0.72, 1333.25], "yaw": 180, "player": [-8570.25, 1333.75], "heading": 0, "zombies": [{"metres": 12, "x": -17148, "z": 2643}]},
+    "wood-back5": {"kind": "wood", "eye": [-688.25, 13.19, 1601.25], "yaw": 180, "player": [-688.25, 1601.75], "heading": 0, "zombies": [{"metres": 4.8, "x": -1375, "z": 3193}, {"metres": 12, "x": -1377, "z": 3178}]},
+    "wood-back10": {"kind": "wood", "eye": [-621.25, 21.21, 1614.25], "yaw": 180, "player": [-621.25, 1614.75], "heading": 0, "zombies": [{"metres": 4.8, "x": -1244, "z": 3218}, {"metres": 12, "x": -1238, "z": 3204}]},
+    "wood-back12": {"kind": "wood", "eye": [-603.25, 20.33, 1616.25], "yaw": 180, "player": [-603.25, 1616.75], "heading": 0, "zombies": [{"metres": 4.8, "x": -1204, "z": 3223}, {"metres": 12, "x": -1209, "z": 3208}]},
+    "wood-back21": {"kind": "wood", "eye": [-684.25, 20.95, 1641.25], "yaw": 180, "player": [-684.25, 1641.75], "heading": 0, "zombies": [{"metres": 4.8, "x": -1367, "z": 3273}, {"metres": 12, "x": -1370, "z": 3258}]},
+    "wall-back22": {"kind": "wall", "eye": [-8572.25, 1.02, 1322.25], "yaw": 180, "player": [-8572.25, 1322.75], "heading": 0, "zombies": [{"metres": 12, "x": -17148, "z": 2620}]}
+  },
+  "sessions": {
+    "day": [["wall-back16", "wall-back14", "wall-back19", "wall-back22"], ["wall-back27", "wall-back25", "wall-back34", "wall-back29"], ["wood-back5", "wood-back10", "wood-back12", "wood-back21"]],
+    "night": [],
+    "dark": [["wall-back16", "wall-back14", "wall-back19", "wall-back22"], ["wall-back27", "wall-back25", "wall-back34", "wall-back29"], ["wood-back5", "wood-back10", "wood-back12", "wood-back21"]]
+  }
+}
