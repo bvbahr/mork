@@ -43,9 +43,11 @@ const start = (state === 'study' ? 5 / 8 : 3 / 4) * VIEW;
 
 /** @type {Map<number, { up: number, down: number }>} by distance: the sums whose quotient is the share left */
 const read = new Map(TABLE.map((metres) => [metres, { up: 0, down: 0 }]));
-let [held, off, most, mostAt, unlit, shut, figures, joins, join] = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+let [held, off, most, mostAt, unlit, shut, figures, late, joins, join] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 /** @type {[number, number]} */
 let farthest = [0, 0];
+/** @type {[number, number]} the sines of the lowest and the highest */
+let joined = [1, -1];
 /** @param {{ pixels: Uint8Array, channels: number }} picture @param {number} column @param {number} row @returns {Vector} */
 const colour = ({ pixels, channels }, column, row) => {
   const at = (row * width + column) * channels;
@@ -70,6 +72,11 @@ for (let row = 0; row < height; row++) {
     if (level === 0) {
       unlit++;
       off += apart(here, [0, 0, 0]) > 0 ? 1 : 0;
+      continue;
+    }
+    // The other run may have ended before the last chunks of the view had come.
+    if ((proof.light[at] ?? 0) < 0) {
+      late++;
       continue;
     }
     const raw = proof.light[at + 3] ?? 0;
@@ -101,19 +108,21 @@ for (let row = 0; row < height; row++) {
       }
     }
     // Where the view ends, the ground is the sky beside it.
-    if (metres < VIEW - 0.5 || raw < 1) continue;
+    if (clear > 0 || raw < 1) continue;
     for (const [c, r] of [[column, row - 1], [column - 1, row], [column + 1, row]]) {
       if (c === undefined || r === undefined || c < 0 || r < 0 || c >= width || (light[index(c, r)] ?? 0) >= 0) continue;
       joins++;
+      joined = [Math.min(joined[0], y / metres), Math.max(joined[1], y / metres)];
       join = Math.max(join, apart(here, colour(hazed, c, r)));
     }
   }
 }
 console.log(
   `${state} at ${hour.toFixed(3)} h: ${held} pixels held to the rule, ${off} off it, most ${most.toFixed(2)} of 255 at ` +
-    `(${mostAt % width}, ${height - 1 - Math.floor(mostAt / width)}); ${unlit} without light, ${figures} of figures; ` +
+    `(${mostAt % width}, ${height - 1 - Math.floor(mostAt / width)}); ${unlit} without light, ${figures} of figures, ${late} the other run lacks; ` +
     `${shut} lit without sky light, the farthest at ${farthest[0].toFixed(1)} m of ${VIEW} and ${farthest[1]} of 255 bright; ` +
-    `${joins} places where the view's end meets the sky, up to ${join} apart`,
+    `${joins} places where the view's end meets the sky, up to ${join} apart` +
+    (joins > 0 ? `, at sines of ${joined[0].toFixed(2)} to ${joined[1].toFixed(2)} over the horizon` : ''),
 );
 for (const [metres, { up, down }] of read) {
   if (down === 0) continue;
