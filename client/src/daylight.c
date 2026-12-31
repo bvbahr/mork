@@ -218,6 +218,8 @@ bool daylight_parse(DaylightLook *out, const char *words)
         { "sky", &out->sky },
         { "clouds", &out->clouds },
         { "haze", &out->haze },
+        { "tone", &out->tone },
+        { "no-darker", &out->no_darker },
         { "proof", &out->proof },
         { "low-shade", &out->low_shade },
         { "half-sun", &out->half_sun },
@@ -258,6 +260,10 @@ bool daylight_parse(DaylightLook *out, const char *words)
     }
     if ((out->clouds || out->haze) && !out->sky) {
         fprintf(stderr, "MORK_LIGHT asks for '%s' without 'sky'\n", out->clouds ? "clouds" : "haze");
+        return false;
+    }
+    if (out->no_darker && !out->tone) {
+        fprintf(stderr, "MORK_LIGHT asks for 'no-darker' without 'tone'\n");
         return false;
     }
     return true;

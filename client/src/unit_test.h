@@ -58,6 +58,8 @@ void dome_checks(void);
 
 /* The trial's haze: its share by distance, where its fog begins and what the shaders are given (haze_test.c). */
 void haze_checks(void);
+/* The trial's tone: what it leaves of greys and colours in every state, and under any light curve (tone_test.c). */
+void tone_checks(void);
 /* The mark on the block aimed at: its place, its side, its look, and when there is none (block_mark_test.c). */
 void block_mark_checks(void);
 /* A lost context and a GPU out of memory, as GL reports them (gpu_errors_test.c). */

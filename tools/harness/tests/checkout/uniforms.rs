@@ -13,6 +13,8 @@ const DOME: &str = include_str!("../../../../client/src/dome.h");
 const DOME_RENDER: &str = include_str!("../../../../client/src/dome_render.c");
 const HAZE: &str = include_str!("../../../../client/src/haze.h");
 const HAZE_BLOCK: &str = include_str!("../../../../client/src/haze.c");
+const TONE: &str = include_str!("../../../../client/src/tone.h");
+const WORLD_TARGET: &str = include_str!("../../../../client/src/world_target.c");
 const CARRIED: &str = include_str!("../../../../client/src/carried.h");
 const BEAMS: &str = include_str!("../../../../client/src/beams.h");
 
@@ -132,7 +134,7 @@ fn check_sky_block() {
 
 #[test]
 fn each_shader_takes_the_uniforms_in_the_layout_the_client_uploads() {
-    for source in [TERRAIN, ACTORS, PLANTS, BLOCK_MARK, DAYLIGHT, DOME, DOME_RENDER, CARRIED, BEAMS] {
+    for source in [TERRAIN, ACTORS, PLANTS, BLOCK_MARK, DAYLIGHT, DOME, DOME_RENDER, WORLD_TARGET, CARRIED, BEAMS] {
         let declared = source.matches("\"uniform ").count();
         let described = source.matches("SG_UNIFORMTYPE_").count() + source.matches(".texture_sampler_pairs[").count();
         // The actors' vertex stage reads two of its fragment stage's uniforms, for the haze. Compared and
@@ -170,6 +172,7 @@ fn each_shader_takes_the_uniforms_in_the_layout_the_client_uploads() {
     // One array, whose length dome.h itself holds to the block.
     check_block("DomeUniforms", DOME, DOME_RENDER, "SG_RANGE(dome->uniforms)");
     check_block("CloudUniforms", DOME, DOME_RENDER, "SG_RANGE(dome->clouds)");
+    check_block("ToneUniforms", TONE, WORLD_TARGET, "SG_RANGE(target->tone)");
     check_block("DomeView", DOME_RENDER, DOME_RENDER, "SG_RANGE(view)");
     for renderer in [TERRAIN, PLANTS] {
         check_block("BeamUniforms", BEAMS, renderer, "(sg_range){ beamed, sizeof *beamed }");

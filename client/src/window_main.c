@@ -238,7 +238,7 @@ static bool open_world(void)
     camera_path_init(&app.path, view);
     measure_init(&app.measure, view);
     bool checked = app.options.check_light;
-    return world_target_init(&app.target, (int)view->render_width, (int)view->render_height, checked)
+    return world_target_init(&app.target, view, &app.light, checked)
         && terrain_init(&app.terrain, view, app.host.content, &app.ui.look.cracks,
                         check_shading(CHECK_DARKEN_TERRAIN))
         && carried_init(&app.carried) && beams_init(&app.beams) && block_mark_init(&app.block_mark)
@@ -964,7 +964,7 @@ static bool save_viewpoint_shot(int32_t viewpoint)
     int written = snprintf(path, sizeof path, "%s/%s.png", app.options.viewpoint_shots_dir,
                            app.settings.view.viewpoints[viewpoint].name);
     if (written < 0 || (size_t)written >= sizeof path
-        || !shot_save_image(path, app.target.colour, app.target.width, app.target.height)) {
+        || !shot_save_image(path, world_target_shown(&app.target), app.target.width, app.target.height)) {
         fprintf(stderr, "the shot of viewpoint %s failed\n", app.settings.view.viewpoints[viewpoint].name);
         return false;
     }
@@ -1194,7 +1194,8 @@ static bool eyes_shot_due(void)
 static bool save_eyes_shot(void)
 {
     if (!terrain_culled_for(&app.terrain, &app.camera, world_aspect())
-        || !shot_save_image(app.options.eyes_shot_path, app.target.colour, app.target.width, app.target.height)) {
+        || !shot_save_image(app.options.eyes_shot_path, world_target_shown(&app.target), app.target.width,
+                            app.target.height)) {
         fprintf(stderr, "the shot from the eyes failed\n");
         return false;
     }

@@ -31,6 +31,7 @@ int main(void)
     daylight_checks();
     dome_checks();
     haze_checks();
+    tone_checks();
     block_mark_checks();
     gpu_errors_checks();
     visit_checks();
