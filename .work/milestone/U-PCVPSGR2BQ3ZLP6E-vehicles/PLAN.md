@@ -62,7 +62,8 @@ before anything is built on it, it passes these too, and if one fails the owner 
 - a play course with the real client: the camera behind the car (B-VQSGKBTRW4UB5PSD), and controls that change with what one does
 
 **A3, Two cars.** One and the same meeting, once eased and once with an experimental prediction, over 100 ms round trip with 2 % loss each way and over a
-clean link. Bounds for both are written first. The owner drives the same meeting in the client. It settles two decisions, prediction and wheels: cast wheels are provisional
+clean link. Bounds for both are written first. One of the meetings is from behind at 40 m/s, looked at drawn: there Jolt
+pushes two cars apart by up to 9 cm in one step, which may show as a hitch (`vehicles/jolt-gate.md` on the shelf, part 1). The owner drives the same meeting in the client. It settles two decisions, prediction and wheels: cast wheels are provisional
 until then (the owner, 2026-12-17), and first-game's own slice on vehicles waits for it.
 
 **A4, A slope.** The sheet with pictures comes first. The run begins at the bare bank: a player's own edits build the slope, then a car drives up what stands there.
