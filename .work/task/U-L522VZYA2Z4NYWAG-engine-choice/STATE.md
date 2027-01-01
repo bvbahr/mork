@@ -36,7 +36,7 @@ Out:
 
 
 ## Next
-The rest of A0's gate in the milestone's PLAN.md, on Jolt in 64 bits, from task/engine-jolt. Its bounds are written and reviewed twice (`vehicles/jolt-gate.md` on the shelf, third version); they don't move after a run. Part 0 is done: the server is built for any 64-bit x86. Part 1, two cars that meet, is passed. Next are parts 2 and 3 together, restarts from a save and the same inputs giving the same world (`briefs/engine-jolt-restart.md`): the lead reads their judge before the full runs. Then the ground built beside the tick, memory, and a server for every platform. The three accepted faults aren't looked into again. A bound that is missed goes back to the owner.
+The rest of A0's gate in the milestone's PLAN.md, on Jolt in 64 bits, from task/engine-jolt. Its bounds are written and reviewed twice (`vehicles/jolt-gate.md` on the shelf, third version); they don't move after a run. Part 0 is done: the server is built for any 64-bit x86. Part 1, two cars that meet, is passed. Next are parts 2 and 3 together, restarts from a save and the same inputs giving the same world (`briefs/engine-jolt-restart.md`): begun in `c890fd709`, which is marked unfinished and whose new code hasn't been run once; the crash kind and all of part 3 aren't written. The lead reads their judge before the full runs. Then the ground built beside the tick, memory, and a server for every platform. The three accepted faults aren't looked into again. A bound that is missed goes back to the owner.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
