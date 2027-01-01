@@ -94,6 +94,13 @@ struct Api {
     touching: unsafe extern "C" fn(*const c_void, *mut f64, u32) -> u32,
     share_ground: unsafe extern "C" fn(*mut c_void, *const c_void, f64),
     moved: unsafe extern "C" fn(*const c_void, u32, *mut Moved),
+    restore: unsafe extern "C" fn(*mut c_void, *const Body, *const State) -> u32,
+    shape: unsafe extern "C" fn(*const f64, u32, *const u32, u32) -> *mut c_void,
+    free_shape: unsafe extern "C" fn(*mut c_void),
+    part_shape: unsafe extern "C" fn(*mut c_void, *const c_void, *const f64, f64),
+    swap_shape: unsafe extern "C" fn(*mut c_void, u32, *const c_void),
+    parts: unsafe extern "C" fn(*const c_void) -> u32,
+    part_where: unsafe extern "C" fn(*const c_void, u32, *const c_void, *mut f64) -> i32,
 }
 
 unsafe extern "C" {
@@ -183,6 +190,35 @@ impl World {
         unsafe { (self.api.remove_part)(self.raw, u32::try_from(index).expect("a part")) }
     }
 
+    /// A body as a save told it; asleep if it was.
+    pub fn restore(&mut self, body: &Body, state: &State) -> u32 {
+        unsafe { (self.api.restore)(self.raw, body, state) }
+    }
+
+    /// Another part of the ground's one body, of a shape built before.
+    pub fn part_shape(&mut self, shape: &Shape, at: [f64; 3], friction: f64) {
+        assert!(std::ptr::eq(self.api, shape.api), "a shape of the world's own precision");
+        unsafe { (self.api.part_shape)(self.raw, shape.raw, at.as_ptr(), friction) }
+    }
+
+    /// Puts a shape in the place of part `index`, which wakes what lies by it.
+    pub fn swap_shape(&mut self, index: usize, shape: &Shape) {
+        assert!(std::ptr::eq(self.api, shape.api), "a shape of the world's own precision");
+        unsafe { (self.api.swap_shape)(self.raw, u32::try_from(index).expect("a part"), shape.raw) }
+    }
+
+    pub fn parts(&self) -> usize {
+        unsafe { (self.api.parts)(self.raw) as usize }
+    }
+
+    /// Where part `index` is as the engine holds it, and whether it is `shape`.
+    pub fn part_where(&self, index: usize, shape: &Shape) -> ([f64; 3], bool) {
+        let mut at = [0.0; 3];
+        let index = u32::try_from(index).expect("a part");
+        let is = unsafe { (self.api.part_where)(self.raw, index, shape.raw, at.as_mut_ptr()) };
+        (at, is != 0)
+    }
+
     pub fn trunk(&mut self, centre: [f64; 3], half: f64, radius: f64, friction: f64) -> u32 {
         unsafe { (self.api.trunk)(self.raw, centre.as_ptr(), half, radius, friction) }
     }
@@ -253,6 +289,31 @@ impl World {
     /// How full the stack allocator of a step has been, in bytes.
     pub fn temp_peak(&self) -> u32 {
         unsafe { (self.api.temp_peak)(self.raw) }
+    }
+}
+
+/// A mesh's shape that stands apart from any world: any thread may build one, and a world holds on to what it takes.
+pub struct Shape {
+    api: &'static Api,
+    raw: *mut c_void,
+}
+
+impl Shape {
+    pub fn new(double: bool, points: &[f64], indices: &[u32]) -> Self {
+        let api = unsafe { &*if double { jwd_api() } else { jw_api() } };
+        let (p, t) = count(points, indices);
+        let raw = unsafe { (api.shape)(points.as_ptr(), p, indices.as_ptr(), t) };
+        Self { api, raw }
+    }
+}
+
+// Nothing changes a shape once it is built, and Jolt counts its holders atomically.
+unsafe impl Send for Shape {}
+unsafe impl Sync for Shape {}
+
+impl Drop for Shape {
+    fn drop(&mut self) {
+        unsafe { (self.api.free_shape)(self.raw) }
     }
 }
 

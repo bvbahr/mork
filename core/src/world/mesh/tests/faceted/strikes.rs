@@ -43,6 +43,7 @@ mod meet_faults;
 mod meet_hulls;
 mod meet_judge;
 mod meetings;
+mod restart;
 mod run;
 mod scene;
 mod shove;

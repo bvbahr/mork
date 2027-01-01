@@ -204,6 +204,11 @@ void JwRecordPoses(const PhysicsSystem& system) {
 
 }  // namespace JPH
 
+struct JwShape {
+    JPH_OVERRIDE_NEW_DELETE
+    ShapeRefC shape;
+};
+
 struct JwWorld {
     JPH_OVERRIDE_NEW_DELETE
     explicit JwWorld(const JwConfig& config) : temp(config.temp_bytes), jobs(cMaxPhysicsJobs), record(config.max_bodies) {}
@@ -311,9 +316,7 @@ void changed(JwWorld* world) {
     bodies_of(world).NotifyShapeChanged(world->ground_body, Vec3::sZero(), false, EActivation::DontActivate);
 }
 
-void part(JwWorld* world, const double* points, uint32_t n_points, const uint32_t* indices, uint32_t n_triangles,
-          const double* at, double friction) {
-    ShapeRefC shape = mesh_shape(points, n_points, indices, n_triangles);
+void add_part(JwWorld* world, const ShapeRefC& shape, const double* at, double friction) {
     Vec3 where = way_of(at);
     world->part_at.push_back(where);
     if (world->ground == nullptr) {
@@ -332,6 +335,24 @@ void part(JwWorld* world, const double* points, uint32_t n_points, const uint32_
         changed(world);
     }
     wake_at(world, part_bounds(world, uint32_t(world->part_at.size() - 1)));
+}
+
+void part(JwWorld* world, const double* points, uint32_t n_points, const uint32_t* indices, uint32_t n_triangles,
+          const double* at, double friction) {
+    add_part(world, mesh_shape(points, n_points, indices, n_triangles), at, friction);
+}
+
+JwShape* shape(const double* points, uint32_t n_points, const uint32_t* indices, uint32_t n_triangles) {
+    start();
+    JwShape* out = new JwShape;
+    out->shape = mesh_shape(points, n_points, indices, n_triangles);
+    return out;
+}
+
+void free_shape(JwShape* shape) { delete shape; }
+
+void part_shape(JwWorld* world, const JwShape* shape, const double* at, double friction) {
+    add_part(world, shape->shape, at, friction);
 }
 
 // The ground of another world as this one's: the same shape, which neither may change from now on.
@@ -357,6 +378,21 @@ void swap_part(JwWorld* world, uint32_t index) {
     wake_at(world, part_bounds(world, index));
 }
 
+void swap_shape(JwWorld* world, uint32_t index, const JwShape* shape) {
+    world->prepared = shape->shape;
+    swap_part(world, index);
+}
+
+uint32_t parts(const JwWorld* world) { return world->ground == nullptr ? 0 : world->ground->GetNumSubShapes(); }
+
+int32_t part_where(const JwWorld* world, uint32_t index, const JwShape* shape, double* at) {
+    if (index >= parts(world)) abort();
+    const CompoundShape::SubShape& part = world->ground->GetSubShape(index);
+    // A mesh has no centre of mass of its own, and the compound's is its origin.
+    tell(part.GetPositionCOM(), at);
+    return part.mShape.GetPtr() == shape->shape.GetPtr() ? 1 : 0;
+}
+
 void remove_part(JwWorld* world, uint32_t index) {
     AABox before = part_bounds(world, index);
     world->ground->RemoveShape(index);
@@ -373,14 +409,14 @@ uint32_t trunk(JwWorld* world, const double* centre, double half, double radius,
     return add(world, settings, EActivation::DontActivate);
 }
 
-uint32_t body(JwWorld* world, const JwBody* told) {
+BodyCreationSettings settings_of(const JwBody* told, Quat turn) {
     ShapeRefC shape;
     float round = told->convex_radius < 0.0f ? cDefaultConvexRadius : told->convex_radius;
     if (told->kind == 1)
         shape = new CylinderShape(float(told->half[1]), float(told->half[0]), round);
     else
         shape = new BoxShape(way_of(told->half), round);
-    BodyCreationSettings settings(shape, place_of(told->at), turn_of(told->turn), EMotionType::Dynamic, kMoving);
+    BodyCreationSettings settings(shape, place_of(told->at), turn, EMotionType::Dynamic, kMoving);
     settings.mMotionQuality = EMotionQuality::LinearCast;
     settings.mEnhancedInternalEdgeRemoval = true;
     // Kind 2 is a box whose hull is left out: it meets nothing, and only what is put on it by force holds it.
@@ -396,7 +432,23 @@ uint32_t body(JwWorld* world, const JwBody* told) {
     settings.mLinearDamping = told->linear_damping;
     settings.mAngularDamping = told->angular_damping;
     if (told->max_spin > 0.0f) settings.mMaxAngularVelocity = told->max_spin;
-    return add(world, settings, EActivation::Activate);
+    return settings;
+}
+
+uint32_t body(JwWorld* world, const JwBody* told) {
+    return add(world, settings_of(told, turn_of(told->turn)), EActivation::Activate);
+}
+
+uint32_t restore(JwWorld* world, const JwBody* told, const JwState* state) {
+    JwBody there = *told;
+    std::copy(state->at, state->at + 3, there.at);
+    // Not normalized again: the engine's own turn, to the last bit.
+    const double* q = state->turn;
+    BodyCreationSettings settings =
+        settings_of(&there, Quat(float(q[0]), float(q[1]), float(q[2]), float(q[3])));
+    settings.mLinearVelocity = way_of(state->velocity);
+    settings.mAngularVelocity = way_of(state->spin);
+    return add(world, settings, state->asleep != 0 ? EActivation::DontActivate : EActivation::Activate);
 }
 
 void velocity(JwWorld* world, uint32_t id, const double* linear, const double* angular) {
@@ -491,7 +543,8 @@ uint32_t touching(const JwWorld* world, double* out, uint32_t capacity) {
 
 const JwApi kApi = {make,      destroy,     mesh,     reshape,  remove,         part,     prepare,   swap_part,
                     remove_part, trunk,     body,     velocity, place,          activate, state,     point_velocity,
-                    force,     ray,         optimize, step,     contacts,       temp_peak, touching,  share_ground, moved};
+                    force,     ray,         optimize, step,     contacts,       temp_peak, touching,  share_ground, moved,
+                    restore,   shape,       free_shape, part_shape, swap_shape, parts,    part_where};
 
 }  // namespace
 

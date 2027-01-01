@@ -214,10 +214,21 @@ pub(super) struct Built {
     pub(super) site: Site,
     pub(super) held: Held,
     /// Each chunk's mesh, told from the chunk's own corner, and that corner.
-    parts: Vec<(Triangles, V)>,
+    pub(super) parts: Vec<(Triangles, V)>,
 }
 
 pub(super) fn build(land: Terrain) -> Built {
+    build_over(land, Site { land }.reach())
+}
+
+/// A land's ground over `reach` along x and z, in metres. The judge's `built_at` asks the land's own reach: a smaller
+/// ground is watched by who runs on it.
+pub(super) fn build_over(land: Terrain, reach: [[f64; 2]; 2]) -> Built {
+    build_with(land, reach, &|_, _, _| false)
+}
+
+/// `build_over` with more of the ground solid: the voxels `more` names, on the ground and under 8 m.
+pub(super) fn build_with(land: Terrain, reach: [[f64; 2]; 2], more: &dyn Fn(i32, i32, i32) -> bool) -> Built {
     let site = Site { land };
     let voxels = |m: f64| m * 2.0;
     let height = |x: i32, z: i32| voxels(site.height(f64::from(x) * 0.5, f64::from(z) * 0.5));
@@ -225,11 +236,12 @@ pub(super) fn build(land: Terrain) -> Built {
     let wall = move |x: i32, y: i32, z: i32| {
         let base = (FLOOR * 2.0) as i32;
         let there = site.wall().is_some_and(|(axis, face)| [x, y, z][axis] == (face * 2.0) as i32);
-        (there && (base..base + 6).contains(&y)).then(|| Voxel::new(WALL, RampMode::Off).expect("fits"))
+        (there && (base..base + 6).contains(&y) || more(x, y, z))
+            .then(|| Voxel::new(WALL, RampMode::Off).expect("fits"))
     };
     let block = |_, _, _| GRASS;
     let chunks = Land::new(&depth, &block, &wall);
-    let [xs, zs] = site.reach().map(|r| r.map(|m| (m / 8.0).floor() as i32));
+    let [xs, zs] = reach.map(|r| r.map(|m| (m / 8.0).floor() as i32));
     let mut wanted = Vec::new();
     for x in xs[0]..xs[1] {
         for z in zs[0]..zs[1] {
@@ -270,7 +282,7 @@ pub(super) fn build(land: Terrain) -> Built {
     Built { site, held, parts }
 }
 
-fn settings() -> Options {
+pub(super) fn settings() -> Options {
     Options {
         jolt: true,
         seen: true,
@@ -284,7 +296,7 @@ fn settings() -> Options {
 }
 
 /// A ground as Jolt holds it for one precision, `far` from the origin along x and z.
-fn shared(built: &Built, double: bool, far: f64) -> Shared {
+pub(super) fn shared(built: &Built, double: bool, far: f64) -> Shared {
     let parts = built.parts.iter().map(|(mesh, at)| (mesh, add(*at, [far, 0.0, far])));
     Loaded::ground_of(double, settings(), parts)
 }
@@ -364,7 +376,7 @@ impl Group {
 }
 
 /// `SplitMix64`.
-fn mix(x: u64) -> u64 {
+pub(super) fn mix(x: u64) -> u64 {
     let mut z = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
@@ -372,7 +384,7 @@ fn mix(x: u64) -> u64 {
 }
 
 /// A share of one, of the seed's `k`th number.
-fn share(seed: u64, k: u64) -> f64 {
+pub(super) fn share(seed: u64, k: u64) -> f64 {
     (mix(seed.wrapping_add(k.wrapping_mul(0x2545_f491_4f6c_dd1d))) >> 11) as f64 / (1u64 << 53) as f64
 }
 

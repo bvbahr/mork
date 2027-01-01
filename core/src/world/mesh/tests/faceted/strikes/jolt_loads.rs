@@ -11,8 +11,8 @@ use super::{Options, Triangles};
 
 pub(super) const CAR_HALF: V = [2.2, 0.6, 0.9];
 pub(super) const CAR_MASS: f64 = 1200.0;
-const CRATE_HALF: f64 = 0.25;
-const CRATE_MASS: f64 = 30.0;
+pub(super) const CRATE_HALF: f64 = 0.25;
+pub(super) const CRATE_MASS: f64 = 30.0;
 pub(super) const FRICTION: f64 = 0.5;
 /// Where the rays begin on the body, and their length with a wheel hanging free.
 pub(super) const MOUNT: V = [1.5, -0.3, 0.75];
@@ -120,6 +120,17 @@ impl Loaded {
         self.world.ray(from, mul(way, most)).map(|(share, normal)| (share * most, normal))
     }
 
+    /// Where wheel `i` of a car is mounted and which way its ray goes.
+    fn mount(body: &jolt_probe::State, i: usize) -> (V, V) {
+        let [ahead, up, side] = geom::axes(body.turn);
+        let p = [
+            if i < 2 { MOUNT[0] } else { -MOUNT[0] },
+            MOUNT[1],
+            if i.is_multiple_of(2) { MOUNT[2] } else { -MOUNT[2] },
+        ];
+        (add(body.at, add(add(mul(ahead, p[0]), mul(up, p[1])), mul(side, p[2]))), mul(up, -1.0))
+    }
+
     /// The springs, dampers and tyres of car `c` over a step.
     fn car_wheels(&mut self, c: usize) {
         let car = &self.cars[c];
@@ -129,18 +140,14 @@ impl Loaded {
         if speed.is_none() && body.asleep != 0 {
             return;
         }
-        let [ahead, up, side] = geom::axes(body.turn);
-        let at = |p: V| add(body.at, add(add(mul(ahead, p[0]), mul(up, p[1])), mul(side, p[2])));
+        let [ahead, up, _] = geom::axes(body.turn);
         let omega = std::f64::consts::TAU * SPRING_HZ;
         let carried = CAR_MASS / 4.0;
         let (rate, damper) = (carried * omega * omega, 2.0 * DAMPING * carried * omega);
         let mut pushes = [([0.0; 3], [0.0; 3]); 4];
         let mut tread = car.tread;
         for (i, (push, tread)) in pushes.iter_mut().zip(&mut tread).enumerate() {
-            let mount =
-                [if i < 2 { MOUNT[0] } else { -MOUNT[0] }, MOUNT[1], if i % 2 == 0 { MOUNT[2] } else { -MOUNT[2] }];
-            let from = at(mount);
-            let down = mul(up, -1.0);
+            let (from, down) = Self::mount(&body, i);
             let Some((far, normal)) = self.ray_down(from, down, RAY).filter(|(_, normal)| dot(*normal, up) >= WALL)
             else {
                 *tread = [0.0; 2];
@@ -255,6 +262,119 @@ impl Loaded {
     pub(super) fn sped(&mut self, car: usize, times: f64) {
         let now = self.state(car);
         self.world.velocity(self.cars[car].body, mul(now.velocity, times), now.spin);
+    }
+}
+
+/// What a car is asked to do: the script's own knowledge.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum Asked {
+    Parked,
+    Driven(f64),
+    /// The drive cut: the wheels roll free along and hold across.
+    Coasts,
+}
+
+/// What the restart and the scripted run ask beyond the meetings.
+#[allow(dead_code, reason = "unfinished: part 3 takes the rest")]
+impl Loaded {
+    /// How many bodies there are.
+    pub(super) fn count(&self) -> usize {
+        self.bodies.len()
+    }
+
+    pub(super) fn body_state(&self, i: usize) -> jolt_probe::State {
+        self.world.state(self.bodies[i])
+    }
+
+    /// Which car body `i` is, if it is one.
+    pub(super) fn car_of(&self, i: usize) -> Option<usize> {
+        self.cars.iter().position(|car| car.body == self.bodies[i])
+    }
+
+    pub(super) fn record_of(&self, i: usize) -> Option<jolt_probe::Moved> {
+        self.world.moved(self.bodies[i])
+    }
+
+    pub(super) fn asked_of(&self, c: usize) -> Asked {
+        match self.cars[c].speed {
+            Some(speed) => Asked::Driven(speed),
+            None if self.cars[c].coasts => Asked::Coasts,
+            None => Asked::Parked,
+        }
+    }
+
+    /// As `drive` and `cut` set it, without waking the car.
+    pub(super) fn ask(&mut self, c: usize, asked: Asked) {
+        (self.cars[c].speed, self.cars[c].coasts) = match asked {
+            Asked::Parked => (None, false),
+            Asked::Driven(speed) => (Some(speed), false),
+            Asked::Coasts => (None, true),
+        };
+    }
+
+    /// How far each of car `c`'s springs is pressed, as its wheels' rays find the ground now.
+    pub(super) fn springs(&self, c: usize) -> [f64; 4] {
+        let body = self.world.state(self.cars[c].body);
+        let [_, up, _] = geom::axes(body.turn);
+        std::array::from_fn(|i| {
+            let (from, down) = Self::mount(&body, i);
+            self.ray_down(from, down, RAY)
+                .filter(|(_, normal)| dot(*normal, up) >= WALL)
+                .map_or(0.0, |(far, _)| RAY - far)
+        })
+    }
+
+    /// A body as a save told it, a car or a crate.
+    pub(super) fn restore(&mut self, car: bool, state: &jolt_probe::State, asked: Asked, tread: [[f64; 2]; 4]) {
+        let (half, mass) = if car { (CAR_HALF, CAR_MASS) } else { ([CRATE_HALF; 3], CRATE_MASS) };
+        let mut body = told(self.options, 0, half, state.at, state.turn, mass, FRICTION);
+        body.user = self.bodies.len() as u64 + 1;
+        let id = self.world.restore(&body, state);
+        self.bodies.push(id);
+        if car {
+            self.cars.push(Car { body: id, speed: None, tread, coasts: false });
+            self.ask(self.cars.len() - 1, asked);
+        }
+    }
+
+    /// A crate somewhere, awake and still.
+    pub(super) fn crate_at(&mut self, at: V, turn: geom::Quat) {
+        let mut body = told(self.options, 0, [CRATE_HALF; 3], at, turn, CRATE_MASS, FRICTION);
+        body.user = self.bodies.len() as u64 + 1;
+        let id = self.world.body(&body);
+        self.bodies.push(id);
+    }
+
+    /// Takes body `i` out of the world; the bodies after it move up by one, and so do the cars after a car.
+    pub(super) fn take_out(&mut self, i: usize) {
+        if let Some(c) = self.car_of(i) {
+            self.cars.remove(c);
+        }
+        self.world.remove(self.bodies.remove(i));
+    }
+
+    pub(super) fn set_velocity(&mut self, i: usize, velocity: V, spin: V) {
+        self.world.velocity(self.bodies[i], velocity, spin);
+    }
+
+    pub(super) fn part_shape(&mut self, shape: &jolt_probe::Shape, at: V) {
+        self.world.part_shape(shape, at, FRICTION);
+    }
+
+    pub(super) fn swap_shape(&mut self, index: usize, shape: &jolt_probe::Shape) {
+        self.world.swap_shape(index, shape);
+    }
+
+    pub(super) fn remove_part(&mut self, index: usize) {
+        self.world.remove_part(index);
+    }
+
+    pub(super) fn parts(&self) -> usize {
+        self.world.parts()
+    }
+
+    pub(super) fn part_where(&self, index: usize, shape: &jolt_probe::Shape) -> (V, bool) {
+        self.world.part_where(index, shape)
     }
 }
 

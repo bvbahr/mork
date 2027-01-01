@@ -6,6 +6,8 @@
 #include <stdint.h>
 
 typedef struct JwWorld JwWorld;
+// A mesh's shape that stands apart from any world, so that any thread may build one.
+typedef struct JwShape JwShape;
 
 typedef struct {
     double gravity;
@@ -95,6 +97,16 @@ typedef struct {
     // The ground of `from` as `world`'s, the shape shared.
     void (*share_ground)(JwWorld* world, const JwWorld* from, double friction);
     void (*moved)(const JwWorld*, uint32_t id, JwMoved* out);
+    // A body as a save told it: at that place and turn to the last bit, with those speeds, and asleep if it was.
+    uint32_t (*restore)(JwWorld*, const JwBody*, const JwState*);
+    JwShape* (*shape)(const double* points, uint32_t n_points, const uint32_t* indices, uint32_t n_triangles);
+    void (*free_shape)(JwShape*);
+    // `part` and `swap_part` with a shape built before, which the world holds on to as long as it needs it.
+    void (*part_shape)(JwWorld*, const JwShape*, const double* at, double friction);
+    void (*swap_shape)(JwWorld*, uint32_t index, const JwShape*);
+    // How many parts the ground has, and where part `index` is, as the compound itself says; 1 where it is `shape`.
+    uint32_t (*parts)(const JwWorld*);
+    int32_t (*part_where)(const JwWorld*, uint32_t index, const JwShape* shape, double* at);
 } JwApi;
 
 #ifdef __cplusplus

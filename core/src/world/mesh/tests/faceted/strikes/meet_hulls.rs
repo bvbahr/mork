@@ -13,15 +13,23 @@ pub(super) const INNER: V = [CAR_HALF[0] - ROUND, CAR_HALF[1] - ROUND, CAR_HALF[
 pub(super) struct Hull {
     pub(super) at: V,
     pub(super) axes: [V; 3],
+    /// The half sides of the box inside the radius.
+    inner: V,
 }
 
 impl Hull {
+    /// A car's.
     pub(super) fn of(at: V, turn: Quat) -> Self {
-        Self { at, axes: geom::axes(turn) }
+        Self { at, axes: geom::axes(turn), inner: INNER }
+    }
+
+    /// That of a box of half sides `half`, rounded as a car's is.
+    pub(super) fn boxed(at: V, turn: Quat, half: V) -> Self {
+        Self { at, axes: geom::axes(turn), inner: half.map(|h| h - ROUND) }
     }
 
     fn inner_reach(&self, n: V) -> f64 {
-        (0..3).map(|k| INNER[k] * dot(n, self.axes[k]).abs()).sum()
+        (0..3).map(|k| self.inner[k] * dot(n, self.axes[k]).abs()).sum()
     }
 
     /// How far the hull reaches from its middle along `n`, of length one.
@@ -45,7 +53,7 @@ impl Hull {
     /// The place of the inner box nearest `p`.
     fn nearest(&self, p: V) -> V {
         let l = self.local(p);
-        self.world([0, 1, 2].map(|k| l[k].clamp(-INNER[k], INNER[k])))
+        self.world([0, 1, 2].map(|k| l[k].clamp(-self.inner[k], self.inner[k])))
     }
 
     /// How far `p` is from the hull's surface, outwards; nothing inside the inner box.
@@ -59,7 +67,9 @@ impl Hull {
 
     /// The inner box's corners.
     pub(super) fn corners(&self) -> [V; 8] {
-        std::array::from_fn(|i| self.world([0, 1, 2].map(|k| if i >> k & 1 == 0 { -INNER[k] } else { INNER[k] })))
+        std::array::from_fn(|i| {
+            self.world([0, 1, 2].map(|k| if i >> k & 1 == 0 { -self.inner[k] } else { self.inner[k] }))
+        })
     }
 
     fn edges(&self) -> impl Iterator<Item = [V; 2]> {

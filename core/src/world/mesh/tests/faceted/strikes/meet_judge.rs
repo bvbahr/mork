@@ -161,15 +161,15 @@ pub(super) fn pressed(held: &Held, car: &Car) -> [f64; 4] {
 }
 
 /// Our ground as the judge asks it, with a gathering of its own for each place that moves.
-struct Under<'a> {
-    site: Site,
-    held: &'a Held,
+pub(super) struct Under<'a> {
+    pub(super) site: Site,
+    pub(super) held: &'a Held,
     middle: [Judge<'a>; 2],
     hulls: [Judge<'a>; 2],
 }
 
 /// Whether the place is in the solid. Far from the ground's surface no gathering is asked.
-fn solid(judge: &mut Judge<'_>, site: Site, p: V) -> bool {
+pub(super) fn solid(judge: &mut Judge<'_>, site: Site, p: V) -> bool {
     let h = site.height(p[0], p[2]);
     if p[1] < h - 2.0 {
         return true;
@@ -178,7 +178,7 @@ fn solid(judge: &mut Judge<'_>, site: Site, p: V) -> bool {
 }
 
 impl<'a> Under<'a> {
-    fn new(site: Site, held: &'a Held) -> Self {
+    pub(super) fn new(site: Site, held: &'a Held) -> Self {
         let judge = |_| Judge::new(held);
         Self { site, held, middle: std::array::from_fn(judge), hulls: std::array::from_fn(judge) }
     }
@@ -198,7 +198,7 @@ impl<'a> Under<'a> {
     }
 
     /// How deep the hull is in the ground, and in a wall below its top.
-    fn depths(&self, hull: &Hull) -> [f64; 2] {
+    pub(super) fn depths(&self, hull: &Hull) -> [f64; 2] {
         let corners = hull.corners();
         let low = corners
             .iter()
@@ -227,7 +227,7 @@ pub(super) struct Energy {
 }
 
 impl Energy {
-    fn all(&self) -> f64 {
+    pub(super) fn all(&self) -> f64 {
         self.moving + self.turning + self.springs + self.tyres + self.height
     }
 
@@ -240,7 +240,7 @@ impl Energy {
     }
 }
 
-fn energy(car: &Car, pressed: [f64; 4]) -> Energy {
+pub(super) fn energy(car: &Car, pressed: [f64; 4]) -> Energy {
     let axes = geom::axes(car.turn);
     let dims = CAR_HALF.map(|h| 2.0 * h);
     let turning = (0..3)
@@ -371,6 +371,7 @@ pub(super) struct Verdict {
     pub(super) end_speeds: [f64; 2],
 }
 
+#[derive(Clone, Copy)]
 struct Contact {
     /// From the first to the second, in the world.
     way: V,
@@ -382,6 +383,7 @@ struct Contact {
 }
 
 /// One overlap of the two hulls, along each axis of the second car.
+#[derive(Clone, Copy)]
 struct Episode {
     /// Where the first one's middle was as it began, and in the last sample, in the hulls' joint reaches.
     entry: V,
@@ -433,6 +435,38 @@ impl<'a> Referee<'a> {
             still_from: None,
             out: Verdict { closest: f64::MAX, ..Verdict::default() },
         }
+    }
+
+    /// This referee with all it has seen, to judge a run that goes on from here as another of its own.
+    #[allow(dead_code, reason = "unfinished: the crash kind takes it")]
+    pub(super) fn fork(&self) -> Self {
+        Self {
+            // The gatherings hold nothing but what was last looked up.
+            under: Under::new(self.under.site, self.under.held),
+            places: self.places.clone(),
+            cut: self.cut,
+            end: self.end,
+            was: self.was,
+            contact: self.contact,
+            last_way: self.last_way,
+            episode: self.episode,
+            over: self.over,
+            lately: self.lately.clone(),
+            still_from: self.still_from,
+            out: self.out.clone(),
+        }
+    }
+
+    /// The step of contact, once there was one.
+    #[allow(dead_code, reason = "unfinished: the crash kind takes it")]
+    pub(super) fn contact(&self) -> Option<usize> {
+        self.out.contact
+    }
+
+    /// The rules broken so far.
+    #[allow(dead_code, reason = "unfinished: the crash kind takes it")]
+    pub(super) fn found(&self) -> &[Found] {
+        &self.out.found
     }
 
     /// The last step to run: 20 s after contact, or without one after the step the cars alone would have touched.
