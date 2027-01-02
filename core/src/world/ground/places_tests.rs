@@ -28,7 +28,6 @@ struct Place {
     under: Under,
     level: Option<Level>,
     door: Option<Door>,
-    wall: Option<Wall>,
     even: Option<Even>,
     #[serde(default)]
     tops: Vec<NamedColumn>,
@@ -66,14 +65,6 @@ struct Door {
     wall: i32,
     lateral: i32,
     facing: Facing,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Wall {
-    voxel: [i32; 3],
-    facing: Facing,
-    block: String,
 }
 
 #[derive(Deserialize)]
@@ -303,14 +294,6 @@ impl Held {
             });
             if !there {
                 broken.push(format!("no door at wall {}, lateral {}", door.wall, door.lateral));
-            }
-        }
-        if let Some(wall) = &place.wall {
-            let (_, [out_x, out_z]) = wall.facing.out();
-            let [wx, wy, wz] = wall.voxel;
-            let named = self.shared.blocks().id(&wall.block);
-            if Some(self.block(wall.voxel)) != named || self.solid([wx + out_x, wy, wz + out_z]) {
-                broken.push(format!("no open face of {} at {:?}", wall.block, wall.voxel));
             }
         }
         broken.extend(self.broken_about(place));

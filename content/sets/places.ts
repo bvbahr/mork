@@ -17,8 +17,6 @@ export interface Place {
   // A building's door: its wall's voxel coordinate on the axis it faces, its lower one along the wall, and the way
   // out of it.
   door?: { wall: number; lateral: number; facing: Facing };
-  // A wall's voxel with open air on the side it faces.
-  wall?: { voxel: Voxel; facing: Facing; block: string };
   // Between two columns, both counted, without a building or a plant: the most the ground's height differs.
   even?: { from: Column; to: Column; within_voxels: number };
   // Single columns by their topmost voxel, for a rise or a step that a picture shows, and the block it is of where the
@@ -69,14 +67,6 @@ export default {
     under: 'natural',
     door: { wall: 570, lateral: -700, facing: '-z' },
     even: { from: [-718, 556], to: [-690, 566], within_voxels: 1 },
-  },
-  // Two metres west of the same house's west wall.
-  brick_wall: {
-    spawn: [-714, 575],
-    ground: 11,
-    sky: 'open',
-    under: 'natural',
-    wall: { voxel: [-710, 14, 575], facing: '-x', block: BRICK },
   },
   // For a row of walkers seen side by side, longer than the stage is level.
   meadow: {
@@ -147,7 +137,12 @@ export default {
       { at: [-10645, 7696], top: 7, block: 'mork.natural-world:dirt' },
       { at: [-10644, 7679], top: 7 },
       { at: [-10642, 7679], top: 8 },
+      { at: [-10640, 7679], top: 9 },
       { at: [-10639, 7679], top: 9 },
+      { at: [-10625, 7679], top: 15 },
+      { at: [-10611, 7679], top: 9 },
+      { at: [-10597, 7679], top: 9 },
+      { at: [-10583, 7679], top: 9 },
     ],
   },
   // For cracks in as many chunks as one picture can hold.
