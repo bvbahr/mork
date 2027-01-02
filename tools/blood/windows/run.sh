@@ -23,6 +23,8 @@ root=$(cd "$here/../../.." && pwd)
 mkdir -p "${1:?usage: run.sh <work folder>}"
 work=$(cd "$1" && pwd)
 
+# Never a condition of `if`, `||` or `&&`: that switches set -e off inside the step, which would then
+# go on past a failure, a wrong download included, and end with its echo's success.
 step() {
     local name=$1 start=$SECONDS
     shift
@@ -113,10 +115,14 @@ program() {
         [ "$name" != sdl ] || cp "$sdl/lib/x64/SDL3.dll" .
         echo "$exe imports: $("$readobj" --coff-imports "$exe" | tr -d '\r' | awk '$1 == "Name:" { print $2 }' | sort -u | tr '\n' ' ')"
     fi
-    if step "run $name" timeout 2m "./$exe"; then
+    local status=0 start=$SECONDS
+    echo "== run $name"
+    timeout 2m "./$exe" || status=$?
+    echo "== run $name: $((SECONDS - start)) s"
+    if [ "$status" -eq 0 ]; then
         echo "RESULT $name: works"
     else
-        echo "RESULT $name: FAILED with status $?"
+        echo "RESULT $name: FAILED with status $status"
         failed=1
     fi
     cd "$work"

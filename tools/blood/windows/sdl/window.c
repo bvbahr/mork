@@ -4,7 +4,9 @@
 
 typedef const unsigned char *(SDLCALL *get_string)(unsigned int);
 
-static void context(SDL_Window *window, const char *asked, char *out, size_t cap)
+/* Makes a context and writes what came of it. Where WGL cannot ask for a version, SDL hands back whatever
+   the machine has and reports success, so what came is held against `major`.`minor`; 0.0 asks for none. */
+static void context(SDL_Window *window, const char *asked, int major, int minor, char *out, size_t cap)
 {
     const size_t used = SDL_strlen(out);
     SDL_GLContext made = SDL_GL_CreateContext(window);
@@ -14,8 +16,12 @@ static void context(SDL_Window *window, const char *asked, char *out, size_t cap
     }
     const get_string name = (get_string)SDL_GL_GetProcAddress("glGetString");
     constexpr unsigned int gl_renderer = 0x1F01, gl_version = 0x1F02;
-    snprintf(out + used, cap - used, "context %s: OpenGL %s on %s\n", asked, (const char *)name(gl_version),
-             (const char *)name(gl_renderer));
+    const char *version = (const char *)name(gl_version);
+    int got_major = 0, got_minor = 0;
+    SDL_sscanf(version, "%d.%d", &got_major, &got_minor);
+    const bool less = got_major < major || (got_major == major && got_minor < minor);
+    snprintf(out + used, cap - used, "context %s: %sOpenGL %s on %s\n", asked, less ? "the machine gave less: " : "",
+             version, (const char *)name(gl_renderer));
     SDL_GL_DestroyContext(made);
 }
 
@@ -41,9 +47,9 @@ size_t probe_window(uint8_t *bytes, size_t cap, bool *opened)
         snprintf(out, cap, "SDL %d.%d.%d, video driver %s, hidden window opened\n", SDL_VERSIONNUM_MAJOR(version),
                  SDL_VERSIONNUM_MINOR(version), SDL_VERSIONNUM_MICRO(version), SDL_GetCurrentVideoDriver());
         *opened = true;
-        context(window, "4.3 core", out, cap);
+        context(window, "4.3 core", 4, 3, out, cap);
         SDL_GL_ResetAttributes();
-        context(window, "of any kind", out, cap);
+        context(window, "of any kind", 0, 0, out, cap);
         SDL_DestroyWindow(window);
     }
     SDL_Quit();

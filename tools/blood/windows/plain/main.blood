@@ -77,9 +77,11 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         late.sort()
         let n = late.len()
         let own = ran.thread != std.perf.thread_id()
+        // A lateness cannot be below zero, so a thread that never waited would pass by it alone.
+        let waited = ran.elapsed_ns >= TICKS * PERIOD_NS
         std.sys.Stdio.write_out(std.bytes.of_str("thread of its own: $own\n$n ticks in ${ms(ran.elapsed_ns)}\n"))?
         std.sys.Stdio.write_out(std.bytes.of_str("late: middle ${ms(late[n / 2])}, 99th ${ms(late[n * 99 / 100])}, worst ${ms(late[n - 1])}\n"))?
-        std.sys.Stdio.write_out(std.bytes.of_str("file written and read: $file_ok\ndatagram to itself: $datagram_ok\n"))?
-        if own && file_ok && datagram_ok { 0 } else { 1 }
+        std.sys.Stdio.write_out(std.bytes.of_str("file written and read: $file_ok\ndatagram to itself: $datagram_ok\nwaited all $n periods: $waited\n"))?
+        if own && waited && file_ok && datagram_ok { 0 } else { 1 }
     }
 }
