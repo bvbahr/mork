@@ -179,7 +179,9 @@ fn Patch.join(mut p: Patch, cells: i64) {
             let g = p.grounds(first)
             let high = std.num.max(std.num.max(g[0], g[1]), std.num.max(g[2], g[3]))
             let low = std.num.min(std.num.min(g[0], g[1]), std.num.min(g[2], g[3]))
-            // Up to this rise no depth in a cell that the surface passes through is more than one holds.
+            // Up to this rise no depth in a cell that the surface passes through is more than one holds. That it is not four
+            // voxels more can't show: a depth is then cut off only where the lowest node is under ground too, and wherever
+            // the highest has a say at all the land is an eighth of the rise over that, and so over the whole cell.
             if bored || high - low > std.i16.MAX.to_i64() - CELL * Q {
                 p.bent |= 1 << first
                 p.sort_rows(first)
@@ -446,7 +448,8 @@ fn Patch.fill<S: core.world.map.noise.Source>(
 }
 
 /// Makes the chunk at `at`, of the square `of`: its voxels into `out`, and what it keeps of the ground. Nothing of it goes
-/// by what was built, so a square's buildings are laid over it and mark it.
+/// by what was built, so a square's buildings are laid over it and mark it. Whoever asks for a chunk has to have asked its
+/// `in_world`: past the world its voxels' places wrap, and it would get the ground of another place without a word.
 pub fn generate<S: core.world.map.noise.Source>(
     of: SquareView,
     mut source: S,
@@ -471,7 +474,8 @@ pub fn generate<S: core.world.map.noise.Source>(
     ground
 }
 
-/// The voxel at `at` of the square `of`, as `generate` has it, for whoever asks for few.
+/// The voxel at `at` of the square `of`, as `generate` has it, for whoever asks for few. They have to have asked
+/// `in_world` of its chunk too: a place that wrapped is another's, and can't be told from one that is meant.
 pub fn voxel_at<S: core.world.map.noise.Source>(
     of: SquareView,
     mut source: S,

@@ -130,7 +130,8 @@ pub fn Builder.new() -> Builder {
     }
 }
 
-/// Fills `list` with what shapes the ground of `square`.
+/// Fills `list` with what shapes the ground of `square`. Whoever builds one for a chunk has to have asked the chunk's
+/// `in_world`, as a square past the world is made as any other is.
 pub fn Builder.build(mut b: Builder, map: Map, seed: u64, square: [i64; 2], mut list: List) {
     list.square = square
     list.places.clear()
