@@ -16,6 +16,7 @@ const [[FIRST_X, FIRST_Z]] = places.far_country.homes.at;
 const ZOMBIE = `${ids.bestiary}:zombie_1`;
 
 export default change(newGround, {
+  'client.json': { visit: { centre: [Math.floor(START_X / 16), 0, Math.floor(START_Z / 16)] } },
   'actors.json': {
     kinds: {
       [ZOMBIE]: {

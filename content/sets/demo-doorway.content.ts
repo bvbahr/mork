@@ -8,15 +8,17 @@ import newGround from './new-ground.ts';
 import places from './places.ts';
 
 const [X, Z] = places.door.spawn;
+const [SPAWN_X, SPAWN_Z] = [X - 15, Z - 4];
 
 export default change(newGround, {
+  'client.json': { visit: { centre: [Math.floor(SPAWN_X / 16), 0, Math.floor(SPAWN_Z / 16)] } },
   'server.json': {
     world: {
       mobs: {
         'demo:door': added({ kind: 'mork.bestiary:zombie_1', x: X, z: Z, heading_deg: 0 }),
       },
     },
-    players: { spawn_x: X - 15, spawn_z: Z - 4 },
+    players: { spawn_x: SPAWN_X, spawn_z: SPAWN_Z },
   },
   'time.json': { day: { start_hour: 19 } },
 });

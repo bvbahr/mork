@@ -29,6 +29,7 @@ function horde(dx: number, dz: number) {
 }
 
 export default change(hordes, {
+  'client.json': { visit: { centre: [Math.floor(START_X / 16), 0, Math.floor(START_Z / 16)] } },
   'actors.json': {
     kinds: { [ZOMBIE]: { herd: { rest_min_s: 10.0, rest_max_s: 25.0, roam_radius_m: 115.0 } } },
   },

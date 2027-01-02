@@ -4,10 +4,11 @@
 // horde is seen whole and what is judged is the wire, not the dark: a fresh world starts in the morning, with more than
 // an hour of daylight at the day's 8×. The base game places no mobs.
 import { change } from '../lib/overlay.ts';
-import { hordeServer } from './horde.ts';
+import { hordeServer, SPAWN_VOXELS } from './horde.ts';
 import newGround from './new-ground.ts';
 
 export default change(newGround, {
+  'client.json': { visit: { centre: [Math.floor(SPAWN_VOXELS.x / 16), 0, Math.floor(SPAWN_VOXELS.z / 16)] } },
   'server.json': hordeServer(48),
   'time.json': { day: { start_hour: 9 } },
 });

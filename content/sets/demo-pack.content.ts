@@ -8,6 +8,7 @@ import newGround from './new-ground.ts';
 import places from './places.ts';
 
 const [X, Z] = places.door.spawn;
+const [SPAWN_X, SPAWN_Z] = [X - 15, Z - 4];
 
 const pack = Object.fromEntries(
   Array.from({ length: 8 }, (_, n) => [
@@ -17,9 +18,10 @@ const pack = Object.fromEntries(
 );
 
 export default change(newGround, {
+  'client.json': { visit: { centre: [Math.floor(SPAWN_X / 16), 0, Math.floor(SPAWN_Z / 16)] } },
   'server.json': {
     world: { mobs: pack },
-    players: { spawn_x: X - 15, spawn_z: Z - 4 },
+    players: { spawn_x: SPAWN_X, spawn_z: SPAWN_Z },
   },
   'time.json': { day: { start_hour: 19 } },
 });
