@@ -186,7 +186,10 @@ pub struct Greatest {
 priv fn Greatest.with(to: Greatest, group: Group, edge: Option<(i32, bool)>) -> Greatest {
     let best = group.best()
     let out = Greatest { depth: to.depth + group.weight * best.to_i64(), growth: to.growth }
-    if edge is .Some((at, up)) && best == at && (group.weight > 0) == up { out.growth += group.weight.abs() }
+    // Without `abs`, as the compiler may leave that a call, and then every sweep is a hundredth slower.
+    if edge is .Some((at, up)) && best == at && (group.weight > 0) == up {
+        out.growth += if group.weight > 0 { group.weight } else { -group.weight }
+    }
     out
 }
 

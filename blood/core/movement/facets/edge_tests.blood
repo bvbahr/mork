@@ -55,8 +55,8 @@ priv fn asked(reach: Reach, state: core.movement.ActorState, input: core.movemen
         steps_in: stepping_mode(mut cells, reach.habitus, state, .Walk, ground),
         tries: tried(reach, state, input),
         sees: ladder_seen(reach.habitus, state, ground),
-        next: step_actor(mut cells, reach, state, input, ground),
-        jumping: step_jumping_actor(mut cells, reach, state, input, ground),
+        next: step_actor(mut cells, reach, state, input, ground).state,
+        jumping: step_jumping_actor(mut cells, reach, state, input, ground).state,
         replayed,
         along: lent.step_actor(std.u32.MAX, reach, state, input, ground).0,
     }
@@ -147,11 +147,11 @@ test "who flies through what is solid stays where the chunks' numbers run out" {
             place.offset[axis] = offset
             place.chunk[axis] = last
             let there = core.movement.ActorState { velocity, ..in_the_mode(place, .FlyThrough, false) }
-            let stayed = step_actor(mut cells, reach, there, input, ground)
+            let stayed = step_actor(mut cells, reach, there, input, ground).state
             assert stayed.position == place && stayed.velocity == [0.0; 3]
             // A chunk before that it goes on into the next.
             there.position.chunk[axis] = last - sign
-            let gone = step_actor(mut cells, reach, there, input, ground)
+            let gone = step_actor(mut cells, reach, there, input, ground).state
             assert gone.position.chunk[axis] == last && gone.velocity == velocity
         }
     }

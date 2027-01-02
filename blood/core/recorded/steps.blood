@@ -160,8 +160,15 @@ priv fn Ask.answer(
     let outside = cells.outside
     let out: [i32; 20] = [0; 20]
     let next: Option<core.movement.ActorState> = match a.kind {
-        0 => .Some(core.movement.facets.step_actor(mut cells, reach, a.state, a.input, world)),
-        1 => .Some(core.movement.facets.step_jumping_actor(mut cells, reach, a.state, a.input, world)),
+        0 | 1 => {
+            let came = if a.kind == 0 {
+                core.movement.facets.step_actor(mut cells, reach, a.state, a.input, world)
+            } else {
+                core.movement.facets.step_jumping_actor(mut cells, reach, a.state, a.input, world)
+            }
+            out[19] = world.plants.word(came.blocked_plant)
+            .Some(came.state)
+        }
         2 => {
             let replay = core.movement.facets.Replay.with_budget(mut cells, a.sweeps)
             let next = replay.step_actor(mut cells, reach, a.state, a.input, world)

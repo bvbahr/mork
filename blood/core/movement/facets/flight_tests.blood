@@ -74,7 +74,7 @@ test "flying through blocks reads no ground and ends at the world's floor and ce
     let start = core.movement.ActorState { mode: .FlyThrough, ..placed([1.0; 3]) }
     let state = start
     for _ in 0..10 {
-        state = step_actor(mut cells, reach, state, forward(EAST), ground)
+        state = step_actor(mut cells, reach, state, forward(EAST), ground).state
         assert !state.grounded
     }
     assert metres(state)[0] > 2.0
@@ -86,7 +86,7 @@ test "flying through blocks reads no ground and ends at the world's floor and ce
         velocity: [0.0, 10.0, 0.0],
         ..start
     }
-    let at_top = step_actor(mut cells, reach, rising, JUMPING, ground)
+    let at_top = step_actor(mut cells, reach, rising, JUMPING, ground).state
     assert at_top.velocity[1] == 0.0 && (metres(at_top)[1] - top).abs() < 1e-4
 
     let bottom = core.world.coords.MIN_Y.to_f32() * voxel
@@ -96,7 +96,7 @@ test "flying through blocks reads no ground and ends at the world's floor and ce
         ..start
     }
     let sink = core.movement.MoveInput { descend: true, ..core.movement.MoveInput.NEUTRAL }
-    let at_bottom = step_actor(mut cells, reach, sinking, sink, ground)
+    let at_bottom = step_actor(mut cells, reach, sinking, sink, ground).state
     assert at_bottom.velocity[1] == 0.0 && (metres(at_bottom)[1] - bottom).abs() < 1e-4
 }
 

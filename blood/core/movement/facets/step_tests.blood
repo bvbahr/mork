@@ -18,6 +18,12 @@ test "whole steps in every mode end where the Rust's do" {
     }
 }
 
+test "steps among plants end where the Rust's do, and tell of the same one" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        core.recorded.hold_cases<core.recorded.steps.Steps>("planted", 4)?
+    }
+}
+
 test "bodies between steep sides end where the Rust's do" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } {
         core.recorded.hold_cases<core.recorded.steps.Steps>("steep", 4)?
@@ -45,10 +51,11 @@ test "the steps that reach the cap or run out of sweeps end where the Rust's do"
     }
 }
 
-/// D-PSG42SGCEEZ762OS, of the step and the questions beside it in every mode, and of steps that share a gathering.
+/// D-PSG42SGCEEZ762OS, of the step and the questions beside it in every mode, among plants and without, and of steps that
+/// share a gathering.
 test "no step allocates" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } {
-        for piece in ["step", "stand", "hard"] {
+        for piece in ["step", "stand", "hard", "planted"] {
             let bytes = std.sys.Fs.read_regular_bounded("blood/core/fixtures/$piece.chunks", 1 << 20)?
             let from = std.bytes.Reader.new(bytes.view_of())
             while !from.is_empty() {

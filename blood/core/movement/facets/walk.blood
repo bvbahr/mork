@@ -344,7 +344,11 @@ fn Walker.headroom<L: core.movement.Ladders>(
     head.low[1] = head.high[1] - 1
     head.low[a] += std.num.min(over.0, over.1)
     head.high[a] += std.num.max(over.0, over.1)
-    let found = cells.sweep(head, .Y, need)
+    let (from, to) = (middle_of(body), middle_of(body))
+    let along: u64 = if axis == .X { 0 } else { 1 }
+    from[along] += over.0
+    to[along] += over.1
+    let found = cells.headroom_sweep(head, w.radius, from, to, need)
     w.now.body = head.moved(.Y, found.moved)
     if found.moved != 0 { w.now.rests = false }
     found
@@ -372,8 +376,9 @@ fn Walker.step_up<L: core.movement.Ladders>(
     near.high[a] += std.num.max(stride, 0)
     near.low[1] = from.low[1] - VOXEL
     near.high[1] = from.low[1] + std.num.max(most, VOXEL) + 1
-    // Natural ground has no step: where no nearby cell is marked, make neither sweeps nor level reads.
-    if !cells.marked(near) { return .None }
+    // Natural ground has no step: where no nearby cell is marked and no plant's flat top lies within a step, make neither
+    // sweeps nor level reads.
+    if !cells.marked(near) && !cells.plants.has_top(from, w.radius, axis, stride, w.step) { return .None }
     // Content holds `step_height <= height / 2`, so every kind that counts blocks is at least 1 m tall and one that does
     // not lifts at most half its height: raising the feet alone up to one unit under the head always leaves a clear
     // upper slice inside `from`, so no preliminary whole-body lift is needed.
@@ -412,7 +417,8 @@ priv fn Walker.stepped_up<L: core.movement.Ladders>(
     let asked: u32 = 0
     let here = cells.levels(from, mut asked)?.0
     let there = cells.levels(over, mut asked)?.1
-    if !(w.counts && there - here == 1 && here >= -1 && here <= 1 && rise < 2 * VOXEL) {
+    let counted = on != .PlantTop && w.counts
+    if !(counted && there - here == 1 && here >= -1 && here <= 1 && rise < 2 * VOXEL) {
         if rise > w.step || here <= 0 && there == 2 { return .None }
         if !(flat(.Some(on)) || flat(wall)) {
             let under: Option<Face> = .None
@@ -441,7 +447,7 @@ priv fn Walker.stepped_up<L: core.movement.Ladders>(
 
 priv fn flat(face: Option<Face>) -> bool {
     face is .Some(met) && match met {
-        .Cube(_) | .Cut => true,
-        .Facet(_) | .Unread => false,
+        .Cube(_) | .Cut | .PlantTop => true,
+        .Facet(_) | .PlantSide(_, _) | .Unread => false,
     }
 }

@@ -1,0 +1,454 @@
+/// Bodies among standing plants. Each step is also held to ending clear of them and of the ground, and to reading nothing
+/// past its reach (`World.step`). Grounds are in voxels, and where a plant stands in metres.
+namespace core.movement.facets
+
+/// A rock that a walk steps onto.
+const LOW_ROCK: u8 = 0
+/// A rock that a walk steps onto from its own ground, and not from half a metre under it.
+priv const FLAT_ROCK: u8 = 1
+const TRUNK: u8 = 2
+/// The widest plant there may be.
+const BOULDER: u8 = 3
+/// A dead tree, whose top bears nobody.
+priv const SNAG: u8 = 4
+/// A rock that a walk doesn't step onto, and a jump gets onto.
+priv const HIGH_ROCK: u8 = 5
+
+const SOUTH_EAST: u16 = EAST / 2
+
+fn the_kinds() -> core.world.plants.PlantRules {
+    core.world.plants.PlantRules {
+        kinds: [
+            core.world.plants.PlantKind { radius_mm: 400, height_mm: 440, tree: false },
+            core.world.plants.PlantKind { radius_mm: 400, height_mm: 250, tree: false },
+            core.world.plants.PlantKind { radius_mm: 500, height_mm: 6000, tree: true },
+            core.world.plants.PlantKind { radius_mm: 1500, height_mm: 1300, tree: false },
+            core.world.plants.PlantKind { radius_mm: 350, height_mm: 2400, tree: true },
+            core.world.plants.PlantKind { radius_mm: 450, height_mm: 850, tree: false },
+        ],
+    }
+}
+
+/// A plant of `kind` on level ground at the height `ground`.
+fn a_plant(kind: u8, x: f64, z: f64, ground: f64) -> core.world.plants.Plant {
+    core.world.plants.Plant {
+        at: [in_q(x), in_q(z)],
+        height: in_q(ground),
+        steep: 0,
+        kind,
+        large: false,
+        look: 0,
+    }
+}
+
+/// Metres in 256ths of a voxel.
+priv fn in_q(metres: f64) -> i64 { (metres * 512.0).round().to_i32_sat().to_i64() }
+
+/// Lets a plant stand in a cell of a column, wherever its own place is.
+fn Store.plant(mut s: Store, id: core.world.plants.PlantId, plant: core.world.plants.Plant) {
+    if s.kinds is .None { s.kinds = .Some(the_kinds()) }
+    let held = core.world.plants.ColumnPlants.EMPTY
+    if s.plant_column(id.column) is .Some(column) { held = column }
+    held.plants[id.cell.to_u64()] = .Some(plant)
+    s.tell(id.column, .Some(held))
+}
+
+/// Lets a plant stand in the next free cell of the column that it is in.
+fn Store.grow(mut s: Store, plant: core.world.plants.Plant) -> core.world.plants.PlantId {
+    let column = core.world.coords.ColumnPos.new((plant.at[0] >> 12).to_i32(), (plant.at[1] >> 12).to_i32())
+    let cell: u8 = 0
+    while s.plant_column(column) is .Some(held) && held.plants[cell.to_u64()].is_some() { cell += 1 }
+    let id = core.world.plants.PlantId { column, cell }
+    s.plant(id, plant)
+    id
+}
+
+/// Tells of a column that it has these plants, or that it isn't held.
+fn Store.tell(mut s: Store, at: core.world.coords.ColumnPos, held: Option<core.world.plants.ColumnPlants>) {
+    if s.kinds is .None { s.kinds = .Some(the_kinds()) }
+    for n in 0..s.columns.len() {
+        if s.columns[n].at == at {
+            s.columns[n].held = held
+            return
+        }
+    }
+    s.columns.push(Sown { at, held })
+}
+
+/// Level ground at 2 m.
+priv fn meadow() -> Store { under { _x, _z => 4.0 } }
+
+/// Metres in the movement's units.
+priv fn in_units(metres: f64) -> i32 { (metres * METRE.to_f64()).round().to_i32_sat() }
+
+/// What the last of so many steps under one input came to.
+priv fn World.last_of(
+    mut w: World,
+    from: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    ticks: u32,
+) -> StepResult {
+    let came = StepResult { state: from, blocked_plant: .None }
+    for _ in 0..ticks { came = w.step_telling(came.state, input) }
+    came
+}
+
+/// The height of the feet in whole centimetres.
+priv fn centimetres(state: core.movement.ActorState) -> i32 { (metres(state)[1] * 100.0).round().to_i32_sat() }
+
+/// A bank too steep to bear the body, and a trunk down it that the body touches before it would slide past a probe's
+/// length.
+test "a trunk just down a steep bank holds a body up there" {
+    let (slope, habitus) = (tan(60.0), the_player())
+    let world = World.new(under { x, _z => 12.0 - (x - 4.0) * slope }, habitus, 30)
+    let on_bank = world.lie([2.0, 7.0, 4.0])
+    assert !world.bears(on_bank)
+    let x = 2.0 + habitus.radius.to_f64() + 0.5 + 0.002
+    let trunk = a_plant(TRUNK, x, 4.0, 6.0 - (x - 2.0) * slope)
+    trunk.steep = (slope * 1024.0).round().to_i32_sat().to_i64()
+    world.ground.grow(trunk)
+    assert world.bears(on_bank)
+    let held = world.after(on_bank, core.movement.MoveInput.NEUTRAL, 10)
+    assert metres(held)[1] > metres(on_bank)[1] - 0.1
+}
+
+/// Each scene beside the same one with one thing taken away.
+test "a low rock is stepped onto from open ground, and not out of a pit or under a roof" {
+    let rock = a_plant(LOW_ROCK, 4.0, 4.0, 2.0)
+    let open = World.new(meadow(), striding(0.35), 30)
+    let low = open.ground.grow(rock)
+    let on_it = open.last_of(stood([3.0, 2.0, 4.0]), forward(EAST), 3)
+    assert centimetres(on_it.state) == 244 && on_it.state.grounded && on_it.blocked_plant is .None
+
+    let roofed = World.new(meadow(), striding(0.35), 30)
+    roofed.ground.build([6, 8, 6], [11, 9, 11])
+    roofed.ground.grow(rock)
+    let under_it = roofed.last_of(stood([3.0, 2.0, 4.0]), forward(EAST), 3)
+    assert centimetres(under_it.state) == 200 && under_it.blocked_plant == .Some(low)
+
+    // A tree on a ledge over the way, whose foot hangs at 4 m.
+    let skirted = World.new(meadow(), striding(0.35), 30)
+    skirted.ground.grow(rock)
+    skirted.ground.grow(a_plant(TRUNK, 3.9, 4.0, 4.25))
+    let under_foot = skirted.last_of(stood([3.1, 2.0, 4.0]), forward(EAST), 3)
+    assert centimetres(under_foot.state) == 200 && under_foot.blocked_plant == .Some(low)
+
+    // And one beside the way, a centimetre past what the body needs.
+    let beside = World.new(meadow(), striding(0.35), 30)
+    beside.ground.grow(rock)
+    beside.ground.grow(a_plant(TRUNK, 3.5, 4.86, 2.0))
+    let past_it = beside.last_of(stood([3.0, 2.0, 4.0]), forward(EAST), 3)
+    assert centimetres(past_it.state) == 244 && past_it.state.grounded && past_it.blocked_plant is .None
+
+    // The pit's rim is half a metre up and the rock a quarter more, which together is more than a step.
+    for (grows, height) in [(true, 150i32), (false, 200)] {
+        let pit = World.new(meadow(), striding(0.35), 30)
+        pit.ground.dig([4, 3, 6], [8, 4, 11])
+        if grows { pit.ground.grow(a_plant(FLAT_ROCK, 4.15, 4.0, 2.0)) }
+        let came = pit.last_of(stood([3.1, 1.5, 4.0]), forward(EAST), 8)
+        assert centimetres(came.state) == height && came.blocked_plant.is_some() == grows
+    }
+}
+
+/// From 3.2 to 3.6 m along x, the head at 3.8 m, and 0.44 m up.
+priv fn World.headroom_over(mut w: World) -> Sweep fails { TooLarge } {
+    let (from, to) = ([in_units(3.2), 4 * METRE], [in_units(3.6), 4 * METRE])
+    let (radius, height) = (w.reach.body.radius, in_units(3.8))
+    let head = Aabb {
+        low: [from[0] - radius, height, from[1] - radius],
+        high: [to[0] + radius, height, to[1] + radius],
+    }
+    let bounds = Aabb {
+        low: [head.low[0] - METRE, height - METRE, head.low[2] - METRE],
+        high: [head.high[0] + METRE, height + METRE, head.high[2] + METRE],
+    }
+    assert w.cells.gather(w.ground, core.world.coords.ChunkPos.new(0, 0, 0), bounds)? == .Whole
+    w.cells.headroom_sweep(head, radius, from, to, in_units(0.44))
+}
+
+/// The trees that hang over are each in reach of one end of the way alone.
+test "a head on its way up meets the foot of a tree that hangs over it, and not one that it passes beside" {
+    for x in [2.5f64, 4.3] {
+        let over = World.new(meadow(), striding(0.35), 30)
+        over.ground.grow(a_plant(TRUNK, x, 4.0, 4.25))
+        let met = over.headroom_over()?
+        assert met.met == .Some(.Cut) && (met.moved - in_units(0.2)).abs() <= 1
+    }
+    let beside = World.new(meadow(), striding(0.35), 30)
+    beside.ground.grow(a_plant(TRUNK, 3.5, 4.86, 2.0))
+    assert beside.headroom_over()? == Sweep { moved: in_units(0.44), met: .None }
+}
+
+/// A player, a level floor and a trunk in the middle of a chunk.
+priv fn by_a_trunk() -> World {
+    let ground = meadow()
+    ground.grow(a_plant(TRUNK, 4.0, 4.0, 2.0))
+    World.new(ground, the_player(), 30)
+}
+
+/// The body begins just clear of the trunk, whose other side it is pushed past at 45 degrees. One way the leg along x
+/// goes first and leads off the trunk, and the other way it meets it.
+test "a walk that grazes a trunk goes past it both ways" {
+    let world = by_a_trunk()
+    let north_east = world.after(stood([4.55, 2.0, 4.65]), forward(EAST + SOUTH_EAST), 30)
+    assert metres(north_east)[0] > 5.0 && metres(north_east)[2] < 4.0
+    let south_west = world.after(stood([4.65, 2.0, 4.55]), forward(WEST + SOUTH_EAST), 30)
+    assert metres(south_west)[0] < 4.0 && metres(south_west)[2] > 5.0
+}
+
+test "a walk at 45 degrees into a trunk is turned aside where it isn't aimed at the middle" {
+    let world = by_a_trunk()
+    world.after(stood([2.8, 2.0, 2.8]), forward(SOUTH_EAST), 60)
+    let past = metres(world.after(stood([2.85, 2.0, 2.75]), forward(SOUTH_EAST), 60))
+    assert past[0] > 4.2 || past[2] > 4.2
+}
+
+test "where nothing stands a world with plants is walked as one without" {
+    let slope = under { x, z => 4.0 + 0.25 * x + 0.1 * z }
+    let bare = World.new(slope, the_player(), 30)
+    let sown = World.new(under { x, z => 4.0 + 0.25 * x + 0.1 * z }, the_player(), 30)
+    sown.ground.tell(core.world.coords.ColumnPos.new(0, 0), .Some(core.world.plants.ColumnPlants.EMPTY))
+    let (one, other) = (placed([2.0, 4.0, 2.0]), placed([2.0, 4.0, 2.0]))
+    for tick in 0u32..45 {
+        let input = core.movement.MoveInput { jump: tick == 15, ..forward(if tick < 20 { EAST } else { SOUTH_EAST }) }
+        one = bare.step(one, input)
+        other = sown.step(other, input)
+        assert one == other
+    }
+    assert one.grounded && metres(one)[0] > 3.0
+}
+
+/// Pressed for two seconds into the gap between a trunk and something else that is narrower than the body, and then led
+/// out the way it came.
+priv fn hold_wedged(
+    move ground: Store,
+    from: [f32; 3],
+    into: u16,
+    shut: bool,
+    said: str,
+) needs { std.test.Asserts } {
+    let world = World.new(ground, the_player(), 30)
+    let stuck = world.after(stood(from), forward(into), 60)
+    std.test.assert_msg(!shut || metres(stuck)[2] < 4.0, "$said: gets through")
+    let out = world.after(stuck, forward(into ^ SOUTH), 60)
+    let way = apart_on_map(stuck, out)
+    std.test.assert_msg(way >= 1.0, "$said: $way m out of it")
+}
+
+test "a body wedged against a trunk walks back out" {
+    let wall = meadow()
+    wall.build([8, 4, 0], [10, 10, 16])
+    wall.grow(a_plant(TRUNK, 3.0, 4.0, 2.0))
+    hold_wedged(wall, [3.65, 2.0, 2.8], 0, true, "by a wall")
+    let slope = tan(55.0)
+    let bank = under { x, _z => if x <= 8.0 { 4.0 } else { 4.0 + (x - 8.0) * slope } }
+    bank.grow(a_plant(TRUNK, 3.1, 4.0, 2.0))
+    hold_wedged(bank, [3.65, 2.0, 2.8], 0, false, "by a steep bank")
+    let roof = meadow()
+    roof.build([4, 8, 4], [12, 9, 12])
+    roof.grow(a_plant(TRUNK, 4.0, 4.0, 2.0))
+    hold_wedged(roof, [2.8, 2.0, 3.85], EAST, false, "under a low roof")
+    let two = meadow()
+    two.grow(a_plant(TRUNK, 3.0, 4.0, 2.0))
+    two.grow(a_plant(TRUNK, 4.5, 4.0, 2.0))
+    hold_wedged(two, [3.75, 2.0, 2.8], 0, true, "between two trunks")
+}
+
+/// Three quarters of a metre from the next column, where the widest plant reaches past the body.
+test "a place to stand is found on a rock that reaches in from the next column, and not where that isn't held or on a tree" {
+    let world = World.new(meadow(), the_player(), 30)
+    let next = core.world.coords.ColumnPos.new(1, 0)
+    world.ground.tell(next, .None)
+    assert stand(mut world.cells, world.reach, 14, 4, 0, 16, world.ground) is .None
+    world.ground.tell(next, .Some(core.world.plants.ColumnPlants.EMPTY))
+    world.ground.grow(a_plant(BOULDER, 8.25, 2.25, 2.0))
+    let on_it = stand(mut world.cells, world.reach, 14, 4, 0, 16, world.ground).get()?
+    assert centimetres(on_it) == 330 && on_it.grounded && world.clear(on_it)
+    world.ground.tell(next, .Some(core.world.plants.ColumnPlants.EMPTY))
+    assert centimetres(stand(mut world.cells, world.reach, 14, 4, 0, 16, world.ground).get()?) == 200
+    world.ground.grow(a_plant(SNAG, 7.25, 2.25, 2.0))
+    assert stand(mut world.cells, world.reach, 14, 4, 0, 16, world.ground) is .None
+}
+
+/// Met at 45 degrees and a little off it, where the walk goes on along the trunk with a speed along both axes.
+test "a step that a trunk stops tells of it, also where it goes on along it" {
+    let world = by_a_trunk()
+    let (trunk, diagonal) = (world.ground.columns[0].at, 0.85 * 0.5f32.sqrt())
+    let id = core.world.plants.PlantId { column: trunk, cell: 0 }
+    let (state, told) = (stood([4.0 - diagonal - 0.05, 2.0, 4.0 - diagonal - 0.05]), false)
+    for _ in 0..8 {
+        let came = world.hunt_telling(state, forward(SOUTH_EAST))
+        told = told || came.blocked_plant == .Some(id)
+        state = came.state
+    }
+    assert told
+    state = stood([4.0 - diagonal - 0.05, 2.0, 4.0 - diagonal - 0.01])
+    told = false
+    for _ in 0..8 {
+        let came = world.step_telling(state, forward(SOUTH_EAST))
+        let moves = came.state.velocity[0].abs() > 1e-4 && came.state.velocity[2].abs() > 1e-4
+        told = told || came.blocked_plant == .Some(id) && moves
+        state = came.state
+    }
+    assert told
+}
+
+/// The trunk ahead turns the walk along itself, and there the other one stands across it.
+test "a walk that one plant turned and another stopped tells of the other" {
+    let ground = meadow()
+    ground.grow(a_plant(TRUNK, 4.0, 4.0, 2.0))
+    let other = ground.grow(a_plant(TRUNK, 3.84, 5.2, 2.0))
+    let world = World.new(ground, the_player(), 30)
+    assert world.last_of(stood([3.31, 2.0, 4.51]), forward(EAST), 4).blocked_plant == .Some(other)
+}
+
+test "a jump tells of the plants it met itself,and the walk kept in its place of its own" {
+    let open = World.new(meadow(), striding(0.35), 30)
+    let rock = open.ground.grow(a_plant(HIGH_ROCK, 4.0, 4.0, 2.0))
+    let before = stood([3.12, 2.0, 4.0])
+    assert open.step_telling(before, forward(EAST)).blocked_plant == .Some(rock)
+    let jumped = open.hunt_telling(before, forward(EAST))
+    assert jumped.state.velocity[1] > 0.0 && !jumped.state.grounded && jumped.blocked_plant is .None
+
+    // A tree over a wall, its foot above the head: the walk meets the wall, and what the jump would meet is the tree.
+    for grows in [false, true] {
+        let walled = World.new(meadow(), striding(0.35), 30)
+        walled.ground.build([8, 4, 6], [10, 6, 11])
+        if grows { walled.ground.grow(a_plant(TRUNK, 4.46, 4.0, 4.15)) }
+        let came = walled.hunt_telling(stood([3.6, 2.0, 4.0]), forward(EAST))
+        assert came.state.grounded == grows && came.blocked_plant is .None
+    }
+}
+
+/// A body in a trunk, as where one is stood into a plant that came back.
+test "a body inside a trunk leaves it and goes no deeper" {
+    let world = by_a_trunk()
+    let body = world.reach.body.at([in_units(3.5), 2 * METRE, 4 * METRE])
+    let bounds = Aabb { low: [METRE; 3], high: [7 * METRE, 6 * METRE, 7 * METRE] }
+    assert world.cells.gather_within(world.ground, [0; 3], bounds)
+    let (radius, inward) = (world.reach.body.radius, [METRE / 2, 0])
+    assert world.cells.overlaps_actor(body, radius) && !world.cells.overlaps(body)
+    let into = world.cells.sweep_actor(body, radius, .X, METRE)
+    assert into == Sweep { moved: 0, met: .Some(.PlantSide(0, inward)) }
+    assert world.cells.sweep_actor(body, radius, .X, -METRE) == Sweep { moved: -METRE, met: .None }
+    // Aside it is as far from the middle as it was, and then further.
+    assert world.cells.sweep_actor(body, radius, .Z, METRE) == Sweep { moved: METRE, met: .None }
+    let up = world.cells.sweep_actor(body, radius, .Y, METRE)
+    assert up == Sweep { moved: 0, met: .Some(.Cut) }
+}
+
+test "of two plants at one distance the one that was gathered first is told" {
+    for first in [3.5f64, 4.5] {
+        let ground = meadow()
+        let id = ground.grow(a_plant(TRUNK, 4.0, first, 2.0))
+        ground.grow(a_plant(TRUNK, 4.0, 8.0 - first, 2.0))
+        let world = World.new(ground, the_player(), 30)
+        let bounds = Aabb { low: [METRE; 3], high: [7 * METRE, 6 * METRE, 7 * METRE] }
+        assert world.cells.gather_within(world.ground, [0; 3], bounds)
+        let body = world.reach.body.at([2 * METRE, 2 * METRE, 4 * METRE])
+        let found = world.cells.sweep_actor(body, world.reach.body.radius, .X, 2 * METRE)
+        let .Some(.PlantSide(side, inward)) = found.met else { assert false }
+        assert world.cells.plant(side) == id && (inward[1] < 0) == (first < 4.0)
+    }
+}
+
+/// The rock's top is level with the ground's: with a meadow, which ranks under it, or with a pit's floor, which doesn't.
+test "of the ground and a plant at one distance the plant is told only where it ranks higher" {
+    for (dug, floor, told) in [(false, 2.0f64, Face.PlantTop), (true, 1.0, .Cut)] {
+        let ground = meadow()
+        if dug { ground.dig([6, 2, 6], [10, 4, 10]) }
+        ground.grow(a_plant(FLAT_ROCK, 4.0, 4.0, floor - 0.25))
+        let world = World.new(ground, the_player(), 30)
+        let bounds = Aabb { low: [METRE, 0, METRE], high: [7 * METRE, 6 * METRE, 7 * METRE] }
+        assert world.cells.gather_within(world.ground, [0; 3], bounds)
+        let body = world.reach.body.at([4 * METRE, in_units(floor) + METRE / 2, 4 * METRE])
+        let radius = world.reach.body.radius
+        assert world.cells.sweep(body, .Y, -METRE).moved == -METRE / 2
+        assert world.cells.sweep_actor(body, radius, .Y, -METRE) == Sweep { moved: -METRE / 2, met: .Some(told) }
+    }
+}
+
+/// Past the room for plants nothing is known of any, so that everything is solid.
+priv fn hold_all_solid(mut cells: Cells, bounds: Aabb) needs { std.test.Asserts } {
+    let middle: [i32; 3] = [0; 3]
+    for i in 0u64..3 { middle[i] = bounds.low[i] + (bounds.high[i] - bounds.low[i]) / 2 }
+    let body = BodyBox { radius: PART, height: PART }.at(middle)
+    assert !cells.overlaps(body) && cells.overlaps_actor(body, PART)
+    for axis in [Axis.X, .Y, .Z] {
+        assert cells.sweep_actor(body, PART, axis, 0) == Sweep { moved: 0, met: .None }
+        for by in [-PART, PART] {
+            assert cells.sweep(body, axis, by) == Sweep { moved: by, met: .None }
+            assert cells.sweep_actor(body, PART, axis, by) == Sweep { moved: 0, met: .Some(.Unread) }
+        }
+    }
+}
+
+/// So many low rocks over the chunk, all in the bounds that a gathering of it has.
+fn strewn(count: u64) -> Store {
+    let ground = meadow()
+    for n in 0..count {
+        let (x, z) = (1.0 + (n % 6).to_f64(), 1.0 + (n / 6).to_f64())
+        let column = core.world.coords.ColumnPos.new((n / 4 % 3).to_i32() - 1, (n / 12).to_i32() - 1)
+        ground.plant(core.world.plants.PlantId { column, cell: (n % 4).to_u8() }, a_plant(LOW_ROCK, x, z, 2.0))
+    }
+    ground
+}
+
+test "as many plants are gathered as there is room for, and with one more everything is solid" {
+    let bounds = Aabb { low: [0, 2 * METRE, 0], high: [8 * METRE, 6 * METRE, 8 * METRE] }
+    for (count, overflow) in [(32u64, false), (33, true)] {
+        let (ground, cells) = (strewn(count), Cells.new(fifty_degrees()?))
+        // All the columns are there, and only the room is not.
+        assert cells.gather(ground, core.world.coords.ChunkPos.new(0, 0, 0), bounds)? == .Whole
+        assert cells.plants.overflow == overflow && cells.plants.count == 32
+        if overflow { hold_all_solid(mut cells, bounds) }
+    }
+}
+
+/// Ground of one chunk that is every chunk, and no column of plants held.
+priv struct Unsown { chunk: ChunkGround, kinds: core.world.plants.PlantRules }
+
+impl Ground for Unsown {
+    fn chunk(u: Self, _at: core.world.coords.ChunkPos) -> Option<view ChunkGround> { .Some(u.chunk) }
+
+    fn plant_rules(u: Self) -> Option<view core.world.plants.PlantRules> { .Some(u.kinds) }
+
+    fn plant_column(_u: Self, _at: core.world.coords.ColumnPos) -> Option<view core.world.plants.ColumnPlants> { .None }
+}
+
+priv fn Unsown.new() -> Unsown {
+    let air = ground_of([0; 3], [1; 3]) { _p => -4.0 }
+    Unsown { chunk: air.chunks[0], kinds: the_kinds() }
+}
+
+/// A strip along z one cell wide reaches into two columns of each row, and into the row past each end.
+test "as many columns without plants are told apart as there is room for, and with more everything is solid" {
+    let (ground, cells) = (Unsown.new(), Cells.new(fifty_degrees()?))
+    for (rows, overflow) in [(6i32, false), (7, true)] {
+        let bounds = Aabb { low: [0; 3], high: [CELL, CELL, rows * CHUNK] }
+        assert cells.gather(ground, core.world.coords.ChunkPos.new(0, 0, 0), bounds)? == .Partly
+        assert cells.plants.overflow == overflow && cells.plants.unread == 16
+        if overflow { hold_all_solid(mut cells, bounds) }
+    }
+}
+
+/// The world ends at a column, past which nothing is missing. Where a column's number runs out nothing is known.
+test "columns past the world's end are not asked for, and past the last number everything is solid" {
+    let (ground, cells) = (Unsown.new(), Cells.new(fifty_degrees()?))
+    let bounds = Aabb { low: [3 * CELL, 0, CELL], high: [4 * CELL, CELL, 2 * CELL] }
+    let end = core.world.coords.MAX_CHUNK_XZ.to_i32()
+    for (x, gathered, unread) in [
+        (0i32, Gathered.Partly, 2u64),
+        (end - 1, .Partly, 2),
+        (end, .Partly, 1),
+        (end + 1, .Whole, 0),
+        (-end - 1, .Partly, 1),
+        (-end - 2, .Whole, 0),
+    ] {
+        assert cells.gather(ground, core.world.coords.ChunkPos.new(x, 0, 0), bounds)? == gathered
+        assert cells.plants.unread == unread && !cells.plants.overflow
+    }
+    assert cells.gather(ground, core.world.coords.ChunkPos.new(std.i32.MAX, 0, 0), bounds)? == .Partly
+    assert cells.plants.unread == 0 && cells.plants.overflow
+    hold_all_solid(mut cells, bounds)
+}

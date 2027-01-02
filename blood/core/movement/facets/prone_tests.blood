@@ -136,13 +136,8 @@ test "a step of the upright makes the sweeps it made before there was a lying do
         for tick in 0u64..150 {
             let input = if tick >= 90 && tick < 100 { core.movement.MoveInput.NEUTRAL } else { forward(0) }
             let jump = tick >= 40 && tick < 70 || tick > 120
-            state = step_actor(
-                mut world.cells,
-                world.reach,
-                state,
-                core.movement.MoveInput { jump, ..input },
-                world.ground,
-            )
+            let asked = core.movement.MoveInput { jump, ..input }
+            state = step_actor(mut world.cells, world.reach, state, asked, world.ground).state
             assert world.cells.sweeps == BEFORE[tick]
         }
     }

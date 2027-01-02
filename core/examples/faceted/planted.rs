@@ -17,7 +17,7 @@ use crate::drawn::Rng;
 use crate::world::{ChunkPos, ColumnPos};
 
 /// Units in the 256th of a voxel, in which a plant has its place.
-const PART: i32 = VOXEL / 256;
+pub const PART: i32 = VOXEL / 256;
 /// A chunk's side and that of a plant's cell, in 256ths of a voxel.
 const CHUNK: i32 = 16 * 256;
 const CELL: i32 = CHUNK / 2;
@@ -114,7 +114,9 @@ impl Planted {
     /// Plants strewn over `ground` about the low corner of its chunk `middle`, most of them standing where it is.
     pub fn strewn(r: &mut Rng, middle: ChunkPos, ground: &impl Ground) -> Self {
         let mut kinds = KINDS.map(|(radius, height, tree)| kind(radius, height, tree)).to_vec();
-        kinds.extend([0; 2].map(|_| kind(r.within(1, 1_500), r.within(1, 32_000), r.to(2) == 0)));
+        // One of any size, and a stump, whose top bears nobody.
+        kinds.push(kind(r.within(1, 1_500), r.within(1, 32_000), r.to(2) == 0));
+        kinds.push(kind(r.within(1, 1_500), r.within(1, 1_000), true));
         let (dense, cold) = (r.one(&[20, 60, 100]), r.one(&[0, 0, 0, 5, 30]));
         let mut columns = Vec::new();
         for n in 0..ALONG * ALONG {
@@ -138,16 +140,21 @@ impl Planted {
         Self { rules: Some(PlantRules { kinds, countries: Vec::new() }), low, size: [ALONG as u8; 2], columns }
     }
 
-    /// Puts a plant of any kind at `at`, in 256ths of a voxel from the low corner of `middle`, for the one in its cell.
-    pub fn put(&mut self, r: &mut Rng, middle: ChunkPos, ground: &impl Ground, at: [i32; 2]) {
-        let kinds = self.rules.as_ref().map_or(0, |rules| rules.kinds.len());
+    /// One of the kinds, and its radius in units.
+    pub fn any_kind(&self, r: &mut Rng) -> (u8, i32) {
+        let kinds = self.rules.as_ref().map_or(&[][..], |rules| &rules.kinds);
+        let kind = r.to(kinds.len() as i32) as u8;
+        (kind, kinds[usize::from(kind)].radius_units())
+    }
+
+    /// Puts a plant of `kind` at `at`, in 256ths of a voxel from the low corner of `middle`, for the one in its cell.
+    pub fn put(&mut self, r: &mut Rng, middle: ChunkPos, ground: &impl Ground, at: [i32; 2], kind: u8) {
         let [x, z] = at.map(|c| c.div_euclid(CHUNK));
         let (Some(x), Some(z)) = (middle.x.checked_add(x), middle.z.checked_add(z)) else { return };
         let cell = at.map(|c| usize::from(c.rem_euclid(CHUNK) >= CELL));
         if let Some(number) = self.number(ColumnPos::new(x, z))
             && let Some(column) = &mut self.columns[number]
         {
-            let kind = r.to(kinds as i32) as u8;
             column.plants[cell[0] + 2 * cell[1]] = Some(standing(r, middle, ground, at, kind));
         }
     }

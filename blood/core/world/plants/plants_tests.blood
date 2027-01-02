@@ -1,0 +1,42 @@
+namespace core.world.plants
+
+priv const METRE: i64 = core.movement.facets.METRE.to_i64()
+
+test "a kind's body is to the nearest unit, and a rock's top alone is flat" {
+    let (rock, tree) = (PlantKind { radius_mm: 400, height_mm: 440, tree: false }, PlantKind {
+        radius_mm: 500,
+        height_mm: 6000,
+        tree: true,
+    })
+    // 0.4 m is 419,430.4 units and 0.44 m is 461,373.44; half a unit more is the next one.
+    assert rock.radius_units() == 419_430 && rock.height_units() == 461_373 && rock.flat_top()
+    assert tree.radius_units().to_i64() == METRE / 2 && tree.height_units().to_i64() == 6 * METRE && !tree.flat_top()
+    let odd = PlantKind { radius_mm: 1, height_mm: 3, tree: false }
+    assert odd.radius_units() == 1049 && odd.height_units() == 3146
+}
+
+/// Far from the origin too, where no 32 bits hold its place.
+test "a plant's body stands on its spot and reaches down past it where the ground falls away" {
+    let kind = PlantKind { radius_mm: 500, height_mm: 6000, tree: true }
+    // A 256th of a voxel is 2^-9 m.
+    let plant = Plant { at: [-(1 << 9), 3 << 38], height: 2 << 9, steep: 0, kind: 0, large: false, look: 0 }
+    assert plant.centre_units() == [-METRE, (3 << 29) * METRE]
+    assert plant.ground_y_units() == 2 * METRE && plant.top_y_units(kind) == 8 * METRE
+    // A quarter of a metre, and at 45 degrees its radius more.
+    assert plant.base_y_units(kind) == 2 * METRE - METRE / 4
+    plant.steep = 1024
+    assert plant.base_y_units(kind) == 2 * METRE - METRE / 4 - METRE / 2
+    assert plant.top_y_units(kind) == 8 * METRE
+}
+
+test "a plant is its kind's by its number, and a bare column has none" {
+    let (rock, tree) = (PlantKind { radius_mm: 400, height_mm: 440, tree: false }, PlantKind {
+        radius_mm: 500,
+        height_mm: 6000,
+        tree: true,
+    })
+    let rules = PlantRules { kinds: [rock, tree] }
+    assert rules.kind(0) == rock && rules.kind(1) == tree
+    assert ColumnPlants.EMPTY.plants.len() == CELLS_PER_COLUMN
+    for plant in ColumnPlants.EMPTY.plants { assert plant is .None }
+}

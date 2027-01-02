@@ -9,7 +9,14 @@ struct Store {
     /// A level of chunks that is told as not held.
     hidden: Option<i32> = .None,
     ladders: Vec<Ladder> = [],
+    /// The kinds of plants that grow here, and none where nothing does.
+    kinds: Option<core.world.plants.PlantRules> = .None,
+    columns: Vec<Sown> = [],
+    bare: core.world.plants.ColumnPlants = core.world.plants.ColumnPlants.EMPTY,
 }
+
+/// The plants of a chunk column, or none where it is told as not held. One that the store doesn't name is bare.
+struct Sown { at:core.world.coords.ColumnPos, held: Option<core.world.plants.ColumnPlants> }
 
 /// A ladder in one voxel, and the facing of the climber on it.
 @derive(Copy, Eq)
@@ -28,6 +35,18 @@ impl Ground for Store {
         if s.hidden == .Some(at.y) { return .None }
         let .Some(number) = s.number([at.x, at.y, at.z]) else { return .None }
         .Some(s.chunks[number])
+    }
+
+    fn plant_rules(s: Self) -> Option<view core.world.plants.PlantRules> {
+        if s.kinds is .Some(kinds) { .Some(kinds) } else { .None }
+    }
+
+    fn plant_column(s: Self, at: core.world.coords.ColumnPos) -> Option<view core.world.plants.ColumnPlants> {
+        for n in 0..s.columns.len() {
+            if s.columns[n].at != at { continue }
+            return if s.columns[n].held is .Some(held) { .Some(held) } else { .None }
+        }
+        .Some(s.bare)
     }
 }
 

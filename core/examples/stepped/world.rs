@@ -135,7 +135,8 @@ impl World {
             };
             let out = r.within(-64, 320);
             if r.to(2) == 0 {
-                plants.put(r, middle, &world, [at(0, out), at(2, out)]);
+                let (kind, _) = plants.any_kind(r);
+                plants.put(r, middle, &world, [at(0, out), at(2, out)], kind);
             }
         }
         world.plants = plants;

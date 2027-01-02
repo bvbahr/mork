@@ -3,10 +3,17 @@
 //! byte for what is asked, 0 a sweep, 1 one with the feet drawn up, 2 an overlap and 3 which of three boxes are filled,
 //! then the axis (u8), the way asked (i32) and three boxes (3 × 6 × i32), of which the others read the first.
 //!
+//! Where plants are strewn over the scene, more is asked, of a body as round as the first box is wide along x: 4 a sweep
+//! among plants, 5 an overlap with them, 6 the room over a head that rises by the way asked, in the first box, from the
+//! middle of the second to that of the third, 7 whether the first box comes over a flat top, no higher over its feet than
+//! the second box is high, and 8 whether it may meet a plant if it goes aside by the second box's low corner, between the
+//! heights that the third box has.
+//!
 //! On ground the questions follow a body as it walks: each begins where the one before it got to.
 
 use super::cells::Cells;
 use super::gathers::about;
+use super::planted::Planted;
 use super::scene::{ORIGIN, Scene, along, any_box, write_box};
 use super::sweep::{Face, Limit, Sweep};
 use super::{Aabb, Axis, METRE, VOXEL};
@@ -14,7 +21,7 @@ use crate::drawn::{Case, Rng, fold};
 
 const ASKS: usize = 64;
 
-pub struct Sweeps {
+pub struct Sweeps<const PLANTED: bool> {
     scene: Scene,
     bounds: Aabb,
     within: Aabb,
@@ -31,20 +38,24 @@ struct Ask {
     boxes: [Aabb; 3],
 }
 
-impl Case for Sweeps {
+impl<const PLANTED: bool> Case for Sweeps<PLANTED> {
     const SEED: u64 = 0x7377_6565_7073;
     const AT_ONCE: usize = 1;
 
     fn drawn(r: &mut Rng, kind: usize) -> Self {
-        let scene = Scene::drawn(r, kind);
+        let mut scene = if PLANTED { Scene::planted(r, kind) } else { Scene::drawn(r, kind) };
         let limit = if scene.ground { 93_080 } else { r.one(&[0, 65_536, 93_080, Limit::MOST_SQUARED_TANGENT]) };
         let (rest, bounds) = if scene.ground || r.to(2) == 0 {
             let body = scene.resting(r);
+            let body = if PLANTED && !scene.ground { scene.beside(r, &body) } else { body };
             (body, about(r, &body))
         } else {
             let any = any_box(r, 6 * METRE, 7 * METRE);
             (any, any)
         };
+        if PLANTED {
+            scene.plant_by(r, &rest);
+        }
         let mut case = Self {
             cells: gathered(&scene, &bounds, &bounds, limit),
             scene,
@@ -85,12 +96,38 @@ impl Case for Sweeps {
     }
 
     const ASKS: usize = ASKS;
+    const RAREST: usize = if PLANTED { 2_500 } else { 200 };
 
     fn kinds(&self) -> Vec<(&'static str, usize)> {
-        let answers: Vec<_> = self.asks.iter().map(|ask| (ask, ask.answer(&self.cells))).collect();
+        let answers: Vec<_> = self.asks.iter().map(|ask| (ask, ask.answer(&self.cells, &self.scene.plants))).collect();
         let of = |name, is: fn(&Ask, i64, i64) -> bool| {
             (name, answers.iter().filter(|(ask, [out, face, ..])| is(ask, *out, *face)).count())
         };
+        if PLANTED {
+            return vec![
+                of("a sweep to its end", |ask, _, face| ask.kind == 4 && face == 0),
+                of("a sweep to what is not held", |ask, _, face| ask.kind == 4 && face == 1),
+                of("a sweep to the ground", |ask, _, face| ask.kind == 4 && matches!(face, 2..5)),
+                of("a sweep to a flat top", |ask, _, face| ask.kind == 4 && face == 5),
+                of("a sweep to a top that is none", |ask, _, face| ask.kind == 4 && face == 6 && ask.axis == Axis::Y),
+                of("a sweep to a plant's side", |ask, out, face| {
+                    ask.kind == 4 && face == 6 && ask.axis != Axis::Y && out != 0
+                }),
+                of("a sweep that a plant's side stops at once", |ask, out, face| {
+                    ask.kind == 4 && face == 6 && ask.axis != Axis::Y && out == 0
+                }),
+                of("a raised sweep to a plant's side", |ask, _, face| ask.kind == 1 && face == 6),
+                of("a raised sweep to anything else", |ask, _, face| ask.kind == 1 && face != 6),
+                of("a body that overlaps", |ask, out, _| ask.kind == 5 && out == 1),
+                of("a body that is clear", |ask, out, _| ask.kind == 5 && out == 0),
+                of("room over the head", |ask, _, face| ask.kind == 6 && ask.by > 0 && face == 0),
+                of("none over the head", |ask, _, face| ask.kind == 6 && ask.by > 0 && face != 0),
+                of("a flat top on the way", |ask, out, _| ask.kind == 7 && out == 1),
+                of("none on the way", |ask, out, _| ask.kind == 7 && out == 0),
+                of("a plant about the way", |ask, out, _| ask.kind == 8 && out == 1),
+                of("none about the way", |ask, out, _| ask.kind == 8 && out == 0),
+            ];
+        }
         vec![
             of("a sweep to its end", |ask, _, face| ask.kind == 0 && face == 0),
             of("a sweep to the end of what may be read", |ask, _, face| ask.kind == 0 && face == 1),
@@ -113,7 +150,7 @@ impl Case for Sweeps {
 
     fn answer(&self) -> u64 {
         let cells = gathered(&self.scene, &self.bounds, &self.within, self.limit);
-        let mut words: Vec<i64> = self.asks.iter().flat_map(|ask| ask.answer(&cells)).collect();
+        let mut words: Vec<i64> = self.asks.iter().flat_map(|ask| ask.answer(&cells, &self.scene.plants)).collect();
         // Counted by the answers, so read after them.
         words.extend([i64::from(cells.outside()), i64::from(cells.sweeps())]);
         fold(words)
@@ -122,7 +159,7 @@ impl Case for Sweeps {
     /// The questions alone.
     fn timed(&self) -> u64 {
         self.asks.iter().fold(0, |sum, ask| {
-            let [moved, face, x, y, z] = ask.answer(&self.cells);
+            let [moved, face, x, y, z] = ask.answer(&self.cells, &self.scene.plants);
             sum.wrapping_add((moved ^ face ^ x ^ y ^ z).cast_unsigned())
         })
     }
@@ -138,25 +175,48 @@ fn gathered(scene: &Scene, bounds: &Aabb, within: &Aabb, limit: u32) -> Cells {
 }
 
 impl Ask {
-    fn answer(&self, cells: &Cells) -> [i64; 5] {
+    fn answer(&self, cells: &Cells, plants: &Planted) -> [i64; 5] {
         let Self { kind, axis, by, boxes } = self;
+        let [of, second, third] = boxes;
+        let (radius, by) = (radius(of), *by);
         match kind {
-            0 => told(cells.sweep(&boxes[0], *axis, *by)),
-            1 => told(cells.sweep_raised(&boxes[0], 0, *axis, *by)),
-            2 => [cells.overlaps(&boxes[0]).into(), 0, 0, 0, 0],
-            _ => [cells.filled(boxes).into(), 0, 0, 0, 0],
+            0 => told(cells.sweep(of, *axis, by), plants),
+            1 => told(cells.sweep_raised(of, radius, *axis, by), plants),
+            2 => [cells.overlaps(of).into(), 0, 0, 0, 0],
+            3 => [cells.filled(boxes).into(), 0, 0, 0, 0],
+            4 => told(cells.sweep_actor(of, radius, *axis, by), plants),
+            5 => [cells.overlaps_actor(of, radius).into(), 0, 0, 0, 0],
+            6 => told(cells.headroom_sweep(of, self::radius(second), middle(second), middle(third), by), plants),
+            7 => {
+                let (feet, step) = (of.low[1], second.high[1] - second.low[1]);
+                [cells.has_plant_top(of, radius, *axis, by, feet, feet + step).into(), 0, 0, 0, 0]
+            }
+            _ => {
+                let (across, heights) = ([second.low[0], second.low[2]], [third.low[1], third.high[1]]);
+                [cells.has_plant_in_footprint(of, radius, across, heights).into(), 0, 0, 0, 0]
+            }
         }
     }
 }
 
-fn told(sweep: Sweep) -> [i64; 5] {
+/// Half the width of `body`, as a radius that a body can have.
+fn radius(body: &Aabb) -> i32 {
+    ((body.high[0] - body.low[0]) / 2).clamp(0, 2 * METRE)
+}
+
+fn middle(body: &Aabb) -> [i32; 2] {
+    [0, 2].map(|i| i32::midpoint(body.low[i], body.high[i]))
+}
+
+fn told(sweep: Sweep, plants: &Planted) -> [i64; 5] {
     let (face, [x, y, z]) = match sweep.met {
         None => (0, [0; 3]),
         Some(Face::Unread) => (1, [0; 3]),
         Some(Face::Cut) => (2, [0; 3]),
         Some(Face::Cube(voxel)) => (3, voxel),
         Some(Face::Facet(grows)) => (4, grows),
-        Some(Face::PlantTop | Face::PlantSide(..)) => unreachable!("a scene has no plants"),
+        Some(Face::PlantTop) => (5, [0; 3]),
+        Some(Face::PlantSide(id, [x, z])) => (6, [plants.word(Some(id)), x, z]),
     };
     [sweep.moved.into(), face, x.into(), y.into(), z.into()]
 }
@@ -173,23 +233,30 @@ fn ahead(body: &Aabb, axis: Axis, by: i32) -> Aabb {
     out
 }
 
-impl Sweeps {
+impl<const PLANTED: bool> Sweeps<PLANTED> {
     /// What a walking body asks next: a way along, its rest on the floor, a step up with its feet drawn up, or a look
     /// at a slide.
     fn walked(&self, r: &mut Rng, rest: Aabb, body: &mut Aabb) -> Ask {
+        if PLANTED && r.to(4) == 0 {
+            *body = self.scene.beside(r, &rest);
+        }
         let inside = (0..3).all(|i| self.within.low[i] < body.low[i] && body.high[i] < self.within.high[i]);
-        if !inside || self.cells.overlaps(body) {
+        if !inside || self.cells.overlaps_actor(body, radius(body)) {
             *body = rest;
         }
         let stride = r.within(1, METRE / 4) * r.one(&[1, -1]);
         let level = r.one(&[Axis::X, Axis::Z]);
-        let (kind, axis, by) = match r.to(16) {
-            0..7 => (0, level, stride),
-            7..10 => (0, Axis::Y, -r.one(&[1, 2, METRE / 64, METRE / 8, METRE / 2])),
-            10 => (0, Axis::Y, r.within(1, METRE / 2)),
+        let (sweep, overlap) = if PLANTED { (4, 5) } else { (0, 2) };
+        let (kind, axis, by) = match r.to(if PLANTED { 20 } else { 16 }) {
+            0..7 => (sweep, level, stride),
+            7..10 => (sweep, Axis::Y, -r.one(&[1, 2, METRE / 64, METRE / 8, METRE / 2])),
+            10 => (sweep, Axis::Y, r.within(1, METRE / 2)),
             11..14 => (1, level, stride),
-            14 => (2, level, 0),
-            _ => (3, level, stride),
+            14 => (overlap, level, 0),
+            15 => (3, level, stride),
+            16 => (6, level, r.within(1, METRE)),
+            17 => (7, level, stride),
+            _ => (8, level, stride),
         };
         let mut boxes = [*body; 3];
         match kind {
@@ -205,10 +272,23 @@ impl Sweeps {
                 let end = first.moved(other, across);
                 boxes = [ahead(body, axis, by), ahead(&first, other, across), ahead(&end, Axis::Y, -drop)];
             }
+            6 => {
+                // The head's layer all along the way.
+                boxes[0].low[1] = body.high[1] - 1;
+                boxes[0].low[axis as usize] += stride.min(0);
+                boxes[0].high[axis as usize] += stride.max(0);
+                boxes[2] = body.moved(axis, stride);
+            }
+            7 => boxes[1].high[1] = body.low[1] + r.within(1, METRE),
+            8 => {
+                // What a look at a slide asks of.
+                boxes[1].low = [0; 3].map(|_: i32| r.within(-METRE / 64, METRE / 64));
+                boxes[2].low[1] -= METRE / 64;
+            }
             _ => {}
         }
-        if kind == 0 {
-            *body = body.moved(axis, self.cells.sweep(body, axis, by).moved);
+        if kind == sweep {
+            *body = body.moved(axis, self.cells.sweep_actor(body, radius(body), axis, by).moved);
         }
         Ask { kind, axis, by, boxes }
     }
@@ -217,9 +297,10 @@ impl Sweeps {
     fn any(&self, r: &mut Rng, rest: Aabb) -> Ask {
         let mut boxes = [rest; 3];
         for of in &mut boxes {
-            *of = match r.to(4) {
+            // More of them by the plants, where there are some.
+            *of = match r.to(if PLANTED { 12 } else { 4 }) {
                 0 => any_box(r, 6 * METRE, 3 * METRE),
-                1 => {
+                1 | 4.. => {
                     let mut near = rest;
                     for axis in [Axis::X, Axis::Y, Axis::Z] {
                         near = near.moved(axis, r.one(&[0, 1, -1, VOXEL, -VOXEL / 2, METRE / 8]));
@@ -239,6 +320,9 @@ impl Sweeps {
         }
         let by = r.one(&[1, 2, VOXEL / 2, VOXEL, METRE, 4 * METRE, 16 * METRE]);
         let by = r.within(by / 2, by) * r.one(&[1, -1]);
-        Ask { kind: r.one(&[0, 0, 0, 0, 1, 1, 2, 3]), axis: r.one(&[Axis::X, Axis::Y, Axis::Z]), by, boxes }
+        let kind = r.one(if PLANTED { &[4, 4, 4, 1, 5, 6, 7, 8] } else { &[0, 0, 0, 0, 1, 1, 2, 3] });
+        // A flat top is asked for on a level way alone.
+        let axis = if kind == 7 { r.one(&[Axis::X, Axis::Z]) } else { r.one(&[Axis::X, Axis::Y, Axis::Z]) };
+        Ask { kind, axis, by, boxes }
     }
 }

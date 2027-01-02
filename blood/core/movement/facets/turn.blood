@@ -9,6 +9,21 @@ priv const STAYS: i64 = 4
 @derive(Copy)
 priv struct Stopped { i: u64, moved: i32, face: Face }
 
+/// What the two legs of a walk came to.
+struct Legs {
+    /// Whether the body came off what bears it.
+    loose: bool,
+    /// The axes along which the walk as it was asked for was stopped.
+    blocked: [bool; 2],
+    /// The last plant that stopped a walk on the ground.
+    plant: Option<core.world.plants.PlantId>,
+}
+
+/// Makes `plant` the one whose side `face` is, if it is a plant's.
+priv fn note_plant(cells: Cells, face: Face, mut plant: Option<core.world.plants.PlantId>) {
+    if face is .PlantSide(side, _) { plant = .Some(cells.plant(side)) }
+}
+
 /// The level axis that is 0 for x and 1 for z, as ways and walls number them.
 priv fn level_axis(i: u64) -> Axis { if i == 0 { .X } else { .Z } }
 
@@ -30,19 +45,18 @@ fn Walker.too_high<L: core.movement.Ladders>(w: Walker<L>, limit: Limit, low: [i
 
 /// The two legs of a walk, and where something that stands across them stopped one, what is left of both along it. On
 /// the ground `velocity` loses what was stopped, but not what was turned: each axis gains speed by itself, so a speed cut
-/// to the line would never gain the walk's share of it. Says whether the body came off what bears it, and along which
-/// axes the two legs were stopped.
+/// to the line would never gain the walk's share of it.
 fn Walker.legs<L: core.movement.Ladders>(
     mut w: Walker<L>,
     mut cells: Cells,
     way: [i32; 2],
     walks: bool,
     mut velocity: [f32; 3],
-) -> (bool, [bool; 2]) {
+) -> Legs {
     w.now.turning.climbs_from = w.now.body.low
     let stood = w.now
-    let (loose, turns) = (false, false)
-    let blocked: [bool; 2] = [false; 2]
+    let out = Legs { loose: false, blocked: [false; 2], plant: .None }
+    let turns = false
     let left: [i32; 2] = [0; 2]
     // The speed of a walk begun anew, which loses only what the things it goes along take.
     let fresh = velocity
@@ -50,8 +64,8 @@ fn Walker.legs<L: core.movement.Ladders>(
     for i in 0u64..2 {
         if walks && cells.reached_cap() { break }
         let met: Option<Face> = .None
-        if walks && !loose {
-            let (still, stop) = w.walk(mut cells, level_axis(i), way[i], mut loose)
+        if walks && !out.loose {
+            let (still, stop) = w.walk(mut cells, level_axis(i), way[i], mut out.loose)
             left[i] = still
             met = stop
         } else {
@@ -65,7 +79,8 @@ fn Walker.legs<L: core.movement.Ladders>(
             if !cells.reached_cap() { velocity[2 * i] = 0.0 }
             continue
         }
-        blocked[i] = true
+        out.blocked[i] = true
+        if walks { note_plant(cells, face, mut out.plant) }
         let wall = across(face, i, way[i])
         let square_on = wall[0] == 0 || wall[1] == 0
         held.add(wall)
@@ -75,34 +90,35 @@ fn Walker.legs<L: core.movement.Ladders>(
         }
         if square_on { velocity[2 * i] = 0.0 } else { turns = true }
     }
-    if !turns { return (loose, blocked) }
+    if !turns { return out }
     if !walks {
         // Off the ground there is nothing to stay on, and a body keeps the speed it has: that is turned too. It goes no
         // further along either axis than the longer leg would, which is what the tick has read.
         w.now.turning.most = std.num.max(way[0].abs(), way[1].abs())
-        let off = true
-        w.turn(mut cells, left, mut held, mut off, mut velocity)
+        // What it meets there stops no walk on the ground.
+        let (off, untold) = (true, out.plant)
+        w.turn(mut cells, left, mut held, mut off, mut velocity, mut untold)
         w.now.turning.shut = false
         w.now.turning.most = std.i32.MAX
         let along: [f32; 2] = [0.0; 2]
         if held.line(way) is .Some(line) { along = line.held([velocity[0], velocity[2]]) }
         velocity[0] = along[0]
         velocity[2] = along[1]
-        return (loose, blocked)
+        return out
     }
-    if cells.reached_cap() { return (loose, blocked) }
+    if cells.reached_cap() { return out }
     let square = way[0].to_i64() * way[0].to_i64() + way[1].to_i64() * way[1].to_i64()
     w.now.turning.stays = w.got(stood, way) * STAYS >= square
     let turned = w.now.body
-    w.turn(mut cells, left, mut held, mut loose, mut velocity)
-    if !w.now.turning.stays && !loose && w.now.body == turned && !cells.reached_cap() {
+    w.turn(mut cells, left, mut held, mut out.loose, mut velocity, mut out.plant)
+    if !w.now.turning.stays && !out.loose && w.now.body == turned && !cells.reached_cap() {
         w.one_by_one(mut cells, left, held)
     }
     w.now.turning.stays = false
-    if loose && w.got(stood, way) * STAYS < square && steep.count != 0 && !cells.reached_cap() {
-        if w.anew(mut cells, stood, way, steep, mut loose, mut fresh) { velocity = fresh }
+    if out.loose && w.got(stood, way) * STAYS < square && steep.count != 0 && !cells.reached_cap() {
+        if w.anew(mut cells, stood, way, steep, mut out.loose, mut fresh, mut out.plant) { velocity = fresh }
     }
-    (loose, blocked)
+    out
 }
 
 /// Walks the whole `way` again from where the tick `stood`, along the `steep` things that stopped it. One axis after the
@@ -117,14 +133,16 @@ fn Walker.anew<L: core.movement.Ladders>(
     steep: Walls,
     mut loose: bool,
     mut velocity: [f32; 3],
+    mut plant: Option<core.world.plants.PlantId>,
 ) -> bool {
     let was = w.now
     let got = w.got(stood, way)
     w.now = stood
-    let (walls, again) = (steep, false)
-    w.turn(mut cells, way, mut walls, mut again, mut velocity)
+    let (walls, again, last) = (steep, false, plant)
+    w.turn(mut cells, way, mut walls, mut again, mut velocity, mut last)
     if w.got(stood, way) > std.num.max(got, 0) {
         loose = again
+        plant = last
         return true
     }
     w.now = was
@@ -133,7 +151,8 @@ fn Walker.anew<L: core.movement.Ladders>(
 
 /// Goes on with what is `left` of a walk along the `walls` it met, and along each thing more that this meets, until
 /// nothing is left or they shut it in. Each way is the walk's own, turned: turned from the way before it, it could lead
-/// back. The ways are shares of the one that was left, so that together they are no longer than it.
+/// back. The ways are shares of the one that was left, so that together they are no longer than it. `plant` becomes the
+/// last one that stops it.
 fn Walker.turn<L: core.movement.Ladders>(
     mut w: Walker<L>,
     mut cells: Cells,
@@ -141,6 +160,7 @@ fn Walker.turn<L: core.movement.Ladders>(
     mut walls: Walls,
     mut loose: bool,
     mut velocity: [f32; 3],
+    mut plant: Option<core.world.plants.PlantId>,
 ) {
     let rest = left
     let parts = 2 * PARTS
@@ -157,6 +177,7 @@ fn Walker.turn<L: core.movement.Ladders>(
         let turned = false
         for i in [line.first, 1 - line.first] {
             let .Some(face) = met[i] else { continue }
+            note_plant(cells, face, mut plant)
             let wall = across(face, i, line.way[i])
             if (wall[0] == 0 || wall[1] == 0) && (velocity[2 * i] > 0.0) == (line.way[i] > 0) { velocity[2 * i] = 0.0 }
             if walls.add(wall) { turned = true }

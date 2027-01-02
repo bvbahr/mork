@@ -161,3 +161,9 @@ test "what is gathered is what the Rust gathers" {
         core.recorded.hold_cases<core.recorded.gather.Gathers>("gather", 4)?
     }
 }
+
+test "the plants that are gathered, and the columns without, are those that the Rust gathers" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        core.recorded.hold_cases<core.recorded.gather.Gathers>("planted_gather", 4)?
+    }
+}

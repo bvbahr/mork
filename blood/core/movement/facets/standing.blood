@@ -1,0 +1,368 @@
+/// The plants that stand in and about the cells a step gathered. A plant is an upright cylinder, and a body is one to it,
+/// as wide as its box. So a body may go on round a trunk, which a box would hold to an axis.
+///
+/// Whoever asks here hands over the radius of the body, up to 2 m and never below zero. With a plant's 1.5 m that makes
+/// 3.5, so that its square is under 2^44. Places may be anything.
+namespace core.movement.facets
+
+/// The most plants that are gathered, which covers a box of 16 m by 16 m. `32` stands for this as an array's length.
+priv const MOST_PLANTS: u64 = 32
+/// The most chunk columns without their plants that are told apart. `16` stands for this as an array's length.
+priv const MOST_UNREAD: u64 = 16
+
+/// A plant, in units from the low corner of the chunk that the places are measured from.
+@derive(Copy)
+struct Trunk { middle: [i32; 2], radius: i32, base: i32, top: i32, flat_top: bool }
+
+/// Where the plants of a chunk column may reach that is not held, along x and z.
+@derive(Copy)
+struct Slab { low: [i32; 2], high: [i32; 2] }
+
+struct Standing {
+    count: u64,
+    trunks: [Trunk; 32],
+    /// Which plant each trunk is. Apart from them, as only what stops a body is asked for it.
+    ids: [core.world.plants.PlantId; 32],
+    unread: u64,
+    slabs: [Slab; 16],
+    /// There were more plants, or more columns that are not held, than there is room for. Nothing is known of any then.
+    overflow: bool,
+}
+
+fn Standing.new() -> Standing {
+    let column = core.world.coords.ColumnPos.new(0, 0)
+    Standing {
+        count: 0,
+        trunks: [Trunk { middle: [0; 2], radius: 0, base: 0, top: 0, flat_top: false }; 32],
+        ids: [core.world.plants.PlantId { column, cell: 0 }; 32],
+        unread: 0,
+        slabs: [Slab { low: [0; 2], high: [0; 2] }; 16],
+        overflow: false,
+    }
+}
+
+fn Standing.clear(mut s: Standing) {
+    s.count = 0
+    s.unread = 0
+    s.overflow = false
+}
+
+/// Whether nothing stands here or might.
+@inline(always)
+fn Standing.is_empty(s: Standing) -> bool { s.count | s.unread == 0 && !s.overflow }
+
+/// Gathers the plants of `bounds`, and the columns in reach of it whose plants are not held. Says whether there is none
+/// of those. What was gathered before has to be cleared.
+fn Standing.gather<G: Ground>(
+    mut s: Standing,
+    ground: G,
+    rules: core.world.plants.PlantRules,
+    origin: core.world.coords.ChunkPos,
+    bounds: Aabb,
+) -> bool {
+    if bounds.is_empty() { return true }
+    let whole = true
+    let (x_first, x_last) = columns_of(bounds.low[0], bounds.high[0])
+    let (z_first, z_last) = columns_of(bounds.low[2], bounds.high[2])
+    for cz in z_first..=z_last {
+        for cx in x_first..=x_last {
+            let (x, z): (Option<i32>, Option<i32>) = (try origin.x.checked_add(cx), try origin.z.checked_add(cz))
+            // Past where a number runs out nothing is known, other than of the chunks: those go round to where the world
+            // has none.
+            let (.Some(x), .Some(z)) = (x, z) else {
+                whole = false
+                s.overflow = true
+                continue
+            }
+            let at = core.world.coords.ColumnPos.new(x, z)
+            if !at.in_chunk_world() { continue }
+            if ground.plant_column(at) is .Some(column) {
+                s.take_over(rules, origin, bounds, at, column)
+            } else {
+                whole = false
+                s.leave_out(cx, cz)
+            }
+        }
+    }
+    whole
+}
+
+/// The chunk columns, from the first to the last along one axis, whose plants may reach into what lies between `low` and
+/// `high`.
+priv fn columns_of(low: i32, high: i32) -> (i32, i32) {
+    (low.saturating_sub(R_PLANT_MAX) >> CHUNK_BITS, high.saturating_add(R_PLANT_MAX) - 1 >> CHUNK_BITS)
+}
+
+/// Keeps the space that the plants of a column may reach into, which lies `cx` and `cz` from the origin and is not held.
+@cold
+priv fn Standing.leave_out(mut s: Standing, cx: i32, cz: i32) {
+    if s.unread == MOST_UNREAD {
+        s.overflow = true
+        return
+    }
+    let slab = Slab { low: [0; 2], high: [0; 2] }
+    for (i, at) in [(0u64, cx), (1, cz)] {
+        slab.low[i] = at.saturating_mul(CHUNK).saturating_sub(R_PLANT_MAX)
+        slab.high[i] = at.saturating_add(1).saturating_mul(CHUNK).saturating_add(R_PLANT_MAX)
+    }
+    s.slabs[s.unread] = slab
+    s.unread += 1
+}
+
+/// Takes over the plants of the column `at` that reach into `bounds`.
+priv fn Standing.take_over(
+    mut s: Standing,
+    rules: core.world.plants.PlantRules,
+    origin: core.world.coords.ChunkPos,
+    bounds: Aabb,
+    at: core.world.coords.ColumnPos,
+    column: core.world.plants.ColumnPlants,
+) {
+    let edge = CHUNK.to_i64()
+    for cell in 0..core.world.plants.CELLS_PER_COLUMN {
+        let .Some(plant) = column.plants[cell] else { continue }
+        let kind = rules.kind(plant.kind)
+        let radius = kind.radius_units()
+        let middle = plant.centre_units()
+        middle[0] -= origin.x.to_i64() * edge
+        middle[1] -= origin.z.to_i64() * edge
+        if !reaches_between(middle[0], radius, bounds.low[0], bounds.high[0]) { continue }
+        if !reaches_between(middle[1], radius, bounds.low[2], bounds.high[2]) { continue }
+        let ground = origin.y.to_i64() * edge
+        let (base, top) = (plant.base_y_units(kind) - ground, plant.top_y_units(kind) - ground)
+        if top <= bounds.low[1].to_i64() || base >= bounds.high[1].to_i64() { continue }
+        if s.count == MOST_PLANTS {
+            s.overflow = true
+            return
+        }
+        s.trunks[s.count] = Trunk {
+            middle: [clipped(middle[0]), clipped(middle[1])],
+            radius,
+            base: clipped(base),
+            top: clipped(top),
+            flat_top: kind.flat_top(),
+        }
+        s.ids[s.count] = core.world.plants.PlantId { column: at, cell: cell.to_u8() }
+        s.count += 1
+    }
+}
+
+/// Whether what reaches `radius` to either side of `middle` shares any of what lies between `low` and `high`.
+priv fn reaches_between(middle: i64, radius: i32, low: i32, high: i32) -> bool {
+    middle + radius.to_i64() > low.to_i64() && middle - radius.to_i64() < high.to_i64()
+}
+
+/// A place in the type that places have, and never where a sum that saturates ends up: what lies there is past
+/// everything.
+priv fn clipped(place: i64) -> i32 {
+    std.num.clamp(place, std.i32.MIN.to_i64() + 1, std.i32.MAX.to_i64() - 1).to_i32()
+}
+
+/// Whether `bounds` reach, along x and z, a column whose plants were not held.
+fn Standing.reaches_unread(s: Standing, bounds: Aabb) -> bool {
+    for n in 0..s.unread {
+        if s.slabs[n].meets([bounds.low[0], bounds.low[2]], [bounds.high[0], bounds.high[2]]) { return true }
+    }
+    false
+}
+
+/// Whether the slab shares any of what lies between `low` and `high`.
+priv fn Slab.meets(s: Slab, low: [i32; 2], high: [i32; 2]) -> bool {
+    s.low[0] < high[0] && low[0] < s.high[0] && s.low[1] < high[1] && low[1] < s.high[1]
+}
+
+/// Whether the slab is reached by a body of `radius` whose middle is between `low` and `high`.
+priv fn Slab.is_near(s: Slab, low: [i32; 2], high: [i32; 2], radius: i32) -> bool {
+    s.meets(
+        [low[0].saturating_sub(radius), low[1].saturating_sub(radius)],
+        [high[0].saturating_add(radius), high[1].saturating_add(radius)],
+    )
+}
+
+/// Whether the trunk is overlapped by one of `radius` whose middle is between `low` and `high`, whatever their heights.
+/// Where either axis alone keeps them apart nothing is squared, so that every square is of less than the radii together.
+@inline(always)
+priv fn Trunk.is_near(t: Trunk, low: [i32; 2], high: [i32; 2], radius: i32) -> bool {
+    let (x, z) = (outside_of(t.middle[0], low[0], high[0]), outside_of(t.middle[1], low[1], high[1]))
+    let sum = (radius.to_i64() + t.radius.to_i64()).to_u64()
+    x < sum && z < sum && x * x + z * z < sum * sum
+}
+
+/// How far `place` is from what lies between `low` and `high`.
+@inline(always)
+priv fn outside_of(place: i32, low: i32, high: i32) -> u64 {
+    std.num.max(std.num.max(low.to_i64() - place.to_i64(), place.to_i64() - high.to_i64()), 0).to_u64()
+}
+
+/// The middle of the body along x and z.
+@inline(always)
+fn middle_of(body: Aabb) -> [i32; 2] {
+    [
+        ((body.low[0].to_i64() + body.high[0].to_i64()) / 2).to_i32(),
+        ((body.low[2].to_i64() + body.high[2].to_i64()) / 2).to_i32(),
+    ]
+}
+
+/// Whether a body of `radius` overlaps a plant, or may overlap one that is not held.
+fn Standing.overlaps(s: Standing, body: Aabb, radius: i32) -> bool {
+    let middle = middle_of(body)
+    s.meets(middle, middle, radius, body.low[1], body.high[1])
+}
+
+/// Whether a body of `radius` whose middle goes anywhere between `low` and `high` may meet a plant that stands between
+/// the heights `under` and `over`.
+priv fn Standing.meets(s: Standing, low: [i32; 2], high: [i32; 2], radius: i32, under: i32, over: i32) -> bool {
+    if s.overflow { return true }
+    for n in 0..s.unread {
+        if s.slabs[n].is_near(low, high, radius) { return true }
+    }
+    for n in 0..s.count {
+        let trunk: view Trunk = s.trunks[n]
+        if trunk.top > under && trunk.base < over && trunk.is_near(low, high, radius) { return true }
+    }
+    false
+}
+
+/// Whether a body of `radius` that goes aside by `across` may meet a plant between the heights `under` and `over`. It
+/// asks of all that lies between where the body begins and ends, so it may also say so of one that the body passes.
+fn Standing.stands_about(s: Standing, body: Aabb, radius: i32, across: [i32; 2], under: i32, over: i32) -> bool {
+    if s.is_empty() { return false }
+    let from = middle_of(body)
+    let to = [from[0].saturating_add(across[0]), from[1].saturating_add(across[1])]
+    s.meets(
+        [std.num.min(from[0], to[0]), std.num.min(from[1], to[1])],
+        [std.num.max(from[0], to[0]), std.num.max(from[1], to[1])],
+        radius,
+        under,
+        over,
+    )
+}
+
+/// Whether a body of `radius` that goes `stride` along `axis`, which is x or z, comes over a flat top that is higher than
+/// its feet and no more than `step` higher.
+fn Standing.has_top(s: Standing, body: Aabb, radius: i32, axis: Axis, stride: i32, step: i32) -> bool {
+    let (low, high) = (middle_of(body), middle_of(body))
+    let (i, feet): (u64, i32) = (if axis == .X { 0 } else { 1 }, body.low[1])
+    low[i] += std.num.min(stride, 0)
+    high[i] += std.num.max(stride, 0)
+    for n in 0..s.count {
+        let trunk: view Trunk = s.trunks[n]
+        if trunk.flat_top && trunk.top > feet && trunk.top <= feet + step && trunk.is_near(low, high, radius) {
+            return true
+        }
+    }
+    false
+}
+
+/// Tells `nearest` of the plants that a body of `radius` meets on its way `by` along `axis`. One that it is in already
+/// stops it at once on the way to the plant's middle, and lets it go on the way out.
+@inline(never)
+fn Standing.sweep(s: Standing, body: Aabb, radius: i32, axis: Axis, by: i32, mut nearest: Nearest) {
+    if s.overflow {
+        nearest.take(0, .Unread)
+        return
+    }
+    let middle = middle_of(body)
+    let (up, want) = (by > 0, if by > 0 { by } else { by.saturating_mul(-1) })
+    if axis == .Y {
+        s.sweep_upright(body, middle, radius, up, want, mut nearest)
+        return
+    }
+    let i: u64 = if axis == .X { 0 } else { 1 }
+    for n in 0..s.unread { s.slabs[n].sweep(middle, radius, i, up, want, mut nearest) }
+    for n in 0..s.count {
+        let trunk: view Trunk = s.trunks[n]
+        if body.low[1] >= trunk.top || body.high[1] <= trunk.base { continue }
+        let aside = outside_of(trunk.middle[1 - i], middle[1 - i], middle[1 - i])
+        let sum = radius.to_i64() + trunk.radius.to_i64()
+        if aside >= sum.to_u64() { continue }
+        let ahead = trunk.middle[i].to_i64() - middle[i].to_i64()
+        if !up { ahead = -ahead }
+        // The two meet no sooner than where their middles are as far apart as the radii together.
+        if ahead <= 0 || ahead - sum >= want.to_i64() { continue }
+        let gone = std.num.max(ahead - root_up(sum.to_u64() * sum.to_u64() - aside * aside).to_i64(), 0)
+        if gone >= want.to_i64() { continue }
+        let distance = gone.to_i32()
+        let inward = [trunk.middle[0] - middle[0], trunk.middle[1] - middle[1]]
+        inward[i] -= if up { distance } else { -distance }
+        nearest.take(distance, .PlantSide(n.to_u8(), inward))
+    }
+}
+
+/// The smallest number whose square is no less than `square`.
+priv fn root_up(square: u64) -> u64 {
+    let root = square.isqrt()
+    if root * root < square { root + 1 } else { root }
+}
+
+priv fn Standing.sweep_upright(
+    s: Standing,
+    body: Aabb,
+    middle: [i32; 2],
+    radius: i32,
+    up: bool,
+    want: i32,
+    mut nearest: Nearest,
+) {
+    if up {
+        s.sweep_up(body.high[1], middle, middle, radius, want, mut nearest)
+        return
+    }
+    for n in 0..s.unread {
+        if s.slabs[n].is_near(middle, middle, radius) { nearest.take(0, .Unread) }
+    }
+    let feet = body.low[1]
+    for n in 0..s.count {
+        let trunk: view Trunk = s.trunks[n]
+        if trunk.base >= feet || trunk.top <= feet.saturating_sub(want) { continue }
+        if !trunk.is_near(middle, middle, radius) { continue }
+        let inward = [trunk.middle[0] - middle[0], trunk.middle[1] - middle[1]]
+        let face: Face = if trunk.flat_top { .PlantTop } else { .PlantSide(n.to_u8(), inward) }
+        nearest.take(past(feet, trunk.top), face)
+    }
+}
+
+/// How far `place` lies past `from`, and 0 where it lies before it.
+@inline(always)
+priv fn past(place: i32, from: i32) -> i32 { if place > from { place - from } else { 0 } }
+
+/// Tells `nearest` of the plants that a body of `radius` whose head is at the height `head`, and whose middle goes from
+/// `low` to `high`, meets where it rises by `want`.
+fn Standing.sweep_up(
+    s: Standing,
+    head: i32,
+    low: [i32; 2],
+    high: [i32; 2],
+    radius: i32,
+    want: i32,
+    mut nearest: Nearest,
+) {
+    if s.overflow {
+        nearest.take(0, .Unread)
+        return
+    }
+    for n in 0..s.unread {
+        if s.slabs[n].is_near(low, high, radius) { nearest.take(0, .Unread) }
+    }
+    for n in 0..s.count {
+        let trunk: view Trunk = s.trunks[n]
+        if trunk.top <= head || trunk.base >= head.saturating_add(want) { continue }
+        if trunk.is_near(low, high, radius) { nearest.take(past(trunk.base, head), .Cut) }
+    }
+}
+
+/// Tells `nearest` of the slab where a body of `radius` at `middle` reaches it on its way along x (0) or z (1).
+priv fn Slab.sweep(s: Slab, middle: [i32; 2], radius: i32, i: u64, up: bool, want: i32, mut nearest: Nearest) {
+    let aside = middle[1 - i]
+    if aside.saturating_add(radius) <= s.low[1 - i] || aside.saturating_sub(radius) >= s.high[1 - i] { return }
+    let distance = if up {
+        let side = middle[i].saturating_add(radius)
+        if s.high[i] <= side || s.low[i] >= side.saturating_add(want) { return }
+        past(s.low[i], side)
+    } else {
+        let side = middle[i].saturating_sub(radius)
+        if s.low[i] >= side || s.high[i] <= side.saturating_sub(want) { return }
+        past(side, s.high[i])
+    }
+    if distance < want { nearest.take(distance, .Unread) }
+}

@@ -28,13 +28,15 @@ fn Cells.gather_within<G: Ground>(mut c: Cells, ground: G, chunk: [i32; 3], boun
 /// Makes `cells` hold `bounds` of chunk `chunk`, and lets nothing past them be read. Says whether there was room.
 fn Held.gather<G: Ground>(mut h: Held, mut cells: Cells, ground: G, chunk: [i32; 3], bounds: Aabb) -> bool {
     if !h.shares { return cells.gather_within(ground, chunk, bounds) }
-    if h.of is .Some(held) && held.chunk == chunk && !bounds.leaves(held.bounds) {
+    let covers = h.of is .Some(held) && held.chunk == chunk && !bounds.leaves(held.bounds)
+    if covers && !cells.plants.reaches_unread(bounds) {
         cells.confine(bounds)
         return true
     }
     let wide = whole_cells(bounds)
-    // What is not there counts as solid and may come, so it is not held.
-    if cells.gather_within(ground, chunk, wide) && cells.read_every_chunk() {
+    // What is not there counts as solid and may come, and past the room for plants a sweep calls everything solid, which
+    // a narrower gathering may not: neither is held.
+    if cells.gather_within(ground, chunk, wide) && cells.read_every_chunk() && !cells.plants.overflow {
         cells.confine(bounds)
         h.of = .Some(Gathering { chunk, bounds: wide })
         return true
@@ -44,7 +46,8 @@ fn Held.gather<G: Ground>(mut h: Held, mut cells: Cells, ground: G, chunk: [i32;
 }
 
 /// `bounds` rounded out to whole cells: the cells a gathering of `bounds` takes. They end where chunks do, so it takes no
-/// chunk that `bounds` does not.
+/// chunk that `bounds` does not. It may take plant columns that `bounds` do not, as those are read with a margin: the
+/// ground is not to hand out one that is not as it is now.
 priv fn whole_cells(bounds: Aabb) -> Aabb {
     let out = bounds
     for i in 0u64..3 {
@@ -58,8 +61,9 @@ priv fn whole_cells(bounds: Aabb) -> Aabb {
 /// held reads it there, and ends on the same bits as one that gathered for itself.
 ///
 /// The cells are its own, so that nothing else gathers into them. Nothing ties it to the ground: the caller begins `anew`
-/// on another one, and before a block is set or broken or a held chunk comes to differ, as what is held are copies. A
-/// chunk that was not there may come meanwhile.
+/// on another one, and before a block is set or broken, a plant comes or goes, or a held chunk or plant column comes to
+/// differ in any other way, as what is held are copies. A chunk or a column that was not there may come meanwhile: chunks
+/// are held only where all were there, and a step that reaches a column that was not there gathers again.
 pub struct Along {
     priv cells: Cells,
     priv held: Held,
@@ -127,7 +131,7 @@ priv fn Replay.step_held<G: Ground + core.movement.Ladders>(
     ground: G,
 ) -> Option<core.movement.ActorState> {
     if cells.replay_exhausted { return .None }
-    let next = step_held(mut cells, mut held, reach, state, input, ground)
+    let next = step_held(mut cells, mut held, reach, state, input, ground).state
     r.total = r.total.saturating_add(cells.sweeps)
     if cells.replay_exhausted { .None } else { .Some(next) }
 }

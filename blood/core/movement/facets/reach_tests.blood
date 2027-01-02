@@ -124,6 +124,128 @@ test "a step by the last chunk there is, or from no place at all, has no chunks"
     }
 }
 
+/// Open air with one chunk for every chunk and the same ladder in every voxel or none, and a trunk. It is asked only for
+/// what lies from the one chunk to the other, and keeps which of their six sides it was asked for.
+priv struct Noting {
+    air: ChunkGround,
+    kinds: core.world.plants.PlantRules,
+    ladder: Option<core.world.block.Facing>,
+    low: [i32; 3],
+    high: [i32; 3],
+    trunk: core.world.coords.ColumnPos,
+    sown: core.world.plants.ColumnPlants,
+    bare: core.world.plants.ColumnPlants,
+    sides: std.cell.Cell<[bool; 6]>,
+}
+
+priv fn Noting.note(n: Noting, at: [i32; 3]) {
+    let sides = n.sides.get()
+    for i in 0u64..3 {
+        assert at[i] >= n.low[i] && at[i] <= n.high[i]
+        sides[2 * i] = sides[2 * i] || at[i] == n.low[i]
+        sides[2 * i + 1] = sides[2 * i + 1] || at[i] == n.high[i]
+    }
+    n.sides.set(sides)
+}
+
+impl Ground for Noting {
+    fn chunk(n: Self, at: core.world.coords.ChunkPos) -> Option<view ChunkGround> {
+        n.note([at.x, at.y, at.z])
+        .Some(n.air)
+    }
+
+    fn plant_rules(n: Self) -> Option<view core.world.plants.PlantRules> { .Some(n.kinds) }
+
+    fn plant_column(n: Self, at: core.world.coords.ColumnPos) -> Option<view core.world.plants.ColumnPlants> {
+        assert at.x >= n.low[0] && at.x <= n.high[0] && at.z >= n.low[2] && at.z <= n.high[2]
+        .Some(if at == n.trunk { n.sown } else { n.bare })
+    }
+}
+
+impl core.movement.Ladders for Noting {
+    fn ladder(n: Self, voxel: [i32; 3]) -> Option<core.world.block.Facing> {
+        n.note([voxel[0] >> 4, voxel[1] >> 4, voxel[2] >> 4])
+        n.ladder
+    }
+}
+
+/// A state and an input, and whether there are ladders.
+@derive(Copy)
+priv struct Moving { state: core.movement.ActorState, input: core.movement.MoveInput, ladders: bool }
+
+/// What takes a player's step through every way it moves, looking along `yaw` and `pitch`.
+priv fn ways_of_moving(yaw: u16, pitch: i16) -> [Moving; 8] {
+    let (air, go) = (core.movement.ActorState.NEW, core.movement.MoveInput { pitch, ..forward(yaw) })
+    let walking = core.movement.ActorState { grounded: true, velocity: [5.0, 0.0, 5.0], ..air }
+    let flying = core.movement.ActorState { mode: .Fly, velocity: [20.0; 3], ..air }
+    let climbing = core.movement.ActorState { mode: .Climb, ladder: .Some(quarter(0)), ..air }
+    let jumping = core.movement.MoveInput { jump: true, ..go }
+    // One that meets no ladder looks as far as the arm goes.
+    let grabbing = core.movement.MoveInput { action: .Grab, grabbing: true, ..go }
+    [
+        Moving { state: walking, input: jumping, ladders: false },
+        Moving { state: core.movement.ActorState { velocity: [-20.0; 3], ..air }, input: jumping, ladders: false },
+        Moving { state: flying, input: jumping, ladders: false },
+        Moving { state: core.movement.ActorState { mode: .FlyThrough, ..flying }, input: jumping, ladders: false },
+        Moving { state: walking, input: grabbing, ladders: false },
+        Moving { state: walking, input: grabbing, ladders: true },
+        Moving { state: climbing, input: go, ladders: true },
+        Moving { state: climbing, input: jumping, ladders: true },
+    ]
+}
+
+/// What the server waits for before it steps a player, and a client before it guesses the step. Each of its sides is read
+/// from some place, so that it is no wider than the chunks a step goes to. The places are at the faces of a chunk, and
+/// just to either side of where the look for a ladder, 5 m long, first leaves it.
+test "a player's step reads no chunk and no column but those waited for" {
+    let (reach, cells) = (Reach.of(the_player(), 30, fifty_degrees()?), Cells.checking(fifty_degrees()?))
+    let air = ground_of([0; 3], [1; 3]) { _p => -1.0 }
+    let (bare, nowhere) = (core.world.plants.ColumnPlants.EMPTY, core.world.coords.ColumnPos.new(0, 0))
+    let ground = Noting {
+        air: air.chunks[0],
+        kinds: the_kinds(),
+        ladder: .None,
+        low: [0; 3],
+        high: [0; 3],
+        trunk: nowhere,
+        sown: bare,
+        bare,
+        sides: std.cell.Cell.new([false; 6]),
+    }
+    let met: [bool; 6] = [false; 6]
+    for chunk in [[0i32; 3], [-3, -2, -1]] {
+        for place in [0.01f32, 2.99, 3.01, 4.99, 5.01, 7.99] {
+            let position = core.actors.position.MorkPosition { chunk, offset: [place; 3] }
+            let (low, high) = reach.step_chunks(position).get()?
+            ground.low = [low.x, low.y, low.z]
+            ground.high = [high.x, high.y, high.z]
+            ground.sides.set([false; 6])
+            // Half a metre east of the body.
+            let corner = [chunk[0].to_f64() * 8.0, chunk[1].to_f64() * 8.0, chunk[2].to_f64() * 8.0]
+            let (x, at) = (corner[0] + place.to_f64() + 0.9, place.to_f64())
+            ground.trunk = core.world.coords.ColumnPos.new((x / 8.0).floor().to_i32_sat(), chunk[2])
+            ground.sown.plants[0] = .Some(a_plant(TRUNK, x, corner[2] + at, corner[1] + at))
+            for (yaw, pitch) in [(0u16, 0i16), (EAST, 0), (SOUTH, 0), (WEST, 0), (8_192, 16_384), (40_960, -16_384)] {
+                for way in ways_of_moving(yaw, pitch) {
+                    ground.ladder = if way.ladders { .Some(quarter(0)) } else { .None }
+                    let start = core.movement.ActorState { position, ..way.state }
+                    // Asking for another mode may look about the body, as leaving fly-through does.
+                    for asked in [core.movement.MorkMovementMode.Walk, .Fly, .FlyThrough, .Climb] {
+                        let mode = stepping_mode(mut cells, reach.habitus, start, asked, ground)
+                        let _ = step_actor(mut cells, reach, core.movement.ActorState { mode, ..start }, way.input, ground)
+                    }
+                }
+            }
+            let sides = ground.sides.get()
+            for i in 0u64..3 {
+                met[2 * i] = met[2 * i] || sides[2 * i] && ground.low[i] < chunk[i]
+                met[2 * i + 1] = met[2 * i + 1] || sides[2 * i + 1] && ground.high[i] > chunk[i]
+            }
+        }
+    }
+    assert met == [true; 6] && cells.outside == 0
+}
+
 /// Down a slope that bears nobody, for as long as the ground lasts.
 test "a fall at full speed for a second reads nothing past the reach" {
     // The fastest fall that the player may be given at the base game's rate.

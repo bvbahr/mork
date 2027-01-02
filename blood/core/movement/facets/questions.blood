@@ -16,7 +16,7 @@ pub fn is_borne<G: Ground + core.movement.Ladders>(
         .Walk | .LyingDown | .Prone | .GettingUp => false,
         .Fly => reach.habitus.flies().is_some(),
         .FlyThrough => reach.habitus.flies_through().is_some(),
-        .Climb => step_actor(mut cells, reach, state, core.movement.MoveInput.NEUTRAL, ground).mode == .Climb,
+        .Climb => step_actor(mut cells, reach, state, core.movement.MoveInput.NEUTRAL, ground).state.mode == .Climb,
     }
     by_its_mode || rests(mut cells, reach, state.position, ground)
 }
@@ -114,7 +114,7 @@ pub fn stand_where<G: Ground>(
         // One unit past the lowest place, so that a floor there is met.
         let (floor, met) = column.down(mut cells, ground, probe, low - 1)
         if met is .None || floor < low { return .None }
-        if ceiling - floor >= height && met != .Some(.Unread) {
+        if ceiling - floor >= height && !(met is .Some(.Unread | .PlantSide(_, _))) {
             let (position, tops): (core.actors.position.MorkPosition, Option<RunTops<NoLadders>>) =
                 (column.position(floor), .None)
             if !overlaps(mut cells, reach.habitus, position, ground)
@@ -176,7 +176,7 @@ priv fn Column.position(c: Column, height: i64) -> core.actors.position.MorkPosi
 priv fn Column.is_clear<G: Ground>(c: Column, mut cells: Cells, ground: G, height: i64) -> bool {
     let (chunk, at) = level(height)
     let slab = c.space(at, at + 1)
-    cells.gather_within(ground, [c.chunk[0], chunk, c.chunk[1]], slab) && !cells.overlaps(slab)
+    cells.gather_within(ground, [c.chunk[0], chunk, c.chunk[1]], slab) && !cells.overlaps_actor(slab, c.radius)
 }
 
 /// The height up to `to` that is clear over a clear probe at `from`.
@@ -186,7 +186,7 @@ priv fn Column.up<G: Ground>(c: Column, mut cells: Cells, ground: G, from: i64, 
         let by = std.num.min(to - top, c.most).to_i32()
         let (chunk, at) = level(top - 1)
         if !cells.gather_within(ground, [c.chunk[0], chunk, c.chunk[1]], c.space(at, at + 1 + by)) { break }
-        let found = cells.sweep(c.space(at, at + 1), .Y, by)
+        let found = cells.sweep_actor(c.space(at, at + 1), c.radius, .Y, by)
         top += found.moved.to_i64()
         if found.met.is_some() { break }
     }
@@ -202,7 +202,7 @@ priv fn Column.down<G: Ground>(c: Column, mut cells: Cells, ground: G, from: i64
         if !cells.gather_within(ground, [c.chunk[0], chunk, c.chunk[1]], c.space(low, low + by + 1)) {
             return (height, .Some(.Unread))
         }
-        let found = cells.sweep(c.space(low + by, low + by + 1), .Y, -by)
+        let found = cells.sweep_actor(c.space(low + by, low + by + 1), c.radius, .Y, -by)
         height += found.moved.to_i64()
         if found.met.is_some() { return (height, found.met) }
     }
