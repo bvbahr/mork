@@ -11,3 +11,9 @@ test "walks, jumps and landings end where the Rust's do, with as many sweeps" {
         core.recorded.hold_cases<core.recorded.steps.Steps>("walk", 4)?
     }
 }
+
+test "whole steps in every mode end where the Rust's do" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        core.recorded.hold_cases<core.recorded.steps.Steps>("step", 4)?
+    }
+}

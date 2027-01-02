@@ -1,0 +1,144 @@
+/// What the tests of the ray share: shots through ground laid by hand, in the walk of the aim and in the ladder's.
+namespace core.movement.facets
+
+/// A ray from `from`, in voxels, along `toward`, `reach` voxels long.
+@derive(Copy)
+struct Shot { from: [f64; 3], toward: [i16; 3], reach: f64 }
+
+/// More voxels than a ray here goes through.
+priv const MOST_ASKED: u64 = 64
+
+/// Ground with one ladder or none, which keeps the voxels it is asked about.
+priv struct Watched {
+    ground: view Store,
+    ladder: Option<Ladder>,
+    voxels: view Vec<std.cell.Cell<[i32; 3]>>,
+    count: std.cell.Cell<u64>,
+}
+
+impl Ground for Watched {
+    fn chunk(w: Self, at: core.world.coords.ChunkPos) -> Option<view ChunkGround> { w.ground.chunk(at) }
+}
+
+impl core.movement.Ladders for Watched {
+    fn ladder(w: Self, voxel: [i32; 3]) -> Option<core.world.block.Facing> {
+        let count = w.count.get()
+        w.voxels[count].set(voxel)
+        w.count.set(count + 1)
+        if w.ladder is .Some(ladder) && ladder.voxel == voxel { .Some(ladder.facing) } else { .None }
+    }
+}
+
+/// Ground to shoot over.
+struct Range {
+    ground: Store,
+    cells: Cells,
+    /// Room for the voxels that a walk asks about.
+    priv asked: Vec<std.cell.Cell<[i32; 3]>>,
+}
+
+fn Range.new(move ground: Store) -> Range {
+    let asked: Vec<std.cell.Cell<[i32; 3]>> = []
+    for _ in 0..MOST_ASKED { asked.push(std.cell.Cell.new([0i32; 3])) }
+    Range { ground, cells: Cells.new(limit_of(93_080)), asked }
+}
+
+/// Open air but for these voxels.
+fn Range.with(voxels: [([i32; 3], Mark)]) -> Range {
+    let ground = open_air()
+    for (at, mark) in voxels { ground.set_mark(at, mark) }
+    Range.new(move ground)
+}
+
+/// What the aim's walk meets, and the voxels it goes through.
+fn Range.aim(r: Range, shot: Shot) -> (Option<core.movement.facets.ray.Hit>, Vec<[i32; 3]>) {
+    let went: Vec<[i32; 3]> = []
+    let metre = core.world.coords.VOXEL_METRES.to_f64()
+    let from = position([
+        (shot.from[0] * metre).to_f32(),
+        (shot.from[1] * metre).to_f32(),
+        (shot.from[2] * metre).to_f32(),
+    ])
+    let met = core.movement.facets.ray.cast_with_marks(from, shot.toward, (shot.reach * metre).to_f32(), r.ground) { at =>
+        went.push([at.x, at.y, at.z])
+        let (chunk, in_chunk) = core.movement.facets.ray.chunk_of([0; 3], [at.x, at.y, at.z])
+        if r.ground.chunk(chunk) is .Some(held) { .Some(held.mark(in_chunk)) } else { .None }
+    }
+    let hit: Option<core.movement.facets.ray.Hit> = match met {
+        .Hit(hit) => .Some(hit),
+        .Miss => .None,
+        .Unheld(_) => { assert false },
+    }
+    (hit, went)
+}
+
+/// The ladder that the ladder's walk sees, and the voxels it goes through.
+fn Range.climb(mut r: Range, shot: Shot, ladder: Option<Ladder>) -> (Option<[i32; 3]>, Vec<[i32; 3]>) {
+    let bounds = Aabb { low: [-1000 * VOXEL; 3], high: [1000 * VOXEL; 3] }
+    let toward = [shot.toward[0].to_f64(), shot.toward[1].to_f64(), shot.toward[2].to_f64()]
+    let length = (toward[0] * toward[0] + toward[1] * toward[1] + toward[2] * toward[2]).sqrt()
+    // As the aim's: from the low corner of the eyes' chunk.
+    let edge = core.world.coords.EDGE.to_f64()
+    let chunk: [i32; 3] = [0; 3]
+    let eyes = shot.from
+    for i in 0u64..3 {
+        chunk[i] = (shot.from[i] / edge).floor().to_i32_sat()
+        eyes[i] -= chunk[i].to_f64() * edge
+    }
+    let metre = core.world.coords.VOXEL_METRES.to_f64()
+    let walk = core.movement.facets.ray.Walk.new(eyes, toward, (shot.reach * metre).to_f32().to_f64() / metre / length)
+    let ground: view Store = r.ground
+    let voxels: view Vec<std.cell.Cell<[i32; 3]>> = r.asked
+    let world = Watched { ground, ladder, voxels, count: std.cell.Cell.new(0u64) }
+    let panel = first_panel(mut r.cells, chunk, mut walk, bounds, world)
+    assert r.cells.outside == 0
+    let went: Vec<[i32; 3]> = []
+    for i in 0..world.count.get() { went.push(world.voxels[i].get()) }
+    let seen: Option<[i32; 3]> = if panel is .Some((_, at)) {
+        .Some(in_world(chunk_origin(chunk), at))
+    } else {
+        .None
+    }
+    (seen, went)
+}
+
+/// What the ray meets, after asking whether both walks go the same way.
+fn Range.meets(mut r: Range, shot: Shot, name: str) -> Option<core.movement.facets.ray.Hit> needs { std.test.Asserts } {
+    let (hit, went) = r.aim(shot)
+    let (_, climbed) = r.climb(shot, .None)
+    std.test.assert_msg(went == climbed, "{name}: the ladder's ray goes as the aim's does")
+    if hit is .Some(hit) {
+        std.test.assert_msg(went[went.len() - 1] == [hit.voxel.x, hit.voxel.y, hit.voxel.z], "{name}: met where it ends")
+    }
+    hit
+}
+
+/// As this one, back from where it ends.
+fn Shot.back(s: Shot) -> Shot {
+    let length = length_of(s.toward)
+    let from = s.from
+    let toward = s.toward
+    for i in 0u64..3 {
+        from[i] += s.toward[i].to_f64() / length * s.reach
+        toward[i] = -s.toward[i]
+    }
+    Shot { from, toward, reach: s.reach }
+}
+
+fn length_of(way: [i16; 3]) -> f64 {
+    let (x, y, z) = (way[0].to_f64(), way[1].to_f64(), way[2].to_f64())
+    (x * x + y * y + z * z).sqrt()
+}
+
+/// The facing that many quarter turns from +z toward +x.
+fn quarter(turns: u8) -> core.world.block.Facing {
+    let .Some(facing) = core.world.block.Facing.of_turns(turns) else { assert false }
+    facing
+}
+
+test "a shot goes through the voxels on its way, in both walks" {
+    let range = Range.with([([6, 4, 4], .Whole)])
+    let hit = range.meets(Shot { from: [3.5, 4.5, 4.5], toward: [1, 0, 0], reach: 4.0 }, "level").get()?
+    assert hit.voxel.x == 6 && hit.before == .Some(core.world.coords.VoxelPos.new(5, 4, 4))
+    assert hit.distance == 2.5 * core.world.coords.VOXEL_METRES
+}

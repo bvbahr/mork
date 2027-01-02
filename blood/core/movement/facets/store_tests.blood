@@ -7,8 +7,13 @@ struct Store {
     /// Numbered with x fastest, then z, then y.
     chunks: Vec<ChunkGround>,
     /// A level of chunks that is told as not held.
-    hidden: Option<i32>,
+    hidden: Option<i32> = .None,
+    ladders: Vec<Ladder> = [],
 }
+
+/// A ladder in one voxel, and the facing of the climber on it.
+@derive(Copy, Eq)
+struct Ladder { voxel: [i32; 3], facing: core.world.block.Facing }
 
 priv fn Store.number(s: Store, at: [i32; 3]) -> Option<u64> {
     for i in 0u64..3 {
@@ -26,9 +31,18 @@ impl Ground for Store {
     }
 }
 
+impl core.movement.Ladders for Store {
+    fn ladder(s: Self, voxel: [i32; 3]) -> Option<core.world.block.Facing> {
+        for ladder in s.ladders {
+            if ladder.voxel == voxel { return .Some(ladder.facing) }
+        }
+        .None
+    }
+}
+
 /// With the depth at a corner, in voxels, as `depth` says of its place in voxels from chunk (0, 0, 0).
 fn ground_of(from: [i32; 3], to: [i32; 3], depth: ([f64; 3]) -> f64) -> Store {
-    let store = Store { from, to, chunks: [], hidden: .None }
+    let store = Store { from, to, chunks: [] }
     for y in from[1]..to[1] {
         for z in from[2]..to[2] {
             for x in from[0]..to[0] {

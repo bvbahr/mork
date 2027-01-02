@@ -1,0 +1,292 @@
+/// Ladders on faceted ground: every way of taking hold and letting go, the seam between ground and blocks, and what the
+/// steps of a climber read.
+namespace core.movement.facets
+
+/// Toward +z.
+priv const FULL_UP: core.movement.MoveInput =
+    core.movement.MoveInput { forward: 127, ..core.movement.MoveInput.NEUTRAL }
+priv const FULL_DOWN: core.movement.MoveInput =
+    core.movement.MoveInput { forward: -127, ..core.movement.MoveInput.NEUTRAL }
+
+fn grab(yaw: u16, pitch: i16) -> core.movement.MoveInput {
+    core.movement.MoveInput { action: .Grab, grabbing: true, yaw, pitch, ..core.movement.MoveInput.NEUTRAL }
+}
+
+/// Holding a ladder that is climbed facing +z.
+fn on_ladder(metres: [f32; 3]) -> core.movement.ActorState {
+    core.movement.ActorState { mode: .Climb, ladder: .Some(quarter(0)), ..placed(metres) }
+}
+
+/// One tick, after which the box is clear of the ground and nothing was read past the reach.
+fn World.tick(
+    mut w: World,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+) -> core.movement.ActorState {
+    let next = step_actor(mut w.cells, w.reach, state, input, w.ground)
+    assert w.cells.outside == 0
+    assert w.clear(next)
+    next
+}
+
+fn World.ticks(
+    mut w: World,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    count: u32,
+) -> core.movement.ActorState {
+    let now = state
+    for _ in 0..count { now = w.tick(now, input) }
+    now
+}
+
+/// Ticks under one input until the actor no longer climbs, and how many there were.
+priv fn World.off_ladder(
+    mut w: World,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+) -> (core.movement.ActorState, u32) {
+    let (now, count) = (state, 0u32)
+    while now.mode == .Climb {
+        now = w.tick(now, input)
+        count += 1
+        assert count < 200
+    }
+    (now, count)
+}
+
+priv fn is_near(a: f32, b: f32) -> bool { (a - b).abs() < 1e-4 }
+
+/// Ground that rises gently toward a wall of blocks whose top is at 5 m, and a ladder on it whose foot is at the seam.
+priv fn at_a_seam() -> World {
+    let slope = tan(22.0)
+    let ground = ground_of([-1; 3], [2; 3]) { p => 3.0 + (p[2] - 8.0) * slope - p[1] }
+    ground.build([6, 2, 10], [11, 10, 13])
+    ground.hang(8, 9, 3, 9, quarter(0))
+    World.new(ground, the_player(), 30)
+}
+
+test "an actor climbs from sloped ground over its seam with blocks, and out at the top" {
+    let world = at_a_seam()
+    let start = world.ticks(placed([4.25, 2.0, 4.2]), core.movement.MoveInput.NEUTRAL, 25)
+    assert start.grounded && metres(start)[1] > 1.4 && metres(start)[1] < 1.9
+    let taken = world.tick(start, grab(0, 0))
+    assert taken.mode == .Climb && taken.ladder == .Some(quarter(0))
+    let (top, count) = world.off_ladder(taken, FULL_UP)
+    assert top.grounded && top.ladder == .None && is_near(metres(top)[1], 5.0)
+    // A replay of the same inputs ends on the same bits.
+    let replayed = world.replays(start, count + 1) { tick => if tick == 0 { grab(0, 0) } else { FULL_UP } }
+    assert replayed.end == .Some(top)
+    let walked = world.ticks(top, FULL_UP, 10)
+    assert walked.grounded && metres(walked)[2] > 5.2 && is_near(metres(walked)[1], 5.0)
+}
+
+test "a climber steps off below onto sloped ground that bears it, and not onto what is too steep" {
+    let world = at_a_seam()
+    let radius = the_player().radius
+    let (foot, _) = world.off_ladder(on_ladder([4.25, 3.0, 5.0 - radius]), FULL_DOWN)
+    assert foot.grounded && metres(foot)[1] > 1.5 && metres(foot)[1] < 2.0
+
+    let rise = tan(60.0)
+    let steep = ground_of([-1; 3], [2; 3]) { p => 4.0 + (p[0] - 8.0) * rise - p[1] }
+    steep.build([6, 0, 10], [11, 12, 12])
+    steep.hang(8, 9, 2, 11, quarter(0))
+    let over_steep = World.new(steep, the_player(), 30)
+    let held = over_steep.ticks(on_ladder([4.25, 4.0, 5.0 - radius]), FULL_DOWN, 80)
+    assert held.mode == .Climb && !held.grounded
+}
+
+test "ground before a ladder's panel hides it from a grab, which then waits" {
+    let blocked = ground_of([-1; 3], [2; 3]) { p => p[2] - 8.5 }
+    blocked.hang(8, 9, 3, 9, quarter(0))
+    let world = World.new(blocked, the_player(), 30)
+    let tried = step_actor(mut world.cells, world.reach, stood([4.25, 1.5, 3.9]), grab(0, 0), world.ground)
+    assert tried.mode == .Walk && tried.grab_pending
+}
+
+/// A shaft two voxels wide from 2 m up to the roof at 6 m, with a ladder over the whole of its wall toward +z.
+priv fn shaft() -> World {
+    let ground = ground_of([-1; 3], [2; 3]) { p => 4.0 - p[1] }
+    ground.build([6, 4, 6], [12, 12, 8])
+    ground.build([6, 4, 10], [12, 12, 12])
+    ground.build([6, 4, 8], [8, 12, 10])
+    ground.build([10, 4, 8], [12, 12, 10])
+    ground.hang(8, 9, 4, 11, quarter(0))
+    ground.hang(9, 9, 4, 11, quarter(0))
+    World.new(ground, the_player(), 30)
+}
+
+test "an actor climbs up a narrow shaft through its hatch, stands on the ladder's top and climbs down again" {
+    let world = shaft()
+    let taken = world.tick(stood([4.45, 2.0, 4.45]), grab(0, 0))
+    assert taken.mode == .Climb
+    let (out, _) = world.off_ladder(taken, FULL_UP)
+    assert out.grounded && is_near(metres(out)[1], 6.0)
+    // Over the open shaft the ladder's top bears it.
+    assert world.bears(out)
+    let stayed = world.tick(out, core.movement.MoveInput.NEUTRAL)
+    assert stayed.grounded && stayed.position == out.position
+    let walked = world.ticks(stayed, FULL_UP, 10)
+    assert walked.grounded && metres(walked)[2] > 5.2 && is_near(metres(walked)[1], 6.0)
+
+    let over_hatch = stood([4.5, 6.0, 4.65])
+    assert world.bears(over_hatch)
+    let held = world.tick(over_hatch, grab(0, -14_500))
+    assert held.mode == .Climb
+    let (floor, _) = world.off_ladder(held, FULL_DOWN)
+    assert floor.grounded && is_near(metres(floor)[1], 2.0)
+}
+
+test "a climber jumps away from its wall, and lets go to fall" {
+    let world = shaft()
+    let mid = on_ladder([4.5, 4.0, 5.0 - the_player().radius])
+    let hopped = world.tick(mid, JUMPING)
+    assert hopped.mode == .Walk && hopped.velocity[1] > 0.0 && hopped.velocity[2] < 0.0
+    let let_go = world.tick(mid, core.movement.MoveInput { action: .LetGo, ..core.movement.MoveInput.NEUTRAL })
+    assert let_go.mode == .Walk && let_go.ladder == .None && !let_go.grounded
+    let landed = world.ticks(let_go, core.movement.MoveInput.NEUTRAL, 45)
+    assert landed.grounded && is_near(metres(landed)[1], 2.0)
+}
+
+test "a kind that doesn't climb takes no hold, and waits for none" {
+    let world = shaft()
+    world.holds(a_zombie(), 30)
+    let tried = world.tick(stood([4.45, 2.0, 4.45]), grab(0, 0))
+    assert tried.mode == .Walk && tried.ladder == .None && !tried.grab_pending
+}
+
+/// A face that is up and still no slope to stand on, where a pull has no way to climb. The steepest slope of this world is
+/// level.
+test "a climber beside ground that rises is pulled where nothing but level ground bears" {
+    let rise = tan(20.0)
+    let ground = ground_of([-1; 3], [2; 3]) { p => 4.0 + (p[2] - 8.0) * rise - p[1] }
+    ground.hang(8, 9, 4, 11, quarter(0))
+    let world = World.new(ground, the_player(), 30)
+    world.limited(0)
+    // Its foot meets the ground in the middle of the tick's pull.
+    let pulled = core.movement.ActorState { velocity: [0.0, 0.0, 1.5], ..on_ladder([4.25, 2.3, 4.5]) }
+    let held = world.tick(pulled, core.movement.MoveInput.NEUTRAL)
+    assert held.mode == .Climb && metres(held)[2] > 4.5 && metres(held)[2] < 5.0 - the_player().radius
+}
+
+/// Ground that is asked only for the chunks held around one chunk.
+struct Fenced { ground: view Store, around: [i32; 3] }
+
+impl Ground for Fenced {
+    fn chunk(f: Self, at: core.world.coords.ChunkPos) -> Option<view ChunkGround> {
+        assert f.holds([at.x, at.y, at.z])
+        f.ground.chunk(at)
+    }
+}
+
+impl core.movement.Ladders for Fenced {
+    fn ladder(f: Self, voxel: [i32; 3]) -> Option<core.world.block.Facing> {
+        assert f.holds([voxel[0] >> 4, voxel[1] >> 4, voxel[2] >> 4])
+        f.ground.ladder(voxel)
+    }
+}
+
+priv fn Fenced.holds(f: Fenced, chunk: [i32; 3]) -> bool {
+    for i in 0u64..3 {
+        if (chunk[i] - f.around[i]).abs() > core.content.STEP_REACH_CHUNKS { return false }
+    }
+    true
+}
+
+/// A tick over ground that traps where a chunk past those held around the body is asked for.
+fn World.fenced(
+    mut w: World,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+) -> core.movement.ActorState {
+    let ground: view Store = w.ground
+    let next = step_actor(mut w.cells, w.reach, state, input, Fenced { ground, around: state.position.chunk })
+    assert w.cells.outside == 0
+    next
+}
+
+/// Its eyes reach just as far as the chunks are held, 8 m over its chunk.
+test "a climber and its ladder's ray read no more than the chunks held around it" {
+    let climber = core.content.MorkHabitus { reach: 6.4, eye_height: 1.6, ..the_player() }
+    let reach = walks_on_facets("mork.test:climber", climber, 30, fifty_degrees()?)?
+    assert reach.ray.get()?.sideways >= (6.4 * METRE.to_f32()).to_i32_sat()
+    let ground = ground_of([-2; 3], [3; 3]) { p => -32.0 - p[1] }
+    ground.hang(0, 1, -2, 18, quarter(0))
+    ground.hang(-1, 0, -18, 2, quarter(0))
+    let world = World.new(ground, climber, 30)
+    let looks = [
+        (0u16, 0i16),
+        (EAST, 0),
+        (SOUTH, 0),
+        (WEST, 0),
+        (EAST / 2, 0),
+        (0, 16_384),
+        (0, -16_384),
+        (EAST, 8_192),
+        (WEST, -8_192),
+    ]
+    for chunk in [[0i32; 3], [-1; 3]] {
+        for offset in [[0.0f32; 3], [7.999; 3], [0.25, 0.0, 0.2]] {
+            let state = core.movement.ActorState {
+                position: core.actors.position.MorkPosition { chunk, offset },
+                velocity: [20.0, -30.0, -20.0],
+                ..core.movement.ActorState.NEW
+            }
+            for (yaw, pitch) in looks { let _ = world.fenced(state, grab(yaw, pitch)) }
+            let held = core.movement.ActorState {
+                velocity: [25.0, -30.0, 25.0],
+                mode: .Climb,
+                ladder: .Some(quarter(0)),
+                ..state
+            }
+            for input in [FULL_UP, FULL_DOWN, core.movement.MoveInput { jump: true, ..FULL_UP }] {
+                let _ = world.fenced(held, input)
+            }
+        }
+    }
+}
+
+/// One whose ladder's ray or arm reaches past the chunks held is refused by its name.
+test "a kind that reaches past the chunks held is told so" {
+    let base = the_player()
+    let climbing = core.content.MorkClimbing { reach: 8.0, ..base.climbing }
+    for habitus in [
+        core.content.MorkHabitus { reach: 8.5, ..base },
+        core.content.MorkHabitus { eye_height: 1.6, reach: 6.5, ..base },
+        core.content.MorkHabitus { climbing, ..base },
+    ] {
+        let told = match try walks_on_facets("mork.test:far", habitus, 30, fifty_degrees()?) {
+            .Ok(_) => "",
+            .Err(refused) => refused.why,
+        }
+        assert told.starts_with("mork.test:far: ") && told.contains("chunk held around it")
+    }
+}
+
+test "the slowest climber let on moves every tick, along its pull and up and down" {
+    let (tick_hz, limit) = (1000u32, fifty_degrees()?)
+    let (base, least) = (the_player(), least_speed(tick_hz))
+    let one_unit = tick_hz.to_f32() / METRE.to_f32()
+    for climbing in [
+        core.content.MorkClimbing { speed: one_unit, climb_speed: least, ..base.climbing },
+        core.content.MorkClimbing { speed: least, climb_speed: one_unit, ..base.climbing },
+    ] {
+        let let_on = try walks_on_facets("mork.test:slow", core.content.MorkHabitus { climbing, ..base }, tick_hz, limit)
+        assert let_on is .Err(_)
+    }
+
+    let climbing = core.content.MorkClimbing { speed: least, climb_speed: least, acceleration: 1000.0, ..base.climbing }
+    let habitus = core.content.MorkHabitus { climbing, ..base }
+    let _ = walks_on_facets("mork.test:least", habitus, tick_hz, limit)?
+    let ground = ground_of([-1; 3], [2; 3]) { p => 4.0 - p[1] }
+    ground.build([6, 4, 10], [11, 14, 12])
+    ground.hang(8, 9, 4, 13, quarter(0))
+    let world = World.new(ground, habitus, tick_hz)
+    // A little off where the ladder holds it.
+    let taken = world.tick(placed([4.25 - 0.01, 2.5, 5.0 - base.radius - 0.01]), grab(0, 0))
+    let (from, up) = (metres(taken), world.ticks(taken, FULL_UP, 20))
+    assert up.mode == .Climb
+    for i in 0u64..3 { assert metres(up)[i] > from[i] }
+    let down = world.ticks(up, FULL_DOWN, 20)
+    assert down.mode == .Climb && metres(down)[1] < metres(up)[1]
+}

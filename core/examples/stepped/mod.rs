@@ -1,5 +1,6 @@
 //! Steps of bodies over the ground, as the crate makes them, and the places they are made in. Each step is asked from
-//! the whole state it begins with, so that one that differs is told by itself and not by what it leads to.
+//! the whole state it begins with, so that one that differs is told by itself and not by what it leads to. The rays that
+//! are cast over the same ground are by themselves (`rays`).
 //!
 //! A case lies in a recording as its world, its kind and its steps.
 //! - The world: a byte for whether it is timed, the first chunk of its box (3 × i32) and the chunks along each axis
@@ -21,6 +22,7 @@
 
 mod bodies;
 pub mod cases;
+pub mod rays;
 #[path = "../faceted/scene.rs"]
 mod scene;
 mod world;

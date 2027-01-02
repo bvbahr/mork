@@ -33,6 +33,7 @@ priv fn run(piece: str, recording: str, passes: str)
         "depth" => cases<core.recorded.depth.Depths>(bytes.view_of(), count, mut samples)?,
         "gather" => cases<core.recorded.gather.Gathers>(bytes.view_of(), count, mut samples)?,
         "sweep" => cases<core.recorded.sweep.Sweeps>(bytes.view_of(), count, mut samples)?,
+        "ray" => cases<core.recorded.ray.Rays>(bytes.view_of(), count, mut samples)?,
         "fall" | "walk" | "step" | "zombie" | "player" => {
             cases<core.recorded.steps.Steps>(bytes.view_of(), count, mut samples)?
         }

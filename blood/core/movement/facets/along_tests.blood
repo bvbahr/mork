@@ -4,7 +4,7 @@ namespace core.movement.facets
 /// What came of a replay of so many ticks: its end, if it was not thrown away, the ticks it began and its sweeps.
 struct Replayed { end: Option<core.movement.ActorState>, began: u32, sweeps: u32 }
 
-priv fn World.replays(
+fn World.replays(
     mut w: World,
     start: core.movement.ActorState,
     ticks: u32,

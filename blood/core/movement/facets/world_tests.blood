@@ -98,8 +98,9 @@ fn Store.build(mut s: Store, low: [i32; 3], high: [i32; 3]) { s.fill(low, high, 
 
 fn Store.dig(mut s: Store, low: [i32; 3], high: [i32; 3]) { s.fill(low, high, .Some(.Nothing)) }
 
-impl core.movement.Ladders for Store {
-    fn ladder(_s: Self, _voxel: [i32; 3]) -> Option<core.world.block.Facing> { .None }
+/// Hangs a ladder in the rows from `low` to `high` at `x` and `z`.
+fn Store.hang(mut s: Store, x: i32, z: i32, low: i32, high: i32, facing: core.world.block.Facing) {
+    for y in low..=high { s.ladders.push(Ladder { voxel: [x, y, z], facing }) }
 }
 
 fn position(metres: [f32; 3]) -> core.actors.position.MorkPosition {

@@ -49,7 +49,7 @@ pub struct ChunkGround {
 }
 
 /// The number of a voxel's cell within the chunk, and the voxel's within that cell.
-priv fn places(voxel: [u64; 3]) -> (u64, u64) {
+fn places(voxel: [u64; 3]) -> (u64, u64) {
     let (x, y, z) = (voxel[0], voxel[1], voxel[2])
     let cell = x / CELL_VOXELS + CHUNK_CELLS * (z / CELL_VOXELS + CHUNK_CELLS * (y / CELL_VOXELS))
     (cell, x % CELL_VOXELS + CELL_VOXELS * (z % CELL_VOXELS + CELL_VOXELS * (y % CELL_VOXELS)))

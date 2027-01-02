@@ -1,0 +1,66 @@
+/// Flight on faceted ground, over the same sweeps as a walk, and flying through it, which reads no ground at all. A body
+/// that does either is never grounded.
+namespace core.movement.facets
+
+/// One tick of an actor that flies as `part` says: across, then up or down, where a ladder run's top stops it as it does
+/// a walker.
+fn fly<G: Ground + core.movement.Ladders>(
+    mut cells: Cells,
+    mut held: Held,
+    reach: Reach,
+    part: core.content.MorkFlight,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    ground: G,
+) -> core.movement.ActorState {
+    let velocity = reach.hold_air(core.movement.flying(part, reach.dt, state, input))
+    let chunk = state.position.chunk
+    let body = reach.body.at(feet_of(state.position))
+    let way = [way_of(velocity[0], reach.dt), way_of(velocity[2], reach.dt)]
+    let rise = way_of(velocity[1], reach.dt)
+    if !held.gather(mut cells, ground, chunk, reach.bounds(body, Tick { way, rise, grounded: false, apex: 0 })) {
+        return stays(state, input)
+    }
+    let ladders: view G = ground
+    let walker = Walker.new(body, reach, .Some(RunTops { origin: chunk_origin(chunk), ladders }))
+    if walker.go(mut cells, .X, way[0]).met is .Some(_) { velocity[0] = 0.0 }
+    if walker.go(mut cells, .Z, way[1]).met is .Some(_) { velocity[2] = 0.0 }
+    if walker.go(mut cells, .Y, rise).met is .Some(_) { velocity[1] = 0.0 }
+    flown(state, input, position_of(chunk, walker.feet()), velocity)
+}
+
+/// One tick of an actor that flies through what is solid as `part` says, kept from nothing but the world's bottom and top.
+fn fly_through(
+    reach: Reach,
+    part: core.content.MorkFlight,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+) -> core.movement.ActorState {
+    let velocity = reach.hold_air(core.movement.flying(part, reach.dt, state, input))
+    let chunk = state.position.chunk
+    let feet = feet_of(state.position)
+    feet[0] += way_of(velocity[0], reach.dt)
+    feet[2] += way_of(velocity[2], reach.dt)
+    let lowest = core.world.coords.MIN_Y.to_i64() * VOXEL.to_i64()
+    let highest = core.world.coords.MAX_Y.to_i64() * VOXEL.to_i64() - reach.body.height.to_i64()
+    let wanted = chunk[1].to_i64() * CHUNK.to_i64() + feet[1].to_i64() + way_of(velocity[1], reach.dt).to_i64()
+    let y = std.num.clamp(wanted, lowest, highest)
+    if y != wanted { velocity[1] = 0.0 }
+    // `position_of` goes round where a chunk's number runs out.
+    for i in [0u64, 2] {
+        if chunk_from(chunk[i], feet[i]) is .None { return stays(state, input) }
+    }
+    chunk[1] = (y >> CHUNK_BITS.to_i64()).to_i32()
+    feet[1] = (y & CHUNK.to_i64() - 1).to_i32()
+    flown(state, input, position_of(chunk, feet), velocity)
+}
+
+/// The state of an actor that flew to `position`.
+priv fn flown(
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    position: core.actors.position.MorkPosition,
+    velocity: [f32; 3],
+) -> core.movement.ActorState {
+    core.movement.ActorState { position, velocity, grounded: false, yaw: input.yaw, pitch: input.pitch, ..state }
+}

@@ -14,7 +14,7 @@ pub const REPLAY_SWEEPS: u32 = 5_200
 /// The cap on a tick's sweeps, a look counted as one: the smallest round number ordinary ground does not reach.
 priv const CAP: u32 = 384
 
-priv const CELL_SPAN: i32 = CELL / VOXEL
+const CELL_SPAN: i32 = CELL / VOXEL
 priv const CHUNK_SPAN: i32 = CHUNK_CELLS.to_i32()
 /// What a place is shifted by for the number of its voxel, its cell, and a cell for its chunk's: each edge is a power of
 /// two, and a shift rounds down below zero too, which Blood's division does not.
