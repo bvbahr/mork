@@ -6,6 +6,7 @@ shopt -s inherit_errexit
 # What is called so often that an inlining lost between two builds costs a good part of it, and the steps they serve:
 # each with the cases it is timed over and its passes over them.
 pieces=(gather:400:20 sweep:400:20 slide:2048:100 fall:128:40 walk:128:40 zombie:128:20 player:128:20)
+pieces+=(planted_gather:400:20 planted_sweep:400:20 planted:128:20)
 bench=$blood_out/bench/limits
 mkdir -p "$bench"
 target=$(mise x -- cargo metadata --no-deps --format-version 1 | jq -r .target_directory)

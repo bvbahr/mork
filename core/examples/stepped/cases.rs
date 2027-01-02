@@ -201,7 +201,9 @@ impl<const PIECE: usize> Case for Steps<PIECE> {
         let mut cells = self.cells.borrow_mut();
         self.asks.iter().fold(0, |sum, ask| {
             let answer = ask.made(&mut cells, &self.reach, &self.world);
-            sum.wrapping_add((answer[4] ^ answer[5] ^ answer[6] ^ answer[17]) as u64)
+            // `stand` counts on from the sweeps of whatever these cells were asked before, and the port's from none.
+            let sweeps = if ask.kind == STANDS { 0 } else { answer[17] };
+            sum.wrapping_add((answer[4] ^ answer[5] ^ answer[6] ^ sweeps) as u64)
         })
     }
 

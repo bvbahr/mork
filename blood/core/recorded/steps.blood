@@ -140,7 +140,9 @@ impl core.recorded.Case for Steps {
         let sum: u64 = 0
         for ask in c.asks {
             let answer = ask.answer(mut c.cells, c.reach, c.world)
-            sum = sum.wrapping_add((answer[4] ^ answer[5] ^ answer[6] ^ answer[17]).to_i64().cast_unsigned())
+            // The Rust's `stand` counts on from the sweeps of whatever its cells were asked before.
+            let sweeps = if ask.kind == 5 { 0 } else { answer[17] }
+            sum = sum.wrapping_add((answer[4] ^ answer[5] ^ answer[6] ^ sweeps).to_i64().cast_unsigned())
         }
         sum
     }
