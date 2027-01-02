@@ -20,12 +20,15 @@ Each rung can be played, or shows a risk to be none. A rung's briefs are drawn f
 - [ ] **7. The change on main**: the content and asset tools on the core in Blood, the measured runs, CI, the packages for Linux and Windows; the Rust goes, and the
   decisions it rests on are replaced with the owner's word. From here main is Blood, and the owner plays from it
 - [ ] **8. What the Rust stopped short of**: the houses' finished look and the light, which come together (D-T6FSI57Y5MLYEZMS), from their
-  branches, once the owner has answered their sheets; and slice/prone from its second step on
-- [ ] **9. The first game**: milestone/first-game's slices, in the order and by the criteria of its own plan, and before its wheels the car of
-  milestone/vehicles on the engine of rung 6. The owner plays each of its steps
+  branches, once the owner has answered their sheets; clothed persons, which first-step needs and no unit makes yet (milestone/own-art); and
+  slice/prone from its second step on
+- [ ] **9. The first game**: milestone/first-game's slices, in the order and by the criteria of its own plan, and before its wheels A1 to A3 and B2
+  of milestone/vehicles, on the engine of rung 6. The owner plays each of its steps. It runs beside rung 8: only first-step waits for the houses
+  and the clothed persons, and harm for prone
 
-**What may start earlier.** The first game's slices that need no world around them (a person's day, goods, rules, reasons) touch the sim's tables
-and the save, and nothing that the client's rungs touch. So they may begin once rung 3 has the save, if a place is free. Nothing else of it does.
+**What may start earlier.** Of the first game's slices only two steps need no world: persons-step of one-day, and goods-table of goods. They may
+begin once rung 3 has the save, if a place is free. The rules' first step asks a rule in hearing, so it waits for rung 4, and reasons waits for it.
+The steps with bodies wait for rung 4 too. All of it waits for the owner's word on the horde's night (STATE.md).
 
 **The new ground in Rust** goes on beside rungs 0 to 2 in one place of the four: the rest of merge 2b, then 3, 4 and 5 of task/base-on-facets. Merge
 4 waits for the owner's changeover sheet.
@@ -37,8 +40,8 @@ The owner, 2027-01-02: "make sure to run reviews on all plans/designs prior to e
   case and every test of a rule is there or its absence explained, that each comparison can fail, that limits and tolerances were written before
   the figures, and that the figures are those of the logs. Then one round of mending, and the same reviewer checks it.
 - **Every fifth merge**, an overarching review (the owner, 2027-01-02: "every 5 merges to the main branch, a overarching review is performed in
-  order to catch system and documentation drift"). AGENTS.md says what it looks at. The port merges into `port/blood` until rung 7, so merges there
-  are counted too, by themselves, and the count stands in the milestone's Next. In such a review the code is the Blood, the documents are the
+  order to catch system and documentation drift"). AGENTS.md says what it looks at. The lead's reading: merges into `port/blood` are counted too, by
+  themselves, as the port lands there until rung 7. That count stands in the milestone's Next. In such a review the code is the Blood, the documents are the
   milestone's, and the Rust counts where the Blood claims to do as it does.
 - **Before the owner plays a rung**, one review of the whole rung: whether the pieces fit, and what no piece owned.
 - Reviewers count among the four agents that run at once.

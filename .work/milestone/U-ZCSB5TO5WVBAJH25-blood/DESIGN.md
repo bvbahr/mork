@@ -88,9 +88,10 @@ and zombies keep mork's own exact steps (D-J3CV5RMLEPKLVQIS), which client and s
 - **The transport.** A player is known by the key shown in the TLS handshake, and a server's key is pinned (D-PGXHPDFUMPM7NPDX). Blood's `quic`
   gives neither side the other's key and doesn't build for Windows. quinn would leave Rust in the game. So a QUIC library in C is looked for
   beside widening `quic`. An unencrypted or unaudited one needs the owner's word.
-- **Windows.** mork's world has been drawn there only under wine (U-FWBHAC5ORBAEMFJ4), and a first try to link a Blood program for Windows from
-  Linux failed. Tried in the first round, on CI's Windows.
-- **Main moves on meanwhile**, by the new ground's merges and by repairs, and by nothing else (the owner, 2027-01-02).
+- **Windows.** Blood programs are built and run on CI's Windows, alone, with SDL3 and with Luau (rung 0). From Linux they don't link without
+  Microsoft's libraries, so the packages for Windows are built on a Windows runner. Still open: mork's world has been drawn there only under wine
+  (U-FWBHAC5ORBAEMFJ4), and a driver without OpenGL 4.3 gives an older one without an error, so the client has to look at what it got.
+- **Main moves on meanwhile**, by the new ground's merges and by repairs, and by nothing else (the lead's reading of the owner's answer, STATE.md).
 - **The first game stands still in code** until the port has a server and a save, and its lead works under another user. What it needs of the
   engine is asked of that lead before rung 2's design is fixed, so that the port's tables and save don't have to be changed for it.
 - **The language is young.** The compiler's version is pinned; each fault found goes to the milestone's Harvest with its way round.
