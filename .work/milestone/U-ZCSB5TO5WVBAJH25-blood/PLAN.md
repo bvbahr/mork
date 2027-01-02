@@ -8,13 +8,15 @@ Each rung can be played, or shows a risk to be none. A rung's briefs are drawn f
   first; a sim thread with a steady tick; the window that draws what was captured
 - [ ] **1. Fly over the ground**: client alone, which loads and checks content, makes and draws the world around a camera, with houses, plants,
   light and sky. The houses are the first to give a made chunk its marks: until marks from generation are held to the Rust there, nothing that
-  relies on them is merged. Loading counts a real batch's chunks that are all air or all rock, as those alone cost half again the Rust's. Before the chunk store is begun,
-  its brief settles who holds a chunk's blocks and its ground, and who lends a worker the room to make one in (B-RAPORE7QQUA4DGJQ)
+  relies on them is merged. They stand without slates, doors and frames, which come with their finished look (rung 8). How the rung is cut, who
+  owns what, and in which order: `blood/rung-1.md` on the shelf, reviewed 2027-01-02. The flight over bare ground comes first, as it can be flown
+  before any house or plant is there
 - [ ] **2. Two walk about**: server (its tick's rate read from content, where a constant stands in), keys and trust, join, content sent and cached, chunks, predicted walking and climbing over a link that loses
   packets, the others drawn as plain boxes until rung 5. With it the instruments: a load scenario that drives a Blood server, the server's stage
   times, the client's timing lines. The Rust's figures to compare with are the load run that merge 2b of task/base-on-facets is judged by. Beside it, as benches, the siege's dearest
   stages (stepping, keeping apart, the hordes' search), so that the tick's fate is known before the zombies are built
-- [ ] **3. Change the world**: dig, build, lamps, carried light and beams, cracks, saving and coming back
+- [ ] **3. Change the world**: dig, build, lamps, carried light and beams, cracks, saving and coming back. No capture of today's client shows a
+  crack, a beam or a carried light that moves, so a picture of each is taken before it is built
 - [ ] **4. Zombies**: senses, walking straight, keeping apart, bashing, hordes, night. The hardest siege within the tick on the reference
   machine closes the rung
 - [ ] **5. The rest of the client**: figures and their animation, what others hold, UI in Luau, settings, join and trust screens

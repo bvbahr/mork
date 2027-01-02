@@ -15,6 +15,8 @@ away. What `capi/` holds of the game itself (who is carried, beams, cracks, walk
 |---|---|---|
 | `core` | world, movement, content's types and checks, protocol, replica, prediction, actors, builds | nothing (`caps: []`) |
 | `sim` | the server's sim, its herds, senses, bashing, residency | nothing (`caps: []`) |
+| `jobs` | the pool of threads and its rings, as no package may use a program's and both programs need them | threads |
+| `loading` | the chunks round a point: made, held and let go by jobs, for the client and for the program that times it | threads, clock |
 | `server` | threads, storage, the network's end, the program | files, clock, network |
 | `client` | window, drawing, input, UI host, the content cache, the program | files, clock, network, C |
 | `net` | the transport, a player's key and trust, behind one service | network, C |
