@@ -4,9 +4,11 @@ test "the server ticks until a signal stops it, and then tells what it ran" {
     provide { std.sys.Signals.Test, std.sys.Stdio.Capture, std.sys.Threads.Live, std.sys.Clock.Live } {
         let signals = std.sys.Signals.open([.Int, .Term])?
         defer std.sys.Signals.close(move signals)?
+        // The signal is there before the server starts, which still hears of it only after the sim's first tick.
         std.sys.Signals.Test.inject(.Term)
         serve(signals)?
         let told = std.sys.Stdio.Capture.stdout_text()?
         assert told.starts_with("ticking 30 times a second\nstopped after ")
+        assert !told.contains("after 0 ticks")
     }
 }

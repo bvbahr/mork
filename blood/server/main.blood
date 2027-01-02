@@ -25,8 +25,15 @@ priv fn serve(signals: std.sys.SignalWatcher)
 {
     let stopping = std.sync.Shared.new_atomic(false)
     defer stopping.release_atomic()
-    let started = std.sys.Thread.spawn(stopping.share(), name: .Some("sim")) { move stopping =>
-        let ran = stopping.with { stopping => server.sim.run(TICK_HZ, stopping) { _ => () } }
+    // The sim's first tick, so that the server says it ticks only once it does.
+    let first = server.ring.new<server.sim.Tick>(1)
+    defer first.release()
+    let started = std.sys.Thread.spawn((stopping.share(), first.sink()), name: .Some("sim")) { move given =>
+        let (stopping, first) = move given
+        let ran = stopping.with { stopping =>
+            server.sim.run(TICK_HZ, stopping) { tick => if tick.number == 1 { let _ = first.try_send(tick) } }
+        }
+        first.release()
         stopping.release_atomic()
         ran
     }
@@ -34,10 +41,13 @@ priv fn serve(signals: std.sys.SignalWatcher)
         .Ok(thread) => thread,
         .Err(refused) => {
             let std.sys.Thread.SpawnError { arg, error } = move refused
-            arg.release_atomic()
+            let (stopping, first) = move arg
+            first.release()
+            stopping.release_atomic()
             fail error
         }
     }
+    let _ = try first.recv()
     // However the wait ends, the sim is stopped and waited for before it is told of.
     let told = try told_to_stop(signals)
     stopping.with { stopping => stopping.store(true, .Release) }
