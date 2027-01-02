@@ -23,7 +23,7 @@ In: the game's core, server and client, on the new ground; an engine for loose b
 Out: the old ground of whole blocks; route finding, which no enemy that ships uses; new play that neither main nor the first game's first version has, such as sound; the first game's design and content, which are private (D-GL3QX5ZY5AVEO5GA); content's languages, which stay TypeScript and Luau; `tools/`, until the game is ported.
 
 ## Context & constraints
-- The owner, 2027-01-02: Claude subagents, four at once, which since later that day holds for those who build and not for reviewers; it needn't be exact to the byte; Box3D is likely and not settled.
+- The owner, 2027-01-02: four agents at once; "agy,neon,xhigh via agent-herder for any and all coding/implementation", which replaced Claude subagents later that day, so that those already at work finish the brief they have and nothing new goes to one; it needn't be exact to the byte; Box3D is likely and not settled.
 - rira (`../rira`) is the example: its toolchain, its Box3D and its way to the graphics card.
 - The owner, 2027-01-02: every design, plan, sheet and implementation is reviewed, by "agy,carbon,high via agent-herder" (PLAN, "Reviews").
 - The owner's answers of 2027-01-02 (`blood/port-start/port-start.ask.json` on the shelf): finish the new ground in Rust, then only repairs there; SDL3 for the client's window in place of sokol; the port is done as said above.
