@@ -394,6 +394,10 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if (!u32_flag(argc, argv, &i, &options->shuttle_m)) {
                 return false;
             }
+        } else if (strcmp(argv[i], "--stop-after") == 0) {
+            if (!u32_flag(argc, argv, &i, &options->stop_after_m)) {
+                return false;
+            }
         } else if (strcmp(argv[i], "--stretch-over-us") == 0) {
             if (!u32_flag(argc, argv, &i, &options->stretch_over_us)) {
                 return false;
@@ -444,7 +448,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     }
     if (options->address == nullptr) {
         fprintf(stderr, "usage: %s [--content DIR] [--player DIR] [--cache DIR] [--trust-key KEY] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
-                        "[--shuttle METRES] [--stretch-over-us US] [--rejoins N (windowed)] "
+                        "[--shuttle METRES] [--stop-after METRES] [--stretch-over-us US] [--rejoins N (windowed)] "
                         "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB|key:KEY|stand[@FRAMES],...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] [--refuse-store (windowed)] "
                         "[--pitch TURNS] [--hold KEY,...] [--pace SHARE] [--hand SLOT] [--eyes PATH (windowed)] "
@@ -464,6 +468,14 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     }
     if (options->shuttle_m != 0 && (options->held_keys & (1u << WALK_FORWARD)) == 0) {
         fprintf(stderr, "--shuttle needs --hold forward: it turns the keys of a player that walks on\n");
+        return false;
+    }
+    if (options->stop_after_m != 0 && (options->held_keys & (1u << WALK_FORWARD)) == 0) {
+        fprintf(stderr, "--stop-after needs --hold forward: it lets go of forward once a player has walked that far\n");
+        return false;
+    }
+    if (options->stop_after_m != 0 && options->shuttle_m != 0) {
+        fprintf(stderr, "--stop-after cannot be given with --shuttle: one stops and the other turns back\n");
         return false;
     }
     if (options->stretch_over_us != 0 && options->shuttle_m == 0) {

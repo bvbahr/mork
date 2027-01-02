@@ -108,6 +108,15 @@ typedef struct Walk {
     float shuttle_way[2];
     float along_m;
     uint32_t leg;
+    /* A script that stops after walking a distance (walk_stop_after): how far it goes before letting go
+       of forward, 0 for none. From the step its keys are let go on, `stopping` holds where it set out
+       from and the way it faced; once it has walked that far `stopped` holds and forward stays clear at
+       every step until a new placement starts it over. */
+    float stop_after_m;
+    bool stopping;
+    bool stopped;
+    MorkPosition stop_from;
+    float stop_way[2];
 } Walk;
 
 /* A walk with no key held, facing +z and looking level, turning at `turn_rate` turns a second and
@@ -173,6 +182,11 @@ void walk_script(Walk *walk, uint32_t keys);
    along the way it faced then, walk back with the back key, still facing as it did, until it is at that
    place again, and so on. 0 for none. A new placement starts it over, at the leg the script began with. */
 void walk_shuttle(Walk *walk, float metres);
+
+/* Has a script that holds forward let go of forward once it stands `metres` from where its keys were
+   let go, along the way it faced then, and keep it let go while the client runs on. 0 for none. A new
+   placement starts it over. */
+void walk_stop_after(Walk *walk, float metres);
 
 /* Has a script that waits wait on while `barred`, whatever the server applied: a run that settles walks, as
    it builds, only once its view has settled, so that the settled window holds the walk whole. */

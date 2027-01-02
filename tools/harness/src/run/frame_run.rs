@@ -236,7 +236,7 @@ pub fn visit(name: &str, def: &FrameRun, words: &[&str]) -> Result<Visit, Exit> 
 }
 
 const IDLE: &[&str] = &[];
-const CAVE_WALK: &[&str] = &["--hold", "forward", "--pace", "0.3"];
+const CAVE_WALK: &[&str] = &["--hold", "forward", "--pace", "0.3", "--stop-after", "11"];
 const HAND_1: &[&str] = &["--hand", "1"];
 const LAMP_BUILDER: &[&str] = &["--place-every", "30", "--pitch", "-0.15"];
 

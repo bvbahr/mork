@@ -97,9 +97,11 @@ typedef struct Options {
     uint32_t held_keys;
     float pace;
     /* How far a player that holds forward goes before it walks back, and back again at its start
-       (walk_shuttle), 0 for no turning; and the frame interval above which the windowed client counts a
-       frame over in the lines it prints for each stretch of that walk (stretches.h), 0 for no lines. */
+       (walk_shuttle), 0 for no turning; how far one goes before letting go of forward and standing still
+       (walk_stop_after), 0 for no stopping; and the frame interval above which the windowed client counts a
+       frame over in the lines it prints for each stretch of a shuttle walk (stretches.h), 0 for no lines. */
     uint32_t shuttle_m;
+    uint32_t stop_after_m;
     uint32_t stretch_over_us;
     /* The times the window's client leaves and joins again, each once its view has settled; 0 for none. */
     uint32_t rejoins;

@@ -522,6 +522,46 @@ static void a_shuttling_script_turns_back_at_its_length_and_again_at_its_start(v
           (unsigned)walk.leg);
 }
 
+/* Facing +x, a quarter turn: once the player has walked its distance along that way, forward is let go
+   and stays clear at every step after — even after walk_release_keys puts the script's keys back — until
+   a new placement starts it over. */
+static void a_script_with_stop_after_lets_go_of_forward_and_keeps_it_clear(void)
+{
+    Walk walk;
+    walk_init(&walk, 0.5f, HOLD_MS);
+    walk_script(&walk, 1u << WALK_FORWARD);
+    walk_stop_after(&walk, 9.0f);
+    MorkView view = connected(10, 16384);
+    view.player.position = (MorkPosition){ .chunk = { -6, 0, 3 }, .offset = { 1.0f, 0.0f, 2.0f } };
+    memset(&sent, 0, sizeof sent);
+    step(&walk, &view, 1);
+    view.player.applied_seq = sent.seq;
+    step(&walk, &view, 2);
+    check(sent.forward == 127, "let go, it walks forward: %d", sent.forward);
+    /* 8.5 m along +x and 4 m sideways: still short of 9 m. */
+    view.player.position = (MorkPosition){ .chunk = { -5, 0, 3 }, .offset = { 1.5f, 0.0f, 6.0f } };
+    step(&walk, &view, 3);
+    check(sent.forward == 127 && !walk.stopped, "short of its distance it walks on: %d", sent.forward);
+    /* 9.25 m along +x: stops and stays stopped. */
+    view.player.position.offset[0] = 2.25f;
+    step(&walk, &view, 4);
+    check(sent.forward == 0 && walk.stopped, "at its distance forward is let go: %d", sent.forward);
+    /* Even after a focus loss puts the script's keys back, or if pushed short of the mark, forward stays clear. */
+    walk_release_keys(&walk);
+    view.player.position.offset[0] = 1.0f;
+    step(&walk, &view, 5);
+    check(sent.forward == 0 && !walk.held[WALK_FORWARD], "after walk_release_keys forward stays clear: %d",
+          sent.forward);
+    /* A new placement starts the walk over. */
+    view.player.resets = 1;
+    view.player.position = (MorkPosition){ .chunk = { 0, 0, 0 } };
+    step(&walk, &view, 6);
+    check(walk.script_waits && !walk.stopped && !walk.stopping, "a new placement restarts stop-after");
+    view.player.applied_seq = walk.first_seq;
+    step(&walk, &view, 7);
+    check(sent.forward == 127, "and it walks forward again from the new place: %d", sent.forward);
+}
+
 void walk_checks(void)
 {
     a_tap_fires_only_the_press_and_a_hold_only_the_hold_at_the_threshold();
@@ -544,4 +584,5 @@ void walk_checks(void)
     a_focus_loss_lets_go_of_every_held_key();
     a_focus_loss_leaves_a_script_to_its_course();
     a_shuttling_script_turns_back_at_its_length_and_again_at_its_start();
+    a_script_with_stop_after_lets_go_of_forward_and_keeps_it_clear();
 }

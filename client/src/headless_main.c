@@ -82,6 +82,7 @@ int main(int argc, char **argv)
     walk_pace(&walk, options.pace);
     walk_script(&walk, options.held_keys);
     walk_shuttle(&walk, (float)options.shuttle_m);
+    walk_stop_after(&walk, (float)options.stop_after_m);
     if (options.hand_given) {
         walk_hand(&walk, options.hand);
     }

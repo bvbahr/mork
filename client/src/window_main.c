@@ -397,6 +397,7 @@ static void init(void)
     walk_pace(&app.walk, app.options.pace);
     walk_script(&app.walk, app.options.held_keys);
     walk_shuttle(&app.walk, (float)app.options.shuttle_m);
+    walk_stop_after(&app.walk, (float)app.options.stop_after_m);
     app.rejoin.left = app.options.rejoins;
     app.stretches.over_ns = (uint64_t)app.options.stretch_over_us * 1000;
     if (app.options.hand_given) {

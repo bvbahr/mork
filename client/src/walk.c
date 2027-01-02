@@ -193,11 +193,22 @@ void walk_shuttle(Walk *walk, float metres)
     walk->shuttle_m = metres;
 }
 
+void walk_stop_after(Walk *walk, float metres)
+{
+    walk->stop_after_m = metres;
+}
+
 /* How far `at` lies from `from` along x and along z, in metres. */
 static float metres_between(const MorkPosition *from, const MorkPosition *at, int axis)
 {
     constexpr int32_t CHUNK_M = 8;
     return (float)((at->chunk[axis] - from->chunk[axis]) * CHUNK_M) + (at->offset[axis] - from->offset[axis]);
+}
+
+/* How far `at` lies from `from` along the unit direction `way` (x, z), in metres. */
+static float along_way(const MorkPosition *from, const float way[2], const MorkPosition *at)
+{
+    return metres_between(from, at, 0) * way[0] + metres_between(from, at, 2) * way[1];
 }
 
 /* Turns a shuttling script's keys for where the player stands: back at the far end, forward again at the
@@ -214,8 +225,7 @@ static void shuttle(Walk *walk, const MorkPosition *at)
         walk->shuttle_way[1] = cosf(walk_yaw_radians(walk));
         walk->leg = 0;
     }
-    walk->along_m = metres_between(&walk->shuttle_from, at, 0) * walk->shuttle_way[0]
-                  + metres_between(&walk->shuttle_from, at, 2) * walk->shuttle_way[1];
+    walk->along_m = along_way(&walk->shuttle_from, walk->shuttle_way, at);
     bool outward = walk->leg % 2 == 0;
     if (outward ? walk->along_m >= walk->shuttle_m : walk->along_m <= 0.0f) {
         walk->leg++;
@@ -223,6 +233,27 @@ static void shuttle(Walk *walk, const MorkPosition *at)
     }
     walk->held[WALK_FORWARD] = outward;
     walk->held[WALK_BACK] = !outward;
+}
+
+/* Lets go of forward once a script with walk_stop_after has walked its distance, and keeps it clear at
+   every step after (walk_release_keys puts the script's keys back). */
+static void stop_after(Walk *walk, const MorkPosition *at)
+{
+    if (walk->stop_after_m <= 0.0f || walk->script_waits || (walk->scripted_keys & (1u << WALK_FORWARD)) == 0) {
+        return;
+    }
+    if (!walk->stopping) {
+        walk->stopping = true;
+        walk->stop_from = *at;
+        walk->stop_way[0] = sinf(walk_yaw_radians(walk));
+        walk->stop_way[1] = cosf(walk_yaw_radians(walk));
+    }
+    if (!walk->stopped && along_way(&walk->stop_from, walk->stop_way, at) >= walk->stop_after_m) {
+        walk->stopped = true;
+    }
+    if (walk->stopped) {
+        walk->held[WALK_FORWARD] = false;
+    }
 }
 
 void walk_bar_script(Walk *walk, bool barred)
@@ -291,6 +322,8 @@ static void await_first_input(Walk *walk)
         walk->script_waits = true;
     }
     walk->shuttling = false;
+    walk->stopping = false;
+    walk->stopped = false;
 }
 
 /* Starts the walk over for the player's new placement: it faces and looks as the server has it, and
@@ -350,6 +383,7 @@ bool walk_step(Walk *walk, MorkCore *core, const MorkView *view, const MorkConte
         walk->script_waits = false;
     }
     shuttle(walk, &view->player.position);
+    stop_after(walk, &view->player.position);
     if (walk->choosing && walk->hand >= content->kit_slots) {
         fprintf(stderr, "walk: slot %u is past this world's kit of %u slots: the hand stays\n", (unsigned)walk->hand,
                 (unsigned)content->kit_slots);
