@@ -1415,7 +1415,7 @@ fn body_overlap_spot_read_cap_and_mid_try_tick_read_exhaustion() {
 /// ground, no building or overhang standing above it, and at most a one-block rise or drop between
 /// neighbouring columns. A failure names `what`.
 fn assert_way_and_circle_walkable(what: &str, shared: &SharedContent, config: &ServerConfig, horde_vox: (i32, i32)) {
-    use std::collections::HashMap;
+    use std::collections::BTreeMap;
 
     use mork_core::world::ground::{TestSquares, map_block_at, map_column_top};
 
@@ -1438,14 +1438,12 @@ fn assert_way_and_circle_walkable(what: &str, shared: &SharedContent, config: &S
     let lo_z = players.spawn_z.min(horde_vox.1) - margin;
     let hi_z = players.spawn_z.max(horde_vox.1) + margin;
 
-    let mut tops: HashMap<(i32, i32), i32> = HashMap::new();
-    let top_of = |tops: &mut HashMap<(i32, i32), i32>, vx: i32, vz: i32| -> i32 {
+    let mut tops: BTreeMap<(i32, i32), i32> = BTreeMap::new();
+    let top_of = |tops: &mut BTreeMap<(i32, i32), i32>, vx: i32, vz: i32| -> i32 {
         *tops.entry((vx, vz)).or_insert_with(|| {
             let sq = square_of_voxel(vx, vz);
             squares.make(sq);
-            squares.read(sq, |built| {
-                map_column_top(&worldgen, &map, built, seed, vx, vz, |block| blocks.solid(block))
-            })
+            squares.read(sq, |built| map_column_top(&worldgen, &map, built, seed, vx, vz, |block| blocks.solid(block)))
         })
     };
 
@@ -1543,9 +1541,9 @@ fn assert_demo_way(
     let seed = config.world.terrain_seed;
     let map = shared.map().unwrap_or_else(|| panic!("{what}: missing map"));
     let blocks = shared.table();
-    let (horde_vx, horde_vz) = (x_m * 2, z_m * 2);
+    let horde = [x_m * 2, z_m * 2];
 
-    assert_way_and_circle_walkable(&what, shared, config, (horde_vx, horde_vz));
+    assert_way_and_circle_walkable(&what, shared, config, (horde[0], horde[1]));
 
     // Every zombie of the horde unfolds on the faceted ground and stands clear of terrain and plants.
     let mut options = build_options(shared, |content| {
@@ -1566,10 +1564,10 @@ fn assert_demo_way(
     // comes out and past the 96 m of what is told.
     let player_z = f64::from(z_m) - 150.0;
     let north_z_vox = (z_m - 150) * 2;
-    let [min_sx, min_sz] = square_of_voxel(horde_vx - 64, horde_vz - 64);
-    let [max_sx, max_sz] = square_of_voxel(horde_vx + 64, horde_vz + 64);
-    for sz in min_sz..=max_sz {
-        for sx in min_sx..=max_sx {
+    let low = square_of_voxel(horde[0] - 64, horde[1] - 64);
+    let high = square_of_voxel(horde[0] + 64, horde[1] + 64);
+    for sz in low[1]..=high[1] {
+        for sx in low[0]..=high[0] {
             block.sim.hold_square(&block.shared, [sx, sz]);
         }
     }

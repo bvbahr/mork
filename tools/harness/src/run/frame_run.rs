@@ -513,11 +513,8 @@ pub const CRACKS_LOOK: FrameRun = FrameRun {
     client_args: CRACKS_SHOWN_AT,
     ..BASE
 };
-pub const CRACKS_LOOK_NIGHT: FrameRun = FrameRun {
-    set: "cracks-look-night",
-    seats: &[GLOWSTICK, GLOWSTICK, GLOWSTICK, GLOWSTICK],
-    ..CRACKS_LOOK
-};
+pub const CRACKS_LOOK_NIGHT: FrameRun =
+    FrameRun { set: "cracks-look-night", seats: &[GLOWSTICK, GLOWSTICK, GLOWSTICK, GLOWSTICK], ..CRACKS_LOOK };
 
 /// 64 cracks on the wall that fills cracks-wall.content.ts's view, every other block of it, each at the last stage,
 /// whose pattern is the dearest to draw.

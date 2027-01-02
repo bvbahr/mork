@@ -12,6 +12,9 @@ import glowCave from './glow-cave.content.ts';
 
 const view = narrowedView(glowCave['client.json'].world.view_distance, { horizontal_m: 11, vertical_m: 11 });
 const [behind] = glowCave['view.json'].camera.viewpoints;
+if (!behind) {
+  throw new Error('glow-cave must provide a behind viewpoint');
+}
 
 export default change(glowCave, {
   'time.json': { day: { start_hour: 12 } },

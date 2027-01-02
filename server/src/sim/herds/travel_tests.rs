@@ -1211,20 +1211,20 @@ fn assert_demo_layout(set: &str, (rest_min_s, rest_max_s): (f32, f32), roam_radi
         let needed_m = f64::from(kind_herd.roam_radius_m) + f64::from(herds_cfg.join_radius_m);
         #[allow(clippy::cast_possible_truncation, reason = "roam + follow fits small positive voxels")]
         let far_vox = (needed_m / f64::from(VOXEL_METRES)).ceil() as i32;
-        let (home_vx, home_vz) = (x_m * 2, z_m * 2);
-        let [min_sx, min_sz] = square_of_voxel(home_vx - far_vox, home_vz - far_vox);
-        let [max_sx, max_sz] = square_of_voxel(home_vx + far_vox, home_vz + far_vox);
+        let home = [x_m * 2, z_m * 2];
+        let low = square_of_voxel(home[0] - far_vox, home[1] - far_vox);
+        let high = square_of_voxel(home[0] + far_vox, home[1] + far_vox);
         let far_sq = i64::from(far_vox) * i64::from(far_vox);
-        for sz in min_sz..=max_sz {
-            for sx in min_sx..=max_sx {
+        for sz in low[1]..=high[1] {
+            for sx in low[0]..=high[0] {
                 squares.make([sx, sz]);
                 squares.read([sx, sz], |built| {
                     let past = |b: &BuiltBuilding, axis: usize, at: i32| {
                         (b.bounds_min[axis] - at).max(at - b.bounds_max[axis]).max(0)
                     };
                     for building in built.buildings {
-                        let dx = i64::from(past(building, 0, home_vx));
-                        let dz = i64::from(past(building, 2, home_vz));
+                        let dx = i64::from(past(building, 0, home[0]));
+                        let dz = i64::from(past(building, 2, home[1]));
                         assert!(
                             dx * dx + dz * dz >= far_sq,
                             "{set} seed at ({x_m}, {z_m}): building {:?}..{:?} lies within roam + follow {needed_m} m",
