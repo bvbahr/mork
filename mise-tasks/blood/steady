@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Blood: whether the server's sim keeps time as well as the Rust's, and whether the judge would see it fail: mise run blood:steady [seconds a round]"
+set -euo pipefail
+shopt -s inherit_errexit
+. tools/blood/env.sh
+# As with blood:bench, the folder holds all that a run needs, for a quieter host.
+bench=$blood_out/bench/steady
+mkdir -p "$bench"
+rust cargo build --quiet --release -p mork-core --example oracle_tick
+target=$(mise x -- cargo metadata --no-deps --format-version 1 | jq -r .target_directory)
+cp "$target/release/examples/oracle_tick" "$bench/rust"
+BLOOD_CPU=generic nice -n 19 blood build server.steady.main --release -o "$bench/blood"
+cp tools/blood/steady "$bench/steady"
+echo "$bench/steady"
+# Some 16 minutes at 60 seconds a round: fewer ticks leave the 99th of 100 to a handful of them.
+"$bench/steady" "${1:-60}"

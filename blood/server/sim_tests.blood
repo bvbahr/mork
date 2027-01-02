@@ -1,0 +1,43 @@
+namespace server.sim
+
+const MS: u64 = 1_000_000
+const PERIOD: u64 = 10 * MS
+
+test "a period the work ran past is skipped and still numbered" {
+    let start: u64 = 7 * MS
+    let clock = Clock.new(start, PERIOD)
+    assert clock.until_due(start) == PERIOD
+    assert clock.until_due(start + PERIOD) == 0
+    assert clock.begin(start + PERIOD) == Tick { number: 1, late_ns: 0 }
+    // Work that took until 35 ms ran through the period that ended at 20.
+    assert clock.end(start + 35 * MS) == 1
+    // The 30 ms period is the third, as the wall clock counts.
+    assert clock.begin(start + 35 * MS) == Tick { number: 3, late_ns: 5 * MS }
+    assert clock.end(start + 36 * MS) == 0
+    assert clock.begin(start + 40 * MS) == Tick { number: 4, late_ns: 0 }
+}
+
+test "work that fits its period skips none" {
+    let clock = Clock.new(0, PERIOD)
+    for number in 1u64..=5 {
+        let at = PERIOD * number
+        assert clock.begin(at).number == number
+        assert clock.end(at + 3 * MS) == 0
+    }
+}
+
+test "the sim ticks by the clock, skips what it overran and ends with the tick that was running" {
+    provide { std.sys.Clock.Test } {
+        let stopping = std.sync.Atomic.new(false)
+        let begun: Vec<Tick> = []
+        let ran = run(100, stopping) { tick =>
+            begun.push(tick)
+            if tick.number == 2 { std.sys.Clock.Test.advance(std.time.Duration { ns: 25_000_000 }) }
+            if tick.number == 6 { stopping.store(true, .Release) }
+        }
+        assert [tick.number for tick in begun] == [1, 2, 4, 5, 6]
+        // The tick after the long one begins where the clock stands, and the one after that on time again.
+        assert [tick.late_ns for tick in begun] == [0, 0, 5 * MS, 0, 0]
+        assert ran == Ran { ticks: 5, skipped: 1 }
+    }
+}

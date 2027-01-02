@@ -1,0 +1,68 @@
+/// The sim's thread, the one owner of the world, and what it keeps time by (D-NQZOY45L24TQMRQ7).
+namespace server.sim
+
+/// How often a sleeping sim looks up to see whether it has been asked to stop.
+const STOP_POLL_NS: u64 = 50_000_000
+
+/// The sim's periods against a monotonic clock, in nanoseconds (D-ACRGUUGY43XFEXGW): a tick's number is the count of
+/// periods since the sim began, so a period the sim overran, which is skipped, still has a number and game time keeps
+/// following wall time.
+pub struct Clock {
+    priv period: u64,
+    /// When the next tick to run is due.
+    priv due: u64,
+    /// The number of the tick last begun, or of the last period skipped since.
+    priv tick: u64,
+}
+
+/// A tick as it begins.
+@derive(Copy, Eq, Show)
+pub struct Tick { pub number: u64, pub late_ns: u64 }
+
+/// What a run of the sim came to.
+@derive(Copy, Eq, Show)
+pub struct Ran { pub ticks: u64 = 0, pub skipped: u64 = 0 }
+
+pub fn Clock.new(start: u64, period: u64) -> Clock requires period > 0 {
+    Clock { period, due: start + period, tick: 0 }
+}
+
+pub fn Clock.until_due(clock: Clock, now: u64) -> u64 { clock.due.saturating_sub(now) }
+
+/// Starts the due tick.
+pub fn Clock.begin(mut clock: Clock, now: u64) -> Tick {
+    clock.tick += 1
+    Tick { number: clock.tick, late_ns: now.saturating_sub(clock.due) }
+}
+
+/// Ends the tick begun, at `finished`, and returns the whole periods its work ran past. The period is over whether or not
+/// the work fitted in it; the next is the one after, and the periods past are counted and numbered, not made up.
+pub fn Clock.end(mut clock: Clock, finished: u64) -> u64 {
+    clock.due += clock.period
+    let missed = finished.saturating_sub(clock.due) / clock.period
+    clock.due += missed * clock.period
+    clock.tick += missed
+    missed
+}
+
+/// Ticks `hz` times a second until `stopping` is set, which ends the tick that runs and begins no other. The sim reads no
+/// clock: `tick` is handed what it needs of the time.
+pub fn run(hz: u64, stopping: std.sync.Atomic<bool>, tick: Tick -> ()) -> Ran
+    needs { std.sys.Clock }
+    requires hz > 0
+{
+    let clock = Clock.new(std.sys.Clock.now(), 1_000_000_000 / hz)
+    let ran = Ran {}
+    while !stopping.load(.Acquire) {
+        let now = std.sys.Clock.now()
+        let left = clock.until_due(now)
+        if left > 0 {
+            std.sys.Clock.sleep(std.time.Duration { ns: std.num.min(left, STOP_POLL_NS).to_i64() })
+            continue
+        }
+        tick(clock.begin(now))
+        ran.ticks += 1
+        ran.skipped += clock.end(std.sys.Clock.now())
+    }
+    ran
+}
