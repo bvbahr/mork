@@ -1,0 +1,28 @@
+/// With C++: Luau, behind mork's thin C, runs one script, and then one that fails, whose error
+/// has to come back through the C by longjmp.
+namespace probe_luau
+
+extern service LuauSys {
+    fn run(source: [u8], mut out: [u8], mut ran: bool) -> u64 = "probe_luau"
+}
+
+const GOOD: str = "local total = 0 for i = 1, 100 do total += i end return 'sum ' .. total"
+const BAD: str = "local nothing = nil return nothing.field"
+
+fn run(source: str) -> bool needs { LuauSys, std.sys.Stdio } fails { std.sys.IoError } {
+    let out: Vec<u8> = Vec.filled(512, 0)
+    let ran = false
+    let len = LuauSys.run(std.bytes.of_str(source), mut out, mut ran)
+    let line = out.slice(0, len)
+    line.push('\n')
+    std.sys.Stdio.write_out(line)?
+    ran
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    provide { LuauSys } {
+        let good = run(GOOD)?
+        let bad = run(BAD)?
+        if good && !bad { 0 } else { 1 }
+    }
+}

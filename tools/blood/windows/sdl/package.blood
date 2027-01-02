@@ -1,0 +1,11 @@
+Package {
+    name: "probe_sdl"
+    entry: "probe_sdl.main"
+    toolchain: "0.0.28"
+    caps: [.Stdio]
+    ffi: Ffi {
+        symbols: ["probe_*"]
+        common: Link { c_sources: ["window.c"], c_flags: ["-std=c23", "-O2"], libs: ["SDL3"] }
+        windows: Link { include_dirs: ["vendor/include"], lib_dirs: ["vendor/lib"] }
+    }
+}

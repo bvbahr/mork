@@ -1,0 +1,6 @@
+Package {
+    name: "probe_plain"
+    entry: "probe_plain.main"
+    toolchain: "0.0.28"
+    caps: [.Clock, .Fs, .Net, .Scheduler, .Stdio]
+}
