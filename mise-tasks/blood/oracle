@@ -10,6 +10,9 @@ piece=${1:?$usage} chunks=${2:?$usage} target=${3:?$usage}
 export MORK_ORACLE=$blood_out/oracle/$piece MORK_ORACLE_PIECE=$piece MORK_ORACLE_CHUNKS=$chunks
 mkdir -p "$MORK_ORACLE"
 held=$MORK_ORACLE/held
+# One run of a piece at a time, or one could pass on the other's recording and note.
+exec {turn}>"$MORK_ORACLE/turn"
+flock -w 3600 "$turn"
 : >"$held"
 rust cargo run --quiet --release -p mork-core --example "oracle_$piece" -- write "$MORK_ORACLE/$piece.chunks" "$chunks"
 # A kept verdict would be one on an earlier recording.

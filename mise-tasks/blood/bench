@@ -13,7 +13,7 @@ mkdir -p "$bench"
 rust cargo build --quiet --release -p mork-core --example "oracle_$piece"
 target=$(mise x -- cargo metadata --no-deps --format-version 1 | jq -r .target_directory)
 cp "$target/release/examples/oracle_$piece" "$bench/oracle"
-nice -n 19 blood build bench.main --release -o "$bench/bench"
+BLOOD_CPU=generic nice -n 19 blood build bench.main --release -o "$bench/bench"
 BLOOD_CPU=x86-64-v3 nice -n 19 blood build bench.main --release -o "$bench/bench-avx2"
 "$bench/oracle" write "$bench/recording" "$chunks"
 write() {
