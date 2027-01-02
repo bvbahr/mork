@@ -17,3 +17,11 @@ test "whole steps in every mode end where the Rust's do" {
         core.recorded.hold_cases<core.recorded.steps.Steps>("step", 4)?
     }
 }
+
+/// Hardly any scene that is drawn asks for as many sweeps, so these are the steps that the Rust's own tests of the cap,
+/// of small bodies and of replays make, as they were taken down where it made them.
+test "the steps that reach the cap or run out of sweeps end where the Rust's do" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        core.recorded.hold_cases<core.recorded.steps.Steps>("hard", 35)?
+    }
+}

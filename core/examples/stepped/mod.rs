@@ -22,6 +22,7 @@
 
 mod bodies;
 pub mod cases;
+mod given;
 pub mod rays;
 #[path = "../faceted/scene.rs"]
 mod scene;

@@ -91,16 +91,12 @@ impl core.recorded.Case for Steps {
         let world = read_world(mut from)?
         let habitus = read_habitus(mut from)?
         let (tick_hz, limit) = (from.u32_le()?, core.movement.facets.Limit.new(from.u32_le()?)?)
-        let reach: Option<core.movement.facets.Reach> = try core.movement.facets.walks_on_facets(
-            "a kind that was recorded",
-            habitus,
-            tick_hz,
-            limit,
-        )
+        // Not by `walks_on_facets`, as the Rust's own tests step kinds that it refuses.
+        let reach = core.movement.facets.Reach.of(habitus, tick_hz, limit)
         let asks: Vec<Ask> = []
         for _ in 0..from.u16_le()? { asks.push(read_ask(mut from)?) }
         if !from.is_empty() { return .None }
-        .Some(Steps { timed, world, reach: reach?, asks, cells: core.movement.facets.Cells.new(limit) })
+        .Some(Steps { timed, world, reach, asks, cells: core.movement.facets.Cells.new(limit) })
     }
 
     fn ground(c: Steps) -> bool { c.timed }

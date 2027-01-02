@@ -24,6 +24,8 @@ pub const STEP: usize = 2;
 pub const ZOMBIE: usize = 3;
 pub const PLAYER: usize = 4;
 pub const STAND: usize = 5;
+/// Nothing drawn: steps recorded where they were made (`super::given`).
+pub const GIVEN: usize = 6;
 
 const ASKS: usize = 64;
 /// Ticks that one body is followed for.
@@ -32,28 +34,28 @@ const CHUNK: i32 = EDGE as i32 * VOXEL;
 
 /// The words of an answer: 1 where the sweeps ran out and there is none, or for a question what is answered; then the
 /// state, the sweeps made, and the reads past what may be read.
-const ANSWER: usize = 19;
+pub const ANSWER: usize = 19;
 type Answer = [i32; ANSWER];
 
 pub struct Steps<const PIECE: usize> {
-    world: World,
-    habitus: MorkHabitus,
-    tick_hz: u32,
-    limit: u32,
-    reach: Reach,
-    asks: Vec<Ask>,
-    cells: RefCell<Cells>,
+    pub(super) world: World,
+    pub(super) habitus: MorkHabitus,
+    pub(super) tick_hz: u32,
+    pub(super) limit: u32,
+    pub(super) reach: Reach,
+    pub(super) asks: Vec<Ask>,
+    pub(super) cells: RefCell<Cells>,
 }
 
-struct Ask {
-    kind: u8,
+pub(super) struct Ask {
+    pub(super) kind: u8,
     /// Of a replay, the sweeps it may make. Of a place to stand, the rows of voxels it is sought in: in the low half how
     /// many under the one that `state` is in, and in the high half how many from there up.
-    sweeps: u32,
-    state: ActorState,
-    input: MoveInput,
-    answer: Answer,
-    tags: u32,
+    pub(super) sweeps: u32,
+    pub(super) state: ActorState,
+    pub(super) input: MoveInput,
+    pub(super) answer: Answer,
+    pub(super) tags: u32,
 }
 
 /// What is asked: a step, one that jumps where that gets the body on, a replay's with no more than so many sweeps, whether
@@ -186,6 +188,14 @@ impl<const PIECE: usize> Case for Steps<PIECE> {
 }
 
 impl<const PIECE: usize> Steps<PIECE> {
+    pub fn count_of_all(&self) -> usize {
+        self.asks.len()
+    }
+
+    pub fn sweeps_of_all(&self) -> i64 {
+        self.asks.iter().map(|ask| i64::from(ask.answer[17])).sum()
+    }
+
     fn count(&self, tag: usize) -> usize {
         self.asks.iter().filter(|ask| ask.tags >> tag & 1 != 0).count()
     }
@@ -373,7 +383,7 @@ impl<const PIECE: usize> Steps<PIECE> {
     }
 
     /// What kinds of steps this one is.
-    fn tags(&self, ask: &Ask, next: Option<&ActorState>) -> u32 {
+    pub(super) fn tags(&self, ask: &Ask, next: Option<&ActorState>) -> u32 {
         let mut tags = [false; TAGS.len()];
         let (state, answer) = (&ask.state, &ask.answer);
         let body = BodyBox::new(self.habitus.radius, self.habitus.height).at(feet_of(&state.position));
@@ -484,7 +494,7 @@ impl Ask {
         self.asked(cells, reach, world).1
     }
 
-    fn asked(&self, cells: &mut Cells, reach: &Reach, world: &World) -> (Option<ActorState>, Answer) {
+    pub(super) fn asked(&self, cells: &mut Cells, reach: &Reach, world: &World) -> (Option<ActorState>, Answer) {
         let Self { kind, sweeps, state, input, .. } = self;
         let outside = cells.outside();
         let next = match *kind {

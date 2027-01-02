@@ -161,14 +161,15 @@ pub fn run<C: Case>() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn add(sums: &mut Vec<(&'static str, usize)>, of: Vec<(&'static str, usize)>) {
+pub fn add(sums: &mut Vec<(&'static str, usize)>, of: Vec<(&'static str, usize)>) {
     sums.resize(of.len(), ("", 0));
     for (sum, (name, count)) in sums.iter_mut().zip(of) {
         *sum = (name, sum.1 + count);
     }
 }
 
-fn time<C: Case>(cases: &[C], passes: usize) {
+/// Prints the nanoseconds that each `AT_ONCE` of `cases` took, a line each, and last a sum of what came out.
+pub fn time<C: Case>(cases: &[C], passes: usize) {
     let mut samples = Vec::with_capacity(cases.len() / C::AT_ONCE * passes);
     let mut sum = 0_u64;
     for _ in 0..passes {
