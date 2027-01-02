@@ -500,39 +500,6 @@ impl Routes {
         pursuer.active.then(|| Pursuing { route_since: pursuer.route.map(|_| pursuer.route_since) })
     }
 
-    /// For each of `mobs`, by its id and where it stands, whether a whole field of the goal it holds, built aside
-    /// and on no budget, gives it a heading; `None` where it holds none. Routing and its graphs are left as they
-    /// are.
-    #[cfg(test)]
-    pub(crate) fn would_head<W: Held>(&self, world: &W, mobs: &[(usize, MorkPosition)]) -> Vec<Option<bool>> {
-        let mut graphs: Vec<Option<GraphPool>> = self.pools.iter().map(|_| None).collect();
-        let mut whole: Vec<(u8, CellRef, FieldBuild)> = Vec::new();
-        mobs.iter()
-            .map(|(id, position)| {
-                let pursuer = &self.pursuers[*id];
-                let goal = pursuer.goal?;
-                let pool = &self.pools[usize::from(pursuer.class)];
-                let graphs = graphs[usize::from(pursuer.class)]
-                    .get_or_insert_with(|| GraphPool::new(*pool.graphs.class(), world.places()));
-                let area = pool.box_around(&goal);
-                let held = |(class, held, _): &(u8, CellRef, FieldBuild)| (*class, *held) == (pursuer.class, goal);
-                let at = whole.iter().position(held).unwrap_or_else(|| {
-                    let mut build = FieldBuild::new(graphs.class(), area.places().expect("a box"));
-                    build.start(area, goal).expect("the goal is in its box");
-                    while build.advance(graphs, world, world, &mut u32::MAX.clone()) == Progress::Pending {}
-                    whole.push((pursuer.class, goal, build));
-                    whole.len() - 1
-                });
-                build_asked(graphs, area, position, world, &mut u32::MAX.clone());
-                let build = &whole[at].2;
-                Some(match stands(graphs, area, position, world) {
-                    Stands::In(from) => build.cost(from.chunk, from.column, from.level) != UNREACHED,
-                    Stands::Unbuilt { .. } | Stands::Nowhere => false,
-                })
-            })
-            .collect()
-    }
-
     /// The route mob `id` follows: the slot's number.
     #[cfg(test)]
     pub(crate) fn route_of(&self, id: usize) -> Option<u8> {

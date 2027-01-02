@@ -207,6 +207,7 @@ fn standin_client_test_layout(work: &Work, server_script: &str) -> (PathBuf, Pat
             .expect("client.json");
         fs::write(out.join("content").join(set).join("server.json"), r#"{"tick_hz":30,"idle_timeout_ms":10000}"#)
             .expect("server.json");
+        fs::write(out.join("content").join(set).join("worldgen.json"), "{}").expect("worldgen.json");
     }
     fs::create_dir_all(&run_dir).expect("run dir");
     write_script(
@@ -336,6 +337,7 @@ fn standin_content(out: &Path, set: &str) {
     fs::create_dir_all(&content).expect("content dir");
     fs::write(content.join("client.json"), r#"{"visit":{"ticks":20,"timeout_ms":30000}}"#).expect("client.json");
     fs::write(content.join("server.json"), r#"{"tick_hz":30,"idle_timeout_ms":10000}"#).expect("server.json");
+    fs::write(content.join("worldgen.json"), "{}").expect("worldgen.json");
     fs::write(
         content.join("view.json"),
         r#"{"camera":{"travel_ms":2500,"check_settle_frames":120,"viewpoints":[{"name":"near","hold_ms":1500}]}}"#,

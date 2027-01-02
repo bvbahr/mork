@@ -14,7 +14,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::rc::Rc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -48,7 +48,7 @@ use mork_core::protocol::Message;
 use mork_core::replica::{DrawnChecks, MorkViewDistance};
 use mork_core::session::{MorkSessionSpec, PAGE_QUADS};
 use mork_core::thread_cpu;
-use mork_core::world::block::{AIR, Facing, MORK_SHAPE_LADDER_FIRST, MorkBlockId};
+use mork_core::world::block::{AIR, Facing, MORK_SHAPE_LADDER_FIRST, MorkBlockId, MorkBlockTable};
 use mork_core::world::chunk;
 use mork_core::world::codec::chunk_hash;
 use mork_core::world::coords::VOLUME;
@@ -57,13 +57,14 @@ use mork_core::world::light::sky;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::ChunkState;
 use mork_core::world::voxel::Voxel;
-use mork_core::world::worldgen::block_at;
 use mork_core::world::{Blocks, ChunkPos, ColumnPos, VoxelPos};
-use mork_server::ServerOptions;
+use mork_server::stats::EditCause;
 use mork_server::stats::ServerStats;
+use mork_server::{ServerOptions, TOPS_IN_A_ROW};
 use mork_test_support::wall::{HANG_GUARD, HangGuard, Kbit, Laps, Stopwatch, Wall, report};
 use mork_test_support::{Scratch, thread_live_bytes};
 
+pub mod ground;
 mod ledger;
 pub mod world;
 
@@ -101,11 +102,6 @@ pub fn choose_content(set: &str) {
 pub fn shared() -> &'static SharedContent {
     static SHARED: std::sync::OnceLock<SharedContent> = std::sync::OnceLock::new();
     SHARED.get_or_init(|| SharedContent::load(&content_folder()).expect("the content's shared content loads"))
-}
-
-/// The scenarios' hunter: one that walks straight, except in a process that measures the routes.
-pub fn hunting_kind() -> u8 {
-    if hunts_by_routes() { navigating_kind() } else { straight_kind() }
 }
 
 /// The number of the one kind of the content the scenarios run on that hunts walking straight; fails naming the
@@ -165,19 +161,6 @@ pub fn herding_kind() -> (u8, String) {
     };
     (u8::try_from(*index).expect("kind fits u8"), (*key).to_owned())
 }
-
-/// Has the process's scenarios measure the routes: on the set `routing`, with a hunter that navigates. Said before
-/// anything reads the content, as `choose_content` is.
-pub fn hunt_by_routes() {
-    choose_content("routing");
-    ROUTED.store(true, std::sync::atomic::Ordering::Relaxed);
-}
-
-pub fn hunts_by_routes() -> bool {
-    ROUTED.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-static ROUTED: AtomicBool = AtomicBool::new(false);
 
 /// The habitus of the scenarios' players, from the content they run on.
 pub fn player_habitus() -> MorkHabitus {
@@ -1461,7 +1444,7 @@ pub fn level(
     headroom: i32,
 ) {
     let columns: Vec<(i32, i32)> = xs.flat_map(|x| zs.clone().map(move |z| (x, z))).collect();
-    level_columns_with(server, &columns, (floor, 1), headroom, desk_requests_per_tick());
+    level_columns_with(server, &columns, (floor, 1), headroom, None, desk_requests_per_tick());
 }
 
 /// `level` on a server started on `laying_desk`, at the requests a tick its desk takes.
@@ -1479,63 +1462,166 @@ pub fn lay_level(
 /// `lay_level` over an explicit list of unedited `(x, z)` columns, so a later phase can widen a
 /// levelled area without re-editing columns an earlier phase already touched.
 pub fn lay_level_columns(server: &Server, columns: &[(i32, i32)], floor: i32, headroom: i32) {
-    level_columns_with(server, columns, (floor, 1), headroom, desk_requests_per_tick() * LAYING_DESK_FACTOR);
+    let callers = desk_requests_per_tick() * LAYING_DESK_FACTOR;
+    level_columns_with(server, columns, (floor, 1), headroom, None, callers);
 }
+
+/// The layers about a floor's, lowest and highest against it, that the first laying asks for voxel by voxel on the new
+/// ground. A build there also writes the natural block under the voxel it names, and the one aimed at, as player's work
+/// (`core::build`, `made_whole`): a floor left partly as generated would have one build change two voxels, and a burst
+/// on it cost more than its builds. The layer over the floor's holds its slivers.
+const FLOOR_WORKED: (i32, i32) = (-1, 1);
+
+/// The same about a floor laid where earlier phases have dug and built: as deep as a hole of theirs shows in a column's
+/// top, and as high as what a body on such a floor places.
+const FLOOR_DUG: (i32, i32) = (-3, 4);
 
 /// `level` over an explicit list of unedited `(x, z)` columns, with rock `depth` voxels deep from the floor's layer
 /// down, so that whoever digs into it finds ground under each hole.
 pub fn level_deep(server: &Server, columns: &[(i32, i32)], floor: i32, depth: i32, headroom: i32) {
-    level_columns_with(server, columns, (floor, depth), headroom, desk_requests_per_tick());
+    let worked = shared().worldgen().is_faceted().then_some(FLOOR_WORKED);
+    level_columns_with(server, columns, (floor, depth), headroom, worked, desk_requests_per_tick());
+}
+
+/// `level_deep` over columns that may have been dug and built on since they were generated.
+pub fn level_dug(server: &Server, columns: &[(i32, i32)], floor: i32, depth: i32, headroom: i32) {
+    level_columns_with(server, columns, (floor, depth), headroom, Some(FLOOR_DUG), desk_requests_per_tick());
+}
+
+/// What a floor holds at `at`: air over it, and from its layer down the block the ground has there, or rock where it
+/// has nothing solid.
+fn floor_voxel(ground: &ground::Ground, table: &MorkBlockTable, at: VoxelPos, floor: i32) -> MorkBlockId {
+    if at.y > floor {
+        return AIR;
+    }
+    let generated = ground.block(at);
+    if table.solid(generated) { generated } else { rock() }
+}
+
+/// The most times `relevel` lays again the columns that hits broke under it.
+const RELAY_ROUNDS: u64 = 10;
+
+/// The times `relevel` has laid columns again in this process.
+static FLOOR_RELAID_ROUNDS: AtomicU64 = AtomicU64::new(0);
+
+/// How often a floor had to be laid again for what hits broke of it while it was laid.
+pub fn floor_relaid_rounds() -> u64 {
+    FLOOR_RELAID_ROUNDS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Makes a floor of `level_deep` whole again where it was dug into or built on, up to `headroom` layers over it:
-/// each voxel goes back to what `level_deep` left there. It asks for every voxel, those that stand as they were
-/// among them, which change nothing.
+/// each voxel holds again the block `level_deep` left there. It asks for every voxel, those that stand as they were
+/// among them: one that the desk laid changes nothing, and one left as generated takes the desk's mode, which
+/// changes it once. A horde beside the floor may break it while it is laid: columns that the server's hits can
+/// account for are laid again until one reading finds the whole floor.
 pub fn relevel(server: &Server, columns: &[(i32, i32)], floor: i32, depth: i32, headroom: i32) {
-    let (shared, seed) = (shared(), server.terrain_seed());
-    let (worldgen, table) = (shared.worldgen(), shared.table());
-    let rock = rock();
-    let edits: Vec<(VoxelPos, MorkBlockId)> = columns
-        .iter()
-        .flat_map(|&(x, z)| (floor - depth + 1..=floor + headroom).map(move |y| VoxelPos::new(x, y, z)))
-        .map(|at| {
-            if at.y > floor {
-                return (at, AIR);
-            }
-            let generated = block_at(&worldgen, seed, at);
-            (at, if table.solid(generated) { generated } else { rock })
-        })
-        .collect();
-    ask_together(desk_requests_per_tick(), &edits, |&(at, block)| server.edit(at, block).expect("the edit is allowed"));
+    let (table, ground) = (shared().table(), ground::here(server.terrain_seed()));
+    let lay = |columns: &[(i32, i32)]| {
+        let edits: Vec<(VoxelPos, MorkBlockId)> = columns
+            .iter()
+            .flat_map(|&(x, z)| (floor - depth + 1..=floor + headroom).map(move |y| VoxelPos::new(x, y, z)))
+            .map(|at| (at, floor_voxel(&ground, &table, at, floor)))
+            .collect();
+        ask_together(desk_requests_per_tick(), &edits, |&(at, block)| {
+            server.edit(at, block).expect("the edit is allowed")
+        });
+    };
+    let hits = || server.stats().edits_by_cause[EditCause::Bash as usize];
+    let before = hits();
+    lay(columns);
+    let mut rounds = 0;
+    loop {
+        let wrong = wrong_columns(server, columns, floor, headroom);
+        if wrong.is_empty() {
+            return;
+        }
+        let bashes = hits() - before;
+        assert!(
+            rounds < RELAY_ROUNDS && wrong.len() as u64 <= bashes,
+            "the floor at {floor} is not whole after {rounds} more layings, with {bashes} blocks broken by hits: {} of \
+             its {} columns have another top, (column, top) {wrong:?}",
+            wrong.len(),
+            columns.len(),
+        );
+        rounds += 1;
+        FLOOR_RELAID_ROUNDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        lay(&wrong.iter().map(|&(column, _)| column).collect::<Vec<_>>());
+    }
 }
 
+/// Lays a floor over `columns`: asks for each voxel that the ground has otherwise, and for every voxel of the layers
+/// `whole` names, lowest and highest against the floor's.
 fn level_columns_with(
     server: &Server,
     columns: &[(i32, i32)],
     (floor, depth): (i32, i32),
     headroom: i32,
+    whole: Option<(i32, i32)>,
     callers: u32,
 ) {
-    let (shared, seed) = (shared(), server.terrain_seed());
-    let (worldgen, table) = (shared.worldgen(), shared.table());
-    let solid = |at: VoxelPos| table.solid(block_at(&worldgen, seed, at));
-    let rock = rock();
-    let mut edits: Vec<(VoxelPos, MorkBlockId)> = columns
+    let (table, ground) = (shared().table(), ground::here(server.terrain_seed()));
+    let asked = |at: VoxelPos| {
+        let in_whole = whole.is_some_and(|(low, high)| (floor + low..=floor + high).contains(&at.y));
+        in_whole || ground.solid(at) != (at.y <= floor)
+    };
+    let edits: Vec<(VoxelPos, MorkBlockId)> = columns
         .iter()
-        .flat_map(|&(x, z)| (floor - depth + 1..=floor).map(move |y| VoxelPos::new(x, y, z)))
-        .filter(|&at| !solid(at))
-        .map(|at| (at, rock))
+        .flat_map(|&(x, z)| (floor - depth + 1..=floor + headroom).map(move |y| VoxelPos::new(x, y, z)))
+        .filter(|&at| asked(at))
+        .map(|at| (at, floor_voxel(&ground, &table, at, floor)))
         .collect();
-    edits.extend(
-        columns
-            .iter()
-            .flat_map(|&(x, z)| (floor + 1..=floor + headroom).map(move |y| VoxelPos::new(x, y, z)))
-            .filter(|&at| solid(at))
-            .map(|at| (at, AIR)),
-    );
     if !edits.is_empty() {
         ask_together(callers, &edits, |&(at, block)| server.edit(at, block).expect("the edit is allowed"));
     }
+    check_floor(server, columns, floor, headroom);
+}
+
+/// How far under a floor its columns are read: a column with nothing solid this far down has a hole in it.
+const FLOOR_SEEN_UNDER: i32 = 4;
+
+/// The ticks the reads of floors have taken in this process (`wrong_columns`).
+static FLOOR_READ_TICKS: AtomicU64 = AtomicU64::new(0);
+
+/// What the floors read back so far have cost in ticks of their servers.
+pub fn floor_read_ticks() -> u64 {
+    FLOOR_READ_TICKS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The columns of `columns` whose topmost solid voxel, up to `headroom` layers over `floor`, is not the floor's, each
+/// with the one it has: read from the server's chunks, a row of columns a request.
+pub fn wrong_columns(
+    server: &Server,
+    columns: &[(i32, i32)],
+    floor: i32,
+    headroom: i32,
+) -> Vec<((i32, i32), Option<i32>)> {
+    let row = i32::try_from(TOPS_IN_A_ROW).expect("a row is short");
+    let of = |&(x, z): &(i32, i32)| (x.div_euclid(row) * row, z);
+    let mut rows: Vec<(i32, i32)> = columns.iter().map(of).collect();
+    rows.sort_unstable();
+    rows.dedup();
+    let before = server.stats().last_tick();
+    let tops = read_together(&rows, |&(x, z)| server.column_tops([x, z], floor + headroom, floor - FLOOR_SEEN_UNDER));
+    FLOOR_READ_TICKS.fetch_add(server.stats().last_tick() - before, std::sync::atomic::Ordering::Relaxed);
+    let wrong = columns.iter().filter_map(|column| {
+        let found = rows.binary_search(&of(column)).expect("its row was read");
+        let top = tops[found][usize::try_from(column.0.rem_euclid(row)).expect("within its row")];
+        (top != Some(floor)).then_some((*column, top))
+    });
+    wrong.collect()
+}
+
+/// Fails if a column's top is not the floor's: a floor that the edits did not leave would make its phase cheaper than
+/// the one it means.
+pub fn check_floor(server: &Server, columns: &[(i32, i32)], floor: i32, headroom: i32) {
+    let wrong = wrong_columns(server, columns, floor, headroom);
+    assert!(
+        wrong.is_empty(),
+        "the floor at {floor} is not whole: {} of its {} columns have another top, the first (column, top) {:?}",
+        wrong.len(),
+        columns.len(),
+        wrong[0]
+    );
 }
 
 /// The p99 the suite holds the ticks of a server ticking at `tick_hz` to, on the sim thread's CPU:

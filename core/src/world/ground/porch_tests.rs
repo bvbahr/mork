@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use super::tests::ranges_answer_as_their_columns;
 use super::tests::{
     ChunkGroundMap, TEST_SEED, columns, doors_give_back_their_accesses, find_sample_settlement_squares,
     target_from_access,
@@ -491,4 +492,20 @@ fn nobody_is_set_down_on_a_chimney_or_a_post() {
             assert_eq!(land(at), NO_TOP, "the chimney at {at:?}");
         }
     }
+}
+
+/// Fails if a range of columns round a porch or a chimney is answered other than its columns one by one.
+#[test]
+fn a_range_of_columns_at_a_porch_or_a_chimney_has_the_land_that_its_columns_have() {
+    let set = slate_set();
+    let map = set.map().expect("the set has a map");
+    let (table, worldgen) = (set.table(), set.worldgen());
+    let squares = TestSquares::new(map.clone(), TEST_SEED);
+    let (square, _, areas) = slate_houses(&map, TEST_SEED, &squares).swap_remove(0);
+    let mut store = crate::world::store::ChunkStore::new(TEST_SEED, worldgen, &table, 1);
+    squares.attach(&mut store, &[square]);
+    let [deck, chimney] = [areas.deck, areas.chimney].map(|area| area.expect("the house has both"));
+    let places = [("porch", deck.min), ("porch's far end", deck.max), ("chimney", chimney.min)];
+    let without = ranges_answer_as_their_columns(&store, &table, &places);
+    assert!(without > 0, "no range had a column without land");
 }

@@ -14,7 +14,6 @@ use mork_core::movement::{SKIN, duration_ticks};
 use mork_core::protocol::OFFSET_QUANTUM_METRES;
 use mork_core::world::coords::ChunkPos;
 use mork_core::world::perception::Verdict;
-use mork_core::world::worldgen::block_at;
 use mork_server::stages::ToldTick;
 use mork_server::{PerceptionState, SpawnedMob};
 
@@ -195,7 +194,7 @@ struct Blows {
 
 fn blows() -> Blows {
     let shared = crate::support::shared();
-    let bash = shared.actors().hunt_table().bash(crate::support::hunting_kind()).expect("the hunter bashes");
+    let bash = shared.actors().hunt_table().bash(crate::support::straight_kind()).expect("the hunter bashes");
     let table = shared.toughness();
     let [wood, glass] = [WOOD, GLASS].map(|name| table[usize::from(block(name))].expect("a wall's block breaks"));
     assert_eq!(glass, wood, "the glass is as tough as the wood");
@@ -224,13 +223,14 @@ fn sites(reach: i32) -> ([[i32; 2]; SITES], [i32; SITES]) {
     let mut origins: Vec<[i32; 2]> =
         (-ORIGIN_STEPS..=ORIGIN_STEPS).flat_map(|x| (-ORIGIN_STEPS..=ORIGIN_STEPS).map(move |z| [x, z])).collect();
     origins.sort_by_key(|&[x, z]| (x * x + z * z, x, z));
+    let spawn = crate::support::ground::spawn().map(|at| at.div_euclid(edge));
     origins
         .into_iter()
         .map(|origin| {
             let centres: [[i32; 2]; SITES] = std::array::from_fn(|site| {
                 let grid = [site % SITES_A_SIDE, site / SITES_A_SIDE].map(|at| i32::try_from(at).expect("a few sites"));
                 std::array::from_fn(|axis| {
-                    (origin[axis] * ORIGIN_STEP_CHUNKS + grid[axis] * SITE_APART_CHUNKS) * edge + edge / 2
+                    (spawn[axis] + origin[axis] * ORIGIN_STEP_CHUNKS + grid[axis] * SITE_APART_CHUNKS) * edge + edge / 2
                 })
             });
             (centres, centres.map(floor))
@@ -291,7 +291,7 @@ fn check_fifths(name: &str, ticks: &[&TickStages], hunters: usize, floors_of_wor
         let breaking = of.iter().filter(|tick| tick.bashes.breaks > 0).count();
         let share = per(breaking as u64, count);
         let breaks = of.iter().map(|tick| u64::from(tick.bashes.breaks)).sum::<u64>();
-        report(&format!("{name}.ticks"), count, "count");
+        report(&format!("{name}.counted"), count, "count");
         report(&format!("{name}.hunting"), hunting, "hunters");
         report(&format!("{name}.blocked"), blocked, "hunters");
         // What the hunters that are not blocked are at.
@@ -627,7 +627,7 @@ impl<'a> Besieged<'a> {
                     let spawned = spawn_through_the_hold(
                         held_ticks,
                         &mut retries,
-                        || server.spawn_mob(crate::support::hunting_kind(), x + dx, z + dz, heading),
+                        || server.spawn_mob(crate::support::straight_kind(), x + dx, z + dz, heading),
                         || stand_all(players),
                     );
                     match spawned {
@@ -664,7 +664,7 @@ impl<'a> Besieged<'a> {
     /// Where one player of each site is told its hunters are, by records all from after the server's tick `after`;
     /// none where one is not told anew of every one of its site's within `FRESH_WITHIN_TICKS`.
     fn fresh_hunters(&mut self, after: u64) -> Option<[Vec<MorkPosition>; SITES]> {
-        let kind = crate::support::hunting_kind();
+        let kind = crate::support::straight_kind();
         let server = self.crowd.server;
         let until = server.stats().ticks + FRESH_WITHIN_TICKS;
         loop {
@@ -724,7 +724,7 @@ impl<'a> Besieged<'a> {
     /// them.
     fn buried(&mut self, hunters: &[Vec<MorkPosition>; SITES]) -> Option<Vec<f32>> {
         self.hold_the_walls()?;
-        let kind = crate::support::hunting_kind();
+        let kind = crate::support::straight_kind();
         let habitus_table = crate::support::shared().actors().habitus_table();
         let habitus = habitus_table.of(kind).expect("the hunter's habitus");
         let ring = &self.ring;
@@ -744,9 +744,7 @@ impl<'a> Besieged<'a> {
     /// The burst: P256's volume of posts, a site's share at each site and the sites in turn, on the ground past the
     /// level ground, nearest first.
     fn burst(&self, volume: usize) -> Vec<VoxelPos> {
-        let shared = crate::support::shared();
-        let worldgen = shared.worldgen();
-        let seed = crate::support::server_content().world.terrain_seed;
+        let generated = crate::support::ground::here(crate::support::server_content().world.terrain_seed);
         let share = volume.div_ceil(SITES);
         let sites: Vec<Vec<VoxelPos>> = self
             .centres
@@ -759,10 +757,10 @@ impl<'a> Besieged<'a> {
                     .filter(|&[x, z]| (x - cx).abs().max((z - cz).abs()) > FLOOR_REACH_VOXELS + 1)
                     .flat_map(|[x, z]| {
                         let top = generated_top(x, z);
-                        let worldgen = &worldgen;
+                        let generated = &generated;
                         (top + 1..=(top + POST_VOXELS).min(MAX_Y - 1))
                             .map(move |y| VoxelPos::new(x, y, z))
-                            .filter(move |&at| block_at(worldgen, seed, at) == AIR)
+                            .filter(move |&at| generated.block(at) == AIR)
                     })
                     .take(share)
                     .collect()
@@ -780,7 +778,7 @@ impl<'a> Besieged<'a> {
         let next = AtomicUsize::new(0);
         let before = server.stats();
         self.at_start = self.walls();
-        let kind = crate::support::hunting_kind();
+        let kind = crate::support::straight_kind();
         self.window = ticks;
         let (centres, builders) = (self.centres, &mut self.builders);
         let (breached, deepest) = (&mut self.breached, &mut self.deepest);
@@ -859,7 +857,7 @@ impl<'a> Besieged<'a> {
         report(&format!("{NAME}.builds"), builds, "builds");
         // Most are denied where a breach has let a hunter stand where a player would lay.
         report(&format!("{NAME}.builds_ignored"), after.builds_ignored() - before.builds_ignored(), "builds");
-        report(&format!("{NAME}.burst.ticks"), last_edit as u64, "count");
+        report(&format!("{NAME}.burst.counted"), last_edit as u64, "count");
         report(&format!("{NAME}.damage_forgotten"), after.bash_damage_forgotten, "blocks");
         report(&format!("{NAME}.breaks_refused"), after.bash_breaks_refused, "blocks");
         report(&format!("{NAME}.datagrams_dropped"), dropped, "datagrams");

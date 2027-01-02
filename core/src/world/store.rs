@@ -12,7 +12,8 @@ use super::chunk::{Blocks, air};
 use super::codec::chunk_hash;
 use super::coords::{CHUNK_EDGE_METRES, ChunkPos, ColumnPos, MAX_CHUNK_Y, MIN_CHUNK_Y, MIN_Y, SHIFT, VOLUME, VoxelPos};
 use super::ground::{
-    HeldSides, SquareSlots, SquareView, generated_sliver_block, map_column_top, map_land_top, map_voxel_at,
+    HeldSides, SquareSlots, SquareView, cell_parts, generated_sliver_block, map_cell_land_top, map_column_top,
+    map_land_top, map_voxel_at,
 };
 use super::light::NO_TOP;
 use super::map::{Map, Square};
@@ -22,6 +23,7 @@ use super::worldgen::{Generator, MorkWorldgen, block_at, column_top};
 use crate::actors::position::MorkPosition;
 use crate::world::map::square_of_voxel;
 
+mod land;
 mod squares;
 
 pub use squares::{SquareRef, TableSquares};
@@ -394,6 +396,24 @@ impl ChunkStore {
         let sq = square_of_voxel(x, z);
         self.with_square(sq, |map, built, seed| map_land_top(&self.worldgen, map, built, seed, [x, z], is))
             .unwrap_or(NO_TOP)
+    }
+
+    /// The highest [`Self::land_top`] of the voxel columns `low..=high`, each `[x, z]`, or `None` where one of them
+    /// has none. Asked a range at a time, the ground under a cell is worked out once and not for each of its columns.
+    pub fn land_top_over(&self, low: [i32; 2], high: [i32; 2], is: impl Fn(MorkBlockId) -> bool) -> Option<i32> {
+        debug_assert!(self.worldgen.is_faceted(), "land_top_over is asked of a faceted world only");
+        let mut corners = land::Corners::default();
+        cell_parts(low, high).try_fold(NO_TOP, |highest, part| {
+            // A square's side is a cell's side, so the cell's columns are of one square.
+            let sq = square_of_voxel(part[0][0], part[0][1]);
+            let top = self.with_square(sq, |map, built, seed| {
+                // Ground of which every block will do is asked only how high it is.
+                let any = is(self.worldgen.rock) && map.ground_blocks().all(&is);
+                let open = any.then(|| land::open_land_top(map, built, seed, part, &mut corners)).flatten();
+                open.or_else(|| map_cell_land_top(&self.worldgen, map, built, seed, part, &is))
+            });
+            top.flatten().map(|top| highest.max(top))
+        })
     }
 
     /// `topmost_below`, given the column's `seed_top` for the same `is`.

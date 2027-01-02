@@ -12,7 +12,6 @@ use std::thread::Scope;
 use mork_core::content::MorkHabitus;
 use mork_core::movement::{Solids, overlaps_solid};
 use mork_core::world::perception::Verdict;
-use mork_core::world::worldgen::{block_at, column_top};
 use mork_server::stages::{EditCounts, Obstruction};
 use mork_server::{EditAsked, PerceptionState, SpawnedMob};
 
@@ -141,10 +140,7 @@ fn actor_of(player: &mut ScriptedClient) -> u16 {
 
 /// The layer of the highest solid voxel of the column at (`x`, `z`), as the world is generated.
 fn ground(x: i32, z: i32) -> i32 {
-    let shared = crate::support::shared();
-    let (table, worldgen) = (shared.table(), shared.worldgen());
-    let seed = crate::support::server_content().world.terrain_seed;
-    column_top(&worldgen, seed, x, z, |block| table.solid(block))
+    crate::support::ground::here(crate::support::server_content().world.terrain_seed).top(x, z)
 }
 
 /// Whether enough of the ground about (`x`, `z`) lies near its height for a site.
@@ -161,9 +157,11 @@ fn takes_a_site([x, z]: [i32; 2]) -> bool {
     100 * near >= GROUND_SHARE * of
 }
 
-/// The sites' centres, `[x, z]` in voxels: a square grid on the first ground that takes all of them.
+/// The sites' centres, `[x, z]` in voxels: a square grid on the first ground that takes all of them, its origins taken
+/// from the chunk the spawn is in.
 fn sites() -> [[i32; 2]; SITES] {
     let edge = i32::try_from(EDGE).expect("a chunk's edge");
+    let spawn = crate::support::ground::spawn().map(|at| at.div_euclid(edge));
     let mut origins: Vec<[i32; 2]> =
         (-ORIGIN_STEPS..=ORIGIN_STEPS).flat_map(|x| (-ORIGIN_STEPS..=ORIGIN_STEPS).map(move |z| [x, z])).collect();
     origins.sort_by_key(|&[x, z]| (x * x + z * z, x, z));
@@ -171,25 +169,27 @@ fn sites() -> [[i32; 2]; SITES] {
         std::array::from_fn(|site| {
             let grid = [site % SITES_A_SIDE, site / SITES_A_SIDE].map(|at| i32::try_from(at).expect("a few sites"));
             std::array::from_fn(|axis| {
-                (origin[axis] * ORIGIN_STEP_CHUNKS + grid[axis] * SITE_APART_CHUNKS) * edge + edge / 2
+                (spawn[axis] + origin[axis] * ORIGIN_STEP_CHUNKS + grid[axis] * SITE_APART_CHUNKS) * edge + edge / 2
             })
         })
     };
-    origins
-        .into_iter()
-        .map(at)
-        .find(|centres| centres.iter().all(|&centre| takes_a_site(centre)))
-        .expect("ground for every site near the spawn")
+    origins.into_iter().map(at).find(|centres| centres.iter().all(|&centre| takes_a_site(centre))).unwrap_or_else(
+        || {
+            panic!(
+                "no grid of {SITES} sites within {ORIGIN_STEPS} steps of the spawn has {GROUND_SHARE} of 100 columns \
+                 about each within {GROUND_NEAR_VOXELS} voxels of its centre's height"
+            )
+        },
+    )
 }
 
 /// The voxels of a wall's post at (`x`, `z`) that the generated world leaves empty.
 fn post(x: i32, z: i32) -> impl Iterator<Item = VoxelPos> {
-    let worldgen = crate::support::shared().worldgen();
-    let seed = crate::support::server_content().world.terrain_seed;
+    let generated = crate::support::ground::here(crate::support::server_content().world.terrain_seed);
     let top = ground(x, z);
     (top + 1..=(top + WALL_VOXELS).min(MAX_Y - 1))
         .map(move |y| VoxelPos::new(x, y, z))
-        .filter(move |&at| block_at(&worldgen, seed, at) == AIR)
+        .filter(move |&at| generated.block(at) == AIR)
 }
 
 /// Whether `position` is within the site's bound of `centre` on both horizontal axes.
@@ -327,7 +327,7 @@ impl<'a> Pursuers<'a> {
                     let spawned = spawn_through_the_hold(
                         held_ticks,
                         &mut retries,
-                        || server.spawn_mob(crate::support::hunting_kind(), x + dx, z + dz, heading),
+                        || server.spawn_mob(crate::support::straight_kind(), x + dx, z + dz, heading),
                         || pace.frame(players),
                     );
                     match spawned {
@@ -386,7 +386,7 @@ impl<'a> Pursuers<'a> {
     #[allow(clippy::cast_precision_loss)] // voxels of one site
     pub fn walls(&mut self, volume: usize) -> Vec<VoxelPos> {
         let mut stood: HashSet<(i32, i32)> = HashSet::new();
-        let kind = crate::support::hunting_kind();
+        let kind = crate::support::straight_kind();
         for (n, player) in self.crowd.players.iter_mut().enumerate() {
             let mut actors = vec![player.player().position.voxel()];
             if n % PLAYERS_A_SITE == 0 {
@@ -517,6 +517,7 @@ impl<'a> Pursuers<'a> {
         report(&format!("{name}.hunters.active"), per(after.mobs_hunting - before.mobs_hunting, counted), "hunters");
         report(&format!("{name}.interest.within"), per(in_interest, client_ticks), "actors");
         report_pursuit(name, before, &after, counted);
+        check_full_share(name, full_share(before, &after), FULL_SHARE_LEAST, checks);
         checks.check(name, in_interest == client_ticks * IN_INTEREST as u64, || {
             format!("{in_interest} actors within {client_ticks} client ticks' interest, not {IN_INTEREST} each")
         });
@@ -715,7 +716,7 @@ pub fn check_hunt(
     let settled: HashSet<u64> = log.ticks()[last + 1..].iter().map(|tick| tick.tick).collect();
     let shared = crate::support::shared();
     let habitus_table = shared.actors().habitus_table();
-    let habitus = habitus_table.of(crate::support::hunting_kind()).expect("the hunter's habitus");
+    let habitus = habitus_table.of(crate::support::straight_kind()).expect("the hunter's habitus");
     let [blocked, buried] = held_by_walls(log.obstructions(), &settled, &walls, habitus, centres);
     for (figure, hunters) in [("blocked_by_walls", &blocked), ("buried_by_walls", &buried)] {
         report(&format!("{name}.{figure}"), hunters.len() as u64, "hunters");

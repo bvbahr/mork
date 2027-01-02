@@ -4,15 +4,15 @@
 // window: the builders' edits keep a chunk of the view being meshed again, which would hold a window's warm-up off
 // for good, so the run reads the frame over its whole visit, as the standing frame scenario does.
 import { change } from '../lib/overlay.ts';
-import base from './base.content.ts';
+import newGround from './new-ground.ts';
 import { changes, hips, middleX, rowZ } from './players.ts';
 
-export default change(change(base, changes), {
+export default change(change(newGround, changes), {
   'view.json': {
     camera: {
       viewpoints: [{
         name: 'players',
-        eye_m: [middleX, -2.5, rowZ + 8.75],
+        eye_m: [middleX, hips + 2.6, rowZ + 8.75],
         target_m: [middleX, hips, rowZ],
         hold_ms: 1500,
       }],

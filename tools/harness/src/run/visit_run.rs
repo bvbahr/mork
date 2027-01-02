@@ -528,7 +528,10 @@ fn run_supervised(entry: runs::Run, def: &VisitRun, asked: &Asked, out: &mut dyn
     let client_id = layout.client_identity(Variant::Linux);
     let server_id = layout.server_identity(Variant::Linux);
     let identity_files = [client_id.as_path(), server_id.as_path()];
+    // The preflight refuses a set that is not there, before the stamp that reads it is begun.
+    let content = layout.content_root().join(def.server_set);
     let stamped = StampedRun {
+        content: &content,
         name,
         root: &root,
         run_dir: &layout.run_dir,

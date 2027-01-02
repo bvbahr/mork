@@ -38,8 +38,9 @@ fn roof(after: impl Fn(&mut facets::ChunkGround, usize)) -> FacetGround {
     ground
 }
 
-/// The most the drawn height of a zombie jumps in a frame on its way along x, told of every `TOLD_EVERY` ticks.
-fn worst_jump(name: &str, ground: &FacetGround, rigs: &Rigs<'_>, table: &mut Table<'_>) -> f32 {
+/// The most the drawn height of zombie `id` jumps in a frame on its way along x, told of every `TOLD_EVERY` ticks. The
+/// id says when in a tick the ground is asked for it.
+fn worst_jump(name: &str, id: u16, ground: &FacetGround, rigs: &Rigs<'_>, table: &mut Table<'_>) -> f32 {
     let shared = crate::tests_support::base_shared();
     let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("zombie");
     let habitus = *shared.actors().habitus_table().of(kind).expect("zombie habitus");
@@ -60,12 +61,12 @@ fn worst_jump(name: &str, ground: &FacetGround, rigs: &Rigs<'_>, table: &mut Tab
     let mut tick = 0_u64;
     while state.position.offset[0] < 7.0 && state.position.chunk == CAMERA.chunk {
         if tick.is_multiple_of(TOLD_EVERY) {
-            let wire = ActorWire { id: 1, incarnation: 1, kind, state, ..ActorWire::default() };
+            let wire = ActorWire { id, incarnation: 1, kind, state, ..ActorWire::default() };
             remotes.follow(rigs, table, &[ToldActor { wire, silent: 0 }], tick + 1, OWN, Some(ground));
         }
         for _ in 0..60 / hz {
             advance_over(&mut remotes, rigs, table, 1.0 / 60.0, ground);
-            let drawn = rendered_position(table, entry(&remotes, 1).handle);
+            let drawn = rendered_position(table, entry(&remotes, id).handle);
             if let Some(last) = last {
                 let [x, y, z] = last.to(&drawn);
                 worst = worst.max(y.abs() - x.hypot(z));
@@ -104,9 +105,11 @@ fn a_walker_on_a_roof_is_drawn_without_a_jump_over_ridge_hole_and_flat() {
         }
     });
     with_tables(|rigs, table, _, _| {
-        let jumps = [("a ridge", &ridge), ("a hole", &holed), ("a flat roof", &flat)]
-            .map(|(name, ground)| (name, worst_jump(name, ground, rigs, table)));
-        assert!(jumps.iter().all(|(_, jump)| *jump <= MOST_JUMP_M), "metres a frame: {jumps:?}");
+        for id in 0..ASKING_MOMENTS {
+            let jumps = [("a ridge", &ridge), ("a hole", &holed), ("a flat roof", &flat)]
+                .map(|(name, ground)| (name, worst_jump(name, id, ground, rigs, table)));
+            assert!(jumps.iter().all(|(_, jump)| *jump <= MOST_JUMP_M), "{id}: metres a frame: {jumps:?}");
+        }
     });
 }
 

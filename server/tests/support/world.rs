@@ -12,16 +12,17 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::ops::RangeInclusive;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use super::Server;
+use super::ground::Ground;
 use mork_capi::state::{MorkConnState, MorkPlayer};
 use mork_capi::walking::MorkPrediction;
 use mork_core::actors::position::MorkPosition;
-use mork_core::build::{Build, Denied, stands_in};
-use mork_core::content::{ExtentContent, ServerContent, ViewDistanceContent};
-use mork_core::movement::{MorkMovementMode, MoveInput};
+use mork_core::build::{Build, Denied, plan_faceted, stands_in, stands_in_faceted, stands_within};
+use mork_core::content::{ExtentContent, MorkHabitus, ServerContent, ViewDistanceContent};
+use mork_core::movement::{ActorState, MorkMovementMode, MoveInput};
 use mork_core::net::server::Traffic;
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::BUILD_OUTCOME_REPEATS;
@@ -31,8 +32,8 @@ use mork_core::world::block::{AIR, MorkBlockId};
 use mork_core::world::coords::{EDGE, MAX_Y, VOXEL_METRES};
 use mork_core::world::slope::reach::StepBox;
 use mork_core::world::{ChunkPos, VoxelPos};
-use mork_server::stages::{Pursuit, Stage, StageLog, TickStages};
-use mork_server::stats::{Carried, HuntWord, MobState, ServerStats};
+use mork_server::stages::{Stage, StageLog, TickStages};
+use mork_server::stats::{Carried, EditCause, HuntWord, MobState, ServerStats};
 use mork_server::{ActorHandle, SpawnMobError, SpawnedMob};
 use mork_test_support::wall::{HangGuard, Kbit, Laps, Spread, Stopwatch, Wall, report};
 
@@ -83,6 +84,9 @@ const PLOT_FEWEST_VOXELS: usize = 5;
 const PLOT_OUT_VOXELS: i32 = 7;
 const PLOT_OUT_M: f32 = 3.5;
 const PLOT_DEEP_VOXELS: i32 = 4;
+/// How far past a builder's reach the model of a burst on natural ground holds chunks: what a plan reads about the voxel
+/// it writes, with room.
+const NATURAL_MODEL_VOXELS: i32 = 4;
 /// How high over its voxel's middle a builder looks: near the top, which a look from a long way off still enters.
 const PLOT_AIM_UP_M: f32 = 0.2;
 /// The layers of rock of a floor laid for builders (`Crowd::lay_floors`): a builder sinks as it digs, and its reach
@@ -138,7 +142,7 @@ pub const HORDE_FAR_M: f32 = 11.0;
 
 /// How far a hunter strolls from where it was spawned, at most: the radius of its wander.
 fn wander_radius_m() -> f32 {
-    super::shared().actors().wander_table().of(super::hunting_kind()).map_or(0.0, |wander| wander.radius_m)
+    super::shared().actors().wander_table().of(super::straight_kind()).map_or(0.0, |wander| wander.radius_m)
 }
 
 /// How far above or below the crowd every client's interest still reaches, in metres, less `margin`. A spread horde's
@@ -619,11 +623,24 @@ fn ground_top(floors: &HashMap<(i32, i32), i32>, x: i32, z: i32) -> i32 {
 
 /// `Crowd::ground_top` with the crowd's `floors` and its server's `seed`.
 fn ground_top_with(floors: &HashMap<(i32, i32), i32>, seed: u64, x: i32, z: i32) -> i32 {
-    floors.get(&(x, z)).copied().unwrap_or_else(|| {
-        let shared = super::shared();
-        let (table, worldgen) = (shared.table(), shared.worldgen());
-        mork_core::world::worldgen::column_top(&worldgen, seed, x, z, |block| table.solid(block))
-    })
+    floors.get(&(x, z)).copied().unwrap_or_else(|| super::ground::here(seed).top(x, z))
+}
+
+/// `level_deep` or `level_dug`.
+type LayFloor = fn(&Server, &[(i32, i32)], i32, i32, i32);
+
+/// Whether an actor of `habitus` at `feet` stands in the voxel `at`, by the test the server judges a build with on
+/// the ground there is.
+fn occupies(habitus: &MorkHabitus, feet: &MorkPosition, at: VoxelPos) -> bool {
+    // Asked once: the worldgen is resolved anew at each call for it.
+    static FACETED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *FACETED.get_or_init(|| super::shared().worldgen().is_faceted()) {
+        // The server's test costs some hundred times the whole blocks' one, which over every actor told and every
+        // build is a tick the client is late by. A box a centimetre wider by the latter holds the former's.
+        stands_within(habitus, feet, at, 0.01) && stands_in_faceted(habitus, feet, at)
+    } else {
+        stands_in(habitus, feet, at)
+    }
 }
 
 /// The ground one player of an edit burst builds on: voxels of the surface about its feet, each with the look from
@@ -647,7 +664,7 @@ impl Plot {
         for _ in 0..self.targets.len() {
             let (at, look) = self.targets[self.next];
             self.next = (self.next + 1) % self.targets.len();
-            if told.iter().any(|(_, actor)| stands_in(box_of(actor.kind), &actor.state.position, at)) {
+            if told.iter().any(|(_, actor)| occupies(box_of(actor.kind), &actor.state.position, at)) {
                 continue;
             }
             let Some(aim) = client.aim(look) else { continue };
@@ -663,8 +680,9 @@ impl Plot {
 }
 
 /// A plot for each of `players`, `PLOT_VOXELS` at most, dealt a voxel a round from the nearest out: its own of the
-/// voxels about them.
-fn plots(players: &mut [ScriptedClient]) -> Vec<Plot> {
+/// voxels about them, none of them one of the desk's (`desk`): a builder changes the voxels of its plot and no other,
+/// so no build can undo a desk edit before the desk asks for its next, which would then change nothing.
+fn plots(players: &mut [ScriptedClient], desk: &[VoxelPos]) -> Vec<Plot> {
     let habitus = super::player_habitus();
     let feet: Vec<MorkPosition> = players.iter_mut().map(|player| player.player().position).collect();
     let mut near: Vec<VecDeque<(VoxelPos, [f32; 3])>> = Vec::new();
@@ -693,7 +711,7 @@ fn plots(players: &mut [ScriptedClient]) -> Vec<Plot> {
         });
         near.push(
             surface
-                .filter(|&(.., above)| !feet.iter().any(|feet| stands_in(&habitus, feet, above)))
+                .filter(|&(.., above)| !feet.iter().any(|feet| occupies(&habitus, feet, above)))
                 .map(|(at, look, _)| (at, look))
                 .collect(),
         );
@@ -703,7 +721,7 @@ fn plots(players: &mut [ScriptedClient]) -> Vec<Plot> {
     for _ in 0..PLOT_VOXELS {
         for (plot, near) in plots.iter_mut().zip(&mut near) {
             while let Some((at, look)) = near.pop_front() {
-                if claimed.insert((at.x, at.z)) {
+                if !desk.contains(&at) && claimed.insert((at.x, at.z)) {
                     plot.targets.push((at, look));
                     break;
                 }
@@ -711,6 +729,261 @@ fn plots(players: &mut [ScriptedClient]) -> Vec<Plot> {
         }
     }
     plots
+}
+
+/// The players building on ground nobody has laid or dug: each takes the columns in its reach one after another, from
+/// the farthest in and round again, breaking a voxel and placing on one in turn, and none it has changed before. A second build on a
+/// voxel made whole changes one voxel, and the burst would measure a laid floor again.
+struct Natural {
+    model: super::ground::Model,
+    columns: Vec<VecDeque<[i32; 2]>>,
+    breaking: Vec<bool>,
+    written: HashSet<VoxelPos>,
+    tally: Tally,
+}
+
+/// What the builds on natural ground changed, on the model.
+#[derive(Default)]
+struct Tally {
+    /// What each build aimed at: a voxel it breaks, or places against.
+    targets: Vec<VoxelPos>,
+    voxels: u64,
+    /// Builds that changed more than one voxel: of the breaks, and of the placings.
+    several: [u64; 2],
+    made: [u64; 2],
+}
+
+impl Natural {
+    fn new(players: &mut [ScriptedClient], seed: u64) -> Self {
+        let habitus = super::player_habitus();
+        let ground = super::ground::here(seed);
+        let feet: Vec<MorkPosition> = players.iter_mut().map(|player| player.player().position).collect();
+        let mut model = super::ground::Model::default();
+        let columns = feet
+            .iter()
+            .map(|from| {
+                let [x, y, z] = from.voxel();
+                let around = PLOT_OUT_VOXELS + NATURAL_MODEL_VOXELS;
+                model.hold(
+                    &ground,
+                    VoxelPos::new(x - around, y - PLOT_DEEP_VOXELS - NATURAL_MODEL_VOXELS, z - around),
+                    VoxelPos::new(x + around, y + NATURAL_MODEL_VOXELS, z + around),
+                );
+                let mut columns: Vec<(f32, i32, i32)> = (-PLOT_OUT_VOXELS..=PLOT_OUT_VOXELS)
+                    .flat_map(|dx| (-PLOT_OUT_VOXELS..=PLOT_OUT_VOXELS).map(move |dz| (x + dx, z + dz)))
+                    .map(|(x, z)| {
+                        let [across, _, along] = from.to(&MorkPosition::of_voxel_centre([x, y, z]));
+                        (across.hypot(along), x, z)
+                    })
+                    .filter(|&(out, x, z)| {
+                        let underfoot = |feet| occupies(&habitus, feet, VoxelPos::new(x, y, z));
+                        out <= PLOT_OUT_M && !feet.iter().any(underfoot)
+                    })
+                    .collect();
+                // The farthest first, so that nothing placed stands between a builder and a column still to come.
+                columns.sort_by(|a, b| b.0.total_cmp(&a.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+                columns.into_iter().map(|(_, x, z)| [x, z]).collect()
+            })
+            .collect();
+        let breaking = vec![true; players.len()];
+        Self { model, columns, breaking, written: HashSet::new(), tally: Tally::default() }
+    }
+
+    fn fewest_columns(&self) -> usize {
+        self.columns.iter().map(VecDeque::len).min().unwrap_or(0)
+    }
+
+    /// The build player `n` makes now: a break or a placing, whichever is its turn, on the next of its columns that
+    /// takes one, and the other where none does, as where hunters stand about every column it could place in.
+    fn build(&mut self, n: usize, client: &mut ScriptedClient, placed: MorkBlockId) -> Option<Build> {
+        let turn = self.breaking[n];
+        self.build_as(n, client, turn, placed).or_else(|| self.build_as(n, client, !turn, placed))
+    }
+
+    fn build_as(
+        &mut self,
+        n: usize,
+        client: &mut ScriptedClient,
+        breaking: bool,
+        placed: MorkBlockId,
+    ) -> Option<Build> {
+        let habitus = super::player_habitus();
+        let table = super::shared().table();
+        let kinds = super::shared().actors().habitus_table();
+        let player = client.player();
+        let from = player.position;
+        let actor = ActorState {
+            changing: 0,
+            position: from,
+            velocity: [0.0; 3],
+            grounded: true,
+            yaw: 0,
+            pitch: 0,
+            mode: MorkMovementMode::Walk,
+            grab_pending: false,
+            ladder: None,
+        };
+        let (_, told) = client.told_actors();
+        let [_, y, _] = from.voxel();
+        // A column comes round again once it has given a voxel: what a break left open below is another one. One whose
+        // top the eyes do not reach is given up: a look for each, every tick, costs more than the tick.
+        for _ in 0..self.columns[n].len() {
+            let [x, z] = self.columns[n].pop_front().expect("no more than the looks so far");
+            // One look a column, at what the model has on top of it: looking down a column voxel by voxel costs more
+            // than a tick over all of them, and a client that is late sends no build for the ticks it lost.
+            let filled = |y| self.model.voxel(VoxelPos::new(x, y, z)).is_some_and(|voxel| table.solid(voxel.block()));
+            let Some(top) = (y - PLOT_DEEP_VOXELS..=y + 1).rev().find(|&y| filled(y)) else {
+                self.columns[n].push_back([x, z]);
+                continue;
+            };
+            // Both tell without the look what the judging would, and a look down a column is what costs here.
+            let above = VoxelPos::new(x, top + 1, z);
+            let others = told.iter().map(|(_, other)| (kinds.of(other.kind).expect("a kind"), &other.state));
+            let mut actors = std::iter::once((&habitus, &actor)).chain(others);
+            if self.written.contains(&VoxelPos::new(x, top, z))
+                || (!breaking && actors.any(|(kind, other)| occupies(kind, &other.position, above)))
+            {
+                self.columns[n].push_back([x, z]);
+                continue;
+            }
+            let [dx, dy, dz] = from.to(&MorkPosition::of_voxel_centre([x, top, z]));
+            let aim = client.aim([dx, dy + PLOT_AIM_UP_M - habitus.eye_height, dz]);
+            let aim = aim.filter(|aim| aim.hit.x == x && aim.hit.z == z);
+            let Some(aim) = aim else { continue };
+            self.columns[n].push_back([x, z]);
+            if self.written.contains(&aim.hit) || aim.before.is_some_and(|at| self.written.contains(&at)) {
+                continue;
+            }
+            let build = if breaking { Some(aim.breaking()) } else { aim.placing(placed) };
+            let Some(build) = build else { continue };
+            // Each by its own kind's box, as the server asks.
+            let others = told.iter().map(|(_, other)| (kinds.of(other.kind).expect("a kind"), &other.state));
+            let actors = std::iter::once((&habitus, &actor)).chain(others);
+            let voxel = |at| self.model.voxel(at);
+            let Ok(plan) = plan_faceted(&habitus, &table, build, &actor, &self.model, voxel, actors) else { continue };
+            let changed = self.model.apply(&table, &plan);
+            self.written.extend(plan.iter().map(|edit| edit.at));
+            let way = usize::from(!breaking);
+            self.tally.targets.push(aim.hit);
+            self.tally.voxels += changed;
+            self.tally.made[way] += 1;
+            self.tally.several[way] += u64::from(changed > 1);
+            self.breaking[n] = !breaking;
+            return Some(build);
+        }
+        None
+    }
+
+    /// Reports what the builds changed, and holds the burst to being one on natural ground: at least half of them
+    /// change more than one voxel, no voxel is aimed at twice, and the server changed about as many voxels as the
+    /// model says, `builds` and `voxels` being what it counted.
+    fn check(&self, name: &str, (builds, voxels): (u64, u64), checks: &mut Checks) {
+        let Tally { targets, voxels: modelled, several, made } = &self.tally;
+        let (several_all, made_all) = (several.iter().sum::<u64>(), made.iter().sum::<u64>());
+        let twice = targets.len() - targets.iter().collect::<HashSet<_>>().len();
+        #[allow(clippy::cast_precision_loss)] // a few hundred
+        let over_builds = voxels as f64 / builds.max(1) as f64;
+        report(&format!("{name}.voxels_per_build"), over_builds, "voxels");
+        report(&format!("{name}.changed_voxels"), voxels, "voxels");
+        report(&format!("{name}.modelled_voxels"), *modelled, "voxels");
+        for (way, i) in [("breaks", 0), ("placings", 1)] {
+            report(&format!("{name}.{way}"), made[i], "builds");
+            report(&format!("{name}.{way}_changing_several"), several[i], "builds");
+        }
+        report(&format!("{name}.targets_twice"), u64::try_from(twice).expect("a count"), "targets");
+        checks.check(name, several_all * 2 >= made_all, || {
+            format!("{several_all} of {made_all} builds changed more than one voxel, under half")
+        });
+        checks.check(name, twice == 0, || format!("{twice} voxels were aimed at twice"));
+        checks.check(name, voxels.abs_diff(*modelled) * 20 <= voxels, || {
+            format!("the server changed {voxels} voxels and the model of its builds {modelled}: they do not agree")
+        });
+    }
+}
+
+/// How an edit burst's players choose what they build.
+enum Builders {
+    Plots(Vec<Plot>),
+    Natural(Box<Natural>),
+}
+
+/// The ticks natural ground's builders build before its burst's window.
+const NATURAL_WARM_TICKS: u64 = 10;
+
+/// Reports what the players' views of the world counted over a burst since `before`, and returns the fewest changes
+/// of a column's height one of them applied.
+fn report_world_since(name: &str, players: &mut [ScriptedClient], before: &[MorkWorldStats]) -> u64 {
+    let (mut told, mut refetched, mut chunks_refetched, mut pool_full) = (u64::MAX, 0, 0, 0);
+    for (player, before) in players.iter_mut().zip(before) {
+        let world = player.view().world;
+        told = told.min(world.column_edits_applied - before.column_edits_applied);
+        refetched += world.column_refetches - before.column_refetches;
+        chunks_refetched += world.refetches - before.refetches;
+        pool_full += world.edit_pool_full - before.edit_pool_full;
+    }
+    report(&format!("{name}.column_edits.applied.fewest"), told, "edits");
+    report(&format!("{name}.column_refetches"), refetched, "columns");
+    report(&format!("{name}.chunk_refetches"), chunks_refetched, "chunks");
+    report(&format!("{name}.edit_pool_full"), pool_full, "edits");
+    told
+}
+
+impl Builders {
+    fn new(
+        edits: &EditBurst<'_>,
+        players: &mut [ScriptedClient],
+        desk: &[VoxelPos],
+        (seed, ticks): (u64, u64),
+        checks: &mut Checks,
+    ) -> Self {
+        let name = edits.name;
+        if edits.natural {
+            let natural = Natural::new(players, seed);
+            let (fewest, due) = (natural.fewest_columns(), usize::try_from(ticks).expect("a short burst"));
+            checks.check(name, fewest * 2 >= due, || format!("a builder has {fewest} columns for {due} builds"));
+            return Self::Natural(Box::new(natural));
+        }
+        let plots = plots(players, desk);
+        let fewest = plots.iter().map(|plot| plot.targets.len()).min().unwrap_or(0);
+        checks.check(name, fewest >= PLOT_FEWEST_VOXELS, || format!("a builder has {fewest} voxels to build on"));
+        Self::Plots(plots)
+    }
+
+    fn build(&mut self, n: usize, client: &mut ScriptedClient, placed: MorkBlockId) -> Option<Build> {
+        match self {
+            Self::Plots(plots) => plots[n].build(client, placed),
+            Self::Natural(natural) => natural.build(n, client, placed),
+        }
+    }
+
+    /// Has natural ground's builders building before its burst's window opens. The window is short, and the builds
+    /// sent last in it are answered after it: so as many of those sent before it are answered in it.
+    fn warm(&mut self, server: &Server, players: &mut [ScriptedClient], placed: MorkBlockId) {
+        if matches!(self, Self::Natural(_)) {
+            for_ticks(server, NATURAL_WARM_TICKS, players, |n, player| {
+                player.build_once_a_tick(|player, _| self.build(n, player, placed));
+            });
+        }
+    }
+
+    /// What is left to refill: none of natural ground, whose builds are held to their model from `whole`, before the
+    /// first of them, to the last one's application.
+    fn holes(
+        self,
+        name: &str,
+        (server, players): (&Server, &mut [ScriptedClient]),
+        whole: &ServerStats,
+        checks: &mut Checks,
+    ) -> Holes {
+        match self {
+            Self::Plots(plots) => Holes(plots),
+            Self::Natural(natural) => {
+                for_ticks(server, NATURAL_WARM_TICKS, players, |_, _| ());
+                natural.check(name, builds_between(whole, &server.stats()), checks);
+                Holes(Vec::new())
+            }
+        }
+    }
 }
 
 /// The voxels an edit burst's builders broke and placed on, for `Crowd::refill` once the burst's figures are taken.
@@ -829,7 +1102,7 @@ pub fn report_join_rates(name: &str, joiners: &[Traffic]) {
 }
 
 /// Raises its flag as it is dropped.
-struct StopOnDrop<'a>(&'a AtomicBool);
+pub struct StopOnDrop<'a>(pub &'a AtomicBool);
 
 impl Drop for StopOnDrop<'_> {
     fn drop(&mut self) {
@@ -846,6 +1119,10 @@ pub struct EditBurst<'a> {
     pub desk: bool,
     /// The horde standing about the players in the burst.
     pub horde: Option<&'a Horde>,
+    /// Whether the players build at a floor laid for them, where every build changes one voxel.
+    pub laid: bool,
+    /// Whether they build on the ground as generated instead, each voxel once (`Natural`).
+    pub natural: bool,
 }
 
 /// What the players heard of the `hunters` beside them over a burst, and what the sender left out of told sets.
@@ -1231,7 +1508,14 @@ impl<'a> Crowd<'a> {
     pub fn level_gathered(&mut self) {
         let [x, _, z] = self.midpoint().voxel();
         let feet = self.players.iter_mut().map(|player| player.player().position.voxel()[1]).min().expect("players");
-        self.lay_floors(&[[x, feet - 1, z]]);
+        self.lay_floors(&[[x, feet - 1, z]], super::level_deep);
+    }
+
+    /// `level_gathered` where earlier phases have dug and built about the crowd.
+    pub fn level_gathered_dug(&mut self) {
+        let [x, _, z] = self.midpoint().voxel();
+        let feet = self.players.iter_mut().map(|player| player.player().position.voxel()[1]).min().expect("players");
+        self.lay_floors(&[[x, feet - 1, z]], super::level_dug);
     }
 
     /// Lays each player, standing apart from the others, a level floor of its own under where it stands.
@@ -1244,13 +1528,13 @@ impl<'a> Crowd<'a> {
                 [x, y - 1, z]
             })
             .collect();
-        self.lay_floors(&under);
+        self.lay_floors(&under, super::level_deep);
     }
 
     /// Lays a floor of rock about each of `centres`, its top at the centre's layer, out to a build's reach and
     /// cleared above, each column that two floors would take going to the nearer centre, and leaves the players
     /// standing on it.
-    fn lay_floors(&mut self, centres: &[[i32; 3]]) {
+    fn lay_floors(&mut self, centres: &[[i32; 3]], lay: LayFloor) {
         let reach = BUILD_REACH_VOXELS;
         let mut nearest: HashMap<(i32, i32), (i32, i32)> = HashMap::new();
         for &[x, floor, z] in centres {
@@ -1263,7 +1547,7 @@ impl<'a> Crowd<'a> {
         }
         self.floors.extend(nearest.into_iter().map(|(column, (_, floor))| (column, floor)));
         for (floor, columns) in self.floor_layers() {
-            super::level_deep(self.server, &columns, floor, FLOOR_DEEP_VOXELS, FLOOR_HEADROOM_VOXELS);
+            lay(self.server, &columns, floor, FLOOR_DEEP_VOXELS, FLOOR_HEADROOM_VOXELS);
         }
         // Long enough for a player whose ground was cleared to have left the layer it stood on.
         for_ticks(self.server, u64::from(TICK_HZ), &mut self.players, |_, player| {
@@ -1640,7 +1924,7 @@ impl<'a> Crowd<'a> {
                     let spawned = spawn_through_the_hold(
                         held_ticks,
                         &mut horde.held_retries,
-                        || server.spawn_mob(super::hunting_kind(), cx + voxel(dx), cz + voxel(dz), heading),
+                        || server.spawn_mob(super::straight_kind(), cx + voxel(dx), cz + voxel(dz), heading),
                         || {
                             for player in &mut self.players {
                                 player.walk_once_a_tick(MoveInput::default());
@@ -1767,7 +2051,7 @@ impl<'a> Crowd<'a> {
         let spawned = spawn_through_the_hold(
             held_ticks,
             &mut horde.held_retries,
-            || server.spawn_mob(super::hunting_kind(), x + voxel(dx), z + voxel(dz), heading),
+            || server.spawn_mob(super::straight_kind(), x + voxel(dx), z + voxel(dz), heading),
             || pace.frame(players),
         );
         match spawned {
@@ -1790,8 +2074,8 @@ impl<'a> Crowd<'a> {
     /// site is whole in its players' interest and out of every other's — is what this hold checks: on the client side,
     /// exact actor `(id, incarnation)` equality on every newer actors tick heard and longest silence within
     /// `world.told.expiry_ticks`; on the server side, exact `INTEREST_ACTORS` in interest for every client tick
-    /// counted (catching absences shorter than the expiry horizon). Also held to: reduced mobs took turns and walked;
-    /// promotions made and held back are reported.
+    /// counted (catching absences shorter than the expiry horizon). Also held to: reduced mobs took turns and walked, and
+    /// a measured run stepped `SITES_SHARE_LEAST` of the mob-ticks in full; promotions made and held back are reported.
     pub fn hold_sites(&mut self, sites: &mut Sites, ticks: u64, name: &str, checks: &mut Checks) {
         let server = self.server;
         let expected: [Vec<(u16, u8)>; 4] = std::array::from_fn(|site| {
@@ -1835,13 +2119,12 @@ impl<'a> Crowd<'a> {
         let held_back = after.mob_promotions_held_back - before.mob_promotions_held_back;
         report(&format!("{name}.mobs.held_back"), held_back, "checks");
         report(&format!("{name}.mobs.falls"), after.mob_falls - before.mob_falls, "mob-ticks");
-        report(&format!("{name}.reduced.turns"), turns, "turns");
-        report(&format!("{name}.reduced.reads"), after.reduced_reads - before.reduced_reads, "voxels");
-        report(&format!("{name}.reduced.walked"), walked_m, "m");
+        report_work(name, &before, &after);
         let longest_wait = after.mob_check_waits.since(&before.mob_check_waits).max().as_micros();
         report(&format!("{name}.reduced.longest_wait"), longest_wait, "ticks");
         report(&format!("{name}.interest.within"), per(in_interest, client_ticks), "actors");
         checks.check(name, turns > 0 && walked_m > 0, || format!("{turns} turns and {walked_m} m of reduced mobs"));
+        check_full_share(name, full_share(&before, &after), SITES_SHARE_LEAST, checks);
         let expected_interest = client_ticks * INTEREST_ACTORS as u64;
         checks.check(name, client_ticks > 0, || "no client was told of any actors".to_owned());
         checks.check(name, in_interest == expected_interest, || {
@@ -1965,9 +2248,10 @@ impl<'a> Crowd<'a> {
         checks.check("hunt", self.players.len() == CROWD && seated_start == CROWD as u64, || {
             format!("expected {CROWD} seated players at start, got {} ({seated_start} seats)", self.players.len())
         });
-        let window = self.hunt_window(super::hunting_kind(), ticks);
+        let window = self.hunt_window(super::straight_kind(), ticks);
         let (before, after) = (&window.before, &window.after);
         report_pursuit("hunt", before, after, after.ticks - before.ticks);
+        check_full_share("hunt", full_share(before, after), FULL_SHARE_LEAST, checks);
         let hunt = after.hunt.since(before.hunt);
         let every = super::server_content().world.look_every_ticks;
         let fewest_lights = hunt.hunt_ticks / every;
@@ -2298,7 +2582,7 @@ impl<'a> Crowd<'a> {
         position: &MorkPosition,
     ) -> bool {
         let table = super::shared().actors().habitus_table();
-        let habitus = table.of(super::hunting_kind()).expect("the hunting kind's habitus");
+        let habitus = table.of(super::straight_kind()).expect("the hunting kind's habitus");
         let longest_run = super::shared().table().blocks.iter().map(|block| block.ramp_length).max().unwrap_or(0);
         let (low, high) = StepBox::of(habitus, TICK_HZ, longest_run).chunks(position);
         let (across, up) = super::server_content().world.sim_reach_chunks();
@@ -2323,7 +2607,7 @@ impl<'a> Crowd<'a> {
         let spawned = spawn_through_the_hold(
             hold_ticks(),
             &mut horde.held_retries,
-            || server.spawn_mob(super::hunting_kind(), column[0], column[1], heading),
+            || server.spawn_mob(super::straight_kind(), column[0], column[1], heading),
             || pace.frame(players),
         );
         match spawned {
@@ -2399,9 +2683,6 @@ impl<'a> Crowd<'a> {
         report(&format!("{name}.mobs.promoted"), after.mob_promotions - before.mob_promotions, "mobs");
         let held_back = after.mob_promotions_held_back - before.mob_promotions_held_back;
         report(&format!("{name}.mobs.held_back"), held_back, "checks");
-        report(&format!("{name}.reduced.turns"), after.reduced_turns - before.reduced_turns, "turns");
-        report(&format!("{name}.reduced.reads"), after.reduced_reads - before.reduced_reads, "voxels");
-        report(&format!("{name}.reduced.walked"), (after.reduced_walked_mm - before.reduced_walked_mm) / 1000, "m");
         let longest_wait = after.mob_check_waits.since(&before.mob_check_waits).max().as_micros();
         report(&format!("{name}.reduced.longest_wait"), longest_wait, "ticks");
         report(&format!("{name}.spawns.held_retries"), horde.held_retries, "ticks");
@@ -2418,6 +2699,9 @@ impl<'a> Crowd<'a> {
         report_pursuit(name, &before, &after, counted);
         let (hunters, players) = (horde.hunters.len() as u64, self.players.len() as u64);
         horde.check_layout(name, (hunting, waiting, unwanted, counted), checks);
+        if matches!(horde.layout, Layout::Concentrated | Layout::Reached | Layout::Stood) {
+            check_full_share(name, full_share(&before, &after), FULL_SHARE_LEAST, checks);
+        }
         checks.check(name, client_ticks > 0, || "no client was told of any actors".to_owned());
         checks.check(name, in_interest >= client_ticks * (hunters + players), || {
             format!("{in_interest} actors within {client_ticks} client ticks' interest, fewer than {hunters} hunters and {players} players each")
@@ -2554,15 +2838,17 @@ impl<'a> Crowd<'a> {
         });
         let (after, over) = (self.server.stats(), took.wall());
         self.report_uplink_since("build", (&before, &after), &inputs, checks);
-        let taken = |stats: &ServerStats| stats.edits_applied + stats.builds_ignored();
+        // Builds against builds: a build on natural ground may change more voxels than one.
+        let taken = |stats: &ServerStats| stats.breaks_applied + stats.placings_applied + stats.builds_ignored();
         let done = wait_for(
             "the server to take every build",
             || self.server.stats(),
             |stats| taken(stats) - taken(&before) == sent,
         );
-        let applied = done.edits_applied - before.edits_applied;
+        let (applied, voxels) = builds_between(&before, &done);
         report("build.sent", sent, "builds");
         report("build.applied", applied, "builds");
+        report("build.player_voxels", voxels, "voxels");
         busiest(&before.connections, &after.connections, over).report("build.busiest");
         Kbit::of(bytes_sent(&before, &after), over).report("build.all_players");
         peak.report("build.peak");
@@ -2593,7 +2879,7 @@ impl<'a> Crowd<'a> {
     /// reports under. Beside a `horde`, what each client holds of its hunters is followed: none leaves the server
     /// in the span, so one a client loses was expired or shed.
     pub fn edit_burst(&mut self, edits: &EditBurst<'_>, ticks: u64, checks: &mut Checks) -> Holes {
-        let &EditBurst { name, burst, desk, horde } = edits;
+        let &EditBurst { name, burst, desk, horde, .. } = edits;
         let expected = horde.map_or_else(Vec::new, Horde::expected);
         let mut hearing: Vec<Hearing> = self.players.iter().map(|_| Hearing::new(u64::from(TICK_HZ / 2))).collect();
         self.restore_hands();
@@ -2602,14 +2888,11 @@ impl<'a> Crowd<'a> {
         let voxels = if desk { self.burst_voxels(burst) } else { Vec::new() };
         let (server, placed, rock) = (self.server, super::placed_block(), super::rock());
         let worlds_before: Vec<MorkWorldStats> = self.players.iter_mut().map(|player| player.view().world).collect();
-        let mut plots = plots(&mut self.players);
-        let plot_fewest = plots.iter().map(|plot| plot.targets.len()).min().unwrap_or(0);
-        checks.check(name, plot_fewest >= PLOT_FEWEST_VOXELS, || {
-            format!("a builder has {plot_fewest} voxels to build on")
-        });
-        let outcomes_before: Vec<(u64, u64)> = self.players.iter_mut().map(outcomes).collect();
+        let mut builders = Builders::new(edits, &mut self.players, &voxels, (server.terrain_seed(), ticks), checks);
+        let whole = server.stats();
         let (stop, mut sent) = (AtomicBool::new(false), vec![0_u64; self.players.len()]);
-        let (before, after, over, peak, inputs) = std::thread::scope(|scope| {
+        let (asked, unasked) = (AtomicU64::new(0), server.stats());
+        let (before, after, over, peak, inputs, outcomes_before) = std::thread::scope(|scope| {
             // Stops the desk however this ends, a failed spawn among them, or the scope would wait
             // for it for ever.
             let _stop = StopOnDrop(&stop);
@@ -2617,12 +2900,13 @@ impl<'a> Crowd<'a> {
             // and each has its next in before the one after, however busy the host is with the rest.
             let applied = server.stats().edits_applied;
             for &at in &voxels {
-                let stop = &stop;
+                let (stop, asked) = (&stop, &asked);
                 scope.spawn(move || {
                     // Laid and lifted in turn, so that the world is left as it was.
                     while !stop.load(Ordering::Relaxed) {
                         server.edit(at, rock).expect("the edit is allowed");
                         server.edit(at, AIR).expect("the edit is allowed");
+                        asked.fetch_add(2, Ordering::Relaxed);
                     }
                 });
             }
@@ -2631,25 +2915,26 @@ impl<'a> Crowd<'a> {
             if desk {
                 wait_for("the desk to edit", || server.stats().edits_applied, |&now| now >= at_work);
             }
+            builders.warm(server, &mut self.players, placed);
+            let outcomes_before: Vec<(u64, u64)> = self.players.iter_mut().map(outcomes).collect();
             let (before, took, inputs) = (server.stats(), Stopwatch::start(), self.inputs_sent());
             let peak = for_ticks(server, ticks, &mut self.players, |n, player| {
-                let built = player.build_once_a_tick(|player, _| plots[n].build(player, placed));
+                let built = player.build_once_a_tick(|player, _| builders.build(n, player, placed));
                 sent[n] += u64::from(built);
                 if !expected.is_empty() {
                     hearing[n].sample(player, &expected, server);
                 }
             });
             let (after, over) = (server.stats(), took.wall());
-            (before, after, over, peak, inputs)
+            (before, after, over, peak, inputs, outcomes_before)
         });
         self.report_uplink_since(name, (&before, &after), &inputs, checks);
         busiest(&before.connections, &after.connections, over).report(&format!("{name}.busiest"));
         peak.report(&format!("{name}.peak"));
         let ticked = after.ticks - before.ticks;
-        // The server counts every change as an edit, and a player's build among them by its kind too.
-        let built = |stats: &ServerStats| stats.breaks_applied + stats.placings_applied;
-        let applied = built(&after) - built(&before);
-        let by_desk = (after.edits_applied - before.edits_applied).saturating_sub(applied);
+        // Every caller has its replies, so what the desk asked for is all counted.
+        let desk_asked = (asked.into_inner(), edits_between(&unasked, &server.stats(), EditCause::Desk));
+        let (applied, by_desk) = check_burst_work(edits, (&before, &after), desk_asked, checks);
         let cap = u64::from(super::desk_requests_per_tick());
         #[allow(clippy::cast_precision_loss)] // a few thousand
         let per_tick = |count: u64| count as f64 / ticked.max(1) as f64;
@@ -2685,18 +2970,7 @@ impl<'a> Crowd<'a> {
             }
             report_far_actors(name, &hearing, expected.len(), (&before, &after), checks);
         }
-        let (mut told, mut refetched, mut chunks_refetched, mut pool_full) = (u64::MAX, 0, 0, 0);
-        for (player, before) in self.players.iter_mut().zip(worlds_before) {
-            let world = player.view().world;
-            told = told.min(world.column_edits_applied - before.column_edits_applied);
-            refetched += world.column_refetches - before.column_refetches;
-            chunks_refetched += world.refetches - before.refetches;
-            pool_full += world.edit_pool_full - before.edit_pool_full;
-        }
-        report(&format!("{name}.column_edits.applied.fewest"), told, "edits");
-        report(&format!("{name}.column_refetches"), refetched, "columns");
-        report(&format!("{name}.chunk_refetches"), chunks_refetched, "chunks");
-        report(&format!("{name}.edit_pool_full"), pool_full, "edits");
+        let told = report_world_since(name, &mut self.players, &worlds_before);
         // The chunks sent over the span, which in a crowd that stands are those fetched again.
         report(&format!("{name}.chunks_served"), after.chunks_served - before.chunks_served, "chunks");
         report(&format!("{name}.chunk_bytes_served"), after.chunk_bytes_served - before.chunk_bytes_served, "bytes");
@@ -2713,7 +2987,7 @@ impl<'a> Crowd<'a> {
         checks.check(name, !desk || told >= cap * ticked / 2, || {
             format!("a player applied {told} changes of height over {ticked} ticks of {cap} edits")
         });
-        Holes(plots)
+        builders.holes(name, (server, &mut self.players), &whole, checks)
     }
 
     /// Has the desk fill every hole, so that the next burst finds ground as whole as the last one did: a look into a
@@ -2949,93 +3223,46 @@ pub(crate) fn report_tail(name: &str, ticks: &[&TickStages]) {
     report(&format!("{name}.tail.spin"), mean_us(&tail, &|tick| tick.spin), "us");
 }
 
+/// Reports under `name` where the CPU of the ticks of `phase` went (`report_tail`), from `log`, which was kept
+/// since before the horde was raised.
+pub fn report_stages(name: &str, log: &StageLog, phase: RangeInclusive<u64>, counted: u64, checks: &mut Checks) {
+    let ticks: Vec<&TickStages> = log.ticks().iter().filter(|tick| phase.contains(&tick.tick)).collect();
+    // These are the ticks the phase's own figures are of, or the two say nothing of one another. Two apart at
+    // most: a reading may fall while a tick is being counted, and have it in the range and not yet in the count,
+    // or the other way about, once at each end of the phase.
+    checks.check(name, (ticks.len() as u64).abs_diff(counted) <= 2, || {
+        format!("the stages of {} ticks were kept, of {counted} counted", ticks.len())
+    });
+    if ticks.is_empty() {
+        return;
+    }
+    report_tail(name, &ticks);
+}
+
+/// Reports an unjudged phase's tick CPU (`stage_cpu.{median,99th,max}`) and stage tail (`report_tail`), as
+/// `p256.control` does: emits no `.ticks` or `.tick.cpu.*` figure and checks nothing, so nothing of it can fail
+/// the scenario.
+pub fn report_unjudged_times(name: &str, log: &StageLog, phase: RangeInclusive<u64>) {
+    let ticks: Vec<&TickStages> = log.ticks().iter().filter(|tick| phase.contains(&tick.tick)).collect();
+    if ticks.is_empty() {
+        return;
+    }
+    let mut cpu: Vec<u128> = ticks.iter().map(|tick| tick.busy_cpu.as_micros()).collect();
+    cpu.sort_unstable();
+    let share = |hundredths: usize| {
+        let at = (cpu.len() * hundredths).div_ceil(100).saturating_sub(1);
+        u64::try_from(cpu.get(at).copied().unwrap_or(0)).expect("a tick's microseconds")
+    };
+    for (figure, hundredths) in [("median", 50), ("99th", 99), ("max", 100)] {
+        report(&format!("{name}.stage_cpu.{figure}"), share(hundredths), "us");
+    }
+    report_tail(name, &ticks);
+}
+
 impl Horde {
     /// The (id, incarnation) of each hunter, as a client is told of it.
     fn expected(&self) -> Vec<(u16, u8)> {
         self.hunters.iter().map(|hunter| (hunter.id, hunter.incarnation())).collect()
-    }
-
-    /// Reports under `name` where the CPU of the ticks of `phase` went (`report_tail`) and, where the hunters
-    /// navigate, how they got their routes (`report_routes`), from `log`, which was kept since before the horde was
-    /// raised.
-    pub fn report_stages(
-        &self,
-        name: &str,
-        log: &StageLog,
-        phase: RangeInclusive<u64>,
-        counted: u64,
-        checks: &mut Checks,
-    ) {
-        let ticks: Vec<&TickStages> = log.ticks().iter().filter(|tick| phase.contains(&tick.tick)).collect();
-        // These are the ticks the phase's own figures are of, or the two say nothing of one another. Two apart at
-        // most: a reading may fall while a tick is being counted, and have it in the range and not yet in the count,
-        // or the other way about, once at each end of the phase.
-        checks.check(name, (ticks.len() as u64).abs_diff(counted) <= 2, || {
-            format!("the stages of {} ticks were kept, of {counted} counted", ticks.len())
-        });
-        if ticks.is_empty() {
-            return;
-        }
-        report_tail(name, &ticks);
-        if super::hunts_by_routes() {
-            self.report_routes(name, log, &ticks);
-        }
-    }
-
-    /// Reports an unjudged phase's tick CPU (`stage_cpu.{median,99th,max}`) and stage tail (`report_tail`), as
-    /// `p256.control` does: emits no `.ticks` or `.tick.cpu.*` figure and checks nothing, so nothing of it can fail
-    /// the scenario.
-    pub fn report_unjudged_times(&self, name: &str, log: &StageLog, phase: RangeInclusive<u64>) {
-        let ticks: Vec<&TickStages> = log.ticks().iter().filter(|tick| phase.contains(&tick.tick)).collect();
-        if ticks.is_empty() {
-            return;
-        }
-        let mut cpu: Vec<u128> = ticks.iter().map(|tick| tick.busy_cpu.as_micros()).collect();
-        cpu.sort_unstable();
-        let share = |hundredths: usize| {
-            let at = (cpu.len() * hundredths).div_ceil(100).saturating_sub(1);
-            u64::try_from(cpu.get(at).copied().unwrap_or(0)).expect("a tick's microseconds")
-        };
-        for (figure, hundredths) in [("median", 50), ("99th", 99), ("max", 100)] {
-            report(&format!("{name}.stage_cpu.{figure}"), share(hundredths), "us");
-        }
-        report_tail(name, &ticks);
-        if super::hunts_by_routes() {
-            self.report_routes(name, log, &ticks);
-        }
-    }
-
-    /// The ages of the routes held on `ticks`, and how long each hunter waited for its first: in ticks from the
-    /// first it wanted one, raising included, to the first it was given a field's slot (`Pursuit::routed_at`), which
-    /// is no proof that it had a heading.
-    fn report_routes(&self, name: &str, log: &StageLog, ticks: &[&TickStages]) {
-        let (routed, ages) = ticks
-            .iter()
-            .fold((0, 0), |(routed, ages), tick| (routed + u64::from(tick.routes.routed), ages + tick.routes.age_sum));
-        report(&format!("{name}.nav.route_age.mean"), per(ages, routed), "ticks");
-        let oldest = ticks.iter().map(|tick| tick.routes.age_max).max().unwrap_or(0);
-        report(&format!("{name}.nav.route_age.max"), oldest, "ticks");
-        // In the order the hunters were spawned: the ticks each waited, `-` where it was never given a route, and `x`
-        // where it never wanted one, which says nothing of routing.
-        let pursuits: Vec<Option<&Pursuit>> = self.hunters.iter().map(|&hunter| log.pursuit(hunter)).collect();
-        let waited = |pursuit: &Pursuit| pursuit.routed_at.map(|at| at - pursuit.wanted_at);
-        let mut had: Vec<u64> = pursuits.iter().copied().flatten().filter_map(waited).collect();
-        had.sort_unstable();
-        let pursued = pursuits.iter().flatten().count();
-        report(&format!("{name}.nav.first_route.without"), (pursued - had.len()) as u64, "hunters");
-        report(&format!("{name}.nav.first_route.never_wanted"), (pursuits.len() - pursued) as u64, "hunters");
-        if let Some(&longest) = had.last() {
-            report(&format!("{name}.nav.first_route.median"), had[had.len() / 2], "ticks");
-            report(&format!("{name}.nav.first_route.max"), longest, "ticks");
-        }
-        let each: Vec<String> = pursuits
-            .iter()
-            .map(|pursuit| match pursuit {
-                None => "x".to_owned(),
-                Some(pursuit) => waited(pursuit).map_or_else(|| "-".to_owned(), |ticks| ticks.to_string()),
-            })
-            .collect();
-        println!("{name}.nav.first_route.ticks by hunter: {}", each.join(" "));
     }
 
     /// What the layout owes, of the hold's `(hunting, waiting, unwanted, counted)` mob-ticks and ticks.
@@ -3401,16 +3628,12 @@ fn spread_cells(count: usize, margin: f32) -> Vec<Cell> {
 /// within `wander_radius`, lies within every client's vertical interest (`±(vertical_m - (margin - wander_radius))`):
 /// a hunter walks off a ledge or climbs a slope as far as the ground goes, read as worldgen's topmost solid voxel.
 pub fn ground_stays_within_at(
-    shared: &mork_core::content::SharedContent,
-    seed: u64,
+    ground: &Ground,
     centre: &MorkPosition,
     column: [i32; 2],
     bounds: (u32, f32, f32),
 ) -> bool {
-    let (table, worldgen) = (shared.table(), shared.worldgen());
-    ground_stays_within_with(centre, column, bounds, |x, z| {
-        mork_core::world::worldgen::column_top(&worldgen, seed, x, z, |block| table.solid(block))
-    })
+    ground_stays_within_with(centre, column, bounds, |x, z| ground.top(x, z))
 }
 
 /// Like `ground_stays_within_at`, reading each column's topmost solid voxel through `column_top` (so offline seed
@@ -3439,7 +3662,12 @@ pub fn ground_stays_within_with(
 
 fn ground_stays_within(horde: &Horde, seed: u64, column: [i32; 2]) -> bool {
     let vertical_m = super::server_content().world.interest.vertical_m;
-    ground_stays_within_at(super::shared(), seed, &horde.centre, column, (vertical_m, horde.margin, wander_radius_m()))
+    ground_stays_within_at(
+        &super::ground::here(seed),
+        &horde.centre,
+        column,
+        (vertical_m, horde.margin, wander_radius_m()),
+    )
 }
 
 /// Standing-ground heights (`column_top + 1`) across a close group's `HORDE_FAR_M` disk around `column`.
@@ -3470,18 +3698,16 @@ impl CloseRing {
     }
 }
 
-/// Reads worldgen's `column_top` across every column inside the `HORDE_FAR_M` disk around `[cx, cz]`.
+/// Reads the ground's top across every column inside the `HORDE_FAR_M` disk around `[cx, cz]`.
 #[allow(clippy::cast_possible_truncation)] // metres to voxels
-pub fn close_ring_at(shared: &mork_core::content::SharedContent, seed: u64, [cx, cz]: [i32; 2]) -> CloseRing {
-    let (table, worldgen) = (shared.table(), shared.worldgen());
-    let solid = |block| table.solid(block);
+pub fn close_ring_at(ground: &Ground, [cx, cz]: [i32; 2]) -> CloseRing {
     let ring_vox = (HORDE_FAR_M / VOXEL_METRES).ceil() as i32;
-    let centre_y = mork_core::world::worldgen::column_top(&worldgen, seed, cx, cz, solid) + 1;
+    let centre_y = ground.top(cx, cz) + 1;
     let (mut lowest_y, mut highest_y) = (centre_y, centre_y);
     for dx in -ring_vox..=ring_vox {
         for dz in -ring_vox..=ring_vox {
             if dx * dx + dz * dz <= ring_vox * ring_vox {
-                let y = mork_core::world::worldgen::column_top(&worldgen, seed, cx + dx, cz + dz, solid) + 1;
+                let y = ground.top(cx + dx, cz + dz) + 1;
                 lowest_y = lowest_y.min(y);
                 highest_y = highest_y.max(y);
             }
@@ -3495,13 +3721,7 @@ pub fn close_ring_at(shared: &mork_core::content::SharedContent, seed: u64, [cx,
 /// (`highest_y - lowest_y`), breaking ties by worst height offset from the centre and then horizontal distance to
 /// `site_centre`. Deterministic function of `seed` and `site_centre`.
 #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss)] // small voxel radii
-pub fn level_close_centre(
-    shared: &mork_core::content::SharedContent,
-    seed: u64,
-    site_centre: &MorkPosition,
-) -> MorkPosition {
-    let (table, worldgen) = (shared.table(), shared.worldgen());
-    let solid = |block| table.solid(block);
+pub fn level_close_centre(ground: &Ground, site_centre: &MorkPosition) -> MorkPosition {
     let [cx, _, cz] = site_centre.voxel();
     let reach_vox = (CLOSE_SEARCH_M / VOXEL_METRES).floor() as i32;
     let ring_vox = (HORDE_FAR_M / VOXEL_METRES).ceil() as i32;
@@ -3512,7 +3732,7 @@ pub fn level_close_centre(
         for iz in 0..side {
             let x = cx - pad + ix as i32;
             let z = cz - pad + iz as i32;
-            heights[ix * side + iz] = mork_core::world::worldgen::column_top(&worldgen, seed, x, z, solid) + 1;
+            heights[ix * side + iz] = ground.top(x, z) + 1;
         }
     }
     let at = |dx: i32, dz: i32| heights[(dx + pad) as usize * side + (dz + pad) as usize];
@@ -3545,12 +3765,8 @@ pub fn level_close_centre(
 }
 
 /// Picks the level close-group centre within `±CLOSE_SEARCH_M` of each L512 site centre.
-pub fn level_close_centres(
-    shared: &mork_core::content::SharedContent,
-    seed: u64,
-    centres: [MorkPosition; 4],
-) -> [MorkPosition; 4] {
-    centres.map(|centre| level_close_centre(shared, seed, &centre))
+pub fn level_close_centres(ground: &Ground, centres: [MorkPosition; 4]) -> [MorkPosition; 4] {
+    centres.map(|centre| level_close_centre(ground, &centre))
 }
 
 /// `total` of each of `over`, as a mean; none over a span of none.
@@ -3559,9 +3775,85 @@ fn per(total: u64, over: u64) -> f64 {
     total as f64 / over.max(1) as f64
 }
 
+/// How much of the mobs' work a span held, reported under `name`: a crowd that is not stepped makes a cheap tick
+/// that keeps every budget, so the share of its mob-ticks stepped in full stands beside what the reduced tier did for
+/// the rest.
+fn report_work(name: &str, before: &ServerStats, after: &ServerStats) {
+    if let Some(share) = full_share(before, after) {
+        report(&format!("{name}.mobs.full_share"), share, "share");
+    }
+    report(&format!("{name}.reduced.turns"), after.reduced_turns - before.reduced_turns, "turns");
+    report(&format!("{name}.reduced.reads"), after.reduced_reads - before.reduced_reads, "voxels");
+    report(&format!("{name}.reduced.walked"), (after.reduced_walked_mm - before.reduced_walked_mm) / 1000, "m");
+}
+
+/// The share of the mob-ticks between two readings that were stepped in full; none where there was no mob.
+fn full_share(before: &ServerStats, after: &ServerStats) -> Option<f64> {
+    let states = after.mob_states.since(&before.mob_states);
+    (states.mob_ticks() > 0).then(|| per(states.full_steps(), states.mob_ticks()))
+}
+
+/// The least share of its mob-ticks a crowd that stands among its hunters has stepped in full.
+const FULL_SHARE_LEAST: f64 = 0.98;
+
+/// The share `l512` had on the trial's ground, which stepped a sixth fewer mobs in full than the old ground: the fault
+/// its floor is for.
+pub const TRIAL_SITES_SHARE: f64 = 0.147;
+
+/// How far chance moves the share of one run of `l512`, as its standard deviation: players who jump on slopes drift
+/// into other chunks, and counting for longer does not even it out.
+const SITES_SHARE_SWING: f64 = 0.0025;
+
+/// The least share of its mob-ticks one run of `l512` has stepped in full, most of whose mobs are past the sim's reach:
+/// high enough to catch the trial's fault, low enough that chance does not fail a good ground. That a ground gives nine
+/// tenths of the old one's share is judged by the means of four runs of each, which one run is too uncertain for.
+pub const SITES_SHARE_LEAST: f64 = TRIAL_SITES_SHARE + 2.0 * SITES_SHARE_SWING;
+
+/// Holds a measured run to `least` for the `share` of its mob-ticks that were stepped in full.
+pub fn check_full_share(name: &str, share: Option<f64>, least: f64, checks: &mut Checks) {
+    let share = share.unwrap_or(0.0);
+    checks.check_measured(name, share >= least, || {
+        format!("{share:.3} of the mob-ticks were stepped in full, under {least:.3}")
+    });
+}
+
+/// The players' builds that changed the world between two readings, and the voxels they changed, which on natural
+/// ground are not the same count.
+pub fn builds_between(before: &ServerStats, after: &ServerStats) -> (u64, u64) {
+    let built = |stats: &ServerStats| stats.breaks_applied + stats.placings_applied;
+    (built(after) - built(before), edits_between(before, after, EditCause::Player))
+}
+
+/// Holds an edit burst to the work it means: each of the desk's `asked` edits changed its voxel (`changed`), as one
+/// that found it as it wanted it cost the burst nothing, and on a floor laid for them the players' builds changed one
+/// voxel each. Reports and returns the builds and the desk's voxels between the window's two readings.
+fn check_burst_work(
+    edits: &EditBurst<'_>,
+    (before, after): (&ServerStats, &ServerStats),
+    (asked, changed): (u64, u64),
+    checks: &mut Checks,
+) -> (u64, u64) {
+    let (name, (builds, voxels)) = (edits.name, builds_between(before, after));
+    let by_desk = edits_between(before, after, EditCause::Desk);
+    report(&format!("{name}.player_builds"), builds, "builds");
+    report(&format!("{name}.player_voxels"), voxels, "voxels");
+    report(&format!("{name}.desk_voxels"), by_desk, "voxels");
+    checks.check(name, changed == asked, || format!("the desk asked for {asked} edits and {changed} voxels changed"));
+    checks.check(name, !edits.laid || builds.abs_diff(voxels) * 20 <= builds, || {
+        format!("{builds} builds on a laid floor changed {voxels} voxels: the floor was not there")
+    });
+    (builds, by_desk)
+}
+
+/// The voxels the edits of `cause` changed between two readings.
+pub fn edits_between(before: &ServerStats, after: &ServerStats, cause: EditCause) -> u64 {
+    after.edits_by_cause[cause as usize] - before.edits_by_cause[cause as usize]
+}
+
 /// Where the mobs stood over a span of `ticks` and what the pack's push read, reported under `name` beside the
 /// tick's own figures, and what navigation did where the hunters navigate.
 fn report_pursuit(name: &str, before_all: &ServerStats, after_all: &ServerStats, ticks: u64) {
+    report_work(name, before_all, after_all);
     let states = after_all.mob_states.since(&before_all.mob_states);
     for state in MobState::ALL {
         report(&format!("{name}.state.{}", state.name()), per(states.of(state), ticks), "mobs");
@@ -3575,61 +3867,6 @@ fn report_pursuit(name: &str, before_all: &ServerStats, after_all: &ServerStats,
     );
     // Of the pursuer-ticks that read the pack, those the push was left out for, at a passage one lane wide.
     report(&format!("{name}.spacing.spared_per_tick"), per(pushed.spared - unpushed.spared, ticks), "pushes");
-    if super::hunts_by_routes() {
-        report_navigation(name, before_all, after_all, ticks);
-    }
-}
-
-/// What navigation did over a span of `ticks`, reported under `name`: the work units a tick, the fields built,
-/// the routes taken, the routes a full pool released and the ticks a pursuer steered for want of a route.
-fn report_navigation(name: &str, before_all: &ServerStats, after_all: &ServerStats, ticks: u64) {
-    let (before, after) = (&before_all.nav, &after_all.nav);
-    report(&format!("{name}.nav.work_per_tick"), per(after.work_units - before.work_units, ticks), "units");
-    // The graphs' share of those units, which are dearer than a field's, and what the stage cost the sim thread.
-    report(&format!("{name}.nav.graph_units_per_tick"), per(after.graph_units - before.graph_units, ticks), "units");
-    report(
-        &format!("{name}.nav.field_units_per_tick"),
-        per((after.work_units - after.graph_units) - (before.work_units - before.graph_units), ticks),
-        "units",
-    );
-    let cpu = after_all.nav_cpu.since(&before_all.nav_cpu);
-    report(&format!("{name}.nav.cpu_p99"), cpu.percentile(0.99).as_micros(), "us");
-    report(&format!("{name}.nav.cpu_max"), cpu.max().as_micros(), "us");
-    report(
-        &format!("{name}.nav.cpu_mean"),
-        per(u64::try_from(cpu.total().as_micros()).unwrap_or(u64::MAX), cpu.count()),
-        "us",
-    );
-    report(&format!("{name}.nav.fields_built"), after.builds_completed - before.builds_completed, "fields");
-    report(
-        &format!("{name}.nav.builds_without_goal"),
-        after.builds_without_goal - before.builds_without_goal,
-        "builds",
-    );
-    report(
-        &format!("{name}.nav.routes_taken"),
-        after.routes_adopted - before.routes_adopted + after.routes_shared - before.routes_shared,
-        "routes",
-    );
-    report(
-        &format!("{name}.nav.routes_released"),
-        after.routes_released_by_saturation - before.routes_released_by_saturation,
-        "routes",
-    );
-    // Of the steps that asked their route which way, those that got none; a mob that waits for its ground asks
-    // nothing and is counted as waiting instead.
-    report(&format!("{name}.nav.headings_asked"), after.headings_asked - before.headings_asked, "mob-ticks");
-    report(
-        &format!("{name}.nav.steered_without_route"),
-        after.pursuits_without_route - before.pursuits_without_route,
-        "mob-ticks",
-    );
-    report(
-        &format!("{name}.nav.goal_lookups_per_tick"),
-        per(after.goal_lookups - before.goal_lookups, ticks),
-        "lookups",
-    );
-    report(&format!("{name}.nav.oldest_route"), after.oldest_route_ticks, "ticks");
 }
 
 /// The viewer: one client at the client's own view distance.

@@ -360,7 +360,7 @@ Each step is reviewed before the next. **The shaped house is a plan in a playabl
 | What | Work | Read from | Samples | Mark |
 |---|---|---|---|---|
 | Trim in the street | the three runs, trim on and off | GPU time of the terrain pass, and of trim's pages | 4 visits, 1,200 frames each | terrain under its gate; the rest is written down |
-| Slope light | `trial-new-ground-d256-night-lit` and the night street, the exact slant on and off | terrain and crowd passes, p99; groups in the fullest box | the same | 0.1 ms, a *guess*; came to 0.13 and 0.19, accepted |
+| Slope light | `trial-horde-d256-night-lit` and the night street, the exact slant on and off | terrain and crowd passes, p99; groups in the fullest box | the same | 0.1 ms, a *guess*; came to 0.13 and 0.19, accepted |
 | 256 zombies, half on roofs and in lofts | a new bench beside the facet body's | a tick's step part, p99 | 3 runs of 1,000 ticks | 1.3 ms |
 | The same on ground without shapes | the facet body's bench | the same | the same | 3 % over the parent |
 | A player's step; 12 replayed | the loft house, eave to ridge | per call, p99 | 10,000 | 50 µs; 500 µs |

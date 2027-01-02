@@ -77,8 +77,8 @@ use crate::generation::Job;
 use crate::hearing::{Noise, Noises, loudest};
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
 use crate::mobs::{
-    Allowance, FoldBlock, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, Sample, SightMark, Target,
-    Tier, Verdicts, WanderParams, WanderState, WanderStream, Way, looked_at, steer_towards,
+    Allowance, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, Sample, SightMark, Target, Tier,
+    Verdicts, WanderParams, WanderState, WanderStream, Way, looked_at, steer_towards,
 };
 use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
@@ -86,7 +86,7 @@ use crate::residency::Residency;
 use crate::spacing::{Bound, DoorStep, SpacingTable, to_a_door, to_a_door_faceted};
 use crate::squares::{self, Asker};
 use crate::stages::{self, Cracks, Laps, Stage, TickStages, ToldTick};
-use crate::stats::{ActorsTold, EditCause, HerdStats, HerdStayedLive, HuntWord, MobState, MobStates};
+use crate::stats::{ActorsTold, EditCause, HerdStats, HuntWord, MobState, MobStates};
 use crate::told::{Outbox, Sender};
 
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
@@ -1112,41 +1112,7 @@ impl Sim {
         let Some(herds) = self.herds.as_ref() else {
             return HerdStats::default();
         };
-        let mut live = 0_u32;
-        let mut far_from_herd = 0_u32;
-        let mut stayed_live = HerdStayedLive::default();
-        if self.mobs.count() > 0 {
-            let join_radius_m = herds.limits.join_radius_m;
-            let mut cached: Option<(herds::HerdId, MorkPosition)> = None;
-            for (id, mob) in self.mobs.iter() {
-                if let Some(block) = mob.fold_block {
-                    match block {
-                        FoldBlock::NoLine => stayed_live.no_line += 1,
-                        FoldBlock::NoRoom => stayed_live.no_room += 1,
-                    }
-                }
-                if let Some(herd_id) = mob.herd {
-                    live += 1;
-                    let place = match cached {
-                        Some((cached_id, place)) if cached_id == herd_id => place,
-                        _ => {
-                            let place = herds
-                                .get(herd_id)
-                                .expect("live mob references an existing herd line")
-                                .place
-                                .to_position();
-                            cached = Some((herd_id, place));
-                            place
-                        }
-                    };
-                    let (_, actor) = self.actors.occupant(id).expect("mob slot holds an actor");
-                    if !herds::within_join_radius(&actor.state.position, &place, join_radius_m) {
-                        far_from_herd += 1;
-                    }
-                }
-            }
-        }
-        herds.stats(live, far_from_herd, stayed_live)
+        herds.stats(self.mobs.herd_counts())
     }
 
     /// Publishes current herd gauges and unfolding/folding counters to the server's stats.
@@ -1248,6 +1214,7 @@ impl Sim {
                     squares: self.laps.squares,
                     bashes,
                     herds,
+                    herd_parts: self.laps.herd_parts(),
                     full_care_checks,
                     edited_chunks,
                     states,
@@ -1660,6 +1627,7 @@ impl Sim {
             siege_bench::hooks::count(&siege_bench::hooks::CAPPED_STEPS, u64::from(self.facet_cells.reached_cap()));
         }
         self.keep_step(handle, stepped, target.is_some());
+        self.states.count_full_step();
         let target = target?;
         let short = states::short_of(&state.position, &stepped.position, tried, self.step_seconds);
         let stepped = Stepped {
@@ -1701,7 +1669,9 @@ impl Sim {
     ) -> (MoveInput, Option<Target>) {
         let tick_hz = shared.options.content.tick_hz;
         let arrive_m = || shared.options.hunt_table.of(kind).expect("a mob with hunt state hunts").arrive_m;
-        let Mob { hunt, wander, herd, .. } = self.mobs.get_mut(handle).expect("mob exists");
+        let mob = self.mobs.get_mut(handle).expect("mob exists");
+        let mob_herd = mob.herd();
+        let Mob { hunt, wander, .. } = mob;
         // A mob that does not hunt is given no senses to act on, and only wanders or stands.
         let intent = if let Some(hunt) = hunt.as_mut()
             && let Some(sight) = senses.seen
@@ -1776,7 +1746,6 @@ impl Sim {
             routed(&mut self.navigation, &self.residency, kind, handle.id, state).unwrap_or(straight)
         } else if let Some(wander) = wander {
             let herds = self.herds.as_ref();
-            let mob_herd = *herd;
             wander
                 .step_intent(&state.position, state.yaw, tick_hz, || herds.and_then(|herds| herds.anchor_of(mob_herd?)))
         } else {
@@ -2041,6 +2010,10 @@ impl Sim {
             Request::DamageWithin { low, high } => Reply::DamageWithin(
                 self.bashing.as_ref().map_or(0, |bashing| bashing.damage.taken_within(low, high, self.ran)),
             ),
+            #[cfg(feature = "test-hooks")]
+            Request::ColumnTops { at, from, to } => {
+                Reply::ColumnTops(crate::desk::column_tops(&self.store, &shared.options.blocks, at, from, to))
+            }
         });
     }
 
@@ -2238,6 +2211,7 @@ impl Sim {
         });
         let (sight, hunt) = (options.sight_table.spec(kind).copied(), options.hunt_table.of(kind));
         self.mobs.insert(handle, Mob::new(sight, hunt, options.content.tick_hz, wander, herd, self.ran));
+        self.look_from_herd(handle, &state.position);
         Ok(handle)
     }
 
@@ -2261,7 +2235,7 @@ impl Sim {
         if held != handle {
             return Err(DespawnMobError::StaleHandle);
         }
-        let owner = self.mobs.get(handle).and_then(|mob| mob.herd);
+        let owner = self.mobs.get(handle).and_then(Mob::herd);
         self.mobs.remove(handle);
         if let Some(spacing) = self.spacing.as_mut() {
             spacing.forget(handle.id);
@@ -4243,9 +4217,6 @@ mod far_wants;
 mod hearing;
 
 #[cfg(test)]
-mod hunt_floor;
-
-#[cfg(test)]
 mod ladder;
 
 #[cfg(test)]
@@ -6064,8 +6035,8 @@ mod tests {
         assert_eq!(arena.target_of(mob), None, "dropped when another actor took the slot");
     }
 
-    /// The wire tells 32 incarnations apart; a slot's occupant 32 spawns on is the one the wire
-    /// cannot tell from the first, and a hunt target kept past its player still reaches nobody.
+    /// A slot's occupant `INCARNATIONS` spawns on is the one the wire cannot tell from the first, and a hunt
+    /// target kept past its player still reaches nobody.
     #[test]
     fn a_stale_hunt_target_reaches_no_new_occupant_of_its_slot_past_the_wire_s_incarnations() {
         let mut arena = Arena::open();

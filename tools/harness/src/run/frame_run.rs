@@ -585,7 +585,7 @@ const STANDING: Length = Length::Ticks(STANDING_TICKS);
 // The seven headless players of the eight-player frame, taking the seats of content/sets/players.ts's
 // roof, each moving its own way. A walk is 0.3 of the way, the doll's walk gait's pace; one that goes
 // somewhere turns as it goes, so that it goes round within 1.4 m of its seat, short of the next one 2 m
-// off. The builders build at the roof ahead of them at differing beats, placing more often than they
+// off. The builders build at the ground ahead of them at differing beats, placing more often than they
 // break, so that what they stack stays within their reach: at 30 ticks a second the quickest builds
 // about 2.4 times a second and the slowest about 1.9. Quicker beats can keep the near view from being
 // meshed whole, so that the client's connect-to-near-meshed mark, which the judge wants, may never come;
@@ -696,12 +696,11 @@ const BUILD_SEATS: &[&[&str]] = &[
     ],
 ];
 
-// The windowed player builds at the roof ahead of it at a builder's own pitch (-0.1 turns), its
-// striking arm in view. A steeper look would show the feet too, but once a break has dug through the
-// roof the aim goes down the hole past the player's reach and finds nothing more to build at: at -0.2
-// it built once in every visit, at -0.18 in one visit of three, at -0.1 all visit in every run.
+// The windowed player builds at the ground ahead of it at a builder's own pitch (-0.1 turns), its
+// striking arm in view. A steeper look would show the feet too, but where a break has dug down, the aim
+// goes into the hole and may find nothing more to build at.
 const BUILDER: &[&str] = &["--place-every", "21", "--break-every", "30"];
-// The windowed player walks the circle the first seat walks instead of building: it keeps the roof
+// The windowed player walks the circle the first seat walks instead of building: it keeps the stage
 // under it and its eyes where the builder's look down at.
 const WALKER: &[&str] = &["--hold", "forward,turn-left", "--pace", "0.3"];
 // The walk gate wants the walk sent a word a tick, so that a visit has the replays it is judged by: at
@@ -748,11 +747,11 @@ pub const DIG: FrameRun = FrameRun {
 /// The standing frame without the wait on the screen's refresh, `frame-unsynced [ticks | content
 /// set]`: a frame that waits shows only whether its work fits a refresh, and this one shows by how
 /// much it does or does not, which is what a change to the view's cost is judged by. Given a count,
-/// or nothing, it runs the base set for that many ticks; given a content set, a measured one such as
+/// or nothing, it runs the new ground for that many ticks; given a content set, a measured one such as
 /// a view trial's rung (`content/sets/trial-view-<m>.content.ts`), it reads that set's measured
 /// window. The town's street by day and the wood by day and by night are held to the GPU's budget, and no other set to any.
 pub const FRAME_UNSYNCED: FrameRun = FrameRun {
-    set: "base",
+    set: "new-ground",
     length: STANDING,
     sync: Sync::Unsynced,
     arguments: Arguments::TicksOrSet,
@@ -808,23 +807,9 @@ pub const CROWD_D256_NIGHT: FrameRun =
 pub const CROWD_D256_NEAR: FrameRun = FrameRun { set: "trial-crowd-d256-near", gates: RunGates::Framed, ..CROWD_D256 };
 pub const CROWD_D256_NIGHT_NEAR: FrameRun =
     FrameRun { set: "trial-crowd-d256-night-near", gates: RunGates::Framed, ..CROWD_D256_NIGHT };
-/// `CROWD_D256_NIGHT_NEAR` where the bench's player stands on stepped ground among the horde, so that its beam falls on
-/// the horde over steps.
+/// `CROWD_D256_NIGHT_NEAR` where the bench's player stands among the horde, so that its beam falls on it.
 pub const CROWD_D256_NIGHT_NEAR_LIT: FrameRun =
     FrameRun { set: "trial-crowd-d256-night-near-lit", gates: RunGates::Lit, ..CROWD_D256_NIGHT };
-
-/// The horde by night at arm's length, on laid ground (`content/sets/trial-horde-d256-night-lit.content.ts`): 248
-/// zombies the server tells, closing in on the bench's own player, who holds the flashlight, seen from half a metre
-/// ahead of the player's eyes. The run fails unless all 249 are drawn and at least 16 zombies lit in every frame of the
-/// window, with none of those lit left out: the horde packed about the player stands in its own shadow, and the beam
-/// was seen to light 25 at the least. It fails too unless nine in ten had come within 3 m of the player in a tenth of
-/// the window's frames: a horde that never saw its player, or saw them late, leaves a cheaper picture.
-pub const HORDE_D256_NIGHT_LIT: FrameRun = FrameRun {
-    set: "trial-horde-d256-night-lit",
-    client_args: HAND_1,
-    gates: RunGates::DrawnLit { expected: 249, least_beamed: 16 },
-    ..CROWD_D256
-};
 
 /// `CROWD_D128` told by the server (`content/sets/trial.ts`'s `told`): its 126 zombies hunt the two players, a headless
 /// seat and the bench's own, standing where they join, and the client draws what it is told. The run fails unless the
@@ -832,14 +817,16 @@ pub const HORDE_D256_NIGHT_LIT: FrameRun = FrameRun {
 pub const CROWD_D128_TOLD: FrameRun =
     FrameRun { set: "trial-told-d128", seats: &[IDLE], gates: RunGates::Drawn(128), ..CROWD_D128 };
 
-/// A night horde told by the server on the faceted ground (`content/sets/trial-new-ground-d256-night-lit.content.ts`):
-/// 248 zombies and the bench's own player holding the flashlight, facing the horde on a slope, gated on all 249 drawn
-/// and at least 32 zombies beamed in every frame of the window with none beamed left out.
-pub const NEW_GROUND_D256_NIGHT_LIT: FrameRun = FrameRun {
-    set: "trial-new-ground-d256-night-lit",
+/// A horde by night at arm's length (`content/sets/trial-horde-d256-night-lit.content.ts`): 248 zombies the server
+/// tells and the bench's own player holding the flashlight, facing the horde on a slope, gated on all 249 drawn and at
+/// least 32 zombies beamed in every frame of the window with none beamed left out. It fails too unless nine in ten had
+/// come within 3 m of the player in a tenth of the window's frames: a horde that never saw its player, or saw them late,
+/// leaves a cheaper picture.
+pub const HORDE_D256_NIGHT_LIT: FrameRun = FrameRun {
+    set: "trial-horde-d256-night-lit",
     client_args: HAND_1,
     gates: RunGates::DrawnLit { expected: 249, least_beamed: 32 },
-    budget: Some(Budgeted { sets: &["trial-new-ground-d256-night-lit"], most: PICTURE }),
+    budget: Some(Budgeted { sets: &["trial-horde-d256-night-lit"], most: PICTURE }),
     ..CROWD_D256
 };
 
@@ -975,7 +962,7 @@ pub const FRAME_PLAYERS: FrameRun = FrameRun {
     ..BASE
 };
 
-/// The eight players' world seen from the eyes of the one looking down at the roof it builds at, its
+/// The eight players' world seen from the eyes of the one looking down at the ground it builds at, its
 /// own striking arm in view, so that the frame holds the own body's fill.
 pub const FRAME_EYES: FrameRun = FrameRun {
     pictured: Pictured::Actors,
@@ -1037,7 +1024,7 @@ pub const FRAME_BEAM_NIGHT: FrameRun = FrameRun {
 };
 
 // The beam runs are `FRAME_EYES` on the frame-eyes set, in which the windowed client wields the kit's
-// flashlight, its beam over the roof it builds at beside the seven's glowsticks, or the glowstick as
+// flashlight, its beam over the ground it builds at beside the seven's glowsticks, or the glowstick as
 // they do, which rounds interleave to judge what a beam costs the terrain. The `-near` ones have
 // coarse terrain from 32 m out, the base set's from where content/local/view_distance.ts puts it; the `beams` have the seven wield their
 // flashlights too, the most beams a set carries, and `beams-coarse` that over terrain coarse from 8 m
@@ -1518,7 +1505,10 @@ fn run_supervised(entry: runs::Run, def: &FrameRun, visit: &Visit, out: &mut dyn
     let server_id = layout.server_identity(Variant::Linux);
     let identity_files = [client_id.as_path(), server_id.as_path()];
 
+    // The preflight refuses a set that is not there, before the stamp that reads it is begun.
+    let content = layout.content_root().join(&visit.set);
     let stamped = StampedRun {
+        content: &content,
         name,
         root: &root,
         run_dir: &layout.run_dir,
@@ -2019,7 +2009,7 @@ mod tests {
             ("frame-wall", &[]),
             ("frame-struck-wood", &[]),
             ("frame-struck-wood-night", &[]),
-            ("new-ground-d256-night-lit", &[]),
+            ("horde-d256-night-lit", &[]),
         ];
         for (run, words) in budgeted {
             // A run's own gates come after its budget and fail on this log, which has only timings.
@@ -2347,24 +2337,16 @@ mod tests {
             ("crowd-d256-night-near", framed("trial-crowd-d256-night-near", &[""])),
             ("crowd-d256-night-near-lit", lit("trial-crowd-d256-night-near-lit", &[""])),
             (
-                "horde-d256-night-lit",
-                Spelled {
-                    client_args: "--hand 1".into(),
-                    gates: RunGates::DrawnLit { expected: 249, least_beamed: 16 },
-                    ..workload("trial-horde-d256-night-lit", &[])
-                },
-            ),
-            (
                 "crowd-d128-told",
                 Spelled { seats: vec![String::new()], gates: RunGates::Drawn(128), ..workload("trial-told-d128", &[]) },
             ),
             (
-                "new-ground-d256-night-lit",
+                "horde-d256-night-lit",
                 Spelled {
                     client_args: "--hand 1".into(),
                     gates: RunGates::DrawnLit { expected: 249, least_beamed: 32 },
-                    budget: Some((&["trial-new-ground-d256-night-lit"], PICTURE_US, Window::Small)),
-                    ..workload("trial-new-ground-d256-night-lit", &[])
+                    budget: Some((&["trial-horde-d256-night-lit"], PICTURE_US, Window::Small)),
+                    ..workload("trial-horde-d256-night-lit", &[])
                 },
             ),
             (
@@ -2401,7 +2383,7 @@ mod tests {
                         PICTURE_US,
                         Window::Small,
                     )),
-                    ..Spelled::standing("base")
+                    ..Spelled::standing("new-ground")
                 },
             ),
             (
@@ -2592,8 +2574,8 @@ mod tests {
             length: Length::Window,
             extra_client_args: extra.iter().map(|&arg| arg.to_owned()).collect(),
         };
-        assert_eq!(resolved("frame-unsynced", &[]).unwrap(), visit_of("base", 600));
-        assert_eq!(resolved("frame-unsynced", &["300"]).unwrap(), visit_of("base", 300));
+        assert_eq!(resolved("frame-unsynced", &[]).unwrap(), visit_of("new-ground", 600));
+        assert_eq!(resolved("frame-unsynced", &["300"]).unwrap(), visit_of("new-ground", 300));
         assert_eq!(resolved("frame-unsynced", &["trial-view-64"]).unwrap(), window_of("trial-view-64", &[]));
         assert_eq!(resolved("crowd", &[]).unwrap(), window_of("trial-actors", &[]));
         assert_eq!(resolved("crowd", &["30"]).unwrap(), window_of("trial-actors", &["--actors", "30"]));

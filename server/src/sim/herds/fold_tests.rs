@@ -3,11 +3,12 @@
 //! Each test sets the content parameters it depends on and bounds every simulation loop so a
 //! broken rule fails immediately rather than hanging.
 
+use std::collections::BTreeMap;
 use std::task::Poll;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::SharedContent;
-use mork_core::movement::{SKIN, duration_ticks};
+use mork_core::movement::{ActorState, SKIN, duration_ticks};
 use mork_core::net::MorkLinkStats;
 use mork_core::net::trust::Fingerprint;
 use mork_core::world::VoxelPos;
@@ -15,6 +16,7 @@ use mork_core::world::block::AIR;
 use mork_core::world::coords::VOXEL_METRES;
 use mork_test_support::{Scratch, thread_allocations};
 
+use super::fold::within_join_radius;
 use super::unfold::{PlayerPositions, UnfoldTick};
 use super::unfold_tests::{
     FLAT_FLOOR_Y, FLAT_STAND_Y, build_options, edit_voxel, fill_flat_column_box, flat_herding_shared, flat_pos,
@@ -25,6 +27,7 @@ use super::{HerdId, HerdPos, HerdStream, SearchProgress};
 use crate::actors::ActorHandle;
 use crate::block::Block;
 use crate::gate::Outcome;
+use crate::mobs::{FoldBlock, HerdCounts};
 use crate::stages::Stage;
 use crate::stats::{HerdFolds, HerdStayedLive};
 use crate::storage::Cut;
@@ -480,7 +483,7 @@ fn check_full_table_near_herd_blocks(shared: &SharedContent, options: &crate::Se
     let near_id2 = full_near.sim.herds.as_ref().expect("herds").rows[1].id;
     full_near.sim.herds.as_mut().expect("herds").rows[1].folded = 1;
     let h2_live = spawn_unherded_at(&mut full_near, hunter, flat_pos(240.0, 0.0));
-    full_near.sim.mobs.get_mut(h2_live).expect("mob").herd = Some(near_id2);
+    full_near.sim.mobs.set_herd(h2_live, near_id2);
     let h1_mobs = herd_mobs(&full_near, near_id1);
     move_actor(&mut full_near, h1_mobs[0], flat_pos(-20.0, 0.0)); // right on herd 2's place
     move_actor(&mut full_near, h1_mobs[1], flat_pos(240.0, 0.0));
@@ -570,6 +573,106 @@ fn full_table_with_only_far_herd_or_full_near_herds_stays_live_and_counts() {
     assert_eq!(herd_stats(&far_block).stayed_live, HerdStayedLive::default());
 
     check_full_table_near_herd_blocks(shared, &options);
+}
+
+/// Places drawn on the flat slab, wide enough that a player at one end leaves mobs at the other past folding reach.
+fn drawn_metres(draws: &mut HerdStream) -> (i32, i32) {
+    let mut along = |half: u32| {
+        let metres = i64::try_from(draws.below(2 * u64::from(half) + 1)).expect("fits") - i64::from(half);
+        i32::try_from(metres).expect("fits")
+    };
+    (along(240), along(40))
+}
+
+/// Does one drawn act between two ticks: moves the player, a mob or a herd's place, or spawns or despawns a mob.
+fn drawn_act(block: &mut Block, kind: u8, player: ActorHandle, draws: &mut HerdStream) {
+    let (x, z) = drawn_metres(draws);
+    #[allow(clippy::cast_precision_loss, reason = "hundreds of metres fit exact f32")]
+    let place = flat_pos(x as f32, z as f32);
+    let mobs: Vec<u16> = block.sim.mobs.iter().map(|(id, _)| id).collect();
+    let mob = (!mobs.is_empty()).then(|| {
+        let id = mobs[usize::try_from(draws.below(mobs.len() as u64)).expect("fits")];
+        block.sim.actors.occupant(id).expect("mob slot holds an actor").0
+    });
+    let rows = &mut block.sim.herds.as_mut().expect("herds").rows;
+    let row = (!rows.is_empty()).then(|| usize::try_from(draws.below(rows.len() as u64)).expect("fits"));
+    match (draws.below(6), mob, row) {
+        (0, _, _) => move_actor(block, player, place),
+        (1, Some(mob), _) => move_actor(block, mob, place),
+        (2, _, Some(row)) => rows[row].place = HerdPos::from_metres(x, z),
+        (3, Some(mob), _) => block.sim.despawn_mob(mob).expect("a live mob despawns"),
+        (4, _, _) if mobs.len() < 12 => {
+            spawn_unherded_at(block, kind, place);
+        }
+        // A member out of its herd, as a coming out has it, but anywhere.
+        (5, _, Some(row)) if mobs.len() < 12 && rows[row].folded > 0 => {
+            rows[row].folded -= 1;
+            let herd = rows[row].id;
+            let state = ActorState { position: place, ..block.sim.actors.get(player).expect("player").state };
+            block.sim.register_mob(&block.shared, kind, Some(herd), |_, _, _, _| Ok(state)).expect("mob slot");
+        }
+        _ => {}
+    }
+}
+
+/// The herd gauges are counted as mobs change and never by a walk over them, so every way a mob's part in them can
+/// change is drawn here, and the counts held against the walk after each step of it.
+#[test]
+fn counted_gauges_are_what_a_walk_over_every_mob_finds() {
+    let shared = flat_herding_shared();
+    let hunter = hunter_kind(shared);
+    let options = build_options(shared, |content| {
+        content.tick_hz = 10;
+        let herds = content.world.herds.as_mut().expect("herds");
+        herds.max_herds = 3;
+        herds.max_per_herd = 3;
+        herds.max_members = 6;
+        herds.join_radius_m = 48;
+        herds.fold_after_s = 2;
+    });
+    let join_radius_m = options.content.world.herds.expect("herds").join_radius_m;
+    let mut block = new_block(shared, &options, &[place_seed(hunter, 2, -120, 0), place_seed(hunter, 2, 120, 0)]);
+    let player = spawn_player_at(&mut block, flat_pos(0.0, 0.0));
+    let mut draws = HerdStream::for_herd(11, block.sim.herds.as_ref().expect("herds").rows[0].id, 0);
+    // Whether each mob was far from its herd's place when it was last looked at.
+    let mut far: BTreeMap<(u16, u32), bool> = BTreeMap::new();
+    let (mut most, mut folds_back) = (HerdCounts::default(), 0_u32);
+    for tick in 1..=20_000_u64 {
+        let phase = block.sim.herds.as_ref().expect("herds").look_phase;
+        let out = step_herds_at(&mut block, tick);
+        folds_back += out.folded;
+        for acted in [false, true] {
+            if acted {
+                if draws.below(3) > 0 {
+                    continue;
+                }
+                drawn_act(&mut block, hunter, player, &mut draws);
+            }
+            let mut walked = HerdCounts::default();
+            for (id, mob) in block.sim.mobs.iter() {
+                walked.stayed_live.no_line += u32::from(mob.fold_block() == Some(FoldBlock::NoLine));
+                walked.stayed_live.no_room += u32::from(mob.fold_block() == Some(FoldBlock::NoRoom));
+                let Some(herd) = mob.herd() else { continue };
+                walked.live += 1;
+                let (handle, actor) = block.sim.actors.occupant(id).expect("mob slot holds an actor");
+                let looked_at = !acted && u32::from(id) % options.content.tick_hz == phase;
+                let mob = (handle.id, handle.generation);
+                if looked_at || !far.contains_key(&mob) {
+                    let place = block.sim.herds.as_ref().expect("herds").get(herd).expect("its herd").place;
+                    let is_far = !within_join_radius(&actor.state.position, &place.to_position(), join_radius_m);
+                    far.insert(mob, is_far);
+                }
+                walked.far += u32::from(far[&mob]);
+            }
+            assert_eq!(block.sim.mobs.herd_counts(), walked, "at tick {tick}, after the act between ticks: {acted}");
+            most.live = most.live.max(walked.live);
+            most.far = most.far.max(walked.far);
+            most.stayed_live.no_line = most.stayed_live.no_line.max(walked.stayed_live.no_line);
+            most.stayed_live.no_room = most.stayed_live.no_room.max(walked.stayed_live.no_room);
+        }
+    }
+    let seen = [most.live, most.far, most.stayed_live.no_line, most.stayed_live.no_room, folds_back];
+    assert!(seen.iter().all(|&count| count > 0), "the run must draw each gauge: {seen:?}");
 }
 
 #[test]
@@ -802,7 +905,7 @@ fn check_no_circle_boundary(shared: &SharedContent, options: &crate::ServerOptio
     let edge_herd = edge.sim.herds.as_ref().expect("herds").rows[0].id;
     spawn_player_at(&mut edge, flat_pos(0.0, 0.0));
     let boundary_owned = spawn_unherded_at(&mut edge, hunter, flat_pos(224.0_f32.next_up(), 0.0));
-    edge.sim.mobs.get_mut(boundary_owned).expect("owned").herd = Some(edge_herd);
+    edge.sim.mobs.set_herd(boundary_owned, edge_herd);
     let boundary_free = spawn_unherded_at(&mut edge, hunter, flat_pos(224.0_f32.next_up(), 0.0));
     let edge_players = PlayerPositions::gather(&edge.sim.actors, player_kind);
     for tick in 1..=15_u64 {
@@ -864,9 +967,9 @@ fn no_circle_every_fold_target_stays_outside_unfold_reach() {
         spawn_unherded_at(&mut block, hunter, flat_pos(x, 60.0));
     }
     let owned_near_edge = spawn_unherded_at(&mut block, hunter, flat_pos(224.01, 0.0));
-    block.sim.mobs.get_mut(owned_near_edge).expect("mob").herd = Some(id_at_160);
+    block.sim.mobs.set_herd(owned_near_edge, id_at_160);
     let owned_far_herd = spawn_unherded_at(&mut block, hunter, flat_pos(230.0, 10.0));
-    block.sim.mobs.get_mut(owned_far_herd).expect("mob").herd = Some(id_at_230);
+    block.sim.mobs.set_herd(owned_far_herd, id_at_230);
 
     let mut total_folded = 0_u32;
     for tick in 1..=30_u64 {

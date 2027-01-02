@@ -15,9 +15,11 @@ use mork_core::actors::table::{FirstPerson, MorkFirstPersonEye};
 use mork_core::build::BuildKind;
 use mork_core::content::SharedContent;
 use mork_core::movement::{Collider, MAX_PITCH, MorkMovementMode, SKIN, pitch_radians};
+use mork_core::protocol::INCARNATIONS;
 use mork_core::protocol::{ActorsHeader, Departure, Part, ToldFlags, actors_in, encode_actors};
 use mork_core::world::coords::VOXEL_METRES;
 
+mod carried;
 mod cost;
 mod falls;
 mod feet;
@@ -1229,15 +1231,15 @@ fn the_covered_loss_and_delay_trace_keeps_the_actors_it_covers_and_lets_the_ghos
 }
 
 #[test]
-fn thirty_two_replacements_the_client_never_heard_are_one_new_actor_with_the_first_ones_incarnation() {
+fn replacements_the_client_never_heard_are_one_new_actor_though_the_incarnation_came_round() {
     with_trace(|rigs, table, trace, kind| {
         let own = at(OWN, 0, kind, 0.0);
-        // The thirty-second occupant, its incarnation round to the first's (five bits), after thirty-two holds of
-        // more than the horizon each.
+        // The occupant as many spawns on as the wire tells apart, its incarnation round to the first's, after that
+        // many holds of more than the horizon each.
         let occupant = at(5, 7, kind, 1.0);
         trace.pump(rigs, table, own, &[(1, &[occupant], &[])]);
         let first = entry(&trace.remotes, 5).handle;
-        let tick = 1 + 32 * 49;
+        let tick = 1 + u64::from(INCARNATIONS) * 49;
         trace.own_ticks(rigs, table, own, 2..tick);
         trace.pump(rigs, table, own, &[(tick, &[occupant], &[])]);
         let last = entry(&trace.remotes, 5).handle;
@@ -2500,7 +2502,12 @@ fn run_slope_walk_case(
         let handle = entry(&remotes, 1).handle;
         let carried = table.position_of(handle).expect("carried");
         let baseline = free_table.position_of(entry(&straight, 1).handle).expect("straight");
-        assert_eq!(carried, baseline, "{} frame {frame}: carried body position must stay un-mutated", case.label);
+        // The slope takes nothing off its way across, and its body is carried up and down the slope itself: the
+        // correction of its drawn height has nothing of the slope's to add.
+        let [off_x, _, off_z] = baseline.to(&carried);
+        assert!(off_x.hypot(off_z) < 1e-4, "{} frame {frame}: {off_x}, {off_z} m off its way across", case.label);
+        let off_y = height(carried) - drawn_ground_height(&ground, walk_habitus, carried);
+        assert!(off_y.abs() < 1e-3, "{} frame {frame}: its body is carried {off_y} m off the slope", case.label);
 
         let rendered = rendered_position(table, handle);
         let [rel_x, _, rel_z] = MorkPosition { chunk: CAMERA.chunk, offset: [0.0; 3] }.to(&rendered);
@@ -2520,9 +2527,9 @@ fn run_slope_walk_case(
 
 /// Disproval bound (brief): a walking zombie's rendered middle stays within 5 cm (`0.05 m`) of the
 /// laid-out analytical 30-degree slope plane at every 60 Hz frame at 3 m/s with 2 words/s (every
-/// 15 ticks at 30 Hz), straight uphill, straight downhill, and at a 45-degree slant, while
-/// horizontal carry stays bit-for-bit untouched, the carried body position stays un-lowered, and
-/// zero heap allocations happen per frame.
+/// 15 ticks at 30 Hz), straight uphill, straight downhill, and at a 45-degree slant, while its body
+/// is carried across as on the flat and up and down with the slope, un-lowered, and zero heap
+/// allocations happen per frame.
 #[test]
 fn walking_zombie_feet_stay_within_5cm_of_30_degree_slope_at_3_mps_and_2_words_per_s() {
     const LIMIT_M: f32 = 0.05;
@@ -2985,40 +2992,45 @@ fn faceted_walker_drawn_height_never_leaps_past_12cm_across_obstacles_and_cold_c
     });
 }
 
+/// Ground drawn otherwise than it is held, as it is until the mesh of an edit is there.
+struct SplitFacetGround {
+    auth: FacetGround,
+    drawn: FacetGround,
+}
+
+impl Solids for SplitFacetGround {
+    fn solid(&self, v: [i32; 3]) -> bool {
+        self.auth.solid(v)
+    }
+}
+
+impl Ladders for SplitFacetGround {
+    fn ladder(&self, v: [i32; 3]) -> Option<Facing> {
+        self.auth.ladder(v)
+    }
+}
+
+impl facets::Ground for SplitFacetGround {
+    fn chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
+        facets::Ground::chunk(&self.auth, at)
+    }
+}
+
+impl RemoteTerrain for SplitFacetGround {
+    fn walk_limit(&self) -> Option<facets::Limit> {
+        Some(facets::Limit::FIFTY_DEGREES)
+    }
+
+    fn drawn_chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
+        facets::Ground::chunk(&self.drawn, at)
+    }
+}
+
 /// Only grounded walker placement reads drawn ground (`RemoteTerrain::drawn_chunk`); airborne falls
 /// read authoritative `facets::Ground` (`ReplicaTerrain`), keeping falls unchanged by predicted
 /// shown overlays.
 #[test]
 fn falling_remote_reads_auth_ground_while_grounded_walker_reads_drawn_ground() {
-    struct SplitFacetGround {
-        auth: FacetGround,
-        drawn: FacetGround,
-    }
-    impl Solids for SplitFacetGround {
-        fn solid(&self, v: [i32; 3]) -> bool {
-            self.auth.solid(v)
-        }
-    }
-    impl Ladders for SplitFacetGround {
-        fn ladder(&self, v: [i32; 3]) -> Option<Facing> {
-            self.auth.ladder(v)
-        }
-    }
-    impl facets::Ground for SplitFacetGround {
-        fn chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
-            facets::Ground::chunk(&self.auth, at)
-        }
-    }
-    impl RemoteTerrain for SplitFacetGround {
-        fn walk_limit(&self) -> Option<facets::Limit> {
-            Some(facets::Limit::FIFTY_DEGREES)
-        }
-
-        fn drawn_chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
-            facets::Ground::chunk(&self.drawn, at)
-        }
-    }
-
     let shared = crate::tests_support::base_shared();
     let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("zombie");
     let dt = 1.0 / 60.0;
@@ -3168,7 +3180,7 @@ fn walking_zombie_on_faceted_ground_follows_dug_floor_and_stays_below_tunnel_roo
 /// Walking remotes on faceted ground never climb onto a 2 m wall or a cold chunk boundary, and
 /// leave airborne and climbing actors bit-for-bit untouched.
 #[test]
-fn walking_zombie_on_faceted_ground_ignores_walls_cold_chunks_and_airborne() {
+fn walking_zombie_on_faceted_ground_is_not_lifted_by_walls_or_cold_chunks_nor_one_off_its_feet() {
     use mork_core::movement::facets::Mark;
 
     let shared = crate::tests_support::base_shared();
@@ -3180,8 +3192,8 @@ fn walking_zombie_on_faceted_ground_ignores_walls_cold_chunks_and_airborne() {
         let mut remotes = eased_with(SHIPPED_EASING, SHIPPED_TICK_HZ);
         remotes.set_walk(Some(facets::Limit::FIFTY_DEGREES));
 
-        // 1. Solid 2 m wall directly ahead (x = 5.0..5.5 m, y = 2.0..4.0 m): straight carry pushing
-        //    into the wall must NOT lift the zombie onto the top of the wall.
+        // 1. Solid 2 m wall directly ahead (x = 5.0..5.5 m, y = 2.0..4.0 m): the zombie stops before
+        //    it and is NOT lifted onto its top.
         let mut walled = FacetGround::around_camera(|_, _| 4.0);
         let wcg = walled.chunks.get_mut(&base_chunk).expect("base chunk");
         for vy in 4..8 {

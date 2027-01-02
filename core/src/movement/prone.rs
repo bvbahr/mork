@@ -17,7 +17,8 @@ impl Changes {
     /// `None` for a kind that cannot lie down by choice.
     fn of(habitus: &MorkHabitus, tick_hz: u32) -> Option<Self> {
         let prone = habitus.prone()?;
-        // Content holds both to 127 ticks at the server's rate (`MorkHabitus::validate_against_tick`).
+        // Content holds both to `MAX_CHANGE_TICKS` at the server's rate (`MorkHabitus::validate_against_tick`): a
+        // change may last 128 ticks, with 127 the most left after its first, which counts one off.
         let ticks = |seconds| u32::try_from(duration_ticks(seconds, tick_hz)).unwrap_or(u32::MAX);
         Some(Self { down: ticks(prone.down_s), up: ticks(prone.up_s) })
     }

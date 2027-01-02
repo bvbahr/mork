@@ -1,8 +1,8 @@
 //! Which movement modes the server admits for a player: walking always, a developer tool's
 //! mode when the server grants its tools to the player (`devtools.grant`) and the player's kind has
-//! that movement, and never climbing, which the step enters by movement. A mode not admitted is denied as the sim comes to it (D-WBK5FRXWG7ZVCJJW): the
-//! player moves on as it did and stays, and the denial is counted. The welcome tells the player
-//! what this judges, so that a client offers only what it may ask for.
+//! that movement, and never climbing or a stance of lying down, which the step enters by movement. A mode not
+//! admitted is denied as the sim comes to it (D-WBK5FRXWG7ZVCJJW): the player moves on as it did and stays, and the
+//! denial is counted. The welcome tells the player what this judges, so that a client offers only what it may ask for.
 
 use mork_core::content::{DevtoolsGrant, MorkHabitus};
 use mork_core::movement::{MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode};

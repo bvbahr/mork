@@ -40,6 +40,10 @@ const PARTS: [&str; 19] = [
     "render-path",
 ];
 
+/// The part a stamp holds only where a run has a world: what its set's ground is (`ground`). A stamp
+/// without it verifies, as the suite's and a build's have no set.
+const GROUND: &str = "ground";
+
 /// A failure of the stamp's, said as the stamp says it.
 pub fn die(said: impl Display) -> Exit {
     Exit::fail(format!("stamp: {said}"))
@@ -66,7 +70,7 @@ fn value<'a>(text: &'a str, part: &str) -> Option<&'a str> {
 
 /// Every part the stamp's text holds, in the stamp's order, each with its value.
 pub fn parts(text: &str) -> Vec<(&'static str, &str)> {
-    PARTS.iter().filter_map(|part| Some((*part, value(text, part)?))).collect()
+    PARTS.iter().chain([&GROUND]).filter_map(|part| Some((*part, value(text, part)?))).collect()
 }
 
 /// The first line that names the part, whole.
@@ -255,6 +259,20 @@ pub fn begin(root: &Path, file: &Path, profile: &str, pid: u32, identity_files: 
     Ok(fs::write(file, text)?)
 }
 
+/// Adds `ground facets` or `ground blocks` to a begun stamp, as the compiled set in `content` says in
+/// its worldgen.json: figures of one ground say nothing of the other's, and a set's name does not say
+/// which it has.
+pub fn ground(file: &Path, content: &Path) -> Done {
+    let path = content.join("worldgen.json");
+    let worldgen = fs::read_to_string(&path).map_err(|error| die(format!("{}: {error}", path.display())))?;
+    let worldgen: serde_json::Value =
+        serde_json::from_str(&worldgen).map_err(|error| die(format!("{}: {error}", path.display())))?;
+    let ground = if worldgen["faceted"].as_bool() == Some(true) { "facets" } else { "blocks" };
+    let mut text = read(file)?;
+    let _ = writeln!(text, "{GROUND} {ground}");
+    Ok(fs::write(file, text)?)
+}
+
 /// What drew the run's frames, as its end says.
 pub enum Drew<'a> {
     /// The headless clients open no graphics context.
@@ -361,6 +379,22 @@ pub mod tests {
             kept.push('\n');
         }
         kept
+    }
+
+    #[test]
+    fn a_stamp_names_the_ground_of_its_compiled_set() {
+        let work = work("stamp-ground");
+        for (worldgen, said) in [(r#"{"faceted":true}"#, "facets"), (r#"{"map":{}}"#, "blocks")] {
+            fs::write(work.join("worldgen.json"), worldgen).unwrap();
+            let file = work.join("world.stamp");
+            fs::write(&file, good()).unwrap();
+            ground(&file, &work).unwrap();
+            let text = read(&file).unwrap();
+            assert!(parts(&text).contains(&("ground", said)), "{text}");
+            assert!(verify(&file).is_ok());
+        }
+        fs::remove_file(work.join("worldgen.json")).unwrap();
+        assert!(ground(&work.join("world.stamp"), &work).is_err(), "a set that is not there names no ground");
     }
 
     fn verifies(folder: &Path, name: &str, text: &str) -> bool {

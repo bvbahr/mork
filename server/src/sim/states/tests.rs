@@ -93,6 +93,22 @@ fn stays(arena: &mut Arena, wanted: MobState, ticks: u32) {
     }
 }
 
+/// What the load scenario's share of mobs stepped in full is made of: of two mobs, the one by the player takes a full
+/// step on every tick, and the one far from everybody, which stands on its ground, takes none.
+#[test]
+fn only_a_mob_the_full_tier_steps_counts_a_full_step() {
+    let (mut arena, _, _) = course(1.2, 0.0, false);
+    let far = arena.add_mob(HUNTER, 200.0, 0.0);
+    let stood = arena.standing_past_the_floor_at(200.0, 0.0);
+    arena.sim.actors.get_mut(far).expect("mob").state = stood;
+    let before = arena.stats().mob_states;
+    for _ in 0..10 {
+        arena.step_tick();
+    }
+    let span = arena.stats().mob_states.since(&before);
+    assert_eq!((span.full_steps(), span.mob_ticks()), (10, 20));
+}
+
 #[test]
 fn a_mob_that_holds_no_target_is_counted_apart() {
     // Past the hunter's range of sight.

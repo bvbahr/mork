@@ -82,7 +82,7 @@ pub enum Part {
     CrowdToldNear,
     CrowdToldNightNearLit,
     /// A told horde that has come to arm's length on the new ground, by night in the player's flashlight
-    /// (`new-ground-d256-night-lit` in `run/frame_run.rs`), gated on how much of it is drawn and lit.
+    /// (`horde-d256-night-lit` in `run/frame_run.rs`), gated on how much of it is drawn and lit.
     HordeArmsLengthLit,
 }
 
@@ -114,7 +114,7 @@ impl Part {
             Self::CrowdNightNearLit => "crowd-d256-night-near-lit",
             Self::CrowdToldNear => "crowd-d256-told-near",
             Self::CrowdToldNightNearLit => "crowd-d256-told-night-near-lit",
-            Self::HordeArmsLengthLit => "new-ground-d256-night-lit",
+            Self::HordeArmsLengthLit => "horde-d256-night-lit",
         }
     }
 
@@ -557,7 +557,7 @@ mod tests {
             ]
         );
         // The horde at arm's length is gated on what is drawn and lit, not on a framing.
-        for name in framed.into_iter().chain(["new-ground-d256-night-lit"]) {
+        for name in framed.into_iter().chain(["horde-d256-night-lit"]) {
             let part = Part::parse(name).unwrap_or_else(|_| panic!("{name} is no part of the scenarios"));
             for kpi in ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory"] {
                 assert!(plan.scenario(part).iter().any(|judged| judged == kpi), "{name} is not judged by {kpi}");
@@ -692,7 +692,7 @@ mod tests {
         let drawn = r#""frame-players": ["gpu.p99"], "frame-eyes": ["gpu.p99"], "ui-screen": ["gpu.p99"],
             "crowd-d256-near": ["gpu.p99"], "crowd-d256-night-near": ["gpu.p99"],
             "crowd-d256-night-near-lit": ["gpu.p99"], "crowd-d256-told-near": ["gpu.p99"],
-            "crowd-d256-told-night-near-lit": ["gpu.p99"], "new-ground-d256-night-lit": ["gpu.p99"]"#;
+            "crowd-d256-told-night-near-lit": ["gpu.p99"], "horde-d256-night-lit": ["gpu.p99"]"#;
         let parts = |world: &str| format!(r#"{{"world": {world}, "frame-unsynced": ["gpu.p99", "join"], {drawn}}}"#);
         let plan = scenarios(tick, &parts(r#"["world.tick", "join"]"#)).unwrap();
         assert_eq!(plan.scenario(Part::World), ["world.tick", "join"]);

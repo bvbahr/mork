@@ -8,6 +8,7 @@ import base from './base.content.ts';
 import { hordeServer } from './horde.ts';
 
 export default change(base, {
-  'server.json': hordeServer(48),
+  // The demo's own ground, where the base set's terrain has room for the horde.
+  'server.json': hordeServer(48, { x: -200, z: 168 }),
   'time.json': { day: { start_hour: 9 } },
 });

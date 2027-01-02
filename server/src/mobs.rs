@@ -17,6 +17,7 @@ use mork_core::world::{ChunkPos, VoxelPos};
 use crate::actors::ActorHandle;
 use crate::sim::herds::HerdId;
 use crate::spacing::DoorStep;
+use crate::stats::HerdStayedLive;
 
 /// Share of a kind's first-tick unblocked step that counts as closing progress on a wander leg;
 /// scales with pace, acceleration and tick rate so high tick rates and slow paces do not
@@ -511,6 +512,49 @@ pub(crate) enum FoldBlock {
     NoRoom,
 }
 
+/// What of a mob the herd gauges count; none of it is saved but the herd.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct HerdPart {
+    herd: Option<HerdId>,
+    /// Whether it stood past `join_radius_m` from its herd's place when it was last looked at.
+    far: bool,
+    /// Why it stayed live on its last eligible folding look, if any.
+    fold_block: Option<FoldBlock>,
+}
+
+/// The herd gauges that live mobs make, which change only as a mob's part in them does, so that telling them walks
+/// no mob.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HerdCounts {
+    pub(crate) live: u32,
+    pub(crate) far: u32,
+    pub(crate) stayed_live: HerdStayedLive,
+}
+
+impl HerdCounts {
+    /// Each count with whether `part` is in it.
+    fn of(&mut self, part: HerdPart) -> [(&mut u32, bool); 4] {
+        [
+            (&mut self.live, part.herd.is_some()),
+            (&mut self.far, part.far),
+            (&mut self.stayed_live.no_line, part.fold_block == Some(FoldBlock::NoLine)),
+            (&mut self.stayed_live.no_room, part.fold_block == Some(FoldBlock::NoRoom)),
+        ]
+    }
+
+    fn add(&mut self, part: HerdPart) {
+        for (count, counted) in self.of(part) {
+            *count += u32::from(counted);
+        }
+    }
+
+    fn take(&mut self, part: HerdPart) {
+        for (count, counted) in self.of(part) {
+            *count -= u32::from(counted);
+        }
+    }
+}
+
 /// What a mob carries beyond its `Actor` entry, a part for each mechanism its kind has: its resolved sight
 /// parameters, its hunt brain state and its idle wander state; and, whatever its kind has, how long it has stood
 /// unstepped and which tier has it.
@@ -519,12 +563,11 @@ pub(crate) struct Mob {
     pub(crate) sight: Option<KindSight>,
     pub(crate) hunt: Option<HuntState>,
     pub(crate) wander: Option<WanderState>,
-    pub(crate) herd: Option<HerdId>,
+    /// Its part in the herd gauges, which `Mobs` alone changes, as it counts them.
+    part: HerdPart,
     /// Consecutive once-a-second looks that found this mob strictly past folding reach, capped at
     /// `fold_after_s` and never saved.
     pub(crate) away_looks: u32,
-    /// Why this mob stayed live on its last eligible folding look, if any; never saved.
-    pub(crate) fold_block: Option<FoldBlock>,
     pub(crate) idle: MobIdle,
     pub(crate) tier: Tier,
     /// Whether what its step reads was all wanted and held on the last tick.
@@ -552,13 +595,23 @@ impl Mob {
             sight,
             hunt,
             wander,
-            herd,
+            part: HerdPart { herd, ..HerdPart::default() },
             away_looks: 0,
-            fold_block: None,
             idle: MobIdle::default(),
             tier,
             ready: false,
         }
+    }
+
+    /// The herd it belongs to, if any.
+    pub(crate) fn herd(&self) -> Option<HerdId> {
+        self.part.herd
+    }
+
+    /// Why it stayed live on its last eligible folding look, if any.
+    #[cfg(test)]
+    pub(crate) fn fold_block(&self) -> Option<FoldBlock> {
+        self.part.fold_block
     }
 
     /// Whom it hunts; `None` also for a mob that does not hunt.
@@ -723,6 +776,7 @@ pub(crate) struct Mobs {
     /// Each slot's door-stepping memory, which a mob new to the slot begins without.
     doors: Box<[DoorStep]>,
     count: usize,
+    herd_counts: HerdCounts,
     room: usize,
 }
 
@@ -731,7 +785,8 @@ impl Mobs {
         let ways = vec![Way::NONE; actors].into_boxed_slice();
         let samples = vec![Sample::NONE; actors].into_boxed_slice();
         let doors = vec![DoorStep::NONE; actors].into_boxed_slice();
-        Self { slots: vec![None; actors].into_boxed_slice(), ways, samples, doors, count: 0, room }
+        let slots = vec![None; actors].into_boxed_slice();
+        Self { slots, ways, samples, doors, count: 0, herd_counts: HerdCounts::default(), room }
     }
 
     pub(crate) const fn bytes(actors: usize) -> usize {
@@ -761,6 +816,7 @@ impl Mobs {
         let slot = &mut self.slots[usize::from(actor.id)];
         assert!(self.count < self.room, "mob room exceeded");
         assert!(slot.is_none(), "actor slot {} already holds a mob", actor.id);
+        self.herd_counts.add(mob.part);
         *slot = Some((actor.generation, mob));
         self.ways[usize::from(actor.id)] = Way::NONE;
         self.samples[usize::from(actor.id)] = Sample::NONE;
@@ -773,13 +829,42 @@ impl Mobs {
         let Some(slot) = self.slots.get_mut(usize::from(actor.id)) else {
             return false;
         };
-        if slot.as_ref().is_some_and(|(generation, _)| *generation == actor.generation) {
-            *slot = None;
-            self.count -= 1;
-            true
-        } else {
-            false
-        }
+        let Some((_, mob)) = slot.take_if(|(generation, _)| *generation == actor.generation) else {
+            return false;
+        };
+        self.herd_counts.take(mob.part);
+        self.count -= 1;
+        true
+    }
+
+    /// The herd gauges of the live mobs.
+    pub(crate) fn herd_counts(&self) -> HerdCounts {
+        self.herd_counts
+    }
+
+    /// Keeps whether the mob `actor` is the brain of stood far from its herd on the look just made.
+    pub(crate) fn set_far(&mut self, actor: ActorHandle, far: bool) {
+        self.change_part(actor, |part| part.far = far);
+    }
+
+    /// Keeps why the mob `actor` is the brain of could not fold on the look just made, if it was to.
+    pub(crate) fn set_fold_block(&mut self, actor: ActorHandle, fold_block: Option<FoldBlock>) {
+        self.change_part(actor, |part| part.fold_block = fold_block);
+    }
+
+    /// Gives a mob that was spawned without one to `herd`.
+    #[cfg(test)]
+    pub(crate) fn set_herd(&mut self, actor: ActorHandle, herd: HerdId) {
+        self.change_part(actor, |part| part.herd = Some(herd));
+    }
+
+    /// The one way a mob's part in the herd gauges changes, which keeps the counts with it.
+    fn change_part(&mut self, actor: ActorHandle, change: impl FnOnce(&mut HerdPart)) {
+        let mut part = self.get(actor).expect("live mob").part;
+        self.herd_counts.take(part);
+        change(&mut part);
+        self.herd_counts.add(part);
+        self.get_mut(actor).expect("live mob").part = part;
     }
 
     /// Whether the slot `id` holds a mob, whichever actor it is the brain of.
@@ -789,20 +874,20 @@ impl Mobs {
 
     /// The herd the live mob in slot `id` belongs to, if any.
     pub(crate) fn herd_of(&self, id: u16) -> Option<HerdId> {
-        self.slots.get(usize::from(id))?.as_ref()?.1.herd
+        self.slots.get(usize::from(id))?.as_ref()?.1.herd()
     }
 
     /// How many live mobs currently belong to `herd`.
     pub(crate) fn live_in_herd(&self, herd: HerdId) -> u32 {
         let count =
-            self.slots.iter().filter(|slot| slot.as_ref().is_some_and(|(_, mob)| mob.herd == Some(herd))).count();
+            self.slots.iter().filter(|slot| slot.as_ref().is_some_and(|(_, mob)| mob.herd() == Some(herd))).count();
         u32::try_from(count).expect("live mobs fit u32")
     }
 
     /// How many live mobs currently belong to any herd.
     #[cfg(test)]
     pub(crate) fn live_herded(&self) -> u32 {
-        let count = self.slots.iter().filter(|slot| slot.as_ref().is_some_and(|(_, mob)| mob.herd.is_some())).count();
+        let count = self.slots.iter().filter(|slot| slot.as_ref().is_some_and(|(_, mob)| mob.herd().is_some())).count();
         u32::try_from(count).expect("live mobs fit u32")
     }
 

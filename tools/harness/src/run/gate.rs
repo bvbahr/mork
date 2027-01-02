@@ -63,6 +63,8 @@ pub struct StampedRun<'a> {
     pub profile: &'a str,
     pub identity_files: &'a [&'a Path],
     pub client_log: &'a Path,
+    /// The compiled set whose ground the run's world is on, which the stamp names.
+    pub content: &'a Path,
 }
 
 fn truncate_log(path: &Path) -> Done {
@@ -85,13 +87,17 @@ pub fn run_stamped<T>(
     let profile = run.profile;
     let identity_files = run.identity_files;
     let client_log = run.client_log;
+    let content = run.content;
     run_steps(
         Steps {
             run_dir: run.run_dir,
             preflight: Box::new(preflight),
             wait: Box::new(move |out| wait::run_wait(name, None, out)),
             truncate: Box::new(move || truncate_log(client_log)),
-            begin: Box::new(move || stamp::begin(root, stamp_path, profile, pid, identity_files)),
+            begin: Box::new(move || {
+                stamp::begin(root, stamp_path, profile, pid, identity_files)?;
+                stamp::ground(stamp_path, content)
+            }),
             reap: Box::new(|| process::reap_descendants(process::DEFAULT_GRACE)),
             end: Box::new(move |shot| {
                 verdict::stamp_end(stamp_path, pid, shot.status, Some((client_log, &shot.render_path)))

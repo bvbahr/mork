@@ -8,7 +8,7 @@
 //! each stage's boundary. The clocks read here are for the figures alone: nothing the sim does depends on them
 //! (D-276Z5EFVMZJ73CIW).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::world::VoxelPos;
@@ -138,6 +138,78 @@ pub struct HerdCounts {
     pub refused: HerdRefusals,
 }
 
+/// The parts of a tick's herd pass, in the order they run; a try's run once a try.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HerdPart {
+    /// The herds' way.
+    Travel,
+    /// Where the players are.
+    Players,
+    /// The looks at live herds, and the folding.
+    Folds,
+    /// Which herds have somebody to come out.
+    Active,
+    /// The live bodies, gathered for the tick's first try.
+    Bodies,
+    /// The checks of a spot that ask nothing of the ground, with the try's start and the end of the one before.
+    Checks,
+    /// How high the ground lies under a spot.
+    Ground,
+    /// Readying the chunks and plant columns that letting a body down reads.
+    Ready,
+    /// Letting the body down.
+    LetDown,
+    /// The waits counted and the figures put out, with the last try's end.
+    Close,
+}
+
+impl HerdPart {
+    pub const COUNT: usize = 10;
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::Travel,
+        Self::Players,
+        Self::Folds,
+        Self::Active,
+        Self::Bodies,
+        Self::Checks,
+        Self::Ground,
+        Self::Ready,
+        Self::LetDown,
+        Self::Close,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Travel => "travel",
+            Self::Players => "players",
+            Self::Folds => "folds",
+            Self::Active => "active",
+            Self::Bodies => "bodies",
+            Self::Checks => "checks",
+            Self::Ground => "ground",
+            Self::Ready => "ready",
+            Self::LetDown => "let_down",
+            Self::Close => "close",
+        }
+    }
+}
+
+/// What a tick's herd pass spent on each of its parts, by `HerdPart`. By the clock on the wall: a tick tries a score
+/// of spots, and to ask the thread's own clock at each part's end would cost as much as some of the parts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HerdParts {
+    pub took: [Duration; HerdPart::COUNT],
+    /// The longest of a part's runs.
+    pub longest: [Duration; HerdPart::COUNT],
+    pub runs: [u32; HerdPart::COUNT],
+    /// What each part of a faceted try paid, in units of `herds::cost`; the builds are paid in readying.
+    pub paid: [u32; HerdPart::COUNT],
+    /// The columns of ground cells that the spots asked for their height lie on, one to four a spot.
+    pub cells: u32,
+    /// The sweeps that letting bodies down made.
+    pub sweeps: u32,
+}
+
 /// A mob placed by the herd pass on a recorded tick, kept so tests can check exclusion radii
 /// against the exact tick and position of placement.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -198,6 +270,7 @@ pub struct TickStages {
     pub squares: SquareTick,
     pub bashes: BashCounts,
     pub herds: HerdCounts,
+    pub herd_parts: HerdParts,
     /// Mobs of the reduced tier checked for promotion to full care on this tick.
     pub full_care_checks: u32,
     /// The edited chunks the world's store held at the tick's end.
@@ -428,6 +501,9 @@ pub(crate) struct Laps {
     edits: EditCounts,
     bashes: BashCounts,
     herds: HerdCounts,
+    herd_parts: HerdParts,
+    /// Where the running part of the herd pass began.
+    herd_part_at: Option<Instant>,
     full_care_checks: u32,
     told: u32,
     herd_placements: [(ActorHandle, MorkPosition); MAX_HERD_PLACEMENTS_IN_TICK],
@@ -450,6 +526,8 @@ impl Default for Laps {
             edits: EditCounts::default(),
             bashes: BashCounts::default(),
             herds: HerdCounts::default(),
+            herd_parts: HerdParts::default(),
+            herd_part_at: None,
             full_care_checks: 0,
             told: 0,
             herd_placements: [(ActorHandle::NONE, MorkPosition::default()); MAX_HERD_PLACEMENTS_IN_TICK],
@@ -477,6 +555,7 @@ impl Laps {
             self.edits = EditCounts::default();
             self.bashes = BashCounts::default();
             self.herds = HerdCounts::default();
+            self.herd_parts = HerdParts::default();
             self.full_care_checks = 0;
             self.told = 0;
             self.herd_placements_len = 0;
@@ -506,6 +585,10 @@ impl Laps {
 
     pub(crate) fn herds(&self) -> HerdCounts {
         self.herds
+    }
+
+    pub(crate) fn herd_parts(&self) -> HerdParts {
+        self.herd_parts
     }
 
     pub(crate) fn full_care_checks(&self) -> u32 {
@@ -545,6 +628,41 @@ impl Laps {
     pub(crate) fn note_herds(&mut self, herds: HerdCounts) {
         if self.recording.is_some() {
             self.herds = herds;
+        }
+    }
+
+    /// Starts the clock of the herd pass's parts.
+    pub(crate) fn start_herd_parts(&mut self) {
+        self.herd_part_at = self.recording.map(|_| wall_now());
+    }
+
+    /// Charges what the herd pass ran since the last part's end to `part`.
+    pub(crate) fn end_herd_part(&mut self, part: HerdPart) {
+        let Some(before) = self.herd_part_at else { return };
+        let now = wall_now();
+        let took = now - before;
+        let (parts, part) = (&mut self.herd_parts, part as usize);
+        parts.took[part] += took;
+        parts.longest[part] = parts.longest[part].max(took);
+        parts.runs[part] += 1;
+        self.herd_part_at = Some(now);
+    }
+
+    pub(crate) fn note_herd_paid(&mut self, part: HerdPart, units: u32) {
+        if self.recording.is_some() {
+            self.herd_parts.paid[part as usize] += units;
+        }
+    }
+
+    pub(crate) fn note_herd_cells(&mut self, cells: u32) {
+        if self.recording.is_some() {
+            self.herd_parts.cells += cells;
+        }
+    }
+
+    pub(crate) fn note_herd_sweeps(&mut self, sweeps: u32) {
+        if self.recording.is_some() {
+            self.herd_parts.sweeps += sweeps;
         }
     }
 
@@ -601,6 +719,11 @@ fn cpu_now() -> Option<Duration> {
     mork_core::thread_cpu::used()
 }
 
+#[allow(clippy::disallowed_methods, reason = "read for the figures alone: nothing the sim does depends on it")]
+fn wall_now() -> Instant {
+    Instant::now()
+}
+
 /// The steps of the spin beside a tick: tens of microseconds, long enough to time and short enough to leave the
 /// period alone.
 const SPIN_STEPS: u32 = 10_000;
@@ -635,6 +758,7 @@ mod tests {
             squares: SquareTick::default(),
             bashes: BashCounts::default(),
             herds: HerdCounts::default(),
+            herd_parts: HerdParts::default(),
             full_care_checks: 0,
             edited_chunks: 0,
             states: MobStates::default(),

@@ -1,6 +1,8 @@
 //! The try the faceted pass holds over ticks: what a tick may spend, where a try stops, and how a
 //! held one ends.
 
+use std::collections::BTreeSet;
+
 use mork_core::actors::position::MorkPosition;
 use mork_core::movement::ActorState;
 use mork_core::world::block::AIR;
@@ -8,16 +10,30 @@ use mork_core::world::coords::{ChunkPos, ColumnPos, VoxelPos};
 use mork_core::world::map::square_of;
 use mork_core::world::plants::{PlantId, Pool};
 
-use super::{Faceted, find_house, live_herded_snapshot, metres};
+use super::{CELL, Faceted, find_house, live_herded_snapshot, metres};
 use crate::actors::Actor;
-use crate::sim::herds::unfold::{HeldTry, UnfoldTick};
+use crate::sim::herds::unfold::{HeldTry, UnfoldTick, spiral_offset, spiral_spots};
 use crate::sim::herds::{HerdPos, SearchProgress, cost};
 use crate::sim::reduced::{GroundCheck, Prepared, SpotBox};
+use crate::stages::{HerdPart, HerdParts};
 
-/// The least that begins a try and builds one natural chunk.
-const ONE_BUILD: u32 = cost::TRY + cost::GROUND + cost::CHUNK;
+/// The least that begins a try on as many ground cells as a zombie lies on, four, and builds one natural
+/// chunk. On fewer what is left over builds nothing more.
+const ONE_BUILD: u32 = cost::TRY + cost::ground(4) + cost::READY + cost::CHUNK;
+/// The least that holds any try which has one chunk with a house to build.
+const ONE_HOUSE: u32 = cost::TRY + cost::ground(4) + cost::READY + cost::HOUSE_CHUNK + cost::let_down(4);
+/// What a tick spends on a held try beside its builds and the letting down.
+const RESUMED: u32 = cost::TRY + cost::READY;
+
+/// What a try spends before the letting down on ready ground, its body on `cells` ground cells.
+const fn readied(cells: u32) -> u32 {
+    cost::TRY + cost::ground(cells) + cost::READY
+}
+
 /// What a try placed on ready ground spends.
-const READY_TRY: u32 = cost::TRY + cost::GROUND + cost::LET_DOWN;
+const fn ready_try(cells: u32) -> u32 {
+    readied(cells) + cost::let_down(cells)
+}
 
 /// Where the player stands east of the first place: within reach of every line up to 40 m east of
 /// it, and out of interest of all of their spots.
@@ -63,6 +79,16 @@ impl Faceted {
         let out = self.block.sim.step_herds(&self.block.shared);
         assert!(out.reads <= cap, "spent {} of {cap}", out.reads);
         out
+    }
+
+    /// How many ground cells a zombie lies on at a spot of the first line's first turn, counted from the
+    /// columns under it.
+    fn cells_at(&self, spot: u32) -> u32 {
+        let herds = self.block.sim.herds.as_ref().expect("herds");
+        let (dx, dz) = spiral_offset(SearchProgress { spot, turn: 0 }, &herds.limits);
+        let at = herds.rows[0].place.to_position().moved([dx, 0.0, dz]).expect("in the world");
+        let cells: BTreeSet<_> = self.columns_under(&at).iter().map(|at| at.map(|n| n.div_euclid(CELL))).collect();
+        u32::try_from(cells.len()).expect("a few cells")
     }
 
     fn held(&self) -> Option<HeldTry> {
@@ -148,14 +174,16 @@ impl Faceted {
     }
 }
 
-/// What the builds of the first spot at the natural place cost, by one try in one tick.
-fn first_spot_builds() -> u32 {
+/// What the builds of the first spot at the natural place cost, by one try in one tick, and the ground
+/// cells under it.
+fn first_spot() -> (u32, u32) {
     let mut world = lines_at(natural_place(), &[(1, 0)]);
+    let cells = world.cells_at(0);
     let out = world.tick();
     assert_eq!((out.tries, out.placed), (1, 1));
-    let builds = out.reads - READY_TRY;
+    let builds = out.reads - ready_try(cells);
     assert!(builds > cost::CHUNK, "the spot is cold");
-    builds
+    (builds, cells)
 }
 
 /// Eight zombies of a warm line: each try from the third on has all it reads in the cache.
@@ -169,49 +197,121 @@ fn ready_line() -> Faceted {
 }
 
 #[test]
+fn the_parts_of_a_recorded_tick_account_for_all_it_paid() {
+    // A house to build, a try held over ticks, and ground that is ready at the end.
+    let mut world = lines_at(town_place(), &[(8, 0)]);
+    world.set_cap(ONE_HOUSE);
+    let (mut built, mut held, mut let_down) = (0, 0, 0);
+    while world.line(0).1 > 0 {
+        world.block.sim.laps.start(Some(1));
+        let out = world.tick();
+        let parts = world.block.sim.laps.herd_parts();
+        let runs = |part: HerdPart| parts.runs[part as usize];
+        let paid = |part: HerdPart| parts.paid[part as usize];
+        assert_eq!(parts.paid.iter().sum::<u32>(), out.reads, "{parts:?}");
+        assert_eq!(paid(HerdPart::Checks), runs(HerdPart::Checks) * cost::TRY, "{parts:?}");
+        assert_eq!(runs(HerdPart::LetDown) > 0, parts.sweeps > 0, "{parts:?}");
+        let grounds = runs(HerdPart::Ground);
+        assert!((grounds..=4 * grounds).contains(&parts.cells), "{parts:?}");
+        let each = cost::ground(1) - cost::ground(0);
+        assert_eq!(paid(HerdPart::Ground), grounds * cost::ground(0) + parts.cells * each, "{parts:?}");
+        let once = [HerdPart::Travel, HerdPart::Players, HerdPart::Folds, HerdPart::Active, HerdPart::Close];
+        assert_eq!(once.map(runs), [1; 5]);
+        built += paid(HerdPart::Ready) - runs(HerdPart::Ready) * cost::READY;
+        held += u32::from(world.held().is_some());
+        let_down += runs(HerdPart::LetDown);
+    }
+    assert!(built > cost::HOUSE_CHUNK && held > 0 && let_down >= 8, "{built} built, {held} held, {let_down} let down");
+
+    let mut world = ready_line();
+    world.block.sim.laps.start(None);
+    assert_eq!(world.tick().placed, 8);
+    assert_eq!(world.block.sim.laps.herd_parts(), HerdParts::default(), "nobody asked");
+}
+
+#[test]
+fn a_spot_on_ready_ground_is_paid_by_the_ground_cells_under_it() {
+    let place = natural_place();
+    let mut world = lines_at(place, &[(1, 0)]);
+    let mut seen = BTreeSet::new();
+    for spot in 0..spiral_spots(8, 4.0) {
+        // Once to build what the spot needs, then with all of it ready.
+        let [_, out] = [(); 2].map(|()| {
+            world.set_horde(place, 1);
+            world.block.sim.herds.as_mut().expect("herds").rows[0].search.spot = spot;
+            world.tick()
+        });
+        assert_eq!((out.tries, out.placed), (1, 1), "spot {spot}");
+        let cells = world.cells_at(spot);
+        let price = match cells {
+            1 => 22,
+            2 => 25,
+            4 => 31,
+            _ => panic!("{cells} cells under spot {spot}"),
+        };
+        assert_eq!(out.reads, price, "spot {spot} on {cells} cells");
+        seen.insert(cells);
+    }
+    assert_eq!(seen, BTreeSet::from([1, 2, 4]));
+}
+
+#[test]
 fn a_tick_ends_before_the_first_checks_it_cannot_pay() {
     let mut world = ready_line();
-    world.set_cap(2 * READY_TRY);
+    let two = ready_try(world.cells_at(0)) + ready_try(world.cells_at(1));
+    world.set_cap(two + cost::TRY - 1);
     let out = world.tick();
-    assert_eq!((out.tries, out.placed, out.reads), (2, 2, 2 * READY_TRY));
+    assert_eq!((out.tries, out.placed, out.reads), (2, 2, two));
     assert_eq!((world.held_line(), world.line(0).2.spot), (None, 2));
 }
 
 #[test]
 fn a_tick_ends_before_the_ground_it_cannot_ask() {
     let mut world = ready_line();
-    world.set_cap(2 * READY_TRY + cost::TRY + cost::GROUND - 1);
+    let two = ready_try(world.cells_at(0)) + ready_try(world.cells_at(1));
+    world.set_cap(two + cost::TRY + cost::ground(world.cells_at(2)) - 1);
     let out = world.tick();
-    assert_eq!((out.tries, out.placed, out.reads), (2, 2, 2 * READY_TRY + cost::TRY));
+    assert_eq!((out.tries, out.placed, out.reads), (2, 2, two + cost::TRY));
     assert_eq!((world.held_line(), world.line(0).2.spot), (None, 2), "the third spot is untouched");
     world.assert_kept_for_the_held();
 }
 
 #[test]
-fn a_tick_ends_before_a_build_it_cannot_pay_and_holds_the_try() {
-    let builds = first_spot_builds();
+fn a_tick_ends_before_a_readying_it_cannot_pay_and_holds_the_try() {
     let mut world = lines_at(natural_place(), &[(1, 0)]);
-    world.set_cap(READY_TRY - cost::LET_DOWN + builds - 1);
+    let asked = readied(world.cells_at(0)) - cost::READY;
+    world.set_cap(asked + cost::READY - 1);
+    let out = world.tick();
+    assert_eq!((out.tries, out.placed, out.reads), (0, 0, asked));
+    assert_eq!(world.held_line(), Some(world.line(0).0));
+    world.assert_kept_for_the_held();
+}
+
+#[test]
+fn a_tick_ends_before_a_build_it_cannot_pay_and_holds_the_try() {
+    let (builds, cells) = first_spot();
+    let mut world = lines_at(natural_place(), &[(1, 0)]);
+    world.set_cap(readied(cells) + builds - 1);
     let first = world.tick();
     assert_eq!((first.tries, first.placed, world.line(0).2.spot), (0, 0, 0));
     assert_eq!(world.held_line(), Some(world.line(0).0));
     world.assert_kept_for_the_held();
     let second = world.tick();
     assert_eq!((second.tries, second.placed), (1, 1));
-    assert_eq!(first.reads + second.reads, READY_TRY + cost::TRY + builds, "nothing was built twice");
+    assert_eq!(first.reads + second.reads, ready_try(cells) + RESUMED + builds, "nothing was built twice");
     assert_eq!((world.held_line(), world.kept()), (None, None));
 }
 
 #[test]
 fn a_tick_ends_before_a_letting_down_it_cannot_pay_and_holds_the_try() {
-    let builds = first_spot_builds();
+    let (builds, cells) = first_spot();
     let mut world = lines_at(natural_place(), &[(1, 0)]);
-    world.set_cap(READY_TRY - cost::LET_DOWN + builds);
+    world.set_cap(readied(cells) + builds + cost::let_down(cells) - 1);
     let first = world.tick();
-    assert_eq!((first.tries, first.placed, first.reads), (0, 0, READY_TRY - cost::LET_DOWN + builds));
+    assert_eq!((first.tries, first.placed, first.reads), (0, 0, readied(cells) + builds));
     assert_eq!(world.held_line(), Some(world.line(0).0));
     let second = world.tick();
-    assert_eq!((second.tries, second.placed, second.reads), (1, 1, cost::TRY + cost::LET_DOWN));
+    assert_eq!((second.tries, second.placed, second.reads), (1, 1, RESUMED + cost::let_down(cells)));
 }
 
 #[test]
@@ -222,7 +322,7 @@ fn a_spot_over_a_cold_town_is_readied_over_ticks_and_stands_at_the_held_place_wh
     (row.goal, row.rest_ticks) = (HerdPos::from_metres(place[0] + 200, place[1]), 0);
     let walked_from = row.place;
     // Room for one house chunk a tick.
-    world.set_cap(cost::TRY + cost::GROUND + cost::HOUSE_CHUNK + cost::LET_DOWN);
+    world.set_cap(ONE_HOUSE);
     world.tick();
     let held = world.held().expect("a cold house needs more than one tick");
     let mut ticks = 1;
@@ -246,7 +346,7 @@ fn a_spot_over_a_cold_town_is_readied_over_ticks_and_stands_at_the_held_place_wh
 fn town_spot(far_turns: bool) -> (u32, Vec<(u32, MorkPosition, u16)>) {
     let place = town_place();
     let mut world = lines_at(place, &[(1, 0)]);
-    world.set_cap(cost::TRY + cost::GROUND + cost::HOUSE_CHUNK + cost::LET_DOWN);
+    world.set_cap(ONE_HOUSE);
     for tick in 1..=40 {
         world.tick();
         if !world.mobs().is_empty() {
@@ -358,7 +458,7 @@ fn a_held_try_ends_refused_when_the_table_drops_its_square() {
     if squares[1] != squares[0] {
         world.block.sim.drop_square(squares[1]);
     }
-    world.set_cap(cost::TRY);
+    world.set_cap(RESUMED);
     world.tick();
     assert_eq!((world.held_line(), world.kept()), (None, None));
     assert_eq!(world.refused().no_ground, 1);
@@ -427,15 +527,16 @@ fn a_held_try_keeps_its_plant_columns_when_the_far_turns_need_more_than_the_cach
         );
         assert!(matches!(built, Prepared::Ready { chunks_built: 0, plants_built: 16, .. }), "{built:?}");
     }
+    let cells = world.cells_at(0);
     let out = world.tick();
-    assert_eq!((out.placed, out.reads), (1, cost::TRY + cost::LET_DOWN), "no column was built again");
+    assert_eq!((out.placed, out.reads), (1, RESUMED + cost::let_down(cells)), "no column was built again");
 }
 
 /// One horde whose try has built all it needs and waits to be let down.
 fn all_built_and_held() -> Faceted {
-    let builds = first_spot_builds();
+    let (builds, cells) = first_spot();
     let mut world = lines_at(natural_place(), &[(1, 0)]);
-    world.set_cap(READY_TRY - cost::LET_DOWN + builds);
+    world.set_cap(readied(cells) + builds);
     world.tick();
     assert!(world.held().is_some());
     world.set_cap(cost::TICK_CAP);
@@ -448,8 +549,9 @@ fn a_plant_removed_under_a_held_try_builds_its_column_anew() {
     let (column, _) = world.box_of(&world.held().expect("held").state).columns;
     let removed = world.block.sim.plant_removals.remove(PlantId::new(column, 0), Pool::FellingPool);
     assert!(removed.expect("room").is_some());
+    let cells = world.cells_at(0);
     let out = world.tick();
-    assert_eq!((out.placed, out.reads), (1, cost::TRY + cost::PLANT_COLUMN + cost::LET_DOWN));
+    assert_eq!((out.placed, out.reads), (1, RESUMED + cost::PLANT_COLUMN + cost::let_down(cells)));
     assert_eq!((world.held_line(), world.kept()), (None, None));
 }
 
@@ -459,8 +561,9 @@ fn an_edit_under_a_held_try_builds_its_chunk_anew() {
     world.block.sim.herds.as_mut().expect("herds").limits.edited_margin_m = 0;
     let chunk = world.box_of(&world.held().expect("held").state).chunks.0;
     world.edit_chunk(chunk);
+    let cells = world.cells_at(0);
     let out = world.tick();
-    assert_eq!(out.reads - out.placed * cost::LET_DOWN, cost::TRY + cost::CHUNK);
+    assert_eq!(out.reads, RESUMED + cost::CHUNK + cost::let_down(cells));
     assert_eq!((world.held_line(), world.kept()), (None, None));
 }
 
@@ -510,7 +613,7 @@ fn a_horde_that_is_always_active_comes_out_while_two_take_turns() {
 #[test]
 fn a_zombie_that_folds_back_resets_the_search_a_held_try_then_leaves_alone() {
     let place = natural_place();
-    let builds = first_spot_builds();
+    let (builds, cells) = first_spot();
     let mut world = lines_at(place, &[(1, 0)]);
     world.block.sim.herds.as_mut().expect("herds").limits.fold_margin_m = 64;
     world.set_cap(ONE_BUILD);
@@ -526,7 +629,7 @@ fn a_zombie_that_folds_back_resets_the_search_a_held_try_then_leaves_alone() {
     let tick_hz = shared.options.content.tick_hz;
     world.block.sim.herds.as_mut().expect("herds").look_phase = u32::from(mob.id) % tick_hz;
     // Room for what the held try still needs and for no try after it.
-    world.set_cap(cost::TRY + builds - cost::CHUNK + cost::LET_DOWN);
+    world.set_cap(RESUMED + builds - cost::CHUNK + cost::let_down(cells));
     let out = world.tick();
     assert_eq!((out.folded, out.placed), (1, 1), "the zombie folded back, and the held try ended");
     assert_eq!((world.line(0).1, world.line(0).2), (1, SearchProgress::ZERO));

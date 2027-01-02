@@ -1,4 +1,4 @@
-//! The horde the told near runs measure (`content/sets/horde-near.ts`): on the sets' laid ground every zombie they place
+//! The horde the told near runs measure (`content/sets/horde-near.ts`): on the open field every zombie they place
 //! walks about where it stands, in the band of distance from the camera it was placed in, and hunts neither player.
 use super::tests::*;
 use super::*;
@@ -15,8 +15,9 @@ const WATCHED: u32 = 900;
 const WALKS_MPS: f32 = 0.2;
 /// How many of them walk at any time: four fifths, as of the client's own crowd.
 const WALKING: usize = 204;
-/// The most a zombie stands over the bench's player, in metres: the step the laid ground has.
-const STEP_M: f32 = 0.5;
+/// The least and most a zombie stands over the bench's player, in metres: the field is level within a voxel about the
+/// players (places.ts), and the far bands, which reach past its level square, stand on ground up to 1.3 m higher.
+const OVER_M: [f32; 2] = [-0.5, 1.5];
 
 /// Which of the bands that end at `ends` a distance falls in.
 fn band(ends: &[f32], metres: f32) -> usize {
@@ -64,7 +65,7 @@ fn holds_its_bands(set: &str, before: u32) {
             let state = at(&arena, zombie);
             let over = feet.to(&state.position)[1];
             assert!(
-                (-0.01..=STEP_M + 0.01).contains(&over),
+                (OVER_M[0] - 0.01..=OVER_M[1] + 0.01).contains(&over),
                 "{set}: {zombie:?} is {over} m over the player, {tick} ticks on"
             );
             walking += usize::from(state.velocity[0].hypot(state.velocity[2]) >= WALKS_MPS);

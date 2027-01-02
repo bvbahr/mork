@@ -8,14 +8,70 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::world::block::MorkBlockId;
+#[cfg(feature = "test-hooks")]
+use mork_core::world::block::MorkBlockTable;
+#[cfg(feature = "test-hooks")]
+use mork_core::world::map::square_of;
 use mork_core::world::perception::Verdict;
 use mork_core::world::sky::ColumnState;
+#[cfg(feature = "test-hooks")]
+use mork_core::world::store::ChunkStore;
 use mork_core::world::store::{ChunkState, EditError, EditEvent};
 use mork_core::world::voxel::RampMode;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use crate::actors::{ActorHandle, SearchTally};
 use crate::mobs::MobIdle;
+
+/// How many voxel columns, side by side along x, one read of their tops takes.
+#[cfg(feature = "test-hooks")]
+pub const TOPS_IN_A_ROW: usize = 16;
+
+/// What the sim finds of one voxel column, from a height down to another.
+#[cfg(feature = "test-hooks")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Top {
+    /// Its topmost solid voxel.
+    At(i32),
+    /// From `from` down to the first voxel of an edited chunk, `edited`, or to the end of the walk where there is
+    /// none, the voxels are as generated and their map square is not made: the sim cannot say what they hold.
+    Unmade {
+        from: i32,
+        edited: Option<i32>,
+    },
+    None,
+}
+
+/// The tops of the `TOPS_IN_A_ROW` voxel columns from `[x, z]` on along x, each from `from` down to `to`, as the
+/// world has them. It only reads: no chunk is made or held for it and no square asked for.
+#[cfg(feature = "test-hooks")]
+pub(crate) fn column_tops(
+    store: &ChunkStore,
+    table: &MorkBlockTable,
+    [x, z]: [i32; 2],
+    from: i32,
+    to: i32,
+) -> [Top; TOPS_IN_A_ROW] {
+    std::array::from_fn(|column| {
+        let x = x + i32::try_from(column).expect("a row's column");
+        let mut unmade = None;
+        for y in (to..=from).rev() {
+            let at = VoxelPos::new(x, y, z);
+            let edited = store.edited_voxel(at);
+            if let (Some(from), Some(_)) = (unmade, edited) {
+                return Top::Unmade { from, edited: Some(y) };
+            }
+            if edited.is_none() && !store.square_there(square_of(at.chunk())) {
+                unmade.get_or_insert(y);
+                continue;
+            }
+            if table.solid(edited.unwrap_or_else(|| store.voxel(at)).block()) {
+                return Top::At(y);
+            }
+        }
+        unmade.map_or(Top::None, |from| Top::Unmade { from, edited: None })
+    })
+}
 
 /// The handle of a mob spawned through the desk, where it stands, and the search tally of standing it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,16 +161,51 @@ impl Drop for EditAsked<'_> {
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Request {
-    Ticks { after: u64, through: u64 },
-    Edit { at: VoxelPos, block: MorkBlockId, mode: RampMode },
-    EditedState { pos: ChunkPos },
-    ColumnState { column: ColumnPos },
-    SpawnMob { kind: u8, x: i32, z: i32, heading_deg: f32 },
-    DespawnMob { handle: ActorHandle },
-    Occupant { id: u16, incarnation: u8 },
-    MobIdle { handle: ActorHandle },
-    Perception { mob: ActorHandle, target: ActorHandle },
-    DamageWithin { low: VoxelPos, high: VoxelPos },
+    Ticks {
+        after: u64,
+        through: u64,
+    },
+    Edit {
+        at: VoxelPos,
+        block: MorkBlockId,
+        mode: RampMode,
+    },
+    EditedState {
+        pos: ChunkPos,
+    },
+    ColumnState {
+        column: ColumnPos,
+    },
+    SpawnMob {
+        kind: u8,
+        x: i32,
+        z: i32,
+        heading_deg: f32,
+    },
+    DespawnMob {
+        handle: ActorHandle,
+    },
+    Occupant {
+        id: u16,
+        incarnation: u8,
+    },
+    MobIdle {
+        handle: ActorHandle,
+    },
+    Perception {
+        mob: ActorHandle,
+        target: ActorHandle,
+    },
+    DamageWithin {
+        low: VoxelPos,
+        high: VoxelPos,
+    },
+    #[cfg(feature = "test-hooks")]
+    ColumnTops {
+        at: [i32; 2],
+        from: i32,
+        to: i32,
+    },
 }
 
 /// What each kind of request weighs against a tick's budget, in edits: a spawn's search costs
@@ -145,6 +236,8 @@ pub(crate) enum Reply {
     MobIdle(Option<MobIdle>),
     Perception(PerceptionReply),
     DamageWithin(u64),
+    #[cfg(feature = "test-hooks")]
+    ColumnTops([Top; TOPS_IN_A_ROW]),
 }
 
 struct Inner {
@@ -297,6 +390,15 @@ impl Desk {
         }
     }
 
+    /// [`column_tops`], as of the sim's next tick.
+    #[cfg(feature = "test-hooks")]
+    pub(crate) fn column_tops(&self, at: [i32; 2], from: i32, to: i32) -> [Top; TOPS_IN_A_ROW] {
+        match self.call(Request::ColumnTops { at, from, to }) {
+            Reply::ColumnTops(tops) => tops,
+            _ => unreachable!("the sim answers a read of tops with tops"),
+        }
+    }
+
     /// Reads the last completed tick's perception verdict for `(mob, target)`, at the sim's next tick.
     pub(crate) fn perception(&self, mob: ActorHandle, target: ActorHandle) -> PerceptionReply {
         match self.call(Request::Perception { mob, target }) {
@@ -406,6 +508,8 @@ mod tests {
                     Request::Occupant { .. } => Reply::Occupant(None),
                     Request::MobIdle { .. } => Reply::MobIdle(None),
                     Request::DamageWithin { .. } => Reply::DamageWithin(0),
+                    #[cfg(feature = "test-hooks")]
+                    Request::ColumnTops { .. } => Reply::ColumnTops([Top::None; TOPS_IN_A_ROW]),
                     Request::Perception { .. } => {
                         Reply::Perception(PerceptionReply { tick: 0, state: PerceptionState::NotEvaluated })
                     }

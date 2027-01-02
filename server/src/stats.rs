@@ -270,8 +270,8 @@ pub struct HerdStats {
     pub folded: u32,
     /// Live mobs currently belonging to a herd.
     pub live: u32,
-    /// Live herded mobs farther than `join_radius_m` from their herd's place, as of the tick's
-    /// herd pass (before mobs step).
+    /// Live herded mobs farther than `join_radius_m` from their herd's place, each as of its last
+    /// look, which the herd pass gives it once a second.
     pub far_from_herd: u32,
     /// Active herds currently moving toward a trip goal (`rest_ticks == 0`).
     pub travelling: u32,
@@ -347,30 +347,51 @@ impl MobState {
 }
 
 /// Mob-ticks by state, counted since the server started: every mob of a tick is in one, so the states of a span of
-/// ticks add up to the mobs of each.
+/// ticks add up to the mobs of each. Beside them, and published with them so that the two are of the same ticks, the
+/// mob-ticks the full tier stepped: a mob that waits, falls or walks on the reduced tier is in a state and takes none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MobStates([u64; MobState::ALL.len()]);
+pub struct MobStates {
+    by_state: [u64; MobState::ALL.len()],
+    full_steps: u64,
+}
 
 impl MobStates {
     pub const fn of(&self, state: MobState) -> u64 {
-        self.0[state as usize]
+        self.by_state[state as usize]
+    }
+
+    /// The mob-ticks there were: the states' sum.
+    pub fn mob_ticks(&self) -> u64 {
+        self.by_state.iter().sum()
+    }
+
+    /// The mob-ticks of them that were stepped in full.
+    pub const fn full_steps(&self) -> u64 {
+        self.full_steps
     }
 
     /// Copies these counts with `state` set to `count`.
     #[must_use]
     pub const fn with(mut self, state: MobState, count: u64) -> Self {
-        self.0[state as usize] = count;
+        self.by_state[state as usize] = count;
         self
     }
 
     pub(crate) fn count(&mut self, state: MobState) {
-        self.0[state as usize] += 1;
+        self.by_state[state as usize] += 1;
+    }
+
+    pub(crate) fn count_full_step(&mut self) {
+        self.full_steps += 1;
     }
 
     /// What was counted after `before`.
     #[must_use]
     pub fn since(&self, before: &Self) -> Self {
-        Self(std::array::from_fn(|state| self.0[state] - before.0[state]))
+        Self {
+            by_state: std::array::from_fn(|state| self.by_state[state] - before.by_state[state]),
+            full_steps: self.full_steps - before.full_steps,
+        }
     }
 }
 
@@ -1737,6 +1758,7 @@ mod tests {
             squares: crate::stages::SquareTick::default(),
             bashes: crate::stages::BashCounts::default(),
             herds: crate::stages::HerdCounts::default(),
+            herd_parts: crate::stages::HerdParts::default(),
             full_care_checks: 0,
             edited_chunks: 0,
             states: MobStates::default(),

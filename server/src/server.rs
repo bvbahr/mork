@@ -12,6 +12,8 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
+#[cfg(feature = "test-hooks")]
+use crate::desk::{TOPS_IN_A_ROW, Top};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
     HearingTable, HerdSeed, HerdTable, HuntTable, MobSpawn, MorkHabitus, MorkHabitusTable, ServerConfig, SightTable,
@@ -22,11 +24,11 @@ use mork_core::net::server::Listener;
 use mork_core::net::trust::{Credential, Fingerprint};
 use mork_core::net::{LinkConditions, LinkCounters};
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
-use mork_core::world::chunk::air;
+use mork_core::world::chunk::{Blocks, air};
 use mork_core::world::codec::chunk_hash;
 use mork_core::world::day::Day;
 use mork_core::world::ground::{Room as SquareRoom, SquareMaker, SquareSlots, generate_map_chunk};
-use mork_core::world::map::{Map, square_of};
+use mork_core::world::map::{Map, Square, square_of};
 use mork_core::world::plants::PlantRules;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::{ChunkState, EditError, EditEvent, generated_state};
@@ -153,15 +155,26 @@ pub struct Server {
 /// The state of the unedited chunk at `pos` of the new ground, its square made in a slot for this call alone:
 /// only a test asks, and no client is answered from here.
 fn generated_on_map(options: &ServerOptions, map: &Map, pos: ChunkPos) -> ChunkState {
-    let (square, seed) = (square_of(pos), options.content.world.terrain_seed);
+    let slot = made_square(options, map, square_of(pos));
+    ChunkState { version: 0, hash: chunk_hash(generated_blocks(options, map, &slot, pos).iter().copied()) }
+}
+
+/// The square `square` of the new ground, in a slot of its own.
+fn made_square(options: &ServerOptions, map: &Map, square: Square) -> SquareSlots<'static> {
     let slot = SquareSlots::new(1, SquareRoom::of(map));
-    slot.make(0, square, &mut SquareMaker::new(), map, seed);
+    slot.make(0, square, &mut SquareMaker::new(), map, options.content.world.terrain_seed);
+    slot
+}
+
+/// The voxels of the unedited chunk at `pos`, made of its square in `slot` (`made_square`).
+fn generated_blocks(options: &ServerOptions, map: &Map, slot: &SquareSlots<'_>, pos: ChunkPos) -> Box<Blocks> {
+    let seed = options.content.world.terrain_seed;
     let mut blocks = air();
-    slot.read(0, square, |built| {
+    slot.read(0, square_of(pos), |built| {
         let _ = generate_map_chunk(&options.worldgen, &options.blocks, map, built, seed, pos, &mut blocks);
     })
     .expect("the square was just made");
-    ChunkState { version: 0, hash: chunk_hash(blocks.iter().copied()) }
+    blocks
 }
 
 impl ServerOptions {
@@ -414,6 +427,50 @@ impl Server {
     /// The state the server holds a column's heights in: untouched while no edit has changed one.
     pub fn column_state(&self, column: ColumnPos) -> ColumnState {
         self.shared.desk.column_state(column)
+    }
+
+    /// The topmost solid voxel, from `from` down to `to`, of each of the `TOPS_IN_A_ROW` voxel columns from `[x, z]`
+    /// on along x; `None` where there is none that high. Read by the sim at its next tick, and where it finds no map
+    /// square of the new ground, finished on the caller's thread from the ground as generated, which no edit there
+    /// can have changed while the square is away.
+    #[cfg(feature = "test-hooks")]
+    pub fn column_tops(&self, at: [i32; 2], from: i32, to: i32) -> [Option<i32>; TOPS_IN_A_ROW] {
+        let tops = self.shared.desk.column_tops(at, from, to);
+        // What the columns of a row share: the square last made and the chunk last generated of it.
+        let mut made: Option<(Square, SquareSlots<'static>)> = None;
+        let mut chunk: Option<(ChunkPos, Box<Blocks>)> = None;
+        std::array::from_fn(|column| {
+            let x = at[0] + i32::try_from(column).expect("a row's column");
+            let mut top = tops[column];
+            loop {
+                let (mut y, edited) = match top {
+                    Top::At(y) => return Some(y),
+                    Top::None => return None,
+                    Top::Unmade { from, edited } => (from, edited),
+                };
+                let options = &self.shared.options;
+                let map = options.new_ground().expect("only new ground has squares to be away");
+                while y >= edited.map_or(to, |edited| edited + 1) {
+                    let v = VoxelPos::new(x, y, at[1]);
+                    let pos = v.chunk();
+                    if chunk.as_ref().is_none_or(|(held, _)| *held != pos) {
+                        let square = square_of(pos);
+                        if made.as_ref().is_none_or(|(held, _)| *held != square) {
+                            made = Some((square, made_square(options, map, square)));
+                        }
+                        let (_, slot) = made.as_ref().expect("made above");
+                        chunk = Some((pos, generated_blocks(options, map, slot, pos)));
+                    }
+                    let (_, blocks) = chunk.as_ref().expect("generated above");
+                    if options.blocks.solid(blocks[v.index()].block()) {
+                        return Some(y);
+                    }
+                    y -= 1;
+                }
+                // The edited chunk below is the sim's to read.
+                top = self.shared.desk.column_tops(at, edited?, to)[column];
+            }
+        })
     }
 
     /// Spawns a mob of `kind` at column `(x, z)` facing `heading_deg`, at the sim's next tick.

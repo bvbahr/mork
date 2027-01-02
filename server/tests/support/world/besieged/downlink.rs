@@ -144,7 +144,7 @@ fn report_waiting(told: &[ToldTick], windup: u64) {
     let mut oldest: Vec<u32> = told.iter().filter(|told| told.left.waiting > 0).map(|told| told.left.oldest).collect();
     oldest.sort_unstable();
     let name = format!("{NAME}.waiting");
-    report(&format!("{name}.ticks"), oldest.len() as u64, "count");
+    report(&format!("{name}.counted"), oldest.len() as u64, "count");
     if oldest.is_empty() {
         return;
     }
@@ -217,7 +217,7 @@ fn report_actor_bytes(told: &[ToldTick], budget: u32) {
     report(&format!("{name}.p99"), percentile(&bytes, 99), "bytes");
     report(&format!("{name}.max"), percentile(&bytes, 100), "bytes");
     report(&format!("{name}.ticks_full"), told.iter().filter(|told| !told.left.room).count() as u64, "count");
-    report(&format!("{name}.ticks"), told.len() as u64, "count");
+    report(&format!("{name}.counted"), told.len() as u64, "count");
 }
 
 /// Checks that every client was told of every actor between `before` and `after`: a client told less downloads less.
@@ -309,7 +309,7 @@ impl<'a> Gathered<'a> {
     /// Where the first player is told the hunters are, by records all from after the server's tick `after`; none
     /// where it is not told anew of every one within `FRESH_WITHIN_TICKS`.
     fn fresh_hunters(&mut self, after: u64) -> Option<Vec<MorkPosition>> {
-        let kind = crate::support::hunting_kind();
+        let kind = crate::support::straight_kind();
         let server = self.siege.crowd.server;
         let until = server.stats().ticks + FRESH_WITHIN_TICKS;
         loop {
@@ -341,7 +341,7 @@ impl<'a> Gathered<'a> {
     /// kept to be judged and the bytes of the whole reported.
     pub fn besiege(&mut self, ticks: u64) {
         let server = self.siege.crowd.server;
-        let (kind, placed) = (crate::support::hunting_kind(), crate::support::placed_block());
+        let (kind, placed) = (crate::support::straight_kind(), crate::support::placed_block());
         let identities: [Fingerprint; PLAYERS] = std::array::from_fn(|n| self.siege.crowd.players[n].identity());
         let (centre, builders) = (self.siege.centres[0], &mut self.siege.builders);
         let (players, breached, deepest) =
@@ -432,7 +432,7 @@ impl<'a> Gathered<'a> {
     /// Reports and checks, from what `log` says of each client and tick, the bytes its actors took, the words left
     /// waiting and the siege of each client.
     fn report_told(&self, log: &StageLog, checks: &mut Checks) {
-        let kind = crate::support::hunting_kind();
+        let kind = crate::support::straight_kind();
         let bash = crate::support::shared().actors().hunt_table().bash(kind).expect("the hunter bashes");
         let judged = self.judged();
         let ticks = log.ticks().iter().filter(|tick| judged.contains(&tick.tick)).count();

@@ -60,9 +60,12 @@ pub fn in_unit(figure: &Measured, unit: Unit) -> Option<f64> {
     }
 }
 
-/// The phases the world scenario counted ticks over, by their `<phase>.ticks` figures.
-fn phases(figures: &Figures) -> Vec<&str> {
-    figures.keys().filter_map(|name| name.strip_suffix(".ticks")).collect()
+/// The first phase the world scenario counted ticks over, by its `<phase>.ticks` figure, that gives none of the
+/// figures of a budget held in each phase.
+fn phase_without<'a>(budget: &Budget, figures: &'a Figures) -> Option<&'a str> {
+    let gives = |phase: &str| budget.figures.iter().any(|held| figures.contains_key(&format!("{phase}.{held}")));
+    let mut phases = figures.keys().filter_map(|name| name.strip_suffix(".ticks"));
+    phases.find(|phase| budget.each_phase && !gives(phase))
 }
 
 fn unit_word(unit: Unit) -> &'static str {
@@ -128,7 +131,6 @@ impl Judged {
     /// them names in full is that budget's alone, whatever holds the end of its name, so that one
     /// phase can have a limit of its own.
     fn world(&mut self, plan: &Plan, figures: &Figures) -> Result<(), String> {
-        let phases = phases(figures);
         let in_full = |budget: &Budget, figure: &String| budget.figures.contains(figure);
         let own: Vec<&Budget> = plan.scenario(Part::World).iter().filter_map(|kpi| plan.budget_of(kpi)).collect();
         for kpi in plan.scenario(Part::World) {
@@ -143,9 +145,7 @@ impl Judged {
             {
                 return Err(format!("the world scenario gives no {missing}, which {kpi} holds"));
             }
-            let gives =
-                |phase: &str| budget.figures.iter().any(|held| figures.contains_key(&format!("{phase}.{held}")));
-            if let Some(phase) = phases.iter().find(|phase| budget.each_phase && !gives(phase)) {
+            if let Some(phase) = phase_without(budget, figures) {
                 return Err(format!("the world scenario's phase {phase} gives none of {kpi}'s figures"));
             }
             let its = |name: &String| {
@@ -234,7 +234,7 @@ pub fn judged(plan: &Plan, parts: &[Part], read: impl Fn(Part) -> Result<String,
 }
 
 /// The parts of a stamp a run is recorded by.
-const KEPT_PARTS: [&str; 6] = ["commit", "name", "host", "governor", "gpu", "render-path"];
+const KEPT_PARTS: [&str; 7] = ["commit", "name", "host", "governor", "gpu", "render-path", "ground"];
 
 /// Judges the run of `run` whose logs are in `folder`, from the checkout or bundle at `root`: each
 /// part's stamp must verify first, else the run is void. Writes report.json and report.md there, says
@@ -380,12 +380,12 @@ pub fn markdown(report: &Value) -> String {
 
 #[cfg(test)]
 pub mod tests {
+    use std::path::PathBuf;
+
     use super::*;
     use crate::trial::logs::tests::{LAUNCH, REFERENCE_LAUNCH, client_log, reference_launch_woken_late};
 
-    pub fn plan() -> Plan {
-        Plan::parse(
-            r#"{"schema": 1, "memory_cap_percent": 80, "trials": {},
+    const PLAN: &str = r#"{"schema": 1, "memory_cap_percent": 80, "trials": {},
                 "budgets": [{"kpi": "gpu.p99", "limit_us": 14000, "ref": "D"},
                             {"kpi": "gpu-memory", "limit_bytes": 1000, "ref": "D"},
                             {"kpi": "join", "limit_us": 5000000, "ref": "D", "figures": ["viewer.join_to_playable"]},
@@ -402,9 +402,14 @@ pub mod tests {
                               "crowd-d256-near": ["gpu.p99"], "crowd-d256-night-near": ["gpu.p99"],
                               "crowd-d256-night-near-lit": ["gpu.p99"], "crowd-d256-told-near": ["gpu.p99"],
                               "crowd-d256-told-night-near-lit": ["gpu.p99"],
-                              "new-ground-d256-night-lit": ["gpu.p99"]}}"#,
-        )
-        .unwrap()
+                              "horde-d256-night-lit": ["gpu.p99"]}}"#;
+
+    pub fn plan() -> Plan {
+        Plan::parse(PLAN).unwrap()
+    }
+
+    fn checkout() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
     }
 
     /// A world log as world.sh writes one: libtest's lines around the scenario's.
@@ -518,7 +523,7 @@ pub mod tests {
     #[test]
     fn a_log_without_the_missed_ticks_of_any_burst_beside_the_horde_is_refused() {
         // Those bursts give no `.ticks`, so they are no phases: the budget names each of their figures.
-        let checkout = Plan::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap();
+        let checkout = Plan::load(&checkout()).unwrap();
         let mut plan = plan();
         let budget = plan.budgets.iter_mut().find(|budget| budget.kpi == "world.missed_ticks").unwrap();
         *budget = checkout.budget_of("world.missed_ticks").unwrap().clone();
@@ -629,6 +634,93 @@ pub mod tests {
         assert!(judged_logs(&world_log(500, 0, 80), &no_gpu).unwrap_err().contains("give no gpu.p99"));
         let unknown = judged_logs(&world_log(500, 0, 80), &frame).unwrap();
         assert_eq!(unknown.unjudged, ["frame-unsynced.gpu-memory"], "a figure the run says it does not know");
+    }
+
+    /// The string literals of the call whose arguments `rest` begins with.
+    fn literals(rest: &str) -> Vec<String> {
+        let (mut depth, mut found) = (1, Vec::new());
+        let mut chars = rest.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                '"' => found.push(chars.by_ref().take_while(|&c| c != '"').collect()),
+                _ => {}
+            }
+            if depth == 0 {
+                break;
+            }
+        }
+        found
+    }
+
+    /// The figures a source of the world scenario reports, by name and unit as they are written there: a part that is
+    /// put in, `{name}`, stands as itself, so that the figures of one phase keep one name.
+    fn written_figures(source: &str) -> Vec<(String, String)> {
+        let calls = source.match_indices("report(").filter(|(at, _)| {
+            // Not another function, a method, `account::report` or a declaration.
+            let before = &source[..*at];
+            !before.ends_with(|c: char| c.is_alphanumeric() || "_.:".contains(c)) && !before.ends_with("fn ")
+        });
+        calls
+            .map(|(at, call)| {
+                let rest = source[at + call.len()..].trim_start();
+                let text = rest.chars().take(60).collect::<String>();
+                assert!(rest.starts_with('"') || rest.starts_with("&format!(\""), "a name not written out: {text}");
+                let mut literals = literals(rest);
+                let unit = literals.pop().expect("a unit");
+                assert!(!literals.is_empty(), "a unit not written out: {text}");
+                (literals.swap_remove(0), unit)
+            })
+            .collect()
+    }
+
+    fn sources(folder: &Path, into: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                sources(&path, into);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                into.push(path);
+            }
+        }
+    }
+
+    /// Every figure the world scenario reports is one `judge` takes, read from its source, as a run that ends in a
+    /// name `judge` refuses is half an hour lost.
+    #[test]
+    fn the_world_scenario_reports_only_figures_the_judge_takes() {
+        let tests = checkout().join("server/tests");
+        let mut files = vec![tests.join("world.rs")];
+        sources(&tests.join("support"), &mut files);
+        let reported: Vec<(String, String)> =
+            files.iter().flat_map(|file| written_figures(&fs::read_to_string(file).unwrap())).collect();
+        assert!(reported.iter().any(|(name, _)| name == "{name}.ticks"), "the phases' own figures are read");
+        let figures: Figures =
+            reported.iter().map(|(name, unit)| (name.clone(), Measured { value: 0.0, unit: unit.clone() })).collect();
+        let plan = Plan::load(&checkout()).unwrap();
+        for kpi in plan.scenario(Part::World) {
+            let budget = plan.budget_of(kpi).unwrap();
+            let without = phase_without(budget, &figures);
+            assert_eq!(without, None, "a figure of this name and .ticks is a phase, and has none of {kpi}'s figures");
+            for (name, unit) in reported.iter().filter(|(name, _)| budget.holds(name)) {
+                let figure = Measured { value: 0.0, unit: unit.clone() };
+                assert!(in_unit(&figure, budget.unit).is_some(), "{name} is in {unit}, which {kpi} is not judged in");
+            }
+        }
+    }
+
+    #[test]
+    fn a_judged_run_s_report_says_which_ground_it_ran_on() {
+        let work = crate::stamp::tests::work("scenarios-ground");
+        let plan = crate::trial::plan::file(&work);
+        fs::create_dir_all(plan.parent().unwrap()).unwrap();
+        fs::write(plan, PLAN).unwrap();
+        fs::write(work.join("world.log"), world_log(500, 0, 80)).unwrap();
+        fs::write(work.join("world.stamp"), crate::stamp::tests::good() + "ground facets\n").unwrap();
+        judge(&work, &work, "scenario-world", &mut Vec::new()).unwrap();
+        let report: Value = serde_json::from_str(&fs::read_to_string(work.join(REPORT_JSON)).unwrap()).unwrap();
+        assert_eq!(report["stamps"]["world"]["ground"], "facets", "{report}");
     }
 
     #[test]

@@ -16,10 +16,9 @@ export interface HordeOptions {
 
 // The sim's reach is held a chunk (8 m) at a time about the chunk a player stands in, and a mob is stepped only
 // while every chunk about its own is held: so at the 16 m reach, a mob is stepped for sure only within the chunks
-// next to the player's. The spawn, in voxels of half a metre, is therefore at a chunk's middle, on open ground of the
-// base terrain where a zombie stands, anywhere within 11 m, in the spawn's chunk or the one above it (the ground
-// about the base spawn falls away 16 m within 14 m of it).
-export const SPAWN_VOXELS: SpawnVoxels = { x: -200, z: 168 };
+// next to the player's. The spawn, in voxels of half a metre, is therefore at a chunk's middle, on the open field
+// (places.ts), where a zombie stands anywhere within 11 m.
+export const SPAWN_VOXELS: SpawnVoxels = { x: -696, z: 792 };
 // From the spawn: 3 m off, clear of the first player to join, out to 11 m, within the chunks next to the spawn's.
 const NEAREST_VOXELS = 6;
 const FARTHEST_VOXELS = 22;

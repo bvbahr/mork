@@ -2614,8 +2614,13 @@ pub fn map_column_top(
     z: i32,
     opaque: impl Fn(MorkBlockId) -> bool,
 ) -> i32 {
-    let building_top = sq.buildings.iter().filter(|b| b.contains_column(x, z)).map(BuiltBuilding::top_y).max();
-    let mut sampler = ColumnSampler::alone(wg, map, sq, seed, [x, z]);
+    column_top_of(ColumnSampler::alone(wg, map, sq, seed, [x, z]), opaque)
+}
+
+/// [`map_column_top`] of `sampler`'s column.
+fn column_top_of(mut sampler: ColumnSampler<'_>, opaque: impl Fn(MorkBlockId) -> bool) -> i32 {
+    let (x, z) = (sampler.x, sampler.z);
+    let building_top = sampler.sq.buildings.iter().filter(|b| b.contains_column(x, z)).map(BuiltBuilding::top_y).max();
     let most = sampler.column.feet.iter().map(|f| f.ground).max().unwrap_or(0);
     let over_y = most.div_euclid(Q) as i32 + 1;
     let start_y = over_y.max(building_top.unwrap_or(MIN_Y - 1));
@@ -2636,9 +2641,52 @@ pub(crate) fn map_land_top(
     map: &Map,
     sq: SquareView<'_>,
     seed: u64,
-    [x, z]: [i32; 2],
+    at: [i32; 2],
     is: impl Fn(MorkBlockId) -> bool,
 ) -> i32 {
+    land_top_of(wg, map, sq, seed, at, &mut None, is)
+}
+
+/// The highest [`map_land_top`] of the columns `low..=high`, or `None` where one of them has none. All of them are of
+/// one cell, whose feet are worked out once, and not at all where the houses answer for every column.
+pub(crate) fn map_cell_land_top(
+    wg: &MorkWorldgen,
+    map: &Map,
+    sq: SquareView<'_>,
+    seed: u64,
+    [low, high]: [[i32; 2]; 2],
+    is: impl Fn(MorkBlockId) -> bool,
+) -> Option<i32> {
+    debug_assert!(cell_low(low) == cell_low(high), "{low:?} to {high:?} is more than one cell");
+    let mut feet = None;
+    let mut highest = NO_TOP;
+    for z in low[1]..=high[1] {
+        for x in low[0]..=high[0] {
+            let top = land_top_of(wg, map, sq, seed, [x, z], &mut feet, &is);
+            if top == NO_TOP {
+                return None;
+            }
+            highest = highest.max(top);
+        }
+    }
+    (highest != NO_TOP).then_some(highest)
+}
+
+/// [`map_land_top`], with `feet` holding those of the column's cell once a column of it has asked.
+fn land_top_of(
+    wg: &MorkWorldgen,
+    map: &Map,
+    sq: SquareView<'_>,
+    seed: u64,
+    [x, z]: [i32; 2],
+    feet: &mut Option<[Foot; 4]>,
+    is: impl Fn(MorkBlockId) -> bool,
+) -> i32 {
+    let mut sampler = || {
+        let at = [x, z];
+        let feet = feet.get_or_insert_with(|| column_feet(map, sq, seed, at));
+        ColumnSampler::new(wg, map, sq, seed, at, Column::of_feet(feet, at))
+    };
     for placed in sq.buildings.iter().filter(|b| b.contains_column(x, z)).map(|b| &b.placed) {
         let (low, high) = (placed.footprint_min_xz(), placed.footprint_max_xz());
         let within =
@@ -2654,11 +2702,22 @@ pub(crate) fn map_land_top(
             return placed.origin[1] - 1;
         }
         if within(i32::from(placed.overhang)) {
-            let mut sampler = ColumnSampler::alone(wg, map, sq, seed, [x, z]);
-            return topmost_from(&mut sampler, placed.lowest_roof_world_y() - 1, is);
+            return topmost_from(&mut sampler(), placed.lowest_roof_world_y() - 1, is);
         }
     }
-    map_column_top(wg, map, sq, seed, x, z, is)
+    column_top_of(sampler(), is)
+}
+
+/// The parts of the columns `low..=high` that each cell has, as their lowest and highest column.
+pub(crate) fn cell_parts(low: [i32; 2], high: [i32; 2]) -> impl Iterator<Item = [[i32; 2]; 2]> {
+    let [first, last] = [low, high].map(cell_low);
+    let cells = move |axis: usize| (first[axis]..=last[axis]).step_by(CELL as usize);
+    cells(1).flat_map(move |z| {
+        cells(0).map(move |x| {
+            let cell = [x, z];
+            [[0, 1].map(|axis| low[axis].max(cell[axis])), [0, 1].map(|axis| high[axis].min(cell[axis] + CELL - 1))]
+        })
+    })
 }
 
 #[cfg(test)]
@@ -3206,6 +3265,77 @@ mod tests {
             });
         }
         assert!(natural > 0 && road > 0 && bored > 0, "natural {natural}, road {road}, bored {bored}");
+    }
+
+    /// Fails where a range of columns round one of `places` is answered other than its columns one by one. Returns
+    /// how many of the ranges had a column without land.
+    pub(super) fn ranges_answer_as_their_columns(
+        store: &crate::world::store::ChunkStore,
+        table: &MorkBlockTable,
+        places: &[(&str, [i32; 2])],
+    ) -> u32 {
+        let solid = |b| table.solid(b);
+        let mut none = 0;
+        for &(name, [px, pz]) in places {
+            for [dx, dz] in columns([-5, -5], [3, 3]) {
+                for [wide, deep] in [[1, 1], [2, 3], [5, 5], [6, 2]] {
+                    let low = [px + dx, pz + dz];
+                    let high = [low[0] + wide - 1, low[1] + deep - 1];
+                    let each = columns(low, [high[0] + 1, high[1] + 1]).map(|[x, z]| store.land_top(x, z, solid));
+                    let want = { each }.try_fold(i32::MIN, |most, top| (top != NO_TOP).then(|| most.max(top)));
+                    none += u32::from(want.is_none());
+                    assert_eq!(store.land_top_over(low, high, solid), want, "{name}: {low:?} to {high:?}");
+                }
+            }
+        }
+        none
+    }
+
+    /// Fails if a range of columns is answered other than its columns one by one over natural land, a road, a
+    /// tunnel's hill, inside a house, at its wall and under its eaves, in ranges that cross a cell's side and a map
+    /// square's side. The porch and the chimney are `porch_tests`'.
+    #[test]
+    fn a_range_of_columns_has_the_land_that_its_columns_have_one_by_one() {
+        let (map, table, squares, mut store) = new_ground();
+        let pitched = find_house(&map, &squares, false, 2);
+        let village = square_of_voxel(-692, 316);
+        let tunnel = square_of_voxel(-477, 4204);
+        let around = (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| [village[0] + dx, village[1] + dz]));
+        squares.attach(&mut store, &around.chain([tunnel]).collect::<Vec<_>>());
+        let side = SQUARE as i32;
+        let (mut road, mut bored) = (None, None);
+        for sq in [village, tunnel] {
+            squares.make(sq);
+            squares.read(sq, |built| {
+                let low = [sq[0] as i32 * side, sq[1] as i32 * side];
+                for [x, z] in columns(low, [low[0] + side, low[1] + side]).step_by(127) {
+                    let (wide_x, wide_z) = (i64::from(x), i64::from(z));
+                    if built.buildings.iter().any(|b| b.contains_column(x, z)) {
+                        continue;
+                    }
+                    if built.list.foot(&map, squares.seed(), wide_x, wide_z).has_bores() {
+                        bored = bored.or(Some([x, z]));
+                    } else if built.list.tread(&map, wide_x, wide_z).is_some() {
+                        road = road.or(Some([x, z]));
+                    }
+                }
+            });
+        }
+        let house = &pitched.0.placed;
+        let (low, high) = (house.footprint_min_xz(), house.footprint_max_xz());
+        // The village's square ends at x = 0 and at z = 0.
+        let places = [
+            ("natural", [-700, 900]),
+            ("road", road.expect("a road")),
+            ("tunnel", bored.expect("a bore")),
+            ("inside", low),
+            ("wall", high),
+            ("eaves", [low[0] - i32::from(house.overhang), low[1] - 1]),
+            ("square side x", [0, 700]),
+            ("square side z", [-700, 0]),
+            ("square corner", [0, 0]),
+        ];
+        ranges_answer_as_their_columns(&store, &table, &places);
     }
 
     /// The street that the town's frames are timed on (`content/sets/town-street.ts`) is one: a road underfoot,

@@ -48,6 +48,8 @@ mod storage;
 mod told;
 
 pub use actors::{ActorHandle, SearchTally};
+#[cfg(feature = "test-hooks")]
+pub use desk::TOPS_IN_A_ROW;
 pub use desk::{DespawnMobError, EditAsked, PerceptionReply, PerceptionState, SpawnMobError, SpawnedMob};
 pub use mobs::MobIdle;
 #[cfg(feature = "test-hooks")]

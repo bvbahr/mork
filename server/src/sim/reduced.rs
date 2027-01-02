@@ -828,9 +828,6 @@ pub(super) fn stand_faceted(
     view: &FacetView<'_>,
 ) -> (GroundCheck, ActorState) {
     let habitus = reach.habitus();
-    if facets::overlaps_solid(cells, habitus, &state.position, view) {
-        return (GroundCheck::InBlock, *state);
-    }
     let body = facets::BodyBox::new(habitus.radius, habitus.height).at(facets::feet_of(&state.position));
     let radius = (body.high[0] - body.low[0]) / 2;
     #[allow(clippy::cast_possible_truncation, reason = "drop_m is at most a metre")]
@@ -840,6 +837,10 @@ pub(super) fn stand_faceted(
     let origin = ChunkPos::new(state.position.chunk[0], state.position.chunk[1], state.position.chunk[2]);
     if cells.gather(view, origin, &bounds).is_err() {
         return (GroundCheck::NoGround, *state);
+    }
+    // The way down is gathered with the place itself: a gathering costs more than what is asked of it.
+    if cells.overlaps_actor(&body, radius) {
+        return (GroundCheck::InBlock, *state);
     }
     let sweep = cells.sweep_actor(&body, radius, facets::Axis::Y, -drop_u);
     match sweep.met {

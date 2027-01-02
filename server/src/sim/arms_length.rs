@@ -1,5 +1,5 @@
 //! The horde the lit bench at arm's length measures (`content/sets/trial-horde-d256-night-lit.content.ts`): on the
-//! set's laid ground every zombie it places hunts the player who holds the flashlight, whose light shows them to it,
+//! set's slope every zombie in sight of the player who holds the flashlight, whose light shows them to it, hunts them,
 //! and the horde closes in to arm's length.
 use super::tests::*;
 use super::*;
@@ -16,6 +16,9 @@ const TO_ARRIVE: u32 = 90;
 const WATCHED: u32 = 600;
 /// The last of those ticks, in which the horde has arrived: 5 s, where the window's dearest frames lie.
 const ARRIVED_FOR: u32 = 150;
+/// Those of the 248 that stand farther from the player than a zombie sees, up the slope ahead: 10 to 11 m on and 5 m
+/// higher, where its 12 m end. They wander and never hunt.
+const UNSEEING: u64 = 3;
 /// How many of the 248 have come to the player when the horde has arrived: more than the nine in ten the bench's run
 /// wants in a tenth of its frames (`frame_gates::drawn_lit` of the harness).
 const ARRIVED: usize = 230;
@@ -23,7 +26,7 @@ const ARRIVED: usize = 230;
 const ARRIVED_M: f32 = 3.0;
 
 #[test]
-fn the_lit_bench_s_whole_horde_hunts_its_player_and_closes_in_on_them() {
+fn the_lit_bench_s_horde_in_sight_hunts_its_player_and_closes_in_on_them() {
     let mut arena = Arena::generated("trial-horde-d256-night-lit");
     for _ in 0..BEFORE_THE_JOIN {
         arena.step_tick();
@@ -51,7 +54,7 @@ fn the_lit_bench_s_whole_horde_hunts_its_player_and_closes_in_on_them() {
         arena.step_tick();
         let hunting = arena.stats().mobs_hunting - hunted;
         hunted += hunting;
-        assert_eq!(hunting, 248, "the zombies hunting, {tick} ticks on");
+        assert_eq!(hunting, 248 - UNSEEING, "the zombies hunting, {tick} ticks on");
         let near = arrived(&arena);
         assert!(tick < TO_ARRIVE || near > zombies.len() / 2, "{near} have come, {tick} ticks on");
         assert!(tick < TO_ARRIVE + WATCHED - ARRIVED_FOR || near >= ARRIVED, "{near} have come, {tick} ticks on");

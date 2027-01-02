@@ -47,13 +47,14 @@ shopt -s inherit_errexit
     || { echo "world: no optimised world tests from the current build; \`build.sh linux --bundle\` builds them" >&2; exit 1; }
 # The test binary was built elsewhere, so the content is where this checkout has it compiled; a set
 # that is not there ends the run before its stamp begins, which only its verdict follows.
-MORK_CONTENT=$(content_dir base)
+MORK_CONTENT=$(content_dir new-ground)
 export MORK_CONTENT
 mkdir -p "$run_dir"
 budget_run_wait world
 stamp=$run_dir/world.stamp
 harness stamp begin "$stamp" release $$ \
     "$(client_identity linux)" "$(server_identity linux)" "$(world_identity linux)"
+harness stamp ground "$stamp" "$MORK_CONTENT"
 
 log=$run_dir/world.log
 status=0

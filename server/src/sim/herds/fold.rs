@@ -15,7 +15,7 @@ use super::unfold::PlayerPositions;
 use super::{Herd, HerdId, HerdPos, HerdStream, Herds, SearchProgress};
 use crate::actors::ActorHandle;
 use crate::block::Shared;
-use crate::mobs::{FoldBlock, Mobs};
+use crate::mobs::{FoldBlock, Mob, Mobs};
 use crate::sim::Sim;
 
 /// Per-tick look and fold counts returned from `Sim::step_fold`.
@@ -52,7 +52,7 @@ pub(super) fn dist_sq_within_m(from: &MorkPosition, to: &MorkPosition, radius_m:
 }
 
 /// Whether `from` lies horizontally within `radius_m` (inclusive) of `to`.
-pub(crate) fn within_join_radius(from: &MorkPosition, to: &MorkPosition, radius_m: u32) -> bool {
+pub(super) fn within_join_radius(from: &MorkPosition, to: &MorkPosition, radius_m: u32) -> bool {
     dist_sq_within_m(from, to, radius_m).is_some()
 }
 
@@ -69,7 +69,7 @@ impl FoldLedger {
         let mut total_live = 0_u32;
         let mut cached: Option<(HerdId, usize)> = None;
         for (_, mob) in mobs.iter() {
-            let Some(herd_id) = mob.herd else { continue };
+            let Some(herd_id) = mob.herd() else { continue };
             let idx = match cached {
                 Some((cached_id, cached_idx)) if cached_id == herd_id => cached_idx,
                 _ => {
@@ -103,6 +103,16 @@ struct FoldCandidate {
 }
 
 impl Sim {
+    /// Keeps for the herd gauges whether the mob `handle` names, standing at `pos`, is far from its herd's place.
+    /// Both move without a word of it, so this is as of a mob's last look and not of the tick.
+    pub(crate) fn look_from_herd(&mut self, handle: ActorHandle, pos: &MorkPosition) {
+        let Some(herd) = self.mobs.get(handle).and_then(Mob::herd) else { return };
+        let herds = self.herds.as_ref().expect("a mob has a herd only where there are herds");
+        let place = herds.get(herd).expect("live mob references an existing herd line").place.to_position();
+        let far = !within_join_radius(pos, &place, herds.limits.join_radius_m);
+        self.mobs.set_far(handle, far);
+    }
+
     /// Looks at this tick's slice of actor slots and folds eligible herding mobs sequentially in
     /// ascending slot order before herds unfold.
     pub(super) fn step_fold(
@@ -140,27 +150,24 @@ impl Sim {
             let kind = actor.kind;
             let pos = actor.state.position;
             let grounded = actor.state.grounded;
+            if self.mobs.get(handle).is_none() {
+                continue;
+            }
+            self.look_from_herd(handle, &pos);
             if herd_table.of(kind).is_none() {
                 continue;
             }
-            let Some(mob) = self.mobs.get_mut(handle) else {
-                continue;
-            };
             out.looked += 1;
-
-            if players.any_within(&pos, fold_reach) {
-                mob.away_looks = 0;
-                mob.fold_block = None;
-                continue;
-            }
-            let next = mob.away_looks.saturating_add(1).min(limits.fold_after_s);
-            mob.away_looks = next;
+            let mob = self.mobs.get_mut(handle).expect("looked at above");
+            let owner = mob.herd();
+            let away = !players.any_within(&pos, fold_reach);
+            mob.away_looks = if away { mob.away_looks.saturating_add(1).min(limits.fold_after_s) } else { 0 };
             // In the air waits until landed with its count kept; it is not blocked by table room.
-            if !grounded || next < limits.fold_after_s {
-                mob.fold_block = None;
+            if !away || !grounded || mob.away_looks < limits.fold_after_s {
+                self.mobs.set_fold_block(handle, None);
                 continue;
             }
-            let candidate = FoldCandidate { handle, kind, pos, owner: mob.herd };
+            let candidate = FoldCandidate { handle, kind, pos, owner };
             let ledger = ledger
                 .get_or_insert_with(|| FoldLedger::gather(self.herds.as_ref().expect("herds present"), &self.mobs));
             if self.try_fold_mob(shared, candidate, limits, ledger) {
@@ -212,7 +219,7 @@ impl Sim {
 
         // An unherded mob needs room in `max_members` before taking either rule 2 or rule 3.
         if candidate.owner.is_none() && ledger.total_members >= limits.max_members {
-            self.mobs.get_mut(candidate.handle).expect("mob still live").fold_block = Some(FoldBlock::NoRoom);
+            self.mobs.set_fold_block(candidate.handle, Some(FoldBlock::NoRoom));
             return false;
         }
 
@@ -244,7 +251,7 @@ impl Sim {
         }
 
         // 4. Nowhere: stay live, count for want of a line, and retry on the next look.
-        self.mobs.get_mut(candidate.handle).expect("mob still live").fold_block = Some(FoldBlock::NoLine);
+        self.mobs.set_fold_block(candidate.handle, Some(FoldBlock::NoLine));
         false
     }
 

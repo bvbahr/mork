@@ -22,8 +22,8 @@ use mork_core::content::{
 use mork_core::movement::duration_ticks;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, MAX_CHUNK_XZ, VOXELS_PER_METRE};
 
-use crate::mobs::HerdAnchor;
-use crate::stats::{HerdFolds, HerdRefusals, HerdStats, HerdStayedLive};
+use crate::mobs::{HerdAnchor, HerdCounts};
+use crate::stats::{HerdFolds, HerdRefusals, HerdStats};
 use crate::storage::SavedHerds;
 
 #[cfg(feature = "test-hooks")]
@@ -41,7 +41,6 @@ mod unfold;
 #[cfg(test)]
 mod unfold_tests;
 
-pub(crate) use fold::within_join_radius;
 use unfold::HeldTry;
 pub(crate) use unfold::MAX_TRIES_PER_TICK;
 
@@ -439,14 +438,14 @@ impl Herds {
 
     /// Snapshot of table gauges and cumulative travel, unfolding and folding counters, combined
     /// with live gauges from `Mobs`.
-    pub(crate) fn stats(&self, live: u32, far_from_herd: u32, stayed_live: HerdStayedLive) -> HerdStats {
+    pub(crate) fn stats(&self, mobs: HerdCounts) -> HerdStats {
         let travelling =
             u32::try_from(self.rows.iter().filter(|herd| herd.rest_ticks == 0).count()).expect("herd count fits u32");
         HerdStats {
             herds: u32::try_from(self.rows.len()).expect("herd count fits u32"),
             folded: self.folded_total(),
-            live,
-            far_from_herd,
+            live: mobs.live,
+            far_from_herd: mobs.far,
             travelling,
             trips_completed: self.trips_completed,
             waiting: self.waiting,
@@ -456,7 +455,7 @@ impl Herds {
             unfolded_wide: self.unfolded_wide,
             refused: self.refused,
             folds: self.folds,
-            stayed_live,
+            stayed_live: mobs.stayed_live,
         }
     }
 
@@ -597,6 +596,7 @@ mod tests {
     use mork_core::net::MorkLinkStats;
     use mork_test_support::{Scratch, thread_allocations};
 
+    use super::fold::within_join_radius;
     use super::*;
     use crate::actors::ActorHandle;
     use crate::block::{Block, herding_test_options, herding_test_shared};
@@ -889,7 +889,7 @@ mod tests {
         let (sx, sz) = (options.content.players.spawn_x, options.content.players.spawn_z);
         for offset in [0, 4] {
             let spawned = block.sim.spawn_mob(&block.shared, hunter, sx + offset, sz, 0.0).expect("spawn");
-            block.sim.mobs.get_mut(spawned.handle).expect("mob").herd = Some(herd_one);
+            block.sim.mobs.set_herd(spawned.handle, herd_one);
         }
         block.sim.capture(&mut file, 0, Cut::default());
         file.publish().expect("publish split exact limit");
@@ -950,9 +950,9 @@ mod tests {
         let first_a = block.sim.spawn_mob(&block.shared, hunter, sx, sz, 0.0).expect("a1").handle;
         let second_a = block.sim.spawn_mob(&block.shared, hunter, sx + 4, sz, 0.0).expect("a2").handle;
         let only_b = block.sim.spawn_mob(&block.shared, hunter, sx + 8, sz, 0.0).expect("b1").handle;
-        block.sim.mobs.get_mut(first_a).expect("mob").herd = Some(id_a);
-        block.sim.mobs.get_mut(second_a).expect("mob").herd = Some(id_a);
-        block.sim.mobs.get_mut(only_b).expect("mob").herd = Some(id_b);
+        block.sim.mobs.set_herd(first_a, id_a);
+        block.sim.mobs.set_herd(second_a, id_a);
+        block.sim.mobs.set_herd(only_b, id_b);
 
         // Round-trip through save so Herd A with folded=0 and live=2 is accepted and restored.
         block.sim.capture(&mut file, 0, Cut::default());

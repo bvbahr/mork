@@ -179,7 +179,7 @@ impl Entry {
     }
 
     /// What it ran on beside its code, which only runs alike are compared across: each part's
-    /// machine, governor, GPU and render path, from its report's stamps.
+    /// machine, governor, GPU, render path and ground, from its report's stamps.
     fn setup(&self) -> Option<Value> {
         let stamps = self.report.as_ref()?["stamps"].as_object()?;
         let setup: serde_json::Map<String, Value> = stamps
@@ -194,6 +194,14 @@ impl Entry {
             })
             .collect();
         Some(setup.into())
+    }
+
+    /// The ground its report's stamps name, `facets` or `blocks`: each part's, where they differ.
+    fn ground(&self) -> String {
+        let setup = self.setup();
+        let parts = setup.as_ref().and_then(Value::as_object).into_iter().flatten();
+        let named: BTreeSet<&str> = parts.filter_map(|(_, stamp)| stamp["ground"].as_str()).collect();
+        if named.is_empty() { "not said".into() } else { named.into_iter().collect::<Vec<_>>().join(" and ") }
     }
 
     /// Whether it ran on the same machine with the same setup as `other`.
@@ -827,15 +835,28 @@ pub fn due(root: &Path, store: &Path, head: &str, out: &mut dyn Write) -> Done {
 }
 
 /// How far each budget is from its figures over the last `runs` main-line runs that stand for their
-/// commits, of each run on each machine apart: the share of the budget the worst figure took, latest,
+/// commits, of each run on each machine and setup apart, as runs of two setups are not compared (a change
+/// of ground among them): the share of the budget the worst figure took, latest,
 /// median, worst, and the median of the older half against the newer, the evidence for proposing to
 /// move a budget (D-XZPKTZAKR3B25SHE). The owner rules.
 pub fn headroom(store: &Path, runs: usize, out: &mut dyn Write) -> Done {
     let (all, anchors) = (entries(store)?, anchors(store)?);
     let mut taken: BTreeMap<(String, String), Vec<f64>> = BTreeMap::new();
     let mut counted: BTreeMap<String, usize> = BTreeMap::new();
+    // Each setup met, newest first, with the name its rows go under.
+    let mut setups: Vec<(&Entry, String)> = Vec::new();
     for entry in all.iter().rev().filter(|entry| stands(entry, &all, &anchors)) {
-        let of = format!("{} on {}", entry.run, entry.machine);
+        let of = if let Some((_, of)) = setups.iter().find(|(other, _)| other.alike(entry)) {
+            of.clone()
+        } else {
+            let mut of = format!("{} on {}, ground {}", entry.run, entry.machine, entry.ground());
+            let alike_in_name = setups.iter().filter(|(_, other)| other.split(" (").next() == Some(&of)).count();
+            if alike_in_name > 0 {
+                let _ = write!(of, " (setup {})", alike_in_name + 1);
+            }
+            setups.push((entry, of.clone()));
+            of
+        };
         let count = counted.entry(of.clone()).or_default();
         if *count == runs {
             continue;
@@ -858,7 +879,7 @@ pub fn headroom(store: &Path, runs: usize, out: &mut dyn Write) -> Done {
     }
     writeln!(
         out,
-        "Over the last {runs} main-line runs that stand for their commits, of each run on each machine; % of \
+        "Over the last {runs} main-line runs that stand for their commits, of each run on each machine and setup, the newest setup first; % of \
          the budget taken (a budget of 0: the worst count)\n"
     )?;
     writeln!(
@@ -1074,6 +1095,51 @@ mod tests {
         let flagged = governed(work, 600, "powersave", None, 60);
         compared(&store, &flagged).unwrap();
         (store, anchor, flagged)
+    }
+
+    /// A run of the store's whose stamps say `ground`, or none as an entry from before it has.
+    fn grounded(work: &Path, tick: u64, ground: Option<&str>, seconds: u64) -> String {
+        let logs = logs(work, 0, Some(tick), "c1");
+        let file = logs.join("run").join(super::super::REPORT_JSON);
+        let mut report = read_json(&file).unwrap().unwrap();
+        report["stamps"] = match ground {
+            Some(ground) => json!({ "world": { "governor": "governor performance", "ground": ground } }),
+            None => json!({ "world": { "governor": "governor performance" } }),
+        };
+        write_json(&file, &report).unwrap();
+        recorded(&work.join("store"), &logs, Kind::Main, None, seconds).unwrap()
+    }
+
+    #[test]
+    fn a_run_on_other_ground_is_neither_reference_nor_in_the_same_headroom() {
+        let work = work("store-ground");
+        let store = work.join("store");
+        fs::create_dir(&store).unwrap();
+        let before = grounded(&work, 500, None, 0);
+        pin(&store, &before, &mut Vec::new()).unwrap();
+        compared(&store, &before).unwrap();
+        let load = |id: &str| Entry::load(&store.join(RUNS).join(id)).unwrap();
+        // A second on the old ground, which compares clean and so stands for its commit beside the anchor.
+        compared(&store, &grounded(&work, 500, None, 30)).unwrap();
+
+        // The first run on the new ground has nothing to be compared with, anchored as the old is.
+        let first = grounded(&work, 500, Some("facets"), 60);
+        compared(&store, &first).unwrap();
+        assert!(!load(&first).referenced());
+        assert_eq!(load(&first).differences(&load(&before)), "world ground facets, not none");
+        // The second names the first, once that is pinned.
+        pin(&store, &first, &mut Vec::new()).unwrap();
+        let second = grounded(&work, 500, Some("facets"), 120);
+        compared(&store, &second).unwrap();
+        let compared_with = References::of(load(&second).compared.as_ref().unwrap());
+        assert_eq!(compared_with.anchor, Some(first));
+
+        let mut out = Vec::new();
+        headroom(&store, 8, &mut out).unwrap();
+        let said = String::from_utf8(out).unwrap();
+        for rows in ["ground facets |", "ground not said |"] {
+            assert!(said.contains(&format!("scenario-world on {MACHINE}, {rows}")), "{said}");
+        }
     }
 
     fn owed_in(store: &Path) -> Owed {

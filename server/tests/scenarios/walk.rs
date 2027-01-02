@@ -12,6 +12,7 @@ use mork_core::content::DevtoolsGrant;
 use mork_core::movement::{Action, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput};
 use mork_core::net::LinkConditions;
 use mork_core::predict::{MorkBuildCounts, MorkPredictionCounts};
+use mork_core::protocol::OFFSET_QUANTUM_METRES;
 use mork_core::replica::MorkViewDistance;
 use mork_core::session::MorkSessionSpec;
 use mork_core::world::block::{AIR, MorkBlockId};
@@ -118,6 +119,14 @@ fn play(client: &mut ScriptedClient, input: MoveInput, ticks: u64) -> Vec<Played
             Played { walked, player: client.core().view().player }
         })
         .collect()
+}
+
+/// Fails unless the pose shown is the one told: the told one is quantized for the wire, and the player's own body is
+/// told in full, so the two agree within the wire's quantum on every axis.
+fn assert_told(player: &MorkPlayer, what: &str) {
+    let (shown, told) = (metres(&player.position), metres(&player.told_position));
+    let near = (0..3).all(|axis| (shown[axis] - told[axis]).abs() <= f64::from(OFFSET_QUANTUM_METRES));
+    assert!(near, "{what}: shown {shown:?}, told {told:?}");
 }
 
 /// How far, in metres along y, the pose shown was above the server's last word of it, at most.
@@ -286,7 +295,7 @@ fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
     assert!(to[2] - from[2] > 2.0, "the player walked {} m toward the wall", to[2] - from[2]);
     assert!(to[2] >= front - radius - 0.5, "the player stopped {} m short of the wall", front - radius - to[2]);
     assert!(stopped.grounded != 0, "a player at a wall stands on the ground");
-    assert_eq!(metres(&stopped.position), metres(&stopped.told_position), "what is shown is what the server says");
+    assert_told(&stopped, "what is shown is what the server says");
     assert!(to[2] <= front - radius + 1e-3, "the server has the player at z {} past the wall's face", to[2]);
     let counts = client.view().prediction.counts;
     println!("prediction after the wall: {counts:?}");
@@ -298,7 +307,7 @@ fn a_player_stands_where_it_spawns_walks_and_is_stopped_by_a_wall() {
     let played = play(&mut client, STILL, 15);
     let rest = settle(&mut client, &played);
     assert_eq!(metres(&rest.position), to, "the player moved with nothing asked of it");
-    assert_eq!(metres(&rest.position), metres(&rest.told_position), "what is shown is what the server says");
+    assert_told(&rest, "what is shown is what the server says");
     let truth = |walker: &MorkPlayer, watcher: &MorkPlayer| {
         let [wx, wy, wz] = metres(&walker.position);
         let [vx, vy, vz] = metres(&watcher.position);
@@ -346,8 +355,12 @@ fn fly_under_a_ceiling_and_land(server: &Server, client: &mut ScriptedClient, wa
     const RISE: MoveInput = MoveInput { jump: true, ..STILL };
     const BACK: MoveInput = MoveInput { forward: -127, ..STILL };
     let mut admitted = [MorkModeAdmission::Admitted; MOVEMENT_MODES];
-    admitted[MorkMovementMode::Climb as usize] = MorkModeAdmission::ByMovement;
-    assert_eq!(client.view().mode_admissions, admitted, "the welcome admits every mode but the one movement enters");
+    for mode in
+        [MorkMovementMode::Climb, MorkMovementMode::LyingDown, MorkMovementMode::Prone, MorkMovementMode::GettingUp]
+    {
+        admitted[mode as usize] = MorkModeAdmission::ByMovement;
+    }
+    assert_eq!(client.view().mode_admissions, admitted, "the welcome admits every mode but those movement enters");
     let denied_before = server.stats().modes_denied;
     assert_eq!(client.choose_mode(MorkMovementMode::Climb).mode, MorkMovementMode::Walk, "no ask enters a climb");
     assert_eq!(server.stats().modes_denied, denied_before + 1, "and it is counted");
@@ -579,7 +592,7 @@ fn lose_each_stream_of_the_tick(client: &mut ScriptedClient, server: &Server, na
     assert!(first - last > 0.3, "{name}: shown {} m back with no Tick", first - last);
     let back = settle(client, &played);
     assert_eq!(client.view().ticks_received, heard, "{name}: a Tick was heard while they were lost");
-    assert_eq!(metres(&back.position), metres(&back.told_position), "{name}: shown is told with no Tick");
+    assert_told(&back, &format!("{name}: shown is told with no Tick"));
     client.ignore_ticks(false);
 
     // No actors: let the server's word overtake the last walked stamp so the horizon is stale, then lose actors;
@@ -598,7 +611,7 @@ fn lose_each_stream_of_the_tick(client: &mut ScriptedClient, server: &Server, na
     assert_eq!(client.view().player.tick, told, "{name}: the server's word of the player came while actors were lost");
     client.ignore_actors(false);
     let forth = settle(client, &played);
-    assert_eq!(metres(&forth.position), metres(&forth.told_position), "{name}: shown is told once actors return");
+    assert_told(&forth, &format!("{name}: shown is told once actors return"));
 
     // Neither: no tick is heard, so no input is claimed, however long the server goes on.
     client.ignore_ticks(true);
@@ -617,7 +630,7 @@ fn lose_each_stream_of_the_tick(client: &mut ScriptedClient, server: &Server, na
     client.ignore_actors(false);
     let played = play(client, STILL, LOST_TICKS);
     let rest = settle(client, &played);
-    assert_eq!(metres(&rest.position), metres(&rest.told_position), "{name}: shown is told once both return");
+    assert_told(&rest, &format!("{name}: shown is told once both return"));
 
     // A word that was late or lost is no hole in what was sent, and no stall of the replay: nothing was given up.
     let after = counts(client);
@@ -638,11 +651,11 @@ fn fly_and_land_over_the_link(client: &mut ScriptedClient, name: &str) {
     assert!(flown.mode == MorkMovementMode::Fly && flown.grounded == 0, "{name}: the flier is {flown:?}");
     let climbed = metres(&flown.position)[1] - ground_y;
     assert!(climbed > 0.3, "{name}: the flier rose only {climbed} m");
-    assert_eq!(metres(&flown.position), metres(&flown.told_position), "{name}: shown is told in flight");
+    assert_told(&flown, &format!("{name}: shown is told in flight"));
     assert_eq!(client.choose_mode(MorkMovementMode::Walk).mode, MorkMovementMode::Walk, "{name}: walking was not told");
     let landed = play_and_settle(client, STILL, 4 * LOST_TICKS);
     assert!(landed.mode == MorkMovementMode::Walk && landed.grounded != 0, "{name}: the walker is {landed:?}");
-    assert_eq!(metres(&landed.position), metres(&landed.told_position), "{name}: shown is told on landing");
+    assert_told(&landed, &format!("{name}: shown is told on landing"));
 }
 
 /// The wall is taken down by the server while the player stands at it: on a lossless link the bulk of the wall is
@@ -700,7 +713,7 @@ fn walk_through_a_wall_taken_down_while_replaying(
     if lossless {
         assert_eq!(client.view().prediction.counts.stalls, before.stalls, "{name}: live pillar edits stalled replay");
     }
-    assert_eq!(metres(&rest.position), metres(&rest.told_position), "{name}: shown is told after the edit");
+    assert_told(&rest, &format!("{name}: shown is told after the edit"));
     let at = metres(&rest.position)[2];
     assert!(at > way.front(), "{name}: the player stayed at z {at}, short of the gap in the wall at {}", way.front());
 }
@@ -718,10 +731,7 @@ fn end_world_returns_shown_pose_to_authority(client: &mut ScriptedClient) {
     );
     client.end_world();
     let ended = client.core().view().player;
-    assert_eq!(
-        ended.position, ended.told_position,
-        "ending a world without a new actors frame must return the shown pose to authority"
-    );
+    assert_told(&ended, "ending a world without a new actors frame must return the shown pose to authority");
     client.ignore_actors(false);
 }
 
@@ -759,7 +769,7 @@ fn a_player_predicted_over_an_impaired_link_walks_to_the_wall_and_settles_where_
     let rest = play_and_settle(&mut client, STILL, flush);
     let walked = metres(&rest.position)[2] - metres(&start.position)[2];
     assert!(walked > 2.0, "{name}: the player walked {walked} m toward the wall");
-    assert_eq!(metres(&rest.position), metres(&rest.told_position), "{name}: what is shown is what the server says");
+    assert_told(&rest, &format!("{name}: what is shown is what the server says"));
     assert!(metres(&rest.position)[2] <= way.front() - radius + 1e-3, "{name}: the server has it past the wall");
     let view = client.view();
     let (stamps, counts) = (view.prediction, view.prediction.counts);

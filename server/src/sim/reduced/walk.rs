@@ -109,7 +109,7 @@ fn heading(
         let arrives = hunt.expect("a mob with a target hunts").arrive_m;
         return Some(Heading { goal: target.last_seen, pace, arrives, ticks: WAY_TICKS, leg: false });
     }
-    let mob_herd = mob.herd;
+    let mob_herd = mob.herd();
     let wander = mob.wander.as_mut()?;
     let goal = wander.leg(at, tick_hz, || herds.and_then(|herds| herds.anchor_of(mob_herd?)))?;
     let WanderPhase::Walking { ticks_left, .. } = wander.phase else { return None };

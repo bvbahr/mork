@@ -81,7 +81,7 @@ case "$run" in
     frame-players | frame-eyes | frame-walk | frame-build | frame-beam | frame-beam-night | frame-beam-glow | frame-beams | frame-beams-coarse | frame-beam-near | frame-beam-glow-near | frame-wall | frame-cracks-wall | frame-cracks-scattered | frame-struck-near | frame-struck-near-night | frame-struck-wood | frame-struck-wood-night) no_arguments "$@"; script=""; set -- run "$run" ;;
     horde-d256-night-lit) no_arguments "$@"; script=""; set -- run "$run" ;;
     crowd | chase) script=""; set -- run "$run" "$@" ;;
-    crowd-d128 | crowd-d128-night | crowd-d256 | crowd-d256-night | crowd-d256-near | crowd-d256-night-near | crowd-d256-night-near-lit | crowd-d128-told | new-ground-d256-night-lit | crowd-d256-told-near | crowd-d256-told-night-near-lit | town-street-night-lit | town-street-walk | town-street-walk-1080 | border-walk | join-quit) no_arguments "$@"; script=""; set -- run "$run" ;;
+    crowd-d128 | crowd-d128-night | crowd-d256 | crowd-d256-night | crowd-d256-near | crowd-d256-night-near | crowd-d256-night-near-lit | crowd-d128-told | crowd-d256-told-near | crowd-d256-told-night-near-lit | town-street-night-lit | town-street-walk | town-street-walk-1080 | border-walk | join-quit) no_arguments "$@"; script=""; set -- run "$run" ;;
     doll-grounded) no_arguments "$@"; script=""; set -- run "$run" ;;
     pitch | walkers | action | first-person) no_arguments "$@"; script=""; set -- run "$run" ;;
     sky-day | sky-night | sky-day-enclosed | sky-night-enclosed) no_arguments "$@"; script=""; set -- run "$run" ;;

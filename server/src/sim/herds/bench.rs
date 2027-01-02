@@ -29,8 +29,8 @@ use crate::stats::HerdStats;
 /// What a tick of the faceted pass may spend, and the parts the bench's cases reckon with.
 pub const FACET_TICK_CAP: u32 = cost::TICK_CAP;
 pub const FACET_HOUSE_CHUNK: u32 = cost::HOUSE_CHUNK;
-/// A try placed or refused on ready ground, its body let down.
-pub const FACET_READY_TRY: u32 = cost::TRY + cost::GROUND + cost::LET_DOWN;
+/// A try on ready ground at its dearest, its body let down: on four ground cells, the most a zombie lies on.
+pub const FACET_READY_TRY: u32 = cost::TRY + cost::ground(4) + cost::READY + cost::let_down(4);
 
 /// Self-contained server block driving `Sim::step_herds` directly for cost measurements.
 pub struct HerdBench {
@@ -385,15 +385,21 @@ impl HerdBench {
         self.block.sim.unfold_ground_y(&herd_pos(at).to_position(), habitus, &self.block.shared)
     }
 
+    /// The state the pass lets down at these metres, which the ground is asked for.
+    pub fn body_over(&mut self, kind: u8, at: [f64; 2]) -> ActorState {
+        let y = self.ground_y(kind, at).expect("the square is warm");
+        standing_state(position_at_ground(&herd_pos(at).to_position(), y))
+    }
+
     /// The state the pass lets down at these metres, with the chunks and columns it needs readied.
     pub fn ready_body(&mut self, kind: u8, at: [f64; 2]) -> ActorState {
-        let y = self.ground_y(kind, at).expect("the square is warm");
-        let state = standing_state(position_at_ground(&herd_pos(at).to_position(), y));
+        let state = self.body_over(kind, at);
         self.ready(kind, &state);
         state
     }
 
-    fn ready(&mut self, kind: u8, state: &ActorState) {
+    /// Readies the chunks and columns `state` needs.
+    pub fn ready(&mut self, kind: u8, state: &ActorState) {
         let there = self.block.sim.ready_faceted(&self.block.shared, kind, state);
         assert!(there, "the squares of a readied body are warm");
     }

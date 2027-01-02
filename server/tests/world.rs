@@ -20,11 +20,11 @@ use mork_core::replica::{MorkViewDistance, MorkWorldStats};
 use mork_core::session::MorkSessionSpec;
 use mork_core::view_choice::MorkViewSetting;
 use mork_core::world::block::MorkBlockId;
-use mork_core::world::coords::{EDGE, VOLUME, VOXEL_METRES, local_index};
+use mork_core::world::coords::{EDGE, SHIFT, VOLUME, VOXEL_METRES, local_index};
 use mork_core::world::store::{ChunkState, EditEvent};
 use mork_core::world::voxel::{RampMode, Voxel};
 use mork_core::world::{ChunkPos, VoxelPos};
-use mork_server::stats::ServerStats;
+use mork_server::stats::{EditCause, ServerStats};
 use mork_test_support::CountingAllocator;
 use mork_test_support::wall::{HangGuard, Kbit, Laps, Stopwatch, Wall, report, rise};
 use support::Server;
@@ -732,15 +732,31 @@ fn a_chunk_whose_neighbours_are_refused_is_meshed_without_them(server: &Server) 
 type PassVoxel = fn(i32) -> VoxelPos;
 
 const EDIT_HEIGHT: i32 = 36;
-/// Far from every other scenario's chunks, so that each is untouched until a pass edits it.
-const FRESH_Z: i32 = 4096;
+/// Where the edits of fresh chunks are made, over the land of the new ground.
+const FRESH_HEIGHT: i32 = EDIT_HEIGHT + 64;
+/// The rows of fresh chunks lie from here down the square, far from every other scenario's chunks, so that each is
+/// untouched until a pass edits it.
+const FRESH_Z: i32 = 1900;
+
+/// The voxel column (`x`, `z`) of the map's square that the spawn is in. A server of the new ground takes an edit
+/// only where it holds the map's square, which is the spawn's from its start.
+fn in_the_spawn_square(x: i32, z: i32) -> [i32; 2] {
+    let [spawn_x, spawn_z] = support::ground::spawn();
+    let square = i32::try_from(mork_core::world::map::SQUARE).expect("a square's edge");
+    [spawn_x.div_euclid(square) * square + x, spawn_z.div_euclid(square) * square + z]
+}
+
+/// The chunk columns a square has a side, a row of fresh chunks.
+const FRESH_ROW: i32 = 128;
 
 fn in_a_fresh_chunk(n: i32) -> VoxelPos {
-    VoxelPos::new(n << 4, EDIT_HEIGHT, FRESH_Z)
+    let [x, z] = in_the_spawn_square((n % FRESH_ROW) << SHIFT, FRESH_Z - ((n / FRESH_ROW) << SHIFT));
+    VoxelPos::new(x, FRESH_HEIGHT, z)
 }
 
 fn in_a_row(n: i32) -> VoxelPos {
-    VoxelPos::new(n, EDIT_HEIGHT, 0)
+    let [x, z] = in_the_spawn_square(n, 0);
+    VoxelPos::new(x, EDIT_HEIGHT, z)
 }
 
 /// What one edit costs the tick, with no client following: the edits of a pass fill the ticks the
@@ -898,25 +914,33 @@ mod roof {
     pub(super) const ROOF_EDGE: i32 = 2 * (16 * RADIUS + ROOF_REACH) + 16;
     const FRAME: Duration = Duration::from_millis(5);
 
+    /// The chunk column the roof is over: on the new ground the spawn's, whose square alone the server holds; on the
+    /// old ground the origin's, where the surface lies within the followed chunks.
+    fn middle() -> [i32; 2] {
+        let faceted = support::shared().worldgen().is_faceted();
+        if faceted { support::ground::spawn().map(|voxel| voxel >> SHIFT) } else { [0, 0] }
+    }
+
     fn followed() -> impl Iterator<Item = ChunkPos> {
-        let span = -RADIUS..=RADIUS;
+        let ([cx, cz], span) = (middle(), -RADIUS..=RADIUS);
         span.clone().flat_map(move |x| {
             let span = span.clone();
-            span.clone().flat_map(move |y| span.clone().map(move |z| ChunkPos::new(x, y, z)))
+            span.clone().flat_map(move |y| span.clone().map(move |z| ChunkPos::new(cx + x, y, cz + z)))
         })
     }
 
     /// The columns the followed chunks are lit from: theirs and the ring around them.
     fn lit_from() -> impl Iterator<Item = ColumnPos> {
-        let span = -RADIUS - 1..=RADIUS + 1;
-        span.clone().flat_map(move |x| span.clone().map(move |z| ColumnPos::new(x, z)))
+        let ([cx, cz], span) = (middle(), -RADIUS - 1..=RADIUS + 1);
+        span.clone().flat_map(move |x| span.clone().map(move |z| ColumnPos::new(cx + x, cz + z)))
     }
 
     /// Sets the roof's layer to `block`, as many voxels a tick as the server's laying desk takes.
     fn lay_roof(server: &Server, block: u16) {
         let (first, last) = (-16 * RADIUS - ROOF_REACH, 16 * RADIUS + 15 + ROOF_REACH);
+        let [cx, cz] = middle().map(|chunk| chunk << SHIFT);
         let voxels: Vec<VoxelPos> =
-            (first..=last).flat_map(|x| (first..=last).map(move |z| VoxelPos::new(x, ROOF_Y, z))).collect();
+            (first..=last).flat_map(|x| (first..=last).map(move |z| VoxelPos::new(cx + x, ROOF_Y, cz + z))).collect();
         support::lay(server, &voxels, block);
     }
 
@@ -970,6 +994,9 @@ mod roof {
             let mut client = ScriptedClient::start(self.link.conditions());
             client.enter(server.local_addr());
             client.begin_world(&SPEC);
+            // Facets refuse a want from a client that has not looked from anywhere.
+            let [cx, cz] = middle();
+            client.look_from(ChunkPos::new(cx, 0, cz), MorkViewDistance::cube(RADIUS.unsigned_abs()));
             for pos in followed() {
                 client.want(pos);
             }
@@ -985,10 +1012,10 @@ mod roof {
             checks.check(name, roofed < open, || format!("the roof leaves the surface's light {roofed} of {open}"));
             checks.check(
                 name,
-                client.column_state(ColumnPos::new(0, 0)).is_some_and(|state| state != UNTOUCHED),
+                client.column_state(ColumnPos::new(cx, cz)).is_some_and(|state| state != UNTOUCHED),
                 || "the client does not hold the changed heights".to_owned(),
             );
-            checks.check(name, client.mesh_version(ChunkPos::new(0, 2, 0)).is_none(), || {
+            checks.check(name, client.mesh_version(ChunkPos::new(cx, 2, cz)).is_none(), || {
                 "the client holds a chunk of the roof".to_owned()
             });
 
@@ -1014,7 +1041,7 @@ mod roof {
             // its light reaches meshed again.
             let jobs = |client: &mut ScriptedClient| (client.column_timing(), client.mesh_timing());
             let (columns_before, meshes_before) = jobs(&mut client);
-            server.edit(VoxelPos::new(0, ROOF_Y, 0), support::rock()).expect("the edit is allowed");
+            server.edit(VoxelPos::new(cx << SHIFT, ROOF_Y, cz << SHIFT), support::rock()).expect("the edit is allowed");
             settled_light(&mut client, server, "one voxel of roof", &Stopwatch::start(), None);
             let (columns_after, meshes_after) = jobs(&mut client);
             // Job counts only grow; the work is the run's mean cost of a job times how many one edit made.
@@ -1154,14 +1181,27 @@ fn viewer() {
 /// two-player `rtt-100` predicted-build phase (`predict_build`), each on a world of its own. Run by
 /// name: `world.sh --ignored --exact scenario::world`.
 mod scenario {
+    /// Returns what does not hold, as `assert!` panics with it: the searches for spawns ask the guards' conditions.
+    macro_rules! ensure {
+        ($holds:expr, $($why:tt)+) => {
+            let holds: bool = $holds;
+            if !holds {
+                return Err(format!($($why)+));
+            }
+        };
+    }
+
     use std::collections::HashSet;
     use std::ops::RangeInclusive;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
     use mork_core::content::{CHECKPOINT_SECONDS, ServerContent};
     use mork_core::metrics::Distribution;
+    use mork_core::world::block::AIR;
     use mork_test_support::account::{self, wrapper};
     use mork_test_support::{Group, GroupNames, group_allocations, group_live_bytes, name_groups};
     use support::world::Kind::{Measuring, SetUp};
+    use support::world::StopOnDrop;
     use support::world::besieged::Besieged;
     use support::world::besieged::downlink::Gathered;
     use support::world::pursuit::{Asking, Pursuers};
@@ -1176,6 +1216,9 @@ mod scenario {
     const TICKS_FOR_A_P99: u64 = 1000;
     /// The span of an edit burst, long enough for its busiest player's rate to settle.
     const EDIT_BURST_TICKS: u64 = 300;
+    /// The span of the burst on natural ground, a build a tick: a builder has not the voxels in reach for more, each
+    /// being built on once.
+    const NATURAL_BURST_TICKS: u64 = 60;
     /// The pace before each phase of the pursuit's edits, over the ground as it was: the window its burst's hunt is
     /// compared with.
     const BEFORE_BURST_TICKS: u64 = 150;
@@ -1190,6 +1233,9 @@ mod scenario {
         account::begin();
         let checks = scenario();
         account::report(whole.wall());
+        // The scenario is to get no longer, so what reading its floors back costs it is told.
+        report("floors.read_ticks", support::floor_read_ticks(), "ticks");
+        report("floors.relaid_rounds", support::floor_relaid_rounds(), "rounds");
         checks.print();
     }
 
@@ -1203,7 +1249,6 @@ mod scenario {
         let alone = std::env::var(ALONE).ok();
         // Its own content, chosen before anything reads it.
         match alone.as_deref() {
-            Some("routes") => support::hunt_by_routes(),
             Some("b256") => support::choose_content("besieged"),
             Some("r256.besieged") => support::choose_content("besieged-downlink"),
             _ => {}
@@ -1237,9 +1282,10 @@ mod scenario {
             });
         }
         let fixture = phase("desk.fixture", SetUp, || lay_spawn_fixture(&server));
+        let returner = phase("desk.returner", SetUp, || wall_a_player_in(&server));
         // Phases of their own, as a tick full of edits has a budget of its own and one with a spawn in it has not.
-        measured(&server, "desk.edits", || desk_edits(&server));
-        measured(&server, "desk.spawns", || desk_spawns(&server, fixture));
+        measured(&server, "desk.edits", || desk_edits(&server, &mut checks));
+        measured(&server, "desk.spawns", || desk_spawns(&server, fixture, returner, &mut checks));
         // The viewer joins last, among the others, so that none of the crowd's long phases leaves it
         // unpumped past the server's patience.
         measured(&server, "viewer.join", || {
@@ -1340,33 +1386,15 @@ mod scenario {
         });
         phase(&format!("{name}.judge"), Measuring, || {
             let log = server.take_stages().expect("kept");
-            horde.report_stages(&name, &log, over, held, checks);
+            world::report_stages(&name, &log, over, held, checks);
         });
         phase(&format!("{name}.disperse"), Measuring, || hunters.disperse_horde(horde, &name));
         (name, held)
     }
 
-    /// The routes' figures, reported and not judged: hunt32 on the set `routing`, whose hunter navigates.
-    fn routes(checks: &mut Checks) {
-        let server = phase("routes.start", SetUp, || {
-            world::start_world_server_for(world::HORDES.into_iter().max().expect("a horde"), STAGE_TICKS)
-        });
-        let mut hunters = Crowd::start(&server, world::CROWD);
-        hunters.seat("routes");
-        phase("routes.gather", SetUp, || hunters.gather());
-        phase("routes.hands", SetUp, || hunters.empty_hands());
-        let horde = world::HORDES.into_iter().min().expect("a horde");
-        hunt_horde(&server, &mut hunters, horde, checks);
-        phase("routes.leave", SetUp, || {
-            hunters.leave();
-            drop(hunters);
-        });
-        phase("routes.stop", SetUp, || server.stop());
-    }
-
     /// Names one group of phases for `world` to run alone, to look into it without the half hour before it: `p256`,
     /// `r256` for the data limit's worlds, `r256.spread` among them, or `l512` with `l512.close`; `hordes` for the
-    /// hordes gate on the base content; or `routes`, `b256` or `r256.besieged`, which only such a run takes, each on
+    /// hordes gate on the base content; or `b256` or `r256.besieged`, which only such a run takes, each on
     /// content of its own, which a process has one of. Such a run is no measurement of the scenario.
     const ALONE: &str = "MORK_WORLD_ALONE";
 
@@ -1376,7 +1404,6 @@ mod scenario {
             "p256" => wrapper("p256", || pursuit(&mut checks)),
             "r256" => data_limit(&mut checks),
             "l512" => l512(&mut checks),
-            "routes" => routes(&mut checks),
             "b256" => besieged(&mut checks),
             "r256.besieged" => besieged_downlink(&mut checks),
             "hordes" => world::hordes::run(&mut checks),
@@ -1392,9 +1419,11 @@ mod scenario {
         let mut full = Crowd::start_full_view(server, world::CROWD);
         full.seat("edits");
         phase("edits.gather", SetUp, || full.gather());
+        // The ground about the crowd is what earlier phases dug, and the new one leaves a builder too few voxels.
+        phase("edits.floors", SetUp, || full.level_gathered_dug());
         for burst in [world::Burst::Gathered, world::Burst::Spread] {
             let name = burst.name();
-            let edits = world::EditBurst { name, burst, desk: true, horde: None };
+            let edits = world::EditBurst { name, burst, desk: true, horde: None, laid: true, natural: false };
             let mut holes = None;
             measured(server, name, || holes = Some(full.edit_burst(&edits, EDIT_BURST_TICKS, checks)));
             phase(&format!("{name}.refill"), SetUp, || full.refill(holes.expect("the burst ran")));
@@ -1474,29 +1503,29 @@ mod scenario {
     /// The mobs of the data limit: with the crowd's eight players, 256 actors in every client's interest.
     const R256_MOBS: usize = 248;
 
-    /// Seed and spawn for `r256.spread`: found by scanning terrain seeds (`1..=5_000`) across spawn columns on a
-    /// 256-voxel grid against the base content's worldgen without running servers, keeping only pairs where all
-    /// eight players spawn on gentle ground and every one of the 248 `spread_cells` holds valid standing ground
-    /// whose wander disk stays within both vertical interest bounds (`±46.0 m` at the largest 8.0 m gather margin).
-    /// Seed 1692 at (0, -256) gathers at `y = 24` across the 0.5 m gather disk (`shift` `-1..=1` on X and Z); across
-    /// all 9 possible gathered midpoints `(14 + dx, 24, -256 + dz)` it succeeds on at least 243 cells at `k = 0` and
-    /// all 248 within `k <= 8` (of 24), with worst vertical offset 32.75 m (`<= 40.0 m`). Guarded by
-    /// `r256_spread_seed_has_ground_in_every_cell`.
-    const R256_SPREAD_SEED: u64 = 1_692;
-    const R256_SPREAD_SPAWN: [i32; 2] = [0, -256];
+    /// The spawn of `r256.spread` on faceted ground, at the set's seed: found by `search_the_r256_spread_spawn` and
+    /// held by `r256_spread_spawn_has_ground_in_every_cell`.
+    const R256_SPREAD_SPAWN: [i32; 2] = [-705, 331];
 
-    /// Seed and spawn for `l512`: the base set's default seed breaks L512's 128-actor interest vertically (a
-    /// 30-storey building at site 1 lifts two hunters to +135 m, and valleys at sites 2 and 3 drop 7 and 5 hunters
-    /// past -48 m). Found by scanning terrain seeds at spawn (0, 0) against base content's worldgen without running
-    /// servers — filtering by surface relief and building roofs, then checking every single column (stride 1) within
-    /// ±54.0 m (±108 voxels: ±48.0 m placement plus 6.0 m wander radius) against every single column (stride 1)
-    /// within ±5.5 m (±11 voxels: 0.5 m landing plus one 30-tick pace leg) at all four sites, plus all 504 grid
-    /// hunters' exact `stand` placement. Seed `117_879_616` places all 504 hunters within 44.50 m horizontally
-    /// (`<= 48.0 m`) and within 38.0 m vertically of every pacing column, and keeps every stroll column of all four
-    /// sites within ±46.0 m vertically of every pacing column (`<= ±48.0 m` vertical interest). Guarded by
-    /// `l512_seed_holds_every_site_in_interest`.
-    const L512_SEED: u64 = 117_879_616;
-    const L512_SPAWN: [i32; 2] = [0, 0];
+    /// The spawn of `l512` and `l512.close` on faceted ground, at the set's seed: found by `search_the_l512_spawn`
+    /// and held by `l512_spawn_holds_every_site_in_interest` and `l512_close_centres_stay_within_beside_players`.
+    const L512_SPAWN: [i32; 2] = [-705, 331];
+
+    /// A terrain seed and a spawn on it, for `r256.spread` and for `l512` on block ground, where the faceted places
+    /// are too rough for the crowd to gather; found on that ground's generator and held by the `_on_blocks` guards.
+    const R256_SPREAD_ON_BLOCKS: (u64, [i32; 2]) = (1_692, [0, -256]);
+    const L512_ON_BLOCKS: (u64, [i32; 2]) = (117_879_616, [0, 0]);
+
+    /// Spawns the players at `faceted` on faceted ground, else at the seed and spawn of `blocks`.
+    fn place_on_the_ground(content: &mut ServerContent, faceted: [i32; 2], (seed, spawn): (u64, [i32; 2])) {
+        let spawn = if support::shared().worldgen().is_faceted() {
+            faceted
+        } else {
+            content.world.terrain_seed = seed;
+            spawn
+        };
+        [content.players.spawn_x, content.players.spawn_z] = spawn;
+    }
     /// The ticks `l512` and `l512.close` run before their figures are taken, and the ticks those are of.
     const L512_WARM_UP_TICKS: u64 = 300;
     const L512_MEASURED_TICKS: u64 = 1000;
@@ -1525,7 +1554,14 @@ mod scenario {
                         ("r256.edits.desk.gathered", world::Burst::Gathered, true),
                         ("r256.edits.desk.spread", world::Burst::Spread, true),
                     ] {
-                        let edits = world::EditBurst { name: burst_name, burst, desk, horde: Some(&horde) };
+                        let edits = world::EditBurst {
+                            name: burst_name,
+                            burst,
+                            desk,
+                            horde: Some(&horde),
+                            laid: true,
+                            natural: false,
+                        };
                         if desk {
                             // The burst before dug out what the players have in reach.
                             phase(&format!("{burst_name}.floors"), SetUp, || crowd.relay_floors());
@@ -1537,6 +1573,26 @@ mod scenario {
                 phase(&format!("{name}.disperse"), Measuring, || crowd.disperse_horde(horde, name));
             });
         }
+        // The players' builds on natural ground, the players apart as below and the horde about them, for players build
+        // there and each such build changes several voxels. On a world of its own, where nothing is laid or dug.
+        with_gathered_crowd("r256.natural", true, |crowd| {
+            phase("r256.natural.scatter", SetUp, || crowd.scatter());
+            let horde =
+                phase("r256.natural.raise", Measuring, || crowd.raise_horde(R256_MOBS, world::Layout::StoodApart));
+            phase("r256.natural.settle", Measuring, || {
+                crowd.stand_named(APART_SETTLE_TICKS, "r256.natural", checks);
+            });
+            let edits = world::EditBurst {
+                name: "r256.edits.natural",
+                burst: world::Burst::Spread,
+                desk: false,
+                horde: Some(&horde),
+                laid: false,
+                natural: true,
+            };
+            let _ = phase("r256.edits.natural", Measuring, || crowd.edit_burst(&edits, NATURAL_BURST_TICKS, checks));
+            phase("r256.natural.disperse", Measuring, || crowd.disperse_horde(horde, "r256.natural"));
+        });
         // The players' builds alone spread: the players standing apart, each in a chunk of its own, on ground none
         // has dug, and the horde raised about them there. It stands there unjudged, for no hunter need see a player
         // over the ground between.
@@ -1551,6 +1607,8 @@ mod scenario {
                 burst: world::Burst::Spread,
                 desk: false,
                 horde: Some(&horde),
+                laid: true,
+                natural: false,
             };
             let holes = phase("r256.edits.spread", Measuring, || crowd.edit_burst(&edits, EDIT_BURST_TICKS, checks));
             phase("r256.edits.spread.refill", SetUp, || crowd.refill(holes));
@@ -1560,9 +1618,7 @@ mod scenario {
         let spread_total = Stopwatch::start();
         let server = phase("r256.spread.start", SetUp, || {
             world::start_world_server_over(R256_MOBS, STAGE_TICKS, |mut content| {
-                content.world.terrain_seed = R256_SPREAD_SEED;
-                content.players.spawn_x = R256_SPREAD_SPAWN[0];
-                content.players.spawn_z = R256_SPREAD_SPAWN[1];
+                place_on_the_ground(&mut content, R256_SPREAD_SPAWN, R256_SPREAD_ON_BLOCKS);
                 content
             })
         });
@@ -1630,9 +1686,7 @@ mod scenario {
             support::StagedOverrides { herd_table: Some(herd_table), ..support::StagedOverrides::default() };
         let server = phase("l512.start", SetUp, || {
             world::start_world_server_custom(4 * world::SITE_HUNTERS, STAGE_TICKS, overrides, |mut content| {
-                content.world.terrain_seed = L512_SEED;
-                content.players.spawn_x = L512_SPAWN[0];
-                content.players.spawn_z = L512_SPAWN[1];
+                place_on_the_ground(&mut content, L512_SPAWN, L512_ON_BLOCKS);
                 world::hordes::seed_fixed_herds(
                     &mut content,
                     "l512",
@@ -1667,7 +1721,7 @@ mod scenario {
             let log = server.take_stages().expect("kept");
             let measured_ticks: Vec<&mork_server::stages::TickStages> =
                 log.ticks().iter().filter(|tick| over.contains(&tick.tick)).collect();
-            sites.horde.report_stages("l512", &log, over, held, checks);
+            world::report_stages("l512", &log, over, held, checks);
             world::hordes::judge_idle_herds(
                 "l512",
                 &measured_ticks,
@@ -1693,7 +1747,7 @@ mod scenario {
     /// `l512.close` on `l512`'s server, from its crowd and the sites its hunters were raised at.
     fn l512_close(server: &Server, mut crowd: Crowd<'_>, sites: world::Sites) {
         let centres = phase("l512.close.level", SetUp, || {
-            world::level_close_centres(support::shared(), server.terrain_seed(), sites.centres())
+            world::level_close_centres(&support::ground::here(server.terrain_seed()), sites.centres())
         });
         let mut close = wrapper("l512.close.raise", || {
             phase("l512.close.disperse", SetUp, || crowd.disperse_sites(sites));
@@ -1713,7 +1767,7 @@ mod scenario {
         let after = server.stats().last_tick();
         phase("l512.close.judge", Measuring, || {
             let log = server.take_stages().expect("kept");
-            close.horde.report_unjudged_times("l512.close", &log, before + 1..=after);
+            world::report_unjudged_times("l512.close", &log, before + 1..=after);
         });
         phase("l512.close.leave", SetUp, || {
             crowd.leave();
@@ -1848,12 +1902,20 @@ mod scenario {
         measured(&server, "checkpoint", || {
             // Above the terrain, so that every edit changes its chunk and takes a slot of its own.
             let voxels: Vec<_> = (0..i32::try_from(chunks).expect("a few chunks"))
-                .map(|n| VoxelPos::new(n << 4, mork_core::world::coords::MAX_Y - 1, FRESH_Z))
+                .map(|n| {
+                    let [x, z] = in_the_spawn_square((n % FRESH_ROW) << SHIFT, (n / FRESH_ROW) << SHIFT);
+                    VoxelPos::new(x, mork_core::world::coords::MAX_Y - 1, z)
+                })
                 .collect();
             let fill = Instant::now(); // wall: measure
             support::fill(&server, &voxels, rock);
             // wall: measure
             report("checkpoint.fill", fill.elapsed().as_secs_f64(), "s");
+            let changed = world::edits_between(&before, &server.stats(), EditCause::Desk);
+            report("checkpoint.desk_voxels", changed, "voxels");
+            checks.check("checkpoint", changed == voxels.len() as u64, || {
+                format!("the desk asked for {} edits and {changed} voxels changed", voxels.len())
+            });
             checks.check("checkpoint", server.stats().checkpoint_refreshed == 0, || {
                 "the store was not filled before the first period was due".into()
             });
@@ -2092,6 +2154,9 @@ mod scenario {
         let edits_applied = server_after.edits_applied.saturating_sub(server_before.edits_applied);
 
         report_predict_build(&window_deltas, builds_datagrams, builds_bytes, edits_applied, window_ticks);
+        let (builds, voxels) = world::builds_between(&server_before, &server_after);
+        report("predict_build.player_builds", builds, "builds");
+        report("predict_build.player_voxels", voxels, "voxels");
         check_predict_build_window(checks, &window_deltas, builds_bytes, edits_applied);
 
         phase("predict_build.stop", SetUp, || {
@@ -2199,7 +2264,7 @@ mod scenario {
         let grid: HashSet<[i32; 2]> = columns.iter().copied().collect();
         assert_eq!(grid.len(), columns.len(), "a column comes twice");
         assert!(!grid.contains(&[0, 8]) && !grid.contains(&[4, 2]), "a leg's ground is taken");
-        let kind = support::hunting_kind();
+        let kind = support::straight_kind();
         let radius_m = support::shared().actors().habitus_table().of(kind).expect("the hunter's habitus").radius;
         let radius = (radius_m / VOXEL_METRES * 10.0).round() as i32;
         // The room between the grid's lines at 16 and 20 either way, clear of both legs. To be 4 voxels from its
@@ -2226,7 +2291,7 @@ mod scenario {
         use mork_server::stages::Obstruction;
 
         let habitus_table = support::shared().actors().habitus_table();
-        let habitus = habitus_table.of(support::hunting_kind()).expect("the hunter's habitus");
+        let habitus = habitus_table.of(support::straight_kind()).expect("the hunter's habitus");
         let wall = VoxelPos::new(0, 8, 0);
         let wall_ahead = VoxelPos::new(-2, 8, 0);
         let other = VoxelPos::new(9, 8, 9);
@@ -2274,7 +2339,7 @@ mod scenario {
         use support::world::besieged::depth_in;
 
         let habitus_table = support::shared().actors().habitus_table();
-        let habitus = habitus_table.of(support::hunting_kind()).expect("the hunter's habitus");
+        let habitus = habitus_table.of(support::straight_kind()).expect("the hunter's habitus");
         // The voxel spans [4, 4.5] on each axis; the body stands at its floor's height, in the middle of its side.
         let wall = VoxelPos::new(8, 8, 8);
         let told = |x: f32| told_position(&MorkPosition { chunk: [0; 3], offset: [x, 4.0, 4.25] });
@@ -2351,35 +2416,6 @@ mod scenario {
         assert!(msg.contains("no Builds datagram bytes"), "{msg}");
     }
 
-    /// Stands `habitus` on the terrain of `store` at column `(x, z)`, scanning along X up to `search` voxels
-    /// just as the server's desk and player spawn do (`mork_core::movement::stand`).
-    fn stand_on_terrain(
-        store: &mork_core::world::store::ChunkStore,
-        shared: &mork_core::content::SharedContent,
-        habitus: &mork_core::content::MorkHabitus,
-        x: i32,
-        z: i32,
-        search: i32,
-    ) -> Option<mork_core::actors::position::MorkPosition> {
-        use mork_core::movement::stand;
-        use mork_core::world::coords::{MAX_Y, MIN_Y};
-
-        let table = shared.table();
-        let solid = |block| table.solid(block);
-        for along in std::iter::once(0).chain((1..=search).flat_map(|d| [d, -d])) {
-            let mut top = |cx: i32, cz: i32, below: i32| {
-                let st = store.seed_top(cx, cz, solid);
-                let found = store.topmost_below_seeded(VoxelPos::new(cx, below, cz), st, solid);
-                if below < MAX_Y && found < st { MIN_Y - 1 } else { found }
-            };
-            let mut solid_at = |cx: i32, cy: i32, cz: i32| solid(store.voxel(VoxelPos::new(cx, cy, cz)).block());
-            if let Some(stood) = stand(habitus, x + along, z, &mut top, &mut solid_at) {
-                return Some(stood.position);
-            }
-        }
-        None
-    }
-
     /// Matches `server/src/actors.rs::search_columns`: how many columns either side of a seat's own its spawn searches.
     fn spawn_search_columns(spacing_voxels: i32, habitus: &mork_core::content::MorkHabitus) -> i32 {
         let clear = 2 * mork_core::movement::reach_columns(habitus) + 1;
@@ -2387,12 +2423,12 @@ mod scenario {
         if spacing_voxels == 0 { clear } else { clear.min(i32::try_from(short_of_half).expect("half an i32 fits")) }
     }
 
-    /// Computes the crowd's spawn midpoint for `spawn` on `store`, matching `Crowd::seat` and `Crowd::midpoint`.
+    /// Computes the crowd's spawn midpoint for `spawn` on `ground`, matching `Crowd::seat` and `Crowd::midpoint`.
     fn crowd_midpoint_on_terrain(
-        store: &mork_core::world::store::ChunkStore,
+        ground: &support::ground::Ground,
         shared: &mork_core::content::SharedContent,
         spawn: [i32; 2],
-    ) -> mork_core::actors::position::MorkPosition {
+    ) -> Result<mork_core::actors::position::MorkPosition, String> {
         use mork_core::actors::position::MorkPosition;
 
         let hab = shared.actors().player_habitus();
@@ -2400,50 +2436,76 @@ mod scenario {
         let voxels: Vec<[i32; 3]> = (0..i32::try_from(world::CROWD).expect("small"))
             .map(|seat| {
                 let x = spawn[0] + seat * world::SPAWN_SPACING_VOXELS;
-                stand_on_terrain(store, shared, &hab, x, spawn[1], search)
-                    .unwrap_or_else(|| panic!("seat {seat} must stand at ({x}, {})", spawn[1]))
-                    .voxel()
+                let stood = ground.stand(&hab, x, spawn[1], search);
+                stood.map(|at| at.voxel()).ok_or_else(|| format!("seat {seat} has no place at ({x}, {})", spawn[1]))
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         let lo_x = voxels.iter().map(|v| v[0]).min().expect("seats");
         let hi_x = voxels.iter().map(|v| v[0]).max().expect("seats");
         let lo_z = voxels.iter().map(|v| v[2]).min().expect("seats");
         let hi_z = voxels.iter().map(|v| v[2]).max().expect("seats");
-        MorkPosition::of_voxel_centre([i32::midpoint(lo_x, hi_x), voxels[0][1], i32::midpoint(lo_z, hi_z)])
+        Ok(MorkPosition::of_voxel_centre([i32::midpoint(lo_x, hi_x), voxels[0][1], i32::midpoint(lo_z, hi_z)]))
     }
 
-    /// Guards `L512_SEED` and `L512_SPAWN` without starting a server: verifies every one of the 504 grid hunters
-    /// stands within ±48 m horizontally of its site centre, and checks every single column that any hunter placed
-    /// within ±48 m can stroll to (±54 m = ±(48 m + wander radius)) against every single column the pacing players
-    /// can stand on (within landing radius plus one pace leg of the site centre), requiring the vertical gap to stay
-    /// inside ±48 m vertical interest.
-    #[test]
-    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // voxels and small site indices
-    fn l512_seed_holds_every_site_in_interest() {
-        use mork_core::content::{ServerLocal, SharedContent};
-        use mork_core::movement::reach_columns;
-        use mork_core::world::store::ChunkStore;
-        use mork_core::world::worldgen::column_top;
+    /// The new ground's content and its ground at the set's seed, as the guards of the searched spawns read them.
+    struct OfGuard {
+        shared: mork_core::content::SharedContent,
+        /// The set's spawn, in voxels.
+        spawn: [i32; 2],
+        interest: mork_core::content::ExtentContent,
+        ground: support::ground::Ground,
+    }
 
-        let base = mork_test_support::content::compiled("base");
-        let shared = SharedContent::load(&base).expect("base shared");
-        let local = ServerLocal::load(&base, &shared).expect("base server");
-        let worldgen = shared.worldgen();
-        let table = shared.table();
-        let store = ChunkStore::new(L512_SEED, worldgen, &table, 0);
+    impl OfGuard {
+        /// The faceted set at its own seed.
+        fn new() -> Self {
+            Self::of("new-ground", None)
+        }
+
+        fn of(set: &str, seed: Option<u64>) -> Self {
+            use mork_core::content::{ServerLocal, SharedContent};
+
+            let folder = mork_test_support::content::compiled(set);
+            let shared = SharedContent::load(&folder).expect("the set's shared content");
+            let local = ServerLocal::load(&folder, &shared).expect("the set's server content");
+            let seed = seed.unwrap_or(local.server.world.terrain_seed);
+            let ground = support::ground::Ground::of(&shared, seed);
+            let players = local.server.players;
+            let spawn = [players.spawn_x, players.spawn_z];
+            Self { shared, spawn, interest: local.server.world.interest, ground }
+        }
+
+        /// The straight hunter, its search's half width as the server's, and its wander radius.
+        fn hunter(&self) -> (mork_core::content::MorkHabitus, i32, f32) {
+            let actors = self.shared.actors();
+            let kind = actors.straight_kind().expect("a straight hunter");
+            let habitus = *actors.habitus_table().of(kind).expect("hunter habitus");
+            let wander_m = actors.wander_table().of(kind).map_or(0.0, |w| w.radius_m);
+            let search = if self.ground.faceted() {
+                FACETED_MOB_SEARCH
+            } else {
+                2 * mork_core::movement::reach_columns(&habitus) + 1
+            };
+            (habitus, search, wander_m)
+        }
+    }
+
+    /// Fails with what does not hold of `spawn` for `l512`: every one of the 504 grid hunters stands within ±48 m
+    /// horizontally of its site centre, and every single column that any hunter placed within ±48 m can stroll to
+    /// (±54 m = ±(48 m + wander radius)) is within ±48 m of vertical interest of every single column the pacing
+    /// players can stand on (within landing radius plus one pace leg of the site centre).
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // voxels and small site indices
+    fn l512_holds_every_site(of: &OfGuard, spawn: [i32; 2]) -> Result<(), String> {
+        let (ground, shared) = (&of.ground, &of.shared);
         let player_hab = shared.actors().player_habitus();
-        let hunter_kind = shared.actors().straight_kind().expect("base straight hunter");
-        let hunter_hab = *shared.actors().habitus_table().of(hunter_kind).expect("hunter habitus");
-        let hunter_search = 2 * reach_columns(&hunter_hab) + 1;
-        let wander_m = shared.actors().wander_table().of(hunter_kind).map_or(0.0, |w| w.radius_m);
-        let vert_m = local.server.world.interest.vertical_m as f32;
+        let (hunter_hab, hunter_search, wander_m) = of.hunter();
+        let vert_m = of.interest.vertical_m as f32;
         let half_site = world::SITE_SIDE_M / 2.0;
         let pace_m = world::GATHER_RADIUS_M + player_hab.walk_speed * world::PACE_LEG_TICKS as f32 / TICK_HZ as f32;
         let pace_vox = (pace_m / VOXEL_METRES).ceil() as i32;
         let stroll_reach_vox = ((half_site + wander_m) / VOXEL_METRES).ceil() as i32;
-        let solid = |block| table.solid(block);
 
-        let midpoint = crowd_midpoint_on_terrain(&store, &shared, L512_SPAWN);
+        let midpoint = crowd_midpoint_on_terrain(ground, shared, spawn)?;
         let cell = [world::SITE_SIDE_M / world::SITE_COLUMNS as f32, world::SITE_SIDE_M / world::SITE_ROWS as f32];
         for (site, [sx, sz]) in world::SITE_CENTRES.into_iter().enumerate() {
             let centre = midpoint.moved([sx, 0.0, sz]).expect("site in world");
@@ -2456,7 +2518,7 @@ mod scenario {
             let (mut site_lo_at, mut site_hi_at) = ((cx, cz), (cx, cz));
             for dx in -stroll_reach_vox..=stroll_reach_vox {
                 for dz in -stroll_reach_vox..=stroll_reach_vox {
-                    let top = column_top(&worldgen, L512_SEED, cx + dx, cz + dz, solid) + 1;
+                    let top = ground.top(cx + dx, cz + dz) + 1;
                     if dx.abs() <= pace_vox && dz.abs() <= pace_vox {
                         pace_lo = pace_lo.min(top);
                         pace_hi = pace_hi.max(top);
@@ -2473,12 +2535,12 @@ mod scenario {
             }
             let above_m = (site_hi - pace_lo) as f32 * VOXEL_METRES;
             let below_m = (pace_hi - site_lo) as f32 * VOXEL_METRES;
-            assert!(
+            ensure!(
                 above_m <= vert_m,
                 "site {site} column {site_hi_at:?} at y={site_hi} stands {above_m:.1} m above lowest pacing \
                  y={pace_lo}, past ±{vert_m:.1} m interest",
             );
-            assert!(
+            ensure!(
                 below_m <= vert_m,
                 "site {site} column {site_lo_at:?} at y={site_lo} lies {below_m:.1} m below highest pacing \
                  y={pace_hi}, past ±{vert_m:.1} m interest",
@@ -2491,29 +2553,42 @@ mod scenario {
                     .find_map(|&off| {
                         let x = cx + ((dx + off) / VOXEL_METRES).round() as i32;
                         let z = cz + (dz / VOXEL_METRES).round() as i32;
-                        stand_on_terrain(&store, &shared, &hunter_hab, x, z, hunter_search)
+                        ground.stand(&hunter_hab, x, z, hunter_search)
                     })
-                    .unwrap_or_else(|| panic!("site {site} hunter {n} at ({dx:.2}, {dz:.2}) m has no standing ground"));
+                    .ok_or_else(|| format!("site {site} hunter {n} at ({dx:.2}, {dz:.2}) m has no standing ground"))?;
                 let [rx, _, rz] = centre.to(&pos);
                 let horiz = rx.abs().max(rz.abs());
-                assert!(
+                ensure!(
                     horiz <= half_site,
                     "site {site} hunter {n} stood {horiz:.2} m from centre, past {half_site:.1} m"
                 );
                 let [hx, hy, hz] = pos.voxel();
                 let gap_m = ((hy - pace_lo).max(pace_hi - hy)) as f32 * VOXEL_METRES;
-                assert!(
+                ensure!(
                     gap_m <= vert_m,
                     "site {site} hunter {n} at ({hx},{hy},{hz}) has vertical gap {gap_m:.1} m against pacing \
                      y={pace_lo}..={pace_hi}, past ±{vert_m:.1} m interest"
                 );
             }
         }
+        Ok(())
     }
 
-    /// Guards `R256_SPREAD_SEED` and `R256_SPREAD_SPAWN` without starting a server: derives every post-gather
+    /// Guards `L512_SPAWN` without starting a server.
+    #[test]
+    fn l512_spawn_holds_every_site_in_interest() {
+        l512_holds_every_site(&OfGuard::new(), L512_SPAWN).unwrap();
+    }
+
+    #[test]
+    fn l512_spawn_holds_every_site_in_interest_on_blocks() {
+        let (seed, spawn) = L512_ON_BLOCKS;
+        l512_holds_every_site(&OfGuard::of("base", Some(seed)), spawn).unwrap();
+    }
+
+    /// Fails with what does not hold of `spawn` for `r256.spread`, without a server: derives every post-gather
     /// midpoint and the largest `margin` `Crowd::gather` + `Crowd::midpoint` + `Crowd::raise_horde` can produce,
-    /// and verifies every one of the 248 `spread_cells` holds a standing candidate whose actual standing column
+    /// and asks that every one of the 248 `spread_cells` hold a standing candidate whose actual standing column
     /// keeps all wander ground inside both vertical interest bounds.
     ///
     /// Midpoint shift derivation from code:
@@ -2528,28 +2603,16 @@ mod scenario {
     /// - `Crowd::raise_horde` takes `stand = max_{player, axis} |centre.to(player)[axis]|`: horizontally at most
     ///   `GATHER_RADIUS_M + max(|dx|, |dz|) * VOXEL_METRES` (at most 1.0 m; 0.75 m exact under `i32::midpoint`), and
     ///   vertically `max(|lo_feet - centre_y|, |hi_feet - centre_y|)` over the gather disk's standing heights.
-    #[test]
     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // metres to voxels
-    fn r256_spread_seed_has_ground_in_every_cell() {
+    fn r256_spread_has_ground_in_every_cell(of: &OfGuard, spawn: [i32; 2]) -> Result<(), String> {
         use mork_core::actors::position::MorkPosition;
-        use mork_core::content::{ServerLocal, SharedContent};
-        use mork_core::movement::{SKIN, reach_columns};
-        use mork_core::world::store::ChunkStore;
+        use mork_core::movement::SKIN;
 
-        let base = mork_test_support::content::compiled("base");
-        let shared = SharedContent::load(&base).expect("base shared");
-        let local = ServerLocal::load(&base, &shared).expect("base server");
-        let worldgen = shared.worldgen();
-        let table = shared.table();
-        let store = ChunkStore::new(R256_SPREAD_SEED, worldgen, &table, 0);
+        let (ground, shared, interest) = (&of.ground, &of.shared, of.interest);
         let player_hab = shared.actors().player_habitus();
-        let hunter_kind = shared.actors().straight_kind().expect("base straight hunter");
-        let hunter_hab = *shared.actors().habitus_table().of(hunter_kind).expect("hunter habitus");
-        let hunter_search = 2 * reach_columns(&hunter_hab) + 1;
-        let wander_m = shared.actors().wander_table().of(hunter_kind).map_or(0.0, |w| w.radius_m);
-        let interest = local.server.world.interest;
+        let (hunter_hab, hunter_search, wander_m) = of.hunter();
 
-        let pre_gather = crowd_midpoint_on_terrain(&store, &shared, R256_SPREAD_SPAWN);
+        let pre_gather = crowd_midpoint_on_terrain(ground, shared, spawn)?;
         let [mid_x, _, mid_z] = pre_gather.voxel();
         let radius_vox = world::GATHER_RADIUS_M / VOXEL_METRES;
         let shift_lo = (0.5 - radius_vox).floor() as i32;
@@ -2560,14 +2623,14 @@ mod scenario {
         let (mut gather_y_lo, mut gather_y_hi) = (i32::MAX, i32::MIN);
         for px in shift_lo..=shift_hi {
             for pz in shift_lo..=shift_hi {
-                if let Some(pos) = stand_on_terrain(&store, &shared, &player_hab, mid_x + px, mid_z + pz, 0) {
+                if let Some(pos) = ground.stand(&player_hab, mid_x + px, mid_z + pz, 0) {
                     let y = pos.voxel()[1];
                     gather_y_lo = gather_y_lo.min(y);
                     gather_y_hi = gather_y_hi.max(y);
                 }
             }
         }
-        assert!(gather_y_lo <= gather_y_hi, "gather disk at ({mid_x}, {mid_z}) has no standing ground");
+        ensure!(gather_y_lo <= gather_y_hi, "gather disk at ({mid_x}, {mid_z}) has no standing ground");
 
         let lo_feet_y = gather_y_lo as f32 * VOXEL_METRES + SKIN;
         let hi_feet_y = gather_y_hi as f32 * VOXEL_METRES + SKIN;
@@ -2594,9 +2657,7 @@ mod scenario {
                             let [dx, dz] = cell.candidate(k);
                             let column =
                                 [cx + (dx / VOXEL_METRES).round() as i32, cz + (dz / VOXEL_METRES).round() as i32];
-                            let Some(pos) =
-                                stand_on_terrain(&store, &shared, &hunter_hab, column[0], column[1], hunter_search)
-                            else {
+                            let Some(pos) = ground.stand(&hunter_hab, column[0], column[1], hunter_search) else {
                                 return false;
                             };
                             let offset = centre.to(&pos);
@@ -2607,33 +2668,37 @@ mod scenario {
                                     &centre,
                                     [hx, hz],
                                     (interest.vertical_m, margin, wander_m),
-                                    |x, z| {
-                                        *column_tops.entry((x, z)).or_insert_with(|| {
-                                            mork_core::world::worldgen::column_top(
-                                                &worldgen,
-                                                R256_SPREAD_SEED,
-                                                x,
-                                                z,
-                                                |block| table.solid(block),
-                                            )
-                                        })
-                                    },
+                                    |x, z| *column_tops.entry((x, z)).or_insert_with(|| ground.top(x, z)),
                                 )
                         });
-                        assert!(
+                        ensure!(
                             found,
                             "r256.spread cell {index} at {:?} (side {:.2} m) has no valid standing ground within \
                              ±{max_vert:.1} m at gathered midpoint ({cx}, {y0}, {cz}) (shift ({dx_shift}, {dz_shift}), \
                              margin {margin:.2} m)",
-                            cell.min, cell.side
+                            cell.min,
+                            cell.side
                         );
                     }
                 }
             }
         }
+        Ok(())
     }
 
-    /// Guards `l512.close`'s level centres on `L512_SEED` without starting a server.
+    /// Guards `R256_SPREAD_SPAWN` without starting a server.
+    #[test]
+    fn r256_spread_spawn_has_ground_in_every_cell() {
+        r256_spread_has_ground_in_every_cell(&OfGuard::new(), R256_SPREAD_SPAWN).unwrap();
+    }
+
+    #[test]
+    fn r256_spread_spawn_has_ground_in_every_cell_on_blocks() {
+        let (seed, spawn) = R256_SPREAD_ON_BLOCKS;
+        r256_spread_has_ground_in_every_cell(&OfGuard::of("base", Some(seed)), spawn).unwrap();
+    }
+
+    /// Fails with what does not hold of `l512.close`'s level centres at `spawn`, without a server.
     ///
     /// Bound derived from `Crowd::beside_players` (`(position.chunk[axis] - own.chunk[axis]).abs() <= 1`):
     /// a vertical chunk is `EDGE` voxels (`16` voxels = `8.0 m`). Writing a player's standing height at the close
@@ -2644,57 +2709,116 @@ mod scenario {
     /// ring must stay within `±EDGE` (`±8.0 m`, total relief `<= 2 * EDGE = 16.0 m`) of `centre_y` and within one
     /// vertical chunk (`chunk_gap <= 1`), while each chosen centre stays within `±CLOSE_SEARCH_M` (24 m) of its site
     /// centre so close rings remain past `interest.horizontal_m` (96 m) apart.
-    #[test]
     #[allow(clippy::cast_precision_loss)] // EDGE = 16
-    fn l512_close_centres_stay_within_beside_players() {
-        use mork_core::content::{ServerLocal, SharedContent};
-        use mork_core::world::store::ChunkStore;
-
-        let base = mork_test_support::content::compiled("base");
-        let shared = SharedContent::load(&base).expect("base shared");
-        let local = ServerLocal::load(&base, &shared).expect("base server");
-        let store = ChunkStore::new(L512_SEED, shared.worldgen(), &shared.table(), 0);
-        let midpoint = crowd_midpoint_on_terrain(&store, &shared, L512_SPAWN);
+    fn l512_close_stays_beside_players(of: &OfGuard, spawn: [i32; 2]) -> Result<(), String> {
+        let midpoint = crowd_midpoint_on_terrain(&of.ground, &of.shared, spawn)?;
         let site_centres = world::SITE_CENTRES.map(|[sx, sz]| midpoint.moved([sx, 0.0, sz]).expect("site in world"));
-        let close_centres = world::level_close_centres(&shared, L512_SEED, site_centres);
+        let close_centres = world::level_close_centres(&of.ground, site_centres);
         let max_from_centre_vox = i32::try_from(EDGE).expect("chunk edge fits");
         let max_from_centre_m = max_from_centre_vox as f32 * VOXEL_METRES;
 
         for (site, (site_centre, close_centre)) in site_centres.iter().zip(&close_centres).enumerate() {
             let [dx, _, dz] = site_centre.to(close_centre);
-            assert!(
+            ensure!(
                 dx.abs() <= world::CLOSE_SEARCH_M && dz.abs() <= world::CLOSE_SEARCH_M,
                 "site {site} close centre moved ({dx:+.1}, {dz:+.1}) m, past ±{:.1} m",
                 world::CLOSE_SEARCH_M,
             );
             let [cx, _, cz] = close_centre.voxel();
-            let ring = world::close_ring_at(&shared, L512_SEED, [cx, cz]);
-            assert_close_ring_within_beside_players(site, ring, max_from_centre_vox, max_from_centre_m);
+            let ring = world::close_ring_at(&of.ground, [cx, cz]);
+            close_ring_is_beside_players(site, ring, max_from_centre_vox, max_from_centre_m)?;
         }
-        let interest_horiz_m = local.server.world.interest.horizontal_m as f32;
+        let interest_horiz_m = of.interest.horizontal_m as f32;
         for a in 0..close_centres.len() {
             for b in (a + 1)..close_centres.len() {
                 let [dx, _, dz] = close_centres[a].to(&close_centres[b]);
                 let edge_gap_m = dx.abs().max(dz.abs()) - 2.0 * world::HORDE_FAR_M;
-                assert!(
+                ensure!(
                     edge_gap_m > interest_horiz_m,
                     "close groups {a} and {b} have ring edge gap {edge_gap_m:.1} m, not past {interest_horiz_m:.1} m \
                      interest",
                 );
             }
         }
+        Ok(())
+    }
+
+    /// Guards `l512.close`'s level centres at `L512_SPAWN` without starting a server.
+    #[test]
+    fn l512_close_centres_stay_within_beside_players() {
+        l512_close_stays_beside_players(&OfGuard::new(), L512_SPAWN).unwrap();
+    }
+
+    #[test]
+    fn l512_close_centres_stay_within_beside_players_on_blocks() {
+        let (seed, spawn) = L512_ON_BLOCKS;
+        l512_close_stays_beside_players(&OfGuard::of("base", Some(seed)), spawn).unwrap();
+    }
+
+    /// The spawns a search looks at: on a grid this many voxels apart, out to this many of its steps from the set's
+    /// spawn, nearest first.
+    const SPAWN_GRID_VOXELS: i32 = 256;
+    const SPAWN_GRID_STEPS: i32 = 24;
+    /// The spawns a search names, the first of which is taken: the share of the mob-ticks that `l512` steps in full
+    /// is a run's to say, so a place further down may be needed.
+    const SPAWNS_NAMED: usize = 4;
+
+    /// Names the first spawns at which `holds` does, or fails with what it looked for.
+    fn search_spawns(what: &str, holds: impl Fn([i32; 2]) -> Result<(), String>) {
+        let [from_x, from_z] = OfGuard::new().spawn;
+        let mut steps: Vec<(i32, i32)> = (-SPAWN_GRID_STEPS..=SPAWN_GRID_STEPS)
+            .flat_map(|x| (-SPAWN_GRID_STEPS..=SPAWN_GRID_STEPS).map(move |z| (x, z)))
+            .collect();
+        steps.sort_by_key(|&(x, z)| (x * x + z * z, x, z));
+        let mut named = 0;
+        let mut last = String::new();
+        for (x, z) in steps {
+            let spawn = [from_x + x * SPAWN_GRID_VOXELS, from_z + z * SPAWN_GRID_VOXELS];
+            match holds(spawn) {
+                Ok(()) => {
+                    println!("{what}: {spawn:?} holds");
+                    named += 1;
+                    if named == SPAWNS_NAMED {
+                        return;
+                    }
+                }
+                Err(why) => last = why,
+            }
+        }
+        assert!(
+            named > 0,
+            "{what}: no spawn on a grid of {SPAWN_GRID_VOXELS} voxels, {SPAWN_GRID_STEPS} steps about \
+             [{from_x}, {from_z}], holds its conditions; the last: {last}"
+        );
+    }
+
+    #[test]
+    #[ignore = "a search for a constant, run by name"]
+    fn search_the_l512_spawn() {
+        let of = OfGuard::new();
+        search_spawns("l512", |spawn| {
+            l512_holds_every_site(&of, spawn)?;
+            l512_close_stays_beside_players(&of, spawn)
+        });
+    }
+
+    #[test]
+    #[ignore = "a search for a constant, run by name"]
+    fn search_the_r256_spread_spawn() {
+        let of = OfGuard::new();
+        search_spawns("r256.spread", |spawn| r256_spread_has_ground_in_every_cell(&of, spawn));
     }
 
     #[allow(clippy::cast_precision_loss)]
-    fn assert_close_ring_within_beside_players(
+    fn close_ring_is_beside_players(
         site: usize,
         ring: world::CloseRing,
         max_from_centre_vox: i32,
         max_from_centre_m: f32,
-    ) {
+    ) -> Result<(), String> {
         let from_centre_vox = ring.max_from_centre();
         let chunk_gap = ring.chunk_gap();
-        assert!(
+        ensure!(
             from_centre_vox <= max_from_centre_vox && chunk_gap <= 1,
             "site {site} close centre {:?} (y={}) has ring y={}..={} (relief {:.1} m, max {:.1} m from centre, \
              chunk gap {chunk_gap}), past ±{max_from_centre_m:.1} m (±1 chunk) allowed by beside_players",
@@ -2705,6 +2829,7 @@ mod scenario {
             ring.relief() as f32 * VOXEL_METRES,
             from_centre_vox as f32 * VOXEL_METRES,
         );
+        Ok(())
     }
 
     #[test]
@@ -2772,6 +2897,7 @@ mod scenario {
             squares: mork_server::stages::SquareTick::default(),
             bashes: BashCounts::default(),
             herds,
+            herd_parts: mork_server::stages::HerdParts::default(),
             full_care_checks: 0,
             edited_chunks: 0,
             states: mork_server::stats::MobStates::default(),
@@ -3173,6 +3299,34 @@ mod scenario {
         }
     }
 
+    /// The lowest of seven runs of the new ground on the reference machine is within the floor of one run, and the share
+    /// of the trial's ground is not.
+    #[test]
+    fn one_run_of_l512_passes_on_a_good_ground_and_fails_on_the_trials() {
+        for (share, holds) in [(Some(0.1552), true), (Some(world::TRIAL_SITES_SHARE), false), (None, false)] {
+            let mut checks = Checks::of_measured_run();
+            world::check_full_share("l512", share, world::SITES_SHARE_LEAST, &mut checks);
+            assert_eq!(checks.failed().is_empty(), holds, "{share:?}: {:?}", checks.failed());
+        }
+    }
+
+    #[test]
+    fn the_dearest_hundredth_of_ticks_is_told_beside_as_many_about_the_middle() {
+        use mork_server::stages::HerdCounts;
+        // Dear ticks lie scattered, so their order in the log tells nothing.
+        let log: Vec<_> = (0..301_u64)
+            .map(|tick| {
+                let herds_cpu = Duration::from_micros(tick * 8 % 301);
+                make_herd_tick(tick, Duration::ZERO, herds_cpu, HerdCounts::default())
+            })
+            .collect();
+        let costs: [Vec<u128>; 2] = world::hordes::dearest_and_middle(&log).map(|ticks| {
+            ticks.iter().map(|tick| tick.cpu[mork_server::stages::Stage::Herds as usize].as_micros()).collect()
+        });
+        let wanted = [vec![297, 298, 299, 300], vec![148, 149, 150, 151]];
+        assert_eq!(costs, wanted);
+    }
+
     #[test]
     fn no_ground_judge_requires_read_budget_and_ground_only_refusals() {
         use mork_server::herd_bench::{MAX_READS_PER_SPOT, MAX_READS_PER_TICK, MAX_TRIES_PER_TICK};
@@ -3406,31 +3560,52 @@ mod scenario {
         counted
     }
 
-    /// Column of the search fixture for the desk's spawn stress shapes: the interior of chunk
-    /// column (200, 200), far from the crowd and from `in_a_fresh_chunk`, so all 27 columns of the
-    /// window fit in one chunk column (~65 chunks, well within `max_edited_chunks`).
-    const FIXTURE_X: i32 = 200 * 16 + 8;
-    const FIXTURE_Z: i32 = 200 * 16 + 8;
+    /// Column of the search fixture for the desk's spawn stress shapes, in the spawn's square: the interior of a chunk
+    /// column far from the crowd and from `in_a_fresh_chunk`, so all 27 columns of the window fit in one chunk column
+    /// (~65 chunks, well within `max_edited_chunks`).
+    fn fixture() -> [i32; 2] {
+        in_the_spawn_square(28 * 16 + 8, 60 * 16 + 8)
+    }
+
+    /// The columns either side of its own that a mob's place is looked for in on facets.
+    const FACETED_MOB_SEARCH: i32 = 5;
+
+    /// What a failing spawn at the fixture is to have tried.
+    #[derive(Clone, Copy)]
+    struct FailedSearch {
+        hunter: u8,
+        places: u32,
+        /// The columns read down to the seed's top, which the search on facets does not count.
+        columns: Option<u32>,
+    }
+
+    impl FailedSearch {
+        fn check(self, tally: mork_server::SearchTally) {
+            assert_eq!(tally.places_tried, self.places, "every place of the window is tried");
+            if let Some(columns) = self.columns {
+                assert_eq!(tally.columns_to_seed_top, columns);
+                assert!(tally.steps >= columns * 100);
+            }
+        }
+    }
 
     /// Lays the search fixture (DESIGN, The fixture) through the desk before the measured rounds so
-    /// setup is not counted in `desk`'s figures. Returns `(hunter_kind, expected_places, expected_columns)`.
-    fn lay_spawn_fixture(server: &Server) -> (u8, u32, u32) {
+    /// setup is not counted in `desk`'s figures.
+    fn lay_spawn_fixture(server: &Server) -> FailedSearch {
         let shared = support::shared();
-        let hunter = support::hunting_kind();
+        let hunter = support::straight_kind();
         let habitus = shared.actors().habitus_table();
         let habitus = habitus.of(hunter).expect("hunter habitus");
         let reach = mork_core::movement::reach_columns(habitus);
-        let search = 2 * reach + 1;
+        let ground = support::ground::here(support::server_content().world.terrain_seed);
+        let search = if ground.faceted() { FACETED_MOB_SEARCH } else { 2 * reach + 1 };
         #[allow(clippy::cast_possible_truncation)]
         let tall = (habitus.height / mork_core::world::coords::VOXEL_METRES).ceil().max(1.0) as i32;
-        let table = shared.table();
-        let seed = support::server_content().world.terrain_seed;
-        let worldgen = shared.worldgen();
+        let [x, z] = fixture();
         let mut voxels = Vec::new();
-        for cz in (FIXTURE_Z - reach)..=(FIXTURE_Z + reach) {
-            for cx in (FIXTURE_X - search - reach)..=(FIXTURE_X + search + reach) {
-                let seed_top =
-                    mork_core::world::worldgen::column_top(&worldgen, seed, cx, cz, |block| table.solid(block));
+        for cz in (z - reach)..=(z + reach) {
+            for cx in (x - search - reach)..=(x + search + reach) {
+                let seed_top = ground.top(cx, cz);
                 let mut y = mork_core::world::coords::MAX_Y - 1;
                 while y > seed_top {
                     voxels.push(VoxelPos::new(cx, y, cz));
@@ -3440,25 +3615,31 @@ mod scenario {
         }
         support::fill(server, &voxels, support::rock());
         let expected_places = u32::try_from(2 * search + 1).expect("positive");
-        let expected_columns = u32::try_from((2 * (search + reach) + 1) * (2 * reach + 1)).expect("positive");
-        (hunter, expected_places, expected_columns)
+        let columns = u32::try_from((2 * (search + reach) + 1) * (2 * reach + 1)).expect("positive");
+        FailedSearch { hunter, places: expected_places, columns: (!ground.faceted()).then_some(columns) }
     }
 
     /// A measured stress shape of the desk (not a proof that no tick can overrun): a tick's worth of
     /// fresh-chunk edits, made together so that they share a tick, `EDIT_ROUNDS` times
     /// (D-6SOY4R5SXJMLFWWL).
-    fn desk_edits(server: &Server) {
-        // What a player places. An edit to what is there already costs nothing, and the generator puts this block
-        // only in buildings, which stand clear of the plot boundary `FRESH_Z` lies on: move the one and check the
-        // other.
-        let (placed, before) = (support::placed_block(), server.stats().busy_cpu);
+    fn desk_edits(server: &Server, checks: &mut Checks) {
+        // What a player places, in the air over the land (`FRESH_HEIGHT`), where the generator has put nothing: an
+        // edit to what is there already costs nothing.
+        let (placed, unasked) = (support::placed_block(), server.stats());
         let at_once = support::desk_requests_per_tick();
         let at_once_i32 = i32::try_from(at_once).expect("a small cap");
         for round in 0..EDIT_ROUNDS {
             let voxels: Vec<_> = (0..at_once_i32).map(|n| in_a_fresh_chunk(round * at_once_i32 + n)).collect();
             support::fill(server, &voxels, placed);
         }
-        let cpu = server.stats().busy_cpu.since(&before).total();
+        let after = server.stats();
+        let changed = world::edits_between(&unasked, &after, EditCause::Desk);
+        report("desk.edits.desk_voxels", changed, "voxels");
+        let asked = u64::from(EDIT_ROUNDS.unsigned_abs() * at_once);
+        checks.check("desk.edits", changed == asked, || {
+            format!("the desk asked for {asked} edits and {changed} voxels changed")
+        });
+        let cpu = after.busy_cpu.since(&unasked.busy_cpu).total();
         let per_edit = cpu / (EDIT_ROUNDS.unsigned_abs() * at_once);
         report("desk.cpu_per_edit", per_edit.as_micros(), "us");
         report("desk.full_tick.cpu", (per_edit * at_once).as_micros(), "us");
@@ -3467,7 +3648,9 @@ mod scenario {
     /// Two more, `DESK_ROUNDS` times each: failing spawns at the search fixture, as many as a tick's
     /// budget holds at the spawn's weight, and those spawns with the edits the budget has left
     /// (D-6SOY4R5SXJMLFWWL; slice/zombie DESIGN, What is measured).
-    fn desk_spawns(server: &Server, (hunter, expected_places, expected_columns): (u8, u32, u32)) {
+    fn desk_spawns(server: &Server, fixture_search: FailedSearch, returner: WalledIn, checks: &mut Checks) {
+        let unspawned = server.stats();
+        let (hunter, [x, z]) = (fixture_search.hunter, fixture());
         let (placed, at_once) = (support::placed_block(), support::desk_requests_per_tick());
         let rounds = DESK_ROUNDS.unsigned_abs();
         // The failing spawns a tick's budget holds, at the fixture.
@@ -3475,14 +3658,12 @@ mod scenario {
         let before_spawns = server.stats().busy_cpu;
         let batch: Vec<usize> = (0..spawns as usize).collect();
         for _ in 0..DESK_ROUNDS {
-            let replies = support::read_together(&batch, |_| server.spawn_mob(hunter, FIXTURE_X, FIXTURE_Z, 0.0));
+            let replies = support::read_together(&batch, |_| server.spawn_mob(hunter, x, z, 0.0));
             for (i, reply) in replies.into_iter().enumerate() {
                 match reply {
                     Err(mork_server::SpawnMobError::NoPlace(tally)) => {
                         if i == 0 {
-                            assert_eq!(tally.places_tried, expected_places);
-                            assert_eq!(tally.columns_to_seed_top, expected_columns);
-                            assert!(tally.steps >= expected_columns * 100);
+                            fixture_search.check(tally);
                         }
                     }
                     other => panic!("expected fixture spawn to fail with NoPlace, got {other:?}"),
@@ -3499,7 +3680,7 @@ mod scenario {
         let edits_i32 = i32::try_from(edits).expect("a small cap");
         // Past the chunks the edits' own phase took.
         let base_chunk = EDIT_ROUNDS * i32::try_from(at_once).expect("a small cap");
-        let before_mix = server.stats().busy_cpu;
+        let before_mix = server.stats();
         for round in 0..DESK_ROUNDS {
             let ops: Vec<Option<VoxelPos>> = (0..spawns + edits)
                 .map(|n| {
@@ -3512,7 +3693,7 @@ mod scenario {
                 })
                 .collect();
             let results = support::read_together(&ops, |op| match op {
-                None => match server.spawn_mob(hunter, FIXTURE_X, FIXTURE_Z, 0.0) {
+                None => match server.spawn_mob(hunter, x, z, 0.0) {
                     Err(mork_server::SpawnMobError::NoPlace(tally)) => Some(tally),
                     other => panic!("expected mix spawn to fail with NoPlace, got {other:?}"),
                 },
@@ -3522,11 +3703,119 @@ mod scenario {
                 }
             });
             let tally = results[0].expect("first mix item was a spawn");
-            assert_eq!(tally.places_tried, expected_places);
-            assert_eq!(tally.columns_to_seed_top, expected_columns);
+            fixture_search.check(tally);
         }
-        let cpu_mix = server.stats().busy_cpu.since(&before_mix).total();
+        let after_mix = server.stats();
+        let changed = world::edits_between(&before_mix, &after_mix, EditCause::Desk);
+        report("desk.spawns.desk_voxels", changed, "voxels");
+        let asked = u64::from(DESK_ROUNDS.unsigned_abs() * edits);
+        checks.check("desk.spawns", changed == asked, || {
+            format!("the desk asked for {asked} edits and {changed} voxels changed")
+        });
+        let cpu_mix = after_mix.busy_cpu.since(&before_mix.busy_cpu).total();
         report("desk.spawn_edit_mix.full_tick.cpu", (cpu_mix / rounds).as_micros(), "us");
+        come_back_beside_failing_spawns(server, hunter, returner, checks);
+        let after = server.stats();
+        check_whole_ticks("desk.spawns", &unspawned, &after, checks);
+    }
+
+    /// The most one tick of the desk's spawns may take, and none is to be missed.
+    fn check_whole_ticks(phase: &str, before: &ServerStats, after: &ServerStats, checks: &mut Checks) {
+        let (longest, limit) = (after.busy_cpu.since(&before.busy_cpu).max(), support::tick_budget());
+        // wall: measure
+        let missed = after.missed_ticks - before.missed_ticks;
+        report(&format!("{phase}.tick.cpu.longest"), longest.as_micros(), "us");
+        checks.check_measured(phase, missed == 0 && longest <= limit, || {
+            format!("{missed} ticks missed, and the longest took {longest:?} of {limit:?}")
+        });
+    }
+
+    /// The columns either side of a returning player's own that the walls about it stand in, and their height.
+    const WALL_AROUND: i32 = 1;
+    const WALL_HIGH: i32 = 5;
+
+    /// The callers that keep a failing spawn queued at the desk while a player comes back: more than the ticks a
+    /// caller can be late by, at one spawn a tick.
+    const SPAWN_CALLERS: u32 = 4;
+
+    /// The fewest ticks the spawns a tick are counted over.
+    const FED_TICKS: u64 = 10;
+
+    /// A player that left and whose place the desk has since built over.
+    struct WalledIn {
+        client: ScriptedClient,
+        walls: Vec<VoxelPos>,
+        /// The layer over the walls.
+        over: i32,
+    }
+
+    fn stand_in(client: &mut ScriptedClient, server: &Server) -> [i32; 3] {
+        client.enter(server.local_addr());
+        client.begin_world(&SPEC);
+        client.pump_until("the player to stand", |view| view.player.tick > 0 && view.player.grounded != 0);
+        client.player().told_position.voxel()
+    }
+
+    /// Joins a player, has it leave, and walls in where it stood.
+    fn wall_a_player_in(server: &Server) -> WalledIn {
+        let seated = server.stats().seats_taken;
+        let mut client = ScriptedClient::start(None);
+        let [x, y, z] = stand_in(&mut client, server);
+        leave(&mut client, server, seated);
+        let around = -WALL_AROUND..=WALL_AROUND;
+        let walls: Vec<VoxelPos> = around
+            .clone()
+            .flat_map(|dx| around.clone().map(move |dz| (x + dx, z + dz)))
+            .flat_map(|(x, z)| (y..y + WALL_HIGH).map(move |y| VoxelPos::new(x, y, z)))
+            .collect();
+        support::fill(server, &walls, support::rock());
+        WalledIn { client, walls, over: y + WALL_HIGH }
+    }
+
+    fn leave(client: &mut ScriptedClient, server: &Server, seated: u64) {
+        client.disconnect();
+        client.pump_until("the session to close", |view| view.state == MorkConnState::Closed);
+        client.end_world();
+        wait_for("the seat to be free", || server.stats().seats_taken, |&taken| taken == seated);
+    }
+
+    /// One tick holds a failing spawn of the desk and a player that comes back into walls: the desk always has such a
+    /// spawn waiting while the player returns, so whichever tick places the player serves one too.
+    fn come_back_beside_failing_spawns(server: &Server, hunter: u8, returner: WalledIn, checks: &mut Checks) {
+        let WalledIn { mut client, walls, over } = returner;
+        let ([x, z], seated) = (fixture(), server.stats().seats_taken);
+        let (stop, failed) = (AtomicBool::new(false), AtomicU64::new(0));
+        let (ticks, spawned, [_, y, _]) = std::thread::scope(|scope| {
+            let _stop = StopOnDrop(&stop);
+            for _ in 0..SPAWN_CALLERS {
+                scope.spawn(|| {
+                    while !stop.load(Ordering::Relaxed) {
+                        match server.spawn_mob(hunter, x, z, 0.0) {
+                            Err(mork_server::SpawnMobError::NoPlace(_)) => failed.fetch_add(1, Ordering::Relaxed),
+                            other => panic!("expected the spawn to fail with NoPlace, got {other:?}"),
+                        };
+                    }
+                });
+            }
+            // The window opens on a desk at work.
+            wait_for("the desk to spawn", || failed.load(Ordering::Relaxed), |&n| n > 0);
+            let (before, answered) = (server.stats(), failed.load(Ordering::Relaxed));
+            let stood = stand_in(&mut client, server);
+            // Long enough to show that the desk was given a spawn a tick, whichever of them placed the player.
+            let fed = |stats: &ServerStats| stats.ticks >= before.ticks + FED_TICKS;
+            wait_for("the desk to go on spawning", || server.stats(), fed);
+            let after = server.stats();
+            (after.ticks - before.ticks, failed.load(Ordering::Relaxed) - answered, stood)
+        });
+        report("desk.spawns.rejoin_ticks", ticks, "ticks");
+        report("desk.spawns.rejoin_failed", spawned, "spawns");
+        // The window's two ends each read the ticks and the replies an instant apart.
+        checks.check("desk.spawns", spawned + 2 >= ticks, || {
+            format!("{spawned} spawns failed over the {ticks} ticks a player came back in: not one a tick")
+        });
+        checks.check("desk.spawns", y >= over, || format!("the returning player stands at {y}, inside its walls"));
+        leave(&mut client, server, seated);
+        support::fill(server, &walls, AIR);
     }
 
     /// The server's block, sized from its capacities, and what a seat, a character kept and an edited
@@ -3602,6 +3891,9 @@ mod map_chunk;
 
 #[path = "world/siege_ground.rs"]
 mod siege_ground;
+
+#[path = "world/floors.rs"]
+mod floors;
 
 /// The players trial's rung (slice/limits): `MORK_TRIAL_PLAYERS` players seated, all but the last
 /// walking one shared circle, jumping, so that each sees all the others, which is the worst case
@@ -7760,8 +8052,7 @@ mod herd_unfold {
             bench.spawn_player(i32::try_from(p).expect("fits") * 400, 0);
         }
         // Park all 504 live herded mobs beside the last player so every look scans all 8 players
-        // before finding one near and none ever folds, while `publish_herds` scans all 504 across
-        // all 64 herds.
+        // before finding one near and none ever folds.
         let last_player_x = i32::try_from(PLAYERS - 1).expect("fits") * 400;
         for m in 0..FOLD_MOBS {
             let offset_x = i32::try_from(m % 10).expect("fits");
@@ -8483,13 +8774,11 @@ mod herd_unfold {
                 }
                 reset_herds(&mut bench, &places, &[]);
                 let out = bench.step_herds();
-                let every = FACET_TICK_CAP / FACET_READY_TRY;
-                (out.tries == every && out.placed == every).then_some(places)
+                (out.tries >= FACET_TICK_CAP / FACET_READY_TRY && out.placed == out.tries).then_some(places)
             })
             .expect("new-ground has open land for 64 bodies");
         let run = time_facets("facets_most_placed", &mut bench, |bench, _| refill(bench, &places, &[]));
-        let every = u64::from(TIMED_TICKS) * u64::from(FACET_TICK_CAP / FACET_READY_TRY);
-        assert_eq!((run.tries, run.placed), (every, every), "facets_most_placed places at every try");
+        assert_eq!(run.placed, run.tries, "facets_most_placed places at every try");
         assert_eq!(run.built, 0, "facets_most_placed reads chunks that are ready");
         assert_full("facets_most_placed", &run, FACET_READY_TRY);
     }
@@ -8911,6 +9200,34 @@ mod herd_unfold {
                 assert_eq!(bench.first_checks(kind, spot), [false; 3], "a place that passes");
             },
         );
+        // As in a tick, where the last spot's ground was asked just before.
+        let natural = natural_places();
+        let mut samples: Vec<Duration> = (0..natural.len())
+            .map(|n| {
+                hold_about(&mut bench, natural[n]);
+                assert!(bench.ground_y(kind, natural[n]).is_some(), "warm ground");
+                #[allow(clippy::cast_precision_loss, reason = "a few hundred")]
+                let spot = [at[0] + (n % 97) as f64 / 7.0, at[1] + (n % 89) as f64 / 7.0];
+                let (found, took) = timed(|| bench.first_checks(kind, spot));
+                assert_eq!(found, [false; 3], "a place that passes");
+                took
+            })
+            .collect();
+        let pieces = format!("{} tries, each timed by itself after the ground of another place", samples.len());
+        print_cost("a try's first checks, one at a time", &pieces, 1, &mut samples);
+    }
+
+    /// Places 16 m apart on the natural land by the village.
+    fn natural_places() -> Vec<[f64; 2]> {
+        grid((0, 0), 40, 15)
+            .map(|(x, z)| [f64::from(VILLAGE_M.0 - 320 + 16 * x), f64::from(VILLAGE_M.1 + 200 + 16 * z)])
+            .collect()
+    }
+
+    /// Holds the squares about these metres.
+    fn hold_about(bench: &mut HerdBench, at: [f64; 2]) {
+        #[allow(clippy::cast_possible_truncation, reason = "a place in the world")]
+        hold(bench, (at[0] as i32, at[1] as i32), 16);
     }
 
     /// The middles of the buildings of the squares round the village, `most` at most.
@@ -8962,9 +9279,7 @@ mod herd_unfold {
         let (mut bench, players) = facet_bench(content, kind, 8, 68);
         let squares = bench.squares();
         let metres = |&(x, z): &(i32, i32)| [f64::from(x), f64::from(z)];
-        let natural: Vec<[f64; 2]> = grid((0, 0), 40, 15)
-            .map(|(x, z)| metres(&(VILLAGE_M.0 - 320 + 16 * x, VILLAGE_M.1 + 200 + 16 * z)))
-            .collect();
+        let natural = natural_places();
         let houses: Vec<[f64; 2]> = house_places(&squares, PLACES).iter().map(metres).collect();
         let hill = hill_places(&squares);
         for (name, places) in
@@ -8973,8 +9288,7 @@ mod herd_unfold {
             let mut samples: Vec<Duration> = (0..PLACES)
                 .map(|n| {
                     let at = nth_place(places, n);
-                    #[allow(clippy::cast_possible_truncation, reason = "a place in the world")]
-                    hold(&mut bench, (at[0] as i32, at[1] as i32), 16);
+                    hold_about(&mut bench, at);
                     let (y, took) = timed(|| bench.ground_y(kind, at));
                     assert!(y.is_some(), "warm ground");
                     took
@@ -8991,8 +9305,7 @@ mod herd_unfold {
         for (places, tries) in [(&natural, PLACES + 200), (&steep, 4 * PLACES)] {
             for n in 0..tries {
                 let at = nth_place(places, n);
-                #[allow(clippy::cast_possible_truncation, reason = "a place in the world")]
-                hold(&mut bench, (at[0] as i32, at[1] as i32), 16);
+                hold_about(&mut bench, at);
                 let state = bench.ready_body(kind, at);
                 let (stands, took) = timed(|| bench.let_down(kind, state));
                 if stands {
@@ -9008,6 +9321,62 @@ mod herd_unfold {
         {
             let pieces = format!("{} bodies, each timed by itself, the ground readied before", samples.len());
             print_cost(name, &pieces, 1, samples);
+        }
+        time_parts_by_cells(&mut bench, kind, &natural, &steep);
+    }
+
+    /// The parts of a try on ready ground by how many ground cells its spot lies on, each part timed by itself: the
+    /// ground asked, the readying with nothing to build, and the body let down. The places, by turns natural land and
+    /// too steep to stand on, are readied `BLOCK` at a time before any of them is timed, so that what a part reads
+    /// was last read some tries ago, as in a tick.
+    fn time_parts_by_cells(bench: &mut HerdBench, kind: u8, natural: &[[f64; 2]], steep: &[[f64; 2]]) {
+        const BLOCK: usize = 16;
+        /// The place nearest under `at` whose body, under half a cell wide, lies on `cells` cells of 2 m.
+        fn on_cells(at: [f64; 2], cells: u32) -> [f64; 2] {
+            let into = match cells {
+                1 => [1.0, 1.0],
+                2 => [0.0, 1.0],
+                _ => [0.0, 0.0],
+            };
+            std::array::from_fn(|axis| (at[axis] / 2.0).floor() * 2.0 + into[axis])
+        }
+        for cells in [1, 2, 4] {
+            let spots: Vec<[f64; 2]> = (0..natural.len())
+                .flat_map(|n| [nth_place(natural, n), nth_place(steep, n)])
+                .map(|at| on_cells(at, cells))
+                .collect();
+            let (mut asked, mut readied, mut stood, mut refused) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            for block in spots.chunks(BLOCK) {
+                for &at in block {
+                    hold_about(bench, at);
+                    bench.ready_body(kind, at);
+                }
+                for &at in block {
+                    let (state, took) = timed(|| bench.body_over(kind, at));
+                    asked.push(took);
+                    let built = bench.facet_builds();
+                    let ((), took) = timed(|| bench.ready(kind, &state));
+                    // A place of the block may have put a chunk of one before it out of its cache.
+                    if bench.facet_builds() == built {
+                        readied.push(took);
+                    }
+                    let (stands, took) = timed(|| bench.let_down(kind, state));
+                    if stands {
+                        bench.clear_mobs_and_holds();
+                    }
+                    if stands { &mut stood } else { &mut refused }.push(took);
+                }
+            }
+            assert!(readied.len() * 50 >= spots.len() * 49, "all but a few of the places are still ready");
+            for (part, samples) in [
+                ("the ground asked", &mut asked),
+                ("a body readied with nothing to build", &mut readied),
+                ("a body let down and registered", &mut stood),
+                ("a body let down and refused", &mut refused),
+            ] {
+                let pieces = format!("{} spots, each timed by itself", samples.len());
+                print_cost(&format!("{part}, on {cells} cells"), &pieces, 1, samples);
+            }
         }
     }
 

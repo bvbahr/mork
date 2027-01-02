@@ -5,8 +5,8 @@
 //! active herds round-robin, one spot try per turn, bounded by `MAX_TRIES_PER_TICK` and
 //! `MAX_READS_PER_TICK` so unfolding CPU stays predictable regardless of refusal rates. On faceted
 //! ground the tick is bounded by `cost::TICK_CAP` instead of the reads: a try pays for each part and
-//! each build before it is done, and one try that the cap ends before a build or the letting down is
-//! held for the next tick.
+//! each build before it is done, and one try that the cap ends once the ground told its height is held
+//! for the next tick.
 //!
 //! Spot checks run cheapest first: player horizontal reach (using `Interest`'s exact distance
 //! measure so no client is told of a fresh mob on the tick it comes out), body clearance, edited
@@ -14,6 +14,7 @@
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{MAX_BODY_METRES, MAX_HERDS, MAX_PLAYERS, MorkHabitus, MorkHabitusTable, ServerHerdsContent};
+use mork_core::movement::facets::CELL_VOXELS;
 use mork_core::movement::{ActorState, MorkMovementMode, SKIN, heading_sin_cos};
 use mork_core::world::ChunkPos;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, MAX_Y, MIN_Y, SHIFT, VOXEL_METRES};
@@ -26,6 +27,11 @@ use crate::actors::ActorTable;
 use crate::block::Shared;
 use crate::sim::Sim;
 use crate::sim::reduced::{self, GroundCheck, Prepared, SpotBox};
+use crate::stages::HerdPart;
+
+/// A ground cell's edge, in voxels.
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "a few voxels")]
+const CELL: i32 = CELL_VOXELS as i32;
 
 /// Maximum spot attempts across all herds in one tick.
 pub const MAX_TRIES_PER_TICK: u32 = 64;
@@ -322,6 +328,26 @@ fn find_next_active(bits: &[u64; ACTIVE_WORDS], len: usize, start: usize) -> Opt
     None
 }
 
+/// The lowest and the highest column of voxels, x and z, under a body of `habitus` at `spot`.
+fn columns_under(spot: &MorkPosition, habitus: &MorkHabitus) -> ([i32; 2], [i32; 2]) {
+    let column = |axis: usize, offset: f32| {
+        #[allow(clippy::cast_possible_truncation, reason = "body offset within chunk is a few voxels")]
+        let local = (offset / VOXEL_METRES).floor() as i32;
+        (spot.chunk[axis] << SHIFT) + local
+    };
+    (
+        [0, 2].map(|axis| column(axis, spot.offset[axis] - habitus.radius + SKIN)),
+        [0, 2].map(|axis| column(axis, spot.offset[axis] + habitus.radius - SKIN)),
+    )
+}
+
+/// How many ground cells, seen from above, a body of `habitus` at `spot` lies on.
+pub(super) fn ground_cells(spot: &MorkPosition, habitus: &MorkHabitus) -> u32 {
+    let (low, high) = columns_under(spot, habitus);
+    let along = |axis: usize| high[axis].div_euclid(CELL) - low[axis].div_euclid(CELL) + 1;
+    (along(0) * along(1)).unsigned_abs()
+}
+
 pub(super) fn position_at_ground(spot_xz: &MorkPosition, y_vox: i32) -> MorkPosition {
     #[allow(clippy::cast_precision_loss, reason = "local voxel layer in 0..16 is exact in f32")]
     let local_y = y_vox.rem_euclid(1 << SHIFT) as f32;
@@ -378,11 +404,16 @@ impl Sim {
         let Some(limits) = self.herds.as_ref().map(|herds| herds.limits) else {
             return UnfoldTick::default();
         };
+        self.laps.start_herd_parts();
         self.step_travel(shared);
+        self.laps.end_herd_part(HerdPart::Travel);
         let players = PlayerPositions::gather(&self.actors, shared.options.habitus_table.player_kind());
+        self.laps.end_herd_part(HerdPart::Players);
         let fold_out = self.step_fold(shared, &players, limits);
+        self.laps.end_herd_part(HerdPart::Folds);
         let params = UnfoldParams::new(shared, &limits);
         let (active_bits, remaining_active) = self.classify_herds(&players, params);
+        self.laps.end_herd_part(HerdPart::Active);
 
         let tick_out = UnfoldTick { looked: fold_out.looked, folded: fold_out.folded, ..UnfoldTick::default() };
         let mut round = Round { active_bits, remaining_active, out: tick_out, bodies_ready: false };
@@ -417,6 +448,7 @@ impl Sim {
 
         self.advance_wait_timers(&round.active_bits);
         self.publish_herds(shared);
+        self.laps.end_herd_part(HerdPart::Close);
         round.out
     }
 
@@ -519,7 +551,10 @@ impl Sim {
         }
         let kind = self.herds.as_ref().expect("herds present").rows[idx].kind;
         let spot = held.state.position;
-        if let Some(refusal) = self.first_checks(shared, kind, &spot, players, params, bodies_ready) {
+        self.laps.note_herd_paid(HerdPart::Checks, cost::TRY);
+        let refusal = self.first_checks(shared, kind, &spot, players, params, bodies_ready);
+        self.laps.end_herd_part(HerdPart::Checks);
+        if let Some(refusal) = refusal {
             return self.refuse_spot(idx, held.search, held.reset, cost::TRY, |r| refusal.count(r));
         }
         self.finish_faceted(shared, idx, held, params, budget, budget - cost::TRY)
@@ -586,6 +621,9 @@ impl Sim {
         state: &ActorState,
         left: &mut u32,
     ) -> Landing {
+        let unspent = *left;
+        let Some(rest) = left.checked_sub(cost::READY) else { return Landing::Short };
+        *left = rest;
         let spot = self.try_spot(kind, state);
         let reach = self.facet_reaches[usize::from(kind)].expect("herd kind has facet reach");
         let below = self.step_boxes[usize::from(kind)].expect("herd kind has step box").below_m;
@@ -601,14 +639,21 @@ impl Sim {
             &self.plant_removals,
             false,
         );
+        self.laps.note_herd_paid(HerdPart::Ready, unspent - *left);
+        self.laps.end_herd_part(HerdPart::Ready);
         let view = match prepared {
             None => return Landing::Short,
             Some(Prepared::Cold) => return Landing::Cold,
             Some(Prepared::Ready { view, .. }) => view,
         };
-        let Some(rest) = left.checked_sub(cost::LET_DOWN) else { return Landing::Short };
+        let habitus = shared.options.habitus_table.of(kind).expect("herd kind has habitus");
+        let price = cost::let_down(ground_cells(&state.position, habitus));
+        let Some(rest) = left.checked_sub(price) else { return Landing::Short };
         *left = rest;
+        self.laps.note_herd_paid(HerdPart::LetDown, price);
         let (verdict, landed) = reduced::stand_faceted(&mut self.facet_cells, &reach, state, below, &view);
+        self.laps.note_herd_sweeps(self.facet_cells.sweeps());
+        self.laps.end_herd_part(HerdPart::LetDown);
         Landing::Let(verdict, landed)
     }
 
@@ -689,6 +734,7 @@ impl Sim {
             let bodies = &mut self.herds.as_mut().expect("herds present").bodies;
             gather_bodies(&self.actors, &shared.options.habitus_table, bodies);
             *bodies_ready = true;
+            self.laps.end_herd_part(HerdPart::Bodies);
         }
         let herds = self.herds.as_ref().expect("herds present");
         if overlaps_any_body(&herds.bodies, spot, radius) {
@@ -763,23 +809,32 @@ impl Sim {
         let faceted = self.store.worldgen().is_faceted();
         // What the faceted pass has paid for this try; the old ground pays by its reads alone.
         let mut paid = if faceted { cost::TRY } else { 0 };
+        self.laps.note_herd_paid(HerdPart::Checks, paid);
         let (dx, dz) = spiral_offset(spot_search, &limits);
         let Some(spot_xz) = herd_place.to_position().moved([dx, 0.0, dz]) else {
             return self.refuse_spot(idx, spot_search, false, paid, |r| r.no_ground += 1);
         };
-        if let Some(refusal) = self.first_checks(shared, kind, &spot_xz, players, params, bodies_ready) {
+        let refusal = self.first_checks(shared, kind, &spot_xz, players, params, bodies_ready);
+        self.laps.end_herd_part(HerdPart::Checks);
+        if let Some(refusal) = refusal {
             return self.refuse_spot(idx, spot_search, false, paid, |r| refusal.count(r));
         }
 
         // 4. Real ground: highest generator ground across covered columns, checked through reduced.
+        let habitus = shared.options.habitus_table.of(kind).expect("herd kind has habitus");
         if faceted {
-            if remaining_reads - paid < cost::GROUND {
+            let cells = ground_cells(&spot_xz, habitus);
+            let price = cost::ground(cells);
+            if remaining_reads - paid < price {
                 return TryOutcome::TickSpent { reads: paid };
             }
-            paid += cost::GROUND;
+            paid += price;
+            self.laps.note_herd_cells(cells);
+            self.laps.note_herd_paid(HerdPart::Ground, price);
         }
-        let habitus = shared.options.habitus_table.of(kind).expect("herd kind has habitus");
-        let Some(y_vox) = self.unfold_ground_y(&spot_xz, habitus, shared) else {
+        let ground = self.unfold_ground_y(&spot_xz, habitus, shared);
+        self.laps.end_herd_part(HerdPart::Ground);
+        let Some(y_vox) = ground else {
             return self.refuse_spot(idx, spot_search, false, paid, |r| r.no_ground += 1);
         };
         let yaw = HerdStream::unfold_yaw(shared.options.secret_seed, herd_id, herd_trips, spot_search);
@@ -819,7 +874,7 @@ impl Sim {
     /// Standing voxel y (`h_max + 1`, or `h_max + 2` on faceted ground so [`reduced::stand_faceted`]
     /// starts clear of natural slivers and drops onto the smooth surface) over the highest generator
     /// ground across all voxel columns covered by `habitus` at `spot_xz`, which on faceted ground is
-    /// the land under any roof ([`ChunkStore::land_top`]); `None` if any covered column is cold,
+    /// the land under any roof ([`ChunkStore::land_top_over`]); `None` if any covered column is cold,
     /// has no such land or leaves the world.
     pub(super) fn unfold_ground_y(
         &mut self,
@@ -827,12 +882,7 @@ impl Sim {
         habitus: &MorkHabitus,
         shared: &Shared,
     ) -> Option<i32> {
-        #[allow(clippy::cast_possible_truncation, reason = "body offset within chunk is a few voxels")]
-        let local = |off: f32| (off / VOXEL_METRES).floor() as i32;
-        let x0 = (spot_xz.chunk[0] << SHIFT) + local(spot_xz.offset[0] - habitus.radius + SKIN);
-        let x1 = (spot_xz.chunk[0] << SHIFT) + local(spot_xz.offset[0] + habitus.radius - SKIN);
-        let z0 = (spot_xz.chunk[2] << SHIFT) + local(spot_xz.offset[2] - habitus.radius + SKIN);
-        let z1 = (spot_xz.chunk[2] << SHIFT) + local(spot_xz.offset[2] + habitus.radius - SKIN);
+        let ([x0, z0], [x1, z1]) = columns_under(spot_xz, habitus);
         if !ChunkPos::new(x0 >> SHIFT, 0, z0 >> SHIFT).in_world()
             || !ChunkPos::new(x1 >> SHIFT, 0, z1 >> SHIFT).in_world()
         {
@@ -845,16 +895,7 @@ impl Sim {
             if ![(x0, z0), (x1, z0), (x0, z1), (x1, z1)].into_iter().all(there) {
                 return None;
             }
-            let mut h_max = i32::MIN;
-            for vz in z0..=z1 {
-                for vx in x0..=x1 {
-                    let top = self.store.land_top(vx, vz, |b| shared.options.blocks.solid(b));
-                    if top == mork_core::world::light::NO_TOP {
-                        return None;
-                    }
-                    h_max = h_max.max(top);
-                }
-            }
+            let h_max = self.store.land_top_over([x0, z0], [x1, z1], |b| shared.options.blocks.solid(b))?;
             let y_vox = h_max.checked_add(2)?;
             return (MIN_Y..MAX_Y).contains(&y_vox).then_some(y_vox);
         }

@@ -645,7 +645,7 @@ fn standing_player_is_passed_repeatedly_with_no_accumulation_or_lost_lines() {
         let live = block.sim.mobs.live_herded();
         assert_eq!(folded + live, count, "conservation broken at tick {tick}: folded={folded}, live={live}");
         for (_, mob) in block.sim.mobs.iter() {
-            if let Some(hid) = mob.herd {
+            if let Some(hid) = mob.herd() {
                 assert!(herds.get(hid).is_some(), "herd line {} vanished while live members exist", hid.get());
             }
         }
@@ -1165,32 +1165,6 @@ fn hunted_past_join_radius_folds_into_new_line_roaming_about_old_home() {
         }
     }
     assert_eq!(new_trips_done, 10, "new line must complete 10 trips about old_home");
-}
-
-#[test]
-fn the_lit_horde_bench_s_ground_clears_what_is_under_it_and_is_flat_about_its_horde() {
-    let folder = mork_test_support::content::compiled("trial-horde-d256-night-lit");
-    let shared = SharedContent::load(&folder).expect("the bench's shared content");
-    let local = ServerLocal::load(&folder, &shared).expect("the bench's server content");
-    let config = local.server.config();
-    let stepped = shared.worldgen().stepped;
-
-    let (max_building_top, building_needed, max_solid_y, solid_needed, solid_at) =
-        measure_stepped_clearance(shared.worldgen(), &shared.table(), config.world.terrain_seed);
-    let lowest_floor = building_needed.max(solid_needed);
-    assert!(
-        stepped.floor >= lowest_floor,
-        "floor {} is under {lowest_floor}, the lowest over buildings to {max_building_top} and land to {max_solid_y} at \
-         {solid_at:?}",
-        stepped.floor
-    );
-
-    // The horde and its player stand on the flat square's one height, with two metres to spare about them.
-    let spare = 4;
-    let flat = |x: i32, z: i32| (x - stepped.flat_x).abs().max((z - stepped.flat_z).abs()) + spare < stepped.flat_reach;
-    assert!(flat(config.players.spawn_x, config.players.spawn_z), "the player's spawn");
-    assert_eq!(local.mob_spawns.len(), 248);
-    assert!(local.mob_spawns.iter().all(|spawn| flat(spawn.x, spawn.z)), "a zombie's");
 }
 
 #[test]

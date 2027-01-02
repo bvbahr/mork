@@ -280,6 +280,14 @@ impl Map {
         bits
     }
 
+    /// Every block that a country's ground or a road's tread is of, one maybe more than once: with the worldgen's rock
+    /// all that natural ground is made of.
+    pub(crate) fn ground_blocks(&self) -> impl Iterator<Item = MorkBlockId> {
+        let layers = self.countries.iter().flat_map(|country| [country.layers, country.place_layers]);
+        let treads = self.roads.iter().map(|road| road.surface);
+        layers.flat_map(|layers| [layers.surface, layers.subsoil]).chain(treads)
+    }
+
     /// Whether block `id` is solid according to [`Self::solid_blocks`].
     #[must_use]
     pub const fn is_block_solid(&self, id: MorkBlockId) -> bool {

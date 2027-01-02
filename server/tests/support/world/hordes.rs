@@ -15,10 +15,11 @@ use mork_core::net::LinkConditions;
 use mork_core::replica::MorkViewDistance;
 use mork_core::world::block::MorkBlockTable;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
-use mork_core::world::worldgen::PointReader;
 use mork_core::world::{ChunkPos, VoxelPos};
-use mork_server::herd_bench::{MAX_READS_PER_SPOT, MAX_READS_PER_TICK, MAX_TRIES_PER_TICK, find_blocked_herds_within};
-use mork_server::stages::{HerdPlacement, Stage, StageLog, TickStages};
+use mork_server::herd_bench::{
+    BlockedHerds, MAX_READS_PER_SPOT, MAX_READS_PER_TICK, MAX_TRIES_PER_TICK, find_blocked_herds_within,
+};
+use mork_server::stages::{HerdPart, HerdPlacement, Stage, StageLog, TickStages};
 use mork_server::stats::{HerdRefusals, HerdStats, MobState};
 use mork_server::{ActorHandle, SpawnMobError};
 use mork_test_support::Scratch;
@@ -27,6 +28,7 @@ use mork_test_support::wall::{HangGuard, report};
 use super::{
     CROWD, Checks, Kind, SPAWN_SPACING_VOXELS, TICK_HZ, View, crowd_view, for_ticks, is_drawn, join_together, phase,
 };
+use crate::support::ground::Ground;
 use crate::support::{ScriptedClient, Server, StagedOverrides, wait_for};
 
 /// Ceiling on `Stage::Herds` CPU p99 when herds only look and travel without unfolding or folding.
@@ -325,6 +327,67 @@ pub fn judge_chunk_log(phase: &str, ticks: &[TickStages], window: ChunkWindow, c
     unsaturated && rising && omitted_ok && starts_ok && ends_ok
 }
 
+/// The recorded ticks by their herds stage, the cheapest first: the dearest hundredth of them, and as many about the
+/// middle.
+pub fn dearest_and_middle(recorded: &[TickStages]) -> [Vec<&TickStages>; 2] {
+    let mut by_cost: Vec<&TickStages> = recorded.iter().collect();
+    by_cost.sort_by_key(|tick| (tick.cpu[Stage::Herds as usize], tick.tick));
+    let size = by_cost.len().div_ceil(100);
+    let middle = (by_cost.len() - size) / 2;
+    [by_cost[by_cost.len() - size..].to_vec(), by_cost[middle..middle + size].to_vec()]
+}
+
+/// What a tick's herd pass spent, by part: microseconds by the clock, and the units each part paid.
+fn herd_part_columns(tick: &TickStages) -> Vec<f64> {
+    let us = |took: Duration| took.as_secs_f64() * 1e6;
+    let parts = &tick.herd_parts;
+    let mut row = vec![us(tick.cpu[Stage::Herds as usize]), us(tick.spin), us(parts.took.iter().sum())];
+    row.extend(parts.took.map(us));
+    let of_a_try = [HerdPart::Checks, HerdPart::Ground, HerdPart::LetDown];
+    row.extend(of_a_try.map(|part| us(parts.longest[part as usize])));
+    let paying = [HerdPart::Checks, HerdPart::Ground, HerdPart::Ready, HerdPart::LetDown];
+    row.extend(paying.map(|part| f64::from(parts.paid[part as usize])));
+    row.extend([parts.cells, parts.sweeps].map(f64::from));
+    row
+}
+
+/// Prints what the dearest hundredth of the ticks spent on each part of the herd pass, and the ticks about the
+/// middle beside them: where the two part is what a stage over its limit is over it for. Then the means of all ticks
+/// in fifths, by the ground cells under their spots, which tell what a part costs more for a spot that lies on more.
+fn print_herd_parts(recorded: &[TickStages]) {
+    let mut names: Vec<String> = ["herds", "spin", "parts"].map(str::to_owned).to_vec();
+    names.extend(HerdPart::ALL.map(|part| part.name().to_owned()));
+    names.extend(["max_checks", "max_ground", "max_let_down"].map(str::to_owned));
+    names.extend(["u_checks", "u_ground", "u_ready", "u_let_down", "cells", "sweeps"].map(str::to_owned));
+    let print = |label: &str, cells: &[String]| {
+        let cells: Vec<String> =
+            cells.iter().zip(&names).map(|(cell, name)| format!("{cell:>0$}", name.len().max(6))).collect();
+        println!("herd-parts {label:<14} {}", cells.join(" "));
+    };
+    let figures = |row: &[f64]| row.iter().map(|value| format!("{value:.1}")).collect::<Vec<_>>();
+    let mean = |ticks: &[&TickStages]| {
+        let rows: Vec<Vec<f64>> = ticks.iter().map(|tick| herd_part_columns(tick)).collect();
+        let count = f64::from(u32::try_from(rows.len()).expect("no more than the log holds"));
+        (0..names.len()).map(|at| rows.iter().map(|row| row[at]).sum::<f64>() / count).collect::<Vec<_>>()
+    };
+    print("tick", &names);
+    let groups = dearest_and_middle(recorded);
+    for (ticks, label) in groups.iter().zip(["dear", "middle"]) {
+        for tick in ticks {
+            print(&format!("{label}.{}", tick.tick), &figures(&herd_part_columns(tick)));
+        }
+    }
+    let [dear, middle] = groups.map(|ticks| mean(&ticks));
+    print("dear.mean", &figures(&dear));
+    print("middle.mean", &figures(&middle));
+    print("apart", &figures(&dear.iter().zip(&middle).map(|(dear, middle)| dear - middle).collect::<Vec<_>>()));
+    let mut by_cells: Vec<&TickStages> = recorded.iter().collect();
+    by_cells.sort_by_key(|tick| (tick.herd_parts.cells, tick.tick));
+    for (fifth, ticks) in by_cells.chunks(by_cells.len().div_ceil(5)).enumerate() {
+        print(&format!("by_cells.{}", fifth + 1), &figures(&mean(ticks)));
+    }
+}
+
 /// Judges `hordes.no_ground` recorded ticks for full read-budget expenditure, CPU p99 limits, and ground-only refusals.
 pub fn judge_no_ground_ticks(recorded: &[TickStages], tick_p99_limit: Duration, checks: &mut Checks) {
     let try_ticks = classify_try_ticks(recorded);
@@ -616,7 +679,7 @@ impl TickBudget {
 }
 
 struct Terrain {
-    reader: PointReader,
+    ground: Arc<Ground>,
     blocks: MorkBlockTable,
     body_vox: i32,
 }
@@ -629,22 +692,22 @@ impl Terrain {
         let table = shared.actors().habitus_table();
         let habitus = table.of(kind).expect("herding kind has habitus");
         let body_vox = (habitus.height / VOXEL_METRES).ceil() as i32 + 1;
-        Self { reader: PointReader::new(shared.worldgen(), seed), blocks: shared.table(), body_vox }
+        Self { ground: crate::support::ground::here(seed), blocks: shared.table(), body_vox }
     }
 
     /// Flat solid ground (`±1` voxel across a `(2r+1)²` voxel patch) with `body_vox` clear air above; returns feet y.
     fn open_within(&mut self, x_m: i32, z_m: i32, half_vox: i32) -> Option<i32> {
         let (vx, vz) = (x_m * 2, z_m * 2);
-        let h0 = self.reader.ground_height(vx, vz);
+        let h0 = self.ground.top(vx, vz);
         for dvz in -half_vox..=half_vox {
             for dvx in -half_vox..=half_vox {
                 let (cx, cz) = (vx + dvx, vz + dvz);
-                let h = self.reader.ground_height(cx, cz);
-                if (h - h0).abs() > 1 || !self.blocks.solid(self.reader.block(VoxelPos::new(cx, h, cz))) {
+                let h = self.ground.top(cx, cz);
+                if (h - h0).abs() > 1 || !self.blocks.solid(self.ground.block(VoxelPos::new(cx, h, cz))) {
                     return None;
                 }
                 for y in (h + 1)..=(h + self.body_vox) {
-                    if self.blocks.solid(self.reader.block(VoxelPos::new(cx, y, cz))) {
+                    if self.blocks.solid(self.ground.block(VoxelPos::new(cx, y, cz))) {
                         return None;
                     }
                 }
@@ -683,7 +746,7 @@ impl Terrain {
         let (mut open, mut min_y, mut max_y) = (0usize, f32::INFINITY, f32::NEG_INFINITY);
         for dz in (-8..=8_i32).step_by(2) {
             for dx in (-8..=8_i32).step_by(2) {
-                let y_m = (self.reader.ground_height((cx + dx) * 2, (cz + dz) * 2) + 1) as f32 * VOXEL_METRES;
+                let y_m = (self.ground.top((cx + dx) * 2, (cz + dz) * 2) + 1) as f32 * VOXEL_METRES;
                 min_y = min_y.min(y_m);
                 max_y = max_y.max(y_m);
                 if dx.abs() <= 6 && dz.abs() <= 6 && self.standable_at(cx + dx, cz + dz).is_some() {
@@ -700,7 +763,7 @@ impl Terrain {
         let [dx, _, dz] = pos.to(&target);
         let dist = dx.hypot(dz);
         let [vx, _, vz] = pos.voxel();
-        let ground_m = (self.reader.ground_height(vx, vz) + 1) as f32 * VOXEL_METRES;
+        let ground_m = (self.ground.top(vx, vz) + 1) as f32 * VOXEL_METRES;
         let dy = (ground_m + clear_m) - pos_y_m(pos);
         let (forward, yaw) = if slow && dist < 1.5 {
             (0, 0)
@@ -1192,28 +1255,34 @@ struct SiteColumns {
     backups: Vec<(i32, i32)>,
 }
 
-fn collect_site_open_columns(terrain: &mut Terrain, centres: [(i32, i32); 4]) -> SiteColumns {
-    let (mut primary, mut backups) = (Vec::with_capacity(NO_GROUND_SITE_MOBS * 4), Vec::with_capacity(32));
-    for (sx, sz) in centres {
-        let mut taken = HashSet::new();
-        let mut cols = Vec::with_capacity(NO_GROUND_SITE_MOBS + 8);
-        'site: for step in [3_usize, 2] {
-            for dz in (-44..=44_i32).step_by(step) {
-                for dx in (-44..=44_i32).step_by(step) {
-                    let col = (sx + dx, sz + dz);
-                    if !taken.contains(&col) && terrain.open_at(col.0, col.1).is_some() {
-                        taken.insert(col);
-                        cols.push(col);
-                        if cols.len() == NO_GROUND_SITE_MOBS + 8 {
-                            break 'site;
-                        }
+/// The open columns about a site, up to eight more than its mobs.
+fn open_columns(terrain: &mut Terrain, (sx, sz): (i32, i32)) -> Vec<(i32, i32)> {
+    let mut taken = HashSet::new();
+    let mut cols = Vec::with_capacity(NO_GROUND_SITE_MOBS + 8);
+    'site: for step in [3_usize, 2] {
+        for dz in (-44..=44_i32).step_by(step) {
+            for dx in (-44..=44_i32).step_by(step) {
+                let col = (sx + dx, sz + dz);
+                if !taken.contains(&col) && terrain.open_at(col.0, col.1).is_some() {
+                    taken.insert(col);
+                    cols.push(col);
+                    if cols.len() == NO_GROUND_SITE_MOBS + 8 {
+                        break 'site;
                     }
                 }
             }
-            if cols.len() >= NO_GROUND_SITE_MOBS + 6 {
-                break;
-            }
         }
+        if cols.len() >= NO_GROUND_SITE_MOBS + 6 {
+            break;
+        }
+    }
+    cols
+}
+
+fn collect_site_open_columns(terrain: &mut Terrain, centres: [(i32, i32); 4]) -> SiteColumns {
+    let (mut primary, mut backups) = (Vec::with_capacity(NO_GROUND_SITE_MOBS * 4), Vec::with_capacity(32));
+    for (sx, sz) in centres {
+        let cols = open_columns(terrain, (sx, sz));
         assert!(cols.len() >= NO_GROUND_SITE_MOBS, "site ({sx}, {sz}) found only {} open columns", cols.len());
         primary.extend_from_slice(&cols[..NO_GROUND_SITE_MOBS]);
         backups.extend_from_slice(&cols[NO_GROUND_SITE_MOBS..]);
@@ -1222,8 +1291,58 @@ fn collect_site_open_columns(terrain: &mut Terrain, centres: [(i32, i32); 4]) ->
     SiteColumns { primary, backups }
 }
 
+/// The four sites about a player of `hordes.no_ground`, the first about the player itself.
+const fn site_centres((px, pz): (i32, i32)) -> [(i32, i32); 4] {
+    [(px, pz), (px + 260, pz), (px, pz + 260), (px + 260, pz + 260)]
+}
+
+/// How far from a herd's place all the ground is too steep to stand on: past the metre its spots lie within, by a
+/// zombie's radius and more.
+const STEEP_ABOUT_M: f32 = 1.5;
+
+/// The furthest of the players looked at for `hordes.no_ground`'s on the map, in kilometres from the spawn.
+const STEEP_SEARCH_KM: i32 = 8;
+
+/// On the map, which has no cave: a player, nearest the spawn first on a grid of a kilometre, with eight herds' places
+/// 112 to 144 m from it on land too steep to stand on, and its sites' open columns about it.
+fn find_steep_herds(terrain: &mut Terrain) -> BlockedHerds {
+    let [spawn_x, spawn_z] = crate::support::ground::spawn().map(|voxel| voxel / 2);
+    let mut players: Vec<(i32, i32)> = (-STEEP_SEARCH_KM..=STEEP_SEARCH_KM)
+        .flat_map(|x| (-STEEP_SEARCH_KM..=STEEP_SEARCH_KM).map(move |z| (x, z)))
+        .collect();
+    players.sort_by_key(|&(x, z)| (x * x + z * z, x, z));
+    for (px, pz) in players.into_iter().map(|(x, z)| (spawn_x + x * 1_000, spawn_z + z * 1_000)) {
+        let mut herds: Vec<(i32, i32)> = Vec::with_capacity(8);
+        let ring = (-144..=144_i32)
+            .step_by(2)
+            .flat_map(|dz| (-144..=144_i32).step_by(2).map(move |dx| (dx, dz)))
+            .filter(|&(dx, dz)| dx.abs().max(dz.abs()) >= 112);
+        for (x, z) in ring.map(|(dx, dz)| (px + dx, pz + dz)) {
+            let apart = herds.iter().all(|&(ox, oz)| (x - ox).abs().max((z - oz).abs()) >= 6);
+            if apart && terrain.ground.steep_within([x, z], STEEP_ABOUT_M) {
+                herds.push((x, z));
+                if herds.len() == 8 {
+                    break;
+                }
+            }
+        }
+        if herds.len() == 8
+            && site_centres((px, pz)).into_iter().all(|at| open_columns(terrain, at).len() >= NO_GROUND_SITE_MOBS)
+        {
+            return BlockedHerds { players: vec![(px, pz)], herds };
+        }
+    }
+    panic!(
+        "no player within {STEEP_SEARCH_KM} km of the spawn has eight places 112 to 144 m from it on land too steep \
+         to stand on for {STEEP_ABOUT_M} m about, and {NO_GROUND_SITE_MOBS} open columns at each of its four sites"
+    );
+}
+
 fn judge_no_ground_run(recorded: &[TickStages], herds: HerdStats, live: (u64, u64), checks: &mut Checks) {
     judge_no_ground_ticks(recorded, tick_budget(), checks);
+    if !recorded.is_empty() {
+        print_herd_parts(recorded);
+    }
     let placing_count = recorded.iter().filter(|t| t.herds.placed > 0).count();
     let (folded, hlive, folds) = (herds.folded, herds.live, herds.folds.total());
     report("hordes.no_ground.live_start", live.0, "mobs");
@@ -1243,15 +1362,19 @@ fn judge_no_ground_run(recorded: &[TickStages], herds: HerdStats, live: (u64, u6
 fn run_no_ground(checks: &mut Checks) {
     let (zombie_kind, zombie_key) = crate::support::herding_kind();
     let max_coord_m = MAX_SPAWN_VOXELS / 2 - 400;
+    let mut terrain = Terrain::for_kind(zombie_kind);
     let blocked = phase("hordes.no_ground.search", Kind::SetUp, || {
-        find_blocked_herds_within(&crate::support::content_folder(), zombie_kind, 1, 8, 1, 112..=144, max_coord_m)
+        if terrain.ground.faceted() {
+            find_steep_herds(&mut terrain)
+        } else {
+            find_blocked_herds_within(&crate::support::content_folder(), zombie_kind, 1, 8, 1, 112..=144, max_coord_m)
+        }
     });
     let (px, pz) = blocked.players[0];
     let max_vox = i64::from(MAX_SPAWN_VOXELS);
     assert!(i64::from(px.abs() + 400) * 2 <= max_vox, "blocked player x {px} m exceeds spawn bounds");
     assert!(i64::from(pz.abs() + 400) * 2 <= max_vox, "blocked player z {pz} m exceeds spawn bounds");
-    let centres = [(px, pz), (px + 260, pz), (px, pz + 260), (px + 260, pz + 260)];
-    let mut terrain = Terrain::for_kind(zombie_kind);
+    let centres = site_centres((px, pz));
     let SiteColumns { primary: mob_cols, backups } =
         phase("hordes.no_ground.columns", Kind::SetUp, || collect_site_open_columns(&mut terrain, centres));
     let start = || {

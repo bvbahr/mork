@@ -3,7 +3,7 @@ use crate::actors::table::MORK_MAX_WINDUP_SECONDS;
 use crate::content::AssetsContent;
 use crate::content::shared::parse_alone;
 use crate::content::tests_support::{base_shared, test_shared};
-use crate::content::{Local, MAX_TOUGHNESS, ServerContent, SharedContent};
+use crate::content::{Local, MAX_TOUGHNESS, ServerContent};
 use crate::world::light::MAX_LIGHT;
 
 /// A habitus that fits every bound, `walk_speed` aside.
@@ -429,19 +429,11 @@ fn the_test_set_s_two_course_kinds_differ_only_in_that_one_routes_and_is_spaced(
     let spaced = &test.actors().kinds["mork.test:spaced_steerer"];
     assert_eq!(*spaced, KindContent { spacing: zombie.spacing, hearing: None, ..steerer.clone() });
     assert_eq!(base.kinds["mork.bestiary:zombie_1"].navigation, None);
-    let routing = SharedContent::load(&mork_test_support::content::compiled("routing")).expect("the routing set loads");
-    let routed = &routing.actors().kinds["mork.bestiary:zombie_1"];
-    assert_eq!(routed.navigation, navigator.navigation, "both route by the same values");
-    assert_eq!(routed.hunt, navigator.hunt, "both remember as long");
-    assert_eq!(
-        KindContent { navigation: None, hunt: zombie.hunt, ..routed.clone() },
-        *zombie,
-        "the routing set's zombie is the base set's with routes and a shorter memory"
-    );
-    assert_eq!(routing.actors().navigating_kind().ok(), routing.actors().kind_number("mork.bestiary:zombie_1"));
-    // A set that adds a kind that routes and no sizes for it is refused by name.
+    // A kind that routes and no sizes for it in the server's file is refused by name.
+    let mut routed = base.clone();
+    routed.kinds.get_mut("mork.bestiary:zombie_1").expect("the base set's zombie").navigation = navigator.navigation;
     let server = ServerContent::load(&mork_test_support::content::compiled("base")).expect("the base server content");
-    let refused = server.validate_against_actors(routing.actors(), routing.has_plants());
+    let refused = server.validate_against_actors(&routed, base_set.has_plants());
     assert!(refused.is_err_and(|why| why.contains("capacity.nav_fields")), "the base set sizes no navigation");
     let navigation = test.actors().hunt_table();
     assert_eq!(

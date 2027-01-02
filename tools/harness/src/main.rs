@@ -64,6 +64,9 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
                                Cargo.toml optimises in it; suite is the whole test suite, which runs that
                                and the release and asan builds. The identity files are what the build
                                wrote beside its binaries; without any, the checkout's own is taken
+  stamp ground <file> <compiled content folder>
+                               adds to a begun stamp which ground the run's content set has, facets or
+                               blocks, for a run that has a world
   stamp end <file> <pid> headless
   stamp end <file> <pid> draws <client log> <render path>
                                adds the load after the run, the GPU that drew and the way its frames
@@ -373,6 +376,7 @@ fn run_stamp(words: &[&str], out: &mut dyn Write) -> Done {
             let files: Vec<&Path> = files.iter().map(Path::new).collect();
             stamp::begin(&root()?, Path::new(file), profile, parse(pid)?, &files)
         }
+        ["ground", file, content] => stamp::ground(Path::new(file), Path::new(content)),
         ["end", file, pid, "headless"] => stamp::end(Path::new(file), parse(pid)?, &stamp::Drew::Headless),
         ["end", file, pid, "draws", rest @ ..] if rest.len() <= 2 => {
             let log = rest.first().ok_or_else(|| stamp::die("a run that draws needs the log of the client"))?;
