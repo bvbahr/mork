@@ -37,21 +37,30 @@ fetch() {
     echo "$2 *$3" | sha256sum -c -
 }
 
+# unpack <archive> <folder> [member...]: Git Bash has no unzip, and Windows' own tar reads zip.
+unpack() {
+    local archive=$1 into=$2
+    shift 2
+    mkdir -p "$into"
+    [ "$archive" = - ] || archive=$(cygpath -w "$archive")
+    "$SYSTEMROOT/System32/tar.exe" -xf "$archive" -C "$(cygpath -w "$into")" "$@"
+}
+
 windows_tools() {
     local tools=$work/tools llvm=clang+llvm-$llvm_version-x86_64-pc-windows-msvc
-    mkdir -p "$tools/blood"
+    mkdir -p "$tools"
     fetch "https://github.com/anomalyco/blood/releases/download/v$blood_version/blood-$blood_version-windows-x86_64.zip" \
         "$blood_sha256" "$tools/blood.zip"
-    unzip -qo "$tools/blood.zip" -d "$tools/blood"
+    unpack "$tools/blood.zip" "$tools/blood"
     fetch "https://github.com/llvm/llvm-project/releases/download/llvmorg-$llvm_version/$llvm.tar.zst" \
         "$llvm_sha256" "$tools/llvm.tar.zst"
-    # The whole toolchain is several GB. Windows' own tar reads zstd, which Git's may not.
-    "$SYSTEMROOT/System32/tar.exe" -xf "$(cygpath -w "$tools/llvm.tar.zst")" -C "$(cygpath -w "$tools")" \
-        "$llvm/bin/clang*.exe" "$llvm/bin/lld*.exe" "$llvm/bin/llvm-ar.exe" "$llvm/bin/llvm-readobj.exe" \
+    # The whole toolchain is several GB. It is packed with a 1 GiB window, which zstd reads only when told.
+    zstd -dc --long=30 "$tools/llvm.tar.zst" | unpack - "$tools" \
+        "$llvm/bin/clang.exe" "$llvm/bin/lld-link.exe" "$llvm/bin/llvm-ar.exe" "$llvm/bin/llvm-readobj.exe" \
         "$llvm/lib/clang/*"
     fetch "https://github.com/libsdl-org/SDL/releases/download/release-$sdl_version/SDL3-devel-$sdl_version-VC.zip" \
         "$sdl_sha256" "$tools/sdl.zip"
-    unzip -qo "$tools/sdl.zip" -d "$tools"
+    unpack "$tools/sdl.zip" "$tools"
     blood=$tools/blood/bin/blood.exe
     clang=$tools/$llvm/bin/clang.exe
     ar=$tools/$llvm/bin/llvm-ar.exe
