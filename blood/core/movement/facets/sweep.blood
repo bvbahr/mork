@@ -60,6 +60,7 @@ fn Nearest.met(n: Nearest) -> Option<Face> { if n.rank < 0 { .None } else { .Som
 
 /// Of faces met at one distance, the one that ranks higher is told: a cube, a cut or a flat top, a facet within the limit,
 /// a steeper one that faces up, any other and a plant's side; the facets the other way round where the steep come first.
+@inline(always)
 priv fn Nearest.rank_of(n: Nearest, face: Face) -> i32 {
     match face {
         .Cube(_) => 5,

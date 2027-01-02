@@ -69,6 +69,7 @@ pub fn Aabb.shared(a: Aabb, b: Aabb) -> Option<Aabb> {
 }
 
 /// Whether the box holds no volume.
+@inline(always)
 pub fn Aabb.is_empty(b: Aabb) -> bool { b.high[0] <= b.low[0] || b.high[1] <= b.low[1] || b.high[2] <= b.low[2] }
 
 /// Whether the box reaches past `bounds`.
