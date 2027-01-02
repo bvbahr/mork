@@ -1,13 +1,23 @@
 namespace core.recorded
 
+/// The chunks in each recording under `blood/core/fixtures`: one of each kind that the Rust makes up.
+priv const KEPT: u64 = 4
+
 /// Asks `answer` of each chunk that `core/examples/oracle_<piece>.rs` recorded, and holds it to what the Rust answered.
-/// The recording is the few chunks kept beside the code, or the many that `mise run blood:oracle` has made in the
-/// folder it names in `MORK_ORACLE`.
+/// The recording is the few chunks kept beside the code, unless `mise run blood:oracle` asks for the piece: then it is
+/// the many that the task has made, as it says in `MORK_ORACLE*`. A target reaches the tests of other pieces too, which
+/// keep to theirs. The task finds in `held` how many were compared, or else couldn't tell that none were.
 pub fn hold_to(piece: str, answer: (Chunk) -> u64)
     needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
-    fails { std.sys.IoError, std.NotFound }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
 {
-    let folder = std.sys.Env.var_non_empty("MORK_ORACLE") ?? "blood/core/fixtures"
+    let asked = (std.sys.Env.var_non_empty("MORK_ORACLE_PIECE") ?? "") == piece
+    let folder = "blood/core/fixtures"
+    let recorded = KEPT
+    if asked {
+        folder = std.sys.Env.var_non_empty("MORK_ORACLE").get()?
+        recorded = std.num.parse_u64(std.sys.Env.var_non_empty("MORK_ORACLE_CHUNKS").get()?)?
+    }
     let bytes = std.sys.Fs.read_regular_bounded("$folder/$piece.chunks", 1 << 30)?
     let from = std.bytes.Reader.new(bytes.view_of())
     let read: u64 = 0
@@ -16,7 +26,8 @@ pub fn hold_to(piece: str, answer: (Chunk) -> u64)
         std.test.assert_eq("chunk $read, at ${chunk.at}", answer(chunk), from.u64_le().get()?)
         read += 1
     }
-    assert read > 0
+    std.test.assert_eq("chunks of $piece", read, recorded)
+    if asked { std.sys.Fs.write_atomic("$folder/held", std.bytes.of_str("$piece $read\n").view_of())? }
 }
 
 test "a recording that is cut short or holds what can't be is no chunk" {

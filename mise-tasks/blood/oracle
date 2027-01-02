@@ -3,10 +3,20 @@
 set -euo pipefail
 shopt -s inherit_errexit
 . tools/blood/env.sh
-usage="usage: mise run blood:oracle <piece of core/examples/oracle_<piece>.rs> <chunks> <blood test target>..."
+usage="usage: mise run blood:oracle <piece of core/examples/oracle_<piece>.rs> <chunks, 1 or more> <blood test target>..."
 piece=${1:?$usage} chunks=${2:?$usage} target=${3:?$usage}
-export MORK_ORACLE=$blood_out/oracle
+[[ $chunks =~ ^[1-9][0-9]*$ ]] || { echo "$usage" >&2; exit 2; }
+# A folder for each piece, so that none is held to what an earlier run left of another.
+export MORK_ORACLE=$blood_out/oracle/$piece MORK_ORACLE_PIECE=$piece MORK_ORACLE_CHUNKS=$chunks
 mkdir -p "$MORK_ORACLE"
+held=$MORK_ORACLE/held
+: >"$held"
 rust cargo run --quiet --release -p mork-core --example "oracle_$piece" -- write "$MORK_ORACLE/$piece.chunks" "$chunks"
 # A kept verdict would be one on an earlier recording.
-BLOOD_NO_VERDICT_CACHE=1 exec nice -n 19 blood test "$target" "${@:4}" --release
+BLOOD_NO_VERDICT_CACHE=1 nice -n 19 blood test "$target" "${@:4}" --release
+# The tests pass as well where none of them reads the recording.
+if [ "$(<"$held")" != "$piece $chunks" ]; then
+    echo "blood:oracle: nothing in $target was held to the $chunks chunks of $piece; a test does it by core.recorded.hold_to" >&2
+    exit 1
+fi
+echo "blood:oracle: $chunks chunks of $piece compared, all as the Rust has them"
