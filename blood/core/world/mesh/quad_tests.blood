@@ -1,0 +1,219 @@
+namespace core.world.mesh
+
+/// Vertex data unpacked as the terrain vertex shader reads a `FACET` quad.
+@derive(Copy, Eq, Show)
+priv struct DrawnFacet {
+    place: [f32; 3],
+    light: [u32; 3],
+    block: u32,
+    face: u32,
+}
+
+priv const SHADER_FACES: [[f32; 4]; 2] = [[0.76, 0.84, 0.56, 1.0], [0.80, 0.90, 0.0, 0.0]]
+priv const SHADER_FACE_BITS: u32 = 7
+priv const SHADER_FACET_SURFACE: u32 = 1 << 22
+priv const SHADER_INTERIOR: u32 = 1 << 23
+
+priv fn decode_place(cell_at: [f32; 3], w: u32) -> [f32; 3] {
+    [
+        cell_at[0] + (w & 511).to_f32() / 64.0,
+        cell_at[1] + (w >> 9 & 511).to_f32() / 64.0,
+        cell_at[2] + (w >> 18 & 511).to_f32() / 64.0,
+    ]
+}
+
+/// Mirrors the terrain vertex shader's `draw_facet` decoding so a bit shift cannot drift unnoticed on both sides.
+priv fn unpack_as_shader(quad: Quad, id: u64) -> DrawnFacet {
+    assert quad.is_facet()
+    let (shape, look, light, extra) = (quad.words[0], quad.words[1], quad.words[2], quad.words[3])
+    let face = look >> 28 & 7
+    let vi = std.num.min(id, 2).to_u32()
+    let cell_at: [f32; 3] = [
+        ((extra >> 27 & 3) * 4).to_f32(),
+        ((extra >> 29 & 3) * 4).to_f32(),
+        ((light >> 30 & 3) * 4).to_f32(),
+    ]
+    let (p0, p1, p2) = (decode_place(cell_at, shape), decode_place(cell_at, look), decode_place(cell_at, extra))
+    let place = match vi {
+        0 => p0,
+        1 => p1,
+        _ => p2,
+    }
+    let lit = light >> (8 * vi)
+    let v_light: [u32; 3] = [lit >> 4 & 15, lit & 15, 3]
+    let block = shape >> 27 | (light >> 24 & 63) << 5
+    let is_cut = look & 1 << 27 != 0
+    let v_block = if is_cut { block | SHADER_FACET_SURFACE } else { block }
+    let v_face = face
+    if !is_cut {
+        let e1: [f32; 3] = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]]
+        let e2: [f32; 3] = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]]
+        let n: [f32; 3] = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ]
+        let n2 = n[0] * n[0] + n[1] * n[1] + n[2] * n[2]
+        let side: [f32; 3] = [
+            if n[0] > 0.0 { SHADER_FACES[0][1] } else { SHADER_FACES[0][0] },
+            if n[1] > 0.0 { SHADER_FACES[0][3] } else { SHADER_FACES[0][2] },
+            if n[2] > 0.0 { SHADER_FACES[1][1] } else { SHADER_FACES[1][0] },
+        ]
+        let shade = if n2 > 0.0 {
+            (n[0] * n[0] * side[0] + n[1] * n[1] * side[1] + n[2] * n[2] * side[2]) / n2
+        } else {
+            SHADER_FACES[0][3]
+        }
+        v_face = face | shade.to_bits() & ~SHADER_FACE_BITS
+        v_block |= SHADER_INTERIOR | SHADER_FACET_SURFACE
+    }
+    DrawnFacet { place, light: v_light, block: v_block, face: v_face }
+}
+
+priv struct FacetCase {
+    cell: [u64; 3],
+    verts: [[u16; 3]; 3],
+    block: u16,
+    face: u64,
+    lights: [u8; 3],
+    cut: bool,
+    facings: u32,
+    /// Expected packed words, pinned independently of `Quad.facet`.
+    words: [u32; 4],
+}
+
+priv const FACET_CASES: [FacetCase; 6] = [
+    // Sloped hillside (+y, -x, -z)
+    FacetCase {
+        cell: [0, 0, 0],
+        verts: [[0, 0, 0], [0, 64, 256], [256, 128, 0]],
+        block: 1,
+        face: 3,
+        lights: [0xf0, 0xa5, 0x3c],
+        cut: false,
+        facings: 1 << 0 | 1 << 3 | 1 << 4,
+        words: [0x0800_0000, 0xb400_8000, 0x003c_a5f0, 0x8001_0100],
+    },
+    // Downward-facing tunnel roof (-y only)
+    FacetCase {
+        cell: [3, 2, 1],
+        verts: [[0, 256, 0], [256, 256, 0], [0, 256, 256]],
+        block: 63,
+        face: 2,
+        lights: [0x12, 0x34, 0x56],
+        cut: false,
+        facings: 1 << 2,
+        words: [0xf802_0000, 0xa002_0100, 0x4156_3412, 0xdc02_0000],
+    },
+    // Slanted overhang facing -y and +x
+    FacetCase {
+        cell: [1, 3, 2],
+        verts: [[0, 0, 0], [128, 256, 0], [0, 0, 256]],
+        block: 45,
+        face: 2,
+        lights: [0x70, 0x80, 0x90],
+        cut: false,
+        facings: 1 << 1 | 1 << 2,
+        words: [0x6800_0000, 0xa002_0080, 0x8190_8070, 0xec00_0000],
+    },
+    // Cut face on +x boundary
+    FacetCase {
+        cell: [2, 1, 3],
+        verts: [[256, 0, 0], [256, 64, 0], [256, 64, 64]],
+        block: 32,
+        face: 1,
+        lights: [0xff, 0xee, 0xdd],
+        cut: true,
+        facings: 1 << 1,
+        words: [0x0000_0100, 0x9800_8100, 0xc1dd_eeff, 0xb100_8100],
+    },
+    // Cut face on -z boundary
+    FacetCase {
+        cell: [0, 3, 0],
+        verts: [[0, 0, 0], [0, 128, 0], [192, 0, 0]],
+        block: 31,
+        face: 4,
+        lights: [0x00, 0x0f, 0xf0],
+        cut: true,
+        facings: 1 << 4,
+        words: [0xf800_0000, 0xc801_0000, 0x00f0_0f00, 0xe000_00c0],
+    },
+    // Boundary coordinates (0 and 256) and max block id
+    FacetCase {
+        cell: [3, 3, 3],
+        verts: [[256, 256, 256], [0, 256, 256], [256, 0, 256]],
+        block: 63,
+        face: 5,
+        lights: [0xab, 0xcd, 0xef],
+        cut: true,
+        facings: 1 << 5,
+        words: [0xfc02_0100, 0xdc02_0000, 0xc1ef_cdab, 0xfc00_0100],
+    },
+]
+
+test "a facet quad pins its shader words, round-trips and unpacks as drawn" {
+    assert MAX_QUADS == core.world.coords.VOLUME * MAX_VOXEL_QUADS
+    assert core.world.block.MORK_BLOCK_KINDS.to_u32() <= BLOCK_MASK + 1
+    for i in 0..FACET_CASES.len {
+        let tc = FACET_CASES[i]
+        let quad = Quad.facet(tc.cell, tc.verts, tc.block, tc.face, tc.lights, tc.cut)
+        std.test.assert_eq("pinned words for case $i", quad.words, tc.words)
+        assert quad.is_facet() && !quad.is_ladder()
+        std.test.assert_eq("face", quad.face(), tc.face)
+        std.test.assert_eq("block", quad.block(), tc.block)
+        std.test.assert_eq("cell", quad.facet_cell(), tc.cell)
+        std.test.assert_eq("verts", quad.facet_verts(), tc.verts)
+        std.test.assert_eq("lights", quad.facet_lights(), tc.lights)
+        std.test.assert_eq("cut", quad.facet_cut(), tc.cut)
+        std.test.assert_eq("facings", quad.facings(), tc.facings)
+
+        let drawn = [
+            unpack_as_shader(quad, 0),
+            unpack_as_shader(quad, 1),
+            unpack_as_shader(quad, 2),
+            unpack_as_shader(quad, 3),
+        ]
+        for vi in 0u64..4 {
+            let (k, v) = (std.num.min(vi, 2), drawn[vi])
+            let expected_place: [f32; 3] = [
+                (tc.cell[0] * 4).to_f32() + tc.verts[k][0].to_f32() / 64.0,
+                (tc.cell[1] * 4).to_f32() + tc.verts[k][1].to_f32() / 64.0,
+                (tc.cell[2] * 4).to_f32() + tc.verts[k][2].to_f32() / 64.0,
+            ]
+            std.test.assert_eq("place v$vi", v.place, expected_place)
+            let expected_light: [u32; 3] = [(tc.lights[k] >> 4).to_u32(), (tc.lights[k] & 15).to_u32(), 3]
+            std.test.assert_eq("light v$vi", v.light, expected_light)
+            std.test.assert_eq("block v$vi", v.block & 63, tc.block.to_u32())
+            std.test.assert_eq("tone/dirt zero v$vi", v.block >> 6 & 31, 0)
+            std.test.assert_eq("face v$vi", v.face & SHADER_FACE_BITS, tc.face.to_u32())
+            if tc.cut {
+                std.test.assert_eq("cut flags", v.block & (SHADER_INTERIOR | SHADER_FACET_SURFACE), SHADER_FACET_SURFACE)
+                std.test.assert_eq("cut face word", v.face, tc.face.to_u32())
+            } else {
+                std.test.assert_eq(
+                    "natural flags",
+                    v.block & (SHADER_INTERIOR | SHADER_FACET_SURFACE),
+                    SHADER_INTERIOR | SHADER_FACET_SURFACE,
+                )
+            }
+        }
+        std.test.assert_eq("degenerate strip tail", drawn[2].place, drawn[3].place)
+        if !tc.cut {
+            let share = std.f32.from_bits(drawn[2].face & ~SHADER_FACE_BITS)
+            if tc.face == 2 && tc.facings == 1 << 2 {
+                assert (share - SHADER_FACES[0][2]).abs() < 1e-5
+            }
+            if tc.facings == (1 << 0 | 1 << 3 | 1 << 4) {
+                let expected = (4.0 * SHADER_FACES[0][0] + 16.0 * SHADER_FACES[0][3] + SHADER_FACES[1][0]) / 21.0
+                assert (share - expected).abs() < 1e-5
+                assert (share - SHADER_FACES[0][3]).abs() > 1e-3
+            }
+        }
+    }
+    // Adjacent cells sharing a border vertex (256 in cell 0 vs 0 in cell 1) decode bit-identically.
+    let left = Quad.facet([0, 1, 2], [[256, 64, 128], [256, 128, 128], [256, 64, 192]], 1, 1, [0; 3], false)
+    let right = Quad.facet([1, 1, 2], [[0, 64, 128], [0, 128, 128], [0, 64, 192]], 1, 1, [0; 3], false)
+    for id in 0u64..3 {
+        std.test.assert_eq("cell border v$id", unpack_as_shader(left, id).place, unpack_as_shader(right, id).place)
+    }
+}
