@@ -83,7 +83,6 @@ pub fn Cull.new(pages: u64, chunks: u64) -> Cull {
     }
 }
 
-/// The runs last listed for `list`.
 pub fn Cull.listed(c: Cull, list: List) -> [u32] { c.runs[list.index()].view_of() }
 
 /// Copies the headers that changed and the live pages by sector. Refuses, copying nothing, counts that are past what
@@ -131,13 +130,13 @@ priv fn chunk_start(chunks: i64, offset: f32) -> f32 { chunks.to_f32() * CHUNK_M
 /// never the low corner plus an edge, which rounds at another magnitude and can fall short of the last chunk's.
 @inline
 priv fn box_around(
-    eye: client.camera.Position,
+    eye: core.actors.position.MorkPosition,
     low: core.world.coords.ChunkPos,
     chunks: i64,
 ) -> ([f32; 3], [f32; 3]) {
-    let x = low.x.to_i64() - eye.chunk.x.to_i64()
-    let y = low.y.to_i64() - eye.chunk.y.to_i64()
-    let z = low.z.to_i64() - eye.chunk.z.to_i64()
+    let x = low.x.to_i64() - eye.chunk[0].to_i64()
+    let y = low.y.to_i64() - eye.chunk[1].to_i64()
+    let z = low.z.to_i64() - eye.chunk[2].to_i64()
     (
         [chunk_start(x, eye.offset[0]), chunk_start(y, eye.offset[1]), chunk_start(z, eye.offset[2])],
         [
@@ -246,11 +245,11 @@ pub fn Cull.list(mut c: Cull, camera: client.camera.Camera, aspect: f32) {
     c.list_runs(mut starts)
 }
 
-/// The ring of `chunk` around the eye's. The last one has every chunk past it.
-pub fn ring_of(eye: core.world.coords.ChunkPos, chunk: core.world.coords.ChunkPos) -> u32 {
-    let x = (chunk.x.to_i64() - eye.x.to_i64()).unsigned_abs()
-    let y = (chunk.y.to_i64() - eye.y.to_i64()).unsigned_abs()
-    let z = (chunk.z.to_i64() - eye.z.to_i64()).unsigned_abs()
+/// The ring of `chunk` around the chunk `eye`. The last one has every chunk past it.
+pub fn ring_of(eye: [i32; 3], chunk: core.world.coords.ChunkPos) -> u32 {
+    let x = (chunk.x.to_i64() - eye[0].to_i64()).unsigned_abs()
+    let y = (chunk.y.to_i64() - eye[1].to_i64()).unsigned_abs()
+    let z = (chunk.z.to_i64() - eye[2].to_i64()).unsigned_abs()
     std.num.min(std.num.max(x, std.num.max(y, z)), RINGS - 1).to_u32()
 }
 

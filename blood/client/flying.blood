@@ -12,7 +12,7 @@ priv const TURN: f32 = 2.0 * std.f32.PI
 priv const LONGEST_STEP: f32 = 0.1
 
 pub struct Flyer {
-    pub eye: client.camera.Position,
+    pub eye: core.actors.position.MorkPosition,
     /// As `client.camera.facing` takes them.
     pub yaw: f32,
     pub pitch: f32,
@@ -45,11 +45,12 @@ pub fn Flyer.step(mut f: Flyer, input: client.input.Input, seconds: f32) {
     let speed = METRES_A_SECOND * if input.holds(client.sdl.KEY_LEFT_SHIFT) { HURRIED } else { 1.0 }
     let way = speed * std.num.min(seconds, LONGEST_STEP) / length
     let (x, z) = (std.f32.sin(f.yaw), std.f32.cos(f.yaw))
-    f.eye = f.eye.moved([(ahead * x - right * z) * way, up * way, (ahead * z + right * x) * way])
+    // Past the world's last chunk there is nowhere to go.
+    if f.eye.moved([(ahead * x - right * z) * way, up * way, (ahead * z + right * x) * way]) is .Some(eye) { f.eye = eye }
 }
 
 /// Flies over the first frame of the capture in `folder` until the window is closed.
-pub fn run(folder: str) needs { client.sdl.Sdl, client.gl.Calls, std.sys.Fs, std.sys.Stdio }
+pub fn run(folder: str) needs { client.sdl.Sdl, client.gl.Calls, std.sys.Fs, std.sys.Stdio, std.sys.Clock }
     fails { core.content.Refused }
 {
     let window = client.window.Window.open(c"mork", 1280, 720)?
@@ -66,11 +67,12 @@ pub fn run(folder: str) needs { client.sdl.Sdl, client.gl.Calls, std.sys.Fs, std
     let input = client.input.Input.new()
     let camera = capture.camera
     let flyer = Flyer.at(camera)
-    let before = std.perf.now_ns()
+    let before = std.sys.Clock.now()
+    let told = false
     while !input.closing {
         input.take_all(window)
         window.measure()
-        let now = std.perf.now_ns()
+        let now = std.sys.Clock.now()
         flyer.step(input, (now - before).to_f32() / 1.0e9)
         before = now
         camera.eye = flyer.eye
@@ -82,6 +84,12 @@ pub fn run(folder: str) needs { client.sdl.Sdl, client.gl.Calls, std.sys.Fs, std
         scene.target.begin(gl, capture.sky)
         scene.drawing.draw(gl, scene.cull, capture.look)
         scene.target.show(window)
-        window.swap()?
+        // A driver may fail one frame, as while a screen is unplugged, and show the next.
+        window.swap() catch {
+            core.content.Refused { why } => {
+                if !told { std.sys.Stdio.eprintln("client: $why") }
+                told = true
+            }
+        }
     }
 }

@@ -27,7 +27,6 @@ pub struct Capture {
     /// The uniform that is read wrongly, to see that the comparison tells; none where empty.
     priv wrong: str,
 
-    /// The next frame to read.
     pub next: u32,
     pub pages: client.terrain.Pages,
     /// Every carried light's grid, and a bit for each slot whose changed.
@@ -100,7 +99,6 @@ priv fn File.ints(mut f: File, mut into: [i32], wrong: bool) fails { core.conten
     }
 }
 
-/// That all of the file was read.
 priv fn File.ended(f: File) fails { core.content.Refused } {
     if f.at != f.bytes.len() { core.content.refuse("${f.name} holds ${f.bytes.len()} bytes, not ${f.at}")? }
 }
@@ -136,7 +134,7 @@ pub fn Capture.open(folder: str, wrong: str) -> Capture needs { std.sys.Fs } fai
         lights_changed: 0,
         look: move look,
         camera: .{
-            eye: .{ chunk: .{ x: 0, y: 0, z: 0 }, offset: [0.0; 3] },
+            eye: core.actors.position.MorkPosition.ORIGIN,
             forward: [0.0, 0.0, 1.0],
             fov_y: 1.0,
             near: 1.0,
@@ -193,7 +191,6 @@ priv fn read_setup(folder: str) -> Setup needs { std.sys.Fs } fails { core.conte
     }
 }
 
-/// The sources of the program `name`.
 pub fn Capture.sources(c: Capture, name: str) -> client.program.Sources
     needs { std.sys.Fs }
     fails { core.content.Refused }
@@ -230,7 +227,6 @@ pub fn Capture.picture(c: Capture, frame: u32) -> client.picture.Picture
     }
 }
 
-/// Reads the next frame.
 pub fn Capture.advance(mut c: Capture) fails { core.content.Refused } {
     c.read_terrain()?
     c.read_lights()?
@@ -294,7 +290,7 @@ priv fn Capture.read_lights(mut c: Capture) fails { core.content.Refused } {
 priv fn Capture.read_view(mut c: Capture) fails { core.content.Refused } {
     c.frames.starts(c.next)?
     c.aspect = c.frames.f32()?
-    c.camera.eye.chunk = c.frames.chunk()?
+    c.frames.ints(mut c.camera.eye.chunk, false)?
     c.frames.floats(mut c.camera.eye.offset, false)?
     c.frames.floats(mut c.camera.forward, false)?
     c.camera.fov_y = c.frames.f32()?

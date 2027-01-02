@@ -8,7 +8,6 @@ pub struct Input {
     /// How far the mouse went right and down since `begin`, in its own counts, while it held the pointer.
     pub turned: [f32; 2],
     pub pointer_held: bool,
-    /// The window was asked to close.
     pub closing: bool,
 }
 

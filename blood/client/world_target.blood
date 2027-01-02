@@ -59,8 +59,6 @@ pub fn Target.aspect(t: Target) -> f32 { t.width.to_f32() / t.height.to_f32() }
 
 /// Binds the picture to be drawn into, all of it `sky` and as far as can be.
 pub fn Target.begin(t: Target, gl: client.gl.Gl, sky: [f32; 4]) needs { client.gl.Calls } {
-    // The sky's colour is given in light, and the picture holds it encoded.
-    gl.enable(client.gl.FRAMEBUFFER_SRGB)
     gl.bind_framebuffer(client.gl.FRAMEBUFFER, t.framebuffer)
     gl.viewport(0, 0, t.width, t.height)
     gl.scissor(0, 0, t.width, t.height)
@@ -89,7 +87,6 @@ pub fn placed(width: i32, height: i32, window_width: i32, window_height: i32) ->
 /// Shows the picture in `window`, which `Window.clear` has already given what shows around it.
 pub fn Target.show(t: Target, window: client.window.Window) needs { client.gl.Calls } {
     let gl = window.gl
-    gl.disable(client.gl.FRAMEBUFFER_SRGB)
     gl.bind_framebuffer(client.gl.FRAMEBUFFER, 0)
     gl.scissor(0, 0, window.width, window.height)
     let place = placed(t.width, t.height, window.width, window.height)

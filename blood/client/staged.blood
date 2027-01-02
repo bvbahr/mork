@@ -5,7 +5,6 @@ namespace client.staged
 
 @derive(Copy)
 pub struct Staged {
-    /// What a shader reads.
     pub buffer: u32,
     pub bytes: u64,
     priv beside: [u32; 2],

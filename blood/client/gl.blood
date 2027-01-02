@@ -22,7 +22,6 @@ pub const DYNAMIC_COPY: u32 = 0x88ea
 pub const FRAGMENT_SHADER: u32 = 0x8b30
 pub const FRAMEBUFFER: u32 = 0x8d40
 pub const FRAMEBUFFER_COMPLETE: u32 = 0x8cd5
-pub const FRAMEBUFFER_SRGB: u32 = 0x8db9
 pub const LESS: u32 = 0x0201
 pub const LINEAR: i32 = 0x2601
 pub const LINEAR_MIPMAP_NEAREST: i32 = 0x2701

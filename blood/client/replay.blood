@@ -18,6 +18,10 @@ pub struct Options {
 
 /// Written before the first comparison: the same shaders get the same numbers, so no more than how two drawings round.
 pub const MOST_APART: u32 = 2
+/// Written before it was judged (2027-01-02). The camera's view goes through the C client's arithmetic in its order, which
+/// rounds alike, but for the tangent: that is each library's own. One step there is up to two in its inverse, and a
+/// product or a quotient after it adds one each.
+pub const MOST_VIEW_STEPS: u32 = 4
 priv const SHOT_EVERY: u32 = 100
 
 /// The names the capture gives the programs, by `client.terrain.List.index`.
@@ -27,7 +31,9 @@ pub const PROGRAMS: [str; 5] = [
 
 priv const TIMED: [str; 5] = ["cull", "upload", "draw calls", "gpu terrain", "gpu window pass"]
 
-/// What is needed to draw a capture's ground.
+/// Whether what `TIMED` names at `what` was timed: the first three go by the thread's own clock.
+priv fn was_timed(what: u64) -> bool { what > 2 || client.clock.is_read() }
+
 pub struct Scene {
     pub target: client.world_target.Target,
     pub drawing: client.terrain.Drawing,
@@ -180,10 +186,15 @@ pub fn run(options: Options) -> bool
 
     say("frame, microseconds of this thread: cull, upload, draw calls; of the GPU: terrain, window pass")?
     for frame in 0..frames {
-        times[3][frame] = gl.query_result(stamps[frame * 4 + 1]) - gl.query_result(stamps[frame * 4])
-        times[4][frame] = gl.query_result(stamps[frame * 4 + 3]) - gl.query_result(stamps[frame * 4 + 2])
+        // A driver's clock may step back between two stamps.
+        for what in 0u64..2 {
+            let began = gl.query_result(stamps[frame * 4 + what * 2])
+            times[3 + what][frame] = gl.query_result(stamps[frame * 4 + what * 2 + 1]).saturating_sub(began)
+        }
         let line = padded("$frame", 4)
-        for what in 0u64..5 { line = "$line ${padded(microseconds(times[what][frame]), 10)}" }
+        for what in 0u64..5 {
+            line = "$line ${padded(if was_timed(what) { microseconds(times[what][frame]) } else { "-" }, 10)}"
+        }
         say(line)?
     }
     if frames > 1 { summarise(times)? }
@@ -193,9 +204,11 @@ pub fn run(options: Options) -> bool
     say("$drawn; most carried lights in a frame $most_lights")?
     say("taken from the heap by the frames after the first: $taken_from_heap times")?
     say("the camera's own view against the client's: at most $view_apart steps of an f32 apart")?
+    let other_view = view_apart > MOST_VIEW_STEPS
     if taken_from_heap != 0 { say("RED: a steady frame takes from the heap")? }
+    if other_view { say("RED: the camera's view is over $MOST_VIEW_STEPS steps from the client's")? }
     say(if red { "RED: the picture is not the client's" } else { "the picture is the client's" })?
-    !red && taken_from_heap == 0
+    !red && !other_view && taken_from_heap == 0
 }
 
 priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
@@ -208,7 +221,8 @@ priv fn view_steps(capture: client.capture.Capture) -> u32 {
         // Ordered as the numbers are, so that a step over zero is one step.
         let a = ordered(ours[at])
         let b = ordered(capture.look.view_proj[at])
-        most = std.num.max(most, (a - b).unsigned_abs().to_u32())
+        // Two numbers of opposite signs may lie further apart than a `u32` counts.
+        most = std.num.max(most, std.num.min((a - b).unsigned_abs(), std.u32.MAX.to_u64()).to_u32())
     }
     most
 }
@@ -219,7 +233,6 @@ priv fn ordered(x: f32) -> i64 {
     if bits >> 31 == 0 { size } else { -size }
 }
 
-/// Room for what GL reads back.
 priv struct Shown { world: Vec<u8>, window: Vec<u8> }
 
 priv fn Shown.new(setup: client.capture.Setup) -> Shown {
@@ -281,6 +294,7 @@ priv fn summarise(times: [Vec<u64>; 5]) needs { std.sys.Stdio } fails { std.sys.
     let count = times[0].len() - 1
     say("frames 1 to $count, microseconds: median, 99th of 100, least, most")?
     for what in 0u64..5 {
+        if !was_timed(what) { continue }
         let sorted = std.slice.to_vec(times[what].view_of()[1..count + 1])
         std.slice.sort_u64(mut sorted)
         let line = "  ${TIMED[what]}"

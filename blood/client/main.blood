@@ -3,7 +3,7 @@ namespace client
 priv const USAGE: str = "usage: client fly <capture folder> | client replay <capture folder> <output folder> [--unpaced] [--wrong <uniform>] [--without <program>] [--unlit <program>]"
 
 /// Until the client has a session, it draws the ground of a capture: to fly over, or to be held against today's client.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let args = std.os.args()
     provide { std.Unsafe, client.sdl.Sdl, client.gl.Calls, client.clock.System } {
         if args.len() == 2 && args[0] == "fly" { return fly(args[1]) }
@@ -49,8 +49,8 @@ priv fn replay(options: client.replay.Options) -> u8
             std.sys.Stdio.eprintln("client: $why")
             false
         }
-        std.sys.IoError { kind, .. } => {
-            std.sys.Stdio.eprintln("client: $kind")
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("client: $path: $kind")
             false
         }
     }
@@ -58,7 +58,9 @@ priv fn replay(options: client.replay.Options) -> u8
 }
 
 /// Whoever plays has no terminal to read, so what stops the game is told in a box too.
-priv fn fly(folder: str) -> u8 needs { client.sdl.Sdl, client.gl.Calls, std.sys.Fs, std.sys.Stdio } {
+priv fn fly(folder: str) -> u8
+    needs { client.sdl.Sdl, client.gl.Calls, std.sys.Fs, std.sys.Stdio, std.sys.Clock }
+{
     try {
         client.flying.run(folder)?
         0

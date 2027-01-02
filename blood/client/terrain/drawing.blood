@@ -11,10 +11,12 @@ pub const CRACK_GRID_WORDS: u64 = 256
 pub const CRACK_SIDE: i32 = 64
 pub const CRACK_LAYERS: i32 = 192
 
-/// The order the lists are drawn in.
+/// Trim first, as it covers the block it hangs on, whose face would else be shaded for nothing. Of trim and of blocks the
+/// cracked come first: a cracked wall is mostly near, and hides what lies behind it. Ladders last, as their shader cuts
+/// the gaps out, which is work for nothing where something nearer hides them.
 priv const DRAW_ORDER: [List; 5] = [.CrackedTrim, .Trim, .Cracked, .Plain, .Ladders]
 
-/// The storage bindings the shaders name.
+/// The shaders name these.
 priv const QUADS_AT: u32 = 0
 priv const HEADERS_AT: u32 = 1
 priv const RUNS_AT: u32 = 2
@@ -22,7 +24,6 @@ priv const LIGHTS_AT: u32 = 3
 priv const BEAMS_AT: u32 = 4
 priv const CRACKS_AT: u32 = 5
 
-/// A program and where it has its uniforms.
 @derive(Copy)
 priv struct Shader { program: u32, uniforms: Uniforms }
 
@@ -124,7 +125,6 @@ pub fn find_stretches(changed: [u32], mut ordered: Vec<u32>, mut stretches: Vec<
     }
 }
 
-/// Takes the pages that changed.
 pub fn Drawing.upload_pages(mut d: Drawing, gl: client.gl.Gl, pages: Pages) needs { client.gl.Calls } {
     if pages.changed.is_empty() { return }
     let quad_bytes = PAGE_WORDS * 4
@@ -163,7 +163,6 @@ pub fn Drawing.upload_lights(mut d: Drawing, gl: client.gl.Gl, grids: [u32], cha
     }
 }
 
-/// Takes the runs `cull` last listed.
 pub fn Drawing.upload_runs(mut d: Drawing, gl: client.gl.Gl, cull: Cull) needs { client.gl.Calls } {
     for list in LISTS {
         let runs = cull.listed(list)

@@ -19,6 +19,8 @@ pub fn Window.open(title: std.ffi.CStr, width: i32, height: i32) -> Window
     if !client.sdl.Sdl.init(client.sdl.INIT_VIDEO) {
         core.content.refuse("there is no display to open a window on: ${client.sdl.why()}")?
     }
+    // Whoever is told why there is no window is told in a box, which a dead window would stand behind.
+    errdefer client.sdl.Sdl.quit()
     for (attribute, value) in [
         (client.sdl.GL_RED_SIZE, 8i32),
         (client.sdl.GL_GREEN_SIZE, 8),
@@ -37,12 +39,14 @@ pub fn Window.open(title: std.ffi.CStr, width: i32, height: i32) -> Window
     let .Some(handle) = client.sdl.Sdl.create_window(title, width, height, flags) else {
         fail core.content.Refused { why: "no window could be opened: ${client.sdl.why()}" }
     }
+    errdefer client.sdl.Sdl.destroy_window(handle)
     let .Some(context) = client.sdl.Sdl.create_context(handle) else {
         let version = "${client.gl_needs.MAJOR}.${client.gl_needs.MINOR}"
         fail core.content.Refused {
             why: "the world cannot be drawn: this machine gives no OpenGL $version core context: ${client.sdl.why()}",
         }
     }
+    errdefer { let _ = client.sdl.Sdl.destroy_context(context) }
     let gl = usable_gl()?
     // Every draw makes its vertices from their number and the storage buffers, but core GL draws nothing without a
     // vertex array bound.
@@ -103,14 +107,12 @@ pub fn Window.pace(w: Window, refreshes: i32) -> Option<i32> needs { client.sdl.
 /// the window may wait for the display, and would otherwise be counted as theirs.
 pub fn Window.clear(w: Window, color: [f32; 3]) needs { client.gl.Calls } {
     w.gl.bind_framebuffer(client.gl.FRAMEBUFFER, 0)
-    w.gl.disable(client.gl.FRAMEBUFFER_SRGB)
     w.gl.enable(client.gl.SCISSOR_TEST)
     w.gl.viewport(0, 0, w.width, w.height)
     w.gl.scissor(0, 0, w.width, w.height)
     w.gl.clear_color([color[0], color[1], color[2], 1.0])
 }
 
-/// Shows what was drawn.
 pub fn Window.swap(w: Window) needs { client.sdl.Sdl } fails { core.content.Refused } {
     if !client.sdl.Sdl.swap(w.handle) { core.content.refuse("the window shows no frame: ${client.sdl.why()}")? }
 }

@@ -60,7 +60,7 @@ pub fn Look.new() -> Look {
 /// in the world.
 pub fn Look.seen_from(mut l: Look, camera: client.camera.Camera, aspect: f32) {
     let voxels = core.world.coords.EDGE.to_i32()
-    let chunk = [camera.eye.chunk.x, camera.eye.chunk.y, camera.eye.chunk.z]
+    let chunk = camera.eye.chunk
     for axis in 0u64..3 {
         for light in 0..LIGHTS { l.carried_at[light * 4 + axis] += (l.eye_chunk[axis] - chunk[axis]) * voxels }
         l.eye_chunk[axis] = chunk[axis]
@@ -109,7 +109,6 @@ pub fn Uniforms.of(gl: client.gl.Gl, program: u32) -> Uniforms needs { client.gl
     }
 }
 
-/// Tells the program in use how things look.
 pub fn Uniforms.set(at: Uniforms, gl: client.gl.Gl, look: Look) needs { client.gl.Calls } {
     gl.uniform_matrix(at.view_proj, look.view_proj)
     gl.uniform_4iv(at.eye_chunk, look.eye_chunk)

@@ -1,7 +1,7 @@
 namespace client.flying
 
 priv fn level() -> Flyer {
-    Flyer { eye: .{ chunk: .{ x: 0, y: 0, z: 0 }, offset: [4.0, 4.0, 4.0] }, yaw: 0.0, pitch: 0.0 }
+    Flyer { eye: .{ chunk: [0; 3], offset: [4.0, 4.0, 4.0] }, yaw: 0.0, pitch: 0.0 }
 }
 
 priv fn holding(keys: [u64]) -> client.input.Input {
@@ -34,6 +34,14 @@ test "the keys fly ahead, aside and up, no faster aslant than straight" {
     assert flown([client.sdl.KEY_W, client.sdl.KEY_S]) == [0.0f32, 0.0, 0.0]
     let aslant = flown([client.sdl.KEY_W, client.sdl.KEY_A])
     assert near(aslant[0] * aslant[0] + aslant[2] * aslant[2], step * step)
+}
+
+test "a flyer stays where the world ends" {
+    let flyer = level()
+    flyer.eye = .{ chunk: [0, 0, std.i32.MAX], offset: [4.0, 4.0, 7.5] }
+    let before = flyer.eye
+    flyer.step(holding([client.sdl.KEY_W]), 0.1)
+    assert flyer.eye == before
 }
 
 test "the mouse turns the view its own way, and never past straight up" {

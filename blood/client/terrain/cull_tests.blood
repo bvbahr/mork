@@ -95,12 +95,12 @@ priv fn held_volume() -> World {
 
 /// A camera with the base set's lens (content/local/view.ts), facing `yaw` from +z toward +x and `pitch` above level, in
 /// degrees.
-priv fn camera_at(eye: client.camera.Position, yaw: f32, pitch: f32) -> client.camera.Camera {
+priv fn camera_at(eye: core.actors.position.MorkPosition, yaw: f32, pitch: f32) -> client.camera.Camera {
     .{ eye, forward: client.camera.facing(yaw * DEGREE, pitch * DEGREE), fov_y: 70.0 * DEGREE, near: 0.1, far: 128.0 }
 }
 
-priv fn at_chunk(x: i32, y: i32, z: i32, offset: [f32; 3]) -> client.camera.Position {
-    .{ chunk: .{ x, y, z }, offset }
+priv fn at_chunk(x: i32, y: i32, z: i32, offset: [f32; 3]) -> core.actors.position.MorkPosition {
+    .{ chunk: [x, y, z], offset }
 }
 
 /// A listed run with its ring above it, by which two lists are compared ring by ring.
@@ -114,7 +114,7 @@ priv fn oracle(w: World, cracked: [CrackedChunk], camera: client.camera.Camera) 
     let lists: [Vec<u64>; 5] = [[], [], [], [], []]
     for page in w.live {
         let header = w.pages.headers[page.to_u64()]
-        let places = [(header.x, eye.chunk.x), (header.y, eye.chunk.y), (header.z, eye.chunk.z)]
+        let places = [(header.x, eye.chunk[0]), (header.y, eye.chunk[1]), (header.z, eye.chunk[2])]
         let (low, high): ([f32; 3], [f32; 3]) = ([0.0; 3], [0.0; 3])
         let facing: u32 = 0
         for axis in 0u64..3 {
@@ -167,7 +167,7 @@ priv fn same_all_around(
     w: World,
     mut cull: Cull,
     cracked: [CrackedChunk],
-    eye: client.camera.Position,
+    eye: core.actors.position.MorkPosition,
     headings: u32,
 ) -> bool {
     for pitch in [-69.0f32, -35.0, 0.0, 20.0, 69.0] {
@@ -194,7 +194,9 @@ test "the sector cull lists what a cull of every live page does" {
     // Stepping across chunk and sector borders, off every axis.
     for step in 0u32..=12 {
         let along = -9.0 + 1.5 * step.to_f32()
-        let eye = at_chunk(0, 0, 0, [0.0; 3]).moved([4.0 * along - 3.3, along + 0.6, 2.0 * along + 0.05])
+        let .Some(eye) = at_chunk(0, 0, 0, [0.0; 3]).moved([4.0 * along - 3.3, along + 0.6, 2.0 * along + 0.05]) else {
+            fail core.content.Refused { why: "no such place" }
+        }
         assert same_all_around(w, mut cull, [], eye, 8)
     }
 }
@@ -341,7 +343,9 @@ test "a slope on its chunk's floor is listed for every view that shows it" {
         [-6.0, -2.0, -5.0], [-6.0, 3.0, -5.0], [-20.0, -4.0, 0.3], [0.2, -0.5, -12.0], [5.0, -2.0, 4.0], [5.0, 3.0, 4.0],
     ]
     for from in eyes {
-        let eye = at_chunk(3, 0, 3, [7.5, 0.0, 7.5]).moved(from)
+        let .Some(eye) = at_chunk(3, 0, 3, [7.5, 0.0, 7.5]).moved(from) else {
+            fail core.content.Refused { why: "no such place" }
+        }
         let (low, high) = box_around(eye, .{ x: 3, y: 0, z: 3 }, 1)
         let corners: [[f32; 3]; 4] = [[0.0; 3]; 4]
         for corner in 0u64..4 {

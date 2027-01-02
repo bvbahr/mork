@@ -1,4 +1,3 @@
-/// Programs for the GPU, made of their sources.
 namespace client.program
 
 pub struct Sources { pub vertex: str, pub fragment: str }
@@ -16,7 +15,7 @@ priv fn stage(gl: client.gl.Gl, name: str, kind: u32, source: str) -> u32
     shader
 }
 
-/// The program `name`, which only its refusal is told of by.
+/// `name` is for whoever reads why there is none.
 pub fn build(gl: client.gl.Gl, name: str, sources: Sources) -> u32
     needs { client.gl.Calls }
     fails { core.content.Refused }

@@ -2,13 +2,9 @@
 /// sits at the origin, so precision never falls off with distance from the world's.
 namespace client.camera
 
-/// A place in the world: its chunk, and the metres from that chunk's low corner.
-@derive(Copy, Eq, Show)
-pub struct Position { pub chunk: core.world.coords.ChunkPos, pub offset: [f32; 3] }
-
 @derive(Copy, Eq, Show)
 pub struct Camera {
-    pub eye: Position,
+    pub eye: core.actors.position.MorkPosition,
     /// A unit vector.
     pub forward: [f32; 3],
     /// Radians.
@@ -22,24 +18,6 @@ pub struct Camera {
 /// (a, b, c, d) when a * p.x + b * p.y + c * p.z + d >= 0.
 @derive(Copy)
 pub struct Frustum { planes: [[f32; 4]; 6] }
-
-priv const CHUNK_METRES: f32 = core.world.coords.CHUNK_EDGE_METRES.to_f32()
-
-/// The place `by` metres from `from`, in the chunk it then lies in.
-pub fn Position.moved(from: Position, by: [f32; 3]) -> Position {
-    let chunk = [from.chunk.x, from.chunk.y, from.chunk.z]
-    let offset = from.offset
-    for axis in 0u64..3 {
-        let along = offset[axis] + by[axis]
-        let chunks = (along / CHUNK_METRES).floor()
-        let within = along - chunks * CHUNK_METRES
-        // A hair below a chunk's low corner rounds up to the whole edge, which is the next chunk's low corner.
-        let over = within >= CHUNK_METRES
-        chunk[axis] = chunk[axis] + chunks.to_i32() + if over { 1 } else { 0 }
-        offset[axis] = if over { 0.0 } else { within }
-    }
-    Position { chunk: .{ x: chunk[0], y: chunk[1], z: chunk[2] }, offset }
-}
 
 /// The unit vector that looks `yaw` radians from +z toward +x, `pitch` radians above level.
 pub fn facing(yaw: f32, pitch: f32) -> [f32; 3] {
