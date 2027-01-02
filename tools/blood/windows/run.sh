@@ -12,7 +12,7 @@ shopt -s inherit_errexit
 
 blood_version=0.0.28
 blood_sha256=096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b
-# Blood wants clang 16 or newer; 24 crashed on its output in rira.
+# Blood wants clang 16 or newer, and clang 24 has crashed on its output.
 llvm_version=23.1.7
 llvm_sha256=525654af41500b4ead89a02f1657d23fc1351ffb3950a936155fd19bf77c5322
 sdl_version=3.4.22
