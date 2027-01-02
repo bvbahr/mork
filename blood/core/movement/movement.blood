@@ -192,12 +192,12 @@ pub enum Action {
     GetUp,
 }
 
-/// The greater of two speeds or lengths, and the first where they are equal. Of 0 and -0 a library may give either, and
-/// a state's bits would show which.
-pub fn greater(a: f32, b: f32) -> f32 { if a < b { b } else { a } }
+/// The greater of two speeds or lengths, and the second where they are equal. Of 0 and -0 a library may give either, and
+/// a state's bits would show which. The second is the bound in most uses, and what the Rust's builds came to.
+pub fn greater(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
 
-/// The lesser of two speeds or lengths, and the first where they are equal, as `greater`.
-pub fn lesser(a: f32, b: f32) -> f32 { if b < a { b } else { a } }
+/// The lesser of two speeds or lengths, and the second where they are equal, as `greater`.
+pub fn lesser(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
 
 /// `value` held to `low..=high`, and as it is where it is equal to either.
 pub fn held(value: f32, low: f32, high: f32) -> f32 {

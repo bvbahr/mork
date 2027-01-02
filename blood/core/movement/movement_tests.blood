@@ -49,24 +49,21 @@ test "the diagonal is held to the straight speed and a lone key is not scaled" {
     assert key_strength(1.0, 1.0) == 2.0f32.sqrt()
 }
 
-test "of two zeros the first is taken, and a speed on a zero is held to as it is" {
+test "of two zeros the second is taken, and a speed on a zero is held to as it is" {
     let (plus, minus) = (0.0f32, -0.0f32)
     for (a, b) in [(plus, minus), (minus, plus)] {
-        assert greater(a, b).to_bits() == a.to_bits() && lesser(a, b).to_bits() == a.to_bits()
+        assert greater(a, b).to_bits() == b.to_bits() && lesser(a, b).to_bits() == b.to_bits()
         assert held(a, b, 1.0).to_bits() == a.to_bits() && held(a, -1.0, b).to_bits() == a.to_bits()
     }
     assert greater(1.0, 2.0) == 2.0 && greater(2.0, 1.0) == 2.0 && lesser(1.0, 2.0) == 1.0 && lesser(2.0, 1.0) == 1.0
     assert held(-3.0, -2.0, 1.0) == -2.0 && held(3.0, -2.0, 1.0) == 1.0 && held(0.5, -2.0, 1.0) == 0.5
 }
 
-test "braking by exactly the speed left ends on the zero that the sum gives" {
-    // From above, 0.5 - 0.5 is 0 and is not under the target, whichever zero that is.
+test "a speed that gets to its target is the target, whichever zero that is" {
     for target in [0.0f32, -0.0] {
-        assert approach(0.5, target, 0.5).to_bits() == 0.0f32.to_bits()
-        assert approach(-0.5, target, 0.5).to_bits() == 0.0f32.to_bits()
-        // Past it, the target itself is told.
-        assert approach(0.25, target, 0.5).to_bits() == target.to_bits()
-        assert approach(-0.25, target, 0.5).to_bits() == target.to_bits()
+        for (value, by) in [(0.5f32, 0.5f32), (-0.5, 0.5), (0.25, 0.5), (-0.25, 0.5), (0.0, 0.0), (-0.0, 0.0)] {
+            assert approach(value, target, by).to_bits() == target.to_bits()
+        }
     }
     assert approach(1.0, 3.0, 0.5) == 1.5 && approach(3.0, 1.0, 0.5) == 2.5
 }
