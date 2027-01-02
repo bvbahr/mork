@@ -1,0 +1,4 @@
+/// Stands here so that the package builds; the first module of `net` brings its own tests and takes this file away.
+namespace net
+
+test "the package builds and its tests run" { assert "net".len == 3 }

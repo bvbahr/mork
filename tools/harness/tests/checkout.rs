@@ -55,6 +55,7 @@ fn setup_provides_the_doctors_mise_rows_and_the_doctor_checks_every_pin() {
         let commands = match tool {
             "rust" => vec!["rustc", "cargo"],
             "github:mozilla/cbindgen" => vec!["cbindgen"],
+            "github:anomalyco/blood" => vec!["blood"],
             "npm:typescript" => vec!["tsc"],
             "npm:@types/node" => {
                 provided.insert(format!("tool:{tool}"), tool);

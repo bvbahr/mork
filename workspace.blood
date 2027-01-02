@@ -1,0 +1,5 @@
+/// The port of mork to Blood. `tools/blood/README.md` says how to work in it.
+Workspace {
+    members: ["blood/*"]
+    toolchain: "0.0.28"
+}

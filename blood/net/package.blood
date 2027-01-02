@@ -1,0 +1,6 @@
+/// The network between client and server, and a player's key and trust, behind one service, so that neither end knows
+/// the library under it. The worker who brings that library adds its C here and nowhere else.
+Package {
+    name: "net"
+    caps: [.Net, .Clock]
+}

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Blood: run the port's tests, of all packages or of one target: mise run blood:test [target] [blood test options]"
+set -euo pipefail
+shopt -s inherit_errexit
+. tools/blood/env.sh
+exec nice -n 19 blood test "$@"

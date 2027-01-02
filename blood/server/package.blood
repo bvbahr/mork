@@ -1,0 +1,10 @@
+/// The server's program: its threads, what it stores, and its end of the network. Other programs start it and read its
+/// output and how it ended.
+Package {
+    name: "server"
+    caps: [.Fs, .Clock, .Net, .Stdio, .Env, .Scheduler]
+    deps: [
+        Dep { name: "core", caps: [] }
+        Dep { name: "sim", caps: [] }
+    ]
+}

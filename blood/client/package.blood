@@ -1,0 +1,7 @@
+/// The client's program: window, drawing, input, the UI's host and the content it keeps on disk. It starts a server of
+/// its own for a game played alone (D-B55FU43Y54ZJ5EEM).
+Package {
+    name: "client"
+    caps: [.Fs, .Clock, .Net, .Stdio, .Env, .Process, .Scheduler]
+    deps: [Dep { name: "core", caps: [] }]
+}

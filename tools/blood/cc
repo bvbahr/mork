@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# The clang that Blood alone builds with. mise.toml doesn't pin it: conda's own ld, ar and as would then stand first
+# on everyone's path, and mork's Rust and C would be linked by them. Given to Blood as BLOOD_CC (env.sh).
+# conda's clang defaults to its own old sysroot, whose libm script names files Debian keeps elsewhere, so it is told
+# to read no config of its own.
+set -euo pipefail
+clang=$(mise where conda:clang@23.1.7)
+lld=$(mise where conda:lld@23.1.7)
+PATH=$PATH:$lld/bin exec "$clang/bin/clang" --no-default-config "$@"

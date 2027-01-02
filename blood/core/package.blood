@@ -1,0 +1,8 @@
+/// World, movement, content's types and checks, protocol, prediction, actors and builds. It reaches nothing outside
+/// itself, which the sim's determinism rests on (D-276Z5EFVMZJ73CIW). Only its tests read files: what the Rust wrote for
+/// them to compare with.
+Package {
+    name: "core"
+    caps: []
+    test_caps: [.Fs]
+}

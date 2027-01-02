@@ -1,0 +1,7 @@
+namespace bench
+
+/// Times one piece of the port over recorded data. The pieces come with the modules they time.
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("usage: bench <piece> <recorded data>; no piece is ported yet")
+    2
+}
