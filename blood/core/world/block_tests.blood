@@ -1,0 +1,68 @@
+namespace core.world.block
+
+priv const STONE: MorkBlock = MorkBlock { opaque: true, solid: true }
+
+/// Why a palette of air and `block` is refused; empty where it isn't.
+priv fn refusal(block: MorkBlock) -> str {
+    let table = MorkBlockTable { kinds: 2 }
+    table.blocks[1] = block
+    table.validate() catch { core.content.Refused { why } => return why }
+    ""
+}
+
+test "a palette counts its kinds from one to what the code holds" {
+    for kinds in [0u16, MORK_BLOCK_KINDS + 1] {
+        let table = MorkBlockTable { kinds }
+        assert (try table.validate()) == .Err(core.content.Refused { why: "kinds $kinds is outside 1..=64" })
+    }
+    assert MorkBlockTable {}.blocks.len == MORK_BLOCK_KINDS.to_u64()
+}
+
+test "a block that cannot be is named by its id" {
+    let bright = core.world.light.MAX_LIGHT + 1
+    assert refusal(STONE) == ""
+    let too_bright = refusal(MorkBlock { opaque: false, emission: bright, ..STONE })
+    assert too_bright == "block 1: emission $bright is outside 0..=15"
+    assert refusal(MorkBlock { emission: 1, ..STONE }).starts_with("block 1: emission 1 would never leave it")
+    assert refusal(MorkBlock { shape: .Ladder(Facing.ALL[2]), ..STONE }).starts_with("block 1: a ladder")
+}
+
+test "air is nothing" {
+    let table = MorkBlockTable {}
+    table.blocks[0].solid = true
+    let why = "air must be neither opaque, emitting nor solid"
+    assert (try table.validate()) == .Err(core.content.Refused { why })
+}
+
+test "a ramp is a solid block's and no longer than a mesh holds" {
+    let longest = core.world.slope.MAX_RUN
+    let past = longest + 1
+    assert refusal(MorkBlock { ramp_length: longest, ..STONE }) == ""
+    assert refusal(MorkBlock { own_slopes: true, ..STONE }) == ""
+    assert refusal(MorkBlock { ramp_length: past, ..STONE }) == "block 1: ramp_length $past is outside 0..=$longest"
+    assert refusal(MorkBlock { ramp_length: 1, solid: false, opaque: false, ..STONE }).contains("not solid")
+}
+
+test "a shape is solid without a ramp and stops light only as a slant" {
+    for shape in [Shape.Slant, .Post, .Panel] {
+        let fits = MorkBlock { shape, opaque: shape == .Slant, ..STONE }
+        assert refusal(fits) == ""
+        assert refusal(MorkBlock { solid: false, ..fits }).starts_with("block 1: ")
+        assert refusal(MorkBlock { opaque: !fits.opaque, ..fits }).starts_with("block 1: ")
+        assert refusal(MorkBlock { ramp_length: 1, ..fits }).starts_with("block 1: ")
+    }
+}
+
+test "a facing's ways agree" {
+    for facing in Facing.ALL {
+        let way = facing.offset()
+        let (axis, positive) = facing.direction()
+        assert way[axis] == (if positive { 1 } else { -1 }) && way[1] == 0 && way[2 - axis] == 0
+        assert Facing.nearest(way) == facing
+        assert facing.opposite() != facing && facing.opposite().opposite() == facing
+        assert facing.face() == 2 * axis + (if positive { 1 } else { 0 })
+        assert facing.yaw() == facing.turns().to_u16() * 16_384
+        assert Facing.of_turns(facing.turns()) == .Some(facing)
+    }
+    assert Facing.of_turns(4) == .None
+}

@@ -1,0 +1,9 @@
+namespace core.content
+
+test "a value outside its bounds is refused by name with the bounds" {
+    for value in [2u8, 3, 7] { assert (try between("count", value, 2, 7)) == .Ok(()) }
+    for value in [0u8, 1, 8, std.u8.MAX] {
+        assert (try between("count", value, 2, 7)) == .Err(Refused { why: "count $value is outside 2..=7" })
+    }
+    assert (try between("reach", -0.5f32, 0.0, 1.0)).is_err()
+}

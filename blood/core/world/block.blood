@@ -1,0 +1,189 @@
+/// Block ids and what each block is. Content names the blocks (D-KXNRJ3JUHPPXMNEZ): a block's id is one more than its
+/// rank among the loaded names, compared bytewise, and 0 is air, which the mechanism keeps for empty space.
+/// `MorkBlockTable` is the palette by id. An id is a `u16`, below the palette's `kinds`.
+namespace core.world.block
+
+/// Empty space: what light and sight pass through and nothing stands on.
+pub const AIR: u16 = 0
+
+/// The most block ids a palette holds, air among them: a client draws each with a colour of its own, which the terrain
+/// shader holds an array of. `64` stands for this in the table, as an array's length is written out in Blood.
+pub const MORK_BLOCK_KINDS: u16 = 64
+
+/// One of the four ways along the ground, in quarter turns of yaw from +z toward +x: of a ladder the way a climber on
+/// it faces, toward its wall.
+@derive(Copy, Eq, Show)
+pub struct Facing { priv quarter_turns: u8 }
+
+pub const Facing.COUNT: u8 = 4
+
+/// The facing that many quarter turns of yaw from +z, below four.
+pub fn Facing.of_turns(turns: u8) -> Option<Facing> {
+    if turns < Facing.COUNT { .Some(Facing { quarter_turns: turns }) } else { .None }
+}
+
+/// Its quarter turns of yaw from +z.
+pub fn Facing.turns(f: Facing) -> u8 { f.quarter_turns }
+
+/// The face it points out of, in `-x, +x, -y, +y, -z, +z` order.
+pub fn Facing.face(f: Facing) -> u64 {
+    let (axis, positive) = f.direction()
+    2 * axis + (if positive { 1 } else { 0 })
+}
+
+/// The axis the facing lies along, x 0 or z 2, and whether it points the axis's positive way.
+pub fn Facing.direction(f: Facing) -> (u64, bool) {
+    (if f.quarter_turns % 2 == 0 { 2 } else { 0 }, f.quarter_turns < 2)
+}
+
+/// The yaw a climber on it faces (`ActorState.yaw`).
+pub fn Facing.yaw(f: Facing) -> u16 { f.quarter_turns.to_u16() << 14 }
+
+/// The facing nearest the way `[x, y, z]` points on the level: +z or -z where it points as far along x, and +z where it
+/// points straight up or down.
+pub fn Facing.nearest(way: [i32; 3]) -> Facing {
+    let (x, z) = (way[0], way[2])
+    let turns: u8 = if x.unsigned_abs() > z.unsigned_abs() {
+        if x > 0 { 1 } else { 3 }
+    } else if z >= 0 {
+        0
+    } else {
+        2
+    }
+    Facing { quarter_turns: turns }
+}
+
+/// The facing that points the other way.
+pub fn Facing.opposite(f: Facing) -> Facing { Facing { quarter_turns: (f.quarter_turns + 2) % Facing.COUNT } }
+
+/// One voxel its way.
+pub fn Facing.offset(f: Facing) -> [i32; 3] {
+    let (axis, positive) = f.direction()
+    let offset: [i32; 3] = [0; 3]
+    offset[axis] = if positive { 1 } else { -1 }
+    offset
+}
+
+/// All four.
+pub const Facing.ALL: [Facing; 4] = [
+    Facing { quarter_turns: 0 },
+    Facing { quarter_turns: 1 },
+    Facing { quarter_turns: 2 },
+    Facing { quarter_turns: 3 },
+]
+
+/// What fills a block's voxel. Of a slant and a panel the voxel's word says which way it lies (`RampMode.Faced`), so
+/// that each takes one id however it is turned; a ladder takes an id for each facing.
+@derive(Copy, Eq, Show)
+pub enum Shape {
+    Cube,
+    /// The facing the climber takes.
+    Ladder(Facing),
+    /// A 45° wedge, as a roof is laid of (`core.world.shape`).
+    Slant,
+    /// An upright bar in the middle of its voxel.
+    Post,
+    /// A thin board against one side of its voxel.
+    Panel,
+}
+
+/// What one block is, as content says. The default is air.
+@derive(Copy, Eq, Show)
+pub struct MorkBlock {
+    /// Whether it stops light and hides the faces of the blocks behind it.
+    pub opaque: bool = false,
+    /// The block-light level at the block itself; 0 for none.
+    pub emission: u8 = 0,
+    /// Whether it stops an actor walking and is what a placed block rests against.
+    pub solid: bool = false,
+    pub shape: Shape = .Cube,
+    /// How many cells a one-block rise eases into a slope over this block, and over the block that is raised on it; 0
+    /// for a hard edge.
+    pub ramp_length: u8 = 0,
+    /// Whether, as ground, it takes the slopes of its own block alone, and not any raised block's.
+    pub own_slopes: bool = false,
+}
+
+/// Whether the block is a ladder, whatever its facing.
+pub fn MorkBlock.is_ladder(b: MorkBlock) -> bool { b.shape is .Ladder(_) }
+
+/// Whether the block is a solid that does not fill its voxel (`core.world.shape`).
+pub fn MorkBlock.is_shaped(b: MorkBlock) -> bool { b.shape is .Slant | .Post | .Panel }
+
+/// Fails with the reason when the block cannot be in a world: a level past the brightest, light shut inside an opaque
+/// block, a ladder that is solid or opaque, as the climber has to enter its voxel and light and sight pass through it,
+/// a shape of `core.world.shape` that is not solid, that stops light where it leaves most of its voxel open or lets it
+/// through where two of its sides are whole, or that has a ramp, or a ramp that is longer than a chunk's mesh holds or
+/// is on a block that is not solid. The cap the loaded actor kinds leave is tighter, and content's to check. The reason
+/// names the block's fields alone; the caller names the block, by its id or by its content key.
+pub fn MorkBlock.validate(b: MorkBlock) fails { core.content.Refused } {
+    core.content.between("emission", b.emission, 0, core.world.light.MAX_LIGHT)?
+    if b.opaque && b.emission > 0 {
+        core.content.refuse("emission ${b.emission} would never leave it, as it is opaque")?
+    }
+    if b.is_ladder() && (b.opaque || b.solid) {
+        core.content.refuse("a ladder must be neither opaque nor solid: opaque ${b.opaque}, solid ${b.solid}")?
+    }
+    if b.is_shaped() {
+        if !b.solid || b.opaque != (b.shape == .Slant) {
+            let rule = if b.shape == .Slant { "a slant must be" } else { "a post or a panel must be solid and not" }
+            core.content.refuse("$rule opaque: opaque ${b.opaque}, solid ${b.solid}")?
+        }
+        if b.ramp_length > 0 {
+            core.content.refuse("ramp_length ${b.ramp_length} on a shape, which no slope eases")?
+        }
+    }
+    if b.ramp_length > 0 && !b.solid {
+        core.content.refuse("ramp_length ${b.ramp_length} on a block that is not solid, which no ground lies on")?
+    }
+    core.content.between("ramp_length", b.ramp_length, 0, core.world.slope.MAX_RUN)?
+}
+
+/// What every block id is, indexed by id. The default is air alone: a palette with nothing in it, which nothing loaded
+/// has replaced.
+@derive(Eq)
+pub struct MorkBlockTable {
+    /// How many ids the palette uses, air included: those past it are no block.
+    pub kinds: u16 = 1,
+    pub blocks: [MorkBlock; 64] = [MorkBlock {}; 64],
+}
+
+pub fn MorkBlockTable.opaque(t: MorkBlockTable, id: u16) -> bool { t.blocks[id.to_u64()].opaque }
+
+pub fn MorkBlockTable.emission(t: MorkBlockTable, id: u16) -> u8 { t.blocks[id.to_u64()].emission }
+
+pub fn MorkBlockTable.shape(t: MorkBlockTable, id: u16) -> Shape { t.blocks[id.to_u64()].shape }
+
+/// Whether the block is a solid that does not fill its voxel; an id past the palette is no block.
+pub fn MorkBlockTable.is_shaped(t: MorkBlockTable, id: u16) -> bool { t.knows(id) && t.blocks[id.to_u64()].is_shaped() }
+
+/// The facing of the block if it is a ladder; an id past the palette is no block and no ladder.
+pub fn MorkBlockTable.ladder(t: MorkBlockTable, id: u16) -> Option<Facing> {
+    if !t.knows(id) { return .None }
+    if t.shape(id) is .Ladder(facing) { .Some(facing) } else { .None }
+}
+
+/// Whether the block stops an actor; an id past the palette is no block and stops nothing.
+pub fn MorkBlockTable.solid(t: MorkBlockTable, id: u16) -> bool { t.knows(id) && t.blocks[id.to_u64()].solid }
+
+/// Whether `id` is one of the palette's blocks, air included.
+pub fn MorkBlockTable.knows(t: MorkBlockTable, id: u16) -> bool { id < t.kinds }
+
+/// Whether a player may place the block: one of the palette's, and one that is something to stand on and rest others
+/// against, which air is not. Whether the world's ground takes it is the build's to say.
+pub fn MorkBlockTable.placeable(t: MorkBlockTable, id: u16) -> bool { id != AIR && t.solid(id) }
+
+/// Fails with the reason when the table cannot make a world: a palette of no kinds or of more than the code holds, a
+/// block that cannot be in one (`MorkBlock.validate`), named by its id, or air that is not what light, sight and actors
+/// pass through, which the mesher, the column tops and movement take it to be.
+pub fn MorkBlockTable.validate(t: MorkBlockTable) fails { core.content.Refused } {
+    core.content.between("kinds", t.kinds, 1, MORK_BLOCK_KINDS)?
+    if t.blocks[AIR.to_u64()] != (MorkBlock {}) {
+        core.content.refuse("air must be neither opaque, emitting nor solid")?
+    }
+    for id in 0..t.kinds {
+        t.blocks[id.to_u64()].validate() catch {
+            core.content.Refused { why } => core.content.refuse("block $id: $why")?,
+        }
+    }
+}

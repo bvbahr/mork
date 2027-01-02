@@ -1,0 +1,6 @@
+namespace core.world.slope
+
+/// The longest a run may be, in cells, for a chunk's mesh to hold what its slopes and their normals' ring read: the
+/// mesh reads one chunk of 16 past its faces, and the ring takes one of them. What the mechanism bounds a block to,
+/// whatever the loaded actor kinds leave.
+pub const MAX_RUN: u8 = 15

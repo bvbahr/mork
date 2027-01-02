@@ -1,0 +1,109 @@
+/// The solids that are no cube and no ladder: the slant of a roof, the post and the panel. Which of them a block is
+/// says the palette (`MorkBlock.shape`), and which way it lies the voxel's word (`RampMode.Faced`), so that a shape
+/// takes one id however it is turned.
+///
+/// With `u` the way uphill and `y` up, both from the voxel's low corner, a slant is solid where `y < u`: its bottom and
+/// its back uphill are whole faces, its two sides triangles. A post is an upright bar in the middle of its voxel. A
+/// panel is a board against the side it names.
+namespace core.world.shape
+
+/// Where a post begins and ends across its voxel, in `PARTS` of its edge.
+pub const POST_ACROSS: [i32; 2] = [5, 11]
+/// A panel's thickness, in `PARTS` of a voxel's edge.
+pub const PANEL_THICK: i32 = 2
+/// The parts of a voxel's edge that the shapes are measured in.
+pub const PARTS: i32 = 16
+
+/// How much of one of its sides a voxel covers. The mesh leaves out what is covered whole, and a beam's box clears a
+/// voxel the ground fills in part only where nothing is open at its buried sides.
+@derive(Copy, Eq, Show)
+pub enum Cover {
+    Open,
+    /// The half under a slope that rises the way given.
+    Half(core.world.block.Facing),
+    Whole,
+}
+
+/// What a voxel covers of its side `face` (in the order of `Facing.face`), its block being `opaque` and its solid
+/// `shape`: a cube the whole of each, a slant its bottom and its back whole, its two sides by half, its front and its
+/// top not, a post and a panel none.
+pub fn Cover.of(opaque: bool, shape: Option<SolidShape>, face: u64) -> Cover {
+    match shape {
+        .Some(.Slant(uphill)) => {
+            let back = uphill.face()
+            if face == 2 || face == back {
+                .Whole
+            } else if face / 2 == 1 || face / 2 == back / 2 {
+                .Open
+            } else {
+                .Half(uphill)
+            }
+        }
+        .Some(.Panel(_) | .Post) => .Open,
+        .None => if opaque { .Whole } else { .Open },
+    }
+}
+
+pub fn Cover.is_whole(c: Cover) -> bool { c is .Whole }
+
+/// A shape as a voxel holds it, with the way it lies.
+@derive(Copy, Eq, Show)
+pub enum SolidShape {
+    /// Rises toward its facing.
+    Slant(core.world.block.Facing),
+    /// Stands against the side its facing points at.
+    Panel(core.world.block.Facing),
+    Post,
+}
+
+/// The bits `code` takes.
+pub const SolidShape.CODE_BITS: u64 = 4
+
+/// The shape of `voxel` as `table` has its block; none for a cube, a ladder, and a word that is not legal
+/// (`Voxel.legal`).
+pub fn SolidShape.of(voxel: core.world.voxel.Voxel, table: core.world.block.MorkBlockTable) -> Option<SolidShape> {
+    if !table.knows(voxel.block()) { return .None }
+    match (table.shape(voxel.block()), voxel.mode()) {
+        (.Slant, .Faced(uphill)) => .Some(.Slant(uphill)),
+        (.Panel, .Faced(backing)) => .Some(.Panel(backing)),
+        (.Post, .Off) => .Some(.Post),
+        _ => .None,
+    }
+}
+
+/// The shape as the ground's marks keep it: 1 to 4 a slant, 5 to 8 a panel, 9 a post. 0 is no shape.
+pub fn SolidShape.code(s: SolidShape) -> u8 {
+    match s {
+        .Slant(uphill) => 1 + uphill.turns(),
+        .Panel(backing) => 5 + backing.turns(),
+        .Post => 9,
+    }
+}
+
+pub fn SolidShape.of_code(code: u8) -> Option<SolidShape> {
+    if code == 0 || code > 9 { return .None }
+    if code == 9 { return .Some(.Post) }
+    let .Some(facing) = core.world.block.Facing.of_turns((code - 1) % 4) else { return .None }
+    .Some(if code <= 4 { SolidShape.Slant(facing) } else { .Panel(facing) })
+}
+
+/// The thin box of a post or a panel in its voxel, its low and its high corner in `PARTS` of the voxel's edge; none for
+/// a slant.
+pub fn SolidShape.thin(s: SolidShape) -> Option<([i32; 3], [i32; 3])> {
+    let low: [i32; 3] = [0; 3]
+    let high: [i32; 3] = [PARTS; 3]
+    match s {
+        .Slant(_) => return .None,
+        .Post => {
+            for axis in [0u64, 2] {
+                low[axis] = POST_ACROSS[0]
+                high[axis] = POST_ACROSS[1]
+            }
+        }
+        .Panel(backing) => {
+            let (axis, positive) = backing.direction()
+            if positive { low[axis] = PARTS - PANEL_THICK } else { high[axis] = PANEL_THICK }
+        }
+    }
+    .Some((low, high))
+}

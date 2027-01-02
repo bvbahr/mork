@@ -1,0 +1,12 @@
+namespace core.world.shape
+
+test "every shape has a code of its own and reads back" {
+    for code in 1u8..=9 { assert SolidShape.of_code(code).get()?.code() == code }
+    for code in [0u8, 10, 15, std.u8.MAX] { assert SolidShape.of_code(code) == .None }
+    // Each way of a shape reads back as itself, so no two codes share a shape.
+    for facing in core.world.block.Facing.ALL {
+        assert SolidShape.of_code(SolidShape.Slant(facing).code()) == .Some(.Slant(facing))
+        assert SolidShape.of_code(SolidShape.Panel(facing).code()) == .Some(.Panel(facing))
+    }
+    assert SolidShape.of_code(SolidShape.Post.code()) == .Some(.Post)
+}
