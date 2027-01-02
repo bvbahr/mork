@@ -9,12 +9,19 @@ test "27 chunks are laid where their neighbours lie, each voxel as its word and 
     let table = core.world.block.MorkBlockTable { kinds: 8 }
     table.blocks[1] = core.world.block.MorkBlock { opaque: true, solid: true }
     table.blocks[2] = core.world.block.MorkBlock { opaque: true, solid: true, shape: .Slant }
-    let room = Room.new()
+    let (room, from_words, held) = (Room.new(), Room.new(), loading.slots.Chunks.new(1))
     for n in 0u64..27 {
-        let blocks = core.world.chunk.Blocks.air()
-        for index in 0u64..4096 { blocks.voxels[index] = core.world.voxel.Voxel.from_bits(word(n, index)).get()? }
-        room.lay(n, blocks, table)
+        let chunk = Chunk.air()
+        for index in 0u64..4096 {
+            let .Some(voxel) = core.world.voxel.Voxel.from_bits(word(n, index)) else { assert false }
+            chunk.blocks.voxels[index] = voxel
+        }
+        room.lay(n, chunk.blocks, table)
+        held.write(0, chunk.blocks, chunk.ground)
+        held.rows(0) { voxels => from_words.lay_rows(n, voxels, table) }
     }
+    held.release()
+    assert from_words.ids == room.ids && from_words.shapes == room.shapes && from_words.opaque == room.opaque
     for n in 0u64..27 {
         for index in 0u64..4096 {
             let (x, y, z) = core.world.coords.local_xyz(index)

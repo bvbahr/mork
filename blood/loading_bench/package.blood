@@ -1,7 +1,9 @@
-/// Times what loading rests on. A program of its own, as Blood builds no program of a package that another one uses.
+/// Times what loading rests on. A program of its own, as Blood builds no program of a package that another one uses. Only
+/// its tests call C, to see a process end.
 Package {
     name: "loading_bench"
     entry: "loading_bench.main"
     caps: [.Fs, .Env, .Stdio, .Scheduler]
-    deps: [Dep { name: "core", caps: [] }]
+    ffi: Ffi { symbols: ["fork", "waitpid", "_exit"] }
+    deps: [Dep { name: "core", caps: [] }, Dep { name: "loading", caps: [] }]
 }

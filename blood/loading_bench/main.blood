@@ -1,15 +1,24 @@
 namespace loading_bench
 
-/// `slots <compiled set> <rounds>`: what it costs that threads lay chunks out of slots that they share behind locks
-/// (`loading_bench.slots`).
+priv const USAGE: str = "usage: loading_bench locks|words <folder of a compiled set> <rounds, 5 or more> <x> <z>\n       loading_bench hills <folder of a compiled set>"
+
+/// What it costs that threads lay chunks out of slots that they share (`loading_bench.slots`): `locks` for slots behind
+/// locks, `words` for slots of atomic words. `x` and `z` are the lowest corner of the chunks, in chunks. `hills` looks
+/// for the corner where the fewest chunks are the same along every row.
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Threads } {
     let args = std.os.args()
-    if args.len() != 3 || args[0] != "slots" {
-        std.sys.Stdio.eprintln("usage: loading_bench slots <folder of a compiled set> <rounds>")
+    let measures = args.len() == 5 && (args[0] == "locks" || args[0] == "words")
+    if !measures && !(args.len() == 2 && args[0] == "hills") {
+        std.sys.Stdio.eprintln(USAGE)
         return 2
     }
     try {
-        loading_bench.slots.measure(args[1], std.num.parse_u64(args[2])?)?
+        if measures {
+            let corner = [std.num.parse_i32(args[3])?, std.num.parse_i32(args[4])?]
+            loading_bench.slots.measure(args[1], std.num.parse_u64(args[2])?, corner, args[0] == "words")?
+        } else {
+            loading_bench.slots.hills(args[1])?
+        }
         0
     } catch {
         std.sys.IoError { path, kind } => {
@@ -21,7 +30,7 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Thre
             1
         }
         std.Malformed { .. } | std.Overflow { .. } => {
-            std.sys.Stdio.eprintln("loading_bench: ${args[2]} is no number, or the set is no text")
+            std.sys.Stdio.eprintln(USAGE)
             2
         }
     }

@@ -1,0 +1,7 @@
+/// The world round a point, kept in memory by threads beside the main one. The client uses it; a library, as no package
+/// may use a program's.
+Package {
+    name: "loading"
+    caps: []
+    deps: [Dep { name: "core", caps: [] }]
+}

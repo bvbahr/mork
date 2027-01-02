@@ -1,0 +1,143 @@
+/// The held chunks, in slots made once that all threads share. A slot is a run of atomic words without a lock, so that no
+/// thread ever waits for one that lost its processor while it read or wrote.
+///
+/// Nothing here keeps a writer from a reader: the main thread's books do, which hand a slot out to be written only while
+/// no job reads it. And nothing here makes one thread see what another wrote, as every load and store is `Relaxed`. That
+/// comes of the way a job takes through the pool's rings: what the writer stored before it handed its job back, which
+/// releases, the main thread has before it hands out the next, and a reader has when it takes that one, which acquires.
+///
+/// Each slot has a stamp, odd while it is written. It is there to catch a fault in the books and orders nothing: on a
+/// processor that moves stores past one another it could miss one, but never see one that isn't there.
+namespace loading.slots
+
+/// A chunk's voxels, four to a word, in voxel order.
+pub const VOXELS: u64 = core.world.coords.VOLUME / 4
+/// The depths of a chunk's ground, four to a word.
+const DEPTHS: u64 = (core.movement.facets.NODES + 3) / 4
+const CELLS: u64 = core.movement.facets.CELLS
+/// Where the parts of a slot begin: its stamp, its voxels, and of its ground the depths, what is dug, what is whole, which
+/// cells have shapes, and those shapes, which are only there where any cell has one.
+const AT_VOXELS: u64 = 1
+const AT_DEPTHS: u64 = AT_VOXELS + VOXELS
+const AT_DUG: u64 = AT_DEPTHS + DEPTHS
+const AT_WHOLE: u64 = AT_DUG + CELLS
+const AT_SHAPED: u64 = AT_WHOLE + CELLS
+const AT_SHAPES: u64 = AT_SHAPED + 1
+const WORDS: u64 = AT_SHAPES + 4 * CELLS
+
+pub linear struct Chunks { priv words: std.sync.Shared<Vec<std.sync.Atomic<u64>>> }
+
+pub fn Chunks.new(slots: u64) -> Chunks {
+    Chunks { words: std.sync.Shared.new(Vec.zeroed_atomic_u64(slots * WORDS)) }
+}
+
+pub fn Chunks.share(c: Chunks) -> Chunks { Chunks { words: c.words.share() } }
+
+pub fn Chunks.release(move c: Chunks) {
+    let Chunks { words } = move c
+    words.release()
+}
+
+/// Lends the words of `slot` to `body`, and traps where one writes them meanwhile. Whoever reads a slot has to have been
+/// handed it by the books.
+@inline
+priv fn Chunks.read(c: Chunks, slot: u64, body: [std.sync.Atomic<u64>] -> ()) {
+    c.words.with { words =>
+        let run = words[slot * WORDS..(slot + 1) * WORDS]
+        let stamp = run[0].load(.Relaxed)
+        assert stamp % 2 == 0
+        body(run)
+        assert run[0].load(.Relaxed) == stamp
+    }
+}
+
+/// Fills `slot`, and traps where another writes it. The books have to have handed it to this thread alone.
+pub fn Chunks.write(c: Chunks, slot: u64, blocks: core.world.chunk.Blocks, ground: core.movement.facets.ChunkGround) {
+    c.words.with { words =>
+        let run = words[slot * WORDS..(slot + 1) * WORDS]
+        let stamp = run[0].load(.Relaxed)
+        assert stamp % 2 == 0
+        run[0].store(stamp + 1, .Relaxed)
+        let voxels = run[AT_VOXELS..AT_DEPTHS]
+        for n in 0..VOXELS {
+            let four = blocks.voxels[4 * n..4 * n + 4]
+            let low = four[0].bits().to_u64() | four[1].bits().to_u64() << 16
+            let high = four[2].bits().to_u64() | four[3].bits().to_u64() << 16
+            voxels[n].store(low | high << 32, .Relaxed)
+        }
+        let nodes = ground.nodes()
+        for n in 0..DEPTHS {
+            let word: u64 = 0
+            for k in 4 * n..std.num.min(4 * n + 4, core.movement.facets.NODES) {
+                word |= nodes[k].to_u16().to_u64() << 16 * (k % 4)
+            }
+            run[AT_DEPTHS + n].store(word, .Relaxed)
+        }
+        for cell in 0..CELLS {
+            run[AT_DUG + cell].store(ground.dug[cell], .Relaxed)
+            run[AT_WHOLE + cell].store(ground.whole[cell], .Relaxed)
+        }
+        run[AT_SHAPED].store(ground.shaped, .Relaxed)
+        if ground.shaped != 0 {
+            for cell in 0..CELLS {
+                for n in 0u64..4 { run[AT_SHAPES + 4 * cell + n].store(ground.shapes[cell][n], .Relaxed) }
+            }
+        }
+        run[0].store(stamp + 2, .Relaxed)
+    }
+}
+
+/// Lends the chunk's rows of x, each as the four words its 16 voxels are in, x lowest first.
+@inline
+pub fn Chunks.rows(c: Chunks, slot: u64, body: [std.sync.Atomic<u64>] -> ()) {
+    c.read(slot) { run => body(run[AT_VOXELS..AT_DEPTHS]) }
+}
+
+/// Row `at` of those, by its `z + 16 * y`.
+@inline
+pub fn row(voxels: [std.sync.Atomic<u64>], at: u64) -> [u64; 4] {
+    let four = voxels[4 * at..4 * at + 4]
+    [four[0].load(.Relaxed), four[1].load(.Relaxed), four[2].load(.Relaxed), four[3].load(.Relaxed)]
+}
+
+/// Copies the chunk's voxels out.
+pub fn Chunks.blocks(c: Chunks, slot: u64, mut out: core.world.chunk.Blocks) {
+    c.rows(slot) { voxels =>
+        // A chunk is mostly runs of one word, which is taken apart once a run.
+        let (last, four) = (0u64, [core.world.voxel.Voxel.AIR; 4])
+        for n in 0..VOXELS {
+            let word = voxels[n].load(.Relaxed)
+            if word != last {
+                last = word
+                for k in 0u64..4 {
+                    let .Some(voxel) = core.world.voxel.Voxel.from_bits((word >> 16 * k).to_u16()) else { assert false }
+                    four[k] = voxel
+                }
+            }
+            for k in 0u64..4 { out.voxels[4 * n + k] = four[k] }
+        }
+    }
+}
+
+/// Copies out what the chunk keeps of the ground.
+pub fn Chunks.ground(c: Chunks, slot: u64) -> core.movement.facets.ChunkGround {
+    let out = core.movement.facets.ChunkGround.new([0; 125])
+    c.read(slot) { run =>
+        let nodes: [i16; 125] = [0; 125]
+        for n in 0..core.movement.facets.NODES {
+            nodes[n] = (run[AT_DEPTHS + n / 4].load(.Relaxed) >> 16 * (n % 4)).to_i16()
+        }
+        out = core.movement.facets.ChunkGround.new(nodes)
+        for cell in 0..CELLS {
+            out.dug[cell] = run[AT_DUG + cell].load(.Relaxed)
+            out.whole[cell] = run[AT_WHOLE + cell].load(.Relaxed)
+        }
+        out.shaped = run[AT_SHAPED].load(.Relaxed)
+        if out.shaped != 0 {
+            for cell in 0..CELLS {
+                for n in 0u64..4 { out.shapes[cell][n] = run[AT_SHAPES + 4 * cell + n].load(.Relaxed) }
+            }
+        }
+    }
+    out
+}

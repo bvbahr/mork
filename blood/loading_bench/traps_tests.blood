@@ -1,0 +1,66 @@
+/// That a slot which two threads are at, and one of them writes, ends the process. Blood's tests can't expect a trap, so
+/// each case runs in a process of its own, and here, as `loading` calls no C.
+namespace loading_bench.traps
+
+extern service Child {
+    fn fork() -> i32 = "fork"
+    fn waitpid(pid: i32, mut status: i32, options: i32) -> i32 = "waitpid"
+    fn exit(code: i32) = "_exit"
+}
+
+/// What Blood ends a trapped process with.
+priv const TRAPPED: i32 = 101
+
+/// The code that a process ends with in which `work` is done to two slots, and nothing else.
+priv fn code_of(work: loading.slots.Chunks -> ()) -> i32 needs { Child } {
+    let child = Child.fork()
+    if child == 0 {
+        let held = loading.slots.Chunks.new(2)
+        work(held)
+        held.release()
+        Child.exit(0)
+    }
+    let status = 0i32
+    assert Child.waitpid(child, mut status, 0) == child
+    // The code's place in what `waitpid` tells. What ended by a signal comes out as another number, as its bits are lower.
+    if status & 0xff == 0 { status >> 8 } else { -status }
+}
+
+priv fn fill(held: loading.slots.Chunks, slot: u64, times: u64) {
+    let chunk = loading_bench.slots.Chunk.air()
+    for _ in 0..times { held.write(slot, chunk.blocks, chunk.ground) }
+}
+
+linear struct Task { held: loading.slots.Chunks, slot: u64 }
+
+/// Two threads that each fill a slot for a while.
+priv fn both(held: loading.slots.Chunks, slots: [u64; 2]) needs { std.sys.Threads } {
+    let threads = Vec.new_linear<std.sys.Thread<()>>()
+    for slot in slots {
+        let task = Task { held: held.share(), slot }
+        let begun = std.sys.Thread.spawn(move task, name: .Some("fill")) { move task =>
+            let Task { held: shared, slot } = move task
+            fill(shared, slot, 200_000)
+            shared.release()
+        }
+        match move begun {
+            .Ok(started) => threads.push_linear(move started),
+            .Err(refused) => {
+                let std.sys.Thread.SpawnError { arg, .. } = move refused
+                let Task { held: unused, .. } = move arg
+                unused.release()
+            }
+        }
+    }
+    threads.drain_with { move thread => thread.join() }
+}
+
+test "a slot that is written while it is read or written ends the process, and one beside it doesn't" {
+    provide { Child, std.sys.Threads.Live } {
+        let beside = code_of() { held => held.rows(0) { _ => fill(held, 1, 1) } }
+        let while_read = code_of() { held => held.rows(0) { _ => fill(held, 0, 1) } }
+        let (apart, at_once) = (code_of() { held => both(held, [0, 1]) }, code_of() { held => both(held, [0, 0]) })
+        let codes = [beside, while_read, apart, at_once]
+        std.test.assert_msg(codes == [0, TRAPPED, 0, TRAPPED], "$beside $while_read $apart $at_once")
+    }
+}

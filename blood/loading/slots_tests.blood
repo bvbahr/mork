@@ -1,0 +1,47 @@
+namespace loading.slots
+
+priv fn draw(seed: u64, n: u64) -> u64 { core.world.worldgen.mix(seed, n, 0, 0, 0) }
+
+/// A chunk whose every voxel and mark goes by `seed`, with shapes or without.
+priv fn drawn(seed: u64, shaped: bool) -> (core.world.chunk.Blocks, core.movement.facets.ChunkGround) {
+    let blocks = core.world.chunk.Blocks.air()
+    for index in 0..core.world.coords.VOLUME {
+        // Runs of one word, and places where no two are the same.
+        let n = if index % 512 < 256 { index / 64 } else { index }
+        if core.world.voxel.Voxel.from_bits((draw(seed, n) % 20_000).to_u16()) is .Some(voxel) { blocks.voxels[index] = voxel }
+    }
+    let nodes: [i16; 125] = [0; 125]
+    for n in 0u64..125 { nodes[n] = draw(seed, 10_000 + n).to_i16() }
+    let ground = core.movement.facets.ChunkGround.new(nodes)
+    for n in 0u64..300 {
+        let at = draw(seed, 20_000 + n)
+        let code = (at >> 12) % (if shaped { 12 } else { 3 })
+        ground.set_mark([at % 16, at / 16 % 16, at / 256 % 16], core.recorded.mark_of(code.to_u8()))
+    }
+    (blocks, ground)
+}
+
+test "a chunk comes out of its slot as it went in, also after another that had more in it" {
+    let held = Chunks.new(3)
+    let room = core.world.chunk.Blocks.air()
+    for round in 0u64..4 {
+        for slot in 0u64..3 {
+            let (blocks, ground) = drawn(10 * round + slot, round % 2 == 0)
+            assert (ground.shaped != 0) == (round % 2 == 0)
+            held.write(slot, blocks, ground)
+        }
+        for slot in 0u64..3 {
+            let (blocks, ground) = drawn(10 * round + slot, round % 2 == 0)
+            held.blocks(slot, mut room)
+            assert room == blocks
+            assert held.ground(slot) == ground
+            held.rows(slot) { voxels =>
+                for index in 0..core.world.coords.VOLUME {
+                    let word = row(voxels, index / 16)[index % 16 / 4] >> 16 * (index % 4)
+                    assert word.to_u16() == blocks.voxels[index].bits()
+                }
+            }
+        }
+    }
+    held.release()
+}
