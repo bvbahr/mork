@@ -18,14 +18,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Plant a crash and a hang, which must turn the run red
-        shell: bash
-        run: |
-          cd tools/blood/windows
-          sed -i 's/^    \*opened = false;$/    *opened = false;\n    *(volatile int *)0 = 0;/' sdl/window.c
-          sed -i 's/^    \*ran = false;$/    *ran = false;\n    for (;;) {\n    }/' luau/run.c
-          grep -F '*(volatile int *)0 = 0;' sdl/window.c
-          grep -F 'for (;;)' luau/run.c
       - name: Build and run the probes
         shell: bash
         run: tools/blood/windows/run.sh "$RUNNER_TEMP/probe"
