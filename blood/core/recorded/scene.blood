@@ -5,15 +5,15 @@ namespace core.recorded.scene
 /// Two chunks each way about the corner that places are measured from, x fastest, then z, then y.
 pub struct Scene { pub ground: bool, chunks: Vec<Option<core.movement.facets.ChunkGround>> }
 
-/// The chunk whose low corner is a scene's middle.
-pub const ORIGIN: core.world.coords.ChunkPos = core.world.coords.ChunkPos { x: 0, y: 0, z: 0 }
+/// The chunk whose low corner is a scene's middle, as the Rust has it.
+pub const ORIGIN: core.world.coords.ChunkPos = core.world.coords.ChunkPos { x: -40_003, y: 57, z: 1_000_021 }
 
 /// The questions that are asked of a scene.
 pub const ASKS: u64 = 64
 
 impl core.movement.facets.Ground for Scene {
     fn chunk(s: Self, at: core.world.coords.ChunkPos) -> Option<view core.movement.facets.ChunkGround> {
-        let (x, y, z) = (at.x + 1, at.y + 1, at.z + 1)
+        let (x, y, z) = (at.x - ORIGIN.x + 1, at.y - ORIGIN.y + 1, at.z - ORIGIN.z + 1)
         if x < 0 || x > 1 || y < 0 || y > 1 || z < 0 || z > 1 { return .None }
         if s.chunks[(x + 2 * (z + 2 * y)).to_u64()] is .Some(chunk) { .Some(chunk) } else { .None }
     }

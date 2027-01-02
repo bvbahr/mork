@@ -18,8 +18,9 @@ use crate::world::ChunkPos;
 use crate::world::coords::{EDGE, VOLUME, local_xyz};
 use crate::world::shape::SolidShape;
 
-/// The chunk whose low corner is a scene's middle.
-pub const ORIGIN: ChunkPos = ChunkPos::new(0, 0, 0);
+/// The chunk whose low corner is a scene's middle: a far one and another along each axis, as no chunk is held where a
+/// gather loses it or mixes its axes.
+pub const ORIGIN: ChunkPos = ChunkPos::new(-40_003, 57, 1_000_021);
 
 pub struct Scene {
     pub ground: bool,
@@ -28,7 +29,8 @@ pub struct Scene {
 
 impl Ground for Scene {
     fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
-        let [x, y, z] = [at.x + 1, at.y + 1, at.z + 1].map(|c| usize::try_from(c).ok().filter(|&c| c < 2));
+        let [x, y, z] =
+            [at.x - ORIGIN.x, at.y - ORIGIN.y, at.z - ORIGIN.z].map(|c| usize::try_from(c + 1).ok().filter(|&c| c < 2));
         self.chunks[x? + 2 * (z? + 2 * y?)].as_ref()
     }
 }
