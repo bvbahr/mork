@@ -133,6 +133,29 @@ test "the last chunks that have a number are as any other" {
     assert stands > 0 && lies_over > 0
 }
 
+test "who flies through what is solid stays where the chunks' numbers run out" {
+    let (reach, ground) = (Reach.of(the_player(), 30, limit_of(93_080)), Lone.new([0; 3]))
+    let cells = Cells.new(reach.limit)
+    for axis in [0u64, 2] {
+        for (last, offset, sign) in [(std.i32.MAX, 7.9f32, 1i32), (std.i32.MIN, 0.1, -1)] {
+            let yaw: u16 = if axis == 2 { 0 } else { EAST }
+            let velocity: [f32; 3] = [0.0; 3]
+            velocity[axis] = 20.0 * sign.to_f32()
+            let input = forward(if sign < 0 { yaw.wrapping_add(SOUTH) } else { yaw })
+            let place = core.actors.position.MorkPosition { chunk: [0; 3], offset: [4.0; 3] }
+            place.offset[axis] = offset
+            place.chunk[axis] = last
+            let there = core.movement.ActorState { velocity, ..in_the_mode(place, .FlyThrough, false) }
+            let stayed = step_actor(mut cells, reach, there, input, ground)
+            assert stayed.position == place && stayed.velocity == [0.0; 3]
+            // A chunk before that it goes on into the next.
+            there.position.chunk[axis] = last - sign
+            let gone = step_actor(mut cells, reach, there, input, ground)
+            assert gone.position.chunk[axis] == last && gone.velocity == velocity
+        }
+    }
+}
+
 test "a place to stand is sought among the last columns that have a number" {
     let (reach, chunk) = (Reach.of(the_player(), 30, limit_of(93_080)), [std.i32.MAX >> 4, 0, std.i32.MIN >> 4])
     let (cells, ground) = (Cells.new(reach.limit), Lone.new(chunk))

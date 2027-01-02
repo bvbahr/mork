@@ -169,6 +169,20 @@ test "a climber beside ground that rises is pulled where nothing but level groun
     assert held.mode == .Climb && metres(held)[2] > 4.5 && metres(held)[2] < 5.0 - the_player().radius
 }
 
+/// The pull alone, as no key is held: ground that rises toward the panel lifts the climber while the run goes on above
+/// it, and one that would lift it over the run's top stops it.
+test "a climber is pulled over rising ground to its run's top and no higher" {
+    let rise = tan(40.0)
+    for (last_row, lifted) in [(11i32, true), (4, false)] {
+        let ground = ground_of([-1; 3], [2; 3]) { p => 4.0 + (p[2] - 8.0) * rise - p[1] }
+        ground.hang(8, 9, 4, last_row, quarter(0))
+        let world = World.new(ground, the_player(), 30)
+        let start = on_ladder([4.25, 2.49, 4.57 - the_player().radius])
+        let pulled = world.tick(core.movement.ActorState { velocity: [0.0, 0.0, 1.5], ..start }, core.movement.MoveInput.NEUTRAL)
+        assert pulled.mode == .Climb && (metres(pulled)[1] > 2.5) == lifted && (pulled.velocity[2] > 0.0) == lifted
+    }
+}
+
 /// Ground that is asked only for the chunks held around one chunk.
 struct Fenced { ground: view Store, around: [i32; 3] }
 

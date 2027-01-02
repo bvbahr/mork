@@ -237,6 +237,19 @@ test "a part that goes back keeps what was climbed within the limit" {
     assert !walker.too_high(cells.limit, walker.now.body.low)
 }
 
+/// Three centimetres back for one on, after five of both, which ten up is as steep as the limit lets a body go.
+test "a wall's own line that goes back is not kept at a height past the limit" {
+    for (climbed, kept) in [(0i32, true), (10, false)] {
+        let (walker, cells) = standing(under { _x, _z => 4.0 }, [1.0, 2.0, 1.0])
+        let (low, cm) = (walker.now.body.low, METRE / 100)
+        walker.now.turning.climbs_from = [low[0] - 5 * cm, low[1] - climbed * cm, low[2] - 5 * cm]
+        let walls = Walls.NONE
+        walls.add([-1, -3])
+        walker.one_by_one(mut cells, [5 * cm, 25 * cm], walls)
+        assert (walker.now.body.low != low) == kept
+    }
+}
+
 /// Nothing is gathered for it, so that a sweep along either axis meets the end of what is read.
 test "a way off the ground holds each face it met and asks the cap before each sweep" {
     for (made, holds) in [(0u32, true), (CAP - 1, false)] {

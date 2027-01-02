@@ -246,7 +246,8 @@ priv fn Reach.room(r: Reach, tick: Tick) -> Room {
         stepped = if r.counts { 2 * VOXEL } else { r.step }
         level = VOXEL
         // A floor's level asks up to two voxels over the feet (middle at 1.5 voxels); a very short body reaches above
-        // its head to read that.
+        // its head to read that. Without it `PART` and `MARGIN` would still cover the shortest body there is, but each
+        // has its own use.
         level_above = std.num.max(VOXEL + VOXEL / 2 - r.body.height, level)
     }
     let run = far_x.saturating_add(far_z)

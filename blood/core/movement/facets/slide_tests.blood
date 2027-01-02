@@ -33,6 +33,18 @@ test "a fourth face takes the oldest's place and one held is not held twice" {
     assert held.count == 3 && held.at(0) == [0, 1, 0] && held.at(1) == [0, 0, 1]
 }
 
+test "the least piece of a fall goes a unit aside, and down by no more than the quarter or what is left" {
+    // A thousand units down for one aside.
+    let steep = Way.of([1, -1000, 0])
+    assert steep.least(5000, 4000) == (1001, 1000)
+    assert steep.least(5000, 50) == (51, 50)
+    assert steep.least(30, 50) == (30, 30)
+    assert steep.least(0, 50) == (0, 1) && steep.least(30, 0) == (2, 1)
+    // Less steep than one in one it still goes down by a unit, and straight down by no more.
+    assert Way.of([-300, -100, 20]).least(5000, 4000) == (11, 1)
+    assert Way.of([0, -7, 0]).least(5000, 4000) == (1, 1)
+}
+
 test "falls go where the Rust has them go" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } {
         core.recorded.hold_cases<core.recorded.slide.Fall>("slide", 64)?

@@ -1,0 +1,36 @@
+/// Where the port has to end the process before it goes on with a wrong number. Blood's tests can't expect a trap, and
+/// `core` may call nothing outside itself, its tests no more than the rest: so it is tried here, each in a process of its
+/// own.
+namespace bench
+
+extern service Child {
+    fn fork() -> i32 = "fork"
+    fn waitpid(pid: i32, mut status: i32, options: i32) -> i32 = "waitpid"
+    fn exit(code: i32) = "_exit"
+}
+
+/// What Blood ends a trapped process with.
+priv const TRAPPED: i32 = 101
+
+/// The code that a process ends with in which `work` is done and nothing else.
+priv fn code_of(work: () -> ()) -> i32 needs { Child } {
+    let child = Child.fork()
+    if child == 0 {
+        work()
+        Child.exit(0)
+    }
+    let status = 0i32
+    assert Child.waitpid(child, mut status, 0) == child
+    // The code's place in what `waitpid` tells. What ended by a signal comes out as another number, as its bits are lower.
+    if status & 0xff == 0 { status >> 8 } else { -status }
+}
+
+test "a share that no fall can have ends the process" {
+    provide { Child } {
+        let whole = std.u64.Wide { hi: 1, lo: 0 }
+        let fits = code_of() { let _ = core.movement.facets.wide.divided(whole, std.u64.Wide { hi: 1, lo: 0 }) }
+        let too_big = code_of() { let _ = core.movement.facets.wide.divided(whole, std.u64.Wide { hi: 0, lo: 1 }) }
+        let by_nothing = code_of() { let _ = core.movement.facets.wide.divided(whole, std.u64.Wide { hi: 0, lo: 0 }) }
+        std.test.assert_msg([fits, too_big, by_nothing] == [0, TRAPPED, TRAPPED], "$fits $too_big $by_nothing")
+    }
+}
