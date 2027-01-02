@@ -14,12 +14,12 @@ pub const Limit.LEVEL: Limit = Limit { squared: 0, root: 0 }
 
 /// The steepest slope a world may walk up, as a squared tangent: 64 degrees. Past it a window read for a body of the
 /// content's greatest box, `MAX_BODY_METRES` (a radius of 2 m, a height of 4 m), can take more than the `MOST_CELLS`
-/// cells, each 2 m a side, that a gather holds. The tightest is the drawing's search for the ground under a walker
-/// (`probe_faceted_walker`): across it takes 3 by 3 cells, which leaves 7 up and down, so 12 m of height; the box takes
-/// 4 m of it and the search 1 m each way, which leaves 6 m for the drop under the box's middle, √2 × 2 m × tan. So
-/// tan ≤ 2.12, or 64.7 degrees. The others have more room: a hunter's half-metre wall probe takes 4 by 3 cells and so 5
-/// up and down, 3.6 m of rise in its 0.5 m, or 82 degrees; a door's search holds its rise to 1.5 m; and a step whose
-/// climb takes too many cells is refused by the kind's name (`walks_on_facets`).
+/// cells, each 2 m a side, that a gather holds. The tightest is the drawing's search for the ground under a walker:
+/// across it takes 3 by 3 cells, which leaves 7 up and down, so 12 m of height; the box takes 4 m of it and the search
+/// 1 m each way, which leaves 6 m for the drop under the box's middle, √2 × 2 m × tan. So tan ≤ 2.12, or 64.7 degrees.
+/// The others have more room: a hunter's half-metre wall probe takes 4 by 3 cells and so 5 up and down, 3.6 m of rise in
+/// its 0.5 m, or 82 degrees; a door's search holds its rise to 1.5 m; and a step whose climb takes too many cells is
+/// refused by the kind's name (`walks_on_facets`).
 pub const Limit.MOST_SQUARED_TANGENT: u32 = 275_497
 
 /// None above `Limit.MOST_SQUARED_TANGENT`.

@@ -15,8 +15,8 @@ namespace core.movement.facets
 pub const METRE: i32 = 1 << 20
 /// A voxel's edge.
 pub const VOXEL: i32 = METRE / core.world.coords.VOXELS_PER_METRE.to_i32()
-/// Greatest radius of a standing plant (1.50 m, `DESIGN-obstacles.md` §1): sweep and preparation queries widen
-/// horizontal column lookups by this much.
+/// Greatest radius of a standing plant (1.50 m): sweep and preparation queries widen horizontal column lookups by this
+/// much.
 pub const R_PLANT_MAX: i32 = 3 * VOXEL
 /// The voxels along the edge of a cell of the ground's depths.
 pub const CELL_VOXELS: u64 = 4
