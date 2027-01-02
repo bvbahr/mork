@@ -34,13 +34,14 @@ Out: the old ground of whole blocks; route finding, which no enemy that ships us
 - D-EXHBTKQYWWCHTYMC (a cornerstone), D-SELCD3GEJU4FD2IF and D-3HPAQES75JLJC2T7 hold for main until the port replaces it. They are replaced then, with the owner's word.
 
 ## Next
-Rung 0. Scaffold, windows and capture are merged into `port/blood`; the transport's recommendation (msquic) is in review, and becomes a decision record when it is settled. Ground and step come next, then window and tick as places come free; their briefs are on the shelf under `blood/briefs/`. One of the four places goes to task/base-on-facets until its merge 5. Merges into `port/blood` since the last overarching review: 3 of 5.
+Rungs 0 and 1 side by side; the briefs are on the shelf under `blood/briefs/`. Scaffold, windows, capture and tick are merged into `port/blood`. The transport's choice (msquic) is in its second round, and becomes a decision record when it is settled. The step is in review and then gets its plants, the ground is being made, and the window starts when a place is free. One of the four places goes to task/base-on-facets until its merge 5. Merges into `port/blood` since the last overarching review: 4 of 5.
 
 ## Evidence
-None yet against a criterion. What rung 0 has shown, on `port/blood`:
+None yet against a criterion. What the first rungs have shown, on `port/blood`:
 - Blood answers as the Rust does over 2,000 made-up chunks, their hash and the ground's answers (`mise run blood:oracle`), and hashes a chunk in the Rust's time on the measuring host, 1.00. That is one chain of multiplications, and says little of other code.
 - Blood programs, alone, with SDL3 and with Luau, are built and run on CI's Windows: https://github.com/bvbahr/mork/actions/runs/53239064033
 - What today's client draws of the ground is recorded in four captures, and a C program draws them again with no pixel different (`tools/blood/capture/README.md`).
+- The server's sim begins its ticks as punctually as the Rust's under the same load (`mise run blood:steady`, on the measuring host, 5 rounds of 60 s): 2 µs later at the 99th of 100, where 1 ms is allowed, with no tick skipped and no allocation. The tick's own work isn't ported yet.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
