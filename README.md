@@ -44,8 +44,14 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   walking keys are mapped in `client/src/walk.c`. On a ladder, hold F, looking at it, to climb it; press F to let
   go, or jump to leave onto a floor once your feet are about at it. How long F is held for is
   `controls.hold_ms`.
+- **The zombie.** A server of the `demo-zombie` set (`content/sets/demo-zombie.content.ts`) puts two zombies ahead
+  along the gravel road from the spawn, the first 10 m off, within its 12 m sight by day so you can watch it hunt.
+  `demo-zombie-night` (`content/sets/demo-zombie-night.content.ts`) starts the same road just after nightfall, and
+  `demo-zombie-own` (`content/sets/demo-zombie-own.content.ts`, served fresh by `mise run play-zombie`) stands the
+  game's zombie beside the shambler it replaced on the level road in daylight. Like the other demos, their zombies are
+  placed only when the server makes a new world.
 - **The horde.** A server of the `demo-horde` set (`content/sets/demo-horde.content.ts`) starts a new world in the
-  morning with 48 zombies standing 3 to 11 m about the spawn, which is moved to open ground of the base terrain, so
+  morning with 48 zombies standing 3 to 11 m about the spawn on open ground (`places.field`), so
   that the whole horde is within the server's reach of the first player to join, and hunts whoever it sees. Players
   near the spawn are told the whole horde once their ground has settled, past the 31 others a client was once told,
   and each zombie is drawn, by the base set's client too, which draws up to 256 of a server's actors, its own among
@@ -56,8 +62,8 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   ahead, within the server's allowance (`input_lead_margin_ticks`, `content/local/client.ts`), for judging a longer input lead against `demo-horde`'s;
   only the client's own file differs, so either set's client joins either server.
 - **The doorway.** A server of the `demo-doorway` set (`content/sets/demo-doorway.content.ts`) puts you on open ground
-  west of a generated building, whose door is a two-voxel opening in its south wall, with one zombie standing on the
-  door's line six voxels south of it, facing in. A zombie finds no routes: it walks straight at what has its
+  west of a generated building, whose door is a two-voxel opening in its north wall, with one zombie standing on the
+  door's line six voxels north of it, facing in. A zombie finds no routes: it walks straight at what has its
   attention and slides off what blocks it. Walk in through the door and stand in the room on the door's line, a few
   voxels in: it sees you and comes in through the door. Stopped by a wall within a metre beside a door, it steps
   sideways to the door at full pace, still facing you, and goes through, pushed by others or alone. One that
@@ -73,7 +79,7 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   (`content/local/server.ts`). The zombie is the only one, and like the horde it is placed only when the server makes
   a new world.
 - **The pack.** A server of the `demo-pack` set (`content/sets/demo-pack.content.ts`) is the doorway's ground and
-  spawn with eight zombies in two rows of four, a voxel apart, south of the door. They aim to keep half a metre from
+  spawn with eight zombies in two rows of four, a voxel apart, north of the door. They aim to keep half a metre from
   one another as they go, and spread to surround you instead of arriving as one body. At a door's mouth they give way
   so they do not hold one another in balance outside it: a zombie that a wall stops within a metre beside the door
   steps sideways to it at full pace, still facing you, and goes through, pushed by others or alone, while one that the
@@ -83,12 +89,12 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   stand in the room on the door's line and let them come in. Like the horde, it is placed only when the server makes a
   new world.
 - **The hordes.** A server of the `demo-hordes` set (`content/sets/demo-hordes.content.ts`) starts in the morning with
-  twenty zombie herds: one of 48 whose home is 250 m due south (`+z`, straight ahead as you join) on laid ground, and
+  twenty zombie herds: one of 48 whose home is 250 m due south (`+z`, straight ahead as you join) in open country, and
   nineteen more scattered on the land well clear of it. In this set herds rest 30 to 60 s and roam up to 150 m from
   home. Stand on the way south and wait, or walk to the 250 m mark: once the horde comes within 160 m, its zombies come
   out beyond 96 m, move past with it, and leave; stay out of sight and each zombie that stays past 224 m from every
   player for a minute folds back instead of gathering where you stand, while any that notice you hunt you and turn back
-  toward their horde after giving up. If the horde has just left the 250 m mark, look around the laid ground within
+  toward their horde after giving up. If the horde has just left the 250 m mark, look around the open country within
   150 m of it for the horde or its trailing zombies. On stopping, the server reports folded, live, travelling and
   finished trips; herds are seeded only in a new world, so a fresh start needs an empty `--data` folder.
 - **The horde night.** A server of the `demo-horde-night` set (`content/sets/demo-horde-night.content.ts`) starts at
