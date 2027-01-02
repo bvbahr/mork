@@ -1,0 +1,138 @@
+namespace core.movement
+
+/// A kind like the base set's player.
+fn a_player() -> core.content.MorkHabitus {
+    core.content.MorkHabitus {
+        walk_speed: 5.0,
+        ground_acceleration: 60.0,
+        air_acceleration: 20.0,
+        gravity: 28.0,
+        jump_speed: 8.0,
+        terminal_speed: 50.0,
+        step_height: 0.5,
+        radius: 0.3,
+        height: 1.8,
+        eye_height: 1.6,
+        reach: 5.0,
+        flight: core.content.MorkFlight.NONE,
+        fly_through: core.content.MorkFlight.NONE,
+        climbing: core.content.MorkClimbing.NONE,
+        lying: core.content.MorkLying.NONE,
+        prone: core.content.MorkProne.NONE,
+    }
+}
+
+priv fn bits(pair: (f32, f32)) -> (u32, u32) { (pair.0.to_bits(), pair.1.to_bits()) }
+
+test "every heading has the Rust's bits" {
+    let digest = core.world.hash.OFFSET_BASIS
+    for yaw in 0u32..65_536 {
+        let (sin, cos) = bits(heading_sin_cos(yaw.to_u16()))
+        for word in [sin, cos] {
+            for shift in [0u32, 8, 16, 24] { digest = core.world.hash.fnv1a_step(digest, (word >> shift & 255).to_u8()) }
+        }
+    }
+    // From `print_the_digest_of_every_heading` in `core/src/movement/facets/port_tests.rs`.
+    assert digest == 0xf08a_65cb_44b5_4ac5
+}
+
+test "a heading at a cardinal is exact, and its zero positive" {
+    for (yaw, sin, cos) in [(0u16, 0.0f32, 1.0f32), (16_384, 1.0, 0.0), (32_768, 0.0, -1.0), (49_152, -1.0, 0.0)] {
+        assert bits(heading_sin_cos(yaw)) == bits((sin, cos))
+    }
+}
+
+test "the diagonal is held to the straight speed and a lone key is not scaled" {
+    for (forward, strafe) in [(1.0f32, 0.0f32), (0.0, -1.0), (0.0, 0.0), (0.5, 0.5)] {
+        assert key_strength(forward, strafe).to_bits() == 1.0f32.to_bits()
+    }
+    assert key_strength(1.0, 1.0) == 2.0f32.sqrt()
+}
+
+test "of two zeros the first is taken, and a speed on a zero is held to as it is" {
+    let (plus, minus) = (0.0f32, -0.0f32)
+    for (a, b) in [(plus, minus), (minus, plus)] {
+        assert greater(a, b).to_bits() == a.to_bits() && lesser(a, b).to_bits() == a.to_bits()
+        assert held(a, b, 1.0).to_bits() == a.to_bits() && held(a, -1.0, b).to_bits() == a.to_bits()
+    }
+    assert greater(1.0, 2.0) == 2.0 && greater(2.0, 1.0) == 2.0 && lesser(1.0, 2.0) == 1.0 && lesser(2.0, 1.0) == 1.0
+    assert held(-3.0, -2.0, 1.0) == -2.0 && held(3.0, -2.0, 1.0) == 1.0 && held(0.5, -2.0, 1.0) == 0.5
+}
+
+test "braking by exactly the speed left ends on the zero that the sum gives" {
+    // From above, 0.5 - 0.5 is 0 and is not under the target, whichever zero that is.
+    for target in [0.0f32, -0.0] {
+        assert approach(0.5, target, 0.5).to_bits() == 0.0f32.to_bits()
+        assert approach(-0.5, target, 0.5).to_bits() == 0.0f32.to_bits()
+        // Past it, the target itself is told.
+        assert approach(0.25, target, 0.5).to_bits() == target.to_bits()
+        assert approach(-0.25, target, 0.5).to_bits() == target.to_bits()
+    }
+    assert approach(1.0, 3.0, 0.5) == 1.5 && approach(3.0, 1.0, 0.5) == 2.5
+}
+
+test "a step is the tick rate's share of a second, and a rate out of bounds the nearest there is" {
+    assert step_seconds(30) == 1.0 / 30.0
+    assert step_seconds(0) == 1.0
+    assert step_seconds(std.u32.MAX) == 1.0 / 65_535.0
+    for tick_hz in [1u32, 10, 30, 60, 128, 1000] { assert tick_hz_of(step_seconds(tick_hz)) == tick_hz }
+}
+
+test "a duration is the ticks nearest to it, and one at least" {
+    for (seconds, ticks) in [(0.0f32, 1u64), (0.01, 1), (0.5, 15), (1.0, 30), (1.016, 30), (1.017, 31)] {
+        assert duration_ticks(seconds, 30) == ticks
+    }
+}
+
+test "a mode is told by its value, and no other value tells one" {
+    for value in 0u32..7 {
+        assert MorkMovementMode.of(value) == .Some(MorkMovementMode.ALL[value.to_u64()])
+    }
+    assert MorkMovementMode.of(3) == .Some(.Climb) && MorkMovementMode.of(6) == .Some(.GettingUp)
+    assert MorkMovementMode.of(7) is .None && MorkMovementMode.of(std.u32.MAX) is .None
+}
+
+test "a placement leaves no hold of a ladder nor a grab waiting, and stands up whoever lies" {
+    let held = ActorState { mode: .Climb, grab_pending: true, ladder: core.world.block.Facing.of_turns(1), ..ActorState.NEW }
+    assert held.ladder is .Some(_) && held.unattached() == ActorState.NEW
+    // Only a ladder's mode and a lying one's are taken back.
+    assert ActorState { mode: .Fly, ..held }.unattached().mode == .Fly
+    for mode in MorkMovementMode.ALL {
+        if mode.lies() { assert ActorState { mode, changing: 5, ..ActorState.NEW }.unattached() == ActorState.NEW }
+    }
+}
+
+test "the apex of a jump is found in a bounded number of ticks, and never over the highest asked" {
+    let light = core.content.MorkHabitus { jump_speed: 64.0, gravity: 3e-4, ..a_player() }
+    assert (try light.validate()).is_ok() && (try light.validate_against_tick(30)).is_ok()
+    let most = MAX_JUMP_NEIGHBOURHOOD_M - light.height
+    let (high, ticks) = jump_apex_y(4.0, most, light, step_seconds(30))
+    assert high == most && ticks <= MAX_JUMP_APEX_STEPS
+    // A slow climb under little gravity takes more ticks than are counted, and the sum of the rest caps it as well.
+    let slow = core.content.MorkHabitus { jump_speed: 0.05, gravity: 1e-5, ..a_player() }
+    assert jump_apex_y(4.0, most, slow, step_seconds(1000)) == (most, MAX_JUMP_APEX_STEPS)
+}
+
+test "the rest of a long jump's rise is the sum of its ticks" {
+    let slow = core.content.MorkHabitus { jump_speed: 1.0, gravity: 1.0, ..a_player() }
+    assert (try slow.validate_against_tick(1000)).is_ok()
+    let dt = step_seconds(1000)
+    let (apex, ticks) = jump_apex_y(4.0, MAX_JUMP_NEIGHBOURHOOD_M - slow.height, slow, dt)
+    assert ticks == MAX_JUMP_APEX_STEPS
+    // The same rising ticks summed one by one, speed first, then the rise.
+    let drop = (slow.gravity * dt).to_f64()
+    let (speed, rise) = (slow.jump_speed.to_f64() - drop, 0.0f64)
+    while speed > 0.0 {
+        rise += speed * dt.to_f64()
+        speed -= drop
+    }
+    assert rise < 0.6 && ((apex - 4.0).to_f64() - rise).abs() < 1e-4
+}
+
+test "the fastest a kind goes counts every mode, and down the fall too" {
+    let flight = core.content.MorkFlight { able: 1, speed: 6.0, climb_speed: 9.0, acceleration: 5.0 }
+    let player = a_player()
+    assert fastest_across(player) == 5.0 && fastest_up(player) == 8.0 && fastest_down(player) == 50.0
+    let flier = core.content.MorkHabitus { flight, terminal_speed: 2.0, ..player }
+    assert fastest_across(flier) == 6.0 && fastest_up(flier) == 9.0 && fastest_down(flier) == 9.0
+}

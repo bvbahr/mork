@@ -1,0 +1,146 @@
+namespace core.movement.prone
+
+priv const HZ: u32 = 30
+/// The ticks of the two changes at `HZ`.
+priv const DOWN: u8 = 15
+priv const UP: u8 = 30
+priv const LYING_EYE: f32 = 0.29
+priv const LYING: [core.movement.MorkMovementMode; 3] = [.LyingDown, .Prone, .GettingUp]
+
+fn a_crawler() -> core.content.MorkHabitus {
+    core.content.MorkHabitus {
+        lying: core.content.MorkLying { able: 1, eye_height: LYING_EYE },
+        prone: core.content.MorkProne { able: 1, speed: 0.8, acceleration: 10.0, down_s: 0.5, up_s: 1.0 },
+        ..core.movement.a_player()
+    }
+}
+
+/// A body on the ground in `mode`, with ticks left of a change if it is one.
+fn standing(mode: core.movement.MorkMovementMode) -> core.movement.ActorState {
+    let changing: u8 = if mode == .LyingDown || mode == .GettingUp { 5 } else { 0 }
+    core.movement.ActorState { grounded: true, mode, changing, ..core.movement.ActorState.NEW }
+}
+
+fn wish(action: core.movement.Action) -> core.movement.MoveInput {
+    core.movement.MoveInput { action, ..core.movement.MoveInput.NEUTRAL }
+}
+
+/// The state once `action` was wished for, and then nothing for `ticks` more.
+priv fn after(
+    habitus: core.content.MorkHabitus,
+    state: core.movement.ActorState,
+    action: core.movement.Action,
+    ticks: u32,
+) -> core.movement.ActorState {
+    let now = stance(habitus, HZ, state, wish(action)).0
+    for _ in 0..ticks { now = stance(habitus, HZ, now, core.movement.MoveInput.NEUTRAL).0 }
+    now
+}
+
+priv fn is(state: core.movement.ActorState, mode: core.movement.MorkMovementMode, changing: u8) -> bool {
+    state.mode == mode && state.changing == changing
+}
+
+test "each change counts down to its end, and a second wish turns nothing round" {
+    let habitus = a_crawler()
+    // The wish, then a tick counted.
+    let state = after(habitus, standing(.Walk), .LieDown, 0)
+    assert is(state, .LyingDown, DOWN - 1)
+    state = after(habitus, state, .LieDown, 0)
+    assert is(state, .LyingDown, DOWN - 2)
+    state = after(habitus, state, .Nothing, DOWN.to_u32() - 3)
+    assert is(state, .Prone, 0)
+    state = after(habitus, state, .LieDown, 0)
+    assert is(state, .Prone, 0)
+    state = after(habitus, state, .GetUp, 0)
+    assert is(state, .GettingUp, UP - 1)
+    state = after(habitus, state, .GetUp, 0)
+    assert is(state, .GettingUp, UP - 2)
+    state = after(habitus, state, .Nothing, UP.to_u32() - 3)
+    assert is(state, .Walk, 0)
+    // Nothing to get up from.
+    assert is(after(habitus, state, .GetUp, 0), .Walk, 0)
+}
+
+test "lying down is refused off the ground, and gives up a waiting grab" {
+    for mode in [core.movement.MorkMovementMode.Walk, .Climb, .Fly, .FlyThrough] {
+        let waiting = core.movement.ActorState { grab_pending: true, grounded: false, ..standing(mode) }
+        let down = after(a_crawler(), waiting, .LieDown, 0)
+        assert is(down, mode, 0) && !down.grab_pending
+    }
+    // A getting up in the air is not turned round.
+    let rising = core.movement.ActorState { grounded: false, ..standing(.GettingUp) }
+    assert is(after(a_crawler(), rising, .LieDown, 0), .GettingUp, 4)
+}
+
+test "in the three modes every other action comes out as it went in, and no jump" {
+    for mode in LYING {
+        for action in [core.movement.Action.Nothing, .Grab, .LetGo] {
+            let input = core.movement.MoveInput { jump: true, grabbing: true, ..wish(action) }
+            let (_, out) = stance(a_crawler(), HZ, standing(mode), input)
+            assert out == core.movement.MoveInput { jump: false, ..input }
+        }
+        for action in [core.movement.Action.LieDown, .GetUp] {
+            assert stance(a_crawler(), HZ, standing(mode), wish(action)).1.action == .Nothing
+        }
+    }
+}
+
+test "a kind with no body lying walks whatever it was set to" {
+    for mode in LYING { assert is(after(core.movement.a_player(), standing(mode), .LieDown, 0), .Walk, 0) }
+}
+
+test "a kind that can lie and not crawl has no speed, and does not get up" {
+    let habitus = core.content.MorkHabitus { prone: core.content.MorkProne.NONE, ..a_crawler() }
+    assert gait(habitus, .Prone) == (0.0, habitus.ground_acceleration)
+    assert gait(a_crawler(), .Prone) == (0.8, 10.0) && gait(a_crawler(), .Walk) == (5.0, 60.0)
+    assert is(after(habitus, standing(.Prone), .GetUp, 0), .Prone, 0)
+}
+
+test "a change turned back on any tick never moves the eyes by more than a tick's share" {
+    let habitus = a_crawler()
+    let drop = habitus.eye_height - LYING_EYE
+    for (from, first, ticks, back, back_ticks, end) in [
+        (core.movement.MorkMovementMode.Walk, core.movement.Action.LieDown, DOWN, core.movement.Action.GetUp, UP,
+            core.movement.MorkMovementMode.Walk),
+        (.Prone, .GetUp, UP, .LieDown, DOWN, .Prone),
+    ] {
+        for turned_at in 1..ticks {
+            let (state, share) = (standing(from), drop / ticks.to_f32())
+            for tick in 0..2 * UP {
+                let action = if tick == 0 { first } else if tick == turned_at { back } else { core.movement.Action.Nothing }
+                if tick == turned_at { share = drop / back_ticks.to_f32() }
+                let next = after(habitus, state, action, 0)
+                let moved = eye_height(habitus, next, HZ) - eye_height(habitus, state, HZ)
+                assert moved.abs() <= share + 1e-5
+                state = next
+            }
+            assert state.mode == end
+        }
+    }
+    let lying = standing(.Prone)
+    assert eye_height(habitus, lying, HZ) == LYING_EYE && core.movement.resting_eye_height(habitus, lying) == LYING_EYE
+    assert core.movement.resting_eye_height(habitus, standing(.LyingDown)) == habitus.eye_height
+}
+
+// A change may take one tick more than is ever told of it, as the step counts one off in the tick that begins it.
+test "a change of 128 ticks has 127 left after the tick that begins it, also turned back at once" {
+    let seconds = 128.0 / HZ.to_f32()
+    let crawl = core.content.MorkProne { down_s: seconds, up_s: seconds, ..a_crawler().prone }
+    let habitus = core.content.MorkHabitus { prone: crawl, ..a_crawler() }
+    assert (try habitus.validate_against_tick(HZ)).is_ok()
+    let share = (habitus.eye_height - LYING_EYE) / 128.0
+    for (from, first, mode, back) in [
+        (core.movement.MorkMovementMode.Walk, core.movement.Action.LieDown, core.movement.MorkMovementMode.LyingDown,
+            core.movement.Action.GetUp),
+        (.Prone, .GetUp, .GettingUp, .LieDown),
+    ] {
+        let start = standing(from)
+        let begun = after(habitus, start, first, 0)
+        assert is(begun, mode, 127)
+        let moved = (eye_height(habitus, begun, HZ) - eye_height(habitus, start, HZ)).abs()
+        assert (moved - share).abs() < 1e-5
+        // One tick there, one tick back.
+        assert is(after(habitus, begun, back, 0), from, 0)
+    }
+}

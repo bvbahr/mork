@@ -1,0 +1,175 @@
+namespace core.content
+
+/// A kind like the base set's player, with no part that it may leave out.
+fn a_walker() -> MorkHabitus {
+    MorkHabitus {
+        walk_speed: 4.0,
+        ground_acceleration: 60.0,
+        air_acceleration: 20.0,
+        gravity: 28.0,
+        jump_speed: 8.0,
+        terminal_speed: 50.0,
+        step_height: 0.5,
+        radius: 0.3,
+        height: 1.8,
+        eye_height: 1.6,
+        reach: 5.0,
+        flight: MorkFlight.NONE,
+        fly_through: MorkFlight.NONE,
+        climbing: MorkClimbing.NONE,
+        lying: MorkLying.NONE,
+        prone: MorkProne.NONE,
+    }
+}
+
+/// Why the kind is refused, or nothing where it is not.
+priv fn why(h: MorkHabitus) -> str {
+    match try h.validate() {
+        .Ok(_) => "",
+        .Err(refused) => refused.why,
+    }
+}
+
+priv fn why_at(h: MorkHabitus, tick_hz: u32) -> str {
+    match try h.validate_against_tick(tick_hz) {
+        .Ok(_) => "",
+        .Err(refused) => refused.why,
+    }
+}
+
+priv fn sized(radius: f32, height: f32) -> MorkHabitus {
+    MorkHabitus { radius, height, eye_height: 0.0, step_height: 0.0, ..a_walker() }
+}
+
+test "a box of whole voxels and two skins is refused" {
+    assert why(sized(0.251, 1.8)) == "radius 0.251 makes the box whole voxels (1) and two skins long, which a change of chunk rounds into a wall: radius 0.25 would do"
+    assert why(sized(0.3, 2.002)).starts_with("height 2.002 makes the box")
+    // Every whole number of voxels a box may be, as near as the band's edge on either side.
+    for voxels in 1i32..=8 {
+        let seam = voxels.to_f32() * core.world.coords.VOXEL_METRES + 2.0 * core.movement.SKIN
+        for (off, loads) in [(-1.2f32, true), (-0.8, false), (0.0, false), (0.8, false), (1.2, true)] {
+            let length = seam + off * ON_A_SEAM_METRES.to_f32()
+            let fine = loads && length <= MAX_BODY_METRES
+            assert (why(sized(0.3, length)) == "") == fine
+            assert (why(sized(length / 2.0, 1.8)) == "") == fine
+        }
+    }
+}
+
+priv fn flier(speed: f32, climb_speed: f32) -> MorkFlight { MorkFlight { able: 1, speed, climb_speed, acceleration: 5.0 } }
+
+test "the highest speed is the fastest of the modes the kind moves in" {
+    let walker = a_walker()
+    // A fall and a jump are no mode.
+    assert walker.highest_speed() == 4.0
+    let across = MorkHabitus { flight: flier(10.0, 3.0), ..walker }
+    assert across.highest_speed() == 10.0
+    assert MorkHabitus { flight: flier(6.0, 9.0), ..walker }.highest_speed() == 9.0
+    assert MorkHabitus { flight: flier(2.0, 1.0), ..walker }.highest_speed() == 4.0
+    assert MorkHabitus { fly_through: flier(14.0, 3.0), ..across }.highest_speed() == 14.0
+    assert MorkHabitus { fly_through: flier(2.0, 16.0), ..across }.highest_speed() == 16.0
+    assert MorkHabitus { fly_through: flier(9.0, 3.0), ..walker }.highest_speed() == 9.0
+}
+
+test "a fly-through part past the held reach is refused" {
+    let through = MorkHabitus { fly_through: flier(30.0, 3.0), ..a_walker() }
+    assert why_at(through, 30) == ""
+    // A tick of half a second carries it past the chunks.
+    assert why_at(through, 2).contains("past the")
+    let swift = MorkHabitus { fly_through: flier(MAX_SPEED_METRES, 3.0), ..a_walker() }
+    assert why(swift) == "" && why_at(swift, 10).contains("past the")
+    assert why_at(MorkHabitus { fly_through: flier(3.0, MAX_SPEED_METRES), ..a_walker() }, 10) != ""
+}
+
+test "a fly-through part is held to the values the code can run and named in its refusals" {
+    let walker = a_walker()
+    assert why(walker) == ""
+    assert why(MorkHabitus { fly_through: flier(8.0, 4.0), ..walker }) == ""
+    assert why(MorkHabitus { fly_through: flier(0.0, 4.0), ..walker }).starts_with("fly_through.speed")
+    assert why(MorkHabitus { fly_through: flier(8.0, 65.0), ..walker }).starts_with("fly_through.climb_speed")
+    assert why(MorkHabitus { fly_through: MorkFlight { able: 0, ..flier(8.0, 4.0) }, ..walker }).contains("has values")
+    assert why(MorkHabitus { fly_through: MorkFlight { able: 2, ..flier(8.0, 4.0) }, ..walker }).contains("neither 0 nor 1")
+}
+
+priv fn climber(speed: f32, climb_speed: f32) -> MorkClimbing {
+    MorkClimbing { able: 1, speed, climb_speed, acceleration: 20.0, reach: 0.5 }
+}
+
+test "a climbing part counts toward the highest speed only when the kind has it" {
+    let climbing = MorkHabitus { climbing: climber(1.5, 9.0), ..a_walker() }
+    assert climbing.highest_speed() == 9.0
+    assert MorkHabitus { climbing: climber(12.0, 2.0), ..a_walker() }.highest_speed() == 12.0
+    assert MorkHabitus { climbing: climber(1.5, 2.0), ..a_walker() }.highest_speed() == 4.0
+    // And a part is held to the chunks as the others are.
+    assert why_at(climbing, 2) != ""
+}
+
+test "a climbing part is held to the values the code can run and named in its refusals" {
+    let walker = a_walker()
+    assert why(MorkHabitus { climbing: climber(1.5, 2.0), ..walker }) == ""
+    assert why(MorkHabitus { climbing: climber(0.0, 2.0), ..walker }).starts_with("climbing.speed")
+    assert why(MorkHabitus { climbing: climber(1.5, 65.0), ..walker }).starts_with("climbing.climb_speed")
+    let weak = MorkClimbing { acceleration: 0.0, ..climber(1.5, 2.0) }
+    assert why(MorkHabitus { climbing: weak, ..walker }).starts_with("climbing.acceleration")
+    let far = MorkClimbing { reach: MAX_CLIMB_REACH_METRES + 0.1, ..climber(1.5, 2.0) }
+    assert why(MorkHabitus { climbing: far, ..walker }).starts_with("climbing.reach")
+    assert why(MorkHabitus { climbing: MorkClimbing { able: 0, ..climber(1.5, 2.0) }, ..walker }) != ""
+    assert why(MorkHabitus { climbing: MorkClimbing { able: 2, ..climber(1.5, 2.0) }, ..walker }) != ""
+}
+
+fn lying_down(lying: MorkLying, prone: MorkProne) -> MorkHabitus { MorkHabitus { lying, prone, ..a_walker() } }
+
+fn a_lying_body(eye_height: f32) -> MorkLying { MorkLying { able: 1, eye_height } }
+
+fn a_crawl() -> MorkProne { MorkProne { able: 1, speed: 0.8, acceleration: 10.0, down_s: 0.5, up_s: 1.0 } }
+
+test "a lying or prone part is held to the design's values and named in its refusals" {
+    // A kind may lie without choosing to.
+    assert why(lying_down(a_lying_body(0.29), MorkProne.NONE)) == ""
+    let player = lying_down(a_lying_body(0.29), a_crawl())
+    assert why(player) == ""
+    for rate in [30u32, 128] { assert why_at(player, rate) == "" }
+    // 1 s is 129 of its ticks.
+    assert why_at(player, 129).starts_with("prone.up_s")
+    // 0.25 m is in the ground's voxel, and over it is not.
+    assert why(lying_down(a_lying_body(0.2501), a_crawl())) == ""
+    for height in [0.25f32, a_walker().eye_height + 0.01, std.f32.NAN] {
+        assert why(lying_down(a_lying_body(height), a_crawl())).starts_with("lying.eye_h")
+    }
+    for (prone, name) in [
+        (MorkProne { speed: 0.0, ..a_crawl() }, "prone.speed"),
+        (MorkProne { speed: 4.01, ..a_crawl() }, "prone.speed"),
+        (MorkProne { acceleration: 0.0, ..a_crawl() }, "prone.acceleration"),
+        (MorkProne { down_s: 0.0, ..a_crawl() }, "prone.down_s"),
+        (MorkProne { up_s: std.f32.NAN, ..a_crawl() }, "prone.up_s"),
+        (MorkProne { able: 0, ..a_crawl() }, "prone of"),
+        (MorkProne { able: 2, ..a_crawl() }, "prone.able"),
+    ] {
+        assert why(lying_down(a_lying_body(0.29), prone)).starts_with(name)
+    }
+    assert why(lying_down(MorkLying.NONE, a_crawl())).contains("no lying body")
+    assert why(lying_down(MorkLying { able: 0, eye_height: 0.29 }, MorkProne.NONE)) != ""
+}
+
+test "a change of stance takes from 1 to 128 of the server's ticks" {
+    for rate in [30u32, 128] {
+        let tick = 1.0 / rate.to_f32()
+        for (ticks, fine) in [(0.9f32, false), (1.0, true), (128.0, true), (129.0, false)] {
+            let seconds = ticks * tick
+            let down = lying_down(a_lying_body(0.29), MorkProne { down_s: seconds, up_s: 0.5, ..a_crawl() })
+            let up = lying_down(a_lying_body(0.29), MorkProne { down_s: 0.5, up_s: seconds, ..a_crawl() })
+            assert why(down) == "" && why(up) == ""
+            if fine {
+                assert why_at(down, rate) == "" && why_at(up, rate) == ""
+            } else {
+                assert why_at(down, rate).starts_with("prone.down_s") && why_at(up, rate).starts_with("prone.up_s")
+            }
+        }
+    }
+}
+
+test "a fall too slow to move, and a jump that never falls back, are refused" {
+    let light = MorkHabitus { gravity: 1e-9, ..a_walker() }
+    assert why(light) == "" && why_at(light, 30).contains("never falls back")
+    assert why_at(MorkHabitus { jump_speed: 0.0, ..light }, 30).contains("too slow to move")
+}
