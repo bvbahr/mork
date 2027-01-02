@@ -2,6 +2,12 @@
 /// its own for a game played alone (D-B55FU43Y54ZJ5EEM).
 Package {
     name: "client"
+    entry: "client.main"
     caps: [.Fs, .Clock, .Net, .Stdio, .Env, .Process, .Scheduler]
     deps: [Dep { name: "core", caps: [] }]
+    ffi: Ffi {
+        // OpenGL's functions have no symbol here: they are called at the address the driver gives (gl.blood).
+        symbols: ["SDL_*", "@indirect", "clock_gettime"]
+        common: Link { libs: ["SDL3"] }
+    }
 }

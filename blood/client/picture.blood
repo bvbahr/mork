@@ -1,0 +1,140 @@
+/// Pictures of what was drawn, and the PNG files they are kept in. Only what the client itself writes is read: 8 bits of
+/// red, green and blue, with no row filtered.
+namespace client.picture
+
+pub struct Picture {
+    pub width: u64,
+    pub height: u64,
+    /// Three bytes a pixel, the top row first.
+    pub rgb: Vec<u8>,
+}
+
+/// How two pictures of one size differ. A pixel differs by the most any of its three colours does.
+@derive(Copy, Eq, Show)
+pub struct Apart {
+    pub most: u32,
+    /// The pixels that differ at all, and by more than was allowed.
+    pub differing: u64,
+    pub over: u64,
+}
+
+priv const SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10]
+/// Larger than any screen, and small enough that a broken file asks for no more memory than there is.
+priv const MOST_SIDE: u64 = 1 << 14
+
+/// What GL reads back: four bytes a pixel, the bottom row first.
+pub fn Picture.from_gl(width: u64, height: u64, pixels: [u8]) -> Picture requires pixels.len == width * height * 4 {
+    let rgb: Vec<u8> = Vec.with_capacity(width * height * 3)
+    for from_top in 0..height {
+        let row = (height - 1 - from_top) * width * 4
+        for x in 0..width {
+            for color in 0u64..3 { rgb.push(pixels[row + x * 4 + color]) }
+        }
+    }
+    Picture { width, height, rgb: move rgb }
+}
+
+/// How far `a` and `b` are apart, where `allowed` is no difference that counts. None when their sizes differ.
+pub fn apart(a: Picture, b: Picture, allowed: u32) -> Option<Apart> {
+    if a.width != b.width || a.height != b.height { return .None }
+    let apart = Apart { most: 0, differing: 0, over: 0 }
+    for pixel in 0..a.width * a.height {
+        let most: u32 = 0
+        for color in 0u64..3 {
+            let (x, y) = (a.rgb[pixel * 3 + color].to_u32(), b.rgb[pixel * 3 + color].to_u32())
+            most = std.num.max(most, std.num.max(x, y) - std.num.min(x, y))
+        }
+        apart.most = std.num.max(apart.most, most)
+        if most > 0 { apart.differing += 1 }
+        if most > allowed { apart.over += 1 }
+    }
+    .Some(apart)
+}
+
+/// The file that the picture `who` drew of frame `frame` is kept in, which sorts by frame.
+pub fn file_name(who: str, frame: u32) -> str {
+    let name = "${who}_"
+    std.text.push_u64_pad_start(mut name, frame.to_u64(), 4, std.text.Char('0'))
+    "${name}.png"
+}
+
+priv fn put_u32(mut out: Vec<u8>, value: u32) {
+    for byte in 0u32..4 { out.push((value >> (24 - 8 * byte) & 255).to_u8()) }
+}
+
+priv fn put_chunk(mut out: Vec<u8>, kind: str, body: [u8]) {
+    put_u32(mut out, body.len.to_u32())
+    let named = out.len()
+    out.push_bytes(kind)
+    out.push_bytes(body)
+    put_u32(mut out, std.hash.crc32(out.view_of()[named..out.len()]))
+}
+
+pub fn Picture.to_png(p: Picture) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(SIGNATURE)
+    let head: Vec<u8> = []
+    put_u32(mut head, p.width.to_u32())
+    put_u32(mut head, p.height.to_u32())
+    // 8 bits a colour, of which there are three, and the one way each that PNG has to pack, filter and order rows.
+    head.push_bytes([8u8, 2, 0, 0, 0])
+    put_chunk(mut out, "IHDR", head)
+    let row = p.width * 3
+    let rows: Vec<u8> = Vec.with_capacity((row + 1) * p.height)
+    for y in 0..p.height {
+        rows.push(0)
+        rows.push_bytes(p.rgb.view_of()[y * row..(y + 1) * row])
+    }
+    put_chunk(mut out, "IDAT", std.compress.deflate.deflate_zlib_level(rows, 0))
+    put_chunk(mut out, "IEND", [])
+    out
+}
+
+/// The picture in `png`, or why it is none of the client's.
+pub fn Picture.from_png(png: [u8]) -> Picture fails { core.content.Refused } {
+    if !std.bytes.starts_with(png, SIGNATURE) { core.content.refuse("it is no PNG")? }
+    let (width, height) = (0u64, 0u64)
+    let packed: Vec<u8> = []
+    let at = SIGNATURE.len()
+    let ended = false
+    while !ended {
+        // A chunk has its length before its name, and a checksum after what it holds.
+        if at + 12 > png.len { core.content.refuse("it ends short")? }
+        let length = std.bytes.load_u32_be(png, at).to_u64()
+        let kind = png[at + 4..at + 8]
+        if at + 12 + length > png.len { core.content.refuse("it ends short")? }
+        let body = png[at + 8..at + 8 + length]
+        if std.hash.crc32(png[at + 4..at + 8 + length]) != std.bytes.load_u32_be(png, at + 8 + length) {
+            core.content.refuse("it is damaged")?
+        }
+        if std.bytes.eq(kind, "IHDR") {
+            if length != 13 || !std.bytes.eq(body[8..13], [8u8, 2, 0, 0, 0]) {
+                core.content.refuse("it is not of 8 bits of red, green and blue")?
+            }
+            width = std.bytes.load_u32_be(body, 0).to_u64()
+            height = std.bytes.load_u32_be(body, 4).to_u64()
+        } else if std.bytes.eq(kind, "IDAT") {
+            packed.push_bytes(body)
+        } else if std.bytes.eq(kind, "IEND") {
+            ended = true
+        }
+        at += 12 + length
+    }
+    if width == 0 || height == 0 || width > MOST_SIDE || height > MOST_SIDE {
+        core.content.refuse("it is $width by $height")?
+    }
+    let row = width * 3
+    let size = (row + 1) * height
+    let options = std.compress.deflate.Options { max_out: size, max_blocks: size + 1, size_hint: size }
+    let rows = std.compress.deflate.inflate_zlib(packed, options) catch {
+        error => fail core.content.Refused { why: "its pixels cannot be unpacked: $error" }
+    }
+    if rows.len() != size { core.content.refuse("it holds ${rows.len()} bytes of pixels, not $size")? }
+    let rgb: Vec<u8> = Vec.with_capacity(row * height)
+    for y in 0..height {
+        let start = y * (row + 1)
+        if rows[start] != 0 { core.content.refuse("its rows are filtered")? }
+        rgb.push_bytes(rows.view_of()[start + 1..start + 1 + row])
+    }
+    Picture { width, height, rgb: move rgb }
+}

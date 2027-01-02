@@ -52,6 +52,17 @@ it swings 0.5 rad to either side once (`flown` in `client/src/capture.c`).
 Left out of both pictures: plants, actors, beams, the mark on the block aimed at and the UI. A world
 with cracks is refused, as its runs and grids are not captured frame by frame.
 
+## The Blood client beside it
+
+    mise x -- tools/blood/capture/window.sh <folder of the four captures> <output folder>
+
+It draws every capture with the Blood client, and with the faults that the table below calls red. `client replay` takes
+`replay`'s own switches and prints its lines, so that the two are timed by the same words.
+
+To time it elsewhere, copy `client` from the folder `mise run blood:build client.main` names, beside `replay` and the
+capture. It needs glibc 2.38 and SDL 3 (`libSDL3.so.0`), which Debian 13 has as `libsdl3-0`. Set
+`SDL_VIDEO_DRIVER=x11` there: the C program is an X program, and a Wayland window is paced another way.
+
 ## What the pictures cover
 
 A picture compares only what can be seen in it. A program that draws no run, runs that are hidden

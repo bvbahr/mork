@@ -148,6 +148,7 @@ fn the_actor_sampler_reads_the_bound_palette() {
 }
 
 const GL_NEEDS: &str = include_str!("../../../../client/src/gl_needs.h");
+const BLOOD_GL_NEEDS: &str = include_str!("../../../../blood/client/gl_needs.blood");
 
 /// The storage buffers `renderer`'s shader reads in the stage named.
 fn storage_blocks(renderer: &str, stage: &str) -> usize {
@@ -165,7 +166,22 @@ fn needed(name: &str) -> usize {
 /// The number `source` sets the constant `name` to.
 fn constant(source: &str, name: &str) -> usize {
     let (_, after) = source.split_once(&format!("{name} = ")).unwrap_or_else(|| panic!("missing {name}"));
-    after.split(';').next().expect("a value").parse().expect("a number")
+    // Blood ends a constant with its line.
+    after.split([';', '\n']).next().expect("a value").parse().expect("a number")
+}
+
+/// Both clients draw with the same shaders, so what the tests below find true of the C header is true of the Blood.
+#[test]
+fn both_clients_need_the_same_of_gl() {
+    for name in
+        ["MAJOR", "MINOR", "VERTEX_BLOCKS", "FRAGMENT_BLOCKS", "BINDINGS", "VERTEX_COMPONENTS", "FRAGMENT_COMPONENTS"]
+    {
+        assert_eq!(
+            constant(BLOOD_GL_NEEDS, &format!("pub const {name}: i32")),
+            needed(&format!("GL_NEEDS_{name}")),
+            "{name}"
+        );
+    }
 }
 
 /// Windows refuses a GL that offers fewer storage blocks than `gl_needs.h` states, so it must state what

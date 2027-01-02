@@ -1,0 +1,39 @@
+namespace client.terrain
+
+test "pages that lie side by side are uploaded in one go, in whatever order the core lists them" {
+    let ordered: Vec<u32> = []
+    let stretches: Vec<Stretch> = []
+    find_stretches([9u32, 4, 3, 20, 5, 10], mut ordered, mut stretches)
+    assert stretches.view_of() == [
+        Stretch { first: 3, pages: 3 }, Stretch { first: 9, pages: 2 }, Stretch { first: 20, pages: 1 },
+    ]
+    find_stretches([], mut ordered, mut stretches)
+    assert stretches.is_empty()
+}
+
+test "a light carried stays where it is in the world when the eye comes to another chunk" {
+    let look = Look.new()
+    let camera = client.camera.Camera {
+        eye: .{ chunk: [2, 0, -1], offset: [1.0, 2.0, 3.0] },
+        forward: [0.0, 0.0, 1.0],
+        fov_y: 1.0,
+        near: 0.1,
+        far: 64.0,
+    }
+    look.seen_from(camera, 1.5)
+    // The second light's grid begins 5 voxels into the eye's chunk, and lies in slot 7.
+    for axis in 0u64..3 { look.carried_at[4 + axis] = 5 }
+    look.carried_at[7] = 7
+    camera.eye.chunk = [3, 0, -3]
+    look.seen_from(camera, 1.5)
+    let edge = core.world.coords.EDGE.to_i32()
+    assert look.carried_at[4] == 5 - edge && look.carried_at[5] == 5 && look.carried_at[6] == 5 + 2 * edge
+    assert look.carried_at[7] == 7
+    assert look.carried_eye == [2.0f32, 4.0, 6.0, 0.0]
+    assert look.eye_chunk == [3i32, 0, -3, 0] && look.eye_offset == [1.0f32, 2.0, 3.0, 0.0]
+}
+
+test "the lengths of the look's arrays are those of the lights and the kinds" {
+    assert std.mem.size_of<[f32; 124]>() == LIGHTS * 16
+    assert std.mem.size_of<[f32; 256]>() == KINDS * 16
+}

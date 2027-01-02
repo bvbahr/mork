@@ -1,0 +1,96 @@
+/// The eye everything in the world is drawn from, and what it sees. What is drawn is placed relative to the eye, which
+/// sits at the origin, so precision never falls off with distance from the world's.
+namespace client.camera
+
+@derive(Copy, Eq, Show)
+pub struct Camera {
+    pub eye: core.actors.position.MorkPosition,
+    /// A unit vector.
+    pub forward: [f32; 3],
+    /// Radians.
+    pub fov_y: f32,
+    /// Metres: nothing nearer than `near` or past `far` is drawn.
+    pub near: f32,
+    pub far: f32,
+}
+
+/// What a camera sees, out to its far plane, as six planes facing in: a point p relative to the eye is inside a plane
+/// (a, b, c, d) when a * p.x + b * p.y + c * p.z + d >= 0.
+@derive(Copy)
+pub struct Frustum { planes: [[f32; 4]; 6] }
+
+/// The unit vector that looks `yaw` radians from +z toward +x, `pitch` radians above level.
+pub fn facing(yaw: f32, pitch: f32) -> [f32; 3] {
+    let level = std.f32.cos(pitch)
+    [std.f32.sin(yaw) * level, std.f32.sin(pitch), std.f32.cos(yaw) * level]
+}
+
+/// `a` times `b`, column-major, as GL takes them.
+priv fn multiply(a: [f32; 16], b: [f32; 16]) -> [f32; 16] {
+    let out: [f32; 16] = [0.0; 16]
+    for column in 0u64..4 {
+        for row in 0u64..4 {
+            let sum: f32 = 0.0
+            for k in 0u64..4 { sum += a[k * 4 + row] * b[column * 4 + k] }
+            out[column * 4 + row] = sum
+        }
+    }
+    out
+}
+
+/// The camera's view and projection, column-major, for a picture `aspect` times as wide as it is tall. The terrain's
+/// cull and its shaders both go by it, so its terms stay in the order the C client has them, and round as they do.
+pub fn Camera.view_projection(c: Camera, aspect: f32) -> [f32; 16] {
+    let f = c.forward
+    let across = std.f32.sqrt(f[2] * f[2] + f[0] * f[0])
+    let right = [-f[2] / across, 0.0, f[0] / across]
+    let up = [
+        right[1] * f[2] - right[2] * f[1],
+        right[2] * f[0] - right[0] * f[2],
+        right[0] * f[1] - right[1] * f[0],
+    ]
+    let view = [
+        right[0], up[0], -f[0], 0.0,
+        right[1], up[1], -f[1], 0.0,
+        right[2], up[2], -f[2], 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ]
+    let focal = 1.0 / std.f32.tan(c.fov_y * 0.5)
+    let (near, far) = (c.near, c.far)
+    let projection = [
+        focal / aspect, 0.0, 0.0, 0.0,
+        0.0, focal, 0.0, 0.0,
+        0.0, 0.0, (far + near) / (near - far), -1.0,
+        0.0, 0.0, 2.0 * far * near / (near - far), 0.0,
+    ]
+    multiply(projection, view)
+}
+
+pub fn Camera.frustum(c: Camera, aspect: f32) -> Frustum {
+    let m = c.view_projection(aspect)
+    // A point is seen when each clip coordinate lies within its w: the planes are w's row plus or minus each other row
+    // (Gribb and Hartmann).
+    let planes: [[f32; 4]; 6] = [[0.0; 4]; 6]
+    for row in 0u64..3 {
+        for column in 0u64..4 {
+            let w = m[column * 4 + 3]
+            let of_row = m[column * 4 + row]
+            planes[2 * row][column] = w + of_row
+            planes[2 * row + 1][column] = w - of_row
+        }
+    }
+    Frustum { planes }
+}
+
+/// False only when no part of the box from `low` to `high`, relative to the eye, is seen.
+pub fn Frustum.may_see(f: Frustum, low: [f32; 3], high: [f32; 3]) -> bool {
+    for plane in 0u64..6 {
+        let p = f.planes[plane]
+        // The box's corner furthest along the plane's normal: if it is outside, all are.
+        let x = if p[0] >= 0.0 { high[0] } else { low[0] }
+        let y = if p[1] >= 0.0 { high[1] } else { low[1] }
+        let z = if p[2] >= 0.0 { high[2] } else { low[2] }
+        if p[0] * x + p[1] * y + p[2] * z + p[3] < 0.0 { return false }
+    }
+    true
+}
