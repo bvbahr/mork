@@ -73,7 +73,11 @@ impl Met {
 
     fn hold(&self, count: usize) -> Result<(), Box<dyn Error>> {
         eprintln!("in the centre chunk: {self:?}");
-        let least = count / 1_000 * 50;
+        if count < 1_000 {
+            eprintln!("too few volumes ({count} < 1000) to judge the counts");
+            return Ok(());
+        }
+        let least = count * 50 / 1_000;
         if [self.fallen_sky, self.block, self.edge_lamp, self.dark].into_iter().any(|is| is < least) {
             return Err(format!("fewer than {least} volumes have one of these in the centre chunk").into());
         }
