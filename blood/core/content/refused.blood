@@ -8,7 +8,8 @@ pub struct Refused { pub why: str }
 /// Fails with `why`, always.
 pub fn refuse(why: str) fails { Refused } { fail Refused { why: why.clone() } }
 
-/// Fails with the reason when `value` is outside `least..=most`, whether a count or a measure.
+/// Fails with the reason when `value` is outside `least..=most`, whether a count or a measure. It asks for what is
+/// inside, as a float that is no number is neither under the least nor over the most.
 pub fn between<T: Copy + std.Ord + std.Show>(name: str, value: T, least: T, most: T) fails { Refused } {
-    if value < least || value > most { refuse("$name $value is outside $least..=$most")? }
+    if !(value >= least && value <= most) { refuse("$name $value is outside $least..=$most")? }
 }
