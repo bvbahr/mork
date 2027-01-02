@@ -69,7 +69,9 @@ pub fn hold_cases<C: Case>(piece: str, kept: u64)
     while !from.is_empty() {
         let size = from.u32_le().get()?
         let case = C.read(from.take(size.to_u64()).get()?).get()?
-        std.test.assert_eq("case $read of $piece", case.answer(), from.u64_le().get()?)
+        let (answer, told) = (case.answer(), from.u64_le().get()?)
+        let where = if answer == told { "" } else { case.differs() }
+        std.test.assert_eq("case $read of $piece$where", answer, told)
         read += 1
     }
     recording.close(read)?

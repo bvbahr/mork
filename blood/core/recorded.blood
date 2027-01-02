@@ -47,6 +47,8 @@ pub trait Case {
     fn ground(c: Self) -> bool
     /// What it comes to here, for the Rust's answer to be held against.
     fn answer(c: Self) -> u64
+    /// Where its answer differs, for one whose recording says more than the digest.
+    fn differs(c: Self) -> str { "" }
     /// The cases in a sample of the time, so many that the clock is not what is timed.
     fn at_once() -> u64 { 64 }
     /// What is timed, where that is less than the whole answer.
