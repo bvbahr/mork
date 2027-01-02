@@ -24,7 +24,8 @@ pub const ORIGIN: ChunkPos = ChunkPos::new(-40_003, 57, 1_000_021);
 
 pub struct Scene {
     pub ground: bool,
-    chunks: [Option<ChunkGround>; 8],
+    /// x fastest, then z, then y.
+    pub chunks: [Option<ChunkGround>; 8],
 }
 
 impl Ground for Scene {
@@ -133,21 +134,7 @@ impl Scene {
     pub fn write(&self, out: &mut Vec<u8>) {
         out.push(self.ground.into());
         for chunk in &self.chunks {
-            out.push(chunk.is_some().into());
-            let Some(chunk) = chunk else { continue };
-            out.extend(chunk.nodes().iter().flat_map(|depth| depth.to_le_bytes()));
-            let marks = (0..VOLUME).filter_map(|index| {
-                let code = match chunk.mark(place(index))? {
-                    Mark::Nothing => 1,
-                    Mark::Whole => 2,
-                    Mark::Shaped(shape) => 2 + shape.code(),
-                };
-                let [low, high] = (index as u16).to_le_bytes();
-                Some([low, high, code])
-            });
-            let marks: Vec<[u8; 3]> = marks.collect();
-            out.extend((marks.len() as u16).to_le_bytes());
-            out.extend(marks.as_flattened());
+            write_chunk(chunk.as_ref(), out);
         }
     }
 
@@ -172,6 +159,26 @@ impl Scene {
         }
         at
     }
+}
+
+/// Writes a chunk as a recording has it: whether it is held, its nodes, and its marks' count and each one's place and
+/// code.
+pub fn write_chunk(chunk: Option<&ChunkGround>, out: &mut Vec<u8>) {
+    out.push(chunk.is_some().into());
+    let Some(chunk) = chunk else { return };
+    out.extend(chunk.nodes().iter().flat_map(|depth| depth.to_le_bytes()));
+    let marks = (0..VOLUME).filter_map(|index| {
+        let code = match chunk.mark(place(index))? {
+            Mark::Nothing => 1,
+            Mark::Whole => 2,
+            Mark::Shaped(shape) => 2 + shape.code(),
+        };
+        let [low, high] = (index as u16).to_le_bytes();
+        Some([low, high, code])
+    });
+    let marks: Vec<[u8; 3]> = marks.collect();
+    out.extend((marks.len() as u16).to_le_bytes());
+    out.extend(marks.as_flattened());
 }
 
 /// The voxel's place within its chunk.
