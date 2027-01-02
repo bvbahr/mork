@@ -26,7 +26,7 @@ priv fn serve(signals: std.sys.SignalWatcher)
     let stopping = std.sync.Shared.new_atomic(false)
     defer stopping.release_atomic()
     // The sim's first tick, so that the server says it ticks only once it does.
-    let first = server.ring.new<server.sim.Tick>(1)
+    let first = jobs.ring.new<server.sim.Tick>(1)
     defer first.release()
     let started = std.sys.Thread.spawn((stopping.share(), first.sink()), name: .Some("sim")) { move given =>
         let (stopping, first) = move given

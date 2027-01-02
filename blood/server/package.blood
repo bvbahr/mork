@@ -6,6 +6,7 @@ Package {
     caps: [.Fs, .Clock, .Net, .Stdio, .Env, .Scheduler, .Process]
     deps: [
         Dep { name: "core", caps: [] }
+        Dep { name: "jobs", caps: [.Scheduler] }
         Dep { name: "sim", caps: [] }
     ]
 }

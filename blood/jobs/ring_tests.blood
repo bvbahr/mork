@@ -1,4 +1,4 @@
-namespace server.ring
+namespace jobs.ring
 
 priv fn took(ring: std.sync.Channel<u32>) -> Option<u32> { ring.try_recv().ok() }
 

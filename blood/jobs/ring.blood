@@ -7,7 +7,7 @@
 /// it: then `try_send` waits for it if the ring is full but for that slot, and `try_recv` at the end of a drain. That
 /// was 16 ms at worst on a processor shared with two busy programs, and nothing without them. It is accepted until a
 /// ring for one who fills and one who takes stands here in place of std's, before the network relies on it.
-namespace server.ring
+namespace jobs.ring
 
 /// The most slots a ring has; std keeps deeper channels as a queue behind a lock.
 pub const MOST: u64 = 4096

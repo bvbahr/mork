@@ -25,11 +25,13 @@ const STALLED: u64 = 100
 /// What the pool does: a tick's work by seven tenths, which costs the same in both languages, and a buffer filled.
 struct Errand { bytes: Vec<u8>, rounds: u64 }
 
-impl server.pool.Job for Errand {
-    fn work(mut job: Errand) {
+impl jobs.pool.Job<(), ()> for Errand {
+    fn open(move given: ()) -> () { given }
+    fn work(mut job: Errand, mut room: ()) {
         let byte = labour(job.rounds).to_u8()
         for at in 0..job.bytes.len() { job.bytes[at] = byte }
     }
+    fn close(move room: ()) { let _ = room }
 }
 
 /// A clock by which one sleep in `LATE_EVERY` lasts 2 ms too long.
@@ -54,7 +56,7 @@ struct Seen { samples: Vec<Sample>, ran: server.sim.Ran, allocs: u64 = 0, asked:
 linear struct Ends {
     asks: std.sync.Channel<Message>,
     told: std.sync.Sink<Message>,
-    pool: server.pool.Pool<Errand>,
+    pool: jobs.pool.Pool<Errand>,
     /// The jobs that are not out.
     idle: Vec<Errand>,
 }
@@ -93,9 +95,9 @@ priv fn measure(rounds: u64, seconds: u64, fault: Fault)
     needs { std.sys.Stdio, std.sys.Threads, std.sys.Clock }
     fails { std.sys.IoError }
 {
-    let pool = server.pool.start<Errand>(WORKERS, JOBS)?
-    let asks = server.ring.new<Message>(RING)
-    let told = server.ring.new<Message>(RING)
+    let pool = jobs.pool.start<Errand, (), ()>([() for _ in 0..WORKERS], JOBS)?
+    let asks = jobs.ring.new<Message>(RING)
+    let told = jobs.ring.new<Message>(RING)
     let (into_asks, into_told) = (asks.sink(), told.sink())
     let idle = [Errand { bytes: Vec.filled(BYTES, 0), rounds: rounds * 7 / 10 } for _ in 0..JOBS]
     let ends = Ends { asks, told: into_told, pool, idle }

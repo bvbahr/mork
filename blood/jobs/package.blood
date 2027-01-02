@@ -1,0 +1,6 @@
+/// Threads that work beside one that decides, and the rings between them. A library, as no package may use a program's.
+Package {
+    name: "jobs"
+    caps: [.Scheduler]
+    test_caps: [.Clock]
+}

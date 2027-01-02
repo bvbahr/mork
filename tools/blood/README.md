@@ -75,7 +75,7 @@ it wants:
 - **Reaching outside**: `core` and `sim` ask for no service and read no clock, and the check searches them for it, as
   an empty `caps` still lets a function ask its caller for one. Their tests may.
 - **Threads of our own** come from `std.sys.Thread.spawn`. Blood lets no function cross to another thread, in a field
-  or captured, so what a thread does stands in its type (`server.pool.Job`). A layer with state is made on the
+  or captured, so what a thread does stands in its type (`jobs.pool.Job`). A layer with state is made on the
   thread that uses it. What can fail is done before anything `linear` is held, or each way out has to give it back.
 - **A program's package** is used by no other: `blood:check` lets it pass, and `blood:build` then refuses its `main`.
 - **Test helpers** that another module's tests use are `pub fn` in a `_tests.blood`, and say in `needs` what they use,
