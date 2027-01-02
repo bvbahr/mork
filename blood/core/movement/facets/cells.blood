@@ -66,9 +66,9 @@ enum Piece {
 struct Field { base: [i32; 3], shape: view core.movement.facets.depth.Shape, clip: Aabb, of: Aabb, asks: u32 }
 
 pub struct Cells {
-    /// The slope limit that the sweeps and the steps over these cells ask. It is set anew for cells that are kept from
-    /// one world to the next.
-    pub limit: Limit,
+    /// The slope limit that the sweeps ask. A step or a question makes it its reach's as it begins, so that cells kept
+    /// from one world to the next can't bring the other's.
+    priv limit: Limit,
     /// The first cell, in cells from the low corner of the chunk the places are measured from.
     priv low: [i32; 3],
     priv size: [i32; 3],
@@ -100,7 +100,7 @@ pub fn Cells.checking(limit: Limit) -> Cells {
     out
 }
 
-/// With nothing gathered. `limit` says which facets a sweep tells of first.
+/// With nothing gathered. `limit` says which facets a sweep tells of first that is asked outside of a step.
 pub fn Cells.new(limit: Limit) -> Cells {
     Cells {
         limit,
@@ -116,6 +116,12 @@ pub fn Cells.new(limit: Limit) -> Cells {
         cap: CAP,
         checks: false,
     }
+}
+
+/// Begins a step or a question of `reach`'s kind.
+fn Cells.begin(mut c: Cells, reach: Reach) {
+    c.limit = reach.limit
+    c.sweeps = 0
 }
 
 /// Takes one sweep from the budget of a replay that is under way. Says whether there was one left, and where there was

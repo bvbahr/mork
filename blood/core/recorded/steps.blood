@@ -96,7 +96,8 @@ impl core.recorded.Case for Steps {
         let asks: Vec<Ask> = []
         for _ in 0..from.u16_le()? { asks.push(read_ask(mut from)?) }
         if !from.is_empty() { return .None }
-        .Some(Steps { timed, world, reach, asks, cells: core.movement.facets.Cells.new(limit) })
+        let cells = core.movement.facets.Cells.new(core.movement.facets.Limit.LEVEL)
+        .Some(Steps { timed, world, reach, asks, cells })
     }
 
     fn ground(c: Steps) -> bool { c.timed }
@@ -104,7 +105,7 @@ impl core.recorded.Case for Steps {
     fn answer(c: Steps) -> u64 {
         let digest = core.world.hash.OFFSET_BASIS
         for ask in c.asks {
-            let cells = core.movement.facets.Cells.checking(c.reach.limit)
+            let cells = fresh()
             for word in ask.answer(mut cells, c.reach, c.world) { digest = core.recorded.fold(digest, word.to_i64()) }
         }
         digest
@@ -112,7 +113,7 @@ impl core.recorded.Case for Steps {
 
     fn differs(c: Steps) -> str {
         for n in 0..c.asks.len() {
-            let cells = core.movement.facets.Cells.checking(c.reach.limit)
+            let cells = fresh()
             let (ask, answer) = (c.asks[n], c.asks[n].answer(mut cells, c.reach, c.world))
             if answer == ask.told { continue }
             let out = ", step $n of kind ${ask.kind} from ${ask.state} with ${ask.input}"
@@ -135,6 +136,11 @@ impl core.recorded.Case for Steps {
         }
         sum
     }
+}
+
+/// Cells at a limit that no step here has, as the reach's is the one that counts.
+priv fn fresh() -> core.movement.facets.Cells {
+    core.movement.facets.Cells.checking(core.movement.facets.Limit.LEVEL)
 }
 
 priv fn Ask.answer(

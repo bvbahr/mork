@@ -228,8 +228,7 @@ fn borne_at<G: Ground, L: core.movement.Ladders>(
     ground: G,
     move tops: Option<RunTops<L>>,
 ) -> bool {
-    if cells.checks { assert cells.limit == reach.limit }
-    cells.sweeps = 0
+    cells.begin(reach)
     if !position.is_valid() { return false }
     let body = reach.body.at(feet_of(position))
     if !cells.gather_within(ground, position.chunk, looked(body)) { return false }
@@ -250,9 +249,9 @@ pub fn overlaps<G: Ground>(
 }
 
 /// One tick of an actor of `reach`'s kind on faceted ground in whichever movement mode `state` and `input` ask for:
-/// walking, climbing ladders, flying, or flying through blocks. `cells` is scratch whose limit, the reach's, says what is
-/// too steep. An actor of a kind whose tick reaches further than cells may be gathered stays; no kind that
-/// `walks_on_facets` lets through does.
+/// walking, climbing ladders, flying, or flying through blocks. `cells` is scratch; the reach's limit says what is too
+/// steep. An actor of a kind whose tick reaches further than cells may be gathered stays; no kind that `walks_on_facets`
+/// lets through does.
 pub fn step_actor<G: Ground + core.movement.Ladders>(
     mut cells: Cells,
     reach: Reach,
@@ -273,8 +272,7 @@ fn step_held<G: Ground + core.movement.Ladders>(
     input: core.movement.MoveInput,
     ground: G,
 ) -> core.movement.ActorState {
-    if cells.checks { assert cells.limit == reach.limit }
-    cells.sweeps = 0
+    cells.begin(reach)
     if !state.position.is_valid() { return stays(state, input) }
     let (now, asked) = core.movement.prone.stance(reach.habitus, reach.tick_hz, state, input)
     match on_ladders(mut cells, mut held, reach, now, asked, ground) {
@@ -316,8 +314,7 @@ pub fn step_jumping_actor<G: Ground + core.movement.Ladders>(
     input: core.movement.MoveInput,
     ground: G,
 ) -> core.movement.ActorState {
-    if cells.checks { assert cells.limit == reach.limit }
-    cells.sweeps = 0
+    cells.begin(reach)
     if !state.position.is_valid() { return stays(state, input) }
     let held = Held.ALONE
     let (stood, asked) = core.movement.prone.stance(reach.habitus, reach.tick_hz, state, input)

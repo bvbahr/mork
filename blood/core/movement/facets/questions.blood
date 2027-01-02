@@ -94,6 +94,7 @@ pub fn stand_where<G: Ground>(
     ground: G,
     next: i64 -> Option<i64>,
 ) -> Option<core.movement.ActorState> {
+    cells.begin(reach)
     let height = reach.body.height.to_i64()
     let low = std.num.max(from, core.world.coords.MIN_Y).to_i64() * VOXEL.to_i64()
     let high = std.num.min(to, core.world.coords.MAX_Y).to_i64() * VOXEL.to_i64()

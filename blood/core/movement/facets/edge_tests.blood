@@ -43,7 +43,7 @@ priv struct Said {
 }
 
 priv fn asked(reach: Reach, state: core.movement.ActorState, input: core.movement.MoveInput, ground: Lone) -> Said {
-    let (cells, lent) = (Cells.checking(reach.limit), Along.new(reach.limit))
+    let (cells, lent) = (Cells.checking(reach.limit), Along.new())
     lent.cells.checks = true
     let replay = Replay.new(mut cells)
     let replayed = replay.step_actor(mut cells, reach, state, input, ground)

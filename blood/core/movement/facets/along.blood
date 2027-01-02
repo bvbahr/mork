@@ -65,14 +65,11 @@ pub struct Along {
     priv held: Held,
 }
 
-/// With nothing held, over cells of their own slope limit.
-pub fn Along.new(limit: Limit) -> Along { Along { cells: Cells.new(limit), held: Held { shares: true, of: .None } } }
+/// With nothing held.
+pub fn Along.new() -> Along { Along { cells: Cells.new(Limit.LEVEL), held: Held { shares: true, of: .None } } }
 
 /// Lets go of what is held.
-pub fn Along.anew(mut a: Along, limit: Limit) {
-    a.cells.limit = limit
-    a.held.of = .None
-}
+pub fn Along.anew(mut a: Along) { a.held.of = .None }
 
 /// `Replay.step_actor` with a budget of `sweeps`, as `Replay.with_budget` has it, and the sweeps the step made.
 pub fn Along.step_actor<G: Ground + core.movement.Ladders>(
