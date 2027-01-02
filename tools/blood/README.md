@@ -1,0 +1,55 @@
+# Working on the port to Blood
+
+The port lives in `blood/`, one package for each crate it replaces, and `workspace.blood` says where they are. The
+Rust beside it is what each piece is held against until the piece is done.
+
+## The commands
+
+Run them from your own checkout; mise brings the pinned Blood with it.
+
+| Command | Does |
+|---|---|
+| `mise run blood:check` | checks the types and the capabilities of every package |
+| `mise run blood:test [target]` | runs the tests, unoptimised; `core.world.codec` runs that module's |
+| `mise run blood:build [entry]` | builds the programs in release and prints where they are |
+| `mise run blood:oracle <piece> <chunks> <target>` | the Rust records many chunks, and the target's tests are held to them, in release |
+| `mise run blood:bench <piece>` | times a piece against the Rust, in turns |
+| `mise run check` | what a commit has to pass; it looks at what is staged, and runs the steps of the language that is |
+
+In a shell of your own, `. tools/blood/env.sh` sets what the tasks use, and `rust <command>` runs a Rust build: one at
+a time over all the port's checkouts, as they share a folder and a host. What a checkout makes lies under
+`$blood_out`, outside the repository. Nothing prunes it: remove that folder together with the checkout.
+
+`mise x -- blood guide` may refuse to read its pages; they are files, under `share/guide` in `mise where
+github:anomalyco/blood`.
+
+## Porting a piece
+
+1. The module keeps the Rust's path and name, and its tests stand beside it in `<module>_tests.blood`.
+2. `core/examples/oracle_<piece>.rs` writes what the Rust answers. Over chunks, `recorded::write` does the writing and
+   `core.recorded.hold_to("<piece>")` the comparing: see `oracle_hash.rs` and `world/codec_tests.blood`. Keep the
+   recording of a few chunks in `blood/core/fixtures`, and hold the piece to a few thousand with `blood:oracle`.
+3. To time it, give the example a `time CHUNKS PASSES`, and `blood/bench/main.blood` a function and a line in `run`.
+   Say what result would show the claim wrong before you run it. `blood:bench` prints the path of a folder that holds
+   all the run needs: to judge, copy it to a quiet host and start its `run` there.
+
+Break the code once for each group of tests and see it fail. A comparison with the Rust is only as good as what was
+recorded: the made-up chunks first had no depth of exactly zero, and a fault there went unseen.
+
+## How we write it
+
+- **Names** across namespaces are written in full (`core.world.coords.EDGE`), as Blood has no shorter way; within one,
+  bare.
+- **Whole numbers**: a place is `i32`; an index, a count or an axis is `u64`, which is what Blood indexes by; what is
+  stored keeps the type it is stored in. A shift's count has the type of what it shifts. Arithmetic traps on
+  overflow, and `.to_u8()` and its like wrap.
+- **Array lengths** are written out, as a constant isn't taken there. Name the constant it stands for beside it, and
+  let a test hold the two together.
+- **What can't be** is an `Option` where the caller knows why (`Voxel.from_bits`), and a `core.content.Refused` with
+  its words where a person has to read it. Nothing else is caught: a broken rule of our own traps.
+- **Big things** (a chunk's `Blocks`, its `ChunkGround`) lie in a `Vec` and are lent, which is what a plain parameter
+  does. A `Box` hides its fields, so we don't use one.
+- **Reaching outside**: `core` and `sim` ask for no service and read no clock, and the check searches them for it, as
+  an empty `caps` still lets a function ask its caller for one. Their tests may.
+- **Test helpers** that another module's tests use are `pub fn` in a `_tests.blood`, and say in `needs` what they use,
+  `std.test.Asserts` too.
