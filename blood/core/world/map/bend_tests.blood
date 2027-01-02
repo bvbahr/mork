@@ -18,6 +18,15 @@ test "however long a stage is, the guards hold a road's slant to 27.7 degrees an
     }
 }
 
+/// The lane that a way comes to from `lane` at station `i`, come to by `arrived` lanes beside the arch's, by `by` lanes
+/// beside them: none where no way does, as the search has it (`Routing.way`).
+priv fn stepped(course: Course, i: u64, lane: i64, arrived: i64, by: i64) -> Option<i64> {
+    if by.abs() > 2 || i == 0 && by != arrived { return .None }
+    let .Some(step) = course.step(i, lane, by) else { return .None }
+    if i > 0 && (step.slant - course.arriving(i, lane, arrived)).abs() > course.bend { return .None }
+    .Some(step.next)
+}
+
 /// Weaves as far to one side and the other as `swing` stations long, each step the one that bends the hardest towards
 /// the side it makes for, as far as the corridor leaves it a step.
 priv fn weave(course: Course, swing: u64) -> LinkRoad {
@@ -28,8 +37,8 @@ priv fn weave(course: Course, swing: u64) -> LinkRoad {
         let tries: [i64; 3] = if i == 0 { [0; 3] } else { [towards, 0, -towards] }
         let taken: Option<(i64, i64)> = .None
         for turn in tries {
-            if taken is .None && course.step(i, lane, arrived, arrived + turn) is .Some(step) {
-                taken = .Some((step.next, arrived + turn))
+            if taken is .None && stepped(course, i, lane, arrived, arrived + turn) is .Some(next) {
+                taken = .Some((next, arrived + turn))
             }
         }
         let .Some((next, by)) = taken else { break }
@@ -101,7 +110,7 @@ priv fn reaches(course: Course, first: i64) -> bool {
             for lane in -SIDE_LANES..=SIDE_LANES {
                 if !at[(m + 2).to_u64()][row(lane)] { continue }
                 for to in m - 1..=m + 1 {
-                    if course.step(i, lane, m, to) is .Some(step) { next[(to + 2).to_u64()][row(step.next)] = true }
+                    if stepped(course, i, lane, m, to) is .Some(stepped) { next[(to + 2).to_u64()][row(stepped)] = true }
                 }
             }
         }

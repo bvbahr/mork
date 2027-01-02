@@ -45,7 +45,6 @@ priv struct NearLink {
     stage: i64,
     /// How long the corridor's edge is over a stage, where it opens by two lanes.
     slant: i64,
-    by_long: core.world.map.noise.Divisor,
 }
 
 /// How much a corridor opens over a stage, from both ends.
@@ -53,8 +52,7 @@ priv const OPEN: i64 = 2 * LANE * Q
 
 priv fn NearLink.of(line: Line) -> NearLink {
     let stage = line.long / line.stages.to_i64()
-    let slant = core.world.map.noise.isqrt(stage * stage + OPEN * OPEN)
-    NearLink { line, stage, slant, by_long: core.world.map.noise.Divisor.new(line.long) }
+    NearLink { line, stage, slant: core.world.map.noise.isqrt(stage * stage + OPEN * OPEN) }
 }
 
 /// Whether `point`, in 256ths of the world, lies at least `CLEAR` off everything the link's road may have for its middle.
@@ -67,10 +65,10 @@ priv fn NearLink.is_clear(l: NearLink, point: [i64; 2]) -> bool {
         if ((start[i] + axis[i]).div_floor(SQUARE) - square).abs() > 3 { return true }
     }
     let (x, z) = (point[0] - start[0] * Q, point[1] - start[1] * Q)
-    let along = l.by_long.floor_of((x * axis[0] + z * axis[1]) * Q)
+    let along = l.line.by_long.floor_of((x * axis[0] + z * axis[1]) * Q)
     let limit = CLEAR * Q
     if along <= -limit || along >= l.line.long + limit { return true }
-    let across = l.by_long.floor_of((z * axis[0] - x * axis[1]) * Q).abs()
+    let across = l.line.by_long.floor_of((z * axis[0] - x * axis[1]) * Q).abs()
     if across >= SIDE_LANES * LANE * Q + limit { return true }
     across * l.stage - std.num.min(along, l.line.long - along) * OPEN >= limit * l.slant
 }
@@ -85,6 +83,8 @@ pub struct Tunnels {
     /// The places of the squares in `around`, x fastest.
     priv places: Vec<ListPlace>,
     priv around: Rect,
+    /// Those of them that shape ground over the bore just tried.
+    priv over: Vec<ListPlace>,
     priv loaded: bool,
     /// The lowest land over the walls of the widest bore at each test, where it has been asked.
     walls: Vec<Option<i64>>,
@@ -101,6 +101,7 @@ pub fn Tunnels.new() -> Tunnels {
         links: Vec.with_capacity(MAX_BORE_LINKS),
         places: Vec.with_capacity(MAX_BORE_PLACES),
         around: Rect.spanning([0; 2], [0; 2], 0),
+        over: Vec.with_capacity(MAX_BORE_PLACES),
         loaded: false,
         walls: Vec.filled(HELD, .None),
         alone: Vec.filled(HELD, .None),
@@ -190,6 +191,7 @@ priv fn Tunnels.long(t: Tunnels, from: i64, to: i64) -> i64 {
 /// banks and no place's reserve within its footprint.
 priv fn Tunnels.is_free(t: Tunnels, square: [i64; 2], point: [i64; 2]) -> bool {
     for place in t.places {
+        // A crossroads keeps none.
         if place.kind is .None { continue }
         let limit = (reserve(place.level_radius) + FOOTPRINT + BETWEEN) * Q
         if length_squared(place.at, point) < limit * limit { return false }
@@ -261,7 +263,7 @@ priv fn Tunnels.is_deep(
     height: i64,
 ) -> bool {
     let line = sought.line
-    let on = test_at(j) * line.long / road.whole()
+    let on = road.along(test_at(j))
     let wall = (r.map.roads[road.kind].half_width + BORE_SIDE) * Q
     let over = low
     for i in 0u64..2 {
@@ -430,8 +432,9 @@ priv fn LinkRoad.mouth(road: LinkRoad, t: i64, main: u64, sign: i64) -> Mouth {
 ///
 /// No node comes twice and nothing is remembered: the road leaves its axis by at most 27.7 degrees, so every column of
 /// nodes across the axis's longer part meets it once, and from there the distance only grows both ways.
-fn Tunnels.covers(t: Tunnels, mut s: Survey, r: Rules, road: LinkRoad, bore: [i64; 2]) -> bool {
+fn Tunnels.covers(mut t: Tunnels, mut s: Survey, r: Rules, road: LinkRoad, bore: [i64; 2]) -> bool {
     let wide = (r.map.roads[road.kind].half_width + STRIP_REACH) * Q
+    t.take_over(road, bore, wide)
     let main: u64 = if road.axis[0].abs() < road.axis[1].abs() { 1 } else { 0 }
     let sign: i64 = if road.axis[main] < 0 { -1 } else { 1 }
     let (low, high) = (road.mouth(bore[0], main, sign), road.mouth(bore[1], main, sign))
@@ -513,16 +516,27 @@ fn Tunnels.covers_at(
     ground > (near.height + BORE_CROWN * Q + 13 * kind.rise * Q / 100).div_floor(NODE * Q) * NODE * Q + 2 * NODE * Q
 }
 
-/// The ground at a node as the cover reads it: what `road` and the nine places round the node's own square make of it. No
-/// other road reaches it.
+/// Takes the places whose ground reaches a node within `wide` of `bore`: none of those lies farther from the bore's middle
+/// than `wide` and its length.
+///
+/// A list shapes a node by the nine places round its square. One of a square farther off reaches none of its nodes, since
+/// a square and a `MARGIN` lie between them, so taking all of `places` is the same.
+fn Tunnels.take_over(mut t: Tunnels, road: LinkRoad, bore: [i64; 2], wide: i64) {
+    let middle = road.point((bore[0] + bore[1]) / 2)
+    let reach = wide + t.long(bore[0], bore[1])
+    t.over.clear()
+    for place in t.places {
+        let limit = place.level_radius * Q + PLACE_REACH + reach
+        if length_squared(place.at, middle) < limit * limit { t.over.push(place) }
+    }
+}
+
+/// The ground at a node over the bore just tried, as the cover reads it: what `road` and the places make of it. No other
+/// road reaches it.
 fn Tunnels.ground(t: Tunnels, mut s: Survey, r: Rules, road: LinkRoad, at: [i64; 2], near: Near) -> i64 {
     let world: [i64; 2] = [s.square[0] * SQUARE + at[0], s.square[1] * SQUARE + at[1]]
-    let (x, z) = (world[0].div_floor(SQUARE) - t.around.low[0], world[1].div_floor(SQUARE) - t.around.low[1])
-    let wide = t.around.high[0] - t.around.low[0] + 1
     let shaping = Shaping {}
-    for j in z - 1..=z + 1 {
-        for i in x - 1..=x + 1 { shaping.place(t.places[(j * wide + i).to_u64()], [at[0] * Q, at[1] * Q]) }
-    }
+    for place in t.over { shaping.place(place, [at[0] * Q, at[1] * Q]) }
     shaping.road(r.map, road, near)
     shaping.foot(r.map, mut s.noise, r.seed, world).ground
 }

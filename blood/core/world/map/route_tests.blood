@@ -1,10 +1,8 @@
 namespace core.world.map
 
-priv fn level_line(long: i64, stages: u64) -> Line { Line { start: [0; 2], axis: [long, 0], long: long * Q, stages } }
-
 /// A way with a price on leaving its arch lies on it station by station, and one without bends lies straight.
 test "a way over level land lies on its arch" {
-    let line = level_line(1700, 27)
+    let line = Line.between([0, 0], [1700, 0])
     let drawn = Bend { side: -1, size: 100, apex: 45, keep: 100 }
     let routing = Routing.new()
     // The arch of 80 m is cut down to what the guards allow over this link: 68 m.
@@ -21,7 +19,7 @@ test "a way over level land lies on its arch" {
 
 /// The one level way over this land climbs to the sixteenth lane, 128 m off the link's line, and comes back.
 test "a way may stand on every lane its station has" {
-    let line = level_line(1920, 30)
+    let line = Line.between([0, 0], [1920, 0])
     let moves: [i64; 19] = [2, 2, 2, 2, 2, 2, 2, 1, 1, 0, -1, -2, -2, -2, -2, -2, -2, -2, -1]
     let want: [i64; 60] = [0; 60]
     for i in 0..moves.len { want[i + 1] = want[i] + moves[i] }

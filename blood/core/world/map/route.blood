@@ -40,30 +40,39 @@ pub struct Line {
     /// In 256ths.
     pub long: i64,
     pub stages: u64,
+    pub by_long: core.world.map.noise.Divisor,
 }
 
 pub fn Line.between(from: [i64; 2], to: [i64; 2]) -> Line {
     let long = core.world.map.noise.isqrt(length_squared(from, to) * Q * Q)
     let stages = std.num.max((long / Q + STAGE / 2) / STAGE, 4).to_u64()
-    Line { start: from, axis: [to[0] - from[0], to[1] - from[1]], long, stages }
+    Line {
+        start: from,
+        axis: [to[0] - from[0], to[1] - from[1]],
+        long,
+        stages,
+        by_long: core.world.map.noise.Divisor.new(long),
+    }
 }
 
 /// The spot `along` and `across` it, in 256ths.
 pub fn Line.spot(l: Line, along: i64, across: i64) -> [i64; 2] {
     [
-        l.start[0] + (l.axis[0] * along - l.axis[1] * across).div_floor(l.long),
-        l.start[1] + (l.axis[1] * along + l.axis[0] * across).div_floor(l.long),
+        l.start[0] + l.by_long.floor_of(l.axis[0] * along - l.axis[1] * across),
+        l.start[1] + l.by_long.floor_of(l.axis[1] * along + l.axis[0] * across),
     ]
 }
 
-/// The spot of a lane at a station.
-priv fn Line.station(l: Line, i: u64, lane: i64) -> [i64; 2] {
-    let off = lane * LANE * Q
+/// The spot of its middle lane at a station.
+priv fn Line.station(l: Line, i: u64) -> [i64; 2] {
     let (on, whole) = (i.to_i64(), l.stages.to_i64())
-    [
-        l.start[0] + (l.axis[0] * on).div_floor(whole) - (l.axis[1] * off).div_floor(l.long),
-        l.start[1] + (l.axis[1] * on).div_floor(whole) + (l.axis[0] * off).div_floor(l.long),
-    ]
+    [l.start[0] + (l.axis[0] * on).div_floor(whole), l.start[1] + (l.axis[1] * on).div_floor(whole)]
+}
+
+/// How far a lane lies from the middle one.
+priv fn Line.aside(l: Line, lane: i64) -> [i64; 2] {
+    let off = lane * LANE * Q
+    [-l.by_long.floor_of(l.axis[1] * off), l.by_long.floor_of(l.axis[0] * off)]
 }
 
 /// The index of a lane in a row, and of a move among the five.
@@ -97,20 +106,32 @@ fn Routing.way(
         let next: [[i64; 5]; 33] = [[FAR; 5]; 33]
         let most = most_lanes(i, line.stages)
         for lane in -most..=most {
+            let came = cost[row(lane)]
+            if came == [FAR; 5] { continue }
+            // Up to three of the ways that come to a lane take one step, and only its bend goes by the way.
             let here = r.land[i][row(lane)]
+            let (steps, paid): ([Option<Step>; 5], [i64; 5]) = ([.None; 5], [0; 5])
+            for to in -2i64..=2 {
+                let .Some(step) = course.step(i, lane, to) else { continue }
+                let rise = r.land[i + 1][row(step.next)] - here
+                let off = std.num.min((step.next - course.shift[i + 1]).abs(), 2)
+                steps[by_move(to)] = .Some(step)
+                paid[by_move(to)] = STAGE
+                    + costs.across * step.slant * step.slant / (LANE_UNITS * LANE_UNITS)
+                    + costs.steep * rise * rise / (100 * Q * Q)
+                    + price * off
+            }
             for m in -2i64..=2 {
-                let so_far = cost[row(lane)][by_move(m)]
+                let so_far = came[by_move(m)]
                 if so_far == FAR { continue }
-                for to in m - 1..=m + 1 {
-                    let .Some(step) = course.step(i, lane, m, to) else { continue }
-                    let rise = r.land[i + 1][row(step.next)] - here
-                    let off = std.num.min((step.next - course.shift[i + 1]).abs(), 2)
-                    let sum = so_far
-                        + STAGE
-                        + costs.across * step.slant * step.slant / (LANE_UNITS * LANE_UNITS)
-                        + costs.turn * step.bend * step.bend / (LANE_UNITS * LANE_UNITS)
-                        + costs.steep * rise * rise / (100 * Q * Q)
-                        + price * off
+                // At the first station `m` is the move to be made.
+                let arriving = if i == 0 { 0 } else { course.arriving(i, lane, m) }
+                let (least, most) = if i == 0 { (m, m) } else { (std.num.max(m - 1, -2), std.num.min(m + 1, 2)) }
+                for to in least..=most {
+                    let .Some(step) = steps[by_move(to)] else { continue }
+                    let bend = if i == 0 { 0 } else { step.slant - arriving }
+                    if bend.abs() > course.bend { continue }
+                    let sum = so_far + paid[by_move(to)] + costs.turn * bend * bend / (LANE_UNITS * LANE_UNITS)
                     if sum >= next[row(step.next)][by_move(to)] { continue }
                     next[row(step.next)][by_move(to)] = sum
                     r.from[i + 1][row(step.next)][by_move(to)] = m
@@ -201,11 +222,13 @@ fn test_at(j: u64) -> i64 { j.to_i64() * 4096 / TESTS }
 
 /// Reads the land on every lane of every station of `line` into `routing.land`.
 priv fn Survey.read_lanes(mut s: Survey, r: Rules, line: Line, mut routing: Routing) {
+    let asides: [[i64; 2]; 33] = [[0; 2]; 33]
+    for lane in -SIDE_LANES..=SIDE_LANES { asides[row(lane)] = line.aside(lane) }
     for i in 0..=line.stages {
-        let most = most_lanes(i, line.stages)
+        let (at, most) = (line.station(i), most_lanes(i, line.stages))
         for lane in -most..=most {
-            let at = line.station(i, lane)
-            routing.land[i][row(lane)] = r.map.land(mut s.noise, r.seed, at[0], at[1])
+            let aside = asides[row(lane)]
+            routing.land[i][row(lane)] = r.map.land(mut s.noise, r.seed, at[0] + aside[0], at[1] + aside[1])
         }
     }
 }
@@ -242,7 +265,7 @@ priv fn Survey.read_under(
     under.clear()
     for j in 0..=line.stages * TESTS.to_u64() {
         let t = test_at(j)
-        let on = t * line.long / road.whole()
+        let on = road.along(t)
         if on < radius[0] * Q || line.long - on < radius[1] * Q {
             under.push(.None)
             continue

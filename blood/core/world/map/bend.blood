@@ -111,9 +111,9 @@ pub struct Course {
     pub bend: i64,
 }
 
-/// One step of a way: the lane it comes to, and its slant and bend there.
+/// One step of a way: the lane it comes to, and its slant.
 @derive(Copy, Eq, Show)
-pub struct Step { pub next: i64, pub slant: i64, pub bend: i64 }
+pub struct Step { pub next: i64, pub slant: i64 }
 
 /// Of a road of `stages` stages of `long` 256ths round `bow`.
 pub fn Course.new(bow: [i64; 60], stages: u64, long: i64) -> Course {
@@ -135,19 +135,18 @@ pub fn Course.offset(c: Course, i: u64, lane: i64) -> i64 {
     std.num.clamp(lane * LANE_UNITS + c.part[i], -most, most)
 }
 
-/// The step from `lane` at station `i`, come to by `arrived` lanes beside the arch's, by `by` lanes beside them: none
-/// where no way takes it. At the first station `arrived` is the move to be made.
+/// The step from `lane` at station `i`, by `by` lanes beside the arch's: none where no way takes it, whatever it has come
+/// by.
 @inline
-pub fn Course.step(c: Course, i: u64, lane: i64, arrived: i64, by: i64) -> Option<Step> {
-    if by.abs() > 2 || i == 0 && by != arrived { return .None }
+pub fn Course.step(c: Course, i: u64, lane: i64, by: i64) -> Option<Step> {
     let next = lane + by + c.shift[i + 1] - c.shift[i]
     if next.abs() > most_lanes(i + 1, c.stages) { return .None }
-    let here = c.offset(i, lane)
-    let slant = c.offset(i + 1, next) - here
-    let bend: i64 = 0
-    if i > 0 {
-        let before = lane - arrived - (c.shift[i] - c.shift[i - 1])
-        bend = slant - (here - c.offset(i - 1, before))
-    }
-    if slant.abs() <= c.slant && bend.abs() <= c.bend { .Some(Step { next, slant, bend }) } else { .None }
+    let slant = c.offset(i + 1, next) - c.offset(i, lane)
+    if slant.abs() <= c.slant { .Some(Step { next, slant }) } else { .None }
+}
+
+/// The slant by which a way has come to `lane` at station `i`, past the first, `arrived` lanes beside the arch's.
+@inline
+pub fn Course.arriving(c: Course, i: u64, lane: i64, arrived: i64) -> i64 {
+    c.offset(i, lane) - c.offset(i - 1, lane - arrived - (c.shift[i] - c.shift[i - 1]))
 }

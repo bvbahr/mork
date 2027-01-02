@@ -128,7 +128,11 @@ pub fn LinkRoad.abreast(r: LinkRoad, spot: [i64; 2]) -> i64 {
 }
 
 /// Its middle at `t`, in 256ths from its list's square's corner.
-pub fn LinkRoad.point(r: LinkRoad, t: i64) -> [i64; 2] { r.aside(t * r.chord / r.whole(), r.offset(t).0) }
+pub fn LinkRoad.point(r: LinkRoad, t: i64) -> [i64; 2] { r.aside(r.along(t), r.offset(t).0) }
+
+/// How far along its straight line `t` is.
+@inline
+pub fn LinkRoad.along(r: LinkRoad, t: i64) -> i64 { r.by_stages.of(t * r.chord >> 12) }
 
 /// The stages' parameter at the road's far end, `t` in 4096ths of a stage.
 @inline
@@ -150,18 +154,28 @@ pub fn LinkRoad.near(r: LinkRoad, spot: [i64; 2]) -> Option<Near> {
     if across.abs() > ACROSS || along < -PAST || along > r.chord + PAST { return .None }
     let long = r.by_stages.of(r.chord)
     // Each step starts on the road, so that a spot past an end does not throw the next one off.
-    let foot = along
-    for _ in 0u64..3 {
-        let from = std.num.clamp(foot, 0, r.chord)
-        let (off, slant) = r.offset(r.stage(from))
-        let onward = (along - from) * long * long + (across - off) * slant * long
-        foot = from + onward.div_floor(long * long + slant * slant)
-        // The next would start where this one did, and end there too.
-        if std.num.clamp(foot, 0, r.chord) == from { break }
-    }
+    let foot = std.num.clamp(along, 0, r.chord)
     let t = r.stage(foot)
-    let on = r.by_stages.of(t * r.chord >> 12)
-    let (da, dc) = (along - on, across - r.offset(t).0)
+    let (off, slant) = r.offset(t)
+    for _ in 0u64..3 {
+        // On a straight stretch the nearest point is the one abreast.
+        let next = if slant == 0 {
+            along
+        } else {
+            let onward = (along - foot) * long * long + (across - off) * slant * long
+            foot + onward.div_floor(long * long + slant * slant)
+        }
+        next = std.num.clamp(next, 0, r.chord)
+        // The next step would start where this one did, and end there too.
+        if next == foot { break }
+        foot = next
+        t = r.stage(foot)
+        let there = r.offset(t)
+        off = there.0
+        slant = there.1
+    }
+    let on = r.along(t)
+    let (da, dc) = (along - on, across - off)
     .Some(Near { away: core.world.map.noise.isqrt(da * da + dc * dc), height: r.height_at(t), along: on, stage: t })
 }
 

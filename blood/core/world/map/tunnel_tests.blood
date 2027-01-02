@@ -44,7 +44,9 @@ priv fn hold_cover_ground()
             if road.bored == 0 { continue }
             tunnels.start()
             tunnels.load(mut survey, rules, road.ends)
+            tunnels.measure(road)
             for bore in road.bores[..road.bored] {
+                tunnels.take_over(road, bore, (m.roads[road.kind].half_width + STRIP_REACH) * Q)
                 for (at, near) in round_bore(road, bore, m.roads[road.kind].half_width + BORE_SIDE + 14) {
                     // What lies farther past the border another square's list knows.
                     if at[0] < -NODE || at[1] < -NODE || at[0] > SQUARE + NODE || at[1] > SQUARE + NODE { continue }
@@ -82,6 +84,8 @@ priv fn hold_cover_ground()
     survey.start([0, 0])
     tunnels.start()
     tunnels.load(mut survey, rules, road.ends)
+    tunnels.measure(road)
+    tunnels.take_over(road, bore, 30 * Q)
     let bent: u64 = 0
     for (at, near) in round_bore(road, bore, 30) {
         let have = list.foot(m, mut source, 5, at[0], at[1]).ground
@@ -102,6 +106,7 @@ priv fn is_covered(height: i64) -> bool
     survey.start([0, 0])
     let road = bored_road()
     tunnels.load(mut survey, rules, road.ends)
+    tunnels.measure(road)
     tunnels.covers(mut survey, rules, road, road.bores[0])
 }
 

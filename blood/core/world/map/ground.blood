@@ -10,7 +10,7 @@ namespace core.world.map
 
 /// How far past its level ground a place's bank rises gently and how far it is asked, in 256ths: 176 m and 256 m.
 priv const PLACE_GENTLE: i64 = 352 * Q
-priv const PLACE_REACH: i64 = 512 * Q
+const PLACE_REACH: i64 = 512 * Q
 
 /// How many times faster the field falls toward a bore's wall than toward its floor, so that over the floor's facets the
 /// floor has the say and not the wall (`MAX_TUNNEL_RISE`).
