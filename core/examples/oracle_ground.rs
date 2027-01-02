@@ -8,6 +8,7 @@
 #![allow(clippy::cast_possible_wrap, reason = "indices are small, and digests are written as they lie")]
 
 use std::error::Error;
+use std::rc::Rc;
 use std::time::Instant;
 use std::{env, hint};
 
@@ -74,19 +75,21 @@ fn write(file: &str, count: usize) -> Result<(), Box<dyn Error>> {
     maps::write(file, out)
 }
 
-/// Makes each chunk over and over where its square stands already, as a worker makes many of one.
+/// Makes all chunks one after the other in each pass, where their squares stand already.
 fn time(count: usize, passes: usize) -> Result<(), Box<dyn Error>> {
+    let mut asked = Vec::with_capacity(count);
+    chosen::chunks(count, |built, _, _, chunk| asked.push((Rc::clone(built), chunk.at)))?;
     let (mut blocks, mut sum) = (air(), 0_i64);
-    let mut samples = vec![Vec::new(); passes];
-    chosen::chunks(count, |built, _, _, chunk| {
-        for pass in &mut samples {
+    let mut samples = Vec::with_capacity(count * passes);
+    for _ in 0..passes {
+        for (built, at) in &asked {
             let start = Instant::now();
-            let ground = built.generate(hint::black_box(chunk.at), &mut blocks);
-            pass.push(start.elapsed().as_nanos());
+            let ground = built.generate(hint::black_box(*at), &mut blocks);
+            samples.push(start.elapsed().as_nanos());
             sum = sum.wrapping_add(i64::from(ground.nodes()[62]) + i64::from(blocks[1_911].bits()));
         }
-    })?;
-    for sample in samples.into_iter().flatten() {
+    }
+    for sample in samples {
         println!("{sample}");
     }
     println!("sum {sum}");

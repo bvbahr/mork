@@ -23,17 +23,12 @@ priv fn run(piece: str, recording: str, passes: str)
     fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
 {
     let bytes = std.sys.Fs.read_regular_bounded(recording, 1 << 30)?
-    let chunks: Vec<core.recorded.Chunk> = []
-    let from = std.bytes.Reader.new(bytes.view_of())
-    while !from.is_empty() {
-        chunks.push(core.recorded.Chunk.read(mut from).get()?)
-        // What the Rust answered, which the sum stands for here.
-        from.u64_le().get()?
-    }
     let count = std.num.parse_u64(passes)?
-    let samples = Vec.with_capacity<u64>(count * chunks.len())
+    let samples: Vec<u64> = []
     let sum = match piece {
-        "hash" => hash(chunks, count, mut samples),
+        "hash" => hash(bytes.view_of(), count, mut samples)?,
+        "costliest" => costliest(bytes.view_of(), count, mut samples)?,
+        "ground" => ground(bytes.view_of(), count, mut samples)?,
         _ => fail std.NotFound {},
     }
     let out = std.bytes.Bytes.with_capacity(16 * samples.len())
@@ -45,7 +40,15 @@ priv fn run(piece: str, recording: str, passes: str)
     std.sys.Stdio.write_out(out)?
 }
 
-priv fn hash(chunks: [core.recorded.Chunk], passes: u64, mut samples: Vec<u64>) -> u64 {
+priv fn hash(bytes: [u8], passes: u64, mut samples: Vec<u64>) -> u64 fails { std.NotFound } {
+    let from = std.bytes.Reader.new(bytes)
+    let chunks: Vec<core.recorded.Chunk> = []
+    while !from.is_empty() {
+        chunks.push(core.recorded.Chunk.read(mut from).get()?)
+        // What the Rust answered, which the sum stands for here.
+        from.u64_le().get()?
+    }
+    samples.reserve(passes * chunks.len())
     let sum: u64 = 0
     for _ in 0..passes {
         for chunk in chunks {

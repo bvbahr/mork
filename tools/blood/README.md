@@ -29,11 +29,13 @@ github:anomalyco/blood`.
 1. The module keeps the Rust's path and name, and its tests stand beside it in `<module>_tests.blood`.
 2. `core/examples/oracle_<piece>.rs` writes what the Rust answers. Over chunks, `recorded::write` does the writing and
    `core.recorded.hold_to("<piece>")` the comparing: see `oracle_hash.rs` and `world/codec_tests.blood`. Keep the
-   recording of the first few chunks in `blood/core/fixtures` (four, and the map's 24 squares), and hold the piece to a few thousand with
-   `blood:oracle`, which fails where the target compared none of them.
+   recording of the first few chunks in `blood/core/fixtures`, and hold the piece to a few thousand with
+   `blood:oracle`, which fails where the target compared none of them. What is recorded of the world's map and its
+   ground needs content with a world in it: name its folder in `MORK_ORACLE_CONTENT`. Only numbers are written of it.
 3. To time it, give the example a `time CHUNKS PASSES`, and `blood/bench/main.blood` a function and a line in `run`.
    Say what result would show the claim wrong before you run it. `blood:bench` prints the path of a folder that holds
-   all the run needs: to judge, copy it to a quiet host and start its `run` there.
+   all the run needs: to judge, copy it to a quiet host and start its `run` there. Where a bound is for each thing
+   that was timed and not for their middle, `tools/blood/each` tells them one by one from the folder's `samples`.
 
 Break the code once for each group of tests and see it fail. A comparison with the Rust is only as good as what was
 recorded: the made-up chunks first had no depth of exactly zero, and a fault there went unseen.

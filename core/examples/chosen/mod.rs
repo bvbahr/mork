@@ -561,13 +561,14 @@ const A_SQUARE: usize = 8;
 
 /// Hands `each` as many chunks as `count` says, each with its square, whether the square is another than the last one's
 /// and whether its map is. Always the same for the same content.
-pub fn chunks(count: usize, mut each: impl FnMut(&Built, bool, bool, Chunk)) -> Result<Tally, Box<dyn Error>> {
+pub fn chunks(count: usize, mut each: impl FnMut(&Rc<Built>, bool, bool, Chunk)) -> Result<Tally, Box<dyn Error>> {
     let (mut turns, mut draw, mut tally) = (Turns::new()?, Draw::new(), Tally::default());
     let (mut had, mut last) = (BTreeSet::new(), None);
     // Few chunks are of more squares, so that they too have most of what there is.
     let a_square = (count / 12).clamp(1, A_SQUARE);
     while tally.chunks < count {
         let (built, chosen_for) = turns.next();
+        let built = Rc::new(built);
         let candidates = built.candidates();
         let (mut new_square, mut taken, mut sought) = (true, 0, [1; KINDS]);
         if let Some(kind) = chosen_for {
