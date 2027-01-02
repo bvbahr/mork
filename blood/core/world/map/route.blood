@@ -1,0 +1,319 @@
+/// How one link gets its road: the cheapest way by stages inside the link's corridor, the curve over it, and heights for
+/// the best kind that holds its limits.
+namespace core.world.map
+
+/// How often a road's height is held against the land in a stage.
+const TESTS: i64 = 8
+/// The tests of the longest road.
+const HELD: u64 = (STATIONS - 1) * TESTS.to_u64() + 1
+/// A lane and move no way has come to.
+priv const FAR: i64 = std.i64.MAX / 4
+
+/// The land under a road at a test, over the width of the widest tread.
+@derive(Copy, Eq, Show)
+pub struct Under { pub low: i64, pub high: i64 }
+
+/// What one link's road is worked out in, used again for the next.
+pub struct Routing {
+    /// The land on the lanes at each station.
+    land: Vec<[i64; 33]>,
+    /// By station, lane and last move: the move before it on the cheapest way there.
+    priv from: Vec<[[i64; 5]; 33]>,
+    /// The land at each test of the road, and none where it is on one of its places' level ground, which it need not be
+    /// held to.
+    under: Vec<Option<Under>>,
+}
+
+pub fn Routing.new() -> Routing {
+    Routing {
+        land: Vec.filled(STATIONS, [0; 33]),
+        from: Vec.filled(STATIONS, [[0; 5]; 33]),
+        under: Vec.with_capacity(HELD),
+    }
+}
+
+/// A link's straight line, from its first place to its second.
+@derive(Copy, Eq, Show)
+pub struct Line {
+    pub start: [i64; 2],
+    pub axis: [i64; 2],
+    /// In 256ths.
+    pub long: i64,
+    pub stages: u64,
+}
+
+pub fn Line.between(from: [i64; 2], to: [i64; 2]) -> Line {
+    let long = core.world.map.noise.isqrt(length_squared(from, to) * Q * Q)
+    let stages = std.num.max((long / Q + STAGE / 2) / STAGE, 4).to_u64()
+    Line { start: from, axis: [to[0] - from[0], to[1] - from[1]], long, stages }
+}
+
+/// The spot `along` and `across` it, in 256ths.
+pub fn Line.spot(l: Line, along: i64, across: i64) -> [i64; 2] {
+    [
+        l.start[0] + (l.axis[0] * along - l.axis[1] * across).div_floor(l.long),
+        l.start[1] + (l.axis[1] * along + l.axis[0] * across).div_floor(l.long),
+    ]
+}
+
+/// The spot of a lane at a station.
+priv fn Line.station(l: Line, i: u64, lane: i64) -> [i64; 2] {
+    let off = lane * LANE * Q
+    let (on, whole) = (i.to_i64(), l.stages.to_i64())
+    [
+        l.start[0] + (l.axis[0] * on).div_floor(whole) - (l.axis[1] * off).div_floor(l.long),
+        l.start[1] + (l.axis[1] * on).div_floor(whole) + (l.axis[0] * off).div_floor(l.long),
+    ]
+}
+
+/// The index of a lane in a row, and of a move among the five.
+@inline
+fn row(lane: i64) -> u64 { (lane + SIDE_LANES).to_u64() }
+
+@inline
+priv fn by_move(m: i64) -> u64 { (m + 2).to_u64() }
+
+/// The offsets of the cheapest way over `line`'s land, round the arch of `bend`, leaving its lane `first` lanes a stage
+/// aside. Every road pays `lean` for arriving at its far place other than `last` lanes a stage aside, by the lane and
+/// squared: `last` is the straight line, or the bend that a main road shares there. None where the guards on a way's
+/// slant and bend leave none.
+fn Routing.way(
+    mut r: Routing,
+    line: Line,
+    costs: WayCosts,
+    bend: Bend,
+    first: i64,
+    last: i64,
+) -> Option<[i64; 60]> {
+    let long = line.long / line.stages.to_i64()
+    let height = bend.height(costs, line.stages, long, line.long / Q)
+    let course = Course.new(arch(line.stages, height, bend.apex, bend.side), line.stages, long)
+    // A way without bends has no arch to keep to, and so no price for leaving one.
+    let price = if costs.bend_reach == 0 { 0 } else { costs.bend * bend.keep / 100 }
+    // What a way has come by is its lane and its last move beside the arch's, so that its bend is known.
+    let cost: [[i64; 5]; 33] = [[FAR; 5]; 33]
+    cost[row(0)][by_move(first)] = 0
+    for i in 0..line.stages {
+        let next: [[i64; 5]; 33] = [[FAR; 5]; 33]
+        let most = most_lanes(i, line.stages)
+        for lane in -most..=most {
+            let here = r.land[i][row(lane)]
+            for m in -2i64..=2 {
+                let so_far = cost[row(lane)][by_move(m)]
+                if so_far == FAR { continue }
+                for to in m - 1..=m + 1 {
+                    let .Some(step) = course.step(i, lane, m, to) else { continue }
+                    let rise = r.land[i + 1][row(step.next)] - here
+                    let off = std.num.min((step.next - course.shift[i + 1]).abs(), 2)
+                    let sum = so_far
+                        + STAGE
+                        + costs.across * step.slant * step.slant / (LANE_UNITS * LANE_UNITS)
+                        + costs.turn * step.bend * step.bend / (LANE_UNITS * LANE_UNITS)
+                        + costs.steep * rise * rise / (100 * Q * Q)
+                        + price * off
+                    if sum >= next[row(step.next)][by_move(to)] { continue }
+                    next[row(step.next)][by_move(to)] = sum
+                    r.from[i + 1][row(step.next)][by_move(to)] = m
+                }
+            }
+        }
+        cost = next
+    }
+    let (least, m) = (FAR / 2, 0i64)
+    for arrived in -2i64..=2 {
+        let sum = cost[row(0)][by_move(arrived)] + costs.lean * (arrived - last) * (arrived - last)
+        if sum >= least { continue }
+        least = sum
+        m = arrived
+    }
+    if least == FAR / 2 { return .None }
+    let side: [i64; 60] = [0; 60]
+    let (i, at) = (line.stages, 0i64)
+    while i > 0 {
+        side[i] = course.offset(i, at)
+        let before = r.from[i][row(at)][by_move(m)]
+        at -= m + course.shift[i] - course.shift[i - 1]
+        m = before
+        i -= 1
+    }
+    .Some(side)
+}
+
+/// Sets the road's heights: the middle of the lowest line over the land and the highest under it that climb no more than
+/// `percent`, level until it has left each place's ground, which reaches `radius` from it at `ends`' height. Where it is
+/// `lowered` from a cut in 256ths, it lies no more than three quarters of that over the lower line where the climb from
+/// its ends lets it, and so as deep as it may. False where the places' heights lie too far apart for its length.
+fn Routing.profile(
+    r: Routing,
+    mut road: LinkRoad,
+    percent: i64,
+    ends: [i64; 2],
+    radius: [i64; 2],
+    lowered: Option<i64>,
+) -> bool {
+    let stages = road.stages.to_i64()
+    // A stage is only about `STAGE` long, so its rise is by its own length.
+    let rise = STAGE * Q * percent / 100 * road.chord / (stages * STAGE * Q)
+    // A point of the curve at `t` stages feels the heights up to `t + 3/2`.
+    let first = (2 * radius[0] * Q * stages + 3 * road.chord).div_floor(2 * road.chord)
+    let last = (2 * radius[1] * Q * stages + 3 * road.chord).div_floor(2 * road.chord)
+    if (ends[0] - ends[1]).abs() > rise * std.num.max(stages - first - last, 0) { return false }
+    // The lowest line of heights over the land that climbs no more than the road may, and the highest under it.
+    let (up, down): ([i64; 60], [i64; 60]) = ([0; 60], [0; 60])
+    for i in 0..=road.stages {
+        let land = r.land[i][row((road.side[i] + LANE_UNITS / 2).div_floor(LANE_UNITS))]
+        up[i] = land
+        down[i] = land
+        if i == 0 { continue }
+        up[i] = std.num.max(land, up[i - 1] - rise)
+        down[i] = std.num.min(land, down[i - 1] + rise)
+    }
+    for back in 1..=road.stages {
+        let i = road.stages - back
+        up[i] = std.num.max(up[i], up[i + 1] - rise)
+        down[i] = std.num.min(down[i], down[i + 1] + rise)
+    }
+    for i in 0..=road.stages {
+        let from = std.num.max(i.to_i64() - first, 0) * rise
+        let to = std.num.max(stages - last - i.to_i64(), 0) * rise
+        let middle = up[i] + down[i] >> 1
+        if lowered is .Some(cut) { middle = std.num.min(middle, down[i] + cut * 3 / 4) }
+        let least = std.num.max(ends[0] - from, ends[1] - to)
+        let most = std.num.min(ends[0] + from, ends[1] + to)
+        road.height[i] = std.num.clamp(middle, least, most)
+    }
+    true
+}
+
+/// Whether the road is cut into the land and raised over it by no more than `cut` 256ths at any of its tests.
+priv fn Routing.within_cut(r: Routing, road: LinkRoad, cut: i64) -> bool {
+    for j in 0..r.under.len() {
+        let .Some(under) = r.under[j] else { continue }
+        let height = road.height_at(test_at(j))
+        if under.high - height > cut || height - under.low > cut { return false }
+    }
+    true
+}
+
+/// The `t` of a test.
+@inline
+fn test_at(j: u64) -> i64 { j.to_i64() * 4096 / TESTS }
+
+/// Reads the land on every lane of every station of `line` into `routing.land`.
+priv fn Survey.read_lanes(mut s: Survey, r: Rules, line: Line, mut routing: Routing) {
+    for i in 0..=line.stages {
+        let most = most_lanes(i, line.stages)
+        for lane in -most..=most {
+            let at = line.station(i, lane)
+            routing.land[i][row(lane)] = r.map.land(mut s.noise, r.seed, at[0], at[1])
+        }
+    }
+}
+
+/// The arch of the link between the places of `ends`' squares, whose chord `line` runs from the first of `heights` to
+/// the second. Where content asks for arches, the land is read at the points that cut the chord in eight, each the voxel
+/// at or below its point, and the arch yields to the steepest piece.
+priv fn Survey.bend(mut s: Survey, r: Rules, line: Line, heights: [i64; 2], ends: [[i64; 2]; 2]) -> Bend {
+    if r.map.way.bend_reach == 0 { return Bend.NONE }
+    let (last, most) = (heights[0], 0i64)
+    for k in 1i64..=8 {
+        let height = heights[1]
+        if k < 8 {
+            let (x, z) = (line.start[0] + (line.axis[0] * k).div_floor(8), line.start[1] + (line.axis[1] * k).div_floor(8))
+            height = r.map.land(mut s.noise, r.seed, x, z)
+        }
+        most = std.num.max(most, (height - last).abs())
+        last = height
+    }
+    Bend.drawn(r.seed, ends, kept_at(most * 1000 / (line.long / 8)))
+}
+
+/// Reads the land under the middle and both edges of the widest tread at every test off `radius` into `under`.
+priv fn Survey.read_under(
+    mut s: Survey,
+    r: Rules,
+    line: Line,
+    road: LinkRoad,
+    radius: [i64; 2],
+    mut under: Vec<Option<Under>>,
+) {
+    let half: i64 = 0
+    for kind in r.map.roads { half = std.num.max(half, kind.half_width * Q) }
+    under.clear()
+    for j in 0..=line.stages * TESTS.to_u64() {
+        let t = test_at(j)
+        let on = t * line.long / road.whole()
+        if on < radius[0] * Q || line.long - on < radius[1] * Q {
+            under.push(.None)
+            continue
+        }
+        let (off, _) = road.offset(t)
+        let here = Under { low: std.i64.MAX, high: std.i64.MIN }
+        for aside in [-half, 0, half] {
+            let at = line.spot(on, off + aside)
+            let land = r.map.land(mut s.noise, r.seed, at[0], at[1])
+            here.low = std.num.min(here.low, land)
+            here.high = std.num.max(here.high, land)
+        }
+        under.push(.Some(here))
+    }
+}
+
+/// The road of the link between the places of `ends`' squares, the lower first, or none where neither place asks for one
+/// or no kind holds its limits.
+pub fn Survey.lay(
+    mut s: Survey,
+    r: Rules,
+    mut routing: Routing,
+    mut tunnels: Tunnels,
+    ends: [[i64; 2]; 2],
+) -> Option<LinkRoad> {
+    let main = s.is_main(r, ends[0], ends[1])
+    let (a, b) = (s.place(r, ends[0]), s.place(r, ends[1]))
+    let wanted: Option<u64> = if main {
+        if r.places.centre is .Some(centre) { centre.joined_by } else { .None }
+    } else {
+        // The better of what the two ask for.
+        match (r.places.asks(a.kind), r.places.asks(b.kind)) {
+            (.Some(one), .Some(two)) => .Some(std.num.min(one, two)),
+            (.Some(one), .None) => .Some(one),
+            (.None, two) => two,
+        }
+    }
+    let .Some(best) = wanted else { return .None }
+    let line = Line.between(a.at, b.at)
+    // At the far end a main road is met from the other side, which turns the sign once and the way once more.
+    let first = if main { s.lean(r, ends[0], ends[1]) } else { 0 }
+    let last = if main { s.lean(r, ends[1], ends[0]) } else { 0 }
+
+    s.read_lanes(r, line, mut routing)
+    let heights: [i64; 2] = [a.height, b.height]
+    let bend = s.bend(r, line, heights, ends)
+    let .Some(side) = routing.way(line, r.map.way, bend, first, last) else { return .None }
+    let start: [i64; 2] = [(a.at[0] - s.square[0] * SQUARE) * Q, (a.at[1] - s.square[1] * SQUARE) * Q]
+    let road = LinkRoad.new(ends, start, line.axis, line.stages)
+    road.main = main
+    road.side = side
+    road.set_reach()
+
+    let radius: [i64; 2] = [r.places.level_radius(a.kind), r.places.level_radius(b.kind)]
+    s.read_under(r, line, road, radius, mut routing.under)
+
+    // From the kind asked for down to the first that holds its limits. Each goes through a hill before it becomes a
+    // lesser road.
+    tunnels.start()
+    for kind in best..r.map.roads.len() {
+        let wish = r.map.roads[kind]
+        road.kind = kind
+        road.bored = 0
+        if routing.profile(mut road, wish.rise, heights, radius, .None) && routing.within_cut(road, wish.cut * Q) {
+            return .Some(road)
+        }
+        // Lower, so that it lies in the ground wherever that is deeper than a cut may be.
+        if wish.tunnel != 0 && routing.profile(mut road, wish.rise, heights, radius, .Some(wish.cut * Q)) {
+            let sought = Sought { line, under: routing.under, places: [a, b], radius }
+            if tunnels.bore(mut s, r, sought, mut road) { return .Some(road) }
+        }
+    }
+    .None
+}

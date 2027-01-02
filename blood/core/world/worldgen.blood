@@ -1,0 +1,14 @@
+/// How the world is made from its seed: the numbers it is drawn with, and what content says of the ground.
+namespace core.world.worldgen
+
+/// A number drawn for the seed, the salt and a place. Worldgen has to be bit-exact on every platform
+/// (D-276Z5EFVMZJ73CIW), so the mixing is written out here and rests on no library's.
+pub fn mix(seed: u64, salt: u64, x: i32, y: i32, z: i32) -> u64 {
+    let h = seed ^ salt.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+    for v in [x, y, z] {
+        h = (h ^ v.to_u32().to_u64()).wrapping_mul(0xbf58_476d_1ce4_e5b9)
+        h ^= h >> 31
+    }
+    h = h.wrapping_mul(0x94d0_49bb_1331_11eb)
+    h ^ h >> 29
+}

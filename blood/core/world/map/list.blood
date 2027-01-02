@@ -1,0 +1,190 @@
+/// A square's list, all that shapes its ground, and the builder that works it out.
+///
+/// A chunk at the border asks how the land goes on one node past it, and that is for the square it lies in to say,
+/// whether or not anyone has built that one. The places round the two squares that can reach it are the same. A road may
+/// pass the border too far off to touch this square and still shape what lies over there, so the list has those roads
+/// too, as the square over there lays them: on its own ground they do nothing. Few squares have any.
+namespace core.world.map
+
+/// The links whose roads may shape one square: where places lie as their squares allow, no square has more near it.
+priv const MAX_NEAR_LINKS: u64 = 12
+/// Those, and as many of each square at its sides.
+priv const MAX_LIST_ROADS: u64 = 5 * MAX_NEAR_LINKS
+/// The places round a square, and its own among them.
+priv const LIST_PLACES: u64 = 9
+priv const OWN: u64 = 4
+
+/// All that shapes the ground of one square and of the nodes next to it. The lone buildings that stand in it come here.
+pub struct List {
+    pub square: [i64; 2] = [0; 2],
+    /// Those of the squares from one before its own to one after, x fastest; none on a map without places.
+    pub places: Vec<ListPlace>,
+    /// The least kind first, and among equals by their places' squares: an order that is the world's, so that two squares
+    /// break a tie between equal banks alike.
+    pub roads: Vec<LinkRoad>,
+}
+
+pub fn List.new() -> List {
+    List { places: Vec.with_capacity(LIST_PLACES), roads: Vec.with_capacity(MAX_LIST_ROADS) }
+}
+
+/// A road near a column.
+@derive(Copy, Eq, Show)
+pub struct OnRoad {
+    /// By its index in `Map.roads`, of which the first is the best.
+    pub kind: u64,
+    /// The column from its middle, and its height there, in 256ths.
+    pub away: i64,
+    pub height: i64,
+    pub main: bool,
+}
+
+/// Where a road stands in a list.
+@derive(Copy, Eq, Ord)
+priv struct Rank { worst: u64, x0: i64, z0: i64, x1: i64, z1: i64 }
+
+priv fn LinkRoad.rank(r: LinkRoad) -> Rank {
+    let (a, b) = (r.ends[0], r.ends[1])
+    Rank { worst: MAX_ROADS - r.kind, x0: a[0], z0: a[1], x1: b[0], z1: b[1] }
+}
+
+/// The column at `x`, `z`, in voxels of the world, from the list's square's corner in 256ths.
+@inline
+fn List.spot(l: List, x: i64, z: i64) -> [i64; 2] {
+    [(x - l.square[0] * SQUARE) * Q, (z - l.square[1] * SQUARE) * Q]
+}
+
+/// The column at `x`, `z`, in voxels of the world, in the list's square, on its border or up to a node past one of its
+/// sides: as the list of the square it lies in has it.
+pub fn List.foot<S: core.world.map.noise.Source>(l: List, map: Map, mut source: S, seed: u64, x: i64, z: i64) -> Foot {
+    let spot = l.spot(x, z)
+    let shaping = Shaping {}
+    for place in l.places { shaping.place(place, spot) }
+    for road in l.roads {
+        if !road.reach.holds(spot) { continue }
+        if road.near(spot) is .Some(near) { shaping.road(map, road, near) }
+    }
+    shaping.foot(map, mut source, seed, [x, z])
+}
+
+/// The road whose tread covers the column at `x`, `z`, no farther off than `foot` is asked: the better kind where several
+/// do, and of one kind the nearer.
+pub fn List.tread(l: List, map: Map, x: i64, z: i64) -> Option<OnRoad> {
+    let spot = l.spot(x, z)
+    let best: Option<OnRoad> = .None
+    for road in l.roads {
+        if !road.reach.holds(spot) { continue }
+        let .Some(near) = road.near(spot) else { continue }
+        if near.away > map.roads[road.kind].half_width * Q { continue }
+        if best is .Some(b) && (b.kind, b.away) <= (road.kind, near.away) { continue }
+        best = .Some(OnRoad { kind: road.kind, away: near.away, height: near.height, main: road.main })
+    }
+    best
+}
+
+/// The square's own place, on a map that has places.
+pub fn List.own_place(l: List) -> Option<ListPlace> { if l.places.len() > OWN { .Some(l.places[OWN]) } else { .None } }
+
+/// The four squares at a square's sides, as steps along x and z.
+priv const SIDES: [[i64; 2]; 4] = [[-1, 0], [1, 0], [0, -1], [0, 1]]
+
+/// The ground one node past that side of a square, in 256ths from its corner.
+priv fn strip(side: [i64; 2]) -> Rect {
+    let ground = Rect { low: [0; 2], high: [SQUARE * Q; 2] }
+    for axis in 0u64..2 {
+        if side[axis] < 0 {
+            ground.low[axis] = -NODE * Q
+            ground.high[axis] = 0
+        } else if side[axis] > 0 {
+            ground.low[axis] = SQUARE * Q
+            ground.high[axis] = (SQUARE + NODE) * Q
+        }
+    }
+    ground
+}
+
+/// A link that does not touch the square itself, and the side past which its road may shape the nodes next to it.
+@derive(Copy)
+priv struct PastLink { ends: [[i64; 2]; 2], side: u64 }
+
+/// Works out lists. It holds what one takes, so whoever owns it makes any number with no allocation.
+pub struct Builder {
+    priv survey: Survey,
+    priv routing: Routing,
+    priv tunnels: Tunnels,
+    priv near: Vec<[[i64; 2]; 2]>,
+    priv past: Vec<PastLink>,
+}
+
+pub fn Builder.new() -> Builder {
+    Builder {
+        survey: Survey.new(),
+        routing: Routing.new(),
+        tunnels: Tunnels.new(),
+        near: Vec.with_capacity(MAX_NEAR_LINKS),
+        past: Vec.with_capacity(MAX_LIST_ROADS - MAX_NEAR_LINKS),
+    }
+}
+
+/// Fills `list` with what shapes the ground of `square`.
+pub fn Builder.build(mut b: Builder, map: Map, seed: u64, square: [i64; 2], mut list: List) {
+    list.square = square
+    list.places.clear()
+    list.roads.clear()
+    let .Some(rules) = Rules.of(map, seed) else { return }
+    b.survey.start(square)
+    b.survey.near_links(rules, mut b.near)
+    for ends in b.near {
+        if b.survey.lay(rules, mut b.routing, mut b.tunnels, ends) is .Some(road) { list.roads.push(road) }
+    }
+    for z in -1i64..=1 {
+        for x in -1i64..=1 {
+            let place = b.survey.place(rules, beside(square, [x, z]))
+            list.places.push(ListPlace.of(place, rules.places, square))
+        }
+    }
+    b.find_past(rules)
+    for i in 0..SIDES.len {
+        let started = false
+        for link in b.past {
+            if link.side != i { continue }
+            if !started {
+                // What laying a road asks is bounded for the roads of the square whose tables these are. Its positions
+                // are still counted from the list's own.
+                b.survey.start(beside(square, SIDES[i]))
+                b.survey.square = square
+                started = true
+            }
+            if b.survey.lay(rules, mut b.routing, mut b.tunnels, link.ends) is .Some(road) { list.roads.push(road) }
+        }
+    }
+    list.roads.sort_unstable_by(|a, b| a.rank().cmp(b.rank()))
+}
+
+/// Finds the links of the squares beside the survey's own that come near the nodes past its border and not near itself.
+///
+/// Every one of them begins within reach of this square too, and all those have been asked for the list: a link is under
+/// 3,900 voxels long with its ends' ground, and a place three squares off lies over 4,400 from here.
+priv fn Builder.find_past(mut b: Builder, r: Rules) {
+    b.past.clear()
+    let square = b.survey.square
+    for z in -REACH..=REACH {
+        for x in -REACH..=REACH {
+            let from = beside(square, [x, z])
+            let links = b.survey.links(r, from)
+            for i in 0..PARTNERS.len {
+                let to = beside(from, PARTNERS[i])
+                if links >> i.to_u16() & 1 == 0 || !is_lower(from, to) { continue }
+                let (start, end) = (b.survey.spot(r, from), b.survey.spot(r, to))
+                if touches(start, end, square) { continue }
+                let ground = octagon(start, end, [square[0] * SQUARE, square[1] * SQUARE])
+                for side in 0..SIDES.len {
+                    let past = strip(SIDES[side])
+                    if !meets(ground, past.low, past.high) { continue }
+                    b.past.push(PastLink { ends: [from, to], side })
+                    break
+                }
+            }
+        }
+    }
+}

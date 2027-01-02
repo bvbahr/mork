@@ -1,0 +1,233 @@
+/// What one square of the map asks for, and where the answers are kept while it is worked out. Every answer follows from
+/// the seed, the content and the squares alone, so the tables change no result.
+namespace core.world.map
+
+/// Squares from `low` to `high`, both among them.
+@derive(Copy, Eq, Show)
+pub struct Rect { pub low: [i64; 2], pub high: [i64; 2] }
+
+/// The squares from one of `a` and `b` to the other, `reach` wider on every side.
+pub fn Rect.spanning(a: [i64; 2], b: [i64; 2], reach: i64) -> Rect {
+    Rect {
+        low: [std.num.min(a[0], b[0]) - reach, std.num.min(a[1], b[1]) - reach],
+        high: [std.num.max(a[0], b[0]) + reach, std.num.max(a[1], b[1]) + reach],
+    }
+}
+
+pub fn Rect.holds(r: Rect, square: [i64; 2]) -> bool {
+    r.low[0] <= square[0] && square[0] <= r.high[0] && r.low[1] <= square[1] && square[1] <= r.high[1]
+}
+
+/// The region a square lies in.
+fn region_of(square: [i64; 2]) -> [i64; 2] { [square[0].div_floor(REGION), square[1].div_floor(REGION)] }
+
+/// The squares along a side of the box that holds every square one square's map asks a place of, and how far before the
+/// first square of its own region that box begins.
+priv const SPAN: i64 = 27
+priv const BEFORE: i64 = 11
+/// The most regions whose centre is asked, and the most main roads sought.
+priv const REGIONS: u64 = 43
+priv const WINDOWS: u64 = 22
+
+/// What is known of a square's place.
+@derive(Copy)
+priv struct Known {
+    drawn: Option<Place> = .None,
+    /// How far off the next place is at the least.
+    room: i64 = 0,
+    /// As the map has it, once its neighbours and its region have had their say.
+    settled: Option<Place> = .None,
+    /// Its links, a bit for each of `PARTNERS`.
+    links: Option<u16> = .None,
+    /// Those of them that a main road found so far runs over from this end.
+    main: u16 = 0,
+}
+
+/// The tables of one square's map. Whoever works out maps owns one and hands it to each.
+pub struct Survey {
+    pub square: [i64; 2],
+    /// The first square of the box.
+    priv corner: [i64; 2],
+    /// The box's squares, x fastest.
+    priv places: Vec<Known>,
+    /// The regions whose centre has been chosen, and its square.
+    priv centres: Vec<([i64; 2], [i64; 2])>,
+    /// The main roads that have been sought, by the region each leaves, and whether to the south of it or the east.
+    priv windows: Vec<([i64; 2], bool)>,
+    pub noise: core.world.map.noise.Cells,
+}
+
+pub fn Survey.new() -> Survey {
+    Survey {
+        square: [0; 2],
+        corner: [0; 2],
+        places: Vec.filled((SPAN * SPAN).to_u64(), Known {}),
+        centres: Vec.with_capacity(REGIONS),
+        windows: Vec.with_capacity(WINDOWS),
+        noise: core.world.map.noise.Cells.new(),
+    }
+}
+
+/// Forgets every answer, and turns to the map of `square`.
+pub fn Survey.start(mut s: Survey, square: [i64; 2]) {
+    let zone = region_of(square)
+    s.square = square
+    s.corner = [zone[0] * REGION - BEFORE, zone[1] * REGION - BEFORE]
+    for known in mut s.places { known = Known {} }
+    s.centres.clear()
+    s.windows.clear()
+}
+
+/// Whether the square is one that the map of the survey's own may ask.
+fn Survey.in_box(s: Survey, square: [i64; 2]) -> bool {
+    Rect { low: s.corner, high: beside(s.corner, [SPAN - 1, SPAN - 1]) }.holds(square)
+}
+
+/// Where the square's place is kept.
+priv fn Survey.cell(s: Survey, square: [i64; 2]) -> u64 requires s.in_box(square) {
+    ((square[1] - s.corner[1]) * SPAN + square[0] - s.corner[0]).to_u64()
+}
+
+/// The place of a square as it is drawn, with nothing settled.
+pub fn Survey.drawn(mut s: Survey, r: Rules, square: [i64; 2]) -> Place {
+    let cell = s.cell(square)
+    if s.places[cell].drawn is .Some(place) { return place }
+    let place = r.drawn(mut s.noise, square)
+    let room = r.room(mut s.noise, place.at)
+    s.places[cell].drawn = .Some(place)
+    s.places[cell].room = room
+    place
+}
+
+/// Where the place of a square lies.
+pub fn Survey.spot(mut s: Survey, r: Rules, square: [i64; 2]) -> [i64; 2] { s.drawn(r, square).at }
+
+/// How far off the place of a square the next one is at the least, in voxels.
+pub fn Survey.spacing(mut s: Survey, r: Rules, square: [i64; 2]) -> i64 {
+    s.drawn(r, square)
+    s.places[s.cell(square)].room
+}
+
+/// The square of `zone` that has its centre: the one in the most settled country, then one where something was drawn,
+/// then the first along x and then z. It is chosen among all but the region's first row and column, so that no two
+/// centres are too near each other.
+pub fn Survey.centre(mut s: Survey, r: Rules, zone: [i64; 2]) -> [i64; 2] {
+    for chosen in s.centres {
+        if chosen.0 == zone { return chosen.1 }
+    }
+    let centre = zone
+    let best = (std.i64.MAX, true)
+    for x in 1..REGION {
+        for z in 1..REGION {
+            let square: [i64; 2] = [zone[0] * REGION + x, zone[1] * REGION + z]
+            let place = s.drawn(r, square)
+            let here = (-place.settled, place.kind is .None)
+            if here >= best { continue }
+            best = here
+            centre = square
+        }
+    }
+    s.centres.push((zone, centre))
+    centre
+}
+
+/// Where a place stands among its neighbours when two are too near: a centre over all, then content's rank, then a
+/// drawn number, then the square.
+@derive(Copy, Eq, Ord)
+priv struct Claim { centred: u32, rank: u32, tie: u64, x: i64, z: i64 }
+
+/// The kind a square holds before its neighbours have their say, and its claim to it.
+priv fn Survey.claim(mut s: Survey, r: Rules, square: [i64; 2]) -> Option<(u64, Claim)> {
+    let kind = s.drawn(r, square).kind
+    let centred: u32 = 0
+    if r.places.centre is .Some(centre) && s.centre(r, region_of(square)) == square {
+        kind = .Some(centre.kind)
+        centred = 1
+    }
+    let .Some(k) = kind else { return .None }
+    let tie = core.world.map.noise.draw(r.seed, core.world.map.noise.TIE, square)
+    .Some((k, Claim { centred, rank: r.places.kinds[k].rank, tie, x: square[0], z: square[1] }))
+}
+
+/// Whether the places of two squares lie nearer than the greater of their two spacings.
+priv fn Survey.too_near(mut s: Survey, r: Rules, a: [i64; 2], b: [i64; 2]) -> bool {
+    let room = std.num.max(s.spacing(r, a), s.spacing(r, b))
+    length_squared(s.spot(r, a), s.spot(r, b)) < room * room
+}
+
+/// The kind `square` holds once its region and its neighbours have had their say. Of two places too near each other the
+/// lesser is a crossroads, whatever becomes of the other, so no such pair is left.
+priv fn Survey.kind(mut s: Survey, r: Rules, square: [i64; 2]) -> Option<u64> {
+    let .Some((kind, own)) = s.claim(r, square) else { return .None }
+    if own.centred == 1 { return .Some(kind) }
+    for z in -1i64..=1 {
+        for x in -1i64..=1 {
+            let other = beside(square, [x, z])
+            // The distance first: only a near neighbour's region has to choose its centre.
+            if other == square || !s.too_near(r, square, other) { continue }
+            if s.claim(r, other) is .Some((_, theirs)) && theirs > own { return .None }
+        }
+    }
+    .Some(kind)
+}
+
+/// The place of a square as the map has it.
+pub fn Survey.place(mut s: Survey, r: Rules, square: [i64; 2]) -> Place {
+    let cell = s.cell(square)
+    if s.places[cell].settled is .Some(place) { return place }
+    let place = Place { kind: s.kind(r, square), ..s.drawn(r, square) }
+    s.places[cell].settled = .Some(place)
+    place
+}
+
+/// The squares whose places are joined to this one's, a bit for each of `PARTNERS`.
+pub fn Survey.links(mut s: Survey, r: Rules, square: [i64; 2]) -> u16 {
+    let cell = s.cell(square)
+    if s.places[cell].links is .Some(links) { return links }
+    let spots: [[i64; 2]; 25] = [[0; 2]; 25]
+    for z in 0..AROUND {
+        for x in 0..AROUND {
+            let there = beside(square, [x - REACH, z - REACH])
+            spots[(z * AROUND + x).to_u64()] = s.spot(r, there)
+        }
+    }
+    let links = partners_of(square, spots)
+    s.places[cell].links = .Some(links)
+    links
+}
+
+/// The links whose road may shape the survey's own square, each once, its lower square first.
+pub fn Survey.near_links(mut s: Survey, r: Rules, mut near: Vec<[[i64; 2]; 2]>) {
+    near.clear()
+    for z in -REACH..=REACH {
+        for x in -REACH..=REACH {
+            let from = beside(s.square, [x, z])
+            let links = s.links(r, from)
+            for i in 0..PARTNERS.len {
+                let to = beside(from, PARTNERS[i])
+                if links >> i.to_u16() & 1 == 0 || !is_lower(from, to) { continue }
+                if touches(s.spot(r, from), s.spot(r, to), s.square) { near.push([from, to]) }
+            }
+        }
+    }
+}
+
+/// Whether the square comes before the other along x, and where neither does, along z.
+fn is_lower(a: [i64; 2], b: [i64; 2]) -> bool { (a[0], a[1]) < (b[0], b[1]) }
+
+/// Notes that the main road from `zone`, to the south of it or the east, is sought, and says whether it was before.
+fn Survey.seeks(mut s: Survey, zone: [i64; 2], south: bool) -> bool {
+    for sought in s.windows {
+        if sought == (zone, south) { return true }
+    }
+    s.windows.push((zone, south))
+    false
+}
+
+/// Notes that a main road runs over the link from `a` to `b`.
+fn Survey.mark_main(mut s: Survey, a: [i64; 2], b: [i64; 2]) { s.places[s.cell(a)].main |= partner_bit(a, b) }
+
+/// Whether a main road found so far runs over the link.
+fn Survey.is_marked(s: Survey, a: [i64; 2], b: [i64; 2]) -> bool {
+    s.places[s.cell(a)].main & partner_bit(a, b) != 0 || s.places[s.cell(b)].main & partner_bit(b, a) != 0
+}

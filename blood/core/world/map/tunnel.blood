@@ -1,0 +1,523 @@
+/// Where a road goes through a hill. A tunnel is a stretch of its road, with the same line and heights, so it is found by
+/// deciding which of the road's tests are bored.
+///
+/// What a tunnel keeps off, other links' corridors and places' reserves, follows from the places alone: no road's way or
+/// height is in it, so every square finds the same without its neighbours' roads.
+namespace core.world.map
+
+/// The rock over the crown from a mouth's middle on, and beside the bore, in voxels.
+const COVER: i64 = 8
+/// The land a test needs over the road to be bored: the crown, the cover and 2 m for bumps and push.
+priv const MOUTH: i64 = BORE_CROWN + COVER + 4
+/// The shortest tunnel, in voxels: 7 m behind each mouth, and a whole cell of the room between them.
+pub const LEAST: i64 = 36
+/// The most tunnel one link may try, in voxels, over all kinds and both tries of each bore.
+priv const TRIED: i64 = 600
+/// How far from a mouth, along the road, a cut may be half as deep again, in voxels.
+priv const APPROACH: i64 = 128
+/// What a tunnel has to itself from its road's middle, in voxels: the widest half tread, the room beside it, the cover,
+/// and two cells that the lattice carries a neighbour's shape over.
+priv const FOOTPRINT: i64 = MAX_HALF_WIDTH + BORE_SIDE + COVER + 8
+/// How far off its corridor another road's banks may reach.
+priv const BANKS: i64 = 128
+/// What a test keeps beyond that: more than lies between it and the next, with the rounding.
+priv const BETWEEN: i64 = 6
+/// How far a tunnel's test keeps off another link's corridor.
+priv const CLEAR: i64 = BANKS + FOOTPRINT + BETWEEN
+/// How far past its tread's edge the cover asks for the whole layer of rock, and how far it asks at all.
+priv const LAYER_REACH: i64 = BORE_SIDE + 12
+priv const STRIP_REACH: i64 = BORE_SIDE + COVER + 6
+
+/// The squares round a link whose places' reserves its tunnels keep off, and round which links they do. No place and no
+/// link of a square farther off comes near: two squares' places lie at least `SQUARE + 2 MARGIN` apart along an axis when
+/// a square lies between them.
+priv const PLACES_ROUND: i64 = 1
+priv const LINKS_ROUND: i64 = 2
+/// The most such places, of 5 by 4 squares, and the most links between 7 by 6: the links make a plane graph without
+/// triangles, which has at most twice as many as its places, less four.
+priv const MAX_BORE_PLACES: u64 = 5 * 4
+priv const MAX_BORE_LINKS: u64 = 2 * 7 * 6 - 4
+
+/// Another link near a tunnel, by its straight line from its first place, in 256ths from the square's corner.
+priv struct NearLink {
+    line: Line,
+    /// The length of one of its stages.
+    stage: i64,
+    /// How long the corridor's edge is over a stage, where it opens by two lanes.
+    slant: i64,
+    by_long: core.world.map.noise.Divisor,
+}
+
+/// How much a corridor opens over a stage, from both ends.
+priv const OPEN: i64 = 2 * LANE * Q
+
+priv fn NearLink.of(line: Line) -> NearLink {
+    let stage = line.long / line.stages.to_i64()
+    let slant = core.world.map.noise.isqrt(stage * stage + OPEN * OPEN)
+    NearLink { line, stage, slant, by_long: core.world.map.noise.Divisor.new(line.long) }
+}
+
+/// Whether `point`, in 256ths of the world, lies at least `CLEAR` off everything the link's road may have for its middle.
+/// A link with an end more than three squares from the point's is not asked.
+priv fn NearLink.is_clear(l: NearLink, point: [i64; 2]) -> bool {
+    let (start, axis) = (l.line.start, l.line.axis)
+    for i in 0u64..2 {
+        let square = point[i].div_floor(SQUARE * Q)
+        if (start[i].div_floor(SQUARE) - square).abs() > 3 { return true }
+        if ((start[i] + axis[i]).div_floor(SQUARE) - square).abs() > 3 { return true }
+    }
+    let (x, z) = (point[0] - start[0] * Q, point[1] - start[1] * Q)
+    let along = l.by_long.floor_of((x * axis[0] + z * axis[1]) * Q)
+    let limit = CLEAR * Q
+    if along <= -limit || along >= l.line.long + limit { return true }
+    let across = l.by_long.floor_of((z * axis[0] - x * axis[1]) * Q).abs()
+    if across >= SIDE_LANES * LANE * Q + limit { return true }
+    across * l.stage - std.num.min(along, l.line.long - along) * OPEN >= limit * l.slant
+}
+
+/// How far a place keeps to itself under the ground, in voxels from its middle.
+priv fn reserve(level_radius: i64) -> i64 { std.num.min(level_radius + 128, MARGIN) }
+
+/// What one link's tunnels are sought in, used again for the next. What it holds of the land and the places round the
+/// link is asked once, whatever the kind of road.
+pub struct Tunnels {
+    priv links: Vec<NearLink>,
+    /// The places of the squares in `around`, x fastest.
+    priv places: Vec<ListPlace>,
+    priv around: Rect,
+    priv loaded: bool,
+    /// The lowest land over the walls of the widest bore at each test, where it has been asked.
+    priv walls: Vec<Option<i64>>,
+    /// Whether a tunnel is alone at each test, where it has been asked.
+    priv alone: Vec<Option<bool>>,
+    /// The road's own length from its first place to each test, in 256ths; none until it is measured.
+    priv lengths: Vec<i64>,
+    /// The tunnel this link has tried so far, in 256ths of a voxel.
+    priv tried: i64,
+}
+
+pub fn Tunnels.new() -> Tunnels {
+    Tunnels {
+        links: Vec.with_capacity(MAX_BORE_LINKS),
+        places: Vec.with_capacity(MAX_BORE_PLACES),
+        around: Rect.spanning([0; 2], [0; 2], 0),
+        loaded: false,
+        walls: Vec.filled(HELD, .None),
+        alone: Vec.filled(HELD, .None),
+        lengths: Vec.with_capacity(HELD),
+        tried: 0,
+    }
+}
+
+/// The link a tunnel is sought for.
+struct Sought {
+    line: Line,
+    /// The land under the road at each test.
+    under: view Vec<Option<Under>>,
+    /// Its two places and how far their level ground reaches.
+    places: [Place; 2],
+    radius: [i64; 2],
+}
+
+/// Tests that lie deep enough for a bore, one after the other, and the first and last of them that have to be in one; all
+/// `t` of the road.
+@derive(Copy)
+priv struct Run { low: i64, high: i64, must: Option<[i64; 2]> = .None }
+
+/// Asks for the run's last test to be in a bore.
+priv fn Run.ask(mut r: Run) {
+    let first = if r.must is .Some(must) { must[0] } else { r.high }
+    r.must = .Some([first, r.high])
+}
+
+/// Forgets the last link.
+fn Tunnels.start(mut t: Tunnels) {
+    t.loaded = false
+    t.lengths.clear()
+    t.tried = 0
+    for wall in mut t.walls { wall = .None }
+    for alone in mut t.alone { alone = .None }
+}
+
+/// Takes the places and the links that the tunnels of the link between `ends` keep off.
+priv fn Tunnels.load(mut t: Tunnels, mut s: Survey, r: Rules, ends: [[i64; 2]; 2]) {
+    if t.loaded { return }
+    t.loaded = true
+    t.around = Rect.spanning(ends[0], ends[1], PLACES_ROUND)
+    t.places.clear()
+    for z in t.around.low[1]..=t.around.high[1] {
+        for x in t.around.low[0]..=t.around.high[0] {
+            t.places.push(ListPlace.of(s.place(r, [x, z]), r.places, s.square))
+        }
+    }
+    t.links.clear()
+    let origins = Rect.spanning(ends[0], ends[1], LINKS_ROUND)
+    for z in origins.low[1]..=origins.high[1] {
+        for x in origins.low[0]..=origins.high[0] {
+            let from: [i64; 2] = [x, z]
+            let links = s.links(r, from)
+            for i in 0..PARTNERS.len {
+                let to = beside(from, PARTNERS[i])
+                if links >> i.to_u16() & 1 == 0 || !is_lower(from, to) || !origins.holds(to) { continue }
+                if [from, to] != ends { t.links.push(NearLink.of(Line.between(s.spot(r, from), s.spot(r, to)))) }
+            }
+        }
+    }
+}
+
+/// Measures the road's own line to each test: over each eighth of a stage it is no more than the mean of its speeds at
+/// both ends, since its slope is linear between.
+priv fn Tunnels.measure(mut t: Tunnels, road: LinkRoad) {
+    if t.lengths.len() > 0 { return }
+    let long = road.chord / road.stages.to_i64() + 1
+    let (length, before) = (0i64, 0i64)
+    for j in 0..=road.stages * TESTS.to_u64() {
+        let (_, slant) = road.offset(test_at(j))
+        let speed = core.world.map.noise.isqrt(long * long + slant * slant) + 1
+        if j > 0 { length += (before + speed + 2 * TESTS - 1) / (2 * TESTS) }
+        before = speed
+        t.lengths.push(length)
+    }
+}
+
+/// The road's own length from `from` to `to`, both `t` of tests.
+@inline
+priv fn Tunnels.long(t: Tunnels, from: i64, to: i64) -> i64 {
+    t.lengths[(to * TESTS / 4096).to_u64()] - t.lengths[(from * TESTS / 4096).to_u64()]
+}
+
+/// Whether a tunnel's middle may be at `point`, in 256ths from the corner of `square`: no other link's corridor with its
+/// banks and no place's reserve within its footprint.
+priv fn Tunnels.is_free(t: Tunnels, square: [i64; 2], point: [i64; 2]) -> bool {
+    for place in t.places {
+        if place.kind is .None { continue }
+        let limit = (reserve(place.level_radius) + FOOTPRINT + BETWEEN) * Q
+        if length_squared(place.at, point) < limit * limit { return false }
+    }
+    let world: [i64; 2] = [square[0] * SQUARE * Q + point[0], square[1] * SQUARE * Q + point[1]]
+    for link in t.links {
+        if !link.is_clear(world) { return false }
+    }
+    true
+}
+
+/// Finds the tunnels of `road` for the heights and the kind it has, and writes them into it. False, with none in it, where
+/// it would need one that may not be.
+fn Tunnels.bore(mut t: Tunnels, mut s: Survey, r: Rules, sought: Sought, mut road: LinkRoad) -> bool {
+    t.load(mut s, r, road.ends)
+    t.measure(road)
+    if t.find(mut s, r, sought, mut road) && t.cuts_hold(r, sought, road) { return true }
+    road.bored = 0
+    road.bores = [[0; 2]; 2]
+    false
+}
+
+/// Gives every run of deep tests that needs one its bore.
+priv fn Tunnels.find(mut t: Tunnels, mut s: Survey, r: Rules, sought: Sought, mut road: LinkRoad) -> bool {
+    let cut = r.map.roads[road.kind].cut * Q
+    let run: Option<Run> = .None
+    // The `t` of the first test whose cut asks the next deep one for a bore.
+    let asked: Option<i64> = .None
+    for j in 0..sought.under.len() {
+        let .Some(under) = sought.under[j] else { continue }
+        let at = test_at(j)
+        let height = road.height_at(at)
+        if height - under.low > cut { return false }
+        let needs = under.high - height > cut
+        if t.is_deep(mut s, r, sought, road, j, under.low, height) {
+            if asked is .Some(from) && t.long(from, at) > APPROACH * Q { return false }
+            let open = if run is .Some(before) { before } else { Run { low: at, high: at } }
+            open.high = at
+            if needs || asked is .Some(_) { open.ask() }
+            asked = .None
+            run = .Some(open)
+            continue
+        }
+        // Only before a mouth may the cut be half as deep again: the ground on one side has to be deep enough for one,
+        // which the check of the mouths sees to.
+        if needs && under.high - height > cut * 3 / 2 { return false }
+        if run is .Some(before) {
+            let open = before
+            // The run just before serves a deep cut from its end.
+            if needs { open.ask() }
+            run = .None
+            if !t.close(mut s, r, mut road, open) { return false }
+        } else if needs && asked is .None && !t.near_a_mouth(road, at) {
+            asked = .Some(at)
+        }
+    }
+    if run is .Some(open) { t.close(mut s, r, mut road, open) } else { true }
+}
+
+/// Whether the land over the road's test `j`, at `height`, is enough for a bore, and a bore may be there.
+priv fn Tunnels.is_deep(
+    mut t: Tunnels,
+    mut s: Survey,
+    r: Rules,
+    sought: Sought,
+    road: LinkRoad,
+    j: u64,
+    low: i64,
+    height: i64,
+) -> bool {
+    let line = sought.line
+    let on = test_at(j) * line.long / road.whole()
+    let wall = (r.map.roads[road.kind].half_width + BORE_SIDE) * Q
+    let over = low
+    for i in 0u64..2 {
+        let from = if i == 0 { on } else { line.long - on }
+        // A mouth keeps off its places' reserves, and at a crossroads off its middle by 16 m.
+        let off_end = if sought.places[i].kind is .None { 32 } else { reserve(sought.radius[i]) }
+        if from < off_end * Q { return false }
+        // The lowest that a place's own bank may leave along the link from it, less the wall.
+        let band = std.num.max(from - sought.radius[i] * Q - wall, 0)
+        over = std.num.min(over, sought.places[i].height + band / 4 + band * band / (256 * Q))
+    }
+    if over - height < MOUTH * Q { return false }
+    let alone = if t.alone[j] is .Some(known) { known } else { t.is_free(s.square, road.point(test_at(j))) }
+    t.alone[j] = .Some(alone)
+    if !alone { return false }
+    let walls = if t.walls[j] is .Some(known) { known } else { s.over_walls(r, line, on, road.offset(test_at(j)).0) }
+    t.walls[j] = .Some(walls)
+    walls - height >= MOUTH * Q
+}
+
+/// The lower land over the two walls of the widest bore, `on` along the line and `off` across it.
+priv fn Survey.over_walls(mut s: Survey, r: Rules, line: Line, on: i64, off: i64) -> i64 {
+    let widest: i64 = 0
+    for kind in r.map.roads { widest = std.num.max(widest, (kind.half_width + BORE_SIDE) * Q) }
+    let (a, b) = (line.spot(on, off - widest), line.spot(on, off + widest))
+    std.num.min(r.map.land(mut s.noise, r.seed, a[0], a[1]), r.map.land(mut s.noise, r.seed, b[0], b[1]))
+}
+
+/// Whether a road that has its bores is cut deeper than its kind may be only within 64 m of a mouth, by the road's own
+/// length, and has a bore at all.
+priv fn Tunnels.cuts_hold(t: Tunnels, r: Rules, sought: Sought, road: LinkRoad) -> bool {
+    let cut = r.map.roads[road.kind].cut * Q
+    for j in 0..sought.under.len() {
+        let .Some(under) = sought.under[j] else { continue }
+        let at = test_at(j)
+        if road.within(at) >= 0 || under.high - road.height_at(at) <= cut { continue }
+        if !t.near_a_mouth(road, at) { return false }
+    }
+    road.bored > 0
+}
+
+/// Whether a mouth of `road` lies within `APPROACH` of the test at `at`, along the road.
+priv fn Tunnels.near_a_mouth(t: Tunnels, road: LinkRoad, at: i64) -> bool {
+    for i in 0..road.bored {
+        for mouth in road.bores[i] {
+            if t.long(at, mouth).abs() <= APPROACH * Q { return true }
+        }
+    }
+    false
+}
+
+/// Gives a run that has to be bored its bore. False where it may have none.
+///
+/// It first reaches as far to both sides as the run and the road's kind allow, since a mouth is best where the cut before
+/// it is shallow, and then as little as it may, growing by at most two tests more, one at a time, if the shortest lacks a
+/// whole cell of room.
+priv fn Tunnels.close(mut t: Tunnels, mut s: Survey, r: Rules, mut road: LinkRoad, run: Run) -> bool {
+    let .Some(must) = run.must else { return true }
+    let most = r.map.roads[road.kind].tunnel * Q
+    if road.bored == road.bores.len || t.long(must[0], must[1]) > most { return false }
+    let wide = t.grown(run, must, std.num.min(most, TRIED * Q - t.tried))
+    if t.may_try(wide, most) && has_room(r, road, wide) && t.holds(mut s, r, mut road, wide) { return true }
+
+    let step = test_at(1)
+    let (from, to) = (must[0], must[1])
+    while t.long(from, to) < LEAST * Q && (from > run.low || to < run.high) {
+        if from > run.low { from -= step }
+        if to < run.high && t.long(from, to) < LEAST * Q { to += step }
+    }
+    for more in 0u64..=2 {
+        let bore: [i64; 2] = [from, to]
+        if !t.may_try(bore, most) { return false }
+        if has_room(r, road, bore) { return bore != wide && t.holds(mut s, r, mut road, bore) }
+        let (left, right) = (from > run.low, to < run.high)
+        if more == 2 || !left && !right { return false }
+        if left && (more == 0 || !right) { from -= step } else { to += step }
+    }
+    false
+}
+
+/// `must`, grown a test at a time to both sides as far as the run and `most` allow.
+priv fn Tunnels.grown(t: Tunnels, run: Run, must: [i64; 2], most: i64) -> [i64; 2] {
+    let step = test_at(1)
+    let (from, to) = (must[0], must[1])
+    loop {
+        let left = from > run.low && t.long(from - step, to) <= most
+        if left { from -= step }
+        let right = to < run.high && t.long(from, to + step) <= most
+        if right { to += step }
+        if !left && !right { return [from, to] }
+    }
+}
+
+/// Whether a bore is neither too short nor too long, and the link may still try as much.
+priv fn Tunnels.may_try(t: Tunnels, bore: [i64; 2], most: i64) -> bool {
+    let length = t.long(bore[0], bore[1])
+    length >= LEAST * Q && length <= most && t.tried + length <= TRIED * Q
+}
+
+/// Tries `bore` as the road's next, and leaves it there if the ground as it will be covers it.
+priv fn Tunnels.holds(mut t: Tunnels, mut s: Survey, r: Rules, mut road: LinkRoad, bore: [i64; 2]) -> bool {
+    t.tried += t.long(bore[0], bore[1])
+    road.bores[road.bored] = bore
+    road.bored += 1
+    if t.covers(mut s, r, road, bore) { return true }
+    road.bored -= 1
+    false
+}
+
+/// The nodes along a side of the window in which a cell of room is sought, and how many of them lie before the node at or
+/// under the bore's middle. A bore that has no room in the cell of its middle is so short that every node of its room
+/// lies under 16 voxels from there.
+priv const ROOM_NODES: i64 = 8
+priv const ROOM_BACK: i64 = 3
+
+/// Whether `bore` holds a whole cell of the lattice's: four corners in the room, 14 voxels or more behind either mouth,
+/// that share at least `NODE` voxels of air between their highest floor and lowest crown.
+priv fn has_room(r: Rules, road: LinkRoad, bore: [i64; 2]) -> bool {
+    let reach = (r.map.roads[road.kind].half_width + BORE_SIDE) * Q
+    let middle = road.point((bore[0] + bore[1]) / 2)
+    let (x, z) = (middle[0].div_floor(NODE * Q), middle[1].div_floor(NODE * Q))
+    if has_room_at(road, bore, reach, [x, z]) { return true }
+    for i in x - ROOM_BACK..x - ROOM_BACK + ROOM_NODES - 1 {
+        for j in z - ROOM_BACK..z - ROOM_BACK + ROOM_NODES - 1 {
+            if has_room_at(road, bore, reach, [i, j]) { return true }
+        }
+    }
+    false
+}
+
+/// The same of one cell, by its first node.
+priv fn has_room_at(road: LinkRoad, bore: [i64; 2], reach: i64, node: [i64; 2]) -> bool {
+    let (floor, crown) = (std.i64.MIN, std.i64.MAX)
+    for corner in 0i64..4 {
+        let spot: [i64; 2] = [(node[0] + (corner & 1)) * NODE * Q, (node[1] + (corner >> 1)) * NODE * Q]
+        let .Some(near) = road.near(spot) else { return false }
+        if near.away > reach || road.inside(bore, near.stage) < 14 * Q { return false }
+        floor = std.num.max(floor, (near.height + NODE * Q - 1).div_floor(NODE * Q))
+        crown = std.num.min(crown, (near.height + BORE_CROWN * Q).div_floor(NODE * Q))
+    }
+    floor + 1 <= crown
+}
+
+/// One end of a bore as `covers` goes over it: along the road's axis's longer part, and across that.
+@derive(Copy)
+priv struct Mouth { at: [i64; 2], slope: [i64; 2] }
+
+/// `p` along the axis's longer part, the way the road goes, and across it.
+@inline
+priv fn turned(p: [i64; 2], main: u64, sign: i64) -> [i64; 2] { [p[main] * sign, p[1 - main]] }
+
+priv fn LinkRoad.mouth(road: LinkRoad, t: i64, main: u64, sign: i64) -> Mouth {
+    let (_, slant) = road.offset(t)
+    let long = road.chord / road.stages.to_i64()
+    let way: [i64; 2] = [road.axis[0] * long - road.axis[1] * slant, road.axis[1] * long + road.axis[0] * slant]
+    Mouth { at: turned(road.point(t), main, sign), slope: turned(way, main, sign) }
+}
+
+/// Whether the ground as it will be covers the bore that `road` has from `bore`'s first `t` to its second, at every node
+/// of the strip over it.
+///
+/// No node comes twice and nothing is remembered: the road leaves its axis by at most 27.7 degrees, so every column of
+/// nodes across the axis's longer part meets it once, and from there the distance only grows both ways.
+priv fn Tunnels.covers(t: Tunnels, mut s: Survey, r: Rules, road: LinkRoad, bore: [i64; 2]) -> bool {
+    let wide = (r.map.roads[road.kind].half_width + STRIP_REACH) * Q
+    let main: u64 = if road.axis[0].abs() < road.axis[1].abs() { 1 } else { 0 }
+    let sign: i64 = if road.axis[main] < 0 { -1 } else { 1 }
+    let (low, high) = (road.mouth(bore[0], main, sign), road.mouth(bore[1], main, sign))
+    let reach = wide + Q / 2
+    let node = NODE * Q
+    let at = bore[0]
+    let (here, next) = (low.at, turned(road.point(std.num.min(at + test_at(1), bore[1])), main, sign))
+    for i in -(reach - low.at[0]).div_floor(node)..=(high.at[0] + reach).div_floor(node) {
+        let u = i * node
+        // Where the column meets the road, drawn on straight past the mouths.
+        let cross: i64 = 0
+        if u <= low.at[0] {
+            cross = low.at[1] + (u - low.at[0]) * low.slope[1] / low.slope[0]
+        } else if u >= high.at[0] {
+            cross = high.at[1] + (u - high.at[0]) * high.slope[1] / high.slope[0]
+        } else {
+            while next[0] < u {
+                at += test_at(1)
+                here = next
+                next = turned(road.point(at + test_at(1)), main, sign)
+            }
+            cross = here[1] + (u - here[0]) * (next[1] - here[1]) / std.num.max(next[0] - here[0], 1)
+        }
+        // What of the column lies between the mouths' own normals. No road turns so far from its axis that the column
+        // leaves the strip farther out than this.
+        let between: [i64; 2] = [cross - reach * 7 / 2, cross + reach * 7 / 2]
+        between = low.behind(u, 1, between)
+        between = high.behind(u, -1, between)
+        if between[0] > between[1] { continue }
+        let start = std.num.clamp(cross, between[0], between[1]).div_floor(node)
+        for way in [-1i64, 1] {
+            let k = if way < 0 { start } else { start + 1 }
+            while between[0] <= k * node && k * node <= between[1] {
+                let along_z = k * NODE
+                let to: [i64; 2] = if main == 0 { [i * NODE * sign, along_z] } else { [along_z, i * NODE * sign] }
+                let .Some(near) = road.near([to[0] * Q, to[1] * Q]) else { break }
+                if near.away > wide { break }
+                if road.inside(bore, near.stage) >= 0 && !t.covers_at(mut s, r, road, bore, to, near) { return false }
+                k += way
+            }
+        }
+    }
+    true
+}
+
+/// What of `between` on the column at `u` lies behind the mouth, whose bore goes on along the road where `side` is 1 and
+/// back where it is -1.
+priv fn Mouth.behind(m: Mouth, u: i64, side: i64, between: [i64; 2]) -> [i64; 2] {
+    // A voxel along, so that no node at a mouth is left out by a rounding: which nodes are behind it, the road says.
+    let slack = Q * core.world.map.noise.isqrt(length_squared(m.slope, [0, 0]))
+    let room = side * (u - m.at[0]) * m.slope[0] + slack
+    let across = side * m.slope[1]
+    if across > 0 { return [std.num.max(between[0], m.at[1] - room.div_floor(across)), between[1]] }
+    if across < 0 { return [between[0], std.num.min(between[1], m.at[1] + room.div_floor(-across))] }
+    if room < 0 { [between[0], between[0] - 1] } else { between }
+}
+
+/// Whether the ground holds at the node `at`, in voxels from the square's corner, beside the bore. From a voxel behind
+/// the mouths on: at every node over it and within 4 m and one facet, 10 m over the road, and high enough for a whole
+/// layer of rock cells round the room. In that first voxel, where the floor is already the bore's: not under the road, as
+/// far out as the room goes.
+priv fn Tunnels.covers_at(
+    t: Tunnels,
+    mut s: Survey,
+    r: Rules,
+    road: LinkRoad,
+    bore: [i64; 2],
+    at: [i64; 2],
+    near: Near,
+) -> bool {
+    let kind = r.map.roads[road.kind]
+    let behind = road.inside(bore, near.stage) >= Q
+    if !behind && near.away > (kind.half_width + BORE_SIDE) * Q { return true }
+    let ground = t.ground(mut s, r, road, at, near)
+    if !behind { return ground >= near.height }
+    if ground < near.height + (BORE_CROWN + COVER) * Q { return false }
+    if near.away > (kind.half_width + LAYER_REACH) * Q { return true }
+    // Two nodes away from a node of the room the ground is still over it.
+    ground > (near.height + BORE_CROWN * Q + 13 * kind.rise * Q / 100).div_floor(NODE * Q) * NODE * Q + 2 * NODE * Q
+}
+
+/// The ground at a node as the cover reads it: what `road` and the nine places round the node's own square make of it. No
+/// other road reaches it.
+priv fn Tunnels.ground(t: Tunnels, mut s: Survey, r: Rules, road: LinkRoad, at: [i64; 2], near: Near) -> i64 {
+    let world: [i64; 2] = [s.square[0] * SQUARE + at[0], s.square[1] * SQUARE + at[1]]
+    let (x, z) = (world[0].div_floor(SQUARE) - t.around.low[0], world[1].div_floor(SQUARE) - t.around.low[1])
+    let wide = t.around.high[0] - t.around.low[0] + 1
+    let shaping = Shaping {}
+    for j in z - 1..=z + 1 {
+        for i in x - 1..=x + 1 { shaping.place(t.places[(j * wide + i).to_u64()], [at[0] * Q, at[1] * Q]) }
+    }
+    shaping.road(r.map, road, near)
+    shaping.foot(r.map, mut s.noise, r.seed, world).ground
+}

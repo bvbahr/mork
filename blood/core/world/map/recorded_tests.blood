@@ -1,0 +1,230 @@
+/// Holds the map of whole squares to what the Rust has of them (`core/examples/oracle_map.rs`).
+namespace core.world.map
+
+/// The squares in `blood/core/fixtures/map.chunks`.
+priv const KEPT: u64 = 24
+
+/// The numbers of a recording, one after the other.
+pub struct Numbers { priv from: std.bytes.Reader }
+
+pub fn Numbers.of(bytes: [u8]) -> Numbers { Numbers { from: std.bytes.Reader.new(bytes) } }
+
+pub fn Numbers.next(mut n: Numbers) -> i64 fails { std.NotFound } { n.from.i64_le().get()? }
+
+priv fn Numbers.index(mut n: Numbers) -> u64 fails { std.NotFound } { n.next()?.to_u64() }
+
+/// One that may be none, which is written as -1.
+priv fn Numbers.maybe(mut n: Numbers) -> Option<u64> fails { std.NotFound } {
+    let it = n.next()?
+    if it < 0 { .None } else { .Some(it.to_u64()) }
+}
+
+priv fn Numbers.layers(mut n: Numbers) -> Layers fails { std.NotFound } {
+    Layers { surface: n.next()?.to_u16(), subsoil: n.next()?.to_u16() }
+}
+
+priv fn Numbers.country(mut n: Numbers) -> Country fails { std.NotFound } {
+    let home: [i64; 2] = [n.next()?, n.next()?]
+    let base = n.next()?
+    let octaves: [i64; 4] = [n.next()?, n.next()?, n.next()?, n.next()?]
+    let (push, settled) = (n.next()?, n.next()?)
+    let odds: Vec<u32> = Vec.new()
+    for _ in 0..n.index()? { odds.push(n.next()?.to_u32()) }
+    Country { home, base, octaves, push, settled, odds, layers: n.layers()?, place_layers: n.layers()? }
+}
+
+/// The map that the recording begins with.
+pub fn Numbers.map(mut n: Numbers) -> Map fails { std.NotFound } {
+    let (blend, fray) = (n.next()?, n.next()?)
+    let countries: Vec<Country> = Vec.new()
+    for _ in 0..n.index()? { countries.push(n.country()?) }
+    let start = Start { country: n.index()?, calm: n.next()?, fade: n.next()? }
+    let kinds: Vec<PlaceKind> = Vec.new()
+    for _ in 0..n.index()? {
+        kinds.push(PlaceKind { level_radius: n.next()?, rank: n.next()?.to_u32(), asks: n.maybe()? })
+    }
+    let crossroads = Crossroads { level_radius: n.next()?, asks: n.maybe()? }
+    let spacing = Spacing { least: n.next()?, more: n.next()?, stretch: n.next()? }
+    let centre = Centre { kind: n.index()?, joined_by: n.maybe()? }
+    let roads: Vec<Road> = Vec.new()
+    for _ in 0..n.index()? {
+        roads.push(
+            Road {
+                half_width: n.next()?,
+                rise: n.next()?,
+                cut: n.next()?,
+                tunnel: n.next()?,
+                surface: n.next()?.to_u16(),
+            },
+        )
+    }
+    let way = WayCosts {
+        steep: n.next()?,
+        across: n.next()?,
+        turn: n.next()?,
+        lean: n.next()?,
+        wild: n.next()?,
+        climb: n.next()?,
+        bend_reach: n.next()?,
+        bend_length: n.next()?,
+        bend: n.next()?,
+    }
+    let places = Places { kinds, crossroads, spacing, centre: .Some(centre) }
+    Map { countries, blend, fray, start: .Some(start), places: .Some(places), roads, way }
+}
+
+/// A digest of numbers.
+struct Digest { told: u64 = core.world.hash.OFFSET_BASIS }
+
+fn Digest.take(mut d: Digest, n: i64) {
+    for i in 0u64..8 { d.told = core.world.hash.fnv1a_step(d.told, (n.to_u64() >> 8 * i & 0xff).to_u8()) }
+}
+
+fn Digest.take_all(mut d: Digest, numbers: [i64]) { for n in numbers { d.take(n) } }
+
+priv fn number(kind: Option<u64>) -> i64 { if kind is .Some(k) { k.to_i64() } else { -1 } }
+
+priv fn flag(it: bool) -> i64 { if it { 1 } else { 0 } }
+
+/// The square's columns that are asked, and where `rim` the nodes next to it past each of its sides.
+priv fn columns(square: [i64; 2], rim: bool) -> Vec<[i64; 2]> {
+    let (x, z) = (square[0] * SQUARE, square[1] * SQUARE)
+    let asked: Vec<[i64; 2]> = Vec.new()
+    for j in 0i64..=128 {
+        for i in 0i64..=128 { asked.push([x + std.num.min(16 * i + 2 * j % 16, SQUARE), z + 16 * j]) }
+    }
+    if !rim { return asked }
+    for i in 0..=SQUARE / 8 {
+        asked.push([x - 4, z + 8 * i])
+        asked.push([x + SQUARE + 4, z + 8 * i])
+        asked.push([x + 8 * i, z - 4])
+        asked.push([x + 8 * i, z + SQUARE + 4])
+    }
+    asked
+}
+
+priv fn land(m: Map, seed: u64, square: [i64; 2]) -> u64 {
+    let digest = Digest {}
+    let source = core.world.map.noise.Afresh {}
+    for i in 0i64..12 {
+        for j in 0i64..12 {
+            let (x, z) = (square[0] * SQUARE + 173 * i + j, square[1] * SQUARE + 173 * j + i)
+            let mix = m.country(mut source, seed, x, z)
+            digest.take_all(m.climate(mut source, seed, x, z))
+            let land = m.land(mut source, seed, x, z)
+            digest.take_all([mix.base, mix.push, mix.settled, mix.nearest.to_i64(), land])
+            digest.take_all(mix.octaves)
+        }
+    }
+    digest.told
+}
+
+priv fn links(r: Rules, mut survey: Survey, square: [i64; 2]) -> u64 {
+    let digest = Digest {}
+    survey.start(square)
+    for z in -1i64..=1 {
+        for x in -1i64..=1 {
+            let near = beside(square, [x, z])
+            let place = survey.place(r, near)
+            digest.take_all(place.at)
+            digest.take_all([place.height, place.settled, number(place.kind), survey.spacing(r, near)])
+            let links = survey.links(r, near)
+            for i in 0..PARTNERS.len {
+                if links >> i.to_u16() & 1 == 1 { digest.take_all(beside(near, PARTNERS[i])) }
+            }
+        }
+    }
+    digest.take_all(survey.centre(r, region_of(square)))
+    let near: Vec<[[i64; 2]; 2]> = Vec.new()
+    survey.near_links(r, mut near)
+    for ends in near {
+        digest.take_all(ends[0])
+        digest.take_all(ends[1])
+        digest.take(flag(survey.is_main(r, ends[0], ends[1])))
+    }
+    digest.told
+}
+
+/// The best road within its reach of each column, and where the road's middle lies from there.
+priv fn roads(list: List) -> u64 {
+    let digest = Digest {}
+    let asked = columns(list.square, false)
+    for n in 0..asked.len() {
+        let spot = list.spot(asked[n][0], asked[n][1])
+        let best: Option<(u64, i64)> = .None
+        let (height, main, middle) = (0i64, false, [0i64; 2])
+        for road in list.roads {
+            if !road.reach.holds(spot) { continue }
+            let .Some(near) = road.near(spot) else { continue }
+            if near.away > ROAD_REACH * Q { continue }
+            if best is .Some(b) && b <= (road.kind, near.away) { continue }
+            best = .Some((road.kind, near.away))
+            height = near.height
+            main = road.main
+            middle = road.point(near.stage)
+        }
+        let .Some((kind, away)) = best else { continue }
+        digest.take_all([n.to_i64(), kind.to_i64(), away, height, flag(main)])
+        digest.take_all([middle[0] - spot[0], middle[1] - spot[1]])
+    }
+    digest.told
+}
+
+priv fn ground(m: Map, seed: u64, list: List) -> u64 {
+    let digest = Digest {}
+    let source = core.world.map.noise.Afresh {}
+    for at in columns(list.square, true) {
+        let foot = list.foot(m, mut source, seed, at[0], at[1])
+        digest.take_all([foot.ground, flag(foot.bored > 0)])
+        if foot.bored == 0 { continue }
+        for down in 0i64..64 { digest.take(foot.depth(foot.ground.div_floor(Q) - 2 * down)) }
+    }
+    digest.told
+}
+
+priv fn layers(m: Map, seed: u64, list: List) -> u64 {
+    let digest = Digest {}
+    let source = core.world.map.noise.Afresh {}
+    for at in columns(list.square, false) {
+        let layers = list.layers(m, mut source, seed, at[0], at[1])
+        digest.take_all([layers.surface.to_i64(), layers.subsoil.to_i64()])
+    }
+    for at in columns(list.square, true) {
+        if list.tread(m, at[0], at[1]) is .Some(road) {
+            digest.take_all([road.kind.to_i64(), road.away, road.height, flag(road.main)])
+        } else {
+            digest.take(-1)
+        }
+    }
+    digest.told
+}
+
+test "a square's land, links, roads, ground and layers are the Rust's" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_squares()? }
+}
+
+priv fn hold_squares()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let (bytes, recorded) = core.recorded.recording("map", KEPT)?
+    let from = Numbers.of(bytes.view_of())
+    // The rock and the subsoil's depth, which no square's map asks for.
+    for _ in 0u64..2 { from.next()? }
+    let m = from.map()?
+    let (survey, builder, list) = (Survey.new(), Builder.new(), List.new())
+    for n in 0..recorded {
+        let seed = from.next()?.to_u64()
+        let square: [i64; 2] = [from.next()?, from.next()?]
+        let rules = Rules.of(m, seed).get()?
+        builder.build(m, seed, square, mut list)
+        let at = "square $n, (${square[0]}, ${square[1]}) of seed $seed"
+        std.test.assert_eq("land of $at", land(m, seed, square), from.next()?.to_u64())
+        std.test.assert_eq("links of $at", links(rules, mut survey, square), from.next()?.to_u64())
+        std.test.assert_eq("roads of $at", roads(list), from.next()?.to_u64())
+        std.test.assert_eq("ground of $at", ground(m, seed, list), from.next()?.to_u64())
+        std.test.assert_eq("layers of $at", layers(m, seed, list), from.next()?.to_u64())
+    }
+    assert from.from.is_empty()
+    core.recorded.tell_held("map", recorded)?
+}

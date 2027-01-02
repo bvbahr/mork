@@ -1,0 +1,94 @@
+/// What the ground of a column is made of: the layers its nearest country names, for its places where it is one's and for
+/// the open land elsewhere. Where the next country of other ground is hardly farther, either may have the column, in
+/// patches.
+namespace core.world.map
+
+/// How far past a place's level ground its own layers go, in voxels, and how much farther or less far by the edge's lobes:
+/// 2 to 10 m. Every building of a place stands on its level ground.
+priv const PLACE_PAST: i64 = 12
+priv const PLACE_LOBES: i64 = 8
+
+@inline
+priv fn Country.layers_of(c: Country, in_place: bool) -> Layers { if in_place { c.place_layers } else { c.layers } }
+
+/// What the ground of the column at `x`, `z` of this square, or of one a voxel past it, is made of, however steep it is
+/// there. The one place that chooses it, for whoever makes a chunk, a coarse one, or a voxel of either.
+pub fn List.layers<S: core.world.map.noise.Source>(
+    l: List,
+    map: Map,
+    mut source: S,
+    seed: u64,
+    x: i64,
+    z: i64,
+) -> Layers {
+    map.layers_at(mut source, seed, x, z, l.in_place(seed, x, z))
+}
+
+/// Whether a column has the layers of the square's place. No other square's place is asked: the layers of each end inside
+/// its square. Where roads only cross, the ground is the country's.
+priv fn List.in_place(l: List, seed: u64, x: i64, z: i64) -> bool {
+    let .Some(place) = l.own_place() else { return false }
+    if place.kind is .None { return false }
+    let spot = l.spot(x, z)
+    let away = length_squared(spot, place.at)
+    let (least, most) = (edge_within(place, -PLACE_LOBES), edge_within(place, PLACE_LOBES))
+    if away <= least * least { return true }
+    if away > most * most { return false }
+    let out = core.world.map.noise.ragged(seed, core.world.map.noise.PLACE_EDGE, x, z)
+    let edge = (place.level_radius + PLACE_PAST) * Q + PLACE_LOBES * Q * out / core.world.map.noise.MIDDLE
+    away <= edge * edge
+}
+
+/// How far a place's layers go from its middle, in 256ths, where its edge is `lobe` voxels out. A place keeps `MARGIN`
+/// from its square's edge, so within less than that its ground is off the square's outermost column, which the square
+/// beside is asked for too, for the owner of a sliver.
+priv fn edge_within(place: ListPlace, lobe: i64) -> i64 {
+    std.num.min(place.level_radius + PLACE_PAST + lobe, MARGIN - 1) * Q
+}
+
+/// The layers of a column of a place, or of the open land: those of its nearest country, or, where the nearest of other
+/// ground is less than `fray` farther, those of the one that `lean` leaves nearer. So a border goes in and out, with
+/// patches of each ground in the other, and one of alike ground stays none.
+priv fn Map.layers_at<S: core.world.map.noise.Source>(
+    m: Map,
+    mut source: S,
+    seed: u64,
+    x: i64,
+    z: i64,
+    in_place: bool,
+) -> Layers {
+    let (away, nearest) = m.homes_away(mut source, seed, x, z)
+    let layers = m.countries[nearest].layers_of(in_place)
+    let .Some(other) = m.nearest_of_other(away, layers, in_place) else { return layers }
+    let farther = away[other] - away[nearest]
+    if farther >= m.fray * Q || farther + m.lean(seed, x, z, nearest, other, in_place) >= 0 { return layers }
+    m.countries[other].layers_of(in_place)
+}
+
+/// The nearest country whose layers are not these, by how far away each is.
+priv fn Map.nearest_of_other(m: Map, away: [i64; 8], layers: Layers, in_place: bool) -> Option<u64> {
+    let nearest: Option<u64> = .None
+    for i in 0..m.countries.len() {
+        if m.countries[i].layers_of(in_place) == layers { continue }
+        if nearest is .Some(n) && away[n] <= away[i] { continue }
+        nearest = .Some(i)
+    }
+    nearest
+}
+
+/// How much farther `second` counts as at a column than it is, beside `first`: `fray` at most, and less than nothing where
+/// the column leans to it. The other way round it is the same but for its sign, whichever countries of the two grounds
+/// are asked for, so both sides of a border draw one line.
+priv fn Map.lean(m: Map, seed: u64, x: i64, z: i64, first: u64, second: u64, in_place: bool) -> i64 {
+    let out = core.world.map.noise.ragged(seed, core.world.map.noise.PATCHES, x, z)
+    let lean = m.fray * Q * out / core.world.map.noise.MIDDLE
+    if m.first_alike(first, in_place) < m.first_alike(second, in_place) { lean } else { -lean }
+}
+
+/// The first country with the layers of this one.
+priv fn Map.first_alike(m: Map, of: u64, in_place: bool) -> u64 {
+    for i in 0..of {
+        if m.countries[i].layers_of(in_place) == m.countries[of].layers_of(in_place) { return i }
+    }
+    of
+}

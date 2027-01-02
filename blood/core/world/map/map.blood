@@ -1,0 +1,243 @@
+/// The world's map, worked out from its seed: countries, places, the links between them and their roads, and the ground
+/// those make. Every value follows from the seed, the content and a position, in whole numbers, so that every peer has
+/// the same map whichever part it asks for first (D-276Z5EFVMZJ73CIW).
+///
+/// Along the ground lengths are voxels; heights and whatever `Q` marks are 256ths of one. A *square* is the ground one
+/// place lies in, by its number along x and along z, and a *spot* a place on the ground in voxels, x and z: both are an
+/// `[i64; 2]`.
+///
+/// The squares, their margin and the region are sized here and not in content: the bounds on links, and with them on
+/// what a square of the map costs, are proven for these.
+namespace core.world.map
+
+/// The parts of a voxel that positions within one are counted in.
+pub const Q: i64 = 256
+/// A place's square, in voxels: 1024 m.
+pub const SQUARE: i64 = 2048
+/// How far a place keeps from its square's edge: 160 m.
+pub const MARGIN: i64 = 320
+/// The most a place or a crossroads levels round its middle, so that its level ground stays in its square.
+pub const MAX_LEVEL_RADIUS: i64 = MARGIN
+/// Squares along a region's side; each region has one centre.
+pub const REGION: i64 = 4
+/// The farthest places two squares off can be kept apart: 1344 m, what lies between two such squares' places at the
+/// least. A spacing that could pass it would have to ask more than the eight squares around.
+pub const MAX_SPACING: i64 = SQUARE + 2 * MARGIN
+/// The longest link, 1882 m.
+pub const MAX_LINK: i64 = 3764
+
+/// A road's way is found in stages of 32 m along its link, each of which stands on one of these lanes, 8 m apart, the
+/// link's straight line in their middle. It moves at most two lanes from stage to stage.
+pub const STAGE: i64 = 64
+pub const LANE: i64 = 16
+pub const LANES: u64 = 33
+/// The lanes to one side of the middle.
+pub const SIDE_LANES: i64 = 16
+/// The stations of the longest link, one more than its stages. `60` stands for this as an array's length.
+pub const STATIONS: u64 = ((MAX_LINK + STAGE / 2) / STAGE).to_u64() + 1
+/// A road does nothing at a node this far from its middle or farther, in voxels: 63.5 m.
+pub const ROAD_REACH: i64 = 127
+/// How far the level part of a road reaches past its tread, in voxels: more than a cell's diagonal of nodes, so that no
+/// facet of the tread has a node off it.
+pub const TREAD_MARGIN: i64 = 6
+/// The nodes the ground is read at lie this far apart, in voxels.
+pub const NODE: i64 = core.movement.facets.CELL_VOXELS.to_i64()
+/// The widest half of a road's tread and the deepest cut, in voxels: the level part and the bank as far as the cut end
+/// within `ROAD_REACH`, which leaves the bank 16 m to steepen.
+pub const MAX_HALF_WIDTH: i64 = 7
+pub const MAX_CUT: i64 = 54
+
+/// A tunnel's room: 6 m high over its road, and 3.5 m past the tread on each side, in voxels. The lattice takes its
+/// shape cleanly at these, so content has no say in them.
+pub const BORE_CROWN: i64 = 12
+pub const BORE_SIDE: i64 = 7
+/// The steepest a road with a tunnel may climb, in percent: the highest at which the walls leave the floor as even as
+/// the tread outside. A facet's floor is its nodes' heights as long as every node of it, up to the level that the
+/// surface reaches, has the floor's value and not the wall's. Such a node lies up to 4√2 past the tread's edge and, over
+/// another node of its facet, up to 4 voxels and the road's climb between the two. So `WALL (7 - 4√2) = 5.37` has to hold
+/// 4 and that climb. The two nodes are at most 4√2 apart, and on the inside of the tightest bend (232) the road's way
+/// between them is 1.058 of that, 5.99. Rounding takes under 0.04 of the 1.37, so 22 % fits (1.36 with it) and 23 % does
+/// not (1.42).
+pub const MAX_TUNNEL_RISE: i64 = 22
+
+/// A road's offset from its link's straight line is counted in units of this many 256ths of a voxel, and so in this many
+/// to a lane.
+pub const OFFSET_UNIT: i64 = 16
+pub const LANE_UNITS: i64 = LANE * Q / OFFSET_UNIT
+/// The tightest radius a road bends at, in voxels: 116 m.
+pub const MIN_RADIUS: i64 = 232
+/// The most a road's offset grows over a voxel along its link, in 40ths: 27.7°.
+priv const MAX_SLANT: i64 = 21
+/// The longest stage of a link's road, in 256ths: a link is cut into the whole number of stages nearest its length over
+/// `STAGE`, which for one of ten stages or more is off by half a stage in ten at the most.
+pub const LONGEST_STAGE: i64 = STAGE * Q * 21 / 20
+
+/// How much a road's offset may change from one station to the next, in offset units, at a stage `long` 256ths long.
+pub fn most_slant(long: i64) -> i64 { long * MAX_SLANT / 40 / OFFSET_UNIT }
+
+/// How much that change may itself change from one stage to the next: the second difference of a radius of `MIN_RADIUS`.
+pub fn most_bend(long: i64) -> i64 { long * long / (MIN_RADIUS * Q) / OFFSET_UNIT }
+
+/// The most a cost of `way` may be. A whole way's sum at it fits the search's numbers, which a test reckons. Land lies
+/// within the world's heights, so a stage rises `R` = `MAX_Y - MIN_Y` voxels at most, in 256ths. A link's way has
+/// `STATIONS - 1` stages, each with a slant of `d1` and a bend of `d2` offset units of `LANE_UNITS` to the lane, at most
+/// those of the longest stage, and so costing at most
+/// `STAGE + across d1²/LANE_UNITS² + turn d2²/LANE_UNITS² + steep R²/(100 Q²) + 2 bend`, and its end at most 16 `lean`. A
+/// way through a window has fewer than 60 links, each at most `MAX_LINK (256 + wild)/256 + climb (MAX_Y - MIN_Y)`. The
+/// product `steep R²` is the largest of all, and `2²⁴` keeps it under `2⁶³`.
+pub const MAX_WAY_COST: i64 = 1 << 24
+
+/// The most countries, each of which costs a land one distance. `8` stands for this as an array's length.
+pub const MAX_COUNTRIES: u64 = 8
+/// The most kinds of place.
+pub const MAX_PLACE_KINDS: u64 = 8
+/// The most kinds of road, and with them the bores one link tries.
+pub const MAX_ROADS: u64 = 3
+/// The widest a country's `blend` reaches: far past the two slow fields' diagonal.
+pub const MAX_BLEND: i64 = 1024
+/// The most a border's `fray` is: as far as a slow field goes.
+pub const MAX_FRAY: i64 = 255
+/// The farthest out the start's pull fades: within it the square of a distance in 256ths fits.
+pub const MAX_FADE: i64 = 1 << 20
+/// The most a spacing's middle part is stretched.
+pub const MAX_STRETCH: i64 = 1024
+
+/// The square that holds the voxel column.
+pub fn square_of(x: i32, z: i32) -> [i64; 2] { [x.to_i64().div_floor(SQUARE), z.to_i64().div_floor(SQUARE)] }
+
+/// What content says of the map, resolved: names are gone, and countries and places lie in the order of their names, so
+/// that nothing follows from the order content writes them in.
+@derive(Eq, Show)
+pub struct Map {
+    pub countries: Vec<Country>,
+    /// Countries this much farther than the nearest, in the slow fields' steps, still have a share.
+    pub blend: i64,
+    /// Where the nearest country of other ground is less than this much farther than the nearest, in the same steps, the
+    /// ground may be that one's, in patches.
+    pub fray: i64,
+    pub start: Option<Start>,
+    /// A map without places has no links and no square to ask for.
+    pub places: Option<Places>,
+    /// The better road first: each becomes the next where the land is too steep for it.
+    pub roads: Vec<Road>,
+    /// What a road's way costs. Nothing asks it of a map without roads.
+    pub way: WayCosts = WayCosts {},
+}
+
+/// What a road pays on its way, in voxels of road beside its length. One set for all kinds, since a road's way is sought
+/// before its kind is known.
+@derive(Copy, Eq, Show)
+pub struct WayCosts {
+    /// For a stage that climbs 5 m, and by the square of the climb for any other.
+    pub steep: i64 = 0,
+    /// For a stage that moves a lane aside, times the square of the lanes.
+    pub across: i64 = 0,
+    /// For a move that changes by a lane, times the square of the change.
+    pub turn: i64 = 0,
+    /// What any road pays for arriving at its far place off the straight line, by the lane and squared, or off the bend
+    /// that a main road shares there.
+    pub lean: i64 = 0,
+    /// What a main road pays over a link between places in country that nobody settles, in 256ths of its length; less the
+    /// more the two are settled.
+    pub wild: i64 = 0,
+    /// What a main road pays for each voxel of height between two places.
+    pub climb: i64 = 0,
+    /// The farthest off its straight line, in voxels, that a link of `bend_length` voxels is laid out in an arch where the
+    /// land is gentle; a shorter or longer one by the square of its length. 0 is no arches.
+    pub bend_reach: i64 = 0,
+    pub bend_length: i64 = 0,
+    /// What a road pays for a stage that leaves its arch, once for one lane and twice for more. Nothing where its link has
+    /// no arch to keep: where `bend_reach` is 0, or the land leaves it none.
+    pub bend: i64 = 0,
+}
+
+/// What a country's natural ground is made of above the rock that lies under all of them.
+@derive(Copy, Eq, Show)
+pub struct Layers {
+    /// The ground's skin: every voxel that its surface cuts through.
+    pub surface: u16,
+    /// What lies under the skin, down to the shape's `subsoil_depth`.
+    pub subsoil: u16,
+}
+
+@derive(Eq, Show)
+pub struct Country {
+    /// Where it lies in the two slow fields, 0..=255 each.
+    pub home: [i64; 2],
+    /// Its middle height, in voxels.
+    pub base: i64,
+    /// How far each octave lifts and lowers the ground, in voxels: cells of 512, 128, 32 and 4 m.
+    pub octaves: [i64; 4],
+    /// How far the noise at the nodes moves the ground, in 256ths of a voxel.
+    pub push: i64,
+    /// How readily a place settles here, 0..=255: a spot and a centre prefer more.
+    pub settled: i64,
+    /// The chance in 256, for each kind of place, that a square's place here is of that kind. What is left of 256 is the
+    /// chance of a crossroads.
+    pub odds: Vec<u32>,
+    pub layers: Layers,
+    /// The ground of a place here, a little past its level ground (`List.layers`).
+    pub place_layers: Layers,
+}
+
+/// Near the world's start the country is one that content names.
+@derive(Copy, Eq, Show)
+pub struct Start {
+    pub country: u64,
+    /// Within this far of the start the country is wholly that one.
+    pub calm: i64,
+    /// From this far on the start pulls no more.
+    pub fade: i64,
+}
+
+@derive(Eq, Show)
+pub struct Places {
+    pub kinds: Vec<PlaceKind>,
+    /// What a square holds where nothing else does.
+    pub crossroads: Crossroads,
+    pub spacing: Spacing,
+    pub centre: Option<Centre>,
+}
+
+@derive(Copy, Eq, Show)
+pub struct PlaceKind {
+    /// How far its level ground reaches.
+    pub level_radius: i64,
+    /// Which of two places too near each other stays.
+    pub rank: u32,
+    /// The road it wants to its neighbours, by its index in `Map.roads`.
+    pub asks: Option<u64>,
+}
+
+@derive(Copy, Eq, Show)
+pub struct Crossroads { pub level_radius: i64, pub asks: Option<u64> }
+
+/// No two places with something in them lie nearer than `least`, or in some districts as much as `more` farther than
+/// that.
+@derive(Copy, Eq, Show)
+pub struct Spacing {
+    pub least: i64,
+    pub more: i64,
+    /// How much of the districts lies at the two ends: 4 is as the noise is.
+    pub stretch: i64,
+}
+
+/// The place each region has once.
+@derive(Copy, Eq, Show)
+pub struct Centre {
+    pub kind: u64,
+    /// The road between the centres of neighbouring regions.
+    pub joined_by: Option<u64>,
+}
+
+@derive(Copy, Eq, Show)
+pub struct Road {
+    pub half_width: i64,
+    /// The steepest it climbs, in percent.
+    pub rise: i64,
+    /// The most it is cut into the land or raised above it.
+    pub cut: i64,
+    /// The longest tunnel it may have; 0 is none.
+    pub tunnel: i64,
+    pub surface: u16,
+}

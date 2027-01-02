@@ -1,0 +1,82 @@
+/// The place a square holds as it is drawn, before its neighbours and its region have their say.
+namespace core.world.map
+
+/// What a square's map follows from, beside which square it is.
+pub struct Rules {
+    pub map: view Map,
+    /// The map's own, of a map that has them.
+    pub places: view Places,
+    pub seed: u64,
+}
+
+/// None where content has no places, and so nothing to ask.
+pub fn Rules.of(map: Map, seed: u64) -> Option<Rules> {
+    if map.places is .Some(places) { .Some(Rules { map, places, seed }) } else { .None }
+}
+
+/// The place of a square.
+@derive(Copy, Eq, Show)
+pub struct Place {
+    pub at: [i64; 2],
+    /// The land at `at`, in 256ths of a voxel.
+    pub height: i64,
+    /// How settled its country is, in 256ths of 0..=255.
+    pub settled: i64,
+    /// Its kind, by its index in `Places.kinds`; none is a crossroads.
+    pub kind: Option<u64>,
+}
+
+/// How far the level ground of a place of `kind` reaches, in voxels; none is a crossroads.
+pub fn Places.level_radius(p: Places, kind: Option<u64>) -> i64 {
+    if kind is .Some(k) { p.kinds[k].level_radius } else { p.crossroads.level_radius }
+}
+
+/// The road a place of `kind` wants to its neighbours.
+pub fn Places.asks(p: Places, kind: Option<u64>) -> Option<u64> {
+    if kind is .Some(k) { p.kinds[k].asks } else { p.crossroads.asks }
+}
+
+/// How far off the next place is at the least, in voxels, from a place at `at`: a district's own.
+fn Rules.room<S: core.world.map.noise.Source>(r: Rules, mut source: S, at: [i64; 2]) -> i64 {
+    let spacing = r.places.spacing
+    let middle = core.world.map.noise.MIDDLE
+    let drawn = core.world.map.noise.slow(mut source, r.seed, core.world.map.noise.DISTRICT, at[0], at[1], 13)
+    // Such a noise is seldom at its ends, so its middle part is stretched over the whole.
+    let district = std.num.clamp((drawn - middle) * spacing.stretch / 4 + middle, 0, 2 * middle)
+    spacing.least + spacing.more * district / (2 * middle)
+}
+
+/// The best of four drawn spots of a square, level and where people settle, and what is drawn there.
+fn Rules.drawn<S: core.world.map.noise.Source>(r: Rules, mut source: S, square: [i64; 2]) -> Place {
+    let room = (SQUARE - 2 * MARGIN).to_u64()
+    let (least, at, mix) = (std.i64.MAX, square, Mix {})
+    for spot in 0u64..4 {
+        let drawn = core.world.map.noise.draw(r.seed, core.world.map.noise.SPOT + spot, square)
+        let here: [i64; 2] = [
+            square[0] * SQUARE + MARGIN + (drawn % room).to_i64(),
+            square[1] * SQUARE + MARGIN + ((drawn >> 32) % room).to_i64(),
+        ]
+        let country = r.map.country(mut source, r.seed, here[0], here[1])
+        // The lean across 32 m, against how readily one settles.
+        let east = r.map.land(mut source, r.seed, here[0] + 32, here[1])
+        let west = r.map.land(mut source, r.seed, here[0] - 32, here[1])
+        let south = r.map.land(mut source, r.seed, here[0], here[1] + 32)
+        let north = r.map.land(mut source, r.seed, here[0], here[1] - 32)
+        let score = 4 * ((east - west).abs() + (south - north).abs()) - country.settled
+        if score >= least { continue }
+        least = score
+        at = here
+        mix = country
+    }
+    let drawn = (core.world.map.noise.draw(r.seed, core.world.map.noise.DRAW, square) & 0xff).to_u32()
+    let odds = r.map.countries[mix.nearest].odds
+    let kind: Option<u64> = .None
+    for i in 0..odds.len() {
+        if drawn < odds[i] {
+            kind = .Some(i)
+            break
+        }
+        drawn -= odds[i]
+    }
+    Place { at, height: mix.land(mut source, r.seed, at[0], at[1]), settled: mix.settled, kind }
+}

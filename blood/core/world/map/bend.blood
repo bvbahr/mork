@@ -1,0 +1,153 @@
+/// Gentle bends: the arch a link's lanes are laid round in country where the land leaves the choice, and what a way may
+/// do from one station to the next. A road's offset from its link's straight line is counted in `OFFSET_UNIT`s; a lane
+/// lies at a whole number of lanes plus the part of one that the arch stands off the lane nearest it, so that a road
+/// follows the arch smoothly and not from lane to lane.
+namespace core.world.map
+
+/// An arch is flat this many stages from either end, so that a road meets its places as a straight way does.
+priv const PAD: u64 = 2
+/// A link of fewer stages has no arch; no link between two squares has.
+priv const LEAST_STAGES: u64 = 10
+/// The most a link's chord climbs, in thousandths, for its arch to be whole, and from how much on there is none: a bend
+/// on a steep climb would cost the road.
+priv const GENTLE: i64 = 80
+priv const STEEP: i64 = 150
+/// How large an arch is drawn, and where along it its top is, in percent.
+priv const SIZES: [i64; 2] = [55, 100]
+priv const APEXES: [i64; 2] = [40, 60]
+/// The farthest out content may ask an arch to reach, in voxels.
+pub const MAX_BEND_REACH: i64 = 192
+/// The lengths of link content may name for an arch of its full reach: the shortest and the longest link.
+pub const BEND_LENGTHS: [i64; 2] = [640, 3764]
+
+/// The arch drawn for one link.
+@derive(Copy, Eq, Show)
+pub struct Bend {
+    /// To which side of the straight line: 1 or -1.
+    pub side: i64,
+    /// How large it is and where along it its top is, in percent.
+    pub size: i64,
+    pub apex: i64,
+    /// How much of the arch, and of the price of leaving it, the link's grade leaves it, in percent; 0 is a way without
+    /// bends, as content without bends asks for.
+    pub keep: i64,
+}
+
+pub const Bend.NONE: Bend = Bend { side: 1, size: 55, apex: 40, keep: 0 }
+
+/// The arch of the link between the places of `ends`' squares, the lower first: two numbers are drawn, the first for the
+/// lower square and the second, seeded by the first, for the higher.
+pub fn Bend.drawn(seed: u64, ends: [[i64; 2]; 2], keep: i64) -> Bend {
+    let lower = core.world.map.noise.draw(seed, core.world.map.noise.BEND, ends[0])
+    let drawn = core.world.map.noise.draw(lower, core.world.map.noise.BEND + 1, ends[1])
+    Bend {
+        side: if drawn & 1 == 0 { 1 } else { -1 },
+        size: within(drawn >> 8, SIZES),
+        apex: within(drawn >> 32, APEXES),
+        keep,
+    }
+}
+
+/// A number from the first of `bounds` to the second, by the drawn `bits`.
+priv fn within(bits: u64, bounds: [i64; 2]) -> i64 {
+    bounds[0] + (bits % (bounds[1] - bounds[0] + 1).to_u64()).to_i64()
+}
+
+/// How much of its arch a link keeps whose chord climbs `grade` thousandths in its steepest piece.
+fn kept_at(grade: i64) -> i64 { (STEEP - std.num.clamp(grade, GENTLE, STEEP)) * 100 / (STEEP - GENTLE) }
+
+/// The tallest arch a road of `stages` stages of `long` 256ths may be laid round, in offset units. A way on it keeps
+/// inside the guards: an arch of this height with its top no nearer an end than 40% changes by at most 9/10 of the slant
+/// and of the bend a way may have.
+fn most_height(stages: u64, long: i64) -> i64 {
+    if stages < LEAST_STAGES { return 0 }
+    let span = (stages - 2 * PAD).to_i64()
+    let by_guards = std.num.min(most_slant(long) * span * 18 / 100, most_bend(long) * span * span / 28)
+    std.num.min(MAX_BEND_REACH * Q / OFFSET_UNIT, by_guards)
+}
+
+/// The height of a link's arch: content's `reach`, for a link of content's `length`, grows and shrinks by the square of
+/// the link's own `len` voxels.
+fn Bend.height(b: Bend, costs: WayCosts, stages: u64, long: i64, len: i64) -> i64 {
+    if costs.bend_reach == 0 || b.keep == 0 { return 0 }
+    let full = costs.bend_reach * Q / OFFSET_UNIT * len / costs.bend_length * len / costs.bend_length
+    std.num.min(full * b.size / 100 * b.keep / 100, most_height(stages, long))
+}
+
+/// The arch of `height` offset units over `stages` stages with its top `apex` percent of the way, to `side`: two halves of
+/// two parabolas each, level at both ends and at the top.
+fn arch(stages: u64, height: i64, apex: i64, side: i64) -> [i64; 60] {
+    let bow: [i64; 60] = [0; 60]
+    if height == 0 || stages < LEAST_STAGES { return bow }
+    // Along the arch in hundredths of a stage.
+    let span = 100 * (stages - 2 * PAD).to_i64()
+    let top = span * apex / 100
+    for i in PAD + 1..stages - PAD {
+        let at = 100 * (i - PAD).to_i64()
+        let (from, half) = if at <= top { (at, top) } else { (span - at, span - top) }
+        let up = if 2 * from <= half {
+            2 * height * from * from / (half * half)
+        } else {
+            height - 2 * height * (half - from) * (half - from) / (half * half)
+        }
+        // Within three quarters of the corridor, which an arch under `most_height` never reaches.
+        bow[i] = side * std.num.min(up, most_lanes(i, stages) * LANE_UNITS * 3 / 4)
+    }
+    bow
+}
+
+/// The lanes to each side a station has: the corridor opens by two a stage from both ends.
+@inline
+fn most_lanes(i: u64, stages: u64) -> i64 { std.num.min(2 * std.num.min(i, stages - i).to_i64(), SIDE_LANES) }
+
+/// What a way may do over one link: its arch, and how fast its offset may change.
+pub struct Course {
+    /// The lane nearest the arch at each station, and how far off it the arch lies there.
+    pub shift: [i64; 60],
+    priv part: [i64; 60],
+    pub stages: u64,
+    /// The most an offset may change over one stage, and that change over the next.
+    pub slant: i64,
+    pub bend: i64,
+}
+
+/// One step of a way: the lane it comes to, and its slant and bend there.
+@derive(Copy, Eq, Show)
+pub struct Step { pub next: i64, pub slant: i64, pub bend: i64 }
+
+/// Of a road of `stages` stages of `long` 256ths round `bow`.
+pub fn Course.new(bow: [i64; 60], stages: u64, long: i64) -> Course {
+    let long = std.num.min(long, LONGEST_STAGE)
+    let (shift, part): ([i64; 60], [i64; 60]) = ([0; 60], [0; 60])
+    for i in 0..bow.len {
+        // The lane nearest an offset.
+        shift[i] = (bow[i] + LANE_UNITS / 2).div_floor(LANE_UNITS)
+        part[i] = bow[i] - shift[i] * LANE_UNITS
+    }
+    Course { shift, part, stages, slant: most_slant(long), bend: most_bend(long) }
+}
+
+/// Where a way on `lane` lies at a station: as far off the lane as the arch lies off the one nearest it, within the
+/// corridor.
+@inline
+pub fn Course.offset(c: Course, i: u64, lane: i64) -> i64 {
+    let most = most_lanes(i, c.stages) * LANE_UNITS
+    std.num.clamp(lane * LANE_UNITS + c.part[i], -most, most)
+}
+
+/// The step from `lane` at station `i`, come to by `arrived` lanes beside the arch's, by `by` lanes beside them: none
+/// where no way takes it. At the first station `arrived` is the move to be made.
+@inline
+pub fn Course.step(c: Course, i: u64, lane: i64, arrived: i64, by: i64) -> Option<Step> {
+    if by.abs() > 2 || i == 0 && by != arrived { return .None }
+    let next = lane + by + c.shift[i + 1] - c.shift[i]
+    if next.abs() > most_lanes(i + 1, c.stages) { return .None }
+    let here = c.offset(i, lane)
+    let slant = c.offset(i + 1, next) - here
+    let bend: i64 = 0
+    if i > 0 {
+        let before = lane - arrived - (c.shift[i] - c.shift[i - 1])
+        bend = slant - (here - c.offset(i - 1, before))
+    }
+    if slant.abs() <= c.slant && bend.abs() <= c.bend { .Some(Step { next, slant, bend }) } else { .None }
+}

@@ -1,0 +1,146 @@
+/// The main roads: each region's centre is joined to those east and south of it by the cheapest way over the links inside
+/// the two regions and one square round them. A search reads a place as it is drawn and settles none, or it would settle
+/// hundreds.
+namespace core.world.map
+
+/// The squares of one window. `60` stands for this as an array's length.
+priv const WINDOW: i64 = (2 * REGION + 2) * (REGION + 2)
+
+/// The neighbour a region's main road leads to.
+priv fn neighbour(zone: [i64; 2], south: bool) -> [i64; 2] { beside(zone, if south { [0, 1] } else { [1, 0] }) }
+
+/// The squares the main road from `zone`'s centre to its neighbour's is sought in: both regions and one square round
+/// them.
+fn window(zone: [i64; 2], south: bool) -> Rect {
+    let last = beside(neighbour(zone, south), [1, 1])
+    Rect {
+        low: [zone[0] * REGION - 1, zone[1] * REGION - 1],
+        high: [last[0] * REGION, last[1] * REGION],
+    }
+}
+
+/// Whether a main road runs over the link between the places of `a` and `b`.
+pub fn Survey.is_main(mut s: Survey, r: Rules, a: [i64; 2], b: [i64; 2]) -> bool {
+    // Without a road that joins centres there are no main roads and nothing to seek.
+    let .Some(centre) = r.places.centre else { return false }
+    if centre.joined_by is .None { return false }
+    let home = region_of(a)
+    // Only a main road whose window holds both ends can run over it.
+    for z in -2i64..=1 {
+        for x in -2i64..=1 {
+            for south in [false, true] {
+                let zone = beside(home, [x, z])
+                let window = window(zone, south)
+                if !window.holds(a) || !window.holds(b) { continue }
+                if s.is_marked(a, b) { return true }
+                s.seek(r, zone, south)
+            }
+        }
+    }
+    s.is_marked(a, b)
+}
+
+/// Finds the main road from `zone`'s centre to its neighbour's and marks the links it runs over; nothing is marked
+/// where its window holds no way.
+priv fn Survey.seek(mut s: Survey, r: Rules, zone: [i64; 2], south: bool) {
+    if s.seeks(zone, south) { return }
+    let window = window(zone, south)
+    let (from, goal) = (s.centre(r, zone), s.centre(r, neighbour(zone, south)))
+    // The cheapest way's cost to each square, the square before it on that way, and whether it is settled.
+    let cost: [i64; 60] = [std.i64.MAX; 60]
+    let back: [u64; 60] = [0; 60]
+    let done: [bool; 60] = [false; 60]
+    let start = window.place(from)
+    cost[start] = 0
+    loop {
+        // Of several as cheap the first.
+        let here: Option<u64> = .None
+        for i in 0..cost.len {
+            if done[i] || cost[i] == std.i64.MAX { continue }
+            if here is .Some(best) && cost[best] <= cost[i] { continue }
+            here = .Some(i)
+        }
+        let .Some(i) = here else { return }
+        done[i] = true
+        let square = window.square(i)
+        if square == goal { break }
+        let place = s.drawn(r, square)
+        let links = s.links(r, square)
+        for n in 0..PARTNERS.len {
+            let next = beside(square, PARTNERS[n])
+            if links >> n.to_u16() & 1 == 0 || !window.holds(next) { continue }
+            let j = window.place(next)
+            let by_here = cost[i] + main_step(r.map.way, place, s.drawn(r, next))
+            if done[j] || by_here >= cost[j] { continue }
+            cost[j] = by_here
+            back[j] = i
+        }
+    }
+    let i = window.place(goal)
+    while i != start {
+        s.mark_main(window.square(back[i]), window.square(i))
+        i = back[i]
+    }
+}
+
+/// The number of a square among those of a window, x fastest, and the square with that number.
+priv fn Rect.place(w: Rect, square: [i64; 2]) -> u64 {
+    ((square[1] - w.low[1]) * (w.high[0] - w.low[0] + 1) + square[0] - w.low[0]).to_u64()
+}
+
+priv fn Rect.square(w: Rect, place: u64) -> [i64; 2] {
+    let wide = w.high[0] - w.low[0] + 1
+    beside(w.low, [place.to_i64() % wide, place.to_i64() / wide])
+}
+
+/// What a main road pays over the link between two places.
+priv fn main_step(way: WayCosts, a: Place, b: Place) -> i64 {
+    let long = core.world.map.noise.isqrt(length_squared(a.at, b.at))
+    let most = 510 * Q
+    let wild = way.wild * (most - a.settled - b.settled) / most
+    long * (256 + wild) / 256 + way.climb * ((a.height - b.height).abs() / Q)
+}
+
+/// How a main road leaves the place of `at` toward `toward`, in lanes over its first stage: the two main roads that run
+/// most nearly straight through a place share the bend between them, and any other road leaves it straight.
+pub fn Survey.lean(mut s: Survey, r: Rules, at: [i64; 2], toward: [i64; 2]) -> i64 {
+    let spot = s.spot(r, at)
+    let links = s.links(r, at)
+    // Each main road's other square, and the way there.
+    let mains: [([i64; 2], [i64; 2]); 16] = [([0; 2], [0; 2]); 16]
+    let count: u64 = 0
+    for i in 0..PARTNERS.len {
+        let other = beside(at, PARTNERS[i])
+        if links >> i.to_u16() & 1 == 0 || !s.is_main(r, at, other) { continue }
+        let there = s.spot(r, other)
+        mains[count] = (other, [there[0] - spot[0], there[1] - spot[1]])
+        count += 1
+    }
+    let straightest: Option<(i64, u64, u64)> = .None
+    for i in 0..count {
+        for j in 0..i {
+            let (u, v) = (mains[i].1, mains[j].1)
+            let turn = dot(u, v) * 4096 / (length(u) * length(v))
+            if straightest is .Some((least, _, _)) && least <= turn { continue }
+            straightest = .Some((turn, i, j))
+        }
+    }
+    let .Some((_, i, j)) = straightest else { return 0 }
+    let (own, other) = if mains[i].0 == toward {
+        (i, j)
+    } else if mains[j].0 == toward {
+        (j, i)
+    } else {
+        return 0
+    }
+    // Onward from the other road, turned by half of the bend: the half's tangent is cross / (1 + dot).
+    let (u, onward) = (mains[own].1, [-mains[other].1[0], -mains[other].1[1]])
+    let cross = u[0] * onward[1] - u[1] * onward[0]
+    let whole = length(u) * length(onward) + dot(u, onward)
+    // Four lanes a stage are a tangent of one.
+    std.num.clamp((8 * cross + whole).div_floor(2 * std.num.max(whole, 1)), -2, 2)
+}
+
+priv fn length(way: [i64; 2]) -> i64 { core.world.map.noise.isqrt(length_squared(way, [0, 0])) }
+
+priv fn dot(u: [i64; 2], v: [i64; 2]) -> i64 { u[0] * v[0] + u[1] * v[1] }
