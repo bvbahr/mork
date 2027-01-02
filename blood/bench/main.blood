@@ -28,6 +28,8 @@ priv fn run(piece: str, recording: str, passes: str)
     let samples: Vec<u64> = []
     let sum = match piece {
         "hash" => hash(bytes.view_of(), count, mut samples)?,
+        "costliest" => costliest(bytes.view_of(), count, mut samples)?,
+        "ground" => ground(bytes.view_of(), count, mut samples)?,
         "slide" => cases<core.recorded.slide.Fall>(bytes.view_of(), count, mut samples)?,
         "walls" => cases<core.recorded.walls.Walk>(bytes.view_of(), count, mut samples)?,
         "depth" => cases<core.recorded.depth.Depths>(bytes.view_of(), count, mut samples)?,

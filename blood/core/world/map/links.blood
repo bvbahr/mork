@@ -1,0 +1,163 @@
+/// Which places are joined, and where a link's road counts.
+///
+/// Two places are joined when no third comes before their link in both of the other sides of the triangle. Links are
+/// ordered by length, then by the farther of their two squares, then by the nearer one, so no two are equal and no
+/// triangle stays. Whatever rules a link out goes round it by earlier ones, and no chain of ever earlier links goes on
+/// for ever, so every place stays joined.
+namespace core.world.map
+
+/// The squares, from a place's own, whose places it can be joined to: one off, one and one, or two and one. Farther than
+/// that no link is possible, wherever the places lie in their squares.
+pub const PARTNERS: [[i64; 2]; 16] = [
+    [-2, -1],
+    [-2, 1],
+    [-1, -2],
+    [-1, -1],
+    [-1, 0],
+    [-1, 1],
+    [-1, 2],
+    [0, -1],
+    [0, 1],
+    [1, -2],
+    [1, -1],
+    [1, 0],
+    [1, 1],
+    [1, 2],
+    [2, -1],
+    [2, 1],
+]
+
+/// The squares each way, from a place's own, whose places can rule one of its links out, and the squares along a side of
+/// all of them. `25` stands for the square of this as an array's length.
+const REACH: i64 = 2
+const AROUND: i64 = 2 * REACH + 1
+
+/// The square `by` from `square`.
+@inline
+pub fn beside(square: [i64; 2], by: [i64; 2]) -> [i64; 2] { [square[0] + by[0], square[1] + by[1]] }
+
+/// The bit that stands for `to` among the partners of `from`, and no bit where no link can join the two.
+fn partner_bit(from: [i64; 2], to: [i64; 2]) -> u16 {
+    for i in 0..PARTNERS.len {
+        if beside(from, PARTNERS[i]) == to { return 1 << i.to_u16() }
+    }
+    0
+}
+
+/// A place's square and where it lies.
+@derive(Copy)
+priv struct End { square: [i64; 2], at: [i64; 2] }
+
+/// Where a square stands among squares: farther from square (0, 0) is later.
+priv fn code(square: [i64; 2]) -> (i64, i64, i64) { (length_squared(square, [0, 0]), square[0], square[1]) }
+
+/// Whether the link between `a` and `b` comes before the one between `c` and `d`.
+priv fn before(a: End, b: End, c: End, d: End) -> bool {
+    let (one, two) = (length_squared(a.at, b.at), length_squared(c.at, d.at))
+    if one != two { return one < two }
+    farther_first(code(a.square), code(b.square)) < farther_first(code(c.square), code(d.square))
+}
+
+priv fn farther_first(a: (i64, i64, i64), b: (i64, i64, i64)) -> ((i64, i64, i64), (i64, i64, i64)) {
+    if a < b { (b, a) } else { (a, b) }
+}
+
+@inline
+pub fn length_squared(a: [i64; 2], b: [i64; 2]) -> i64 {
+    let (x, z) = (a[0] - b[0], a[1] - b[1])
+    x * x + z * z
+}
+
+/// The number of the square `off` from a place's own among those within `REACH` of it, x fastest.
+priv fn around(off: [i64; 2]) -> u64 { ((off[1] + REACH) * AROUND + off[0] + REACH).to_u64() }
+
+/// The links of the place of `square`, a bit for each of `PARTNERS`, from where the places within `REACH` of it lie, x
+/// fastest. Both ends find the same: what rules a link out is judged by the link's own order, which does not depend on
+/// who asks.
+fn partners_of(square: [i64; 2], spots: [[i64; 2]; 25]) -> u16 {
+    let ends: [End; 25] = [End { square, at: [0; 2] }; 25]
+    for z in 0..AROUND {
+        for x in 0..AROUND {
+            let i = (z * AROUND + x).to_u64()
+            ends[i] = End { square: beside(square, [x - REACH, z - REACH]), at: spots[i] }
+        }
+    }
+    let own = around([0, 0])
+    let links: u16 = 0
+    for i in 0..PARTNERS.len {
+        let to = around(PARTNERS[i])
+        let ruled_out = false
+        for third in 0..ends.len {
+            if third == own || third == to { continue }
+            if before(ends[own], ends[third], ends[own], ends[to])
+                && before(ends[third], ends[to], ends[own], ends[to])
+            {
+                ruled_out = true
+                break
+            }
+        }
+        if !ruled_out { links |= 1 << i.to_u16() }
+    }
+    links
+}
+
+/// The corners, in 256ths of a voxel from `origin`, of the octagon round the straight line from `a` to `b` that holds all
+/// a road of their link may shape. Along the line and across it, in voxels, they are (-128, ±80) and (448, ±384), and the
+/// same from the other end; a link under 896 long has its peak in the middle, on the same slant.
+fn octagon(a: [i64; 2], b: [i64; 2], origin: [i64; 2]) -> [[i64; 2]; 8] {
+    let way: [i64; 2] = [(b[0] - a[0]) * Q, (b[1] - a[1]) * Q]
+    let long = core.world.map.noise.isqrt(length_squared(a, b) * Q * Q)
+    let peak = std.num.min(448 * Q, long / 2)
+    let wide = 80 * Q + (peak + 128 * Q) * (384 - 80) / (448 + 128)
+    let (end, side) = (128 * Q, 80 * Q)
+    let corners: [[i64; 2]; 8] = [
+        [-end, side],
+        [peak, wide],
+        [long - peak, wide],
+        [long + end, side],
+        [long + end, -side],
+        [long - peak, -wide],
+        [peak, -wide],
+        [-end, -side],
+    ]
+    for i in 0u64..8 {
+        let (along, across) = (corners[i][0], corners[i][1])
+        corners[i] = [
+            (a[0] - origin[0]) * Q + (way[0] * along - way[1] * across) / long,
+            (a[1] - origin[1]) * Q + (way[1] * along + way[0] * across) / long,
+        ]
+    }
+    corners
+}
+
+/// Whether the octagon and the closed box from `low` to `high` have a point in common. Both are convex, so they have none
+/// where a side of either has the other wholly beyond it. A side of the octagon shorter than a voxel is passed over,
+/// which can only let a box in and never keeps one out.
+fn meets(octagon: [[i64; 2]; 8], low: [i64; 2], high: [i64; 2]) -> bool {
+    for i in 0u64..2 {
+        let (least, most) = (octagon[0][i], octagon[0][i])
+        for corner in octagon {
+            least = std.num.min(least, corner[i])
+            most = std.num.max(most, corner[i])
+        }
+        if least > high[i] || most < low[i] { return false }
+    }
+    let corners: [[i64; 2]; 4] = [low, [low[0], high[1]], [high[0], low[1]], high]
+    for j in 0u64..8 {
+        let (a, b) = (octagon[j], octagon[(j + 1) % 8])
+        let side: [i64; 2] = [b[0] - a[0], b[1] - a[1]]
+        // The corners run one way round, so the octagon lies on the same hand of every side. Rounding each corner by
+        // under a 256th on each axis turns a side of a voxel or more by under a degree, where the octagon turns by 27
+        // degrees or more at every corner, so such a side keeps its hand. A shorter one, at a link's peak, may not.
+        if side[0] * side[0] + side[1] * side[1] < Q * Q { continue }
+        let beyond = true
+        for c in corners { beyond = beyond && side[0] * (c[1] - a[1]) - side[1] * (c[0] - a[0]) > 0 }
+        if beyond { return false }
+    }
+    true
+}
+
+/// Whether the octagon of the link from `a` to `b` touches the square.
+fn touches(a: [i64; 2], b: [i64; 2], square: [i64; 2]) -> bool {
+    meets(octagon(a, b, [square[0] * SQUARE, square[1] * SQUARE]), [0, 0], [SQUARE * Q, SQUARE * Q])
+}

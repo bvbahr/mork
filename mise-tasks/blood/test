@@ -3,4 +3,33 @@
 set -euo pipefail
 shopt -s inherit_errexit
 . tools/blood/env.sh
-exec nice -n 19 blood test "$@"
+# A slow test runs where the tag is asked for: `--tag slow`. It takes longer than Blood lets one.
+case " $* " in
+    *" --tag "* | *" --tag="*)
+        export BLOOD_TEST_TIMEOUT_MS=${BLOOD_TEST_TIMEOUT_MS:-300000}
+        exec nice -n 19 blood test "$@"
+        ;;
+esac
+status=0
+nice -n 19 blood test "$@" --skip-tag slow || status=$?
+# Blood counts what a tag skips nowhere, and a pass without it would look like one of everything. A listing takes only
+# what picks tests.
+picks=()
+while [ $# -gt 0 ]; do
+    case $1 in
+        -k | --skip-tag) picks+=("$1" "${2-}") && shift ;;
+        --exact | --all-reaching | --skip-tag=*) picks+=("$1") ;;
+        --timeout | --seed | --seeds | --fuzz | --replay | --trials | --shrink-probes | --engine | --trace | --slowest) shift ;;
+        -*) ;;
+        *) picks+=("$1") ;;
+    esac
+    [ $# -eq 0 ] || shift
+done
+if slow=$(nice -n 19 blood test "${picks[@]}" --list --tag slow 2>&1); then
+    names=$(sed -n 's/ (depth [0-9]*, .*)$//p' <<<"$slow" | paste -sd ';')
+    again=$(printf '%q ' mise run blood:test "${picks[@]}" --tag slow --release)
+    echo "blood:test: left out as slow: $names. To run it: ${again% }"
+elif [[ $slow != *": no matching tests"* ]]; then
+    echo "blood:test: it can't be told which slow tests were left out: $slow" >&2
+fi
+exit "$status"

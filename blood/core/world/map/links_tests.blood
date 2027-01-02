@@ -1,0 +1,106 @@
+namespace core.world.map
+
+/// Places put by hand, many of them equally far apart.
+@derive(Copy, Eq, Show)
+priv enum Grid { Columns, Rows, Middles, Thirds, Halves }
+
+/// Where the place of a square lies in the world.
+priv fn Grid.spot(g: Grid, square: [i64; 2]) -> [i64; 2] {
+    let drawn = core.world.map.noise.draw(7, 1, square)
+    let (x, z) = ((drawn % 6).to_i64(), ((drawn >> 32) % 6).to_i64())
+    let (odd_x, odd_z) = (square[0] & 1 == 1, square[1] & 1 == 1)
+    let at: [i64; 2] = match g {
+        .Columns => [1024, if odd_x { 512 } else { 1536 }],
+        .Rows => [if odd_z { 512 } else { 1536 }, 1024],
+        .Middles => [1024, 1024],
+        .Thirds => [MARGIN + x % 3 * 703, MARGIN + z % 3 * 703],
+        .Halves => [MARGIN + x % 2 * 1407, MARGIN + z % 2 * 1407],
+    }
+    [square[0] * SQUARE + at[0], square[1] * SQUARE + at[1]]
+}
+
+priv fn Grid.links(g: Grid, square: [i64; 2]) -> u16 {
+    let spots: [[i64; 2]; 25] = [[0; 2]; 25]
+    for z in 0i64..5 {
+        for x in 0i64..5 { spots[(5 * z + x).to_u64()] = g.spot(beside(square, [x - REACH, z - REACH])) }
+    }
+    partners_of(square, spots)
+}
+
+/// A search that looks only at the places before a link's far end by distance and square misses one of equal length, and
+/// then one end keeps a link that the other drops.
+test "equal links are told apart alike from both ends" {
+    let (a, b, c): ([i64; 2], [i64; 2], [i64; 2]) = ([0, -1], [1, -1], [1, 0])
+    for (one, two, stands) in [(a, b, false), (a, c, false), (b, c, true)] {
+        assert (Grid.Columns.links(one) & partner_bit(one, two) != 0) == stands
+        assert (Grid.Columns.links(two) & partner_bit(two, one) != 0) == stands
+    }
+}
+
+/// The squares of a patch, by their number.
+priv const PATCH: i64 = 41
+priv const RIM: i64 = 10
+
+test "both ends of a link have it, no three places are all joined, and the start reaches all round it" {
+    for grid in [Grid.Columns, Grid.Rows, Grid.Middles, Grid.Thirds, Grid.Halves] {
+        for middle in [[0i64, 0i64], [100_000, -70_000]] {
+            let low = beside(middle, [-PATCH / 2, -PATCH / 2])
+            let links: Vec<u16> = Vec.new()
+            for i in 0..PATCH * PATCH { links.push(grid.links(beside(low, [i % PATCH, i / PATCH]))) }
+            // The places reached so far from the middle one, by going over all links until none is new.
+            let reached: Vec<bool> = Vec.filled(links.len(), false)
+            reached[links.len() / 2] = true
+            let more = true
+            while more {
+                more = false
+                for i in 0..PATCH * PATCH {
+                    let (from, own) = (beside(low, [i % PATCH, i / PATCH]), links[i.to_u64()])
+                    assert own.popcount() <= 5
+                    for n in 0..PARTNERS.len {
+                        if own >> n.to_u16() & 1 == 0 { continue }
+                        let to = beside(from, PARTNERS[n])
+                        let off = beside(to, [-low[0], -low[1]])
+                        if off[0] < 0 || off[0] >= PATCH || off[1] < 0 || off[1] >= PATCH { continue }
+                        let there = (off[1] * PATCH + off[0]).to_u64()
+                        assert links[there] & partner_bit(to, from) != 0
+                        for third in 0..PARTNERS.len {
+                            if own >> third.to_u16() & 1 == 0 { continue }
+                            assert links[there] & partner_bit(to, beside(from, PARTNERS[third])) == 0
+                        }
+                        if reached[i.to_u64()] && !reached[there] {
+                            reached[there] = true
+                            more = true
+                        }
+                    }
+                }
+            }
+            // Far from the start the way between two places may leave any patch, and at a patch's rim it may everywhere.
+            if middle != [0, 0] { continue }
+            for z in RIM..PATCH - RIM {
+                for x in RIM..PATCH - RIM { assert reached[(z * PATCH + x).to_u64()] }
+            }
+        }
+    }
+}
+
+test "the octagon holds all of its link's corridor" {
+    // A link so short that its two peaks, rounded one by one, are a few 256ths apart and in the wrong order. It reaches
+    // square (0, 1), past which every other side of it lies.
+    assert touches([1679, 1710], [2574, 1717], [0, 1])
+    // A long level link, so near the edge of square (0, 0) that its half width of 384 just reaches the next square, and
+    // one voxel farther off.
+    let corners: [[i64; 2]; 8] = [
+        [872, 1744],
+        [1448, 2048],
+        [2552, 2048],
+        [3128, 1744],
+        [3128, 1584],
+        [2552, 1280],
+        [1448, 1280],
+        [872, 1584],
+    ]
+    let found = octagon([1000, 1664], [3000, 1664], [0, 0])
+    for i in 0..corners.len { assert found[i] == [corners[i][0] * Q, corners[i][1] * Q] }
+    assert touches([1000, 1664], [3000, 1664], [0, 1])
+    assert !touches([1000, 1663], [3000, 1663], [0, 1])
+}

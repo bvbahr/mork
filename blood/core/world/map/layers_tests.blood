@@ -1,0 +1,349 @@
+namespace core.world.map
+
+priv const SEED: u64 = 5
+
+test "a border lies in patches no farther out than its fray, and alike ground has none" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_fray()? }
+}
+
+priv fn hold_fray()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let m = recorded_map()?
+    let list = List.new()
+    let source = core.world.map.noise.Cells.new()
+    let (hard, alike) = (m.clone(), m.clone())
+    hard.fray = 0
+    for i in 0..alike.countries.len() { alike.countries[i].layers = Layers { surface: 203, subsoil: 204 } }
+    // How many columns have the ground of a farther country, by whether that comes before the nearest in the map.
+    let swapped: [u64; 2] = [0; 2]
+    for line in -12i64..12 {
+        for step in -6000i64..6000 {
+            let (x, z) = (step * 5, line * 1511)
+            let (away, nearest) = m.homes_away(mut source, SEED, x, z)
+            let own = m.countries[nearest].layers
+            assert list.layers(hard, mut source, SEED, x, z) == own
+            assert list.layers(alike, mut source, SEED, x, z) == Layers { surface: 203, subsoil: 204 }
+            let here = list.layers(m, mut source, SEED, x, z)
+            if here == own { continue }
+            let least: Option<u64> = .None
+            for i in 0..m.countries.len() {
+                if m.countries[i].layers != here { continue }
+                if least is .Some(l) && away[l] <= away[i] { continue }
+                least = .Some(i)
+            }
+            let .Some(other) = least else {
+                assert false
+                return
+            }
+            assert away[other] - away[nearest] < m.fray * Q
+            swapped[if other < nearest { 0 } else { 1 }] += 1
+        }
+    }
+    assert swapped[0] > 100 && swapped[1] > 100
+}
+
+test "a place stands on the ground its country names for places, with a ragged edge" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_places()? }
+}
+
+priv fn hold_places()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let m = recorded_map()?
+    for i in 0..m.countries.len() {
+        m.countries[i].layers = Layers { surface: 101, subsoil: 102 }
+        m.countries[i].place_layers = Layers { surface: 201, subsoil: 202 }
+    }
+    let (builder, list) = (Builder.new(), List.new())
+    let source = core.world.map.noise.Cells.new()
+    let (settled, crossroads) = (0u64, 0u64)
+    for i in 0i64..25 {
+        let square: [i64; 2] = [i % 5 - 2, i / 5 - 2]
+        builder.build(m, SEED, square, mut list)
+        let place = list.own_place().get()?
+        let (x, z) = (square[0] * SQUARE + place.at[0] / Q, square[1] * SQUARE + place.at[1] / Q)
+        if place.kind is .None {
+            // Where roads only cross, the ground is the country's.
+            assert list.layers(m, mut source, SEED, x, z).surface == 101
+            crossroads += 1
+            continue
+        }
+        settled += 1
+        let (least, most) = (std.i64.MAX, 0i64)
+        for ray in 0i64..64 {
+            let turn = if ray % 2 == 0 { 32i64 } else { -32 }
+            let way: [i64; 2] = if ray % 4 < 2 { [ray * 3 % 64 - 32, turn] } else { [turn, ray * 3 % 64 - 32] }
+            let edge: i64 = 0
+            for step in 0..12 * (place.level_radius + 30) {
+                let out: [i64; 2] = [way[0] * step / 256, way[1] * step / 256]
+                let away = core.world.map.noise.isqrt(length_squared(out, [0, 0]))
+                let surface = list.layers(m, mut source, SEED, x + out[0], z + out[1]).surface
+                if away < place.level_radius + PLACE_PAST - PLACE_LOBES { assert surface == 201 }
+                if away > place.level_radius + PLACE_PAST + PLACE_LOBES { assert surface == 101 }
+                if surface == 201 { edge = std.num.max(edge, away) }
+            }
+            least = std.num.min(least, edge)
+            most = std.num.max(most, edge)
+        }
+        assert most - least >= 6
+    }
+    assert settled > 4 && crossroads > 0
+}
+
+/// The content's map with a third ground: that of its last country whose places stand on another.
+priv fn of_three_grounds(m: Map) -> Map {
+    let out = m.clone()
+    let last: u64 = 0
+    for i in 0..m.countries.len() {
+        if m.countries[i].layers != m.countries[i].place_layers { last = i }
+    }
+    out.countries[last].layers = Layers { surface: 203, subsoil: 204 }
+    out
+}
+
+priv fn pulled(m: Map, country: u64, calm: i64, fade: i64) -> Map {
+    let out = m.clone()
+    out.start = .Some(Start { country, calm, fade })
+    out
+}
+
+/// The content's map, and ones whose start pulls harder and on a border.
+priv fn borders_of(m: Map) -> Vec<Map> {
+    let maps: Vec<Map> = [pulled(m, 0, 100, 2_000), pulled(m, 3, 0, 300), pulled(m, 1, 5_000, 40_000)]
+    maps.push(of_three_grounds(m))
+    // Without patches nothing but the doubt about the fields keeps an answer from being given.
+    let hard = m.clone()
+    hard.fray = 0
+    maps.push(move hard)
+    maps.push(m.clone())
+    maps
+}
+
+priv const REACHES: [i64; 3] = [8, 2, 1]
+
+test "one answer for many columns is the answer of each" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_about()? }
+}
+
+/// Judged along lines over the borders, where one answer is nearest to being wrong.
+priv fn hold_about()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let (one, none, near) = (0u64, 0u64, 0u64)
+    let source = core.world.map.noise.Cells.new()
+    let list = List.new()
+    for m in borders_of(recorded_map()?) {
+        for seed in [5u64, 42, 77_777] {
+            for n in 0i64..3 * 24 * 480 {
+                let reach = REACHES[(n % 3).to_u64()]
+                let (line, along) = (n / 3 % 24, n / 3 / 24 - 240)
+                let (a, b) = (along * 2 * reach + 7, (line - 12) * if line % 2 == 0 { 97i64 } else { 1_511 })
+                let middle: [i64; 2] = if line % 4 < 2 { [a, b] } else { [b, a] }
+                let .Some(layers) = m.layers_about(mut source, seed, middle, reach, false) else {
+                    none += 1
+                    continue
+                }
+                one += 1
+                // All of its columns are asked where the ground is another not far off, which is where it matters.
+                let another = false
+                for out in [[-20i64, 0i64], [20, 0], [0, -20], [0, 20]] {
+                    let (x, z) = (middle[0] + out[0] * reach, middle[1] + out[1] * reach)
+                    another = another || list.layers(m, mut source, seed, x, z) != layers
+                }
+                if !another { continue }
+                near += 1
+                for z in middle[1] - reach..=middle[1] + reach {
+                    for x in middle[0] - reach..=middle[0] + reach {
+                        assert list.layers(m, mut source, seed, x, z) == layers
+                    }
+                }
+            }
+        }
+    }
+    let seen = "$one with one answer, $near near a border, $none without"
+    std.test.assert_eq(seen, one > 10_000 && none > 1_000 && near > 1_000, true)
+}
+
+test "a field changes no more than is reckoned, and not by much less" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_field()? }
+}
+
+priv fn hold_field()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let source = core.world.map.noise.Afresh {}
+    for m in borders_of(recorded_map()?) {
+        let most: i64 = 0
+        for i in 0i64..20_000 {
+            let drawn = core.world.map.noise.draw(9, 77, [i, -i])
+            let middle: [i64; 2] = [drawn.to_i32().to_i64() >> 16, (drawn >> 32).to_i32().to_i64() >> 16]
+            let reach = REACHES[(i % 3).to_u64()]
+            let from = m.climate(mut source, SEED, middle[0], middle[1])
+            let reckoned = m.field_change(middle, reach)
+            for way in [[-1i64, -1i64], [-1, 1], [1, -1], [1, 1]] {
+                let to = m.climate(mut source, SEED, middle[0] + way[0] * reach, middle[1] + way[1] * reach)
+                for field in 0u64..2 {
+                    let changed = (to[field] - from[field]).abs()
+                    assert changed <= reckoned
+                    most = std.num.max(most, 100 * changed / reckoned)
+                }
+            }
+        }
+        std.test.assert_eq("at most $most % of what is reckoned", most > 25, true)
+    }
+}
+
+test "only a border of unlike ground is asked column by column" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_alike()? }
+}
+
+priv fn hold_alike()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let m = recorded_map()?
+    let source = core.world.map.noise.Cells.new()
+    let border: Option<[i64; 2]> = .None
+    for i in 0i64..100_000 {
+        let at: [i64; 2] = [i * 8, 40]
+        if m.layers_about(mut source, SEED, at, 8, false) is .None {
+            border = .Some(at)
+            break
+        }
+    }
+    let at = border.get()?
+    let rock = Layers { surface: 203, subsoil: 204 }
+    for i in 0..m.countries.len() { m.countries[i].layers = rock }
+    assert m.layers_about(mut source, SEED, at, 8, false) == .Some(rock)
+}
+
+test "one answer at a place is the answer of each column" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_about_places()? }
+}
+
+/// Over the whole of some places and past their edges, where places stand on a ground of their own.
+priv fn hold_about_places()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let m = recorded_map()?
+    for i in 0..m.countries.len() { m.countries[i].place_layers = Layers { surface: 201, subsoil: 202 } }
+    let (builder, list) = (Builder.new(), List.new())
+    let source = core.world.map.noise.Cells.new()
+    let places: u64 = 0
+    for i in 0i64..25 {
+        if places == 5 { break }
+        builder.build(m, SEED, [i % 5 - 2, i / 5 - 2], mut list)
+        let place = list.own_place().get()?
+        if place.kind is .None { continue }
+        places += 1
+        let middle: [i64; 2] =
+            [list.square[0] * SQUARE + place.at[0] / Q + 5, list.square[1] * SQUARE + place.at[1] / Q + 5]
+        for reach in REACHES {
+            let (inside, outside, edge) = (0u64, 0u64, 0u64)
+            let out = (place.level_radius + 60) / (2 * reach)
+            for z in -out..=out {
+                for x in -out..=out {
+                    let at: [i64; 2] = [middle[0] + x * 2 * reach, middle[1] + z * 2 * reach]
+                    // The boxes that can meet the ragged edge, and few of the rest, where all answers are alike.
+                    let away = core.world.map.noise.isqrt(length_squared(at, middle))
+                    let clear = (away - place.level_radius - 12).abs() > 12 + 2 * reach
+                    if (x + 3 * z) % if clear { 31i64 } else { 2 * 8 / reach + 1 } != 0 { continue }
+                    let about = list.layers_about(m, mut source, SEED, at, reach)
+                    match about {
+                        .One(layers) => if layers.surface == 201 { inside += 1 } else { outside += 1 },
+                        .Edge { .. } => edge += 1,
+                        .Unknown => continue,
+                    }
+                    hold_parts(m, mut source, list, about, at, reach)
+                }
+            }
+            let seen = "$inside inside, $outside out, $edge on the edge, by $reach"
+            std.test.assert_eq(seen, inside > 8 && outside > 8 && edge > 8, true)
+        }
+    }
+    assert places == 5
+}
+
+/// What `about` says of each of its columns, and what it does by way of a part of them.
+priv fn hold_parts(m: Map, mut source: core.world.map.noise.Cells, list: List, about: About, at: [i64; 2], reach: i64)
+    needs { std.test.Asserts }
+{
+    let half = reach / 2
+    for part in [[-half, -half], [half, -half], [-half, half], [half, half]] {
+        let middle: [i64; 2] = [at[0] + part[0], at[1] + part[1]]
+        let within = list.layers_within(m, mut source, SEED, about, middle, half)
+        for z in middle[1] - half..=middle[1] + half {
+            for x in middle[0] - half..=middle[0] + half {
+                let layers = list.layers(m, mut source, SEED, x, z)
+                assert list.layers_by(m, mut source, SEED, about, x, z) == layers
+                assert list.layers_by(m, mut source, SEED, within, x, z) == layers
+            }
+        }
+    }
+}
+
+test "one answer where three countries meet is the answer of each column" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_meeting()? }
+}
+
+/// Two of the three of one ground, or none.
+priv fn hold_meeting()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let source = core.world.map.noise.Cells.new()
+    let content = recorded_map()?
+    for m in [content.clone(), of_three_grounds(content)] {
+        // How many grounds lie near the spots: all that the map has.
+        let all: Vec<Layers> = Vec.new()
+        for i in 0..m.countries.len() {
+            if !all.contains(m.countries[i].layers) { all.push(m.countries[i].layers) }
+        }
+        let spots: Vec<[i64; 2]> = Vec.new()
+        for i in 0i64..1600 * 1600 {
+            if spots.len() == 3 { break }
+            // In steps that share no factor with their number, so that the spots lie apart.
+            let n = i * 1_000_003 % (1600 * 1600)
+            let at: [i64; 2] = [(n % 1600 - 800) * 32, (n / 1600 - 800) * 32]
+            let (away, nearest) = m.homes_away(mut source, SEED, at[0], at[1])
+            let near: u64 = 0
+            let of: Vec<Layers> = Vec.new()
+            for k in 0..m.countries.len() {
+                if 2 * (away[k] - away[nearest]) >= m.fray * Q { continue }
+                near += 1
+                if !of.contains(m.countries[k].layers) { of.push(m.countries[k].layers) }
+            }
+            if near == 3 && of.len() == all.len() { spots.push(at) }
+        }
+        assert spots.len() == 3
+        for reach in REACHES {
+            let (one, none, swapped) = (0u64, 0u64, 0u64)
+            for spot in spots {
+                for n in 0i64..625 {
+                    let middle: [i64; 2] = [spot[0] + (n % 25 - 12) * 11, spot[1] + (n / 25 - 12) * 11]
+                    let .Some(layers) = m.layers_about(mut source, SEED, middle, reach, false) else {
+                        none += 1
+                        continue
+                    }
+                    one += 1
+                    let (_, nearest) = m.homes_away(mut source, SEED, middle[0], middle[1])
+                    if m.countries[nearest].layers != layers { swapped += 1 }
+                    for z in middle[1] - reach..=middle[1] + reach {
+                        for x in middle[0] - reach..=middle[0] + reach {
+                            assert m.layers_at(mut source, SEED, x, z, false) == layers
+                        }
+                    }
+                }
+            }
+            let seen = "by $reach, $one with one answer, $swapped of the farther ground, $none without"
+            let enough = one > 20 && none > 0 && (reach == 8 || all.len() == 3 || swapped > 20)
+            std.test.assert_eq(seen, enough, true)
+        }
+    }
+}

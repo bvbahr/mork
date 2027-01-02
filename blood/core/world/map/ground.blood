@@ -1,0 +1,164 @@
+/// The natural ground at a spot with places, roads and tunnels in it, in two halves, because height enters only at the
+/// end: a `Foot` is all that a column has in common, `Foot.depth` what one point of it adds.
+///
+/// The level part of a road holds over all else, and where those of several overlap, their heights blend. The banks of
+/// roads and the ground of places each give a lowest and a highest height that the land is held between, and where they
+/// leave none it lies between the two. The bumps and the push come on top, and fade to nothing on a road. A road over its
+/// tunnel shapes no ground, but close behind a mouth the cut before it still gives way, and the bore is cut out of the
+/// depth itself.
+namespace core.world.map
+
+/// How far past its level ground a place's bank rises gently and how far it is asked, in 256ths: 176 m and 256 m.
+priv const PLACE_GENTLE: i64 = 352 * Q
+const PLACE_REACH: i64 = 512 * Q
+
+/// How many times faster the field falls toward a bore's wall than toward its floor, so that over the floor's facets the
+/// floor has the say and not the wall (`MAX_TUNNEL_RISE`).
+pub const WALL: i64 = 4
+
+/// What a place makes of the ground round it. Its spot is from the list's square's corner, in 256ths.
+@derive(Copy, Eq, Show)
+pub struct ListPlace {
+    pub at: [i64; 2],
+    pub height: i64,
+    /// In voxels.
+    pub level_radius: i64,
+    /// Its kind, by its index in `Places.kinds`; none is a crossroads, whose ground keeps none of the land's shape.
+    pub kind: Option<u64>,
+}
+
+/// `place` as it shapes the ground, counted from the corner of `square`.
+fn ListPlace.of(place: Place, places: Places, square: [i64; 2]) -> ListPlace {
+    ListPlace {
+        at: [(place.at[0] - square[0] * SQUARE) * Q, (place.at[1] - square[1] * SQUARE) * Q],
+        height: place.height,
+        level_radius: places.level_radius(place.kind),
+        kind: place.kind,
+    }
+}
+
+/// What a column has of one bore: its floor's height, and the wall's value, which no height changes.
+@derive(Copy, Eq, Show)
+pub struct Bore { pub floor: i64 = 0, pub wall: i64 = 0 }
+
+/// What a column of the ground has: the height of the natural ground, in 256ths of a voxel, and the bores through it.
+@derive(Copy, Eq, Show)
+pub struct Foot {
+    pub ground: i64,
+    /// The first `bored` of these. Its tunnels' middles lie within `ROAD_REACH` of a column, and each 158 voxels or more
+    /// from the other's road, so seen from the column no two are within 77 degrees and it has four at the most.
+    pub bores: [Bore; 4] = [Bore {}; 4],
+    pub bored: u64 = 0,
+}
+
+/// How deep the point of this column at height `y` voxels lies in the ground, in 256ths of a voxel, above 0 inside it.
+@inline
+pub fn Foot.depth(f: Foot, y: i64) -> i64 {
+    let depth = f.ground - y * Q
+    for i in 0..f.bored {
+        let up = y * Q - f.bores[i].floor
+        depth = std.num.min(depth, std.num.max(std.num.max(-up, f.bores[i].wall), up - BORE_CROWN * Q))
+    }
+    depth
+}
+
+/// A height that a bank sets, and how far off its own level ground the spot is.
+@derive(Copy)
+priv struct Held { height: i64, off: i64 }
+
+/// What the places and roads near a spot make of its ground, taken one after the other.
+struct Shaping {
+    /// The highest floor and the lowest roof that the banks leave the land.
+    priv floor: Held = Held { height: std.i64.MIN, off: 0 },
+    priv roof: Held = Held { height: std.i64.MAX, off: 0 },
+    priv bores: [Bore; 4] = [Bore {}; 4],
+    priv bored: u64 = 0,
+    /// How much of the bumps and the push is left, of 256.
+    priv rough: i64 = 256,
+    /// The sum of the level parts' heights by their weights, and of the weights.
+    priv level: i64 = 0,
+    priv inside: i64 = 0,
+}
+
+/// What a bank gains over its last stretch, `room` long, of which `more` lies behind: it grows past any height before the
+/// end, so it has met the land there whatever the land. None from the end on, where the bank's owner does nothing.
+@inline
+priv fn steepening(more: i64, room: i64) -> Option<i64> {
+    if more < room { .Some(more * more / (32 * Q) * room / (room - more)) } else { .None }
+}
+
+priv fn Shaping.hold(mut s: Shaping, height: i64, bank: i64, off: i64) {
+    if height - bank > s.floor.height { s.floor = Held { height: height - bank, off } }
+    s.cap(height + bank, off)
+}
+
+priv fn Shaping.cap(mut s: Shaping, roof: i64, off: i64) {
+    if roof < s.roof.height { s.roof = Held { height: roof, off } }
+}
+
+/// The land held between the banks, and where no height suits both, the height between them that lies nearer to the one
+/// whose level ground is nearer.
+priv fn Shaping.over(s: Shaping, land: i64) -> i64 {
+    let (floor, roof) = (s.floor, s.roof)
+    if floor.height <= roof.height { return std.num.clamp(land, floor.height, roof.height) }
+    (floor.height * roof.off + roof.height * floor.off).div_floor(std.num.max(floor.off + roof.off, 1))
+}
+
+/// Takes what `place` makes of `spot`, both from the same corner.
+fn Shaping.place(mut s: Shaping, place: ListPlace, spot: [i64; 2]) {
+    let (dx, dz) = (spot[0] - place.at[0], spot[1] - place.at[1])
+    let limit = place.level_radius * Q + PLACE_REACH
+    if dx.abs() >= limit || dz.abs() >= limit || dx * dx + dz * dz >= limit * limit { return }
+    let band = std.num.max(core.world.map.noise.isqrt(dx * dx + dz * dz) - place.level_radius * Q, 0)
+    let .Some(steeper) = steepening(std.num.max(band - PLACE_GENTLE, 0), PLACE_REACH - PLACE_GENTLE) else { return }
+    // Level where nothing else says so; a settled place keeps a little of its land's shape.
+    let slack = if place.kind is .None { 0 } else { Q * 3 / 2 }
+    // The bank steepens as it goes.
+    s.hold(place.height, slack + band / 4 + band * band / (256 * Q) + steeper, band)
+    s.rough = std.num.min(s.rough, 64 + band / 128)
+}
+
+/// Takes what `road` makes of the spot that lies `near` it.
+fn Shaping.road(mut s: Shaping, map: Map, road: LinkRoad, near: Near) {
+    let kind = map.roads[road.kind]
+    let core = (kind.half_width + TREAD_MARGIN) * Q
+    let band = std.num.max(near.away - core, 0)
+    // As far as the road may be cut or raised its bank rises 2 in 3, and beyond that it steepens without bound toward
+    // `ROAD_REACH` from the middle, so that it has met any land there. From there on the road does nothing, its bore
+    // neither.
+    let gentle = kind.cut * Q * 3 / 2
+    let .Some(steeper) = steepening(std.num.max(band - gentle, 0), ROAD_REACH * Q - core - gentle) else { return }
+    let lift = band * 2 / 3 + steeper
+    let within = road.within(near.stage)
+    if within >= 0 {
+        s.bores[s.bored] = Bore { floor: near.height, wall: WALL * (near.away - (kind.half_width + BORE_SIDE) * Q) }
+        s.bored += 1
+        // Over the tunnel the land is its own. Close behind a mouth it still gives way to the cut before it, as far as
+        // the tunnel's cover allows.
+        let cover = (BORE_CROWN + COVER + 2) * Q
+        s.cap(near.height + std.num.max(lift, cover) + within * 2 / 3, band)
+        s.rough = std.num.min(s.rough, (band + within) * 256 / gentle)
+        return
+    }
+    s.hold(near.height, lift, band)
+    // The bumps come back over the length the bank may have, or bank and push together would be too steep to walk.
+    s.rough = std.num.min(s.rough, band * 256 / gentle)
+    if band == 0 {
+        // The edge itself weighs one, so that it divides.
+        let weight = core - near.away + 1
+        s.level += near.height * weight
+        s.inside += weight
+    }
+}
+
+/// The column at `at`, in voxels of the world, by all that was taken. The land is asked only where it has a say.
+fn Shaping.foot<S: core.world.map.noise.Source>(s: Shaping, map: Map, mut source: S, seed: u64, at: [i64; 2]) -> Foot {
+    let level = if s.inside > 0 { s.level.div_floor(s.inside) } else { 0 }
+    let ground = level
+    if s.inside == 0 || s.rough > 0 {
+        let mix = map.country(mut source, seed, at[0], at[1])
+        if s.inside == 0 { ground = s.over(mix.land(mut source, seed, at[0], at[1])) }
+        if s.rough > 0 { ground += mix.small(seed, at[0], at[1]) * s.rough >> 8 }
+    }
+    Foot { ground, bores: s.bores, bored: s.bored }
+}

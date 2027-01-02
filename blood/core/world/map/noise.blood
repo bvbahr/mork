@@ -1,0 +1,217 @@
+/// Value noise with 16 bits of fraction, so that the slow fields do not step.
+namespace core.world.map.noise
+
+/// The salts of the map's noise fields. The slow fields have two each, the second for the finer of two sizes.
+pub const CLIMATE: [u64; 2] = [100, 102]
+pub const PUSH: u64 = 77
+pub const DISTRICT: u64 = 104
+/// The first of four, one an octave of the land.
+pub const LAND: u64 = 110
+/// The first of four, one a spot a place may take.
+pub const SPOT: u64 = 120
+pub const DRAW: u64 = 130
+pub const TIE: u64 = 131
+/// The first of two, one a size of `ragged`'s lobes: those of a place's edge and those of a border's patches.
+pub const PLACE_EDGE: u64 = 150
+pub const PATCHES: u64 = 152
+/// The first of two, one an end of a link: the arch its road is laid round.
+pub const BEND: u64 = 150
+
+/// A number drawn for the seed, the salt and a point of whole numbers. The world's end lies 2^30 voxels out, so every
+/// such point fits an `i32`.
+pub fn draw(seed: u64, salt: u64, at: [i64; 2]) -> u64 {
+    core.world.worldgen.mix(seed, salt, at[0].to_i32(), 0, at[1].to_i32())
+}
+
+/// The middle of `value`'s range.
+pub const MIDDLE: i64 = 32640
+
+/// How far a place lies into its cell of `1 << shift` voxels, smoothstepped, in 0..=65536.
+@inline
+priv fn ease(at: i64, shift: i64) -> i64 {
+    let t = (at & (1 << shift) - 1) << 16 >> shift
+    t * t * (3 * 65536 - 2 * t) >> 32
+}
+
+/// What is drawn at a cell's corners: bit 0 of a corner's number is x, bit 1 z.
+@inline
+priv fn corners(seed: u64, salt: u64, cell: [i64; 2]) -> [u8; 4] {
+    [
+        draw(seed, salt, cell).to_u8(),
+        draw(seed, salt, [cell[0] + 1, cell[1]]).to_u8(),
+        draw(seed, salt, [cell[0], cell[1] + 1]).to_u8(),
+        draw(seed, salt, [cell[0] + 1, cell[1] + 1]).to_u8(),
+    ]
+}
+
+/// The corners' values, blended for a place `fx` and `fz` into the cell.
+@inline
+priv fn blended(corners: [u8; 4], fx: i64, fz: i64) -> i64 {
+    let (low, high) = (corners[0].to_i64(), corners[2].to_i64())
+    let near = (low << 16) + (corners[1].to_i64() - low) * fx
+    let far = (high << 16) + (corners[3].to_i64() - high) * fx
+    (near << 16) + (far - near) * fz >> 24
+}
+
+/// Smoothstepped value noise in 0..=65280, in cells of `1 << shift` voxels.
+pub fn value(seed: u64, salt: u64, x: i64, z: i64, shift: i64) -> i64 {
+    // At a cell's first corner the three others have no share: so it is at a quarter of the lattice's nodes for the
+    // smallest cells.
+    if (x | z) & (1 << shift) - 1 == 0 { return draw(seed, salt, [x >> shift, z >> shift]).to_u8().to_i64() << 8 }
+    blended(corners(seed, salt, [x >> shift, z >> shift]), ease(x, shift), ease(z, shift))
+}
+
+/// How far an edge between two kinds of ground is out at a column, -32640..=32640 (`MIDDLE`) of the most it may be:
+/// lobes of 32 m and of 16 m, eased once more so that they reach the ends of it.
+pub fn ragged(seed: u64, salt: u64, x: i64, z: i64) -> i64 {
+    let most = 2 * MIDDLE
+    let lobes = (value(seed, salt, x, z, 6) + value(seed, salt + 1, x, z, 5)) / 2
+    lobes * lobes * (3 * most - 2 * lobes) / (most * most) - MIDDLE
+}
+
+/// The most `ragged` differs between two columns at most `reach` apart on both axes.
+///
+/// A `value` changes by at most two parts of its range over a cell gone through slantwise: with one corner unlike the
+/// three others, which is the steepest, by `e'(x)(1 - e(z)) + e'(z)(1 - e(x))` of the ease `e`, 1.99 at most. Rounding
+/// takes under 3 of a value and 1 of their mean. The last ease makes one and a half times as much of that at most, and
+/// rounds once more.
+pub fn ragged_change(reach: i64) -> i64 {
+    let lobes = reach * 2 * 2 * MIDDLE * (64 + 32) / (64 * 32) / 2 + 4
+    (3 * lobes + 1) / 2 + 1
+}
+
+/// The whole root of a number that is not negative, rounded down. A land asks some of every spot, and std's own way, by
+/// steps of division, is too slow for that.
+@inline
+pub fn isqrt(v: i64) -> i64 {
+    // A float holds a number this small exactly, and the root of one under a square lies farther below the whole one
+    // than it rounds.
+    if v < 1 << 52 { return v.to_f64().sqrt().to_i64() }
+    let n = v.to_u64()
+    let root = n.to_f64().sqrt().to_u64()
+    // The float may have rounded to either side. A root is at most 2^32, and so is one over it, so neither square
+    // overflows.
+    if root * root > n {
+        root -= 1
+    } else if (root + 1) * (root + 1) <= n {
+        root += 1
+    }
+    root.to_i64()
+}
+
+/// Division by one number many times over, without the processor's own, which takes as long as twenty multiplications on
+/// those of a few years ago. It rounds as `/` does.
+@derive(Copy, Eq, Show)
+pub struct Divisor { priv by: u64, priv share: u64 }
+
+/// `by` is above zero.
+@inline
+pub fn Divisor.new(by: i64) -> Divisor { Divisor { by: by.to_u64(), share: std.u64.MAX / by.to_u64() } }
+
+/// With `share` the whole part of (2^64 - 1) / `by`, the product's upper half is the quotient or one under it.
+@inline
+priv fn Divisor.of_unsigned(d: Divisor, n: u64) -> u64 {
+    let quotient = std.u64.mul_hi(n, d.share)
+    if n - quotient * d.by >= d.by { quotient + 1 } else { quotient }
+}
+
+@inline
+pub fn Divisor.of(d: Divisor, n: i64) -> i64 {
+    let quotient = d.of_unsigned(n.unsigned_abs()).to_i64()
+    if n < 0 { -quotient } else { quotient }
+}
+
+/// The same, rounded down.
+@inline
+pub fn Divisor.floor_of(d: Divisor, n: i64) -> i64 {
+    if n >= 0 { return d.of(n) }
+    // `-1 - n` is not negative, whatever `n` is.
+    -1 - d.of(-1 - n)
+}
+
+/// The greatest number `divided` takes, either way from zero.
+pub const MAX_DIVIDED: i64 = (1 << 53) - 1
+
+/// `n / by` for one time only, by the processor's division of floats, which is far quicker than that of whole numbers on
+/// those of a few years ago. `by` is above zero and `n` within `MAX_DIVIDED`, so a float holds each exactly, and a
+/// quotient that is not whole lies `1 / by` or more from the next whole one, which is farther than it rounds.
+@inline
+pub fn divided(n: i64, by: i64) -> i64 { (n.to_f64() / by.to_f64()).to_i64() }
+
+/// The same, rounded down.
+@inline
+pub fn divided_floor(n: i64, by: i64) -> i64 { if n >= 0 { divided(n, by) } else { -1 - divided(-1 - n, by) } }
+
+/// Where a land's slow fields come from: drawn afresh for each spot, or kept over the spots of a square.
+pub trait Source {
+    /// What is drawn at the corners of a cell of the field.
+    fn corners(mut s: Self, seed: u64, salt: u64, cell: [i64; 2]) -> [u8; 4]
+}
+
+/// Draws each anew: for whoever asks about one spot.
+@derive(Copy)
+pub struct Afresh { }
+
+impl Source for Afresh {
+    fn corners(mut s: Afresh, seed: u64, salt: u64, cell: [i64; 2]) -> [u8; 4] {
+        corners(seed, salt, cell)
+    }
+}
+
+/// The cells kept of each slow field, along a side of a block of them, and the fields: the two sizes of each `CLIMATE`,
+/// `DISTRICT` and the three first octaves of the `LAND`.
+priv const KEPT_A_SIDE: i32 = 8
+priv const FIELDS: u64 = 8
+
+@derive(Copy)
+priv struct Kept { x: i32, z: i32, corners: [u8; 4] }
+
+/// What a field has in no cell of the world.
+priv const Kept.NONE: Kept = Kept { x: std.i32.MIN, z: 0, corners: [0; 4] }
+
+/// Keeps the corners of the cells last asked for. The spots of a square ask for the same few cells over and over.
+pub struct Cells { priv seed: u64, priv kept: Vec<Kept> }
+
+pub fn Cells.new() -> Cells {
+    let side = KEPT_A_SIDE.to_u64()
+    Cells { seed: 0, kept: Vec.filled(FIELDS * side * side, Kept.NONE) }
+}
+
+priv fn field(salt: u64) -> u64 { if salt < LAND { salt - CLIMATE[0] } else { salt - LAND + 5 } }
+
+impl Source for Cells {
+    @inline
+    fn corners(mut s: Cells, seed: u64, salt: u64, cell: [i64; 2]) -> [u8; 4] {
+        let (x, z) = (cell[0].to_i32(), cell[1].to_i32())
+        let place = (x & KEPT_A_SIDE - 1) + KEPT_A_SIDE * (z & KEPT_A_SIDE - 1)
+        let slot = place.to_u64() + field(salt) * (KEPT_A_SIDE * KEPT_A_SIDE).to_u64()
+        let kept = s.kept[slot]
+        if kept.x == x && kept.z == z && s.seed == seed { return kept.corners }
+        s.keep(slot, seed, salt, cell)
+    }
+}
+
+/// Draws a cell's corners into its slot.
+priv fn Cells.keep(mut s: Cells, slot: u64, seed: u64, salt: u64, cell: [i64; 2]) -> [u8; 4] {
+    if s.seed != seed {
+        for kept in mut s.kept { kept = Kept.NONE }
+        s.seed = seed
+    }
+    let drawn = corners(seed, salt, cell)
+    s.kept[slot] = Kept { x: cell[0].to_i32(), z: cell[1].to_i32(), corners: drawn }
+    drawn
+}
+
+/// `value` of one of the slow fields, through `source`.
+@inline
+pub fn slow<S: Source>(mut source: S, seed: u64, salt: u64, x: i64, z: i64, shift: i64) -> i64 {
+    blended(source.corners(seed, salt, [x >> shift, z >> shift]), ease(x, shift), ease(z, shift))
+}
+
+/// Two slow fields over cells of one size.
+@inline
+pub fn slow_pair<S: Source>(mut source: S, seed: u64, salts: [u64; 2], x: i64, z: i64, shift: i64) -> [i64; 2] {
+    let cell: [i64; 2] = [x >> shift, z >> shift]
+    let (fx, fz) = (ease(x, shift), ease(z, shift))
+    [blended(source.corners(seed, salts[0], cell), fx, fz), blended(source.corners(seed, salts[1], cell), fx, fz)]
+}
