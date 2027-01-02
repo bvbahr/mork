@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+#MISE description="Blood: hold a piece of the port against the Rust over many chunks, in release: mise run blood:oracle <piece> <chunks> <target>..."
+set -euo pipefail
+shopt -s inherit_errexit
+. tools/blood/env.sh
+usage="usage: mise run blood:oracle <piece of core/examples/oracle_<piece>.rs> <chunks> <blood test target>..."
+piece=${1:?$usage} chunks=${2:?$usage} target=${3:?$usage}
+export MORK_ORACLE=$blood_out/oracle
+mkdir -p "$MORK_ORACLE"
+rust cargo run --quiet --release -p mork-core --example "oracle_$piece" -- write "$MORK_ORACLE/$piece.chunks" "$chunks"
+# A kept verdict would be one on an earlier recording.
+BLOOD_NO_VERDICT_CACHE=1 exec nice -n 19 blood test "$target" "${@:4}" --release

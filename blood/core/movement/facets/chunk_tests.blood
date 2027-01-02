@@ -56,6 +56,35 @@ test "a voxel the ground only enters is a sliver" {
     assert high.filled([5, 6, 5]) && !high.sliver([5, 6, 5]) && !high.wholly_ground([5, 6, 5])
 }
 
+/// A digest of every question asked of every voxel, as `core/examples/oracle_facets.rs` takes it.
+priv fn answers(ground: ChunkGround) -> u64 {
+    let digest = core.world.hash.OFFSET_BASIS
+    for index in 0..core.world.coords.VOLUME {
+        let (x, y, z) = core.world.coords.local_xyz(index)
+        let voxel = [x, y, z]
+        let told: u8 = 0
+        if ground.filled(voxel) { told |= 1 }
+        if ground.holds_ground(voxel) { told |= 2 }
+        if ground.wholly_ground(voxel) { told |= 4 }
+        if ground.sliver(voxel) { told |= 8 }
+        digest = core.world.hash.fnv1a_step(digest, told)
+        for face in 0u64..6 {
+            let toward: [i32; 3] = [0; 3]
+            toward[face / 2] = if face % 2 == 0 { -1 } else { 1 }
+            // To the bit: one division of two whole numbers, which every build rounds alike.
+            let reach = ground.reach_into(voxel, toward).to_bits()
+            for byte in 0u32..4 { digest = core.world.hash.fnv1a_step(digest, (reach >> (8 * byte)).to_u8()) }
+        }
+    }
+    digest
+}
+
+test "the ground answers what the Rust's does" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        core.recorded.hold_to("facets") { chunk => answers(chunk.ground) }?
+    }
+}
+
 test "the ground reaches into a voxel as far as its highest point there" {
     for axis in 0u64..3 {
         // The surface is `at` voxels along an axis from the chunk's low side and rises by `rise` in one across it, the

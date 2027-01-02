@@ -4,5 +4,5 @@
 Package {
     name: "core"
     caps: []
-    test_caps: [.Fs]
+    test_caps: [.Fs, .Env]
 }

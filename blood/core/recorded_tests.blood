@@ -1,0 +1,40 @@
+namespace core.recorded
+
+/// Asks `answer` of each chunk that `core/examples/oracle_<piece>.rs` recorded, and holds it to what the Rust answered.
+/// The recording is the few chunks kept beside the code, or the many that `mise run blood:oracle` has made in the
+/// folder it names in `MORK_ORACLE`.
+pub fn hold_to(piece: str, answer: (Chunk) -> u64)
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound }
+{
+    let folder = std.sys.Env.var_non_empty("MORK_ORACLE") ?? "blood/core/fixtures"
+    let bytes = std.sys.Fs.read_regular_bounded("$folder/$piece.chunks", 1 << 30)?
+    let from = std.bytes.Reader.new(bytes.view_of())
+    let read: u64 = 0
+    while !from.is_empty() {
+        let chunk = Chunk.read(mut from).get()?
+        std.test.assert_eq("chunk $read, at ${chunk.at}", answer(chunk), from.u64_le().get()?)
+        read += 1
+    }
+    assert read > 0
+}
+
+test "a recording that is cut short or holds what can't be is no chunk" {
+    let words: u64 = 12
+    let marks: u64 = words + 2 * 4096 + 2 * 125
+    // All zeros is a chunk of air with its depths at zero.
+    let bytes: Vec<u8> = Vec.filled(marks + 4096, 0)
+    let whole = std.bytes.Reader.new(bytes.view_of())
+    assert Chunk.read(mut whole) is .Some(_) && whole.is_empty()
+    for length in [0u64, 11, marks, marks + 4095] {
+        let short = std.bytes.Reader.new(bytes.view_of()[..length])
+        assert Chunk.read(mut short) is .None
+    }
+    // A mark past the last shape's, and a word whose mode bits name no mode.
+    for (at, byte) in [(marks, 12u8), (words + 1, 0xff)] {
+        let wrong = bytes.clone()
+        wrong[at] = byte
+        let from = std.bytes.Reader.new(wrong.view_of())
+        assert Chunk.read(mut from) is .None
+    }
+}

@@ -1,6 +1,7 @@
 namespace core.movement.facets
 
-/// The numbers the Rust's tests draw (`core/src/movement/facets/tests.rs`), so that a seed tries the same cases in both.
+/// The numbers the Rust's tests draw (`core/src/movement/facets/tests.rs`), so that a seed tries the same cases in
+/// both.
 pub struct Rng { pub state: u64 }
 
 pub fn Rng.next(mut r: Rng) -> u64 {
