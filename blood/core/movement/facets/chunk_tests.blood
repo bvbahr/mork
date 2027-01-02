@@ -56,9 +56,18 @@ test "a voxel the ground only enters is a sliver" {
     assert high.filled([5, 6, 5]) && !high.sliver([5, 6, 5]) && !high.wholly_ground([5, 6, 5])
 }
 
-/// A digest of every question asked of every voxel, as `core/examples/oracle_facets.rs` takes it.
+/// `digest` with a word of bits, its lowest byte first.
+priv fn with_bits(digest: u64, bits: u64) -> u64 {
+    let out = digest
+    for byte in 0u64..8 { out = core.world.hash.fnv1a_step(out, (bits >> (8 * byte)).to_u8()) }
+    out
+}
+
+/// A digest of every question asked of every voxel, and of the cells' bits, which the questions alone would not tell
+/// from bits in another order, as `core/examples/oracle_facets.rs` takes it.
 priv fn answers(ground: ChunkGround) -> u64 {
-    let digest = core.world.hash.OFFSET_BASIS
+    let digest = with_bits(with_bits(core.world.hash.OFFSET_BASIS, ground.solid), ground.open)
+    for cell in 0..CELLS { digest = with_bits(with_bits(digest, ground.dug[cell]), ground.whole[cell]) }
     for index in 0..core.world.coords.VOLUME {
         let (x, y, z) = core.world.coords.local_xyz(index)
         let voxel = [x, y, z]

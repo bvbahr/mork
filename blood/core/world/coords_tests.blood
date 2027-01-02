@@ -20,6 +20,13 @@ test "a chunk's voxels run along x first, then z, then y" {
     assert index == VOLUME && index == 4096
 }
 
+test "a column's voxels lie where the Rust has them" {
+    let column = ColumnPos.new(-3, 5)
+    for (index, x, z) in [(0u64, -48i32, 80i32), (1, -47, 80), (16, -48, 81), (300, -36, 82), (4095, -33, 95)] {
+        assert column.voxel_column(index) == (x, z)
+    }
+}
+
 test "the world is a whole number of chunks tall" {
     let edge = MAX_CHUNK_XZ.to_i32()
     assert ChunkPos.new(0, MIN_CHUNK_Y, 0).in_world()

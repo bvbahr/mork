@@ -35,6 +35,12 @@ test "a run of none or past fifteen is refused" {
     for run in [1u8, 15] { assert Voxel.new(1, .On(run)).get()?.mode() == .On(run) }
 }
 
+test "a player's work is held square" {
+    // The words as the Rust has them, which a save and the wire carry.
+    assert Voxel.CLEARED.bits() == 0x800 && Voxel.new(core.world.block.AIR, PLAYER_WORK) == .Some(Voxel.CLEARED)
+    assert Voxel.new(5, PLAYER_WORK).get()?.bits() == 0x805
+}
+
 test "a mode names every run a mesh holds and no other" { assert LONGEST_ON == core.world.slope.MAX_RUN }
 
 test "a word is legal where its mode is its shape's and the ground can hold it" {
