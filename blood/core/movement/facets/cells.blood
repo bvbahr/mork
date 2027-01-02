@@ -77,9 +77,6 @@ pub struct Cells {
     priv shapes: [[u64; 4]; 64],
     /// What may be read of the ground: past it everything is solid to a sweep, gathered or not.
     priv within: Aabb,
-    /// How often cells were gathered, round and round, so that who means to read a gathering again can tell whether it
-    /// is still the last.
-    priv gatherings: u32,
     /// How many sweeps, overlaps, and cell queries asked past what may be read, ever: a step that does has declared too
     /// short a reach.
     priv outside: u32,
@@ -102,7 +99,6 @@ pub fn Cells.new(limit: Limit) -> Cells {
         held: [Cell.UNREAD; 64],
         shapes: [[0; 4]; 64],
         within: Aabb { low: [0; 3], high: [0; 3] },
-        gatherings: 0,
         outside: 0,
         sweeps: 0,
         replay_left: std.u32.MAX,
@@ -155,7 +151,6 @@ pub fn Cells.gather<G: Ground>(
     origin: core.world.coords.ChunkPos,
     bounds: Aabb,
 ) -> Gathered fails { TooLarge } {
-    c.gatherings = c.gatherings.wrapping_add(1)
     c.size = [0; 3]
     c.within = Aabb { low: [0; 3], high: [0; 3] }
     let (low, high) = cells_of(bounds)
