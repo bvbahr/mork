@@ -9,8 +9,11 @@ priv const NEXT: [u64; 6] = [1, 2, 0, 0, 2, 1]
 
 pub const TETRAHEDRA: u64 = 6
 
+priv const AXES: [[u64; 3]; 6] = [[0, 1, 2], [0, 2, 1], [2, 0, 1], [1, 0, 2], [1, 2, 0], [2, 1, 0]]
+
 /// A tetrahedron's axes, from the one its places lie furthest along to the one they lie least along.
-pub fn axes(t: u64) -> [u64; 3] { [FIRST[t], NEXT[t], 3 - FIRST[t] - NEXT[t]] }
+@inline(always)
+pub fn axes(t: u64) -> [u64; 3] { AXES[t] }
 
 /// The depths at the four corners of tetrahedron `t`, of a cell's eight: bit 0 of a corner's number is x, bit 1 y, bit
 /// 2 z.
@@ -152,9 +155,11 @@ pub fn filled(shape: Shape, clip: core.movement.facets.Aabb) -> u32 {
 @derive(Copy)
 priv struct Group { weight: i64, low: i32, high: i32 }
 
+@inline(always)
 priv fn Group.best(g: Group) -> i32 { if g.weight > 0 { g.high } else { g.low } }
 
 /// With the next in order, whose bounds are no higher.
+@inline(always)
 priv fn Group.pooled(g: Group, next: Group) -> Group {
     Group { weight: g.weight + next.weight, low: g.low, high: next.high }
 }
@@ -173,6 +178,7 @@ pub struct Greatest {
 }
 
 /// `to` with what `group` adds to it. `edge` is where the moving side of the box lies, and whether it is a high one.
+@inline(always)
 priv fn Greatest.with(to: Greatest, group: Group, edge: Option<(i32, bool)>) -> Greatest {
     let best = group.best()
     let out = Greatest { depth: to.depth + group.weight * best.to_i64(), growth: to.growth }

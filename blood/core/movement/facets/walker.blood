@@ -131,7 +131,7 @@ fn Walker.go_raised<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells
 /// Takes the body where a sweep got it.
 @inline(always)
 priv fn Walker.moved_by<L: core.movement.Ladders>(mut w: Walker<L>, limit: Limit, axis: Axis, by: i32, found: Sweep) {
-    w.now.body = w.now.body.moved(axis, found.moved)
+    w.now.body.shift(axis, found.moved)
     if found.moved != 0 { w.now.rests = false }
     if axis == .Y && by < 0 && found.met is .Some(face) {
         if bears(limit, face) { w.now.rests = true }

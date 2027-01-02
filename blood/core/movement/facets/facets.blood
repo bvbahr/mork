@@ -74,11 +74,18 @@ pub fn Aabb.leaves(b: Aabb, bounds: Aabb) -> bool {
 }
 
 /// The box, moved `by` along `axis`.
+@inline(always)
 pub fn Aabb.moved(b: Aabb, axis: Axis, by: i32) -> Aabb {
     let out = b
-    out.low[axis.index()] += by
-    out.high[axis.index()] += by
+    out.shift(axis, by)
     out
+}
+
+/// Moves the box `by` along `axis` where it lies.
+@inline(always)
+fn Aabb.shift(mut b: Aabb, axis: Axis, by: i32) {
+    b.low[axis.index()] += by
+    b.high[axis.index()] += by
 }
 
 /// The size of a kind's box, rounded once from what content says, so that everything that asks of the body asks of the

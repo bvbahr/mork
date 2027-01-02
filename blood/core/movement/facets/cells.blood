@@ -383,7 +383,8 @@ fn Cells.each_piece(c: Cells, space: Aabb, f: Piece -> ()) {
 @inline(always)
 priv fn Cells.cell_pieces(c: Cells, at: [i32; 3], space: Aabb, f: Piece -> ()) {
     let slot = c.slot(at)
-    let cell = c.held[slot]
+    // Looked at where it lies, as most cells are open and a copy of each would be the dearest part of them.
+    let cell: view Cell = c.held[slot]
     let marked = cell.dug | cell.whole != 0
     if cell.kind == .Open && !marked { return }
     let base = [at[0] * CELL, at[1] * CELL, at[2] * CELL]
@@ -391,10 +392,17 @@ priv fn Cells.cell_pieces(c: Cells, at: [i32; 3], space: Aabb, f: Piece -> ()) {
         f(.Block { block: Aabb.cube(base, CELL), face: .Unread })
         return
     }
-    let clip = Aabb { low: [0; 3], high: [0; 3] }
-    for i in 0u64..3 {
-        clip.low[i] = std.num.max(space.low[i] - base[i], 0)
-        clip.high[i] = std.num.min(space.high[i] - base[i], CELL)
+    let clip = Aabb {
+        low: [
+            std.num.max(space.low[0] - base[0], 0),
+            std.num.max(space.low[1] - base[1], 0),
+            std.num.max(space.low[2] - base[2], 0),
+        ],
+        high: [
+            std.num.min(space.high[0] - base[0], CELL),
+            std.num.min(space.high[1] - base[1], CELL),
+            std.num.min(space.high[2] - base[2], CELL),
+        ],
     }
     if marked {
         cell.voxel_pieces(c.shapes[slot], at, clip, f)

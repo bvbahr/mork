@@ -38,12 +38,22 @@ enum First {
     Steep,
 }
 
-/// The nearest contact found so far.
-struct Nearest { limit: Limit, first: First, distance: i32, rank: u8, met: Option<Face> }
+/// The nearest contact found so far. Where there is none yet, `rank` is below every face's and `face` says nothing. Not an
+/// `Option`, as that makes a sweep a hundredth slower.
+struct Nearest { limit: Limit, first: First, distance: i32, rank: i32, face: Face }
+
+/// Of a sweep that may go `distance` and has met nothing yet.
+@inline(always)
+fn Nearest.within(limit: Limit, first: First, distance: i32) -> Nearest {
+    Nearest { limit, first, distance, rank: -1, face: .Unread }
+}
+
+@inline(always)
+fn Nearest.met(n: Nearest) -> Option<Face> { if n.rank < 0 { .None } else { .Some(n.face) } }
 
 /// Of faces met at one distance, the one that ranks higher is told: a cube, a cut, a facet within the limit, a steeper
 /// one that faces up, any other; the facets the other way round where the steep come first.
-priv fn Nearest.rank_of(n: Nearest, face: Face) -> u8 {
+priv fn Nearest.rank_of(n: Nearest, face: Face) -> i32 {
     match face {
         .Cube(_) => 5,
         .Cut => 4,
@@ -61,10 +71,10 @@ priv fn Nearest.rank_of(n: Nearest, face: Face) -> u8 {
 fn Nearest.take(mut n: Nearest, distance: i32, face: Face) {
     if distance > n.distance { return }
     let rank = n.rank_of(face)
-    if distance < n.distance || n.met is .None || rank > n.rank {
+    if distance < n.distance || rank > n.rank {
         n.distance = distance
         n.rank = rank
-        n.met = .Some(face)
+        n.face = face
     }
 }
 
@@ -146,7 +156,7 @@ priv fn Cells.sweep_telling(mut c: Cells, body: Aabb, axis: Axis, by: i32, first
     let a = axis.index()
     let up = by > 0
     let want = if up { by } else { by.saturating_mul(-1) }
-    let nearest = Nearest { limit: c.limit, first, distance: want, rank: 0, met: .None }
+    let nearest = Nearest.within(c.limit, first, want)
     c.sweeps = c.sweeps.saturating_add(1)
     // How far the box gets before what it enters may not be read.
     let within = c.within
@@ -191,7 +201,7 @@ priv fn Cells.sweep_telling(mut c: Cells, body: Aabb, axis: Axis, by: i32, first
             }
         }
     }
-    Sweep { moved: if up { nearest.distance } else { -nearest.distance }, met: nearest.met }
+    Sweep { moved: if up { nearest.distance } else { -nearest.distance }, met: nearest.met() }
 }
 
 /// The ground's plane in one tetrahedron of a cell.
@@ -210,19 +220,20 @@ priv fn Tetrahedron.fills(ground: Tetrahedron, clip: Aabb) -> bool {
 @derive(Copy)
 priv struct Advance { axis: u64, up: bool, leads: i32, length: i32 }
 
-/// The part of the slab `clip` that the box has entered when it has gone `gone`.
-priv fn Advance.entered(w: Advance, clip: Aabb, gone: i32) -> Aabb {
-    let part = clip
+/// Cuts `part`, which is the slab, to what of it the box has entered when it has gone `gone`. It is cut where it lies,
+/// as a box that is handed back is copied right after one of its numbers was written, and the copy waits for that.
+@inline(always)
+priv fn Advance.enter(w: Advance, mut part: Aabb, gone: i32) {
     if w.up {
-        part.high[w.axis] = std.num.min(clip.high[w.axis], w.leads + gone)
+        part.high[w.axis] = std.num.min(part.high[w.axis], w.leads + gone)
     } else {
-        part.low[w.axis] = std.num.max(clip.low[w.axis], w.leads - gone)
+        part.low[w.axis] = std.num.max(part.low[w.axis], w.leads - gone)
     }
-    part
 }
 
 priv fn Advance.reaches(w: Advance, ground: Tetrahedron, clip: Aabb, gone: i32) -> bool {
-    let part = w.entered(clip, gone)
+    let part = clip
+    w.enter(mut part, gone)
     part.high[w.axis] > part.low[w.axis] && ground.fills(part)
 }
 
@@ -251,7 +262,9 @@ priv fn Advance.contact(w: Advance, ground: Tetrahedron, clip: Aabb, of: Aabb, m
     }
     // A tetrahedron that what the box has entered only touches has no say in the face: the depth is one across what two
     // share, so another, which the box does enter, meets at the same distance.
-    if !core.movement.facets.depth.shares(ground.t, w.entered(clip, hit)) { return }
+    let entered = clip
+    w.enter(mut entered, hit)
+    if !core.movement.facets.depth.shares(ground.t, entered) { return }
     // Met in the side that the voxel or the cell ends in, with ground right behind it, it is a cut face, whatever plane
     // lies further in.
     let side = if w.up { of.low[w.axis] } else { of.high[w.axis] }
@@ -270,7 +283,8 @@ priv fn Advance.along_tangents(w: Advance, ground: Tetrahedron, clip: Aabb, far:
     let gone = far
     let moving = core.movement.facets.depth.Side { axis: w.axis, up: w.up }
     for _ in 0..TANGENTS {
-        let part = w.entered(clip, gone)
+        let part = clip
+        w.enter(mut part, gone)
         let found = core.movement.facets.depth.greatest(ground.low_depth, ground.grows, ground.t, part, .Some(moving))
         let .Some(g) = found else { return gone }
         // It never falls as the box's side moves out.
