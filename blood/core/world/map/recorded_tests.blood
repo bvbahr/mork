@@ -33,19 +33,36 @@ priv fn Numbers.country(mut n: Numbers) -> Country fails { std.NotFound } {
     Country { home, base, octaves, push, settled, odds, layers: n.layers()?, place_layers: n.layers()? }
 }
 
-/// The map that the recording begins with.
-pub fn Numbers.map(mut n: Numbers) -> Map fails { std.NotFound } {
-    let (blend, fray) = (n.next()?, n.next()?)
-    let countries: Vec<Country> = Vec.new()
-    for _ in 0..n.index()? { countries.push(n.country()?) }
-    let start = Start { country: n.index()?, calm: n.next()?, fade: n.next()? }
+priv fn Numbers.start(mut n: Numbers) -> Option<Start> fails { std.NotFound } {
+    let (country, calm, fade) = (n.maybe()?, n.next()?, n.next()?)
+    if country is .Some(c) { .Some(Start { country: c, calm, fade }) } else { .None }
+}
+
+priv fn Numbers.places(mut n: Numbers) -> Option<Places> fails { std.NotFound } {
     let kinds: Vec<PlaceKind> = Vec.new()
     for _ in 0..n.index()? {
         kinds.push(PlaceKind { level_radius: n.next()?, rank: n.next()?.to_u32(), asks: n.maybe()? })
     }
+    if kinds.is_empty() { return .None }
     let crossroads = Crossroads { level_radius: n.next()?, asks: n.maybe()? }
     let spacing = Spacing { least: n.next()?, more: n.next()?, stretch: n.next()? }
-    let centre = Centre { kind: n.index()?, joined_by: n.maybe()? }
+    let (kind, joined_by) = (n.maybe()?, n.maybe()?)
+    let centre: Option<Centre> = if kind is .Some(k) { .Some(Centre { kind: k, joined_by }) } else { .None }
+    .Some(Places { kinds, crossroads, spacing, centre })
+}
+
+/// What the ground is made of, as `core/examples/maps/mod.rs` writes it: a map, and before it the rock under it and the
+/// depth of its subsoil.
+pub fn Numbers.ground(mut n: Numbers) -> (u16, i32, Map) fails { std.NotFound } {
+    let (rock, subsoil_depth) = (n.next()?.to_u16(), n.next()?.to_i32())
+    (rock, subsoil_depth, n.map()?)
+}
+
+priv fn Numbers.map(mut n: Numbers) -> Map fails { std.NotFound } {
+    let (blend, fray) = (n.next()?, n.next()?)
+    let countries: Vec<Country> = Vec.new()
+    for _ in 0..n.index()? { countries.push(n.country()?) }
+    let (start, places) = (n.start()?, n.places()?)
     let roads: Vec<Road> = Vec.new()
     for _ in 0..n.index()? {
         roads.push(
@@ -69,19 +86,19 @@ pub fn Numbers.map(mut n: Numbers) -> Map fails { std.NotFound } {
         bend_length: n.next()?,
         bend: n.next()?,
     }
-    let places = Places { kinds, crossroads, spacing, centre: .Some(centre) }
-    Map { countries, blend, fray, start: .Some(start), places: .Some(places), roads, way }
+    Map { countries, blend, fray, start, places, roads, way }
 }
 
-/// The map of the recording beside the code, for tests of what every map holds to.
+/// The content's map, which the recording beside the code begins with, for tests of what every map holds to.
 fn recorded_map() -> Map
     needs { std.sys.Fs, std.sys.Env }
     fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
 {
     let (bytes, _) = core.recorded.recording("map", KEPT)?
     let from = Numbers.of(bytes.view_of())
-    for _ in 0u64..2 { from.next()? }
-    from.map()?
+    from.next()?
+    let (_, _, map) = from.ground()?
+    map
 }
 
 /// A digest of numbers.
@@ -130,8 +147,9 @@ priv fn land(m: Map, seed: u64, square: [i64; 2]) -> u64 {
     digest.told
 }
 
-priv fn links(r: Rules, mut survey: Survey, square: [i64; 2]) -> u64 {
+priv fn links(m: Map, seed: u64, mut survey: Survey, square: [i64; 2]) -> u64 {
     let digest = Digest {}
+    let .Some(r) = Rules.of(m, seed) else { return digest.told }
     survey.start(square)
     for z in -1i64..=1 {
         for x in -1i64..=1 {
@@ -145,7 +163,7 @@ priv fn links(r: Rules, mut survey: Survey, square: [i64; 2]) -> u64 {
             }
         }
     }
-    digest.take_all(survey.centre(r, region_of(square)))
+    if r.places.centre is .Some(_) { digest.take_all(survey.centre(r, region_of(square))) }
     let near: Vec<[[i64; 2]; 2]> = Vec.new()
     survey.near_links(r, mut near)
     for ends in near {
@@ -188,7 +206,12 @@ priv fn ground(m: Map, seed: u64, list: List) -> u64 {
         let foot = list.foot(m, mut source, seed, at[0], at[1])
         digest.take_all([foot.ground, flag(foot.bored > 0)])
         if foot.bored == 0 { continue }
-        for down in 0i64..64 { digest.take(foot.depth(foot.ground.div_floor(Q) - 2 * down)) }
+        // Down to the world's floor.
+        let y = foot.ground.div_floor(Q)
+        while y >= core.world.coords.MIN_Y.to_i64() {
+            digest.take(foot.depth(y))
+            y -= 2
+        }
     }
     digest.told
 }
@@ -253,24 +276,30 @@ priv fn hold_squares()
 {
     let (bytes, recorded) = core.recorded.recording("map", KEPT)?
     let from = Numbers.of(bytes.view_of())
-    let (rock, subsoil_depth) = (from.next()?, from.next()?)
-    let m = from.map()?
-    // Only where the Rust has read the set just now: the recording beside the code may be of an older one.
-    if std.sys.Env.var_non_empty("MORK_ORACLE_PIECE") == .Some("map") {
-        let (made, map) = read(std.sys.Env.var_non_empty("MORK_ORACLE_CONTENT").get()?)?
-        std.test.assert_eq("the rock", made.rock.to_i64(), rock)
-        std.test.assert_eq("the subsoil's depth", made.shape.subsoil_depth.to_i64(), subsoil_depth)
-        std.test.assert_eq("the map that content says", map, m)
-    }
+    let m = Map { countries: Vec.new(), blend: 0, fray: 0, start: .None, places: .None, roads: Vec.new() }
     let (survey, builder, list) = (Survey.new(), Builder.new(), List.new())
     for n in 0..recorded {
+        if from.next()? == 1 {
+            let (rock, subsoil_depth, map) = from.ground()?
+            m = map.clone()
+            // Only where the Rust has read the set just now: the recording beside the code may be of an older one.
+            if n == 0 && std.sys.Env.var_non_empty("MORK_ORACLE_PIECE") == .Some("map") {
+                let (made, said) = read(std.sys.Env.var_non_empty("MORK_ORACLE_CONTENT").get()?)?
+                std.test.assert_eq("the rock", made.rock, rock)
+                std.test.assert_eq("the subsoil's depth", made.shape.subsoil_depth, subsoil_depth)
+                std.test.assert_eq("the map that content says", said, m)
+            }
+        }
         let seed = from.next()?.to_u64()
         let square: [i64; 2] = [from.next()?, from.next()?]
-        let rules = Rules.of(m, seed).get()?
         builder.build(m, seed, square, mut list)
         let at = "square $n, (${square[0]}, ${square[1]}) of seed $seed"
+        // The Rust has no room for more, and here it would be allocated.
+        let (near, past) = (builder.near.len(), builder.past.len())
+        let fits = near <= MAX_NEAR_LINKS && near + past <= MAX_LIST_ROADS
+        std.test.assert_eq("room for the $near and $past links of $at", fits, true)
         std.test.assert_eq("land of $at", land(m, seed, square), from.next()?.to_u64())
-        std.test.assert_eq("links of $at", links(rules, mut survey, square), from.next()?.to_u64())
+        std.test.assert_eq("links of $at", links(m, seed, mut survey, square), from.next()?.to_u64())
         std.test.assert_eq("roads of $at", roads(list), from.next()?.to_u64())
         std.test.assert_eq("ground of $at", ground(m, seed, list), from.next()?.to_u64())
         std.test.assert_eq("layers of $at", layers(m, seed, list), from.next()?.to_u64())

@@ -1,26 +1,22 @@
-//! What the map of a square answers, as the Rust has it, for the port to Blood: `write FILE SQUARES` writes the map that
-//! the content folder `MORK_ORACLE_CONTENT` asks for, in numbers, and then squares, each with a digest of its land, its
-//! places and links, its roads, its ground and its layers. All is little-endian in 64 bits with nothing between.
-//!
-//! The map has no buildings, whose port is a later piece. They are taken out before a square is made, and change nothing
-//! of the rest.
+//! What the map of a square answers, as the Rust has it, for the port to Blood: `write FILE SQUARES` writes squares of
+//! the content's map and of random lawful ones (`maps`), each map before its first square, and each square with a digest
+//! of its land, its places and links, its roads, its ground and its layers. All is little-endian in 64 bits with nothing
+//! between.
 
 #![allow(clippy::cast_possible_wrap, reason = "counts and indices are small, and digests are written as they lie")]
 
+use std::env;
 use std::error::Error;
-use std::path::Path;
-use std::sync::Arc;
-use std::{env, fs};
 
-use mork_core::content::SharedContent;
-use mork_core::world::buildings::CompiledLibrary;
+use mork_core::world::coords::MIN_Y;
 use mork_core::world::hash::{OFFSET_BASIS, fnv1a_step};
 use mork_core::world::map::{
-    Asked, Builder, Foot, Layers, List, Map, OnRoad, Past, REGION, ROAD_REACH, Rect, SQUARE, Square, Survey, touches,
+    Asked, Builder, Foot, List, Map, OnRoad, Past, REGION, ROAD_REACH, Rect, SQUARE, Square, Survey, touches,
 };
-use mork_core::world::worldgen::MorkWorldgen;
 
-const SEEDS: [u64; 8] = [1, 5, 42, 77_777, 0x6d6f_726b, 0xdead_beef_cafe, u64::MAX, 1 << 63];
+mod maps;
+
+use maps::{Ground, SEEDS, both, maybe};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -28,36 +24,46 @@ fn main() -> Result<(), Box<dyn Error>> {
     if what != "write" {
         return Err("usage: oracle_map write FILE SQUARES".into());
     }
-    let folder = env::var("MORK_ORACLE_CONTENT").map_err(|_| "MORK_ORACLE_CONTENT names no compiled content")?;
-    let content = SharedContent::load(Path::new(&folder))?;
-    let mut map = content.map().ok_or("the content has no map")?;
-    map.buildings = Arc::new(CompiledLibrary::default());
-    map.lone = None;
-
-    let mut out = numbers(&map, &content.worldgen());
-    let mut made = Made::default();
-    let (mut builder, mut asked) = (Box::new(Builder::new()), Box::new(Asked::new()));
-    for (seed, square) in squares(count.parse()?) {
-        let mut list = Box::new(List::new());
-        let past = builder.build_with_past(&map, seed, square, &mut list);
-        out.extend([seed as i64, square[0], square[1]]);
-        out.push(land(&map, seed, square));
-        out.push(links(&map, seed, square, &mut asked, &mut made));
-        out.push(roads(&list, square, &mut made));
-        out.push(ground(&map, seed, square, &list, &past, &mut made));
-        let edge = edge(&map, seed, square, &mut asked);
-        out.push(layers(&map, seed, square, &edge, &list, &past, &mut made));
+    let content = maps::of_content()?;
+    let mut out = Vec::new();
+    let mut squares = Squares {
+        builder: Box::new(Builder::new()),
+        asked: Box::new(Asked::new()),
+        made: Made::default(),
+        left: count.parse()?,
+        out: &mut out,
+    };
+    for (n, at) in RARE.into_iter().enumerate() {
+        squares.write(&content, n == 0, at);
     }
-    eprintln!("{made:?}");
-    Ok(fs::write(file, out.into_iter().flat_map(i64::to_le_bytes).collect::<Vec<_>>())?)
+    let (mut ours, mut others) = (maps::Draw::new(), maps::Draw::new());
+    let mut turn = 0;
+    while squares.left > 0 {
+        for n in 0..8 {
+            // The content's map stands again after the others.
+            squares.write(&content, n == 0, ours.square(turn + n));
+        }
+        for n in (0..8).step_by(4) {
+            let ground = others.ground();
+            for i in 0..4 {
+                squares.write(&ground, i == 0, others.square(turn + n + i));
+            }
+        }
+        turn += 8;
+    }
+    eprintln!("{:?}", squares.made);
+    maps::write(file, out)
 }
 
 /// How much of what is rare the squares hold, so that whoever reads a pass knows what it is of.
 #[derive(Debug, Default)]
 struct Made {
+    maps: usize,
     main_links: usize,
     beside_roads: usize,
     bored_columns: usize,
+    /// In voxels under the ground.
+    deepest_bore: i64,
     past_roads_squares: usize,
     treads: usize,
     grounds: std::collections::BTreeSet<u16>,
@@ -76,72 +82,42 @@ const RARE: [(u64, Square); 8] = [
     (SEEDS[5], [-195, 1_072]),
 ];
 
-/// The squares to ask: the rare ones, and then by turns some round the start, anywhere, and at the world's ends.
-fn squares(count: usize) -> impl Iterator<Item = (u64, Square)> {
-    let mut state = 0x6d6f_726b_u64;
-    let mut drawn = move |bound: i64| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        ((state >> 16) as i64).rem_euclid(2 * bound + 1) - bound
-    };
-    // The world ends 2^30 voxels out, and a square's map asks others up to 27 squares off.
-    let end = (1 << 30) / SQUARE - 32;
-    let all = (0..).map(move |i| {
-        let square = match i / SEEDS.len() % 3 {
-            0 => [drawn(12), drawn(12)],
-            1 => [drawn(2_000), drawn(2_000)],
-            _ => {
-                let along = drawn(end);
-                let out = if drawn(1) < 0 { -end } else { end };
-                if i % 2 == 0 { [along, out] } else { [out, along] }
-            }
-        };
-        (SEEDS[i % SEEDS.len()], square)
-    });
-    RARE.into_iter().chain(all).take(count)
+/// Writes `count` squares after the content's own map: the rare ones, and then by turns eight of the content's and four
+/// of each of two other maps, which stand before theirs.
+struct Squares<'a> {
+    builder: Box<Builder>,
+    asked: Box<Asked>,
+    made: Made,
+    left: usize,
+    out: &'a mut Vec<i64>,
 }
 
-/// A number, or -1 for none.
-fn maybe(n: Option<usize>) -> i64 {
-    n.map_or(-1, |n| n as i64)
-}
-
-fn both(layers: Layers) -> [i64; 2] {
-    [layers.surface, layers.subsoil].map(i64::from)
-}
-
-/// The map and what the ground takes of worldgen, as `core.world.map.recorded_map` reads them.
-fn numbers(map: &Map, worldgen: &MorkWorldgen) -> Vec<i64> {
-    let mut out = vec![worldgen.rock.into(), worldgen.shape.subsoil_depth.into()];
-    out.extend([map.blend, map.fray, map.countries.len() as i64]);
-    for country in &map.countries {
-        out.extend(country.home);
-        out.push(country.base);
-        out.extend(country.octaves);
-        out.extend([country.push, country.settled, country.odds.len() as i64]);
-        out.extend(country.odds.iter().map(|&odds| i64::from(odds)));
-        out.extend(both(country.layers));
-        out.extend(both(country.place_layers));
+impl Squares<'_> {
+    /// Writes the square where there is still one to write, after `map` where it is the first on that.
+    fn write(&mut self, ground: &Ground, first: bool, (seed, square): (u64, Square)) {
+        if self.left == 0 {
+            return;
+        }
+        self.left -= 1;
+        let map = &ground.map;
+        let mut list = Box::new(List::new());
+        let past = self.builder.build_with_past(map, seed, square, &mut list);
+        self.out.push(first.into());
+        if first {
+            self.out.extend(ground.numbers());
+            self.made.maps += 1;
+        }
+        self.out.extend([seed as i64, square[0], square[1]]);
+        let edge = edge(map, seed, square, &mut self.asked);
+        let digests = [
+            land(map, seed, square),
+            links(map, seed, square, &mut self.asked, &mut self.made),
+            roads(&list, square, &mut self.made),
+            self::ground(map, seed, square, &list, &past, &mut self.made),
+            layers(map, seed, square, &edge, &list, &past, &mut self.made),
+        ];
+        self.out.extend(digests);
     }
-    let start = map.start.expect("the content's map has a start");
-    out.extend([start.country as i64, start.calm, start.fade]);
-    let places = map.places.as_ref().expect("the content's map has places");
-    out.push(places.kinds.len() as i64);
-    for kind in &places.kinds {
-        out.extend([kind.level_radius, kind.rank.into(), maybe(kind.asks)]);
-    }
-    out.extend([places.crossroads.level_radius, maybe(places.crossroads.asks)]);
-    out.extend([places.spacing.least, places.spacing.more, places.spacing.stretch]);
-    let centre = places.centre.expect("the content's map has centres");
-    out.extend([centre.kind as i64, maybe(centre.joined_by), map.roads.len() as i64]);
-    for road in &map.roads {
-        out.extend([road.half_width, road.rise, road.cut, road.tunnel, road.surface.into()]);
-    }
-    let way = map.way.expect("the content's map has roads");
-    out.extend([way.steep, way.across, way.turn, way.lean, way.wild, way.climb]);
-    out.extend([way.bend_reach, way.bend_length, way.bend]);
-    out
 }
 
 /// A digest of numbers.
@@ -178,14 +154,14 @@ fn land(map: &Map, seed: u64, square: Square) -> i64 {
 /// may shape the square are main roads.
 fn links(map: &Map, seed: u64, square: Square, asked: &mut Asked, made: &mut Made) -> i64 {
     let mut digest = Digest::new();
-    let mut survey = Survey::new(map, seed, square, asked).expect("the content's map has places");
+    let Some(mut survey) = Survey::new(map, seed, square, asked) else { return digest.told() };
     for near in Rect::neighbours(square).squares() {
         let place = survey.place(near);
         digest.take(place.at);
         digest.take([place.height, place.settled, maybe(place.kind), survey.spacing(near)]);
         digest.take(survey.links(near).of(near).flatten());
     }
-    digest.take(survey.centre(square.map(|n| n.div_euclid(REGION))).expect("the content's map has centres"));
+    digest.take(survey.centre(square.map(|n| n.div_euclid(REGION))).into_iter().flatten());
     for from in Rect::link_origins(square).squares() {
         for to in survey.links(from).of(from).filter(|&to| to > from) {
             let [a, b] = [from, to].map(|end| survey.place(end).at);
@@ -226,8 +202,8 @@ fn roads(list: &List, square: Square, made: &mut Made) -> i64 {
     digest.told()
 }
 
-/// The ground of the square's columns and of the nodes round it, and how deep points down to 128 voxels under it lie
-/// where it is bored.
+/// The ground of the square's columns and of the nodes round it, and how deep points from there down to the world's floor
+/// lie where it is bored.
 fn ground(map: &Map, seed: u64, square: Square, list: &List, past: &Past, made: &mut Made) -> i64 {
     let mut digest = Digest::new();
     made.past_roads_squares += usize::from(*past != Past::default());
@@ -236,7 +212,10 @@ fn ground(map: &Map, seed: u64, square: Square, list: &List, past: &Past, made: 
         digest.take([foot.ground, foot.has_bores().into()]);
         if foot.has_bores() {
             made.bored_columns += 1;
-            digest.take((0..64).map(|down| foot.depth(foot.ground.div_euclid(256) - 2 * down)));
+            let top = foot.ground.div_euclid(256);
+            digest.take((i64::from(MIN_Y)..=top).rev().step_by(2).map(|y| foot.depth(y)));
+            let lowest = (i64::from(MIN_Y)..=top).find(|&y| foot.depth(y) <= 0).unwrap_or(top);
+            made.deepest_bore = made.deepest_bore.max(top - lowest);
         }
     }
     digest.told()
@@ -245,9 +224,10 @@ fn ground(map: &Map, seed: u64, square: Square, list: &List, past: &Past, made: 
 /// Columns along 32 ways out of the square's own place, over the ragged edge where its ground ends: a grid that says so
 /// little of each place would miss an edge a voxel off.
 fn edge(map: &Map, seed: u64, square: Square, asked: &mut Asked) -> Vec<[i64; 2]> {
-    let place = Survey::new(map, seed, square, asked).expect("the content's map has places").place(square);
-    let Some(kind) = place.kind else { return Vec::new() };
-    let level = map.places.as_ref().expect("the content's map has places").kinds[kind].level_radius;
+    let Some(mut survey) = Survey::new(map, seed, square, asked) else { return Vec::new() };
+    let place = survey.place(square);
+    let (Some(kind), Some(places)) = (place.kind, &map.places) else { return Vec::new() };
+    let level = places.kinds[kind].level_radius;
     let corner = square.map(|n| n * SQUARE);
     (0..32)
         .flat_map(|ray| (level * 5 / 8..level + 24).map(move |out| (ray, out)))

@@ -7,9 +7,9 @@
 namespace core.world.map
 
 /// The links whose roads may shape one square: where places lie as their squares allow, no square has more near it.
-priv const MAX_NEAR_LINKS: u64 = 12
+const MAX_NEAR_LINKS: u64 = 12
 /// Those, and as many of each square at its sides.
-priv const MAX_LIST_ROADS: u64 = 5 * MAX_NEAR_LINKS
+const MAX_LIST_ROADS: u64 = 5 * MAX_NEAR_LINKS
 /// The places round a square, and its own among them.
 priv const LIST_PLACES: u64 = 9
 priv const OWN: u64 = 4
@@ -109,15 +109,15 @@ priv fn strip(side: [i64; 2]) -> Rect {
 
 /// A link that does not touch the square itself, and the side past which its road may shape the nodes next to it.
 @derive(Copy)
-priv struct PastLink { ends: [[i64; 2]; 2], side: u64 }
+struct PastLink { ends: [[i64; 2]; 2], side: u64 }
 
 /// Works out lists. It holds what one takes, so whoever owns it makes any number with no allocation.
 pub struct Builder {
     priv survey: Survey,
     priv routing: Routing,
     priv tunnels: Tunnels,
-    priv near: Vec<[[i64; 2]; 2]>,
-    priv past: Vec<PastLink>,
+    near: Vec<[[i64; 2]; 2]>,
+    past: Vec<PastLink>,
 }
 
 pub fn Builder.new() -> Builder {
