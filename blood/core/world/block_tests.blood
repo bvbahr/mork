@@ -47,10 +47,34 @@ test "a shape is solid without a ramp and stops light only as a slant" {
     for shape in [Shape.Slant, .Post, .Panel] {
         let fits = MorkBlock { shape, opaque: shape == .Slant, ..STONE }
         assert refusal(fits) == ""
-        assert refusal(MorkBlock { solid: false, ..fits }).starts_with("block 1: ")
-        assert refusal(MorkBlock { opaque: !fits.opaque, ..fits }).starts_with("block 1: ")
-        assert refusal(MorkBlock { ramp_length: 1, ..fits }).starts_with("block 1: ")
+        let rule = if shape == .Slant {
+            "a slant must be solid and opaque"
+        } else {
+            "a post or a panel must be solid and not opaque"
+        }
+        for (opaque, solid) in [(fits.opaque, false), (!fits.opaque, true), (!fits.opaque, false)] {
+            assert refusal(MorkBlock { opaque, solid, ..fits }) == "block 1: $rule: opaque $opaque, solid $solid"
+        }
+        let ramped = refusal(MorkBlock { ramp_length: 1, ..fits })
+        assert ramped == "block 1: ramp_length 1 on a shape, which no slope eases"
     }
+}
+
+test "what a player may place and climb is the palette's alone" {
+    let table = MorkBlockTable { kinds: 3 }
+    let ladder = MorkBlock { shape: .Ladder(Facing.ALL[1]) }
+    table.blocks[1] = STONE
+    table.blocks[2] = ladder
+    table.blocks[3] = STONE
+    table.blocks[4] = ladder
+    let placeable: Vec<bool> = []
+    let climbed: Vec<Option<Facing>> = []
+    for id in 0u16..5 {
+        placeable.push(table.placeable(id))
+        climbed.push(table.ladder(id))
+    }
+    assert placeable == [false, true, false, false, false]
+    assert climbed == [.None, .None, .Some(Facing.ALL[1]), .None, .None]
 }
 
 test "a facing's ways agree" {

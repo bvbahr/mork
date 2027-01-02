@@ -126,7 +126,7 @@ pub fn MorkBlock.validate(b: MorkBlock) fails { core.content.Refused } {
     }
     if b.is_shaped() {
         if !b.solid || b.opaque != (b.shape == .Slant) {
-            let rule = if b.shape == .Slant { "a slant must be" } else { "a post or a panel must be solid and not" }
+            let rule = if b.shape == .Slant { "a slant must be solid and" } else { "a post or a panel must be solid and not" }
             core.content.refuse("$rule opaque: opaque ${b.opaque}, solid ${b.solid}")?
         }
         if b.ramp_length > 0 {
