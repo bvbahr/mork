@@ -5,8 +5,8 @@
 /// 100. One figure over that refutes it. The shared list without locks stands beside them as information: threads that
 /// share chunks also share them in the processor's cache, which could hide what a lock costs.
 ///
-/// The first run on deb19 kept to it at the middle, and at 4 threads missed it at the 99th. `Way.Passing` was added
-/// then, and is held to the same bound.
+/// On deb19, 2027-01-02, it held at every middle and with 1 and 2 threads at the 99th too, and with 4 it was missed
+/// there. `Way.Passing` was added after the first run to mend that, under the same bound, and didn't do so reliably.
 namespace loading_bench.slots
 
 /// The chunks that are read, from the world's ground with as much over it as under it.
