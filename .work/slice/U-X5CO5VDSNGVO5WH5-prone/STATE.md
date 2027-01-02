@@ -48,7 +48,9 @@ crouch (only what must stay open for it); aiming while lying (harm); swimming; m
   DESIGN.md ends with where they meet.
 
 ## Next
-Step 2 of PLAN.md, no legs in walls, by `WALLS.md`, from main, when a slot is free: the engine's gate (task/engine-choice) and task/base-on-facets have the two there are. Its code gets the normal review; the design had two rounds with astra, and what the second left open was mended and tried by brute force on `trial/prone-walls` (0c2097039, never merged). Open until step 2 has run: whether eight who flick round on strewn ground fit beside the worst siege. Step 3 is graphical and settles how a sight point learns its ground; mork-looks-2 is told before it starts. For step 4: a blow sent just as a getting up ends may miss its own swing on the screen, as the gate goes by the pose last published (`Predictor::lies_by`, astra, low); the blow itself lands.
+Stopped in Rust: the owner lets only the new ground be finished there (2027-01-02, `blood/port-start/port-start.ask.json` on the shelf). Steps 2 to 4 are built in Blood, by milestone/blood's plan, and step 1 is ported as main has it.
+
+Step 2 of PLAN.md, no legs in walls, by `WALLS.md`. Its code gets the normal review; the design had two rounds with astra, and what the second left open was mended and tried by brute force on `trial/prone-walls` (0c2097039, never merged). Open until step 2 has run: whether eight who flick round on strewn ground fit beside the worst siege. Step 3 is graphical and settles how a sight point learns its ground; mork-looks-2 is told before it starts. For step 4: a blow sent just as a getting up ends may miss its own swing on the screen, as the gate goes by the pose last published (`Predictor::lies_by`, astra, low); the blow itself lands.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
