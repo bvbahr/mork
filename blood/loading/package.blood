@@ -2,6 +2,7 @@
 /// may use a program's.
 Package {
     name: "loading"
-    caps: []
-    deps: [Dep { name: "core", caps: [] }]
+    caps: [.Scheduler]
+    test_caps: [.Fs]
+    deps: [Dep { name: "core", caps: [] }, Dep { name: "jobs", caps: [.Scheduler] }]
 }

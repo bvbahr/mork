@@ -1,0 +1,189 @@
+/// The world round a moving point, made by threads beside the one that moves it. That one calls `Loading.call` once a frame,
+/// which takes back what is made and hands out what is next, and never waits.
+namespace loading
+
+/// What the chunks are made by, the same for all of them.
+pub struct World {
+    pub worldgen: core.world.worldgen.MorkWorldgen,
+    pub map: core.world.map.Map,
+    pub seed: u64,
+}
+
+/// A job: a few numbers that name slots, where what it makes stays.
+struct Task {
+    work: core.replica.Work,
+    /// The nanoseconds that it took its thread.
+    took: u64 = 0,
+    /// The thread's allocations since its last job.
+    allocs: u64 = 0,
+}
+
+/// What a thread is given: its shares of the slots and of the world.
+linear struct Given {
+    chunks: loading.slots.Chunks,
+    squares: loading.squares.Squares,
+    world: std.sync.Shared<World>,
+}
+
+priv fn Given.release(move g: Given) {
+    let Given { chunks, squares, world } = move g
+    chunks.release()
+    squares.release()
+    world.release()
+}
+
+linear struct Room { given: Given, tools: Tools, allocs: u64 }
+
+/// A thread's own, which it makes once and uses for every job.
+struct Tools {
+    builder: core.world.map.Builder,
+    source: core.world.map.noise.Cells,
+    lists: loading.squares.Copies,
+    blocks: core.world.chunk.Blocks,
+}
+
+fn Tools.new() -> Tools {
+    Tools {
+        builder: core.world.map.Builder.new(),
+        source: core.world.map.noise.Cells.new(),
+        lists: loading.squares.Copies.new(),
+        blocks: core.world.chunk.Blocks.air(),
+    }
+}
+
+impl jobs.pool.Job<Given, Room> for Task {
+    fn open(move given: Given) -> Room {
+        let tools = Tools.new()
+        Room { given: move given, tools, allocs: std.perf.heap_allocs() }
+    }
+
+    fn work(mut job: Task, mut room: Room) {
+        let start = std.perf.now_ns()
+        match job.work {
+            .Square { slot, square } => room.tools.square(room.given, slot, square),
+            .Chunk { slot, pos } => room.tools.chunk(room.given, slot, pos),
+        }
+        let allocs = std.perf.heap_allocs()
+        job.allocs = allocs - room.allocs
+        room.allocs = allocs
+        job.took = std.perf.now_ns() - start
+    }
+
+    fn close(move room: Room) {
+        let Room { given, .. } = move room
+        given.release()
+    }
+}
+
+priv fn Tools.square(mut t: Tools, given: Given, slot: u32, square: [i64; 2]) {
+    given.world.with { world =>
+        given.squares.write(slot.to_u64()) { mut list => t.builder.build(world.map, world.seed, square, mut list) }
+    }
+}
+
+priv fn Tools.chunk(mut t: Tools, given: Given, slot: u32, pos: core.world.coords.ChunkPos) {
+    t.lists.fetch(core.replica.square_of(pos), given.squares)
+    given.world.with { world =>
+        let ground = world.make(t.lists.of(core.replica.square_of(pos)), mut t.source, pos, mut t.blocks)
+        given.chunks.write(slot.to_u64(), t.blocks, ground)
+    }
+}
+
+/// Makes the chunk at `at`, whose square's list is `list`.
+fn World.make(
+    w: World,
+    list: core.world.map.List,
+    mut source: core.world.map.noise.Cells,
+    at: core.world.coords.ChunkPos,
+    mut out: core.world.chunk.Blocks,
+) -> core.movement.facets.ChunkGround {
+    let of = core.world.ground.SquareView { worldgen: w.worldgen, map: w.map, list, seed: w.seed }
+    core.world.ground.generate(of, mut source, at, mut out)
+}
+
+/// What one call came to.
+pub struct Call {
+    /// Jobs taken back, and the nanoseconds and the allocations they took their threads together.
+    pub came: u32 = 0,
+    pub took: u64 = 0,
+    pub allocs: u64 = 0,
+    pub handed: u32 = 0,
+}
+
+pub linear struct Loading {
+    priv books: core.replica.Replica,
+    priv pool: jobs.pool.Pool<Task>,
+    priv own: Given,
+    /// What a call hands out, empty between two.
+    priv work: Vec<core.replica.Work>,
+    priv completions: u32,
+    priv jobs: u64,
+}
+
+/// Makes the slots for `view` and starts the threads. Nothing is asked for yet.
+pub fn start(move world: World, view: core.replica.ViewDistance, settings: loading.settings.Settings) -> Loading
+    needs { std.sys.Threads }
+    fails { std.sys.IoError }
+{
+    let most = view.kept_chunks()
+    let own = Given {
+        chunks: loading.slots.Chunks.new(most + settings.spare_slots),
+        squares: loading.squares.Squares.new(),
+        world: std.sync.Shared.new(move world),
+    }
+    let given = Vec.new_linear<Given>()
+    for _ in 0..settings.threads {
+        given.push_linear(Given { chunks: own.chunks.share(), squares: own.squares.share(), world: own.world.share() })
+    }
+    match move (try jobs.pool.start<Task, Given, Room>(move given, settings.jobs)) {
+        .Ok(pool) => Loading {
+            books: core.replica.Replica.new(most, settings.spare_slots, settings.limits),
+            pool: move pool,
+            own: move own,
+            work: Vec.with_capacity(settings.jobs),
+            completions: settings.limits.completions,
+            jobs: settings.jobs,
+        },
+        .Err(refused) => {
+            own.release()
+            fail refused
+        }
+    }
+}
+
+/// Says from where and how far to look from the next call on. The view distance may be less than the one the slots were
+/// made for.
+pub fn Loading.look_from(mut l: Loading, centre: core.world.coords.ChunkPos, view: core.replica.ViewDistance)
+    fails { core.replica.TooWide }
+{
+    l.books.look_from(centre, view)?
+}
+
+/// Goes on with the loading, as far as one call may.
+pub fn Loading.call(mut l: Loading) -> Call {
+    let out = Call {}
+    while out.came < l.completions && l.pool.take() is .Some(job) {
+        l.books.done(job.work)
+        out.came += 1
+        out.took += job.took
+        out.allocs += job.allocs
+    }
+    l.books.follow(l.jobs - l.books.jobs_out(), mut l.work)
+    out.handed = l.work.len().to_u32()
+    for work in l.work { assert l.pool.hand(Task { work }) is .None }
+    l.work.clear()
+    out
+}
+
+/// How many chunks are held within the view distance, and how many of the world lie within it. It looks at every slot.
+pub fn Loading.view_held(l: Loading) -> [u32; 2] { l.books.view_held() }
+
+/// Whether nothing is being made and nothing is left to do until the point moves.
+pub fn Loading.is_at_rest(l: Loading) -> bool { l.books.is_at_rest() }
+
+/// Ends the threads and gives all memory back. What was handed out is done first, and no more.
+pub fn Loading.stop(move l: Loading) {
+    let Loading { pool, own, .. } = move l
+    let _ = pool.stop()
+    own.release()
+}

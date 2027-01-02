@@ -5,5 +5,5 @@ Package {
     entry: "loading_bench.main"
     caps: [.Fs, .Env, .Stdio, .Scheduler]
     ffi: Ffi { symbols: ["fork", "waitpid", "_exit"] }
-    deps: [Dep { name: "core", caps: [] }, Dep { name: "loading", caps: [] }]
+    deps: [Dep { name: "core", caps: [] }, Dep { name: "loading", caps: [.Scheduler] }]
 }

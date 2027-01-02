@@ -1,0 +1,103 @@
+namespace loading
+
+/// The content's world, as the recording of its ground begins with it.
+fn world() -> World needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let bytes = std.sys.Fs.read_regular_bounded("blood/core/fixtures/ground.chunks", 1 << 24)?
+    let from = core.recorded.map.Numbers.of(bytes.view_of())
+    let (worldgen, map) = from.generated()?.ground.get()?
+    World { worldgen, map, seed: 1_618_033_988_749 }
+}
+
+/// The chunk that the ground's surface lies in, over a chunk's middle.
+priv fn World.surface(w: World, x: i32, z: i32) -> core.world.coords.ChunkPos {
+    let (tools, at) = (Tools.new(), core.world.coords.ChunkPos.new(x, 0, z))
+    let list = core.world.map.List.new()
+    tools.builder.build(w.map, w.seed, core.replica.square_of(at), mut list)
+    let edge = core.world.coords.EDGE.to_i64()
+    let foot = list.foot(w.map, mut tools.source, w.seed, x.to_i64() * edge + 8, z.to_i64() * edge + 8)
+    core.world.coords.ChunkPos.new(x, foot.ground.div_floor(core.world.map.Q * edge).to_i32(), z)
+}
+
+priv const VIEW: core.replica.ViewDistance = core.replica.ViewDistance { horizontal: 4, vertical: 2, coarse_beyond: [2, 3] }
+
+priv fn small(threads: u64) -> loading.settings.Settings {
+    loading.settings.Settings { spare_slots: 8, threads, ..loading.settings.BASE }
+}
+
+/// Holds that every chunk of the view from `centre` is held, and is the one that is made alone.
+priv fn Loading.hold_to(l: Loading, world: World, centre: core.world.coords.ChunkPos) needs { std.test.Asserts } {
+    let (tools, in_slot, list) = (Tools.new(), core.world.chunk.Blocks.air(), core.world.map.List.new())
+    let (of, mixed): (Option<[i64; 2]>, u64) = (.None, 0)
+    for x in -4i32..=4 {
+        for z in -4i32..=4 {
+            let square = core.replica.square_of(core.world.coords.ChunkPos.new(centre.x + x, 0, centre.z + z))
+            if of != .Some(square) { tools.builder.build(world.map, world.seed, square, mut list) }
+            of = .Some(square)
+            for y in -2i32..=2 {
+                let pos = core.world.coords.ChunkPos.new(centre.x + x, centre.y + y, centre.z + z)
+                let .Some(slot) = l.books.held(pos) else {
+                    std.test.assert_msg(false, "$pos isn't held")
+                    continue
+                }
+                let ground = world.make(list, mut tools.source, pos, mut tools.blocks)
+                l.own.chunks.blocks(slot.to_u64(), mut in_slot)
+                std.test.assert_msg(in_slot == tools.blocks, "$pos has other voxels")
+                std.test.assert_msg(l.own.chunks.ground(slot.to_u64()) == ground, "$pos has other ground")
+                for voxel in in_slot.voxels[1..4096] {
+                    if voxel != in_slot.voxels[0] {
+                        mixed += 1
+                        break
+                    }
+                }
+            }
+        }
+    }
+    // Most of a chunk is one word, and two of those can't be told apart.
+    assert mixed > 50
+}
+
+test "after a flight every chunk held round the point is the one that is made alone" {
+    provide { std.sys.Threads.Live, std.sys.SystemFs } {
+        let (here, apart) = (world()?, world()?)
+        // By the corner of four squares, which the flight crosses, and then by another whose squares have the same slots.
+        let corners = [apart.surface(122, -3), apart.surface(122 + 256, -3)]
+        let centre = corners[0]
+        let l = start(move here, VIEW, small(3))?
+        defer l.stop()
+        let (allocs, made): (u64, u64) = (0, 0)
+        for n in 0i32..80 {
+            let from = corners[(n / 40).to_u64()]
+            centre = core.world.coords.ChunkPos.new(from.x + n % 40 / 4, from.y, from.z + n % 20 / 4)
+            assert (try l.look_from(centre, VIEW)) is .Ok(_)
+            // Fewer than a step asks for, so that it never rests and lets go chunks whose jobs are out.
+            let until = made + 30
+            while made < until && !l.is_at_rest() {
+                let came = l.call()
+                allocs += came.allocs
+                made += came.came.to_u64()
+            }
+        }
+        while !l.is_at_rest() {
+            let came = l.call()
+            allocs += came.allocs
+            made += came.came.to_u64()
+        }
+        // It came to rest more than one view from where it began.
+        assert made > 2 * 9 * 9 * 5
+        std.test.assert_eq("allocations of the threads", allocs, 0)
+        l.hold_to(apart, centre)
+    }
+}
+
+test "loading that is stopped while jobs are out does no more than those and gives all back" {
+    provide { std.sys.Threads.Live, std.sys.SystemFs } {
+        for calls in 1u64..8 {
+            let l = start(world()?, VIEW, small(2))?
+            assert (try l.look_from(core.world.coords.ChunkPos.new(0, 0, 0), VIEW)) is .Ok(_)
+            for _ in 0..calls { let _ = l.call() }
+            // At least the first square is out.
+            assert !l.is_at_rest()
+            l.stop()
+        }
+    }
+}

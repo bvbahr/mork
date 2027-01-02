@@ -235,6 +235,9 @@ priv fn Replica.check_again(mut r: Replica, within: Within, spent: u32) {
     }
 }
 
+/// The jobs handed out that aren't back.
+pub fn Replica.jobs_out(r: Replica) -> u64 { r.out }
+
 /// The slot of the chunk at `pos`, where it is held.
 pub fn Replica.held(r: Replica, pos: core.world.coords.ChunkPos) -> Option<u32> {
     let slot = r.slots.get(pos)?

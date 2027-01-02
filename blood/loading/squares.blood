@@ -1,0 +1,62 @@
+/// The lists of the map squares that the view touches, in the slots of `core.replica`. A list is long to make and short to
+/// copy, so one thread makes it and each of the others keeps a copy for the chunks it makes.
+namespace loading.squares
+
+/// Behind locks and not in atomic words as the chunks are, since each thread reads a list once and then has it.
+pub linear struct Squares { priv slots: std.sync.Shared<Vec<std.sync.Mutex<Vec<core.world.map.List>>>> }
+
+pub fn Squares.new() -> Squares {
+    let slots = Vec.new_linear<std.sync.Mutex<Vec<core.world.map.List>>>()
+    // In a `Vec` of one, as a lock moves what it holds out and back at every use.
+    for _ in 0..core.replica.SQUARE_SLOTS { slots.push_linear(std.sync.Mutex.new([core.world.map.List.new()])) }
+    Squares { slots: std.sync.Shared.new(move slots) }
+}
+
+pub fn Squares.share(s: Squares) -> Squares { Squares { slots: s.slots.share() } }
+
+pub fn Squares.release(move s: Squares) {
+    let Squares { slots } = move s
+    slots.release_with { move slots => slots.drain_with { move slot => let _ = slot.into_inner() } }
+}
+
+/// Lends the list in `slot` to `body` to be made anew, and traps where another thread has it. The books have to have
+/// handed the slot to this thread alone.
+pub fn Squares.write(s: Squares, slot: u64, body: (mut core.world.map.List) -> ()) {
+    s.slots.with { slots =>
+        let wrote = slots[slot].try_with { mut held => body(mut held[0]) }
+        assert wrote is .Some(_)
+    }
+}
+
+/// The lists that one thread has for itself.
+pub struct Copies {
+    lists: Vec<core.world.map.List>,
+    /// Which square each is of, as an empty list looks like one of the square at the origin.
+    squares: [Option<[i64; 2]>; 4] = [.None; 4],
+}
+
+pub fn Copies.new() -> Copies { Copies { lists: [core.world.map.List.new() for _ in 0..core.replica.SQUARE_SLOTS] } }
+
+/// Copies the list of `square` out of its slot, unless it is here. The books have to have handed out a job that reads it.
+pub fn Copies.fetch(mut c: Copies, square: [i64; 2], shared: Squares) {
+    let slot = core.replica.square_slot(square)
+    if c.squares[slot] == .Some(square) { return }
+    shared.slots.with { slots =>
+        slots[slot].with { mut held =>
+            assert held[0].square == square
+            c.lists[slot].square = square
+            c.lists[slot].places.clear()
+            for place in held[0].places { c.lists[slot].places.push(place) }
+            c.lists[slot].roads.clear()
+            for road in held[0].roads { c.lists[slot].roads.push(road.clone()) }
+        }
+    }
+    c.squares[slot] = .Some(square)
+}
+
+/// The list of `square`, which `fetch` was asked for.
+pub fn Copies.of(c: Copies, square: [i64; 2]) -> view core.world.map.List {
+    let slot = core.replica.square_slot(square)
+    assert c.squares[slot] == .Some(square)
+    c.lists[slot]
+}

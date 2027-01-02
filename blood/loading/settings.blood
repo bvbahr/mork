@@ -1,0 +1,38 @@
+/// How a client loads. Every number below stands in for content, as the base game's client says it, until the client's
+/// settings are read here: then `BASE` and `VIEW` go.
+namespace loading.settings
+
+@derive(Copy)
+pub struct Settings {
+    /// What one call may do.
+    pub limits: core.replica.Limits,
+    /// Slots beside those of the view distance and what is kept round it, for chunks let go while they are made.
+    pub spare_slots: u64,
+    pub threads: u64,
+    /// The jobs that are out at once at most, a power of two.
+    pub jobs: u64,
+}
+
+pub const BASE: Settings = Settings {
+    // `pump`.
+    limits: core.replica.Limits {
+        completions: 256,
+        held_changes: 128,
+        view_distance_checks: 4096,
+        held_checks: 4096,
+    },
+    // `spare_slots`.
+    spare_slots: 64,
+    // `worker_threads`.
+    threads: 2,
+    // As many as a call takes back.
+    jobs: 256,
+}
+
+/// `view_distance`: 128 m by 96 m, coarser past 9/16 and 3/4 of the 128.
+pub const VIEW_METRES: (u32, u32, [u32; 2]) = (128, 96, [72, 96])
+
+pub fn view() -> core.replica.ViewDistance {
+    let (horizontal, vertical, coarse_beyond) = VIEW_METRES
+    core.replica.ViewDistance.of_metres(horizontal, vertical, coarse_beyond)
+}

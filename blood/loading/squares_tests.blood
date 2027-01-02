@@ -1,0 +1,24 @@
+namespace loading.squares
+
+test "a thread's copy of a list has all of it, also where the slot has another than the copy" {
+    provide { std.sys.SystemFs } {
+        let world = loading.world()?
+        let (shared, copies) = (Squares.new(), Copies.new())
+        defer shared.release()
+        let (builder, alone) = (core.world.map.Builder.new(), core.world.map.List.new())
+        let roads: u64 = 0
+        for n in 0i64..12 {
+            // Every second one shares a slot with the one before the last.
+            let square = [n, n % 2]
+            builder.build(world.map, world.seed, square, mut alone)
+            shared.write(core.replica.square_slot(square)) { mut list =>
+                builder.build(world.map, world.seed, square, mut list)
+            }
+            copies.fetch(square, shared)
+            let copied = copies.of(square)
+            assert copied.square == square && copied.places == alone.places && copied.roads == alone.roads
+            roads += alone.roads.len()
+        }
+        assert roads > 0
+    }
+}
