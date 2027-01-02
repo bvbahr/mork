@@ -53,6 +53,9 @@ typedef struct Options {
     /* --capture: the folder the windowed client writes what it gives the GPU to (capture.h), a
        scripted run that flies the capture's flight in place of the content's path; nullptr for none. */
     const char *capture_dir;
+    /* --capture-still: the capture is its first frame alone, with no flight, for a view that only
+       its picture is wanted of. */
+    bool capture_still;
     /* The UI's buttons the windowed client presses by itself, by the verbs they ask for, and the
        keys, as `key:<name>`, comma separated and in order, each once such a button is up or the UI
        would take the key: the scenarios play the player's part with it. The visit stays in the

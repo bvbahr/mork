@@ -60,8 +60,10 @@ static struct {
     bool done;
     /* Whether frame 0 has come, and so the camera flies. */
     bool flying;
-    /* The frame being captured, and what of it has been written. */
+    /* The frame being captured, the one the capture ends with, and what of the former has been
+       written. */
     uint32_t frame;
+    uint32_t last_frame;
     bool terrain_written;
     bool drawn;
     uint64_t waiting_since_ns;
@@ -152,12 +154,13 @@ static void write_file(const char *name, const void *data, size_t bytes)
     finish(&file);
 }
 
-void capture_init(const char *dir)
+void capture_init(const char *dir, bool still)
 {
     capture.dir = dir;
     if (dir == nullptr) {
         return;
     }
+    capture.last_frame = still ? 0 : CAPTURE_FLIGHT_FRAMES;
     capture.frames = create("frames.bin");
     capture.terrain = create("terrain.bin");
     capture.lights = create("lights.bin");
@@ -175,7 +178,7 @@ void capture_init(const char *dir)
         .crack_stages = MORK_CRACK_STAGES,
         .crack_grids = MORK_CRACK_GRIDS,
         .crack_grid_words = MORK_CRACK_GRID_WORDS,
-        .frames = CAPTURE_FLIGHT_FRAMES + 1,
+        .frames = capture.last_frame + 1,
     };
 }
 
@@ -409,7 +412,7 @@ bool capture_frame_end(void)
     }
     if (!capture.terrain_written || !capture.drawn) {
         fail("a frame of the flight took no terrain or drew none, as once the session has ended");
-    } else if (capture.frame < CAPTURE_FLIGHT_FRAMES) {
+    } else if (capture.frame < capture.last_frame) {
         capture.frame++;
         capture.terrain_written = false;
         capture.drawn = false;

@@ -5,10 +5,10 @@ mesh (pages and headers made in the core, runs chosen by the client's cull, ligh
 arrive as uniforms), so this folder holds all of it, and `replay.c` is the least program that draws
 from it. The window is timed against that program.
 
-What a capture holds is the game's private content: it is never committed. `SHA256SUMS` names the
-capture the port measures against, kept in the port's scratch folder as `capture/new-ground`. A new
-capture does not repeat those bytes: which frame a streamed chunk arrives in, and which pages it
-takes, vary from run to run.
+What a capture holds is the game's private content: it is never committed. The port's scratch folder
+keeps the ones it is judged against, and `SHA256SUMS*` name their files. A new capture does not
+repeat those bytes: which frame a streamed chunk arrives in, and which pages it takes, vary from run
+to run.
 
 ## Taking and drawing one
 
@@ -17,18 +17,51 @@ takes, vary from run to run.
     mise x -- tools/blood/capture/replay.sh <folder> <output folder>
     mise x -- tools/blood/capture/replay.sh <folder> <output folder> --wrong faces
 
-Both draw in software under a virtual X server. `replay` exits 1 where a picture is more than 2 of
-255 from the client's; `--wrong` sets one uniform wrongly to show that it does. To time it on a real
-GPU, copy `<output folder>/replay` and the capture there and run `vblank_mode=0 replay <folder>
-<output folder>`.
+The stills, which are compared and not timed:
 
-Taken: content set `trial-new-ground`, its measured viewpoint `horizon` (the one `harness run
-frame-unsynced trial-new-ground` times), at the reference machine's view of 128 m, 1280 by 720.
-Frame 0 is the camera there once the view is whole. Frames 1 to 300 fly 120 m along the level part
-of that look while it swings 0.5 rad to either side once (`flown` in `client/src/capture.c`).
+    sets=$MORK_OUT/content-reference-machine
+    cp -r $sets/glow-slates <noon set>
+    mise x -- jq '.day.start_hour = 12' $sets/glow-slates/time.json > <noon set>/time.json
+    mise x -- tools/blood/capture/capture.sh <folder> glow-slates --still
+    mise x -- tools/blood/capture/capture.sh <folder> <noon set> --still
+
+Both scripts draw in software under a virtual X server. `replay` exits 1 where a picture is more than
+2 of 255 from the client's; `--wrong` shows that it does, setting one uniform wrongly: the first
+three numbers of each of its vectors times 0.9, or less one for integers.
+
+To time the flight on a real GPU, copy `<output folder>/replay` and the capture there and run
+`replay <folder> <output folder>`. It asks for a swap interval of 1, as the port's window is timed
+paced by the display, or of 0 with `--unpaced`, and prints the one in force: Mesa's `vblank_mode`
+variable overrides either, and a virtual X server has no extension that sets it.
+
+| Capture | Set and viewpoint | Frames |
+|---|---|---|
+| `new-ground` | `trial-new-ground`, its measured viewpoint `horizon` (the one `harness run frame-unsynced trial-new-ground` times) | 301 |
+| `glow-slates` | `glow-slates`, `near`: a roof's slates at midnight under the player's glowstick | 1 |
+| `glow-slates-noon` | the same at noon | 1 |
+
+All are at the reference machine's view of 128 m, 1280 by 720. Frame 0 is the camera at the
+viewpoint once the view is whole. Frames 1 to 300 fly 120 m along the level part of that look while
+it swings 0.5 rad to either side once (`flown` in `client/src/capture.c`).
 
 Left out of both pictures: plants, actors, beams, the mark on the block aimed at and the UI. A world
 with cracks is refused, as its runs and grids are not captured frame by frame.
+
+## What the pictures cover
+
+A program that draws no run, and a light never listed, are not compared, whatever the pictures say.
+`replay` prints both counts.
+
+| | `new-ground` | `glow-slates` | `glow-slates-noon` |
+|---|---|---|---|
+| plain and ladders programs | yes | yes | yes |
+| trim program, pages of trim | no | yes, too dark to tell a trim colour 10 % wrong | yes |
+| carried light | none | one | one, lost in daylight |
+| flight: pages streamed, cull as the camera moves | yes | no | no |
+| `--wrong` that turns it red | `faces`, `fog` | `carried_count` | `trim_colours` |
+
+None draws cracks (the cracked and cracked trim programs, `crack_faces`, grids other than the empty
+one) or beams, so a fault there stays green.
 
 ## Files
 
@@ -59,7 +92,7 @@ client does with them.
 | 72 | u32 | `crack_grid_words`, u32s a grid | 256 |
 | 76 | u32 | `crack_side`, a crack texture's edge | 64 |
 | 80 | u32 | `crack_layers` | 192 |
-| 84 | u32 | `frames` | 301 |
+| 84 | u32 | `frames` | 301; a still's 1 |
 | 88 | f32 3 | letterbox colour, round the world in the window | |
 
 Made in: `capture_init`, `capture_screen`, `capture_terrain`, `capture_draw`,
@@ -189,8 +222,9 @@ A uniform a program does not use has no location, and is passed over.
 
 ### `client_0000.png`, `client_0100.png`, `client_0200.png`, `client_0300.png`
 
-The client's world target in those frames, read back and written as `--viewpoint-shots` writes
-(`take_shots` in `window_main.c`, `png.c`): RGB, top row first, stored blocks.
+The client's world target in those frames (a still has the first alone), read back and written as
+`--viewpoint-shots` writes (`take_shots` in `window_main.c`, `png.c`): RGB, top row first, stored
+blocks.
 
 ## The OpenGL a frame makes
 
@@ -219,13 +253,17 @@ Once:
 
 Each frame, in this order:
 
-1. Upload. For each run of consecutive changed pages: `glBufferSubData` to the quads' and headers'
-   staging at the pages' offset, all writes first, then `glCopyBufferSubData` to the same offset.
-   The carried slots likewise, and in the first frame the crack grids. Then each list of runs the
-   cull gave, from offset 0, where it is not empty (the client culls every frame). No memory
-   barrier: nothing computes.
-2. The window, cleared first, which takes the wait for the screen: framebuffer 0,
-   `GL_FRAMEBUFFER_SRGB` off, viewport and scissor whole, `glClearBufferfv` of the letterbox colour.
+1. The window, cleared before anything else of the frame: a driver waits for the screen in the first
+   call that draws to it, and so the wait cannot land inside the upload (`client/src/gpu.h`).
+   Framebuffer 0, `GL_FRAMEBUFFER_SRGB` off, viewport and scissor whole, `glClearBufferfv` of the
+   letterbox colour.
+2. Upload. Sort the changed pages' numbers, then for each run of consecutive ones:
+   `glBufferSubData` to the quads' and headers' staging at the pages' offset, all writes first, then
+   `glCopyBufferSubData` to the same offset. The carried slots likewise, and in the first frame the
+   crack grids. Then each list of runs the cull gave, from offset 0, where it is not empty (the
+   client culls every frame). The client also makes `glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT)`
+   before each copy, as sokol does for a copy into a storage buffer (`_sg_gl_copy_buffer_to_buffer`
+   in `sokol_gfx.h`). No shader writes a buffer, so `replay` leaves it out, and the window may.
 3. The world pass: the world's framebuffer, viewport and scissor its size, colour mask all, depth
    mask on, clear colour to the frame's clear colour and depth to 1.
 4. The terrain, programs in the order cracked trim, trim, cracked, plain, ladders, a program with no
@@ -249,12 +287,12 @@ pass; none changes a pixel of these targets.
 
 A line a frame, in microseconds, then the median, 99th of 100, least and most of frames 1 to 300.
 Frame 0 uploads every page and is left out. The queries are read after the last frame, so none holds
-up the flight.
+up the flight. The graphics card's times of a software renderer mean nothing (0.0 is among them).
 
 | Column | What | Clock |
 |---|---|---|
 | cull | `terrain_cull_take` and `terrain_cull_list` | the thread's CPU |
-| upload | step 1 | the thread's CPU |
-| draw calls | steps 2 to 5, without the swap | the thread's CPU; a software renderer runs vertex stages inside these calls |
+| upload | step 2, the sort of the changed pages with it | the thread's CPU |
+| draw calls | steps 1 and 3 to 5, without the swap | the thread's CPU; a software renderer runs vertex stages inside these calls |
 | gpu terrain | step 4 | `GL_TIMESTAMP` |
 | gpu window pass | step 5 | `GL_TIMESTAMP` |

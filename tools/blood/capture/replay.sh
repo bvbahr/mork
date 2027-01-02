@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds replay.c against this checkout's core header and runs it on a capture, drawn in software
-# under a virtual X server: `replay.sh <capture folder> <output folder> [--wrong <uniform>]`. Needs
+# under a virtual X server: `replay.sh <capture folder> <output folder> [replay's options]`. Needs
 # the header a build writes (`mise run build`). The program is left as <output folder>/replay, to be
 # run elsewhere, as under `replay <capture folder> <output folder>` on a real display.
 set -euo pipefail
@@ -11,7 +11,7 @@ BASH_ARGV0=$root/scripts/replay.sh
 . "$root/scripts/env.sh"
 
 if [ "$#" -lt 2 ]; then
-    echo "usage: replay.sh <capture folder> <output folder> [--wrong <uniform>]" >&2
+    echo "usage: replay.sh <capture folder> <output folder> [--wrong <uniform>] [--unpaced]" >&2
     exit 2
 fi
 capture=$(cd "$1" && pwd)
@@ -30,5 +30,5 @@ zig cc -target "$linux_target" -std=c23 -O2 -Wall -Wextra -Wpedantic -Werror -I"
     "${flags[@]}" -o "$output/replay" "$here/tools/blood/capture/replay.c" "$client/terrain_cull.c" \
     "$client/camera_view.c" "$client/png.c" "$client/platform.c" "${libraries[@]}" -lm
 
-env -u DISPLAY vblank_mode=0 timeout 10m xvfb-run -a -s "-screen 0 3840x2160x24 -nolisten tcp" \
+env -u DISPLAY timeout 10m xvfb-run -a -s "-screen 0 3840x2160x24 -nolisten tcp" \
     "$output/replay" "$capture" "$output" "$@"

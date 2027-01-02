@@ -18,8 +18,9 @@
    they are not carried. The visit ends with the last frame. One capture a process, as there is one
    frame loop; every call does nothing unless one was asked for. */
 
-/* Takes the folder to write to, which must exist, or null for no capture. */
-void capture_init(const char *dir);
+/* Takes the folder to write to, which must exist, or null for no capture. A `still` one ends
+   with frame 0. */
+void capture_init(const char *dir, bool still);
 bool capture_on(void);
 /* Whether the visit must stay: a capture is asked for and its last frame is not yet drawn. */
 bool capture_running(void);

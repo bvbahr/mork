@@ -338,6 +338,8 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if ((options->capture_dir = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
             }
+        } else if (strcmp(argv[i], "--capture-still") == 0) {
+            options->capture_still = true;
         } else if (strcmp(argv[i], "--ui-clicks") == 0) {
             if ((options->ui_clicks = flag_value(argc, argv, &i)) == nullptr) {
                 return false;
@@ -449,7 +451,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     if (options->address == nullptr) {
         fprintf(stderr, "usage: %s [--content DIR] [--player DIR] [--cache DIR] [--trust-key KEY] [--assets DIR] [--crash-log PATH] [--ticks N] [--latency-ms N] "
                         "[--shuttle METRES] [--stretch-over-us US] [--rejoins N (windowed)] "
-                        "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--capture DIR (windowed)] [--ui-clicks VERB|key:KEY|stand[@FRAMES],...] [--ui-shots DIR] [--ui-hold FRAMES] "
+                        "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--capture DIR (windowed)] [--capture-still] [--ui-clicks VERB|key:KEY|stand[@FRAMES],...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] [--refuse-store (windowed)] "
                         "[--pitch TURNS] [--hold KEY,...] [--pace SHARE] [--hand SLOT] [--eyes PATH (windowed)] "
                         "[--check-light (windowed)] [--check-darken terrain|actors|plants|plants-beam|plants-lamp] [--settle] [--shade-async (windowed)] [--actors N] [--cracks X,Y,Z,STAGE;... (windowed)] [--struck CX,CZ,CELL,STAGE,SIDE;... (windowed)] [--aimed-plant CX,CZ,CELL (windowed)] ADDRESS\n",
@@ -471,6 +473,10 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             || options->crack_count != 0)) {
         fprintf(stderr, "--capture cannot be given with --viewpoint-shots, --eyes or --cracks: it places the "
                         "camera itself, and captures no cracks\n");
+        return false;
+    }
+    if (options->capture_still && options->capture_dir == nullptr) {
+        fprintf(stderr, "--capture-still needs --capture\n");
         return false;
     }
     if (options->shuttle_m != 0 && (options->held_keys & (1u << WALK_FORWARD)) == 0) {

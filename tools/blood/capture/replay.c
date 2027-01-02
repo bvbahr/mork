@@ -3,10 +3,11 @@
    what the port's window is measured against, so it makes the client's GL calls, in its order.
    The client's cull is compiled in: its runs are checked against the captured ones.
 
-   replay <capture folder> <output folder> [--wrong <uniform>]
+   replay <capture folder> <output folder> [--wrong <uniform>] [--unpaced]
    replay --compare <a.png> <b.png>
 
-   --wrong sets one uniform wrongly, to show that the comparison sees it. */
+   --wrong sets one uniform wrongly, to show that the comparison sees it. The frames are paced by
+   the display, as the port's window is when it is timed; --unpaced does not wait for it. */
 
 /* The thread's CPU clock and strdup. */
 #define _POSIX_C_SOURCE 200809L
@@ -305,6 +306,33 @@ static void make_context(int width, int height)
     XFree(configs);
 }
 
+/* Asks for `interval` refreshes of the display a swap and prints what is then in force, which
+   Mesa's `vblank_mode` variable may hold to something else. */
+static void set_swap_interval(unsigned interval)
+{
+    const char *extensions = glXQueryExtensionsString(display, DefaultScreen(display));
+    union {
+        void (*any)(void);
+        PFNGLXSWAPINTERVALMESAPROC set;
+        PFNGLXGETSWAPINTERVALMESAPROC get;
+        PFNGLXSWAPINTERVALEXTPROC set_ext;
+    } proc;
+    if (strstr(extensions, "GLX_MESA_swap_control") != nullptr) {
+        proc.any = glXGetProcAddressARB((const GLubyte *)"glXSwapIntervalMESA");
+        proc.set(interval);
+        proc.any = glXGetProcAddressARB((const GLubyte *)"glXGetSwapIntervalMESA");
+        printf("swap interval %d in force, %u asked\n", proc.get(), interval);
+    } else if (strstr(extensions, "GLX_EXT_swap_control") != nullptr) {
+        proc.any = glXGetProcAddressARB((const GLubyte *)"glXSwapIntervalEXT");
+        proc.set_ext(display, window, (int)interval);
+        unsigned in_force = 0;
+        glXQueryDrawable(display, window, GLX_SWAP_INTERVAL_EXT, &in_force);
+        printf("swap interval %u in force, %u asked\n", in_force, interval);
+    } else {
+        printf("swap interval: no extension sets it, so the driver's own is in force, %u asked\n", interval);
+    }
+}
+
 static GLuint make_stage(const char *dir, const char *name, GLenum stage, const char *ending)
 {
     char file[256];
@@ -438,7 +466,8 @@ static void lay_out_uniforms(void)
     memcpy(uniforms, all, sizeof uniforms);
 }
 
-/* The uniform named `wrong` gets the first number of each of its vectors times 0.9, or plus one. */
+/* The uniform named `wrong` gets the first three numbers of each of its vectors times 0.9, or less
+   one for integers: one channel alone can go unseen under a light that has little of it. */
 static const char *wrong;
 
 static void set_uniform(GLint location, const Uniform *uniform, const uint8_t *block)
@@ -448,9 +477,12 @@ static void set_uniform(GLint location, const Uniform *uniform, const uint8_t *b
     if (wrong != nullptr && strcmp(wrong, uniform->name) == 0) {
         size_t words = (size_t)uniform->count * (uniform->kind == MAT4 ? 16 : 4);
         memcpy(bent, data, words * 4);
-        for (size_t at = 0; at < words; at += 4) {
+        for (size_t at = 0; at < words; at++) {
+            if (at % 4 == 3) {
+                continue;
+            }
             if (uniform->kind == INT4) {
-                bent[at] += 1;
+                bent[at] -= 1;
             } else {
                 float value;
                 memcpy(&value, &bent[at], sizeof value);
@@ -545,11 +577,22 @@ int main(int argc, char *argv[])
     if (argc == 4 && strcmp(argv[1], "--compare") == 0) {
         return compare_files(argv[2], argv[3]);
     }
-    if (argc != 3 && (argc != 5 || strcmp(argv[3], "--wrong") != 0)) {
-        die("usage: replay <capture folder> <output folder> [--wrong <uniform>] | replay --compare <a.png> <b.png>");
+    unsigned interval = 1;
+    bool usage = argc < 3;
+    for (int i = 3; i < argc; i++) {
+        if (strcmp(argv[i], "--unpaced") == 0) {
+            interval = 0;
+        } else if (strcmp(argv[i], "--wrong") == 0 && i + 1 < argc) {
+            wrong = argv[++i];
+        } else {
+            usage = true;
+        }
+    }
+    if (usage) {
+        die("usage: replay <capture folder> <output folder> [--wrong <uniform>] [--unpaced] | "
+            "replay --compare <a.png> <b.png>");
     }
     const char *dir = argv[1], *out = argv[2];
-    wrong = argc == 5 ? argv[4] : nullptr;
 
     memcpy(&setup, exactly(dir, "setup.bin", sizeof setup), sizeof setup);
     if (setup.magic != 0x50434b4d || setup.version != 1) {
@@ -575,6 +618,7 @@ int main(int argc, char *argv[])
     int width = (int)setup.render_width, height = (int)setup.render_height;
     int window_width = (int)setup.window_width, window_height = (int)setup.window_height;
     make_context(window_width, window_height);
+    set_swap_interval(interval);
 
     /* One vertex array with no attribute, as every draw reads storage buffers alone. */
     GLuint vertex_array;
@@ -666,6 +710,7 @@ int main(int argc, char *argv[])
     uint32_t *next_live = room(pages * sizeof *next_live);
     MorkTerrainSector *sectors = room((size_t)setup.sector_capacity * sizeof *sectors);
     uint32_t *dirty = room(pages * sizeof *dirty);
+    uint32_t *sorted = room(pages * sizeof *sorted);
     uint8_t *light_grids = room(setup.light_slots * light_bytes);
     static TerrainCull cull;
     if (!terrain_cull_init(&cull, setup.page_count, setup.sector_capacity)) {
@@ -682,6 +727,10 @@ int main(int argc, char *argv[])
     uint8_t *shown = room((size_t)width * (size_t)height * 4);
     uint8_t *windowed = room((size_t)window_width * (size_t)window_height * 4);
     int red = 0;
+    /* What the capture exercises: a program that draws no run, or a light never listed, is not
+       compared by its picture. */
+    uint64_t runs_drawn[PROGRAMS] = {};
+    int32_t most_lights = 0;
 
     for (uint32_t at = 0; at < frames; at++) {
         /* What changed in the terrain. */
@@ -738,28 +787,41 @@ int main(int argc, char *argv[])
             .next_live = next_live,
             .live_count = live_count,
         };
+        /* The client's first pass of a frame only clears the window, and comes ahead of its uploads,
+           so that the wait for the screen can't land inside them (client/src/gpu.h). */
         uint64_t began = cpu_ns();
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDisable(GL_FRAMEBUFFER_SRGB);
+        glEnable(GL_SCISSOR_TEST);
+        glViewport(0, 0, window_width, window_height);
+        glScissor(0, 0, window_width, window_height);
+        const float letterbox[4] = { setup.letterbox[0], setup.letterbox[1], setup.letterbox[2], 1.0f };
+        glClearBufferfv(GL_COLOR, 0, letterbox);
+        uint64_t cleared = cpu_ns() - began;
+
+        began = cpu_ns();
         if (!terrain_cull_take(&cull, &terrain)) {
             die("the cull refused frame %" PRIu32, at);
         }
         uint64_t taken = cpu_ns() - began;
 
         /* Every write to a staging buffer comes before its first copy in the frame. */
-        qsort(dirty, changed, sizeof *dirty, by_page);
         began = cpu_ns();
+        memcpy(sorted, dirty, (size_t)changed * sizeof *sorted);
+        qsort(sorted, changed, sizeof *sorted, by_page);
         for (uint32_t first = 0, end = 0; first < changed; first = end) {
-            for (end = first + 1; end < changed && dirty[end] == dirty[end - 1] + 1;) {
+            for (end = first + 1; end < changed && sorted[end] == sorted[end - 1] + 1;) {
                 end++;
             }
-            size_t page = dirty[first], count = end - first;
+            size_t page = sorted[first], count = end - first;
             stage(&quads, at, page_words, page * page_bytes, count * page_bytes);
             stage(&headers, at, page_headers, page * header_bytes, count * header_bytes);
         }
         for (uint32_t first = 0, end = 0; first < changed; first = end) {
-            for (end = first + 1; end < changed && dirty[end] == dirty[end - 1] + 1;) {
+            for (end = first + 1; end < changed && sorted[end] == sorted[end - 1] + 1;) {
                 end++;
             }
-            size_t page = dirty[first], count = end - first;
+            size_t page = sorted[first], count = end - first;
             copy(&quads, page * page_bytes, count * page_bytes);
             copy(&headers, page * header_bytes, count * header_bytes);
         }
@@ -794,7 +856,12 @@ int main(int argc, char *argv[])
                 die("frame %" PRIu32 ": the cull lists other runs for %s than the client's did", at,
                     PROGRAM_NAMES[list]);
             }
+            runs_drawn[list] += counts[list];
         }
+        /* carried_count, at its place in the block. */
+        int32_t lights;
+        memcpy(&lights, frame.carried + 16, sizeof lights);
+        most_lights = lights > most_lights ? lights : most_lights;
 
         began = cpu_ns();
         for (int list = 0; list < PROGRAMS; list++) {
@@ -806,15 +873,6 @@ int main(int argc, char *argv[])
         times[UPLOAD][at] = uploaded + cpu_ns() - began;
 
         began = cpu_ns();
-        /* The client's first pass of a frame only clears the window. */
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        glDisable(GL_FRAMEBUFFER_SRGB);
-        glEnable(GL_SCISSOR_TEST);
-        glViewport(0, 0, window_width, window_height);
-        glScissor(0, 0, window_width, window_height);
-        const float letterbox[4] = { setup.letterbox[0], setup.letterbox[1], setup.letterbox[2], 1.0f };
-        glClearBufferfv(GL_COLOR, 0, letterbox);
-
         /* The world's pass. */
         glEnable(GL_FRAMEBUFFER_SRGB);
         glBindFramebuffer(GL_FRAMEBUFFER, world);
@@ -886,7 +944,7 @@ int main(int argc, char *argv[])
         glDrawArrays(GL_TRIANGLES, 0, 3);
         glViewport(0, 0, window_width, window_height);
         glQueryCounter(queries[at][3], GL_TIMESTAMP);
-        times[DRAWS][at] = cpu_ns() - began;
+        times[DRAWS][at] = cleared + cpu_ns() - began;
         gl_check("a frame");
 
         if (at % SHOT_EVERY == 0) {
@@ -943,7 +1001,14 @@ int main(int argc, char *argv[])
         printf("\n");
     }
     /* Frame 0 uploads every page and compiles what is drawn first, which no later frame does. */
-    summarise(times, 1, frames);
+    if (frames > 1) {
+        summarise(times, 1, frames);
+    }
+    printf("runs drawn over all frames:");
+    for (int list = 0; list < PROGRAMS; list++) {
+        printf(" %s %" PRIu64 "%s", PROGRAM_NAMES[list], runs_drawn[list], list + 1 < PROGRAMS ? "," : "");
+    }
+    printf("; most carried lights in a frame %" PRId32 "\n", most_lights);
     printf("%s\n", red ? "RED: the picture is not the client's" : "the picture is the client's");
     return red;
 }

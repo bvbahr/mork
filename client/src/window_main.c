@@ -334,7 +334,7 @@ static void init(void)
     }
     gpu_timer_init();
     /* Before the world's programs are made, which it takes. */
-    capture_init(app.options.capture_dir);
+    capture_init(app.options.capture_dir, app.options.capture_still);
     /* The UI first, which needs no core, so that it can tell the player why the core did not start. */
     if (!ui_window_open(&app.ui, &app.options, &app.settings)) {
         app.ui_failed = true;
