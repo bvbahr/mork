@@ -46,21 +46,6 @@ fn marks_digest(ground: core.movement.facets.ChunkGround) -> u64 {
     words.told
 }
 
-/// Of what content says beside its map the ground's voxels go by these two alone.
-fn ground_of(rock: u16, subsoil_depth: i32) -> core.world.worldgen.MorkWorldgen {
-    let shape = core.world.worldgen.MorkShape {
-        overhang: 0,
-        cave_skin: 0,
-        subsoil_depth,
-        plot_margin: 0,
-        storey: 0,
-        foundation: 0,
-        door_height: 0,
-        roof_wall_rise: 0,
-    }
-    core.world.worldgen.MorkWorldgen { rock, shape, walk_limit: core.movement.facets.Limit.LEVEL }
-}
-
 /// What is the same of every chunk without a building.
 priv fn no_marks() -> u64 { marks_digest(core.movement.facets.ChunkGround.new([0; 125])) }
 
@@ -101,12 +86,12 @@ priv fn hold_chunks()
     fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
 {
     let (bytes, recorded) = core.recorded.recording("ground", KEPT)?
-    let from = core.world.map.Numbers.of(bytes.view_of())
+    let from = core.recorded.map.Numbers.of(bytes.view_of())
     let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
     let source = core.world.map.noise.Cells.new()
     from.next()?
     from.next()?
-    let (rock, subsoil_depth, map) = from.ground()?
+    let (worldgen, map) = from.ground()?
     let (seed, square) = (0u64, [0i64; 2])
     let blocks = core.world.chunk.Blocks.air()
     let (quick, set, unmarked) = (Quick {}, 0u64, no_marks())
@@ -116,9 +101,8 @@ priv fn hold_chunks()
             new_map = from.next()? == 1
             new_square = from.next()? == 1
             if new_map {
-                let (next_rock, next_depth, next) = from.ground()?
-                rock = next_rock
-                subsoil_depth = next_depth
+                let (next_worldgen, next) = from.ground()?
+                worldgen = next_worldgen
                 map = next.clone()
             }
         }
@@ -127,7 +111,7 @@ priv fn hold_chunks()
             square = [from.next()?, from.next()?]
             builder.build(map, seed, square, mut list)
         }
-        let of = SquareView { worldgen: ground_of(rock, subsoil_depth), map, list, seed }
+        let of = SquareView { worldgen, map, list, seed }
         let at = core.world.coords.ChunkPos.new(from.next()?.to_i32(), from.next()?.to_i32(), from.next()?.to_i32())
         let kinds = from.next()?
         let label = "chunk $n at $at of seed $seed"

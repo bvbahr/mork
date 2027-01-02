@@ -4,102 +4,15 @@ namespace core.world.map
 /// The squares in `blood/core/fixtures/map.chunks`.
 priv const KEPT: u64 = 24
 
-/// The numbers of a recording, one after the other.
-pub struct Numbers { priv from: std.bytes.Reader }
-
-pub fn Numbers.of(bytes: [u8]) -> Numbers { Numbers { from: std.bytes.Reader.new(bytes) } }
-
-pub fn Numbers.is_empty(n: Numbers) -> bool { n.from.is_empty() }
-
-pub fn Numbers.next(mut n: Numbers) -> i64 fails { std.NotFound } { n.from.i64_le().get()? }
-
-priv fn Numbers.index(mut n: Numbers) -> u64 fails { std.NotFound } { n.next()?.to_u64() }
-
-/// One that may be none, which is written as -1.
-priv fn Numbers.maybe(mut n: Numbers) -> Option<u64> fails { std.NotFound } {
-    let it = n.next()?
-    if it < 0 { .None } else { .Some(it.to_u64()) }
-}
-
-priv fn Numbers.layers(mut n: Numbers) -> Layers fails { std.NotFound } {
-    Layers { surface: n.next()?.to_u16(), subsoil: n.next()?.to_u16() }
-}
-
-priv fn Numbers.country(mut n: Numbers) -> Country fails { std.NotFound } {
-    let home: [i64; 2] = [n.next()?, n.next()?]
-    let base = n.next()?
-    let octaves: [i64; 4] = [n.next()?, n.next()?, n.next()?, n.next()?]
-    let (push, settled) = (n.next()?, n.next()?)
-    let odds: Vec<u32> = Vec.new()
-    for _ in 0..n.index()? { odds.push(n.next()?.to_u32()) }
-    Country { home, base, octaves, push, settled, odds, layers: n.layers()?, place_layers: n.layers()? }
-}
-
-priv fn Numbers.start(mut n: Numbers) -> Option<Start> fails { std.NotFound } {
-    let (country, calm, fade) = (n.maybe()?, n.next()?, n.next()?)
-    if country is .Some(c) { .Some(Start { country: c, calm, fade }) } else { .None }
-}
-
-priv fn Numbers.places(mut n: Numbers) -> Option<Places> fails { std.NotFound } {
-    let kinds: Vec<PlaceKind> = Vec.new()
-    for _ in 0..n.index()? {
-        kinds.push(PlaceKind { level_radius: n.next()?, rank: n.next()?.to_u32(), asks: n.maybe()? })
-    }
-    if kinds.is_empty() { return .None }
-    let crossroads = Crossroads { level_radius: n.next()?, asks: n.maybe()? }
-    let spacing = Spacing { least: n.next()?, more: n.next()?, stretch: n.next()? }
-    let (kind, joined_by) = (n.maybe()?, n.maybe()?)
-    let centre: Option<Centre> = if kind is .Some(k) { .Some(Centre { kind: k, joined_by }) } else { .None }
-    .Some(Places { kinds, crossroads, spacing, centre })
-}
-
-/// What the ground is made of, as `core/examples/maps/mod.rs` writes it: a map, and before it the rock under it and the
-/// depth of its subsoil.
-pub fn Numbers.ground(mut n: Numbers) -> (u16, i32, Map) fails { std.NotFound } {
-    let (rock, subsoil_depth) = (n.next()?.to_u16(), n.next()?.to_i32())
-    (rock, subsoil_depth, n.map()?)
-}
-
-priv fn Numbers.map(mut n: Numbers) -> Map fails { std.NotFound } {
-    let (blend, fray) = (n.next()?, n.next()?)
-    let countries: Vec<Country> = Vec.new()
-    for _ in 0..n.index()? { countries.push(n.country()?) }
-    let (start, places) = (n.start()?, n.places()?)
-    let roads: Vec<Road> = Vec.new()
-    for _ in 0..n.index()? {
-        roads.push(
-            Road {
-                half_width: n.next()?,
-                rise: n.next()?,
-                cut: n.next()?,
-                tunnel: n.next()?,
-                surface: n.next()?.to_u16(),
-            },
-        )
-    }
-    let way = WayCosts {
-        steep: n.next()?,
-        across: n.next()?,
-        turn: n.next()?,
-        lean: n.next()?,
-        wild: n.next()?,
-        climb: n.next()?,
-        bend_reach: n.next()?,
-        bend_length: n.next()?,
-        bend: n.next()?,
-    }
-    Map { countries, blend, fray, start, places, roads, way }
-}
-
 /// The content's map, which the recording beside the code begins with, for tests of what every map holds to.
 fn recorded_map() -> Map
     needs { std.sys.Fs, std.sys.Env }
     fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
 {
     let (bytes, _) = core.recorded.recording("map", KEPT)?
-    let from = Numbers.of(bytes.view_of())
+    let from = core.recorded.map.Numbers.of(bytes.view_of())
     from.next()?
-    let (_, _, map) = from.ground()?
+    let (_, map) = from.ground()?
     map
 }
 
@@ -277,18 +190,18 @@ priv fn hold_squares()
     fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow, core.content.Refused }
 {
     let (bytes, recorded) = core.recorded.recording("map", KEPT)?
-    let from = Numbers.of(bytes.view_of())
+    let from = core.recorded.map.Numbers.of(bytes.view_of())
     let m = Map { countries: Vec.new(), blend: 0, fray: 0, start: .None, places: .None, roads: Vec.new() }
     let (survey, builder, list) = (Survey.new(), Builder.new(), List.new())
     for n in 0..recorded {
         if from.next()? == 1 {
-            let (rock, subsoil_depth, map) = from.ground()?
+            let (worldgen, map) = from.ground()?
             m = map.clone()
             // Only where the Rust has read the set just now: the recording beside the code may be of an older one.
             if n == 0 && std.sys.Env.var_non_empty("MORK_ORACLE_PIECE") == .Some("map") {
                 let (made, said) = read(std.sys.Env.var_non_empty("MORK_ORACLE_CONTENT").get()?)?
-                std.test.assert_eq("the rock", made.rock, rock)
-                std.test.assert_eq("the subsoil's depth", made.shape.subsoil_depth, subsoil_depth)
+                std.test.assert_eq("the rock", made.rock, worldgen.rock)
+                std.test.assert_eq("the subsoil's depth", made.shape.subsoil_depth, worldgen.shape.subsoil_depth)
                 std.test.assert_eq("the map that content says", said, m)
             }
         }
@@ -306,6 +219,6 @@ priv fn hold_squares()
         std.test.assert_eq("ground of $at", ground(m, seed, list), from.next()?.to_u64())
         std.test.assert_eq("layers of $at", layers(m, seed, list), from.next()?.to_u64())
     }
-    assert from.from.is_empty()
+    assert from.is_empty()
     core.recorded.tell_held("map", recorded)?
 }

@@ -1,0 +1,107 @@
+/// The maps of a recording, as `core/examples/maps/mod.rs` writes them.
+namespace core.recorded.map
+
+/// The numbers of a recording, one after the other.
+pub struct Numbers { priv from: std.bytes.Reader }
+
+pub fn Numbers.of(bytes: [u8]) -> Numbers { Numbers { from: std.bytes.Reader.new(bytes) } }
+
+pub fn Numbers.is_empty(n: Numbers) -> bool { n.from.is_empty() }
+
+pub fn Numbers.next(mut n: Numbers) -> i64 fails { std.NotFound } { n.from.i64_le().get()? }
+
+priv fn Numbers.index(mut n: Numbers) -> u64 fails { std.NotFound } { n.next()?.to_u64() }
+
+/// One that may be none, which is written as -1.
+priv fn Numbers.maybe(mut n: Numbers) -> Option<u64> fails { std.NotFound } {
+    let it = n.next()?
+    if it < 0 { .None } else { .Some(it.to_u64()) }
+}
+
+priv fn Numbers.layers(mut n: Numbers) -> core.world.map.Layers fails { std.NotFound } {
+    core.world.map.Layers { surface: n.next()?.to_u16(), subsoil: n.next()?.to_u16() }
+}
+
+priv fn Numbers.country(mut n: Numbers) -> core.world.map.Country fails { std.NotFound } {
+    let home: [i64; 2] = [n.next()?, n.next()?]
+    let base = n.next()?
+    let octaves: [i64; 4] = [n.next()?, n.next()?, n.next()?, n.next()?]
+    let (push, settled) = (n.next()?, n.next()?)
+    let odds: Vec<u32> = Vec.new()
+    for _ in 0..n.index()? { odds.push(n.next()?.to_u32()) }
+    let (layers, place_layers) = (n.layers()?, n.layers()?)
+    core.world.map.Country { home, base, octaves, push, settled, odds, layers, place_layers }
+}
+
+priv fn Numbers.start(mut n: Numbers) -> Option<core.world.map.Start> fails { std.NotFound } {
+    let (country, calm, fade) = (n.maybe()?, n.next()?, n.next()?)
+    if country is .Some(c) { .Some(core.world.map.Start { country: c, calm, fade }) } else { .None }
+}
+
+priv fn Numbers.places(mut n: Numbers) -> Option<core.world.map.Places> fails { std.NotFound } {
+    let kinds: Vec<core.world.map.PlaceKind> = Vec.new()
+    for _ in 0..n.index()? {
+        kinds.push(
+            core.world.map.PlaceKind { level_radius: n.next()?, rank: n.next()?.to_u32(), asks: n.maybe()? },
+        )
+    }
+    if kinds.is_empty() { return .None }
+    let crossroads = core.world.map.Crossroads { level_radius: n.next()?, asks: n.maybe()? }
+    let spacing = core.world.map.Spacing { least: n.next()?, more: n.next()?, stretch: n.next()? }
+    let (kind, joined_by) = (n.maybe()?, n.maybe()?)
+    let centre: Option<core.world.map.Centre> = .None
+    if kind is .Some(k) { centre = .Some(core.world.map.Centre { kind: k, joined_by }) }
+    .Some(core.world.map.Places { kinds, crossroads, spacing, centre })
+}
+
+/// What the ground is made of: a map, and before it the rock under it and the depth of its subsoil.
+pub fn Numbers.ground(mut n: Numbers) -> (core.world.worldgen.MorkWorldgen, core.world.map.Map) fails { std.NotFound } {
+    let worldgen = worldgen_of(n.next()?.to_u16(), n.next()?.to_i32())
+    (worldgen, n.map()?)
+}
+
+priv fn Numbers.map(mut n: Numbers) -> core.world.map.Map fails { std.NotFound } {
+    let (blend, fray) = (n.next()?, n.next()?)
+    let countries: Vec<core.world.map.Country> = Vec.new()
+    for _ in 0..n.index()? { countries.push(n.country()?) }
+    let (start, places) = (n.start()?, n.places()?)
+    let roads: Vec<core.world.map.Road> = Vec.new()
+    for _ in 0..n.index()? {
+        roads.push(
+            core.world.map.Road {
+                half_width: n.next()?,
+                rise: n.next()?,
+                cut: n.next()?,
+                tunnel: n.next()?,
+                surface: n.next()?.to_u16(),
+            },
+        )
+    }
+    let way = core.world.map.WayCosts {
+        steep: n.next()?,
+        across: n.next()?,
+        turn: n.next()?,
+        lean: n.next()?,
+        wild: n.next()?,
+        climb: n.next()?,
+        bend_reach: n.next()?,
+        bend_length: n.next()?,
+        bend: n.next()?,
+    }
+    core.world.map.Map { countries, blend, fray, start, places, roads, way }
+}
+
+/// Of what content says beside its map the ground's voxels go by these two alone.
+pub fn worldgen_of(rock: u16, subsoil_depth: i32) -> core.world.worldgen.MorkWorldgen {
+    let shape = core.world.worldgen.MorkShape {
+        overhang: 0,
+        cave_skin: 0,
+        subsoil_depth,
+        plot_margin: 0,
+        storey: 0,
+        foundation: 0,
+        door_height: 0,
+        roof_wall_rise: 0,
+    }
+    core.world.worldgen.MorkWorldgen { rock, shape, walk_limit: core.movement.facets.Limit.LEVEL }
+}

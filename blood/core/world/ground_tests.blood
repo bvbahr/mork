@@ -16,10 +16,10 @@ priv fn map_told_apart() -> core.world.map.Map
     fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
 {
     let (bytes, _) = core.recorded.recording("ground", KEPT)?
-    let from = core.world.map.Numbers.of(bytes.view_of())
+    let from = core.recorded.map.Numbers.of(bytes.view_of())
     from.next()?
     from.next()?
-    let (_, _, map) = from.ground()?
+    let (_, map) = from.ground()?
     for i in 0..map.countries.len() {
         let n = i.to_u16()
         map.countries[i].layers = core.world.map.Layers { surface: 101 + n, subsoil: 111 + n }
@@ -210,7 +210,7 @@ priv fn hold_tread()
     let map = map_told_apart()?
     let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
     builder.build(map, SEED, [14, -3], mut list)
-    let of = SquareView { worldgen: ground_of(ROCK, SUBSOIL), map, list, seed: SEED }
+    let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
     let found: u64 = 0
     for n in 0i64..128 * 128 {
         let (x, z) = (14 * 2048 + 16 * (n % 128) + 1, -3 * 2048 + 16 * (n / 128) + 1)
@@ -247,7 +247,7 @@ priv fn rows_to(eighths: i64) -> i64 { -(-eighths).div_floor(8) }
 /// mean of the four corners, on one diagonal above it and on the other below.
 test "subsoil lies right under the skin of a saddle, as deep as anywhere" {
     let (map, list) = (empty_map(), core.world.map.List.new())
-    let of = SquareView { worldgen: ground_of(ROCK, SUBSOIL), map, list, seed: SEED }
+    let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
     for heights in [[32i64, 0, 0, 32], [0, 32, 32, 0], [32, 32, 32, 32]] {
         // The land in 8ths of a voxel, at a place counted in halves of a voxel from the cell's corner.
         let (low, along_x, along_z, far) = (heights[0], heights[1], heights[2], heights[3])
@@ -301,7 +301,7 @@ test "subsoil lies right under the skin of a saddle, as deep as anywhere" {
 /// its side are the ground's skin, however deep the chunk lies under its own land.
 test "a chunk beside a sheer fall is not all rock" {
     let (map, list) = (empty_map(), core.world.map.List.new())
-    let of = SquareView { worldgen: ground_of(ROCK, SUBSOIL), map, list, seed: SEED }
+    let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
     for side in SIDES {
         for falls in [true, false] {
             let p = Patch.new(Window.of(0, 16, SUBSOIL))
@@ -338,7 +338,7 @@ priv fn hold_nodes()
     needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
     fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
 {
-    let (map, worldgen) = (map_told_apart()?, ground_of(ROCK, SUBSOIL))
+    let (map, worldgen) = (map_told_apart()?, core.recorded.map.worldgen_of(ROCK, SUBSOIL))
     let (builder, here, there) = (core.world.map.Builder.new(), core.world.map.List.new(), core.world.map.List.new())
     builder.build(map, SEED, [0, 0], mut here)
     builder.build(map, SEED, [-1, 0], mut there)
@@ -392,7 +392,7 @@ priv fn hold_hills()
     let map = map_told_apart()?
     let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
     builder.build(map, SEED, [-1, 2], mut list)
-    let of = SquareView { worldgen: ground_of(ROCK, SUBSOIL), map, list, seed: SEED }
+    let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
     let (source, afresh) = (core.world.map.noise.Cells.new(), core.world.map.noise.Afresh {})
     let blocks = core.world.chunk.Blocks.air()
     let (sheer, bored) = (0u64, 0u64)
@@ -458,7 +458,7 @@ priv fn hold_depths()
     let (source, afresh) = (core.world.map.noise.Cells.new(), core.world.map.noise.Afresh {})
     let blocks = core.world.chunk.Blocks.air()
     for depth in [SUBSOIL, 4, 9, 16] {
-        let of = SquareView { worldgen: ground_of(ROCK, depth), map, list, seed: SEED }
+        let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, depth), map, list, seed: SEED }
         // For a chunk whose top row is a row under, at or a row over where the subsoil may reach to.
         let seen: [u64; 3] = [0; 3]
         let (rock, other) = (0u64, 0u64)
@@ -516,7 +516,7 @@ priv fn hold_skin()
     let map = map_told_apart()?
     let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
     builder.build(map, SEED, [-1, 2], mut list)
-    let of = SquareView { worldgen: ground_of(ROCK, SUBSOIL), map, list, seed: SEED }
+    let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
     let afresh = core.world.map.noise.Afresh {}
     let (land, bored, roads) = (0u64, 0u64, 0u64)
     for z in 16 * HILLS[0][1]..16 * HILLS[1][1] + 16 {
@@ -609,14 +609,14 @@ priv fn hold_digs()
             for cx in from[0]..=to[0] {
                 let square: [i64; 2] = [cx.div_floor(128), cz.div_floor(128)]
                 builder.build(map, seed, square, mut list)
-                let of = SquareView { worldgen: ground_of(ROCK, SUBSOIL), map, list, seed }
+                let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed }
                 // Each place in a cell and in a chunk comes up somewhere.
                 for n in 0i64..12 { digs.dig(of, 16 * cx + (n * 5 + cz & 15), 16 * cz + (n * 7 + cx & 15)) }
             }
         }
     }
     builder.build(map, SEED, [14, -3], mut list)
-    let of = SquareView { worldgen: ground_of(ROCK, SUBSOIL), map, list, seed: SEED }
+    let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
     for n in 0i64..128 * 128 {
         let (x, z) = (14 * 2048 + 16 * (n % 128), -3 * 2048 + 16 * (n / 128))
         if list.tread(map, x, z) is .Some(_) { digs.dig(of, x, z) }
@@ -657,7 +657,7 @@ priv fn hold_borders()
         let at = asked[n]
         let (x, z) = (16 * at[0], 16 * at[1])
         builder.build(map, SEED, [x.div_floor(2048), z.div_floor(2048)], mut list)
-        let of = SquareView { worldgen: ground_of(ROCK, SUBSOIL), map, list, seed: SEED }
+        let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
         let y = list.foot(map, mut source, SEED, x + 8, z + 8).ground.div_floor(Q).div_floor(16)
         let pos = core.world.coords.ChunkPos.new(at[0].to_i32(), y.to_i32(), at[1].to_i32())
         generate(of, mut source, pos, mut blocks)
@@ -684,7 +684,7 @@ priv fn hold_allocations()
     let map = map_told_apart()?
     let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
     builder.build(map, SEED, [-1, 2], mut list)
-    let of = SquareView { worldgen: ground_of(ROCK, SUBSOIL), map, list, seed: SEED }
+    let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
     let (source, afresh) = (core.world.map.noise.Cells.new(), core.world.map.noise.Afresh {})
     let blocks = core.world.chunk.Blocks.air()
     let (air, rock, other) = (0u64, 0u64, 0u64)
