@@ -62,6 +62,9 @@ typedef struct Measure {
     MorkText pre_window_cone;
 } Measure;
 
+/* Whether every chunk within the view distance is held and meshed. */
+bool measure_view_whole(const MorkWorldStats *world);
+
 void measure_init(Measure *measure, const MorkViewSettings *view);
 
 /* Whether the visit stays for the window: the content measures a viewpoint, and its window has not
