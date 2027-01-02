@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
-# steady <rounds> <seconds> none|late|stall: whether Blood's sim keeps time as well as the Rust's. In each round `blood` and
-# `rust`, which stand beside it, tick at the same time, as what the host is doing decides more than the language. It ends
-# with 1 where Blood's 99th tick of 100 begins more than 1 ms later than the Rust's (the middle of the rounds'
-# differences), where Blood skips a tick in a round in which the Rust skips none, or where the sim's thread allocates.
-# `late` and `stall` are faults of Blood's that it has to find. Like `turns`, it needs nothing but bash, awk and sort.
-# On a loaded host it says nothing either way: there the Rust beside itself differs by more than the 1 ms too.
+# steady <seconds> [command...]: whether Blood's sim keeps time as well as the Rust's. `blood` and `rust`, which stand
+# beside it, tick in turns under the same work and load, five rounds of so many seconds each; then five short rounds for
+# each of two faults of Blood's that the judge has to find. Each round runs under the command, where one is given: on a
+# host that is taken in turns, one that waits for its locks, so that others get theirs between the rounds.
+#
+# The judge finds against Blood where its 99th tick of 100 begins more than 1 ms later than the Rust's (the middle of the
+# rounds' differences), where Blood skips a tick in a round in which the Rust skips none, or where the sim's thread
+# allocates. The ticks over 2 ms and the latest are there to be read and decide nothing. On a loaded host it says nothing
+# either way: there the Rust differs from itself by more than the 1 ms. It needs nothing but bash, awk and sort.
 set -euo pipefail
 shopt -s inherit_errexit
 cd "$(dirname "$0")"
 export LC_ALL=C
-rounds=$1 seconds=$2 fault=$3
 most_us=1000
-mkdir -p samples
-[ -s work ] || ./rust calibrate >work
-work=$(<work)
+# What the judge ends with where it finds against Blood, which no program that breaks down ends with by chance.
+found=3
+
 # How much of the host was busy for two seconds, in percent, while nothing of ours runs.
 busy() {
     local before after
@@ -25,41 +27,109 @@ busy() {
         NR == 1 { a = all; b = idle }
         END { printf "%.0f", 100 * (1 - (idle - b) / (all - a)) }'
 }
+
 # of <file> <column> <share>: the microseconds that this share of the ticks are under.
 of() {
     awk -v c="$2" 'NF == 3 { print $c }' "$1" | sort -n |
         awk -v share="$3" '{ v[NR] = $1 } END { n = int(NR * share); printf "%.0f", v[n < 1 ? 1 : n] / 1000 }'
 }
-value() { awk -v name="$2" '$1 == name { print $2 }' "$1"; }
-echo "$rounds rounds of $seconds s, fault $fault, $work rounds of work; the host $(busy) % busy before, load $(cut -d ' ' -f 1-3 /proc/loadavg)"
-printf '%-6s %-6s %8s %8s %8s %8s %8s %8s %7s\n' round us middle "99 in 100" most "work mid" "work 99" skipped allocs
-failed=0 differences=()
-for ((round = 1; round <= rounds; round++)); do
-    ./rust "$work" "$seconds" >"samples/$fault.$round.rust" &
-    rust=$!
-    ./blood "$work" "$seconds" "$fault" >"samples/$fault.$round.blood"
-    wait "$rust"
-    for program in rust blood; do
-        file=samples/$fault.$round.$program
-        printf '%-6s %-6s %8s %8s %8s %8s %8s %8s %7s\n' "$round" "$program" "$(of "$file" 2 0.5)" "$(of "$file" 2 0.99)" \
-            "$(of "$file" 2 1)" "$(of "$file" 3 0.5)" "$(of "$file" 3 0.99)" "$(value "$file" skipped)" "$(value "$file" allocs)"
+
+# over <file>: how many ticks began more than 2 ms late.
+over() { awk 'NF == 3 && $2 > 2000000 { n++ } END { print n + 0 }' "$1"; }
+
+# value <file> <name>: what the program said of itself, which it has to have said.
+value() {
+    awk -v name="$2" '$1 == name { print $2; told = 1 } END { exit !told }' "$1" ||
+        { echo "steady: $1 has no $2" >&2; return 1; }
+}
+
+# one <round> <seconds> <fault>: runs both, each round begun by the other.
+one() {
+    local round=$1 seconds=$2 fault=$3 before program work order=(rust blood)
+    mkdir -p samples
+    [ -s work ] || ./rust calibrate >work
+    work=$(<work)
+    before=$(busy)
+    [ $((round % 2)) = 1 ] || order=(blood rust)
+    for program in "${order[@]}"; do
+        case $program in
+        rust) ./rust "$work" "$seconds" >"samples/$fault.$round.rust" ;;
+        blood) ./blood "$work" "$seconds" "$fault" >"samples/$fault.$round.blood" ;;
+        esac
     done
-    differences+=($(($(of "samples/$fault.$round.blood" 2 0.99) - $(of "samples/$fault.$round.rust" 2 0.99))))
-    if [ "$(value "samples/$fault.$round.rust" skipped)" = 0 ] && [ "$(value "samples/$fault.$round.blood" skipped)" != 0 ]; then
-        echo "steady: round $round: Blood skipped a tick and the Rust none"
+    echo "round $round, $fault, $seconds s each of $work rounds of work: the host $before % busy before and $(busy) % after"
+}
+
+# judge <rounds> <fault>: 0 where Blood kept time, $found where it did not.
+judge() {
+    local rounds=$1 fault=$2 round program file skipped allocs rust_skipped middle verdict=0 differences=()
+    printf '%-6s %-6s %8s %8s %8s %8s %8s %8s %8s %7s\n' \
+        round us middle "99 in 100" "over 2ms" latest "work mid" "work 99" skipped allocs
+    for ((round = 1; round <= rounds; round++)); do
+        for program in rust blood; do
+            file=samples/$fault.$round.$program
+            skipped=$(value "$file" skipped)
+            allocs=-
+            [ "$program" = rust ] || allocs=$(value "$file" allocs)
+            printf '%-6s %-6s %8s %8s %8s %8s %8s %8s %8s %7s\n' "$round" "$program" "$(of "$file" 2 0.5)" \
+                "$(of "$file" 2 0.99)" "$(over "$file")" "$(of "$file" 2 1)" "$(of "$file" 3 0.5)" \
+                "$(of "$file" 3 0.99)" "$skipped" "$allocs"
+            [ "$program" = blood ] || rust_skipped=$skipped
+        done
+        differences+=($(($(of "samples/$fault.$round.blood" 2 0.99) - $(of "samples/$fault.$round.rust" 2 0.99))))
+        if [ "$rust_skipped" = 0 ] && [ "$skipped" != 0 ]; then
+            echo "round $round: Blood skipped a tick and the Rust none"
+            verdict=$found
+        fi
+        if [ "$allocs" != 0 ]; then
+            echo "round $round: the sim's thread allocated"
+            verdict=$found
+        fi
+    done
+    middle=$(printf '%s\n' "${differences[@]}" | sort -n | awk '{ v[NR] = $1 } END { print v[int((NR + 1) / 2)] }')
+    echo "Blood's 99th of 100 begins later by ${differences[*]} us, the middle $middle, of at most $most_us"
+    if [ "$middle" -gt "$most_us" ]; then
+        echo "Blood's ticks begin too late"
+        verdict=$found
+    fi
+    return "$verdict"
+}
+
+# rounds <seconds> <fault> [command...]: runs five of them and has them judged, and says 0 or $found in `verdict`. Each
+# is a process of its own, so that one that breaks down ends the whole with its own status and is no verdict.
+rounds() {
+    local seconds=$1 fault=$2 round
+    shift 2
+    for ((round = 1; round <= 5; round++)); do "$@" ./steady one "$round" "$seconds" "$fault"; done
+    verdict=0
+    ./steady judge 5 "$fault" || verdict=$?
+    if [ "$verdict" != 0 ] && [ "$verdict" != "$found" ]; then
+        echo "steady: the judge broke down with $verdict" >&2
+        exit "$verdict"
+    fi
+}
+
+case ${1:?usage: steady <seconds> [command...]} in
+one) one "${@:2}" ;;
+judge) judge "${@:2}" ;;
+*)
+    seconds=$1
+    shift
+    : >work
+    failed=0
+    rounds "$seconds" none "$@"
+    if [ "$verdict" = 0 ]; then echo "steady: Blood kept time"; else
+        echo "steady: Blood did not keep time"
         failed=1
     fi
-    if [ "$(value "samples/$fault.$round.blood" allocs)" != 0 ]; then
-        echo "steady: round $round: the sim's thread allocated"
-        failed=1
-    fi
-done
-middle=$(printf '%s\n' "${differences[@]}" | sort -n | awk '{ v[NR] = $1 } END { print v[int((NR + 1) / 2)] }')
-echo "Blood's 99th of 100 begins later by ${differences[*]} us, the middle $middle, of at most $most_us"
-if [ "$middle" -gt "$most_us" ]; then
-    echo "steady: Blood's ticks begin too late"
-    failed=1
-fi
-echo "the host $(busy) % busy after, load $(cut -d ' ' -f 1-3 /proc/loadavg)"
-[ "$failed" = 0 ] && echo "steady: kept time" || echo "steady: did not keep time"
-exit "$failed"
+    # Long enough for the 99th of 100 to lie among the ticks that a fault makes late.
+    for fault in late stall; do
+        rounds 15 "$fault" "$@"
+        if [ "$verdict" = "$found" ]; then echo "steady: the judge found the fault $fault"; else
+            echo "steady: the judge missed the fault $fault"
+            failed=1
+        fi
+    done
+    exit "$failed"
+    ;;
+esac

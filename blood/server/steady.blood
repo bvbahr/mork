@@ -1,6 +1,6 @@
-/// The server's sim beside a fixed load, to see how late its ticks begin: each tick does the same work as the Rust's in
-/// `core/examples/oracle_tick.rs`, and beside that takes what one thread asks, tells another and keeps a pool busy.
-/// `tools/blood/steady` runs the two beside each other and judges. It is a program of this package and not of `bench`, as
+/// The server's sim beside a fixed load, to see how late its ticks begin: each tick does a fixed work, and beside that
+/// takes what one thread asks, tells another and keeps a pool busy. `core/examples/oracle_tick.rs` does the same in
+/// Rust, and `tools/blood/steady` runs the two in turns and judges. It is a program of this package and not of `bench`, as
 /// Blood builds no program of a package that another one uses.
 namespace server.steady
 
@@ -12,7 +12,7 @@ const ASKS: u64 = 16
 const RING: u64 = 1024
 const WORKERS: u64 = 2
 const JOBS: u64 = 8
-/// The bytes a job fills over and over, as many as a chunk's voxels take.
+/// The bytes that go out and come back with a job, as many as a chunk's voxels take.
 const BYTES: u64 = 8192
 /// The ticks before the sim's thread is held to allocate nothing.
 const WARM: u64 = 30
@@ -22,14 +22,13 @@ const STALLED: u64 = 100
 
 @derive(Copy, Eq) enum Fault { None, Late, Stall }
 
-/// What the pool does: fill a buffer over and over, for a few milliseconds, which goes out and comes back with the job.
-struct Fill { bytes: Vec<u8>, seed: u64 }
+/// What the pool does: a tick's work by seven tenths, which costs the same in both languages, and a buffer filled.
+struct Errand { bytes: Vec<u8>, rounds: u64 }
 
-impl server.pool.Job for Fill {
-    fn work(mut job: Fill) {
-        for pass in 0u64..1000 {
-            for at in 0..job.bytes.len() { job.bytes[at] = (job.seed + pass).wrapping_add(at).to_u8() }
-        }
+impl server.pool.Job for Errand {
+    fn work(mut job: Errand) {
+        let byte = labour(job.rounds).to_u8()
+        for at in 0..job.bytes.len() { job.bytes[at] = byte }
     }
 }
 
@@ -55,9 +54,9 @@ struct Seen { samples: Vec<Sample>, ran: server.sim.Ran, allocs: u64 = 0, asked:
 linear struct Ends {
     asks: std.sync.Channel<Message>,
     told: std.sync.Sink<Message>,
-    pool: server.pool.Pool<Fill>,
+    pool: server.pool.Pool<Errand>,
     /// The jobs that are not out.
-    idle: Vec<Fill>,
+    idle: Vec<Errand>,
 }
 
 /// `tick <rounds of work> <seconds> none|late|stall`: a line for each tick with its number, how late it began and how long
@@ -94,11 +93,11 @@ priv fn measure(rounds: u64, seconds: u64, fault: Fault)
     needs { std.sys.Stdio, std.sys.Threads, std.sys.Clock }
     fails { std.sys.IoError }
 {
-    let pool = server.pool.start<Fill>(WORKERS, JOBS)?
+    let pool = server.pool.start<Errand>(WORKERS, JOBS)?
     let asks = server.ring.new<Message>(RING)
     let told = server.ring.new<Message>(RING)
     let (into_asks, into_told) = (asks.sink(), told.sink())
-    let idle = [Fill { bytes: Vec.filled(BYTES, 0), seed } for seed in 0..JOBS]
+    let idle = [Errand { bytes: Vec.filled(BYTES, 0), rounds: rounds * 7 / 10 } for _ in 0..JOBS]
     let ends = Ends { asks, told: into_told, pool, idle }
     let feeder = spawned(std.sys.Thread.spawn(move into_asks) { move asks => feed(move asks) }) { move asks => asks.release() }
     let listener = spawned(std.sys.Thread.spawn(move told) { move told => listen(move told) }) { move told => told.release() }
