@@ -3,7 +3,7 @@
 Package {
     name: "loading_bench"
     entry: "loading_bench.main"
-    caps: [.Fs, .Env, .Stdio, .Scheduler]
+    caps: [.Fs, .Env, .Stdio, .Scheduler, .Clock]
     ffi: Ffi { symbols: ["fork", "waitpid", "_exit"] }
     deps: [Dep { name: "core", caps: [] }, Dep { name: "loading", caps: [.Scheduler] }]
 }

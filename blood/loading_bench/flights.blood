@@ -1,0 +1,230 @@
+/// Whether the world round a point loads as fast as its threads can make it, and leaves the main thread free, at the base
+/// game's view of 128 m by 96 m and a frame of 1/60 s.
+///
+/// Written before the first run on deb19: no call takes over 3 ms, in the first load and in a flight at 12 and 60 m/s.
+/// The first load takes at most 1.25 times the sum of its jobs' own times by the number of threads, with 2 of them; with 4
+/// it is only told. Nothing allocates after the start, on any thread. Making the first load's chunks, one after the other,
+/// takes at most 1.25 times what the Rust (`core/examples/oracle_loading.rs`) takes over the same list.
+///
+/// Of those, two are missed on deb19 (2027-01-02). The first load takes some 10 times the threads' least at the base
+/// game's 128 changes a call, and 1.39 at 1,024: the threads wait for the calls, and a chunk let go counts as a change as
+/// one that is wanted does, so at 60 m/s the view falls to 44 % held. Making the chunks takes 1.27 times the Rust's, at
+/// the middle of 15 passes each; 25,806 of the 27,225 are all air or all rock. No call at 128 took over 1.6 ms, and
+/// nothing allocated. With 4 threads and 512 changes or more, which the base game doesn't have, calls took up to 4.7 ms.
+namespace loading_bench.flights
+
+/// The calls in a second, and the nanoseconds from one to the next.
+const CALLS: u64 = 60
+const FRAME: u64 = 1_000_000_000 / CALLS
+/// A voxel is half a metre, so a chunk is 8 m.
+const METRES: u64 = core.world.coords.EDGE / 2
+
+/// What the calls of a load or a flight came to.
+struct Calls {
+    /// The nanoseconds of each.
+    took: Vec<u64> = [],
+    handed: u64 = 0,
+    came: u64 = 0,
+    /// What the jobs took their threads, and what those allocated.
+    jobs: u64 = 0,
+    allocs: u64 = 0,
+    /// The calls that took back as many jobs as one may.
+    full: u64 = 0,
+    /// The main thread's allocations.
+    own_allocs: u64 = 0,
+}
+
+priv fn Calls.new() -> Calls { Calls { took: Vec.with_capacity(100_000) } }
+
+priv fn Calls.told(mut c: Calls) -> str {
+    c.took.sort()
+    let (middle, late, longest) = (at(c.took, 50), at(c.took, 99), c.took[c.took.len() - 1])
+    "${c.took.len()} calls of ${middle / 1000}/${late / 1000}/${longest / 1000} us (middle, 99th, longest), ${c.full} took back all they may, ${c.came} jobs of ${c.jobs / 1_000_000} ms, allocations ${c.own_allocs} here and ${c.allocs} on the threads"
+}
+
+priv fn at(sorted: [u64], share: u64) -> u64 { sorted[sorted.len() * share / 100] }
+
+/// A frame's part of the loading: the point is at `at`, and the call is timed.
+priv fn Calls.frame(
+    mut c: Calls,
+    mut l: loading.Loading,
+    settings: loading.settings.Settings,
+    at: core.world.coords.ChunkPos,
+    view: core.replica.ViewDistance,
+) {
+    let (allocs, start) = (std.perf.heap_allocs(), std.perf.now_ns())
+    assert (try l.look_from(at, view)) is .Ok(_)
+    let call = l.call()
+    c.took.push(std.perf.now_ns() - start)
+    c.own_allocs += std.perf.heap_allocs() - allocs
+    c.handed += call.handed.to_u64()
+    c.came += call.came.to_u64()
+    c.jobs += call.took
+    c.allocs += call.allocs
+    if call.came == settings.limits.completions { c.full += 1 }
+}
+
+/// Sleeps until `start` and `frames` frames more.
+priv fn sleep_until(start: u64, frames: u64) needs { std.sys.Clock } {
+    let (now, next) = (std.perf.now_ns(), start + frames * FRAME)
+    if next > now { std.sys.Clock.sleep(std.time.Duration { ns: (next - now).to_i64() }) }
+}
+
+/// The base game's settings but for the number of threads, and for what one call may change of what is held.
+priv fn settings(threads: u64, changes: u32) -> loading.settings.Settings {
+    let base = loading.settings.BASE
+    // A call may take back as many as it hands out.
+    let most = std.num.max(base.limits.completions, changes)
+    loading.settings.Settings {
+        limits: core.replica.Limits { held_changes: changes, completions: most, ..base.limits },
+        threads,
+        jobs: most.to_u64(),
+        ..base
+    }
+}
+
+/// The chunk over the ground's surface at `place`, in chunks of x and z.
+priv fn over(world: loading.World, place: [i32; 2]) -> core.world.coords.ChunkPos {
+    let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
+    let (x, z) = (place[0], place[1])
+    builder.build(world.map, world.seed, core.replica.square_of(core.world.coords.ChunkPos.new(x, 0, z)), mut list)
+    let (source, edge) = (core.world.map.noise.Cells.new(), core.world.coords.EDGE.to_i64())
+    let foot = list.foot(world.map, mut source, world.seed, x.to_i64() * edge, z.to_i64() * edge)
+    core.world.coords.ChunkPos.new(x, foot.ground.div_floor(core.world.map.Q * edge).to_i32() + 1, z)
+}
+
+/// From nothing to the whole view, 60 calls a second, `rounds` times.
+pub fn load(set: str, place: [i32; 2], threads: u64, changes: u32, rounds: u64)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Threads, std.sys.Clock }
+    fails { std.sys.IoError, std.Malformed, core.content.Refused }
+{
+    let (with, view) = (settings(threads, changes), loading.settings.view())
+    for _ in 0..rounds {
+        let world = loading_bench.slots.read_world(set)?
+        let (from, calls) = (over(world, place), Calls.new())
+        let begun = std.perf.now_ns()
+        let l = loading.start(move world, view, with)?
+        let start = std.perf.now_ns()
+        while calls.took.len() == 0 || !l.is_at_rest() {
+            sleep_until(start, calls.took.len())
+            calls.frame(mut l, with, from, view)
+        }
+        let whole = std.perf.now_ns() - start
+        let held = l.view_held()
+        let stopping = std.perf.now_ns()
+        l.stop()
+        let stopped = std.perf.now_ns() - stopping
+        let least = calls.jobs / threads
+        let ratio = (whole * 100 + least / 2) / least
+        std.sys.Stdio.write_out("$threads threads, $changes changes a call: ${held[0]} of ${held[1]} chunks in ${whole / 1_000_000} ms, $ratio % of the threads' least; begun in ${(start - begun) / 1000} us, stopped in ${stopped / 1000} us; ${calls.told()}\n")?
+    }
+}
+
+/// Flies `seconds` at `speed` metres a second along x and a little along z, from where the whole view is held.
+pub fn fly(set: str, place: [i32; 2], threads: u64, changes: u32, speed: u64, seconds: u64)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Threads, std.sys.Clock }
+    fails { std.sys.IoError, std.Malformed, core.content.Refused }
+{
+    let (with, view) = (settings(threads, changes), loading.settings.view())
+    let world = loading_bench.slots.read_world(set)?
+    let (from, first, calls) = (over(world, place), Calls.new(), Calls.new())
+    let l = loading.start(move world, view, with)?
+    defer l.stop()
+    while first.took.len() == 0 || !l.is_at_rest() { first.frame(mut l, with, from, view) }
+    let (start, least, missed) = (std.perf.now_ns(), 100u32, 0u64)
+    for n in 0..seconds * CALLS {
+        sleep_until(start, n)
+        let flown = (n * speed / CALLS / METRES).to_i32()
+        let here = core.world.coords.ChunkPos.new(from.x + flown, from.y, from.z + flown / 4)
+        calls.frame(mut l, with, here, view)
+        if n % 10 == 0 {
+            let held = l.view_held()
+            least = std.num.min(least, held[0] * 100 / held[1])
+            if held[0] * 100 < held[1] * 99 { missed += 1 }
+        }
+    }
+    let share = missed * 1000 / (seconds * CALLS)
+    std.sys.Stdio.write_out("$threads threads, $changes changes a call, $speed m/s for $seconds s: at least $least % of the view held, under 99 % of it in $share % of the flight; ${calls.told()}\n")?
+}
+
+/// Stops a first load after 1, 2 and so on up to `calls` calls, and says how long the longest stop took.
+pub fn stop(set: str, place: [i32; 2], threads: u64, calls: u64)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Threads, std.sys.Clock }
+    fails { std.sys.IoError, std.Malformed, core.content.Refused }
+{
+    let (with, view) = (settings(threads, loading.settings.BASE.limits.held_changes), loading.settings.view())
+    let (longest, after, took): (u64, u64, Vec<u64>) = (0, 0, [])
+    for many in 1..=calls {
+        let (world, counted) = (loading_bench.slots.read_world(set)?, Calls.new())
+        let from = over(world, place)
+        let l = loading.start(move world, view, with)?
+        let start = std.perf.now_ns()
+        for n in 0..many {
+            sleep_until(start, n)
+            counted.frame(mut l, with, from, view)
+        }
+        let stopping = std.perf.now_ns()
+        l.stop()
+        took.push(std.perf.now_ns() - stopping)
+        if took[took.len() - 1] > longest {
+            longest = took[took.len() - 1]
+            after = many
+        }
+    }
+    took.sort()
+    std.sys.Stdio.write_out("$threads threads stopped within ${at(took, 50) / 1000} us at the middle and ${longest / 1000} us at the longest, after $after calls\n")?
+}
+
+/// Writes the first load's chunks to `file` in the order they are handed out, and makes them one after the other in each of
+/// `passes`, on this thread. Prints what each pass took, a sum of what came out as the Rust has it, and what they are.
+pub fn make(set: str, place: [i32; 2], file: str, passes: u64)
+    needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, core.content.Refused }
+{
+    let world = loading_bench.slots.read_world(set)?
+    let (view, base) = (loading.settings.view(), loading.settings.BASE)
+    let books = core.replica.Replica.new(view.kept_chunks(), base.spare_slots, base.limits)
+    assert (try books.look_from(over(world, place), view)) is .Ok(_)
+    let (work, chunks): (Vec<core.replica.Work>, Vec<core.world.coords.ChunkPos>) = ([], [])
+    while !books.is_at_rest() {
+        work.clear()
+        books.follow(base.jobs, mut work)
+        for one in work {
+            if one is .Chunk { pos, .. } { chunks.push(pos) }
+            books.done(one)
+        }
+    }
+    let words: Vec<u64> = [world.seed]
+    for pos in chunks { for n in [pos.x, pos.y, pos.z] { words.push(n.to_i64().cast_unsigned()) } }
+    let bytes = Vec.with_capacity<u8>(8 * words.len())
+    for word in words { for n in 0u64..8 { bytes.push((word >> 8 * n & 0xff).to_u8()) } }
+    std.sys.Fs.write_atomic(file, bytes.view_of())?
+
+    let (builder, lists): (core.world.map.Builder, Vec<core.world.map.List>) = (core.world.map.Builder.new(), [])
+    for _ in 0..core.replica.SQUARE_SLOTS { lists.push(core.world.map.List.new()) }
+    for pos in chunks {
+        let square = core.replica.square_of(pos)
+        let slot = core.replica.square_slot(square)
+        if lists[slot].square != square || lists[slot].places.len() == 0 {
+            builder.build(world.map, world.seed, square, mut lists[slot])
+        }
+    }
+    let (source, blocks) = (core.world.map.noise.Cells.new(), core.world.chunk.Blocks.air())
+    let (sum, air, rock): (i64, u64, u64) = (0, 0, 0)
+    for pass in 0..passes {
+        let took: u64 = 0
+        for pos in chunks {
+            let list = lists[core.replica.square_slot(core.replica.square_of(pos))]
+            let start = std.perf.now_ns()
+            let ground = world.make(list, mut source, pos, mut blocks)
+            took += std.perf.now_ns() - start
+            sum = sum.wrapping_add(ground.nodes()[62].to_i64() + blocks.voxels[1911].bits().to_i64())
+            if pass > 0 { continue }
+            let (first, same) = (blocks.voxels[0], true)
+            for voxel in blocks.voxels { same = same && voxel == first }
+            if same && first == core.world.voxel.Voxel.AIR { air += 1 } else if same { rock += 1 }
+        }
+        std.sys.Stdio.write_out("$took\n")?
+    }
+    std.sys.Stdio.write_out("sum $sum\n${chunks.len()} chunks, $air all air and $rock all of one block\n")?
+}

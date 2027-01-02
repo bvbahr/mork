@@ -1,18 +1,25 @@
-/// Whether held chunks can lie in slots behind locks of their own that all threads share, or a job has to carry copies.
+/// Whether the threads that mesh can read the held chunks out of slots that all of them share (`loading.slots`), or a job
+/// has to carry copies.
 ///
-/// Written before the first run: under the locks, 1, 2 and 4 threads that each lay 27 chunks at a time, beside one that
-/// writes other slots, take at most 1.1 times what they take over chunks of their own, at the middle and at the 99th of
-/// 100. One figure over that refutes it. The shared list without locks stands beside them as information: threads that
-/// share chunks also share them in the processor's cache, which could hide what a lock costs.
-///
-/// On deb19, 2027-01-02, it held at every middle and with 1 and 2 threads at the 99th too, and with 4 it was missed
-/// there. `Way.Passing` was added after the first run to mend that, under the same bound, and didn't do so reliably.
-///
-/// Written before the first run of the slots of atomic words (`loading.slots`): the same bound of 1.1, in every row, at
-/// the middle and at the 99th, for the 27 chunks alone and with the 7 grounds, and of the two ways to lay them the one
-/// that is faster with 2 threads is held to it. In each of three runs of 100 rounds one figure over that refutes it.
+/// Written before the first run: 1, 2 and 4 threads that each lay 27 chunks at a time, alone and beside one that writes
+/// other slots, take at most 1.1 times what they take over chunks of their own, at the middle and at the 99th of 100, for
+/// the 27 chunks alone and with the 7 grounds. In each of three runs of 100 rounds one figure over that refutes it.
 /// `Way.Again` is a thread's own chunks a second time and tells what the bound can be judged by: a row where its own 99th
 /// lies farther than 1.1 from the first's, either way, judges nothing at the 99th and is run with more rounds.
+///
+/// Slots behind a lock each were missed by it on deb19 with 4 threads at the 99th, as a thread that loses its processor
+/// under a lock holds up those who wait for it.
+///
+/// Of the slots of atomic words the first run has one figure over, 1.11 at the 99th with the grounds, for 4 readers and a
+/// writer, which are five threads on four cores. A fifth of the rounds has anything from 0.83 to 1.25 there, so the rows
+/// with four threads and more are run again longer. Written before that: in each of two runs of 500 rounds the same bound
+/// at the 99th of all rounds, and one figure over it refutes the slots.
+///
+/// On deb19 (2027-01-02) the slots miss it on hilly ground, and hold it elsewhere but for that 1.11. The hilliest place found
+/// (`hills`) has 81 % of its chunks without a row of two words and the other 90 %: there the 99th is 1.15 to 1.20 of a
+/// thread's own with 1 and 2 readers, 1.18 to 1.23 with the grounds, and 1.12 to 1.21 in every fifth of the rounds, so it
+/// is no swing. The middles hold there too. The rows that aren't one word are the likely cost, which nothing shows. Of the long runs the second was not
+/// taken, as it could not change that.
 namespace loading_bench.slots
 
 /// The chunks that are read, from the world's ground with as much over it as under it.
@@ -20,8 +27,7 @@ const X: u64 = 16
 const Y: u64 = 10
 const Z: u64 = 16
 const READ: u64 = X * Y * Z
-/// After so many slots that are read lies one that is written, as those let go lie anywhere among those held. So a
-/// writer's lock is in the same line of the cache as a reader's.
+/// After so many slots that are read lies one that is written, as those let go lie anywhere among those held.
 const BETWEEN: u64 = 8
 const SPARE: u64 = READ / BETWEEN
 /// The places a mesh can be asked for here: those with all their neighbours.
@@ -35,7 +41,7 @@ const SIDE: u64 = 3 * EDGE
 /// The chunks whose ground a mesh reads: its own and the six beside it, by their number among the 27.
 const GROUNDS: [u64; 7] = [13, 4, 10, 12, 14, 16, 22]
 
-/// A chunk as it is held: in a `Vec` of one, as a lock moves what it holds out and back at every use.
+/// A chunk as a thread has it for itself.
 pub struct Chunk { pub blocks: core.world.chunk.Blocks, pub ground: core.movement.facets.ChunkGround }
 
 pub fn Chunk.air() -> Chunk {
@@ -139,18 +145,27 @@ pub fn Room.lay_rows(mut r: Room, n: u64, voxels: [std.sync.Atomic<u64>], table:
 
 /// What a worker makes chunks from.
 struct World {
-    worldgen: core.world.worldgen.MorkWorldgen,
-    map: core.world.map.Map,
+    of: loading.World,
     list: core.world.map.List,
     /// The lowest chunk's place.
     low: core.world.coords.ChunkPos,
 }
 
 priv fn World.make(w: World, mut source: core.world.map.noise.Cells, n: u64, mut out: Chunk) {
-    let of = core.world.ground.SquareView { worldgen: w.worldgen, map: w.map, list: w.list, seed: SEED }
     let (x, y, z) = ((n % X).to_i32(), (n / (X * Z)).to_i32(), (n / X % Z).to_i32())
     let at = core.world.coords.ChunkPos.new(w.low.x + x, w.low.y + y, w.low.z + z)
-    out.ground = core.world.ground.generate(of, mut source, at, mut out.blocks)
+    out.ground = w.of.make(w.list, mut source, at, mut out.blocks)
+}
+
+/// The world of a compiled set.
+pub fn read_world(set: str) -> loading.World
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, core.content.Refused }
+{
+    let blocks = std.sys.Fs.read_text("$set/blocks.json")?
+    let told = core.content.worldgen.WorldgenContent.of(std.sys.Fs.read_text("$set/worldgen.json")?)?
+    let (worldgen, map) = told.resolve(core.content.BlocksContent.of(blocks)?)?
+    loading.World { worldgen, map, seed: SEED }
 }
 
 /// The world with `corner`, in chunks, as the lowest of what is measured.
@@ -158,11 +173,8 @@ priv fn World.read(set: str, corner: [i32; 2]) -> World
     needs { std.sys.Fs }
     fails { std.sys.IoError, std.Malformed, core.content.Refused }
 {
-    let blocks = std.sys.Fs.read_text("$set/blocks.json")?
-    let worldgen = std.sys.Fs.read_text("$set/worldgen.json")?
-    let (made, map) = core.content.worldgen.WorldgenContent.of(worldgen)?.resolve(core.content.BlocksContent.of(blocks)?)?
     let low = core.world.coords.ChunkPos.new(0, 0, 0)
-    let out = World { worldgen: made, map, list: core.world.map.List.new(), low }
+    let out = World { of: read_world(set)?, list: core.world.map.List.new(), low }
     out.move_to(mut core.world.map.Builder.new(), corner)
     out
 }
@@ -171,9 +183,9 @@ priv fn World.move_to(mut w: World, mut builder: core.world.map.Builder, corner:
     let (x, z) = (corner[0].to_i64(), corner[1].to_i64())
     let square = [x.div_floor(SQUARE), z.div_floor(SQUARE)]
     assert square == [(x + X.to_i64() - 1).div_floor(SQUARE), (z + Z.to_i64() - 1).div_floor(SQUARE)]
-    builder.build(w.map, SEED, square, mut w.list)
+    builder.build(w.of.map, SEED, square, mut w.list)
     let (source, edge) = (core.world.map.noise.Afresh {}, EDGE.to_i64())
-    let foot = w.list.foot(w.map, mut source, SEED, (x + X.to_i64() / 2) * edge, (z + Z.to_i64() / 2) * edge)
+    let foot = w.list.foot(w.of.map, mut source, SEED, (x + X.to_i64() / 2) * edge, (z + Z.to_i64() / 2) * edge)
     let ground = foot.ground.div_floor(core.world.map.Q * EDGE.to_i64()).to_i32()
     w.low = core.world.coords.ChunkPos.new(corner[0], ground - Y.to_i32() / 2, corner[1])
 }
@@ -228,39 +240,24 @@ priv fn table() -> core.world.block.MorkBlockTable {
 
 @derive(Copy, Eq) enum Way {
     Own,
-    Plain,
-    Locked,
-    /// Locked too, but a chunk whose lock is taken is passed over and laid after the others, as their order is free.
-    Passing,
     Again,
-    /// Out of atomic words, by way of `Blocks` of the thread's own.
-    Loaded,
-    /// Out of atomic words, a row at a time.
-    Rows,
+    /// Out of the slots, a row at a time. By way of `Blocks` of the thread's own it takes half as long again as `Own`.
+    Slots,
 }
 
-const LOCKS: [Way; 4] = [.Own, .Plain, .Locked, .Passing]
-const WORDS: [Way; 4] = [.Own, .Again, .Loaded, .Rows]
+const WAYS: [Way; 3] = [.Own, .Again, .Slots]
 
 priv fn Way.name(w: Way) -> str {
     match w {
         .Own => "own",
-        .Plain => "shared",
-        .Locked => "locked",
-        .Passing => "passing",
         .Again => "again",
-        .Loaded => "loaded",
-        .Rows => "rows",
+        .Slots => "slots",
     }
 }
 
-priv fn Way.is_own(w: Way) -> bool { w is .Own | .Again }
-
 /// What all threads share.
 linear struct Shares {
-    locked: std.sync.Shared<Vec<std.sync.Mutex<Vec<Chunk>>>>,
-    plain: std.sync.Shared<Vec<Vec<Chunk>>>,
-    words: loading.slots.Chunks,
+    slots: loading.slots.Chunks,
     world: std.sync.Shared<World>,
     /// How many threads stand ready, and how many readers are done.
     ready: std.sync.Shared<std.sync.Atomic<u64>>,
@@ -269,9 +266,7 @@ linear struct Shares {
 
 priv fn Shares.share(s: Shares) -> Shares {
     Shares {
-        locked: s.locked.share(),
-        plain: s.plain.share(),
-        words: s.words.share(),
+        slots: s.slots.share(),
         world: s.world.share(),
         ready: s.ready.share(),
         done: s.done.share(),
@@ -279,10 +274,8 @@ priv fn Shares.share(s: Shares) -> Shares {
 }
 
 priv fn Shares.release(move s: Shares) {
-    let Shares { locked, plain, words, world, ready, done } = move s
-    locked.release_with { move slots => slots.drain_with { move slot => let _ = slot.into_inner() } }
-    plain.release()
-    words.release()
+    let Shares { slots, world, ready, done } = move s
+    slots.release()
     world.release()
     ready.release_atomic()
     done.release_atomic()
@@ -297,34 +290,29 @@ priv fn Shares.meet(s: Shares, all: u64) {
 linear struct Task {
     shares: Shares,
     way: Way,
-    /// Chunks of its own, where the way is that or the thread writes without a lock.
-    own: Vec<Vec<Chunk>>,
+    /// Chunks of its own, where the way is that.
+    own: Vec<Chunk>,
     thread: u64,
     readers: u64,
-    writes: bool,
-    /// Whether it counts the locks it finds taken, which isn't timed.
-    counts: bool,
+    /// Those who have to have met before it begins.
+    all: u64,
 }
 
 struct Done {
     /// The nanoseconds that 27 chunks took, and after them the 7 grounds.
     laid: Vec<u64> = [],
     grounds: Vec<u64> = [],
-    /// The nanoseconds that a made chunk took from the thread's own `Blocks` into its slot of atomic words.
+    /// The nanoseconds that a made chunk took from the thread's own `Blocks` into its slot.
     writes: Vec<u64> = [],
     allocs: u64 = 0,
     sum: u64 = 0,
     wrote: u64 = 0,
-    met: u64 = 0,
 }
 
 priv fn Task.run(move t: Task) -> Done {
-    let Task { shares, way, own, thread, readers, writes, counts } = move t
-    let all = readers + (if writes { 1 } else { 0 })
+    let Task { shares, way, own, thread, readers, all } = move t
     let done = if thread == readers {
         write(shares, way, mut own, readers, all)
-    } else if counts {
-        count(shares, thread, readers, all)
     } else {
         read(shares, way, own, thread, readers, all)
     }
@@ -334,42 +322,26 @@ priv fn Task.run(move t: Task) -> Done {
 
 /// Every reader goes over the places as a pool's threads do that take one job after the other, so that neighbours are
 /// laid at the same time and share 18 chunks of 27.
-priv fn read(shares: Shares, way: Way, own: [Vec<Chunk>], thread: u64, readers: u64, all: u64) -> Done {
-    let (room, table, blocks) = (Room.new(), table(), core.world.chunk.Blocks.air())
+priv fn read(shares: Shares, way: Way, own: [Chunk], thread: u64, readers: u64, all: u64) -> Done {
+    let (room, table) = (Room.new(), table())
     let done = Done { laid: Vec.with_capacity(PLACES), grounds: Vec.with_capacity(PLACES) }
     shares.meet(all)
     let before = std.perf.heap_allocs()
     for job in 0..PLACES {
         let place = (job * readers + thread) % PLACES
         let start = std.perf.now_ns()
-        if way == .Passing { pass(shares, place, mut room, table) }
         for n in 0u64..27 {
             let at = slot(beside(place, n))
-            match way {
-                .Passing => break,
-                .Own | .Again => room.lay(n, own[at][0].blocks, table),
-                .Loaded => {
-                    shares.words.blocks(at, mut blocks)
-                    room.lay(n, blocks, table)
-                }
-                .Rows => shares.words.rows(at) { voxels => room.lay_rows(n, voxels, table) },
-                .Plain => shares.plain.with { slots => room.lay(n, slots[at][0].blocks, table) },
-                .Locked => shares.locked.with { slots =>
-                    slots[at].with { mut held => room.lay(n, held[0].blocks, table) }
-                },
+            if way == .Slots {
+                shares.slots.rows(at) { voxels => room.lay_rows(n, voxels, table) }
+            } else {
+                room.lay(n, own[at].blocks, table)
             }
         }
         let laid = std.perf.now_ns()
         for n in 0..GROUNDS.len() {
             let at = slot(beside(place, GROUNDS[n]))
-            match way {
-                .Own | .Again => room.grounds[n] = own[at][0].ground.clone(),
-                .Loaded | .Rows => room.grounds[n] = shares.words.ground(at),
-                .Plain => shares.plain.with { slots => room.grounds[n] = slots[at][0].ground.clone() },
-                .Locked | .Passing => shares.locked.with { slots =>
-                    slots[at].with { mut held => room.grounds[n] = held[0].ground.clone() }
-                },
-            }
+            room.grounds[n] = if way == .Slots { shares.slots.ground(at) } else { own[at].ground.clone() }
         }
         done.grounds.push(std.perf.now_ns() - laid)
         done.laid.push(laid - start)
@@ -380,55 +352,8 @@ priv fn read(shares: Shares, way: Way, own: [Vec<Chunk>], thread: u64, readers: 
     done
 }
 
-/// Lays the 27 chunks round `place`, those whose lock is free first. It waits for a lock only where all that are left
-/// are taken.
-priv fn pass(shares: Shares, place: u64, mut room: Room, table: core.world.block.MorkBlockTable) {
-    // The chunks still to lay, a bit each.
-    let left: u32 = (1 << 27) - 1
-    while left != 0 {
-        let before = left
-        for n in 0u64..27 {
-            let bit: u32 = 1 << n.to_u32()
-            if left & bit == 0 { continue }
-            let at = slot(beside(place, n))
-            shares.locked.with { slots =>
-                let laid = slots[at].try_with { mut held => room.lay(n, held[0].blocks, table) }
-                if laid is .Some(_) { left &= ~bit }
-            }
-        }
-        if left == before {
-            let n = left.trailing_zeros().to_u64()
-            let at = slot(beside(place, n))
-            shares.locked.with { slots => slots[at].with { mut held => room.lay(n, held[0].blocks, table) } }
-            left &= left - 1
-        }
-    }
-}
-
-/// The same under the locks, to count how often another reader has one.
-priv fn count(shares: Shares, thread: u64, readers: u64, all: u64) -> Done {
-    let (room, table, done) = (Room.new(), table(), Done {})
-    shares.meet(all)
-    for job in 0..PLACES {
-        let place = (job * readers + thread) % PLACES
-        for n in 0u64..27 {
-            let at = slot(beside(place, n))
-            shares.locked.with { slots =>
-                let laid = slots[at].try_with { mut held => room.lay(n, held[0].blocks, table) }
-                if laid is .None {
-                    done.met += 1
-                    slots[at].with { mut held => room.lay(n, held[0].blocks, table) }
-                }
-            }
-        }
-    }
-    let _ = shares.done.with { done => done.fetch_add(1, .AcqRel) }
-    done
-}
-
-/// Makes chunks into the spare slots until the readers are done, as the thread of a pool does that got such jobs. A lock
-/// it finds taken is a fault.
-priv fn write(shares: Shares, way: Way, mut own: Vec<Vec<Chunk>>, readers: u64, all: u64) -> Done {
+/// Makes chunks into the spare slots until the readers are done, as the thread of a pool does that got such jobs.
+priv fn write(shares: Shares, way: Way, mut own: Vec<Chunk>, readers: u64, all: u64) -> Done {
     let (source, chunk) = (core.world.map.noise.Cells.new(), Chunk.air())
     let done = Done { writes: Vec.with_capacity(100_000) }
     shares.meet(all)
@@ -437,18 +362,13 @@ priv fn write(shares: Shares, way: Way, mut own: Vec<Vec<Chunk>>, readers: u64, 
         // The ground's own layers by turns, so that it isn't all air and rock.
         let (to, n) = (spare(done.wrote % SPARE), READ / 4 + done.wrote * 7 % (READ / 2))
         shares.world.with { world =>
-            if way == .Locked || way == .Passing {
-                let wrote = shares.locked.with { slots =>
-                    slots[to].try_with { mut held => world.make(mut source, n, mut held[0]) }
-                }
-                assert wrote is .Some(_)
-            } else if way == .Loaded || way == .Rows {
+            if way == .Slots {
                 world.make(mut source, n, mut chunk)
                 let start = std.perf.now_ns()
-                shares.words.write(to, chunk.blocks, chunk.ground)
+                shares.slots.write(to, chunk.blocks, chunk.ground)
                 done.writes.push(std.perf.now_ns() - start)
             } else {
-                world.make(mut source, n, mut own[to][0])
+                world.make(mut source, n, mut own[to])
             }
         }
         done.wrote += 1
@@ -520,16 +440,26 @@ priv fn mean(samples: [u64]) -> u64 {
 }
 
 /// Runs the threads once and returns what each came to.
-priv fn round(shares: Shares, chunks: [Vec<Chunk>], way: Way, readers: u64, writes: bool, counts: bool) -> Vec<Done>
+priv fn round(shares: Shares, chunks: [Chunk], way: Way, readers: u64, writes: bool) -> Vec<Done>
     needs { std.sys.Threads }
 {
     shares.ready.with { ready => ready.store(0, .Release) }
     shares.done.with { done => done.store(0, .Release) }
+    let all = readers + (if writes { 1 } else { 0 })
+    let threads = spawn(shares, chunks, way, readers, all, all)
+    let out: Vec<Done> = []
+    threads.drain_with { move thread => out.push(thread.join()) }
+    out
+}
+
+/// Starts `count` threads, of which those past the `readers` write. They begin once `all` have met.
+priv fn spawn(shares: Shares, chunks: [Chunk], way: Way, readers: u64, count: u64, all: u64) -> Vec<std.sys.Thread<Done>>
+    needs { std.sys.Threads }
+{
     let threads = Vec.new_linear<std.sys.Thread<Done>>()
-    for thread in 0..readers + (if writes { 1 } else { 0 }) {
-        let alone = way.is_own() || way == .Plain && thread == readers
-        let own: Vec<Vec<Chunk>> = if alone { chunks.to_vec() } else { [] }
-        let task = Task { shares: shares.share(), way, own, thread, readers, writes, counts }
+    for thread in 0..count {
+        let own: Vec<Chunk> = if way == .Slots { [] } else { chunks.to_vec() }
+        let task = Task { shares: shares.share(), way, own, thread, readers, all }
         let begun = std.sys.Thread.spawn(move task, name: .Some("lay")) { move task => task.run() }
         match move begun {
             .Ok(started) => threads.push_linear(move started),
@@ -542,19 +472,17 @@ priv fn round(shares: Shares, chunks: [Vec<Chunk>], way: Way, readers: u64, writ
             }
         }
     }
-    let out: Vec<Done> = []
-    threads.drain_with { move thread => out.push(thread.join()) }
-    out
+    threads
 }
 
-/// Prints what the chunks are, and of each number of threads, without a writer and with one, four ways in turns.
-pub fn measure(set: str, rounds: u64, corner: [i32; 2], words: bool)
+/// Prints what the chunks are, and of each number of threads, without a writer and with one, the ways in turns. `row` is
+/// "all", or the one that is measured, as it is printed.
+pub fn measure(set: str, rounds: u64, corner: [i32; 2], row: str)
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Threads }
     fails { std.sys.IoError, std.Malformed, core.content.Refused }
 {
     let world = World.read(set, corner)?
-    let ways = if words { WORDS } else { LOCKS }
-    let (source, chunks): (core.world.map.noise.Cells, Vec<Vec<Chunk>>) = (core.world.map.noise.Cells.new(), [])
+    let (source, chunks): (core.world.map.noise.Cells, Vec<Chunk>) = (core.world.map.noise.Cells.new(), [])
     let (whole, rows): (u64, u64) = (0, 0)
     for to in 0..READ + SPARE {
         let chunk = Chunk.air()
@@ -564,33 +492,31 @@ pub fn measure(set: str, rounds: u64, corner: [i32; 2], words: bool)
             rows += same
             if same == core.world.coords.AREA { whole += 1 }
         }
-        chunks.push([move chunk])
+        chunks.push(chunk)
     }
     let row_share = rows * 100 / (READ * core.world.coords.AREA)
     std.sys.Stdio.write_out("$READ chunks read, $SPARE written; $whole with no row of two words, $row_share % of all rows are one word\n")?
-    let locked = Vec.new_linear<std.sync.Mutex<Vec<Chunk>>>()
-    for held in chunks { locked.push_linear(std.sync.Mutex.new(held.clone())) }
-    let in_words = loading.slots.Chunks.new(READ + SPARE)
-    for to in 0..READ + SPARE { in_words.write(to, chunks[to][0].blocks, chunks[to][0].ground) }
+    let slots = loading.slots.Chunks.new(READ + SPARE)
+    for to in 0..READ + SPARE { slots.write(to, chunks[to].blocks, chunks[to].ground) }
     let shares = Shares {
-        locked: std.sync.Shared.new(move locked),
-        plain: std.sync.Shared.new(chunks.clone()),
-        words: move in_words,
+        slots: move slots,
         world: std.sync.Shared.new(move world),
         ready: std.sync.Shared.new_atomic<u64>(0),
         done: std.sync.Shared.new_atomic<u64>(0),
     }
     defer shares.release()
-    std.sys.Stdio.write_out("readers writer way middle 99th rounds'-middles middle/own 99th/own 99th/own-in-fifths mean/own 7-grounds both-middle/own both-99th/own allocs wrote-a-round a-write-middle/99th\n")?
+    std.sys.Stdio.write_out("readers+writers way middle 99th rounds'-middles middle/own 99th/own 99th/own-in-fifths mean/own 7-grounds both-middle/own both-99th/own allocs wrote-a-round a-write-middle/99th\n")?
     for (readers, writes) in [(1u64, false), (2, false), (4, false), (1, true), (2, true), (3, true), (4, true)] {
-        let times = [Times {} for _ in 0..ways.len()]
+        let threads = if writes { "$readers+1" } else { "$readers+0" }
+        if row != "all" && row != threads { continue }
+        let times = [Times {} for _ in 0..WAYS.len()]
         for n in 0..rounds {
             let sum: Option<u64> = .None
-            for k in 0..ways.len() {
+            for k in 0..WAYS.len() {
                 // Each round begins with another way, so that none always runs first.
-                let which = (k + n) % ways.len()
+                let which = (k + n) % WAYS.len()
                 let (all, came): (Vec<u64>, u64) = ([], 0)
-                for done in round(shares, chunks, ways[which], readers, writes, false) {
+                for done in round(shares, chunks, WAYS[which], readers, writes) {
                     for sample in done.laid { all.push(sample) }
                     came += done.sum
                     times[which].add(done)
@@ -602,16 +528,11 @@ pub fn measure(set: str, rounds: u64, corner: [i32; 2], words: bool)
                 sum = .Some(came)
             }
         }
-        for which in 0..ways.len() { times[which].close() }
-        for which in 0..ways.len() {
+        for which in 0..WAYS.len() { times[which].close() }
+        for which in 0..WAYS.len() {
             let told = times[which].told(times[0], rounds)
-            std.sys.Stdio.write_out("$readers $writes ${ways[which].name()} $told\n")?
+            std.sys.Stdio.write_out("$threads ${WAYS[which].name()} $told\n")?
         }
-        if words { continue }
-        let met: u64 = 0
-        for done in round(shares, chunks, .Locked, readers, writes, true) { met += done.met }
-        let all = readers * PLACES * 27
-        std.sys.Stdio.write_out("$readers $writes found-taken $met of $all\n")?
     }
 }
 
@@ -619,6 +540,70 @@ priv fn hundredths(a: u64, b: u64) -> str {
     let of = (a * 1000 / b + 5) / 10
     let rest = of % 100
     if rest < 10 { "${of / 100}.0$rest" } else { "${of / 100}.$rest" }
+}
+
+/// The jobs that lie ready to be filled, one after the other, as many as the base game has out.
+const CARRIERS: u64 = 256
+/// A frame of 1/60 s, and what a mesh took the Rust in all when it was last broken down, on the old ground.
+const FRAME: u64 = 16_666_667
+const MESH: u64 = 365_000
+
+/// What jobs that carry copies cost the thread that hands them out: 27 chunks and 7 grounds into each job, while `readers`
+/// threads lay chunks of their own beside it.
+///
+/// Written before the first run: the pump's whole call may take 3 ms, so if the copies for the jobs that 2 threads finish
+/// in a frame take more than that, copies are no way out either. What a mesh takes in Blood isn't known yet, so it is told
+/// for jobs that only lay, which is the most there can be, and for jobs of `MESH`.
+///
+/// They do, on deb19 (2027-01-02): a job's copies take 36 us with 2 threads beside and 41 with 4, which is 3.2 and 7.5 ms
+/// a frame for jobs of `MESH`.
+pub fn copies(set: str, rounds: u64, corner: [i32; 2])
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Threads }
+    fails { std.sys.IoError, std.Malformed, core.content.Refused }
+{
+    let world = World.read(set, corner)?
+    let (source, chunks): (core.world.map.noise.Cells, Vec<Chunk>) = (core.world.map.noise.Cells.new(), [])
+    for to in 0..READ + SPARE {
+        let chunk = Chunk.air()
+        if to % (BETWEEN + 1) < BETWEEN { world.make(mut source, to - to / (BETWEEN + 1), mut chunk) }
+        chunks.push(chunk)
+    }
+    let carried = [Chunk.air() for _ in 0..CARRIERS * 27]
+    let shares = Shares {
+        slots: loading.slots.Chunks.new(1),
+        world: std.sync.Shared.new(move world),
+        ready: std.sync.Shared.new_atomic<u64>(0),
+        done: std.sync.Shared.new_atomic<u64>(0),
+    }
+    defer shares.release()
+    std.sys.Stdio.write_out("threads a-job's-copies-middle/99th/longest laying-middle jobs-a-frame:laying-only/meshing main-thread-a-frame-us:laying-only/meshing\n")?
+    for readers in [1u64, 2, 4] {
+        let (took, laid): (Vec<u64>, Vec<u64>) = ([], [])
+        for _ in 0..rounds {
+            shares.ready.with { ready => ready.store(0, .Release) }
+            shares.done.with { done => done.store(0, .Release) }
+            let threads = spawn(shares, chunks, .Own, readers, readers, readers + 1)
+            shares.meet(readers + 1)
+            let job: u64 = 0
+            while (shares.done.with { done => done.load(.Acquire) }) < readers {
+                // Meshes that are due lie anywhere in the view, so no job has the chunks of the one before.
+                let (place, to) = (job * 397 % PLACES, job % CARRIERS * 27)
+                let start = std.perf.now_ns()
+                for n in 0u64..27 { carried[to + n].blocks.voxels = chunks[slot(beside(place, n))].blocks.voxels }
+                for n in GROUNDS { carried[to + n].ground = chunks[slot(beside(place, n))].ground.clone() }
+                took.push(std.perf.now_ns() - start)
+                job += 1
+            }
+            threads.drain_with { move thread => for sample in thread.join().laid { laid.push(sample) } }
+        }
+        took.sort()
+        laid.sort()
+        let (copied, lays) = (at(took, 50), at(laid, 50))
+        let (most, meshing) = (readers * FRAME / lays, readers * FRAME / MESH)
+        let longest = took[took.len() - 1]
+        let costs = "${most * copied / 1000}/${meshing * copied / 1000}"
+        std.sys.Stdio.write_out("$readers $copied/${at(took, 99)}/$longest $lays $most/$meshing $costs\n")?
+    }
 }
 
 /// How many rows of x hold one word throughout.

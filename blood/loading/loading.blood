@@ -90,7 +90,7 @@ priv fn Tools.chunk(mut t: Tools, given: Given, slot: u32, pos: core.world.coord
 }
 
 /// Makes the chunk at `at`, whose square's list is `list`.
-fn World.make(
+pub fn World.make(
     w: World,
     list: core.world.map.List,
     mut source: core.world.map.noise.Cells,

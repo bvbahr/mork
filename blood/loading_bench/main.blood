@@ -1,25 +1,22 @@
 namespace loading_bench
 
-priv const USAGE: str = "usage: loading_bench locks|words <folder of a compiled set> <rounds, 5 or more> <x> <z>\n       loading_bench hills <folder of a compiled set>"
+priv const USAGE: str = "usage: loading_bench <what> <folder of a compiled set> ...\n    slots <x> <z> <rounds, 5 or more> all|<readers>+<writers>\n    copies <x> <z> <rounds>\n    hills\n    load <x> <z> <threads> <changes a call> <rounds>\n    fly <x> <z> <threads> <changes a call> <metres a second> <seconds>\n    stop <x> <z> <threads> <calls>\n    make <x> <z> <file> <passes>"
 
-/// What it costs that threads lay chunks out of slots that they share (`loading_bench.slots`): `locks` for slots behind
-/// locks, `words` for slots of atomic words. `x` and `z` are the lowest corner of the chunks, in chunks. `hills` looks
-/// for the corner where the fewest chunks are the same along every row.
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Threads } {
-    let args = std.os.args()
-    let measures = args.len() == 5 && (args[0] == "locks" || args[0] == "words")
-    if !measures && !(args.len() == 2 && args[0] == "hills") {
-        std.sys.Stdio.eprintln(USAGE)
-        return 2
-    }
+/// Measures what loading rests on. `x` and `z` are a place in chunks.
+///
+/// `slots` tells what it costs that threads lay chunks out of slots that they share (`loading_bench.slots`), for all
+/// numbers of threads or one, as `3+1`; the place is the lowest corner of the chunks. `copies` tells what it
+/// costs to put them into the jobs instead. `hills` looks for the corner where the fewest chunks are the same along every
+/// row. The others are `loading_bench.flights`: the first load, a flight, how long it takes to stop, and the chunks of the
+/// first load made alone.
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Threads, std.sys.Clock } {
     try {
-        if measures {
-            let corner = [std.num.parse_i32(args[3])?, std.num.parse_i32(args[4])?]
-            loading_bench.slots.measure(args[1], std.num.parse_u64(args[2])?, corner, args[0] == "words")?
+        if run(std.os.args())? {
+            0
         } else {
-            loading_bench.slots.hills(args[1])?
+            std.sys.Stdio.eprintln(USAGE)
+            2
         }
-        0
     } catch {
         std.sys.IoError { path, kind } => {
             std.sys.Stdio.eprintln("loading_bench: $path: $kind")
@@ -34,4 +31,40 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Thre
             2
         }
     }
+}
+
+/// Whether the arguments say what to do; then it is done.
+priv fn run(args: [str]) -> bool
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Threads, std.sys.Clock }
+    fails { std.sys.IoError, std.Malformed, std.Overflow, core.content.Refused }
+{
+    if args.len() < 2 { return false }
+    let (what, set) = (args[0].clone(), args[1].clone())
+    if what == "hills" && args.len() == 2 {
+        loading_bench.slots.hills(set)?
+        return true
+    }
+    if args.len() < 5 { return false }
+    let place = [std.num.parse_i32(args[2])?, std.num.parse_i32(args[3])?]
+    if what == "make" && args.len() == 6 {
+        loading_bench.flights.make(set, place, args[4], std.num.parse_u64(args[5])?)?
+        return true
+    }
+    let first = std.num.parse_u64(args[4])?
+    if what == "copies" && args.len() == 5 {
+        loading_bench.slots.copies(set, first, place)?
+    } else if what == "slots" && args.len() == 6 {
+        loading_bench.slots.measure(set, first, place, args[5])?
+    } else if what == "stop" && args.len() == 6 {
+        loading_bench.flights.stop(set, place, first, std.num.parse_u64(args[5])?)?
+    } else if what == "load" && args.len() == 7 {
+        let changes = std.num.parse_u32(args[5])?
+        loading_bench.flights.load(set, place, first, changes, std.num.parse_u64(args[6])?)?
+    } else if what == "fly" && args.len() == 8 {
+        let (changes, speed) = (std.num.parse_u32(args[5])?, std.num.parse_u64(args[6])?)
+        loading_bench.flights.fly(set, place, first, changes, speed, std.num.parse_u64(args[7])?)?
+    } else {
+        return false
+    }
+    true
 }
