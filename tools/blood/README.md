@@ -14,6 +14,7 @@ Run them from your own checkout; mise brings the pinned Blood with it.
 | `mise run blood:build [entry]` | builds the programs in release and prints where they are |
 | `mise run blood:oracle <piece> <chunks> <target>` | the Rust records many chunks, and the target's tests are held to them, in release |
 | `mise run blood:bench <piece>` | times a piece against the Rust, in turns |
+| `mise run blood:limits [<ssh destination>:<folder> [command...]]` | fails where the step or what it is made of takes 1.25 times the Rust's or more; for each merge that touches them, on a quiet host, behind the command that takes its locks |
 | `mise run check` | what a commit has to pass; it looks at what is staged, and runs the steps of the language that is |
 
 In a shell of your own, `. tools/blood/env.sh` sets what the tasks use, and `rust <command>` runs a Rust build: one at
