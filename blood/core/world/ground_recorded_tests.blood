@@ -77,6 +77,8 @@ priv fn Quick.hold(mut q: Quick, label: str, of: SquareView, at: core.world.coor
     air || rock
 }
 
+/// Only a building marks the ground, and none is generated before the houses are ported. Until then the marks show no more
+/// than that a wrong one would be seen: who ports the houses has to hold those that generation sets.
 test "a chunk's voxels, nodes and marks are the Rust's" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_chunks()? }
 }
