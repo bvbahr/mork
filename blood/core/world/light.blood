@@ -136,8 +136,8 @@ priv fn Flood.flood_blocks(mut f: Flood, ids: [u16], table: core.world.block.Mor
     for y in 0..side {
         for z in 0..side {
             let row = side * (z + side * y)
-            // Most rows are of one block that gives no light, and need no look at each voxel.
-            if of_one_dark_block(ids[row..row + side], table) { continue }
+            // Most rows are shut, or of one block that gives no light, and need no look at each voxel.
+            if is_shut(f.opaque[row..row + side]) || is_of_one_dark_block(ids[row..row + side], table) { continue }
             for x in 0..side {
                 let emission = table.emission(ids[row + x])
                 if emission == 0 || f.opaque[row + x] { continue }
@@ -162,7 +162,13 @@ priv fn Flood.flood_blocks(mut f: Flood, ids: [u16], table: core.world.block.Mor
     }
 }
 
-priv fn of_one_dark_block(ids: [u16], table: core.world.block.MorkBlockTable) -> bool {
+priv fn is_shut(opaque: [bool]) -> bool {
+    let shut = true
+    for voxel in opaque { shut = shut && voxel }
+    shut
+}
+
+priv fn is_of_one_dark_block(ids: [u16], table: core.world.block.MorkBlockTable) -> bool {
     // Where these come to one number, each id is that number.
     let (any, all) = (0u16, std.u16.MAX)
     for id in ids {
@@ -250,7 +256,7 @@ priv fn shut_to(height: i32, tops: [i32], mut opaque: [bool]) {
 }
 
 /// Lays neighbour `n`'s voxels in. A mesh job does this up to `NEIGHBOURS` times, and over ground without buildings it was
-/// most of the job. So a row of x that is one word throughout, as in air and in the depth, is laid at a stroke.
+/// most of the job. So a layer or a row of x that is one word throughout, as in air and in the depth, is laid at a stroke.
 pub fn LightVolume.lay(
     mut l: LightVolume,
     n: u64,
@@ -294,31 +300,51 @@ priv fn lay_layer(
     mut shapes: [core.world.shape.PackedShape],
     mut opaque: [bool],
 ) {
-    let edge = core.world.coords.EDGE
+    let (edge, first) = (core.world.coords.EDGE, voxels[0].bits())
+    // Asked once of the layer: asked of each row alone, it makes laying a sixth slower.
+    let is_one_word = are_all(voxels, first)
     for z in 0..edge {
         let (from, to) = (edge * z, SIDE * z)
-        // Where these come to one word, each voxel is of that word.
-        let (any, all) = (0u16, std.u16.MAX)
-        for x in 0..edge {
-            any |= voxels[from + x].bits()
-            all &= voxels[from + x].bits()
-        }
-        if any == all {
-            let look = looks[core.world.voxel.Voxel.block_of(any).to_u64()]
-            std.slice.fill(mut ids[to..to + edge], core.world.voxel.Voxel.block_of(any))
-            std.slice.fill(mut shapes[to..to + edge], look.shape.in_word(any))
+        let word = if is_one_word { first } else { voxels[from].bits() }
+        if is_one_word || are_all(voxels[from..from + edge], word) {
+            let look = looks[core.world.voxel.Voxel.block_of(word).to_u64()]
+            std.slice.fill(mut ids[to..to + edge], core.world.voxel.Voxel.block_of(word))
+            std.slice.fill(mut shapes[to..to + edge], look.shape.in_word(word))
             std.slice.fill(mut opaque[to..to + edge], look.opaque)
             continue
         }
-        for x in 0..edge {
-            let word = voxels[from + x].bits()
-            let id = core.world.voxel.Voxel.block_of(word)
-            let look = looks[id.to_u64()]
-            ids[to + x] = id
-            shapes[to + x] = look.shape.in_word(word)
-            opaque[to + x] = look.opaque
-        }
+        lay_row(
+            voxels[from..from + edge],
+            looks,
+            mut ids[to..to + edge],
+            mut shapes[to..to + edge],
+            mut opaque[to..to + edge],
+        )
     }
+}
+
+/// Lays a row of any words. It is lent no more than the row, so that no voxel's place has to be checked by itself.
+@inline(always)
+priv fn lay_row(
+    row: [core.world.voxel.Voxel],
+    looks: [Look; 64],
+    mut ids: [u16],
+    mut shapes: [core.world.shape.PackedShape],
+    mut opaque: [bool],
+) {
+    for x in 0..core.world.coords.EDGE { ids[x] = row[x].block() }
+    for x in 0..core.world.coords.EDGE {
+        let look = looks[row[x].block().to_u64()]
+        shapes[x] = look.shape.in_word(row[x].bits())
+        opaque[x] = look.opaque
+    }
+}
+
+@inline(always)
+priv fn are_all(voxels: [core.world.voxel.Voxel], word: u16) -> bool {
+    let differ: u16 = 0
+    for voxel in voxels { differ |= voxel.bits() ^ word }
+    differ == 0
 }
 
 /// The lowest voxel y of the volume.

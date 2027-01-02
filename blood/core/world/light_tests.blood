@@ -171,18 +171,24 @@ test "chunks laid by rows lie as if laid voxel by voxel" {
     table.blocks[5].shape = .Panel
     let (legal, state) = (legal_words(table), 0x5eedu64)
     let edge = core.world.coords.EDGE
-    // Rows of words of their own, of one word, and of one word but at either end.
+    // Rows of words of their own, of one word, and of one word but at either end; and layers of one word, and of one word
+    // but for the last voxel.
     let chunks: Vec<core.world.chunk.Blocks> = []
     for n in 0..NEIGHBOURS {
         chunks.push(core.world.chunk.Blocks.air())
+        let word = core.world.voxel.Voxel.AIR
         for row in 0..core.world.coords.AREA {
-            let word = legal[random(mut state) % legal.len()]
+            let (layer, z) = (row / edge, row % edge)
+            let is_layer = layer % 2 == 1
+            if z == 0 || !is_layer { word = legal[random(mut state) % legal.len()] }
             for x in 0..edge {
-                let own = match row % 4 {
-                    0 => true,
-                    1 => x == 0,
-                    2 => x == edge - 1,
-                    _ => false,
+                let own = if is_layer { layer % 4 == 3 && z == edge - 1 && x == edge - 1 } else {
+                    match row % 4 {
+                        0 => true,
+                        1 => x == 0,
+                        2 => x == edge - 1,
+                        _ => false,
+                    }
                 }
                 chunks[n].voxels[edge * row + x] = if own { legal[random(mut state) % legal.len()] } else { word }
             }
