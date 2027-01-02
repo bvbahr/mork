@@ -9,13 +9,15 @@
     clippy::cast_sign_loss,
     reason = "what is drawn is under the bound it is drawn with"
 )]
+#![allow(dead_code, reason = "no oracle uses all of it")]
 
 use std::error::Error;
 use std::fs;
 
-use mork_core::movement::facets::{ChunkGround, Mark, NODES, NODES_A_SIDE};
+use mork_core::movement::facets::{CELLS, ChunkGround, Mark, NODES, NODES_A_SIDE};
 use mork_core::world::ChunkPos;
 use mork_core::world::coords::{VOLUME, local_xyz};
+use mork_core::world::hash::{OFFSET_BASIS, fnv1a_step};
 use mork_core::world::shape::SolidShape;
 use mork_core::world::voxel::Voxel;
 
@@ -54,12 +56,42 @@ impl Chunk {
 /// Writes the file that the first argument names: as many chunks as the second says, each with its `answer`.
 pub fn write(args: &[String], answer: fn(&Chunk) -> u64) -> Result<(), Box<dyn Error>> {
     let [file, count] = args else { return Err("name a file and how many chunks".into()) };
+    write_all(file, made(count.parse()?), answer)
+}
+
+/// Writes these chunks, each with its `answer`.
+pub fn write_all(
+    file: &str,
+    chunks: impl IntoIterator<Item = Chunk>,
+    answer: fn(&Chunk) -> u64,
+) -> Result<(), Box<dyn Error>> {
     let mut out = Vec::new();
-    for chunk in made(count.parse()?) {
+    for chunk in chunks {
         chunk.write(&mut out);
         out.extend(answer(&chunk).to_le_bytes());
     }
     Ok(fs::write(file, out)?)
+}
+
+/// A digest of every question asked of every voxel of the ground, and of its cells' bits.
+pub fn answers(ground: &ChunkGround) -> u64 {
+    let masks = (0..CELLS).flat_map(|cell| [ground.dug_mask(cell), ground.whole_mask(cell)]);
+    let mut digest = [ground.solid_cells(), ground.open_cells()]
+        .into_iter()
+        .chain(masks)
+        .flat_map(u64::to_le_bytes)
+        .fold(OFFSET_BASIS, fnv1a_step);
+    for voxel in (0..VOLUME).map(place) {
+        let told = u8::from(ground.filled(voxel))
+            | u8::from(ground.holds_ground(voxel)) << 1
+            | u8::from(ground.wholly_ground(voxel)) << 2
+            | u8::from(ground.sliver(voxel)) << 3;
+        digest = fnv1a_step(digest, told);
+        for toward in [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]] {
+            digest = ground.reach_into(voxel, toward).to_bits().to_le_bytes().into_iter().fold(digest, fnv1a_step);
+        }
+    }
+    digest
 }
 
 struct Rng(u64);
