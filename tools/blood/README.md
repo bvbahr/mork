@@ -10,7 +10,7 @@ Run them from your own checkout; mise brings the pinned Blood with it.
 | Command | Does |
 |---|---|
 | `mise run blood:check` | checks the types and the capabilities of every package |
-| `mise run blood:test [target]` | runs the tests, unoptimised; `core.world.codec` runs that module's |
+| `mise run blood:test [target]` | runs the tests, unoptimised; `core.world.codec` runs that module's and those that reach it |
 | `mise run blood:build [entry]` | builds the programs in release and prints where they are |
 | `mise run blood:oracle <piece> <chunks> <target>` | the Rust records many chunks, and the target's tests are held to them, in release |
 | `mise run blood:bench <piece>` | times a piece against the Rust, in turns |
@@ -28,13 +28,26 @@ github:anomalyco/blood`.
 1. The module keeps the Rust's path and name, and its tests stand beside it in `<module>_tests.blood`.
 2. `core/examples/oracle_<piece>.rs` writes what the Rust answers. Over chunks, `recorded::write` does the writing and
    `core.recorded.hold_to("<piece>")` the comparing: see `oracle_hash.rs` and `world/codec_tests.blood`. Keep the
-   recording of a few chunks in `blood/core/fixtures`, and hold the piece to a few thousand with `blood:oracle`.
+   recording of the first four chunks in `blood/core/fixtures`, and hold the piece to a few thousand with
+   `blood:oracle`, which fails where the target compared none of them.
 3. To time it, give the example a `time CHUNKS PASSES`, and `blood/bench/main.blood` a function and a line in `run`.
    Say what result would show the claim wrong before you run it. `blood:bench` prints the path of a folder that holds
    all the run needs: to judge, copy it to a quiet host and start its `run` there.
 
 Break the code once for each group of tests and see it fail. A comparison with the Rust is only as good as what was
 recorded: the made-up chunks first had no depth of exactly zero, and a fault there went unseen.
+
+## Left out of the shared types
+
+What `core.world` and `core.content` lack beside the Rust was left to whoever ports its only reader, who knows what form
+it wants:
+
+- **With the drawing**: `MorkFinish`, a palette's `finish` and its part of `MorkBlockTable.validate`, and its test.
+- **With the light and the mesh**: `PackedShape` and its test.
+- **With the client's sessions and workers**, if at all: `world/chunk.rs`'s `store`, `load`, `voxel`, `voxels` and
+  `words`, which lay a chunk out as bytes for the C client to read.
+- **Not to port**: `content::within`. A generic function has no 1 of its type in Blood, so a caller writes
+  `core.content.between(name, value, 1, most)`.
 
 ## How we write it
 
