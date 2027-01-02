@@ -65,19 +65,31 @@ impl Case for Gathers {
         }
     }
 
+    const ASKS: usize = ASKS;
+
+    fn kinds(&self) -> Vec<(&'static str, usize)> {
+        let answers = self.answers();
+        let of = |name, is: fn(&[i64; 8]) -> bool| (name, answers.iter().filter(|answer| is(answer)).count());
+        vec![
+            of("gathered whole", |a| a[0] == 2),
+            of("gathered in part", |a| a[0] == 1),
+            of("too much to gather", |a| a[0] == 0),
+            of("a floor of no known level", |a| a[1] == UNKNOWN),
+            of("a floor of one level", |a| a[1] != UNKNOWN && a[1] == a[2]),
+            of("a floor of two levels", |a| a[1] != a[2]),
+            of("a voxel out of reach", |a| a[4] == 0),
+            of("an open voxel", |a| a[4] == 1),
+            of("a voxel of ground", |a| a[4] == 2),
+            of("a voxel dug", |a| matches!(a[4], 3 | 4)),
+            of("a voxel built", |a| matches!(a[4], 5 | 6)),
+            of("a shape", |a| a[4] > 6),
+            of("a space with a mark", |a| a[5] == 1),
+            of("a space without", |a| a[5] == 0),
+        ]
+    }
+
     fn answer(&self) -> u64 {
-        let mut cells = Cells::new(Limit::LEVEL);
-        fold(self.asks.iter().flat_map(|ask| {
-            let gathered = self.gather(&mut cells, ask);
-            if ask.confined && gathered != 0 {
-                cells.confine(ask.bounds);
-            }
-            let mut asked = 0;
-            let (low, high) = cells.levels(&ask.body, || asked += 1).unwrap_or((9, 9));
-            let voxel = told(cells.natural(ask.voxel.low));
-            let marked = cells.marked(&ask.space).into();
-            [gathered, low.into(), high.into(), asked, voxel, marked, cells.outside().into(), cells.sweeps().into()]
-        }))
+        fold(self.answers().into_iter().flatten())
     }
 
     /// The gathers alone, with a look at what they hold.
@@ -90,7 +102,27 @@ impl Case for Gathers {
     }
 }
 
+/// What stands for the levels of a floor that has none that is known.
+const UNKNOWN: i64 = 9;
+
 impl Gathers {
+    fn answers(&self) -> Vec<[i64; 8]> {
+        let mut cells = Cells::new(Limit::LEVEL);
+        let answers = self.asks.iter().map(|ask| {
+            let gathered = self.gather(&mut cells, ask);
+            if ask.confined && gathered != 0 {
+                cells.confine(ask.bounds);
+            }
+            let mut asked = 0;
+            let levels = cells.levels(&ask.body, || asked += 1);
+            let (low, high) = levels.map_or((UNKNOWN, UNKNOWN), |(low, high)| (low.into(), high.into()));
+            let voxel = told(cells.natural(ask.voxel.low));
+            let marked = cells.marked(&ask.space).into();
+            [gathered, low, high, asked, voxel, marked, cells.outside().into(), cells.sweeps().into()]
+        });
+        answers.collect()
+    }
+
     fn gather(&self, cells: &mut Cells, ask: &Ask) -> i64 {
         match cells.gather(&self.scene, ORIGIN, &ask.bounds) {
             Ok(Gathered::Whole) => 2,

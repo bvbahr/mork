@@ -69,6 +69,62 @@ impl drawn::Case for Walk {
             // What stands in the way of a walk has a side.
             std::iter::repeat_with(|| wall(r, kind)).find(|&wall| wall != [0; 2]).unwrap_or([1, 0])
         });
+        let mut case = Self::among(r, ground, way, walls);
+        match (kind, r.to(8)) {
+            (2 | 3, 0) => {
+                let times = r.within(1, 99);
+                case.push = case.walls[0].map(|c| c * times);
+            }
+            (3, 1) => {
+                while !case.tied() {
+                    case = Self::nearly_parallel(r);
+                }
+            }
+            _ => {}
+        }
+        case
+    }
+
+    fn ground(&self) -> bool {
+        self.ground
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        out.extend([u8::from(self.ground), self.count]);
+        let parts = self.walls.iter().flatten().chain(&self.push).chain(&self.share).chain(&self.gone);
+        for part in parts.chain([&self.most]) {
+            out.extend(part.to_le_bytes());
+        }
+        out.extend(self.speed.iter().flat_map(|speed| speed.to_le_bytes()));
+    }
+
+    fn kinds(&self) -> Vec<(&'static str, usize)> {
+        let line = self.line();
+        let of = [
+            ("straight on", line.is_some_and(|line| line.way == self.push)),
+            ("along a wall", line.is_some_and(|line| line.way != self.push)),
+            ("shut in", line.is_none()),
+            ("head-on", Line::along(self.push, self.walls[0]).is_none()),
+            ("as long along another wall", self.tied()),
+            ("cut short", line.is_some_and(|line| line.within(self.gone, self.most) != line)),
+            ("with no speed left", line.is_some_and(|line| line.held(self.speed).iter().all(|&speed| speed == 0.0))),
+        ];
+        of.map(|(name, is)| (name, is.into())).to_vec()
+    }
+
+    fn answer(&self) -> u64 {
+        let lines = [Line::along(self.push, self.walls[0]), self.line()];
+        fold(lines.into_iter().flat_map(|line| line.map_or([0; 9], |line| self.told(line))))
+    }
+}
+
+/// How far `way` leads into `wall`.
+fn into(way: [i32; 2], wall: [i32; 2]) -> i64 {
+    (0..2).map(|i| i64::from(way[i]) * i64::from(wall[i])).sum()
+}
+
+impl Walk {
+    fn among(r: &mut Rng, ground: bool, way: i32, walls: [[i32; 2]; 3]) -> Self {
         let by = 1 + r.to(if ground { way } else { i32::MAX });
         // Now and then none along an axis, which leaves a zero with a sign.
         #[allow(clippy::cast_precision_loss, reason = "any speed will do")]
@@ -85,30 +141,35 @@ impl drawn::Case for Walk {
         }
     }
 
-    fn ground(&self) -> bool {
-        self.ground
+    /// The push is so short that its ways along the walls are often cut to the same whole units.
+    fn nearly_parallel(r: &mut Rng) -> Self {
+        let wide = 300 << r.to(6);
+        let wall = [r.within(wide, 2 * wide) * r.one(&[1, -1]), r.within(1, wide) * r.one(&[1, -1])];
+        let walls = [wall, wall.map(|c| c + r.within(-2, 2)), wall.map(|c| c + r.within(-2, 2))];
+        Self::among(r, false, wide, walls)
     }
 
-    fn write(&self, out: &mut Vec<u8>) {
-        out.extend([u8::from(self.ground), self.count]);
-        let parts = self.walls.iter().flatten().chain(&self.push).chain(&self.share).chain(&self.gone);
-        for part in parts.chain([&self.most]) {
-            out.extend(part.to_le_bytes());
-        }
-        out.extend(self.speed.iter().flat_map(|speed| speed.to_le_bytes()));
+    /// Whether the line that is kept is as long as another, which would go elsewhere by a share of it.
+    fn tied(&self) -> bool {
+        let Some(kept) = self.line() else { return false };
+        let met = &self.walls[..self.count.into()];
+        let long = |way: [i32; 2]| way.map(|c| i64::from(c) * i64::from(c)).iter().sum::<i64>();
+        met.iter().filter(|&&wall| into(self.push, wall) > 0).any(|&wall| {
+            Line::along(self.push, wall).is_some_and(|line| {
+                let clear = met.iter().all(|&wall| into(line.way, wall) <= 0);
+                clear && long(line.way) == long(kept.way) && self.told(line) != self.told(kept)
+            })
+        })
     }
 
-    fn answer(&self) -> u64 {
+    fn line(&self) -> Option<Line> {
         let mut walls = Walls::default();
         for &wall in &self.walls[..self.count.into()] {
             walls.add(wall);
         }
-        let lines = [Line::along(self.push, self.walls[0]), walls.line(self.push)];
-        fold(lines.into_iter().flat_map(|line| line.map_or([0; 9], |line| self.told(line))))
+        walls.line(self.push)
     }
-}
 
-impl Walk {
     fn told(&self, line: Line) -> [i64; 9] {
         let share = line.share(line.way, self.share[0], self.share[1]);
         let within = line.within(self.gone, self.most).way;

@@ -30,7 +30,8 @@ github:anomalyco/blood`.
    `core.recorded.hold_to("<piece>")` the comparing: see `oracle_hash.rs` and `world/codec_tests.blood`. Keep the
    recording of the first four chunks in `blood/core/fixtures`, and hold the piece to a few thousand with
    `blood:oracle`, which fails where the target compared none of them. What is asked of anything else than chunks is a
-   `Case`, in `core/examples/drawn` and again in `core.recorded`: see `oracle_slide.rs` and `hold_cases`.
+   `Case`, in `core/examples/drawn` and again in `core.recorded`: see `oracle_slide.rs` and `hold_cases`. Its `kinds`
+   name what has to be among the questions, and the recording fails where too few are.
 3. To time it, give the example a `time CHUNKS PASSES`, and `blood/bench/main.blood` a function and a line in `run`.
    A `Case` needs only the line.
    Say what result would show the claim wrong before you run it. `blood:bench` prints the path of a folder that holds

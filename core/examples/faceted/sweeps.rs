@@ -84,6 +84,33 @@ impl Case for Sweeps {
         }
     }
 
+    const ASKS: usize = ASKS;
+
+    fn kinds(&self) -> Vec<(&'static str, usize)> {
+        let answers: Vec<_> = self.asks.iter().map(|ask| (ask, ask.answer(&self.cells))).collect();
+        let of = |name, is: fn(&Ask, i64, i64) -> bool| {
+            (name, answers.iter().filter(|(ask, [out, face, ..])| is(ask, *out, *face)).count())
+        };
+        vec![
+            of("a sweep to its end", |ask, _, face| ask.kind == 0 && face == 0),
+            of("a sweep to the end of what may be read", |ask, _, face| ask.kind == 0 && face == 1),
+            of("a sweep to a cut", |ask, _, face| ask.kind == 0 && face == 2),
+            of("a sweep to a cube", |ask, _, face| ask.kind == 0 && face == 3),
+            of("a sweep to a facet", |ask, _, face| ask.kind == 0 && face == 4),
+            of("a raised sweep to its end", |ask, _, face| ask.kind == 1 && face == 0),
+            of("a raised sweep to a cube or a cut", |ask, _, face| ask.kind == 1 && matches!(face, 2 | 3)),
+            of("a raised sweep to a facet", |ask, _, face| ask.kind == 1 && face == 4),
+            of("a sweep that is stopped at once", |ask, out, face| ask.kind < 2 && face != 0 && out == 0),
+            of("a sweep that is stopped on its way", |ask, out, face| ask.kind < 2 && face != 0 && out != 0),
+            of("a sweep down", |ask, _, _| ask.kind < 2 && ask.axis == Axis::Y && ask.by < 0),
+            of("a sweep up", |ask, _, _| ask.kind < 2 && ask.axis == Axis::Y && ask.by > 0),
+            of("a box that overlaps", |ask, out, _| ask.kind == 2 && out == 1),
+            of("a box that is clear", |ask, out, _| ask.kind == 2 && out == 0),
+            of("a look at one that is filled", |ask, out, _| ask.kind == 3 && out != 0),
+            of("a look at none", |ask, out, _| ask.kind == 3 && out == 0),
+        ]
+    }
+
     fn answer(&self) -> u64 {
         let cells = gathered(&self.scene, &self.bounds, &self.within, self.limit);
         let mut words: Vec<i64> = self.asks.iter().flat_map(|ask| ask.answer(&cells)).collect();

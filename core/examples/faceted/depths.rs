@@ -34,7 +34,13 @@ impl Case for Depths {
     fn drawn(r: &mut Rng, kind: usize) -> Self {
         let ground = kind < 2;
         let most = r.one(&[1, 2, 300, i16::MAX]);
-        let nodes = if ground { cell(r) } else { [0; 8].map(|_: i16| r.within(-i32::from(most), most.into()) as i16) };
+        // Now and then of one sign, which eight depths seldom come to have.
+        let (low, high) = match r.to(8) {
+            0 => (-most, 0),
+            1 => (1, most),
+            _ => (-most, most),
+        };
+        let nodes = if ground { cell(r) } else { [0; 8].map(|_: i16| r.within(low.into(), high.into()) as i16) };
         let mut clip = Aabb { low: [0; 3], high: [0; 3] };
         // Of few places, so that many of a box's sides lie at one.
         let part = r.one(&[1, VOXEL / 2, VOXEL]);
@@ -56,6 +62,25 @@ impl Case for Depths {
         write_box(&self.clip, out);
         let (axis, up) = self.side;
         out.extend([axis as u8, up.into()]);
+    }
+
+    fn kinds(&self) -> Vec<(&'static str, usize)> {
+        let shape = Shape::of(&self.nodes);
+        let filled = filled(&shape, &self.clip) != 0;
+        let moving = (0..TETRAHEDRA).filter_map(|t| {
+            greatest(shape.low_depth, shape.grows[t], t, &self.clip, Some(self.side)).map(|g| g.growth.signum())
+        });
+        let moving: Vec<i64> = moving.collect();
+        let of = [
+            ("no ground", shape.holds == 0),
+            ("ground all over", self.nodes.iter().all(|&depth| depth > 0)),
+            ("a box of no volume", (0..TETRAHEDRA).all(|t| !shares(t, &self.clip))),
+            ("a box in the ground", filled),
+            ("a box out of it, in a cell with some", shape.holds != 0 && !filled),
+            ("a side toward the ground", moving.contains(&1)),
+            ("a side that comes no nearer", moving.contains(&0)),
+        ];
+        of.map(|(name, is)| (name, is.into())).to_vec()
     }
 
     fn answer(&self) -> u64 {

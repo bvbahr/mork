@@ -102,11 +102,21 @@ pub trait Case: Sized {
     fn timed(&self) -> u64 {
         self.answer()
     }
+    /// The questions in a case.
+    const ASKS: usize = 1;
+    /// How many of its questions are of each kind that a recording is to have. Every case names them all, in one order.
+    fn kinds(&self) -> Vec<(&'static str, usize)>;
 }
 
-/// An oracle's `main`: `write FILE CASES` writes the cases, each after its length (u32) and before its answer (u64), and
-/// `time CASES PASSES` prints the nanoseconds that each `AT_ONCE` of those from the patches took, and a sum of what came
-/// out.
+/// Of each kind there is to be one question in so many at least. A change to what is drawn could else lose a kind, and
+/// the port would still agree on all that is asked. A recording of fewer than `ENOUGH`, as is kept beside the code, may
+/// miss one by chance.
+const RAREST: usize = 200;
+const ENOUGH: usize = 50 * RAREST;
+
+/// An oracle's `main`: `write FILE CASES` writes the cases, each after its length (u32) and before its answer (u64),
+/// and says how many questions are of each kind; `time CASES PASSES` prints the nanoseconds that each `AT_ONCE` of
+/// those from the patches took, and a sum of what came out.
 pub fn run<C: Case>() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let made = |count: &str| -> Result<_, Box<dyn Error>> {
@@ -117,12 +127,27 @@ pub fn run<C: Case>() -> Result<(), Box<dyn Error>> {
         ["write", file, count] => {
             let mut out = Vec::new();
             let mut bytes = Vec::new();
+            let mut kinds: Vec<(&str, usize)> = Vec::new();
+            let mut questions = 0;
             for case in made(count)? {
                 bytes.clear();
                 case.write(&mut bytes);
                 out.extend((bytes.len() as u32).to_le_bytes());
                 out.extend(&bytes);
                 out.extend(case.answer().to_le_bytes());
+                questions += C::ASKS;
+                let of = case.kinds();
+                kinds.resize(of.len(), ("", 0));
+                for (sum, (name, count)) in kinds.iter_mut().zip(of) {
+                    *sum = (name, sum.1 + count);
+                }
+            }
+            for (name, count) in &kinds {
+                eprintln!("{count:>9} {name}");
+            }
+            let least = if questions < ENOUGH { 0 } else { questions / RAREST };
+            if let Some((name, count)) = kinds.iter().find(|(_, count)| *count < least) {
+                return Err(format!("only {count} of {questions} questions are of the kind `{name}`").into());
             }
             fs::write(file, out)?;
         }
