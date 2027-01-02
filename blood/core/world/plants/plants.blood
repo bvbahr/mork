@@ -12,7 +12,7 @@ pub const MAX_PLANT_KINDS: u64 = 16
 pub const CELLS_PER_COLUMN: u64 = 4
 
 /// The movement's units in the 256th of a voxel.
-priv const UNITS_PER_Q: i64 = core.movement.facets.VOXEL.to_i64() / 256
+priv const UNITS_PER_Q: i64 = core.movement.facets.VOXEL.to_i64() / core.world.map.Q
 
 /// One kind of tree or rock.
 @derive(Copy, Eq, Show)
