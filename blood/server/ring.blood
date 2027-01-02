@@ -1,0 +1,15 @@
+/// The rings between the sim's thread and the others (D-NQZOY45L24TQMRQ7). Whoever takes from one owns the channel, and
+/// whoever fills it holds a `Sink`. The sim uses `try_send` and `try_recv` alone: a full ring hands the value back,
+/// and what then becomes of it is for the one who fills it to say.
+namespace server.ring
+
+/// The most slots a ring has; std keeps deeper channels as a queue behind a lock.
+pub const MOST: u64 = 4096
+
+/// A ring of `slots` slots, all made here. std passes values without a lock only where the slots are a power of two, and
+/// a lock would have the tick wait for whoever holds it.
+pub fn new<T: std.Portable>(slots: u64) -> std.sync.Channel<T>
+    requires slots > 0 && slots <= MOST && slots & (slots - 1) == 0
+{
+    std.sync.Channel.new<T>(slots)
+}

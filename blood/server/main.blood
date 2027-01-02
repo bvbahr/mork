@@ -1,0 +1,56 @@
+namespace server
+
+/// The sim's ticks in a second (D-CBCY4M2MH23FPM7A).
+pub const TICK_HZ: u64 = 30
+
+/// The server, until a signal tells it to stop: it ends the tick that runs, and then itself with 0.
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Signals, std.sys.Threads, std.sys.Clock } {
+    try {
+        // Before any thread starts, as a thread inherits which signals are held back.
+        let signals = std.sys.Signals.open([.Int, .Term])?
+        defer std.sys.Signals.close(move signals)?
+        serve(signals)?
+        0
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("mork-server: $kind")
+            1
+        }
+    }
+}
+
+priv fn serve(signals: std.sys.SignalWatcher)
+    needs { std.sys.Stdio, std.sys.Signals, std.sys.Threads, std.sys.Clock }
+    fails { std.sys.IoError }
+{
+    let stopping = std.sync.Shared.new_atomic(false)
+    defer stopping.release_atomic()
+    let started = std.sys.Thread.spawn(stopping.share(), name: .Some("sim")) { move stopping =>
+        let ran = stopping.with { stopping => server.sim.run(TICK_HZ, stopping) { _ => () } }
+        stopping.release_atomic()
+        ran
+    }
+    let sim = match move started {
+        .Ok(thread) => thread,
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, error } = move refused
+            arg.release_atomic()
+            fail error
+        }
+    }
+    // However the wait ends, the sim is stopped and waited for before it is told of.
+    let told = try told_to_stop(signals)
+    stopping.with { stopping => stopping.store(true, .Release) }
+    let ran = sim.join()
+    told?
+    std.sys.Stdio.write_out("stopped after ${ran.ticks} ticks, ${ran.skipped} skipped\n")?
+}
+
+/// Returns once a signal tells the server to stop.
+priv fn told_to_stop(signals: std.sys.SignalWatcher)
+    needs { std.sys.Stdio, std.sys.Signals }
+    fails { std.sys.IoError }
+{
+    std.sys.Stdio.write_out("ticking $TICK_HZ times a second\n")?
+    while std.sys.Signals.wait(signals, .None)? is .None {}
+}
