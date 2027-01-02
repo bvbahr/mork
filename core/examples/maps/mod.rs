@@ -92,13 +92,14 @@ impl Draw {
 
     /// A seed, and a square round the start, anywhere, or at one of the world's four ends, by turns.
     pub fn square(&mut self, turn: usize) -> (u64, Square) {
-        let last = (1 << 30) / SQUARE - 1;
+        let last = (1 << 30) / SQUARE;
         let square = match turn / SEEDS.len() % 3 {
             0 => [self.within(-12, 12), self.within(-12, 12)],
             1 => [self.within(-2_000, 2_000), self.within(-2_000, 2_000)],
             _ => {
-                let along = self.within(-last - 1, last);
-                let out = if self.once_in(2) { -last - 1 } else { last };
+                let along = self.within(-last, last);
+                // Of the last square the world has only the first row of chunks (`MAX_CHUNK_XZ`), which is little to see.
+                let out = if self.once_in(2) { -last } else { last - i64::from(!self.once_in(4)) };
                 if turn.is_multiple_of(2) { [along, out] } else { [out, along] }
             }
         };

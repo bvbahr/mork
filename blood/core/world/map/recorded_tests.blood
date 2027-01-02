@@ -2,7 +2,7 @@
 namespace core.world.map
 
 /// The squares in `blood/core/fixtures/map.chunks`.
-priv const KEPT: u64 = 24
+priv const KEPT: u64 = 26
 
 /// The content's map, which the recording beside the code begins with, for tests of what every map holds to.
 fn recorded_map() -> Map

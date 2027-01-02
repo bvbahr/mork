@@ -60,6 +60,45 @@ pub fn Numbers.ground(mut n: Numbers) -> (core.world.worldgen.MorkWorldgen, core
     (worldgen, n.map()?)
 }
 
+/// A square by its seed and its place.
+pub fn Numbers.square(mut n: Numbers) -> (u64, [i64; 2]) fails { std.NotFound } {
+    (n.next()?.cast_unsigned(), [n.next()?, n.next()?])
+}
+
+/// A chunk that the Rust generated, as `core/examples/oracle_ground.rs` writes it.
+pub struct Generated {
+    /// What its ground is made of, where that is not what the last one's was.
+    pub ground: Option<(core.world.worldgen.MorkWorldgen, core.world.map.Map)>,
+    /// Its square, where that is not the last one's.
+    pub square: Option<(u64, [i64; 2])>,
+    pub at: core.world.coords.ChunkPos,
+    /// What it was chosen for (`Kind` in `core/examples/chosen/mod.rs`), a bit each.
+    pub kinds: u64,
+    /// The digests of its voxels, its nodes and its marks.
+    pub voxels: u64,
+    pub nodes: u64,
+    pub marks: u64,
+    /// Marks set by hand after that, each as a voxel's index and what `core.recorded.mark_of` reads, and the digest of
+    /// all marks then.
+    pub set: Vec<(u64, u8)>,
+    pub marks_set: u64,
+}
+
+pub fn Numbers.generated(mut n: Numbers) -> Generated fails { std.NotFound } {
+    let (new_ground, new_square) = (n.next()? == 1, n.next()? == 1)
+    let ground: Option<(core.world.worldgen.MorkWorldgen, core.world.map.Map)> = .None
+    if new_ground { ground = .Some(n.ground()?) }
+    let square: Option<(u64, [i64; 2])> = .None
+    if new_square { square = .Some(n.square()?) }
+    let at = core.world.coords.ChunkPos.new(n.next()?.to_i32(), n.next()?.to_i32(), n.next()?.to_i32())
+    let kinds = n.index()?
+    let (voxels, nodes) = (n.next()?.cast_unsigned(), n.next()?.cast_unsigned())
+    let marks = n.next()?.cast_unsigned()
+    let set: Vec<(u64, u8)> = Vec.new()
+    for _ in 0..n.index()? { set.push((n.index()?, n.next()?.to_u8())) }
+    Generated { ground, square, at, kinds, voxels, nodes, marks, set, marks_set: n.next()?.cast_unsigned() }
+}
+
 priv fn Numbers.map(mut n: Numbers) -> core.world.map.Map fails { std.NotFound } {
     let (blend, fray) = (n.next()?, n.next()?)
     let countries: Vec<core.world.map.Country> = Vec.new()

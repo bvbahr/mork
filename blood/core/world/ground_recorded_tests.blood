@@ -2,7 +2,7 @@
 namespace core.world.ground
 
 /// The chunks in `blood/core/fixtures/ground.chunks`.
-priv const KEPT: u64 = 24
+priv const KEPT: u64 = 28
 /// Where the recorder says of a chunk's kinds that it is told without being filled (`Kind::Told` in
 /// `core/examples/chosen/mod.rs`).
 priv const TOLD: u64 = 16
@@ -91,45 +91,34 @@ priv fn hold_chunks()
     let from = core.recorded.map.Numbers.of(recording.bytes.view_of())
     let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
     let source = core.world.map.noise.Cells.new()
-    from.next()?
-    from.next()?
-    let (worldgen, map) = from.ground()?
-    let (seed, square) = (0u64, [0i64; 2])
+    let (worldgen, map, seed) = (core.recorded.map.worldgen_of(0, 0), empty_map(), 0u64)
     let blocks = core.world.chunk.Blocks.air()
     let (quick, set, unmarked, n) = (Quick {}, 0u64, no_marks(), 0u64)
     while !from.is_empty() {
-        let (new_map, new_square) = (true, true)
-        if n > 0 {
-            new_map = from.next()? == 1
-            new_square = from.next()? == 1
-            if new_map {
-                let (next_worldgen, next) = from.ground()?
-                worldgen = next_worldgen
-                map = next.clone()
-            }
+        let rust = from.generated()?
+        if rust.ground is .Some((next_worldgen, next)) {
+            worldgen = next_worldgen
+            map = next.clone()
         }
-        if new_square {
-            seed = from.next()?.cast_unsigned()
-            square = [from.next()?, from.next()?]
+        if rust.square is .Some((next_seed, square)) {
+            seed = next_seed
             builder.build(map, seed, square, mut list)
         }
-        let of = SquareView { worldgen, map, list, seed }
-        let at = core.world.coords.ChunkPos.new(from.next()?.to_i32(), from.next()?.to_i32(), from.next()?.to_i32())
-        let kinds = from.next()?
+        let (of, at) = (SquareView { worldgen, map, list, seed }, rust.at)
         let label = "chunk $n at $at of seed $seed"
         let ground = generate(of, mut source, at, mut blocks)
-        std.test.assert_eq("voxels of $label", voxels_digest(blocks), from.next()?.cast_unsigned())
-        std.test.assert_eq("nodes of $label", nodes_digest(ground), from.next()?.cast_unsigned())
+        std.test.assert_eq("voxels of $label", voxels_digest(blocks), rust.voxels)
+        std.test.assert_eq("nodes of $label", nodes_digest(ground), rust.nodes)
         let marks = marks_digest(ground)
-        std.test.assert_eq("marks of $label", marks, from.next()?.cast_unsigned())
+        std.test.assert_eq("marks of $label", marks, rust.marks)
         std.test.assert_eq("marks without a building of $label", marks, unmarked)
-        std.test.assert_eq("whether $label is told", quick.hold(label, of, at, blocks), kinds >> TOLD.to_i64() & 1 == 1)
-        for _ in 0..from.next()? {
-            let (x, y, z) = core.world.coords.local_xyz(from.next()?.to_u64())
-            ground.set_mark([x, y, z], core.recorded.mark_of(from.next()?.to_u8()))
+        std.test.assert_eq("whether $label is told", quick.hold(label, of, at, blocks), rust.kinds >> TOLD & 1 == 1)
+        for (index, code) in rust.set {
+            let (x, y, z) = core.world.coords.local_xyz(index)
+            ground.set_mark([x, y, z], core.recorded.mark_of(code))
             set += 1
         }
-        std.test.assert_eq("marks set by hand of $label", marks_digest(ground), from.next()?.cast_unsigned())
+        std.test.assert_eq("marks set by hand of $label", marks_digest(ground), rust.marks_set)
         // Each voxel for itself, at other places in each chunk.
         for i in 0u64..8 {
             let index = (n * 1237 + i * 517) % core.world.coords.VOLUME

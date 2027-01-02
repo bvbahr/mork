@@ -69,9 +69,10 @@ struct Made {
     grounds: std::collections::BTreeSet<u16>,
 }
 
-/// Squares with what few have: four with a tunnel, and four with a road in their list only for the nodes past their
-/// border. They come first, so that the recording kept beside the port has them.
-const RARE: [(u64, Square); 8] = [
+/// Squares with what few have: four with a tunnel, four with a road in their list only for the nodes past their border,
+/// and two whose roads would go elsewhere if they were let cut half as deep again and more before a tunnel's mouth. They
+/// come first, so that the recording kept beside the port has them. The last one is the last of the world too.
+const RARE: [(u64, Square); 10] = [
     (SEEDS[4], [1, 3]),
     (SEEDS[4], [4, 1]),
     (SEEDS[2], [-260_540, -524_256]),
@@ -80,6 +81,8 @@ const RARE: [(u64, Square); 8] = [
     (SEEDS[6], [1, -1]),
     (SEEDS[7], [619, 1_846]),
     (SEEDS[5], [-195, 1_072]),
+    (SEEDS[5], [8, 5]),
+    (SEEDS[4], [-324_014, 524_288]),
 ];
 
 /// Writes `count` squares after the content's own map: the rare ones, and then by turns eight of the content's and four

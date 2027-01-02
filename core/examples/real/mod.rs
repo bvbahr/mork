@@ -19,7 +19,7 @@ pub fn write(answer: fn(&recorded::Chunk) -> u64) -> Result<(), Box<dyn Error>> 
         return Err("usage: write FILE CHUNKS".into());
     }
     let (mut chunks, mut draw) = (Vec::new(), Draw::new());
-    chosen::chunks(count.parse()?, |_, _, _, chunk| {
+    chosen::chunks(count.parse()?, &[], |_, _, _, chunk| {
         let chosen::Chunk { at, blocks, mut ground, .. } = chunk;
         for (index, code) in chosen::marks(&mut draw, chunks.len()) {
             ground.set_mark(recorded::place(index), chosen::mark_of(code));

@@ -47,7 +47,7 @@ fn marks_digest(ground: &ChunkGround) -> i64 {
 fn write(file: &str, count: usize) -> Result<(), Box<dyn Error>> {
     assert_eq!(SolidShape::all().count(), 9, "every shape's mark is among the codes");
     let (mut out, mut draw, mut n) = (Vec::new(), Draw::new(), 0);
-    let tally = chosen::chunks(count, |built, new_map, new_square, chunk| {
+    let tally = chosen::chunks(count, &chosen::RARE, |built, new_map, new_square, chunk| {
         out.extend([new_map, new_square].map(i64::from));
         if new_map {
             out.extend(built.ground.numbers());
@@ -78,7 +78,7 @@ fn write(file: &str, count: usize) -> Result<(), Box<dyn Error>> {
 /// Makes all chunks one after the other in each pass, where their squares stand already.
 fn time(count: usize, passes: usize) -> Result<(), Box<dyn Error>> {
     let mut asked = Vec::with_capacity(count);
-    chosen::chunks(count, |built, _, _, chunk| asked.push((Rc::clone(built), chunk.at)))?;
+    chosen::chunks(count, &chosen::RARE, |built, _, _, chunk| asked.push((Rc::clone(built), chunk.at)))?;
     let (mut blocks, mut sum) = (air(), 0_i64);
     let mut samples = Vec::with_capacity(count * passes);
     for _ in 0..passes {

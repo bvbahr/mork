@@ -10,7 +10,7 @@ priv fn costliest(bytes: [u8], passes: u64, mut samples: Vec<u64>) -> u64 fails 
     while !from.is_empty() {
         let (_, map) = from.ground()?
         maps.push(map)
-        let (seed, at): (u64, [i64; 2]) = (from.next()?.cast_unsigned(), [from.next()?, from.next()?])
+        let (seed, at) = from.square()?
         squares.push(Square { map: squares.len(), seed, at })
     }
     samples.reserve(passes * squares.len())
@@ -52,27 +52,19 @@ priv fn ground(bytes: [u8], passes: u64, mut samples: Vec<u64>) -> u64 fails { s
     let (squares, lists): (Vec<Square>, Vec<core.world.map.List>) = ([], [])
     let (chunks, of): (Vec<core.world.coords.ChunkPos>, Vec<u64>) = ([], [])
     while !from.is_empty() {
-        let (new_map, new_square) = (from.next()? == 1, from.next()? == 1)
-        if new_map {
-            let (worldgen, map) = from.ground()?
-            maps.push(map)
+        let chunk = from.generated()?
+        if chunk.ground is .Some((worldgen, map)) {
+            maps.push(map.clone())
             worldgens.push(worldgen)
         }
-        if new_square {
-            let (seed, at): (u64, [i64; 2]) = (from.next()?.cast_unsigned(), [from.next()?, from.next()?])
+        if chunk.square is .Some((seed, at)) {
             squares.push(Square { map: maps.len() - 1, seed, at })
             let list = core.world.map.List.new()
             builder.build(maps[maps.len() - 1], seed, at, mut list)
             lists.push(list)
         }
-        chunks.push(
-            core.world.coords.ChunkPos.new(from.next()?.to_i32(), from.next()?.to_i32(), from.next()?.to_i32()),
-        )
+        chunks.push(chunk.at)
         of.push(squares.len() - 1)
-        // Its kinds and what the Rust has of it, and after the marks set by hand once more.
-        for _ in 0..4 { from.next()? }
-        for _ in 0..2 * from.next()? { from.next()? }
-        from.next()?
     }
     samples.reserve(passes * chunks.len())
     let (source, blocks) = (core.world.map.noise.Cells.new(), core.world.chunk.Blocks.air())

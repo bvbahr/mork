@@ -19,7 +19,7 @@ use mork_core::movement::facets::{ChunkGround, Mark, NODES_A_SIDE};
 use mork_core::world::ChunkPos;
 use mork_core::world::block::MorkBlockTable;
 use mork_core::world::chunk::{Blocks, air};
-use mork_core::world::coords::{AREA, EDGE, MAX_Y, MIN_Y, VOLUME, VoxelPos, local_index};
+use mork_core::world::coords::{AREA, EDGE, MAX_CHUNK_XZ, MAX_Y, MIN_Y, VOLUME, VoxelPos, local_index};
 use mork_core::world::ground::{SquareView, generate_map_chunk};
 use mork_core::world::map::{
     About, Builder, Country, Foot, Layers, List, MAX_CUT, MAX_HALF_WIDTH, MAX_TUNNEL_RISE, MAX_WAY_COST, Past, Q,
@@ -32,7 +32,7 @@ use mork_core::world::worldgen::MorkWorldgen;
 #[path = "../maps/mod.rs"]
 pub mod maps;
 
-use maps::{Draw, Ground};
+use maps::{Draw, Ground, SEEDS};
 
 /// A cell's edge in voxels.
 const CELL: i64 = 4;
@@ -80,10 +80,12 @@ pub enum Kind {
     NearRock,
     /// Told to be all air or all rock without being filled.
     Told,
+    /// It lies `MAX_CHUNK_XZ` out, where a square has chunks of the world in its first row alone.
+    Last,
 }
 
-/// The kinds, and how many of 2,400 chunks are each at least; of the last, at most.
-const WANTED: [(Kind, usize); 17] = [
+/// The kinds, and how many of 2,400 chunks are each at least; of `Told`, at most.
+const WANTED: [(Kind, usize); 18] = [
     (Kind::Road, 200),
     (Kind::Steep, 200),
     (Kind::Tunnel, 200),
@@ -101,6 +103,7 @@ const WANTED: [(Kind, usize); 17] = [
     (Kind::NearAir, 30),
     (Kind::NearRock, 30),
     (Kind::Told, 200),
+    (Kind::Last, 20),
 ];
 const KINDS: usize = WANTED.len();
 const PER: usize = 2_400;
@@ -145,7 +148,7 @@ impl Built {
     /// Whether it is one of the world's outermost squares.
     fn is_at_end(&self) -> bool {
         let end = (1 << 30) / SQUARE;
-        self.square.iter().any(|&n| n == -end || n == end - 1)
+        self.square.iter().any(|&n| n == -end || n >= end - 1)
     }
 
     /// The chunk at `at`, and its ground.
@@ -173,6 +176,7 @@ impl Built {
             (Kind::Past, self.is_shaped_from_beside(at)),
             (Kind::NearAir, all(Voxel::default()) && !told),
             (Kind::NearRock, all(rock) && !told),
+            (Kind::Last, [at.x, at.z].contains(&(MAX_CHUNK_XZ as i32))),
         ];
         kinds.extend(more.into_iter().filter(|&(_, is)| is).map(|(kind, _)| kind as u32));
         chunk.kinds = kinds.into_iter().fold(0, |bits, kind| bits | 1 << kind);
@@ -337,17 +341,19 @@ impl Built {
             if is_cut || beside.iter().any(|near| (near.ground - look.ground).abs() > SIDE * Q) {
                 add(Kind::Steep, top);
             }
-            match look.about {
-                About::Edge { .. } => add(Kind::Ragged, top),
-                About::Unknown => {
-                    let low = at(top).voxel(0);
-                    let of = [[0, 0], [SIDE - 1, 0], [0, SIDE - 1], [SIDE - 1, SIDE - 1]]
-                        .map(|[x, z]| self.list.layers(map, self.seed, i64::from(low.x) + x, i64::from(low.z) + z));
-                    if of.iter().any(|one| one.surface != of[0].surface && one.subsoil != of[0].subsoil) {
+            if !matches!(look.about, About::One(_)) {
+                let low = at(top).voxel(0);
+                let of = [[0, 0], [SIDE - 1, 0], [0, SIDE - 1], [SIDE - 1, SIDE - 1]]
+                    .map(|[x, z]| self.list.layers(map, self.seed, i64::from(low.x) + x, i64::from(low.z) + z));
+                match look.about {
+                    About::Edge { .. } if of.iter().any(|&one| one != of[0]) => add(Kind::Ragged, top),
+                    About::Unknown
+                        if of.iter().any(|one| one.surface != of[0].surface && one.subsoil != of[0].subsoil) =>
+                    {
                         add(Kind::Countries, top);
                     }
+                    _ => {}
                 }
-                About::One(_) => {}
             }
             if [cx, cz].iter().any(|&n| n == 0 || n == CHUNKS - 1) {
                 add(Kind::Border, top);
@@ -368,12 +374,17 @@ impl Built {
             }
             if self.is_at_end() {
                 add(Kind::End, top);
+                add(Kind::Last, top);
             }
             add(Kind::NearAir, top + SIDE / 2);
             add(Kind::NearRock, top - SIDE - i64::from(self.worldgen.shape.subsoil_depth));
             add(Kind::Told, if (cx + cz) % 2 == 0 { top + 2 * SIDE } else { top - 4 * SIDE });
         }
         out[Kind::Junction as usize] = self.junctions();
+        for of in &mut out {
+            of.retain(|at| [at.x, at.z].iter().all(|n| n.unsigned_abs() <= MAX_CHUNK_XZ));
+        }
+        out[Kind::Last as usize].retain(|at| [at.x, at.z].contains(&(MAX_CHUNK_XZ as i32)));
         out
     }
 
@@ -415,6 +426,16 @@ pub struct Tally {
 }
 
 impl Tally {
+    fn add(&mut self, built: &Built, new_square: bool, chunk: &Chunk) {
+        self.chunks += 1;
+        self.marked += usize::from((0..VOLUME).any(|i| chunk.ground.mark(place(i)).is_some()));
+        for (k, of) in self.of.iter_mut().enumerate() {
+            *of += (chunk.kinds >> k & 1) as usize;
+        }
+        self.seeds.insert(built.seed);
+        self.squares += usize::from(new_square);
+    }
+
     /// How near the kind is to as many as are wanted, in 1024ths.
     fn share(&self, kind: Kind) -> usize {
         self.of[kind as usize] * 1024 / WANTED[kind as usize].1
@@ -538,15 +559,15 @@ impl Turns {
                 (self.build(&ground, true, at), None)
             }
             2 => (self.seek(&Rc::clone(&self.tunnels), Kind::Tunnel), Some(Kind::Mouth)),
-            4 => {
-                let at = self.ours.square(round);
-                (self.build(&Rc::clone(&self.ends[round % 2]), false, at), Some(Kind::Ragged))
-            }
             5 => (self.seek(&Rc::clone(&self.deep), Kind::Deep), Some(Kind::Deep)),
             8 => (self.seek(&Rc::clone(&self.forks), Kind::Junction), Some(Kind::Junction)),
             // The Rust's own tests know of one such square in some hundred thousand.
             9 if round < 20 => {
                 (self.build(&Rc::clone(&self.past), false, (5, [526, 1374 + round as i64 % 2])), Some(Kind::Past))
+            }
+            4 | 9 => {
+                let at = self.ours.square(round);
+                (self.build(&Rc::clone(&self.ends[round % 2]), false, at), Some(Kind::Ragged))
             }
             _ => {
                 let at = self.ours.square(round * 4 + n / 3);
@@ -559,11 +580,49 @@ impl Turns {
 /// The chunks asked of one square at the most.
 const A_SQUARE: usize = 8;
 
-/// Hands `each` as many chunks as `count` says, each with its square, whether the square is another than the last one's
-/// and whether its map is. Always the same for the same content.
-pub fn chunks(count: usize, mut each: impl FnMut(&Rc<Built>, bool, bool, Chunk)) -> Result<Tally, Box<dyn Error>> {
+/// A square of the content's map, or where `low` of the one whose ground is as low as it may lie, and chunks of it.
+pub struct Rare {
+    low: bool,
+    seed: u64,
+    square: Square,
+    chunks: &'static [[i32; 3]],
+}
+
+/// Chunks that show a mistake which few others do. They come first where a recording of few is to have them.
+pub const RARE: [Rare; 3] = [
+    // A place's edge runs so near its side that the middle half of the chunk says nothing of it.
+    Rare { low: false, seed: SEEDS[5], square: [524_287, 167_095], chunks: &[[67_108_837, 7, 21_388_192]] },
+    // Walls whose blocks are bared from beside alone: from x - 1, x + 1 and z - 1, and from z + 1.
+    Rare { low: true, seed: SEEDS[3], square: [-4, -9], chunks: &[[-385, -63, -1_061], [-456, -63, -1_142]] },
+    // The world's last row of chunks (`Kind::Last`).
+    Rare { low: true, seed: SEEDS[5], square: [524_288, -195_154], chunks: &[[67_108_864, -63, -24_979_657]] },
+];
+
+/// Hands `each` as many chunks as `count` says, those of `first` before the others, each with its square, whether the
+/// square is another than the last one's and whether its map is. Always the same for the same content.
+pub fn chunks(
+    count: usize,
+    first: &[Rare],
+    mut each: impl FnMut(&Rc<Built>, bool, bool, Chunk),
+) -> Result<Tally, Box<dyn Error>> {
     let (mut turns, mut draw, mut tally) = (Turns::new()?, Draw::new(), Tally::default());
     let (mut had, mut last) = (BTreeSet::new(), None);
+    let mut take = |tally: &mut Tally, built: &Rc<Built>, new_square: bool, chunk: Chunk| {
+        tally.add(built, new_square, &chunk);
+        let new_map = !last.as_ref().is_some_and(|last| Rc::ptr_eq(last, &built.ground));
+        each(built, new_map, new_square, chunk);
+        last = Some(Rc::clone(&built.ground));
+    };
+    for rare in first {
+        let ground = Rc::clone(if rare.low { &turns.ends[1] } else { &turns.content });
+        let built = Rc::new(turns.build(&ground, false, (rare.seed, rare.square)));
+        for (n, &[x, y, z]) in rare.chunks.iter().enumerate() {
+            if tally.chunks < count {
+                had.insert((Rc::as_ptr(&built.ground) as usize, built.seed, [x, y, z]));
+                take(&mut tally, &built, n == 0, built.chunk(ChunkPos::new(x, y, z)));
+            }
+        }
+    }
     // Few chunks are of more squares, so that they too have most of what there is.
     let a_square = (count / 12).clamp(1, A_SQUARE);
     while tally.chunks < count {
@@ -597,17 +656,8 @@ pub fn chunks(count: usize, mut each: impl FnMut(&Rc<Built>, bool, bool, Chunk))
                 continue;
             }
             taken += 1;
-            tally.chunks += 1;
-            tally.marked += usize::from((0..VOLUME).any(|i| chunk.ground.mark(place(i)).is_some()));
-            for (k, of) in tally.of.iter_mut().enumerate() {
-                *of += (chunk.kinds >> k & 1) as usize;
-            }
-            tally.seeds.insert(built.seed);
-            tally.squares += usize::from(new_square);
-            let new_map = !last.as_ref().is_some_and(|last| Rc::ptr_eq(last, &built.ground));
-            each(&built, new_map, new_square, chunk);
+            take(&mut tally, &built, new_square, chunk);
             new_square = false;
-            last = Some(Rc::clone(&built.ground));
         }
     }
     Ok(tally)

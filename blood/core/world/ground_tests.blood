@@ -6,6 +6,9 @@ priv const SUBSOIL: i32 = 3
 /// What made-up columns are of over the rock.
 priv const LAYERS: core.world.map.Layers = core.world.map.Layers { surface: 101, subsoil: 111 }
 
+/// The four sides of a column, told apart from the code's own, which would be as wrong here as there.
+priv const BESIDE: [[i64; 2]; 4] = [[0, 1], [0, -1], [1, 0], [-1, 0]]
+
 /// Chunks with tunnels' mouths and sheer banks at seed `SEED`, in the square [-1, 2].
 priv const HILLS: [[i64; 2]; 2] = [[-28, 263], [-22, 271]]
 
@@ -17,9 +20,7 @@ priv fn map_told_apart() -> core.world.map.Map
 {
     let recording = core.recorded.Recording.open("ground", KEPT)?
     let from = core.recorded.map.Numbers.of(recording.bytes.view_of())
-    from.next()?
-    from.next()?
-    let (_, map) = from.ground()?
+    let (_, map) = from.generated()?.ground.get()?
     for i in 0..map.countries.len() {
         let n = i.to_u16()
         map.countries[i].layers = core.world.map.Layers { surface: 101 + n, subsoil: 111 + n }
@@ -105,7 +106,7 @@ priv fn feet_at(heights: [i64; 4], more: i64) -> [core.world.map.Foot; 4] {
 /// the same cell.
 priv fn is_skin(feet: [core.world.map.Foot; 4], x: i64, y: i64, z: i64) -> bool {
     if Alone.of(feet, x, y, z).cut() || !Alone.of(feet, x, y + 1, z).filled() { return true }
-    for side in SIDES {
+    for side in BESIDE {
         let (nx, nz) = (x + side[0], z + side[1])
         if !Alone.of(feet, nx, y, nz).filled() && !Alone.of(feet, nx, y - 1, nz).filled() { return true }
     }
@@ -217,11 +218,15 @@ priv fn hold_tread()
     let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
     builder.build(map, SEED, [14, -3], mut list)
     let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
-    let found: u64 = 0
-    for n in 0i64..128 * 128 {
-        let (x, z) = (14 * 2048 + 16 * (n % 128) + 1, -3 * 2048 + 16 * (n / 128) + 1)
+    // A tread's top lies just three voxels from the road only where the road is a whole number of them high.
+    let (found, whole) = (0u64, 0u64)
+    for n in 0i64..2 * 128 * 128 {
+        let (low_x, low_z) = (14 * 2048 + 16 * (n / 2 % 128) + 1, -3 * 2048 + 16 * (n / 256) + 1)
+        let at: [i64; 2] = if n % 2 == 0 { [low_x, low_z] } else { whole_height(list, map, low_x, low_z) }
+        let (x, z) = (at[0], at[1])
         let .Some(road) = list.tread(map, x, z) else { continue }
         found += 1
+        if road.height % Q == 0 { whole += 1 }
         // So steep that the skin goes a row deeper than the tread, and as far over the road's height or under it as
         // ground never is there.
         for off in -5i64..=5 {
@@ -243,7 +248,17 @@ priv fn hold_tread()
             std.test.assert_eq("under $off over the road", voxels[7].block(), LAYERS.surface)
         }
     }
-    assert found > 20
+    std.test.assert_eq("$found columns of roads, $whole at a whole height", found > 20 && whole > 2, true)
+}
+
+/// A column of the 16 by 16 from `x`, `z` on whose road is a whole number of voxels high, or the first where none is.
+priv fn whole_height(list: core.world.map.List, map: core.world.map.Map, x: i64, z: i64) -> [i64; 2] {
+    if list.tread(map, x, z) is .None { return [x, z] }
+    for n in 0i64..256 {
+        let (at_x, at_z) = (x + n % 16, z + n / 16)
+        if list.tread(map, at_x, at_z) is .Some(road) && road.height % Q == 0 { return [at_x, at_z] }
+    }
+    [x, z]
 }
 
 /// The first row whose bottom is not under a height in 8ths of a voxel.
@@ -294,7 +309,7 @@ test "subsoil lies right under the skin of a saddle, as deep as anywhere" {
                 let corner = land(heights, 2 * (x + (k & 1)), 2 * (z + (k >> 1)))
                 lowest = std.num.min(lowest, rows_to(corner) - 1)
             }
-            for side in SIDES {
+            for side in BESIDE {
                 let middle = land(heights, 2 * (x + side[0]) + 1, 2 * (z + side[1]) + 1)
                 lowest = std.num.min(lowest, rows_to(middle + 4))
             }
@@ -308,7 +323,7 @@ test "subsoil lies right under the skin of a saddle, as deep as anywhere" {
 test "a chunk beside a sheer fall is not all rock" {
     let (map, list) = (empty_map(), core.world.map.List.new())
     let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
-    for side in SIDES {
+    for side in BESIDE {
         for falls in [true, false] {
             let p = Patch.new(Window.of(0, 16, SUBSOIL))
             for z in -1i64..=5 {

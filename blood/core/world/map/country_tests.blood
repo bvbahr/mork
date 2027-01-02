@@ -4,8 +4,9 @@ test "a country has the share that its home's distance gives it" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_shares()? }
 }
 
-/// Worked out plainly, by a root for every country and a sum over all. Two countries have the same home, as content may
-/// have it, so that the nearest is often one of two; no country blends with another where only one has a share.
+/// Worked out plainly, by a root for every country and a sum over all. Content that gives two countries
+/// one home is refused; here two of a second map have one, so that two are often just as near, which in a lawful map
+/// only a rare spot has. No country blends with another where only one has a share.
 priv fn hold_shares()
     needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
     fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
