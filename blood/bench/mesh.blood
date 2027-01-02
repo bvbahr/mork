@@ -1,0 +1,71 @@
+namespace bench
+
+/// Folds the mesh job's output into `sum`, matching `core/examples/oracle_mesh.rs`'s `fold_result` so timed loops read
+/// every list they fill and both sides verify identical output.
+priv fn fold_mesh_result(
+    sum0: u64,
+    quads: [core.world.mesh.Quad],
+    volume: core.world.light.LightVolume,
+) -> u64 {
+    let voxels = core.world.light.SIDE * core.world.light.SIDE * core.world.light.SIDE
+    let sum = sum0.wrapping_add(quads.len)
+    if quads.len == 0 {
+        for v in [voxels / 2, voxels / 3, sum % voxels] {
+            sum = sum.wrapping_add(laid_at(volume, v) + (volume.light(v).to_u64() << 24))
+        }
+    } else {
+        for q in quads {
+            let w = q.words[0].to_u64()
+                ^ (q.words[1].to_u64() << 16)
+                ^ (q.words[2].to_u64() << 32)
+                ^ (q.words[3].to_u64() << 48)
+            sum = sum.wrapping_add(w)
+        }
+    }
+    sum
+}
+
+/// Whole natural-ground mesh jobs (`begin`, `lay`, `has_faces_faceted`, `light_up`, `mesh_faceted`) over recorded
+/// neighbourhoods, matching `core/examples/oracle_mesh.rs`'s `time`.
+priv fn mesh(bytes: [u8], passes: u64, mut samples: Vec<u64>) -> u64 fails { std.NotFound } {
+    let from = core.recorded.map.Numbers.of(bytes)
+    let table = core.recorded.around.blocks(mut from)?
+    let (ground, all): (core.recorded.around.Ground, Vec<core.recorded.around.MeshAround>) =
+        (core.recorded.around.Ground.new(), [])
+    while !from.is_empty() { all.push(ground.next_mesh(mut from, table)?) }
+    samples.reserve(passes * all.len())
+    let volume = core.world.light.LightVolume.new()
+    let mesher = core.world.mesh.Mesher.new()
+    let quads: Vec<core.world.mesh.Quad> = Vec.with_capacity(core.world.mesh.MAX_QUADS)
+    let surface = core.recorded.around.RecordedSurface {
+        ground,
+        square: 0,
+        source: core.world.map.noise.Cells.new(),
+    }
+    let sum: u64 = 0
+    for _ in 0..passes {
+        for around in all {
+            let adj: [Option<view core.movement.facets.ChunkGround>; 6] = [
+                if around.has_adj & 1 != 0 { .Some(around.adj[0]) } else { .None },
+                if around.has_adj & 2 != 0 { .Some(around.adj[1]) } else { .None },
+                if around.has_adj & 4 != 0 { .Some(around.adj[2]) } else { .None },
+                if around.has_adj & 8 != 0 { .Some(around.adj[3]) } else { .None },
+                if around.has_adj & 16 != 0 { .Some(around.adj[4]) } else { .None },
+                if around.has_adj & 32 != 0 { .Some(around.adj[5]) } else { .None },
+            ]
+            surface.square = around.square
+            let start = std.perf.now_ns()
+            around.begin(mut volume)
+            around.lay(mut volume, table)
+            if core.world.mesh.has_faces_faceted(volume, around.ground) {
+                volume.light_up(table)
+                mesher.mesh_faceted(volume, around.ground, adj, mut surface, 0, mut quads)
+            } else {
+                quads.clear()
+            }
+            samples.push(std.perf.now_ns() - start)
+            sum = fold_mesh_result(sum, quads, volume)
+        }
+    }
+    sum
+}

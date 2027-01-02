@@ -10,7 +10,7 @@ priv enum Timed {
 
 /// One voxel's laid fields packed into a number, as `core/examples/around/mod.rs` packs them, so timed loops read every
 /// list they fill without changing what is timed.
-priv fn laid_at(volume: core.world.light.LightVolume, v: u64) -> u64 {
+fn laid_at(volume: core.world.light.LightVolume, v: u64) -> u64 {
     let shape: u64 = if volume.shape(v).solid() is .Some(solid) { solid.code().to_u64() } else { 0 }
     if volume.shape(v).ladder() is .Some(facing) { shape += 16 + facing.turns().to_u64() }
     volume.id(v).to_u64() + ((if volume.opaque(v) { 1u64 } else { 0 }) << 16) + (shape << 17)

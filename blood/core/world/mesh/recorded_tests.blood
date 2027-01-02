@@ -1,0 +1,101 @@
+/// Holds natural-ground meshing and paging to what the Rust produces (`core/examples/oracle_mesh.rs`): quads bit-exact
+/// in their emitted order, pages and page headers bit-exact, zero heap allocations per job once buffers are warm, and
+/// afar levels equal to near by.
+namespace core.world.mesh
+
+/// The chunks in `blood/core/fixtures/mesh.chunks`.
+priv const KEPT: u64 = 24
+
+priv fn take_u32(told: u64, word: u32) -> u64 {
+    let out = told
+    for n in 0u32..4 { out = core.world.hash.fnv1a_step(out, (word >> 8 * n & 0xff).to_u8()) }
+    out
+}
+
+priv fn quads_digest(quads: [Quad]) -> u64 {
+    let told = core.world.hash.OFFSET_BASIS
+    for q in quads {
+        for w in q.words { told = take_u32(told, w) }
+    }
+    told
+}
+
+priv fn pages_and_digest(centre: core.world.coords.ChunkPos, quads: [Quad]) -> (u64, u64) {
+    let (count, told) = (0u64, core.world.hash.OFFSET_BASIS)
+    let pages = paged(quads)
+    while pages.next() is .Some(span) {
+        let header = page_header(centre, PageKind.of(quads[span.from..span.to]), quads[span.from..span.to])
+        told = take_u32(told, header.x.cast_unsigned())
+        told = take_u32(told, header.y.cast_unsigned())
+        told = take_u32(told, header.z.cast_unsigned())
+        told = take_u32(told, header.word)
+        count += 1
+    }
+    (count, told)
+}
+
+test "the natural ground quads and pages of chunks are the Rust's" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_meshes()? }
+}
+
+priv fn hold_meshes()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let recording = core.recorded.Recording.open("mesh", KEPT)?
+    let from = core.recorded.map.Numbers.of(recording.bytes.view_of())
+    let table = core.recorded.around.blocks(mut from)?
+    let ground = core.recorded.around.Ground.new()
+    let volume = core.world.light.LightVolume.new()
+    let mesher = Mesher.new()
+    let quads: Vec<Quad> = Vec.with_capacity(MAX_QUADS)
+    let far1: Vec<Quad> = Vec.with_capacity(MAX_QUADS)
+    let far2: Vec<Quad> = Vec.with_capacity(MAX_QUADS)
+    let (n, non_empty, afar_checked) = (0u64, 0u64, 0u64)
+    while !from.is_empty() {
+        let around = ground.next_mesh(mut from, table)?
+        let label = "chunk $n, at ${around.centre}"
+        let adj: [Option<view core.movement.facets.ChunkGround>; 6] = [
+            if around.has_adj & 1 != 0 { .Some(around.adj[0]) } else { .None },
+            if around.has_adj & 2 != 0 { .Some(around.adj[1]) } else { .None },
+            if around.has_adj & 4 != 0 { .Some(around.adj[2]) } else { .None },
+            if around.has_adj & 8 != 0 { .Some(around.adj[3]) } else { .None },
+            if around.has_adj & 16 != 0 { .Some(around.adj[4]) } else { .None },
+            if around.has_adj & 32 != 0 { .Some(around.adj[5]) } else { .None },
+        ]
+        let surface = core.recorded.around.RecordedSurface {
+            ground,
+            square: around.square,
+            source: core.world.map.noise.Afresh {},
+        }
+        let allocs_before = std.perf.heap_allocs()
+        around.begin(mut volume)
+        around.lay(mut volume, table)
+        if has_faces_faceted(volume, around.ground) {
+            volume.light_up(table)
+            mesher.mesh_faceted(volume, around.ground, adj, mut surface, 0, mut quads)
+        } else {
+            quads.clear()
+        }
+        let (pages, headers) = pages_and_digest(around.centre, quads)
+        let allocs_after = std.perf.heap_allocs()
+        std.test.assert_eq("heap allocs of $label", allocs_after, allocs_before)
+        std.test.assert_eq("quad count of $label", quads.len(), around.quad_count)
+        std.test.assert_eq("quads digest of $label", quads_digest(quads), around.quads_told)
+        std.test.assert_eq("page count of $label", pages, around.page_count)
+        std.test.assert_eq("headers digest of $label", headers, around.headers_told)
+        if !quads.is_empty() {
+            non_empty += 1
+            if afar_checked < 16 {
+                mesher.mesh_faceted(volume, around.ground, adj, mut surface, 1, mut far1)
+                mesher.mesh_faceted(volume, around.ground, adj, mut surface, 2, mut far2)
+                std.test.assert_eq("far level 1 of $label", quads_digest(far1), around.quads_told)
+                std.test.assert_eq("far level 2 of $label", quads_digest(far2), around.quads_told)
+                afar_checked += 1
+            }
+        }
+        n += 1
+    }
+    assert non_empty > 0
+    recording.close(n)?
+}
