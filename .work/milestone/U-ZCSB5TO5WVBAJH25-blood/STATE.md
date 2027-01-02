@@ -34,7 +34,7 @@ Out: the old ground of whole blocks; route finding, which no enemy that ships us
 - D-EXHBTKQYWWCHTYMC (a cornerstone), D-SELCD3GEJU4FD2IF and D-3HPAQES75JLJC2T7 hold for main until the port replaces it. They are replaced then, with the owner's word.
 
 ## Next
-Rungs 0 and 1 side by side; the briefs are on the shelf under `blood/briefs/`. Scaffold, windows, capture and tick are merged into `port/blood`. The transport's choice (msquic) is in its second round, and becomes a decision record when it is settled. The step is in review and then gets its plants, the ground is being made, and the window starts when a place is free. One of the four places goes to task/base-on-facets until its merge 5. Merges into `port/blood` since the last overarching review: 4 of 5.
+Rungs 0 and 1 side by side; the briefs are on the shelf under `blood/briefs/`. Scaffold, windows, capture, tick and the step over the ground are merged into `port/blood`: five, so the overarching review runs, and nothing more is merged there before its findings are settled. Then the ground (reviewed, its last small mends under way) and the window (written, its review comes next); the step gets its plants. The transport's choice (msquic) is in its third round, and becomes a decision record when it is settled. One of the four places goes to task/base-on-facets until its merge 5. Merges into `port/blood` since the last overarching review: 5 of 5.
 
 ## Evidence
 None yet against a criterion. What the first rungs have shown, on `port/blood`:
@@ -42,6 +42,7 @@ None yet against a criterion. What the first rungs have shown, on `port/blood`:
 - Blood programs, alone, with SDL3 and with Luau, are built and run on CI's Windows: https://github.com/bvbahr/mork/actions/runs/53239064033
 - What today's client draws of the ground is recorded in four captures, and a C program draws them again with no pixel different (`tools/blood/capture/README.md`).
 - The server's sim begins its ticks as punctually as the Rust's under the same load (`mise run blood:steady`, on the measuring host, 5 rounds of 60 s): 2 µs later at the 99th of 100, where 1 ms is allowed, with no tick skipped and no allocation. The tick's own work isn't ported yet.
+- A body's step over the new ground gives the same places, flags and bits as the Rust's over 3 million drawn steps, the siege's 384,000 and 201,000 from the Rust tests' hard cases (`mise run blood:oracle step`). On the reference machine the hardest siege's steps take 1.07 times the Rust's and the worst step 0.94, where 1.25 is allowed. That adds 0.11 ms to a tick at the middle and 0.13 at the 99th, of the 0.2 that are free; the standing plants aren't in it yet.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
