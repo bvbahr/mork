@@ -43,7 +43,7 @@ use chosen::maps::Draw;
 const OPEN_GROUND: [u16; 6] = [16, 17, 20, 22, 25, 27];
 const GLOWING_GROUND: u16 = 22;
 /// The blocks that are set by hand, which no map names.
-const LAMPS: [(u16, u8); 3] = [(31, 15), (32, 9), (33, 1)];
+pub const LAMPS: [(u16, u8); 3] = [(31, 15), (32, 9), (33, 1)];
 const GLASS: u16 = 34;
 const SLANT: u16 = 35;
 const POST: u16 = 36;
@@ -202,13 +202,21 @@ impl Around {
 }
 
 /// Squares that are built already, of one ground and seed.
-struct Squares {
+pub struct Squares {
     builder: Box<Builder>,
     built: Vec<Rc<Built>>,
 }
 
 impl Squares {
-    fn of(&mut self, square: Square) -> Rc<Built> {
+    pub fn new() -> Self {
+        Self { builder: Box::new(Builder::new()), built: Vec::new() }
+    }
+
+    pub fn reset(&mut self, built: &Rc<Built>) {
+        self.built = vec![Rc::clone(built)];
+    }
+
+    pub fn of(&mut self, square: Square) -> Rc<Built> {
         if let Some(built) = self.built.iter().find(|built| built.square == square) {
             return Rc::clone(built);
         }
@@ -218,7 +226,7 @@ impl Squares {
     }
 }
 
-fn tops_of(built: &Built, column: ColumnPos, table: &MorkBlockTable) -> ColumnTops {
+pub fn tops_of(built: &Built, column: ColumnPos, table: &MorkBlockTable) -> ColumnTops {
     let mut tops = [NO_TOP; AREA];
     for (index, top) in tops.iter_mut().enumerate() {
         let (x, z) = column.voxel_column(index);
@@ -229,7 +237,7 @@ fn tops_of(built: &Built, column: ColumnPos, table: &MorkBlockTable) -> ColumnTo
 }
 
 /// The chunk at the corner of a square that the ground's surface goes through.
-fn corner(built: &Built, turn: usize, table: &MorkBlockTable) -> ChunkPos {
+pub fn corner(built: &Built, turn: usize, table: &MorkBlockTable) -> ChunkPos {
     let chunks = SQUARE / EDGE as i64;
     let [x, z] = [turn & 1, turn >> 1 & 1].map(|far| far as i64 * (chunks - 1));
     let column = ColumnPos::new((built.square[0] * chunks + x) as i32, (built.square[1] * chunks + z) as i32);
@@ -237,7 +245,7 @@ fn corner(built: &Built, turn: usize, table: &MorkBlockTable) -> ChunkPos {
     ChunkPos::new(column.x, top.div_euclid(EDGE as i32), column.z)
 }
 
-fn word(block: u16, mode: RampMode) -> Voxel {
+pub fn word(block: u16, mode: RampMode) -> Voxel {
     Voxel::new(block, mode).expect("a word")
 }
 
@@ -305,7 +313,7 @@ fn edits(draw: &mut Draw, turn: usize) -> Vec<Edit> {
     out
 }
 
-fn lies_along_an_edge(offset: [i32; 3]) -> bool {
+pub fn lies_along_an_edge(offset: [i32; 3]) -> bool {
     offset.iter().filter(|&&d| d != 0).count() == 2
 }
 
@@ -331,7 +339,7 @@ fn left_out(draw: &mut Draw, turn: usize) -> u32 {
     }
 }
 
-fn offset_by(centre: ChunkPos, n: usize) -> ChunkPos {
+pub fn offset_by(centre: ChunkPos, n: usize) -> ChunkPos {
     let [dx, dy, dz] = neighbour_offset(n);
     ChunkPos::new(centre.x + dx, centre.y + dy, centre.z + dz)
 }
@@ -425,7 +433,7 @@ fn of(
 }
 
 /// Sets what the edits say of chunk `n`, the later over the earlier.
-fn set(edits: &[Edit], n: usize, blocks: &mut Blocks) {
+pub fn set(edits: &[Edit], n: usize, blocks: &mut Blocks) {
     let corner = neighbour_offset(n).map(|d| (d + 1) as usize * EDGE);
     for edit in edits {
         for y in 0..EDGE {
