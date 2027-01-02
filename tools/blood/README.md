@@ -29,8 +29,10 @@ github:anomalyco/blood`.
 2. `core/examples/oracle_<piece>.rs` writes what the Rust answers. Over chunks, `recorded::write` does the writing and
    `core.recorded.hold_to("<piece>")` the comparing: see `oracle_hash.rs` and `world/codec_tests.blood`. Keep the
    recording of the first four chunks in `blood/core/fixtures`, and hold the piece to a few thousand with
-   `blood:oracle`, which fails where the target compared none of them.
+   `blood:oracle`, which fails where the target compared none of them. What is asked of anything else than chunks is a
+   `Case`, in `core/examples/drawn` and again in `core.recorded`: see `oracle_slide.rs` and `hold_cases`.
 3. To time it, give the example a `time CHUNKS PASSES`, and `blood/bench/main.blood` a function and a line in `run`.
+   A `Case` needs only the line.
    Say what result would show the claim wrong before you run it. `blood:bench` prints the path of a folder that holds
    all the run needs: to judge, copy it to a quiet host and start its `run` there.
 

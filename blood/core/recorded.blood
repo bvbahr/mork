@@ -21,13 +21,38 @@ pub fn Chunk.read(mut from: std.bytes.Reader) -> Option<Chunk> {
     for index in 0..core.world.coords.VOLUME {
         let code = from.u8()?
         if code == 0 { continue }
-        let mark: core.movement.facets.Mark = match code {
-            1 => .Nothing,
-            2 => .Whole,
-            _ => .Shaped(core.world.shape.SolidShape.of_code(code - 2)?),
-        }
         let (x, y, z) = core.world.coords.local_xyz(index)
-        ground.set_mark([x, y, z], .Some(mark))
+        ground.set_mark([x, y, z], .Some(mark_of(code)?))
     }
     .Some(Chunk { at, blocks, ground })
 }
+
+/// The mark that a recording has as `code`, if it is one.
+pub fn mark_of(code: u8) -> Option<core.movement.facets.Mark> {
+    match code {
+        0 => .None,
+        1 => .Some(.Nothing),
+        2 => .Some(.Whole),
+        _ => .Some(.Shaped(core.world.shape.SolidShape.of_code(code - 2)?)),
+    }
+}
+
+/// What an oracle on `core/examples/drawn/mod.rs` asked at once. In a recording the length (u32) goes before it and the
+/// Rust's answer (u64) after it.
+pub trait Case {
+    /// `None` where the bytes are too few or say what can't be. They are handed over as a slice, since Blood 0.0.28
+    /// refuses a reader that can move on (`mut`) to what is written over a `Case`.
+    fn read(bytes: [u8]) -> Option<Self>
+    /// Whether it is from the patches' ground, and not noise. Only those are timed.
+    fn ground(c: Self) -> bool
+    /// What it comes to here, for the Rust's answer to be held against.
+    fn answer(c: Self) -> u64
+    /// The cases in a sample of the time, so many that the clock is not what is timed.
+    fn at_once() -> u64 { 64 }
+    /// What is timed, where that is less than the whole answer.
+    fn timed(mut c: Self) -> u64 { c.answer() }
+}
+
+/// What a case came to, told in one number that one differing word changes, as `fold` in `core/examples/drawn/mod.rs`
+/// folds it. Begin with `core.world.hash.OFFSET_BASIS`.
+pub fn fold(digest: u64, word: i64) -> u64 { (digest ^ word.cast_unsigned()).wrapping_mul(0x0000_0100_0000_01b3) }

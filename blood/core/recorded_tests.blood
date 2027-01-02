@@ -3,31 +3,76 @@ namespace core.recorded
 /// The chunks in each recording under `blood/core/fixtures`: one of each kind that the Rust makes up.
 priv const KEPT: u64 = 4
 
-/// Asks `answer` of each chunk that `core/examples/oracle_<piece>.rs` recorded, and holds it to what the Rust answered.
-/// The recording is the few chunks kept beside the code, unless `mise run blood:oracle` asks for the piece: then it is
-/// the many that the task has made, as it says in `MORK_ORACLE*`. A target reaches the tests of other pieces too, which
-/// keep to theirs. The task finds in `held` how many were compared, or else couldn't tell that none were.
+/// What `core/examples/oracle_<piece>.rs` recorded: `count` cases, each followed by what the Rust answered of it. They
+/// are the few kept beside the code, unless `mise run blood:oracle` asks for the piece: then they are the many that the
+/// task has made, as it says in `MORK_ORACLE*`. A target reaches the tests of other pieces too, which keep to theirs.
+pub struct Recording {
+    pub bytes: std.bytes.Bytes,
+    piece: str,
+    count: u64,
+    /// Where the task looks for a note of what was compared.
+    told: Option<str>,
+}
+
+/// The recording of `piece`, of which `kept` cases lie beside the code.
+pub fn Recording.open(piece: str, kept: u64) -> Recording
+    needs { std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let folder = "blood/core/fixtures"
+    let count = kept
+    let told: Option<str> = .None
+    if (std.sys.Env.var_non_empty("MORK_ORACLE_PIECE") ?? "") == piece {
+        folder = std.sys.Env.var_non_empty("MORK_ORACLE").get()?
+        count = std.num.parse_u64(std.sys.Env.var_non_empty("MORK_ORACLE_CHUNKS").get()?)?
+        told = .Some("$folder/held")
+    }
+    let bytes = std.sys.Fs.read_regular_bounded("$folder/$piece.chunks", 1 << 30)?
+    Recording { bytes, piece: piece.clone(), count, told }
+}
+
+/// Holds that `compared` cases are all there were, and tells the task, which else couldn't tell that none were.
+pub fn Recording.close(move r: Recording, compared: u64)
+    needs { std.sys.Fs, std.test.Asserts }
+    fails { std.sys.IoError }
+{
+    std.test.assert_eq("cases of ${r.piece}", compared, r.count)
+    if r.told is .Some(file) {
+        std.sys.Fs.write_atomic(file, std.bytes.of_str("${r.piece} $compared\n").view_of())?
+    }
+}
+
+/// Asks `answer` of each chunk that was recorded of `piece`, and holds it to what the Rust answered.
 pub fn hold_to(piece: str, answer: (Chunk) -> u64)
     needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
     fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
 {
-    let asked = (std.sys.Env.var_non_empty("MORK_ORACLE_PIECE") ?? "") == piece
-    let folder = "blood/core/fixtures"
-    let recorded = KEPT
-    if asked {
-        folder = std.sys.Env.var_non_empty("MORK_ORACLE").get()?
-        recorded = std.num.parse_u64(std.sys.Env.var_non_empty("MORK_ORACLE_CHUNKS").get()?)?
-    }
-    let bytes = std.sys.Fs.read_regular_bounded("$folder/$piece.chunks", 1 << 30)?
-    let from = std.bytes.Reader.new(bytes.view_of())
+    let recording = Recording.open(piece, KEPT)?
+    let from = std.bytes.Reader.new(recording.bytes.view_of())
     let read: u64 = 0
     while !from.is_empty() {
         let chunk = Chunk.read(mut from).get()?
         std.test.assert_eq("chunk $read, at ${chunk.at}", answer(chunk), from.u64_le().get()?)
         read += 1
     }
-    std.test.assert_eq("chunks of $piece", read, recorded)
-    if asked { std.sys.Fs.write_atomic("$folder/held", std.bytes.of_str("$piece $read\n").view_of())? }
+    recording.close(read)?
+}
+
+/// Holds each case that was recorded of `piece`, of which `kept` lie beside the code, to what the Rust answered.
+pub fn hold_cases<C: Case>(piece: str, kept: u64)
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let recording = Recording.open(piece, kept)?
+    let from = std.bytes.Reader.new(recording.bytes.view_of())
+    let read: u64 = 0
+    while !from.is_empty() {
+        let size = from.u32_le().get()?
+        let case = C.read(from.take(size.to_u64()).get()?).get()?
+        std.test.assert_eq("case $read of $piece", case.answer(), from.u64_le().get()?)
+        read += 1
+    }
+    recording.close(read)?
 }
 
 test "a recording that is cut short or holds what can't be is no chunk" {
