@@ -34,11 +34,11 @@ Each rung can be played, or shows a risk to be none. A rung's briefs are drawn f
 begin once rung 3 has the save, if a place is free. The rules' first step asks a rule in hearing, so it waits for rung 4, and reasons waits for it.
 The steps with bodies wait for rung 4 too. All of it waits for the owner's word on the horde's night (STATE.md).
 
-**The new ground in Rust** goes on beside rungs 0 to 2 in one place of the four: the rest of merge 2b, then 3, 4 and 5 of task/base-on-facets. Merge
-4 waits for the owner's changeover sheet.
+**The new ground in Rust** goes on beside rungs 0 to 2 in one place of the four: merges 3, 4 and 5 of task/base-on-facets, one after
+the other.
 
 ## Reviews
-The owner, 2027-01-02: "make sure to run reviews on all plans/designs prior to executing", "also make sure to review implementations", by Claude subagents only.
+The owner, 2027-01-02: "make sure to run reviews on all plans/designs prior to executing", "also make sure to review implementations"; and later that day: "agy,carbon,high via agent-herder for any and all reviews", "reviews are made on designs,plans,sheets and implementations". So no Claude subagent reviews any more, and a sheet is reviewed before the owner gets it.
 - **Before a coder starts**, a fresh reviewer reads the design, plan or brief it works from against the code, and the findings are settled.
 - **Before a branch is merged into `port/blood`**, a fresh reviewer who didn't write it reads the diff beside the Rust it replaces: that every rare
   case and every test of a rule is there or its absence explained, that each comparison can fail, that limits and tolerances were written before
