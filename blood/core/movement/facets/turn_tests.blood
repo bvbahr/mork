@@ -254,7 +254,7 @@ test "a wall's own line that goes back is not kept at a height past the limit" {
 test "a way off the ground holds each face it met and asks the cap before each sweep" {
     for (made, holds) in [(0u32, true), (CAP - 1, false)] {
         let world = World.new(under { _x, _z => 0.0 }, the_player(), 30)
-        let cells = Cells.new(world.reach.limit)
+        let cells = Cells.checking(world.reach.limit)
         cells.sweeps = made
         let walker = Walker.new<Store>(Aabb { low: [METRE; 3], high: [2 * METRE; 3] }, world.reach, .None)
         let (walls, loose, velocity) = (Walls.NONE, true, [0.0f32; 3])

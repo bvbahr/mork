@@ -17,6 +17,11 @@ test "a place is shifted to the number of its voxel, its cell and its cell's chu
     assert 1 << VOXEL_BITS == VOXEL && 1 << CELL_BITS == CELL && 1 << CHUNK_SPAN_BITS == CHUNK_SPAN
 }
 
+/// Nothing else shows that the other tests' steps are held to anything, and a server's pay for none of it.
+test "the cells that tests step over check, and others do not" {
+    assert Cells.checking(Limit.LEVEL).checks && !Cells.new(Limit.LEVEL).checks
+}
+
 test "as many cells are gathered as there is room for, and not one more" {
     let ground = ground_of([-1; 3], [2; 3]) { _p => 1.0 }
     let origin = core.world.coords.ChunkPos.new(0, 0, 0)

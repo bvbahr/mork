@@ -37,7 +37,7 @@ fn World.box_of(w: World, state: core.movement.ActorState) -> Aabb {
 priv fn World.levels_under(w: World, state: core.movement.ActorState) -> (i32, i32) {
     let body = w.box_of(state)
     let (between, y) = (body.low[1] & VOXEL - 1 != 0, body.low[1] - 1 >> 19)
-    let (cells, out): (Cells, Option<(i32, i32)>) = (Cells.new(w.reach.limit), .None)
+    let (cells, out): (Cells, Option<(i32, i32)>) = (Cells.checking(w.reach.limit), .None)
     for z in body.low[2] >> 19..=body.high[2] - 1 >> 19 {
         for x in body.low[0] >> 19..=body.high[0] - 1 >> 19 {
             let mark = w.ground.read([x, y, z]).1

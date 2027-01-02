@@ -69,7 +69,7 @@ impl core.movement.Ladders for Untouched {
 
 test "flying through blocks reads no ground and ends at the world's floor and ceiling" {
     let habitus = the_player()
-    let (reach, cells) = (Reach.of(habitus, 30, fifty_degrees()?), Cells.new(fifty_degrees()?))
+    let (reach, cells) = (Reach.of(habitus, 30, fifty_degrees()?), Cells.checking(fifty_degrees()?))
     let ground = Untouched { chunks: 0 }
     let start = core.movement.ActorState { mode: .FlyThrough, ..placed([1.0; 3]) }
     let state = start

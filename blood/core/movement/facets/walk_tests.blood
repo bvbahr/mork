@@ -388,7 +388,7 @@ test "a climb that gets nowhere leaves the body resting as it was" {
     let stood = walker.now.body
     walker.now.rests = true
     // Nothing was gathered, so the first sweep meets the end of what is read.
-    let (cells, parts) = (Cells.new(world.reach.limit), 1u32)
+    let (cells, parts) = (Cells.checking(world.reach.limit), 1u32)
     let climbed = walker.climb(mut cells, .X, PART, .Facet([1024, -256, 0]), mut parts, false)
     assert climbed.along == 0 && walker.now.rests && walker.now.body == stood
 }

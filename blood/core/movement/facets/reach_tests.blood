@@ -92,7 +92,7 @@ test "the greatest body is let onto the steepest slope or refused by its name" {
 }
 
 test "the ground counts what is asked past what may be read" {
-    let (ground, cells) = (ground_of([-1; 3], [1; 3]) { _p => -1.0 }, Cells.new(fifty_degrees()?))
+    let (ground, cells) = (ground_of([-1; 3], [1; 3]) { _p => -1.0 }, Cells.checking(fifty_degrees()?))
     let body = Aabb { low: [METRE; 3], high: [METRE + VOXEL; 3] }
     assert cells.gather_within(ground, [0; 3], Aabb { low: [0; 3], high: [2 * CELL; 3] })
     cells.confine(Aabb { low: body.low, high: [METRE + 2 * VOXEL; 3] })
