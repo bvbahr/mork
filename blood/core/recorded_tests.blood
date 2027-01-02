@@ -3,22 +3,39 @@ namespace core.recorded
 /// The chunks in each recording under `blood/core/fixtures`: one of each kind that the Rust makes up.
 priv const KEPT: u64 = 4
 
+/// Whether `mise run blood:oracle` asks for the piece. A target reaches the tests of other pieces too.
+priv fn is_asked(piece: str) -> bool needs { std.sys.Env } {
+    (std.sys.Env.var_non_empty("MORK_ORACLE_PIECE") ?? "") == piece
+}
+
+/// What `core/examples/oracle_<piece>.rs` recorded, and of how many things: the `kept` ones beside the code, unless
+/// `mise run blood:oracle` asks for the piece, and then the many that the task has made, as it says in `MORK_ORACLE*`.
+pub fn recording(piece: str, kept: u64) -> (std.bytes.Bytes, u64)
+    needs { std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let (folder, recorded) = ("blood/core/fixtures", kept)
+    if is_asked(piece) {
+        folder = std.sys.Env.var_non_empty("MORK_ORACLE").get()?
+        recorded = std.num.parse_u64(std.sys.Env.var_non_empty("MORK_ORACLE_CHUNKS").get()?)?
+    }
+    (std.sys.Fs.read_regular_bounded("$folder/$piece.chunks", 1 << 30)?, recorded)
+}
+
+/// Tells `mise run blood:oracle`, where it asked for the piece, how many were compared, or else it couldn't tell that
+/// none were.
+pub fn tell_held(piece: str, compared: u64) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, std.NotFound } {
+    if !is_asked(piece) { return }
+    let folder = std.sys.Env.var_non_empty("MORK_ORACLE").get()?
+    std.sys.Fs.write_atomic("$folder/held", std.bytes.of_str("$piece $compared\n").view_of())?
+}
+
 /// Asks `answer` of each chunk that `core/examples/oracle_<piece>.rs` recorded, and holds it to what the Rust answered.
-/// The recording is the few chunks kept beside the code, unless `mise run blood:oracle` asks for the piece: then it is
-/// the many that the task has made, as it says in `MORK_ORACLE*`. A target reaches the tests of other pieces too, which
-/// keep to theirs. The task finds in `held` how many were compared, or else couldn't tell that none were.
 pub fn hold_to(piece: str, answer: (Chunk) -> u64)
     needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
     fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
 {
-    let asked = (std.sys.Env.var_non_empty("MORK_ORACLE_PIECE") ?? "") == piece
-    let folder = "blood/core/fixtures"
-    let recorded = KEPT
-    if asked {
-        folder = std.sys.Env.var_non_empty("MORK_ORACLE").get()?
-        recorded = std.num.parse_u64(std.sys.Env.var_non_empty("MORK_ORACLE_CHUNKS").get()?)?
-    }
-    let bytes = std.sys.Fs.read_regular_bounded("$folder/$piece.chunks", 1 << 30)?
+    let (bytes, recorded) = recording(piece, KEPT)?
     let from = std.bytes.Reader.new(bytes.view_of())
     let read: u64 = 0
     while !from.is_empty() {
@@ -27,7 +44,7 @@ pub fn hold_to(piece: str, answer: (Chunk) -> u64)
         read += 1
     }
     std.test.assert_eq("chunks of $piece", read, recorded)
-    if asked { std.sys.Fs.write_atomic("$folder/held", std.bytes.of_str("$piece $read\n").view_of())? }
+    tell_held(piece, read)?
 }
 
 test "a recording that is cut short or holds what can't be is no chunk" {
