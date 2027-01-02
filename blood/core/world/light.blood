@@ -364,6 +364,9 @@ pub fn LightVolume.light_up(mut l: LightVolume, table: core.world.block.MorkBloc
     l.flood.flood(l.tops, y0, l.ids, table)
 }
 
+/// The centre chunk of the volume.
+pub fn LightVolume.centre(l: LightVolume) -> core.world.coords.ChunkPos { l.centre }
+
 /// The block id at `v`, below `SIDE * SIDE * SIDE` or it traps.
 pub fn LightVolume.id(l: LightVolume, v: u64) -> u16 { l.ids[v] }
 

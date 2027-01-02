@@ -864,3 +864,120 @@ priv fn hold_allocations()
     }
     assert air > 0 && rock > 0 && other > 0
 }
+
+test "sliver owner follows priority, reports unloaded neighbours and skips out-of-world sides" {
+    let open = core.movement.facets.ChunkGround.new([-256i16; 125])
+    let solid = core.movement.facets.ChunkGround.new([256i16; 125])
+    let centre = core.world.coords.ChunkPos.new(0, 0, 0)
+    // Bottom face (y = 0): below lies in chunk (0, -1, 0).
+    let v = core.world.coords.VoxelPos.new(4, 0, 4)
+    let unloaded = AdjacentGround { centre, ground: open, adj: [.None; 6] }
+    std.test.assert_eq("unloaded below", sliver_owner(unloaded, v), .Unloaded(core.world.coords.VoxelPos.new(4, -1, 4)))
+    std.test.assert_eq("unloaded block", sliver_block(sliver_owner(unloaded, v), { _ => .Some(3) }), .None)
+
+    // Below is solid -> owned by below.
+    let below_solid = AdjacentGround { centre, ground: open, adj: [.None, .None, .Some(solid), .None, .None, .None] }
+    std.test.assert_eq("below solid", sliver_owner(below_solid, v), .Owned(core.world.coords.VoxelPos.new(4, -1, 4)))
+
+    // Below open, -x solid -> owned by -x.
+    let vx = core.world.coords.VoxelPos.new(0, 0, 4)
+    let minus_x = AdjacentGround { centre, ground: open, adj: [.Some(solid), .None, .Some(open), .None, .None, .None] }
+    std.test.assert_eq("minus x solid", sliver_owner(minus_x, vx), .Owned(core.world.coords.VoxelPos.new(-1, 0, 4)))
+    std.test.assert_eq("air owner gives none", sliver_block(.Owned(core.world.coords.VoxelPos.new(-1, 0, 4)), { _ => .Some(core.world.block.AIR) }), .None)
+    std.test.assert_eq("non-air owner gives block", sliver_block(.Owned(core.world.coords.VoxelPos.new(-1, 0, 4)), { _ => .Some(3) }), .Some(3))
+
+    // Every in-world neighbour open -> owned by v itself; HeldSide.of reads filled and block.
+    let all_open = AdjacentGround { centre, ground: open, adj: [.Some(open); 6] }
+    std.test.assert_eq("all open", sliver_owner(all_open, vx), .Owned(vx))
+    std.test.assert_eq("held open", HeldSide.of(all_open, vx, { _ => .Some(5) }), .Some(HeldSide { filled: false, block: 5 }))
+    std.test.assert_eq("held unloaded", HeldSide.of(unloaded, core.world.coords.VoxelPos.new(4, -1, 4), { _ => .Some(5) }), .None)
+
+    // World bottom: below is out of world and skipped rather than unloaded.
+    let bottom = core.world.coords.ChunkPos.new(0, core.world.coords.MIN_CHUNK_Y, 0)
+    let rim = AdjacentGround { centre: bottom, ground: open, adj: [.Some(solid), .None, .None, .None, .None, .None] }
+    let at_rim = core.world.coords.VoxelPos.new(0, core.world.coords.MIN_Y, 4)
+    std.test.assert_eq("bottom rim skips -y", sliver_owner(rim, at_rim), .Owned(core.world.coords.VoxelPos.new(-1, core.world.coords.MIN_Y, 4)))
+}
+
+test "generated sliver block matches held owners, generated owners, corners and fallback without allocating" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_sliver_blocks()? }
+}
+
+priv fn hold_sliver_blocks()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let map = map_told_apart()?
+    let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
+    builder.build(map, SEED, [-1, 2], mut list)
+    let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
+    let source = core.world.map.noise.Cells.new()
+    let blocks = core.world.chunk.Blocks.air()
+    let (checked, side_owned, below_owned, air_owned) = (0u64, 0u64, 0u64, 0u64)
+    for cz in HILLS[0][1]..=HILLS[1][1] {
+        for cx in HILLS[0][0]..=HILLS[1][0] {
+            let top = list.foot(map, mut source, SEED, 16 * cx + 8, 16 * cz + 8).ground.div_floor(Q * 16)
+            for cy in top - 2..=top + 1 {
+                let pos = core.world.coords.ChunkPos.new(cx.to_i32(), cy.to_i32(), cz.to_i32())
+                let ground = generate(of, mut source, pos, mut blocks)
+                if ground.open == std.u64.MAX || ground.solid == std.u64.MAX { continue }
+                for index in 0..core.world.coords.VOLUME {
+                    let (lx, ly, lz) = core.world.coords.local_xyz(index)
+                    if !ground.sliver([lx, ly, lz]) { continue }
+                    let v = pos.voxel(index)
+                    let owner = sliver_owner(AdjacentGround { centre: pos, ground, adj: [.None; 6] }, v)
+                    // Skip further below-owned checks once enough are tested, so steep side-owned slivers are reached.
+                    if below_owned >= 30 && owner is .Owned(o) && o.y == v.y - 1 { continue }
+                    // Unheld: generated_sliver_block matches the first filled neighbour's generated block.
+                    let before = std.perf.heap_allocs()
+                    let got = generated_sliver_block(of, mut source, v, { _ => .None })
+                    let allocated = std.perf.heap_allocs() - before
+                    std.test.assert_eq("sliver allocs at $v", allocated, 0)
+                    let expected: Option<u16> = .None
+                    for i in 0u64..6 {
+                        let s = SLIVER_SIDES[i]
+                        let n = core.world.coords.VoxelPos.new(v.x + s[0], v.y + s[1], v.z + s[2])
+                        if !n.chunk().in_world() { continue }
+                        let nb = voxel_at(of, mut source, n).block()
+                        if nb != core.world.block.AIR {
+                            expected = .Some(nb)
+                            if i == 0 { below_owned += 1 } else if i < 5 { side_owned += 1 }
+                            break
+                        }
+                    }
+                    let want = expected ?? natural_block_at(of, mut source, v)
+                    std.test.assert_eq("generated sliver block at $v", got, want)
+                    // If the owner is held with a custom block, that block wins; if held as AIR, natural block wins.
+                    if expected is .Some(_) {
+                        let (hit_held, hit_air) = (
+                            generated_sliver_block(of, mut source, v, { at =>
+                                let nb = voxel_at(of, mut core.world.map.noise.Afresh {}, at).block()
+                                .Some(HeldSide { filled: nb != core.world.block.AIR, block: if nb != core.world.block.AIR { 42 } else { 0 } })
+                            }),
+                            generated_sliver_block(of, mut source, v, { at =>
+                                let nb = voxel_at(of, mut core.world.map.noise.Afresh {}, at).block()
+                                .Some(HeldSide { filled: nb != core.world.block.AIR, block: 0 })
+                            }),
+                        )
+                        std.test.assert_eq("held override at $v", hit_held, 42)
+                        std.test.assert_eq("held air falls back to natural at $v", hit_air, want)
+                        air_owned += 1
+                    }
+                    checked += 1
+                    if below_owned >= 30 && side_owned >= 10 { break }
+                }
+                if below_owned >= 30 && side_owned >= 10 { break }
+            }
+            if below_owned >= 30 && side_owned >= 10 { break }
+        }
+        if below_owned >= 30 && side_owned >= 10 { break }
+    }
+    assert checked >= 40 && below_owned >= 30 && side_owned >= 10 && air_owned > 0
+    // Corner of square [0, 0]: asking a sliver at (0, y, 0) never asks diagonally past the square.
+    builder.build(map, SEED, [0, 0], mut list)
+    let corner_of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
+    let gy = list.foot(map, mut source, SEED, 0, 0).ground.div_floor(Q).to_i32()
+    let corner_v = core.world.coords.VoxelPos.new(0, gy + 1, 0)
+    let corner_b = generated_sliver_block(corner_of, mut source, corner_v, { _ => .None })
+    assert corner_b != core.world.block.AIR
+}

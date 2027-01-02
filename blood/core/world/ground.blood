@@ -577,3 +577,205 @@ pub fn map_column_top<S: core.world.map.noise.Source>(
     find_tops(of, mut source, .Unknown, low, 1, [x - low[0], z - low[1]], 1, mut top, is_top)
     top[0]
 }
+
+/// The six neighbours asked for a natural sliver's owner, in order: below, the four horizontal sides, above.
+pub const SLIVER_SIDES: [[i32; 3]; 6] = [[0, -1, 0], [-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1], [0, 1, 0]]
+
+/// Which voxel owns a natural sliver (`SLIVER_SIDES` order).
+@derive(Copy, Eq, Show)
+pub enum SliverOwner {
+    /// The first in-world neighbour whose natural depth fills its middle, or the sliver voxel itself when every in-world
+    /// neighbour is held and none is filled.
+    Owned(core.world.coords.VoxelPos),
+    /// A neighbour ahead of any filled one lies in an in-world chunk that the ground view does not hold.
+    Unloaded(core.world.coords.VoxelPos),
+}
+
+/// A centre chunk and its six face-adjacent neighbours in `-x, +x, -y, +y, -z, +z` order, as `core.movement.facets.Ground`.
+pub struct AdjacentGround {
+    pub centre: core.world.coords.ChunkPos,
+    pub ground: view core.movement.facets.ChunkGround,
+    pub adj: [Option<view core.movement.facets.ChunkGround>; 6],
+}
+
+impl core.movement.facets.Ground for AdjacentGround {
+    fn chunk(g: Self, at: core.world.coords.ChunkPos) -> Option<view core.movement.facets.ChunkGround> {
+        match (at.x - g.centre.x, at.y - g.centre.y, at.z - g.centre.z) {
+            (0, 0, 0) => .Some(g.ground),
+            (-1, 0, 0) => g.adj[0],
+            (1, 0, 0) => g.adj[1],
+            (0, -1, 0) => g.adj[2],
+            (0, 1, 0) => g.adj[3],
+            (0, 0, -1) => g.adj[4],
+            (0, 0, 1) => g.adj[5],
+            _ => .None,
+        }
+    }
+}
+
+/// Which voxel owns a natural sliver at `v`: the first in-world neighbour in `SLIVER_SIDES` order whose natural depth
+/// fills its middle (`ChunkGround.filled`), or `v` itself when every in-world neighbour is held and open.
+pub fn sliver_owner<G: core.movement.facets.Ground>(ground: G, v: core.world.coords.VoxelPos) -> SliverOwner {
+    for side in SLIVER_SIDES {
+        let n = core.world.coords.VoxelPos.new(
+            v.x.wrapping_add(side[0]),
+            v.y.wrapping_add(side[1]),
+            v.z.wrapping_add(side[2]),
+        )
+        let chunk_pos = n.chunk()
+        if !chunk_pos.in_world() { continue }
+        let .Some(chunk) = ground.chunk(chunk_pos) else { return .Unloaded(n) }
+        let (lx, ly, lz) = core.world.coords.local_xyz(n.index())
+        if chunk.filled([lx, ly, lz]) { return .Owned(n) }
+    }
+    .Owned(v)
+}
+
+/// The block of the sliver's `owner`, or none where the owner is not held or holds air (which a sliver never is: then
+/// `generated_sliver_block` tells what it is of).
+pub fn sliver_block(owner: SliverOwner, block_at: core.world.coords.VoxelPos -> Option<u16>) -> Option<u16> {
+    match owner {
+        .Owned(at) => match block_at(at) {
+            .Some(block) if block != core.world.block.AIR => .Some(block),
+            _ => .None,
+        },
+        .Unloaded(_) => .None,
+    }
+}
+
+/// A voxel beside a sliver whose chunk is held.
+@derive(Copy, Eq, Show)
+pub struct HeldSide {
+    /// Whether the ground fills it, whatever was built or dug there (`ChunkGround.filled`).
+    pub filled: bool,
+    pub block: u16,
+}
+
+/// The voxel at `at` of `ground`, whose block `block_at` tells, or none where its chunk is not held.
+pub fn HeldSide.of<G: core.movement.facets.Ground>(
+    ground: G,
+    at: core.world.coords.VoxelPos,
+    block_at: core.world.coords.VoxelPos -> Option<u16>,
+) -> Option<HeldSide> {
+    let .Some(chunk) = ground.chunk(at.chunk()) else { return .None }
+    let (lx, ly, lz) = core.world.coords.local_xyz(at.index())
+    let filled = chunk.filled([lx, ly, lz])
+    let .Some(block) = block_at(at) else { return .None }
+    .Some(HeldSide { filled, block })
+}
+
+/// The natural block of row `y` (within `window`, at least `window.from + 1`) of `c`, whether or not `c` fills it.
+priv fn Column.natural_block<S: core.world.map.noise.Source>(
+    c: Column,
+    of: SquareView,
+    mut source: S,
+    window: Window,
+    x: i64,
+    y: i64,
+    z: i64,
+) -> u16 {
+    let shift = (y - window.from).to_u64()
+    let open = c.filled >> (shift + 1) & 1 == 0
+    if open && of.list.tread(of.map, x, z) is .Some(road) {
+        if ((y + 1) * Q - road.height).abs() <= TREAD_SPREAD * Q { return of.map.roads[road.kind].surface }
+    }
+    if c.bored >> shift & 1 == 1 { return of.worldgen.rock }
+    let skin = c.skin >> shift
+    if skin & 1 == 1 { return of.list.layers(of.map, mut source, of.seed, x, z).surface }
+    let near_skin = skin
+    for _ in 0..of.worldgen.shape.subsoil_depth { near_skin |= near_skin >> 1 }
+    if near_skin & 1 == 1 { return of.list.layers(of.map, mut source, of.seed, x, z).subsoil }
+    of.worldgen.rock
+}
+
+/// The column `x`, `z` of a 1-cell patch (in its own cell or a cell beside one of its four sides), with `own_filled` as
+/// the filled rows of all four columns beside it: for a sliver's owner at its side, so that past a corner of a square no
+/// column farther off than the square tells is asked.
+priv fn Patch.column_beside_own(p: Patch, x: i64, z: i64, own_filled: u64) -> Column {
+    let filled = p.filled(x, z)
+    let (cx, cz) = (x.div_floor(CELL), z.div_floor(CELL))
+    let (first, lx, lz) = (node(cx, cz), x - cx * CELL, z - cz * CELL)
+    let out = Column { filled, skin: 0, bored: 0 }
+    if p.bent >> first & 1 == 0 {
+        let grounds = p.grounds(first)
+        let lowest = std.i64.MAX
+        for k in 0i64..4 { lowest = std.num.min(lowest, land(grounds, 2 * (lx + (k & 1)), 2 * (lz + (k >> 1)))) }
+        let cut_from = std.num.min(first_over(lowest), open_from(grounds, lx, lz)) - 1
+        out.skin = ~p.window.under(cut_from)
+    } else {
+        let covered = std.u64.MAX
+        for k in 0i64..4 { covered &= p.rows_under(first, 2 * (lx + (k & 1)), 2 * (lz + (k >> 1)), false) }
+        let bare = ~covered
+        out.skin = ~(filled >> 1) | bare | bare >> 1
+        out.bored = p.window.under(p.window.base() + p.cut_to(first))
+    }
+    let open = ~own_filled
+    out.skin |= open & open << 1
+    out
+}
+
+/// What the generated ground is of at `at` of the square `of`, whatever was built or dug there: the block that fills it,
+/// or in a sliver what the ground's skin is of in that column. Whoever asks has to have asked `in_world` of its chunk
+/// and to pass its own square in `of`, or places wrap or roads and places are missed without a word.
+pub fn natural_block_at<S: core.world.map.noise.Source>(
+    of: SquareView,
+    mut source: S,
+    at: core.world.coords.VoxelPos,
+) -> u16 {
+    let (x, z) = (at.x.to_i64(), at.z.to_i64())
+    let low: [i64; 2] = [x.div_floor(CELL) * CELL, z.div_floor(CELL) * CELL]
+    let p = Patch.new(Window.of(at.y, 1, of.worldgen.shape.subsoil_depth))
+    p.ask(of, mut source, low, 1)
+    p.ask_beside(of, mut source, low, 1)
+    p.column(x - low[0], z - low[1]).natural_block(of, mut source, p.window, x, at.y.to_i64(), z)
+}
+
+/// What the sliver at `v` of the square `of` is of where the block of its owner does not say (`sliver_block`), the one
+/// rule for what is drawn and for what is struck. The neighbours are walked in `SLIVER_SIDES` order, each as `held` has
+/// it or else as generated, and the first that the ground fills decides: with its held non-air block, or with the
+/// generated block there (once buildings are ported, an unheld building block comes before the natural ground). Where no
+/// neighbour owns the sliver, what its own column's natural ground is of. Whoever asks has to have asked `in_world` of
+/// `v`'s chunk and to pass `v`'s own square in `of`, or places wrap or roads and places are missed without a word.
+pub fn generated_sliver_block<S: core.world.map.noise.Source>(
+    of: SquareView,
+    mut source: S,
+    v: core.world.coords.VoxelPos,
+    held: core.world.coords.VoxelPos -> Option<HeldSide>,
+) -> u16 {
+    let (own_x, own_z) = (v.x.to_i64(), v.z.to_i64())
+    let low: [i64; 2] = [own_x.div_floor(CELL) * CELL, own_z.div_floor(CELL) * CELL]
+    let (lx, lz) = (own_x - low[0], own_z - low[1])
+    let (p, built) = (Patch.new(Window.of(v.y - 1, 3, of.worldgen.shape.subsoil_depth)), false)
+    for side in SLIVER_SIDES {
+        let at = core.world.coords.VoxelPos.new(
+            v.x.wrapping_add(side[0]),
+            v.y.wrapping_add(side[1]),
+            v.z.wrapping_add(side[2]),
+        )
+        if !at.chunk().in_world() { continue }
+        let held_side = held(at)
+        if held_side is .Some(s) {
+            if !s.filled { continue }
+            if s.block != core.world.block.AIR { return s.block }
+        }
+        if !built {
+            p.ask(of, mut source, low, 1)
+            p.ask_beside(of, mut source, low, 1)
+            built = true
+        }
+        let col = if side[1] == 0 {
+            p.column_beside_own(lx + side[0].to_i64(), lz + side[2].to_i64(), p.filled(lx, lz))
+        } else {
+            p.column(lx, lz)
+        }
+        let shift = (at.y.to_i64() - p.window.from).to_u64()
+        if held_side is .None && col.filled >> shift & 1 == 0 { continue }
+        // Houses (piece 6): when `held_side` is `.None`, return a non-air building block at `at` before natural ground.
+        return col.natural_block(of, mut source, p.window, at.x.to_i64(), at.y.to_i64(), at.z.to_i64())
+    }
+    if !built {
+        p.ask(of, mut source, low, 1)
+        p.ask_beside(of, mut source, low, 1)
+    }
+    p.column(lx, lz).natural_block(of, mut source, p.window, own_x, v.y.to_i64(), own_z)
+}
