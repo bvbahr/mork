@@ -26,6 +26,7 @@ pub const PLAYER: usize = 4;
 pub const STAND: usize = 5;
 /// Nothing drawn: steps recorded where they were made (`super::given`).
 pub const GIVEN: usize = 6;
+pub const STEEP: usize = 7;
 
 const ASKS: usize = 64;
 /// Ticks that one body is followed for.
@@ -123,7 +124,10 @@ impl<const PIECE: usize> Case for Steps<PIECE> {
             _ => bodies::of_the_set(r),
         };
         let wide = 2 * BodyBox::new(habitus.radius, habitus.height).radius;
-        let world = World::drawn(r, kind, matches!(PIECE, STEP | STAND), (wide - 1) / VOXEL + 1);
+        let world = match PIECE {
+            STEEP => World::steep(r),
+            _ => World::drawn(r, kind, matches!(PIECE, STEP | STAND), (wide - 1) / VOXEL + 1),
+        };
         let reach = bodies::reach(&habitus, tick_hz, limit).expect("a kind that walks on facets");
         let cells = RefCell::new(Cells::new(reach.limit()));
         let mut case = Self { world, habitus, tick_hz, limit, reach, asks: Vec::with_capacity(ASKS), cells };
@@ -177,6 +181,7 @@ impl<const PIECE: usize> Case for Steps<PIECE> {
             WALK => &[0, 1, 2, 5, 6, 7, BORDER, UNHELD, 12, 13, 14, 21],
             STEP => &[0, 1, 2, 3, 4, 5, 6, 7, BORDER],
             STAND => &[BORDER, UNHELD, RESTED, NOT_BORNE, STOOD, NOWHERE],
+            STEEP => &[0, 1, 2, BORDER, 12, 13, 14, 17, 21],
             _ => &[0, 13, 14],
         };
         of.iter().map(|&tag| (TAGS[tag], self.count(tag))).collect()
@@ -271,7 +276,7 @@ impl<const PIECE: usize> Steps<PIECE> {
         let way = Way { kind: ACTOR, mode: MorkMovementMode::Walk, input, jumps: false, descends: false, near };
         match PIECE {
             FALL => Way { input: MoveInput::neutral(), ..way },
-            WALK => Way { kind: r.one(&[ACTOR, ACTOR, JUMPING]), jumps: r.to(4) == 0, ..way },
+            WALK | STEEP => Way { kind: r.one(&[ACTOR, ACTOR, JUMPING]), jumps: r.to(4) == 0, ..way },
             ZOMBIE => Way { kind: JUMPING, input: MoveInput { forward: 127, strafe: 0, ..input }, ..way },
             PLAYER => Way { jumps: r.to(8) == 0, ..way },
             _ => match r.to(26) {
@@ -490,7 +495,7 @@ impl Way {
 }
 
 impl Ask {
-    fn made(&self, cells: &mut Cells, reach: &Reach, world: &World) -> Answer {
+    pub(super) fn made(&self, cells: &mut Cells, reach: &Reach, world: &World) -> Answer {
         self.asked(cells, reach, world).1
     }
 

@@ -2,14 +2,14 @@
 //! bodies go.
 
 use mork_core::movement::Ladders;
-use mork_core::movement::facets::{ChunkGround, Mark};
+use mork_core::movement::facets::{ChunkGround, Mark, NODES_A_SIDE};
 use mork_core::world::ChunkPos;
 use mork_core::world::block::Facing;
 use mork_core::world::coords::EDGE;
 use mork_core::world::shape::SolidShape;
 
-use super::Ground;
 use super::scene::{ORIGIN, Scene};
+use super::{CHUNK_CELLS, Ground};
 use crate::drawn::Rng;
 
 const SIDE: i32 = EDGE as i32;
@@ -65,6 +65,43 @@ impl World {
             }
             _ => Scene::drawn(r, kind),
         };
+        let mut world = Self::about_a_corner(r, kind < 2, scene.chunks.into());
+        if r.to(4) != 0 {
+            world.build(r, ladders, fits);
+        }
+        world
+    }
+
+    /// Ground whose height at each corner of its cells is drawn by itself, with blocks strewn over it. Its sides shut
+    /// bodies in, and turn a fall more often than it counts, both of which the patches' ground hardly does.
+    pub fn steep(r: &mut Rng) -> Self {
+        // In the depths' 256th of a voxel.
+        let most = r.one(&[1, 2, 4, 6, 9]) * 128;
+        let heights: [[i32; 2 * CHUNK_CELLS + 1]; 2 * CHUNK_CELLS + 1] =
+            std::array::from_fn(|_| std::array::from_fn(|_| r.within(-most, most)));
+        let chunk = |n: usize| {
+            let [x, z, y] = [n % 2, n / 2 % 2, n / 4].map(|c| c * CHUNK_CELLS);
+            ChunkGround::new(std::array::from_fn(|node| {
+                let side = NODES_A_SIDE;
+                let up = (y + node / side / side) as i32 - CHUNK_CELLS as i32;
+                let depth = heights[x + node % side][z + node / side % side] - up * (SIDE / CHUNK_CELLS as i32) * 256;
+                depth as i16
+            }))
+        };
+        let mut world = Self::about_a_corner(r, false, (0..8).map(|n| Some(chunk(n))).collect());
+        for _ in 0..r.to(12) {
+            let low = [world.about[0] + r.within(-5, 4), r.within(-4, 5), world.about[2] + r.within(-5, 4)];
+            let size = [r.within(1, 3), r.within(1, 4), r.within(1, 3)];
+            for n in 0..size[0] * size[1] * size[2] {
+                let in_it = [n % size[0], n / size[0] % size[1], n / size[0] / size[1]];
+                world.set(std::array::from_fn(|i| low[i] + in_it[i]), Mark::Whole);
+            }
+        }
+        world
+    }
+
+    /// Two chunks each way about a middle somewhere in the world, where bodies go about a place near it.
+    fn about_a_corner(r: &mut Rng, timed: bool, chunks: Vec<Option<ChunkGround>>) -> Self {
         // The world's top and bottom, where a flight through the ground ends, and chunks with the last numbers there are.
         let middle = r.one(&[
             [ORIGIN.x, ORIGIN.y, ORIGIN.z],
@@ -74,10 +111,10 @@ impl World {
             [i32::MAX, 5, i32::MIN + 1],
         ]);
         let mut world = Self {
-            timed: kind < 2,
+            timed,
             low: middle.map(|c| c - 1),
             size: [2; 3],
-            chunks: scene.chunks.into(),
+            chunks,
             ladders: Vec::new(),
             about: [0; 3],
             gaps: Vec::new(),
@@ -89,9 +126,6 @@ impl World {
             if (-10..=4).contains(&world.about[1]) {
                 break;
             }
-        }
-        if r.to(4) != 0 {
-            world.build(r, ladders, fits);
         }
         world
     }

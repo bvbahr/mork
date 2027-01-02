@@ -18,6 +18,25 @@ test "whole steps in every mode end where the Rust's do" {
     }
 }
 
+test "bodies between steep sides end where the Rust's do" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        core.recorded.hold_cases<core.recorded.steps.Steps>("steep", 4)?
+    }
+}
+
+/// Each was the first of thousands of drawn scenes to come out otherwise without one branch of the step, whose loss no
+/// other test here tells: 0 the face that a piece of a fall comes down on higher than it began (`Walker.piece`);
+/// 1 `STILL_NEAR`; 2 the last try of `climb_part`; 3 a roof that comes down over the way up (`fits_over`); 4 the room
+/// under a roof in `clears`; 5 what bore a body only where it still is (`stepped_up`); 6 a turn begun again that goes
+/// backward (`anew`); 7 a ladder caught beside its run (`captured`); 8 a jump at a run's end; 9 and 10 a run's top
+/// under a body's feet, in `look` and as the footing after a step; 11 the speed in a corner that shuts a body in;
+/// 12 `EXHAUSTED_SLACK`. From 13 on they reach the cap.
+test "steps that few scenes ask for end where the Rust's do" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        core.recorded.hold_cases<core.recorded.steps.Steps>("kept", 18)?
+    }
+}
+
 /// Hardly any scene that is drawn asks for as many sweeps, so these are the steps that the Rust's own tests of the cap,
 /// of small bodies and of replays make, as they were taken down where it made them.
 test "the steps that reach the cap or run out of sweeps end where the Rust's do" {

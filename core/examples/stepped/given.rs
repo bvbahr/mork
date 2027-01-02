@@ -62,6 +62,19 @@ impl Steps<GIVEN> {
         }
         from.0.is_empty().then_some(out)
     }
+
+    /// Keeps no more than its step at `step` needs to come out as it did.
+    pub fn cut_to(&mut self, step: usize) -> Option<()> {
+        self.asks.truncate(step + 1);
+        self.asks = vec![self.asks.pop().filter(|_| self.asks.len() == step)?];
+        for n in 0..self.world.chunks.len() {
+            let chunk = self.world.chunks[n].take();
+            if self.asks[0].made(&mut Cells::new(self.reach.limit()), &self.reach, &self.world) != self.asks[0].answer {
+                self.world.chunks[n] = chunk;
+            }
+        }
+        Some(())
+    }
 }
 
 /// What of a recording is still to be read.
