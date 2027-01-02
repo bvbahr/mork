@@ -21,8 +21,9 @@ away. What `capi/` holds of the game itself (who is carried, beams, cracks, walk
 | `physics` | the engine for loose bodies, behind one service | C |
 | `bench` | programs that time a piece over recorded data | files, clock |
 
-Without caps the compiler keeps files, chance and the system's clock out of `core` and `sim`, which the sim's determinism rests on
-(D-276Z5EFVMZJ73CIW). One hole is left: `std.perf` reads time without a cap, so the check refuses it in those two outside tests. What of
+The sim's determinism rests on `core` and `sim` reaching no files, chance or clock (D-276Z5EFVMZJ73CIW). Without caps the compiler refuses
+to let them provide one, which leaves two holes: `std.perf` reads time without a cap, and a function may ask its caller for a service. So the
+check also refuses `std.perf`, `std.sys` and `std.os` in those two outside tests. What of
 `core/src` reaches out today (the network, the content cache, the clock) goes to `net`, `client` and `server`.
 
 Namespaces follow the Rust modules (`core/src/world/map/route.rs` is `core.world.map.route`, `blood/core/world/map/route.blood`), so that
