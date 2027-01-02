@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Blood: type-check the whole port"
+set -euo pipefail
+shopt -s inherit_errexit
+. tools/blood/env.sh
+exec nice -n 19 blood check "$@"

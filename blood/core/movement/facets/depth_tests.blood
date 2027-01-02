@@ -1,0 +1,142 @@
+namespace core.movement.facets.depth
+
+/// The depth at a place by the field's own words: walk from the low corner towards the high one along the axes in the
+/// order of the place's coordinates, the greatest first. It shares no table with what it checks.
+priv fn brute_depth(cell: [i32; 8], p: [i32; 3]) -> i64 {
+    let corner: u64 = 0
+    let depth = cell[0].to_i64() * core.movement.facets.CELL.to_i64()
+    for _ in 0..3 {
+        // The greatest of the coordinates not gone yet, the first of equals.
+        let furthest: Option<u64> = .None
+        for i in 0u64..3 {
+            if corner >> i & 1 != 0 { continue }
+            if furthest is .Some(f) && p[i] <= p[f] { continue }
+            furthest = .Some(i)
+        }
+        let .Some(i) = furthest else { assert false }
+        let next = corner | 1 << i
+        depth += (cell[next] - cell[corner]).to_i64() * p[i].to_i64()
+        corner = next
+    }
+    depth
+}
+
+/// The tetrahedron told by a place's order is the first whose own order the place is in, on borders of several too.
+test "a place is held by the first tetrahedron that has it" {
+    for n in 0i32..125 {
+        let place: [i32; 3] = [n % 5, n / 5 % 5, n / 25]
+        let first: Option<u64> = .None
+        for t in 0..TETRAHEDRA {
+            let along = axes(t)
+            if first == .None && place[along[0]] >= place[along[1]] && place[along[1]] >= place[along[2]] {
+                first = .Some(t)
+            }
+        }
+        assert first == .Some(holding(place))
+    }
+}
+
+/// The linear pieces of a box's part of a cell have their corners where every coordinate is one of the box's six
+/// bounds, so the greatest of the depth over those places is the greatest over the box.
+test "the greatest depth is that of a search over every corner" {
+    let r = core.movement.facets.Rng { state: 7 }
+    let step = core.movement.facets.CELL / 8
+    for case in 0..100_000 {
+        let cell: [i32; 8] = [0; 8]
+        for i in 0u64..8 { cell[i] = r.to(2001) - 1000 }
+        let clip = core.movement.facets.Aabb { low: [0; 3], high: [0; 3] }
+        for i in 0u64..3 {
+            let (a, b) = (r.to(9) * step, r.to(9) * step)
+            clip.low[i] = std.num.min(a, b)
+            clip.high[i] = std.num.max(a, b)
+        }
+        let bounds = [clip.low[0], clip.low[1], clip.low[2], clip.high[0], clip.high[1], clip.high[2]]
+        let brute = std.i64.MIN
+        for x in bounds {
+            if x < clip.low[0] || x > clip.high[0] { continue }
+            for y in bounds {
+                if y < clip.low[1] || y > clip.high[1] { continue }
+                for z in bounds {
+                    if z < clip.low[2] || z > clip.high[2] { continue }
+                    brute = std.num.max(brute, brute_depth(cell, [x, y, z]))
+                }
+            }
+        }
+        let found = std.i64.MIN
+        for t in 0..TETRAHEDRA {
+            if greatest(cell[0], gradient(cell, t), t, clip, .None) is .Some(g) { found = std.num.max(found, g.depth) }
+        }
+        std.test.assert_eq("case $case", found, brute)
+    }
+}
+
+/// A box within a cell, its corners in eighths of the cell's edge.
+priv fn eighths(low: [i32; 3], high: [i32; 3]) -> core.movement.facets.Aabb {
+    let out = core.movement.facets.Aabb { low, high }
+    for i in 0u64..3 {
+        out.low[i] *= core.movement.facets.CELL / 8
+        out.high[i] *= core.movement.facets.CELL / 8
+    }
+    out
+}
+
+test "a cell's shape holds ground where a corner is over zero" {
+    // As the Rust answers: a corner at zero holds none.
+    for (nodes, holds) in [
+        ([0i16, 0, 0, 0, 0, 0, 0, 0], 0u32),
+        ([0, 0, 0, 0, 0, 0, 0, 1], 0b111111),
+        ([-300, 200, -100, 0, 0, 500, -200, 0], 0b000111),
+        ([-5, 0, 0, 0, 7, 0, 0, 0], 0b100100),
+        ([-900, -400, 300, -600, 800, -700, -100, -50], 0b111100),
+    ] {
+        std.test.assert_eq("holds", Shape.of(nodes).holds, holds)
+    }
+}
+
+test "a box meets, shares and is filled in the tetrahedra the Rust says" {
+    let shape = Shape.of([-900, -400, 300, -600, 800, -700, -100, -50])
+    for (low, high, meets, shared, full) in [
+        ([0i32, 0, 0], [8i32, 8, 8], 0b111111u32, 0b111111u32, 0b111100u32),
+        // No volume, on the border of all six.
+        ([4, 4, 4], [4, 4, 4], 0b111111, 0, 0),
+        ([4, 1, 1], [7, 4, 3], 0b001011, 0b000011, 0),
+        ([1, 3, 5], [3, 5, 8], 0b110100, 0b100000, 0b100100),
+        ([3, 3, 1], [3, 6, 4], 0b111111, 0, 0),
+        ([0, 2, 6], [2, 7, 7], 0b110100, 0b110000, 0b100100),
+        ([6, 0, 2], [8, 2, 6], 0b000111, 0b000010, 0),
+    ] {
+        let clip = eighths(low, high)
+        let sharing: u32 = 0
+        for t in 0..TETRAHEDRA {
+            if shares(t, clip) { sharing |= 1 << t.to_u32() }
+        }
+        std.test.assert_eq("meeting", meeting(clip), meets)
+        std.test.assert_eq("sharing", sharing, shared)
+        std.test.assert_eq("filled", filled(shape, clip), full)
+    }
+    // Ground that a box only touches fills nothing of it.
+    let corner = Shape.of([0, 0, 0, 0, 0, 0, 0, 1])
+    assert filled(corner, eighths([0, 0, 0], [8, 8, 0])) == 0
+    assert filled(corner, eighths([0, 0, 0], [8, 8, 1])) == 0b111111
+}
+
+test "the depth grows with a side of the box as the Rust says" {
+    let shape = Shape.of([-900, -400, 300, -600, 800, -700, -100, -50])
+    // For each tetrahedron; -1 where the box does not meet it.
+    for (low, high, axis, up, wanted) in [
+        ([4i32, 1, 1], [7i32, 4, 3], 0u64, true, [500i64, 500, -1, 0, -1, -1]),
+        ([4, 1, 1], [7, 4, 3], 0, false, [0, 0, -1, 900, -1, -1]),
+        ([4, 1, 1], [7, 4, 3], 1, true, [0, 0, -1, 1200, -1, -1]),
+        ([4, 1, 1], [7, 4, 3], 2, true, [350, 350, -1, 550, -1, -1]),
+        ([3, 3, 1], [3, 6, 4], 0, true, [1050, 1150, 650, 550, 50, 50]),
+        ([3, 3, 1], [3, 6, 4], 1, false, [200, 300, 1500, 900, 400, 900]),
+        ([3, 3, 1], [3, 6, 4], 2, true, [0, 0, 1700, 0, 0, 1700]),
+        ([3, 3, 1], [3, 6, 4], 2, false, [0, 0, 0, 0, 0, 0]),
+    ] {
+        for t in 0..TETRAHEDRA {
+            let found = greatest(shape.low_depth, shape.grows[t], t, eighths(low, high), .Some(Side { axis, up }))
+            let growth = if found is .Some(g) { g.growth } else { -1 }
+            std.test.assert_eq("axis $axis, high side $up, tetrahedron $t", growth, wanted[t])
+        }
+    }
+}

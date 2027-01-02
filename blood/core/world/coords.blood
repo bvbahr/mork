@@ -1,0 +1,126 @@
+/// Voxel and chunk coordinates. Chunks are cubes of `EDGE` voxels and the world is `MAX_Y - MIN_Y` voxels tall
+/// (D-SFT73DWJCAWLJOYP, D-BRJGP6EVDI7UABQI).
+///
+/// Inside a chunk, a voxel's index is `x | z << SHIFT | y << 2 * SHIFT`: x varies fastest.
+namespace core.world.coords
+
+/// For coordinates, which are `i32`: Blood shifts by a count of the same type as what it shifts.
+pub const SHIFT: i32 = 4
+/// The same for an index, which is `u64`.
+priv const INDEX_SHIFT: u64 = 4
+pub const EDGE: u64 = 1 << INDEX_SHIFT
+pub const AREA: u64 = EDGE * EDGE
+/// An array's length is written out in Blood, so `4096` stands for this wherever a chunk's voxels are held.
+pub const VOLUME: u64 = AREA * EDGE
+priv const MASK: i32 = 15
+
+/// Voxels to a metre: the one fact every conversion between voxels and metres rests on.
+pub const VOXELS_PER_METRE: u32 = 2
+/// A voxel's edge in metres, skelly's block size (D-IBHNQ4KHH6FS5FEP): the scale the actor rigs are authored at.
+pub const VOXEL_METRES: f32 = 1.0 / VOXELS_PER_METRE.to_f32()
+
+/// A chunk's edge in metres.
+pub const CHUNK_EDGE_METRES: u32 = EDGE.to_u32() / VOXELS_PER_METRE
+
+/// The world spans `MIN_Y..MAX_Y` voxels, chunk-aligned at both ends.
+pub const MIN_Y: i32 = -1024
+pub const MAX_Y: i32 = 1024
+
+/// The world's height in metres (D-IBHNQ4KHH6FS5FEP). No distance content gives may be longer: a view distance, the
+/// sim's reach, an actor's interest or the fog.
+pub const WORLD_HEIGHT_METRES: u32 = (MAX_Y - MIN_Y).to_u32() / VOXELS_PER_METRE
+pub const MIN_CHUNK_Y: i32 = MIN_Y >> SHIFT
+pub const MAX_CHUNK_Y: i32 = MAX_Y >> SHIFT
+/// Horizontally the world is unbounded for any walker; this is the edge of the arithmetic, a thousand million voxels
+/// out.
+pub const MAX_CHUNK_XZ: u32 = 1 << 26
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct ChunkPos { pub x: i32, pub y: i32, pub z: i32 }
+
+/// A chunk column: the chunks that share an `x` and a `z`, whose voxel columns have one summary of their heights
+/// (`sky`).
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct ColumnPos { pub x: i32, pub z: i32 }
+
+@derive(Copy, Eq, Ord, Hash, Show)
+pub struct VoxelPos { pub x: i32, pub y: i32, pub z: i32 }
+
+pub fn ColumnPos.new(x: i32, z: i32) -> ColumnPos { ColumnPos { x, z } }
+
+/// Whether the column is one a chunk of the world is lit from: a chunk is lit from the columns around its own, so the
+/// ring just outside the chunks the world spans counts too.
+pub fn ColumnPos.in_world(c: ColumnPos) -> bool {
+    c.x.unsigned_abs() <= MAX_CHUNK_XZ + 1 && c.z.unsigned_abs() <= MAX_CHUNK_XZ + 1
+}
+
+/// Whether the column holds chunks of the world (excluding the outer lighting ring).
+pub fn ColumnPos.in_chunk_world(c: ColumnPos) -> bool {
+    c.x.unsigned_abs() <= MAX_CHUNK_XZ && c.z.unsigned_abs() <= MAX_CHUNK_XZ
+}
+
+/// The column as a table key: the positions tables are keyed by are chunks'.
+pub fn ColumnPos.key(c: ColumnPos) -> ChunkPos { ChunkPos.new(c.x, 0, c.z) }
+
+/// The world `x` and `z` of the voxel column at `index` among the column's `AREA`.
+pub fn ColumnPos.voxel_column(c: ColumnPos, index: u64) -> (i32, i32) {
+    let (x, _, z) = local_xyz(index)
+    ((c.x << SHIFT) + x.to_i32(), (c.z << SHIFT) + z.to_i32())
+}
+
+pub fn ChunkPos.new(x: i32, y: i32, z: i32) -> ChunkPos { ChunkPos { x, y, z } }
+
+/// The world position of the voxel at local `index`.
+pub fn ChunkPos.voxel(c: ChunkPos, index: u64) -> VoxelPos {
+    let (x, y, z) = local_xyz(index)
+    VoxelPos { x: (c.x << SHIFT) + x.to_i32(), y: (c.y << SHIFT) + y.to_i32(), z: (c.z << SHIFT) + z.to_i32() }
+}
+
+pub fn ChunkPos.column(c: ChunkPos) -> ColumnPos { ColumnPos.new(c.x, c.z) }
+
+/// Whether the chunk lies inside the world: within its vertical range, and within the span horizontally that keeps
+/// every voxel coordinate, and the worldgen arithmetic on it, in `i32`.
+pub fn ChunkPos.in_world(c: ChunkPos) -> bool {
+    c.y >= MIN_CHUNK_Y && c.y < MAX_CHUNK_Y && c.x.unsigned_abs() <= MAX_CHUNK_XZ && c.z.unsigned_abs() <= MAX_CHUNK_XZ
+}
+
+/// How many chunks of the box reaching `horizontal` and `vertical` chunks each way around this one lie inside the
+/// world, counted without being looked at.
+pub fn ChunkPos.chunks_in_world_around(c: ChunkPos, horizontal: i32, vertical: i32) -> u32 {
+    let edge = MAX_CHUNK_XZ.to_i64()
+    let chunks = span(c.x, horizontal, -edge, edge)
+        * span(c.y, vertical, MIN_CHUNK_Y.to_i64(), MAX_CHUNK_Y.to_i64() - 1)
+        * span(c.z, horizontal, -edge, edge)
+    std.num.min(chunks, std.u32.MAX.to_u64()).to_u32()
+}
+
+/// How many of the numbers within `reach` of `at` are in `least..=most`.
+priv fn span(at: i32, reach: i32, least: i64, most: i64) -> u64 {
+    let from = std.num.max(at.to_i64() - reach.to_i64(), least)
+    let to = std.num.min(at.to_i64() + reach.to_i64(), most)
+    std.num.max(to - from + 1, 0).to_u64()
+}
+
+pub fn VoxelPos.new(x: i32, y: i32, z: i32) -> VoxelPos { VoxelPos { x, y, z } }
+
+pub fn VoxelPos.chunk(v: VoxelPos) -> ChunkPos {
+    // An arithmetic shift floors, so negative coordinates land in the right chunk.
+    ChunkPos.new(v.x >> SHIFT, v.y >> SHIFT, v.z >> SHIFT)
+}
+
+/// The index of the voxel's column among its chunk column's `AREA`.
+pub fn VoxelPos.column_index(v: VoxelPos) -> u64 { column_index((v.x & MASK).to_u64(), (v.z & MASK).to_u64()) }
+
+/// The voxel's index inside its chunk.
+pub fn VoxelPos.index(v: VoxelPos) -> u64 {
+    local_index((v.x & MASK).to_u64(), (v.y & MASK).to_u64(), (v.z & MASK).to_u64())
+}
+
+pub fn local_index(x: u64, y: u64, z: u64) -> u64 { x | z << INDEX_SHIFT | y << (2 * INDEX_SHIFT) }
+
+pub fn local_xyz(index: u64) -> (u64, u64, u64) {
+    (index & (EDGE - 1), index >> (2 * INDEX_SHIFT), (index >> INDEX_SHIFT) & (EDGE - 1))
+}
+
+/// The index of voxel column (`x`, `z`) among a chunk's `AREA` columns.
+pub fn column_index(x: u64, z: u64) -> u64 { x | z << INDEX_SHIFT }

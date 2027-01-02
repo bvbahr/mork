@@ -1,0 +1,33 @@
+/// Chunks as the Rust's oracles write them (`core/examples/recorded/mod.rs`, which says how they lie), for the tests
+/// and the benches that hold the port against it. No shipped program reads one.
+namespace core.recorded
+
+pub struct Chunk {
+    pub at: core.world.coords.ChunkPos,
+    pub blocks: core.world.chunk.Blocks,
+    pub ground: core.movement.facets.ChunkGround,
+}
+
+/// The next chunk; `None` where what follows is none, cut short or with a word or a mark that can't be.
+pub fn Chunk.read(mut from: std.bytes.Reader) -> Option<Chunk> {
+    let at = core.world.coords.ChunkPos.new(from.i32_le()?, from.i32_le()?, from.i32_le()?)
+    let blocks = core.world.chunk.Blocks.air()
+    for index in 0..core.world.coords.VOLUME {
+        blocks.voxels[index] = core.world.voxel.Voxel.from_bits(from.u16_le()?)?
+    }
+    let nodes: [i16; 125] = [0; 125]
+    for node in 0..core.movement.facets.NODES { nodes[node] = from.i16_le()? }
+    let ground = core.movement.facets.ChunkGround.new(nodes)
+    for index in 0..core.world.coords.VOLUME {
+        let code = from.u8()?
+        if code == 0 { continue }
+        let mark: core.movement.facets.Mark = match code {
+            1 => .Nothing,
+            2 => .Whole,
+            _ => .Shaped(core.world.shape.SolidShape.of_code(code - 2)?),
+        }
+        let (x, y, z) = core.world.coords.local_xyz(index)
+        ground.set_mark([x, y, z], .Some(mark))
+    }
+    .Some(Chunk { at, blocks, ground })
+}

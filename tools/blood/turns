@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# turns <passes> <rounds> <program>...: runs the programs beside it in turns, each `<program> <passes>`, and prints the
+# nanoseconds of one sample over all rounds: the middle, the 99th of 100, and the lowest and the highest of the rounds'
+# middles. Each program prints a sample a line and last `sum <n>`, which has to be the same for all. The samples stay
+# in `samples/`. It needs nothing but bash, awk and sort, so that the folder runs on a host that has no more.
+set -euo pipefail
+shopt -s inherit_errexit
+cd "$(dirname "$0")"
+export LC_ALL=C
+passes=$1 rounds=$2
+shift 2
+mkdir -p samples
+for program in "$@"; do
+    : >"samples/$program"
+    : >"samples/$program.middles"
+done
+# at <share> <file>: the sample that this share of them are under.
+at() { sort -n "$2" | awk -v share="$1" '{ v[NR] = $1 } END { n = int(NR * share); print v[n < 1 ? 1 : n] }'; }
+for ((round = 1; round <= rounds; round++)); do
+    for ((n = 0; n < $#; n++)); do
+        # Each round begins with another program, so that none always runs after the same one.
+        which=$(((n + round) % $# + 1))
+        program=${!which}
+        "./$program" "$passes" >samples/last
+        sum=$(tail -n 1 samples/last)
+        [ "${first_sum:=$sum}" = "$sum" ] || { echo "$program came to $sum, and the first to $first_sum" >&2; exit 1; }
+        sed '$d' samples/last >samples/round
+        cat samples/round >>"samples/$program"
+        at 0.5 samples/round >>"samples/$program.middles"
+    done
+done
+printf '%-12s %9s %9s   %-20s %s\n' "ns a sample" middle "99 of 100" "the rounds' middles" "the middle to $1's"
+base=$(at 0.5 "samples/$1")
+for program in "$@"; do
+    middle=$(at 0.5 "samples/$program")
+    printf '%-12s %9s %9s   %-20s %s\n' "$program" "$middle" "$(at 0.99 "samples/$program")" \
+        "$(at 0 "samples/$program.middles") to $(at 1 "samples/$program.middles")" \
+        "$(awk -v a="$middle" -v b="$base" 'BEGIN { printf "%.2f", a / b }')"
+done
+echo "$rounds rounds in turns, $(wc -l <samples/round) samples each; $first_sum in all"

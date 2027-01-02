@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+#MISE description="Blood: build the port's programs in release, or the one named: mise run blood:build [entry]"
+set -euo pipefail
+shopt -s inherit_errexit
+. tools/blood/env.sh
+# A package that is a program names its entry in its manifest.
+entries=("$@")
+[ "$#" != 0 ] || mapfile -t entries < <(sed -n 's/^ *entry: "\(.*\)".*/\1/p' blood/*/package.blood)
+mkdir -p "$blood_out/bin"
+for entry in "${entries[@]}"; do
+    nice -n 19 blood build "$entry" --release -o "$blood_out/bin/${entry%.main}"
+    echo "$blood_out/bin/${entry%.main}"
+done

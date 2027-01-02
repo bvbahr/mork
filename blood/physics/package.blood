@@ -1,0 +1,6 @@
+/// The engine for loose bodies behind one service, so that the sim can name what it asks for and not who answers. The
+/// worker who brings the engine adds its C here and nowhere else.
+Package {
+    name: "physics"
+    caps: []
+}

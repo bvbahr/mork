@@ -1,0 +1,60 @@
+namespace core.world.coords
+
+test "negative voxels floor into their chunk" {
+    let v = VoxelPos.new(-1, -16, 16)
+    assert v.chunk() == ChunkPos.new(-1, -1, 1)
+    assert local_xyz(v.index()) == (EDGE - 1, 0, 0)
+    assert v.chunk().voxel(v.index()) == v
+}
+
+test "a chunk's voxels run along x first, then z, then y" {
+    let index: u64 = 0
+    for y in 0..EDGE {
+        for z in 0..EDGE {
+            for x in 0..EDGE {
+                assert local_index(x, y, z) == index && local_xyz(index) == (x, y, z)
+                index += 1
+            }
+        }
+    }
+    assert index == VOLUME && index == 4096
+}
+
+test "a column's voxels lie where the Rust has them" {
+    let column = ColumnPos.new(-3, 5)
+    for (index, x, z) in [(0u64, -48i32, 80i32), (1, -47, 80), (16, -48, 81), (300, -36, 82), (4095, -33, 95)] {
+        assert column.voxel_column(index) == (x, z)
+    }
+}
+
+test "the world is a whole number of chunks tall" {
+    let edge = MAX_CHUNK_XZ.to_i32()
+    assert ChunkPos.new(0, MIN_CHUNK_Y, 0).in_world()
+    assert !ChunkPos.new(0, MIN_CHUNK_Y - 1, 0).in_world()
+    assert ChunkPos.new(0, MAX_CHUNK_Y - 1, 0).in_world()
+    assert !ChunkPos.new(0, MAX_CHUNK_Y, 0).in_world()
+    assert ChunkPos.new(-edge, 0, edge).in_world()
+    assert !ChunkPos.new(edge + 1, 0, 0).in_world()
+    assert !ChunkPos.new(0, 0, std.i32.MIN).in_world()
+    assert MIN_Y % EDGE.to_i32() == 0 && MAX_Y % EDGE.to_i32() == 0
+}
+
+test "the chunks of a box in the world are those a walk of it finds" {
+    let edge = MAX_CHUNK_XZ.to_i32()
+    for (centre, horizontal, vertical) in [
+        (ChunkPos.new(0, 0, 0), 2i32, 1i32),
+        (ChunkPos.new(edge, MIN_CHUNK_Y, -edge), 2, 3),
+        (ChunkPos.new(5, MAX_CHUNK_Y - 1, 1), 0, 2),
+        (ChunkPos.new(0, MAX_CHUNK_Y + 10, 0), 1, 1),
+    ] {
+        let walked: u32 = 0
+        for x in -horizontal..=horizontal {
+            for y in -vertical..=vertical {
+                for z in -horizontal..=horizontal {
+                    if ChunkPos.new(centre.x + x, centre.y + y, centre.z + z).in_world() { walked += 1 }
+                }
+            }
+        }
+        std.test.assert_eq("around $centre", centre.chunks_in_world_around(horizontal, vertical), walked)
+    }
+}

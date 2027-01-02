@@ -1,0 +1,9 @@
+namespace core.world.chunk
+
+/// A chunk's voxels, one word each, in the order of `core.world.coords`. It is 8 KB: keep them in a `Vec`, as a store
+/// does, and lend one where it is read.
+@derive(Eq)
+pub struct Blocks { pub voxels: [core.world.voxel.Voxel; 4096] }
+
+/// A chunk of air.
+pub fn Blocks.air() -> Blocks { Blocks { voxels: [core.world.voxel.Voxel.AIR; 4096] } }

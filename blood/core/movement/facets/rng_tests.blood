@@ -1,0 +1,15 @@
+namespace core.movement.facets
+
+/// The numbers the Rust's tests draw (`core/src/movement/facets/tests.rs`), so that a seed tries the same cases in
+/// both.
+pub struct Rng { pub state: u64 }
+
+pub fn Rng.next(mut r: Rng) -> u64 {
+    r.state ^= r.state << 13
+    r.state ^= r.state >> 7
+    r.state ^= r.state << 17
+    r.state.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 16
+}
+
+/// A number from 0 to under `n`.
+pub fn Rng.to(mut r: Rng, n: i32) -> i32 { (r.next() % n.to_u64()).to_i32() }

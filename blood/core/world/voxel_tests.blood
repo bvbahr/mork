@@ -1,0 +1,91 @@
+namespace core.world.voxel
+
+/// Every mode a word can hold.
+priv fn modes() -> Vec<RampMode> {
+    let modes: Vec<RampMode> = [.Default, .Off]
+    for run in 1u8..=15 { modes.push(.On(run)) }
+    for facing in core.world.block.Facing.ALL { modes.push(.Faced(facing)) }
+    modes
+}
+
+test "every id and mode that fits reads back and default is the bare id" {
+    let taken: Vec<bool> = Vec.filled(65_536, false)
+    let words: u64 = 0
+    for block in 0u16..2048 {
+        for mode in modes() {
+            let voxel = Voxel.new(block, mode).get()?
+            assert voxel.block() == block && voxel.mode() == mode
+            assert Voxel.from_bits(voxel.bits()) == .Some(voxel)
+            assert !taken[voxel.bits().to_u64()]
+            taken[voxel.bits().to_u64()] = true
+            words += 1
+        }
+        assert Voxel.bare(block).get()?.bits() == block
+    }
+    assert words == 2048 * 21
+    for bits in 0..=std.u16.MAX { assert Voxel.from_bits(bits).is_some() == taken[bits.to_u64()] }
+}
+
+test "an id past the word's bits is refused and not cut" {
+    for block in [0x0800u16, 0x0801, std.u16.MAX] { assert Voxel.new(block, .Default) == .None }
+}
+
+test "a run of none or past fifteen is refused" {
+    for run in [0u8, 16, std.u8.MAX] { assert Voxel.new(1, .On(run)) == .None }
+    for run in [1u8, 15] { assert Voxel.new(1, .On(run)).get()?.mode() == .On(run) }
+}
+
+test "a player's work is held square" {
+    // The words as the Rust has them, which a save and the wire carry.
+    assert Voxel.CLEARED.bits() == 0x800 && Voxel.new(core.world.block.AIR, PLAYER_WORK) == .Some(Voxel.CLEARED)
+    assert Voxel.new(5, PLAYER_WORK).get()?.bits() == 0x805
+}
+
+test "a mode names every run a mesh holds and no other" { assert LONGEST_ON == core.world.slope.MAX_RUN }
+
+test "a word is legal where its mode is its shape's and the ground can hold it" {
+    let cube = core.world.block.MorkBlock { opaque: true, solid: true }
+    let thin = core.world.block.MorkBlock { opaque: false, ..cube }
+    let table = core.world.block.MorkBlockTable { kinds: 9 }
+    table.blocks[1] = cube
+    table.blocks[2] = thin
+    table.blocks[3] = core.world.block.MorkBlock { solid: false, ..thin }
+    table.blocks[4].shape = .Ladder(core.world.block.Facing.ALL[0])
+    table.blocks[5] = core.world.block.MorkBlock { shape: .Slant, ..cube }
+    table.blocks[6] = core.world.block.MorkBlock { shape: .Panel, ..thin }
+    table.blocks[7] = core.world.block.MorkBlock { shape: .Post, ..thin }
+    table.blocks[8] = cube
+    table.validate()?
+    for faceted in [false, true] {
+        for mode in modes() {
+            let faced = mode is .Faced(_)
+            for block in 0u16..16 {
+                let legal = if block == 5 || block == 6 {
+                    faceted && faced
+                } else if block == 7 {
+                    faceted && mode == .Off
+                } else {
+                    block < 9 && !faced
+                }
+                let voxel = Voxel.new(block, mode).get()?
+                assert voxel.legal(table, faceted) == legal
+                // What the marks make a shape of is legal, and each legal word of a shape's block is one.
+                let shaped = core.world.shape.SolidShape.of(voxel, table).is_some()
+                assert (shaped && faceted) == (legal && block >= 5 && block <= 7)
+            }
+        }
+    }
+}
+
+test "a chunk is legal where each of its words is" {
+    let table = core.world.block.MorkBlockTable { kinds: 2 }
+    table.blocks[1] = core.world.block.MorkBlock { opaque: true, solid: true }
+    let (stone, unknown) = (Voxel.bare(1).get()?, Voxel.bare(2).get()?)
+    let voxels = [Voxel.AIR, Voxel.AIR, stone, stone, Voxel.CLEARED]
+    assert all_legal(voxels, table, true)
+    for at in 0..voxels.len {
+        let wrong = voxels
+        wrong[at] = unknown
+        assert !all_legal(wrong, table, true)
+    }
+}

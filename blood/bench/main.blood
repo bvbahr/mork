@@ -1,0 +1,59 @@
+namespace bench
+
+/// Times one piece of the port over recorded chunks, as `core/examples/oracle_<piece>.rs` times the Rust's: the
+/// nanoseconds of each chunk in each pass, a line each, and last a sum of what came out, which has to be the Rust's.
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } { bench(std.os.args()) }
+
+/// The program, called with `args`.
+fn bench(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len != 3 {
+        std.sys.Stdio.eprintln("usage: bench <piece> <recording> <passes>")
+        return 2
+    }
+    let done: Option<()> = try run(args[0], args[1], args[2])
+    if done is .None {
+        std.sys.Stdio.eprintln("bench: no piece ${args[0]}, or ${args[1]} is no recording, or ${args[2]} no number")
+        return 1
+    }
+    0
+}
+
+priv fn run(piece: str, recording: str, passes: str)
+    needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let bytes = std.sys.Fs.read_regular_bounded(recording, 1 << 30)?
+    let chunks: Vec<core.recorded.Chunk> = []
+    let from = std.bytes.Reader.new(bytes.view_of())
+    while !from.is_empty() {
+        chunks.push(core.recorded.Chunk.read(mut from).get()?)
+        // What the Rust answered, which the sum stands for here.
+        from.u64_le().get()?
+    }
+    let count = std.num.parse_u64(passes)?
+    let samples = Vec.with_capacity<u64>(count * chunks.len())
+    let sum = match piece {
+        "hash" => hash(chunks, count, mut samples),
+        _ => fail std.NotFound {},
+    }
+    let out = std.bytes.Bytes.with_capacity(16 * samples.len())
+    for sample in samples {
+        out.push_u64(sample)
+        out.push_byte('\n')
+    }
+    out.push_str("sum $sum\n")
+    std.sys.Stdio.write_out(out)?
+}
+
+priv fn hash(chunks: [core.recorded.Chunk], passes: u64, mut samples: Vec<u64>) -> u64 {
+    let sum: u64 = 0
+    for _ in 0..passes {
+        for chunk in chunks {
+            let start = std.perf.now_ns()
+            let hash = core.world.codec.chunk_hash(chunk.blocks.voxels)
+            samples.push(std.perf.now_ns() - start)
+            sum = sum.wrapping_add(hash)
+        }
+    }
+    sum
+}

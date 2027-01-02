@@ -1,0 +1,4 @@
+/// Stands here so that the package builds; the first module of `physics` brings its own tests and takes this file away.
+namespace physics
+
+test "the package builds and its tests run" { assert "physics".len == 7 }

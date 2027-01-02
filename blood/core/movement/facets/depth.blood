@@ -1,0 +1,206 @@
+/// The ground's depth within a cell. A cell's six tetrahedra each run from its low corner to its high one along the
+/// three axes in an order of their own, and hold the places whose coordinates fall in that order. So the greatest depth
+/// of a box within one lies at coordinates that are bounds of the box, and is found without searching or rounding.
+namespace core.movement.facets.depth
+
+/// The axis along which each tetrahedron's first edge runs from the cell's low corner, and its second.
+priv const FIRST: [u64; 6] = [0, 0, 2, 1, 1, 2]
+priv const NEXT: [u64; 6] = [1, 2, 0, 0, 2, 1]
+
+pub const TETRAHEDRA: u64 = 6
+
+/// A tetrahedron's axes, from the one its places lie furthest along to the one they lie least along.
+pub fn axes(t: u64) -> [u64; 3] { [FIRST[t], NEXT[t], 3 - FIRST[t] - NEXT[t]] }
+
+/// The depths at the four corners of tetrahedron `t`, of a cell's eight: bit 0 of a corner's number is x, bit 1 y, bit
+/// 2 z.
+pub fn corners(cell: [i32; 8], t: u64) -> [i32; 4] {
+    let first: u64 = 1 << FIRST[t]
+    [cell[0], cell[first], cell[first | 1 << NEXT[t]], cell[7]]
+}
+
+/// How the depth grows along x, y and z in tetrahedron `t`, in depth a cell's edge.
+pub fn gradient(cell: [i32; 8], t: u64) -> [i32; 3] {
+    let n = corners(cell, t)
+    let along = axes(t)
+    let out: [i32; 3] = [0; 3]
+    for i in 0u64..3 { out[along[i]] = n[i + 1] - n[i] }
+    out
+}
+
+/// The tetrahedron that holds a place, the first of them where a place is on the border of several.
+fn holding(place: [i32; 3]) -> u64 {
+    let (x, y, z) = (place[0], place[1], place[2])
+    if x >= y {
+        if y >= z {
+            0
+        } else if x >= z {
+            1
+        } else {
+            2
+        }
+    } else if x >= z {
+        3
+    } else if y >= z {
+        4
+    } else {
+        5
+    }
+}
+
+/// The depth, times `CELL`, at `place`, where it is `low_depth` at the cell's low corner and grows by `grows`.
+priv fn grown(low_depth: i32, grows: [i32; 3], place: [i32; 3]) -> i64 {
+    let sum = low_depth.to_i64() * core.movement.facets.CELL.to_i64()
+    for i in 0u64..3 { sum += grows[i].to_i64() * place[i].to_i64() }
+    sum
+}
+
+/// The depth, times `CELL`, at a place of the cell.
+pub fn at(cell: [i32; 8], place: [i32; 3]) -> i64 { grown(cell[0], gradient(cell, holding(place)), place) }
+
+/// The depth, times `CELL`, at `place` within a cell of `shape`.
+pub fn of(shape: Shape, place: [i32; 3]) -> i64 { grown(shape.low_depth, shape.grows[holding(place)], place) }
+
+/// The tetrahedra that `clip` has a place in, a bit each.
+pub fn meeting(clip: core.movement.facets.Aabb) -> u32 {
+    let meets: u32 = 0
+    for t in 0..TETRAHEDRA {
+        let along = axes(t)
+        let (a, b, c) = (along[0], along[1], along[2])
+        if clip.high[a] >= clip.low[b] && clip.high[a] >= clip.low[c] && clip.high[b] >= clip.low[c] {
+            meets |= 1 << t.to_u32()
+        }
+    }
+    meets
+}
+
+/// Whether tetrahedron `t` shares a volume with `clip`, and does not only touch it: its sides are not empty, and in
+/// each pair of axes the one further on in the order can be over the other, which together leaves room for all three.
+pub fn shares(t: u64, clip: core.movement.facets.Aabb) -> bool {
+    let along = axes(t)
+    for i in 0u64..3 {
+        for j in i..3 {
+            // With itself, whether its side is not empty.
+            if clip.high[along[i]] <= clip.low[along[j]] { return false }
+        }
+    }
+    true
+}
+
+/// A mixed cell's ground as every question of it needs it. A step asks the same cells many times, so it is made once,
+/// where they are gathered.
+pub struct Shape {
+    /// The depth at the cell's low corner.
+    pub low_depth: i32,
+    /// The tetrahedra with ground in them, a bit each.
+    pub holds: u32,
+    /// How the depth grows in each (`gradient`).
+    pub grows: [[i32; 3]; 6],
+}
+
+pub fn Shape.of(nodes: [i16; 8]) -> Shape {
+    let cell = widened(nodes)
+    let out = Shape { low_depth: cell[0], holds: 0, grows: [[0; 3]; 6] }
+    for t in 0..TETRAHEDRA {
+        for depth in corners(cell, t) {
+            if depth > 0 { out.holds |= 1 << t.to_u32() }
+        }
+        out.grows[t] = gradient(cell, t)
+    }
+    out
+}
+
+/// A cell's depths as they are kept, in the type that they are reckoned in.
+pub fn widened(nodes: [i16; 8]) -> [i32; 8] {
+    let cell: [i32; 8] = [0; 8]
+    for i in 0u64..8 { cell[i] = nodes[i].to_i32() }
+    cell
+}
+
+/// The tetrahedra in which the ground shares volume with `clip`, a bit each. In no other does it share any with a part
+/// of `clip`.
+pub fn filled(shape: Shape, clip: core.movement.facets.Aabb) -> u32 {
+    let asks = meeting(clip) & shape.holds
+    let filled: u32 = 0
+    for t in 0..TETRAHEDRA {
+        if asks >> t.to_u32() & 1 == 0 { continue }
+        if greatest(shape.low_depth, shape.grows[t], t, clip, .None) is .Some(g) && g.depth > 0 {
+            filled |= 1 << t.to_u32()
+        }
+    }
+    filled
+}
+
+/// Neighbours in the tetrahedron's order that have to take one value, since each alone would take one out of order.
+@derive(Copy)
+priv struct Group { weight: i64, low: i32, high: i32 }
+
+priv fn Group.best(g: Group) -> i32 { if g.weight > 0 { g.high } else { g.low } }
+
+/// With the next in order, whose bounds are no higher.
+priv fn Group.pooled(g: Group, next: Group) -> Group {
+    Group { weight: g.weight + next.weight, low: g.low, high: next.high }
+}
+
+/// A side of a box: its axis, and whether its high side.
+@derive(Copy, Eq, Show)
+pub struct Side { pub axis: u64, pub up: bool }
+
+@derive(Copy, Eq, Show)
+pub struct Greatest {
+    /// The depth, times `CELL`.
+    pub depth: i64,
+    /// How fast it grows as the moving side of the box moves out. Where two bounds coincide it may count the other's
+    /// too: it only proposes a place to look.
+    pub growth: i64,
+}
+
+/// `to` with what `group` adds to it. `edge` is where the moving side of the box lies, and whether it is a high one.
+priv fn Greatest.with(to: Greatest, group: Group, edge: Option<(i32, bool)>) -> Greatest {
+    let best = group.best()
+    let out = Greatest { depth: to.depth + group.weight * best.to_i64(), growth: to.growth }
+    if edge is .Some((at, up)) && best == at && (group.weight > 0) == up { out.growth += group.weight.abs() }
+    out
+}
+
+/// The greatest depth on the part of `clip` (within one cell, from the cell's low corner) that tetrahedron `t` holds,
+/// or none where they do not meet. `low_depth` is the depth at the cell's low corner and `grows` the tetrahedron's
+/// gradient. `moving` names a side of the box, whose effect on the depth is asked too.
+pub fn greatest(
+    low_depth: i32,
+    grows: [i32; 3],
+    t: u64,
+    clip: core.movement.facets.Aabb,
+    moving: Option<Side>,
+) -> Option<Greatest> {
+    let along = axes(t)
+    let (a, b, c) = (along[0], along[1], along[2])
+    // Each coordinate's bounds, tightened by the order: none is over the one before it, nor under the one after.
+    let high_a = clip.high[a]
+    let high_b = std.num.min(clip.high[b], high_a)
+    let high_c = std.num.min(clip.high[c], high_b)
+    let low_c = clip.low[c]
+    let low_b = std.num.max(clip.low[b], low_c)
+    let low_a = std.num.max(clip.low[a], low_b)
+    if low_a > high_a || low_b > high_b || low_c > high_c { return .None }
+    let first = Group { weight: grows[a].to_i64(), low: low_a, high: high_a }
+    let second = Group { weight: grows[b].to_i64(), low: low_b, high: high_b }
+    let third = Group { weight: grows[c].to_i64(), low: low_c, high: high_c }
+
+    let edge: Option<(i32, bool)> = match moving {
+        .Some(side) => .Some((if side.up { clip.high[side.axis] } else { clip.low[side.axis] }, side.up)),
+        .None => .None,
+    }
+    let none = Greatest { depth: low_depth.to_i64() * core.movement.facets.CELL.to_i64(), growth: 0 }
+    if first.best() >= second.best() {
+        if second.best() >= third.best() {
+            return .Some(none.with(first, edge).with(second, edge).with(third, edge))
+        }
+        let rest = second.pooled(third)
+        if first.best() >= rest.best() { return .Some(none.with(first, edge).with(rest, edge)) }
+        return .Some(none.with(first.pooled(rest), edge))
+    }
+    let start = first.pooled(second)
+    if start.best() >= third.best() { return .Some(none.with(start, edge).with(third, edge)) }
+    .Some(none.with(start.pooled(third), edge))
+}

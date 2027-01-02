@@ -1,0 +1,53 @@
+namespace core.world.shape
+
+test "every shape has a code of its own and reads back" {
+    for code in 1u8..=9 { assert SolidShape.of_code(code).get()?.code() == code }
+    for code in [0u8, 10, 15, std.u8.MAX] { assert SolidShape.of_code(code) == .None }
+    // Each way of a shape reads back as itself, so no two codes share a shape.
+    for facing in core.world.block.Facing.ALL {
+        assert SolidShape.of_code(SolidShape.Slant(facing).code()) == .Some(.Slant(facing))
+        assert SolidShape.of_code(SolidShape.Panel(facing).code()) == .Some(.Panel(facing))
+    }
+    assert SolidShape.of_code(SolidShape.Post.code()) == .Some(.Post)
+}
+
+test "a voxel covers of its sides what the Rust says" {
+    // A letter for each side: open, half or whole; a half is always the slant's own.
+    for (code, opaque, wanted) in [
+        (0u8, false, "oooooo"),
+        (0, true, "wwwwww"),
+        (1, true, "hhwoow"),
+        (2, true, "owwohh"),
+        (3, true, "hhwowo"),
+        (4, true, "wowohh"),
+        (5, false, "oooooo"),
+        (8, false, "oooooo"),
+        (9, false, "oooooo"),
+        // The shape says it, whatever its block.
+        (1, false, "hhwoow"),
+        (9, true, "oooooo"),
+    ] {
+        let shape = SolidShape.of_code(code)
+        let got = ""
+        for face in 0u64..6 {
+            let cover = Cover.of(opaque, shape, face)
+            got.push(match cover { .Open => "o", .Half(_) => "h", .Whole => "w" })
+            if cover is .Half(way) { assert shape == .Some(.Slant(way)) }
+            assert cover.is_whole() == (cover == .Whole)
+        }
+        std.test.assert_eq("shape $code", got, wanted)
+    }
+}
+
+test "a post and a panel are as thin as the Rust says" {
+    for code in 1u8..=4 { assert SolidShape.of_code(code).get()?.thin() == .None }
+    for (code, low, high) in [
+        (5u8, [0i32, 0, 14], [16i32, 16, 16]),
+        (6, [14, 0, 0], [16, 16, 16]),
+        (7, [0, 0, 0], [16, 16, 2]),
+        (8, [0, 0, 0], [2, 16, 16]),
+        (9, [5, 0, 5], [11, 16, 11]),
+    ] {
+        assert SolidShape.of_code(code).get()?.thin() == .Some((low, high))
+    }
+}

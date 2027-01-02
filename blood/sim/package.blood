@@ -1,0 +1,7 @@
+/// The server's sim: its herds, senses, bashing and what stays loaded. It reaches nothing outside itself, as `core`.
+Package {
+    name: "sim"
+    caps: []
+    test_caps: [.Fs]
+    deps: [Dep { name: "core", caps: [] }]
+}

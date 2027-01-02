@@ -1,0 +1,12 @@
+namespace core.world.codec
+
+/// FNV-1a over the voxels' words as little-endian `u16`s.
+pub fn chunk_hash(voxels: [core.world.voxel.Voxel]) -> u64 {
+    let hash = core.world.hash.OFFSET_BASIS
+    for voxel in voxels {
+        let word = voxel.bits()
+        hash = core.world.hash.fnv1a_step(hash, word.to_u8())
+        hash = core.world.hash.fnv1a_step(hash, (word >> 8).to_u8())
+    }
+    hash
+}

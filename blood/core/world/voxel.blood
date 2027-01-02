@@ -1,0 +1,140 @@
+/// A voxel as the world keeps it: its block and the player's ramp mode on it, in one 16-bit word. One word and not two
+/// arrays, so that no copy of a voxel can keep the block and forget the mode; a mode of `Default` is the bare block id,
+/// so ground nobody marked keeps its bytes and its hash.
+///
+/// | Bits | Hold |
+/// |---|---|
+/// | 0 to 10 | the block id |
+/// | 11 to 15 | the mode: 0 default, 1 off, `n + 1` on with a run of `n`, 17 to 20 off with a facing; then no mode |
+///
+/// A word is made only by the checked constructors, and nothing masks an id or a mode into range. A word says nothing
+/// of the palette: an id from outside is judged by it before it is packed, and a word by `Voxel.legal`.
+namespace core.world.voxel
+
+priv const ID_BITS: u16 = 11
+/// How many ids a word has room for.
+priv const IDS: u16 = 1 << ID_BITS
+priv const OFF_CODE: u16 = 1
+/// The longest run a mode names.
+priv const LONGEST_ON: u8 = 15
+priv const LAST_ON: u16 = OFF_CODE + LONGEST_ON.to_u16()
+priv const FIRST_FACED: u16 = LAST_ON + 1
+priv const LAST_CODE: u16 = LAST_ON + core.world.block.Facing.COUNT.to_u16()
+
+/// The mode a player's digging and placing leave: what a player made stays as it was made, whatever the content runs
+/// over that block. One constant for the server's build, the client's prediction and the desk's block edit, which would
+/// disagree about a voxel if each had its own.
+pub const PLAYER_WORK: RampMode = .Off
+
+/// A voxel's ramp mode, the player's say in its slopes.
+@derive(Copy, Eq, Show)
+pub enum RampMode {
+    /// Never set: the content's run for the block decides.
+    Default,
+    /// Held square, whatever the block says.
+    Off,
+    /// Eases over a run of this many cells, whatever the block says. One longer than the loaded content's cap is kept,
+    /// and drawn at the cap.
+    On(u8),
+    /// Held square as `Off`, of a block whose shape lies one of four ways (`core.world.shape`): uphill for a slant, and
+    /// the side it stands against for a panel.
+    Faced(core.world.block.Facing),
+}
+
+/// Whether the voxel is held square whatever the block says, so that on faceted ground it is a mark.
+pub fn RampMode.is_off(m: RampMode) -> bool { m is .Off | .Faced(_) }
+
+/// The mode a word's mode bits name (`Voxel.code_of`); `None` where they name none.
+pub fn RampMode.of_code(bits: u8) -> Option<RampMode> {
+    let code = bits.to_u16()
+    if code == 0 {
+        .Some(.Default)
+    } else if code == OFF_CODE {
+        .Some(.Off)
+    } else if code <= LAST_ON {
+        .Some(.On((code - OFF_CODE).to_u8()))
+    } else {
+        match core.world.block.Facing.of_turns((code - FIRST_FACED).to_u8()) {
+            .Some(facing) => .Some(.Faced(facing)),
+            .None => .None,
+        }
+    }
+}
+
+/// A block and the ramp mode on it.
+@derive(Copy, Eq, Show)
+pub struct Voxel { priv word: u16 }
+
+/// Bare air.
+pub const Voxel.AIR: Voxel = Voxel { word: core.world.block.AIR }
+
+/// Air held square: on faceted ground a hole, where a bare word's air is only what the ground left open.
+pub const Voxel.CLEARED: Voxel = Voxel { word: OFF_CODE << ID_BITS | core.world.block.AIR }
+
+/// The word of `block` in `mode`; `None` for an id the word has no room for, or a run that is none or longer than a
+/// mode names.
+pub fn Voxel.new(block: u16, mode: RampMode) -> Option<Voxel> {
+    let code: u16 = match mode {
+        .Default => 0,
+        .Off => OFF_CODE,
+        .On(run) => {
+            if run == 0 || run > LONGEST_ON { return .None }
+            OFF_CODE + run.to_u16()
+        }
+        .Faced(facing) => FIRST_FACED + facing.turns().to_u16(),
+    }
+    if block < IDS { .Some(Voxel { word: code << ID_BITS | block }) } else { .None }
+}
+
+/// The word of `block` held square as a cube or a post is, or `None` past the word's ids.
+pub fn Voxel.square(block: u16) -> Option<Voxel> { Voxel.new(block, .Off) }
+
+/// The word of a block nobody marked.
+pub fn Voxel.bare(block: u16) -> Option<Voxel> { Voxel.new(block, .Default) }
+
+/// A stored or received word; `None` where its mode bits name no mode.
+pub fn Voxel.from_bits(bits: u16) -> Option<Voxel> {
+    if bits >> ID_BITS <= LAST_CODE { .Some(Voxel { word: bits }) } else { .None }
+}
+
+pub fn Voxel.bits(v: Voxel) -> u16 { v.word }
+
+pub fn Voxel.block(v: Voxel) -> u16 { Voxel.block_of(v.word) }
+
+/// The block of a stored word, its mode neither read nor judged, so it makes no `Voxel`.
+pub fn Voxel.block_of(bits: u16) -> u16 { bits % IDS }
+
+/// The mode of a stored word as its bits have it, for `RampMode.of_code`; neither read nor judged.
+pub fn Voxel.code_of(bits: u16) -> u8 { (bits >> ID_BITS).to_u8() }
+
+pub fn Voxel.mode(v: Voxel) -> RampMode {
+    // `from_bits` and `new` let no code past `LAST_CODE` in.
+    let .Some(mode) = RampMode.of_code(Voxel.code_of(v.word)) else { assert false }
+    mode
+}
+
+/// Whether the voxel may be in a world of `table`'s palette: the one question every way into a world asks. Its block is
+/// known; a slant or a panel lies one of the four ways, a post stands as `Off`, and no other block has a facing. The
+/// three shapes are for faceted ground alone.
+pub fn Voxel.legal(v: Voxel, table: core.world.block.MorkBlockTable, faceted: bool) -> bool {
+    if !table.knows(v.block()) { return false }
+    match (table.shape(v.block()), v.mode()) {
+        (.Slant | .Panel, .Faced(_)) => faceted,
+        (.Post, .Off) => faceted,
+        (.Slant | .Panel | .Post, _) => false,
+        (_, .Faced(_)) => false,
+        _ => true,
+    }
+}
+
+/// Whether every one of `voxels` is legal in the world (`Voxel.legal`). A chunk is mostly runs of one word, which is
+/// asked about once a run.
+pub fn all_legal(voxels: [Voxel], table: core.world.block.MorkBlockTable, faceted: bool) -> bool {
+    let last: Option<Voxel> = .None
+    for voxel in voxels {
+        if last == .Some(voxel) { continue }
+        if !voxel.legal(table, faceted) { return false }
+        last = .Some(voxel)
+    }
+    true
+}
