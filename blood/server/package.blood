@@ -2,7 +2,8 @@
 /// output and how it ended.
 Package {
     name: "server"
-    caps: [.Fs, .Clock, .Net, .Stdio, .Env, .Scheduler]
+    entry: "server.main"
+    caps: [.Fs, .Clock, .Net, .Stdio, .Env, .Scheduler, .Process]
     deps: [
         Dep { name: "core", caps: [] }
         Dep { name: "sim", caps: [] }

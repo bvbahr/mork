@@ -1,0 +1,31 @@
+namespace server.ring
+
+priv fn took(ring: std.sync.Channel<u32>) -> Option<u32> { ring.try_recv().ok() }
+
+test "a ring keeps the order, and a full one hands the value back at once" {
+    let ring = new<u32>(4)
+    defer ring.release()
+    let into = ring.sink()
+    defer into.release()
+    for i in 0u32..4 { assert into.try_send(i) is .Ok(_) }
+    assert into.try_send(9) is .Err(.Full { item: 9 })
+    assert took(ring) == .Some(0)
+    assert took(ring) == .Some(1)
+    assert into.try_send(4) is .Ok(_)
+    assert into.try_send(5) is .Ok(_)
+    assert into.try_send(9) is .Err(.Full { item: 9 })
+    for i in 2u32..6 { assert took(ring) == .Some(i) }
+    assert took(ring) is .None
+}
+
+test "a closed ring takes nothing more and still gives what it holds" {
+    let ring = new<u32>(4)
+    defer ring.release()
+    let into = ring.sink()
+    defer into.release()
+    assert into.try_send(1) is .Ok(_)
+    ring.close()
+    assert into.try_send(2) is .Err(.Closed { item: 2 })
+    assert took(ring) == .Some(1)
+    assert ring.try_recv() is .Err(.Closed)
+}

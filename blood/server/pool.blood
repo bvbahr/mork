@@ -1,0 +1,99 @@
+/// The threads that work beside the tick (D-NQZOY45L24TQMRQ7).
+namespace server.pool
+
+/// What a pool's threads do, and on what: it goes out to them and comes back as one value with its buffers in it, so
+/// that whoever holds it owns it and steady work allocates nothing. The type says what is done, as Blood lets no
+/// function be handed to another thread.
+pub trait Job { fn work(mut job: Self) }
+
+pub linear struct Pool<T> {
+    priv into: std.sync.Sink<T>,
+    /// Shared and not lent by `Receiver`s, the first of which would put a lock between the tick and the threads.
+    priv jobs: std.sync.Shared<std.sync.Channel<T>>,
+    priv done: std.sync.Channel<T>,
+    priv threads: Vec<std.sys.Thread<()>>,
+    priv slots: u64,
+    /// The jobs handed out and not taken back, done or not.
+    priv out: u64,
+}
+
+/// `workers` threads, which have at most `slots` jobs out at once (`server.ring.new` says what that may be).
+pub fn start<T: Job + std.Portable + std.Storable>(workers: u64, slots: u64) -> Pool<T>
+    needs { std.sys.Threads }
+    fails { std.sys.IoError }
+    requires workers > 0
+{
+    let jobs = server.ring.new<T>(slots)
+    let pool = Pool<T> {
+        into: jobs.sink(),
+        jobs: std.sync.Shared.new(move jobs),
+        done: server.ring.new<T>(slots),
+        threads: Vec.new_linear<std.sys.Thread<()>>(),
+        slots,
+        out: 0,
+    }
+    for _ in 0..workers {
+        let ends = Ends<T> { jobs: pool.jobs.share(), done: pool.done.sink() }
+        let started = std.sys.Thread.spawn(move ends, name: .Some("pool")) { move ends => ends.run() }
+        match move started {
+            .Ok(thread) => pool.threads.push_linear(move thread),
+            .Err(refused) => {
+                let std.sys.Thread.SpawnError { arg, error } = move refused
+                arg.release()
+                let _ = pool.stop()
+                fail error
+            }
+        }
+    }
+    pool
+}
+
+/// Hands a job to the threads, or back where as many are out as there are slots.
+pub fn Pool.hand<T: Job + std.Portable + std.Storable>(mut pool: Pool<T>, move job: T) -> Option<T> {
+    if pool.out == pool.slots { return .Some(job) }
+    match move pool.into.try_send(move job) {
+        .Ok(_) => {
+            pool.out += 1
+            .None
+        }
+        .Err(.Full { item }) | .Err(.Closed { item }) => .Some(item),
+    }
+}
+
+/// A job that is done, where there is one.
+pub fn Pool.take<T: Job + std.Portable + std.Storable>(mut pool: Pool<T>) -> Option<T> {
+    let job = pool.done.try_recv().ok()
+    if job is .Some(_) { pool.out -= 1 }
+    job
+}
+
+/// Ends the threads once they have done all they were handed, and gives back what was still out.
+pub fn Pool.stop<T: Job + std.Portable + std.Storable>(move pool: Pool<T>) -> Vec<T> {
+    let Pool { into, jobs, done, threads, .. } = move pool
+    // The only sink, so the ring is closed, and the threads' `recv` ends once it is empty.
+    into.release()
+    threads.drain_with { move thread => thread.join() }
+    jobs.release_with { move jobs => jobs.release() }
+    done.into_vec()
+}
+
+/// A thread's ends of the two rings.
+priv linear struct Ends<T> {
+    jobs: std.sync.Shared<std.sync.Channel<T>>,
+    done: std.sync.Sink<T>,
+}
+
+priv fn Ends.run<T: Job + std.Portable + std.Storable>(move ends: Ends<T>) {
+    while (ends.jobs.with { jobs => (try jobs.recv()).ok() }) is .Some(job) {
+        Job.work<T>(mut job)
+        // There is a slot for every job that can be out.
+        assert ends.done.try_send(move job) is .Ok(_)
+    }
+    ends.release()
+}
+
+priv fn Ends.release<T: std.Portable>(move ends: Ends<T>) {
+    let Ends { jobs, done } = move ends
+    jobs.release_with { move jobs => jobs.release() }
+    done.release()
+}
