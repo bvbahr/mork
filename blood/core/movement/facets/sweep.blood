@@ -1,0 +1,284 @@
+/// Whether a box overlaps the ground, and how far it gets along an axis. A sweep asks of the space the box newly enters
+/// what the overlap asks of the box. That space only grows with the way gone, so the first contact is exact at any
+/// speed: a box that was clear before a sweep is clear after it, and never ends on the far side of a thing.
+///
+/// The standing plants are not ported: a sweep meets the ground alone.
+namespace core.movement.facets
+
+/// The face a sweep met.
+@derive(Copy, Eq, Show)
+pub enum Face {
+    /// The side of a voxel marked whole, or of a shape but for a slant's slope: the voxel's place in voxels from the
+    /// chunk the places are measured from.
+    Cube([i32; 3]),
+    /// The side of a voxel or cell with natural ground right behind it.
+    Cut,
+    /// A plane of the ground's depth or a slant's slope, with how the depth grows along x, y and z, in depth a cell's
+    /// edge.
+    Facet([i32; 3]),
+    /// The end of what was gathered, or a chunk that is not held. Nothing is known of what lies there.
+    Unread,
+}
+
+@derive(Copy, Eq, Show)
+pub struct Sweep {
+    /// How far the box gets, with the sign of what was asked.
+    pub moved: i32,
+    /// What stopped it short of what was asked.
+    pub met: Option<Face>,
+}
+
+/// Which facet is told of where a box meets several at one distance.
+@derive(Copy, Eq)
+enum First {
+    /// One within the limit, as it is what bears a body or may be climbed.
+    Gentle,
+    /// The one that is no slope, or else the steepest kind: a body with its feet drawn up has what it could climb under
+    /// it, and what still stops it stands beyond.
+    Steep,
+}
+
+/// The nearest contact found so far.
+struct Nearest { limit: Limit, first: First, distance: i32, rank: u8, met: Option<Face> }
+
+/// Of faces met at one distance, the one that ranks higher is told: a cube, a cut, a facet within the limit, a steeper
+/// one that faces up, any other; the facets the other way round where the steep come first.
+priv fn Nearest.rank_of(n: Nearest, face: Face) -> u8 {
+    match face {
+        .Cube(_) => 5,
+        .Cut => 4,
+        .Facet(grows) => {
+            let gentle = n.limit.holds(grows)
+            match n.first {
+                .Gentle => if gentle { 3 } else if grows[1] < 0 { 2 } else { 1 },
+                .Steep => if gentle { 1 } else if grows[1] < 0 { 2 } else { 3 },
+            }
+        }
+        .Unread => 0,
+    }
+}
+
+fn Nearest.take(mut n: Nearest, distance: i32, face: Face) {
+    if distance > n.distance { return }
+    let rank = n.rank_of(face)
+    if distance < n.distance || n.met is .None || rank > n.rank {
+        n.distance = distance
+        n.rank = rank
+        n.met = .Some(face)
+    }
+}
+
+/// How often the contact is sought along tangents before it is sought by halves.
+priv const TANGENTS: u64 = 5
+
+/// Whether the box shares volume with solid ground, or reaches past what may be read.
+pub fn Cells.overlaps(mut c: Cells, body: Aabb) -> bool {
+    if body.leaves(c.within) {
+        c.outside = c.outside.saturating_add(1)
+        return true
+    }
+    let any = false
+    c.each_piece(body) { piece =>
+        any = any || match piece {
+            .Block { .. } | .Slant { .. } => true,
+            .Field(field) => field.fills(field.clip),
+        }
+    }
+    any
+}
+
+/// Whether the ground shares volume with `part` of the piece.
+priv fn Field.fills(f: Field, part: Aabb) -> bool {
+    for t in 0..core.movement.facets.depth.TETRAHEDRA {
+        if f.asks >> t.to_u32() & 1 != 0 && f.tetrahedron(t).fills(part) { return true }
+    }
+    false
+}
+
+priv fn Field.tetrahedron(f: Field, t: u64) -> Tetrahedron {
+    Tetrahedron { t, low_depth: f.shape.low_depth, grows: f.shape.grows[t] }
+}
+
+/// Which of `spaces`, a bit each, the ground shares volume with, told by one walk over the cells they lie in. One that
+/// reaches past what may be read is told as filled.
+fn Cells.filled(mut c: Cells, spaces: [Aabb; 3]) -> u32 {
+    c.sweeps = c.sweeps.saturating_add(1)
+    let around = spaces[0]
+    for space in spaces {
+        for i in 0u64..3 {
+            around.low[i] = std.num.min(around.low[i], space.low[i])
+            around.high[i] = std.num.max(around.high[i], space.high[i])
+        }
+    }
+    if around.leaves(c.within) { return 0b111 }
+    let filled: u32 = 0
+    c.each_piece(around) { piece =>
+        for n in 0u64..3 {
+            if filled >> n.to_u32() & 1 != 0 { continue }
+            let any = match piece {
+                .Block { block, .. } => block.shared(spaces[n]) is .Some(_),
+                .Slant { slant, .. } => slant.part(spaces[n]) is .Some(_),
+                .Field(field) => {
+                    let space = spaces[n]
+                    for i in 0u64..3 {
+                        space.low[i] -= field.base[i]
+                        space.high[i] -= field.base[i]
+                    }
+                    if field.clip.shared(space) is .Some(part) { field.fills(part) } else { false }
+                }
+            }
+            if any { filled |= 1 << n.to_u32() }
+        }
+    }
+    filled
+}
+
+/// How far the box gets along `axis`, at most `by`, and what stops it. Only what the box newly enters counts, so a box
+/// that starts inside the ground can leave it and cannot go deeper.
+pub fn Cells.sweep(mut c: Cells, body: Aabb, axis: Axis, by: i32) -> Sweep { c.sweep_telling(body, axis, by, .Gentle) }
+
+/// `Cells.sweep` of a body whose feet are drawn up into its box: it gets as far, and is told of the steep facet that
+/// stops it rather than of the slope beside it.
+fn Cells.sweep_raised(mut c: Cells, body: Aabb, axis: Axis, by: i32) -> Sweep { c.sweep_telling(body, axis, by, .Steep) }
+
+priv fn Cells.sweep_telling(mut c: Cells, body: Aabb, axis: Axis, by: i32, first: First) -> Sweep {
+    if by == 0 { return Sweep { moved: 0, met: .None } }
+    let a = axis.index()
+    let up = by > 0
+    let want = if up { by } else { by.saturating_mul(-1) }
+    let nearest = Nearest { limit: c.limit, first, distance: want, rank: 0, met: .None }
+    c.sweeps = c.sweeps.saturating_add(1)
+    // How far the box gets before what it enters may not be read.
+    let within = c.within
+    let face = if up { body.high[a] } else { body.low[a] }
+    let held = face >= within.low[a] && face <= within.high[a]
+    for i in 0u64..3 { held = held && (i == a || body.low[i] >= within.low[i] && body.high[i] <= within.high[i]) }
+    let room = if !held {
+        0
+    } else if up {
+        within.high[a] - face
+    } else {
+        face - within.low[a]
+    }
+    if room < want {
+        c.outside = c.outside.saturating_add(1)
+        nearest.take(room, .Unread)
+    }
+    let length = std.num.min(want, room)
+    let slab = body
+    slab.low[a] = if up { face } else { face - length }
+    slab.high[a] = if up { face + length } else { face }
+    c.each_piece(slab) { piece =>
+        match piece {
+            .Block { block, face: met } => {
+                let distance = std.num.max(if up { block.low[a] - face } else { face - block.high[a] }, 0)
+                if distance < want { nearest.take(distance, met) }
+            }
+            .Slant { slant, voxel } => {
+                if slant.part(slab) is .Some(part) {
+                    let (distance, met) = slant.contact(voxel, part, a, up, face)
+                    if distance < want { nearest.take(distance, met) }
+                }
+            }
+            .Field(field) => {
+                // The face of the box that leads, from the cell's low corner.
+                let way = Advance { axis: a, up, leads: face - field.base[a], length }
+                for t in 0..core.movement.facets.depth.TETRAHEDRA {
+                    if field.asks >> t.to_u32() & 1 == 0 { continue }
+                    let ground = field.tetrahedron(t)
+                    if ground.fills(field.clip) { way.contact(ground, field.clip, field.of, mut nearest) }
+                }
+            }
+        }
+    }
+    Sweep { moved: if up { nearest.distance } else { -nearest.distance }, met: nearest.met }
+}
+
+/// The ground's plane in one tetrahedron of a cell.
+@derive(Copy)
+priv struct Tetrahedron { t: u64, low_depth: i32, grows: [i32; 3] }
+
+/// Whether the ground shares volume with the box, which lies in the cell. In line, as `depth.greatest` is: kept apart,
+/// it makes a sweep a thirtieth slower.
+@inline(always)
+priv fn Tetrahedron.fills(ground: Tetrahedron, clip: Aabb) -> bool {
+    core.movement.facets.depth.greatest(ground.low_depth, ground.grows, ground.t, clip, .None) is .Some(g) && g.depth > 0
+}
+
+/// A sweep as one cell sees it: the axis, the side, the leading face of the box from the cell's low corner and the way
+/// that is asked.
+@derive(Copy)
+priv struct Advance { axis: u64, up: bool, leads: i32, length: i32 }
+
+/// The part of the slab `clip` that the box has entered when it has gone `gone`.
+priv fn Advance.entered(w: Advance, clip: Aabb, gone: i32) -> Aabb {
+    let part = clip
+    if w.up {
+        part.high[w.axis] = std.num.min(clip.high[w.axis], w.leads + gone)
+    } else {
+        part.low[w.axis] = std.num.max(clip.low[w.axis], w.leads - gone)
+    }
+    part
+}
+
+priv fn Advance.reaches(w: Advance, ground: Tetrahedron, clip: Aabb, gone: i32) -> bool {
+    let part = w.entered(clip, gone)
+    part.high[w.axis] > part.low[w.axis] && ground.fills(part)
+}
+
+/// Where the box, going this way, first meets what the tetrahedron fills of `clip`, the part of the whole way's slab
+/// within `of`, which it does fill. Nothing is taken of a tetrahedron that is only touched there.
+priv fn Advance.contact(w: Advance, ground: Tetrahedron, clip: Aabb, of: Aabb, mut nearest: Nearest) {
+    // What is met later than the nearest so far is none of the body's business.
+    let far = std.num.min(w.length, nearest.distance.saturating_add(1))
+    if far < w.length && !w.reaches(ground, clip, far) { return }
+    let (clear, hit) = (0i32, far)
+    // More than half the contacts a walk finds are with what the body rests on, or moves up, which one place says.
+    if w.reaches(ground, clip, 1) {
+        hit = 1
+    } else {
+        // The greatest depth is concave in the way gone, so its tangents lead to where it passes nothing from below.
+        // What they find is proved by the two places beside it; the halves are for where they fail.
+        let gone = w.along_tangents(ground, clip, far)
+        if gone < hit && !w.reaches(ground, clip, gone) {
+            clear = gone
+            if w.reaches(ground, clip, gone + 1) { hit = gone + 1 }
+        }
+    }
+    while hit - clear > 1 {
+        let middle = clear + (hit - clear) / 2
+        if w.reaches(ground, clip, middle) { hit = middle } else { clear = middle }
+    }
+    // A tetrahedron that what the box has entered only touches has no say in the face: the depth is one across what two
+    // share, so another, which the box does enter, meets at the same distance.
+    if !core.movement.facets.depth.shares(ground.t, w.entered(clip, hit)) { return }
+    // Met in the side that the voxel or the cell ends in, with ground right behind it, it is a cut face, whatever plane
+    // lies further in.
+    let side = if w.up { of.low[w.axis] } else { of.high[w.axis] }
+    let cut = false
+    if (if w.up { w.leads + clear } else { w.leads - clear }) == side {
+        let at_side = clip
+        at_side.low[w.axis] = side
+        at_side.high[w.axis] = side
+        cut = ground.fills(at_side)
+    }
+    nearest.take(clear, if cut { .Cut } else { .Facet(ground.grows) })
+}
+
+/// The way gone at which the tangents, from `far` on, say that the greatest depth passes nothing.
+priv fn Advance.along_tangents(w: Advance, ground: Tetrahedron, clip: Aabb, far: i32) -> i32 {
+    let gone = far
+    let moving = core.movement.facets.depth.Side { axis: w.axis, up: w.up }
+    for _ in 0..TANGENTS {
+        let part = w.entered(clip, gone)
+        let found = core.movement.facets.depth.greatest(ground.low_depth, ground.grows, ground.t, part, .Some(moving))
+        let .Some(g) = found else { return gone }
+        // It never falls as the box's side moves out.
+        if g.growth == 0 { return gone }
+        let back = if g.depth > 0 { (g.depth + g.growth - 1) / g.growth } else { g.depth / g.growth }
+        let next = std.num.clamp(gone.to_i64() - back, 0, far.to_i64()).to_i32()
+        if next == gone { return gone }
+        gone = next
+    }
+    gone
+}

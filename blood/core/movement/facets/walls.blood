@@ -16,6 +16,15 @@ pub fn sign(by: i32) -> i32 {
     }
 }
 
+/// The heading that a face which stopped a move `by` along x (0) or z (1) closes, of no particular length: its own
+/// where it stands across, and else the move's.
+fn across(face: Face, axis: u64, by: i32) -> [i32; 2] {
+    if face is .Facet(grows) && (grows[0] != 0 || grows[2] != 0) { return [grows[0], grows[2]] }
+    let heading: [i32; 2] = [0; 2]
+    heading[axis] = sign(by)
+    heading
+}
+
 /// How far `way` leads into `wall`, of no particular scale; below zero where it leads away.
 priv fn into(way: [i32; 2], wall: [i32; 2]) -> i64 {
     way[0].to_i64() * wall[0].to_i64() + way[1].to_i64() * wall[1].to_i64()

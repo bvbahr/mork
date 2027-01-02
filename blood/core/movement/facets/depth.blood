@@ -14,18 +14,21 @@ pub fn axes(t: u64) -> [u64; 3] { [FIRST[t], NEXT[t], 3 - FIRST[t] - NEXT[t]] }
 
 /// The depths at the four corners of tetrahedron `t`, of a cell's eight: bit 0 of a corner's number is x, bit 1 y, bit
 /// 2 z.
+@inline(always)
 pub fn corners(cell: [i32; 8], t: u64) -> [i32; 4] {
     let first: u64 = 1 << FIRST[t]
     [cell[0], cell[first], cell[first | 1 << NEXT[t]], cell[7]]
 }
 
+/// The corner at which the edge along x, along y and along z begins in each tetrahedron: the one reached by the axes
+/// that go before it in `axes`.
+priv const BEGINS: [[u64; 3]; 6] = [[0, 1, 3], [0, 5, 1], [4, 5, 0], [2, 0, 3], [6, 0, 2], [6, 4, 0]]
+
 /// How the depth grows along x, y and z in tetrahedron `t`, in depth a cell's edge.
+@inline(always)
 pub fn gradient(cell: [i32; 8], t: u64) -> [i32; 3] {
-    let n = corners(cell, t)
-    let along = axes(t)
-    let out: [i32; 3] = [0; 3]
-    for i in 0u64..3 { out[along[i]] = n[i + 1] - n[i] }
-    out
+    let from = BEGINS[t]
+    [cell[from[0] + 1] - cell[from[0]], cell[from[1] + 2] - cell[from[1]], cell[from[2] + 4] - cell[from[2]]]
 }
 
 /// The tetrahedron that holds a place, the first of them where a place is on the border of several.
@@ -89,6 +92,7 @@ pub fn shares(t: u64, clip: core.movement.facets.Aabb) -> bool {
 
 /// A mixed cell's ground as every question of it needs it. A step asks the same cells many times, so it is made once,
 /// where they are gathered.
+@derive(Copy)
 pub struct Shape {
     /// The depth at the cell's low corner.
     pub low_depth: i32,
@@ -100,14 +104,27 @@ pub struct Shape {
 
 pub fn Shape.of(nodes: [i16; 8]) -> Shape {
     let cell = widened(nodes)
-    let out = Shape { low_depth: cell[0], holds: 0, grows: [[0; 3]; 6] }
-    for t in 0..TETRAHEDRA {
-        for depth in corners(cell, t) {
-            if depth > 0 { out.holds |= 1 << t.to_u32() }
-        }
-        out.grows[t] = gradient(cell, t)
+    // Written out, as the corners' numbers are then known where it is built. In a loop they are looked up and checked,
+    // and a gather takes more than half as long again.
+    Shape {
+        low_depth: cell[0],
+        holds: held(cell, 0) | held(cell, 1) | held(cell, 2) | held(cell, 3) | held(cell, 4) | held(cell, 5),
+        grows: [
+            gradient(cell, 0),
+            gradient(cell, 1),
+            gradient(cell, 2),
+            gradient(cell, 3),
+            gradient(cell, 4),
+            gradient(cell, 5),
+        ],
     }
-    out
+}
+
+/// The bit of tetrahedron `t`, where it has ground in it.
+@inline(always)
+priv fn held(cell: [i32; 8], t: u64) -> u32 {
+    let n = corners(cell, t)
+    if n[0] > 0 || n[1] > 0 || n[2] > 0 || n[3] > 0 { 1 << t.to_u32() } else { 0 }
 }
 
 /// A cell's depths as they are kept, in the type that they are reckoned in.
@@ -165,7 +182,9 @@ priv fn Greatest.with(to: Greatest, group: Group, edge: Option<(i32, bool)>) -> 
 
 /// The greatest depth on the part of `clip` (within one cell, from the cell's low corner) that tetrahedron `t` holds,
 /// or none where they do not meet. `low_depth` is the depth at the cell's low corner and `grows` the tetrahedron's
-/// gradient. `moving` names a side of the box, whose effect on the depth is asked too.
+/// gradient. `moving` names a side of the box, whose effect on the depth is asked too. Kept apart, it makes the questions
+/// of a cell half as slow again.
+@inline(always)
 pub fn greatest(
     low_depth: i32,
     grows: [i32; 3],

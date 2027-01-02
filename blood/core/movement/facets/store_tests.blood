@@ -1,0 +1,64 @@
+namespace core.movement.facets
+
+/// The chunks from `from` to under `to`, for what is tried on a ground laid by hand.
+struct Store {
+    from: [i32; 3],
+    to: [i32; 3],
+    /// Numbered with x fastest, then z, then y.
+    chunks: Vec<ChunkGround>,
+    /// A level of chunks that is told as not held.
+    hidden: Option<i32>,
+}
+
+priv fn Store.number(s: Store, at: [i32; 3]) -> Option<u64> {
+    for i in 0u64..3 {
+        if at[i] < s.from[i] || at[i] >= s.to[i] { return .None }
+    }
+    let (x, y, z) = (at[0] - s.from[0], at[1] - s.from[1], at[2] - s.from[2])
+    .Some((x + (s.to[0] - s.from[0]) * (z + (s.to[2] - s.from[2]) * y)).to_u64())
+}
+
+impl Ground for Store {
+    fn chunk(s: Self, at: core.world.coords.ChunkPos) -> Option<view ChunkGround> {
+        if s.hidden == .Some(at.y) { return .None }
+        let .Some(number) = s.number([at.x, at.y, at.z]) else { return .None }
+        .Some(s.chunks[number])
+    }
+}
+
+/// With the depth at a corner, in voxels, as `depth` says of its place in voxels from chunk (0, 0, 0).
+fn ground_of(from: [i32; 3], to: [i32; 3], depth: ([f64; 3]) -> f64) -> Store {
+    let store = Store { from, to, chunks: [], hidden: .None }
+    for y in from[1]..to[1] {
+        for z in from[2]..to[2] {
+            for x in from[0]..to[0] {
+                let nodes: [i16; 125] = [0; 125]
+                for n in 0..NODES {
+                    let node = [n % NODES_A_SIDE, n / (NODES_A_SIDE * NODES_A_SIDE), n / NODES_A_SIDE % NODES_A_SIDE]
+                    let place: [f64; 3] = [0.0; 3]
+                    let chunk = [x, y, z]
+                    for i in 0u64..3 { place[i] = (16 * chunk[i] + (node[i] * CELL_VOXELS).to_i32()).to_f64() }
+                    nodes[n] = std.num.clamp((depth(place) * 256.0).floor().to_i32(), -32_768, 32_767).to_i16()
+                }
+                store.chunks.push(ChunkGround.new(nodes))
+            }
+        }
+    }
+    store
+}
+
+/// Open ground two chunks each way from the origin.
+fn open_air() -> Store { ground_of([-1; 3], [3; 3]) { _p => -4.0 } }
+
+/// Marks a voxel, by its place in voxels from chunk (0, 0, 0).
+fn Store.set_mark(mut s: Store, voxel: [i32; 3], mark: Mark) {
+    let .Some(number) = s.number([voxel[0] >> 4, voxel[1] >> 4, voxel[2] >> 4]) else { assert false }
+    s.chunks[number].set_mark([(voxel[0] & 15).to_u64(), (voxel[1] & 15).to_u64(), (voxel[2] & 15).to_u64()], .Some(mark))
+}
+
+/// Gathers `bounds` from chunk (0, 0, 0), all of which is held.
+fn gathered(ground: Store, bounds: Aabb) -> Cells fails { std.NotFound, TooLarge } {
+    let cells = Cells.new(fifty_degrees()?)
+    assert cells.gather(ground, core.world.coords.ChunkPos.new(0, 0, 0), bounds)? == .Whole
+    cells
+}

@@ -30,6 +30,9 @@ priv fn run(piece: str, recording: str, passes: str)
         "hash" => hash(bytes.view_of(), count, mut samples)?,
         "slide" => cases<core.recorded.slide.Fall>(bytes.view_of(), count, mut samples)?,
         "walls" => cases<core.recorded.walls.Walk>(bytes.view_of(), count, mut samples)?,
+        "depth" => cases<core.recorded.depth.Depths>(bytes.view_of(), count, mut samples)?,
+        "gather" => cases<core.recorded.gather.Gathers>(bytes.view_of(), count, mut samples)?,
+        "sweep" => cases<core.recorded.sweep.Sweeps>(bytes.view_of(), count, mut samples)?,
         _ => fail std.NotFound {},
     }
     let out = std.bytes.Bytes.with_capacity(16 * samples.len())
