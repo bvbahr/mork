@@ -1,4 +1,0 @@
-/// Stands here so that the package builds; the first module of `server` brings its own tests and takes this file away.
-namespace server
-
-test "the package builds and its tests run" { assert core.world.hash.OFFSET_BASIS == 0xcbf2_9ce4_8422_2325 }
