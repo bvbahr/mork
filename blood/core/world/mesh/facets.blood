@@ -1,0 +1,1134 @@
+/// Zero-allocation natural-ground faceted mesher (`Mesher.mesh_faceted` and `has_faces_faceted`).
+///
+/// Matches `core.movement.facets` identically: the same 6 Kuhn tetrahedra per 4x4x4 cell, the same `depth > 0` inside /
+/// `depth <= 0` open tie, and pure integer edge crossings quantized to 1/64 voxel (`0..=256` cell-relative). Every
+/// shared vertex across natural facets, split/unsplit cell borders and chunk borders is computed from the canonical
+/// integer voxel-corner pair `(a, b)` and integer depths `(da, db)`, keeping meshes watertight without welding tables or
+/// heap allocations.
+namespace core.world.mesh
+
+/// How many steps coarser than every voxel a chunk can be meshed (`level` in `0..=COARSE_LEVELS`).
+pub const COARSE_LEVELS: u64 = 2
+
+/// The axis along which each Kuhn tetrahedron's first and second edges run from the cell low corner.
+priv const FIRST: [u64; 6] = [0, 0, 2, 1, 1, 2]
+priv const NEXT: [u64; 6] = [1, 2, 0, 0, 2, 1]
+
+/// The six face offsets in `-x, +x, -y, +y, -z, +z` order (matching `Quad.face` and `adj`).
+priv const FACE_DIR: [[i32; 3]; 6] = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]]
+
+/// The most triangles one natural polygon is cut into: two fewer than its corners.
+priv const MOST_TRIANGLES: u64 = 30
+
+/// How far under the sim's level a blend may come out by rounding alone: a corner lies on a 1/64 grid, off the plane it
+/// is of. Far less than the check of a picture lets pass.
+priv const ROUNDING: f64 = 0.02
+
+/// A cell-tet or unit-polyhedron crossing vertex: exact 1/64-voxel quantized coords + exact `f64` coords for
+/// deterministic convex polygon ordering.
+@derive(Copy)
+priv struct Vert { q: [u16; 3], f: [f64; 3] }
+
+priv const ZERO_VERT: Vert = Vert { q: [0; 3], f: [0.0; 3] }
+
+/// Fixed-size stack polygon of at most 32 corners (for an unsplit cell face split at unit borders).
+priv struct Poly { verts: [Vert; 32], len: u64 }
+
+priv fn Poly.empty() -> Poly { Poly { verts: [ZERO_VERT; 32], len: 0 } }
+
+priv fn Poly.push_unique(mut p: Poly, v: Vert) {
+    for i in 0..p.len {
+        if p.verts[i].q == v.q { return }
+    }
+    if p.len < 32 {
+        p.verts[p.len] = v
+        p.len += 1
+    }
+}
+
+priv fn Poly.push(mut p: Poly, v: Vert) {
+    if p.len > 0 && p.verts[p.len - 1].q == v.q { return }
+    if p.len < 32 {
+        p.verts[p.len] = v
+        p.len += 1
+    }
+}
+
+/// What a plane cuts out of a unit cube, or of a part of one: at most 6 corners.
+priv struct Slice { verts: [Vert; 6], len: u64 }
+
+priv fn Slice.empty() -> Slice { Slice { verts: [ZERO_VERT; 6], len: 0 } }
+
+priv fn Slice.push_unique(mut s: Slice, v: Vert) {
+    for i in 0..s.len {
+        if s.verts[i].q == v.q { return }
+    }
+    if s.len < 6 {
+        s.verts[s.len] = v
+        s.len += 1
+    }
+}
+
+@inline(always)
+priv fn tet_axes(t: u64) -> [u64; 3] { [FIRST[t], NEXT[t], 3 - FIRST[t] - NEXT[t]] }
+
+@inline(always)
+priv fn tet_corners(t: u64) -> [u64; 4] { [0, 1 << FIRST[t], 1 << FIRST[t] | 1 << NEXT[t], 7] }
+
+@inline(always)
+priv fn cell_corner_pos(k: u64) -> [i32; 3] { [(k & 1).to_i32() * 4, (k >> 1 & 1).to_i32() * 4, (k >> 2 & 1).to_i32() * 4] }
+
+@inline(always)
+priv fn tet_gradient(d: [i16; 8], t: u64) -> [i32; 3] {
+    let c = tet_corners(t)
+    let ax = tet_axes(t)
+    let g: [i32; 3] = [0; 3]
+    g[ax[0]] = d[c[1]].to_i32() - d[c[0]].to_i32()
+    g[ax[1]] = d[c[2]].to_i32() - d[c[1]].to_i32()
+    g[ax[2]] = d[c[3]].to_i32() - d[c[2]].to_i32()
+    g
+}
+
+/// Exact linear depth (times 4) in tet `t` at integer voxel corner `p` (`0..=4` each axis).
+@inline(always)
+priv fn tet_depth(d0: i16, g: [i32; 3], p: [i32; 3]) -> i64 {
+    d0.to_i64() * 4 + g[0].to_i64() * p[0].to_i64() + g[1].to_i64() * p[1].to_i64() + g[2].to_i64() * p[2].to_i64()
+}
+
+/// Exact piecewise-linear depth (times 4) at integer voxel corner `p` (`0..=4`) inside `d`.
+@inline(always)
+priv fn corner_depth(d: [i16; 8], p: [i32; 3]) -> i64 {
+    let t: u64 = if p[0] >= p[1] {
+        if p[1] >= p[2] { 0 } else if p[0] >= p[2] { 1 } else { 2 }
+    } else if p[0] >= p[2] {
+        3
+    } else if p[1] >= p[2] {
+        4
+    } else {
+        5
+    }
+    tet_depth(d[0], tet_gradient(d, t), p)
+}
+
+/// Pure-integer canonical crossing along segment `(a, b)` where `(da > 0) != (db > 0)`.
+priv fn cross_int(a0: [i32; 3], da0: i64, b0: [i32; 3], db0: i64) -> Vert {
+    let (a, da, b, db) = if (b0[0], b0[1], b0[2]) < (a0[0], a0[1], a0[2]) {
+        (b0, db0, a0, da0)
+    } else {
+        (a0, da0, b0, db0)
+    }
+    let num = da.unsigned_abs()
+    let den = (da - db).unsigned_abs()
+    let t = da.to_f64() / (da - db).to_f64()
+    let q: [u16; 3] = [0; 3]
+    let f: [f64; 3] = [0.0; 3]
+    for k in 0u64..3 {
+        let diff = b[k] - a[k]
+        f[k] = a[k].to_f64() + diff.to_f64() * t
+        let base = a[k].to_u64() * 64
+        let coord = if diff == 0 {
+            base
+        } else if diff > 0 {
+            let span = diff.to_u64() * 64
+            base + (num * span + (den >> 1)) / den
+        } else {
+            let span = (-diff).to_u64() * 64
+            base - (num * span + (den >> 1)) / den
+        }
+        q[k] = coord.to_u16()
+    }
+    Vert { q, f }
+}
+
+/// Exact integer voxel corner (`0..=4`) as a `Vert`.
+@inline(always)
+priv fn corner_vert(p: [i32; 3]) -> Vert {
+    Vert {
+        q: [(p[0] * 64).to_u16(), (p[1] * 64).to_u16(), (p[2] * 64).to_u16()],
+        f: [p[0].to_f64(), p[1].to_f64(), p[2].to_f64()],
+    }
+}
+
+/// Cross product of two quantized edges `(v1 - v0) x (v2 - v0)` in exact `i64`.
+@inline(always)
+priv fn tri_cross(v0: [u16; 3], v1: [u16; 3], v2: [u16; 3]) -> [i64; 3] {
+    let e1: [i64; 3] = [v1[0].to_i64() - v0[0].to_i64(), v1[1].to_i64() - v0[1].to_i64(), v1[2].to_i64() - v0[2].to_i64()]
+    let e2: [i64; 3] = [v2[0].to_i64() - v0[0].to_i64(), v2[1].to_i64() - v0[1].to_i64(), v2[2].to_i64() - v0[2].to_i64()]
+    [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]
+}
+
+@inline(always)
+priv fn dot_i64(a: [i64; 3], b: [i64; 3]) -> i64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+
+/// Dominant cardinal face (`0..6`) for outward normal `n` (tie-break prefers y, then x, then z).
+@inline(always)
+priv fn dominant_face(n: [i64; 3]) -> u64 {
+    let (ax, ay, az) = (n[0].abs(), n[1].abs(), n[2].abs())
+    let axis: u64 = if ay >= ax && ay >= az { 1 } else if ax >= az { 0 } else { 2 }
+    2 * axis + (if n[axis] > 0 { 1 } else { 0 })
+}
+
+/// Sorts `verts[0..len]` counter-clockwise around outward normal `normal` using exact `f64` coords.
+priv fn sort_ccw(mut verts: [Vert], normal: [i32; 3]) {
+    let len = verts.len
+    if len < 3 { return }
+    let inv = 1.0 / len.to_f64()
+    let centre: [f64; 3] = [0.0; 3]
+    for i in 0..len {
+        centre[0] += verts[i].f[0] * inv
+        centre[1] += verts[i].f[1] * inv
+        centre[2] += verts[i].f[2] * inv
+    }
+    let n: [f64; 3] = [normal[0].to_f64(), normal[1].to_f64(), normal[2].to_f64()]
+    let seed: [f64; 3] = if n[0].abs() <= n[1].abs() && n[0].abs() <= n[2].abs() {
+        [1.0, 0.0, 0.0]
+    } else if n[1].abs() <= n[2].abs() {
+        [0.0, 1.0, 0.0]
+    } else {
+        [0.0, 0.0, 1.0]
+    }
+    let u: [f64; 3] = [
+        seed[1] * n[2] - seed[2] * n[1],
+        seed[2] * n[0] - seed[0] * n[2],
+        seed[0] * n[1] - seed[1] * n[0],
+    ]
+    let v: [f64; 3] = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]]
+    let angles = [0.0f64; 32]
+    for i in 0..len {
+        let d: [f64; 3] = [verts[i].f[0] - centre[0], verts[i].f[1] - centre[1], verts[i].f[2] - centre[2]]
+        let du = d[0] * u[0] + d[1] * u[1] + d[2] * u[2]
+        let dv = d[0] * v[0] + d[1] * v[1] + d[2] * v[2]
+        angles[i] = std.f64.atan2(dv, du)
+    }
+    // Insertion sort (len <= 6 for slices and unsplit tets).
+    for i in 1..len {
+        let key_v = verts[i]
+        let key_a = angles[i]
+        let j = i
+        while j > 0 && angles[j - 1] > key_a {
+            verts[j] = verts[j - 1]
+            angles[j] = angles[j - 1]
+            j -= 1
+        }
+        verts[j] = key_v
+        angles[j] = key_a
+    }
+}
+
+@inline(always)
+priv fn cell_at(index: u64) -> [u64; 3] {
+    let cc = core.movement.facets.CHUNK_CELLS
+    [index % cc, index / (cc * cc), index / cc % cc]
+}
+
+/// Whether the plane of the ground in a tetrahedron of gradient `g` passes through the unit cube at `l`.
+@inline(always)
+priv fn crosses_voxel(d0: i16, g: [i32; 3], l: [i32; 3]) -> bool {
+    let low = tet_depth(d0, g, l)
+        + std.num.min(g[0], 0).to_i64()
+        + std.num.min(g[1], 0).to_i64()
+        + std.num.min(g[2], 0).to_i64()
+    let high = low + g[0].abs().to_i64() + g[1].abs().to_i64() + g[2].abs().to_i64()
+    low <= 0 && high > 0
+}
+
+@inline(always)
+priv fn step_pt(l: [i32; 3], axes: [u64; 3], da: i32, db: i32, dc: i32) -> [i32; 3] {
+    let p = l
+    p[axes[0]] += da
+    p[axes[1]] += db
+    p[axes[2]] += dc
+    p
+}
+
+/// Intersects the plane `tet_depth == 0` with the convex polyhedron `(cell tet t) ∩ (unit voxel l)`.
+priv fn slice_voxel_tet(d0: i16, g: [i32; 3], l: [i32; 3], axes: [u64; 3]) -> Slice {
+    let (a, b, c) = (axes[0], axes[1], axes[2])
+    let edges = [([0i32; 3], [0i32; 3]); 12]
+    let n_edges: u64 = 0
+    if l[a] > l[b] && l[b] > l[c] {
+        // Whole unit cube: 12 axis-aligned edges.
+        let c000 = step_pt(l, axes, 0, 0, 0)
+        let c100 = step_pt(l, axes, 1, 0, 0)
+        let c010 = step_pt(l, axes, 0, 1, 0)
+        let c110 = step_pt(l, axes, 1, 1, 0)
+        let c001 = step_pt(l, axes, 0, 0, 1)
+        let c101 = step_pt(l, axes, 1, 0, 1)
+        let c011 = step_pt(l, axes, 0, 1, 1)
+        let c111 = step_pt(l, axes, 1, 1, 1)
+        edges = [
+            (c000, c100),
+            (c010, c110),
+            (c001, c101),
+            (c011, c111),
+            (c000, c010),
+            (c100, c110),
+            (c001, c011),
+            (c101, c111),
+            (c000, c001),
+            (c100, c101),
+            (c010, c011),
+            (c110, c111),
+        ]
+        n_edges = 12
+    } else if l[a] == l[b] && l[b] > l[c] {
+        // Triangular prism extruded along `c`: base triangle (a, b) in {(0,0), (1,0), (1,1)}.
+        let p000 = step_pt(l, axes, 0, 0, 0)
+        let p100 = step_pt(l, axes, 1, 0, 0)
+        let p110 = step_pt(l, axes, 1, 1, 0)
+        let p001 = step_pt(l, axes, 0, 0, 1)
+        let p101 = step_pt(l, axes, 1, 0, 1)
+        let p111 = step_pt(l, axes, 1, 1, 1)
+        edges[0] = (p000, p100)
+        edges[1] = (p100, p110)
+        edges[2] = (p000, p110)
+        edges[3] = (p001, p101)
+        edges[4] = (p101, p111)
+        edges[5] = (p001, p111)
+        edges[6] = (p000, p001)
+        edges[7] = (p100, p101)
+        edges[8] = (p110, p111)
+        n_edges = 9
+    } else if l[a] > l[b] && l[b] == l[c] {
+        // Triangular prism extruded along `a`: base triangle (b, c) in {(0,0), (1,0), (1,1)}.
+        let p000 = step_pt(l, axes, 0, 0, 0)
+        let p010 = step_pt(l, axes, 0, 1, 0)
+        let p011 = step_pt(l, axes, 0, 1, 1)
+        let p100 = step_pt(l, axes, 1, 0, 0)
+        let p110 = step_pt(l, axes, 1, 1, 0)
+        let p111 = step_pt(l, axes, 1, 1, 1)
+        edges[0] = (p000, p010)
+        edges[1] = (p010, p011)
+        edges[2] = (p000, p011)
+        edges[3] = (p100, p110)
+        edges[4] = (p110, p111)
+        edges[5] = (p100, p111)
+        edges[6] = (p000, p100)
+        edges[7] = (p010, p110)
+        edges[8] = (p011, p111)
+        n_edges = 9
+    } else {
+        // Mini-tetrahedron: (0,0,0), (1,0,0), (1,1,0), (1,1,1).
+        let p0 = step_pt(l, axes, 0, 0, 0)
+        let p1 = step_pt(l, axes, 1, 0, 0)
+        let p2 = step_pt(l, axes, 1, 1, 0)
+        let p3 = step_pt(l, axes, 1, 1, 1)
+        edges[0] = (p0, p1)
+        edges[1] = (p0, p2)
+        edges[2] = (p0, p3)
+        edges[3] = (p1, p2)
+        edges[4] = (p1, p3)
+        edges[5] = (p2, p3)
+        n_edges = 6
+    }
+
+    let poly = Slice.empty()
+    for i in 0..n_edges {
+        let (u, v) = (edges[i].0, edges[i].1)
+        let (du, dv) = (tet_depth(d0, g, u), tet_depth(d0, g, v))
+        if (du > 0) != (dv > 0) { poly.push_unique(cross_int(u, du, v, dv)) }
+    }
+    if poly.len >= 3 { sort_ccw(mut poly.verts[0..poly.len], [-g[0], -g[1], -g[2]]) }
+    poly
+}
+
+/// Whether `(u, v)` on face `face_axis = bound` lies inside tetrahedron `axes`.
+@inline(always)
+priv fn in_tet_face(axes: [u64; 3], face_axis: u64, bound: i32, u_ax: u64, v_ax: u64, u_lt_v: bool, u: i32, v: i32) -> bool {
+    let p: [i32; 3] = [0; 3]
+    p[face_axis] = bound
+    p[u_ax] = u
+    p[v_ax] = v
+    p[axes[0]] >= p[axes[1]] && p[axes[1]] >= p[axes[2]] && (if u_lt_v { u >= v } else { v >= u })
+}
+
+/// Collects intermediate unit-voxel crossings along edge `(a, b)` on one flagged outer `face`.
+priv fn collect_face_edge_splits(
+    a: Vert,
+    b: Vert,
+    d: [i16; 8],
+    g: [i32; 3],
+    axes: [u64; 3],
+    face: u64,
+    add_mid: Vert -> (),
+) {
+    let face_axis = face / 2
+    let bound_q: u16 = if face % 2 == 1 { 256 } else { 0 }
+    if a.q[face_axis] != bound_q || b.q[face_axis] != bound_q { return }
+    let bound: i32 = if face % 2 == 1 { 4 } else { 0 }
+    let (u_ax, v_ax) = ((face_axis + 1) % 3, (face_axis + 2) % 3)
+    let (u_pos, v_pos) = (0u64, 0u64)
+    for k in 0u64..3 {
+        if axes[k] == u_ax { u_pos = k }
+        if axes[k] == v_ax { v_pos = k }
+    }
+    let u_lt_v = u_pos < v_pos
+    for k in 1i32..4 {
+        for step in 0i32..4 {
+            if in_tet_face(axes, face_axis, bound, u_ax, v_ax, u_lt_v, k, step)
+                && in_tet_face(axes, face_axis, bound, u_ax, v_ax, u_lt_v, k, step + 1)
+            {
+                let p0: [i32; 3] = [0; 3]
+                p0[face_axis] = bound
+                p0[u_ax] = k
+                p0[v_ax] = step
+                let p1 = p0
+                p1[v_ax] = step + 1
+                let (d0_v, d1_v) = (tet_depth(d[0], g, p0), tet_depth(d[0], g, p1))
+                if (d0_v > 0) != (d1_v > 0) { add_mid(cross_int(p0, d0_v, p1, d1_v)) }
+            }
+            if in_tet_face(axes, face_axis, bound, u_ax, v_ax, u_lt_v, step, k)
+                && in_tet_face(axes, face_axis, bound, u_ax, v_ax, u_lt_v, step + 1, k)
+            {
+                let p0: [i32; 3] = [0; 3]
+                p0[face_axis] = bound
+                p0[u_ax] = step
+                p0[v_ax] = k
+                let p1 = p0
+                p1[u_ax] = step + 1
+                let (d0_v, d1_v) = (tet_depth(d[0], g, p0), tet_depth(d[0], g, p1))
+                if (d0_v > 0) != (d1_v > 0) { add_mid(cross_int(p0, d0_v, p1, d1_v)) }
+            }
+        }
+    }
+    // Also handle edges lying strictly along a `depth == 0` cell edge or diagonal.
+    if a.q[u_ax] % 64 == 0 && a.q[v_ax] % 64 == 0 && b.q[u_ax] % 64 == 0 && b.q[v_ax] % 64 == 0 {
+        let (au, av) = ((a.q[u_ax] / 64).to_i32(), (a.q[v_ax] / 64).to_i32())
+        let (du, dv) = ((b.q[u_ax] / 64).to_i32() - au, (b.q[v_ax] / 64).to_i32() - av)
+        let steps = std.num.max(du.abs(), dv.abs())
+        if steps > 1 && (du == 0 || dv == 0 || du.abs() == dv.abs()) {
+            let su: i32 = if du > 0 { 1 } else if du < 0 { -1 } else { 0 }
+            let sv: i32 = if dv > 0 { 1 } else if dv < 0 { -1 } else { 0 }
+            for s in 1i32..steps {
+                let p: [i32; 3] = [0; 3]
+                p[face_axis] = bound
+                p[u_ax] = au + s * su
+                p[v_ax] = av + s * sv
+                if tet_depth(d[0], g, p) == 0 { add_mid(corner_vert(p)) }
+            }
+        }
+    }
+}
+
+/// Inserts exact unit-voxel grid crossings along any edge of an unsplit cell polygon that lies on
+/// a face marked in `split_faces` (bit `face` in `0..6`).
+priv fn split_cell_poly_on_faces(poly: Poly, d: [i16; 8], t: u64, split_faces: u8) -> Poly {
+    let g = tet_gradient(d, t)
+    let axes = tet_axes(t)
+    let out = Poly.empty()
+    for i in 0..poly.len {
+        let a = poly.verts[i]
+        let b = poly.verts[(i + 1) % poly.len]
+        out.push(a)
+        let mids = [(0.0f64, a); 12]
+        let n_mids: u64 = 0
+        let dir: [f64; 3] = [b.f[0] - a.f[0], b.f[1] - a.f[1], b.f[2] - a.f[2]]
+        let len2 = dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]
+        if len2 > 1e-12 {
+            for face in 0u64..6 {
+                if split_faces >> face.to_u8() & 1 == 0 { continue }
+                collect_face_edge_splits(a, b, d, g, axes, face, { v =>
+                    if v.q == a.q || v.q == b.q { return }
+                    for m in 0..n_mids {
+                        if mids[m].1.q == v.q { return }
+                    }
+                    let delta: [f64; 3] = [v.f[0] - a.f[0], v.f[1] - a.f[1], v.f[2] - a.f[2]]
+                    let param = (delta[0] * dir[0] + delta[1] * dir[1] + delta[2] * dir[2]) / len2
+                    if param <= 1e-9 || param >= 1.0 - 1e-9 { return }
+                    let rx = delta[0] - param * dir[0]
+                    let ry = delta[1] - param * dir[1]
+                    let rz = delta[2] - param * dir[2]
+                    if rx * rx + ry * ry + rz * rz > 1e-12 * len2 { return }
+                    if n_mids < 12 {
+                        mids[n_mids] = (param, v)
+                        n_mids += 1
+                    }
+                })
+            }
+            for k in 1..n_mids {
+                let item = mids[k]
+                let j = k
+                while j > 0 && mids[j - 1].0 > item.0 {
+                    mids[j] = mids[j - 1]
+                    j -= 1
+                }
+                mids[j] = item
+            }
+            for k in 0..n_mids { out.push(mids[k].1) }
+        }
+    }
+    if out.len > 1 && out.verts[out.len - 1].q == out.verts[0].q { out.len -= 1 }
+    out
+}
+
+/// The polygon of the ground in tetrahedron `t` of an unsplit cell, and the way it faces: its edges on the faces in
+/// `split_faces` cut at each voxel.
+priv fn unsplit_poly(d: [i16; 8], t: u64, split_faces: u8) -> Option<(Poly, [i32; 3])> {
+    let g = tet_gradient(d, t)
+    let normal: [i32; 3] = [-g[0], -g[1], -g[2]]
+    let corners = tet_corners(t)
+    let poly = Poly.empty()
+    for i in 0u64..4 {
+        for j in i + 1..4 {
+            let (ca, cb) = (corners[i], corners[j])
+            let (da, db) = (d[ca].to_i64() * 4, d[cb].to_i64() * 4)
+            if (da > 0) != (db > 0) {
+                poly.push_unique(cross_int(cell_corner_pos(ca), da, cell_corner_pos(cb), db))
+            }
+        }
+    }
+    if poly.len < 3 { return .None }
+    sort_ccw(mut poly.verts[0..poly.len], normal)
+    .Some((if split_faces != 0 { split_cell_poly_on_faces(poly, d, t, split_faces) } else { poly }, normal))
+}
+
+/// The faces of the cell `cell` whose edges are cut at each voxel: those on the chunk's border, and those of a cell in
+/// `split_mask`.
+priv fn split_faces(cell: [u64; 3], split_mask: u64) -> u8 {
+    let faces: u8 = 0
+    let cc = core.movement.facets.CHUNK_CELLS.to_i32()
+    for face in 0u64..6 {
+        let dir = FACE_DIR[face]
+        let (bx, by, bz) = (cell[0].to_i32() + dir[0], cell[1].to_i32() + dir[1], cell[2].to_i32() + dir[2])
+        let on_border = bx < 0 || bx >= cc || by < 0 || by >= cc || bz < 0 || bz >= cc
+        if on_border || split_mask >> cell_index(bx.to_u64(), by.to_u64(), bz.to_u64()) & 1 != 0 {
+            faces |= 1u8 << face.to_u8()
+        }
+    }
+    faces
+}
+
+/// Returns true if any cell-level Kuhn tetrahedron crossing quantizes onto a cell outer face (`0` or `256`) that it does
+/// not lie on in exact arithmetic, or collides with another crossing of the same tetrahedron.
+priv fn has_quantized_boundary_snap(d: [i16; 8]) -> bool {
+    for t in 0u64..6 {
+        let corners = tet_corners(t)
+        let qs = [[0u16; 3]; 6]
+        let n: u64 = 0
+        for i in 0u64..4 {
+            for j in i + 1..4 {
+                let (ca, cb) = (corners[i], corners[j])
+                let (da, db) = (d[ca].to_i64() * 4, d[cb].to_i64() * 4)
+                if (da > 0) == (db > 0) { continue }
+                let (pa, pb) = (cell_corner_pos(ca), cell_corner_pos(cb))
+                let v = cross_int(pa, da, pb, db)
+                for k in 0u64..3 {
+                    let on_lo = (pa[k] == 0 && (pb[k] == 0 || da == 0)) || (pb[k] == 0 && db == 0)
+                    let on_hi = (pa[k] == 4 && (pb[k] == 4 || da == 0)) || (pb[k] == 4 && db == 0)
+                    if (v.q[k] == 0 && !on_lo) || (v.q[k] == 256 && !on_hi) { return true }
+                }
+                if da != 0 && db != 0 {
+                    for prev in 0..n {
+                        if qs[prev] == v.q { return true }
+                    }
+                }
+                qs[n] = v.q
+                n += 1
+            }
+        }
+    }
+    false
+}
+
+/// Twice the signed 2D area of triangle `(a, b, c)`.
+@inline(always)
+priv fn twice_area_2d(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+/// Whether the triangle `quad` is drawn darker than `sim` somewhere on the line `ends` in its plane, seen along the axes
+/// `flat`.
+priv fn passes_under(quad: Quad, flat: [u64; 2], ends: [[f64; 2]; 2], sim: u8) -> bool {
+    let verts = quad.facet_verts()
+    let corners: [[f64; 2]; 3] = [
+        [verts[0][flat[0]].to_f64(), verts[0][flat[1]].to_f64()],
+        [verts[1][flat[0]].to_f64(), verts[1][flat[1]].to_f64()],
+        [verts[2][flat[0]].to_f64(), verts[2][flat[1]].to_f64()],
+    ]
+    let area = twice_area_2d(corners[0], corners[1], corners[2])
+    if area == 0.0 { return false }
+    let shares = [[0.0f64; 2]; 3]
+    for k in 0u64..3 {
+        let (c1, c2) = (corners[(k + 1) % 3], corners[(k + 2) % 3])
+        shares[k][0] = twice_area_2d(ends[0], c1, c2) / area
+        shares[k][1] = twice_area_2d(ends[1], c1, c2) / area
+    }
+    let (from, to) = (0.0f64, 1.0f64)
+    for k in 0u64..3 {
+        let (start, end) = (shares[k][0] + ROUNDING, shares[k][1] + ROUNDING)
+        if start >= 0.0 && end >= 0.0 {
+        } else if start < 0.0 && end < 0.0 {
+            return false
+        } else if start < 0.0 {
+            from = std.f64.max(from, start / (start - end))
+        } else {
+            to = std.f64.min(to, start / (start - end))
+        }
+    }
+    if from > to { return false }
+    let lights = quad.facet_lights()
+    for along in [from, to] {
+        for shift in [4u8, 0u8] {
+            let drawn = 0.0f64
+            for k in 0u64..3 {
+                drawn += (lights[k] >> shift & 15).to_f64() * (shares[k][0] + along * (shares[k][1] - shares[k][0]))
+            }
+            if drawn < (sim >> shift & 15).to_f64() - 2.0 * ROUNDING { return true }
+        }
+    }
+    false
+}
+
+/// Whether `voxel`'s cube shows a face toward `front`: a ladder has none.
+@inline(always)
+priv fn shows(volume: core.world.light.LightVolume, voxel: u64, front: u64) -> bool {
+    let block = volume.id(voxel)
+    block != core.world.block.AIR && volume.shape(voxel).ladder() is .None && !volume.opaque(front) && volume.id(front) != block
+}
+
+/// Whether any cell of `g` has a dug or built mark.
+priv fn has_marks(g: core.movement.facets.ChunkGround) -> bool {
+    for ci in 0..core.movement.facets.CELLS {
+        if g.dug[ci] != 0 || g.whole[ci] != 0 { return true }
+    }
+    false
+}
+
+/// Whether the centre chunk of `volume` on faceted ground `ground` may emit any triangle or face (including sliver-only
+/// chunks whose sampled voxels are all air).
+pub fn has_faces_faceted(volume: core.world.light.LightVolume, ground: core.movement.facets.ChunkGround) -> bool {
+    let uniform_solid = ground.solid == std.u64.MAX
+    let uniform_open = ground.open == std.u64.MAX
+    if !(uniform_solid || uniform_open) { return true }
+    if has_marks(ground) { return true }
+    let (centre, side) = (core.world.light.CENTRE, core.world.light.SIDE)
+    let (step_x, step_z, step_y) = (1u64, side, side * side)
+    for y in 0..core.world.coords.EDGE {
+        for z in 0..core.world.coords.EDGE {
+            let row = core.world.light.volume_index(centre, centre + y, centre + z)
+            for x in 0..core.world.coords.EDGE {
+                let voxel = row + x
+                if volume.shape(voxel).ladder() is .Some(_) { return true }
+                if volume.id(voxel) == core.world.block.AIR { continue }
+                if shows(volume, voxel, voxel + step_x)
+                    || shows(volume, voxel, voxel - step_x)
+                    || shows(volume, voxel, voxel + step_y)
+                    || shows(volume, voxel, voxel - step_y)
+                    || shows(volume, voxel, voxel + step_z)
+                    || shows(volume, voxel, voxel - step_z)
+                {
+                    return true
+                }
+            }
+        }
+    }
+    false
+}
+
+@inline(always)
+priv fn read_volume_block(
+    centre: core.world.coords.ChunkPos,
+    volume: core.world.light.LightVolume,
+    pos: core.world.coords.VoxelPos,
+) -> Option<u16> {
+    let base = centre.voxel(0)
+    let (rx, ry, rz) = (pos.x - base.x, pos.y - base.y, pos.z - base.z)
+    if rx < -1 || rx > 16 || ry < -1 || ry > 16 || rz < -1 || rz > 16 { return .None }
+    let near = core.world.light.CENTRE.to_i32()
+    .Some(volume.id(core.world.light.volume_index((near + rx).to_u64(), (near + ry).to_u64(), (near + rz).to_u64())))
+}
+
+/// Supplies the block of a natural sliver when no loaded non-air owner tells it (`core.world.ground.generated_sliver_block`).
+pub trait Surface {
+    fn surface_at(
+        mut s: Self,
+        sliver: core.world.coords.VoxelPos,
+        held: core.world.coords.VoxelPos -> Option<core.world.ground.HeldSide>,
+    ) -> u16
+}
+
+/// What meshing keeps between chunks, made once so that meshing allocates nothing.
+pub struct Mesher {
+    priv ground_light: GroundLight,
+}
+
+pub fn Mesher.new() -> Mesher { Mesher { ground_light: GroundLight.new() } }
+
+/// The block that unmarked natural ground at local voxel `v = [lx, ly, lz]` is drawn as: the one there, or for a sliver
+/// the one that owns it. `surface` stands in only where the owner is unloaded, none, or air.
+priv fn natural_block<S: Surface>(
+    volume: core.world.light.LightVolume,
+    adj_ground: core.world.ground.AdjacentGround,
+    mut surface: S,
+    v: [u64; 3],
+) -> u16 {
+    let centre = adj_ground.centre
+    let base = centre.voxel(0)
+    let world_v = core.world.coords.VoxelPos.new(base.x + v[0].to_i32(), base.y + v[1].to_i32(), base.z + v[2].to_i32())
+    if adj_ground.ground.filled(v) {
+        let near = core.world.light.CENTRE
+        return volume.id(core.world.light.volume_index(near + v[0], near + v[1], near + v[2]))
+    }
+    let owner = core.world.ground.sliver_owner(adj_ground, world_v)
+    match core.world.ground.sliver_block(owner, { at => read_volume_block(centre, volume, at) }) {
+        .Some(block) => block,
+        .None => surface.surface_at(world_v, { at =>
+            core.world.ground.HeldSide.of(adj_ground, at, { p => read_volume_block(centre, volume, p) })
+        }),
+    }
+}
+
+@inline(always)
+priv fn front_side_dot(pf: [f64; 3], nhat: [f64; 3], nlen: f64, vx: i32, vy: i32, vz: i32, min_dot: f64) -> bool {
+    if nlen == 0.0 { return true }
+    let dx = vx.to_f64() + 0.5 - pf[0]
+    let dy = vy.to_f64() + 0.5 - pf[1]
+    let dz = vz.to_f64() + 0.5 - pf[2]
+    dx * nhat[0] + dy * nhat[1] + dz * nhat[2] > min_dot
+}
+
+@inline(always)
+priv fn sample_open(volume: core.world.light.LightVolume, vx: i32, vy: i32, vz: i32, light: u8) -> u8 {
+    if vx < -1 || vx > 16 || vy < -1 || vy > 16 || vz < -1 || vz > 16 { return light }
+    let near = core.world.light.CENTRE.to_i32()
+    let idx = core.world.light.volume_index((near + vx).to_u64(), (near + vy).to_u64(), (near + vz).to_u64())
+    if !volume.opaque(idx) { brighter(light, volume.light(idx)) } else { light }
+}
+
+/// Smooth vertex light for a natural facet at chunk-local quantized point `q` (`0..=256` inside `cell`) with outward
+/// normal `normal`.
+priv fn facet_light(
+    mut gl: GroundLight,
+    volume: core.world.light.LightVolume,
+    cell: [u64; 3],
+    q: [u16; 3],
+    toward: [i32; 3],
+    normal: [i64; 3],
+) -> u8 {
+    let p: [i32; 3] = [
+        (cell[0] * 256).to_i32() + q[0].to_i32(),
+        (cell[1] * 256).to_i32() + q[1].to_i32(),
+        (cell[2] * 256).to_i32() + q[2].to_i32(),
+    ]
+    let hangs = normal[1] < 0
+    let least = if hangs { gl.over(volume, p, toward) } else { 0u8 }
+    if gl.at(volume, cell, p, toward, hangs) is .Some(light) { return brighter(light, least) }
+    let pf: [f64; 3] = [p[0].to_f64() / 64.0, p[1].to_f64() / 64.0, p[2].to_f64() / 64.0]
+    let nf: [f64; 3] = [normal[0].to_f64(), normal[1].to_f64(), normal[2].to_f64()]
+    let nlen = (nf[0] * nf[0] + nf[1] * nf[1] + nf[2] * nf[2]).sqrt()
+    let nhat: [f64; 3] = if nlen > 0.0 { [nf[0] / nlen, nf[1] / nlen, nf[2] / nlen] } else { [0.0; 3] }
+    let light: u8 = 0
+    let lo: [i32; 3] = [(p[0] - 1) >> 6, (p[1] - 1) >> 6, (p[2] - 1) >> 6]
+    let hi: [i32; 3] = [p[0] >> 6, p[1] >> 6, p[2] >> 6]
+    for vy in lo[1]..=hi[1] {
+        for vz in lo[2]..=hi[2] {
+            for vx in lo[0]..=hi[0] {
+                if front_side_dot(pf, nhat, nlen, vx, vy, vz, -0.05) {
+                    light = sample_open(volume, vx, vy, vz, light)
+                }
+            }
+        }
+    }
+    if nlen > 0.0 {
+        let out_half: [i32; 3] = [
+            (pf[0] + nhat[0] * 0.5).floor().to_i32(),
+            (pf[1] + nhat[1] * 0.5).floor().to_i32(),
+            (pf[2] + nhat[2] * 0.5).floor().to_i32(),
+        ]
+        light = sample_open(volume, out_half[0], out_half[1], out_half[2], light)
+        if light == 0 {
+            let out_one: [i32; 3] = [
+                (pf[0] + nhat[0]).floor().to_i32(),
+                (pf[1] + nhat[1]).floor().to_i32(),
+                (pf[2] + nhat[2]).floor().to_i32(),
+            ]
+            light = sample_open(volume, out_one[0], out_one[1], out_one[2], light)
+        }
+        if light == 0 {
+            for dy in -1i32..=1 {
+                for dz in -1i32..=1 {
+                    for dx in -1i32..=1 {
+                        let (vx, vy, vz) = (out_half[0] + dx, out_half[1] + dy, out_half[2] + dz)
+                        if front_side_dot(pf, nhat, nlen, vx, vy, vz, 0.15) {
+                            light = sample_open(volume, vx, vy, vz, light)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    brighter(light, least)
+}
+
+@inline(always)
+priv fn tri_area_f(a: [f64; 3], b: [f64; 3], c: [f64; 3], exp_f: [f64; 3]) -> f64 {
+    let e1: [f64; 3] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+    let e2: [f64; 3] = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]
+    let cx = e1[1] * e2[2] - e1[2] * e2[1]
+    let cy = e1[2] * e2[0] - e1[0] * e2[2]
+    let cz = e1[0] * e2[1] - e1[1] * e2[0]
+    cx * exp_f[0] + cy * exp_f[1] + cz * exp_f[2]
+}
+
+/// Emits triangles for a convex CCW natural facet polygon `verts` in `cell` via zero-alloc ear clipping.
+priv fn emit_natural_poly(
+    mut gl: GroundLight,
+    volume: core.world.light.LightVolume,
+    cell: [u64; 3],
+    verts: [Vert],
+    expected_normal: [i32; 3],
+    block: u16,
+    emit: Quad -> (),
+) {
+    let n_ring = verts.len
+    if n_ring < 3 { return }
+    let exp: [i64; 3] = [expected_normal[0].to_i64(), expected_normal[1].to_i64(), expected_normal[2].to_i64()]
+    let exp_f: [f64; 3] = [expected_normal[0].to_f64(), expected_normal[1].to_f64(), expected_normal[2].to_f64()]
+    let ring = [[0u16; 3]; 32]
+    let rf = [[0.0f64; 3]; 32]
+    let lights = [0u8; 32]
+    let sums: [i32; 3] = [0; 3]
+    for i in 0..n_ring {
+        sums[0] += verts[i].q[0].to_i32()
+        sums[1] += verts[i].q[1].to_i32()
+        sums[2] += verts[i].q[2].to_i32()
+    }
+    let len_i = n_ring.to_i32()
+    for i in 0..n_ring {
+        ring[i] = verts[i].q
+        rf[i] = verts[i].f
+        let toward: [i32; 3] = [
+            sums[0] - len_i * verts[i].q[0].to_i32(),
+            sums[1] - len_i * verts[i].q[1].to_i32(),
+            sums[2] - len_i * verts[i].q[2].to_i32(),
+        ]
+        lights[i] = facet_light(mut gl, volume, cell, verts[i].q, toward, exp)
+    }
+    let total_f = 0.0f64
+    for j in 1..n_ring - 1 { total_f += tri_area_f(rf[0], rf[j], rf[j + 1], exp_f) }
+    if total_f <= 1e-9 { return }
+    while n_ring > 3 {
+        let eps = total_f * 1e-6
+        let best_signed: Option<(u64, f64, f64)> = .None
+        let best_any: Option<(u64, f64, f64)> = .None
+        for i in 0..n_ring {
+            let prev = (i + n_ring - 1) % n_ring
+            let next = (i + 1) % n_ring
+            let ear_f = tri_area_f(rf[prev], rf[i], rf[next], exp_f)
+            let rest_f = total_f - ear_f
+            if ear_f <= eps || rest_f <= eps { continue }
+            let score = std.f64.min(ear_f, rest_f)
+            let n_ear = tri_cross(ring[prev], ring[i], ring[next])
+            let signed_ok = dot_i64(n_ear, exp) > 0
+                && (n_ring != 4 || dot_i64(tri_cross(ring[next], ring[(i + 2) % 4], ring[prev]), exp) > 0)
+            if signed_ok {
+                let take = match best_signed {
+                    .None => true,
+                    .Some(b) => score > b.1,
+                }
+                if take { best_signed = .Some((i, score, ear_f)) }
+            }
+            let any_score = if n_ear == [0, 0, 0] { score * 1e-3 } else { score }
+            let take_any = match best_any {
+                .None => true,
+                .Some(b) => any_score > b.1,
+            }
+            if take_any { best_any = .Some((i, any_score, ear_f)) }
+        }
+        let chosen = match best_signed {
+            .Some(b) => b,
+            .None => match best_any {
+                .Some(b) => b,
+                .None => return,
+            },
+        }
+        let (ear, ear_f) = (chosen.0, chosen.2)
+        let prev = (ear + n_ring - 1) % n_ring
+        let next = (ear + 1) % n_ring
+        let n = tri_cross(ring[prev], ring[ear], ring[next])
+        if n != [0, 0, 0] {
+            let face = dominant_face(if dot_i64(n, exp) > 0 { n } else { exp })
+            emit(Quad.facet(
+                cell,
+                [ring[prev], ring[ear], ring[next]],
+                block,
+                face,
+                [lights[prev], lights[ear], lights[next]],
+                false,
+            ))
+        }
+        for j in ear..n_ring - 1 {
+            ring[j] = ring[j + 1]
+            rf[j] = rf[j + 1]
+            lights[j] = lights[j + 1]
+        }
+        n_ring -= 1
+        total_f -= ear_f
+    }
+    let n = tri_cross(ring[0], ring[1], ring[2])
+    if n != [0, 0, 0] {
+        let face = dominant_face(if dot_i64(n, exp) > 0 { n } else { exp })
+        emit(Quad.facet(cell, [ring[0], ring[1], ring[2]], block, face, [lights[0], lights[1], lights[2]], false))
+    }
+}
+
+/// Checks whether a mixed unmarked cell has a uniform surface block (returning `.Some(block)` if it can stay at cell
+/// resolution, or `.None` if it must split to unit voxels because multiple block ids appear on its surface or a crossing
+/// snaps onto an outer face under quantization).
+priv fn uniform_cell_block<S: Surface>(
+    volume: core.world.light.LightVolume,
+    adj_ground: core.world.ground.AdjacentGround,
+    mut surface: S,
+    cell_pos: [u64; 3],
+    d: [i16; 8],
+) -> Option<u16> {
+    if has_quantized_boundary_snap(d) { return .None }
+    let (cx, cy, cz) = (cell_pos[0], cell_pos[1], cell_pos[2])
+    // Precompute the 5x5x5 = 125 voxel-corner depths in this cell once.
+    let vd = [0i64; 125]
+    for y in 0u64..5 {
+        for z in 0u64..5 {
+            for x in 0u64..5 {
+                vd[x + 5 * (z + 5 * y)] = corner_depth(d, [x.to_i32(), y.to_i32(), z.to_i32()])
+            }
+        }
+    }
+    let found: Option<u16> = .None
+    for ly in 0..core.movement.facets.CELL_VOXELS {
+        for lz in 0..core.movement.facets.CELL_VOXELS {
+            for lx in 0..core.movement.facets.CELL_VOXELS {
+                let base = lx + 5 * (lz + 5 * ly)
+                let (any_pos, any_nonpos) = (false, false)
+                for dy in 0u64..2 {
+                    for dz in 0u64..2 {
+                        for dx in 0u64..2 {
+                            if vd[base + dx + 5 * (dz + 5 * dy)] > 0 { any_pos = true } else { any_nonpos = true }
+                        }
+                    }
+                }
+                if !(any_pos && any_nonpos) { continue }
+                let blk = natural_block(volume, adj_ground, mut surface, [cx * 4 + lx, cy * 4 + ly, cz * 4 + lz])
+                match found {
+                    .None => found = .Some(blk),
+                    .Some(prev) if prev == blk => {}
+                    .Some(_) => return .None,
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Whether the unsplit cell at `cell`, blending the lights of its corners over up to four voxels, is drawn darker
+/// somewhere than the sim.
+priv fn blends_too_dark(
+    mut gl: GroundLight,
+    volume: core.world.light.LightVolume,
+    cell: [u64; 3],
+    d: [i16; 8],
+    s_faces: u8,
+) -> bool {
+    let step_y = core.world.light.SIDE * core.world.light.SIDE
+    let cv = core.movement.facets.CELL_VOXELS
+    let centre = core.world.light.CENTRE
+    for t in 0u64..6 {
+        let .Some((poly, normal)) = unsplit_poly(d, t, s_faces) else { continue }
+        let drawn = [Quad {}; 30]
+        let drawn_len: u64 = 0
+        emit_natural_poly(mut gl, volume, cell, poly.verts[0..poly.len], normal, core.world.block.AIR, { q =>
+            drawn[drawn_len] = q
+            drawn_len += 1
+        })
+        if drawn_len == 0 { continue }
+        let first_lights = drawn[0].facet_lights()
+        let least = first_lights[0]
+        for qi in 0..drawn_len {
+            for lv in drawn[qi].facet_lights() {
+                least = std.num.min(least & 15, lv & 15) | std.num.min(least >> 4, lv >> 4) << 4
+            }
+        }
+        let g: [i32; 3] = [-normal[0], -normal[1], -normal[2]]
+        let axes = tet_axes(t)
+        let across = dominant_face([normal[0].to_i64(), normal[1].to_i64(), normal[2].to_i64()]) / 2
+        let flat: [u64; 2] = [(across + 1) % 3, (across + 2) % 3]
+        for n in 0..cv * cv * cv {
+            let (x, y, z) = (n % cv, n / (cv * cv), n / cv % cv)
+            let l: [i32; 3] = [x.to_i32(), y.to_i32(), z.to_i32()]
+            if l[axes[0]] < l[axes[1]] || l[axes[1]] < l[axes[2]] || !crosses_voxel(d[0], g, l) { continue }
+            let at = core.world.light.volume_index(centre + cell[0] * 4 + x, centre + cell[1] * 4 + y, centre + cell[2] * 4 + z)
+            let sim = if !volume.opaque(at) {
+                volume.light(at)
+            } else if !volume.opaque(at + step_y) {
+                volume.light(at + step_y)
+            } else {
+                0u8
+            }
+            if brighter(sim, least) == least { continue }
+            let slice = slice_voxel_tet(d[0], g, l, axes)
+            if slice.len < 3 { continue }
+            for si in 0..slice.len {
+                let a = slice.verts[si]
+                let b = slice.verts[(si + 1) % slice.len]
+                let ends: [[f64; 2]; 2] = [
+                    [a.f[flat[0]] * 64.0, a.f[flat[1]] * 64.0],
+                    [b.f[flat[0]] * 64.0, b.f[flat[1]] * 64.0],
+                ]
+                for qi in 0..drawn_len {
+                    if passes_under(drawn[qi], flat, ends, sim) { return true }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Emits natural facets for a single voxel-split unmarked cell `(cx, cy, cz)`.
+priv fn emit_split_cell<S: Surface>(
+    mut gl: GroundLight,
+    volume: core.world.light.LightVolume,
+    adj_ground: core.world.ground.AdjacentGround,
+    mut surface: S,
+    cell_pos: [u64; 3],
+    d: [i16; 8],
+    mut out: Vec<Quad>,
+) {
+    let (cx, cy, cz) = (cell_pos[0], cell_pos[1], cell_pos[2])
+    let grads = [[0i32; 3]; 6]
+    for t in 0u64..6 { grads[t] = tet_gradient(d, t) }
+    for ly in 0..core.movement.facets.CELL_VOXELS {
+        for lz in 0..core.movement.facets.CELL_VOXELS {
+            for lx in 0..core.movement.facets.CELL_VOXELS {
+                let local_v: [u64; 3] = [cx * 4 + lx, cy * 4 + ly, cz * 4 + lz]
+                let l: [i32; 3] = [lx.to_i32(), ly.to_i32(), lz.to_i32()]
+                let block: Option<u16> = .None
+                for t in 0u64..6 {
+                    let g = grads[t]
+                    let axes = tet_axes(t)
+                    if l[axes[0]] < l[axes[1]] || l[axes[1]] < l[axes[2]] || !crosses_voxel(d[0], g, l) { continue }
+                    let poly = slice_voxel_tet(d[0], g, l, axes)
+                    if poly.len < 3 { continue }
+                    let blk = match block {
+                        .Some(b) => b,
+                        .None => {
+                            let b = natural_block(volume, adj_ground, mut surface, local_v)
+                            block = .Some(b)
+                            b
+                        }
+                    }
+                    emit_natural_poly(
+                        mut gl,
+                        volume,
+                        cell_pos,
+                        poly.verts[0..poly.len],
+                        [-g[0], -g[1], -g[2]],
+                        blk,
+                        { q => out.push(q) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/// Emits natural facets at cell resolution for an unsplit cell `(cx, cy, cz)`.
+priv fn emit_unsplit_cell(
+    mut gl: GroundLight,
+    volume: core.world.light.LightVolume,
+    cell_pos: [u64; 3],
+    d: [i16; 8],
+    block: u16,
+    s_faces: u8,
+    mut out: Vec<Quad>,
+) {
+    for t in 0u64..6 {
+        if unsplit_poly(d, t, s_faces) is .Some((poly, normal)) {
+            emit_natural_poly(mut gl, volume, cell_pos, poly.verts[0..poly.len], normal, block, { q => out.push(q) })
+        }
+    }
+}
+
+/// Built faces are left for a later piece; meshing a chunk with marks (or beside one) traps here so the report names
+/// why.
+@cold
+priv fn built_faces_come_with_a_later_piece() {
+    assert false
+}
+
+/// Meshes the natural ground of the centre chunk of `volume`, lit, on faceted ground `ground` (with its six
+/// face-adjacent neighbours `adj` in `-x, +x, -y, +y, -z, +z` order) into `out`, which it clears first.
+///
+/// `level` is in `0..=COARSE_LEVELS`; natural ground is drawn identically near by and from afar. Traps if `level` is
+/// out of range, or if `ground` or any neighbour in `adj` has a mark (built faces come with a later piece).
+pub fn Mesher.mesh_faceted<S: Surface>(
+    mut m: Mesher,
+    volume: core.world.light.LightVolume,
+    ground: core.movement.facets.ChunkGround,
+    adj: [Option<view core.movement.facets.ChunkGround>; 6],
+    mut surface: S,
+    level: u64,
+    mut out: Vec<Quad>,
+) {
+    out.clear()
+    assert level <= COARSE_LEVELS
+    if has_marks(ground) { built_faces_come_with_a_later_piece() }
+    for face in 0u64..6 {
+        if adj[face] is .Some(ag) && has_marks(ag) { built_faces_come_with_a_later_piece() }
+    }
+    let mixed = ~(ground.solid | ground.open)
+    if mixed == 0 { return }
+
+    let centre = volume.centre()
+    let adj_ground = core.world.ground.AdjacentGround { centre, ground, adj }
+    m.ground_light.begin(volume)
+
+    // Pass 1: classify each mixed cell as unsplit (uniform block) or voxel-split.
+    let split_mask: u64 = 0
+    let uniform_blocks = [core.world.block.AIR; 64]
+    let cc = core.movement.facets.CHUNK_CELLS
+    for cy in 0..cc {
+        for cz in 0..cc {
+            for cx in 0..cc {
+                let ci = cell_index(cx, cy, cz)
+                if mixed >> ci & 1 == 0 { continue }
+                let d = ground.cell(ci)
+                match uniform_cell_block(volume, adj_ground, mut surface, [cx, cy, cz], d) {
+                    .Some(blk) => uniform_blocks[ci] = blk,
+                    .None => split_mask |= 1u64 << ci,
+                }
+            }
+        }
+    }
+
+    // Pass 2: split cells whose corner light blend would be darker than the sim, cascading to neighbours whose shared
+    // edges gain splits.
+    let tried = [0u8; 64]
+    let again = true
+    while again {
+        again = false
+        for ci in 0..core.movement.facets.CELLS {
+            if mixed >> ci & 1 == 0 { continue }
+            let cell = cell_at(ci)
+            if m.ground_light.is_even(cell) { continue }
+            let faces = split_faces(cell, split_mask)
+            if split_mask >> ci & 1 != 0 || tried[ci] == (faces | 1u8 << 6) { continue }
+            tried[ci] = faces | 1u8 << 6
+            if blends_too_dark(mut m.ground_light, volume, cell, ground.cell(ci), faces) {
+                split_mask |= 1u64 << ci
+                again = true
+            }
+        }
+    }
+
+    // Emit natural ground cells.
+    for ci in 0..core.movement.facets.CELLS {
+        if mixed >> ci & 1 == 0 { continue }
+        let cell = cell_at(ci)
+        let d = ground.cell(ci)
+        if split_mask >> ci & 1 != 0 {
+            emit_split_cell(mut m.ground_light, volume, adj_ground, mut surface, cell, d, mut out)
+        } else if uniform_blocks[ci] != core.world.block.AIR {
+            emit_unsplit_cell(mut m.ground_light, volume, cell, d, uniform_blocks[ci], split_faces(cell, split_mask), mut out)
+        }
+    }
+    // Built faces, clipped cuts and ladders go here once built faces are ported.
+}

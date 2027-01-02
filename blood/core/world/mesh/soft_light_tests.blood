@@ -1,0 +1,622 @@
+/// Soft light on natural ground, held against an independent BFS flood over whole scenes: never under the sim, one
+/// light at a point across chunks and levels, closed where light splits cells, and no light leaking through a thin
+/// crust or past a shut corner.
+namespace core.world.mesh
+
+priv const SL_CHUNKS: [core.world.coords.ChunkPos; 8] = [
+    core.world.coords.ChunkPos { x: 0, y: 0, z: 0 },
+    core.world.coords.ChunkPos { x: 1, y: 0, z: 0 },
+    core.world.coords.ChunkPos { x: 0, y: 0, z: 1 },
+    core.world.coords.ChunkPos { x: 1, y: 0, z: 1 },
+    core.world.coords.ChunkPos { x: 0, y: 1, z: 0 },
+    core.world.coords.ChunkPos { x: 1, y: 1, z: 0 },
+    core.world.coords.ChunkPos { x: 0, y: 1, z: 1 },
+    core.world.coords.ChunkPos { x: 1, y: 1, z: 1 },
+]
+
+priv const SL_GRID_FROM: i32 = -16
+priv const SL_GRID_SIDE: i32 = 64
+priv const SL_LAMPS: [[i32; 2]; 5] = [[14, 7], [17, 24], [15, 15], [16, 17], [8, 8]]
+
+priv fn sl_of(block: u16) -> core.world.voxel.Voxel {
+    core.world.voxel.Voxel.new(block, .Off).get() ?? core.world.voxel.Voxel.AIR
+}
+
+priv fn pack_pt(p: [i32; 3]) -> u64 {
+    ((p[0] + 65_536).to_u64() & 0xfffff)
+        | (((p[1] + 65_536).to_u64() & 0xfffff) << 20)
+        | (((p[2] + 65_536).to_u64() & 0xfffff) << 40)
+}
+
+priv struct SlGrid {
+    solid: Vec<bool>,
+    levels: Vec<u8>,
+}
+
+priv fn SlGrid.idx(at: [i32; 3]) -> Option<u64> {
+    let (x, y, z) = (at[0] - SL_GRID_FROM, at[1] - SL_GRID_FROM, at[2] - SL_GRID_FROM)
+    if x < 0 || x >= SL_GRID_SIDE || y < 0 || y >= SL_GRID_SIDE || z < 0 || z >= SL_GRID_SIDE { return .None }
+    .Some((x + SL_GRID_SIDE * (z + SL_GRID_SIDE * y)).to_u64())
+}
+
+priv fn SlGrid.is_solid(g: SlGrid, at: [i32; 3]) -> bool {
+    if SlGrid.idx(at) is .Some(i) { g.solid[i] } else { false }
+}
+
+priv fn SlGrid.level(g: SlGrid, at: [i32; 3]) -> u8 {
+    if SlGrid.idx(at) is .Some(i) { g.levels[i] } else { 0 }
+}
+
+priv fn SlGrid.seen(g: SlGrid, at: [i32; 3]) -> u8 {
+    if g.is_solid(at) { g.level([at[0], at[1] + 1, at[2]]) } else { g.level(at) }
+}
+
+priv fn SlGrid.most(g: SlGrid, at: [i32; 3], past: i32) -> u8 {
+    let lo: [i32; 3] = [((at[0] - 1) >> 6) - past, ((at[1] - 1) >> 6) - past, ((at[2] - 1) >> 6) - past]
+    let hi: [i32; 3] = [(at[0] >> 6) + past, (at[1] >> 6) + past, (at[2] >> 6) + past]
+    let best: u8 = 0
+    for y in lo[1]..=hi[1] {
+        for z in lo[2]..=hi[2] {
+            for x in lo[0]..=hi[0] {
+                let s = g.seen([x, y, z])
+                if s > best { best = s }
+            }
+        }
+    }
+    best
+}
+
+priv fn flood_sim(
+    depth_fn: (i32, i32, i32) -> i16,
+    override_voxel: (i32, i32, i32) -> Option<core.world.voxel.Voxel>,
+) -> SlGrid {
+    let table = test_palette()
+    let total = (SL_GRID_SIDE * SL_GRID_SIDE * SL_GRID_SIDE).to_u64()
+    let solid = Vec.filled(total, false)
+    let levels = Vec.filled(total, 0u8)
+    let queue: Vec<[i32; 3]> = Vec.new()
+    for cy in -1i32..=2 {
+        for cz in -1i32..=2 {
+            for cx in -1i32..=2 {
+                let pos = core.world.coords.ChunkPos.new(cx, cy, cz)
+                let (blocks, _) = make_natural_chunk(
+                    pos,
+                    depth_fn,
+                    { x, y, z => let _ = (x, y, z); T_GRASS },
+                    override_voxel,
+                )
+                for i in 0..core.world.coords.VOLUME {
+                    let v = pos.voxel(i)
+                    let at: [i32; 3] = [v.x, v.y, v.z]
+                    let .Some(gi) = SlGrid.idx(at) else { continue }
+                    let blk = blocks.voxels[i].block()
+                    if table.opaque(blk) {
+                        solid[gi] = true
+                    } else if blk == T_LAMP {
+                        levels[gi] = T_LAMP_LEVEL
+                        queue.push(at)
+                    }
+                }
+            }
+        }
+    }
+    let head: u64 = 0
+    while head < queue.len() {
+        let at = queue[head]
+        head += 1
+        let .Some(gi) = SlGrid.idx(at) else { continue }
+        let lv = levels[gi]
+        if lv <= 1 { continue }
+        let next_lv = lv - 1
+        for way in ADJ_OFFSETS {
+            let nb: [i32; 3] = [at[0] + way[0], at[1] + way[1], at[2] + way[2]]
+            let .Some(ni) = SlGrid.idx(nb) else { continue }
+            if next_lv > levels[ni] && !solid[ni] {
+                levels[ni] = next_lv
+                queue.push(nb)
+            }
+        }
+    }
+    SlGrid { solid, levels }
+}
+
+@derive(Copy)
+priv struct LitTri {
+    pts: [[i32; 3]; 3],
+    lights: [u8; 3],
+    out: [i64; 3],
+}
+
+priv fn extract_natural_tris(per_chunk: [(core.world.coords.ChunkPos, Vec<Quad>)]) -> Vec<LitTri> {
+    let tris: Vec<LitTri> = Vec.new()
+    for entry in per_chunk {
+        let c = entry.0
+        let base: [i32; 3] = [c.x * 16 * 64, c.y * 16 * 64, c.z * 16 * 64]
+        for q in entry.1 {
+            if !q.is_facet() || q.facet_cut() { continue }
+            let cell = q.facet_cell()
+            let vs = q.facet_verts()
+            let pts = [[0i32; 3]; 3]
+            for k in 0u64..3 {
+                for axis in 0u64..3 {
+                    pts[k][axis] = base[axis] + (cell[axis] * 256 + vs[k][axis].to_u64()).to_i32()
+                }
+            }
+            let a: [i64; 3] = [(pts[1][0] - pts[0][0]).to_i64(), (pts[1][1] - pts[0][1]).to_i64(), (pts[1][2] - pts[0][2]).to_i64()]
+            let b: [i64; 3] = [(pts[2][0] - pts[0][0]).to_i64(), (pts[2][1] - pts[0][1]).to_i64(), (pts[2][2] - pts[0][2]).to_i64()]
+            let out: [i64; 3] = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+            let fl = q.facet_lights()
+            tris.push(LitTri { pts, lights: [fl[0] & 15, fl[1] & 15, fl[2] & 15], out })
+        }
+    }
+    assert tris.len() > 0
+    tris
+}
+
+priv fn rem_euclid(a: i32, b: i32) -> i32 {
+    let r = a % b
+    if r < 0 { r + b } else { r }
+}
+
+priv fn hills_depth(seed: i32, x: i32, y: i32, z: i32) -> i16 {
+    let (sx, sz) = (x + 4 * seed, z + 8 * seed)
+    let bumps: [i32; 7] = [5, 9, 14, 6, 2, 11, 3]
+    let bump = bumps[rem_euclid((sx / 4) * 3 + (sz / 4) * 5, 7).to_u64()]
+    let height = 10 * Q_UNIT + sx * Q_UNIT / 5 + sz * Q_UNIT / 7 + bump * Q_UNIT / 6
+    std.num.clamp(height - y * Q_UNIT, -30_000, 30_000).to_i16()
+}
+
+priv fn steep_depth(seed: i32, x: i32, y: i32, z: i32) -> i16 {
+    let bumps: [i32; 6] = [0, 7, 3, 9, 1, 5]
+    let bump = bumps[rem_euclid((x / 4) * 5 + (z / 4) * 3 + seed, 6).to_u64()]
+    let height = -12 * Q_UNIT + x * Q_UNIT * 5 / 4 + z * Q_UNIT * (seed % 4) / 8 + bump * Q_UNIT / 2
+    std.num.clamp(height - y * Q_UNIT, -30_000, 30_000).to_i16()
+}
+
+priv fn tunnel_depth(seed: i32, x: i32, y: i32, z: i32) -> i16 {
+    let hill = steep_depth(seed, x, y, z).to_i32()
+    let (dx, dy) = (x - 16, y - 12 - seed)
+    let from_middle = dx * dx + dy * dy - 64
+    std.num.clamp(std.num.min(hill, from_middle * Q_UNIT / 16), -30_000, 30_000).to_i16()
+}
+
+priv fn over_hill(depth_fn: (i32, i32, i32) -> i16, x: i32, z: i32) -> i32 {
+    let (cx, cz) = ((x >> 2) * 4, (z >> 2) * 4)
+    for y in 0i32..32 {
+        let clear = true
+        for dx in [0i32, 4i32] {
+            for dz in [0i32, 4i32] {
+                if depth_fn(cx + dx, y, cz + dz) > 0 { clear = false }
+            }
+        }
+        if clear { return y }
+    }
+    31
+}
+
+test "ground is lit softly, never under the sim, and alike from each chunk" {
+    let softened: u64 = 0
+    let parts = 8i32
+    for seed in 0u64..SL_LAMPS.len {
+        let (lx, lz) = (SL_LAMPS[seed][0], SL_LAMPS[seed][1])
+        let s = seed.to_i32()
+        let ly = over_hill({ x, y, z => hills_depth(s, x, y, z) }, lx, lz)
+        let sim = flood_sim(
+            { x, y, z => hills_depth(s, x, y, z) },
+            { x, y, z => if x == lx && y == ly && z == lz { .Some(sl_of(T_LAMP)) } else { .None } },
+        )
+        let lights: Map<u64, u8> = Map.new()
+        for level in [0u64, 1u64, 2u64] {
+            let (per, _) = mesh_natural_scene(
+                SL_CHUNKS,
+                { x, y, z => hills_depth(s, x, y, z) },
+                { x, y, z => let _ = (x, y, z); T_GRASS },
+                { x, y, z => if x == lx && y == ly && z == lz { .Some(sl_of(T_LAMP)) } else { .None } },
+                T_GRASS,
+                level,
+            )
+            for tri in extract_natural_tris(per.view_of()) {
+                if tri.out[1] <= 0 { continue }
+                for k in 0u64..3 {
+                    let (at, lv) = (tri.pts[k], tri.lights[k])
+                    let pk = pack_pt(at)
+                    match lights.get_view(pk) {
+                        .Some(prev) => std.test.assert_eq("two lights scene $seed level $level", lv, prev),
+                        .None => { lights.insert(pk, lv) }
+                    }
+                    let (least, most) = (sim.most(at, 0), sim.most(at, REACH))
+                    assert lv >= least && lv <= most
+                    if lv > least { softened += 1 }
+                }
+                for a in 1i32..parts {
+                    for b in 1i32..parts - a {
+                        let c = parts - a - b
+                        let (fa, fb, fc, fp) = (a.to_f64(), b.to_f64(), c.to_f64(), parts.to_f64())
+                        let px = (tri.pts[0][0].to_f64() * fa + tri.pts[1][0].to_f64() * fb + tri.pts[2][0].to_f64() * fc) / fp / 64.0
+                        let py = (tri.pts[0][1].to_f64() * fa + tri.pts[1][1].to_f64() * fb + tri.pts[2][1].to_f64() * fc) / fp / 64.0
+                        let pz = (tri.pts[0][2].to_f64() * fa + tri.pts[1][2].to_f64() * fb + tri.pts[2][2].to_f64() * fc) / fp / 64.0
+                        if (px - px.round()).abs() < 0.03 || (py - py.round()).abs() < 0.03 || (pz - pz.round()).abs() < 0.03 {
+                            continue
+                        }
+                        let drawn = (tri.lights[0].to_f64() * fa + tri.lights[1].to_f64() * fb + tri.lights[2].to_f64() * fc) / fp
+                        let seen = sim.seen([px.floor().to_i32(), py.floor().to_i32(), pz.floor().to_i32()]).to_f64()
+                        assert drawn > seen - 0.05
+                    }
+                }
+            }
+        }
+    }
+    assert softened > 100
+}
+
+test "steep ground has one light at a point" {
+    let lit: u64 = 0
+    for seed in 0u64..4 {
+        let (lx, lz) = (SL_LAMPS[seed][0], SL_LAMPS[seed][1])
+        let s = seed.to_i32()
+        let ly = over_hill({ x, y, z => steep_depth(s, x, y, z) }, lx, lz)
+        let sim = flood_sim(
+            { x, y, z => steep_depth(s, x, y, z) },
+            { x, y, z => if x == lx && y == ly && z == lz { .Some(sl_of(T_LAMP)) } else { .None } },
+        )
+        let lights: Map<u64, u8> = Map.new()
+        for level in [0u64, 1u64] {
+            let (per, _) = mesh_natural_scene(
+                SL_CHUNKS,
+                { x, y, z => steep_depth(s, x, y, z) },
+                { x, y, z => let _ = (x, y, z); T_GRASS },
+                { x, y, z => if x == lx && y == ly && z == lz { .Some(sl_of(T_LAMP)) } else { .None } },
+                T_GRASS,
+                level,
+            )
+            for tri in extract_natural_tris(per.view_of()) {
+                if tri.out[1] <= 0 { continue }
+                for k in 0u64..3 {
+                    let (at, lv) = (tri.pts[k], tri.lights[k])
+                    let pk = pack_pt(at)
+                    match lights.get_view(pk) {
+                        .Some(prev) => std.test.assert_eq("steep two lights scene $seed", lv, prev),
+                        .None => { lights.insert(pk, lv) }
+                    }
+                    assert lv >= sim.most(at, 0)
+                    if lv > 0 { lit += 1 }
+                }
+            }
+        }
+    }
+    assert lit > 1000
+}
+
+test "a tunnel has one light at a point all round" {
+    let (hung, joined, parted) = (0u64, 0u64, 0u64)
+    let spots: [[i32; 2]; 4] = [[8, 7], [9, 15], [12, 16], [18, 24]]
+    for seed in 0u64..4 {
+        let (ly, lz) = (spots[seed][0], spots[seed][1])
+        let s = seed.to_i32()
+        let sim = flood_sim(
+            { x, y, z => tunnel_depth(s, x, y, z) },
+            { x, y, z => if x == 15 && y == ly && z == lz { .Some(sl_of(T_LAMP)) } else { .None } },
+        )
+        let by_pt: Map<u64, u64> = Map.new()
+        let lists: Vec<Vec<(u8, [i64; 3])>> = Vec.new()
+        for level in [0u64, 1u64] {
+            let (per, _) = mesh_natural_scene(
+                SL_CHUNKS,
+                { x, y, z => tunnel_depth(s, x, y, z) },
+                { x, y, z => let _ = (x, y, z); T_GRASS },
+                { x, y, z => if x == 15 && y == ly && z == lz { .Some(sl_of(T_LAMP)) } else { .None } },
+                T_GRASS,
+                level,
+            )
+            for tri in extract_natural_tris(per.view_of()) {
+                for k in 0u64..3 {
+                    let (at, lv) = (tri.pts[k], tri.lights[k])
+                    assert lv >= sim.most(at, 0)
+                    if tri.out[1] < 0 && lv > 0 { hung += 1 }
+                    let pk = pack_pt(at)
+                    let idx = match by_pt.get_view(pk) {
+                        .Some(i) => i,
+                        .None => {
+                            let i = lists.len()
+                            lists.push(Vec.new())
+                            by_pt.insert(pk, i)
+                            i
+                        }
+                    }
+                    lists[idx].push((lv, tri.out))
+                }
+            }
+        }
+        for facets in lists {
+            for i in 0..facets.len() {
+                let (lv, out) = (facets[i].0, facets[i].1)
+                let oo = out[0].to_f64() * out[0].to_f64() + out[1].to_f64() * out[1].to_f64() + out[2].to_f64() * out[2].to_f64()
+                for j in 0..facets.len() {
+                    let (one, other) = (facets[j].0, facets[j].1)
+                    let dot = out[0].to_f64() * other[0].to_f64() + out[1].to_f64() * other[1].to_f64() + out[2].to_f64() * other[2].to_f64()
+                    let bb = other[0].to_f64() * other[0].to_f64() + other[1].to_f64() * other[1].to_f64() + other[2].to_f64() * other[2].to_f64()
+                    if !(dot > 0.0 && 4.0 * dot * dot > oo * bb) { continue }
+                    let off: u8 = if (out[1] < 0) != (other[1] < 0) { 1 } else { 0 }
+                    let diff = if lv >= one { lv - one } else { one - lv }
+                    assert diff <= off
+                    if lv != one { parted += 1 }
+                    if lv > 0 && out[1] >= 0 && other[1] < 0 { joined += 1 }
+                }
+            }
+        }
+    }
+    assert hung > 1000 && joined > 100 && parted * 50 < joined
+}
+
+test "ground split for its light stays closed" {
+    for seed in 0u64..SL_LAMPS.len {
+        let (lx, lz) = (SL_LAMPS[seed][0], SL_LAMPS[seed][1])
+        let s = seed.to_i32()
+        let ly = over_hill({ x, y, z => hills_depth(s, x, y, z) }, lx, lz)
+        let (per_near, tris_near) = mesh_natural_scene(
+            SL_CHUNKS,
+            { x, y, z => hills_depth(s, x, y, z) },
+            { x, y, z => let _ = (x, y, z); T_GRASS },
+            { x, y, z => if x == lx && y == ly && z == lz { .Some(sl_of(T_LAMP)) } else { .None } },
+            T_GRASS,
+            0,
+        )
+        let (per_far, tris_far) = mesh_natural_scene(
+            SL_CHUNKS,
+            { x, y, z => hills_depth(s, x, y, z) },
+            { x, y, z => let _ = (x, y, z); T_GRASS },
+            { x, y, z => if x == lx && y == ly && z == lz { .Some(sl_of(T_LAMP)) } else { .None } },
+            T_GRASS,
+            1,
+        )
+        let (per_unlit, _) = mesh_natural_scene(
+            SL_CHUNKS,
+            { x, y, z => hills_depth(s, x, y, z) },
+            { x, y, z => let _ = (x, y, z); T_GRASS },
+            { x, y, z => let _ = (x, y, z); Option<core.world.voxel.Voxel>.None },
+            T_GRASS,
+            0,
+        )
+        let (q_near, q_unlit) = (0u64, 0u64)
+        for e in per_near { q_near += e.1.len() }
+        for e in per_unlit { q_unlit += e.1.len() }
+        assert q_near > q_unlit
+        let chk_n = check_closed(tris_near.view_of(), [0, 0, 0], [32 * 64, 32 * 64, 32 * 64])
+        let chk_f = check_closed(tris_far.view_of(), [0, 0, 0], [32 * 64, 32 * 64, 32 * 64])
+        assert only_hairlines(chk_n.where_open.view_of()) && only_hairlines(chk_f.where_open.view_of())
+        // Natural ground at level 0 and level 1 is identical quad-for-quad.
+        for ci in 0..per_near.len() {
+            assert per_near[ci].1 == per_far[ci].1
+        }
+    }
+}
+
+/// A tunnel's light does not come through a thin crust: one solid voxel thick (`y = 12`) separates the lit cave
+/// (`y = 11` open, lit) from the dark surface (`y = 13` open, dark).
+test "a tunnel's light does not come through a thin crust" {
+    let sim = flood_sim(
+        { x, y, z =>
+            let top = (13 - y) * Q_UNIT
+            let cx = std.num.max(10 - x, x - 21)
+            let cz = std.num.max(10 - z, z - 21)
+            let cave = if cx < 0 && cz < 0 && y == 8 { -2048 } else { 30_000 }
+            std.num.clamp(std.num.min(top, cave), -30_000, 30_000).to_i16()
+        },
+        { x, y, z => if x == 16 && y == 11 && z == 16 { .Some(sl_of(T_LAMP)) } else { .None } },
+    )
+    // Confirm the crust is strictly one voxel thick at (16, 12, 16) and seals the cave.
+    assert !sim.is_solid([16, 11, 16]) && sim.level([16, 11, 16]) == T_LAMP_LEVEL
+    assert sim.is_solid([16, 12, 16])
+    assert !sim.is_solid([16, 13, 16])
+    for z in 0i32..32 {
+        for x in 0i32..32 {
+            std.test.assert_eq("sealed crust sim at $x, $z", sim.level([x, 13, z]), 0u8)
+        }
+    }
+    let (per, _) = mesh_natural_scene(
+        SL_CHUNKS,
+        { x, y, z =>
+            let top = (13 - y) * Q_UNIT
+            let cx = std.num.max(10 - x, x - 21)
+            let cz = std.num.max(10 - z, z - 21)
+            let cave = if cx < 0 && cz < 0 && y == 8 { -2048 } else { 30_000 }
+            std.num.clamp(std.num.min(top, cave), -30_000, 30_000).to_i16()
+        },
+        { x, y, z => let _ = (x, y, z); T_STONE },
+        { x, y, z => if x == 16 && y == 11 && z == 16 { .Some(sl_of(T_LAMP)) } else { .None } },
+        T_STONE,
+        0,
+    )
+    let (outside_dark, inside_lit) = (0u64, 0u64)
+    for tri in extract_natural_tris(per.view_of()) {
+        for k in 0u64..3 {
+            let (at, lv) = (tri.pts[k], tri.lights[k])
+            if at[1] >= 13 * 64 {
+                std.test.assert_eq("light leaked through thin crust", lv, 0u8)
+                outside_dark += 1
+            } else if lv > 0 {
+                inside_lit += 1
+            }
+        }
+    }
+    assert outside_dark > 500 && inside_lit > 500
+}
+
+priv fn flat_depth(x: i32, y: i32, z: i32) -> i16 {
+    let _ = (x, z)
+    std.num.clamp((8 - y) * Q_UNIT, -30_000, 30_000).to_i16()
+}
+
+/// Light does not pass the corner of a shut room on unmarked ground, where inside and outside meet in an edge alone.
+test "light does not pass a shut corner" {
+    for spot in [[6i32, 6i32], [15i32, 7i32], [15i32, 15i32]] {
+        let (x, z) = (spot[0], spot[1])
+        for case in [(false, false), (false, true), (true, false)] {
+            let (gap, beyond) = (case.0, case.1)
+            let sim = flood_sim(
+                { vx, vy, vz => flat_depth(vx, vy, vz) },
+                { vx, vy, vz =>
+                    let (dx, dy, dz) = (vx - x, vy - 8, vz - z)
+                    if dx == 0 && dy == 0 && dz == 0 {
+                        .Some(sl_of(T_LAMP))
+                    } else if beyond && dx == 4 && dy == 0 && dz == 1 {
+                        .Some(sl_of(T_LAMP))
+                    } else if gap && dx == 1 && dy == 0 && dz == 0 {
+                        .None
+                    } else if (dx == 0 && dy == 1 && dz == 0)
+                        || ((dx == -1 || dx == 1) && dy == 0 && dz == 0)
+                        || (dx == 0 && dy == 0 && (dz == -1 || dz == 1))
+                    {
+                        .Some(sl_of(T_WALL))
+                    } else {
+                        .None
+                    }
+                },
+            )
+            let (per, _) = mesh_natural_scene(
+                SL_CHUNKS,
+                { vx, vy, vz => flat_depth(vx, vy, vz) },
+                { vx, vy, vz => let _ = (vx, vy, vz); T_GRASS },
+                { vx, vy, vz =>
+                    let (dx, dy, dz) = (vx - x, vy - 8, vz - z)
+                    if dx == 0 && dy == 0 && dz == 0 {
+                        .Some(sl_of(T_LAMP))
+                    } else if beyond && dx == 4 && dy == 0 && dz == 1 {
+                        .Some(sl_of(T_LAMP))
+                    } else if gap && dx == 1 && dy == 0 && dz == 0 {
+                        .None
+                    } else if (dx == 0 && dy == 1 && dz == 0)
+                        || ((dx == -1 || dx == 1) && dy == 0 && dz == 0)
+                        || (dx == 0 && dy == 0 && (dz == -1 || dz == 1))
+                    {
+                        .Some(sl_of(T_WALL))
+                    } else {
+                        .None
+                    }
+                },
+                T_GRASS,
+                0,
+            )
+            let outside: Map<u64, u8> = Map.new()
+            let (inside_ok, inside_seen, any_out_lit) = (true, false, false)
+            for tri in extract_natural_tris(per.view_of()) {
+                if tri.out[1] <= 0 { continue }
+                let mx = (tri.pts[0][0] + tri.pts[1][0] + tri.pts[2][0]) / 3 >> 6
+                let mz = (tri.pts[0][2] + tri.pts[1][2] + tri.pts[2][2]) / 3 >> 6
+                if sim.is_solid([mx, 8, mz]) { continue }
+                for k in 0u64..3 {
+                    let (at, lv) = (tri.pts[k], tri.lights[k])
+                    if mx == x && mz == z {
+                        inside_seen = true
+                        if lv != T_LAMP_LEVEL { inside_ok = false }
+                    } else {
+                        let pk = pack_pt(at)
+                        match outside.get_view(pk) {
+                            .Some(prev) => std.test.assert_eq("shut corner two lights", lv, prev),
+                            .None => { outside.insert(pk, lv) }
+                        }
+                        if lv > 0 { any_out_lit = true }
+                    }
+                }
+            }
+            assert inside_seen && inside_ok
+            let corner_k = pack_pt([(x + 1) * 64, 8 * 64, (z + 1) * 64])
+            let corner = outside.get_view(corner_k).get() ?? 255u8
+            let beside = sim.level([x + 1, 8, z + 1])
+            let most = if gap { T_LAMP_LEVEL } else if beside > 0 { T_LAMP_LEVEL - 1 } else { 0u8 }
+            assert corner >= beside && corner <= most
+            std.test.assert_eq("outside lit matches gap||beyond", any_out_lit, gap || beyond)
+        }
+    }
+}
+
+/// Reusing one `Mesher` and `LightVolume` across shut -> open -> shut leaves no stale soft-light cache behind.
+test "ground behind a wall is lit only while a way is open" {
+    let table = test_palette()
+    let mesher = Mesher.new()
+    let volume = core.world.light.LightVolume.new()
+    let buf: Vec<Quad> = Vec.with_capacity(MAX_QUADS)
+    let no_top = core.world.light.ColumnTops { heights: [core.world.light.NO_TOP; 256] }
+
+    let sides_of = [0u8; 6]
+    let shut_quads: Vec<Quad> = Vec.new()
+    let again_quads: Vec<Quad> = Vec.new()
+    for step in 0u64..3 {
+        let open = step == 1
+        let blocks_map: Map<u64, core.world.chunk.Blocks> = Map.new()
+        let grounds_map: Map<u64, core.movement.facets.ChunkGround> = Map.new()
+        for c in SL_CHUNKS {
+            for n in 0..core.world.light.NEIGHBOURS {
+                let off = core.world.light.neighbour_offset(n)
+                let np = core.world.coords.ChunkPos.new(c.x + off[0], c.y + off[1], c.z + off[2])
+                let key = pack_chunk(np)
+                if blocks_map.get_view(key) is .Some(_) { continue }
+                let (b, g) = make_natural_chunk(
+                    np,
+                    { vx, vy, vz => flat_depth(vx, vy, vz) },
+                    { vx, vy, vz => let _ = (vx, vy, vz); T_GRASS },
+                    { vx, vy, vz =>
+                        if vx == 14 && vy == 8 && vz == 7 {
+                            .Some(sl_of(T_LAMP))
+                        } else if open && vx == 15 && (vy == 8 || vy == 9) && (vz == 7 || vz == 8) {
+                            .Some(sl_of(core.world.block.AIR))
+                        } else if vx == 15 && vy >= 8 {
+                            .Some(sl_of(T_WALL))
+                        } else {
+                            .None
+                        }
+                    },
+                )
+                blocks_map.insert(key, b)
+                grounds_map.insert(key, g)
+            }
+        }
+        let (past_max, own_max) = (0u8, 0u8)
+        for c in SL_CHUNKS {
+            volume.begin(c, [no_top; 9])
+            for n in 0..core.world.light.NEIGHBOURS {
+                let off = core.world.light.neighbour_offset(n)
+                let np = core.world.coords.ChunkPos.new(c.x + off[0], c.y + off[1], c.z + off[2])
+                if blocks_map.get_view(pack_chunk(np)) is .Some(b) { volume.lay(n, b, table) }
+            }
+            volume.light_up(table)
+            let cg = grounds_map.get_view(pack_chunk(c)).get() ?? core.movement.facets.ChunkGround.new([0i16; 125])
+            let adj: [Option<view core.movement.facets.ChunkGround>; 6] = [
+                grounds_map.get_view(pack_chunk(core.world.coords.ChunkPos.new(c.x - 1, c.y, c.z))),
+                grounds_map.get_view(pack_chunk(core.world.coords.ChunkPos.new(c.x + 1, c.y, c.z))),
+                grounds_map.get_view(pack_chunk(core.world.coords.ChunkPos.new(c.x, c.y - 1, c.z))),
+                grounds_map.get_view(pack_chunk(core.world.coords.ChunkPos.new(c.x, c.y + 1, c.z))),
+                grounds_map.get_view(pack_chunk(core.world.coords.ChunkPos.new(c.x, c.y, c.z - 1))),
+                grounds_map.get_view(pack_chunk(core.world.coords.ChunkPos.new(c.x, c.y, c.z + 1))),
+            ]
+            let surface = ConstSurface { block: T_GRASS }
+            mesh_zero_alloc(mut mesher, volume, cg, adj, mut surface, 0, mut buf)
+            let base_x = c.x * 16 * 64
+            for q in buf {
+                if step == 0 { shut_quads.push(q) }
+                if step == 2 { again_quads.push(q) }
+                let cell = q.facet_cell()
+                let vs = q.facet_verts()
+                let ls = q.facet_lights()
+                let (all_past, all_own) = (true, true)
+                for k in 0u64..3 {
+                    let wx = base_x + (cell[0] * 256 + vs[k][0].to_u64()).to_i32()
+                    if wx < 16 * 64 { all_past = false }
+                    if wx > 15 * 64 { all_own = false }
+                }
+                if all_past {
+                    for lv in ls { if lv & 15 > past_max { past_max = lv & 15 } }
+                }
+                if all_own {
+                    for lv in ls { if lv & 15 > own_max { own_max = lv & 15 } }
+                }
+            }
+        }
+        sides_of[step * 2] = past_max
+        sides_of[step * 2 + 1] = own_max
+    }
+    std.test.assert_eq("shut sides", (sides_of[0], sides_of[1]), (0u8, T_LAMP_LEVEL))
+    std.test.assert_eq("opened sides", (sides_of[2], sides_of[3]), (T_LAMP_LEVEL - 1, T_LAMP_LEVEL))
+    std.test.assert_eq("shut again sides", (sides_of[4], sides_of[5]), (0u8, T_LAMP_LEVEL))
+    assert again_quads == shut_quads
+}

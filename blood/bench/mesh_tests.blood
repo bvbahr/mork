@@ -1,0 +1,107 @@
+/// Trap tests for the natural-ground mesher: any mark (`dug` or `whole`) on the centre chunk or any of the six
+/// face-adjacent chunks traps with `built_faces_come_with_a_later_piece`, and an out-of-range `level` traps.
+namespace bench
+
+priv struct DummySurface {}
+
+impl core.world.mesh.Surface for DummySurface {
+    fn surface_at(
+        mut s: DummySurface,
+        sliver: core.world.coords.VoxelPos,
+        _held: core.world.coords.VoxelPos -> Option<core.world.ground.HeldSide>,
+    ) -> u16 {
+        let _ = sliver
+        1
+    }
+}
+
+priv fn plain_volume() -> core.world.light.LightVolume {
+    let table = core.world.block.MorkBlockTable { kinds: 2 }
+    table.blocks[1] = core.world.block.MorkBlock { opaque: true, solid: true, emission: 0, shape: .Cube }
+    let volume = core.world.light.LightVolume.new()
+    let tops = core.world.light.ColumnTops { heights: [core.world.light.NO_TOP; 256] }
+    volume.begin(core.world.coords.ChunkPos.new(0, 0, 0), [tops; 9])
+    volume.light_up(table)
+    volume
+}
+
+priv fn unmarked_ground() -> core.movement.facets.ChunkGround {
+    let nodes = [0i16; 125]
+    for y in 0u64..5 {
+        let d = (8 - y.to_i32() * 4) * 256
+        for z in 0u64..5 {
+            for x in 0u64..5 { nodes[x + 5 * (z + 5 * y)] = d.to_i16() }
+        }
+    }
+    core.movement.facets.ChunkGround.new(nodes)
+}
+
+test "a marked centre or adjacent chunk traps with the built-faces message" {
+    provide { std.test.TrapChild } {
+        let volume = plain_volume()
+        let plain = unmarked_ground()
+        // Unmarked centre and unmarked neighbours succeed.
+        let mesher = core.world.mesh.Mesher.new()
+        let out: Vec<core.world.mesh.Quad> = Vec.new()
+        let surface = DummySurface {}
+        let ok_adj: [Option<view core.movement.facets.ChunkGround>; 6] = [
+            .Some(plain),
+            .Some(plain),
+            .Some(plain),
+            .Some(plain),
+            .Some(plain),
+            .Some(plain),
+        ]
+        mesher.mesh_faceted(volume, plain, ok_adj, mut surface, 0, mut out)
+
+        // Centre dug mark traps with message.
+        std.test.expect_trap_msg("built_faces_come_with_a_later_piece", { =>
+            let m = core.world.mesh.Mesher.new()
+            let v = plain_volume()
+            let g = unmarked_ground()
+            g.set_mark([2, 2, 2], .Some(.Nothing))
+            let s = DummySurface {}
+            let q: Vec<core.world.mesh.Quad> = Vec.new()
+            m.mesh_faceted(v, g, [.None; 6], mut s, 0, mut q)
+        })
+
+        // Centre whole mark traps with message.
+        std.test.expect_trap_msg("built_faces_come_with_a_later_piece", { =>
+            let m = core.world.mesh.Mesher.new()
+            let v = plain_volume()
+            let g = unmarked_ground()
+            g.set_mark([2, 2, 2], .Some(.Whole))
+            let s = DummySurface {}
+            let q: Vec<core.world.mesh.Quad> = Vec.new()
+            m.mesh_faceted(v, g, [.None; 6], mut s, 0, mut q)
+        })
+
+        // Every one of the six face-adjacent neighbours with a dug or whole mark traps with message.
+        for face in 0u64..6 {
+            for whole in [false, true] {
+                std.test.expect_trap_msg("built_faces_come_with_a_later_piece", { =>
+                    let m = core.world.mesh.Mesher.new()
+                    let v = plain_volume()
+                    let centre = unmarked_ground()
+                    let marked = unmarked_ground()
+                    marked.set_mark([1, 1, 1], .Some(if whole { .Whole } else { .Nothing }))
+                    let adj: [Option<view core.movement.facets.ChunkGround>; 6] = [.None; 6]
+                    adj[face] = .Some(marked)
+                    let s = DummySurface {}
+                    let q: Vec<core.world.mesh.Quad> = Vec.new()
+                    m.mesh_faceted(v, centre, adj, mut s, 0, mut q)
+                })
+            }
+        }
+
+        // Out-of-range level traps.
+        std.test.expect_trap({ =>
+            let m = core.world.mesh.Mesher.new()
+            let v = plain_volume()
+            let g = unmarked_ground()
+            let s = DummySurface {}
+            let q: Vec<core.world.mesh.Quad> = Vec.new()
+            m.mesh_faceted(v, g, [.None; 6], mut s, core.world.mesh.COARSE_LEVELS + 1, mut q)
+        })
+    }
+}

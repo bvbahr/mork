@@ -1,0 +1,799 @@
+/// Tests of the zero-alloc faceted-ground mesher (`Mesher.mesh_faceted` and `has_faces_faceted`) on unmarked natural
+/// ground scenes: slope, crest with mixed road/turf blocks, tunnel roof, densest unmarked ground, sliver-only chunk,
+/// and the real map's tunnel mouth and spawn.
+namespace core.world.mesh
+
+const Q_UNIT: i32 = 256
+const ADJ_OFFSETS: [[i32; 3]; 6] = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]]
+
+const T_GRASS: u16 = 1
+const T_STONE: u16 = 2
+const T_ROAD: u16 = 3
+const T_WALL: u16 = 4
+const T_LAMP: u16 = 11
+const T_LAMP_LEVEL: u8 = 13
+
+fn test_palette() -> core.world.block.MorkBlockTable {
+    let table = core.world.block.MorkBlockTable { kinds: 12 }
+    let solid = core.world.block.MorkBlock { opaque: true, solid: true, emission: 0, shape: .Cube }
+    table.blocks[T_GRASS.to_u64()] = solid
+    table.blocks[T_STONE.to_u64()] = solid
+    table.blocks[T_ROAD.to_u64()] = solid
+    table.blocks[T_WALL.to_u64()] = solid
+    table.blocks[T_LAMP.to_u64()] = core.world.block.MorkBlock {
+        opaque: false,
+        solid: false,
+        emission: T_LAMP_LEVEL,
+        shape: .Cube,
+    }
+    table
+}
+
+/// Evaluates `depth_fn(wx, wy, wz)` at the 125 cell corners of `chunk`.
+fn nodes_from(chunk: core.world.coords.ChunkPos, depth_fn: (i32, i32, i32) -> i16) -> [i16; 125] {
+    let base = chunk.voxel(0)
+    let nodes = [0i16; 125]
+    let ns = core.movement.facets.NODES_A_SIDE
+    for y in 0..ns {
+        for z in 0..ns {
+            for x in 0..ns {
+                let wx = base.x + (x * core.movement.facets.CELL_VOXELS).to_i32()
+                let wy = base.y + (y * core.movement.facets.CELL_VOXELS).to_i32()
+                let wz = base.z + (z * core.movement.facets.CELL_VOXELS).to_i32()
+                nodes[x + ns * (z + ns * y)] = depth_fn(wx, wy, wz)
+            }
+        }
+    }
+    nodes
+}
+
+/// Builds sampled voxels and unmarked `ChunkGround` for `chunk`.
+fn make_natural_chunk(
+    chunk: core.world.coords.ChunkPos,
+    depth_fn: (i32, i32, i32) -> i16,
+    natural_block: (i32, i32, i32) -> u16,
+    override_voxel: (i32, i32, i32) -> Option<core.world.voxel.Voxel>,
+) -> (core.world.chunk.Blocks, core.movement.facets.ChunkGround) {
+    let nodes = nodes_from(chunk, depth_fn)
+    let ground = core.movement.facets.ChunkGround.new(nodes)
+    let blocks = core.world.chunk.Blocks.air()
+    let base = chunk.voxel(0)
+    for i in 0..core.world.coords.VOLUME {
+        let (lx, ly, lz) = core.world.coords.local_xyz(i)
+        let (wx, wy, wz) = (base.x + lx.to_i32(), base.y + ly.to_i32(), base.z + lz.to_i32())
+        if override_voxel(wx, wy, wz) is .Some(v) {
+            blocks.voxels[i] = v
+        } else if ground.filled([lx, ly, lz]) {
+            blocks.voxels[i] = core.world.voxel.Voxel.new(natural_block(wx, wy, wz), .Default).get() ?? core.world.voxel.Voxel.AIR
+        }
+    }
+    (blocks, ground)
+}
+
+/// Constant fallback block implementing `Surface`.
+struct ConstSurface { block: u16 }
+
+impl Surface for ConstSurface {
+    fn surface_at(
+        mut s: ConstSurface,
+        sliver: core.world.coords.VoxelPos,
+        _held: core.world.coords.VoxelPos -> Option<core.world.ground.HeldSide>,
+    ) -> u16 {
+        let _ = sliver
+        s.block
+    }
+}
+
+/// Real-map sliver fallback implementing `Surface`.
+priv struct GeneratedSurface {
+    of: core.world.ground.SquareView,
+    source: core.world.map.noise.Cells,
+}
+
+impl Surface for GeneratedSurface {
+    fn surface_at(
+        mut s: GeneratedSurface,
+        sliver: core.world.coords.VoxelPos,
+        held: core.world.coords.VoxelPos -> Option<core.world.ground.HeldSide>,
+    ) -> u16 {
+        core.world.ground.generated_sliver_block(s.of, mut s.source, sliver, held)
+    }
+}
+
+/// Enforces zero heap allocations during `Mesher.mesh_faceted` once `mesher` and `out` have their capacity.
+@budget(max_heap_allocs: 0)
+fn mesh_zero_alloc<S: Surface>(
+    mut mesher: Mesher,
+    volume: core.world.light.LightVolume,
+    ground: core.movement.facets.ChunkGround,
+    adj: [Option<view core.movement.facets.ChunkGround>; 6],
+    mut surface: S,
+    level: u64,
+    mut out: Vec<Quad>,
+) {
+    mesher.mesh_faceted(volume, ground, adj, mut surface, level, mut out)
+}
+
+/// Decodes every drawn facet triangle of `quads` into world 1/64-voxel integer coordinates.
+fn world_triangles(chunk: core.world.coords.ChunkPos, quads: [Quad]) -> Vec<[[i32; 3]; 3]> {
+    let base: [i32; 3] = [chunk.x * 16 * 64, chunk.y * 16 * 64, chunk.z * 16 * 64]
+    let tris: Vec<[[i32; 3]; 3]> = Vec.new()
+    for q in quads {
+        assert q.is_facet()
+        let cell = q.facet_cell()
+        let vs = q.facet_verts()
+        let t = [[0i32; 3]; 3]
+        for k in 0u64..3 {
+            for axis in 0u64..3 {
+                t[k][axis] = base[axis] + (cell[axis] * 256 + vs[k][axis].to_u64()).to_i32()
+            }
+        }
+        tris.push(t)
+    }
+    tris
+}
+
+@derive(Copy, Eq)
+struct EdgeRecord {
+    a: [i32; 3],
+    b: [i32; 3],
+    way: i32,
+}
+
+priv fn cmp_pt(a: [i32; 3], b: [i32; 3]) -> std.Ordering {
+    if a[0] != b[0] { return if a[0] < b[0] { .Less } else { .Greater } }
+    if a[1] != b[1] { return if a[1] < b[1] { .Less } else { .Greater } }
+    if a[2] != b[2] { return if a[2] < b[2] { .Less } else { .Greater } }
+    .Equal
+}
+
+priv fn cmp_edge(x: EdgeRecord, y: EdgeRecord) -> std.Ordering {
+    let ca = cmp_pt(x.a, y.a)
+    if ca != .Equal { return ca }
+    cmp_pt(x.b, y.b)
+}
+
+priv fn cmp_tri(x: [[i32; 3]; 3], y: [[i32; 3]; 3]) -> std.Ordering {
+    for k in 0u64..3 {
+        let c = cmp_pt(x[k], y[k])
+        if c != .Equal { return c }
+    }
+    .Equal
+}
+
+struct SurfaceCheck {
+    triangles: u64,
+    open: u64,
+    twice: u64,
+    degenerate: u64,
+    where_open: Vec<([i32; 3], [i32; 3])>,
+}
+
+/// Checks that `tris` form a closed manifold inside `[low, high]` (1/64-voxel world units): every interior edge is
+/// walked once each way (`open == 0`), no triangle is duplicated (`twice == 0`), and none has zero area.
+fn check_closed(tris: [[[i32; 3]; 3]], low: [i32; 3], high: [i32; 3]) -> SurfaceCheck {
+    let edges: Vec<EdgeRecord> = Vec.with_capacity(tris.len * 3)
+    let sorted_tris: Vec<[[i32; 3]; 3]> = Vec.with_capacity(tris.len)
+    let degenerate: u64 = 0
+    for t in tris {
+        let e1: [i64; 3] = [(t[1][0] - t[0][0]).to_i64(), (t[1][1] - t[0][1]).to_i64(), (t[1][2] - t[0][2]).to_i64()]
+        let e2: [i64; 3] = [(t[2][0] - t[0][0]).to_i64(), (t[2][1] - t[0][1]).to_i64(), (t[2][2] - t[0][2]).to_i64()]
+        let nx = e1[1] * e2[2] - e1[2] * e2[1]
+        let ny = e1[2] * e2[0] - e1[0] * e2[2]
+        let nz = e1[0] * e2[1] - e1[1] * e2[0]
+        if nx == 0 && ny == 0 && nz == 0 { degenerate += 1 }
+        for i in 0u64..3 {
+            let (a, b) = (t[i], t[(i + 1) % 3])
+            if cmp_pt(a, b) == .Less {
+                edges.push(EdgeRecord { a, b, way: 1 })
+            } else {
+                edges.push(EdgeRecord { a: b, b: a, way: -1 })
+            }
+        }
+        let s = t
+        if cmp_pt(s[1], s[0]) == .Less { let tmp = s[0]; s[0] = s[1]; s[1] = tmp }
+        if cmp_pt(s[2], s[1]) == .Less { let tmp = s[1]; s[1] = s[2]; s[2] = tmp }
+        if cmp_pt(s[1], s[0]) == .Less { let tmp = s[0]; s[0] = s[1]; s[1] = tmp }
+        sorted_tris.push(s)
+    }
+    edges.sort_by { x, y => cmp_edge(x, y) }
+    sorted_tris.sort_by { x, y => cmp_tri(x, y) }
+    let twice: u64 = 0
+    let ti: u64 = 0
+    while ti < sorted_tris.len() {
+        let j = ti + 1
+        while j < sorted_tris.len() && sorted_tris[j] == sorted_tris[ti] { j += 1 }
+        if j - ti > 1 { twice += 1 }
+        ti = j
+    }
+    let where_open: Vec<([i32; 3], [i32; 3])> = Vec.new()
+    let ei: u64 = 0
+    while ei < edges.len() {
+        let a = edges[ei].a
+        let b = edges[ei].b
+        let sum = 0i32
+        while ei < edges.len() && edges[ei].a == a && edges[ei].b == b {
+            sum += edges[ei].way
+            ei += 1
+        }
+        if sum != 0 {
+            let on_rim = false
+            for k in 0u64..3 {
+                if (a[k] == low[k] && b[k] == low[k]) || (a[k] == high[k] && b[k] == high[k]) { on_rim = true }
+            }
+            if !on_rim { where_open.push((a, b)) }
+        }
+    }
+    SurfaceCheck { triangles: tris.len, open: where_open.len(), twice, degenerate, where_open }
+}
+
+/// Whether nothing is open between `edges` but cracks under two 64ths of a voxel wide, which the rounding of crossings
+/// leaves where the ground passes a corner that near.
+fn only_hairlines(edges: [([i32; 3], [i32; 3])]) -> bool {
+    for own in 0..edges.len {
+        let (a, b) = (edges[own].0, edges[own].1)
+        let mid: [f64; 3] = [(a[0] + b[0]).to_f64() / 2.0, (a[1] + b[1]).to_f64() / 2.0, (a[2] + b[2]).to_f64() / 2.0]
+        let near = false
+        for other in 0..edges.len {
+            if other == own { continue }
+            let (c, d) = (edges[other].0, edges[other].1)
+            let cf: [f64; 3] = [c[0].to_f64(), c[1].to_f64(), c[2].to_f64()]
+            let way: [f64; 3] = [(d[0] - c[0]).to_f64(), (d[1] - c[1]).to_f64(), (d[2] - c[2]).to_f64()]
+            let ww = way[0] * way[0] + way[1] * way[1] + way[2] * way[2]
+            if ww == 0.0 { continue }
+            let to_mid: [f64; 3] = [mid[0] - cf[0], mid[1] - cf[1], mid[2] - cf[2]]
+            let along = std.f64.clamp((to_mid[0] * way[0] + to_mid[1] * way[1] + to_mid[2] * way[2]) / ww, 0.0, 1.0)
+            let ox = cf[0] + along * way[0] - mid[0]
+            let oy = cf[1] + along * way[1] - mid[1]
+            let oz = cf[2] + along * way[2] - mid[2]
+            if ox * ox + oy * oy + oz * oz < 4.0 {
+                near = true
+                break
+            }
+        }
+        if !near { return false }
+    }
+    true
+}
+
+/// Chunk coordinate pack key for a local test patch map.
+fn pack_chunk(c: core.world.coords.ChunkPos) -> u64 {
+    ((c.x + 1_000_000).to_u64() & 0x1fffff)
+        | (((c.y + 1_000_000).to_u64() & 0x1fffff) << 21)
+        | (((c.z + 1_000_000).to_u64() & 0x1fffff) << 42)
+}
+
+fn pack_col(cx: i32, cz: i32) -> u64 {
+    ((cx + 1_000_000).to_u64() & 0xffff_ffff) | (((cz + 1_000_000).to_u64() & 0xffff_ffff) << 32)
+}
+
+/// Meshes `chunks` of an unmarked natural scene with zero heap allocation on every `mesh_faceted` call.
+fn mesh_natural_scene(
+    chunks: [core.world.coords.ChunkPos],
+    depth_fn: (i32, i32, i32) -> i16,
+    natural_block: (i32, i32, i32) -> u16,
+    override_voxel: (i32, i32, i32) -> Option<core.world.voxel.Voxel>,
+    fallback: u16,
+    level: u64,
+) -> (Vec<(core.world.coords.ChunkPos, Vec<Quad>)>, Vec<[[i32; 3]; 3]>) {
+    let table = test_palette()
+    let blocks_map: Map<u64, core.world.chunk.Blocks> = Map.new()
+    let grounds_map: Map<u64, core.movement.facets.ChunkGround> = Map.new()
+    let tops_map: Map<u64, core.world.light.ColumnTops> = Map.new()
+    // Build every chunk and its 26 neighbours + tops.
+    for c in chunks {
+        for n in 0..core.world.light.NEIGHBOURS {
+            let off = core.world.light.neighbour_offset(n)
+            let np = core.world.coords.ChunkPos.new(c.x + off[0], c.y + off[1], c.z + off[2])
+            let key = pack_chunk(np)
+            if blocks_map.get_view(key) is .Some(_) { continue }
+            let (b, g) = make_natural_chunk(np, depth_fn, natural_block, override_voxel)
+            let ck = pack_col(np.x, np.z)
+            let cur_tops = if tops_map.get_view(ck) is .Some(t) { t.to_owned() } else { core.world.light.ColumnTops { heights: [core.world.light.NO_TOP; 256] } }
+            for i in 0..core.world.coords.VOLUME {
+                if table.opaque(b.voxels[i].block()) {
+                    let (lx, ly, lz) = core.world.coords.local_xyz(i)
+                    let ci = core.world.coords.column_index(lx, lz)
+                    let wy = np.y * 16 + ly.to_i32()
+                    if wy > cur_tops.heights[ci] { cur_tops.heights[ci] = wy }
+                }
+            }
+            tops_map.insert(ck, cur_tops)
+            blocks_map.insert(key, b)
+            grounds_map.insert(key, g)
+        }
+    }
+    let mesher = Mesher.new()
+    let volume = core.world.light.LightVolume.new()
+    let buf: Vec<Quad> = Vec.with_capacity(MAX_QUADS)
+    let per_chunk: Vec<(core.world.coords.ChunkPos, Vec<Quad>)> = Vec.new()
+    let all_tris: Vec<[[i32; 3]; 3]> = Vec.new()
+    let no_top = core.world.light.ColumnTops { heights: [core.world.light.NO_TOP; 256] }
+    for c in chunks {
+        let col_tops: Vec<core.world.light.ColumnTops> = Vec.with_capacity(9)
+        for ci in 0..core.world.light.NEIGHBOUR_COLUMNS {
+            let off = core.world.light.neighbour_column_offset(ci)
+            if tops_map.get_view(pack_col(c.x + off[0], c.z + off[1])) is .Some(t) {
+                col_tops.push(t.to_owned())
+            } else {
+                col_tops.push(core.world.light.ColumnTops { heights: [core.world.light.NO_TOP; 256] })
+            }
+        }
+        volume.begin(
+            c,
+            [
+                col_tops[0], col_tops[1], col_tops[2],
+                col_tops[3], col_tops[4], col_tops[5],
+                col_tops[6], col_tops[7], col_tops[8],
+            ],
+        )
+        for n in 0..core.world.light.NEIGHBOURS {
+            let off = core.world.light.neighbour_offset(n)
+            let np = core.world.coords.ChunkPos.new(c.x + off[0], c.y + off[1], c.z + off[2])
+            if blocks_map.get_view(pack_chunk(np)) is .Some(b) { volume.lay(n, b, table) }
+        }
+        volume.light_up(table)
+        let cg = grounds_map.get_view(pack_chunk(c)).get() ?? core.movement.facets.ChunkGround.new([0i16; 125])
+        let adj: [Option<view core.movement.facets.ChunkGround>; 6] = [
+            grounds_map.get_view(pack_chunk(core.world.coords.ChunkPos.new(c.x - 1, c.y, c.z))),
+            grounds_map.get_view(pack_chunk(core.world.coords.ChunkPos.new(c.x + 1, c.y, c.z))),
+            grounds_map.get_view(pack_chunk(core.world.coords.ChunkPos.new(c.x, c.y - 1, c.z))),
+            grounds_map.get_view(pack_chunk(core.world.coords.ChunkPos.new(c.x, c.y + 1, c.z))),
+            grounds_map.get_view(pack_chunk(core.world.coords.ChunkPos.new(c.x, c.y, c.z - 1))),
+            grounds_map.get_view(pack_chunk(core.world.coords.ChunkPos.new(c.x, c.y, c.z + 1))),
+        ]
+        let surface = ConstSurface { block: fallback }
+        mesh_zero_alloc(mut mesher, volume, cg, adj, mut surface, level, mut buf)
+        let copy: Vec<Quad> = Vec.with_capacity(buf.len())
+        for q in buf { copy.push(q) }
+        for tri in world_triangles(c, copy.view_of()) { all_tris.push(tri) }
+        per_chunk.push((c, copy))
+    }
+    (per_chunk, all_tris)
+}
+
+test "faceted natural ground scenes are closed, watertight and zero alloc" {
+    let two_x = [core.world.coords.ChunkPos.new(0, 0, 0), core.world.coords.ChunkPos.new(1, 0, 0)]
+    let one = [core.world.coords.ChunkPos.new(0, 0, 0)]
+
+    // 1. Slope crossing a chunk border, hitting exact depth == 0 along a plane.
+    let (per1, tris1) = mesh_natural_scene(
+        two_x,
+        { x, y, z => ((8 - y) * Q_UNIT + (x - 16) * (Q_UNIT / 4) + (z - 8) * (Q_UNIT / 8)).to_i16() },
+        { x, y, z => let _ = (x, y, z); T_GRASS },
+        { x, y, z => let _ = (x, y, z); Option<core.world.voxel.Voxel>.None },
+        T_GRASS,
+        0,
+    )
+    assert per1[0].1.len() > 0 && per1[1].1.len() > 0
+    let chk1 = check_closed(tris1.view_of(), [0, 0, 0], [32 * 64, 16 * 64, 16 * 64])
+    std.test.assert_eq("slope open/twice/degen", (chk1.open, chk1.twice, chk1.degenerate), (0u64, 0u64, 0u64))
+    assert chk1.triangles > 0
+
+    // 2. Crest (ridge) with a mixed road/grass strip across cells and chunk border.
+    let (per2, tris2) = mesh_natural_scene(
+        two_x,
+        { x, y, z =>
+            let ridge = 11 * Q_UNIT - (x - 16).abs() * (Q_UNIT / 2) - (z - 8).abs() * (Q_UNIT / 4)
+            (ridge - y * Q_UNIT).to_i16()
+        },
+        { x, y, z => let _ = y; if z >= 6 && z < 10 && x >= 8 && x < 24 { T_ROAD } else { T_GRASS } },
+        { x, y, z => let _ = (x, y, z); Option<core.world.voxel.Voxel>.None },
+        T_GRASS,
+        0,
+    )
+    let (has_road, has_grass) = (false, false)
+    for entry in per2 {
+        for q in entry.1 {
+            if q.block() == T_ROAD { has_road = true }
+            if q.block() == T_GRASS { has_grass = true }
+        }
+    }
+    assert has_road && has_grass
+    let chk2 = check_closed(tris2.view_of(), [0, 0, 0], [32 * 64, 16 * 64, 16 * 64])
+    std.test.assert_eq("crest open/twice/degen", (chk2.open, chk2.twice, chk2.degenerate), (0u64, 0u64, 0u64))
+
+    // 3. Tunnel's roof (underground bore with downward -y natural facets and sealed dark interior).
+    let (per3, tris3) = mesh_natural_scene(
+        one,
+        { x, y, z =>
+            let _ = z
+            let (dx, dy) = (x - 8, y - 8)
+            ((dx * dx + dy * dy - 18) * (Q_UNIT / 6)).to_i16()
+        },
+        { x, y, z => let _ = (x, y, z); T_STONE },
+        { x, y, z => let _ = (x, y, z); Option<core.world.voxel.Voxel>.None },
+        T_STONE,
+        0,
+    )
+    let has_downward = false
+    for q in per3[0].1 {
+        if q.facings() & (1u32 << 2) != 0 { has_downward = true }
+        for lv in q.facet_lights() {
+            std.test.assert_eq("sealed tunnel sky light", lv >> 4, 0u8)
+        }
+    }
+    assert has_downward
+    let chk3 = check_closed(tris3.view_of(), [0, 0, 0], [16 * 64, 16 * 64, 16 * 64])
+    std.test.assert_eq("tunnel open/twice/degen", (chk3.open, chk3.twice, chk3.degenerate), (0u64, 0u64, 0u64))
+}
+
+priv fn mix_dense(x: i32, y: i32, z: i32) -> u32 {
+    let word = x.cast_unsigned().wrapping_mul(0x9E37_79B9)
+        ^ y.cast_unsigned().wrapping_mul(0x85EB_CA6B)
+        ^ z.cast_unsigned()
+    (word ^ (word >> 15)).wrapping_mul(0xC2B2_AE35) >> 16
+}
+
+test "the densest unmarked ground is drawn to the last face" {
+    let one = [core.world.coords.ChunkPos.new(0, 0, 0)]
+    let most: u64 = 0
+    for seed in 0i32..8 {
+        let (per, tris) = mesh_natural_scene(
+            one,
+            { x, y, z =>
+                let size = 1i16 + (mix_dense(x + seed, y, z) % Q_UNIT.to_u32()).to_i16()
+                let cell_sum = (x >> 2) + (y >> 2) + (z >> 2) + seed
+                if cell_sum & 1 == 0 { size } else { -size }
+            },
+            { x, y, z => if (x + y + z) & 1 == 0 { T_GRASS } else { T_STONE } },
+            { x, y, z => let _ = (x, y, z); Option<core.world.voxel.Voxel>.None },
+            T_GRASS,
+            0,
+        )
+        let quads = per[0].1.len()
+        let chk = check_closed(tris.view_of(), [0, 0, 0], [16 * 64, 16 * 64, 16 * 64])
+        std.test.assert_eq("seed $seed degen=${chk.degenerate}", chk.degenerate, 0u64)
+        std.test.assert_msg(only_hairlines(chk.where_open.view_of()), "seed $seed open ${chk.open}")
+        assert quads <= MAX_QUADS && quads > 0
+        if quads > most { most = quads }
+    }
+    assert most > 4096
+}
+
+priv struct CheckingSurface {
+    expected_sliver: core.world.coords.VoxelPos,
+    expect_below: Option<core.world.ground.HeldSide>,
+    expect_side: Option<core.world.ground.HeldSide>,
+    block: u16,
+    calls: u64,
+    bad_sliver: bool,
+    bad_below: bool,
+    bad_side: bool,
+}
+
+impl Surface for CheckingSurface {
+    fn surface_at(
+        mut s: CheckingSurface,
+        sliver: core.world.coords.VoxelPos,
+        held: core.world.coords.VoxelPos -> Option<core.world.ground.HeldSide>,
+    ) -> u16 {
+        s.calls += 1
+        if sliver != s.expected_sliver { s.bad_sliver = true }
+        if held(core.world.coords.VoxelPos.new(0, 15, 0)) != s.expect_below { s.bad_below = true }
+        if held(core.world.coords.VoxelPos.new(1, 16, 0)) != s.expect_side { s.bad_side = true }
+        s.block
+    }
+}
+
+test "a sliver-only chunk has faces and falls back to surface colour when owner is unloaded or air" {
+    let table = test_palette()
+    let centre = core.world.coords.ChunkPos.new(0, 1, 0)
+    let nodes = [-Q_UNIT.to_i16(); 125]
+    nodes[0] = 24
+    let ground = core.movement.facets.ChunkGround.new(nodes)
+    assert ground.holds_ground([0, 0, 0]) && !ground.filled([0, 0, 0])
+    for i in 0..core.world.coords.VOLUME {
+        let (lx, ly, lz) = core.world.coords.local_xyz(i)
+        assert !ground.filled([lx, ly, lz])
+    }
+
+    let tops = core.world.light.ColumnTops { heights: [core.world.light.NO_TOP; 256] }
+    let volume = core.world.light.LightVolume.new()
+    volume.begin(centre, [tops; 9])
+    let empty = core.world.chunk.Blocks.air()
+    volume.lay(core.world.light.neighbour(0, 0, 0), empty, table)
+    assert has_faces_faceted(volume, ground)
+    volume.light_up(table)
+
+    let mesher = Mesher.new()
+    let quads: Vec<Quad> = Vec.with_capacity(MAX_QUADS)
+    // 1. Unloaded owner below -> fallback to `surface_at` (`T_ROAD`).
+    let s1 = CheckingSurface {
+        expected_sliver: centre.voxel(0),
+        expect_below: .None,
+        expect_side: .Some(core.world.ground.HeldSide { filled: false, block: core.world.block.AIR }),
+        block: T_ROAD,
+        calls: 0,
+        bad_sliver: false,
+        bad_below: false,
+        bad_side: false,
+    }
+    mesh_zero_alloc(mut mesher, volume, ground, [.None; 6], mut s1, 0, mut quads)
+    assert quads.len() > 0 && s1.calls > 0 && !s1.bad_sliver && !s1.bad_below && !s1.bad_side
+    for q in quads { std.test.assert_eq("unloaded sliver block", q.block(), T_ROAD) }
+
+    // 2. Loaded owner below filled with `T_STONE` -> takes `T_STONE`, never calls `surface_at`.
+    let below_ground = core.movement.facets.ChunkGround.new([Q_UNIT.to_i16(); 125])
+    let stone_v = core.world.voxel.Voxel.new(T_STONE, .Default).get() ?? core.world.voxel.Voxel.AIR
+    let below_blocks = core.world.chunk.Blocks { voxels: [stone_v; 4096] }
+    volume.lay(core.world.light.neighbour(0, -1, 0), below_blocks, table)
+    volume.light_up(table)
+    let adj: [Option<view core.movement.facets.ChunkGround>; 6] = [.None, .None, .Some(below_ground), .None, .None, .None]
+    let s2 = CheckingSurface {
+        expected_sliver: centre.voxel(0),
+        expect_below: .None,
+        expect_side: .None,
+        block: T_ROAD,
+        calls: 0,
+        bad_sliver: false,
+        bad_below: false,
+        bad_side: false,
+    }
+    mesh_zero_alloc(mut mesher, volume, ground, adj, mut s2, 0, mut quads)
+    assert quads.len() > 0 && s2.calls == 0
+    for q in quads { std.test.assert_eq("loaded sliver block", q.block(), T_STONE) }
+
+    // 3. Owner voxel cleared to AIR while ground remains unmarked -> fallback again, never drawn as AIR.
+    below_blocks.voxels[core.world.coords.local_index(0, 15, 0)] = core.world.voxel.Voxel.AIR
+    volume.lay(core.world.light.neighbour(0, -1, 0), below_blocks, table)
+    volume.light_up(table)
+    let s3 = CheckingSurface {
+        expected_sliver: centre.voxel(0),
+        expect_below: .Some(core.world.ground.HeldSide { filled: true, block: core.world.block.AIR }),
+        expect_side: .Some(core.world.ground.HeldSide { filled: false, block: core.world.block.AIR }),
+        block: T_ROAD,
+        calls: 0,
+        bad_sliver: false,
+        bad_below: false,
+        bad_side: false,
+    }
+    mesh_zero_alloc(mut mesher, volume, ground, adj, mut s3, 0, mut quads)
+    assert quads.len() > 0 && s3.calls > 0 && !s3.bad_sliver && !s3.bad_below && !s3.bad_side
+    for q in quads { std.test.assert_eq("cleared owner sliver block", q.block(), T_ROAD) }
+}
+
+/// Enforces zero heap allocations across a full mesh job (`begin` -> `lay` -> `has_faces_faceted` -> `light_up` ->
+/// `mesh_faceted`) once the reusable volume, mesher and quad buffer have their capacity.
+@budget(max_heap_allocs: 0)
+fn whole_job_zero_alloc<S: Surface>(
+    mut volume: core.world.light.LightVolume,
+    mut mesher: Mesher,
+    centre: core.world.coords.ChunkPos,
+    tops: [view core.world.light.ColumnTops; 9],
+    chunks: [core.world.chunk.Blocks],
+    table: core.world.block.MorkBlockTable,
+    ground: core.movement.facets.ChunkGround,
+    adj: [Option<view core.movement.facets.ChunkGround>; 6],
+    mut surface: S,
+    level: u64,
+    mut out: Vec<Quad>,
+) {
+    volume.begin(centre, tops)
+    for n in 0..core.world.light.NEIGHBOURS { volume.lay(n, chunks[n], table) }
+    if has_faces_faceted(volume, ground) {
+        volume.light_up(table)
+        mesher.mesh_faceted(volume, ground, adj, mut surface, level, mut out)
+    }
+}
+
+test "a whole mesh job allocates nothing once its buffers are made" {
+    let table = test_palette()
+    let centre = core.world.coords.ChunkPos.new(0, 0, 0)
+    let chunks: Vec<core.world.chunk.Blocks> = Vec.with_capacity(core.world.light.NEIGHBOURS)
+    let grounds: Vec<core.movement.facets.ChunkGround> = Vec.with_capacity(core.world.light.NEIGHBOURS)
+    let tops: Vec<core.world.light.ColumnTops> = Vec.with_capacity(core.world.light.NEIGHBOUR_COLUMNS)
+    for _ in 0..core.world.light.NEIGHBOUR_COLUMNS {
+        tops.push(core.world.light.ColumnTops { heights: [core.world.light.NO_TOP; 256] })
+    }
+    for n in 0..core.world.light.NEIGHBOURS {
+        let off = core.world.light.neighbour_offset(n)
+        let np = core.world.coords.ChunkPos.new(centre.x + off[0], centre.y + off[1], centre.z + off[2])
+        let (b, g) = make_natural_chunk(
+            np,
+            { x, y, z => ((8 - y) * Q_UNIT + (x - 8) * (Q_UNIT / 3) + (z - 8) * (Q_UNIT / 5)).to_i16() },
+            { x, y, z => let _ = y; if x + z < 16 { T_GRASS } else { T_ROAD } },
+            { x, y, z =>
+                if x == -2 && y == 10 && z == -2 {
+                    .Some(core.world.voxel.Voxel.new(T_LAMP, .Default).get() ?? core.world.voxel.Voxel.AIR)
+                } else {
+                    .None
+                }
+            },
+        )
+        let ci = core.world.light.neighbour_column(off[0], off[2])
+        for i in 0..core.world.coords.VOLUME {
+            if table.opaque(b.voxels[i].block()) {
+                let (lx, ly, lz) = core.world.coords.local_xyz(i)
+                let col = core.world.coords.column_index(lx, lz)
+                let wy = np.y * 16 + ly.to_i32()
+                if wy > tops[ci].heights[col] { tops[ci].heights[col] = wy }
+            }
+        }
+        chunks.push(b)
+        grounds.push(g)
+    }
+    let volume = core.world.light.LightVolume.new()
+    let mesher = Mesher.new()
+    let out: Vec<Quad> = Vec.with_capacity(MAX_QUADS)
+    let c_idx = core.world.light.neighbour(0, 0, 0)
+    let adj: [Option<view core.movement.facets.ChunkGround>; 6] = [
+        .Some(grounds[core.world.light.neighbour(-1, 0, 0)]),
+        .Some(grounds[core.world.light.neighbour(1, 0, 0)]),
+        .Some(grounds[core.world.light.neighbour(0, -1, 0)]),
+        .Some(grounds[core.world.light.neighbour(0, 1, 0)]),
+        .Some(grounds[core.world.light.neighbour(0, 0, -1)]),
+        .Some(grounds[core.world.light.neighbour(0, 0, 1)]),
+    ]
+    let top_views: [view core.world.light.ColumnTops; 9] = [
+        tops[0], tops[1], tops[2], tops[3], tops[4], tops[5], tops[6], tops[7], tops[8],
+    ]
+    let surface = ConstSurface { block: T_GRASS }
+    whole_job_zero_alloc(
+        mut volume,
+        mut mesher,
+        centre,
+        top_views,
+        chunks.view_of(),
+        table,
+        grounds[c_idx],
+        adj,
+        mut surface,
+        0,
+        mut out,
+    )
+    assert out.len() > 0
+}
+
+priv const REAL_SEED: u64 = 1_618_033_988_749
+
+priv fn real_map_patch_check(
+    label: str,
+    worldgen: core.world.worldgen.MorkWorldgen,
+    map: core.world.map.Map,
+    table: core.world.block.MorkBlockTable,
+    bounds: [[i32; 2]; 3],
+    check_outdoor_lit: bool,
+    use_generated_surface: bool,
+) needs { std.test.Asserts } {
+    let builder = core.world.map.Builder.new()
+    let source = core.world.map.noise.Cells.new()
+    let squares: Vec<([i64; 2], core.world.map.List)> = Vec.new()
+    let blocks_map: Map<u64, core.world.chunk.Blocks> = Map.new()
+    let grounds_map: Map<u64, core.movement.facets.ChunkGround> = Map.new()
+    let tops_map: Map<u64, core.world.light.ColumnTops> = Map.new()
+
+    for cy in bounds[1][0] - 1..=bounds[1][1] + 1 {
+        for cz in bounds[2][0] - 1..=bounds[2][1] + 1 {
+            for cx in bounds[0][0] - 1..=bounds[0][1] + 1 {
+                let pos = core.world.coords.ChunkPos.new(cx, cy, cz)
+                let base = pos.voxel(0)
+                let sq = core.world.map.square_of(base.x, base.z)
+                let sq_idx: Option<u64> = .None
+                for si in 0..squares.len() {
+                    if squares[si].0 == sq { sq_idx = .Some(si); break }
+                }
+                let si = match sq_idx {
+                    .Some(i) => i,
+                    .None => {
+                        let list = core.world.map.List.new()
+                        builder.build(map, REAL_SEED, sq, mut list)
+                        squares.push((sq, list))
+                        squares.len() - 1
+                    }
+                }
+                let of = core.world.ground.SquareView { worldgen, map, list: squares[si].1, seed: REAL_SEED }
+                let blk = core.world.chunk.Blocks.air()
+                let g = core.world.ground.generate(of, mut source, pos, mut blk)
+                let ck = pack_col(cx, cz)
+                let cur_tops = if tops_map.get_view(ck) is .Some(t) { t.to_owned() } else { core.world.light.ColumnTops { heights: [core.world.light.NO_TOP; 256] } }
+                for i in 0..core.world.coords.VOLUME {
+                    if table.opaque(blk.voxels[i].block()) {
+                        let (lx, ly, lz) = core.world.coords.local_xyz(i)
+                        let ci = core.world.coords.column_index(lx, lz)
+                        let wy = cy * 16 + ly.to_i32()
+                        if wy > cur_tops.heights[ci] { cur_tops.heights[ci] = wy }
+                    }
+                }
+                tops_map.insert(ck, cur_tops)
+                blocks_map.insert(pack_chunk(pos), blk)
+                grounds_map.insert(pack_chunk(pos), g)
+            }
+        }
+    }
+
+    let mesher = Mesher.new()
+    let volume = core.world.light.LightVolume.new()
+    let quads: Vec<Quad> = Vec.with_capacity(MAX_QUADS)
+    let tris: Vec<[[i32; 3]; 3]> = Vec.new()
+    let dark_outdoor: u64 = 0
+    let no_top = core.world.light.ColumnTops { heights: [core.world.light.NO_TOP; 256] }
+    for cy in bounds[1][0]..=bounds[1][1] {
+        for cz in bounds[2][0]..=bounds[2][1] {
+            for cx in bounds[0][0]..=bounds[0][1] {
+                let pos = core.world.coords.ChunkPos.new(cx, cy, cz)
+                let col_tops: Vec<core.world.light.ColumnTops> = Vec.with_capacity(9)
+                for ci in 0..core.world.light.NEIGHBOUR_COLUMNS {
+                    let off = core.world.light.neighbour_column_offset(ci)
+                    if tops_map.get_view(pack_col(cx + off[0], cz + off[1])) is .Some(t) {
+                        col_tops.push(t.to_owned())
+                    } else {
+                        col_tops.push(core.world.light.ColumnTops { heights: [core.world.light.NO_TOP; 256] })
+                    }
+                }
+                volume.begin(
+                    pos,
+                    [
+                        col_tops[0], col_tops[1], col_tops[2],
+                        col_tops[3], col_tops[4], col_tops[5],
+                        col_tops[6], col_tops[7], col_tops[8],
+                    ],
+                )
+                for n in 0..core.world.light.NEIGHBOURS {
+                    let off = core.world.light.neighbour_offset(n)
+                    let np = core.world.coords.ChunkPos.new(cx + off[0], cy + off[1], cz + off[2])
+                    if blocks_map.get_view(pack_chunk(np)) is .Some(b) { volume.lay(n, b, table) }
+                }
+                volume.light_up(table)
+                let cg = grounds_map.get_view(pack_chunk(pos)).get() ?? core.movement.facets.ChunkGround.new([0i16; 125])
+                let adj: [Option<view core.movement.facets.ChunkGround>; 6] = [
+                    grounds_map.get_view(pack_chunk(core.world.coords.ChunkPos.new(cx - 1, cy, cz))),
+                    grounds_map.get_view(pack_chunk(core.world.coords.ChunkPos.new(cx + 1, cy, cz))),
+                    grounds_map.get_view(pack_chunk(core.world.coords.ChunkPos.new(cx, cy - 1, cz))),
+                    grounds_map.get_view(pack_chunk(core.world.coords.ChunkPos.new(cx, cy + 1, cz))),
+                    grounds_map.get_view(pack_chunk(core.world.coords.ChunkPos.new(cx, cy, cz - 1))),
+                    grounds_map.get_view(pack_chunk(core.world.coords.ChunkPos.new(cx, cy, cz + 1))),
+                ]
+                let base = pos.voxel(0)
+                let sq = core.world.map.square_of(base.x, base.z)
+                let si = 0u64
+                for idx in 0..squares.len() {
+                    if squares[idx].0 == sq { si = idx; break }
+                }
+                let of = core.world.ground.SquareView { worldgen, map, list: squares[si].1, seed: REAL_SEED }
+                if use_generated_surface {
+                    let surface = GeneratedSurface { of, source: core.world.map.noise.Cells.new() }
+                    mesher.mesh_faceted(volume, cg, adj, mut surface, 0, mut quads)
+                } else {
+                    let fallback = match map.start {
+                        .Some(st) => map.countries[st.country].layers.surface,
+                        .None => map.countries[0].layers.surface,
+                    }
+                    let surface = ConstSurface { block: fallback }
+                    mesher.mesh_faceted(volume, cg, adj, mut surface, 0, mut quads)
+                }
+                if check_outdoor_lit {
+                    for q in quads {
+                        let ls = q.facet_lights()
+                        let max_sky = std.num.max(ls[0] >> 4, std.num.max(ls[1] >> 4, ls[2] >> 4))
+                        let min_sky = std.num.min(ls[0] >> 4, std.num.min(ls[1] >> 4, ls[2] >> 4))
+                        if max_sky >= 12 && min_sky == 0 { dark_outdoor += 1 }
+                    }
+                }
+                for tri in world_triangles(pos, quads.view_of()) { tris.push(tri) }
+            }
+        }
+    }
+    let low: [i32; 3] = [bounds[0][0] * 16 * 64, bounds[1][0] * 16 * 64, bounds[2][0] * 16 * 64]
+    let high: [i32; 3] = [(bounds[0][1] + 1) * 16 * 64, (bounds[1][1] + 1) * 16 * 64, (bounds[2][1] + 1) * 16 * 64]
+    let chk = check_closed(tris.view_of(), low, high)
+    assert chk.triangles > 0
+    std.test.assert_eq(
+        "$label tris=${chk.triangles} open=${chk.open} twice=${chk.twice} degen=${chk.degenerate} dark=$dark_outdoor",
+        (chk.open, chk.twice, chk.degenerate, dark_outdoor),
+        (0u64, 0u64, 0u64, 0u64),
+    )
+}
+
+test "real map tunnel mouth and spawn are watertight and lit" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let recording = core.recorded.Recording.open("light", 24)?
+        let from = core.recorded.map.Numbers.of(recording.bytes.view_of())
+        let table = core.recorded.around.blocks(mut from)?
+        let _ = from.next()? // new_map == 1
+        let _ = from.next()? // new_square == 1
+        let (worldgen, map) = from.ground()?
+        real_map_patch_check("tunnel-mouth", worldgen, map, table, [[-27, -24], [4, 5], [265, 269]], true, false)
+        real_map_patch_check("spawn-road", worldgen, map, table, [[-46, -43], [0, 1], [19, 22]], false, true)
+    }
+}

@@ -48,6 +48,7 @@ pub fn neighbour_column(dx: i32, dz: i32) -> u64 { ((dx + 1) + 3 * (dz + 1)).to_
 pub fn neighbour_column_offset(c: u64) -> [i32; 2] { [(c % 3).to_i32() - 1, (c / 3).to_i32() - 1] }
 
 /// A voxel's index in the volume, from coordinates below `SIDE`; past that it names another voxel or traps on overflow.
+@inline(always)
 pub fn volume_index(x: u64, y: u64, z: u64) -> u64 { x + SIDE * (z + SIDE * y) }
 
 /// The two channels of a light, by how far up in it they lie.
@@ -365,16 +366,21 @@ pub fn LightVolume.light_up(mut l: LightVolume, table: core.world.block.MorkBloc
 }
 
 /// The centre chunk of the volume.
+@inline(always)
 pub fn LightVolume.centre(l: LightVolume) -> core.world.coords.ChunkPos { l.centre }
 
 /// The block id at `v`, below `SIDE * SIDE * SIDE` or it traps.
+@inline(always)
 pub fn LightVolume.id(l: LightVolume, v: u64) -> u16 { l.ids[v] }
 
 /// The packed shape at `v`, below `SIDE * SIDE * SIDE` or it traps.
+@inline(always)
 pub fn LightVolume.shape(l: LightVolume, v: u64) -> core.world.shape.PackedShape { l.shapes[v] }
 
 /// Whether the voxel at `v` stops light, for `v` below `SIDE * SIDE * SIDE` or it traps.
+@inline(always)
 pub fn LightVolume.opaque(l: LightVolume, v: u64) -> bool { l.flood.opaque[v] }
 
 /// The sky and block light at `v`, below `SIDE * SIDE * SIDE` or it traps.
+@inline(always)
 pub fn LightVolume.light(l: LightVolume, v: u64) -> u8 { l.flood.light[v] }

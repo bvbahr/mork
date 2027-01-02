@@ -1,0 +1,96 @@
+/// Unit test for `GroundLight`'s per-side cache separation across shared voxels and chunk borders.
+namespace core.world.mesh
+
+priv const TEST_LAMP_ID: u16 = 2
+priv const TEST_LAMP_LEVEL: u8 = 13
+
+priv fn gl_test_table() -> core.world.block.MorkBlockTable {
+    let table = core.world.block.MorkBlockTable { kinds: 3 }
+    table.blocks[1] = core.world.block.MorkBlock { opaque: true, solid: true, emission: 0, shape: .Cube }
+    table.blocks[TEST_LAMP_ID.to_u64()] = core.world.block.MorkBlock {
+        opaque: false,
+        solid: false,
+        emission: TEST_LAMP_LEVEL,
+        shape: .Cube,
+    }
+    table
+}
+
+/// Level ground that ends in the voxels 7, and blocks two high in two columns that meet at the corner at `[x, z]`. Of
+/// the two columns beside them one (`[x - 1, 8, z]`) is shut in with a lamp and the other (`[x, 8, z - 1]`) is open
+/// and dark.
+priv fn two_sides(corner: [i32; 2]) -> core.world.light.LightVolume {
+    let (cx, cz) = (corner[0], corner[1])
+    let table = gl_test_table()
+    let volume = core.world.light.LightVolume.new()
+    // High tops keep all sky light out so only the lamp's block light floods.
+    let sky_shut = core.world.light.ColumnTops { heights: [64; 256] }
+    volume.begin(core.world.coords.ChunkPos.new(0, 0, 0), [sky_shut; 9])
+    let stone = core.world.voxel.Voxel.new(1, .Default).get() ?? core.world.voxel.Voxel.AIR
+    let lamp = core.world.voxel.Voxel.new(TEST_LAMP_ID, .Default).get() ?? core.world.voxel.Voxel.AIR
+    for n in 0..core.world.light.NEIGHBOURS {
+        let off = core.world.light.neighbour_offset(n)
+        let base: [i32; 3] = [off[0] * 16, off[1] * 16, off[2] * 16]
+        let blocks = core.world.chunk.Blocks.air()
+        for idx in 0..core.world.coords.VOLUME {
+            let (lx, ly, lz) = core.world.coords.local_xyz(idx)
+            let (wx, wy, wz) = (base[0] + lx.to_i32(), base[1] + ly.to_i32(), base[2] + lz.to_i32())
+            if wy <= 7 {
+                blocks.voxels[idx] = stone
+            } else if (wy == 8 || wy == 9) && ((wx == cx - 1 && wz == cz - 1) || (wx == cx && wz == cz)) {
+                blocks.voxels[idx] = stone
+            } else if wy == 8 && wx == cx - 1 && wz == cz {
+                blocks.voxels[idx] = lamp
+            } else if (wy == 8 || wy == 9) && ((wx == cx - 2 && wz == cz) || (wx == cx - 1 && wz == cz + 1)) {
+                // Seal the outer walls around the lamp so light cannot flood around to `[cx, 8, cz - 1]`.
+                blocks.voxels[idx] = stone
+            } else if wy == 10 && wx == cx - 1 && wz == cz {
+                // Cap two voxels above the lamp so `y == 9` stays open while keeping light inside the pocket.
+                blocks.voxels[idx] = stone
+            }
+        }
+        volume.lay(n, blocks, table)
+    }
+    volume.light_up(table)
+    volume
+}
+
+/// What the point over the corner `[x, z]` is lit in, seen from the column under the shut one, from which one gets to
+/// both sides, and from the dark one.
+priv fn seen_sides(
+    mut gl: GroundLight,
+    volume: core.world.light.LightVolume,
+    corner: [i32; 2],
+    order: [u64; 2],
+) -> [Option<u8>; 2] {
+    let out: [Option<u8>; 2] = [.None, .None]
+    let toward_pair: [[i32; 3]; 2] = [[-1, 0, -1], [1, 0, -1]]
+    let cell: [u64; 3] = [
+        std.num.min((corner[0] / 4).to_u64(), 3),
+        1,
+        std.num.min((corner[1] / 4).to_u64(), 3),
+    ]
+    for which in order {
+        out[which] = gl.at(volume, cell, [corner[0] * 64, 7 * 64 + 48, corner[1] * 64], toward_pair[which], false)
+    }
+    out
+}
+
+test "a side's light is not the one held of another with a voxel of it" {
+    let edge = core.world.coords.EDGE.to_i32()
+    let gl = GroundLight.new()
+    for z in [6i32, 0i32, edge] {
+        for corner in [[6i32, z], [edge, z], [0i32, z]] {
+            let volume = two_sides(corner)
+            for order in [[0u64, 1u64], [1u64, 0u64]] {
+                gl.begin(volume)
+                let sides = seen_sides(mut gl, volume, corner, order)
+                std.test.assert_eq(
+                    "corner ${corner[0]}, ${corner[1]} by ${order[0]}, ${order[1]}",
+                    sides == [.Some(TEST_LAMP_LEVEL), .Some(0u8)],
+                    true,
+                )
+            }
+        }
+    }
+}
