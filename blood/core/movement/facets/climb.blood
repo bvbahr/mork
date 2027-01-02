@@ -407,9 +407,8 @@ priv fn climbs<G: Ground + core.movement.Ladders>(
     }
 
     let way = if axes[0] == .X { [pulls[0].0, pulls[1].0] } else { [pulls[1].0, pulls[0].0] }
-    if !held.gather(mut cells, ground, chunk, reach.bounds(body, Tick { way, rise: climb_by, grounded: false, apex: 0 })) {
-        return .Climbed(stays(state, input))
-    }
+    let bounds = reach.bounds(cells, body, Tick { way, rise: climb_by, grounded: false, apex: 0 })
+    if !held.gather(mut cells, ground, chunk, bounds) { return .Climbed(stays(state, input)) }
     // Decided before any move, standing where the support was judged.
     if ends_here(mut cells, reach, top, body, chunk, input.forward, ground) {
         return .Climbed(stepped_off(state, input, feet))

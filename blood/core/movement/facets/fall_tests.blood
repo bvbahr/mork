@@ -170,7 +170,7 @@ priv fn World.falls(mut w: World, body: Aabb, parts: u32, far: i32) -> [i32; 3] 
     bounds.low[1] -= 4 * METRE
     bounds.high[1] += METRE / 4
     // Only a step takes the count of sweeps back to nothing, and past the cap a fall is cut short.
-    w.cells = Cells.new(w.reach.limit)
+    w.cells = Cells.checking(w.reach.limit)
     assert w.cells.gather_within(w.ground, [0; 3], bounds)
     let walker = Walker.new<Store>(body, w.reach, .None)
     for _ in 0..parts {

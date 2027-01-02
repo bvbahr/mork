@@ -40,7 +40,7 @@ struct Range {
 fn Range.new(move ground: Store) -> Range {
     let asked: Vec<std.cell.Cell<[i32; 3]>> = []
     for _ in 0..MOST_ASKED { asked.push(std.cell.Cell.new([0i32; 3])) }
-    Range { ground, cells: Cells.new(limit_of(93_080)), asked }
+    Range { ground, cells: Cells.checking(limit_of(93_080)), asked }
 }
 
 /// Open air but for these voxels.

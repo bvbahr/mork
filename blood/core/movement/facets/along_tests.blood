@@ -101,6 +101,7 @@ priv fn World.step_both(
     input: core.movement.MoveInput,
     mut told: Shared,
 ) -> core.movement.ActorState {
+    along.cells.checks = true
     let next = step_actor(mut w.cells, w.reach, state, input, w.ground)
     let before = along.held.of
     let (shared, sweeps) = along.step_actor(std.u32.MAX, w.reach, state, input, w.ground)

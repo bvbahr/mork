@@ -268,8 +268,12 @@ priv fn Reach.room(r: Reach, tick: Tick) -> Room {
 
 /// The cells' bounds for a tick of a body with box `body`: what it reads, which for a velocity that `hold` has held is
 /// never more than the kind's most.
-fn Reach.bounds(r: Reach, body: Aabb, tick: Tick) -> Aabb {
+fn Reach.bounds(r: Reach, cells: Cells, body: Aabb, tick: Tick) -> Aabb {
     let room = r.room(tick)
+    if cells.checks {
+        assert room.side[0] <= r.most.side[0] && room.side[1] <= r.most.side[1]
+        assert room.below <= r.most.below && room.above <= r.most.above
+    }
     Aabb {
         low: [body.low[0] - room.side[0], body.low[1] - room.below, body.low[2] - room.side[1]],
         high: [body.high[0] + room.side[0], body.high[1] + room.above, body.high[2] + room.side[1]],

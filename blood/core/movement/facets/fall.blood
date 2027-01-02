@@ -155,6 +155,8 @@ fn Walker.fall<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells, far
     if asks && ran_out && w.now.body.low[1] == top && on is .None {
         if w.go(mut cells, .Y, -1).met is .Some(face) { faces.add(normal(face, .Y, false)) }
     }
+    // `Walker.borne` reads how far a body sank, and would take a rise for support.
+    if cells.checks { assert w.now.body.low[1] <= top }
     Fall { touched, sank: top - w.now.body.low[1], aside, ran_out, faces }
 }
 
@@ -297,7 +299,7 @@ priv fn held_aside(aside: i32, most: i32, by: i32) -> i32 { std.num.clamp(by, -m
 /// Whether something bears the body where it is: what is right under it, or, where that alone is too steep, that it
 /// cannot slide down from rest. The one answer for standing, jumping and promotion, and it asks no speed and no tick.
 ///
-/// The look is the turned fall's answer and not one near it, which the tests hold it to.
+/// The look is the turned fall's answer and not one near it, which every step that `checks` holds it to.
 ///
 /// Sweeps: `<= 68` (`3` look + `65` `slides_little`), or `<= 67` where a sweep down has just ended here.
 fn Walker.borne<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells) -> bool {
@@ -308,8 +310,26 @@ fn Walker.borne<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells) ->
     w.now = at
     let borne = if looked is .Some(answer) { answer } else { w.slides_little(mut cells) }
     w.now = at
+    // A replay that has run out of sweeps is thrown away with its answers.
+    if cells.checks && !cells.replay_exhausted { assert borne == w.slides_little_anew(mut cells) }
     w.asked = .Some(Asked { low: at.body.low, borne })
     borne
+}
+
+/// What `Walker.slides_little` answers a walker that knows nothing of this place. It leaves no trace in this one or in
+/// what the cells count, a replay's budget among it.
+@cold
+priv fn Walker.slides_little_anew<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells) -> bool {
+    let (now, asked, on, sweeps, left) = (w.now, w.asked, w.on, cells.sweeps, cells.replay_left)
+    w.anew_at(now.body)
+    cells.replay_left = std.u32.MAX
+    let little = w.slides_little(mut cells)
+    cells.sweeps = sweeps
+    cells.replay_left = left
+    w.now = now
+    w.asked = asked
+    w.on = on
+    little
 }
 
 /// Whether a fall from here, turned along what it meets, leaves the body at rest or sinks no more than a slope at the

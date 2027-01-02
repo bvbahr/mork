@@ -194,8 +194,8 @@ test "a body in the air goes along a wall and so does its speed" {
 priv fn standing(move ground: Store, feet: [f32; 3]) -> (Walker<Store>, Cells) {
     let world = World.new(ground, the_player(), 30)
     let aim = Aim.of(world.reach, stood(feet), core.movement.MoveInput.NEUTRAL)
-    let bounds = world.reach.bounds(aim.body, Tick { way: [PART; 2], rise: aim.rise, grounded: true, apex: 0 })
-    let cells = Cells.new(world.reach.limit)
+    let cells = Cells.checking(world.reach.limit)
+    let bounds = world.reach.bounds(cells, aim.body, Tick { way: [PART; 2], rise: aim.rise, grounded: true, apex: 0 })
     assert cells.gather_within(world.ground, [0; 3], bounds)
     (Walker.new<Store>(aim.body, world.reach, .None), cells)
 }

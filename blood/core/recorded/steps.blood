@@ -104,7 +104,7 @@ impl core.recorded.Case for Steps {
     fn answer(c: Steps) -> u64 {
         let digest = core.world.hash.OFFSET_BASIS
         for ask in c.asks {
-            let cells = core.movement.facets.Cells.new(c.reach.limit)
+            let cells = core.movement.facets.Cells.checking(c.reach.limit)
             for word in ask.answer(mut cells, c.reach, c.world) { digest = core.recorded.fold(digest, word.to_i64()) }
         }
         digest
@@ -112,7 +112,7 @@ impl core.recorded.Case for Steps {
 
     fn differs(c: Steps) -> str {
         for n in 0..c.asks.len() {
-            let cells = core.movement.facets.Cells.new(c.reach.limit)
+            let cells = core.movement.facets.Cells.checking(c.reach.limit)
             let (ask, answer) = (c.asks[n], c.asks[n].answer(mut cells, c.reach, c.world))
             if answer == ask.told { continue }
             let out = ", step $n of kind ${ask.kind} from ${ask.state} with ${ask.input}"

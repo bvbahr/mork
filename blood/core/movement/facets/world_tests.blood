@@ -141,7 +141,7 @@ struct World { ground: Store, reach: Reach, cells: Cells }
 
 fn World.new(move ground: Store, habitus: core.content.MorkHabitus, tick_hz: u32) -> World {
     let limit = limit_of(93_080)
-    World { ground, reach: Reach.of(habitus, tick_hz, limit), cells: Cells.new(limit) }
+    World { ground, reach: Reach.of(habitus, tick_hz, limit), cells: Cells.checking(limit) }
 }
 
 /// The same ground for another kind, or at another rate.
@@ -152,7 +152,7 @@ fn World.holds(mut w: World, habitus: core.content.MorkHabitus, tick_hz: u32) {
 fn World.limited(mut w: World, squared_tangent: u32) {
     let limit = limit_of(squared_tangent)
     w.reach = Reach.of(w.reach.habitus, w.reach.tick_hz, limit)
-    w.cells = Cells.new(limit)
+    w.cells = Cells.checking(limit)
 }
 
 fn World.clear(mut w: World, state: core.movement.ActorState) -> bool {

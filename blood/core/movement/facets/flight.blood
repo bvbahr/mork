@@ -18,9 +18,8 @@ fn fly<G: Ground + core.movement.Ladders>(
     let body = reach.body.at(feet_of(state.position))
     let way = [way_of(velocity[0], reach.dt), way_of(velocity[2], reach.dt)]
     let rise = way_of(velocity[1], reach.dt)
-    if !held.gather(mut cells, ground, chunk, reach.bounds(body, Tick { way, rise, grounded: false, apex: 0 })) {
-        return stays(state, input)
-    }
+    let bounds = reach.bounds(cells, body, Tick { way, rise, grounded: false, apex: 0 })
+    if !held.gather(mut cells, ground, chunk, bounds) { return stays(state, input) }
     let ladders: view G = ground
     let walker = Walker.new(body, reach, .Some(RunTops { origin: chunk_origin(chunk), ladders }))
     if walker.go(mut cells, .X, way[0]).met is .Some(_) { velocity[0] = 0.0 }

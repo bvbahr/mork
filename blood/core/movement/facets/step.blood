@@ -133,6 +133,7 @@ priv fn Walker.settles<L: core.movement.Ladders>(
             borne = w.borne(mut cells)
         }
     }
+    if cells.checks { assert borne || far < PROBE || w.now.body.low[1] < start.body.low[1] }
     if !borne { held_off(mut velocity, fall.faces) }
     borne
 }
@@ -227,6 +228,7 @@ fn borne_at<G: Ground, L: core.movement.Ladders>(
     ground: G,
     move tops: Option<RunTops<L>>,
 ) -> bool {
+    if cells.checks { assert cells.limit == reach.limit }
     cells.sweeps = 0
     if !position.is_valid() { return false }
     let body = reach.body.at(feet_of(position))
@@ -271,6 +273,7 @@ fn step_held<G: Ground + core.movement.Ladders>(
     input: core.movement.MoveInput,
     ground: G,
 ) -> core.movement.ActorState {
+    if cells.checks { assert cells.limit == reach.limit }
     cells.sweeps = 0
     if !state.position.is_valid() { return stays(state, input) }
     let (now, asked) = core.movement.prone.stance(reach.habitus, reach.tick_hz, state, input)
@@ -296,7 +299,7 @@ priv fn motion<G: Ground + core.movement.Ladders>(
         return fly(mut cells, mut held, reach, part, state, input, ground)
     }
     let aim = Aim.of(reach, state, input)
-    let bounds = reach.bounds(aim.body, aim.tick(state.grounded, 0))
+    let bounds = reach.bounds(cells, aim.body, aim.tick(state.grounded, 0))
     if !held.gather(mut cells, ground, state.position.chunk, bounds) { return stays(state, input) }
     let ladders: view G = ground
     let tops = RunTops { origin: chunk_origin(state.position.chunk), ladders }
@@ -313,6 +316,7 @@ pub fn step_jumping_actor<G: Ground + core.movement.Ladders>(
     input: core.movement.MoveInput,
     ground: G,
 ) -> core.movement.ActorState {
+    if cells.checks { assert cells.limit == reach.limit }
     cells.sweeps = 0
     if !state.position.is_valid() { return stays(state, input) }
     let held = Held.ALONE
@@ -325,9 +329,8 @@ pub fn step_jumping_actor<G: Ground + core.movement.Ladders>(
     let aim = Aim.of(reach, now, asked)
     if aim.way == [0; 2] { return motion(mut cells, mut held, reach, now, asked, ground) }
     // Room for the jump that may follow: its first tick reads within what the question does.
-    if !cells.gather_within(ground, now.position.chunk, reach.bounds(aim.body, aim.tick(true, reach.apex))) {
-        return stays(now, asked)
-    }
+    let bounds = reach.bounds(cells, aim.body, aim.tick(true, reach.apex))
+    if !cells.gather_within(ground, now.position.chunk, bounds) { return stays(now, asked) }
     let ladders: view G = ground
     let tops = RunTops { origin: chunk_origin(now.position.chunk), ladders }
     let walker = Walker.new(aim.body, reach, .Some(tops))

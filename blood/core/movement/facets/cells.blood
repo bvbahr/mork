@@ -88,6 +88,16 @@ pub struct Cells {
     priv replay_exhausted: bool,
     /// The cap on a tick's sweeps. Tests lift it to ask what happens without it.
     priv cap: u32,
+    /// Whether the steps over these cells are held to what they are proven to keep.
+    priv checks: bool,
+}
+
+/// As `Cells.new`, for tests: a step that breaks what it is proven to keep ends the process. Blood has no check that a
+/// release build leaves out by itself, and one of these costs a second fall for every look.
+pub fn Cells.checking(limit: Limit) -> Cells {
+    let out = Cells.new(limit)
+    out.checks = true
+    out
 }
 
 /// With nothing gathered. `limit` says which facets a sweep tells of first.
@@ -104,6 +114,7 @@ pub fn Cells.new(limit: Limit) -> Cells {
         replay_left: std.u32.MAX,
         replay_exhausted: false,
         cap: CAP,
+        checks: false,
     }
 }
 
