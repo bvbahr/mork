@@ -203,15 +203,31 @@ test "a square's land, links, roads, ground and layers are the Rust's" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_squares()? }
 }
 
+/// What a compiled set's folder says of the ground.
+priv fn read(set: str) -> (core.world.worldgen.MorkWorldgen, Map)
+    needs { std.sys.Fs }
+    fails { std.sys.IoError, std.Malformed, core.content.Refused }
+{
+    let blocks = std.sys.Fs.read_text_os(std.path.OsPath.from_str("$set/blocks.json"))?
+    let worldgen = std.sys.Fs.read_text_os(std.path.OsPath.from_str("$set/worldgen.json"))?
+    core.content.worldgen.WorldgenContent.of(worldgen)?.resolve(core.content.BlocksContent.of(blocks)?)?
+}
+
 priv fn hold_squares()
     needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
-    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow, core.content.Refused }
 {
     let (bytes, recorded) = core.recorded.recording("map", KEPT)?
     let from = Numbers.of(bytes.view_of())
-    // The rock and the subsoil's depth, which no square's map asks for.
-    for _ in 0u64..2 { from.next()? }
+    let (rock, subsoil_depth) = (from.next()?, from.next()?)
     let m = from.map()?
+    // Only where the Rust has read the set just now: the recording beside the code may be of an older one.
+    if std.sys.Env.var_non_empty("MORK_ORACLE_PIECE") == .Some("map") {
+        let (made, map) = read(std.sys.Env.var_non_empty("MORK_ORACLE_CONTENT").get()?)?
+        std.test.assert_eq("the rock", made.rock.to_i64(), rock)
+        std.test.assert_eq("the subsoil's depth", made.shape.subsoil_depth.to_i64(), subsoil_depth)
+        std.test.assert_eq("the map that content says", map, m)
+    }
     let (survey, builder, list) = (Survey.new(), Builder.new(), List.new())
     for n in 0..recorded {
         let seed = from.next()?.to_u64()

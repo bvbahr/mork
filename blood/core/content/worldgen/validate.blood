@@ -1,0 +1,238 @@
+/// What is refused of a map, each beside what it would break: the arithmetic, or a proof that bounds a square's work.
+namespace core.content.worldgen
+
+priv fn between(name: str, value: i64, least: i64, most: i64) fails { core.content.Refused } {
+    core.content.between(name, value, least, most)?
+}
+
+/// None is past 32 bits, which the reading sees to.
+priv fn at_least(name: str, value: i32, least: i32) fails { core.content.Refused } {
+    if value < least { core.content.refuse("$name $value is outside $least..")? }
+}
+
+priv fn level_radius(radius: i32) fails { core.content.Refused } {
+    between("level_radius", radius.to_i64(), 0, core.world.map.MAX_LEVEL_RADIUS)?
+}
+
+/// Fails with the reason when `name`, given as `what`, is not among `entries`.
+priv fn named<T>(entries: Map<str, T>, what: str, name: Option<str>) fails { core.content.Refused } {
+    if name is .Some(name) && !entries.contains_str(name) {
+        core.content.refuse("$what names $name, which is not there")?
+    }
+}
+
+/// Fails with the reason, naming the entry, when the map cannot be worked out from this.
+pub fn MapContent.validate(m: MapContent) fails { core.content.Refused } {
+    between("countries, their number,", m.countries.len().to_i64(), 1, core.world.map.MAX_COUNTRIES.to_i64())?
+    between("blend", m.blend.to_i64(), 1, core.world.map.MAX_BLEND)?
+    between("fray", m.fray.to_i64(), 0, core.world.map.MAX_FRAY)?
+    m.validate_countries()?
+    m.validate_heights()?
+    if m.start is .Some(start) { core.content.told("start", try start.validate(m.countries))? }
+    m.validate_places()?
+    m.validate_roads()?
+    if m.way is .Some(way) {
+        core.content.told("way", try way.validate())?
+    } else if !m.roads.is_empty() {
+        core.content.refuse("roads are given without way")?
+    }
+}
+
+priv fn MapContent.validate_countries(m: MapContent) fails { core.content.Refused } {
+    let before: Vec<str> = Vec.new()
+    for name in core.content.names(m.countries) {
+        core.content.validate_entry_key("country", name)?
+        let .Some(country) = m.countries.get_view_str(name) else { continue }
+        core.content.told("country $name", try country.validate(m.places))?
+        for other in before {
+            if m.countries.get_view_str(other) is .Some(there) && there.home == country.home {
+                core.content.refuse("countries $other and $name have the same home")?
+            }
+        }
+        before.push(name.clone())
+    }
+}
+
+priv fn CountryContent.validate(
+    c: CountryContent,
+    places: Option<Map<str, PlaceContent>>,
+) fails { core.content.Refused } {
+    between("home, its numbers,", c.home.len().to_i64(), 2, 2)?
+    for home in c.home { between("home", home.to_i64(), 0, 255)? }
+    between("settled", c.settled.to_i64(), 0, 255)?
+    at_least("push", c.push, 0)?
+    between("octaves, their number,", c.octaves.len().to_i64(), 4, 4)?
+    for octave in c.octaves { at_least("octaves", octave, 0)? }
+    let bare = c.surface is .None && c.subsoil is .None
+    for (field, block, of_places) in [
+        ("surface", c.surface.clone(), false),
+        ("subsoil", c.subsoil.clone(), false),
+        ("place_surface", c.place_surface.clone(), true),
+        ("place_subsoil", c.place_subsoil.clone(), true),
+    ] {
+        if block is .Some(block) {
+            core.content.validate_entry_key(field, block)?
+            if bare && of_places { core.content.refuse("$field is given without surface or subsoil")? }
+        }
+    }
+    let odds: u64 = 0
+    for place in core.content.names(c.sizes) {
+        if !(places is .Some(places) && places.contains_str(place)) {
+            core.content.refuse("sizes names $place, which is no place")?
+        }
+    }
+    for of in c.sizes.values_view() { odds += of.to_u64() }
+    if odds > 256 { core.content.refuse("sizes add to $odds of 256")? }
+}
+
+/// The finished ground stays in the world's heights. The land is a blend of the countries' and the banks of places and
+/// roads only hold it between heights of it, so before its bumps it lies between the lowest land of any country and the
+/// highest, and there any country's bumps and push may lie on it.
+priv fn MapContent.validate_heights(m: MapContent) fails { core.content.Refused } {
+    let (lowest, highest, rough) = (std.i64.MAX, std.i64.MIN, 0i64)
+    let (low_one, high_one, rough_one) = ("", "", "")
+    for name in core.content.names(m.countries) {
+        let .Some(country) = m.countries.get_view_str(name) else { continue }
+        let base = country.base.to_i64()
+        let land = country.octaves[0].to_i64() + country.octaves[1].to_i64() + country.octaves[2].to_i64()
+        // In voxels, the push rounded up.
+        let on = country.octaves[3].to_i64() + (country.push.to_i64() + 255) / 256
+        if base - land < lowest {
+            lowest = base - land
+            low_one = name.clone()
+        }
+        if base + land > highest {
+            highest = base + land
+            high_one = name.clone()
+        }
+        if on > rough {
+            rough = on
+            rough_one = name.clone()
+        }
+    }
+    let (least, most) = (core.world.coords.MIN_Y.to_i64(), core.world.coords.MAX_Y.to_i64())
+    let (low, high) = (lowest - rough, highest + rough)
+    if low < least || high >= most {
+        let span = "countries: base, octaves and push let the ground span $low..=$high, past the world's heights $least..$most"
+        let whose = "the land of $low_one goes down to $lowest and of $high_one up to $highest"
+        core.content.refuse("$span: $whose, and the bumps and push of $rough_one reach $rough farther")?
+    }
+}
+
+priv fn StartContent.validate(s: StartContent, countries: Map<str, CountryContent>) fails { core.content.Refused } {
+    named(countries, "country", .Some(s.country.clone()))?
+    between("calm", s.calm.to_i64(), 0, core.world.map.MAX_FADE - 1)?
+    between("fade", s.fade.to_i64(), s.calm.to_i64() + 1, core.world.map.MAX_FADE)?
+}
+
+priv fn MapContent.validate_places(m: MapContent) fails { core.content.Refused } {
+    let .Some(places) = m.places else {
+        for (key, there) in [
+            ("crossroads", m.crossroads is .Some(_)),
+            ("spacing", m.spacing is .Some(_)),
+            ("centre", m.centre is .Some(_)),
+            ("roads", !m.roads.is_empty()),
+            ("way", m.way is .Some(_)),
+        ] {
+            if there { core.content.refuse("$key is given without places")? }
+        }
+        return
+    }
+    between("places, their number,", places.len().to_i64(), 1, core.world.map.MAX_PLACE_KINDS.to_i64())?
+    for name in core.content.names(places) {
+        core.content.validate_entry_key("place", name)?
+        let .Some(place) = places.get_view_str(name) else { continue }
+        core.content.told("place $name", try level_radius(place.level_radius))?
+        core.content.told("place $name", try named(m.roads, "asks", place.asks))?
+    }
+    let .Some(crossroads) = m.crossroads else {
+        core.content.refuse("places are given without crossroads")?
+        return
+    }
+    core.content.told("crossroads", try level_radius(crossroads.level_radius))?
+    core.content.told("crossroads", try named(m.roads, "asks", crossroads.asks))?
+    let .Some(spacing) = m.spacing else {
+        core.content.refuse("places are given without spacing")?
+        return
+    }
+    core.content.told("spacing", try spacing.validate())?
+    if m.centre is .Some(centre) {
+        core.content.told("centre", try named(places, "place", .Some(centre.place.clone())))?
+        core.content.told("centre", try named(m.roads, "joined_by", centre.joined_by))?
+    }
+}
+
+priv fn PlaceSpacingContent.validate(s: PlaceSpacingContent) fails { core.content.Refused } {
+    let most = core.world.map.MAX_SPACING
+    between("least", s.least.to_i64(), 0, most)?
+    between("more", s.more.to_i64(), 0, most)?
+    between("stretch", s.stretch.to_i64(), 0, core.world.map.MAX_STRETCH)?
+    between("least and more together", s.least.to_i64() + s.more.to_i64(), 0, most)?
+}
+
+priv fn WayContent.validate(w: WayContent) fails { core.content.Refused } {
+    // Past `MAX_WAY_COST` a whole way's sum may leave the search's numbers.
+    for (name, cost) in [
+        ("steep", w.steep),
+        ("across", w.across),
+        ("turn", w.turn),
+        ("lean", w.lean),
+        ("wild", w.wild),
+        ("climb", w.climb),
+        ("bend", w.bend),
+    ] {
+        between(name, cost.to_i64(), 0, core.world.map.MAX_WAY_COST)?
+    }
+    let lengths = core.world.map.BEND_LENGTHS
+    between("bend_reach", w.bend_reach.to_i64(), 0, core.world.map.MAX_BEND_REACH)?
+    between("bend_length", w.bend_length.to_i64(), lengths[0], lengths[1])?
+}
+
+priv fn MapContent.validate_roads(m: MapContent) fails { core.content.Refused } {
+    between("roads, their number,", m.roads.len().to_i64(), 0, core.world.map.MAX_ROADS.to_i64())?
+    let names = core.content.names(m.roads)
+    for name in names {
+        core.content.validate_entry_key("road", name)?
+        let .Some(road) = m.roads.get_view_str(name) else { continue }
+        core.content.told("road $name", try road.validate())?
+        core.content.told("road $name", try named(m.roads, "else", road.otherwise))?
+    }
+    // Following `else` ends, and from the best road it passes every other: then each road is better than the next, and
+    // that settles which yields where two meet.
+    for name in names {
+        let next = m.otherwise(name)
+        for _ in 1..names.len() { if next is .Some(road) { next = m.otherwise(road) } }
+        if next is .Some(_) { core.content.refuse("road $name: else leads back to itself")? }
+    }
+    for i in 0..names.len() {
+        for j in 0..i {
+            if m.otherwise(names[i]) == m.otherwise(names[j]) {
+                core.content.refuse("roads ${names[j]} and ${names[i]}: else does not settle which is the better")?
+            }
+        }
+    }
+}
+
+/// The road that the one named becomes.
+fn MapContent.otherwise(m: MapContent, road: str) -> Option<str> {
+    if m.roads.get_view_str(road) is .Some(road) { road.otherwise.clone() } else { .None }
+}
+
+priv fn RoadContent.validate(r: RoadContent) fails { core.content.Refused } {
+    core.content.validate_entry_key("surface", r.surface)?
+    // A road of 4 m has a level tread on nodes 2 m apart, and the cover's strip is counted for 7 m.
+    between("half_width", r.half_width.to_i64(), 4, core.world.map.MAX_HALF_WIDTH)?
+    between("rise", r.rise.to_i64(), 1, 100)?
+    // The bank steepens past the cut, and needs 16 m of the 64 m a road keeps for it.
+    between("cut", r.cut.to_i64(), 1, core.world.map.MAX_CUT)?
+    if r.tunnel == 0 { return }
+    // The layer of rock is promised from 7 m behind each mouth, and the strip is counted for 250 m.
+    if r.tunnel < 36 || r.tunnel > 500 {
+        core.content.refuse("tunnel ${r.tunnel} is neither 0 nor inside 36..=500")?
+    }
+    // Steeper, and the walls of a tunnel would raise its floor.
+    let most = core.world.map.MAX_TUNNEL_RISE
+    if r.rise.to_i64() > most {
+        core.content.refuse("rise ${r.rise} is over $most, the steepest a road with a tunnel climbs")?
+    }
+}

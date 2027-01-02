@@ -1,6 +1,54 @@
 /// How the world is made from its seed: the numbers it is drawn with, and what content says of the ground.
 namespace core.world.worldgen
 
+/// The numbers worldgen's shapes are sized by, in voxels.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct MorkShape {
+    /// Half-height of the band around the surface where 3D noise carves overhangs.
+    pub overhang: i32,
+    /// Caves start this far below the surface, so the ground keeps a skin.
+    pub cave_skin: i32,
+    /// How deep the subsoil goes under the surface voxel.
+    pub subsoil_depth: i32,
+    /// The least gap between a building and the edge of its plot.
+    pub plot_margin: i32,
+    /// One storey's height, slab included.
+    pub storey: i32,
+    /// How deep a building's slab goes below its ground floor.
+    pub foundation: i32,
+    /// The height of the door in a building's ground floor, above its slab.
+    pub door_height: i32,
+    /// How far the wall behind a roof's hatch rises above the roof: a wall to a climber walking off the shaft.
+    pub roof_wall_rise: i32,
+}
+
+/// Fails with the reason when worldgen cannot draw these shapes: a number outside what its arithmetic holds.
+pub fn MorkShape.validate(s: MorkShape) fails { core.content.Refused } {
+    core.content.between("overhang", s.overhang, 1, 64)?
+    core.content.between("cave_skin", s.cave_skin, 1, 64)?
+    core.content.between("subsoil_depth", s.subsoil_depth, 1, 16)?
+    // The widest building, 39 voxels, fits a plot inside its margins.
+    core.content.between("plot_margin", s.plot_margin, 0, 32)?
+    // A storey holds windows on its fourth to sixth voxels, slab first, and a lamp above them.
+    core.content.between("storey", s.storey, 7, 32)?
+    core.content.between("foundation", s.foundation, 0, 32)?
+    // The door stays under the ground floor's ceiling, the next storey's slab.
+    core.content.between("door_height", s.door_height, 1, s.storey - 1)?
+    // One voxel is a step a walker takes (D-4DJW22T654YXHX4K), so the climber meets a wall from two.
+    core.content.between("roof_wall_rise", s.roof_wall_rise, 2, 16)?
+}
+
+/// What content says of the ground beside its map, resolved to block ids. What a country is made of lies in the map.
+@derive(Copy, Eq, Show)
+pub struct MorkWorldgen {
+    /// What lies under every country's layers.
+    pub rock: u16,
+    pub shape: MorkShape,
+    /// The steepest natural ground that is walked up.
+    pub walk_limit: core.movement.facets.Limit,
+}
+
 /// A number drawn for the seed, the salt and a place. Worldgen has to be bit-exact on every platform
 /// (D-276Z5EFVMZJ73CIW), so the mixing is written out here and rests on no library's.
 pub fn mix(seed: u64, salt: u64, x: i32, y: i32, z: i32) -> u64 {

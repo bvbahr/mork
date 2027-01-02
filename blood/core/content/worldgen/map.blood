@@ -1,0 +1,104 @@
+/// `worldgen.json`: what the ground is made of, the numbers its shapes are sized by (D-4E4CXEBLW34HYYGO), and the map.
+/// Shared and wholly structural: a client generates the chunks nobody has edited, so its terrain must be the server's.
+namespace core.content.worldgen
+
+/// The countries, places and roads a world's map is worked out from. Names are only names: nothing follows from their
+/// order.
+///
+/// Keys it doesn't name are passed over: `lone` and `lone_density` are for whoever ports the houses.
+@derive(std.Json)
+pub struct MapContent {
+    pub countries: Map<str, CountryContent>,
+    pub blend: i32,
+    /// How far each side of a border between countries of unlike ground lies in patches in the other, in the steps
+    /// `blend` counts; 0 is a hard cut.
+    pub fray: i32,
+    /// Without it the start is like anywhere else.
+    pub start: Option<StartContent>,
+    /// Without places there is no levelled ground, no road and no square to wait for.
+    pub places: Option<Map<str, PlaceContent>>,
+    pub crossroads: Option<CrossroadsContent>,
+    pub spacing: Option<PlaceSpacingContent>,
+    /// Without it there are no centres that must be, and no main roads.
+    pub centre: Option<CentreContent>,
+    @std.Json(default)
+    pub roads: Map<str, RoadContent>,
+    /// Given whenever roads are.
+    pub way: Option<WayContent>,
+}
+
+/// What a road pays on its way, as `core.world.map.WayCosts` says of each.
+@derive(Copy, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct WayContent {
+    pub steep: i32,
+    pub across: i32,
+    pub turn: i32,
+    pub lean: i32,
+    pub wild: i32,
+    pub climb: i32,
+    pub bend_reach: i32,
+    pub bend_length: i32,
+    pub bend: i32,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct CountryContent {
+    /// Where it lies in the two slow fields.
+    pub home: Vec<i32>,
+    pub base: i32,
+    pub octaves: Vec<i32>,
+    pub push: i32,
+    pub settled: i32,
+    /// The chance in 256 of each kind of place, by name; the rest is a crossroads.
+    @std.Json(default)
+    pub sizes: Map<str, u32>,
+    /// The block of its ground's skin; without it that of the roles, whether or not `subsoil` is given.
+    pub surface: Option<str>,
+    /// The block under the skin; without it that of the roles, whether or not `surface` is given.
+    pub subsoil: Option<str>,
+    /// The same two of the ground its places stand on, each without the other too; without one that of its own ground.
+    /// Only a country that names some ground of its own names these.
+    pub place_surface: Option<str>,
+    pub place_subsoil: Option<str>,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct StartContent { pub country: str, pub calm: i32, pub fade: i32 }
+
+/// Its `buildings` is passed over: it is for whoever ports the houses.
+@derive(std.Json)
+pub struct PlaceContent {
+    pub level_radius: i32,
+    pub rank: u32,
+    /// The road it wants to its neighbours; where two differ the better one is built.
+    pub asks: Option<str>,
+}
+
+/// What a square holds where no place is drawn, or where one had to give way.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct CrossroadsContent { pub level_radius: i32, pub asks: Option<str> }
+
+@derive(Copy, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct PlaceSpacingContent { pub least: i32, pub more: i32, pub stretch: i32 }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct CentreContent { pub place: str, pub joined_by: Option<str> }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct RoadContent {
+    pub half_width: i32,
+    pub rise: i32,
+    pub cut: i32,
+    pub tunnel: i32,
+    pub surface: str,
+    /// The road it becomes where the land is too steep for it; without it there is no road there.
+    @std.Json(rename: "else")
+    pub otherwise: Option<str>,
+}
