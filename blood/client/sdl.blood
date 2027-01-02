@@ -1,0 +1,96 @@
+/// What the client calls of SDL3, straight, with its names and numbers (SDL3's headers).
+namespace client.sdl
+
+@derive(Copy) @repr(transparent) pub struct WindowHandle { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct ContextHandle { priv raw: u64 }
+
+pub const INIT_VIDEO: u32 = 0x20
+
+pub const WINDOW_OPENGL: u64 = 0x2
+pub const WINDOW_RESIZABLE: u64 = 0x20
+pub const WINDOW_HIGH_PIXEL_DENSITY: u64 = 0x2000
+
+pub const GL_RED_SIZE: i32 = 0
+pub const GL_GREEN_SIZE: i32 = 1
+pub const GL_BLUE_SIZE: i32 = 2
+pub const GL_DEPTH_SIZE: i32 = 6
+pub const GL_CONTEXT_MAJOR_VERSION: i32 = 17
+pub const GL_CONTEXT_MINOR_VERSION: i32 = 18
+pub const GL_CONTEXT_PROFILE_MASK: i32 = 20
+pub const GL_PROFILE_CORE: i32 = 1
+
+pub const EVENT_QUIT: u32 = 0x100
+pub const EVENT_FOCUS_LOST: u32 = 0x20f
+pub const EVENT_KEY_DOWN: u32 = 0x300
+pub const EVENT_KEY_UP: u32 = 0x301
+pub const EVENT_MOUSE_MOTION: u32 = 0x400
+pub const EVENT_MOUSE_BUTTON_DOWN: u32 = 0x401
+
+pub const KEYS: u64 = 512
+pub const KEY_A: u64 = 4
+pub const KEY_D: u64 = 7
+pub const KEY_S: u64 = 22
+pub const KEY_W: u64 = 26
+pub const KEY_ESCAPE: u64 = 41
+pub const KEY_SPACE: u64 = 44
+pub const KEY_LEFT_CONTROL: u64 = 224
+pub const KEY_LEFT_SHIFT: u64 = 225
+
+pub const MESSAGE_ERROR: u32 = 0x10
+
+/// An `SDL_Event`, a union of 128 bytes that SDL writes whole. The words after `window` are what its kind says: a key's
+/// event has the key's place on the keyboard in `first`, and the mouse's has its way right and down in `fourth` and
+/// `fifth`, as the bits of an `f32`.
+@repr(C) @derive(Copy)
+pub struct Event {
+    pub kind: u32,
+    reserved: u32,
+    time: u64,
+    window: u32,
+    device: u32,
+    pub first: u32,
+    second: u32,
+    third: u32,
+    pub fourth: u32,
+    pub fifth: u32,
+    sixth: u32,
+    rest: [u64; 10],
+}
+
+/// For SDL to fill. Its size is SDL's, or SDL would write past it.
+pub fn Event.empty() -> Event {
+    assert std.mem.size_of<Event>() == 128
+    Event {
+        kind: 0, reserved: 0, time: 0, window: 0, device: 0,
+        first: 0, second: 0, third: 0, fourth: 0, fifth: 0, sixth: 0,
+        rest: [0; 10],
+    }
+}
+
+pub extern service Sdl {
+    fn init(flags: u32) -> bool = "SDL_Init"
+    fn quit() = "SDL_Quit"
+    /// What the last call that failed on this thread says of it.
+    fn error() -> std.ffi.CStr = "SDL_GetError"
+    fn create_window(title: std.ffi.CStr, width: i32, height: i32, flags: u64) -> Option<WindowHandle>
+        = "SDL_CreateWindow"
+    fn destroy_window(window: WindowHandle) = "SDL_DestroyWindow"
+    fn window_pixels(window: WindowHandle, mut width: i32, mut height: i32) -> bool = "SDL_GetWindowSizeInPixels"
+    fn hold_pointer(window: WindowHandle, held: bool) -> bool = "SDL_SetWindowRelativeMouseMode"
+    fn show_message(flags: u32, title: std.ffi.CStr, message: std.ffi.CStr, window: Option<WindowHandle>) -> bool
+        = "SDL_ShowSimpleMessageBox"
+    fn poll_event(mut event: Event) -> bool = "SDL_PollEvent"
+
+    fn set_gl_attribute(attribute: i32, value: i32) -> bool = "SDL_GL_SetAttribute"
+    fn create_context(window: WindowHandle) -> Option<ContextHandle> = "SDL_GL_CreateContext"
+    fn destroy_context(context: ContextHandle) -> bool = "SDL_GL_DestroyContext"
+    /// Where the driver's function `name` is, 0 for none.
+    fn gl_function(name: std.ffi.CStr) -> u64 = "SDL_GL_GetProcAddress"
+    /// How many refreshes of the display a swap waits for.
+    fn set_swap_interval(refreshes: i32) -> bool = "SDL_GL_SetSwapInterval"
+    fn swap_interval(mut refreshes: i32) -> bool = "SDL_GL_GetSwapInterval"
+    fn swap(window: WindowHandle) -> bool = "SDL_GL_SwapWindow"
+}
+
+/// SDL's own words for the call that just failed.
+pub fn why() -> str needs { Sdl } { (Sdl.error().to_str() ?? "no reason SDL can spell").clone() }

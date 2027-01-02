@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# each <count> <samples> <samples>: of each of the `count` things that two programs of `turns` timed, the middle over all
+# passes and rounds in nanoseconds: its number from 0, the first program's, the second's, and that to the first's. The
+# dearest against the first comes first.
+set -euo pipefail
+shopt -s inherit_errexit
+export LC_ALL=C
+count=$1
+middles() {
+    awk -v count="$count" '{ print (NR - 1) % count, $1 }' "$1" | sort -n -k1,1 -k2,2 | awk '
+        $1 != thing { if (NR > 1) print v[int((n + 1) / 2)]; thing = $1; n = 0 }
+        { v[++n] = $2 }
+        END { print v[int((n + 1) / 2)] }'
+}
+paste <(middles "$2") <(middles "$3") | awk '{ printf "%5d %10d %10d %6.2f\n", NR - 1, $1, $2, $2 / $1 }' | sort -rn -k4,4

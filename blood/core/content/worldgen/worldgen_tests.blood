@@ -1,0 +1,278 @@
+namespace core.content.worldgen
+
+/// A set that names everything the ground can, for each rule to break one thing of. Each country, road and place says
+/// another number wherever a test changes one, as a change is made in the text.
+priv const SET: str = """
+{
+"faceted": true, "walk_slope_sq": 93080, "plants": {"passed": "over"},
+"roles": {"surface": "a:grass", "subsoil": "a:soil", "rock": "a:rock", "slab": "a:slab",
+    "ladder": "a:ladder", "window": "a:pane", "lamp": "a:lamp", "walls": ["a:wall"]},
+"stepped": {"x": 1},
+"shape": {"overhang": 32, "cave_skin": 8, "subsoil_depth": 3, "plot_margin": 9, "storey": 8, "foundation": 6,
+    "door_height": 4, "roof_wall_rise": 2},
+"map": {
+    "blend": 28, "fray": 6, "lone_density": 20, "lone": {"a:hut": {"passed": "over"}},
+    "countries": {
+        "a:west": {"home": [154, 104], "base": 1, "octaves": [11, 11, 2, 0], "push": 78, "settled": 201,
+            "sizes": {"a:big": 90, "a:small": 156}, "surface": "a:lawn"},
+        "a:east": {"home": [96, 104], "base": 0, "octaves": [10, 10, 2, 0], "push": 77, "settled": 200,
+            "sizes": {"a:small": 100, "a:big": 155}, "surface": "a:moss", "subsoil": "a:peat",
+            "place_surface": "a:lawn", "place_subsoil": "a:loam"}
+    },
+    "start": {"country": "a:west", "calm": 1024, "fade": 6144},
+    "places": {
+        "a:small": {"level_radius": 48, "rank": 1},
+        "a:big": {"level_radius": 112, "rank": 2, "asks": "a:path", "buildings": {"passed": "over"}}
+    },
+    "crossroads": {"level_radius": 16, "asks": "a:lane"},
+    "spacing": {"least": 900, "more": 1000, "stretch": 12},
+    "centre": {"place": "a:big", "joined_by": "a:paved"},
+    "roads": {
+        "a:lane": {"half_width": 4, "rise": 14, "cut": 20, "tunnel": 0, "surface": "a:soil"},
+        "a:paved": {"half_width": 5, "rise": 10, "cut": 30, "tunnel": 500, "surface": "a:tar", "else": "a:path"},
+        "a:path": {"half_width": 6, "rise": 12, "cut": 25, "tunnel": 40, "surface": "a:earth", "else": "a:lane"}
+    },
+    "way": {"steep": 160, "across": 7, "turn": 24, "lean": 400, "wild": 1020, "climb": 8, "bend_reach": 90,
+        "bend_length": 1700, "bend": 13}
+}
+}
+"""
+
+/// What `text` is refused for, or nothing.
+priv fn refusal(text: str) -> str {
+    match try WorldgenContent.of(text) {
+        .Ok(_) => "",
+        .Err(refused) => refused.why.clone(),
+    }
+}
+
+/// The set with the one `from` in it made `to`.
+priv fn changed(from: str, to: str) -> str needs { std.test.Asserts } {
+    let text = std.text.replace(SET, from, to)
+    std.test.assert_eq("how often the set says $from", std.text.count(SET, from), 1)
+    text
+}
+
+test "what the ground can't be made of is refused by its name and its bounds" {
+    std.test.assert_eq("the set as it is", refusal(SET), "")
+    let country = "{\"home\": [1, 0], \"base\": 0, \"octaves\": [0, 0, 0, 0], \"push\": 0, \"settled\": 0}"
+    let many: Vec<str> = Vec.new()
+    for i in 0u64..7 {
+        let another = std.text.replace(country, "[1,", "[$i,")
+        many.push("\"a:c$i\": $another")
+    }
+    let place = "{\"level_radius\": 0, \"rank\": 0}"
+    let places: Vec<str> = Vec.new()
+    for i in 0u64..7 { places.push("\"a:p$i\": $place") }
+    let road = "{\"half_width\": 4, \"rise\": 14, \"cut\": 20, \"tunnel\": 0, \"surface\": \"a:soil\", \"else\": \"a:paved\"}"
+    refuses("\"faceted\": true", "\"faceted\": false", "the set is not faceted")
+    refuses("93080", "0", "walk_slope_sq 0 is outside 1..=275497")
+    refuses("93080", "275498", "walk_slope_sq 275498 is outside 1..=275497")
+    refuses("\"rock\": \"a:rock\"", "\"rock\": \"rock\"", "worldgen role rock's block \"rock\"")
+    refuses("\"overhang\": 32", "\"overhang\": 65", "shape: overhang 65 is outside 1..=64")
+    refuses("\"cave_skin\": 8", "\"cave_skin\": 0", "shape: cave_skin 0 is outside 1..=64")
+    refuses("\"subsoil_depth\": 3", "\"subsoil_depth\": 17", "shape: subsoil_depth 17 is outside 1..=16")
+    refuses("\"plot_margin\": 9", "\"plot_margin\": 33", "shape: plot_margin 33 is outside 0..=32")
+    refuses("\"storey\": 8", "\"storey\": 6", "shape: storey 6 is outside 7..=32")
+    refuses("\"foundation\": 6", "\"foundation\": -1", "shape: foundation -1 is outside 0..=32")
+    refuses("\"door_height\": 4", "\"door_height\": 8", "shape: door_height 8 is outside 1..=7")
+    refuses("\"roof_wall_rise\": 2", "\"roof_wall_rise\": 1", "shape: roof_wall_rise 1 is outside 2..=16")
+    refuses("\"blend\": 28", "\"blend\": 0", "map: blend 0 is outside 1..=1024")
+    refuses("\"fray\": 6", "\"fray\": 256", "map: fray 256 is outside 0..=255")
+    refuses(
+        "\"countries\": {",
+        "\"countries\": {${std.text.join(many, ", ")}, ",
+        "map: countries, their number, 9 is outside 1..=8",
+    )
+    refuses("\"countries\": {", "\"countries\": {\"East\": $country, ", "map: country \"East\"")
+    refuses("[96, 104]", "[256, 0]", "map: country a:east: home 256 is outside 0..=255")
+    refuses("[96, 104]", "[96]", "map: country a:east: home, its numbers, 1 is outside 2..=2")
+    refuses("[96, 104]", "[154, 104]", "map: countries a:east and a:west have the same home")
+    refuses("\"settled\": 200", "\"settled\": 256", "map: country a:east: settled 256 is outside 0..=255")
+    refuses("\"push\": 77", "\"push\": -1", "map: country a:east: push -1 is outside 0..")
+    refuses("[10, 10, 2, 0]", "[10, -1, 2, 0]", "map: country a:east: octaves -1 is outside 0..")
+    refuses("[10, 10, 2, 0]", "[10, 10, 2]", "map: country a:east: octaves, their number, 3 is outside 4..=4")
+    refuses("\"base\": 0", "\"base\": 1048576", "map: countries: base, octaves and push let the ground span")
+    refuses("\"a:small\": 100", "\"a:none\": 1", "map: country a:east: sizes names a:none, which is no place")
+    refuses("\"a:big\": 155", "\"a:big\": 157", "map: country a:east: sizes add to 257 of 256")
+    refuses("\"a:moss\"", "\"moss\"", "map: country a:east: surface \"moss\"")
+    refuses("\"a:peat\"", "\"peat\"", "map: country a:east: subsoil \"peat\"")
+    refuses("\"place_surface\": \"a:lawn\"", "\"place_surface\": \"lawn\"", "map: country a:east: place_surface \"lawn\"")
+    refuses("\"a:loam\"", "\"loam\"", "map: country a:east: place_subsoil \"loam\"")
+    refuses(
+        "\"surface\": \"a:moss\", \"subsoil\": \"a:peat\",",
+        "",
+        "map: country a:east: place_surface is given without surface or subsoil",
+    )
+    refuses("\"country\": \"a:west\"", "\"country\": \"a:north\"", "map: start: country names a:north, which is not there")
+    refuses("\"calm\": 1024", "\"calm\": -1", "map: start: calm -1 is outside 0..=1048575")
+    refuses("\"fade\": 6144", "\"fade\": 1024", "map: start: fade 1024 is outside 1025..=1048576")
+    refuses(
+        "\"places\": {",
+        "\"places\": {${std.text.join(places, ", ")}, ",
+        "map: places, their number, 9 is outside 1..=8",
+    )
+    refuses("\"places\": {", "\"places\": {\"Big\": $place, ", "map: place \"Big\"")
+    refuses("\"level_radius\": 112", "\"level_radius\": 321", "map: place a:big: level_radius 321 is outside 0..=320")
+    refuses("\"asks\": \"a:path\"", "\"asks\": \"a:none\"", "map: place a:big: asks names a:none, which is not there")
+    refuses("\"crossroads\": {\"level_radius\": 16, \"asks\": \"a:lane\"},", "", "map: places are given without crossroads")
+    refuses("\"level_radius\": 16", "\"level_radius\": -1", "map: crossroads: level_radius -1 is outside 0..=320")
+    refuses("\"asks\": \"a:lane\"", "\"asks\": \"a:none\"", "map: crossroads: asks names a:none, which is not there")
+    refuses("\"spacing\": {\"least\": 900, \"more\": 1000, \"stretch\": 12},", "", "map: places are given without spacing")
+    refuses("\"least\": 900", "\"least\": -1", "map: spacing: least -1 is outside 0..=2688")
+    refuses("\"more\": 1000", "\"more\": 2689", "map: spacing: more 2689 is outside 0..=2688")
+    refuses("\"more\": 1000", "\"more\": 1789", "map: spacing: least and more together 2689 is outside 0..=2688")
+    refuses("\"stretch\": 12", "\"stretch\": 1025", "map: spacing: stretch 1025 is outside 0..=1024")
+    refuses("\"place\": \"a:big\"", "\"place\": \"a:none\"", "map: centre: place names a:none, which is not there")
+    refuses("\"joined_by\": \"a:paved\"", "\"joined_by\": \"a:none\"", "map: centre: joined_by names a:none, which is not there")
+    refuses("\"roads\": {", "\"roads\": {\"a:track\": $road, ", "map: roads, their number, 4 is outside 0..=3")
+    refuses("\"a:tar\"", "\"tar\"", "map: road a:paved: surface \"tar\"")
+    refuses("\"half_width\": 5", "\"half_width\": 3", "map: road a:paved: half_width 3 is outside 4..=7")
+    refuses("\"half_width\": 5", "\"half_width\": 8", "map: road a:paved: half_width 8 is outside 4..=7")
+    refuses("\"rise\": 10", "\"rise\": 0", "map: road a:paved: rise 0 is outside 1..=100")
+    refuses("\"cut\": 30", "\"cut\": 55", "map: road a:paved: cut 55 is outside 1..=54")
+    refuses("\"tunnel\": 500", "\"tunnel\": 35", "map: road a:paved: tunnel 35 is neither 0 nor inside 36..=500")
+    refuses("\"tunnel\": 500", "\"tunnel\": 501", "map: road a:paved: tunnel 501 is neither 0 nor inside 36..=500")
+    refuses(
+        "\"rise\": 10",
+        "\"rise\": 23",
+        "map: road a:paved: rise 23 is over 22, the steepest a road with a tunnel climbs",
+    )
+    refuses("\"else\": \"a:path\"", "\"else\": \"a:none\"", "map: road a:paved: else names a:none, which is not there")
+    refuses("\"else\": \"a:lane\"", "\"else\": \"a:paved\"", "map: road a:path: else leads back to itself")
+    refuses(", \"else\": \"a:lane\"", "", "map: roads a:lane and a:path: else does not settle which is the better")
+    let at = std.text.find(SET, "\"way\": {") ?? 0
+    let way = SET[at..=std.text.find_from(SET, "}", at) ?? at]
+    refuses(way, "\"way\": null", "map: roads are given without way")
+    refuses("\"steep\": 160", "\"steep\": -1", "map: way: steep -1 is outside 0..=16777216")
+    refuses("\"across\": 7", "\"across\": 16777217", "map: way: across 16777217 is outside 0..=16777216")
+    refuses("\"turn\": 24", "\"turn\": -1", "map: way: turn -1 is outside 0..")
+    refuses("\"lean\": 400", "\"lean\": -1", "map: way: lean -1 is outside 0..")
+    refuses("\"wild\": 1020", "\"wild\": -1", "map: way: wild -1 is outside 0..")
+    refuses("\"climb\": 8", "\"climb\": -1", "map: way: climb -1 is outside 0..")
+    refuses("\"bend_reach\": 90", "\"bend_reach\": 193", "map: way: bend_reach 193 is outside 0..=192")
+    refuses("\"bend_length\": 1700", "\"bend_length\": 639", "map: way: bend_length 639 is outside 640..=3764")
+    refuses("\"bend\": 13", "\"bend\": -1", "map: way: bend -1 is outside 0..")
+}
+
+/// Holds the set with the one `from` in it made `to` to being refused with what begins with `why`.
+priv fn refuses(from: str, to: str, why: str) needs { std.test.Asserts } {
+    let said = refusal(changed(from, to))
+    std.test.assert_eq("$from as $to said $said, which begins with $why", said.starts_with(why), true)
+}
+
+/// Each country's own land stays in the world here, and a place of the one under the other's push would not.
+test "a country's push is held against every country's land" {
+    let pushed = changed("\"push\": 78", "\"push\": 25600")
+    assert refusal(pushed) == ""
+    for (base, span, lands) in [
+        (-1000i64, "-1122..=125", "a:east goes down to -1022 and of a:west up to 25"),
+        (1000, "-123..=1122", "a:west goes down to -23 and of a:east up to 1022"),
+    ] {
+        let based = "\"base\": $base"
+        assert refusal(changed("\"base\": 0", based)) == ""
+        let why = refusal(std.text.replace(pushed, "\"base\": 0", based))
+        assert why.starts_with("map: countries: base, octaves and push let the ground span $span, past")
+        assert why.ends_with("the land of $lands, and the bumps and push of a:west reach 100 farther")
+    }
+}
+
+/// The set with a map of one country and `with` beside it.
+priv fn bare(with: str) -> str {
+    let country = "{\"home\": [1, 0], \"base\": 7, \"octaves\": [0, 0, 0, 0], \"push\": 0, \"settled\": 0}"
+    let map = "{\"countries\": {\"a:one\": $country}, \"blend\": 1, \"fray\": 0$with}"
+    // The set's own map is the last thing in it.
+    let before = SET[..std.text.find(SET, "\"map\": {") ?? 0]
+    "$before\"map\": $map}"
+}
+
+/// Without places there is a map of countries, and nothing that speaks of places.
+test "a map may be of countries alone" {
+    assert refusal(bare("")) == ""
+    for (key, value) in [
+        ("crossroads", "{\"level_radius\": 0}"),
+        ("spacing", "{\"least\": 0, \"more\": 0, \"stretch\": 0}"),
+        ("centre", "{\"place\": \"a:big\"}"),
+    ] {
+        assert refusal(bare(", \"$key\": $value")) == "map: $key is given without places"
+    }
+}
+
+/// Passed over without a word it would leave a world without its start country, or a village without its road.
+test "a misspelt key is refused, and one that nobody knows" {
+    for (from, to, key) in [
+        ("\"start\": {", "\"strat\": {", "strat"),
+        ("\"centre\": {", "\"center\": {", "center"),
+        ("\"lone_density\": 20", "\"lone_densty\": 20", "lone_densty"),
+        ("\"level_radius\": 48, \"rank\": 1", "\"level_radius\": 48, \"rank\": 1, \"ask\": \"a:lane\"", "ask"),
+        ("\"buildings\": {", "\"building\": {", "building"),
+        ("\"lamp\": \"a:lamp\"", "\"lamp\": \"a:lamp\", \"light\": \"a:lamp\"", "light"),
+        ("\"plants\": {", "\"plant\": {", "plant"),
+        ("\"settled\": 200,", "\"settled\": 200, \"farms\": 1,", "farms"),
+        ("\"calm\": 1024", "\"calm\": 1024, \"fades\": 1", "fades"),
+        ("\"level_radius\": 16", "\"level_radius\": 16, \"rank\": 1", "rank"),
+        ("\"stretch\": 12", "\"stretch\": 12, \"most\": 1", "most"),
+        ("\"joined_by\": \"a:paved\"", "\"joind_by\": \"a:paved\"", "joind_by"),
+        ("\"cut\": 30", "\"cut\": 30, \"cost\": 1", "cost"),
+        ("\"steep\": 160", "\"steep\": 160, \"bends\": 1", "bends"),
+        ("\"overhang\": 32", "\"overhang\": 32, \"soil_angle\": 50", "soil_angle"),
+    ] {
+        let said = refusal(changed(from, to))
+        std.test.assert_eq("$key: $said", std.text.contains(said, key), true)
+    }
+}
+
+/// Their ids are 1 to 10 from the last to the first.
+priv const BLOCKS: str = """
+{"a:tar": {"shape": "cube"}, "a:soil": {"shape": "cube"}, "a:rock": {"shape": "cube"}, "a:peat": {"shape": "cube"},
+"a:path": {"shape": "post"}, "a:moss": {"shape": "cube"}, "a:loam": {"shape": "cube"}, "a:lawn": {"shape": "cube"},
+"a:grass": {"shape": "cube"}, "a:earth": {"shape": "cube"}}
+"""
+
+priv fn resolved(
+    text: str,
+) -> (core.world.worldgen.MorkWorldgen, core.world.map.Map) fails { core.content.Refused } {
+    WorldgenContent.of(text)?.resolve(core.content.BlocksContent.of(BLOCKS)?)?
+}
+
+test "names become ids and places in their order, and the better road comes first" {
+    let (made, map) = resolved(SET)?
+    assert made.rock == 8 && made.shape.subsoil_depth == 3 && made.walk_limit.squared_tangent() == 93080
+    let (earth, lawn, loam, moss, peat, soil, tar) = (1u16, 3u16, 4u16, 5u16, 7u16, 9u16, 10u16)
+    let (east, west) = (map.countries[0].clone(), map.countries[1].clone())
+    assert east.home == [96, 104] && west.home == [154, 104] && west.octaves == [11, 11, 2, 0]
+    // By the places' names, the big before the small.
+    assert east.odds == [155u32, 100].to_vec() && west.odds == [90u32, 156].to_vec()
+    assert east.layers == core.world.map.Layers { surface: moss, subsoil: peat }
+    assert east.place_layers == core.world.map.Layers { surface: lawn, subsoil: loam }
+    // What a country leaves out is the roles', and what it leaves out of its places' ground is its own.
+    assert west.layers == core.world.map.Layers { surface: lawn, subsoil: soil }
+    assert west.place_layers == west.layers
+    assert map.start == .Some(core.world.map.Start { country: 1, calm: 1024, fade: 6144 })
+    let surfaces: Vec<u16> = Vec.new()
+    for road in map.roads { surfaces.push(road.surface) }
+    assert surfaces == [tar, earth, soil].to_vec()
+    let .Some(places) = map.places else {
+        assert false
+        return
+    }
+    assert places.kinds[0] == core.world.map.PlaceKind { level_radius: 112, rank: 2, asks: .Some(1) }
+    assert places.kinds[1] == core.world.map.PlaceKind { level_radius: 48, rank: 1, asks: .None }
+    assert places.crossroads.asks == .Some(2)
+    assert places.centre == .Some(core.world.map.Centre { kind: 0, joined_by: .Some(0) })
+    assert map.way.bend == 13 && map.way.bend_reach == 90 && map.way.across == 7
+}
+
+test "a surface that no generator lays is refused by whose it is" {
+    for (from, to, why) in [
+        ("\"rock\": \"a:rock\"", "\"rock\": \"a:none\"", "worldgen role rock names a:none, which is no block"),
+        ("\"a:tar\"", "\"a:none\"", "map: road a:paved: surface names a:none, which is no block"),
+        ("\"a:peat\"", "\"a:path\"", "map: country a:east: subsoil names a:path, a slant, a post, a panel or a ladder"),
+        ("\"a:loam\"", "\"a:none\"", "map: country a:east: place_subsoil names a:none, which is no block"),
+    ] {
+        match try resolved(changed(from, to)) {
+            .Ok(_) => assert false,
+            .Err(refused) => assert refused.why.starts_with(why),
+        }
+    }
+}

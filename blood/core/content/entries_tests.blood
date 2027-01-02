@@ -1,0 +1,64 @@
+namespace core.content
+
+test "a key is a content pack and a name, each in its letters, of at most 64 bytes" {
+    let long = std.text.repeat("x", 62)
+    for key in ["a:b", "a.b-1:c_2", "a:$long"] { assert (try validate_entry_key("thing", key)) == .Ok(()) }
+    for key in ["", "a", ":a", "a:", "a:b:c", "A:b", "a:B", "a_b:c", "a:b-c", "a:b.c", "a:ö", "a:x$long"] {
+        let why = "thing \"$key\" is not <content pack>:<name> of at most 64 bytes"
+        assert (try validate_entry_key("thing", key)) == .Err(Refused { why })
+    }
+}
+
+test "names come in bytewise order, whichever way they were written" {
+    let entries: Map<str, u8> = Map.new()
+    for name in ["b:z", "a:zz", "a.b:z", "a:z"] { entries.insert(name.clone(), 0) }
+    assert names(entries) == ["a.b:z".clone(), "a:z".clone(), "a:zz".clone(), "b:z".clone()].to_vec()
+    assert rank(entries, "a:zz") == .Some(2) && rank(entries, "b:z") == .Some(3)
+    assert rank(entries, "a:y") is .None
+}
+
+priv fn blocks(text: str) -> std.Result<BlocksContent, Refused> { try BlocksContent.of(text) }
+
+test "ids follow the names, each ladder told into its facings first" {
+    let written = "{\"t:ladder\": {\"shape\": \"ladder\", \"solid\": false}, \"z:brick\": {\"shape\": \"cube\"}, \"t:ladder_a\": {\"shape\": \"slant\"}}"
+    let .Ok(blocks) = blocks(written) else {
+        assert false
+        return
+    }
+    let ids: [(str, u16); 6] = [
+        ("t:ladder_a", 1),
+        ("t:ladder_nx", 2),
+        ("t:ladder_nz", 3),
+        ("t:ladder_px", 4),
+        ("t:ladder_pz", 5),
+        ("z:brick", 6),
+    ]
+    for (name, id) in ids { assert blocks.id(name) == .Some(id) }
+    assert blocks.id("t:ladder") is .None
+    assert (try blocks.generated_id("z:brick")) == .Ok(6)
+    assert (try blocks.generated_id("t:ladder")) == .Err(Refused { why: "t:ladder, which is no block" })
+    for shaped in ["t:ladder_a", "t:ladder_nx"] {
+        let why = "$shaped, a slant, a post, a panel or a ladder, which only a building lays"
+        assert (try blocks.generated_id(shaped)) == .Err(Refused { why })
+    }
+}
+
+priv fn refusal(text: str) -> str {
+    match blocks(text) {
+        .Ok(_) => "",
+        .Err(refused) => refused.why.clone(),
+    }
+}
+
+test "blocks that can't be numbered are refused by name" {
+    let both = "{\"t:ladder\": {\"shape\": \"ladder\"}, \"t:ladder_nz\": {\"shape\": \"cube\"}}"
+    assert refusal(both) == "block t:ladder_nz is both an entry and a facing of ladder t:ladder"
+    assert refusal("{\"ladder\": {\"shape\": \"ladder\"}}").starts_with("block \"ladder\" is not")
+    assert refusal("{\"t:a\": {\"shape\": \"ball\"}}") != ""
+    for (count, refused) in [(63u64, false), (64, true)] {
+        let entries: Vec<str> = Vec.new()
+        for i in 0..count { entries.push("\"t:b$i\": {\"shape\": \"cube\"}") }
+        let why = refusal("{${std.text.join(entries, ", ")}}")
+        assert why == (if refused { "blocks 64 is outside 0..=63" } else { "" })
+    }
+}

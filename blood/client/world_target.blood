@@ -1,0 +1,102 @@
+/// The picture the world is drawn into, of a size of its own, and shown in the window as large as it fits. What a frame
+/// costs the GPU then doesn't grow with a player's screen.
+namespace client.world_target
+
+@derive(Copy)
+pub struct Target {
+    pub width: i32,
+    pub height: i32,
+    pub framebuffer: u32,
+    priv color: u32,
+    priv sampler: u32,
+    priv blit: u32,
+}
+
+/// Where a picture lies in a window: its low left corner and its size, as GL counts them.
+@derive(Copy, Eq, Show)
+pub struct Place { pub x: i32, pub y: i32, pub width: i32, pub height: i32 }
+
+/// Reads a texture smoothly, and never past its edge.
+pub fn smooth_sampler(gl: client.gl.Gl) -> u32 needs { client.gl.Calls } {
+    let sampler = gl.gen_sampler()
+    gl.sampler_parameter(sampler, client.gl.TEXTURE_MIN_FILTER, client.gl.LINEAR_MIPMAP_NEAREST)
+    gl.sampler_parameter(sampler, client.gl.TEXTURE_MAG_FILTER, client.gl.LINEAR)
+    gl.sampler_parameter(sampler, client.gl.TEXTURE_WRAP_S, client.gl.CLAMP_TO_EDGE)
+    gl.sampler_parameter(sampler, client.gl.TEXTURE_WRAP_T, client.gl.CLAMP_TO_EDGE)
+    sampler
+}
+
+priv fn attached(gl: client.gl.Gl, attachment: u32, format: u32, width: i32, height: i32) -> u32
+    needs { client.gl.Calls }
+{
+    let texture = gl.gen_texture()
+    gl.bind_texture(client.gl.TEXTURE_2D, texture)
+    gl.tex_storage_2d(format, width, height)
+    gl.tex_parameter(client.gl.TEXTURE_2D, client.gl.TEXTURE_MAX_LEVEL, 0)
+    gl.framebuffer_texture(attachment, texture)
+    texture
+}
+
+/// `blit` draws one triangle over all it is given, from the texture `world`.
+pub fn Target.new(gl: client.gl.Gl, width: i32, height: i32, blit: client.program.Sources) -> Target
+    needs { client.gl.Calls }
+    fails { core.content.Refused }
+{
+    let framebuffer = gl.gen_framebuffer()
+    gl.bind_framebuffer(client.gl.FRAMEBUFFER, framebuffer)
+    let color = attached(gl, client.gl.COLOR_ATTACHMENT0, client.gl.RGBA8, width, height)
+    let _ = attached(gl, client.gl.DEPTH_ATTACHMENT, client.gl.DEPTH_COMPONENT32F, width, height)
+    if gl.check_framebuffer_status(client.gl.FRAMEBUFFER) != client.gl.FRAMEBUFFER_COMPLETE {
+        core.content.refuse("the GPU refused a picture of $width by $height to draw the world into")?
+    }
+    let blit = client.program.build(gl, "window", blit)?
+    gl.use_program(blit)
+    gl.uniform_1i(gl.uniform_location(blit, c"world"), 0)
+    Target { width, height, framebuffer, color, sampler: smooth_sampler(gl), blit }
+}
+
+pub fn Target.aspect(t: Target) -> f32 { t.width.to_f32() / t.height.to_f32() }
+
+/// Binds the picture to be drawn into, all of it `sky` and as far as can be.
+pub fn Target.begin(t: Target, gl: client.gl.Gl, sky: [f32; 4]) needs { client.gl.Calls } {
+    gl.bind_framebuffer(client.gl.FRAMEBUFFER, t.framebuffer)
+    gl.viewport(0, 0, t.width, t.height)
+    gl.scissor(0, 0, t.width, t.height)
+    // A clear obeys the masks, which the last draw of a frame leaves as it needed them.
+    gl.color_mask(true)
+    gl.depth_mask(true)
+    gl.clear_color(sky)
+    gl.clear_depth(1.0)
+}
+
+/// The picture of `width` by `height` in the middle of a window, as large as fits with its shape kept.
+pub fn placed(width: i32, height: i32, window_width: i32, window_height: i32) -> Place {
+    let (window_x, window_y) = (window_width.to_f32(), window_height.to_f32())
+    let scale = std.num.min(window_x / width.to_f32(), window_y / height.to_f32())
+    let (wide, tall) = (width.to_f32() * scale, height.to_f32() * scale)
+    let top = ((window_y - tall) / 2.0).to_i32()
+    Place {
+        x: ((window_x - wide) / 2.0).to_i32(),
+        // Counted from the top, so that what is over stands below.
+        y: window_height - (top + tall.to_i32()),
+        width: wide.to_i32(),
+        height: tall.to_i32(),
+    }
+}
+
+/// Shows the picture in `window`, which `Window.clear` has already given what shows around it.
+pub fn Target.show(t: Target, window: client.window.Window) needs { client.gl.Calls } {
+    let gl = window.gl
+    gl.bind_framebuffer(client.gl.FRAMEBUFFER, 0)
+    gl.scissor(0, 0, window.width, window.height)
+    let place = placed(t.width, t.height, window.width, window.height)
+    gl.viewport(place.x, place.y, place.width, place.height)
+    gl.use_program(t.blit)
+    gl.depth_func(client.gl.ALWAYS)
+    gl.depth_mask(false)
+    gl.disable(client.gl.CULL_FACE)
+    gl.bind_texture(client.gl.TEXTURE_2D, t.color)
+    gl.bind_sampler(0, t.sampler)
+    gl.draw_arrays(client.gl.TRIANGLES, 0, 3)
+    gl.viewport(0, 0, window.width, window.height)
+}

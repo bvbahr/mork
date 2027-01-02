@@ -57,4 +57,4 @@ pub trait Case {
 
 /// What a case came to, told in one number that one differing word changes, as `fold` in `core/examples/drawn/mod.rs`
 /// folds it. Begin with `core.world.hash.OFFSET_BASIS`.
-pub fn fold(digest: u64, word: i64) -> u64 { (digest ^ word.cast_unsigned()).wrapping_mul(0x0000_0100_0000_01b3) }
+pub fn fold(digest: u64, word: i64) -> u64 { (digest ^ word.cast_unsigned()).wrapping_mul(core.world.hash.PRIME) }

@@ -1,0 +1,42 @@
+namespace client.gl_needs
+
+/// What just meets every need.
+priv fn enough() -> Offered {
+    Offered {
+        major: MAJOR,
+        minor: MINOR,
+        missing_function: .None,
+        vertex_blocks: VERTEX_BLOCKS,
+        fragment_blocks: FRAGMENT_BLOCKS,
+        bindings: BINDINGS,
+        vertex_components: VERTEX_COMPONENTS,
+        fragment_components: FRAGMENT_COMPONENTS,
+    }
+}
+
+priv fn refused_for(offered: Offered, what: str) -> bool { lacking(offered) is .Some(why) && why.contains(what) }
+
+test "the version is read from the front of GL's own text" {
+    assert version_in("4.5 (Core Profile) Mesa 25.0.7") == (4, 5)
+    assert version_in("1.1.0") == (1, 1)
+    assert version_in("4.3") == (4, 3)
+    assert version_in("none") == (0, 0)
+    assert version_in("4") == (0, 0)
+}
+
+test "a GL that just meets every need, or is newer, draws the world" {
+    assert lacking(enough()) is .None
+    assert lacking(Offered { major: 5, minor: 0, ..enough() }) is .None
+}
+
+test "what a GL falls short in is named" {
+    // SDL3 asked Windows for 4.3 core and was given 1.1, without an error.
+    assert refused_for(Offered { major: 1, minor: 1, ..enough() }, "OpenGL 4.3 core context (it gives 1.1)")
+    assert refused_for(Offered { minor: MINOR - 1, ..enough() }, "OpenGL 4.3")
+    assert refused_for(Offered { missing_function: .Some("glBindVertexArray"), ..enough() }, "glBindVertexArray")
+    assert refused_for(Offered { vertex_blocks: VERTEX_BLOCKS - 1, ..enough() }, "blocks in a vertex")
+    assert refused_for(Offered { fragment_blocks: FRAGMENT_BLOCKS - 1, ..enough() }, "blocks in a fragment")
+    assert refused_for(Offered { bindings: BINDINGS - 1, ..enough() }, "bindings")
+    assert refused_for(Offered { vertex_components: VERTEX_COMPONENTS - 1, ..enough() }, "components in a vertex")
+    assert refused_for(Offered { fragment_components: FRAGMENT_COMPONENTS - 1, ..enough() }, "components in a fragment")
+}

@@ -1,0 +1,166 @@
+namespace core.content.worldgen
+
+/// The roads' names, the better road first: the one no other becomes, then what each becomes.
+priv fn MapContent.roads_in_order(m: MapContent) -> Vec<str> {
+    let order: Vec<str> = Vec.new()
+    let next: Option<str> = .None
+    for name in core.content.names(m.roads) {
+        let becomes = m.roads.values_view().any(|road| road.otherwise == .Some(name.clone()))
+        if !becomes { next = .Some(name.clone()) }
+    }
+    while next is .Some(name) {
+        next = m.otherwise(name)
+        order.push(name.clone())
+    }
+    order
+}
+
+/// The place of a road among `order`.
+priv fn ranked(order: Vec<str>, name: Option<str>) -> Option<u64> {
+    if name is .Some(name) {
+        for i in 0..order.len() { if order[i] == name { return .Some(i) } }
+    }
+    .None
+}
+
+/// The map as the generator takes it: surfaces as block ids of `blocks`, and names as places in their order. `roles` is
+/// what the ground of a country is made of that does not say. Fails with the reason when a surface names no block that a
+/// generator can lay. Only of content that validated.
+pub fn MapContent.resolve(
+    m: MapContent,
+    blocks: core.content.BlocksContent,
+    roles: core.world.map.Layers,
+) -> core.world.map.Map fails { core.content.Refused } {
+    let order = m.roads_in_order()
+    let roads: Vec<core.world.map.Road> = Vec.new()
+    for name in order {
+        let .Some(road) = m.roads.get_view_str(name) else { continue }
+        roads.push(
+            core.world.map.Road {
+                half_width: road.half_width.to_i64(),
+                rise: road.rise.to_i64(),
+                cut: road.cut.to_i64(),
+                tunnel: road.tunnel.to_i64(),
+                surface: layer(blocks, "road $name: surface", .Some(road.surface.clone()), 0)?,
+            },
+        )
+    }
+    let countries: Vec<core.world.map.Country> = Vec.new()
+    for name in core.content.names(m.countries) {
+        let .Some(country) = m.countries.get_view_str(name) else { continue }
+        countries.push(country.resolve(name, m.places, blocks, roles)?)
+    }
+    let start: Option<core.world.map.Start> = .None
+    if m.start is .Some(from) && core.content.rank(m.countries, from.country) is .Some(country) {
+        start = .Some(core.world.map.Start { country, calm: from.calm.to_i64(), fade: from.fade.to_i64() })
+    }
+    let way = core.world.map.WayCosts {}
+    if m.way is .Some(costs) { way = costs.resolve() }
+    core.world.map.Map {
+        countries,
+        blend: m.blend.to_i64(),
+        fray: m.fray.to_i64(),
+        start,
+        places: m.resolve_places(order),
+        roads,
+        way,
+    }
+}
+
+/// The block that `name` says, or `role` where it says none.
+priv fn layer(
+    blocks: core.content.BlocksContent,
+    what: str,
+    name: Option<str>,
+    role: u16,
+) -> u16 fails { core.content.Refused } {
+    let .Some(name) = name else { return role }
+    match try blocks.generated_id(name) {
+        .Ok(id) => id,
+        .Err(refused) => fail core.content.Refused { why: "$what names ${refused.why}" },
+    }
+}
+
+/// The country with the layers it names, or those of `roles` where it names none. Its places stand on what it names for
+/// them, or on its own ground.
+priv fn CountryContent.resolve(
+    c: CountryContent,
+    name: str,
+    places: Option<Map<str, PlaceContent>>,
+    blocks: core.content.BlocksContent,
+    roles: core.world.map.Layers,
+) -> core.world.map.Country fails { core.content.Refused } {
+    let odds: Vec<u32> = Vec.new()
+    if places is .Some(places) {
+        for place in core.content.names(places) { odds.push(c.sizes.get_cloned_str(place) ?? 0) }
+    }
+    let of = "country $name:"
+    let layers = core.world.map.Layers {
+        surface: layer(blocks, "$of surface", c.surface, roles.surface)?,
+        subsoil: layer(blocks, "$of subsoil", c.subsoil, roles.subsoil)?,
+    }
+    core.world.map.Country {
+        home: [c.home[0].to_i64(), c.home[1].to_i64()],
+        base: c.base.to_i64(),
+        octaves: [c.octaves[0].to_i64(), c.octaves[1].to_i64(), c.octaves[2].to_i64(), c.octaves[3].to_i64()],
+        push: c.push.to_i64(),
+        settled: c.settled.to_i64(),
+        odds,
+        layers,
+        place_layers: core.world.map.Layers {
+            surface: layer(blocks, "$of place_surface", c.place_surface, layers.surface)?,
+            subsoil: layer(blocks, "$of place_subsoil", c.place_subsoil, layers.subsoil)?,
+        },
+    }
+}
+
+/// `order` is the roads' names, the better first.
+priv fn MapContent.resolve_places(m: MapContent, order: Vec<str>) -> Option<core.world.map.Places> {
+    let .Some(places) = m.places else { return .None }
+    let .Some(crossroads) = m.crossroads else { return .None }
+    let .Some(spacing) = m.spacing else { return .None }
+    let kinds: Vec<core.world.map.PlaceKind> = Vec.new()
+    for name in core.content.names(places) {
+        let .Some(place) = places.get_view_str(name) else { continue }
+        kinds.push(
+            core.world.map.PlaceKind {
+                level_radius: place.level_radius.to_i64(),
+                rank: place.rank,
+                asks: ranked(order, place.asks),
+            },
+        )
+    }
+    let centre: Option<core.world.map.Centre> = .None
+    if m.centre is .Some(from) && core.content.rank(places, from.place) is .Some(kind) {
+        centre = .Some(core.world.map.Centre { kind, joined_by: ranked(order, from.joined_by) })
+    }
+    .Some(
+        core.world.map.Places {
+            kinds,
+            crossroads: core.world.map.Crossroads {
+                level_radius: crossroads.level_radius.to_i64(),
+                asks: ranked(order, crossroads.asks),
+            },
+            spacing: core.world.map.Spacing {
+                least: spacing.least.to_i64(),
+                more: spacing.more.to_i64(),
+                stretch: spacing.stretch.to_i64(),
+            },
+            centre,
+        },
+    )
+}
+
+priv fn WayContent.resolve(w: WayContent) -> core.world.map.WayCosts {
+    core.world.map.WayCosts {
+        steep: w.steep.to_i64(),
+        across: w.across.to_i64(),
+        turn: w.turn.to_i64(),
+        lean: w.lean.to_i64(),
+        wild: w.wild.to_i64(),
+        climb: w.climb.to_i64(),
+        bend_reach: w.bend_reach.to_i64(),
+        bend_length: w.bend_length.to_i64(),
+        bend: w.bend.to_i64(),
+    }
+}

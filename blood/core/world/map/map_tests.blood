@@ -1,0 +1,29 @@
+namespace core.world.map
+
+test "what is written out as an array's length is what its constant says" {
+    let road = LinkRoad.new([[0, 0], [1, 0]], [0, 0], [1920, 0], 30)
+    assert STATIONS == road.side.len && STATIONS == road.height.len
+    assert LANES == 33 && LANES == row(SIDE_LANES) + 1
+    assert MAX_COUNTRIES == 8 && AROUND * AROUND == 25
+}
+
+test "what a road shapes ends within its reach, and its tread has no facet that reaches off it" {
+    // Past the cut the bank has 16 m to steepen in.
+    assert MAX_HALF_WIDTH + TREAD_MARGIN + MAX_CUT * 3 / 2 + 32 <= ROAD_REACH
+    assert TREAD_MARGIN * TREAD_MARGIN > 2 * NODE * NODE
+    assert MAX_BEND_REACH * Q / OFFSET_UNIT <= SIDE_LANES * LANE_UNITS
+    // What rules a link out is no farther from either end than the link is long.
+    assert MAX_LINK < REACH * SQUARE + 2 * MARGIN
+}
+
+test "the dearest way fits the search's numbers" {
+    let (most, rise) = (MAX_WAY_COST, (core.world.coords.MAX_Y - core.world.coords.MIN_Y).to_i64())
+    // Each of these traps where it does not fit.
+    let climb = most * (rise * Q) * (rise * Q)
+    let (slant, bend, lane) = (most_slant(LONGEST_STAGE), most_bend(LONGEST_STAGE), LANE_UNITS * LANE_UNITS)
+    let stage = STAGE + most * slant * slant / lane + most * bend * bend / lane + climb / (100 * Q * Q) + 2 * most
+    let window = 60 * (MAX_LINK * (256 + most) / 256 + most * rise)
+    assert (STATIONS.to_i64() - 1) * stage + 16 * most < std.i64.MAX / 4 && window < std.i64.MAX / 4
+    // What `wild` is multiplied by before it is divided.
+    assert most < std.i64.MAX / (510 * Q)
+}

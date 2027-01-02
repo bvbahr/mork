@@ -1,0 +1,132 @@
+/// Holds generated chunks to what the Rust has of them (`core/examples/oracle_ground.rs`).
+namespace core.world.ground
+
+/// The chunks in `blood/core/fixtures/ground.chunks`.
+priv const KEPT: u64 = 28
+/// Where the recorder says of a chunk's kinds that it is told without being filled (`Kind::Told` in
+/// `core/examples/chosen/mod.rs`).
+priv const TOLD: u64 = 16
+
+/// A digest of words.
+priv struct Words { told: u64 = core.world.hash.OFFSET_BASIS }
+
+priv fn Words.take(mut w: Words, word: u16) {
+    w.told = core.world.hash.fnv1a_step(w.told, (word & 0xff).to_u8())
+    w.told = core.world.hash.fnv1a_step(w.told, (word >> 8).to_u8())
+}
+
+fn voxels_digest(blocks: core.world.chunk.Blocks) -> u64 {
+    let words = Words {}
+    for voxel in blocks.voxels { words.take(voxel.bits()) }
+    words.told
+}
+
+fn nodes_digest(ground: core.movement.facets.ChunkGround) -> u64 {
+    let words = Words {}
+    for depth in ground.nodes() { words.take(depth.to_u16()) }
+    words.told
+}
+
+/// The marks by the codes that `core.recorded.mark_of` reads.
+fn marks_digest(ground: core.movement.facets.ChunkGround) -> u64 {
+    let words = Words {}
+    for index in 0..core.world.coords.VOLUME {
+        let (x, y, z) = core.world.coords.local_xyz(index)
+        let code: u8 = if ground.mark([x, y, z]) is .Some(mark) {
+            match mark {
+                .Nothing => 1,
+                .Whole => 2,
+                .Shaped(shape) => 2 + shape.code(),
+            }
+        } else {
+            0
+        }
+        words.take(code.to_u16())
+    }
+    words.told
+}
+
+/// What is the same of every chunk without a building.
+priv fn no_marks() -> u64 { marks_digest(core.movement.facets.ChunkGround.new([0; 125])) }
+
+/// How many of the chunks each quick answer told, and how many it only just did not.
+priv struct Quick { air: u64 = 0, rock: u64 = 0, near_air: u64 = 0, near_rock: u64 = 0 }
+
+/// Fills a chunk that `generate` made as `made` the slow way too, whether or not it is told for less, and counts it.
+/// Whether it was told for less.
+priv fn Quick.hold(mut q: Quick, label: str, of: SquareView, at: core.world.coords.ChunkPos, made: core.world.chunk.Blocks)
+    -> bool
+    needs { std.test.Asserts }
+{
+    let (low, source) = (at.voxel(0), core.world.map.noise.Cells.new())
+    let p = Patch.new(Window.of(low.y, core.world.coords.EDGE, of.worldgen.shape.subsoil_depth))
+    let corner: [i64; 2] = [low.x.to_i64(), low.z.to_i64()]
+    p.ask(of, mut source, corner, 4)
+    p.ask_beside(of, mut source, corner, 4)
+    let filled = core.world.chunk.Blocks.air()
+    p.fill(of, mut source, low, mut filled)
+    std.test.assert_eq("$label, filled", voxels_digest(filled), voxels_digest(made))
+    let (air, rock) = (core.movement.facets.ChunkGround.new(p.chunk_nodes()).open == std.u64.MAX, p.is_buried(4))
+    let (all_air, all_rock) = (true, true)
+    for voxel in made.voxels {
+        all_air = all_air && voxel == core.world.voxel.Voxel.AIR
+        all_rock = all_rock && voxel.block() == of.worldgen.rock
+    }
+    if air { q.air += 1 } else if all_air { q.near_air += 1 }
+    if rock { q.rock += 1 } else if all_rock { q.near_rock += 1 }
+    air || rock
+}
+
+/// Only a building marks the ground, and none is generated before the houses are ported. Until then the marks show no more
+/// than that a wrong one would be seen: who ports the houses has to hold those that generation sets.
+test "a chunk's voxels, nodes and marks are the Rust's" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_chunks()? }
+}
+
+priv fn hold_chunks()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let recording = core.recorded.Recording.open("ground", KEPT)?
+    let from = core.recorded.map.Numbers.of(recording.bytes.view_of())
+    let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
+    let source = core.world.map.noise.Cells.new()
+    let (worldgen, map, seed) = (core.recorded.map.worldgen_of(0, 0), empty_map(), 0u64)
+    let blocks = core.world.chunk.Blocks.air()
+    let (quick, set, unmarked, n) = (Quick {}, 0u64, no_marks(), 0u64)
+    while !from.is_empty() {
+        let rust = from.generated()?
+        if rust.ground is .Some((next_worldgen, next)) {
+            worldgen = next_worldgen
+            map = next.clone()
+        }
+        if rust.square is .Some((next_seed, square)) {
+            seed = next_seed
+            builder.build(map, seed, square, mut list)
+        }
+        let (of, at) = (SquareView { worldgen, map, list, seed }, rust.at)
+        let label = "chunk $n at $at of seed $seed"
+        let ground = generate(of, mut source, at, mut blocks)
+        std.test.assert_eq("voxels of $label", voxels_digest(blocks), rust.voxels)
+        std.test.assert_eq("nodes of $label", nodes_digest(ground), rust.nodes)
+        let marks = marks_digest(ground)
+        std.test.assert_eq("marks of $label", marks, rust.marks)
+        std.test.assert_eq("marks without a building of $label", marks, unmarked)
+        std.test.assert_eq("whether $label is told", quick.hold(label, of, at, blocks), rust.kinds >> TOLD & 1 == 1)
+        for (index, code) in rust.set {
+            let (x, y, z) = core.world.coords.local_xyz(index)
+            ground.set_mark([x, y, z], core.recorded.mark_of(code))
+            set += 1
+        }
+        std.test.assert_eq("marks set by hand of $label", marks_digest(ground), rust.marks_set)
+        // Each voxel for itself, at other places in each chunk.
+        for i in 0u64..8 {
+            let index = (n * 1237 + i * 517) % core.world.coords.VOLUME
+            let alone = voxel_at(of, mut core.world.map.noise.Afresh {}, at.voxel(index))
+            std.test.assert_eq("voxel $index alone of $label", alone, blocks.voxels[index])
+        }
+        n += 1
+    }
+    assert set > 0 && quick.air > 0 && quick.rock > 0 && quick.near_air > 0 && quick.near_rock > 0
+    recording.close(n)?
+}

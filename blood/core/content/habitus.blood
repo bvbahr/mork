@@ -103,14 +103,14 @@ priv const LEAST_LYING_EYE_METRES: f32 = core.world.coords.VOXEL_METRES / 2.0
 
 /// Fails with the reason when a part that a kind is not to have has values, or its `able` is no flag. Content makes
 /// neither, so this guards only values built in code.
-priv fn told(part: str, able: u8, bare: bool) fails { Refused } {
+priv fn flagged(part: str, able: u8, bare: bool) fails { Refused } {
     if able > 1 { refuse("$part.able $able is neither 0 nor 1")? }
     if able == 0 && !bare { refuse("$part of a kind that may not use it has values")? }
 }
 
 /// Fails with the reason when a value is outside what the code can run, `standing` being the standing eye height.
 priv fn MorkLying.validate(l: MorkLying, standing: f32) fails { Refused } {
-    told("lying", l.able, l == MorkLying.NONE)?
+    flagged("lying", l.able, l == MorkLying.NONE)?
     if l.able == 0 { return }
     if l.eye_height <= LEAST_LYING_EYE_METRES {
         refuse("lying.eye_height ${l.eye_height} is not over $LEAST_LYING_EYE_METRES m")?
@@ -145,7 +145,7 @@ pub const MorkProne.NONE: MorkProne = MorkProne { able: 0, speed: 0.0, accelerat
 
 /// Fails with the reason when a value is outside what the code can run, `walk_speed` being the kind's.
 priv fn MorkProne.validate(p: MorkProne, walk_speed: f32) fails { Refused } {
-    told("prone", p.able, p == MorkProne.NONE)?
+    flagged("prone", p.able, p == MorkProne.NONE)?
     if p.able == 0 { return }
     between("prone.speed", p.speed, LEAST_RATE, walk_speed)?
     between("prone.acceleration", p.acceleration, LEAST_RATE, MAX_ACCELERATION_METRES)?
@@ -183,7 +183,7 @@ pub const MorkFlight.NONE: MorkFlight = MorkFlight { able: 0, speed: 0.0, climb_
 
 /// Fails with the reason when a value is outside what the code can run.
 priv fn MorkFlight.validate(f: MorkFlight, part: str) fails { Refused } {
-    told(part, f.able, f == MorkFlight.NONE)?
+    flagged(part, f.able, f == MorkFlight.NONE)?
     if f.able == 0 { return }
     between("$part.speed", f.speed, LEAST_RATE, MAX_SPEED_METRES)?
     between("$part.climb_speed", f.climb_speed, LEAST_RATE, MAX_SPEED_METRES)?
@@ -222,7 +222,7 @@ priv const MAX_CLIMB_REACH_METRES: f32 = 1.0
 
 /// Fails with the reason when a value is outside what the code can run, as `MorkFlight.validate` does.
 priv fn MorkClimbing.validate(c: MorkClimbing) fails { Refused } {
-    told("climbing", c.able, c == MorkClimbing.NONE)?
+    flagged("climbing", c.able, c == MorkClimbing.NONE)?
     if c.able == 0 { return }
     between("climbing.speed", c.speed, LEAST_RATE, MAX_SPEED_METRES)?
     between("climbing.climb_speed", c.climb_speed, LEAST_RATE, MAX_SPEED_METRES)?

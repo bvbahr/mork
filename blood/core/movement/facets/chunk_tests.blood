@@ -64,7 +64,7 @@ priv fn with_bits(digest: u64, bits: u64) -> u64 {
 }
 
 /// A digest of every question asked of every voxel, and of the cells' bits, which the questions alone would not tell
-/// from bits in another order, as `core/examples/oracle_facets.rs` takes it.
+/// from bits in another order, as `core/examples/recorded/mod.rs` takes it.
 priv fn answers(ground: ChunkGround) -> u64 {
     let digest = with_bits(with_bits(core.world.hash.OFFSET_BASIS, ground.solid), ground.open)
     for cell in 0..CELLS { digest = with_bits(with_bits(digest, ground.dug[cell]), ground.whole[cell]) }
@@ -91,6 +91,13 @@ priv fn answers(ground: ChunkGround) -> u64 {
 test "the ground answers what the Rust's does" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } {
         core.recorded.hold_to("facets") { chunk => answers(chunk.ground) }?
+    }
+}
+
+/// Of the world's own depths, and with marks set by hand, as no building is generated yet.
+test "a generated chunk's ground answers what the Rust's does" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        core.recorded.hold_to("real_facets") { chunk => answers(chunk.ground) }?
     }
 }
 

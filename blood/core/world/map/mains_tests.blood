@@ -1,0 +1,131 @@
+/// What bends in roads do to the main roads and the villages, counted with the generator itself and paired: the same
+/// seeds and the same pairs of neighbouring regions, with and without.
+namespace core.world.map
+
+/// What one seed's map showed.
+priv struct Count {
+    /// By pair of regions, whether every link of its main road is laid.
+    pairs: Vec<bool>,
+    /// The villages' squares, and how many roads end at each.
+    villages: Vec<([i64; 2], u64)>,
+}
+
+/// The links of the main road from `zone` to the region south or east of it; none where it has none. The survey is that
+/// of a square in the region's middle.
+priv fn Survey.main_road(mut s: Survey, r: Rules, zone: [i64; 2], south: bool) -> Vec<[[i64; 2]; 2]> {
+    s.seek(r, zone, south)
+    let at = s.centre(r, zone)
+    let goal = s.centre(r, beside(zone, if south { [0, 1] } else { [1, 0] }))
+    let window = window(zone, south)
+    let links: Vec<[[i64; 2]; 2]> = Vec.new()
+    let passed: Vec<[i64; 2]> = Vec.new()
+    while at != goal {
+        passed.push(at)
+        let on: Option<[i64; 2]> = .None
+        let own = s.links(r, at)
+        for i in 0..PARTNERS.len {
+            let next = beside(at, PARTNERS[i])
+            if on is .Some(_) || own >> i.to_u16() & 1 == 0 || !window.holds(next) || !s.is_marked(at, next) { continue }
+            let known = false
+            for before in passed { known = known || before == next }
+            if !known { on = .Some(next) }
+        }
+        let .Some(next) = on else { return Vec.new() }
+        links.push(if is_lower(at, next) { [at, next] } else { [next, at] })
+        at = next
+    }
+    links
+}
+
+priv fn count(m: Map, r: Rules, mut builder: Builder, mut list: List, mut survey: Survey) -> Count {
+    let villages: Vec<([i64; 2], u64)> = Vec.new()
+    for i in 0i64..22 * 22 {
+        let square: [i64; 2] = [i % 22 - 9, i / 22 - 9]
+        survey.start(square)
+        // The plain map's villages.
+        if survey.place(r, square).kind != .Some(2) { continue }
+        builder.build(m, r.seed, square, mut list)
+        let ended: u64 = 0
+        for road in list.roads {
+            if road.ends[0] == square || road.ends[1] == square { ended += 1 }
+        }
+        villages.push((square, ended))
+    }
+    let pairs: Vec<bool> = Vec.new()
+    let laid: Vec<([[i64; 2]; 2], bool)> = Vec.new()
+    for i in 0i64..32 {
+        let zone: [i64; 2] = [i / 2 % 4 - 2, i / 8 - 2]
+        survey.start([zone[0] * REGION + 2, zone[1] * REGION + 2])
+        let links = survey.main_road(r, zone, i % 2 == 1)
+        let whole = links.len() > 0
+        for link in links {
+            let known: Option<bool> = .None
+            for (ends, stands) in laid {
+                if ends == link { known = .Some(stands) }
+            }
+            if known is .None {
+                builder.build(m, r.seed, link[0], mut list)
+                let stands = false
+                for road in list.roads { stands = stands || road.ends == link }
+                laid.push((link, stands))
+                known = .Some(stands)
+            }
+            whole = whole && known == .Some(true)
+        }
+        pairs.push(whole)
+    }
+    Count { pairs, villages }
+}
+
+/// Minutes in release, and far more without, so that it runs by name only.
+@tag("slow")
+test "bends cut no village off and scarcely a main road" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_villages()? }
+}
+
+priv fn hold_villages()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let (builder, list, survey) = (Builder.new(), List.new(), Survey.new())
+    // Places as content has them, and nearer together and fewer.
+    for wider in [true, false] {
+        let m = recorded_map()?
+        if !wider {
+            let odds: [[u32; 3]; 5] = [[83, 0, 7], [166, 0, 90], [69, 0, 6], [30, 0, 0], [145, 0, 35]]
+            for i in 0..m.countries.len() {
+                for kind in 0u64..3 { m.countries[i].odds[kind] = odds[i][kind] }
+            }
+            let places = m.places.get()?
+            places.spacing = Spacing { least: 900, more: 1000, stretch: 12 }
+            m.places = .Some(places)
+        }
+        let straight = m.clone()
+        straight.way.bend_reach = 0
+        let (pairs, whole, lost, villages, joined, cut_off) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
+        // Seeds 77 to 82 are for judging only: nothing was chosen by them.
+        for n in 0u64..24 {
+            let seed = if n < 18 { n + 5 } else { n + 59 }
+            let before = count(straight, Rules.of(straight, seed).get()?, mut builder, mut list, mut survey)
+            let after = count(m, Rules.of(m, seed).get()?, mut builder, mut list, mut survey)
+            for i in 0..before.pairs.len() {
+                pairs += 1
+                if before.pairs[i] { whole += 1 }
+                if before.pairs[i] && !after.pairs[i] { lost += 1 }
+            }
+            std.test.assert_eq("villages of seed $seed", after.villages.len(), before.villages.len())
+            for i in 0..before.villages.len() {
+                let ((was, roads), (now, still)) = (before.villages[i], after.villages[i])
+                assert was == now
+                villages += 1
+                if roads > 0 { joined += 1 }
+                if roads > 0 && still == 0 { cut_off += 1 }
+            }
+        }
+        let figures = "$whole of $pairs main roads, $lost lost, $joined of $villages villages joined, $cut_off cut off"
+        std.test.assert_eq("bends, wider $wider: $figures", lost < 2 && cut_off == 0, true)
+        // As the Rust's own count prints them for the same map (`paired.rs`).
+        let counted: (u64, u64, u64) = if wider { (688u64, 1896u64, 1898u64) } else { (694, 1859, 1862) }
+        std.test.assert_eq("the Rust's, wider $wider: $figures", (whole, joined, villages), counted)
+    }
+}

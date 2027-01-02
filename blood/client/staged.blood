@@ -1,0 +1,52 @@
+/// A storage buffer that is written to while earlier frames are still drawn from it. What is written goes to one of two
+/// buffers beside it, taken in turn by frame, and the GPU copies it over in its own time: written straight, the driver
+/// would wait for those frames. Each is made once, at the size a session is planned for (D-PSG42SGCEEZ762OS).
+namespace client.staged
+
+@derive(Copy)
+pub struct Staged {
+    pub buffer: u32,
+    pub bytes: u64,
+    priv beside: [u32; 2],
+    priv turn: u64,
+}
+
+pub fn Staged.new(gl: client.gl.Gl, bytes: u64) -> Staged needs { client.gl.Calls } {
+    let buffer = gl.gen_buffer()
+    gl.bind_buffer(client.gl.SHADER_STORAGE_BUFFER, buffer)
+    gl.buffer_room(client.gl.SHADER_STORAGE_BUFFER, bytes, client.gl.DYNAMIC_COPY)
+    let beside: [u32; 2] = [gl.gen_buffer(), gl.gen_buffer()]
+    for name in beside {
+        gl.bind_buffer(client.gl.COPY_READ_BUFFER, name)
+        gl.buffer_room(client.gl.COPY_READ_BUFFER, bytes, client.gl.STREAM_DRAW)
+    }
+    Staged { buffer, bytes, beside, turn: 0 }
+}
+
+/// Before the first write of a frame that writes any. Every write of the frame then comes before its first `copy_over`, so
+/// that the driver never has to keep the two apart.
+pub fn Staged.begin(mut s: Staged) { s.turn = 1 - s.turn }
+
+pub fn Staged.write_words(s: Staged, gl: client.gl.Gl, offset: u64, words: [u32]) needs { client.gl.Calls } {
+    gl.bind_buffer(client.gl.COPY_READ_BUFFER, s.beside[s.turn])
+    gl.buffer_words(client.gl.COPY_READ_BUFFER, offset, words)
+}
+
+pub fn Staged.write_headers(s: Staged, gl: client.gl.Gl, offset: u64, headers: [client.terrain.PageHeader])
+    needs { client.gl.Calls }
+{
+    gl.bind_buffer(client.gl.COPY_READ_BUFFER, s.beside[s.turn])
+    gl.buffer_headers(client.gl.COPY_READ_BUFFER, offset, headers)
+}
+
+/// Has the GPU take over `bytes` written at `offset`.
+pub fn Staged.copy_over(s: Staged, gl: client.gl.Gl, offset: u64, bytes: u64) needs { client.gl.Calls } {
+    gl.bind_buffer(client.gl.COPY_READ_BUFFER, s.beside[s.turn])
+    gl.bind_buffer(client.gl.COPY_WRITE_BUFFER, s.buffer)
+    gl.copy_buffer(offset, bytes)
+}
+
+/// Where a shader that names storage binding `binding` reads it.
+pub fn Staged.bind(s: Staged, gl: client.gl.Gl, binding: u32) needs { client.gl.Calls } {
+    gl.bind_buffer_range(client.gl.SHADER_STORAGE_BUFFER, binding, s.buffer, 0, s.bytes)
+}

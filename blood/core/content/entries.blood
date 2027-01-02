@@ -1,0 +1,51 @@
+namespace core.content
+
+/// The longest key of an entry.
+pub const MAX_KEY_BYTES: u64 = 64
+
+/// Fails with the reason when `key` does not name an entry as `<content pack>:<name>` (D-KXNRJ3JUHPPXMNEZ): a content
+/// pack id of lowercase letters, digits, dots and dashes, and a name of lowercase letters, digits and underscores, so
+/// that keys sort alike everywhere and a content pack id is a folder name.
+pub fn validate_entry_key(what: str, key: str) fails { Refused } {
+    let (colons, pack, name) = (0u64, 0u64, 0u64)
+    let spelled = true
+    for i in 0..key.len {
+        let c = key.byte(i)
+        let either = c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
+        if c == ':' {
+            colons += 1
+        } else if colons == 0 {
+            pack += 1
+            spelled = spelled && (either || c == '.' || c == '-')
+        } else {
+            name += 1
+            spelled = spelled && (either || c == '_')
+        }
+    }
+    if !spelled || colons != 1 || pack == 0 || name == 0 || key.len > MAX_KEY_BYTES {
+        refuse("$what \"$key\" is not <content pack>:<name> of at most $MAX_KEY_BYTES bytes")?
+    }
+}
+
+/// What a check told, its reason with `whose` in front.
+pub fn told<T>(whose: str, move checked: std.Result<T, Refused>) -> T fails { Refused } {
+    match checked {
+        .Ok(value) => value,
+        .Err(refused) => fail Refused { why: "$whose: ${refused.why}" },
+    }
+}
+
+/// The names of `entries` in bytewise order, which is the order of what they become.
+pub fn names<T>(entries: Map<str, T>) -> Vec<str> {
+    let names = entries.keys()
+    names.sort()
+    names
+}
+
+/// Where `name` comes among the names of `entries`, where it is one.
+pub fn rank<T>(entries: Map<str, T>, name: str) -> Option<u64> {
+    if !entries.contains_str(name) { return .None }
+    let before: u64 = 0
+    for other in entries.keys_view() { if other < name { before += 1 } }
+    .Some(before)
+}

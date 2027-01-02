@@ -43,3 +43,4 @@ libgl	pc:gl	OpenGL headers for sokol on Linux	apt libgl-dev
 libx11	pc:x11	X11 headers for sokol on Linux	apt libx11-dev
 libxi	pc:xi	X input headers for sokol on Linux	apt libxi-dev
 libxcursor	pc:xcursor	X cursor headers for sokol on Linux	apt libxcursor-dev
+sdl3	pc:sdl3	the window of the Blood client, whose build and tests link it	apt libsdl3-dev
