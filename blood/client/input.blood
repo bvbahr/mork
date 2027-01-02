@@ -1,0 +1,54 @@
+/// What the player does with the keys and the mouse, as SDL's events tell it.
+namespace client.input
+
+pub struct Input {
+    /// Keys held, by their place on the keyboard (`client.sdl.KEY_*`), so that they lie under the same fingers on any
+    /// layout.
+    priv held: [bool; 512],
+    /// How far the mouse went right and down since `begin`, in its own counts, while it held the pointer.
+    pub turned: [f32; 2],
+    pub pointer_held: bool,
+    pub closing: bool,
+}
+
+pub fn Input.new() -> Input { Input { held: [false; 512], turned: [0.0; 2], pointer_held: false, closing: false } }
+
+pub fn Input.holds(i: Input, key: u64) -> bool { i.held[key] }
+
+/// Before a frame's events are taken.
+pub fn Input.begin(mut i: Input) { i.turned = [0.0; 2] }
+
+/// Takes one event. The player holds the pointer with a click and lets it go with Escape.
+pub fn Input.take(mut i: Input, event: client.sdl.Event) {
+    let key = event.first.to_u64()
+    match event.kind {
+        client.sdl.EVENT_QUIT => i.closing = true,
+        client.sdl.EVENT_KEY_DOWN => {
+            if key < client.sdl.KEYS { i.held[key] = true }
+            if key == client.sdl.KEY_ESCAPE { i.pointer_held = false }
+        }
+        client.sdl.EVENT_KEY_UP => if key < client.sdl.KEYS { i.held[key] = false },
+        client.sdl.EVENT_MOUSE_BUTTON_DOWN => i.pointer_held = true,
+        client.sdl.EVENT_MOUSE_MOTION => {
+            if i.pointer_held {
+                i.turned[0] += std.f32.from_bits(event.fourth)
+                i.turned[1] += std.f32.from_bits(event.fifth)
+            }
+        }
+        // A key let go of while another window listens is never told of, and would be held for good.
+        client.sdl.EVENT_FOCUS_LOST => {
+            i.held = [false; 512]
+            i.pointer_held = false
+        }
+        _ => {}
+    }
+}
+
+/// Takes every event that waits, and has the window hold the pointer or not, as the player then wants it.
+pub fn Input.take_all(mut i: Input, window: client.window.Window) needs { client.sdl.Sdl } {
+    i.begin()
+    let held = i.pointer_held
+    let event = client.sdl.Event.empty()
+    while client.sdl.Sdl.poll_event(mut event) { i.take(event) }
+    if i.pointer_held != held { i.pointer_held = window.hold_pointer(i.pointer_held) }
+}

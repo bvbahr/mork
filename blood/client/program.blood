@@ -1,0 +1,35 @@
+namespace client.program
+
+pub struct Sources { pub vertex: str, pub fragment: str }
+
+priv fn stage(gl: client.gl.Gl, name: str, kind: u32, source: str) -> u32
+    needs { client.gl.Calls }
+    fails { core.content.Refused }
+{
+    let shader = gl.create_shader(kind)
+    gl.shader_source(shader, source) catch { _ => core.content.refuse("a shader of $name holds a zero byte")? }
+    gl.compile_shader(shader)
+    if !gl.shader_compiled(shader) {
+        core.content.refuse("the GPU refused a shader of $name: ${gl.shader_log(shader)}")?
+    }
+    shader
+}
+
+/// `name` is for whoever reads why there is none.
+pub fn build(gl: client.gl.Gl, name: str, sources: Sources) -> u32
+    needs { client.gl.Calls }
+    fails { core.content.Refused }
+{
+    let vertex = stage(gl, name, client.gl.VERTEX_SHADER, sources.vertex)?
+    let fragment = stage(gl, name, client.gl.FRAGMENT_SHADER, sources.fragment)?
+    let program = gl.create_program()
+    gl.attach_shader(program, vertex)
+    gl.attach_shader(program, fragment)
+    gl.link_program(program)
+    if !gl.program_linked(program) {
+        core.content.refuse("the GPU refused to link $name: ${gl.program_log(program)}")?
+    }
+    gl.delete_shader(vertex)
+    gl.delete_shader(fragment)
+    program
+}

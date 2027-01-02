@@ -1,0 +1,394 @@
+/// The sector cull against one that tests every live page, over a scripted view of a held volume of the base set's shape.
+namespace client.terrain
+
+priv const ASPECT: f32 = 16.0 / 9.0
+priv const DEGREE: f32 = 0.017453292519943295
+
+/// The base set's held volume (content/local/client.ts) around the eye's chunk: three pages a chunk out to 48 m, two out
+/// to 96 m and one beyond. About a quarter of the chunks, air or solid, hold none, one in eight of the rest ends in a page
+/// of ladders' faces, and one in eight of those that do not in one of trim.
+priv const HALF_WIDTH: i32 = 17
+priv const HALF_HEIGHT: i32 = 6
+priv const HELD_CHUNKS: u64 = 35 * 35 * 13
+/// Room for the volume's pages and those added behind the camera.
+priv const ROOM: u64 = 3 * HELD_CHUNKS + 4096
+
+/// The live pages as the core keeps them, and as the flat list the oracle walks.
+priv struct World {
+    pages: Pages,
+    live: Vec<u32>,
+    /// Each sector's place in `pages.sectors`, by its lowest chunk.
+    sector_at: Map<core.world.coords.ChunkPos, u64>,
+    /// The pages not yet live, in a shuffled order, as the workers hand them out.
+    pool: Vec<u32>,
+    seed: u64,
+}
+
+priv fn random_below(mut seed: u64, below: u32) -> u32 {
+    seed ^= seed << 13
+    seed ^= seed >> 7
+    seed ^= seed << 17
+    (seed % below.to_u64()).to_u32()
+}
+
+priv fn World.new() -> World {
+    let seed: u64 = 0x9e37_79b9_7f4a_7c15
+    let pool = [page.to_u32() for page in 0..ROOM]
+    for at in 1..ROOM {
+        let last = ROOM - at
+        std.slice.swap(mut pool, last, random_below(mut seed, last.to_u32() + 1).to_u64())
+    }
+    World { pages: Pages.new(ROOM, HELD_CHUNKS), live: [], sector_at: Map.new(), pool, seed }
+}
+
+/// Makes `count` pages of `chunk`'s mesh live, as the core does: together at the head of their sector's chain. Each run
+/// holds faces of facings drawn at random, and the last page has the flag `last`, as a mesh's ladders and trim are paged
+/// last.
+priv fn World.show(mut w: World, chunk: core.world.coords.ChunkPos, count: u64, last: u32) {
+    let low: core.world.coords.ChunkPos = .{ x: chunk.x >> 2 << 2, y: chunk.y >> 2 << 2, z: chunk.z >> 2 << 2 }
+    let at = w.sector_at.get(low) ?? w.pages.sectors.len()
+    if at == w.pages.sectors.len() {
+        w.sector_at.insert(low, at)
+        w.pages.sectors.push(.{ low, first: NO_PAGE, pages: 0, trim_pages: 0 })
+    }
+    let after: u32 = NO_PAGE
+    for made in 0..count {
+        let page = w.pool.pop() ?? NO_PAGE
+        let facings: u32 = 0
+        for run in 0..PAGE_RUNS.to_u32() { facings |= random_below(mut w.seed, 1 << FACES) << (run * FACES) }
+        let flag = if made == count - 1 { last } else { 0 }
+        let word = PAGE_QUADS.to_u32() - 1 | facings << COUNT_BITS | flag
+        w.pages.headers[page.to_u64()] = .{ x: chunk.x, y: chunk.y, z: chunk.z, word }
+        if after == NO_PAGE {
+            w.pages.next_live[page.to_u64()] = w.pages.sectors[at].first
+            w.pages.sectors[at].first = page
+        } else {
+            w.pages.next_live[page.to_u64()] = w.pages.next_live[after.to_u64()]
+            w.pages.next_live[after.to_u64()] = page
+        }
+        after = page
+        w.pages.sectors[at].pages += 1
+        if flag == TRIM_PAGE { w.pages.sectors[at].trim_pages += 1 }
+        w.live.push(page)
+        w.pages.changed.push(page)
+        w.pages.live_count += 1
+    }
+}
+
+/// The held volume around chunk 0, which spans both sides of zero on every axis.
+priv fn held_volume() -> World {
+    let w = World.new()
+    for x in -HALF_WIDTH..=HALF_WIDTH {
+        for y in -HALF_HEIGHT..=HALF_HEIGHT {
+            for z in -HALF_WIDTH..=HALF_WIDTH {
+                if random_below(mut w.seed, 4) == 0 { continue }
+                let across = std.num.max(x.abs(), z.abs())
+                let count: u64 = if across <= 6 { 3 } else if across <= 12 { 2 } else { 1 }
+                let ladders = random_below(mut w.seed, 8) == 0
+                let trim = !ladders && random_below(mut w.seed, 8) == 0
+                w.show(.{ x, y, z }, count, if ladders { LADDER_PAGE } else if trim { TRIM_PAGE } else { 0 })
+            }
+        }
+    }
+    w
+}
+
+/// A camera with the base set's lens (content/local/view.ts), facing `yaw` from +z toward +x and `pitch` above level, in
+/// degrees.
+priv fn camera_at(eye: core.actors.position.MorkPosition, yaw: f32, pitch: f32) -> client.camera.Camera {
+    .{ eye, forward: client.camera.facing(yaw * DEGREE, pitch * DEGREE), fov_y: 70.0 * DEGREE, near: 0.1, far: 128.0 }
+}
+
+priv fn at_chunk(x: i32, y: i32, z: i32, offset: [f32; 3]) -> core.actors.position.MorkPosition {
+    .{ chunk: [x, y, z], offset }
+}
+
+/// A listed run with its ring above it, by which two lists are compared ring by ring.
+priv fn key(ring: u32, run: u32) -> u64 { ring.to_u64() << 32 | run.to_u64() }
+
+/// The oracle: every live page's box tested. It repeats the cull's ring, facing and run rules, so a change to how the
+/// cull lists runs changes this with it.
+priv fn oracle(w: World, cracked: [CrackedChunk], camera: client.camera.Camera) -> [Vec<u64>; 5] {
+    let frustum = camera.frustum(ASPECT)
+    let eye = camera.eye
+    let lists: [Vec<u64>; 5] = [[], [], [], [], []]
+    for page in w.live {
+        let header = w.pages.headers[page.to_u64()]
+        let places = [(header.x, eye.chunk[0]), (header.y, eye.chunk[1]), (header.z, eye.chunk[2])]
+        let (low, high): ([f32; 3], [f32; 3]) = ([0.0; 3], [0.0; 3])
+        let facing: u32 = 0
+        for axis in 0u64..3 {
+            let reach = if header.word & TRIM_PAGE != 0 { TRIM_METRES } else { 0.0 }
+            let from = (places[axis].0 - places[axis].1).to_f32() * CHUNK_METRES - eye.offset[axis]
+            low[axis] = from - reach
+            high[axis] = from + CHUNK_METRES + reach
+            if high[axis] >= 0.0 { facing |= 1 << (2 * axis).to_u32() }
+            if low[axis] <= 0.0 { facing |= 2 << (2 * axis).to_u32() }
+        }
+        if !frustum.may_see(low, high) { continue }
+        let grid: u32 = 0
+        for of in cracked { if of.chunk == header.chunk() { grid = of.grid } }
+        for run in 0..PAGE_RUNS.to_u32() {
+            if header.word >> (COUNT_BITS + run * FACES) & FACINGS_MASK & facing != 0 {
+                let listed = page * PAGE_RUNS.to_u32() + run | grid << GRID_SHIFT
+                lists[list_of(header.word, grid).index()].push(key(ring_of(eye.chunk, header.chunk()), listed))
+            }
+        }
+    }
+    lists
+}
+
+/// Whether the cull lists `camera`'s view as the oracle does: the same runs in every ring, nearest first, each once and
+/// in the list its page's flag and its chunk's cracks put it in.
+priv fn same_runs(w: World, mut cull: Cull, cracked: [CrackedChunk], camera: client.camera.Camera) -> bool {
+    cull.list(camera, ASPECT)
+    let expected = oracle(w, cracked, camera)
+    let grids: Set<u64> = Set.new()
+    for list in LISTS {
+        let keys: Vec<u64> = []
+        let last: u32 = 0
+        for run in cull.listed(list) {
+            let page = (run & (1 << GRID_SHIFT) - 1) / PAGE_RUNS.to_u32()
+            let ring = ring_of(camera.eye.chunk, w.pages.headers[page.to_u64()].chunk())
+            if ring < last { return false }
+            last = ring
+            keys.push(key(ring, run))
+            if run >> GRID_SHIFT != 0 { let _ = grids.insert((run >> GRID_SHIFT).to_u64()) }
+        }
+        std.slice.sort_u64(mut keys)
+        std.slice.sort_u64(mut expected[list.index()])
+        if keys != expected[list.index()] { return false }
+    }
+    grids.len() == cull.cracked_listed.to_u64()
+}
+
+/// Whether the two agree at `headings` headings and several pitches from `eye`, up to the steep ones the visit takes.
+priv fn same_all_around(
+    w: World,
+    mut cull: Cull,
+    cracked: [CrackedChunk],
+    eye: core.actors.position.MorkPosition,
+    headings: u32,
+) -> bool {
+    for pitch in [-69.0f32, -35.0, 0.0, 20.0, 69.0] {
+        for heading in 0..headings {
+            let yaw = 360.0 * heading.to_f32() / headings.to_f32()
+            if !same_runs(w, mut cull, cracked, camera_at(eye, yaw, pitch)) { return false }
+        }
+    }
+    true
+}
+
+test "the lengths written out are those of the rings and the lists" {
+    assert RINGS + 1 == 130 && LISTS.len() == 5 && CRACK_GRIDS <= 3 * 64
+    for at in 0u64..5 { assert LISTS[at].index() == at }
+}
+
+test "the sector cull lists what a cull of every live page does" {
+    let w = held_volume()
+    let cull = Cull.new(ROOM, HELD_CHUNKS)
+    cull.take(w.pages)?
+    // At a sector's corner, where planes through the eye run along sector faces, and in a sector's middle.
+    assert same_all_around(w, mut cull, [], at_chunk(0, 0, 0, [0.0; 3]), 16)
+    assert same_all_around(w, mut cull, [], at_chunk(2, 1, -2, [0.0, 7.75, 0.5]), 16)
+    // Stepping across chunk and sector borders, off every axis.
+    for step in 0u32..=12 {
+        let along = -9.0 + 1.5 * step.to_f32()
+        let .Some(eye) = at_chunk(0, 0, 0, [0.0; 3]).moved([4.0 * along - 3.3, along + 0.6, 2.0 * along + 0.05]) else {
+            fail core.content.Refused { why: "no such place" }
+        }
+        assert same_all_around(w, mut cull, [], eye, 8)
+    }
+}
+
+test "the runs of chunks with cracks are listed apart with their grids" {
+    let w = held_volume()
+    let cull = Cull.new(ROOM, HELD_CHUNKS)
+    cull.take(w.pages)?
+    // A whole side of the chunks around the eye's and every other one past it, some holding ladders and some no page.
+    let cracked: Vec<CrackedChunk> = []
+    let odd = false
+    for x in -3i32..=3 {
+        for y in -2i32..=2 {
+            for z in -3i32..=3 {
+                if (odd || x == -3) && cracked.len() < CRACKED_CHUNKS {
+                    cracked.push(.{ chunk: .{ x, y, z }, grid: cracked.len().to_u32() + 1 })
+                }
+                odd = !odd
+            }
+        }
+    }
+    assert cracked.len() == CRACKED_CHUNKS
+    cull.crack(cracked)
+    assert same_all_around(w, mut cull, cracked, at_chunk(0, 0, 0, [1.0, 2.0, 3.0]), 8)
+    assert same_all_around(w, mut cull, cracked, at_chunk(-9, 1, -9, [0.0; 3]), 8)
+    let camera = camera_at(at_chunk(-9, 0, -9, [0.0; 3]), 45.0, 0.0)
+    cull.list(camera, ASPECT)
+    assert cull.listed(.Cracked).len() > 100 && cull.listed(.CrackedTrim).len() > 10 && cull.cracked_listed > 20
+    assert cull.listed(.Plain).len() > 100 && cull.listed(.Trim).len() > 10
+    cull.crack([])
+    assert same_runs(w, mut cull, [], camera)
+}
+
+test "pages behind the camera add nothing to what the cull looks at" {
+    let w = held_volume()
+    let cull = Cull.new(ROOM, HELD_CHUNKS)
+    cull.take(w.pages)?
+    // Facing +z, level: every sector wholly below z = 0 lies behind the near plane.
+    let camera = camera_at(at_chunk(1, 0, 2, [3.0, 1.5, 0.25]), 0.0, 0.0)
+    cull.list(camera, ASPECT)
+    let examined = cull.examined
+    let listed = [cull.listed(list).len() for list in LISTS]
+    assert listed[0] > 0 && listed[2] > 0 && listed[3] > 0
+    assert examined < w.pages.live_count
+    let live = w.pages.live_count
+    for z in -16i32..0 {
+        for x in 0i32..25 { w.show(.{ x: 2 * x - 24, y: z % 5, z: z - 12 }, 3, if x % 3 == 0 { LADDER_PAGE } else { 0 }) }
+    }
+    assert w.pages.live_count > live + 1000
+    cull.take(w.pages)?
+    cull.list(camera, ASPECT)
+    assert cull.examined == examined && [cull.listed(list).len() for list in LISTS] == listed
+    assert same_runs(w, mut cull, [], camera)
+}
+
+test "a view whose counts do not hold is refused, and nothing of it is copied" {
+    let w = held_volume()
+    let cull = Cull.new(ROOM, HELD_CHUNKS)
+    cull.take(w.pages)?
+    let camera = camera_at(at_chunk(0, 0, 0, [0.0; 3]), 30.0, 0.0)
+    // Of a copy of each, the links to page 0 would show.
+    let more_sectors = w.pages.clone()
+    for _ in 0..HELD_CHUNKS { more_sectors.sectors.push(.{ low: .{ x: 0, y: 0, z: 0 }, first: 0, pages: 0, trim_pages: 0 }) }
+    let fewer_live = w.pages.clone()
+    fewer_live.live_count -= 1
+    let more_live = w.pages.clone()
+    more_live.live_count = ROOM.to_u32() + 1
+    let another_session = w.pages.clone()
+    another_session.headers.truncate(ROOM - 1)
+    let more_changed = w.pages.clone()
+    while more_changed.changed.len() <= ROOM { more_changed.changed.push(0) }
+    let past_the_last = w.pages.clone()
+    past_the_last.changed = [5, ROOM.to_u32()]
+    let refused: Vec<(Pages, str)> = [
+        (move more_sectors, "past the"),
+        (move fewer_live, "sectors hold"),
+        (move more_live, "past the"),
+        (move another_session, "past the"),
+        (move more_changed, "past the"),
+        (move past_the_last, "lists page $ROOM changed"),
+    ]
+    for at in 0..refused.len() {
+        std.slice.fill(mut refused[at].0.next_live, 0)
+        let why = try {
+            cull.take(refused[at].0)?
+            "taken"
+        } catch { core.content.Refused { why } => why }
+        assert why.contains(refused[at].1)
+        assert same_runs(w, mut cull, [], camera)
+    }
+}
+
+/// Every chunk's box lies inside its sector's as rounded, wherever the eye is in its chunk and however far the sector
+/// lies, so a sector rejected holds no page the page's own test would see.
+test "a sector's box holds the boxes of its chunks" {
+    let seed: u64 = 0x2545_f491_4f6c_dd1d
+    for _ in 0u64..20_000 {
+        let eye = at_chunk(0, 0, 0, [0.0; 3])
+        let places: [i32; 3] = [0; 3]
+        for axis in 0u64..3 {
+            // The edge's last float below it, or an offset to a float's precision, so that the subtractions round.
+            let fraction = random_below(mut seed, 1 << 24).to_f32() / 16777216.0
+            let last = std.f32.from_bits(std.f32.to_bits(CHUNK_METRES) - 1)
+            eye.offset[axis] = if random_below(mut seed, 8) == 0 { last } else { fraction * CHUNK_METRES }
+            places[axis] = (random_below(mut seed, 64).to_i32() - 32) * SECTOR_CHUNKS
+        }
+        let low: core.world.coords.ChunkPos = .{ x: places[0], y: places[1], z: places[2] }
+        let (sector_low, sector_high) = box_around(eye, low, SECTOR_CHUNKS.to_i64())
+        for n in 0i32..64 {
+            let chunk: core.world.coords.ChunkPos = .{ x: low.x + n % 4, y: low.y + n / 4 % 4, z: low.z + n / 16 }
+            let (chunk_low, chunk_high) = box_around(eye, chunk, 1)
+            for axis in 0u64..3 {
+                assert chunk_low[axis] >= sector_low[axis] && chunk_high[axis] <= sector_high[axis]
+            }
+        }
+    }
+}
+
+/// A slope on its chunk's floor, at the chunk's far corner, as the mesher makes it: its corners in metres from the
+/// chunk's low corner (2u + v, u along x, v along z), rising 0, 16, 48 and 64 of 64ths of a voxel, and the facings the
+/// core's header of its page says its run has. core/src/session.rs holds these to the core.
+priv const SLOPE: [[f32; 3]; 4] = [[7.5, 0.0, 7.5], [7.5, 0.125, 8.0], [8.0, 0.375, 7.5], [8.0, 0.5, 8.0]]
+priv const SLOPE_FACINGS: u32 = 0x19
+
+/// Whether the triangle of the slope's corners `a`, `b` and `c` faces the eye, at the origin, and shows it a corner.
+priv fn shows(frustum: client.camera.Frustum, a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> bool {
+    let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]])
+    let normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+    let up = if normal[1] > 0.0 { 1.0 } else { -1.0 }
+    if -up * (normal[0] * a[0] + normal[1] * a[1] + normal[2] * a[2]) <= 0.001 { return false }
+    frustum.may_see(a, a) || frustum.may_see(b, b) || frustum.may_see(c, c)
+}
+
+/// At the frustum's edges, with its chunk the last of its sector so that its far corners lie on the sector's face, and
+/// from under the chunk's floor.
+test "a slope on its chunk's floor is listed for every view that shows it" {
+    let w = World.new()
+    w.show(.{ x: SECTOR_CHUNKS - 1, y: 0, z: SECTOR_CHUNKS - 1 }, 1, 0)
+    w.pages.headers[w.live[0].to_u64()].word = SLOPE_FACINGS << COUNT_BITS
+    let cull = Cull.new(ROOM, HELD_CHUNKS)
+    cull.take(w.pages)?
+    let (shown, at_an_edge, under_the_floor, unlisted) = (0u32, 0u32, 0u32, 0u32)
+    let eyes: [[f32; 3]; 6] = [
+        [-6.0, -2.0, -5.0], [-6.0, 3.0, -5.0], [-20.0, -4.0, 0.3], [0.2, -0.5, -12.0], [5.0, -2.0, 4.0], [5.0, 3.0, 4.0],
+    ]
+    for from in eyes {
+        let .Some(eye) = at_chunk(3, 0, 3, [7.5, 0.0, 7.5]).moved(from) else {
+            fail core.content.Refused { why: "no such place" }
+        }
+        let (low, high) = box_around(eye, .{ x: 3, y: 0, z: 3 }, 1)
+        let corners: [[f32; 3]; 4] = [[0.0; 3]; 4]
+        for corner in 0u64..4 {
+            for axis in 0u64..3 {
+                corners[corner][axis] = low[axis] + SLOPE[corner][axis]
+                assert corners[corner][axis] >= low[axis] && corners[corner][axis] <= high[axis]
+            }
+        }
+        for pitch in [-60.0f32, -35.0, -10.0, 0.0, 15.0, 40.0, 69.0] {
+            let seen_before = false
+            for heading in 0u32..=360 {
+                let camera = camera_at(eye, heading.to_f32(), pitch)
+                let frustum = camera.frustum(ASPECT)
+                let seen = shows(frustum, corners[0], corners[1], corners[3])
+                    || shows(frustum, corners[0], corners[2], corners[3])
+                cull.list(camera, ASPECT)
+                let listed = cull.listed(.Plain).len()
+                assert !seen || listed == 1
+                if listed == 0 { unlisted += 1 }
+                if seen { shown += 1 }
+                if heading > 0 && seen != seen_before { at_an_edge += 1 }
+                if seen && low[1] > 0.0 { under_the_floor += 1 }
+                seen_before = seen
+            }
+        }
+    }
+    assert shown > 1000 && at_an_edge > 20 && under_the_floor > 200 && unlisted > 1000
+}
+
+test "a chain that loops, or leaves the pages, is walked no further than the live pages" {
+    let w = World.new()
+    w.show(.{ x: 0, y: 0, z: 1 }, 2, 0)
+    w.show(.{ x: 1, y: 0, z: 1 }, 1, 0)
+    let cull = Cull.new(ROOM, HELD_CHUNKS)
+    cull.take(w.pages)?
+    let camera = camera_at(at_chunk(0, 0, 0, [4.0, 4.0, 0.0]), 0.0, 0.0)
+    let first = w.pages.sectors[0].first
+    let second = w.pages.next_live[first.to_u64()]
+    cull.next_live[second.to_u64()] = first
+    cull.sectors[0].pages = 1000
+    cull.list(camera, 1.0)
+    assert cull.examined == 3
+    cull.next_live[first.to_u64()] = ROOM.to_u32() + 7
+    cull.list(camera, 1.0)
+    assert cull.examined == 1
+}

@@ -1,0 +1,325 @@
+/// Reads what today's client was given to draw and what it drew (tools/blood/capture/README.md), so that the drawing in
+/// Blood is held against it. Until the session is ported it is also where the client gets any ground from.
+namespace client.capture
+
+pub struct Setup {
+    /// The size the world was drawn at, and the window's.
+    pub width: i32,
+    pub height: i32,
+    pub window_width: i32,
+    pub window_height: i32,
+    pub pages: u64,
+    pub sectors: u64,
+    pub frames: u32,
+    pub letterbox: [f32; 3],
+}
+
+/// A file in memory, and how far it was read.
+priv struct File { name: str, bytes: Vec<u8>, at: u64 }
+
+/// A capture, and its frame last read. All room is made when it is opened.
+pub struct Capture {
+    priv folder: str,
+    pub setup: Setup,
+    priv terrain: File,
+    priv light: File,
+    priv frames: File,
+    /// The uniform that is read wrongly, to see that the comparison tells; none where empty.
+    priv wrong: str,
+
+    pub next: u32,
+    pub pages: client.terrain.Pages,
+    /// Every carried light's grid, and a bit for each slot whose changed.
+    pub lights: Vec<u32>,
+    pub lights_changed: u32,
+    pub look: client.terrain.Look,
+    pub camera: client.camera.Camera,
+    pub aspect: f32,
+    pub sky: [f32; 4],
+    /// What the client's own cull listed, by `List.index`.
+    pub runs: [Vec<u32>; 5],
+}
+
+/// The uniforms `wrong` may name.
+priv const NAMES: [str; 24] = [
+    "view_proj", "eye_chunk", "eye_offset", "fog", "curve", "faces", "sky", "sky_light", "carried_eye", "carried_count",
+    "carried_at", "carried_colour", "carried_reach", "beam_count", "beam_eye", "beam_look", "beam_frame", "beam_origin",
+    "beam_colour", "crack_colour", "crack_stages", "colours", "dirts", "trim_colours",
+]
+
+priv fn read(folder: str, name: str) -> File needs { std.sys.Fs } fails { core.content.Refused } {
+    let bytes = std.sys.Fs.read("$folder/$name") catch {
+        std.sys.IoError { kind, .. } => fail core.content.Refused { why: "$folder/$name cannot be read: $kind" }
+    }
+    File { name: "$folder/$name", bytes: move bytes, at: 0 }
+}
+
+/// Where the next `count` bytes begin, which are then read.
+priv fn File.skip(mut f: File, count: u64) -> u64 fails { core.content.Refused } {
+    let at = f.at
+    if count > f.bytes.len() - at { core.content.refuse("${f.name} ends short")? }
+    f.at += count
+    at
+}
+
+priv fn File.u32(mut f: File) -> u32 fails { core.content.Refused } {
+    let at = f.skip(4)?
+    std.bytes.load_u32_le(f.bytes, at)
+}
+
+priv fn File.chunk(mut f: File) -> core.world.coords.ChunkPos fails { core.content.Refused } {
+    let at: [i32; 3] = [0; 3]
+    f.ints(mut at, false)?
+    .{ x: at[0], y: at[1], z: at[2] }
+}
+
+priv fn File.words(mut f: File, mut into: [u32]) fails { core.content.Refused } {
+    let at = f.skip(into.len * 4)?
+    for i in 0..into.len { into[i] = std.bytes.load_u32_le(f.bytes, at + i * 4) }
+}
+
+priv fn File.f32(mut f: File) -> f32 fails { core.content.Refused } { std.f32.from_bits(f.u32()?) }
+
+/// Reads vectors of four. A `wrong` one has its first three numbers a tenth smaller: one alone can go unseen under a
+/// light that holds little of its colour.
+priv fn File.floats(mut f: File, mut into: [f32], wrong: bool) fails { core.content.Refused } {
+    let at = f.skip(into.len * 4)?
+    for i in 0..into.len {
+        let value = std.f32.from_bits(std.bytes.load_u32_le(f.bytes, at + i * 4))
+        into[i] = if wrong && i % 4 != 3 { value * 0.9 } else { value }
+    }
+}
+
+/// The same for whole numbers, of which a `wrong` vector's are one less.
+priv fn File.ints(mut f: File, mut into: [i32], wrong: bool) fails { core.content.Refused } {
+    let at = f.skip(into.len * 4)?
+    for i in 0..into.len {
+        let value = std.bytes.load_i32_le(f.bytes, at + i * 4)
+        into[i] = if wrong && i % 4 != 3 { value - 1 } else { value }
+    }
+}
+
+priv fn File.ended(f: File) fails { core.content.Refused } {
+    if f.at != f.bytes.len() { core.content.refuse("${f.name} holds ${f.bytes.len()} bytes, not ${f.at}")? }
+}
+
+/// Opens the capture in `folder` ahead of its first frame, with the uniform `wrong` read wrongly unless it is empty.
+pub fn Capture.open(folder: str, wrong: str) -> Capture needs { std.sys.Fs } fails { core.content.Refused } {
+    if !wrong.is_empty() && !std.slice.any(NAMES, { name => name == wrong }) {
+        core.content.refuse("no uniform is named $wrong")?
+    }
+    let setup = read_setup(folder)?
+    let look = client.terrain.Look.new()
+    let cracks = read(folder, "cracks.bin")?
+    cracks.floats(mut look.crack_colour, wrong == "crack_colour")?
+    cracks.floats(mut look.crack_stages, wrong == "crack_stages")?
+    cracks.ended()?
+    let paint = read(folder, "paint.bin")?
+    paint.floats(mut look.colours, wrong == "colours")?
+    paint.floats(mut look.dirts, wrong == "dirts")?
+    paint.ended()?
+    let trim = read(folder, "trim.bin")?
+    trim.floats(mut look.trim_colours, wrong == "trim_colours")?
+    trim.ended()?
+    let most_runs = setup.pages * client.terrain.PAGE_RUNS
+    Capture {
+        folder: folder.clone(),
+        terrain: read(folder, "terrain.bin")?,
+        light: read(folder, "lights.bin")?,
+        frames: read(folder, "frames.bin")?,
+        wrong: wrong.clone(),
+        next: 0,
+        pages: client.terrain.Pages.new(setup.pages, setup.sectors),
+        lights: Vec.filled(client.terrain.LIGHTS * client.terrain.LIGHT_WORDS, 0),
+        lights_changed: 0,
+        look: move look,
+        camera: .{
+            eye: core.actors.position.MorkPosition.ORIGIN,
+            forward: [0.0, 0.0, 1.0],
+            fov_y: 1.0,
+            near: 1.0,
+            far: 2.0,
+        },
+        aspect: 1.0,
+        sky: [0.0; 4],
+        runs: [
+            Vec.with_capacity(most_runs),
+            Vec.with_capacity(most_runs),
+            Vec.with_capacity(most_runs),
+            Vec.with_capacity(most_runs),
+            Vec.with_capacity(most_runs),
+        ],
+        setup,
+    }
+}
+
+priv fn read_setup(folder: str) -> Setup needs { std.sys.Fs } fails { core.content.Refused } {
+    let file = read(folder, "setup.bin")?
+    let words: [u32; 22] = [0; 22]
+    file.words(mut words)?
+    let letterbox = [file.f32()?, file.f32()?, file.f32()?]
+    file.ended()?
+    if words[0] != 0x50434b4d || words[1] != 1 { core.content.refuse("$folder is no capture of this layout")? }
+    // What the client's code is written for, in the file's order from the seventh word on. The sectors' room and the
+    // pages' are the session's to say.
+    for (at, name, ours) in [
+        (7u64, "quads of a page", client.terrain.PAGE_QUADS),
+        (8, "words of a quad", client.terrain.QUAD_WORDS),
+        (9, "quads of a run", client.terrain.RUN_QUADS),
+        (10, "numbers of a page's header", 4),
+        (12, "carried lights", client.terrain.LIGHTS),
+        (13, "bytes of a light's grid", client.terrain.LIGHT_WORDS * 4),
+        (14, "kinds of block", client.terrain.KINDS),
+        (15, "colours of trim", client.terrain.KINDS),
+        (16, "stages of a crack", 3),
+        (17, "grids of cracks", client.terrain.CRACK_GRIDS),
+        (18, "words of a grid of cracks", client.terrain.CRACK_GRID_WORDS),
+        (19, "texels along a crack's picture", client.terrain.CRACK_SIDE.to_u64()),
+        (20, "pictures of cracks", client.terrain.CRACK_LAYERS.to_u64()),
+    ] {
+        if words[at].to_u64() != ours { core.content.refuse("$folder has ${words[at]} $name, the client $ours")? }
+    }
+    Setup {
+        width: words[2].to_i32(),
+        height: words[3].to_i32(),
+        window_width: words[4].to_i32(),
+        window_height: words[5].to_i32(),
+        pages: words[6].to_u64(),
+        sectors: words[11].to_u64(),
+        frames: words[21],
+        letterbox,
+    }
+}
+
+pub fn Capture.sources(c: Capture, name: str) -> client.program.Sources
+    needs { std.sys.Fs }
+    fails { core.content.Refused }
+{
+    .{ vertex: c.text("program_${name}.vert.glsl")?, fragment: c.text("program_${name}.frag.glsl")? }
+}
+
+priv fn Capture.text(c: Capture, name: str) -> str needs { std.sys.Fs } fails { core.content.Refused } {
+    let file = read(c.folder, name)?
+    std.bytes.to_str(file.bytes) catch { _ => fail core.content.Refused { why: "${file.name} is no text" } }
+}
+
+pub fn Capture.crack_grids(c: Capture) -> Vec<u32> needs { std.sys.Fs } fails { core.content.Refused } {
+    let file = read(c.folder, "crack_grids.bin")?
+    let words: Vec<u32> = Vec.filled(client.terrain.CRACK_GRIDS * client.terrain.CRACK_GRID_WORDS, 0)
+    file.words(mut words)?
+    file.ended()?
+    words
+}
+
+pub fn Capture.crack_faces(c: Capture) -> Vec<u8> needs { std.sys.Fs } fails { core.content.Refused } {
+    let File { bytes, .. } = read(c.folder, "crack_faces.bin")?
+    bytes
+}
+
+/// The picture the client drew of frame `frame`, which it kept for every hundredth.
+pub fn Capture.picture(c: Capture, frame: u32) -> client.picture.Picture
+    needs { std.sys.Fs }
+    fails { core.content.Refused }
+{
+    let file = read(c.folder, client.picture.file_name("client", frame))?
+    client.picture.Picture.from_png(file.bytes) catch {
+        core.content.Refused { why } => fail core.content.Refused { why: "${file.name}: $why" }
+    }
+}
+
+pub fn Capture.advance(mut c: Capture) fails { core.content.Refused } {
+    c.read_terrain()?
+    c.read_lights()?
+    c.read_view()?
+    c.next += 1
+}
+
+priv fn File.starts(mut f: File, frame: u32) fails { core.content.Refused } {
+    if f.u32()? != frame { core.content.refuse("${f.name} does not go on with frame $frame")? }
+}
+
+priv fn Capture.read_terrain(mut c: Capture) fails { core.content.Refused } {
+    c.terrain.starts(c.next)?
+    let changed = c.terrain.u32()?.to_u64()
+    let sectors = c.terrain.u32()?.to_u64()
+    c.pages.live_count = c.terrain.u32()?
+    let relinked = c.terrain.u32()? != 0
+    if changed > c.setup.pages || sectors > c.setup.sectors {
+        core.content.refuse("${c.terrain.name} lists $changed pages and $sectors sectors, more than there is room for")?
+    }
+    c.pages.changed.clear()
+    for _ in 0..changed {
+        let page = c.terrain.u32()?
+        if page.to_u64() >= c.setup.pages { core.content.refuse("${c.terrain.name} lists page $page, past the last")? }
+        c.pages.changed.push(page)
+    }
+    for i in 0..changed {
+        let chunk = c.terrain.chunk()?
+        let word = c.terrain.u32()?
+        c.pages.headers[c.pages.changed[i].to_u64()] = .{ x: chunk.x, y: chunk.y, z: chunk.z, word }
+    }
+    for i in 0..changed {
+        let first = c.pages.changed[i].to_u64() * client.terrain.PAGE_WORDS
+        c.terrain.words(mut c.pages.quads[first..first + client.terrain.PAGE_WORDS])?
+    }
+    c.pages.sectors.clear()
+    for _ in 0..sectors {
+        let sector = client.terrain.Sector {
+            low: c.terrain.chunk()?,
+            first: c.terrain.u32()?,
+            pages: c.terrain.u32()?,
+            trim_pages: c.terrain.u32()?,
+        }
+        c.pages.sectors.push(sector)
+    }
+    if relinked { c.terrain.words(mut c.pages.next_live)? }
+}
+
+priv fn Capture.read_lights(mut c: Capture) fails { core.content.Refused } {
+    c.light.starts(c.next)?
+    c.lights_changed = 0
+    for _ in 0..c.light.u32()? {
+        let slot = c.light.u32()?
+        if slot.to_u64() >= client.terrain.LIGHTS { core.content.refuse("${c.light.name} lists slot $slot")? }
+        let first = slot.to_u64() * client.terrain.LIGHT_WORDS
+        c.light.words(mut c.lights[first..first + client.terrain.LIGHT_WORDS])?
+        c.lights_changed |= 1 << slot
+    }
+}
+
+priv fn Capture.read_view(mut c: Capture) fails { core.content.Refused } {
+    c.frames.starts(c.next)?
+    c.aspect = c.frames.f32()?
+    c.frames.ints(mut c.camera.eye.chunk, false)?
+    c.frames.floats(mut c.camera.eye.offset, false)?
+    c.frames.floats(mut c.camera.forward, false)?
+    c.camera.fov_y = c.frames.f32()?
+    c.camera.near = c.frames.f32()?
+    c.camera.far = c.frames.f32()?
+    c.frames.floats(mut c.sky, false)?
+    c.frames.floats(mut c.look.view_proj, c.wrong == "view_proj")?
+    c.frames.ints(mut c.look.eye_chunk, c.wrong == "eye_chunk")?
+    c.frames.floats(mut c.look.eye_offset, c.wrong == "eye_offset")?
+    c.frames.floats(mut c.look.fog, c.wrong == "fog")?
+    c.frames.floats(mut c.look.curve, c.wrong == "curve")?
+    c.frames.floats(mut c.look.faces, c.wrong == "faces")?
+    c.frames.floats(mut c.look.sky, c.wrong == "sky")?
+    c.frames.floats(mut c.look.sky_light, c.wrong == "sky_light")?
+    c.frames.floats(mut c.look.carried_eye, c.wrong == "carried_eye")?
+    c.frames.ints(mut c.look.carried_count, c.wrong == "carried_count")?
+    c.frames.ints(mut c.look.carried_at, c.wrong == "carried_at")?
+    c.frames.floats(mut c.look.carried_colour, c.wrong == "carried_colour")?
+    c.frames.floats(mut c.look.carried_reach, c.wrong == "carried_reach")?
+    c.frames.ints(mut c.look.beam_count, c.wrong == "beam_count")?
+    c.frames.floats(mut c.look.beam_eye, c.wrong == "beam_eye")?
+    c.frames.floats(mut c.look.beam_look, c.wrong == "beam_look")?
+    c.frames.ints(mut c.look.beam_frame, c.wrong == "beam_frame")?
+    c.frames.ints(mut c.look.beam_origin, c.wrong == "beam_origin")?
+    c.frames.floats(mut c.look.beam_colour, c.wrong == "beam_colour")?
+    let counts: [u32; 5] = [0; 5]
+    c.frames.words(mut counts)?
+    for list in 0u64..5 {
+        c.runs[list].clear()
+        for _ in 0..counts[list] { c.runs[list].push(c.frames.u32()?) }
+    }
+}

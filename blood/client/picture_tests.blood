@@ -1,0 +1,38 @@
+namespace client.picture
+
+/// Two rows of three pixels, each byte another.
+priv fn small() -> Picture {
+    let pixels: Vec<u8> = []
+    for byte in 0u32..24 { pixels.push((byte * 10).to_u8()) }
+    Picture.from_gl(3, 2, pixels)
+}
+
+test "what GL reads back is turned the right way up, without its alpha" {
+    let picture = small()
+    assert picture.rgb.len() == 18
+    assert picture.rgb.view_of()[0..6] == [120u8, 130, 140, 160, 170, 180]
+    assert picture.rgb.view_of()[9..12] == [0u8, 10, 20]
+}
+
+test "a picture written as PNG is read back the same" {
+    let back = Picture.from_png(small().to_png())?
+    assert apart(small(), back, 0) == .Some(.{ most: 0, differing: 0, over: 0 })
+}
+
+test "a damaged or cut picture is refused" {
+    let png = small().to_png()
+    let cut = try Picture.from_png(png.view_of()[0..png.len() - 5])
+    assert cut is .Err(refused) && refused.why == "it ends short"
+    png[png.len() - 30] = png[png.len() - 30] ^ 1
+    let damaged = try Picture.from_png(png)
+    assert damaged is .Err(refused) && refused.why == "it is damaged"
+}
+
+test "how far two pictures are apart counts each pixel once, by its worst colour" {
+    let other = small()
+    other.rgb[0] = other.rgb[0] + 2
+    other.rgb[1] = other.rgb[1] - 1
+    other.rgb[17] = other.rgb[17] - 7
+    assert apart(small(), other, 2) == .Some(.{ most: 7, differing: 2, over: 1 })
+    assert apart(small(), Picture { width: 2, height: 3, rgb: small().rgb.clone() }, 2) is .None
+}
