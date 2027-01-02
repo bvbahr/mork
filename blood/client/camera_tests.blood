@@ -1,0 +1,36 @@
+namespace client.camera
+
+priv fn at(x: i32, offset: [f32; 3]) -> Position { Position { chunk: .{ x, y: 2, z: -3 }, offset } }
+
+/// What row `row` of `matrix` makes of the point `p`.
+priv fn clip(matrix: [f32; 16], p: [f32; 3], row: u64) -> f32 {
+    matrix[row] * p[0] + matrix[4 + row] * p[1] + matrix[8 + row] * p[2] + matrix[12 + row]
+}
+
+test "a place moved past its chunk's edge lies in the chunk it came to" {
+    let edge = core.world.coords.CHUNK_EDGE_METRES.to_f32()
+    let from = at(0, [edge - 1.0, 1.0, 4.0])
+    assert from.moved([2.0, 0.0, 0.0]) == at(1, [1.0, 1.0, 4.0])
+    assert from.moved([0.0, -2.0, 0.0]).chunk.y == 1
+    assert from.moved([-edge * 3.0, 0.0, 0.0]).chunk.x == -3
+    // So little below the edge that a place within the chunk can't tell the two apart.
+    assert at(0, [0.0, 0.0, 0.0]).moved([-1.0e-9, 0.0, 0.0]) == at(0, [0.0, 0.0, 0.0])
+}
+
+test "a camera looks along its yaw and pitch, at a unit's length" {
+    assert facing(0.0, 0.0) == [0.0f32, 0.0, 1.0]
+    let up = facing(1.0, 0.7)
+    assert up[0] > 0.0 && up[1] > 0.0
+    // sin and cos round, each in its last bit.
+    assert (up[0] * up[0] + up[1] * up[1] + up[2] * up[2] - 1.0).abs() < 1.0e-6
+}
+
+test "what stands ahead is in the middle of the picture, and what stands to the right is to its right" {
+    let camera = Camera { eye: at(0, [0.0, 0.0, 0.0]), forward: [0.0, 0.0, 1.0], fov_y: 1.2, near: 0.1, far: 128.0 }
+    let matrix = camera.view_projection(16.0 / 9.0)
+    assert clip(matrix, [0.0, 0.0, 10.0], 0) == 0.0
+    assert clip(matrix, [0.0, 0.0, 10.0], 3) == 10.0
+    // Looking along +z with +y up, the right hand points along -x.
+    assert clip(matrix, [-1.0, 0.0, 10.0], 0) > 0.0
+    assert clip(matrix, [0.0, 1.0, 10.0], 1) > 0.0
+}

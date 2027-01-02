@@ -1,0 +1,297 @@
+/// The runs of the live pages a camera may see, nearest first: plain arithmetic with no GPU. It keeps its own copy of the
+/// headers and of the live pages by sector, so that the terrain last taken is still culled for a moving camera once the
+/// session has ended.
+namespace client.terrain
+
+/// Listed runs hold their chunk's grid of cracks from this bit up, above the run's own number.
+pub const GRID_SHIFT: u32 = 20
+/// The most chunks whose cracks are shown at once, and their grids, of which the first has no crack.
+pub const CRACKED_CHUNKS: u64 = 128
+pub const CRACK_GRIDS: u64 = CRACKED_CHUNKS + 1
+
+/// How many rings of chunks around the camera's own the pages are ordered by: ring n holds the chunks n chunks from the
+/// camera's along the axis they are farthest along. They reach as far as the fog can end, past which every face is
+/// fogged and its order hides nothing worth shading; pages farther still share the last ring. An array's length is
+/// written out in Blood, so `130` stands for one more than this.
+pub const RINGS: u64 = (core.world.coords.WORLD_HEIGHT_METRES / core.world.coords.CHUNK_EDGE_METRES + 1).to_u64()
+
+/// How far trim may reach out of the chunk that draws it: 4 voxels (core/src/world/mesh/trim.rs).
+priv const TRIM_METRES: f32 = 2.0
+priv const CHUNK_METRES: f32 = core.world.coords.CHUNK_EDGE_METRES.to_f32()
+priv const FACINGS_MASK: u32 = (1 << FACES) - 1
+
+/// The lists of runs, each of which another program draws.
+@derive(Copy, Eq, Show)
+pub enum List { Plain, Cracked, Ladders, Trim, CrackedTrim }
+
+pub const LISTS: [List; 5] = [.Plain, .Cracked, .Ladders, .Trim, .CrackedTrim]
+
+pub fn List.index(l: List) -> u64 {
+    match l { .Plain => 0, .Cracked => 1, .Ladders => 2, .Trim => 3, .CrackedTrim => 4 }
+}
+
+/// A chunk with cracks, and its grid of them.
+@derive(Copy, Eq, Show)
+pub struct CrackedChunk { pub chunk: core.world.coords.ChunkPos, pub grid: u32 }
+
+/// A page the camera may see: its ring, the facings that may point at the camera, and its chunk's grid of cracks, 0 for
+/// none.
+@derive(Copy)
+priv struct SeenPage { page: u32, ring: u32, facing: u32, grid: u32 }
+
+pub struct Cull {
+    priv headers: Vec<PageHeader>,
+    priv next_live: Vec<u32>,
+    priv sectors: Vec<Sector>,
+    priv sector_capacity: u64,
+    priv live_count: u32,
+    /// In their positions' order.
+    priv cracked: Vec<CrackedChunk>,
+    /// The pages seen, in the order they were examined, and their places in that list, nearest ring first.
+    priv seen: Vec<SeenPage>,
+    priv seen_order: Vec<u32>,
+    /// By `List.index`. A run is its page's number times `PAGE_RUNS` plus its own, with its chunk's grid above.
+    priv runs: [Vec<u32>; 5],
+    /// How many chunks with cracks the runs last listed are of.
+    pub cracked_listed: u32,
+    /// How many live pages the last cull looked at: those of the sectors it may see.
+    pub examined: u32,
+}
+
+/// Room for a session of `pages` pages and `chunks` chunks held, which is also the most sectors it has.
+pub fn Cull.new(pages: u64, chunks: u64) -> Cull {
+    // A run's number lies below its grid's, and a grid's fits above it.
+    assert pages * PAGE_RUNS <= 1 << GRID_SHIFT.to_u64() && CRACK_GRIDS <= 1 << (32 - GRID_SHIFT.to_u64())
+    Cull {
+        headers: Vec.filled(pages, .{ x: 0, y: 0, z: 0, word: 0 }),
+        next_live: Vec.filled(pages, NO_PAGE),
+        sectors: Vec.with_capacity(chunks),
+        sector_capacity: chunks,
+        live_count: 0,
+        cracked: Vec.with_capacity(CRACKED_CHUNKS),
+        seen: Vec.with_capacity(pages),
+        seen_order: Vec.filled(pages, 0),
+        runs: [
+            Vec.with_capacity(pages * PAGE_RUNS),
+            Vec.with_capacity(pages * PAGE_RUNS),
+            Vec.with_capacity(pages * PAGE_RUNS),
+            Vec.with_capacity(pages * PAGE_RUNS),
+            Vec.with_capacity(pages * PAGE_RUNS),
+        ],
+        cracked_listed: 0,
+        examined: 0,
+    }
+}
+
+/// The runs last listed for `list`.
+pub fn Cull.listed(c: Cull, list: List) -> [u32] { c.runs[list.index()].view_of() }
+
+/// Copies the headers that changed and the live pages by sector. Refuses, copying nothing, counts that are past what
+/// was made room for or do not add up: more would overrun what was sized for them.
+pub fn Cull.take(mut c: Cull, pages: Pages) fails { core.content.Refused } {
+    let room = c.headers.len()
+    if pages.headers.len() != room
+        || pages.next_live.len() != room
+        || pages.changed.len() > room
+        || pages.live_count.to_u64() > room
+        || pages.sectors.len() > c.sector_capacity
+    {
+        core.content.refuse(
+            "the core lists ${pages.changed.len()} changed and ${pages.live_count} live pages of ${pages.headers.len()} in ${pages.sectors.len()} sectors, past the $room pages and ${c.sector_capacity} sectors made room for",
+        )?
+    }
+    let held: u64 = 0
+    for sector in pages.sectors { held += sector.pages.to_u64() }
+    if held != pages.live_count.to_u64() {
+        core.content.refuse("the core's sectors hold $held pages, not its ${pages.live_count} live ones")?
+    }
+    for page in pages.changed {
+        if page.to_u64() >= room { core.content.refuse("the core lists page $page changed, past its $room")? }
+    }
+    for page in pages.changed { c.headers[page.to_u64()] = pages.headers[page.to_u64()] }
+    let _ = std.slice.copy_from(mut c.next_live, pages.next_live)
+    c.sectors.clear()
+    for sector in pages.sectors { c.sectors.push(sector) }
+    c.live_count = pages.live_count
+}
+
+/// Takes the chunks with cracks, in their positions' order, whose runs the next culls list with their grids.
+pub fn Cull.crack(mut c: Cull, chunks: [CrackedChunk]) {
+    c.cracked.clear()
+    for chunk in chunks[0..std.num.min(chunks.len(), CRACKED_CHUNKS)] { c.cracked.push(chunk) }
+}
+
+/// Where the chunk `chunks` chunks along an axis from the eye's begins, from an eye `offset` metres into its own. The
+/// edge is a power of two, so the product is exact and the one rounding is the subtraction's: every box the cull tests
+/// has its corners from this one rounding. The chunks are counted in 64 bits, as a broken view's may lie anywhere.
+@inline
+priv fn chunk_start(chunks: i64, offset: f32) -> f32 { chunks.to_f32() * CHUNK_METRES - offset }
+
+/// The box of the chunks from `low` to `high` around `eye`. The high corner is the last chunk's as its own box has it,
+/// never the low corner plus an edge, which rounds at another magnitude and can fall short of the last chunk's.
+@inline
+priv fn box_around(
+    eye: client.camera.Position,
+    low: core.world.coords.ChunkPos,
+    chunks: i64,
+) -> ([f32; 3], [f32; 3]) {
+    let x = low.x.to_i64() - eye.chunk.x.to_i64()
+    let y = low.y.to_i64() - eye.chunk.y.to_i64()
+    let z = low.z.to_i64() - eye.chunk.z.to_i64()
+    (
+        [chunk_start(x, eye.offset[0]), chunk_start(y, eye.offset[1]), chunk_start(z, eye.offset[2])],
+        [
+            chunk_start(x + chunks - 1, eye.offset[0]) + CHUNK_METRES,
+            chunk_start(y + chunks - 1, eye.offset[1]) + CHUNK_METRES,
+            chunk_start(z + chunks - 1, eye.offset[2]) + CHUNK_METRES,
+        ],
+    )
+}
+
+/// The facings, as bits by face, of the faces in a box around the eye that may point at it: a face is seen only from in
+/// front of it, and the box holds every face's plane.
+@inline
+priv fn facing_eye(low: [f32; 3], high: [f32; 3]) -> u32 {
+    let facings: u32 = 0
+    for axis in 0u64..3 {
+        if high[axis] >= 0.0 { facings |= 1 << (2 * axis.to_u32()) }
+        if low[axis] <= 0.0 { facings |= 1 << (2 * axis.to_u32() + 1) }
+    }
+    facings
+}
+
+/// Moves a box's corners out by what trim may reach past its chunk. Both are monotone, so a widened chunk's box lies
+/// inside its sector's widened.
+@inline
+priv fn widen(mut low: [f32; 3], mut high: [f32; 3]) {
+    for axis in 0u64..3 {
+        low[axis] -= TRIM_METRES
+        high[axis] += TRIM_METRES
+    }
+}
+
+/// The grid of cracks of `chunk`, 0 for none, by halving the chunks in their order.
+priv fn grid_of(cracked: [CrackedChunk], chunk: core.world.coords.ChunkPos) -> u32 {
+    let (low, high) = (0u64, cracked.len())
+    while low < high {
+        let middle = (low + high) / 2
+        match cracked[middle].chunk.cmp(chunk) {
+            .Equal => return cracked[middle].grid,
+            .Less => low = middle + 1,
+            .Greater => high = middle,
+        }
+    }
+    0
+}
+
+/// Lists the runs of the live pages whose chunk, or for trim what lies within `TRIM_METRES` of it, `camera` may see in a
+/// picture `aspect` times as wide as it is tall, and that hold a face that may point at it.
+///
+/// The live pages are grouped by sector so that the cull's work follows what the camera may see, not every live page:
+/// one test rejects a sector's pages, and each chunk's box is tested once for its pages, which sit side by side. Walking
+/// every live page cost the frame most of its terrain step at a wide view (L-HG74MGKXZUORH7OS).
+///
+/// A sector rejected must hold no page its own test would see, or terrain would go missing. The test of a box is
+/// monotone in its corners, so it is enough that every page's box lies inside its sector's as rounded (`box_around`).
+/// That each page's chunk lies in its sector is the core's word. The walk is bounded by the counts whatever the chains
+/// hold, so a core that broke it could list wrong runs but never run past the lists.
+///
+/// Trim reaches out of its chunk, so the box of a sector that holds any is tested widened, and its chunks' twice: as
+/// they are for their blocks, and widened for their trim.
+pub fn Cull.list(mut c: Cull, camera: client.camera.Camera, aspect: f32) {
+    let frustum = camera.frustum(aspect)
+    let eye = camera.eye
+    // How many pages lie in the rings nearer than each, which `list_runs` turns into where the next of each ring goes.
+    let starts: [u32; 130] = [0; 130]
+    c.seen.clear()
+    let examined: u32 = 0
+    for sector in c.sectors {
+        let (low, high) = box_around(eye, sector.low, SECTOR_CHUNKS.to_i64())
+        let has_trim = sector.trim_pages > 0
+        if has_trim { widen(mut low, mut high) }
+        if !frustum.may_see(low, high) { continue }
+        let left = std.num.min(c.live_count - examined, sector.pages)
+        // What the chunk tested last is, and what its test found.
+        let chunk: Option<core.world.coords.ChunkPos> = .None
+        let (ring, grid, facing, trim_facing) = (0u32, 0u32, 0u32, 0u32)
+        let (chunk_seen, trim_seen) = (false, false)
+        let page = sector.first
+        while left > 0 && page.to_u64() < c.headers.len() {
+            left -= 1
+            examined += 1
+            let header = c.headers[page.to_u64()]
+            if chunk != .Some(header.chunk()) {
+                chunk = .Some(header.chunk())
+                let (low, high) = box_around(eye, header.chunk(), 1)
+                chunk_seen = frustum.may_see(low, high)
+                facing = facing_eye(low, high)
+                if has_trim {
+                    widen(mut low, mut high)
+                    trim_seen = frustum.may_see(low, high)
+                    trim_facing = facing_eye(low, high)
+                }
+                ring = ring_of(eye.chunk, header.chunk())
+                let any_seen = chunk_seen || trim_seen
+                grid = if any_seen && !c.cracked.is_empty() { grid_of(c.cracked, header.chunk()) } else { 0 }
+            }
+            let trim = header.word & TRIM_PAGE != 0
+            if if trim { trim_seen } else { chunk_seen } {
+                starts[ring.to_u64() + 1] += 1
+                c.seen.push(.{ page, ring, facing: if trim { trim_facing } else { facing }, grid })
+            }
+            page = c.next_live[page.to_u64()]
+        }
+    }
+    c.examined = examined
+    c.list_runs(mut starts)
+}
+
+/// The ring of `chunk` around the eye's. The last one has every chunk past it.
+pub fn ring_of(eye: core.world.coords.ChunkPos, chunk: core.world.coords.ChunkPos) -> u32 {
+    let x = (chunk.x.to_i64() - eye.x.to_i64()).unsigned_abs()
+    let y = (chunk.y.to_i64() - eye.y.to_i64()).unsigned_abs()
+    let z = (chunk.z.to_i64() - eye.z.to_i64()).unsigned_abs()
+    std.num.min(std.num.max(x, std.num.max(y, z)), RINGS - 1).to_u32()
+}
+
+/// Lists the runs of the seen pages that hold a face that may point at the camera, nearest ring first, so that the depth
+/// test hides a face behind a nearer one before its fragments are shaded. A count of each ring orders them in two
+/// passes, which a comparison sort of thousands of pages each frame would not.
+priv fn Cull.list_runs(mut c: Cull, mut starts: [u32; 130]) {
+    for ring in 0..RINGS { starts[ring + 1] += starts[ring] }
+    for at in 0..c.seen.len() {
+        let ring = c.seen[at].ring.to_u64()
+        c.seen_order[starts[ring].to_u64()] = at.to_u32()
+        starts[ring] += 1
+    }
+    for list in LISTS { c.runs[list.index()].clear() }
+    // The grids, by number, that some run listed is of: a bit for each of `CRACK_GRIDS`.
+    let grids: [u64; 3] = [0; 3]
+    for at in 0..c.seen.len() {
+        let seen = c.seen[c.seen_order[at].to_u64()]
+        let word = c.headers[seen.page.to_u64()].word
+        let list = list_of(word, seen.grid).index()
+        let facings = word >> COUNT_BITS
+        for run in 0..PAGE_RUNS.to_u32() {
+            if facings >> (run * FACES) & FACINGS_MASK & seen.facing != 0 {
+                c.runs[list].push(seen.page * PAGE_RUNS.to_u32() + run | seen.grid << GRID_SHIFT)
+                grids[(seen.grid / 64).to_u64()] |= 1 << (seen.grid % 64).to_u64()
+            }
+        }
+    }
+    grids[0] &= ~1
+    c.cracked_listed = (grids[0].popcount() + grids[1].popcount() + grids[2].popcount()).to_u32()
+}
+
+/// The list of a page whose header's word is `word`, in a chunk whose grid of cracks is `grid`.
+pub fn list_of(word: u32, grid: u32) -> List {
+    if word & LADDER_PAGE != 0 {
+        .Ladders
+    } else if word & TRIM_PAGE != 0 {
+        if grid != 0 { .CrackedTrim } else { .Trim }
+    } else if grid != 0 {
+        .Cracked
+    } else {
+        .Plain
+    }
+}

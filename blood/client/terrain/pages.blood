@@ -1,0 +1,69 @@
+/// The terrain as the core holds it for the client: the ground's faces as quads, in pages of a fixed size that a chunk's
+/// mesh takes as many of as it needs. The types stand here until the core's session, which fills them, is ported.
+namespace client.terrain
+
+/// The quads of a page, and the words of a quad.
+pub const PAGE_QUADS: u64 = 64
+pub const QUAD_WORDS: u64 = 4
+pub const PAGE_WORDS: u64 = PAGE_QUADS * QUAD_WORDS
+/// A page's quads are drawn, or left out, in runs of so many.
+pub const RUN_QUADS: u64 = 16
+pub const PAGE_RUNS: u64 = PAGE_QUADS / RUN_QUADS
+/// The ways a face can point.
+pub const FACES: u32 = 6
+/// The chunks along a sector's edge, which the live pages are grouped by.
+pub const SECTOR_CHUNKS: i32 = 4
+
+/// The bits of a header's word that hold how many quads the page has. Its runs' facings lie above them, `FACES` bits a
+/// run, and above those whether the page is one of trim or of ladders' faces.
+pub const COUNT_BITS: u32 = 6
+pub const TRIM_PAGE: u32 = 1 << 30
+pub const LADDER_PAGE: u32 = 1 << 31
+
+/// What ends a chain of live pages.
+pub const NO_PAGE: u32 = std.u32.MAX
+
+/// A page's header: its chunk, and the word the constants above lay out. The shaders read it as four ints.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct PageHeader { pub x: i32, pub y: i32, pub z: i32, pub word: u32 }
+
+/// The chunks that share a cube of `SECTOR_CHUNKS`, and their live pages as a chain that a chunk's pages sit side by side
+/// in.
+@derive(Copy, Eq, Show)
+pub struct Sector {
+    /// Its lowest chunk.
+    pub low: core.world.coords.ChunkPos,
+    /// The chain's first page, or `NO_PAGE`.
+    pub first: u32,
+    pub pages: u32,
+    /// How many of them are pages of trim.
+    pub trim_pages: u32,
+}
+
+/// Every page of a session, and which are live. All of it is sized once, when the session begins.
+pub struct Pages {
+    /// One for each page there is room for, live or not.
+    pub headers: Vec<PageHeader>,
+    /// `PAGE_WORDS` for each page.
+    pub quads: Vec<u32>,
+    /// The pages that changed since the last frame took them, each once.
+    pub changed: Vec<u32>,
+    pub sectors: Vec<Sector>,
+    /// The live page after each in its sector's chain, or `NO_PAGE`.
+    pub next_live: Vec<u32>,
+    pub live_count: u32,
+}
+
+/// Room for `pages` pages in `sectors` sectors, none of them live.
+pub fn Pages.new(pages: u64, sectors: u64) -> Pages {
+    Pages {
+        headers: Vec.filled(pages, .{ x: 0, y: 0, z: 0, word: 0 }),
+        quads: Vec.filled(pages * PAGE_WORDS, 0),
+        changed: Vec.with_capacity(pages),
+        sectors: Vec.with_capacity(sectors),
+        next_live: Vec.filled(pages, NO_PAGE),
+        live_count: 0,
+    }
+}
+
+pub fn PageHeader.chunk(h: PageHeader) -> core.world.coords.ChunkPos { .{ x: h.x, y: h.y, z: h.z } }
