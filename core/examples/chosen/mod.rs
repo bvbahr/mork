@@ -137,8 +137,16 @@ impl Chunk {
 }
 
 impl Built {
-    fn view(&self) -> SquareView<'_> {
+    pub fn view(&self) -> SquareView<'_> {
         SquareView { list: &self.list, past: self.past.roads(), buildings: &[], doors: &[] }
+    }
+
+    /// Another square of the same ground and seed.
+    pub fn beside(&self, builder: &mut Builder, square: Square) -> Self {
+        let mut list = Box::new(List::new());
+        let past = builder.build_with_past(&self.ground.map, self.seed, square, &mut list);
+        let (ground, table) = (Rc::clone(&self.ground), Rc::clone(&self.table));
+        Self { ground, worldgen: self.worldgen, table, random: self.random, seed: self.seed, square, list, past }
     }
 
     fn foot(&self, x: i64, z: i64) -> Foot {
