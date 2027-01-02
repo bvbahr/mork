@@ -1,5 +1,11 @@
 namespace bench
 
-test "refuses to time nothing" {
-    provide { std.sys.Stdio.Capture } { assert main() == 2 }
+test "a piece is timed over what the Rust recorded and nothing else is" {
+    provide { std.sys.SystemFs, std.sys.Stdio.Capture } {
+        assert bench(["hash", "blood/core/fixtures/hash.chunks", "2"]) == 0
+        assert bench([]) == 2
+        assert bench(["nothing", "blood/core/fixtures/hash.chunks", "2"]) == 1
+        assert bench(["hash", "blood/core/fixtures/nothing.chunks", "2"]) == 1
+        assert bench(["hash", "blood/core/fixtures/hash.chunks", "two"]) == 1
+    }
 }

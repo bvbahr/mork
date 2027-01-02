@@ -3,6 +3,6 @@
 Package {
     name: "bench"
     entry: "bench.main"
-    caps: [.Fs, .Clock, .Stdio]
+    caps: [.Fs, .Env, .Stdio]
     deps: [Dep { name: "core", caps: [] }]
 }
