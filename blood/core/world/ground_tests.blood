@@ -115,6 +115,8 @@ priv fn is_skin(feet: [core.world.map.Foot; 4], x: i64, y: i64, z: i64) -> bool 
 test "every window of rows lies within its nodes' levels, and the arrays are as long as their constants say" {
     let p = Patch.new(Window.of(0, 16, 16))
     assert p.nodes.len == A_SIDE * A_SIDE && p.nodes[0].depths.len == LEVELS
+    assert p.deep.len == p.nodes.len && p.open.len == p.nodes.len
+    assert p.filled.len == COLUMNS_A_SIDE * COLUMNS_A_SIDE && p.covered.len == p.filled.len
     for low in -8i32..8 {
         for rows in [1u64, 16] {
             if rows == 16 && low % 4 != 0 { continue }
@@ -167,9 +169,13 @@ priv fn Rows.hold(mut r: Rows, p: Patch, feet: [core.world.map.Foot; 4], low: i6
                 let bored = bore_cuts(feet, y)
                 std.test.assert_eq("a bore in $y of $x, $z of $label", column.bored >> row & 1 == 1, bored)
                 if bored { r.bored += 1 } else { r.whole += 1 }
-                // At the cell's sides the next cells have a say in the skin.
-                if x % 3 == 0 || z % 3 == 0 { continue }
-                let (skin, wanted) = (column.skin >> row & 1 == 1, is_skin(feet, x, y, z))
+                let skin = column.skin >> row & 1 == 1
+                // At the cell's sides the next cells have a say in the skin too.
+                if x % 3 == 0 || z % 3 == 0 {
+                    if alone.cut() { std.test.assert_eq("the cut $y of $x, $z of $label", skin, true) }
+                    continue
+                }
+                let wanted = is_skin(feet, x, y, z)
                 std.test.assert_eq("the skin in $y of $x, $z of $label", skin, wanted)
                 if skin && !alone.cut() && Alone.of(feet, x, y + 1, z).filled() { r.bared += 1 }
             }
