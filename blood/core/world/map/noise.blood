@@ -55,6 +55,9 @@ priv fn blended(corners: [u8; 4], fx: i64, fz: i64) -> i64 {
 
 /// Smoothstepped value noise in 0..=65280, in cells of `1 << shift` voxels.
 pub fn value(seed: u64, salt: u64, x: i64, z: i64, shift: i64) -> i64 {
+    // At a cell's first corner the three others have no share: so it is at a quarter of the lattice's nodes for the
+    // smallest cells.
+    if (x | z) & (1 << shift) - 1 == 0 { return draw(seed, salt, [x >> shift, z >> shift]).to_u8().to_i64() << 8 }
     blended(corners(seed, salt, [x >> shift, z >> shift]), ease(x, shift), ease(z, shift))
 }
 
@@ -81,6 +84,9 @@ pub fn ragged_change(reach: i64) -> i64 {
 /// steps of division, is too slow for that.
 @inline
 pub fn isqrt(v: i64) -> i64 {
+    // A float holds a number this small exactly, and the root of one under a square lies farther below the whole one
+    // than it rounds.
+    if v < 1 << 52 { return v.to_f64().sqrt().to_i64() }
     let n = v.to_u64()
     let root = n.to_f64().sqrt().to_u64()
     // The float may have rounded to either side. A root is at most 2^32, and so is one over it, so neither square
@@ -161,24 +167,38 @@ pub fn Cells.new() -> Cells {
 priv fn field(salt: u64) -> u64 { if salt < LAND { salt - CLIMATE[0] } else { salt - LAND + 5 } }
 
 impl Source for Cells {
+    @inline
     fn corners(mut s: Cells, seed: u64, salt: u64, cell: [i64; 2]) -> [u8; 4] {
-        if s.seed != seed {
-            for slot in mut s.kept { slot = Kept.NONE }
-            s.seed = seed
-        }
         let (x, z) = (cell[0].to_i32(), cell[1].to_i32())
         let place = (x & KEPT_A_SIDE - 1) + KEPT_A_SIDE * (z & KEPT_A_SIDE - 1)
         let slot = place.to_u64() + field(salt) * (KEPT_A_SIDE * KEPT_A_SIDE).to_u64()
         let kept = s.kept[slot]
-        if kept.x == x && kept.z == z { return kept.corners }
-        let drawn = corners(seed, salt, cell)
-        s.kept[slot] = Kept { x, z, corners: drawn }
-        drawn
+        if kept.x == x && kept.z == z && s.seed == seed { return kept.corners }
+        s.keep(slot, seed, salt, cell)
     }
+}
+
+/// Draws a cell's corners into its slot.
+priv fn Cells.keep(mut s: Cells, slot: u64, seed: u64, salt: u64, cell: [i64; 2]) -> [u8; 4] {
+    if s.seed != seed {
+        for kept in mut s.kept { kept = Kept.NONE }
+        s.seed = seed
+    }
+    let drawn = corners(seed, salt, cell)
+    s.kept[slot] = Kept { x: cell[0].to_i32(), z: cell[1].to_i32(), corners: drawn }
+    drawn
 }
 
 /// `value` of one of the slow fields, through `source`.
 @inline
 pub fn slow<S: Source>(mut source: S, seed: u64, salt: u64, x: i64, z: i64, shift: i64) -> i64 {
     blended(source.corners(seed, salt, [x >> shift, z >> shift]), ease(x, shift), ease(z, shift))
+}
+
+/// Two slow fields over cells of one size.
+@inline
+pub fn slow_pair<S: Source>(mut source: S, seed: u64, salts: [u64; 2], x: i64, z: i64, shift: i64) -> [i64; 2] {
+    let cell: [i64; 2] = [x >> shift, z >> shift]
+    let (fx, fz) = (ease(x, shift), ease(z, shift))
+    [blended(source.corners(seed, salts[0], cell), fx, fz), blended(source.corners(seed, salts[1], cell), fx, fz)]
 }

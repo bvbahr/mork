@@ -1,0 +1,44 @@
+namespace core.world.map
+
+test "a country has the share that its home's distance gives it" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_shares()? }
+}
+
+/// Worked out plainly, by a root for every country and a sum over all. Two countries have the same home, as content may
+/// have it, so that the nearest is often one of two; no country blends with another where only one has a share.
+priv fn hold_shares()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let m = recorded_map()?
+    let (twin, last) = (m.clone(), m.countries.len() - 1)
+    twin.countries[last].home = twin.countries[1].home
+    let source = core.world.map.noise.Cells.new()
+    for m in [m, twin] {
+        // How many spots have one country, several, and the nearest beside another just as near.
+        let (alone, shared, level) = (0u64, 0u64, 0u64)
+        for i in 0i64..20_000 {
+            let (x, z) = ((i % 200 - 100) * 331, (i / 200 - 50) * 331)
+            let (away, nearest) = m.homes_away(mut source, 5, x, z)
+            let sum: [i64; 7] = [0; 7]
+            let (whole, near) = (0i64, 0u64)
+            for k in 0..m.countries.len() {
+                let share = std.num.max(m.blend * Q + away[nearest] - away[k], 0)
+                let c = m.countries[k]
+                let parts: [i64; 7] =
+                    [c.base * Q, c.octaves[0] * Q, c.octaves[1] * Q, c.octaves[2] * Q, c.octaves[3] * Q, c.push, c.settled * Q]
+                for n in 0..sum.len { sum[n] += share * parts[n] }
+                whole += share
+                if share > 0 { near += 1 }
+                if k != nearest && away[k] == away[nearest] { level += 1 }
+            }
+            let octaves: [i64; 4] = [sum[1] / whole, sum[2] / whole, sum[3] / whole, sum[4] / whole]
+            let plain =
+                Mix { base: sum[0].div_floor(whole), octaves, push: sum[5] / whole, settled: sum[6] / whole, nearest }
+            assert m.country(mut source, 5, x, z) == plain
+            if near == 1 { alone += 1 } else { shared += 1 }
+        }
+        assert alone > 1000 && shared > 1000
+        if m.countries[last].home == m.countries[1].home { assert level > 1000 }
+    }
+}
