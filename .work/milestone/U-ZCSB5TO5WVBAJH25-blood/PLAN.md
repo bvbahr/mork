@@ -1,24 +1,39 @@
 # Plan
 
 ## Steps
-Each rung can be played, or shows a risk to be none. Rungs 1 to 3 are drawn from the first round's findings before they start.
+Each rung can be played, or shows a risk to be none. A rung's briefs are drawn from what the rung before it found.
 
-- [ ] **0. What could stop it** (first round, four at once): the ground made in Blood and compared with the Rust; the step over the ground and its
-  time; a window that draws mork's ground with mork's shaders; the transport and a sim thread with a steady tick
-- [ ] **1. Fly over the ground**: client alone, making and drawing the world around a camera, with light and sky
-- [ ] **2. Two walk about**: server, join, chunks, predicted walking and climbing, with a link that loses packets; Windows tried
-- [ ] **3. Change the world**: dig, build, doors, lamps, cracks, saving and coming back
-- [ ] **4. Others are there**: bodies drawn and animated, what others hold, sounds
-- [ ] **5. Zombies**: senses, ways, bashing, hordes, night; the siege's time in the tick
-- [ ] **6. The rest of the client**: UI in Luau, settings, map, join screens
-- [ ] **7. Loose bodies**: Box3D through the gate, then a crate to kick
-- [ ] **8. The change on main**: the measured runs, CI, tools; the Rust goes, and the decisions it rests on are replaced with the owner's word
+- [ ] **0. What could stop it.** First four at once: the workspace; what the transport asks and which library gives it; a Blood program on CI's
+  Windows; the drawn ground captured from today's client. Then four more: the ground made in Blood; the step over it, its 128-bit arithmetic
+  first; a sim thread with a steady tick; the window that draws what was captured
+- [ ] **1. Fly over the ground**: client alone, which loads and checks content, makes and draws the world around a camera, with houses, plants,
+  light and sky
+- [ ] **2. Two walk about**: server, keys and trust, join, content sent and cached, chunks, predicted walking and climbing over a link that loses
+  packets, the others drawn as plain boxes until rung 5. With it the instruments: a load scenario that drives a Blood server, the server's stage
+  times, the client's timing lines, and the Rust's own load run on the new ground to compare with. Beside it, as benches, the siege's dearest
+  stages (stepping, keeping apart, the hordes' search), so that the tick's fate is known before the zombies are built
+- [ ] **3. Change the world**: dig, build, lamps, carried light and beams, cracks, saving and coming back
+- [ ] **4. Zombies**: senses, walking straight, keeping apart, bashing, hordes, night. With it the three faults that merge 2b left open. The
+  hardest siege within the tick on the reference machine closes the rung
+- [ ] **5. The rest of the client**: figures and their animation, what others hold, UI in Luau, settings, join and trust screens
+- [ ] **6. Loose bodies**: an engine through the gate, Box3D first, then a crate to kick
+- [ ] **7. The change on main**: the content and asset tools on the core in Blood, the measured runs, CI, the packages for Linux and Windows; the Rust goes, and the
+  decisions it rests on are replaced with the owner's word
+
+## Reviews
+The owner, 2027-01-02: "make sure to run reviews on all plans/designs prior to executing", "also make sure to review implementations", by Claude subagents only.
+- **Before a coder starts**, a fresh reviewer reads the design, plan or brief it works from against the code, and the findings are settled.
+- **Before a branch is merged into `port/blood`**, a fresh reviewer who didn't write it reads the diff beside the Rust it replaces: that every rare
+  case and every test of a rule is there or its absence explained, that each comparison can fail, that limits and tolerances were written before
+  the figures, and that the figures are those of the logs. Then one round of mending, and the same reviewer checks it.
+- **Before the owner plays a rung**, one review of the whole rung: whether the pieces fit, and what no piece owned.
+- Reviewers count among the four agents that run at once.
 
 ## Children
-Opened as each rung starts. The first round runs under the milestone itself.
+Opened as each rung starts. Rung 0 runs under the milestone itself.
 
 ## Verification
-- Criterion 1: the owner plays rungs 1 to 6; the scenario tests named for each rung pass.
-- Criterion 2: the standing measured scenarios on the reference machine, against the Rust's last figures.
+- Criterion 1: the owner plays rungs 1 to 5; the scenario tests named for each rung pass.
+- Criterion 2: the standing measured scenarios on the reference machine, driven by rung 2's instruments.
 - Criterion 3: `git ls-files` of the game's folders lists no Rust, and its C files are named with their reason in the packages that use them.
 - Criterion 4: the gate's tables, and the crate kicked about by two players.
