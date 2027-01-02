@@ -61,7 +61,7 @@ pub fn Drawing.new(
     fails { core.content.Refused }
     requires crack_grids.len == CRACK_GRIDS * CRACK_GRID_WORDS
 {
-    let runs_bytes = pages * PAGE_RUNS * 4
+    let runs_bytes = pages * core.world.mesh.PAGE_RUNS * 4
     let drawing = Drawing {
         shaders: [
             shader(gl, "plain ground", programs[List.Plain.index()])?,
@@ -70,8 +70,8 @@ pub fn Drawing.new(
             shader(gl, "trim", programs[List.Trim.index()])?,
             shader(gl, "cracked trim", programs[List.CrackedTrim.index()])?,
         ],
-        quads: client.staged.Staged.new(gl, pages * PAGE_WORDS * 4),
-        headers: client.staged.Staged.new(gl, pages * std.mem.size_of<PageHeader>()),
+        quads: client.staged.Staged.new(gl, pages * core.world.mesh.PAGE_WORDS * 4),
+        headers: client.staged.Staged.new(gl, pages * std.mem.size_of<core.world.mesh.PageHeader>()),
         runs: [
             client.staged.Staged.new(gl, runs_bytes),
             client.staged.Staged.new(gl, runs_bytes),
@@ -127,15 +127,17 @@ pub fn find_stretches(changed: [u32], mut ordered: Vec<u32>, mut stretches: Vec<
 
 pub fn Drawing.upload_pages(mut d: Drawing, gl: client.gl.Gl, pages: Pages) needs { client.gl.Calls } {
     if pages.changed.is_empty() { return }
-    let quad_bytes = PAGE_WORDS * 4
-    let header_bytes = std.mem.size_of<PageHeader>()
+    let quad_bytes = core.world.mesh.PAGE_WORDS * 4
+    let header_bytes = std.mem.size_of<core.world.mesh.PageHeader>()
     find_stretches(pages.changed, mut d.changed, mut d.stretches)
     d.quads.begin()
     d.headers.begin()
     for stretch in d.stretches {
         let end = stretch.first + stretch.pages
         d.quads.write_words(
-            gl, stretch.first * quad_bytes, pages.quads.view_of()[stretch.first * PAGE_WORDS..end * PAGE_WORDS],
+            gl,
+            stretch.first * quad_bytes,
+            pages.quads.view_of()[stretch.first * core.world.mesh.PAGE_WORDS..end * core.world.mesh.PAGE_WORDS],
         )
         d.headers.write_headers(gl, stretch.first * header_bytes, pages.headers.view_of()[stretch.first..end])
     }
@@ -202,8 +204,8 @@ pub fn Drawing.draw(d: Drawing, gl: client.gl.Gl, cull: Cull, look: Look) needs 
         shader.uniforms.set(gl, look)
         // A quad of trim is a triangle; the rest are strips of two.
         match list {
-            .Trim | .CrackedTrim => gl.draw_arrays_instanced(client.gl.TRIANGLES, 3, runs * RUN_QUADS),
-            .Plain | .Cracked | .Ladders => gl.draw_arrays_instanced(client.gl.TRIANGLE_STRIP, 4, runs * RUN_QUADS),
+            .Trim | .CrackedTrim => gl.draw_arrays_instanced(client.gl.TRIANGLES, 3, runs * core.world.mesh.RUN_QUADS),
+            .Plain | .Cracked | .Ladders => gl.draw_arrays_instanced(client.gl.TRIANGLE_STRIP, 4, runs * core.world.mesh.RUN_QUADS),
         }
     }
 }

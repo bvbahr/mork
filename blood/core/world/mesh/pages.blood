@@ -1,0 +1,112 @@
+/// Mesh page layout, headers and paging (`core/src/session.rs`): a chunk's quads cut into fixed-size pages of
+/// `PAGE_QUADS` quads, each with a header holding its chunk position, quad count, per-run facing masks and kind flags
+/// as the terrain culler and shaders read them.
+namespace core.world.mesh
+
+/// The quads of a page, and the words of a quad.
+pub const PAGE_QUADS: u64 = 64
+pub const QUAD_WORDS: u64 = 4
+pub const PAGE_WORDS: u64 = PAGE_QUADS * QUAD_WORDS
+/// A page's quads are drawn, or left out, in runs of so many.
+pub const RUN_QUADS: u64 = 16
+pub const PAGE_RUNS: u64 = PAGE_QUADS / RUN_QUADS
+/// The ways a face can point.
+pub const FACES: u32 = 6
+
+/// The bits of a header's word that hold how many quads the page has. Its runs' facings lie above them, `FACES` bits a
+/// run, and above those whether the page is one of trim or of ladders' faces.
+pub const COUNT_BITS: u32 = 6
+pub const TRIM_PAGE: u32 = 1 << 30
+pub const LADDER_PAGE: u32 = 1 << 31
+
+/// A page's header: its chunk, and the word the constants above lay out. The shaders read it as four ints.
+@repr(C) @derive(Copy, Eq, Show)
+pub struct PageHeader { pub x: i32, pub y: i32, pub z: i32, pub word: u32 }
+
+pub fn PageHeader.chunk(h: PageHeader) -> core.world.coords.ChunkPos { .{ x: h.x, y: h.y, z: h.z } }
+
+/// What a page holds, each kind on pages of its own. Trim joins this once trim is ported.
+@derive(Copy, Eq, Show)
+pub enum PageKind { Faces, Ladders }
+
+@cold
+priv fn mixed_ladders_page() { assert false }
+
+@cold
+priv fn page_quad_count_out_of_range() { assert false }
+
+/// The kind of a page that holds `quads`, which must be all ladders' faces or none; traps if mixed.
+pub fn PageKind.of(quads: [Quad]) -> PageKind {
+    let ladders: u64 = 0
+    for quad in quads {
+        if quad.is_ladder() { ladders += 1 }
+    }
+    if ladders != 0 && ladders != quads.len { mixed_ladders_page() }
+    if ladders == 0 { .Faces } else { .Ladders }
+}
+
+/// The header of a page of the chunk at `pos` holding `quads` of `kind`. Traps unless `quads` holds `1..=PAGE_QUADS`
+/// quads.
+pub fn page_header(pos: core.world.coords.ChunkPos, kind: PageKind, quads: [Quad]) -> PageHeader {
+    if quads.len == 0 || quads.len > PAGE_QUADS { page_quad_count_out_of_range() }
+    let word: u32 = (quads.len - 1).to_u32()
+    let run: u64 = 0
+    while run * RUN_QUADS < quads.len {
+        let from = run * RUN_QUADS
+        let to = std.num.min(from + RUN_QUADS, quads.len)
+        let facings: u32 = 0
+        for i in from..to { facings |= quads[i].facings() }
+        word |= facings << (COUNT_BITS + run.to_u32() * FACES)
+        run += 1
+    }
+    let flag: u32 = match kind { .Faces => 0, .Ladders => LADDER_PAGE }
+    PageHeader { x: pos.x, y: pos.y, z: pos.z, word: word | flag }
+}
+
+/// How many quads the page of `header` holds, as the client's vertex stage reads it.
+pub fn page_count(header: PageHeader) -> u64 { ((header.word & ((1u32 << COUNT_BITS) - 1)) + 1).to_u64() }
+
+/// A half-open range `[from, to)` of quads in a chunk's mesh forming one page.
+@derive(Copy, Eq, Show)
+pub struct PageSpan { pub from: u64, pub to: u64 }
+
+/// Steps through the pages a chunk's mesh takes, in order (`paged`).
+@derive(Copy)
+pub struct Paged {
+    priv split: u64,
+    priv len: u64,
+    priv at: u64,
+}
+
+/// The spans of each page a mesh of `quads` takes, in order: its ladders' faces, which the mesher puts after every
+/// other quad, start a page of their own. The client cuts a ladder's rails and rungs out of its face with a `discard`,
+/// which keeps early depth off for the whole pass, so paging ladders apart avoids paying that cost on ordinary terrain.
+/// Traps if `quads.len > MAX_QUADS`.
+pub fn paged(quads: [Quad]) -> Paged {
+    assert quads.len <= MAX_QUADS
+    let split = quads.len
+    for i in 0..quads.len {
+        if quads[i].is_ladder() {
+            split = i
+            break
+        }
+    }
+    Paged { split, len: quads.len, at: 0 }
+}
+
+/// The next page's `[from, to)` span, or `None` once all quads have been paged.
+pub fn Paged.next(mut p: Paged) -> Option<PageSpan> {
+    if p.at < p.split {
+        let to = std.num.min(p.at + PAGE_QUADS, p.split)
+        let span = PageSpan { from: p.at, to }
+        p.at = to
+        return .Some(span)
+    }
+    if p.at < p.len {
+        let to = std.num.min(p.at + PAGE_QUADS, p.len)
+        let span = PageSpan { from: p.at, to }
+        p.at = to
+        return .Some(span)
+    }
+    .None
+}

@@ -32,7 +32,7 @@ pub fn Staged.write_words(s: Staged, gl: client.gl.Gl, offset: u64, words: [u32]
     gl.buffer_words(client.gl.COPY_READ_BUFFER, offset, words)
 }
 
-pub fn Staged.write_headers(s: Staged, gl: client.gl.Gl, offset: u64, headers: [client.terrain.PageHeader])
+pub fn Staged.write_headers(s: Staged, gl: client.gl.Gl, offset: u64, headers: [core.world.mesh.PageHeader])
     needs { client.gl.Calls }
 {
     gl.bind_buffer(client.gl.COPY_READ_BUFFER, s.beside[s.turn])

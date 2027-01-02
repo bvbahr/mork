@@ -85,7 +85,7 @@ pub extern service Calls {
 
     @indirect fn buffer_data(at: u64, target: u32, bytes: i64, data: Option<std.ffi.Ptr<u8>>, usage: u32)
     @indirect fn buffer_words(at: u64, target: u32, offset: i64, bytes: i64, @ptr data: [u32])
-    @indirect fn buffer_headers(at: u64, target: u32, offset: i64, bytes: i64, @ptr data: [client.terrain.PageHeader])
+    @indirect fn buffer_headers(at: u64, target: u32, offset: i64, bytes: i64, @ptr data: [core.world.mesh.PageHeader])
     @indirect fn copy_buffer(at: u64, from: u32, to: u32, from_offset: i64, to_offset: i64, bytes: i64)
     @indirect fn bind_buffer_range(at: u64, target: u32, binding: u32, buffer: u32, offset: i64, bytes: i64)
 
@@ -275,8 +275,8 @@ pub fn Gl.buffer_words(g: Gl, target: u32, offset: u64, words: [u32]) needs { Ca
     Calls.buffer_words(g.buffer_sub_data, target, offset.to_i64(), (words.len() * 4).to_i64(), words)
 }
 
-pub fn Gl.buffer_headers(g: Gl, target: u32, offset: u64, headers: [client.terrain.PageHeader]) needs { Calls } {
-    let bytes = headers.len() * std.mem.size_of<client.terrain.PageHeader>()
+pub fn Gl.buffer_headers(g: Gl, target: u32, offset: u64, headers: [core.world.mesh.PageHeader]) needs { Calls } {
+    let bytes = headers.len() * std.mem.size_of<core.world.mesh.PageHeader>()
     Calls.buffer_headers(g.buffer_sub_data, target, offset.to_i64(), bytes.to_i64(), headers)
 }
 

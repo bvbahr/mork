@@ -18,7 +18,7 @@ pub const RINGS: u64 = (core.world.coords.WORLD_HEIGHT_METRES / core.world.coord
 /// How far trim may reach out of the chunk that draws it: 4 voxels (core/src/world/mesh/trim.rs).
 priv const TRIM_METRES: f32 = 2.0
 priv const CHUNK_METRES: f32 = core.world.coords.CHUNK_EDGE_METRES.to_f32()
-priv const FACINGS_MASK: u32 = (1 << FACES) - 1
+priv const FACINGS_MASK: u32 = (1 << core.world.mesh.FACES) - 1
 
 /// The lists of runs, each of which another program draws.
 @derive(Copy, Eq, Show)
@@ -40,7 +40,7 @@ pub struct CrackedChunk { pub chunk: core.world.coords.ChunkPos, pub grid: u32 }
 priv struct SeenPage { page: u32, ring: u32, facing: u32, grid: u32 }
 
 pub struct Cull {
-    priv headers: Vec<PageHeader>,
+    priv headers: Vec<core.world.mesh.PageHeader>,
     priv next_live: Vec<u32>,
     priv sectors: Vec<Sector>,
     priv sector_capacity: u64,
@@ -61,7 +61,7 @@ pub struct Cull {
 /// Room for a session of `pages` pages and `chunks` chunks held, which is also the most sectors it has.
 pub fn Cull.new(pages: u64, chunks: u64) -> Cull {
     // A run's number lies below its grid's, and a grid's fits above it.
-    assert pages * PAGE_RUNS <= 1 << GRID_SHIFT.to_u64() && CRACK_GRIDS <= 1 << (32 - GRID_SHIFT.to_u64())
+    assert pages * core.world.mesh.PAGE_RUNS <= 1 << GRID_SHIFT.to_u64() && CRACK_GRIDS <= 1 << (32 - GRID_SHIFT.to_u64())
     Cull {
         headers: Vec.filled(pages, .{ x: 0, y: 0, z: 0, word: 0 }),
         next_live: Vec.filled(pages, NO_PAGE),
@@ -72,11 +72,11 @@ pub fn Cull.new(pages: u64, chunks: u64) -> Cull {
         seen: Vec.with_capacity(pages),
         seen_order: Vec.filled(pages, 0),
         runs: [
-            Vec.with_capacity(pages * PAGE_RUNS),
-            Vec.with_capacity(pages * PAGE_RUNS),
-            Vec.with_capacity(pages * PAGE_RUNS),
-            Vec.with_capacity(pages * PAGE_RUNS),
-            Vec.with_capacity(pages * PAGE_RUNS),
+            Vec.with_capacity(pages * core.world.mesh.PAGE_RUNS),
+            Vec.with_capacity(pages * core.world.mesh.PAGE_RUNS),
+            Vec.with_capacity(pages * core.world.mesh.PAGE_RUNS),
+            Vec.with_capacity(pages * core.world.mesh.PAGE_RUNS),
+            Vec.with_capacity(pages * core.world.mesh.PAGE_RUNS),
         ],
         cracked_listed: 0,
         examined: 0,
@@ -233,7 +233,7 @@ pub fn Cull.list(mut c: Cull, camera: client.camera.Camera, aspect: f32) {
                 let any_seen = chunk_seen || trim_seen
                 grid = if any_seen && !c.cracked.is_empty() { grid_of(c.cracked, header.chunk()) } else { 0 }
             }
-            let trim = header.word & TRIM_PAGE != 0
+            let trim = header.word & core.world.mesh.TRIM_PAGE != 0
             if if trim { trim_seen } else { chunk_seen } {
                 starts[ring.to_u64() + 1] += 1
                 c.seen.push(.{ page, ring, facing: if trim { trim_facing } else { facing }, grid })
@@ -270,10 +270,10 @@ priv fn Cull.list_runs(mut c: Cull, mut starts: [u32; 130]) {
         let seen = c.seen[c.seen_order[at].to_u64()]
         let word = c.headers[seen.page.to_u64()].word
         let list = list_of(word, seen.grid).index()
-        let facings = word >> COUNT_BITS
-        for run in 0..PAGE_RUNS.to_u32() {
-            if facings >> (run * FACES) & FACINGS_MASK & seen.facing != 0 {
-                c.runs[list].push(seen.page * PAGE_RUNS.to_u32() + run | seen.grid << GRID_SHIFT)
+        let facings = word >> core.world.mesh.COUNT_BITS
+        for run in 0..core.world.mesh.PAGE_RUNS.to_u32() {
+            if facings >> (run * core.world.mesh.FACES) & FACINGS_MASK & seen.facing != 0 {
+                c.runs[list].push(seen.page * core.world.mesh.PAGE_RUNS.to_u32() + run | seen.grid << GRID_SHIFT)
                 grids[(seen.grid / 64).to_u64()] |= 1 << (seen.grid % 64).to_u64()
             }
         }
@@ -284,9 +284,9 @@ priv fn Cull.list_runs(mut c: Cull, mut starts: [u32; 130]) {
 
 /// The list of a page whose header's word is `word`, in a chunk whose grid of cracks is `grid`.
 pub fn list_of(word: u32, grid: u32) -> List {
-    if word & LADDER_PAGE != 0 {
+    if word & core.world.mesh.LADDER_PAGE != 0 {
         .Ladders
-    } else if word & TRIM_PAGE != 0 {
+    } else if word & core.world.mesh.TRIM_PAGE != 0 {
         if grid != 0 { .CrackedTrim } else { .Trim }
     } else if grid != 0 {
         .Cracked

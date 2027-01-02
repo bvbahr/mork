@@ -121,7 +121,7 @@ pub fn Capture.open(folder: str, wrong: str) -> Capture needs { std.sys.Fs } fai
     let trim = read(folder, "trim.bin")?
     trim.floats(mut look.trim_colours, wrong == "trim_colours")?
     trim.ended()?
-    let most_runs = setup.pages * client.terrain.PAGE_RUNS
+    let most_runs = setup.pages * core.world.mesh.PAGE_RUNS
     Capture {
         folder: folder.clone(),
         terrain: read(folder, "terrain.bin")?,
@@ -163,9 +163,9 @@ priv fn read_setup(folder: str) -> Setup needs { std.sys.Fs } fails { core.conte
     // What the client's code is written for, in the file's order from the seventh word on. The sectors' room and the
     // pages' are the session's to say.
     for (at, name, ours) in [
-        (7u64, "quads of a page", client.terrain.PAGE_QUADS),
-        (8, "words of a quad", client.terrain.QUAD_WORDS),
-        (9, "quads of a run", client.terrain.RUN_QUADS),
+        (7u64, "quads of a page", core.world.mesh.PAGE_QUADS),
+        (8, "words of a quad", core.world.mesh.QUAD_WORDS),
+        (9, "quads of a run", core.world.mesh.RUN_QUADS),
         (10, "numbers of a page's header", 4),
         (12, "carried lights", client.terrain.LIGHTS),
         (13, "bytes of a light's grid", client.terrain.LIGHT_WORDS * 4),
@@ -259,8 +259,8 @@ priv fn Capture.read_terrain(mut c: Capture) fails { core.content.Refused } {
         c.pages.headers[c.pages.changed[i].to_u64()] = .{ x: chunk.x, y: chunk.y, z: chunk.z, word }
     }
     for i in 0..changed {
-        let first = c.pages.changed[i].to_u64() * client.terrain.PAGE_WORDS
-        c.terrain.words(mut c.pages.quads[first..first + client.terrain.PAGE_WORDS])?
+        let first = c.pages.changed[i].to_u64() * core.world.mesh.PAGE_WORDS
+        c.terrain.words(mut c.pages.quads[first..first + core.world.mesh.PAGE_WORDS])?
     }
     c.pages.sectors.clear()
     for _ in 0..sectors {

@@ -105,3 +105,29 @@ test "a marked centre or adjacent chunk traps with the built-faces message" {
         })
     }
 }
+
+test "a page of nothing or over 64 quads is refused" {
+    provide { std.test.TrapChild } {
+        let pos = core.world.coords.ChunkPos.new(0, 0, 0)
+        std.test.expect_trap_msg("page_quad_count_out_of_range", { =>
+            let empty: Vec<core.world.mesh.Quad> = Vec.new()
+            let _ = core.world.mesh.page_header(pos, .Faces, empty.view_of())
+        })
+        std.test.expect_trap_msg("page_quad_count_out_of_range", { =>
+            let too_many = Vec.filled(core.world.mesh.PAGE_QUADS + 1, core.world.mesh.Quad { words: [0; 4] })
+            let _ = core.world.mesh.page_header(pos, .Faces, too_many.view_of())
+        })
+    }
+}
+
+test "a page of ladders and other faces is refused" {
+    provide { std.test.TrapChild } {
+        std.test.expect_trap_msg("mixed_ladders_page", { =>
+            let mixed: [core.world.mesh.Quad; 2] = [
+                core.world.mesh.Quad { words: [0, 0, 0, 0] },
+                core.world.mesh.Quad { words: [0, 1u32 << 2, 0, 0] },
+            ]
+            let _ = core.world.mesh.PageKind.of(mixed)
+        })
+    }
+}

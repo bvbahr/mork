@@ -55,9 +55,11 @@ priv fn World.show(mut w: World, chunk: core.world.coords.ChunkPos, count: u64, 
     for made in 0..count {
         let page = w.pool.pop() ?? NO_PAGE
         let facings: u32 = 0
-        for run in 0..PAGE_RUNS.to_u32() { facings |= random_below(mut w.seed, 1 << FACES) << (run * FACES) }
+        for run in 0..core.world.mesh.PAGE_RUNS.to_u32() {
+            facings |= random_below(mut w.seed, 1 << core.world.mesh.FACES) << (run * core.world.mesh.FACES)
+        }
         let flag = if made == count - 1 { last } else { 0 }
-        let word = PAGE_QUADS.to_u32() - 1 | facings << COUNT_BITS | flag
+        let word = core.world.mesh.PAGE_QUADS.to_u32() - 1 | facings << core.world.mesh.COUNT_BITS | flag
         w.pages.headers[page.to_u64()] = .{ x: chunk.x, y: chunk.y, z: chunk.z, word }
         if after == NO_PAGE {
             w.pages.next_live[page.to_u64()] = w.pages.sectors[at].first
@@ -68,7 +70,7 @@ priv fn World.show(mut w: World, chunk: core.world.coords.ChunkPos, count: u64, 
         }
         after = page
         w.pages.sectors[at].pages += 1
-        if flag == TRIM_PAGE { w.pages.sectors[at].trim_pages += 1 }
+        if flag == core.world.mesh.TRIM_PAGE { w.pages.sectors[at].trim_pages += 1 }
         w.live.push(page)
         w.pages.changed.push(page)
         w.pages.live_count += 1
@@ -86,7 +88,11 @@ priv fn held_volume() -> World {
                 let count: u64 = if across <= 6 { 3 } else if across <= 12 { 2 } else { 1 }
                 let ladders = random_below(mut w.seed, 8) == 0
                 let trim = !ladders && random_below(mut w.seed, 8) == 0
-                w.show(.{ x, y, z }, count, if ladders { LADDER_PAGE } else if trim { TRIM_PAGE } else { 0 })
+                w.show(
+                    .{ x, y, z },
+                    count,
+                    if ladders { core.world.mesh.LADDER_PAGE } else if trim { core.world.mesh.TRIM_PAGE } else { 0 },
+                )
             }
         }
     }
@@ -118,7 +124,7 @@ priv fn oracle(w: World, cracked: [CrackedChunk], camera: client.camera.Camera) 
         let (low, high): ([f32; 3], [f32; 3]) = ([0.0; 3], [0.0; 3])
         let facing: u32 = 0
         for axis in 0u64..3 {
-            let reach = if header.word & TRIM_PAGE != 0 { TRIM_METRES } else { 0.0 }
+            let reach = if header.word & core.world.mesh.TRIM_PAGE != 0 { TRIM_METRES } else { 0.0 }
             let from = (places[axis].0 - places[axis].1).to_f32() * CHUNK_METRES - eye.offset[axis]
             low[axis] = from - reach
             high[axis] = from + CHUNK_METRES + reach
@@ -128,9 +134,9 @@ priv fn oracle(w: World, cracked: [CrackedChunk], camera: client.camera.Camera) 
         if !frustum.may_see(low, high) { continue }
         let grid: u32 = 0
         for of in cracked { if of.chunk == header.chunk() { grid = of.grid } }
-        for run in 0..PAGE_RUNS.to_u32() {
-            if header.word >> (COUNT_BITS + run * FACES) & FACINGS_MASK & facing != 0 {
-                let listed = page * PAGE_RUNS.to_u32() + run | grid << GRID_SHIFT
+        for run in 0..core.world.mesh.PAGE_RUNS.to_u32() {
+            if header.word >> (core.world.mesh.COUNT_BITS + run * core.world.mesh.FACES) & FACINGS_MASK & facing != 0 {
+                let listed = page * core.world.mesh.PAGE_RUNS.to_u32() + run | grid << GRID_SHIFT
                 lists[list_of(header.word, grid).index()].push(key(ring_of(eye.chunk, header.chunk()), listed))
             }
         }
@@ -148,7 +154,7 @@ priv fn same_runs(w: World, mut cull: Cull, cracked: [CrackedChunk], camera: cli
         let keys: Vec<u64> = []
         let last: u32 = 0
         for run in cull.listed(list) {
-            let page = (run & (1 << GRID_SHIFT) - 1) / PAGE_RUNS.to_u32()
+            let page = (run & (1 << GRID_SHIFT) - 1) / core.world.mesh.PAGE_RUNS.to_u32()
             let ring = ring_of(camera.eye.chunk, w.pages.headers[page.to_u64()].chunk())
             if ring < last { return false }
             last = ring
@@ -243,7 +249,9 @@ test "pages behind the camera add nothing to what the cull looks at" {
     assert examined < w.pages.live_count
     let live = w.pages.live_count
     for z in -16i32..0 {
-        for x in 0i32..25 { w.show(.{ x: 2 * x - 24, y: z % 5, z: z - 12 }, 3, if x % 3 == 0 { LADDER_PAGE } else { 0 }) }
+        for x in 0i32..25 {
+            w.show(.{ x: 2 * x - 24, y: z % 5, z: z - 12 }, 3, if x % 3 == 0 { core.world.mesh.LADDER_PAGE } else { 0 })
+        }
     }
     assert w.pages.live_count > live + 1000
     cull.take(w.pages)?
@@ -335,7 +343,7 @@ priv fn shows(frustum: client.camera.Frustum, a: [f32; 3], b: [f32; 3], c: [f32;
 test "a slope on its chunk's floor is listed for every view that shows it" {
     let w = World.new()
     w.show(.{ x: SECTOR_CHUNKS - 1, y: 0, z: SECTOR_CHUNKS - 1 }, 1, 0)
-    w.pages.headers[w.live[0].to_u64()].word = SLOPE_FACINGS << COUNT_BITS
+    w.pages.headers[w.live[0].to_u64()].word = SLOPE_FACINGS << core.world.mesh.COUNT_BITS
     let cull = Cull.new(ROOM, HELD_CHUNKS)
     cull.take(w.pages)?
     let (shown, at_an_edge, under_the_floor, unlisted) = (0u32, 0u32, 0u32, 0u32)
