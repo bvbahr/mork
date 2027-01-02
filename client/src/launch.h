@@ -50,6 +50,9 @@ typedef struct Options {
        as its camera holds the viewpoint; nullptr for none. A client asked for them flies every
        viewpoint before it quits, so it must not be run for play (options_for_play). */
     const char *viewpoint_shots_dir;
+    /* --capture: the folder the windowed client writes what it gives the GPU to (capture.h), a
+       scripted run that flies the capture's flight in place of the content's path; nullptr for none. */
+    const char *capture_dir;
     /* The UI's buttons the windowed client presses by itself, by the verbs they ask for, and the
        keys, as `key:<name>`, comma separated and in order, each once such a button is up or the UI
        would take the key: the scenarios play the player's part with it. The visit stays in the
@@ -70,8 +73,8 @@ typedef struct Options {
     uint32_t break_every;
     uint32_t place_every;
     /* Ticks a visit listens to; 0 leaves it to the content. Whether --ticks was given is
-       `ticks_given`, whatever its value: the windowed client given neither it nor --shot is asked
-       for play (options_for_play), and one given --ticks 0 is not. Content that measures a viewpoint
+       `ticks_given`, whatever its value: the windowed client given neither it nor --shot or
+       --capture is asked for play (options_for_play), and one given --ticks 0 is not. Content that measures a viewpoint
        refuses --ticks, as its window ends the visit. */
     uint64_t ticks;
     bool ticks_given;

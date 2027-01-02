@@ -23,6 +23,7 @@
 #include "beam_exposure.h"
 #include "block_mark_render.h"
 #include "camera.h"
+#include "capture.h"
 #include "core_digest.h"
 #include "crash_log.h"
 #include "dig.h"
@@ -332,6 +333,8 @@ static void init(void)
         return;
     }
     gpu_timer_init();
+    /* Before the world's programs are made, which it takes. */
+    capture_init(app.options.capture_dir);
     /* The UI first, which needs no core, so that it can tell the player why the core did not start. */
     if (!ui_window_open(&app.ui, &app.options, &app.settings)) {
         app.ui_failed = true;
@@ -582,7 +585,8 @@ static bool place_camera(const MorkView *view, int32_t *ended)
                                 walk_pitch_radians(&app.walk));
     }
     uint64_t now = now_ms();
-    if (!sees_from_eyes() && app.visit.playable && !app.path.started) {
+    /* A capture flies its own way from the path's first viewpoint (capture_camera). */
+    if (!sees_from_eyes() && app.visit.playable && !app.path.started && !capture_on()) {
         camera_path_start(&app.path, now);
     }
     return camera_path_step(&app.path, now, &app.camera, ended);
@@ -884,12 +888,17 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
     app.terrain.light.fog = app.actors.renderer.lighting.fog = app.plants.lighting.fog = app.fog;
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
-    actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
+    /* A capture carries the terrain alone (capture.h). */
+    if (!capture_on()) {
+        actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
+    }
     static const BeamUniforms NO_BEAMS;
     const BeamUniforms *on_plants = app.options.check_darken == CHECK_DARKEN_PLANTS_BEAM ? &NO_BEAMS : beamed;
     gpu_span_begin(GPU_SPAN_LAND);
-    plants_marked_count(&app.marked, plants_render_draw(&app.plants, &app.camera, aspect, (float)app.target.height, &sky,
-                                                        &app.carried, &carried, &app.beams, on_plants));
+    if (!capture_on()) {
+        plants_marked_count(&app.marked, plants_render_draw(&app.plants, &app.camera, aspect, (float)app.target.height,
+                                                            &sky, &app.carried, &carried, &app.beams, on_plants));
+    }
     gpu_span_begin(GPU_SPAN_TERRAIN);
     terrain_cracked_count(&app.cracked,
                           terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams,
@@ -897,7 +906,7 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
     gpu_span_end(GPU_SPAN_TERRAIN);
     gpu_span_end(GPU_SPAN_LAND);
     BlockMark mark;
-    if (aiming(view) && block_mark_of(&app.ui.look.crosshair, &app.dig.aim, &app.camera, aspect, &mark)) {
+    if (!capture_on() && aiming(view) && block_mark_of(&app.ui.look.crosshair, &app.dig.aim, &app.camera, aspect, &mark)) {
         block_mark_draw(&app.block_mark, &mark);
     }
     sg_end_pass();
@@ -1374,6 +1383,15 @@ static void take_shots(int32_t viewpoint_ended)
         }
         sapp_request_quit();
     }
+    const char *captured = capture_shot();
+    if (captured != nullptr && !shot_save_image(captured, app.target.colour, app.target.width, app.target.height)) {
+        app.shot_failed = true;
+        fprintf(stderr, "the capture's shot failed\n");
+        sapp_request_quit();
+    }
+    if (capture_frame_end()) {
+        sapp_request_quit();
+    }
 }
 
 /* A frame of the client whose core did not start: the UI's screen that says why, over the
@@ -1761,7 +1779,7 @@ static void frame(void)
     app.visit.for_play = for_play();
     app.visit.from_eyes = sees_from_eyes();
     app.visit.stays = for_play() || measure_holds(&app.measure) || stays_for_path() || stays_for_eyes()
-                   || ui_window_steps_left(&app.ui) || app.rejoin.left > 0 || app.rejoin.due;
+                   || capture_running() || ui_window_steps_left(&app.ui) || app.rejoin.left > 0 || app.rejoin.due;
     visit_step(&app.visit);
     cpu_scope_end(core, MorkTiming_Visit, visit);
     squares_step(core, view);
@@ -1807,6 +1825,10 @@ static void frame(void)
         sapp_request_quit();
     }
     check_wait(viewpoint_ended);
+    if (!capture_camera(view, &app.camera)) {
+        app.shot_failed = true;
+        sapp_request_quit();
+    }
     visit_look_from(&app.visit, app.camera.eye.chunk);
     if (!update_actors(view)) {
         app.actors_failed = true;
@@ -1829,8 +1851,9 @@ static void frame(void)
     }
     CpuScope draw = cpu_scope_begin();
     float aspect = world_aspect();
-    BeamUniforms beams = beams_seen(&app.beams, &app.camera, aspect);
+    BeamUniforms beams = capture_on() ? (BeamUniforms){} : beams_seen(&app.beams, &app.camera, aspect);
     app.drawn_beams = (BeamCounts){ (uint32_t)__builtin_popcountll(app.beams.live), (uint32_t)beams.count[0] };
+    capture_screen(app.target.width, app.target.height, sapp_width(), sapp_height(), letterbox);
     draw_world(view, &beams);
     draw_text(view, start);
     if (aiming(view)) {
@@ -1931,7 +1954,8 @@ static void cleanup(void)
     sg_shutdown();
     /* The exit status (above) tells scripts whether the visit held, even though sokol owns main. A
        client whose content did not load did not start either. */
-    if (not_started || app.content_failed || (app.options.shot_path != nullptr && failed) || app.shot_failed) {
+    if (not_started || app.content_failed || (app.options.shot_path != nullptr && failed) || app.shot_failed
+        || capture_failed()) {
         exit(1);
     }
 }
