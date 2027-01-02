@@ -17,7 +17,8 @@ pub fn sign(by: i32) -> i32 {
 }
 
 /// The heading that a face which stopped a move `by` along x (0) or z (1) closes, of no particular length: its own
-/// where it stands across, and else the move's.
+/// where it stands across, and else the move's. With plants a wall is as long as two radii together, which `into` and
+/// `Line.along` need more than 64 bits for.
 fn across(face: Face, axis: u64, by: i32) -> [i32; 2] {
     if face is .Facet(grows) && (grows[0] != 0 || grows[2] != 0) { return [grows[0], grows[2]] }
     let heading: [i32; 2] = [0; 2]

@@ -35,6 +35,28 @@ test "a push goes on along what it met and nowhere in a corner" {
     assert walls([[5, 1]]).line([1000, 200]) == .None
 }
 
+test "of two lines as long the one of the wall met first is gone by" {
+    // Their ways are cut to the same whole units, and a share of them isn't: 760 or 761 along z.
+    for (met, share) in [
+        ([[-554i32, -253], [-552, -252]], [-347i32, 760]),
+        ([[-552, -252], [-554, -253]], [-347, 761]),
+    ] {
+        let line = walls(met).line([-447, 849]).get()?
+        assert line.way == [-397, 870]
+        assert line.share(line.way, 7, 8) == share
+    }
+}
+
+test "walls are held once and no more than a tick can meet" {
+    let held = Walls.NONE
+    assert held.held.len() == MOST_WALLS
+    for n in 0..MOST_WALLS {
+        assert held.add([1, n.to_i32()]) && !held.add([1, 0])
+        assert held.count == n + 1
+    }
+    assert !held.add([-1, 0]) && held.count == MOST_WALLS
+}
+
 test "a line goes no further than it may" {
     let line = walls([[1, 1]]).line([1000, 200]).get()?
     assert line.within([0, 0], 400).way == [400, -400]

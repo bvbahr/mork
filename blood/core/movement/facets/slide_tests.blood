@@ -26,8 +26,9 @@ test "a fall goes along the line of two faces that both push back" {
 }
 
 test "a fourth face takes the oldest's place and one held is not held twice" {
+    assert Faces.NONE.held.len() == MOST_FACES
     let held = faces([[1, 0, 0], [0, 0, 1], [1, 0, 0], [-1, 0, 0]])
-    assert held.count == 3 && held.at(0) == [1, 0, 0]
+    assert held.count == MOST_FACES && held.at(0) == [1, 0, 0]
     held.add([0, 1, 0])
     assert held.count == 3 && held.at(0) == [0, 1, 0] && held.at(1) == [0, 0, 1]
 }
