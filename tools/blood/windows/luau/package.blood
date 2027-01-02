@@ -1,0 +1,17 @@
+Package {
+    name: "probe_luau"
+    entry: "probe_luau.main"
+    toolchain: "0.0.28"
+    caps: [.Stdio]
+    ffi: Ffi {
+        symbols: ["probe_*"]
+        common: Link {
+            c_sources: ["run.c", "vendor/luau_env.c"]
+            include_dirs: ["vendor/include"]
+            c_flags: ["-std=c23", "-O2"]
+            lib_dirs: ["vendor/lib"]
+            libs: ["luau"]
+        }
+        linux: Link { libs: ["stdc++", "m"] }
+    }
+}

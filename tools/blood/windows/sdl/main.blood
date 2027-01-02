@@ -1,0 +1,14 @@
+/// C compiled in: SDL3 opens a hidden window and asks for an OpenGL context.
+namespace probe_sdl
+
+extern service WindowSys {
+    fn window(mut out: [u8], mut opened: bool) -> u64 = "probe_window"
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let out: Vec<u8> = Vec.filled(2048, 0)
+    let opened = false
+    let len = provide { WindowSys } { WindowSys.window(mut out, mut opened) }
+    std.sys.Stdio.write_out(out.slice(0, len))?
+    if opened { 0 } else { 1 }
+}

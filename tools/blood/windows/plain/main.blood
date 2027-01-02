@@ -1,0 +1,85 @@
+/// No C: a thread of its own at 30 Hz, a file, and a UDP datagram to itself.
+namespace probe_plain
+
+const PERIOD_NS: u64 = 33_333_333
+const TICKS: u64 = 300
+const WORDS: str = "a datagram and a file"
+
+struct Ran {
+    thread: u64
+    elapsed_ns: u64
+    late_ns: Vec<u64>
+}
+
+/// Deadlines are counted from the start, so that one late wake does not move the ones after it.
+fn tick(ticks: u64) -> Ran needs { std.sys.Clock } {
+    let late: Vec<u64> = Vec.with_capacity(ticks)
+    let start = std.sys.Clock.now()
+    for i in 1..=ticks {
+        let due = start + i * PERIOD_NS
+        let before = std.sys.Clock.now()
+        if before < due {
+            std.sys.Clock.sleep(std.time.Duration { ns: (due - before).to_i64() })
+        }
+        late.push(std.sys.Clock.now().saturating_sub(due))
+    }
+    Ran { thread: std.perf.thread_id(), elapsed_ns: std.sys.Clock.now() - start, late_ns: late }
+}
+
+fn file() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "probe.txt"
+    std.sys.Fs.write(path, std.bytes.of_str(WORDS))?
+    let read = std.sys.Fs.read(path)?
+    std.sys.Fs.remove(path)?
+    same(read)
+}
+
+fn datagram() -> bool needs { std.sys.Net } fails { std.sys.IoError } {
+    let socket = std.sys.bind_udp(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0))?
+    defer std.sys.Net.close_quiet(move socket)
+    let port = std.sys.Net.local_port(socket)?
+    let sent = std.bytes.of_str(WORDS)
+    let _ = std.sys.Net.send_to(socket, std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port), sent)?
+    let got = std.bytes.Bytes.with_capacity(1500)
+    let info = std.sys.Net.recv_from(socket, mut got, 1500)?
+    info.len == sent.len() && same(got.view_of())
+}
+
+fn same(bytes: [u8]) -> bool {
+    let want = std.bytes.of_str(WORDS)
+    if bytes.len() != want.len() { return false }
+    for i in 0..want.len() {
+        if bytes[i] != want[i] { return false }
+    }
+    true
+}
+
+fn ms(ns: u64) -> str {
+    let us = ns / 1_000
+    let thousandths = us % 1_000
+    let zeroes = if thousandths < 10 { "00" } else if thousandths < 100 { "0" } else { "" }
+    "${us / 1_000}.$zeroes$thousandths ms"
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let thread = match std.sys.Thread.spawn(TICKS, { move ticks => tick(ticks) }) {
+            .Ok(spawned) => spawned,
+            .Err(refused) => fail refused.error,
+        }
+        // While the thread ticks, so that the other two run beside it.
+        let file_ran = try file()
+        let datagram_ran = try datagram()
+        let ran = std.sys.Thread.join(move thread)
+        let file_ok = file_ran?
+        let datagram_ok = datagram_ran?
+        let late = ran.late_ns.clone()
+        late.sort()
+        let n = late.len()
+        let own = ran.thread != std.perf.thread_id()
+        std.sys.Stdio.write_out(std.bytes.of_str("thread of its own: $own\n$n ticks in ${ms(ran.elapsed_ns)}\n"))?
+        std.sys.Stdio.write_out(std.bytes.of_str("late: middle ${ms(late[n / 2])}, 99th ${ms(late[n * 99 / 100])}, worst ${ms(late[n - 1])}\n"))?
+        std.sys.Stdio.write_out(std.bytes.of_str("file written and read: $file_ok\ndatagram to itself: $datagram_ok\n"))?
+        if own && file_ok && datagram_ok { 0 } else { 1 }
+    }
+}
