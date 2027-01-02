@@ -51,6 +51,7 @@ priv fn Borders.hold(mut b: Borders, m: Map, mut builder: Builder, seed: u64, sq
     let (here, there) = (List.new(), List.new())
     let source = core.world.map.noise.Cells.new()
     builder.build(m, seed, square, mut here)
+    for road in here.roads { assert road.past != here.touched_by(road.ends) }
     for side in [[-1i64, 0i64], [1, 0], [0, -1], [0, 1]] {
         builder.build(m, seed, beside(square, side), mut there)
         let axis: u64 = if side[0] != 0 { 0 } else { 1 }

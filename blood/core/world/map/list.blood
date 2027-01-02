@@ -21,6 +21,10 @@ pub struct List {
     pub places: Vec<ListPlace>,
     /// The least kind first, and among equals by their places' squares: an order that is the world's, so that two squares
     /// break a tie between equal banks alike.
+    ///
+    /// Those that are `past` are no roads of this square. Whoever asks whether a main road runs by, or for the nearest
+    /// road from farther off than `ROAD_REACH`, as the houses do, must skip them: houses would stand otherwise for a
+    /// road that the square does not have.
     pub roads: Vec<LinkRoad>,
 }
 
@@ -155,7 +159,10 @@ pub fn Builder.build(mut b: Builder, map: Map, seed: u64, square: [i64; 2], mut 
                 b.survey.square = square
                 started = true
             }
-            if b.survey.lay(rules, mut b.routing, mut b.tunnels, link.ends) is .Some(road) { list.roads.push(road) }
+            if b.survey.lay(rules, mut b.routing, mut b.tunnels, link.ends) is .Some(road) {
+                list.roads.push(road)
+                list.roads[list.roads.len() - 1].past = true
+            }
         }
     }
     list.roads.sort_unstable_by(|a, b| a.rank().cmp(b.rank()))

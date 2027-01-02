@@ -20,6 +20,8 @@ pub struct LinkRoad {
     /// Its kind, by its index in `Map.roads`.
     pub kind: u64 = 0,
     pub main: bool = false,
+    /// Whether it is in the list only for the nodes past the border (`List.roads`).
+    pub past: bool = false,
     /// How far off the straight line it stands at each station, in `OFFSET_UNIT`s.
     pub side: [i64; 60] = [0; 60],
     /// Its height at each station, in 256ths.
