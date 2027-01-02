@@ -545,7 +545,8 @@ priv fn find_tops<S: core.world.map.noise.Source>(
 }
 
 /// The tops of the 256 voxel columns of the chunk column `at`, of the square `of`, without what was built, by `table`'s
-/// opaque blocks. Whoever asks has to have asked its `in_world`, as `generate` says.
+/// opaque blocks. Whoever asks has to have asked `in_world` of `at`, as `generate` says, and to pass `at`'s own square in
+/// `of`, or roads and places are missed without a word.
 pub fn column_tops<S: core.world.map.noise.Source>(
     of: SquareView,
     mut source: S,
@@ -561,8 +562,8 @@ pub fn column_tops<S: core.world.map.noise.Source>(
 }
 
 /// The topmost voxel in the column at `x`, `z` of the square `of` whose block `is_top` holds for, or `NO_TOP`: light asks
-/// for opaque blocks, while houses, spawn and herds ask for solid ones. They have to have asked `in_world` of its chunk
-/// column too.
+/// for opaque blocks, while houses, spawn and herds ask for solid ones. Whoever asks has to have asked `in_world` of its
+/// chunk column and to pass its own square in `of`, or places wrap or roads and places are missed without a word.
 pub fn map_column_top<S: core.world.map.noise.Source>(
     of: SquareView,
     mut source: S,

@@ -119,9 +119,10 @@ pub fn PackedShape.of(shape: core.world.block.Shape) -> PackedShape {
 /// The shape as it lies in the stored word `word`.
 @inline
 pub fn PackedShape.in_word(p: PackedShape, word: u16) -> PackedShape {
-    PackedShape { code: p.code | core.world.voxel.Voxel.code_of(word) << SHAPE_BITS }
+    PackedShape { code: p.shape() | core.world.voxel.Voxel.code_of(word) << SHAPE_BITS }
 }
 
+@inline
 priv fn PackedShape.shape(p: PackedShape) -> u8 { p.code & (1 << SHAPE_BITS) - 1 }
 
 /// The facing of the ladder it is, if it is one.

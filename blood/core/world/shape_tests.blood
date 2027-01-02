@@ -60,6 +60,9 @@ test "a packed shape is the one its word says" {
             let packed = PackedShape.of(table.shape(voxel.block())).in_word(word)
             std.test.assert_eq("solid of $voxel", packed.solid(), SolidShape.of(voxel, table))
             std.test.assert_eq("ladder of $voxel", packed.ladder(), table.ladder(voxel.block()))
+            // Packing a second word replaces the earlier mode instead of mixing bits.
+            let repacked = packed.in_word(17u16 << 11 | block).in_word(word)
+            std.test.assert_eq("repacked $voxel", repacked, packed)
             if packed.solid() is .Some(_) { solids += 1 }
         }
     }

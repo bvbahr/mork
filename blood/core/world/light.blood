@@ -31,19 +31,23 @@ pub const NEIGHBOURS: u64 = 27
 /// The chunk columns of a neighbourhood, x fastest.
 pub const NEIGHBOUR_COLUMNS: u64 = 9
 
+/// The index of the neighbour at offsets `dx`, `dy`, `dz` in `-1..=1`; outside that it names another or wraps.
 pub fn neighbour(dx: i32, dy: i32, dz: i32) -> u64 { ((dx + 1) + 3 * ((dz + 1) + 3 * (dy + 1))).to_u64() }
 
-/// The offset from the centre of neighbour `n`.
+/// The offset from the centre of neighbour `n`, below `NEIGHBOURS`; past that its y offset lies past the neighbourhood
+/// without a word.
 pub fn neighbour_offset(n: u64) -> [i32; 3] {
     [(n % 3).to_i32() - 1, (n / 9).to_i32() - 1, (n / 3 % 3).to_i32() - 1]
 }
 
+/// The index of the neighbour column at offsets `dx`, `dz` in `-1..=1`; outside that it names another or wraps.
 pub fn neighbour_column(dx: i32, dz: i32) -> u64 { ((dx + 1) + 3 * (dz + 1)).to_u64() }
 
-/// The offset from the centre of neighbour column `c`.
+/// The offset from the centre of neighbour column `c`, below `NEIGHBOUR_COLUMNS`; past that its z offset lies past the
+/// neighbourhood without a word.
 pub fn neighbour_column_offset(c: u64) -> [i32; 2] { [(c % 3).to_i32() - 1, (c / 3).to_i32() - 1] }
 
-/// A voxel's index in the volume, from its coordinates in it.
+/// A voxel's index in the volume, from coordinates below `SIDE`; past that it names another voxel or traps on overflow.
 pub fn volume_index(x: u64, y: u64, z: u64) -> u64 { x + SIDE * (z + SIDE * y) }
 
 /// The two channels of a light, by how far up in it they lie.
@@ -75,9 +79,9 @@ struct Flood {
     sources: Vec<u64>,
 }
 
-/// A box of `side` voxels a side, at most the 256 that a wave can name.
+/// A box of `side` voxels a side, from 1 to the 256 that a wave can name; any other `side` traps.
 fn Flood.new(side: u64) -> Flood {
-    assert side <= 256
+    assert side >= 1 && side <= 256
     let volume = side * side * side
     Flood {
         side,
@@ -257,6 +261,8 @@ priv fn shut_to(height: i32, tops: [i32], mut opaque: [bool]) {
 
 /// Lays neighbour `n`'s voxels in. A mesh job does this up to `NEIGHBOURS` times, and over ground without buildings it was
 /// most of the job. So a layer or a row of x that is one word throughout, as in air and in the depth, is laid at a stroke.
+/// Takes `n` below `NEIGHBOURS` and `blocks` whose block ids lie below `MORK_BLOCK_KINDS` (`Voxel.legal`), trapping on
+/// bounds otherwise.
 pub fn LightVolume.lay(
     mut l: LightVolume,
     n: u64,
@@ -351,16 +357,21 @@ priv fn are_all(voxels: [core.world.voxel.Voxel], word: u16) -> bool {
 fn LightVolume.min_y(l: LightVolume) -> i32 { (l.centre.y - 1) << core.world.coords.SHIFT }
 
 /// Lights the volume as laid. Exact within `MAX_LIGHT` voxels of its faces' insides, which holds the centre chunk and its
-/// shell: a path of light to them never leaves the volume.
+/// shell: a path of light to them never leaves the volume. Takes a `table` that passed `MorkBlockTable.validate`, or an
+/// emission past `MAX_LIGHT` is missed or traps.
 pub fn LightVolume.light_up(mut l: LightVolume, table: core.world.block.MorkBlockTable) {
     let y0 = l.min_y()
     l.flood.flood(l.tops, y0, l.ids, table)
 }
 
+/// The block id at `v`, below `SIDE * SIDE * SIDE` or it traps.
 pub fn LightVolume.id(l: LightVolume, v: u64) -> u16 { l.ids[v] }
 
+/// The packed shape at `v`, below `SIDE * SIDE * SIDE` or it traps.
 pub fn LightVolume.shape(l: LightVolume, v: u64) -> core.world.shape.PackedShape { l.shapes[v] }
 
+/// Whether the voxel at `v` stops light, for `v` below `SIDE * SIDE * SIDE` or it traps.
 pub fn LightVolume.opaque(l: LightVolume, v: u64) -> bool { l.flood.opaque[v] }
 
+/// The sky and block light at `v`, below `SIDE * SIDE * SIDE` or it traps.
 pub fn LightVolume.light(l: LightVolume, v: u64) -> u8 { l.flood.light[v] }
