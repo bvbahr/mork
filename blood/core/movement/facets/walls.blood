@@ -17,8 +17,7 @@ pub fn sign(by: i32) -> i32 {
 }
 
 /// The heading that a face which stopped a move `by` along x (0) or z (1) closes, of no particular length: its own
-/// where it stands across, and else the move's. With plants a wall is as long as two radii together, whose square times
-/// a push `Line.along` needs more than 64 bits for.
+/// where it stands across, and else the move's.
 fn across(face: Face, axis: u64, by: i32) -> [i32; 2] {
     if face is .Facet(grows) && (grows[0] != 0 || grows[2] != 0) { return [grows[0], grows[2]] }
     let heading: [i32; 2] = [0; 2]
@@ -43,19 +42,28 @@ pub struct Line {
 
 /// The level line of `wall` that `push` goes on by, however the others stand; none where it pushes head-on.
 ///
-/// A wall is no more than 65,535 along either axis, as a facet's depth grows by no more. So for a push under 2^30
-/// units, which is a kilometre in a tick and past what a step reads, nothing here comes to 2^63.
+/// A wall is the growth of a facet's depth, under 2^16 along either axis, or the way from a body's middle to a plant's,
+/// which is as long as their two radii: 3.5 m at the most, and so under 2^22. Times a push under 2^30 units, which is a
+/// kilometre in a tick and past what a step reads, that stays under 2^53. Only its product with the wall again is past
+/// 64 bits, from a push of 0.65 m on.
 pub fn Line.along(push: [i32; 2], wall: [i32; 2]) -> Option<Line> {
     let (x, z) = (wall[0].to_i64(), wall[1].to_i64())
-    let along = into(push, [-wall[1], wall[0]])
-    let square = x * x + z * z
-    let whole = [-z * along, x * along]
-    // Told before the way is cut to whole units, as the cut can take all of what leads away. Along a wall that lies on
-    // an axis nothing does, and either goes first.
-    let first: u64 = if whole[0] == 0 || x == 0 || (whole[0] > 0) == (x > 0) { 1 } else { 0 }
-    let line = Line { way: [narrow(whole[0] / square), narrow(whole[1] / square)], first, wall }
-    let way = line.share(line.way, 1, 1)
-    if way == [0, 0] { .None } else { .Some(Line { way, ..line }) }
+    let (along, square) = (into(push, [-wall[1], wall[0]]), (x * x + z * z).to_u64())
+    let way = [part_of(-z, along, square), part_of(x, along, square)]
+    // Told by the signs and not of the way, as its cut to whole units can take all of what leads away. Along a wall that
+    // lies on an axis nothing does, and either goes first.
+    let first: u64 = if along == 0 || x == 0 || z == 0 || (z < 0) == (along > 0) == (x > 0) { 1 } else { 0 }
+    let line = Line { way, first, wall }
+    let share = line.share(way, 1, 1)
+    if share == [0, 0] { .None } else { .Some(Line { way: share, ..line }) }
+}
+
+/// `side * along / square`, cut to whole units.
+@inline(always)
+priv fn part_of(side: i64, along: i64, square: u64) -> i32 {
+    let whole = std.u64.mul_wide(unsigned(side), unsigned(along))
+    let far = narrow(wide.divided(whole, std.u64.Wide { hi: 0, lo: square }).floor.to_i64())
+    if (side < 0) == (along < 0) { far } else { -far }
 }
 
 /// The share `of / by` of a way along this line. What leads into the wall is rounded down, and what leads away is as

@@ -35,6 +35,22 @@ test "a push goes on along what it met and nowhere in a corner" {
     assert walls([[5, 1]]).line([1000, 200]) == .None
 }
 
+test "the fastest and widest body goes on along the widest plant" {
+    // 64 m/s at 8 Hz, and the two radii together 3.5 m: what comes of them no longer fits in 64 bits.
+    let (fast, wall) = (8 * METRE, [2_202_009i32, 2_936_012])
+    assert into(wall, wall) <= (7 * METRE / 2).to_i64() * (7 * METRE / 2).to_i64()
+    for (push, way) in [
+        ([fast, 0], [5_368_709i32, -4_026_532]),
+        ([fast, fast], [1_342_177, -1_006_633]),
+        ([0, fast], [-4_026_531, 3_019_898]),
+    ] {
+        let line = Line.along(push, wall).get()?
+        assert line.way == way && line.first == (if way[0] > 0 { 1 } else { 0 })
+        let back = Line.along([-push[0], -push[1]], [-wall[0], -wall[1]]).get()?
+        assert back.way == [-way[0], -way[1]] && back.first == line.first
+    }
+}
+
 test "of two lines as long the one of the wall met first is gone by" {
     // Their ways are cut to the same whole units, and a share of them isn't: 760 or 761 along z.
     for (met, share) in [

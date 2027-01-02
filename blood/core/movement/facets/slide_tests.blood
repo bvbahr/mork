@@ -25,6 +25,18 @@ test "a fall goes along the line of two faces that both push back" {
     assert faces([[0, 1, 0]]).way() is .None
 }
 
+test "the longest fall goes along the line that the steepest facet and the widest plant share" {
+    // Down a slope of 54 degrees and 45 to either axis, along a plant that stands 3.5 m off to one side.
+    let along = faces([[65_535, 65_535, 65_535], [-7 * METRE / 2, 0, 0]]).way().get()?
+    let far: i64 = 65_535 * 7 * METRE.to_i64() / 2
+    assert along.toward == [0, -far, far]
+    assert along.slid(8 * METRE) == (4 * METRE, [0, 4 * METRE])
+    assert along.gentle(limit_of(65_536)) && !along.gentle(limit_of(65_535))
+    assert along.least(8 * METRE, METRE) == (2, 1)
+    // Between two plants it goes nowhere, as the line that those share is plumb.
+    assert faces([[65_535, 65_535, 65_535], [-7 * METRE / 2, 0, 0], [0, 0, -7 * METRE / 2]]).way() is .None
+}
+
 test "a fourth face takes the oldest's place and one held is not held twice" {
     assert Faces.NONE.held.len() == MOST_FACES
     let held = faces([[1, 0, 0], [0, 0, 1], [1, 0, 0], [-1, 0, 0]])
