@@ -82,8 +82,10 @@ pub fn run(options: Options) -> bool
     }
     if !options.unlit.is_empty() {
         let at = program_named(options.unlit)?
+        // A uniform never set holds 0, and so no light is listed.
         programs[at].fragment = changed(
-            programs[at].fragment, "uniform ivec4 carried_count;", "const ivec4 carried_count = ivec4(0);",
+            programs[at].fragment, "uniform ivec4 carried_count;",
+            "uniform ivec4 never_set;\n#define carried_count never_set",
         )?
     }
     let setup = capture.setup
@@ -191,12 +193,9 @@ pub fn run(options: Options) -> bool
     say("$drawn; most carried lights in a frame $most_lights")?
     say("taken from the heap by the frames after the first: $taken_from_heap times")?
     say("the camera's own view against the client's: at most $view_apart steps of an f32 apart")?
-    if taken_from_heap != 0 {
-        red = true
-        say("RED: a steady frame takes from the heap")?
-    }
+    if taken_from_heap != 0 { say("RED: a steady frame takes from the heap")? }
     say(if red { "RED: the picture is not the client's" } else { "the picture is the client's" })?
-    !red
+    !red && taken_from_heap == 0
 }
 
 priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
