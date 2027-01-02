@@ -1,26 +1,38 @@
 #!/usr/bin/env bash
-#MISE description="Blood: whether the step's pieces still take at most 1.25 times the Rust's, here or on a quieter host: mise run blood:limits [<ssh destination>:<folder> [command...]]"
+#MISE description="Blood: whether the step's pieces still take at most 1.25 times the Rust's, and no more than when last kept, here or on a quieter host: mise run blood:limits [<ssh destination>:<folder> [command...]]"
 set -euo pipefail
 shopt -s inherit_errexit
 . tools/blood/env.sh
 # What is called so often that an inlining lost between two builds costs a good part of it, and the steps they serve:
-# each with the cases it is timed over.
-pieces=(gather:400 sweep:400 zombie:128 player:128)
+# each with the cases it is timed over and its passes over them.
+pieces=(gather:400:20 sweep:400:20 slide:2048:100 fall:128:40 walk:128:40 zombie:128:20 player:128:20)
 bench=$blood_out/bench/limits
 mkdir -p "$bench"
 target=$(mise x -- cargo metadata --no-deps --format-version 1 | jq -r .target_directory)
 BLOOD_CPU=generic nice -n 19 blood build bench.main --release -o "$bench/bench"
+# program <name> <command>: what `turns` runs, which adds the passes.
+program() {
+    printf '#!/usr/bin/env bash\nexec %s "$1"\n' "$2" >"$bench/$1"
+    chmod +x "$bench/$1"
+}
+names=()
 for of in "${pieces[@]}"; do
-    piece=${of%:*} cases=${of#*:}
+    IFS=: read -r piece cases passes <<<"$of"
     rust cargo build --quiet --release -p mork-core --example "oracle_$piece"
     cp "$target/release/examples/oracle_$piece" "$bench/"
     "$bench/oracle_$piece" write "$bench/$piece" "$cases" 2>/dev/null
-    printf '#!/usr/bin/env bash\nexec ./oracle_%s time %s "$1"\n' "$piece" "$cases" >"$bench/$piece.rust"
-    printf '#!/usr/bin/env bash\nexec ./bench %s %s "$1"\n' "$piece" "$piece" >"$bench/$piece.blood"
-    chmod +x "$bench/$piece.rust" "$bench/$piece.blood"
+    program "$piece.rust" "./oracle_$piece time $cases"
+    program "$piece.blood" "./bench $piece $piece"
+    names+=("$piece:$passes")
 done
-cp tools/blood/turns tools/blood/limits "$bench/"
-names=("${pieces[@]%:*}")
+# The dearest steps of the Rust's own tests.
+rust cargo build --quiet --release -p mork-core --example given_steps
+cp "$target/release/examples/given_steps" "$bench/"
+cp blood/core/fixtures/hard.chunks "$bench/worst"
+program worst.rust "./given_steps time worst"
+program worst.blood "./bench given worst"
+names+=(worst:20)
+cp tools/blood/{turns,limits,ratios} "$bench/"
 if [ "$#" = 0 ]; then exec "$bench/limits" "${names[@]}"; fi
 host=${1%%:*} folder=${1#*:}
 shift

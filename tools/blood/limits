@@ -1,20 +1,33 @@
 #!/usr/bin/env bash
-# limits <piece>...: times `<piece>.rust` and `<piece>.blood`, which stand beside it, as `turns` does, and fails where the
-# middle of Blood's samples isn't under 1.25 times the Rust's. On a loaded host it says nothing either way.
+# limits <piece>:<passes>...: times `<piece>.rust` and `<piece>.blood`, which stand beside it, as `turns` does, and fails
+# where the middle of Blood's samples isn't under 1.25 times the Rust's, or is more than 0.05 over the ratio that is kept
+# for the piece in `ratios`: two runs of one build differ by about 0.01, and the slide without its inlining by over 0.1. On
+# a loaded host it says nothing either way.
 set -euo pipefail
 shopt -s inherit_errexit
 cd "$(dirname "$0")"
-limit=1.25
 failed=0
-for piece in "$@"; do
+ratios=
+for of in "$@"; do
+    piece=${of%:*} passes=${of#*:}
     echo "== $piece"
-    told=$(./turns 20 9 "$piece.rust" "$piece.blood")
+    told=$(./turns "$passes" 9 "$piece.rust" "$piece.blood")
     echo "$told"
     times=$(awk -v name="$piece.blood" '$1 == name { print $NF }' <<<"$told")
-    if ! awk -v times="$times" -v limit="$limit" 'BEGIN { exit !(times > 0 && times < limit) }'; then
-        echo "limits: $piece takes $times times the Rust's, and the limit is $limit"
+    kept=$(awk -v name="$piece" '$1 == name { print $2 }' ratios)
+    ratios+="$piece $times"$'\n'
+    # In hundredths, as both are written: the difference of two such fractions isn't one.
+    wrong=$(awk -v times="$times" -v kept="$kept" 'BEGIN {
+        now = int(100 * times + 0.5)
+        if (kept == "") print "and no ratio is kept for it"
+        else if (now <= 0 || now >= 125) print "and the limit is 1.25"
+        else if (now > int(100 * kept + 0.5) + 5) print "and when last kept it took " kept
+    }')
+    if [ -n "$wrong" ]; then
+        echo "limits: $piece takes $times times the Rust's, $wrong"
         failed=1
     fi
 done
-[ "$failed" = 1 ] || echo "limits: each takes under $limit times the Rust's"
+printf 'limits: as tools/blood/ratios keeps them:\n%s' "$ratios"
+[ "$failed" = 1 ] || echo "limits: each takes under 1.25 times the Rust's, and no more than 0.05 over what is kept"
 exit "$failed"
