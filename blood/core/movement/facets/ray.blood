@@ -1,0 +1,459 @@
+/// Exact ray intersection against faceted ground: it shares the corner depths, the marks and the strict `depth > 0` tie
+/// of `ChunkGround` and the step, so what a ray hits is what the mesh draws and what a body stands on.
+///
+/// All arithmetic is `+`, `-`, `*`, `/` and the square root on `f64` with no trigonometry, anchored at the ray's starting
+/// chunk, so client and server walk the same ray to the bit from any place in the world (D-6YBFH3WEBI7SLHEA,
+/// D-NSOU4ADVCOQXUYOB).
+namespace core.movement.facets.ray
+
+/// How a ray met solid matter inside a voxel. Of a slant, its slope is met as a facet and its other sides as faces.
+@derive(Copy, Eq, Show)
+pub enum HitKind {
+    /// The ray started inside a whole cube or strictly inside natural ground (`depth > 0`) or a shape.
+    Inside,
+    /// The ray entered a whole cube or the solid cut face of an unmarked voxel through a voxel face, or met an upright
+    /// side or the bottom or top of a shape; holds the face's outward unit normal.
+    Face([i32; 3]),
+    /// The ray crossed the natural ground's depth-zero facet inside an unmarked voxel, or a slant's slope; holds the
+    /// depth's gradient (pointing into the ground, so `-gradient` faces outward).
+    Facet([i32; 3]),
+}
+
+/// The first solid voxel a ray meets on faceted ground.
+@derive(Copy, Eq, Show)
+pub struct Hit {
+    pub voxel: core.world.coords.VoxelPos,
+    /// Distance along the ray in metres, no more than its reach.
+    pub distance: f32,
+    pub kind: HitKind,
+    /// The voxel the ray stepped from to enter `voxel`, or `None` when the ray started inside `voxel`.
+    pub before: Option<core.world.coords.VoxelPos>,
+}
+
+/// Outcome of casting a ray against faceted ground.
+@derive(Copy, Eq, Show)
+pub enum Cast {
+    Hit(Hit),
+    /// Nothing solid was hit within reach; every chunk visited was held.
+    Miss,
+    /// The ray entered a voxel whose chunk or voxel state was not held before hitting anything.
+    Unheld(core.world.coords.VoxelPos),
+}
+
+/// The voxel face that a tetrahedron's outward plane normal (`-gradient`) faces most, breaking ties in the order y, x, z
+/// (as the mesh's faces do).
+pub fn face_of_gradient(grows: [i32; 3]) -> [i32; 3] {
+    if grows == [0; 3] { return [0, 1, 0] }
+    let most: u64 = 1
+    for i in 0u64..3 {
+        if grows[i].to_i64().abs() > grows[most].to_i64().abs() { most = i }
+    }
+    let side: [i32; 3] = [0; 3]
+    side[most] = if grows[most] > 0 { -1 } else { 1 }
+    side
+}
+
+/// Casts a ray from `from` along `direction` up to `reach` metres against `ground`, reading voxel marks from its chunks.
+pub fn cast<G: core.movement.facets.Ground>(
+    from: core.actors.position.MorkPosition,
+    direction: [i16; 3],
+    reach: f32,
+    ground: G,
+) -> Cast {
+    cast_by(from, direction, reach, ground) { _at, chunk, in_chunk => .Some(chunk.mark(in_chunk)) }
+}
+
+/// `cast`, with each visited voxel's mark from `mark` (`None` says that the voxel is not held, and stops the ray as
+/// `Cast.Unheld`).
+pub fn cast_with_marks<G: core.movement.facets.Ground>(
+    from: core.actors.position.MorkPosition,
+    direction: [i16; 3],
+    reach: f32,
+    ground: G,
+    mark: core.world.coords.VoxelPos -> Option<Option<core.movement.facets.Mark>>,
+) -> Cast {
+    cast_by(from, direction, reach, ground) { at, _chunk, _in_chunk => mark(at) }
+}
+
+priv fn cast_by<G: core.movement.facets.Ground>(
+    from: core.actors.position.MorkPosition,
+    direction: [i16; 3],
+    reach: f32,
+    ground: G,
+    mark: (
+        core.world.coords.VoxelPos,
+        core.movement.facets.ChunkGround,
+        [u64; 3],
+    ) -> Option<Option<core.movement.facets.Mark>>,
+) -> Cast {
+    if !reach.is_finite() || reach < 0.0 || !from.is_valid() || direction == [0; 3] { return .Miss }
+    let way = [direction[0].to_f64(), direction[1].to_f64(), direction[2].to_f64()]
+    let length = (way[0] * way[0] + way[1] * way[1] + way[2] * way[2]).sqrt()
+    let voxel_m = core.world.coords.VOXEL_METRES.to_f64()
+    // A voxel's edge is a power of two in metres, so offsets and reach are exact in voxels.
+    let eyes = [from.offset[0].to_f64() / voxel_m, from.offset[1].to_f64() / voxel_m, from.offset[2].to_f64() / voxel_m]
+    let walk = Walk.new(eyes, way, reach.to_f64() / voxel_m / length)
+    let origin = core.movement.facets.chunk_origin(from.chunk)
+    let (at, in_chunk) = chunk_of(from.chunk, walk.voxel)
+    // The chunk looked up last, which most voxels of a ray share with the one before.
+    let held = ground.chunk(at)
+    loop {
+        let voxel = pos_of(core.movement.facets.in_world(origin, walk.voxel))
+        let .Some(chunk) = held else { return .Unheld(voxel) }
+        let .Some(voxel_mark) = mark(voxel, chunk, in_chunk) else { return .Unheld(voxel) }
+        let stay = walk.stay()
+        if walk.meets(stay, chunk, in_chunk, voxel_mark) is .Some((t, kind)) {
+            let before: Option<core.world.coords.VoxelPos> = .None
+            if walk.entered is .Some(axis) {
+                let back = walk.voxel
+                back[axis] = back[axis].wrapping_sub(walk.step[axis])
+                before = .Some(pos_of(core.movement.facets.in_world(origin, back)))
+            }
+            return .Hit(Hit { voxel, distance: (t * length * voxel_m).to_f32(), kind, before })
+        }
+        if !walk.cross(stay) { return .Miss }
+        let (next, next_in_chunk) = chunk_of(from.chunk, walk.voxel)
+        in_chunk = next_in_chunk
+        if next != at {
+            at = next
+            held = ground.chunk(at)
+        }
+    }
+}
+
+priv fn pos_of(voxel: [i32; 3]) -> core.world.coords.VoxelPos {
+    core.world.coords.VoxelPos.new(voxel[0], voxel[1], voxel[2])
+}
+
+/// The chunk of the voxel `voxel`, told from the low corner of `base`, and where in it the voxel lies.
+pub fn chunk_of(base: [i32; 3], voxel: [i32; 3]) -> (core.world.coords.ChunkPos, [u64; 3]) {
+    let (x, y, z) = (voxel[0], voxel[1], voxel[2])
+    let shift = core.world.coords.SHIFT
+    let last = core.world.coords.EDGE.to_i32() - 1
+    let at = core.world.coords.ChunkPos.new(
+        base[0].wrapping_add(x >> shift),
+        base[1].wrapping_add(y >> shift),
+        base[2].wrapping_add(z >> shift),
+    );
+    (at, [(x & last).to_u64(), (y & last).to_u64(), (z & last).to_u64()])
+}
+
+/// A ray's walk through the voxels it crosses, one at a time: the aim's, a blow's and the ladder's. Places are in voxels,
+/// from the low corner of the chunk the ray starts in, and how far along it something is in multiples of its direction,
+/// as that was given.
+///
+/// So where it meets a plane is one division, of what is exact by what is exact: the eyes lie on a grid of `EYE_GRID`,
+/// and a plane on one of 1/16. Rounding keeps order, so planes met at once are so here too, and no way out of a box comes
+/// before the way in for being rounded. For a direction of whole numbers, as an aim's, two that are not met at once are
+/// told apart as well.
+///
+/// It starts in the voxel that rounding down gives, also on a face or an edge. Where it crosses several faces at once it
+/// steps in the order down, -z, -x, +x, +z, up, which turned round is the order of the ray turned round, so that both
+/// visit the same voxels. What lies at exactly the reach is met, and nothing past it.
+pub struct Walk {
+    eyes: [f64; 3],
+    dir: [f64; 3],
+    reach: f64,
+    step: [i32; 3],
+    /// The axes in the order in which they step where they cross at once.
+    order: [u64; 3],
+    /// How far along the ray its voxel's far side is, across each axis.
+    next: [f64; 3],
+    pub voxel: [i32; 3],
+    /// How far along the ray it came into its voxel.
+    came_in: f64,
+    /// The axis it stepped along into its voxel; none in the one it starts in.
+    entered: Option<u64>,
+}
+
+/// What a walk's eyes are rounded to, in voxels, by adding and taking away what has this as its last place: 2^-28. Only
+/// eyes within 2^-5 of a chunk's low side are changed by it.
+priv const EYE_GRID: f64 = 1.5 * 16_777_216.0
+
+/// The order of a walk's axes by which of them fall, bit 0 of the place being x: down, -z, -x, +x, +z, up.
+priv const ORDERS: [[u64; 3]; 8] =
+    [[0, 2, 1], [0, 2, 1], [1, 0, 2], [1, 0, 2], [2, 0, 1], [2, 0, 1], [1, 2, 0], [1, 2, 0]]
+
+/// A walk's way through the voxel it is in.
+@derive(Copy)
+pub struct Stay {
+    /// The axis it steps along next.
+    axis: u64,
+    /// How far along the ray it leaves the voxel.
+    leaves: f64,
+    /// Where the way ends: at the reach, if that is first.
+    end: f64,
+}
+
+pub fn Walk.new(eyes: [f64; 3], dir: [f64; 3], reach: f64) -> Walk {
+    let walk = Walk {
+        eyes,
+        dir,
+        reach,
+        step: [0; 3],
+        order: [0; 3],
+        next: [std.f64.INFINITY; 3],
+        voxel: [0; 3],
+        came_in: 0.0,
+        entered: .None,
+    }
+    let falls: u64 = 0
+    for i in 0u64..3 {
+        let eye = eyes[i] + EYE_GRID - EYE_GRID
+        walk.eyes[i] = eye
+        walk.step[i] = if dir[i] > 0.0 {
+            1
+        } else if dir[i] < 0.0 {
+            -1
+        } else {
+            0
+        }
+        if walk.step[i] < 0 { falls |= 1 << i }
+        // Rounded down, without the call that `floor` is where a processor's own is not counted on.
+        let cut = eye.to_i32_sat()
+        walk.voxel[i] = if cut.to_f64() > eye { cut - 1 } else { cut }
+        walk.next[i] = walk.far_side(i)
+    }
+    walk.order = ORDERS[falls]
+    walk
+}
+
+/// How far along the ray it meets the plane across `axis` at `plane`, which lies on a grid of 1/16.
+priv fn Walk.meets_plane(w: Walk, axis: u64, plane: f64) -> f64 { (plane - w.eyes[axis]) / w.dir[axis] }
+
+/// How far along the ray it leaves its voxel across `axis`.
+priv fn Walk.far_side(w: Walk, axis: u64) -> f64 {
+    let step = w.step[axis]
+    if step == 0 { return std.f64.INFINITY }
+    w.meets_plane(axis, (w.voxel[axis] + (if step > 0 { 1 } else { 0 })).to_f64())
+}
+
+pub fn Walk.stay(w: Walk) -> Stay {
+    let (first, second, third) = (w.order[0], w.order[1], w.order[2])
+    let axis = if w.next[second] < w.next[first] { second } else { first }
+    if w.next[third] < w.next[axis] { axis = third }
+    let leaves = w.next[axis]
+    Stay { axis, leaves, end: if leaves < w.reach { leaves } else { w.reach } }
+}
+
+/// Steps to the next voxel; whether there is one within the reach.
+pub fn Walk.cross(mut w: Walk, stay: Stay) -> bool {
+    if stay.leaves > w.reach || !stay.leaves.is_finite() { return false }
+    let axis = stay.axis
+    w.voxel[axis] = w.voxel[axis].wrapping_add(w.step[axis])
+    w.came_in = stay.leaves
+    w.next[axis] = w.far_side(axis)
+    w.entered = .Some(axis)
+    true
+}
+
+/// How far along the ray it came into its voxel.
+pub fn Walk.t_enter(w: Walk) -> f64 { w.came_in }
+
+/// Whether the ray only comes to its voxel at exactly the reach.
+pub fn Walk.is_spent(w: Walk) -> bool { w.came_in >= w.reach }
+
+/// Where the ray goes through the side of its voxel that faces `facing`, from within, if it does so within the reach:
+/// where it crosses the panel of a ladder there. An edge of the side counts.
+pub fn Walk.crosses_side(w: Walk, stay: Stay, facing: core.world.block.Facing) -> Option<f64> {
+    let (axis, positive) = facing.direction()
+    if w.step[axis] != (if positive { 1 } else { -1 }) { return .None }
+    let along = w.next[axis]
+    if along <= stay.leaves && along <= w.reach { .Some(along) } else { .None }
+}
+
+/// The face across `axis` that the ray enters something by, as its outward normal.
+priv fn Walk.side(w: Walk, axis: u64) -> [i32; 3] {
+    let out: [i32; 3] = [0; 3]
+    out[axis] = -w.step[axis]
+    out
+}
+
+/// How the ray meets what is solid where it comes into its voxel.
+priv fn Walk.entry(w: Walk) -> HitKind {
+    if w.entered is .Some(axis) { .Face(w.side(axis)) } else { .Inside }
+}
+
+/// What the ray meets where it comes into its voxel, if that is solid there. The sum makes a zero below zero one above.
+priv fn Walk.at_entry(w: Walk) -> (f64, HitKind) { (w.came_in + 0.0, w.entry()) }
+
+/// Where on its `stay` in its voxel the ray meets something solid, and how. The voxel is `in_chunk` of `chunk` and holds
+/// `mark`.
+@inline(always)
+pub fn Walk.meets(
+    w: Walk,
+    stay: Stay,
+    chunk: core.movement.facets.ChunkGround,
+    in_chunk: [u64; 3],
+    mark: Option<core.movement.facets.Mark>,
+) -> Option<(f64, HitKind)> {
+    if mark is .Some(mark) {
+        return match mark {
+            .Whole => .Some(w.at_entry()),
+            .Shaped(shape) => w.meets_shape(stay, shape),
+            .Nothing => .None,
+        }
+    }
+    let (cell, _) = core.movement.facets.places(in_chunk)
+    if chunk.solid >> cell & 1 != 0 { return .Some(w.at_entry()) }
+    if chunk.open >> cell & 1 != 0 { return .None }
+    let (met, t, kind) = w.meets_ground(stay, chunk.cell(cell))
+    // A voxel the ground only touches is not met, whatever rounding says. Asked last, since it costs the most.
+    if met && chunk.holds_ground(in_chunk) { .Some((t, kind)) } else { .None }
+}
+
+/// The first place on the ray's `stay` in its voxel where the depth of its cell, which has these at its corners, is
+/// strictly above zero, if there is one.
+@inline(always)
+priv fn Walk.meets_ground(w: Walk, stay: Stay, nodes: [i16; 8]) -> (bool, f64, HitKind) {
+    let cell = core.movement.facets.depth.widened(nodes)
+    let span = core.movement.facets.CELL_SPAN
+    // The ray's place at its beginning, from the cell's low corner.
+    let begins = [
+        w.eyes[0] - (w.voxel[0] & -span).to_f64(),
+        w.eyes[1] - (w.voxel[1] & -span).to_f64(),
+        w.eyes[2] - (w.voxel[2] & -span).to_f64(),
+    ]
+    // Where the ray goes from one tetrahedron to the next, in order.
+    let splits = [w.came_in, stay.end, 0.0, 0.0, 0.0]
+    let count: u64 = 2
+    for (a, b) in [(0u64, 1u64), (0, 2), (1, 2)] {
+        let parts = w.dir[a] - w.dir[b]
+        if parts == 0.0 { continue }
+        let t = -(begins[a] - begins[b]) / parts
+        if t > w.came_in && t < stay.end {
+            splits[count] = t
+            count += 1
+        }
+    }
+    for i in 1..count {
+        let split = splits[i]
+        let j = i
+        while j > 0 && splits[j - 1] > split {
+            splits[j] = splits[j - 1]
+            j -= 1
+        }
+        splits[j] = split
+    }
+    let low_depth = cell[0].to_f64() * span.to_f64()
+    for k in 0..count - 1 {
+        let (from, to) = (splits[k], splits[k + 1])
+        let middle = (from + to) / 2.0
+        let grows = core.movement.facets.depth.gradient(
+            cell,
+            holding([
+                begins[0] + w.dir[0] * middle,
+                begins[1] + w.dir[1] * middle,
+                begins[2] + w.dir[2] * middle,
+            ]),
+        )
+        let first = w.depth_at(begins, low_depth, grows, from)
+        if first > 0.0 { return (true, from, if k == 0 { w.entry() } else { .Facet(grows) }) }
+        if to > from {
+            let last = w.depth_at(begins, low_depth, grows, to)
+            if last > 0.0 { return (true, from + (to - from) * (-first / (last - first)), .Facet(grows)) }
+        }
+    }
+    (false, 0.0, .Inside)
+}
+
+/// The depth, times a cell's edge in voxels, `t` along the ray, where it is `low_depth` at the cell's low corner and
+/// grows by `grows`. Summed in a fixed order, as the distance's bits show it.
+@inline(always)
+priv fn Walk.depth_at(w: Walk, begins: [f64; 3], low_depth: f64, grows: [i32; 3], t: f64) -> f64 {
+    low_depth + grows[0].to_f64() * (begins[0] + w.dir[0] * t) + grows[1].to_f64() * (begins[1] + w.dir[1] * t)
+        + grows[2].to_f64() * (begins[2] + w.dir[2] * t)
+}
+
+/// As `depth.holding`, of a place that is not on the grid.
+@inline(always)
+priv fn holding(place: [f64; 3]) -> u64 {
+    let (x, y, z) = (place[0], place[1], place[2])
+    if x >= y {
+        if y >= z {
+            0
+        } else if x >= z {
+            1
+        } else {
+            2
+        }
+    } else if x >= z {
+        3
+    } else if y >= z {
+        4
+    } else {
+        5
+    }
+}
+
+@inline(never) // so that ground without shapes does not carry it
+priv fn Walk.meets_shape(w: Walk, stay: Stay, shape: core.world.shape.SolidShape) -> Option<(f64, HitKind)> {
+    if shape is .Slant(uphill) { return w.meets_slant(stay, uphill) }
+    let (low, high) = shape.thin()?
+    w.meets_thin(low, high)
+}
+
+/// Meets a slant that rises toward `uphill`. Its bottom and its back are walls, met also where the ray only touches their
+/// edge, so that nothing passes between two courses of a roof.
+priv fn Walk.meets_slant(w: Walk, stay: Stay, uphill: core.world.block.Facing) -> Option<(f64, HitKind)> {
+    let (rises_on, positive) = uphill.direction()
+    // How far under the slope the eyes are, were it to go on to there, and how much farther each multiple gets.
+    let (run, up) = (w.eyes[rises_on] - w.voxel[rises_on].to_f64(), w.eyes[1] - w.voxel[1].to_f64())
+    let begins = if positive { run - up } else { 1.0 - run - up }
+    let gains = (if positive { w.dir[rises_on] } else { -w.dir[rises_on] }) - w.dir[1]
+    let crosses = -begins / gains
+    let is_under_at_entry = if gains > 0.0 {
+        crosses < w.came_in
+    } else if gains < 0.0 {
+        crosses > w.came_in
+    } else {
+        begins > 0.0
+    }
+    if is_under_at_entry { return .Some(w.at_entry()) }
+    if w.entered is .Some(axis) && is_wall(uphill, axis, w.step[axis] > 0) { return .Some(w.at_entry()) }
+    let t = if gains > 0.0 && crosses < stay.leaves && crosses <= w.reach {
+        crosses
+    } else if stay.leaves <= w.reach && is_wall(uphill, stay.axis, w.step[stay.axis] < 0) {
+        // Over the slope and out by a wall is only by the edge they share.
+        stay.leaves
+    } else {
+        return .None
+    }
+    .Some((t + 0.0, .Facet(core.movement.facets.shapes.slope(uphill))))
+}
+
+/// Whether what goes into the voxel of a slant along `axis`, toward its high end if `goes_up`, comes by a wall of it.
+priv fn is_wall(uphill: core.world.block.Facing, axis: u64, goes_up: bool) -> bool {
+    let (rises_on, positive) = uphill.direction()
+    if axis == 1 { goes_up } else { axis == rises_on && goes_up != positive }
+}
+
+/// Meets the thin box of a post or a panel, told in parts of its voxel. One that is only touched is not met; but a side of
+/// the box that is its voxel's whole side goes by the voxel, so that nothing passes between two that stand on each other.
+priv fn Walk.meets_thin(w: Walk, low: [i32; 3], high: [i32; 3]) -> Option<(f64, HitKind)> {
+    let (enters, leaves) = (std.f64.NEG_INFINITY, std.f64.INFINITY)
+    let by: Option<u64> = .None
+    for axis in w.order {
+        let corner = w.voxel[axis].to_f64()
+        let near = corner + low[axis].to_f64() / core.world.shape.PARTS.to_f64()
+        let far = corner + high[axis].to_f64() / core.world.shape.PARTS.to_f64()
+        if w.step[axis] == 0 {
+            if far - near < 1.0 && !(near < w.eyes[axis] && w.eyes[axis] < far) { return .None }
+            continue
+        }
+        if w.step[axis] < 0 {
+            let first = far
+            far = near
+            near = first
+        }
+        let meets = w.meets_plane(axis, near)
+        if meets >= enters {
+            enters = meets
+            by = .Some(axis)
+        }
+        leaves = std.f64.min(leaves, w.meets_plane(axis, far))
+    }
+    if enters >= leaves || leaves <= 0.0 || enters > w.reach { return .None }
+    if enters < 0.0 { return .Some((0.0, .Inside)) }
+    .Some((enters + 0.0, .Face(w.side(by?))))
+}

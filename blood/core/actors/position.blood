@@ -1,0 +1,96 @@
+/// Actor positions as a chunk coordinate plus an f32 offset inside the chunk, so that precision does not fall off with
+/// distance from the origin (D-NSOU4ADVCOQXUYOB). All arithmetic across chunk borders goes through here.
+namespace core.actors.position
+
+priv const CHUNK_METRES: f64 = core.world.coords.EDGE.to_f64() * core.world.coords.VOXEL_METRES.to_f64()
+priv const CHUNK_METRES_F32: f32 = CHUNK_METRES.to_f32()
+/// The farthest along its chunk that an offset gets.
+pub const JUST_UNDER_A_CHUNK: f32 = 7.999_999_5
+
+@derive(Copy, Eq, Show)
+pub struct MorkPosition {
+    pub chunk: [i32; 3],
+    /// Metres from the chunk's low corner, each at least 0 and less than a chunk's edge.
+    pub offset: [f32; 3],
+}
+
+pub const MorkPosition.ORIGIN: MorkPosition = MorkPosition { chunk: [0; 3], offset: [0.0; 3] }
+
+/// The longest move on any axis: far past a frame's step or the camera's distance from what it looks at, and short
+/// enough that the chunk count it carries is exact.
+pub const MAX_MOVE_METRES: f32 = 1024.0
+
+/// The middle of the voxel at `voxel`, which no wall of its column is near.
+pub fn MorkPosition.of_voxel_centre(voxel: [i32; 3]) -> MorkPosition {
+    let out = MorkPosition.ORIGIN
+    for axis in 0u64..3 {
+        out.chunk[axis] = voxel[axis] >> core.world.coords.SHIFT
+        let local = voxel[axis] & core.world.coords.EDGE.to_i32() - 1
+        out.offset[axis] = (local.to_f32() + 0.5) * core.world.coords.VOXEL_METRES
+    }
+    out
+}
+
+/// The voxel the point is in. Wraps past the last voxel an `i32` tells, as a chunk may lie that far out.
+@overflow(wrap)
+pub fn MorkPosition.voxel(p: MorkPosition) -> [i32; 3] {
+    let out: [i32; 3] = [0; 3]
+    for axis in 0u64..3 {
+        // An offset is inside its chunk, so its voxel is one of the chunk's.
+        let local = (p.offset[axis] / core.world.coords.VOXEL_METRES).floor().to_i32_sat()
+        out[axis] = (p.chunk[axis] << core.world.coords.SHIFT) + local
+    }
+    out
+}
+
+/// The point `metres` from the world's origin; `None` for one that is not finite or lies past the world's last chunk.
+pub fn MorkPosition.at_metres(metres: [f64; 3]) -> Option<MorkPosition> {
+    let out = MorkPosition.ORIGIN
+    for axis in 0u64..3 {
+        let chunks = (metres[axis] / CHUNK_METRES).floor()
+        if !(chunks >= std.i32.MIN.to_f64() && chunks <= std.i32.MAX.to_f64()) { return .None }
+        out.chunk[axis] = chunks.to_i32_sat()
+        // Below the edge, as the f64 remainder is; rounding to f32 may still reach it.
+        out.offset[axis] = std.f32.min((metres[axis] - chunks * CHUNK_METRES).to_f32(), JUST_UNDER_A_CHUNK)
+    }
+    .Some(out)
+}
+
+/// Moved by `delta` metres, carried into the chunk coordinate so the offset stays inside its chunk; `None` for a delta
+/// that is not finite or is longer than `MAX_MOVE_METRES` on an axis, or a move past the world's last chunk.
+pub fn MorkPosition.moved(p: MorkPosition, delta: [f32; 3]) -> Option<MorkPosition> {
+    let out = p
+    for axis in 0u64..3 {
+        if !(delta[axis].abs() <= MAX_MOVE_METRES) { return .None }
+        let metres = p.offset[axis].to_f64() + delta[axis].to_f64()
+        let chunks = (metres / CHUNK_METRES).floor()
+        out.offset[axis] = (metres - chunks * CHUNK_METRES).to_f32()
+        // Rounding to f32 can land exactly on the edge, which belongs to the next chunk.
+        if out.offset[axis] >= CHUNK_METRES_F32 {
+            chunks += 1.0
+            out.offset[axis] = 0.0
+        }
+        let at = p.chunk[axis].to_i64() + chunks.to_i64()
+        if at.to_i32().to_i64() != at { return .None }
+        out.chunk[axis] = at.to_i32()
+    }
+    .Some(out)
+}
+
+/// Metres from `p` to `to`, small enough for f32 when the two are near, as camera and actor are.
+pub fn MorkPosition.to(p: MorkPosition, to: MorkPosition) -> [f32; 3] {
+    let out: [f32; 3] = [0.0; 3]
+    for axis in 0u64..3 {
+        let chunks = to.chunk[axis].to_i64() - p.chunk[axis].to_i64()
+        let metres = chunks.to_f64() * CHUNK_METRES + to.offset[axis].to_f64() - p.offset[axis].to_f64()
+        out[axis] = metres.to_f32()
+    }
+    out
+}
+
+pub fn MorkPosition.is_valid(p: MorkPosition) -> bool {
+    for axis in 0u64..3 {
+        if !(p.offset[axis] >= 0.0 && p.offset[axis] < CHUNK_METRES_F32) { return false }
+    }
+    true
+}

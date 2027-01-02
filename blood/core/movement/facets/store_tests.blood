@@ -1,0 +1,135 @@
+namespace core.movement.facets
+
+/// The chunks from `from` to under `to`, for what is tried on a ground laid by hand.
+struct Store {
+    from: [i32; 3],
+    to: [i32; 3],
+    /// Numbered with x fastest, then z, then y.
+    chunks: Vec<ChunkGround>,
+    /// A level of chunks that is told as not held.
+    hidden: Option<i32> = .None,
+    ladders: Vec<Ladder> = [],
+}
+
+/// A ladder in one voxel, and the facing of the climber on it.
+@derive(Copy, Eq)
+struct Ladder { voxel: [i32; 3], facing: core.world.block.Facing }
+
+priv fn Store.number(s: Store, at: [i32; 3]) -> Option<u64> {
+    for i in 0u64..3 {
+        if at[i] < s.from[i] || at[i] >= s.to[i] { return .None }
+    }
+    let (x, y, z) = (at[0] - s.from[0], at[1] - s.from[1], at[2] - s.from[2])
+    .Some((x + (s.to[0] - s.from[0]) * (z + (s.to[2] - s.from[2]) * y)).to_u64())
+}
+
+impl Ground for Store {
+    fn chunk(s: Self, at: core.world.coords.ChunkPos) -> Option<view ChunkGround> {
+        if s.hidden == .Some(at.y) { return .None }
+        let .Some(number) = s.number([at.x, at.y, at.z]) else { return .None }
+        .Some(s.chunks[number])
+    }
+}
+
+impl core.movement.Ladders for Store {
+    fn ladder(s: Self, voxel: [i32; 3]) -> Option<core.world.block.Facing> {
+        for ladder in s.ladders {
+            if ladder.voxel == voxel { return .Some(ladder.facing) }
+        }
+        .None
+    }
+}
+
+/// With the depth at a corner, in voxels, as `depth` says of its place in voxels from chunk (0, 0, 0).
+fn ground_of(from: [i32; 3], to: [i32; 3], depth: ([f64; 3]) -> f64) -> Store {
+    let store = Store { from, to, chunks: [] }
+    for y in from[1]..to[1] {
+        for z in from[2]..to[2] {
+            for x in from[0]..to[0] {
+                let nodes: [i16; 125] = [0; 125]
+                for n in 0..NODES {
+                    let node = [n % NODES_A_SIDE, n / (NODES_A_SIDE * NODES_A_SIDE), n / NODES_A_SIDE % NODES_A_SIDE]
+                    let place: [f64; 3] = [0.0; 3]
+                    let chunk = [x, y, z]
+                    for i in 0u64..3 { place[i] = (16 * chunk[i] + (node[i] * CELL_VOXELS).to_i32()).to_f64() }
+                    nodes[n] = std.num.clamp((depth(place) * 256.0).floor().to_i32(), -32_768, 32_767).to_i16()
+                }
+                store.chunks.push(ChunkGround.new(nodes))
+            }
+        }
+    }
+    store
+}
+
+/// Open ground two chunks each way from the origin.
+fn open_air() -> Store { ground_of([-1; 3], [3; 3]) { _p => -4.0 } }
+
+/// Marks a voxel, by its place in voxels from chunk (0, 0, 0).
+fn Store.set_mark(mut s: Store, voxel: [i32; 3], mark: Mark) { s.put(voxel, .Some(mark)) }
+
+/// Marks a voxel, or takes its mark away.
+fn Store.put(mut s: Store, voxel: [i32; 3], mark: Option<Mark>) {
+    let .Some(number) = s.number([voxel[0] >> 4, voxel[1] >> 4, voxel[2] >> 4]) else { assert false }
+    s.chunks[number].set_mark([(voxel[0] & 15).to_u64(), (voxel[1] & 15).to_u64(), (voxel[2] & 15).to_u64()], mark)
+}
+
+/// Whether the place, in units from chunk (0, 0, 0), is in the solid: by the ground's own rule in words, and without the
+/// arithmetic of what it is held against.
+fn solid_at(ground: Store, p: [i32; 3]) -> bool {
+    let .Some(chunk) = ground.chunk(core.world.coords.ChunkPos.new(p[0] >> 23, p[1] >> 23, p[2] >> 23)) else { assert false }
+    let voxel: [u64; 3] = [0; 3]
+    let in_voxel: [i32; 3] = [0; 3]
+    let in_cell: [i32; 3] = [0; 3]
+    for i in 0u64..3 {
+        voxel[i] = (p[i] >> 19 & 15).to_u64()
+        in_voxel[i] = p[i] & VOXEL - 1
+        in_cell[i] = p[i] & CELL - 1
+    }
+    if chunk.mark(voxel) is .Some(mark) {
+        return match mark {
+            .Nothing => false,
+            .Whole => true,
+            .Shaped(shape) => in_shape(shape, in_voxel),
+        }
+    }
+    // The depth: from the low corner towards the high one along the axes, the greatest coordinate's first.
+    let depths = chunk.cell(voxel[0] / 4 + 4 * (voxel[2] / 4 + 4 * (voxel[1] / 4)))
+    let depth = depths[0].to_i64() * CELL.to_i64()
+    let corner: u64 = 0
+    for _ in 0..3 {
+        let first: u64 = 3
+        for i in 0u64..3 {
+            if corner >> i & 1 == 0 && (first == 3 || in_cell[i] > in_cell[first]) { first = i }
+        }
+        let next = corner | 1 << first
+        depth += (depths[next].to_i64() - depths[corner].to_i64()) * in_cell[first].to_i64()
+        corner = next
+    }
+    depth > 0
+}
+
+/// Whether a place, in units from its voxel's low corner, is in the shape.
+priv fn in_shape(shape: core.world.shape.SolidShape, p: [i32; 3]) -> bool {
+    let (sixteenth, facing) = (VOXEL / 16, match shape {
+        .Slant(facing) | .Panel(facing) => facing.turns(),
+        .Post => 0,
+    })
+    let toward = match facing {
+        0 => p[2],
+        1 => p[0],
+        2 => VOXEL - p[2],
+        _ => VOXEL - p[0],
+    }
+    match shape {
+        .Slant(_) => p[1] < toward,
+        .Panel(_) => toward > 14 * sixteenth,
+        .Post => std.num.min(p[0], p[2]) > 5 * sixteenth && std.num.max(p[0], p[2]) < 11 * sixteenth,
+    }
+}
+
+/// Gathers `bounds` from chunk (0, 0, 0), all of which is held.
+fn gathered(ground: Store, bounds: Aabb) -> Cells fails { std.NotFound, TooLarge } {
+    let cells = Cells.new(fifty_degrees()?)
+    assert cells.gather(ground, core.world.coords.ChunkPos.new(0, 0, 0), bounds)? == .Whole
+    cells
+}

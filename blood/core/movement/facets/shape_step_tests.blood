@@ -1,0 +1,218 @@
+/// The step on roofs of slants and beside posts and panels: what bears the feet, what stops a body, and how it goes over
+/// a roof and through a hole in it.
+namespace core.movement.facets
+
+/// The eaves' layer of voxels, right over flat ground.
+priv const EAVES: i32 = 4
+/// The voxel row of the lower eave along z, as many from the ridge as there are slants between them.
+priv const EAVE: i32 = -8
+
+priv const UP_Z: u8 = 0
+priv const UP_X: u8 = 1
+priv const DOWN_Z: u8 = 2
+
+priv fn facing(turns: u8) -> core.world.block.Facing {
+    let .Some(out) = core.world.block.Facing.of_turns(turns) else { assert false }
+    out
+}
+
+priv fn slant(turns: u8) -> Mark { .Shaped(.Slant(facing(turns))) }
+
+priv fn panel(turns: u8) -> Mark { .Shaped(.Panel(facing(turns))) }
+
+/// Flat ground with the slants of a gable over it: up along z to the ridge at z = 0, and down again.
+fn roof() -> Store {
+    let ground = under { _x, _z => EAVES.to_f64() }
+    for row in 0i32..8 {
+        let (up, y) = (EAVE + row, EAVES + row)
+        ground.fill([-8, y, up], [8, y + 1, up + 1], .Some(slant(UP_Z)))
+        ground.fill([-8, y, -up - 1], [8, y + 1, -up], .Some(slant(DOWN_Z)))
+    }
+    ground
+}
+
+/// The height of the gable's surface over the ground, in units, under a box of `radius` metres whose middle is at `z`.
+priv fn on_roof(z: f32, radius: f32) -> i32 {
+    let middle = (z.to_f64() * METRE.to_f64()).round().to_i32_sat()
+    let nearest = std.num.max(middle.abs() - (radius * METRE.to_f32()).round().to_i32_sat(), 0)
+    std.num.max(8 * VOXEL - nearest, 0)
+}
+
+priv fn near_height(state: core.movement.ActorState, units: i32) -> bool { (height(state) - units).abs() <= ROUNDED }
+
+test "a roof is walked from its eave to the ridge and down on its surface in every tick" {
+    let world = World.new(roof(), the_player(), 30)
+    for (hz, yaw, from) in [(30u32, 0u16, -5.0f32), (1000, 0, -5.0), (30, SOUTH, 5.0), (1000, SOUTH, 5.0)] {
+        world.holds(the_player(), hz)
+        let (now, highest) = (world.lie([0.0, 7.0, from]), 0i32)
+        // As far as the ground is held.
+        for _ in 0..2 * hz {
+            now = world.step(now, forward(yaw))
+            highest = std.num.max(highest, height(now) - EAVES * VOXEL)
+            assert now.grounded
+            assert near_height(now, EAVES * VOXEL + on_roof(metres(now)[2], the_player().radius))
+        }
+        assert highest == 8 * VOXEL
+        let end = metres(now)[2]
+        std.test.assert_msg(end * from < 0.0 && end.abs() > 4.5, "down the other side to $end at $hz Hz")
+    }
+}
+
+test "one block up from a roof is stepped onto, and two are not" {
+    for (blocks, climbs) in [(1i32, true), (2, false)] {
+        let (ground, row) = (roof(), 3i32)
+        ground.build([-8, EAVES + row, EAVE + row], [8, EAVES + row + blocks, EAVE + row + 1])
+        let world = World.new(ground, the_player(), 30)
+        for hz in [30u32, 1000] {
+            world.holds(the_player(), hz)
+            let start = world.lie([0.0, 7.0, -5.0])
+            let z = metres(world.walked(start, forward(0), 2 * hz))[2]
+            let wall = (EAVE + row).to_f32() / 2.0
+            assert if climbs { z > wall } else { (z + the_player().radius - wall).abs() < 1e-3 }
+        }
+    }
+}
+
+/// Over a loft a slant bears the feet as a block with nothing under it does, also where they are between the planes.
+test "a body halfway up a slant steps onto a block beside it" {
+    let row = 3i32
+    for (blocks, climbs) in [(1i32, true), (2, false)] {
+        let ground = roof()
+        ground.build([3, EAVES + row, EAVE + row], [8, EAVES + row + blocks, EAVE + row + 1])
+        let world = World.new(ground, the_player(), 30)
+        let halfway = ((EAVE + row).to_f32() + 0.5) / 2.0
+        let start = world.lie([0.6, 7.0, halfway - the_player().radius])
+        let floor = (EAVES + row) * VOXEL
+        assert near_height(start, floor + VOXEL / 2)
+        let end = world.walked(start, forward(EAST), 20)
+        assert near_height(end, if climbs { floor + VOXEL } else { floor + VOXEL / 2 })
+    }
+}
+
+test "a jump under a roof ends at its bottom" {
+    for uphill in 0u8..4 {
+        let ground = under { _x, _z => EAVES.to_f64() }
+        // The first layer that a player stands under.
+        let layer = EAVES + 4
+        ground.fill([-4, layer, -4], [4, layer + 1, 4], .Some(slant(uphill)))
+        let world = World.new(ground, the_player(), 1000)
+        let now = world.lie([0.0, EAVES.to_f32() / 2.0 + 0.05, 0.0])
+        let highest = 0i32
+        for _ in 0..300 {
+            now = world.step(now, JUMPING)
+            highest = std.num.max(highest, height(now))
+        }
+        let tall = (the_player().height * METRE.to_f32()).round().to_i32_sat()
+        assert (highest + tall - layer * VOXEL).abs() <= ROUNDED
+    }
+}
+
+/// A post and a panel in the voxel at x = 0, and the low side of each along x in sixteenths of it.
+priv fn thin_ones() -> [(Mark, f32); 2] { [(.Shaped(.Post), 5.0), (panel(UP_X), 14.0)] }
+
+test "a body passes a post and a panel a centimetre away and is stopped a centimetre in" {
+    for (mark, side) in thin_ones() {
+        for (gap, passes) in [(0.01f32, true), (-0.01, false)] {
+            let world = World.new(under { _x, _z => EAVES.to_f64() }, the_player(), 30)
+            let from = [side / 32.0 - the_player().radius - gap, 3.0, -1.5]
+            let start = world.lie(from)
+            world.ground.fill([0, EAVES, 0], [1, EAVES + 5, 1], .Some(mark))
+            let before = world.run(start, forward(0), 30)
+            let end = metres(before[29])[2]
+            if !passes {
+                assert end < 0.25
+                continue
+            }
+            assert end > 1.0
+            world.ground.fill([0, EAVES, 0], [1, EAVES + 5, 1], .None)
+            assert world.run(start, forward(0), 30) == before
+        }
+    }
+}
+
+test "a body beside a panel or a post is not on it" {
+    for (mark, side) in thin_ones() {
+        let ground = under { _x, _z => EAVES.to_f64() }
+        ground.set_mark([0, EAVES, 0], mark)
+        let world = World.new(ground, the_player(), 30)
+        for (gap, layer) in [(0.01f32, EAVES), (-0.01, EAVES + 1)] {
+            let from = placed([side / 32.0 - the_player().radius - gap, 3.2, 0.25])
+            let end = world.after(from, core.movement.MoveInput.NEUTRAL, 30)
+            assert end.grounded && near_height(end, layer * VOXEL)
+        }
+    }
+}
+
+test "a body falls through a hole of two by two and not through one" {
+    for (wide, falls) in [(1i32, false), (2, true)] {
+        let ground = roof()
+        // Rows high enough to stand under.
+        for row in 5..5 + wide {
+            ground.fill([0, EAVES + row, EAVE + row], [wide, EAVES + row + 1, EAVE + row + 1], .None)
+        }
+        let world = World.new(ground, the_player(), 30)
+        let from = placed([wide.to_f32() / 4.0, 7.0, ((EAVE + 5).to_f32() + wide.to_f32() / 2.0) / 2.0])
+        for hz in [30u32, 1000] {
+            world.holds(the_player(), hz)
+            let end = world.after(from, core.movement.MoveInput.NEUTRAL, 2 * hz)
+            assert end.grounded && near_height(end, EAVES * VOXEL) == falls
+        }
+    }
+}
+
+/// What a floor's column may be made of, by number: nothing, a cube and each shape.
+priv fn making(number: u8) -> Option<Mark> {
+    if number == 0 { return .None }
+    if core.world.shape.SolidShape.of_code(number - 1) is .Some(shape) { return .Some(.Shaped(shape)) }
+    .Some(.Whole)
+}
+
+test "a step up is the same from every floor that bears the feet" {
+    let (bearing, under_it) = (0u32, 0u32)
+    let world = World.new(under { _x, _z => EAVES.to_f64() }, the_player(), 30)
+    // A floor in the ground's top layer, and one a block over it.
+    for layer in [EAVES - 1, EAVES] {
+        for one in 0u8..11 {
+            for other in 0u8..11 {
+                // Rows of the two along the way, so that the feet are over both and between them.
+                world.ground.fill([-4, EAVES - 1, -4], [4, EAVES + 4, 3], .None)
+                for x in -4i32..4 {
+                    world.ground.fill([x, layer, -4], [x + 1, layer + 1, 2], making(if x & 1 == 0 { one } else { other }))
+                }
+                let top = (layer + 1) * VOXEL
+                let start = world.lie([0.1, 6.0, 1.0 - the_player().radius - 0.05])
+                // What stands on a slope's flank, or on the ground beside open columns, is not on this floor.
+                if !near_height(start, top) {
+                    under_it += 1
+                    continue
+                }
+                bearing += 1
+                for (blocks, climbs) in [(1i32, true), (2, false)] {
+                    world.ground.build([-4, EAVES - 1, 2], [4, layer + 1 + blocks, 3])
+                    let end = world.walked(start, forward(0), 8)
+                    assert near_height(end, if climbs { top + VOXEL } else { top })
+                }
+            }
+        }
+    }
+    std.test.assert_msg(bearing > 150 && under_it > 0, "$bearing floors at the plane, $under_it under it")
+}
+
+/// Flat up to z = 4 and steeply down from there, so that a block over the ground at z = 3 is one up, and one beside it at
+/// z = 4 has nothing under it, which counts as two.
+test "a shape beside the feet does not count, and one under them counts as a cube" {
+    // A post's bar begins behind the cube's edge, so one whose bar the feet will come onto is not met by the step.
+    for (mark, low, gap, steps) in [
+        (Mark.Shaped(.Post), 5.0f32, 0.01f32, true),
+        (panel(UP_Z), 14.0, 0.01, true),
+        (panel(UP_Z), 14.0, -0.01, false),
+    ] {
+        let ground = under { _x, z => EAVES.to_f64() - 1.5 * std.num.max(z - 4.0, 0.0) }
+        ground.build([4, EAVES, 3], [8, EAVES + 1, 4])
+        ground.fill([4, EAVES, 4], [8, EAVES + 1, 5], .Some(mark))
+        let world = World.new(ground, the_player(), 30)
+        let start = world.lie([1.5, 4.0, (4.0 + low / 16.0) / 2.0 - the_player().radius - gap])
+        let end = world.walked(start, forward(EAST), 15)
+        assert near_height(end, (EAVES + 1) * VOXEL) == steps
+    }
+}

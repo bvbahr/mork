@@ -1,0 +1,447 @@
+/// A walk along one axis on the ground, in its parts: the ground followed down, a slope climbed, and the step up onto a
+/// block or out of a hole.
+namespace core.movement.facets
+
+/// The most parts a leg is walked in: past them it ends where it is.
+priv const PARTS: u32 = 64
+/// The whole parts a climb takes in one way along.
+priv const AT_ONCE: i32 = 4
+
+/// How far a way goes that rises by `lift` at the limit. Near a limit of 0 that is longer than any way there is.
+priv fn way_for(limit: Limit, lift: i32) -> i32 {
+    let way = (std.num.max(lift, 0).to_i64() << 16) / std.num.max(limit.tangent(), 1)
+    std.num.min(way, std.i32.MAX.to_i64()).to_i32()
+}
+
+/// The highest ground under a box rises no faster than its steepest facet, so where all of it bears, this much is lift
+/// enough for a way.
+priv fn lift_for(limit: Limit, way: i32) -> i32 { narrow(way.to_i64() * std.num.max(limit.tangent(), 1) >> 16) + 2 }
+
+/// Whether a part that `rose` over a way of `run` did so faster than the limit. One unit of play, as both ends are
+/// rounded to the grid.
+priv fn too_fast(limit: Limit, rose: i32, run: i32) -> bool {
+    (rose - 1).to_i64() * 65_536 > run.to_i64() * std.num.max(limit.tangent(), 1)
+}
+
+/// Walks along one axis on the ground. What is left of the way, and what stops it. `loose` is set where the body comes
+/// off what bears it, from where on it goes straight.
+fn Walker.walk<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    axis: Axis,
+    by: i32,
+    mut loose: bool,
+) -> (i32, Option<Face>) {
+    let width = w.now.body.high[0] - w.now.body.low[0]
+    let left = by
+    // The parts that may still rise, as the rounding of each adds to what a walk gains.
+    let parts = PARTS
+    for _ in 0..PARTS {
+        if left == 0 || cells.reached_cap() { return (left, .None) }
+        let before = w.now
+        let found = w.go(mut cells, axis, std.num.clamp(left, -width, width))
+        if found.moved != 0 {
+            let (moved, again) = (found.moved, true)
+            if !loose {
+                let height = w.now.body.low[1]
+                moved = w.follow(mut cells, axis, before, moved, mut loose)
+                again = moved != found.moved || w.now.body.low[1] != height
+            }
+            left -= moved
+            // Where the body is as the sweep left it, what stopped it is still in the way and is not asked again.
+            if again || found.met is .None { continue }
+        }
+        if cells.reached_cap() { return (left, .None) }
+        let stop = found.met
+        if !loose && stop is .Some(face) && face is .Facet(grows) && grows[1] < 0 {
+            let climbed = w.climb(mut cells, axis, left, face, mut parts, false)
+            left -= climbed.along
+            loose = climbed.off
+            if parts == 0 || cells.reached_cap() { return (left, .None) }
+            // A body squeezed into a corner gets on by less each time, at some thirty sweeps a go.
+            if !climbed.ended && (climbed.along.abs() >= CRAWL || left == 0 || climbed.off) { continue }
+            // What cut its parts short is what stands in its way, and what it is turned along.
+            if climbed.stop is .Some(_) { stop = climbed.stop }
+        }
+        if !w.now.stepped && !loose && left != 0 && stop is .Some(_) && !cells.replay_exhausted {
+            if w.step_up(mut cells, axis, left, stop) is .Some(along) {
+                left -= along
+                w.now.stepped = true
+                continue
+            }
+        }
+        return (left, stop)
+    }
+    (left, .None)
+}
+
+/// Keeps a walker on the ground after it went `moved` along `axis` from `before`: down by at most a part. Says how far
+/// the leg got, and sets `loose` where nothing bears the body now.
+///
+/// Sweeps: `<= 69` (`2` down + `67` `borne` right after them); `<= 70` with `walk`'s leading sweep.
+priv fn Walker.follow<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    axis: Axis,
+    before: Place,
+    moved: i32,
+    mut loose: bool,
+) -> i32 {
+    let found = w.go(mut cells, .Y, -PART)
+    let went = moved
+    if found.met is .None {
+        // A part's way down the steepest slope that bears: further on, the ground may be out of reach for no slope's
+        // sake.
+        let short = way_for(cells.limit, PART)
+        if moved.abs() > short {
+            went = short * sign(moved)
+            w.now = before
+            // Within what the sweep just went through.
+            w.now.body = before.body.moved(axis, went)
+            w.now.rests = false
+            found = w.go(mut cells, .Y, -PART)
+        }
+    }
+    let .Some(face) = found.met else {
+        w.now.body = w.now.body.moved(.Y, PART)
+        loose = true
+        return went
+    }
+    loose = !bears(cells.limit, face) && !w.borne(mut cells)
+    went
+}
+
+/// What a climb came to.
+struct Climbed {
+    along: i32,
+    /// Whether the body came off what bears it.
+    off: bool,
+    /// What stands in the way of the rest.
+    stop: Option<Face>,
+    /// The leg ends here.
+    ended: bool,
+}
+
+/// A climb under way: a body that went along once with its feet drawn up into its own box, its head where it was, and
+/// lets them down at the end of each part.
+priv struct Climb {
+    axis: Axis,
+    sign: i32,
+    /// The body where the climb began, and there with its feet drawn up.
+    from: Aabb,
+    raised: Aabb,
+    /// How far the raised body came, and what stopped it.
+    far: i32,
+    along: Option<Face>,
+    /// How far the parts that are kept came, how high the feet are there, and what they are on.
+    got: i32,
+    floor: i32,
+    under: Face,
+    longest: i32,
+    /// Room over the head along the whole way, asked once a part rose.
+    room: Option<i32>,
+    off: bool,
+    stop: Option<Face>,
+    ended: bool,
+}
+
+/// Climbs in parts the facet that faces up in the way of a leg. A part is kept if the body fits at its full height all
+/// along it, is borne where it ends and has risen no faster than the limit. `under` is the facet that stopped the leg,
+/// and `parts` how many may still rise. A climber that is `pulled` is told of the gentle slope that stops it, as it is
+/// pulled and not walking.
+///
+/// Sweeps per inner try: `<= 71` (`1` down + `2` headrooms + `68` `borne`); setting `off` takes `<= 2` (no `borne`).
+fn Walker.climb<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    axis: Axis,
+    left: i32,
+    under: Face,
+    mut parts: u32,
+    pulled: bool,
+) -> Climbed {
+    let limit = cells.limit
+    let (a, start) = (axis.index(), w.now)
+    let from = start.body
+    let tall = from.high[1] - from.low[1]
+    let longest = way_for(limit, PART)
+    let most = std.num.min(std.num.min(left.abs(), AT_ONCE.saturating_mul(longest)), from.high[a] - from.low[a])
+    let raise = std.num.min(lift_for(limit, most), tall * 3 / 4)
+    // Within the box.
+    w.now.body.low[1] += raise
+    w.now.rests = false
+    let raised = w.now.body
+    let along = w.go_drawn_up(mut cells, axis, std.num.min(most, way_for(limit, raise)) * sign(left), pulled)
+    let climb = Climb {
+        axis,
+        sign: sign(left),
+        from,
+        raised,
+        far: along.moved.abs(),
+        along: along.met,
+        got: 0,
+        floor: from.low[1],
+        under,
+        longest,
+        room: .None,
+        off: false,
+        stop: along.met,
+        ended: along.moved == 0,
+    }
+    while climb.got < climb.far && parts > 0 && !cells.reached_cap() {
+        if !w.climb_part(mut cells, mut climb, mut parts, pulled) { break }
+    }
+    w.now.body = from
+    w.now.rests = start.rests
+    if climb.got != 0 {
+        w.now.body = from.moved(axis, climb.got * climb.sign)
+        w.now.rests = false
+    }
+    w.now.body.low[1] = climb.floor
+    w.now.body.high[1] = climb.floor + tall
+    let stop = if climb.got == climb.far && climb.along is .Some(_) { climb.along } else { climb.stop }
+    Climbed { along: climb.got * climb.sign, off: climb.off, stop, ended: climb.ended }
+}
+
+priv fn Walker.go_drawn_up<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    axis: Axis,
+    by: i32,
+    pulled: bool,
+) -> Sweep {
+    if pulled { w.go(mut cells, axis, by) } else { w.go_raised(mut cells, axis, by) }
+}
+
+/// The climb's next part. Says whether it goes on after it.
+priv fn Walker.climb_part<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    mut c: Climb,
+    mut parts: u32,
+    pulled: bool,
+) -> bool {
+    let limit = cells.limit
+    let (part, tries): (i32, u32) = (std.num.min(c.longest, c.far - c.got), 0)
+    loop {
+        let x = c.got + part
+        w.now.body = c.raised.moved(c.axis, x * c.sign)
+        w.now.rests = false
+        let down = w.go(mut cells, .Y, -(c.raised.low[1] - c.floor + PART))
+        if cells.replay_exhausted {
+            c.ended = true
+            return false
+        }
+        // Over a crest the body goes on level, past what a walker follows.
+        let here = if down.met is .Some(_) { w.now.body.low[1] } else { c.floor }
+        let rose = here - c.floor
+        let fast = too_fast(limit, rose, part)
+        if !fast {
+            let landed = w.now
+            let fits = w.fits_over(mut cells, mut c, here, part)
+            if fits < part {
+                c.longest = fits
+                part = fits
+                // Even a crawl's part is kept, as it may be what gets a body out from under.
+                if part == 0 || cells.reached_cap() {
+                    c.ended = true
+                    return false
+                }
+                continue
+            }
+            w.now = landed
+            w.now.body.low[1] = here
+            w.now.body.high[1] = here + c.from.high[1] - c.from.low[1]
+            let .Some(on) = down.met else {
+                c.got = x
+                c.floor = here
+                c.off = true
+                return false
+            }
+            if bears(limit, on) || w.borne(mut cells) && !cells.replay_exhausted {
+                if rose > 0 { parts -= 1 }
+                c.got = x
+                c.floor = here
+                c.under = on
+                // A crawl ends the leg: under a roof that closes in, or in a corner, each would be shorter than the
+                // last.
+                if part < CRAWL && c.got < c.far {
+                    c.ended = true
+                    return false
+                }
+                return true
+            }
+        }
+        // Too much at once, or onto what does not bear it: something further along than a shorter part reaches. What
+        // stopped the way itself short stands before what rose too fast there.
+        c.stop = if fast && x == c.far && c.along is .Some(_) { c.along } else { down.met }
+        tries += 1
+        let lift = lift_for(limit, part)
+        if (tries == 4 || rose > lift) && lift < c.raised.low[1] - c.floor && !cells.reached_cap() {
+            // A way at the part's own lift may be stopped where the higher one passed: by what then ends the leg, or,
+            // where the ground stands higher there than that lift, short of where the next part would be half as long.
+            w.now.body = c.from.moved(c.axis, c.got * c.sign)
+            w.now.body.low[1] = c.floor + lift
+            let reached = w.go_drawn_up(mut cells, c.axis, part * c.sign, pulled)
+            part = reached.moved.abs()
+            if reached.met is .Some(_) { c.stop = reached.met }
+        }
+        part /= 2
+        if tries == 4 || part == 0 || cells.reached_cap() {
+            // A way down that is refused is the walk's to go: it may come off there.
+            c.ended = rose > 0 || c.got == 0
+            return false
+        }
+    }
+}
+
+/// The part of a climb for which there is room over the head, where its feet come down `here`: as long as `part` where
+/// there is, and where there is not, shorter, with what then ends the leg held as its stop.
+priv fn Walker.fits_over<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    mut c: Climb,
+    here: i32,
+    part: i32,
+) -> i32 {
+    let need = here - c.from.low[1]
+    if need <= 0 { return part }
+    let all = if c.room is .Some(room) {
+        room
+    } else {
+        w.headroom(mut cells, c.from, c.axis, (0, c.far * c.sign), c.raised.low[1] - c.from.low[1]).moved
+    }
+    c.room = .Some(all)
+    if need <= all { return part }
+    let up = w.headroom(mut cells, c.from, c.axis, (c.got * c.sign, (c.got + part) * c.sign), need)
+    if up.moved >= need { return part }
+    // Under a roof a part is as long as the room of its own way allows, and where that tells no length, half as long.
+    let spare = up.moved - (c.floor - c.from.low[1]) - 2
+    let fits = if spare > 0 { std.num.min(way_for(cells.limit, spare), part - 1) } else { part / 2 }
+    if fits == 0 || cells.reached_cap() {
+        // The leg ends, turned along the roof where it comes down along the way, and else along the ground, which
+        // leads out from under it.
+        let comes_down = up.met is .Some(met) && met is .Facet(grows) && grows[c.axis.index()] * c.sign > 0
+        c.stop = if comes_down { up.met } else { .Some(c.under) }
+    }
+    fits
+}
+
+/// How far up to `need` the head of `body` gets along the way from `over.0` to `over.1` on `axis`.
+fn Walker.headroom<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    body: Aabb,
+    axis: Axis,
+    over: (i32, i32),
+    need: i32,
+) -> Sweep {
+    if need <= 0 { return Sweep { moved: 0, met: .None } }
+    if !cells.spend() { return w.spent() }
+    let a = axis.index()
+    // The head's own layer: what is under it the way along has passed.
+    let head = body
+    head.low[1] = head.high[1] - 1
+    head.low[a] += std.num.min(over.0, over.1)
+    head.high[a] += std.num.max(over.0, over.1)
+    let found = cells.sweep(head, .Y, need)
+    w.now.body = head.moved(.Y, found.moved)
+    if found.moved != 0 { w.now.rests = false }
+    found
+}
+
+/// Tries to step up over what blocked the walk along `axis`, at most once a tick. Returns how far along `axis` the body
+/// moved when the step is kept.
+///
+/// Sweeps: `<= 71` (`1` along + `1` down + `1` stood fallback + `1` headroom + `67` `borne` where it came down).
+fn Walker.step_up<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    axis: Axis,
+    left: i32,
+    wall: Option<Face>,
+) -> Option<i32> {
+    if w.step <= 0 { return .None }
+    let most = if w.counts { 2 * VOXEL - 1 } else { w.step }
+    let from = w.now.body
+    let a = axis.index()
+    let longest = std.num.min(PART, from.high[a] - from.low[a])
+    let stride = std.num.clamp(left, -longest, longest)
+    let near = from
+    near.low[a] += std.num.min(stride, 0)
+    near.high[a] += std.num.max(stride, 0)
+    near.low[1] = from.low[1] - VOXEL
+    near.high[1] = from.low[1] + std.num.max(most, VOXEL) + 1
+    // Natural ground has no step: where no nearby cell is marked, make neither sweeps nor level reads.
+    if !cells.marked(near) { return .None }
+    // Content holds `step_height <= height / 2`, so every kind that counts blocks is at least 1 m tall and one that does
+    // not lifts at most half its height: raising the feet alone up to one unit under the head always leaves a clear
+    // upper slice inside `from`, so no preliminary whole-body lift is needed.
+    let feet_up = std.num.min(most, from.high[1] - from.low[1] - 1)
+    if feet_up <= 0 { return .None }
+    let (start, stood) = (w.now, w.on)
+    let stepped = w.stepped_up(mut cells, axis, stride, feet_up, wall)
+    if stepped is .None {
+        w.now = start
+        w.on = stood
+    }
+    stepped
+}
+
+/// The step itself, with the feet raised by `feet_up`. Where it is refused the body is anywhere.
+priv fn Walker.stepped_up<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    axis: Axis,
+    stride: i32,
+    feet_up: i32,
+    wall: Option<Face>,
+) -> Option<i32> {
+    let (start, stood) = (w.now, w.on)
+    let from = start.body
+    w.now.body.low[1] += feet_up
+    w.now.rests = false
+    let along = w.go(mut cells, axis, stride).moved
+    if along == 0 { return .None }
+    let down = w.go_solid(mut cells, .Y, -feet_up)
+    if cells.replay_exhausted { return .None }
+    let rise = w.now.body.low[1] - from.low[1]
+    if rise <= 0 { return .None }
+    let on = down.met?
+    let over = from.moved(axis, along).moved(.Y, rise)
+    let asked: u32 = 0
+    let here = cells.levels(from, mut asked)?.0
+    let there = cells.levels(over, mut asked)?.1
+    if !(w.counts && there - here == 1 && here >= -1 && here <= 1 && rise < 2 * VOXEL) {
+        if rise > w.step || here <= 0 && there == 2 { return .None }
+        if !(flat(.Some(on)) || flat(wall)) {
+            let under: Option<Face> = .None
+            if stood is .Some(footing) && footing.body == from {
+                under = .Some(footing.face)
+            } else {
+                w.now = start
+                under = w.go_solid(mut cells, .Y, -1).met
+                w.now = start
+            }
+            if !flat(under) { return .None }
+        }
+    }
+    // Check room over the head on both sides of the riser and across it for the actual rise; the volume below the head
+    // was already swept clear at `from` and across the riser by the ways along and down.
+    if w.headroom(mut cells, from, axis, (0, along), rise).moved < rise { return .None }
+    // What bears the body after a step is asked at its full box, not read off the single face the feet met.
+    let bears_on = bears(cells.limit, on)
+    w.now.body = over
+    w.now.rests = bears_on
+    w.on = if w.tops is .None || bears_on { .Some(Footing { body: over, face: on }) } else { .None }
+    if !w.borne(mut cells) || cells.replay_exhausted { return .None }
+    w.now.turning.climbs_from = over.low
+    .Some(along)
+}
+
+priv fn flat(face: Option<Face>) -> bool {
+    face is .Some(met) && match met {
+        .Cube(_) | .Cut => true,
+        .Facet(_) | .Unread => false,
+    }
+}

@@ -9,8 +9,8 @@ fn recorded_map() -> Map
     needs { std.sys.Fs, std.sys.Env }
     fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
 {
-    let (bytes, _) = core.recorded.recording("map", KEPT)?
-    let from = core.recorded.map.Numbers.of(bytes.view_of())
+    let recording = core.recorded.Recording.open("map", KEPT)?
+    let from = core.recorded.map.Numbers.of(recording.bytes.view_of())
     from.next()?
     let (_, map) = from.ground()?
     map
@@ -189,11 +189,11 @@ priv fn hold_squares()
     needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
     fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow, core.content.Refused }
 {
-    let (bytes, recorded) = core.recorded.recording("map", KEPT)?
-    let from = core.recorded.map.Numbers.of(bytes.view_of())
+    let recording = core.recorded.Recording.open("map", KEPT)?
+    let from = core.recorded.map.Numbers.of(recording.bytes.view_of())
     let m = Map { countries: Vec.new(), blend: 0, fray: 0, start: .None, places: .None, roads: Vec.new() }
-    let (survey, builder, list) = (Survey.new(), Builder.new(), List.new())
-    for n in 0..recorded {
+    let (survey, builder, list, n) = (Survey.new(), Builder.new(), List.new(), 0u64)
+    while !from.is_empty() {
         if from.next()? == 1 {
             let (worldgen, map) = from.ground()?
             m = map.clone()
@@ -218,7 +218,7 @@ priv fn hold_squares()
         std.test.assert_eq("roads of $at", roads(list), from.next()?.to_u64())
         std.test.assert_eq("ground of $at", ground(m, seed, list), from.next()?.to_u64())
         std.test.assert_eq("layers of $at", layers(m, seed, list), from.next()?.to_u64())
+        n += 1
     }
-    assert from.is_empty()
-    core.recorded.tell_held("map", recorded)?
+    recording.close(n)?
 }

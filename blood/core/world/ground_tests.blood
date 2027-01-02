@@ -15,8 +15,8 @@ priv fn map_told_apart() -> core.world.map.Map
     needs { std.sys.Fs, std.sys.Env }
     fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
 {
-    let (bytes, _) = core.recorded.recording("ground", KEPT)?
-    let from = core.recorded.map.Numbers.of(bytes.view_of())
+    let recording = core.recorded.Recording.open("ground", KEPT)?
+    let from = core.recorded.map.Numbers.of(recording.bytes.view_of())
     from.next()?
     from.next()?
     let (_, map) = from.ground()?

@@ -87,8 +87,8 @@ priv fn hold_chunks()
     needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
     fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
 {
-    let (bytes, recorded) = core.recorded.recording("ground", KEPT)?
-    let from = core.recorded.map.Numbers.of(bytes.view_of())
+    let recording = core.recorded.Recording.open("ground", KEPT)?
+    let from = core.recorded.map.Numbers.of(recording.bytes.view_of())
     let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
     let source = core.world.map.noise.Cells.new()
     from.next()?
@@ -96,8 +96,8 @@ priv fn hold_chunks()
     let (worldgen, map) = from.ground()?
     let (seed, square) = (0u64, [0i64; 2])
     let blocks = core.world.chunk.Blocks.air()
-    let (quick, set, unmarked) = (Quick {}, 0u64, no_marks())
-    for n in 0..recorded {
+    let (quick, set, unmarked, n) = (Quick {}, 0u64, no_marks(), 0u64)
+    while !from.is_empty() {
         let (new_map, new_square) = (true, true)
         if n > 0 {
             new_map = from.next()? == 1
@@ -136,8 +136,8 @@ priv fn hold_chunks()
             let alone = voxel_at(of, mut core.world.map.noise.Afresh {}, at.voxel(index))
             std.test.assert_eq("voxel $index alone of $label", alone, blocks.voxels[index])
         }
+        n += 1
     }
-    assert from.is_empty()
     assert set > 0 && quick.air > 0 && quick.rock > 0 && quick.near_air > 0 && quick.near_rock > 0
-    core.recorded.tell_held("ground", recorded)?
+    recording.close(n)?
 }

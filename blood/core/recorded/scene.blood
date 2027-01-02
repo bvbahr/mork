@@ -1,0 +1,47 @@
+/// Scenes of ground as `core/examples/faceted/scene.rs` writes them, which says how they lie, and what is read beside
+/// them.
+namespace core.recorded.scene
+
+/// Two chunks each way about the corner that places are measured from, x fastest, then z, then y.
+pub struct Scene { pub ground: bool, chunks: Vec<Option<core.movement.facets.ChunkGround>> }
+
+/// The chunk whose low corner is a scene's middle, as the Rust has it.
+pub const ORIGIN: core.world.coords.ChunkPos = core.world.coords.ChunkPos { x: -40_003, y: 57, z: 1_000_021 }
+
+/// The questions that are asked of a scene.
+pub const ASKS: u64 = 64
+
+impl core.movement.facets.Ground for Scene {
+    fn chunk(s: Self, at: core.world.coords.ChunkPos) -> Option<view core.movement.facets.ChunkGround> {
+        let (x, y, z) = (at.x - ORIGIN.x + 1, at.y - ORIGIN.y + 1, at.z - ORIGIN.z + 1)
+        if x < 0 || x > 1 || y < 0 || y > 1 || z < 0 || z > 1 { return .None }
+        if s.chunks[(x + 2 * (z + 2 * y)).to_u64()] is .Some(chunk) { .Some(chunk) } else { .None }
+    }
+}
+
+/// The scene at the head of what `from` still holds.
+pub fn Scene.read(mut from: std.bytes.Reader) -> Option<Scene> {
+    let out = Scene { ground: from.u8()? == 1, chunks: [] }
+    for _ in 0..8 { out.chunks.push(chunk(mut from)?) }
+    .Some(out)
+}
+
+/// The next chunk, which is none where it is one that is not held.
+pub fn chunk(mut from: std.bytes.Reader) -> Option<Option<core.movement.facets.ChunkGround>> {
+    if from.u8()? == 0 { return .Some(.None) }
+    let nodes: [i16; 125] = [0; 125]
+    for node in 0..core.movement.facets.NODES { nodes[node] = from.i16_le()? }
+    let out = core.movement.facets.ChunkGround.new(nodes)
+    for _ in 0..from.u16_le()? {
+        let (x, y, z) = core.world.coords.local_xyz(from.u16_le()?.to_u64())
+        out.set_mark([x, y, z], .Some(core.recorded.mark_of(from.u8()?)?))
+    }
+    .Some(.Some(out))
+}
+
+pub fn box(mut from: std.bytes.Reader) -> Option<core.movement.facets.Aabb> {
+    let out = core.movement.facets.Aabb { low: [0; 3], high: [0; 3] }
+    for i in 0u64..3 { out.low[i] = from.i32_le()? }
+    for i in 0u64..3 { out.high[i] = from.i32_le()? }
+    .Some(out)
+}

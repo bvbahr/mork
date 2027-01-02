@@ -1,0 +1,218 @@
+namespace core.movement.facets
+
+priv const ODD: str = "mork.test:odd"
+
+/// Why the kind may not walk on facets, or nothing where it may.
+priv fn why(kind: str, habitus: core.content.MorkHabitus, tick_hz: u32, limit: Limit) -> str {
+    match try walks_on_facets(kind, habitus, tick_hz, limit) {
+        .Ok(_) => "",
+        .Err(refused) => refused.why,
+    }
+}
+
+test "every kind of the base set may walk on facets, and only the player reads past its box for ladders" {
+    let limit = fifty_degrees()?
+    for (habitus, climbs) in [(the_player(), true), (a_zombie(), false), (a_bogling(), false), (a_gorehorn(), false)] {
+        let reach = walks_on_facets("mork.test:base", habitus, 30, limit)?
+        assert reach.most_cells() <= MOST_CELLS
+        assert reach.ray.is_some() == climbs && reach.rungs.is_some() == climbs
+        let body = reach.body.at([METRE; 3])
+        assert reach.ray_bounds(body).is_some() == climbs && reach.rung_bounds(body).is_some() == climbs
+    }
+    let reach = Reach.of(the_player(), 30, limit)
+    let (body, rungs) = (reach.body.at([METRE; 3]), reach.rungs.get()?)
+    assert rungs.side[0] > 0 && rungs.side[1] > 0 && rungs.below > 0 && rungs.above > 0
+    let bounds = reach.rung_bounds(body).get()?
+    assert bounds.low == [body.low[0] - rungs.side[0], body.low[1] - rungs.below, body.low[2] - rungs.side[1]]
+    assert bounds.high == [body.high[0] + rungs.side[0], body.high[1] + rungs.above, body.high[2] + rungs.side[1]]
+}
+
+test "a kind that can't walk on facets is refused by its name, and told why" {
+    let (base, limit) = (the_player(), fifty_degrees()?)
+    // Over one unit of the grid a tick, under the root of two that a diagonal asks for.
+    let slow: f32 = 1.2 * 30.0 / METRE.to_f32()
+    let (flight, climbing) = (base.flight, base.climbing)
+    let cases: [(core.content.MorkHabitus, u32, str); 10] = [
+        (core.content.MorkHabitus { walk_speed: slow, ..base }, 30, "walk_speed"),
+        (
+            core.content.MorkHabitus { flight: core.content.MorkFlight { speed: slow, ..flight }, ..base },
+            30,
+            "flight.speed",
+        ),
+        (
+            core.content.MorkHabitus { flight: core.content.MorkFlight { climb_speed: slow, ..flight }, ..base },
+            30,
+            "flight.climb_speed",
+        ),
+        (
+            core.content.MorkHabitus { fly_through: core.content.MorkFlight { speed: slow, ..flight }, ..base },
+            30,
+            "fly_through.speed",
+        ),
+        (
+            core.content.MorkHabitus { fly_through: core.content.MorkFlight { climb_speed: slow, ..flight }, ..base },
+            30,
+            "fly_through.climb_speed",
+        ),
+        (
+            core.content.MorkHabitus { climbing: core.content.MorkClimbing { speed: slow, ..climbing }, ..base },
+            30,
+            "climbing.speed",
+        ),
+        (
+            core.content.MorkHabitus { climbing: core.content.MorkClimbing { climb_speed: slow, ..climbing }, ..base },
+            30,
+            "climbing.climb_speed",
+        ),
+        (core.content.MorkHabitus { gravity: 1e-4, ..base }, 30, "first fall"),
+        (core.content.MorkHabitus { terminal_speed: 64.0, ..base }, 30, "cells it may gather"),
+        (core.content.MorkHabitus { jump_speed: 20.5, ..base }, 1000, "chunk held around it"),
+    ]
+    for (habitus, tick_hz, says) in cases {
+        let told = why(ODD, habitus, tick_hz, limit)
+        std.test.assert_msg(told.starts_with("$ODD: ") && told.contains(says), "$says: $told")
+    }
+}
+
+/// The steepest slope a world may name. A kind that moves gently walks there, and no sum of one as fast as content allows
+/// runs past its type.
+test "the greatest body is let onto the steepest slope or refused by its name" {
+    let steepest = limit_of(Limit.MOST_SQUARED_TANGENT)
+    let body = core.content.MorkHabitus { radius: 2.0, height: 4.0, step_height: 0.5, ..the_player() }
+    let gentle = core.content.MorkHabitus {
+        walk_speed: 0.5,
+        terminal_speed: 4.0,
+        jump_speed: 0.0,
+        step_height: 0.0,
+        ..body
+    }
+    std.test.assert_eq("a giant", why(ODD, gentle, 30, steepest), "")
+    let fast = core.content.MorkHabitus { walk_speed: 64.0, terminal_speed: 64.0, jump_speed: 64.0, ..body }
+    assert why(ODD, fast, 1, steepest).starts_with("$ODD: its step reaches more than")
+}
+
+test "the ground counts what is asked past what may be read" {
+    let (ground, cells) = (ground_of([-1; 3], [1; 3]) { _p => -1.0 }, Cells.new(fifty_degrees()?))
+    let body = Aabb { low: [METRE; 3], high: [METRE + VOXEL; 3] }
+    assert cells.gather_within(ground, [0; 3], Aabb { low: [0; 3], high: [2 * CELL; 3] })
+    cells.confine(Aabb { low: body.low, high: [METRE + 2 * VOXEL; 3] })
+    assert cells.sweep(body, .X, VOXEL).met is .None
+    assert !cells.overlaps(body) && cells.outside == 0
+    assert cells.sweep(body, .X, VOXEL + 1) == Sweep { moved: VOXEL, met: .Some(.Unread) }
+    assert cells.outside == 1
+    assert cells.overlaps(body.moved(.Y, -1)) && cells.outside == 2
+    assert cells.natural([4, 2, 2]) is .None && cells.outside == 3
+    assert cells.marked(body.moved(.X, VOXEL + 1)) && cells.outside == 4
+}
+
+/// As a place is read by numbers that trap past their type, whoever steps a body asks this first.
+test "a step by the last chunk there is, or from no place at all, has no chunks" {
+    let reach = Reach.of(the_player(), 30, fifty_degrees()?)
+    let at = position([1.0; 3])
+    let (low, high) = (core.world.coords.ChunkPos.new(-1, -1, -1), core.world.coords.ChunkPos.new(1, 1, 1))
+    assert reach.step_chunks(at).get()?.0 == low && reach.step_chunks(position([7.0; 3])).get()?.1 == high
+    for axis in 0u64..3 {
+        for (chunk, offset) in [(std.i32.MAX, 7.9f32), (std.i32.MIN, 0.1)] {
+            let far = at
+            far.chunk[axis] = chunk
+            far.offset[axis] = offset
+            assert reach.step_chunks(far) is .None
+        }
+        let nowhere = at
+        nowhere.offset[axis] = 8.0
+        assert reach.step_chunks(nowhere) is .None
+    }
+}
+
+/// Down a slope that bears nobody, for as long as the ground lasts.
+test "a fall at full speed for a second reads nothing past the reach" {
+    // The fastest fall that the player may be given at the base game's rate.
+    let (limit, lets, refuses) = (fifty_degrees()?, the_player().terminal_speed, 64.0f32)
+    for _ in 0..20 {
+        let middle = (lets + refuses) / 2.0
+        if why(ODD, core.content.MorkHabitus { terminal_speed: middle, ..the_player() }, 30, limit) == "" {
+            lets = middle
+        } else {
+            refuses = middle
+        }
+    }
+    assert lets > 50.0 && refuses < 64.0
+    let slope = ground_of([-2, -2, -2], [4, 16, 4]) { p => 200.0 - p[0] * tan(51.0) - p[1] }
+    let world = World.new(slope, the_player(), 30)
+    // And the most that content allows, at a rate that lets it through.
+    for (terminal, tick_hz) in [(lets, 30u32), (64.0, 60)] {
+        let habitus = core.content.MorkHabitus { terminal_speed: terminal, ..the_player() }
+        std.test.assert_eq("$terminal m/s at $tick_hz Hz", why(ODD, habitus, tick_hz, limit), "")
+        world.holds(habitus, tick_hz)
+        let state = core.movement.ActorState {
+            velocity: [terminal / 2.0, -terminal, 0.0],
+            ..placed([-12.0, 118.0, 0.0])
+        }
+        for _ in 0..tick_hz {
+            let next = world.step(state, core.movement.MoveInput.NEUTRAL)
+            assert !next.grounded && metres(state)[1] - metres(next)[1] > 0.6 * terminal / tick_hz.to_f32()
+            state = next
+        }
+    }
+}
+
+/// A body read back may be on the ground with a speed upward.
+test "a state on the ground brings no rise to read past its room with" {
+    // A floor that drops under a wall of two blocks, so that the walk stops and has to jump, and a roof over both.
+    let ground = ground_of([-1; 3], [1; 3]) { p => (if p[0] <= 4.0 { 0.75 } else { -4.0 }) - p[1] }
+    ground.build([4, 0, -8], [8, 2, 8])
+    ground.build([-8, 6, -8], [8, 7, 8])
+    let habitus = a_zombie()
+    let world = World.new(ground, habitus, 30)
+    let still = stood([2.0 - habitus.radius - 0.01, 0.375, 1.0])
+    let rising = core.movement.ActorState { velocity: [0.0, 1.1, 0.0], ..still }
+    let jumped = world.hunt(rising, forward(EAST))
+    assert !jumped.grounded && jumped.velocity[1] > 0.0
+    assert jumped == world.step(rising, core.movement.MoveInput { jump: true, ..forward(EAST) })
+    assert world.step(rising, forward(EAST)) == world.step(still, forward(EAST))
+}
+
+/// The look under a body at a fast rate and a slow fall is longer than anything its ticks do.
+test "a kind let through is asked about within its reach" {
+    let habitus = core.content.MorkHabitus { step_height: 0.0, terminal_speed: 1.0, ..a_zombie() }
+    std.test.assert_eq("a slow faller", why(ODD, habitus, 1000, fifty_degrees()?), "")
+    let world = World.new(ground_of([-1; 3], [1; 3]) { p => -p[1] }, habitus, 1000)
+    assert world.bears(stood([1.0, 0.0, 1.0])) && !world.bears(stood([1.0, 0.5, 1.0]))
+}
+
+/// Of a wall of two blocks under a roof: the body clears it from the second layer, and at the jump's apex its head is in
+/// the roof.
+test "a jump is asked about from each layer up to its apex" {
+    let ground = ground_of([-1; 3], [1; 3]) { p => -p[1] }
+    ground.build([4, 0, -8], [8, 2, 8])
+    ground.build([4, 6, -8], [8, 7, 8])
+    let habitus = core.content.MorkHabitus { height: 1.9, ..the_player() }
+    let world = World.new(ground, habitus, 30)
+    let jumped = world.hunt(stood([2.0 - habitus.radius - 0.01, 0.0, 1.0]), forward(EAST))
+    assert !jumped.grounded && jumped.velocity[1] > 0.0
+}
+
+/// Up a gully under a roof with a millimetre and a half to spare.
+test "a leg that ran out of parts is nothing to jump over" {
+    let ground = ground_of([-1; 3], [2; 3]) { p =>
+        let (floor, roof) = (p[0] + (p[2] - 4.0).abs() - p[1], p[1] - (p[0] + 8.0))
+        if floor > roof { floor } else { roof }
+    }
+    let habitus = core.content.MorkHabitus {
+        radius: 0.25,
+        height: 3.25 - 1573.0 / METRE.to_f32(),
+        walk_speed: 9.0,
+        ground_acceleration: 1e5,
+        ..a_zombie()
+    }
+    let world = World.new(ground, habitus, 30)
+    // Without the cap on a tick's sweeps, which would come before the leg's last part.
+    world.cells.cap = std.u32.MAX
+    let state = core.movement.ActorState { velocity: [9.0, 0.0, 0.0], ..stood([1.0, 1.50001, 2.0]) }
+    let next = world.hunt(state, forward(EAST))
+    let gone = metres(next)[0] - 1.0
+    assert gone > 0.05 && gone < 9.0 / 30.0 - 0.01
+    // Not stopped, so no jump is asked about, and the sweeps are the walk's own.
+    let sweeps = world.cells.sweeps
+    assert next == world.step(state, forward(EAST)) && world.cells.sweeps == sweeps
+}

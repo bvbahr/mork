@@ -1,0 +1,144 @@
+namespace core.movement.facets
+
+/// The ways a turned walk takes in a tick, one after another, each along one thing more that it met.
+pub const WAYS: u64 = 4
+/// The most walls a tick can meet: one for each leg, and one along each axis for each way a turn takes.
+priv const MOST_WALLS: u64 = 2 + 2 * WAYS
+
+/// -1, 0 or 1, as `by` is below zero, zero or above.
+pub fn sign(by: i32) -> i32 {
+    if by > 0 {
+        1
+    } else if by < 0 {
+        -1
+    } else {
+        0
+    }
+}
+
+/// The heading that a face which stopped a move `by` along x (0) or z (1) closes, of no particular length: its own
+/// where it stands across, and else the move's. With plants a wall is as long as two radii together, whose square times
+/// a push `Line.along` needs more than 64 bits for.
+fn across(face: Face, axis: u64, by: i32) -> [i32; 2] {
+    if face is .Facet(grows) && (grows[0] != 0 || grows[2] != 0) { return [grows[0], grows[2]] }
+    let heading: [i32; 2] = [0; 2]
+    heading[axis] = sign(by)
+    heading
+}
+
+/// How far `way` leads into `wall`, of no particular scale; below zero where it leads away.
+priv fn into(way: [i32; 2], wall: [i32; 2]) -> i64 {
+    way[0].to_i64() * wall[0].to_i64() + way[1].to_i64() * wall[1].to_i64()
+}
+
+/// A way along a wall, or straight on where `wall` is none.
+@derive(Copy, Eq, Show)
+pub struct Line {
+    pub way: [i32; 2],
+    /// The axis to go along first, 0 for x and 1 for z: the one that leads away from the wall, as the other is blocked
+    /// until it has.
+    pub first: u64,
+    priv wall: [i32; 2],
+}
+
+/// The level line of `wall` that `push` goes on by, however the others stand; none where it pushes head-on.
+///
+/// A wall is no more than 65,535 along either axis, as a facet's depth grows by no more. So for a push under 2^30
+/// units, which is a kilometre in a tick and past what a step reads, nothing here comes to 2^63.
+pub fn Line.along(push: [i32; 2], wall: [i32; 2]) -> Option<Line> {
+    let (x, z) = (wall[0].to_i64(), wall[1].to_i64())
+    let along = into(push, [-wall[1], wall[0]])
+    let square = x * x + z * z
+    let whole = [-z * along, x * along]
+    // Told before the way is cut to whole units, as the cut can take all of what leads away. Along a wall that lies on
+    // an axis nothing does, and either goes first.
+    let first: u64 = if whole[0] == 0 || x == 0 || (whole[0] > 0) == (x > 0) { 1 } else { 0 }
+    let line = Line { way: [narrow(whole[0] / square), narrow(whole[1] / square)], first, wall }
+    let way = line.share(line.way, 1, 1)
+    if way == [0, 0] { .None } else { .Some(Line { way, ..line }) }
+}
+
+/// The share `of / by` of a way along this line. What leads into the wall is rounded down, and what leads away is as
+/// long as that asks for: a unit less, and the wall is met again.
+pub fn Line.share(l: Line, way: [i32; 2], of: i32, by: i32) -> [i32; 2] {
+    let part: [i32; 2] = [0; 2]
+    for i in 0u64..2 { part[i] = narrow(way[i].to_i64() * of.to_i64() / by.to_i64()) }
+    let toward = 1 - l.first
+    let deep = part[toward].to_i64() * l.wall[toward].to_i64()
+    if deep > 0 && l.wall[l.first] != 0 {
+        let wall = l.wall[l.first].to_i64().abs()
+        part[l.first] = -narrow((deep + wall - 1) / wall) * sign(l.wall[l.first])
+    }
+    part
+}
+
+/// As much of this line as takes a body that has `gone` so far no further than `most` along either axis.
+pub fn Line.within(l: Line, gone: [i32; 2], most: i32) -> Line {
+    let out = l
+    for i in 0u64..2 {
+        let room = std.num.max(most.saturating_sub(gone[i].saturating_mul(sign(out.way[i]))), 0)
+        if out.way[i].abs() > room { out.way = out.share(out.way, room, out.way[i].abs()) }
+    }
+    out
+}
+
+/// What of `speed` along x and z runs along this line, and nothing where it runs back.
+pub fn Line.held(l: Line, speed: [f32; 2]) -> [f32; 2] {
+    // Rounded once, in a fixed order.
+    let (x, z) = (l.way[0].to_f32(), l.way[1].to_f32())
+    let share = (speed[0] * x + speed[1] * z) / (x * x + z * z)
+    // Written out, as the greater of two zeros could come with either sign, and the speed's bits would show it.
+    if !(share > 0.0) { share = 0.0 }
+    [x * share, z * share]
+}
+
+/// Which way a walk goes on along what stopped it. Each thing it met is a wall: a heading, on the level, that the walk
+/// may not go into. What is left of the walk goes along the longest of the walls' level lines that enters none of them,
+/// and nowhere where every line does: the projection of the walk onto the cone the walls leave, as `Faces.way` is a
+/// fall's.
+@derive(Copy, Eq, Show)
+pub struct Walls {
+    priv held: [[i32; 2]; 10],
+    pub count: u64,
+}
+
+pub const Walls.NONE: Walls = Walls { held: [[0; 2]; 10], count: 0 }
+
+/// Holds `wall` from here on. Says whether it is a new one.
+pub fn Walls.add(mut w: Walls, wall: [i32; 2]) -> bool {
+    if w.count == MOST_WALLS { return false }
+    for i in 0..w.count {
+        if w.held[i] == wall { return false }
+    }
+    w.held[w.count] = wall
+    w.count += 1
+    true
+}
+
+/// Whether `way` leads into none of them.
+priv fn Walls.clear(w: Walls, way: [i32; 2]) -> bool {
+    for i in 0..w.count {
+        if into(way, w.held[i]) > 0 { return false }
+    }
+    true
+}
+
+/// The way that `push` goes on by; none where the walls shut it in.
+pub fn Walls.line(w: Walls, push: [i32; 2]) -> Option<Line> {
+    if w.clear(push) {
+        let first: u64 = 0
+        for i in 0..w.count {
+            if push[1].to_i64() * w.held[i][1].to_i64() < 0 { first = 1 }
+        }
+        return .Some(Line { way: push, first, wall: [0; 2] })
+    }
+    let best: Option<Line> = .None
+    for i in 0..w.count {
+        if into(push, w.held[i]) <= 0 { continue }
+        if Line.along(push, w.held[i]) is .Some(line) && w.clear(line.way) {
+            if best is .Some(held) && into(line.way, line.way) <= into(held.way, held.way) { continue }
+            best = .Some(line)
+        }
+    }
+    best
+}

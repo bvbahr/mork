@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# limits <piece>...: times `<piece>.rust` and `<piece>.blood`, which stand beside it, as `turns` does, and fails where the
+# middle of Blood's samples isn't under 1.25 times the Rust's. On a loaded host it says nothing either way.
+set -euo pipefail
+shopt -s inherit_errexit
+cd "$(dirname "$0")"
+limit=1.25
+failed=0
+for piece in "$@"; do
+    echo "== $piece"
+    told=$(./turns 20 9 "$piece.rust" "$piece.blood")
+    echo "$told"
+    times=$(awk -v name="$piece.blood" '$1 == name { print $NF }' <<<"$told")
+    if ! awk -v times="$times" -v limit="$limit" 'BEGIN { exit !(times > 0 && times < limit) }'; then
+        echo "limits: $piece takes $times times the Rust's, and the limit is $limit"
+        failed=1
+    fi
+done
+[ "$failed" = 1 ] || echo "limits: each takes under $limit times the Rust's"
+exit "$failed"

@@ -1,0 +1,487 @@
+/// Falls turned along what does not bear the body, on grounds made to catch one that is turned in too long a piece, and
+/// the question of whether anything bears it.
+namespace core.movement.facets
+
+/// The radius of the body that the slot is made for, 5/16 m, in whole units.
+priv const SLOT_RADIUS: f64 = 0.3125
+
+/// Two steep faces `h = s (|x - z| - 2 r) - c (x + z)` in voxels, with stairs of cubes as a roof at `top` where there is
+/// one.
+priv fn slot_of(s: f64, c: f64, radius: f64, top: Option<f64>) -> Store {
+    // How strongly the corners may say their depth, so that none runs past what is kept.
+    let k: f64 = if s <= 4.0 { 1.0 } else if s <= 2900.0 { 64.0 } else { 128.0 }
+    let out = ground_of([-1; 3], [1; 3]) { p =>
+        (s * ((p[0] - p[2]).abs() - 4.0 * radius) - c * (p[0] + p[2]) - p[1]) / k
+    }
+    if top is .Some(top) {
+        for x in -10i32..10 {
+            for z in -10i32..10 {
+                let low = (top - 2.0 * c * std.num.max(x, z).to_f64()).ceil().to_i32_sat()
+                out.build([x, std.num.max(low, -16), z], [x + 1, std.num.min(low + 3, 16), z + 1])
+            }
+        }
+    }
+    out
+}
+
+/// The slot, and the height that just fits under its roof.
+priv fn slot(s: f64, c: f64, roofed: bool) -> (Store, f64) {
+    let top: f64 = 4.0
+    (slot_of(s, c, SLOT_RADIUS, if roofed { .Some(top) } else { .None }), (top - 4.0 * SLOT_RADIUS * c) / 2.0)
+}
+
+priv fn slim(height: f64) -> core.content.MorkHabitus {
+    core.content.MorkHabitus { radius: SLOT_RADIUS.to_f32(), height: height.to_f32(), ..the_player() }
+}
+
+/// What a body did that was let go at rest.
+struct Alone {
+    grounded: u32,
+    /// The ticks that it was neither borne in nor lower after.
+    hung: u32,
+    /// The least that it sank in a tick once it was well under way.
+    least: i32,
+}
+
+priv fn World.alone(mut w: World, from: [f32; 3], ticks: u32) -> Alone {
+    let (now, out) = (placed(from), Alone { grounded: 0, hung: 0, least: std.i32.MAX })
+    assert w.clear(now)
+    for tick in 0..ticks {
+        let next = w.step(now, core.movement.MoveInput.NEUTRAL)
+        let down = sank(now, next)
+        if tick >= 10 { out.least = std.num.min(out.least, down) }
+        if next.grounded { out.grounded += 1 } else if down <= 0 { out.hung += 1 }
+        now = next
+    }
+    out
+}
+
+/// The gully whose line the forms turn: its sides rise to `z = x` along which it runs down.
+priv fn gully(form: u32) -> Store {
+    under { x, z =>
+        let at = unturned([x, z], form)
+        2.5 - at[0] - at[1] + 2.0 * (at[0] - at[1]).abs()
+    }
+}
+
+/// How far down its line the body is.
+priv fn down_line(state: core.movement.ActorState, form: u32) -> f64 {
+    let at = seen(state, form)
+    (at[0] + at[1]) / 2.0
+}
+
+/// A body that has come down the gully's line at speed, a tenth of a second before.
+priv fn into_gully(habitus: core.content.MorkHabitus, form: u32) -> core.movement.ActorState {
+    core.movement.ActorState {
+        velocity: [0.0, -(10.0 * 1.125 - habitus.gravity / 10.0), 0.0],
+        ..placed(feet_at([1.125, 1.125], 0.25, form))
+    }
+}
+
+test "a ledge hung from a gully's roof passes only bodies that fit" {
+    let (met, asked): (f64, u32) = (1.1875, 0)
+    for form in 0..FORMS {
+        let ground = gully(form)
+        for x in -8i32..16 {
+            for z in -8i32..16 {
+                let low: i32 = if x >= 3 && z >= 3 { 3 } else { 4 }
+                for y in low..8 { ground.block([x, z], y, form) }
+            }
+        }
+        let world = World.new(ground, the_player(), 10)
+        for (tall, passes) in [(1.35f64, true), (1.37, true), (1.40, false)] {
+            world.holds(slim(tall), 10)
+            let start = into_gully(slim(tall), form)
+            // The mirrored forms bend the planes otherwise, and some of them leave no room to start in.
+            if !world.clear(start) { continue }
+            asked += 1
+            let states = world.run(start, core.movement.MoveInput.NEUTRAL, 10)
+            let (first, end) = (states[0], states[9])
+            if passes {
+                assert down_line(end, form) > met + 0.5
+                continue
+            }
+            for state in states { assert down_line(state, form) <= met + 1e-3 }
+            // It is stopped by the ledge and not before it, and there it is borne or still on its way down.
+            assert down_line(first, form) > met - 0.02
+            assert end.grounded || height(end) < height(first)
+        }
+    }
+    assert asked >= 12
+}
+
+/// A face further up that leans like the one slid along still narrows the gap under a roof.
+test "a higher face that leans alike still stops a tall body" {
+    let cases: [(f64, bool, f64, bool); 10] = [
+        (0.0, true, 1.444, true),
+        (0.0, true, 1.600, true),
+        (0.0, true, 1.675, true),
+        (0.0, true, 1.695, true),
+        (0.0, true, 1.725, false),
+        (0.25, false, 1.800, true),
+        (0.25, true, 1.444, true),
+        (0.25, true, 1.464, true),
+        (0.25, true, 1.494, false),
+        (0.25, true, 1.675, false),
+    ]
+    for (more, roofed, tall, passes) in cases {
+        let ground = ground_of([-1, -3, -1], [1, 3, 1]) { p =>
+            let further = if p[0] >= 0.0 { 2.0 * more * std.num.clamp(p[2] / 4.0, 0.0, 1.0) } else { 0.0 }
+            2.0 * p[0].abs() - 2.0 * p[2] + further - p[1]
+        }
+        if roofed {
+            for z in -15i32..15 { ground.build([-6, 7 - 2 * z, z], [6, 13 - 2 * z, z + 1]) }
+        }
+        let habitus = core.content.MorkHabitus { height: tall.to_f32(), ..the_player() }
+        let world = World.new(ground, habitus, 30)
+        for tick_hz in [10u32, 30] {
+            world.holds(habitus, tick_hz)
+            let z: f32 = -5.0 + 0.15
+            let now = placed([0.0, 1.2 - 2.0 * z + 0.02, z])
+            assert world.clear(now)
+            for _ in 0..2 * tick_hz {
+                now = world.step(now, core.movement.MoveInput.NEUTRAL)
+                if metres(now)[2] > 5.0 { break }
+            }
+            let (end, said) = (metres(now)[2], "$more more, a roof $roofed, $tall m high at $tick_hz Hz")
+            std.test.assert_msg(now.grounded != passes && (if passes { end > 2.5 } else { end < 2.25 }), "$said: to $end")
+        }
+    }
+}
+
+/// Lets a body down from `low` onto the ground under it, as far as `deep` metres.
+priv fn World.onto(mut w: World, low: [i32; 3], deep: i32) -> Aabb {
+    let body = BodyBox.new(0.3, 1.8).at(low)
+    let bounds = body
+    bounds.low[1] -= deep * METRE
+    assert w.cells.gather_within(w.ground, [0; 3], bounds)
+    let fell = w.cells.sweep(body, .Y, -deep * METRE)
+    assert fell.met.is_some()
+    body.moved(.Y, fell.moved)
+}
+
+/// The feet's low corner after a fall from `body` in so many parts of a length, or fewer where one is borne.
+priv fn World.falls(mut w: World, body: Aabb, parts: u32, far: i32) -> [i32; 3] {
+    let bounds = body
+    for i in [0u64, 2] {
+        bounds.low[i] -= 2 * METRE
+        bounds.high[i] += 2 * METRE
+    }
+    bounds.low[1] -= 4 * METRE
+    bounds.high[1] += METRE / 4
+    // Only a step takes the count of sweeps back to nothing, and past the cap a fall is cut short.
+    w.cells = Cells.checking(w.reach.limit)
+    assert w.cells.gather_within(w.ground, [0; 3], bounds)
+    let walker = Walker.new<Store>(body, w.reach, .None)
+    for _ in 0..parts {
+        if walker.borne(mut w.cells) { break }
+        walker.fall(mut w.cells, far, false)
+    }
+    assert w.cells.outside == 0
+    walker.now.body.low
+}
+
+priv fn apart(a: [i32; 3], b: [i32; 3]) -> f64 {
+    let sum: f64 = 0.0
+    for i in 0u64..3 {
+        let by = (a[i] - b[i]).to_f64() / METRE.to_f64()
+        sum += by * by
+    }
+    sum.sqrt()
+}
+
+/// A plane, a sharp crease, and a slope that gives way to a steeper one on a cell's border. In the crease a piece as
+/// short as a part goes a quarter of it across and along before it drops, so that the two may end as far apart as the
+/// diagonal of an eighth of one.
+test "a fall at once and in eight parts ends in the same place" {
+    let in_crease = (PART.to_f64() / METRE.to_f64() / 8.0 * 2.0f64.sqrt() * 1000.0).ceil() / 1000.0
+    for n in 0..3 {
+        let ground = match n {
+            0 => under { x, _z => 14.0 - 2.0 * x },
+            1 => under { x, z => 10.0 + 2.0 * (x - 4.0).abs() - 2.0 * z },
+            _ => under { x, _z => if x <= 4.0 { 14.0 - 2.5 * x } else { 4.0 - 3.5 * (x - 4.0) } },
+        }
+        let (world, metre) = (World.new(ground, the_player(), 30), METRE.to_f64())
+        for at in 0i32..8 {
+            let x = match n {
+                0 => METRE + at * METRE / 9 + 7,
+                1 => (1.84 * metre).to_i32_sat() + at * (0.045 * metre).to_i32_sat() + 7,
+                _ => (2.04 * metre).to_i32_sat() + at * (0.03 * metre).to_i32_sat() + 7,
+            }
+            let body = world.onto([x, 8 * METRE, METRE / 2 + at * 1013], 8)
+            let (whole, parts) = (world.falls(body, 1, METRE), world.falls(body, 8, METRE / 8))
+            let bound = if n == 1 { in_crease } else { 0.004 }
+            std.test.assert_msg(apart(whole, parts) <= bound, "ground $n from $at: ${apart(whole, parts)} m apart")
+            // Off the first slope's end and down onto the second.
+            assert n != 2 || body.low[0] < 2 * METRE && whole[0] > 2 * METRE && parts[0] > 2 * METRE
+        }
+    }
+}
+
+test "most falls on rough ground end within a centimetre of the same fall in eight parts" {
+    let (r, within) = (Rng { state: 4004 }, 0u32)
+    for _ in 0..100 {
+        let salt = r.next()
+        let ground = ground_of([-1; 3], [2; 3]) { p => 4.0 + drawn_by(salt, p[0], p[2], 80) - p[1] }
+        let world = World.new(ground, the_player(), 30)
+        for _ in 0..8 {
+            let low = [r.to(6 * METRE) + METRE, 9 * METRE, r.to(6 * METRE) + METRE]
+            let body = world.onto(low, 9)
+            if apart(world.falls(body, 1, METRE), world.falls(body, 8, METRE / 8)) <= 0.01 { within += 1 }
+        }
+    }
+    std.test.assert_msg(within >= 600, "$within of 800")
+}
+
+/// Every straight piece of such a fall, the slide along the block among them, drops at least 9/13 of its length, which
+/// is 2.077 m of 3.
+test "a fall off a slope onto a second slope and past a block falls on" {
+    let ground = under { x, z => if x <= 4.0 { 12.0 - x - 1.5 * z } else { 8.0 - 1.5 * (x - 4.0) - 1.5 * z } }
+    ground.build([5, -12, 2], [6, 12, 3])
+    let (world, metre) = (World.new(ground, the_player(), 30), METRE.to_f64())
+    for at in [0.43f64, 0.46, 0.49, 0.52] {
+        let body = world.onto([(2.21 * metre).to_i32_sat(), 6 * METRE, (at * metre).to_i32_sat()], 6)
+        assert body.low[0] < 2 * METRE && body.high[2] < METRE
+        let end = world.falls(body, 1, 3 * METRE)
+        assert end[0] > 3 * METRE
+        std.test.assert_msg((body.low[1] - end[1]).to_f64() / metre > 2.07, "from $at: to ${end[1]}")
+    }
+}
+
+test "an open slot parts steep from gentle up to nearly upright sides" {
+    for s in [80.0f64, 200.0, 600.0, 900.0, 1000.0] {
+        // Its line falls by 54.7 degrees, and then by 49.
+        let (steep, tall) = slot(s, 1.0, false)
+        let world = World.new(steep, slim(tall), 30)
+        let sliding = world.alone([-0.9375, 2.0 * 0.9375, -0.9375], 40)
+        assert sliding.grounded == 0 && sliding.least > 9_000
+        let (gentle, high) = slot(s, 0.8125, false)
+        let other = World.new(gentle, slim(high), 30)
+        assert other.alone([-0.9375, 2.0 * 0.8125 * 0.9375, -0.9375], 40).grounded == 40
+    }
+}
+
+/// With `spare` units over the head. Where scaling leaves a piece no unit down, the least piece there is goes, and at the
+/// fine grain the feet rise before the head does.
+test "a steep slot under a roof that touches the head keeps a body falling" {
+    for (s, spare) in [
+        (900.0f64, 66i32),
+        (900.0, 1024),
+        (1000.0, 66),
+        (1000.0, 1024),
+        // In the gentlest slot the body goes along as it falls, and with nothing to spare a voxel of the roof stops it.
+        (2.0, 8),
+        (2.0, 66),
+        (80.0, 0),
+        (80.0, 66),
+        (600.0, 0),
+        (600.0, 66),
+    ] {
+        let (ground, tall) = slot(s, 1.0, true)
+        let world = World.new(ground, slim(tall - spare.to_f64() / METRE.to_f64()), 30)
+        let fell = world.alone([-0.9375, 2.0 * 0.9375, -0.9375], 40)
+        let said = "$s with $spare to spare: on the ground ${fell.grounded}, hung ${fell.hung}, least ${fell.least}"
+        std.test.assert_msg(fell.grounded == 0 && fell.hung == 0 && fell.least >= 75, said)
+    }
+}
+
+/// Under a step of the roof not one unit lower fits, and a body that hung there could never jump.
+test "where not one unit lower fits under a roof the body stands" {
+    for past in [1i32, 40, 200] {
+        let (ground, tall) = slot(2000.0, 1.0, true)
+        let at = -0.5 - SLOT_RADIUS + past.to_f64() / METRE.to_f64()
+        let world = World.new(ground, slim(tall), 30)
+        assert world.alone([at.to_f32(), (-2.0 * at).to_f32(), at.to_f32()], 40).grounded == 40
+    }
+}
+
+/// Once its pieces run out without having sunk, the question asks for one unit down before it says that a body is
+/// borne. At this rate and gravity a fall from rest is just as long as the question's own.
+test "a question that ran out asks one unit down, and the tick sinks by it" {
+    let ground = ground_of([-1; 3], [2; 3]) { p => (-p[0] - 360.0 * p[1]) / (4.0 * 256.0) }
+    let habitus = core.content.MorkHabitus { radius: 0.25, gravity: 16.0, ..the_player() }
+    let world = World.new(ground, habitus, 32)
+    world.limited(0)
+    let start = placed([0.25, 0.0, 0.25])
+    assert world.clear(start) && !world.bears(start)
+    let next = world.step(start, core.movement.MoveInput.NEUTRAL)
+    assert !next.grounded && sank(start, next) >= 1
+}
+
+test "small bodies on roofed creases stay clear of both" {
+    let runs: u32 = 0
+    for s in [2.0f64, 10.0, 200.0] {
+        for c in [1.0f64, 2.0] {
+            if c >= s { continue }
+            for room in [0.12f64, 0.17, 0.27] {
+                for (spare, roofed) in [(0.02f64, false), (0.02, true), (0.012, true), (0.005, true)] {
+                    let radius = (1.0 - 2.0 * room) / 4.0 / c
+                    let ground = slot_of(s, c, radius, if roofed { .Some(1.0) } else { .None })
+                    let habitus = core.content.MorkHabitus {
+                        radius: radius.to_f32(),
+                        height: (room - spare).to_f32(),
+                        ..the_player()
+                    }
+                    let world = World.new(ground, habitus, 30)
+                    for tick_hz in [10u32, 30] {
+                        world.holds(habitus, tick_hz)
+                        for n in 0..3 {
+                            let at = -1.1 + (4 * n).to_f64() * 0.1137
+                            let start = placed([at.to_f32(), (-2.0 * c * at + 0.004).to_f32(), at.to_f32()])
+                            if !world.clear(start) { continue }
+                            runs += 1
+                            world.after(start, core.movement.MoveInput.NEUTRAL, 15)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert runs >= 300
+}
+
+/// Leaves the body alone for two seconds, in which it comes to stand, and in which no tick's fall of the question's
+/// length or more leaves it neither borne nor lower.
+priv fn World.settles(mut w: World, from: core.movement.ActorState) -> bool {
+    let (now, still) = (from, core.movement.MoveInput.NEUTRAL)
+    for _ in 0..60 {
+        let next = w.step(now, still)
+        let falls = -way_of(core.movement.walking(w.reach.habitus, w.reach.dt, now, still)[1], w.reach.dt)
+        if now.velocity[1] <= 0.0 && falls >= PROBE && !next.grounded && sank(now, next) <= 0 { return false }
+        now = next
+    }
+    now.grounded
+}
+
+/// Bodies roam under low roofs and hanging blocks, and left alone every one of them comes to stand.
+test "no body hangs under low roofs and hanging blocks" {
+    let (r, walked) = (Rng { state: 77 }, 0u32)
+    for _ in 0..12 {
+        let salt = r.next()
+        // A floor within a voxel and a half of zero, and over it a roof four to eight voxels up.
+        let ground = ground_of([-2; 3], [2; 3]) { p =>
+            let column = p[0].to_i64().cast_unsigned() << 20 ^ p[2].to_i64().cast_unsigned()
+            let (one, other) = (drawn_at(salt ^ 1 << 56 ^ column), drawn_at(salt ^ 2 << 56 ^ column))
+            let floor = 3.0 * one - 1.5
+            std.num.max(floor - p[1], p[1] - (floor + 4.0 + 4.0 * other))
+        }
+        for _ in 0..120 {
+            let (x, y, z) = (r.to(24), r.to(4), r.to(24))
+            ground.set_mark([x - 12, y + 3, z - 12], .Whole)
+        }
+        let world = World.new(ground, the_player(), 30)
+        for habitus in [the_player(), a_zombie()] {
+            world.holds(habitus, 30)
+            for _ in 0..12 {
+                let now = placed([r.to(100).to_f32() / 10.0 - 5.0, 0.8, r.to(100).to_f32() / 10.0 - 5.0])
+                if !world.clear(now) { continue }
+                now = world.after(now, core.movement.MoveInput.NEUTRAL, 30)
+                for _ in 0..4 { now = world.after(now, forward(r.to(65_536).to_u16()), 15) }
+                std.test.assert_msg(world.settles(now), "salt $salt: hangs after $now")
+                walked += 1
+            }
+        }
+    }
+    // Most starts are inside a roof or a block.
+    assert walked >= 40
+    // A slot that ends on a flat floor holds a body between its walls, so that no leg gets it past a fall that starves.
+    let (ground, tall) = slot(2.0, 1.0, true)
+    ground.build([-10, -1, -10], [10, 0, 10])
+    let world = World.new(ground, slim(tall - 0.05), 30)
+    assert world.clear(placed([-0.75, 1.5, -0.75])) && world.settles(placed([-0.75, 1.5, -0.75]))
+}
+
+priv fn drawn_at(n: u64) -> f64 { (n.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 54).to_f64() / 1024.0 }
+
+/// Ground of random depths, of roofs, pinches and pockets, with one voxel in twenty marked and rooms of 2 to 6 voxels a
+/// side dug into it, as the Rust's tests draw it by `seed`.
+priv fn warren(seed: u64) -> Store {
+    let ground = ground_of([0; 3], [4; 3]) { p =>
+        let mixed = seed ^ 0x9e37_79b9_7f4a_7c15
+        for place in p {
+            mixed = (mixed ^ (place / 4.0).to_i32_sat().to_u64()).wrapping_mul(0xbf58_476d_1ce4_e5b9)
+            mixed ^= mixed >> 31
+        }
+        ((mixed % 1536).to_f64() - 1000.0) / 256.0
+    }
+    let marks = Rng { state: seed | 1 }
+    for _ in 0..4 * 4 * 4 * 16 * 16 * 16 / 20 {
+        let voxel = [marks.to(64), marks.to(64), marks.to(64)]
+        ground.set_mark(voxel, if marks.to(2) == 0 { Mark.Nothing } else { Mark.Whole })
+    }
+    let rooms = Rng { state: seed.rotate_left(17) | 1 }
+    for _ in 0..600 {
+        let low = [rooms.to(64), rooms.to(64), rooms.to(64)]
+        let size = [2 + rooms.to(5), 2 + rooms.to(5), 2 + rooms.to(5)]
+        // What of a room is past the ground that is held is no voxel of it.
+        ground.dig(low, [
+            std.num.min(low[0] + size[0], 64),
+            std.num.min(low[1] + size[1], 64),
+            std.num.min(low[2] + size[2], 64),
+        ])
+    }
+    ground
+}
+
+/// A fall of 1/64 m or more that got no unit lower goes back to its start.
+test "a fall that got no lower takes the question's own way" {
+    let world = World.new(warren(1), the_player(), 30)
+    let state = core.movement.ActorState {
+        position: core.actors.position.MorkPosition { chunk: [1, 1, 1], offset: [1.3994646, 0.48722267, 6.0146313] },
+        velocity: [0.0, -0.8000001, 0.0],
+        ..core.movement.ActorState.NEW
+    }
+    let next = world.step(state, core.movement.MoveInput.NEUTRAL)
+    assert next.grounded
+    std.test.assert_eq("how far it sank", sank(state, next), 10_520)
+}
+
+test "a fall onto steep ground slides to its foot and stands" {
+    let world = World.new(under { x, _z => 8.0 + std.num.max(x - 8.0, 0.0) * tan(60.0) }, the_player(), 30)
+    let end = world.after(placed([6.0, 9.0, 4.0]), core.movement.MoveInput.NEUTRAL, 60)
+    let at = metres(end)
+    assert end.grounded && at[0] <= 4.0 + the_player().radius + 0.05 && (at[1] - 4.0).abs() < 0.05
+}
+
+/// Two slopes whose shared line runs down to the far corner, where a wall stands across one axis: the fall's two axes
+/// are stopped at different times.
+test "a fall into a gully against a wall never gains height" {
+    let habitus = core.content.MorkHabitus { radius: 0.25, ..the_player() }
+    for (mirrored, swapped) in [(false, false), (false, true), (true, false), (true, true)] {
+        let ground = under { x, z =>
+            let (a, b) = if swapped { (z / 2.0, x / 2.0) } else { (x / 2.0, z / 2.0) }
+            let (across, along) = if mirrored { (2.5 - a, 2.5 - b) } else { (a, b) }
+            2.0 * (1.5 - across - along + 2.0 * (across - along).abs())
+        }
+        let wall = if mirrored { 1 } else { 3 }
+        if swapped {
+            ground.build([wall, 0, -8], [wall + 1, 16, 24])
+        } else {
+            ground.build([-8, 0, wall], [24, 16, wall + 1])
+        }
+        let world = World.new(ground, habitus, 30)
+        let start = core.movement.ActorState {
+            velocity: [0.0, -48.75 + habitus.gravity * world.reach.dt, 0.0],
+            ..placed([1.25, 0.125, 1.25])
+        }
+        let end = metres(world.step(start, core.movement.MoveInput.NEUTRAL))
+        std.test.assert_msg(end[1].abs() <= 0.001, "mirrored $mirrored, swapped $swapped: ends at ${end[1]}")
+    }
+}
+
+test "a fall beside a wall gets down along it" {
+    // Ground of 60 degrees that falls toward x and z alike, and a wall across z.
+    let each = tan(60.0) / 2.0f64.sqrt()
+    let ground = under { x, z => 24.0 - (x + z - 12.0) * each }
+    ground.build([-16, -32, 12], [48, 64, 13])
+    let world = World.new(ground, the_player(), 30)
+    let start = placed([2.0, 14.0, 6.0 - the_player().radius])
+    let (now, landed): (core.movement.ActorState, Option<f32>) = (start, .None)
+    for _ in 0..45 {
+        let next = world.step(now, core.movement.MoveInput.NEUTRAL)
+        if landed.is_some() { assert metres(next)[0] > metres(now)[0] && metres(next)[1] < metres(now)[1] }
+        if landed is .None && next.velocity[0] > 0.5 { landed = .Some(metres(next)[1]) }
+        now = next
+    }
+    assert metres(now)[1] < landed.get()? - 2.0
+}

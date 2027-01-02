@@ -1,0 +1,44 @@
+/// Boxes in a cell as `core/examples/faceted/depths.rs` writes them, which says how they lie.
+namespace core.recorded.depth
+
+pub struct Depths {
+    ground: bool,
+    nodes: [i16; 8],
+    clip: core.movement.facets.Aabb,
+    axis: u64,
+    up: bool,
+}
+
+impl core.recorded.Case for Depths {
+    fn read(bytes: [u8]) -> Option<Depths> {
+        let from = std.bytes.Reader.new(bytes)
+        let ground = from.u8()? == 1
+        let nodes: [i16; 8] = [0; 8]
+        for i in 0u64..8 { nodes[i] = from.i16_le()? }
+        let clip = core.recorded.scene.box(mut from)?
+        .Some(Depths { ground, nodes, clip, axis: from.u8()?.to_u64(), up: from.u8()? == 1 })
+    }
+
+    fn ground(c: Depths) -> bool { c.ground }
+
+    fn answer(c: Depths) -> u64 {
+        let shape = core.movement.facets.depth.Shape.of(c.nodes)
+        let digest = core.world.hash.OFFSET_BASIS
+        let filled = core.movement.facets.depth.filled(shape, c.clip)
+        for bits in [shape.holds, core.movement.facets.depth.meeting(c.clip), filled] {
+            digest = core.recorded.fold(digest, bits.to_i64())
+        }
+        for t in 0..core.movement.facets.depth.TETRAHEDRA {
+            let side = core.movement.facets.depth.Side { axis: c.axis, up: c.up }
+            let (low, grows) = (shape.low_depth, shape.grows[t])
+            let still = core.movement.facets.depth.greatest(low, grows, t, c.clip, .None)
+            let moving = core.movement.facets.depth.greatest(low, grows, t, c.clip, .Some(side))
+            let shares = core.movement.facets.depth.shares(t, c.clip)
+            digest = core.recorded.fold(digest, if shares { 1 } else { 0 })
+            digest = core.recorded.fold(digest, if still is .Some(g) { g.depth } else { std.i64.MIN })
+            digest = core.recorded.fold(digest, if moving is .Some(g) { g.depth } else { std.i64.MIN })
+            digest = core.recorded.fold(digest, if moving is .Some(g) { g.growth } else { -1 })
+        }
+        digest
+    }
+}

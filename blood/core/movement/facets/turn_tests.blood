@@ -1,0 +1,269 @@
+/// What a walk makes of a thing that stops it: it goes along the thing's level line, along the line two things share, or
+/// stands still where they shut it in. Angles are in degrees from +x toward +z; a face's is the way up it. Those with a
+/// trunk in the way come with the plants.
+namespace core.movement.facets
+
+/// The voxels that a face rises over the floor before it, past what a body here gets to.
+priv const HIGH: f64 = 40.0
+
+/// A face by the angle it rises toward and how steep it is.
+@derive(Copy)
+priv struct Rise { up: f64, steep: f64 }
+
+/// How far a place lies toward `angle` from the origin.
+priv fn toward_angle(x: f64, z: f64, angle: f64) -> f64 {
+    let (sin, cos) = (angle * std.f64.PI / 180.0).sin_cos()
+    x * cos + z * sin
+}
+
+priv fn yaw_at(angle: f64) -> u16 { yaw_to([toward_angle(1.0, 0.0, angle), toward_angle(0.0, 1.0, angle)]) }
+
+/// A level floor and faces that rise out of it along lines through the origin.
+priv fn walled(all: Vec<Rise>) -> Store {
+    under { x, z =>
+        let most: f64 = 0.0
+        for face in all { most = std.num.max(most, toward_angle(x, z, face.up) * tan(face.steep)) }
+        4.0 + std.num.min(most, HIGH)
+    }
+}
+
+/// A slope that goes on down before the origin and a face out of it.
+priv fn face_beside(slope: Rise, face: Rise) -> Store {
+    under { x, z =>
+        let (on, out) = (
+            toward_angle(x, z, slope.up) * tan(slope.steep),
+            std.num.clamp(toward_angle(x, z, face.up) * tan(face.steep), 0.0, HIGH),
+        )
+        4.0 + std.num.max(on, out)
+    }
+}
+
+/// A body let down so many metres before the origin, seen toward `angle`.
+priv fn World.lie_before(mut w: World, metres: f64, angle: f64) -> core.movement.ActorState {
+    w.lie([toward_angle(-metres, 0.0, angle).to_f32(), 3.0, toward_angle(0.0, -metres, angle).to_f32()])
+}
+
+/// The start, and the states of so many ticks after it.
+priv fn World.walks(
+    mut w: World,
+    start: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    ticks: u32,
+) -> Vec<core.movement.ActorState> {
+    let states: Vec<core.movement.ActorState> = [start]
+    for n in 0..ticks.to_u64() { states.push(w.step(states[n], input)) }
+    states
+}
+
+/// How far apart two places are, seen from above, in metres.
+priv fn apart_on_map(a: core.movement.ActorState, b: core.movement.ActorState) -> f32 {
+    let way = a.position.to(b.position)
+    way[0].hypot(way[2])
+}
+
+/// Walks a player for three seconds from before the origin, and holds the walk to going on within the limit: in the two
+/// seconds after the first, over a metre.
+priv fn goes_along(move ground: Store, metres: f64, from: f64, push: f64, said: str) needs { std.test.Asserts } {
+    let world = World.new(ground, the_player(), 30)
+    let start = world.lie_before(metres, from)
+    let states = world.walks(start, forward(yaw_at(push)), 90)
+    let way = apart_on_map(states[30], states[90])
+    std.test.assert_msg(way > 1.0, "$said, pushed toward $push: $way m")
+    holds_the_limit(states, said)
+}
+
+test "a walk into one steep face goes along it" {
+    for (up, steep, push) in [(25.0f64, 52.0f64, 45.0f64), (15.0, 65.0, 60.0), (25.0, 53.0, 55.0), (45.0, 55.0, 75.0)] {
+        goes_along(walled([Rise { up, steep }]), 2.0, up, push, "a face of $steep toward $up")
+    }
+}
+
+test "a walk between two steep faces goes along the one that leaves a way" {
+    // The last two are pushed so that a leg is stopped by a face that it leads away from.
+    for (one, other, push) in [
+        (Rise { up: 30.0, steep: 55.0 }, Rise { up: 150.0, steep: 55.0 }, 90.0f64),
+        (Rise { up: 30.0, steep: 65.0 }, Rise { up: 130.0, steep: 52.0 }, 80.0),
+        (Rise { up: 70.0, steep: 65.0 }, Rise { up: 110.0, steep: 52.0 }, 50.0),
+        (Rise { up: 30.0, steep: 65.0 }, Rise { up: 170.0, steep: 52.0 }, 100.0),
+        (Rise { up: 30.0, steep: 65.0 }, Rise { up: 130.0, steep: 52.0 }, 100.0),
+    ] {
+        goes_along(walled([one, other]), 3.0, (one.up + other.up) / 2.0, push, "faces toward ${one.up} and ${other.up}")
+    }
+}
+
+test "a body shut in stands still in place and speed" {
+    let cases: [(Vec<Rise>, f64, f64, f64); 4] = [
+        ([Rise { up: 25.0, steep: 53.0 }], 2.0, 25.0, 5.0),
+        ([Rise { up: 70.0, steep: 52.0 }, Rise { up: 130.0, steep: 60.0 }], 3.0, 100.0, 120.0),
+        ([Rise { up: 70.0, steep: 52.0 }, Rise { up: 150.0, steep: 60.0 }], 3.0, 110.0, 110.0),
+        ([Rise { up: 50.0, steep: 52.0 }, Rise { up: 130.0, steep: 60.0 }], 3.0, 90.0, 90.0),
+    ]
+    for (all, metres, from, push) in cases {
+        let world = World.new(walled(all), the_player(), 30)
+        let start = world.lie_before(metres, from)
+        let states = world.walks(start, forward(yaw_at(push)), 120)
+        for n in 91u64..121 { std.test.assert_msg(states[n] == states[90], "from $from, pushed toward $push: moves on") }
+        holds_the_limit(states, "a body shut in")
+    }
+}
+
+test "no walk along a steep face climbs it" {
+    // A wall of 55 degrees out of a level floor and out of slopes that bear, pushed at from every side.
+    for slope in [0.0f64, 30.0, 45.0] {
+        for up in [10.0f64, 45.0, 70.0] {
+            let ground = face_beside(Rise { up: up + 100.0, steep: slope }, Rise { up, steep: 55.0 })
+            let world = World.new(ground, the_player(), 30)
+            let start = world.lie_before(1.0, up)
+            for turn in [-75.0f64, -45.0, -20.0, 0.0, 20.0, 45.0, 75.0] {
+                let states = world.walks(start, forward(yaw_at(up + turn)), 60)
+                let said = "a walk toward ${up + turn} at a wall toward $up over a slope of $slope"
+                holds_the_limit(states, said)
+                if slope > 0.0 { continue }
+                // The facets of the cells that the wall's foot runs through lie between it and the floor, and bear.
+                for state in states {
+                    let into = toward_angle(metres(state)[0].to_f64(), metres(state)[2].to_f64(), up)
+                    std.test.assert_msg(into < 2.0 * 2.0f64.sqrt(), "$said got $into m into it")
+                }
+            }
+        }
+    }
+}
+
+test "a walk taken off its slope by one leg is tried with both at once" {
+    // One leg at a time comes loose from the slope against the wall beside it and gets nowhere.
+    for (slope, face, push) in [
+        (Rise { up: 30.0, steep: 30.0 }, Rise { up: 150.0, steep: 55.0 }, 110.0f64),
+        (Rise { up: 10.0, steep: 30.0 }, Rise { up: 160.0, steep: 55.0 }, 105.0),
+        (Rise { up: 50.0, steep: 30.0 }, Rise { up: 140.0, steep: 55.0 }, 115.0),
+    ] {
+        let said = "a slope toward ${slope.up} beside a face toward ${face.up}"
+        goes_along(face_beside(slope, face), 3.0, (slope.up + face.up) / 2.0, push, said)
+    }
+}
+
+test "a walk along a steep face is not ended by a facet that leans out a hair" {
+    for steep in [51.0f64, 52.0, 53.0, 55.0] {
+        let world = World.new(walled([Rise { up: 15.0, steep }]), the_player(), 30)
+        let start = world.lie_before(2.0, 15.0)
+        let states = world.walks(start, forward(yaw_at(90.0)), 90)
+        std.test.assert_msg(apart_on_map(states[30], states[90]) > 5.0, "at $steep degrees")
+    }
+}
+
+test "a walk turned from wall to wall climbs no faster than the limit" {
+    // The foot of a tunnel's upright side, which the ground's corners make of faces of 47, 74 and 77 degrees: turned
+    // from one of the two steep ones to the other, a body would rise 5 cm a tick for 2 cm of way.
+    let ground = ground_of([-2; 3], [4; 3]) { p =>
+        let floor = 15.4 - 0.061 * (p[0] + 4.0) - 0.0576 * (p[2] - 4.0) - p[1]
+        std.num.max(floor, 13.9 + 2.738 * p[0] - 2.908 * p[2])
+    }
+    let world = World.new(ground, a_bogling(), 30)
+    for (z, push) in [(6.5f32, -55.0f64), (6.75, -60.0), (6.75, -65.0), (7.0, -60.0), (7.25, -65.0)] {
+        let start = world.lie([0.5, 8.0, z])
+        holds_the_limit(world.walks(start, forward(yaw_at(push)), 60), "a walk from $z toward $push")
+    }
+}
+
+test "a body in the air goes along a wall and so does its speed" {
+    // An upright wall toward 30 degrees, by itself and with a second one that shuts the body in.
+    for shut in [false, true] {
+        let ground = ground_of([-2; 3], [2; 3]) { p =>
+            let one = std.num.max(4.0 - p[1], toward_angle(p[0], p[2], 30.0))
+            if shut { std.num.max(one, toward_angle(p[0], p[2], 120.0)) } else { one }
+        }
+        let world = World.new(ground, the_player(), 30)
+        let (x, z) = (toward_angle(1.0, 0.0, 75.0).to_f32(), toward_angle(0.0, 1.0, 75.0).to_f32())
+        let start = core.movement.ActorState {
+            velocity: [6.0 * x, 0.0, 6.0 * z],
+            ..placed([-1.5 * x, 8.0, -1.5 * z])
+        }
+        let states = world.walks(start, forward(yaw_at(75.0)), 15)
+        let speed = states[15].velocity
+        assert !states[15].grounded
+        if shut {
+            assert speed[0] == 0.0 && speed[2] == 0.0 && apart_on_map(states[10], states[15]) == 0.0
+            continue
+        }
+        assert toward_angle(speed[0].to_f64(), speed[2].to_f64(), 120.0) > 2.0
+        assert toward_angle(speed[0].to_f64(), speed[2].to_f64(), 30.0).abs() < 0.01
+        assert apart_on_map(states[7], states[15]) > 0.5
+    }
+}
+
+/// A player's walker at `feet`, in metres, over cells that a tick's short walk there gathered.
+priv fn standing(move ground: Store, feet: [f32; 3]) -> (Walker<Store>, Cells) {
+    let world = World.new(ground, the_player(), 30)
+    let aim = Aim.of(world.reach, stood(feet), core.movement.MoveInput.NEUTRAL)
+    let cells = Cells.checking(world.reach.limit)
+    let bounds = world.reach.bounds(cells, aim.body, Tick { way: [PART; 2], rise: aim.rise, grounded: true, apex: 0 })
+    assert cells.gather_within(world.ground, [0; 3], bounds)
+    (Walker.new<Store>(aim.body, world.reach, .None), cells)
+}
+
+/// On a level floor, a centimetre from a block along x and two centimetres into its side along z: a step up, and a walk
+/// along z off it.
+priv fn beside_a_block() -> (Walker<Store>, Cells) {
+    let ground = under { _x, _z => 4.0 }
+    ground.build([4, 4, 2], [5, 5, 3])
+    standing(ground, [1.99 - the_player().radius, 2.0, 1.48 + the_player().radius])
+}
+
+test "a line tried and not kept leaves nothing of it" {
+    let (walker, cells) = beside_a_block()
+    let (body, walls) = (walker.now.body, Walls.NONE)
+    walls.add([-1, 1])
+    walker.one_by_one(mut cells, [METRE / 50, METRE / 10], walls)
+    assert cells.sweeps > 0 && walker.now.body == body && !walker.now.stepped
+    assert walker.now.turning.climbs_from == body.low
+}
+
+test "a way walked anew may step up where the one before it did" {
+    let (walker, cells) = beside_a_block()
+    let stood = walker.now
+    walker.now.stepped = true
+    let (steep, loose, velocity) = (Walls.NONE, true, [0.0f32; 3])
+    steep.add([0, -1])
+    walker.anew(mut cells, stood, [PART, -PART], steep, mut loose, mut velocity)
+    assert walker.now.body.low[1] == stood.body.low[1] + VOXEL
+}
+
+/// Five centimetres up over five, and then four back on the level.
+test "a part that goes back keeps what was climbed within the limit" {
+    let (walker, cells) = standing(under { _x, _z => 4.0 }, [1.0, 2.0, 1.0])
+    let (low, cm) = (walker.now.body.low, METRE / 100)
+    walker.now.turning.climbs_from = [low[0] - 5 * cm, low[1] - 5 * cm, low[2]]
+    let (walls, loose, velocity) = (Walls.NONE, false, [0.0f32; 3])
+    walker.turn(mut cells, [-4 * cm, 0], mut walls, mut loose, mut velocity)
+    assert !walker.too_high(cells.limit, walker.now.body.low)
+}
+
+/// Three centimetres back for one on, after five of both, which ten up is as steep as the limit lets a body go.
+test "a wall's own line that goes back is not kept at a height past the limit" {
+    for (climbed, kept) in [(0i32, true), (10, false)] {
+        let (walker, cells) = standing(under { _x, _z => 4.0 }, [1.0, 2.0, 1.0])
+        let (low, cm) = (walker.now.body.low, METRE / 100)
+        walker.now.turning.climbs_from = [low[0] - 5 * cm, low[1] - climbed * cm, low[2] - 5 * cm]
+        let walls = Walls.NONE
+        walls.add([-1, -3])
+        walker.one_by_one(mut cells, [5 * cm, 25 * cm], walls)
+        assert (walker.now.body.low != low) == kept
+    }
+}
+
+/// Nothing is gathered for it, so that a sweep along either axis meets the end of what is read.
+test "a way off the ground holds each face it met and asks the cap before each sweep" {
+    for (made, holds) in [(0u32, true), (CAP - 1, false)] {
+        let world = World.new(under { _x, _z => 0.0 }, the_player(), 30)
+        let cells = Cells.new(world.reach.limit)
+        cells.sweeps = made
+        let walker = Walker.new<Store>(Aabb { low: [METRE; 3], high: [2 * METRE; 3] }, world.reach, .None)
+        let (walls, loose, velocity) = (Walls.NONE, true, [0.0f32; 3])
+        walls.add([2, 1])
+        walker.turn(mut cells, [PART, 0], mut walls, mut loose, mut velocity)
+        if holds {
+            assert walls.count == 3 && walls.held[1] == [0, -1] && walls.held[2] == [1, 0]
+        } else {
+            assert cells.sweeps == CAP
+        }
+    }
+}

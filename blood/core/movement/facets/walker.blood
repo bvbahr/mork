@@ -1,0 +1,146 @@
+/// A body within one tick, as its step moves it: where it is, what it lies on and how its walk goes on. Every move is a
+/// sweep, so the body never overlaps the ground. The cells it moves over are handed to each of its moves, as Blood has
+/// no field that borrows and may be written.
+namespace core.movement.facets
+
+/// Where a tick's walk is: all that a try changes, to go back to from one that is not kept.
+@derive(Copy)
+struct Place {
+    body: Aabb,
+    /// The box lies against a face under it that bears it by itself, so no sweep has to ask.
+    rests: bool,
+    /// Whether this tick has already kept a step up.
+    stepped: bool,
+    turning: Turning,
+}
+
+/// How a tick's walk goes on along what it met.
+@derive(Copy)
+struct Turning {
+    /// Whether what it met leaves it no way on.
+    shut: bool,
+    /// Whether it got on so far that what is left of it may not take the body off what bears it.
+    stays: bool,
+    /// The feet's low corner that the climbing counts from: where the walk began, or where a step up put it.
+    climbs_from: [i32; 3],
+    /// The furthest that it may take the body along each axis from there.
+    most: i32,
+}
+
+/// Where a tick begins, with the box at `body`.
+fn Place.start(body: Aabb) -> Place {
+    let turning = Turning { shut: false, stays: false, climbs_from: body.low, most: std.i32.MAX }
+    Place { body, rests: false, stepped: false, turning }
+}
+
+struct Walker<L: core.movement.Ladders> {
+    now: Place,
+    /// The ladder run tops that bear a body coming down onto them, or none where only solids do.
+    tops: Option<RunTops<L>>,
+    /// Where the body was last let down to see whether it is borne, and the answer: a leg asks at its end, and the step
+    /// asks again there.
+    asked: Option<Asked>,
+    /// The face a sweep down last came to lie on, and where: what a look there would ask for again.
+    on: Option<Footing>,
+    /// The kind's step height in units, and whether content entitles it to the block-counting rule.
+    step: i32,
+    counts: bool,
+}
+
+@derive(Copy)
+struct Asked { low: [i32; 3], borne: bool }
+
+@derive(Copy)
+struct Footing { body: Aabb, face: Face }
+
+/// A walker that steps up as a kind of `reach` does, at `body`.
+fn Walker.new<L: core.movement.Ladders>(body: Aabb, reach: Reach, move tops: Option<RunTops<L>>) -> Walker<L> {
+    Walker {
+        now: Place.start(body),
+        tops,
+        asked: .None,
+        on: .None,
+        step: reach.step,
+        counts: reach.counts,
+    }
+}
+
+/// Takes the walker to `body` with nothing of what it did before counting: a jump is asked about, and then made, after
+/// a walk on foot.
+fn Walker.anew_at<L: core.movement.Ladders>(mut w: Walker<L>, body: Aabb) {
+    w.now = Place.start(body)
+    w.asked = .None
+    w.on = .None
+}
+
+/// Whether a face under a body bears it, whatever else is about.
+fn bears(limit: Limit, face: Face) -> bool {
+    match face {
+        .Cube(_) | .Cut | .Unread => true,
+        .Facet(grows) => limit.holds(grows),
+    }
+}
+
+/// The way out of a face that stopped a move along `axis`.
+fn normal(face: Face, axis: Axis, up: bool) -> [i32; 3] {
+    if face is .Facet(grows) && grows != [0; 3] { return [-grows[0], -grows[1], -grows[2]] }
+    let out: [i32; 3] = [0; 3]
+    out[axis.index()] = if up { -1 } else { 1 }
+    out
+}
+
+/// What a sweep comes to that a replay has no budget left for: the body stays, and nothing more is asked of it.
+fn Walker.spent<L: core.movement.Ladders>(mut w: Walker<L>) -> Sweep {
+    w.now.rests = true
+    Sweep { moved: 0, met: .Some(.Unread) }
+}
+
+/// Moves the body along `axis` by at most `by`. Ladder run tops bear it on the way down.
+fn Walker.go<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells, axis: Axis, by: i32) -> Sweep {
+    if by == 0 { return Sweep { moved: 0, met: .None } }
+    if !cells.spend() { return w.spent() }
+    let found = cells.sweep(w.now.body, axis, by)
+    if axis == .Y && by < 0 && w.tops is .Some(tops) {
+        if tops.stop_down(mut cells, w.now.body, by, found.moved) is .Some(stop) {
+            let borne = found.met is .Some(face) && bears(cells.limit, face)
+            if stop > found.moved || !borne { found = Sweep { moved: stop, met: .Some(.Cut) } }
+        }
+    }
+    w.moved_by(cells.limit, axis, by, found)
+    found
+}
+
+/// As `Walker.go`, and no ladder run top bears the body: for a step up and for what moves a climber.
+fn Walker.go_solid<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells, axis: Axis, by: i32) -> Sweep {
+    if by == 0 { return Sweep { moved: 0, met: .None } }
+    if !cells.spend() { return w.spent() }
+    let found = cells.sweep(w.now.body, axis, by)
+    w.moved_by(cells.limit, axis, by, found)
+    found
+}
+
+/// As `Walker.go` along x or z with the feet drawn up into the box, which is told of the steep facet that stops it.
+fn Walker.go_raised<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells, axis: Axis, by: i32) -> Sweep {
+    if by == 0 { return Sweep { moved: 0, met: .None } }
+    if !cells.spend() { return w.spent() }
+    let found = cells.sweep_raised(w.now.body, axis, by)
+    w.moved_by(cells.limit, axis, by, found)
+    found
+}
+
+/// Takes the body where a sweep got it.
+@inline(always)
+priv fn Walker.moved_by<L: core.movement.Ladders>(mut w: Walker<L>, limit: Limit, axis: Axis, by: i32, found: Sweep) {
+    w.now.body.shift(axis, found.moved)
+    if found.moved != 0 { w.now.rests = false }
+    if axis == .Y && by < 0 && found.met is .Some(face) {
+        if bears(limit, face) { w.now.rests = true }
+        w.on = .Some(Footing { body: w.now.body, face })
+    }
+}
+
+/// The middle of the body's underside, in units from the low corner of the chunk it began the tick in.
+fn Walker.feet<L: core.movement.Ladders>(w: Walker<L>) -> [i32; 3] {
+    let (low, high) = (w.now.body.low, w.now.body.high)
+    [low[0] + (high[0] - low[0]) / 2, low[1], low[2] + (high[2] - low[2]) / 2]
+}
