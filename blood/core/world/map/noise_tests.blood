@@ -30,6 +30,21 @@ test "a divisor divides as the processor does" {
     assert Divisor.new(7).floor_of(std.i64.MIN) == std.i64.MIN.div_floor(7)
 }
 
+test "a division by floats is that of whole numbers, up to the greatest it takes" {
+    for by in [1i64, 2, 3, 7, 27, 255, 65536, 435_199, 2_097_151, (1 << 30) - 1, 1 << 40, MAX_DIVIDED - 1, MAX_DIVIDED] {
+        for i in 0i64..2_000 {
+            let drawn = (draw(4, 1, [i, 0]) >> 11).to_i64() >> i % 40
+            // One under a multiple is what rounds up first, and the greatest multiples have the least room.
+            for of in [drawn / by, MAX_DIVIDED / by - i % (MAX_DIVIDED / by + 1)] {
+                for n in [of * by, of * by + by - 1, of * by - 1] {
+                    if n < 0 || n > MAX_DIVIDED { continue }
+                    for n in [n, -n] { assert divided(n, by) == n / by && divided_floor(n, by) == n.div_floor(by) }
+                }
+            }
+        }
+    }
+}
+
 test "a ragged edge reaches both its ends and changes no faster than is reckoned" {
     let (least, most) = (0i64, 0i64)
     let share: i64 = 0

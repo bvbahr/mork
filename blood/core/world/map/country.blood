@@ -92,10 +92,16 @@ pub fn Map.country<S: core.world.map.noise.Source>(m: Map, mut source: S, seed: 
     for i in 0..m.countries.len() {
         if shares[i] > 0 { sum.add(m.countries[i], shares[i]) }
     }
-    let whole = core.world.map.noise.Divisor.new(whole)
+    // Nothing here passes 2^43: at most 2^21 of `whole`, times 2^8 of a height within the world's, or of 255.
     let octaves: [i64; 4] = [0; 4]
-    for n in 0u64..4 { octaves[n] = whole.of(sum.octaves[n] * Q) }
-    Mix { base: whole.floor_of(sum.base * Q), octaves, push: whole.of(sum.push), settled: whole.of(sum.settled * Q), nearest }
+    for n in 0u64..4 { octaves[n] = core.world.map.noise.divided(sum.octaves[n] * Q, whole) }
+    Mix {
+        base: core.world.map.noise.divided_floor(sum.base * Q, whole),
+        octaves,
+        push: core.world.map.noise.divided(sum.push, whole),
+        settled: core.world.map.noise.divided(sum.settled * Q, whole),
+        nearest,
+    }
 }
 
 @inline

@@ -162,8 +162,10 @@ pub fn LinkRoad.near(r: LinkRoad, spot: [i64; 2]) -> Option<Near> {
         let next = if slant == 0 {
             along
         } else {
+            // Under 2^49: a step goes less than 2^18 on, a spot is less than 2^18 off the road, and a stage is at most
+            // `LONGEST_STAGE` long and under 2^16 aslant.
             let onward = (along - foot) * long * long + (across - off) * slant * long
-            foot + onward.div_floor(long * long + slant * slant)
+            foot + core.world.map.noise.divided_floor(onward, long * long + slant * slant)
         }
         next = std.num.clamp(next, 0, r.chord)
         // The next step would start where this one did, and end there too.

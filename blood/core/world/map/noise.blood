@@ -129,6 +129,19 @@ pub fn Divisor.floor_of(d: Divisor, n: i64) -> i64 {
     -1 - d.of(-1 - n)
 }
 
+/// The greatest number `divided` takes, either way from zero.
+pub const MAX_DIVIDED: i64 = (1 << 53) - 1
+
+/// `n / by` for one time only, by the processor's division of floats, which is far quicker than that of whole numbers on
+/// those of a few years ago. `by` is above zero and `n` within `MAX_DIVIDED`, so a float holds each exactly, and a
+/// quotient that is not whole lies `1 / by` or more from the next whole one, which is farther than it rounds.
+@inline
+pub fn divided(n: i64, by: i64) -> i64 { (n.to_f64() / by.to_f64()).to_i64() }
+
+/// The same, rounded down.
+@inline
+pub fn divided_floor(n: i64, by: i64) -> i64 { if n >= 0 { divided(n, by) } else { -1 - divided(-1 - n, by) } }
+
 /// Where a land's slow fields come from: drawn afresh for each spot, or kept over the spots of a square.
 pub trait Source {
     /// What is drawn at the corners of a cell of the field.
