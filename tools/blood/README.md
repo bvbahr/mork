@@ -11,10 +11,12 @@ Run them from your own checkout; mise brings the pinned Blood with it. The clien
 | Command | Does |
 |---|---|
 | `mise run blood:check` | checks the types and the capabilities of every package |
-| `mise run blood:test [target]` | runs the tests, unoptimised; `core.world.codec` runs that module's and those that reach it |
+| `mise run blood:test [target]` | runs the tests, unoptimised; `core.world.codec` runs that module's and those that reach it. It leaves the slow ones out and says which, with the command that runs them |
+| `mise run blood:test --tag slow --release`, `mise run blood:oracle ground 2400 core.world.ground`, `mise run blood:oracle map 4400 core.world.map` | for each merge that touches `blood/core/world`, beside the whole of `blood:test`; the oracles with `MORK_ORACLE_CONTENT` set (see below) |
 | `mise run blood:build [entry]` | builds the programs in release and prints where they are |
 | `mise run blood:oracle <piece> <chunks> <target>` | the Rust records many chunks, and the target's tests are held to them, in release |
 | `mise run blood:bench <piece>` | times a piece against the Rust, in turns |
+| `mise run blood:limits [<ssh destination>:<folder> [command...]]` | fails where the step or what it is made of takes 1.25 times the Rust's or more; for each merge that touches them, on a quiet host, behind the command that takes its locks |
 | `mise run blood:steady [seconds]` | whether the server's sim begins its ticks as punctually as the Rust's, in turns under the same load |
 | `mise run check` | what a commit has to pass; it looks at what is staged, and runs the steps of the language that is |
 
@@ -30,11 +32,17 @@ github:anomalyco/blood`.
 1. The module keeps the Rust's path and name, and its tests stand beside it in `<module>_tests.blood`.
 2. `core/examples/oracle_<piece>.rs` writes what the Rust answers. Over chunks, `recorded::write` does the writing and
    `core.recorded.hold_to("<piece>")` the comparing: see `oracle_hash.rs` and `world/codec_tests.blood`. Keep the
-   recording of the first four chunks in `blood/core/fixtures`, and hold the piece to a few thousand with
-   `blood:oracle`, which fails where the target compared none of them.
+   recording of the first few chunks in `blood/core/fixtures`, and hold the piece to a few thousand with
+   `blood:oracle`, which fails where the target compared none of them. What is asked of anything else than chunks is a
+   `Case`, in `core/examples/drawn` and again in `core.recorded`: see `oracle_slide.rs` and `hold_cases`. Its `kinds`
+   name what has to be among the questions, and the recording fails where too few are. What is recorded of the world's
+   map and its ground needs content with a world in it: name its folder in `MORK_ORACLE_CONTENT`. Only numbers are
+   written of it.
 3. To time it, give the example a `time CHUNKS PASSES`, and `blood/bench/main.blood` a function and a line in `run`.
+   A `Case` needs only the line.
    Say what result would show the claim wrong before you run it. `blood:bench` prints the path of a folder that holds
-   all the run needs: to judge, copy it to a quiet host and start its `run` there.
+   all the run needs: to judge, copy it to a quiet host and start its `run` there. Where a bound is for each thing
+   that was timed and not for their middle, `tools/blood/each` tells them one by one from the folder's `samples`.
 
 Break the code once for each group of tests and see it fail. A comparison with the Rust is only as good as what was
 recorded: the made-up chunks first had no depth of exactly zero, and a fault there went unseen.

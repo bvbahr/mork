@@ -1,0 +1,171 @@
+/// Flight and flying through blocks on faceted ground.
+namespace core.movement.facets
+
+priv fn flying(metres: [f32; 3]) -> core.movement.ActorState {
+    core.movement.ActorState { mode: .Fly, ..placed(metres) }
+}
+
+/// A floor at 0, a wall of 60° that begins at 2 m, and a roof that slopes down over both.
+priv fn under_a_roof() -> Store {
+    let steep = tan(60.0)
+    ground_of([-1; 3], [2; 3]) { p =>
+        std.num.max(std.num.max(-p[1], (p[0] - 4.0) * steep - p[1]), p[1] - (10.0 - 0.4 * p[0]))
+    }
+}
+
+test "a flier pressed into a wall and a roof is never in them and never grounded" {
+    let ground = under_a_roof()
+    ground.hang(0, 4, 2, 4, quarter(0))
+    let world = World.new(ground, the_player(), 30)
+    let start = flying([0.5, 1.0, 0.5])
+    let up = core.movement.MoveInput { jump: true, ..forward(EAST) }
+    let down = core.movement.MoveInput { descend: true, ..forward(WEST) }
+    let state = start
+    for _ in 0..45 {
+        state = world.tick(state, up)
+        assert !state.grounded
+    }
+    // It slid up the wall.
+    assert metres(state)[0] > 1.2 && metres(state)[1] > 1.5
+    for _ in 0..30 {
+        state = world.tick(state, down)
+        assert !state.grounded
+    }
+    let replayed = world.replays(start, 75) { tick => if tick < 45 { up } else { down } }
+    assert replayed.end == .Some(state)
+
+    // A ladder's top stops it on its way down, and does not ground it.
+    let sink = core.movement.MoveInput { descend: true, ..core.movement.MoveInput.NEUTRAL }
+    let over_top = flying([0.25, 3.0, 2.25])
+    for _ in 0..30 {
+        over_top = world.tick(over_top, sink)
+        assert !over_top.grounded
+    }
+    assert (metres(over_top)[1] - 2.5).abs() < 1e-4
+}
+
+test "who loses flight falls, and a kind that can't fly walks in that mode" {
+    let world = World.new(under_a_roof(), the_player(), 30)
+    let fell = world.ticks(placed([0.5, 2.5, 0.5]), core.movement.MoveInput.NEUTRAL, 40)
+    assert fell.grounded && metres(fell)[1].abs() < 1e-3
+    world.holds(a_zombie(), 30)
+    let walks = flying([0.5, 2.5, 0.5])
+    for _ in 0..40 {
+        if !walks.grounded { walks = world.tick(walks, JUMPING) }
+    }
+    assert walks.grounded && metres(walks)[1].abs() < 1e-3
+}
+
+/// Ground that is not to be asked for anything.
+priv struct Untouched { chunks: u64 }
+
+impl Ground for Untouched {
+    fn chunk(_u: Self, _at: core.world.coords.ChunkPos) -> Option<view ChunkGround> { assert false }
+}
+
+impl core.movement.Ladders for Untouched {
+    fn ladder(_u: Self, _voxel: [i32; 3]) -> Option<core.world.block.Facing> { assert false }
+}
+
+test "flying through blocks reads no ground and ends at the world's floor and ceiling" {
+    let habitus = the_player()
+    let (reach, cells) = (Reach.of(habitus, 30, fifty_degrees()?), Cells.new(fifty_degrees()?))
+    let ground = Untouched { chunks: 0 }
+    let start = core.movement.ActorState { mode: .FlyThrough, ..placed([1.0; 3]) }
+    let state = start
+    for _ in 0..10 {
+        state = step_actor(mut cells, reach, state, forward(EAST), ground)
+        assert !state.grounded
+    }
+    assert metres(state)[0] > 2.0
+
+    let voxel = core.world.coords.VOXEL_METRES
+    let top = core.world.coords.MAX_Y.to_f32() * voxel - habitus.height
+    let rising = core.movement.ActorState {
+        position: position([1.0, top - 0.05, 1.0]),
+        velocity: [0.0, 10.0, 0.0],
+        ..start
+    }
+    let at_top = step_actor(mut cells, reach, rising, JUMPING, ground)
+    assert at_top.velocity[1] == 0.0 && (metres(at_top)[1] - top).abs() < 1e-4
+
+    let bottom = core.world.coords.MIN_Y.to_f32() * voxel
+    let sinking = core.movement.ActorState {
+        position: position([1.0, bottom + 0.05, 1.0]),
+        velocity: [0.0, -10.0, 0.0],
+        ..start
+    }
+    let sink = core.movement.MoveInput { descend: true, ..core.movement.MoveInput.NEUTRAL }
+    let at_bottom = step_actor(mut cells, reach, sinking, sink, ground)
+    assert at_bottom.velocity[1] == 0.0 && (metres(at_bottom)[1] - bottom).abs() < 1e-4
+}
+
+test "a kind that can't fly through blocks walks in that mode" {
+    let world = World.new(ground_of([-1; 3], [2; 3]) { p => -p[1] }, a_zombie(), 30)
+    let start = core.movement.ActorState { mode: .FlyThrough, ..placed([1.0, 2.0, 1.0]) }
+    let fell = world.ticks(start, core.movement.MoveInput.NEUTRAL, 35)
+    assert fell.grounded && metres(fell)[1].abs() < 1e-3
+}
+
+test "a tick after a change of mode reads no more than the chunks held, at any speed" {
+    let ground = ground_of([-2; 3], [3; 3]) { p => 1.0 + 0.3 * p[0] - 0.2 * p[2] - p[1] }
+    ground.hang(0, 1, 1, 3, quarter(0))
+    let world = World.new(ground, the_player(), 30)
+    let changes: [(core.movement.MorkMovementMode, core.movement.MorkMovementMode); 5] = [
+        (.FlyThrough, .Fly),
+        (.Fly, .Walk),
+        (.Walk, .Fly),
+        (.Fly, .Climb),
+        (.Climb, .Fly),
+    ]
+    let speeds = [[20.0f32, 12.0, -20.0], [-25.0, -50.0, 25.0], [30.0, 20.0, 30.0], [0.0, -60.0, 0.0]]
+    let grabs = core.movement.MoveInput { forward: 127, descend: true, ..grab(0, 0) }
+    for chunk in [[0i32; 3], [-1; 3]] {
+        for velocity in speeds {
+            for (from, to) in changes {
+                let state = core.movement.ActorState {
+                    position: core.actors.position.MorkPosition { chunk, offset: [0.25, 3.0, 0.2] },
+                    velocity,
+                    mode: from,
+                    ladder: if from == .Climb { .Some(quarter(0)) } else { .None },
+                    ..core.movement.ActorState.NEW
+                }
+                let after = world.fenced(state, core.movement.MoveInput { forward: 127, ..JUMPING })
+                let changed = core.movement.ActorState {
+                    mode: to,
+                    ladder: if to == .Climb { .Some(quarter(0)) } else { .None },
+                    ..after
+                }
+                let _ = world.fenced(changed, grabs)
+            }
+        }
+    }
+}
+
+test "the slowest flier let on moves every tick, askew and up" {
+    let (tick_hz, limit) = (1000u32, fifty_degrees()?)
+    let (base, least) = (the_player(), least_speed(tick_hz))
+    let one_unit = tick_hz.to_f32() / METRE.to_f32()
+    let flight = core.content.MorkFlight { able: 1, speed: least, climb_speed: least, acceleration: 1000.0 }
+    let slow = core.content.MorkFlight { speed: one_unit, ..flight }
+    let slow_up = core.content.MorkFlight { climb_speed: one_unit, ..flight }
+    for habitus in [
+        core.content.MorkHabitus { flight: slow, ..base },
+        core.content.MorkHabitus { flight: slow_up, ..base },
+        core.content.MorkHabitus { fly_through: slow, ..base },
+    ] {
+        let let_on = try walks_on_facets("mork.test:slow", habitus, tick_hz, limit)
+        assert let_on is .Err(_)
+    }
+    let habitus = core.content.MorkHabitus { flight, fly_through: flight, ..base }
+    let _ = walks_on_facets("mork.test:least", habitus, tick_hz, limit)?
+    let world = World.new(ground_of([-1; 3], [2; 3]) { p => -10.0 - p[1] }, habitus, tick_hz)
+    let askew = core.movement.MoveInput { jump: true, ..forward(EAST / 2) }
+    for start in [
+        flying([1.0, 2.0, 1.0]),
+        core.movement.ActorState { mode: .FlyThrough, ..placed([1.0, 2.0, 1.0]) },
+    ] {
+        let end = world.ticks(start, askew, 10)
+        for i in 0u64..3 { assert metres(end)[i] > metres(start)[i] }
+    }
+}

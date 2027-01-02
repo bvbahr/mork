@@ -1,0 +1,55 @@
+namespace core.world.map
+
+/// Where `spot` lies beside the road, by three whole steps with the processor's own divisions.
+priv fn plain_near(r: LinkRoad, spot: [i64; 2]) -> Option<Near> {
+    let (whole, long) = (r.whole(), r.chord / r.stages.to_i64())
+    let (x, z) = (spot[0] - r.start[0], spot[1] - r.start[1])
+    let along = ((x * r.axis[0] + z * r.axis[1]) * Q).div_floor(r.chord)
+    let across = ((z * r.axis[0] - x * r.axis[1]) * Q).div_floor(r.chord)
+    if across.abs() > ACROSS || along < -PAST || along > r.chord + PAST { return .None }
+    let foot = along
+    for _ in 0u64..3 {
+        let from = std.num.clamp(foot, 0, r.chord)
+        let (off, slant) = r.offset(from * whole / r.chord)
+        let onward = (along - from) * long * long + (across - off) * slant * long
+        foot = from + onward.div_floor(long * long + slant * slant)
+    }
+    let t = std.num.clamp((foot * whole).div_floor(r.chord), 0, whole)
+    let on = t * r.chord / whole
+    let (da, dc) = (along - on, across - r.offset(t).0)
+    .Some(Near { away: core.world.map.noise.isqrt(da * da + dc * dc), height: r.height_at(t), along: on, stage: t })
+}
+
+test "a road's nearest point is found as by three whole steps" {
+    // A straight road, one against both axes, the shortest there is and the longest, the last three in bends.
+    for (start, axis, stages, curved) in [
+        ([0i64, 0i64], [1024i64, 0i64], 16u64, false),
+        ([2048, -512], [-931, -427], 16, true),
+        ([-300, 400], [256, -128], 4, true),
+        ([-1000, -1000], [2715, 2715], 59, true),
+    ] {
+        let road = LinkRoad.new([[0, 0], [1, 0]], [start[0] * Q, start[1] * Q], axis, stages)
+        if curved {
+            for i in 1..stages {
+                road.side[i] = (i.to_i64() * 5 % 13 - 6) * LANE_UNITS + 37
+                road.height[i] = (i.to_i64() - 10) * 1200
+            }
+        }
+        road.set_reach()
+        // How many spots lie past either end and how many beside the road.
+        let (past, beside) = (0u64, 0u64)
+        for i in 0i64..6_000 {
+            let drawn = core.world.map.noise.draw(505, stages, [i, -i])
+            // Half of them round a point of the road and half round its ends, up to past where it has any say.
+            let t = if i % 2 == 0 { (drawn >> 40).to_i64() % (road.whole() + 1) } else { i / 2 % 2 * road.whole() }
+            let (x, z) = ((drawn & 0xffff).to_i64() - 0x8000, (drawn >> 16 & 0xffff).to_i64() - 0x8000)
+            let (on, close) = (road.point(t), if i % 3 == 0 { 1i64 } else { 4 })
+            let spot: [i64; 2] = [on[0] + x * 2 / close, on[1] + z * 2 / close]
+            let near = road.near(spot)
+            assert near == plain_near(road, spot)
+            let .Some(found) = near else { continue }
+            if found.stage == 0 || found.stage == road.whole() { past += 1 } else { beside += 1 }
+        }
+        assert past > 500 && beside > 500
+    }
+}

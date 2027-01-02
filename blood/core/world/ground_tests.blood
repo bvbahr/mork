@@ -1,0 +1,728 @@
+namespace core.world.ground
+
+priv const SEED: u64 = 1_618_033_988_749
+priv const ROCK: u16 = 1
+priv const SUBSOIL: i32 = 3
+/// What made-up columns are of over the rock.
+priv const LAYERS: core.world.map.Layers = core.world.map.Layers { surface: 101, subsoil: 111 }
+
+/// The four sides of a column, told apart from the code's own, which would be as wrong here as there.
+priv const BESIDE: [[i64; 2]; 4] = [[0, 1], [0, -1], [1, 0], [-1, 0]]
+
+/// Chunks with tunnels' mouths and sheer banks at seed `SEED`, in the square [-1, 2].
+priv const HILLS: [[i64; 2]; 2] = [[-28, 263], [-22, 271]]
+
+/// The content's map, with a block of its own for whatever may be of another: the surfaces of countries from 101 on, their
+/// subsoils from 111, those of places from 201 and 211, and the roads' from 21.
+priv fn map_told_apart() -> core.world.map.Map
+    needs { std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let recording = core.recorded.Recording.open("ground", KEPT)?
+    let from = core.recorded.map.Numbers.of(recording.bytes.view_of())
+    let (_, map) = from.generated()?.ground.get()?
+    for i in 0..map.countries.len() {
+        let n = i.to_u16()
+        map.countries[i].layers = core.world.map.Layers { surface: 101 + n, subsoil: 111 + n }
+        map.countries[i].place_layers = core.world.map.Layers { surface: 201 + n, subsoil: 211 + n }
+    }
+    for i in 0..map.roads.len() { map.roads[i].surface = 21 + i.to_u16() }
+    map
+}
+
+priv fn empty_map() -> core.world.map.Map {
+    core.world.map.Map { countries: Vec.new(), blend: 0, fray: 0, start: .None, places: .None, roads: Vec.new() }
+}
+
+/// What the corners of a cell, its depths there cut off as a chunk's are, tell of one of its voxels: the reference that
+/// columns of rows are held to.
+priv struct Alone { cell: [i32; 8], voxel: [i32; 3] }
+
+/// The voxel at `x`, `y`, `z` of the cell that starts at the world's middle, of these feet.
+priv fn Alone.of(feet: [core.world.map.Foot; 4], x: i64, y: i64, z: i64) -> Alone {
+    let low = y.div_floor(CELL) * CELL
+    let cell: [i32; 8] = [0; 8]
+    for k in 0u64..8 {
+        cell[k] = clamp_depth(feet[(k & 1) + 2 * (k >> 2)].depth(low + CELL * (k >> 1 & 1).to_i64())).to_i32()
+    }
+    Alone { cell, voxel: [x.to_i32(), (y - low).to_i32(), z.to_i32()] }
+}
+
+/// The depth at a place of the voxel in halves of its edge.
+priv fn Alone.depth(a: Alone, halves: [i32; 3]) -> i64 {
+    let place: [i32; 3] = [0; 3]
+    for axis in 0u64..3 { place[axis] = (2 * a.voxel[axis] + halves[axis]) * core.movement.facets.VOXEL / 2 }
+    core.movement.facets.depth.at(a.cell, place)
+}
+
+priv fn Alone.filled(a: Alone) -> bool { a.depth([1, 1, 1]) > 0 }
+
+/// Whether one of its corners is not under ground.
+priv fn Alone.cut(a: Alone) -> bool {
+    for k in 0i32..8 {
+        if a.depth([2 * (k & 1), 2 * (k >> 1 & 1), 2 * (k >> 2)]) <= 0 { return true }
+    }
+    false
+}
+
+/// The feet of a column's cell, and the column's place in it.
+priv fn cell_feet(of: SquareView, x: i64, z: i64) -> ([core.world.map.Foot; 4], i64, i64) {
+    let (low_x, low_z) = (x.div_floor(CELL) * CELL, z.div_floor(CELL) * CELL)
+    let (feet, source) = ([core.world.map.Foot { ground: 0 }; 4], core.world.map.noise.Afresh {})
+    for k in 0u64..4 {
+        let (dx, dz) = ((k & 1).to_i64(), (k >> 1).to_i64())
+        feet[k] = of.list.foot(of.map, mut source, of.seed, low_x + CELL * dx, low_z + CELL * dz)
+    }
+    (feet, x - low_x, z - low_z)
+}
+
+/// Whether a bore cuts into row `y` of a cell of these feet, at its bottom or its top.
+priv fn bore_cuts(feet: [core.world.map.Foot; 4], y: i64) -> bool {
+    for foot in feet {
+        if foot.depth(y) < foot.ground - y * Q || foot.depth(y + 1) < foot.ground - (y + 1) * Q { return true }
+    }
+    false
+}
+
+/// The patch of one cell with these feet at its corners, x fastest, and all round the same as next to there.
+priv fn patch_at(low: i32, feet: [core.world.map.Foot; 4]) -> Patch {
+    let p = Patch.new(Window.of(low, 16, SUBSOIL))
+    for z in -1i64..=2 {
+        for x in -1i64..=2 { p.set(x, z, feet[(std.num.clamp(x, 0, 1) + 2 * std.num.clamp(z, 0, 1)).to_u64()]) }
+    }
+    p.join(1)
+    p
+}
+
+/// Feet of ground without bores, at these heights in voxels and `more` of their 256ths.
+priv fn feet_at(heights: [i64; 4], more: i64) -> [core.world.map.Foot; 4] {
+    let feet = [core.world.map.Foot { ground: 0 }; 4]
+    for k in 0u64..4 { feet[k].ground = heights[k] * Q + more }
+    feet
+}
+
+/// Whether the filled row `y` of a column of a cell of these feet is of the ground's skin: a corner of its voxel lies
+/// bare or the row over it is open, or beside it the row and the one under that are. The columns beside it have to be of
+/// the same cell.
+priv fn is_skin(feet: [core.world.map.Foot; 4], x: i64, y: i64, z: i64) -> bool {
+    if Alone.of(feet, x, y, z).cut() || !Alone.of(feet, x, y + 1, z).filled() { return true }
+    for side in BESIDE {
+        let (nx, nz) = (x + side[0], z + side[1])
+        if !Alone.of(feet, nx, y, nz).filled() && !Alone.of(feet, nx, y - 1, nz).filled() { return true }
+    }
+    false
+}
+
+test "every window of rows lies within its nodes' levels, and the arrays are as long as their constants say" {
+    let p = Patch.new(Window.of(0, 16, 16))
+    assert p.nodes.len == A_SIDE * A_SIDE && p.nodes[0].depths.len == LEVELS
+    assert p.deep.len == p.nodes.len && p.open.len == p.nodes.len
+    assert p.filled.len == COLUMNS_A_SIDE * COLUMNS_A_SIDE && p.covered.len == p.filled.len
+    for low in -8i32..8 {
+        for rows in [1u64, 16] {
+            if rows == 16 && low % 4 != 0 { continue }
+            // As deep as the shape lets the subsoil be.
+            let w = Window.of(low, rows, 16)
+            assert w.base() <= w.from && w.base() + CELL * (LEVELS - 1).to_i64() >= w.from + w.rows.to_i64()
+        }
+    }
+}
+
+/// A column says of its rows what the depths that the mesh is drawn from say, on any land.
+test "a column is as the depths at its cell's corners say, however steep" {
+    let (bent, unbent, seen) = (0u64, 0u64, Rows {})
+    for rise in [0i64, 3, 11, 12, 13, 14, 16, 60, 120, 125, 130, 200, 250, 400, 1500] {
+        for heights in [[0i64, 0, rise, rise], [rise, 0, 0, 0], [0, rise, rise, 0], [rise, rise, 0, rise]] {
+            // On and next to where rows end: a side that is hardly sheer bares a row only where the land lies just so.
+            for more in [0i64, 32] {
+                let (feet, low) = (feet_at(heights, more), -16i32)
+                while low.to_i64() < rise + 2 {
+                    let p = patch_at(low, feet)
+                    if p.bent >> node(0, 0) & 1 == 1 { bent += 1 } else { unbent += 1 }
+                    seen.hold(p, feet, low.to_i64(), "a cell that rises $rise, $more")
+                    low += 16
+                }
+            }
+        }
+    }
+    std.test.assert_eq("$bent bent, $unbent not, $seen", bent > 20 && unbent > 20 && seen.bared > 20, true)
+}
+
+/// The rows that columns were asked for.
+@derive(Show)
+priv struct Rows { open: u64 = 0, bored: u64 = 0, whole: u64 = 0, bared: u64 = 0 }
+
+/// Holds the sixteen columns of a cell of these feet, in the rows from `low` on.
+priv fn Rows.hold(mut r: Rows, p: Patch, feet: [core.world.map.Foot; 4], low: i64, label: str)
+    needs { std.test.Asserts }
+{
+    for z in 0i64..4 {
+        for x in 0i64..4 {
+            let column = p.column(x, z)
+            for y in low..low + 16 {
+                let row = (y - p.window.from).to_u64()
+                let alone = Alone.of(feet, x, y, z)
+                std.test.assert_eq("row $y of $x, $z of $label", column.filled >> row & 1 == 1, alone.filled())
+                if !alone.filled() {
+                    r.open += 1
+                    continue
+                }
+                let bored = bore_cuts(feet, y)
+                std.test.assert_eq("a bore in $y of $x, $z of $label", column.bored >> row & 1 == 1, bored)
+                if bored { r.bored += 1 } else { r.whole += 1 }
+                let skin = column.skin >> row & 1 == 1
+                // At the cell's sides the next cells have a say in the skin too.
+                if x % 3 == 0 || z % 3 == 0 {
+                    if alone.cut() { std.test.assert_eq("the cut $y of $x, $z of $label", skin, true) }
+                    continue
+                }
+                let wanted = is_skin(feet, x, y, z)
+                std.test.assert_eq("the skin in $y of $x, $z of $label", skin, wanted)
+                if skin && !alone.cut() && Alone.of(feet, x, y + 1, z).filled() { r.bared += 1 }
+            }
+        }
+    }
+}
+
+test "a column round a bore is as the depths at its cell's corners say" {
+    let seen = Rows {}
+    // A bore right through the cell, one that its wall ends in, and one that only the far side has a say of: how far
+    // its floor lies under the land, and the wall's value at the four corners.
+    for floor in [-40i64, -20, -9, -2, 3] {
+        for walls in [[-6i64, -6, -6, -6], [-3, 9, -3, 9], [14, 2, 9, 1], [30, 30, 30, 12]] {
+            for rise in [0i64, 7, 40] {
+                let feet = feet_at([0, rise, 0, rise], 0)
+                for k in 0u64..4 {
+                    feet[k].bored = 1
+                    feet[k].bores[0] = core.world.map.Bore { floor: floor * Q + 77, wall: walls[k] * Q }
+                }
+                for low in [-64i32, -48, -32, -16, 0, 16, 32] {
+                    let label = "land that rises $rise, a floor at $floor and walls from ${walls[0]}"
+                    seen.hold(patch_at(low, feet), feet, low.to_i64(), label)
+                }
+            }
+        }
+    }
+    std.test.assert_eq("$seen", seen.open > 1000 && seen.bored > 1000 && seen.whole > 200 && seen.bared > 20, true)
+}
+
+test "a road's surface lies on the ground within three voxels of its height, and nowhere else" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_tread()? }
+}
+
+priv fn hold_tread()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let map = map_told_apart()?
+    let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
+    builder.build(map, SEED, [14, -3], mut list)
+    let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
+    // A tread's top lies just three voxels from the road only where the road is a whole number of them high.
+    let (found, whole) = (0u64, 0u64)
+    for n in 0i64..2 * 128 * 128 {
+        let (low_x, low_z) = (14 * 2048 + 16 * (n / 2 % 128) + 1, -3 * 2048 + 16 * (n / 256) + 1)
+        let at: [i64; 2] = if n % 2 == 0 { [low_x, low_z] } else { whole_height(list, map, low_x, low_z) }
+        let (x, z) = (at[0], at[1])
+        let .Some(road) = list.tread(map, x, z) else { continue }
+        found += 1
+        if road.height % Q == 0 { whole += 1 }
+        // So steep that the skin goes a row deeper than the tread, and as far over the road's height or under it as
+        // ground never is there.
+        for off in -5i64..=5 {
+            let top = road.height.div_floor(Q) + off
+            let low = (top - 8).to_i32()
+            let voxels = patch_at(low, feet_at([top - 2, top + 4, top - 2, top + 4], 100)).column(1, 1).voxels(
+                of,
+                mut core.world.map.noise.Afresh {},
+                .One(LAYERS),
+                Window.of(low, 16, SUBSOIL),
+                x,
+                z,
+                16,
+            )
+            assert voxels[9] == core.world.voxel.Voxel.AIR
+            let on_road = ((top + 1) * Q - road.height).abs() <= 3 * Q
+            let wanted = if on_road { map.roads[road.kind].surface } else { LAYERS.surface }
+            std.test.assert_eq("$off over the road at $x, $z", voxels[8].block(), wanted)
+            std.test.assert_eq("under $off over the road", voxels[7].block(), LAYERS.surface)
+        }
+    }
+    std.test.assert_eq("$found columns of roads, $whole at a whole height", found > 20 && whole > 2, true)
+}
+
+/// A column of the 16 by 16 from `x`, `z` on whose road is a whole number of voxels high, or the first where none is.
+priv fn whole_height(list: core.world.map.List, map: core.world.map.Map, x: i64, z: i64) -> [i64; 2] {
+    if list.tread(map, x, z) is .None { return [x, z] }
+    for n in 0i64..256 {
+        let (at_x, at_z) = (x + n % 16, z + n / 16)
+        if list.tread(map, at_x, at_z) is .Some(road) && road.height % Q == 0 { return [at_x, at_z] }
+    }
+    [x, z]
+}
+
+/// The first row whose bottom is not under a height in 8ths of a voxel.
+priv fn rows_to(eighths: i64) -> i64 { -(-eighths).div_floor(8) }
+
+/// The land between a cell's corners goes by its two triangles, and the skin with it. On a saddle that is far from the
+/// mean of the four corners, on one diagonal above it and on the other below.
+test "subsoil lies right under the skin of a saddle, as deep as anywhere" {
+    let (map, list) = (empty_map(), core.world.map.List.new())
+    let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
+    for heights in [[32i64, 0, 0, 32], [0, 32, 32, 0], [32, 32, 32, 32]] {
+        // The land in 8ths of a voxel, at a place counted in halves of a voxel from the cell's corner.
+        let (low, along_x, along_z, far) = (heights[0], heights[1], heights[2], heights[3])
+        // The columns whose neighbours are of the same cell.
+        for at in [[1i64, 1i64], [2, 1], [1, 2], [2, 2]] {
+            let (x, z) = (at[0], at[1])
+            let blocks: Vec<u16> = Vec.new()
+            for level in -3i32..3 {
+                let p = patch_at(16 * level, feet_at(heights, 0))
+                let voxels = p.column(x, z).voxels(
+                    of,
+                    mut core.world.map.noise.Afresh {},
+                    .One(LAYERS),
+                    p.window,
+                    x,
+                    z,
+                    16,
+                )
+                for voxel in voxels { blocks.push(voxel.block()) }
+            }
+            let label = "$x, $z of $low, $along_x, $along_z, $far"
+            let top = blocks.len()
+            while blocks[top - 1] == core.world.block.AIR { top -= 1 }
+            // How many rows each block has from the top down.
+            let (rows, n) = ([0i64; 3], top)
+            let under = [LAYERS.surface, LAYERS.subsoil, ROCK]
+            for i in 0u64..3 {
+                while n > 0 && blocks[n - 1] == under[i] {
+                    rows[i] += 1
+                    n -= 1
+                }
+            }
+            std.test.assert_eq("what is under the rock at $label", n, 0)
+            std.test.assert_eq("rows of subsoil at $label", rows[1], SUBSOIL.to_i64())
+            // The skin goes down to the lowest corner, or to a row over where a side is bared.
+            let lowest = std.i64.MAX
+            for k in 0i64..4 {
+                let corner = land(heights, 2 * (x + (k & 1)), 2 * (z + (k >> 1)))
+                lowest = std.num.min(lowest, rows_to(corner) - 1)
+            }
+            for side in BESIDE {
+                let middle = land(heights, 2 * (x + side[0]) + 1, 2 * (z + side[1]) + 1)
+                lowest = std.num.min(lowest, rows_to(middle + 4))
+            }
+            std.test.assert_eq("rows of skin at $label", rows[0], top.to_i64() - 48 - lowest)
+        }
+    }
+}
+
+/// Whether a chunk is all rock is not for its own nodes to tell: where the land falls away right beside it, the blocks at
+/// its side are the ground's skin, however deep the chunk lies under its own land.
+test "a chunk beside a sheer fall is not all rock" {
+    let (map, list) = (empty_map(), core.world.map.List.new())
+    let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
+    for side in BESIDE {
+        for falls in [true, false] {
+            let p = Patch.new(Window.of(0, 16, SUBSOIL))
+            for z in -1i64..=5 {
+                for x in -1i64..=5 {
+                    let out = (x - 2) * side[0] + (z - 2) * side[1]
+                    let height = if falls && out == 3 { -600i64 } else { 24 }
+                    p.set(x, z, core.world.map.Foot { ground: height * Q })
+                }
+            }
+            p.join(4)
+            std.test.assert_eq("at ${side[0]}, ${side[1]}, falling away: $falls", p.is_buried(4), !falls)
+            // The middle of the chunk's side, where the block is seen from beside.
+            let (x, z) = (8 + side[0] * 8 - (side[0] + 1) / 2, 8 + side[1] * 8 - (side[1] + 1) / 2)
+            let voxels = p.column(x, z).voxels(
+                of,
+                mut core.world.map.noise.Afresh {},
+                .One(LAYERS),
+                p.window,
+                x,
+                z,
+                16,
+            )
+            std.test.assert_eq("$x, $z, falling: $falls", voxels[8].block(), if falls { LAYERS.surface } else { ROCK })
+        }
+    }
+}
+
+test "a chunk's nodes are the ground's depths there, and the same from both sides of a border" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_nodes()? }
+}
+
+priv fn hold_nodes()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let (map, worldgen) = (map_told_apart()?, core.recorded.map.worldgen_of(ROCK, SUBSOIL))
+    let (builder, here, there) = (core.world.map.Builder.new(), core.world.map.List.new(), core.world.map.List.new())
+    builder.build(map, SEED, [0, 0], mut here)
+    builder.build(map, SEED, [-1, 0], mut there)
+    let source = core.world.map.noise.Cells.new()
+    let of = SquareView { worldgen, map, list: here, seed: SEED }
+    let beside = SquareView { worldgen, map, list: there, seed: SEED }
+    let blocks = core.world.chunk.Blocks.air()
+    let side = core.movement.facets.NODES_A_SIDE
+    let top = (here.foot(map, mut source, SEED, 0, 0).ground / Q).to_i32() >> core.world.coords.SHIFT
+    let (positive, negative) = (false, false)
+    // Round the surface, and so far over and under it that the depths are more than one holds.
+    for y in [top, top - 20, top + 20] {
+        let pos = core.world.coords.ChunkPos.new(0, y, 0)
+        let (low, ground) = (pos.voxel(0), generate(of, mut source, pos, mut blocks))
+        let own = ground.nodes()
+        for n in 0u64..125 {
+            let (nx, nz, ny) = ((n % side).to_i64(), (n / side % side).to_i64(), (n / (side * side)).to_i64())
+            let depth = here.foot(map, mut source, SEED, CELL * nx, CELL * nz).depth(low.y.to_i64() + CELL * ny)
+            let held = std.num.min(std.num.max(depth, -32768), 32767)
+            std.test.assert_eq("node $n of $pos", own[n].to_i64(), held)
+            if depth > 0 { positive = true } else { negative = true }
+        }
+        let plus_x = generate(of, mut source, core.world.coords.ChunkPos.new(1, y, 0), mut blocks)
+        let plus_y = generate(of, mut source, core.world.coords.ChunkPos.new(0, y + 1, 0), mut blocks)
+        let plus_z = generate(of, mut source, core.world.coords.ChunkPos.new(0, y, 1), mut blocks)
+        // Of the next square.
+        let minus_x = generate(beside, mut source, core.world.coords.ChunkPos.new(-1, y, 0), mut blocks)
+        for a in 0..side {
+            for b in 0..side {
+                let (in_x, in_y, in_z) = (side * (a + side * b), a + side * b, a + side * side * b)
+                std.test.assert_eq("past x", own[in_x + side - 1], plus_x.nodes()[in_x])
+                std.test.assert_eq("past y", own[in_y + side * side * (side - 1)], plus_y.nodes()[in_y])
+                std.test.assert_eq("past z", own[in_z + side * (side - 1)], plus_z.nodes()[in_z])
+                std.test.assert_eq("past the square", minus_x.nodes()[in_x + side - 1], own[in_x])
+            }
+        }
+    }
+    assert positive && negative
+}
+
+test "chunks under sheer ground and tunnels are as their voxels asked alone" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_hills()? }
+}
+
+/// Deep under sheer ground and under a tunnel a chunk is rock unasked, as it is under any other, and from there up to the
+/// surface each voxel is what it is when it is asked for alone.
+priv fn hold_hills()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let map = map_told_apart()?
+    let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
+    builder.build(map, SEED, [-1, 2], mut list)
+    let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
+    let (source, afresh) = (core.world.map.noise.Cells.new(), core.world.map.noise.Afresh {})
+    let blocks = core.world.chunk.Blocks.air()
+    let (sheer, bored) = (0u64, 0u64)
+    for cz in HILLS[0][1]..=HILLS[1][1] {
+        for cx in HILLS[0][0]..=HILLS[1][0] {
+            let corner: [i64; 2] = [16 * cx, 16 * cz]
+            let (low, high, has_bore) = (std.i64.MAX, std.i64.MIN, false)
+            for n in 0i64..49 {
+                let foot = list.foot(map, mut source, SEED, corner[0] + CELL * (n % 7 - 1), corner[1] + CELL * (n / 7 - 1))
+                low = std.num.min(low, foot.ground.div_floor(Q))
+                high = std.num.max(high, foot.ground.div_floor(Q))
+                has_bore = has_bore || foot.bored > 0
+            }
+            let p = Patch.new(Window.of(0, 16, SUBSOIL))
+            p.ask(of, mut source, corner, 4)
+            p.ask_beside(of, mut source, corner, 4)
+            let is_sheer = p.bares_sides != 0
+            if !is_sheer && !has_bore { continue }
+            let found = false
+            for cy in low.div_floor(16) - 5..=high.div_floor(16) {
+                let pos = core.world.coords.ChunkPos.new(cx.to_i32(), cy.to_i32(), cz.to_i32())
+                let q = Patch.new(Window.of(16 * cy.to_i32(), 16, SUBSOIL))
+                q.ask(of, mut source, corner, 4)
+                q.ask_beside(of, mut source, corner, 4)
+                generate(of, mut source, pos, mut blocks)
+                if q.is_buried(4) {
+                    found = true
+                    for voxel in blocks.voxels { assert voxel.block() == ROCK }
+                }
+                // Others in each chunk, so that all columns are asked somewhere, and every row of each.
+                for y in 0u64..16 {
+                    for turn in 0u64..3 {
+                        let column = ((cx + 5 * cy + 7 * cz & 15).to_u64() + 37 * y + 85 * turn) % 256
+                        let index = core.world.coords.local_index(column % 16, y, column / 16)
+                        let alone = voxel_at(of, mut afresh, pos.voxel(index))
+                        std.test.assert_eq("${pos.voxel(index)}", alone, blocks.voxels[index])
+                    }
+                }
+            }
+            std.test.assert_eq("a chunk under $cx, $cz that is told to be rock", found, true)
+            if is_sheer { sheer += 1 }
+            if has_bore { bored += 1 }
+        }
+    }
+    assert sheer > 2 && bored > 10
+}
+
+test "a chunk just deep enough to be all rock is as its voxels asked alone" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_depths()? }
+}
+
+/// A chunk is filled with rock unasked only where no row of it is subsoil: at the depth where that begins, and a row over
+/// and under it, every voxel is what it is when it is asked for alone. Content may set the subsoil's depth, and how near
+/// the ground such a chunk lies goes by it.
+priv fn hold_depths()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let enough: u64 = 24
+    let map = map_told_apart()?
+    let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
+    builder.build(map, SEED, [0, 0], mut list)
+    let (source, afresh) = (core.world.map.noise.Cells.new(), core.world.map.noise.Afresh {})
+    let blocks = core.world.chunk.Blocks.air()
+    for depth in [SUBSOIL, 4, 9, 16] {
+        let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, depth), map, list, seed: SEED }
+        // For a chunk whose top row is a row under, at or a row over where the subsoil may reach to.
+        let seen: [u64; 3] = [0; 3]
+        let (rock, other) = (0u64, 0u64)
+        // All over the square, in steps that share no factor with its 64 by 64 chunks.
+        for i in 0i64..64 * 64 {
+            if seen[0] >= enough && seen[1] >= enough && seen[2] >= enough { break }
+            let (cx, cz) = (i * 1237 % 4096 % 64, i * 1237 % 4096 / 64)
+            let lowest = std.i64.MAX
+            for n in 0i64..25 {
+                let foot = list.foot(map, mut source, SEED, 16 * cx + CELL * (n % 5), 16 * cz + CELL * (n / 5))
+                lowest = std.num.min(lowest, foot.ground.div_floor(Q))
+            }
+            // The low row of a chunk with its top row where the subsoil may just reach to.
+            let deep = lowest - depth.to_i64() - 16
+            let low = (deep + 1).div_floor(16) * 16
+            if low < deep - 1 { continue }
+            let of_row = (low - deep + 1).to_u64()
+            if seen[of_row] >= enough { continue }
+            seen[of_row] += 1
+            let pos = core.world.coords.ChunkPos.new(cx.to_i32(), (low / 16).to_i32(), cz.to_i32())
+            generate(of, mut source, pos, mut blocks)
+            let all_rock = true
+            for voxel in blocks.voxels { all_rock = all_rock && voxel.block() == ROCK }
+            if all_rock { rock += 1 } else { other += 1 }
+            // Under the top two rows it is rock either way, and asking takes long.
+            for column in 0u64..256 {
+                let index = core.world.coords.local_index(column % 16, 14 + column / 2 % 2, column / 16)
+                let alone = voxel_at(of, mut afresh, pos.voxel(index))
+                std.test.assert_eq("${pos.voxel(index)}, subsoil $depth deep", alone, blocks.voxels[index])
+            }
+        }
+        std.test.assert_eq("chunks at each row, subsoil $depth deep", seen, [enough; 3])
+        std.test.assert_eq("$rock of rock and $other with subsoil, $depth deep", rock > 20 && other > 20, true)
+    }
+}
+
+test "the ground's skin and the rock round a tunnel are as the feet of the column say" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_skin()? }
+}
+
+/// The block of a voxel of the ground's skin or next to a bore, by what it goes by in words.
+priv fn skin_of(of: SquareView, feet: [core.world.map.Foot; 4], x: i64, y: i64, z: i64) -> u16 {
+    let (lx, lz) = (x - x.div_floor(CELL) * CELL, z - z.div_floor(CELL) * CELL)
+    if of.list.tread(of.map, x, z) is .Some(road) && !Alone.of(feet, lx, y + 1, lz).filled() {
+        if ((y + 1) * Q - road.height).abs() <= 3 * Q { return of.map.roads[road.kind].surface }
+    }
+    if bore_cuts(feet, y) { return ROCK }
+    of.list.layers(of.map, mut core.world.map.noise.Afresh {}, of.seed, x, z).surface
+}
+
+priv fn hold_skin()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let map = map_told_apart()?
+    let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
+    builder.build(map, SEED, [-1, 2], mut list)
+    let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
+    let afresh = core.world.map.noise.Afresh {}
+    let (land, bored, roads) = (0u64, 0u64, 0u64)
+    for z in 16 * HILLS[0][1]..16 * HILLS[1][1] + 16 {
+        for half in 8 * HILLS[0][0]..8 * HILLS[1][0] + 8 {
+            let x = 2 * half + (z & 1)
+            let (feet, lx, lz) = cell_feet(of, x, z)
+            // At the surface and a little under it, and down into what bores are there.
+            let top = feet[0].ground.div_floor(Q)
+            for under in [-1i64, 0, 1, 2, 4, 8, 12, 16, 20, 32] {
+                let y = top - under
+                let alone = Alone.of(feet, lx, y, lz)
+                let cut = bore_cuts(feet, y)
+                if !alone.filled() || !cut && !alone.cut() && Alone.of(feet, lx, y + 1, lz).filled() { continue }
+                let at = core.world.coords.VoxelPos.new(x.to_i32(), y.to_i32(), z.to_i32())
+                let block = voxel_at(of, mut afresh, at).block()
+                std.test.assert_eq("$at", block, skin_of(of, feet, x, y, z))
+                if cut { bored += 1 } else if block > 100 { land += 1 }
+                if block > 20 && block < 30 { roads += 1 }
+            }
+        }
+    }
+    std.test.assert_eq("$land of land, $bored bored, $roads of a road", land > 1000 && bored > 50 && roads > 50, true)
+}
+
+test "a dig meets the country's surface, its subsoil as deep as content says, and rock" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_digs()? }
+}
+
+priv fn block_at(of: SquareView, x: i64, y: i64, z: i64) -> u16 {
+    let at = core.world.coords.VoxelPos.new(x.to_i32(), y.to_i32(), z.to_i32())
+    voxel_at(of, mut core.world.map.noise.Afresh {}, at).block()
+}
+
+/// What digs down went through.
+@derive(Show)
+priv struct Digs { gentle: u64 = 0, steep: u64 = 0, road: u64 = 0, place: u64 = 0, of: [u64; 8] = [0; 8] }
+
+/// Digs at `x`, `z` from the top down, where no bore is under it, and holds what comes up. On a road that is its surface,
+/// one row deep, and then what would be there without it.
+priv fn Digs.dig(mut d: Digs, of: SquareView, x: i64, z: i64) needs { std.test.Asserts } {
+    let (feet, lx, lz) = cell_feet(of, x, z)
+    let (low, high) = (feet[0].ground, feet[0].ground)
+    for foot in feet {
+        if foot.bored > 0 { return }
+        low = std.num.min(low, foot.ground)
+        high = std.num.max(high, foot.ground)
+    }
+    let afresh = core.world.map.noise.Afresh {}
+    let layers = of.list.layers(of.map, mut afresh, of.seed, x, z)
+    let y = high.div_floor(Q) + 1
+    while !Alone.of(feet, lx, y, lz).filled() { y -= 1 }
+    let label = "$x, $y, $z of seed ${of.seed}"
+    let block = block_at(of, x, y, z)
+    if of.list.tread(of.map, x, z) is .Some(road) {
+        std.test.assert_eq("the tread at $label", block, of.map.roads[road.kind].surface)
+        y -= 1
+        d.road += 1
+    } else {
+        std.test.assert_eq("the surface at $label", block, layers.surface)
+    }
+    while block_at(of, x, y, z) == layers.surface { y -= 1 }
+    for down in 0i64..SUBSOIL.to_i64() + 6 {
+        let wanted = if down < SUBSOIL.to_i64() { layers.subsoil } else { ROCK }
+        std.test.assert_eq("$down rows under the skin at $label", block_at(of, x, y - down, z), wanted)
+    }
+    if high - low > 5 * Q { d.steep += 1 } else { d.gentle += 1 }
+    if layers.surface > 200 { d.place += 1 }
+    d.of[layers.surface.to_u64() % 100 - 1] += 1
+}
+
+priv fn hold_digs()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let map = map_told_apart()?
+    let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
+    let digs = Digs {}
+    // Hills, banks, slopes over the borders of countries, and a square whose road goes from one into another: chunks
+    // along x and z.
+    for (seed, from, to) in [
+        (SEED, [-28i64, 263i64], [-22i64, 271i64]),
+        (42, [-96, 366], [-92, 370]),
+        (77_777, [479, 262], [483, 266]),
+        (42, [-170, -18561], [-166, -18560]),
+        (SEED, [-291, 297], [-290, 298]),
+        (SEED, [293, -443], [294, -442]),
+        (SEED, [312, -433], [314, -430]),
+    ] {
+        for cz in from[1]..=to[1] {
+            for cx in from[0]..=to[0] {
+                let square: [i64; 2] = [cx.div_floor(128), cz.div_floor(128)]
+                builder.build(map, seed, square, mut list)
+                let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed }
+                // Each place in a cell and in a chunk comes up somewhere.
+                for n in 0i64..12 { digs.dig(of, 16 * cx + (n * 5 + cz & 15), 16 * cz + (n * 7 + cx & 15)) }
+            }
+        }
+    }
+    builder.build(map, SEED, [14, -3], mut list)
+    let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
+    for n in 0i64..128 * 128 {
+        let (x, z) = (14 * 2048 + 16 * (n % 128), -3 * 2048 + 16 * (n / 128))
+        if list.tread(map, x, z) is .Some(_) { digs.dig(of, x, z) }
+    }
+    std.test.assert_eq("$digs", digs.gentle > 500 && digs.steep > 50 && digs.road > 50, true)
+}
+
+test "a chunk at a border is what each voxel of it is alone" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_borders()? }
+}
+
+/// Chunks at borders of countries with patches of each in the other, and at the ragged edge of places, are made with one
+/// answer for all the columns that surely lie in one.
+priv fn hold_borders()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let map = map_told_apart()?
+    let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
+    let (source, afresh) = (core.world.map.noise.Cells.new(), core.world.map.noise.Afresh {})
+    let blocks = core.world.chunk.Blocks.air()
+    let mixed: [u64; 2] = [0; 2]
+    let asked: [[i64; 2]; 12] = [
+        [-294, 298],
+        [-292, 298],
+        [-291, 298],
+        [-290, 297],
+        [294, -442],
+        [309, -435],
+        [-208, -617],
+        [-207, -617],
+        [-214, -617],
+        [-215, -616],
+        [-211, -613],
+        [-211, -621],
+    ]
+    for n in 0u64..12 {
+        let at = asked[n]
+        let (x, z) = (16 * at[0], 16 * at[1])
+        builder.build(map, SEED, [x.div_floor(2048), z.div_floor(2048)], mut list)
+        let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
+        let y = list.foot(map, mut source, SEED, x + 8, z + 8).ground.div_floor(Q).div_floor(16)
+        let pos = core.world.coords.ChunkPos.new(at[0].to_i32(), y.to_i32(), at[1].to_i32())
+        generate(of, mut source, pos, mut blocks)
+        for index in 0..core.world.coords.VOLUME {
+            if blocks.voxels[index] == core.world.voxel.Voxel.AIR { continue }
+            std.test.assert_eq("${pos.voxel(index)}", voxel_at(of, mut afresh, pos.voxel(index)), blocks.voxels[index])
+        }
+        let first = list.layers(map, mut afresh, SEED, x, z)
+        let is_mixed = false
+        for i in 0i64..256 { is_mixed = is_mixed || list.layers(map, mut afresh, SEED, x + i % 16, z + i / 16) != first }
+        if is_mixed { mixed[if n < 6 { 0 } else { 1 }] += 1 }
+    }
+    std.test.assert_eq("${mixed[0]} with a border and ${mixed[1]} with an edge", mixed[0] > 1 && mixed[1] > 1, true)
+}
+
+test "a chunk and a voxel are made without an allocation" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_allocations()? }
+}
+
+priv fn hold_allocations()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let map = map_told_apart()?
+    let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
+    builder.build(map, SEED, [-1, 2], mut list)
+    let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
+    let (source, afresh) = (core.world.map.noise.Cells.new(), core.world.map.noise.Afresh {})
+    let blocks = core.world.chunk.Blocks.air()
+    let (air, rock, other) = (0u64, 0u64, 0u64)
+    for cz in HILLS[0][1]..=HILLS[1][1] {
+        let top = list.foot(map, mut source, SEED, -25 * 16, 16 * cz).ground.div_floor(Q * 16)
+        for over in -6i64..4 {
+            let pos = core.world.coords.ChunkPos.new(-25, (top + over).to_i32(), cz.to_i32())
+            let before = std.perf.heap_allocs()
+            generate(of, mut source, pos, mut blocks)
+            let alone = voxel_at(of, mut afresh, pos.voxel(0))
+            let allocated = std.perf.heap_allocs() - before
+            std.test.assert_eq("allocations for $pos", allocated, 0)
+            assert alone == blocks.voxels[0]
+            let (first, same) = (blocks.voxels[0], true)
+            for voxel in blocks.voxels { same = same && voxel == first }
+            if !same { other += 1 } else if first.block() == ROCK { rock += 1 } else { air += 1 }
+        }
+    }
+    assert air > 0 && rock > 0 && other > 0
+}

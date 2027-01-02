@@ -1,0 +1,209 @@
+/// The cap on a tick's sweeps, as the walk is held by it: what it may run over by, and that a tick it ends is a tick as
+/// any other, clear of the ground and borne or falling.
+namespace core.movement.facets
+
+/// What ends a tick may take past the cap: what is under way when it is met, and a whole settling (`Walker.tick`).
+priv const OVER: u32 = 73 + 68 + 277
+
+/// The gully of the trial: a floor `y = x + |z - 2|` m under a roof 4 m over it, which leaves a `slender` body 1.5 mm to
+/// spare.
+fn roofed_gully(from: [i32; 3], to: [i32; 3]) -> Store {
+    ground_of(from, to) { p => std.num.max(p[0] + (p[2] - 4.0).abs() - p[1], p[1] - (p[0] + 8.0)) }
+}
+
+fn slender(habitus: core.content.MorkHabitus) -> core.content.MorkHabitus {
+    core.content.MorkHabitus {
+        radius: 0.25,
+        height: 3.25 - 1573.0 / METRE.to_f32(),
+        terminal_speed: 30.0,
+        ..habitus
+    }
+}
+
+priv fn World.capped(mut w: World, cap: u32) { w.cells.cap = cap }
+
+/// The bytes of a state that a step may change on foot, and the sweeps that it took, folded into a digest.
+fn fold_state(digest: u64, state: core.movement.ActorState) -> u64 {
+    let out = digest
+    for of in state.position.chunk { out = fold_word(out, of.cast_unsigned()) }
+    for of in state.position.offset { out = fold_word(out, of.to_bits()) }
+    for of in state.velocity { out = fold_word(out, of.to_bits()) }
+    core.world.hash.fnv1a_step(out, if state.grounded { 1 } else { 0 })
+}
+
+priv fn fold_word(digest: u64, word: u32) -> u64 {
+    let out = digest
+    for shift in [0u32, 8, 16, 24] { out = core.world.hash.fnv1a_step(out, (word >> shift & 255).to_u8()) }
+    out
+}
+
+/// A tick where a walk takes more sweeps than it may, in the gully at three times a zombie's speed.
+priv fn dear_walk() -> (World, core.movement.ActorState) {
+    let fast = core.content.MorkHabitus { walk_speed: 9.0, ground_acceleration: 1e5, ..slender(a_zombie()) }
+    let world = World.new(roofed_gully([0, -1, -1], [2, 4, 2]), fast, 30)
+    (world, core.movement.ActorState { velocity: [9.0, 0.0, 0.0], ..stood([1.0, 1.50001, 2.0]) })
+}
+
+/// A slot whose sides stand at 89.96 degrees.
+priv fn dear_fall() -> World {
+    let ground = ground_of([-1, -2, -1], [2, 3, 2]) { p =>
+        (1000.0 * ((p[0] - p[2]).abs() - 1.25) - (p[0] + p[2]) - p[1]) / 64.0
+    }
+    World.new(ground, core.content.MorkHabitus { radius: 0.3125, height: 1.0, terminal_speed: 30.0, ..the_player() }, 30)
+}
+
+test "a walk that the cap ends keeps its speed and its parts, and asks for no jump" {
+    let (world, start) = dear_walk()
+    let next = world.step(start, forward(EAST))
+    assert world.cells.sweeps >= CAP && world.cells.sweeps < CAP + OVER
+    let gone = metres(next)[0] - 1.0
+    std.test.assert_msg(gone > 0.01 && gone < 0.29, "$gone m, where a whole tick is 0.3 m")
+    assert next.velocity[0] == 9.0 && next.grounded && world.bears(next)
+    assert world.hunt(start, forward(EAST)) == next
+}
+
+test "a fall that the cap ends goes on in the next tick" {
+    let (world, now, capped) = (dear_fall(), placed([-0.9375, 1.875, -0.9375]), 0u32)
+    for _ in 0..40 {
+        let next = world.step(now, core.movement.MoveInput.NEUTRAL)
+        assert !next.grounded && sank(now, next) > 0
+        if world.cells.sweeps >= CAP {
+            // A fall that got lower doesn't try its start again.
+            assert world.cells.sweeps < CAP + 7 + 68
+            capped += 1
+        }
+        now = next
+    }
+    assert capped > 0
+}
+
+/// A ledge 5 cm under the feet's edge that a walk at 45 degrees leaves, with a wall 2 cm beside it.
+priv fn off_a_ledge() -> (World, core.movement.ActorState) {
+    let ground = ground_of([-1; 3], [2; 3]) { _p => -1.0 }
+    ground.build([0, 0, 0], [4, 1, 8])
+    ground.build([0, 1, 5], [8, 2, 6])
+    let brisk = core.content.MorkHabitus { ground_acceleration: 1e5, ..the_player() }
+    (World.new(ground, brisk, 30), stood([2.25, 0.5, 2.1875]))
+}
+
+/// What the cap left of a walk was not stopped: it keeps its speed, and no jump is asked for it.
+test "a walk that came off its ledge as the cap was met starts no second leg" {
+    let (world, start) = off_a_ledge()
+    let input = forward(EAST / 2)
+    world.capped(std.u32.MAX)
+    let whole = world.step(start, input)
+    let sweeps = world.cells.sweeps
+    assert !whole.grounded && whole.velocity[2] == 0.0
+    let held = 0u32
+    for cap in 1..sweeps {
+        world.capped(cap)
+        let next = world.step(start, input)
+        // As far along the first leg, and the second not begun.
+        if start.position.to(next.position)[0] != start.position.to(whole.position)[0] || next.velocity[2] == 0.0 {
+            continue
+        }
+        held += 1
+        assert start.position.to(next.position)[2] == 0.0 && next.velocity[2] > 3.0
+        assert world.hunt(start, input) == next
+    }
+    assert held > 0
+}
+
+/// A floor with a wall of two blocks that the walk meets, and that a jump gets over.
+priv fn at_a_wall() -> (World, core.movement.ActorState) {
+    let ground = ground_of([-1; 3], [2; 3]) { _p => -1.0 }
+    ground.build([0, 0, 0], [8, 1, 8])
+    ground.build([0, 1, 5], [8, 3, 6])
+    let brisk = core.content.MorkHabitus { ground_acceleration: 1e5, ..the_player() }
+    (World.new(ground, brisk, 30), stood([1.5, 0.5, 2.18]))
+}
+
+/// Down a chute too steep to stand in, or up one: `up` is 1 or -1.
+priv fn chute(up: f64) -> Store {
+    ground_of([-1; 3], [2; 3]) { p => 7.0 + up * 1.5 * (p[0] - 4.0) + 1.5 * (p[2] - 4.0).abs() - p[1] }
+}
+
+test "the cap of the walk on foot does not hold the jump that follows it" {
+    let (world, start) = at_a_wall()
+    let input = forward(EAST / 2)
+    world.step(start, input)
+    let afoot = world.cells.sweeps
+    world.capped(std.u32.MAX)
+    let jumped = world.hunt(start, input)
+    assert jumped.velocity[1] > 0.0 && world.cells.sweeps > afoot + 1
+    world.capped(afoot + 1)
+    assert world.hunt(start, input) == jumped
+}
+
+/// Up to a wall across the gully with an opening beside it, on headings 13 to 57 degrees off its line.
+test "a walk that the cap ends time and again gets out of the gully" {
+    let ground = roofed_gully([0, -1, -1], [3, 5, 2])
+    ground.build([10, 6, 0], [11, 22, 15])
+    ground.dig([8, 8, 2], [10, 19, 15])
+    let world = World.new(ground, slender(the_player()), 30)
+    for yaw in [14_000u16, 12_000, 10_000, 8_192, 6_000] {
+        let (now, capped, ticks) = (stood([1.0, 1.50001, 2.0]), 0u32, 0u32)
+        while metres(now)[2] <= 5.0 {
+            now = world.step(now, forward(yaw))
+            assert world.cells.sweeps < CAP + OVER
+            if world.cells.sweeps >= CAP { capped += 1 }
+            ticks += 1
+            std.test.assert_msg(ticks < 400, "toward $yaw: still at z = ${metres(now)[2]}")
+        }
+        assert capped > 0
+    }
+}
+
+/// Where a tick ends, and with how many sweeps, under every cap up to what it takes without one or to 800. The figures
+/// are the Rust's (`print_the_digests_of_every_cap` in `core/src/movement/facets/port_tests.rs`).
+priv fn World.at_every_cap(
+    mut w: World,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    sweeps: u32,
+    digest: u64,
+) needs { std.test.Asserts } {
+    w.capped(std.u32.MAX)
+    w.step(state, input)
+    std.test.assert_eq("sweeps without a cap", w.cells.sweeps, sweeps)
+    let out = core.world.hash.OFFSET_BASIS
+    for cap in 1..=std.num.min(sweeps, 800) {
+        w.capped(cap)
+        let next = w.step(state, input)
+        std.test.assert_msg(w.cells.sweeps < cap + OVER, "${w.cells.sweeps} sweeps under a cap of $cap")
+        out = fold_word(fold_state(out, next), w.cells.sweeps)
+        out = fold_state(out, w.hunt(state, input))
+        out = fold_word(out, w.cells.sweeps)
+    }
+    std.test.assert_eq("the digest of $sweeps caps", out, digest)
+}
+
+test "a tick ends under every cap as the Rust's does" {
+    let (ledge, off) = off_a_ledge()
+    ledge.at_every_cap(off, forward(EAST / 2), 7, 0x5f30_a81a_5b93_56b2)
+    let (floor, before) = at_a_wall()
+    floor.at_every_cap(before, forward(EAST / 2), 5, 0xec88_f6d1_1992_def0)
+    // From a shelf onto a chute, where a fall gets no lower at first and is tried again.
+    let brisk = core.content.MorkHabitus { ground_acceleration: 1e5, ..the_player() }
+    let down = chute(-1.0)
+    down.build([0, 7, 1], [4, 8, 7])
+    down.dig([0, 8, 1], [4, 14, 7])
+    let world = World.new(down, brisk, 30)
+    world.at_every_cap(stood([2.25, 4.0, 2.0]), forward(EAST), 14, 0x0b87_5a1c_8985_4761)
+    // On a chute before a wall, as if what bore the feet had just been broken.
+    let up = chute(1.0)
+    up.build([5, 8, 2], [6, 16, 6])
+    world = World.new(up, brisk, 30)
+    let start = world.lie([2.2, 6.0, 2.0])
+    world.at_every_cap(start, forward(EAST), 22, 0x1d87_4a2e_fbb3_fe7f)
+    world.holds(brisk, 10)
+    world.at_every_cap(start, forward(EAST), 28, 0xdc0e_9c63_9d5c_6ff9)
+}
+
+test "the dearest ticks end under every cap as the Rust's do" {
+    let (gully, start) = dear_walk()
+    gully.at_every_cap(start, forward(EAST), 782, 0xd304_6ccd_bfa9_b3ed)
+    let falls = core.movement.ActorState { velocity: [0.0, -8.0, 0.0], ..placed([-0.9375, 1.875, -0.9375]) }
+    let slot = dear_fall()
+    slot.at_every_cap(falls, core.movement.MoveInput.NEUTRAL, 7_936, 0x2489_58cb_7138_98bd)
+}

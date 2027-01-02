@@ -1,0 +1,93 @@
+/// What places and roads make of the ground, laid by hand on land without a shape of its own.
+namespace core.world.map
+
+/// The recorded map with one country, whose land lies `height` voxels high everywhere.
+fn flat(height: i64) -> Map
+    needs { std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let m = recorded_map()?
+    let country = m.countries[1].clone()
+    country.base = height
+    country.octaves = [0; 4]
+    country.push = 0
+    m.countries.clear()
+    m.countries.push(country)
+    m.start = .None
+    m
+}
+
+/// A road from `start` along `axis`, both in voxels, without a bend and level at `height`.
+fn level_road(start: [i64; 2], axis: [i64; 2], stages: u64, height: i64) -> LinkRoad {
+    let road = LinkRoad.new([[0, 0], [1, 0]], [start[0] * Q, start[1] * Q], axis, stages)
+    road.height = [height; 60]
+    road.set_reach()
+    road
+}
+
+test "level parts that overlap blend their heights" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_blend()? }
+}
+
+priv fn hold_blend()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let m = recorded_map()?
+    let list = List.new()
+    let apart = 10 * Q
+    list.roads.push(level_road([1000, 1000], [1000, 0], 16, 0))
+    list.roads.push(level_road([1000, 1000], [1000, 250], 16, apart))
+    let source = core.world.map.noise.Cells.new()
+    // Across the two, 64 voxels out: the first alone, then both over 10 voxels or so, then the second alone.
+    let before: i64 = 0
+    for z in 988i64..=1028 {
+        let ground = list.foot(m, mut source, 5, 1064, z).ground
+        if z == 988 { assert ground == 0 }
+        if z == 1028 { assert ground == apart }
+        assert ground - before >= 0 && ground - before <= apart / 4
+        before = ground
+    }
+}
+
+/// As far as 352 voxels the bank is a parabola, and it has met the land well before it does nothing, so that no step is
+/// left at that end.
+test "a place at the world's floor has a bank that meets land at its roof" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_bank()? }
+}
+
+priv fn hold_bank()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let land = core.world.coords.MAX_Y.to_i64() - 1
+    let m = flat(land)?
+    let height = core.world.coords.MIN_Y.to_i64() * Q
+    let list = List.new()
+    list.places.push(ListPlace { at: [1000 * Q, 1000 * Q], height, level_radius: 0, kind: .None })
+    let source = core.world.map.noise.Cells.new()
+    assert list.foot(m, mut source, 5, 1352, 1000).ground == height + 352 / 4 * Q + 352 * 352 * Q / 256
+    // The nodes on both sides of 512 voxels, and the last before it that a bank without that would hold far below.
+    for out in [480i64, 508, 512, 516] { assert list.foot(m, mut source, 5, 1000 + out, 1000).ground == land * Q }
+}
+
+/// So no square has to hold a road for what its bore would take from the depth far under the ground beside it.
+test "a bore does nothing from where its road does nothing" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_bore_reach()? }
+}
+
+priv fn hold_bore_reach()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let m = flat(25)?
+    let road = level_road([1000, 1000], [1024, 0], 16, 0)
+    road.bores[0] = [0, 16 * 4096]
+    road.bored = 1
+    let list = List.new()
+    list.roads.push(road)
+    let source = core.world.map.noise.Cells.new()
+    assert list.foot(m, mut source, 5, 1512, 1126).depth(-600) / Q == 600
+    // Right past it, where the road is still asked, and where it no longer is.
+    for z in [1127i64, 1128, 1130] { assert list.foot(m, mut source, 5, 1512, z).depth(-600) / Q == 625 }
+}

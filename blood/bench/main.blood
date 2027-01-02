@@ -1,7 +1,8 @@
 namespace bench
 
-/// Times one piece of the port over recorded chunks, as `core/examples/oracle_<piece>.rs` times the Rust's: the
-/// nanoseconds of each chunk in each pass, a line each, and last a sum of what came out, which has to be the Rust's.
+/// Times one piece of the port over what was recorded for it, as `core/examples/oracle_<piece>.rs` times the Rust's:
+/// the nanoseconds of each chunk or each 64 cases in each pass, a line each, and last a sum of what came out, which has
+/// to be the Rust's.
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } { bench(std.os.args()) }
 
 /// The program, called with `args`.
@@ -23,17 +24,22 @@ priv fn run(piece: str, recording: str, passes: str)
     fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
 {
     let bytes = std.sys.Fs.read_regular_bounded(recording, 1 << 30)?
-    let chunks: Vec<core.recorded.Chunk> = []
-    let from = std.bytes.Reader.new(bytes.view_of())
-    while !from.is_empty() {
-        chunks.push(core.recorded.Chunk.read(mut from).get()?)
-        // What the Rust answered, which the sum stands for here.
-        from.u64_le().get()?
-    }
     let count = std.num.parse_u64(passes)?
-    let samples = Vec.with_capacity<u64>(count * chunks.len())
+    let samples: Vec<u64> = []
     let sum = match piece {
-        "hash" => hash(chunks, count, mut samples),
+        "hash" => hash(bytes.view_of(), count, mut samples)?,
+        "costliest" => costliest(bytes.view_of(), count, mut samples)?,
+        "ground" => ground(bytes.view_of(), count, mut samples)?,
+        "slide" => cases<core.recorded.slide.Fall>(bytes.view_of(), count, mut samples)?,
+        "walls" => cases<core.recorded.walls.Walk>(bytes.view_of(), count, mut samples)?,
+        "depth" => cases<core.recorded.depth.Depths>(bytes.view_of(), count, mut samples)?,
+        "gather" => cases<core.recorded.gather.Gathers>(bytes.view_of(), count, mut samples)?,
+        "sweep" => cases<core.recorded.sweep.Sweeps>(bytes.view_of(), count, mut samples)?,
+        "ray" => cases<core.recorded.ray.Rays>(bytes.view_of(), count, mut samples)?,
+        // `given`: what `core/examples/given_steps.rs` times of the Rust.
+        "fall" | "walk" | "step" | "stand" | "zombie" | "player" | "given" => {
+            cases<core.recorded.steps.Steps>(bytes.view_of(), count, mut samples)?
+        }
         _ => fail std.NotFound {},
     }
     let out = std.bytes.Bytes.with_capacity(16 * samples.len())
@@ -45,7 +51,15 @@ priv fn run(piece: str, recording: str, passes: str)
     std.sys.Stdio.write_out(out)?
 }
 
-priv fn hash(chunks: [core.recorded.Chunk], passes: u64, mut samples: Vec<u64>) -> u64 {
+priv fn hash(bytes: [u8], passes: u64, mut samples: Vec<u64>) -> u64 fails { std.NotFound } {
+    let from = std.bytes.Reader.new(bytes)
+    let chunks: Vec<core.recorded.Chunk> = []
+    while !from.is_empty() {
+        chunks.push(core.recorded.Chunk.read(mut from).get()?)
+        // What the Rust answered, which the sum stands for here.
+        from.u64_le().get()?
+    }
+    samples.reserve(passes * chunks.len())
     let sum: u64 = 0
     for _ in 0..passes {
         for chunk in chunks {
@@ -53,6 +67,34 @@ priv fn hash(chunks: [core.recorded.Chunk], passes: u64, mut samples: Vec<u64>) 
             let hash = core.world.codec.chunk_hash(chunk.blocks.voxels)
             samples.push(std.perf.now_ns() - start)
             sum = sum.wrapping_add(hash)
+        }
+    }
+    sum
+}
+
+priv fn cases<C: core.recorded.Case + std.Storable>(
+    bytes: [u8],
+    passes: u64,
+    mut samples: Vec<u64>,
+) -> u64 fails { std.NotFound } {
+    let from = std.bytes.Reader.new(bytes)
+    let cases: Vec<C> = []
+    while !from.is_empty() {
+        let size = from.u32_le().get()?
+        let case = core.recorded.Case.read<C>(from.take(size.to_u64()).get()?).get()?
+        // What the Rust answered, which the sum stands for here.
+        from.u64_le().get()?
+        if case.ground() { cases.push(case) }
+    }
+    let at_once = core.recorded.Case.at_once<C>()
+    let rounds = cases.len() / at_once
+    samples.reserve(passes * rounds)
+    let sum: u64 = 0
+    for _ in 0..passes {
+        for round in 0..rounds {
+            let start = std.perf.now_ns()
+            for n in round * at_once..(round + 1) * at_once { sum = sum.wrapping_add(cases[n].timed()) }
+            samples.push(std.perf.now_ns() - start)
         }
     }
     sum

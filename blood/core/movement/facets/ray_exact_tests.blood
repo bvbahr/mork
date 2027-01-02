@@ -1,0 +1,510 @@
+/// Many rays against an exact reference: the ray's table by whole numbers alone, and the solids themselves by fractions.
+namespace core.movement.facets
+
+/// Parts of a voxel that the rays here begin at: a power of two, so that no place is rounded.
+priv const GRID: i32 = 1024
+/// Parts of a voxel that a walk rounds its eyes to.
+priv const FINE: i64 = 1 << 28
+/// Of those to a part of `GRID`.
+priv const FINER: i64 = FINE / GRID.to_i64()
+
+/// A fraction over a denominator above 0: of a few voxels in parts of `FINE` over a part of a direction, so that the product
+/// of two such has room.
+@derive(Copy)
+priv struct Fraction { top: i64, bottom: i64 }
+
+priv fn Fraction.under(a: Fraction, b: Fraction) -> bool { a.top * b.bottom < b.top * a.bottom }
+
+priv fn Fraction.value(a: Fraction) -> f64 { a.top.to_f64() / a.bottom.to_f64() }
+
+/// The way of a ray through a solid, from and to these multiples of its direction. `inside` where it runs through more than
+/// the solid's skin.
+@derive(Copy)
+priv struct Span { from: Fraction, to: Fraction, inside: bool }
+
+/// A solid as the half spaces it lies in: a place `p`, in parts of `GRID`, is in one where `way * p <= most`.
+priv struct Solid {
+    voxel: [i32; 3],
+    /// The voxel's, in parts of `GRID`.
+    middle: [f64; 3],
+    spaces: Vec<([i64; 3], i64)>,
+}
+
+priv fn Solid.new(voxel: [i32; 3], mark: Mark) -> Solid {
+    let grid = GRID.to_i64()
+    let parts = core.world.shape.PARTS.to_i64()
+    let (low, high): ([i32; 3], [i32; 3]) = ([0; 3], [core.world.shape.PARTS; 3])
+    if mark is .Shaped(shape) && shape.thin() is .Some((from, to)) {
+        low = from
+        high = to
+    }
+    let solid = Solid { voxel, middle: [0.0; 3], spaces: [] }
+    for axis in 0u64..3 {
+        let corner = voxel[axis].to_i64() * grid
+        solid.middle[axis] = (corner + grid / 2).to_f64()
+        let way: [i64; 3] = [0; 3]
+        way[axis] = 1
+        solid.spaces.push((way, corner + high[axis].to_i64() * grid / parts))
+        way[axis] = -1
+        solid.spaces.push((way, -(corner + low[axis].to_i64() * grid / parts)))
+    }
+    if mark is .Shaped(shape) && shape is .Slant(uphill) {
+        // Under the slope: `y <= u`, with `u` from the low side.
+        let (axis, positive) = uphill.direction()
+        let way: [i64; 3] = [0, 1, 0]
+        way[axis] = if positive { -1 } else { 1 }
+        let low_side = voxel[axis].to_i64() * grid + (if positive { 0 } else { grid })
+        solid.spaces.push((way, voxel[1].to_i64() * grid + way[axis] * low_side))
+    }
+    solid
+}
+
+/// Whether the line along `way` through `from` comes within a voxel of the middle of this one: no farther out does it cross
+/// the solid, whose corners are 0.87 voxels from there. All of it whole numbers under 2^53, so nothing is rounded.
+priv fn Solid.is_near(s: Solid, from: [f64; 3], way: [f64; 3]) -> bool {
+    let to = [s.middle[0] - from[0], s.middle[1] - from[1], s.middle[2] - from[2]]
+    let across = [to[1] * way[2] - to[2] * way[1], to[2] * way[0] - to[0] * way[2], to[0] * way[1] - to[1] * way[0]]
+    square(across) <= (GRID * GRID).to_f64() * square(way)
+}
+
+priv fn square(v: [f64; 3]) -> f64 { v[0] * v[0] + v[1] * v[1] + v[2] * v[2] }
+
+priv fn Solid.crossed(s: Solid, from: [i64; 3], toward: [i16; 3]) -> Option<Span> {
+    let span = Span { from: Fraction { top: 0, bottom: 1 }, to: Fraction { top: 1 << 43, bottom: 1 }, inside: true }
+    for (way, most) in s.spaces {
+        let (room, nears) = (most, 0i64)
+        for i in 0u64..3 {
+            room -= way[i] * from[i]
+            nears += way[i] * toward[i].to_i64()
+        }
+        if nears == 0 {
+            if room < 0 { return .None }
+            if room == 0 { span.inside = false }
+        } else if nears > 0 {
+            let leaves = Fraction { top: room, bottom: nears }
+            if leaves.under(span.to) { span.to = leaves }
+        } else {
+            let enters = Fraction { top: -room, bottom: -nears }
+            if span.from.under(enters) { span.from = enters }
+        }
+    }
+    if span.to.under(span.from) { return .None }
+    span.inside = span.inside && span.from.under(span.to)
+    .Some(span)
+}
+
+/// How far outside the solid `place` is, at most.
+priv fn Solid.off(s: Solid, place: [f64; 3]) -> f64 {
+    let off = std.f64.NEG_INFINITY
+    for (way, most) in s.spaces {
+        let past = way[0].to_f64() * place[0] + way[1].to_f64() * place[1] + way[2].to_f64() * place[2] - most.to_f64()
+        if past > off { off = past }
+    }
+    off
+}
+
+/// Whether crossing the plane across `axis`, falling or rising, comes before another crossed at once: the lower first.
+priv fn rank(axis: u64, falls: bool) -> u64 {
+    let falling: [u64; 3] = [2, 0, 1]
+    if falls { falling[axis] } else { 5 - falling[axis] }
+}
+
+/// The marks of the voxels about the origin's chunk, by place.
+priv struct Marks { at: Vec<Option<Mark>> }
+
+priv fn Marks.of(voxels: [([i32; 3], Mark)]) -> Marks {
+    let marks = Marks { at: [] }
+    for _ in 0..4096 { marks.at.push(.None) }
+    for (voxel, mark) in voxels {
+        let .Some(place) = Marks.place(voxel) else { assert false }
+        marks.at[place] = .Some(mark)
+    }
+    marks
+}
+
+priv fn Marks.place(voxel: [i32; 3]) -> Option<u64> {
+    let place: i32 = 0
+    for axis in [1u64, 2, 0] {
+        let c = voxel[axis] + 8
+        if c < 0 || c > 15 { return .None }
+        place = 16 * place + c
+    }
+    .Some(place.to_u64())
+}
+
+priv fn Marks.get(m: Marks, voxel: [i32; 3]) -> Option<Mark> { m.at[Marks.place(voxel)?] }
+
+/// What the ray's table says of a ray, by whole numbers alone. Places and `reach` are in parts of `FINE`.
+priv struct Told {
+    /// The voxels it goes through.
+    went: Vec<[i32; 3]>,
+    /// What it meets in the last, and at which multiple of its direction.
+    met: Option<(core.movement.facets.ray.HitKind, Fraction)>,
+}
+
+/// A ray in whole numbers.
+@derive(Copy)
+priv struct Beam { from: [i64; 3], toward: [i64; 3], reach: i64, square: u64 }
+
+/// Whether that multiple of the direction is past the reach. By the squares, since the direction's length is no fraction.
+priv fn Beam.is_past(l: Beam, at: Fraction) -> bool {
+    let (top, most) = (at.top.to_u64(), (l.reach * at.bottom).to_u64())
+    let far = core.movement.facets.wide.times(std.u64.mul_wide(top, top), l.square)
+    !core.movement.facets.wide.at_most(far, std.u64.mul_wide(most, most))
+}
+
+priv fn Beam.meets_plane(l: Beam, axis: u64, plane: i64) -> Fraction {
+    let along = l.toward[axis]
+    Fraction { top: (plane - l.from[axis]) * (if along < 0 { -1 } else { 1 }), bottom: along.abs() }
+}
+
+priv fn Beam.face(l: Beam, axis: u64) -> core.movement.facets.ray.HitKind {
+    let side: [i32; 3] = [0; 3]
+    side[axis] = if l.toward[axis] < 0 { 1 } else { -1 }
+    .Face(side)
+}
+
+/// The axes in the order that the ray crosses planes in that it meets at once.
+priv fn Beam.axes(l: Beam) -> [u64; 3] {
+    let axes = [0u64, 1, 2]
+    axes.sort_by { (a: u64, b: u64) -> std.Ordering => rank(a, l.toward[a] < 0).cmp(rank(b, l.toward[b] < 0)) }
+    axes
+}
+
+/// The ray in one voxel: where and by which axis it came in, and where and by which it goes out.
+@derive(Copy)
+priv struct Passage { voxel: [i64; 3], enters: Fraction, by: Option<u64>, leaves: Fraction, out: u64 }
+
+priv fn Beam.entry(l: Beam, p: Passage) -> (core.movement.facets.ray.HitKind, Fraction) {
+    (if p.by is .Some(axis) { l.face(axis) } else { .Inside }, p.enters)
+}
+
+priv fn Beam.meets_slant(
+    l: Beam,
+    p: Passage,
+    uphill: core.world.block.Facing,
+) -> Option<(core.movement.facets.ray.HitKind, Fraction)> {
+    let (rises_on, positive) = uphill.direction()
+    let sign = if positive { 1i64 } else { -1 }
+    let foot = (p.voxel[rises_on] + (if positive { 0 } else { 1 })) * FINE
+    // How far under the slope the ray begins, were it to go on to there, and how much farther each multiple gets.
+    let begins = sign * (l.from[rises_on] - foot) - (l.from[1] - p.voxel[1] * FINE)
+    let gains = sign * l.toward[rises_on] - l.toward[1]
+    if begins * p.enters.bottom + gains * p.enters.top > 0 { return .Some(l.entry(p)) }
+    if p.by is .Some(axis) && is_wall_of(uphill, axis, l.toward[axis] > 0) { return .Some(l.entry(p)) }
+    let slope = core.movement.facets.ray.HitKind.Facet(core.movement.facets.shapes.slope(uphill))
+    if gains > 0 {
+        let crosses = Fraction { top: -begins, bottom: gains }
+        if !l.is_past(crosses) && crosses.under(p.leaves) { return .Some((slope, crosses)) }
+    }
+    let is_on_it = begins * p.leaves.bottom + gains * p.leaves.top == 0
+    if is_on_it && !l.is_past(p.leaves) && is_wall_of(uphill, p.out, l.toward[p.out] < 0) {
+        return .Some((slope, p.leaves))
+    }
+    .None
+}
+
+/// Whether what goes along `axis`, up it if `rises`, comes into a slant's voxel by its bottom or its back.
+priv fn is_wall_of(uphill: core.world.block.Facing, axis: u64, rises: bool) -> bool {
+    let (rises_on, positive) = uphill.direction()
+    axis == 1 && rises || axis == rises_on && rises != positive
+}
+
+priv fn Beam.meets_box(
+    l: Beam,
+    p: Passage,
+    low: [i32; 3],
+    high: [i32; 3],
+) -> Option<(core.movement.facets.ray.HitKind, Fraction)> {
+    let nears = Fraction { top: -(1 << 40), bottom: 1 }
+    let fars = Fraction { top: 1 << 40, bottom: 1 }
+    let first: u64 = 3
+    for axis in l.axes() {
+        let corner = p.voxel[axis] * FINE
+        let near = corner + low[axis].to_i64() * FINE / core.world.shape.PARTS.to_i64()
+        let far = corner + high[axis].to_i64() * FINE / core.world.shape.PARTS.to_i64()
+        if l.toward[axis] == 0 {
+            if far - near < FINE && !(near < l.from[axis] && l.from[axis] < far) { return .None }
+            continue
+        }
+        let (into, out) = if l.toward[axis] > 0 { (near, far) } else { (far, near) }
+        let (meets, leaves) = (l.meets_plane(axis, into), l.meets_plane(axis, out))
+        if !meets.under(nears) {
+            nears = meets
+            first = axis
+        }
+        if leaves.under(fars) { fars = leaves }
+    }
+    if !nears.under(fars) || fars.top <= 0 || nears.top > 0 && l.is_past(nears) { return .None }
+    if nears.top < 0 { return .Some((.Inside, Fraction { top: 0, bottom: 1 })) }
+    .Some((l.face(first), nears))
+}
+
+priv fn by_the_table(marks: Marks, from: [i64; 3], toward: [i16; 3], reach: i64) -> Told {
+    let line = Beam { from, toward: [0; 3], reach, square: 0 }
+    let voxel: [i64; 3] = [0; 3]
+    for i in 0u64..3 {
+        line.toward[i] = toward[i].to_i64()
+        line.square += (line.toward[i] * line.toward[i]).to_u64()
+        voxel[i] = from[i] >> 28
+    }
+    let axes = line.axes()
+    let told = Told { went: [], met: .None }
+    let p = Passage {
+        voxel,
+        enters: Fraction { top: 0, bottom: 1 },
+        by: .None,
+        leaves: Fraction { top: 0, bottom: 1 },
+        out: 3,
+    }
+    loop {
+        let at = [p.voxel[0].to_i32(), p.voxel[1].to_i32(), p.voxel[2].to_i32()]
+        told.went.push(at)
+        // The first plane of the way out.
+        p.out = 3
+        for axis in axes {
+            if toward[axis] == 0 { continue }
+            let plane = (p.voxel[axis] + (if toward[axis] > 0 { 1 } else { 0 })) * FINE
+            let leaves = line.meets_plane(axis, plane)
+            if p.out == 3 || leaves.under(p.leaves) {
+                p.leaves = leaves
+                p.out = axis
+            }
+        }
+        if marks.get(at) is .Some(mark) {
+            told.met = match mark {
+                .Nothing => .None,
+                .Whole => .Some(line.entry(p)),
+                .Shaped(shape) => match shape {
+                    .Slant(uphill) => line.meets_slant(p, uphill),
+                    .Post | .Panel(_) => {
+                        let .Some((low, high)) = shape.thin() else { assert false }
+                        line.meets_box(p, low, high)
+                    },
+                },
+            }
+        }
+        if told.met.is_some() || line.is_past(p.leaves) { return told }
+        p.voxel[p.out] += if toward[p.out] > 0 { 1 } else { -1 }
+        p.enters = p.leaves
+        p.by = .Some(p.out)
+    }
+}
+
+/// Holds both walks of `shot`, whose eyes are rounded to `from`, to `by_the_table`: the same voxels, the same hit, and as far
+/// off as `f32` can tell. Returns the hit and how many voxels it went through.
+priv fn goes_by_the_table(
+    mut range: Range,
+    marks: Marks,
+    shot: Shot,
+    from: [i64; 3],
+) -> (Option<core.movement.facets.ray.Hit>, u64) {
+    let told = by_the_table(marks, from, shot.toward, (shot.reach * FINE.to_f64()).to_i64())
+    let (met, went) = range.aim(shot)
+    assert went == told.went
+    assert met.is_some() == told.met.is_some()
+    if met is .Some(hit) && told.met is .Some((kind, at)) {
+        assert hit.kind == kind
+        let far = at.value() * length_of(shot.toward) / FINE.to_f64() * core.world.coords.VOXEL_METRES.to_f64()
+        assert (hit.distance.to_f64() - far).abs() < 1e-6
+        let count = went.len()
+        if hit.before is .Some(before) {
+            assert [before.x, before.y, before.z] == went[count - 2]
+        } else {
+            assert count == 1
+        }
+    }
+    assert range.climb(shot, .None).1 == went
+    (met, went.len())
+}
+
+/// What a ray may come through unmet, in voxels: what `f64` rounds off.
+priv const SKIN: f64 = 1e-9
+/// What a told distance is off by, in voxels: what `f32` rounds off.
+priv const TOLD: f64 = 1e-4
+
+/// Holds what `shot`, from `from` in parts of `GRID`, was told it meets to the exact answer; whether it hit.
+priv fn as_the_reference(
+    shot: Shot,
+    met: Option<core.movement.facets.ray.Hit>,
+    solids: [Solid],
+    from: [i64; 3],
+) -> bool {
+    let (length, grid) = (length_of(shot.toward), GRID.to_f64())
+    let middle = [from[0].to_f64(), from[1].to_f64(), from[2].to_f64()]
+    let way = [shot.toward[0].to_f64(), shot.toward[1].to_f64(), shot.toward[2].to_f64()]
+    let first = std.f64.INFINITY
+    for solid in solids {
+        if !solid.is_near(middle, way) { continue }
+        let .Some(span) = solid.crossed(from, shot.toward) else { continue }
+        // From multiples of the direction in parts of the grid to voxels along the ray.
+        let (enters, leaves) = (span.from.value() * length / grid, span.to.value() * length / grid)
+        if span.inside && std.num.min(leaves, shot.reach) - enters > SKIN && enters < first { first = enters }
+    }
+    let .Some(hit) = met else {
+        assert first == std.f64.INFINITY
+        return false
+    }
+    let far = hit.distance.to_f64() / core.world.coords.VOXEL_METRES.to_f64()
+    assert far <= std.num.min(first, shot.reach) + TOLD
+    let place = middle
+    for i in 0u64..3 { place[i] += way[i] / length * far * grid }
+    let at = [hit.voxel.x, hit.voxel.y, hit.voxel.z]
+    for solid in solids {
+        if solid.voxel != at { continue }
+        // Met on its skin.
+        let off = solid.off(place) / grid
+        assert off < TOLD && (hit.kind == .Inside || off > -TOLD)
+        return true
+    }
+    assert false
+}
+
+/// How a ray of the many is laid: anywhere, or through an edge or a corner of the grid.
+priv fn drawn_way(mut r: core.movement.facets.Rng, through: bool) -> [i16; 3] {
+    loop {
+        let way: [i16; 3] = [0; 3]
+        for i in 0u64..3 { way[i] = (if through { r.to(9) - 4 } else { r.to(401) - 200 }).to_i16() }
+        if way != [0; 3] { return way }
+    }
+}
+
+priv fn shot_from(from: [i64; 3], toward: [i16; 3], reach: f64) -> Shot {
+    let grid = GRID.to_f64()
+    Shot { from: [from[0].to_f64() / grid, from[1].to_f64() / grid, from[2].to_f64() / grid], toward, reach }
+}
+
+priv fn finer(from: [i64; 3]) -> [i64; 3] { [from[0] * FINER, from[1] * FINER, from[2] * FINER] }
+
+/// Few enough for every run of the tests. A million take a build for release, by hand, after a change to the ray.
+priv const RAYS: i32 = 100_000
+
+/// From a loft with a post and panels in it, a tenth of them through edges and corners of the grid, and each turned round:
+/// they meet what exact fractions say they meet, and none passes the roof.
+test "rays meet what exact fractions say, and none passes from loft to sky" {
+    let voxels = house()
+    voxels.push(([1, 0, 2], .Shaped(.Post)))
+    voxels.push(([1, 1, 2], .Shaped(.Post)))
+    voxels.push(([0, 0, 3], .Shaped(.Panel(quarter(2)))))
+    voxels.push(([2, 0, 3], .Shaped(.Panel(quarter(1)))))
+    voxels.push(([2, 0, 4], .Shaped(.Panel(quarter(1)))))
+    voxels.push(([1, 0, -2], .Shaped(.Post)))
+    voxels.push(([1, 3, 7], .Shaped(.Panel(quarter(2)))))
+    let (range, marks) = (Range.with(voxels), Marks.of(voxels))
+    let solids: Vec<Solid> = []
+    for (voxel, mark) in voxels { solids.push(Solid.new(voxel, mark)) }
+    let (grid, rows) = (GRID.to_i64(), ROWS.to_i64())
+    let r = core.movement.facets.Rng { state: 7331 }
+    let (thrown, out, passed): (i32, i32, i32) = (0, 0, 0)
+    while thrown < RAYS {
+        let through = thrown % 10 == 0
+        let toward = drawn_way(mut r, through)
+        let from: [i64; 3] = [0; 3]
+        for (i, most) in [(0u64, LONG + 2), (1, ROWS + 2), (2, 2 * ROWS + 2)] {
+            from[i] = (r.to(most * GRID) - GRID).to_i64()
+        }
+        if through {
+            // A place on an edge of the grid or on its corner, and back along the ray from it.
+            let free = r.to(4).to_u64()
+            let back = r.to(3 * GRID).to_i64()
+            let is_whole = true
+            for i in 0u64..3 {
+                if i != free { from[i] = (from[i] >> 10) * grid }
+                let way = toward[i].to_i64() * back
+                is_whole = is_whole && way % 4 == 0
+                from[i] -= way / 4
+            }
+            if !is_whole { continue }
+        }
+        if from[0].abs() > 14 * grid || from[1].abs() > 14 * grid || from[2].abs() > 14 * grid { continue }
+        thrown += 1
+        let there = shot_from(from, toward, 12.0)
+        let (met, _) = goes_by_the_table(mut range, marks, there, finer(from))
+        let hit = as_the_reference(there, met, solids, from)
+        if !hit { passed += 1 }
+        // As far as a whole number of its direction takes it, so that it can be turned round exactly.
+        let sum = toward[0].to_i64().abs() + toward[1].to_i64().abs() + toward[2].to_i64().abs()
+        let steps = 12 * grid / sum
+        let (end, turned) = (from, toward)
+        for i in 0u64..3 {
+            end[i] += toward[i].to_i64() * steps
+            turned[i] = -toward[i]
+        }
+        let reach = (length_of(toward) * steps.to_f64()).ceil() / GRID.to_f64()
+        let back = shot_from(end, turned, reach)
+        let (met_back, _) = goes_by_the_table(mut range, marks, back, finer(end))
+        let hit_back = as_the_reference(back, met_back, solids, end)
+        let (x, y, z) = (from[0] >> 10, from[1] >> 10, from[2] >> 10)
+        let in_loft = x >= 0 && x < LONG.to_i64() && y >= 0 && y < std.num.min(z, 2 * rows - 1 - z)
+        let over_house = end[0] >> 10 >= -1 && end[0] >> 10 <= LONG.to_i64() && end[1] < 3 * grid
+        if in_loft && (!over_house || end[2] < 0 || end[2] > 6 * grid) {
+            let at = [from[0].to_f64(), from[1].to_f64(), from[2].to_f64()]
+            if solids.any({ solid => solid.off(at) <= 0.0 }) { continue }
+            out += 1
+            assert hit && hit_back
+        }
+    }
+    assert out > thrown / 20 && passed > thrown / 20
+}
+
+/// Eyes anywhere `f32` can put them, also so near a chunk's low corner that what is left to a plane has more places than
+/// `f64` holds, along any direction an aim can have.
+test "eyes anywhere see as from the nearest place of a fine grid" {
+    let (range, marks) = (Range.with(house()), Marks.of(house()))
+    let r = core.movement.facets.Rng { state: 4_711 }
+    let long: u32 = 0
+    for _ in 0..100_000 {
+        // A place in the corner's voxel, as many powers of two off its low sides.
+        let (from, fine): ([f64; 3], [i64; 3]) = ([0.0; 3], [0; 3])
+        for i in 0u64..3 {
+            let place = r.to(1 << 20).to_f64() / 1_048_576.0
+            from[i] = place / (1i64 << r.to(40).to_i64()).to_f64()
+            fine[i] = (from[i] * FINE.to_f64()).round_ties_even().to_i64()
+        }
+        let most = if r.to(2) == 0 { 4 } else { 32_767 }
+        let toward: [i16; 3] = [0; 3]
+        for i in 0u64..3 { toward[i] = (r.to(2 * most + 1) - most).to_i16() }
+        if toward == [0; 3] { continue }
+        let (_, went) = goes_by_the_table(mut range, marks, Shot { from, toward, reach: 12.0 }, fine)
+        if went > 3 { long += 1 }
+    }
+    assert long > 10_000
+}
+
+test "a ray through edges and corners goes back by the voxels it came by" {
+    let range = Range.new(open_air())
+    let r = core.movement.facets.Rng { state: 90_210 }
+    let corners: u32 = 0
+    for _ in 0..20_000 {
+        let toward: [i16; 3] = [0; 3]
+        let axes: u32 = 0
+        for i in 0u64..3 {
+            toward[i] = (r.to(15) - 7).to_i16()
+            if toward[i] != 0 { axes += 1 }
+        }
+        if axes < 2 { continue }
+        let place: [f64; 3] = [0.0; 3]
+        for i in 0u64..3 { place[i] = (r.to(4) + 2).to_f64() }
+        let free = r.to(6).to_u64()
+        for i in 0u64..3 {
+            if i == free || toward[i] == 0 { place[i] += 341.5 / GRID.to_f64() }
+        }
+        let (before, after) = (2 * r.to(GRID / 2) + 1, 2 * r.to(GRID / 2) + 1)
+        let (from, end, turned) = (place, place, toward)
+        for i in 0u64..3 {
+            from[i] -= (toward[i].to_i32() * before).to_f64() / GRID.to_f64()
+            end[i] += (toward[i].to_i32() * after).to_f64() / GRID.to_f64()
+            turned[i] = -toward[i]
+        }
+        let reach = length_of(toward) * (before + after).to_f64() / GRID.to_f64()
+        let shot = Shot { from, toward, reach }
+        let (_, went) = range.aim(shot)
+        let (_, came) = range.aim(Shot { from: end, toward: turned, reach })
+        let count = went.len()
+        assert came.len() == count
+        for i in 0..count { assert went[i] == came[count - 1 - i] }
+        assert range.climb(shot, .None).1 == went
+        if count > 3 { corners += 1 }
+    }
+    assert corners > 5_000
+}

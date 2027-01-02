@@ -1,0 +1,132 @@
+namespace core.movement.facets
+
+/// The faces a slide holds at once. A fourth takes the oldest's place.
+priv const MOST_FACES: u64 = 3
+
+/// What a fall has met, each by its way out of the ground, of no particular length: minus the growth of a facet's
+/// depth, or an axis.
+///
+/// Depths are sixteen bits, so no part of one is over 65,535. What `Faces.way` reckons with them has up to three parts
+/// more in it for one face and five for two, and stays under 2^51. So it needs no more than an `i64`.
+@derive(Copy, Eq, Show)
+pub struct Faces {
+    priv held: [[i32; 3]; 3],
+    pub count: u64,
+    priv next: u64,
+}
+
+pub const Faces.NONE: Faces = Faces { held: [[0; 3]; 3], count: 0, next: 0 }
+
+pub fn Faces.add(mut f: Faces, normal: [i32; 3]) {
+    for i in 0..f.count {
+        if f.held[i] == normal { return }
+    }
+    f.held[f.next] = normal
+    f.next = (f.next + 1) % MOST_FACES
+    f.count = std.num.min(f.count + 1, MOST_FACES)
+}
+
+/// The face at `i`, of `count`.
+pub fn Faces.at(f: Faces, i: u64) -> [i32; 3] { f.held[i] }
+
+/// Whether going `way` enters none of the faces.
+priv fn Faces.clear(f: Faces, way: [i64; 3]) -> bool {
+    for i in 0..f.count {
+        if dot(widened(f.held[i]), way) < 0 { return false }
+    }
+    true
+}
+
+/// The way the fall goes, downwards; none where the faces stop it. It is the way down that enters none of them and
+/// sinks the most, the projection of a fall onto the cone they leave. One face turns a fall along itself, two along the
+/// line they share, and three that close a corner stop it. Turned along one face at a time, a fall loses at each turn
+/// what the other face had stopped, and two slopes that differ by a degree sink alike between steep sides.
+///
+/// All in whole numbers: what two faces share is a cross product, not a rounded walk from one to the other.
+pub fn Faces.way(f: Faces) -> Option<Way> {
+    // Where no face looks up, nothing turns the fall.
+    if f.clear([0, -1, 0]) { return .Some(Way.of([0, -1, 0])) }
+    // Along one face alone: it pushes back only if it looks up.
+    for i in 0..f.count {
+        let n = widened(f.held[i])
+        let (x, y, z) = (n[0], n[1], n[2])
+        let along = [y * x, -(x * x + z * z), y * z]
+        if y > 0 && along[1] != 0 && f.clear(along) { return .Some(Way.of(along)) }
+    }
+    // Along the line two share, where both push back.
+    for i in 0..f.count {
+        for j in i + 1..f.count {
+            let (a, b) = (widened(f.held[i]), widened(f.held[j]))
+            let (aa, bb, ab) = (dot(a, a), dot(b, b), dot(a, b))
+            if bb * a[1] - ab * b[1] < 0 || aa * b[1] - ab * a[1] < 0 { continue }
+            let line = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+            if line[1] > 0 { line = [-line[0], -line[1], -line[2]] }
+            if line[1] < 0 && f.clear(line) { return .Some(Way.of(line)) }
+        }
+    }
+    .None
+}
+
+priv fn widened(n: [i32; 3]) -> [i64; 3] { [n[0].to_i64(), n[1].to_i64(), n[2].to_i64()] }
+
+priv fn dot(a: [i64; 3], b: [i64; 3]) -> i64 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+
+/// `by` without its sign. In place of `std.i64.unsigned_abs`, which as the program grew became a call, past which the
+/// compiler no longer sees that a sum of squares fits.
+@inline(always)
+priv fn unsigned(by: i64) -> u64 { if by < 0 { 0u64.wrapping_sub(by.to_u64()) } else { by.to_u64() } }
+
+/// A way down, of no particular length, each part of it under 2^33. A share of a fall along it is the fall's length by
+/// two of those parts by its own squared length, which takes up to 97 bits over 68. On most ground it fits in 64, and
+/// `wide` divides that as the processor would alone.
+@derive(Copy)
+pub struct Way {
+    pub toward: [i64; 3],
+    priv square: std.u64.Wide,
+}
+
+pub fn Way.of(toward: [i64; 3]) -> Way {
+    let (x, y, z) = (unsigned(toward[0]), unsigned(toward[1]), unsigned(toward[2]))
+    let level = wide.plus(std.u64.mul_wide(x, x), std.u64.mul_wide(z, z))
+    Way { toward, square: wide.plus(level, std.u64.mul_wide(y, y)) }
+}
+
+priv fn Way.down(w: Way) -> u64 { unsigned(w.toward[1]) }
+
+/// What a fall of `left` comes to along the way: how far down, and how far along x and z, which is rounded up.
+pub fn Way.slid(w: Way, left: i32) -> (i32, [i32; 2]) requires left >= 0 {
+    let of = left.to_u64() * w.down()
+    let down = wide.divided(std.u64.mul_wide(of, w.down()), w.square).floor
+    (narrow(down.to_i64()), [w.aside(of, w.toward[0]), w.aside(of, w.toward[2])])
+}
+
+priv fn Way.aside(w: Way, of: u64, toward: i64) -> i32 {
+    let far = narrow(wide.divided(std.u64.mul_wide(of, unsigned(toward)), w.square).ceil().to_i64())
+    if toward < 0 { -far } else { far }
+}
+
+/// Whether the way is no steeper than the limit. Asked of its whole length, which is at hand, in place of what of it
+/// is level.
+pub fn Way.gentle(w: Way, limit: Limit) -> bool {
+    let tangent = limit.squared_tangent().to_u64()
+    wide.at_most(wide.times(std.u64.mul_wide(w.down(), w.down()), 65_536 + tangent), wide.times(w.square, tangent))
+}
+
+/// The shortest piece of a fall of `left` along the way that goes a unit aside and down with it, by no more than
+/// `most`: how long it is, rounded up, and how far down.
+pub fn Way.least(w: Way, left: i32, most: i32) -> (i32, i32) requires left >= 0 {
+    let side = std.num.max(w.toward[0].abs(), w.toward[2].abs())
+    let steep: i64 = if side == 0 { 1 } else { -w.toward[1] / side }
+    let drop = std.num.clamp(steep, 1, std.num.max(std.num.min(left, most), 1).to_i64())
+    let of = wide.times(w.square, drop.to_u64())
+    let by = std.u64.mul_wide(w.down(), w.down())
+    let length = if wide.at_most(wide.times(by, left.to_u64()), of) {
+        left
+    } else {
+        narrow(wide.divided(of, by).ceil().to_i64())
+    }
+    (length, drop.to_i32())
+}
+
+/// A share of a way in the type that the way has, which it is no longer than.
+pub fn narrow(value: i64) -> i32 requires value.to_i32().to_i64() == value { value.to_i32() }

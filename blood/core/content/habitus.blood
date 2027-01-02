@@ -1,0 +1,322 @@
+/// What a kind's body is and how it moves. Reading it from JSON and feeding it into the content's identity are not
+/// ported yet.
+namespace core.content
+
+/// How many chunks each way from its own an actor's step reads: its box and the step it takes are less than a chunk,
+/// which `MorkHabitus.validate_against_tick` holds the content to.
+pub const STEP_REACH_CHUNKS: i32 = 1
+
+/// The fastest any actor may move, in metres a second: past it a tick's step could leave the chunks held around the
+/// actor.
+pub const MAX_SPEED_METRES: f32 = 64.0
+
+/// The tallest and widest an actor's box may be, in metres: it must stay inside the chunks held around it however it
+/// stands.
+pub const MAX_BODY_METRES: f32 = 4.0
+
+priv const CHUNK_METRES: f32 = core.world.coords.CHUNK_EDGE_METRES.to_f32()
+
+/// The farthest above its feet an actor may reach, its eyes' height and its reach together, in metres. Its line of
+/// sight reads only voxels it enters within its reach, so each holds a point within this of its feet and lies in the
+/// chunks around its own, however it stands in its own, which a tick at which it builds waits for and the sim reads
+/// what is there.
+pub const MAX_REACH_METRES: f32 = STEP_REACH_CHUNKS.to_f32() * CHUNK_METRES
+
+/// How near a box's width or height may not come to a whole number of voxels and two skins, in metres. A box that long
+/// can have both ends on the edges of voxel layers at once, with no room to set it clear of either before a change of
+/// chunk rounds them. Ten roundings of an `f32` under 32 m, each at most 2^-20 m: five at each end.
+priv const ON_A_SEAM_METRES: f64 = 10.0 / 1_048_576.0
+
+/// Fails with the reason when a box `length` metres long, which `name` set to `value` gives it, is too near a whole
+/// number of voxels and two skins to be kept out of a wall (`ON_A_SEAM_METRES`); `per_voxel` is the value that
+/// lengthens it by one voxel.
+priv fn off_the_seams(name: str, value: f32, length: f32, per_voxel: f32) fails { Refused } {
+    let (long, voxel) = (length.to_f64(), core.world.coords.VOXEL_METRES.to_f64())
+    let skins = 2.0 * core.movement.SKIN.to_f64()
+    let voxels = ((long - skins) / voxel).round()
+    if (long - (voxels * voxel + skins)).abs() > ON_A_SEAM_METRES { return }
+    let (count, instead) = (voxels.to_i64(), voxels * per_voxel.to_f64())
+    refuse("$name $value makes the box whole voxels ($count) and two skins long, which a change of chunk rounds into a wall: $name $instead would do")?
+}
+
+/// An actor kind's habitus: its size, its eyes, its reach and how it moves, in metres and seconds. The client hands the
+/// core its player's, which steps the player as the server does and aims with the reach the server judges by, so the
+/// habitus is part of the content both peers share: a client whose values differed would predict a world the server
+/// does not make. Every value is tuning, which the full content digest covers.
+@derive(Copy, Eq, Show)
+pub struct MorkHabitus {
+    /// Top speed on foot, in metres a second.
+    pub walk_speed: f32,
+    /// How fast the speed on the ground approaches the wanted one, in metres a second each second.
+    pub ground_acceleration: f32,
+    /// The same in the air, which is what a player steers a jump with.
+    pub air_acceleration: f32,
+    /// Metres a second each second, downward.
+    pub gravity: f32,
+    /// The upward speed a jump starts at, in metres a second.
+    pub jump_speed: f32,
+    /// The fastest an actor falls, in metres a second.
+    pub terminal_speed: f32,
+    /// The highest ledge an actor on the ground walks up without jumping, in metres.
+    pub step_height: f32,
+    /// Half the width of an actor's box, in metres.
+    pub radius: f32,
+    /// The height of an actor's box, in metres.
+    pub height: f32,
+    /// How high above its feet an actor's eyes are, in metres: the player's camera looks out from there, and the reach
+    /// is measured from there, on the server as on the client.
+    pub eye_height: f32,
+    /// How far from its eyes an actor breaks and places blocks, in metres. Shared, because the client aims with the
+    /// reach the server judges by.
+    pub reach: f32,
+    /// How an actor of the kind flies, if it may (`MorkMovementMode.Fly`): a part content adds to a kind it lets fly,
+    /// and leaves out, or writes `null`, for one it does not, so that a kind flies only by content's saying so. Whether
+    /// a player of the kind does is the server's grant.
+    pub flight: MorkFlight,
+    /// How an actor of the kind flies through blocks, if it may (`MorkMovementMode.FlyThrough`), under the same rule as
+    /// `flight`: a part of its own, so that a kind that flies does not pass through blocks unless content says so.
+    pub fly_through: MorkFlight,
+    /// How an actor of the kind climbs ladders, if it may (`MorkMovementMode.Climb`): a part of its own, so that a kind
+    /// climbs only by content's saying so, whatever its input asks.
+    pub climbing: MorkClimbing,
+    /// The body an actor of the kind has lying on the ground (`MorkMovementMode.Prone`): a part apart from `prone`, as
+    /// one that never lies down by choice can still be laid there.
+    pub lying: MorkLying,
+    /// How an actor of the kind lies down by choice, crawls and gets up, if it may; needs `lying`.
+    pub prone: MorkProne,
+}
+
+/// A kind's body lying, in metres: plain data, as the habitus crosses the C API, so a kind without it has `able` 0 and
+/// every value 0.
+@derive(Copy, Eq, Show)
+pub struct MorkLying {
+    /// 1 when the kind can lie, else 0: no `bool` crosses the C API.
+    pub able: u8,
+    /// How high above its feet the eyes of one lying are.
+    pub eye_height: f32,
+}
+
+pub const MorkLying.NONE: MorkLying = MorkLying { able: 0, eye_height: 0.0 }
+
+/// The eyes of one lying are above this, so that they are never in the ground's voxel.
+priv const LEAST_LYING_EYE_METRES: f32 = core.world.coords.VOXEL_METRES / 2.0
+
+/// Fails with the reason when a part that a kind is not to have has values, or its `able` is no flag. Content makes
+/// neither, so this guards only values built in code.
+priv fn flagged(part: str, able: u8, bare: bool) fails { Refused } {
+    if able > 1 { refuse("$part.able $able is neither 0 nor 1")? }
+    if able == 0 && !bare { refuse("$part of a kind that may not use it has values")? }
+}
+
+/// Fails with the reason when a value is outside what the code can run, `standing` being the standing eye height.
+priv fn MorkLying.validate(l: MorkLying, standing: f32) fails { Refused } {
+    flagged("lying", l.able, l == MorkLying.NONE)?
+    if l.able == 0 { return }
+    if l.eye_height <= LEAST_LYING_EYE_METRES {
+        refuse("lying.eye_height ${l.eye_height} is not over $LEAST_LYING_EYE_METRES m")?
+    }
+    between("lying.eye_height", l.eye_height, LEAST_LYING_EYE_METRES, standing)?
+}
+
+/// The most ticks left of a change of stance that are ever told: the wire has seven bits for them.
+pub const MAX_CHANGE_TICKS_LEFT: u32 = 127
+
+/// The most ticks a change of stance may take: one more than is told, as the step counts a tick off a change in the
+/// tick that begins it, and turning one back takes no longer than the whole change.
+pub const MAX_CHANGE_TICKS: u32 = MAX_CHANGE_TICKS_LEFT + 1
+
+/// How a kind lies down, crawls and gets up, in metres and seconds: plain data, as the habitus crosses the C API, so a
+/// kind that may not has `able` 0 and every value 0.
+@derive(Copy, Eq, Show)
+pub struct MorkProne {
+    /// 1 when the kind may lie down by choice, else 0: no `bool` crosses the C API.
+    pub able: u8,
+    /// Top speed crawling, lying down or getting up.
+    pub speed: f32,
+    /// How fast the speed approaches the wanted one, in metres a second each second.
+    pub acceleration: f32,
+    /// How long lying down takes.
+    pub down_s: f32,
+    /// How long getting up takes.
+    pub up_s: f32,
+}
+
+pub const MorkProne.NONE: MorkProne = MorkProne { able: 0, speed: 0.0, acceleration: 0.0, down_s: 0.0, up_s: 0.0 }
+
+/// Fails with the reason when a value is outside what the code can run, `walk_speed` being the kind's.
+priv fn MorkProne.validate(p: MorkProne, walk_speed: f32) fails { Refused } {
+    flagged("prone", p.able, p == MorkProne.NONE)?
+    if p.able == 0 { return }
+    between("prone.speed", p.speed, LEAST_RATE, walk_speed)?
+    between("prone.acceleration", p.acceleration, LEAST_RATE, MAX_ACCELERATION_METRES)?
+    between("prone.down_s", p.down_s, LEAST_RATE, std.f32.MAX)?
+    between("prone.up_s", p.up_s, LEAST_RATE, std.f32.MAX)?
+}
+
+/// Fails with the reason when a change takes under one tick at `tick_hz`, or over `MAX_CHANGE_TICKS`.
+priv fn MorkProne.validate_against_tick(p: MorkProne, tick_hz: u32) fails { Refused } {
+    if p.able == 0 { return }
+    for (name, seconds) in [("prone.down_s", p.down_s), ("prone.up_s", p.up_s)] {
+        let ticks = seconds * tick_hz.to_f32()
+        if !(ticks >= 1.0 && ticks.round() <= MAX_CHANGE_TICKS.to_f32()) {
+            refuse("$name $seconds is not from 1 to $MAX_CHANGE_TICKS ticks at $tick_hz Hz")?
+        }
+    }
+}
+
+/// A kind's flight, in metres and seconds: plain data, as the habitus crosses the C API, so a kind that may not fly has
+/// `able` 0 and every speed 0. Flying through blocks has the same shape.
+@derive(Copy, Eq, Show)
+pub struct MorkFlight {
+    /// 1 when the kind may fly, else 0: no `bool` crosses the C API.
+    pub able: u8,
+    /// Top speed across, in metres a second.
+    pub speed: f32,
+    /// Top speed up and down, in metres a second.
+    pub climb_speed: f32,
+    /// How fast a flier's speed approaches the wanted one on every axis, in metres a second each second: with no
+    /// gravity and no ground, it is also how fast it stops.
+    pub acceleration: f32,
+}
+
+pub const MorkFlight.NONE: MorkFlight = MorkFlight { able: 0, speed: 0.0, climb_speed: 0.0, acceleration: 0.0 }
+
+/// Fails with the reason when a value is outside what the code can run.
+priv fn MorkFlight.validate(f: MorkFlight, part: str) fails { Refused } {
+    flagged(part, f.able, f == MorkFlight.NONE)?
+    if f.able == 0 { return }
+    between("$part.speed", f.speed, LEAST_RATE, MAX_SPEED_METRES)?
+    between("$part.climb_speed", f.climb_speed, LEAST_RATE, MAX_SPEED_METRES)?
+    between("$part.acceleration", f.acceleration, LEAST_RATE, MAX_ACCELERATION_METRES)?
+}
+
+/// The faster of the part's speeds across and up and down.
+priv fn MorkFlight.fastest(f: MorkFlight) -> f32 { std.f32.max(f.speed, f.climb_speed) }
+
+/// A kind's climbing, in metres and seconds: plain data, as the habitus crosses the C API, so a kind that may not climb
+/// has `able` 0 and every value 0.
+@derive(Copy, Eq, Show)
+pub struct MorkClimbing {
+    /// 1 when the kind may climb, else 0: no `bool` crosses the C API.
+    pub able: u8,
+    /// How fast a climber is pulled onto the ladder, in metres a second.
+    pub speed: f32,
+    /// Top speed up and down the ladder, in metres a second.
+    pub climb_speed: f32,
+    /// How fast a climber's speed approaches the wanted one on every axis, in metres a second each second.
+    pub acceleration: f32,
+    /// How far from its box a ladder can be taken, in metres.
+    pub reach: f32,
+}
+
+pub const MorkClimbing.NONE: MorkClimbing = MorkClimbing {
+    able: 0,
+    speed: 0.0,
+    climb_speed: 0.0,
+    acceleration: 0.0,
+    reach: 0.0,
+}
+
+/// The farthest from its box a climber may take a ladder, in metres: the ladder voxels it reads in a tick stay a few.
+priv const MAX_CLIMB_REACH_METRES: f32 = 1.0
+
+/// Fails with the reason when a value is outside what the code can run, as `MorkFlight.validate` does.
+priv fn MorkClimbing.validate(c: MorkClimbing) fails { Refused } {
+    flagged("climbing", c.able, c == MorkClimbing.NONE)?
+    if c.able == 0 { return }
+    between("climbing.speed", c.speed, LEAST_RATE, MAX_SPEED_METRES)?
+    between("climbing.climb_speed", c.climb_speed, LEAST_RATE, MAX_SPEED_METRES)?
+    between("climbing.acceleration", c.acceleration, LEAST_RATE, MAX_ACCELERATION_METRES)?
+    between("climbing.reach", c.reach, 0.0, MAX_CLIMB_REACH_METRES)?
+}
+
+/// The faster of the part's speeds, the pull and the climb.
+priv fn MorkClimbing.fastest(c: MorkClimbing) -> f32 { std.f32.max(c.speed, c.climb_speed) }
+
+/// The least a speed, an acceleration or a gravity may be: a habitus that cannot move is no content.
+priv const LEAST_RATE: f32 = std.f32.MIN_POSITIVE
+/// The most an acceleration or a gravity may be, in metres a second each second: past it a habitus reaches the most
+/// speed any may have in under a tenth of a second, which no player tells from at once.
+priv const MAX_ACCELERATION_METRES: f32 = 1000.0
+/// The least an actor's box may be across, and so what its radius is held to, in metres.
+priv const LEAST_RADIUS_METRES: f32 = 0.05
+/// The least height an actor's box may have, in metres.
+priv const LEAST_HEIGHT_METRES: f32 = 0.1
+
+/// Fails with the reason when the actors cannot be held to the chunks around them at `tick_hz`: what an actor moves in
+/// a tick, and its box, must fit the chunk it is in and the one beside it, gravity must change a jump's speed in a
+/// tick, or the jump never falls back, and a fall's first tick must move an actor anywhere in its chunk, or an actor in
+/// the air may never come down.
+pub fn MorkHabitus.validate_against_tick(h: MorkHabitus, tick_hz: u32) fails { Refused } {
+    let in_the_air = std.f32.max(h.terminal_speed, h.jump_speed)
+    let step = std.f32.max(h.highest_speed(), in_the_air) / tick_hz.to_f32()
+    let reach = step + std.f32.max(h.radius, h.height) + h.step_height
+    if reach > CHUNK_METRES {
+        refuse("an actor reaches $reach m in a tick, past the $CHUNK_METRES m of chunk held around it")?
+    }
+    let dt = core.movement.step_seconds(tick_hz)
+    // A jump's apex is found by the speed falling a tick at a time.
+    if h.jump_speed > 0.0 && h.jump_speed - h.gravity * dt >= h.jump_speed {
+        refuse("gravity ${h.gravity} is lost against jump_speed ${h.jump_speed} in a tick at $tick_hz Hz: a jump that never falls back")?
+    }
+    // A fall moves least in its first tick. Offsets are told apart most coarsely toward a chunk's far side, where an
+    // f32 is this far from the next, and where one that leaves its chunk downward is rounded as it is carried into the
+    // chunk below. A move of half that is a tie, which rounds to even and so leaves half of those offsets where they
+    // were.
+    let apart = CHUNK_METRES - core.actors.position.JUST_UNDER_A_CHUNK
+    if std.f32.min(h.gravity * dt, h.terminal_speed) * dt <= apart / 2.0 {
+        refuse("a fall under gravity ${h.gravity} and terminal_speed ${h.terminal_speed} is too slow to move at $tick_hz Hz")?
+    }
+    h.prone.validate_against_tick(tick_hz)?
+}
+
+/// Fails with the reason when a value is outside what the code can run.
+pub fn MorkHabitus.validate(h: MorkHabitus) fails { Refused } {
+    let voxel = core.world.coords.VOXEL_METRES
+    between("walk_speed", h.walk_speed, LEAST_RATE, MAX_SPEED_METRES)?
+    between("ground_acceleration", h.ground_acceleration, LEAST_RATE, MAX_ACCELERATION_METRES)?
+    between("air_acceleration", h.air_acceleration, 0.0, MAX_ACCELERATION_METRES)?
+    between("gravity", h.gravity, LEAST_RATE, MAX_ACCELERATION_METRES)?
+    between("jump_speed", h.jump_speed, 0.0, MAX_SPEED_METRES)?
+    between("terminal_speed", h.terminal_speed, LEAST_RATE, MAX_SPEED_METRES)?
+    between("radius", h.radius, LEAST_RADIUS_METRES, MAX_BODY_METRES / 2.0)?
+    between("height", h.height, LEAST_HEIGHT_METRES, MAX_BODY_METRES)?
+    off_the_seams("radius", h.radius, 2.0 * h.radius, voxel / 2.0)?
+    off_the_seams("height", h.height, h.height, voxel)?
+    between("eye_height", h.eye_height, 0.0, h.height)?
+    between("reach", h.reach, voxel, MAX_REACH_METRES - h.eye_height)?
+    between("step_height", h.step_height, 0.0, h.height / 2.0)?
+    h.flight.validate("flight")?
+    h.fly_through.validate("fly_through")?
+    h.climbing.validate()?
+    h.lying.validate(h.eye_height)?
+    h.prone.validate(h.walk_speed)?
+    if h.prone.able != 0 && h.lying.able == 0 { refuse("prone of a kind with no lying body")? }
+}
+
+/// The fastest the kind moves in any of its movement modes, in metres a second: walking, or flying across or up and
+/// down, through blocks or not. A fall or a jump is the world's doing and no mode's, so it is not counted. A part the
+/// kind does not have has no speed, so each is asked.
+pub fn MorkHabitus.highest_speed(h: MorkHabitus) -> f32 {
+    let flying = std.f32.max(h.flight.fastest(), h.fly_through.fastest())
+    std.f32.max(std.f32.max(h.walk_speed, flying), h.climbing.fastest())
+}
+
+/// How the kind climbs; `None` for a kind that may not.
+pub fn MorkHabitus.climbs(h: MorkHabitus) -> Option<MorkClimbing> {
+    if h.climbing.able != 0 { .Some(h.climbing) } else { .None }
+}
+
+/// The kind's body lying; `None` for a kind that cannot lie.
+pub fn MorkHabitus.lies(h: MorkHabitus) -> Option<MorkLying> { if h.lying.able != 0 { .Some(h.lying) } else { .None } }
+
+/// How the kind lies down by choice; `None` for a kind that may not.
+pub fn MorkHabitus.crawls(h: MorkHabitus) -> Option<MorkProne> { if h.prone.able != 0 { .Some(h.prone) } else { .None } }
+
+/// How the kind flies; `None` for a kind that may not.
+pub fn MorkHabitus.flies(h: MorkHabitus) -> Option<MorkFlight> { if h.flight.able != 0 { .Some(h.flight) } else { .None } }
+
+/// How the kind flies through blocks; `None` for a kind that may not.
+pub fn MorkHabitus.flies_through(h: MorkHabitus) -> Option<MorkFlight> {
+    if h.fly_through.able != 0 { .Some(h.fly_through) } else { .None }
+}

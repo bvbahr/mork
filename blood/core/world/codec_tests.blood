@@ -19,6 +19,12 @@ test "the chunk hash is the Rust's" {
     }
 }
 
+test "the hash of a generated chunk is the Rust's" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        core.recorded.hold_to("real_hash") { chunk => chunk_hash(chunk.blocks.voxels) }?
+    }
+}
+
 test "the chunk hash tells blocks and their order apart" {
     assert chunk_hash(words([1, 2, 3])?) != chunk_hash(words([1, 2, 4])?)
     assert chunk_hash(words([1, 2])?) != chunk_hash(words([2, 1])?)

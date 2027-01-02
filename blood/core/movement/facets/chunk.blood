@@ -49,7 +49,7 @@ pub struct ChunkGround {
 }
 
 /// The number of a voxel's cell within the chunk, and the voxel's within that cell.
-priv fn places(voxel: [u64; 3]) -> (u64, u64) {
+fn places(voxel: [u64; 3]) -> (u64, u64) {
     let (x, y, z) = (voxel[0], voxel[1], voxel[2])
     let cell = x / CELL_VOXELS + CHUNK_CELLS * (z / CELL_VOXELS + CHUNK_CELLS * (y / CELL_VOXELS))
     (cell, x % CELL_VOXELS + CELL_VOXELS * (z % CELL_VOXELS + CELL_VOXELS * (y % CELL_VOXELS)))
@@ -192,6 +192,7 @@ pub fn ChunkGround.depth_at(g: ChunkGround, cell: u64, place: [i32; 3]) -> i64 {
 }
 
 /// The depths at a cell's corners: bit 0 of a corner's number is x, bit 1 y, bit 2 z.
+@inline(always)
 pub fn ChunkGround.cell(g: ChunkGround, cell: u64) -> [i16; 8] {
     let (x, z, y) = (cell % CHUNK_CELLS, cell / CHUNK_CELLS % CHUNK_CELLS, cell / CHUNK_CELLS / CHUNK_CELLS)
     let low = x + NODES_A_SIDE * (z + NODES_A_SIDE * y)

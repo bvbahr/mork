@@ -1,0 +1,123 @@
+/// The stance: lying down, lying and getting up. It belongs to the one deterministic step, as climbing does, so that a
+/// client's replay of its own player changes where the server's step did. It runs before climbing is admitted, and takes
+/// the two actions that say what is wanted; what a body collides with is the standing box always.
+namespace core.movement.prone
+
+/// The ticks the two changes of stance take.
+@derive(Copy)
+priv struct Changes { down: u32, up: u32 }
+
+/// `None` for a kind that cannot lie down by choice.
+priv fn Changes.of(habitus: core.content.MorkHabitus, tick_hz: u32) -> Option<Changes> {
+    let prone = habitus.crawls()?
+    .Some(Changes { down: ticks(prone.down_s, tick_hz), up: ticks(prone.up_s, tick_hz) })
+}
+
+/// Content holds both changes to `MAX_CHANGE_TICKS` at the server's rate (`MorkHabitus.validate_against_tick`).
+priv fn ticks(seconds: f32, tick_hz: u32) -> u32 {
+    std.num.min(core.movement.duration_ticks(seconds, tick_hz), std.u32.MAX.to_u64()).to_u32()
+}
+
+/// What of a change's ticks a state tells.
+priv fn told(ticks: u32) -> u8 { std.num.min(ticks, std.u8.MAX.to_u32()).to_u8() }
+
+/// The ticks a change of `new` takes when it turns back one of `old` with `left` to go: as far along the new one as the
+/// old one had not come, rounded up so that the eyes never jump.
+priv fn turned(left: u8, old: u32, new: u32) -> u8 {
+    let done = old.saturating_sub(left.to_u32())
+    let share = new.saturating_mul(done)
+    told(if share == 0 { 0 } else { (share - 1) / old + 1 })
+}
+
+/// The state after the tick's stance actions and its count, before anything moves, and the input the rest of the step
+/// takes: without the two actions, and with no jump from one who lies or is on the way.
+pub fn stance(
+    habitus: core.content.MorkHabitus,
+    tick_hz: u32,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+) -> (core.movement.ActorState, core.movement.MoveInput) {
+    let (now, asked) = (state, input)
+    // A kind with no body lying is never in one of the three, whatever it was told.
+    if habitus.lies() is .None && now.mode.lies() { now.mode = .Walk }
+    match input.action {
+        .LieDown => {
+            asked.action = .Nothing
+            now.grab_pending = false
+            if Changes.of(habitus, tick_hz) is .Some(changes) { lie_down(mut now, changes) }
+        }
+        .GetUp => {
+            asked.action = .Nothing
+            if Changes.of(habitus, tick_hz) is .Some(changes) { get_up(mut now, changes) }
+        }
+        .Nothing | .Grab | .LetGo => {}
+    }
+    count(mut now)
+    if now.mode.lies() { asked.jump = false }
+    (now, asked)
+}
+
+/// Lying down starts from the ground alone, and turns a getting up back.
+priv fn lie_down(mut state: core.movement.ActorState, changes: Changes) {
+    if !state.grounded { return }
+    match state.mode {
+        .Walk => state.changing = told(changes.down),
+        .GettingUp => state.changing = turned(state.changing, changes.up, changes.down),
+        .Fly | .FlyThrough | .Climb | .LyingDown | .Prone => return,
+    }
+    state.mode = .LyingDown
+}
+
+/// Getting up starts from lying, and turns a lying down back.
+priv fn get_up(mut state: core.movement.ActorState, changes: Changes) {
+    match state.mode {
+        .Prone => state.changing = told(changes.up),
+        .LyingDown => state.changing = turned(state.changing, changes.down, changes.up),
+        .Walk | .Fly | .FlyThrough | .Climb | .GettingUp => return,
+    }
+    state.mode = .GettingUp
+}
+
+/// Counts one tick off a change, and ends it at none. A mode that does not change has nothing to count.
+priv fn count(mut state: core.movement.ActorState) {
+    let end: core.movement.MorkMovementMode = match state.mode {
+        .LyingDown => .Prone,
+        .GettingUp => .Walk,
+        .Walk | .Fly | .FlyThrough | .Climb | .Prone => {
+            state.changing = 0
+            return
+        }
+    }
+    if state.changing > 0 { state.changing -= 1 }
+    if state.changing == 0 { state.mode = end }
+}
+
+/// The speed asked for and the acceleration on the ground of one of `habitus` moving on foot in `mode`: the walk's, or
+/// the crawl's. A kind laid down that has no crawl cannot move, and brakes as a walker does.
+pub fn gait(habitus: core.content.MorkHabitus, mode: core.movement.MorkMovementMode) -> (f32, f32) {
+    if !mode.lies() { return (habitus.walk_speed, habitus.ground_acceleration) }
+    match habitus.crawls() {
+        .Some(prone) => (prone.speed, prone.acceleration),
+        .None => (0.0, habitus.ground_acceleration),
+    }
+}
+
+/// `core.movement.eye_height`.
+pub fn eye_height(habitus: core.content.MorkHabitus, state: core.movement.ActorState, tick_hz: u32) -> f32 {
+    let standing = habitus.eye_height
+    let .Some(lying) = habitus.lies() else { return standing }
+    let changes = Changes.of(habitus, tick_hz) ?? Changes { down: 0, up: 0 }
+    match state.mode {
+        .LyingDown => part_way(standing, lying.eye_height, state.changing, changes.down),
+        .Prone => lying.eye_height,
+        .GettingUp => part_way(lying.eye_height, standing, state.changing, changes.up),
+        .Walk | .Fly | .FlyThrough | .Climb => standing,
+    }
+}
+
+/// The height of eyes that go `from` one height `to` another in `total` ticks, of which `changing` are left.
+priv fn part_way(from: f32, to: f32, changing: u8, total: u32) -> f32 {
+    if total == 0 { return to }
+    let share = std.num.min(changing.to_u32(), total).to_f32() / total.to_f32()
+    to + (from - to) * share
+}

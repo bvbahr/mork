@@ -1,0 +1,637 @@
+/// Climbing on faceted ground: taking hold of a ladder along a ray against natural facets and cubes, staying held to its
+/// run, moving along it over the facet sweeps, and letting go or stepping off onto what bears the body. Only what blocks
+/// the ray and stops the body comes from the facets, with no skin.
+namespace core.movement.facets
+
+priv const CHUNK_VOXELS: i32 = core.world.coords.EDGE.to_i32()
+
+/// Half the grid of 1/8192 m that the wire rounds offsets to: what an onlooker's told offset can be off its actor's by.
+priv const TOLD_ROUNDING: i32 = METRE / 8_192 / 2
+
+/// How far from its hold line a climber may stand and still be on it (~2 mm).
+priv const ON_THE_LINE: i32 = METRE / 512
+
+/// The world voxel coordinates of a chunk's low corner.
+fn chunk_origin(chunk: [i32; 3]) -> [i32; 3] {
+    [chunk[0].wrapping_mul(CHUNK_VOXELS), chunk[1].wrapping_mul(CHUNK_VOXELS), chunk[2].wrapping_mul(CHUNK_VOXELS)]
+}
+
+/// A voxel told from a chunk's low corner, told from the world's.
+fn in_world(origin: [i32; 3], local: [i32; 3]) -> [i32; 3] {
+    [origin[0].wrapping_add(local[0]), origin[1].wrapping_add(local[1]), origin[2].wrapping_add(local[2])]
+}
+
+/// Whether the voxel `v` (in voxels from the body's chunk) shares volume with the open box `bounds`.
+priv fn voxel_in(v: [i32; 3], bounds: Aabb) -> bool {
+    for i in 0u64..3 {
+        if (v[i] + 1) * VOXEL <= bounds.low[i] || v[i] * VOXEL >= bounds.high[i] { return false }
+    }
+    true
+}
+
+/// Ladder run tops that bear a body coming down onto them in a walker's sweeps.
+struct RunTops<L: core.movement.Ladders> {
+    /// The voxel at the low corner of the chunk that the body's places are told from.
+    origin: [i32; 3],
+    ladders: view L,
+}
+
+priv fn RunTops.is_run_top<L: core.movement.Ladders>(t: RunTops<L>, local: [i32; 3]) -> bool {
+    let world = in_world(t.origin, local)
+    let .Some(facing) = t.ladders.ladder(world) else { return false }
+    t.ladders.ladder([world[0], world[1].wrapping_add(1), world[2]]) != .Some(facing)
+}
+
+/// How far down a sweep of `body` by `by` gets that came down by `moved` to what is solid, where a run's top bears it at
+/// or above that.
+fn RunTops.stop_down<L: core.movement.Ladders>(
+    t: RunTops<L>,
+    mut cells: Cells,
+    body: Aabb,
+    by: i32,
+    moved: i32,
+) -> Option<i32> {
+    let least_top = body.low[1] + std.num.max(moved, by + 1)
+    if least_top > body.low[1] { return .None }
+    let y = (body.low[1] >> VOXEL_BITS) - 1
+    while y >= least_top - 1 >> VOXEL_BITS {
+        for z in body.low[2] >> VOXEL_BITS..=body.high[2] - 1 >> VOXEL_BITS {
+            for x in body.low[0] >> VOXEL_BITS..=body.high[0] - 1 >> VOXEL_BITS {
+                if !voxel_in([x, y, z], cells.within) || !voxel_in([x, y + 1, z], cells.within) {
+                    cells.outside = cells.outside.saturating_add(1)
+                    continue
+                }
+                if t.is_run_top([x, y, z]) { return .Some((y + 1) * VOXEL - body.low[1]) }
+            }
+        }
+        y -= 1
+    }
+    .None
+}
+
+/// What ladders made of a tick.
+@derive(Copy)
+enum Outcome {
+    /// The state after the tick of a body that held one: climbing or, at a run's top or foot, walking.
+    Climbed(core.movement.ActorState),
+    /// The body holds none, and goes its way from this state.
+    Free(core.movement.ActorState),
+}
+
+/// A tick of an actor on ladders: it takes hold or lets go as it asks, and if it then holds one, climbs.
+fn on_ladders<G: Ground + core.movement.Ladders>(
+    mut cells: Cells,
+    mut held: Held,
+    reach: Reach,
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    ground: G,
+) -> Outcome {
+    let entered = actions(mut cells, mut held, reach, state, input, ground)
+    if entered.state.mode != .Climb { return .Free(entered.state) }
+    climbs(mut cells, mut held, reach, entered, input, ground)
+}
+
+/// What a tick's ladder actions made of an actor, before it moves.
+@derive(Copy)
+priv struct Entered {
+    state: core.movement.ActorState,
+    /// Whether the body took hold on this tick, so that it is still to be pulled onto the run's line.
+    taken: bool,
+}
+
+/// A plain release into walking, with no speed, so that the body falls from where it is.
+priv fn let_go(state: core.movement.ActorState) -> core.movement.ActorState {
+    core.movement.ActorState { mode: .Walk, ladder: .None, grounded: false, velocity: [0.0; 3], ..state }
+}
+
+/// A hop off the ladder: a jump's speed up, and a push away from the wall at the walking speed.
+priv fn jump_off(
+    habitus: core.content.MorkHabitus,
+    state: core.movement.ActorState,
+    facing: core.world.block.Facing,
+) -> core.movement.ActorState {
+    let (axis, toward_positive) = facing.direction()
+    let out = let_go(state)
+    out.velocity[axis] = if toward_positive { -habitus.walk_speed } else { habitus.walk_speed }
+    out.velocity[1] = habitus.jump_speed
+    out
+}
+
+/// The state of a climber that steps off its ladder onto what is under its feet: walking, standing.
+priv fn stepped_off(
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    feet: [i32; 3],
+) -> core.movement.ActorState {
+    core.movement.ActorState {
+        position: position_of(state.position.chunk, feet),
+        velocity: [0.0; 3],
+        grounded: true,
+        yaw: input.yaw,
+        pitch: input.pitch,
+        mode: .Walk,
+        ladder: .None,
+        ..state
+    }
+}
+
+/// The axis that a ladder of `facing` is pulled along to its panel, and the one across it.
+priv fn axes_of(facing: core.world.block.Facing) -> [Axis; 2] {
+    if facing.direction().0 == 0 { [Axis.X, .Z] } else { [Axis.Z, .X] }
+}
+
+/// The run of ladder a body holds, as the voxel layers in the body's chunk frame that its rungs are read in.
+@derive(Copy)
+struct Grip {
+    row: i32,
+    depth: i32,
+    /// The first of its rungs across, and the last.
+    first: i32,
+    last: i32,
+}
+
+/// The run's sides across, in units.
+priv fn Grip.sides(g: Grip) -> (i32, i32) { (g.first * VOXEL, (g.last + 1) * VOXEL) }
+
+/// Where the climber is pulled to along `axes_of`, in units from its chunk's low corner: the box's wall-side face at the
+/// panel, and the run's middle across.
+priv fn Grip.pull_targets(g: Grip, radius: i32, facing: core.world.block.Facing) -> [i32; 2] {
+    let (low, high) = g.sides()
+    let hold = if facing.direction().1 { (g.depth + 1) * VOXEL - radius } else { g.depth * VOXEL + radius }
+    [hold, low + (high - low) / 2]
+}
+
+/// Reads the rungs that face one way, in a chunk's frame.
+struct Rungs<L: core.movement.Ladders> {
+    origin: [i32; 3],
+    ladders: view L,
+    facing: core.world.block.Facing,
+    /// What may be read, for a reader that is bounded. A read past it finds no rung, and is counted in `outside`, as
+    /// `Cells` counts its own.
+    bounds: Option<Aabb>,
+}
+
+/// Whether there is a rung `depth` along the facing's axis and `width` across it, in `row`.
+priv fn Rungs.rung<L: core.movement.Ladders>(
+    r: Rungs<L>,
+    mut outside: u32,
+    depth: i32,
+    width: i32,
+    row: i32,
+) -> bool {
+    let axis = axes_of(r.facing)[0].index()
+    let local = [width, row, width]
+    local[axis] = depth
+    if r.bounds is .Some(bounds) && !voxel_in(local, bounds) {
+        outside = outside.saturating_add(1)
+        return false
+    }
+    r.ladders.ladder(in_world(r.origin, local)) == .Some(r.facing)
+}
+
+/// The run that a body with box `body` is held to, if one supports it.
+priv fn Rungs.grip<L: core.movement.Ladders>(
+    r: Rungs<L>,
+    mut outside: u32,
+    body: Aabb,
+    arm: i32,
+    slack: i32,
+) -> Option<Grip> {
+    let row = body.low[1] >> VOXEL_BITS
+    let grip = r.run_at(mut outside, body, arm, row)
+    if grip is .None && body.low[1] - row * VOXEL <= slack { return r.run_at(mut outside, body, arm, row - 1) }
+    grip
+}
+
+/// The run of rungs in `row` nearest the body's centre, within `arm` of its box: the first of those that are as near.
+priv fn Rungs.run_at<L: core.movement.Ladders>(
+    r: Rungs<L>,
+    mut outside: u32,
+    body: Aabb,
+    arm: i32,
+    row: i32,
+) -> Option<Grip> {
+    let axes = axes_of(r.facing)
+    let (a, across) = (axes[0].index(), axes[1].index())
+    let (shallow, deep) = (body.low[a] - arm >> VOXEL_BITS, body.high[a] + arm - 1 >> VOXEL_BITS)
+    let (left, right) = (body.low[across] - arm >> VOXEL_BITS, body.high[across] + arm - 1 >> VOXEL_BITS)
+    let found: Option<(i64, i32, i32)> = .None
+    for depth in shallow..=deep {
+        for width in left..=right {
+            if !r.rung(mut outside, depth, width, row) { continue }
+            let (along, aside) = (off_centre(body, a, depth), off_centre(body, across, width))
+            let far = along * along + aside * aside
+            if found is .Some((nearest, _, _)) && far >= nearest { continue }
+            found = .Some((far, depth, width))
+        }
+    }
+    let (_, depth, width) = found?
+    let (first, last) = (width, width)
+    while first > left && r.rung(mut outside, depth, first - 1, row) { first -= 1 }
+    while last < right && r.rung(mut outside, depth, last + 1, row) { last += 1 }
+    .Some(Grip { row, depth, first, last })
+}
+
+/// How far the middle of a layer of voxels along `axis` is from the body's.
+priv fn off_centre(body: Aabb, axis: u64, layer: i32) -> i64 {
+    let centre = body.low[axis] + (body.high[axis] - body.low[axis]) / 2
+    layer.to_i64() * VOXEL.to_i64() + (VOXEL / 2).to_i64() - centre.to_i64()
+}
+
+/// Whether the voxel `at` belongs to the run `grip` holds.
+priv fn Rungs.in_run<L: core.movement.Ladders>(r: Rungs<L>, mut outside: u32, grip: Grip, at: [i32; 3]) -> bool {
+    let axes = axes_of(r.facing)
+    let (up, width) = (at[1] - grip.row, at[axes[1].index()])
+    if grip.depth != at[axes[0].index()] || width < grip.first || width > grip.last { return false }
+    up == 0 || r.run_end(mut outside, grip, if up > 0 { 1 } else { -1 }, up.abs()) == at[1]
+}
+
+/// The farthest row of the run from `grip.row`, `direction` 1 up or -1 down, within `rows` of it.
+priv fn Rungs.run_end<L: core.movement.Ladders>(
+    r: Rungs<L>,
+    mut outside: u32,
+    grip: Grip,
+    direction: i32,
+    rows: i32,
+) -> i32 {
+    let row = grip.row
+    for _ in 0..rows {
+        let goes_on = false
+        for width in grip.first..=grip.last {
+            if r.rung(mut outside, grip.depth, width, row + direction) {
+                goes_on = true
+                break
+            }
+        }
+        if !goes_on { break }
+        row += direction
+    }
+    row
+}
+
+/// Whether the voxel `at` overlaps the box `body` grown by `arm` on every side.
+priv fn within_arm(body: Aabb, at: [i32; 3], arm: i32) -> bool {
+    for i in 0u64..3 {
+        if (at[i] + 1) * VOXEL <= body.low[i] - arm || at[i] * VOXEL >= body.high[i] + arm { return false }
+    }
+    true
+}
+
+/// The state of `state` after the tick's ladder actions, before it moves.
+priv fn actions<G: Ground + core.movement.Ladders>(
+    mut cells: Cells,
+    mut held: Held,
+    reach: Reach,
+    was: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    ground: G,
+) -> Entered {
+    let state = was
+    let .Some(part) = reach.habitus.climbs() else {
+        if state.mode == .Climb { state.mode = .Walk }
+        state.grab_pending = false
+        state.ladder = .None
+        return Entered { state, taken: false }
+    }
+    let attached = state.mode == .Climb && state.ladder is .Some(_)
+    if !attached { state.ladder = .None }
+    if state.mode == .Climb && !attached { return Entered { state: let_go(state), taken: false } }
+    if input.action == .LetGo {
+        state.grab_pending = false
+        return Entered { state: if attached { let_go(state) } else { state }, taken: false }
+    }
+    let feet = feet_of(state.position)
+    let body = reach.body.at(feet)
+    if state.ladder is .Some(facing) {
+        if !input.jump { return Entered { state, taken: false } }
+        let chunk = state.position.chunk
+        let ladders: view G = ground
+        let rungs = Rungs { origin: chunk_origin(chunk), ladders, facing, bounds: reach.rung_bounds(body) }
+        let .Some(grip) = held_run(rungs, mut cells.outside, part, body, state, false) else {
+            return Entered { state: let_go(state), taken: false }
+        }
+        let top = (rungs.run_end(mut cells.outside, grip, 1, rows_read(part, reach.dt)) + 1) * VOXEL
+        let ends = held.gather(mut cells, ground, chunk, looked(body))
+            && ends_here(mut cells, reach, top, body, chunk, input.forward, ground)
+        return Entered { state: if ends { state } else { jump_off(reach.habitus, state, facing) }, taken: false }
+    }
+    if state.mode != .Walk {
+        state.grab_pending = false
+        return Entered { state, taken: false }
+    }
+    let pending = state.grab_pending && input.grabbing
+    state.grab_pending = pending
+    if !pending && input.action != .Grab { return Entered { state, taken: false } }
+    let .Some(facing) = captured(mut cells, reach, part, body, feet, state, input, ground) else {
+        state.grab_pending = true
+        return Entered { state, taken: false }
+    }
+    let next = core.movement.ActorState {
+        mode: .Climb,
+        ladder: .Some(facing),
+        velocity: [0.0; 3],
+        grounded: false,
+        grab_pending: false,
+        ..state
+    }
+    Entered { state: next, taken: true }
+}
+
+/// The step along one axis toward `target`, in whole units, with `velocity` as it then is, and whether the step arrives.
+priv fn pull_step(
+    part: core.content.MorkClimbing,
+    dt: f32,
+    mut velocity: f32,
+    at: i32,
+    target: i32,
+) -> (i32, bool) {
+    let gap = target - at
+    let wanted = core.movement.held(gap.to_f32() / METRE.to_f32() / dt, -part.speed, part.speed)
+    velocity = core.movement.approach(velocity, wanted, part.acceleration * dt)
+    let by = way_of(velocity, dt)
+    // At the speed wanted it arrives, though the units it goes are cut off short of it.
+    let in_one = velocity.to_bits() == wanted.to_bits() && gap.abs() <= way_of(part.speed, dt)
+    let arrives = if gap > 0 {
+        by >= gap || in_one
+    } else if gap < 0 {
+        by <= gap || in_one
+    } else {
+        true
+    }
+    (if arrives { gap } else { by }, arrives)
+}
+
+/// One tick of a body in `Climb`: pulled onto the hold line, then up or down the run by the forward key, and let go where
+/// the run gives it no support.
+priv fn climbs<G: Ground + core.movement.Ladders>(
+    mut cells: Cells,
+    mut held: Held,
+    reach: Reach,
+    entered: Entered,
+    input: core.movement.MoveInput,
+    ground: G,
+) -> Outcome {
+    let (state, dt) = (entered.state, reach.dt)
+    // `actions` lets go of a body that may not climb or holds no ladder.
+    let .Some(part) = reach.habitus.climbs() else { assert false }
+    let .Some(facing) = state.ladder else { assert false }
+    let feet = feet_of(state.position)
+    let body = reach.body.at(feet)
+    let chunk = state.position.chunk
+    let ladders: view G = ground
+    let rungs = Rungs { origin: chunk_origin(chunk), ladders, facing, bounds: reach.rung_bounds(body) }
+    let .Some(grip) = held_run(rungs, mut cells.outside, part, body, state, entered.taken) else {
+        return .Free(let_go(state))
+    }
+
+    let axes = axes_of(facing)
+    let targets = grip.pull_targets(reach.body.radius, facing)
+    let velocity = reach.hold_air(state.velocity)
+    let pulls: [(i32, bool); 2] = [(0, false); 2]
+    for i in 0u64..2 {
+        let a = axes[i].index()
+        pulls[i] = pull_step(part, dt, mut velocity[a], feet[a], targets[i])
+    }
+
+    let rows = rows_read(part, dt)
+    let top = (rungs.run_end(mut cells.outside, grip, 1, rows) + 1) * VOXEL
+    let foot = rungs.run_end(mut cells.outside, grip, -1, rows) * VOXEL
+    let wanted = input.forward.to_f32() / core.movement.FULL_INPUT.to_f32() * part.climb_speed
+    velocity[1] = core.movement.approach(velocity[1], wanted, part.acceleration * dt)
+    let rise = way_of(velocity[1], dt)
+    let climb_by = if rise > 0 {
+        std.num.min(rise, std.num.max(top - feet[1], 0))
+    } else {
+        std.num.max(rise, -std.num.max(feet[1] - foot, 0))
+    }
+
+    let way = if axes[0] == .X { [pulls[0].0, pulls[1].0] } else { [pulls[1].0, pulls[0].0] }
+    let bounds = reach.bounds(cells, body, Tick { way, rise: climb_by, grounded: false, apex: 0 })
+    if !held.gather(mut cells, ground, chunk, bounds) { return .Climbed(stays(state, input)) }
+    // Decided before any move, standing where the support was judged.
+    if ends_here(mut cells, reach, top, body, chunk, input.forward, ground) {
+        return .Climbed(stepped_off(state, input, feet))
+    }
+
+    let none: Option<RunTops<G>> = .None
+    let walker = Walker.new(body, reach, move none)
+    for i in 0u64..2 {
+        if walker.pulled(mut cells, axes[i], pulls[i].0, pulls[i].1, top) { velocity[axes[i].index()] = 0.0 }
+    }
+    if climb_by > 0 { climb_by = std.num.min(climb_by, std.num.max(top - walker.feet()[1], 0)) }
+    let met = walker.go_solid(mut cells, .Y, climb_by).met
+    if met is .Some(_) || climb_by != rise { velocity[1] = 0.0 }
+
+    .Climbed(core.movement.ActorState {
+        position: position_of(chunk, walker.feet()),
+        velocity,
+        grounded: false,
+        yaw: input.yaw,
+        pitch: input.pitch,
+        ..state
+    })
+}
+
+/// Pulls a climber along `axis` by `by`, over a facet that faces up but never above the run's `top`. Says whether it has
+/// no speed left along there: it `arrives` on its line, or something stands in the way.
+priv fn Walker.pulled<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    axis: Axis,
+    by: i32,
+    arrives: bool,
+    top: i32,
+) -> bool {
+    let found = w.go_solid(mut cells, axis, by)
+    if found.moved == by { return arrives }
+    if found.met is .Some(face) && face is .Facet(grows) && grows[1] < 0 && w.now.body.low[1] < top {
+        let (along, stopped) = w.climb_pull(mut cells, axis, by - found.moved, face, top)
+        if along != 0 { return arrives && found.moved + along == by || stopped }
+    }
+    true
+}
+
+/// Climbs a bearing upward-facing facet met during a pull, by at most one `PART`'s horizontal run (keeping all sweeps
+/// within `MARGIN` of the box) and never above `ceiling_y`. Returns how far it came, and whether something stopped it.
+priv fn Walker.climb_pull<L: core.movement.Ladders>(
+    mut w: Walker<L>,
+    mut cells: Cells,
+    axis: Axis,
+    left: i32,
+    under: Face,
+    ceiling_y: i32,
+) -> (i32, bool) {
+    let most = way_for(cells.limit, PART)
+    let want = std.num.clamp(left, -most, most)
+    if want == 0 { return (0, true) }
+    let before = w.now
+    let parts: u32 = 1
+    let climbed = w.climb(mut cells, axis, want, under, mut parts, true)
+    if w.now.body.low[1] > ceiling_y {
+        w.now = before
+        return (0, true)
+    }
+    (climbed.along, climbed.along != want && climbed.stop is .Some(_))
+}
+
+/// The run that holds the body of `state` in `Climb`: the one it is on, or the one it is on its way to.
+priv fn held_run<L: core.movement.Ladders>(
+    rungs: Rungs<L>,
+    mut outside: u32,
+    part: core.content.MorkClimbing,
+    body: Aabb,
+    state: core.movement.ActorState,
+    taken: bool,
+) -> Option<Grip> {
+    let grip = rungs.grip(mut outside, body, reach_units(part.reach), ROUNDING)?
+    if taken { return .Some(grip) }
+    let axes = axes_of(rungs.facing)
+    let radius = (body.high[0] - body.low[0]) / 2
+    let targets = grip.pull_targets(radius, rungs.facing)
+    let on_its_way = true
+    let on_the_line = false
+    for i in 0u64..2 {
+        let a = axes[i].index()
+        let gap = targets[i] - (body.low[a] + radius)
+        let on_this = gap.abs() <= ON_THE_LINE
+        if i == 0 { on_the_line = on_this }
+        if !on_this && !(state.velocity[a] * gap.to_f32() > 0.0) { on_its_way = false }
+    }
+    let (low, high) = grip.sides()
+    let across = axes[1].index()
+    let on_the_run = on_the_line && body.high[across] >= low && body.low[across] <= high
+    if on_the_run || on_its_way { .Some(grip) } else { .None }
+}
+
+/// Whether the climb ends where the body is, with `forward` held: going up, at the run's top where the top or ground
+/// bears it; going down, wherever solid bearing ground bears it. `cells` must already be gathered over at least
+/// `looked(body)`.
+priv fn ends_here<G: Ground + core.movement.Ladders>(
+    mut cells: Cells,
+    reach: Reach,
+    top: i32,
+    body: Aabb,
+    chunk: [i32; 3],
+    forward: i8,
+    ground: G,
+) -> bool {
+    if forward > 0 {
+        if body.low[1] + ROUNDING < top { return false }
+        let ladders: view G = ground
+        let walker = Walker.new(body, reach, .Some(RunTops { origin: chunk_origin(chunk), ladders }))
+        return walker.borne(mut cells)
+    }
+    if forward == 0 { return false }
+    let none: Option<RunTops<G>> = .None
+    let walker = Walker.new(body, reach, move none)
+    walker.borne(mut cells)
+}
+
+/// The facing of the ladder that an actor of `habitus` told as `state` climbs, read from `ladders` for an onlooker who is
+/// told only its mode.
+pub fn ladder_seen<L: core.movement.Ladders>(
+    habitus: core.content.MorkHabitus,
+    state: core.movement.ActorState,
+    ladders: L,
+) -> Option<core.world.block.Facing> {
+    let part = habitus.climbs()?
+    if state.mode != .Climb || !state.position.is_valid() { return .None }
+    let body = BodyBox.new(habitus.radius, habitus.height).at(feet_of(state.position))
+    let from: view L = ladders
+    let nearest: Option<(u32, core.world.block.Facing)> = .None
+    // Nothing is read outside of no bounds.
+    let outside: u32 = 0
+    for facing in core.world.block.Facing.ALL {
+        let rungs = Rungs { origin: chunk_origin(state.position.chunk), ladders: from, facing, bounds: .None }
+        if rungs.grip(mut outside, body, reach_units(part.reach), TOLD_ROUNDING) is .None { continue }
+        // The shorter way round.
+        let turn = facing.yaw().wrapping_sub(state.yaw).to_u32()
+        let off = std.num.min(turn, 65_536 - turn)
+        if nearest is .Some((least, _)) && off >= least { continue }
+        nearest = .Some((off, facing))
+    }
+    let (_, facing) = nearest?
+    .Some(facing)
+}
+
+/// The facing of the ladder the actor takes hold of, if its eyes' ray meets a panel within the kind's reach before any
+/// solid facet or cube, and that voxel is within the arm's reach of the box and in the run holding the box.
+priv fn captured<G: Ground + core.movement.Ladders>(
+    mut cells: Cells,
+    reach: Reach,
+    part: core.content.MorkClimbing,
+    body: Aabb,
+    feet: [i32; 3],
+    state: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    ground: G,
+) -> Option<core.world.block.Facing> {
+    let (chunk, arm) = (state.position.chunk, reach_units(part.reach))
+    let bounds = reach.ray_bounds(body)?
+    let walk = eyes_ray(reach.habitus, feet, input)?
+    let (facing, at) = first_panel(mut cells, chunk, mut walk, bounds, ground)?
+    if !within_arm(body, at, arm) { return .None }
+    let ladders: view G = ground
+    let rungs = Rungs { origin: chunk_origin(chunk), ladders, facing, bounds: reach.rung_bounds(body) }
+    let grip = rungs.grip(mut cells.outside, body, arm, ROUNDING)?
+    if rungs.in_run(mut cells.outside, grip, at) { .Some(facing) } else { .None }
+}
+
+/// The ray along which an actor with its feet at `feet` looks for a ladder; none for one that reaches nowhere.
+priv fn eyes_ray(
+    habitus: core.content.MorkHabitus,
+    feet: [i32; 3],
+    input: core.movement.MoveInput,
+) -> Option<core.movement.facets.ray.Walk> {
+    if habitus.reach <= 0.0 { return .None }
+    // A power of two of units to a voxel, so that the eyes' place and the reach are exact in voxels.
+    let span = VOXEL.to_f64()
+    let eyes = [
+        feet[0].to_f64() / span,
+        (feet[1] + units(habitus.eye_height)).to_f64() / span,
+        feet[2].to_f64() / span,
+    ]
+    let (sin_yaw, cos_yaw) = core.movement.heading_sin_cos(input.yaw)
+    let (sin_pitch, cos_pitch) = core.movement.heading_sin_cos(input.pitch.to_u16())
+    let look = [
+        sin_yaw.to_f64() * cos_pitch.to_f64(),
+        sin_pitch.to_f64(),
+        cos_yaw.to_f64() * cos_pitch.to_f64(),
+    ]
+    let reach = habitus.reach.to_f64() / core.world.coords.VOXEL_METRES.to_f64()
+    .Some(core.movement.facets.ray.Walk.new(eyes, look, reach))
+}
+
+/// The first ladder panel that `walk`, told from the low corner of `chunk`, crosses before any solid facet, cube or chunk
+/// that is not held.
+fn first_panel<G: Ground + core.movement.Ladders>(
+    mut cells: Cells,
+    chunk: [i32; 3],
+    mut walk: core.movement.facets.ray.Walk,
+    bounds: Aabb,
+    ground: G,
+) -> Option<(core.world.block.Facing, [i32; 3])> {
+    let origin = chunk_origin(chunk)
+    loop {
+        if !voxel_in(walk.voxel, bounds) {
+            if !walk.is_spent() { cells.outside = cells.outside.saturating_add(1) }
+            return .None
+        }
+        let stay = walk.stay()
+        let (at, in_chunk) = core.movement.facets.ray.chunk_of(chunk, walk.voxel)
+        // What is not held may hide the panel from the voxel's edge on.
+        let (solid, hidden_from) = (true, walk.t_enter())
+        if ground.chunk(at) is .Some(held) {
+            let met = walk.meets(stay, held, in_chunk, held.mark(in_chunk))
+            solid = met is .Some(_)
+            hidden_from = if met is .Some((t, _)) { t } else { std.f64.INFINITY }
+        }
+        if ground.ladder(in_world(origin, walk.voxel)) is .Some(facing) && walk.crosses_side(stay, facing) is .Some(along)
+            && along <= hidden_from
+        {
+            return .Some((facing, walk.voxel))
+        }
+        if solid || !walk.cross(stay) { return .None }
+    }
+}

@@ -1,0 +1,69 @@
+namespace core.content.worldgen
+
+/// What a field of type `std.json.Value` holds here and below is not looked at: it is named so that any other key is
+/// refused, until the piece that reads it is ported. Only `stepped` stays so, as it lies on the ground of whole blocks,
+/// which the port leaves behind.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct WorldgenContent {
+    pub roles: RolesContent,
+    pub shape: core.world.worldgen.MorkShape,
+    /// Whether the set plays on faceted ground. Only such a set is taken.
+    @std.Json(default)
+    pub faceted: bool,
+    /// The steepest natural ground that is walked up: the squared tangent of its slope in 65536ths, which content works
+    /// out from degrees (`walkSlope`, content/lib/slope.ts). One for the world and every kind of body.
+    pub walk_slope_sq: u32,
+    pub map: MapContent,
+    pub plants: Option<std.json.Value>,
+    pub stepped: Option<std.json.Value>,
+}
+
+/// The block that fills each of the ground's roles, by its key; one block may fill several. The last five are the
+/// houses'.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct RolesContent {
+    pub surface: str,
+    pub subsoil: str,
+    pub rock: str,
+    pub slab: Option<std.json.Value>,
+    pub ladder: Option<std.json.Value>,
+    pub window: Option<std.json.Value>,
+    pub lamp: Option<std.json.Value>,
+    pub walls: Option<std.json.Value>,
+}
+
+/// What `worldgen.json` holds, once its bounds are checked.
+pub fn WorldgenContent.of(text: str) -> WorldgenContent fails { core.content.Refused } {
+    let w: WorldgenContent = core.content.decode(text)?
+    core.content.validate_entry_key("worldgen role surface's block", w.roles.surface)?
+    core.content.validate_entry_key("worldgen role subsoil's block", w.roles.subsoil)?
+    core.content.validate_entry_key("worldgen role rock's block", w.roles.rock)?
+    if !w.faceted { core.content.refuse("the set is not faceted, and no other ground is made")? }
+    core.content.between("walk_slope_sq", w.walk_slope_sq, 1, core.movement.facets.Limit.MOST_SQUARED_TANGENT)?
+    core.content.told("shape", try w.shape.validate())?
+    core.content.told("map", try w.map.validate())?
+    w
+}
+
+/// What generating is handed: the roles and the map's surfaces as block ids of `blocks`. Fails with the reason when one
+/// names no block that a generator can lay.
+pub fn WorldgenContent.resolve(
+    w: WorldgenContent,
+    blocks: core.content.BlocksContent,
+) -> (core.world.worldgen.MorkWorldgen, core.world.map.Map) fails { core.content.Refused } {
+    let layers = core.world.map.Layers {
+        surface: layer(blocks, "worldgen role surface", .Some(w.roles.surface.clone()), 0)?,
+        subsoil: layer(blocks, "worldgen role subsoil", .Some(w.roles.subsoil.clone()), 0)?,
+    }
+    let .Some(walk_limit) = core.movement.facets.Limit.new(w.walk_slope_sq) else {
+        fail core.content.Refused { why: "walk_slope_sq ${w.walk_slope_sq} is no slope" }
+    }
+    let made = core.world.worldgen.MorkWorldgen {
+        rock: layer(blocks, "worldgen role rock", .Some(w.roles.rock.clone()), 0)?,
+        shape: w.shape,
+        walk_limit,
+    }
+    (made, core.content.told("map", try w.map.resolve(blocks, layers))?)
+}

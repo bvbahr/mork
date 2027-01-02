@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+#MISE description="Blood: whether the step's pieces still take at most 1.25 times the Rust's, here or on a quieter host: mise run blood:limits [<ssh destination>:<folder> [command...]]"
+set -euo pipefail
+shopt -s inherit_errexit
+. tools/blood/env.sh
+# What is called so often that an inlining lost between two builds costs a good part of it, and the steps they serve:
+# each with the cases it is timed over.
+pieces=(gather:400 sweep:400 zombie:128 player:128)
+bench=$blood_out/bench/limits
+mkdir -p "$bench"
+target=$(mise x -- cargo metadata --no-deps --format-version 1 | jq -r .target_directory)
+BLOOD_CPU=generic nice -n 19 blood build bench.main --release -o "$bench/bench"
+for of in "${pieces[@]}"; do
+    piece=${of%:*} cases=${of#*:}
+    rust cargo build --quiet --release -p mork-core --example "oracle_$piece"
+    cp "$target/release/examples/oracle_$piece" "$bench/"
+    "$bench/oracle_$piece" write "$bench/$piece" "$cases" 2>/dev/null
+    printf '#!/usr/bin/env bash\nexec ./oracle_%s time %s "$1"\n' "$piece" "$cases" >"$bench/$piece.rust"
+    printf '#!/usr/bin/env bash\nexec ./bench %s %s "$1"\n' "$piece" "$piece" >"$bench/$piece.blood"
+    chmod +x "$bench/$piece.rust" "$bench/$piece.blood"
+done
+cp tools/blood/turns tools/blood/limits "$bench/"
+names=("${pieces[@]%:*}")
+if [ "$#" = 0 ]; then exec "$bench/limits" "${names[@]}"; fi
+host=${1%%:*} folder=${1#*:}
+shift
+tar -C "$bench" --exclude samples -c . | ssh "$host" "mkdir -p $folder && tar -C $folder -xm"
+# On a host that is taken in turns the command waits for its locks.
+# shellcheck disable=SC2029 # The command and the folder are the host's to read.
+ssh "$host" "$* $folder/limits ${names[*]}"

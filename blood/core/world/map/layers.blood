@@ -1,0 +1,244 @@
+/// What the ground of a column is made of: the layers its nearest country names, for its places where it is one's and for
+/// the open land elsewhere. Where the next country of other ground is hardly farther, either may have the column, in
+/// patches. A border is drawn by the column, and most chunks lie nowhere near one, so `List.layers_about` answers for
+/// many columns at once where each would surely answer the same.
+namespace core.world.map
+
+/// The most a slow field changes over a step along both axes at once, rounded up: it is a third of two parts of a noise
+/// in cells of 4096 voxels and one in cells of 2048, which change by at most twice their range, 65280, over a cell gone
+/// through so (`ragged_change`): 65280 * 2 * (2 / 4096 + 1 / 2048) / 3 = 42.5.
+priv const FIELD_SLOPE: i64 = 43
+/// The most that rounding adds between two columns: a noise loses under 1 to each axis' ease and 1 to its own division,
+/// so two differ by 6 more than unrounded ones, as does their mean, which rounds once itself.
+priv const FIELD_ROUNDING: i64 = 7
+
+/// How far past a place's level ground its own layers go, in voxels, and how much farther or less far by the edge's lobes:
+/// 2 to 10 m. Every building of a place stands on its level ground.
+const PLACE_PAST: i64 = 12
+const PLACE_LOBES: i64 = 8
+
+@inline
+priv fn Country.layers_of(c: Country, in_place: bool) -> Layers { if in_place { c.place_layers } else { c.layers } }
+
+/// What is known of the layers of many columns at once.
+@derive(Copy, Eq, Show)
+pub enum About {
+    /// All of them have these.
+    One(Layers),
+    /// The edge of a place goes through them: those of the place have the one, the others the other.
+    Edge { place: Layers, land: Layers },
+    /// Each has to be asked.
+    Unknown,
+}
+
+/// What is known at once of every column from `reach` before `middle` to `reach` after it on both axes.
+pub fn List.layers_about<S: core.world.map.noise.Source>(
+    l: List,
+    map: Map,
+    mut source: S,
+    seed: u64,
+    middle: [i64; 2],
+    reach: i64,
+) -> About {
+    if l.in_place_about(middle, reach) is .Some(in_place) {
+        let .Some(one) = map.layers_about(mut source, seed, middle, reach, in_place) else { return .Unknown }
+        return .One(one)
+    }
+    let .Some(place) = map.layers_about(mut source, seed, middle, reach, true) else { return .Unknown }
+    let .Some(land) = map.layers_about(mut source, seed, middle, reach, false) else { return .Unknown }
+    if place == land { .One(land) } else { .Edge { place, land } }
+}
+
+/// The same of some of the columns that `about` is of, where it leaves something open.
+pub fn List.layers_within<S: core.world.map.noise.Source>(
+    l: List,
+    map: Map,
+    mut source: S,
+    seed: u64,
+    about: About,
+    middle: [i64; 2],
+    reach: i64,
+) -> About {
+    match about {
+        .One(_) => about,
+        .Edge { place, land } => match l.in_place_about(middle, reach) {
+            .Some(in_place) => .One(if in_place { place } else { land }),
+            .None => about,
+        },
+        .Unknown => l.layers_about(map, mut source, seed, middle, reach),
+    }
+}
+
+/// `List.layers` of one of the columns that `about` is of.
+pub fn List.layers_by<S: core.world.map.noise.Source>(
+    l: List,
+    map: Map,
+    mut source: S,
+    seed: u64,
+    about: About,
+    x: i64,
+    z: i64,
+) -> Layers {
+    match about {
+        .One(layers) => layers,
+        .Edge { place, land } => if l.in_place(seed, x, z) { place } else { land },
+        .Unknown => l.layers(map, mut source, seed, x, z),
+    }
+}
+
+/// What the ground of the column at `x`, `z` of this square, or of one a voxel past it, is made of, however steep it is
+/// there. The one place that chooses it, for whoever makes a chunk, a coarse one, or a voxel of either.
+pub fn List.layers<S: core.world.map.noise.Source>(
+    l: List,
+    map: Map,
+    mut source: S,
+    seed: u64,
+    x: i64,
+    z: i64,
+) -> Layers {
+    map.layers_at(mut source, seed, x, z, l.in_place(seed, x, z))
+}
+
+/// Whether a column has the layers of the square's place. No other square's place is asked: the layers of each end inside
+/// its square. Where roads only cross, the ground is the country's.
+priv fn List.in_place(l: List, seed: u64, x: i64, z: i64) -> bool {
+    let .Some(place) = l.own_place() else { return false }
+    if place.kind is .None { return false }
+    let spot = l.spot(x, z)
+    let away = length_squared(spot, place.at)
+    let (least, most) = (edge_within(place, -PLACE_LOBES), edge_within(place, PLACE_LOBES))
+    if away <= least * least { return true }
+    if away > most * most { return false }
+    let out = core.world.map.noise.ragged(seed, core.world.map.noise.PLACE_EDGE, x, z)
+    let edge = (place.level_radius + PLACE_PAST) * Q + PLACE_LOBES * Q * out / core.world.map.noise.MIDDLE
+    away <= edge * edge
+}
+
+/// `in_place` for every column at most `reach` from `middle` on both axes, if it is surely one answer.
+priv fn List.in_place_about(l: List, middle: [i64; 2], reach: i64) -> Option<bool> {
+    let .Some(place) = l.own_place() else { return .Some(false) }
+    if place.kind is .None { return .Some(false) }
+    let spot = l.spot(middle[0], middle[1])
+    let (nearest, farthest) = (0i64, 0i64)
+    for axis in 0u64..2 {
+        let off = (spot[axis] - place.at[axis]).abs()
+        let near = std.num.max(off - reach * Q, 0)
+        nearest += near * near
+        farthest += (off + reach * Q) * (off + reach * Q)
+    }
+    let (least, most) = (edge_within(place, -PLACE_LOBES), edge_within(place, PLACE_LOBES))
+    if farthest <= least * least {
+        .Some(true)
+    } else if nearest > most * most {
+        .Some(false)
+    } else {
+        .None
+    }
+}
+
+/// How far a place's layers go from its middle, in 256ths, where its edge is `lobe` voxels out. A place keeps `MARGIN`
+/// from its square's edge, so within less than that its ground is off the square's outermost column, which the square
+/// beside is asked for too, for the owner of a sliver.
+priv fn edge_within(place: ListPlace, lobe: i64) -> i64 {
+    std.num.min(place.level_radius + PLACE_PAST + lobe, MARGIN - 1) * Q
+}
+
+/// The layers of a column of a place, or of the open land: those of its nearest country, or, where the nearest of other
+/// ground is less than `fray` farther, those of the one that `lean` leaves nearer. So a border goes in and out, with
+/// patches of each ground in the other, and one of alike ground stays none.
+fn Map.layers_at<S: core.world.map.noise.Source>(
+    m: Map,
+    mut source: S,
+    seed: u64,
+    x: i64,
+    z: i64,
+    in_place: bool,
+) -> Layers {
+    let (away, nearest) = m.homes_away(mut source, seed, x, z)
+    let layers = m.countries[nearest].layers_of(in_place)
+    let .Some(other) = m.nearest_of_other(away, layers, in_place) else { return layers }
+    let farther = away[other] - away[nearest]
+    if farther >= m.fray * Q || farther + m.lean(seed, x, z, nearest, other, in_place) >= 0 { return layers }
+    m.countries[other].layers_of(in_place)
+}
+
+/// The layers of every column from `reach` before `middle` to `reach` after it on both axes, if all of them are of a
+/// place or none is, where one answer holds for all, and none where that is not sure.
+///
+/// It is judged at the middle alone. Each field differs at a column by at most `field_change` from there, the distance to
+/// a country's home by √2 of that, and how much farther one home is than another by twice as much again, and the 2 that
+/// rounding the two distances down takes: that is `doubt`. So a country that lies farther than the nearest by more than
+/// `doubt` and `fray` has none of the columns. Only countries with other layers than the nearest's have to lie so far: a
+/// border of two that share theirs is none here.
+///
+/// Where just one other ground lies nearer than that, a column goes to the one that is nearer with `lean` counted in,
+/// which changes little over a few columns.
+fn Map.layers_about<S: core.world.map.noise.Source>(
+    m: Map,
+    mut source: S,
+    seed: u64,
+    middle: [i64; 2],
+    reach: i64,
+    in_place: bool,
+) -> Option<Layers> {
+    let (away, nearest) = m.homes_away(mut source, seed, middle[0], middle[1])
+    let layers = m.countries[nearest].layers_of(in_place)
+    let .Some(other) = m.nearest_of_other(away, layers, in_place) else { return .Some(layers) }
+    let others = m.countries[other].layers_of(in_place)
+    let farther = away[other] - away[nearest]
+    let (change, fray) = (m.field_change(middle, reach), m.fray * Q)
+    let doubt = core.world.map.noise.isqrt(8 * change * change) + 1 + 2
+    if farther >= doubt + fray { return .Some(layers) }
+    // Rounding takes under 1 of each of the two leans.
+    let unsure = doubt + fray * core.world.map.noise.ragged_change(reach) / core.world.map.noise.MIDDLE + 2
+    if farther + fray < unsure { return .None }
+    for i in 0..m.countries.len() {
+        let third = m.countries[i].layers_of(in_place)
+        if third != layers && third != others && away[i] < away[nearest] + doubt + fray { return .None }
+    }
+    let ahead = farther + m.lean(seed, middle[0], middle[1], nearest, other, in_place)
+    if ahead.abs() < unsure { return .None }
+    .Some(if ahead > 0 { layers } else { others })
+}
+
+/// The most either field differs between `middle` and a column at most `reach` from it on both axes. Near the world's
+/// start the pull to the start's country adds to it: a field lies at most 65280 from that country's, and the pull lets go
+/// of it evenly with the way out, from none to all of it between `calm` and `fade`.
+fn Map.field_change(m: Map, middle: [i64; 2], reach: i64) -> i64 {
+    let own = reach * FIELD_SLOPE + FIELD_ROUNDING
+    let .Some(start) = m.start else { return own }
+    if std.num.max(middle[0].abs(), middle[1].abs()) >= start.fade + reach { return own }
+    // The way between the two, under 3/2 reach, in 256ths and with what rounding the distance takes.
+    let way = 3 * reach * Q / 2 + 1
+    // The pull's own division rounds down, and so does the shift that lays it on the field.
+    let fade = (start.fade - start.calm) * Q
+    own + (way * 65536 + fade - 1) / fade + 1 + 1
+}
+
+/// The nearest country whose layers are not these, by how far away each is.
+priv fn Map.nearest_of_other(m: Map, away: [i64; 8], layers: Layers, in_place: bool) -> Option<u64> {
+    let nearest: Option<u64> = .None
+    for i in 0..m.countries.len() {
+        if m.countries[i].layers_of(in_place) == layers { continue }
+        if nearest is .Some(n) && away[n] <= away[i] { continue }
+        nearest = .Some(i)
+    }
+    nearest
+}
+
+/// How much farther `second` counts as at a column than it is, beside `first`: `fray` at most, and less than nothing where
+/// the column leans to it. The other way round it is the same but for its sign, whichever countries of the two grounds
+/// are asked for, so both sides of a border draw one line.
+priv fn Map.lean(m: Map, seed: u64, x: i64, z: i64, first: u64, second: u64, in_place: bool) -> i64 {
+    let out = core.world.map.noise.ragged(seed, core.world.map.noise.PATCHES, x, z)
+    let lean = m.fray * Q * out / core.world.map.noise.MIDDLE
+    if m.first_alike(first, in_place) < m.first_alike(second, in_place) { lean } else { -lean }
+}
+
+/// The first country with the layers of this one.
+priv fn Map.first_alike(m: Map, of: u64, in_place: bool) -> u64 {
+    for i in 0..of {
+        if m.countries[i].layers_of(in_place) == m.countries[of].layers_of(in_place) { return i }
+    }
+    of
+}

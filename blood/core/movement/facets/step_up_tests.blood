@@ -1,0 +1,607 @@
+/// The step up: onto one block and never onto two, counted from the natural ground of a column and not by height. The
+/// tests read a floor's level off the ground by themselves, so that the count is not held against itself.
+namespace core.movement.facets
+
+/// Whether the voxel's middle is in the natural ground, and its mark.
+priv fn Store.read(s: Store, voxel: [i32; 3]) -> (bool, Option<Mark>) {
+    let .Some(chunk) = s.chunk(core.world.coords.ChunkPos.new(voxel[0] >> 4, voxel[1] >> 4, voxel[2] >> 4)) else {
+        assert false
+    }
+    let within = [(voxel[0] & 15).to_u64(), (voxel[1] & 15).to_u64(), (voxel[2] & 15).to_u64()]
+    (chunk.filled(within), chunk.mark(within))
+}
+
+/// How many voxels the floor whose top voxel this is was built over the ground of its column, or dug under it.
+priv fn Store.level(s: Store, voxel: [i32; 3]) -> i32 {
+    let (filled, mark) = s.read(voxel)
+    let (x, y, z) = (voxel[0], voxel[1], voxel[2])
+    if filled {
+        let dug: (bool, Option<Mark>) = (true, .Some(.Nothing))
+        return if s.read([x, y + 1, z]) != dug { 0 } else if s.read([x, y + 2, z]) != dug { -1 } else { -2 }
+    }
+    if !(mark is .Some(.Whole | .Shaped(_))) { return 0 }
+    if s.read([x, y - 1, z]).0 { 1 } else { 2 }
+}
+
+/// A body's box, in units from the origin.
+fn World.box_of(w: World, state: core.movement.ActorState) -> Aabb {
+    let feet: [i32; 3] = [0; 3]
+    for i in 0u64..3 {
+        let chunk_edge = 16 * VOXEL
+        feet[i] = state.position.chunk[i] * chunk_edge + (state.position.offset[i] * METRE.to_f32()).round().to_i32_sat()
+    }
+    w.reach.body.at(feet)
+}
+
+/// The lowest and the highest level of the floor under the body.
+priv fn World.levels_under(w: World, state: core.movement.ActorState) -> (i32, i32) {
+    let body = w.box_of(state)
+    let (between, y) = (body.low[1] & VOXEL - 1 != 0, body.low[1] - 1 >> 19)
+    let (cells, out): (Cells, Option<(i32, i32)>) = (Cells.new(w.reach.limit), .None)
+    for z in body.low[2] >> 19..=body.high[2] - 1 >> 19 {
+        for x in body.low[0] >> 19..=body.high[0] - 1 >> 19 {
+            let mark = w.ground.read([x, y, z]).1
+            // No cube reaches to between two planes.
+            if mark is .Some(.Nothing) || between && mark is .Some(.Whole) { continue }
+            if !(mark is .Some(.Whole)) {
+                let under = Aabb {
+                    low: [std.num.max(x * VOXEL, body.low[0]), body.low[1] - 1, std.num.max(z * VOXEL, body.low[2])],
+                    high: [
+                        std.num.min((x + 1) * VOXEL, body.high[0]),
+                        body.low[1],
+                        std.num.min((z + 1) * VOXEL, body.high[2]),
+                    ],
+                }
+                assert cells.gather_within(w.ground, [0; 3], under)
+                if !cells.overlaps(under) { continue }
+            }
+            let level = if between && mark is .None { 0 } else { w.ground.level([x, y, z]) }
+            out = match out {
+                .Some((low, high)) => .Some((std.num.min(low, level), std.num.max(high, level))),
+                .None => .Some((level, level)),
+            }
+        }
+    }
+    out ?? (0, 0)
+}
+
+/// The state after so many ticks on foot, none of which took the body from the ground onto a second block.
+fn World.walked(
+    mut w: World,
+    start: core.movement.ActorState,
+    input: core.movement.MoveInput,
+    ticks: u32,
+) -> core.movement.ActorState {
+    let now = start
+    for _ in 0..ticks {
+        let next = w.step(now, input)
+        if now.grounded && next.grounded && sank(now, next) < -METRE / 16 {
+            assert w.levels_under(now).0 > 0 || w.levels_under(next).1 < 2
+        }
+        now = next
+    }
+    now
+}
+
+/// Whether the body stands on top of that cube.
+priv fn World.on_cube(w: World, state: core.movement.ActorState, cube: [i32; 3]) -> bool {
+    let body = w.box_of(state)
+    if !state.grounded || body.low[1] != (cube[1] + 1) * VOXEL { return false }
+    w.ground.read(cube).1 == .Some(.Whole) && over_cube(body, cube)
+}
+
+priv fn over_cube(body: Aabb, cube: [i32; 3]) -> bool {
+    for i in [0u64, 2] {
+        if body.low[i] >= (cube[i] + 1) * VOXEL || body.high[i] <= cube[i] * VOXEL { return false }
+    }
+    true
+}
+
+/// Walks east for so many ticks from where the body is let down.
+priv fn World.goes_east(mut w: World, from: [f32; 3], ticks: u32) -> [f32; 3] {
+    let start = w.lie(from)
+    metres(w.walked(start, forward(EAST), ticks))
+}
+
+priv fn four_kinds() -> [core.content.MorkHabitus; 4] { [the_player(), a_gorehorn(), a_zombie(), a_bogling()] }
+
+/// A way along x and z, in voxels, and the yaw that leads there.
+priv const FOUR_SIDES: [(i32, i32, u16); 4] = [(1, 0, EAST), (-1, 0, WEST), (0, 1, 0), (0, -1, SOUTH)]
+
+/// At twelve heights of the ground under the block's layer, so that what is stepped is from 0.275 m to 0.725 m high.
+test "one block is stepped onto at every height and from every side, and two are not" {
+    for k in 0..12 {
+        let height = 0.55 + k.to_f64() * (0.90 / 11.0)
+        for blocks in [1i32, 2] {
+            let (block, ground) = ([4i32, 1, 4], under { _x, _z => height })
+            ground.build(block, [5, 1 + blocks, 5])
+            assert ground.level([4, blocks, 4]) == blocks
+            let world = World.new(ground, the_player(), 30)
+            for habitus in four_kinds() {
+                world.holds(habitus, 30)
+                for (x, z, yaw) in FOUR_SIDES {
+                    let now = world.lie([2.25 - x.to_f32(), 3.0, 2.25 - z.to_f32()])
+                    let on = false
+                    for _ in 0..45 {
+                        now = world.walked(now, forward(yaw), 1)
+                        on = on || world.on_cube(now, [4, blocks, 4])
+                    }
+                    let said = "$blocks blocks over $height, a body ${habitus.height} m tall, toward $x $z"
+                    std.test.assert_eq(said, on, blocks == 1)
+                }
+            }
+        }
+    }
+}
+
+/// The top of the two is no higher over the feet than the kind steps by height.
+test "two blocks are not stepped onto where their top is low enough" {
+    // Flat to x = 4, and falling from there, so that the lower block stands on nothing.
+    let ground = under { x, _z => if x <= 4.0 { 1.15 } else { 1.15 - 1.5 * (x - 4.0) } }
+    ground.build([4, 0, 2], [5, 2, 6])
+    assert ground.level([4, 1, 4]) == 2
+    let world = World.new(ground, the_player(), 30)
+    let at = world.goes_east([1.4, 2.0, 2.25], 30)
+    assert (at[1] - 0.575).abs() < 0.01 && (at[0] + 0.3 - 2.0).abs() < 1e-3
+}
+
+/// How a body gets on that jumps at a cube from where it was stopped.
+priv struct Jumps {
+    /// Whether a hunter jumps there.
+    asked: bool,
+    /// Whether it comes down on the cube, or past it, when it goes on all the way.
+    lands: bool,
+    passes: bool,
+    /// Whether it comes down on the cube when it lets go over it.
+    aimed: bool,
+}
+
+priv fn World.jumps_at(mut w: World, stopped: core.movement.ActorState, yaw: u16, cube: [i32; 3]) -> Jumps {
+    let go = forward(yaw)
+    let out = Jumps { asked: w.hunt(stopped, go).velocity[1] > 0.0, lands: false, passes: false, aimed: false }
+    for aims in [false, true] {
+        let now = stopped
+        for tick in 0..45 {
+            let body = w.box_of(now)
+            let over = body.low[1] >= (cube[1] + 1) * VOXEL && over_cube(body, [cube[0], cube[1], body.low[2] >> 19])
+            let input = if aims && over { core.movement.MoveInput.NEUTRAL } else { go }
+            now = w.step(now, core.movement.MoveInput { jump: tick == 0, ..input })
+            if w.on_cube(now, cube) {
+                if aims { out.aimed = true } else { out.lands = true }
+                break
+            }
+            let past = if yaw == EAST {
+                w.box_of(now).low[0] >= (cube[0] + 1) * VOXEL
+            } else {
+                w.box_of(now).high[0] <= cube[0] * VOXEL
+            }
+            if !aims && now.grounded && past {
+                out.passes = true
+                break
+            }
+        }
+    }
+    out
+}
+
+/// A block that bridges a trough, with its top 0.08 to 0.40 m over the feet on the trough's high side and 0.66 to 0.73 m
+/// on its low one, and one on a bank's side with half a metre of air under it and its top 1.27 m over the feet. Each is
+/// a second block to a walk, and is jumped by who jumps that high: 1.20 m, 0.65 m or 0.27 m.
+test "a hanging block stops a walk and is jumped where the jump is high enough" {
+    let trough = under { x, _z => if x <= 4.0 { 0.44 + 0.65 * (4.0 - x) } else { 0.44 + 0.045 * (x - 4.0) } }
+    let bank = under { x, _z => if x <= 4.0 { -0.54 } else { -0.54 + 0.2 * (x - 4.0) } }
+    let cube = [4i32, 1, 4]
+    trough.build([4, 1, 2], [5, 2, 6])
+    bank.build([4, 1, 2], [5, 2, 6])
+    assert trough.level(cube) == 2 && bank.level(cube) == 2
+    let (over_trough, on_bank) = (World.new(trough, the_player(), 30), World.new(bank, the_player(), 30))
+    for habitus in four_kinds() {
+        let leaps = habitus.jump_speed == the_player().jump_speed
+        over_trough.holds(habitus, 30)
+        on_bank.holds(habitus, 30)
+        // The high side, which every kind jumps.
+        let high = over_trough.lie([1.3, 2.5, 2.25])
+        high = over_trough.walked(high, forward(EAST), 40)
+        let rise = 1.0 - metres(high)[1]
+        assert rise > 0.08 && rise < 0.42 && !over_trough.on_cube(high, cube)
+        assert (metres(high)[0] + habitus.radius - 2.0).abs() < 1e-3
+        let jumps = over_trough.jumps_at(high, EAST, cube)
+        assert jumps.asked && jumps.aimed && (jumps.lands || jumps.passes)
+        // The low one, which only the player jumps.
+        let low = over_trough.lie([3.3, 2.5, 2.25])
+        low = over_trough.walked(low, forward(WEST), 40)
+        rise = 1.0 - metres(low)[1]
+        assert rise > 0.66 && rise < 0.76 && !over_trough.on_cube(low, cube)
+        assert (metres(low)[0] - habitus.radius - 2.5).abs() < 1e-3
+        jumps = over_trough.jumps_at(low, WEST, cube)
+        assert jumps.asked == leaps && jumps.lands == leaps && jumps.aimed == leaps && !jumps.passes
+        // The bank's, which none does.
+        let under_it = on_bank.lie([1.3, 1.5, 2.25])
+        assert (1.0 - metres(under_it)[1] - 1.27).abs() < 0.01
+        under_it = on_bank.walked(under_it, forward(EAST), 40)
+        assert (metres(under_it)[0] + habitus.radius - 2.0).abs() < 1e-3
+        jumps = on_bank.jumps_at(under_it, EAST, cube)
+        assert !jumps.asked && !jumps.lands && !jumps.passes && !jumps.aimed
+    }
+}
+
+/// Where the two tops are level, the feet meet the cube of level 1 first and stand on the one of level 2 as well.
+test "a landing is counted by every voxel under the feet" {
+    let ground = under { _x, z => if z <= 4.0 { 1.0 } else { 1.0 - 1.5 * (z - 4.0) } }
+    for voxel in [[4i32, 1, 3], [4, 0, 4], [4, 1, 4], [3, 0, 4]] { ground.set_mark(voxel, .Whole) }
+    assert ground.level([4, 1, 3]) == 1 && ground.level([4, 1, 4]) == 2 && ground.level([3, 0, 3]) == 0
+    let world = World.new(ground, the_player(), 30)
+    let start = world.lie([1.55, 2.0, 2.0])
+    assert world.levels_under(start).0 == 0
+    assert metres(world.walked(start, forward(EAST), 30))[1] < 0.9
+}
+
+/// On ground whose corners stand up to a voxel and a half apart, as a player builds on it: the ground's topmost voxel
+/// becomes a block as well.
+test "blocks on uneven ground are counted from the ground under them" {
+    let (r, stood, met) = (Rng { state: 31 }, 0u32, 0u32)
+    for _ in 0..6 {
+        let salt = r.next()
+        for _ in 0..3 {
+            let (x, z) = (5 + r.to(10), 5 + r.to(10))
+            for blocks in [1i32, 2] {
+                let ground = under { x, z => 8.0 + drawn_by(salt, x, z, 13) }
+                let top = 12
+                while !ground.read([x, top, z]).0 { top -= 1 }
+                ground.build([x, top, z], [x + 1, top + 1 + blocks, z + 1])
+                assert ground.level([x, top + blocks, z]) == blocks
+                let world = World.new(ground, the_player(), 30)
+                for habitus in four_kinds() {
+                    world.holds(habitus, 30)
+                    for (east, north, yaw) in FOUR_SIDES {
+                        let now = world.lie([
+                            (x.to_f32() + 0.5 - 2.2 * east.to_f32()) / 2.0,
+                            (top + 6).to_f32() / 2.0,
+                            (z.to_f32() + 0.5 - 2.2 * north.to_f32()) / 2.0,
+                        ])
+                        let on = false
+                        for _ in 0..36 {
+                            now = world.walked(now, forward(yaw), 1)
+                            on = on || world.on_cube(now, [x, top + blocks, z])
+                        }
+                        assert on == (blocks == 1)
+                        if on { stood += 1 } else { met += 1 }
+                    }
+                }
+            }
+        }
+    }
+    assert stood == 288 && met == 288
+}
+
+test "a sill is passed one block up, and not two up or under too low a roof" {
+    // The opening's layers, from its sill.
+    for (low, high, passes) in [(1i32, 5i32, true), (2, 6, false), (1, 4, false)] {
+        let ground = under { _x, _z => 0.0 }
+        ground.build([4, 0, 0], [5, 7, 8])
+        ground.fill([4, low, 2], [5, high, 6], .None)
+        let world = World.new(ground, the_player(), 30)
+        let x = world.goes_east([1.2, 2.0, 2.0], 40)[0]
+        std.test.assert_msg(if passes { x > 3.0 } else { x < 2.0 }, "an opening from $low to $high: to $x")
+    }
+}
+
+test "stairs are walked up, by one step a tick at most" {
+    for tread in [1i32, 2] {
+        let ground = under { _x, _z => 0.0 }
+        for n in 0i32..5 { ground.build([4 + n * tread, 0, 1], [4 + (n + 1) * tread, n + 1, 7]) }
+        ground.build([4 + 5 * tread, 0, 1], [4 + 5 * tread + 32, 5, 7])
+        let world = World.new(ground, the_player(), 30)
+        let (now, steps) = (world.lie([1.2, 2.0, 2.0]), 0u32)
+        for _ in 0..90 {
+            let next = world.walked(now, forward(EAST), 1)
+            let rose = -sank(now, next)
+            if rose > 0 {
+                assert (rose - VOXEL).abs() <= ROUNDED
+                steps += 1
+            }
+            now = next
+        }
+        assert steps == 5 && (metres(now)[1] - 2.5).abs() < 0.01
+    }
+}
+
+test "one block beside two is walked onto, and the pair is not" {
+    let ground = under { _x, _z => 0.0 }
+    ground.build([4, 0, 2], [5, 1, 4])
+    ground.build([4, 0, 4], [5, 2, 6])
+    let world = World.new(ground, the_player(), 30)
+    assert world.goes_east([1.2, 2.0, 1.5], 30)[0] > 2.5
+    assert world.goes_east([1.2, 2.0, 2.0], 30)[0] < 2.0
+}
+
+/// A rim that is ground on one side and a block on the other, at one height, before a wall whose top is a second block.
+test "a step is counted from the lowest floor under the feet" {
+    let ground = under { x, z => 1.75 - 0.5 * std.num.max(x - 4.0, 0.0) - 0.5 * std.num.max(z - 4.0, 0.0) }
+    ground.build([2, 1, 2], [4, 2, 6])
+    ground.build([4, 1, 2], [20, 3, 6])
+    assert ground.level([3, 1, 3]) == 0 && ground.level([3, 1, 4]) == 1 && ground.level([4, 2, 3]) == 2
+    let world = World.new(ground, the_player(), 30)
+    for (z, levels, climbs) in [(2.0f32, (0i32, 1i32), false), (2.5, (1, 1), true), (1.5, (0, 0), false)] {
+        let start = world.lie([1.5, 2.5, z])
+        assert world.levels_under(start) == levels
+        let y = metres(world.walked(start, forward(EAST), 30))[1]
+        std.test.assert_msg(if climbs { y > 1.49 } else { y < 1.05 }, "from $z: to $y")
+    }
+}
+
+/// The floor ahead is ground on one side and a second block on the other, at one height.
+test "a step is counted to the highest floor ahead" {
+    let ground = under { _x, z => if z <= 4.0 { 2.0 } else { 2.0 - 3.0 * (z - 4.0) } }
+    ground.dig([0, 1, 0], [4, 2, 8])
+    ground.build([0, 0, 4], [4, 1, 6])
+    ground.build([4, 0, 4], [6, 2, 6])
+    assert ground.level([4, 1, 3]) == 0 && ground.level([4, 1, 4]) == 2
+    let world = World.new(ground, the_player(), 30)
+    let start = world.lie([1.5, 2.0, 2.0])
+    assert world.levels_under(start).0 == -1
+    assert metres(world.walked(start, forward(EAST), 30))[1] < 0.6
+}
+
+test "a pit of one is left and one of two is not" {
+    for (deep, leaves) in [(1i32, true), (2, false)] {
+        let ground = under { _x, _z => 2.0 }
+        ground.dig([2, 2 - deep, 2], [5, 2, 5])
+        let world = World.new(ground, the_player(), 30)
+        let start = world.lie([1.75, 2.0, 1.75])
+        assert world.levels_under(start) == (-deep, -deep)
+        let y = metres(world.walked(start, forward(EAST), 40))[1]
+        assert if leaves { y > 0.99 } else { y < 0.1 }
+    }
+}
+
+/// A rim that is a crease of two faces too steep to stand on, whose line is gentle.
+test "a hole's rim is stepped onto where both its sides bear the body, and not where one does" {
+    for line in [0.0f64, 0.1, 0.5] {
+        // Cells' borders lie at x = 0 and z = 0, so that the crease and the dug rim are exact.
+        let ground = ground_of([-1; 3], [1; 3]) { p => 2.0 * p[0].abs() + line * p[2] - p[1] }
+        ground.dig([-1, 0, -4], [1, 5, 0])
+        ground.build([-1, -1, -4], [1, 0, 0])
+        assert ground.level([0, -1, -1]) == -1
+        let world = World.new(ground, the_player(), 30)
+        let middle = world.lie([0.0, 0.5, -1.0])
+        let end = world.walked(middle, forward(0), 40)
+        assert end.grounded && metres(end)[2] > 0.5
+        // Five centimetres beside it the feet come down on one face alone.
+        let beside = world.lie([0.05, 0.5, -1.0])
+        assert metres(world.walked(beside, forward(0), 30))[2] < 0.0
+    }
+}
+
+/// Against a face of 70 degrees and over broken ground, a kind that steps nothing makes the very same ticks.
+test "ground with nothing built or dug makes no sweep for a step up" {
+    let (r, walks) = (Rng { state: 9 }, 0u32)
+    for n in 0..4 {
+        let ground = if n == 0 {
+            under { x, _z => if x <= 4.0 { 2.0 } else { 2.0 + (x - 4.0) * tan(70.0) } }
+        } else {
+            rough(r.next())
+        }
+        let world = World.new(ground, the_player(), 30)
+        let stepless = core.content.MorkHabitus { step_height: 0.0, ..the_player() }
+        for _ in 0..8 {
+            let from = if n == 0 { [1.2f32, 3.0, 2.0] } else { [3.0 + r.to(80).to_f32() / 10.0, 9.0, 5.0] }
+            let yaw = if n == 0 { EAST } else { r.to(65_536).to_u16() }
+            if !world.clear(placed(from)) { continue }
+            let now = world.lie(from)
+            for _ in 0..30 {
+                world.holds(the_player(), 30)
+                let next = world.step(now, forward(yaw))
+                let sweeps = world.cells.sweeps
+                world.holds(stepless, 30)
+                assert world.step(now, forward(yaw)) == next && world.cells.sweeps == sweeps
+                now = next
+            }
+            walks += 1
+        }
+    }
+    assert walks >= 16
+}
+
+/// At rises of 0.725 m and 0.90 m, past half and three quarters of the body.
+test "a body of a metre gets onto one block and not onto two" {
+    let body = core.content.MorkHabitus { height: 1.0, eye_height: 0.8, step_height: 0.5, ..the_player() }
+    std.test.assert_eq("a body of a metre", why("mork.test:low", body, 30, fifty_degrees()?), "")
+    for (n, rise) in [(0u32, 0.725f32), (1, 0.90), (2, 0.90)] {
+        let ground = match n {
+            0 => under { _x, _z => 0.55 },
+            1 => under { x, _z => if x <= 4.0 { 0.20 } else { 0.20 + 0.90 * (x - 4.0) } },
+            _ => under { _x, _z => 0.20 },
+        }
+        ground.build([4, if n == 2 { 0 } else { 1 }, 2], [20, 2, 6])
+        assert ground.level([4, 1, 4]) == (if n == 2 { 2 } else { 1 })
+        let world = World.new(ground, body, 30)
+        let start = world.lie([1.2, 2.0, 2.0])
+        assert (1.0 - metres(start)[1] - rise).abs() < 0.01
+        let y = metres(world.walked(start, forward(EAST), 40))[1]
+        assert if n == 2 { y < 0.2 } else { y > 0.99 }
+    }
+}
+
+/// The ground stands 0.65 m over a layer: it fills one layer and only enters the next, which does not count.
+test "what the ground only enters is no layer of a hole" {
+    let ground = under { _x, _z => 1.3 }
+    ground.dig([1, 0, 2], [4, 2, 6])
+    assert ground.read([2, 1, 4]) == (false, .Some(.Nothing)) && ground.read([2, 0, 4]) == (true, .Some(.Nothing))
+    let world = World.new(ground, the_player(), 30)
+    let from = [1.25f32, 2.0, 2.0]
+    // One layer deep, two, two with the lower one put back, and that with half its floor of ground.
+    for n in 0..4 {
+        match n {
+            0 => {},
+            1 => world.ground.dig([1, -1, 2], [4, 0, 6]),
+            2 => world.ground.build([1, -1, 2], [4, 0, 6]),
+            _ => world.ground.fill([1, -1, 2], [4, 0, 4], .None),
+        }
+        let start = world.lie(from)
+        assert world.levels_under(start) == (if n == 1 { (-2, -2) } else { (-1, -1) })
+        let y = metres(world.walked(start, forward(EAST), 40))[1]
+        std.test.assert_msg(if n == 1 { y < -0.4 } else { (y - 0.65).abs() < 0.01 }, "hole $n: to $y")
+    }
+}
+
+test "a block with nothing under it is a second one, and one over ground that is a block too is a first" {
+    // A slab a voxel up; a block on the side of steep ground; and a cube on a cube that stands in the ground.
+    for n in 0..3 {
+        let ground = match n {
+            0 => under { _x, _z => 0.2 },
+            1 => under { x, _z => if x <= 4.0 { 1.0 - 0.3 * x } else { -0.2 + 1.3 * (x - 4.0) } },
+            _ => under { _x, _z => 0.55 },
+        }
+        match n {
+            0 => ground.build([4, 1, 2], [6, 2, 6]),
+            1 => ground.build([4, 1, 2], [5, 2, 6]),
+            _ => ground.build([4, 0, 2], [20, 2, 6]),
+        }
+        assert ground.level([4, 1, 4]) == (if n == 2 { 1 } else { 2 })
+        let world = World.new(ground, the_player(), 30)
+        let y = world.goes_east([1.2, 2.0, 2.0], 40)[1]
+        assert if n == 2 { y > 0.99 } else { y < 0.9 }
+    }
+}
+
+/// A block over a chunk that is not held, whether what is under it is ground or air, and a floor dug right under one.
+test "a floor whose level rests on a chunk that is not held is not stepped onto or from" {
+    for (falls, lasts) in [(3.0f64, false), (0.0, true)] {
+        let ground = under { x, _z => 0.2 - falls * std.num.max(x - 4.0, 0.0) }
+        ground.build([4, 0, 2], [20, 1, 6])
+        assert ground.level([4, 0, 4]) == (if lasts { 1 } else { 2 })
+        let world = World.new(ground, the_player(), 30)
+        let start = world.lie([1.4, 1.0, 2.0])
+        let y = metres(world.walked(start, forward(EAST), 30))[1]
+        assert if lasts { y > 0.49 } else { y < 0.2 }
+        world.ground.hidden = .Some(-1)
+        assert metres(world.after(start, forward(EAST), 30))[1] < 0.2
+    }
+    // A body so low that it is wholly in the lower chunk, with its feet under ground of the one over it.
+    let low = core.content.MorkHabitus { height: 0.3, eye_height: 0.25, step_height: 0.15, ..the_player() }
+    std.test.assert_eq("a low body", why("mork.test:low", low, 30, fifty_degrees()?), "")
+    let ground = under { x, _z => if x <= 0.0 { 0.7 } else { 0.7 - 1.45 * x } }
+    ground.dig([-2, -1, 2], [1, 0, 6])
+    assert ground.level([-1, -2, 4]) == -1
+    let world = World.new(ground, low, 30)
+    let start = world.lie([0.1, -0.45, 2.0])
+    assert (metres(start)[1] + 0.5).abs() < 1e-4
+    assert metres(world.walked(start, forward(EAST), 30))[0] > 0.5
+    world.ground.hidden = .Some(0)
+    assert metres(world.after(start, forward(EAST), 30))[0] < 0.3
+}
+
+/// From half a metre on a kind steps a block by the count, and under it by its height alone.
+test "only a kind that steps half a metre steps by the count" {
+    let just_under = std.f32.from_bits(0.5f32.to_bits() - 1)
+    // A block that is half a metre up, a quarter and 0.725 m.
+    for (height, steps) in [
+        (0.0f64, [(0.3f32, false), (just_under, true)]),
+        (0.5, [(0.3, true), (just_under, true)]),
+        (0.55, [(just_under, false), (0.5, true)]),
+    ] {
+        let ground = under { _x, _z => height }
+        let low: i32 = if height > 0.5 { 1 } else { 0 }
+        ground.build([4, low, 2], [20, low + 1, 6])
+        assert ground.level([4, low, 4]) == 1
+        let world = World.new(ground, the_player(), 30)
+        for (step_height, climbs) in steps {
+            world.holds(core.content.MorkHabitus { step_height, ..the_player() }, 30)
+            let x = world.goes_east([1.2, 2.0, 2.0], 40)[0]
+            std.test.assert_msg((x > 2.0) == climbs, "a step of $step_height from $height: to $x")
+        }
+    }
+}
+
+test "a row of blocks pressed on at 45 degrees is crossed, and a wall of two slid along" {
+    for (blocks, crosses) in [(1i32, true), (2, false)] {
+        let level = under { _x, _z => 0.0 }
+        level.build([-4, 0, 4], [24, blocks, 5])
+        let world = World.new(level, the_player(), 30)
+        let start = world.lie([1.0, 2.0, 1.3])
+        let end = metres(world.walked(start, forward(EAST / 2), 45))
+        assert if crosses { end[2] > 2.2 } else { end[0] > 3.0 && end[2] < 2.0 && end[1] < 0.1 }
+        // Down 40 degrees, where a body put down once a tick would leave the ground.
+        let slope = under { x, _z => 24.0 - x * tan(40.0) }
+        for x in 0i32..32 {
+            let top = (23.5 - (x.to_f64() + 0.5) * tan(40.0)).floor().to_i32_sat()
+            slope.build([x, top + 1, 8], [x + 1, top + 1 + blocks, 9])
+        }
+        let down = World.new(slope, the_player(), 30)
+        let (now, over) = (down.lie([2.0, 14.0, 3.2]), false)
+        for _ in 0..45 {
+            now = down.walked(now, forward(EAST / 2), 1)
+            over = over || metres(now)[2] + the_player().radius > 4.0 + 1e-3
+            assert now.grounded || over
+        }
+        assert over == crosses && (crosses || metres(now)[0] > 4.0)
+    }
+}
+
+/// What is ahead is looked at in parts of a sixteenth of a metre: with the whole leg at once, a leg of a metre would
+/// land on the wall behind the block, or past a thin wall.
+test "a leg of a metre climbs one block and stops at two" {
+    for (near, far) in [(1i32, 2i32), (2, 1)] {
+        let ground = under { _x, _z => 0.2 }
+        ground.build([4, 0, 2], [5, near, 6])
+        ground.build([5, 0, 2], [6, far, 6])
+        let habitus = if near == 1 {
+            striding(1.0)
+        } else {
+            core.content.MorkHabitus { radius: 0.2, ..striding(1.0) }
+        }
+        let world = World.new(ground, habitus, 30)
+        let start = world.lie([1.95 - habitus.radius, 2.0, 2.0])
+        if near == 1 {
+            assert world.on_cube(world.walked(start, forward(EAST), 1), [4, 0, 4])
+        } else {
+            assert metres(world.walked(start, forward(EAST), 3))[0] < 2.0
+        }
+    }
+}
+
+/// Out of a hole onto a rim of 0.65 m under a roof at 2.5 m, where a body raised by a whole voxel would meet it.
+test "a step up asks for the room it takes and no more" {
+    let ground = under { _x, _z => 1.3 }
+    ground.dig([0, 0, 2], [4, 2, 6])
+    ground.build([0, 5, 1], [8, 6, 7])
+    let world = World.new(ground, the_player(), 30)
+    for (tall, climbs) in [(1.8f32, true), (1.9, false)] {
+        world.holds(core.content.MorkHabitus { height: tall, ..the_player() }, 30)
+        let y = world.goes_east([1.25, 0.4, 2.0], 40)[1]
+        assert if climbs { (y - 0.65).abs() < 0.01 } else { y < 0.1 }
+    }
+}
+
+/// A body of a metre steps up 0.1875 m onto a block with a roof ahead alone: at just its height, and a centimetre lower.
+test "a roof that begins over the step is asked as well" {
+    let body = core.content.MorkHabitus { height: 1.0, eye_height: 0.8, step_height: 0.5, ..the_player() }
+    for fits in [true, false] {
+        let ground = ground_of([-1, 0, -1], [3, 2, 2]) { p =>
+            if fits || p[1] <= 4.0 { 3.625 - 0.375 * std.num.max(p[0] - 4.0, 0.0) - p[1] } else { 98.0 / 256.0 }
+        }
+        if fits { ground.build([4, 6, 2], [6, 7, 6]) } else { ground.dig([-16, 4, -16], [4, 8, 16]) }
+        ground.build([4, 3, 2], [6, 4, 6])
+        assert ground.level([4, 3, 4]) == 1
+        let world = World.new(ground, body, 30)
+        let (now, on) = (world.lie([1.4, 2.5, 2.0]), false)
+        assert (metres(now)[1] - 1.8125).abs() < 1e-4
+        for _ in 0..30 {
+            now = world.walked(now, forward(EAST), 1)
+            on = on || world.on_cube(now, [4, 3, 4])
+        }
+        assert on == fits
+    }
+}
+
+test "a tunnel two metres high is walked through, and not where it steps up" {
+    for (steps, passes) in [(0i32, true), (1, false)] {
+        let ground = under { _x, _z => 12.0 }
+        ground.dig([0, 2, 2], [5, 6, 6])
+        ground.dig([5, 2 + steps, 2], [10, 6 + steps, 6])
+        let world = World.new(ground, the_player(), 30)
+        let x = world.goes_east([1.2, 1.1, 2.0], 40)[0]
+        assert if passes { x > 3.5 } else { x < 2.5 }
+    }
+}

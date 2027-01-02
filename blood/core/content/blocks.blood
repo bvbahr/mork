@@ -1,0 +1,65 @@
+namespace core.content
+
+/// What fills a block's voxel, as `blocks.json` names it. An entry for a ladder stands for its four facings.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum BlockShape { Cube, Ladder, Slant, Post, Panel }
+
+/// One entry of `blocks.json`. Its other keys are passed over here: they say how a block looks, lights, stands and
+/// breaks, which is for whoever makes the palette of them.
+@derive(Copy, Eq, Show, std.Json)
+pub struct BlockContent { pub shape: BlockShape }
+
+/// The key suffix of each facing, which is its number of quarter turns of yaw from +z toward +x.
+priv const FACING_SUFFIXES: [str; 4] = ["_pz", "_px", "_nz", "_nx"]
+
+/// The blocks of `blocks.json` with each ladder told into its facings. A block's id is one more than its rank.
+pub struct BlocksContent { priv blocks: Map<str, BlockShape> }
+
+/// Each written key is held to the key's form first, as a facing's suffix would hide a bad one, and a facing's key that
+/// is another entry's is refused.
+pub fn BlocksContent.of(text: str) -> BlocksContent fails { Refused } {
+    let written: Map<str, BlockContent> = decode(text)?
+    let blocks: Map<str, BlockShape> = Map.new()
+    for name in names(written) {
+        validate_entry_key("block", name)?
+        let .Some(block) = written.get_view_str(name) else { continue }
+        if block.shape != .Ladder {
+            blocks.insert(name.clone(), block.shape)
+            continue
+        }
+        for suffix in FACING_SUFFIXES {
+            let key = "$name$suffix"
+            if written.contains_str(key) { refuse("block $key is both an entry and a facing of ladder $name")? }
+            validate_entry_key("block", key)?
+            blocks.insert(key, .Ladder)
+        }
+    }
+    // Air takes the one id left of the palette.
+    between("blocks", blocks.len(), 0, core.world.block.MORK_BLOCK_KINDS.to_u64() - 1)?
+    BlocksContent { blocks }
+}
+
+/// The id of the block named `name`, if there is one.
+pub fn BlocksContent.id(b: BlocksContent, name: str) -> Option<u16> {
+    if rank(b.blocks, name) is .Some(before) { .Some(before.to_u16() + 1) } else { .None }
+}
+
+/// The id of the block named `name` for a generator to place; the reason why there is none begins with the name. A
+/// generator says no way for a block to lie, so a slant, a post or a panel is none of its, and it makes ground and
+/// walls, which a ladder is not: only a building lays one.
+pub fn BlocksContent.generated_id(b: BlocksContent, name: str) -> u16 fails { Refused } {
+    let .Some(id) = b.id(name) else { fail Refused { why: "$name, which is no block" } }
+    if b.blocks.get_cloned_str(name) != .Some(.Cube) {
+        refuse("$name, a slant, a post, a panel or a ladder, which only a building lays")?
+    }
+    id
+}
+
+/// What a compiled file holds.
+pub fn decode<T: std.Json>(text: str) -> T fails { Refused } {
+    match try std.json.decode<T>(text) {
+        .Ok(value) => value,
+        .Err(bad) => fail Refused { why: bad.format() },
+    }
+}

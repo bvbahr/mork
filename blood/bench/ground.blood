@@ -1,0 +1,88 @@
+namespace bench
+
+/// A square that a recording names.
+priv struct Square { map: u64, seed: u64, at: [i64; 2] }
+
+/// The lists of the map's costliest squares, as `core/examples/oracle_costliest.rs` times them.
+priv fn costliest(bytes: [u8], passes: u64, mut samples: Vec<u64>) -> u64 fails { std.NotFound } {
+    let from = core.recorded.map.Numbers.of(bytes)
+    let (maps, squares): (Vec<core.world.map.Map>, Vec<Square>) = ([], [])
+    while !from.is_empty() {
+        let (_, map) = from.ground()?
+        maps.push(map)
+        let (seed, at) = from.square()?
+        squares.push(Square { map: squares.len(), seed, at })
+    }
+    samples.reserve(passes * squares.len())
+    let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
+    let sum: i64 = 0
+    for pass in 0..passes {
+        for square in squares {
+            let start = std.perf.now_ns()
+            builder.build(maps[square.map], square.seed, square.at, mut list)
+            samples.push(std.perf.now_ns() - start)
+            if pass == 0 { sum = sum.wrapping_add(heights(maps[square.map], square, list)) }
+        }
+    }
+    // As the Rust prints it.
+    sum.cast_unsigned()
+}
+
+/// The heights and the depths down to 64 voxels under them, each 32 voxels of the square and a node past two sides.
+priv fn heights(map: core.world.map.Map, square: Square, list: core.world.map.List) -> i64 {
+    let (source, sum) = (core.world.map.noise.Afresh {}, 0i64)
+    let side = core.world.map.SQUARE
+    for z in 0..=side / 32 {
+        for x in -1..=side / 32 + 1 {
+            let (x, z) = (square.at[0] * side + std.num.clamp(x * 32, -4, side + 4), square.at[1] * side + z * 32)
+            let foot = list.foot(map, mut source, square.seed, x, z)
+            let told = foot.ground
+            for n in 0i64..16 { told += foot.depth(foot.ground.div_floor(core.world.map.Q) - 64 + 4 * n) }
+            sum = sum.wrapping_mul(31).wrapping_add(told)
+        }
+    }
+    sum
+}
+
+/// Chunks of squares whose lists stand already, as `core/examples/oracle_ground.rs` times them.
+priv fn ground(bytes: [u8], passes: u64, mut samples: Vec<u64>) -> u64 fails { std.NotFound } {
+    let from = core.recorded.map.Numbers.of(bytes)
+    let builder = core.world.map.Builder.new()
+    let (maps, worldgens): (Vec<core.world.map.Map>, Vec<core.world.worldgen.MorkWorldgen>) = ([], [])
+    let (squares, lists): (Vec<Square>, Vec<core.world.map.List>) = ([], [])
+    let (chunks, of): (Vec<core.world.coords.ChunkPos>, Vec<u64>) = ([], [])
+    while !from.is_empty() {
+        let chunk = from.generated()?
+        if chunk.ground is .Some((worldgen, map)) {
+            maps.push(map.clone())
+            worldgens.push(worldgen)
+        }
+        if chunk.square is .Some((seed, at)) {
+            squares.push(Square { map: maps.len() - 1, seed, at })
+            let list = core.world.map.List.new()
+            builder.build(maps[maps.len() - 1], seed, at, mut list)
+            lists.push(list)
+        }
+        chunks.push(chunk.at)
+        of.push(squares.len() - 1)
+    }
+    samples.reserve(passes * chunks.len())
+    let (source, blocks) = (core.world.map.noise.Cells.new(), core.world.chunk.Blocks.air())
+    let sum: i64 = 0
+    for _ in 0..passes {
+        for n in 0..chunks.len() {
+            let square = squares[of[n]]
+            let view_of = core.world.ground.SquareView {
+                worldgen: worldgens[square.map],
+                map: maps[square.map],
+                list: lists[of[n]],
+                seed: square.seed,
+            }
+            let start = std.perf.now_ns()
+            let ground = core.world.ground.generate(view_of, mut source, chunks[n], mut blocks)
+            samples.push(std.perf.now_ns() - start)
+            sum = sum.wrapping_add(ground.nodes()[62].to_i64() + blocks.voxels[1_911].bits().to_i64())
+        }
+    }
+    sum.cast_unsigned()
+}

@@ -1,0 +1,39 @@
+/// Falls as `core/examples/oracle_slide.rs` writes them, which says how they lie.
+namespace core.recorded.slide
+
+pub struct Fall {
+    ground: bool,
+    count: u64,
+    faces: [[i32; 3]; 3],
+    left: i32,
+    quarter: i32,
+    limit: core.movement.facets.Limit,
+}
+
+impl core.recorded.Case for Fall {
+    fn read(bytes: [u8]) -> Option<Fall> {
+        let from = std.bytes.Reader.new(bytes)
+        let ground = from.u8()? == 1
+        let count = from.u8()?.to_u64()
+        let faces: [[i32; 3]; 3] = [[0; 3]; 3]
+        for face in 0u64..3 {
+            for i in 0u64..3 { faces[face][i] = from.i32_le()? }
+        }
+        let (left, quarter) = (from.i32_le()?, from.i32_le()?)
+        .Some(Fall { ground, count, faces, left, quarter, limit: core.movement.facets.Limit.new(from.u32_le()?)? })
+    }
+
+    fn ground(c: Fall) -> bool { c.ground }
+
+    fn answer(c: Fall) -> u64 {
+        let faces = core.movement.facets.Faces.NONE
+        for i in 0..c.count { faces.add(c.faces[i]) }
+        let .Some(way) = faces.way() else { return 0 }
+        let (drop, across) = way.slid(c.left)
+        let (length, least) = way.least(c.left, c.quarter)
+        let digest = core.world.hash.OFFSET_BASIS
+        for part in way.toward { digest = core.recorded.fold(digest, part) }
+        for part in [drop, across[0], across[1], length, least] { digest = core.recorded.fold(digest, part.to_i64()) }
+        core.recorded.fold(digest, if way.gentle(c.limit) { 1 } else { 0 })
+    }
+}

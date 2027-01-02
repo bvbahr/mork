@@ -1,0 +1,143 @@
+/// Which country a spot lies in, and the land: the ground's height before places and roads.
+namespace core.world.map
+
+/// The numbers of the country at a spot, blended from its countries' shares.
+@derive(Copy, Eq, Show)
+pub struct Mix {
+    /// In 256ths of a voxel, as are the octaves.
+    pub base: i64 = 0,
+    pub octaves: [i64; 4] = [0; 4],
+    /// In 256ths of a voxel.
+    pub push: i64 = 0,
+    /// How settled the country is, in 256ths of 0..=255.
+    pub settled: i64 = 0,
+    /// The country nearest in the slow fields, by its index.
+    pub nearest: u64 = 0,
+}
+
+/// The two slow fields at a spot, how rugged and how broken up, in 256ths of 0..=255, and near the world's start those of
+/// the country content names for it.
+@inline
+pub fn Map.climate<S: core.world.map.noise.Source>(m: Map, mut source: S, seed: u64, x: i64, z: i64) -> [i64; 2] {
+    let salts = core.world.map.noise.CLIMATE
+    let wide = core.world.map.noise.slow_pair(mut source, seed, salts, x, z, 12)
+    let fine = core.world.map.noise.slow_pair(mut source, seed, [salts[0] + 1, salts[1] + 1], x, z, 11)
+    let at: [i64; 2] = [(2 * wide[0] + fine[0]) / 3, (2 * wide[1] + fine[1]) / 3]
+    let .Some(start) = m.start else { return at }
+    // Beyond the box round the fade nothing is squared: the square of the world's farthest voxel, in 256ths, does not
+    // fit.
+    if std.num.max(x.abs(), z.abs()) >= start.fade { return at }
+    let away = core.world.map.noise.isqrt((x * x + z * z) * Q * Q) - start.calm * Q
+    let whole = (start.fade - start.calm) * Q
+    if away >= whole { return at }
+    let pull = std.num.max(away, 0) * 65536 / whole
+    let home = m.countries[start.country].home
+    for i in 0u64..2 { at[i] = home[i] * Q * (65536 - pull) + at[i] * pull >> 16 }
+    at
+}
+
+/// How far each country's home lies from the spot in the slow fields, in 256ths, and the index of the nearest, of
+/// several the first.
+@inline
+pub fn Map.homes_away<S: core.world.map.noise.Source>(
+    m: Map,
+    mut source: S,
+    seed: u64,
+    x: i64,
+    z: i64,
+) -> ([i64; 8], u64) {
+    let at = m.climate(mut source, seed, x, z)
+    let away: [i64; 8] = [0; 8]
+    let nearest: u64 = 0
+    for i in 0..m.countries.len() {
+        let home = m.countries[i].home
+        let (a, b) = (at[0] - home[0] * Q, at[1] - home[1] * Q)
+        away[i] = core.world.map.noise.isqrt(a * a + b * b)
+        if away[i] < away[nearest] { nearest = i }
+    }
+    (away, nearest)
+}
+
+/// The country at a spot: each country's share by how much farther than the nearest its home lies.
+pub fn Map.country<S: core.world.map.noise.Source>(m: Map, mut source: S, seed: u64, x: i64, z: i64) -> Mix {
+    // A road asks about thousands of spots, so a root is taken only of a country that has a share: one rounded down
+    // reaches a whole number where its square does.
+    let at = m.climate(mut source, seed, x, z)
+    let squares: [i64; 8] = [0; 8]
+    let least = std.i64.MAX
+    for i in 0..m.countries.len() {
+        let home = m.countries[i].home
+        let (a, b) = (at[0] - home[0] * Q, at[1] - home[1] * Q)
+        squares[i] = a * a + b * b
+        least = std.num.min(least, squares[i])
+    }
+    let most = m.blend * Q
+    let reach = most + core.world.map.noise.isqrt(least)
+    let shares: [i64; 8] = [0; 8]
+    let whole: i64 = 0
+    let nearest = m.countries.len()
+    for i in 0..m.countries.len() {
+        if squares[i] >= reach * reach { continue }
+        shares[i] = reach - core.world.map.noise.isqrt(squares[i])
+        whole += shares[i]
+        if shares[i] == most { nearest = std.num.min(nearest, i) }
+    }
+    if whole == most {
+        let own = m.countries[nearest]
+        let octaves: [i64; 4] = [0; 4]
+        for n in 0u64..4 { octaves[n] = own.octaves[n] * Q }
+        return Mix { base: own.base * Q, octaves, push: own.push, settled: own.settled * Q, nearest }
+    }
+    let sum = Mix { nearest }
+    for i in 0..m.countries.len() {
+        if shares[i] > 0 { sum.add(m.countries[i], shares[i]) }
+    }
+    // Nothing here passes 2^43: at most 2^21 of `whole`, times 2^8 of a height within the world's, or of 255.
+    let octaves: [i64; 4] = [0; 4]
+    for n in 0u64..4 { octaves[n] = core.world.map.noise.divided(sum.octaves[n] * Q, whole) }
+    Mix {
+        base: core.world.map.noise.divided_floor(sum.base * Q, whole),
+        octaves,
+        push: core.world.map.noise.divided(sum.push, whole),
+        settled: core.world.map.noise.divided(sum.settled * Q, whole),
+        nearest,
+    }
+}
+
+@inline
+priv fn Mix.add(mut sum: Mix, country: Country, share: i64) {
+    sum.base += share * country.base
+    for n in 0u64..4 { sum.octaves[n] += share * country.octaves[n] }
+    sum.push += share * country.push
+    sum.settled += share * country.settled
+}
+
+/// The land's height without its small bumps and the push, in 256ths of a voxel.
+pub fn Map.land<S: core.world.map.noise.Source>(m: Map, mut source: S, seed: u64, x: i64, z: i64) -> i64 {
+    m.country(mut source, seed, x, z).land(mut source, seed, x, z)
+}
+
+/// The same, at a spot whose mix this is.
+pub fn Mix.land<S: core.world.map.noise.Source>(mix: Mix, mut source: S, seed: u64, x: i64, z: i64) -> i64 {
+    let height = mix.base
+    for n in 0u64..3 {
+        if mix.octaves[n] == 0 { continue }
+        let (salt, shift) = (core.world.map.noise.LAND + n, 10 - 2 * n.to_i64())
+        let value = core.world.map.noise.slow(mut source, seed, salt, x, z, shift)
+        height += mix.octaves[n] * (value - core.world.map.noise.MIDDLE) >> 15
+    }
+    height
+}
+
+/// The small bumps and the push at a spot whose mix this is, in 256ths of a voxel.
+pub fn Mix.small(mix: Mix, seed: u64, x: i64, z: i64) -> i64 {
+    let bumps: i64 = 0
+    if mix.octaves[3] != 0 {
+        let value = core.world.map.noise.value(seed, core.world.map.noise.LAND + 3, x, z, 3)
+        bumps = mix.octaves[3] * (value - core.world.map.noise.MIDDLE) >> 15
+    }
+    if mix.push == 0 { return bumps }
+    let node: [i64; 2] = [x.div_floor(NODE), z.div_floor(NODE)]
+    let drawn = (core.world.map.noise.draw(seed, core.world.map.noise.PUSH, node) & 1023).to_i64()
+    bumps + mix.push * (drawn * 2 - 1023) / 1023
+}

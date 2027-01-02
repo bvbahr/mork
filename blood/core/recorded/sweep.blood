@@ -1,0 +1,95 @@
+/// Sweeps in a scene as `core/examples/faceted/sweeps.rs` writes them, which says how they lie.
+namespace core.recorded.sweep
+
+pub struct Sweeps {
+    scene: core.recorded.scene.Scene,
+    bounds: core.movement.facets.Aabb,
+    within: core.movement.facets.Aabb,
+    limit: core.movement.facets.Limit,
+    asks: Vec<Ask>,
+    /// What was gathered, for the time of the sweeps alone.
+    cells: core.movement.facets.Cells,
+}
+
+struct Ask { kind: u8, axis: core.movement.facets.Axis, by: i32, boxes: [core.movement.facets.Aabb; 3] }
+
+impl core.recorded.Case for Sweeps {
+    fn read(bytes: [u8]) -> Option<Sweeps> {
+        let from = std.bytes.Reader.new(bytes)
+        let scene = core.recorded.scene.Scene.read(mut from)?
+        let bounds = core.recorded.scene.box(mut from)?
+        let within = core.recorded.scene.box(mut from)?
+        let limit = core.movement.facets.Limit.new(from.u32_le()?)?
+        let asks: Vec<Ask> = []
+        for _ in 0..core.recorded.scene.ASKS {
+            let kind = from.u8()?
+            let axis: core.movement.facets.Axis = match from.u8()? {
+                0 => .X,
+                1 => .Y,
+                _ => .Z,
+            }
+            let by = from.i32_le()?
+            let first = core.recorded.scene.box(mut from)?
+            let second = core.recorded.scene.box(mut from)?
+            asks.push(Ask { kind, axis, by, boxes: [first, second, core.recorded.scene.box(mut from)?] })
+        }
+        let out = Sweeps { scene, bounds, within, limit, asks, cells: core.movement.facets.Cells.new(limit) }
+        gather(mut out.cells, out.scene, bounds, within)
+        .Some(out)
+    }
+
+    fn ground(c: Sweeps) -> bool { c.scene.ground }
+
+    fn answer(c: Sweeps) -> u64 {
+        let cells = core.movement.facets.Cells.new(c.limit)
+        gather(mut cells, c.scene, c.bounds, c.within)
+        let digest = core.world.hash.OFFSET_BASIS
+        for ask in c.asks {
+            for word in ask.answer(mut cells) { digest = core.recorded.fold(digest, word) }
+        }
+        core.recorded.fold(core.recorded.fold(digest, cells.outside.to_i64()), cells.sweeps.to_i64())
+    }
+
+    fn at_once() -> u64 { 1 }
+
+    /// The questions alone.
+    fn timed(mut c: Sweeps) -> u64 {
+        let sum: u64 = 0
+        for ask in c.asks {
+            let told = ask.answer(mut c.cells)
+            sum = sum.wrapping_add((told[0] ^ told[1] ^ told[2] ^ told[3] ^ told[4]).cast_unsigned())
+        }
+        sum
+    }
+}
+
+priv fn gather(
+    mut cells: core.movement.facets.Cells,
+    scene: core.recorded.scene.Scene,
+    bounds: core.movement.facets.Aabb,
+    within: core.movement.facets.Aabb,
+) {
+    let held: Option<core.movement.facets.Gathered> = try cells.gather(scene, core.recorded.scene.ORIGIN, bounds)
+    // Where that is too much, everything is out of reach, which is asked as well.
+    if held is .Some(_) { cells.confine(within) }
+}
+
+priv fn Ask.answer(a: Ask, mut cells: core.movement.facets.Cells) -> [i64; 5] {
+    match a.kind {
+        0 => told(cells.sweep(a.boxes[0], a.axis, a.by)),
+        1 => told(cells.sweep_raised(a.boxes[0], a.axis, a.by)),
+        2 => [if cells.overlaps(a.boxes[0]) { 1 } else { 0 }, 0, 0, 0, 0],
+        _ => [cells.filled(a.boxes).to_i64(), 0, 0, 0, 0],
+    }
+}
+
+priv fn told(sweep: core.movement.facets.Sweep) -> [i64; 5] {
+    let (face, at): (i64, [i32; 3]) = match sweep.met {
+        .None => (0, [0; 3]),
+        .Some(.Unread) => (1, [0; 3]),
+        .Some(.Cut) => (2, [0; 3]),
+        .Some(.Cube(voxel)) => (3, voxel),
+        .Some(.Facet(grows)) => (4, grows),
+    }
+    [sweep.moved.to_i64(), face, at[0].to_i64(), at[1].to_i64(), at[2].to_i64()]
+}
