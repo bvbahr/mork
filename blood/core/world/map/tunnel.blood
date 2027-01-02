@@ -12,7 +12,7 @@ priv const MOUTH: i64 = BORE_CROWN + COVER + 4
 /// The shortest tunnel, in voxels: 7 m behind each mouth, and a whole cell of the room between them.
 pub const LEAST: i64 = 36
 /// The most tunnel one link may try, in voxels, over all kinds and both tries of each bore.
-priv const TRIED: i64 = 600
+const TRIED: i64 = 600
 /// How far from a mouth, along the road, a cut may be half as deep again, in voxels.
 priv const APPROACH: i64 = 128
 /// What a tunnel has to itself from its road's middle, in voxels: the widest half tread, the room beside it, the cover,
@@ -87,13 +87,13 @@ pub struct Tunnels {
     priv around: Rect,
     priv loaded: bool,
     /// The lowest land over the walls of the widest bore at each test, where it has been asked.
-    priv walls: Vec<Option<i64>>,
+    walls: Vec<Option<i64>>,
     /// Whether a tunnel is alone at each test, where it has been asked.
-    priv alone: Vec<Option<bool>>,
+    alone: Vec<Option<bool>>,
     /// The road's own length from its first place to each test, in 256ths; none until it is measured.
-    priv lengths: Vec<i64>,
+    lengths: Vec<i64>,
     /// The tunnel this link has tried so far, in 256ths of a voxel.
-    priv tried: i64,
+    tried: i64,
 }
 
 pub fn Tunnels.new() -> Tunnels {
@@ -122,7 +122,7 @@ struct Sought {
 /// Tests that lie deep enough for a bore, one after the other, and the first and last of them that have to be in one; all
 /// `t` of the road.
 @derive(Copy)
-priv struct Run { low: i64, high: i64, must: Option<[i64; 2]> = .None }
+struct Run { low: i64, high: i64, must: Option<[i64; 2]> = .None }
 
 /// Asks for the run's last test to be in a bore.
 priv fn Run.ask(mut r: Run) {
@@ -140,7 +140,7 @@ fn Tunnels.start(mut t: Tunnels) {
 }
 
 /// Takes the places and the links that the tunnels of the link between `ends` keep off.
-priv fn Tunnels.load(mut t: Tunnels, mut s: Survey, r: Rules, ends: [[i64; 2]; 2]) {
+fn Tunnels.load(mut t: Tunnels, mut s: Survey, r: Rules, ends: [[i64; 2]; 2]) {
     if t.loaded { return }
     t.loaded = true
     t.around = Rect.spanning(ends[0], ends[1], PLACES_ROUND)
@@ -167,7 +167,7 @@ priv fn Tunnels.load(mut t: Tunnels, mut s: Survey, r: Rules, ends: [[i64; 2]; 2
 
 /// Measures the road's own line to each test: over each eighth of a stage it is no more than the mean of its speeds at
 /// both ends, since its slope is linear between.
-priv fn Tunnels.measure(mut t: Tunnels, road: LinkRoad) {
+fn Tunnels.measure(mut t: Tunnels, road: LinkRoad) {
     if t.lengths.len() > 0 { return }
     let long = road.chord / road.stages.to_i64() + 1
     let (length, before) = (0i64, 0i64)
@@ -213,7 +213,7 @@ fn Tunnels.bore(mut t: Tunnels, mut s: Survey, r: Rules, sought: Sought, mut roa
 }
 
 /// Gives every run of deep tests that needs one its bore.
-priv fn Tunnels.find(mut t: Tunnels, mut s: Survey, r: Rules, sought: Sought, mut road: LinkRoad) -> bool {
+fn Tunnels.find(mut t: Tunnels, mut s: Survey, r: Rules, sought: Sought, mut road: LinkRoad) -> bool {
     let cut = r.map.roads[road.kind].cut * Q
     let run: Option<Run> = .None
     // The `t` of the first test whose cut asks the next deep one for a bore.
@@ -316,15 +316,20 @@ priv fn Tunnels.near_a_mouth(t: Tunnels, road: LinkRoad, at: i64) -> bool {
 /// Gives a run that has to be bored its bore. False where it may have none.
 ///
 /// It first reaches as far to both sides as the run and the road's kind allow, since a mouth is best where the cut before
-/// it is shallow, and then as little as it may, growing by at most two tests more, one at a time, if the shortest lacks a
-/// whole cell of room.
-priv fn Tunnels.close(mut t: Tunnels, mut s: Survey, r: Rules, mut road: LinkRoad, run: Run) -> bool {
+/// it is shallow, and then as little as it may.
+fn Tunnels.close(mut t: Tunnels, mut s: Survey, r: Rules, mut road: LinkRoad, run: Run) -> bool {
     let .Some(must) = run.must else { return true }
     let most = r.map.roads[road.kind].tunnel * Q
     if road.bored == road.bores.len || t.long(must[0], must[1]) > most { return false }
     let wide = t.grown(run, must, std.num.min(most, TRIED * Q - t.tried))
     if t.may_try(wide, most) && has_room(r, road, wide) && t.holds(mut s, r, mut road, wide) { return true }
+    let .Some(short) = t.shortest(r, road, run, must, most) else { return false }
+    short != wide && t.holds(mut s, r, mut road, short)
+}
 
+/// The shortest bore that holds `must` and a whole cell of room, if at most two tests more than the length asks for give
+/// it one.
+fn Tunnels.shortest(t: Tunnels, r: Rules, road: LinkRoad, run: Run, must: [i64; 2], most: i64) -> Option<[i64; 2]> {
     let step = test_at(1)
     let (from, to) = (must[0], must[1])
     while t.long(from, to) < LEAST * Q && (from > run.low || to < run.high) {
@@ -333,13 +338,13 @@ priv fn Tunnels.close(mut t: Tunnels, mut s: Survey, r: Rules, mut road: LinkRoa
     }
     for more in 0u64..=2 {
         let bore: [i64; 2] = [from, to]
-        if !t.may_try(bore, most) { return false }
-        if has_room(r, road, bore) { return bore != wide && t.holds(mut s, r, mut road, bore) }
+        if !t.may_try(bore, most) { return .None }
+        if has_room(r, road, bore) { return .Some(bore) }
         let (left, right) = (from > run.low, to < run.high)
-        if more == 2 || !left && !right { return false }
+        if more == 2 || !left && !right { return .None }
         if left && (more == 0 || !right) { from -= step } else { to += step }
     }
-    false
+    .None
 }
 
 /// `must`, grown a test at a time to both sides as far as the run and `most` allow.
@@ -379,7 +384,7 @@ priv const ROOM_BACK: i64 = 3
 
 /// Whether `bore` holds a whole cell of the lattice's: four corners in the room, 14 voxels or more behind either mouth,
 /// that share at least `NODE` voxels of air between their highest floor and lowest crown.
-priv fn has_room(r: Rules, road: LinkRoad, bore: [i64; 2]) -> bool {
+fn has_room(r: Rules, road: LinkRoad, bore: [i64; 2]) -> bool {
     let reach = (r.map.roads[road.kind].half_width + BORE_SIDE) * Q
     let middle = road.point((bore[0] + bore[1]) / 2)
     let (x, z) = (middle[0].div_floor(NODE * Q), middle[1].div_floor(NODE * Q))
@@ -425,7 +430,7 @@ priv fn LinkRoad.mouth(road: LinkRoad, t: i64, main: u64, sign: i64) -> Mouth {
 ///
 /// No node comes twice and nothing is remembered: the road leaves its axis by at most 27.7 degrees, so every column of
 /// nodes across the axis's longer part meets it once, and from there the distance only grows both ways.
-priv fn Tunnels.covers(t: Tunnels, mut s: Survey, r: Rules, road: LinkRoad, bore: [i64; 2]) -> bool {
+fn Tunnels.covers(t: Tunnels, mut s: Survey, r: Rules, road: LinkRoad, bore: [i64; 2]) -> bool {
     let wide = (r.map.roads[road.kind].half_width + STRIP_REACH) * Q
     let main: u64 = if road.axis[0].abs() < road.axis[1].abs() { 1 } else { 0 }
     let sign: i64 = if road.axis[main] < 0 { -1 } else { 1 }
@@ -488,7 +493,7 @@ priv fn Mouth.behind(m: Mouth, u: i64, side: i64, between: [i64; 2]) -> [i64; 2]
 /// the mouths on: at every node over it and within 4 m and one facet, 10 m over the road, and high enough for a whole
 /// layer of rock cells round the room. In that first voxel, where the floor is already the bore's: not under the road, as
 /// far out as the room goes.
-priv fn Tunnels.covers_at(
+fn Tunnels.covers_at(
     t: Tunnels,
     mut s: Survey,
     r: Rules,
@@ -510,7 +515,7 @@ priv fn Tunnels.covers_at(
 
 /// The ground at a node as the cover reads it: what `road` and the nine places round the node's own square make of it. No
 /// other road reaches it.
-priv fn Tunnels.ground(t: Tunnels, mut s: Survey, r: Rules, road: LinkRoad, at: [i64; 2], near: Near) -> i64 {
+fn Tunnels.ground(t: Tunnels, mut s: Survey, r: Rules, road: LinkRoad, at: [i64; 2], near: Near) -> i64 {
     let world: [i64; 2] = [s.square[0] * SQUARE + at[0], s.square[1] * SQUARE + at[1]]
     let (x, z) = (world[0].div_floor(SQUARE) - t.around.low[0], world[1].div_floor(SQUARE) - t.around.low[1])
     let wide = t.around.high[0] - t.around.low[0] + 1

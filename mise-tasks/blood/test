@@ -3,4 +3,9 @@
 set -euo pipefail
 shopt -s inherit_errexit
 . tools/blood/env.sh
+# A slow test runs where the tag is asked for: `--tag slow`.
+case " $* " in
+    *" --tag "*) ;;
+    *) set -- "$@" --skip-tag slow ;;
+esac
 exec nice -n 19 blood test "$@"

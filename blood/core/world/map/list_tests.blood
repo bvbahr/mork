@@ -4,7 +4,7 @@ namespace core.world.map
 priv const BLOCKS: [[i64; 2]; 3] = [[-1, -1], [-7, 12], [-524_288, 524_286]]
 
 /// Squares with tunnels, by their seeds.
-priv const BORED: [(u64, [i64; 2]); 4] = [
+const BORED: [(u64, [i64; 2]); 4] = [
     (0x6d6f726b, [1, 3]),
     (0x6d6f726b, [4, 1]),
     (42, [-260_540, -524_256]),
@@ -92,6 +92,152 @@ priv fn List.touched_by(l: List, ends: [[i64; 2]; 2]) -> bool {
         return touches(start, beside(start, road.axis), [0, 0])
     }
     false
+}
+
+test "a list holds all that shapes its square" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_all()? }
+}
+
+/// Eight ways out from a spot, 123 voxels each.
+priv const ROUND: [[i64; 2]; 8] = [[123, 0], [87, 87], [0, 123], [-87, 87], [-123, 0], [-87, -87], [0, -123], [87, -87]]
+
+/// How far a point, in 256ths from a square's corner, is off that square, in voxels.
+priv fn off_square(at: [i64; 2]) -> f64 {
+    let (x, z) = (std.num.max(-at[0], at[0] - SQUARE * Q), std.num.max(-at[1], at[1] - SQUARE * Q))
+    std.f64.hypot(std.num.max(x, 0).to_f64(), std.num.max(z, 0).to_f64()) / Q.to_f64()
+}
+
+/// The middle of the road every 4 voxels or so.
+priv fn middles(road: LinkRoad) -> Vec<[i64; 2]> {
+    let found: Vec<[i64; 2]> = Vec.new()
+    for n in 0..=road.whole() / 256 { found.push(road.point(n * 256)) }
+    found
+}
+
+priv fn hold_all()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let m = recorded_map()?
+    // The widest, the most deeply cut and the steepest roads that load, whose ways go as far out of their way as a way
+    // may to save a climb.
+    for road in mut m.roads {
+        road.half_width = MAX_HALF_WIDTH
+        road.rise = 100
+        road.cut = MAX_CUT
+        road.tunnel = 0
+    }
+    m.way.steep = MAX_WAY_COST
+    m.way.across = 0
+    m.way.turn = 0
+    let (builder, survey) = (Builder.new(), Survey.new())
+    let source = core.world.map.noise.Cells.new()
+    let (others, beyond) = (0u64, 0u64)
+    let rules = Rules.of(m, 5).get()?
+    for square in BLOCKS {
+        // The squares of a patch hold each other to their roads and places.
+        let patch: Vec<List> = Vec.new()
+        for i in 0i64..9 {
+            let list = List.new()
+            builder.build(m, 5, beside(square, [i % 3 - 1, i / 3 - 1]), mut list)
+            patch.push(list)
+        }
+        for own in patch {
+            for road in own.roads { hold_reached(own.square, road) }
+            for list in patch {
+                let shift: [i64; 2] = [
+                    (list.square[0] - own.square[0]) * SQUARE * Q,
+                    (list.square[1] - own.square[1]) * SQUARE * Q,
+                ]
+                for road in list.roads {
+                    if own.has(road.ends) { continue }
+                    others += 1
+                    // A node lies within 3 voxels of the closest point of the square.
+                    for at in middles(road) { assert off_square(beside(at, shift)) >= 124.0 }
+                }
+                survey.start(list.square)
+                let place = survey.place(rules, list.square)
+                let at: [i64; 2] = [
+                    (place.at[0] - own.square[0] * SQUARE) * Q,
+                    (place.at[1] - own.square[1] * SQUARE) * Q,
+                ]
+                if off_square(at) >= (rules.places.level_radius(place.kind) + 512).to_f64() { continue }
+                let held = false
+                for known in own.places { held = held || known.at == at }
+                assert held
+            }
+        }
+        // From 127 voxels on a road does nothing: the ground there is the same without it.
+        for i in 0..patch[4].roads.len() { beyond += hold_beyond(m, mut source, patch[4], i) }
+    }
+    assert others > 100 && beyond > 1000
+}
+
+priv fn List.has(l: List, ends: [[i64; 2]; 2]) -> bool {
+    for road in l.roads {
+        if road.ends == ends { return true }
+    }
+    false
+}
+
+/// Every square that a road comes within 123 voxels of is one that its link is listed for.
+priv fn hold_reached(square: [i64; 2], road: LinkRoad) needs { std.test.Asserts } {
+    let start: [i64; 2] = [square[0] * SQUARE + road.start[0] / Q, square[1] * SQUARE + road.start[1] / Q]
+    let known: Vec<[i64; 2]> = Vec.new()
+    for at in middles(road) {
+        for out in ROUND {
+            let reached = beside(
+                square,
+                [(at[0] + out[0] * Q).div_floor(SQUARE * Q), (at[1] + out[1] * Q).div_floor(SQUARE * Q)],
+            )
+            let seen = false
+            for other in known { seen = seen || other == reached }
+            if seen { continue }
+            known.push(reached)
+            assert touches(start, beside(start, road.axis), reached)
+        }
+    }
+}
+
+/// Holds the nodes of the list's square 128 voxels and more off its road `i` to the ground they have without it, with the
+/// road far above and below any land, where the least a bank does shows. Returns how many there were.
+priv fn hold_beyond(m: Map, mut source: core.world.map.noise.Cells, list: List, i: u64) -> u64 needs { std.test.Asserts } {
+    let road = list.roads[i].clone()
+    let without = List { square: list.square, places: list.places.clone(), roads: Vec.new() }
+    for j in 0..list.roads.len() {
+        if j != i { without.roads.push(list.roads[j].clone()) }
+    }
+    let lists: Vec<List> = Vec.new()
+    for lift in [-4000i64, 4000] {
+        let lifted = List { square: list.square, places: list.places.clone(), roads: list.roads.clone() }
+        for height in mut lifted.roads[i].height { height += lift * Q }
+        lists.push(lifted)
+    }
+    let line = middles(road)
+    let beyond: u64 = 0
+    for n in 0..=road.whole() / 2048 {
+        let t = n * 2048
+        let at = road.point(t)
+        let (back, ahead) = (road.point(std.num.max(t - 256, 0)), road.point(std.num.min(t + 256, road.whole())))
+        let (dx, dz) = ((ahead[0] - back[0]).to_f64(), (ahead[1] - back[1]).to_f64())
+        let long = std.f64.hypot(dx, dz)
+        for out in [-150.0f64, -135.0, -128.0, 128.0, 135.0, 150.0] {
+            let cell = (NODE * Q).to_f64()
+            let node: [i64; 2] = [
+                (at[0].to_f64() / cell - dz / long * out / NODE.to_f64()).round().to_i64() * NODE,
+                (at[1].to_f64() / cell + dx / long * out / NODE.to_f64()).round().to_i64() * NODE,
+            ]
+            if node[0] < 0 || node[1] < 0 || node[0] > SQUARE || node[1] > SQUARE { continue }
+            let least = std.i64.MAX
+            for on in line { least = std.num.min(least, length_squared(on, [node[0] * Q, node[1] * Q])) }
+            if least.to_f64().sqrt() < 127.1 * Q.to_f64() { continue }
+            beyond += 1
+            let (x, z) = (list.square[0] * SQUARE + node[0], list.square[1] * SQUARE + node[1])
+            let foot = without.foot(m, mut source, 5, x, z)
+            for other in lists { assert other.foot(m, mut source, 5, x, z) == foot }
+        }
+    }
+    beyond
 }
 
 test "a builder used again makes what a new one does, and allocates nothing" {

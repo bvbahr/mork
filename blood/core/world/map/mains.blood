@@ -42,7 +42,7 @@ pub fn Survey.is_main(mut s: Survey, r: Rules, a: [i64; 2], b: [i64; 2]) -> bool
 
 /// Finds the main road from `zone`'s centre to its neighbour's and marks the links it runs over; nothing is marked
 /// where its window holds no way.
-priv fn Survey.seek(mut s: Survey, r: Rules, zone: [i64; 2], south: bool) {
+fn Survey.seek(mut s: Survey, r: Rules, zone: [i64; 2], south: bool) {
     if s.seeks(zone, south) { return }
     let window = window(zone, south)
     let (from, goal) = (s.centre(r, zone), s.centre(r, neighbour(zone, south)))

@@ -1,0 +1,544 @@
+/// What a tunnel keeps to: its cover, its room, its length and the ground it has to itself.
+namespace core.world.map
+
+/// The nodes within `wide` voxels of the road's middle that lie beside `bore`, in voxels from the square's corner.
+priv fn round_bore(road: LinkRoad, bore: [i64; 2], wide: i64) -> Vec<([i64; 2], Near)> {
+    let (low, high): ([i64; 2], [i64; 2]) = ([std.i64.MAX; 2], [std.i64.MIN; 2])
+    let t = bore[0]
+    while t <= bore[1] {
+        let at = road.point(t)
+        t += 256
+        for i in 0u64..2 {
+            low[i] = std.num.min(low[i], (at[i] - wide * Q).div_floor(NODE * Q) - 1)
+            high[i] = std.num.max(high[i], (at[i] + wide * Q).div_floor(NODE * Q) + 2)
+        }
+    }
+    let nodes: Vec<([i64; 2], Near)> = Vec.new()
+    for z in low[1]..=high[1] {
+        for x in low[0]..=high[0] {
+            let .Some(near) = road.near([x * NODE * Q, z * NODE * Q]) else { continue }
+            if near.away <= wide * Q && road.inside(bore, near.stage) >= 0 { nodes.push(([x * NODE, z * NODE], near)) }
+        }
+    }
+    nodes
+}
+
+test "the cover reads the ground that the list will have" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_cover_ground()? }
+}
+
+priv fn hold_cover_ground()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let m = recorded_map()?
+    let (builder, list) = (Builder.new(), List.new())
+    let (survey, tunnels) = (Survey.new(), Tunnels.new())
+    let source = core.world.map.noise.Cells.new()
+    let nodes: u64 = 0
+    for (seed, square) in BORED {
+        builder.build(m, seed, square, mut list)
+        let rules = Rules.of(m, seed).get()?
+        survey.start(square)
+        for road in list.roads {
+            if road.bored == 0 { continue }
+            tunnels.start()
+            tunnels.load(mut survey, rules, road.ends)
+            for bore in road.bores[..road.bored] {
+                for (at, near) in round_bore(road, bore, m.roads[road.kind].half_width + BORE_SIDE + 14) {
+                    // What lies farther past the border another square's list knows.
+                    if at[0] < -NODE || at[1] < -NODE || at[0] > SQUARE + NODE || at[1] > SQUARE + NODE { continue }
+                    let (x, z) = (square[0] * SQUARE + at[0], square[1] * SQUARE + at[1])
+                    let read = tunnels.ground(mut survey, rules, road, at, near)
+                    assert read == list.foot(m, mut source, seed, x, z).ground
+                    nodes += 1
+                }
+            }
+        }
+    }
+    assert nodes > 1000
+
+    // No place's bank reaches the ground over a tunnel of these seeds, so a road is laid through one that does, high
+    // enough that its own cover leaves the land as the places have it.
+    builder.build(m, 5, [0, 0], mut list)
+    list.roads.clear()
+    let bare = List.new()
+    let at: Option<[i64; 2]> = .None
+    for i in 0i64..400 {
+        let (x, z) = (400 + i % 20 * 64, 400 + i / 20 * 64)
+        if list.foot(m, mut source, 5, x, z).ground == bare.foot(m, mut source, 5, x, z).ground { continue }
+        at = .Some([x, z])
+        break
+    }
+    let bent_at = at.get()?
+    let height = bare.foot(m, mut source, 5, bent_at[0], bent_at[1]).ground + 200 * Q
+    let road = level_road([bent_at[0] - 320, bent_at[1]], [640, 0], 10, height)
+    let bore: [i64; 2] = [4096, 9 * 4096]
+    road.kind = 2
+    road.bores[0] = bore
+    road.bored = 1
+    list.roads.push(road.clone())
+    let rules = Rules.of(m, 5).get()?
+    survey.start([0, 0])
+    tunnels.start()
+    tunnels.load(mut survey, rules, road.ends)
+    let bent: u64 = 0
+    for (at, near) in round_bore(road, bore, 30) {
+        let have = list.foot(m, mut source, 5, at[0], at[1]).ground
+        assert tunnels.ground(mut survey, rules, road, at, near) == have
+        if have != bare.foot(m, mut source, 5, at[0], at[1]).ground { bent += 1 }
+    }
+    assert bent > 0
+}
+
+/// A level road whose bore is over land `height` voxels high, and whether the land covers it.
+priv fn is_covered(height: i64) -> bool
+    needs { std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let m = flat(height)?
+    let rules = Rules.of(m, 5).get()?
+    let (survey, tunnels) = (Survey.new(), Tunnels.new())
+    survey.start([0, 0])
+    let road = bored_road()
+    tunnels.load(mut survey, rules, road.ends)
+    tunnels.covers(mut survey, rules, road, road.bores[0])
+}
+
+priv fn bored_road() -> LinkRoad {
+    let road = level_road([200, 1000], [1024, 0], 16, 0)
+    road.kind = 2
+    road.bores[0] = [2 * 4096, 14 * 4096]
+    road.bored = 1
+    road
+}
+
+/// The room of a level road ends 12 voxels up. Ground 20 over the road is 4 m of rock over that, but the node at 20 is
+/// then open two above the room, so a cell of the layer round it is not all rock.
+test "the cover asks for a whole layer of rock round the room" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        assert !is_covered(19)?
+        assert !is_covered(20)?
+        assert is_covered(21)?
+    }
+}
+
+/// The floor in the first voxel behind a mouth is the bore's, so the ground there may not lie under the road, though it
+/// need not yet cover anything.
+test "a mouth's floor is not under the road" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        assert !holds_mouth(-1)?
+        assert holds_mouth(0)?
+    }
+}
+
+priv fn holds_mouth(height: i64) -> bool
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let m = flat(height)?
+    let rules = Rules.of(m, 5).get()?
+    let (survey, tunnels) = (Survey.new(), Tunnels.new())
+    survey.start([0, 0])
+    let road = bored_road()
+    tunnels.load(mut survey, rules, road.ends)
+    // The mouth is at x 328, and so are its nodes.
+    let node: [i64; 2] = [328, 1004]
+    let near = road.near([node[0] * Q, node[1] * Q]).get()?
+    assert road.inside(road.bores[0], near.stage) == 0
+    tunnels.covers_at(mut survey, rules, road, road.bores[0], node, near)
+}
+
+/// Tests that may be bored from the first to the second, and the one of them that has to be.
+@derive(Copy)
+priv struct Deep { tests: [i64; 2], must: Option<i64> = .None }
+
+/// The bores, by their tests, of a level road whose tests lie 9 voxels apart, and none where it may not stand. `cut` is a
+/// test that is deeper than a cut may be and not deep enough to be bored.
+priv fn bores_of(deep: [Deep], cut: i64) -> Option<Vec<[i64; 2]>>
+    needs { std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let m = flat(100)?
+    m.roads[2].cut = 40
+    m.roads[2].tunnel = 500
+    let rules = Rules.of(m, 5).get()?
+    let (survey, tunnels) = (Survey.new(), Tunnels.new())
+    survey.start([0, 0])
+    let road = level_road([200, 1000], [13 * 72, 0], 13, 0)
+    road.kind = 2
+    let under: Vec<Option<Under>> = Vec.new()
+    for j in 0i64..100 {
+        let here = Under { low: 0, high: 0 }
+        for stretch in deep {
+            if j < stretch.tests[0] || j > stretch.tests[1] { continue }
+            here = Under { low: 30 * Q, high: if stretch.must == .Some(j) { 50 * Q } else { 30 * Q } }
+        }
+        if j == cut { here = Under { low: here.low, high: 50 * Q } }
+        under.push(.Some(here))
+    }
+    tunnels.start()
+    tunnels.load(mut survey, rules, road.ends)
+    for j in 0..=13 * TESTS { tunnels.lengths.push(9 * Q * j) }
+    for wall in mut tunnels.walls { wall = .Some(100 * Q) }
+    for alone in mut tunnels.alone { alone = .Some(true) }
+    let place = Place { at: [200, 1000], height: 100 * Q, settled: 0, kind: .None }
+    let line = Line.between([200, 1000], [200 + 13 * 72, 1000])
+    let sought = Sought { line, under, places: [place, place], radius: [0, 0] }
+    if !tunnels.find(mut survey, rules, sought, mut road) { return .None }
+    let bores: Vec<[i64; 2]> = Vec.new()
+    for bore in road.bores[..road.bored] { bores.push([bore[0] / test_at(1), bore[1] / test_at(1)]) }
+    .Some(bores)
+}
+
+test "a deep cut asks for one mouth near it and only that" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_mouths()? }
+}
+
+priv fn hold_mouths()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let first = Deep { tests: [5, 20], must: .Some(10) }
+    let second = Deep { tests: [40, 50] }
+    // The run just before the cut reaches its end for it, and a stretch far on is left alone.
+    assert bores_of([first, Deep { tests: [50, 50] }], 21)? == .Some([[5, 20]])
+    // Near the first bore's mouth and far from the second run: nothing is asked of that one.
+    assert bores_of([first, second], 22)? == .Some([[5, 20]])
+    // 17 tests past the mouth is farther than it serves, and the second run is near.
+    assert bores_of([first, second], 37)? == .Some([[5, 20], [40, 50]])
+    // Far from both.
+    assert bores_of([first, Deep { tests: [60, 70] }], 37)? == .None
+}
+
+/// A run of four tests 9 voxels apart is 18 m of road: it is a tunnel where nothing else is against it, and one of three
+/// tests is none.
+test "a tunnel of just 18 m stands" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_least()? }
+}
+
+priv fn hold_least()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let step = test_at(1)
+    let m = flat(45)?
+    m.roads[2].tunnel = 500
+    let rules = Rules.of(m, 5).get()?
+    let (survey, tunnels) = (Survey.new(), Tunnels.new())
+    survey.start([0, 0])
+    let road = level_road([200, 1000], [12 * 72, 0], 12, 0)
+    road.kind = 2
+    tunnels.start()
+    tunnels.load(mut survey, rules, road.ends)
+    for j in 0..=12 * TESTS { tunnels.lengths.push(9 * Q * j) }
+    let run = Run { low: 0, high: 4 * step, must: .Some([step, step]) }
+    assert tunnels.close(mut survey, rules, mut road, run) && road.bored == 1 && road.bores[0] == [0, 4 * step]
+    road.bored = 0
+    run.high = 3 * step
+    assert !tunnels.close(mut survey, rules, mut road, run) && road.bored == 0
+
+    // With tests 8 voxels apart the shortest has five, 40 voxels. The road climbs out of its cover between tests 5 and 6,
+    // so the first try, over all six, fails, and leaves 45 of what may be tried.
+    for (left, stands) in [(93i64, true), (87, false)] {
+        let steep = level_road([200, 1000], [12 * 64, 0], 12, 40 * Q)
+        steep.kind = 2
+        steep.height[0] = 0
+        tunnels.start()
+        tunnels.load(mut survey, rules, steep.ends)
+        for j in 0..=12 * TESTS { tunnels.lengths.push(8 * Q * j) }
+        tunnels.tried = (TRIED - left) * Q
+        let run = Run { low: 0, high: 6 * step, must: .Some([3 * step, 3 * step]) }
+        assert tunnels.close(mut survey, rules, mut steep, run) == stands
+        assert !stands || steep.bores[0] == [0, 5 * step]
+        assert tunnels.tried == (TRIED - left + 48 + if stands { 40 } else { 0 }) * Q
+    }
+}
+
+/// A road by its moves from stage to stage, in lanes, each of two lanes at most, one off the last, and back in its lane
+/// at the end.
+priv fn lawful_road(axis: [i64; 2], start: [i64; 2], moves: [i64]) -> LinkRoad needs { std.test.Asserts } {
+    let stages = Line.between([0, 0], axis).stages
+    std.test.assert_eq("the stages of a road of ${moves.len()} moves", moves.len(), stages)
+    let road = LinkRoad.new([[0, 0], [1, 0]], start, axis, stages)
+    for i in 0..stages {
+        assert moves[i].abs() <= 2 && (i == 0 || (moves[i] - moves[i - 1]).abs() <= 1)
+        road.side[i + 1] = road.side[i] + moves[i] * LANE_UNITS
+        assert road.side[i + 1].abs() <= most_lanes(i + 1, stages) * LANE_UNITS
+    }
+    assert road.side[stages] == 0
+    road
+}
+
+/// A road that climbs `rise` percent and leaves its straight line as fast as one may.
+priv fn steep_ramp(long: i64, angle: f64, phase: [i64; 2], rise: i64) -> LinkRoad needs { std.test.Asserts } {
+    let across = (long.to_f64() * std.f64.sin(angle)).round().to_i64()
+    let axis: [i64; 2] = [(long.to_f64() * std.f64.cos(angle)).round().to_i64(), across]
+    let moves: Vec<i64> = match Line.between([0, 0], axis).stages {
+        10 => [2, 2, 2, 1, 0, -1, -2, -2, -1, -1],
+        11 => [2, 2, 2, 2, 1, 0, -1, -2, -2, -2, -2],
+        12 => [2, 2, 2, 2, 1, 0, -1, -1, -2, -2, -2, -1],
+        _ => [2, 2, 2, 2, 2, 2, 1, 0, -1, -2, -2, -2, -2, -2, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    }
+    let road = lawful_road(axis, [phase[0] * Q, phase[1] * Q], moves.view_of())
+    let climb = road.chord / road.stages.to_i64() * rise / 100
+    for i in 1..=road.stages { road.height[i] = road.height[i - 1] + climb }
+    road
+}
+
+/// Whether a whole cell of the lattice lies in the bore's room, sought over the whole box round it.
+priv fn room_by_box(road: LinkRoad, half: i64, bore: [i64; 2]) -> bool {
+    let wide = half + BORE_SIDE
+    let open: Vec<([i64; 2], i64, i64)> = Vec.new()
+    for (at, near) in round_bore(road, bore, wide) {
+        if road.inside(bore, near.stage) < 14 * Q { continue }
+        let floor = (near.height + NODE * Q - 1).div_floor(NODE * Q)
+        open.push((at, floor, (near.height + BORE_CROWN * Q).div_floor(NODE * Q)))
+    }
+    for (at, _, _) in open {
+        let (corners, floor, crown) = (0u64, std.i64.MIN, std.i64.MAX)
+        for (other, low, high) in open {
+            let (x, z) = (other[0] - at[0], other[1] - at[1])
+            if x != 0 && x != NODE || z != 0 && z != NODE { continue }
+            corners += 1
+            floor = std.num.max(floor, low)
+            crown = std.num.min(crown, high)
+        }
+        if corners == 4 && floor < crown { return true }
+    }
+    false
+}
+
+/// How long the road is between the two `t` of `bore`, in voxels, over the curve reckoned apart.
+priv fn true_length(road: LinkRoad, bore: [i64; 2]) -> f64 {
+    let (chord, whole) = (road.chord.to_f64() / Q.to_f64(), road.whole().to_f64())
+    let last: Option<(f64, f64)> = .None
+    let long: f64 = 0.0
+    for k in 0i64..=32 {
+        let t = bore[0].to_f64() + (bore[1] - bore[0]).to_f64() * k.to_f64() / 32.0
+        let s = t / 4096.0 + 0.5
+        let i = s.floor()
+        let (f, g) = (s - i, 1.0 - (s - i))
+        let n = i.to_i64()
+        let across = 0.5 * (lane(road, n - 1) * g * g + lane(road, n) * (1.0 + 2.0 * f * g) + lane(road, n + 1) * f * f)
+        let along = t * chord / whole
+        if last is .Some((x, z)) { long += std.f64.hypot(along - x, across - z) }
+        last = .Some((along, across))
+    }
+    long
+}
+
+/// How far off its straight line the road stands at a station, in voxels, or past an end, as if it went on.
+priv fn lane(road: LinkRoad, i: i64) -> f64 {
+    let stages = road.stages
+    let units = if i < 0 {
+        2 * road.side[0] - road.side[1]
+    } else if i > stages.to_i64() {
+        2 * road.side[stages] - road.side[stages - 1]
+    } else {
+        road.side[i.to_u64()]
+    }
+    (units * OFFSET_UNIT).to_f64() / Q.to_f64()
+}
+
+/// `LEAST` is held by the generator's own measure, which rounds up, so the road itself may be a little short of it: by no
+/// more than 2 of 256 for each test. Under 1 is for rounding the test's part up; under 1/3 for its two speeds; and under
+/// 1/4 for taking their mean over the eighth of a stage, over which the speed is convex.
+priv fn holds_length(t: Tunnels, road: LinkRoad, bore: [i64; 2]) -> bool {
+    let measured = t.lengths[(bore[1] / test_at(1)).to_u64()] - t.lengths[(bore[0] / test_at(1)).to_u64()]
+    let slack = 2 * (bore[1] - bore[0]) / test_at(1)
+    measured >= LEAST * Q && (measured - slack).to_f64() <= true_length(road, bore) * Q.to_f64()
+}
+
+test "every bore has a whole cell of room" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_cells()? }
+}
+
+/// Bores of 36 voxels on roads at the steepest slant and climb, where the length alone lets some without a cell through.
+priv fn hold_cells()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let m = flat(0)?
+    let tunnels = Tunnels.new()
+    let step = test_at(1)
+    let (cases, repaired) = (0u64, 0u64)
+    // No tread is as narrow as the last, whose room has so few cells that some bores need both tests more, or find none.
+    let (longest, none) = (0u64, 0u64)
+    for half in [4i64, MAX_HALF_WIDTH, -4] {
+        m.roads[0].half_width = half
+        let rules = Rules.of(m, 5).get()?
+        for n in 0i64..3 * 16 * 16 {
+            let long: i64 = [671i64, 672, 1800][(n / 256).to_u64()]
+            let angle = (n / 16 % 16).to_f64() * std.f64.PI / 32.0
+            let road = steep_ramp(long, angle, [n % 16 / 4, n % 4], MAX_TUNNEL_RISE)
+            tunnels.start()
+            tunnels.measure(road)
+            let first = std.num.max(road.stages / 5, 1).to_i64() * 4096
+            // Where the run begins with the test that has to be in it, and where it lies inside the run.
+            for before in [0i64, 6] {
+                let must = first + before * step
+                let run = Run { low: first, high: first + 12 * step }
+                // As long as it has to be, a test before and one after by turns, and then at most two more the same way.
+                let (from, to) = (must, must)
+                let back = true
+                let least: Option<[i64; 2]> = .None
+                let found: Option<[i64; 2]> = .None
+                let more: u64 = 0
+                while found is .None && more <= 2 {
+                    if tunnels.lengths[(to / step).to_u64()] - tunnels.lengths[(from / step).to_u64()] >= LEAST * Q {
+                        if least is .None {
+                            least = .Some([from, to])
+                            back = true
+                        }
+                        let has = room_by_box(road, half, [from, to])
+                        assert has_room(rules, road, [from, to]) == has
+                        if has { found = .Some([from, to]) }
+                        more += 1
+                    }
+                    if back && from > run.low { from -= step } else { to += step }
+                    back = !back
+                }
+                let got = tunnels.shortest(rules, road, run, [must, must], 500 * Q)
+                assert got == found
+                if half < 0 {
+                    if found is .None { none += 1 } else if more == 3 { longest += 1 }
+                    continue
+                }
+                cases += 1
+                let .Some(bore) = found else { assert false; break }
+                if least != found { repaired += 1 }
+                assert holds_length(tunnels, road, bore)
+            }
+        }
+    }
+    assert cases == 3072 && repaired > 0 && longest > 0 && none > 0
+
+    // A short bore on a slanted road, whose only cells lie at the side of the room, far from its middle.
+    m.roads[0].half_width = MAX_HALF_WIDTH
+    let rules = Rules.of(m, 5).get()?
+    let aside = lawful_road([661, 0], [2 * Q, 0], [-2, -2, -2, -1, 0, 1, 2, 2, 1, 1])
+    assert has_room(rules, aside, [8192, 10_240]) && room_by_box(aside, MAX_HALF_WIDTH, [8192, 10_240])
+    // One that measures `LEAST` and is itself 35.989 voxels long, on the straight part of a weaving road.
+    let weaving = lawful_road([693, -344], [0, 0], [2, 2, 2, 1, 0, -1, -2, -2, -2, -1, 0, 1])
+    let short: [i64; 2] = [16 * step, 20 * step]
+    tunnels.start()
+    tunnels.measure(weaving)
+    assert has_room(rules, weaving, short) && holds_length(tunnels, weaving, short)
+    assert true_length(weaving, short) < LEAST.to_f64()
+
+    // A bore without room is not tried, nor is one tried twice that is the longest and the shortest at once.
+    let survey = Survey.new()
+    for (half, tried) in [(-BORE_SIDE - 1, 0i64), (MAX_HALF_WIDTH, 1)] {
+        m.roads[2].half_width = half
+        m.roads[2].tunnel = 500
+        let rules = Rules.of(m, 5).get()?
+        survey.start([0, 0])
+        let road = level_road([200, 1000], [12 * 72, 0], 12, 0)
+        road.kind = 2
+        tunnels.start()
+        tunnels.load(mut survey, rules, road.ends)
+        for j in 0..=12 * TESTS { tunnels.lengths.push(9 * Q * j) }
+        let run = Run { low: 3 * step, high: 7 * step, must: .Some([5 * step, 5 * step]) }
+        // Land as high as the road covers nothing.
+        assert !tunnels.close(mut survey, rules, mut road, run)
+        assert tunnels.tried == tried * 36 * Q
+    }
+}
+
+/// How far `point` lies from what the road of the link from `a` to `b` may have for its middle, in voxels: within 256 of
+/// the straight line, opening by 32 a stage from both ends.
+priv fn off_corridor(point: (f64, f64), a: [i64; 2], b: [i64; 2]) -> f64 {
+    let (dx, dz) = ((b[0] - a[0]).to_f64(), (b[1] - a[1]).to_f64())
+    let long = std.f64.hypot(dx, dz)
+    let slope = 32.0 * std.f64.max(((long + 32.0) / 64.0).floor(), 4.0) / long
+    let (x, z) = (point.0 - a[0].to_f64(), point.1 - a[1].to_f64())
+    let (along, across) = ((x * dx + z * dz) / long, (z * dx - x * dz) / long)
+    let peak = std.f64.min(256.0 / slope, long / 2.0)
+    let wide = peak * slope
+    let open = std.f64.min(std.f64.min(along, long - along) * slope, 256.0)
+    if along >= 0.0 && along <= long && across.abs() <= open { return 0.0 }
+    let corners: [(f64, f64); 6] = [
+        (0.0, 0.0),
+        (peak, wide),
+        (long - peak, wide),
+        (long, 0.0),
+        (long - peak, -wide),
+        (peak, -wide),
+    ]
+    let least = std.f64.MAX
+    for i in 0..corners.len {
+        let (p, q) = (corners[i], corners[(i + 1) % corners.len])
+        let (ex, ez) = (q.0 - p.0, q.1 - p.1)
+        let square = ex * ex + ez * ez
+        let t = if square > 0.0 { ((along - p.0) * ex + (across - p.1) * ez) / square } else { 0.0 }
+        let held = std.f64.min(std.f64.max(t, 0.0), 1.0)
+        least = std.f64.min(least, std.f64.hypot(along - p.0 - held * ex, across - p.1 - held * ez))
+    }
+    least
+}
+
+/// A tunnel keeps its footprint clear of every other link's corridor with its banks, 158 voxels in all, and of every
+/// place's reserve, and is 18 m long at the least.
+test "a tunnel has its ground to itself" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_alone()? }
+}
+
+priv fn hold_alone()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    // 300 voxels off the middle of a long link is 44 clear of its corridor.
+    assert (off_corridor((1000.0, 300.0), [0, 0], [2000, 0]) - 44.0).abs() < 0.000_001
+    let m = recorded_map()?
+    let (builder, list, survey) = (Builder.new(), List.new(), Survey.new())
+    let (tunnels, nearest) = (0u64, std.f64.MAX)
+    for (seed, square) in BORED {
+        builder.build(m, seed, square, mut list)
+        let rules = Rules.of(m, seed).get()?
+        survey.start(square)
+        for road in list.roads {
+            if road.bored == 0 { continue }
+            let links: Vec<([i64; 2], [i64; 2])> = Vec.new()
+            let places: Vec<([i64; 2], i64)> = Vec.new()
+            let round = Rect.spanning(road.ends[0], road.ends[1], 4)
+            for z in round.low[1]..=round.high[1] {
+                for x in round.low[0]..=round.high[0] {
+                    let from: [i64; 2] = [x, z]
+                    let own = survey.links(rules, from)
+                    for i in 0..PARTNERS.len {
+                        let to = beside(from, PARTNERS[i])
+                        if own >> i.to_u16() & 1 == 0 || !is_lower(from, to) || [from, to] == road.ends { continue }
+                        links.push((survey.spot(rules, from), survey.spot(rules, to)))
+                    }
+                    if !Rect.spanning(road.ends[0], road.ends[1], 2).holds(from) { continue }
+                    let place = survey.place(rules, from)
+                    if place.kind is .None { continue }
+                    places.push((place.at, std.num.min(rules.places.level_radius(place.kind) + 128, MARGIN)))
+                }
+            }
+            for bore in road.bores[..road.bored] {
+                tunnels += 1
+                let last: Option<(f64, f64)> = .None
+                let long: f64 = 0.0
+                let t = bore[0]
+                while t <= bore[1] {
+                    let at = road.point(t)
+                    t += 512
+                    let x = (square[0] * SQUARE).to_f64() + at[0].to_f64() / Q.to_f64()
+                    let z = (square[1] * SQUARE).to_f64() + at[1].to_f64() / Q.to_f64()
+                    if last is .Some((u, v)) { long += std.f64.hypot(x - u, z - v) }
+                    last = .Some((x, z))
+                    for (a, b) in links { nearest = std.f64.min(nearest, off_corridor((x, z), a, b)) }
+                    for (spot, reserve) in places {
+                        let off = std.f64.hypot(x - spot[0].to_f64(), z - spot[1].to_f64())
+                        assert off >= reserve.to_f64() + 30.0
+                    }
+                }
+                assert long >= 35.9
+            }
+        }
+    }
+    // Some link lies near enough for the rule to have had a say.
+    assert tunnels >= 4 && nearest >= 158.0 && nearest < 300.0
+}

@@ -10,7 +10,7 @@ Run them from your own checkout; mise brings the pinned Blood with it.
 | Command | Does |
 |---|---|
 | `mise run blood:check` | checks the types and the capabilities of every package |
-| `mise run blood:test [target]` | runs the tests, unoptimised; `core.world.codec` runs that module's and those that reach it |
+| `mise run blood:test [target]` | runs the tests, unoptimised; `core.world.codec` runs that module's and those that reach it, and `--tag slow --release` the counts of some minutes that are left out otherwise |
 | `mise run blood:build [entry]` | builds the programs in release and prints where they are |
 | `mise run blood:oracle <piece> <chunks> <target>` | the Rust records many chunks, and the target's tests are held to them, in release |
 | `mise run blood:bench <piece>` | times a piece against the Rust, in turns |
