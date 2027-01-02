@@ -1,5 +1,6 @@
 #include "terrain.h"
 
+#include "capture.h"
 #include "crack_pattern.h"
 
 #include <inttypes.h>
@@ -1252,6 +1253,14 @@ static sg_pipeline make_pipeline(LightCheckShading check, TerrainPipeline pipeli
         return (sg_pipeline){};
     }
     *discards = shader_discards(source);
+    static const char *const captured[] = {
+        [PIPELINE_PLAIN] = "terrain_plain",
+        [PIPELINE_CRACKED] = "terrain_cracked",
+        [PIPELINE_LADDERS] = "terrain_ladders",
+        [PIPELINE_TRIM] = "terrain_trim",
+        [PIPELINE_CRACKED_TRIM] = "terrain_cracked_trim",
+    };
+    capture_program(captured[pipeline], vertex_source, source);
     sg_shader_desc description = {
         .vertex_func.source = vertex_source,
         .fragment_func.source = source,
@@ -1624,6 +1633,7 @@ static bool make_crack_faces(TerrainRenderer *renderer)
         .data = { .ptr = texels, .size = CRACK_PATTERN_BYTES },
         .label = "terrain crack faces",
     });
+    capture_crack_faces(texels, CRACK_TEXELS, CRACK_LAYERS);
     free(texels);
     renderer->crack_faces_view = sg_make_view(&(sg_view_desc){ .texture.image = renderer->crack_faces });
     renderer->crack_sampler = sg_make_sampler(&(sg_sampler_desc){
@@ -1778,6 +1788,7 @@ bool terrain_upload(TerrainRenderer *renderer, MorkCore *core)
     if (!terrain_cull_take(&renderer->cull, &terrain)) {
         return false;
     }
+    capture_terrain(&terrain);
     uint32_t count = terrain.dirty_count;
     if (count > 0) {
         memcpy(renderer->changed, terrain.dirty, (size_t)count * sizeof *renderer->changed);
@@ -1885,6 +1896,7 @@ TerrainCracked terrain_draw(const TerrainRenderer *renderer, const Camera *camer
         .eye_offset = { camera->eye.offset[0], camera->eye.offset[1], camera->eye.offset[2] },
     };
     camera_view_projection(camera, aspect, placement.view_proj);
+    capture_draw(renderer, camera, aspect, &placement, sizeof placement, sky, seen, beamed);
     /* The trim first: a slate or a board covers the block it hangs on, whose face behind it a beam's
        walk would else light for nothing. Of the trim and of the blocks, the chunks with cracks first:
        a cracked wall is mostly near, and hides what lies behind it before that is shaded. The ladders
