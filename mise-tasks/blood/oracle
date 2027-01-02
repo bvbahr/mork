@@ -15,8 +15,8 @@ exec {turn}>"$MORK_ORACLE/turn"
 flock -w 3600 "$turn"
 : >"$held"
 rust cargo run --quiet --release -p mork-core --example "oracle_$piece" -- write "$MORK_ORACLE/$piece.chunks" "$chunks"
-# A kept verdict would be one on an earlier recording.
-BLOOD_NO_VERDICT_CACHE=1 nice -n 19 blood test "$target" "${@:4}" --release --skip-tag slow
+# A kept verdict would be one on an earlier recording. Thousands take longer than Blood lets a test.
+BLOOD_TEST_TIMEOUT_MS=${BLOOD_TEST_TIMEOUT_MS:-600000} BLOOD_NO_VERDICT_CACHE=1 nice -n 19 blood test "$target" "${@:4}" --release --skip-tag slow
 # The tests pass as well where none of them reads the recording.
 if [ "$(<"$held")" != "$piece $chunks" ]; then
     echo "blood:oracle: nothing in $target was held to the $chunks chunks of $piece; a test does it by core.recorded.hold_to" >&2
