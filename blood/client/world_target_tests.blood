@@ -1,0 +1,15 @@
+namespace client.world_target
+
+test "the world stands in the middle of the window, as large as it fits, with its shape kept" {
+    assert placed(1280, 720, 1280, 720) == Place { x: 0, y: 0, width: 1280, height: 720 }
+    assert placed(1280, 720, 2560, 1440) == Place { x: 0, y: 0, width: 2560, height: 1440 }
+    // A taller window has bars over and under it, a wider one beside it.
+    assert placed(1280, 720, 1280, 1024) == Place { x: 0, y: 152, width: 1280, height: 720 }
+    assert placed(1280, 720, 3440, 1440) == Place { x: 440, y: 0, width: 2560, height: 1440 }
+    assert placed(1280, 720, 640, 480) == Place { x: 0, y: 60, width: 640, height: 360 }
+}
+
+test "a window of no size shows nothing, and breaks nothing" {
+    let place = placed(1280, 720, 0, 0)
+    assert place.width == 0 && place.height == 0
+}

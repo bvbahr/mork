@@ -1,0 +1,87 @@
+/// A camera that flies where the keys and the mouse say, and a window to fly in over a capture's first frame.
+namespace client.flying
+
+/// What the player's content says in today's client (content/local/client.ts), until content is read here.
+priv const FULL_TURN_COUNTS: f32 = 3600.0
+priv const MOST_PITCH_TURNS: f32 = 0.24
+priv const METRES_A_SECOND: f32 = 12.0
+priv const HURRIED: f32 = 5.0
+
+priv const TURN: f32 = 2.0 * std.f32.PI
+/// A frame longer than this, as while the window is dragged, moves the camera no farther than one this long.
+priv const LONGEST_STEP: f32 = 0.1
+
+pub struct Flyer {
+    pub eye: client.camera.Position,
+    /// As `client.camera.facing` takes them.
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+/// Where `camera` is, looking the way it does.
+pub fn Flyer.at(camera: client.camera.Camera) -> Flyer {
+    let f = camera.forward
+    Flyer { eye: camera.eye, yaw: std.f32.atan2(f[0], f[2]), pitch: std.f32.asin(f[1].clamp(-1.0, 1.0)) }
+}
+
+/// 1 while the key `more` is held, -1 while `less` is, and 0 for both or neither.
+priv fn pressed(input: client.input.Input, more: u64, less: u64) -> f32 {
+    let held: f32 = if input.holds(more) { 1.0 } else { 0.0 }
+    if input.holds(less) { held - 1.0 } else { held }
+}
+
+/// Turns as the mouse went and moves as the keys are held, for `seconds`. Forward and sideways are level, whichever way
+/// the camera looks, as up and down have keys of their own.
+pub fn Flyer.step(mut f: Flyer, input: client.input.Input, seconds: f32) {
+    // +x lies to the left of who looks along +z, so a turn to the right is a smaller yaw.
+    f.yaw = (f.yaw - input.turned[0] / FULL_TURN_COUNTS * TURN) % TURN
+    let most = MOST_PITCH_TURNS * TURN
+    f.pitch = (f.pitch - input.turned[1] / FULL_TURN_COUNTS * TURN).clamp(-most, most)
+    let ahead = pressed(input, client.sdl.KEY_W, client.sdl.KEY_S)
+    let right = pressed(input, client.sdl.KEY_D, client.sdl.KEY_A)
+    let up = pressed(input, client.sdl.KEY_SPACE, client.sdl.KEY_LEFT_CONTROL)
+    let length = std.f32.sqrt(ahead * ahead + right * right + up * up)
+    if length == 0.0 { return }
+    let speed = METRES_A_SECOND * if input.holds(client.sdl.KEY_LEFT_SHIFT) { HURRIED } else { 1.0 }
+    let way = speed * std.num.min(seconds, LONGEST_STEP) / length
+    let (x, z) = (std.f32.sin(f.yaw), std.f32.cos(f.yaw))
+    f.eye = f.eye.moved([(ahead * x - right * z) * way, up * way, (ahead * z + right * x) * way])
+}
+
+/// Flies over the first frame of the capture in `folder` until the window is closed.
+pub fn run(folder: str) needs { client.sdl.Sdl, client.gl.Calls, std.sys.Fs, std.sys.Stdio }
+    fails { core.content.Refused }
+{
+    let window = client.window.Window.open(c"mork", 1280, 720)?
+    defer window.close()
+    let gl = window.gl
+    let capture = client.capture.Capture.open(folder, "")?
+    let programs = client.replay.programs_of(capture)?
+    let scene = client.replay.Scene.new(gl, capture, programs)?
+    capture.advance()?
+    scene.cull.take(capture.pages)?
+    scene.drawing.upload_pages(gl, capture.pages)
+    scene.drawing.upload_lights(gl, capture.lights, capture.lights_changed)
+    let _ = window.pace(1)
+    let input = client.input.Input.new()
+    let camera = capture.camera
+    let flyer = Flyer.at(camera)
+    let before = std.perf.now_ns()
+    while !input.closing {
+        input.take_all(window)
+        window.measure()
+        let now = std.perf.now_ns()
+        flyer.step(input, (now - before).to_f32() / 1.0e9)
+        before = now
+        camera.eye = flyer.eye
+        camera.forward = client.camera.facing(flyer.yaw, flyer.pitch)
+        capture.look.seen_from(camera, scene.target.aspect())
+        window.clear(capture.setup.letterbox)
+        scene.cull.list(camera, scene.target.aspect())
+        scene.drawing.upload_runs(gl, scene.cull)
+        scene.target.begin(gl, capture.sky)
+        scene.drawing.draw(gl, scene.cull, capture.look)
+        scene.target.show(window)
+        window.swap()?
+    }
+}

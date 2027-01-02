@@ -1,0 +1,210 @@
+/// Draws the ground: keeps the pages on the GPU as the core changes them, and draws the runs the cull lists, each list by
+/// a program of its own. A frame goes `upload_pages`, `upload_lights`, `upload_runs`, then `draw` into a picture that
+/// is bound.
+namespace client.terrain
+
+/// The words of one carried light's grid of brightness, as the shaders read it: a light lies at the slot times this.
+pub const LIGHT_WORDS: u64 = 4347
+/// The words of a chunk's grid of cracks.
+pub const CRACK_GRID_WORDS: u64 = 256
+/// The pictures of cracks, each a square this many texels wide.
+pub const CRACK_SIDE: i32 = 64
+pub const CRACK_LAYERS: i32 = 192
+
+/// The order the lists are drawn in.
+priv const DRAW_ORDER: [List; 5] = [.CrackedTrim, .Trim, .Cracked, .Plain, .Ladders]
+
+/// The storage bindings the shaders name.
+priv const QUADS_AT: u32 = 0
+priv const HEADERS_AT: u32 = 1
+priv const RUNS_AT: u32 = 2
+priv const LIGHTS_AT: u32 = 3
+priv const BEAMS_AT: u32 = 4
+priv const CRACKS_AT: u32 = 5
+
+/// A program and where it has its uniforms.
+@derive(Copy)
+priv struct Shader { program: u32, uniforms: Uniforms }
+
+/// Pages that changed and lie side by side.
+@derive(Copy, Eq, Show)
+pub struct Stretch { pub first: u64, pub pages: u64 }
+
+pub struct Drawing {
+    /// By `List.index`, as are the runs.
+    priv shaders: [Shader; 5],
+    priv quads: client.staged.Staged,
+    priv headers: client.staged.Staged,
+    priv runs: [client.staged.Staged; 5],
+    priv lights: client.staged.Staged,
+    /// Stands at the binding of the beams' boxes, which GL wants something at. No beam is listed, so none is read.
+    priv beams: client.staged.Staged,
+    priv crack_grids: client.staged.Staged,
+    priv crack_faces: u32,
+    priv crack_sampler: u32,
+    /// The pages that changed, in order, and the stretches they make.
+    priv changed: Vec<u32>,
+    priv stretches: Vec<Stretch>,
+}
+
+/// Room on the GPU for `pages` pages. `programs` go by `List.index`, `crack_grids` holds the grids of `CRACK_GRIDS`
+/// chunks, and `crack_faces` the pictures of cracks as RGBA.
+pub fn Drawing.new(
+    gl: client.gl.Gl,
+    pages: u64,
+    programs: [client.program.Sources],
+    crack_grids: [u32],
+    crack_faces: [u8],
+) -> Drawing
+    needs { client.gl.Calls }
+    fails { core.content.Refused }
+    requires crack_grids.len == CRACK_GRIDS * CRACK_GRID_WORDS
+{
+    let runs_bytes = pages * PAGE_RUNS * 4
+    let drawing = Drawing {
+        shaders: [
+            shader(gl, "plain ground", programs[List.Plain.index()])?,
+            shader(gl, "cracked ground", programs[List.Cracked.index()])?,
+            shader(gl, "ladders", programs[List.Ladders.index()])?,
+            shader(gl, "trim", programs[List.Trim.index()])?,
+            shader(gl, "cracked trim", programs[List.CrackedTrim.index()])?,
+        ],
+        quads: client.staged.Staged.new(gl, pages * PAGE_WORDS * 4),
+        headers: client.staged.Staged.new(gl, pages * std.mem.size_of<PageHeader>()),
+        runs: [
+            client.staged.Staged.new(gl, runs_bytes),
+            client.staged.Staged.new(gl, runs_bytes),
+            client.staged.Staged.new(gl, runs_bytes),
+            client.staged.Staged.new(gl, runs_bytes),
+            client.staged.Staged.new(gl, runs_bytes),
+        ],
+        lights: client.staged.Staged.new(gl, LIGHTS * LIGHT_WORDS * 4),
+        beams: client.staged.Staged.new(gl, 16),
+        crack_grids: client.staged.Staged.new(gl, CRACK_GRIDS * CRACK_GRID_WORDS * 4),
+        crack_faces: gl.gen_texture(),
+        crack_sampler: client.world_target.smooth_sampler(gl),
+        changed: Vec.with_capacity(pages),
+        stretches: Vec.with_capacity(pages),
+    }
+    drawing.crack_grids.write_words(gl, 0, crack_grids)
+    drawing.crack_grids.copy_over(gl, 0, drawing.crack_grids.bytes)
+    gl.bind_texture(client.gl.TEXTURE_2D_ARRAY, drawing.crack_faces)
+    gl.tex_storage_3d(client.gl.TEXTURE_2D_ARRAY, client.gl.RGBA8, CRACK_SIDE, CRACK_SIDE, CRACK_LAYERS)
+    gl.tex_parameter(client.gl.TEXTURE_2D_ARRAY, client.gl.TEXTURE_MAX_LEVEL, 0)
+    gl.tex_image_3d(client.gl.TEXTURE_2D_ARRAY, CRACK_SIDE, CRACK_SIDE, CRACK_LAYERS, crack_faces)
+    let error = gl.get_error()
+    if error != 0 { core.content.refuse("the GPU refused the ground's buffers for $pages pages: GL error $error")? }
+    drawing
+}
+
+priv fn shader(gl: client.gl.Gl, name: str, sources: client.program.Sources) -> Shader
+    needs { client.gl.Calls }
+    fails { core.content.Refused }
+{
+    let program = client.program.build(gl, name, sources)?
+    gl.use_program(program)
+    gl.uniform_1i(gl.uniform_location(program, c"crack_faces"), 0)
+    Shader { program, uniforms: Uniforms.of(gl, program) }
+}
+
+/// Puts the pages of `changed`, each there once and in any order, in `ordered` by number, and in `stretches` what they
+/// make.
+pub fn find_stretches(changed: [u32], mut ordered: Vec<u32>, mut stretches: Vec<Stretch>) {
+    ordered.clear()
+    for page in changed { ordered.push(page) }
+    std.slice.sort_u32(mut ordered)
+    stretches.clear()
+    for page in ordered {
+        let last = stretches.len()
+        if last > 0 && stretches[last - 1].first + stretches[last - 1].pages == page.to_u64() {
+            stretches[last - 1].pages += 1
+        } else {
+            stretches.push(.{ first: page.to_u64(), pages: 1 })
+        }
+    }
+}
+
+/// Takes the pages that changed.
+pub fn Drawing.upload_pages(mut d: Drawing, gl: client.gl.Gl, pages: Pages) needs { client.gl.Calls } {
+    if pages.changed.is_empty() { return }
+    let quad_bytes = PAGE_WORDS * 4
+    let header_bytes = std.mem.size_of<PageHeader>()
+    find_stretches(pages.changed, mut d.changed, mut d.stretches)
+    d.quads.begin()
+    d.headers.begin()
+    for stretch in d.stretches {
+        let end = stretch.first + stretch.pages
+        d.quads.write_words(
+            gl, stretch.first * quad_bytes, pages.quads.view_of()[stretch.first * PAGE_WORDS..end * PAGE_WORDS],
+        )
+        d.headers.write_headers(gl, stretch.first * header_bytes, pages.headers.view_of()[stretch.first..end])
+    }
+    for stretch in d.stretches {
+        d.quads.copy_over(gl, stretch.first * quad_bytes, stretch.pages * quad_bytes)
+        d.headers.copy_over(gl, stretch.first * header_bytes, stretch.pages * header_bytes)
+    }
+}
+
+/// Takes the carried lights' grids, of which the slots whose bit in `changed` is set did. `grids` holds all of them.
+pub fn Drawing.upload_lights(mut d: Drawing, gl: client.gl.Gl, grids: [u32], changed: u32)
+    needs { client.gl.Calls }
+    requires grids.len == LIGHTS * LIGHT_WORDS
+{
+    if changed == 0 { return }
+    let bytes = LIGHT_WORDS * 4
+    d.lights.begin()
+    for slot in 0..LIGHTS {
+        if changed >> slot.to_u32() & 1 != 0 {
+            d.lights.write_words(gl, slot * bytes, grids[slot * LIGHT_WORDS..(slot + 1) * LIGHT_WORDS])
+        }
+    }
+    for slot in 0..LIGHTS {
+        if changed >> slot.to_u32() & 1 != 0 { d.lights.copy_over(gl, slot * bytes, bytes) }
+    }
+}
+
+/// Takes the runs `cull` last listed.
+pub fn Drawing.upload_runs(mut d: Drawing, gl: client.gl.Gl, cull: Cull) needs { client.gl.Calls } {
+    for list in LISTS {
+        let runs = cull.listed(list)
+        if runs.is_empty() { continue }
+        let at = list.index()
+        d.runs[at].begin()
+        d.runs[at].write_words(gl, 0, runs)
+        d.runs[at].copy_over(gl, 0, runs.len * 4)
+    }
+}
+
+/// Draws the runs of `cull` last uploaded into the picture bound.
+pub fn Drawing.draw(d: Drawing, gl: client.gl.Gl, cull: Cull, look: Look) needs { client.gl.Calls } {
+    gl.enable(client.gl.DEPTH_TEST)
+    gl.depth_func(client.gl.LESS)
+    gl.enable(client.gl.CULL_FACE)
+    gl.cull_face(client.gl.BACK)
+    gl.front_face(client.gl.CCW)
+    gl.disable(client.gl.BLEND)
+    gl.active_texture(client.gl.TEXTURE0)
+    for list in DRAW_ORDER {
+        let runs = cull.listed(list).len
+        if runs == 0 { continue }
+        let shader = d.shaders[list.index()]
+        gl.use_program(shader.program)
+        d.quads.bind(gl, QUADS_AT)
+        d.headers.bind(gl, HEADERS_AT)
+        d.runs[list.index()].bind(gl, RUNS_AT)
+        d.lights.bind(gl, LIGHTS_AT)
+        d.beams.bind(gl, BEAMS_AT)
+        // The programs that can show a crack, among them the ladders'.
+        if list is .Cracked | .CrackedTrim | .Ladders {
+            d.crack_grids.bind(gl, CRACKS_AT)
+            gl.bind_texture(client.gl.TEXTURE_2D_ARRAY, d.crack_faces)
+            gl.bind_sampler(0, d.crack_sampler)
+        }
+        shader.uniforms.set(gl, look)
+        // A quad of trim is a triangle; the rest are strips of two.
+        match list {
+            .Trim | .CrackedTrim => gl.draw_arrays_instanced(client.gl.TRIANGLES, 3, runs * RUN_QUADS),
+            .Plain | .Cracked | .Ladders => gl.draw_arrays_instanced(client.gl.TRIANGLE_STRIP, 4, runs * RUN_QUADS),
+        }
+    }
+}

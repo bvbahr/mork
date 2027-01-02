@@ -1,0 +1,51 @@
+namespace client.input
+
+priv fn event(kind: u32, first: u32) -> client.sdl.Event {
+    let event = client.sdl.Event.empty()
+    event.kind = kind
+    event.first = first
+    event
+}
+
+priv fn moved(right: f32, down: f32) -> client.sdl.Event {
+    let event = event(client.sdl.EVENT_MOUSE_MOTION, 0)
+    event.fourth = std.f32.to_bits(right)
+    event.fifth = std.f32.to_bits(down)
+    event
+}
+
+test "a key is held from its press to its release" {
+    let input = Input.new()
+    let w = client.sdl.KEY_W.to_u32()
+    input.take(event(client.sdl.EVENT_KEY_DOWN, w))
+    assert input.holds(client.sdl.KEY_W) && !input.holds(client.sdl.KEY_S)
+    input.take(event(client.sdl.EVENT_KEY_UP, w))
+    assert !input.holds(client.sdl.KEY_W)
+    // A key SDL has no number for is none of ours.
+    input.take(event(client.sdl.EVENT_KEY_DOWN, 5000))
+}
+
+test "the mouse turns the view only while it holds the pointer, and its ways in a frame add up" {
+    let input = Input.new()
+    input.take(moved(5.0, 5.0))
+    assert input.turned == [0.0f32, 0.0]
+    input.take(event(client.sdl.EVENT_MOUSE_BUTTON_DOWN, 0))
+    input.take(moved(3.0, -1.0))
+    input.take(moved(2.0, 0.5))
+    assert input.turned == [5.0f32, -0.5]
+    input.take(event(client.sdl.EVENT_KEY_DOWN, client.sdl.KEY_ESCAPE.to_u32()))
+    input.take(moved(3.0, 3.0))
+    assert !input.pointer_held && input.turned == [5.0f32, -0.5]
+    input.begin()
+    assert input.turned == [0.0f32, 0.0]
+}
+
+test "a window that loses the keyboard holds no key and no pointer" {
+    let input = Input.new()
+    input.take(event(client.sdl.EVENT_KEY_DOWN, client.sdl.KEY_W.to_u32()))
+    input.take(event(client.sdl.EVENT_MOUSE_BUTTON_DOWN, 0))
+    input.take(event(client.sdl.EVENT_FOCUS_LOST, 0))
+    assert !input.holds(client.sdl.KEY_W) && !input.pointer_held
+}
+
+test "the lengths written out are SDL's" { assert std.mem.size_of<[bool; 512]>() == client.sdl.KEYS }

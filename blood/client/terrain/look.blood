@@ -1,0 +1,138 @@
+/// What the terrain's shaders are told beside the pages: from where the world is seen, in what light, and in which
+/// colours. Each field is the shaders' uniform of the same name, in vectors of four as GL takes them.
+namespace client.terrain
+
+/// The lights carried about that the shaders have room for, and so the vectors of each of their arrays. An array's
+/// length is written out in Blood: `124` stands for four times this.
+pub const LIGHTS: u64 = 31
+/// The kinds of block and of trim the shaders have colours for; `256` stands for four times this.
+pub const KINDS: u64 = 64
+
+pub struct Look {
+    pub view_proj: [f32; 16],
+    /// What is drawn is placed from the eye: first by whole chunks, then by metres within the eye's own.
+    pub eye_chunk: [i32; 4],
+    pub eye_offset: [f32; 4],
+
+    pub fog: [f32; 4],
+    pub curve: [f32; 4],
+    pub faces: [f32; 8],
+    pub sky: [f32; 4],
+    pub sky_light: [f32; 4],
+
+    /// The eye within its chunk, in voxels. A light's `carried_at` is its grid's lowest corner in voxels from the eye's
+    /// chunk, and the grid's slot.
+    pub carried_eye: [f32; 4],
+    pub carried_count: [i32; 4],
+    pub carried_at: [i32; 124],
+    pub carried_colour: [f32; 124],
+    pub carried_reach: [f32; 124],
+
+    pub beam_count: [i32; 4],
+    pub beam_eye: [f32; 124],
+    pub beam_look: [f32; 124],
+    pub beam_frame: [i32; 124],
+    pub beam_origin: [i32; 124],
+    pub beam_colour: [f32; 124],
+
+    pub crack_colour: [f32; 4],
+    pub crack_stages: [f32; 12],
+    pub colours: [f32; 256],
+    pub dirts: [f32; 256],
+    pub trim_colours: [f32; 256],
+}
+
+/// All of it dark, at the origin, with no light carried.
+pub fn Look.new() -> Look {
+    Look {
+        view_proj: [0.0; 16], eye_chunk: [0; 4], eye_offset: [0.0; 4],
+        fog: [0.0; 4], curve: [0.0; 4], faces: [0.0; 8], sky: [0.0; 4], sky_light: [0.0; 4],
+        carried_eye: [0.0; 4], carried_count: [0; 4], carried_at: [0; 124], carried_colour: [0.0; 124],
+        carried_reach: [0.0; 124],
+        beam_count: [0; 4], beam_eye: [0.0; 124], beam_look: [0.0; 124], beam_frame: [0; 124], beam_origin: [0; 124],
+        beam_colour: [0.0; 124],
+        crack_colour: [0.0; 4], crack_stages: [0.0; 12], colours: [0.0; 256], dirts: [0.0; 256],
+        trim_colours: [0.0; 256],
+    }
+}
+
+/// Sees it all from `camera`, in a picture `aspect` times as wide as it is tall. The lights carried stay where they are
+/// in the world.
+pub fn Look.seen_from(mut l: Look, camera: client.camera.Camera, aspect: f32) {
+    let voxels = core.world.coords.EDGE.to_i32()
+    let chunk = [camera.eye.chunk.x, camera.eye.chunk.y, camera.eye.chunk.z]
+    for axis in 0u64..3 {
+        for light in 0..LIGHTS { l.carried_at[light * 4 + axis] += (l.eye_chunk[axis] - chunk[axis]) * voxels }
+        l.eye_chunk[axis] = chunk[axis]
+        l.eye_offset[axis] = camera.eye.offset[axis]
+        l.carried_eye[axis] = camera.eye.offset[axis] / core.world.coords.VOXEL_METRES
+    }
+    l.view_proj = camera.view_projection(aspect)
+}
+
+/// Where a program has each of them, -1 for one it doesn't use.
+@derive(Copy)
+pub struct Uniforms {
+    view_proj: i32, eye_chunk: i32, eye_offset: i32,
+    fog: i32, curve: i32, faces: i32, sky: i32, sky_light: i32,
+    carried_eye: i32, carried_count: i32, carried_at: i32, carried_colour: i32, carried_reach: i32,
+    beam_count: i32, beam_eye: i32, beam_look: i32, beam_frame: i32, beam_origin: i32, beam_colour: i32,
+    crack_colour: i32, crack_stages: i32, colours: i32, dirts: i32, trim_colours: i32,
+}
+
+pub fn Uniforms.of(gl: client.gl.Gl, program: u32) -> Uniforms needs { client.gl.Calls } {
+    Uniforms {
+        view_proj: gl.uniform_location(program, c"view_proj"),
+        eye_chunk: gl.uniform_location(program, c"eye_chunk"),
+        eye_offset: gl.uniform_location(program, c"eye_offset"),
+        fog: gl.uniform_location(program, c"fog"),
+        curve: gl.uniform_location(program, c"curve"),
+        faces: gl.uniform_location(program, c"faces"),
+        sky: gl.uniform_location(program, c"sky"),
+        sky_light: gl.uniform_location(program, c"sky_light"),
+        carried_eye: gl.uniform_location(program, c"carried_eye"),
+        carried_count: gl.uniform_location(program, c"carried_count"),
+        carried_at: gl.uniform_location(program, c"carried_at"),
+        carried_colour: gl.uniform_location(program, c"carried_colour"),
+        carried_reach: gl.uniform_location(program, c"carried_reach"),
+        beam_count: gl.uniform_location(program, c"beam_count"),
+        beam_eye: gl.uniform_location(program, c"beam_eye"),
+        beam_look: gl.uniform_location(program, c"beam_look"),
+        beam_frame: gl.uniform_location(program, c"beam_frame"),
+        beam_origin: gl.uniform_location(program, c"beam_origin"),
+        beam_colour: gl.uniform_location(program, c"beam_colour"),
+        crack_colour: gl.uniform_location(program, c"crack_colour"),
+        crack_stages: gl.uniform_location(program, c"crack_stages"),
+        colours: gl.uniform_location(program, c"colours"),
+        dirts: gl.uniform_location(program, c"dirts"),
+        trim_colours: gl.uniform_location(program, c"trim_colours"),
+    }
+}
+
+/// Tells the program in use how things look.
+pub fn Uniforms.set(at: Uniforms, gl: client.gl.Gl, look: Look) needs { client.gl.Calls } {
+    gl.uniform_matrix(at.view_proj, look.view_proj)
+    gl.uniform_4iv(at.eye_chunk, look.eye_chunk)
+    gl.uniform_4fv(at.eye_offset, look.eye_offset)
+    gl.uniform_4fv(at.fog, look.fog)
+    gl.uniform_4fv(at.curve, look.curve)
+    gl.uniform_4fv(at.faces, look.faces)
+    gl.uniform_4fv(at.sky, look.sky)
+    gl.uniform_4fv(at.sky_light, look.sky_light)
+    gl.uniform_4fv(at.carried_eye, look.carried_eye)
+    gl.uniform_4iv(at.carried_count, look.carried_count)
+    gl.uniform_4iv(at.carried_at, look.carried_at)
+    gl.uniform_4fv(at.carried_colour, look.carried_colour)
+    gl.uniform_4fv(at.carried_reach, look.carried_reach)
+    gl.uniform_4iv(at.beam_count, look.beam_count)
+    gl.uniform_4fv(at.beam_eye, look.beam_eye)
+    gl.uniform_4fv(at.beam_look, look.beam_look)
+    gl.uniform_4iv(at.beam_frame, look.beam_frame)
+    gl.uniform_4iv(at.beam_origin, look.beam_origin)
+    gl.uniform_4fv(at.beam_colour, look.beam_colour)
+    gl.uniform_4fv(at.crack_colour, look.crack_colour)
+    gl.uniform_4fv(at.crack_stages, look.crack_stages)
+    gl.uniform_4fv(at.colours, look.colours)
+    gl.uniform_4fv(at.dirts, look.dirts)
+    gl.uniform_4fv(at.trim_colours, look.trim_colours)
+}

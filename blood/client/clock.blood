@@ -1,0 +1,17 @@
+/// The time a thread itself has had on a processor, which another program's turn doesn't add to. Blood's library reads
+/// no such clock.
+namespace client.clock
+
+/// C's `struct timespec`.
+@repr(C)
+priv struct Time { seconds: i64, nanoseconds: i64 }
+
+priv const THREAD: i32 = 3
+
+pub extern service System { fn clock_gettime(clock: i32, mut time: Time) -> i32 = "clock_gettime" }
+
+pub fn thread_ns() -> u64 needs { System } {
+    let time = Time { seconds: 0, nanoseconds: 0 }
+    assert System.clock_gettime(THREAD, mut time) == 0
+    (time.seconds * 1_000_000_000 + time.nanoseconds).to_u64()
+}

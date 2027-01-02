@@ -1,0 +1,55 @@
+namespace client.flying
+
+priv fn level() -> Flyer {
+    Flyer { eye: .{ chunk: .{ x: 0, y: 0, z: 0 }, offset: [4.0, 4.0, 4.0] }, yaw: 0.0, pitch: 0.0 }
+}
+
+priv fn holding(keys: [u64]) -> client.input.Input {
+    let input = client.input.Input.new()
+    for key in keys {
+        let event = client.sdl.Event.empty()
+        event.kind = client.sdl.EVENT_KEY_DOWN
+        event.first = key.to_u32()
+        input.take(event)
+    }
+    input
+}
+
+/// The metres from `level`'s place after a tenth of a second.
+priv fn flown(keys: [u64]) -> [f32; 3] {
+    let flyer = level()
+    flyer.step(holding(keys), 0.1)
+    [flyer.eye.offset[0] - 4.0, flyer.eye.offset[1] - 4.0, flyer.eye.offset[2] - 4.0]
+}
+
+priv fn near(a: f32, b: f32) -> bool { (a - b).abs() < 1.0e-4 }
+
+test "the keys fly ahead, aside and up, no faster aslant than straight" {
+    let step = METRES_A_SECOND * 0.1
+    let ahead = flown([client.sdl.KEY_W])
+    assert near(ahead[2], step) && near(ahead[0], 0.0)
+    // Looking along +z, the right hand points along -x.
+    assert near(flown([client.sdl.KEY_D])[0], -step)
+    assert near(flown([client.sdl.KEY_SPACE])[1], step)
+    assert flown([client.sdl.KEY_W, client.sdl.KEY_S]) == [0.0f32, 0.0, 0.0]
+    let aslant = flown([client.sdl.KEY_W, client.sdl.KEY_A])
+    assert near(aslant[0] * aslant[0] + aslant[2] * aslant[2], step * step)
+}
+
+test "the mouse turns the view its own way, and never past straight up" {
+    let flyer = level()
+    let input = client.input.Input.new()
+    // A quarter of a turn to the right, and far up.
+    input.turned = [FULL_TURN_COUNTS / 4.0, -FULL_TURN_COUNTS]
+    flyer.step(input, 0.1)
+    let forward = client.camera.facing(flyer.yaw, flyer.pitch)
+    assert forward[0] < 0.0 && near(forward[2], 0.0) && near(flyer.pitch, MOST_PITCH_TURNS * TURN)
+}
+
+test "a flyer begins looking the way its camera does" {
+    let camera = client.camera.Camera {
+        eye: level().eye, forward: client.camera.facing(2.0, -0.4), fov_y: 1.0, near: 0.1, far: 64.0,
+    }
+    let flyer = Flyer.at(camera)
+    assert near(flyer.yaw, 2.0) && near(flyer.pitch, -0.4)
+}

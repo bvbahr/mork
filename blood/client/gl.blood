@@ -1,0 +1,488 @@
+/// What the client calls of OpenGL 4.3, with GL's names and numbers. Each function is found at run time through SDL, as
+/// Windows has none but 1.1's to link with, and called straight through its address. Only this file pairs an address
+/// with what it takes, since nothing checks the two against each other.
+namespace client.gl
+
+pub const ALWAYS: u32 = 0x0207
+pub const BACK: u32 = 0x0405
+pub const BLEND: u32 = 0x0be2
+pub const CCW: u32 = 0x0901
+pub const CLAMP_TO_EDGE: i32 = 0x812f
+pub const COLOR: u32 = 0x1800
+pub const COLOR_ATTACHMENT0: u32 = 0x8ce0
+pub const COMPILE_STATUS: u32 = 0x8b81
+pub const COPY_READ_BUFFER: u32 = 0x8f36
+pub const COPY_WRITE_BUFFER: u32 = 0x8f37
+pub const CULL_FACE: u32 = 0x0b44
+pub const DEPTH: u32 = 0x1801
+pub const DEPTH_ATTACHMENT: u32 = 0x8d00
+pub const DEPTH_COMPONENT32F: u32 = 0x8cac
+pub const DEPTH_TEST: u32 = 0x0b71
+pub const DYNAMIC_COPY: u32 = 0x88ea
+pub const FRAGMENT_SHADER: u32 = 0x8b30
+pub const FRAMEBUFFER: u32 = 0x8d40
+pub const FRAMEBUFFER_COMPLETE: u32 = 0x8cd5
+pub const FRAMEBUFFER_SRGB: u32 = 0x8db9
+pub const LESS: u32 = 0x0201
+pub const LINEAR: i32 = 0x2601
+pub const LINEAR_MIPMAP_NEAREST: i32 = 0x2701
+pub const LINK_STATUS: u32 = 0x8b82
+pub const MAX_FRAGMENT_SHADER_STORAGE_BLOCKS: u32 = 0x90da
+pub const MAX_FRAGMENT_UNIFORM_COMPONENTS: u32 = 0x8b49
+pub const MAX_SHADER_STORAGE_BUFFER_BINDINGS: u32 = 0x90dd
+pub const MAX_VERTEX_SHADER_STORAGE_BLOCKS: u32 = 0x90d6
+pub const MAX_VERTEX_UNIFORM_COMPONENTS: u32 = 0x8b4a
+pub const PACK_ALIGNMENT: u32 = 0x0d05
+pub const QUERY_RESULT: u32 = 0x8866
+pub const RENDERER: u32 = 0x1f01
+pub const RGBA: u32 = 0x1908
+pub const RGBA8: u32 = 0x8058
+pub const SCISSOR_TEST: u32 = 0x0c11
+pub const SHADER_STORAGE_BUFFER: u32 = 0x90d2
+pub const STREAM_DRAW: u32 = 0x88e0
+pub const TEXTURE0: u32 = 0x84c0
+pub const TEXTURE_2D: u32 = 0x0de1
+pub const TEXTURE_2D_ARRAY: u32 = 0x8c1a
+pub const TEXTURE_MAG_FILTER: u32 = 0x2800
+pub const TEXTURE_MAX_LEVEL: u32 = 0x813d
+pub const TEXTURE_MIN_FILTER: u32 = 0x2801
+pub const TEXTURE_WRAP_S: u32 = 0x2802
+pub const TEXTURE_WRAP_T: u32 = 0x2803
+pub const TIMESTAMP: u32 = 0x8e28
+pub const TRIANGLES: u32 = 0x0004
+pub const TRIANGLE_STRIP: u32 = 0x0005
+pub const UNPACK_ALIGNMENT: u32 = 0x0cf5
+pub const UNSIGNED_BYTE: u32 = 0x1401
+pub const VENDOR: u32 = 0x1f00
+pub const VERSION: u32 = 0x1f02
+pub const VERTEX_SHADER: u32 = 0x8b31
+
+/// The functions as C has them, each called at the address given first.
+pub extern service Calls {
+    // Shapes that several functions have in common, whose arguments are GL's enums and the names it gives things.
+    @indirect fn one(at: u64, a: u32)
+    @indirect fn two(at: u64, a: u32, b: u32)
+    @indirect fn made(at: u64) -> u32
+    @indirect fn answered(at: u64, a: u32) -> u32
+    @indirect fn set(at: u64, a: u32, b: i32)
+    @indirect fn set_of(at: u64, a: u32, b: u32, c: i32)
+    @indirect fn names(at: u64, count: i32, @ptr mut names: [u32])
+
+    @indirect fn text(at: u64, name: u32) -> Option<std.ffi.CStr>
+    @indirect fn number(at: u64, name: u32, mut value: i32)
+    @indirect fn box(at: u64, x: i32, y: i32, width: i32, height: i32)
+    @indirect fn color_mask(at: u64, red: u8, green: u8, blue: u8, alpha: u8)
+    @indirect fn depth_mask(at: u64, written: u8)
+    @indirect fn clear_buffer(at: u64, buffer: u32, which: i32, @ptr value: [f32])
+
+    @indirect fn shader_source(at: u64, shader: u32, count: i32, @ptr texts: [u64], @ptr lengths: [i32])
+    @indirect fn status(at: u64, of: u32, name: u32, mut value: i32)
+    @indirect fn log(at: u64, of: u32, room: i32, mut length: i32, @ptr mut text: [u8])
+    @indirect fn uniform_location(at: u64, program: u32, name: std.ffi.CStr) -> i32
+    @indirect fn uniform_1i(at: u64, location: i32, value: i32)
+    @indirect fn uniform_4fv(at: u64, location: i32, count: i32, @ptr values: [f32])
+    @indirect fn uniform_4iv(at: u64, location: i32, count: i32, @ptr values: [i32])
+    @indirect fn uniform_matrix_4fv(at: u64, location: i32, count: i32, transposed: u8, @ptr values: [f32])
+
+    @indirect fn buffer_data(at: u64, target: u32, bytes: i64, data: Option<std.ffi.Ptr<u8>>, usage: u32)
+    @indirect fn buffer_words(at: u64, target: u32, offset: i64, bytes: i64, @ptr data: [u32])
+    @indirect fn buffer_headers(at: u64, target: u32, offset: i64, bytes: i64, @ptr data: [client.terrain.PageHeader])
+    @indirect fn copy_buffer(at: u64, from: u32, to: u32, from_offset: i64, to_offset: i64, bytes: i64)
+    @indirect fn bind_buffer_range(at: u64, target: u32, binding: u32, buffer: u32, offset: i64, bytes: i64)
+
+    @indirect fn tex_storage_2d(at: u64, target: u32, levels: i32, format: u32, width: i32, height: i32)
+    @indirect fn tex_storage_3d(at: u64, target: u32, levels: i32, format: u32, width: i32, height: i32, depth: i32)
+    @indirect fn tex_sub_image_3d(
+        at: u64, target: u32, level: i32, x: i32, y: i32, z: i32, width: i32, height: i32, depth: i32, format: u32,
+        kind: u32, @ptr texels: [u8],
+    )
+    @indirect fn framebuffer_texture(at: u64, target: u32, attachment: u32, kind: u32, texture: u32, level: i32)
+    @indirect fn read_pixels(
+        at: u64, x: i32, y: i32, width: i32, height: i32, format: u32, kind: u32, @ptr mut pixels: [u8],
+    )
+
+    @indirect fn draw_arrays(at: u64, mode: u32, first: i32, count: i32)
+    @indirect fn draw_arrays_instanced(at: u64, mode: u32, first: i32, count: i32, instances: i32)
+    @indirect fn query_result(at: u64, query: u32, name: u32, mut value: u64)
+}
+
+/// Where the driver has each.
+@derive(Copy)
+pub struct Gl {
+    priv active_texture: u64,
+    priv attach_shader: u64,
+    priv bind_buffer: u64,
+    priv bind_buffer_range: u64,
+    priv bind_framebuffer: u64,
+    priv bind_sampler: u64,
+    priv bind_texture: u64,
+    priv bind_vertex_array: u64,
+    priv buffer_data: u64,
+    priv buffer_sub_data: u64,
+    priv check_framebuffer_status: u64,
+    priv clear_buffer_fv: u64,
+    priv color_mask: u64,
+    priv compile_shader: u64,
+    priv copy_buffer_sub_data: u64,
+    priv create_program: u64,
+    priv create_shader: u64,
+    priv cull_face: u64,
+    priv delete_shader: u64,
+    priv depth_func: u64,
+    priv depth_mask: u64,
+    priv disable: u64,
+    priv draw_arrays: u64,
+    priv draw_arrays_instanced: u64,
+    priv enable: u64,
+    priv framebuffer_texture_2d: u64,
+    priv front_face: u64,
+    priv gen_buffers: u64,
+    priv gen_framebuffers: u64,
+    priv gen_queries: u64,
+    priv gen_samplers: u64,
+    priv gen_textures: u64,
+    priv gen_vertex_arrays: u64,
+    priv get_error: u64,
+    priv get_integer: u64,
+    priv get_program_info_log: u64,
+    priv get_program_iv: u64,
+    priv get_query_object_ui64v: u64,
+    priv get_shader_info_log: u64,
+    priv get_shader_iv: u64,
+    priv get_string: u64,
+    priv get_uniform_location: u64,
+    priv link_program: u64,
+    priv pixel_store: u64,
+    priv query_counter: u64,
+    priv read_pixels: u64,
+    priv sampler_parameter: u64,
+    priv scissor: u64,
+    priv shader_source: u64,
+    priv tex_parameter: u64,
+    priv tex_storage_2d: u64,
+    priv tex_storage_3d: u64,
+    priv tex_sub_image_3d: u64,
+    priv uniform_1i: u64,
+    priv uniform_4fv: u64,
+    priv uniform_4iv: u64,
+    priv uniform_matrix_4fv: u64,
+    priv use_program: u64,
+    priv viewport: u64,
+}
+
+/// The function `name` of the driver whose context is current, and in `missing` the first it does not give. Some
+/// drivers answer an unknown name with a small number, or -1; GLX answers any name at all, so that a version too old is
+/// told from the context's version alone.
+priv fn find(name: std.ffi.CStr, mut missing: Option<str>) -> u64 needs { client.sdl.Sdl } {
+    let at = client.sdl.Sdl.gl_function(name)
+    if at > 3 && at != std.u64.MAX { return at }
+    if missing is .None { missing = .Some((name.to_str() ?? "of no name").clone()) }
+    0
+}
+
+/// Every function, and the first the driver does not give, which must then not be called.
+pub fn Gl.load() -> (Gl, Option<str>) needs { client.sdl.Sdl } {
+    let missing: Option<str> = .None
+    let gl = Gl {
+        active_texture: find(c"glActiveTexture", mut missing),
+        attach_shader: find(c"glAttachShader", mut missing),
+        bind_buffer: find(c"glBindBuffer", mut missing),
+        bind_buffer_range: find(c"glBindBufferRange", mut missing),
+        bind_framebuffer: find(c"glBindFramebuffer", mut missing),
+        bind_sampler: find(c"glBindSampler", mut missing),
+        bind_texture: find(c"glBindTexture", mut missing),
+        bind_vertex_array: find(c"glBindVertexArray", mut missing),
+        buffer_data: find(c"glBufferData", mut missing),
+        buffer_sub_data: find(c"glBufferSubData", mut missing),
+        check_framebuffer_status: find(c"glCheckFramebufferStatus", mut missing),
+        clear_buffer_fv: find(c"glClearBufferfv", mut missing),
+        color_mask: find(c"glColorMask", mut missing),
+        compile_shader: find(c"glCompileShader", mut missing),
+        copy_buffer_sub_data: find(c"glCopyBufferSubData", mut missing),
+        create_program: find(c"glCreateProgram", mut missing),
+        create_shader: find(c"glCreateShader", mut missing),
+        cull_face: find(c"glCullFace", mut missing),
+        delete_shader: find(c"glDeleteShader", mut missing),
+        depth_func: find(c"glDepthFunc", mut missing),
+        depth_mask: find(c"glDepthMask", mut missing),
+        disable: find(c"glDisable", mut missing),
+        draw_arrays: find(c"glDrawArrays", mut missing),
+        draw_arrays_instanced: find(c"glDrawArraysInstanced", mut missing),
+        enable: find(c"glEnable", mut missing),
+        framebuffer_texture_2d: find(c"glFramebufferTexture2D", mut missing),
+        front_face: find(c"glFrontFace", mut missing),
+        gen_buffers: find(c"glGenBuffers", mut missing),
+        gen_framebuffers: find(c"glGenFramebuffers", mut missing),
+        gen_queries: find(c"glGenQueries", mut missing),
+        gen_samplers: find(c"glGenSamplers", mut missing),
+        gen_textures: find(c"glGenTextures", mut missing),
+        gen_vertex_arrays: find(c"glGenVertexArrays", mut missing),
+        get_error: find(c"glGetError", mut missing),
+        get_integer: find(c"glGetIntegerv", mut missing),
+        get_program_info_log: find(c"glGetProgramInfoLog", mut missing),
+        get_program_iv: find(c"glGetProgramiv", mut missing),
+        get_query_object_ui64v: find(c"glGetQueryObjectui64v", mut missing),
+        get_shader_info_log: find(c"glGetShaderInfoLog", mut missing),
+        get_shader_iv: find(c"glGetShaderiv", mut missing),
+        get_string: find(c"glGetString", mut missing),
+        get_uniform_location: find(c"glGetUniformLocation", mut missing),
+        link_program: find(c"glLinkProgram", mut missing),
+        pixel_store: find(c"glPixelStorei", mut missing),
+        query_counter: find(c"glQueryCounter", mut missing),
+        read_pixels: find(c"glReadPixels", mut missing),
+        sampler_parameter: find(c"glSamplerParameteri", mut missing),
+        scissor: find(c"glScissor", mut missing),
+        shader_source: find(c"glShaderSource", mut missing),
+        tex_parameter: find(c"glTexParameteri", mut missing),
+        tex_storage_2d: find(c"glTexStorage2D", mut missing),
+        tex_storage_3d: find(c"glTexStorage3D", mut missing),
+        tex_sub_image_3d: find(c"glTexSubImage3D", mut missing),
+        uniform_1i: find(c"glUniform1i", mut missing),
+        uniform_4fv: find(c"glUniform4fv", mut missing),
+        uniform_4iv: find(c"glUniform4iv", mut missing),
+        uniform_matrix_4fv: find(c"glUniformMatrix4fv", mut missing),
+        use_program: find(c"glUseProgram", mut missing),
+        viewport: find(c"glViewport", mut missing),
+    }
+    (gl, move missing)
+}
+
+pub fn Gl.active_texture(g: Gl, unit: u32) needs { Calls } { Calls.one(g.active_texture, unit) }
+
+pub fn Gl.attach_shader(g: Gl, program: u32, shader: u32) needs { Calls } { Calls.two(g.attach_shader, program, shader) }
+
+pub fn Gl.bind_buffer(g: Gl, target: u32, buffer: u32) needs { Calls } { Calls.two(g.bind_buffer, target, buffer) }
+
+pub fn Gl.bind_buffer_range(g: Gl, target: u32, binding: u32, buffer: u32, offset: u64, bytes: u64) needs { Calls } {
+    Calls.bind_buffer_range(g.bind_buffer_range, target, binding, buffer, offset.to_i64(), bytes.to_i64())
+}
+
+pub fn Gl.bind_framebuffer(g: Gl, target: u32, framebuffer: u32) needs { Calls } {
+    Calls.two(g.bind_framebuffer, target, framebuffer)
+}
+
+pub fn Gl.bind_sampler(g: Gl, unit: u32, sampler: u32) needs { Calls } { Calls.two(g.bind_sampler, unit, sampler) }
+
+pub fn Gl.bind_texture(g: Gl, target: u32, texture: u32) needs { Calls } { Calls.two(g.bind_texture, target, texture) }
+
+pub fn Gl.bind_vertex_array(g: Gl, array: u32) needs { Calls } { Calls.one(g.bind_vertex_array, array) }
+
+/// Room for `bytes`, with nothing written to it.
+pub fn Gl.buffer_room(g: Gl, target: u32, bytes: u64, usage: u32) needs { Calls } {
+    Calls.buffer_data(g.buffer_data, target, bytes.to_i64(), .None, usage)
+}
+
+pub fn Gl.buffer_words(g: Gl, target: u32, offset: u64, words: [u32]) needs { Calls } {
+    Calls.buffer_words(g.buffer_sub_data, target, offset.to_i64(), (words.len() * 4).to_i64(), words)
+}
+
+pub fn Gl.buffer_headers(g: Gl, target: u32, offset: u64, headers: [client.terrain.PageHeader]) needs { Calls } {
+    let bytes = headers.len() * std.mem.size_of<client.terrain.PageHeader>()
+    Calls.buffer_headers(g.buffer_sub_data, target, offset.to_i64(), bytes.to_i64(), headers)
+}
+
+pub fn Gl.check_framebuffer_status(g: Gl, target: u32) -> u32 needs { Calls } {
+    Calls.answered(g.check_framebuffer_status, target)
+}
+
+/// Clears colour attachment 0, or the depth, of the framebuffer bound.
+pub fn Gl.clear_color(g: Gl, color: [f32; 4]) needs { Calls } { Calls.clear_buffer(g.clear_buffer_fv, COLOR, 0, color) }
+
+pub fn Gl.clear_depth(g: Gl, depth: f32) needs { Calls } { Calls.clear_buffer(g.clear_buffer_fv, DEPTH, 0, [depth]) }
+
+pub fn Gl.color_mask(g: Gl, written: bool) needs { Calls } {
+    let all: u8 = if written { 1 } else { 0 }
+    Calls.color_mask(g.color_mask, all, all, all, all)
+}
+
+pub fn Gl.compile_shader(g: Gl, shader: u32) needs { Calls } { Calls.one(g.compile_shader, shader) }
+
+/// Copies `bytes` at `offset` of the buffer bound to `COPY_READ_BUFFER` to the same place of the one bound to
+/// `COPY_WRITE_BUFFER`.
+pub fn Gl.copy_buffer(g: Gl, offset: u64, bytes: u64) needs { Calls } {
+    let at = offset.to_i64()
+    Calls.copy_buffer(g.copy_buffer_sub_data, COPY_READ_BUFFER, COPY_WRITE_BUFFER, at, at, bytes.to_i64())
+}
+
+pub fn Gl.create_program(g: Gl) -> u32 needs { Calls } { Calls.made(g.create_program) }
+
+pub fn Gl.create_shader(g: Gl, stage: u32) -> u32 needs { Calls } { Calls.answered(g.create_shader, stage) }
+
+pub fn Gl.cull_face(g: Gl, side: u32) needs { Calls } { Calls.one(g.cull_face, side) }
+
+pub fn Gl.delete_shader(g: Gl, shader: u32) needs { Calls } { Calls.one(g.delete_shader, shader) }
+
+pub fn Gl.depth_func(g: Gl, passes: u32) needs { Calls } { Calls.one(g.depth_func, passes) }
+
+pub fn Gl.depth_mask(g: Gl, written: bool) needs { Calls } {
+    Calls.depth_mask(g.depth_mask, if written { 1 } else { 0 })
+}
+
+pub fn Gl.disable(g: Gl, what: u32) needs { Calls } { Calls.one(g.disable, what) }
+
+pub fn Gl.draw_arrays(g: Gl, mode: u32, first: i32, count: i32) needs { Calls } {
+    Calls.draw_arrays(g.draw_arrays, mode, first, count)
+}
+
+pub fn Gl.draw_arrays_instanced(g: Gl, mode: u32, count: i32, instances: u64) needs { Calls } {
+    Calls.draw_arrays_instanced(g.draw_arrays_instanced, mode, 0, count, instances.to_i32())
+}
+
+pub fn Gl.enable(g: Gl, what: u32) needs { Calls } { Calls.one(g.enable, what) }
+
+pub fn Gl.framebuffer_texture(g: Gl, attachment: u32, texture: u32) needs { Calls } {
+    Calls.framebuffer_texture(g.framebuffer_texture_2d, FRAMEBUFFER, attachment, TEXTURE_2D, texture, 0)
+}
+
+pub fn Gl.front_face(g: Gl, winding: u32) needs { Calls } { Calls.one(g.front_face, winding) }
+
+/// One new name of what `make`, one of the `gen_` functions, makes.
+priv fn one_name(make: u64) -> u32 needs { Calls } {
+    let names: [u32; 1] = [0]
+    Calls.names(make, 1, mut names)
+    names[0]
+}
+
+pub fn Gl.gen_buffer(g: Gl) -> u32 needs { Calls } { one_name(g.gen_buffers) }
+
+pub fn Gl.gen_framebuffer(g: Gl) -> u32 needs { Calls } { one_name(g.gen_framebuffers) }
+
+pub fn Gl.gen_queries(g: Gl, mut queries: [u32]) needs { Calls } {
+    Calls.names(g.gen_queries, queries.len().to_i32(), mut queries)
+}
+
+pub fn Gl.gen_sampler(g: Gl) -> u32 needs { Calls } { one_name(g.gen_samplers) }
+
+pub fn Gl.gen_texture(g: Gl) -> u32 needs { Calls } { one_name(g.gen_textures) }
+
+pub fn Gl.gen_vertex_array(g: Gl) -> u32 needs { Calls } { one_name(g.gen_vertex_arrays) }
+
+/// The first error since it was last asked, 0 for none.
+pub fn Gl.get_error(g: Gl) -> u32 needs { Calls } { Calls.made(g.get_error) }
+
+pub fn Gl.get_integer(g: Gl, name: u32) -> i32 needs { Calls } {
+    let value: i32 = 0
+    Calls.number(g.get_integer, name, mut value)
+    value
+}
+
+pub fn Gl.get_string(g: Gl, name: u32) -> str needs { Calls } {
+    match Calls.text(g.get_string, name) {
+        .Some(text) => (text.to_str() ?? "not text").clone(),
+        .None => "none",
+    }
+}
+
+/// What a log of GL's says, cut to what there is room for.
+priv fn log_of(ask: u64, of: u32) -> str needs { Calls } {
+    let text: Vec<u8> = Vec.filled(4096, 0)
+    let length: i32 = 0
+    Calls.log(ask, of, text.len().to_i32(), mut length, mut text)
+    std.text.from_utf8_lossy(text.view_of()[0..length.to_u64()])
+}
+
+pub fn Gl.program_log(g: Gl, program: u32) -> str needs { Calls } { log_of(g.get_program_info_log, program) }
+
+pub fn Gl.shader_log(g: Gl, shader: u32) -> str needs { Calls } { log_of(g.get_shader_info_log, shader) }
+
+pub fn Gl.program_linked(g: Gl, program: u32) -> bool needs { Calls } {
+    let linked: i32 = 0
+    Calls.status(g.get_program_iv, program, LINK_STATUS, mut linked)
+    linked != 0
+}
+
+pub fn Gl.shader_compiled(g: Gl, shader: u32) -> bool needs { Calls } {
+    let compiled: i32 = 0
+    Calls.status(g.get_shader_iv, shader, COMPILE_STATUS, mut compiled)
+    compiled != 0
+}
+
+/// The nanoseconds `query` was stamped with, waiting until the GPU has got there.
+pub fn Gl.query_result(g: Gl, query: u32) -> u64 needs { Calls } {
+    let nanoseconds: u64 = 0
+    Calls.query_result(g.get_query_object_ui64v, query, QUERY_RESULT, mut nanoseconds)
+    nanoseconds
+}
+
+/// -1 where `program` has no such uniform in use.
+pub fn Gl.uniform_location(g: Gl, program: u32, name: std.ffi.CStr) -> i32 needs { Calls } {
+    Calls.uniform_location(g.get_uniform_location, program, name)
+}
+
+pub fn Gl.link_program(g: Gl, program: u32) needs { Calls } { Calls.one(g.link_program, program) }
+
+pub fn Gl.pixel_store(g: Gl, name: u32, value: i32) needs { Calls } { Calls.set(g.pixel_store, name, value) }
+
+/// Has the GPU write its clock to `query` once all before it is drawn.
+pub fn Gl.stamp(g: Gl, query: u32) needs { Calls } { Calls.two(g.query_counter, query, TIMESTAMP) }
+
+/// The framebuffer bound, as RGBA, bottom row first.
+pub fn Gl.read_pixels(g: Gl, width: i32, height: i32, mut pixels: [u8])
+    needs { Calls }
+    requires pixels.len == width.to_u64() * height.to_u64() * 4
+{
+    g.pixel_store(PACK_ALIGNMENT, 1)
+    Calls.read_pixels(g.read_pixels, 0, 0, width, height, RGBA, UNSIGNED_BYTE, mut pixels)
+}
+
+pub fn Gl.sampler_parameter(g: Gl, sampler: u32, name: u32, value: i32) needs { Calls } {
+    Calls.set_of(g.sampler_parameter, sampler, name, value)
+}
+
+pub fn Gl.scissor(g: Gl, x: i32, y: i32, width: i32, height: i32) needs { Calls } {
+    Calls.box(g.scissor, x, y, width, height)
+}
+
+pub fn Gl.shader_source(g: Gl, shader: u32, source: str) needs { Calls } fails { std.Malformed } {
+    provide { std.mem.Arena } {
+        let text = std.ffi.CStr.from_str(source)?
+        Calls.shader_source(g.shader_source, shader, 1, [text.as_ptr()], [text.len().to_i32()])
+    }
+}
+
+pub fn Gl.tex_parameter(g: Gl, target: u32, name: u32, value: i32) needs { Calls } {
+    Calls.set_of(g.tex_parameter, target, name, value)
+}
+
+pub fn Gl.tex_storage_2d(g: Gl, format: u32, width: i32, height: i32) needs { Calls } {
+    Calls.tex_storage_2d(g.tex_storage_2d, TEXTURE_2D, 1, format, width, height)
+}
+
+pub fn Gl.tex_storage_3d(g: Gl, target: u32, format: u32, width: i32, height: i32, depth: i32) needs { Calls } {
+    Calls.tex_storage_3d(g.tex_storage_3d, target, 1, format, width, height, depth)
+}
+
+/// Writes every texel of the array bound, as RGBA bytes.
+pub fn Gl.tex_image_3d(g: Gl, target: u32, width: i32, height: i32, depth: i32, texels: [u8])
+    needs { Calls }
+    requires texels.len == width.to_u64() * height.to_u64() * depth.to_u64() * 4
+{
+    g.pixel_store(UNPACK_ALIGNMENT, 1)
+    Calls.tex_sub_image_3d(
+        g.tex_sub_image_3d, target, 0, 0, 0, 0, width, height, depth, RGBA, UNSIGNED_BYTE, texels,
+    )
+}
+
+pub fn Gl.uniform_1i(g: Gl, location: i32, value: i32) needs { Calls } {
+    Calls.uniform_1i(g.uniform_1i, location, value)
+}
+
+/// As many vectors of four as `values` holds. This one and the two after it pass over a uniform at -1, which the program
+/// doesn't use.
+pub fn Gl.uniform_4fv(g: Gl, location: i32, values: [f32]) needs { Calls } {
+    if location >= 0 { Calls.uniform_4fv(g.uniform_4fv, location, (values.len() / 4).to_i32(), values) }
+}
+
+pub fn Gl.uniform_4iv(g: Gl, location: i32, values: [i32]) needs { Calls } {
+    if location >= 0 { Calls.uniform_4iv(g.uniform_4iv, location, (values.len() / 4).to_i32(), values) }
+}
+
+pub fn Gl.uniform_matrix(g: Gl, location: i32, matrix: [f32; 16]) needs { Calls } {
+    if location >= 0 { Calls.uniform_matrix_4fv(g.uniform_matrix_4fv, location, 1, 0, matrix) }
+}
+
+pub fn Gl.use_program(g: Gl, program: u32) needs { Calls } { Calls.one(g.use_program, program) }
+
+pub fn Gl.viewport(g: Gl, x: i32, y: i32, width: i32, height: i32) needs { Calls } {
+    Calls.box(g.viewport, x, y, width, height)
+}

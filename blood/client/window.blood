@@ -1,0 +1,128 @@
+/// The window the game is played in, and the OpenGL it is drawn with.
+namespace client.window
+
+pub struct Window {
+    priv handle: client.sdl.WindowHandle,
+    priv context: client.sdl.ContextHandle,
+    pub gl: client.gl.Gl,
+    /// In pixels, as `measure` last found it.
+    pub width: i32,
+    pub height: i32,
+}
+
+/// Opens a window of `width` by `height` on a GL that can draw the world, or says why there is none. Prints which GL it
+/// is, for whoever reads a player's log.
+pub fn Window.open(title: std.ffi.CStr, width: i32, height: i32) -> Window
+    needs { client.sdl.Sdl, client.gl.Calls, std.sys.Stdio }
+    fails { core.content.Refused }
+{
+    if !client.sdl.Sdl.init(client.sdl.INIT_VIDEO) {
+        core.content.refuse("there is no display to open a window on: ${client.sdl.why()}")?
+    }
+    for (attribute, value) in [
+        (client.sdl.GL_RED_SIZE, 8i32),
+        (client.sdl.GL_GREEN_SIZE, 8),
+        (client.sdl.GL_BLUE_SIZE, 8),
+        // The world has a depth of its own, and the window none.
+        (client.sdl.GL_DEPTH_SIZE, 0),
+        (client.sdl.GL_CONTEXT_MAJOR_VERSION, client.gl_needs.MAJOR),
+        (client.sdl.GL_CONTEXT_MINOR_VERSION, client.gl_needs.MINOR),
+        (client.sdl.GL_CONTEXT_PROFILE_MASK, client.sdl.GL_PROFILE_CORE),
+    ] {
+        if !client.sdl.Sdl.set_gl_attribute(attribute, value) {
+            core.content.refuse("SDL takes no GL attribute $attribute of $value: ${client.sdl.why()}")?
+        }
+    }
+    let flags = client.sdl.WINDOW_OPENGL | client.sdl.WINDOW_RESIZABLE | client.sdl.WINDOW_HIGH_PIXEL_DENSITY
+    let .Some(handle) = client.sdl.Sdl.create_window(title, width, height, flags) else {
+        fail core.content.Refused { why: "no window could be opened: ${client.sdl.why()}" }
+    }
+    let .Some(context) = client.sdl.Sdl.create_context(handle) else {
+        let version = "${client.gl_needs.MAJOR}.${client.gl_needs.MINOR}"
+        fail core.content.Refused {
+            why: "the world cannot be drawn: this machine gives no OpenGL $version core context: ${client.sdl.why()}",
+        }
+    }
+    let gl = usable_gl()?
+    // Every draw makes its vertices from their number and the storage buffers, but core GL draws nothing without a
+    // vertex array bound.
+    gl.bind_vertex_array(gl.gen_vertex_array())
+    let window = Window { handle, context, gl, width: 0, height: 0 }
+    window.measure()
+    window
+}
+
+/// The GL of the current context, once it is known to draw the world.
+priv fn usable_gl() -> client.gl.Gl
+    needs { client.sdl.Sdl, client.gl.Calls, std.sys.Stdio }
+    fails { core.content.Refused }
+{
+    let (gl, missing_function) = client.gl.Gl.load()
+    // The version comes first and by itself. Asked for 4.3, SDL3 has given 1.1 without an error, where most functions
+    // aren't there to be called.
+    let version = gl.get_string(client.gl.VERSION)
+    let vendor = gl.get_string(client.gl.VENDOR)
+    std.sys.Stdio.eprintln("gpu vendor $vendor | renderer ${gl.get_string(client.gl.RENDERER)} | version $version")
+    let (major, minor) = client.gl_needs.version_in(version)
+    let offered = client.gl_needs.Offered {
+        major,
+        minor,
+        missing_function: move missing_function,
+        vertex_blocks: gl.get_integer(client.gl.MAX_VERTEX_SHADER_STORAGE_BLOCKS),
+        fragment_blocks: gl.get_integer(client.gl.MAX_FRAGMENT_SHADER_STORAGE_BLOCKS),
+        bindings: gl.get_integer(client.gl.MAX_SHADER_STORAGE_BUFFER_BINDINGS),
+        vertex_components: gl.get_integer(client.gl.MAX_VERTEX_UNIFORM_COMPONENTS),
+        fragment_components: gl.get_integer(client.gl.MAX_FRAGMENT_UNIFORM_COMPONENTS),
+    }
+    if client.gl_needs.lacking(offered) is .Some(lacking) {
+        core.content.refuse("the world cannot be drawn: this machine's OpenGL lacks $lacking")?
+    }
+    gl
+}
+
+/// Takes the window's size in pixels, which a player may have changed.
+pub fn Window.measure(mut w: Window) needs { client.sdl.Sdl } {
+    let (width, height) = (0i32, 0i32)
+    // A window that can't be measured, as while it is taken away, keeps the size it had.
+    if client.sdl.Sdl.window_pixels(w.handle, mut width, mut height) {
+        w.width = width
+        w.height = height
+    }
+}
+
+/// Has each swap wait for `refreshes` of the display, and returns how many it then does wait for: a driver's own
+/// settings may hold it to another number. None where nothing tells.
+pub fn Window.pace(w: Window, refreshes: i32) -> Option<i32> needs { client.sdl.Sdl } {
+    // Refused or not, what is then in force is what counts.
+    let _ = client.sdl.Sdl.set_swap_interval(refreshes)
+    let in_force: i32 = 0
+    if client.sdl.Sdl.swap_interval(mut in_force) { .Some(in_force) } else { .None }
+}
+
+/// Binds the window to be drawn to, and clears it. This comes ahead of a frame's uploads: the first call that touches
+/// the window may wait for the display, and would otherwise be counted as theirs.
+pub fn Window.clear(w: Window, color: [f32; 3]) needs { client.gl.Calls } {
+    w.gl.bind_framebuffer(client.gl.FRAMEBUFFER, 0)
+    w.gl.disable(client.gl.FRAMEBUFFER_SRGB)
+    w.gl.enable(client.gl.SCISSOR_TEST)
+    w.gl.viewport(0, 0, w.width, w.height)
+    w.gl.scissor(0, 0, w.width, w.height)
+    w.gl.clear_color([color[0], color[1], color[2], 1.0])
+}
+
+/// Shows what was drawn.
+pub fn Window.swap(w: Window) needs { client.sdl.Sdl } fails { core.content.Refused } {
+    if !client.sdl.Sdl.swap(w.handle) { core.content.refuse("the window shows no frame: ${client.sdl.why()}")? }
+}
+
+/// Holds the pointer in the window, hidden, so that the mouse turns the view however far it goes; or lets it go.
+/// Returns whether it is held.
+pub fn Window.hold_pointer(w: Window, held: bool) -> bool needs { client.sdl.Sdl } {
+    client.sdl.Sdl.hold_pointer(w.handle, held) && held
+}
+
+pub fn Window.close(move w: Window) needs { client.sdl.Sdl } {
+    let _ = client.sdl.Sdl.destroy_context(w.context)
+    client.sdl.Sdl.destroy_window(w.handle)
+    client.sdl.Sdl.quit()
+}

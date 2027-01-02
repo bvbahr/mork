@@ -1,0 +1,59 @@
+/// What the client's world needs of an OpenGL, apart from GL, so that the judgement is tested without one.
+namespace client.gl_needs
+
+/// The context the shaders are written for (`#version 430`).
+pub const MAJOR: i32 = 4
+pub const MINOR: i32 = 3
+/// The storage blocks a world shader reads in its vertex and in its fragment stage: GL 4.3 lets an implementation offer
+/// none in either (tools/harness/tests/checkout/uniforms.rs counts the shaders').
+pub const VERTEX_BLOCKS: i32 = 3
+pub const FRAGMENT_BLOCKS: i32 = 3
+/// One past the highest storage binding a world shader names.
+pub const BINDINGS: i32 = 6
+/// The uniform components a world shader declares outside blocks in its vertex and in its fragment stage, the most of
+/// any program's; GL 4.3 promises 1,024 of each, fewer than the fragment stages declare (the same file counts these).
+pub const VERTEX_COMPONENTS: i32 = 36
+pub const FRAGMENT_COMPONENTS: i32 = 1556
+
+/// What a context offers once it is made.
+pub struct Offered {
+    pub major: i32,
+    pub minor: i32,
+    /// The first function the client calls that the driver does not give.
+    pub missing_function: Option<str>,
+    pub vertex_blocks: i32,
+    pub fragment_blocks: i32,
+    pub bindings: i32,
+    pub vertex_components: i32,
+    pub fragment_components: i32,
+}
+
+/// The major and minor version that the text of GL's `VERSION` begins with, 0.0 where it begins with none. The text is
+/// what any GL can be asked for: the two numbers have names of their own only since 3.0.
+pub fn version_in(text: str) -> (i32, i32) {
+    let at: u64 = 0
+    let major = std.bytes.parse_u64(text, 10, mut at) catch { _ => return (0, 0) }
+    at += 1
+    if at > text.len { return (0, 0) }
+    let minor = std.bytes.parse_u64(text, 10, mut at) catch { _ => return (0, 0) }
+    (major.to_i32(), minor.to_i32())
+}
+
+/// The first thing lacking for the world to be drawn. The size of a storage buffer is not judged here: a session is
+/// planned to fit it.
+pub fn lacking(o: Offered) -> Option<str> {
+    if o.major < MAJOR || o.major == MAJOR && o.minor < MINOR {
+        return .Some("an OpenGL $MAJOR.$MINOR core context (it gives ${o.major}.${o.minor})")
+    }
+    if o.missing_function is .Some(name) { return .Some("the function $name") }
+    for (needed, offered, what) in [
+        (VERTEX_BLOCKS, o.vertex_blocks, "storage blocks in a vertex shader"),
+        (FRAGMENT_BLOCKS, o.fragment_blocks, "storage blocks in a fragment shader"),
+        (BINDINGS, o.bindings, "storage buffer bindings"),
+        (VERTEX_COMPONENTS, o.vertex_components, "uniform components in a vertex shader"),
+        (FRAGMENT_COMPONENTS, o.fragment_components, "uniform components in a fragment shader"),
+    ] {
+        if offered < needed { return .Some("$needed $what (it offers $offered)") }
+    }
+    .None
+}

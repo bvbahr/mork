@@ -1,0 +1,294 @@
+/// Draws a capture as the client would, compares every hundredth frame with the picture today's client drew of it, and
+/// prints what each frame cost. Its output is laid out as that of tools/blood/capture/replay.c, which does the same
+/// work in C and is what the times are held against.
+namespace client.replay
+
+pub struct Options {
+    /// The capture's folder, and the one the pictures go to.
+    pub capture: str,
+    pub output: str,
+    /// Waits for the display with every frame.
+    pub paced: bool,
+    /// The uniform set wrongly, the program that draws nothing, and the one that sees no carried light, none where
+    /// empty: each shows whether the comparison tells.
+    pub wrong: str,
+    pub without: str,
+    pub unlit: str,
+}
+
+/// Written before the first comparison: the same shaders get the same numbers, so no more than how two drawings round.
+pub const MOST_APART: u32 = 2
+priv const SHOT_EVERY: u32 = 100
+
+/// The names the capture gives the programs, by `client.terrain.List.index`.
+pub const PROGRAMS: [str; 5] = [
+    "terrain_plain", "terrain_cracked", "terrain_ladders", "terrain_trim", "terrain_cracked_trim",
+]
+
+priv const TIMED: [str; 5] = ["cull", "upload", "draw calls", "gpu terrain", "gpu window pass"]
+
+/// What is needed to draw a capture's ground.
+pub struct Scene {
+    pub target: client.world_target.Target,
+    pub drawing: client.terrain.Drawing,
+    pub cull: client.terrain.Cull,
+}
+
+/// Makes it all at the sizes `capture` was planned for, with `programs` by `client.terrain.List.index`.
+pub fn Scene.new(gl: client.gl.Gl, capture: client.capture.Capture, programs: [client.program.Sources]) -> Scene
+    needs { client.gl.Calls, std.sys.Fs }
+    fails { core.content.Refused }
+{
+    let setup = capture.setup
+    Scene {
+        target: client.world_target.Target.new(gl, setup.width, setup.height, capture.sources("window")?)?,
+        drawing: client.terrain.Drawing.new(
+            gl, setup.pages, programs, capture.crack_grids()?, capture.crack_faces()?,
+        )?,
+        cull: client.terrain.Cull.new(setup.pages, setup.sectors),
+    }
+}
+
+pub fn programs_of(capture: client.capture.Capture) -> Vec<client.program.Sources>
+    needs { std.sys.Fs }
+    fails { core.content.Refused }
+{
+    let programs: Vec<client.program.Sources> = []
+    for name in PROGRAMS { programs.push(capture.sources(name)?) }
+    programs
+}
+
+priv fn program_named(name: str) -> u64 fails { core.content.Refused } {
+    for at in 0..PROGRAMS.len() { if PROGRAMS[at] == name { return at } }
+    fail core.content.Refused { why: "no program is named $name" }
+}
+
+/// `source` with `from`, which it has to hold, made `to`.
+priv fn changed(source: str, from: str, to: str) -> str fails { core.content.Refused } {
+    if !source.contains(from) { core.content.refuse("the shader has no \"$from\" to change")? }
+    std.text.replace(source, from, to)
+}
+
+/// Replays what `options` say and returns whether every picture is the client's.
+pub fn run(options: Options) -> bool
+    needs { client.sdl.Sdl, client.gl.Calls, client.clock.System, std.sys.Fs, std.sys.Stdio }
+    fails { core.content.Refused, std.sys.IoError }
+{
+    let capture = client.capture.Capture.open(options.capture, options.wrong)?
+    let programs = programs_of(capture)?
+    if !options.without.is_empty() {
+        let at = program_named(options.without)?
+        programs[at].fragment = "#version 430\nvoid main() { discard; }\n"
+    }
+    if !options.unlit.is_empty() {
+        let at = program_named(options.unlit)?
+        programs[at].fragment = changed(
+            programs[at].fragment, "uniform ivec4 carried_count;", "const ivec4 carried_count = ivec4(0);",
+        )?
+    }
+    let setup = capture.setup
+    let window = client.window.Window.open(c"mork replay", setup.window_width, setup.window_height)?
+    defer window.close()
+    if window.width != setup.window_width || window.height != setup.window_height {
+        core.content.refuse(
+            "the window is ${window.width} by ${window.height}, the capture's ${setup.window_width} by ${setup.window_height}",
+        )?
+    }
+    let asked: i32 = if options.paced { 1 } else { 0 }
+    let interval = match window.pace(asked) {
+        .Some(now) if now == asked => "swap interval: $now in force, as asked",
+        .Some(now) => "swap interval: $now in force, NOT the $asked asked",
+        .None => "swap interval: NOT KNOWN, $asked asked",
+    }
+    say(interval)?
+
+    let gl = window.gl
+    let scene = Scene.new(gl, capture, programs)?
+    let input = client.input.Input.new()
+    let frames = setup.frames.to_u64()
+    // By what is timed, a frame's nanoseconds.
+    let times: [Vec<u64>; 5] = [
+        Vec.filled(frames, 0), Vec.filled(frames, 0), Vec.filled(frames, 0), Vec.filled(frames, 0),
+        Vec.filled(frames, 0),
+    ]
+    let stamps: Vec<u32> = Vec.filled(frames * 4, 0)
+    gl.gen_queries(mut stamps)
+    let shown = Shown.new(setup)
+    let red = false
+    let runs_drawn: [u64; 5] = [0; 5]
+    let most_lights: i32 = 0
+    // What the later frames, which upload a steady flight's pages and no more, take of the heap.
+    let taken_from_heap: u64 = 0
+    let view_apart: u32 = 0
+
+    for number in 0..setup.frames {
+        let frame = number.to_u64()
+        capture.advance()?
+        input.take_all(window)
+        if input.closing { core.content.refuse("the window was closed")? }
+        let heap = std.perf.heap_allocs()
+
+        let began = client.clock.thread_ns()
+        window.clear(setup.letterbox)
+        let cleared = client.clock.thread_ns() - began
+
+        began = client.clock.thread_ns()
+        scene.cull.take(capture.pages)?
+        let taken = client.clock.thread_ns() - began
+
+        began = client.clock.thread_ns()
+        scene.drawing.upload_pages(gl, capture.pages)
+        scene.drawing.upload_lights(gl, capture.lights, capture.lights_changed)
+        let uploaded = client.clock.thread_ns() - began
+
+        began = client.clock.thread_ns()
+        scene.cull.list(capture.camera, capture.aspect)
+        times[0][frame] = taken + client.clock.thread_ns() - began
+
+        for list in client.terrain.LISTS {
+            let at = list.index()
+            if !std.slice.eq(scene.cull.listed(list), capture.runs[at]) {
+                core.content.refuse("frame $number: the cull lists other runs for ${PROGRAMS[at]} than the client's did")?
+            }
+            runs_drawn[at] += capture.runs[at].len()
+        }
+
+        began = client.clock.thread_ns()
+        scene.drawing.upload_runs(gl, scene.cull)
+        times[1][frame] = uploaded + client.clock.thread_ns() - began
+
+        began = client.clock.thread_ns()
+        scene.target.begin(gl, capture.sky)
+        gl.stamp(stamps[frame * 4])
+        scene.drawing.draw(gl, scene.cull, capture.look)
+        gl.stamp(stamps[frame * 4 + 1])
+        gl.stamp(stamps[frame * 4 + 2])
+        scene.target.show(window)
+        gl.stamp(stamps[frame * 4 + 3])
+        times[2][frame] = cleared + client.clock.thread_ns() - began
+        if number > 0 { taken_from_heap += std.perf.heap_allocs() - heap }
+
+        let error = gl.get_error()
+        if error != 0 { core.content.refuse("GL error $error in frame $number")? }
+        most_lights = std.num.max(most_lights, capture.look.carried_count[0])
+        view_apart = std.num.max(view_apart, view_steps(capture))
+        if number % SHOT_EVERY == 0 && !shown.compare(gl, scene.target, capture, number, options.output)? { red = true }
+        window.swap()?
+    }
+
+    say("frame, microseconds of this thread: cull, upload, draw calls; of the GPU: terrain, window pass")?
+    for frame in 0..frames {
+        times[3][frame] = gl.query_result(stamps[frame * 4 + 1]) - gl.query_result(stamps[frame * 4])
+        times[4][frame] = gl.query_result(stamps[frame * 4 + 3]) - gl.query_result(stamps[frame * 4 + 2])
+        let line = padded("$frame", 4)
+        for what in 0u64..5 { line = "$line ${padded(microseconds(times[what][frame]), 10)}" }
+        say(line)?
+    }
+    if frames > 1 { summarise(times)? }
+    say(interval)?
+    let drawn = "runs drawn over all frames:"
+    for at in 0u64..5 { drawn = "$drawn ${PROGRAMS[at]} ${runs_drawn[at]}${if at < 4 { "," } else { "" }}" }
+    say("$drawn; most carried lights in a frame $most_lights")?
+    say("taken from the heap by the frames after the first: $taken_from_heap times")?
+    say("the camera's own view against the client's: at most $view_apart steps of an f32 apart")?
+    if taken_from_heap != 0 {
+        red = true
+        say("RED: a steady frame takes from the heap")?
+    }
+    say(if red { "RED: the picture is not the client's" } else { "the picture is the client's" })?
+    !red
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
+
+/// How many of the numbers an `f32` can hold lie between the client's view and the one the camera makes, where most.
+priv fn view_steps(capture: client.capture.Capture) -> u32 {
+    let ours = capture.camera.view_projection(capture.aspect)
+    let most: u32 = 0
+    for at in 0u64..16 {
+        // Ordered as the numbers are, so that a step over zero is one step.
+        let a = ordered(ours[at])
+        let b = ordered(capture.look.view_proj[at])
+        most = std.num.max(most, (a - b).unsigned_abs().to_u32())
+    }
+    most
+}
+
+priv fn ordered(x: f32) -> i64 {
+    let bits = std.f32.to_bits(x)
+    let size = (bits & 0x7fff_ffff).to_i64()
+    if bits >> 31 == 0 { size } else { -size }
+}
+
+/// Room for what GL reads back.
+priv struct Shown { world: Vec<u8>, window: Vec<u8> }
+
+priv fn Shown.new(setup: client.capture.Setup) -> Shown {
+    Shown {
+        world: Vec.filled(setup.width.to_u64() * setup.height.to_u64() * 4, 0),
+        window: Vec.filled(setup.window_width.to_u64() * setup.window_height.to_u64() * 4, 0),
+    }
+}
+
+/// Keeps the picture of frame `number` in `output` and holds it against the client's. Returns whether it is the same.
+priv fn Shown.compare(
+    mut s: Shown,
+    gl: client.gl.Gl,
+    target: client.world_target.Target,
+    capture: client.capture.Capture,
+    number: u32,
+    output: str,
+) -> bool
+    needs { client.gl.Calls, std.sys.Fs, std.sys.Stdio }
+    fails { core.content.Refused, std.sys.IoError }
+{
+    let setup = capture.setup
+    gl.read_pixels(setup.window_width, setup.window_height, mut s.window)
+    gl.bind_framebuffer(client.gl.FRAMEBUFFER, target.framebuffer)
+    gl.read_pixels(setup.width, setup.height, mut s.world)
+    gl.bind_framebuffer(client.gl.FRAMEBUFFER, 0)
+    let world = client.picture.Picture.from_gl(setup.width.to_u64(), setup.height.to_u64(), s.world)
+    std.sys.Fs.write("$output/${client.picture.file_name("blood", number)}", world.to_png())?
+    let .Some(apart) = client.picture.apart(world, capture.picture(number)?, MOST_APART) else {
+        fail core.content.Refused { why: "the client's picture of frame $number is of another size" }
+    }
+    let line = "frame $number: against the client's picture, largest difference ${apart.most} of 255, ${apart.differing} pixels differ, ${apart.over} by more than $MOST_APART"
+    let same = apart.over == 0
+    let window = client.picture.Picture.from_gl(setup.window_width.to_u64(), setup.window_height.to_u64(), s.window)
+    // A window of the world's size shows it pixel for pixel.
+    if client.picture.apart(world, window, MOST_APART) is .Some(apart) {
+        line = "$line; the window against the world, ${apart.most}"
+        same = same && apart.over == 0
+    }
+    say(line)?
+    same
+}
+
+priv fn padded(text: str, width: u64) -> str {
+    let line = ""
+    std.text.push_pad_start(mut line, text, width, std.text.Char(' '))
+    line
+}
+
+/// To a tenth.
+priv fn microseconds(nanoseconds: u64) -> str {
+    let tenths = (nanoseconds + 50) / 100
+    "${tenths / 10}.${tenths % 10}"
+}
+
+/// Prints the middle and the spread of the frames after the first, which uploads every page and has the driver finish
+/// the programs as no later one does.
+priv fn summarise(times: [Vec<u64>; 5]) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let count = times[0].len() - 1
+    say("frames 1 to $count, microseconds: median, 99th of 100, least, most")?
+    for what in 0u64..5 {
+        let sorted = std.slice.to_vec(times[what].view_of()[1..count + 1])
+        std.slice.sort_u64(mut sorted)
+        let line = "  ${TIMED[what]}"
+        while line.len < 18 { line = "$line " }
+        for at in [(count - 1) / 2, (count * 99 + 99) / 100 - 1, 0, count - 1] {
+            line = "$line ${padded(microseconds(sorted[at]), 10)}"
+        }
+        say(line)?
+    }
+}
