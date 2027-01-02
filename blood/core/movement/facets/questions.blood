@@ -1,0 +1,202 @@
+/// What is asked beside the step: whether something bears a body in its mode, which mode it steps in, what its speeds are
+/// held to, and where a body can stand in a column of voxels.
+namespace core.movement.facets
+
+/// Whether something bears an actor of `reach`'s kind in `state`: what `rests` finds, a ladder that still holds a
+/// climber, and always the air for one that flies in a mode its kind has. What a far mob is asked before it is stepped
+/// in full, beside `overlaps`.
+pub fn is_borne<G: Ground + core.movement.Ladders>(
+    mut cells: Cells,
+    reach: Reach,
+    state: core.movement.ActorState,
+    ground: G,
+) -> bool {
+    let by_its_mode = match state.mode {
+        .Walk | .LyingDown | .Prone | .GettingUp => false,
+        .Fly => reach.habitus.flies().is_some(),
+        .FlyThrough => reach.habitus.flies_through().is_some(),
+        .Climb => step_actor(mut cells, reach, state, core.movement.MoveInput.NEUTRAL, ground).mode == .Climb,
+    }
+    by_its_mode || rests(mut cells, reach, state.position, ground)
+}
+
+/// The mode that an actor of `habitus` in `state`, asking for `asked`, steps in this tick. One in the ground stays in
+/// `FlyThrough` until it is clear, and while `Walk` is asked a climber stays on its ladder and one who lies, or is on
+/// the way down or up, as it is. Any other ask takes effect at once.
+pub fn stepping_mode<G: Ground>(
+    mut cells: Cells,
+    habitus: core.content.MorkHabitus,
+    state: core.movement.ActorState,
+    asked: core.movement.MorkMovementMode,
+    ground: G,
+) -> core.movement.MorkMovementMode {
+    let held = match state.mode {
+        .FlyThrough => {
+            asked != .FlyThrough && habitus.flies_through().is_some()
+                && overlaps(mut cells, habitus, state.position, ground)
+        }
+        .Climb | .LyingDown | .Prone | .GettingUp => asked == .Walk,
+        .Walk | .Fly => false,
+    }
+    if held { state.mode } else { asked }
+}
+
+/// `velocity` held axis by axis to the speeds a step of `habitus` allows, a slide's among them, for a saved body whose
+/// kind may have been retuned since.
+pub fn held_to_speeds(habitus: core.content.MorkHabitus, velocity: [f32; 3]) -> [f32; 3] {
+    let across = level_speed(habitus)
+    let (up, down) = (core.movement.fastest_up(habitus), core.movement.fastest_down(habitus))
+    [
+        core.movement.held(velocity[0], -across, across),
+        core.movement.held(velocity[1], -down, up),
+        core.movement.held(velocity[2], -across, across),
+    ]
+}
+
+/// The velocity a walker tries for under `input` before it meets any ground, which a stall is told from by the velocity
+/// it ends with.
+pub fn tried(reach: Reach, state: core.movement.ActorState, input: core.movement.MoveInput) -> [f32; 3] {
+    Aim.of(reach, state, input).velocity
+}
+
+/// An actor of `reach`'s kind that stands in the middle of the voxel column at `x` and `z`, on the highest clear place
+/// from the voxel row `from` to under `to` that bears it as a step would find it. None where there is no such place,
+/// and no look past a chunk that is not held.
+pub fn stand<G: Ground>(
+    mut cells: Cells,
+    reach: Reach,
+    x: i32,
+    z: i32,
+    from: i32,
+    to: i32,
+    ground: G,
+) -> Option<core.movement.ActorState> {
+    stand_where(mut cells, reach, x, z, from, to, ground) { probe => .Some(probe) }
+}
+
+/// `stand`, asking `next` before each probe for the highest feet at or under the probe's height where nothing it knows
+/// of is in the body's way, in units from the world's height 0. The probe moves there, and none is left where `next`
+/// says none. It may claim only what `ground` has as solid, so that no place `stand` would give is passed over.
+pub fn stand_where<G: Ground>(
+    mut cells: Cells,
+    reach: Reach,
+    x: i32,
+    z: i32,
+    from: i32,
+    to: i32,
+    ground: G,
+    next: i64 -> Option<i64>,
+) -> Option<core.movement.ActorState> {
+    let height = reach.body.height.to_i64()
+    let low = std.num.max(from, core.world.coords.MIN_Y).to_i64() * VOXEL.to_i64()
+    let high = std.num.min(to, core.world.coords.MAX_Y).to_i64() * VOXEL.to_i64()
+    if height < 2 || high - low < height { return .None }
+    let column = Column.new(x, z, reach.body.radius)?
+    // Down from the highest place in steps of the body's height: any room as high as the body holds one of the probes, so
+    // that one without a unit to spare is not missed.
+    let probe = high - height
+    while probe >= low {
+        probe = next(probe)?
+        if probe < low { return .None }
+        if !column.is_clear(mut cells, ground, probe) {
+            probe -= height
+            continue
+        }
+        let ceiling = column.up(mut cells, ground, probe, std.num.min(probe + height, high))
+        // One unit past the lowest place, so that a floor there is met.
+        let (floor, met) = column.down(mut cells, ground, probe, low - 1)
+        if met is .None || floor < low { return .None }
+        if ceiling - floor >= height && met != .Some(.Unread) {
+            let (position, tops): (core.actors.position.MorkPosition, Option<RunTops<NoLadders>>) =
+                (column.position(floor), .None)
+            if !overlaps(mut cells, reach.habitus, position, ground)
+                && borne_at(mut cells, reach, position, ground, move tops) {
+                return .Some(core.movement.ActorState { position, grounded: true, ..core.movement.ActorState.NEW })
+            }
+        }
+        probe = floor - height
+    }
+    .None
+}
+
+/// The ladders of whoever asks for a place to stand: it is given solid ground alone, and no run's top.
+priv struct NoLadders {}
+
+impl core.movement.Ladders for NoLadders {
+    fn ladder(_l: Self, _voxel: [i32; 3]) -> Option<core.world.block.Facing> { .None }
+}
+
+/// A body's width in the middle of a voxel column. Its probes are a slab one unit high.
+@derive(Copy)
+priv struct Column {
+    chunk: [i32; 2],
+    /// Its middle, in units from the chunk's low corner.
+    middle: [i32; 2],
+    radius: i32,
+    /// How far up or down one gathering has room for a probe to go.
+    most: i64,
+}
+
+/// None for a body so wide that no gathering has room for its probes.
+priv fn Column.new(x: i32, z: i32, radius: i32) -> Option<Column> {
+    let (bits, edge) = (core.world.coords.SHIFT, core.world.coords.EDGE.to_i32())
+    let middle = [(x & edge - 1) * VOXEL + VOXEL / 2, (z & edge - 1) * VOXEL + VOXEL / 2]
+    let cells: i64 = 1
+    for at in middle { cells *= ((at + radius - 1 >> CELL_BITS) - (at - radius >> CELL_BITS) + 1).to_i64() }
+    let rows = MOST_CELLS.to_i64() / cells
+    if rows < 2 { return .None }
+    .Some(Column { chunk: [x >> bits, z >> bits], middle, radius, most: (rows - 1) * CELL.to_i64() - 1 })
+}
+
+priv fn Column.space(c: Column, low: i32, high: i32) -> Aabb {
+    Aabb {
+        low: [c.middle[0] - c.radius, low, c.middle[1] - c.radius],
+        high: [c.middle[0] + c.radius, high, c.middle[1] + c.radius],
+    }
+}
+
+/// The chunk that the height is in, and how far up it that is.
+priv fn level(height: i64) -> (i32, i32) {
+    ((height >> CHUNK_BITS.to_i64()).to_i32(), (height & CHUNK.to_i64() - 1).to_i32())
+}
+
+priv fn Column.position(c: Column, height: i64) -> core.actors.position.MorkPosition {
+    let (chunk, feet) = level(height)
+    position_of([c.chunk[0], chunk, c.chunk[1]], [c.middle[0], feet, c.middle[1]])
+}
+
+priv fn Column.is_clear<G: Ground>(c: Column, mut cells: Cells, ground: G, height: i64) -> bool {
+    let (chunk, at) = level(height)
+    let slab = c.space(at, at + 1)
+    cells.gather_within(ground, [c.chunk[0], chunk, c.chunk[1]], slab) && !cells.overlaps(slab)
+}
+
+/// The height up to `to` that is clear over a clear probe at `from`.
+priv fn Column.up<G: Ground>(c: Column, mut cells: Cells, ground: G, from: i64, to: i64) -> i64 {
+    let top = from + 1
+    while top < to {
+        let by = std.num.min(to - top, c.most).to_i32()
+        let (chunk, at) = level(top - 1)
+        if !cells.gather_within(ground, [c.chunk[0], chunk, c.chunk[1]], c.space(at, at + 1 + by)) { break }
+        let found = cells.sweep(c.space(at, at + 1), .Y, by)
+        top += found.moved.to_i64()
+        if found.met.is_some() { break }
+    }
+    top
+}
+
+/// Where a clear probe let down from `from` toward `to` comes to lie, and on what.
+priv fn Column.down<G: Ground>(c: Column, mut cells: Cells, ground: G, from: i64, to: i64) -> (i64, Option<Face>) {
+    let height = from
+    while height > to {
+        let by = std.num.min(height - to, c.most).to_i32()
+        let (chunk, low) = level(height - by.to_i64())
+        if !cells.gather_within(ground, [c.chunk[0], chunk, c.chunk[1]], c.space(low, low + by + 1)) {
+            return (height, .Some(.Unread))
+        }
+        let found = cells.sweep(c.space(low + by, low + by + 1), .Y, -by)
+        height += found.moved.to_i64()
+        if found.met.is_some() { return (height, found.met) }
+    }
+    (height, .None)
+}

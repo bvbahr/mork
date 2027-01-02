@@ -216,12 +216,22 @@ pub fn rests<G: Ground + core.movement.Ladders>(
     position: core.actors.position.MorkPosition,
     ground: G,
 ) -> bool {
+    let ladders: view G = ground
+    borne_at(mut cells, reach, position, ground, .Some(RunTops { origin: chunk_origin(position.chunk), ladders }))
+}
+
+/// Whether something bears an actor of `reach`'s kind at `position`: a solid, or one of the ladder run `tops`.
+fn borne_at<G: Ground, L: core.movement.Ladders>(
+    mut cells: Cells,
+    reach: Reach,
+    position: core.actors.position.MorkPosition,
+    ground: G,
+    move tops: Option<RunTops<L>>,
+) -> bool {
     cells.sweeps = 0
     let body = reach.body.at(feet_of(position))
     if !cells.gather_within(ground, position.chunk, looked(body)) { return false }
-    let ladders: view G = ground
-    let tops = RunTops { origin: chunk_origin(position.chunk), ladders }
-    let walker = Walker.new(body, reach, .Some(tops))
+    let walker = Walker.new(body, reach, move tops)
     walker.borne(mut cells)
 }
 

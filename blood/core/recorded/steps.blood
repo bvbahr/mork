@@ -158,6 +158,11 @@ priv fn Ask.answer(
             replay.end(mut cells)
             next
         }
+        5 => {
+            let (voxel, rows) = (a.state.position.voxel(), a.sweeps)
+            let (from, to) = (voxel[1] - (rows & 0xffff).to_i32(), voxel[1] + (rows >> 16).to_i32())
+            core.movement.facets.stand(mut cells, reach, voxel[0], voxel[2], from, to, world)
+        }
         _ => .None,
     }
     if next is .Some(next) {
@@ -173,11 +178,13 @@ priv fn Ask.answer(
         out[14] = next.changing.to_i32()
         out[15] = flag(next.grab_pending)
         out[16] = if next.ladder is .Some(facing) { 1 + facing.turns().to_i32() } else { 0 }
-    } else if a.kind == 3 {
-        out[0] = flag(core.movement.facets.rests(mut cells, reach, a.state.position, world))
-    } else {
-        out[0] = 1
     }
+    out[0] = flag(match a.kind {
+        3 => core.movement.facets.rests(mut cells, reach, a.state.position, world),
+        4 => core.movement.facets.is_borne(mut cells, reach, a.state, world),
+        5 => next.is_some(),
+        _ => next.is_none(),
+    })
     out[17] = cells.sweeps.to_i32()
     out[18] = (cells.outside - outside).to_i32()
     out

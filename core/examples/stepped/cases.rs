@@ -5,11 +5,11 @@ use std::cell::RefCell;
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::MorkHabitus;
 use mork_core::movement::facets::{
-    Face, Limit, Mark, Reach, Replay, feet_of, position_of, rests, step_actor, step_jumping_actor,
+    Face, Limit, Mark, Reach, Replay, bears, feet_of, position_of, rests, stand, step_actor, step_jumping_actor,
 };
 use mork_core::movement::{Action, ActorState, MorkMovementMode, MoveInput};
 use mork_core::world::ChunkPos;
-use mork_core::world::coords::EDGE;
+use mork_core::world::coords::{EDGE, VOXEL_METRES};
 
 use super::bodies;
 use super::cells::Cells;
@@ -23,6 +23,7 @@ pub const WALK: usize = 1;
 pub const STEP: usize = 2;
 pub const ZOMBIE: usize = 3;
 pub const PLAYER: usize = 4;
+pub const STAND: usize = 5;
 
 const ASKS: usize = 64;
 /// Ticks that one body is followed for.
@@ -46,6 +47,8 @@ pub struct Steps<const PIECE: usize> {
 
 struct Ask {
     kind: u8,
+    /// Of a replay, the sweeps it may make. Of a place to stand, the rows of voxels it is sought in: in the low half how
+    /// many under the one that `state` is in, and in the high half how many from there up.
     sweeps: u32,
     state: ActorState,
     input: MoveInput,
@@ -53,15 +56,17 @@ struct Ask {
     tags: u32,
 }
 
-/// What is asked: a step, one that jumps where that gets the body on, a replay's with no more than so many sweeps, and
-/// whether the body rests.
+/// What is asked: a step, one that jumps where that gets the body on, a replay's with no more than so many sweeps, whether
+/// the body rests, whether it is borne in its mode, and where in its column a body can stand.
 const ACTOR: u8 = 0;
 const JUMPING: u8 = 1;
 const REPLAY: u8 = 2;
 const RESTS: u8 = 3;
+const BORNE: u8 = 4;
+const STANDS: u8 = 5;
 
 /// The kinds of steps there are to be enough of, a bit each of `Ask::tags`.
-const TAGS: [&str; 24] = [
+const TAGS: [&str; 26] = [
     "a walk",
     "a jump",
     "a fall",
@@ -86,6 +91,8 @@ const TAGS: [&str; 24] = [
     "a walk that is stopped",
     "a step of over 100 sweeps",
     "a step that reaches the cap",
+    "a column with a place to stand",
+    "a column with none",
 ];
 const BORDER: usize = 8;
 const UNHELD: usize = 11;
@@ -94,6 +101,8 @@ const NOT_BORNE: usize = 16;
 const RAN_OUT: usize = 18;
 const DEAR: usize = 22;
 const CAPPED: usize = 23;
+const STOOD: usize = 24;
+const NOWHERE: usize = 25;
 
 impl<const PIECE: usize> Case for Steps<PIECE> {
     const SEED: u64 = 0x7374_6570_7300 + PIECE as u64;
@@ -104,7 +113,7 @@ impl<const PIECE: usize> Case for Steps<PIECE> {
 
     fn drawn(r: &mut Rng, kind: usize) -> Self {
         // A time is taken of the ground alone, so no noise is drawn for what is there for its time.
-        let kind = if PIECE >= ZOMBIE { kind % 2 } else { kind };
+        let kind = if matches!(PIECE, ZOMBIE | PLAYER) { kind % 2 } else { kind };
         let (habitus, tick_hz, limit) = match PIECE {
             ZOMBIE => (bodies::ZOMBIE, 30, 93_080),
             PLAYER => (bodies::PLAYER, 30, 93_080),
@@ -112,7 +121,7 @@ impl<const PIECE: usize> Case for Steps<PIECE> {
             _ => bodies::of_the_set(r),
         };
         let wide = 2 * BodyBox::new(habitus.radius, habitus.height).radius;
-        let world = World::drawn(r, kind, PIECE == STEP, (wide - 1) / VOXEL + 1);
+        let world = World::drawn(r, kind, matches!(PIECE, STEP | STAND), (wide - 1) / VOXEL + 1);
         let reach = bodies::reach(&habitus, tick_hz, limit).expect("a kind that walks on facets");
         let cells = RefCell::new(Cells::new(reach.limit()));
         let mut case = Self { world, habitus, tick_hz, limit, reach, asks: Vec::with_capacity(ASKS), cells };
@@ -165,6 +174,7 @@ impl<const PIECE: usize> Case for Steps<PIECE> {
             FALL => &[2, BORDER, UNHELD, 12, RESTED, NOT_BORNE, 17],
             WALK => &[0, 1, 2, 5, 6, 7, BORDER, UNHELD, 12, 13, 14, 21],
             STEP => &[0, 1, 2, 3, 4, 5, 6, 7, BORDER],
+            STAND => &[BORDER, UNHELD, RESTED, NOT_BORNE, STOOD, NOWHERE],
             _ => &[0, 13, 14],
         };
         of.iter().map(|&tag| (TAGS[tag], self.count(tag))).collect()
@@ -204,11 +214,21 @@ impl<const PIECE: usize> Steps<PIECE> {
                 break;
             }
             let (next, answer) = ask.asked(&mut Cells::new(self.reach.limit()), &self.reach, &self.world);
-            ask.answer = answer;
-            ask.tags = self.tags(&ask, next.as_ref());
-            self.asks.push(ask);
-            if PIECE == FALL && self.asks.len() < ASKS {
-                self.rest(state);
+            if PIECE == STAND {
+                self.question(BORNE, 0, state);
+                let [x, z] = [0; 2].map(|_: i32| r.within(-6, 6) as f32 * VOXEL_METRES);
+                let rows = r.one(&[0, 2, 8, 24]) | r.one(&[2, 6, 10, 24, 40]) << 16;
+                // The world may end there.
+                if let Some(position) = state.position.moved([x, 0.0, z]) {
+                    self.question(STANDS, rows, ActorState { position, ..state });
+                }
+            } else {
+                ask.answer = answer;
+                ask.tags = self.tags(&ask, next.as_ref());
+                self.asks.push(ask);
+            }
+            if PIECE == FALL {
+                self.question(RESTS, 0, state);
             }
             let Some(next) = next else { break };
             if PIECE == FALL && next.grounded {
@@ -218,9 +238,12 @@ impl<const PIECE: usize> Steps<PIECE> {
         }
     }
 
-    /// Asks whether the body rests where `state` has it.
-    fn rest(&mut self, state: ActorState) {
-        let mut ask = Ask { kind: RESTS, sweeps: 0, state, input: MoveInput::neutral(), answer: [0; ANSWER], tags: 0 };
+    /// Asks something beside the steps of a body that is where `state` has it, where there is still room for it.
+    fn question(&mut self, kind: u8, sweeps: u32, state: ActorState) {
+        if self.asks.len() == ASKS {
+            return;
+        }
+        let mut ask = Ask { kind, sweeps, state, input: MoveInput::neutral(), answer: [0; ANSWER], tags: 0 };
         ask.answer = ask.made(&mut Cells::new(self.reach.limit()), &self.reach, &self.world);
         ask.tags = self.tags(&ask, None);
         self.asks.push(ask);
@@ -364,8 +387,9 @@ impl<const PIECE: usize> Steps<PIECE> {
         tags[UNHELD] = xs.clone().any(|x| ys.clone().any(|y| zs.clone().any(|z| !self.world.holds([x, y, z]))));
         tags[DEAR] = answer[17] > 100;
         tags[CAPPED] = answer[17] >= 384;
-        if ask.kind == RESTS {
-            (tags[RESTED], tags[NOT_BORNE]) = (answer[0] == 1, answer[0] == 0);
+        if matches!(ask.kind, RESTS | BORNE | STANDS) {
+            let (yes, no) = if ask.kind == STANDS { (STOOD, NOWHERE) } else { (RESTED, NOT_BORNE) };
+            (tags[yes], tags[no]) = (answer[0] == 1, answer[0] == 0);
             return bits(&tags);
         }
         let Some(next) = next else {
@@ -467,15 +491,21 @@ impl Ask {
             ACTOR => Some(step_actor(cells, reach, state, *input, world).state),
             JUMPING => Some(step_jumping_actor(cells, reach, state, *input, world).state),
             REPLAY => Replay::with_budget(cells, *sweeps).step_actor(reach, state, *input, world),
-            _ => {
-                let mut answer = [0; ANSWER];
-                answer[0] = rests(cells, reach, &state.position, world).into();
-                (answer[17], answer[18]) = (cells.sweeps() as i32, (cells.outside() - outside) as i32);
-                return (None, answer);
+            STANDS => {
+                let [x, y, z] = state.position.voxel();
+                let (under, over) = ((sweeps & 0xffff) as i32, (sweeps >> 16) as i32);
+                stand(cells, reach, x, z, y - under..y + over, world)
             }
+            _ => None,
         };
         let mut answer = [0; ANSWER];
-        answer[0] = next.is_none().into();
+        answer[0] = match *kind {
+            RESTS => rests(cells, reach, &state.position, world),
+            BORNE => bears(cells, reach, state, world),
+            STANDS => next.is_some(),
+            _ => next.is_none(),
+        }
+        .into();
         if let Some(next) = &next {
             let MorkPosition { chunk, offset } = next.position;
             for i in 0..3 {

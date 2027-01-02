@@ -1,0 +1,254 @@
+/// What is asked beside the step agrees with the step that follows, and places to stand are the highest there are.
+namespace core.movement.facets
+
+test "bodies are borne, and find a place to stand, where the Rust's do" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        core.recorded.hold_cases<core.recorded.steps.Steps>("stand", 4)?
+    }
+}
+
+/// Whether a body where `state` has it is clear and borne, and if so that the next step leaves it there, once at rest.
+priv fn World.stays_if_borne(mut w: World, state: core.movement.ActorState) -> bool {
+    if !w.clear(state) || !w.bears(state) { return false }
+    let rest = core.movement.ActorState { position: state.position, grounded: true, ..core.movement.ActorState.NEW }
+    let next = step_actor(mut w.cells, w.reach, rest, core.movement.MoveInput.NEUTRAL, w.ground)
+    assert w.cells.outside == 0
+    assert next.position == state.position && next.grounded
+    for speed in next.velocity { assert speed.abs() < 1e-6 }
+    true
+}
+
+/// A place to stand in the column, which the next step leaves as it is.
+priv fn World.place(mut w: World, x: i32, z: i32, from: i32, to: i32) -> Option<core.movement.ActorState> {
+    let stood = stand(mut w.cells, w.reach, x, z, from, to, w.ground)?
+    assert stood.grounded && w.stays_if_borne(stood)
+    .Some(stood)
+}
+
+test "bodies that stand on rough and calm ground stay there" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let r = Rng { state: 51 }
+        for patch in [rough_patch(), calm_patch()] {
+            for strewn in [false, true] {
+                let world = World.new(patch.ground(strewn)?, the_player(), 30)
+                let found = 0u32
+                for _ in 0..90 {
+                    if world.is_found_to_stay(patch, mut r) { found += 1 }
+                }
+                assert found > 30
+            }
+        }
+    }
+}
+
+/// Whether a column drawn in the middle of the patch has a place to stand, or a place drawn there bears the body.
+priv fn World.is_found_to_stay(mut w: World, patch: Patch, mut r: Rng) -> bool {
+    let (x, z) = (patch.origin[0] + 16 + r.to(32), patch.origin[2] + 16 + r.to(32))
+    if w.place(x, z, patch.origin[1], patch.origin[1] + patch.height) is .Some(_) { return true }
+    let half = core.world.coords.VOXEL_METRES
+    w.stays_if_borne(placed([
+        patch.origin[0].to_f32() * half + 8.0 + r.to(160).to_f32() / 10.0,
+        (patch.origin[1].to_f32() + r.to(patch.height * 10).to_f32() / 10.0) * half,
+        patch.origin[2].to_f32() * half + 8.0 + r.to(160).to_f32() / 10.0,
+    ]))
+}
+
+/// Lets a body fall at rest, and says whether it came to lie where the next step leaves it.
+priv fn World.settles_at(mut w: World, from: [f32; 3]) -> bool {
+    let state = placed(from)
+    assert w.clear(state)
+    for _ in 0..60 {
+        state = w.step(state, core.movement.MoveInput.NEUTRAL)
+        if state.grounded {
+            assert w.stays_if_borne(state)
+            return true
+        }
+    }
+    false
+}
+
+test "bodies that come to lie in gullies and in a wedge stay there" {
+    let r = Rng { state: 52 }
+    let (steep, radius) = (tan(60.0), the_player().radius)
+    for degrees in [5.0f64, 49.0] {
+        let crease = tan(degrees)
+        let gully = ground_of([-1; 3], [2; 3]) { p =>
+            2.0 + (p[0] - 4.0) * crease + (p[2] - 4.0).abs() * steep - p[1]
+        }
+        let (world, lay) = (World.new(gully, the_player(), 30), 0u32)
+        for _ in 0..24 {
+            let (x, z) = (2.0 + r.to(200).to_f32() / 100.0, 1.85 + r.to(30).to_f32() / 100.0)
+            let up = 1.6 + (x - 2.0) * crease.to_f32() + ((z - 2.0).abs() + radius) * steep.to_f32()
+            if world.settles_at([x, up, z]) { lay += 1 }
+        }
+        assert lay > 0
+    }
+    let gentle = tan(35.0)
+    let wedge = ground_of([-1; 3], [2; 3]) { p =>
+        std.num.max(2.0 + (4.0 - p[0]) * gentle - p[1], 2.0 + (p[0] - 4.0) * steep - p[1])
+    }
+    let (world, lay) = (World.new(wedge, the_player(), 30), 0u32)
+    for _ in 0..24 {
+        if world.settles_at([1.5 + r.to(100).to_f32() / 100.0, 4.0, 1.0 + r.to(400).to_f32() / 100.0]) { lay += 1 }
+    }
+    assert lay > 0
+}
+
+test "a ladder's top over the air bears a body, and a steep wall does not" {
+    let over_air = ground_of([-1; 3], [2; 3]) { p => -8.0 - p[1] }
+    over_air.hang(4, 4, 2, 5, quarter(0))
+    let world = World.new(over_air, the_player(), 30)
+    assert world.stays_if_borne(placed([2.25, 3.0, 2.25]))
+    // It bears nobody who is given a place to stand.
+    assert world.place(4, 4, 0, 12) is .None
+
+    let steep = tan(60.0)
+    let wall = World.new(ground_of([-1; 3], [2; 3]) { p => 4.0 + (p[0] - 4.0) * steep - p[1] }, the_player(), 30)
+    let on_wall = stood([2.0, 2.001 + the_player().radius * steep.to_f32(), 2.0])
+    assert wall.clear(on_wall) && !wall.bears(on_wall)
+    let slid = wall.step(on_wall, core.movement.MoveInput.NEUTRAL)
+    assert !slid.grounded && sank(on_wall, slid) > 0
+}
+
+test "a place to stand is found on level ground, at the lowest row asked for too, and on a slope that bears" {
+    let flat = World.new(ground_of([-1; 3], [2; 3]) { p => -p[1] }, the_player(), 30)
+    assert height(flat.place(4, 4, 0, 10).get()?).abs() <= ROUNDED
+    assert height(flat.place(-5, -7, -2, 10).get()?).abs() <= ROUNDED
+    let world = World.new(ground_of([-1; 3], [2; 3]) { p => p[0] - p[1] }, the_player(), 30)
+    let up = metres(world.place(4, 4, 0, 12).get()?)[1]
+    assert up > 2.0 && up < 2.6
+    let steep = tan(60.0)
+    let wall = World.new(ground_of([-1; 3], [2; 3]) { p => 4.0 + (p[0] - 4.0) * steep - p[1] }, the_player(), 30)
+    assert wall.place(4, 4, 0, 12) is .None
+}
+
+test "the highest place to stand is on a roof, and under it where the rows end below its top" {
+    // 2 m over the ground.
+    let roofed = ground_of([-1; 3], [2; 3]) { p => 2.0 - p[1] }
+    roofed.build([2, 6, 2], [7, 7, 7])
+    let world = World.new(roofed, the_player(), 30)
+    assert (metres(world.place(4, 4, 0, 14).get()?)[1] - 3.5).abs() < 1e-4
+    assert (metres(world.place(4, 4, 0, 7).get()?)[1] - 1.0).abs() < 1e-4
+}
+
+test "a room just as high as the body is a place to stand, and a lower one is not" {
+    let tall = core.content.MorkHabitus { height: 2.0, eye_height: 1.8, ..the_player() }
+    let tight = ground_of([-1; 3], [2; 3]) { p => -p[1] }
+    tight.build([2, 4, 2], [7, 8, 7])
+    let world = World.new(tight, tall, 30)
+    assert metres(world.place(4, 4, 0, 5).get()?)[1].abs() < 1e-4
+    // From the top of the roof the one probe that is in the room is at its floor.
+    assert metres(world.place(4, 4, 0, 8).get()?)[1].abs() < 1e-4
+    world.ground.build([2, 3, 2], [7, 4, 7])
+    assert world.place(4, 4, 0, 4) is .None
+}
+
+test "a gully that runs along the cells' diagonal is a place to stand where its crease is gentle" {
+    let half = std.f64.sqrt(2.0)
+    let side = tan(60.0) / half
+    for (degrees, stands) in [(10.0f64, true), (55.0, false)] {
+        let crease = tan(degrees) / half
+        let gully = ground_of([-1; 3], [2; 3]) { p =>
+            2.0 + (p[0] + p[2] - 8.0) * crease + (p[0] - p[2]).abs() * side - p[1]
+        }
+        let world = World.new(gully, the_player(), 30)
+        assert world.place(4, 4, 0, 16).is_some() == stands
+    }
+}
+
+test "nobody is stood on the end of what is held" {
+    let world = World.new(ground_of([0; 3], [1; 3]) { p => -10.0 - p[1] }, the_player(), 30)
+    assert world.place(4, 4, 0, 10) is .None
+}
+
+/// A standing thing that only the asker knows of takes its height out of the column.
+test "a place to stand is sought where the asker says that there is room" {
+    let world = World.new(ground_of([-1; 3], [2; 3]) { p => -p[1] }, the_player(), 30)
+    let asked: Vec<i64> = []
+    let under = stand_where(mut world.cells, world.reach, 4, 4, 0, 10, world.ground) { probe =>
+        asked.push(probe)
+        .Some(std.num.min(probe, METRE.to_i64()))
+    }
+    assert height(under.get()?).abs() <= ROUNDED
+    assert asked.len() == 1 && asked[0] == 5 * METRE.to_i64() - world.reach.body.height.to_i64()
+    let nowhere = stand_where(mut world.cells, world.reach, 4, 4, 0, 10, world.ground) { _probe => .None }
+    assert nowhere is .None
+}
+
+priv fn in_mode(metres: [f32; 3], mode: core.movement.MorkMovementMode) -> core.movement.ActorState {
+    core.movement.ActorState { mode, ..placed(metres) }
+}
+
+priv fn World.mode(
+    mut w: World,
+    state: core.movement.ActorState,
+    asked: core.movement.MorkMovementMode,
+) -> core.movement.MorkMovementMode {
+    stepping_mode(mut w.cells, w.reach.habitus, state, asked, w.ground)
+}
+
+test "who flies through blocks does so until it is clear, and a climber climbs while a walk is asked for" {
+    let world = World.new(ground_of([-1; 3], [2; 3]) { p => -p[1] }, the_player(), 30)
+    let (buried, clear) = (in_mode([2.0, -0.5, 2.0], .FlyThrough), in_mode([2.0, 0.0, 2.0], .FlyThrough))
+    assert world.mode(buried, .Walk) == .FlyThrough && world.mode(buried, .Fly) == .FlyThrough
+    assert world.mode(clear, .Walk) == .Walk
+    for mode in [core.movement.MorkMovementMode.Climb, .LyingDown, .Prone, .GettingUp] {
+        let held = in_mode([2.0, 0.0, 2.0], mode)
+        assert world.mode(held, .Walk) == mode
+        assert world.mode(held, .Fly) == .Fly && world.mode(held, .FlyThrough) == .FlyThrough
+    }
+    world.holds(a_zombie(), 30)
+    assert world.mode(buried, .Walk) == .Walk
+}
+
+test "a body is borne by the ground, by its ladder and by its flight" {
+    let world = World.new(ground_of([-1; 3], [2; 3]) { p => -p[1] }, the_player(), 30)
+    assert is_borne(mut world.cells, world.reach, placed([2.0, 0.0, 2.0]), world.ground)
+    assert !is_borne(mut world.cells, world.reach, placed([2.0; 3]), world.ground)
+    for mode in [core.movement.MorkMovementMode.Fly, .FlyThrough] {
+        assert is_borne(mut world.cells, world.reach, in_mode([2.0; 3], mode), world.ground)
+    }
+    let climber = core.movement.ActorState {
+        ladder: .Some(quarter(0)),
+        ..in_mode([2.25, 2.0, 2.5 - the_player().radius], .Climb)
+    }
+    assert !is_borne(mut world.cells, world.reach, climber, world.ground)
+    world.ground.hang(4, 4, 1, 6, quarter(0))
+    assert is_borne(mut world.cells, world.reach, climber, world.ground)
+    world.holds(a_zombie(), 30)
+    for mode in [core.movement.MorkMovementMode.Fly, .FlyThrough] {
+        assert !is_borne(mut world.cells, world.reach, in_mode([2.0; 3], mode), world.ground)
+    }
+}
+
+test "a saved speed is held to what a step allows, a slide's with it" {
+    let habitus = the_player()
+    let slide = habitus.terminal_speed / 2.0
+    assert slide > core.movement.fastest_across(habitus)
+    assert held_to_speeds(habitus, [slide, -habitus.terminal_speed, -slide])
+        == [slide, -habitus.terminal_speed, -slide]
+    assert held_to_speeds(habitus, [99.0, 99.0, -99.0]) == [slide, habitus.fly_through.climb_speed, -slide]
+}
+
+test "what a walker tries for is its walk on level ground" {
+    let world = World.new(ground_of([-1; 3], [2; 3]) { p => -p[1] }, the_player(), 30)
+    let speeds = tried(world.reach, stood([2.0, 0.0, 2.0]), forward(EAST))
+    assert speeds[0] > 0.0 && speeds[0] <= the_player().walk_speed + 1e-5 && speeds[1] <= 0.0
+}
+
+test "an onlooker sees the ladder that a climber faces" {
+    let ground = ground_of([-1; 3], [2; 3]) { p => -p[1] }
+    ground.hang(4, 4, 4, 4, quarter(0))
+    ground.hang(4, 3, 4, 4, quarter(1))
+    let habitus = the_player()
+    let at_corner = core.movement.ActorState { yaw: 15_000, ..in_mode([2.25, 2.0, 2.0], .Climb) }
+    assert ladder_seen(habitus, at_corner, ground) == .Some(quarter(1))
+    let turned_back = core.movement.ActorState { yaw: 1_000, ..at_corner }
+    assert ladder_seen(habitus, turned_back, ground) == .Some(quarter(0))
+    assert ladder_seen(a_zombie(), at_corner, ground) is .None
+    assert ladder_seen(habitus, core.movement.ActorState { mode: .Walk, ..at_corner }, ground) is .None
+    // The wire may tell its place half a quantum off.
+    let quantum: f32 = 1.0 / 8192.0
+    assert ladder_seen(habitus, in_mode([2.25, 2.5 + quantum * 0.4, 2.2], .Climb), ground) == .Some(quarter(0))
+    assert ladder_seen(habitus, in_mode([2.25, 2.5 + quantum, 2.2], .Climb), ground) is .None
+}
