@@ -761,7 +761,6 @@ impl<F: FnMut(&Rc<Built>, bool, bool, MeshAround, &[Quad])> Collector<'_, F> {
         self.tally.rim_y += usize::from(rim_y);
         self.tally.rim_xz += usize::from(rim_xz);
         self.tally.edge_lamp += usize::from(lit_by_edge_lamp);
-        self.tally.no_face += usize::from(self.quads.is_empty());
 
         self.all_counts.push(self.quads.len());
         if !self.quads.is_empty() {
@@ -788,6 +787,7 @@ impl<F: FnMut(&Rc<Built>, bool, bool, MeshAround, &[Quad])> Collector<'_, F> {
             return false;
         }
         self.had.insert(key);
+        self.tally.no_face += usize::from(self.quads.is_empty());
         if is_ordinary {
             self.ordinary_turn += 1;
         }
