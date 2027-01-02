@@ -44,3 +44,32 @@ test "the steps that reach the cap or run out of sweeps end where the Rust's do"
         core.recorded.hold_cases<core.recorded.steps.Steps>("hard", 35)?
     }
 }
+
+/// D-PSG42SGCEEZ762OS, of the step and the questions beside it in every mode, and of steps that share a gathering.
+test "no step allocates" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        for piece in ["step", "stand", "hard"] {
+            let bytes = std.sys.Fs.read_regular_bounded("blood/core/fixtures/$piece.chunks", 1 << 20)?
+            let from = std.bytes.Reader.new(bytes.view_of())
+            while !from.is_empty() {
+                let size = from.u32_le().get()?
+                let case = core.recorded.Case.read<core.recorded.steps.Steps>(from.take(size.to_u64()).get()?).get()?
+                from.u64_le().get()?
+                let before = std.perf.heap_allocs()
+                case.timed()
+                let made = std.perf.heap_allocs() - before
+                std.test.assert_msg(made == 0, "$made allocations in a case of $piece")
+            }
+        }
+        let (world, along) = (World.new(rough_patch().ground(true)?, the_player(), 30), Along.new(limit_of(93_080)))
+        let (start, before) = (placed(rough_patch().over(14.0, 16.0)), std.perf.heap_allocs())
+        let now = start
+        for tick in 0u32..300 {
+            let input = core.movement.MoveInput { jump: tick % 40 == 0, ..forward((tick / 30).to_u16() * 7_000) }
+            let .Some(next) = along.step_actor(std.u32.MAX, world.reach, now, input, world.ground).0 else { assert false }
+            now = next
+        }
+        let (made, went) = (std.perf.heap_allocs() - before, start.position.to(now.position))
+        std.test.assert_msg(made == 0 && went[1] < -1.0, "$made allocations on a way to ${now.position}")
+    }
+}
