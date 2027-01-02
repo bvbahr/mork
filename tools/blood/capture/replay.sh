@@ -11,7 +11,7 @@ BASH_ARGV0=$root/scripts/replay.sh
 . "$root/scripts/env.sh"
 
 if [ "$#" -lt 2 ]; then
-    echo "usage: replay.sh <capture folder> <output folder> [--wrong <uniform>] [--unpaced]" >&2
+    echo "usage: replay.sh <capture folder> <output folder> [replay's options]" >&2
     exit 2
 fi
 capture=$(cd "$1" && pwd)

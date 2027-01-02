@@ -24,21 +24,26 @@ The stills, which are compared and not timed:
     mise x -- jq '.day.start_hour = 12' $sets/glow-slates/time.json > <noon set>/time.json
     mise x -- tools/blood/capture/capture.sh <folder> glow-slates --still
     mise x -- tools/blood/capture/capture.sh <folder> <noon set> --still
+    mise x -- tools/blood/capture/capture.sh <folder> cracks-look-night --still
 
 Both scripts draw in software under a virtual X server. `replay` exits 1 where a picture is more than
-2 of 255 from the client's; `--wrong` shows that it does, setting one uniform wrongly: the first
-three numbers of each of its vectors times 0.9, or less one for integers.
+2 of 255 from the client's. Three switches show what it sees: `--wrong <uniform>` sets one uniform
+wrongly (the first three numbers of each of its vectors times 0.9, or less one for integers),
+`--without <program>` leaves out a program's draw, and `--unlit <program>` gives a program no carried
+light. A program is named as its files are, as `terrain_ladders`.
 
 To time the flight on a real GPU, copy `<output folder>/replay` and the capture there and run
 `replay <folder> <output folder>`. It asks for a swap interval of 1, as the port's window is timed
-paced by the display, or of 0 with `--unpaced`, and prints the one in force: Mesa's `vblank_mode`
-variable overrides either, and a virtual X server has no extension that sets it.
+paced by the display, or of 0 with `--unpaced`. It prints the one in force at the start and again
+with the medians, marked where it is not the one asked for or not known: Mesa's `vblank_mode`
+variable overrides either, and a virtual X server has no extension that sets or tells it.
 
 | Capture | Set and viewpoint | Frames |
 |---|---|---|
 | `new-ground` | `trial-new-ground`, its measured viewpoint `horizon` (the one `harness run frame-unsynced trial-new-ground` times) | 301 |
 | `glow-slates` | `glow-slates`, `near`: a roof's slates at midnight under the player's glowstick | 1 |
 | `glow-slates-noon` | the same at noon | 1 |
+| `cracks-look-night` | `cracks-look-night`, `ladder-near`: a ladder and brick walls at midnight under the player's lamp. Its cracks are given by a client's `--cracks`, and so it has none here | 1 |
 
 All are at the reference machine's view of 128 m, 1280 by 720. Frame 0 is the camera at the
 viewpoint once the view is whole. Frames 1 to 300 fly 120 m along the level part of that look while
@@ -49,19 +54,29 @@ with cracks is refused, as its runs and grids are not captured frame by frame.
 
 ## What the pictures cover
 
-A program that draws no run, and a light never listed, are not compared, whatever the pictures say.
-`replay` prints both counts.
+A picture compares only what can be seen in it. A program that draws no run, runs that are hidden
+behind others or out of view, and a light never listed or falling on nothing in view are not
+compared, however many `replay` counts. A part is compared where leaving it out turns a picture red.
 
-| | `new-ground` | `glow-slates` | `glow-slates-noon` |
-|---|---|---|---|
-| plain and ladders programs | yes | yes | yes |
-| trim program, pages of trim | no | yes, too dark to tell a trim colour 10 % wrong | yes |
-| carried light | none | one | one, lost in daylight |
-| flight: pages streamed, cull as the camera moves | yes | no | no |
-| `--wrong` that turns it red | `faces`, `fog` | `carried_count` | `trim_colours` |
+A red cell gives the largest difference of 255 and the pixels, of 921,600, over the bound.
 
-None draws cracks (the cracked and cracked trim programs, `crack_faces`, grids other than the empty
-one) or beams, so a fault there stays green.
+| | `new-ground` | `glow-slates` | `glow-slates-noon` | `cracks-look-night` |
+|---|---|---|---|---|
+| `--without terrain_plain` | red: 200, 276,631 to 288,462 | red: 16, 125 | red: 160, 135 | red: 36, 882,360 |
+| `--without terrain_ladders` | green | green | green | red: 36, 39,240 |
+| `--without terrain_trim` | green | red: 15, 386,346 | red: 67, 768,497 | green |
+| `--unlit terrain_plain` | green | green (2 of 255) | green | red: 7, 5,032 |
+| `--unlit terrain_ladders` | green | green | green | red: 7, 1,726 |
+| `--unlit terrain_trim` | green | red: 13, 64,521 | green | green |
+| `--wrong`, red | `faces`, `fog` | `carried_count` | `trim_colours` | `carried_count` |
+
+So ladders, and carried light on plain faces, are compared by `cracks-look-night` alone, and carried
+light on trim by `glow-slates` alone. A trim colour 10 % wrong is too little to see in the night's
+trim, and the glowstick is lost in the noon's light. Only `new-ground` flies, and so only it compares
+pages streamed and the cull as the camera moves.
+
+No capture draws cracks (the cracked and cracked trim programs, `crack_faces`, grids other than the
+empty one) or beams, so a fault there stays green.
 
 ## Files
 

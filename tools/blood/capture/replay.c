@@ -3,11 +3,13 @@
    what the port's window is measured against, so it makes the client's GL calls, in its order.
    The client's cull is compiled in: its runs are checked against the captured ones.
 
-   replay <capture folder> <output folder> [--wrong <uniform>] [--unpaced]
+   replay <capture folder> <output folder> [--wrong <uniform>] [--without <program>]
+          [--unlit <program>] [--unpaced]
    replay --compare <a.png> <b.png>
 
-   --wrong sets one uniform wrongly, to show that the comparison sees it. The frames are paced by
-   the display, as the port's window is when it is timed; --unpaced does not wait for it. */
+   --wrong sets one uniform wrongly, --without leaves out a program's draw and --unlit gives a
+   program no carried light: each shows whether the comparison sees that part. The frames are paced
+   by the display, as the port's window is when it is timed; --unpaced does not wait for it. */
 
 /* The thread's CPU clock and strdup. */
 #define _POSIX_C_SOURCE 200809L
@@ -306,9 +308,24 @@ static void make_context(int width, int height)
     XFree(configs);
 }
 
-/* Asks for `interval` refreshes of the display a swap and prints what is then in force, which
-   Mesa's `vblank_mode` variable may hold to something else. */
-static void set_swap_interval(unsigned interval)
+/* Refreshes of the display a swap: as asked for, and as in force, -1 where nothing tells it. */
+static unsigned swap_asked = 1;
+static int swap_in_force = -1;
+
+static void print_swap_interval(void)
+{
+    if (swap_in_force < 0) {
+        printf("swap interval: NOT KNOWN, %u asked: no extension sets or tells it\n", swap_asked);
+    } else if ((unsigned)swap_in_force != swap_asked) {
+        printf("swap interval: %d in force, NOT the %u asked\n", swap_in_force, swap_asked);
+    } else {
+        printf("swap interval: %d in force, as asked\n", swap_in_force);
+    }
+}
+
+/* Asks for the swap interval and reads back what is then in force, which Mesa's `vblank_mode`
+   variable may hold to something else. */
+static void set_swap_interval(void)
 {
     const char *extensions = glXQueryExtensionsString(display, DefaultScreen(display));
     union {
@@ -319,18 +336,30 @@ static void set_swap_interval(unsigned interval)
     } proc;
     if (strstr(extensions, "GLX_MESA_swap_control") != nullptr) {
         proc.any = glXGetProcAddressARB((const GLubyte *)"glXSwapIntervalMESA");
-        proc.set(interval);
+        proc.set(swap_asked);
         proc.any = glXGetProcAddressARB((const GLubyte *)"glXGetSwapIntervalMESA");
-        printf("swap interval %d in force, %u asked\n", proc.get(), interval);
+        swap_in_force = proc.get();
     } else if (strstr(extensions, "GLX_EXT_swap_control") != nullptr) {
         proc.any = glXGetProcAddressARB((const GLubyte *)"glXSwapIntervalEXT");
-        proc.set_ext(display, window, (int)interval);
+        proc.set_ext(display, window, (int)swap_asked);
         unsigned in_force = 0;
         glXQueryDrawable(display, window, GLX_SWAP_INTERVAL_EXT, &in_force);
-        printf("swap interval %u in force, %u asked\n", in_force, interval);
-    } else {
-        printf("swap interval: no extension sets it, so the driver's own is in force, %u asked\n", interval);
+        swap_in_force = (int)in_force;
     }
+    print_swap_interval();
+}
+
+/* The programs left out of the draw and given no carried light, PROGRAMS for none. */
+static int without = PROGRAMS, unlit = PROGRAMS;
+
+static int program_named(const char *name)
+{
+    for (int program = 0; program < PROGRAMS; program++) {
+        if (strcmp(name, PROGRAM_NAMES[program]) == 0) {
+            return program;
+        }
+    }
+    die("no program is named %s", name);
 }
 
 static GLuint make_stage(const char *dir, const char *name, GLenum stage, const char *ending)
@@ -577,20 +606,25 @@ int main(int argc, char *argv[])
     if (argc == 4 && strcmp(argv[1], "--compare") == 0) {
         return compare_files(argv[2], argv[3]);
     }
-    unsigned interval = 1;
     bool usage = argc < 3;
     for (int i = 3; i < argc; i++) {
         if (strcmp(argv[i], "--unpaced") == 0) {
-            interval = 0;
+            swap_asked = 0;
         } else if (strcmp(argv[i], "--wrong") == 0 && i + 1 < argc) {
             wrong = argv[++i];
+        } else if (strcmp(argv[i], "--without") == 0 && i + 1 < argc) {
+            without = program_named(argv[++i]);
+            printf("without %s\n", PROGRAM_NAMES[without]);
+        } else if (strcmp(argv[i], "--unlit") == 0 && i + 1 < argc) {
+            unlit = program_named(argv[++i]);
+            printf("with no carried light for %s\n", PROGRAM_NAMES[unlit]);
         } else {
             usage = true;
         }
     }
     if (usage) {
-        die("usage: replay <capture folder> <output folder> [--wrong <uniform>] [--unpaced] | "
-            "replay --compare <a.png> <b.png>");
+        die("usage: replay <capture folder> <output folder> [--wrong <uniform>] [--without <program>] "
+            "[--unlit <program>] [--unpaced] | replay --compare <a.png> <b.png>");
     }
     const char *dir = argv[1], *out = argv[2];
 
@@ -618,7 +652,7 @@ int main(int argc, char *argv[])
     int width = (int)setup.render_width, height = (int)setup.render_height;
     int window_width = (int)setup.window_width, window_height = (int)setup.window_height;
     make_context(window_width, window_height);
-    set_swap_interval(interval);
+    set_swap_interval();
 
     /* One vertex array with no attribute, as every draw reads storage buffers alone. */
     GLuint vertex_array;
@@ -898,7 +932,7 @@ int main(int argc, char *argv[])
         };
         for (int pass = 0; pass < PROGRAMS; pass++) {
             int program = DRAW_ORDER[pass];
-            if (counts[program] == 0) {
+            if (counts[program] == 0 || program == without) {
                 continue;
             }
             glUseProgram(programs[program]);
@@ -914,7 +948,8 @@ int main(int argc, char *argv[])
                 glBindSampler(0, crack_sampler);
             }
             for (size_t i = 0; i < UNIFORMS; i++) {
-                if (locations[program][i] >= 0) {
+                /* A uniform never set holds 0, and so no light is listed. */
+                if (locations[program][i] >= 0 && !(program == unlit && uniforms[i].block == CARRIED)) {
                     set_uniform(locations[program][i], &uniforms[i], blocks[uniforms[i].block]);
                 }
             }
@@ -1004,6 +1039,8 @@ int main(int argc, char *argv[])
     if (frames > 1) {
         summarise(times, 1, frames);
     }
+    /* Again, beside the figures it bears on. */
+    print_swap_interval();
     printf("runs drawn over all frames:");
     for (int list = 0; list < PROGRAMS; list++) {
         printf(" %s %" PRIu64 "%s", PROGRAM_NAMES[list], runs_drawn[list], list + 1 < PROGRAMS ? "," : "");
