@@ -1,20 +1,22 @@
 // A zombie at a real doorway: stopped within a metre beside the door it steps sideways at full pace, still facing you,
-// and goes through (never twice while you stay put; farther off, it hits the wall). The base set on a seed whose
-// generated building has a door a body walks through, from open ground outside to the room inside (`nav/tests/doorway.rs`
-// searches for it), with one `mork.bestiary:zombie_1` standing on the door's line six voxels south of it, facing in,
-// and the spawn off to the west, out of its sight. The door is the building's two-voxel opening in its south wall, at
-// x 164 and 165 on z 14, on a chunk row's edge two voxels short of the room. The base game places no mobs.
+// and goes through (never twice while you stay put; farther off, it hits the wall). `new-ground` at `places.door`, a
+// brick house of the first village whose two-voxel opening in its north wall stands on z 570 at x -700 and -699, with
+// one `mork.bestiary:zombie_1` standing on the door's line six voxels north of it, facing in, and the spawn 15 voxels
+// west of the line and 10 north, out of its sight. The base game places no mobs.
 import { added, change } from '../lib/overlay.ts';
-import base from './base.content.ts';
+import newGround from './new-ground.ts';
+import places from './places.ts';
 
-export default change(base, {
+const [X, Z] = places.door.spawn;
+
+export default change(newGround, {
   'server.json': {
     world: {
-      terrain_seed: 1618033988947,
       mobs: {
-        'demo:door': added({ kind: 'mork.bestiary:zombie_1', x: 165, z: 8, heading_deg: 0 }),
+        'demo:door': added({ kind: 'mork.bestiary:zombie_1', x: X, z: Z, heading_deg: 0 }),
       },
     },
-    players: { spawn_x: 150, spawn_z: 4 },
+    players: { spawn_x: X - 15, spawn_z: Z - 4 },
   },
+  'time.json': { day: { start_hour: 19 } },
 });
