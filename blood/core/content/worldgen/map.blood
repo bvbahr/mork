@@ -4,9 +4,8 @@ namespace core.content.worldgen
 
 /// The countries, places and roads a world's map is worked out from. Names are only names: nothing follows from their
 /// order.
-///
-/// Keys it doesn't name are passed over: `lone` and `lone_density` are for whoever ports the houses.
 @derive(std.Json)
+@std.Json(deny_unknown_fields)
 pub struct MapContent {
     pub countries: Map<str, CountryContent>,
     pub blend: i32,
@@ -25,6 +24,8 @@ pub struct MapContent {
     pub roads: Map<str, RoadContent>,
     /// Given whenever roads are.
     pub way: Option<WayContent>,
+    pub lone: Option<std.json.Value>,
+    pub lone_density: Option<std.json.Value>,
 }
 
 /// What a road pays on its way, as `core.world.map.WayCosts` says of each.
@@ -68,13 +69,14 @@ pub struct CountryContent {
 @std.Json(deny_unknown_fields)
 pub struct StartContent { pub country: str, pub calm: i32, pub fade: i32 }
 
-/// Its `buildings` is passed over: it is for whoever ports the houses.
 @derive(std.Json)
+@std.Json(deny_unknown_fields)
 pub struct PlaceContent {
     pub level_radius: i32,
     pub rank: u32,
     /// The road it wants to its neighbours; where two differ the better one is built.
     pub asks: Option<str>,
+    pub buildings: Option<std.json.Value>,
 }
 
 /// What a square holds where no place is drawn, or where one had to give way.

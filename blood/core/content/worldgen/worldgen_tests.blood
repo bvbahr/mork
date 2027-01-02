@@ -5,11 +5,13 @@ namespace core.content.worldgen
 priv const SET: str = """
 {
 "faceted": true, "walk_slope_sq": 93080, "plants": {"passed": "over"},
-"roles": {"surface": "a:grass", "subsoil": "a:soil", "rock": "a:rock", "lamp": "a:lamp"},
+"roles": {"surface": "a:grass", "subsoil": "a:soil", "rock": "a:rock", "slab": "a:slab",
+    "ladder": "a:ladder", "window": "a:pane", "lamp": "a:lamp", "walls": ["a:wall"]},
+"stepped": {"x": 1},
 "shape": {"overhang": 32, "cave_skin": 8, "subsoil_depth": 3, "plot_margin": 9, "storey": 8, "foundation": 6,
     "door_height": 4, "roof_wall_rise": 2},
 "map": {
-    "blend": 28, "fray": 6, "lone_density": 20,
+    "blend": 28, "fray": 6, "lone_density": 20, "lone": {"a:hut": {"passed": "over"}},
     "countries": {
         "a:west": {"home": [154, 104], "base": 1, "octaves": [11, 11, 2, 0], "push": 78, "settled": 201,
             "sizes": {"a:big": 90, "a:small": 156}, "surface": "a:lawn"},
@@ -139,7 +141,9 @@ test "what the ground can't be made of is refused by its name and its bounds" {
     refuses("\"else\": \"a:path\"", "\"else\": \"a:none\"", "map: road a:paved: else names a:none, which is not there")
     refuses("\"else\": \"a:lane\"", "\"else\": \"a:paved\"", "map: road a:path: else leads back to itself")
     refuses(", \"else\": \"a:lane\"", "", "map: roads a:lane and a:path: else does not settle which is the better")
-    refuses("\"way\": {", "\"path\": {", "map: roads are given without way")
+    let at = std.text.find(SET, "\"way\": {") ?? 0
+    let way = SET[at..=std.text.find_from(SET, "}", at) ?? at]
+    refuses(way, "\"way\": null", "map: roads are given without way")
     refuses("\"steep\": 160", "\"steep\": -1", "map: way: steep -1 is outside 0..=16777216")
     refuses("\"across\": 7", "\"across\": 16777217", "map: way: across 16777217 is outside 0..=16777216")
     refuses("\"turn\": 24", "\"turn\": -1", "map: way: turn -1 is outside 0..")
@@ -177,7 +181,9 @@ test "a country's push is held against every country's land" {
 priv fn bare(with: str) -> str {
     let country = "{\"home\": [1, 0], \"base\": 7, \"octaves\": [0, 0, 0, 0], \"push\": 0, \"settled\": 0}"
     let map = "{\"countries\": {\"a:one\": $country}, \"blend\": 1, \"fray\": 0$with}"
-    std.text.replace(SET, "\"map\": {", "\"map\": $map, \"passed over\": {")
+    // The set's own map is the last thing in it.
+    let before = SET[..std.text.find(SET, "\"map\": {") ?? 0]
+    "$before\"map\": $map}"
 }
 
 /// Without places there is a map of countries, and nothing that speaks of places.
@@ -192,13 +198,27 @@ test "a map may be of countries alone" {
     }
 }
 
-test "a key that the ground's own entries don't know is refused" {
-    for (from, to) in [
-        ("\"settled\": 200,", "\"settled\": 200, \"farms\": 1,"),
-        ("\"steep\": 160", "\"steep\": 160, \"bends\": 1"),
-        ("\"overhang\": 32", "\"overhang\": 32, \"soil_angle\": 50"),
+/// Passed over without a word it would leave a world without its start country, or a village without its road.
+test "a misspelt key is refused, and one that nobody knows" {
+    for (from, to, key) in [
+        ("\"start\": {", "\"strat\": {", "strat"),
+        ("\"centre\": {", "\"center\": {", "center"),
+        ("\"lone_density\": 20", "\"lone_densty\": 20", "lone_densty"),
+        ("\"level_radius\": 48, \"rank\": 1", "\"level_radius\": 48, \"rank\": 1, \"ask\": \"a:lane\"", "ask"),
+        ("\"buildings\": {", "\"building\": {", "building"),
+        ("\"lamp\": \"a:lamp\"", "\"lamp\": \"a:lamp\", \"light\": \"a:lamp\"", "light"),
+        ("\"plants\": {", "\"plant\": {", "plant"),
+        ("\"settled\": 200,", "\"settled\": 200, \"farms\": 1,", "farms"),
+        ("\"calm\": 1024", "\"calm\": 1024, \"fades\": 1", "fades"),
+        ("\"level_radius\": 16", "\"level_radius\": 16, \"rank\": 1", "rank"),
+        ("\"stretch\": 12", "\"stretch\": 12, \"most\": 1", "most"),
+        ("\"joined_by\": \"a:paved\"", "\"joind_by\": \"a:paved\"", "joind_by"),
+        ("\"cut\": 30", "\"cut\": 30, \"cost\": 1", "cost"),
+        ("\"steep\": 160", "\"steep\": 160, \"bends\": 1", "bends"),
+        ("\"overhang\": 32", "\"overhang\": 32, \"soil_angle\": 50", "soil_angle"),
     ] {
-        assert refusal(changed(from, to)) != ""
+        let said = refusal(changed(from, to))
+        std.test.assert_eq("$key: $said", std.text.contains(said, key), true)
     }
 }
 

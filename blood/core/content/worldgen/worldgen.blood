@@ -1,8 +1,10 @@
 namespace core.content.worldgen
 
-/// Keys it doesn't name are passed over: `plants` is for whoever ports those, and `stepped` lies only on the ground of
-/// whole blocks, which the port leaves behind.
+/// What a field of type `std.json.Value` holds here and below is not looked at: it is named so that any other key is
+/// refused, until the piece that reads it is ported. Only `stepped` stays so, as it lies on the ground of whole blocks,
+/// which the port leaves behind.
 @derive(std.Json)
+@std.Json(deny_unknown_fields)
 pub struct WorldgenContent {
     pub roles: RolesContent,
     pub shape: core.world.worldgen.MorkShape,
@@ -13,12 +15,24 @@ pub struct WorldgenContent {
     /// out from degrees (`walkSlope`, content/lib/slope.ts). One for the world and every kind of body.
     pub walk_slope_sq: u32,
     pub map: MapContent,
+    pub plants: Option<std.json.Value>,
+    pub stepped: Option<std.json.Value>,
 }
 
-/// The block that fills each of the ground's roles, by its key; one block may fill several. The other roles are the
+/// The block that fills each of the ground's roles, by its key; one block may fill several. The last five are the
 /// houses'.
 @derive(std.Json)
-pub struct RolesContent { pub surface: str, pub subsoil: str, pub rock: str }
+@std.Json(deny_unknown_fields)
+pub struct RolesContent {
+    pub surface: str,
+    pub subsoil: str,
+    pub rock: str,
+    pub slab: Option<std.json.Value>,
+    pub ladder: Option<std.json.Value>,
+    pub window: Option<std.json.Value>,
+    pub lamp: Option<std.json.Value>,
+    pub walls: Option<std.json.Value>,
+}
 
 /// What `worldgen.json` holds, once its bounds are checked.
 pub fn WorldgenContent.of(text: str) -> WorldgenContent fails { core.content.Refused } {
