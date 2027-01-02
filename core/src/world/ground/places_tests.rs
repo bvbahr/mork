@@ -9,7 +9,8 @@ use super::*;
 use crate::content::{ServerLocal, SharedContent};
 use crate::world::coords::{AREA, ChunkPos, ColumnPos, EDGE};
 use crate::world::light::{LightVolume, neighbour, sky};
-use crate::world::map::square_of_voxel;
+use crate::world::map::{Square, square_of_voxel};
+use crate::world::plants::ColumnPlants;
 
 /// Air over the ground of a roofed place, in voxels: what a zombie and a player stand in.
 const HEADROOM: i32 = 4;
@@ -28,6 +29,14 @@ struct Place {
     level: Option<Level>,
     door: Option<Door>,
     wall: Option<Wall>,
+    even: Option<Even>,
+    #[serde(default)]
+    tops: Vec<NamedColumn>,
+    #[serde(default)]
+    faces: Vec<Face>,
+    full_chunks: Option<FullChunks>,
+    lookout: Option<Lookout>,
+    homes: Option<Homes>,
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -65,6 +74,56 @@ struct Wall {
     voxel: [i32; 3],
     facing: Facing,
     block: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Even {
+    from: [i32; 2],
+    to: [i32; 2],
+    within_voxels: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NamedColumn {
+    at: [i32; 2],
+    top: i32,
+    block: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Face {
+    from: [i32; 3],
+    to: [i32; 3],
+    facing: Facing,
+    blocks: Vec<String>,
+    open_voxels: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FullChunks {
+    from: [i32; 2],
+    wide: i32,
+    deep: i32,
+    at_least: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lookout {
+    metres: i32,
+    top: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Homes {
+    at: Vec<[i32; 2]>,
+    circle_metres: i32,
+    no_building_metres: i32,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -253,6 +312,178 @@ impl Held {
             if Some(self.block(wall.voxel)) != named || self.solid([wx + out_x, wy, wz + out_z]) {
                 broken.push(format!("no open face of {} at {:?}", wall.block, wall.voxel));
             }
+        }
+        broken.extend(self.broken_about(place));
+        broken
+    }
+
+    /// And of its promises about ground and walls away from its spawn.
+    fn broken_about(&self, place: &Place) -> Vec<String> {
+        let mut broken = Vec::new();
+        broken.extend(place.even.iter().filter_map(|even| self.uneven(even)));
+        for named in &place.tops {
+            let [x, z] = named.at;
+            let top = self.top(x, z);
+            if top != named.top {
+                broken.push(format!("the top of {:?} at {}, it is {top}", named.at, named.top));
+            } else if let Some(block) = &named.block
+                && self.shared.blocks().id(block) != Some(self.block([x, top, z]))
+            {
+                broken.push(format!("no {block} at {:?}", named.at));
+            }
+        }
+        broken.extend(place.faces.iter().flat_map(|face| self.broken_face(face)));
+        if let Some(full) = &place.full_chunks {
+            let count = self.full_chunks(full);
+            if count < full.at_least {
+                broken.push(format!("{} chunks with ground in their top voxel, {count} have", full.at_least));
+            }
+        }
+        if let Some(lookout) = &place.lookout {
+            let highest = self.highest(place.spawn, lookout.metres);
+            if highest > lookout.top {
+                broken.push(format!("nothing over {} within {} m, {highest} is", lookout.top, lookout.metres));
+            }
+        }
+        if let Some(homes) = &place.homes {
+            broken.extend(homes.at.iter().flat_map(|&home| self.broken_home(place.spawn, home, homes)));
+        }
+        broken
+    }
+
+    fn plants(&self, low: [i32; 2], high: [i32; 2]) -> usize {
+        let Some(rules) = self.shared.plants() else { return 0 };
+        let edge = i32::try_from(EDGE).expect("a chunk's edge");
+        let chunk = |at: i32| at.div_euclid(edge);
+        (chunk(low[1])..=chunk(high[1]))
+            .flat_map(|cz| (chunk(low[0])..=chunk(high[0])).map(move |cx| ColumnPos::new(cx, cz)))
+            .flat_map(|column| {
+                self.read(column.x * edge, column.z * edge, |built| {
+                    ColumnPlants::of(&self.map, &rules, built, self.seed, column, 0).plants
+                })
+            })
+            .flatten()
+            .filter(|plant| {
+                let at = plant.at.map(|at| at.div_euclid(Q));
+                (0..2).all(|axis| (i64::from(low[axis])..=i64::from(high[axis])).contains(&at[axis]))
+            })
+            .count()
+    }
+
+    fn uneven(&self, even: &Even) -> Option<String> {
+        let (mut low, mut high, mut built) = (i32::MAX, i32::MIN, 0);
+        for z in even.from[1]..=even.to[1] {
+            for x in even.from[0]..=even.to[0] {
+                let top = self.top(x, z);
+                (low, high) = (low.min(top), high.max(top));
+                built += usize::from(self.building(x, z));
+            }
+        }
+        let plants = self.plants(even.from, even.to);
+        // A rectangle with its corners the wrong way round holds nothing and promises nothing.
+        let holds = low <= high && high - low <= even.within_voxels && built == 0 && plants == 0;
+        (!holds).then(|| {
+            format!(
+                "even within {} from {:?} to {:?}: it goes from {low} to {high}, with {built} columns of buildings and \
+                 {plants} plants",
+                even.within_voxels, even.from, even.to
+            )
+        })
+    }
+
+    fn broken_face(&self, face: &Face) -> Vec<String> {
+        let (_, [out_x, out_z]) = face.facing.out();
+        let named: Vec<Option<MorkBlockId>> = face.blocks.iter().map(|block| self.shared.blocks().id(block)).collect();
+        let (mut others, mut shut, mut seen) = (0, 0, vec![false; named.len()]);
+        for y in face.from[1]..=face.to[1] {
+            for z in face.from[2]..=face.to[2] {
+                for x in face.from[0]..=face.to[0] {
+                    let block = Some(self.block([x, y, z]));
+                    match named.iter().position(|&named| named == block) {
+                        Some(at) => seen[at] = true,
+                        None => others += 1,
+                    }
+                    let open = |ahead| !self.solid([x + ahead * out_x, y, z + ahead * out_z]);
+                    shut += usize::from(!(1..=face.open_voxels).all(open));
+                }
+            }
+        }
+        let mut broken = Vec::new();
+        if others > 0 || shut > 0 {
+            broken.push(format!(
+                "an open face from {:?} to {:?}: {others} voxels are of other blocks, {shut} have something before them",
+                face.from, face.to
+            ));
+        }
+        broken.extend(
+            face.blocks
+                .iter()
+                .zip(seen)
+                .filter(|&(_, seen)| !seen)
+                .map(|(block, _)| format!("{block} in the face from {:?} to {:?}, there is none", face.from, face.to)),
+        );
+        broken
+    }
+
+    fn full_chunks(&self, full: &FullChunks) -> usize {
+        let edge = i32::try_from(EDGE).expect("a chunk's edge");
+        (0..full.deep)
+            .flat_map(|cz| (0..full.wide).map(move |cx| [full.from[0] + cx * edge, full.from[1] + cz * edge]))
+            .filter(|&[x, z]| {
+                (0..edge * edge).any(|at| {
+                    let (x, z) = (x + at % edge, z + at / edge);
+                    self.top(x, z).rem_euclid(edge) == edge - 1 && !self.building(x, z)
+                })
+            })
+            .count()
+    }
+
+    fn highest(&self, [x, z]: [i32; 2], metres: i32) -> i32 {
+        // Voxels are half a metre.
+        let half = 2 * metres;
+        (z - half..=z + half)
+            .flat_map(|z| (x - half..=x + half).map(move |x| (x, z)))
+            .map(|(x, z)| self.top(x, z))
+            .max()
+            .expect("a square")
+    }
+
+    fn broken_home(&self, spawn: [i32; 2], home: [i32; 2], homes: &Homes) -> Vec<String> {
+        let mut broken = Vec::new();
+        // Voxels are half a metre.
+        let reach = 2 * homes.circle_metres;
+        let (mut steps, mut built) = (0, 0);
+        for z in spawn[1].min(home[1]) - reach..=spawn[1].max(home[1]) + reach {
+            for x in spawn[0].min(home[0]) - reach..=spawn[0].max(home[0]) + reach {
+                let top = self.top(x, z);
+                let step = (self.top(x + 1, z) - top).abs().max((self.top(x, z + 1) - top).abs());
+                steps += usize::from(step > 1);
+                built += usize::from(self.building(x, z));
+            }
+        }
+        if steps > 0 || built > 0 {
+            broken.push(format!("a way to {home:?}: {steps} steps are too high, {built} columns are of buildings"));
+        }
+        let far = 2 * homes.no_building_metres;
+        // No square of the map is smaller than twice as far, so those of the four corners are all there are.
+        let corners = [[-far, -far], [far, -far], [-far, far], [far, far]].map(|[x, z]| [home[0] + x, home[1] + z]);
+        let squares: BTreeMap<Square, [i32; 2]> = corners.map(|at| (square_of_voxel(at[0], at[1]), at)).into();
+        let near = squares
+            .values()
+            .map(|&[x, z]| {
+                self.read(x, z, |built| {
+                    let past = |building: &BuiltBuilding, axis: usize, at: i32| {
+                        (building.bounds_min[axis] - at).max(at - building.bounds_max[axis]).max(0)
+                    };
+                    let near = |building: &&BuiltBuilding| {
+                        past(building, 0, home[0]).pow(2) + past(building, 2, home[1]).pow(2) < far.pow(2)
+                    };
+                    built.buildings.iter().filter(near).count()
+                })
+            })
+            .sum::<usize>();
+        if near > 0 {
+            broken.push(format!("no building within {} m of {home:?}, {near} are", homes.no_building_metres));
         }
         broken
     }
