@@ -35,7 +35,7 @@ whoever knows one finds the other.
   first routes brings it.
 - Content stays what it is: TypeScript compiled to JSON, and Luau for the UI. Luau stays a C++ library behind thin C.
 - The client keeps OpenGL 4.3 and mork's shaders, which are proven on the reference machine. A port that also changes the renderer can't tell
-  which of the two a fault comes from. With SDL3 for the window, which the owner is asked about, sokol's drawing layer goes too: Blood makes the
+  which of the two a fault comes from. SDL3 opens the window (the owner, 2027-01-02), and sokol's drawing layer goes with sokol: Blood makes the
   OpenGL calls, checked against what today's client gives the graphics card.
 - `tools/` stays Rust until the game is ported. `tools/content` and `tools/assets` check content through the Rust core, and `tools/assets` also
   takes the manifest's merge, the stamp and the folders from it. So both need the core in Blood before the Rust goes.
@@ -61,8 +61,9 @@ tick's 8 on the reference machine, so a tick that is a quarter slower fails.
   Rust's time, as players who travel already keep the workers busy.
 - The client's main thread and the graphics card are held to the frame's budget, system by system.
 
-**The Rust that is copied** is main at c0f097262, with what the branch of merge 2b (`task/load-on-facets`) and the looks' and prone's open
-branches hold where a rung says so. A list for each module says which later changes on main it lacks; it is cleared at the end of each rung.
+**The Rust that is copied** is main at c0f097262, and the looks' and prone's open branches where a rung says so. Merges 2b to 5 of
+task/base-on-facets change main under the port's hands, mostly its tests, its measured parts and the old ground that isn't ported. A list for
+each module says which later changes on main it lacks; it is cleared at the end of each rung.
 
 **Memory.** Everything of mork's own keeps its declared capacity and is made at the start (D-PSG42SGCEEZ762OS). Tests hold it with
 `std.perf.heap_allocs()` over steady ticks.
@@ -76,9 +77,10 @@ and zombies keep mork's own exact steps (D-J3CV5RMLEPKLVQIS), which client and s
   and main would hold two implementations of one thing, which the tracer rule forbids.
 - **A repository of its own.** It would split content, art and records from the code that uses them.
 - **Writing it anew from the design.** What mork knows about ground, steps and hordes is in the code's rare cases and its tests, not in the records.
-- **Finishing the new ground in Rust first.** It would give a finished thing to copy, but every line of it would be written twice. What merge 2b
-  found open goes to rung 4 instead. Its branch has run on the reference machine only in parts, so before rung 2 its tip (a50885aed) gets one
-  whole load run there. That run, faults included, is the Rust's figures on the new ground.
+- **Only repairs in Rust from the start.** It was the lead's advice, as what is still mended there is written twice. The owner chose to finish the
+  new ground first: main gets it to play on meanwhile, and the port gets a finished thing to copy and figures to be measured against.
+- **The first game on a branch beside main, which stays Rust until the port is done.** Nobody could play the port from main for most of its
+  life, and repairs would go on in two languages all that time.
 
 ## Risks & open questions
 - **Speed in the tick**, above. Blood has no signed whole number of 128 bits, and the step uses them throughout, so that arithmetic is written and
@@ -88,5 +90,7 @@ and zombies keep mork's own exact steps (D-J3CV5RMLEPKLVQIS), which client and s
   beside widening `quic`. An unencrypted or unaudited one needs the owner's word.
 - **Windows.** mork's world has been drawn there only under wine (U-FWBHAC5ORBAEMFJ4), and a first try to link a Blood program for Windows from
   Linux failed. Tried in the first round, on CI's Windows.
-- **Main moves on meanwhile.** The four folders got 100 commits in two weeks. How much of that goes on is asked of the owner.
+- **Main moves on meanwhile**, by the new ground's merges and by repairs, and by nothing else (the owner, 2027-01-02).
+- **The first game stands still in code** until the port has a server and a save, and its lead works under another user. What it needs of the
+  engine is asked of that lead before rung 2's design is fixed, so that the port's tables and save don't have to be changed for it.
 - **The language is young.** The compiler's version is pinned; each fault found goes to the milestone's Harvest with its way round.

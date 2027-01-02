@@ -10,28 +10,30 @@ success_criteria:
   - The figures of the standing budgets hold on the reference machine for the Blood build, or the owner has ruled on each one missed
   - No Rust and no C of mork's own is left in the game, apart from the thin files that Blood needs to reach a C library
   - An engine for loose bodies is chosen by the gate's figures, Box3D tried first, and a crate moves by it
+  - The first version of milestone/first-game is built in Blood, and the owner has played every step of it there
 ---
 
 # milestone/blood
 
 ## Purpose
-mork becomes a program written in Blood, as the owner decided on 2027-01-02. The criteria above are the lead's reading of that and not yet the owner's words (asked on the shelf, `blood/port-start/port-start.ask.json`).
+mork becomes a program written in Blood, as the owner decided on 2027-01-02, and "the port is done when the first game is implemented on it" (the owner, the same day). The fifth criterion is that sentence. The four before it are the lead's: they are what has to stand before a game can be built on it.
 
 ## Scope
-In: the game's core, server and client, on the new ground; an engine for loose bodies; a checker for content in Blood.
-Out: the old ground of whole blocks; route finding, which no enemy that ships uses; cars, which are milestone/vehicles; new play that main doesn't have, such as sound, doors that open and a map; content, which stays TypeScript and Luau; `tools/`, until the game is ported.
+In: the game's core, server and client, on the new ground; an engine for loose bodies; a checker for content in Blood; what the first version of milestone/first-game asks of the engine, by that milestone's own slices and criteria, with the car from milestone/vehicles.
+Out: the old ground of whole blocks; route finding, which no enemy that ships uses; new play that neither main nor the first game's first version has, such as sound; the first game's design and content, which are private (D-GL3QX5ZY5AVEO5GA); content's languages, which stay TypeScript and Luau; `tools/`, until the game is ported.
 
 ## Context & constraints
 - The owner, 2027-01-02: Claude subagents only, four at once; it needn't be exact to the byte; Box3D is likely and not settled.
 - rira (`../rira`) is the example: its toolchain, its Box3D and its way to the graphics card.
 - The owner, 2027-01-02: every plan and design is reviewed before it is carried out, and every implementation too.
-- The branch is `port/blood`. Main stays Rust, and the looks and the first game go on there under agent2, unless the owner says otherwise on the sheet.
-- The work in Rust that was handed to this session on 2027-01-01 rests until the sheet is answered: merges 2b to 5 of task/base-on-facets, Jolt's gate (task/engine-choice) and slice/prone.
+- The owner's answers of 2027-01-02 (`blood/port-start/port-start.ask.json` on the shelf): finish the new ground in Rust, then only repairs there; SDL3 for the client's window in place of sokol; the port is done as said above.
+- The lead's reading of the first answer, told to the owner and to the other leads (`handoff/2027-01-02-the-port-to-blood.md` on the shelf): merges 2b to 5 of task/base-on-facets are the last new Rust and C. Jolt's gate (task/engine-choice) and slice/prone stop there. Houses, light and the first game go on as designs, pictures and content, and their code is written in Blood. Their leads work under agent2, and who builds the first game's slices in Blood isn't settled.
+- The branch is `port/blood`. Main stays Rust until the port plays what main plays. The first game is then built on main, in Blood, and not on a branch beside it: the lead's reading too.
 - At most two agents that compile run on the build host at once, one for each lead (the owner, 2026-12-26). The lead's reading for the port, told to the owner on the sheet: one Rust build at a time over its workers, held by a lock; Blood's own builds take seconds and don't count.
 - D-EXHBTKQYWWCHTYMC (a cornerstone), D-SELCD3GEJU4FD2IF and D-3HPAQES75JLJC2T7 hold for main until the port replaces it. They are replaced then, with the owner's word.
 
 ## Next
-Rung 0, the first four: scaffold, transport, windows, capture. Their briefs and the sheet are on the shelf under `blood/`.
+Rung 0. Scaffold, transport, windows and capture were the first four. Then ground, step, tick and window; their briefs are on the shelf under `blood/briefs/`. One of the four places goes to task/base-on-facets until its merge 5. Merges into `port/blood` since the last overarching review: 0 of 5.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
