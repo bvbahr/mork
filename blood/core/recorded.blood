@@ -21,13 +21,18 @@ pub fn Chunk.read(mut from: std.bytes.Reader) -> Option<Chunk> {
     for index in 0..core.world.coords.VOLUME {
         let code = from.u8()?
         if code == 0 { continue }
-        let mark: core.movement.facets.Mark = match code {
-            1 => .Nothing,
-            2 => .Whole,
-            _ => .Shaped(core.world.shape.SolidShape.of_code(code - 2)?),
-        }
         let (x, y, z) = core.world.coords.local_xyz(index)
-        ground.set_mark([x, y, z], .Some(mark))
+        ground.set_mark([x, y, z], .Some(mark_of(code)?))
     }
     .Some(Chunk { at, blocks, ground })
+}
+
+/// The mark that a recording has as `code`, if it is one.
+pub fn mark_of(code: u8) -> Option<core.movement.facets.Mark> {
+    match code {
+        0 => .None,
+        1 => .Some(.Nothing),
+        2 => .Some(.Whole),
+        _ => .Some(.Shaped(core.world.shape.SolidShape.of_code(code - 2)?)),
+    }
 }

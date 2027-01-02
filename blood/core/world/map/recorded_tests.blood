@@ -9,6 +9,8 @@ pub struct Numbers { priv from: std.bytes.Reader }
 
 pub fn Numbers.of(bytes: [u8]) -> Numbers { Numbers { from: std.bytes.Reader.new(bytes) } }
 
+pub fn Numbers.is_empty(n: Numbers) -> bool { n.from.is_empty() }
+
 pub fn Numbers.next(mut n: Numbers) -> i64 fails { std.NotFound } { n.from.i64_le().get()? }
 
 priv fn Numbers.index(mut n: Numbers) -> u64 fails { std.NotFound } { n.next()?.to_u64() }
