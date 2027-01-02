@@ -1,6 +1,6 @@
 /// Where the port has to end the process before it goes on with a wrong number. Blood's tests can't expect a trap, and
 /// `core` may call nothing outside itself, its tests no more than the rest: so it is tried here, each in a process of its
-/// own.
+/// own. Windows has no `fork`.
 namespace bench
 
 extern service Child {
@@ -25,6 +25,7 @@ priv fn code_of(work: () -> ()) -> i32 needs { Child } {
     if status & 0xff == 0 { status >> 8 } else { -status }
 }
 
+@target(os: "linux")
 test "a share that no fall can have ends the process" {
     provide { Child } {
         let whole = std.u64.Wide { hi: 1, lo: 0 }
