@@ -39,6 +39,20 @@ test "a quotient is what the product was made of" {
     assert long > 100_000
 }
 
+test "a quotient that doesn't fit is none, and not a number" {
+    for (of, by) in [
+        (std.u64.Wide { hi: 0, lo: 5 }, 0u64),
+        (std.u64.Wide { hi: 1, lo: 0 }, 1),
+        (std.u64.Wide { hi: 9, lo: 0 }, 9),
+    ] {
+        let quotient: Option<Quotient> = try held(of, std.u64.Wide { hi: 0, lo: by })
+        assert quotient is .None
+    }
+    // A unit less comes to one less than 2^64.
+    let most: Option<Quotient> = try held(std.u64.Wide { hi: 8, lo: std.u64.MAX }, std.u64.Wide { hi: 0, lo: 9 })
+    assert most == .Some(Quotient { floor: std.u64.MAX, over: true })
+}
+
 test "a quotient rounds up where something is left over" {
     assert Quotient { floor: 4, over: false }.ceil() == 4 && Quotient { floor: 4, over: true }.ceil() == 5
 }

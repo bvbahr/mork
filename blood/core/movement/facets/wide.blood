@@ -23,8 +23,15 @@ pub fn at_most(a: std.u64.Wide, b: std.u64.Wide) -> bool { a.hi < b.hi || a.hi =
 
 /// `of / by`, for a quotient under 2^32 and a `by` from 1 to under 2^126.
 pub fn divided(of: std.u64.Wide, by: std.u64.Wide) -> Quotient {
-    if by.hi != 0 { return divided_by_wide(of, by) }
-    let (floor, rest) = std.u64.div_rem_wide(of, by.lo) ?? (std.u64.MAX, 1)
+    let quotient: Option<Quotient> = try held(of, by)
+    let .Some(quotient) = quotient else { assert false }
+    quotient
+}
+
+/// Fails where the quotient doesn't fit 64 bits, which a share of a way always does.
+priv fn held(of: std.u64.Wide, by: std.u64.Wide) -> Quotient fails { std.DivByZero, std.Overflow } {
+    if by.hi != 0 { return divided_by_wide(of, by)? }
+    let (floor, rest) = std.u64.div_rem_wide(of, by.lo)?
     Quotient { floor, over: rest != 0 }
 }
 
@@ -32,9 +39,9 @@ pub fn divided(of: std.u64.Wide, by: std.u64.Wide) -> Quotient {
 /// guess that is never over. It is one under at most: `by` keeps 62 bits or more, so that what was cut and added is
 /// less than one part in 2^61 of a quotient under 2^32.
 @cold
-priv fn divided_by_wide(of: std.u64.Wide, by: std.u64.Wide) -> Quotient {
+priv fn divided_by_wide(of: std.u64.Wide, by: std.u64.Wide) -> Quotient fails { std.DivByZero, std.Overflow } {
     let cut = 65 - by.hi.leading_zeros()
-    let (guess, _) = std.u64.div_rem_wide(shifted(of, cut), shifted(by, cut).lo + 1) ?? (std.u64.MAX, 1)
+    let (guess, _) = std.u64.div_rem_wide(shifted(of, cut), shifted(by, cut).lo + 1)?
     let next = times(by, guess + 1)
     let floor = if at_most(next, of) { guess + 1 } else { guess }
     Quotient { floor, over: !at_most(of, times(by, floor)) }
