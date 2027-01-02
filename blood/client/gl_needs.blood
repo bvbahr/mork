@@ -1,17 +1,18 @@
-/// What the client's world needs of an OpenGL, apart from GL, so that the judgement is tested without one.
+/// What the client's world needs of an OpenGL, apart from GL, so that the judgement is tested without one. The same
+/// shaders need the same of the C client: tools/harness/tests/checkout/uniforms.rs holds the numbers here to its header.
 namespace client.gl_needs
 
 /// The context the shaders are written for (`#version 430`).
 pub const MAJOR: i32 = 4
 pub const MINOR: i32 = 3
 /// The storage blocks a world shader reads in its vertex and in its fragment stage: GL 4.3 lets an implementation offer
-/// none in either (tools/harness/tests/checkout/uniforms.rs counts the shaders').
+/// none in either.
 pub const VERTEX_BLOCKS: i32 = 3
 pub const FRAGMENT_BLOCKS: i32 = 3
 /// One past the highest storage binding a world shader names.
 pub const BINDINGS: i32 = 6
 /// The uniform components a world shader declares outside blocks in its vertex and in its fragment stage, the most of
-/// any program's; GL 4.3 promises 1,024 of each, fewer than the fragment stages declare (the same file counts these).
+/// any program's; GL 4.3 promises 1,024 of each, fewer than the fragment stages declare.
 pub const VERTEX_COMPONENTS: i32 = 36
 pub const FRAGMENT_COMPONENTS: i32 = 1556
 
