@@ -236,6 +236,12 @@ test "what a walker tries for is its walk on level ground" {
     assert speeds[0] > 0.0 && speeds[0] <= the_player().walk_speed + 1e-5 && speeds[1] <= 0.0
 }
 
+test "a body reaches into the columns it shares volume with, and not into those it touches" {
+    for (radius, columns) in [(0.25f32, 0i32), (0.3, 1), (0.75, 1), (0.76, 2)] {
+        assert reach_columns(core.content.MorkHabitus { radius, ..the_player() }) == columns
+    }
+}
+
 test "an onlooker sees the ladder that a climber faces" {
     let ground = ground_of([-1; 3], [2; 3]) { p => -p[1] }
     ground.hang(4, 4, 4, 4, quarter(0))

@@ -393,6 +393,49 @@ test "no body hangs under low roofs and hanging blocks" {
 
 priv fn drawn_at(n: u64) -> f64 { (n.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 54).to_f64() / 1024.0 }
 
+/// Ground of random depths, of roofs, pinches and pockets, with one voxel in twenty marked and rooms of 2 to 6 voxels a
+/// side dug into it, as the Rust's tests draw it by `seed`.
+priv fn warren(seed: u64) -> Store {
+    let ground = ground_of([0; 3], [4; 3]) { p =>
+        let mixed = seed ^ 0x9e37_79b9_7f4a_7c15
+        for place in p {
+            mixed = (mixed ^ (place / 4.0).to_i32_sat().to_u64()).wrapping_mul(0xbf58_476d_1ce4_e5b9)
+            mixed ^= mixed >> 31
+        }
+        ((mixed % 1536).to_f64() - 1000.0) / 256.0
+    }
+    let marks = Rng { state: seed | 1 }
+    for _ in 0..4 * 4 * 4 * 16 * 16 * 16 / 20 {
+        let voxel = [marks.to(64), marks.to(64), marks.to(64)]
+        ground.set_mark(voxel, if marks.to(2) == 0 { Mark.Nothing } else { Mark.Whole })
+    }
+    let rooms = Rng { state: seed.rotate_left(17) | 1 }
+    for _ in 0..600 {
+        let low = [rooms.to(64), rooms.to(64), rooms.to(64)]
+        let size = [2 + rooms.to(5), 2 + rooms.to(5), 2 + rooms.to(5)]
+        // What of a room is past the ground that is held is no voxel of it.
+        ground.dig(low, [
+            std.num.min(low[0] + size[0], 64),
+            std.num.min(low[1] + size[1], 64),
+            std.num.min(low[2] + size[2], 64),
+        ])
+    }
+    ground
+}
+
+/// A fall of 1/64 m or more that got no unit lower goes back to its start.
+test "a fall that got no lower takes the question's own way" {
+    let world = World.new(warren(1), the_player(), 30)
+    let state = core.movement.ActorState {
+        position: core.actors.position.MorkPosition { chunk: [1, 1, 1], offset: [1.3994646, 0.48722267, 6.0146313] },
+        velocity: [0.0, -0.8000001, 0.0],
+        ..core.movement.ActorState.NEW
+    }
+    let next = world.step(state, core.movement.MoveInput.NEUTRAL)
+    assert next.grounded
+    std.test.assert_eq("how far it sank", sank(state, next), 10_520)
+}
+
 test "a fall onto steep ground slides to its foot and stands" {
     let world = World.new(under { x, _z => 8.0 + std.num.max(x - 8.0, 0.0) * tan(60.0) }, the_player(), 30)
     let end = world.after(placed([6.0, 9.0, 4.0]), core.movement.MoveInput.NEUTRAL, 60)

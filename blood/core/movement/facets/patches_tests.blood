@@ -174,6 +174,187 @@ test "a walk gets out from under a roof by a crawl" {
     }
 }
 
+/// How far a body comes in half a second that already walks toward `yaw` at its speed, in metres.
+priv fn World.walks_on(mut w: World, chunk: [i32; 3], offset: [f32; 3], yaw: u16) -> f32 {
+    let wished = core.movement.wanted_velocity(w.reach.habitus.walk_speed, forward(yaw))
+    let start = core.movement.ActorState { grounded: true, ..at(chunk, offset, [wished[0], 0.0, wished[1]], yaw) }
+    let way = start.position.to(w.after(start, forward(yaw), 15).position)
+    way[0].hypot(way[2])
+}
+
+/// Places off long random runs: on a slope within the limit, at a slant into a side past it. The parts of a climb get
+/// shorter before the side until one is a crawl, cut short by the side itself or given up for it, and the side is then
+/// what stands there.
+test "a walk into a steep side from a slope goes along the side" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let world = World.new(calm_patch().ground(false)?, the_player(), 30)
+        for (habitus, offset, yaw, side) in [
+            (the_player(), [3.9520283f32, 3.6408796, 4.5426884], 65_451u16, [-895.0f32, 1199.0]),
+            (a_zombie(), [2.407135, 2.0451927, 2.606329], 64_796, [-895.0, 865.0]),
+        ] {
+            world.holds(habitus, 30)
+            let way = world.walks_on([9, -2, 28], offset, yaw)
+            // The walk's share along the side, by how that grows, of which half is asked.
+            let wished = core.movement.wanted_velocity(habitus.walk_speed, forward(yaw))
+            let along = (wished[0] * side[1] - wished[1] * side[0]).abs() / side[0].hypot(side[1])
+            std.test.assert_msg(way > along * 0.5 / 2.0, "$way m, at $along m a second along the side")
+        }
+    }
+}
+
+/// Places off long random runs, within the limit all round, where a climb that is held to the slope of the facet it met
+/// would be stopped and turned. The walk goes on at its full speed.
+test "a walk goes up a slope steeper than the facet before it" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let world = World.new(calm_patch().ground(false)?, the_player(), 30)
+        for (chunk, offset, yaw) in [
+            ([9i32, -2, 28], [0.1831789f32, 6.881157, 5.949278], 50_343u16),
+            ([8, -1, 27], [3.1714783, 4.871355, 7.99854], 50_509),
+        ] {
+            let way = world.walks_on(chunk, offset, yaw)
+            std.test.assert_msg(way > 0.95 * the_player().walk_speed * 0.5, "$way m in half a second")
+        }
+    }
+}
+
+/// How near to what refuses it a climb may stop, in units: an eighth of a part as long as it tries first.
+priv const SHORTEST: i32 = 6_874
+
+/// Whether a facet past the limit is there that a body may stand for where it was asked to walk toward `yaw`: one that
+/// it touches, or one as near as a climb stops before, on the sides that it was asked toward.
+priv fn World.meets_steep(mut w: World, state: core.movement.ActorState, yaw: u16) -> bool {
+    // From the place's own chunk, as metres from the world's origin lose units.
+    let feet: [i32; 3] = [0; 3]
+    for i in 0u64..3 { feet[i] = (state.position.offset[i].to_f64() * METRE.to_f64()).round().to_i32_sat() }
+    let near = w.reach.body.at(feet)
+    let turn = yaw.to_f64() / 65_536.0 * 2.0 * std.f64.PI
+    for (i, way) in [(0u64, turn.sin()), (1, 0.0), (2, turn.cos())] {
+        // A heading along one axis asks for none of the other, though the sine of half a turn is not quite 0.
+        near.low[i] -= if way < -1e-9 { SHORTEST } else { 2 }
+        near.high[i] += if way > 1e-9 { SHORTEST } else { 2 }
+    }
+    assert w.cells.gather_within(w.ground, state.position.chunk, near)
+    let (limit, steep) = (w.cells.limit, false)
+    w.cells.each_piece(near) { piece =>
+        if piece is .Field(field) {
+            for t in 0..core.movement.facets.depth.TETRAHEDRA {
+                let grows = field.shape.grows[t]
+                if field.asks >> t.to_u32() & 1 == 0 || limit.holds(grows) { continue }
+                let met = core.movement.facets.depth.greatest(field.shape.low_depth, grows, t, field.clip, .None)
+                if met is .Some(most) && most.depth > 0 { steep = true }
+            }
+        }
+    }
+    steep
+}
+
+/// What "a walk on calm ground stops only at a facet past the limit" asks, asked where the answer is known.
+test "a steep face behind a body is no reason for it to stand" {
+    // Ground that rises at 20 degrees toward x, and behind x = 4 m at 60 the other way. The body lies on the gentle side
+    // with the steep face 5 mm behind its box.
+    let ground = under { x, _z => 8.0 + if x < 8.0 { (8.0 - x) * tan(60.0) } else { (x - 8.0) * tan(20.0) } }
+    let world = World.new(ground, the_player(), 30)
+    let state = world.lie([4.2, 5.0, 8.0])
+    assert world.meets_steep(state, WEST)
+    assert !world.meets_steep(state, EAST)
+}
+
+/// A start drawn over the patch's middle, far enough from its sides for a walk, or none where it is in the ground.
+priv fn World.let_go_over(mut w: World, patch: Patch, mut r: Rng) -> Option<core.movement.ActorState> {
+    let (x, z) = (r.to(160).to_f32() / 10.0, r.to(160).to_f32() / 10.0)
+    let state = placed(patch.over(8.0 + x, 8.0 + z))
+    if w.clear(state) { .Some(state) } else { .None }
+}
+
+/// Whether the body is over the patch, two metres and more from its sides.
+priv fn Patch.holds(p: Patch, state: core.movement.ActorState) -> bool {
+    let (low, at) = (p.over(0.0, 0.0), metres(state))
+    at[0] >= low[0] + 2.0 && at[0] < low[0] + 30.0 && at[2] >= low[2] + 2.0 && at[2] < low[2] + 30.0
+}
+
+test "a walk on calm ground stops only at a facet past the limit" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let (r, patch, stopped) = (Rng { state: 3 }, calm_patch(), 0u32)
+        let world = World.new(patch.ground(false)?, the_player(), 30)
+        for habitus in [the_player(), a_zombie()] {
+            world.holds(habitus, 30)
+            let walks = 0u32
+            while walks < 40 {
+                let .Some(start) = world.let_go_over(patch, mut r) else { continue }
+                let now = world.after(start, core.movement.MoveInput.NEUTRAL, 90)
+                if !now.grounded { continue }
+                walks += 1
+                let (yaw, slow, met) = (r.to(65_536).to_u16(), 0u32, true)
+                for _ in 0..90 {
+                    let next = world.step(now, forward(yaw))
+                    let way = now.position.to(next.position)
+                    let lands = !now.grounded && next.grounded
+                    now = next
+                    if way[0].hypot(way[2]) >= habitus.walk_speed / 300.0 {
+                        slow = 0
+                        met = true
+                        if !patch.holds(now) { break }
+                        continue
+                    }
+                    slow += 1
+                    // A tick that comes down has no walk of its own: it goes by what the fall left of the speed, which
+                    // the faces it fell along may have taken, so nothing need have met it.
+                    met = met && (lands || world.meets_steep(now, yaw))
+                    if slow < 21 { continue }
+                    std.test.assert_msg(met, "stands at ${now.position} toward $yaw")
+                    stopped += 1
+                    break
+                }
+            }
+        }
+        std.test.assert_msg(stopped > 0, "no walk was stopped")
+    }
+}
+
+/// Bodies that walk and jump about, which are out of the ground after each tick (`World.step`) and at the end where a
+/// walk with jumps takes them away from: on strewn ground a pit may hold one, and untouched ground holds none.
+test "roaming bodies stay clear of the ground and none sticks on untouched ground" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let r = Rng { state: 19 }
+        for patch in [rough_patch(), calm_patch()] {
+            for strewn in [false, true] {
+                let world = World.new(patch.ground(strewn)?, the_player(), 30)
+                for habitus in [the_player(), a_zombie()] {
+                    world.holds(habitus, 30)
+                    let bodies = 0u32
+                    while bodies < 3 {
+                        let .Some(now) = world.let_go_over(patch, mut r) else { continue }
+                        bodies += 1
+                        let yaw = 0u16
+                        for tick in 0u32..90 {
+                            if tick % 20 == 0 { yaw = r.to(65_536).to_u16() }
+                            let jump = r.to(20) == 0
+                            let next = world.step(now, core.movement.MoveInput { jump, ..forward(yaw) })
+                            if !patch.holds(next) { break }
+                            now = next
+                        }
+                        let away = world.gets_away(now)
+                        std.test.assert_msg(away || strewn, "stuck on untouched ${patch.name} at ${now.position}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Whether a walk with jumps toward one of eight headings takes the body half a metre away within a second.
+priv fn World.gets_away(mut w: World, state: core.movement.ActorState) -> bool {
+    for heading in 0u16..8 {
+        let now = state
+        for _ in 0..30 {
+            now = w.step(now, core.movement.MoveInput { jump: true, ..forward(heading * (EAST / 2)) })
+            let way = state.position.to(now.position)
+            if way[0].hypot(way[2]) > 0.5 { return true }
+        }
+    }
+    false
+}
+
 /// A walk on the strewn calm patch, drawn as the 11,195th of a longer trial, whose dearest tick takes 272 sweeps: what a
 /// cap of 256 would end.
 test "the cap ends no tick of natural ground" {

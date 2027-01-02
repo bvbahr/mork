@@ -60,6 +60,12 @@ pub fn tried(reach: Reach, state: core.movement.ActorState, input: core.movement
     reach.hold(core.movement.walking(reach.habitus, reach.dt, state, input), state.grounded, input.jump)
 }
 
+/// The voxel columns either side of its own that an actor of `habitus` in the middle of one reaches into, which touching
+/// does not.
+pub fn reach_columns(habitus: core.content.MorkHabitus) -> i32 {
+    BodyBox.new(habitus.radius, habitus.height).reach_columns()
+}
+
 /// An actor of `reach`'s kind that stands in the middle of the voxel column at `x` and `z`, on the highest clear place
 /// from the voxel row `from` to under `to` that bears it as a step would find it. None where there is no such place,
 /// and no look past a chunk that is not held.
