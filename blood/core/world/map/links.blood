@@ -29,8 +29,8 @@ pub const PARTNERS: [[i64; 2]; 16] = [
 
 /// The squares each way, from a place's own, whose places can rule one of its links out, and the squares along a side of
 /// all of them. `25` stands for the square of this as an array's length.
-priv const REACH: i64 = 2
-priv const AROUND: i64 = 2 * REACH + 1
+const REACH: i64 = 2
+const AROUND: i64 = 2 * REACH + 1
 
 /// The square `by` from `square`.
 @inline

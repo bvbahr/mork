@@ -5,16 +5,16 @@
 namespace core.world.map
 
 /// An arch is flat this many stages from either end, so that a road meets its places as a straight way does.
-priv const PAD: u64 = 2
+const PAD: u64 = 2
 /// A link of fewer stages has no arch; no link between two squares has.
-priv const LEAST_STAGES: u64 = 10
+const LEAST_STAGES: u64 = 10
 /// The most a link's chord climbs, in thousandths, for its arch to be whole, and from how much on there is none: a bend
 /// on a steep climb would cost the road.
 priv const GENTLE: i64 = 80
 priv const STEEP: i64 = 150
 /// How large an arch is drawn, and where along it its top is, in percent.
-priv const SIZES: [i64; 2] = [55, 100]
-priv const APEXES: [i64; 2] = [40, 60]
+const SIZES: [i64; 2] = [55, 100]
+const APEXES: [i64; 2] = [40, 60]
 /// The farthest out content may ask an arch to reach, in voxels.
 pub const MAX_BEND_REACH: i64 = 192
 /// The lengths of link content may name for an arch of its full reach: the shortest and the longest link.

@@ -73,6 +73,17 @@ pub fn Numbers.map(mut n: Numbers) -> Map fails { std.NotFound } {
     Map { countries, blend, fray, start: .Some(start), places: .Some(places), roads, way }
 }
 
+/// The map of the recording beside the code, for tests of what every map holds to.
+fn recorded_map() -> Map
+    needs { std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let (bytes, _) = core.recorded.recording("map", KEPT)?
+    let from = Numbers.of(bytes.view_of())
+    for _ in 0u64..2 { from.next()? }
+    from.map()?
+}
+
 /// A digest of numbers.
 struct Digest { told: u64 = core.world.hash.OFFSET_BASIS }
 
@@ -182,10 +193,33 @@ priv fn ground(m: Map, seed: u64, list: List) -> u64 {
     digest.told
 }
 
+/// Columns along 32 ways out of the square's own place, over the ragged edge where its ground ends: a grid that says so
+/// little of each place would miss an edge a voxel off.
+priv fn edge(list: List) -> Vec<[i64; 2]> {
+    let asked: Vec<[i64; 2]> = Vec.new()
+    let .Some(place) = list.own_place() else { return asked }
+    if place.kind is .None { return asked }
+    for ray in 0i64..32 {
+        let (side, along) = (if ray % 2 == 0 { 32i64 } else { -32 }, ray * 6 % 64 - 32)
+        let way: [i64; 2] = if ray % 4 < 2 { [along, side] } else { [side, along] }
+        for out in place.level_radius * 5 / 8..place.level_radius + 24 {
+            let at: [i64; 2] = [0; 2]
+            for i in 0u64..2 {
+                let corner = list.square[i] * SQUARE
+                at[i] = std.num.clamp(corner + place.at[i] / Q + way[i] * out / 32, corner, corner + SQUARE)
+            }
+            asked.push(at)
+        }
+    }
+    asked
+}
+
 priv fn layers(m: Map, seed: u64, list: List) -> u64 {
     let digest = Digest {}
     let source = core.world.map.noise.Afresh {}
-    for at in columns(list.square, false) {
+    let asked = columns(list.square, false)
+    for at in edge(list) { asked.push(at) }
+    for at in asked {
         let layers = list.layers(m, mut source, seed, at[0], at[1])
         digest.take_all([layers.surface.to_i64(), layers.subsoil.to_i64()])
     }

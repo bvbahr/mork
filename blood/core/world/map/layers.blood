@@ -5,8 +5,8 @@ namespace core.world.map
 
 /// How far past a place's level ground its own layers go, in voxels, and how much farther or less far by the edge's lobes:
 /// 2 to 10 m. Every building of a place stands on its level ground.
-priv const PLACE_PAST: i64 = 12
-priv const PLACE_LOBES: i64 = 8
+const PLACE_PAST: i64 = 12
+const PLACE_LOBES: i64 = 8
 
 @inline
 priv fn Country.layers_of(c: Country, in_place: bool) -> Layers { if in_place { c.place_layers } else { c.layers } }

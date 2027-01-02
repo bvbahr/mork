@@ -1,0 +1,144 @@
+namespace core.world.map
+
+/// The shortest and the longest stage that a link of `stages` stages between two squares has.
+priv fn stage_lengths(stages: u64) -> [i64; 2] {
+    let n = stages.to_i64()
+    [
+        std.num.max(BEND_LENGTHS[0] * Q, (STAGE * n - STAGE / 2) * Q) / n,
+        std.num.min(BEND_LENGTHS[1] * Q, (STAGE * n + STAGE / 2) * Q - 1) / n,
+    ]
+}
+
+/// The slope of a road's spline lies between the changes of offset from stage to stage, and its second derivative is the
+/// change of those over a stage squared.
+test "however long a stage is, the guards hold a road's slant to 27.7 degrees and its curve to a radius of 116 m" {
+    for long in STAGE * Q * 15 / 16..=LONGEST_STAGE {
+        assert most_slant(long) * OFFSET_UNIT * 40 <= long * 21
+        assert long * long >= most_bend(long) * OFFSET_UNIT * MIN_RADIUS * Q
+    }
+}
+
+/// Weaves as far to one side and the other as `swing` stations long, each step the one that bends the hardest towards
+/// the side it makes for, as far as the corridor leaves it a step.
+priv fn weave(course: Course, swing: u64) -> LinkRoad {
+    let road = LinkRoad.new([[0, 0], [1, 0]], [0, 0], [STAGE * course.stages.to_i64(), 0], course.stages)
+    let (lane, arrived, reached) = (0i64, 0i64, 0u64)
+    for i in 0..course.stages {
+        let towards: i64 = if (i + swing / 2) / swing % 2 == 0 { 1 } else { -1 }
+        let tries: [i64; 3] = if i == 0 { [0; 3] } else { [towards, 0, -towards] }
+        let taken: Option<(i64, i64)> = .None
+        for turn in tries {
+            if taken is .None && course.step(i, lane, arrived, arrived + turn) is .Some(step) {
+                taken = .Some((step.next, arrived + turn))
+            }
+        }
+        let .Some((next, by)) = taken else { break }
+        lane = next
+        arrived = by
+        reached = i + 1
+        road.side[reached] = course.offset(reached, lane)
+    }
+    road.stages = reached
+    road
+}
+
+test "the worst ways that a step allows keep the slant and the radius" {
+    for stages in LEAST_STAGES..STATIONS {
+        for long in stage_lengths(stages) {
+            // Over the lanes alone no step comes to the guard on the bend; round an arch it does.
+            for n in 0u64..12 {
+                let (swing, height) = (3 + n / 2, if n % 2 == 0 { 0 } else { most_height(stages, long) })
+                let road = weave(Course.new(arch(stages, height, APEXES[0], 1), stages, long), swing)
+                assert road.stages > stages / 2 || height > 0
+                let (_, before) = road.offset(0)
+                let t: i64 = 64
+                while t <= road.whole() {
+                    // Offsets in 256ths, slopes in 256ths a stage, a 64th of a stage apart.
+                    let (_, slope) = road.offset(t)
+                    assert slope.abs() * 40 <= long * 21 + 40
+                    assert (slope - before).abs() * 64 * MIN_RADIUS * Q <= long * long + 128 * MIN_RADIUS * Q
+                    before = slope
+                    t += 64
+                }
+            }
+        }
+    }
+}
+
+test "an arch lies flat at both ends and inside the guards" {
+    for stages in LEAST_STAGES..STATIONS {
+        for long in stage_lengths(stages) {
+            let most = most_height(stages, long)
+            assert most > 0
+            for apex in [APEXES[0], 47, APEXES[1]] {
+                for (height, side) in [(most, 1i64), (most, -1), (most / 2, 1), (1, -1)] {
+                    let bow = arch(stages, height, apex, side)
+                    for i in 0..bow.len {
+                        assert i > PAD && i + PAD < stages || bow[i] == 0
+                        assert bow[i] * side >= 0 && bow[i].abs() <= height
+                    }
+                    for i in 1..=stages {
+                        let slant = bow[i] - bow[i - 1]
+                        assert slant.abs() * 10 <= most_slant(long) * 9 + 10
+                        if i < 2 { continue }
+                        let bend = slant - (bow[i - 1] - bow[i - 2])
+                        assert bend.abs() * 10 <= most_bend(long) * 9 + 20
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Whether a way on `course` that leaves its first station `first` lanes a stage aside can reach the far place, by the
+/// steps the search itself takes.
+priv fn reaches(course: Course, first: i64) -> bool {
+    let at: [[bool; 33]; 5] = [[false; 33]; 5]
+    at[(first + 2).to_u64()][row(0)] = true
+    for i in 0..course.stages {
+        let next: [[bool; 33]; 5] = [[false; 33]; 5]
+        for m in -2i64..=2 {
+            for lane in -SIDE_LANES..=SIDE_LANES {
+                if !at[(m + 2).to_u64()][row(lane)] { continue }
+                for to in m - 1..=m + 1 {
+                    if course.step(i, lane, m, to) is .Some(step) { next[(to + 2).to_u64()][row(step.next)] = true }
+                }
+            }
+        }
+        at = next
+    }
+    let arrived = false
+    for m in 0u64..5 { arrived = arrived || at[m][row(0)] }
+    arrived
+}
+
+/// The tallest arch at the shortest stage it is allowed on, where the guards are tightest, and at the longest.
+test "a way reaches its far place round the tallest arches, however it has to begin" {
+    for stages in LEAST_STAGES..STATIONS {
+        for long in stage_lengths(stages) {
+            for apex in APEXES {
+                let bow = arch(stages, most_height(stages, long), apex, 1)
+                let course = Course.new(bow, stages, long)
+                for first in -2i64..=2 { assert reaches(course, first) }
+            }
+        }
+    }
+}
+
+test "an arch yields to the grade and is drawn within its bounds" {
+    for (grade, keep) in [(0i64, 100i64), (80, 100), (115, 50), (149, 1), (150, 0), (9000, 0)] {
+        assert kept_at(grade) == keep
+    }
+    let (lefts, least, most) = (0u64, [100i64; 2], [0i64; 2])
+    for i in 0i64..1000 {
+        let bend = Bend.drawn(5, [[i, 0], [i + 1, 0]], 70)
+        assert bend.keep == 70 && bend.side.abs() == 1
+        if bend.side == 1 { lefts += 1 }
+        for (n, drawn) in [(0u64, bend.size), (1, bend.apex)] {
+            least[n] = std.num.min(least[n], drawn)
+            most[n] = std.num.max(most[n], drawn)
+        }
+    }
+    assert lefts > 400 && lefts < 600
+    assert least == [SIZES[0], APEXES[0]] && most == [SIZES[1], APEXES[1]]
+}

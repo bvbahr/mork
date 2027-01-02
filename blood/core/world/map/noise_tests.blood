@@ -1,0 +1,79 @@
+namespace core.world.map.noise
+
+test "a root is the whole one just under and over every kind of square" {
+    // The greatest root there is, and the last whose square a float holds exactly.
+    let (greatest, exact) = (3037000499i64, 94906265i64)
+    for i in 0i64..4096 {
+        for root in [i, exact - 2048 + i, greatest - 1 - i, greatest / 4096 * i] {
+            let square = root * root
+            assert isqrt(square) == root && isqrt(square + 2 * root) == root
+            if root > 0 { assert isqrt(square - 1) == root - 1 }
+        }
+    }
+    assert isqrt(std.i64.MAX) == greatest && isqrt(greatest * greatest) == greatest
+}
+
+test "a divisor divides as the processor does" {
+    for by in [1i64, 2, 3, 7, 27, 59, 255, 65536, 435_199, 481_792, 963_583, 1 << 40, std.i64.MAX - 1, std.i64.MAX] {
+        let divisor = Divisor.new(by)
+        for i in 0u64..600 {
+            // A third are drawn, a third lie round a multiple, and a third at the end of what there is.
+            let drawn = draw(3, 1, [i.to_i64(), 0]).to_i64() >> (i % 50).to_i64()
+            let n = match i % 3 {
+                0 => drawn,
+                1 => drawn / by * by + (i / 3 % 3).to_i64() - (if drawn > 0 { 2 } else { 0 }),
+                _ => std.i64.MAX - i.to_i64(),
+            }
+            for n in [n, -n] { assert divisor.of(n) == n / by && divisor.floor_of(n) == n.div_floor(by) }
+        }
+    }
+    assert Divisor.new(7).floor_of(std.i64.MIN) == std.i64.MIN.div_floor(7)
+}
+
+test "a ragged edge reaches both its ends and changes no faster than is reckoned" {
+    let (least, most) = (0i64, 0i64)
+    let share: i64 = 0
+    for i in 0i64..20_000 {
+        let drawn = draw(9, 77, [i, -i])
+        let (x, z) = (drawn.to_i32().to_i64() >> 16, (drawn >> 32).to_i32().to_i64() >> 16)
+        let here = ragged(5, PATCHES, x, z)
+        least = std.num.min(least, here)
+        most = std.num.max(most, here)
+        for reach in [1i64, 4, 16] {
+            let changed = (ragged(5, PATCHES, x + reach, z - reach) - here).abs()
+            assert changed <= ragged_change(reach)
+            share = std.num.max(share, 100 * changed / ragged_change(reach))
+        }
+    }
+    assert -MIDDLE <= least && least < -MIDDLE * 9 / 10 && MIDDLE * 9 / 10 < most && most <= MIDDLE
+    // By so little less that the reckoning would not hold of anything.
+    assert share > 50
+}
+
+test "kept cells answer as ones drawn afresh, whatever was asked before" {
+    let cells = Cells.new()
+    let fields: [(u64, i64); 8] = [
+        (CLIMATE[0], 12),
+        (CLIMATE[0] + 1, 11),
+        (CLIMATE[1], 12),
+        (CLIMATE[1] + 1, 11),
+        (DISTRICT, 13),
+        (LAND, 10),
+        (LAND + 1, 8),
+        (LAND + 2, 6),
+    ]
+    for i in 0i64..4_000 {
+        let drawn = draw(1, 1, [i, i])
+        // Few enough cells that most are asked twice, eight apart so that some take another's room, and the world's end.
+        let far: i64 = match i % 16 {
+            0 => (1 << 30) - 0x20000,
+            1 => -(1 << 30),
+            _ => 0,
+        }
+        let (x, z) = (far + (drawn & 0x1ffff).to_i64(), -far + (drawn >> 32 & 0x1ffff).to_i64() - 0x10000)
+        let seed: u64 = if i / 500 % 2 == 0 { 5 } else { 42 }
+        for (salt, shift) in fields {
+            assert slow(mut cells, seed, salt, x, z, shift) == value(seed, salt, x, z, shift)
+        }
+    }
+}

@@ -1,0 +1,58 @@
+namespace core.world.map
+
+priv fn level_line(long: i64, stages: u64) -> Line { Line { start: [0; 2], axis: [long, 0], long: long * Q, stages } }
+
+/// A way with a price on leaving its arch lies on it station by station, and one without bends lies straight.
+test "a way over level land lies on its arch" {
+    let line = level_line(1700, 27)
+    let drawn = Bend { side: -1, size: 100, apex: 45, keep: 100 }
+    let routing = Routing.new()
+    // The arch of 80 m is cut down to what the guards allow over this link: 68 m.
+    for (reach, far) in [(0i64, 0i64), (160, 2181)] {
+        let costs = WayCosts { across: 6, turn: 24, bend_reach: reach, bend_length: 1700, bend: 12 }
+        let height = drawn.height(costs, line.stages, line.long / 27, 1700)
+        let side = routing.way(line, costs, drawn, 0, 0)
+        assert side == .Some(arch(line.stages, height, drawn.apex, drawn.side))
+        let least: i64 = 0
+        if side is .Some(side) { for at in side { least = std.num.min(least, at) } }
+        assert least == -far
+    }
+}
+
+/// The one level way over this land climbs to the sixteenth lane, 128 m off the link's line, and comes back.
+test "a way may stand on every lane its station has" {
+    let line = level_line(1920, 30)
+    let moves: [i64; 19] = [2, 2, 2, 2, 2, 2, 2, 1, 1, 0, -1, -2, -2, -2, -2, -2, -2, -2, -1]
+    let want: [i64; 60] = [0; 60]
+    for i in 0..moves.len { want[i + 1] = want[i] + moves[i] }
+    assert want[9] == SIDE_LANES && want[19] == 0
+    let routing = Routing.new()
+    for i in 0..STATIONS {
+        for lane in 0..LANES { routing.land[i][lane] = 1000 * Q }
+        routing.land[i][row(want[i])] = 0
+    }
+    let .Some(side) = routing.way(line, WayCosts { steep: MAX_WAY_COST }, Bend.NONE, 2, 0) else {
+        assert false
+        return
+    }
+    for i in 0..side.len { assert side[i] == want[i] * LANE_UNITS }
+}
+
+/// Over a dip of 100 voxels at one station, far from both ends.
+test "a lowered road stands three quarters of its cut over the lowest line its climb allows" {
+    let routing = Routing.new()
+    routing.land[15][row(0)] = -100 * Q
+    let road = LinkRoad.new([[0, 0], [1, 0]], [0, 0], [1920, 0], 30)
+    assert routing.profile(mut road, 22, [0, 0], [0, 0], .Some(32 * Q))
+    assert road.height[15] == -76 * Q
+}
+
+test "places too far apart in height for a road's climb get none" {
+    let routing = Routing.new()
+    let road = LinkRoad.new([[0, 0], [1, 0]], [0, 0], [1920, 0], 30)
+    // 30 stages of 64 voxels, less the two at its ends where it is level, climb 10 in 100.
+    assert routing.profile(mut road, 10, [0, 170 * Q], [0, 0], .None)
+    assert road.height[0] == 0 && road.height[30] == 170 * Q
+    for i in 0u64..30 { assert road.height[i + 1] - road.height[i] <= 64 * Q / 10 }
+    assert !routing.profile(mut road, 10, [0, 190 * Q], [0, 0], .None)
+}

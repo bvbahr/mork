@@ -45,7 +45,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         out.push(links(&map, seed, square, &mut asked, &mut made));
         out.push(roads(&list, square, &mut made));
         out.push(ground(&map, seed, square, &list, &past, &mut made));
-        out.push(layers(&map, seed, square, &list, &past, &mut made));
+        let edge = edge(&map, seed, square, &mut asked);
+        out.push(layers(&map, seed, square, &edge, &list, &past, &mut made));
     }
     eprintln!("{made:?}");
     Ok(fs::write(file, out.into_iter().flat_map(i64::to_le_bytes).collect::<Vec<_>>())?)
@@ -62,8 +63,8 @@ struct Made {
     grounds: std::collections::BTreeSet<u16>,
 }
 
-/// Squares with what few have: four with a tunnel, and four with a road that shapes only the nodes past their border.
-/// They come first, so that the recording kept beside the port has them.
+/// Squares with what few have: four with a tunnel, and four with a road in their list only for the nodes past their
+/// border. They come first, so that the recording kept beside the port has them.
 const RARE: [(u64, Square); 8] = [
     (SEEDS[4], [1, 3]),
     (SEEDS[4], [4, 1]),
@@ -241,10 +242,27 @@ fn ground(map: &Map, seed: u64, square: Square, list: &List, past: &Past, made: 
     digest.told()
 }
 
+/// Columns along 32 ways out of the square's own place, over the ragged edge where its ground ends: a grid that says so
+/// little of each place would miss an edge a voxel off.
+fn edge(map: &Map, seed: u64, square: Square, asked: &mut Asked) -> Vec<[i64; 2]> {
+    let place = Survey::new(map, seed, square, asked).expect("the content's map has places").place(square);
+    let Some(kind) = place.kind else { return Vec::new() };
+    let level = map.places.as_ref().expect("the content's map has places").kinds[kind].level_radius;
+    let corner = square.map(|n| n * SQUARE);
+    (0..32)
+        .flat_map(|ray| (level * 5 / 8..level + 24).map(move |out| (ray, out)))
+        .map(|(ray, out)| {
+            let (side, along) = (if ray % 2 == 0 { 32 } else { -32 }, ray * 6 % 64 - 32);
+            let way = if ray % 4 < 2 { [along, side] } else { [side, along] };
+            [0, 1].map(|i| (place.at[i] + way[i] * out / 32).clamp(corner[i], corner[i] + SQUARE))
+        })
+        .collect()
+}
+
 /// What the ground is made of, and the roads' treads on it.
-fn layers(map: &Map, seed: u64, square: Square, list: &List, past: &Past, made: &mut Made) -> i64 {
+fn layers(map: &Map, seed: u64, square: Square, edge: &[[i64; 2]], list: &List, past: &Past, made: &mut Made) -> i64 {
     let mut digest = Digest::new();
-    for [x, z] in grid(square) {
+    for [x, z] in grid(square).chain(edge.iter().copied()) {
         let layers = list.layers(map, seed, x, z);
         made.grounds.insert(layers.surface);
         digest.take(both(layers));

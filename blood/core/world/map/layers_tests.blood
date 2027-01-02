@@ -1,0 +1,94 @@
+namespace core.world.map
+
+priv const SEED: u64 = 5
+
+test "a border lies in patches no farther out than its fray, and alike ground has none" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_fray()? }
+}
+
+priv fn hold_fray()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let m = recorded_map()?
+    let list = List.new()
+    let source = core.world.map.noise.Cells.new()
+    let (hard, alike) = (m.clone(), m.clone())
+    hard.fray = 0
+    for i in 0..alike.countries.len() { alike.countries[i].layers = Layers { surface: 203, subsoil: 204 } }
+    // How many columns have the ground of a farther country, by whether that comes before the nearest in the map.
+    let swapped: [u64; 2] = [0; 2]
+    for line in -12i64..12 {
+        for step in -6000i64..6000 {
+            let (x, z) = (step * 5, line * 1511)
+            let (away, nearest) = m.homes_away(mut source, SEED, x, z)
+            let own = m.countries[nearest].layers
+            assert list.layers(hard, mut source, SEED, x, z) == own
+            assert list.layers(alike, mut source, SEED, x, z) == Layers { surface: 203, subsoil: 204 }
+            let here = list.layers(m, mut source, SEED, x, z)
+            if here == own { continue }
+            let least: Option<u64> = .None
+            for i in 0..m.countries.len() {
+                if m.countries[i].layers != here { continue }
+                if least is .Some(l) && away[l] <= away[i] { continue }
+                least = .Some(i)
+            }
+            let .Some(other) = least else {
+                assert false
+                return
+            }
+            assert away[other] - away[nearest] < m.fray * Q
+            swapped[if other < nearest { 0 } else { 1 }] += 1
+        }
+    }
+    assert swapped[0] > 100 && swapped[1] > 100
+}
+
+test "a place stands on the ground its country names for places, with a ragged edge" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_places()? }
+}
+
+priv fn hold_places()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let m = recorded_map()?
+    for i in 0..m.countries.len() {
+        m.countries[i].layers = Layers { surface: 101, subsoil: 102 }
+        m.countries[i].place_layers = Layers { surface: 201, subsoil: 202 }
+    }
+    let (builder, list) = (Builder.new(), List.new())
+    let source = core.world.map.noise.Cells.new()
+    let (settled, crossroads) = (0u64, 0u64)
+    for i in 0i64..25 {
+        let square: [i64; 2] = [i % 5 - 2, i / 5 - 2]
+        builder.build(m, SEED, square, mut list)
+        let place = list.own_place().get()?
+        let (x, z) = (square[0] * SQUARE + place.at[0] / Q, square[1] * SQUARE + place.at[1] / Q)
+        if place.kind is .None {
+            // Where roads only cross, the ground is the country's.
+            assert list.layers(m, mut source, SEED, x, z).surface == 101
+            crossroads += 1
+            continue
+        }
+        settled += 1
+        let (least, most) = (std.i64.MAX, 0i64)
+        for ray in 0i64..64 {
+            let turn = if ray % 2 == 0 { 32i64 } else { -32 }
+            let way: [i64; 2] = if ray % 4 < 2 { [ray * 3 % 64 - 32, turn] } else { [turn, ray * 3 % 64 - 32] }
+            let edge: i64 = 0
+            for step in 0..12 * (place.level_radius + 30) {
+                let out: [i64; 2] = [way[0] * step / 256, way[1] * step / 256]
+                let away = core.world.map.noise.isqrt(length_squared(out, [0, 0]))
+                let surface = list.layers(m, mut source, SEED, x + out[0], z + out[1]).surface
+                if away < place.level_radius + PLACE_PAST - PLACE_LOBES { assert surface == 201 }
+                if away > place.level_radius + PLACE_PAST + PLACE_LOBES { assert surface == 101 }
+                if surface == 201 { edge = std.num.max(edge, away) }
+            }
+            least = std.num.min(least, edge)
+            most = std.num.max(most, edge)
+        }
+        assert most - least >= 6
+    }
+    assert settled > 4 && crossroads > 0
+}
