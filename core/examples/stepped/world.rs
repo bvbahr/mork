@@ -1,13 +1,15 @@
 //! A box of chunks with what is built in it: blocks, holes, gaps, stairs, roofs and ladders near its middle, where the
-//! bodies go.
+//! bodies go, and the plants that stand in it.
 
 use mork_core::movement::Ladders;
 use mork_core::movement::facets::{ChunkGround, Mark, NODES_A_SIDE};
-use mork_core::world::ChunkPos;
 use mork_core::world::block::Facing;
 use mork_core::world::coords::EDGE;
+use mork_core::world::plants::{ColumnPlants, PlantRules};
 use mork_core::world::shape::SolidShape;
+use mork_core::world::{ChunkPos, ColumnPos};
 
+use super::planted::Planted;
 use super::scene::{ORIGIN, Scene};
 use super::{CHUNK_CELLS, Ground};
 use crate::drawn::Rng;
@@ -26,6 +28,7 @@ pub struct World {
     /// The gaps in the walls: the first voxel that is open over the floor, in voxels from the middle, the axis that the
     /// wall goes along, and the gap's width.
     pub gaps: Vec<([i32; 3], usize, i32)>,
+    pub plants: Planted,
 }
 
 impl World {
@@ -45,6 +48,14 @@ impl World {
 impl Ground for World {
     fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
         self.chunks[self.number([at.x, at.y, at.z])?].as_ref()
+    }
+
+    fn plant_rules(&self) -> Option<&PlantRules> {
+        self.plants.rules()
+    }
+
+    fn plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+        self.plants.column(at)
     }
 }
 
@@ -75,6 +86,70 @@ impl World {
     /// Ground whose height at each corner of its cells is drawn by itself, with blocks strewn over it. Its sides shut
     /// bodies in, and turn a fall more often than it counts, both of which the patches' ground hardly does.
     pub fn steep(r: &mut Rng) -> Self {
+        let chunks = Self::steep_chunks(r);
+        let mut world = Self::about_a_corner(r, false, chunks);
+        for _ in 0..r.to(12) {
+            let low = [world.about[0] + r.within(-5, 4), r.within(-4, 5), world.about[2] + r.within(-5, 4)];
+            let size = [r.within(1, 3), r.within(1, 4), r.within(1, 3)];
+            for n in 0..size[0] * size[1] * size[2] {
+                let in_it = [n % size[0], n / size[0] % size[1], n / size[0] / size[1]];
+                world.set(std::array::from_fn(|i| low[i] + in_it[i]), Mark::Whole);
+            }
+        }
+        world
+    }
+
+    /// Ground with plants on it, in any case where the world has some: the patches for kinds 0 and 1, steep ground, or
+    /// that or noise.
+    pub fn planted(r: &mut Rng, kind: usize, fits: i32) -> Self {
+        let chunks = match kind {
+            0 | 1 => Scene::drawn(r, kind).chunks.into(),
+            3 if r.to(2) == 0 => Scene::drawn(r, kind).chunks.into(),
+            _ => Self::steep_chunks(r),
+        };
+        let mut world = Self::about_a_corner(r, kind < 2, chunks);
+        if world.low[0] > 1 << 27 && r.to(4) != 0 {
+            // The world's last column with a chunk along x and along z, as a plant stands in no column past it.
+            (world.low[0], world.low[2]) = ((1 << 26) - 1, -(1 << 26) - 1);
+        }
+        match r.to(8) {
+            // Until there is a ladder, or so much that there is no more room for one.
+            0..3 => (0..8).for_each(|_| {
+                if world.ladders.is_empty() {
+                    world.build(r, true, fits);
+                }
+            }),
+            3 | 4 => world.build(r, false, fits),
+            _ => {}
+        }
+        let middle = world.middle();
+        let mut plants = Planted::strewn(r, middle, &world);
+        // Some beside a ladder, where a climber is pulled against them.
+        let low = [middle.x, middle.y, middle.z].map(|c| c.wrapping_mul(SIDE));
+        for (voxel, facing) in &world.ladders {
+            let away = facing.opposite().offset();
+            let side = r.one(&[1, -1]) * r.within(128, 640);
+            let at = |i: usize, out: i32| {
+                let off = if away[i] == 0 { side } else { away[i] * out };
+                voxel[i].wrapping_sub(low[i]) * 256 + 128 + off
+            };
+            let out = r.within(-64, 320);
+            if r.to(2) == 0 {
+                let (kind, _) = plants.any_kind(r);
+                plants.put(r, middle, &world, [at(0, out), at(2, out)], kind);
+            }
+        }
+        world.plants = plants;
+        world
+    }
+
+    /// The chunk whose low corner is the middle.
+    pub fn middle(&self) -> ChunkPos {
+        let [x, y, z] = self.low.map(|c| c.wrapping_add(1));
+        ChunkPos::new(x, y, z)
+    }
+
+    fn steep_chunks(r: &mut Rng) -> Vec<Option<ChunkGround>> {
         // In the depths' 256th of a voxel.
         let most = r.one(&[1, 2, 4, 6, 9]) * 128;
         let heights: [[i32; 2 * CHUNK_CELLS + 1]; 2 * CHUNK_CELLS + 1] =
@@ -88,16 +163,7 @@ impl World {
                 depth as i16
             }))
         };
-        let mut world = Self::about_a_corner(r, false, (0..8).map(|n| Some(chunk(n))).collect());
-        for _ in 0..r.to(12) {
-            let low = [world.about[0] + r.within(-5, 4), r.within(-4, 5), world.about[2] + r.within(-5, 4)];
-            let size = [r.within(1, 3), r.within(1, 4), r.within(1, 3)];
-            for n in 0..size[0] * size[1] * size[2] {
-                let in_it = [n % size[0], n / size[0] % size[1], n / size[0] / size[1]];
-                world.set(std::array::from_fn(|i| low[i] + in_it[i]), Mark::Whole);
-            }
-        }
-        world
+        (0..8).map(|n| Some(chunk(n))).collect()
     }
 
     /// Two chunks each way about a middle somewhere in the world, where bodies go about a place near it.
@@ -118,6 +184,7 @@ impl World {
             ladders: Vec::new(),
             about: [0; 3],
             gaps: Vec::new(),
+            plants: Planted::none(),
         };
         for _ in 0..16 {
             let [x, z] = [r.within(-6, 6), r.within(-6, 6)];

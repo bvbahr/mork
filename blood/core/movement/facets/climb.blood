@@ -529,7 +529,7 @@ priv fn ends_here<G: Ground + core.movement.Ladders>(
 }
 
 /// The facing of the ladder that an actor of `habitus` told as `state` climbs, read from `ladders` for an onlooker who is
-/// told only its mode.
+/// told only its mode. None is seen of one whose position isn't valid.
 pub fn ladder_seen<L: core.movement.Ladders>(
     habitus: core.content.MorkHabitus,
     state: core.movement.ActorState,

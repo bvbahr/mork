@@ -327,3 +327,9 @@ test "boxes get as far over the ground as the Rust has them get, and meet the sa
         core.recorded.hold_cases<core.recorded.sweep.Sweeps>("sweep", 4)?
     }
 }
+
+test "bodies get as far among plants as the Rust has them get, and meet the same ones" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        core.recorded.hold_cases<core.recorded.sweep.Sweeps>("planted_sweep", 4)?
+    }
+}

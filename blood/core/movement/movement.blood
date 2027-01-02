@@ -1,7 +1,7 @@
 /// How an actor moves: one tick of its motion as a pure function of its state, what it wants this tick and the ground
 /// around it. Every actor steps with this one function (D-PEN2IMC2LDAPWBO2), and it lives in the core so that a client
-/// can predict its own player with the code that decides it (slice 8). It is deterministic (D-276Z5EFVMZJ73CIW): plain
-/// f32 arithmetic in a fixed order, with nothing read from the clock or from outside its arguments, and with no host
+/// can predict its own player with the code that decides it. It is deterministic (D-276Z5EFVMZJ73CIW): plain f32
+/// arithmetic in a fixed order, with nothing read from the clock or from outside its arguments, and with no host
 /// trigonometry or `hypot`, whose results differ between hosts, so that a client's replay lands where the server's step
 /// did on whatever host each runs.
 ///

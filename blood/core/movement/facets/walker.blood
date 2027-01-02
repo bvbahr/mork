@@ -35,6 +35,8 @@ fn Place.start(body: Aabb) -> Place {
 
 struct Walker<L: core.movement.Ladders> {
     now: Place,
+    /// The body's, by which it goes round a plant: half the box's width.
+    radius: i32,
     /// The ladder run tops that bear a body coming down onto them, or none where only solids do.
     tops: Option<RunTops<L>>,
     /// Where the body was last let down to see whether it is borne, and the answer: a leg asks at its end, and the step
@@ -57,6 +59,7 @@ struct Footing { body: Aabb, face: Face }
 fn Walker.new<L: core.movement.Ladders>(body: Aabb, reach: Reach, move tops: Option<RunTops<L>>) -> Walker<L> {
     Walker {
         now: Place.start(body),
+        radius: reach.body.radius,
         tops,
         asked: .None,
         on: .None,
@@ -76,14 +79,16 @@ fn Walker.anew_at<L: core.movement.Ladders>(mut w: Walker<L>, body: Aabb) {
 /// Whether a face under a body bears it, whatever else is about.
 fn bears(limit: Limit, face: Face) -> bool {
     match face {
-        .Cube(_) | .Cut | .Unread => true,
+        .Cube(_) | .Cut | .PlantTop | .Unread => true,
         .Facet(grows) => limit.holds(grows),
+        .PlantSide(_, _) => false,
     }
 }
 
 /// The way out of a face that stopped a move along `axis`.
 fn normal(face: Face, axis: Axis, up: bool) -> [i32; 3] {
     if face is .Facet(grows) && grows != [0; 3] { return [-grows[0], -grows[1], -grows[2]] }
+    if face is .PlantSide(_, inward) && inward != [0; 2] && axis != .Y { return [-inward[0], 0, -inward[1]] }
     let out: [i32; 3] = [0; 3]
     out[axis.index()] = if up { -1 } else { 1 }
     out
@@ -99,7 +104,7 @@ fn Walker.spent<L: core.movement.Ladders>(mut w: Walker<L>) -> Sweep {
 fn Walker.go<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells, axis: Axis, by: i32) -> Sweep {
     if by == 0 { return Sweep { moved: 0, met: .None } }
     if !cells.spend() { return w.spent() }
-    let found = cells.sweep(w.now.body, axis, by)
+    let found = cells.sweep_actor(w.now.body, w.radius, axis, by)
     if axis == .Y && by < 0 && w.tops is .Some(tops) {
         if tops.stop_down(mut cells, w.now.body, by, found.moved) is .Some(stop) {
             let borne = found.met is .Some(face) && bears(cells.limit, face)
@@ -114,7 +119,7 @@ fn Walker.go<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells, axis:
 fn Walker.go_solid<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells, axis: Axis, by: i32) -> Sweep {
     if by == 0 { return Sweep { moved: 0, met: .None } }
     if !cells.spend() { return w.spent() }
-    let found = cells.sweep(w.now.body, axis, by)
+    let found = cells.sweep_actor(w.now.body, w.radius, axis, by)
     w.moved_by(cells.limit, axis, by, found)
     found
 }
@@ -123,7 +128,7 @@ fn Walker.go_solid<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells,
 fn Walker.go_raised<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells, axis: Axis, by: i32) -> Sweep {
     if by == 0 { return Sweep { moved: 0, met: .None } }
     if !cells.spend() { return w.spent() }
-    let found = cells.sweep_raised(w.now.body, axis, by)
+    let found = cells.sweep_raised(w.now.body, w.radius, axis, by)
     w.moved_by(cells.limit, axis, by, found)
     found
 }

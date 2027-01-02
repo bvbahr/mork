@@ -380,6 +380,8 @@ fn Walker.look<L: core.movement.Ladders>(mut w: Walker<L>, mut cells: Cells) -> 
         ahead(first, .Z, across[1]),
         ahead(end, .Y, -drop),
     ]
+    let (under, over) = (end.low[1] - drop, w.now.body.high[1])
+    if cells.plants.stands_about(w.now.body, w.radius, across, under, over) { return .None }
     if !cells.spend() { return .Some(true) }
     let filled = cells.filled(into)
     if filled & 0b011 != 0 { return .None }

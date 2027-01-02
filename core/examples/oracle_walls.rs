@@ -14,6 +14,8 @@ use drawn::{Rng, facet, fold};
 use walls::{Line, Walls};
 
 const METRE: i32 = 1 << 20;
+/// The side of the square in the circle whose radius is the widest body's and the widest plant's: 3.5 m by 1 / √2.
+const FAR: i32 = METRE * 99 / 40;
 
 mod sweep {
     pub use mork_core::movement::facets::Face;
@@ -51,6 +53,8 @@ fn wall(r: &mut Rng, kind: usize) -> [i32; 2] {
             [x, z]
         }
         (2, _) => [r.within(-3, 3), r.within(-3, 3)],
+        // A plant's side is as far as its radius and a body's together.
+        (_, 0) => [r.within(-FAR, FAR), r.within(-FAR, FAR)],
         _ => {
             let wide = 65_535 >> r.to(17);
             [r.within(-wide, wide), r.within(-wide, wide)]
@@ -106,6 +110,7 @@ impl drawn::Case for Walk {
             ("shut in", line.is_none()),
             ("head-on", Line::along(self.push, self.walls[0]).is_none()),
             ("as long along another wall", self.tied()),
+            ("along a plant's side", Line::along(self.push, self.walls[0]).is_some() && self.by_a_plant()),
             ("cut short", line.is_some_and(|line| line.within(self.gone, self.most) != line)),
             ("with no speed left", line.is_some_and(|line| line.held(self.speed).iter().all(|&speed| speed == 0.0))),
         ];
@@ -160,6 +165,13 @@ impl Walk {
                 clear && long(line.way) == long(kept.way) && self.told(line) != self.told(kept)
             })
         })
+    }
+
+    /// Whether the first wall is further than a facet's depth grows, by a push whose line takes more than 64 bits.
+    fn by_a_plant(&self) -> bool {
+        let [x, z] = self.walls[0];
+        let along = i128::from(into(self.push, [-z, x]));
+        [x, z].iter().any(|&c| (i128::from(c) * along).abs() > i64::MAX.into())
     }
 
     fn line(&self) -> Option<Line> {

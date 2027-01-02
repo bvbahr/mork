@@ -5,7 +5,8 @@
 /// past which the sums run out, is refused: a body there stays, overlaps the ground and is not borne.
 namespace core.movement.facets
 
-/// The feet of a body at `position`, in units from its chunk's low corner. A position is put on the grid here.
+/// The feet of a body at `position`, in units from its chunk's low corner. A position is put on the grid here. Ask
+/// `is_valid` of it first: the feet of one outside its chunk can lie where the sums run out.
 pub fn feet_of(position: core.actors.position.MorkPosition) -> [i32; 3] {
     [units(position.offset[0]), units(position.offset[1]), units(position.offset[2])]
 }
@@ -20,6 +21,17 @@ pub fn position_of(chunk: [i32; 3], feet: [i32; 3]) -> core.actors.position.Mork
     }
     out
 }
+
+/// What a tick of an actor comes to.
+@derive(Copy, Eq, Show)
+pub struct StepResult {
+    pub state: core.movement.ActorState,
+    /// The plant whose side stopped a walk on the ground, and the last one where there were several.
+    pub blocked_plant: Option<core.world.plants.PlantId>,
+}
+
+/// Of a tick that no plant stopped a walk in.
+priv fn StepResult.of(state: core.movement.ActorState) -> StepResult { StepResult { state, blocked_plant: .None } }
 
 /// What a tick sets out to do: the body where it is, the velocity it takes on and the way that is in whole units.
 @derive(Copy)
@@ -48,21 +60,20 @@ fn stays(state: core.movement.ActorState, input: core.movement.MoveInput) -> cor
     core.movement.ActorState { velocity: [0.0; 3], yaw: input.yaw, pitch: input.pitch, ..state }
 }
 
-/// The rise and the two legs of a tick. Says whether the body came off what bears it, and along which axes the walk as
-/// it was asked for was stopped.
+/// The rise and the two legs of a tick.
 priv fn Walker.advance<L: core.movement.Ladders>(
     mut w: Walker<L>,
     mut cells: Cells,
     aim: Aim,
     walks: bool,
     mut velocity: [f32; 3],
-) -> (bool, [bool; 2]) {
+) -> Legs {
     // A body that rises does so first, or the slope it jumps from would stop it going along.
     if velocity[1] > 0.0 && w.go(mut cells, .Y, aim.rise).met is .Some(_) { velocity[1] = 0.0 }
     w.legs(mut cells, aim.way, walks, mut velocity)
 }
 
-/// The state the tick that sets out as `aim` ends in, and the axes its walk was stopped along.
+/// What the tick that sets out as `aim` comes to, and the axes its walk was stopped along.
 ///
 /// Settling sweeps once the tick is over the cap: `<= 68` (`borne`) if it is still borne; `+ 277` (a fall `<= 8` +
 /// `borne` `<= 68` + the start tried again: `borne` `<= 68` + a fall of `PROBE` `<= 65` + `borne` `<= 68`) if it is not
@@ -76,15 +87,15 @@ fn Walker.tick<L: core.movement.Ladders>(
     aim: Aim,
     state: core.movement.ActorState,
     input: core.movement.MoveInput,
-) -> (core.movement.ActorState, [bool; 2]) {
+) -> (StepResult, [bool; 2]) {
     let (velocity, walks) = (aim.velocity, aim.walks(state))
     w.anew_at(aim.body)
     let stood = w.now
-    let (loose, blocked) = w.advance(mut cells, aim, walks, mut velocity)
+    let legs = w.advance(mut cells, aim, walks, mut velocity)
     let walked = velocity
     let grounded = false
     if velocity[1] <= 0.0 {
-        grounded = walks && !loose && w.borne(mut cells) || w.settles(mut cells, aim.rise, mut velocity)
+        grounded = walks && !legs.loose && w.borne(mut cells) || w.settles(mut cells, aim.rise, mut velocity)
     }
     // In a corner a leg may still climb a little that the turn or a fall takes back, over and over: a body that is shut in
     // and got no further the way it walks stays where it stood.
@@ -108,7 +119,7 @@ fn Walker.tick<L: core.movement.Ladders>(
         pitch: input.pitch,
         ..state
     }
-    (next, blocked)
+    (StepResult { state: next, blocked_plant: legs.plant }, legs.blocked)
 }
 
 /// Lets a body that nothing is known to bear fall as far as the tick's `rise` takes it down. Says whether it is borne
@@ -209,7 +220,7 @@ priv fn may_jump(reach: Reach, state: core.movement.ActorState, input: core.move
 }
 
 /// Whether something bears an actor of `reach`'s kind at `position`, a solid that does or a ladder run's top, as the step
-/// would find it.
+/// would find it. Nothing bears one at a position that isn't valid.
 pub fn rests<G: Ground + core.movement.Ladders>(
     mut cells: Cells,
     reach: Reach,
@@ -228,8 +239,7 @@ fn borne_at<G: Ground, L: core.movement.Ladders>(
     ground: G,
     move tops: Option<RunTops<L>>,
 ) -> bool {
-    if cells.checks { assert cells.limit == reach.limit }
-    cells.sweeps = 0
+    cells.begin(reach)
     if !position.is_valid() { return false }
     let body = reach.body.at(feet_of(position))
     if !cells.gather_within(ground, position.chunk, looked(body)) { return false }
@@ -237,7 +247,8 @@ fn borne_at<G: Ground, L: core.movement.Ladders>(
     walker.borne(mut cells)
 }
 
-/// Whether the box of an actor of `habitus` at `position` overlaps solid ground, or ground that is not held.
+/// Whether an actor of `habitus` at `position` overlaps solid ground or a plant, or reaches ground or a plant column that
+/// is not held. At a position that isn't valid it does.
 pub fn overlaps<G: Ground>(
     mut cells: Cells,
     habitus: core.content.MorkHabitus,
@@ -245,21 +256,22 @@ pub fn overlaps<G: Ground>(
     ground: G,
 ) -> bool {
     if !position.is_valid() { return true }
-    let body = BodyBox.new(habitus.radius, habitus.height).at(feet_of(position))
-    !cells.gather_within(ground, position.chunk, body) || cells.overlaps(body)
+    let body = BodyBox.new(habitus.radius, habitus.height)
+    let at = body.at(feet_of(position))
+    !cells.gather_within(ground, position.chunk, at) || cells.overlaps_actor(at, body.radius)
 }
 
 /// One tick of an actor of `reach`'s kind on faceted ground in whichever movement mode `state` and `input` ask for:
-/// walking, climbing ladders, flying, or flying through blocks. `cells` is scratch whose limit, the reach's, says what is
-/// too steep. An actor of a kind whose tick reaches further than cells may be gathered stays; no kind that
-/// `walks_on_facets` lets through does.
+/// walking, climbing ladders, flying, or flying through blocks. `cells` is scratch; the reach's limit says what is too
+/// steep. An actor of a kind whose tick reaches further than cells may be gathered stays; no kind that `walks_on_facets`
+/// lets through does. One whose position isn't valid stays too, which nothing tells from one that is shut in.
 pub fn step_actor<G: Ground + core.movement.Ladders>(
     mut cells: Cells,
     reach: Reach,
     state: core.movement.ActorState,
     input: core.movement.MoveInput,
     ground: G,
-) -> core.movement.ActorState {
+) -> StepResult {
     let held = Held.ALONE
     step_held(mut cells, mut held, reach, state, input, ground)
 }
@@ -272,13 +284,12 @@ fn step_held<G: Ground + core.movement.Ladders>(
     state: core.movement.ActorState,
     input: core.movement.MoveInput,
     ground: G,
-) -> core.movement.ActorState {
-    if cells.checks { assert cells.limit == reach.limit }
-    cells.sweeps = 0
-    if !state.position.is_valid() { return stays(state, input) }
+) -> StepResult {
+    cells.begin(reach)
+    if !state.position.is_valid() { return StepResult.of(stays(state, input)) }
     let (now, asked) = core.movement.prone.stance(reach.habitus, reach.tick_hz, state, input)
     match on_ladders(mut cells, mut held, reach, now, asked, ground) {
-        .Climbed(next) => next,
+        .Climbed(next) => StepResult.of(next),
         .Free(next) => motion(mut cells, mut held, reach, next, asked, ground),
     }
 }
@@ -291,38 +302,37 @@ priv fn motion<G: Ground + core.movement.Ladders>(
     state: core.movement.ActorState,
     input: core.movement.MoveInput,
     ground: G,
-) -> core.movement.ActorState {
+) -> StepResult {
     if state.mode == .FlyThrough && reach.habitus.flies_through() is .Some(part) {
-        return fly_through(reach, part, state, input)
+        return StepResult.of(fly_through(reach, part, state, input))
     }
     if state.mode == .Fly && reach.habitus.flies() is .Some(part) {
-        return fly(mut cells, mut held, reach, part, state, input, ground)
+        return StepResult.of(fly(mut cells, mut held, reach, part, state, input, ground))
     }
     let aim = Aim.of(reach, state, input)
     let bounds = reach.bounds(cells, aim.body, aim.tick(state.grounded, 0))
-    if !held.gather(mut cells, ground, state.position.chunk, bounds) { return stays(state, input) }
+    if !held.gather(mut cells, ground, state.position.chunk, bounds) { return StepResult.of(stays(state, input)) }
     let ladders: view G = ground
     let tops = RunTops { origin: chunk_origin(state.position.chunk), ladders }
     let walker = Walker.new(aim.body, reach, .Some(tops))
     walker.tick(mut cells, aim, state, input).0
 }
 
-/// `step_actor` for a walker that jumps where a jump gets it past what stops its walk, answering the jump out of the
-/// step's own walk.
+/// `step_actor`, also of a position that isn't valid, for a walker that jumps where a jump gets it past what stops its
+/// walk, answering the jump out of the step's own walk.
 pub fn step_jumping_actor<G: Ground + core.movement.Ladders>(
     mut cells: Cells,
     reach: Reach,
     state: core.movement.ActorState,
     input: core.movement.MoveInput,
     ground: G,
-) -> core.movement.ActorState {
-    if cells.checks { assert cells.limit == reach.limit }
-    cells.sweeps = 0
-    if !state.position.is_valid() { return stays(state, input) }
+) -> StepResult {
+    cells.begin(reach)
+    if !state.position.is_valid() { return StepResult.of(stays(state, input)) }
     let held = Held.ALONE
     let (stood, asked) = core.movement.prone.stance(reach.habitus, reach.tick_hz, state, input)
     let now = match on_ladders(mut cells, mut held, reach, stood, asked, ground) {
-        .Climbed(next) => return next,
+        .Climbed(next) => return StepResult.of(next),
         .Free(next) => next,
     }
     if asked.jump || !may_jump(reach, now, asked) { return motion(mut cells, mut held, reach, now, asked, ground) }
@@ -330,7 +340,7 @@ pub fn step_jumping_actor<G: Ground + core.movement.Ladders>(
     if aim.way == [0; 2] { return motion(mut cells, mut held, reach, now, asked, ground) }
     // Room for the jump that may follow: its first tick reads within what the question does.
     let bounds = reach.bounds(cells, aim.body, aim.tick(true, reach.apex))
-    if !cells.gather_within(ground, now.position.chunk, bounds) { return stays(now, asked) }
+    if !cells.gather_within(ground, now.position.chunk, bounds) { return StepResult.of(stays(now, asked)) }
     let ladders: view G = ground
     let tops = RunTops { origin: chunk_origin(now.position.chunk), ladders }
     let walker = Walker.new(aim.body, reach, .Some(tops))

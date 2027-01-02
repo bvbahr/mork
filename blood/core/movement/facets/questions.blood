@@ -4,7 +4,7 @@ namespace core.movement.facets
 
 /// Whether something bears an actor of `reach`'s kind in `state`: what `rests` finds, a ladder that still holds a
 /// climber, and always the air for one that flies in a mode its kind has. What a far mob is asked before it is stepped
-/// in full, beside `overlaps`.
+/// in full, beside `overlaps`. Nothing bears one whose position isn't valid, in any mode.
 pub fn is_borne<G: Ground + core.movement.Ladders>(
     mut cells: Cells,
     reach: Reach,
@@ -16,14 +16,14 @@ pub fn is_borne<G: Ground + core.movement.Ladders>(
         .Walk | .LyingDown | .Prone | .GettingUp => false,
         .Fly => reach.habitus.flies().is_some(),
         .FlyThrough => reach.habitus.flies_through().is_some(),
-        .Climb => step_actor(mut cells, reach, state, core.movement.MoveInput.NEUTRAL, ground).mode == .Climb,
+        .Climb => step_actor(mut cells, reach, state, core.movement.MoveInput.NEUTRAL, ground).state.mode == .Climb,
     }
     by_its_mode || rests(mut cells, reach, state.position, ground)
 }
 
 /// The mode that an actor of `habitus` in `state`, asking for `asked`, steps in this tick. One in the ground stays in
-/// `FlyThrough` until it is clear, and while `Walk` is asked a climber stays on its ladder and one who lies, or is on
-/// the way down or up, as it is. Any other ask takes effect at once.
+/// `FlyThrough` until it is clear, and one whose position isn't valid is never clear. While `Walk` is asked a climber
+/// stays on its ladder and one who lies, or is on the way down or up, as it is. Any other ask takes effect at once.
 pub fn stepping_mode<G: Ground>(
     mut cells: Cells,
     habitus: core.content.MorkHabitus,
@@ -94,6 +94,7 @@ pub fn stand_where<G: Ground>(
     ground: G,
     next: i64 -> Option<i64>,
 ) -> Option<core.movement.ActorState> {
+    cells.begin(reach)
     let height = reach.body.height.to_i64()
     let low = std.num.max(from, core.world.coords.MIN_Y).to_i64() * VOXEL.to_i64()
     let high = std.num.min(to, core.world.coords.MAX_Y).to_i64() * VOXEL.to_i64()
@@ -113,7 +114,7 @@ pub fn stand_where<G: Ground>(
         // One unit past the lowest place, so that a floor there is met.
         let (floor, met) = column.down(mut cells, ground, probe, low - 1)
         if met is .None || floor < low { return .None }
-        if ceiling - floor >= height && met != .Some(.Unread) {
+        if ceiling - floor >= height && !(met is .Some(.Unread | .PlantSide(_, _))) {
             let (position, tops): (core.actors.position.MorkPosition, Option<RunTops<NoLadders>>) =
                 (column.position(floor), .None)
             if !overlaps(mut cells, reach.habitus, position, ground)
@@ -175,7 +176,7 @@ priv fn Column.position(c: Column, height: i64) -> core.actors.position.MorkPosi
 priv fn Column.is_clear<G: Ground>(c: Column, mut cells: Cells, ground: G, height: i64) -> bool {
     let (chunk, at) = level(height)
     let slab = c.space(at, at + 1)
-    cells.gather_within(ground, [c.chunk[0], chunk, c.chunk[1]], slab) && !cells.overlaps(slab)
+    cells.gather_within(ground, [c.chunk[0], chunk, c.chunk[1]], slab) && !cells.overlaps_actor(slab, c.radius)
 }
 
 /// The height up to `to` that is clear over a clear probe at `from`.
@@ -185,7 +186,7 @@ priv fn Column.up<G: Ground>(c: Column, mut cells: Cells, ground: G, from: i64, 
         let by = std.num.min(to - top, c.most).to_i32()
         let (chunk, at) = level(top - 1)
         if !cells.gather_within(ground, [c.chunk[0], chunk, c.chunk[1]], c.space(at, at + 1 + by)) { break }
-        let found = cells.sweep(c.space(at, at + 1), .Y, by)
+        let found = cells.sweep_actor(c.space(at, at + 1), c.radius, .Y, by)
         top += found.moved.to_i64()
         if found.met.is_some() { break }
     }
@@ -201,7 +202,7 @@ priv fn Column.down<G: Ground>(c: Column, mut cells: Cells, ground: G, from: i64
         if !cells.gather_within(ground, [c.chunk[0], chunk, c.chunk[1]], c.space(low, low + by + 1)) {
             return (height, .Some(.Unread))
         }
-        let found = cells.sweep(c.space(low + by, low + by + 1), .Y, -by)
+        let found = cells.sweep_actor(c.space(low + by, low + by + 1), c.radius, .Y, -by)
         height += found.moved.to_i64()
         if found.met.is_some() { return (height, found.met) }
     }

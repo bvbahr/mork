@@ -9,5 +9,5 @@ mod drawn;
 mod faceted;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    drawn::run::<faceted::sweeps::Sweeps>()
+    drawn::run::<faceted::sweeps::Sweeps<false>>()
 }

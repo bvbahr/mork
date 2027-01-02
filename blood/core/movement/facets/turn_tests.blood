@@ -1,10 +1,12 @@
 /// What a walk makes of a thing that stops it: it goes along the thing's level line, along the line two things share, or
-/// stands still where they shut it in. Angles are in degrees from +x toward +z; a face's is the way up it. Those with a
-/// trunk in the way come with the plants.
+/// stands still where they shut it in. Angles are in degrees from +x toward +z; a face's is the way up it.
 namespace core.movement.facets
 
 /// The voxels that a face rises over the floor before it, past what a body here gets to.
 priv const HIGH: f64 = 40.0
+
+/// Where nothing grows, nothing is told of a plant.
+priv const NO_PLANT: Option<core.world.plants.PlantId> = .None
 
 /// A face by the angle it rises toward and how steep it is.
 @derive(Copy)
@@ -89,6 +91,64 @@ test "a walk between two steep faces goes along the one that leaves a way" {
     ] {
         goes_along(walled([one, other]), 3.0, (one.up + other.up) / 2.0, push, "faces toward ${one.up} and ${other.up}")
     }
+}
+
+/// So many metres from a place in metres, toward `angle`, and at the height `y`.
+priv fn off(from: [f64; 2], metres: f64, angle: f64, y: f32) -> [f32; 3] {
+    let way = [toward_angle(metres, 0.0, angle), toward_angle(0.0, metres, angle)]
+    [(from[0] + way[0]).to_f32(), y, (from[1] + way[1]).to_f32()]
+}
+
+/// The face rises from the middle of the chunk, and the trunk stands half a metre before its foot.
+test "a walk goes round a trunk at the foot of a steep face" {
+    let (up, steep) = (30.0f64, 52.0f64)
+    let foot = toward_angle(8.0, 8.0, up)
+    for (aside, push) in [(0.0f64, 90.0f64), (0.5, 90.0), (0.0, 70.0)] {
+        let face = under { x, z => 4.0 + std.num.clamp((toward_angle(x, z, up) - foot) * tan(steep), 0.0, HIGH) }
+        let world = World.new(face, the_player(), 30)
+        let trunk = off([4.0; 2], -0.5, up, 0.0)
+        let beside = off([trunk[0].to_f64(), trunk[2].to_f64()], aside, up + 90.0, 0.0)
+        let at = [beside[0].to_f64(), beside[2].to_f64()]
+        let start = world.lie(off(at, -3.0, push, 3.0))
+        world.ground.grow(a_plant(TRUNK, at[0], at[1], 2.0))
+        let states = world.walks(start, forward(yaw_at(push)), 90)
+        let way = apart_on_map(states[30], states[90])
+        std.test.assert_msg(way > 1.0, "a trunk $aside m aside, pushed toward $push: $way m")
+    }
+}
+
+/// Both legs at once are the way: one by itself is stopped by the trunk or by the slope, whichever goes first.
+test "a body that lies against a trunk on a steep slope walks off it" {
+    for (steep, up, push) in [(51.0f64, 40.0f64, 100.0f64), (52.0, 40.0, 100.0), (54.0, 30.0, 70.0)] {
+        let foot = toward_angle(8.0, 8.0, up)
+        let slope = under { x, z => 8.0 + (toward_angle(x, z, up) - foot) * tan(steep) }
+        let world = World.new(slope, the_player(), 30)
+        let start = world.lie(off([4.0; 2], 1.0, up + 30.0, 9.0))
+        world.ground.grow(a_plant(TRUNK, 4.0, 4.0, 4.0))
+        let lying = world.walks(start, core.movement.MoveInput.NEUTRAL, 60)
+        assert lying[59] == lying[60] && lying[60] != start
+        let states = world.walks(lying[60], forward(yaw_at(push)), 90)
+        let way = apart_on_map(states[30], states[90])
+        std.test.assert_msg(way > 1.0, "a slope of $steep, pushed toward $push: $way m")
+    }
+}
+
+/// On foot the cubes on one side and the trunk ahead shut the body in. The first tick of the jump over the cubes gets it
+/// no further, with a cube over the trunk's side at its head.
+test "a jump out of a corner is not taken back by the walk before it" {
+    let ground = under { _x, _z => 4.0 }
+    ground.build([3, 4, 0], [5, 6, 4])
+    ground.build([1, 8, 4], [3, 9, 5])
+    let radius = the_player().radius.to_f64()
+    let (x, z) = (1.5 - radius, 2.0 - radius)
+    // A body meets a trunk as a round one: a centimetre from this one, that far off at a slope of three to four.
+    let far = radius + 0.51
+    ground.grow(a_plant(TRUNK, x - 0.6 * far, z + 0.8 * far, 2.0))
+    let world = World.new(ground, the_player(), 30)
+    let (start, input) = (stood([x.to_f32(), 2.0, z.to_f32()]), forward(EAST / 2))
+    let jumped = world.step(start, core.movement.MoveInput { jump: true, ..input })
+    assert !jumped.grounded && jumped.velocity[1] > 0.0
+    assert world.step(start, input).grounded && world.hunt(start, input) == jumped
 }
 
 test "a body shut in stands still in place and speed" {
@@ -221,9 +281,9 @@ test "a way walked anew may step up where the one before it did" {
     let (walker, cells) = beside_a_block()
     let stood = walker.now
     walker.now.stepped = true
-    let (steep, loose, velocity) = (Walls.NONE, true, [0.0f32; 3])
+    let (steep, loose, velocity, plant) = (Walls.NONE, true, [0.0f32; 3], NO_PLANT)
     steep.add([0, -1])
-    walker.anew(mut cells, stood, [PART, -PART], steep, mut loose, mut velocity)
+    walker.anew(mut cells, stood, [PART, -PART], steep, mut loose, mut velocity, mut plant)
     assert walker.now.body.low[1] == stood.body.low[1] + VOXEL
 }
 
@@ -232,8 +292,8 @@ test "a part that goes back keeps what was climbed within the limit" {
     let (walker, cells) = standing(under { _x, _z => 4.0 }, [1.0, 2.0, 1.0])
     let (low, cm) = (walker.now.body.low, METRE / 100)
     walker.now.turning.climbs_from = [low[0] - 5 * cm, low[1] - 5 * cm, low[2]]
-    let (walls, loose, velocity) = (Walls.NONE, false, [0.0f32; 3])
-    walker.turn(mut cells, [-4 * cm, 0], mut walls, mut loose, mut velocity)
+    let (walls, loose, velocity, plant) = (Walls.NONE, false, [0.0f32; 3], NO_PLANT)
+    walker.turn(mut cells, [-4 * cm, 0], mut walls, mut loose, mut velocity, mut plant)
     assert !walker.too_high(cells.limit, walker.now.body.low)
 }
 
@@ -254,12 +314,12 @@ test "a wall's own line that goes back is not kept at a height past the limit" {
 test "a way off the ground holds each face it met and asks the cap before each sweep" {
     for (made, holds) in [(0u32, true), (CAP - 1, false)] {
         let world = World.new(under { _x, _z => 0.0 }, the_player(), 30)
-        let cells = Cells.new(world.reach.limit)
+        let cells = Cells.checking(world.reach.limit)
         cells.sweeps = made
         let walker = Walker.new<Store>(Aabb { low: [METRE; 3], high: [2 * METRE; 3] }, world.reach, .None)
-        let (walls, loose, velocity) = (Walls.NONE, true, [0.0f32; 3])
+        let (walls, loose, velocity, plant) = (Walls.NONE, true, [0.0f32; 3], NO_PLANT)
         walls.add([2, 1])
-        walker.turn(mut cells, [PART, 0], mut walls, mut loose, mut velocity)
+        walker.turn(mut cells, [PART, 0], mut walls, mut loose, mut velocity, mut plant)
         if holds {
             assert walls.count == 3 && walls.held[1] == [0, -1] && walls.held[2] == [1, 0]
         } else {

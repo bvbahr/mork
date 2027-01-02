@@ -2,7 +2,8 @@
 /// what the overlap asks of the box. That space only grows with the way gone, so the first contact is exact at any
 /// speed: a box that was clear before a sweep is clear after it, and never ends on the far side of a thing.
 ///
-/// The standing plants are not ported: a sweep meets the ground alone.
+/// A plant is round, and what it meets is as round, so who asks of the plants as well hands over the body's radius beside
+/// its box (`standing.blood`).
 namespace core.movement.facets
 
 /// The face a sweep met.
@@ -16,7 +17,13 @@ pub enum Face {
     /// A plane of the ground's depth or a slant's slope, with how the depth grows along x, y and z, in depth a cell's
     /// edge.
     Facet([i32; 3]),
-    /// The end of what was gathered, or a chunk that is not held. Nothing is known of what lies there.
+    /// The flat top of a plant, which bears a body.
+    PlantTop,
+    /// The round side of a plant, or a top that is not flat: what `Cells.plant` knows it by, and the way from the body's
+    /// middle to the plant's along x and z.
+    PlantSide(u8, [i32; 2]),
+    /// The end of what was gathered, or a chunk or the plants of a column that are not held. Nothing is known of what
+    /// lies there.
     Unread,
 }
 
@@ -51,12 +58,13 @@ fn Nearest.within(limit: Limit, first: First, distance: i32) -> Nearest {
 @inline(always)
 fn Nearest.met(n: Nearest) -> Option<Face> { if n.rank < 0 { .None } else { .Some(n.face) } }
 
-/// Of faces met at one distance, the one that ranks higher is told: a cube, a cut, a facet within the limit, a steeper
-/// one that faces up, any other; the facets the other way round where the steep come first.
+/// Of faces met at one distance, the one that ranks higher is told: a cube, a cut or a flat top, a facet within the limit,
+/// a steeper one that faces up, any other and a plant's side; the facets the other way round where the steep come first.
+@inline(always)
 priv fn Nearest.rank_of(n: Nearest, face: Face) -> i32 {
     match face {
         .Cube(_) => 5,
-        .Cut => 4,
+        .Cut | .PlantTop => 4,
         .Facet(grows) => {
             let gentle = n.limit.holds(grows)
             match n.first {
@@ -64,6 +72,7 @@ priv fn Nearest.rank_of(n: Nearest, face: Face) -> i32 {
                 .Steep => if gentle { 1 } else if grows[1] < 0 { 2 } else { 3 },
             }
         }
+        .PlantSide(_, _) => 1,
         .Unread => 0,
     }
 }
@@ -78,10 +87,31 @@ fn Nearest.take(mut n: Nearest, distance: i32, face: Face) {
     }
 }
 
+/// What stops a body first, of what was met and of what the sweep `ground` met, which was no way past the distance that
+/// `n` began with. The ground was asked first, so of two that rank alike at one distance its face is told.
+priv fn Nearest.beside(n: Nearest, ground: Sweep, up: bool) -> Sweep {
+    if n.rank < 0 { return ground }
+    let moved = if up { n.distance } else { -n.distance }
+    if moved == ground.moved && ground.met is .Some(face) && n.rank_of(face) >= n.rank { return ground }
+    Sweep { moved, met: .Some(n.face) }
+}
+
 /// How often the contact is sought along tangents before it is sought by halves.
 priv const TANGENTS: u64 = 5
 
-/// Whether the box shares volume with solid ground, or reaches past what may be read.
+/// The plant that a sweep knows by `side`, which is a `Face.PlantSide`'s. It says so until something else is gathered:
+/// after that it is another plant's or none's, and ends the process where there was none yet.
+pub fn Cells.plant(c: Cells, side: u8) -> core.world.plants.PlantId {
+    assert side.to_u64() < c.plants.count
+    c.plants.ids[side.to_u64()]
+}
+
+/// Whether a body of `radius`, up to 2 m, overlaps solid ground or a plant, or reaches what may not be read.
+pub fn Cells.overlaps_actor(mut c: Cells, body: Aabb, radius: i32) -> bool {
+    c.overlaps(body) || !c.plants.is_empty() && c.plants.overlaps(body, radius)
+}
+
+/// Whether the box shares volume with solid ground, or reaches past what may be read. Not asked of the plants.
 pub fn Cells.overlaps(mut c: Cells, body: Aabb) -> bool {
     if body.leaves(c.within) {
         c.outside = c.outside.saturating_add(1)
@@ -110,7 +140,7 @@ priv fn Field.tetrahedron(f: Field, t: u64) -> Tetrahedron {
 }
 
 /// Which of `spaces`, a bit each, the ground shares volume with, told by one walk over the cells they lie in. One that
-/// reaches past what may be read is told as filled.
+/// reaches past what may be read is told as filled. Not asked of the plants.
 fn Cells.filled(mut c: Cells, spaces: [Aabb; 3]) -> u32 {
     c.sweeps = c.sweeps.saturating_add(1)
     let around = spaces[0]
@@ -143,13 +173,62 @@ fn Cells.filled(mut c: Cells, spaces: [Aabb; 3]) -> u32 {
     filled
 }
 
-/// How far the box gets along `axis`, at most `by`, and what stops it. Only what the box newly enters counts, so a box
-/// that starts inside the ground can leave it and cannot go deeper.
+/// How far the box gets along `axis`, at most `by`, and what of the ground stops it. Only what the box newly enters
+/// counts, so a box that starts inside the ground can leave it and cannot go deeper. Not asked of the plants.
 pub fn Cells.sweep(mut c: Cells, body: Aabb, axis: Axis, by: i32) -> Sweep { c.sweep_telling(body, axis, by, .Gentle) }
 
-/// `Cells.sweep` of a body whose feet are drawn up into its box: it gets as far, and is told of the steep facet that
-/// stops it rather than of the slope beside it.
-fn Cells.sweep_raised(mut c: Cells, body: Aabb, axis: Axis, by: i32) -> Sweep { c.sweep_telling(body, axis, by, .Steep) }
+/// How far a body of `radius`, up to 2 m, gets along `axis`, at most `by`, and what of the ground and the plants stops it.
+/// Only what it newly enters counts, as in `Cells.sweep`.
+@inline(always)
+pub fn Cells.sweep_actor(mut c: Cells, body: Aabb, radius: i32, axis: Axis, by: i32) -> Sweep {
+    let ground = c.sweep_telling(body, axis, by, .Gentle)
+    if c.plants.is_empty() { ground } else { c.sweep_plants(ground, .Gentle, body, radius, axis, by) }
+}
+
+/// `Cells.sweep_actor` of a body whose feet are drawn up into its box: it gets as far, and is told of the steep facet
+/// that stops it rather than of the slope beside it.
+@inline(always)
+fn Cells.sweep_raised(mut c: Cells, body: Aabb, radius: i32, axis: Axis, by: i32) -> Sweep {
+    let ground = c.sweep_telling(body, axis, by, .Steep)
+    if c.plants.is_empty() { ground } else { c.sweep_plants(ground, .Steep, body, radius, axis, by) }
+}
+
+/// The sweep of a body that gets as far as `ground` tells where there are no plants.
+@inline(never)
+priv fn Cells.sweep_plants(
+    c: Cells,
+    ground: Sweep,
+    first: First,
+    body: Aabb,
+    radius: i32,
+    axis: Axis,
+    by: i32,
+) -> Sweep {
+    if by == 0 { return ground }
+    let nearest = Nearest.within(c.limit, first, ground.moved.abs())
+    c.plants.sweep(body, radius, axis, by, mut nearest)
+    nearest.beside(ground, by > 0)
+}
+
+/// How far up to `need` the box `head` gets, which is the top of a body of `radius` all along a way, and what stops it. Of
+/// the plants it is asked for the body alone, whose middle goes straight from `from` to `to`, along x or z.
+fn Cells.headroom_sweep(
+    mut c: Cells,
+    head: Aabb,
+    radius: i32,
+    from: [i32; 2],
+    to: [i32; 2],
+    need: i32,
+) -> Sweep {
+    if need <= 0 { return Sweep { moved: 0, met: .None } }
+    let ground = c.sweep_telling(head, .Y, need, .Gentle)
+    if c.plants.is_empty() { return ground }
+    let low = [std.num.min(from[0], to[0]), std.num.min(from[1], to[1])]
+    let high = [std.num.max(from[0], to[0]), std.num.max(from[1], to[1])]
+    let nearest = Nearest.within(c.limit, .Gentle, ground.moved)
+    c.plants.sweep_up(head.high[1], low, high, radius, need, mut nearest)
+    nearest.beside(ground, true)
+}
 
 priv fn Cells.sweep_telling(mut c: Cells, body: Aabb, axis: Axis, by: i32, first: First) -> Sweep {
     if by == 0 { return Sweep { moved: 0, met: .None } }

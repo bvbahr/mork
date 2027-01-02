@@ -45,7 +45,7 @@ impl core.recorded.Case for Sweeps {
         gather(mut cells, c.scene, c.bounds, c.within)
         let digest = core.world.hash.OFFSET_BASIS
         for ask in c.asks {
-            for word in ask.answer(mut cells) { digest = core.recorded.fold(digest, word) }
+            for word in ask.answer(mut cells, c.scene.plants) { digest = core.recorded.fold(digest, word) }
         }
         core.recorded.fold(core.recorded.fold(digest, cells.outside.to_i64()), cells.sweeps.to_i64())
     }
@@ -56,7 +56,7 @@ impl core.recorded.Case for Sweeps {
     fn timed(mut c: Sweeps) -> u64 {
         let sum: u64 = 0
         for ask in c.asks {
-            let told = ask.answer(mut c.cells)
+            let told = ask.answer(mut c.cells, c.scene.plants)
             sum = sum.wrapping_add((told[0] ^ told[1] ^ told[2] ^ told[3] ^ told[4]).cast_unsigned())
         }
         sum
@@ -74,22 +74,44 @@ priv fn gather(
     if held is .Some(_) { cells.confine(within) }
 }
 
-priv fn Ask.answer(a: Ask, mut cells: core.movement.facets.Cells) -> [i64; 5] {
-    match a.kind {
-        0 => told(cells.sweep(a.boxes[0], a.axis, a.by)),
-        1 => told(cells.sweep_raised(a.boxes[0], a.axis, a.by)),
-        2 => [if cells.overlaps(a.boxes[0]) { 1 } else { 0 }, 0, 0, 0, 0],
-        _ => [cells.filled(a.boxes).to_i64(), 0, 0, 0, 0],
+priv fn Ask.answer(
+    a: Ask,
+    mut cells: core.movement.facets.Cells,
+    plants: core.recorded.planted.Planted,
+) -> [i64; 5] {
+    let (of, second, third) = (a.boxes[0], a.boxes[1], a.boxes[2])
+    let sweep = match a.kind {
+        0 => cells.sweep(of, a.axis, a.by),
+        1 => cells.sweep_raised(of, radius(of), a.axis, a.by),
+        2 => return yes(cells.overlaps(of)),
+        3 => return [cells.filled(a.boxes).to_i64(), 0, 0, 0, 0],
+        4 => cells.sweep_actor(of, radius(of), a.axis, a.by),
+        5 => return yes(cells.overlaps_actor(of, radius(of))),
+        6 => {
+            let (from, to) = (core.movement.facets.middle_of(second), core.movement.facets.middle_of(third))
+            cells.headroom_sweep(of, radius(second), from, to, a.by)
+        }
+        7 => return yes(cells.plants.has_top(of, radius(of), a.axis, a.by, second.high[1] - second.low[1])),
+        _ => {
+            let across = [second.low[0], second.low[2]]
+            return yes(cells.plants.stands_about(of, radius(of), across, third.low[1], third.high[1]))
+        }
     }
-}
-
-priv fn told(sweep: core.movement.facets.Sweep) -> [i64; 5] {
     let (face, at): (i64, [i32; 3]) = match sweep.met {
         .None => (0, [0; 3]),
         .Some(.Unread) => (1, [0; 3]),
         .Some(.Cut) => (2, [0; 3]),
         .Some(.Cube(voxel)) => (3, voxel),
         .Some(.Facet(grows)) => (4, grows),
+        .Some(.PlantTop) => (5, [0; 3]),
+        .Some(.PlantSide(side, inward)) => (6, [plants.word(.Some(cells.plant(side))), inward[0], inward[1]]),
     }
     [sweep.moved.to_i64(), face, at[0].to_i64(), at[1].to_i64(), at[2].to_i64()]
+}
+
+priv fn yes(said: bool) -> [i64; 5] { [if said { 1 } else { 0 }, 0, 0, 0, 0] }
+
+/// Half the width of `body`, as a radius that a body can have.
+priv fn radius(body: core.movement.facets.Aabb) -> i32 {
+    std.num.clamp((body.high[0] - body.low[0]) / 2, 0, 2 * core.movement.facets.METRE)
 }

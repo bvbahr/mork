@@ -9,10 +9,12 @@ use mork_core::movement::facets::{ChunkGround, Limit, Mark, NODES, Reach};
 use mork_core::movement::{Action, ActorState, MorkMovementMode, MoveInput};
 use mork_core::world::block::Facing;
 use mork_core::world::coords::local_xyz;
+use mork_core::world::plants::{ColumnPlants, Plant, PlantRules};
 use mork_core::world::shape::SolidShape;
 
 use super::cases::{ANSWER, Ask, GIVEN, Steps};
 use super::cells::Cells;
+use super::planted::{Planted, kind};
 use super::world::World;
 
 impl World {
@@ -22,8 +24,9 @@ impl World {
         size: [u8; 3],
         chunks: Vec<Option<ChunkGround>>,
         ladders: Vec<([i32; 3], Facing)>,
+        plants: Planted,
     ) -> Self {
-        Self { timed: true, low, size, chunks, ladders, about: [0; 3], gaps: Vec::new() }
+        Self { timed: true, low, size, chunks, ladders, about: [0; 3], gaps: Vec::new(), plants }
     }
 
     fn read(from: &mut Bytes) -> Option<Self> {
@@ -35,7 +38,7 @@ impl World {
         let chunks = chunks.collect::<Option<_>>()?;
         let ladders = (0..from.u16()?).map(|_| Some((from.each(Bytes::i32)?, Facing::of_turns(from.u8()?)?)));
         let ladders = ladders.collect::<Option<_>>()?;
-        Some(Self::held(low, size, chunks, ladders))
+        Some(Self::held(low, size, chunks, ladders, from.plants()?))
     }
 }
 
@@ -69,11 +72,31 @@ impl Steps<GIVEN> {
         self.asks = vec![self.asks.pop().filter(|_| self.asks.len() == step)?];
         for n in 0..self.world.chunks.len() {
             let chunk = self.world.chunks[n].take();
-            if self.asks[0].made(&mut Cells::new(self.reach.limit()), &self.reach, &self.world) != self.asks[0].answer {
+            if !self.comes_out() {
                 self.world.chunks[n] = chunk;
             }
         }
+        let plants = std::mem::replace(&mut self.world.plants, Planted::none());
+        if self.comes_out() {
+            return Some(());
+        }
+        self.world.plants = plants;
+        for n in 0..self.world.plants.columns.len() {
+            let Some(held) = self.world.plants.columns[n] else { continue };
+            for cell in 0..held.plants.len() {
+                let fewer = self.world.plants.columns[n]?;
+                self.world.plants.columns[n].as_mut()?.plants[cell] = None;
+                if !self.comes_out() {
+                    self.world.plants.columns[n] = Some(fewer);
+                }
+            }
+        }
         Some(())
+    }
+
+    /// Whether the first step still has its answer.
+    fn comes_out(&self) -> bool {
+        self.asks[0].made(&mut Cells::new(self.reach.limit()), &self.reach, &self.world) == self.asks[0].answer
     }
 }
 
@@ -131,6 +154,28 @@ impl Bytes<'_> {
             out.set_mark([x, y, z], Some(mark));
         }
         Some(out)
+    }
+
+    fn plants(&mut self) -> Option<Planted> {
+        let kinds = (0..self.u8()?).map(|_| Some(kind(self.i32()?, self.i32()?, self.flag()?)));
+        let kinds = kinds.collect::<Option<Vec<_>>>()?;
+        if kinds.is_empty() {
+            return Some(Planted::none());
+        }
+        let (low, size) = (self.each(Self::i32)?, self.each(Self::u8)?);
+        let mut columns = Vec::new();
+        for _ in 0..usize::from(size[0]) * usize::from(size[1]) {
+            let mut column = self.flag()?.then_some(ColumnPlants::EMPTY);
+            for plant in column.iter_mut().flat_map(|column| &mut column.plants) {
+                if self.flag()? {
+                    let [x, z, height, steep] = self.each(|from| from.take().map(i64::from_le_bytes))?;
+                    let kind = self.u8().filter(|&kind| usize::from(kind) < kinds.len())?;
+                    *plant = Some(Plant { at: [x, z], height, steep, kind, large: false, look: 0 });
+                }
+            }
+            columns.push(column);
+        }
+        Some(Planted { rules: Some(PlantRules { kinds, countries: Vec::new() }), low, size, columns })
     }
 
     fn flight(&mut self) -> Option<MorkFlight> {

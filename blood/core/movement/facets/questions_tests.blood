@@ -11,7 +11,7 @@ test "bodies are borne, and find a place to stand, where the Rust's do" {
 priv fn World.stays_if_borne(mut w: World, state: core.movement.ActorState) -> bool {
     if !w.clear(state) || !w.bears(state) { return false }
     let rest = core.movement.ActorState { position: state.position, grounded: true, ..core.movement.ActorState.NEW }
-    let next = step_actor(mut w.cells, w.reach, rest, core.movement.MoveInput.NEUTRAL, w.ground)
+    let next = step_actor(mut w.cells, w.reach, rest, core.movement.MoveInput.NEUTRAL, w.ground).state
     assert w.cells.outside == 0
     assert next.position == state.position && next.grounded
     for speed in next.velocity { assert speed.abs() < 1e-6 }

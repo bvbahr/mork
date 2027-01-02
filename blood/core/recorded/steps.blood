@@ -3,10 +3,10 @@
 namespace core.recorded.steps
 
 /// The words of an answer, as `ANSWER` in `core/examples/stepped/cases.rs` has them.
-priv const WORDS: u64 = 19
+priv const WORDS: u64 = 20
 
 /// What the words are, in their order.
-priv const NAMES: [str; 19] = [
+priv const NAMES: [str; 20] = [
     "ran out, or the answer",
     "chunk x",
     "chunk y",
@@ -26,14 +26,16 @@ priv const NAMES: [str; 19] = [
     "ladder",
     "sweeps",
     "outside",
+    "plant",
 ]
 
-/// A box of chunks, x fastest, then z, then y, with the ladders in it.
+/// A box of chunks, x fastest, then z, then y, with the ladders and the plants in it.
 pub struct World {
     low: [i32; 3],
     size: [i64; 3],
     chunks: Vec<Option<core.movement.facets.ChunkGround>>,
     ladders: Vec<Ladder>,
+    plants: core.recorded.planted.Planted,
 }
 
 @derive(Copy)
@@ -54,6 +56,12 @@ impl core.movement.facets.Ground for World {
         } else {
             .None
         }
+    }
+
+    fn plant_rules(w: Self) -> Option<view core.world.plants.PlantRules> { w.plants.plant_rules() }
+
+    fn plant_column(w: Self, at: core.world.coords.ColumnPos) -> Option<view core.world.plants.ColumnPlants> {
+        w.plants.plant_column(at)
     }
 }
 
@@ -81,7 +89,7 @@ struct Ask {
     sweeps: u32,
     state: core.movement.ActorState,
     input: core.movement.MoveInput,
-    told: [i32; 19],
+    told: [i32; 20],
 }
 
 impl core.recorded.Case for Steps {
@@ -96,7 +104,8 @@ impl core.recorded.Case for Steps {
         let asks: Vec<Ask> = []
         for _ in 0..from.u16_le()? { asks.push(read_ask(mut from)?) }
         if !from.is_empty() { return .None }
-        .Some(Steps { timed, world, reach, asks, cells: core.movement.facets.Cells.new(limit) })
+        let cells = core.movement.facets.Cells.new(core.movement.facets.Limit.LEVEL)
+        .Some(Steps { timed, world, reach, asks, cells })
     }
 
     fn ground(c: Steps) -> bool { c.timed }
@@ -104,7 +113,7 @@ impl core.recorded.Case for Steps {
     fn answer(c: Steps) -> u64 {
         let digest = core.world.hash.OFFSET_BASIS
         for ask in c.asks {
-            let cells = core.movement.facets.Cells.checking(c.reach.limit)
+            let cells = fresh()
             for word in ask.answer(mut cells, c.reach, c.world) { digest = core.recorded.fold(digest, word.to_i64()) }
         }
         digest
@@ -112,7 +121,7 @@ impl core.recorded.Case for Steps {
 
     fn differs(c: Steps) -> str {
         for n in 0..c.asks.len() {
-            let cells = core.movement.facets.Cells.checking(c.reach.limit)
+            let cells = fresh()
             let (ask, answer) = (c.asks[n], c.asks[n].answer(mut cells, c.reach, c.world))
             if answer == ask.told { continue }
             let out = ", step $n of kind ${ask.kind} from ${ask.state} with ${ask.input}"
@@ -131,10 +140,17 @@ impl core.recorded.Case for Steps {
         let sum: u64 = 0
         for ask in c.asks {
             let answer = ask.answer(mut c.cells, c.reach, c.world)
-            sum = sum.wrapping_add((answer[4] ^ answer[5] ^ answer[6] ^ answer[17]).to_i64().cast_unsigned())
+            // The Rust's `stand` counts on from the sweeps of whatever its cells were asked before.
+            let sweeps = if ask.kind == 5 { 0 } else { answer[17] }
+            sum = sum.wrapping_add((answer[4] ^ answer[5] ^ answer[6] ^ sweeps).to_i64().cast_unsigned())
         }
         sum
     }
+}
+
+/// Cells at a limit that no step here has, as the reach's is the one that counts.
+priv fn fresh() -> core.movement.facets.Cells {
+    core.movement.facets.Cells.checking(core.movement.facets.Limit.LEVEL)
 }
 
 priv fn Ask.answer(
@@ -142,12 +158,19 @@ priv fn Ask.answer(
     mut cells: core.movement.facets.Cells,
     reach: core.movement.facets.Reach,
     world: World,
-) -> [i32; 19] {
+) -> [i32; 20] {
     let outside = cells.outside
-    let out: [i32; 19] = [0; 19]
+    let out: [i32; 20] = [0; 20]
     let next: Option<core.movement.ActorState> = match a.kind {
-        0 => .Some(core.movement.facets.step_actor(mut cells, reach, a.state, a.input, world)),
-        1 => .Some(core.movement.facets.step_jumping_actor(mut cells, reach, a.state, a.input, world)),
+        0 | 1 => {
+            let came = if a.kind == 0 {
+                core.movement.facets.step_actor(mut cells, reach, a.state, a.input, world)
+            } else {
+                core.movement.facets.step_jumping_actor(mut cells, reach, a.state, a.input, world)
+            }
+            out[19] = world.plants.word(came.blocked_plant)
+            .Some(came.state)
+        }
         2 => {
             let replay = core.movement.facets.Replay.with_budget(mut cells, a.sweeps)
             let next = replay.step_actor(mut cells, reach, a.state, a.input, world)
@@ -200,13 +223,14 @@ priv fn number_of(mode: core.movement.MorkMovementMode) -> i32 {
 priv fn read_world(mut from: std.bytes.Reader) -> Option<World> {
     let low = [from.i32_le()?, from.i32_le()?, from.i32_le()?]
     let size = [from.u8()?.to_i64(), from.u8()?.to_i64(), from.u8()?.to_i64()]
-    let out = World { low, size, chunks: [], ladders: [] }
-    for _ in 0..size[0] * size[1] * size[2] { out.chunks.push(core.recorded.scene.chunk(mut from)?) }
+    let chunks: Vec<Option<core.movement.facets.ChunkGround>> = []
+    for _ in 0..size[0] * size[1] * size[2] { chunks.push(core.recorded.scene.chunk(mut from)?) }
+    let ladders: Vec<Ladder> = []
     for _ in 0..from.u16_le()? {
         let voxel = [from.i32_le()?, from.i32_le()?, from.i32_le()?]
-        out.ladders.push(Ladder { voxel, facing: core.world.block.Facing.of_turns(from.u8()?)? })
+        ladders.push(Ladder { voxel, facing: core.world.block.Facing.of_turns(from.u8()?)? })
     }
-    .Some(out)
+    .Some(World { low, size, chunks, ladders, plants: core.recorded.planted.Planted.read(mut from)? })
 }
 
 priv fn read_habitus(mut from: std.bytes.Reader) -> Option<core.content.MorkHabitus> {
@@ -287,7 +311,7 @@ priv fn read_ask(mut from: std.bytes.Reader) -> Option<Ask> {
         },
         grabbing: from.bool()?,
     }
-    let told: [i32; 19] = [0; 19]
+    let told: [i32; 20] = [0; 20]
     for i in 0..WORDS { told[i] = from.i32_le()? }
     .Some(Ask { kind, sweeps, state, input, told })
 }

@@ -180,9 +180,14 @@ fn World.step(
     state: core.movement.ActorState,
     input: core.movement.MoveInput,
 ) -> core.movement.ActorState {
-    let next = step_actor(mut w.cells, w.reach, state, input, w.ground)
-    w.holds_up(state, next)
-    next
+    w.step_telling(state, input).state
+}
+
+/// `World.step`, and the plant that stopped it.
+fn World.step_telling(mut w: World, state: core.movement.ActorState, input: core.movement.MoveInput) -> StepResult {
+    let came = step_actor(mut w.cells, w.reach, state, input, w.ground)
+    w.holds_up(state, came.state)
+    came
 }
 
 priv fn World.holds_up(mut w: World, state: core.movement.ActorState, next: core.movement.ActorState) {
@@ -197,9 +202,14 @@ fn World.hunt(
     state: core.movement.ActorState,
     input: core.movement.MoveInput,
 ) -> core.movement.ActorState {
-    let next = step_jumping_actor(mut w.cells, w.reach, state, input, w.ground)
-    w.holds_up(state, next)
-    next
+    w.hunt_telling(state, input).state
+}
+
+/// `World.hunt`, and the plant that stopped it.
+fn World.hunt_telling(mut w: World, state: core.movement.ActorState, input: core.movement.MoveInput) -> StepResult {
+    let came = step_jumping_actor(mut w.cells, w.reach, state, input, w.ground)
+    w.holds_up(state, came.state)
+    came
 }
 
 /// The states of so many ticks under one input.

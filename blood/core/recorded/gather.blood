@@ -42,6 +42,7 @@ impl core.recorded.Case for Gathers {
             }
             digest = core.recorded.fold(digest, cells.outside.to_i64())
             digest = core.recorded.fold(digest, cells.sweeps.to_i64())
+            if c.scene.plants.plant_rules() is .Some(_) { c.fold_plants(mut digest, cells, ask.body) }
         }
         digest
     }
@@ -66,6 +67,34 @@ priv fn Gathers.gather(c: Gathers, mut cells: core.movement.facets.Cells, ask: A
         .Some(.Whole) => 2,
         .Some(.Partly) => 1,
         .None => 0,
+    }
+}
+
+/// Every plant that `cells` hold, and every column without.
+priv fn Gathers.fold_plants(
+    c: Gathers,
+    mut digest: u64,
+    cells: core.movement.facets.Cells,
+    body: core.movement.facets.Aabb,
+) {
+    let held: view core.movement.facets.Standing = cells.plants
+    let (overflow, reaches): (i64, i64) =
+        (if held.overflow { 1 } else { 0 }, if held.reaches_unread(body) { 1 } else { 0 })
+    for word in [held.count.to_i64(), held.unread.to_i64(), overflow, reaches] {
+        digest = core.recorded.fold(digest, word)
+    }
+    for n in 0..held.count {
+        let (trunk, word) = (held.trunks[n], c.scene.plants.word(.Some(cells.plant(n.to_u8()))))
+        let flat: i32 = if trunk.flat_top { 1 } else { 0 }
+        for word in [word, trunk.middle[0], trunk.middle[1], trunk.radius, trunk.base, trunk.top, flat] {
+            digest = core.recorded.fold(digest, word.to_i64())
+        }
+    }
+    for n in 0..held.unread {
+        let slab = held.slabs[n]
+        for word in [slab.low[0], slab.low[1], slab.high[0], slab.high[1]] {
+            digest = core.recorded.fold(digest, word.to_i64())
+        }
     }
 }
 

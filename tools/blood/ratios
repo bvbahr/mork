@@ -1,0 +1,11 @@
+gather 1.16
+sweep 1.08
+slide 0.98
+fall 1.07
+walk 1.10
+zombie 1.10
+player 1.05
+planted_gather 1.17
+planted_sweep 1.06
+planted 1.12
+worst 0.95

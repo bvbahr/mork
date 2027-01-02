@@ -22,7 +22,7 @@ priv const VOXEL_BITS: i32 = 19
 priv const CELL_BITS: i32 = 21
 priv const CHUNK_SPAN_BITS: i32 = 2
 
-/// Whether every cell of the box asked for came from a chunk that is held.
+/// Whether all that the box asked for takes was held.
 @derive(Copy, Eq, Show)
 pub enum Gathered { Whole, Partly }
 
@@ -66,9 +66,9 @@ enum Piece {
 struct Field { base: [i32; 3], shape: view core.movement.facets.depth.Shape, clip: Aabb, of: Aabb, asks: u32 }
 
 pub struct Cells {
-    /// The slope limit that the sweeps and the steps over these cells ask. It is set anew for cells that are kept from
-    /// one world to the next.
-    pub limit: Limit,
+    /// The slope limit that the sweeps ask. A step or a question makes it its reach's as it begins, so that cells kept
+    /// from one world to the next can't bring the other's.
+    priv limit: Limit,
     /// The first cell, in cells from the low corner of the chunk the places are measured from.
     priv low: [i32; 3],
     priv size: [i32; 3],
@@ -77,6 +77,7 @@ pub struct Cells {
     priv shapes: [[u64; 4]; 64],
     /// What may be read of the ground: past it everything is solid to a sweep, gathered or not.
     priv within: Aabb,
+    priv plants: Standing,
     /// How many sweeps, overlaps, and cell queries asked past what may be read, ever: a step that does has declared too
     /// short a reach.
     priv outside: u32,
@@ -100,7 +101,7 @@ pub fn Cells.checking(limit: Limit) -> Cells {
     out
 }
 
-/// With nothing gathered. `limit` says which facets a sweep tells of first.
+/// With nothing gathered. `limit` says which facets a sweep tells of first that is asked outside of a step.
 pub fn Cells.new(limit: Limit) -> Cells {
     Cells {
         limit,
@@ -109,6 +110,7 @@ pub fn Cells.new(limit: Limit) -> Cells {
         held: [Cell.UNREAD; 64],
         shapes: [[0; 4]; 64],
         within: Aabb { low: [0; 3], high: [0; 3] },
+        plants: Standing.new(),
         outside: 0,
         sweeps: 0,
         replay_left: std.u32.MAX,
@@ -116,6 +118,12 @@ pub fn Cells.new(limit: Limit) -> Cells {
         cap: CAP,
         checks: false,
     }
+}
+
+/// Begins a step or a question of `reach`'s kind.
+fn Cells.begin(mut c: Cells, reach: Reach) {
+    c.limit = reach.limit
+    c.sweeps = 0
 }
 
 /// Takes one sweep from the budget of a replay that is under way. Says whether there was one left, and where there was
@@ -155,7 +163,8 @@ priv fn cells_of(bounds: Aabb) -> ([i32; 3], [i32; 3]) {
     (low, high)
 }
 
-/// Gathers the cells that `bounds`, measured from chunk `origin`, takes a part of.
+/// Gathers the cells that `bounds`, measured from chunk `origin`, takes a part of, and the plants that reach into it. It
+/// is whole where every chunk of the cells was there, and every column that such a plant may stand in.
 pub fn Cells.gather<G: Ground>(
     mut c: Cells,
     ground: G,
@@ -164,6 +173,7 @@ pub fn Cells.gather<G: Ground>(
 ) -> Gathered fails { TooLarge } {
     c.size = [0; 3]
     c.within = Aabb { low: [0; 3], high: [0; 3] }
+    c.plants.clear()
     let (low, high) = cells_of(bounds)
     let size: [i32; 3] = [0; 3]
     let count: i64 = 1
@@ -192,6 +202,7 @@ pub fn Cells.gather<G: Ground>(
             }
         }
     }
+    if ground.plant_rules() is .Some(rules) && !c.plants.gather(ground, rules, origin, bounds) { gathered = .Partly }
     gathered
 }
 
@@ -230,6 +241,7 @@ priv fn Cells.take_over(mut c: Cells, first: [i32; 3], held: Option<view ChunkGr
 }
 
 /// Where a gathered cell lies in `held`.
+@inline(always)
 priv fn Cells.slot(c: Cells, cell: [i32; 3]) -> u64 {
     (cell[0] - c.low[0] + c.size[0] * (cell[1] - c.low[1] + c.size[1] * (cell[2] - c.low[2]))).to_u64()
 }

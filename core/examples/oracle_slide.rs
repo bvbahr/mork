@@ -13,6 +13,8 @@ use drawn::{Rng, facet, fold};
 use slide::Faces;
 
 const METRE: i32 = 1 << 20;
+/// The side of the square in the circle whose radius is the widest body's and the widest plant's: 3.5 m by 1 / √2.
+const FAR: i32 = METRE * 99 / 40;
 
 /// `away`, `narrow`, `slid`, `Walker::gentle` and the least step of `Piece::cut`, word for word, as `step.rs` keeps them
 /// to itself. The oracle of whole steps holds the port against those.
@@ -70,10 +72,14 @@ impl drawn::Case for Fall {
         let wide = [0, 0, 3, 65_535][kind] >> if kind == 3 { r.to(17) } else { 0 };
         // So near to upright that a fall for a unit aside is held to a quarter of the lowest body's height.
         let upright = kind == 3 && r.to(4) == 0;
+        let planted = kind == 3 && !upright && r.to(3) == 0;
         let faces = std::array::from_fn(|i| match (ground, r.to(4)) {
             (true, 0) if i > 0 => r.one(&[[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]),
             (true, _) => facet(r).map(|c| -c),
             (false, _) if upright => [r.within(-65_535, 65_535), r.within(1, 2), r.within(-65_535, 65_535)],
+            // A plant's side, as far as its radius and the widest body's together: a square within that circle.
+            (false, 0 | 1) if planted => [r.within(-FAR, FAR), 0, r.within(-FAR, FAR)],
+            (false, _) if planted => [0; 3].map(|_: i32| r.within(-65_535, 65_535)),
             (false, _) => [0; 3].map(|_: i32| r.within(-wide, wide)),
         });
         if !ground {
@@ -84,6 +90,10 @@ impl drawn::Case for Fall {
         let mut quarter = METRE * r.one(&[1, 5, 10, 15, 20, 40]) / 40;
         if upright {
             (left, quarter) = (METRE / 64 + r.to(METRE), METRE / 40);
+        }
+        if planted {
+            // No body that is let walk falls further in a tick.
+            left = left.min(8 * METRE);
         }
         Self { ground, count: r.one(&[1, 2, 3]), faces, left, quarter, squared_tangent }
     }
@@ -113,6 +123,7 @@ impl drawn::Case for Fall {
             ("straight down", plumb),
             ("along one face", along_one),
             ("along the line of two", way.is_some() && !plumb && !along_one),
+            ("along the line of a plant", way.is_some_and(|way| way.iter().any(|c| c.abs() > 1 << 34))),
             ("gentle", gentle == Some(true)),
             ("steep", !plumb && gentle == Some(false)),
             ("a low body's", self.quarter <= METRE / 40),

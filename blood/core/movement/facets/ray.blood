@@ -54,6 +54,8 @@ pub fn face_of_gradient(grows: [i32; 3]) -> [i32; 3] {
 }
 
 /// Casts a ray from `from` along `direction` up to `reach` metres against `ground`, reading voxel marks from its chunks.
+/// Ask first whether `from` is valid, `reach` a length and `direction` not all zeros: of anything else no ray is cast, and
+/// the `Cast.Miss` it gives reads as a clear line.
 pub fn cast<G: core.movement.facets.Ground>(
     from: core.actors.position.MorkPosition,
     direction: [i16; 3],
@@ -64,7 +66,7 @@ pub fn cast<G: core.movement.facets.Ground>(
 }
 
 /// `cast`, with each visited voxel's mark from `mark` (`None` says that the voxel is not held, and stops the ray as
-/// `Cast.Unheld`).
+/// `Cast.Unheld`). Ask first what `cast` has asked.
 pub fn cast_with_marks<G: core.movement.facets.Ground>(
     from: core.actors.position.MorkPosition,
     direction: [i16; 3],

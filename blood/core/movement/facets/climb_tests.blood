@@ -23,7 +23,7 @@ fn World.tick(
     state: core.movement.ActorState,
     input: core.movement.MoveInput,
 ) -> core.movement.ActorState {
-    let next = step_actor(mut w.cells, w.reach, state, input, w.ground)
+    let next = step_actor(mut w.cells, w.reach, state, input, w.ground).state
     assert w.cells.outside == 0
     assert w.clear(next)
     next
@@ -100,7 +100,7 @@ test "ground before a ladder's panel hides it from a grab, which then waits" {
     let blocked = ground_of([-1; 3], [2; 3]) { p => p[2] - 8.5 }
     blocked.hang(8, 9, 3, 9, quarter(0))
     let world = World.new(blocked, the_player(), 30)
-    let tried = step_actor(mut world.cells, world.reach, stood([4.25, 1.5, 3.9]), grab(0, 0), world.ground)
+    let tried = step_actor(mut world.cells, world.reach, stood([4.25, 1.5, 3.9]), grab(0, 0), world.ground).state
     assert tried.mode == .Walk && tried.grab_pending
 }
 
@@ -214,7 +214,8 @@ fn World.fenced(
     input: core.movement.MoveInput,
 ) -> core.movement.ActorState {
     let ground: view Store = w.ground
-    let next = step_actor(mut w.cells, w.reach, state, input, Fenced { ground, around: state.position.chunk })
+    let fenced = Fenced { ground, around: state.position.chunk }
+    let next = step_actor(mut w.cells, w.reach, state, input, fenced).state
     assert w.cells.outside == 0
     next
 }

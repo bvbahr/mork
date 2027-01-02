@@ -9,5 +9,5 @@ mod drawn;
 mod faceted;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    drawn::run::<faceted::gathers::Gathers>()
+    drawn::run::<faceted::gathers::Gathers<false>>()
 }

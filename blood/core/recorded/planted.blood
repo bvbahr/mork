@@ -1,0 +1,79 @@
+/// The plants of a recorded ground as `core/examples/faceted/planted.rs` writes them, which says how they lie.
+namespace core.recorded.planted
+
+pub struct Planted {
+    rules: Option<core.world.plants.PlantRules>,
+    low: [i32; 2],
+    /// Columns along x and z.
+    size: [i64; 2],
+    /// x fastest.
+    columns: Vec<Option<core.world.plants.ColumnPlants>>,
+}
+
+/// The plants at the head of what `from` still holds.
+pub fn Planted.read(mut from: std.bytes.Reader) -> Option<Planted> {
+    let kinds: Vec<core.world.plants.PlantKind> = []
+    for _ in 0..from.u8()? {
+        kinds.push(core.world.plants.PlantKind {
+            radius_mm: from.i32_le()?,
+            height_mm: from.i32_le()?,
+            tree: from.bool()?,
+        })
+    }
+    if kinds.is_empty() { return .Some(Planted { rules: .None, low: [0; 2], size: [0; 2], columns: [] }) }
+    let low = [from.i32_le()?, from.i32_le()?]
+    let size = [from.u8()?.to_i64(), from.u8()?.to_i64()]
+    let columns: Vec<Option<core.world.plants.ColumnPlants>> = []
+    for _ in 0..size[0] * size[1] {
+        if !from.bool()? {
+            columns.push(.None)
+            continue
+        }
+        let held = core.world.plants.ColumnPlants.EMPTY
+        for cell in 0..core.world.plants.CELLS_PER_COLUMN {
+            if from.bool()? { held.plants[cell] = .Some(plant(mut from, kinds.len())?) }
+        }
+        columns.push(.Some(held))
+    }
+    .Some(Planted { rules: .Some(core.world.plants.PlantRules { kinds }), low, size, columns })
+}
+
+priv fn plant(mut from: std.bytes.Reader, kinds: u64) -> Option<core.world.plants.Plant> {
+    let out = core.world.plants.Plant {
+        at: [from.i64_le()?, from.i64_le()?],
+        height: from.i64_le()?,
+        steep: from.i64_le()?,
+        kind: from.u8()?,
+        // Not told, as they change no body.
+        large: false,
+        look: 0,
+    }
+    if out.kind.to_u64() < kinds { .Some(out) } else { .None }
+}
+
+priv fn Planted.number(p: Planted, at: core.world.coords.ColumnPos) -> Option<u64> {
+    let (x, z) = (at.x.to_i64() - p.low[0].to_i64(), at.z.to_i64() - p.low[1].to_i64())
+    if x < 0 || x >= p.size[0] || z < 0 || z >= p.size[1] { return .None }
+    .Some((x + p.size[0] * z).to_u64())
+}
+
+/// What a `Ground` with these plants answers.
+pub fn Planted.plant_rules(p: Planted) -> Option<view core.world.plants.PlantRules> {
+    if p.rules is .Some(rules) { .Some(rules) } else { .None }
+}
+
+/// What a `Ground` with these plants answers.
+pub fn Planted.plant_column(
+    p: Planted,
+    at: core.world.coords.ColumnPos,
+) -> Option<view core.world.plants.ColumnPlants> {
+    let number = p.number(at)?
+    if p.columns[number] is .Some(held) { .Some(held) } else { .None }
+}
+
+/// A word for the plant that is told of: 0 for none, and else one more than its number among all the cells.
+pub fn Planted.word(p: Planted, id: Option<core.world.plants.PlantId>) -> i32 {
+    let .Some(id) = id else { return 0 }
+    let .Some(column) = p.number(id.column) else { return -1 }
+    1 + (core.world.plants.CELLS_PER_COLUMN * column).to_i32() + id.cell.to_i32()
+}
