@@ -1,0 +1,28 @@
+namespace loading_bench
+
+/// `slots <compiled set> <rounds>`: what it costs that threads lay chunks out of slots that they share behind locks
+/// (`loading_bench.slots`).
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Threads } {
+    let args = std.os.args()
+    if args.len() != 3 || args[0] != "slots" {
+        std.sys.Stdio.eprintln("usage: loading_bench slots <folder of a compiled set> <rounds>")
+        return 2
+    }
+    try {
+        loading_bench.slots.measure(args[1], std.num.parse_u64(args[2])?)?
+        0
+    } catch {
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("loading_bench: $path: $kind")
+            1
+        }
+        core.content.Refused { why } => {
+            std.sys.Stdio.eprintln("loading_bench: $why")
+            1
+        }
+        std.Malformed { .. } | std.Overflow { .. } => {
+            std.sys.Stdio.eprintln("loading_bench: ${args[2]} is no number, or the set is no text")
+            2
+        }
+    }
+}

@@ -1,0 +1,7 @@
+/// Times what loading rests on. A program of its own, as Blood builds no program of a package that another one uses.
+Package {
+    name: "loading_bench"
+    entry: "loading_bench.main"
+    caps: [.Fs, .Env, .Stdio, .Scheduler]
+    deps: [Dep { name: "core", caps: [] }]
+}

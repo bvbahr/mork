@@ -1,0 +1,29 @@
+namespace loading_bench.slots
+
+/// The word of a voxel: in a chunk's lower half one for all, and above that no two beside each other are the same.
+priv fn word(n: u64, index: u64) -> u16 {
+    if index < 2048 { 1 } else { ((n + index * 7) % 3).to_u16() | ((n + index) % 5).to_u16() << 11 }
+}
+
+test "27 chunks are laid where their neighbours lie, each voxel as its word and its block say" {
+    let table = core.world.block.MorkBlockTable { kinds: 8 }
+    table.blocks[1] = core.world.block.MorkBlock { opaque: true, solid: true }
+    table.blocks[2] = core.world.block.MorkBlock { opaque: true, solid: true, shape: .Slant }
+    let room = Room.new()
+    for n in 0u64..27 {
+        let blocks = core.world.chunk.Blocks.air()
+        for index in 0u64..4096 { blocks.voxels[index] = core.world.voxel.Voxel.from_bits(word(n, index)).get()? }
+        room.lay(n, blocks, table)
+    }
+    for n in 0u64..27 {
+        for index in 0u64..4096 {
+            let (x, y, z) = core.world.coords.local_xyz(index)
+            let at = n % 3 * 16 + x + 48 * (n / 3 % 3 * 16 + z + 48 * (n / 9 * 16 + y))
+            let (bits, id) = (word(n, index), core.world.voxel.Voxel.block_of(word(n, index)))
+            let slant: u8 = if id == 2 { 5 } else { 0 }
+            assert room.ids[at] == id
+            assert room.shapes[at] == slant | (bits >> 11).to_u8() << 3
+            assert room.opaque[at] == (id != 0)
+        }
+    }
+}
