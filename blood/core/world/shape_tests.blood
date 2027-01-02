@@ -39,6 +39,33 @@ test "a voxel covers of its sides what the Rust says" {
     }
 }
 
+test "a packed shape is the one its word says" {
+    let table = core.world.block.MorkBlockTable { kinds: 8 }
+    let shapes: [core.world.block.Shape; 8] = [
+        .Cube,
+        .Ladder(core.world.block.Facing.ALL[0]),
+        .Ladder(core.world.block.Facing.ALL[1]),
+        .Ladder(core.world.block.Facing.ALL[2]),
+        .Ladder(core.world.block.Facing.ALL[3]),
+        .Slant,
+        .Post,
+        .Panel,
+    ]
+    for id in 0..shapes.len { table.blocks[id].shape = shapes[id] }
+    let solids = 0u64
+    for code in 0u16..32 {
+        for block in 0u16..8 {
+            let word = code << 11 | block
+            let .Some(voxel) = core.world.voxel.Voxel.from_bits(word) else { continue }
+            let packed = PackedShape.of(table.shape(voxel.block())).in_word(word)
+            std.test.assert_eq("solid of $voxel", packed.solid(), SolidShape.of(voxel, table))
+            std.test.assert_eq("ladder of $voxel", packed.ladder(), table.ladder(voxel.block()))
+            if packed.solid() is .Some(_) { solids += 1 }
+        }
+    }
+    assert solids == 9
+}
+
 test "a post and a panel are as thin as the Rust says" {
     for code in 1u8..=4 { assert SolidShape.of_code(code).get()?.thin() == .None }
     for (code, low, high) in [

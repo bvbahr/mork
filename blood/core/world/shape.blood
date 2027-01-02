@@ -87,6 +87,63 @@ pub fn SolidShape.of_code(code: u8) -> Option<SolidShape> {
     .Some(if code <= 4 { SolidShape.Slant(facing) } else { .Panel(facing) })
 }
 
+/// A block's `MorkBlock.shape` and its voxel's mode bits in one byte, for who lays many voxels of which few are asked
+/// what shape they are. It is the byte that the Rust has.
+@derive(Copy, Eq, Show)
+pub struct PackedShape { priv code: u8 }
+
+/// The bits that the shape takes, under the mode's.
+priv const SHAPE_BITS: u8 = 3
+priv const FIRST_LADDER: u8 = 1
+priv const LAST_LADDER: u8 = 4
+priv const SLANT: u8 = 5
+priv const POST: u8 = 6
+priv const PANEL: u8 = 7
+
+/// A cube in no mode.
+pub const PackedShape.CUBE: PackedShape = PackedShape { code: 0 }
+
+/// A block's shape in no mode, which `in_word` packs a mode over.
+pub fn PackedShape.of(shape: core.world.block.Shape) -> PackedShape {
+    PackedShape {
+        code: match shape {
+            .Cube => 0,
+            .Ladder(facing) => FIRST_LADDER + facing.turns(),
+            .Slant => SLANT,
+            .Post => POST,
+            .Panel => PANEL,
+        },
+    }
+}
+
+/// The shape as it lies in the stored word `word`.
+@inline
+pub fn PackedShape.in_word(p: PackedShape, word: u16) -> PackedShape {
+    PackedShape { code: p.code | core.world.voxel.Voxel.code_of(word) << SHAPE_BITS }
+}
+
+priv fn PackedShape.shape(p: PackedShape) -> u8 { p.code & (1 << SHAPE_BITS) - 1 }
+
+/// The facing of the ladder it is, if it is one.
+pub fn PackedShape.ladder(p: PackedShape) -> Option<core.world.block.Facing> {
+    let shape = p.shape()
+    if shape < FIRST_LADDER || shape > LAST_LADDER { return .None }
+    core.world.block.Facing.of_turns(shape - FIRST_LADDER)
+}
+
+/// The solid it is, as `SolidShape.of` has it.
+pub fn PackedShape.solid(p: PackedShape) -> Option<SolidShape> {
+    // Most voxels are cubes, whose mode is nobody's concern here.
+    if p.shape() < SLANT { return .None }
+    let .Some(mode) = core.world.voxel.RampMode.of_code(p.code >> SHAPE_BITS) else { return .None }
+    match (p.shape(), mode) {
+        (SLANT, .Faced(uphill)) => .Some(.Slant(uphill)),
+        (PANEL, .Faced(backing)) => .Some(.Panel(backing)),
+        (POST, .Off) => .Some(.Post),
+        _ => .None,
+    }
+}
+
 /// The thin box of a post or a panel in its voxel, its low and its high corner in `PARTS` of the voxel's edge; none for
 /// a slant.
 pub fn SolidShape.thin(s: SolidShape) -> Option<([i32; 3], [i32; 3])> {

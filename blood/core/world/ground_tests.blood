@@ -12,15 +12,24 @@ priv const BESIDE: [[i64; 2]; 4] = [[0, 1], [0, -1], [1, 0], [-1, 0]]
 /// Chunks with tunnels' mouths and sheer banks at seed `SEED`, in the square [-1, 2].
 priv const HILLS: [[i64; 2]; 2] = [[-28, 263], [-22, 271]]
 
-/// The content's map, with a block of its own for whatever may be of another: the surfaces of countries from 101 on, their
-/// subsoils from 111, those of places from 201 and 211, and the roads' from 21.
-priv fn map_told_apart() -> core.world.map.Map
+/// The content's map.
+priv fn recorded_map() -> core.world.map.Map
     needs { std.sys.Fs, std.sys.Env }
     fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
 {
     let recording = core.recorded.Recording.open("ground", KEPT)?
     let from = core.recorded.map.Numbers.of(recording.bytes.view_of())
     let (_, map) = from.generated()?.ground.get()?
+    map
+}
+
+/// The content's map, with a block of its own for whatever may be of another: the surfaces of countries from 101 on, their
+/// subsoils from 111, those of places from 201 and 211, and the roads' from 21.
+priv fn map_told_apart() -> core.world.map.Map
+    needs { std.sys.Fs, std.sys.Env }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let map = recorded_map()?
     for i in 0..map.countries.len() {
         let n = i.to_u16()
         map.countries[i].layers = core.world.map.Layers { surface: 101 + n, subsoil: 111 + n }
@@ -692,6 +701,46 @@ priv fn hold_borders()
         if is_mixed { mixed[if n < 6 { 0 } else { 1 }] += 1 }
     }
     std.test.assert_eq("${mixed[0]} with a border and ${mixed[1]} with an edge", mixed[0] > 1 && mixed[1] > 1, true)
+}
+
+test "a column's top is the same asked for alone, and the topmost opaque voxel, without an allocation" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_tops()? }
+}
+
+priv fn hold_tops()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let map = recorded_map()?
+    let (builder, list) = (core.world.map.Builder.new(), core.world.map.List.new())
+    builder.build(map, SEED, [-1, 2], mut list)
+    let of = SquareView { worldgen: core.recorded.map.worldgen_of(ROCK, SUBSOIL), map, list, seed: SEED }
+    let (source, tops) = (core.world.map.noise.Cells.new(), core.world.light.ColumnTops { heights: [0; 256] })
+    // Each id but air's, whatever the content has of it.
+    let table = core.world.block.MorkBlockTable { kinds: 64 }
+    for id in 1u64..64 { table.blocks[id].opaque = true }
+    for cz in HILLS[0][1]..=HILLS[1][1] {
+        let column = core.world.coords.ColumnPos.new(-25, cz.to_i32())
+        let before = std.perf.heap_allocs()
+        column_tops(of, mut source, column, table, mut tops)
+        let allocated = std.perf.heap_allocs() - before
+        std.test.assert_eq("allocations for the tops of $column", allocated, 0)
+        for n in 0u64..256 {
+            let (x, z) = column.voxel_column(n)
+            let before = std.perf.heap_allocs()
+            let top = map_column_top(of, mut source, x, z, table)
+            let allocated = std.perf.heap_allocs() - before
+            std.test.assert_eq("the top at $x $z by itself, and its allocations", (top, allocated), (tops.heights[n], 0))
+            for (over, opaque) in [(0i32, true), (1, false), (2, false)] {
+                let voxel = voxel_at(of, mut source, core.world.coords.VoxelPos.new(x, top + over, z))
+                std.test.assert_eq("at $x $z, $over over its top", table.opaque(voxel.block()), opaque)
+            }
+        }
+    }
+    let clear = core.world.block.MorkBlockTable { kinds: 64 }
+    column_tops(of, mut source, core.world.coords.ColumnPos.new(-25, 263), clear, mut tops)
+    for top in tops.heights { assert top == core.world.light.NO_TOP }
+    assert map_column_top(of, mut source, -25 * 16, 263 * 16, clear) == core.world.light.NO_TOP
 }
 
 test "a chunk and a voxel are made without an allocation" {

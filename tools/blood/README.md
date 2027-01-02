@@ -11,7 +11,7 @@ Run them from your own checkout; mise brings the pinned Blood with it.
 |---|---|
 | `mise run blood:check` | checks the types and the capabilities of every package |
 | `mise run blood:test [target]` | runs the tests, unoptimised; `core.world.codec` runs that module's and those that reach it. It leaves the slow ones out and says which, with the command that runs them |
-| `mise run blood:test --tag slow --release`, `mise run blood:oracle ground 2400 core.world.ground`, `mise run blood:oracle map 4400 core.world.map` | for each merge that touches `blood/core/world`, beside the whole of `blood:test`; the oracles with `MORK_ORACLE_CONTENT` set (see below) |
+| `mise run blood:test --tag slow --release`, `mise run blood:oracle ground 2400 core.world.ground`, `mise run blood:oracle map 4400 core.world.map`, `mise run blood:oracle light 1000 core.world.light` | for each merge that touches `blood/core/world`, beside the whole of `blood:test`; the oracles with `MORK_ORACLE_CONTENT` set (see below) |
 | `mise run blood:build [entry]` | builds the programs in release and prints where they are |
 | `mise run blood:oracle <piece> <chunks> <target>` | the Rust records many chunks, and the target's tests are held to them, in release |
 | `mise run blood:bench <piece>` | times a piece against the Rust, in turns |
@@ -52,7 +52,6 @@ What `core.world` and `core.content` lack beside the Rust was left to whoever po
 it wants:
 
 - **With the drawing**: `MorkFinish`, a palette's `finish` and its part of `MorkBlockTable.validate`, and its test.
-- **With the light and the mesh**: `PackedShape` and its test.
 - **With the client's sessions and workers**, if at all: `world/chunk.rs`'s `store`, `load`, `voxel`, `voxels` and
   `words`, which lay a chunk out as bytes for the C client to read.
 - **Not to port**: `content::within`. A generic function has no 1 of its type in Blood, so a caller writes

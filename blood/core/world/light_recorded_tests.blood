@@ -1,0 +1,64 @@
+/// Holds the tops of columns, what is laid in volumes and their light to what the Rust has of them
+/// (`core/examples/oracle_light.rs`).
+namespace core.world.light
+
+/// The neighbourhoods in `blood/core/fixtures/light.chunks`.
+priv const KEPT: u64 = 24
+
+priv fn take(told: u64, byte: u8) -> u64 { core.world.hash.fnv1a_step(told, byte) }
+
+priv fn tops_digest(columns: [ColumnTops]) -> u64 {
+    let told = core.world.hash.OFFSET_BASIS
+    for tops in columns {
+        for top in tops.heights {
+            for n in 0i32..4 { told = take(told, (top >> 8 * n & 0xff).to_u8()) }
+        }
+    }
+    told
+}
+
+/// Of each voxel its block, whether it is opaque, and the ladder or the solid it is.
+priv fn laid_digest(volume: LightVolume) -> u64 {
+    let told = core.world.hash.OFFSET_BASIS
+    for v in 0..SIDE * SIDE * SIDE {
+        told = take(told, (volume.id(v) & 0xff).to_u8())
+        told = take(told, (volume.id(v) >> 8).to_u8())
+        told = take(told, if volume.opaque(v) { 1 } else { 0 })
+        let shape: u8 = if volume.shape(v).solid() is .Some(solid) { solid.code() } else { 0 }
+        if volume.shape(v).ladder() is .Some(facing) { shape += 16 + facing.turns() }
+        told = take(told, shape)
+    }
+    told
+}
+
+fn light_digest(volume: LightVolume) -> u64 {
+    let told = core.world.hash.OFFSET_BASIS
+    for v in 0..SIDE * SIDE * SIDE { told = take(told, volume.light(v)) }
+    told
+}
+
+test "the tops, the volumes and the light of neighbourhoods are the Rust's" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } { hold_neighbourhoods()? }
+}
+
+priv fn hold_neighbourhoods()
+    needs { std.sys.Fs, std.sys.Env, std.test.Asserts }
+    fails { std.sys.IoError, std.NotFound, std.Malformed, std.Overflow }
+{
+    let recording = core.recorded.Recording.open("light", KEPT)?
+    let from = core.recorded.map.Numbers.of(recording.bytes.view_of())
+    let table = core.recorded.around.blocks(mut from)?
+    let (ground, volume, n) = (core.recorded.around.Ground.new(), LightVolume.new(), 0u64)
+    while !from.is_empty() {
+        let around = ground.next(mut from, table)?
+        let label = "neighbourhood $n, round ${around.centre}"
+        std.test.assert_eq("tops of $label", tops_digest(around.tops), around.tops_told)
+        around.begin(mut volume)
+        around.lay(mut volume, table)
+        volume.light_up(table)
+        std.test.assert_eq("what is laid of $label", laid_digest(volume), around.laid_told)
+        std.test.assert_eq("light of $label", light_digest(volume), around.light_told)
+        n += 1
+    }
+    recording.close(n)?
+}
