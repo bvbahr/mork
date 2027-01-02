@@ -11,6 +11,7 @@ pub fn is_borne<G: Ground + core.movement.Ladders>(
     state: core.movement.ActorState,
     ground: G,
 ) -> bool {
+    if !state.position.is_valid() { return false }
     let by_its_mode = match state.mode {
         .Walk | .LyingDown | .Prone | .GettingUp => false,
         .Fly => reach.habitus.flies().is_some(),
@@ -56,7 +57,7 @@ pub fn held_to_speeds(habitus: core.content.MorkHabitus, velocity: [f32; 3]) -> 
 /// The velocity a walker tries for under `input` before it meets any ground, which a stall is told from by the velocity
 /// it ends with.
 pub fn tried(reach: Reach, state: core.movement.ActorState, input: core.movement.MoveInput) -> [f32; 3] {
-    Aim.of(reach, state, input).velocity
+    reach.hold(core.movement.walking(reach.habitus, reach.dt, state, input), state.grounded, input.jump)
 }
 
 /// An actor of `reach`'s kind that stands in the middle of the voxel column at `x` and `z`, on the highest clear place

@@ -169,7 +169,12 @@ pub fn Cells.gather<G: Ground>(
     for cy in low[1] >> CHUNK_SPAN_BITS..=high[1] >> CHUNK_SPAN_BITS {
         for cz in low[2] >> CHUNK_SPAN_BITS..=high[2] >> CHUNK_SPAN_BITS {
             for cx in low[0] >> CHUNK_SPAN_BITS..=high[0] >> CHUNK_SPAN_BITS {
-                let at = core.world.coords.ChunkPos.new(origin.x + cx, origin.y + cy, origin.z + cz)
+                // A world ends far short of where a number runs out, and holds no chunk where it goes round to.
+                let at = core.world.coords.ChunkPos.new(
+                    origin.x.wrapping_add(cx),
+                    origin.y.wrapping_add(cy),
+                    origin.z.wrapping_add(cz),
+                )
                 let held = ground.chunk(at)
                 if held is .None { gathered = .Partly }
                 c.take_over([cx * CHUNK_SPAN, cy * CHUNK_SPAN, cz * CHUNK_SPAN], held)

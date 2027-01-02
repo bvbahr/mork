@@ -169,7 +169,7 @@ pub fn Reach.of(habitus: core.content.MorkHabitus, tick_hz: u32, limit: Limit) -
 /// The first and the last of the chunks, along each axis, that a tick of the kind from `position` may read, a chunk
 /// outside the world among them: those of its box widened by `most`, and of the look for a ladder and at its rungs. The
 /// server waits for these before it steps a player, and the client before it guesses the step. `None` for a position that
-/// is not one, and where a chunk's number runs out: a step there would trap, so whoever steps a body asks this first.
+/// is not one, and where a chunk's number runs out.
 pub fn Reach.step_chunks(
     r: Reach,
     position: core.actors.position.MorkPosition,

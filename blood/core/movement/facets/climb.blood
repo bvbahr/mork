@@ -537,7 +537,7 @@ pub fn ladder_seen<L: core.movement.Ladders>(
     ladders: L,
 ) -> Option<core.world.block.Facing> {
     let part = habitus.climbs()?
-    if state.mode != .Climb { return .None }
+    if state.mode != .Climb || !state.position.is_valid() { return .None }
     let body = BodyBox.new(habitus.radius, habitus.height).at(feet_of(state.position))
     let from: view L = ladders
     let nearest: Option<(u32, core.world.block.Facing)> = .None

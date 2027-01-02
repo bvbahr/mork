@@ -1,8 +1,8 @@
 /// One tick of a body on faceted ground: what bears it, the two legs of its walk in their parts, a jump and a fall,
 /// ladders, flight and flying through blocks. Every move is a sweep, so the body never overlaps the ground.
 ///
-/// Whoever steps a body asks `Reach.step_chunks` of it first, whose `None` says that a chunk's number runs out where the
-/// step would read: the ground is asked for by numbers that trap past their type.
+/// A save or the wire may name any place, and not everyone who steps a body looks at it first. So one outside its chunk,
+/// past which the sums run out, is refused: a body there stays, overlaps the ground and is not borne.
 namespace core.movement.facets
 
 /// The feet of a body at `position`, in units from its chunk's low corner. A position is put on the grid here.
@@ -26,8 +26,7 @@ pub fn position_of(chunk: [i32; 3], feet: [i32; 3]) -> core.actors.position.Mork
 struct Aim { body: Aabb, velocity: [f32; 3], way: [i32; 2], rise: i32 }
 
 fn Aim.of(reach: Reach, state: core.movement.ActorState, input: core.movement.MoveInput) -> Aim {
-    let wanted = core.movement.walking(reach.habitus, reach.dt, state, input)
-    Aim.going(reach, state, reach.hold(wanted, state.grounded, input.jump))
+    Aim.going(reach, state, tried(reach, state, input))
 }
 
 /// Of a body that goes as fast as `velocity` says.
@@ -229,6 +228,7 @@ fn borne_at<G: Ground, L: core.movement.Ladders>(
     move tops: Option<RunTops<L>>,
 ) -> bool {
     cells.sweeps = 0
+    if !position.is_valid() { return false }
     let body = reach.body.at(feet_of(position))
     if !cells.gather_within(ground, position.chunk, looked(body)) { return false }
     let walker = Walker.new(body, reach, move tops)
@@ -242,6 +242,7 @@ pub fn overlaps<G: Ground>(
     position: core.actors.position.MorkPosition,
     ground: G,
 ) -> bool {
+    if !position.is_valid() { return true }
     let body = BodyBox.new(habitus.radius, habitus.height).at(feet_of(position))
     !cells.gather_within(ground, position.chunk, body) || cells.overlaps(body)
 }
@@ -271,6 +272,7 @@ fn step_held<G: Ground + core.movement.Ladders>(
     ground: G,
 ) -> core.movement.ActorState {
     cells.sweeps = 0
+    if !state.position.is_valid() { return stays(state, input) }
     let (now, asked) = core.movement.prone.stance(reach.habitus, reach.tick_hz, state, input)
     match on_ladders(mut cells, mut held, reach, now, asked, ground) {
         .Climbed(next) => next,
@@ -312,6 +314,7 @@ pub fn step_jumping_actor<G: Ground + core.movement.Ladders>(
     ground: G,
 ) -> core.movement.ActorState {
     cells.sweeps = 0
+    if !state.position.is_valid() { return stays(state, input) }
     let held = Held.ALONE
     let (stood, asked) = core.movement.prone.stance(reach.habitus, reach.tick_hz, state, input)
     let now = match on_ladders(mut cells, mut held, reach, stood, asked, ground) {
