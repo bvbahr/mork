@@ -1,0 +1,249 @@
+namespace core.world.light
+
+/// The blocks that a cave is made of.
+priv const STONE: u16 = 1
+priv const GLASS: u16 = 2
+priv const LAMP: u16 = 3
+priv const EMBER: u16 = 4
+
+priv fn cave_blocks() -> core.world.block.MorkBlockTable {
+    let table = core.world.block.MorkBlockTable { kinds: 5 }
+    table.blocks[STONE.to_u64()] = core.world.block.MorkBlock { opaque: true }
+    table.blocks[LAMP.to_u64()] = core.world.block.MorkBlock { emission: 14 }
+    table.blocks[EMBER.to_u64()] = core.world.block.MorkBlock { emission: 5 }
+    table
+}
+
+/// The light at `v` by its definition: the brightest of every source less the shortest open path from it, found by a
+/// search that knows nothing of waves, and takes the box's side by division.
+priv fn reference(
+    f: Flood,
+    tops: [i32],
+    y0: i32,
+    ids: [u16],
+    table: core.world.block.MorkBlockTable,
+    v: u64,
+    mut distance: Vec<u32>,
+) -> u8 {
+    if f.opaque[v] { return 0 }
+    let (side, area) = (f.side, f.side * f.side)
+    std.slice.fill(mut distance, std.u32.MAX)
+    let (queue, next): (Vec<u64>, u64) = ([v], 0)
+    distance[v] = 0
+    let (sky, block) = (0u8, 0u8)
+    while next < queue.len() {
+        let at = queue[next]
+        next += 1
+        let d = distance[at]
+        if d >= MAX_LIGHT.to_u32() { continue }
+        let (x, y, z) = (at % side, at / area, at / side % side)
+        if y0 + y.to_i32() > tops[x + side * z] { sky = std.num.max(sky, MAX_LIGHT - d.to_u8()) }
+        let emission = table.emission(ids[at]).to_u32()
+        if emission > d { block = std.num.max(block, (emission - d).to_u8()) }
+        for (along, size) in [(x, 1u64), (y, area), (z, side)] {
+            for up in [false, true] {
+                if if up { along + 1 == side } else { along == 0 } { continue }
+                let n = if up { at + size } else { at - size }
+                if f.opaque[n] || distance[n] != std.u32.MAX { continue }
+                distance[n] = d + 1
+                queue.push(n)
+            }
+        }
+    }
+    sky << 4 | block
+}
+
+/// Uneven ground, and over the centre a roof inside the volume, above the centre chunk, but for one open shaft.
+priv fn cave_tops() -> [ColumnTops; 9] {
+    let (ground, roof) = (ColumnTops { heights: [0; 256] }, ColumnTops { heights: [40; 256] })
+    for c in 0u64..256 { ground.heights[c] = 8 + (c % 5).to_i32() }
+    roof.heights[3] = NO_TOP
+    [
+        ground.clone(),
+        ground.clone(),
+        ground.clone(),
+        ground.clone(),
+        roof,
+        ground.clone(),
+        ground.clone(),
+        ground.clone(),
+        ground,
+    ]
+}
+
+/// A chunk of stone with a pocket of air that holds a lamp and an ember, and glass on top.
+priv fn cave() -> core.world.chunk.Blocks fails { std.NotFound } {
+    let blocks = core.world.chunk.Blocks.air()
+    for index in 0..core.world.coords.VOLUME {
+        let (x, y, z) = core.world.coords.local_xyz(index)
+        let pocket = x >= 4 && x <= 9 && y >= 2 && y <= 7 && z >= 4 && z <= 9
+        let block = if y >= 12 { GLASS } else if !pocket { STONE } else {
+            match (x, y, z) {
+                (6, 3, 6) => LAMP,
+                (9, 7, 9) => EMBER,
+                _ => core.world.block.AIR,
+            }
+        }
+        blocks.voxels[index] = core.world.voxel.Voxel.square(block).get()?
+    }
+    blocks
+}
+
+test "the flood is the light of the nearest sources" {
+    let (table, tops, volume) = (cave_blocks(), cave_tops(), LightVolume.new())
+    volume.begin(
+        core.world.coords.ChunkPos.new(0, 1, 0),
+        [tops[0], tops[1], tops[2], tops[3], tops[4], tops[5], tops[6], tops[7], tops[8]],
+    )
+    volume.lay(neighbour(0, 0, 0), cave()?, table)
+    volume.light_up(table)
+    let (edge, y0) = (core.world.coords.EDGE, volume.min_y())
+    let distance: Vec<u32> = Vec.filled(SIDE * SIDE * SIDE, 0)
+    // The centre and its shell, sampled: the reference search is slow.
+    for y in 0u64..9 {
+        for z in 0u64..9 {
+            for x in 0u64..9 {
+                let v = volume_index(edge - 1 + 2 * x, edge - 1 + 2 * y, edge - 1 + 2 * z)
+                let wanted = reference(volume.flood, volume.tops, y0, volume.ids, table, v, mut distance)
+                std.test.assert_eq("light $x $y $z", volume.light(v), wanted)
+            }
+        }
+    }
+    assert volume.light(volume_index(edge + 6, edge + 3, edge + 6)) & 0xf == 14
+}
+
+test "a flood lights a box of any side, whatever was lit in it before" {
+    let table = cave_blocks()
+    for side in [1u64, 2, 21, 32] {
+        let volume = side * side * side
+        let (flood, distance): (Flood, Vec<u32>) = (Flood.new(side), Vec.filled(volume, 0))
+        // Scattered stone, lamps and embers under uneven tops, and then others.
+        let state = 0x5eedu64
+        for _ in 0..2 {
+            let ids: Vec<u16> = Vec.filled(volume, core.world.block.AIR)
+            let tops: Vec<i32> = Vec.filled(side * side, 0)
+            for n in 0..tops.len() { tops[n] = (random(mut state) % side).to_i32() - 2 }
+            for v in 0..volume {
+                let drawn = random(mut state) % 200
+                ids[v] = if drawn < 80 { STONE } else if drawn == 80 { LAMP } else if drawn == 81 { EMBER } else {
+                    core.world.block.AIR
+                }
+                flood.opaque[v] = table.opaque(ids[v])
+            }
+            flood.flood(tops, -1, ids, table)
+            for v in 0..volume {
+                if side > 2 && v % 61 != 0 { continue }
+                let wanted = reference(flood, tops, -1, ids, table, v, mut distance)
+                std.test.assert_eq("light $v of a side of $side", flood.light[v], wanted)
+            }
+        }
+    }
+}
+
+/// An xorshift, so that a failure is run again as it was.
+priv fn random(mut state: u64) -> u64 {
+    state ^= state << 13
+    state ^= state >> 7
+    state ^= state << 17
+    state >> 32
+}
+
+/// Every word that may lie in a chunk of a block of each shape.
+priv fn legal_words(table: core.world.block.MorkBlockTable) -> Vec<core.world.voxel.Voxel> {
+    let modes: Vec<core.world.voxel.RampMode> = [.Default, .Off, .On(1), .On(15)]
+    for facing in core.world.block.Facing.ALL { modes.push(.Faced(facing)) }
+    let words: Vec<core.world.voxel.Voxel> = []
+    for id in 0..table.kinds {
+        for mode in modes {
+            let .Some(voxel) = core.world.voxel.Voxel.new(id, mode) else { continue }
+            if voxel.legal(table, true) { words.push(voxel) }
+        }
+    }
+    words
+}
+
+test "chunks laid by rows lie as if laid voxel by voxel" {
+    let table = core.world.block.MorkBlockTable { kinds: 6 }
+    table.blocks[1].opaque = true
+    table.blocks[2].shape = .Ladder(core.world.block.Facing.ALL[2])
+    table.blocks[3] = core.world.block.MorkBlock { opaque: true, shape: .Slant }
+    table.blocks[4].shape = .Post
+    table.blocks[5].shape = .Panel
+    let (legal, state) = (legal_words(table), 0x5eedu64)
+    let edge = core.world.coords.EDGE
+    // Rows of words of their own, of one word, and of one word but at either end; and layers of one word, and of one word
+    // but for the last voxel.
+    let chunks: Vec<core.world.chunk.Blocks> = []
+    for n in 0..NEIGHBOURS {
+        chunks.push(core.world.chunk.Blocks.air())
+        let word = core.world.voxel.Voxel.AIR
+        for row in 0..core.world.coords.AREA {
+            let (layer, z) = (row / edge, row % edge)
+            let is_layer = layer % 2 == 1
+            if z == 0 || !is_layer { word = legal[random(mut state) % legal.len()] }
+            for x in 0..edge {
+                let own = if is_layer { layer % 4 == 3 && z == edge - 1 && x == edge - 1 } else {
+                    match row % 4 {
+                        0 => true,
+                        1 => x == 0,
+                        2 => x == edge - 1,
+                        _ => false,
+                    }
+                }
+                chunks[n].voxels[edge * row + x] = if own { legal[random(mut state) % legal.len()] } else { word }
+            }
+        }
+    }
+    // A column's top in each chunk's midst, so that what is not laid is part open and part shut.
+    let (top, volume) = (ColumnTops { heights: [8; 256] }, LightVolume.new())
+    // Alone, so that a word laid past a chunk's own voxels is seen in the border left as it was, and all together.
+    for alone in 0..=NEIGHBOURS {
+        volume.begin(core.world.coords.ChunkPos.new(0, 0, 0), [top, top, top, top, top, top, top, top, top])
+        for n in 0..NEIGHBOURS {
+            if n == alone || alone == NEIGHBOURS { volume.lay(n, chunks[n], table) }
+        }
+        let wrong = 0u64
+        for v in 0..SIDE * SIDE * SIDE {
+            let (x, y, z) = (v % SIDE, v / (SIDE * SIDE), v / SIDE % SIDE)
+            let n = x / edge + 3 * (z / edge) + 9 * (y / edge)
+            let found = (volume.id(v), volume.opaque(v), volume.shape(v))
+            let wanted = if n == alone || alone == NEIGHBOURS {
+                let word = chunks[n].voxels[x % edge + edge * (z % edge + edge * (y % edge))]
+                let shape = core.world.shape.PackedShape.of(table.shape(word.block())).in_word(word.bits())
+                (word.block(), table.opaque(word.block()), shape)
+            } else {
+                (core.world.block.AIR, y.to_i32() - 16 <= 8, core.world.shape.PackedShape.CUBE)
+            }
+            if found != wanted { wrong += 1 }
+        }
+        std.test.assert_eq("voxels wrong where $alone is laid", wrong, 0)
+    }
+}
+
+test "neighbours are numbered as voxels are" {
+    for n in 0..NEIGHBOURS {
+        let offset = neighbour_offset(n)
+        std.test.assert_eq("neighbour $n", neighbour(offset[0], offset[1], offset[2]), n)
+    }
+    assert neighbour(0, 0, 0) == 13
+    for c in 0..NEIGHBOUR_COLUMNS {
+        let offset = neighbour_column_offset(c)
+        std.test.assert_eq("column $c", neighbour_column(offset[0], offset[1]), c)
+    }
+    assert neighbour_column(0, 0) == 4
+}
+
+test "a volume allocates nothing once made" {
+    let (table, tops, blocks, volume) = (cave_blocks(), cave_tops(), cave()?, LightVolume.new())
+    let air = core.world.chunk.Blocks.air()
+    for _ in 0..2 {
+        let before = std.perf.heap_allocs()
+        volume.begin(
+            core.world.coords.ChunkPos.new(0, 1, 0),
+            [tops[0], tops[1], tops[2], tops[3], tops[4], tops[5], tops[6], tops[7], tops[8]],
+        )
+        for n in 0..NEIGHBOURS { volume.lay(n, if n % 2 == 1 { blocks } else { air }, table) }
+        volume.light_up(table)
+        std.test.assert_eq("allocations", std.perf.heap_allocs() - before, 0)
+    }
+}

@@ -1,0 +1,195 @@
+/// Neighbourhoods of chunks, as `core/examples/around/mod.rs` writes where they lie and what was set in them by hand. What
+/// their ground is, is made here again.
+namespace core.recorded.around
+
+/// The blocks that a recording begins with.
+pub fn blocks(mut from: core.recorded.map.Numbers) -> core.world.block.MorkBlockTable fails { std.NotFound } {
+    let table = core.world.block.MorkBlockTable { kinds: from.next()?.to_u16() }
+    for id in 0..table.kinds.to_u64() {
+        let (opaque, solid) = (from.next()? == 1, from.next()? == 1)
+        let (emission, shape) = (from.next()?.to_u8(), from.next()?.to_u8())
+        table.blocks[id] = core.world.block.MorkBlock { opaque, solid, emission, shape: shape_of(shape)? }
+    }
+    table
+}
+
+/// A block's shape, by its number in the Rust (`MORK_SHAPE_*`).
+priv fn shape_of(code: u8) -> core.world.block.Shape fails { std.NotFound } {
+    match code {
+        0 => .Cube,
+        1 | 2 | 3 | 4 => .Ladder(core.world.block.Facing.ALL[(code - 1).to_u64()]),
+        5 => .Slant,
+        6 => .Post,
+        7 => .Panel,
+        _ => fail std.NotFound {},
+    }
+}
+
+/// A neighbourhood, and what the Rust has of it.
+pub struct Around {
+    pub centre: core.world.coords.ChunkPos,
+    /// Bit `n` is set where chunk `n` is there.
+    there: u32,
+    /// By their numbers in the neighbourhood. One that is not there is air.
+    pub chunks: Vec<core.world.chunk.Blocks>,
+    pub tops: Vec<core.world.light.ColumnTops>,
+    /// The Rust's digests of its columns' opaque tops, its sampled columns' solid tops, what is laid in the volume, and
+    /// the light.
+    pub tops_told: u64,
+    pub solid_tops_told: u64,
+    pub laid_told: u64,
+    pub light_told: u64,
+}
+
+pub fn Around.has(a: Around, n: u64) -> bool { a.there >> n.to_u32() & 1 == 1 }
+
+pub fn Around.begin(a: Around, mut volume: core.world.light.LightVolume) {
+    volume.begin(
+        a.centre,
+        [a.tops[0], a.tops[1], a.tops[2], a.tops[3], a.tops[4], a.tops[5], a.tops[6], a.tops[7], a.tops[8]],
+    )
+}
+
+pub fn Around.lay(a: Around, mut volume: core.world.light.LightVolume, table: core.world.block.MorkBlockTable) {
+    for n in 0..core.world.light.NEIGHBOURS {
+        if a.has(n) { volume.lay(n, a.chunks[n], table) }
+    }
+}
+
+/// The ground that the last neighbourhood lies on.
+pub struct Ground {
+    worldgen: core.world.worldgen.MorkWorldgen,
+    map: core.world.map.Map,
+    seed: u64,
+    builder: core.world.map.Builder,
+    source: core.world.map.noise.Cells,
+    /// The lists of the squares that were asked for since the seed or the map last changed.
+    squares: Vec<([i64; 2], core.world.map.List)>,
+}
+
+pub fn Ground.new() -> Ground {
+    let map = core.world.map.Map {
+        countries: Vec.new(),
+        blend: 0,
+        fray: 0,
+        start: .None,
+        places: .None,
+        roads: Vec.new(),
+    }
+    Ground {
+        worldgen: core.recorded.map.worldgen_of(0, 0),
+        map,
+        seed: 0,
+        builder: core.world.map.Builder.new(),
+        source: core.world.map.noise.Cells.new(),
+        squares: Vec.new(),
+    }
+}
+
+/// Which of the lists is that of the square with the voxel column `x`, `z`, built if it is asked for the first time.
+fn Ground.square(mut g: Ground, x: i32, z: i32) -> u64 {
+    let square = core.world.map.square_of(x, z)
+    for n in 0..g.squares.len() {
+        if g.squares[n].0 == square { return n }
+    }
+    let list = core.world.map.List.new()
+    g.builder.build(g.map, g.seed, square, mut list)
+    g.squares.push((square, list))
+    g.squares.len() - 1
+}
+
+/// The topmost voxel in the column `x`, `z` of the last neighbourhood's ground that `is_top` holds for.
+pub fn Ground.column_top(mut g: Ground, x: i32, z: i32, is_top: u16 -> bool) -> i32 {
+    let n = g.square(x, z)
+    let of = core.world.ground.SquareView {
+        worldgen: g.worldgen,
+        map: g.map,
+        list: g.squares[n].1,
+        seed: g.seed,
+    }
+    core.world.ground.map_column_top(of, mut g.source, x, z, is_top)
+}
+
+/// Reads the next neighbourhood, and makes its chunks and its tops.
+pub fn Ground.next(
+    mut g: Ground,
+    mut from: core.recorded.map.Numbers,
+    table: core.world.block.MorkBlockTable,
+) -> Around fails { std.NotFound } {
+    let (new_map, new_square) = (from.next()? == 1, from.next()? == 1)
+    if new_map {
+        let (worldgen, map) = from.ground()?
+        g.worldgen = worldgen
+        g.map = map
+    }
+    if new_square {
+        let (seed, _) = from.square()?
+        g.seed = seed
+        g.squares.clear()
+    }
+    let centre = core.world.coords.ChunkPos.new(from.next()?.to_i32(), from.next()?.to_i32(), from.next()?.to_i32())
+    let there = from.next()?.to_u32()
+    let edits: Vec<Edit> = Vec.new()
+    for _ in 0..from.next()?.to_u64() { edits.push(edit(mut from)?) }
+    let tops: Vec<core.world.light.ColumnTops> = Vec.new()
+    for c in 0..core.world.light.NEIGHBOUR_COLUMNS {
+        let offset = core.world.light.neighbour_column_offset(c)
+        let column = core.world.coords.ColumnPos.new(centre.x + offset[0], centre.z + offset[1])
+        let (x, z) = column.voxel_column(0)
+        let n = g.square(x, z)
+        let of = core.world.ground.SquareView {
+            worldgen: g.worldgen,
+            map: g.map,
+            list: g.squares[n].1,
+            seed: g.seed,
+        }
+        tops.push(core.world.light.ColumnTops { heights: [0; 256] })
+        core.world.ground.column_tops(of, mut g.source, column, table, mut tops[c])
+    }
+    let chunks: Vec<core.world.chunk.Blocks> = Vec.new()
+    for n in 0..core.world.light.NEIGHBOURS {
+        chunks.push(core.world.chunk.Blocks.air())
+        if there >> n.to_u32() & 1 == 0 { continue }
+        let offset = core.world.light.neighbour_offset(n)
+        let at = core.world.coords.ChunkPos.new(centre.x + offset[0], centre.y + offset[1], centre.z + offset[2])
+        let low = at.voxel(0)
+        let square = g.square(low.x, low.z)
+        let of = core.world.ground.SquareView {
+            worldgen: g.worldgen,
+            map: g.map,
+            list: g.squares[square].1,
+            seed: g.seed,
+        }
+        core.world.ground.generate(of, mut g.source, at, mut chunks[n])
+        set(edits, n, mut chunks[n])
+    }
+    let (tops_told, solid_tops_told) = (from.next()?.cast_unsigned(), from.next()?.cast_unsigned())
+    let (laid_told, light_told) = (from.next()?.cast_unsigned(), from.next()?.cast_unsigned())
+    Around { centre, there, chunks, tops, tops_told, solid_tops_told, laid_told, light_told }
+}
+
+/// A box of one word, by its lowest corner in the volume and its size.
+priv struct Edit { low: [u64; 3], size: [u64; 3], word: core.world.voxel.Voxel }
+
+priv fn edit(mut from: core.recorded.map.Numbers) -> Edit fails { std.NotFound } {
+    let low: [u64; 3] = [from.next()?.to_u64(), from.next()?.to_u64(), from.next()?.to_u64()]
+    let size: [u64; 3] = [from.next()?.to_u64(), from.next()?.to_u64(), from.next()?.to_u64()]
+    Edit { low, size, word: core.world.voxel.Voxel.from_bits(from.next()?.to_u16()).get()? }
+}
+
+/// Sets what the edits say of chunk `n`, the later over the earlier.
+priv fn set(edits: [Edit], n: u64, mut blocks: core.world.chunk.Blocks) {
+    let edge = core.world.coords.EDGE
+    let corner: [u64; 3] = [edge * (n % 3), edge * (n / 9), edge * (n / 3 % 3)]
+    for edit in edits {
+        for index in 0..core.world.coords.VOLUME {
+            let (x, y, z) = core.world.coords.local_xyz(index)
+            let at: [u64; 3] = [corner[0] + x, corner[1] + y, corner[2] + z]
+            let inside = true
+            for axis in 0u64..3 {
+                inside = inside && at[axis] >= edit.low[axis] && at[axis] < edit.low[axis] + edit.size[axis]
+            }
+            if inside { blocks.voxels[index] = edit.word }
+        }
+    }
+}

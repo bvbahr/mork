@@ -1,0 +1,10 @@
+namespace bench
+
+test "a flood of a side it cannot take ends the process" {
+    provide { Child } {
+        let small = code_of() { let _ = core.world.light.Flood.new(1) }
+        let zero = code_of() { let _ = core.world.light.Flood.new(0) }
+        let too_big = code_of() { let _ = core.world.light.Flood.new(257) }
+        std.test.assert_msg([small, zero, too_big] == [0, TRAPPED, TRAPPED], "$small $zero $too_big")
+    }
+}

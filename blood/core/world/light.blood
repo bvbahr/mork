@@ -1,4 +1,377 @@
+/// Light (D-DN5S2O3ILYK6OQWP): two channels of 0 to `MAX_LIGHT`. Sky light is full in every open voxel above its column's
+/// top and spreads from there; block light starts at emitting blocks. Both fall by one for each open voxel they cross, and
+/// stop at opaque ones.
+///
+/// So the light of a voxel is a function of the blocks within `MAX_LIGHT` voxels of it and of the column tops there, and
+/// nothing else: no light is carried from chunk to chunk, and a chunk is lit from its neighbourhood alone, any time, in
+/// any order, and gets the same light however its neighbours came.
+///
+/// A voxel's light is a `u8`: sky light in the high four bits, block light in the low ones.
 namespace core.world.light
 
 /// The brightest a light level gets; a level falls by one for each voxel it travels.
 pub const MAX_LIGHT: u8 = 15
+
+/// The topmost opaque voxel of each voxel column of a chunk column, by `core.world.coords.column_index`: sky light is full
+/// above it. `NO_TOP` where a column has no opaque voxel in the world.
+pub struct ColumnTops { pub heights: [i32; 256] }
+
+pub const NO_TOP: i32 = core.world.coords.MIN_Y - 1
+
+/// The voxels lit around a chunk, a side: the chunk and its 26 neighbours. A voxel's light depends on blocks `MAX_LIGHT`
+/// away, and a mesh reads the light one voxel outside its chunk, so a neighbourhood one chunk wide on each side holds all
+/// that a chunk's mesh depends on.
+pub const SIDE: u64 = 3 * core.world.coords.EDGE
+/// Where the centre chunk starts inside the volume, on each axis.
+pub const CENTRE: u64 = core.world.coords.EDGE
+
+/// The chunks of a neighbourhood, by their offset from its centre on each axis, x fastest, then z, then y, as voxels are
+/// ordered.
+pub const NEIGHBOURS: u64 = 27
+/// The chunk columns of a neighbourhood, x fastest.
+pub const NEIGHBOUR_COLUMNS: u64 = 9
+
+/// The index of the neighbour at offsets `dx`, `dy`, `dz` in `-1..=1`; outside that it names another or wraps.
+pub fn neighbour(dx: i32, dy: i32, dz: i32) -> u64 { ((dx + 1) + 3 * ((dz + 1) + 3 * (dy + 1))).to_u64() }
+
+/// The offset from the centre of neighbour `n`, below `NEIGHBOURS`; past that its y offset lies past the neighbourhood
+/// without a word.
+pub fn neighbour_offset(n: u64) -> [i32; 3] {
+    [(n % 3).to_i32() - 1, (n / 9).to_i32() - 1, (n / 3 % 3).to_i32() - 1]
+}
+
+/// The index of the neighbour column at offsets `dx`, `dz` in `-1..=1`; outside that it names another or wraps.
+pub fn neighbour_column(dx: i32, dz: i32) -> u64 { ((dx + 1) + 3 * (dz + 1)).to_u64() }
+
+/// The offset from the centre of neighbour column `c`, below `NEIGHBOUR_COLUMNS`; past that its z offset lies past the
+/// neighbourhood without a word.
+pub fn neighbour_column_offset(c: u64) -> [i32; 2] { [(c % 3).to_i32() - 1, (c / 3).to_i32() - 1] }
+
+/// A voxel's index in the volume, from coordinates below `SIDE`; past that it names another voxel or traps on overflow.
+pub fn volume_index(x: u64, y: u64, z: u64) -> u64 { x + SIDE * (z + SIDE * y) }
+
+/// The two channels of a light, by how far up in it they lie.
+priv const SKY: u8 = 4
+priv const BLOCK: u8 = 0
+
+/// A voxel as a wave names it: its index in the high half, and its coordinates below, eight bits each, x lowest, then z,
+/// then y. So a step to a neighbour is one sum, and no division is needed, which would be dear by a side that is no
+/// constant.
+priv fn named(x: u64, y: u64, z: u64, side: u64) -> u64 { x + side * (z + side * y) << 32 | y << 16 | z << 8 | x }
+
+/// The index of the voxel that a wave names `at`.
+@inline(always)
+priv fn index_of(at: u64) -> u64 { at >> 32 }
+
+/// A cube of `side` voxels a side, each open or opaque, and the light flooded through it: the one rule that light falls by
+/// one per open voxel and stops at opaque ones, for every box lit. Its buffers are made once and used again, so a flood
+/// allocates nothing.
+struct Flood {
+    side: u64,
+    /// x fastest, then z, then y, as a chunk's voxels are ordered.
+    opaque: Vec<bool>,
+    light: Vec<u8>,
+    /// The voxels a flood is spreading from, and the ones it reaches next; a voxel is in at most one wave of a channel, as
+    /// it is reached at its brightest.
+    wave: Vec<u64>,
+    next: Vec<u64>,
+    /// The open voxels that emit, which the block flood starts from.
+    sources: Vec<u64>,
+}
+
+/// A box of `side` voxels a side, from 1 to the 256 that a wave can name; any other `side` traps.
+fn Flood.new(side: u64) -> Flood {
+    assert side >= 1 && side <= 256
+    let volume = side * side * side
+    Flood {
+        side,
+        opaque: Vec.filled(volume, false),
+        light: Vec.filled(volume, 0),
+        wave: Vec.with_capacity(volume),
+        next: Vec.with_capacity(volume),
+        sources: Vec.with_capacity(volume),
+    }
+}
+
+/// Lights the box by the sky above `tops`, which are by `x + side * z`, and by the blocks `ids` emit, its lowest voxel at
+/// height `y0`.
+fn Flood.flood(mut f: Flood, tops: [i32], y0: i32, ids: [u16], table: core.world.block.MorkBlockTable) {
+    f.flood_sky(tops, y0)
+    f.flood_blocks(ids, table)
+}
+
+/// The light of a layer at `height` before any has spread: full where the sky stands open over an open voxel.
+priv fn sky_over(height: i32, tops: [i32], opaque: [bool], mut light: [u8]) {
+    for n in 0..light.len { light[n] = if height > tops[n] && !opaque[n] { MAX_LIGHT << SKY } else { 0 } }
+}
+
+/// Every open voxel above its column's top is full. Only those that may have a darker voxel beside them spread anything:
+/// the one just above the top, and those no higher than the highest top of the columns beside it.
+priv fn Flood.flood_sky(mut f: Flood, tops: [i32], y0: i32) {
+    let side = f.side
+    let (high, area) = (side.to_i32(), side * side)
+    for y in 0..side {
+        let low = area * y
+        sky_over(y0 + y.to_i32(), tops, f.opaque[low..low + area], mut f.light[low..low + area])
+    }
+    f.wave.clear()
+    for z in 0..side {
+        for x in 0..side {
+            let at = x + side * z
+            let spreading = tops[at] + 1
+            let first = std.num.clamp(spreading - y0, 0, high)
+            if x > 0 { spreading = std.num.max(spreading, tops[at - 1]) }
+            if x + 1 < side { spreading = std.num.max(spreading, tops[at + 1]) }
+            if z > 0 { spreading = std.num.max(spreading, tops[at - side]) }
+            if z + 1 < side { spreading = std.num.max(spreading, tops[at + side]) }
+            for y in first..std.num.min(high, spreading - y0 + 1) {
+                if !f.opaque[at + area * y.to_u64()] { f.wave.push(named(x, y.to_u64(), z, side)) }
+            }
+        }
+    }
+    for fallen in 0..MAX_LIGHT - 1 { f.spread(MAX_LIGHT - fallen, SKY) }
+}
+
+priv fn Flood.flood_blocks(mut f: Flood, ids: [u16], table: core.world.block.MorkBlockTable) {
+    let side = f.side
+    f.sources.clear()
+    // The levels that are met, a bit each.
+    let levels: u32 = 0
+    for y in 0..side {
+        for z in 0..side {
+            let row = side * (z + side * y)
+            // Most rows are shut, or of one block that gives no light, and need no look at each voxel.
+            if is_shut(f.opaque[row..row + side]) || is_of_one_dark_block(ids[row..row + side], table) { continue }
+            for x in 0..side {
+                let emission = table.emission(ids[row + x])
+                if emission == 0 || f.opaque[row + x] { continue }
+                levels |= 1 << emission.to_u32()
+                f.sources.push(named(x, y, z, side))
+            }
+        }
+    }
+    if levels == 0 { return }
+    f.wave.clear()
+    for fallen in 0..MAX_LIGHT {
+        let level = MAX_LIGHT - fallen
+        if levels >> level.to_u32() & 1 == 1 {
+            for at in f.sources {
+                let v = index_of(at)
+                if table.emission(ids[v]) != level || f.light[v] & 0xf >= level { continue }
+                f.light[v] = f.light[v] & 0xf0 | level
+                f.wave.push(at)
+            }
+        }
+        if level > 1 { f.spread(level, BLOCK) }
+    }
+}
+
+priv fn is_shut(opaque: [bool]) -> bool {
+    let shut = true
+    for voxel in opaque { shut = shut && voxel }
+    shut
+}
+
+priv fn is_of_one_dark_block(ids: [u16], table: core.world.block.MorkBlockTable) -> bool {
+    // Where these come to one number, each id is that number.
+    let (any, all) = (0u16, std.u16.MAX)
+    for id in ids {
+        any |= id
+        all &= id
+    }
+    any == all && table.emission(any) == 0
+}
+
+/// Spreads the wave at `level` one voxel, and makes what it reached the next wave.
+@inline(always)
+priv fn Flood.spread(mut f: Flood, level: u8, channel: u8) {
+    let (side, last, reached) = (f.side, f.side - 1, level - 1)
+    let (one_x, one_y, one_z) = (named(1, 0, 0, side), named(0, 1, 0, side), named(0, 0, 1, side))
+    f.next.clear()
+    for at in f.wave {
+        let (x, z, y) = (at & 0xff, at >> 8 & 0xff, at >> 16 & 0xff)
+        if x > 0 { reach(f.opaque, mut f.light, mut f.next, at - one_x, reached, channel) }
+        if x < last { reach(f.opaque, mut f.light, mut f.next, at + one_x, reached, channel) }
+        if y > 0 { reach(f.opaque, mut f.light, mut f.next, at - one_y, reached, channel) }
+        if y < last { reach(f.opaque, mut f.light, mut f.next, at + one_y, reached, channel) }
+        if z > 0 { reach(f.opaque, mut f.light, mut f.next, at - one_z, reached, channel) }
+        if z < last { reach(f.opaque, mut f.light, mut f.next, at + one_z, reached, channel) }
+    }
+    std.mem.swap(mut f.wave, mut f.next)
+}
+
+/// Lights the voxel that a wave names `at` if it is open and darker.
+@inline(always)
+priv fn reach(opaque: [bool], mut light: [u8], mut next: Vec<u64>, at: u64, reached: u8, channel: u8) {
+    let v = index_of(at)
+    if opaque[v] { return }
+    let old = light[v]
+    if old >> channel & 0xf >= reached { return }
+    light[v] = old & ~(0xf << channel) | reached << channel
+    next.push(at)
+}
+
+/// One chunk's neighbourhood, lit. Its buffers are made once and used again, so lighting a chunk allocates nothing.
+pub struct LightVolume {
+    priv centre: core.world.coords.ChunkPos,
+    priv ids: Vec<u16>,
+    /// Each voxel's shape and the way it lies, which the mesh follows.
+    priv shapes: Vec<core.world.shape.PackedShape>,
+    /// Column tops by `x + SIDE * z`.
+    priv tops: Vec<i32>,
+    priv flood: Flood,
+}
+
+pub fn LightVolume.new() -> LightVolume {
+    let volume = SIDE * SIDE * SIDE
+    LightVolume {
+        centre: core.world.coords.ChunkPos.new(0, 0, 0),
+        ids: Vec.filled(volume, core.world.block.AIR),
+        shapes: Vec.filled(volume, core.world.shape.PackedShape.CUBE),
+        tops: Vec.filled(SIDE * SIDE, NO_TOP),
+        flood: Flood.new(SIDE),
+    }
+}
+
+/// Starts the neighbourhood of `centre` from its column tops, by `neighbour_column`. Until a chunk is laid in, its voxels
+/// are what the tops make of them: open air above the top, and below it an opaque voxel of no block, through which no
+/// light passes and no face is seen.
+pub fn LightVolume.begin(mut l: LightVolume, centre: core.world.coords.ChunkPos, tops: [view ColumnTops; 9]) {
+    l.centre = centre
+    let edge = core.world.coords.EDGE
+    for z in 0..SIDE {
+        for c in 0u64..3 {
+            let (at, from) = (edge * c + SIDE * z, edge * (z % edge))
+            std.slice.copy_from(mut l.tops[at..at + edge], tops[c + 3 * (z / edge)].heights[from..from + edge])
+        }
+    }
+    std.slice.fill(mut l.ids, core.world.block.AIR)
+    std.slice.fill(mut l.shapes, core.world.shape.PackedShape.CUBE)
+    let y0 = l.min_y()
+    for y in 0..SIDE {
+        let (height, layer) = (y0 + y.to_i32(), SIDE * SIDE * y)
+        shut_to(height, l.tops, mut l.flood.opaque[layer..layer + SIDE * SIDE])
+    }
+}
+
+/// Makes the voxels of a layer at `height` opaque where that is no higher than their columns' `tops`.
+priv fn shut_to(height: i32, tops: [i32], mut opaque: [bool]) {
+    for n in 0..opaque.len { opaque[n] = height <= tops[n] }
+}
+
+/// Lays neighbour `n`'s voxels in. A mesh job does this up to `NEIGHBOURS` times, and over ground without buildings it was
+/// most of the job. So a layer or a row of x that is one word throughout, as in air and in the depth, is laid at a stroke.
+/// Takes `n` below `NEIGHBOURS` and `blocks` whose block ids lie below `MORK_BLOCK_KINDS` (`Voxel.legal`), trapping on
+/// bounds otherwise.
+pub fn LightVolume.lay(
+    mut l: LightVolume,
+    n: u64,
+    blocks: core.world.chunk.Blocks,
+    table: core.world.block.MorkBlockTable,
+) {
+    let (edge, looks) = (core.world.coords.EDGE, [Look {}; 64])
+    for id in 0..table.blocks.len {
+        let block = table.blocks[id]
+        looks[id] = Look { shape: core.world.shape.PackedShape.of(block.shape), opaque: block.opaque }
+    }
+    let (first, area) = (volume_index(edge * (n % 3), edge * (n / 9), edge * (n / 3 % 3)), core.world.coords.AREA)
+    for y in 0..edge {
+        let low = first + SIDE * SIDE * y
+        lay_layer(
+            blocks.voxels[area * y..area * y + area],
+            looks,
+            mut l.ids[low..low + LAYER],
+            mut l.shapes[low..low + LAYER],
+            mut l.flood.opaque[low..low + LAYER],
+        )
+    }
+}
+
+/// How far a layer of a chunk reaches in the volume, from its first voxel to past its last. Its rows lie in slices of this
+/// one length, of which the compiler can tell that they hold each voxel.
+priv const LAYER: u64 = SIDE * (core.world.coords.EDGE - 1) + core.world.coords.EDGE
+
+/// What the volume keeps of a block.
+@derive(Copy)
+priv struct Look {
+    shape: core.world.shape.PackedShape = core.world.shape.PackedShape.CUBE,
+    opaque: bool = false,
+}
+
+@inline(always)
+priv fn lay_layer(
+    voxels: [core.world.voxel.Voxel],
+    looks: [Look; 64],
+    mut ids: [u16],
+    mut shapes: [core.world.shape.PackedShape],
+    mut opaque: [bool],
+) {
+    let (edge, first) = (core.world.coords.EDGE, voxels[0].bits())
+    // Asked once of the layer: asked of each row alone, it makes laying a sixth slower.
+    let is_one_word = are_all(voxels, first)
+    for z in 0..edge {
+        let (from, to) = (edge * z, SIDE * z)
+        let word = if is_one_word { first } else { voxels[from].bits() }
+        if is_one_word || are_all(voxels[from..from + edge], word) {
+            let look = looks[core.world.voxel.Voxel.block_of(word).to_u64()]
+            std.slice.fill(mut ids[to..to + edge], core.world.voxel.Voxel.block_of(word))
+            std.slice.fill(mut shapes[to..to + edge], look.shape.in_word(word))
+            std.slice.fill(mut opaque[to..to + edge], look.opaque)
+            continue
+        }
+        lay_row(
+            voxels[from..from + edge],
+            looks,
+            mut ids[to..to + edge],
+            mut shapes[to..to + edge],
+            mut opaque[to..to + edge],
+        )
+    }
+}
+
+/// Lays a row of any words. It is lent no more than the row, so that no voxel's place has to be checked by itself.
+@inline(always)
+priv fn lay_row(
+    row: [core.world.voxel.Voxel],
+    looks: [Look; 64],
+    mut ids: [u16],
+    mut shapes: [core.world.shape.PackedShape],
+    mut opaque: [bool],
+) {
+    for x in 0..core.world.coords.EDGE { ids[x] = row[x].block() }
+    for x in 0..core.world.coords.EDGE {
+        let look = looks[row[x].block().to_u64()]
+        shapes[x] = look.shape.in_word(row[x].bits())
+        opaque[x] = look.opaque
+    }
+}
+
+@inline(always)
+priv fn are_all(voxels: [core.world.voxel.Voxel], word: u16) -> bool {
+    let differ: u16 = 0
+    for voxel in voxels { differ |= voxel.bits() ^ word }
+    differ == 0
+}
+
+/// The lowest voxel y of the volume.
+fn LightVolume.min_y(l: LightVolume) -> i32 { (l.centre.y - 1) << core.world.coords.SHIFT }
+
+/// Lights the volume as laid. Exact within `MAX_LIGHT` voxels of its faces' insides, which holds the centre chunk and its
+/// shell: a path of light to them never leaves the volume. Takes a `table` that passed `MorkBlockTable.validate`, or an
+/// emission past `MAX_LIGHT` is missed or traps.
+pub fn LightVolume.light_up(mut l: LightVolume, table: core.world.block.MorkBlockTable) {
+    let y0 = l.min_y()
+    l.flood.flood(l.tops, y0, l.ids, table)
+}
+
+/// The block id at `v`, below `SIDE * SIDE * SIDE` or it traps.
+pub fn LightVolume.id(l: LightVolume, v: u64) -> u16 { l.ids[v] }
+
+/// The packed shape at `v`, below `SIDE * SIDE * SIDE` or it traps.
+pub fn LightVolume.shape(l: LightVolume, v: u64) -> core.world.shape.PackedShape { l.shapes[v] }
+
+/// Whether the voxel at `v` stops light, for `v` below `SIDE * SIDE * SIDE` or it traps.
+pub fn LightVolume.opaque(l: LightVolume, v: u64) -> bool { l.flood.opaque[v] }
+
+/// The sky and block light at `v`, below `SIDE * SIDE * SIDE` or it traps.
+pub fn LightVolume.light(l: LightVolume, v: u64) -> u8 { l.flood.light[v] }
