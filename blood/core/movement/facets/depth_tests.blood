@@ -120,6 +120,12 @@ test "a box meets, shares and is filled in the tetrahedra the Rust says" {
     assert filled(corner, eighths([0, 0, 0], [8, 8, 1])) == 0b111111
 }
 
+test "the depth says of a box in a cell what the Rust's does" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        core.recorded.hold_cases<core.recorded.depth.Depths>("depth", 64)?
+    }
+}
+
 test "the depth grows with a side of the box as the Rust says" {
     let shape = Shape.of([-900, -400, 300, -600, 800, -700, -100, -50])
     // For each tetrahedron; -1 where the box does not meet it.

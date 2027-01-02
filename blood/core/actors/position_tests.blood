@@ -1,0 +1,51 @@
+namespace core.actors.position
+
+priv fn at(chunk: [i32; 3], offset: [f32; 3]) -> MorkPosition { MorkPosition { chunk, offset } }
+
+test "moving carries into chunks and back" {
+    let far = at([100_000, 0, -50_000], [7.5, 1.0, 0.25])
+    let .Some(moved) = far.moved([1.0, -2.0, -0.5]) else { assert false }
+    assert moved == at([100_001, -1, -50_001], [0.5, 7.0, 7.75])
+    assert far.to(moved) == [1.0, -2.0, -0.5]
+    assert moved.is_valid()
+    assert !at([0; 3], [std.f32.NAN, 0.0, 0.0]).is_valid()
+}
+
+test "a move that rounds onto the edge is in the next chunk" {
+    let moved = at([0; 3], [0.0; 3]).moved([-1e-9, 0.0, 0.0])
+    assert moved == .Some(at([0; 3], [0.0; 3]))
+}
+
+test "a point is in the voxel whose centre it is near" {
+    for voxel in [[0i32, 0, 0], [15, 16, -1], [-16, -17, 1_600_000]] {
+        let centre = MorkPosition.of_voxel_centre(voxel)
+        assert centre.voxel() == voxel
+        let .Some(near) = centre.moved([0.24, -0.24, 0.24]) else { assert false }
+        let .Some(past) = centre.moved([0.26, 0.0, 0.0]) else { assert false }
+        assert near.voxel() == voxel && past.voxel() != voxel
+    }
+}
+
+test "a move too long or past the world is refused" {
+    let origin = MorkPosition.ORIGIN
+    assert origin.moved([MAX_MOVE_METRES, -MAX_MOVE_METRES, 0.0]) is .Some(_)
+    for delta in [[MAX_MOVE_METRES * 2.0, 0.0, 0.0], [0.0, std.f32.MAX, 0.0], [0.0, 0.0, std.f32.INFINITY]] {
+        assert origin.moved(delta) is .None
+    }
+    assert origin.moved([0.0, std.f32.NAN, 0.0]) is .None
+    assert at([std.i32.MAX, 0, 0], [7.0, 0.0, 0.0]).moved([2.0, 0.0, 0.0]) is .None
+    assert at([std.i32.MIN, 0, 0], [1.0, 0.0, 0.0]).moved([-2.0, 0.0, 0.0]) is .None
+}
+
+test "a point is measured from the world's origin, and none is past its last chunk" {
+    assert MorkPosition.at_metres([-0.5, 8.0, 17.25]) == .Some(at([-1, 1, 2], [7.5, 0.0, 1.25]))
+    // Rounding to an f32 would reach the edge.
+    assert MorkPosition.at_metres([7.999_999_999, 0.0, 0.0]) == .Some(at([0; 3], [JUST_UNDER_A_CHUNK, 0.0, 0.0]))
+    for metres in [std.f64.NAN, std.f64.INFINITY, 2e10, -2e10] {
+        assert MorkPosition.at_metres([0.0, metres, 0.0]) is .None
+    }
+}
+
+test "just under a chunk is the last f32 before its edge" {
+    assert JUST_UNDER_A_CHUNK.to_bits() == CHUNK_METRES_F32.to_bits() - 1
+}

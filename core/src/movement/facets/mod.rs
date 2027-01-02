@@ -40,6 +40,8 @@ mod pinned_tests;
 #[cfg(test)]
 mod plants_tests;
 #[cfg(test)]
+mod port_tests;
+#[cfg(test)]
 mod prone_tests;
 mod questions;
 #[cfg(test)]

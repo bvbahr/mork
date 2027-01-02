@@ -1,0 +1,475 @@
+/// The ray against slants, posts and panels: each case of its table by hand, in the walk of the aim and in the ladder's.
+namespace core.movement.facets
+
+priv const METRES: f64 = core.world.coords.VOXEL_METRES.to_f64()
+
+/// Where the shape under test stands.
+priv const STAND: [i32; 3] = [4, 4, 4]
+
+/// How a case's ray meets a slant, told in the slant's own directions.
+@derive(Copy, Eq)
+priv enum Meets {
+    Nothing,
+    Inside,
+    Slope,
+    Bottom,
+    Back,
+    /// A triangle, the one the ray along the slant's level comes in by.
+    Side,
+}
+
+/// A direction told as `[uphill, up, across]`, in the world where the shape rises toward `uphill`.
+priv fn turned_way(uphill: core.world.block.Facing, way: [f64; 3]) -> [f64; 3] {
+    let (axis, positive) = uphill.direction()
+    let out: [f64; 3] = [0.0, way[1], 0.0]
+    out[2 - axis] = way[2]
+    out[axis] = if positive { way[0] } else { -way[0] }
+    out
+}
+
+/// A place told as `[uphill, up, across]` from the low corner of the shape's voxel.
+priv fn turned_place(uphill: core.world.block.Facing, place: [f64; 3]) -> [f64; 3] {
+    let (axis, positive) = uphill.direction()
+    let out: [f64; 3] = [0.0, place[1], 0.0]
+    out[2 - axis] = place[2]
+    out[axis] = if positive { place[0] } else { 1.0 - place[0] }
+    for i in 0u64..3 { out[i] += STAND[i].to_f64() }
+    out
+}
+
+/// The shot of a case told in the slant's own directions.
+priv fn turned_shot(uphill: core.world.block.Facing, from: [f64; 3], way: [f64; 3], reach: f64) -> Shot {
+    let toward = turned_way(uphill, way)
+    Shot {
+        from: turned_place(uphill, from),
+        toward: [toward[0].to_i16(), toward[1].to_i16(), toward[2].to_i16()],
+        reach,
+    }
+}
+
+priv fn face_toward(way: [f64; 3]) -> core.movement.facets.ray.HitKind {
+    .Face([way[0].to_i32_sat(), way[1].to_i32_sat(), way[2].to_i32_sat()])
+}
+
+priv fn slope_of(uphill: core.world.block.Facing) -> core.movement.facets.ray.HitKind {
+    .Facet(core.movement.facets.shapes.slope(uphill))
+}
+
+priv fn between(from: [f64; 3], to: [f64; 3]) -> f64 {
+    let (x, y, z) = (to[0] - from[0], to[1] - from[1], to[2] - from[2])
+    (x * x + y * y + z * z).sqrt()
+}
+
+priv fn voxel_at(place: [f64; 3]) -> [i32; 3] {
+    [place[0].floor().to_i32_sat(), place[1].floor().to_i32_sat(), place[2].floor().to_i32_sat()]
+}
+
+priv fn voxel_of(hit: core.movement.facets.ray.Hit) -> [i32; 3] { [hit.voxel.x, hit.voxel.y, hit.voxel.z] }
+
+/// Whether a hit is `far` voxels off.
+priv fn is_at(hit: core.movement.facets.ray.Hit, far: f64) -> bool {
+    (hit.distance.to_f64() - far * METRES).abs() < 1e-6
+}
+
+test "rays meet the ground, its cuts and its shapes where the Rust's do, to the bit" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        core.recorded.hold_cases<core.recorded.ray.Rays>("ray", 4)?
+    }
+}
+
+/// Every way a ray can meet a slant, however it is turned. A case is where the ray begins, `[uphill, up, across]`, its way,
+/// how it meets the slant and where.
+test "a ray meets a slant as the table says, in both walks" {
+    let cases: [(str, [f64; 3], [f64; 3], Meets, [f64; 3]); 24] = [
+        ("begins in it", [0.75, 0.25, 0.5], [0.0, 1.0, 0.0], .Inside, [0.75, 0.25, 0.5]),
+        ("begins over it, down", [0.25, 0.75, 0.5], [0.0, -1.0, 0.0], .Slope, [0.25, 0.25, 0.5]),
+        ("begins over it, up", [0.25, 0.75, 0.5], [0.0, 1.0, 0.0], .Nothing, [0.0; 3]),
+        ("begins on the slope, down", [0.5, 0.5, 0.5], [0.0, -1.0, 0.0], .Slope, [0.5, 0.5, 0.5]),
+        ("begins on the slope, up", [0.5, 0.5, 0.5], [0.0, 1.0, 0.0], .Nothing, [0.0; 3]),
+        ("by the bottom", [0.5, -0.5, 0.5], [0.0, 1.0, 0.0], .Bottom, [0.5, 0.0, 0.5]),
+        ("by the back", [1.5, 0.25, 0.5], [-1.0, 0.0, 0.0], .Back, [1.0, 0.25, 0.5]),
+        ("by the back, over its top", [1.5, 1.25, 0.5], [-1.0, 0.0, 0.0], .Nothing, [0.0; 3]),
+        ("by a side, in the solid", [0.75, 0.25, -0.5], [0.0, 0.0, 1.0], .Side, [0.75, 0.25, 0.0]),
+        ("by a side, over the slope", [0.25, 0.75, -0.5], [0.0, 0.0, 1.0], .Nothing, [0.0; 3]),
+        ("by a side, along the slope", [0.5, 0.5, -0.5], [0.0, 0.0, 1.0], .Nothing, [0.0; 3]),
+        ("by a side, down to the slope", [0.25, 0.75, -0.25], [0.0, -1.0, 1.0], .Slope, [0.25, 0.25, 0.25]),
+        ("from over it", [0.25, 1.5, 0.5], [0.0, -1.0, 0.0], .Slope, [0.25, 0.25, 0.5]),
+        ("from its low side", [-0.5, 0.5, 0.5], [1.0, 0.0, 0.0], .Slope, [0.5, 0.5, 0.5]),
+        ("square to the slope", [0.0, 1.0, 0.5], [1.0, -1.0, 0.0], .Slope, [0.5, 0.5, 0.5]),
+        ("up along the slope", [0.25, 0.25, 0.5], [1.0, 1.0, 0.0], .Slope, [1.0, 1.0, 0.5]),
+        ("down along the slope", [0.75, 0.75, 0.5], [-1.0, -1.0, 0.0], .Slope, [0.0, 0.0, 0.5]),
+        ("over the slope, along it", [0.25, 0.5, 0.5], [1.0, 1.0, 0.0], .Nothing, [0.0; 3]),
+        ("over the top edge from behind", [1.5, 0.5, 0.5], [-1.0, 1.0, 0.0], .Back, [1.0, 1.0, 0.5]),
+        ("over the top edge from before", [0.5, 1.5, 0.5], [1.0, -1.0, 0.0], .Slope, [1.0, 1.0, 0.5]),
+        ("past the low edge from below", [0.5, -0.5, 0.5], [-1.0, 1.0, 0.0], .Nothing, [0.0; 3]),
+        ("past the low edge from over", [-0.5, 0.5, 0.5], [1.0, -1.0, 0.0], .Nothing, [0.0; 3]),
+        ("by the low edge into it", [-0.5, -0.5, 0.5], [2.0, 1.0, 0.0], .Bottom, [0.5, 0.0, 0.5]),
+        ("up through the low edge", [-0.5, -0.5, 0.5], [1.0, 1.0, 0.0], .Bottom, [0.0, 0.0, 0.5]),
+    ]
+    for uphill in core.world.block.Facing.ALL {
+        let range = Range.with([(STAND, .Shaped(.Slant(uphill)))])
+        for (name, from, way, meets, place) in cases {
+            let told = "{name}, turned {uphill.turns()}"
+            let shot = turned_shot(uphill, from, way, 4.0)
+            let met = range.meets(shot, told)
+            std.test.assert_msg(met.is_some() == (meets != .Nothing), told)
+            let .Some(hit) = met else { continue }
+            let kind: core.movement.facets.ray.HitKind = match meets {
+                .Nothing | .Inside => .Inside,
+                .Slope => slope_of(uphill),
+                .Bottom => face_toward([0.0, -1.0, 0.0]),
+                .Back => face_toward(turned_way(uphill, [1.0, 0.0, 0.0])),
+                .Side => face_toward(turned_way(uphill, [0.0, 0.0, -1.0])),
+            }
+            std.test.assert_msg(voxel_of(hit) == STAND, told)
+            std.test.assert_msg(hit.kind == kind, told)
+            std.test.assert_msg(is_at(hit, between(from, place)), told)
+            std.test.assert_msg(hit.before.is_none() == (voxel_at(shot.from) == STAND), told)
+        }
+        // The way out of a hit slope is up and downhill, whatever slates lie on it.
+        assert core.movement.facets.ray.face_of_gradient(core.movement.facets.shapes.slope(uphill)) == [0, 1, 0]
+    }
+}
+
+/// The panel is at the far side of its voxel, and a slope that stands in that voxel before it hides it: met by the slope
+/// itself, or by its back where the ray comes in. Content's own ladders leave no solid ground in their voxel, so this holds
+/// what the function says it does, not a case that play can bring about.
+test "ground before a panel in its own voxel hides it" {
+    let cases: [([f64; 3], [i16; 3], u8); 2] = [([4.5, 4.25, 3.5], [0, 0, 1], 0), ([4.5, 4.75, 5.5], [0, 0, -1], 2)]
+    for (from, toward, turns) in cases {
+        let shot = Shot { from, toward, reach: 4.0 }
+        let ladder = Ladder { voxel: STAND, facing: quarter(turns) }
+        let bare = Range.new(open_air())
+        assert bare.climb(shot, .Some(ladder)).0 == .Some(STAND)
+        let hidden = Range.with([(STAND, .Shaped(.Slant(quarter(0))))])
+        assert hidden.climb(shot, .Some(ladder)).0 == .None
+    }
+}
+
+/// A ray that begins on a face or an edge is in the voxel that rounding down gives, on whichever side that is.
+test "a ray that begins on a face or an edge is in the voxel over it" {
+    let (back, in_it): (core.movement.facets.ray.HitKind, core.movement.facets.ray.HitKind) = (.Face([0, 0, 1]), .Inside)
+    let slope = slope_of(quarter(0))
+    let cases: [(str, u8, [f64; 3], [i16; 3], Option<core.movement.facets.ray.HitKind>); 10] = [
+        ("on the back, in", 0, [4.5, 4.25, 5.0], [0, 0, -1], .Some(back)),
+        ("on the back, in the solid's own voxel", 2, [4.5, 4.25, 4.0], [0, 0, 1], .Some(in_it)),
+        ("on the back, away", 2, [4.5, 4.25, 4.0], [0, 0, -1], .Some(in_it)),
+        ("on the back, away over the edge", 0, [4.5, 4.25, 5.0], [0, 0, 1], .None),
+        ("on the low edge, down", 0, [4.5, 4.0, 4.0], [0, -1, 0], .Some(slope)),
+        ("on the low edge, away", 0, [4.5, 4.0, 4.0], [0, 0, -1], .None),
+        ("on the low edge, up", 0, [4.5, 4.0, 4.0], [0, 1, 0], .None),
+        ("on the top edge, down behind it", 0, [4.5, 5.0, 5.0], [0, -1, 0], .None),
+        ("on the top edge, over it", 0, [4.5, 5.0, 5.0], [0, 0, -1], .None),
+        ("on the low edge, into it", 0, [4.5, 4.0, 4.0], [0, 0, 1], .Some(slope)),
+    ]
+    for (name, turns, from, toward, meets) in cases {
+        let range = Range.with([(STAND, .Shaped(.Slant(quarter(turns))))])
+        let met = range.meets(Shot { from, toward, reach: 4.0 }, name)
+        let kind: Option<core.movement.facets.ray.HitKind> = if met is .Some(hit) { .Some(hit.kind) } else { .None }
+        std.test.assert_msg(kind == meets, name)
+        if met is .Some(hit) { std.test.assert_msg(hit.distance == 0.0, name) }
+    }
+}
+
+test "what lies at exactly the reach is met, and nothing past it" {
+    let cases: [(str, core.world.shape.SolidShape, [f64; 3], [i16; 3], f64); 7] = [
+        ("slope", .Slant(quarter(0)), [4.5, 5.5, 4.25], [0, -1, 0], 1.25),
+        ("back", .Slant(quarter(0)), [4.5, 4.25, 5.5], [0, 0, -1], 0.5),
+        ("bottom", .Slant(quarter(0)), [4.5, 3.5, 4.5], [0, 1, 0], 0.5),
+        ("side", .Slant(quarter(0)), [3.5, 4.25, 4.75], [1, 0, 0], 0.5),
+        ("post", .Post, [3.5, 4.5, 4.5], [1, 0, 0], 0.5 + 5.0 / 16.0),
+        ("panel", .Panel(quarter(1)), [3.5, 4.5, 4.5], [1, 0, 0], 0.5 + 14.0 / 16.0),
+        ("panel's back", .Panel(quarter(1)), [5.5, 4.5, 4.5], [-1, 0, 0], 0.5),
+    ]
+    for (name, shape, from, toward, far) in cases {
+        let range = Range.with([(STAND, .Shaped(shape))])
+        std.test.assert_msg(range.meets(Shot { from, toward, reach: far - 1e-3 }, name) == .None, "{name}: short of it")
+        for reach in [far, far + 1e-3] {
+            let met = range.meets(Shot { from, toward, reach }, name)
+            std.test.assert_msg(met is .Some(hit) && hit.distance.to_f64() == far * METRES, name)
+        }
+    }
+}
+
+/// A ray that comes to a slope just where it goes out by the slant's side passes at any reach, also one that ends there; one
+/// that comes to it inside the voxel meets it at exactly its reach.
+test "a slope met where a ray goes out by the side is met at no reach" {
+    let range = Range.with([(STAND, .Shaped(.Slant(quarter(1))))])
+    for reach in [0.624f64, 0.625, 0.626, 1.0] {
+        assert range.meets(Shot { from: [4.25, 4.625, 4.5], toward: [3, 0, 4], reach }, "out by the side") == .None
+    }
+    for reach in [0.624f64, 0.625, 0.626, 1.0] {
+        let met = range.meets(Shot { from: [4.25, 4.625, 4.25], toward: [3, 0, 4], reach }, "inside")
+        if reach < 0.625 {
+            assert met == .None
+        } else {
+            assert met.get()?.distance.to_f64() == 0.625 * METRES
+        }
+    }
+}
+
+/// Two courses of a roof share an edge at `(1, 1)` of the lower one, uphill and up, and no wall.
+test "nothing passes the edge that two courses share" {
+    let ways: [(str, [f64; 3], [f64; 3]); 8] = [
+        ("square to the roof, out", [1.5, 0.5, 0.5], [-1.0, 1.0, 0.0]),
+        ("square to the roof, in", [0.5, 1.5, 0.5], [1.0, -1.0, 0.0]),
+        ("askew, out", [1.5, 0.5, 0.0], [-1.0, 1.0, 1.0]),
+        ("askew, in", [0.5, 1.5, 1.0], [1.0, -1.0, -1.0]),
+        ("flat, out", [2.0, 0.5, 0.5], [-2.0, 1.0, 0.0]),
+        ("flat, in", [0.0, 1.5, 0.5], [2.0, -1.0, 0.0]),
+        ("steep, out", [1.5, 0.0, 0.5], [-1.0, 2.0, 0.0]),
+        ("steep, in", [0.5, 2.0, 0.5], [1.0, -2.0, 0.0]),
+    ]
+    for uphill in core.world.block.Facing.ALL {
+        let slant = Mark.Shaped(.Slant(uphill))
+        let range = Range.with([(STAND, slant), (voxel_at(turned_place(uphill, [1.5, 1.5, 0.5])), slant)])
+        for (name, from, way) in ways {
+            let met = range.meets(turned_shot(uphill, from, way, 3.0), name)
+            std.test.assert_msg(met is .Some(hit) && is_at(hit, between(from, [1.0, 1.0, 0.5])), name)
+        }
+    }
+}
+
+/// Where a ray goes through a corner of eight voxels it steps down first, then toward -z, -x, +x, +z and up last.
+test "a ray through a corner takes its axes in one order, and turned round the same way back" {
+    let range = Range.new(open_air())
+    let cases: [([i16; 3], [u64; 3]); 8] = [
+        ([-1, -1, -1], [1, 2, 0]),
+        ([1, -1, -1], [1, 2, 0]),
+        ([-1, -1, 1], [1, 0, 2]),
+        ([1, -1, 1], [1, 0, 2]),
+        ([-1, 1, -1], [2, 0, 1]),
+        ([1, 1, -1], [2, 0, 1]),
+        ([-1, 1, 1], [0, 2, 1]),
+        ([1, 1, 1], [0, 2, 1]),
+    ]
+    for (toward, order) in cases {
+        let (from, to): ([f64; 3], [f64; 3]) = ([4.0; 3], [4.0; 3])
+        for i in 0u64..3 {
+            from[i] -= 0.25 * toward[i].to_f64()
+            to[i] += 0.25 * toward[i].to_f64()
+        }
+        let shot = Shot { from, toward, reach: 0.5 * 3.0f64.sqrt() }
+        let voxel = voxel_at(from)
+        let (expected, turned): (Vec<[i32; 3]>, Vec<[i32; 3]>) = ([voxel], [])
+        for axis in order {
+            voxel[axis] += toward[axis].to_i32()
+            expected.push(voxel)
+        }
+        for i in 0..4 { turned.push(expected[3 - i]) }
+        assert range.aim(shot).1 == expected
+        assert range.climb(shot, .None).1 == expected
+        let back = Shot { from: to, ..shot.back() }
+        assert range.aim(back).1 == turned
+        assert range.climb(back, .None).1 == turned
+    }
+}
+
+/// The rows of slants on each side of the house's roof.
+const ROWS: i32 = 3
+/// The voxels along its ridge.
+const LONG: i32 = 3
+
+/// A house of slants: its floor under y = 0, its eaves along x at z = 0 and z = `2 * ROWS`, cubes at both ends.
+fn house() -> Vec<([i32; 3], Mark)> {
+    let voxels: Vec<([i32; 3], Mark)> = []
+    for z in 0..2 * ROWS {
+        let (row, uphill) = if z < ROWS { (z, quarter(0)) } else { (2 * ROWS - 1 - z, quarter(2)) }
+        for x in 0..LONG {
+            voxels.push(([x, -1, z], .Whole))
+            voxels.push(([x, row, z], .Shaped(.Slant(uphill))))
+        }
+        for y in 0..=row {
+            voxels.push(([-1, y, z], .Whole))
+            voxels.push(([LONG, y, z], .Whole))
+        }
+    }
+    voxels
+}
+
+test "a ray over the ridge passes, and one through it does not" {
+    let range = Range.with(house())
+    let (ridge, middle, far) = (ROWS.to_f64(), 1.5f64, 2.0 * ROWS.to_f64())
+    for y in [ridge + 0.25, ridge] {
+        let shot = Shot { from: [middle, y, -2.0], toward: [0, 0, 1], reach: 12.0 }
+        assert range.meets(shot, "over the ridge") == .None
+        assert range.meets(shot.back(), "back over the ridge") == .None
+    }
+    for (z, toward) in [(-2.0f64, [0i16, 0, 1]), (far + 2.0, [0, 0, -1])] {
+        let shot = Shot { from: [middle, ridge - 0.25, z], toward, reach: 12.0 }
+        let hit = range.meets(shot, "under the ridge").get()?
+        assert hit.kind is .Facet(_)
+        assert hit.distance.to_f64() == (2.0 + ridge - 0.25) * METRES
+    }
+    // Down to the ridge's edge and on along the far side; and up along that side, where the first joint of two courses is
+    // met.
+    for (from, toward, way) in [([middle, ridge + 2.0, 1.0], [0i16, -1, 1], 2.0f64), ([middle, 1.0, 5.0], [0, 1, -1], 1.0)] {
+        let hit = range.meets(Shot { from, toward, reach: 6.0 }, "an edge of the roof").get()?
+        assert is_at(hit, way * 2.0f64.sqrt())
+    }
+}
+
+/// A post and a panel are met where their boxes are, and a shot 1 cm beside a post passes.
+test "a post and a panel are met as thin as they are" {
+    let centimetre = 0.01 / METRES
+    let beside = 4.5 + 3.0 / 16.0 + centimetre
+    let (post, panel): (core.world.shape.SolidShape, core.world.shape.SolidShape) = (.Post, .Panel(quarter(1)))
+    let west: core.movement.facets.ray.HitKind = .Face([-1, 0, 0])
+    let cases: [(
+        str,
+        core.world.shape.SolidShape,
+        [f64; 3],
+        [i16; 3],
+        Option<core.movement.facets.ray.HitKind>,
+        f64,
+    ); 22] = [
+        ("a post square on", post, [2.5, 4.5, 4.5], [1, 0, 0], .Some(west), 1.5 + 5.0 / 16.0),
+        ("a post from behind", post, [4.5, 4.5, 6.5], [0, 0, -1], .Some(.Face([0, 0, 1])), 1.5 + 5.0 / 16.0),
+        ("1 cm beside a post", post, [2.5, 4.5, beside], [1, 0, 0], .None, 0.0),
+        ("1 cm into a post", post, [2.5, 4.5, beside - 2.0 * centimetre], [1, 0, 0], .Some(west), 1.8125),
+        ("along a post's side", post, [2.5, 4.5, 4.0 + 11.0 / 16.0], [1, 0, 0], .None, 0.0),
+        ("over a post's edge", post, [3.8125, 4.5, 4.8125], [1, 0, 1], .None, 0.0),
+        ("touching a post's edge", post, [4.0, 4.5, 4.625], [1, 0, 1], .None, 0.0),
+        ("in a post", post, [4.5, 4.5, 4.5], [1, 0, 0], .Some(.Inside), 0.0),
+        ("in a post's voxel, toward it", post, [4.125, 4.5, 4.5], [1, 0, 0], .Some(west), 0.1875),
+        ("in a post's voxel, away from it", post, [4.125, 4.5, 4.5], [-1, 0, 0], .None, 0.0),
+        ("on a post's side, in", post, [4.3125, 4.5, 4.5], [1, 0, 0], .Some(west), 0.0),
+        ("on a post's side, away", post, [4.3125, 4.5, 4.5], [-1, 0, 0], .None, 0.0),
+        ("a post's top", post, [4.5, 6.0, 4.5], [0, -1, 0], .Some(.Face([0, 1, 0])), 1.0),
+        ("a post's bottom", post, [4.5, 3.0, 4.5], [0, 1, 0], .Some(.Face([0, -1, 0])), 1.0),
+        ("down beside a post", post, [4.125, 6.0, 4.5], [0, -1, 0], .None, 0.0),
+        ("a panel's front", panel, [2.5, 4.5, 4.5], [1, 0, 0], .Some(west), 1.5 + 14.0 / 16.0),
+        ("a panel's back", panel, [6.5, 4.5, 4.5], [-1, 0, 0], .Some(.Face([1, 0, 0])), 1.5),
+        ("a panel's edge", panel, [4.9375, 4.5, 2.5], [0, 0, 1], .Some(.Face([0, 0, -1])), 1.5),
+        ("beside a panel", panel, [4.75, 4.5, 2.5], [0, 0, 1], .None, 0.0),
+        ("along a panel's front", panel, [4.875, 4.5, 2.5], [0, 0, 1], .None, 0.0),
+        ("a panel's top", panel, [4.9375, 6.0, 4.5], [0, -1, 0], .Some(.Face([0, 1, 0])), 1.0),
+        ("over a panel", panel, [2.5, 5.0, 4.5], [1, 0, 0], .None, 0.0),
+    ]
+    for (name, shape, from, toward, kind, far) in cases {
+        let range = Range.with([(STAND, .Shaped(shape))])
+        let met = range.meets(Shot { from, toward, reach: 4.0 }, name)
+        let met_as: Option<core.movement.facets.ray.HitKind> = if met is .Some(hit) { .Some(hit.kind) } else { .None }
+        std.test.assert_msg(met_as == kind, name)
+        if met is .Some(hit) { std.test.assert_msg(is_at(hit, far), name) }
+    }
+}
+
+/// Where two posts or two panels stand on each other, or two panels side by side, a ray along the seam is met by one.
+test "nothing passes the seam of two posts or panels" {
+    let (post, panel) = (Mark.Shaped(.Post), Mark.Shaped(.Panel(quarter(1))))
+    let cases: [(str, Mark, [i32; 3], [f64; 3]); 3] = [
+        ("posts", post, [4, 5, 4], [2.5, 5.0, 4.5]),
+        ("panels, one on the other", panel, [4, 5, 4], [2.5, 5.0, 4.5]),
+        ("panels, side by side", panel, [4, 4, 5], [2.5, 4.5, 5.0]),
+    ]
+    for (name, mark, second, from) in cases {
+        let range = Range.with([(STAND, mark), (second, mark)])
+        let shot = Shot { from, toward: [1, 0, 0], reach: 4.0 }
+        std.test.assert_msg(range.meets(shot, name).is_some(), name)
+        std.test.assert_msg(range.meets(shot.back(), name).is_some(), "{name}, back")
+    }
+}
+
+/// On the way to `(4, 4)` along x and z, there and back.
+test "planes met at once are so however the ray leans" {
+    let range = Range.with([([4, 4, 3], .Whole)])
+    let there = range.meets(Shot { from: [3.25, 4.5, 3.75], toward: [3, 0, 1], reach: 3.0 }, "x = 4 comes first").get()?
+    assert voxel_of(there) == [4, 4, 3] && there.kind == .Face([-1, 0, 0])
+    let back = range.meets(Shot { from: [4.75, 4.5, 4.25], toward: [-3, 0, -1], reach: 3.0 }, "z = 4 comes first").get()?
+    assert voxel_of(back) == [4, 4, 3] && back.kind == .Face([0, 0, 1])
+}
+
+test "the corner of a post that is only touched is not met" {
+    // At (4 5/16, 4 11/16).
+    let range = Range.with([(STAND, .Shaped(.Post))])
+    assert range.meets(Shot { from: [4.25, 4.5, 4.5], toward: [1, 0, 3], reach: 3.0 }, "there") == .None
+    assert range.meets(Shot { from: [4.375, 4.5, 4.875], toward: [-1, 0, -3], reach: 3.0 }, "back") == .None
+}
+
+/// A ladder is seen past what a shape leaves open of its voxel, and not through the shape.
+test "a ladder is seen beside a slant and a post, and not through them" {
+    let ladder = Ladder { voxel: [6, 4, 4], facing: quarter(1) }
+    let cases: [(str, core.world.shape.SolidShape, [f64; 3], bool); 8] = [
+        ("over the slope", .Slant(quarter(0)), [2.5, 4.75, 4.25], true),
+        ("along the slope", .Slant(quarter(0)), [2.5, 4.5, 4.5], true),
+        ("through the slant", .Slant(quarter(0)), [2.5, 4.25, 4.75], false),
+        ("beside a post", .Post, [2.5, 4.5, 4.125], true),
+        ("through a post", .Post, [2.5, 4.5, 4.5], false),
+        ("beside a panel", .Panel(quarter(0)), [2.5, 4.5, 4.5], true),
+        ("along a panel", .Panel(quarter(0)), [2.5, 4.5, 4.9375], false),
+        ("through a panel", .Panel(quarter(1)), [2.5, 4.5, 4.5], false),
+    ]
+    for (name, shape, from, is_seen) in cases {
+        let range = Range.with([(STAND, .Shaped(shape))])
+        let shot = Shot { from, toward: [1, 0, 0], reach: 4.5 }
+        let seen: Option<[i32; 3]> = if is_seen { .Some(ladder.voxel) } else { .None }
+        std.test.assert_msg(range.climb(shot, .Some(ladder)).0 == seen, name)
+        // Its panel is on the voxel's far side, at 4.5 voxels.
+        std.test.assert_msg(range.climb(Shot { reach: 4.4, ..shot }, .Some(ladder)).0 == .None, "{name}: out of reach")
+    }
+}
+
+/// A ray from the middle of a voxel over ground that is the one chunk at the origin, with this depth in voxels.
+priv fn cast_over(
+    voxel: [i32; 3],
+    toward: [i16; 3],
+    dug: Option<[i32; 3]>,
+    depth: ([f64; 3]) -> f64,
+) -> core.movement.facets.ray.Cast {
+    let ground = ground_of([0; 3], [1; 3], depth)
+    if dug is .Some(hole) { ground.set_mark(hole, .Nothing) }
+    let from = position([
+        (voxel[0].to_f32() + 0.5) * core.world.coords.VOXEL_METRES,
+        (voxel[1].to_f32() + 0.5) * core.world.coords.VOXEL_METRES,
+        (voxel[2].to_f32() + 0.5) * core.world.coords.VOXEL_METRES,
+    ])
+    core.movement.facets.ray.cast(from, toward, 4.0, ground)
+}
+
+priv fn hit_of(met: core.movement.facets.ray.Cast) -> Option<core.movement.facets.ray.Hit> {
+    if met is .Hit(hit) { .Some(hit) } else { .None }
+}
+
+/// How the depth grows where a facet is met.
+priv fn grows_of(hit: core.movement.facets.ray.Hit) -> Option<[i32; 3]> {
+    if hit.kind is .Facet(grows) { .Some(grows) } else { .None }
+}
+
+test "a ray meets a facet where the depth is zero" {
+    // The plane y = 4 + (x - 4) / 2, which is at 5.25 over x = 6.5.
+    let met = cast_over([6, 9, 4], [0, -1, 0], .None) { p => 4.0 - p[1] + 0.5 * (p[0] - 4.0) }
+    let hit = hit_of(met).get()?
+    assert voxel_of(hit) == [6, 5, 4] && is_at(hit, 4.25)
+    let grows = grows_of(hit).get()?
+    assert core.movement.facets.ray.face_of_gradient(grows) == [0, 1, 0]
+    assert grows[0] > 0 && grows[1] < 0
+}
+
+test "a ray meets ground that leaves its voxel's middle open, and a roof from below" {
+    // The floor is at 2.2, under the middle of the voxel it is in.
+    let floor = cast_over([4, 6, 4], [0, -1, 0], .None) { p => 2.0 - p[1] + 51.0 / 256.0 }
+    let under = hit_of(floor).get()?
+    assert voxel_of(under) == [4, 2, 4] && under.kind is .Facet(_)
+    let roof = cast_over([4, 2, 4], [0, 1, 0], .None) { p => p[1] - 6.25 }
+    let over = hit_of(roof).get()?
+    assert voxel_of(over) == [4, 6, 4]
+    assert core.movement.facets.ray.face_of_gradient(grows_of(over).get()?) == [0, -1, 0]
+}
+
+test "a ray meets the cut face of what is dug, and a depth of zero is open" {
+    let cut = cast_over([4, 4, 4], [1, 0, 0], .Some([4, 4, 4])) { _p => 1.0 }
+    let hit = hit_of(cut).get()?
+    assert voxel_of(hit) == [5, 4, 4] && hit.kind == .Face([-1, 0, 0])
+    assert hit.before == .Some(core.world.coords.VoxelPos.new(4, 4, 4))
+    let open = cast_over([4, 2, 4], [1, 0, 0], .None) { _p => 0.0 }
+    assert open == .Miss
+    // Along the plane where the depth is zero, in voxels that hold ground under it.
+    let on_plane = cast_over([4, 2, 4], [1, 0, 0], .None) { p => 2.5 - p[1] }
+    assert on_plane == .Miss
+}
+
+test "a ray stops at a chunk that is not held" {
+    let met = cast_over([14, 4, 4], [1, 0, 0], .None) { _p => -1.0 }
+    assert met == .Unheld(core.world.coords.VoxelPos.new(16, 4, 4))
+}

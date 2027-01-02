@@ -15,6 +15,9 @@ namespace core.movement.facets
 pub const METRE: i32 = 1 << 20
 /// A voxel's edge.
 pub const VOXEL: i32 = METRE / core.world.coords.VOXELS_PER_METRE.to_i32()
+/// Greatest radius of a standing plant (1.50 m, `DESIGN-obstacles.md` §1): sweep and preparation queries widen
+/// horizontal column lookups by this much.
+pub const R_PLANT_MAX: i32 = 3 * VOXEL
 /// The voxels along the edge of a cell of the ground's depths.
 pub const CELL_VOXELS: u64 = 4
 /// A cell's edge.
@@ -44,10 +47,68 @@ pub fn Axis.index(a: Axis) -> u64 {
 @derive(Copy, Eq, Show)
 pub struct Aabb { pub low: [i32; 3], pub high: [i32; 3] }
 
+/// A cube with its low corner at `low`.
+pub fn Aabb.cube(low: [i32; 3], edge: i32) -> Aabb {
+    Aabb { low, high: [low[0] + edge, low[1] + edge, low[2] + edge] }
+}
+
+/// What the two boxes share, if that has any volume.
+pub fn Aabb.shared(a: Aabb, b: Aabb) -> Option<Aabb> {
+    let out = a
+    for i in 0u64..3 {
+        out.low[i] = std.num.max(a.low[i], b.low[i])
+        out.high[i] = std.num.min(a.high[i], b.high[i])
+    }
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+/// Whether the box holds no volume.
+pub fn Aabb.is_empty(b: Aabb) -> bool { b.high[0] <= b.low[0] || b.high[1] <= b.low[1] || b.high[2] <= b.low[2] }
+
+/// Whether the box reaches past `bounds`.
+pub fn Aabb.leaves(b: Aabb, bounds: Aabb) -> bool {
+    for i in 0u64..3 {
+        if b.low[i] < bounds.low[i] || b.high[i] > bounds.high[i] { return true }
+    }
+    false
+}
+
 /// The box, moved `by` along `axis`.
+@inline(always)
 pub fn Aabb.moved(b: Aabb, axis: Axis, by: i32) -> Aabb {
     let out = b
-    out.low[axis.index()] += by
-    out.high[axis.index()] += by
+    out.shift(axis, by)
     out
+}
+
+/// Moves the box `by` along `axis` where it lies.
+@inline(always)
+fn Aabb.shift(mut b: Aabb, axis: Axis, by: i32) {
+    b.low[axis.index()] += by
+    b.high[axis.index()] += by
+}
+
+/// The size of a kind's box, rounded once from what content says, so that everything that asks of the body asks of the
+/// same box.
+@derive(Copy, Eq, Show)
+pub struct BodyBox { pub radius: i32, pub height: i32 }
+
+/// Of a radius and a height in metres, each to the nearest unit.
+pub fn BodyBox.new(radius_m: f32, height_m: f32) -> BodyBox {
+    BodyBox { radius: units(radius_m), height: units(height_m) }
+}
+
+priv fn units(metres: f32) -> i32 { (metres * METRE.to_f32()).round().to_i32_sat() }
+
+/// The box of a body whose feet are at `feet`.
+pub fn BodyBox.at(b: BodyBox, feet: [i32; 3]) -> Aabb {
+    let (x, y, z) = (feet[0], feet[1], feet[2])
+    Aabb { low: [x - b.radius, y, z - b.radius], high: [x + b.radius, y + b.height, z + b.radius] }
+}
+
+/// The voxel columns either side of its own that the box reaches into from the middle of a voxel column, with no skin
+/// (touching does not overlap).
+pub fn BodyBox.reach_columns(b: BodyBox) -> i32 {
+    let past = b.radius - VOXEL / 2
+    if past <= 0 { 0 } else { (past - 1) / VOXEL + 1 }
 }

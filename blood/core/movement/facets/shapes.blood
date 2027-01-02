@@ -1,0 +1,83 @@
+/// What a body meets of a shape that does not fill its voxel. A post and a panel are thin boxes. A slant is solid
+/// between its bottom, its back uphill and its slope, which rises a unit for each unit along, so that every place a
+/// sweep stops at is a whole number of units.
+namespace core.movement.facets.shapes
+
+/// How a slope's depth grows across a cell for each unit of its slant, as the ground's facets have it (`Face.Facet`).
+priv const GROWS: i32 = 1024
+
+/// The thin box of a post or a panel whose voxel's low corner is `corner`; none for a slant.
+pub fn thin(shape: core.world.shape.SolidShape, corner: [i32; 3]) -> Option<core.movement.facets.Aabb> {
+    let (low, high) = shape.thin()?
+    // A shape's parts are whole units.
+    let part = core.movement.facets.VOXEL / core.world.shape.PARTS
+    for i in 0u64..3 {
+        low[i] = corner[i] + low[i] * part
+        high[i] = corner[i] + high[i] * part
+    }
+    .Some(core.movement.facets.Aabb { low, high })
+}
+
+/// How the depth under the slope of a slant that rises toward `uphill` grows.
+pub fn slope(uphill: core.world.block.Facing) -> [i32; 3] {
+    let (axis, positive) = uphill.direction()
+    let grows: [i32; 3] = [0, -GROWS, 0]
+    grows[axis] = if positive { GROWS } else { -GROWS }
+    grows
+}
+
+/// Whether the solid of `shape`, in the voxel whose low corner is `corner`, shares volume with `space`.
+pub fn meets(shape: core.world.shape.SolidShape, corner: [i32; 3], space: core.movement.facets.Aabb) -> bool {
+    if shape is .Slant(uphill) { return Slant { corner, uphill }.part(space) is .Some(_) }
+    if thin(shape, corner) is .Some(solid) { solid.shared(space) is .Some(_) } else { false }
+}
+
+/// A slant, by its voxel's low corner and the way it rises.
+@derive(Copy, Eq, Show)
+pub struct Slant { pub corner: [i32; 3], pub uphill: core.world.block.Facing }
+
+/// What a space has of a slant that it shares volume with, from the voxel's low edge at the foot of the slope.
+@derive(Copy, Eq, Show)
+pub struct Part {
+    /// Its farthest point uphill, up to which the slope rises under it.
+    priv farthest: i32,
+    /// Its lowest point.
+    priv lowest: i32,
+}
+
+/// How far uphill of the slope's foot `at` lies, a place along the axis the slope rises on.
+priv fn Slant.along(s: Slant, at: i32) -> i32 {
+    let (axis, positive) = s.uphill.direction()
+    if positive { at - s.corner[axis] } else { s.corner[axis] + core.movement.facets.VOXEL - at }
+}
+
+/// The part of the slant's voxel that lies in `space`, if the slant's solid has some of it: the point farthest uphill
+/// and lowest is the one deepest under the slope.
+pub fn Slant.part(s: Slant, space: core.movement.facets.Aabb) -> Option<Part> {
+    let part = core.movement.facets.Aabb.cube(s.corner, core.movement.facets.VOXEL).shared(space)?
+    let (axis, positive) = s.uphill.direction()
+    let farthest = s.along(if positive { part.high[axis] } else { part.low[axis] })
+    let lowest = part.low[1] - s.corner[1]
+    if lowest < farthest { .Some(Part { farthest, lowest }) } else { .None }
+}
+
+/// How far a box whose leading face is at `face` gets along `axis`, toward its high end if `up`, before it enters the
+/// slant, of whose voxel the way takes `part`, and what it meets there.
+pub fn Slant.contact(
+    s: Slant,
+    voxel: [i32; 3],
+    part: Part,
+    axis: u64,
+    up: bool,
+    face: i32,
+) -> (i32, core.movement.facets.Face) {
+    let (rises_on, positive) = s.uphill.direction()
+    if axis == 1 && !up {
+        (std.num.max(face - s.corner[1] - part.farthest, 0), .Facet(slope(s.uphill)))
+    } else if axis == rises_on && up == positive {
+        (std.num.max(part.lowest - s.along(face), 0), .Facet(slope(s.uphill)))
+    } else {
+        let side = if up { s.corner[axis] - face } else { face - s.corner[axis] - core.movement.facets.VOXEL }
+        (std.num.max(side, 0), .Cube(voxel))
+    }
+}

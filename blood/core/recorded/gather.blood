@@ -1,0 +1,81 @@
+/// Gathers in a scene as `core/examples/faceted/gathers.rs` writes them, which says how they lie.
+namespace core.recorded.gather
+
+pub struct Gathers { scene: core.recorded.scene.Scene, asks: Vec<Ask> }
+
+struct Ask {
+    confined: bool,
+    bounds: core.movement.facets.Aabb,
+    body: core.movement.facets.Aabb,
+    space: core.movement.facets.Aabb,
+    voxel: [i32; 3],
+}
+
+impl core.recorded.Case for Gathers {
+    fn read(bytes: [u8]) -> Option<Gathers> {
+        let from = std.bytes.Reader.new(bytes)
+        let out = Gathers { scene: core.recorded.scene.Scene.read(mut from)?, asks: [] }
+        for _ in 0..core.recorded.scene.ASKS {
+            let confined = from.u8()? == 1
+            let bounds = core.recorded.scene.box(mut from)?
+            let body = core.recorded.scene.box(mut from)?
+            let space = core.recorded.scene.box(mut from)?
+            out.asks.push(Ask { confined, bounds, body, space, voxel: core.recorded.scene.box(mut from)?.low })
+        }
+        .Some(out)
+    }
+
+    fn ground(c: Gathers) -> bool { c.scene.ground }
+
+    fn answer(c: Gathers) -> u64 {
+        let cells = core.movement.facets.Cells.new(core.movement.facets.Limit.LEVEL)
+        let digest = core.world.hash.OFFSET_BASIS
+        for ask in c.asks {
+            let gathered = c.gather(mut cells, ask)
+            if ask.confined && gathered != 0 { cells.confine(ask.bounds) }
+            let asked: u32 = 0
+            let (low, high) = cells.levels(ask.body, mut asked) ?? (9, 9)
+            let voxel = told(cells.natural(ask.voxel))
+            let marked: i64 = if cells.marked(ask.space) { 1 } else { 0 }
+            for word in [gathered, low.to_i64(), high.to_i64(), asked.to_i64(), voxel, marked] {
+                digest = core.recorded.fold(digest, word)
+            }
+            digest = core.recorded.fold(digest, cells.outside.to_i64())
+            digest = core.recorded.fold(digest, cells.sweeps.to_i64())
+        }
+        digest
+    }
+
+    fn at_once() -> u64 { 1 }
+
+    /// The gathers alone, with a look at what they hold.
+    fn timed(mut c: Gathers) -> u64 {
+        let cells = core.movement.facets.Cells.new(core.movement.facets.Limit.LEVEL)
+        let sum: u64 = 0
+        for ask in c.asks {
+            let gathered = c.gather(mut cells, ask)
+            sum = sum.wrapping_add((gathered + told(cells.natural(ask.voxel))).to_u64())
+        }
+        sum
+    }
+}
+
+priv fn Gathers.gather(c: Gathers, mut cells: core.movement.facets.Cells, ask: Ask) -> i64 {
+    let held: Option<core.movement.facets.Gathered> = try cells.gather(c.scene, core.recorded.scene.ORIGIN, ask.bounds)
+    match held {
+        .Some(.Whole) => 2,
+        .Some(.Partly) => 1,
+        .None => 0,
+    }
+}
+
+priv fn told(voxel: Option<(bool, Option<core.movement.facets.Mark>)>) -> i64 {
+    let .Some((filled, mark)) = voxel else { return 0 }
+    let code: i64 = match mark {
+        .None => 0,
+        .Some(.Nothing) => 1,
+        .Some(.Whole) => 2,
+        .Some(.Shaped(shape)) => 2 + shape.code().to_i64(),
+    }
+    (if filled { 2 } else { 1 }) + 2 * code
+}

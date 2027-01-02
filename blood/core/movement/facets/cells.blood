@@ -1,0 +1,503 @@
+/// The cells a body's step reads, gathered once: a step makes many sweeps over the same few cells, and the store is
+/// asked for each chunk once. What lies outside what was gathered, or in a chunk that is not held, counts as solid, and
+/// is told apart from the ground.
+namespace core.movement.facets
+
+/// The most cells a box may take. A walking body's reach of 3 by 5 by 3 fits. An array's length is written out in
+/// Blood, so `64` stands for this in `Cells`.
+pub const MOST_CELLS: u64 = 64
+
+/// The most sweeps a replay may make across all of its steps, a look counted as one: at the dearest sweep price,
+/// 5,200 sweeps stay within the 3 ms any-frame budget.
+pub const REPLAY_SWEEPS: u32 = 5_200
+
+/// The cap on a tick's sweeps, a look counted as one: the smallest round number ordinary ground does not reach.
+priv const CAP: u32 = 384
+
+const CELL_SPAN: i32 = CELL / VOXEL
+priv const CHUNK_SPAN: i32 = CHUNK_CELLS.to_i32()
+/// What a place is shifted by for the number of its voxel, its cell, and a cell for its chunk's: each edge is a power of
+/// two, and a shift rounds down below zero too, which Blood's division does not.
+priv const VOXEL_BITS: i32 = 19
+priv const CELL_BITS: i32 = 21
+priv const CHUNK_SPAN_BITS: i32 = 2
+
+/// Whether every cell of the box asked for came from a chunk that is held.
+@derive(Copy, Eq, Show)
+pub enum Gathered { Whole, Partly }
+
+/// The box takes more cells than may be gathered. Nothing is held then.
+@derive(Copy, Eq, Show)
+pub struct TooLarge {}
+
+@derive(Copy, Eq)
+priv enum Kind { Unread, Open, Solid, Mixed }
+
+@derive(Copy)
+priv struct Cell {
+    dug: u64,
+    whole: u64,
+    shape: core.movement.facets.depth.Shape,
+    kind: Kind,
+    /// Whether a voxel of it has a shape. Only then are its `Cells.shapes` its own.
+    shaped: bool,
+}
+
+priv const Cell.UNREAD: Cell = Cell {
+    dug: 0,
+    whole: 0,
+    shape: core.movement.facets.depth.Shape { low_depth: 0, holds: 0, grows: [[0; 3]; 6] },
+    kind: .Unread,
+    shaped: false,
+}
+
+/// A convex piece of what is solid, or for the field, a box in which the depth says what is solid.
+enum Piece {
+    /// A box that is solid throughout.
+    Block { block: Aabb, face: Face },
+    /// The slant in `voxel`, which shares volume with the asked space.
+    Slant { slant: core.movement.facets.shapes.Slant, voxel: [i32; 3] },
+    Field(Field),
+}
+
+/// Natural ground. `clip` is the part of the asked space within `of`, the voxel or the cell that the ground is cut to;
+/// both are from `base`, the cell's low corner. `asks` has the tetrahedra in which the ground may share volume with
+/// `clip`, a bit each.
+struct Field { base: [i32; 3], shape: view core.movement.facets.depth.Shape, clip: Aabb, of: Aabb, asks: u32 }
+
+pub struct Cells {
+    /// The slope limit that the sweeps and the steps over these cells ask. It is set anew for cells that are kept from
+    /// one world to the next.
+    pub limit: Limit,
+    /// The first cell, in cells from the low corner of the chunk the places are measured from.
+    priv low: [i32; 3],
+    priv size: [i32; 3],
+    priv held: [Cell; 64],
+    /// The shapes of the held cells that have some. Apart from them, as the ground without any is the most of it.
+    priv shapes: [[u64; 4]; 64],
+    /// What may be read of the ground: past it everything is solid to a sweep, gathered or not.
+    priv within: Aabb,
+    /// How many sweeps, overlaps, and cell queries asked past what may be read, ever: a step that does has declared too
+    /// short a reach.
+    priv outside: u32,
+    /// Sweeps and looks made since the last step or question began, a look counted as one.
+    priv sweeps: u32,
+    /// Sweeps left in a replay that is under way, and `std.u32.MAX` where none is.
+    priv replay_left: u32,
+    /// Whether the replay asked for a sweep past its budget, and is being thrown away.
+    priv replay_exhausted: bool,
+    /// The cap on a tick's sweeps. Tests lift it to ask what happens without it.
+    priv cap: u32,
+    /// Whether the steps over these cells are held to what they are proven to keep.
+    priv checks: bool,
+}
+
+/// As `Cells.new`, for tests: a step that breaks what it is proven to keep ends the process. Blood has no check that a
+/// release build leaves out by itself, and one of these costs a second fall for every look.
+pub fn Cells.checking(limit: Limit) -> Cells {
+    let out = Cells.new(limit)
+    out.checks = true
+    out
+}
+
+/// With nothing gathered. `limit` says which facets a sweep tells of first.
+pub fn Cells.new(limit: Limit) -> Cells {
+    Cells {
+        limit,
+        low: [0; 3],
+        size: [0; 3],
+        held: [Cell.UNREAD; 64],
+        shapes: [[0; 4]; 64],
+        within: Aabb { low: [0; 3], high: [0; 3] },
+        outside: 0,
+        sweeps: 0,
+        replay_left: std.u32.MAX,
+        replay_exhausted: false,
+        cap: CAP,
+        checks: false,
+    }
+}
+
+/// Takes one sweep from the budget of a replay that is under way. Says whether there was one left, and where there was
+/// none the replay is over, so that no further sweep or look is made.
+@inline(always)
+fn Cells.spend(mut c: Cells) -> bool {
+    if c.replay_left == std.u32.MAX { return true }
+    if c.replay_left == 0 {
+        c.replay_exhausted = true
+        return false
+    }
+    c.replay_left -= 1
+    true
+}
+
+/// Whether the last step reached the cap on its sweeps.
+pub fn Cells.reached_cap(c: Cells) -> bool { c.sweeps >= c.cap }
+
+/// Whether every chunk of what was gathered last was there.
+fn Cells.read_every_chunk(c: Cells) -> bool {
+    for slot in 0..(c.size[0] * c.size[1] * c.size[2]).to_u64() {
+        if c.held[slot].kind == .Unread { return false }
+    }
+    true
+}
+
+/// Lets nothing past `bounds`, which lie within what was gathered, be read until the next gathering.
+fn Cells.confine(mut c: Cells, bounds: Aabb) { c.within = bounds }
+
+/// The cells a box takes a part of, from the first to the last along each axis.
+priv fn cells_of(bounds: Aabb) -> ([i32; 3], [i32; 3]) {
+    let (low, high) = (bounds.low, bounds.high)
+    for i in 0u64..3 {
+        low[i] >>= CELL_BITS
+        high[i] = high[i] - 1 >> CELL_BITS
+    }
+    (low, high)
+}
+
+/// Gathers the cells that `bounds`, measured from chunk `origin`, takes a part of.
+pub fn Cells.gather<G: Ground>(
+    mut c: Cells,
+    ground: G,
+    origin: core.world.coords.ChunkPos,
+    bounds: Aabb,
+) -> Gathered fails { TooLarge } {
+    c.size = [0; 3]
+    c.within = Aabb { low: [0; 3], high: [0; 3] }
+    let (low, high) = cells_of(bounds)
+    let size: [i32; 3] = [0; 3]
+    let count: i64 = 1
+    for i in 0u64..3 {
+        size[i] = std.num.max(high[i] - low[i] + 1, 0)
+        count = count.saturating_mul(size[i].to_i64())
+    }
+    if count > MOST_CELLS.to_i64() { fail TooLarge {} }
+    c.low = low
+    c.size = size
+    c.within = c.extent()
+    let gathered = Gathered.Whole
+    // A chunk at a time, so that the store is asked for each once.
+    for cy in low[1] >> CHUNK_SPAN_BITS..=high[1] >> CHUNK_SPAN_BITS {
+        for cz in low[2] >> CHUNK_SPAN_BITS..=high[2] >> CHUNK_SPAN_BITS {
+            for cx in low[0] >> CHUNK_SPAN_BITS..=high[0] >> CHUNK_SPAN_BITS {
+                // A world ends far short of where a number runs out, and holds no chunk where it goes round to.
+                let at = core.world.coords.ChunkPos.new(
+                    origin.x.wrapping_add(cx),
+                    origin.y.wrapping_add(cy),
+                    origin.z.wrapping_add(cz),
+                )
+                let held = ground.chunk(at)
+                if held is .None { gathered = .Partly }
+                c.take_over([cx * CHUNK_SPAN, cy * CHUNK_SPAN, cz * CHUNK_SPAN], held)
+            }
+        }
+    }
+    gathered
+}
+
+/// Takes over the gathered cells of the chunk whose first cell is `first`.
+priv fn Cells.take_over(mut c: Cells, first: [i32; 3], held: Option<view ChunkGround>) {
+    let from: [i32; 3] = [0; 3]
+    let to: [i32; 3] = [0; 3]
+    for i in 0u64..3 {
+        from[i] = std.num.max(c.low[i], first[i])
+        to[i] = std.num.min(c.low[i] + c.size[i], first[i] + CHUNK_SPAN)
+    }
+    for y in from[1]..to[1] {
+        for z in from[2]..to[2] {
+            for x in from[0]..to[0] {
+                let slot = c.slot([x, y, z])
+                let .Some(chunk) = held else {
+                    c.held[slot] = Cell.UNREAD
+                    continue
+                }
+                let n = (x - first[0] + CHUNK_SPAN * (z - first[2] + CHUNK_SPAN * (y - first[1]))).to_u64()
+                c.held[slot].dug = chunk.dug[n]
+                c.held[slot].whole = chunk.whole[n]
+                c.held[slot].shaped = chunk.shaped >> n & 1 != 0
+                if chunk.shaped >> n & 1 != 0 { c.shapes[slot] = chunk.shapes[n] }
+                if chunk.solid >> n & 1 != 0 {
+                    c.held[slot].kind = .Solid
+                } else if chunk.open >> n & 1 != 0 {
+                    c.held[slot].kind = .Open
+                } else {
+                    c.held[slot].shape = core.movement.facets.depth.Shape.of(chunk.cell(n))
+                    c.held[slot].kind = .Mixed
+                }
+            }
+        }
+    }
+}
+
+/// Where a gathered cell lies in `held`.
+priv fn Cells.slot(c: Cells, cell: [i32; 3]) -> u64 {
+    (cell[0] - c.low[0] + c.size[0] * (cell[1] - c.low[1] + c.size[1] * (cell[2] - c.low[2]))).to_u64()
+}
+
+/// The space the gathered cells fill.
+priv fn Cells.extent(c: Cells) -> Aabb {
+    let out = Aabb { low: [0; 3], high: [0; 3] }
+    for i in 0u64..3 {
+        out.low[i] = c.low[i] * CELL
+        out.high[i] = (c.low[i] + c.size[i]) * CELL
+    }
+    out
+}
+
+/// Whether any cell that `space` meets has a voxel marked dug or whole, or `space` reaches past what may be read.
+fn Cells.marked(mut c: Cells, space: Aabb) -> bool {
+    if space.is_empty() { return false }
+    if space.leaves(c.within) {
+        c.outside = c.outside.saturating_add(1)
+        return true
+    }
+    let (low, high) = cells_of(space)
+    for z in low[2]..=high[2] {
+        for y in low[1]..=high[1] {
+            for x in low[0]..=high[0] {
+                let cell = c.held[c.slot([x, y, z])]
+                if cell.dug | cell.whole != 0 { return true }
+            }
+        }
+    }
+    false
+}
+
+/// Whether the field fills `voxel`'s middle and its mark, where `voxel` is in voxels from the gathered chunk. Returns
+/// `None` when `voxel` lies in an unheld chunk, or past what may be read (which is counted in `outside`).
+fn Cells.natural(mut c: Cells, voxel: [i32; 3]) -> Option<(bool, Option<Mark>)> {
+    let at = voxel
+    let middle: [i32; 3] = [0; 3]
+    for i in 0u64..3 {
+        let place = voxel[i] * VOXEL + VOXEL / 2
+        if place < c.within.low[i] || place >= c.within.high[i] {
+            c.outside = c.outside.saturating_add(1)
+            return .None
+        }
+        at[i] = place >> CELL_BITS
+        middle[i] = place & CELL - 1
+    }
+    let slot = c.slot(at)
+    let cell = c.held[slot]
+    let filled = match cell.kind {
+        .Unread => return .None,
+        .Solid => true,
+        .Open => false,
+        .Mixed => core.movement.facets.depth.of(cell.shape, middle) > 0,
+    }
+    let bit = bit_of([middle[0] >> VOXEL_BITS, middle[1] >> VOXEL_BITS, middle[2] >> VOXEL_BITS])
+    let mark: Option<Mark> = if cell.dug >> bit & 1 != 0 {
+        .Some(.Nothing)
+    } else if cell.whole >> bit & 1 != 0 {
+        if cell.shaped && shape_in(c.shapes[slot], bit) is .Some(shape) { .Some(.Shaped(shape)) } else { .Some(.Whole) }
+    } else {
+        .None
+    }
+    .Some((filled, mark))
+}
+
+/// The number of a voxel within its cell, as `dug` and `whole` have it.
+priv fn bit_of(voxel: [i32; 3]) -> u64 { (voxel[0] + CELL_SPAN * (voxel[2] + CELL_SPAN * voxel[1])).to_u64() }
+
+/// The level of a floor whose top voxel is `voxel`: how many voxels it was built above the natural ground of its column,
+/// or dug below it, clipped to −2..=2, or `None` when a voxel needed to decide it is not held. `of` is `voxel`'s own
+/// field and mark, looked up once by the caller.
+priv fn Cells.level(mut c: Cells, voxel: [i32; 3], of: (bool, Option<Mark>), mut asked: u32) -> Option<i32> {
+    let (x, y, z) = (voxel[0], voxel[1], voxel[2])
+    if of.0 {
+        for up in 1i32..3 {
+            asked += 1
+            if c.natural([x, y + up, z])? != (true, .Some(.Nothing)) { return .Some(1 - up) }
+        }
+        return .Some(-2)
+    }
+    if !(of.1 is .Some(mark) && mark.is_built()) { return .Some(0) }
+    // A whole cube whose own middle the field does not fill. One with nothing under it counts as 2 so hanging blocks
+    // over air stay held, rather than letting a walk climb shelves and sills.
+    asked += 1
+    .Some(if c.natural([x, y - 1, z])?.0 { 1 } else { 2 })
+}
+
+/// The lowest and highest floor levels under `body`'s feet, or `None` when any voxel needed to decide a level is not
+/// held. Of the shapes, those bear the feet whose solid is in the thinnest slab right under them, and count as the cubes
+/// they replace. Feet between voxel planes rest on natural ground or on a shape: where there is no shape under them, no
+/// voxel is asked. `asked` is raised by one for each voxel that is.
+fn Cells.levels(mut c: Cells, body: Aabb, mut asked: u32) -> Option<(i32, i32)> {
+    let slab = body
+    slab.low[1] = body.low[1] - 1
+    slab.high[1] = body.low[1]
+    let between = body.low[1] & VOXEL - 1 != 0
+    if between && !c.shaped(slab) { return .Some((0, 0)) }
+    let y = slab.low[1] >> VOXEL_BITS
+    let out: Option<(i32, i32)> = .None
+    for z in body.low[2] >> VOXEL_BITS..=body.high[2] - 1 >> VOXEL_BITS {
+        for x in body.low[0] >> VOXEL_BITS..=body.high[0] - 1 >> VOXEL_BITS {
+            let voxel = [x, y, z]
+            let corner = [x * VOXEL, y * VOXEL, z * VOXEL]
+            asked += 1
+            let of = c.natural(voxel)?
+            let level = match of.1 {
+                .Some(.Nothing) => continue,
+                .Some(.Shaped(shape)) if !core.movement.facets.shapes.meets(shape, corner, slab) => continue,
+                .Some(_) => c.level(voxel, of, mut asked)?,
+                .None => {
+                    let under = slab
+                    for i in [0u64, 2] {
+                        under.low[i] = std.num.max(slab.low[i], corner[i])
+                        under.high[i] = std.num.min(slab.high[i], corner[i] + VOXEL)
+                    }
+                    if !c.overlaps(under) { continue }
+                    // Natural ground that reaches between the planes was not built or dug to there.
+                    if between { 0 } else { c.level(voxel, of, mut asked)? }
+                }
+            }
+            out = match out {
+                .Some((low, high)) => .Some((std.num.min(low, level), std.num.max(high, level))),
+                .None => .Some((level, level)),
+            }
+        }
+    }
+    .Some(out ?? (0, 0))
+}
+
+/// Whether a cell that `space` meets, and that lies within what may be read, has a shape in it. Cells are told whole: a
+/// space past what may be read in a cell's other part still asks the cell, and is then told as unknown.
+priv fn Cells.shaped(c: Cells, space: Aabb) -> bool {
+    let part = space
+    for i in 0u64..3 {
+        part.low[i] = std.num.max(space.low[i], c.within.low[i])
+        part.high[i] = std.num.min(space.high[i], c.within.high[i])
+    }
+    let (low, high) = cells_of(part)
+    for z in low[2]..=high[2] {
+        for y in low[1]..=high[1] {
+            for x in low[0]..=high[0] {
+                if c.held[c.slot([x, y, z])].shaped { return true }
+            }
+        }
+    }
+    false
+}
+
+/// Calls `f` with every piece that `space` may share volume with. The space lies within the gathered space.
+@inline(always)
+fn Cells.each_piece(c: Cells, space: Aabb, f: Piece -> ()) {
+    if space.is_empty() { return }
+    let (low, high) = cells_of(space)
+    for z in low[2]..=high[2] {
+        for y in low[1]..=high[1] {
+            for x in low[0]..=high[0] { c.cell_pieces([x, y, z], space, f) }
+        }
+    }
+}
+
+@inline(always)
+priv fn Cells.cell_pieces(c: Cells, at: [i32; 3], space: Aabb, f: Piece -> ()) {
+    let slot = c.slot(at)
+    // Looked at where it lies, as most cells are open and a copy of each would be the dearest part of them.
+    let cell: view Cell = c.held[slot]
+    let marked = cell.dug | cell.whole != 0
+    if cell.kind == .Open && !marked { return }
+    let base = [at[0] * CELL, at[1] * CELL, at[2] * CELL]
+    if cell.kind == .Unread {
+        f(.Block { block: Aabb.cube(base, CELL), face: .Unread })
+        return
+    }
+    let clip = Aabb {
+        low: [
+            std.num.max(space.low[0] - base[0], 0),
+            std.num.max(space.low[1] - base[1], 0),
+            std.num.max(space.low[2] - base[2], 0),
+        ],
+        high: [
+            std.num.min(space.high[0] - base[0], CELL),
+            std.num.min(space.high[1] - base[1], CELL),
+            std.num.min(space.high[2] - base[2], CELL),
+        ],
+    }
+    if marked {
+        cell.voxel_pieces(c.shapes[slot], at, clip, f)
+    } else if cell.kind == .Solid {
+        // Natural ground met from outside of it: something was dug away in front of it.
+        f(.Block { block: Aabb.cube(base, CELL), face: .Cut })
+    } else {
+        let asks = core.movement.facets.depth.meeting(clip) & cell.shape.holds
+        f(.Field(Field { base, shape: cell.shape, clip, of: Aabb.cube([0; 3], CELL), asks }))
+    }
+}
+
+/// The pieces of a cell with voxels marked in it, voxel by voxel. Kept apart, as among the code for the other cells it
+/// slows them.
+@inline(never)
+priv fn Cell.voxel_pieces(cell: Cell, shapes: [u64; 4], at: [i32; 3], clip: Aabb, f: Piece -> ()) {
+    let base = [at[0] * CELL, at[1] * CELL, at[2] * CELL]
+    let first = [clip.low[0] / VOXEL, clip.low[1] / VOXEL, clip.low[2] / VOXEL]
+    let last = [(clip.high[0] - 1) / VOXEL, (clip.high[1] - 1) / VOXEL, (clip.high[2] - 1) / VOXEL]
+    let touched = voxels(first, last)
+    let natural = if cell.kind == .Open { 0 } else { ~(cell.dug | cell.whole) & touched }
+    // The natural ground of the voxels is part of the whole cell's, which is asked once, for all of them.
+    let filling: u32 = if cell.kind == .Mixed && natural != 0 {
+        core.movement.facets.depth.filled(cell.shape, clip)
+    } else {
+        0
+    }
+    let left = cell.whole & touched
+    if cell.kind == .Solid || filling != 0 { left |= natural }
+    if left == 0 { return }
+    for k in first[2]..=last[2] {
+        for j in first[1]..=last[1] {
+            for i in first[0]..=last[0] {
+                let bit = bit_of([i, j, k])
+                if left >> bit & 1 == 0 { continue }
+                let from = [i * VOXEL, j * VOXEL, k * VOXEL]
+                let corner = [base[0] + from[0], base[1] + from[1], base[2] + from[2]]
+                if cell.whole >> bit & 1 != 0 {
+                    let voxel = [at[0] * CELL_SPAN + i, at[1] * CELL_SPAN + j, at[2] * CELL_SPAN + k]
+                    if cell.shaped && shape_in(shapes, bit) is .Some(shape) {
+                        let asked = clip
+                        for a in 0u64..3 {
+                            asked.low[a] += base[a]
+                            asked.high[a] += base[a]
+                        }
+                        if core.movement.facets.shapes.meets(shape, corner, asked) {
+                            f(shaped_piece(shape, corner, voxel))
+                        }
+                    } else {
+                        f(.Block { block: Aabb.cube(corner, VOXEL), face: .Cube(voxel) })
+                    }
+                } else if cell.kind == .Solid {
+                    f(.Block { block: Aabb.cube(corner, VOXEL), face: .Cut })
+                } else {
+                    let of = Aabb.cube(from, VOXEL)
+                    let part = clip
+                    for a in 0u64..3 {
+                        part.low[a] = std.num.max(clip.low[a], of.low[a])
+                        part.high[a] = std.num.min(clip.high[a], of.high[a])
+                    }
+                    let asks = filling & core.movement.facets.depth.meeting(part)
+                    if asks != 0 { f(.Field(Field { base, shape: cell.shape, clip: part, of, asks })) }
+                }
+            }
+        }
+    }
+}
+
+/// The bits of a cell's voxels from `first` to `last` along every axis, numbered as `dug` and `whole` have them.
+priv fn voxels(first: [i32; 3], last: [i32; 3]) -> u64 {
+    let along_x = run(first[0], last[0])
+    let rows = run(4 * first[2], 4 * last[2] + 3) & 0x1111
+    let layers = run(16 * first[1], 16 * last[1] + 15) & 0x0001_0001_0001_0001
+    along_x * rows * layers
+}
+
+/// The bits numbered `from` to `to`.
+priv fn run(from: i32, to: i32) -> u64 { std.u64.MAX >> (63 - to).to_u64() & std.u64.MAX << from.to_u64() }
+
+/// The piece of a shape in `voxel`, whose low corner is `corner`.
+priv fn shaped_piece(shape: core.world.shape.SolidShape, corner: [i32; 3], voxel: [i32; 3]) -> Piece {
+    if core.movement.facets.shapes.thin(shape, corner) is .Some(block) {
+        return .Block { block, face: .Cube(voxel) }
+    }
+    let .Slant(uphill) = shape else { assert false }
+    .Slant { slant: core.movement.facets.shapes.Slant { corner, uphill }, voxel }
+}

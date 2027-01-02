@@ -1,8 +1,9 @@
 /// Times a piece of the port over recorded data, to be held against the Rust's time for the same. A program of its own,
-/// since `blood bench` refuses a bench that reads files.
+/// since `blood bench` refuses a bench that reads files. Only its tests call C, to see a process end.
 Package {
     name: "bench"
     entry: "bench.main"
     caps: [.Fs, .Env, .Stdio]
+    ffi: Ffi { symbols: ["fork", "waitpid", "_exit"] }
     deps: [Dep { name: "core", caps: [] }]
 }

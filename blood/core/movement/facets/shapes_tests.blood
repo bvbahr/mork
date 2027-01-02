@@ -1,0 +1,72 @@
+namespace core.movement.facets
+
+/// The voxel a slant is tried in.
+priv const AT: [i32; 3] = [5; 3]
+
+/// A box by its bounds from the foot of a slant that rises toward `uphill`, from its bottom, and across it.
+priv fn about(uphill: core.world.block.Facing, along: (i32, i32), up: (i32, i32), across: (i32, i32)) -> Aabb {
+    let (axis, positive) = uphill.direction()
+    let out = Aabb.cube([AT[0] * VOXEL, AT[1] * VOXEL, AT[2] * VOXEL], 0)
+    out.low[axis] += if positive { along.0 } else { VOXEL - along.1 }
+    out.high[axis] += if positive { along.1 } else { VOXEL - along.0 }
+    out.low[1] += up.0
+    out.high[1] += up.1
+    out.low[2 - axis] += across.0
+    out.high[2 - axis] += across.1
+    out
+}
+
+test "a slant stops a box by its slope from over it and from its foot, and by its sides elsewhere" {
+    let quarter = VOXEL / 4
+    for turns in 0u8..4 {
+        let uphill = core.world.block.Facing.of_turns(turns).get()?
+        let (rises_on, positive) = uphill.direction()
+        let (along, across) = (if rises_on == 0 { Axis.X } else { Axis.Z }, if rises_on == 0 { Axis.Z } else { Axis.X })
+        let forth = if positive { 1i32 } else { -1 }
+        let slope: [i32; 3] = [0, -1024, 0]
+        slope[rises_on] = 1024 * forth
+        let (facet, side) = (Face.Facet(slope), Face.Cube(AT))
+
+        let ground = open_air()
+        ground.set_mark(AT, .Shaped(.Slant(uphill)))
+        let cells = gathered(ground, Aabb { low: [2 * VOXEL; 3], high: [9 * VOXEL; 3] })?
+        let middle = (quarter, 3 * quarter)
+
+        // A fall ends where the box's side that is farthest uphill meets the slope, which is as high there as far up.
+        let over = about(uphill, middle, (VOXEL, 2 * VOXEL), middle)
+        assert cells.sweep(over, .Y, -VOXEL) == Sweep { moved: -quarter, met: .Some(facet) }
+        // One that is in it goes no deeper.
+        let within = about(uphill, middle, (quarter, VOXEL), middle)
+        assert cells.sweep(within, .Y, -VOXEL) == Sweep { moved: 0, met: .Some(facet) }
+        // From the foot it gets as far over the slope as its feet are high.
+        let before = about(uphill, (-VOXEL, -quarter), (quarter, VOXEL), middle)
+        assert cells.sweep(before, along, VOXEL * forth) == Sweep { moved: 2 * quarter * forth, met: .Some(facet) }
+        // Its back, its underside and its sides stand as a cube's do.
+        let behind = about(uphill, (VOXEL + quarter, 2 * VOXEL), (quarter, VOXEL), middle)
+        assert cells.sweep(behind, along, -VOXEL * forth) == Sweep { moved: -quarter * forth, met: .Some(side) }
+        let under = about(uphill, middle, (-VOXEL, -quarter), middle)
+        assert cells.sweep(under, .Y, VOXEL) == Sweep { moved: quarter, met: .Some(side) }
+        let beside = about(uphill, middle, (quarter, VOXEL), (-VOXEL, -quarter))
+        assert cells.sweep(beside, across, VOXEL) == Sweep { moved: quarter, met: .Some(side) }
+        // Over the slope it passes, and on it.
+        let past = about(uphill, middle, (3 * quarter, VOXEL), (-VOXEL, -quarter))
+        assert cells.sweep(past, across, 2 * VOXEL) == Sweep { moved: 2 * VOXEL, met: .None }
+        let on_slope = about(uphill, middle, (3 * quarter, VOXEL), middle)
+        assert !cells.overlaps(on_slope) && cells.overlaps(on_slope.moved(.Y, -1))
+        assert cells.filled([on_slope, on_slope.moved(.Y, -1), past]) == 0b010
+    }
+}
+
+test "a post and a panel stop a box at their own sides" {
+    let ground = open_air()
+    ground.set_mark(AT, .Shaped(.Post))
+    let toward_x = core.world.block.Facing.nearest([1, 0, 0])
+    let cells = gathered(ground, Aabb { low: [2 * VOXEL; 3], high: [9 * VOXEL; 3] })?
+    let before = about(toward_x, (-VOXEL, 0), (0, VOXEL), (0, VOXEL))
+    // A post begins five sixteenths of the way across its voxel, and a panel two from its far side.
+    let met: Option<Face> = .Some(.Cube(AT))
+    assert cells.sweep(before, .X, VOXEL) == Sweep { moved: 5 * VOXEL / 16, met }
+    ground.set_mark(AT, .Shaped(.Panel(toward_x)))
+    cells = gathered(ground, Aabb { low: [2 * VOXEL; 3], high: [9 * VOXEL; 3] })?
+    assert cells.sweep(before, .X, VOXEL) == Sweep { moved: 14 * VOXEL / 16, met }
+}
