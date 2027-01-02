@@ -32,6 +32,10 @@ whoever knows one finds the other.
 **Ported, and not:**
 - The new ground only. On main the base game still stands on the old ground of whole blocks, until merges 3 to 5 leave it to the tests alone.
   Here the tests that stand on its flat floor get a flat piece of the new ground, and those that count its reads aren't ported.
+  The shared types brought some of the old ground and of the C interface along, as the Rust's content still asks for it: the kinds' flags and the
+  rule on skin and seam in `content/habitus`, and parts of `movement`, `world/block`, `world/voxel` and `world/slope`. They go with the content's
+  checks (rung 1), and the skin and seam rule on main and here together (merge 5 of task/base-on-facets), as it refuses bodies for a skin the new
+  step doesn't have.
 - Route finding isn't ported. It is off for every enemy that ships (D-4CAVBY52XNUR55NB) and its tests need the old ground. The enemy that
   first routes brings it.
 - Content stays what it is: TypeScript compiled to JSON, and Luau for the UI. Luau stays a C++ library behind thin C.
@@ -63,11 +67,16 @@ tick's 8 on the reference machine, so a tick that is a quarter slower fails.
 - The client's main thread and the graphics card are held to the frame's budget, system by system.
 
 **The Rust that is copied** is main at c0f097262, and the looks' and prone's open branches where a rung says so. Merges 2b to 5 of
-task/base-on-facets change main under the port's hands, mostly its tests, its measured parts and the old ground that isn't ported. A list for
-each module says which later changes on main it lacks; it is cleared at the end of each rung.
+task/base-on-facets change main under the port's hands, mostly its tests, its measured parts and the old ground that isn't ported. What main's
+history since c0f097262 shows in the folders that are ported is taken over at the end of each rung.
 
-**Memory.** Everything of mork's own keeps its declared capacity and is made at the start (D-PSG42SGCEEZ762OS). Tests hold it with
-`std.perf.heap_allocs()` over steady ticks.
+**What a caller asks first.** A place that comes from outside (the wire, a save) is asked `is_valid` and `in_world` once, at the server's door.
+Behind it, arithmetic across chunks goes through `core.actors.position` alone, which answers `None` past the world. A public function that
+takes a place says what it does with one that wasn't asked, as they differ: a step stays where it is, a ray misses, and a chunk past the world
+gets another place's ground.
+
+**Memory.** Everything of mork's own keeps its declared capacity and is made at the start (D-PSG42SGCEEZ762OS). Each piece that runs
+every tick or frame is merged with a test that counts `std.perf.heap_allocs()` over it, as no measured run sees them all.
 
 **Physics.** Box3D is tried first in the place Jolt was chosen for (D-SELCD3GEJU4FD2IF), through the same gate (`vehicles/jolt-gate.md` and
 `vehicles/strikes.md` on the shelf), with the tables of Rapier and Jolt beside it and with places in 64 bits, which it has as an option. Players
@@ -95,4 +104,4 @@ and zombies keep mork's own exact steps (D-J3CV5RMLEPKLVQIS), which client and s
 - **Main moves on meanwhile**, by the new ground's merges and by repairs, and by nothing else (the lead's reading of the owner's answer, STATE.md).
 - **The first game stands still in code** until the port has a server and a save, and its lead works under another user. What it needs of the
   engine is asked of that lead before rung 2's design is fixed, so that the port's tables and save don't have to be changed for it.
-- **The language is young.** The compiler's version is pinned; each fault found goes to the milestone's Harvest with its way round.
+- **The language is young.** The compiler's version is pinned; each fault found stands in `tools/blood/README.md`, or at the code that goes round it.
