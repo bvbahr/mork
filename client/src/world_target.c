@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "capture.h"
 #include "light_check.h"
 
 /* One triangle that covers the screen, made from the vertex index alone. */
@@ -24,6 +25,7 @@ static const char *const BLIT_FS = "#version 410\n"
 
 static sg_pipeline make_blit_pipeline(void)
 {
+    capture_program("window", BLIT_VS, BLIT_FS);
     sg_shader shader = sg_make_shader(&(sg_shader_desc){
         .vertex_func.source = BLIT_VS,
         .fragment_func.source = BLIT_FS,

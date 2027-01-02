@@ -4,7 +4,7 @@ read_if:
   - you measure a frame with players building in view
   - you read a frame part's figures that span its whole visit
 refs:
-  - client/src/measure.c#view_whole
+  - client/src/measure.c#measure_view_whole
   - client/src/settle.c#settle_view_settled
   - tools/harness/src/run/frame_run.rs#FRAME_PLAYERS
 ---

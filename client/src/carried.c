@@ -1,5 +1,7 @@
 #include "carried.h"
 
+#include "capture.h"
+
 #include <stdio.h>
 #include <string.h>
 
@@ -58,6 +60,7 @@ bool carried_upload(CarriedLights *lights, BeamLights *beams, MorkCore *core)
         fprintf(stderr, "carried lights: the core gave an error for its slots (result %u)\n", (unsigned)got);
         return false;
     }
+    capture_lights(&slots);
     /* A slot withdrawn is only left out; a slot published is copied, every write to the staging
        buffer before the first copy from it in the frame. */
     uint64_t copied = slots.changed & slots.live;
