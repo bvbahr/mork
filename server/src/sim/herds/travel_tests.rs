@@ -12,9 +12,9 @@ use mork_core::content::{HerdContent, HerdSeedPlace, HerdSeedPlacement, ServerLo
 use mork_core::movement::{ActorState, MorkMovementMode, duration_ticks};
 use mork_core::net::MorkLinkStats;
 use mork_core::net::trust::Fingerprint;
-use mork_core::world::block::MorkBlockTable;
-use mork_core::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES, VoxelPos};
-use mork_core::world::worldgen::{MorkSteppedGround, MorkWorldgen, PointReader, plot_building, surface_height};
+use mork_core::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
+use mork_core::world::ground::{BuiltBuilding, TestSquares};
+use mork_core::world::map::square_of_voxel;
 use mork_test_support::{Scratch, thread_allocations};
 
 use super::travel::{GOAL_DRAW_ATTEMPTS, draw_goal_with, draw_trip, roam_radius_um, step_herd, step_um};
@@ -1177,34 +1177,26 @@ fn demo_horde_night_layout_covers_roam_and_followers_and_excludes_scattered_trip
     assert_demo_layout("demo-horde-night", (10.0, 25.0), 115.0, 4);
 }
 
-/// Holds `set` to the rests and roam it is to have, to its count of fixed-place hordes, to laid ground
-/// that covers each of those hordes' trips and followers, to scattered hordes whose trips never reach
-/// that ground, and to a stepped floor that nothing underneath sticks out of.
+/// Holds `set` to faceted ground with no stepped slab, to the rests and roam it is to have, to its
+/// count of fixed-place hordes, to open country clear of buildings across each horde's roam and
+/// follow reach, and to scattered hordes whose trips never reach that country.
 fn assert_demo_layout(set: &str, (rest_min_s, rest_max_s): (f32, f32), roam_radius_m: f32, place_seeds: usize) {
     let folder = mork_test_support::content::compiled(set);
     let shared = SharedContent::load(&folder).unwrap_or_else(|e| panic!("{set} shared: {e}"));
     let local = ServerLocal::load(&folder, &shared).unwrap_or_else(|e| panic!("{set} server: {e}"));
     let config = local.server.config();
     let herds_cfg = config.world.herds.unwrap_or_else(|| panic!("{set} has no herds config"));
-    let stepped = shared.worldgen().stepped;
-
-    // Laid ground covers [centre - (reach - 1), centre + (reach - 1)] in voxels (0.5 m per voxel).
-    let half_span_m = f64::from(stepped.reach - 1) * f64::from(VOXEL_METRES);
-    let centre_east_m = f64::from(stepped.x) * f64::from(VOXEL_METRES);
-    let centre_south_m = f64::from(stepped.z) * f64::from(VOXEL_METRES);
-    let west_m = centre_east_m - half_span_m;
-    let east_m = centre_east_m + half_span_m;
-    let north_m = centre_south_m - half_span_m;
-    let south_m = centre_south_m + half_span_m;
+    let worldgen = shared.worldgen();
+    assert!(worldgen.is_faceted(), "{set} must run on faceted ground");
+    assert_eq!(worldgen.stepped.reach, 0, "{set} must not lay stepped ground");
+    let map = shared.map().unwrap_or_else(|| panic!("{set} has no map"));
+    let squares = TestSquares::new(map, config.world.terrain_seed);
 
     let start_east_m = (f64::from(config.players.spawn_x) + 0.5) * f64::from(VOXEL_METRES);
     let start_south_m = (f64::from(config.players.spawn_z) + 0.5) * f64::from(VOXEL_METRES);
-    assert!(
-        (west_m..=east_m).contains(&start_east_m) && (north_m..=south_m).contains(&start_south_m),
-        "{set}: the start is off the laid ground"
-    );
 
     let mut judged = 0;
+    let mut arena_reach_m: f64 = 0.0;
     for seed in &local.herd_seeds {
         let HerdSeedPlacement::Place(HerdSeedPlace { x_m, z_m }) = seed.placement else {
             continue;
@@ -1216,18 +1208,35 @@ fn assert_demo_layout(set: &str, (rest_min_s, rest_max_s): (f32, f32), roam_radi
             (rest_min_s, rest_max_s, roam_radius_m),
             "{set} seed at ({x_m}, {z_m}): rests and roam"
         );
-        let needed = f64::from(kind_herd.roam_radius_m) + f64::from(herds_cfg.join_radius_m);
-        for (side, margin) in [
-            ("west", f64::from(x_m) - west_m),
-            ("east", east_m - f64::from(x_m)),
-            ("north", f64::from(z_m) - north_m),
-            ("south", south_m - f64::from(z_m)),
-        ] {
-            assert!(
-                margin >= needed,
-                "{set} seed at ({x_m}, {z_m}): {side} margin {margin} m below roam + follow {needed} m"
-            );
+        let needed_m = f64::from(kind_herd.roam_radius_m) + f64::from(herds_cfg.join_radius_m);
+        #[allow(clippy::cast_possible_truncation, reason = "roam + follow fits small positive voxels")]
+        let far_vox = (needed_m / f64::from(VOXEL_METRES)).ceil() as i32;
+        let (home_vx, home_vz) = (x_m * 2, z_m * 2);
+        let [min_sx, min_sz] = square_of_voxel(home_vx - far_vox, home_vz - far_vox);
+        let [max_sx, max_sz] = square_of_voxel(home_vx + far_vox, home_vz + far_vox);
+        let far_sq = i64::from(far_vox) * i64::from(far_vox);
+        for sz in min_sz..=max_sz {
+            for sx in min_sx..=max_sx {
+                squares.make([sx, sz]);
+                squares.read([sx, sz], |built| {
+                    let past = |b: &BuiltBuilding, axis: usize, at: i32| {
+                        (b.bounds_min[axis] - at).max(at - b.bounds_max[axis]).max(0)
+                    };
+                    for building in built.buildings {
+                        let dx = i64::from(past(building, 0, home_vx));
+                        let dz = i64::from(past(building, 2, home_vz));
+                        assert!(
+                            dx * dx + dz * dz >= far_sq,
+                            "{set} seed at ({x_m}, {z_m}): building {:?}..{:?} lies within roam + follow {needed_m} m",
+                            building.bounds_min,
+                            building.bounds_max,
+                        );
+                    }
+                });
+            }
         }
+        let reach = (f64::from(x_m) - start_east_m).hypot(f64::from(z_m) - start_south_m) + needed_m;
+        arena_reach_m = arena_reach_m.max(reach);
     }
     assert_eq!(judged, place_seeds, "{set}: fixed-place hordes");
 
@@ -1242,12 +1251,7 @@ fn assert_demo_layout(set: &str, (rest_min_s, rest_max_s): (f32, f32), roam_radi
     assert!(placed <= room, "{set}: the fixed-place hordes' {placed} zombies do not fit the {room} slots for mobs");
 
     // Scattered herds keep far enough from spawn that no point in their convex roam disk reaches
-    // the laid ground.
-    let laid_cheb_from_start = (start_east_m - west_m)
-        .abs()
-        .max((east_m - start_east_m).abs())
-        .max((start_south_m - north_m).abs())
-        .max((south_m - start_south_m).abs());
+    // any fixed-place horde's roam and follow reach.
     let scattered = local
         .herd_seeds
         .iter()
@@ -1258,95 +1262,9 @@ fn assert_demo_layout(set: &str, (rest_min_s, rest_max_s): (f32, f32), roam_radi
     };
     let scattered_roam_m = shared.actors().herd_table().of(scattered.kind).expect("zombie herd").roam_radius_m;
     assert!(
-        f64::from(area.clear_radius_m) - f64::from(scattered_roam_m) > laid_cheb_from_start,
-        "{set}: scattered clear_radius_m ({}) minus roam ({scattered_roam_m}) must exceed laid ground reach \
-         ({laid_cheb_from_start:.1})",
+        f64::from(area.clear_radius_m) - f64::from(scattered_roam_m) > arena_reach_m,
+        "{set}: scattered clear_radius_m ({}) minus roam ({scattered_roam_m}) must exceed fixed-horde reach \
+         ({arena_reach_m:.1})",
         area.clear_radius_m,
     );
-
-    // Check the entire `reach`-voxel stepped square against underlying buildings and terrain so
-    // `stepped.floor` sits at or above everything underneath with zero protrusion.
-    let (max_building_top, building_needed, max_solid_y, solid_needed, solid_at) =
-        measure_stepped_clearance(shared.worldgen(), &shared.table(), config.world.terrain_seed);
-    let lowest_floor = building_needed.max(solid_needed);
-    println!(
-        "{set} stepped ({}, {}) reach {}: max_building_top={max_building_top} (needs {building_needed}), \
-         max_solid_y={max_solid_y} at {solid_at:?} (needs {solid_needed}), lowest_floor={lowest_floor}, \
-         current_floor={}",
-        stepped.x, stepped.z, stepped.reach, stepped.floor
-    );
-    assert!(
-        stepped.floor >= lowest_floor,
-        "{set}: stepped.floor ({}) is below what land and buildings need ({lowest_floor}: \
-         building needs {building_needed}, terrain/solid needs {solid_needed})",
-        stepped.floor
-    );
-}
-
-/// Scans every column inside `worldgen.stepped`'s `reach`-voxel square against the unstepped
-/// generator, returning `(max_building_top, building_needed_floor, max_solid_y, solid_needed_floor, peak_col)`.
-fn measure_stepped_clearance(
-    worldgen: MorkWorldgen,
-    blocks: &MorkBlockTable,
-    seed: u64,
-) -> (i32, i32, i32, i32, (i32, i32)) {
-    let stepped = worldgen.stepped;
-    let plain = MorkWorldgen { stepped: MorkSteppedGround::default(), ..worldgen };
-    let overhang = plain.shape.overhang;
-    let west_vx = stepped.x - (stepped.reach - 1);
-    let east_vx = stepped.x + (stepped.reach - 1);
-    let north_vz = stepped.z - (stepped.reach - 1);
-    let south_vz = stepped.z + (stepped.reach - 1);
-
-    let mut max_building_top = i32::MIN;
-    let mut building_needed = i32::MIN;
-    for pz in (north_vz >> 7)..=(south_vz >> 7) {
-        for px in (west_vx >> 7)..=(east_vx >> 7) {
-            let Some(b) = plot_building(&plain, seed, px, pz) else {
-                continue;
-            };
-            let ox0 = b.min_x.max(west_vx);
-            let ox1 = (b.max_x - 1).min(east_vx);
-            let oz0 = b.min_z.max(north_vz);
-            let oz1 = (b.max_z - 1).min(south_vz);
-            if ox0 > ox1 || oz0 > oz1 {
-                continue;
-            }
-            max_building_top = max_building_top.max(b.top);
-            for bz in oz0..=oz1 {
-                for bx in ox0..=ox1 {
-                    let raised = stepped.top(bx, bz).expect("inside stepped") - stepped.floor;
-                    building_needed = building_needed.max(b.top + 1 - raised);
-                }
-            }
-        }
-    }
-
-    let mut reader = PointReader::new(plain, seed);
-    let mut max_solid_y = i32::MIN;
-    let mut solid_needed = i32::MIN;
-    let mut solid_at = (0, 0);
-    for vz in north_vz..=south_vz {
-        for vx in west_vx..=east_vx {
-            let surface = surface_height(&plain, seed, vx, vz);
-            let ceiling = surface + overhang;
-            if ceiling <= max_solid_y && ceiling <= solid_needed {
-                continue;
-            }
-            let floor_limit = (surface - overhang).max(max_solid_y.min(solid_needed));
-            for y in (floor_limit..=ceiling).rev() {
-                if blocks.solid(reader.block(VoxelPos::new(vx, y, vz))) {
-                    if y > max_solid_y {
-                        max_solid_y = y;
-                        solid_at = (vx, vz);
-                    }
-                    let raised = stepped.top(vx, vz).expect("inside stepped") - stepped.floor;
-                    // No solid voxel may stand above `top(vx, vz) = floor + raised`, so `floor >= y - raised`.
-                    solid_needed = solid_needed.max(y - raised);
-                    break;
-                }
-            }
-        }
-    }
-    (max_building_top, building_needed, max_solid_y, solid_needed, solid_at)
 }

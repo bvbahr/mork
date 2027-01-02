@@ -1410,21 +1410,24 @@ fn body_overlap_spot_read_cap_and_mid_try_tick_read_exhaustion() {
     );
 }
 
-/// Checks by asking the generator alone (never reading `worldgen.stepped`) that the rectangle
-/// holding every seat and a horde, padded in x and in z by a body's half-width plus 1 m, and the
-/// 16 m circle about the horde have solid ground, no building or overhang standing above it, and at
-/// most a one-block rise or drop between neighbouring columns. A failure names `what`.
+/// Checks over the map's faceted ground that the rectangle holding every seat and a horde, padded
+/// in x and in z by a body's half-width plus 1 m, and the 16 m circle about the horde have solid
+/// ground, no building or overhang standing above it, and at most a one-block rise or drop between
+/// neighbouring columns. A failure names `what`.
 fn assert_way_and_circle_walkable(what: &str, shared: &SharedContent, config: &ServerConfig, horde_vox: (i32, i32)) {
-    use mork_core::world::worldgen::surface_height;
+    use std::collections::HashMap;
+
+    use mork_core::world::ground::{TestSquares, map_block_at, map_column_top};
 
     let worldgen = shared.worldgen();
+    assert!(worldgen.is_faceted(), "{what}: demo set must run on faceted ground");
+    let map = shared.map().unwrap_or_else(|| panic!("{what}: missing map"));
     let blocks = shared.table();
     let seed = config.world.terrain_seed;
+    let squares = TestSquares::new(map.clone(), seed);
     let players = &config.players;
     let seats = i32::try_from(config.capacity.players).expect("small player count");
     let body_half_width_m = shared.actors().habitus_table().player().radius;
-    let mut reader = PointReader::new(worldgen, seed);
-    let overhang = worldgen.shape.overhang;
     // Half-width of a player's body plus at least 1 m on either side, rounded up to whole voxels.
     #[allow(clippy::cast_possible_truncation, reason = "small positive voxel margin")]
     let margin = ((body_half_width_m + 1.0) / VOXEL_METRES).ceil() as i32;
@@ -1435,29 +1438,40 @@ fn assert_way_and_circle_walkable(what: &str, shared: &SharedContent, config: &S
     let lo_z = players.spawn_z.min(horde_vox.1) - margin;
     let hi_z = players.spawn_z.max(horde_vox.1) + margin;
 
+    let mut tops: HashMap<(i32, i32), i32> = HashMap::new();
+    let top_of = |tops: &mut HashMap<(i32, i32), i32>, vx: i32, vz: i32| -> i32 {
+        *tops.entry((vx, vz)).or_insert_with(|| {
+            let sq = square_of_voxel(vx, vz);
+            squares.make(sq);
+            squares.read(sq, |built| {
+                map_column_top(&worldgen, &map, built, seed, vx, vz, |block| blocks.solid(block))
+            })
+        })
+    };
+
     let mut check_column = |vx: i32, vz: i32, where_at: &str| {
-        let h = reader.ground_height(vx, vz);
-        assert!(
-            blocks.solid(reader.block(VoxelPos::new(vx, h, vz))),
-            "{what}: {where_at} column ({vx}, {vz}) ground {h} must be solid (no cave mouth)"
-        );
-        if let Some(b) = building_at(&worldgen, seed, vx, vz) {
+        let h = top_of(&mut tops, vx, vz);
+        let sq = square_of_voxel(vx, vz);
+        squares.make(sq);
+        squares.read(sq, |built| {
             assert!(
-                b.top < h,
-                "{what}: {where_at} column ({vx}, {vz}) has a building reaching y={} at or above ground {h}",
-                b.top
+                blocks.solid(map_block_at(&worldgen, &map, built, seed, VoxelPos::new(vx, h, vz))),
+                "{what}: {where_at} column ({vx}, {vz}) ground {h} must be solid (no hole)"
             );
-        }
-        // Any generated overhang or solid voxel above `h` lies at or below `surface + overhang`.
-        let ceiling = surface_height(&worldgen, seed, vx, vz) + overhang;
-        for y in (h + 1)..=ceiling.max(h + 4) {
             assert!(
-                !blocks.solid(reader.block(VoxelPos::new(vx, y, vz))),
-                "{what}: {where_at} column ({vx}, {vz}) has solid block at y={y} above ground {h}"
+                !built.buildings.iter().any(|b| b.contains_column(vx, vz)),
+                "{what}: {where_at} column ({vx}, {vz}) lies inside a building"
             );
-        }
+            for up in 1..=4 {
+                assert!(
+                    !blocks.solid(map_block_at(&worldgen, &map, built, seed, VoxelPos::new(vx, h + up, vz))),
+                    "{what}: {where_at} column ({vx}, {vz}) has solid block at y={} above ground {h}",
+                    h + up
+                );
+            }
+        });
         for (nx, nz) in [(vx + 1, vz), (vx - 1, vz), (vx, vz + 1), (vx, vz - 1)] {
-            let nh = reader.ground_height(nx, nz);
+            let nh = top_of(&mut tops, nx, nz);
             assert!(
                 (nh - h).abs() <= 1,
                 "{what}: {where_at} column ({vx}, {vz}) at {h} steps by {} to ({nx}, {nz}) at {nh}",
@@ -1485,17 +1499,17 @@ fn assert_way_and_circle_walkable(what: &str, shared: &SharedContent, config: &S
 }
 
 #[test]
-fn demo_hordes_way_is_walkable_from_every_seat_and_unfolds_on_laid_ground() {
+fn demo_hordes_way_is_walkable_from_every_seat_and_unfolds_on_open_ground() {
     assert_demo_ways("demo-hordes", 1);
 }
 
 #[test]
-fn demo_horde_night_ways_are_walkable_from_every_seat_and_unfold_on_laid_ground() {
+fn demo_horde_night_ways_are_walkable_from_every_seat_and_unfold_on_open_ground() {
     assert_demo_ways("demo-horde-night", 4);
 }
 
 /// Judges each of `set`'s fixed-place hordes, `place_seeds` of them: the way to it from the seats,
-/// and that all of it comes out on the laid ground for a player near it.
+/// and that all of it comes out on the faceted open ground for a player near it.
 fn assert_demo_ways(set: &str, place_seeds: usize) {
     let folder = mork_test_support::content::compiled(set);
     let shared = SharedContent::load(&folder).unwrap_or_else(|e| panic!("{set} shared: {e}"));
@@ -1521,15 +1535,19 @@ fn assert_demo_way(
     first: &HerdSeed,
     HerdSeedPlace { x_m, z_m }: HerdSeedPlace,
 ) {
-    use mork_core::world::worldgen::MorkSteppedGround;
+    use mork_core::movement::facets::{self, Limit, Reach};
+    use mork_core::world::ground::map_column_top;
 
     let what = format!("{set} seed at ({x_m}, {z_m})");
     let worldgen = shared.worldgen();
     let seed = config.world.terrain_seed;
+    let map = shared.map().unwrap_or_else(|| panic!("{what}: missing map"));
+    let blocks = shared.table();
+    let (horde_vx, horde_vz) = (x_m * 2, z_m * 2);
 
-    assert_way_and_circle_walkable(&what, shared, config, (x_m * 2, z_m * 2));
+    assert_way_and_circle_walkable(&what, shared, config, (horde_vx, horde_vz));
 
-    // Every zombie of the horde unfolds on the laid ground at `PointReader::ground_height`.
+    // Every zombie of the horde unfolds on the faceted ground and stands clear of terrain and plants.
     let mut options = build_options(shared, |content| {
         content.world.terrain_seed = seed;
         content.players = config.players;
@@ -1540,7 +1558,7 @@ fn assert_demo_way(
     options.worldgen = worldgen;
     let first_seed = place_seed(first.kind, first.min_count, x_m, z_m);
     let mut block = new_block(shared, &options, &[first_seed]);
-    let mut reader = PointReader::new(worldgen, seed);
+
     let player_x = (f64::from(config.players.spawn_x) + 0.5) * f64::from(VOXEL_METRES);
     // Stand 150 m north of the horde, at the start's x. Unfold reach (160 m) and interest reach
     // (96 m) are judged side by side in x and in z, not along the slant (`player_within_horizontal`),
@@ -1548,7 +1566,21 @@ fn assert_demo_way(
     // comes out and past the 96 m of what is told.
     let player_z = f64::from(z_m) - 150.0;
     let north_z_vox = (z_m - 150) * 2;
-    let player_y = f64::from(reader.ground_height(config.players.spawn_x, north_z_vox) + 1) * f64::from(VOXEL_METRES);
+    let [min_sx, min_sz] = square_of_voxel(horde_vx - 64, horde_vz - 64);
+    let [max_sx, max_sz] = square_of_voxel(horde_vx + 64, horde_vz + 64);
+    for sz in min_sz..=max_sz {
+        for sx in min_sx..=max_sx {
+            block.sim.hold_square(&block.shared, [sx, sz]);
+        }
+    }
+    let player_sq = square_of_voxel(config.players.spawn_x, north_z_vox);
+    block.sim.hold_square(&block.shared, player_sq);
+    let squares = crate::block::surveyed_squares(&block.shared.options);
+    squares.make(player_sq);
+    let player_top = squares.read(player_sq, |built| {
+        map_column_top(&worldgen, &map, built, seed, config.players.spawn_x, north_z_vox, |b| blocks.solid(b))
+    });
+    let player_y = f64::from(player_top + 1) * f64::from(VOXEL_METRES);
     spawn_player_at(&mut block, MorkPosition::at_metres([player_x, player_y, player_z]).expect("in world"));
 
     for _ in 0..80 {
@@ -1559,32 +1591,46 @@ fn assert_demo_way(
     }
     let stats = herd_stats(&block);
     assert_eq!(stats.unfolded, u64::from(first.min_count), "{what}: all {} zombies must unfold", first.min_count);
-    assert_eq!(stats.refused.no_ground, 0, "{what}: no spot on laid ground lacks ground");
-    assert_eq!(stats.refused.in_block, 0, "{what}: no spot on laid ground overlaps a block");
+    assert_eq!(stats.refused.no_ground, 0, "{what}: no spot on open ground lacks ground");
+    assert_eq!(stats.refused.in_block, 0, "{what}: no spot on open ground overlaps a block");
 
     let live = live_herded_snapshot(&block);
     assert_eq!(live.len(), usize::try_from(first.min_count).expect("count"), "{what}: live zombies");
-    let zombie_radius = shared.actors().habitus_table().of(first.kind).expect("zombie habitus").radius;
-    let MorkSteppedGround { floor, .. } = worldgen.stepped;
-    for &(_id, pos, _yaw) in &live {
-        let min_x = pos.moved([-zombie_radius, 0.0, 0.0]).expect("min x").voxel()[0];
-        let max_x = pos.moved([zombie_radius, 0.0, 0.0]).expect("max x").voxel()[0];
-        let min_z = pos.moved([0.0, 0.0, -zombie_radius]).expect("min z").voxel()[2];
-        let max_z = pos.moved([0.0, 0.0, zombie_radius]).expect("max z").voxel()[2];
-        let mut top = i32::MIN;
-        for vz in min_z..=max_z {
-            for vx in min_x..=max_x {
-                top = top.max(reader.ground_height(vx, vz));
-            }
+    let habitus = options.habitus_table.of(first.kind).expect("zombie habitus");
+    let reach = Reach::of(habitus, options.content.tick_hz, Limit::FIFTY_DEGREES);
+    let step_box = block.sim.step_boxes[usize::from(first.kind)].expect("step box");
+    let mut cells = facets::Cells::new(Limit::FIFTY_DEGREES);
+    for (handle, actor) in block.sim.actors.iter() {
+        if !block.sim.mobs.is_mob(handle.id) {
+            continue;
         }
-        let expected_y = f64::from(top + 1) * f64::from(VOXEL_METRES) + f64::from(SKIN);
-        let actual_y = f64::from(pos.chunk[1]) * f64::from(CHUNK_EDGE_METRES) + f64::from(pos.offset[1]);
-        assert!(
-            (actual_y - expected_y).abs() < 1e-4,
-            "{what}: zombie at {:?} placed at y={actual_y} instead of laid ground {expected_y}",
-            pos.voxel()
+        let (low, high) = step_box.chunks(&actor.state.position);
+        let plant_cols = step_box.plant_columns(&actor.state.position);
+        let faceted = block.sim.reduced.faceted_mut().expect("faceted");
+        let crate::sim::reduced::Prepared::Ready { view, .. } = faceted.prepare(
+            low,
+            high,
+            plant_cols,
+            &block.sim.residency,
+            &block.sim.store,
+            &options.blocks,
+            options.plants.as_deref(),
+            &block.sim.plant_removals,
+            false,
+        ) else {
+            panic!("{what}: the squares of the step box are warm")
+        };
+        assert_eq!(
+            crate::sim::reduced::check_standing_faceted(&mut cells, &reach, &actor.state, &view),
+            crate::sim::reduced::GroundCheck::Clear,
+            "{what}: zombie at {:?} must stand clear on faceted ground",
+            actor.state.position.voxel()
         );
-        assert!((floor..=floor + 1).contains(&top), "{what}: zombie ground {top} must lie on stepped slab");
+        assert!(
+            !facets::overlaps_solid(&mut cells, habitus, &actor.state.position, &view),
+            "{what}: zombie at {:?} must not overlap terrain or plants",
+            actor.state.position.voxel()
+        );
     }
 }
 
