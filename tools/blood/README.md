@@ -11,7 +11,7 @@ Run them from your own checkout; mise brings the pinned Blood with it.
 |---|---|
 | `mise run blood:check` | checks the types and the capabilities of every package |
 | `mise run blood:test [target]` | runs the tests, unoptimised; `core.world.codec` runs that module's and those that reach it. It leaves the slow ones out and says which, with the command that runs them |
-| `mise run blood:test --tag slow --release`, `mise run blood:oracle ground 2400 core.world.ground`, `mise run blood:oracle map 4400 core.world.map` | for each merge that touches `blood/core/world`, beside the whole of `blood:test` |
+| `mise run blood:test --tag slow --release`, `mise run blood:oracle ground 2400 core.world.ground`, `mise run blood:oracle map 4400 core.world.map` | for each merge that touches `blood/core/world`, beside the whole of `blood:test`; the oracles with `MORK_ORACLE_CONTENT` set (see below) |
 | `mise run blood:build [entry]` | builds the programs in release and prints where they are |
 | `mise run blood:oracle <piece> <chunks> <target>` | the Rust records many chunks, and the target's tests are held to them, in release |
 | `mise run blood:bench <piece>` | times a piece against the Rust, in turns |
