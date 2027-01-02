@@ -5,7 +5,8 @@ Rust beside it is what each piece is held against until the piece is done.
 
 ## The commands
 
-Run them from your own checkout; mise brings the pinned Blood with it.
+Run them from your own checkout; mise brings the pinned Blood with it. The client links the host's own SDL 3
+(`libsdl3-dev` on Debian).
 
 | Command | Does |
 |---|---|
