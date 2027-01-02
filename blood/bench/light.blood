@@ -8,6 +8,14 @@ priv enum Timed {
     Laying,
 }
 
+/// One voxel's laid fields packed into a number, as `core/examples/around/mod.rs` packs them, so timed loops read every
+/// list they fill without changing what is timed.
+priv fn laid_at(volume: core.world.light.LightVolume, v: u64) -> u64 {
+    let shape: u64 = if volume.shape(v).solid() is .Some(solid) { solid.code().to_u64() } else { 0 }
+    if volume.shape(v).ladder() is .Some(facing) { shape += 16 + facing.turns().to_u64() }
+    volume.id(v).to_u64() + ((if volume.opaque(v) { 1u64 } else { 0 }) << 16) + (shape << 17)
+}
+
 /// Volumes of neighbourhoods whose chunks and tops stand already.
 priv fn volumes(bytes: [u8], passes: u64, timed: Timed, mut samples: Vec<u64>) -> u64 fails { std.NotFound } {
     let from = core.recorded.map.Numbers.of(bytes)
@@ -27,14 +35,16 @@ priv fn volumes(bytes: [u8], passes: u64, timed: Timed, mut samples: Vec<u64>) -
                     around.lay(mut volume, table)
                     volume.light_up(table)
                     samples.push(std.perf.now_ns() - start)
-                    sum += volume.light(voxels / 2).to_u64() + volume.light(voxels / 3).to_u64()
+                    for v in [voxels / 2, voxels / 3, sum % voxels] {
+                        sum += laid_at(volume, v) + (volume.light(v).to_u64() << 24)
+                    }
                 }
                 .Laying => {
                     around.begin(mut volume)
                     let start = std.perf.now_ns()
                     around.lay(mut volume, table)
                     samples.push(std.perf.now_ns() - start)
-                    sum += volume.id(voxels / 2).to_u64() + volume.id(voxels / 3).to_u64()
+                    for v in [voxels / 2, voxels / 3, sum % voxels] { sum += laid_at(volume, v) }
                 }
             }
         }

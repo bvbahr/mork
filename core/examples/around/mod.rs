@@ -28,6 +28,7 @@ use mork_core::world::light::{
     neighbour_offset,
 };
 use mork_core::world::map::{Builder, SQUARE, Square, square_of, square_of_voxel};
+use mork_core::world::shape::SolidShape;
 use mork_core::world::voxel::{RampMode, Voxel};
 use mork_core::world::{ChunkPos, ColumnPos};
 
@@ -90,6 +91,12 @@ pub struct Sampled {
     pub border: usize,
     pub differ: usize,
     pub no_top: usize,
+}
+
+/// One voxel's laid fields packed into a number, so timed loops read every list they fill without changing what is timed.
+pub fn laid_at(volume: &LightVolume, v: usize) -> u64 {
+    let shape = volume.ladder(v).map_or(0, |facing| 16 + facing.turns()) + volume.shape(v).map_or(0, SolidShape::code);
+    u64::from(volume.id(v)) + (u64::from(volume.opaque(v)) << 16) + (u64::from(shape) << 17)
 }
 
 /// The blocks as `core.recorded.around` reads them: how many, and of each whether it is opaque and solid, what light it

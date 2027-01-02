@@ -14,9 +14,10 @@ use mork_core::world::light::{LightVolume, SIDE};
 mod around;
 
 use around::chosen::maps;
-use around::{neighbourhoods, table, table_numbers};
+use around::{laid_at, neighbourhoods, table, table_numbers};
 
 const USAGE: &str = "usage: oracle_lay write FILE CHUNKS | time CHUNKS PASSES";
+const VOXELS: usize = SIDE * SIDE * SIDE;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -58,7 +59,9 @@ fn time(count: usize, passes: usize) -> Result<(), Box<dyn Error>> {
             let start = Instant::now();
             hint::black_box(around).lay(&mut volume, &table);
             samples.push(start.elapsed().as_nanos());
-            sum += u64::from(volume.id(SIDE * SIDE * SIDE / 2)) + u64::from(volume.id(SIDE * SIDE * SIDE / 3));
+            for v in [VOXELS / 2, VOXELS / 3, usize::try_from(sum % VOXELS as u64).unwrap_or(0)] {
+                sum += laid_at(&volume, v);
+            }
         }
     }
     for sample in samples {

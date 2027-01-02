@@ -19,7 +19,7 @@ use mork_core::world::shape::SolidShape;
 mod around;
 
 use around::chosen::maps;
-use around::{Around, Kind, neighbourhoods, table, table_numbers};
+use around::{Around, Kind, laid_at, neighbourhoods, table, table_numbers};
 
 const USAGE: &str = "usage: oracle_light write FILE CHUNKS | time CHUNKS PASSES";
 const VOXELS: usize = SIDE * SIDE * SIDE;
@@ -125,7 +125,9 @@ fn time(count: usize, passes: usize) -> Result<(), Box<dyn Error>> {
             let start = Instant::now();
             light(hint::black_box(around), &mut volume, &table);
             samples.push(start.elapsed().as_nanos());
-            sum += u64::from(volume.light(VOXELS / 2)) + u64::from(volume.light(VOXELS / 3));
+            for v in [VOXELS / 2, VOXELS / 3, usize::try_from(sum % VOXELS as u64).unwrap_or(0)] {
+                sum += laid_at(&volume, v) + (u64::from(volume.light(v)) << 24);
+            }
         }
     }
     for sample in samples {
