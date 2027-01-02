@@ -498,19 +498,18 @@ pub fn voxel_at<S: core.world.map.noise.Source>(
     p.column(x - low[0], z - low[1]).voxels(of, mut source, .Unknown, p.window, x, z, 1)[0]
 }
 
-/// Finds the topmost voxels that `table` has as opaque in `edge` by `edge` columns of a patch `cells` long, which is
-/// still to be asked for and whose first column lies at `low`; the first of the columns is at `from` in it. Into `tops`,
-/// x fastest.
+/// Finds the topmost voxels that `is_top` holds for in `edge` by `edge` columns of a patch `cells` long, which is still to
+/// be asked for and whose first column lies at `low`; the first of the columns is at `from` in it. Into `tops`, x fastest.
 priv fn find_tops<S: core.world.map.noise.Source>(
     of: SquareView,
     mut source: S,
-    table: core.world.block.MorkBlockTable,
     about: core.world.map.About,
     low: [i64; 2],
     cells: i64,
     from: [i64; 2],
     edge: i64,
     mut tops: [i32],
+    is_top: u16 -> bool,
 ) {
     let subsoil_depth = of.worldgen.shape.subsoil_depth
     let p = Patch.new(Window.of(0, core.world.coords.EDGE, subsoil_depth))
@@ -535,7 +534,7 @@ priv fn find_tops<S: core.world.map.noise.Source>(
             let (x, z) = (from[0] + n.to_i64() % edge, from[1] + n.to_i64() / edge)
             let voxels = p.column(x, z).voxels(of, mut source, about, p.window, low[0] + x, low[1] + z, rows)
             for down in 1..=rows {
-                if !table.opaque(voxels[rows - down].block()) { continue }
+                if !is_top(voxels[rows - down].block()) { continue }
                 tops[n] = bottom + (rows - down).to_i32()
                 left -= 1
                 break
@@ -545,8 +544,8 @@ priv fn find_tops<S: core.world.map.noise.Source>(
     }
 }
 
-/// The tops of the 256 voxel columns of the chunk column `at`, of the square `of`, without what was built. Whoever asks
-/// has to have asked its `in_world`, as `generate` says.
+/// The tops of the 256 voxel columns of the chunk column `at`, of the square `of`, without what was built, by `table`'s
+/// opaque blocks. Whoever asks has to have asked its `in_world`, as `generate` says.
 pub fn column_tops<S: core.world.map.noise.Source>(
     of: SquareView,
     mut source: S,
@@ -558,21 +557,22 @@ pub fn column_tops<S: core.world.map.noise.Source>(
     let low: [i64; 2] = [corner.0.to_i64(), corner.1.to_i64()]
     let (edge, cells) = (core.world.coords.EDGE.to_i64(), core.movement.facets.CHUNK_CELLS.to_i64())
     let about = of.list.layers_about(of.map, mut source, of.seed, [low[0] + edge / 2, low[1] + edge / 2], edge / 2)
-    find_tops(of, mut source, table, about, low, cells, [0, 0], edge, mut out.heights)
+    find_tops(of, mut source, about, low, cells, [0, 0], edge, mut out.heights, { id => table.opaque(id) })
 }
 
-/// The topmost voxel that `table` has as opaque in the column at `x`, `z` of the square `of`, or `NO_TOP`: as
-/// `column_tops` has it, for whoever asks for few. They have to have asked `in_world` of its chunk column too.
+/// The topmost voxel in the column at `x`, `z` of the square `of` whose block `is_top` holds for, or `NO_TOP`: light asks
+/// for opaque blocks, while houses, spawn and herds ask for solid ones. They have to have asked `in_world` of its chunk
+/// column too.
 pub fn map_column_top<S: core.world.map.noise.Source>(
     of: SquareView,
     mut source: S,
     x: i32,
     z: i32,
-    table: core.world.block.MorkBlockTable,
+    is_top: u16 -> bool,
 ) -> i32 {
     let (x, z) = (x.to_i64(), z.to_i64())
     let low: [i64; 2] = [x.div_floor(CELL) * CELL, z.div_floor(CELL) * CELL]
     let top: [i32; 1] = [core.world.light.NO_TOP]
-    find_tops(of, mut source, table, .Unknown, low, 1, [x - low[0], z - low[1]], 1, mut top)
+    find_tops(of, mut source, .Unknown, low, 1, [x - low[0], z - low[1]], 1, mut top, is_top)
     top[0]
 }

@@ -6,8 +6,9 @@ namespace core.recorded.around
 pub fn blocks(mut from: core.recorded.map.Numbers) -> core.world.block.MorkBlockTable fails { std.NotFound } {
     let table = core.world.block.MorkBlockTable { kinds: from.next()?.to_u16() }
     for id in 0..table.kinds.to_u64() {
-        let (opaque, emission, shape) = (from.next()? == 1, from.next()?.to_u8(), from.next()?.to_u8())
-        table.blocks[id] = core.world.block.MorkBlock { opaque, emission, shape: shape_of(shape)? }
+        let (opaque, solid) = (from.next()? == 1, from.next()? == 1)
+        let (emission, shape) = (from.next()?.to_u8(), from.next()?.to_u8())
+        table.blocks[id] = core.world.block.MorkBlock { opaque, solid, emission, shape: shape_of(shape)? }
     }
     table
 }
@@ -32,8 +33,10 @@ pub struct Around {
     /// By their numbers in the neighbourhood. One that is not there is air.
     pub chunks: Vec<core.world.chunk.Blocks>,
     pub tops: Vec<core.world.light.ColumnTops>,
-    /// The Rust's digests of its columns' tops, of what is laid in the volume, and of the light.
+    /// The Rust's digests of its columns' opaque tops, its sampled columns' solid tops, what is laid in the volume, and
+    /// the light.
     pub tops_told: u64,
+    pub solid_tops_told: u64,
     pub laid_told: u64,
     pub light_told: u64,
 }
@@ -95,6 +98,18 @@ fn Ground.square(mut g: Ground, x: i32, z: i32) -> u64 {
     g.squares.len() - 1
 }
 
+/// The topmost voxel in the column `x`, `z` of the last neighbourhood's ground that `is_top` holds for.
+pub fn Ground.column_top(mut g: Ground, x: i32, z: i32, is_top: u16 -> bool) -> i32 {
+    let n = g.square(x, z)
+    let of = core.world.ground.SquareView {
+        worldgen: g.worldgen,
+        map: g.map,
+        list: g.squares[n].1,
+        seed: g.seed,
+    }
+    core.world.ground.map_column_top(of, mut g.source, x, z, is_top)
+}
+
 /// Reads the next neighbourhood, and makes its chunks and its tops.
 pub fn Ground.next(
     mut g: Ground,
@@ -148,8 +163,9 @@ pub fn Ground.next(
         core.world.ground.generate(of, mut g.source, at, mut chunks[n])
         set(edits, n, mut chunks[n])
     }
-    let (tops_told, laid_told) = (from.next()?.cast_unsigned(), from.next()?.cast_unsigned())
-    Around { centre, there, chunks, tops, tops_told, laid_told, light_told: from.next()?.cast_unsigned() }
+    let (tops_told, solid_tops_told) = (from.next()?.cast_unsigned(), from.next()?.cast_unsigned())
+    let (laid_told, light_told) = (from.next()?.cast_unsigned(), from.next()?.cast_unsigned())
+    Around { centre, there, chunks, tops, tops_told, solid_tops_told, laid_told, light_told }
 }
 
 /// A box of one word, by its lowest corner in the volume and its size.

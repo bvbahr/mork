@@ -1,8 +1,9 @@
 //! Neighbourhoods of chunks as the Rust lights them, for the port to Blood: `write FILE CHUNKS` writes the blocks there
 //! are, and then where neighbourhoods lie that are chosen for what they hold (`around`), each map before its first square
-//! and each seed and square before its first neighbourhood, with digests of the tops of the nine columns, of what is laid
-//! in the volume and of its light. All is little-endian in 64 bits with nothing between. `time CHUNKS PASSES` prints the
-//! nanoseconds that beginning, laying and lighting each volume took in each pass, and a sum of what came out.
+//! and each seed and square before its first neighbourhood, with digests of the opaque tops of the nine columns, the solid
+//! tops of the sampled columns, what is laid in the volume and its light. All is little-endian in 64 bits with nothing
+//! between. `time CHUNKS PASSES` prints the nanoseconds that beginning, laying and lighting each volume took in each pass,
+//! and a sum of what came out.
 
 #![allow(clippy::cast_possible_wrap, reason = "indices are small, and digests are written as they lie")]
 
@@ -93,6 +94,7 @@ fn write(file: &str, count: usize) -> Result<(), Box<dyn Error>> {
         }
         out.extend(around.numbers());
         out.push(digest(around.tops.iter().flat_map(|tops| tops.iter().flat_map(|top| top.to_le_bytes()))));
+        out.push(digest(around.solid_tops.iter().flat_map(|top| top.to_le_bytes())));
         light(&around, &mut volume, &table);
         out.push(digest((0..VOXELS).flat_map(|v| laid(&volume, v))));
         out.push(digest((0..VOXELS).map(|v| volume.light(v))));

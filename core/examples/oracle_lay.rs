@@ -41,7 +41,7 @@ fn write(file: &str, count: usize) -> Result<(), Box<dyn Error>> {
         }
         out.extend(around.numbers());
         // Where `oracle_light` has its digests.
-        out.extend([0; 3]);
+        out.extend([0; 4]);
     })?;
     maps::write(file, out)
 }

@@ -4,15 +4,22 @@ namespace core.world.light
 
 /// The neighbourhoods in `blood/core/fixtures/light.chunks`.
 priv const KEPT: u64 = 24
+/// The local columns sampled in each neighbour chunk column for `map_column_top` (`TOP_SAMPLES` in
+/// `core/examples/around/mod.rs`).
+priv const TOP_SAMPLES: [[u64; 2]; 4] = [[0, 0], [5, 10], [10, 5], [15, 15]]
 
 priv fn take(told: u64, byte: u8) -> u64 { core.world.hash.fnv1a_step(told, byte) }
+
+priv fn take_top(told: u64, top: i32) -> u64 {
+    let out = told
+    for n in 0i32..4 { out = take(out, (top >> 8 * n & 0xff).to_u8()) }
+    out
+}
 
 priv fn tops_digest(columns: [ColumnTops]) -> u64 {
     let told = core.world.hash.OFFSET_BASIS
     for tops in columns {
-        for top in tops.heights {
-            for n in 0i32..4 { told = take(told, (top >> 8 * n & 0xff).to_u8()) }
-        }
+        for top in tops.heights { told = take_top(told, top) }
     }
     told
 }
@@ -48,11 +55,26 @@ priv fn hold_neighbourhoods()
     let recording = core.recorded.Recording.open("light", KEPT)?
     let from = core.recorded.map.Numbers.of(recording.bytes.view_of())
     let table = core.recorded.around.blocks(mut from)?
-    let (ground, volume, n) = (core.recorded.around.Ground.new(), LightVolume.new(), 0u64)
+    let (ground, volume, n, differ) = (core.recorded.around.Ground.new(), LightVolume.new(), 0u64, 0u64)
     while !from.is_empty() {
         let around = ground.next(mut from, table)?
         let label = "neighbourhood $n, round ${around.centre}"
         std.test.assert_eq("tops of $label", tops_digest(around.tops), around.tops_told)
+        let solid_told = core.world.hash.OFFSET_BASIS
+        for c in 0..NEIGHBOUR_COLUMNS {
+            let offset = neighbour_column_offset(c)
+            let column = core.world.coords.ColumnPos.new(around.centre.x + offset[0], around.centre.z + offset[1])
+            for at in TOP_SAMPLES {
+                let index = core.world.coords.column_index(at[0], at[1])
+                let (x, z) = column.voxel_column(index)
+                let opaque = ground.column_top(x, z, { id => table.opaque(id) })
+                std.test.assert_eq("opaque top of $label at $x $z", opaque, around.tops[c].heights[index])
+                let solid = ground.column_top(x, z, { id => table.solid(id) })
+                if solid != opaque { differ += 1 }
+                solid_told = take_top(solid_told, solid)
+            }
+        }
+        std.test.assert_eq("solid tops of $label", solid_told, around.solid_tops_told)
         around.begin(mut volume)
         around.lay(mut volume, table)
         volume.light_up(table)
@@ -60,5 +82,6 @@ priv fn hold_neighbourhoods()
         std.test.assert_eq("light of $label", light_digest(volume), around.light_told)
         n += 1
     }
+    assert differ > 0
     recording.close(n)?
 }

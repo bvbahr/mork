@@ -78,11 +78,25 @@ pub fn table() -> Result<MorkBlockTable, Box<dyn Error>> {
     Ok(table)
 }
 
-/// The blocks as `core.recorded.around` reads them: how many, and of each whether it is opaque, what light it gives and
-/// its shape.
+/// Local `(x, z)` columns sampled in each of a neighbourhood's nine chunk columns for `map_column_top`: both borders
+/// and interior, so roads, places and squares' borders are among them.
+pub const TOP_SAMPLES: [[usize; 2]; 4] = [[0, 0], [5, 10], [10, 5], [15, 15]];
+
+/// What the sampled columns hit, counted over all neighbourhoods.
+#[derive(Default, Debug)]
+pub struct Sampled {
+    pub road: usize,
+    pub place: usize,
+    pub border: usize,
+    pub differ: usize,
+    pub no_top: usize,
+}
+
+/// The blocks as `core.recorded.around` reads them: how many, and of each whether it is opaque and solid, what light it
+/// gives and its shape.
 pub fn table_numbers(table: &MorkBlockTable) -> Vec<i64> {
     let blocks = table.blocks[..table.kinds as usize].iter();
-    let of = |block: &MorkBlock| [block.opaque, block.emission, block.shape].map(i64::from);
+    let of = |block: &MorkBlock| [block.opaque, block.solid, block.emission, block.shape].map(i64::from);
     std::iter::once(i64::from(table.kinds)).chain(blocks.flat_map(of)).collect()
 }
 
@@ -143,6 +157,10 @@ pub struct Around {
     pub there: u32,
     pub edits: Vec<Edit>,
     pub tops: Vec<ColumnTops>,
+    /// The topmost solid voxel of each sampled column (`TOP_SAMPLES` in each of the nine chunk columns).
+    pub solid_tops: Vec<i32>,
+    /// What those sampled columns hit in this neighbourhood.
+    pub sampled: Sampled,
     /// Chunks as they are stored.
     pub slots: Vec<Option<Vec<u8>>>,
 }
@@ -330,6 +348,32 @@ fn of(
             tops_of(&squares.of(square_of_voxel(x, z)), column, table)
         })
         .collect();
+    let mut sampled = Sampled::default();
+    let mut solid_tops = Vec::with_capacity(NEIGHBOUR_COLUMNS * TOP_SAMPLES.len());
+    for (c, column) in columns.clone().enumerate() {
+        let (x0, z0) = column.voxel_column(0);
+        let built = squares.of(square_of_voxel(x0, z0));
+        let view = built.view();
+        for [lx, lz] in TOP_SAMPLES {
+            let index = column_index(lx, lz);
+            let (x, z) = column.voxel_column(index);
+            let solid =
+                map_column_top(&built.worldgen, &built.ground.map, view, built.seed, x, z, |id| table.solid(id));
+            let opaque = tops[c][index];
+            solid_tops.push(solid);
+            sampled.road += usize::from(view.past.tread(view.list, &built.ground.map, x.into(), z.into()).is_some());
+            sampled.place += usize::from(view.list.own_place().is_some_and(|place| {
+                place.kind.is_some()
+                    && (i64::from(x) - place.at[0]).pow(2) + (i64::from(z) - place.at[1]).pow(2)
+                        <= place.level_radius.pow(2)
+            }));
+            sampled.border += usize::from(
+                [x, z].into_iter().any(|n| matches!(i64::from(n).rem_euclid(SQUARE), r if r == 0 || r == SQUARE - 1)),
+            );
+            sampled.differ += usize::from(solid != opaque);
+            sampled.no_top += usize::from(opaque == NO_TOP || solid == NO_TOP);
+        }
+    }
     let in_world = (0..NEIGHBOURS).filter(|&n| offset_by(centre, n).in_world()).fold(0_u32, |bits, n| bits | 1 << n);
     let there = in_world & !out;
     let slots = (0..NEIGHBOURS)
@@ -370,7 +414,7 @@ fn of(
         (Kind::NoTop, tops.iter().any(|tops| tops.contains(&NO_TOP))),
     ];
     let kinds = kinds.into_iter().filter(|&(_, is)| is).fold(0, |bits, (kind, _)| bits | 1 << kind as u32);
-    Around { centre, chosen, kinds, there, edits, tops, slots }
+    Around { centre, chosen, kinds, there, edits, tops, solid_tops, sampled, slots }
 }
 
 /// Sets what the edits say of chunk `n`, the later over the earlier.
@@ -397,7 +441,7 @@ pub fn neighbourhoods(
     mut each: impl FnMut(&Rc<Built>, bool, bool, Around),
 ) -> Result<(), Box<dyn Error>> {
     let mut squares = Squares { builder: Box::new(Builder::new()), built: Vec::new() };
-    let (mut draw, mut n, mut of_kind) = (Draw::new(), 0, [0; WANTED.len()]);
+    let (mut draw, mut n, mut of_kind, mut sampled) = (Draw::new(), 0, [0; WANTED.len()], Sampled::default());
     chosen::chunks(count, &chosen::RARE, |built, new_map, new_square, chunk| {
         if new_square {
             squares.built = vec![Rc::clone(built)];
@@ -411,6 +455,11 @@ pub fn neighbourhoods(
         for (count, (kind, _)) in of_kind.iter_mut().zip(WANTED) {
             *count += usize::from(around.is(kind));
         }
+        sampled.road += around.sampled.road;
+        sampled.place += around.sampled.place;
+        sampled.border += around.sampled.border;
+        sampled.differ += around.sampled.differ;
+        sampled.no_top += around.sampled.no_top;
         each(built, new_map, new_square, around);
         n += 1;
     })?
@@ -420,6 +469,21 @@ pub fn neighbourhoods(
         eprintln!("  {kind:?}: {is}");
         if n >= 1_000 && is < least * n / 1_000 {
             return Err(format!("{is} neighbourhoods are {kind:?}, where {} are wanted", least * n / 1_000).into());
+        }
+    }
+    eprintln!("sampled columns: {sampled:?}");
+    if n >= 1_000 {
+        for (name, is, least) in [
+            ("road", sampled.road, 50),
+            ("place", sampled.place, 50),
+            ("border", sampled.border, 50),
+            ("differ", sampled.differ, 50),
+            ("no_top", sampled.no_top, 10),
+        ] {
+            let wanted = least * n / 1_000;
+            if is < wanted {
+                return Err(format!("{is} sampled columns are {name}, where {wanted} are wanted").into());
+            }
         }
     }
     Ok(())
