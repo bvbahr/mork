@@ -56,6 +56,60 @@ fn Store.set_mark(mut s: Store, voxel: [i32; 3], mark: Mark) {
     s.chunks[number].set_mark([(voxel[0] & 15).to_u64(), (voxel[1] & 15).to_u64(), (voxel[2] & 15).to_u64()], .Some(mark))
 }
 
+/// Whether the place, in units from chunk (0, 0, 0), is in the solid: by the ground's own rule in words, and without the
+/// arithmetic of what it is held against.
+fn solid_at(ground: Store, p: [i32; 3]) -> bool {
+    let .Some(chunk) = ground.chunk(core.world.coords.ChunkPos.new(p[0] >> 23, p[1] >> 23, p[2] >> 23)) else { assert false }
+    let voxel: [u64; 3] = [0; 3]
+    let in_voxel: [i32; 3] = [0; 3]
+    let in_cell: [i32; 3] = [0; 3]
+    for i in 0u64..3 {
+        voxel[i] = (p[i] >> 19 & 15).to_u64()
+        in_voxel[i] = p[i] & VOXEL - 1
+        in_cell[i] = p[i] & CELL - 1
+    }
+    if chunk.mark(voxel) is .Some(mark) {
+        return match mark {
+            .Nothing => false,
+            .Whole => true,
+            .Shaped(shape) => in_shape(shape, in_voxel),
+        }
+    }
+    // The depth: from the low corner towards the high one along the axes, the greatest coordinate's first.
+    let depths = chunk.cell(voxel[0] / 4 + 4 * (voxel[2] / 4 + 4 * (voxel[1] / 4)))
+    let depth = depths[0].to_i64() * CELL.to_i64()
+    let corner: u64 = 0
+    for _ in 0..3 {
+        let first: u64 = 3
+        for i in 0u64..3 {
+            if corner >> i & 1 == 0 && (first == 3 || in_cell[i] > in_cell[first]) { first = i }
+        }
+        let next = corner | 1 << first
+        depth += (depths[next].to_i64() - depths[corner].to_i64()) * in_cell[first].to_i64()
+        corner = next
+    }
+    depth > 0
+}
+
+/// Whether a place, in units from its voxel's low corner, is in the shape.
+priv fn in_shape(shape: core.world.shape.SolidShape, p: [i32; 3]) -> bool {
+    let (sixteenth, facing) = (VOXEL / 16, match shape {
+        .Slant(facing) | .Panel(facing) => facing.turns(),
+        .Post => 0,
+    })
+    let toward = match facing {
+        0 => p[2],
+        1 => p[0],
+        2 => VOXEL - p[2],
+        _ => VOXEL - p[0],
+    }
+    match shape {
+        .Slant(_) => p[1] < toward,
+        .Panel(_) => toward > 14 * sixteenth,
+        .Post => std.num.min(p[0], p[2]) > 5 * sixteenth && std.num.max(p[0], p[2]) < 11 * sixteenth,
+    }
+}
+
 /// Gathers `bounds` from chunk (0, 0, 0), all of which is held.
 fn gathered(ground: Store, bounds: Aabb) -> Cells fails { std.NotFound, TooLarge } {
     let cells = Cells.new(fifty_degrees()?)
